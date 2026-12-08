@@ -90,16 +90,16 @@ pkgs.testers.runNixOSTest {
             secs = int(m.group(1) or 0) * 60 + float(m.group(2))
             print(f"boot time: {secs:.1f}s")
             greeter.succeed(f"echo {secs:.1f} > /tmp/boot-seconds")
-            greeter.copy_from_vm("/tmp/boot-seconds", "")
+            greeter.copy_from_machine("/tmp/boot-seconds", "")
             assert secs < 180, f"boot took {secs:.1f}s"
 
     with subtest("no failed units"):
         print(greeter.succeed("systemctl --failed --no-legend --plain || true"))
 
     with subtest("rot doctor"):
-        status, out = greeter.execute("su - rot -c 'rot doctor --quick --json' > /tmp/doctor.json 2>/tmp/doctor.err")
+        greeter.execute("su - rot -c 'rot doctor --quick --json' > /tmp/doctor.json 2>/tmp/doctor.err")
         print(greeter.succeed("cat /tmp/doctor.json /tmp/doctor.err"))
-        greeter.copy_from_vm("/tmp/doctor.json", "")
+        greeter.copy_from_machine("/tmp/doctor.json", "")
         report = json.loads(greeter.succeed("cat /tmp/doctor.json"))
         # A test VM has no /etc/nixos host flake and boots its kernel
         # directly (no ESP), so only those areas may fail here.

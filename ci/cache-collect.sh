@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Rebuild the local binary cache from the paths in the given results'
-# closures that cache.nixos.org does not have (what Rot itself built), and
-# report whether it differs from the restored one.
+# Rebuild the local binary cache from what Rot itself compiles: the paths in
+# the given installables' closures that cache.nixos.org does not have (the
+# Rust tools, the Asahi kernel). Images, VMs and configuration files are
+# cheap to rebuild and are left out. Reports whether the cache changed.
 set -euo pipefail
 cache=$1
 shift
@@ -9,15 +10,16 @@ new=$cache.new
 rm -rf "$new"
 mkdir -p "$cache" "$new"
 
-roots=()
-for r in "$@"; do [ -e "$r" ] && roots+=("$(readlink -f "$r")"); done
+# Only what this job already built: never build here.
+nix build --no-link --print-out-paths --keep-going --option max-jobs 0 "$@" > /tmp/roots || true
 : > /tmp/own
-if [ "${#roots[@]}" -gt 0 ]; then
-  nix path-info -r "${roots[@]}" | sort -u > /tmp/closure
+if [ -s /tmp/roots ]; then
+  nix path-info -r $(cat /tmp/roots) | sort -u > /tmp/closure
   nix-store --store https://cache.nixos.org --check-validity --print-invalid $(cat /tmp/closure) > /tmp/own || true
 fi
-echo "$(wc -l < /tmp/own) paths not on cache.nixos.org"
-[ -s /tmp/own ] && xargs nix copy --to "file://$new?compression=zstd" < /tmp/own
+echo "$(wc -l < /tmp/own) paths not on cache.nixos.org:"
+sed 's|^/nix/store/[a-z0-9]*-|  |' /tmp/own
+[ -s /tmp/own ] && xargs nix copy --no-recursive --to "file://$new?compression=zstd" < /tmp/own
 
 names() { (cd "$1" && ls *.narinfo 2>/dev/null | sort); }
 if [ -s /tmp/own ] && [ "$(names "$cache")" != "$(names "$new")" ]; then
