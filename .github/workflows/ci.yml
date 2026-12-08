@@ -1,7 +1,9 @@
 name: CI
 
-# Pull requests: evaluate everything, build both systems.
-# Pushes to main and manual runs: also the installer images and VM boot tests.
+# eval ── system (x86_64-linux, aarch64-linux)
+#
+# Pull requests build both systems. Pushes to main and manual runs also
+# build the installer images and boot the default install in a VM.
 # Changes to docs or the website alone run nothing.
 
 on:
@@ -28,12 +30,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
-      - uses: cachix/install-nix-action@v32
-        with:
-          github_access_token: ${{ secrets.GITHUB_TOKEN }}
-          enable_kvm: false
-      - run: ci/prepare.sh
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/nix
       - run: nix flake check --no-build --all-systems
 
   system:
@@ -48,26 +46,22 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: ${{ matrix.timeout }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: ci/free-disk.sh
-      - name: Restore Rot-built paths
-        id: cache
-        uses: actions/cache/restore@v6
+
+      # Paths cache.nixos.org lacks (the Rust tools, the Asahi kernel) are
+      # kept in the Actions cache and served as a local binary cache.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /tmp/rot-cache
           key: rot-${{ matrix.system }}-${{ github.sha }}
           restore-keys: rot-${{ matrix.system }}-
       - run: mkdir -p /tmp/rot-cache
-      - uses: cachix/install-nix-action@v32
+      - uses: ./.github/actions/nix
         with:
-          github_access_token: ${{ secrets.GITHUB_TOKEN }}
-          # Rot-built paths (the Rust tools, the Asahi kernel) come from the
-          # Actions cache; everything else from cache.nixos.org.
-          extra_nix_config: |
+          extra-config: |
             extra-substituters = file:///tmp/rot-cache?trusted=1&priority=10
             system-features = nixos-test benchmark big-parallel kvm
-            log-lines = 300
-      - run: ci/prepare.sh
 
       - name: Build rot and the ${{ matrix.host }} system
         run: >
@@ -96,9 +90,8 @@ jobs:
         if: always()
         run: ci/summary.sh >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload boot test results
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && env.FULL == 'true'
-        uses: actions/upload-artifact@v7
         with:
           name: boot-test-${{ matrix.system }}
           path: |
@@ -109,13 +102,11 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
-      - name: Collect Rot-built paths
-        id: collect
+      - id: collect
         if: always()
         run: ci/cache-collect.sh /tmp/rot-cache result*
-      - name: Save Rot-built paths
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: always() && steps.collect.outputs.changed == 'true'
-        uses: actions/cache/save@v6
         with:
           path: /tmp/rot-cache
           key: rot-${{ matrix.system }}-${{ github.sha }}
