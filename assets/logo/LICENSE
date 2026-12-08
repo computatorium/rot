@@ -1,0 +1,19 @@
+Rot logo, wordmark, lockup and application icon
+================================================
+
+Files: rot-mark.svg, rot-wordmark.svg, rot-lockup.svg, rot-icon.svg and every
+file derived from them by package.nix (colour variants and PNG exports).
+
+Copyright (c) 2026 Rot contributors.
+
+These works are original artwork created for Rot. They are licensed under the
+Creative Commons Attribution-ShareAlike 4.0 International License
+(SPDX-License-Identifier: CC-BY-SA-4.0).
+
+  Summary: https://creativecommons.org/licenses/by-sa/4.0/
+  Legal code: https://creativecommons.org/licenses/by-sa/4.0/legalcode
+
+Attribution: "Rot logo by the Rot contributors, CC BY-SA 4.0".
+
+Using the marks to refer to Rot is welcome. Modified versions must not be
+presented as the official Rot logo.

@@ -1,0 +1,27 @@
+# Rot notification colours and font (@theme@, @mode@).
+#
+# Loaded by the dunst user service after /etc/xdg/dunst/dunstrc (behaviour
+# and geometry) and before ~/.config/dunst/dunstrc (personal overrides).
+# `dunstctl reload` re-reads all three.
+
+[global]
+    font = @font@ @fontSize@
+    icon_theme = @iconTheme@
+    frame_color = "@unfocused@"
+    separator_color = frame
+    highlight = "@focused@"
+
+[urgency_low]
+    background = "@background@"
+    foreground = "@muted@"
+    frame_color = "@separator@"
+
+[urgency_normal]
+    background = "@background@"
+    foreground = "@text@"
+    frame_color = "@unfocused@"
+
+[urgency_critical]
+    background = "@urgent@"
+    foreground = "@urgentText@"
+    frame_color = "@urgent@"

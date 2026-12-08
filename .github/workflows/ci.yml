@@ -1,0 +1,118 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  eval:
+    name: Evaluate (all hosts, images, packages)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v32
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+      - run: ci/prepare.sh
+      - name: nix flake check
+        run: nix flake check --no-build --all-systems
+      - name: Upload flake.lock
+        uses: actions/upload-artifact@v7
+        with:
+          name: flake.lock
+          path: flake.lock
+
+  build:
+    name: Build ${{ matrix.system }}
+    needs: eval
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: x86_64-linux
+            runner: ubuntu-latest
+            host: pc
+            iso: installer-pc
+          - system: aarch64-linux
+            runner: ubuntu-24.04-arm
+            host: macbook-pro-m1
+            iso: installer-apple
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v7
+      - name: Free disk space
+        run: ci/free-disk.sh
+      - uses: cachix/install-nix-action@v32
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+      - run: ci/prepare.sh
+      - name: Build rot and rot-install
+        run: nix build --keep-going --print-out-paths .#packages.${{ matrix.system }}.rot .#packages.${{ matrix.system }}.rot-install
+      - name: Build the ${{ matrix.host }} system
+        run: nix build --keep-going --print-out-paths --out-link result-system .#nixosConfigurations.${{ matrix.host }}.config.system.build.toplevel
+      - name: Build the installer image
+        run: nix build --keep-going --print-out-paths --out-link result-iso .#packages.${{ matrix.system }}.${{ matrix.iso }}
+      - name: Sizes
+        if: always()
+        run: ci/sizes.sh >> "$GITHUB_STEP_SUMMARY"
+
+  vm-test:
+    name: Boot test ${{ matrix.system }}
+    needs: eval
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: x86_64-linux
+            runner: ubuntu-latest
+          - system: aarch64-linux
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+      - name: Free disk space
+        run: ci/free-disk.sh
+      - name: KVM
+        run: |
+          if [ -e /dev/kvm ]; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --name-match=kvm
+            ls -l /dev/kvm
+          else
+            echo "::warning::No /dev/kvm on ${{ matrix.runner }}: the VM runs under software emulation"
+          fi
+      - uses: cachix/install-nix-action@v32
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+          extra_nix_config: |
+            system-features = nixos-test benchmark big-parallel kvm
+      - run: ci/prepare.sh
+      - name: Boot the default install
+        run: |
+          nix build -L --impure --out-link result-test --expr \
+            'import ./ci/vm-test.nix { flake = builtins.getFlake (toString ./.); system = "${{ matrix.system }}"; }'
+      - name: Summary
+        if: always()
+        run: ci/test-summary.sh result-test >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload screenshots and reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: boot-test-${{ matrix.system }}
+          path: |
+            result-test/*.png
+            result-test/*.json
+            result-test/boot-seconds
+          if-no-files-found: ignore

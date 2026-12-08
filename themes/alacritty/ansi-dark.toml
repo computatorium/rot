@@ -1,0 +1,23 @@
+# ANSI colours for dark backgrounds, shared by every Rot theme in dark mode.
+# Restrained hues that stay legible on black without competing with the
+# black/white/gray interface.
+
+[colors.normal]
+black = "#3a3a3a"
+red = "#e5534b"
+green = "#6bc46d"
+yellow = "#d4b24c"
+blue = "#6cb6ff"
+magenta = "#dcbdfb"
+cyan = "#56d4dd"
+white = "#c8c8c8"
+
+[colors.bright]
+black = "#767676"
+red = "#ff7b72"
+green = "#8ddb8c"
+yellow = "#e3c76b"
+blue = "#96d0ff"
+magenta = "#eacbff"
+cyan = "#7ee4ec"
+white = "#ffffff"

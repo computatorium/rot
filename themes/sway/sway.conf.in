@@ -1,0 +1,34 @@
+# Rot @theme@, @mode@ mode, for Sway.
+#
+# Included from /etc/sway/config twice: first the system default mode from
+# /etc/rot/theme/<mode>/sway.conf, then the user's active mode through
+# ~/.local/state/rot/theme/sway.conf (switched by `rot theme`, applied with
+# `swaymsg reload`). The main configuration consumes these variables after
+# both includes, so the later include wins.
+#
+# State is never shown by colour alone: the focused window title and the
+# focused workspace are outlined, urgent ones are filled (inverted).
+
+#                         border       background   text           indicator    child_border
+set $rot_client_focused          @focused@ @surface@ @text@ @muted@ @focused@
+set $rot_client_focused_inactive @unfocused@ @background@ @text@ @unfocused@ @unfocused@
+set $rot_client_unfocused        @separator@ @background@ @muted@ @separator@ @separator@
+set $rot_client_urgent           @urgent@ @urgent@ @urgentText@ @urgent@ @urgent@
+
+set $rot_font pango:@font@ @fontSize@
+set $rot_output_bg @background@ solid_color
+
+#                                border       background   text
+set $rot_bar_background          @background@
+set $rot_bar_statusline          @text@
+set $rot_bar_separator           @separator@
+set $rot_bar_focused_workspace   @focused@ @background@ @text@
+set $rot_bar_active_workspace    @unfocused@ @background@ @text@
+set $rot_bar_inactive_workspace  @background@ @background@ @muted@
+set $rot_bar_urgent_workspace    @urgent@ @urgent@ @urgentText@
+set $rot_bar_binding_mode        @urgent@ @urgent@ @urgentText@
+
+# Thin borders, modest gaps, no title bars on tiled windows.
+default_border pixel 2
+default_floating_border pixel 2
+gaps inner 6

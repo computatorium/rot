@@ -1,0 +1,320 @@
+# Rot Plymouth theme: script body.
+#
+# The package prepends a generated header that defines global.color.*
+# (r/g/b in 0..1 from assets/palette.nix) and global.font.{normal,small};
+# images (logo.png, entry.png, bullet.png) live next to this file.
+#
+# Behaviour:
+#   - plain background, the Rot mark centred and small, no animation and no
+#     minimum display time;
+#   - password prompts: prompt text, a field with one bullet per typed
+#     character, a Caps Lock warning while Caps Lock is on;
+#   - questions: prompt text and the typed answer;
+#   - messages from plymouth display-message (errors, fsck, ...) as up to
+#     four lines under the field, removed again by hide-message;
+#   - a permanent hint that Esc shows the boot messages (plymouthd toggles
+#     its details view on Esc);
+#   - shutdown/reboot/update modes are labelled in words.
+# Nothing here receives or draws the typed secret itself: the password
+# callback only gets the number of characters.
+
+#------------------------------------------------------------ helpers
+
+fun text_image (text, color, font)
+{
+  if (text == "")
+    return NULL;
+  return Image.Text (text, color.r, color.g, color.b, 1, font, "center");
+}
+
+fun show (sprite, image)
+{
+  if (image)
+    {
+      sprite.SetImage (image);
+      sprite.SetOpacity (1);
+    }
+  else
+    sprite.SetOpacity (0);
+}
+
+fun center_x (image)
+{
+  return Window.GetX () + Window.GetWidth () / 2 - image.GetWidth () / 2;
+}
+
+#------------------------------------------------------------ background and logo
+
+Window.SetBackgroundTopColor (color.background.r, color.background.g, color.background.b);
+Window.SetBackgroundBottomColor (color.background.r, color.background.g, color.background.b);
+
+logo.image = Image ("logo.png");
+logo.sprite = Sprite (logo.image);
+
+#------------------------------------------------------------ state
+
+dialog.active = 0;           # 1 while a password or question is shown
+dialog.secret = 0;           # 1 for passwords
+dialog.prompt_image = NULL;
+dialog.answer_image = NULL;
+dialog.caps = 0;
+
+entry.image = Image ("entry.png");
+entry.sprite = Sprite (entry.image);
+entry.sprite.SetOpacity (0);
+
+bullet.image = Image ("bullet.png");
+bullet.step = bullet.image.GetWidth () + 6;
+bullet.max = Math.Int ((entry.image.GetWidth () - 24) / bullet.step);
+# Top-level loop variable kept distinct from the functions' local i.
+for (n = 0; n < bullet.max; n++)
+  {
+    bullet.sprite[n] = Sprite (bullet.image);
+    bullet.sprite[n].SetOpacity (0);
+  }
+
+prompt.sprite = Sprite ();
+prompt.sprite.SetOpacity (0);
+answer.sprite = Sprite ();
+answer.sprite.SetOpacity (0);
+caps.image = text_image ("Caps Lock is on", color.text, font.small);
+caps.sprite = Sprite (caps.image);
+caps.sprite.SetOpacity (0);
+
+messages.count = 0;
+messages.max = 4;
+messages.image = NULL;
+messages.sprite = Sprite ();
+messages.sprite.SetOpacity (0);
+
+status.image = NULL;
+status.sprite = Sprite ();
+status.sprite.SetOpacity (0);
+
+hint.image = text_image ("Esc: show boot messages", color.muted, font.small);
+hint.sprite = Sprite (hint.image);
+
+#------------------------------------------------------------ layout
+
+# Recomputes every position from the current images; called after every
+# change and when a display is added or removed.
+fun layout ()
+{
+  local.middle = Window.GetY () + Window.GetHeight () / 2;
+  local.bottom = Window.GetY () + Window.GetHeight ();
+
+  logo.sprite.SetPosition (center_x (logo.image), middle - logo.image.GetHeight () - 24, 1);
+
+  local.y = middle + 8;
+
+  if (status.image)
+    {
+      status.sprite.SetPosition (center_x (status.image), y, 2);
+      y += status.image.GetHeight () + 12;
+    }
+
+  if (dialog.active)
+    {
+      if (dialog.prompt_image)
+        {
+          prompt.sprite.SetPosition (center_x (dialog.prompt_image), y, 2);
+          y += dialog.prompt_image.GetHeight () + 10;
+        }
+      entry.x = center_x (entry.image);
+      entry.y = y;
+      entry.sprite.SetPosition (entry.x, entry.y, 2);
+      for (i = 0; i < bullet.max; i++)
+        bullet.sprite[i].SetPosition (entry.x + 12 + i * bullet.step,
+                                      entry.y + entry.image.GetHeight () / 2 - bullet.image.GetHeight () / 2,
+                                      3);
+      if (dialog.answer_image)
+        answer.sprite.SetPosition (center_x (dialog.answer_image),
+                                   entry.y + entry.image.GetHeight () / 2 - dialog.answer_image.GetHeight () / 2,
+                                   3);
+      y += entry.image.GetHeight () + 10;
+      caps.sprite.SetPosition (center_x (caps.image), y, 2);
+      y += caps.image.GetHeight () + 12;
+    }
+
+  if (messages.image)
+    messages.sprite.SetPosition (center_x (messages.image), y, 2);
+
+  hint.sprite.SetPosition (center_x (hint.image), bottom - hint.image.GetHeight () - 16, 2);
+}
+
+Plymouth.SetDisplayHotplugFunction (layout);
+
+#------------------------------------------------------------ mode label
+
+fun set_status (text)
+{
+  global.status.image = text_image (text, color.muted, font.normal);
+  show (status.sprite, status.image);
+  layout ();
+}
+
+mode = Plymouth.GetMode ();
+if (mode == "shutdown")
+  set_status ("Shutting down");
+else if (mode == "reboot")
+  set_status ("Restarting");
+else if (mode == "updates" || mode == "system-upgrade" || mode == "firmware-upgrade")
+  set_status ("Installing updates");
+else if (mode == "system-reset")
+  set_status ("Resetting the system");
+else
+  layout ();
+
+fun system_update_callback (progress)
+{
+  set_status ("Installing updates: " + Math.Int (progress) + "%");
+}
+
+Plymouth.SetSystemUpdateFunction (system_update_callback);
+
+#------------------------------------------------------------ password and question
+
+fun hide_dialog ()
+{
+  global.dialog.active = 0;
+  global.dialog.prompt_image = NULL;
+  global.dialog.answer_image = NULL;
+  global.dialog.caps = 0;
+  prompt.sprite.SetOpacity (0);
+  answer.sprite.SetOpacity (0);
+  entry.sprite.SetOpacity (0);
+  caps.sprite.SetOpacity (0);
+  for (i = 0; i < bullet.max; i++)
+    bullet.sprite[i].SetOpacity (0);
+  layout ();
+}
+
+fun show_prompt (text)
+{
+  global.dialog.active = 1;
+  global.dialog.prompt_image = text_image (text, color.text, font.normal);
+  show (prompt.sprite, dialog.prompt_image);
+  entry.sprite.SetOpacity (1);
+}
+
+fun display_password_callback (text, bullets)
+{
+  show_prompt (text);
+  global.dialog.secret = 1;
+  global.dialog.answer_image = NULL;
+  answer.sprite.SetOpacity (0);
+  # Long input shows as a full field; the count is not displayed.
+  for (i = 0; i < bullet.max; i++)
+    {
+      if (i < bullets)
+        bullet.sprite[i].SetOpacity (1);
+      else
+        bullet.sprite[i].SetOpacity (0);
+    }
+  update_caps ();
+  layout ();
+}
+
+fun display_question_callback (text, entry_text)
+{
+  show_prompt (text);
+  global.dialog.secret = 0;
+  for (i = 0; i < bullet.max; i++)
+    bullet.sprite[i].SetOpacity (0);
+  global.dialog.answer_image = text_image (entry_text, color.text, font.normal);
+  show (answer.sprite, dialog.answer_image);
+  update_caps ();
+  layout ();
+}
+
+fun display_normal_callback ()
+{
+  if (dialog.active)
+    hide_dialog ();
+}
+
+Plymouth.SetDisplayPasswordFunction (display_password_callback);
+Plymouth.SetDisplayQuestionFunction (display_question_callback);
+Plymouth.SetDisplayNormalFunction (display_normal_callback);
+
+#------------------------------------------------------------ Caps Lock
+
+fun update_caps ()
+{
+  if (Plymouth.GetCapslockState ())
+    local.on = 1;
+  else
+    local.on = 0;
+  if (on != dialog.caps)
+    {
+      global.dialog.caps = on;
+      caps.sprite.SetOpacity (on);
+    }
+}
+
+fun refresh_callback ()
+{
+  if (dialog.active)
+    update_caps ();
+}
+
+Plymouth.SetRefreshFunction (refresh_callback);
+
+#------------------------------------------------------------ messages
+
+fun render_messages ()
+{
+  local.text = "";
+  for (i = 0; i < messages.count; i++)
+    {
+      if (i > 0)
+        text += "\n";
+      text += messages.line[i];
+    }
+  global.messages.image = text_image (text, color.muted, font.small);
+  show (messages.sprite, messages.image);
+  layout ();
+}
+
+fun display_message_callback (text)
+{
+  if (text != "")
+    {
+      if (messages.count == messages.max)
+        {
+          for (i = 1; i < messages.max; i++)
+            global.messages.line[i - 1] = messages.line[i];
+          global.messages.count = messages.max - 1;
+        }
+      global.messages.line[messages.count] = text;
+      global.messages.count = messages.count + 1;
+      render_messages ();
+    }
+}
+
+fun hide_message_callback (text)
+{
+  local.kept = 0;
+  for (i = 0; i < messages.count; i++)
+    {
+      if (messages.line[i] != text)
+        {
+          global.messages.line[kept] = messages.line[i];
+          kept++;
+        }
+    }
+  global.messages.count = kept;
+  render_messages ();
+}
+
+Plymouth.SetDisplayMessageFunction (display_message_callback);
+Plymouth.SetHideMessageFunction (hide_message_callback);
+
+#------------------------------------------------------------ quit
+
+fun quit_callback ()
+{
+  hide_dialog ();
+}
+
+Plymouth.SetQuitFunction (quit_callback);

@@ -1,0 +1,11 @@
+# Rot XSETTINGS (@theme@, @mode@), served by the rot-xsettingsd user service.
+# GTK 3 applications follow these live; `rot theme` retargets the file and
+# sends xsettingsd SIGHUP.
+Net/ThemeName "@gtkTheme@"
+Net/IconThemeName "@iconTheme@"
+Gtk/CursorThemeName "@cursorTheme@"
+Gtk/CursorThemeSize @cursorSize@
+Gtk/FontName "@font@ @fontSize@"
+Xft/Antialias 1
+Xft/Hinting 1
+Xft/HintStyle "hintslight"

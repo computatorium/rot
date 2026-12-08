@@ -1,0 +1,22 @@
+# ANSI colours for light backgrounds, shared by every Rot theme in light
+# mode. "white" is a gray so that it stays visible on a white background.
+
+[colors.normal]
+black = "#000000"
+red = "#b3261e"
+green = "#1d6b2c"
+yellow = "#7a5300"
+blue = "#0b57a4"
+magenta = "#7d3699"
+cyan = "#0b6d72"
+white = "#6e6e6e"
+
+[colors.bright]
+black = "#4d4d4d"
+red = "#d0342c"
+green = "#258a38"
+yellow = "#946600"
+blue = "#1667c4"
+magenta = "#9645b8"
+cyan = "#0f878d"
+white = "#8a8a8a"

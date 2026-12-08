@@ -1,0 +1,14 @@
+# Rot @theme@, @mode@ mode, for i3status-rust (a complete theme file).
+# Warnings are a gray bar, critical states are inverted; every block also
+# carries a text label, so no state relies on colour alone.
+idle_bg = "@background@"
+idle_fg = "@text@"
+info_bg = "@background@"
+info_fg = "@text@"
+good_bg = "@background@"
+good_fg = "@text@"
+warning_bg = "@selection@"
+warning_fg = "@selectionText@"
+critical_bg = "@urgent@"
+critical_fg = "@urgentText@"
+separator = "native"

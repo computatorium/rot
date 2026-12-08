@@ -1,0 +1,34 @@
+# Rot @theme@, @mode@ mode, for mako: the complete configuration used when the
+# user has no ~/.config/mako/config. mako is started with
+# --config ~/.local/state/rot/theme/mako.conf, so `makoctl reload` after a
+# mode change reads the new target.
+font=@font@ @fontSize@
+background-color=@background@
+text-color=@text@
+border-color=@focused@
+progress-color=over @selection@
+border-size=1
+border-radius=0
+padding=8
+margin=8
+width=360
+max-visible=5
+max-icon-size=32
+default-timeout=8000
+anchor=top-right
+layer=overlay
+
+[urgency=low]
+border-color=@unfocused@
+text-color=@muted@
+
+# Critical notifications are inverted, thicker and stay until dismissed.
+[urgency=critical]
+background-color=@urgent@
+text-color=@urgentText@
+border-color=@urgent@
+border-size=2
+default-timeout=0
+
+[mode=do-not-disturb]
+invisible=1

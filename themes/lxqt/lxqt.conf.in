@@ -1,0 +1,7 @@
+[General]
+theme=system
+icon_theme=@iconTheme@
+palette_override=true
+
+[Qt]
+font="@font@,@fontSize@,-1,5,50,0,0,0,0,0"

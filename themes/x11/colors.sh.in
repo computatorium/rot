@@ -1,0 +1,20 @@
+# Rot session colours (@theme@, @mode@) for the rot-x11 helper scripts
+# (lock screen, root window, window-manager border colours). Sourced by
+# POSIX shells; colours are bare hex without "#".
+ROT_THEME=@theme@
+ROT_MODE=@mode@
+ROT_ICON_THEME='@iconTheme@'
+ROT_FONT='@font@'
+ROT_MONO_FONT='@monoFont@'
+ROT_FONT_SIZE=@fontSize@
+ROT_BACKGROUND=@hexBackground@
+ROT_TEXT=@hexText@
+ROT_FOCUSED=@hexFocused@
+ROT_UNFOCUSED=@hexUnfocused@
+ROT_SEPARATOR=@hexSeparator@
+ROT_SURFACE=@hexSurface@
+ROT_MUTED=@hexMuted@
+ROT_SELECTION=@hexSelection@
+ROT_SELECTION_TEXT=@hexSelectionText@
+ROT_URGENT=@hexUrgent@
+ROT_URGENT_TEXT=@hexUrgentText@

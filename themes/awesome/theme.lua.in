@@ -1,0 +1,89 @@
+-- Rot awesome theme (@theme@, @mode@).
+--
+-- Loaded by /etc/xdg/awesome/rc.lua from
+-- ~/.local/state/rot/theme/awesome-theme.lua; `rot theme` retargets the link
+-- and restarts awesome in place, which keeps every client and tag.
+
+local theme_assets = require("beautiful.theme_assets")
+local dpi = require("beautiful.xresources").apply_dpi
+
+local theme = {}
+
+theme.font = "@font@ @fontSize@"
+
+theme.bg_normal = "@background@"
+theme.bg_focus = "@focused@"
+theme.bg_urgent = "@urgent@"
+theme.bg_minimize = "@background@"
+theme.bg_systray = "@background@"
+
+theme.fg_normal = "@text@"
+theme.fg_focus = "@background@"
+theme.fg_urgent = "@urgentText@"
+theme.fg_minimize = "@muted@"
+
+theme.useless_gap = dpi(3)
+theme.gap_single_client = false
+theme.border_width = dpi(1)
+theme.border_normal = "@separator@"
+theme.border_focus = "@focused@"
+theme.border_marked = "@urgent@"
+
+theme.wibar_height = dpi(22)
+theme.wibar_bg = "@background@"
+theme.wibar_fg = "@text@"
+
+theme.taglist_bg_focus = "@focused@"
+theme.taglist_fg_focus = "@background@"
+theme.taglist_bg_occupied = "@background@"
+theme.taglist_fg_occupied = "@text@"
+theme.taglist_bg_empty = "@background@"
+theme.taglist_fg_empty = "@unfocused@"
+theme.taglist_bg_urgent = "@urgent@"
+theme.taglist_fg_urgent = "@urgentText@"
+
+-- The focused task is marked by the selection gray, not inversion, so that
+-- it stays distinct from the focused tag.
+theme.tasklist_bg_normal = "@background@"
+theme.tasklist_fg_normal = "@muted@"
+theme.tasklist_bg_focus = "@selection@"
+theme.tasklist_fg_focus = "@selectionText@"
+theme.tasklist_bg_urgent = "@urgent@"
+theme.tasklist_fg_urgent = "@urgentText@"
+theme.tasklist_bg_minimize = "@background@"
+theme.tasklist_fg_minimize = "@unfocused@"
+theme.tasklist_disable_icon = true
+theme.tasklist_plain_task_name = false
+
+theme.tooltip_bg = "@surface@"
+theme.tooltip_fg = "@text@"
+theme.tooltip_border_color = "@separator@"
+theme.tooltip_border_width = dpi(1)
+
+theme.menu_bg_normal = "@surface@"
+theme.menu_fg_normal = "@text@"
+theme.menu_bg_focus = "@selection@"
+theme.menu_fg_focus = "@selectionText@"
+theme.menu_border_color = "@separator@"
+theme.menu_border_width = dpi(1)
+theme.menu_height = dpi(20)
+theme.menu_width = dpi(160)
+
+theme.hotkeys_bg = "@background@"
+theme.hotkeys_fg = "@text@"
+theme.hotkeys_border_color = "@separator@"
+theme.hotkeys_modifiers_fg = "@muted@"
+theme.hotkeys_label_bg = "@selection@"
+theme.hotkeys_label_fg = "@selectionText@"
+theme.hotkeys_group_margin = dpi(12)
+
+local square = dpi(4)
+theme.taglist_squares_sel = theme_assets.taglist_squares_sel(square, "@background@")
+theme.taglist_squares_unsel = theme_assets.taglist_squares_unsel(square, "@text@")
+
+-- The root window is painted with this colour (no wallpaper image).
+theme.wallpaper_color = "@background@"
+
+theme.icon_theme = "@iconTheme@"
+
+return theme

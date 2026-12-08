@@ -1,0 +1,30 @@
+# Rot @theme@, @mode@ mode, for swaylock (long option names, one per line).
+# Passed with -C by rot-lock unless the user has their own swaylock config.
+# A wrong password fills the ring (inverted) and swaylock prints "Wrong", so
+# the state does not rely on colour.
+color=@hexBackground@
+font=@font@
+inside-color=@hexBackground@
+inside-clear-color=@hexBackground@
+inside-caps-lock-color=@hexBackground@
+inside-ver-color=@hexBackground@
+inside-wrong-color=@hexUrgent@
+ring-color=@hexUnfocused@
+ring-clear-color=@hexMuted@
+ring-caps-lock-color=@hexText@
+ring-ver-color=@hexText@
+ring-wrong-color=@hexUrgent@
+key-hl-color=@hexFocused@
+bs-hl-color=@hexMuted@
+caps-lock-key-hl-color=@hexFocused@
+caps-lock-bs-hl-color=@hexMuted@
+line-uses-inside
+separator-color=@hexBackground@
+text-color=@hexText@
+text-clear-color=@hexText@
+text-caps-lock-color=@hexText@
+text-ver-color=@hexText@
+text-wrong-color=@hexUrgentText@
+layout-bg-color=@hexBackground@
+layout-border-color=@hexUnfocused@
+layout-text-color=@hexText@

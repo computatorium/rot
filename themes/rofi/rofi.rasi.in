@@ -1,0 +1,96 @@
+/*
+ * Rot launcher and menu theme (@theme@, @mode@), used by rot-x11-launcher
+ * and rot-x11-menu through ~/.local/state/rot/theme/rofi.rasi.
+ */
+
+* {
+    font:             "@font@ @fontSize@";
+    background-color: transparent;
+    text-color:       @text@;
+    spacing:          0;
+}
+
+window {
+    width:            36em;
+    background-color: @background@;
+    border:           1px;
+    border-color:     @focused@;
+    padding:          0.5em;
+}
+
+mainbox {
+    spacing:  0.5em;
+    children: [ inputbar, message, listview ];
+}
+
+inputbar {
+    spacing:          0.5em;
+    padding:          0.4em 0.5em;
+    background-color: @surface@;
+    children:         [ prompt, entry ];
+}
+
+prompt {
+    text-color: @muted@;
+}
+
+entry {
+    text-color: @text@;
+}
+
+message {
+    padding:          0.4em 0.5em;
+    background-color: @surface@;
+}
+
+textbox {
+    text-color: @text@;
+}
+
+listview {
+    lines:        10;
+    fixed-height: false;
+    scrollbar:    false;
+    spacing:      1px;
+}
+
+element {
+    padding: 0.3em 0.5em;
+    spacing: 0.6em;
+}
+
+element.normal.normal, element.alternate.normal {
+    background-color: @background@;
+    text-color:       @text@;
+}
+
+element.normal.active, element.alternate.active {
+    background-color: @background@;
+    text-color:       @muted@;
+}
+
+element.normal.urgent, element.alternate.urgent {
+    background-color: @background@;
+    text-color:       @text@;
+}
+
+element.selected.normal, element.selected.active {
+    background-color: @selection@;
+    text-color:       @selectionText@;
+}
+
+element.selected.urgent {
+    background-color: @urgent@;
+    text-color:       @urgentText@;
+}
+
+element-icon {
+    size:             1.25em;
+    background-color: inherit;
+}
+
+element-text {
+    background-color: inherit;
+    text-color:       inherit;
+    vertical-align:   0.5;
+}

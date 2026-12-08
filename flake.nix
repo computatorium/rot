@@ -1,0 +1,182 @@
+{
+  description = "Rot: a minimal, extensible NixOS distribution for x86-64 UEFI PCs and Apple Silicon";
+
+  inputs = {
+    # One shared package graph for both platforms: stable NixOS 26.11
+    # ("Release NixOS 26.11", 2026-12-03). Advance only along nixos-26.11
+    # channel revisions; move to 27.05 before 26.11 support ends (2027-06-30).
+    nixpkgs.url = "github:NixOS/nixpkgs/dd3cfcafd3168dacca0c76edcb40f60247041ade";
+
+    # nixos-apple-silicon `main` is tested upstream against nixos-unstable.
+    # At these pins every Asahi package, toolchain and module input is
+    # identical on nixos-26.11; review each bump against 26.11 before taking
+    # it, and switch to a `release-26.11` branch if upstream publishes one.
+    apple-silicon = {
+      url = "github:nix-community/nixos-apple-silicon/63771ad9cbd476931681191c1b93cd9a8a497dc0";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+  };
+
+  outputs =
+    {
+      self,
+      nixpkgs,
+      apple-silicon,
+      ...
+    }:
+    let
+      inherit (nixpkgs) lib;
+
+      systems = [
+        "x86_64-linux"
+        "aarch64-linux"
+      ];
+      forAllSystems = f: lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
+
+      rotLib = import ./lib { inherit self nixpkgs apple-silicon; };
+    in
+    {
+      lib = rotLib;
+
+      # `default` is all of Rot as ordinary NixOS modules. rot.lib.mkSystem
+      # is only a convenience around nixpkgs.lib.nixosSystem; importing this
+      # module into any NixOS flake works the same (docs/vanilla-nixos.md).
+      nixosModules = {
+        default = {
+          imports = [
+            ./modules
+            apple-silicon.nixosModules.apple-silicon-support
+          ];
+          rot.release = rotLib.sourceInfo // {
+            inherit (rotLib.release) cache stateVersion;
+          };
+          rot.catalogJson = rotLib.catalogJson;
+          # `rot` in the Nix registry is the installed Rot release, so
+          # `nix flake init -t rot#project-shell` works offline and matches
+          # the system. (`nixpkgs` is registered by nixpkgs.flake.*.)
+          nix.registry.rot.flake = self;
+        };
+        installer = ./images/installer-common.nix;
+      };
+
+      nixosConfigurations = {
+        # Reference hosts. Real installations live in /etc/nixos and are
+        # generated from templates/host by rot-install.
+        pc = rotLib.mkSystem {
+          system = "x86_64-linux";
+          platform = "pc";
+          hostName = "pc";
+          modules = [ ./hosts/pc ];
+        };
+        macbook-pro-m1 = rotLib.mkSystem {
+          system = "aarch64-linux";
+          platform = "apple-silicon";
+          hostName = "macbook-pro-m1";
+          modules = [ ./hosts/macbook-pro-m1 ];
+        };
+
+        installer-pc = nixpkgs.lib.nixosSystem {
+          specialArgs = {
+            rotFlake = self;
+          };
+          modules = [
+            self.nixosModules.default
+            ./images/pc-iso.nix
+          ];
+        };
+        installer-apple = nixpkgs.lib.nixosSystem {
+          specialArgs = {
+            rotFlake = self;
+          };
+          modules = [
+            self.nixosModules.default
+            ./images/apple-iso.nix
+          ];
+        };
+      };
+
+      packages = forAllSystems (
+        pkgs:
+        let
+          rotPkgs = import ./pkgs { inherit pkgs; };
+        in
+        {
+          inherit (rotPkgs)
+            rot
+            rot-install
+            rot-unwrapped
+            rot-branding
+            rot-icons
+            rot-plymouth
+            rot-gtk-theme
+            rot-qt-colors
+            ;
+          default = rotPkgs.rot;
+          catalog = pkgs.writeText "rot-catalog.json" rotLib.catalogJson;
+          release-manifest = pkgs.callPackage ./release/manifest.nix {
+            inherit (rotLib) sourceInfo;
+            images = lib.filterAttrs (_: v: v != null) {
+              installer-pc =
+                if pkgs.stdenv.hostPlatform.system == "x86_64-linux" then
+                  self.nixosConfigurations.installer-pc.config.system.build.isoImage
+                else
+                  null;
+              installer-apple =
+                if pkgs.stdenv.hostPlatform.system == "aarch64-linux" then
+                  self.nixosConfigurations.installer-apple.config.system.build.isoImage
+                else
+                  null;
+            };
+          };
+        }
+        // lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") {
+          installer-pc = self.nixosConfigurations.installer-pc.config.system.build.isoImage;
+        }
+        // lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "aarch64-linux") {
+          installer-apple = self.nixosConfigurations.installer-apple.config.system.build.isoImage;
+        }
+      );
+
+      devShells = forAllSystems (pkgs: {
+        default = pkgs.mkShell {
+          packages = with pkgs; [
+            cargo
+            rustc
+            rustfmt
+            clippy
+            rust-analyzer
+            nixfmt
+            jq
+            resvg
+            git
+          ];
+        };
+      });
+
+      formatter = forAllSystems (pkgs: pkgs.nixfmt-tree);
+
+      templates = {
+        host = {
+          path = ./templates/host;
+          description = "Rot host configuration for /etc/nixos";
+        };
+        project-shell = {
+          path = ./templates/project-shell;
+          description = "Per-project development shell (direnv + nix develop)";
+          welcomeText = ''
+            # Project shell
+
+            Add the tools this project needs to `packages` in `flake.nix`, then
+            run `nix develop`, or `direnv allow` once to load the shell whenever
+            you enter this directory (direnv and nix-direnv come with Rot's
+            `development` group).
+
+            In a Git repository, track the new files first: `git add flake.nix .envrc`.
+            Commit `flake.lock` so everyone gets the same tools; `nix flake update`
+            moves the project to the system's current package set.
+          '';
+        };
+        default = self.templates.host;
+      };
+    };
+}

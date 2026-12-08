@@ -1,0 +1,117 @@
+/* Rot @theme@, @mode@ mode, for Waybar.
+ *
+ * Passed with -s ~/.local/state/rot/theme/waybar.css by rot-waybar; a mode
+ * change retargets the link and reloads Waybar (SIGUSR2). Every module has a
+ * text label, so states are also readable without colour: the active
+ * workspace is outlined, urgent items and critical levels are inverted,
+ * warnings are a gray bar.
+ */
+
+* {
+  font-family: "@font@", sans-serif;
+  font-size: @fontSize@pt;
+  min-height: 0;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  text-shadow: none;
+}
+
+window#waybar {
+  background-color: @background@;
+  color: @text@;
+  border-bottom: 1px solid @separator@;
+}
+
+tooltip {
+  background-color: @surface@;
+  border: 1px solid @separator@;
+}
+
+tooltip label {
+  color: @text@;
+}
+
+#workspaces button {
+  padding: 0 6px;
+  margin: 2px 1px;
+  color: @muted@;
+  background-color: transparent;
+  border: 1px solid transparent;
+}
+
+#workspaces button.active,
+#workspaces button.focused {
+  color: @text@;
+  border-color: @focused@;
+}
+
+#workspaces button.urgent {
+  color: @urgentText@;
+  background-color: @urgent@;
+  border-color: @urgent@;
+}
+
+#workspaces button:hover {
+  color: @selectionText@;
+  background-color: @selection@;
+}
+
+#window,
+#network,
+#wireplumber,
+#power-profiles-daemon,
+#backlight,
+#battery,
+#clock,
+#tray,
+#custom-power {
+  padding: 0 8px;
+  color: @text@;
+}
+
+#network,
+#wireplumber,
+#power-profiles-daemon,
+#backlight,
+#battery,
+#clock,
+#tray,
+#custom-power {
+  border-left: 1px solid @separator@;
+}
+
+#window {
+  color: @muted@;
+}
+
+#network.disconnected,
+#network.disabled,
+#wireplumber.muted {
+  color: @muted@;
+}
+
+#battery.warning:not(.charging) {
+  color: @selectionText@;
+  background-color: @selection@;
+}
+
+#battery.critical:not(.charging) {
+  color: @urgentText@;
+  background-color: @urgent@;
+}
+
+#tray > .needs-attention {
+  background-color: @urgent@;
+}
+
+#network:hover,
+#wireplumber:hover,
+#power-profiles-daemon:hover,
+#backlight:hover,
+#battery:hover,
+#clock:hover,
+#custom-power:hover {
+  color: @selectionText@;
+  background-color: @selection@;
+}

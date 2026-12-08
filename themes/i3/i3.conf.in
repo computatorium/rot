@@ -1,0 +1,37 @@
+# Rot i3 appearance (@theme@, @mode@): font, window colours and the bar.
+#
+# Included by /etc/i3/config from ~/.local/state/rot/theme/i3.conf. The bar's
+# status_command names the mode so that `i3-msg reload` after `rot theme`
+# restarts the status program with the new colours.
+
+font pango:@font@ @fontSize@
+
+# class                 border        background    text            indicator     child_border
+client.focused          @focused@     @focused@     @background@    @focused@     @focused@
+client.focused_inactive @unfocused@   @surface@     @text@          @unfocused@   @unfocused@
+client.unfocused        @separator@   @background@  @muted@         @separator@   @separator@
+client.urgent           @urgent@      @urgent@      @urgentText@    @urgent@      @urgent@
+client.placeholder      @background@  @background@  @text@          @background@  @background@
+client.background       @background@
+
+bar {
+    id rot
+    status_command $rot_status @mode@
+    font pango:@font@ @fontSize@
+    position top
+    separator_symbol "|"
+    tray_padding 2
+
+    colors {
+        background @background@
+        statusline @text@
+        separator  @separator@
+
+        # class            border        background    text
+        focused_workspace  @focused@     @focused@     @background@
+        active_workspace   @unfocused@   @surface@     @text@
+        inactive_workspace @background@  @background@  @muted@
+        urgent_workspace   @urgent@      @urgent@      @urgentText@
+        binding_mode       @urgent@      @urgent@      @urgentText@
+    }
+}

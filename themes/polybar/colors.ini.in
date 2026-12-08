@@ -1,0 +1,18 @@
+; Rot status bar colours and font (@theme@, @mode@).
+;
+; Included by the bspwm profile's polybar configuration through
+; $ROT_POLYBAR_COLORS (~/.local/state/rot/theme/polybar-colors.ini).
+; polybar re-reads it when `rot theme` sends SIGUSR1.
+
+[colors]
+background = @background@
+foreground = @text@
+focused = @focused@
+focused-text = @background@
+unfocused = @unfocused@
+muted = @muted@
+separator = @separator@
+surface = @surface@
+urgent = @urgent@
+urgent-text = @urgentText@
+font = @font@:size=@fontSize@;2

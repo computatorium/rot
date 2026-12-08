@@ -1,0 +1,26 @@
+# Rot @theme@, @mode@ mode, for fuzzel. Included from
+# /etc/xdg/fuzzel/fuzzel.ini through ~/.local/state/rot/theme/fuzzel.ini;
+# read on every launch, so a mode change needs no reload.
+[main]
+font=@font@:size=@fontSize@
+icon-theme=@iconTheme@
+
+[colors]
+# Entries in secondary text, typed matches in full text colour; the selected
+# row is a gray bar, not a colour.
+background=@hexBackground@ff
+text=@hexMuted@ff
+prompt=@hexText@ff
+placeholder=@hexUnfocused@ff
+input=@hexText@ff
+match=@hexText@ff
+selection=@hexSelection@ff
+selection-text=@hexSelectionText@ff
+selection-match=@hexSelectionText@ff
+counter=@hexUnfocused@ff
+border=@hexFocused@ff
+
+[border]
+width=1
+radius=0
+selection-radius=0
