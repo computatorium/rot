@@ -288,7 +288,18 @@ impl Default for BootChoices {
 
 pub const TIMEOUTS: [u32; 7] = [0, 1, 2, 3, 5, 10, 30];
 
+/// Seconds the boot menu waits when other systems share the computer: time to pick one.
+pub const SHARED_TIMEOUT: u32 = 5;
+
 impl BootChoices {
+    /// The boot menu timeout: the chosen one, or the default for this installation.
+    pub fn timeout(&self, shared: bool) -> u32 {
+        match (self.timeout_explicit, shared) {
+            (false, true) => SHARED_TIMEOUT,
+            _ => self.timeout,
+        }
+    }
+
     pub fn splash(&self) -> bool {
         self.splash.unwrap_or(true)
     }

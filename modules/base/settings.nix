@@ -6,11 +6,11 @@
 #
 #   {
 #     "desktop": "sway",
-#     "appearance": { "theme": "rot-minimal", "mode": "dark" },
+#     "appearance": { "theme": "rot", "palette": "rot-minimal", "accent": "palette", "mode": "dark" },
 #     "boot": { "splash": true },
 #     "hardware": { "machine": "apple-j293", "nvidia": "none", "laptop": true },
 #     "groups": { "office": { "enable": true } },
-#     "foreign": { "packages": { "arch": [ "spotify" ] } },
+#     "foreign": { "packages": { "arch": [ "spotify" ] }, "repos": { "ubuntu": [ "ppa:o/n" ] } },
 #     "packages": [ "ripgrep", "kdePackages.kate" ]
 #   }
 #
@@ -70,6 +70,14 @@ let
   leaves = {
     desktop = oneOf (builtins.attrNames catalog.desktops);
     "appearance.theme" = oneOf (builtins.attrNames catalog.themes);
+    "appearance.palette" = {
+      check = builtins.isString;
+      expect = ''a palette id, for example "rot-minimal" (`rot theme list`)'';
+    };
+    "appearance.accent" = {
+      check = builtins.isString;
+      expect = ''"palette", an accent name such as "blue", or a "#rrggbb" colour'';
+    };
     "appearance.mode" = oneOf [
       "dark"
       "light"
@@ -89,6 +97,15 @@ let
         && lib.all (l: builtins.isList l && lib.all builtins.isString l) (builtins.attrValues v);
       expect = ''an object of package-name lists, for example { "arch": [ "spotify" ] }'';
     };
+    "foreign.repos" = {
+      check =
+        v:
+        builtins.isAttrs v
+        && lib.all (
+          l: builtins.isList l && lib.all (r: builtins.isString r || builtins.isAttrs r) l
+        ) (builtins.attrValues v);
+      expect = ''an object of repository lists, for example { "ubuntu": [ "ppa:owner/name" ] }'';
+    };
     packages = {
       check = v: builtins.isList v && lib.all isAttrPath v;
       expect = ''a list of Nixpkgs attribute names, for example [ "ripgrep", "kdePackages.kate" ]'';
@@ -97,7 +114,7 @@ let
   // lib.mapAttrs' (id: _: lib.nameValuePair "groups.${id}.enable" bool) catalog.groups;
 
   leafNames = builtins.attrNames leaves;
-  allowed = "desktop, appearance.theme, appearance.mode, boot.splash, hardware.machine, hardware.nvidia, hardware.laptop, groups.<id>.enable (id: ${lib.concatStringsSep ", " (builtins.attrNames catalog.groups)}), foreign.packages.<distro>, packages";
+  allowed = "desktop, appearance.theme, appearance.palette, appearance.accent, appearance.mode, boot.splash, hardware.machine, hardware.nvidia, hardware.laptop, groups.<id>.enable (id: ${lib.concatStringsSep ", " (builtins.attrNames catalog.groups)}), foreign.packages.<distro>, foreign.repos.<distro>, packages";
 
   pathOf = lib.splitString ".";
   present = name: lib.hasAttrByPath (pathOf name) settings;
@@ -163,10 +180,11 @@ in
     description = ''
       Structured settings file (rot.json) with explicit Rot choices, edited
       by `rot set`, `rot group` and `rot pkg`. Its keys mirror options under
-      `rot`: `desktop`, `appearance.theme`, `appearance.mode`,
+      `rot`: `desktop`, `appearance.theme`, `appearance.palette`,
+      `appearance.accent`, `appearance.mode`,
       `boot.splash`, `hardware.machine`, `hardware.nvidia`,
       `hardware.laptop`, `groups.<id>.enable` and
-      `foreign.packages.<distro>`. Each present key is an ordinary
+      `foreign.packages.<distro>`, `foreign.repos.<distro>`. Each present key is an ordinary
       definition of that option, so setting the same option in a .nix file
       as well is a conflict. `packages`, written by `rot install`, lists
       Nixpkgs attribute names added to `environment.systemPackages`.
@@ -210,6 +228,8 @@ in
       desktop = setting "desktop";
       appearance = {
         theme = setting "appearance.theme";
+        palette = setting "appearance.palette";
+        accent = setting "appearance.accent";
         mode = setting "appearance.mode";
       };
       boot.splash = setting "boot.splash";
@@ -220,6 +240,7 @@ in
       };
       groups = lib.mapAttrs (id: _: { enable = setting "groups.${id}.enable"; }) catalog.groups;
       foreign.packages = setting "foreign.packages";
+      foreign.repos = setting "foreign.repos";
     };
   };
 }

@@ -1,5 +1,5 @@
 /*
- * Rot launcher and menu theme (@theme@, @mode@), used by rot-x11-launcher
+ * Rot launcher and menu theme (@palette@, @mode@), used by rot-x11-launcher
  * and rot-x11-menu through ~/.local/state/rot/theme/rofi.rasi.
  */
 

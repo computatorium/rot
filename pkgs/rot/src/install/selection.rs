@@ -32,6 +32,9 @@ pub struct Selection {
     pub explicit: BTreeMap<String, bool>,
     pub theme: Option<String>,
     pub mode: Option<Mode>,
+    /// Palette and accent of the `rot` theme when they differ from the defaults.
+    pub palette: Option<String>,
+    pub accent: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -151,6 +154,8 @@ impl Selection {
             explicit: BTreeMap::new(),
             theme: None,
             mode: None,
+            palette: None,
+            accent: None,
         }
     }
 

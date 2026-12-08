@@ -24,6 +24,7 @@ let
 
   themeLib = import ../../../themes/lib.nix { inherit lib pkgs; };
   inherit (cfg.appearance) theme mode;
+  look = themeLib.look cfg.appearance;
 
   # Every login manager module of the pinned Nixpkgs that can start a
   # graphical session.
@@ -103,8 +104,8 @@ in
       # configured by cinnamon.nix.
       (lib.mkIf (xdm.lightdm.enable && theme != "native") (
         let
-          n = themeLib.names theme mode;
-          p = themeLib.palette.${theme}.${mode};
+          n = themeLib.names look mode;
+          p = themeLib.roles look mode;
         in
         {
           services.xserver.displayManager.lightdm = {
@@ -112,7 +113,7 @@ in
             greeters.gtk = {
               theme = {
                 name = lib.mkDefault n.gtkTheme;
-                package = lib.mkDefault cfg.packages.rot-gtk-theme;
+                package = lib.mkDefault (cfg.packages.rot-gtk-theme.override { appearance = cfg.appearance; });
               };
               iconTheme = {
                 name = lib.mkDefault n.iconTheme;

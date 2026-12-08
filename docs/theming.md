@@ -1,99 +1,151 @@
 # Theming
 
-Rot's look comes from one data file, a handful of build-time packages and
-each desktop's own settings mechanism. Nothing is generated at login, no
+Rot's look comes from a palette, an accent, a handful of build-time packages
+and each desktop's own settings mechanism. Nothing is generated at login, no
 service runs for it, and switching between light and dark needs neither root
 nor a rebuild.
 
 ```nix
-# /etc/nixos/rot.nix
-rot.appearance.theme = "rot-minimal";   # or "rot-contrast", "native"
-rot.appearance.mode  = "dark";          # default for new sessions, login screen, boot splash
-rot.boot.splash      = true;            # Plymouth splash (text boot when false)
+# /etc/nixos/rot.nix (or rot.json: appearance.theme/palette/accent/mode)
+rot.appearance.theme   = "rot";          # or "native": the desktop's own look
+rot.appearance.palette = "rot-minimal";  # rot-contrast, or any base16/base24 scheme
+rot.appearance.accent  = "palette";      # a named accent (blue, teal, ...) or "#rrggbb"
+rot.appearance.mode    = "dark";         # default for new sessions, login screen, boot splash
+rot.boot.splash        = true;           # Plymouth splash (text boot when false)
 ```
 
-## Palette
+The same from the command line (builds and stages the next boot like
+`rot set`; `--now` switches at once, `--dry-run` only shows the change):
 
-`assets/palette.nix` is plain data. Every theme and mode has the same keys.
+```
+rot theme list [--mode dark|light]     rot theme search <term>...
+rot theme show                         rot theme set gruvbox --accent orange --mode dark
+rot theme dark | light | toggle        (your session only, at once)
+```
 
-| Token | Minimal dark | Minimal light | Contrast dark | Contrast light | Used for |
-|---|---|---|---|---|---|
-| `background` | `#000000` | `#ffffff` | `#000000` | `#ffffff` | windows, bars, splash |
-| `text` | `#ffffff` | `#000000` | `#ffffff` | `#000000` | text |
-| `focused` | `#ffffff` | `#000000` | `#ffffff` | `#000000` | focused border |
-| `unfocused` | `#777777` | `#888888` | `#aaaaaa` | `#555555` | unfocused border, field outlines |
-| `separator` | `#333333` | `#cccccc` | `#666666` | `#888888` | lines between areas |
-| `surface` | `#111111` | `#f2f2f2` | `#141414` | `#f0f0f0` | header bars, menus, popovers, fields |
-| `muted` | `#aaaaaa` | `#555555` | `#cccccc` | `#333333` | secondary text, inactive titles |
-| `selection` | `#444444` | `#c4c4c4` | `#555555` | `#b0b0b0` | selected rows |
-| `selectionText` | `#ffffff` | `#000000` | `#ffffff` | `#000000` | text on `selection` |
-| `urgent` | `#ffffff` | `#000000` | `#ffffff` | `#000000` | urgent/destructive (inverted) |
-| `urgentText` | `#000000` | `#ffffff` | `#000000` | `#ffffff` | text on `urgent` |
+## Palettes
 
-`font` is Inter, `monoFont` JetBrains Mono, `fontSize` 10 (points).
+A palette is a base16 colour set (base24 for a curated few) in a dark
+and/or light variant. Rot ships:
 
-Contrast against `background` (WCAG 2): `text`, `muted` and `selectionText`
-(on `selection`) are at least 4.5:1. `unfocused` is a non-text indicator and
-at least 3:1 (rot-minimal light `#888888` is 3.5:1, every other `unfocused`
-is at least 4.5:1); `separator` is decorative.
+- `rot-minimal` (the default): black, white and gray;
+- `rot-contrast`: Rot Minimal with stronger separators, borders and secondary
+  text, for low-contrast panels and projectors;
+- every scheme of [tinted-theming](https://github.com/tinted-theming/schemes)
+  (MIT), pinned in `themes/palettes/schemes.json` with its revision and
+  licence. Schemes that are the dark and light variants of one family share
+  an id (`gruvbox`, `solarized`, `catppuccin` = mocha/latte, `rose-pine` =
+  rose-pine/dawn, ...). Given an original scheme slug, the error names the
+  palette and mode to use (`gruvbox-dark-hard` → `gruvbox-hard`, mode dark).
 
-State is never colour alone: urgent and active states are also shown by
-inversion, weight or a text label, so the grayscale palette stays readable.
+`bash themes/palettes/update.sh <revision>` regenerates the JSON from a
+tinted-theming revision. `generate.py` rejects a scheme whose file name and
+slug differ, which lacks a colour or a name, has a malformed colour, or whose
+declared variant disagrees with its colours.
 
-## Presets
+A palette with only one variant offers only that mode: `rot.appearance.mode`
+must match it (the assertion names the palette's mode and similar palettes
+of the other mode), `rot theme dark|light` refuses the other mode, and the
+other mode's theme directory is a link to the present one, so a stale user
+link still shows the palette.
 
-| Preset | What it is |
-|---|---|
-| `rot-minimal` | Black, white and gray; thin borders, plain backgrounds, Rot icons over Papirus. The default for every graphical profile. |
-| `rot-contrast` | Rot Minimal with stronger separators, borders and secondary text, for low-contrast panels and projectors. |
-| `native` | The desktop's original appearance and icons. Light and dark still switch, through the desktop's own setting. |
+`/etc/rot/palettes.json` lists every palette variant and the named accents
+on every Rot system, installer images included:
 
-With a Rot preset, both Rot presets in both modes are installed, so
-`rot theme` switches modes without a rebuild. With `native`, none of the Rot
-theme packages (`rot-gtk-theme`, `rot-qt-colors`, `rot-icons` and Papirus)
-are installed.
+```json
+{ "default": {"palette": "rot-minimal", "accent": "palette"},
+  "palettes": [{"id", "scheme", "name", "author", "source", "variant",
+                "license", "accent", "colors": {"base00" ... "base0F"}}],
+  "accents": [{"id", "name", "color"}],
+  "schemes": {"repository", "rev", "license", "licenseFile"} }
+```
+
+An id appears once per variant. `accent` is the palette's own accent.
+
+## Roles
+
+Templates use roles derived from the palette (`themes/palettes/default.nix`):
+
+| Role | base16 | Used for |
+|---|---|---|
+| `background` | base00 | windows, bars, splash |
+| `surface` | base01 | header bars, menus, popovers, fields |
+| `selection`, `separator` | base02 | selected rows (the accent when one is chosen), lines |
+| `unfocused` | base03 | unfocused borders, outlines |
+| `muted` | base04, made readable | secondary text |
+| `text` | base05 | text |
+| `urgent` / `warning` / `success` | base08 / base0A / base0B | states, with a readable `*Text` |
+| `accent` = `focused` | base0D, or the chosen accent | focused borders, active workspace, launcher matches, cursor, GTK/Qt accent |
+| `accentText` | | text on the accent: whichever of background/text (else black/white) reads best, at least 4.5:1 where possible |
+| `accentFg` | | the accent made readable as text on the background |
+
+Rot's own palettes set every role exactly (gray selection, inverted urgent
+states), so Rot Minimal looks as before. `font` is Inter, `monoFont`
+JetBrains Mono, `fontSize` 10 (points).
+
+Terminals (foot, Alacritty, the Linux console) take ANSI 0–15 from the
+palette by the tinted-theming mapping (0 base00, 1 base08, 2 base0B, 3 base0A,
+4 base0D, 5 base0E, 6 base0C, 7 base05, 8 base03, bright colours from base12–
+base17 when present, else the normal ones, 15 base07); their cursor is the
+accent and their selection the `selection` role. Rot's own palettes keep the
+gray console ramp.
+
+GNOME's `accent-color` takes the named accent, or for a palette or hex
+accent the nearest of GNOME's nine (slate for grays).
+
+The configuration warns when the accent has less than 3:1 contrast against
+the background; `rot doctor` checks text, accent and text-on-accent contrast
+of the running system.
 
 ## What gets built
 
-All of this is produced at build time from the palette:
+All of this is produced at build time for the configured palette and accent:
 
 | Package | Contents |
 |---|---|
-| `rot-gtk-theme` | GTK themes `Rot-Minimal`, `Rot-Minimal-Dark`, `Rot-Contrast`, `Rot-Contrast-Dark`: adw-gtk3 with only its named colours redefined (GTK 3 and GTK 4 `gtk-4.0/` stylesheets), plus xfwm4, Openbox and Metacity/Marco window decorations. |
-| `rot-qt-colors` | KDE colour schemes `RotMinimalDark` ... `RotContrastLight`, qt5ct/qt6ct colour files `Rot-*-*.conf`, LXQt palettes `Rot-*-*`. |
+| `rot-gtk-theme` | GTK themes `Rot` and `Rot-Dark`: adw-gtk3 with only its named colours redefined (GTK 3 and GTK 4 `gtk-4.0/` stylesheets), plus xfwm4, Openbox and Metacity/Marco window decorations. |
+| `rot-qt-colors` | KDE colour schemes `RotDark`/`RotLight`, qt5ct/qt6ct colour files `Rot-Dark.conf`/`Rot-Light.conf`, LXQt palettes `Rot-Dark`/`Rot-Light`. |
 | `rot-icons` | Icon themes `Rot-Dark` and `Rot-Light` (below). |
 | `rot-branding` | Logo mark, wordmark and lockup as SVG (black, white) and PNG exports. |
-| `rot-plymouth` | Plymouth themes `rot` (dark) and `rot-light`. |
+| `rot-plymouth` | Plymouth themes `rot` (dark) and `rot-light`, in the palette's colours. |
+
+Names do not depend on the palette, so names stored in user settings stay
+valid when the palette changes; a palette change is a rebuild.
 
 Desktop profiles render their own small configuration templates (window
 manager colours, bar styles, ...) with `themes/lib.nix`, which substitutes
-`@token@` placeholders: every palette key, `@hexKey@` without `#`, and the
-names `@gtkTheme@`, `@iconTheme@`, `@cursorTheme@`, `@kdeColors@`,
-`@qtColors@`, `@colorScheme@`, `@mode@`, `@theme@`. An unknown placeholder
-fails the build.
+`@token@` placeholders: every role, `@hexRole@` without `#`, `@base00@` ...,
+`@ansi0@` ... `@ansi15@`, the names `@gtkTheme@`, `@iconTheme@`,
+`@cursorTheme@`, `@kdeColors@`, `@qtColors@`, `@colorScheme@`, and `@mode@`,
+`@theme@`, `@palette@`, `@accentName@`. An unknown placeholder fails the
+build.
 
 Shared defaults (`modules/appearance`) for every graphical profile:
 
 - fonts Inter, JetBrains Mono, DejaVu and Noto Color Emoji, and fontconfig
   defaults (sans: Inter; monospace: JetBrains Mono). Noto Sans/Serif (most
   other scripts) and Noto Sans CJK come with the `appearance-extras` group;
-- with a Rot preset, the Rot theme packages above (installed by the
-  appearance module; desktops add only what their own settings need);
-- GTK theme, icon theme, cursor (Adwaita, 24 px), colour scheme and fonts as
-  system dconf defaults (`org.gnome.desktop.interface`) and in
+- with the rot theme, the theme packages above (installed by the appearance
+  module; desktops add only what their own settings need);
+- GTK theme, icon theme, cursor (Adwaita, 24 px), colour scheme, accent and
+  fonts as system dconf defaults (`org.gnome.desktop.interface`) and in
   `/etc/xdg/gtk-3.0/settings.ini` and `/etc/xdg/gtk-4.0/settings.ini`;
 - outside Plasma and LXQt, Qt applications use the GTK 3 platform theme and
   so follow the GTK theme, icons and fonts;
-- the Linux console uses a gray ramp instead of the 16 colours (all
-  profiles, both modes; not with `native`).
+- the Linux console uses the palette's 16 colours (all profiles, the system
+  mode; not with `native`);
+- `/etc/rot/appearance.json` and `<generation>/rot/appearance.json` record
+  theme, palette, accent, modes and the resolved roles; `rot theme show`,
+  `rot get` and `rot doctor` read them.
 
 Each desktop overrides what its own settings system owns: Plasma uses the
-KDE colour schemes, LXQt its palettes, Xfce xfconf, and so on.
+KDE colour schemes (through two Look-and-Feel packages, `org.rot.dark` and
+`org.rot.light`), LXQt its palettes, Xfce xfconf, and so on.
 
 ## How switching works
 
 ```
-/etc/rot/theme -> theme tree of the active desktop for rot.appearance.theme
+/etc/rot/theme -> theme tree of the active desktop
                   /etc/rot/theme/dark/...  /etc/rot/theme/light/...
 ~/.local/state/rot/theme -> /etc/rot/theme/<mode>     (per user)
 ~/.config/rot/appearance.conf     mode=dark | mode=light
@@ -104,16 +156,21 @@ KDE colour schemes, LXQt its palettes, Xfce xfconf, and so on.
   replaced.
 - `rot theme light|dark|toggle` writes `appearance.conf` and runs
   `/etc/rot/theme-apply <mode>` inside your session. That program belongs to
-  the desktop profile: it retargets the link and uses the desktop's own
-  mechanism (gsettings/dconf, `swaymsg reload`,
-  `plasma-apply-colorscheme`, `xfconf-query`, `i3-msg reload`, ...).
+  the desktop profile: it checks that the palette has the mode, retargets
+  the link and uses the desktop's own mechanism (gsettings/dconf,
+  `swaymsg reload`, `plasma-apply-lookandfeel`, `xfconf-query`,
+  `i3-msg reload`, ...).
+- `rot theme set` (or `rot set palette|accent`) changes rot.json and builds
+  a new generation; the theme files keep their names and paths, so sessions
+  pick the new colours up at their next reload or login.
 - Window-manager configurations include files from
   `~/.local/state/rot/theme/`, never from a store path, so a reload is
   enough.
-- GTK 4/libadwaita applications follow the `color-scheme` setting live; GTK 3
-  applications follow the GTK theme name live where a settings daemon or
-  the portal is running; Qt 6 applications using the GTK 3 platform theme
-  follow live, Qt 5 applications on their next start.
+- GTK 4/libadwaita applications follow the `color-scheme` and
+  `accent-color` settings live; GTK 3 applications follow the GTK theme name
+  live where a settings daemon or the portal is running; Qt 6 applications
+  using the GTK 3 platform theme follow live, Qt 5 applications on their
+  next start.
 - The login screen and boot splash use `rot.appearance.mode` only. A user
   switch never rebuilds the initrd.
 
@@ -185,12 +242,12 @@ A theme pack is an ordinary package plus, optionally, a catalog entry:
 2. For an optional extra, add it to the `appearance-extras` group
    (`modules/groups/appearance-extras.nix`); it then appears in each
    desktop's own appearance settings.
-3. For a full preset selectable with `rot.appearance.theme`, add an entry to
-   `themes` in `catalog.nix` (with `modes` and `desktops`), a palette entry
-   in `assets/palette.nix` if it is palette-driven, names in
-   `themes/lib.nix` (`names`), and the per-desktop files in each
-   supported profile's theme tree. Profiles that do not support it leave it
-   out of their `themes` list; the option's assertion then rejects it there.
+3. A new colour set is a palette, not a theme: add it to tinted-theming
+   upstream, or to `assets/palette.nix` next to Rot's own (every role must
+   be set). A full preset selectable with `rot.appearance.theme` needs an
+   entry in `themes` in `catalog.nix` (with `modes` and `desktops`), names
+   in `themes/lib.nix` (`names`), and the per-desktop files in each
+   supported profile's theme tree.
 
 ## What cannot be recoloured
 
@@ -198,8 +255,11 @@ Rot themes what the toolkits and desktops expose. Some things keep their own
 colours:
 
 - libadwaita applications: their colours are part of the library; they
-  follow light/dark and the accent colour (Rot sets `slate`, the gray
-  accent), not the GTK theme.
+  follow light/dark and the accent colour (the nearest of GNOME's nine
+  accents), not the GTK theme.
+- GNOME Console and the terminals of Plasma, Xfce, MATE, Cinnamon and LXQt
+  keep their own colour schemes; foot and Alacritty (the lean profiles)
+  follow the palette.
 - Applications with their own themes or embedded web UIs (Firefox and
   Thunderbird content, Electron and Chromium applications, LibreOffice
   documents, Steam, games, Flatpak applications using their own runtime

@@ -1,182 +1,108 @@
-# Installing Rot on an Apple Silicon Mac
+# Installing Rot on a Mac with Apple silicon
 
-Rot runs on Apple Silicon Macs supported by Asahi Linux. Its machine
-profiles cover the M1 models listed in [hardware.md](hardware.md); the first
-target is the 13-inch MacBook Pro (M1, 2020). Hardware support comes from
-Asahi Linux through nixos-apple-silicon; check the
+Rot installs beside macOS on Macs with Apple silicon that Asahi Linux
+supports; [hardware.md](hardware.md) lists the models Rot has machine
+profiles for, and the
 [Asahi feature support pages](https://asahilinux.org/docs/platform/feature-support/overview/)
-for what works on your model.
+say what works on each. macOS stays installed and starts as before. Back up
+macOS first.
 
-macOS stays installed and bootable. Rot lives next to it on the internal
-SSD:
+You need macOS 13.5 or later, an administrator account, and room for Rot
+(30 GB at least) while macOS keeps 40 GB free.
 
-```
-iBootSystemContainer | macOS (APFS) | Rot stub (APFS, 2.5 GB) | EFI - Rot (FAT32) | Rot (ext4 or LUKS2) | RecoveryOSContainer
-                                      \-------- Asahi installer --------/   \-- rot-install --/
-```
+## One command
 
-The Asahi installer creates the boot stub and the EFI system partition
-(ESP) of this installation; `rot-install` creates the Linux partition in the
-free space that remains. Nothing else on the disk is touched.
-
-**Damaging the first or last partition or the partition table can make the
-Mac unbootable until it is restored from another computer with
-[idevicerestore](https://github.com/libimobiledevice/idevicerestore).**
-Back up macOS before you start.
-
-You need:
-
-- macOS 13.5 or later, logged in as an administrator (the Asahi installer
-  accepts 12.3 or later only in its expert mode);
-- at least 30 GB of free space in macOS for Rot, on top of the space
-  macOS keeps for itself (the Asahi installer leaves macOS at least 38 GB
-  free);
-- a USB stick of at least 4 GB that may be erased (a USB-C stick or an
-  adapter);
-- a network connection: Wi-Fi works in the installer once the firmware
-  from step 1 is in place.
-
-## 1. Prepare the Mac with the Asahi installer (in macOS)
-
-Open Terminal in macOS and run:
+In macOS, open Terminal and run the command from Rot's website (`<site>` is
+its address):
 
 ```
-curl https://alx.sh | sh
+curl -fsSL https://<site>/install | sh
 ```
 
-1. Enter your macOS administrator password. Do not enable expert mode.
-2. If there is no free space yet, choose **`r` Resize an existing partition
-   to make space for a new OS** and enter the new size of macOS (the space
-   given up is for Rot; 1 GB here is 1,000,000,000 bytes). Resizing takes
-   several minutes; do not use the Mac meanwhile.
-3. Choose **`f` Install an OS into free space**, then
-   **UEFI environment only**.
-4. Give it the name `Rot` (this name appears in the boot picker). Accept
-   the suggested size: the UEFI environment takes only the stub and the
-   ESP, and the rest of the free space stays free for Rot.
-5. Enter your password when asked, wait for the default boot volume to be
-   set, read the final instructions and press Enter to shut down.
+1. **It looks, and changes nothing.** You see a short plan: the Mac, macOS,
+   other systems already on the disk (left untouched), and how much room
+   Rot gets. By default Rot uses free space if there is enough; otherwise
+   macOS keeps what it uses plus 60 GB (at least half the disk) and Rot
+   gets the rest. Type another size for macOS, such as `300GB`, to change
+   it.
+2. **You press Enter.** It downloads Rot and the Asahi Linux installer (the
+   tool that sets up booting for Linux on Apple silicon) and checks both
+   against the SHA-256 values built into the command.
+3. **The Asahi Linux installer resizes macOS and sets up booting.** It
+   offers only Rot. The plan shows the answers to its questions; usually:
+   `r` and the size from the plan to make room, then `f`, `1`, and Enter
+   twice. It then asks for your macOS password.
+4. **One restart to authorize Rot.** As the installer explains: shut down,
+   wait 25 seconds, press and hold the power button until "Loading startup
+   options" appears, choose Rot, and follow the prompts (your macOS
+   password; allow the custom boot object). This is how Apple requires the
+   Mac's owner to approve another system.
+5. **Rot's first start** asks for your name and password, language,
+   keyboard, desktop and look, then starts the desktop.
 
-Owner authorization (in macOS recovery):
+To see the plan and stop: `curl -fsSL https://<site>/install | sh -s -- --dry-run`.
 
-6. Wait 25 seconds after the Mac is off. Then press **and hold** the power
-   button until "Loading startup options..." appears.
-7. Choose **Rot** in the volume list. A "macOS Recovery" dialog appears
-   briefly; if asked to select a volume to recover, choose your normal
-   macOS volume and authenticate with your macOS credentials.
-8. Follow the prompts of the Asahi step that opens: enter your macOS
-   administrator password, agree to set a custom boot object and to put
-   this boot volume into permissive security mode, and enter your
-   administrator user name and password again. This is the machine owner's
-   authorization Apple requires to boot anything other than macOS.
-9. Restart when asked. The Mac starts into U-Boot (Asahi and U-Boot logos).
-   Hold the power button to shut it down.
-
-If you end up in a boot loop or are told macOS needs to be reinstalled, shut
-down fully, boot macOS (hold the power button and choose it), run the Asahi
-installer again and choose **`p` Repair an incomplete installation**.
-
-The Asahi installer also copied the Mac's peripheral firmware (Wi-Fi,
-Bluetooth, camera and similar, which Apple does not allow to be
-redistributed) into `vendorfw/` on the new ESP. Rot loads it from there at
-every boot; it is never copied into the Nix store or an image.
-
-## 2. Write the installer to a USB stick
-
-Download `rot-<version>-apple-silicon-aarch64-linux.iso` and `SHA256SUMS`
-from the same release. In macOS:
+## Dual boot
 
 ```
-shasum -a 256 rot-<version>-apple-silicon-aarch64-linux.iso
+iBoot system | macOS | Rot boot stub (2.5 GB) | Rot EFI | Rot root | macOS recovery
 ```
 
-Compare the value with the line in `SHA256SUMS`. Then find the stick with
-`diskutil list` (an `external, physical` disk; replace `N`, everything on it
-is erased):
+The Mac starts Rot by default after installation. To start macOS, shut
+down, press and hold the power button until the startup options appear,
+choose macOS and Continue. To change the default, hold Option while
+choosing and pick "Always Use", or use System Settings > General > Startup
+Disk in macOS.
 
-```
-diskutil unmountDisk /dev/diskN
-sudo dd if=rot-<version>-apple-silicon-aarch64-linux.iso of=/dev/rdiskN bs=4m
-diskutil eject /dev/diskN
-```
-
-On Linux, use `dd ... of=/dev/sdX bs=4M conv=fsync oflag=direct
-status=progress`. Write the image to the whole device; file-copying tools
-such as unetbootin do not work.
-
-## 3. Boot the installer from U-Boot
-
-1. With the Mac off, plug in the stick (and a network cable or adapter if
-   you do not use Wi-Fi). Press the power button normally.
-2. U-Boot starts the stick by itself while the internal disk has no
-   installed system. Otherwise, press a key when U-Boot offers to stop
-   autoboot, then run:
-
-   ```
-   bootmenu -e
-   ```
-
-   press an arrow key quickly so it does not continue automatically, select
-   `USB 0` and press Enter. If no `USB 0` entry is listed, press Escape, run
-   `usb reset`, and try `bootmenu -e` again. As a last resort:
-   `setenv boot_targets "usb" ; setenv bootmeths "efi" ; boot`.
-3. The installer's boot menu starts the Rot installer after a few seconds.
-
-If the volume label `rot-<version>-apple` is not found during boot, write the
-image again with `dd` to the whole device, or try another port or stick.
-
-## 4. Use rot-install
-
-The installer starts on the first console; see
-[install-pc.md](install-pc.md#4-use-rot-install) for the screens. On a
-Retina display, choose a larger text size first. Wi-Fi uses iwd through
-NetworkManager; choose a network in the installer or run `nmtui` on another
-console (Alt+F2).
-
-Storage differs from a PC:
-
-- The installer identifies this installation's ESP from
-  `/proc/device-tree/chosen/asahi,efi-system-partition`, which m1n1 sets
-  for the OS you booted. It shows that partition and refuses to continue if
-  it is missing.
-- The Linux partition is created only in the free space that the Asahi
-  installer left after the ESP. The review screen shows its exact range and
-  every existing partition, which stays untouched. There is no whole-disk
-  option for the internal SSD.
-- The ESP is mounted at `/boot` and never formatted. Only boot files are
-  written to it (`EFI/`, `loader/`, the kernels and initrds of generations,
-  and the m1n1 payload `m1n1/boot.bin` with its recovery copies, see
-  [recovery.md](recovery.md#apple-silicon-m1n1-payload)). `vendorfw/` and
-  everything else on it are kept.
-- Encryption (LUKS2) works as on PCs; the passphrase is asked for in the
-  initrd with the internal keyboard.
-
-The machine profile (for example MacBook Pro 13-inch M1) is detected from
-the device tree and sets the laptop features and the Retina scale of the
-built-in display.
-
-## 5. First boot and dual boot
-
-After installation the Mac starts Rot by default. To start macOS, shut down,
-then press and hold the power button until the boot picker appears, select
-macOS and choose Continue. To change the default, select the system, hold
-Option and choose Always Use.
-
-See [install-pc.md](install-pc.md#5-first-boot) for the `rot` commands.
+The Asahi Linux installer copies the Mac's peripheral firmware (Wi-Fi,
+Bluetooth, camera and others, which Apple does not allow to be
+redistributed) to Rot's EFI partition, and Rot loads it from there.
 
 ## Keeping firmware and m1n1 current
 
-- After a macOS update, refresh the peripheral firmware package: in macOS
-  run `curl https://alx.sh | sh`, choose **Rebuild vendor firmware
-  package**, select the Rot installation, then quit and restart. Rot loads
-  the new files at the next boot; no rebuild is needed.
-- The Asahi kernel, m1n1 payload and U-Boot are part of Rot and are updated
-  with `rot update`.
-- The first-stage m1n1 in the boot stub belongs to the Asahi installer. Its
-  **Upgrade m1n1 on an existing OS** option is needed only when Rot's
-  release notes say so.
+- After a macOS update, refresh Rot's copy of the firmware: in macOS run
+  `curl -fsSL https://<site>/install | sh -s -- --maintain` and choose `v`.
+  Rot loads the new files at its next start.
+- The Asahi kernel, m1n1 and U-Boot are part of Rot and update with
+  `rot update`. The first-stage m1n1 in the boot stub is updated with the
+  same `--maintain` command, option `m`, only when Rot's release notes say
+  so.
 
-Removing Rot means deleting its stub APFS container, its ESP and its Linux
-partition, then growing the macOS container into the free space. Follow the
-Asahi Linux partitioning documentation for the exact `diskutil` commands:
-a mistake there can make the Mac unbootable.
+## If something fails
+
+- Every stop before the Asahi Linux installer starts says that nothing was
+  changed. Downloads resume when you run the command again.
+- If the installation was interrupted, or the Mac loops at startup or says
+  macOS must be reinstalled: shut down fully, start macOS (hold the power
+  button and choose it), run the command with `--maintain` and choose `p`
+  to finish the installation.
+- If there is not enough room, the plan says how much to free in macOS.
+  Old Time Machine snapshots and a pending macOS update can block resizing
+  even when space looks free.
+- The Asahi Linux installer's log is `installer.log` in the download
+  folder, which the message names.
+- [recovery.md](recovery.md) covers repairing an installed Rot.
+
+## Removing Rot
+
+**A mistake here can make the Mac unbootable until it is restored from
+another Mac.** First make macOS the default (System Settings > General >
+Startup Disk). Then, in Terminal, find Rot's partitions with
+`diskutil list`: the 2.5 GB APFS container named Rot, then its EFI
+partition and its Linux partition. Never delete the first (`Apple_APFS_ISC`)
+or the last (`Apple_APFS_Recovery`) partition. With your own identifiers:
+
+```
+diskutil apfs deleteContainer disk0sN      # Rot's 2.5 GB stub container
+diskutil eraseVolume free free disk0sN     # Rot's EFI partition
+diskutil eraseVolume free free disk0sN     # Rot's Linux partition
+diskutil apfs resizeContainer disk0s2 0    # give the space back to macOS
+```
+
+The resize can make Terminal seem frozen for a few minutes. The
+[Asahi Linux partitioning cheatsheet](https://asahilinux.org/docs/sw/partitioning-cheatsheet/)
+explains each command and what to do if the resize fails.
+
+## After installing
+
+See [install-pc.md](install-pc.md#after-installing) for the `rot` commands.

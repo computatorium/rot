@@ -1,4 +1,4 @@
-# Rot panel for Openbox (@theme@, @mode@).
+# Rot panel for Openbox (@palette@, @mode@).
 #
 # Read by the rot-tint2 user service from ~/.local/state/rot/theme/tint2rc;
 # `rot theme` retargets the link and sends tint2 SIGUSR1 to re-read it. The

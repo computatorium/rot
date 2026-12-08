@@ -1,4 +1,4 @@
-# Rot session colours (@theme@, @mode@) for the rot-x11 helper scripts
+# Rot session colours (@palette@, @mode@) for the rot-x11 helper scripts
 # (lock screen, root window, window-manager border colours). Sourced by
 # POSIX shells; colours are bare hex without "#".
 ROT_THEME=@theme@

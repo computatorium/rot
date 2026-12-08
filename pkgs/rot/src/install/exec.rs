@@ -14,12 +14,12 @@ use crate::install::network::{self, NetStatus};
 use crate::install::preflight::{
     self, NIX_FEATURES, Preflight, PreflightInput, mapper_open, mounts_under,
 };
-use crate::install::probe::Probe;
+use crate::install::probe::{Probe, RunMode};
 use crate::install::state::InstallState;
-use crate::install::storage::{self, MNT, MNT_BOOT, Mode, SUDO};
+use crate::install::storage::{self, MNT, MNT_BOOT, MNT_EFI, Mode, Plan, SUDO};
 
 pub enum Job {
-    Probe,
+    Probe(RunMode),
     Network,
     Preflight(Box<PreflightInput>),
     Install(Box<InstallJob>),
@@ -30,17 +30,25 @@ pub enum Job {
 pub struct InstallJob {
     pub pre: Preflight,
     pub user: String,
+    pub full_name: String,
     /// Login password; empty to leave passwords to the configuration.
     pub password: Secret,
     pub passphrase: Secret,
     pub offline: bool,
     /// Only open, mount, deploy, set the password and finish.
     pub retry: bool,
+    /// First start: keep the running system, only add the user and save the configuration.
+    pub later: bool,
 }
+
+/// Where the running system's settings live on a first start.
+pub const ETC_NIXOS: &str = "/etc/nixos";
+const SW: &str = "/run/current-system/sw/bin";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
     Recheck,
+    Shrink,
     Partition,
     Encrypt,
     Format,
@@ -49,6 +57,8 @@ pub enum Step {
     Config,
     Check,
     Deploy,
+    Entries,
+    Account,
     Password,
     Finish,
 }
@@ -57,6 +67,7 @@ impl Step {
     pub fn id(self) -> &'static str {
         match self {
             Step::Recheck => "recheck",
+            Step::Shrink => "shrink",
             Step::Partition => "partition",
             Step::Encrypt => "encrypt",
             Step::Format => "format",
@@ -65,6 +76,8 @@ impl Step {
             Step::Config => "config",
             Step::Check => "check",
             Step::Deploy => "deploy",
+            Step::Entries => "entries",
+            Step::Account => "account",
             Step::Password => "password",
             Step::Finish => "finish",
         }
@@ -73,6 +86,7 @@ impl Step {
     pub fn label(self) -> &'static str {
         match self {
             Step::Recheck => "Check the disks again",
+            Step::Shrink => "Shrink a file system",
             Step::Partition => "Create partitions",
             Step::Encrypt => "Set up encryption",
             Step::Format => "Create file systems",
@@ -81,6 +95,8 @@ impl Step {
             Step::Config => "Write the configuration",
             Step::Check => "Check the host flake",
             Step::Deploy => "Install the system",
+            Step::Entries => "Add the other systems to the boot menu",
+            Step::Account => "Create the user account",
             Step::Password => "Set the login password",
             Step::Finish => "Unmount and finish",
         }
@@ -90,7 +106,7 @@ impl Step {
     pub fn deploy_phase(self) -> bool {
         matches!(
             self,
-            Step::Check | Step::Deploy | Step::Password | Step::Finish
+            Step::Check | Step::Deploy | Step::Entries | Step::Password | Step::Finish
         )
     }
 }
@@ -154,8 +170,8 @@ fn worker_loop(rx: Receiver<Job>, events: Sender<AppEvent>, log: Log, cancel: Ca
     for job in rx {
         cancel.reset();
         match job {
-            Job::Probe => {
-                let probe = Probe::run(&cancel);
+            Job::Probe(run_mode) => {
+                let probe = Probe::run(&cancel, run_mode);
                 for p in &probe.problems {
                     log.line(&format!("probe: {p}"));
                 }
@@ -258,7 +274,21 @@ fn path_env() -> String {
 }
 
 pub fn steps_for(job: &InstallJob) -> Vec<Step> {
-    let plan = &job.pre.plan;
+    let Some(plan) = &job.pre.plan else {
+        let mut v = vec![Step::Config];
+        if job.later || !job.pre.apply {
+            v.push(Step::Account);
+        } else {
+            v.push(Step::Deploy);
+        }
+        if !job.password.is_empty() {
+            v.push(Step::Password);
+        }
+        if job.later {
+            v.retain(|s| *s != Step::Config);
+        }
+        return v;
+    };
     let mut v = Vec::new();
     if job.retry {
         if plan.root.luks.is_some() {
@@ -267,13 +297,16 @@ pub fn steps_for(job: &InstallJob) -> Vec<Step> {
         v.push(Step::Mount);
     } else {
         v.push(Step::Recheck);
+        if plan.resize.is_some() {
+            v.push(Step::Shrink);
+        }
         if !plan.new_parts.is_empty() {
             v.push(Step::Partition);
         }
         if plan.root.luks.is_some() {
             v.push(Step::Encrypt);
         }
-        if plan.root.format || plan.esp.format_volid.is_some() {
+        if plan.root.format || plan.esp.format_volid.is_some() || plan.xboot.is_some() {
             v.push(Step::Format);
         }
         v.push(Step::Mount);
@@ -288,6 +321,9 @@ pub fn steps_for(job: &InstallJob) -> Vec<Step> {
         v.push(Step::Check);
     }
     v.push(Step::Deploy);
+    if !plan.chainload.is_empty() {
+        v.push(Step::Entries);
+    }
     if !job.user.is_empty() && !job.password.is_empty() {
         v.push(Step::Password);
     }
@@ -304,10 +340,10 @@ fn install(
     let ctx = Ctx { log, cancel, emit };
     let steps = steps_for(job);
     emit(WorkerMsg::Steps(steps.clone()));
-    let plan = &job.pre.plan;
-    let mut state = match (job.retry, InstallState::load()) {
-        (true, Some(s)) => s,
-        _ => InstallState {
+    let tracked = job.pre.plan.is_some();
+    let mut state = match (&job.pre.plan, job.retry, InstallState::load()) {
+        (Some(_), true, Some(s)) => s,
+        (Some(plan), _, _) => InstallState {
             version: 1,
             started: now(),
             host: job.pre.deploy.attr.clone(),
@@ -316,17 +352,22 @@ fn install(
             encrypted: plan.root.luks.is_some(),
             ..InstallState::default()
         },
+        (None, _, _) => InstallState::default(),
     };
-    if let Err(e) = state.save() {
+    if tracked && let Err(e) = state.save() {
         ctx.say(format!(
             "warning: could not save the installer state: {e:#}"
         ));
     }
     log.line(&format!(
-        "installing {} ({} mode, retry: {})",
+        "installing {} ({}, retry: {}, later: {})",
         job.pre.deploy.attr,
-        plan.mode.name(),
-        job.retry
+        job.pre
+            .plan
+            .as_ref()
+            .map_or("first start", |p| p.mode.name()),
+        job.retry,
+        job.later
     ));
     for &step in &steps {
         if cancel.is_cancelled() {
@@ -349,7 +390,7 @@ fn install(
                         StepStatus::Skipped
                     },
                 ));
-                if let Err(e) = state.mark(step.id()) {
+                if tracked && let Err(e) = state.mark(step.id()) {
                     ctx.say(format!(
                         "warning: could not save the installer state: {e:#}"
                     ));
@@ -368,17 +409,38 @@ fn install(
             }
         }
     }
-    state.finished = true;
-    let _ = state.save();
+    if tracked {
+        state.finished = true;
+        let _ = state.save();
+    }
     Ok(())
 }
 
 fn run_step(step: Step, job: &InstallJob, ctx: &Ctx<'_>, state: &mut InstallState) -> Result<bool> {
-    let plan = &job.pre.plan;
+    let Some(plan) = &job.pre.plan else {
+        return running_step(step, job, ctx);
+    };
     match step {
         Step::Recheck => {
             storage::recheck(plan, ctx.cancel)?;
             ctx.say("The disks match the reviewed plan.");
+            Ok(true)
+        }
+        Step::Shrink => {
+            let r = plan
+                .resize
+                .as_ref()
+                .context("nothing to shrink in this plan")?;
+            state.formatted = true;
+            state.save()?;
+            for (cmd, confirm) in storage::shrink_cmds(r)? {
+                let cmd = if confirm {
+                    cmd.stdin_bytes(b"y\n".to_vec())
+                } else {
+                    cmd
+                };
+                ctx.run(cmd, &format!("shrinking {}", r.part))?;
+            }
             Ok(true)
         }
         Step::Partition => {
@@ -388,7 +450,7 @@ fn run_step(step: Step, job: &InstallJob, ctx: &Ctx<'_>, state: &mut InstallStat
                 ctx.run(cmd, "partitioning")?;
             }
             let disk = plan.part_disk.clone().context("no disk to partition")?;
-            wait_for_partitions(job, &disk, ctx)?;
+            wait_for_partitions(plan, &disk, ctx)?;
             Ok(true)
         }
         Step::Encrypt => {
@@ -441,7 +503,20 @@ fn run_step(step: Step, job: &InstallJob, ctx: &Ctx<'_>, state: &mut InstallStat
                     storage::wipe_cmd(&plan.esp.device)?,
                     "clearing old signatures",
                 )?;
-                ctx.run(storage::mkfs_esp_cmd(&plan.esp.device, volid)?, "mkfs.vfat")?;
+                ctx.run(
+                    storage::mkfs_vfat_cmd(&plan.esp.device, storage::ESP_LABEL, volid)?,
+                    "mkfs.vfat",
+                )?;
+                did = true;
+            }
+            if let Some(x) = &plan.xboot {
+                state.formatted = true;
+                state.save()?;
+                ctx.run(storage::wipe_cmd(&x.device)?, "clearing old signatures")?;
+                ctx.run(
+                    storage::mkfs_vfat_cmd(&x.device, storage::XBOOT_LABEL, &x.volid)?,
+                    "mkfs.vfat",
+                )?;
                 did = true;
             }
             if plan.root.format {
@@ -469,27 +544,28 @@ fn run_step(step: Step, job: &InstallJob, ctx: &Ctx<'_>, state: &mut InstallStat
         }
         Step::Mount => {
             let mounted = mounts_under(MNT);
-            let root_mounted = mounted.iter().any(|m| m == MNT);
-            let boot_mounted = mounted.iter().any(|m| m == MNT_BOOT);
-            if root_mounted && boot_mounted {
-                ctx.say("The target is already mounted.");
-                return Ok(false);
-            }
-            if !root_mounted {
-                ctx.run(
-                    Cmd::tool("install")?
-                        .args(["-d", "-m", "0755", MNT])
-                        .elevate(SUDO),
-                    "creating the mount point",
-                )?;
-            }
-            for (i, cmd) in storage::mount_cmds(plan)?.into_iter().enumerate() {
-                if (i == 0 && root_mounted) || (i == 2 && boot_mounted) {
+            let mut did = false;
+            for (target, cmds) in storage::mount_cmds(plan)? {
+                if mounted.iter().any(|m| m == target) {
                     continue;
                 }
-                ctx.run(cmd, "mounting the target")?;
+                if target == MNT {
+                    ctx.run(
+                        Cmd::tool("install")?
+                            .args(["-d", "-m", "0755", MNT])
+                            .elevate(SUDO),
+                        "creating the mount point",
+                    )?;
+                }
+                for cmd in cmds {
+                    ctx.run(cmd, "mounting the target")?;
+                }
+                did = true;
             }
-            Ok(true)
+            if !did {
+                ctx.say("The target is already mounted.");
+            }
+            Ok(did)
         }
         Step::Boot => {
             let current = format!("{MNT_BOOT}/m1n1/boot.bin");
@@ -577,6 +653,28 @@ fn run_step(step: Step, job: &InstallJob, ctx: &Ctx<'_>, state: &mut InstallStat
             ctx.run(cmd.elevate(SUDO).own_process_group(), "nixos-install")?;
             Ok(true)
         }
+        Step::Entries => {
+            let dir = format!("{MNT_EFI}/loader/entries");
+            ctx.run(
+                Cmd::tool("install")?
+                    .args(["-d", "-m", "0700", dir.as_str()])
+                    .elevate(SUDO),
+                "creating the boot entry directory",
+            )?;
+            for l in &plan.chainload {
+                let path = format!("{dir}/{}", storage::chainload_entry_name(l));
+                ctx.say(format!("Writing {path}"));
+                ctx.run(
+                    Cmd::tool("install")?
+                        .args(["-m", "0600", "/dev/stdin", path.as_str()])
+                        .stdin_bytes(storage::chainload_entry(l).into_bytes())
+                        .elevate(SUDO),
+                    "writing a boot menu entry",
+                )?;
+            }
+            Ok(true)
+        }
+        Step::Account => bail!("this step only runs on a first start"),
         Step::Password => {
             let passwd = std::fs::read_to_string(format!("{MNT}/etc/passwd"))
                 .context("reading the installed system's /etc/passwd")?;
@@ -615,6 +713,68 @@ fn run_step(step: Step, job: &InstallJob, ctx: &Ctx<'_>, state: &mut InstallStat
     }
 }
 
+/// Steps of a first start, which configure the running system.
+fn running_step(step: Step, job: &InstallJob, ctx: &Ctx<'_>) -> Result<bool> {
+    match step {
+        Step::Config => write_config(job, ctx),
+        Step::Deploy => {
+            let target = format!("{}#{}", job.pre.deploy.flake, job.pre.deploy.attr);
+            let mut cmd = Cmd::tool("nixos-rebuild")?
+                .env("PATH", path_env())
+                .args(["switch", "--flake"])
+                .arg(&target);
+            if job.offline {
+                cmd = cmd.args(["--option", "substituters", ""]);
+            }
+            ctx.run(cmd.own_process_group(), "nixos-rebuild switch")?;
+            Ok(true)
+        }
+        Step::Account => {
+            if user_exists("", &job.user)? {
+                ctx.say(format!("The user {} already exists.", job.user));
+                return Ok(false);
+            }
+            let groups = std::fs::read_to_string("/etc/group").unwrap_or_default();
+            let wanted: Vec<&str> = ["wheel", "networkmanager"]
+                .into_iter()
+                .filter(|g| groups.lines().any(|l| l.starts_with(&format!("{g}:"))))
+                .collect();
+            let mut cmd = Cmd::tool(&format!("{SW}/useradd"))?.arg("-m");
+            if !job.full_name.is_empty() {
+                cmd = cmd.args(["-c", job.full_name.as_str()]);
+            }
+            if !wanted.is_empty() {
+                cmd = cmd.args(["-G", wanted.join(",").as_str()]);
+            }
+            ctx.run(cmd.arg(&job.user), "useradd")?;
+            Ok(true)
+        }
+        Step::Password => {
+            if !user_exists("", &job.user)? {
+                bail!("the system has no user named {}", job.user);
+            }
+            ctx.say(format!(
+                "Setting the password of {} (on standard input)",
+                job.user
+            ));
+            let line = Secret::new(format!("{}:{}\n", job.user, job.password.expose()));
+            ctx.run(
+                Cmd::tool(&format!("{SW}/chpasswd"))?.stdin_secret(line),
+                "setting the password",
+            )?;
+            Ok(true)
+        }
+        other => bail!("{} does not apply to a first start", other.label()),
+    }
+}
+
+fn user_exists(root: &str, user: &str) -> Result<bool> {
+    let passwd = std::fs::read_to_string(format!("{root}/etc/passwd"))
+        .with_context(|| format!("reading {root}/etc/passwd"))?;
+    let prefix = format!("{user}:");
+    Ok(passwd.lines().any(|l| l.starts_with(&prefix)))
+}
+
 fn settle(ctx: &Ctx<'_>) -> Result<()> {
     ctx.run(
         Cmd::tool("udevadm")?
@@ -626,8 +786,7 @@ fn settle(ctx: &Ctx<'_>) -> Result<()> {
 }
 
 /// The kernel and udev must know new partitions before anything refers to their PARTUUID.
-fn wait_for_partitions(job: &InstallJob, disk: &str, ctx: &Ctx<'_>) -> Result<()> {
-    let plan = &job.pre.plan;
+fn wait_for_partitions(plan: &Plan, disk: &str, ctx: &Ctx<'_>) -> Result<()> {
     let missing = || -> Vec<String> {
         plan.new_parts
             .iter()
@@ -639,6 +798,8 @@ fn wait_for_partitions(job: &InstallJob, disk: &str, ctx: &Ctx<'_>) -> Result<()
     if missing().is_empty() {
         return Ok(());
     }
+    // The kernel keeps the old table of a disk that has mounted partitions (installing next
+    // to the running system); partx updates the changed partitions one by one.
     ctx.say("Asking the kernel to re-read the partition table");
     ctx.run(
         Cmd::tool("partx")?.args(["-u", disk]).elevate(SUDO),
@@ -656,9 +817,14 @@ fn wait_for_partitions(job: &InstallJob, disk: &str, ctx: &Ctx<'_>) -> Result<()
 }
 
 fn write_config(job: &InstallJob, ctx: &Ctx<'_>) -> Result<bool> {
-    let etc = format!("{MNT}/etc");
-    let nixos = format!("{MNT}/etc/nixos");
-    if job.pre.plan.mode == Mode::Recovery
+    let root = if job.pre.plan.is_some() { MNT } else { "" };
+    let etc = format!("{root}/etc");
+    let nixos = format!("{root}/etc/nixos");
+    if job
+        .pre
+        .plan
+        .as_ref()
+        .is_some_and(|p| p.mode == Mode::Recovery)
         && ctx.test(
             Cmd::tool("test")?
                 .args(["-e", nixos.as_str()])

@@ -1,4 +1,4 @@
-# Rot notification colours and font (@theme@, @mode@).
+# Rot notification colours and font (@palette@, @mode@).
 #
 # Loaded by the dunst user service after /etc/xdg/dunst/dunstrc (behaviour
 # and geometry) and before ~/.config/dunst/dunstrc (personal overrides).

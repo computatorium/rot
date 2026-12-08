@@ -13,7 +13,8 @@
   --line: #e4e4e4;
   --grid: #f0f0f0;
   --accent: #c43c2c;
-  --accent-soft: rgb(196 60 44 / 0.12);
+  --accent-soft: rgb(196 60 44 / 0.09);
+  --select: rgb(196 60 44 / 0.24);
   --shadow: 0 1px 2px rgb(0 0 0 / 0.06), 0 28px 64px -28px rgb(0 0 0 / 0.35);
   --sans: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, "Cascadia Mono", Consolas, "Liberation Mono", monospace;
@@ -31,6 +32,7 @@
     --grid: #121212;
     --accent: #f07a68;
     --accent-soft: rgb(240 122 104 / 0.14);
+    --select: rgb(240 122 104 / 0.36);
     --shadow: 0 0 0 1px rgb(255 255 255 / 0.04), 0 28px 80px -24px rgb(0 0 0 / 0.9);
   }
 }
@@ -38,7 +40,7 @@
 @supports (color: color-mix(in oklch, red, blue)) {
   :root {
     --accent: oklch(0.56 0.19 var(--hue));
-    --accent-soft: oklch(0.56 0.19 var(--hue) / 0.12);
+    --accent-soft: oklch(0.56 0.19 var(--hue) / 0.09);
     --line: color-mix(in oklch, var(--fg) 11%, var(--bg));
     --grid: color-mix(in oklch, var(--fg) 5%, var(--bg));
   }
@@ -85,7 +87,7 @@ body::before {
   mask-image: radial-gradient(ellipse 60% 55% at 50% 42%, #000 20%, transparent 100%);
 }
 
-::selection { background: var(--accent); color: var(--bg); }
+::selection { background: var(--select); color: var(--fg); }
 
 main, footer {
   width: min(100% - 2.5rem, 52rem);
@@ -107,6 +109,7 @@ a:hover { background-size: 100% 1px; }
 }
 
 code { font-family: var(--mono); font-size: 0.875em; }
+.nobr { white-space: nowrap; }
 
 .sr-only {
   position: absolute;
@@ -152,9 +155,9 @@ code { font-family: var(--mono); font-size: 0.875em; }
   position: relative;
   display: flex;
   align-items: center;
-  gap: 0.9rem;
+  gap: clamp(0.6rem, 2.5vw, 0.9rem);
   max-width: 100%;
-  padding: 0.95rem 1.1rem 0.95rem 1.25rem;
+  padding: 0.95rem clamp(0.85rem, 3vw, 1.1rem) 0.95rem clamp(0.9rem, 3.5vw, 1.25rem);
   border: 1px solid transparent;
   border-radius: 12px;
   background:
@@ -165,7 +168,7 @@ code { font-family: var(--mono); font-size: 0.875em; }
   transition: transform 0.3s var(--ease), box-shadow 0.3s;
 }
 .cmd code {
-  font-size: clamp(0.8125rem, 2.9vw, 1.1875rem);
+  font-size: clamp(0.75rem, 3.1vw, 1.1875rem);
   letter-spacing: -0.01em;
   overflow-wrap: anywhere;
   user-select: all;
@@ -174,7 +177,7 @@ code { font-family: var(--mono); font-size: 0.875em; }
 .cmd .prompt {
   align-self: flex-start;
   color: var(--accent);
-  font: 600 clamp(0.8125rem, 2.9vw, 1.1875rem)/1.6 var(--mono);
+  font: 600 clamp(0.75rem, 3.1vw, 1.1875rem)/1.6 var(--mono);
   user-select: none;
   -webkit-user-select: none;
 }
@@ -199,6 +202,8 @@ code { font-family: var(--mono); font-size: 0.875em; }
 @supports (color: color-mix(in oklch, red, blue)) {
   .cmd:not(:hover, :focus-visible, [data-copied]) { --arc: color-mix(in oklch, var(--accent) 60%, var(--line)); }
 }
+
+.install { display: flex; flex-direction: column; align-items: center; max-width: 100%; }
 
 .caption {
   max-width: 34rem;
@@ -275,16 +280,16 @@ code { font-family: var(--mono); font-size: 0.875em; }
 }
 .files .version { color: var(--muted); text-align: right; }
 
-.files ul { margin: 0; padding: 0; list-style: none; }
+.files > ul { margin: 0; padding: 0; list-style: none; }
 
-.files li {
+.files > ul > li {
   position: relative;
   display: grid;
   gap: 0.25rem 1rem;
   padding: 1rem 0;
   border-bottom: 1px solid var(--line);
 }
-.files li::before {
+.files > ul > li::before {
   content: "";
   position: absolute;
   inset: -1px auto -1px -1rem;
@@ -293,11 +298,11 @@ code { font-family: var(--mono); font-size: 0.875em; }
   transform: scaleY(0);
   transition: transform 0.35s var(--ease);
 }
-.files li:hover::before { transform: scaleY(1); }
+.files > ul > li:hover::before { transform: scaleY(1); }
 .files .pending { display: block; color: var(--muted); font-size: 0.875rem; }
 .files .pending::before { content: none; }
 
-.files li > a { font: 500 0.875rem/1.5 var(--mono); overflow-wrap: anywhere; justify-self: start; }
+.files > ul > li > a { font: 500 0.875rem/1.5 var(--mono); overflow-wrap: anywhere; justify-self: start; }
 .size {
   color: var(--muted);
   font: 0.8125rem/1.6 var(--mono);
@@ -349,7 +354,7 @@ code { font-family: var(--mono); font-size: 0.875em; }
 .sha[data-copied]::after { opacity: 1; transform: none; }
 
 @container (min-width: 36rem) {
-  .files li { grid-template-columns: 1fr auto; padding-block: 1.1rem; }
+  .files > ul > li { grid-template-columns: 1fr auto; padding-block: 1.1rem; }
   .size { text-align: right; }
 }
 
@@ -390,6 +395,7 @@ code { font-family: var(--mono); font-size: 0.875em; }
 .usb li + li { margin-top: 0.6rem; }
 .usb li::marker { font: 0.75rem var(--mono); }
 .usb li > code { color: var(--fg); overflow-wrap: anywhere; }
+.usb .alt { margin: 0.75rem 0 0; }
 .cmd.small { margin-top: 0.5rem; padding: 0.6rem 0.8rem; border-radius: 9px; }
 .cmd.small code { font-size: 0.8125rem; color: var(--fg); }
 
@@ -407,7 +413,10 @@ footer p { margin: 0; }
 /* Motion */
 
 @media (hover: hover) {
-  .cmd:hover { --edge: color-mix(in srgb, var(--fg) 22%, var(--bg)); }
+  .cmd:hover { --edge: var(--muted); }
+  @supports (color: color-mix(in oklch, red, blue)) {
+    .cmd:hover { --edge: color-mix(in oklch, var(--fg) 22%, var(--bg)); }
+  }
   .cmd:hover .icon { stroke: var(--fg); }
   .shot img { transition: transform 0.6s var(--ease), box-shadow 0.6s var(--ease); }
 }
@@ -415,15 +424,12 @@ footer p { margin: 0; }
 @media (prefers-reduced-motion: no-preference) {
   html { scroll-behavior: smooth; }
 
-  .hero > * { animation: rise 0.9s var(--ease) both; }
-  .cmd { animation: spin 3.2s linear infinite paused; }
-  .hero > .cmd { animation: rise 0.9s 0.16s var(--ease) both, spin 3.2s linear infinite paused; }
+  .hero > * { animation: rise 0.9s var(--ease) backwards; }
   .hero > :nth-child(2) { animation-delay: 0.08s; }
   .hero > :nth-child(3) { animation-delay: 0.16s; }
   .hero > :nth-child(4) { animation-delay: 0.24s; }
-  .hero > :nth-child(5) { animation-delay: 0.32s; }
-  .mark .gem { animation: gem 1.1s 0.15s var(--ease) both; }
-  .hero .cmd code { animation: wipe 0.9s 0.35s var(--ease) both; }
+  .mark .gem { animation: gem 1.1s 0.15s var(--ease) backwards; }
+  .hero .cmd code { animation: wipe 0.9s 0.35s var(--ease) backwards; }
 
   body::after {
     content: "";
@@ -437,18 +443,18 @@ footer p { margin: 0; }
   }
 
   @media (hover: hover) {
-    .cmd:hover { animation-play-state: running; }
+    .cmd:hover { animation: spin 3.2s linear infinite; }
     .shot:hover img { transform: translateY(-4px); }
   }
 
   @supports (animation-timeline: view()) {
     .shot {
-      animation: tilt linear both;
+      animation: tilt 1ms linear both;
       animation-timeline: view();
       animation-range: entry 0% cover 45%;
     }
-    .files li {
-      animation: fade linear both;
+    .files > ul > li {
+      animation: fade 1ms linear both;
       animation-timeline: view();
       animation-range: entry 0% entry 100%;
     }
@@ -474,7 +480,7 @@ footer p { margin: 0; }
   to { --spin: 360deg; }
 }
 @keyframes tilt {
-  from { opacity: 0.4; transform: perspective(1400px) rotateX(16deg) scale(0.94); }
+  from { opacity: 0.55; transform: perspective(1400px) rotateX(16deg) scale(0.94); }
 }
 @keyframes fade {
   from { opacity: 0; transform: translateY(0.5rem); }
@@ -482,5 +488,5 @@ footer p { margin: 0; }
 
 @media (forced-colors: active) {
   .cmd { border-color: CanvasText; }
-  .files li::before, body::before, body::after { display: none; }
+  .files > ul > li::before, body::before, body::after { display: none; }
 }

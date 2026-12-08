@@ -12,6 +12,7 @@ mod generations;
 mod lockfile;
 mod nix;
 mod packages;
+mod palettes;
 mod pkg;
 mod settings;
 mod source;
@@ -120,10 +121,11 @@ enum Command {
     )]
     Clean(clean::CleanArgs),
 
-    /// Change a setting: desktop, theme, mode, splash, machine, nvidia or laptop
+    /// Change a setting: desktop, theme, palette, accent, mode, splash, machine, nvidia or laptop
     #[command(
         after_help = "Values: desktop and theme take ids from `rot list desktops|themes`, \
-                      mode dark|light, splash and laptop on|off, machine an id from `rot list \
+                      palette an id from `rot theme list`, accent palette, a named accent or \
+                      #rrggbb, mode dark|light, splash and laptop on|off, machine an id from `rot list \
                       machines`, nvidia none|open|proprietary.\n\n`rot set mode` changes the \
                       system default (new sessions, login screen, boot splash); `rot theme` \
                       switches only your own session, at once."
@@ -163,10 +165,10 @@ enum Command {
         what: settings::ListWhat,
     },
 
-    /// Switch your session between light and dark, at once
+    /// Appearance: switch your session's mode at once, or choose palette and accent
     Theme {
-        #[arg(value_enum)]
-        mode: ThemeChoice,
+        #[command(subcommand)]
+        command: theme::ThemeCommand,
     },
 
     /// Open the configuration in your editor
@@ -214,13 +216,6 @@ enum Command {
         #[arg(value_enum)]
         shell: CompletionShell,
     },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
-pub enum ThemeChoice {
-    Light,
-    Dark,
-    Toggle,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
@@ -427,7 +422,7 @@ fn dispatch(ctx: &Ctx, command: Option<Command>) -> Result<()> {
         Command::Update { stage } => update::update(ctx, stage),
         Command::Generations => generations::list(ctx),
         Command::Rollback { generation, stage } => generations::rollback(ctx, generation, stage),
-        Command::Theme { mode } => theme::run(ctx, mode),
+        Command::Theme { command } => theme::command(ctx, command),
         Command::Pkg { command } => pkg::run(ctx, command),
         Command::Doctor { quick, json } => doctor::run(ctx, quick, json),
         Command::Completions { .. } => Ok(()),

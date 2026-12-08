@@ -1,7 +1,8 @@
-use crate::install::app::{Act, App, Screen};
+use crate::install::app::{Act, App, PickKind, Screen};
 use crate::install::origin::Origin;
+use crate::install::palettes::{Palettes, hex};
 use crate::install::selection::Mode;
-use crate::install::ui::form::Item;
+use crate::install::ui::form::{Item, Run};
 use crate::install::ui::theme::Tone;
 
 fn theme_name(app: &App, id: &str) -> String {
@@ -38,10 +39,125 @@ fn mode_origin(app: &App) -> Origin {
     )
 }
 
+/// The `rot` theme takes its colours from a palette and an accent.
+fn uses_palette(app: &App) -> Option<&Palettes> {
+    let sel = &app.choices.selection;
+    app.palettes
+        .as_ref()
+        .filter(|_| sel.effective_theme(&app.catalog) == "rot")
+}
+
+fn palette_name(pals: &Palettes, id: &str) -> String {
+    pals.palette(id)
+        .map(|p| p.name.clone())
+        .unwrap_or_else(|| id.to_string())
+}
+
+fn palette_origin(app: &App, pals: &Palettes) -> Origin {
+    let cur = app
+        .choices
+        .selection
+        .palette
+        .clone()
+        .unwrap_or_else(|| pals.default_palette.clone());
+    super::plain(
+        pals.default_palette.clone(),
+        &cur,
+        "Rot's own palette",
+        |id| palette_name(pals, id),
+    )
+}
+
+fn accent_origin(app: &App, pals: &Palettes) -> Origin {
+    let cur = app
+        .choices
+        .selection
+        .accent
+        .clone()
+        .unwrap_or_else(|| pals.default_accent.clone());
+    super::plain(
+        pals.default_accent.clone(),
+        &cur,
+        "follows the palette",
+        |a| pals.accent_name(a),
+    )
+}
+
+fn colour_rows(app: &App, pals: &Palettes, jump: impl Fn() -> Act) -> Vec<Item> {
+    let sel = &app.choices.selection;
+    let pid = sel.palette.as_deref().unwrap_or(&pals.default_palette);
+    let acc = sel.accent.as_deref().unwrap_or(&pals.default_accent);
+    vec![
+        Item::choice("Palette", palette_name(pals, pid), jump()).origin(palette_origin(app, pals)),
+        Item::choice("Accent", pals.accent_name(acc), jump()).origin(accent_origin(app, pals)),
+    ]
+}
+
+/// Swatches of the palette's sixteen colours, then a line of code in them.
+fn preview(app: &App, pals: &Palettes) -> Vec<Item> {
+    let Some(v) = app.current_variant() else {
+        return Vec::new();
+    };
+    let sel = &app.choices.selection;
+    let acc = sel.accent.as_deref().unwrap_or(&pals.default_accent);
+    let accent = pals.accent_color(acc, v).unwrap_or(v.accent);
+    let c = &v.colors;
+    let run = |t: &str, fg: (u8, u8, u8)| Run {
+        text: t.to_string(),
+        fg: Some(fg),
+        bg: Some(c[0]),
+    };
+    let mut out = Vec::new();
+    if app.th.plain {
+        let hexes: Vec<String> = c.iter().map(|x| hex(*x)).collect();
+        out.push(Item::tone(
+            format!("base00-07 {}", hexes[..8].join(" ")),
+            Tone::Dim,
+        ));
+        out.push(Item::tone(
+            format!("base08-0F {}", hexes[8..].join(" ")),
+            Tone::Dim,
+        ));
+        out.push(Item::tone(format!("accent    {}", hex(accent)), Tone::Dim));
+        return out;
+    }
+    out.push(Item::styled(
+        c.iter()
+            .map(|x| Run {
+                text: "   ".into(),
+                fg: None,
+                bg: Some(*x),
+            })
+            .chain(std::iter::once(Run {
+                text: "  accent  ".into(),
+                fg: Some(c[0]),
+                bg: Some(accent),
+            }))
+            .collect(),
+    ));
+    out.push(Item::styled(vec![
+        run(" fn ", c[0x0E]),
+        run("greet", c[0x0D]),
+        run("(", c[0x05]),
+        run("name", c[0x08]),
+        run(": &", c[0x05]),
+        run("str", c[0x0A]),
+        run(") { ", c[0x05]),
+        run("println!", c[0x0C]),
+        run("(", c[0x05]),
+        run("\"hello {name}\"", c[0x0B]),
+        run("); ", c[0x05]),
+        run("// ", c[0x03]),
+        run("1.0 ", c[0x09]),
+        run("} ", c[0x05]),
+    ]));
+    out
+}
+
 pub fn summary(app: &App) -> Vec<Item> {
     let sel = &app.choices.selection;
     let jump = || Act::Jump(Screen::Appearance);
-    vec![
+    let mut v = vec![
         Item::choice(
             "Theme",
             theme_name(app, &sel.effective_theme(&app.catalog)),
@@ -49,7 +165,11 @@ pub fn summary(app: &App) -> Vec<Item> {
         )
         .origin(theme_origin(app)),
         Item::choice("Mode", mode_name(&sel.effective_mode()), jump()).origin(mode_origin(app)),
-    ]
+    ];
+    if let Some(pals) = uses_palette(app) {
+        v.extend(colour_rows(app, pals, jump));
+    }
+    v
 }
 
 pub fn items(app: &App) -> Vec<Item> {
@@ -89,6 +209,21 @@ pub fn items(app: &App) -> Vec<Item> {
             }
             v.push(item);
         }
+    }
+    if let Some(pals) = uses_palette(app) {
+        v.push(Item::blank());
+        v.push(Item::heading("Colours"));
+        let mut rows = colour_rows(app, pals, || Act::Pick(PickKind::Palette));
+        rows[0] = rows[0].clone().help(format!(
+            "{} palettes: Rot's own and base16/base24 schemes. Enter opens the list; type to filter.",
+            pals.palettes.len()
+        ));
+        rows[1] = rows[1]
+            .clone()
+            .act(Act::Pick(PickKind::Accent))
+            .help("Focused borders, selections and highlights. A named colour, the palette's own, or any #rrggbb.");
+        v.extend(rows);
+        v.extend(preview(app, pals));
     }
     for c in sel.conflicts(&app.catalog, app.system(), &app.probe.hardware_keys()) {
         if c.starts_with("Theme:") {

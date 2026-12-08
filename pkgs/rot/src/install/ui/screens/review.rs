@@ -21,29 +21,47 @@ pub fn items(app: &App) -> Vec<Item> {
         v.push(Item::blank());
     }
 
-    v.push(Item::heading("Disks"));
-    for d in &plan.disks {
-        for l in d.lines() {
-            v.push(Item::para(l));
+    if let Some(plan) = plan {
+        v.push(Item::heading("Disks"));
+        for d in &plan.disks {
+            for l in d.lines() {
+                v.push(Item::para(l));
+            }
+            v.push(Item::blank());
+        }
+        super::storage::layout_items(plan, &mut v);
+
+        v.push(Item::heading("Changes"));
+        for op in storage::operations(plan) {
+            v.push(Item::para(format!("{b} {op}")));
+        }
+        if !plan.kept.is_empty() && plan.after.is_empty() {
+            v.push(Item::para("These partitions are not touched:"));
+            for k in &plan.kept {
+                v.push(Item::tone(format!("  {k}"), Tone::Dim));
+            }
+        }
+        for w in &plan.warnings {
+            v.push(Item::tone(w.clone(), Tone::Warn));
+        }
+        v.push(Item::blank());
+    } else {
+        v.push(Item::heading("Changes"));
+        v.push(Item::para(format!(
+            "{b} Write the settings to /etc/nixos (a hostname, user, language, desktop and appearance of your choice)."
+        )));
+        if pre.apply {
+            v.push(Item::para(format!(
+                "{b} Build the new configuration and switch to it; the graphical session starts afterwards."
+            )));
+        } else {
+            v.push(Item::para(format!(
+                "{b} Create your user account and keep this system's current configuration; `rot apply` applies the saved settings once there is a network."
+            )));
         }
         v.push(Item::blank());
     }
 
-    v.push(Item::heading("Changes"));
-    for op in storage::operations(plan) {
-        v.push(Item::para(format!("{b} {op}")));
-    }
-    if !plan.kept.is_empty() {
-        v.push(Item::para("These partitions are not touched:"));
-        for k in &plan.kept {
-            v.push(Item::tone(format!("  {k}"), Tone::Dim));
-        }
-    }
-    for w in &plan.warnings {
-        v.push(Item::tone(w.clone(), Tone::Warn));
-    }
-
-    v.push(Item::blank());
     v.push(Item::heading("Commands"));
     for c in &pre.commands {
         v.push(Item::tone(c.clone(), Tone::Dim));
@@ -57,7 +75,7 @@ pub fn items(app: &App) -> Vec<Item> {
     ));
     if let Some(host) = &pre.host {
         v.push(Item::para(format!(
-            "These files are written to /etc/nixos on the new system; you can read them now in {} (F2 opens a shell):",
+            "These files are written to /etc/nixos; you can read them now in {} (F2 opens a shell):",
             pre.host_dir.display()
         )));
         for (name, _) in &host.files {
@@ -153,7 +171,7 @@ pub fn items(app: &App) -> Vec<Item> {
         let ready = app.acks.iter().all(|a| *a);
         v.push(
             Item::button(
-                if plan.destructive() {
+                if plan.as_ref().is_some_and(|p| p.destructive()) {
                     "Install (writes to disk)"
                 } else {
                     "Install"

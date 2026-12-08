@@ -176,7 +176,7 @@ def main():
         "active": (c["focused"], c["background"], c["text"], None),
         "inactive": (c["unfocused"], c["background"], c["muted"], None),
         "prelight": (c["focused"], c["background"], c["selectionText"], c["selection"]),
-        "pressed": (c["focused"], c["background"], c["background"], c["focused"]),
+        "pressed": (c["focused"], c["background"], c["accentText"], c["focused"]),
     }
 
     for focus in ("active", "inactive"):
@@ -201,7 +201,7 @@ def main():
             prefix = f"{base}-toggled" if toggled else base
             write_xpm(os.path.join(outdir, f"{prefix}-{state}.xpm"), rows, pal)
 
-    themerc = f"""# Rot xfwm4 theme, generated from assets/palette.nix
+    themerc = f"""# Rot xfwm4 theme, generated from the Rot palette
 active_text_color={c["text"]}
 inactive_text_color={c["muted"]}
 active_text_shadow_color={c["background"]}

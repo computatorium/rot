@@ -1,4 +1,4 @@
-# Rot i3 appearance (@theme@, @mode@): font, window colours and the bar.
+# Rot i3 appearance (@palette@, @mode@): font, window colours and the bar.
 #
 # Included by /etc/i3/config from ~/.local/state/rot/theme/i3.conf. The bar's
 # status_command names the mode so that `i3-msg reload` after `rot theme`

@@ -1,4 +1,4 @@
--- Rot @theme@, @mode@ mode, for Hyprland.
+-- Rot, @palette@ palette, @mode@ mode, for Hyprland.
 --
 -- Loaded by /etc/xdg/hypr/hyprland.lua with
 --   require("~/.local/state/rot/theme/hyprland")

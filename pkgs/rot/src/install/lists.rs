@@ -8,13 +8,16 @@ use crate::common::tools;
 pub struct Entry {
     pub value: String,
     pub detail: String,
+    /// Colours drawn before the detail (palettes and accents).
+    pub swatch: Vec<(u8, u8, u8)>,
 }
 
 impl Entry {
-    fn new(value: impl Into<String>, detail: impl Into<String>) -> Self {
+    pub fn new(value: impl Into<String>, detail: impl Into<String>) -> Self {
         Entry {
             value: value.into(),
             detail: detail.into(),
+            swatch: Vec::new(),
         }
     }
 }

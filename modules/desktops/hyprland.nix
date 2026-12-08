@@ -290,7 +290,7 @@ in
 
         systemd.user.services.rot-waybar = waybar.unit;
 
-        environment.etc."rot/theme".source = "${themeTree}/${cfg.appearance.theme}";
+        environment.etc."rot/theme".source = themeTree;
         rot.session.themeApply = themeApply;
 
         environment.systemPackages = [ pkgs.waybar ];

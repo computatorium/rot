@@ -3,7 +3,8 @@
 # Splash (rot.boot.splash, not in installer images):
 #   - upstream `boot.plymouth` with the Rot script theme from
 #     assets/splash: `rot` (dark) or `rot-light`, chosen by
-#     rot.appearance.mode. A user's `rot theme` never touches it, so the
+#     rot.appearance.mode, drawn in the colours of rot.appearance.palette.
+#     A user's `rot theme` never touches it, so the
 #     initrd is rebuilt only when the system configuration changes.
 #   - No delay: ShowDelay stays at its upstream default (0) and the theme has
 #     no animation or minimum display time; plymouth quits as soon as the
@@ -37,11 +38,24 @@
 {
   config,
   lib,
+  pkgs,
   ...
 }:
 let
   cfg = config.rot;
   splash = cfg.boot.splash && !cfg.installer.enable;
+
+  # The splash draws in the palette's colours; `native` keeps Rot Minimal.
+  themeLib = import ../../themes/lib.nix { inherit lib pkgs; };
+  look = themeLib.look cfg.appearance;
+  variant = m: if builtins.elem m look.modes then m else builtins.head look.modes;
+  plymouth =
+    if look.native then
+      cfg.packages.rot-plymouth
+    else
+      cfg.packages.rot-plymouth.override {
+        palette.rot-minimal = lib.genAttrs themeLib.modes (m: themeLib.roles look (variant m));
+      };
 in
 {
   config = lib.mkMerge [
@@ -53,7 +67,7 @@ in
     (lib.mkIf splash {
       boot.plymouth = {
         enable = lib.mkDefault true;
-        themePackages = [ cfg.packages.rot-plymouth ];
+        themePackages = [ plymouth ];
         theme = lib.mkDefault (if cfg.appearance.mode == "dark" then "rot" else "rot-light");
         # /etc/plymouth/logo.png, used by plymouth's built-in themes if one
         # is selected instead: the Rot application icon (48 px, as upstream).

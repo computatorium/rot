@@ -1,6 +1,6 @@
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::Style;
+use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 
 use crate::install::app::Act;
@@ -38,6 +38,16 @@ pub enum Kind {
         value: String,
     },
     Button(String),
+    /// One line of runs with their own foreground and background colours (previews); plain
+    /// mode draws the text alone.
+    Styled(Vec<Run>),
+}
+
+#[derive(Clone, Debug)]
+pub struct Run {
+    pub text: String,
+    pub fg: Option<(u8, u8, u8)>,
+    pub bg: Option<(u8, u8, u8)>,
 }
 
 #[derive(Clone, Debug)]
@@ -128,6 +138,10 @@ impl Item {
 
     pub fn button(label: impl Into<String>, act: Act) -> Item {
         Item::new(Kind::Button(label.into())).act(act)
+    }
+
+    pub fn styled(runs: Vec<Run>) -> Item {
+        Item::new(Kind::Styled(runs))
     }
 
     pub fn act(mut self, a: Act) -> Item {
@@ -427,6 +441,22 @@ pub fn layout(items: &[Item], focus: Option<usize>, w: u16, th: Theme) -> Laid {
                     }
                     lines.push(Line::from(spans));
                 }
+            }
+            Kind::Styled(runs) => {
+                let mut v = vec![styled("  ".into(), base)];
+                for r in runs {
+                    let mut st = base;
+                    if !th.plain {
+                        if let Some((r, g, b)) = r.fg {
+                            st = st.fg(Color::Rgb(r, g, b));
+                        }
+                        if let Some((r, g, b)) = r.bg {
+                            st = st.bg(Color::Rgb(r, g, b));
+                        }
+                    }
+                    v.push(styled(r.text.clone(), st));
+                }
+                lines.push(Line::from(v));
             }
             Kind::Button(label) => {
                 let text = format!("< {label} >");

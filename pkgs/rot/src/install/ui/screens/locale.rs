@@ -13,6 +13,22 @@ fn describe(list: &[Entry], value: &str) -> String {
     }
 }
 
+pub fn keyboard(app: &App) -> Item {
+    let l = &app.choices.locale;
+    Item::choice(
+        "Keyboard",
+        describe(&app.lists.xkb_layouts, &l.xkb_layout),
+        Act::Pick(PickKind::XkbLayout),
+    )
+    .origin(plain(
+        DEFAULT_LAYOUT.to_string(),
+        &l.xkb_layout,
+        "a layout cannot be detected; US is used",
+        String::clone,
+    ))
+    .help("The layout of the desktop and the login screen.")
+}
+
 pub fn summary(app: &App) -> Vec<Item> {
     items(app)
 }
@@ -38,18 +54,7 @@ pub fn items(app: &App) -> Vec<Item> {
             String::clone,
         ))
         .help("Messages and the format of dates, numbers and currency."),
-        Item::choice(
-            "Keyboard",
-            describe(&lists.xkb_layouts, &l.xkb_layout),
-            Act::Pick(PickKind::XkbLayout),
-        )
-        .origin(plain(
-            DEFAULT_LAYOUT.to_string(),
-            &l.xkb_layout,
-            "a layout cannot be detected; US is used",
-            String::clone,
-        ))
-        .help("The layout of the desktop and the login screen."),
+        keyboard(app),
         Item::choice(
             "Variant",
             if l.xkb_variant.is_empty() {

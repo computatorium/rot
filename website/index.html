@@ -28,12 +28,14 @@
       </svg>
     </h1>
     <p class="line">A NixOS distribution for PCs and Macs.</p>
+    <div class="install">
     <div class="cmd" data-copy>
       <span class="prompt" aria-hidden="true">$</span>
-      <code>curl -fsSL <!--@install-->https://&lt;site&gt;/install<!--/@install--> | sh</code>
+      <code>curl -fsSL <!--@install-->https://&lt;site&gt;/install<!--/@install--> <span class="nobr">| sh</span></code>
       <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path class="i-copy" d="M5.5 5.5h7v7h-7zM3.5 10.5v-7h7"/><path class="i-done" d="M3 8.5l3.5 3.5L13 4.5"/></svg>
     </div>
     <p class="caption">macOS on Apple Silicon and Linux PCs. Rot installs beside your current system.</p>
+    </div>
     <ul class="tags" aria-label="Features">
       <li>Rollback</li>
       <li>13 desktops</li>
@@ -50,14 +52,14 @@
   <section class="files" aria-labelledby="downloads">
     <h2 id="downloads"><span>Downloads</span> <span class="version"><!--@version-->Available at first release<!--/@version--></span></h2>
     <ul>
-      <!--@files--><li class="pending">Files and their SHA-256 checksums appear here with the first release.</li><!--/@files-->
+      <!--@files--><li class="pending">Files and their SHA-256 checksums appear here.</li><!--/@files-->
     </ul>
     <details class="usb">
       <summary>Install from a USB stick</summary>
       <ol>
         <li>Download <code><!--@iso-->rot-&lt;version&gt;-pc-x86_64-linux.iso<!--/@iso--></code> and compare its SHA-256 with <code>sha256sum</code>.</li>
         <li>Write it to a USB stick. This erases the stick.
-          <div class="cmd small" data-copy><code>sudo dd if=<!--@iso-->rot-&lt;version&gt;-pc-x86_64-linux.iso<!--/@iso--> of=/dev/sdX bs=4M conv=fsync</code></div></li>
+          <div class="cmd small" data-copy><code>sudo dd if=<!--@iso-->rot-&lt;version&gt;-pc-x86_64-linux.iso<!--/@iso--> of=/dev/sdX bs=4M conv=fsync</code></div><!--@windows--><!--/@windows--></li>
         <li>Turn Secure Boot off, start the stick in UEFI mode and follow the installer.</li>
       </ol>
     </details>
@@ -86,6 +88,7 @@
     const copy = async () => {
       try {
         await navigator.clipboard.writeText(code.textContent.trim());
+        getSelection().removeAllRanges();
         el.dataset.copied = "";
         clearTimeout(timer);
         timer = setTimeout(() => delete el.dataset.copied, 1600);

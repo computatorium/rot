@@ -93,6 +93,16 @@
             ./images/apple-iso.nix
           ];
         };
+        # The system inside the Asahi installer package (images/apple-silicon).
+        asahi-package = nixpkgs.lib.nixosSystem {
+          specialArgs = {
+            rotFlake = self;
+          };
+          modules = [
+            self.nixosModules.default
+            ./images/apple-silicon
+          ];
+        };
       };
 
       packages = forAllSystems (
@@ -113,20 +123,18 @@
             ;
           default = rotPkgs.rot;
           catalog = pkgs.writeText "rot-catalog.json" rotLib.catalogJson;
-          release-manifest = pkgs.callPackage ./release/manifest.nix {
-            inherit (rotLib) sourceInfo;
-            images = lib.filterAttrs (_: v: v != null) {
-              installer-pc =
-                if pkgs.stdenv.hostPlatform.system == "x86_64-linux" then
-                  self.nixosConfigurations.installer-pc.config.system.build.isoImage
-                else
-                  null;
-              installer-apple =
-                if pkgs.stdenv.hostPlatform.system == "aarch64-linux" then
-                  self.nixosConfigurations.installer-apple.config.system.build.isoImage
-                else
-                  null;
-            };
+          # Every file of a release (release/default.nix). Needs builders for
+          # both systems and the release values in release/release.nix.
+          release = pkgs.callPackage ./release {
+            inherit (rotLib) release sourceInfo;
+            installerPc = self.nixosConfigurations.installer-pc;
+            installerApple = self.nixosConfigurations.installer-apple;
+            asahiPackage = self.nixosConfigurations.asahi-package.config.system.build.asahiPackage;
+            bootstrap =
+              if builtins.pathExists ./installer/bootstrap/default.nix then
+                import ./installer/bootstrap
+              else
+                throw "installer/bootstrap/default.nix is missing; a release needs the bootstrap scripts.";
           };
         }
         // lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") {
@@ -134,6 +142,7 @@
         }
         // lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "aarch64-linux") {
           installer-apple = self.nixosConfigurations.installer-apple.config.system.build.isoImage;
+          asahi-package = self.nixosConfigurations.asahi-package.config.system.build.asahiPackage;
         }
       );
 

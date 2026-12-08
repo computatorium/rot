@@ -1,9 +1,10 @@
-// Rot @theme@, @mode@ mode, for niri.
+// Rot, @palette@ palette, @mode@ mode, for niri.
 //
 // Included from /etc/niri/config.kdl through
 // ~/.local/state/rot/theme/niri.kdl; `rot theme` retargets the link and runs
 // `niri msg action load-config-file`. Windows get a thin always-visible
-// border; the focused one is drawn in the full text colour, urgent ones too,
+// border; the focused one is drawn in the accent, urgent ones in the urgent
+// colour,
 // and niri also marks urgent workspaces in the bar.
 
 prefer-no-csd

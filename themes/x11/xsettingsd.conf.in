@@ -1,4 +1,4 @@
-# Rot XSETTINGS (@theme@, @mode@), served by the rot-xsettingsd user service.
+# Rot XSETTINGS (@palette@, @mode@), served by the rot-xsettingsd user service.
 # GTK 3 applications follow these live; `rot theme` retargets the file and
 # sends xsettingsd SIGHUP.
 Net/ThemeName "@gtkTheme@"

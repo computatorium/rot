@@ -58,7 +58,7 @@ if [ "$preview" -eq 0 ] && [ -z "$release" ]; then
   exit 2
 fi
 
-src=$(cd "$(dirname "$0")" && pwd)
+src=$(cd "$(dirname "$0")" && pwd -P)
 page=$(<"$src/index.html")
 
 # Replaces every <!--@NAME-->default<!--/@NAME--> slot with VALUE.
@@ -132,6 +132,11 @@ else
   fill version "Rot $version"
   fill files "$files"
   fill iso "$iso"
+  windows=
+  if grep -q '^install\.ps1 ' <<<"$sums"; then
+    windows="<p class=\"alt\">On Windows, in PowerShell:</p><div class=\"cmd small\" data-copy><code>irm $site/install.ps1 | iex</code></div>"
+  fi
+  fill windows "$windows"
   [[ "$page" != *"<!--@"* ]] || die "index.html has a slot that build.sh does not fill"
 fi
 

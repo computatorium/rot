@@ -7,7 +7,7 @@
 # /etc/rot/theme-apply:
 #
 #   org.gnome.desktop.interface   gtk-theme (GTK 3 applications), icon-theme,
-#                                 color-scheme, accent-color 'slate', fonts
+#                                 color-scheme, accent-color from the accent, fonts
 #   org.gnome.desktop.background  plain colour from the palette
 #   org.gnome.desktop.screensaver plain colour from the palette
 #
@@ -93,7 +93,7 @@ let
       (interface "gtk-theme" n.gtkTheme)
       (interface "icon-theme" n.iconTheme)
       (interface "color-scheme" n.colorScheme)
-      (interface "accent-color" (if isNative then "blue" else "slate"))
+      (interface "accent-color" (if isNative then "blue" else full.look.gnomeAccent systemMode))
     ];
 
   tree = full.mkTree {

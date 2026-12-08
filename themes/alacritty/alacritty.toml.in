@@ -1,11 +1,9 @@
-# Rot terminal colours and font (@theme@, @mode@).
+# Rot terminal colours and font (@palette@, @mode@).
 #
 # Rendered by themes/lib.nix into the session theme tree and read through
 # ~/.local/state/rot/alacritty.toml, which /etc/xdg/alacritty/alacritty.toml
-# imports. The ANSI palette is shared by every theme of the same mode.
-
-[general]
-import = ["/etc/rot/x11/alacritty-ansi-@mode@.toml"]
+# imports. ANSI colours follow the base16 terminal mapping; the cursor is the
+# accent.
 
 [font]
 size = @fontSize@.0
@@ -20,8 +18,8 @@ dim_foreground = "@muted@"
 bright_foreground = "@text@"
 
 [colors.cursor]
-text = "@background@"
-cursor = "@focused@"
+text = "@accentText@"
+cursor = "@accent@"
 
 [colors.vi_mode_cursor]
 text = "@background@"
@@ -42,3 +40,23 @@ background = "@urgent@"
 [colors.footer_bar]
 foreground = "@background@"
 background = "@text@"
+
+[colors.normal]
+black = "@ansi0@"
+red = "@ansi1@"
+green = "@ansi2@"
+yellow = "@ansi3@"
+blue = "@ansi4@"
+magenta = "@ansi5@"
+cyan = "@ansi6@"
+white = "@ansi7@"
+
+[colors.bright]
+black = "@ansi8@"
+red = "@ansi9@"
+green = "@ansi10@"
+yellow = "@ansi11@"
+blue = "@ansi12@"
+magenta = "@ansi13@"
+cyan = "@ansi14@"
+white = "@ansi15@"

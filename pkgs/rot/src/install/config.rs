@@ -108,8 +108,10 @@ pub struct HostInputs<'a> {
     pub probe: &'a Probe,
     pub rec: &'a Recommendations,
     pub choices: &'a Choices,
-    pub plan: &'a Plan,
-    /// Output of `nixos-generate-config --no-filesystems --show-hardware-config`.
+    /// `None` on a first start, which keeps the running system's file systems.
+    pub plan: Option<&'a Plan>,
+    /// Output of `nixos-generate-config --no-filesystems --show-hardware-config`, or without a
+    /// plan the running system's hardware-configuration.nix, kept as it is.
     pub hardware_scan: &'a str,
 }
 
@@ -138,7 +140,10 @@ pub fn generate(i: &HostInputs<'_>) -> Result<GeneratedHost> {
         ("rot.nix".to_string(), rot_nix(i)),
         (
             "hardware-configuration.nix".to_string(),
-            hardware_nix(i.hardware_scan, i.plan)?,
+            match i.plan {
+                Some(plan) => hardware_nix(i.hardware_scan, plan)?,
+                None => i.hardware_scan.to_string(),
+            },
         ),
     ];
     let lock = flake_lock(release)?;
@@ -276,7 +281,12 @@ fn configuration_nix(i: &HostInputs<'_>, host: &str, state_version: &str) -> Res
         }
     }
     writeln!(s)?;
-    writeln!(s, "  boot.loader.timeout = {};", c.boot.timeout)?;
+    writeln!(
+        s,
+        "  boot.loader.timeout = {};",
+        c.boot
+            .timeout(c.storage.mode == crate::install::storage::Mode::Alongside)
+    )?;
     writeln!(s)?;
     writeln!(
         s,
@@ -321,6 +331,12 @@ fn rot_json(i: &HostInputs<'_>) -> Result<String> {
     let mode = c.selection.effective_mode();
     if c.selection.mode.is_some() || mode != Mode::Dark {
         appearance.insert("mode".to_string(), json!(mode.id()));
+    }
+    if let Some(p) = &c.selection.palette {
+        appearance.insert("palette".to_string(), json!(p));
+    }
+    if let Some(a) = &c.selection.accent {
+        appearance.insert("accent".to_string(), json!(a));
     }
     if !appearance.is_empty() {
         root.insert("appearance".to_string(), Value::Object(appearance));
@@ -417,15 +433,34 @@ pub fn hardware_nix(scan: &str, plan: &Plan) -> Result<String> {
     writeln!(block, "    fsType = \"ext4\";")?;
     writeln!(block, "  }};")?;
     writeln!(block)?;
-    writeln!(block, "  fileSystems.\"/boot\" = {{")?;
-    writeln!(
-        block,
-        "    device = {};",
-        nix_str(&plan.esp_config_device())
-    )?;
-    writeln!(block, "    fsType = \"vfat\";")?;
-    writeln!(block, "    options = [ \"umask=0077\" ];")?;
-    writeln!(block, "  }};")?;
+    let vfat = |block: &mut String, at: &str, device: &str| -> std::fmt::Result {
+        writeln!(block, "  fileSystems.{} = {{", nix_str(at))?;
+        writeln!(block, "    device = {};", nix_str(device))?;
+        writeln!(block, "    fsType = \"vfat\";")?;
+        writeln!(block, "    options = [ \"umask=0077\" ];")?;
+        writeln!(block, "  }};")
+    };
+    match plan.xboot_config_device() {
+        Some(xboot) => {
+            vfat(&mut block, "/boot", &xboot)?;
+            writeln!(block)?;
+            writeln!(
+                block,
+                "  # The EFI system partition is shared with the other systems on this disk;"
+            )?;
+            writeln!(
+                block,
+                "  # Rot's kernels live on its own extended boot partition, mounted at /boot."
+            )?;
+            vfat(&mut block, "/efi", &plan.esp_config_device())?;
+            writeln!(block, "  boot.loader.efi.efiSysMountPoint = \"/efi\";")?;
+            writeln!(
+                block,
+                "  boot.loader.systemd-boot.xbootldrMountPoint = \"/boot\";"
+            )?;
+        }
+        None => vfat(&mut block, "/boot", &plan.esp_config_device())?,
+    }
     if let Some(luks) = plan.luks_config_device() {
         writeln!(block)?;
         writeln!(

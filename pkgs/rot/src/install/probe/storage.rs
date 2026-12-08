@@ -10,7 +10,7 @@ use crate::common::process::Cmd;
 
 /// `START` is in 512-byte units regardless of the logical sector size.
 pub const LSBLK_COLUMNS: &str = "NAME,KNAME,PATH,TYPE,SIZE,MODEL,SERIAL,WWN,TRAN,RM,RO,HOTPLUG,\
-PTTYPE,PTUUID,PARTUUID,PARTTYPE,PARTTYPENAME,PARTLABEL,PARTN,FSTYPE,UUID,LABEL,MOUNTPOINTS,\
+PTTYPE,PTUUID,PARTUUID,PARTTYPE,PARTTYPENAME,PARTLABEL,PARTFLAGS,PARTN,FSTYPE,UUID,LABEL,MOUNTPOINTS,\
 START,PKNAME,LOG-SEC,PHY-SEC";
 
 pub const GPT_ESP: &str = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b";
@@ -38,6 +38,8 @@ pub struct BlockDev {
     pub parttype: Option<String>,
     pub parttypename: Option<String>,
     pub partlabel: Option<String>,
+    /// GPT attribute bits as lsblk shows them, e.g. 0x8000000000000001.
+    pub partflags: Option<String>,
     pub partn: Option<u32>,
     pub fstype: Option<String>,
     pub uuid: Option<String>,
@@ -265,6 +267,7 @@ fn parse_one(item: &Value) -> BlockDev {
         parttype: s(item, "parttype").map(|u| u.to_ascii_lowercase()),
         parttypename: s(item, "parttypename"),
         partlabel: s(item, "partlabel"),
+        partflags: s(item, "partflags"),
         partn: n(item, "partn").and_then(|v| u32::try_from(v).ok()),
         fstype: s(item, "fstype"),
         uuid: s(item, "uuid"),
@@ -390,5 +393,54 @@ pub fn gaps_between(disk: &Disk) -> Vec<FreeRegion> {
             });
         }
     }
+    out
+}
+
+/// First and last usable logical sectors with the standard 128-entry GPT.
+pub fn usable_range(disk: &Disk) -> Option<(u64, u64)> {
+    let ls = disk.log_sec();
+    let table = (128 * 128u64).div_ceil(ls);
+    let first = 2 + table;
+    let last = disk.total_sectors().checked_sub(2 + table)?;
+    (first <= last).then_some((first, last))
+}
+
+/// Every unpartitioned region of a GPT disk, including before the first and after the last partition.
+pub fn free_regions(disk: &Disk) -> Vec<FreeRegion> {
+    let Some((first, last)) = usable_range(disk) else {
+        return Vec::new();
+    };
+    let ls = disk.log_sec();
+    free_between(
+        first,
+        last,
+        disk.parts
+            .iter()
+            .filter_map(|p| p.sector_range(ls))
+            .collect(),
+    )
+}
+
+/// Regions of `first..=last` that no range covers.
+pub fn free_between(first: u64, last: u64, mut ranges: Vec<(u64, u64)>) -> Vec<FreeRegion> {
+    ranges.sort();
+    let mut out = Vec::new();
+    let mut next = first;
+    for (s, e) in ranges {
+        if s > next {
+            out.push(FreeRegion {
+                start: next,
+                end: (s - 1).min(last),
+            });
+        }
+        next = next.max(e + 1);
+    }
+    if next <= last {
+        out.push(FreeRegion {
+            start: next,
+            end: last,
+        });
+    }
+    out.retain(|r| r.start <= r.end);
     out
 }

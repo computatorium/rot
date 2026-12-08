@@ -6,12 +6,12 @@
 # Theme (Look-and-Feel package). At every login startplasma writes the
 # selected package's defaults into ~/.config/kdedefaults, which sits in front
 # of /etc/xdg in XDG_CONFIG_DIRS; a plain /etc/xdg/kdeglobals ColorScheme
-# would therefore be ignored. Rot Minimal/Contrast is two Look-and-Feel
-# packages (dark and light) that keep Plasma's own components and change only
-# the appearance:
+# would therefore be ignored. The rot theme is two Look-and-Feel packages
+# (dark and light, one for a one-variant palette) that keep Plasma's own
+# components and change only the appearance:
 #
 #   widget style   Breeze (native)
-#   colours        RotMinimalDark/Light etc. from rot-qt-colors
+#   colours        RotDark/RotLight from rot-qt-colors (palette and accent)
 #   icons          Rot-Dark / Rot-Light
 #   Plasma style   default (Breeze, follows the colour scheme)
 #   decoration     Breeze (borderless by default; colours from the scheme)
@@ -47,15 +47,16 @@ let
   excluded = config.environment.plasma6.excludePackages;
 
   modeLabel = mode: if mode == "dark" then "Dark" else "Light";
-  themeLabel = if theme == "rot-minimal" then "Minimal" else "Contrast";
-  themeSlug = if theme == "rot-minimal" then "minimal" else "contrast";
+  # A one-variant palette serves its one mode for both.
+  modeOf = mode: if builtins.elem mode modes then mode else builtins.head modes;
+  paletteName = (full.look.entry (builtins.head modes)).name;
 
   lookAndFeelId =
     mode:
     if isNative then
       (if mode == "dark" then "org.kde.breezedark.desktop" else "org.kde.breeze.desktop")
     else
-      "org.rot.${themeSlug}-${mode}.desktop";
+      "org.rot.${modeOf mode}.desktop";
 
   wallpaperId = "Rot";
 
@@ -66,10 +67,10 @@ let
       KPlugin = {
         Authors = [ { Name = "Rot"; } ];
         Category = "";
-        Description = "Rot ${themeLabel} ${modeLabel mode}: black, white and gray on Breeze";
+        Description = "Rot ${modeLabel mode}: the ${paletteName} palette on Breeze";
         Id = lookAndFeelId mode;
         License = "CC-BY-SA-4.0";
-        Name = "Rot ${themeLabel} ${modeLabel mode}";
+        Name = "Rot ${modeLabel mode}";
         Website = "";
       };
     };
@@ -122,8 +123,8 @@ let
     </svg>
   '';
 
-  # Look-and-Feel packages and the plain wallpaper of the selected Rot theme.
-  rotPlasmaTheme = pkgs.runCommandLocal "rot-plasma-${theme}" { nativeBuildInputs = [ pkgs.resvg ]; } ''
+  # Look-and-Feel packages and the plain wallpaper of the selected palette.
+  rotPlasmaTheme = pkgs.runCommandLocal "rot-plasma" { nativeBuildInputs = [ pkgs.resvg ]; } ''
     ${lib.concatMapStrings (mode: ''
       lnf="$out/share/plasma/look-and-feel/${lookAndFeelId mode}"
       mkdir -p "$lnf/contents"
@@ -134,9 +135,9 @@ let
     wallpaper="$out/share/wallpapers/${wallpaperId}"
     mkdir -p "$wallpaper/contents/images" "$wallpaper/contents/images_dark"
     install -m 0644 ${pkgs.writeText "metadata.json" wallpaperMetadata} "$wallpaper/metadata.json"
-    resvg ${pkgs.writeText "light.svg" (plainSvg (full.palette "light").background)} \
+    resvg ${pkgs.writeText "light.svg" (plainSvg (full.palette (modeOf "light")).background)} \
       "$wallpaper/contents/images/1920x1080.png"
-    resvg ${pkgs.writeText "dark.svg" (plainSvg (full.palette "dark").background)} \
+    resvg ${pkgs.writeText "dark.svg" (plainSvg (full.palette (modeOf "dark")).background)} \
       "$wallpaper/contents/images_dark/1920x1080.png"
   '';
 
@@ -146,11 +147,11 @@ let
   };
 
   # Breeze SDDM theme settings. The greeter draws light text on the
-  # background in both modes, so the Rot dark background is used.
+  # background in both modes (full.greeterBackground).
   sddmBreezeUser = pkgs.writeTextDir "share/sddm/themes/breeze/theme.conf.user" ''
     [General]
     type=color
-    color=${(full.palette "dark").background}
+    color=${full.greeterBackground}
     showlogo=shown
     logo=${cfg.packages.rot-branding}/share/rot/branding/rot-lockup-dark.svg
   '';
@@ -210,7 +211,7 @@ in
       (lib.mkIf (!isNative) {
         environment.systemPackages = [
           rotPlasmaTheme
-          cfg.packages.rot-qt-colors
+          (cfg.packages.rot-qt-colors.override { appearance = cfg.appearance; })
           cfg.packages.rot-icons
           sddmBreezeUser
         ];

@@ -1,10 +1,14 @@
-# Rot installer for Apple Silicon Macs: an ARM64 EFI ISO written to a USB
-# stick and started from U-Boot, which the Asahi installer's
-# "UEFI environment only" option sets up (docs/install-apple-silicon.md).
+# Rot recovery media for Apple Silicon Macs: an ARM64 EFI ISO written to a
+# USB stick and started from the U-Boot of an installed Rot (stop autoboot,
+# `bootmenu -e`, choose the USB entry). It runs rot-install, whose repair
+# mode mounts an existing installation and redeploys or opens a shell in it
+# (docs/recovery.md); its manual installation path still works next to an
+# Asahi "UEFI environment only" install. Rot itself is installed with the
+# Asahi installer package (apple-silicon/default.nix).
 #
 #   nix build .#installer-apple     (on aarch64-linux, natively or through a
 #                                    remote builder, see release/builders.nix)
-#   => result/iso/rot-<version>-apple-silicon-aarch64-linux.iso
+#   => result/iso/rot-<version>-apple-silicon-recovery-aarch64-linux.iso
 #
 # Modelled on nixos-apple-silicon's iso-configuration/installer-configuration.nix.
 # Shared with it through installer-common.nix: the upstream profiles base,
@@ -41,7 +45,7 @@ in
 
   rot.installer.offline.reference = lib.mkDefault rotFlake.nixosConfigurations.macbook-pro-m1;
 
-  image.baseName = lib.mkForce "rot-${version}-apple-silicon${
+  image.baseName = lib.mkForce "rot-${version}-apple-silicon-recovery${
     lib.optionalString config.rot.installer.offline.enable "-offline"
   }-aarch64-linux";
   isoImage.volumeID = "rot-${version}-apple";

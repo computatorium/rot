@@ -9,10 +9,11 @@ use crate::common::process::{Cmd, Stream};
 use crate::common::tools;
 use crate::install::catalog::Catalog;
 use crate::install::config::{self, GeneratedHost, HostInputs};
+use crate::install::exec::ETC_NIXOS;
 use crate::install::hardware::Recommendations;
 use crate::install::log::{Log, WORK_DIR, private_dir};
 use crate::install::model::Choices;
-use crate::install::probe::Probe;
+use crate::install::probe::{Probe, RunMode};
 use crate::install::settings::ConfigSource;
 use crate::install::storage::{self, Ids, MAPPER, MNT, Mode, Plan, SUDO};
 
@@ -49,7 +50,11 @@ pub struct DryRun {
 
 #[derive(Clone, Debug)]
 pub struct Preflight {
-    pub plan: Plan,
+    /// `None` on a first start, which configures the running system.
+    pub plan: Option<Plan>,
+    /// Whether the new configuration is built and activated now; on a first start without the
+    /// network it may only be saved for `rot apply`.
+    pub apply: bool,
     pub host: Option<GeneratedHost>,
     pub host_dir: PathBuf,
     pub deploy: Deploy,
@@ -166,48 +171,76 @@ pub fn run(
         bail!("{p}");
     }
 
-    progress("Planning storage".into());
-    let ids = Ids::generate()?;
-    let plan = storage::plan(&choices.storage, &probe, &ids)?;
-
-    progress("Checking privileges and mount points".into());
-    if let Err(e) = check_sudo(cancel) {
-        if !dry_run {
-            return Err(e);
+    let first_start = probe.run_mode == RunMode::FirstBoot;
+    let plan = if first_start {
+        if !tools::is_root() && !dry_run {
+            bail!("Setting up Rot on its first start needs root privileges.");
         }
-        notes.push(format!("{e:#}"));
+        None
+    } else {
+        progress("Planning storage".into());
+        let ids = Ids::generate()?;
+        Some(storage::plan(&choices.storage, &probe, &ids)?)
+    };
+
+    if let Some(plan) = &plan {
+        progress("Checking privileges and mount points".into());
+        if let Err(e) = check_sudo(cancel) {
+            if !dry_run {
+                return Err(e);
+            }
+            notes.push(format!("{e:#}"));
+        }
+        let busy = mounts_under(MNT);
+        if !busy.is_empty() {
+            bail!(
+                "Something is already mounted under {MNT} ({}). Unmount it first, for example with `sudo umount -R {MNT}` in the shell (F2).",
+                busy.join(", ")
+            );
+        }
+        if mapper_open() {
+            bail!(
+                "/dev/mapper/{MAPPER} is already open. Close it first with `sudo cryptsetup close {MAPPER}` in the shell (F2)."
+            );
+        }
+        if plan.resize.is_some() && !tools::is_root() && !dry_run {
+            bail!("Shrinking a partition needs the installer to run as root.");
+        }
     }
-    let busy = mounts_under(MNT);
-    if !busy.is_empty() {
-        bail!(
-            "Something is already mounted under {MNT} ({}). Unmount it first, for example with `sudo umount -R {MNT}` in the shell (F2).",
-            busy.join(", ")
-        );
-    }
-    if mapper_open() {
-        bail!(
-            "/dev/mapper/{MAPPER} is already open. Close it first with `sudo cryptsetup close {MAPPER}` in the shell (F2)."
-        );
-    }
+    let mut apply = true;
 
     let dir = host_dir();
     private_dir(Path::new(WORK_DIR))?;
     let (host, deploy) = match &choices.source {
         ConfigSource::Generated => {
-            progress("Scanning hardware with nixos-generate-config".into());
-            let scan_cmd = Cmd::tool("nixos-generate-config")?
-                .args(["--no-filesystems", "--show-hardware-config"]);
-            log.cmd(&scan_cmd);
-            let scan = scan_cmd.run_checked(cancel, "nixos-generate-config")?;
-            let scan = scan.stdout_str();
+            let scan = if first_start {
+                let p = Path::new(ETC_NIXOS).join("hardware-configuration.nix");
+                fs::read_to_string(&p).with_context(|| format!("reading {}", p.display()))?
+            } else {
+                progress("Scanning hardware with nixos-generate-config".into());
+                let scan_cmd = Cmd::tool("nixos-generate-config")?
+                    .args(["--no-filesystems", "--show-hardware-config"]);
+                log.cmd(&scan_cmd);
+                scan_cmd
+                    .run_checked(cancel, "nixos-generate-config")?
+                    .stdout_str()
+            };
             let mut host = config::generate(&HostInputs {
                 catalog: &catalog,
                 probe: &probe,
                 rec: &rec,
                 choices: &choices,
-                plan: &plan,
+                plan: plan.as_ref(),
                 hardware_scan: &scan,
             })?;
+            let existing_lock = Path::new(ETC_NIXOS).join("flake.lock");
+            if first_start && !host.lock_seeded && existing_lock.is_file() {
+                let text = fs::read_to_string(&existing_lock)
+                    .with_context(|| format!("reading {}", existing_lock.display()))?;
+                host.files.push(("flake.lock".into(), text));
+                host.lock_seeded = true;
+                notes.push("flake.lock is the one this system came with.".into());
+            }
             if dir.exists() {
                 fs::remove_dir_all(&dir).with_context(|| format!("clearing {}", dir.display()))?;
             }
@@ -221,7 +254,12 @@ pub fn run(
                 dir.display()
             ));
             if host.lock_seeded {
-                notes.push("flake.lock was written from the release's pinned inputs; no lookup was needed.".into());
+                if !first_start {
+                    notes.push("flake.lock was written from the release's pinned inputs; no lookup was needed.".into());
+                }
+            } else if first_start && choices.offline {
+                apply = false;
+                notes.push("Without a network the inputs of the host flake cannot be locked, so the settings are saved and this system keeps its current configuration until you run `rot apply` with a network.".into());
             } else {
                 if choices.offline {
                     bail!(
@@ -242,7 +280,11 @@ pub fn run(
                 );
             }
             let deploy = Deploy {
-                flake: format!("{MNT}/etc/nixos"),
+                flake: if first_start {
+                    ETC_NIXOS.to_string()
+                } else {
+                    format!("{MNT}/etc/nixos")
+                },
                 attr: host.host.clone(),
                 copy_from: None,
                 check_after_mount: false,
@@ -257,6 +299,10 @@ pub fn run(
             let attr = attr.trimmed().to_string();
             let local = choices.source.local_path();
             let on_target = local.as_ref().is_some_and(|p| p.starts_with(MNT));
+            if first_start {
+                bail!("A first start always writes the host flake in {ETC_NIXOS}.");
+            }
+            let plan = plan.as_ref().context("no storage plan")?;
             if on_target && plan.mode != Mode::Recovery {
                 bail!(
                     "{flake} is on the target, which is formatted by this plan. Use Recovery mode to install from a flake that is already on the disk, or give a flake outside {MNT}."
@@ -362,7 +408,7 @@ pub fn run(
         }
     };
 
-    let dry = if deploy.check_after_mount {
+    let dry = if deploy.check_after_mount || !apply {
         None
     } else {
         let src = match (&host, &deploy.copy_from) {
@@ -384,7 +430,13 @@ pub fn run(
         }
         let out = run_logged(cmd, "the dry run", log, cancel, progress)?;
         let dry = parse_dry_run(&out.stderr_str());
-        if choices.offline {
+        if first_start && choices.offline && !(dry.fetch.is_empty() && dry.heavy.is_empty()) {
+            apply = false;
+            notes.push(format!(
+                "Your choices need {} downloads or builds, which are not possible without a network. They are saved, and this system keeps its current desktop and settings until you run `rot apply` with a network. Your user account is created now.",
+                dry.fetch.len() + dry.heavy.len()
+            ));
+        } else if choices.offline {
             if !dry.fetch.is_empty() {
                 bail!(
                     "Offline installation is not possible: {} store paths are not on this installer and would have to be downloaded. Connect to a network and choose online installation.",
@@ -407,9 +459,17 @@ pub fn run(
         Some(dry)
     };
 
-    let commands = storage::review_commands(&plan)?;
+    let commands = match &plan {
+        Some(p) => storage::review_commands(p)?,
+        None if apply => vec![format!(
+            "nixos-rebuild switch --flake {}#{}",
+            deploy.flake, deploy.attr
+        )],
+        None => Vec::new(),
+    };
     Ok(Preflight {
         plan,
+        apply,
         host,
         host_dir: dir,
         deploy,

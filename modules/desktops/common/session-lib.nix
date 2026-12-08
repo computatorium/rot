@@ -15,6 +15,7 @@
 #   s.userThemeLink        "$HOME/.local/state/rot/theme" (shell syntax)
 #   s.themeFileFunction    shell: rot_theme_file FILE [MODE]
 #   s.retargetFunction     shell: rot_retarget LINK TARGET [force]
+#   s.modeCheck            shell: exits 1 unless $mode is a mode of the palette
 #   s.screenshotFunction   shell: rot_screenshot_file (needs screenshotInputs)
 #   s.screenshotInputs     runtime inputs of screenshotFunction
 #   s.powerProfile         rot-power-profile get|next
@@ -91,6 +92,18 @@ let
         return 1
       fi
     }
+  '';
+
+  # The palette's modes: a one-variant palette cannot switch.
+  look = (import ../../../themes/lib.nix { inherit lib pkgs; }).look cfg.appearance;
+  modeCheck = ''
+    case "$mode" in
+      ${lib.concatStringsSep " | " look.modes}) ;;
+      *)
+        echo "rot: the ${cfg.appearance.palette} palette has no $mode variant; \`rot theme set\` chooses a palette with both" >&2
+        exit 1
+        ;;
+    esac
   '';
 
   # Atomically point LINK at TARGET (rename over the old link). With "force"
@@ -360,6 +373,7 @@ in
     userThemeLink
     themeFileFunction
     retargetFunction
+    modeCheck
     screenshotFunction
     screenshotInputs
     powerProfile

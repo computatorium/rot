@@ -93,6 +93,9 @@ pub fn items(app: &App) -> Vec<Item> {
     if let Some(w) = a.password_warning() {
         v.push(Item::tone(w, Tone::Warn));
     }
+    v.push(super::locale::keyboard(app).help(
+        "The layout you type the password with on the login screen; the language page has more.",
+    ));
     if !existing {
         v.push(Item::blank());
         v.push(

@@ -1,4 +1,7 @@
-# Release metadata. Edited by release/prepare.sh, read by lib/default.nix.
+# Release metadata. Edited by release/prepare.sh and
+# release/pin-asahi-installer.sh, read by lib/default.nix. Building and
+# publishing a release refuse while flakeUrl, siteUrl or a value of
+# asahiInstaller is null.
 {
   # Rot version for this source tree.
   version = "0.1.0";
@@ -7,7 +10,21 @@
   # Must name the published repository and branch or tag before installer
   # images are built; images refuse to build while this is null so that no
   # installation points at an invented location.
-  flakeUrl = null;
+  flakeUrl = "github:computatorium/rot";
+
+  # HTTPS base URL that serves the release files, for example
+  # "https://<host>": /install, /install.ps1, installer_data.json, the
+  # images and the website. Set with release/prepare.sh.
+  siteUrl = null;
+
+  # The Asahi installer release that the Mac bootstrap downloads and runs
+  # with Rot's installer data. Copied from upstream's published release by
+  # release/pin-asahi-installer.sh; never edit by hand.
+  asahiInstaller = {
+    version = null;
+    url = null;
+    sha256 = null;
+  };
 
   # Rot's own signed binary cache, used in addition to cache.nixos.org.
   # Leave empty until a cache and its public signing key exist; never add a

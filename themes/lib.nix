@@ -1,24 +1,31 @@
-# Rot theme library: palette access, theme/icon/colour-scheme names, build-time
-# template rendering and the shared gsettings apply program.
+# Rot theme library: the resolved appearance ("look"), theme/icon/colour-
+# scheme names, build-time template rendering and the gsettings apply program.
 #
 #   themeLib = import ../../themes/lib.nix { inherit lib pkgs; };
+#   look = themeLib.look config.rot.appearance;
 #
-#   themeLib.palette                  assets/palette.nix (plain data)
-#   themeLib.names "rot-minimal" "dark"
-#     => { gtkTheme = "Rot-Minimal-Dark"; iconTheme = "Rot-Dark";
-#          cursorTheme = "Adwaita"; cursorSize = 24;
-#          kdeColors = "RotMinimalDark"; qtColors = "Rot-Minimal-Dark";
-#          colorScheme = "prefer-dark"; }
-#   themeLib.tokens "rot-minimal" "dark"   every @token@ value as a string
-#   themeLib.mkThemeTree { name; templates ? { }; native ? { }; }
-#     => derivation with <theme>/<mode>/<file> for theme in rot-minimal,
-#        rot-contrast, native and mode in dark, light
-#   themeLib.gsettingsApply           package: rot-gsettings-apply <theme> <mode>
+#   look.modes                    the modes this appearance has: both for
+#                                 two-variant palettes and `native`, else the
+#                                 palette's one variant
+#   themeLib.roles look "dark"    role colours, accent and fonts (see
+#                                 themes/palettes/default.nix)
+#   themeLib.names look "dark"
+#     => { gtkTheme = "Rot-Dark"; iconTheme = "Rot-Dark";
+#          cursorTheme = "Adwaita"; cursorSize = 24; kdeColors = "RotDark";
+#          qtColors = "Rot-Dark"; colorScheme = "prefer-dark"; }
+#   themeLib.tokens look "dark"   every @token@ value as a string
+#   themeLib.mkThemeTree look { name; templates ? { }; native ? { }; }
+#     => derivation with <mode>/<file> for every mode of the look; for a
+#        one-variant palette the other mode is a link to it
+#   themeLib.gsettingsApply look  package: rot-gsettings-apply <mode>
 #
 # Template rendering happens at build time with stdenv's `substitute`. A
 # template does not need to use every token; any `@lowerCamel@` placeholder
 # left after substitution (a misspelt or unknown token) fails the build with
 # the file name and the offending placeholders.
+#
+# Theme names do not depend on the palette: a palette change rebuilds the
+# themes under the same names, so names stored in user settings stay valid.
 { lib, pkgs }:
 let
   inherit (lib)
@@ -26,62 +33,51 @@ let
     concatStringsSep
     escapeShellArg
     mapAttrsToList
-    optionalString
     ;
 
-  palette = import ../assets/palette.nix;
-  colors = import ./colors.nix { inherit lib; };
+  pal = import ./palettes { inherit lib; };
+  inherit (pal) colors;
 
-  themes = [
-    "rot-minimal"
-    "rot-contrast"
-    "native"
-  ];
-  rotThemes = [
-    "rot-minimal"
-    "rot-contrast"
-  ];
-  modes = [
-    "dark"
-    "light"
-  ];
+  modes = pal.modeNames;
 
-  showList = l: concatStringsSep ", " l;
+  look = a: pal.resolve { inherit (a) theme palette accent mode; };
 
-  checkThemeMode =
-    fn: theme: mode:
-    if !(builtins.elem theme themes) then
-      throw "themes/lib.nix ${fn}: unknown theme ${builtins.toJSON theme} (expected one of ${showList themes})"
-    else if !(builtins.elem mode modes) then
-      throw "themes/lib.nix ${fn}: unknown mode ${builtins.toJSON mode} (expected one of ${showList modes})"
+  checkMode =
+    fn: l: mode:
+    if builtins.elem mode l.modes then
+      true
     else
-      true;
+      throw "themes/lib.nix ${fn}: the ${l.palette} palette has no ${builtins.toJSON mode} mode (available: ${concatStringsSep ", " l.modes})";
 
   capitalize = s: lib.toUpper (builtins.substring 0 1 s) + builtins.substring 1 (-1) s;
 
-  # Theme, icon and colour-scheme names for a theme/mode pair.
-  #
+  roles =
+    l: mode:
+    if l.native then
+      throw "themes/lib.nix roles: the native theme has no Rot palette"
+    else
+      assert checkMode "roles" l mode;
+      l.roles mode;
+
   # `native` means the plain upstream GTK/KDE defaults: GTK3's built-in
   # Adwaita (its dark variant for dark mode), the Adwaita icon and cursor
   # themes and KDE's Breeze colour schemes. Desktop adapters that have their
   # own native look (Xfce, MATE, Cinnamon, LXQt, Plasma) use their own
   # upstream names instead. `qtColors` is empty for native: no Rot palette.
   names =
-    theme: mode:
-    assert checkThemeMode "names" theme mode;
+    l: mode:
+    assert checkMode "names" l mode;
     let
       dark = mode == "dark";
-      Mode = if dark then "Dark" else "Light";
-      common = {
-        cursorTheme = "Adwaita";
-        cursorSize = 24;
-        colorScheme = if dark then "prefer-dark" else "prefer-light";
-      };
-      base = if theme == "rot-minimal" then "Minimal" else "Contrast";
+      Mode = capitalize mode;
     in
-    common
+    {
+      cursorTheme = "Adwaita";
+      cursorSize = 24;
+      colorScheme = if dark then "prefer-dark" else "prefer-light";
+    }
     // (
-      if theme == "native" then
+      if l.native then
         {
           gtkTheme = if dark then "Adwaita-dark" else "Adwaita";
           iconTheme = "Adwaita";
@@ -90,21 +86,21 @@ let
         }
       else
         {
-          gtkTheme = "Rot-${base}" + optionalString dark "-Dark";
+          gtkTheme = if dark then "Rot-Dark" else "Rot";
           iconTheme = "Rot-${Mode}";
-          kdeColors = "Rot${base}${Mode}";
-          qtColors = "Rot-${base}-${Mode}";
+          kdeColors = "Rot${Mode}";
+          qtColors = "Rot-${Mode}";
         }
     );
 
-  # Every @token@ of a Rot theme/mode as strings.
+  # Every @token@ of a Rot look and mode as strings: the roles, `hex<Role>`
+  # without "#", the palette's base16/base24 colours (`base00` ...), the
+  # terminal colours `ansi0` ... `ansi15`, the names above, and `mode`,
+  # `theme`, `palette`, `accentName`.
   tokens =
-    theme: mode:
-    assert checkThemeMode "tokens" theme mode;
+    l: mode:
     let
-      p =
-        palette.${theme}.${mode}
-          or (throw "themes/lib.nix tokens: theme ${theme} has no palette (native themes are not rendered)");
+      r = roles l mode;
       toStr =
         k: v:
         if builtins.isString v then
@@ -112,15 +108,20 @@ let
         else if builtins.isInt v then
           toString v
         else
-          throw "assets/palette.nix: ${theme}.${mode}.${k} must be a string or an integer";
-      paletteTokens = lib.mapAttrs toStr p;
+          throw "themes/lib.nix tokens: role ${k} must be a string or an integer";
+      ansi = lib.listToAttrs (lib.imap0 (i: c: lib.nameValuePair "ansi${toString i}" c) (l.ansi mode));
+      colorTokens = lib.mapAttrs toStr r // (l.entry mode).colors // ansi;
       hexTokens = lib.mapAttrs' (k: v: lib.nameValuePair "hex${capitalize k}" (colors.bare v)) (
-        lib.filterAttrs (_: colors.isColor) p
+        lib.filterAttrs (_: colors.isColor) colorTokens
       );
-      nameTokens = lib.mapAttrs (k: toStr k) (names theme mode);
-      metaTokens = { inherit mode theme; };
+      nameTokens = lib.mapAttrs toStr (names l mode);
+      metaTokens = {
+        inherit mode;
+        inherit (l) theme palette;
+        accentName = l.accent;
+      };
       all = [
-        paletteTokens
+        colorTokens
         hexTokens
         nameTokens
         metaTokens
@@ -130,13 +131,13 @@ let
       );
     in
     if duplicates != [ ] then
-      throw "themes/lib.nix tokens: token names defined twice: ${showList duplicates}"
+      throw "themes/lib.nix tokens: token names defined twice: ${concatStringsSep ", " duplicates}"
     else
       lib.foldl' (a: b: a // b) { } all;
 
   validTreeName = n: builtins.match "[A-Za-z0-9][A-Za-z0-9._+-]*" n != null;
 
-  # Relative file path inside a theme/mode directory: no empty, "." or ".."
+  # Relative file path inside a mode directory: no empty, "." or ".."
   # components, no leading slash.
   validFile =
     f:
@@ -154,9 +155,10 @@ let
     if bad == [ ] then
       true
     else
-      throw "themes/lib.nix mkThemeTree: invalid ${what} file names (must be relative paths of [A-Za-z0-9._@+-] components): ${showList bad}";
+      throw "themes/lib.nix mkThemeTree: invalid ${what} file names (must be relative paths of [A-Za-z0-9._@+-] components): ${concatStringsSep ", " bad}";
 
   mkThemeTree =
+    l:
     {
       name,
       templates ? { },
@@ -168,15 +170,15 @@ let
     assert checkFiles "native" native;
     let
       substitutionArgs =
-        theme: mode:
+        mode:
         concatStringsSep " " (
-          mapAttrsToList (
-            k: v: "--replace-quiet ${escapeShellArg "@${k}@"} ${escapeShellArg v}"
-          ) (tokens theme mode)
+          mapAttrsToList (k: v: "--replace-quiet ${escapeShellArg "@${k}@"} ${escapeShellArg v}") (
+            tokens l mode
+          )
         );
 
-      renderOne = theme: mode: file: src: ''
-        render ${escapeShellArg "${src}"} ${escapeShellArg "${theme}/${mode}/${file}"} ${substitutionArgs theme mode}
+      renderOne = mode: file: src: ''
+        render ${escapeShellArg "${src}"} ${escapeShellArg "${mode}/${file}"} ${substitutionArgs mode}
       '';
 
       # A native entry is a file or directory used for both modes, or an
@@ -189,13 +191,25 @@ let
           v;
 
       copyOne = mode: file: v: ''
-        copy ${escapeShellArg "${nativeSource mode file v}"} ${escapeShellArg "native/${mode}/${file}"}
+        copy ${escapeShellArg "${nativeSource mode file v}"} ${escapeShellArg "${mode}/${file}"}
       '';
+
+      # A one-variant palette keeps both directories: the missing mode is a
+      # link to the present one, so a user's link that still names the other
+      # mode after a palette change shows the palette instead of nothing.
+      missingModes = lib.subtractLists l.modes modes;
+
+      modeScript =
+        mode:
+        "mkdir -p \"$out/${mode}\"\n"
+        + concatStringsSep "" (
+          if l.native then mapAttrsToList (copyOne mode) native else mapAttrsToList (renderOne mode) templates
+        );
     in
     pkgs.runCommandLocal "rot-theme-${name}"
       {
         passthru = {
-          inherit themes modes;
+          inherit (l) modes;
           templateFiles = builtins.attrNames templates;
           nativeFiles = builtins.attrNames native;
         };
@@ -235,40 +249,33 @@ let
           fi
         }
 
-        ${concatMapStrings (
-          theme: concatMapStrings (mode: "mkdir -p \"$out/${theme}/${mode}\"\n") modes
-        ) themes}
-        ${concatMapStrings (
-          theme:
-          concatMapStrings (
-            mode: concatStringsSep "" (mapAttrsToList (renderOne theme mode) templates)
-          ) modes
-        ) rotThemes}
-        ${concatMapStrings (mode: concatStringsSep "" (mapAttrsToList (copyOne mode) native)) modes}
+        ${concatMapStrings modeScript l.modes}
+        ${concatMapStrings (m: "ln -s ${builtins.head l.modes} \"$out/${m}\"\n") missingModes}
       '';
 
-  # rot-gsettings-apply <theme> <mode>
+  # rot-gsettings-apply <mode>
   #
   # Sets org.gnome.desktop.interface gtk-theme, icon-theme, cursor-theme,
-  # cursor-size and color-scheme (and accent-color 'slate' for Rot themes,
-  # reset for native) in the running user session through gsettings/dconf.
-  # Portals and GTK/libadwaita/Qt-gtk3 applications follow these keys live.
+  # cursor-size, color-scheme and accent-color (reset for native) in the
+  # running user session through gsettings/dconf. Portals and
+  # GTK/libadwaita/Qt-gtk3 applications follow these keys live.
   gsettingsApply =
+    l:
     let
       schemaDir = pkgs.glib.getSchemaPath pkgs.gsettings-desktop-schemas;
       caseFor =
-        theme: mode:
+        mode:
         let
-          n = names theme mode;
+          n = names l mode;
         in
         ''
-          ${theme}/${mode})
+          ${mode})
             gtk_theme=${escapeShellArg n.gtkTheme}
             icon_theme=${escapeShellArg n.iconTheme}
             cursor_theme=${escapeShellArg n.cursorTheme}
             cursor_size=${toString n.cursorSize}
             color_scheme=${escapeShellArg n.colorScheme}
-            accent=${if theme == "native" then "''" else "slate"}
+            accent=${if l.native then "''" else l.gnomeAccent mode}
             ;;
         '';
     in
@@ -277,18 +284,18 @@ let
       runtimeInputs = [ pkgs.glib ];
       text = ''
         usage() {
-          echo "usage: rot-gsettings-apply ${concatStringsSep "|" themes} ${concatStringsSep "|" modes}" >&2
+          echo "usage: rot-gsettings-apply ${concatStringsSep "|" l.modes}" >&2
           exit 2
         }
 
-        if [ "$#" -ne 2 ]; then
+        if [ "$#" -ne 1 ]; then
           usage
         fi
 
-        case "$1/$2" in
-        ${concatMapStrings (theme: concatMapStrings (caseFor theme) modes) themes}
+        case "$1" in
+        ${concatMapStrings caseFor l.modes}
           *)
-            echo "rot-gsettings-apply: unknown theme or mode: $1 $2" >&2
+            echo "rot-gsettings-apply: the ${l.palette} palette has no $1 mode" >&2
             usage
             ;;
         esac
@@ -335,11 +342,11 @@ let
 in
 {
   inherit
-    palette
+    pal
     colors
-    themes
-    rotThemes
     modes
+    look
+    roles
     names
     tokens
     mkThemeTree

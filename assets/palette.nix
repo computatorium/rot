@@ -16,6 +16,8 @@
 #   urgentText      text on `urgent`
 #   warning         warning state background
 #   warningText     text on `warning`
+#   success         success state background (inverted)
+#   successText     text on `success`
 #   accent          the palette's own accent: focused borders, active items
 #                   (`rot.appearance.accent = "palette"`)
 #   console         the Linux console's 16 colours (bare hex, VGA order)
@@ -139,6 +141,8 @@ let
       urgentText = "#000000";
       warning = selection;
       warningText = "#ffffff";
+      success = "#ffffff";
+      successText = "#000000";
     }
     // darkHues
     // fonts;
@@ -177,6 +181,8 @@ let
       urgentText = "#ffffff";
       warning = selection;
       warningText = "#000000";
+      success = "#000000";
+      successText = "#ffffff";
     }
     // lightHues
     // fonts;

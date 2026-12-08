@@ -14,6 +14,7 @@ mod welcome;
 
 use crate::install::app::{Act, App, Screen};
 use crate::install::origin::{Origin, Suggested};
+use crate::install::probe::RunMode;
 use crate::install::ui::form::Item;
 
 pub fn items(app: &App, s: Screen) -> Vec<Item> {
@@ -52,6 +53,7 @@ pub fn summary_rows(app: &App, s: Screen) -> Vec<Item> {
     match s {
         Screen::Network => network::summary(app),
         Screen::Hardware => hardware::summary(app),
+        Screen::Storage if app.run_mode == RunMode::FirstBoot => Vec::new(),
         Screen::Storage => storage::summary(app),
         Screen::Account => account::summary(app),
         Screen::Locale => locale::summary(app),

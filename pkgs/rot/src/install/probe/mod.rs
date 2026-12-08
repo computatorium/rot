@@ -1,4 +1,5 @@
 pub mod devices;
+pub mod inspect;
 pub mod nvidia;
 pub mod storage;
 pub mod system;
@@ -11,8 +12,21 @@ pub use devices::{DisplayOut, Gpu, InputDev, InputKind, NetDev};
 pub use storage::{BlockDev, Disk, Storage};
 pub use system::{CpuInfo, MachineInfo, Platform};
 
+/// Where the installer runs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RunMode {
+    /// From the installer image.
+    #[default]
+    Live,
+    /// From the installer's tools on an existing Linux system, next to it.
+    InPlace,
+    /// On the first start of a preinstalled image: settings only, no storage.
+    FirstBoot,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Probe {
+    pub run_mode: RunMode,
     pub system: String,
     pub nix_system: Option<&'static str>,
     pub platform: Option<Platform>,
@@ -32,11 +46,12 @@ pub struct Probe {
     pub scanners: Vec<String>,
     pub kvm: bool,
     pub asahi_esp: Option<String>,
+    pub inspect: inspect::Inspection,
     pub problems: Vec<String>,
 }
 
 impl Probe {
-    pub fn run(cancel: &CancelToken) -> Probe {
+    pub fn run(cancel: &CancelToken, run_mode: RunMode) -> Probe {
         let (system, nix_system) = system::system_string();
         let machine = system::machine_info();
         let platform = system::platform(nix_system, &machine);
@@ -54,8 +69,14 @@ impl Probe {
         let inputs = devices::inputs();
         let lid = devices::acpi_lid() || inputs.iter().any(|i| i.kind == InputKind::LidSwitch);
         let apple = platform == Some(Platform::AppleSilicon);
+        let inspect = if run_mode != RunMode::FirstBoot && !apple {
+            inspect::run(&storage, cancel)
+        } else {
+            inspect::Inspection::default()
+        };
 
         Probe {
+            run_mode,
             uefi: system::uefi_booted(),
             gpus: devices::gpus(cancel),
             apple_gpu: if apple { devices::apple_gpu() } else { None },
@@ -73,6 +94,7 @@ impl Probe {
             },
             lid,
             inputs,
+            inspect,
             storage,
             system,
             nix_system,
@@ -135,10 +157,14 @@ impl Probe {
                 "This PC was started in legacy BIOS mode. Rot installs only on UEFI systems: enable UEFI boot in the firmware settings (and disable CSM/legacy boot), then start the installer again."
                     .to_string(),
             ),
-            Some(Platform::AppleSilicon) if self.asahi_esp.is_none() => Some(
+            Some(Platform::AppleSilicon)
+                if self.asahi_esp.is_none() && self.run_mode != RunMode::FirstBoot =>
+            {
+                Some(
                 "The Asahi boot chain did not report an EFI system partition (asahi,efi-system-partition is missing from the device tree). Run the Asahi Linux installer from macOS and choose the UEFI environment only option, then boot this installer through it."
                     .to_string(),
-            ),
+                )
+            }
             _ => None,
         }
     }

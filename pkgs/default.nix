@@ -42,8 +42,8 @@ let
   };
   rot-icons = callPackage ../assets/icons/package.nix { inherit papirus-icon-theme; };
   rot-plymouth = callPackage ../assets/splash/package.nix { inherit rot-branding palette; };
-  rot-gtk-theme = callPackage ../themes/gtk/package.nix { inherit palette; };
-  rot-qt-colors = callPackage ../themes/qt/package.nix { inherit palette; };
+  rot-gtk-theme = callPackage ../themes/gtk/package.nix { };
+  rot-qt-colors = callPackage ../themes/qt/package.nix { };
 in
 {
   inherit

@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 # Publish a built Rot release.
 #
-# Order matters: everything a user of the release needs is uploaded first,
-# and the release reference (tag, and optionally the branch named in the
-# release's flakeUrl) moves last, so a host that follows the reference never
-# sees a release whose cache paths or images are missing.
+# Order matters: each step only makes available what the steps before it
+# already provide, so no user ever reaches a missing file or store path.
 #
-#   1. verify the build results (checksums, one version, the current commit)
+#   1. verify the build results: they are the current commit's release, and
+#      checksums.json matches every file
 #   2. sign the Rot-built store paths and copy them to the Rot binary cache
-#   3. copy images, manifest.json and SHA256SUMS to the release location
-#   4. create and push the release tag (and branch)
+#   3. create and push the release tag (installed systems lock its commit)
+#   4. copy the images and installer data to the site
+#   5. copy the entry points: install, install.ps1, checksums.json and the
+#      website built from them
+#   6. advance the release branch, which moves installed hosts
 #
 # Configuration comes only from the environment; see docs/release.md.
 set -euo pipefail
@@ -19,15 +21,15 @@ usage() {
 Usage: release/publish.sh [--dry-run] OUT-DIR
 
   OUT-DIR    the --out directory of release/build.sh (default there:
-             release-out), containing <system>/{manifest,system,host}
+             release-out), containing release/ and closures/
   --dry-run  verify and show what would be uploaded and pushed, change nothing
 
 Environment (all required unless marked optional):
   ROT_CACHE_URL           Nix store URI of the Rot binary cache to upload to
   ROT_CACHE_SIGNING_KEY   file with the cache's secret signing key
                           (from `nix key generate-secret`)
-  ROT_RELEASE_DEST        rsync destination for release artifacts; a
-                          directory named after the version is created in it
+  ROT_RELEASE_DEST        rsync destination that the site URL
+                          (release/release.nix siteUrl) serves
   ROT_RELEASE_REMOTE      Git remote that receives the release tag
   ROT_RELEASE_BRANCH      optional: branch on that remote to advance to the
                           release commit (the branch in release.nix flakeUrl)
@@ -77,7 +79,7 @@ done
 upstream=${ROT_UPSTREAM_CACHE:-https://cache.nixos.org}
 [ -r "$ROT_CACHE_SIGNING_KEY" ] || die "ROT_CACHE_SIGNING_KEY ($ROT_CACHE_SIGNING_KEY) is not readable"
 
-for tool in nix git jq rsync sha256sum; do
+for tool in nix git jq rsync sha256sum readlink; do
   command -v "$tool" >/dev/null || die "$tool is not installed"
 done
 nix_() { nix --extra-experimental-features 'nix-command flakes' "$@"; }
@@ -101,34 +103,50 @@ is_private_firmware() {
 
 # --- 1. Verify the build results -------------------------------------------
 
-systems=()
-manifests=()
-for dir in "$out"/*/; do
-  dir=${dir%/}
-  [ -f "$dir/manifest/manifest.json" ] || continue
-  for link in manifest system host; do
-    [ -e "$dir/$link" ] || die "$dir/$link is missing; run release/build.sh again"
-  done
-  (cd "$dir/manifest" && sha256sum --quiet -c SHA256SUMS) || die "checksums do not match in $dir/manifest"
-  systems+=("${dir##*/}")
-  manifests+=("$dir/manifest/manifest.json")
-done
-[ "${#manifests[@]}" -gt 0 ] || die "no <system>/manifest/manifest.json in $out"
-
-merged=$(jq -s '
-  if (map({schema, name, version, flakeUrl, rev, narHash, lastModified, inputs}) | unique | length) != 1
-  then error("the manifests belong to different releases")
-  else (.[0] | del(.system, .images))
-    + { systems: map(.system), images: [ .[] | .system as $s | .images[] | . + { system: $s } ] }
-  end' "${manifests[@]}") || die "the manifests in $out do not describe one release"
-
-version=$(jq -r .version <<<"$merged")
-rev=$(jq -r .rev <<<"$merged")
-flake_url=$(jq -r .flakeUrl <<<"$merged")
+meta=$(nix_ eval --json .#lib.release) || die "cannot evaluate release/release.nix"
+unset_values=$(jq -r '
+  [ (if .flakeUrl == null then "flakeUrl (release/prepare.sh)" else empty end),
+    (if .siteUrl == null then "siteUrl (release/prepare.sh)" else empty end),
+    (if (.asahiInstaller | map(select(. == null)) | length) > 0
+     then "asahiInstaller (release/pin-asahi-installer.sh)" else empty end) ]
+  | join(", ")' <<<"$meta")
+[ -z "$unset_values" ] || die "release/release.nix has no $unset_values; refusing to publish"
+version=$(jq -r .version <<<"$meta")
+flake_url=$(jq -r .flakeUrl <<<"$meta")
+site_url=$(jq -r .siteUrl <<<"$meta")
 tag=v$version
 
-[ "$rev" = "$head_rev" ] || die "the builds are from $rev but HEAD is $head_rev"
-[ "$flake_url" != null ] || die "the manifests carry no flakeUrl"
+# The results must be exactly what this commit evaluates to.
+same_build() {
+  local link=$1 attr=$2 expected
+  [ -e "$link" ] || die "$link is missing; run release/build.sh"
+  expected=$(nix_ eval --raw ".#$attr.outPath") || die "cannot evaluate $attr"
+  [ "$(readlink -f "$link")" = "$expected" ] ||
+    die "$link is not the build of $attr at HEAD ($head_rev); run release/build.sh again"
+}
+release=$out/release
+same_build "$release" packages.x86_64-linux.release
+roots=()
+for host in pc macbook-pro-m1 installer-pc installer-apple asahi-package; do
+  same_build "$out/closures/$host" "nixosConfigurations.$host.config.system.build.toplevel"
+  roots+=("$(readlink -f "$out/closures/$host")")
+done
+
+[ "$(jq -r .version "$release/checksums.json")" = "$version" ] ||
+  die "$release/checksums.json is not for version $version"
+files=()
+while IFS= read -r name; do
+  files+=("$name")
+done < <(jq -r '.files | keys[]' "$release/checksums.json")
+jq -r '.files | to_entries[] | "\(.value.sha256)  \(.key)"' "$release/checksums.json" |
+  (cd "$release" && sha256sum --quiet -c -) || die "checksums do not match in $release"
+for path in "$release"/*; do
+  name=${path##*/}
+  [ "$name" = checksums.json ] && continue
+  jq -e --arg n "$name" '.files | has($n)' "$release/checksums.json" >/dev/null ||
+    die "$name is not listed in checksums.json"
+done
+
 if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
   die "tag $tag already exists locally"
 fi
@@ -146,32 +164,37 @@ fi
 # The signing key must belong to a cache that installed systems trust;
 # otherwise the uploaded paths would never be used.
 public_key=$(nix_ key convert-secret-to-public <"$ROT_CACHE_SIGNING_KEY") || die "cannot read the signing key"
-trusted=$(nix_ eval --json .#lib.release.cache.trustedPublicKeys)
+trusted=$(jq -c .cache.trustedPublicKeys <<<"$meta")
 jq -e --arg k "$public_key" 'index($k) != null' <<<"$trusted" >/dev/null ||
   die "the public key of ROT_CACHE_SIGNING_KEY ($public_key) is not in release/release.nix cache.trustedPublicKeys"
 
-echo "Rot $version ($rev), systems: ${systems[*]}"
+echo "Rot $version ($head_rev), $site_url"
 
-# --- Staging: artifacts and the store paths to upload ----------------------
+# --- Staging: website and the store paths to upload ------------------------
 
 staging=$(mktemp -d)
 trap 'rm -rf "$staging"' EXIT
-mkdir "$staging/$version"
-jq . <<<"$merged" >"$staging/$version/manifest.json"
-for s in "${systems[@]}"; do
-  while read -r _ file; do
-    is_private_firmware "$file" && die "refusing to publish $file"
-    [ ! -e "$staging/$version/$file" ] || die "two systems produced $file"
-    ln -s "$(readlink -f "$out/$s/manifest/$file")" "$staging/$version/$file"
-  done <"$out/$s/manifest/SHA256SUMS"
-  cat "$out/$s/manifest/SHA256SUMS"
-done | sort -k2 >"$staging/$version/SHA256SUMS"
-(cd "$staging/$version" && sha256sum --quiet -c SHA256SUMS) || die "merged checksums do not verify"
+website/build.sh --out "$staging/site" "$release" || die "building the website failed"
 
-roots=()
-for s in "${systems[@]}"; do
-  roots+=("$(readlink -f "$out/$s/system")" "$(readlink -f "$out/$s/host")")
+entry_points=(install install.ps1 checksums.json)
+is_entry_point() {
+  local e
+  for e in "${entry_points[@]}"; do
+    [ "$1" = "$e" ] && return 0
+  done
+  return 1
+}
+mkdir "$staging/files" "$staging/entry"
+for name in "${files[@]}" checksums.json; do
+  is_private_firmware "$name" && die "refusing to publish $name"
+  if is_entry_point "$name"; then
+    ln -s "$(readlink -f "$release/$name")" "$staging/entry/$name"
+  else
+    ln -s "$(readlink -f "$release/$name")" "$staging/files/$name"
+  fi
 done
+[ -e "$staging/entry/install" ] || die "the release has no install script"
+
 closure_list=$(nix_ path-info --recursive "${roots[@]}") || die "cannot list the release closures"
 mapfile -t closure < <(sort -u <<<"$closure_list")
 [ "${#closure[@]}" -gt 0 ] || die "empty closure"
@@ -202,9 +225,15 @@ if [ "$dry_run" -eq 1 ]; then
   echo
   echo "Dry run. Would sign and copy to $ROT_CACHE_URL:"
   printf '  %s\n' "${upload[@]}"
-  echo "Would copy to $ROT_RELEASE_DEST/$version/:"
-  ls -1 "$staging/$version" | sed 's/^/  /'
-  echo "Would create tag $tag at $rev and push it to $ROT_RELEASE_REMOTE${ROT_RELEASE_BRANCH:+, and advance branch $ROT_RELEASE_BRANCH}."
+  echo "Would create tag $tag at $head_rev and push it to $ROT_RELEASE_REMOTE."
+  echo "Would copy to $ROT_RELEASE_DEST/, first:"
+  (cd "$staging/files" && printf '  %s\n' *)
+  echo "then:"
+  (cd "$staging/entry" && printf '  %s\n' *)
+  (cd "$staging/site" && printf '  %s\n' *)
+  if [ -n "${ROT_RELEASE_BRANCH:-}" ]; then
+    echo "Would advance branch $ROT_RELEASE_BRANCH on $ROT_RELEASE_REMOTE to $head_rev."
+  fi
   exit 0
 fi
 
@@ -216,17 +245,26 @@ if [ "${#upload[@]}" -gt 0 ]; then
   echo "Copied ${#upload[@]} signed store paths to the Rot binary cache."
 fi
 
-# --- 3. Release artifacts ----------------------------------------------------
+# --- 3. Release tag ----------------------------------------------------------
 
-rsync -rtL --partial --human-readable --progress "$staging/$version" "$ROT_RELEASE_DEST/"
-echo "Copied the release artifacts to $ROT_RELEASE_DEST/$version/."
-
-# --- 4. Release reference (last) ---------------------------------------------
-
-git tag -a "$tag" -m "Rot $version" "$rev"
+git tag -a "$tag" -m "Rot $version" "$head_rev"
 git push "$ROT_RELEASE_REMOTE" "refs/tags/$tag"
+
+# --- 4. Images and installer data -------------------------------------------
+
+sync_() { rsync -rtL --chmod=D755,F644 --partial --human-readable --progress "$@"; }
+sync_ "$staging/files/" "$ROT_RELEASE_DEST/"
+echo "Copied the release files to $ROT_RELEASE_DEST/."
+
+# --- 5. Entry points and website ---------------------------------------------
+
+sync_ "$staging/entry/" "$staging/site/" "$ROT_RELEASE_DEST/"
+echo "Copied install, install.ps1, checksums.json and the website to $ROT_RELEASE_DEST/."
+
+# --- 6. Release branch (last) ------------------------------------------------
+
 if [ -n "${ROT_RELEASE_BRANCH:-}" ]; then
   # A plain push only fast-forwards; a diverged branch stops here.
-  git push "$ROT_RELEASE_REMOTE" "$rev:refs/heads/$ROT_RELEASE_BRANCH"
+  git push "$ROT_RELEASE_REMOTE" "$head_rev:refs/heads/$ROT_RELEASE_BRANCH"
 fi
-echo "Published Rot $version."
+echo "Published Rot $version at $site_url."

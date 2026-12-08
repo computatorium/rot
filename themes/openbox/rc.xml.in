@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  Rot Openbox configuration (@theme@).
+  Rot Openbox configuration (@palette@).
 
   Rendered by themes/lib.nix into the session theme tree; Openbox reads it
   through ~/.local/state/rot/theme/openbox-rc.xml (passed with

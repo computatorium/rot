@@ -1,4 +1,4 @@
-# Rot @theme@, @mode@ mode, for mako: the complete configuration used when the
+# Rot, @palette@ palette, @mode@ mode, for mako: the complete configuration used when the
 # user has no ~/.config/mako/config. mako is started with
 # --config ~/.local/state/rot/theme/mako.conf, so `makoctl reload` after a
 # mode change reads the new target.

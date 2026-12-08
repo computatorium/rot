@@ -78,6 +78,36 @@ let
         key = "color-scheme";
         value = (full.names mode).colorScheme;
       })
+    ]
+    ++ lib.optionals (!isNative) (terminalColors mode);
+
+  # xfce4-terminal (channel xfce4-terminal, its preference names with a
+  # leading slash): ANSI colours from the palette, the accent as cursor.
+  terminalColors =
+    mode:
+    let
+      t = full.tokens mode;
+      term =
+        property: type: value:
+        full.xfconf {
+          channel = "xfce4-terminal";
+          inherit property type value;
+        };
+    in
+    [
+      (term "/color-use-theme" "bool" "false")
+      (term "/color-foreground" "string" t.text)
+      (term "/color-background" "string" t.background)
+      (term "/color-cursor-use-default" "bool" "false")
+      (term "/color-cursor" "string" t.accent)
+      (term "/color-cursor-foreground" "string" t.accentText)
+      (term "/color-selection-use-default" "bool" "false")
+      (term "/color-selection" "string" t.selectionText)
+      (term "/color-selection-background" "string" t.selection)
+      (term "/color-bold-use-default" "bool" "true")
+      (term "/color-palette" "string" (
+        lib.concatMapStringsSep ";" (i: t."ansi${toString i}") (lib.range 0 15)
+      ))
     ];
 
   tree = full.mkTree {

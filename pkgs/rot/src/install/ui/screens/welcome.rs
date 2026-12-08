@@ -1,5 +1,6 @@
 use crate::install::app::{Act, App, Screen};
 use crate::install::console::{self, TextSize};
+use crate::install::probe::RunMode;
 use crate::install::ui::form::Item;
 use crate::install::ui::theme::Tone;
 
@@ -20,6 +21,15 @@ pub fn items(app: &App) -> Vec<Item> {
                 .map(|x| x.name().to_string())
                 .unwrap_or_else(|| format!("unsupported ({})", p.system)),
         ));
+        match app.run_mode {
+            RunMode::InPlace => v.push(Item::para(
+                "Rot is installed next to the system that is running now, which stays as it is and stays in the boot menu.",
+            )),
+            RunMode::FirstBoot => v.push(Item::para(
+                "A few choices finish setting up this Mac. Only a user name and a password are required; everything else is filled in and can be changed.",
+            )),
+            RunMode::Live => {}
+        }
         if app.dry_run {
             v.push(Item::tone(
                 "Dry run: the installer stops at the review page and writes nothing.",

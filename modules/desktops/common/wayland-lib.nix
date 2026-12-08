@@ -33,6 +33,7 @@ let
 
   cfg = config.rot;
   themeLib = import ../../../themes/lib.nix { inherit lib pkgs; };
+  look = themeLib.look cfg.appearance;
   s = import ./session-lib.nix { inherit config lib pkgs; };
   inherit (s) themeFileFunction;
 
@@ -331,7 +332,7 @@ let
     assert
       overlap == [ ]
       || throw "wayland-lib.nix mkThemeTree ${name}: files already provided by the shared Wayland session: ${lib.concatStringsSep ", " overlap}";
-    themeLib.mkThemeTree {
+    themeLib.mkThemeTree look {
       inherit name;
       templates = themeFiles.templates // templates;
       native = themeFiles.native // native;
@@ -371,8 +372,8 @@ let
           light) foot_signal=USR2 ;;
           *) usage ;;
         esac
+        ${s.modeCheck}
 
-        theme=${escapeShellArg cfg.appearance.theme}
         target=/etc/rot/theme/$mode
         if [ ! -d "$target" ]; then
           echo "rot-theme-apply: $target does not exist; the ${compositorName} theme tree is not installed" >&2
@@ -396,7 +397,7 @@ let
           exit 1
         fi
 
-        ${themeLib.gsettingsApply}/bin/rot-gsettings-apply "$theme" "$mode" \
+        ${themeLib.gsettingsApply look}/bin/rot-gsettings-apply "$mode" \
           || fail "GTK settings were not applied"
 
         ${sessionCtl}/bin/rot-session reload || fail "${compositorName} did not reload its configuration"

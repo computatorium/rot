@@ -1,44 +1,42 @@
-# Rot colour schemes for Qt:
+# Rot colour schemes for Qt, for the configured palette and accent:
 #
-#   share/color-schemes/Rot{Minimal,Contrast}{Dark,Light}.colors   KDE / Plasma
-#   share/qt5ct/colors/Rot-{Minimal,Contrast}-{Dark,Light}.conf     qt5ct
-#   share/qt6ct/colors/Rot-{Minimal,Contrast}-{Dark,Light}.conf     qt6ct
-#   share/lxqt/palettes/Rot-{Minimal,Contrast}-{Dark,Light}         LXQt
+#   share/color-schemes/Rot{Dark,Light}.colors   KDE / Plasma
+#   share/qt5ct/colors/Rot-{Dark,Light}.conf     qt5ct
+#   share/qt6ct/colors/Rot-{Dark,Light}.conf     qt6ct
+#   share/lxqt/palettes/Rot-{Dark,Light}         LXQt
 #
-# All files are rendered from assets/palette.nix with the explicit templates
-# below. Link, visited, positive, neutral and negative roles stay monochrome:
-# Qt and KDE show those states with underlines, icons and text as well.
+# (one file per variant of the palette). All files are rendered from the
+# palette's roles with the explicit templates below. Link, positive, neutral
+# and negative roles use the palette's state colours where they are readable
+# on the background and the text colour otherwise; Qt and KDE also show those
+# states with underlines, icons and text.
 {
   lib,
   runCommandLocal,
-  palette,
+  appearance ? {
+    theme = "rot";
+    palette = "rot-minimal";
+    accent = "palette";
+    mode = "dark";
+  },
 }:
 let
-  colors = import ../colors.nix { inherit lib; };
+  pal = import ../palettes { inherit lib; };
+  colors = pal.colors;
   dec = colors.decimal;
   argb = colors.argb;
+  look = pal.resolve (appearance // { theme = "rot"; });
 
-  variants = lib.concatMap (
-    t:
-    map (mode: rec {
-      theme = t.theme;
-      inherit mode;
-      p = palette.${t.theme}.${mode};
-      Mode = if mode == "dark" then "Dark" else "Light";
-      kdeName = "Rot${t.base}${Mode}";
-      qtName = "Rot-${t.base}-${Mode}";
-      label = "Rot ${t.base} ${Mode}";
-    }) [ "dark" "light" ]
-  ) [
-    {
-      theme = "rot-minimal";
-      base = "Minimal";
-    }
-    {
-      theme = "rot-contrast";
-      base = "Contrast";
-    }
-  ];
+  variants = map (mode: rec {
+    inherit mode;
+    p = look.roles mode;
+    Mode = if mode == "dark" then "Dark" else "Light";
+    kdeName = "Rot${Mode}";
+    qtName = "Rot-${Mode}";
+    label = "Rot ${Mode} (${(look.entry mode).name})";
+  }) look.modes;
+
+  fgOf = p: c: if colors.contrast c p.background >= 4.5 then c else p.text;
 
   # One KDE colour set. Decoration colours mark focus/hover with the
   # foreground colour, which KDE draws as outlines.
@@ -50,18 +48,22 @@ let
       fg,
       fgInactive,
     }:
+    let
+      state = b: c: if colors.contrast c b >= 4.5 then c else fg;
+      link = b: state b p.accentFg;
+    in
     ''
       BackgroundAlternate=${dec bgAlt}
       BackgroundNormal=${dec bg}
-      DecorationFocus=${dec p.focused}
+      DecorationFocus=${dec p.accent}
       DecorationHover=${dec p.unfocused}
       ForegroundActive=${dec fg}
       ForegroundInactive=${dec fgInactive}
-      ForegroundLink=${dec fg}
-      ForegroundNegative=${dec fg}
-      ForegroundNeutral=${dec fg}
+      ForegroundLink=${dec (link bg)}
+      ForegroundNegative=${dec (state bg p.urgent)}
+      ForegroundNeutral=${dec (state bg p.warning)}
       ForegroundNormal=${dec fg}
-      ForegroundPositive=${dec fg}
+      ForegroundPositive=${dec (state bg p.success)}
       ForegroundVisited=${dec fgInactive}
     '';
 
@@ -81,8 +83,10 @@ let
         fg = p.text;
         fgInactive = p.muted;
       };
-      # Complementary areas (lock screen, OSDs) use the opposite mode.
-      inverse = palette.${v.theme}.${if v.mode == "dark" then "light" else "dark"};
+      # Complementary areas (lock screen, OSDs) use the opposite variant
+      # where the palette has one.
+      other = if v.mode == "dark" then "light" else "dark";
+      inverse = if builtins.elem other look.modes then look.roles other else p;
     in
     ''
       [ColorEffects:Disabled]
@@ -174,7 +178,7 @@ let
       p.background # Shadow
       p.selection # Highlight
       p.selectionText # HighlightedText
-      text # Link
+      (fgOf p p.accentFg) # Link
       p.muted # LinkVisited
       p.surface # AlternateBase
       p.background # NoRole
@@ -210,7 +214,7 @@ let
     base_color=${v.p.background}
     highlight_color=${v.p.selection}
     highlighted_text_color=${v.p.selectionText}
-    link_color=${v.p.text}
+    link_color=${fgOf v.p v.p.accentFg}
     link_visited_color=${v.p.muted}
     text_color=${v.p.text}
     window_color=${v.p.background}
@@ -231,7 +235,7 @@ in
 runCommandLocal "rot-qt-colors"
   {
     meta = {
-      description = "Rot colour schemes for KDE, qt5ct, qt6ct and LXQt";
+      description = "Rot colour schemes for KDE, qt5ct, qt6ct and LXQt for one Rot palette";
       license = lib.licenses.cc-by-sa-40;
       platforms = lib.platforms.linux;
     };

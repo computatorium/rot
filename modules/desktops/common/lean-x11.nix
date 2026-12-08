@@ -28,8 +28,8 @@
 # cursor and font from XSETTINGS when a settings manager owns the screen, and
 # re-read them live when they change. The rot-xsettingsd user service serves
 # ~/.local/state/rot/theme/xsettingsd.conf; `rot theme` retargets the link
-# and sends SIGHUP, so running GTK 3 windows switch between Rot-Minimal and
-# Rot-Minimal-Dark (Adwaita/Adwaita-dark for the native theme) at once.
+# and sends SIGHUP, so running GTK 3 windows switch between Rot and
+# Rot-Dark (Adwaita/Adwaita-dark for the native theme) at once.
 # GTK 4/libadwaita applications ignore XSETTINGS for the theme and follow
 # org.gnome.desktop.interface color-scheme, which rot-gsettings-apply writes
 # (dconf); xdg-desktop-portal-gtk also publishes it through the Settings
@@ -86,7 +86,12 @@ let
 
   themeLib = import ../../../themes/lib.nix { inherit lib pkgs; };
   session = import ./session-lib.nix { inherit config lib pkgs; };
-  inherit (cfg.appearance) theme mode;
+  inherit (cfg.appearance) mode;
+  look = themeLib.look cfg.appearance;
+  nativeLook = themeLib.look (cfg.appearance // { theme = "native"; });
+  # What rot-gsettings-apply last applied, so a palette, accent or theme
+  # change after a rebuild is applied again at the next login.
+  appliedKey = lib.escapeShellArg "${cfg.appearance.theme} ${cfg.appearance.palette} ${cfg.appearance.accent}";
 
   wm = x.windowManager;
   stateDir = ''"$HOME/.local/state/rot"'';
@@ -108,7 +113,7 @@ let
   nativeXsettings =
     m:
     let
-      n = themeLib.names "native" m;
+      n = themeLib.names nativeLook m;
     in
     ''
       # Native XSETTINGS (${m}): GTK's own Adwaita theme and icons.
@@ -120,7 +125,7 @@ let
     + dpiSettings;
 
   # --- Theme tree --------------------------------------------------------
-  themeTree = themeLib.mkThemeTree {
+  themeTree = themeLib.mkThemeTree look {
     name = "x11-${wm}";
     templates = mapAttrs (file: f: pkgs.writeText "rot-${wm}-${file}.in" f.template) x.themeFiles;
     native = mapAttrs (
@@ -161,7 +166,7 @@ let
         pkgs.xsetroot
         pkgs.xrandr
         pkgs.autorandr
-        themeLib.gsettingsApply
+        (themeLib.gsettingsApply look)
         themeFile
       ]
       ''
@@ -187,16 +192,21 @@ let
         esac
 
         mode="''${pref:-''${current:-${mode}}}"
+        # A one-variant palette has only its own mode.
+        case "$mode" in
+          ${lib.concatStringsSep " | " look.modes}) ;;
+          *) mode=${builtins.head look.modes} ;;
+        esac
         rot_retarget "$state/theme" "/etc/rot/theme/$mode" || true
         rot_retarget "$state/alacritty.toml" theme/alacritty.toml || true
 
         # Per-user GTK/portal settings exist only once the user switched
-        # modes (rot theme). Keep them in step with the active theme and mode,
-        # also after a rebuild changed rot.appearance.theme.
+        # modes (rot theme). Keep them in step with the active appearance and
+        # mode, also after a rebuild changed rot.appearance.
         applied=$(cat "$state/gsettings-applied" 2>/dev/null || true)
-        if { [ -n "$pref" ] || [ -n "$applied" ]; } && [ "$applied" != "${theme} $mode" ]; then
-          if rot-gsettings-apply ${theme} "$mode"; then
-            printf '%s\n' "${theme} $mode" >"$state/gsettings-applied"
+        if { [ -n "$pref" ] || [ -n "$applied" ]; } && [ "$applied" != ${appliedKey}" $mode" ]; then
+          if rot-gsettings-apply "$mode"; then
+            printf '%s\n' ${appliedKey}" $mode" >"$state/gsettings-applied"
           else
             echo "rot-x11-session-init: could not apply GTK settings for $mode" >&2
           fi
@@ -369,7 +379,7 @@ let
       pkgs.coreutils
       pkgs.xsetroot
       config.systemd.package
-      themeLib.gsettingsApply
+      (themeLib.gsettingsApply look)
     ];
     text = ''
       ${session.retargetFunction}
@@ -386,6 +396,7 @@ let
           exit 2
           ;;
       esac
+      ${session.modeCheck}
 
       wm_running() {
         ${x.isRunning}
@@ -415,8 +426,8 @@ let
       rot_retarget "$state/theme" "$target"
       rot_retarget "$state/alacritty.toml" theme/alacritty.toml force
 
-      rot-gsettings-apply ${theme} "$mode"
-      printf '%s\n' "${theme} $mode" >"$state/gsettings-applied"
+      rot-gsettings-apply "$mode"
+      printf '%s\n' ${appliedKey}" $mode" >"$state/gsettings-applied"
 
       systemctl --user reload-or-restart rot-xsettingsd.service
       if systemctl --user --quiet is-active dunst.service; then
@@ -646,9 +657,7 @@ in
     };
 
     environment.etc = {
-      "rot/theme".source = "${themeTree}/${theme}";
-      "rot/x11/alacritty-ansi-dark.toml".source = ../../../themes/alacritty/ansi-dark.toml;
-      "rot/x11/alacritty-ansi-light.toml".source = ../../../themes/alacritty/ansi-light.toml;
+      "rot/theme".source = themeTree;
       "xdg/alacritty/alacritty.toml".text = alacrittyConfig;
       "xdg/dunst/dunstrc".text = dunstConfig;
     };

@@ -1,4 +1,4 @@
-# Rot @theme@, @mode@ mode, for foot: selects the colour section.
+# Rot, @palette@ palette, @mode@ mode, for foot: selects the colour section.
 #
 # Both [colors-dark] and [colors-light] are defined in /etc/xdg/foot/foot.ini;
 # this file, reached through ~/.local/state/rot/theme/foot.ini, only picks the

@@ -82,77 +82,49 @@ let
       "--power-reboot"
       (lib.escapeShellArg "${systemctl} reboot")
     ]
-    ++ lib.optionals (cfg.appearance.theme != "native") [
+    ++ lib.optionals (!look.native) [
       "--theme"
       (lib.escapeShellArg greeterTheme)
     ]
   );
 
-  # foot: both colour sections from the palette of the configured theme.
-  # Regular/bright black and white follow the background, so programs that
-  # print "black" or "white" stay readable in both modes; the chromatic ANSI
-  # colours are lighter on the dark background and darker on the light one.
+  # foot: both colour sections from the palette. ANSI colours follow the
+  # base16 terminal mapping; the cursor is the accent, and the selection is
+  # the palette's selection (the accent when one is chosen). A one-variant
+  # palette fills both sections with its one variant.
+  look = themeLib.look cfg.appearance;
   footColors =
     mode:
     let
-      t = themeLib.tokens cfg.appearance.theme mode;
-      ansi =
-        {
-          dark = {
-            regular1 = "e06c6c";
-            regular2 = "6cb86c";
-            regular3 = "d0b060";
-            regular4 = "7a9ee0";
-            regular5 = "c08ad8";
-            regular6 = "60b8b8";
-            bright1 = "ff9090";
-            bright2 = "90d890";
-            bright3 = "f0d080";
-            bright4 = "a0c0ff";
-            bright5 = "e0b0ff";
-            bright6 = "90e0e0";
-          };
-          light = {
-            regular1 = "b01c1c";
-            regular2 = "1c721c";
-            regular3 = "7a5a00";
-            regular4 = "1c4fb0";
-            regular5 = "7a2a9a";
-            regular6 = "0a6a6a";
-            bright1 = "d03030";
-            bright2 = "2a8a2a";
-            bright3 = "906c00";
-            bright4 = "2a62d0";
-            bright5 = "9030b8";
-            bright6 = "107e7e";
-          };
-        }
-        .${mode};
+      t = themeLib.tokens look (if builtins.elem mode look.modes then mode else builtins.head look.modes);
     in
     {
       foreground = t.hexText;
       background = t.hexBackground;
-      regular0 = t.hexSurface;
-      regular7 = t.hexMuted;
-      bright0 = t.hexUnfocused;
-      bright7 = t.hexText;
+      cursor = "${t.hexAccentText} ${t.hexAccent}";
       selection-foreground = t.hexSelectionText;
       selection-background = t.hexSelection;
     }
-    // ansi;
+    // lib.listToAttrs (
+      lib.genList (
+        i:
+        lib.nameValuePair "${if i < 8 then "regular" else "bright"}${toString (lib.mod i 8)}"
+          t."hexAnsi${toString i}"
+      ) 16
+    );
+
+  fonts = themeLib.roles look (builtins.head look.modes);
 
   footSettings = {
     main = {
       # The active mode for new windows comes from the per-user link.
       include = [ "~/.local/state/rot/theme/foot.ini" ];
     }
-    // lib.optionalAttrs (cfg.appearance.theme != "native") {
-      font = "${themeLib.palette.${cfg.appearance.theme}.dark.monoFont}:size=${
-        toString themeLib.palette.${cfg.appearance.theme}.dark.fontSize
-      }";
+    // lib.optionalAttrs (!look.native) {
+      font = "${fonts.monoFont}:size=${toString fonts.fontSize}";
     };
   }
-  // lib.optionalAttrs (cfg.appearance.theme != "native") {
+  // lib.optionalAttrs (!look.native) {
     colors-dark = footColors "dark";
     colors-light = footColors "light";
   };

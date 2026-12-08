@@ -53,16 +53,21 @@ let
   theme = cfg.appearance.theme;
   systemMode = cfg.appearance.mode;
   isNative = theme == "native";
-  inherit (themeLib) modes;
+  look = themeLib.look cfg.appearance;
+  # The modes this appearance has; a one-variant palette has one, and the
+  # tree links the other mode's directory to it.
+  inherit (look) modes;
 
-  names = mode: themeLib.names theme mode;
+  names = mode: themeLib.names look mode;
 
-  palette =
-    mode:
-    if isNative then
-      throw "modules/desktops/full-desktop-lib.nix: the native theme has no Rot palette"
-    else
-      themeLib.palette.${theme}.${mode};
+  # Role colours and fonts of a mode (themes/palettes/default.nix).
+  palette = mode: themeLib.roles look mode;
+  tokens = mode: themeLib.tokens look mode;
+
+  # Greeters that draw light text in both modes: the dark background, or a
+  # light-only palette's (dark) text colour.
+  greeterBackground =
+    if builtins.elem "dark" modes then (palette "dark").background else (palette "light").text;
 
   fail = msg: throw "modules/desktops/full-desktop-lib.nix: ${msg}";
 
@@ -228,7 +233,7 @@ let
       channel: es:
       ''
         <?xml version="1.0" encoding="UTF-8"?>
-        <!-- Rot ${theme} ${systemMode} defaults; user settings in ~/.config/xfce4 take precedence. -->
+        <!-- Rot ${cfg.appearance.palette} ${systemMode} defaults; user settings in ~/.config/xfce4 take precedence. -->
         <channel name="${channel}" version="1.0">
         ${renderProperties "  " (
           map (e: e // { parts = filter (p: p != "") (lib.splitString "/" e.property); }) es
@@ -345,6 +350,9 @@ let
           ''}
 
           ${concatMapStrings buildMode modes}
+          ${concatMapStrings (m: "ln -s ${builtins.head modes} \"$out/${m}\"\n") (
+            lib.subtractLists modes themeLib.modes
+          )}
         '';
 
   # Packages removable through an upstream exclusion list that Rot keeps as
@@ -391,7 +399,7 @@ let
         pkgs.gnugrep
         pkgs.glib
       ]
-      ++ lib.optional gnomeInterface themeLib.gsettingsApply
+      ++ lib.optional gnomeInterface (themeLib.gsettingsApply look)
       ++ runtimeInputs;
       text = ''
         die() {
@@ -415,8 +423,11 @@ let
             exit 2
             ;;
         esac
+        ${session.modeCheck}
 
         theme=${escapeShellArg theme}
+        palette=${escapeShellArg cfg.appearance.palette}
+        accent=${escapeShellArg cfg.appearance.accent}
         tree=${tree}
         dir="$tree/$mode"
         [ -d "$dir" ] || die "theme tree $dir is missing"
@@ -520,7 +531,7 @@ let
           apply_xfconf
         fi
         ${lib.optionalString gnomeInterface ''
-          rot-gsettings-apply "$theme" "$mode"
+          rot-gsettings-apply "$mode"
         ''}
 
         # Retarget the user's active theme link (created at login by
@@ -533,7 +544,7 @@ let
         rot_desktop_hook
 
         tmp_record="$state_dir/.applied.$$"
-        printf 'theme=%s\nmode=%s\n' "$theme" "$mode" >"$tmp_record"
+        printf 'theme=%s\npalette=%s\naccent=%s\nmode=%s\n' "$theme" "$palette" "$accent" "$mode" >"$tmp_record"
         mv -f "$tmp_record" "$state_dir/applied"
 
         echo "Applied the $mode appearance to the running ${label} session."
@@ -543,6 +554,9 @@ in
 {
   inherit
     themeLib
+    look
+    tokens
+    greeterBackground
     theme
     systemMode
     isNative

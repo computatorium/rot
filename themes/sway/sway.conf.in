@@ -1,4 +1,4 @@
-# Rot @theme@, @mode@ mode, for Sway.
+# Rot, @palette@ palette, @mode@ mode, for Sway.
 #
 # Included from /etc/sway/config twice: first the system default mode from
 # /etc/rot/theme/<mode>/sway.conf, then the user's active mode through

@@ -166,9 +166,38 @@ in
         default = desktop.defaultTheme;
         defaultText = literalExpression "the desktop profile's default theme";
         description = ''
-          Appearance preset. `rot-minimal` is the Rot black/white/gray
-          preset, `native` keeps the desktop's original appearance and
-          icons. Both light and dark modes are always installed.
+          Appearance preset. `rot` styles the desktop, its bars, launcher,
+          notifications, lock screen, terminal, GTK and Qt applications in
+          the colours of `rot.appearance.palette` and
+          `rot.appearance.accent`; `native` keeps the desktop's original
+          appearance and icons.
+        '';
+      };
+      palette = mkOption {
+        type = types.str;
+        default = "rot-minimal";
+        example = "gruvbox-hard";
+        description = ''
+          Colour palette of the `rot` theme: `rot-minimal` (black, white and
+          gray), `rot-contrast`, or any base16 scheme of tinted-theming and a
+          few base24 schemes, by id (`rot theme list`,
+          /etc/rot/palettes.json). Palettes with a dark and a light variant
+          switch with `rot theme light|dark`; for the others
+          `rot.appearance.mode` must be the palette's variant.
+        '';
+      };
+      accent = mkOption {
+        type = types.str;
+        default = "palette";
+        example = "#3584e4";
+        description = ''
+          Accent colour of the `rot` theme: focused window borders, active
+          workspaces, selections, the terminal cursor and selection, GTK and
+          Qt accents. `palette` uses the palette's own accent (white or
+          black for `rot-minimal`, base0D for base16 schemes); otherwise a
+          named accent (blue, teal, green, yellow, orange, red, pink,
+          purple, slate) or any `"#rrggbb"` colour. Text on the accent is
+          black or white, whichever is readable.
         '';
       };
       mode = mkOption {
@@ -179,7 +208,8 @@ in
         default = "dark";
         description = ''
           Default mode for new sessions, the login screen and the boot splash.
-          Users switch their own sessions with `rot theme` without a rebuild.
+          Users switch their own sessions with `rot theme` without a rebuild
+          when the palette has both variants.
         '';
       };
     };

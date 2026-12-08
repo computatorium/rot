@@ -74,7 +74,7 @@ let
       { printf '%s' ${escapeShellArg general}; cat "$palette"; } >"$out"
     '';
 
-  themeTree = themeLib.mkThemeTree {
+  themeTree = themeLib.mkThemeTree full.look {
     name = "lxqt";
     templates = {
       "lxqt-general.conf" = ../../themes/lxqt/lxqt.conf.in;
@@ -93,17 +93,18 @@ let
   lxqtConf =
     mode:
     if isNative then
-      "${themeTree}/native/${mode}/lxqt.conf"
+      "${themeTree}/${mode}/lxqt.conf"
     else
       let
-        palette = "${cfg.packages.rot-qt-colors}/share/lxqt/palettes/${(full.names mode).qtColors}";
+        qtColors = cfg.packages.rot-qt-colors.override { appearance = cfg.appearance; };
+        palette = "${qtColors}/share/lxqt/palettes/${(full.names mode).qtColors}";
       in
       pkgs.runCommandLocal "rot-lxqt-${theme}-${mode}.conf" { } ''
         if [ ! -f ${escapeShellArg palette} ]; then
           echo "rot-lxqt: rot-qt-colors has no LXQt palette at ${palette}" >&2
           exit 1
         fi
-        { cat ${themeTree}/${theme}/${mode}/lxqt-general.conf; echo; cat ${escapeShellArg palette}; } >"$out"
+        { cat ${themeTree}/${mode}/lxqt-general.conf; echo; cat ${escapeShellArg palette}; } >"$out"
       '';
 
   gtkTheme = mode: if isNative then "Adwaita" else full.checkName "GTK theme" (full.names mode).gtkTheme;
@@ -192,7 +193,7 @@ let
   '';
 
   sddmMaya = pkgs.runCommandLocal "rot-sddm-maya-${theme}" { } ''
-    install -D -m 0644 ${themeTree}/${theme}/${systemMode}/sddm-maya.conf \
+    install -D -m 0644 ${themeTree}/${systemMode}/sddm-maya.conf \
       "$out/share/sddm/themes/maya/theme.conf.user"
   '';
 

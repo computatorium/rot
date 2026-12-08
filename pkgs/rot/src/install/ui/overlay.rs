@@ -1,5 +1,6 @@
 use ratatui::Frame;
 use ratatui::layout::Rect;
+use ratatui::style::{Color, Style};
 use ratatui::widgets::{Clear, Widget};
 
 use crate::install::app::{App, Overlay, Screen};
@@ -254,6 +255,17 @@ pub fn draw(f: &mut Frame<'_>, app: &mut App) -> Option<(u16, u16)> {
             } else if list_h > 0 && sel >= scroll + list_h {
                 scroll = sel + 1 - list_h;
             }
+            let swatches = !th.plain && p.entries.iter().any(|e| !e.swatch.is_empty());
+            let value_w = if swatches {
+                p.entries
+                    .iter()
+                    .map(|e| e.value.chars().count())
+                    .max()
+                    .unwrap_or(0)
+                    .min(tw / 3)
+            } else {
+                0
+            };
             for (row, &idx) in matches.iter().skip(scroll).take(list_h).enumerate() {
                 let e = &p.entries[idx];
                 let focused = scroll + row == sel;
@@ -265,7 +277,26 @@ pub fn draw(f: &mut Frame<'_>, app: &mut App) -> Option<(u16, u16)> {
                 };
                 let y = list_top + row as u16;
                 let style = if focused { th.focus() } else { th.normal() };
-                let (x, _) = buf.set_stringn(inner.x, y, format!("{lead}{value}"), tw, style);
+                let (mut x, _) =
+                    buf.set_stringn(inner.x, y, format!("{lead}{value:<value_w$}"), tw, style);
+                if swatches {
+                    let cell = if e.swatch.len() == 1 { "    " } else { " " };
+                    x = buf.set_stringn(x, y, " ", 1, style).0;
+                    for &(r, g, b) in &e.swatch {
+                        if (x - inner.x) as usize + cell.len() >= tw {
+                            break;
+                        }
+                        x = buf
+                            .set_stringn(
+                                x,
+                                y,
+                                cell,
+                                cell.len(),
+                                Style::default().bg(Color::Rgb(r, g, b)),
+                            )
+                            .0;
+                    }
+                }
                 if !e.detail.is_empty() {
                     let used = (x - inner.x) as usize;
                     if used + 3 < tw {

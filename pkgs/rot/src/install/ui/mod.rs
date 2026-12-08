@@ -12,6 +12,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Widget};
 
 use crate::install::app::{Act, App, Screen};
+use crate::install::probe::RunMode;
 use crate::install::ui::form::{focusables, layout};
 use crate::install::ui::text::{width, wrap};
 use crate::install::ui::theme::{Theme, Tone};
@@ -137,7 +138,10 @@ fn draw_header(buf: &mut Buffer, area: Rect, app: &App) {
 fn draw_sidebar(buf: &mut Buffer, area: Rect, app: &App) {
     let th = app.th;
     let inner = boxed(buf, area, "Steps", th);
-    for (y, s) in (inner.y..inner.bottom()).zip(Screen::ALL) {
+    let screens = Screen::ALL
+        .into_iter()
+        .filter(|s| !(app.run_mode == RunMode::FirstBoot && *s == Screen::Storage));
+    for (y, s) in (inner.y..inner.bottom()).zip(screens) {
         let current = s == app.screen;
         let mark = if current {
             ">"

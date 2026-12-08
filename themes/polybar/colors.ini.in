@@ -1,4 +1,4 @@
-; Rot status bar colours and font (@theme@, @mode@).
+; Rot status bar colours and font (@palette@, @mode@).
 ;
 ; Included by the bspwm profile's polybar configuration through
 ; $ROT_POLYBAR_COLORS (~/.local/state/rot/theme/polybar-colors.ini).

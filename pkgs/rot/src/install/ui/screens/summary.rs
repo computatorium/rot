@@ -1,4 +1,5 @@
 use crate::install::app::{Act, App, Screen};
+use crate::install::probe::RunMode;
 use crate::install::ui::form::Item;
 use crate::install::ui::theme::Tone;
 
@@ -23,7 +24,14 @@ pub fn items(app: &App) -> Vec<Item> {
     }
     v.push(Item::blank());
     v.push(
-        Item::button("Review the installation plan", Act::StartReview)
+        Item::button(
+            if app.run_mode == RunMode::FirstBoot {
+                "Review the setup"
+            } else {
+                "Review the installation plan"
+            },
+            Act::StartReview,
+        )
             .enabled(problems.is_empty())
             .help("Writes the configuration to a temporary directory, checks it with Nix and lists everything that will be done. Nothing is written to disk yet."),
     );

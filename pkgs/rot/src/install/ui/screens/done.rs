@@ -1,8 +1,24 @@
 use crate::install::app::{Act, App};
+use crate::install::probe::RunMode;
 use crate::install::ui::form::Item;
 use crate::install::ui::theme::Tone;
 
 pub fn items(app: &App) -> Vec<Item> {
+    if app.run_mode == RunMode::FirstBoot {
+        let applied = app.preflight.as_ref().is_some_and(|p| p.apply);
+        let mut v = vec![Item::tone("Rot is set up.", Tone::Good)];
+        if !applied {
+            v.push(Item::para(
+                "Your account was created and your settings are saved in /etc/nixos. This system keeps its current desktop and settings until you run `sudo rot apply` with a network connection.",
+            ));
+        }
+        v.push(Item::para(
+            "`rot set` and `rot group` change Rot's choices later; `rot apply` builds them.",
+        ));
+        v.push(Item::blank());
+        v.push(Item::button("Continue", Act::Exit).help("Start the login screen."));
+        return v;
+    }
     let mut v = vec![
         Item::tone("Rot is installed.", Tone::Good),
         Item::para("Remove the installation medium, then restart."),

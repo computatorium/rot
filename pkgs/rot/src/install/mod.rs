@@ -1,3 +1,4 @@
+pub mod alongside;
 pub mod app;
 pub mod catalog;
 pub mod config;
@@ -12,6 +13,7 @@ pub mod log;
 pub mod model;
 pub mod network;
 pub mod origin;
+pub mod palettes;
 pub mod preflight;
 pub mod probe;
 pub mod selection;
@@ -44,14 +46,27 @@ use crate::install::exec::{Job, Worker};
 use crate::install::log::Log;
 use crate::install::ui::theme::{Theme, Tone};
 
+pub use crate::install::probe::RunMode;
+
 pub struct Options {
     pub plain: bool,
     pub catalog: PathBuf,
+    pub palettes: PathBuf,
     pub log: PathBuf,
     pub dry_run: bool,
+    pub run_mode: RunMode,
 }
 
-pub fn run(opts: Options) -> Result<()> {
+/// How the installer ended without an error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// Rot was installed, or on a first start, configured.
+    Done,
+    /// The user left before anything was written.
+    Quit,
+}
+
+pub fn run(opts: Options) -> Result<Outcome> {
     if !std::io::stdin().is_terminal() || !stdout().is_terminal() {
         bail!("rot-install needs an interactive terminal on standard input and output");
     }
@@ -59,11 +74,17 @@ pub fn run(opts: Options) -> Result<()> {
         .with_context(|| format!("loading the catalog {}", opts.catalog.display()))?;
     let log = Log::open(&opts.log)?;
     log.line(&format!(
-        "catalog {} (release {}), dry run: {}",
+        "catalog {} (release {}), dry run: {}, {:?}",
         opts.catalog.display(),
         catalog.release.version,
-        opts.dry_run
+        opts.dry_run,
+        opts.run_mode
     ));
+    if opts.run_mode != RunMode::Live && !tools::is_root() && !opts.dry_run {
+        bail!("rot-install --in-place and --firstboot must run as root");
+    }
+    let palettes = palettes::load(&opts.palettes)
+        .with_context(|| format!("reading {}", opts.palettes.display()))?;
     event::shield_signals()?;
 
     let (tx, rx) = mpsc::channel::<AppEvent>();
@@ -71,12 +92,25 @@ pub fn run(opts: Options) -> Result<()> {
     let th = Theme::detect(opts.plain);
 
     let mut terminal = ratatui::try_init().context("setting up the terminal")?;
-    let result = (|| -> Result<()> {
+    let result = (|| -> Result<Outcome> {
         execute!(stdout(), EnableBracketedPaste)?;
         terminal.hide_cursor()?;
         let mut input = Input::spawn(tx.clone())?;
-        let mut app = App::new(th, opts.dry_run, catalog, worker, log.clone());
-        main_loop(&mut terminal, &mut input, &mut app, &rx)
+        let mut app = App::new(
+            th,
+            opts.dry_run,
+            opts.run_mode,
+            catalog,
+            palettes,
+            worker,
+            log.clone(),
+        );
+        main_loop(&mut terminal, &mut input, &mut app, &rx)?;
+        Ok(if app.install.finished {
+            Outcome::Done
+        } else {
+            Outcome::Quit
+        })
     })();
     let _ = execute!(stdout(), DisableBracketedPaste);
     let _ = terminal.show_cursor();

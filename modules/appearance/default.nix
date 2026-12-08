@@ -1,13 +1,22 @@
 # Shared appearance for every Rot system.
 #
-# All profiles, the console profile and installer images included:
-#   - the Linux console palette for the Rot presets (a grayscale ramp).
+# All systems, installer images included:
+#   - assertions for rot.appearance (palette, accent, mode), and a warning
+#     when the accent is hard to see on the palette's background;
+#   - /etc/rot/palettes.json: every palette and named accent, for the
+#     installer and `rot theme`;
+#   - the Linux console palette of the `rot` theme (Rot's own palettes: a
+#     grayscale ramp; base16 schemes: their terminal colours).
+#
+# Installed systems: /etc/rot/appearance.json and <generation>/rot/
+# appearance.json, the resolved appearance (palette, accent and role colours
+# per mode) that `rot theme` and `rot doctor` read.
 #
 # Graphical profiles (catalog preset lean or full), not installer images:
 #   - fonts and fontconfig defaults;
 #   - Adwaita/hicolor icon fallbacks, the cursor theme, Rot branding;
-#   - for the Rot presets only: Rot icon themes over Papirus, Rot GTK themes
-#     and Qt/KDE/LXQt colour schemes;
+#   - for the `rot` theme only: Rot icon themes over Papirus, the Rot GTK
+#     theme and Qt/KDE/LXQt colour schemes built for the palette and accent;
 #   - system dconf defaults for org.gnome.desktop.interface (one database
 #     appended after any database a desktop profile adds, so the profile's
 #     values win), and /etc/xdg/gtk-{3,4}.0/settings.ini for sessions with no
@@ -39,41 +48,28 @@ let
   catalog = import ../../catalog.nix;
   desktop = catalog.desktops.${cfg.desktop};
   themeLib = import ../../themes/lib.nix { inherit lib pkgs; };
+  inherit (themeLib) pal colors;
+
+  appearance = {
+    inherit (cfg.appearance)
+      theme
+      palette
+      accent
+      mode
+      ;
+  };
+  problems = pal.problems appearance;
+  look = themeLib.look appearance;
 
   graphical = desktop.preset != "console" && !cfg.installer.enable;
   rotTheme = cfg.appearance.theme != "native";
+  mode = cfg.appearance.mode;
+  dark = mode == "dark";
 
-  n = themeLib.names cfg.appearance.theme cfg.appearance.mode;
-  # Fonts are shared by every preset; rot-minimal carries the font tokens.
-  fontTokens = themeLib.palette.rot-minimal.${cfg.appearance.mode};
+  n = themeLib.names look mode;
+  fontTokens = if rotTheme then themeLib.roles look mode else pal.fontDefaults;
   uiFont = "${fontTokens.font} ${toString fontTokens.fontSize}";
   monoFont = "${fontTokens.monoFont} ${toString fontTokens.fontSize}";
-
-  # Linux console palette: a luminance-ordered gray ramp instead of colours,
-  # for both modes (console programs assume a dark background). Index order
-  # is the VGA order: black, red, green, yellow, blue, magenta, cyan, white,
-  # then the bright variants. Hues stay distinguishable by brightness and
-  # programs keep their text attributes (bold, reverse, underline).
-  consolePalette = [
-    "000000"
-    "a6a6a6"
-    "c6c6c6"
-    "e2e2e2"
-    "8c8c8c"
-    "b4b4b4"
-    "d4d4d4"
-    "ffffff"
-    "777777"
-    "bdbdbd"
-    "d8d8d8"
-    "f0f0f0"
-    "a4a4a4"
-    "c8c8c8"
-    "e4e4e4"
-    "ffffff"
-  ];
-
-  dark = cfg.appearance.mode == "dark";
 
   # Same keys for GTK 3 and GTK 4.
   gtkSettings = lib.generators.toINI { } {
@@ -94,11 +90,73 @@ let
     "plasma"
     "lxqt"
   ]);
+
+  # Focused borders and the selection are non-text indicators: WCAG 2 asks
+  # for 3:1 against the background.
+  weakAccents = lib.filter (x: x.ratio < 3) (
+    map (
+      m:
+      let
+        r = look.roles m;
+      in
+      {
+        inherit m;
+        inherit (r) accent background;
+        ratio = colors.contrast r.accent r.background;
+      }
+    ) look.modes
+  );
+  showRatio = x: "${toString (builtins.floor (x * 10 + 0.5) / 10.0)}:1";
+
+  appearanceJson = pkgs.writeText "rot-appearance.json" (
+    builtins.toJSON {
+      inherit (look)
+        theme
+        palette
+        accent
+        mode
+        modes
+        ;
+      variants = lib.optionalAttrs rotTheme (
+        lib.genAttrs look.modes (m: {
+          inherit (look.entry m) name scheme source;
+          gnomeAccent = look.gnomeAccent m;
+          roles = lib.filterAttrs (_: colors.isColor) (look.roles m);
+        })
+      );
+    }
+  );
+
+  rotPackage = p: p.override { inherit appearance; };
 in
 {
   config = mkMerge [
-    (mkIf rotTheme {
-      console.colors = mkDefault consolePalette;
+    {
+      assertions = map (message: {
+        assertion = false;
+        inherit message;
+      }) problems;
+
+      warnings = lib.optionals (problems == [ ] && rotTheme) (
+        map (
+          x:
+          "rot.appearance.accent: ${x.accent} has a contrast of ${showRatio x.ratio} against the ${x.m} background ${x.background} of the ${cfg.appearance.palette} palette (3:1 is the minimum for borders and indicators); focused windows and selections will be hard to see."
+        ) weakAccents
+      );
+
+      environment.etc."rot/palettes.json".text = pal.json;
+    }
+
+    (mkIf (rotTheme && problems == [ ]) {
+      console.colors = mkDefault (look.console mode);
+    })
+
+    (mkIf (!cfg.installer.enable) {
+      environment.etc."rot/appearance.json".source = appearanceJson;
+      system.systemBuilderCommands = ''
+        mkdir -p "$out/rot"
+        ln -s ${appearanceJson} "$out/rot/appearance.json"
+      '';
     })
 
     (mkIf graphical {
@@ -124,7 +182,7 @@ in
       };
 
       # Papirus comes with rot-icons (propagated), so it is not listed here.
-      # The Rot packs are only installed for the Rot presets; `native` uses
+      # The Rot packs are only installed for the `rot` theme; `native` uses
       # the desktops' own themes and needs none of them.
       environment.systemPackages = [
         cfg.packages.rot-branding
@@ -133,8 +191,8 @@ in
       ]
       ++ lib.optionals rotTheme [
         cfg.packages.rot-icons
-        cfg.packages.rot-gtk-theme
-        cfg.packages.rot-qt-colors
+        (rotPackage cfg.packages.rot-gtk-theme)
+        (rotPackage cfg.packages.rot-qt-colors)
       ];
 
       environment.pathsToLink = [
@@ -170,7 +228,7 @@ in
               color-scheme = n.colorScheme;
             }
             // optionalAttrs rotTheme {
-              accent-color = "slate";
+              accent-color = look.gnomeAccent mode;
               font-name = uiFont;
               document-font-name = uiFont;
               monospace-font-name = monoFont;
@@ -190,7 +248,7 @@ in
       systemd.user.tmpfiles.rules = [
         "d %h/.local/state - - - -"
         "d %h/.local/state/rot - - - -"
-        "L %h/.local/state/rot/theme - - - - /etc/rot/theme/${cfg.appearance.mode}"
+        "L %h/.local/state/rot/theme - - - - /etc/rot/theme/${mode}"
       ];
     })
 

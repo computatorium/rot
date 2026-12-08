@@ -4,13 +4,15 @@ use anyhow::{Context, Result, bail};
 
 use crate::common::cancel::CancelToken;
 use crate::common::process::{Cmd, Elevation};
+use crate::install::alongside::{self, MIN_TOTAL};
 use crate::install::ids;
-use crate::install::input::SecretInput;
+use crate::install::input::{SecretInput, TextInput};
 use crate::install::origin::Suggested;
+use crate::install::probe::inspect::{self, EspInfo, Loader, ShrinkFs};
 use crate::install::probe::storage::{
     self as lsb, APPLE_APFS, APPLE_ISC, APPLE_RECOVERY, BlockDev, Disk, FreeRegion, Storage,
 };
-use crate::install::probe::{Platform, Probe};
+use crate::install::probe::{Platform, Probe, RunMode};
 use crate::install::state::InstallState;
 use crate::install::units::{GIB, MIB, exact_bytes, human_bytes};
 
@@ -24,9 +26,13 @@ pub const ROOT_LABEL: &str = "rot";
 pub const ESP_LABEL: &str = "ESP";
 pub const MNT: &str = "/mnt";
 pub const MNT_BOOT: &str = "/mnt/boot";
+/// Where a shared EFI system partition is mounted when Rot boots from its own XBOOTLDR partition.
+pub const MNT_EFI: &str = "/mnt/efi";
+pub const XBOOT_LABEL: &str = "ROTBOOT";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
+    Alongside,
     Erase,
     Prepared,
     AppleFree,
@@ -36,6 +42,7 @@ pub enum Mode {
 impl Mode {
     pub fn name(self) -> &'static str {
         match self {
+            Mode::Alongside => "Install next to the existing systems",
             Mode::Erase => "Erase a disk and install",
             Mode::Prepared => "Use prepared partitions",
             Mode::AppleFree => "Install into the space prepared by the Asahi installer",
@@ -45,6 +52,9 @@ impl Mode {
 
     pub fn help(self) -> &'static str {
         match self {
+            Mode::Alongside => {
+                "Creates a 1 GiB boot partition and a root partition in free space, or in space taken from the end of an unmounted NTFS or ext4 partition, which is shrunk first without changing its files. The EFI system partition is shared and never formatted. Rot becomes the first boot entry and its menu offers the other systems."
+            }
             Mode::Erase => {
                 "Creates a new GPT partition table on the chosen disk with a 1 GiB EFI system partition and a root partition using the rest. Everything on that disk is erased."
             }
@@ -60,10 +70,12 @@ impl Mode {
         }
     }
 
-    pub fn available(platform: Option<Platform>) -> Vec<Mode> {
-        match platform {
-            Some(Platform::AppleSilicon) => vec![Mode::AppleFree, Mode::Recovery],
-            _ => vec![Mode::Erase, Mode::Prepared, Mode::Recovery],
+    pub fn available(probe: &Probe) -> Vec<Mode> {
+        match (probe.platform, probe.run_mode) {
+            (_, RunMode::FirstBoot) => Vec::new(),
+            (_, RunMode::InPlace) => vec![Mode::Alongside],
+            (Some(Platform::AppleSilicon), _) => vec![Mode::AppleFree, Mode::Recovery],
+            _ => vec![Mode::Alongside, Mode::Erase, Mode::Prepared, Mode::Recovery],
         }
     }
 }
@@ -76,6 +88,9 @@ pub struct StorageChoices {
     pub root: Option<String>,
     pub format_esp: bool,
     pub region: Option<u64>,
+    /// Alongside: the chosen space's id and Rot's size in GiB.
+    pub space: Option<String>,
+    pub size: TextInput,
     pub encrypt: bool,
     pub passphrase: SecretInput,
     pub confirm: SecretInput,
@@ -90,6 +105,8 @@ impl StorageChoices {
             root: s.root.value.clone(),
             format_esp: false,
             region: None,
+            space: s.space.value.clone(),
+            size: TextInput::new(s.size.value.clone()),
             encrypt: s.encrypt.value,
             passphrase: SecretInput::default(),
             confirm: SecretInput::default(),
@@ -142,6 +159,8 @@ pub struct Suggestion {
     pub disk: Suggested<Option<String>>,
     pub esp: Suggested<Option<String>>,
     pub root: Suggested<Option<String>>,
+    pub space: Suggested<Option<String>>,
+    pub size: Suggested<String>,
     pub encrypt: Suggested<bool>,
 }
 
@@ -157,14 +176,64 @@ pub fn suggest(probe: &Probe, laptop: bool, prior: Option<&InstallState>) -> Sug
         .filter(|st| st.formatted)
         .map(|st| (canonical(&st.root_device), canonical(&st.esp_device)))
         .filter(|(root, _)| probe.storage.partition(root).is_some());
-    let modes = Mode::available(probe.platform);
+    let modes = Mode::available(probe);
+    let spaces = alongside::spaces(probe);
+    let suggested = alongside::suggest(&spaces.spaces);
+    let others = suggested
+        .as_ref()
+        .map(|(sp, _)| alongside::other_systems(probe, &sp.esp))
+        .unwrap_or_default();
+    let has_other_os = !others.is_empty()
+        || probe.storage.disks.iter().flat_map(|d| &d.parts).any(|p| {
+            matches!(
+                p.fstype.as_deref(),
+                Some("ntfs" | "ext4" | "btrfs" | "xfs" | "crypto_LUKS")
+            ) && !p.is_esp_type()
+        });
 
     let mode = match &recovery {
-        Some((root, _)) => Suggested::detected(
+        Some((root, _)) if modes.contains(&Mode::Recovery) => Suggested::detected(
             Mode::Recovery,
             format!("an interrupted installation already formatted {root}"),
         ),
-        None => Suggested::default(modes[0], "the usual way to install on this computer"),
+        _ if modes.len() == 1 => {
+            Suggested::detected(modes[0], "the only way to install from a running system")
+        }
+        _ if modes.contains(&Mode::Alongside) && suggested.is_some() && has_other_os => {
+            Suggested::detected(
+                Mode::Alongside,
+                if others.is_empty() {
+                    "this computer already has data on its disks; nothing is erased".to_string()
+                } else {
+                    format!(
+                        "{} is installed; it stays and appears in the boot menu",
+                        others.join(" and ")
+                    )
+                },
+            )
+        }
+        _ => {
+            let first = modes
+                .iter()
+                .copied()
+                .find(|m| *m != Mode::Alongside)
+                .unwrap_or(Mode::Recovery);
+            Suggested::default(first, "the usual way to install on this computer")
+        }
+    };
+    let (space, size) = match suggested {
+        Some((sp, why)) => (
+            Suggested::detected(Some(sp.id.clone()), why),
+            if sp.shrinks() {
+                Suggested::default(alongside::gib_text(sp.default), sp.reason.clone())
+            } else {
+                Suggested::detected(alongside::gib_text(sp.default), sp.reason.clone())
+            },
+        ),
+        None => (
+            Suggested::default(None, "no free space or shrinkable partition was found"),
+            Suggested::default(String::new(), "choose a space first"),
+        ),
     };
 
     let internal: Vec<&Disk> = erase_candidates(probe)
@@ -212,6 +281,8 @@ pub fn suggest(probe: &Probe, laptop: bool, prior: Option<&InstallState>) -> Sug
         disk,
         esp,
         root,
+        space,
+        size,
         encrypt,
     }
 }
@@ -324,6 +395,31 @@ pub struct Esp {
     pub size: u64,
 }
 
+/// The extended boot loader partition Rot boots from when it shares another system's ESP.
+#[derive(Clone, Debug)]
+pub struct Xboot {
+    pub device: String,
+    pub partuuid: String,
+    pub fs_uuid: String,
+    pub volid: String,
+}
+
+/// A partition shrunk from its end; its start, type, PARTUUID, name and attributes stay.
+#[derive(Clone, Debug)]
+pub struct Resize {
+    pub part: String,
+    pub partn: u32,
+    pub fs: ShrinkFs,
+    pub start: u64,
+    pub end: u64,
+    pub new_end: u64,
+    pub new_size: u64,
+    pub parttype: String,
+    pub partuuid: String,
+    pub name: Option<String>,
+    pub flags: Option<String>,
+}
+
 #[derive(Clone, Debug)]
 pub struct Luks {
     pub uuid: String,
@@ -349,6 +445,8 @@ pub struct Ids {
     pub luks_uuid: String,
     pub ext4_uuid: String,
     pub fat: (String, String),
+    pub xboot_partuuid: String,
+    pub xboot_fat: (String, String),
 }
 
 impl Ids {
@@ -360,6 +458,8 @@ impl Ids {
             luks_uuid: ids::uuid_v4()?,
             ext4_uuid: ids::uuid_v4()?,
             fat: ids::fat_volume_id()?,
+            xboot_partuuid: ids::uuid_v4()?,
+            xboot_fat: ids::fat_volume_id()?,
         })
     }
 
@@ -372,6 +472,8 @@ impl Ids {
             luks_uuid: p(),
             ext4_uuid: p(),
             fat: (p(), p()),
+            xboot_partuuid: p(),
+            xboot_fat: (p(), p()),
         }
     }
 }
@@ -390,6 +492,15 @@ pub struct Plan {
     /// Text the user types to confirm destructive steps; `None` when nothing is formatted.
     pub confirm: Option<String>,
     pub apple: bool,
+    pub resize: Option<Resize>,
+    pub xboot: Option<Xboot>,
+    /// Boot menu entries for other Linux systems on the shared ESP.
+    pub chainload: Vec<Loader>,
+    /// Systems that stay bootable, for messages.
+    pub others: Vec<String>,
+    /// The disk's partitions before and after, one line each.
+    pub before: Vec<String>,
+    pub after: Vec<String>,
 }
 
 impl Plan {
@@ -426,6 +537,25 @@ impl Plan {
         format!("/dev/disk/by-uuid/{}", self.esp.fs_uuid)
     }
 
+    pub fn xboot_config_device(&self) -> Option<String> {
+        self.xboot
+            .as_ref()
+            .map(|x| format!("/dev/disk/by-uuid/{}", x.fs_uuid))
+    }
+
+    /// Mount points under the target: (device, target, options), in mount order.
+    pub fn mounts(&self) -> Vec<(String, &'static str, &'static str)> {
+        let mut v = vec![(self.root_fs_device(), MNT, "")];
+        match &self.xboot {
+            Some(x) => {
+                v.push((x.device.clone(), MNT_BOOT, "umask=0077"));
+                v.push((self.esp.device.clone(), MNT_EFI, "umask=0077"));
+            }
+            None => v.push((self.esp.device.clone(), MNT_BOOT, "umask=0077")),
+        }
+        v
+    }
+
     /// Device names an existing host flake may use for "/" and "/boot".
     pub fn accepted_devices(&self) -> (Vec<String>, Vec<String>) {
         let mut root = vec![self.root_config_device(), self.root_fs_device()];
@@ -433,11 +563,18 @@ impl Plan {
             root.push(format!("/dev/disk/by-partuuid/{}", self.root.partuuid));
             root.push(format!("/dev/disk/by-label/{ROOT_LABEL}"));
         }
-        let boot = vec![
-            self.esp_config_device(),
-            format!("/dev/disk/by-partuuid/{}", self.esp.partuuid),
-            self.esp.device.clone(),
-        ];
+        let boot = match &self.xboot {
+            Some(x) => vec![
+                format!("/dev/disk/by-uuid/{}", x.fs_uuid),
+                by_partuuid(&x.partuuid),
+                format!("/dev/disk/by-label/{XBOOT_LABEL}"),
+            ],
+            None => vec![
+                self.esp_config_device(),
+                by_partuuid(&self.esp.partuuid),
+                self.esp.device.clone(),
+            ],
+        };
         (root, boot)
     }
 }
@@ -609,11 +746,261 @@ fn next_partition_number(disk: &Disk) -> Result<u32> {
         .ok_or_else(|| anyhow::anyhow!("{} has no free partition table entry", disk.dev.path))
 }
 
+fn free_partition_numbers(disk: &Disk, n: usize) -> Result<Vec<u32>> {
+    let used: BTreeSet<u32> = disk.parts.iter().filter_map(|p| p.partn).collect();
+    if used.len() != disk.parts.len() {
+        bail!("partition numbers of {} are not known", disk.dev.path);
+    }
+    let free: Vec<u32> = (1..=128).filter(|x| !used.contains(x)).take(n).collect();
+    if free.len() < n {
+        bail!("{} has no free partition table entries left", disk.dev.path);
+    }
+    Ok(free)
+}
+
+fn layout_line(number: u32, start: u64, end: u64, ls: u64, what: &str) -> (u64, String) {
+    (
+        start,
+        format!(
+            "{number:>3}  {:>10}  {what}",
+            human_bytes((end + 1 - start) * ls)
+        ),
+    )
+}
+
+fn part_what(p: &BlockDev) -> String {
+    let mut v = Vec::new();
+    if let Some(t) = p.parttypename.as_ref() {
+        v.push(t.clone());
+    }
+    if let Some(f) = &p.fstype {
+        v.push(f.clone());
+    }
+    if let Some(l) = p.label.as_ref().or(p.partlabel.as_ref()) {
+        v.push(format!("\"{l}\""));
+    }
+    v.join(", ")
+}
+
+fn plan_alongside(choices: &StorageChoices, probe: &Probe, ids: &Ids) -> Result<Plan> {
+    if probe.is_apple() {
+        bail!("On Apple Silicon, install into the space prepared by the Asahi installer.");
+    }
+    let storage = &probe.storage;
+    let spaces = alongside::spaces(probe);
+    let id = choices
+        .space
+        .as_deref()
+        .context("Choose where Rot goes: free space or a partition to shrink.")?;
+    let sp = spaces.spaces.iter().find(|s| s.id == id).context(
+        "The chosen space is no longer available; read the disks again (r) and choose again.",
+    )?;
+    let size = alongside::size_for(sp, choices.size.trimmed())
+        .context("Enter Rot's size in GiB, for example 60.")?;
+    if size < MIN_TOTAL || size > sp.max {
+        bail!(
+            "Rot's size must be between {} and {} here.",
+            human_bytes(MIN_TOTAL),
+            human_bytes(sp.max)
+        );
+    }
+    let lay = sp
+        .layout(size)
+        .context("This size does not fit the chosen space.")?;
+    let disk = storage
+        .disk(&sp.disk)
+        .with_context(|| format!("{} is no longer present; refresh (r).", sp.disk))?;
+    let (_, esp) = storage
+        .partition(&sp.esp)
+        .with_context(|| format!("{} is no longer present; refresh (r).", sp.esp))?;
+    let info: &EspInfo = match probe.inspect.esps.get(&sp.esp) {
+        Some(Ok(i)) => i,
+        _ => bail!(
+            "The EFI system partition {} could not be inspected.",
+            sp.esp
+        ),
+    };
+    let ls = sp.log_sec;
+    let nums = free_partition_numbers(disk, 2)?;
+    let (type_code, type_name) = part_type_code(probe);
+    let new_parts = vec![
+        NewPart {
+            number: nums[0],
+            start: lay.xboot.0,
+            end: lay.xboot.1,
+            type_code: "EA00",
+            type_name: "Linux extended boot (XBOOTLDR)",
+            name: "rot-boot",
+            partuuid: ids.xboot_partuuid.clone(),
+        },
+        NewPart {
+            number: nums[1],
+            start: lay.root.0,
+            end: lay.root.1,
+            type_code,
+            type_name,
+            name: ROOT_LABEL,
+            partuuid: ids.root_partuuid.clone(),
+        },
+    ];
+    let resize = match (&sp.shrink, lay.shrink_end) {
+        (Some(sh), Some(new_end)) => {
+            if sh.name.as_deref().is_some_and(|n| n.contains(':')) {
+                bail!(
+                    "{} has a partition name containing ':', which the partitioning tool cannot keep. Rename the partition or use free space.",
+                    sh.part
+                );
+            }
+            Some(Resize {
+                part: sh.part.clone(),
+                partn: sh.partn,
+                fs: sh.fs,
+                start: sh.start,
+                end: sh.end,
+                new_end,
+                new_size: (new_end + 1 - sh.start) * ls,
+                parttype: sh.parttype.clone(),
+                partuuid: sh.partuuid.clone(),
+                name: sh.name.clone(),
+                flags: sh.flags.clone(),
+            })
+        }
+        _ => None,
+    };
+    let root_bytes = (lay.root.1 + 1 - lay.root.0) * ls;
+    let mut warnings = Vec::new();
+    if root_bytes < RECOMMENDED_ROOT {
+        warnings.push(format!(
+            "The root partition will be {}; {} or more is recommended for desktops and updates.",
+            human_bytes(root_bytes),
+            human_bytes(RECOMMENDED_ROOT)
+        ));
+    }
+    if let Some(r) = &resize {
+        warnings.push(format!(
+            "Shrinking a file system is safe when it is healthy, but a power cut while {} is resized can damage it. Back up what matters first.",
+            r.part
+        ));
+    }
+    if info.systemd_boot {
+        warnings.push("The EFI system partition already has systemd-boot; Rot's copy and its loader.conf replace it, and the other system's entries stay in the menu.".to_string());
+    }
+    let chainload = info.loaders.clone();
+    let mut others: Vec<String> = Vec::new();
+    if info.windows {
+        others.push("Windows".to_string());
+    }
+    others.extend(chainload.iter().map(|l| l.title.clone()));
+
+    let free_line = |r: &FreeRegion| {
+        (
+            r.start,
+            format!("     {:>10}  free space", human_bytes(r.sectors() * ls)),
+        )
+    };
+    let mut before: Vec<(u64, String)> = Vec::new();
+    let mut after: Vec<(u64, String)> = Vec::new();
+    let mut after_ranges: Vec<(u64, u64)> = Vec::new();
+    for p in &disk.parts {
+        let Some((st, en)) = p.sector_range(ls) else {
+            continue;
+        };
+        let n = p.partn.unwrap_or(0);
+        before.push(layout_line(n, st, en, ls, &part_what(p)));
+        let (en2, what) = match &resize {
+            Some(r) if r.part == p.path => (
+                r.new_end,
+                format!("{} (shrunk from {})", part_what(p), human_bytes(p.size)),
+            ),
+            _ => (en, part_what(p)),
+        };
+        after.push(layout_line(n, st, en2, ls, &what));
+        after_ranges.push((st, en2));
+    }
+    for np in &new_parts {
+        after.push(layout_line(
+            np.number,
+            np.start,
+            np.end,
+            ls,
+            &format!("new: {} (Rot)", np.type_name),
+        ));
+        after_ranges.push((np.start, np.end));
+    }
+    let (first, last) = lsb::usable_range(disk).context("the disk is too small for a GPT")?;
+    let big = |r: &FreeRegion| r.sectors() * ls >= MIB;
+    before.extend(
+        lsb::free_regions(disk)
+            .iter()
+            .filter(|r| big(r))
+            .map(free_line),
+    );
+    after.extend(
+        lsb::free_between(first, last, after_ranges)
+            .iter()
+            .filter(|r| big(r))
+            .map(free_line),
+    );
+    before.sort();
+    after.sort();
+
+    let kept = disk
+        .parts
+        .iter()
+        .filter(|p| resize.as_ref().is_none_or(|r| r.part != p.path))
+        .map(|p| describe_part(p, ls))
+        .collect();
+    Ok(Plan {
+        mode: Mode::Alongside,
+        disks: vec![DiskIdentity::of(disk)],
+        new_table: None,
+        part_disk: Some(disk.dev.path.clone()),
+        new_parts,
+        esp: Esp {
+            device: esp.path.clone(),
+            partuuid: esp.partuuid.clone().unwrap_or_default(),
+            fs_uuid: esp
+                .uuid
+                .clone()
+                .with_context(|| format!("{} has no file system UUID", esp.path))?,
+            format_volid: None,
+            size: esp.size,
+        },
+        root: Root {
+            device: by_partuuid(&ids.root_partuuid),
+            partuuid: ids.root_partuuid.clone(),
+            luks: choices.encrypt.then(|| Luks {
+                uuid: ids.luks_uuid.clone(),
+                format: true,
+            }),
+            format: true,
+            fs_uuid: Some(ids.ext4_uuid.clone()),
+            size: root_bytes,
+        },
+        kept,
+        warnings,
+        confirm: None,
+        apple: false,
+        resize,
+        xboot: Some(Xboot {
+            device: by_partuuid(&ids.xboot_partuuid),
+            partuuid: ids.xboot_partuuid.clone(),
+            fs_uuid: ids.xboot_fat.1.clone(),
+            volid: ids.xboot_fat.0.clone(),
+        }),
+        chainload,
+        others,
+        before: before.into_iter().map(|(_, l)| l).collect(),
+        after: after.into_iter().map(|(_, l)| l).collect(),
+    })
+}
+
 /// Pure: reads only the probe data.
 pub fn plan(choices: &StorageChoices, probe: &Probe, ids: &Ids) -> Result<Plan> {
     let storage = &probe.storage;
     let mut warnings = Vec::new();
     match choices.mode {
+        Mode::Alongside => plan_alongside(choices, probe, ids),
         Mode::Erase => {
             if probe.is_apple() {
                 bail!(
@@ -715,6 +1102,12 @@ pub fn plan(choices: &StorageChoices, probe: &Probe, ids: &Ids) -> Result<Plan> 
                 warnings,
                 confirm: Some(disk.dev.path.clone()),
                 apple: false,
+                resize: None,
+                xboot: None,
+                chainload: Vec::new(),
+                others: Vec::new(),
+                before: Vec::new(),
+                after: Vec::new(),
             })
         }
         Mode::Prepared => {
@@ -833,6 +1226,12 @@ pub fn plan(choices: &StorageChoices, probe: &Probe, ids: &Ids) -> Result<Plan> 
                 warnings,
                 confirm: Some(root.path.clone()),
                 apple: false,
+                resize: None,
+                xboot: None,
+                chainload: Vec::new(),
+                others: Vec::new(),
+                before: Vec::new(),
+                after: Vec::new(),
             })
         }
         Mode::AppleFree => {
@@ -929,6 +1328,12 @@ pub fn plan(choices: &StorageChoices, probe: &Probe, ids: &Ids) -> Result<Plan> 
                 warnings,
                 confirm: Some("CREATE".to_string()),
                 apple: true,
+                resize: None,
+                xboot: None,
+                chainload: Vec::new(),
+                others: Vec::new(),
+                before: Vec::new(),
+                after: Vec::new(),
             })
         }
         Mode::Recovery => {
@@ -1009,6 +1414,12 @@ pub fn plan(choices: &StorageChoices, probe: &Probe, ids: &Ids) -> Result<Plan> 
                 warnings,
                 confirm: None,
                 apple: probe.is_apple(),
+                resize: None,
+                xboot: None,
+                chainload: Vec::new(),
+                others: Vec::new(),
+                before: Vec::new(),
+                after: Vec::new(),
             })
         }
     }
@@ -1016,6 +1427,22 @@ pub fn plan(choices: &StorageChoices, probe: &Probe, ids: &Ids) -> Result<Plan> 
 
 pub fn operations(plan: &Plan) -> Vec<String> {
     let mut ops = Vec::new();
+    if let Some(r) = &plan.resize {
+        ops.push(format!(
+            "Check the {} file system on {} and shrink it to {}, then end partition {} at sector {} (it starts at sector {} as before; type, PARTUUID, name and attributes are kept). Its files are not changed.{}",
+            r.fs.name(),
+            r.part,
+            exact_bytes(r.new_size),
+            r.partn,
+            r.new_end,
+            r.start,
+            if r.fs == ShrinkFs::Ntfs {
+                " Windows checks the file system once at its next start."
+            } else {
+                ""
+            }
+        ));
+    }
     if let Some((disk, guid)) = &plan.new_table {
         ops.push(format!(
             "Erase every partition and all data on {disk} and create a new GPT partition table (disk GUID {guid})."
@@ -1034,6 +1461,12 @@ pub fn operations(plan: &Plan) -> Vec<String> {
             p.type_name,
             p.name,
             p.partuuid
+        ));
+    }
+    if let Some(x) = &plan.xboot {
+        ops.push(format!(
+            "Format the new boot partition as FAT32, label {XBOOT_LABEL}, UUID {}.",
+            x.fs_uuid
         ));
     }
     match &plan.esp.format_volid {
@@ -1071,11 +1504,27 @@ pub fn operations(plan: &Plan) -> Vec<String> {
             plan.root_fs_device()
         ));
     }
-    ops.push(format!(
-        "Mount {} at {MNT} and {} at {MNT_BOOT}.",
-        plan.root_fs_device(),
-        plan.esp.device
-    ));
+    let mounts: Vec<String> = plan
+        .mounts()
+        .iter()
+        .map(|(d, t, _)| format!("{d} at {t}"))
+        .collect();
+    ops.push(format!("Mount {}.", mounts.join(", ")));
+    if plan.xboot.is_some() {
+        ops.push("Install systemd-boot on the shared EFI system partition (also as its fallback loader EFI/BOOT/BOOTX64.EFI) and make it the first firmware boot entry; Rot's kernels go on the new boot partition.".to_string());
+        if !plan.others.is_empty() {
+            ops.push(format!(
+                "Keep {} in the boot menu.",
+                plan.others.join(" and ")
+            ));
+        }
+        for l in &plan.chainload {
+            ops.push(format!(
+                "Add a boot menu entry for {} that starts /EFI/{}/{}.",
+                l.title, l.dir, l.efi
+            ));
+        }
+    }
     if plan.apple {
         ops.push("Keep the m1n1 boot payload that started this installer as m1n1/boot.bin.known-good on the EFI system partition, if no known-good copy exists yet.".to_string());
     }
@@ -1101,6 +1550,20 @@ pub fn partition_cmds(plan: &Plan) -> Result<Vec<Cmd>> {
         cmds.push(c.arg(disk).elevate(SUDO));
     } else if let Some(disk) = &plan.part_disk {
         let mut c = Cmd::tool("sgdisk")?.arg("--set-alignment=1");
+        if let Some(r) = &plan.resize {
+            let n = r.partn;
+            c = c
+                .arg(format!("--delete={n}"))
+                .arg(format!("--new={n}:{}:{}", r.start, r.new_end))
+                .arg(format!("--typecode={n}:{}", r.parttype))
+                .arg(format!("--partition-guid={n}:{}", r.partuuid));
+            if let Some(name) = &r.name {
+                c = c.arg(format!("--change-name={n}:{name}"));
+            }
+            if let Some(f) = &r.flags {
+                c = c.arg(format!("--attributes={n}:=:{f}"));
+            }
+        }
         for p in &plan.new_parts {
             c = new_part_args(c, p);
         }
@@ -1120,11 +1583,57 @@ pub fn wipe_cmd(device: &str) -> Result<Cmd> {
     Ok(Cmd::tool("wipefs")?.arg("--all").arg(device).elevate(SUDO))
 }
 
-pub fn mkfs_esp_cmd(device: &str, volid: &str) -> Result<Cmd> {
+pub fn mkfs_vfat_cmd(device: &str, label: &str, volid: &str) -> Result<Cmd> {
     Ok(Cmd::tool("mkfs.vfat")?
-        .args(["-F", "32", "-n", ESP_LABEL, "-i", volid])
+        .args(["-F", "32", "-n", label, "-i", volid])
         .arg(device)
         .elevate(SUDO))
+}
+
+/// Commands that shrink a file system to `r.new_size`, in order; the first ones only check.
+/// ntfsresize asks for confirmation on standard input, given by the caller.
+pub fn shrink_cmds(r: &Resize) -> Result<Vec<(Cmd, bool)>> {
+    Ok(match r.fs {
+        ShrinkFs::Ntfs => vec![
+            (
+                Cmd::tool("ntfs-3g.probe")?
+                    .args(["--readwrite", r.part.as_str()])
+                    .elevate(SUDO),
+                false,
+            ),
+            (
+                Cmd::tool("ntfsresize")?
+                    .args(["--no-action", "--no-progress-bar", "--size"])
+                    .arg(r.new_size.to_string())
+                    .arg(&r.part)
+                    .elevate(SUDO),
+                false,
+            ),
+            (
+                Cmd::tool("ntfsresize")?
+                    .args(["--no-progress-bar", "--size"])
+                    .arg(r.new_size.to_string())
+                    .arg(&r.part)
+                    .elevate(SUDO),
+                true,
+            ),
+        ],
+        ShrinkFs::Ext4 => vec![
+            (
+                Cmd::tool("e2fsck")?
+                    .args(["-f", "-p", r.part.as_str()])
+                    .elevate(SUDO),
+                false,
+            ),
+            (
+                Cmd::tool("resize2fs")?
+                    .arg(&r.part)
+                    .arg(format!("{}K", r.new_size / 1024))
+                    .elevate(SUDO),
+                false,
+            ),
+        ],
+    })
 }
 
 /// The passphrase is attached by the caller with `stdin_secret`.
@@ -1165,28 +1674,47 @@ pub fn mkfs_root_cmd(device: &str, uuid: &str) -> Result<Cmd> {
         .elevate(SUDO))
 }
 
-pub fn mount_cmds(plan: &Plan) -> Result<Vec<Cmd>> {
-    Ok(vec![
-        Cmd::tool("mount")?
-            .arg(plan.root_fs_device())
-            .arg(MNT)
-            .elevate(SUDO),
-        Cmd::tool("install")?
-            .args(["-d", "-m", "0755", MNT_BOOT])
-            .elevate(SUDO),
-        Cmd::tool("mount")?
-            .args(["-o", "umask=0077"])
-            .arg(&plan.esp.device)
-            .arg(MNT_BOOT)
-            .elevate(SUDO),
-    ])
+/// (mount point, commands that mount it). A shared ESP the running system has mounted is
+/// mounted again; the kernel shares its file system between both mounts.
+pub fn mount_cmds(plan: &Plan) -> Result<Vec<(&'static str, Vec<Cmd>)>> {
+    let mut out = Vec::new();
+    for (device, target, opts) in plan.mounts() {
+        let mut cmds = Vec::new();
+        if target != MNT {
+            cmds.push(
+                Cmd::tool("install")?
+                    .args(["-d", "-m", "0755", target])
+                    .elevate(SUDO),
+            );
+        }
+        let mut m = Cmd::tool("mount")?;
+        if !opts.is_empty() {
+            m = m.args(["-o", opts]);
+        }
+        cmds.push(m.arg(device).arg(target).elevate(SUDO));
+        out.push((target, cmds));
+    }
+    Ok(out)
 }
 
 pub fn review_commands(plan: &Plan) -> Result<Vec<String>> {
-    let mut v: Vec<String> = partition_cmds(plan)?.iter().map(Cmd::display).collect();
+    let mut v: Vec<String> = Vec::new();
+    if let Some(r) = &plan.resize {
+        for (c, confirm) in shrink_cmds(r)? {
+            v.push(if confirm {
+                format!("{}   (answers y on standard input)", c.display())
+            } else {
+                c.display()
+            });
+        }
+    }
+    v.extend(partition_cmds(plan)?.iter().map(Cmd::display));
+    if let Some(x) = &plan.xboot {
+        v.push(mkfs_vfat_cmd(&x.device, XBOOT_LABEL, &x.volid)?.display());
+    }
     if let Some(volid) = &plan.esp.format_volid {
         v.push(wipe_cmd(&plan.esp.device)?.display());
-        v.push(mkfs_esp_cmd(&plan.esp.device, volid)?.display());
+        v.push(mkfs_vfat_cmd(&plan.esp.device, ESP_LABEL, volid)?.display());
     }
     if let Some(l) = &plan.root.luks {
         if l.format {
@@ -1208,7 +1736,9 @@ pub fn review_commands(plan: &Plan) -> Result<Vec<String>> {
     {
         v.push(mkfs_root_cmd(&plan.root_fs_device(), u)?.display());
     }
-    v.extend(mount_cmds(plan)?.iter().map(Cmd::display));
+    for (_, cmds) in mount_cmds(plan)? {
+        v.extend(cmds.iter().map(Cmd::display));
+    }
     Ok(v)
 }
 
@@ -1228,7 +1758,25 @@ pub fn recheck(plan: &Plan, cancel: &CancelToken) -> Result<()> {
             );
         }
     }
-    for path in [&plan.root.device, &plan.esp.device] {
+    let mut check = vec![&plan.root.device];
+    if plan.xboot.is_none() {
+        check.push(&plan.esp.device);
+    }
+    if let Some(r) = &plan.resize {
+        check.push(&r.part);
+        let (_, p) = storage
+            .partition(&r.part)
+            .with_context(|| format!("{} is no longer present. Nothing was written.", r.part))?;
+        if inspect::held(&r.part) {
+            bail!("{} is now in use. Nothing was written.", r.part);
+        }
+        if p.partuuid.as_deref() != Some(r.partuuid.as_str())
+            || p.sector_range(id_log_sec(plan)) != Some((r.start, r.end))
+        {
+            bail!("{} changed since the review. Nothing was written.", r.part);
+        }
+    }
+    for path in check {
         if let Some((_, p)) = storage.partition(path) {
             let busy = partition_busy(&storage, p);
             if !busy.is_empty() {
@@ -1240,4 +1788,38 @@ pub fn recheck(plan: &Plan, cancel: &CancelToken) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn id_log_sec(plan: &Plan) -> u64 {
+    plan.disks.first().map(|d| d.log_sec).unwrap_or(512)
+}
+
+/// File name of the boot menu entry that starts another system's boot loader.
+pub fn chainload_entry_name(l: &Loader) -> String {
+    let id: String = l
+        .dir
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    format!("rot-chainload-{id}.conf")
+}
+
+/// A Boot Loader Specification entry on the ESP; its `efi` path is relative to the ESP.
+pub fn chainload_entry(l: &Loader) -> String {
+    let clean = |s: &str| s.chars().filter(|c| !c.is_control()).collect::<String>();
+    format!(
+        "title {}\nefi /EFI/{}/{}\nsort-key z-{}\n",
+        clean(&l.title),
+        clean(&l.dir),
+        clean(&l.efi),
+        chainload_entry_name(l)
+            .trim_start_matches("rot-chainload-")
+            .trim_end_matches(".conf")
+    )
 }

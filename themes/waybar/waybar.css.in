@@ -1,10 +1,10 @@
-/* Rot @theme@, @mode@ mode, for Waybar.
+/* Rot, @palette@ palette, @mode@ mode, for Waybar.
  *
  * Passed with -s ~/.local/state/rot/theme/waybar.css by rot-waybar; a mode
  * change retargets the link and reloads Waybar (SIGUSR2). Every module has a
  * text label, so states are also readable without colour: the active
- * workspace is outlined, urgent items and critical levels are inverted,
- * warnings are a gray bar.
+ * workspace is outlined in the accent, urgent items and critical levels are
+ * filled with the urgent colour, warnings with the warning colour.
  */
 
 * {
@@ -92,8 +92,8 @@ tooltip label {
 }
 
 #battery.warning:not(.charging) {
-  color: @selectionText@;
-  background-color: @selection@;
+  color: @warningText@;
+  background-color: @warning@;
 }
 
 #battery.critical:not(.charging) {

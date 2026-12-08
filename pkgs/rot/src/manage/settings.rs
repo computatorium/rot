@@ -38,6 +38,7 @@ use crate::install::config::nix_str;
 use super::Ctx;
 use super::build::{self, Mode, Proposed, StageArgs};
 use super::packages;
+use super::palettes::{Appearance, Palettes};
 use super::pkg;
 use super::system::{self, SystemState};
 use super::update;
@@ -97,6 +98,10 @@ pub enum Key {
     Desktop,
     /// Appearance preset (rot.appearance.theme)
     Theme,
+    /// Colour palette of the rot theme (rot.appearance.palette)
+    Palette,
+    /// Accent colour: palette, a named accent or #rrggbb (rot.appearance.accent)
+    Accent,
     /// Default dark or light mode for new sessions, login and splash (rot.appearance.mode)
     Mode,
     /// Boot splash, on or off (rot.boot.splash)
@@ -110,9 +115,11 @@ pub enum Key {
 }
 
 impl Key {
-    pub const ALL: [Key; 7] = [
+    pub const ALL: [Key; 9] = [
         Key::Desktop,
         Key::Theme,
+        Key::Palette,
+        Key::Accent,
         Key::Mode,
         Key::Splash,
         Key::Machine,
@@ -124,6 +131,8 @@ impl Key {
         match self {
             Key::Desktop => "desktop",
             Key::Theme => "theme",
+            Key::Palette => "palette",
+            Key::Accent => "accent",
             Key::Mode => "mode",
             Key::Splash => "splash",
             Key::Machine => "machine",
@@ -137,6 +146,8 @@ impl Key {
         match self {
             Key::Desktop => &["desktop"],
             Key::Theme => &["appearance", "theme"],
+            Key::Palette => &["appearance", "palette"],
+            Key::Accent => &["appearance", "accent"],
             Key::Mode => &["appearance", "mode"],
             Key::Splash => &["boot", "splash"],
             Key::Machine => &["hardware", "machine"],
@@ -158,6 +169,8 @@ impl Key {
         match self {
             Key::Desktop => "sway",
             Key::Theme => "the desktop's default theme",
+            Key::Palette => "rot-minimal",
+            Key::Accent => "palette (the palette's own accent)",
             Key::Mode => "dark",
             Key::Splash => "on",
             Key::Machine => "none",
@@ -166,9 +179,19 @@ impl Key {
         }
     }
 
-    /// The effective value recorded in a system's release.json.
-    fn effective(self, r: &ReleaseInfo) -> Option<Value> {
+    /// The effective value recorded in a system's release.json, or for the
+    /// palette and accent in its rot/appearance.json (`root`: the
+    /// generation's top-level directory).
+    fn effective(self, r: &ReleaseInfo, root: Option<&Path>) -> Option<Value> {
         match self {
+            Key::Palette | Key::Accent => {
+                let a = Appearance::of_generation(root?).ok()?;
+                Some(Value::String(if self == Key::Palette {
+                    a.palette
+                } else {
+                    a.accent
+                }))
+            }
             Key::Desktop => Some(Value::String(r.desktop.clone())),
             Key::Theme => Some(Value::String(r.theme.clone())),
             Key::Mode => Some(Value::String(r.mode.clone())),
@@ -521,6 +544,8 @@ pub struct Baseline {
     pub generation: Option<u64>,
     /// Release metadata of the next-boot generation (else the active one).
     pub release: Option<ReleaseInfo>,
+    /// Top-level directory of the generation `release` describes.
+    pub root: Option<PathBuf>,
     /// rot.json as recorded in its host source: `None` when no source is
     /// recorded, `Some(None)` when the source has no rot.json.
     settings: Option<Option<Vec<u8>>>,
@@ -532,10 +557,15 @@ impl Baseline {
     pub fn read(ctx: &Ctx) -> Baseline {
         let state = SystemState::read().ok();
         let target = state.as_ref().and_then(|s| s.target.clone());
-        let release = target
+        let from_target = target
             .as_deref()
-            .and_then(|t| ReleaseInfo::load_from(&t.join("rot/release.json")).ok())
-            .or_else(|| ctx.release.clone());
+            .and_then(|t| ReleaseInfo::load_from(&t.join("rot/release.json")).ok());
+        let root = if from_target.is_some() {
+            target.clone()
+        } else {
+            Some(PathBuf::from("/run/current-system"))
+        };
+        let release = from_target.or_else(|| ctx.release.clone());
         let settings = target
             .as_deref()
             .and_then(system::host_source)
@@ -543,6 +573,7 @@ impl Baseline {
         Baseline {
             generation: state.as_ref().and_then(|s| s.target_id),
             release,
+            root,
             settings,
             active: state
                 .as_ref()
@@ -581,6 +612,8 @@ pub struct Target {
     /// Rot platform: `pc` or `apple-silicon`.
     pub platform: String,
     pub baseline: Baseline,
+    /// /etc/rot/palettes.json; `None` on systems without it.
+    pub palettes: Option<Palettes>,
 }
 
 /// Why a group is in its state.
@@ -621,6 +654,7 @@ impl Target {
             system,
             platform,
             baseline: Baseline::read(ctx),
+            palettes: Palettes::load().ok(),
         })
     }
 
@@ -764,6 +798,23 @@ impl Target {
                     )
                 })
             }
+            Key::Palette => {
+                let Some(id) = v.as_str() else {
+                    return Some(format!("expected a palette id, not {v}"));
+                };
+                let p = self.palettes.as_ref()?;
+                p.palette_problem(id).or_else(|| {
+                    let mode = doc.get(Key::Mode.path()).and_then(Value::as_str)?;
+                    p.mode_problem(id, mode)
+                        .map(|m| format!("{m}; `rot theme set {id}` picks its mode"))
+                })
+            }
+            Key::Accent => {
+                let Some(a) = v.as_str() else {
+                    return Some(format!("expected an accent, not {v}"));
+                };
+                self.palettes.as_ref()?.accent_problem(a)
+            }
             Key::Mode => match v.as_str() {
                 Some("dark" | "light") => None,
                 _ => Some(format!("expected dark or light, not {}", show(v))),
@@ -824,10 +875,10 @@ impl Target {
                 ("desktop", _) => {}
                 ("appearance" | "boot" | "hardware" | "groups" | "foreign", Value::Object(m)) => {
                     let allowed: &[&str] = match k.as_str() {
-                        "appearance" => &["theme", "mode"],
+                        "appearance" => &["theme", "palette", "accent", "mode"],
                         "boot" => &["splash"],
                         "hardware" => &["machine", "nvidia", "laptop"],
-                        "foreign" => &["packages"],
+                        "foreign" => &["packages", "repos"],
                         _ => &[],
                     };
                     for (sub, sv) in m {
@@ -920,6 +971,9 @@ impl Target {
                 }
             }
             Ok(_) => {}
+        }
+        if let Err(e) = pkg::foreign_repos(doc) {
+            out.push(format!("foreign.repos: {e:#}"));
         }
         out
     }
@@ -1149,7 +1203,7 @@ fn verify_built(doc: &Document, built: &Path) -> Result<()> {
     }
     let mut wrong = Vec::new();
     for key in Key::ALL {
-        if let (Some(want), Some(got)) = (doc.get(key.path()), key.effective(&release))
+        if let (Some(want), Some(got)) = (doc.get(key.path()), key.effective(&release, Some(built)))
             && *want != got
         {
             wrong.push(format!(
@@ -1404,15 +1458,17 @@ pub fn get(ctx: &Ctx, key: Option<Key>) -> Result<()> {
     ]];
     for k in &keys {
         let explicit = doc.get(k.path()).map_or_else(|| "-".to_string(), show);
-        let effective = |r: Option<&ReleaseInfo>| {
-            r.and_then(|r| k.effective(r))
+        let effective = |r: Option<&ReleaseInfo>, root: Option<&Path>| {
+            r.and_then(|r| k.effective(r, root))
                 .map_or_else(|| "?".to_string(), |v| show(&v))
         };
         rows.push([
             k.name().to_string(),
             explicit,
-            effective(ctx.release.as_ref()),
-            next_boot.map_or_else(String::new, |r| effective(Some(r))),
+            effective(ctx.release.as_ref(), Some(Path::new("/run/current-system"))),
+            next_boot.map_or_else(String::new, |r| {
+                effective(Some(r), baseline.root.as_deref())
+            }),
         ]);
     }
     let widths: Vec<usize> = (0..4)
@@ -1585,7 +1641,7 @@ pub fn list(ctx: &Ctx, what: ListWhat) -> Result<()> {
             t.baseline
                 .release
                 .as_ref()
-                .and_then(|r| key.effective(r))
+                .and_then(|r| key.effective(r, t.baseline.root.as_deref()))
                 .map(|v| show(&v))
         })
     };
@@ -1660,9 +1716,11 @@ pub fn list(ctx: &Ctx, what: ListWhat) -> Result<()> {
             }
             out.push(String::new());
             out.push(
-                "Change with `rot set theme <id>`. `rot set mode dark|light` changes the system \
-                 default (new sessions, login screen, boot splash); `rot theme` switches only \
-                 your own session, at once and without a rebuild."
+                "Change with `rot set theme <id>`. The rot theme's colours come from a palette \
+                 and an accent: `rot theme list`, `rot theme set <palette> [--accent <accent>]`. \
+                 `rot set mode dark|light` changes the system default (new sessions, login \
+                 screen, boot splash); `rot theme dark|light` switches only your own session, \
+                 at once and without a rebuild."
                     .to_string(),
             );
         }

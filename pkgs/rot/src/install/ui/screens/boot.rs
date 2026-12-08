@@ -1,6 +1,7 @@
 use crate::install::app::{Act, App, Field, Screen};
 use crate::install::origin::Origin;
-use crate::install::settings::{BootChoices, ConfigSource};
+use crate::install::settings::{BootChoices, ConfigSource, SHARED_TIMEOUT};
+use crate::install::storage::Mode;
 use crate::install::ui::form::Item;
 use crate::install::ui::theme::Tone;
 
@@ -23,6 +24,10 @@ fn source_name(generated: &bool) -> String {
     .to_string()
 }
 
+fn shared(app: &App) -> bool {
+    app.choices.storage.mode == Mode::Alongside
+}
+
 struct Origins {
     timeout: Origin,
     splash: Origin,
@@ -35,7 +40,16 @@ fn origins(app: &App) -> Origins {
     let d = BootChoices::default();
     let def = "Rot's standard setting";
     Origins {
-        timeout: plain(d.timeout, &b.timeout, def, timeout),
+        timeout: if shared(app) {
+            plain(
+                SHARED_TIMEOUT,
+                &b.timeout(true),
+                "other systems share this computer; time to choose one",
+                timeout,
+            )
+        } else {
+            plain(d.timeout, &b.timeout, def, timeout)
+        },
         splash: plain(d.splash(), &b.splash(), def, yes_no),
         autologin: plain(false, &b.autologin, def, yes_no),
         source: plain(true, &!app.choices.source.is_existing(), def, source_name),
@@ -51,7 +65,7 @@ pub fn summary(app: &App) -> Vec<Item> {
         ConfigSource::Existing { flake, attr } => format!("{}#{}", flake.trimmed(), attr.trimmed()),
     };
     vec![
-        Item::choice("Boot menu", timeout(&b.timeout), jump()).origin(o.timeout),
+        Item::choice("Boot menu", timeout(&b.timeout(shared(app))), jump()).origin(o.timeout),
         Item::choice("Splash screen", yes_no(&b.splash()), jump()).origin(o.splash),
         Item::choice("Automatic login", yes_no(&b.autologin), jump()).origin(o.autologin),
         Item::choice("Configuration", source, jump()).origin(o.source),
@@ -64,7 +78,7 @@ pub fn items(app: &App) -> Vec<Item> {
     let generated = !app.choices.source.is_existing();
     let user = app.choices.account.user.trimmed();
     let mut v = vec![
-        Item::choice("Boot menu", timeout(&b.timeout), Act::Timeout)
+        Item::choice("Boot menu", timeout(&b.timeout(shared(app))), Act::Timeout)
             .origin(o.timeout)
             .help("How long the menu of system versions waits. Enter or the arrow keys change it."),
         Item::check("Splash screen", b.splash(), "", Act::Splash)

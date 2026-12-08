@@ -9,7 +9,7 @@
 #   ~/.local/state/rot/theme/tint2rc          panel
 #
 # The Openbox decoration theme is the openbox-3 theme shipped in
-# rot-gtk-theme under the GTK theme's name (Rot-Minimal-Dark, ...); the
+# rot-gtk-theme under the GTK theme's name (Rot-Dark, ...); the
 # native theme uses Openbox's stock Clearlooks.
 #
 # The upstream services.xserver.windowManager.openbox module is not used: it

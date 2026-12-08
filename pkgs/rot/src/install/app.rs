@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+use crate::install::alongside;
 use crate::install::catalog::Catalog;
 use crate::install::console::{self, TextSize};
 use crate::install::event::AppEvent;
@@ -15,8 +16,9 @@ use crate::install::lists::{Entry, Lists};
 use crate::install::log::Log;
 use crate::install::model::Choices;
 use crate::install::network::NetStatus;
+use crate::install::palettes::{self, PALETTE_ACCENT, Palettes};
 use crate::install::preflight::{Preflight, PreflightInput};
-use crate::install::probe::Probe;
+use crate::install::probe::{Probe, RunMode};
 use crate::install::selection;
 use crate::install::settings::{self, ConfigSource, TIMEOUTS};
 use crate::install::state::InstallState;
@@ -30,8 +32,8 @@ pub enum Screen {
     Welcome,
     Network,
     Hardware,
-    Storage,
     Account,
+    Storage,
     Locale,
     Desktop,
     Software,
@@ -48,8 +50,8 @@ impl Screen {
         Screen::Welcome,
         Screen::Network,
         Screen::Hardware,
-        Screen::Storage,
         Screen::Account,
+        Screen::Storage,
         Screen::Locale,
         Screen::Desktop,
         Screen::Software,
@@ -88,9 +90,9 @@ impl Screen {
         match self {
             Screen::Welcome => Screen::Network,
             Screen::Network => Screen::Hardware,
-            Screen::Hardware => Screen::Storage,
-            Screen::Storage => Screen::Account,
-            Screen::Account => Screen::Locale,
+            Screen::Hardware => Screen::Account,
+            Screen::Account => Screen::Storage,
+            Screen::Storage => Screen::Locale,
             Screen::Locale => Screen::Desktop,
             Screen::Desktop => Screen::Software,
             Screen::Software => Screen::Appearance,
@@ -105,9 +107,9 @@ impl Screen {
             Screen::Welcome => Screen::Welcome,
             Screen::Network => Screen::Welcome,
             Screen::Hardware => Screen::Network,
-            Screen::Storage => Screen::Hardware,
-            Screen::Account => Screen::Storage,
-            Screen::Locale => Screen::Account,
+            Screen::Account => Screen::Hardware,
+            Screen::Storage => Screen::Account,
+            Screen::Locale => Screen::Storage,
             Screen::Desktop => Screen::Locale,
             Screen::Software => Screen::Desktop,
             Screen::Appearance => Screen::Software,
@@ -138,6 +140,7 @@ pub enum Field {
     Flake,
     Attr,
     Filter,
+    Size,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -149,6 +152,8 @@ pub enum PickKind {
     Timezone,
     Machine,
     Scale,
+    Palette,
+    Accent,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -169,6 +174,7 @@ pub enum Act {
     Esp(String),
     Root(String),
     Region(u64),
+    Space(String),
     FormatEsp,
     Encrypt,
     Edit(Field),
@@ -187,6 +193,7 @@ pub enum Act {
     Install,
     FinishDryRun,
     RetryDeploy,
+    ApplyLater,
     LeaveFailed,
     Reboot,
     Exit,
@@ -285,6 +292,8 @@ pub enum Request {
 pub struct App {
     pub th: Theme,
     pub dry_run: bool,
+    pub run_mode: RunMode,
+    pub palettes: Option<Palettes>,
     pub ready: bool,
     pub catalog: Arc<Catalog>,
     pub probe: Arc<Probe>,
@@ -321,7 +330,15 @@ pub enum FieldRef<'a> {
 }
 
 impl App {
-    pub fn new(th: Theme, dry_run: bool, catalog: Catalog, worker: Worker, log: Log) -> App {
+    pub fn new(
+        th: Theme,
+        dry_run: bool,
+        run_mode: RunMode,
+        catalog: Catalog,
+        palettes: Option<Palettes>,
+        worker: Worker,
+        log: Log,
+    ) -> App {
         let catalog = Arc::new(catalog);
         let probe = Probe::default();
         let rec = hardware::recommend(&catalog, &probe, None);
@@ -329,6 +346,8 @@ impl App {
         let mut app = App {
             th,
             dry_run,
+            run_mode,
+            palettes,
             ready: false,
             catalog,
             probe: Arc::new(probe),
@@ -349,7 +368,10 @@ impl App {
             install: InstallView::default(),
             text_size: None,
             vt: console::linux_vt(),
-            prior: InstallState::load().filter(|s| !s.finished && !s.completed.is_empty()),
+            prior: (run_mode != RunMode::FirstBoot)
+                .then(InstallState::load)
+                .flatten()
+                .filter(|s| !s.finished && !s.completed.is_empty()),
             worker,
             log,
             quit: false,
@@ -359,7 +381,7 @@ impl App {
             probing: true,
         };
         app.visited.insert(Screen::Welcome);
-        app.worker.submit(Job::Probe);
+        app.worker.submit(Job::Probe(run_mode));
         app
     }
 
@@ -490,7 +512,7 @@ impl App {
                         self.install = InstallView::default();
                         self.preflight = None;
                         self.probing = true;
-                        self.worker.submit(Job::Probe);
+                        self.worker.submit(Job::Probe(self.run_mode));
                         self.go(Screen::Summary);
                         self.status = Some((
                             "The target was unmounted. Disks are being read again.".into(),
@@ -607,6 +629,7 @@ impl App {
                 }
             }
             Field::Filter => FieldRef::Text(&mut self.filter),
+            Field::Size => FieldRef::Text(&mut self.choices.storage.size),
         }
     }
 
@@ -878,7 +901,7 @@ impl App {
         }
         self.probing = true;
         self.status = Some(("Reading hardware and disks again...".into(), Tone::Dim));
-        self.worker.submit(Job::Probe);
+        self.worker.submit(Job::Probe(self.run_mode));
     }
 
     fn back(&mut self) {
@@ -896,9 +919,17 @@ impl App {
         }
     }
 
-    /// Screens the guided sequence passes over because detection settled them.
+    /// Screens the guided sequence passes over because detection settled them. Each stays
+    /// reachable from the summary.
     pub fn skipped(&self, s: Screen) -> bool {
         match s {
+            Screen::Storage if self.run_mode == RunMode::FirstBoot => true,
+            Screen::Storage
+            | Screen::Locale
+            | Screen::Desktop
+            | Screen::Software
+            | Screen::Appearance
+            | Screen::Boot => self.problems(s).is_empty(),
             Screen::Network => {
                 !self.choices.offline && self.net.as_ref().is_some_and(|n| n.online())
             }
@@ -920,6 +951,7 @@ impl App {
                     v.push(p);
                 }
             }
+            Screen::Storage if self.run_mode == RunMode::FirstBoot => {}
             Screen::Storage => {
                 if let Err(e) = storage::plan(&self.choices.storage, &self.probe, &Ids::preview()) {
                     v.push(format!("{e:#}"));
@@ -1103,19 +1135,16 @@ impl App {
                 ),
                 PickKind::Machine => {
                     let platform = self.probe.platform.map(|p| p.id()).unwrap_or("");
-                    let mut v = vec![Entry {
-                        value: String::new(),
-                        detail: "No machine profile: standard drivers only".into(),
-                    }];
+                    let mut v = vec![Entry::new(
+                        String::new(),
+                        "No machine profile: standard drivers only",
+                    )];
                     v.extend(
                         self.catalog
                             .machines
                             .iter()
                             .filter(|m| m.platform == platform)
-                            .map(|m| Entry {
-                                value: m.id.clone(),
-                                detail: m.name.clone(),
-                            }),
+                            .map(|m| Entry::new(m.id.clone(), m.name.clone())),
                     );
                     let cur = self
                         .choices
@@ -1128,28 +1157,88 @@ impl App {
                 }
                 PickKind::Scale => {
                     let mut v = vec![
-                        Entry {
-                            value: "auto".into(),
-                            detail: match &self.rec.display.value {
+                        Entry::new(
+                            "auto",
+                            match &self.rec.display.value {
                                 Some((_, s)) => format!("Recommended ({s})"),
                                 None => "Recommended (not set)".into(),
                             },
-                        },
-                        Entry {
-                            value: "none".into(),
-                            detail: "Do not set a scale".into(),
-                        },
+                        ),
+                        Entry::new("none", "Do not set a scale"),
                     ];
-                    v.extend(SCALES.iter().map(|s| Entry {
-                        value: format!("{s}"),
-                        detail: format!("{}%", (s * 100.0).round()),
-                    }));
+                    v.extend(
+                        SCALES.iter().map(|s| {
+                            Entry::new(format!("{s}"), format!("{}%", (s * 100.0).round()))
+                        }),
+                    );
                     let cur = match self.choices.hardware.display_scale {
                         None => "auto".to_string(),
                         Some(None) => "none".to_string(),
                         Some(Some(s)) => format!("{s}"),
                     };
                     ("Built-in display scale", v, cur, false, String::new())
+                }
+                PickKind::Palette => {
+                    let Some(pals) = &self.palettes else {
+                        return;
+                    };
+                    let mode = self.choices.selection.effective_mode();
+                    let v = pals
+                        .palettes
+                        .iter()
+                        .map(|p| {
+                            let mut e =
+                                Entry::new(p.id.clone(), format!("{}  ({})", p.name, p.kind()));
+                            e.swatch = p.variant(mode).colors.to_vec();
+                            e
+                        })
+                        .collect();
+                    let cur = self
+                        .choices
+                        .selection
+                        .palette
+                        .clone()
+                        .unwrap_or_else(|| pals.default_palette.clone());
+                    (
+                        "Palette",
+                        v,
+                        cur,
+                        false,
+                        format!(
+                            "{} palettes. Type to filter by name, family or dark/light.",
+                            pals.palettes.len()
+                        ),
+                    )
+                }
+                PickKind::Accent => {
+                    let Some(pals) = &self.palettes else {
+                        return;
+                    };
+                    let variant = self.current_variant();
+                    let mut v = Vec::new();
+                    if let Some(var) = variant {
+                        let mut e = Entry::new(PALETTE_ACCENT, "The palette's own accent");
+                        e.swatch = vec![var.accent];
+                        v.push(e);
+                    }
+                    v.extend(pals.accents.iter().map(|a| {
+                        let mut e = Entry::new(a.id.clone(), a.name.clone());
+                        e.swatch = vec![a.color];
+                        e
+                    }));
+                    let cur = self
+                        .choices
+                        .selection
+                        .accent
+                        .clone()
+                        .unwrap_or_else(|| pals.default_accent.clone());
+                    (
+                        "Accent colour",
+                        v,
+                        cur,
+                        true,
+                        "Or type any colour as #rrggbb.".into(),
+                    )
                 }
             };
         let sel = entries.iter().position(|e| e.value == current).unwrap_or(0);
@@ -1211,6 +1300,41 @@ impl App {
             PickKind::Machine => {
                 let m = if value.is_empty() { None } else { Some(value) };
                 self.choices.hardware.machine = (m != self.rec.machine.value).then_some(m);
+            }
+            PickKind::Palette => {
+                let pals = self.palettes.as_ref().ok_or("No palettes are available.")?;
+                let p = pals
+                    .palette(&value)
+                    .ok_or_else(|| format!("\"{value}\" is not a known palette."))?;
+                let sel = &mut self.choices.selection;
+                if let Some(m) = p.only_mode()
+                    && sel.effective_mode() != m
+                {
+                    sel.mode = Some(m);
+                    self.status = Some((
+                        format!(
+                            "{} is a {} palette; the mode is now {}.",
+                            p.name,
+                            m.id(),
+                            m.id()
+                        ),
+                        Tone::Dim,
+                    ));
+                }
+                sel.palette = (value != pals.default_palette).then_some(value);
+            }
+            PickKind::Accent => {
+                let pals = self.palettes.as_ref().ok_or("No palettes are available.")?;
+                let value = value.trim().to_lowercase();
+                if value != PALETTE_ACCENT
+                    && pals.accent(&value).is_none()
+                    && palettes::parse_hex(&value).is_none()
+                {
+                    return Err(format!(
+                        "\"{value}\" is not an accent name or a #rrggbb colour."
+                    ));
+                }
+                self.choices.selection.accent = (value != pals.default_accent).then_some(value);
             }
             PickKind::Scale => {
                 self.choices.hardware.display_scale = match value.as_str() {
@@ -1281,6 +1405,10 @@ impl App {
                 let sug = &self.rec.storage;
                 if st.mode != m {
                     st.mode = m;
+                    if m == Mode::Alongside && st.space.is_none() {
+                        st.space = sug.space.value.clone();
+                        st.size.set(sug.size.value.clone());
+                    }
                     st.root = (m == sug.mode.value).then(|| sug.root.value.clone()).flatten();
                     st.esp = matches!(m, Mode::Prepared | Mode::Recovery)
                         .then(|| sug.esp.value.clone())
@@ -1291,6 +1419,16 @@ impl App {
             Act::Esp(e) => self.choices.storage.esp = Some(e),
             Act::Root(r) => self.choices.storage.root = Some(r),
             Act::Region(start) => self.choices.storage.region = Some(start),
+            Act::Space(id) => {
+                let spaces = alongside::spaces(&self.probe);
+                if let Some(sp) = spaces.spaces.iter().find(|x| x.id == id) {
+                    let st = &mut self.choices.storage;
+                    if st.space.as_deref() != Some(id.as_str()) {
+                        st.size.set(alongside::gib_text(sp.default));
+                    }
+                    st.space = Some(id);
+                }
+            }
             Act::FormatEsp => self.choices.storage.format_esp = !self.choices.storage.format_esp,
             Act::Encrypt => self.choices.storage.encrypt = !self.choices.storage.encrypt,
             Act::Edit(_) => self.move_focus(1, focusables(&self.items(self.screen)).len()),
@@ -1326,10 +1464,26 @@ impl App {
                 let d = self.choices.selection.desktop(&self.catalog);
                 self.choices.selection.theme = if id == d.default_theme { None } else { Some(id) };
             }
-            Act::ThemeMode(m) => self.choices.selection.mode = Some(m),
+            Act::ThemeMode(m) => {
+                let sel = &mut self.choices.selection;
+                sel.mode = Some(m);
+                if let (Some(pals), Some(id)) = (&self.palettes, &sel.palette)
+                    && pals.palette(id).is_some_and(|p| !p.has(m))
+                {
+                    sel.palette = None;
+                    self.status = Some((
+                        "That palette has no such variant; the default palette is used.".into(),
+                        Tone::Warn,
+                    ));
+                }
+            }
             Act::Timeout => {
+                let shared = self.choices.storage.mode == Mode::Alongside;
                 let b = &mut self.choices.boot;
-                let i = TIMEOUTS.iter().position(|t| *t == b.timeout).unwrap_or(2);
+                let i = TIMEOUTS
+                    .iter()
+                    .position(|t| *t == b.timeout(shared))
+                    .unwrap_or(2);
                 let n = TIMEOUTS.len();
                 b.timeout = TIMEOUTS[if reverse { (i + n - 1) % n } else { (i + 1) % n }];
                 b.timeout_explicit = true;
@@ -1370,6 +1524,7 @@ impl App {
             Act::Install => self.confirm_install(),
             Act::FinishDryRun => self.quit = true,
             Act::RetryDeploy => self.start_install(true),
+            Act::ApplyLater => self.start_later(),
             Act::LeaveFailed => {
                 let formatted = self.install.failure.as_ref().is_some_and(|f| f.formatted);
                 let mut body = vec![(
@@ -1431,7 +1586,26 @@ impl App {
         let Some(pre) = &self.preflight else {
             return;
         };
-        let plan = &pre.plan;
+        let Some(plan) = &pre.plan else {
+            let body = vec![(
+                if pre.apply {
+                    "The settings are written to /etc/nixos and this system switches to them now."
+                } else {
+                    "The settings are written to /etc/nixos and your account is created; this system keeps its current configuration until `rot apply`."
+                }
+                .to_string(),
+                Tone::Normal,
+            )];
+            self.overlay = Some(Overlay::Confirm(Confirm {
+                title: "Set up Rot?".into(),
+                body,
+                typed: None,
+                yes: "Set up".into(),
+                no: "Back".into(),
+                action: ConfirmAction::Install,
+            }));
+            return;
+        };
         let mut body: Vec<(String, Tone)> = Vec::new();
         if plan.destructive() {
             body.push(("These steps cannot be undone:".into(), Tone::Bad));
@@ -1466,7 +1640,18 @@ impl App {
         }));
     }
 
+    fn start_later(&mut self) {
+        if let Some(pre) = &mut self.preflight {
+            pre.apply = false;
+        }
+        self.start_job(false, true);
+    }
+
     fn start_install(&mut self, retry: bool) {
+        self.start_job(retry, false);
+    }
+
+    fn start_job(&mut self, retry: bool, later: bool) {
         let Some(pre) = self.preflight.clone() else {
             return;
         };
@@ -1474,6 +1659,8 @@ impl App {
         let user = a.user.trimmed().to_string();
         let job = InstallJob {
             pre,
+            full_name: a.full_name.trimmed().to_string(),
+            later,
             user: if a.password.is_empty() {
                 String::new()
             } else {
@@ -1491,7 +1678,7 @@ impl App {
                 .into_iter()
                 .map(|s| (s, StepStatus::Pending))
                 .collect(),
-            log: if retry { log } else { VecDeque::new() },
+            log: if retry || later { log } else { VecDeque::new() },
             running: true,
             ..InstallView::default()
         };
@@ -1637,6 +1824,17 @@ impl App {
             return Vec::new();
         };
         let mut v = Vec::new();
+        if self.run_mode == RunMode::FirstBoot {
+            if f.step == Step::Deploy {
+                v.push((
+                    "Keep the current system for now".to_string(),
+                    Act::ApplyLater,
+                ));
+            }
+            v.push(("Try again".to_string(), Act::RetryDeploy));
+            v.push(("Open a shell".to_string(), Act::Shell));
+            return v;
+        }
         if f.step.deploy_phase() || (matches!(f.step, Step::Mount | Step::Encrypt) && f.formatted) {
             v.push(("Retry deploy (no formatting)".to_string(), Act::RetryDeploy));
         }
@@ -1723,7 +1921,16 @@ impl App {
             }
             Screen::Review => "The exact plan. Nothing has been written yet.",
             Screen::Install => "Every command is shown here and kept in the log file.",
+            Screen::Done if self.run_mode == RunMode::FirstBoot => "Rot is set up.",
             Screen::Done => "Rot is installed.",
         }
+    }
+
+    /// The palette variant the appearance page shows.
+    pub fn current_variant(&self) -> Option<&palettes::Variant> {
+        let pals = self.palettes.as_ref()?;
+        let sel = &self.choices.selection;
+        let id = sel.palette.as_deref().unwrap_or(&pals.default_palette);
+        pals.palette(id).map(|p| p.variant(sel.effective_mode()))
     }
 }

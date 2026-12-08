@@ -183,6 +183,7 @@ in
       x86_64-linux = "docker.io/library/archlinux:latest";
       aarch64-linux = null;
     };
+    unavailable = "Arch Linux publishes no ARM64 container image (Arch Linux ARM is a separate project without an official image)";
     commands = {
       refresh = [
         "sudo"
@@ -190,15 +191,16 @@ in
         "-Sy"
         "--noconfirm"
       ];
-      # Arch does not support partial upgrades, so installing always
-      # synchronises and upgrades the container first (-Syu). paru resolves
-      # both repository and AUR names; --noconfirm also skips its PKGBUILD
-      # review.
+      # Arch does not support partial upgrades, so installing first upgrades
+      # the repository packages (-Syu). AUR packages are only upgraded by
+      # `upgrade`. Declaring an AUR package is the consent to build it:
+      # background runs have no one to review, so review is skipped
+      # explicitly; `rot pkg review arch <pkg>` shows the build files.
       install = [
-        "paru"
-        "-Syu"
-        "--needed"
-        "--noconfirm"
+        "sh"
+        "-c"
+        "sudo pacman -Syu --noconfirm && paru -S --needed --noconfirm --skipreview \"$@\""
+        "sh"
       ];
       remove = [
         "sudo"
@@ -210,6 +212,7 @@ in
         "paru"
         "-Syu"
         "--noconfirm"
+        "--skipreview"
       ];
       search = [
         "paru"
@@ -223,7 +226,28 @@ in
         "pacman"
         "-Qlq"
       ];
+      # Like pacman-contrib's checkupdates: a throwaway sync database, so
+      # listing never leaves the container partially upgraded.
+      outdated = [
+        "sh"
+        "-c"
+        "set -e; d=$(mktemp -d); trap 'sudo rm -rf \"$d\"' EXIT; ln -s /var/lib/pacman/local \"$d/local\"; sudo pacman -Sy --dbpath \"$d\" --logfile /dev/null >/dev/null; pacman -Qu --dbpath \"$d\" || true; paru -Qua || true"
+      ];
+      clean = [
+        "sh"
+        "-c"
+        "sudo find /var/cache/pacman/pkg -mindepth 1 -delete; c=\${XDG_CACHE_HOME:-$HOME/.cache}/paru/clone; [ ! -d \"$c\" ] || find \"$c\" -mindepth 2 -maxdepth 2 \\( -name '*.pkg.tar*' -o -name src -o -name pkg \\) -exec rm -rf {} +"
+      ];
+      # paru keeps a Git clone of every AUR package it built in
+      # ~/.cache/paru/clone/<pkgbase>; HEAD is the version built here.
+      review = [
+        "sh"
+        "-c"
+        "set -eu; d=\${XDG_CACHE_HOME:-$HOME/.cache}/paru/clone/$1; if [ -d \"$d/.git\" ] && git -C \"$d\" rev-parse -q --verify HEAD >/dev/null; then git -C \"$d\" fetch -q origin; if [ \"$(git -C \"$d\" rev-parse HEAD)\" = \"$(git -C \"$d\" rev-parse FETCH_HEAD)\" ]; then printf '%s: unchanged in the AUR since the version built here. Its PKGBUILD:\\n\\n' \"$1\"; cat \"$d/PKGBUILD\"; else printf '%s: changes in the AUR since the version built here:\\n\\n' \"$1\"; git -C \"$d\" --no-pager log --format='%h %ad %an: %s' --date=short HEAD..FETCH_HEAD; echo; git -C \"$d\" --no-pager diff HEAD FETCH_HEAD -- . ':(exclude).SRCINFO'; fi; else printf '%s: not built here yet. Its PKGBUILD:\\n\\n' \"$1\"; paru -Gp \"$1\"; fi"
+        "sh"
+      ];
     };
+    errorPattern = "(^==> ERROR:|^error:)";
     # paru-bin is the AUR's prebuilt paru (published by paru's author for
     # x86_64 and aarch64). It installs in seconds with only base-devel and
     # git; building `paru` from source would pull a full Rust toolchain into
@@ -246,6 +270,40 @@ in
         "set -eu; command -v paru >/dev/null 2>&1 && exit 0; d=$(mktemp -d); trap 'rm -rf \"$d\"' EXIT; git clone --depth 1 https://aur.archlinux.org/paru-bin.git \"$d/paru-bin\"; cd \"$d/paru-bin\"; makepkg --syncdeps --install --needed --noconfirm"
       ]
     ];
+    # A repository's section name is its database name; definition files
+    # are included at the end of pacman.conf, after the official
+    # repositories, which therefore win.
+    repos = {
+      kinds = [ "url" ];
+      format = "pacman";
+      dir = "/etc/pacman.d/rot";
+      ext = "conf";
+      keyDir = "/etc/pacman.d/rot/keys";
+      keyFormat = "armored";
+      setup = [
+        "sudo"
+        "sh"
+        "-c"
+        "grep -qxF 'Include = /etc/pacman.d/rot/*.conf' /etc/pacman.conf || printf '\\nInclude = /etc/pacman.d/rot/*.conf\\n' >> /etc/pacman.conf"
+      ];
+      trust = [
+        "sudo"
+        "sh"
+        "-c"
+        "pacman-key --init >/dev/null 2>&1; pacman-key --add \"$1\" && pacman-key --lsign-key \"$2\""
+        "sh"
+        "{key}"
+        "{fingerprint}"
+      ];
+      untrust = [
+        "sudo"
+        "sh"
+        "-c"
+        "pacman-key --delete \"$1\" >/dev/null 2>&1 || true"
+        "sh"
+        "{fingerprint}"
+      ];
+    };
   };
 
   debian = {
@@ -255,7 +313,9 @@ in
       aarch64-linux = "docker.io/library/debian:latest";
     };
     commands = apt;
+    errorPattern = aptErrors;
     bootstrap = aptBootstrap;
+    repos = aptRepos [ "url" ];
   };
 
   ubuntu = {
@@ -265,7 +325,12 @@ in
       aarch64-linux = "docker.io/library/ubuntu:latest";
     };
     commands = apt;
+    errorPattern = aptErrors;
     bootstrap = aptBootstrap;
+    repos = aptRepos [
+      "url"
+      "ppa"
+    ];
   };
 
   fedora = {
@@ -306,7 +371,20 @@ in
       ];
       listExplicit = rpmInstalled;
       listFiles = rpmFiles;
+      # check-update exits 100 when updates are available.
+      outdated = [
+        "sh"
+        "-c"
+        "dnf -q check-update --refresh; s=$?; [ \"$s\" -eq 0 ] || [ \"$s\" -eq 100 ]"
+      ];
+      clean = [
+        "sudo"
+        "dnf"
+        "clean"
+        "all"
+      ];
     };
+    errorPattern = "^(Error|Problem|No match for argument|Failed to download|Curl error)";
     bootstrap = [
       [
         "sudo"
@@ -314,6 +392,10 @@ in
         "-y"
         "makecache"
       ]
+    ];
+    repos = rpmRepos [
+      "url"
+      "copr"
     ];
   };
 
@@ -359,7 +441,22 @@ in
       ];
       listExplicit = rpmInstalled;
       listFiles = rpmFiles;
+      outdated = [
+        "sudo"
+        "zypper"
+        "--non-interactive"
+        "dist-upgrade"
+        "--dry-run"
+      ];
+      clean = [
+        "sudo"
+        "zypper"
+        "--non-interactive"
+        "clean"
+        "--all"
+      ];
     };
+    errorPattern = "^(Problem:|No provider of|Package .* not found|Repository .* is invalid|Signature verification failed|Error|ERROR)";
     bootstrap = [
       [
         "sudo"
@@ -368,10 +465,15 @@ in
         "refresh"
       ]
     ];
+    repos = rpmRepos [
+      "url"
+      "obs"
+    ];
   };
 
   # apk is non-interactive unless /etc/apk/interactive exists (apk-tools 2
-  # and 3), so it needs no flag.
+  # and 3), so it needs no flag. Alpine signs repositories with RSA keys, not
+  # OpenPGP, so it takes only its official repositories.
   alpine = {
     name = "Alpine Linux";
     image = {
@@ -416,7 +518,19 @@ in
         "apk -q info -L \"$@\" | awk 'NF { print \"/\" $0 }'"
         "sh"
       ];
+      outdated = [
+        "sh"
+        "-c"
+        "sudo apk update -q && apk version -l '<'"
+      ];
+      clean = [
+        "sudo"
+        "sh"
+        "-c"
+        "rm -rf /var/cache/apk/*"
+      ];
     };
+    errorPattern = "^(ERROR|WARNING: .*(unavailable|untrusted))";
     bootstrap = [
       [
         "sudo"
@@ -424,10 +538,13 @@ in
         "update"
       ]
     ];
+    repos.kinds = [ ];
   };
 
   # xbps refuses transactions while xbps itself is outdated, so install and
-  # upgrade update xbps first (the documented `xbps-install -u xbps`).
+  # upgrade update xbps first (the documented `xbps-install -u xbps`). Void
+  # trusts repository keys interactively on first use, so it takes only its
+  # official repositories.
   void = {
     name = "Void Linux";
     image = {
@@ -475,7 +592,18 @@ in
         "xbps-query -f \"$1\" | sed 's/ -> .*//'"
         "sh"
       ];
+      outdated = [
+        "sudo"
+        "xbps-install"
+        "-Sun"
+      ];
+      clean = [
+        "sudo"
+        "xbps-remove"
+        "-Oy"
+      ];
     };
+    errorPattern = "^(ERROR|.*: not found in repository pool|Unable to)";
     bootstrap = [
       [
         "sudo"
@@ -484,5 +612,6 @@ in
         "xbps"
       ]
     ];
+    repos.kinds = [ ];
   };
 }

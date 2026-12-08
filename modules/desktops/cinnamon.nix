@@ -146,13 +146,13 @@ in
 
       (lib.mkIf (!isNative) {
         # Slick draws light text over the background in both modes, so the
-        # Rot dark background and the white-ink lockup are used.
+        # greeter background and the white-ink lockup are used.
         services.xserver.displayManager.lightdm = {
-          background = (full.palette "dark").background;
+          background = full.greeterBackground;
           greeters.slick = {
             theme = {
               name = greeter.gtkTheme;
-              package = cfg.packages.rot-gtk-theme;
+              package = cfg.packages.rot-gtk-theme.override { appearance = cfg.appearance; };
             };
             iconTheme = {
               name = greeter.iconTheme;

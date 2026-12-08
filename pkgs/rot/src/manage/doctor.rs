@@ -10,6 +10,7 @@
 //! own process group, so neither a hung daemon nor Ctrl-C leaves it behind.
 //! Exit status 1 when any check failed.
 
+use std::collections::BTreeSet;
 use std::ffi::{CStr, OsStr};
 use std::fs;
 use std::io::ErrorKind;
@@ -28,6 +29,7 @@ use super::Ctx;
 use super::build;
 use super::lockfile;
 use super::nix::{error_excerpt, eval_warnings, needs_network, strip_ansi};
+use super::palettes::{self, Appearance, CURRENT_APPEARANCE, PALETTES_JSON, Palettes};
 use super::pkg;
 use super::settings::{self, SETTINGS_FILE};
 use super::source;
@@ -837,7 +839,136 @@ fn check_system(
     }
     check_daemon(ctx, r)?;
     check_failed_units(ctx, r, false)?;
+    check_appearance(ctx, r);
     Ok(())
+}
+
+/// The running system's palette data, its appearance and the contrast of
+/// its colours.
+fn check_appearance(ctx: &Ctx, r: &mut Report) {
+    let palettes = match Palettes::load() {
+        Ok(p) if !p.palettes.is_empty() => {
+            r.pass(
+                SYSTEM,
+                "palettes",
+                format!("{} palettes in {PALETTES_JSON}", p.ids().len()),
+            );
+            Some(p)
+        }
+        Ok(_) => {
+            r.warn(
+                SYSTEM,
+                "palettes",
+                format!("{PALETTES_JSON} lists no palettes"),
+                "run `rot apply --now`",
+            );
+            None
+        }
+        Err(e) => {
+            r.warn(
+                SYSTEM,
+                "palettes",
+                format!("{e:#}"),
+                "run `rot apply --now`; `rot theme list` needs this file",
+            );
+            None
+        }
+    };
+    let Some(rel) = &ctx.release else {
+        return;
+    };
+    let a = match Appearance::load(Path::new(CURRENT_APPEARANCE)) {
+        Ok(a) => a,
+        Err(e) => {
+            r.warn(
+                SYSTEM,
+                "appearance",
+                format!("{e:#}"),
+                "run `rot apply --now` to build a system that records its appearance",
+            );
+            return;
+        }
+    };
+    if let Some(p) = &palettes
+        && let Some(problem) = p.palette_problem(&a.palette)
+    {
+        r.warn(
+            SYSTEM,
+            "appearance",
+            problem,
+            "`rot theme set <palette>` chooses a listed palette",
+        );
+        return;
+    }
+    if !a.modes.contains(&rel.mode) {
+        r.fail(
+            SYSTEM,
+            "appearance",
+            format!(
+                "the system mode {} is not a mode of the {} palette ({})",
+                rel.mode,
+                a.palette,
+                a.modes.join(", ")
+            ),
+            "`rot set mode <mode>` or `rot theme set <palette>`",
+        );
+        return;
+    }
+    if rel.desktop != "console" {
+        let missing: Vec<String> = a
+            .modes
+            .iter()
+            .map(|m| format!("/etc/rot/theme/{m}"))
+            .filter(|d| !Path::new(d).is_dir())
+            .collect();
+        if !missing.is_empty() {
+            r.warn(
+                SYSTEM,
+                "theme files",
+                format!("missing: {}", missing.join(", ")),
+                "run `rot apply --now`; if they stay missing, the desktop profile is incomplete",
+            );
+        }
+    }
+    if a.theme == "native" {
+        r.pass(
+            SYSTEM,
+            "appearance",
+            format!("native theme ({} mode)", rel.mode),
+        );
+        return;
+    }
+    let mut weak = Vec::new();
+    for m in &a.modes {
+        let Some(v) = a.variants.get(m) else {
+            continue;
+        };
+        let pair =
+            |fg: &str, bg: &str| -> Option<f64> { palettes::contrast(v.role(fg)?, v.role(bg)?) };
+        for (fg, bg, min) in [
+            ("text", "background", 4.5),
+            ("accentText", "accent", 4.5),
+            ("accent", "background", 3.0),
+        ] {
+            if let Some(c) = pair(fg, bg)
+                && c < min
+            {
+                weak.push(format!("{m} {fg} on {bg} {c:.1}:1 (below {min}:1)"));
+            }
+        }
+    }
+    let what = format!("{} palette, accent {}", a.palette, a.accent);
+    if weak.is_empty() {
+        r.pass(SYSTEM, "appearance", format!("{what}; contrast fine"));
+    } else {
+        r.warn(
+            SYSTEM,
+            "contrast",
+            format!("{what}: {}", weak.join("; ")),
+            "a different accent (`rot theme set <palette> --accent <accent>`) or palette reads \
+             better",
+        );
+    }
 }
 
 fn check_generations(r: &mut Report, state: &SystemState) {
@@ -1359,11 +1490,26 @@ fn check_foreign(ctx: &Ctx, r: &mut Report) -> Result<()> {
         .flake_dir_unchecked()
         .and_then(|d| settings::Document::load(d).ok())
         .filter(settings::Document::exists)
-        .and_then(|doc| pkg::foreign_lists(&doc).ok().map(|l| (doc.path, l)));
-    let host_count: usize = host_lists
-        .as_ref()
-        .map_or(0, |(_, l)| l.values().map(|s| s.len()).sum());
-    const ITEM: &str = "foreign.packages";
+        .and_then(|doc| {
+            let packages = pkg::foreign_lists(&doc).ok()?;
+            let repos = pkg::foreign_repos(&doc).ok()?;
+            let count: usize = packages.values().map(|s| s.len()).sum::<usize>()
+                + repos.values().map(Vec::len).sum::<usize>();
+            let ids: BTreeSet<String> = packages
+                .into_iter()
+                .filter(|(_, l)| !l.is_empty())
+                .map(|(id, _)| id)
+                .chain(
+                    repos
+                        .into_iter()
+                        .filter(|(_, l)| !l.is_empty())
+                        .map(|(id, _)| id),
+                )
+                .collect();
+            Some((doc.path, ids, count))
+        });
+    let host_count = host_lists.as_ref().map_or(0, |(_, _, n)| *n);
+    const ITEM: &str = "foreign";
 
     let distros = match pkg::load_distros() {
         Err(e) => {
@@ -1376,14 +1522,18 @@ fn check_foreign(ctx: &Ctx, r: &mut Report) -> Result<()> {
             return Ok(());
         }
         Ok(None) => {
-            if let Some((path, _)) = host_lists.as_ref().filter(|_| host_count > 0) {
+            if let Some((path, _, _)) = host_lists.as_ref().filter(|_| host_count > 0) {
                 r.fail(
                     FOREIGN,
                     ITEM,
                     format!(
                         "{} lists {} but the foreign-packages group is disabled",
                         path.display(),
-                        plural(host_count, "package", "packages")
+                        plural(
+                            host_count,
+                            "package or repository",
+                            "packages and repositories"
+                        )
                     ),
                     pkg::ENABLE_HINT,
                 );
@@ -1393,11 +1543,17 @@ fn check_foreign(ctx: &Ctx, r: &mut Report) -> Result<()> {
         Ok(Some(d)) => d,
     };
 
-    if let Some((path, lists)) = &host_lists {
-        let unknown: Vec<&str> = lists
-            .keys()
-            .filter(|id| !distros.iter().any(|d| &d.id == *id))
-            .map(String::as_str)
+    if let Some((path, ids, _)) = &host_lists {
+        let unknown: Vec<String> = ids
+            .iter()
+            .filter_map(|id| match distros.iter().find(|d| &d.id == id) {
+                Some(d) if d.available() => None,
+                Some(d) => Some(format!(
+                    "{id} ({})",
+                    d.unavailable.as_deref().unwrap_or_default()
+                )),
+                None => Some(format!("{id} (unknown)")),
+            })
             .collect();
         if unknown.is_empty() {
             r.pass(
@@ -1406,7 +1562,11 @@ fn check_foreign(ctx: &Ctx, r: &mut Report) -> Result<()> {
                 format!(
                     "{}: {}",
                     path.display(),
-                    plural(host_count, "package", "packages")
+                    plural(
+                        host_count,
+                        "package or repository",
+                        "packages and repositories"
+                    )
                 ),
             );
         } else {
@@ -1414,14 +1574,16 @@ fn check_foreign(ctx: &Ctx, r: &mut Report) -> Result<()> {
                 FOREIGN,
                 ITEM,
                 format!(
-                    "{} names {}, not available on this system",
+                    "{} names distributions not available on this system: {}",
                     path.display(),
-                    unknown.join(", ")
+                    unknown.join("; ")
                 ),
                 format!(
-                    "available: {}; remove the others with `rot pkg remove` or `rot edit rot`",
+                    "available: {}; remove the others with `rot pkg remove`, `rot pkg repo \
+                     remove` or `rot edit rot`",
                     distros
                         .iter()
+                        .filter(|d| d.available())
                         .map(|d| d.id.as_str())
                         .collect::<Vec<_>>()
                         .join(", ")
@@ -1477,9 +1639,13 @@ fn check_foreign(ctx: &Ctx, r: &mut Report) -> Result<()> {
     let user = pkg::current_user();
     let declared = pkg::load_declared(Path::new(pkg::FOREIGN_DIR))?;
     let podman_ok = !missing.contains(&"podman");
+    let mut with_repos = 0;
     for (id, d) in &declared {
-        if d.packages.is_empty() || !d.applies_to(user.as_deref()) {
+        if d.is_empty() || !d.applies_to(user.as_deref()) {
             continue;
+        }
+        if !d.repos.is_empty() {
+            with_repos += 1;
         }
         let state = match pkg::load_state(id) {
             Ok(s) => s,
@@ -1514,19 +1680,34 @@ fn check_foreign(ctx: &Ctx, r: &mut Report) -> Result<()> {
                 format!("{sync_hint} and shows the details"),
             ),
             Some(s) => {
-                let pending: Vec<&str> = d
+                // Repositories are added together with the first package.
+                let pending: Vec<String> = d
                     .packages
                     .iter()
                     .filter(|p| !s.managed.contains(p))
-                    .map(String::as_str)
+                    .cloned()
+                    .chain(
+                        d.repos
+                            .iter()
+                            .filter(|r| !d.packages.is_empty() && !s.repos.contains_key(&r.name))
+                            .map(|r| format!("repository {}", r.name)),
+                    )
                     .collect();
                 if pending.is_empty() {
                     r.pass(
                         FOREIGN,
                         format!("{id} state"),
                         format!(
-                            "{} installed, last sync {}",
+                            "{} installed{}, last sync {}",
                             plural(d.packages.len(), "package", "packages"),
+                            if s.repos.is_empty() {
+                                String::new()
+                            } else {
+                                format!(
+                                    ", {} added",
+                                    plural(s.repos.len(), "repository", "repositories")
+                                )
+                            },
                             s.last_sync.map_or_else(|| "unknown".to_string(), utc_date)
                         ),
                     );
@@ -1545,26 +1726,123 @@ fn check_foreign(ctx: &Ctx, r: &mut Report) -> Result<()> {
         }
     }
 
-    // Packages Rot installed for distributions no longer declared.
+    if with_repos > 0 {
+        r.skip(
+            FOREIGN,
+            "repositories",
+            "whether third-party repositories answer is checked on demand only (doctor stays \
+             offline)",
+            Some("`rot pkg repo check` fetches and verifies their keys and indexes"),
+        );
+    }
+
+    // What Rot added for distributions no longer declared, and launchers
+    // on the host that do not match the state.
     for id in distros.iter().map(|d| d.id.as_str()) {
-        if declared.get(id).is_some_and(|d| !d.packages.is_empty()) {
-            continue;
-        }
-        if let Ok(Some(s)) = pkg::load_state(id)
-            && !s.managed.is_empty()
+        let state = pkg::load_state(id).ok().flatten();
+        if !declared.get(id).is_some_and(|d| !d.is_empty())
+            && let Some(s) = &state
+            && !(s.managed.is_empty() && s.repos.is_empty())
         {
             r.warn(
                 FOREIGN,
                 format!("{id} state"),
                 format!(
-                    "no longer declared, but Rot still has {} installed",
-                    plural(s.managed.len(), "package", "packages")
+                    "no longer declared, but Rot still has {} and {} added",
+                    plural(s.managed.len(), "package", "packages"),
+                    plural(s.repos.len(), "repository", "repositories")
                 ),
                 format!("`rot pkg sync {id}` removes them"),
             );
         }
+        check_exports(r, id, state.as_ref());
     }
     Ok(())
+}
+
+/// Launchers exported from `rot-<id>`: those the state lists that are
+/// gone, and those on the host that the state does not list (left over
+/// from a deleted state or container, or exported by hand).
+fn check_exports(r: &mut Report, id: &str, state: Option<&pkg::SyncState>) {
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+        return;
+    };
+    let container = pkg::container_name(id);
+    let listed: BTreeSet<PathBuf> = state
+        .map(|s| {
+            s.exported
+                .apps
+                .iter()
+                .chain(&s.exported.bins)
+                .map(PathBuf::from)
+                .collect()
+        })
+        .unwrap_or_default();
+    let entries = |dir: &str| {
+        fs::read_dir(home.join(dir))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+    };
+    let app_prefix = format!("{container}-");
+    let marker = format!("# name: {container}");
+    let found: Vec<PathBuf> = entries(".local/share/applications")
+        .filter(|p| {
+            p.file_name()
+                .and_then(OsStr::to_str)
+                .is_some_and(|n| n.starts_with(&app_prefix) && n.ends_with(".desktop"))
+        })
+        .chain(entries(".local/bin").filter(|p| {
+            fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() < 64 * 1024)
+                && fs::read_to_string(p).is_ok_and(|t| {
+                    t.lines().any(|l| l == "# distrobox_binary") && t.lines().any(|l| l == marker)
+                })
+        }))
+        .collect();
+    let show = |paths: &[&PathBuf]| {
+        let mut s: Vec<String> = paths
+            .iter()
+            .take(3)
+            .map(|p| p.display().to_string())
+            .collect();
+        if paths.len() > 3 {
+            s.push(format!("and {} more", paths.len() - 3));
+        }
+        s.join(", ")
+    };
+    let check = format!("{id} launchers");
+    let missing: Vec<&PathBuf> = listed.iter().filter(|p| !p.exists()).collect();
+    let orphans: Vec<&PathBuf> = found.iter().filter(|p| !listed.contains(*p)).collect();
+    if !missing.is_empty() {
+        r.warn(
+            FOREIGN,
+            check.clone(),
+            format!("exported launchers are missing: {}", show(&missing)),
+            format!("`rot pkg sync {id}` exports them again"),
+        );
+    }
+    if !orphans.is_empty() {
+        r.warn(
+            FOREIGN,
+            check.clone(),
+            format!(
+                "launchers for {container} that Rot did not export: {}",
+                show(&orphans)
+            ),
+            "delete them if you no longer use them; they start programs inside the container",
+        );
+    }
+    if missing.is_empty() && orphans.is_empty() && !listed.is_empty() {
+        r.pass(
+            FOREIGN,
+            check,
+            format!(
+                "{} exported and in place",
+                plural(listed.len(), "launcher", "launchers")
+            ),
+        );
+    }
 }
 
 fn check_container(ctx: &Ctx, r: &mut Report, id: &str, synced: bool) -> Result<()> {

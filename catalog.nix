@@ -73,11 +73,10 @@ in
       login = "greetd";
       platforms = allSystems;
       themes = [
-        "rot-minimal"
-        "rot-contrast"
+        "rot"
         "native"
       ];
-      defaultTheme = "rot-minimal";
+      defaultTheme = "rot";
       provides = { };
       protected = [
         "Sway, swaybar and the status bar"
@@ -100,10 +99,10 @@ in
       login = "none";
       platforms = allSystems;
       themes = [
-        "rot-minimal"
+        "rot"
         "native"
       ];
-      defaultTheme = "rot-minimal";
+      defaultTheme = "rot";
       provides = { };
       protected = [
         "Console login"
@@ -121,11 +120,10 @@ in
       login = "sddm";
       platforms = allSystems;
       themes = [
-        "rot-minimal"
-        "rot-contrast"
+        "rot"
         "native"
       ];
-      defaultTheme = "rot-minimal";
+      defaultTheme = "rot";
       provides = {
         files = "Dolphin and Ark";
         viewers = "Okular and Gwenview";
@@ -151,11 +149,10 @@ in
       login = "gdm";
       platforms = allSystems;
       themes = [
-        "rot-minimal"
-        "rot-contrast"
+        "rot"
         "native"
       ];
-      defaultTheme = "rot-minimal";
+      defaultTheme = "rot";
       provides = {
         files = "Files (Nautilus, with built-in archive support)";
         viewers = "Papers and Image Viewer (Loupe)";
@@ -179,11 +176,10 @@ in
       login = "lightdm";
       platforms = allSystems;
       themes = [
-        "rot-minimal"
-        "rot-contrast"
+        "rot"
         "native"
       ];
-      defaultTheme = "rot-minimal";
+      defaultTheme = "rot";
       provides = {
         files = "Thunar (Rot adds the archive and volume plugins)";
         viewers = "Ristretto (Rot adds Zathura for documents)";
@@ -207,11 +203,10 @@ in
       login = "sddm";
       platforms = allSystems;
       themes = [
-        "rot-minimal"
-        "rot-contrast"
+        "rot"
         "native"
       ];
-      defaultTheme = "rot-minimal";
+      defaultTheme = "rot";
       provides = {
         files = "PCManFM-Qt and LXQt Archiver";
         viewers = "LXImage-Qt (Rot adds Zathura for documents)";
@@ -234,11 +229,10 @@ in
       login = "lightdm";
       platforms = allSystems;
       themes = [
-        "rot-minimal"
-        "rot-contrast"
+        "rot"
         "native"
       ];
-      defaultTheme = "rot-minimal";
+      defaultTheme = "rot";
       provides = {
         files = "Caja and Engrampa";
         viewers = "Atril and Eye of MATE";
@@ -261,11 +255,10 @@ in
       login = "lightdm";
       platforms = allSystems;
       themes = [
-        "rot-minimal"
-        "rot-contrast"
+        "rot"
         "native"
       ];
-      defaultTheme = "rot-minimal";
+      defaultTheme = "rot";
       provides = {
         files = "Nemo and File Roller";
         viewers = "Xreader, Xviewer, Pix and Xepub";
@@ -289,11 +282,10 @@ in
       login = "lightdm";
       platforms = allSystems;
       themes = [
-        "rot-minimal"
-        "rot-contrast"
+        "rot"
         "native"
       ];
-      defaultTheme = "rot-minimal";
+      defaultTheme = "rot";
       provides = { };
       protected = [
         "i3, i3bar and the status bar"
@@ -312,11 +304,10 @@ in
       login = "greetd";
       platforms = allSystems;
       themes = [
-        "rot-minimal"
-        "rot-contrast"
+        "rot"
         "native"
       ];
-      defaultTheme = "rot-minimal";
+      defaultTheme = "rot";
       provides = { };
       protected = [
         "Hyprland and the status bar"
@@ -335,11 +326,10 @@ in
       login = "greetd";
       platforms = allSystems;
       themes = [
-        "rot-minimal"
-        "rot-contrast"
+        "rot"
         "native"
       ];
-      defaultTheme = "rot-minimal";
+      defaultTheme = "rot";
       provides = { };
       protected = [
         "niri and the status bar"
@@ -358,11 +348,10 @@ in
       login = "lightdm";
       platforms = allSystems;
       themes = [
-        "rot-minimal"
-        "rot-contrast"
+        "rot"
         "native"
       ];
-      defaultTheme = "rot-minimal";
+      defaultTheme = "rot";
       provides = { };
       protected = [
         "awesome and its wibar"
@@ -381,11 +370,10 @@ in
       login = "lightdm";
       platforms = allSystems;
       themes = [
-        "rot-minimal"
-        "rot-contrast"
+        "rot"
         "native"
       ];
-      defaultTheme = "rot-minimal";
+      defaultTheme = "rot";
       provides = { };
       protected = [
         "bspwm, sxhkd and the status bar"
@@ -404,11 +392,10 @@ in
       login = "lightdm";
       platforms = allSystems;
       themes = [
-        "rot-minimal"
-        "rot-contrast"
+        "rot"
         "native"
       ];
-      defaultTheme = "rot-minimal";
+      defaultTheme = "rot";
       provides = { };
       protected = [
         "Openbox and its panel"
@@ -733,21 +720,13 @@ in
   };
 
   # Appearance presets. `desktops = null` means every graphical profile.
+  # The colours of `rot` come from rot.appearance.palette and
+  # rot.appearance.accent (themes/palettes, /etc/rot/palettes.json).
   themes = {
-    rot-minimal = {
-      name = "Rot Minimal";
-      description = "Black, white and gray. Thin borders, plain backgrounds, Rot icons over Papirus.";
+    rot = {
+      name = "Rot";
+      description = "Thin borders, plain backgrounds and Rot icons over Papirus, in the colours of the chosen palette (Rot Minimal by default: black, white and gray) and accent.";
       kind = "default";
-      modes = [
-        "dark"
-        "light"
-      ];
-      desktops = null;
-    };
-    rot-contrast = {
-      name = "Rot Contrast";
-      description = "Rot Minimal with stronger separators and unfocused borders for low-contrast displays.";
-      kind = "extra";
       modes = [
         "dark"
         "light"

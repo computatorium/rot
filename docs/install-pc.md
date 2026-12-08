@@ -1,170 +1,128 @@
-# Installing Rot on an x86-64 PC
+# Installing Rot on a PC
 
-Rot installs on 64-bit x86 PCs that boot through UEFI. Legacy BIOS (CSM)
-installations are not supported.
+Rot runs on 64-bit x86 PCs that start through UEFI. Back up anything you
+care about first.
 
-You need:
+## One command
 
-- a USB stick of at least 4 GB that may be erased (an offline image needs
-  more; see its size on the release page),
-- a disk or free space of at least 20 GB for Rot (more for full desktops),
-- a network connection, unless you use an offline image and its reference
-  selection (see [Offline installation](#offline-installation)),
-- a backup of anything you care about on the target disk.
-
-## 1. Download and check the image
-
-Download `rot-<version>-pc-x86_64-linux.iso` and `SHA256SUMS` from the same
-release, then check the image:
+On the PC, in a terminal of any Linux system (an installed one or a live
+USB), run the command from Rot's website (`<site>` is its address):
 
 ```
-sha256sum -c --ignore-missing SHA256SUMS
+curl -fsSL https://<site>/install | sh
 ```
 
-The line for the image must end in `OK`. On macOS use
-`shasum -a 256 rot-<version>-pc-x86_64-linux.iso` and compare the value with
-the line in `SHA256SUMS`.
+1. **It looks, and changes nothing.** You see a short plan: the computer,
+   its disks and what is on them, where Rot will go and what will be
+   downloaded. Each value is marked `detected` or `default`.
+2. **You press Enter.** It downloads the Rot installer image, checks it
+   against the SHA-256 built into the command, and starts the Rot
+   installer from it. Nothing is installed on the system you ran it from.
+3. **The Rot installer asks the rest**: your name and password, language,
+   keyboard, desktop and look. Each choice has a one-line explanation and
+   a sensible default. It then shows every disk change it will make and
+   asks once more before making them.
 
-## 2. Write the image to the USB stick
+To see the plan and stop: `curl -fsSL https://<site>/install | sh -s -- --dry-run`.
 
-The image is a hybrid ISO and must be written to the whole device, not to a
-partition, and not unpacked onto a file system. Tools that copy files onto
-a stick (unetbootin and similar) are not supported.
+## Where Rot goes
 
-On Linux, find the stick with `lsblk -o NAME,SIZE,MODEL,TRAN`, then
-(replace `sdX`; everything on it is erased):
+The command picks the first of these that works:
 
-```
-sudo dd if=rot-<version>-pc-x86_64-linux.iso of=/dev/sdX bs=4M conv=fsync oflag=direct status=progress
-```
+1. **Free space**: an unused area of at least 22.5 GB on an internal disk
+   that has an EFI system partition. Nothing there now is moved or resized.
+2. **Space from another system**: an NTFS (Windows) or ext4 partition that
+   is not in use and can give 22.5 GB while keeping what it holds plus
+   21.5 GB. Windows must be shut down fully: hold Shift while choosing Shut
+   down, or turn off Fast Startup.
+3. **A USB stick**, when there is no room. The plan lists the USB sticks
+   that are plugged in; type the name of one (for example `sdb`) and it is
+   erased, written, read back and compared with the image, and ejected.
+   Then start the PC from it, as described at the end. Ask for this route
+   directly with `sh -s -- --usb`.
 
-On macOS, find the stick with `diskutil list` (an `external, physical`
-disk), then:
+Rot never resizes BitLocker, LUKS, LVM, btrfs, XFS or ZFS, or anything that
+is mounted. The plan says why a partition was left alone.
 
-```
-diskutil unmountDisk /dev/diskN
-sudo dd if=rot-<version>-pc-x86_64-linux.iso of=/dev/rdiskN bs=4m
-```
+## Dual boot
 
-On Windows, use a raw image writer in "DD" mode.
+Rot adds a 1 GiB boot partition and its root partition, adds its boot
+files to the existing EFI system partition without changing the files of
+other systems, and adds a "Rot" entry to the firmware's boot list. Rot's
+boot menu lists Rot and the systems already there; the firmware's own boot
+menu (often F12, F11, F10 or Esc right after power-on) reaches every
+system too.
 
-## 3. Boot the installer
+Rot's boot loader is not signed for Secure Boot: turn Secure Boot off in
+the firmware settings before starting Rot. If Windows uses BitLocker,
+changing Secure Boot makes it ask for the recovery key once; have it ready
+from your Microsoft account.
 
-1. In the firmware setup, make sure the machine boots in UEFI mode and
-   turn **Secure Boot off**: Rot's kernels and boot loader are not signed
-   for Secure Boot.
-2. Plug in the stick and open the firmware boot menu (often F12, F11, F10,
-   F8 or Esc right after power-on). Choose the entry for the stick that is
-   marked `UEFI`.
-3. The boot menu shows the Rot installer entry; it starts after a few
-   seconds.
+## If something fails
 
-If the machine was started in legacy mode anyway, the live system still
-starts, but `rot-install` stops before any change and tells you to restart
-in UEFI mode.
+- Every stop says whether anything was changed. Nothing on the disks is
+  changed before the Rot installer's own confirmation.
+- Downloads resume: run the command again. They are kept in
+  `~/.cache/rot-install-<version>` (or in `ROT_DOWNLOAD_DIR`) until Rot is
+  installed.
+- A download that does not match its SHA-256 is deleted. Run the command
+  again; if it repeats, use another network.
+- "could not be started from the image on this system": the running kernel
+  lacks loop, ISO 9660, squashfs or overlayfs support. Use `--usb`.
+- If the Rot installer stops after changing the disks, its log is
+  `~/.cache/rot-install-<version>/install.log` (read it with `sudo`). Run
+  the command again; it does not format again. See
+  [recovery.md](recovery.md) for repairs later.
 
-The installer starts by itself on the first console. Other consoles
-(Alt+F2 to Alt+F6) have a shell as the user `nixos`, who can use `sudo`
-without a password. If you leave the installer, run `rot-install` to start
-it again. Rot's documentation is in `/run/current-system/sw/share/doc/rot`;
-`nixos-help` opens the NixOS manual.
+## Removing Rot
 
-## 4. Use rot-install
+Start the other system, then:
 
-`rot-install` is a keyboard-driven text interface. The bottom line lists the
-keys of the current screen; help and a shell escape are always available and
-return to the same place. Going back never loses what you entered. On a
-high-resolution screen, choose a larger text size first (it uses the Terminus
-console fonts; in a terminal emulator, use that terminal's own font size).
+1. Delete Rot's two partitions, its 1 GiB boot partition and its root
+   partition (the Rot installer's summary named them). On Windows use Disk
+   Management, then extend the Windows partition into the free space.
+2. Remove the boot entry. Linux: `sudo efibootmgr` lists the entries and
+   `sudo efibootmgr -b <number> -B` deletes one. Windows, as administrator:
+   `bcdedit /enum firmware`, then `bcdedit /delete {<id>}`.
+3. On the EFI system partition, delete `EFI/systemd` and `loader`, unless
+   another installed system also uses systemd-boot.
 
-The installer probes the hardware once at the start; refresh it explicitly
-after plugging in devices. Nothing is written before the final confirmation.
-
-**Network.** Wired networks connect automatically. For Wi-Fi, choose a
-network in the installer, or run `nmtui` on another console. The installer
-checks whether the release and the binary caches are reachable.
-
-**Hardware.** The installer shows what it detected (machine, CPU, graphics,
-storage, network, input, battery, Bluetooth, displays), the matching machine
-profile, and its recommendations with reasons. Every recommendation can be
-overridden. Special NVIDIA drivers are offered only for precisely identified
-GPUs; see [hardware.md](hardware.md).
-
-**Storage.** Choose one of:
-
-- *Whole disk*: a new GPT with an EFI system partition and a Linux root
-  partition. Everything on the disk is erased.
-- *Free space*: the EFI system partition already on the disk is reused, and
-  the root partition is created in a free range you pick. Other partitions
-  are kept.
-- *Prepared partitions*: you choose an existing EFI system partition and an
-  existing partition for the root file system, which is then formatted.
-
-The root file system is ext4. Optionally it is encrypted with LUKS2; the
-passphrase is asked for at boot. There is no recovery without the
-passphrase.
-
-Before anything is written, the review screen shows each disk by model,
-serial number, size and path, every partition with its exact start, end and
-size, and every operation (create, format, encrypt). Names are never
-shortened. The disk identity is checked again right before writing; if
-anything changed, the installer stops.
-
-**Account, locale, keyboard, time zone.** One administrator account (in the
-`wheel` and `networkmanager` groups) with a password. Passwords are passed
-to the installed system only through standard input; they are not written
-to any file or log.
-
-**Desktop, software and appearance.** Sway is preselected; other desktops,
-or a console-only system, can be chosen. Software groups show why each is
-selected (required by the session, recommended, already part of this
-desktop, or detected hardware). Required components cannot be removed;
-recommended ones can. Changing the desktop recalculates untouched defaults
-and keeps your explicit choices where they still apply.
-
-**Boot and login.** Boot menu timeout, splash screen, and optional
-automatic login.
-
-The summary lists all choices and lets you edit any of them. After you
-confirm, the installer:
-
-1. builds or fetches the complete system and checks that everything needed
-   is available, before any disk change;
-2. partitions, encrypts and formats as reviewed;
-3. writes the host configuration to `/etc/nixos` on the new system and
-   installs it with `nixos-install`;
-4. sets the passwords.
-
-If deployment fails after formatting (for example the network dropped),
-retry from the installer; it does not format again. See
-[recovery.md](recovery.md) for repairing an installation later.
-
-## Offline installation
-
-The standard image needs the network: it fetches the system from the binary
-caches. An image built with the offline closure
-(`rot-<version>-pc-offline-x86_64-linux.iso`, when a release provides it)
-contains the reference system: the Sway desktop with its default software
-groups. Installing that selection works without a network; the parts
-specific to your machine (configuration files, initrd, boot entries) are
-built locally. If your selection needs anything not on the image, the
-installer says so before changing any disk and asks for a network
-connection.
-
-## 5. First boot
-
-Remove the stick and restart. With encryption, enter the passphrase at the
-prompt. Log in with your account.
+## After installing
 
 - `rot status` shows the release, the host and the booted system.
 - `rot edit` opens the configuration in `/etc/nixos`; `rot apply` builds it
-  and prepares it for the next boot (`rot apply --now` switches
-  immediately).
-- `rot update` updates Rot and prepares the new system for the next boot.
-- `rot theme light|dark|toggle` changes your session's appearance.
-- `nix shell nixpkgs#<package>` runs software temporarily; add packages
-  permanently with `environment.systemPackages` in
-  `/etc/nixos/configuration.nix`.
+  for the next boot (`rot apply --now` switches immediately).
+- `rot update` updates Rot.
+- `rot theme light|dark|toggle` changes the look of your session.
 
 The configuration is ordinary NixOS: `nixos-rebuild` and the NixOS manual
 work as usual.
+
+## Making a USB stick by hand
+
+Download `rot-<version>-pc-x86_64-linux.iso` from the website and compare
+its SHA-256 with the value printed next to it there:
+
+```
+sha256sum rot-<version>-pc-x86_64-linux.iso           # Linux
+shasum -a 256 rot-<version>-pc-x86_64-linux.iso       # macOS
+Get-FileHash rot-<version>-pc-x86_64-linux.iso        # Windows PowerShell
+```
+
+Write it to the whole stick (everything on it is erased), not to a
+partition and not by copying files:
+
+- Linux: find the stick with `lsblk -o NAME,SIZE,MODEL,TRAN`, then
+  `sudo dd if=rot-<version>-pc-x86_64-linux.iso of=/dev/sdX bs=4M conv=fsync oflag=direct status=progress`.
+- macOS: find it with `diskutil list` (an `external, physical` disk), then
+  `diskutil unmountDisk /dev/diskN` and
+  `sudo dd if=rot-<version>-pc-x86_64-linux.iso of=/dev/rdiskN bs=4m`.
+- Windows: a raw image writer in DD mode (for example Rufus in "DD image"
+  mode).
+
+Start the PC from the stick: open the firmware's boot menu and choose the
+stick's UEFI entry, with Secure Boot off. The Rot installer starts by
+itself on the first console (the other consoles, Alt+F2 to Alt+F6, have a
+shell as `nixos` with passwordless `sudo`; `rot-install` starts it again).
+From the stick it can also use a whole disk (erasing it) or existing
+partitions, and encrypt the root file system with LUKS2.

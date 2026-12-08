@@ -282,6 +282,9 @@ in
           # foot/swaylock/swayidle/...) duplicates what the lean session
           # installs; everything Rot binds is referenced by store path.
           extraPackages = [ ];
+          # Sway refuses to start on the NVIDIA driver (open or proprietary
+          # kernel module) without this flag.
+          extraOptions = lib.optional (cfg.hardware.nvidia != "none") "--unsupported-gpu";
         };
 
         services.displayManager.defaultSession = d.session;
@@ -292,7 +295,7 @@ in
 
         xdg.portal.config.sway."org.freedesktop.impl.portal.Secret" = "gnome-keyring";
 
-        environment.etc."rot/theme".source = "${themeTree}/${cfg.appearance.theme}";
+        environment.etc."rot/theme".source = themeTree;
         rot.session.themeApply = themeApply;
 
         environment.systemPackages = [ pkgs.i3status-rust ];

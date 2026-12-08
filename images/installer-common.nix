@@ -46,30 +46,10 @@ let
   release = rotFlake.lib.release;
   sourceInfo = rotFlake.lib.sourceInfo;
 
-  # The Rot source and the sources of its locked inputs. With these in the
-  # image store (registered with their NAR hashes), Nix resolves a host
-  # flake.lock seeded by rot-install from the catalog's release data without
-  # fetching anything, and can evaluate the host configuration offline.
-  # Deploying offline additionally needs the target system's closure, which
-  # normally comes from the binary caches; `rot.installer.offline` stores a
-  # reference host's closure in the image for that case.
-  flakeSources = [
-    rotFlake.outPath
-    rotFlake.inputs.nixpkgs.outPath
-    rotFlake.inputs.apple-silicon.outPath
-  ];
-
-  # Builders needed to finalize a host-specific system from cached
-  # components (etc, initrd, boot loader scripts, closure registration).
-  # installation-device.nix lists the same through system.extraDependencies,
-  # but the Asahi boot module forces that option on Apple images, so the
-  # offline mode adds them to the image store directly.
-  finalizationTools = [
-    pkgs.stdenvNoCC
-    pkgs.busybox
-    pkgs.makeInitrdNGTool
-  ]
-  ++ pkgs.jq.all;
+  # Deploying offline needs the target system's closure, which normally
+  # comes from the binary caches; `rot.installer.offline` stores a reference
+  # host's closure in the image for that case.
+  seed = import ./store-seed.nix { inherit lib pkgs rotFlake; };
 in
 {
   imports = [
@@ -216,9 +196,9 @@ in
     };
 
     isoImage.storeContents =
-      flakeSources
+      seed.flakeSources
       ++ lib.optionals cfg.offline.enable (
-        [ cfg.offline.reference.config.system.build.toplevel ] ++ finalizationTools
+        [ cfg.offline.reference.config.system.build.toplevel ] ++ seed.finalizationTools
       );
 
     # Start the installer once per boot on the first console. The marker
