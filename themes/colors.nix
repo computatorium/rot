@@ -1,11 +1,17 @@
 # Small pure colour helpers shared by the theme packages and themes/lib.nix.
 #
 #   colors = import ./colors.nix { inherit lib; };
-#   colors.rgb "#336699"        => { r = 51; g = 102; b = 153; }
-#   colors.decimal "#336699"    => "51,102,153"        (KDE .colors files)
-#   colors.bare "#336699"       => "336699"
-#   colors.argb "#336699"       => "#ff336699"         (qt5ct/qt6ct)
-#   colors.isColor "#336699"    => true
+#   colors.rgb "#336699"          => { r = 51; g = 102; b = 153; }
+#   colors.decimal "#336699"      => "51,102,153"        (KDE .colors files)
+#   colors.bare "#336699"         => "336699"
+#   colors.argb "#336699"         => "#ff336699"         (qt5ct/qt6ct)
+#   colors.isColor "#336699"      => true
+#   colors.normalize "#3366AA"    => "#3366aa"           (null if not a colour)
+#   colors.luminance "#336699"    WCAG 2 relative luminance, 0 to 1
+#   colors.contrast a b           WCAG 2 contrast ratio, 1 to 21
+#   colors.mix a b t              a blended toward b by t (0 to 1), in sRGB
+#   colors.saturation "#336699"   HSL saturation, 0 to 1
+#   colors.hue "#336699"          HSL hue in degrees, 0 to 360
 { lib }:
 let
   hexDigits = "[0-9a-f]";
@@ -21,15 +27,68 @@ let
       throw "rot theme colours: expected a lower-case \"#rrggbb\" colour, got ${builtins.toJSON v}";
 
   channel = v: offset: lib.fromHexString (builtins.substring offset 2 (check v));
+
+  # sRGB channel value (0-255) to linear light, precomputed because Nix has
+  # no power function: ((c / 255 + 0.055) / 1.055)^2.4, or c / 255 / 12.92.
+  linear = [
+    0.000000 0.000304 0.000607 0.000911 0.001214 0.001518 0.001821 0.002125
+    0.002428 0.002732 0.003035 0.003347 0.003677 0.004025 0.004391 0.004777
+    0.005182 0.005605 0.006049 0.006512 0.006995 0.007499 0.008023 0.008568
+    0.009134 0.009721 0.010330 0.010960 0.011612 0.012286 0.012983 0.013702
+    0.014444 0.015209 0.015996 0.016807 0.017642 0.018500 0.019382 0.020289
+    0.021219 0.022174 0.023153 0.024158 0.025187 0.026241 0.027321 0.028426
+    0.029557 0.030713 0.031896 0.033105 0.034340 0.035601 0.036889 0.038204
+    0.039546 0.040915 0.042311 0.043735 0.045186 0.046665 0.048172 0.049707
+    0.051269 0.052861 0.054480 0.056128 0.057805 0.059511 0.061246 0.063010
+    0.064803 0.066626 0.068478 0.070360 0.072272 0.074214 0.076185 0.078187
+    0.080220 0.082283 0.084376 0.086500 0.088656 0.090842 0.093059 0.095307
+    0.097587 0.099899 0.102242 0.104616 0.107023 0.109462 0.111932 0.114435
+    0.116971 0.119538 0.122139 0.124772 0.127438 0.130136 0.132868 0.135633
+    0.138432 0.141263 0.144128 0.147027 0.149960 0.152926 0.155926 0.158961
+    0.162029 0.165132 0.168269 0.171441 0.174647 0.177888 0.181164 0.184475
+    0.187821 0.191202 0.194618 0.198069 0.201556 0.205079 0.208637 0.212231
+    0.215861 0.219526 0.223228 0.226966 0.230740 0.234551 0.238398 0.242281
+    0.246201 0.250158 0.254152 0.258183 0.262251 0.266356 0.270498 0.274677
+    0.278894 0.283149 0.287441 0.291771 0.296138 0.300544 0.304987 0.309469
+    0.313989 0.318547 0.323143 0.327778 0.332452 0.337164 0.341914 0.346704
+    0.351533 0.356400 0.361307 0.366253 0.371238 0.376262 0.381326 0.386429
+    0.391572 0.396755 0.401978 0.407240 0.412543 0.417885 0.423268 0.428690
+    0.434154 0.439657 0.445201 0.450786 0.456411 0.462077 0.467784 0.473531
+    0.479320 0.485150 0.491021 0.496933 0.502886 0.508881 0.514918 0.520996
+    0.527115 0.533276 0.539479 0.545724 0.552011 0.558340 0.564712 0.571125
+    0.577580 0.584078 0.590619 0.597202 0.603827 0.610496 0.617207 0.623960
+    0.630757 0.637597 0.644480 0.651406 0.658375 0.665387 0.672443 0.679542
+    0.686685 0.693872 0.701102 0.708376 0.715694 0.723055 0.730461 0.737910
+    0.745404 0.752942 0.760525 0.768151 0.775822 0.783538 0.791298 0.799103
+    0.806952 0.814847 0.822786 0.830770 0.838799 0.846873 0.854993 0.863157
+    0.871367 0.879622 0.887923 0.896269 0.904661 0.913099 0.921582 0.930111
+    0.938686 0.947307 0.955973 0.964686 0.973445 0.982251 0.991102 1.000000
+  ];
+
+  hex2 =
+    n:
+    let
+      s = lib.toLower (lib.toHexString n);
+    in
+    if builtins.stringLength s == 1 then "0${s}" else s;
+
+  clamp = n: if n < 0 then 0 else if n > 255 then 255 else n;
+  round = x: builtins.floor (x + 0.5);
 in
 rec {
   inherit isColor;
+
+  normalize =
+    v:
+    if builtins.isString v && builtins.match "#[0-9a-fA-F]{6}" v != null then lib.toLower v else null;
 
   rgb = v: {
     r = channel v 1;
     g = channel v 3;
     b = channel v 5;
   };
+
+  fromRgb = c: "#${hex2 (clamp c.r)}${hex2 (clamp c.g)}${hex2 (clamp c.b)}";
 
   decimal =
     v:
@@ -41,4 +100,66 @@ rec {
   bare = v: builtins.substring 1 6 (check v);
 
   argb = v: "#ff${bare v}";
+
+  luminance =
+    v:
+    let
+      c = rgb v;
+      l = builtins.elemAt linear;
+    in
+    0.2126 * l c.r + 0.7152 * l c.g + 0.0722 * l c.b;
+
+  contrast =
+    a: b:
+    let
+      la = luminance a;
+      lb = luminance b;
+      hi = if la > lb then la else lb;
+      lo = if la > lb then lb else la;
+    in
+    (hi + 0.05) / (lo + 0.05);
+
+  mix =
+    a: b: t:
+    let
+      x = rgb a;
+      y = rgb b;
+      m = p: q: round (p + (q - p) * t);
+    in
+    fromRgb {
+      r = m x.r y.r;
+      g = m x.g y.g;
+      b = m x.b y.b;
+    };
+
+  # HSL from 0-255 channels, as floats.
+  hsl =
+    v:
+    let
+      c = rgb v;
+      r = c.r / 255.0;
+      g = c.g / 255.0;
+      b = c.b / 255.0;
+      hi = lib.max r (lib.max g b);
+      lo = lib.min r (lib.min g b);
+      d = hi - lo;
+      l = (hi + lo) / 2;
+      s = if d == 0 then 0.0 else d / (1 - (if 2 * l - 1 < 0 then 1 - 2 * l else 2 * l - 1));
+      h0 =
+        if d == 0 then
+          0.0
+        else if hi == r then
+          60 * ((g - b) / d)
+        else if hi == g then
+          60 * ((b - r) / d + 2)
+        else
+          60 * ((r - g) / d + 4);
+    in
+    {
+      h = if h0 < 0 then h0 + 360 else h0;
+      inherit s l;
+    };
+
+  saturation = v: (hsl v).s;
+  hue = v: (hsl v).h;
 }

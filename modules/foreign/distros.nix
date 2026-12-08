@@ -30,7 +30,26 @@
 #                   shared interface).
 #     listFiles     absolute paths of the files of the given package, one per
 #                   line (called with one package)
+#     outdated      refresh the index and list pending upgrades without
+#                   changing anything (`rot pkg upgrade --dry-run`)
+#     clean         delete downloaded packages and build files (`rot pkg clean`)
+#     review        (arch only) print what changed in an AUR package's build
+#                   files since the version built here, else its PKGBUILD
+#   errorPattern  extended regular expression matching the package manager's
+#                 own error lines; the first matches become the one-line error
+#                 that `rot pkg list` and `rot doctor` show
 #   bootstrap  argv lists run once after the container is created, in order
+#   repos      third-party repositories (`rot.foreign.repos`):
+#     kinds       the kinds this distribution accepts: url (any signed
+#                 repository), ppa (Ubuntu), copr (Fedora), obs (openSUSE)
+#     format      the definition file written for each: deb822, rpm-md, pacman
+#     dir, ext    where definition files go: <dir>/rot-<name>.<ext>
+#     keyDir      where verified signing keys go: <keyDir>/rot-<name>.<gpg|asc>
+#     keyFormat   binary (an OpenPGP keyring) or armored
+#     setup       argv run once before a repository is added (may be absent)
+#     trust       argv run after the key file is in place, untrust after a
+#                 repository is removed; {key} is the key file and
+#                 {fingerprint} the key's fingerprint
 #
 # Images (verified against the registries' manifest lists, December 2026):
 #   archlinux   docker.io/library/archlinux     amd64 only. Arch Linux ARM is
@@ -45,6 +64,9 @@
 #   alpine      docker.io/library/alpine        amd64, arm64
 #   void        ghcr.io/void-linux/void-glibc-full  amd64, arm64
 # All of them are listed as tested in Distrobox's docs/compatibility.md.
+# The Arch Linux image strips pacman's local signing key (archlinux-docker
+# README), so trusting a third-party repository key first runs
+# `pacman-key --init`.
 let
   aptEnv = [
     "sudo"
@@ -95,8 +117,28 @@ let
       "dpkg-query"
       "-L"
     ];
+    outdated = [
+      "sh"
+      "-c"
+      "sudo env DEBIAN_FRONTEND=noninteractive apt-get update -qq && apt-get --simulate full-upgrade | awk '/^Inst / { sub(/^Inst /, \"\"); print }'"
+    ];
+    clean = aptEnv ++ [
+      "apt-get"
+      "clean"
+    ];
   };
   aptBootstrap = [ apt.refresh ];
+  aptErrors = "^(E:|W: GPG error|Package .* has no installation candidate)";
+  aptRepos = kinds: {
+    inherit kinds;
+    format = "deb822";
+    dir = "/etc/apt/sources.list.d";
+    ext = "sources";
+    keyDir = "/etc/apt/keyrings";
+    keyFormat = "binary";
+    trust = [ ];
+    untrust = [ ];
+  };
 
   rpmInstalled = [
     "rpm"
@@ -108,6 +150,31 @@ let
     "rpm"
     "-ql"
   ];
+  # The key file is imported into the RPM keyring, which both dnf and zypper
+  # trust; zypper never auto-imports a key. rpmkeys --erase is rpm 6, the
+  # gpg-pubkey pseudo-package the rpm 4 keyring.
+  rpmRepos = kinds: {
+    inherit kinds;
+    format = "rpm-md";
+    dir = if builtins.elem "obs" kinds then "/etc/zypp/repos.d" else "/etc/yum.repos.d";
+    ext = "repo";
+    keyDir = "/etc/pki/rpm-gpg";
+    keyFormat = "armored";
+    trust = [
+      "sudo"
+      "rpm"
+      "--import"
+      "{key}"
+    ];
+    untrust = [
+      "sudo"
+      "sh"
+      "-c"
+      "rpmkeys --erase \"$1\" >/dev/null 2>&1 || rpm -e --allmatches \"gpg-pubkey-$(printf %s \"$1\" | tail -c 8 | tr A-F a-f)\" >/dev/null 2>&1 || true"
+      "sh"
+      "{fingerprint}"
+    ];
+  };
 in
 {
   arch = {
