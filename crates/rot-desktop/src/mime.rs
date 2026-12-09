@@ -50,7 +50,9 @@ impl MimeDb {
     /// [`MimeDb::load_system`] over explicit data directories.
     pub fn load(dirs: &[PathBuf]) -> MimeDb {
         let mut db = MimeDb::empty(dirs.to_vec());
-        let read = |d: &PathBuf, f: &str| std::fs::read_to_string(d.join("mime").join(f)).ok();
+        let read = |d: &PathBuf, f: &str| {
+            rot_sys::fsutil::read_capped(&d.join("mime").join(f), 1 << 20).ok()
+        };
         for d in dirs {
             if let Some(t) = read(d, "globs2") {
                 db.add_globs(&t);
@@ -190,10 +192,9 @@ impl MimeDb {
         {
             return d.clone();
         }
-        let text = self
-            .dirs
-            .iter()
-            .find_map(|d| std::fs::read_to_string(d.join("mime").join(format!("{mime}.xml"))).ok());
+        let text = self.dirs.iter().find_map(|d| {
+            rot_sys::fsutil::read_capped(&d.join("mime").join(format!("{mime}.xml")), 1 << 20).ok()
+        });
         let d: Arc<str> = text
             .and_then(|t| comment(&t))
             .map_or_else(|| mime.clone(), |c| Arc::from(c.as_str()));
@@ -356,7 +357,7 @@ impl Associations {
     pub fn load() -> Associations {
         let texts: Vec<String> = list_files()
             .iter()
-            .filter_map(|p| std::fs::read_to_string(p).ok())
+            .filter_map(|p| rot_sys::fsutil::read_capped(p, 1 << 20).ok())
             .collect();
         Associations::from_texts(&texts)
     }
@@ -586,7 +587,7 @@ mod tests {
         let db = MimeDb::from_globs("");
         assert_eq!(&*db.type_of_path(&fifo, false), OCTET);
         let f = dir.join("plain");
-        std::fs::write(&f, "hello").unwrap();
+        rot_sys::fsutil::atomic_write(&f, "hello".as_bytes(), 0o644).unwrap();
         assert_eq!(sniff(&f, &mut buf), 5);
         let l = dir.join("link");
         std::os::unix::fs::symlink(&f, &l).unwrap();
@@ -633,8 +634,8 @@ mod tests {
     fn text_is_told_from_binary_in_a_temp_file() {
         let d = std::env::temp_dir().join(format!("rot-desktop-mime-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
-        std::fs::write(d.join("note"), "hello\n").unwrap();
-        std::fs::write(d.join("blob"), [0u8, 1, 2]).unwrap();
+        rot_sys::fsutil::atomic_write(&d.join("note"), "hello\n".as_bytes(), 0o644).unwrap();
+        rot_sys::fsutil::atomic_write(&d.join("blob"), &[0u8, 1, 2], 0o644).unwrap();
         let db = MimeDb::from_globs("");
         assert_eq!(&*db.type_of_path(&d.join("note"), false), "text/plain");
         assert_eq!(&*db.type_of_path(&d.join("blob"), false), OCTET);

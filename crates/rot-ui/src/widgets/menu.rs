@@ -581,11 +581,6 @@ impl MenuPanel {
     }
 }
 
-/// Edge length of the check/radio indicator for a control height.
-fn indicator(control_h: f32) -> f32 {
-    (control_h * 0.55).round()
-}
-
 impl Widget for MenuPanel {
     fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
         self.ensure_text(cx.text, cx.theme, cx.scale);
@@ -614,7 +609,7 @@ impl Widget for MenuPanel {
             .items
             .iter()
             .any(|i| matches!(i.kind, ItemKind::Submenu(_)));
-        let ind = indicator(m.control_h);
+        let ind = m.mark;
         let mut w = 2.0 * m.border + 2.0 * look.pad_x + ind + m.xs + label_w;
         if accel_w > 0.0 {
             w += m.lg + accel_w;
@@ -637,9 +632,9 @@ impl Widget for MenuPanel {
         cx.painter.frame(cx.px, bw, look.border);
         let inner = cx.px.inset(bw);
         let pad = px(look.pad_x, s);
-        let ind = px(indicator(m.control_h), s);
+        let ind = px(m.mark, s);
         let gap = px(m.xs, s);
-        let arrow_w = px(indicator(m.control_h) / 2.0, s);
+        let arrow_w = px(m.mark / 2.0, s);
         let clip = cx.painter.clip();
         let rows = self
             .menu

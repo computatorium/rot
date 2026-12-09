@@ -219,7 +219,7 @@ fn checkbox_toggles_by_click_and_space() {
     let r = px_of(&ui, cb);
     let c = ui.theme().tokens.colors.clone();
     // Recessed box: dark top-left edge.
-    let bs = crate::geom::px((ui.theme().metrics.control_h * 0.55).round(), 1.0);
+    let bs = crate::geom::px(ui.theme().metrics.mark, 1.0);
     let by = r.y0 + (r.h() - bs) / 2;
     assert_eq!(f.px(r.x0, by), c.bevel_dark);
     let inside = |f: &Frame| {
@@ -779,11 +779,8 @@ fn switch_on_and_off_paint_exactly() {
         f.paint(&mut ui);
         let th = ui.theme().clone();
         let r = px_of(&ui, sw);
-        let bs = crate::geom::px((th.metrics.control_h * 0.55).round(), scale);
-        let (tw, th_px) = (
-            crate::geom::px((th.metrics.control_h * 0.55).round() * 2.0, scale),
-            bs,
-        );
+        let bs = crate::geom::px(th.metrics.mark, scale);
+        let (tw, th_px) = (crate::geom::px(th.metrics.mark * 2.0, scale), bs);
         let y0 = r.y0 + (r.h() - th_px) / 2;
         let bw = line_px(th.metrics.bevel, scale);
         let track = PxRect::new(r.x0, y0, r.x0 + tw, y0 + th_px);
@@ -918,7 +915,7 @@ fn checked_radio_has_a_filled_square_and_the_others_do_not() {
         let (m, look) = (th.metrics, th.checkbox.clone());
         let r = px_of(&ui, rg);
         let b0 = ui.bounds(rg).unwrap();
-        let bs = crate::geom::px((m.control_h * 0.55).round(), scale);
+        let bs = crate::geom::px(m.mark, scale);
         let bw = line_px(m.bevel, scale);
         let row = |i: i32| {
             let rb = Bounds::new(
@@ -993,7 +990,7 @@ fn scroll_area_scrollbar_thumb_is_sized_and_placed_exactly() {
         let w = crate::geom::px(th.metrics.scrollbar, scale);
         let strip = PxRect::new(r.x1 - w, r.y0, r.x1, r.y1);
         // 100 of 300 visible: a third of the track; whole pixels.
-        let len = (strip.h() as f32 / 3.0).round() as i32;
+        let len = crate::geom::px(strip.h() as f32 / 3.0, 1.0);
         let x = strip.x0 + w / 2;
         assert_eq!(
             f.px(x, strip.y0 + len / 2),
@@ -1017,7 +1014,7 @@ fn scroll_area_scrollbar_thumb_is_sized_and_placed_exactly() {
         ui.scroll(0.0, 1.0, 0, 120);
         f.paint(&mut ui);
         let off = th.metrics.control_h * 3.0;
-        let pos = (off / 200.0 * (strip.h() - len) as f32).round() as i32;
+        let pos = crate::geom::px(off / 200.0 * (strip.h() - len) as f32, 1.0);
         assert!(pos > 0);
         assert_eq!(
             f.px(strip.x0, strip.y0 + pos),
@@ -1045,7 +1042,7 @@ fn scrollbar_pages_on_track_clicks_and_drags_the_thumb() {
     ui.pointer_button(BUTTON_LEFT, false, 2);
     f.paint(&mut ui);
     let page = 100.0 - th.metrics.control_h;
-    let pos = (page / 200.0 * (100.0 - 33.0)).round() as i32;
+    let pos = crate::geom::px(page / 200.0 * (100.0 - 33.0), 1.0);
     assert_eq!(f.px(r.x1 - sw, r.y0 + pos), sb.bevel_light);
     assert_eq!(f.px(strip_x, r.y0 + pos - 1), sb.bg.unwrap());
     // Content moved with it: the first child scrolled up by `page`.

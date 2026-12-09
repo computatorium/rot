@@ -4,8 +4,10 @@
 //! Cancelling sets the flag and sends SIGTERM to every registered group, so a
 //! long `pacstrap` or `mkinitcpio` run stops promptly without polling.
 
+#![allow(unsafe_code, reason = "libc calls behind this module's safe API")]
+
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -18,6 +20,10 @@ pub struct CancelToken {
 struct Inner {
     cancelled: AtomicBool,
     groups: Mutex<Vec<i32>>,
+    /// Signalled when a group unregisters, so the SIGKILL watchdog ends early.
+    groups_changed: Condvar,
+    /// Signalled by `cancel`, so `wait_timeout` ends early.
+    cancel_signal: (Mutex<()>, Condvar),
 }
 
 impl CancelToken {
@@ -35,19 +41,26 @@ impl CancelToken {
         if self.inner.cancelled.swap(true, Ordering::SeqCst) {
             return;
         }
+        drop(self.inner.cancel_signal.0.lock());
+        self.inner.cancel_signal.1.notify_all();
         let groups: Vec<i32> = self.groups();
         for &pgid in &groups {
             signal_group(pgid, libc::SIGTERM);
         }
         if !groups.is_empty() {
             let token = self.clone();
-            thread::spawn(move || {
-                thread::sleep(Duration::from_secs(10));
-                for pgid in token.groups() {
-                    signal_group(pgid, libc::SIGKILL);
-                }
-            });
+            thread::spawn(move || token.kill_after(Duration::from_secs(10)));
         }
+    }
+
+    /// Wait up to `timeout` for cancellation; true if the token is cancelled.
+    pub fn wait_timeout(&self, timeout: Duration) -> bool {
+        let (lock, cv) = &self.inner.cancel_signal;
+        let Ok(guard) = lock.lock() else {
+            return self.is_cancelled();
+        };
+        let _ = cv.wait_timeout_while(guard, timeout, |_| !self.is_cancelled());
+        self.is_cancelled()
     }
 
     /// Clear the flag so the next operation can run (e.g. after the user
@@ -68,6 +81,25 @@ impl CancelToken {
     pub(crate) fn unregister_group(&self, pgid: i32) {
         if let Ok(mut g) = self.inner.groups.lock() {
             g.retain(|&p| p != pgid);
+        }
+        self.inner.groups_changed.notify_all();
+    }
+
+    /// Wait until every registered group has exited or `grace` has passed,
+    /// then SIGKILL whatever is left.
+    fn kill_after(&self, grace: Duration) {
+        let Ok(guard) = self.inner.groups.lock() else {
+            return;
+        };
+        let Ok((left, _)) = self
+            .inner
+            .groups_changed
+            .wait_timeout_while(guard, grace, |g| !g.is_empty())
+        else {
+            return;
+        };
+        for &pgid in left.iter() {
+            signal_group(pgid, libc::SIGKILL);
         }
     }
 

@@ -5,6 +5,13 @@
 //! [`Cmd::display`] is safe to log: arguments never carry secrets by
 //! construction, and environment values are not shown.
 
+#![allow(unsafe_code, reason = "libc calls behind this module's safe API")]
+#![expect(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "this module is the implementation of process spawning and waiting"
+)]
+
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::fd::{AsFd, BorrowedFd};
@@ -618,7 +625,8 @@ mod tests {
 
     /// Field `n` (1-based, as in proc(5)) of `/proc/<pid>/stat`.
     fn stat_field(pid: u32, n: usize) -> Option<i64> {
-        let s = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        let s =
+            crate::fsutil::read_capped(Path::new(&format!("/proc/{pid}/stat")), 1 << 12).ok()?;
         let rest = &s[s.rfind(')')? + 2..];
         rest.split(' ').nth(n - 3)?.parse().ok()
     }
@@ -685,7 +693,7 @@ mod tests {
         // The program wrote the file before it reached `sleep`.
         let mut written = String::new();
         for _ in 0..200 {
-            written = std::fs::read_to_string(&out).unwrap_or_default();
+            written = crate::fsutil::read_capped(&out, 1 << 16).unwrap_or_default();
             if !written.is_empty() {
                 break;
             }

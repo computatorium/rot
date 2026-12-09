@@ -4,6 +4,8 @@
 //! live medium can pin helper locations; then `PATH`. Programs are always spawned by absolute
 //! path with an argument vector, never through a shell.
 
+#![allow(unsafe_code, reason = "libc calls behind this module's safe API")]
+
 use std::env;
 use std::ffi::OsStr;
 use std::os::unix::fs::PermissionsExt;

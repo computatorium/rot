@@ -267,8 +267,7 @@ impl Catalog {
     }
 
     pub fn load(path: &Path) -> Result<Catalog> {
-        let text =
-            std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        let text = rot_sys::fsutil::read_capped(path, rot_sys::fsutil::READ_OPT_MAX)?;
         Catalog::parse(&text).with_context(|| format!("in {}", path.display()))
     }
 

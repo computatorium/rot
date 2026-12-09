@@ -587,7 +587,7 @@ fn glyph(
     c: rot_theme::Rgba,
 ) {
     let lw = cx.line(cx.theme.metrics.border) as f32;
-    let side = ((r.h() as f32 * 0.32).round() as i32).max(4);
+    let side = (crate::geom::px(r.h() as f32 * 0.32, 1.0)).max(4);
     let (x0, y0) = (r.x0 + (r.w() - side) / 2, r.y0 + (r.h() - side) / 2);
     let area = PxRect::new(x0, y0, x0 + side, y0 + side);
     cache.draw(cx.painter, area, c, Some(lw), |s, _| {

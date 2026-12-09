@@ -296,7 +296,7 @@ mod tests {
         let names: Vec<String> = std::fs::read_dir("/proc/self/task")
             .unwrap()
             .flatten()
-            .filter_map(|t| std::fs::read_to_string(t.path().join("comm")).ok())
+            .filter_map(|t| rot_sys::fsutil::read_capped(&t.path().join("comm"), 1 << 20).ok())
             .collect();
         assert!(
             !names.iter().any(|n| n.starts_with("zbus")),

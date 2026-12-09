@@ -112,7 +112,7 @@ pub fn decode_efivar(raw: &[u8]) -> Option<String> {
 
 fn loader_var(name: &str) -> Option<String> {
     let p = Path::new(EFIVARS).join(format!("{name}-{LOADER_GUID}"));
-    let raw = std::fs::read(p).ok()?;
+    let raw = rot_sys::fsutil::read_bytes_capped(&p, 64 << 10).ok()?;
     if raw.len() > 64 << 10 {
         return None;
     }

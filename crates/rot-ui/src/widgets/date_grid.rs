@@ -327,14 +327,10 @@ impl DateGrid {
         GridGeometry {
             bounds: b,
             header_h: if self.header { h } else { 0.0 },
-            names_h: if self.compact { (h * 0.8).round() } else { h },
-            weeks_w: if self.week_numbers {
-                (h * 1.0).round()
-            } else {
-                0.0
-            },
-            number_h: (h * 0.9).round(),
-            chip_h: (h * 0.7).round(),
+            names_h: if self.compact { m.names_h } else { h },
+            weeks_w: if self.week_numbers { h } else { 0.0 },
+            number_h: m.number_h,
+            chip_h: m.chip_h,
         }
     }
 

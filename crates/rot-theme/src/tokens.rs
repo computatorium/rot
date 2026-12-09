@@ -9,6 +9,11 @@ use crate::color::Rgba;
 use crate::error::ThemeError;
 use crate::palette::{Palette, Roles};
 
+/// `v` rounded to a whole number of logical pixels.
+pub(crate) fn whole(v: f32) -> f32 {
+    rot_base::round_step(f64::from(v), 1.0) as f32
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
@@ -209,10 +214,10 @@ impl Typography {
     pub fn size(&self, role: TextRole) -> f32 {
         let b = self.ui_size_px;
         match role {
-            TextRole::Caption => (b * 6.0 / 7.0).round().max(6.0),
+            TextRole::Caption => whole(b * 6.0 / 7.0).max(6.0),
             TextRole::Body | TextRole::Strong => b,
-            TextRole::Title => (b * 8.0 / 7.0).round(),
-            TextRole::Heading => (b * 10.0 / 7.0).round(),
+            TextRole::Title => whole(b * 8.0 / 7.0),
+            TextRole::Heading => whole(b * 10.0 / 7.0),
             TextRole::Mono => self.mono_size_px,
         }
     }
@@ -379,7 +384,7 @@ impl Tokens {
             }
             let default = Typography::default();
             typography.ui_size_px = size;
-            typography.mono_size_px = (size * default.mono_size_px / default.ui_size_px).round();
+            typography.mono_size_px = whole(size * default.mono_size_px / default.ui_size_px);
         }
         if let Some(l) = overrides.ligatures {
             typography.ligatures = l;

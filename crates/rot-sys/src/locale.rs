@@ -1,6 +1,8 @@
 //! The C library's `LC_TIME` data and `strftime_l`. `rot_core::locale` is
 //! the one caller.
 
+#![allow(unsafe_code, reason = "libc calls behind this module's safe API")]
+
 use std::ffi::{CStr, CString};
 
 /// glibc's `_NL_TIME_FIRST_WEEKDAY` and `_NL_TIME_WEEK_1STDAY` (not in the

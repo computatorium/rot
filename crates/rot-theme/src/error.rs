@@ -22,3 +22,11 @@ pub enum ThemeError {
     #[error("{0}")]
     Invalid(String),
 }
+
+/// Read a palette or scheme file, bounded by the configuration-file limit.
+pub(crate) fn read_text(path: &std::path::Path) -> Result<String, ThemeError> {
+    rot_sys::fsutil::read_capped(path, rot_sys::fsutil::READ_OPT_MAX).map_err(|e| ThemeError::Io {
+        path: path.to_owned(),
+        source: std::io::Error::other(e),
+    })
+}

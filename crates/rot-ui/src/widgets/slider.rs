@@ -1,6 +1,6 @@
 use crate::widget::{Constraint, MeasureCx, Measured};
 
-use crate::geom::{PxRect, px, snap};
+use crate::geom::{PxRect, px, round_step, snap};
 use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Input, Key, PaintCx, Role, Widget};
 
 use super::{text_origin, within};
@@ -13,10 +13,7 @@ pub fn snap_to_step(v: f64, min: f64, max: f64, step: f64) -> f64 {
     if step <= 0.0 {
         return v;
     }
-    let n = ((v - min) / step).round();
-    let s = min + n * step;
-    // Remove float noise (0.1 * 3), then keep inside the range.
-    let s = ((s * 1e9).round() / 1e9).clamp(min, max);
+    let s = (min + round_step(v - min, step)).clamp(min, max);
     // `max` is always reachable even when the grid does not hit it.
     if (max - v).abs() < (s - v).abs() {
         max
@@ -28,7 +25,7 @@ pub fn snap_to_step(v: f64, min: f64, max: f64, step: f64) -> f64 {
 /// Thumb start (physical px from the track start) for a value fraction.
 pub fn thumb_pos(frac: f64, track: i32, thumb: i32) -> i32 {
     let free = (track - thumb).max(0);
-    (frac.clamp(0.0, 1.0) * f64::from(free)).round() as i32
+    px(frac.clamp(0.0, 1.0) * f64::from(free), 1.0)
 }
 
 /// Value fraction for a thumb *centre* at `x` px from the track start.

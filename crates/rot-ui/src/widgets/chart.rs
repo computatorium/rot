@@ -78,8 +78,8 @@ pub(crate) fn plot_points(
         let slot = (first + i) as f32 / span;
         let n = ((v - lo) / (hi - lo)).clamp(0.0, 1.0);
         (
-            inner.x0 + (slot * free_x).round() as i32,
-            inner.y0 + ((1.0 - n) * free_y).round() as i32,
+            inner.x0 + crate::geom::px(slot * free_x, 1.0),
+            inner.y0 + crate::geom::px((1.0 - n) * free_y, 1.0),
         )
     })
 }
@@ -187,7 +187,7 @@ impl Sparkline {
 impl Widget for Sparkline {
     fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
         let m = cx.theme.metrics;
-        Measured::from((m.control_h * 3.0, (m.control_h * 0.6).round()))
+        Measured::from((m.control_h * 3.0, m.bar_h))
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {
@@ -393,7 +393,7 @@ impl Widget for LineChart {
             let (x, _) = text_origin(within(inner, s), inner, pad, &l, s);
             cx.painter.text(cx.text, &l, x, inner.y0 as f32, c);
             let l = cx.text.layout_cached(&lo, face, None, s);
-            let y = inner.y1 as f32 - (l.height() * s).round();
+            let y = inner.y1 as f32 - crate::geom::px(l.height() * s, 1.0) as f32;
             cx.painter.text(cx.text, &l, x, y, c);
             (self.hi_text, self.lo_text) = (hi, lo);
         }

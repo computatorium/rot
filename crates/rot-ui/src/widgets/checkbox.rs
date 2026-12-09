@@ -46,11 +46,6 @@ impl Checkbox {
     }
 }
 
-/// Box edge length in logical px for a control height.
-pub(super) fn box_size(control_h: f32) -> f32 {
-    (control_h * 0.55).round()
-}
-
 impl Widget for Checkbox {
     fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
         self.text(cx.text, cx.theme, cx.scale);
@@ -61,13 +56,13 @@ impl Widget for Checkbox {
             Some(l) => super::centred_baseline(m.control_h, l),
             None => 0.0,
         };
-        Measured::from((box_size(m.control_h) + look.pad_x + tw, m.control_h)).with_baseline(b)
+        Measured::from((m.mark + look.pad_x + tw, m.control_h)).with_baseline(b)
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {
         let look = cx.look(&cx.theme.checkbox);
         let m = cx.theme.metrics;
-        let bs = crate::geom::px(box_size(m.control_h), cx.scale);
+        let bs = crate::geom::px(m.mark, cx.scale);
         let y0 = cx.px.y0 + (cx.px.h() - bs) / 2;
         let bx = PxRect::new(cx.px.x0, y0, cx.px.x0 + bs, y0 + bs);
         let bg = if cx.hovered { look.bg_hover } else { look.bg };

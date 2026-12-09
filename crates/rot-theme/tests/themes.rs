@@ -376,7 +376,7 @@ fn every_template_renders_with_every_palette() {
                 continue;
             };
             for path in &templates {
-                let text = fs::read_to_string(path).unwrap();
+                let text = rot_sys::fsutil::read_capped(path, 1 << 20).unwrap();
                 let out = render(&text, &tokens, &extra)
                     .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
                 assert!(!out.is_empty());
@@ -390,7 +390,7 @@ fn templates_no_longer_mention_nixos() {
     let mut files = Vec::new();
     walk(&themes_dir().join("templates"), &mut files);
     for path in files {
-        let text = fs::read_to_string(&path).unwrap();
+        let text = rot_sys::fsutil::read_capped(&path, 1 << 20).unwrap();
         for needle in ["nixos", ".nix", "nixpkgs"] {
             assert!(
                 !text.to_lowercase().contains(needle),

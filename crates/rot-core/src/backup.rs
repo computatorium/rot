@@ -380,7 +380,13 @@ mod tests {
             std::fs::metadata(&p).unwrap().permissions().mode() & 0o777,
             0o600
         );
-        assert_eq!(std::fs::read_to_string(&p).unwrap().trim().len(), 64);
+        assert_eq!(
+            rot_sys::fsutil::read_capped(&p, 1 << 10)
+                .unwrap()
+                .trim()
+                .len(),
+            64
+        );
         assert!(create_password_file(&p).is_err());
         std::fs::remove_dir_all(&d).unwrap();
     }

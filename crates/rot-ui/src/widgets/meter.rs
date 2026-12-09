@@ -143,7 +143,7 @@ impl Widget for LevelMeter {
         let m = cx.theme.metrics;
         let look = cx.look(&cx.theme.meter);
         let (lw, vw, th) = self.columns(cx.text, cx.theme, &look, cx.scale);
-        let bar_h = (m.control_h * 0.6).round();
+        let bar_h = m.bar_h;
         let w =
             80.0 + if lw > 0.0 { lw + m.md } else { 0.0 } + if vw > 0.0 { vw + m.sm } else { 0.0 };
         Measured::from((w, bar_h.max(th)))
@@ -165,7 +165,7 @@ impl Widget for LevelMeter {
         } else {
             p.x1
         };
-        let bh = px((m.control_h * 0.6).round(), s).min(p.h());
+        let bh = px(m.bar_h, s).min(p.h());
         let y0 = p.y0 + (p.h() - bh) / 2;
         let bar_box = PxRect::new(x0, y0, x1.max(x0), y0 + bh);
         let inner = trough(cx, &look, bar_box);

@@ -27,12 +27,12 @@ pub fn thumb(track: i32, viewport: f32, content: f32, offset: f32, min_len: i32)
     if track <= 0 || content <= viewport + 0.5 || viewport <= 0.0 {
         return None;
     }
-    let len = ((track as f32 * viewport / content).round() as i32)
+    let len = (crate::geom::px(track as f32 * viewport / content, 1.0))
         .max(min_len.min(track))
         .min(track);
     let max_off = content - viewport;
     let free = track - len;
-    let pos = ((offset / max_off).clamp(0.0, 1.0) * free as f32).round() as i32;
+    let pos = crate::geom::px((offset / max_off).clamp(0.0, 1.0) * free as f32, 1.0);
     Some(Thumb {
         pos: pos.clamp(0, free),
         len,

@@ -211,7 +211,7 @@ pub fn apple_gpu() -> Option<String> {
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
             if n.starts_with("gpu@") {
-                let compat = fs::read(node.join("compatible"))
+                let compat = crate::fsutil::read_bytes_capped(&node.join("compatible"), 1 << 12)
                     .map(|b| {
                         b.split(|&c| c == 0)
                             .filter(|s| !s.is_empty())
@@ -255,7 +255,8 @@ pub fn network() -> Vec<NetDev> {
 }
 
 pub fn inputs() -> Vec<InputDev> {
-    let text = fs::read_to_string("/proc/bus/input/devices").unwrap_or_default();
+    let text = crate::fsutil::read_capped(Path::new("/proc/bus/input/devices"), 1 << 20)
+        .unwrap_or_default();
     let mut out = Vec::new();
     for block in text.split("\n\n") {
         let mut name = None;
@@ -330,10 +331,10 @@ pub fn displays() -> Vec<DisplayOut> {
             continue;
         }
         let connected = read_attr(dev.join("status")).as_deref() == Some("connected");
-        let preferred_mode = fs::read_to_string(dev.join("modes"))
+        let preferred_mode = crate::fsutil::read_capped(&dev.join("modes"), 1 << 16)
             .ok()
             .and_then(|m| m.lines().next().map(str::to_string));
-        let size_mm = fs::read(dev.join("edid"))
+        let size_mm = crate::fsutil::read_bytes_capped(&dev.join("edid"), 1 << 16)
             .ok()
             .and_then(|e| edid_size_mm(&e));
         let internal = ["eDP", "LVDS", "DSI"]

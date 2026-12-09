@@ -95,10 +95,7 @@ impl Schemes {
 
     /// Read and parse `themes/schemes.json` (or any file of that shape).
     pub fn load(path: &Path) -> Result<Schemes, ThemeError> {
-        let text = std::fs::read_to_string(path).map_err(|source| ThemeError::Io {
-            path: path.to_owned(),
-            source,
-        })?;
+        let text = crate::error::read_text(path)?;
         Schemes::from_json(&text)
     }
 

@@ -105,7 +105,10 @@ impl Rules {
     pub fn system() -> Result<Rules> {
         let p = Path::new(SYSTEM_PATH);
         if p.exists() {
-            Rules::parse(&std::fs::read_to_string(p)?)
+            Rules::parse(&rot_sys::fsutil::read_capped(
+                p,
+                rot_sys::fsutil::READ_OPT_MAX,
+            )?)
         } else {
             Rules::parse(BUILTIN)
         }

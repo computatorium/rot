@@ -362,7 +362,7 @@ impl TextArea {
             sub += self.rows_of(ts, top) as f32 * lh;
         }
         self.top = top;
-        self.top_sub = ((sub.max(0.0)) * scale).round() / scale;
+        self.top_sub = crate::geom::px((sub.max(0.0)) * scale, 1.0) as f32 / scale;
         self.clamp_scroll();
         before != (self.top, self.top_sub)
     }
@@ -392,7 +392,8 @@ impl TextArea {
         let o = o.clamp(0.0, (n - 1) as f32 * lh);
         self.top = (o / lh).floor() as usize;
         let scale = self.g.scale.max(1.0);
-        self.top_sub = (((o - self.top as f32 * lh) * scale).round() / scale).min(lh);
+        self.top_sub =
+            (crate::geom::px((o - self.top as f32 * lh) * scale, 1.0) as f32 / scale).min(lh);
         self.clamp_scroll();
     }
 

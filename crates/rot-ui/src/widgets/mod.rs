@@ -129,7 +129,10 @@ pub(crate) fn centred_baseline(h: f32, l: &TextLayout) -> f32 {
 /// baselines agree (within a thousandth of a px, the layout's own
 /// tolerance) land on the same row at every scale.
 pub(crate) fn snap_baseline(y: f32, scale: f32) -> i32 {
-    crate::geom::px((f64::from(y) * 1000.0).round() / 1000.0, scale)
+    crate::geom::px(
+        crate::geom::px(f64::from(y) * 1000.0, 1.0) as f32 / 1000.0,
+        scale,
+    )
 }
 
 /// Physical top-left for text `l` centred vertically in `bounds`, starting
@@ -239,7 +242,7 @@ pub(crate) fn control_frame_ring(
 /// How many of `inner` pixels a fraction fills: whole pixels, clamped.
 pub fn fill_px(frac: f32, inner: i32) -> i32 {
     let f = if frac.is_finite() { frac } else { 0.0 };
-    ((f.clamp(0.0, 1.0) * inner as f32).round() as i32).clamp(0, inner.max(0))
+    (crate::geom::px(f.clamp(0.0, 1.0) * inner as f32, 1.0)).clamp(0, inner.max(0))
 }
 
 /// A fraction made safe: non-finite becomes 0, the rest is clamped to 0..1.

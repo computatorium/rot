@@ -55,7 +55,7 @@ fn progress_fill_extent_is_exact_and_indeterminate_sweeps() {
         assert!((ui.get(p).map(|w| w.phase()).unwrap_or(0.0) - 0.5).abs() < 1e-5);
         f.paint(&mut ui);
         let bw = inner.w() / 4;
-        let x0 = inner.x0 - bw + (0.5 * (inner.w() + bw) as f32).round() as i32;
+        let x0 = inner.x0 - bw + crate::geom::px(0.5 * (inner.w() + bw) as f32, 1.0);
         assert_eq!(f.px(x0 - 1, y), c.sunken);
         assert_eq!(f.px(x0, y), c.selection);
         assert_eq!(f.px(x0 + bw - 1, y), c.selection);
@@ -102,7 +102,7 @@ fn level_meter_fill_is_exact_and_turns_warning_and_urgent() {
             assert_eq!(f.px(r.x0, y), c.separator);
         }
         // Height: whole pixels of 0.6 × the control height.
-        let h = (ui.theme().metrics.control_h * 0.6).round();
+        let h = ui.theme().metrics.bar_h;
         assert_eq!(r.h(), crate::geom::px(h, scale));
     }
     // The Monitor meter's rules: noise ignored, bad numbers are 0.
@@ -176,7 +176,7 @@ fn sparkline_and_chart_lines_stay_inside_the_trough() {
         let mid_x = (inner.x0 + inner.x1) / 2;
         assert_eq!(f.px(mid_x, inner.y0), c.text, "top series, scale {scale}");
         assert_eq!(f.px(mid_x, inner.y0 + lw), c.sunken);
-        let y_half = inner.y0 + ((inner.h() - lw) as f32 * 0.5).round() as i32;
+        let y_half = inner.y0 + crate::geom::px((inner.h() - lw) as f32 * 0.5, 1.0);
         assert_eq!(f.px(mid_x, y_half), c.warning);
         let g1 = inner.y0 + (inner.h() + 2) / 4;
         assert_eq!(f.px(mid_x, g1), c.separator, "grid line");

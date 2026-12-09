@@ -1,4 +1,3 @@
-use std::fs;
 use std::path::Path;
 
 use crate::fsutil::read_attr;
@@ -126,7 +125,7 @@ pub fn uefi_booted() -> bool {
 }
 
 fn read_dt_strings(path: &str) -> Vec<String> {
-    fs::read(path)
+    crate::fsutil::read_bytes_capped(Path::new(path), 1 << 16)
         .map(|b| {
             b.split(|&c| c == 0)
                 .filter(|s| !s.is_empty())
@@ -173,7 +172,7 @@ pub fn current_platform() -> Option<Platform> {
 }
 
 pub fn cpu_info(machine: &MachineInfo) -> CpuInfo {
-    let text = fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
+    let text = crate::fsutil::read_capped(Path::new("/proc/cpuinfo"), 1 << 20).unwrap_or_default();
     let mut model = None;
     let mut threads = 0;
     let mut virt_flag = None;

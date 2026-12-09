@@ -189,8 +189,8 @@ impl Image {
         let ts = tree.size();
         let k = size as f32 / ts.width().max(ts.height()).max(1e-3);
         let (w, h) = (
-            ((ts.width() * k).round() as u32).max(1),
-            ((ts.height() * k).round() as u32).max(1),
+            (crate::geom::px(ts.width() * k, 1.0) as u32).max(1),
+            (crate::geom::px(ts.height() * k, 1.0) as u32).max(1),
         );
         let mut pm = tiny_skia::Pixmap::new(w, h).context("allocating the SVG raster")?;
         resvg::render(
@@ -208,7 +208,8 @@ impl Image {
 
     /// Load a PNG or SVG file; SVGs are rasterized for `size` px.
     pub fn load(path: &Path, size: u32) -> Result<Image> {
-        let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+        let bytes = rot_sys::fsutil::read_bytes_capped(path, IMAGE_FILE_MAX)
+            .with_context(|| format!("reading {}", path.display()))?;
         let svg = path
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("svg"));
@@ -310,6 +311,9 @@ struct Job {
     px: u32,
     resolver: Option<Arc<IconResolver>>,
 }
+
+/// Largest image file the loader reads.
+const IMAGE_FILE_MAX: u64 = 256 << 20;
 
 struct Done {
     key: IconKey,
@@ -553,7 +557,21 @@ impl ImageStore {
 
     /// Store the results the loader has finished. True if any arrived.
     pub fn poll(&mut self) -> bool {
-        let mut got = Vec::new();
+        self.collect(None)
+    }
+
+    /// [`poll`](Self::poll), first waiting up to `timeout` for a result.
+    #[cfg(test)]
+    fn poll_timeout(&mut self, timeout: std::time::Duration) -> bool {
+        let first = self
+            .loader
+            .as_ref()
+            .and_then(|l| l.done.recv_timeout(timeout).ok());
+        self.collect(first)
+    }
+
+    fn collect(&mut self, first: Option<Done>) -> bool {
+        let mut got: Vec<Done> = first.into_iter().collect();
         if let Some(l) = &self.loader {
             loop {
                 match l.done.try_recv() {
@@ -664,7 +682,7 @@ mod tests {
         fn new(tag: &str) -> Dir {
             let d = std::env::temp_dir().join(format!("rot-ui-img-{tag}-{}", std::process::id()));
             std::fs::create_dir_all(&d).unwrap();
-            std::fs::write(d.join("x.png"), tiny_png()).unwrap();
+            rot_sys::fsutil::atomic_write(&d.join("x.png"), &tiny_png(), 0o644).unwrap();
             Dir(d)
         }
     }
@@ -677,12 +695,11 @@ mod tests {
     fn wait_ready(st: &mut ImageStore, name: &str, px: u32, epoch: u64) -> Image {
         let end = Instant::now() + Duration::from_secs(5);
         loop {
-            st.poll();
+            st.poll_timeout(Duration::from_millis(100));
             if let (_, Lookup::Ready(i)) = st.lookup(name, px, epoch) {
                 return i;
             }
             assert!(Instant::now() < end, "{name} never arrived");
-            std::thread::sleep(Duration::from_millis(2));
         }
     }
 

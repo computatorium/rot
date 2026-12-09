@@ -229,7 +229,7 @@ impl Widget for StatusBar {
                 x = r.x0 - sm;
             }
             let bw = px(m.control_h * 5.0, s);
-            let bh = px((m.control_h * 0.6).round(), s).min(row.h());
+            let bh = px(m.bar_h, s).min(row.h());
             let by = row.y0 + (row.h() - bh) / 2;
             let bar = PxRect::new(x - bw, by, x, by + bh);
             paint_bar(cx, &mlook, bar, pr.fraction, self.sweep.phase(), None);

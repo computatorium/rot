@@ -56,7 +56,7 @@ pub(super) struct PopupGeom {
 
 /// The same rectangle to the whole logical pixel (layout noise is no move).
 fn same_px(a: Bounds, b: Bounds) -> bool {
-    let r = |b: Bounds| [b.x0, b.y0, b.x1, b.y1].map(f32::round);
+    let r = |b: Bounds| [b.x0, b.y0, b.x1, b.y1].map(|v| crate::geom::px(v, 1.0));
     r(a) == r(b)
 }
 

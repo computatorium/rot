@@ -573,7 +573,7 @@ mod tests {
         set_key(&f, "desktop.session", "niri", &v).unwrap();
         set_key(&f, "appearance.mode", "light", &v).unwrap();
         assert!(set_key(&f, "desktop.session", "4", &v).is_err());
-        let text = std::fs::read_to_string(&f).unwrap();
+        let text = rot_sys::fsutil::read_capped(&f, 1 << 20).unwrap();
         let c = from_layers(&[(None, &text)], None).unwrap();
         assert_eq!(c.desktop.session.as_deref(), Some("niri"));
         assert_eq!(
@@ -581,7 +581,7 @@ mod tests {
             Some(Value::String("light".into()))
         );
         assert!(unset_key(&f, "desktop.session", &v).unwrap());
-        let text = std::fs::read_to_string(&f).unwrap();
+        let text = rot_sys::fsutil::read_capped(&f, 1 << 20).unwrap();
         let c = from_layers(&[(None, &text)], None).unwrap();
         assert_eq!(c.desktop.session, None);
         std::fs::remove_dir_all(dir).unwrap();
@@ -605,11 +605,11 @@ mod tests {
             }
         };
         set_key(&f, "gaps", "4", &v).unwrap();
-        let before = std::fs::read_to_string(&f).unwrap();
+        let before = rot_sys::fsutil::read_capped(&f, 1 << 20).unwrap();
         assert!(before.contains("schema = 1"));
         let e = set_key(&f, "gaps", "40", &v).unwrap_err();
         assert!(e.to_string().contains("out of range"));
-        assert_eq!(std::fs::read_to_string(&f).unwrap(), before);
+        assert_eq!(rot_sys::fsutil::read_capped(&f, 1 << 20).unwrap(), before);
         // Unsetting is validated too.
         let never = |_: &str| {
             Err(Invalid(vec![Diagnostic {
@@ -619,7 +619,7 @@ mod tests {
             }]))
         };
         assert!(unset_key(&f, "gaps", &never).is_err());
-        assert_eq!(std::fs::read_to_string(&f).unwrap(), before);
+        assert_eq!(rot_sys::fsutil::read_capped(&f, 1 << 20).unwrap(), before);
         assert!(unset_key(&f, "gaps", &v).unwrap());
         std::fs::remove_dir_all(dir).unwrap();
     }

@@ -1,5 +1,7 @@
 //! Waiting on descriptors, and pipes.
 
+#![allow(unsafe_code, reason = "libc calls behind this module's safe API")]
+
 use std::io;
 use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd};
 use std::time::Duration;

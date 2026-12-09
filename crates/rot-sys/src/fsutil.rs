@@ -1,5 +1,7 @@
 //! Small filesystem helpers.
 
+#![allow(unsafe_code, reason = "libc calls behind this module's safe API")]
+
 use std::ffi::CString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -37,11 +39,8 @@ pub fn atomic_write(path: &Path, contents: &[u8], mode: u32) -> Result<()> {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.subsec_nanos());
     let tmp: PathBuf = dir.join(format!(
-        ".{name}.tmp-{}-{}-{nanos:x}",
+        ".{name}.tmp-{}-{}",
         std::process::id(),
         COUNTER.fetch_add(1, Ordering::Relaxed)
     ));
@@ -85,7 +84,12 @@ pub fn read_opt(path: &Path) -> Result<Option<String>> {
         ),
         _ => {}
     }
-    match fs::read_to_string(path) {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the implementation of the bounded whole-file read"
+    )]
+    let read = fs::read_to_string(path);
+    match read {
         Ok(s) => Ok(Some(s)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
@@ -96,13 +100,17 @@ pub fn read_opt(path: &Path) -> Result<Option<String>> {
 /// files that are normally small but must never exhaust memory when they
 /// are not (state files, configuration someone else wrote).
 pub fn read_capped(path: &Path, max: u64) -> Result<String> {
-    use std::io::Read;
-    let f = File::open(path).with_context(|| format!("reading {}", path.display()))?;
-    let mut buf = Vec::new();
-    f.take(max)
-        .read_to_end(&mut buf)
-        .with_context(|| format!("reading {}", path.display()))?;
+    let buf =
+        read_bytes_capped(path, max).with_context(|| format!("reading {}", path.display()))?;
     Ok(String::from_utf8_lossy(&buf).into_owned())
+}
+
+/// Read at most `max` bytes from the start of a file, unmodified.
+pub fn read_bytes_capped(path: &Path, max: u64) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut buf = Vec::new();
+    File::open(path)?.take(max).read_to_end(&mut buf)?;
+    Ok(buf)
 }
 
 /// The last `max` bytes of a file (lossy UTF-8), starting at the first
@@ -128,7 +136,7 @@ pub fn read_tail(path: &Path, max: u64) -> Result<String> {
 
 /// Read a sysfs/procfs attribute, trimmed; `None` when absent or unreadable.
 pub fn read_attr(path: impl AsRef<Path>) -> Option<String> {
-    fs::read(path.as_ref()).ok().map(|b| {
+    read_bytes_capped(path.as_ref(), 1 << 16).ok().map(|b| {
         String::from_utf8_lossy(&b)
             .trim_matches(|c: char| c.is_whitespace() || c == '\0')
             .to_string()
@@ -389,7 +397,7 @@ mod tests {
                 .file_type()
                 .is_symlink()
         );
-        assert_eq!(fs::read(&real).unwrap(), b"b");
+        assert_eq!(read_bytes_capped(&real, 16).unwrap(), b"b");
         assert_eq!(
             fs::metadata(&real).unwrap().permissions().mode() & 0o777,
             0o600
@@ -408,7 +416,7 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         let f = d.join("log");
-        fs::write(&f, "first line\nsecond\nthird\n").unwrap();
+        atomic_write(&f, b"first line\nsecond\nthird\n", 0o644).unwrap();
         assert_eq!(read_tail(&f, 1000).unwrap(), "first line\nsecond\nthird\n");
         assert_eq!(read_tail(&f, 10).unwrap(), "third\n");
         assert_eq!(read_capped(&f, 5).unwrap(), "first");
@@ -435,12 +443,12 @@ mod tests {
             return;
         }
         let (a, b) = (d.join("a"), d.join("b"));
-        fs::write(&a, "one").unwrap();
+        atomic_write(&a, b"one", 0o644).unwrap();
         fs::create_dir(&b).unwrap();
         match exchange(&a, &b) {
             Ok(()) => {
                 assert!(a.is_dir());
-                assert_eq!(fs::read_to_string(&b).unwrap(), "one");
+                assert_eq!(read_capped(&b, 16).unwrap(), "one");
             }
             Err(e) => assert_eq!(e.kind(), io::ErrorKind::Unsupported),
         }

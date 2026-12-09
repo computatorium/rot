@@ -65,7 +65,7 @@ pub async fn read(conn: &Connection) -> zbus::Result<Option<Battery>> {
         .filter(|s| *s > 0);
     let pct: f64 = d.get_property("Percentage").await?;
     Ok(Some(Battery {
-        percent: pct.round().clamp(0.0, 100.0) as u8,
+        percent: rot_base::px(pct, 1.0).clamp(0, 100) as u8,
         state,
         seconds,
     }))

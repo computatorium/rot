@@ -115,10 +115,7 @@ impl Palette {
 
     /// Read one palette file.
     pub fn load(path: &Path) -> Result<Palette, ThemeError> {
-        let text = std::fs::read_to_string(path).map_err(|source| ThemeError::Io {
-            path: path.to_owned(),
-            source,
-        })?;
+        let text = crate::error::read_text(path)?;
         Palette::from_toml(&text)
     }
 

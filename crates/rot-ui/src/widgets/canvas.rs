@@ -620,7 +620,10 @@ mod tests {
                 Input::Press { .. } => {
                     self.seen.push(format!(
                         "press {:?}",
-                        at.map(|p| (p.x.round(), p.y.round()))
+                        at.map(|p| (
+                            crate::geom::px(p.x, 1.0) as f32,
+                            crate::geom::px(p.y, 1.0) as f32
+                        ))
                     ));
                     true
                 }

@@ -128,24 +128,25 @@ impl TextSystem {
                 let Some(fref) = FontRef::from_index(font.data.data(), font.index as usize) else {
                     continue;
                 };
-                let baseline_y = (origin.1 + run.baseline()).round() as i32;
+                let baseline_y = rot_base::px(origin.1 + run.baseline(), 1.0);
                 // Pass 1: place glyphs, collect cache misses.
                 self.placed.clear();
                 let mut misses = 0;
                 for g in run.positioned_glyphs() {
                     let gx = origin.0 + g.x;
                     let mut px = gx.floor();
-                    let mut bucket = ((gx - px) * f32::from(SUBPIXEL_BUCKETS)).round() as u8;
+                    let mut bucket =
+                        rot_base::px((gx - px) * f32::from(SUBPIXEL_BUCKETS), 1.0) as u8;
                     if bucket >= SUBPIXEL_BUCKETS {
                         px += 1.0;
                         bucket = 0;
                     }
-                    let gy = baseline_y + (g.y - run.baseline()).round() as i32;
+                    let gy = baseline_y + rot_base::px(g.y - run.baseline(), 1.0);
                     let key = GlyphKey {
                         font: font.data.id(),
                         font_index: font.index,
                         glyph: g.id,
-                        size_64: (size * 64.0).round() as u32,
+                        size_64: rot_base::px(size * 64.0, 1.0) as u32,
                         x_bucket: bucket,
                         mode: mode as u8,
                         hinted,
@@ -212,8 +213,8 @@ impl TextSystem {
 /// A `[start, end)` pixel span for a float start and length: both edges
 /// rounded, at least one pixel thick.
 fn span_px(start: f32, len: f32) -> (i32, i32) {
-    let a = start.round() as i32;
-    let b = (start + len).round() as i32;
+    let a = rot_base::px(start, 1.0);
+    let b = rot_base::px(start + len, 1.0);
     (a, b.max(a.saturating_add(1)))
 }
 

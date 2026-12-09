@@ -120,7 +120,7 @@ pub fn list(dir: &Path) -> Result<Vec<Entry>> {
         if !e.path().join("snapshot").is_dir() {
             continue;
         }
-        if let Some(entry) = std::fs::read_to_string(e.path().join("info.xml"))
+        if let Some(entry) = rot_sys::fsutil::read_capped(&e.path().join("info.xml"), 1 << 20)
             .ok()
             .as_deref()
             .and_then(parse_info)
@@ -149,7 +149,8 @@ pub fn kernels(root: &Path) -> Vec<InstalledKernel> {
             rd.flatten()
                 .filter_map(|e| {
                     let version = e.file_name().into_string().ok()?;
-                    let pkgbase = std::fs::read_to_string(e.path().join("pkgbase")).ok()?;
+                    let pkgbase =
+                        rot_sys::fsutil::read_capped(&e.path().join("pkgbase"), 1 << 12).ok()?;
                     e.path().join("vmlinuz").is_file().then(|| InstalledKernel {
                         version,
                         pkgbase: pkgbase.trim().to_string(),
@@ -282,8 +283,9 @@ impl Facts {
     /// `@snapshots` subvolume of the same file system. Needs root (snapper's
     /// directory is not world-readable).
     pub fn running() -> Result<Facts> {
-        let text = std::fs::read_to_string("/proc/self/mountinfo")
-            .context("reading /proc/self/mountinfo")?;
+        let text =
+            rot_sys::fsutil::read_capped(std::path::Path::new("/proc/self/mountinfo"), 8 << 20)
+                .context("reading /proc/self/mountinfo")?;
         let mounts = parse_mountinfo(&text);
         let root = check_layout(mount_at(&mounts, "/"), mount_at(&mounts, "/.snapshots"))
             .map_err(|why| anyhow::anyhow!("Rollback is not possible here: {why}."))?;
@@ -331,7 +333,7 @@ impl Facts {
                 (s.number, kernels(&p))
             })
             .collect();
-        let fstab = std::fs::read_to_string(top.join(ROOT_SUBVOL).join("etc/fstab"))
+        let fstab = rot_sys::fsutil::read_capped(&top.join(ROOT_SUBVOL).join("etc/fstab"), 1 << 20)
             .with_context(|| format!("reading {ROOT_SUBVOL}/etc/fstab on {device}"))?;
         let boot = fstab_boot(&fstab).map(|(device, fstype)| BootMount {
             device,

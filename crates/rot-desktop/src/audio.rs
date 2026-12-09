@@ -32,7 +32,7 @@ pub fn parse_wpctl(out: &str) -> Option<Vol> {
         return None;
     }
     Some(Vol {
-        percent: (v * 100.0).round().min(1000.0) as u16,
+        percent: rot_base::px(v * 100.0, 1.0).clamp(0, 1000) as u16,
         muted: it.any(|w| w == "[MUTED]"),
     })
 }

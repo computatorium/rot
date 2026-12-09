@@ -21,6 +21,7 @@ rot-theme.workspace = true
 [dev-dependencies]
 # `CountingAlloc` for the allocation-free cache-hit test.
 rot-base = { workspace = true, features = ["count-alloc"] }
+rot-sys.workspace = true
 
 [lints]
 workspace = true

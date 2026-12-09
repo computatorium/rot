@@ -351,7 +351,7 @@ mod tests {
         let t = Tmp::new("a");
         let cache = t.0.join("cache");
         let src = t.0.join("pic one.png");
-        std::fs::write(&src, b"x").unwrap();
+        rot_sys::fsutil::atomic_write(&src, b"x", 0o644).unwrap();
         assert_eq!(lookup_in(&cache, &src, Size::Normal), None);
         let px = vec![255u8; 2 * 2 * 4];
         let p = store_in(&cache, &src, Size::Normal, 2, 2, &px).unwrap();
@@ -371,8 +371,10 @@ mod tests {
         );
         // The file changes: the thumbnail is stale.
         let f = File::options().write(true).open(&src).unwrap();
-        f.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(120))
-            .unwrap();
+        f.set_modified(
+            f.metadata().unwrap().modified().unwrap() + std::time::Duration::from_secs(120),
+        )
+        .unwrap();
         assert_eq!(lookup_in(&cache, &src, Size::Normal), None);
         // No temporary files are left behind.
         let left: Vec<_> = std::fs::read_dir(p.parent().unwrap())
@@ -387,14 +389,16 @@ mod tests {
         let t = Tmp::new("b");
         let cache = t.0.join("cache");
         let src = t.0.join("bad.bin");
-        std::fs::write(&src, b"x").unwrap();
+        rot_sys::fsutil::atomic_write(&src, b"x", 0o644).unwrap();
         assert!(!failed_in(&cache, &src));
         fail_in(&cache, &src).unwrap();
         assert!(failed_in(&cache, &src));
         assert!(cache.join("fail/rot").is_dir());
         let f = File::options().write(true).open(&src).unwrap();
-        f.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(120))
-            .unwrap();
+        f.set_modified(
+            f.metadata().unwrap().modified().unwrap() + std::time::Duration::from_secs(120),
+        )
+        .unwrap();
         assert!(!failed_in(&cache, &src));
     }
 
@@ -402,7 +406,7 @@ mod tests {
     fn wrong_pixel_count_is_an_error() {
         let t = Tmp::new("c");
         let src = t.0.join("f");
-        std::fs::write(&src, b"x").unwrap();
+        rot_sys::fsutil::atomic_write(&src, b"x", 0o644).unwrap();
         assert!(store_in(&t.0.join("c"), &src, Size::Normal, 2, 2, &[0; 3]).is_err());
     }
 

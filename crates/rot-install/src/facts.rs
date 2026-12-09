@@ -21,7 +21,8 @@ pub fn gather() -> Facts {
     let platform = system::platform(known, &system::machine_info())
         .map(|p| p.id().to_string())
         .unwrap_or_default();
-    let supported = std::fs::read_to_string(SUPPORTED_LOCALES).unwrap_or_default();
+    let supported = rot_sys::fsutil::read_capped(std::path::Path::new(SUPPORTED_LOCALES), 1 << 20)
+        .unwrap_or_default();
     Facts {
         platform,
         locales: parse_supported(&supported),
@@ -150,10 +151,11 @@ mod tests {
         for d in ["Europe", "posix/Europe", "right"] {
             std::fs::create_dir_all(base.join(d)).unwrap();
         }
-        std::fs::write(base.join("Europe/Berlin"), b"TZif2...").unwrap();
-        std::fs::write(base.join("posix/Europe/Berlin"), b"TZif2...").unwrap();
-        std::fs::write(base.join("UTC"), b"TZif2...").unwrap();
-        std::fs::write(base.join("zone.tab"), b"# text").unwrap();
+        rot_sys::fsutil::atomic_write(&base.join("Europe/Berlin"), b"TZif2...", 0o644).unwrap();
+        rot_sys::fsutil::atomic_write(&base.join("posix/Europe/Berlin"), b"TZif2...", 0o644)
+            .unwrap();
+        rot_sys::fsutil::atomic_write(&base.join("UTC"), b"TZif2...", 0o644).unwrap();
+        rot_sys::fsutil::atomic_write(&base.join("zone.tab"), b"# text", 0o644).unwrap();
         let z = zones(&base);
         std::fs::remove_dir_all(&base).unwrap();
         assert_eq!(z.into_iter().collect::<Vec<_>>(), ["Europe/Berlin", "UTC"]);

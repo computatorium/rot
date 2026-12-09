@@ -1,5 +1,7 @@
 //! Users and groups of the running system.
 
+#![allow(unsafe_code, reason = "libc calls behind this module's safe API")]
+
 use std::ffi::CStr;
 
 /// The caller's real uid.

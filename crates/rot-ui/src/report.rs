@@ -57,7 +57,8 @@ pub(crate) fn input_to_commit(arrived: Instant) {
 
 /// `VmRSS` and `RssAnon` of this process, in kB.
 fn memory() -> String {
-    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    let status = rot_sys::fsutil::read_capped(std::path::Path::new("/proc/self/status"), 1 << 20)
+        .unwrap_or_default();
     status
         .lines()
         .filter(|l| l.starts_with("VmRSS") || l.starts_with("RssAnon"))

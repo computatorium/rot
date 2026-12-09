@@ -110,7 +110,8 @@ pub fn discover(opts: DiscoverOptions, cancel: &CancelToken) -> Result<Snapshot>
         }
         i
     };
-    let cmdline = std::fs::read_to_string("/proc/cmdline").context("reading /proc/cmdline")?;
+    let cmdline = rot_sys::fsutil::read_capped(std::path::Path::new("/proc/cmdline"), 1 << 16)
+        .context("reading /proc/cmdline")?;
     let boot_disk = boot_disk(&cmdline, &storage);
     Ok(Snapshot {
         asahi_esp: (platform == Platform::AppleSilicon)

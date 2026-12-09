@@ -7,8 +7,6 @@
 //! here (and in `rot-base`'s allocator and `rot-wm`'s DRM/EGL); callers see
 //! safe functions only.
 
-#![allow(unsafe_code)]
-
 pub mod cancel;
 pub mod fsutil;
 pub mod hw;

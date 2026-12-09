@@ -121,7 +121,28 @@ impl PxRect {
 /// logical coordinates into pixels. Apply it to edges, never to sizes.
 /// Out-of-range results saturate.
 pub fn px(v: impl Into<f64>, scale: impl Into<f64>) -> i32 {
-    (v.into() * scale.into()).round() as i32
+    half_away(v.into() * scale.into()) as i32
+}
+
+/// `v` rounded to the nearest whole number, halves away from zero.
+fn half_away(v: f64) -> f64 {
+    let whole = v.trunc();
+    if (v - whole).abs() >= 0.5 {
+        whole + v.signum()
+    } else {
+        whole
+    }
+}
+
+/// `v` rounded to the nearest multiple of `step` (halves away from zero),
+/// with binary float noise removed (`0.1 * 3` is `0.3`). A `step` of zero or
+/// less returns `v`.
+pub fn round_step(v: f64, step: f64) -> f64 {
+    if step <= 0.0 || !v.is_finite() {
+        return v;
+    }
+    let s = half_away(v / step) * step;
+    half_away(s * 1e9) / 1e9
 }
 
 /// The physical pixel a logical *point* falls in (floor, in `f64`): pointer

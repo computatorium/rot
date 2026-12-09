@@ -391,8 +391,9 @@ impl<M: TableModel> Widget for IconGrid<M> {
                 cx.painter.fill(hl, bg);
             }
             cx.painter.set_clip(tclip);
-            let x = ((b.x0 + pad) * s).round();
-            cx.painter.text(cx.text, &l, x, (ty * s).round(), fg);
+            let x = crate::geom::px((b.x0 + pad) * s, 1.0) as f32;
+            cx.painter
+                .text(cx.text, &l, x, crate::geom::px(ty * s, 1.0) as f32, fg);
             if focused && cursor == Some(i) {
                 cx.painter.set_clip(view_px);
                 let fw = cx.line(m.border);

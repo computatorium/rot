@@ -290,7 +290,7 @@ impl Icons {
             .collect();
         let t = roots
             .iter()
-            .find_map(|r| std::fs::read_to_string(r.join("index.theme")).ok())
+            .find_map(|r| rot_sys::fsutil::read_capped(&r.join("index.theme"), 1 << 20).ok())
             .map(|text| {
                 let (inherits, dirs) = parse_index(&text);
                 Arc::new(Theme {
@@ -392,11 +392,11 @@ mod tests {
     fn theme(root: &Path, name: &str, index: &str, files: &[&str]) {
         let d = root.join(name);
         fs::create_dir_all(&d).unwrap();
-        fs::write(d.join("index.theme"), index).unwrap();
+        rot_sys::fsutil::atomic_write(&d.join("index.theme"), index.as_bytes(), 0o644).unwrap();
         for f in files {
             let p = d.join(f);
             fs::create_dir_all(p.parent().unwrap()).unwrap();
-            fs::write(p, b"icon").unwrap();
+            rot_sys::fsutil::atomic_write(&p, b"icon", 0o644).unwrap();
         }
     }
 
@@ -437,7 +437,7 @@ mod tests {
             &["32x32/apps/fallback.png", "32x32/apps/one.png"],
         );
         fs::create_dir_all(&pix).unwrap();
-        fs::write(pix.join("flat.png"), b"png").unwrap();
+        rot_sys::fsutil::atomic_write(&pix.join("flat.png"), b"png", 0o644).unwrap();
         let icons = Icons::new("Main", vec![a.clone(), b.clone()], vec![pix.clone()]);
         let rel = |p: Option<PathBuf>| p.map(|p| p.strip_prefix(&tmp).unwrap().to_path_buf());
         let find = |n: &str, s: u32, sc: u32| rel(icons.lookup(n, s, sc, None));
@@ -470,7 +470,7 @@ mod tests {
         assert_eq!(find("missing", 22, 1), None);
         assert_eq!(find("../x", 22, 1), None);
         // An application's own directory beats every theme.
-        fs::write(pix.join("one.png"), b"png").unwrap();
+        rot_sys::fsutil::atomic_write(&pix.join("one.png"), b"png", 0o644).unwrap();
         assert_eq!(
             rel(icons.lookup("one", 20, 1, Some(&pix))),
             Some("pixmaps/one.png".into())

@@ -4,8 +4,6 @@ use rot_text::TextLayout;
 use crate::geom::{PxRect, px};
 use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Input, Key, PaintCx, Role, Widget};
 
-use super::checkbox::box_size;
-
 /// On/off switch with a label: a sunken track with a raised square thumb;
 /// "on" fills the track in the selection colour (inversion) and puts the
 /// thumb right. Click or Space toggles and emits [`Event::Toggled`].
@@ -48,9 +46,8 @@ impl Switch {
 }
 
 /// Track size in logical px: twice as wide as high.
-fn track_size(control_h: f32) -> (f32, f32) {
-    let h = box_size(control_h);
-    (h * 2.0, h)
+fn track_size(mark: f32) -> (f32, f32) {
+    (mark * 2.0, mark)
 }
 
 impl Widget for Switch {
@@ -63,7 +60,7 @@ impl Widget for Switch {
             Some(l) => super::centred_baseline(m.control_h, l),
             None => 0.0,
         };
-        Measured::from((track_size(m.control_h).0 + look.pad_x + tw, m.control_h)).with_baseline(b)
+        Measured::from((track_size(m.mark).0 + look.pad_x + tw, m.control_h)).with_baseline(b)
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {
@@ -71,7 +68,7 @@ impl Widget for Switch {
         let thumb_look = cx.look(&cx.theme.button);
         let s = cx.scale;
         let m = cx.theme.metrics;
-        let (tw, th) = track_size(m.control_h);
+        let (tw, th) = track_size(m.mark);
         let (tw, th) = (px(tw, s), px(th, s));
         let y0 = cx.px.y0 + (cx.px.h() - th) / 2;
         let track = PxRect::new(cx.px.x0, y0, cx.px.x0 + tw, y0 + th);

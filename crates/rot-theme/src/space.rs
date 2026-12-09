@@ -31,11 +31,7 @@ pub(crate) fn linear_to_srgb(c: f64) -> f64 {
 }
 
 fn quant(v: f64) -> u8 {
-    if v.is_finite() {
-        (v * 255.0).round().clamp(0.0, 255.0) as u8
-    } else {
-        0
-    }
+    Rgba::quantize(v * 255.0)
 }
 
 fn unit(v: u8) -> f64 {
@@ -486,7 +482,7 @@ fn parse_function(name: &str, args: &str) -> Option<Rgba> {
     };
     let c = match name {
         "rgb" | "rgba" => {
-            let ch = |t: &str| component(t, 255.0).map(|v| v.round().clamp(0.0, 255.0) as u8);
+            let ch = |t: &str| component(t, 255.0).map(Rgba::quantize);
             Rgba::rgb(ch(t0)?, ch(t1)?, ch(t2)?)
         }
         "hsl" | "hsla" => Rgba::from_hsl(Hsl {

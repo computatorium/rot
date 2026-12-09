@@ -168,7 +168,9 @@ impl TargetFiles {
     /// `session` is the catalog desktop's session name.
     pub fn read(root: &str, session: Option<&str>) -> TargetFiles {
         let root = root.trim_end_matches('/');
-        let read = |p: &str| std::fs::read_to_string(format!("{root}{p}")).ok();
+        let read = |p: &str| {
+            rot_sys::fsutil::read_capped(std::path::Path::new(&format!("{root}{p}")), 1 << 20).ok()
+        };
         let session_exec = session.and_then(|s| {
             ["wayland-sessions", "xsessions"]
                 .iter()

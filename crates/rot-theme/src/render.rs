@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::tokens::Tokens;
+use crate::tokens::{Tokens, whole};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RenderError {
@@ -94,8 +94,8 @@ impl Tokens {
         }
 
         let t = &self.typography;
-        let pt = |px: f32| format!("{}", (px * 0.75).round() as i64);
-        let px = |px: f32| format!("{}", px.round() as i64);
+        let pt = |px: f32| format!("{}", whole(px * 0.75) as i64);
+        let px = |px: f32| format!("{}", whole(px) as i64);
         let s = &self.spacing;
         let mut text = |k: &str, val: String| {
             v.insert(k.to_owned(), val);

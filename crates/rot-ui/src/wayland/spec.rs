@@ -43,7 +43,8 @@ impl Extent {
         match self {
             Extent::Px(v) => v,
             Extent::Output { fraction, min, max } => {
-                ((output.max(0) as f32 * fraction).round() as u32).clamp(min, max.max(min))
+                (crate::geom::px(output.max(0) as f32 * fraction, 1.0) as u32)
+                    .clamp(min, max.max(min))
             }
             Extent::Content { max } => max,
         }

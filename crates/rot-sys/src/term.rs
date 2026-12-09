@@ -1,5 +1,7 @@
 //! The terminal: is a stream one, how wide, and no-echo input.
 
+#![allow(unsafe_code, reason = "libc calls behind this module's safe API")]
+
 use std::io;
 use std::os::fd::{AsFd, AsRawFd};
 

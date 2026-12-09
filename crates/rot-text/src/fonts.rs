@@ -100,7 +100,7 @@ fn face_of(f: &FontInfo) -> Option<Face> {
     let SourceKind::Path(path) = f.source().kind() else {
         return None;
     };
-    let weight = f.weight().value().round().clamp(1.0, 1000.0) as u16;
+    let weight = rot_base::px(f.weight().value(), 1.0).clamp(1, 1000) as u16;
     let italic = !matches!(f.style(), FontStyle::Normal);
     Some(Face {
         style: style_name(weight, f.width().ratio(), italic),
@@ -168,7 +168,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("rot-text-notfont-{}", std::process::id()));
         assert!(std::fs::create_dir_all(&dir).is_ok());
         let file = dir.join("x.ttf");
-        assert!(std::fs::write(&file, b"not a font").is_ok());
+        assert!(rot_sys::fsutil::atomic_write(&file, b"not a font", 0o644).is_ok());
         assert!(ts.add_font_file(&file).is_err());
         assert!(ts.added.is_empty());
         let _ = std::fs::remove_dir_all(&dir);

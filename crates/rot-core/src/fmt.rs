@@ -114,9 +114,7 @@ pub fn ago(then: i64, now: i64) -> String {
 
 /// Current Unix time in seconds (0 if the clock is before 1970).
 pub fn now() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+    jiff::Timestamp::now().as_second()
 }
 
 /// The civil reading of `unix_secs` in `tz`; seconds outside the calendar

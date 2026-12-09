@@ -4,7 +4,7 @@ use std::rc::Rc;
 use rot_text::{Motion, TextLayout};
 
 use crate::edit::{Step, TextEdit};
-use crate::geom::{Bounds, PxRect, px, snap};
+use crate::geom::{Bounds, PxRect, px, round_step, snap};
 use crate::widget::{
     Access, BUTTON_LEFT, CursorShape, Cx, Event, Input, Key, PaintCx, Role, Widget,
 };
@@ -40,8 +40,7 @@ impl SpinModel {
 
     /// `v` rounded to the decimals and clamped to the range.
     pub fn fit(&self, v: f64) -> f64 {
-        let k = 10f64.powi(self.decimals as i32);
-        ((v * k).round() / k).clamp(self.min, self.max)
+        round_step(v, 10f64.powi(-(self.decimals as i32))).clamp(self.min, self.max)
     }
 
     /// Set the value; true if it changed.

@@ -426,8 +426,8 @@ fn underline_and_strikethrough_paint_rows_under_and_through_the_glyphs() {
     let ink = Rgba::rgb(255, 255, 255);
     let plain = ts.layout(text, &st, None, 1.0);
     let base = alpha_rows(&paint(&mut ts, &plain, w, h, ink), w, h);
-    let baseline = (4.0 + plain.first_baseline()).round() as u32;
-    let width = plain.width().round() as u32;
+    let baseline = rot_base::px(4.0 + plain.first_baseline(), 1.0) as u32;
+    let width = rot_base::px(plain.width(), 1.0) as u32;
     let full =
         |rows: &[u32], y: u32| rows[y as usize] + 1 >= width && rows[y as usize] > base[y as usize];
 
@@ -441,7 +441,7 @@ fn underline_and_strikethrough_paint_rows_under_and_through_the_glyphs() {
 
     let strike = ts.layout_rich(text, &st, &[Span::new(0..5).strikethrough()], None, 1.0);
     let rows = alpha_rows(&paint(&mut ts, &strike, w, h, ink), w, h);
-    let top = (4.0 + plain.first_baseline() - plain.ascent()).round() as u32;
+    let top = rot_base::px(4.0 + plain.first_baseline() - plain.ascent(), 1.0) as u32;
     assert!(
         (top..baseline).any(|y| full(&rows, y)),
         "no strikethrough row through the glyphs: {rows:?}"

@@ -13,19 +13,18 @@
 //!
 //! The crate has no dependencies and performs no I/O.
 
-// The allocator wrapper is the one unsafe code of the crate.
-#![allow(unsafe_code)]
-
 mod damage;
 mod lru;
 pub mod stats;
 mod units;
 
+// The allocator wrapper is the one unsafe code of the crate.
 #[cfg(feature = "count-alloc")]
+#[allow(unsafe_code, reason = "implements GlobalAlloc by delegating to System")]
 mod alloc;
 
 #[cfg(feature = "count-alloc")]
 pub use alloc::CountingAlloc;
 pub use damage::{DAMAGE_CAPACITY, Damage};
 pub use lru::{Lru, LruStats};
-pub use units::{Bounds, PxRect, hit_px, line_px, px, snap};
+pub use units::{Bounds, PxRect, hit_px, line_px, px, round_step, snap};

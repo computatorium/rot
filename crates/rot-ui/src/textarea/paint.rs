@@ -248,7 +248,7 @@ impl TextArea {
         }
 
         // Text, then the selection as an inverted band.
-        let (oxp, oyp) = ((ox * s).round(), y as f32);
+        let (oxp, oyp) = (crate::geom::px(ox * s, 1.0) as f32, y as f32);
         cx.painter.text(cx.text, &e.layout, oxp, oyp, look.fg);
         if sel.start < next && sel.end > ls && pre.is_none() {
             let (a, b) = (sel.start.max(ls) - ls, sel.end.min(le).saturating_sub(ls));
@@ -294,8 +294,8 @@ impl TextArea {
             cx.painter.text(
                 cx.text,
                 note,
-                (x * s).round(),
-                (y as f32) + ((end.y * s).round()),
+                crate::geom::px(x * s, 1.0) as f32,
+                (y as f32) + (crate::geom::px(end.y * s, 1.0) as f32),
                 col,
             );
         }

@@ -383,7 +383,7 @@ impl Widget for TextInput {
         let (_, pyo) = super::text_origin(cx.bounds, cx.px, 0, l, s);
         let oy = pyo / s;
         self.origin = (ox, oy);
-        let pxo = (ox * s).round();
+        let pxo = crate::geom::px(ox * s, 1.0) as f32;
         let clip = cx.painter.clip();
         let mut text_px = inner_px;
         text_px.x1 -= crate::geom::px(self.reserve_right, s);

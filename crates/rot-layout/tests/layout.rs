@@ -102,7 +102,7 @@ fn gaps_are_uniform_and_edges_reach_the_area() {
                         scale,
                     );
                     assert_disjoint_within(&u, inner, &ctx);
-                    let g = (gi * scale).round() as i32;
+                    let g = rot_base::px(gi, scale);
                     for r in &u {
                         let ok_l = r.x == inner.x || u.iter().any(|o| o.right() + g == r.x);
                         let ok_t = r.y == inner.y || u.iter().any(|o| o.bottom() + g == r.y);

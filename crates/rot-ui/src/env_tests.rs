@@ -29,7 +29,7 @@ fn png16() -> Vec<u8> {
 fn icon_dir(tag: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("rot-ui-env-{tag}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
-    std::fs::write(dir.join("green.png"), png16()).expect("png");
+    rot_sys::fsutil::atomic_write(&dir.join("green.png"), &png16(), 0o644).expect("png");
     dir
 }
 
@@ -42,15 +42,16 @@ fn ui_with_icon(name: &str, size: f32) -> (Ui, Id<Icon>) {
     (ui, icon)
 }
 
-/// Wait until `ui` has damage (an icon arrived), at most five seconds.
-fn wait_for_damage(ui: &mut Ui) -> crate::geom::Damage {
+/// Wait until `ui` has damage (an icon arrived), at most five seconds. The
+/// loader thread signals `woken` through the wake hook after each job.
+fn wait_for_damage(ui: &mut Ui, woken: &std::sync::mpsc::Receiver<()>) -> crate::geom::Damage {
     let end = Instant::now() + Duration::from_secs(5);
     loop {
         let d = ui.take_damage();
         if !d.is_empty() || Instant::now() > end {
             return d;
         }
-        std::thread::sleep(Duration::from_millis(5));
+        let _ = woken.recv_timeout(Duration::from_secs(1));
     }
 }
 
@@ -73,6 +74,10 @@ fn an_unseen_icon_loads_off_the_ui_thread_and_damages_its_widget() {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let rec = Arc::clone(&seen);
     let path = dir.join("green.png");
+    let (woke, woken) = std::sync::mpsc::channel();
+    crate::env::set_wake(move || {
+        let _ = woke.send(());
+    });
     let (mut ui, icon) = ui_with_icon("test-green", 16.0);
     ui.env().images.borrow_mut().set_resolver(move |name, _| {
         rec.lock()
@@ -87,7 +92,7 @@ fn an_unseen_icon_loads_off_the_ui_thread_and_damages_its_widget() {
     let (cx, cy) = (icon_px.x0 + icon_px.w() / 2, icon_px.y0 + icon_px.h() / 2);
     assert_eq!(f.px(cx, cy), c, "the first paint shows no icon yet");
 
-    let d = wait_for_damage(&mut ui);
+    let d = wait_for_damage(&mut ui, &woken);
     assert!(!d.is_empty(), "the arrival damaged the waiting widget");
     let me = std::thread::current().id();
     {

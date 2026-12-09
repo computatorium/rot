@@ -1,5 +1,7 @@
 //! Signals: delivery through a pidfd, and the process's SIGPIPE disposition.
 
+#![allow(unsafe_code, reason = "libc calls behind this module's safe API")]
+
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 

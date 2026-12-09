@@ -223,7 +223,12 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         assert_eq!(w.drain(), ["rot.toml"], "the directory is now watched");
         // Atomic replace: write a temp file, rename it over rot.toml.
-        std::fs::write(dir.join(".rot.toml.tmp"), "[appearance]\n").unwrap();
+        rot_sys::fsutil::atomic_write(
+            &dir.join(".rot.toml.tmp"),
+            "[appearance]\n".as_bytes(),
+            0o644,
+        )
+        .unwrap();
         assert!(w.drain().is_empty(), "temp file is not a config file");
         std::fs::rename(dir.join(".rot.toml.tmp"), dir.join("rot.toml")).unwrap();
         assert_eq!(w.drain(), ["rot.toml"], "rename into place is seen");

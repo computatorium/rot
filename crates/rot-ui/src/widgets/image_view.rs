@@ -331,7 +331,7 @@ impl ImageDelegate {
         let u = self.to_image(at);
         let bounds = self.image_bounds();
         let Some(c) = &self.crop else { return false };
-        let p = (u.0.round() as i32, u.1.round() as i32);
+        let p = (crate::geom::px(u.0, 1.0), crate::geom::px(u.1, 1.0));
         self.drag = Some(match c.rect {
             Some(r) => {
                 let h = crop_handle_at(r, u, tol_px / self.zoom);
@@ -356,7 +356,7 @@ impl ImageDelegate {
 
     fn drag_crop(&mut self, at: Point) {
         let u = self.to_image(at);
-        let to = (u.0.round() as i32, u.1.round() as i32);
+        let to = (crate::geom::px(u.0, 1.0), crate::geom::px(u.1, 1.0));
         let bounds = self.image_bounds();
         let Some(c) = &mut self.crop else { return };
         let ratio = c.ratio;
@@ -1028,7 +1028,10 @@ mod tests {
         ui.pointer_button(BUTTON_LEFT, false, 5);
         let off = ui.get(id).expect("view").offset();
         assert_eq!(
-            (off.0.round(), off.1.round()),
+            (
+                crate::geom::px(off.0, 1.0) as f32,
+                crate::geom::px(off.1, 1.0) as f32
+            ),
             (40.0, 30.0),
             "content follows the pointer"
         );

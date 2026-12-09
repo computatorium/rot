@@ -141,9 +141,10 @@ impl Facts {
     pub fn read() -> Result<Facts> {
         let cancel = CancelToken::new();
         let installed = rot_core::pacman::installed()?;
-        let pacman_conf = std::fs::read_to_string(PACMAN_CONF)
+        let pacman_conf = rot_sys::fsutil::read_capped(std::path::Path::new(PACMAN_CONF), 1 << 20)
             .with_context(|| format!("reading {PACMAN_CONF}"))?;
-        let greetd_conf = std::fs::read_to_string(GREETD_CONF).ok();
+        let greetd_conf =
+            rot_sys::fsutil::read_capped(std::path::Path::new(GREETD_CONF), 1 << 20).ok();
         let greetd_cmd_owner = greetd_conf.as_deref().and_then(greetd_cmd).and_then(|p| {
             let path = if p.starts_with('/') {
                 p
@@ -162,7 +163,7 @@ impl Facts {
             .filter(|(u, wants)| Path::new(&format!("/etc/systemd/system/{wants}/{u}")).exists())
             .map(|(u, _)| u.to_string())
             .collect();
-        let keys = std::fs::read_to_string(ROT_TRUSTED)
+        let keys = rot_sys::fsutil::read_capped(std::path::Path::new(ROT_TRUSTED), 1 << 20)
             .unwrap_or_default()
             .lines()
             .filter_map(|l| l.split(':').next())
@@ -290,8 +291,9 @@ mod tests {
 
     #[test]
     fn package_list_matches_the_pkgbuild() {
-        let pkgbuild = std::fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../arch/pkgbuilds/rot/PKGBUILD"),
+        let pkgbuild = rot_sys::fsutil::read_capped(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../arch/pkgbuilds/rot/PKGBUILD"),
+            1 << 20,
         )
         .unwrap();
         let line = pkgbuild

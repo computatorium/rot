@@ -477,7 +477,7 @@ pub fn load_id(id: &str) -> Option<Entry> {
             .into_iter()
             .find_map(|(i, p)| (i == id).then_some(p))
     })?;
-    let text = std::fs::read_to_string(&path).ok()?;
+    let text = rot_sys::fsutil::read_capped(&path, 1 << 20).ok()?;
     parse_with(
         id,
         &path.to_string_lossy(),
@@ -517,7 +517,7 @@ pub fn load_all(
                 s.spawn(move || {
                     part.iter()
                         .filter_map(|(id, p)| {
-                            let t = std::fs::read_to_string(p).ok()?;
+                            let t = rot_sys::fsutil::read_capped(p, 1 << 20).ok()?;
                             parse(id, &p.to_string_lossy(), &t, locales, desktops, &exists)
                         })
                         .collect::<Vec<_>>()
@@ -684,10 +684,10 @@ mod tests {
         let b = tmp.join("b/applications");
         std::fs::create_dir_all(a.join("kde")).unwrap();
         std::fs::create_dir_all(&b).unwrap();
-        std::fs::write(a.join("kde/foo.desktop"), "").unwrap();
-        std::fs::write(a.join("x.desktop"), "").unwrap();
-        std::fs::write(b.join("x.desktop"), "").unwrap();
-        std::fs::write(b.join("readme.txt"), "").unwrap();
+        rot_sys::fsutil::atomic_write(&a.join("kde/foo.desktop"), "".as_bytes(), 0o644).unwrap();
+        rot_sys::fsutil::atomic_write(&a.join("x.desktop"), "".as_bytes(), 0o644).unwrap();
+        rot_sys::fsutil::atomic_write(&b.join("x.desktop"), "".as_bytes(), 0o644).unwrap();
+        rot_sys::fsutil::atomic_write(&b.join("readme.txt"), "".as_bytes(), 0o644).unwrap();
         let mut f = find_files(&[a.clone(), b.clone()]);
         f.sort();
         assert_eq!(f.len(), 2);

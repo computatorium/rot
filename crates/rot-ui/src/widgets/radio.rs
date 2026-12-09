@@ -4,7 +4,6 @@ use rot_text::TextLayout;
 use crate::geom::{Bounds, PxRect, px, snap};
 use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Input, Key, PaintCx, Role, Widget};
 
-use super::checkbox::box_size;
 use super::{control_frame_ring, text_origin};
 
 /// A group of mutually exclusive options drawn as a column (or row) of
@@ -86,7 +85,7 @@ impl Widget for RadioGroup {
         self.ensure_text(cx.text, cx.theme, cx.scale);
         let m = cx.theme.metrics;
         let look = cx.look(&cx.theme.checkbox);
-        let bs = box_size(m.control_h);
+        let bs = m.mark;
         self.rects.clear();
         let (mut x, mut y) = (0.0f32, 0.0f32);
         let (mut w, mut h) = (0.0f32, 0.0f32);
@@ -116,7 +115,7 @@ impl Widget for RadioGroup {
         let s = cx.scale;
         self.ensure_text(cx.text, cx.theme, s);
         let m = cx.theme.metrics;
-        let bs = px(box_size(m.control_h), s);
+        let bs = px(m.mark, s);
         let bw = cx.line(m.bevel);
         let ring = cx.focused && cx.window_focused;
         for (i, (r, l)) in self.rects.iter().zip(&self.text).enumerate() {

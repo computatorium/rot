@@ -58,6 +58,18 @@ impl Rgba {
         self.hex()[1..].to_owned()
     }
 
+    /// One 8-bit channel from a value on the 0 to 255 scale: rounded to the
+    /// nearest integer, clamped, and 0 when not finite. The only place
+    /// colour channels are rounded.
+    #[expect(clippy::disallowed_methods, reason = "8-bit colour quantization")]
+    pub fn quantize(v: f64) -> u8 {
+        if v.is_finite() {
+            v.round().clamp(0.0, 255.0) as u8
+        } else {
+            0
+        }
+    }
+
     /// WCAG 2 relative luminance (alpha ignored), 0.0 to 1.0.
     pub fn luminance(&self) -> f64 {
         let lin = |v: u8| crate::space::srgb_to_linear(f64::from(v) / 255.0);
@@ -74,7 +86,7 @@ impl Rgba {
     /// Linear interpolation in sRGB: `t = 0` is `self`, `t = 1` is `other`.
     pub fn mix(&self, other: &Rgba, t: f64) -> Rgba {
         let t = t.clamp(0.0, 1.0);
-        let m = |a: u8, b: u8| (f64::from(a) + (f64::from(b) - f64::from(a)) * t).round() as u8;
+        let m = |a: u8, b: u8| Rgba::quantize(f64::from(a) + (f64::from(b) - f64::from(a)) * t);
         Rgba {
             r: m(self.r, other.r),
             g: m(self.g, other.g),

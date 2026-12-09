@@ -1,6 +1,8 @@
 //! Secrets (passwords, passphrases) that must never reach logs, process
 //! arguments or files. They are only ever written to a child's stdin.
 
+#![allow(unsafe_code, reason = "libc calls behind this module's safe API")]
+
 use std::fmt;
 
 /// A secret string. `Debug`/`Display` never print the value; memory is

@@ -7,6 +7,7 @@
 //! every token change. Behaviour never reads colours, so restyling never
 //! touches it.
 
+use crate::geom::px;
 use std::sync::Arc;
 
 use rot_text::TextStyle;
@@ -41,6 +42,12 @@ pub struct Metrics {
     pub bar_h: f32,
     /// Side of check and radio indicators.
     pub mark: f32,
+    /// Heights in the date grid: weekday names (compact), day numbers and
+    /// day chips; width of a colour swatch.
+    pub names_h: f32,
+    pub number_h: f32,
+    pub chip_h: f32,
+    pub swatch_w: f32,
     /// Height of tab and stack headers.
     pub header_h: f32,
     /// Height of a toolbar strip.
@@ -75,6 +82,7 @@ impl Metrics {
         let s = t.spacing;
         let u = f32::from(s.unit);
         let control_h = f32::from(s.control_height);
+        let whole = |v: f32| px(v, 1.0) as f32;
         Metrics {
             xs: f32::from(s.xs),
             sm: f32::from(s.sm),
@@ -86,8 +94,12 @@ impl Metrics {
             border: 1.0,
             bevel: 1.0,
             scrollbar: f32::from(s.sm),
-            bar_h: (control_h * 0.6).round(),
-            mark: (control_h * 0.55).round(),
+            bar_h: whole(control_h * 0.6),
+            mark: whole(control_h * 0.55),
+            names_h: whole(control_h * 0.8),
+            number_h: whole(control_h * 0.9),
+            chip_h: whole(control_h * 0.7),
+            swatch_w: whole(control_h * 1.5),
             header_h: f32::from(s.control_height.saturating_sub(s.sm)),
             toolbar_h: f32::from(s.control_height + 2 * s.xs),
             sidebar_w: 48.0 * u,

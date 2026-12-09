@@ -249,7 +249,7 @@ pub fn entries(dirs: &[TrashDir]) -> Vec<Entry> {
             else {
                 continue;
             };
-            let Ok(text) = std::fs::read_to_string(&ip) else {
+            let Ok(text) = rot_sys::fsutil::read_capped(&ip, 1 << 20) else {
                 continue;
             };
             let Some((original, deleted)) = original_of(t, &text) else {
@@ -290,7 +290,7 @@ pub fn trash_path(path: &Path, home: &TrashDir, uid: u32, now_iso: &str) -> io::
         let _ = std::fs::remove_file(&r.info);
         return Err(e);
     }
-    let (original, deleted) = std::fs::read_to_string(&r.info)
+    let (original, deleted) = rot_sys::fsutil::read_capped(&r.info, 1 << 20)
         .ok()
         .and_then(|t| original_of(&dir, &t))
         .unwrap_or((abs, now_iso.to_string()));
@@ -335,7 +335,7 @@ mod tests {
         fn file(&self, rel: &str, content: &str) -> PathBuf {
             let p = self.0.join(rel);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-            std::fs::write(&p, content).unwrap();
+            rot_sys::fsutil::atomic_write(&p, content.as_bytes(), 0o644).unwrap();
             p
         }
     }

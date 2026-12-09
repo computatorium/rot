@@ -182,8 +182,8 @@ impl PickerGeometry {
     /// Lay the picker out from the top-left of `at`.
     pub fn new(at: Bounds, m: &crate::theme::Metrics, with_alpha: bool) -> PickerGeometry {
         let (h, gap) = (m.control_h, m.sm);
-        let side = (h * 8.0).round();
-        let strip = (h * 0.7).round();
+        let side = h * 8.0;
+        let strip = m.chip_h;
         let w = side + gap + strip;
         let (x0, mut y) = (at.x0, at.y0);
         let plane = Bounds::new(x0, y, x0 + side, y + side);
@@ -196,7 +196,7 @@ impl PickerGeometry {
         } else {
             Bounds::new(x0, y, x0, y)
         };
-        let swatch_w = (h * 1.5).round();
+        let swatch_w = m.swatch_w;
         let hex = Bounds::new(x0, y, x0 + w - swatch_w - gap, y + h);
         let swatch = Bounds::new(x0 + w - swatch_w, y, x0 + w, y + h);
         y += h + gap;
@@ -344,7 +344,7 @@ pub fn alpha_pixels(w: i32, h: i32, c: Rgba) -> Vec<u8> {
     let mut out = Vec::with_capacity(w * h * 4);
     for _ in 0..h {
         for x in 0..w {
-            let a = (255.0 * x as f64 / (w - 1).max(1) as f64).round() as u8;
+            let a = crate::geom::px(255.0 * x as f64 / (w - 1).max(1) as f64, 1.0) as u8;
             out.extend_from_slice(&[c.r, c.g, c.b, a]);
         }
     }
@@ -353,7 +353,7 @@ pub fn alpha_pixels(w: i32, h: i32, c: Rgba) -> Vec<u8> {
 
 impl Pictures {
     fn plane(&mut self, w: i32, h: i32, hue: f64) -> Option<&Image> {
-        let key = (w, h, (hue * 4.0).round() as u32);
+        let key = (w, h, crate::geom::px(hue * 4.0, 1.0) as u32);
         if self.plane.as_ref().is_none_or(|(k, _)| *k != key) {
             let img = Image::from_rgba(
                 w as u32,
@@ -576,7 +576,7 @@ impl ColorPicker {
                 let v = |i: usize| {
                     self.channels
                         .get(i)
-                        .map_or(0, |c| c.value().round().clamp(0.0, 255.0) as u8)
+                        .map_or(0, |c| crate::geom::px(c.value(), 1.0).clamp(0, 255) as u8)
                 };
                 let c = Rgba {
                     r: v(0),
@@ -610,7 +610,7 @@ impl ColorPicker {
                 self.model.set_hue(if h >= 360.0 { 359.999 } else { h })
             }
             Part::Alpha => {
-                let a = (fraction_at(x, g.alpha.x0, g.alpha.x1) * 255.0).round() as u8;
+                let a = crate::geom::px(fraction_at(x, g.alpha.x0, g.alpha.x1) * 255.0, 1.0) as u8;
                 self.model.set_alpha(a)
             }
             _ => false,
@@ -662,7 +662,9 @@ impl ColorPicker {
                 let d = sign(Key::Left, Key::Right).or_else(|| sign(Key::Down, Key::Up));
                 match d {
                     Some(d) => {
-                        let a = (f64::from(self.model.alpha()) + d * step * 255.0).round();
+                        let a =
+                            crate::geom::px(f64::from(self.model.alpha()) + d * step * 255.0, 1.0)
+                                as f32;
                         self.model.set_alpha(a.clamp(0.0, 255.0) as u8)
                     }
                     None => return false,
@@ -719,8 +721,10 @@ impl Widget for ColorPicker {
             cx.painter.image(img, inner, None);
         }
         ring(cx, pr, Part::Plane, self);
-        let mx = inner.x0 + (self.model.saturation() * f64::from(inner.w() - 1)).round() as i32;
-        let my = inner.y0 + ((1.0 - self.model.value()) * f64::from(inner.h() - 1)).round() as i32;
+        let mx =
+            inner.x0 + crate::geom::px(self.model.saturation() * f64::from(inner.w() - 1), 1.0);
+        let my =
+            inner.y0 + crate::geom::px((1.0 - self.model.value()) * f64::from(inner.h() - 1), 1.0);
         let half = (cx.line(m.xs) * 2).max(3);
         let cross = PxRect::new(mx - half, my - half, mx + half + 1, my + half + 1);
         let mark = Rgba::from_hsv(Hsv {
@@ -741,7 +745,7 @@ impl Widget for ColorPicker {
             cx.painter.image(img, hi, None);
         }
         ring(cx, hr, Part::Hue, self);
-        let hy = hi.y0 + (self.model.hue() / 360.0 * f64::from(hi.h() - 1)).round() as i32;
+        let hy = hi.y0 + crate::geom::px(self.model.hue() / 360.0 * f64::from(hi.h() - 1), 1.0);
         let bar = PxRect::new(hi.x0, hy - lw, hi.x1, hy + 2 * lw);
         cx.painter.set_clip(clip.intersect(&hi));
         cx.painter.frame(bar, lw, colors.text);
@@ -758,7 +762,7 @@ impl Widget for ColorPicker {
                 cx.painter.image(img, ai, None);
             }
             ring(cx, ar, Part::Alpha, self);
-            let ax = ai.x0 + (f64::from(c.a) / 255.0 * f64::from(ai.w() - 1)).round() as i32;
+            let ax = ai.x0 + crate::geom::px(f64::from(c.a) / 255.0 * f64::from(ai.w() - 1), 1.0);
             let bar = PxRect::new(ax - lw, ai.y0, ax + 2 * lw, ai.y1);
             cx.painter.set_clip(clip.intersect(&ai));
             cx.painter.frame(bar, lw, colors.text);

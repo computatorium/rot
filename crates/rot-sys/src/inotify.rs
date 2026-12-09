@@ -1,6 +1,8 @@
 //! The inotify descriptor and its event records. `rot_core::watch` builds
 //! the watching policy on it.
 
+#![allow(unsafe_code, reason = "libc calls behind this module's safe API")]
+
 use std::ffi::{CString, OsString};
 use std::io;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};

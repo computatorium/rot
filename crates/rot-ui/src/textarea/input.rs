@@ -285,7 +285,7 @@ impl TextArea {
         };
         let c = e.layout.caret(e.tabs.to_disp(rel));
         let goal = self.goal_x.unwrap_or(c.x);
-        let mut row = (c.y / lh).round() as isize + delta;
+        let mut row = crate::geom::px(c.y / lh, 1.0) as isize + delta;
         loop {
             let rows = self.rows_of(ts, line) as isize;
             if row < 0 {

@@ -1,5 +1,7 @@
 //! System configuration values.
 
+#![allow(unsafe_code, reason = "libc calls behind this module's safe API")]
+
 /// Clock ticks per second (`_SC_CLK_TCK`), the unit of `/proc/<pid>/stat`
 /// times.
 pub fn clock_ticks() -> u64 {

@@ -92,7 +92,7 @@ impl Widget for SearchField {
         let r = snap(Self::clear_box(cx.bounds), cx.scale);
         let lw = cx.line(1.0);
         // The × : two diagonals in a centred square of ~30 % of the height.
-        let side = ((r.h() as f32 * 0.3).round() as i32).max(3);
+        let side = (crate::geom::px(r.h() as f32 * 0.3, 1.0)).max(3);
         let x0 = r.x0 + (r.w() - side) / 2;
         let y0 = r.y0 + (r.h() - side) / 2;
         let area = PxRect::new(x0, y0, x0 + side, y0 + side);

@@ -470,7 +470,7 @@ fn gutter_band_and_selection_are_exact_at_both_scales() {
         let m = ui.theme().metrics;
         let Some(a) = ui.get(id) else { return };
         let g = a.g.clone();
-        let lh = (a.lh() * scale).round() as i32;
+        let lh = crate::geom::px(a.lh() * scale, 1.0);
         let top = g.px(g.view_top);
         let inset = line_px(m.bevel, scale) + line_px(m.border, scale);
         assert_eq!(g.px(g.inner.y0), top);

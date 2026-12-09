@@ -108,8 +108,7 @@ impl Profile {
 
     pub fn load(dir: &Path) -> Result<Profile> {
         let f = dir.join(FILE);
-        let text =
-            std::fs::read_to_string(&f).with_context(|| format!("reading {}", f.display()))?;
+        let text = rot_sys::fsutil::read_capped(&f, rot_sys::fsutil::READ_OPT_MAX)?;
         toml::from_str(&text).with_context(|| format!("parsing {}", f.display()))
     }
 
@@ -224,8 +223,8 @@ pub fn config_files(profile: &Profile, dir: &Path) -> Result<Vec<PathBuf>> {
 }
 
 fn contains_private_key(path: &Path) -> bool {
-    std::fs::read(path)
-        .is_ok_and(|b| b.len() < 4 << 20 && b.windows(11).any(|w| w == b"PRIVATE KEY"))
+    rot_sys::fsutil::read_bytes_capped(path, 4 << 20)
+        .is_ok_and(|b| b.windows(11).any(|w| w == b"PRIVATE KEY"))
 }
 
 fn copy_tree(src: &Path, dst: &Path, skipped: &mut Vec<PathBuf>) -> Result<()> {
@@ -352,8 +351,8 @@ mod tests {
         let d = std::env::temp_dir().join(format!("rot-profile-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("config/rot/sub")).unwrap();
-        std::fs::write(d.join("config/rot/a.toml"), "x").unwrap();
-        std::fs::write(d.join("config/rot/sub/b"), "y").unwrap();
+        rot_sys::fsutil::atomic_write(&d.join("config/rot/a.toml"), b"x", 0o644).unwrap();
+        rot_sys::fsutil::atomic_write(&d.join("config/rot/sub/b"), b"y", 0o644).unwrap();
         let p = Profile {
             config: set(&["rot"]),
             ..p

@@ -142,7 +142,7 @@ pub(crate) fn paint_bar(
         }
         None if cx.theme.tokens.motion.animates() => {
             let bw = (inner.w() / 4).max(1);
-            let x0 = inner.x0 - bw + (phase * (inner.w() + bw) as f32).round() as i32;
+            let x0 = inner.x0 - bw + crate::geom::px(phase * (inner.w() + bw) as f32, 1.0);
             let bar = PxRect::new(x0, inner.y0, x0 + bw, inner.y1);
             bar_with_text(cx, inner, bar, fill, text, fg, on);
         }
@@ -166,7 +166,7 @@ impl Widget for Progress {
     fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
         let m = cx.theme.metrics;
         let h = if self.label.is_empty() {
-            (m.control_h * 0.6).round()
+            m.bar_h
         } else {
             m.control_h
         };

@@ -329,6 +329,14 @@ mod tests {
     use super::*;
     use std::ffi::OsStr;
 
+    /// Replace a file's contents without renaming, so watchers see a modify.
+    fn write_in_place(path: &Path, bytes: &[u8]) {
+        use std::io::Write;
+        std::fs::File::create(path)
+            .and_then(|mut f| f.write_all(bytes))
+            .unwrap();
+    }
+
     fn ms(n: u64) -> Duration {
         Duration::from_millis(n)
     }
@@ -455,7 +463,7 @@ mod tests {
         assert_eq!(w.watches().collect::<Vec<_>>(), [dir.as_path()]);
         assert_eq!(w.drain(), Drained::default(), "nothing yet");
         // Atomic replace: write a temp file, rename it over rot.toml.
-        std::fs::write(dir.join(".rot.toml.tmp"), "x").unwrap();
+        write_in_place(&dir.join(".rot.toml.tmp"), b"x");
         std::fs::rename(dir.join(".rot.toml.tmp"), dir.join("rot.toml")).unwrap();
         let d = w.drain();
         assert!(names(&d).contains(&"rot.toml".to_owned()), "{d:?}");
@@ -469,7 +477,7 @@ mod tests {
         assert_eq!(moved.dir, dir);
         assert!(w.drain().events.is_empty(), "events are consumed");
         // CONFIG does not report in-place modification; FOLDER does.
-        std::fs::write(dir.join("rot.toml"), "y").unwrap();
+        write_in_place(&dir.join("rot.toml"), b"y");
         assert!(
             names(&w.drain()).contains(&"rot.toml".to_owned()),
             "close-write"

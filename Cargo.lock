@@ -3296,6 +3296,7 @@ dependencies = [
  "async-io",
  "futures-lite",
  "png",
+ "rot-base",
  "rot-core",
  "rot-sys",
  "rot-theme",
@@ -3470,6 +3471,7 @@ dependencies = [
  "anyhow",
  "parley",
  "rot-base",
+ "rot-sys",
  "rot-theme",
  "swash",
  "unicode-segmentation",
@@ -3479,6 +3481,8 @@ dependencies = [
 name = "rot-theme"
 version = "0.1.0"
 dependencies = [
+ "rot-base",
+ "rot-sys",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

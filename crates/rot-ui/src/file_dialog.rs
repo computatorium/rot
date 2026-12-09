@@ -299,7 +299,8 @@ fn home_dir() -> PathBuf {
 
 fn system_places(home: &Path) -> Vec<Place> {
     let cfg = rot_sys::fsutil::xdg_config_home().unwrap_or_else(|_| home.join(".config"));
-    let text = std::fs::read_to_string(cfg.join("user-dirs.dirs")).unwrap_or_default();
+    let text =
+        rot_sys::fsutil::read_capped(&cfg.join("user-dirs.dirs"), 1 << 20).unwrap_or_default();
     places(home, &parse_user_dirs(&text, home), &media_mounts())
 }
 
@@ -1295,7 +1296,7 @@ mod tests {
             if let Some(d) = p.parent() {
                 std::fs::create_dir_all(d).expect("dir");
             }
-            std::fs::write(&p, vec![b'x'; bytes]).expect("file");
+            rot_sys::fsutil::atomic_write(&p, &vec![b'x'; bytes], 0o644).expect("file");
             p
         }
     }

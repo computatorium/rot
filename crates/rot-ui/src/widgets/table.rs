@@ -1476,9 +1476,12 @@ impl<M: TableModel> Table<M> {
         let inner_w = (b.w() - 2.0 * pad).max(1.0);
         let scroll = (caret.x - inner_w + 1.0).max(0.0);
         let ox = b.x0 + pad - scroll;
-        let oy = b.y0 + ((b.h() - l.height()) / 2.0 * s).round() / s;
+        let oy = b.y0 + crate::geom::px((b.h() - l.height()) / 2.0 * s, 1.0) as f32 / s;
         e.origin = (ox, oy);
-        let (pxo, pyo) = ((ox * s).round(), (oy * s).round());
+        let (pxo, pyo) = (
+            crate::geom::px(ox * s, 1.0) as f32,
+            crate::geom::px(oy * s, 1.0) as f32,
+        );
         let inner = bp.inset(fw).intersect(&clip);
         cx.painter.set_clip(inner);
         cx.painter.text(cx.text, l, pxo, pyo, look.fg);
