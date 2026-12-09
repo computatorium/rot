@@ -8,10 +8,10 @@ use crate::widget::{Access, PaintCx, Role, Widget};
 use super::text_origin;
 
 /// The popup content of a tooltip: a framed text panel. Tooltips are set
-/// per widget with [`crate::Ui::set_tooltip`]; the platform layer shows one
-/// after the pointer rested on the widget for
-/// [`crate::theme::tooltip_delay_ms`] and hides it on movement, press or
-/// key.
+/// per widget with [`crate::Ui::set_tooltip`]; the tree shows one (a timer
+/// of [`crate::Ui::sync_tooltip`]) after the pointer rested on the widget
+/// for [`crate::theme::tooltip_delay_ms`] and hides it on movement, press
+/// or key.
 pub struct TooltipPanel {
     text: String,
     cache: Option<TextLayout>,

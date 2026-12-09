@@ -168,7 +168,24 @@ impl State {
         }
     }
 
+    /// Draw window `i` if it has damage, and keep the frame clock going:
+    /// a window whose widgets want another frame asks for a frame callback
+    /// even when nothing was drawn.
     pub(super) fn draw_win(&mut self, i: usize, qh: &QueueHandle<State>) {
+        self.commit_damage(i, qh);
+        let Some(win) = self.wins.get_mut(i) else {
+            return;
+        };
+        // A surface that never showed a buffer gets no callback.
+        if win.configured && !win.frame_pending && !win.buffers.is_empty() && win.ui.wants_frame() {
+            let wl = win.surf.wl().clone();
+            wl.frame(qh, FrameCallbackData(wl.clone()));
+            win.frame_pending = true;
+            wl.commit();
+        }
+    }
+
+    fn commit_damage(&mut self, i: usize, qh: &QueueHandle<State>) {
         let Some(win) = self.wins.get_mut(i) else {
             return;
         };
@@ -318,6 +335,7 @@ impl CompositorHandler for State {
     ) {
         if let Some(i) = self.win_at(surface) {
             self.wins[i].frame_pending = false;
+            self.wins[i].ui.frame(std::time::Instant::now());
             self.draw_win(i, qh);
         }
     }

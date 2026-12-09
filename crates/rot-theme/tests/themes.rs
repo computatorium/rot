@@ -252,6 +252,28 @@ fn override_precedence() {
     assert!(t.spacing.control_height > base.spacing.control_height);
     assert!(!t.motion.enabled);
     assert_eq!(t.motion.effective_duration_ms(), 0);
+    assert!(!t.motion.animates());
+
+    // Motion is configurable and bounded.
+    let ov: Overrides =
+        toml::from_str("motion_ms = 40\neasing = \"linear\"\nsweep_ms = 3000").unwrap();
+    let m = Tokens::resolve(&p, Mode::Dark, &ov).unwrap().motion;
+    assert_eq!((m.duration_ms, m.sweep_ms), (40, 3000));
+    assert_eq!(m.easing, rot_theme::Easing::Linear);
+    assert!(m.animates());
+    for bad in ["motion_ms = 0", "motion_ms = 501", "sweep_ms = 10"] {
+        let ov: Overrides = toml::from_str(bad).unwrap();
+        assert!(Tokens::resolve(&p, Mode::Dark, &ov).is_err(), "{bad}");
+    }
+    for e in [
+        rot_theme::Easing::Linear,
+        rot_theme::Easing::EaseOut,
+        rot_theme::Easing::EaseInOut,
+    ] {
+        assert_eq!((e.apply(0.0), e.apply(1.0)), (0.0, 1.0));
+        assert!(e.apply(0.5) > 0.0 && e.apply(0.5) <= 0.75);
+        assert_eq!(e.apply(f32::NAN), 0.0);
+    }
 
     // Bad input is an error, not silently ignored.
     assert!(toml::from_str::<Overrides>("accent = \"red\"").is_err());

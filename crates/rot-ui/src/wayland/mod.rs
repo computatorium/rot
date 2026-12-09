@@ -17,8 +17,11 @@
 //! - clipboard (wl_data_device) and primary selection, any MIME types;
 //! - text-input-v3 for input methods; AccessKit over AT-SPI.
 //!
-//! The loop blocks in `epoll` between events: no timers run unless a key
-//! repeats. After a batch of events, app events and requests settle for at
+//! The loop blocks in `epoll` between events. Its only timer is [`sched`]'s
+//! one deadline timer for the earliest `Ui` timer (tooltip delays, widget
+//! timers); animation runs on frame callbacks, which are requested only
+//! while a widget asked for a frame; with neither, the process sleeps. After
+//! a batch of events, app events and requests settle for at
 //! most 8 rounds; anything still pending continues from an idle callback.
 
 use std::any::Any;
@@ -73,8 +76,8 @@ use crate::widget::{CursorShape, Event, SurfaceRequest};
 
 use self::app::Single;
 use self::ime::ImePending;
-use self::popups::Tip;
 use self::protocols::{Proto, ScaleData};
+use self::sched::{Armed, TimerArm};
 use self::surface::output_id;
 use self::win::{Kind, Win, WinId};
 
@@ -88,6 +91,7 @@ mod dialogs;
 mod ime;
 mod popups;
 mod protocols;
+mod sched;
 mod seat;
 mod spec;
 mod surface;
@@ -153,7 +157,8 @@ pub struct State {
     ti_entered: bool,
     ti_state: Option<(String, usize, usize, [i32; 4])>,
     ime: ImePending,
-    tip: Option<Tip>,
+    /// The one deadline timer (see [`sched`]).
+    timer: TimerArm,
     /// `zwp_idle_inhibit_manager_v1`, when offered, and the inhibitors held
     /// (window id, inhibitor); `idle_logged`: the "not offered" line was
     /// printed.
@@ -262,7 +267,7 @@ pub fn run_multi(
         ti_entered: false,
         ti_state: None,
         ime: ImePending::default(),
-        tip: None,
+        timer: TimerArm::default(),
         idle_mgr: globals.bind(&qh, 1..=1, Proto).ok(),
         inhibitors: Vec::new(),
         idle_logged: false,
@@ -355,10 +360,11 @@ pub fn run_multi(
         .map_err(|e| anyhow::anyhow!("adding the Wayland source: {e}"))?;
     while !state.exit {
         // Pending idle work (see `schedule_pump`) must not wait for an event.
-        let timeout = state.idle_pump.then_some(Duration::ZERO);
+        let timeout = state.armed_sources().idle.then_some(Duration::ZERO);
         event_loop
             .dispatch(timeout, &mut state)
             .context("event loop")?;
+        rot_base::stats::count(rot_base::stats::Stat::Wakeups);
         state.after_dispatch(&qh);
         // Flush requests made outside Wayland callbacks.
         conn.flush().context("flushing to the compositor")?;
@@ -452,6 +458,7 @@ impl State {
         self.update_cursor();
         self.update_ime();
         self.draw_all(qh);
+        self.arm_timer();
         #[cfg(feature = "accessibility")]
         if let Some(i) = self.main_idx()
             && let Some(a) = &mut self.a11y
@@ -475,6 +482,30 @@ impl State {
             let qh = st.qh.clone();
             st.after_dispatch(&qh);
         });
+    }
+
+    /// Re-arm the one timer for the earliest deadline of any window.
+    fn arm_timer(&mut self) {
+        let want = self.wins.iter().filter_map(|w| w.ui.next_deadline()).min();
+        self.timer.sync(&self.handle, want, State::timer_fired);
+    }
+
+    /// The deadline timer expired: every window delivers what is due.
+    fn timer_fired(&mut self) {
+        self.timer.fired();
+        let now = std::time::Instant::now();
+        for w in &mut self.wins {
+            w.ui.fire_timers(now);
+        }
+    }
+
+    /// What keeps the process awake right now (core plan I7).
+    fn armed_sources(&self) -> Armed {
+        Armed {
+            timer: self.timer.is_armed(),
+            frames: self.wins.iter().filter(|w| w.frame_pending).count(),
+            idle: self.idle_pump,
+        }
     }
 
     /// Hand every window's pending events, requests and surface requests
@@ -502,6 +533,7 @@ impl State {
                         self.open_popup(qh, id, owner, spec);
                     }
                     SurfaceRequest::CloseChildren => self.close_children(id),
+                    SurfaceRequest::CloseTooltip => self.close_tooltips(id),
                     SurfaceRequest::ClosePopupsOf(owner) => self.close_popups_of(id, owner),
                     SurfaceRequest::PopupResult(r) => self.finish_popup(id, r),
                     SurfaceRequest::OpenDialog { id: did, spec } => {
@@ -603,9 +635,6 @@ impl State {
         let w = self.wins.remove(i);
         self.drop_videos_of(w.id);
         self.reg.remove_surface(SurfaceId::new(w.id));
-        if self.tip.as_ref().is_some_and(|t| t.win == w.id) {
-            self.hide_tooltip();
-        }
         if self.kbd_focus == Some(w.id) {
             self.kbd_focus = None;
         }

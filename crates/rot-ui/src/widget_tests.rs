@@ -45,7 +45,14 @@ fn progress_fill_extent_is_exact_and_indeterminate_sweeps() {
         assert_eq!(f.px(inner.x0 + w, y), c.sunken, "first empty px");
         assert_eq!(f.px(inner.x1 - 1, inner.y1 - 1), c.sunken);
         // Indeterminate: a quarter-width block; at phase 0.5 it is centred.
-        ui.update(p, |w| w.set_indeterminate(true) | w.set_phase(0.5));
+        ui.update(p, |w| w.set_indeterminate(true));
+        // Two frames 800 ms apart (half of the 1600 ms sweep) put the block
+        // at phase 0.5, whatever the frame rate in between.
+        let t0 = std::time::Instant::now();
+        ui.frame(t0);
+        ui.frame(t0 + Duration::from_millis(300));
+        ui.frame(t0 + Duration::from_millis(800));
+        assert!((ui.get(p).map(|w| w.phase()).unwrap_or(0.0) - 0.5).abs() < 1e-5);
         f.paint(&mut ui);
         let bw = inner.w() / 4;
         let x0 = inner.x0 - bw + (0.5 * (inner.w() + bw) as f32).round() as i32;
@@ -53,18 +60,6 @@ fn progress_fill_extent_is_exact_and_indeterminate_sweeps() {
         assert_eq!(f.px(x0, y), c.selection);
         assert_eq!(f.px(x0 + bw - 1, y), c.selection);
         assert_eq!(f.px(x0 + bw, y), c.sunken);
-        // Ticking is frame-independent: two half steps = one whole step.
-        let mut a = Progress::new().indeterminate(true);
-        let mut b = Progress::new().indeterminate(true);
-        a.tick(Duration::from_millis(400));
-        a.tick(Duration::from_millis(400));
-        b.tick(Duration::from_millis(800));
-        assert!((a.phase() - b.phase()).abs() < 1e-6);
-        assert!((b.phase() - 0.5).abs() < 1e-6);
-        assert!(
-            !Progress::new().tick(Duration::from_millis(16)),
-            "determinate"
-        );
         // Motion off: static stripes one `sm` apart.
         let mut t = theme::builtin_tokens();
         t.motion.enabled = false;
@@ -483,11 +478,9 @@ fn equal_values_cause_no_damage() {
     ui.update(s, |w| w.set_message("hi", Tone::Normal));
     f.paint(&mut ui);
     assert!(!ui.update(p, |w| w.set_value(0.5)));
-    assert!(!ui.update(p, |w| w.tick(Duration::from_millis(16))));
     assert!(!ui.update(m, |w| w.set_value(0.5)));
     assert!(!ui.update(s, |w| w.set_message("hi", Tone::Normal)));
     assert!(!ui.update(s, |w| w.set_progress(None)));
-    assert!(!ui.update(s, |w| w.tick(Duration::from_millis(16))));
     assert!(!ui.update(b, |w| w.set_value(vec!["a".into(), "b".into()])));
     assert!(!ui.update(sp, |w| w.set_range(None)));
     assert!(!ui.has_damage());

@@ -1,9 +1,5 @@
 //! xdg_popup surfaces: menus, combo lists and tooltips.
 
-use std::time::Duration;
-
-use sctk::reexports::calloop::RegistrationToken;
-use sctk::reexports::calloop::timer::{TimeoutAction, Timer};
 use sctk::reexports::client::{Connection, Proxy, QueueHandle};
 use sctk::reexports::protocols::xdg::shell::client::xdg_positioner;
 use sctk::shell::xdg::XdgPositioner;
@@ -12,9 +8,7 @@ use smithay_client_toolkit as sctk;
 
 use crate::geom::{Bounds, Damage};
 use crate::popup::{Adjust, IRect, PopupContent, PopupResult, PopupSpec, Side};
-use crate::theme::tooltip_delay_ms;
 use crate::widget::WidgetId;
-use crate::widgets::tooltip_popup;
 
 use super::State;
 use super::win::{Kind, Surf, Win, WinId};
@@ -99,16 +93,6 @@ impl PopupGeom {
             parent,
         })
     }
-}
-
-/// The tooltip being waited for or shown.
-pub(super) struct Tip {
-    pub(super) win: WinId,
-    pub(super) widget: WidgetId,
-    pub(super) text: String,
-    pub(super) anchor: Bounds,
-    pub(super) timer: Option<RegistrationToken>,
-    pub(super) shown: bool,
 }
 
 impl State {
@@ -351,79 +335,38 @@ impl State {
     }
 
     // ── tooltips ────────────────────────────────────────────────────────
+    //
+    // The delay and the popup request belong to each window's `Ui`
+    // (`Ui::sync_tooltip`); the platform only says where the pointer is.
 
-    /// Arm, keep or drop the tooltip for what the pointer rests on.
+    /// Arm, keep or drop each window's tooltip for what the pointer rests
+    /// on.
     pub(super) fn update_tooltip(&mut self) {
-        let want = if self.has_grab_popup() {
-            None
-        } else {
-            self.ptr_focus.and_then(|id| self.idx(id)).and_then(|i| {
-                let w = &self.wins[i];
-                w.ui.tooltip_target().map(|(wd, t, b)| (w.id, wd, t, b))
-            })
-        };
-        match want {
-            Some((win, widget, ref text, _))
-                if self
-                    .tip
-                    .as_ref()
-                    .is_some_and(|t| t.win == win && t.widget == widget && t.text == *text) => {}
-            Some((win, widget, text, anchor)) => {
-                self.hide_tooltip();
-                let ms = self
-                    .idx(win)
-                    .map_or(500, |i| tooltip_delay_ms(&self.wins[i].ui.theme().tokens));
-                let timer = self
-                    .handle
-                    .insert_source(
-                        Timer::from_duration(Duration::from_millis(u64::from(ms))),
-                        |_, _, st: &mut State| {
-                            st.tooltip_fire();
-                            TimeoutAction::Drop
-                        },
-                    )
-                    .ok();
-                self.tip = Some(Tip {
-                    win,
-                    widget,
-                    text,
-                    anchor,
-                    timer,
-                    shown: false,
-                });
-            }
-            None => self.hide_tooltip(),
+        let grabbed = self.has_grab_popup();
+        let at = self.ptr_focus;
+        for w in &mut self.wins {
+            w.ui.sync_tooltip(!grabbed && at == Some(w.id));
         }
     }
 
+    /// Hide every tooltip now (a press, a key, a menu opening).
     pub(super) fn hide_tooltip(&mut self) {
-        let Some(t) = self.tip.take() else { return };
-        if let Some(tok) = t.timer {
-            self.handle.remove(tok);
-        }
-        if t.shown {
-            let tips: Vec<WinId> = self
-                .wins
-                .iter()
-                .filter(|w| matches!(&w.kind, Kind::Popup(p) if p.tooltip))
-                .map(|w| w.id)
-                .collect();
-            for id in tips {
-                self.remove_tree(id);
-            }
+        for w in &mut self.wins {
+            w.ui.dismiss_tooltip();
         }
     }
 
-    pub(super) fn tooltip_fire(&mut self) {
-        let Some(t) = self.tip.as_mut() else { return };
-        t.timer = None;
-        if t.shown {
-            return;
+    /// Close the tooltip popups of window `parent`.
+    pub(super) fn close_tooltips(&mut self, parent: WinId) {
+        let tips: Vec<WinId> = self
+            .wins
+            .iter()
+            .filter(|w| matches!(&w.kind, Kind::Popup(p) if p.tooltip && p.parent == parent))
+            .map(|w| w.id)
+            .collect();
+        for id in tips {
+            self.remove_tree(id);
         }
-        t.shown = true;
-        let (win, widget, text, anchor) = (t.win, t.widget, t.text.clone(), t.anchor);
-        let qh = self.qh.clone();
-        self.open_popup(&qh, win, widget, tooltip_popup(&text, anchor));
     }
 }
 

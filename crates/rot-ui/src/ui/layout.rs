@@ -618,6 +618,7 @@ impl Ui {
     /// Run layout if anything changed. Nodes whose snapped box moved are
     /// damaged at their old and new position.
     pub fn layout(&mut self) {
+        self.flush_changed();
         self.sync_env();
         if !self.pending {
             if std::mem::take(&mut self.order_stale) {
@@ -832,6 +833,8 @@ impl Ui {
             repaint_rects: std::mem::take(&mut self.scratch_rects),
             relayout: false,
             focus_me: false,
+            frame: false,
+            timers: &mut self.timers,
         };
         Some((&mut n.widget, cx))
     }

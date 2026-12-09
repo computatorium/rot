@@ -40,6 +40,7 @@
 
 #[cfg(feature = "accessibility")]
 mod a11y;
+mod anim;
 mod clipboard;
 mod dialog;
 mod edit;
@@ -64,6 +65,7 @@ mod wayland;
 mod widget;
 mod widgets;
 
+pub use anim::Tween;
 pub use clipboard::{ClipData, TEXT_MIMES, pick_mime};
 pub use dialog::{
     BodyBuilder, ButtonRole, DialogBody, DialogButton, DialogId, DialogOut, DialogResult,
@@ -95,7 +97,7 @@ pub use surfaces::{OutputEvent, OutputId, OutputInfo, SurfaceId};
 pub use textarea::{Highlighter, Mark, TextArea, TextAreaOptions};
 pub use theme::SynRole;
 pub use theme::{Edge, Look, LookOverride, Metrics, Theme, Tone};
-pub use ui::{AccessDelta, AccessNode, Ui};
+pub use ui::{AccessDelta, AccessNode, FrameTime, TimerId, Ui};
 pub use video::{NativeSurface, VideoSurface};
 pub use waker::{JobFailed, Message, Waker};
 pub use wayland::{
@@ -111,12 +113,12 @@ pub use widget::{
 pub use widgets::{
     Breadcrumbs, Button, Cell, Checkbox, Column, ComboBox, ContextMenu, Expand, Icon, IconGrid,
     ItemKind, Label, LevelMeter, LineChart, List, ListRow, Menu, MenuBar, MenuItem, MenuNav,
-    MenuPanel, NavKey, NavOut, PROGRESS_CYCLE, Progress, ProgressState, RadioGroup,
-    SEARCH_THRESHOLD, ScrollBar, SearchField, Selection, Separator, SidebarStack, Slider, SortDir,
-    Sparkline, SpinBox, SpinModel, SplitPane, StatusBar, Switch, Table, TableModel, Tabs,
-    TextInput, ToolItem, Toolbar, TooltipPanel, Tree, TreeCells, TreeData, TreeNode, fill_px,
-    filter_items, frac_at, max_row_offset, next_sort, offset_for_row, resize_width, snap_to_step,
-    split_mnemonic, thumb_pos, visible_rows,
+    MenuPanel, NavKey, NavOut, Progress, ProgressState, RadioGroup, SEARCH_THRESHOLD, ScrollBar,
+    SearchField, Selection, Separator, SidebarStack, Slider, SortDir, Sparkline, SpinBox,
+    SpinModel, SplitPane, StatusBar, Switch, Table, TableModel, Tabs, TextInput, ToolItem, Toolbar,
+    TooltipPanel, Tree, TreeCells, TreeData, TreeNode, fill_px, filter_items, frac_at,
+    max_row_offset, next_sort, offset_for_row, resize_width, snap_to_step, split_mnemonic,
+    thumb_pos, visible_rows,
 };
 // Dates and colours.
 pub use widgets::{
@@ -140,6 +142,8 @@ mod core_tests;
 mod date_color_tests;
 #[cfg(test)]
 mod env_tests;
+#[cfg(test)]
+mod frame_tests;
 #[cfg(test)]
 mod gap_tests;
 #[cfg(test)]
