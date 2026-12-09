@@ -108,6 +108,10 @@ impl Wire<'_> {
         &self.st.globals
     }
 
+    pub fn shm(&self) -> sctk::shm::Shm {
+        sctk::shm::Shm::from(self.st.shm.wl_shm().clone())
+    }
+
     pub fn queue(&self) -> QueueHandle<State> {
         self.st.qh.clone()
     }

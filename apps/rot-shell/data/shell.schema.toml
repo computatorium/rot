@@ -341,3 +341,11 @@ unit = "%"
 default = 60
 label = "Width"
 help = "The width of the Alt+Tab window list as a share of the screen."
+
+[[key]]
+path = "switcher.previews"
+group = "switcher"
+type = "bool"
+default = true
+label = "Window previews"
+help = "Show a live picture of each window in the Alt+Tab list. Needs ext-image-copy-capture in the compositor."

@@ -10,6 +10,7 @@ mod notes;
 mod notify;
 mod notifyd;
 mod overlay;
+mod preview;
 mod proto;
 mod shell;
 mod sys;
@@ -47,6 +48,8 @@ pub enum Msg {
     Tick(u64),
 
     Wm(Box<wmlink::WmEvent>),
+
+    Thumb(u64, rot_ui::Image),
 
     System(Option<zbus::Connection>),
 

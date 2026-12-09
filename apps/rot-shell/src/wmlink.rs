@@ -16,6 +16,7 @@ pub struct WinInfo {
     pub id: u64,
     pub app_id: String,
     pub title: String,
+    pub identifier: String,
     pub floating: bool,
     pub fullscreen: bool,
     pub sticky: bool,

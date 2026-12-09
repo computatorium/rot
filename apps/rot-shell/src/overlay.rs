@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use rot_text::Elide;
 use rot_ui::{
     Align, Anchor, Button, ButtonStyle, Container, Edge, Extent, Icon, Id, KeyboardMode, Label,
@@ -185,14 +187,23 @@ impl IconNames {
     }
 }
 
-pub fn build_switcher(ui: &mut Ui, sw: &Switch, icons: &mut IconNames) {
+pub fn preview_box(m: &Metrics) -> f32 {
+    m.search_w - 2.0 * m.sm
+}
+
+pub fn build_switcher(
+    ui: &mut Ui,
+    sw: &Switch,
+    icons: &mut IconNames,
+    thumbs: &HashMap<u64, rot_ui::Image>,
+) {
     for child in ui.children(ui.root()).to_vec() {
         ui.remove(child);
     }
     frame_root(ui, Layout::row().wrap().pad(Space::Md).gap(Space::Sm));
-    let (icon, tile_w) = {
+    let (icon, tile_w, preview) = {
         let m = Metrics::from_tokens(&ui.theme().tokens);
-        (m.icon_lg, m.search_w)
+        (m.icon_lg, m.search_w, preview_box(&m))
     };
     let colors = ui.theme().tokens.colors.clone();
     let root = ui.root();
@@ -206,11 +217,11 @@ pub fn build_switcher(ui: &mut Ui, sw: &Switch, icons: &mut IconNames) {
                 .pad(Space::Sm)
                 .width(tile_w),
         );
-        ui.add(
-            tile,
-            Icon::named(icons.of(&w.app_id), icon),
-            Layout::default(),
-        );
+        let picture = match thumbs.get(&w.id) {
+            Some(img) => Icon::image(img.clone(), preview),
+            None => Icon::named(icons.of(&w.app_id), icon),
+        };
+        ui.add(tile, picture, Layout::default());
         let title = if w.title.is_empty() {
             w.app_id.clone()
         } else {

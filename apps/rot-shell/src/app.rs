@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -19,6 +20,7 @@ use crate::modules::{clock_text, format_has_seconds, next_wake, scroll_target};
 use crate::notes::{self, Notes};
 use crate::notify::{Pushed, REASON_CLOSED, REASON_DISMISSED, REASON_EXPIRED};
 use crate::overlay::{self, HistoryIds, IconNames, MenuSpot, OsdIds};
+use crate::preview::Job;
 use crate::proto::{Protos, Tracker};
 use crate::shell::Model;
 use crate::sys::{self, VolumeAction};
@@ -92,6 +94,8 @@ struct Shell {
     history: Option<HistorySurface>,
     history_dirty: bool,
     switcher: Option<SurfaceId>,
+    switch: Option<Switch>,
+    thumbs: HashMap<u64, rot_ui::Image>,
     icons: IconNames,
     osd: Option<OsdSurface>,
     osd_gen: u64,
@@ -147,6 +151,8 @@ pub fn run(read: rot_ui::standard::Config<Config>) -> Result<()> {
                 history: None,
                 history_dirty: false,
                 switcher: None,
+                switch: None,
+                thumbs: HashMap::new(),
                 icons: IconNames::default(),
                 osd: None,
                 osd_gen: 0,
@@ -479,6 +485,7 @@ impl Shell {
             }
             Msg::System(c) => self.system = c,
             Msg::Wm(ev) => self.wm_event(host, *ev),
+            Msg::Thumb(window, image) => self.thumb(host, window, image),
             Msg::OsdHide(g) => {
                 if g == self.osd_gen
                     && let Some(o) = self.osd.take()
@@ -1009,9 +1016,10 @@ impl Shell {
     }
 
     fn show_switcher(&mut self, host: &mut Host<'_>, s: &Switch) {
+        self.switch = Some(s.clone());
         if let Some(surface) = self.switcher {
             if let Some(ui) = host.ui(surface) {
-                overlay::build_switcher(ui, s, &mut self.icons);
+                overlay::build_switcher(ui, s, &mut self.icons, &self.thumbs);
             }
             return;
         }
@@ -1021,18 +1029,60 @@ impl Shell {
             .and_then(|n| Self::output_named(host, n))
             .map(|o| o.id);
         let mut ui = Ui::new(&self.tokens);
-        overlay::build_switcher(&mut ui, s, &mut self.icons);
+        overlay::build_switcher(&mut ui, s, &mut self.icons, &self.thumbs);
         let spec = WindowSpec::layer(
             "Rot window switcher",
             overlay::switcher_spec(&self.metrics(), &self.model.cfg.switcher),
         );
         match host.open(spec, output, ui) {
-            Ok(surface) => self.switcher = Some(surface),
+            Ok(surface) => {
+                self.switcher = Some(surface);
+                self.request_previews(host, s, output);
+            }
             Err(e) => eprintln!("rot-shell: cannot show the window switcher: {e:#}"),
         }
     }
 
+    fn request_previews(&self, host: &Host<'_>, s: &Switch, output: Option<OutputId>) {
+        let Some(p) = self
+            .proto
+            .as_ref()
+            .filter(|_| self.model.cfg.switcher.previews)
+        else {
+            return;
+        };
+        let scale = output
+            .and_then(|o| host.output(o))
+            .map_or(1, |o| o.scale.max(1));
+        let side = (overlay::preview_box(&self.metrics()) * scale as f32).ceil() as u32;
+        let jobs = s
+            .windows
+            .iter()
+            .filter(|w| !w.identifier.is_empty())
+            .map(|w| Job {
+                window: w.id,
+                identifier: w.identifier.clone(),
+            })
+            .collect();
+        p.previews.request(jobs, side);
+    }
+
+    fn thumb(&mut self, host: &mut Host<'_>, window: u64, image: rot_ui::Image) {
+        let (Some(surface), Some(s)) = (self.switcher, self.switch.as_ref()) else {
+            return;
+        };
+        self.thumbs.insert(window, image);
+        if let Some(ui) = host.ui(surface) {
+            overlay::build_switcher(ui, s, &mut self.icons, &self.thumbs);
+        }
+    }
+
     fn close_switcher(&mut self, host: &mut Host<'_>) {
+        if let Some(p) = &self.proto {
+            p.previews.close();
+        }
+        self.thumbs = HashMap::new();
+        self.switch = None;
         if let Some(surface) = self.switcher.take() {
             host.close(surface);
         }
@@ -1151,7 +1201,13 @@ impl MultiApp for Shell {
             self.model.uses(Module::Tags),
             self.model.uses(Module::Title) || self.model.uses(Module::Taskbar),
         );
-        self.proto = Tracker::bind(&mut host.wire(), waker.clone(), tags, title);
+        self.proto = Tracker::bind(
+            &mut host.wire(),
+            waker.clone(),
+            tags,
+            title,
+            self.model.cfg.switcher.previews,
+        );
         match ipc::serve(self.dnd.clone(), waker.clone()) {
             Ok(p) => self.socket = Some(p),
             Err(e) => eprintln!("rot-shell: control socket disabled: {e:#}"),
@@ -1244,6 +1300,11 @@ impl MultiApp for Shell {
         }
         if self.switcher == Some(surface) {
             self.switcher = None;
+            self.switch = None;
+            self.thumbs = HashMap::new();
+            if let Some(p) = &self.proto {
+                p.previews.close();
+            }
         }
         if self.osd.as_ref().is_some_and(|o| o.surface == surface) {
             self.osd = None;

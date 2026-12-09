@@ -67,6 +67,7 @@ pub struct Osd {
 #[serde(deny_unknown_fields, default)]
 pub struct Switcher {
     pub width: u32,
+    pub previews: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]

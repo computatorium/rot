@@ -20,6 +20,7 @@ use smithay_client_toolkit as sctk;
 
 use crate::Msg;
 use crate::modules::Ws;
+use crate::preview::Previews;
 
 pub struct WsMgrData;
 pub struct WsGroupData;
@@ -141,7 +142,10 @@ impl Live {
     }
 }
 
-pub struct Tracker(RefCell<Live>);
+pub struct Tracker {
+    live: RefCell<Live>,
+    pub previews: Previews,
+}
 
 impl Tracker {
     pub fn bind(
@@ -149,6 +153,7 @@ impl Tracker {
         waker: Waker,
         want_tags: bool,
         want_title: bool,
+        want_previews: bool,
     ) -> Option<Rc<Tracker>> {
         let qh = wire.queue();
         let live = Live {
@@ -158,7 +163,7 @@ impl Tracker {
             top_mgr: want_title
                 .then(|| wire.globals().bind(&qh, 1..=3, TopMgrData).ok())
                 .flatten(),
-            tx: Some(waker),
+            tx: Some(waker.clone()),
             ..Live::default()
         };
         if want_tags && live.ws_mgr.is_none() {
@@ -169,16 +174,21 @@ impl Tracker {
                 "rot-shell: title module hidden: the compositor has no wlr-foreign-toplevel-management"
             );
         }
-        if live.ws_mgr.is_none() && live.top_mgr.is_none() {
+        let previews = Previews::bind(wire, waker.clone());
+        if live.ws_mgr.is_none() && live.top_mgr.is_none() && !(want_previews && previews.enabled())
+        {
             return None;
         }
-        let me = Rc::new(Tracker(RefCell::new(live)));
+        let me = Rc::new(Tracker {
+            live: RefCell::new(live),
+            previews,
+        });
         wire.set_extra(me.clone());
         Some(me)
     }
 
     pub fn task_click(&self, output: &str, windows: &[usize], seat: Option<&WlSeat>) {
-        let l = self.0.borrow();
+        let l = self.live.borrow();
         let Some(o) = l.keys.iter().find(|(_, k)| k == output).map(|(o, _)| o) else {
             return;
         };
@@ -201,7 +211,7 @@ impl Tracker {
     }
 
     pub fn close_window(&self, output: &str, index: usize) {
-        let l = self.0.borrow();
+        let l = self.live.borrow();
         let Some(o) = l.keys.iter().find(|(_, k)| k == output).map(|(o, _)| o) else {
             return;
         };
@@ -211,13 +221,13 @@ impl Tracker {
     }
 
     pub fn outputs_changed(&self, keys: Vec<(WlOutput, String)>) {
-        let mut l = self.0.borrow_mut();
+        let mut l = self.live.borrow_mut();
         l.keys = keys;
         l.publish();
     }
 
     pub fn activate(&self, output: &str, index: usize) {
-        let l = self.0.borrow();
+        let l = self.live.borrow();
         let found = l.keys.iter().find(|(_, k)| k == output).map(|(o, _)| o);
         if let Some(o) = found
             && let Some(h) = l.output_workspaces(o).0.get(index)
@@ -240,7 +250,7 @@ impl Dispatch2<ExtWorkspaceManagerV1, WlState> for WsMgrData {
         let Some(shared) = st.extra::<Tracker>() else {
             return;
         };
-        let mut live = shared.0.borrow_mut();
+        let mut live = shared.live.borrow_mut();
         let p = &mut *live;
         p.keys = keys;
         match e {
@@ -285,7 +295,7 @@ impl Dispatch2<ExtWorkspaceGroupHandleV1, WlState> for WsGroupData {
         let Some(shared) = st.extra::<Tracker>() else {
             return;
         };
-        let mut live = shared.0.borrow_mut();
+        let mut live = shared.live.borrow_mut();
         let p = &mut *live;
         p.keys = keys;
         let Some(g) = p.groups.iter_mut().find(|g| &g.handle == h) else {
@@ -318,7 +328,7 @@ impl Dispatch2<ExtWorkspaceHandleV1, WlState> for WsData {
         let Some(shared) = st.extra::<Tracker>() else {
             return;
         };
-        let mut live = shared.0.borrow_mut();
+        let mut live = shared.live.borrow_mut();
         let p = &mut *live;
         p.keys = keys;
         let Some(w) = p.workspaces.iter_mut().find(|w| &w.handle == h) else {
@@ -364,7 +374,7 @@ impl Dispatch2<ZwlrForeignToplevelManagerV1, WlState> for TopMgrData {
         let Some(shared) = st.extra::<Tracker>() else {
             return;
         };
-        let mut live = shared.0.borrow_mut();
+        let mut live = shared.live.borrow_mut();
         let p = &mut *live;
         match e {
             top_mgr::Event::Toplevel { toplevel } => p.tops.push(Top {
@@ -402,7 +412,7 @@ impl Dispatch2<ZwlrForeignToplevelHandleV1, WlState> for TopData {
         let Some(shared) = st.extra::<Tracker>() else {
             return;
         };
-        let mut live = shared.0.borrow_mut();
+        let mut live = shared.live.borrow_mut();
         let p = &mut *live;
         p.keys = keys;
         let Some(t) = p.tops.iter_mut().find(|t| &t.handle == h) else {

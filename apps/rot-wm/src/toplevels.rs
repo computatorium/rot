@@ -63,6 +63,14 @@ impl Toplevels {
         h.user_data().get::<WindowId>().copied()
     }
 
+    pub fn identifier(&self, id: WindowId) -> Option<String> {
+        self.entries
+            .get(&id)?
+            .ext
+            .as_ref()
+            .map(ForeignToplevelHandle::identifier)
+    }
+
     pub fn window_removed(&mut self, id: WindowId) {
         if let Some(e) = self.entries.remove(&id) {
             if let Some(h) = e.ext {

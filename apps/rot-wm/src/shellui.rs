@@ -134,6 +134,7 @@ impl Rot {
                         "id": id.0,
                         "app_id": w.app_id,
                         "title": w.title,
+                        "identifier": self.c.toplevels.identifier(*id).unwrap_or_default(),
                         "minimized": w.minimized.is_some(),
                     })
                 })
