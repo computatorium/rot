@@ -5,6 +5,7 @@ mod config;
 mod dialogs;
 mod generate;
 mod import;
+mod kdbx;
 mod keypage;
 mod keys;
 mod model;

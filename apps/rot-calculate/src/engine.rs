@@ -153,6 +153,10 @@ impl Engine {
         syntax::parse(text, &|n| self.is_function(n))
     }
 
+    pub fn unit_rows(&self) -> Vec<crate::units::UnitRow> {
+        self.units.rows()
+    }
+
     pub fn names(&self) -> Vec<String> {
         let mut out: Vec<String> = FUNCTIONS.iter().map(|s| (*s).to_string()).collect();
         out.extend(NAMES.iter().map(|s| (*s).to_string()));

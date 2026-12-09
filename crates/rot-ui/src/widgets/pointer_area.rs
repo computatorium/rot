@@ -26,6 +26,10 @@ pub enum PointerEvent {
         steps120_x: i32,
         steps120_y: i32,
     },
+    Move {
+        x: f32,
+        y: f32,
+    },
     Enter,
     Leave,
 }
@@ -102,6 +106,7 @@ impl Widget for PointerArea {
                 },
                 true,
             ),
+            Input::PointerMove { x, y } => (PointerEvent::Move { x, y }, false),
             Input::PointerEnter => (PointerEvent::Enter, false),
             Input::PointerLeave => (PointerEvent::Leave, false),
             _ => return false,

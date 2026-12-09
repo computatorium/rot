@@ -11,6 +11,7 @@ use crate::app::{Pending, Secrets, Tbl};
 use crate::dialogs;
 use crate::keys::{self, GpgKey, GpgParams, SshKey, SshParams, SshState};
 use crate::model::{TextRows, key_of, set_rows};
+use crate::service::{NewItem, Req};
 
 pub enum Reload {
     Ssh,
@@ -23,6 +24,7 @@ pub enum Work {
     Done(String, Reload),
     Failed(String),
     Public(Result<Vec<u8>, String>),
+    Import(Result<Vec<NewItem>, String>),
 }
 
 pub struct KeysPage {
@@ -167,7 +169,7 @@ fn expires(e: Option<i64>) -> String {
 }
 
 impl Secrets {
-    fn job(&mut self, ui: &mut Ui, f: impl FnOnce() -> Work + Send + 'static) {
+    pub(crate) fn job(&mut self, ui: &mut Ui, f: impl FnOnce() -> Work + Send + 'static) {
         let started = self.waker.as_ref().map(|w| w.spawn_job("secrets-keys", f));
         if let Some(Err(e)) = started {
             self.problem(ui, format!("Cannot start a worker thread: {e}"));
@@ -319,6 +321,8 @@ impl Secrets {
                 self.copy_plain(ui, text, "the public key");
             }
             Work::Public(Err(e)) => self.problem(ui, e),
+            Work::Import(Ok(items)) => self.send(ui, Req::Import(items)),
+            Work::Import(Err(e)) => self.problem(ui, format!("Importing failed: {e}")),
         }
     }
 
@@ -349,10 +353,11 @@ impl Secrets {
             }
             "key.import" => {
                 if ssh {
-                    self.say(
-                        ui,
-                        "To import an SSH key, copy its files into ~/.ssh and refresh.",
-                    );
+                    let d = FileDialog::open()
+                        .title("Import an SSH key")
+                        .filter("All files", &["*"]);
+                    let id = ui.open_file_dialog(d);
+                    self.tag(id, Pending::SshImport);
                 } else {
                     let d = FileDialog::open()
                         .title("Import OpenPGP keys")
@@ -483,6 +488,16 @@ impl Secrets {
             Pending::SshAgent(path) if r.is(dialogs::OK) => {
                 let pass = Secret::new(r.take_text(dialogs::SECRET).unwrap_or_default());
                 self.add_to_agent(ui, path, pass);
+            }
+            Pending::SshImport if r.is(FILE_OK) => {
+                if let Some(file) = r.paths().into_iter().next() {
+                    self.job(ui, move || match keys::import_ssh(&file) {
+                        Ok(name) => {
+                            Work::Done(format!("Imported {name} into ~/.ssh."), Reload::Ssh)
+                        }
+                        Err(e) => Work::Failed(e),
+                    });
+                }
             }
             Pending::GpgImport if r.is(FILE_OK) => {
                 if let Some(file) = r.paths().into_iter().next() {

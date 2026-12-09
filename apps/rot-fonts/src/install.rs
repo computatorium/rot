@@ -120,3 +120,37 @@ pub fn remove(path: &Path) -> Result<()> {
     }
     Ok(())
 }
+
+fn reject_file() -> Result<PathBuf> {
+    Ok(rot_sys::fsutil::xdg_config_home()?.join("fontconfig/conf.d/70-rot-fonts.conf"))
+}
+
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+pub fn write_rejects(paths: &[PathBuf]) -> Result<()> {
+    let file = reject_file()?;
+    if paths.is_empty() {
+        return match std::fs::remove_file(&file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                Err(e).with_context(|| format!("cannot remove {}", file.display()))
+            }
+            _ => Ok(()),
+        };
+    }
+    let mut out = String::from(
+        "<?xml version=\"1.0\"?>\n<!DOCTYPE fontconfig SYSTEM \"urn:fontconfig:fonts.dtd\">\n<fontconfig>\n  <selectfont>\n    <rejectfont>\n",
+    );
+    for p in paths {
+        out.push_str(&format!(
+            "      <glob>{}</glob>\n",
+            escape(&p.to_string_lossy())
+        ));
+    }
+    out.push_str("    </rejectfont>\n  </selectfont>\n</fontconfig>\n");
+    rot_sys::fsutil::atomic_write(&file, out.as_bytes(), 0o644)
+        .with_context(|| format!("writing {}", file.display()))
+}

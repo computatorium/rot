@@ -265,6 +265,7 @@ struct Engine {
     id: u64,
     path: PathBuf,
     doc: Doc,
+    converted: bool,
     waker: Waker,
 }
 
@@ -368,7 +369,9 @@ fn to_image(pix: &Pixmap) -> Option<Image> {
 
 fn run(id: u64, path: &Path, rx: &Receiver<Request>, waker: &Waker, epoch: &AtomicU64) {
     let send = |body: Body| waker.send(Reply { doc: id, body });
-    let doc = match open(path) {
+    let converted = crate::convert::needs_conversion(path);
+    let opened = crate::convert::to_pdf(path).and_then(|p| open(&p));
+    let doc = match opened {
         Ok(d) => d,
         Err(e) => {
             send(Body::Failed(e));
@@ -379,6 +382,7 @@ fn run(id: u64, path: &Path, rx: &Receiver<Request>, waker: &Waker, epoch: &Atom
         id,
         path: path.to_path_buf(),
         doc,
+        converted,
         waker: waker.clone(),
     };
     let mut ready = false;
@@ -489,7 +493,7 @@ impl Engine {
         let info = Info {
             pages,
             reflowable: d.is_reflowable().unwrap_or(false),
-            pdf: d.is_pdf(),
+            pdf: d.is_pdf() && !self.converted,
             meta,
             outline,
             first,

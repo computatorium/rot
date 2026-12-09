@@ -12,6 +12,10 @@ title = "Preview"
 id = "characters"
 title = "Characters"
 
+[[group]]
+id = "families"
+title = "Families"
+
 [[key]]
 path = "fonts.sample"
 group = "preview"
@@ -50,6 +54,22 @@ unit = "px"
 default = 48
 label = "Character cell size"
 help = "The size of each cell in the character grid."
+
+[[key]]
+path = "fonts.disabled"
+group = "families"
+type = "list"
+item = { type = "string" }
+default = []
+label = "Disabled families"
+help = "Font families hidden from every application through a fontconfig rejectfont file. Use Disable family in the File menu to change this."
+
+[[command]]
+name = "toggle_enabled"
+chord = ""
+scope = "focused"
+label = "Disable or enable the family"
+menu = "File"
 
 [[command]]
 name = "install"

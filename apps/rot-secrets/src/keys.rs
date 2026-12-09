@@ -225,6 +225,54 @@ pub fn generate_ssh(p: SshParams) -> Result<PathBuf, String> {
     Ok(private)
 }
 
+fn ssh_import_name(file: &Path) -> Result<String, String> {
+    let name = file
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.starts_with('.'))
+        .ok_or_else(|| "The file has no usable name.".to_string())?;
+    Ok(name.to_string())
+}
+
+pub fn import_ssh(file: &Path) -> Result<String, String> {
+    let name = ssh_import_name(file)?;
+    let bytes = Zeroizing::new(
+        rot_sys::fsutil::read_bytes_capped(file, 1 << 20).map_err(|e| format!("{e:#}"))?,
+    );
+    let text = String::from_utf8_lossy(&bytes);
+    let private = text.contains("PRIVATE KEY-----");
+    let public = !private
+        && ["ssh-", "ecdsa-", "sk-"]
+            .iter()
+            .any(|p| text.trim_start().starts_with(p));
+    if !private && !public {
+        return Err(format!("{name} is not an SSH key."));
+    }
+    let dir = ssh_dir()?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let target = dir.join(&name);
+    if target.exists() {
+        return Err(format!("{} already exists.", target.display()));
+    }
+    let mode = if private { 0o600 } else { 0o644 };
+    rot_sys::fsutil::atomic_write(&target, &bytes, mode).map_err(|e| format!("{e:#}"))?;
+    if private {
+        let mut companion = file.as_os_str().to_owned();
+        companion.push(".pub");
+        let companion = PathBuf::from(companion);
+        let mut copy = target.as_os_str().to_owned();
+        copy.push(".pub");
+        let copy = PathBuf::from(copy);
+        if companion.is_file()
+            && !copy.exists()
+            && let Ok(b) = rot_sys::fsutil::read_bytes_capped(&companion, 1 << 20)
+        {
+            rot_sys::fsutil::atomic_write(&copy, &b, 0o644).map_err(|e| format!("{e:#}"))?;
+        }
+    }
+    Ok(name)
+}
+
 pub fn agent_add(private: &Path, passphrase: &Secret, seconds: u32) -> Result<(), String> {
     let mut cmd = tool("ssh-add")?;
     if seconds > 0 {

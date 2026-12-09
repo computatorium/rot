@@ -17,6 +17,7 @@ pub struct Fonts {
     pub size: u32,
     pub mode: String,
     pub cell_px: u32,
+    pub disabled: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

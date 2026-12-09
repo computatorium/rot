@@ -35,6 +35,7 @@ pub struct Metrics {
     pub names_h: f32,
     pub number_h: f32,
     pub chip_h: f32,
+    pub spin_w: f32,
     pub swatch_w: f32,
 
     pub header_h: f32,
@@ -86,6 +87,7 @@ impl Metrics {
             names_h: whole(control_h * 0.8),
             number_h: whole(control_h * 0.9),
             chip_h: whole(control_h * 0.7),
+            spin_w: control_h * 0.7,
             swatch_w: whole(control_h * 1.5),
             header_h: f32::from(s.control_height.saturating_sub(s.sm)),
             toolbar_h: f32::from(s.control_height + 2 * s.xs),

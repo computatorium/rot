@@ -206,6 +206,7 @@ package_rot-image() {
   pkgdesc='Rot Image: picture viewer with browsing, slideshow and light editing'
   depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data inter-font xdg-utils shared-mime-info libheif dav1d lcms2)
   optdepends=('rot-explorer: Show in Explorer'
+              'libjpeg-turbo: lossless JPEG rotate and flip (jpegtran)'
               'orca: screen reader (rot-image exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
   _rot_ui_app rot-image Image
@@ -216,6 +217,8 @@ package_rot-reader() {
   license=(AGPL-3.0-or-later)
   depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data inter-font xdg-utils shared-mime-info)
   optdepends=('cups: printing (lp)'
+              'djvulibre: DjVu documents (ddjvu)'
+              'ghostscript: PostScript documents (gs)'
               'rot-explorer: Show in Explorer'
               'orca: screen reader (rot-reader exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
@@ -254,7 +257,8 @@ package_rot-calculate() {
 package_rot-calendar() {
   pkgdesc='Rot Calendar: day, week, month, year and agenda views, recurring events, reminders and iCalendar import and export'
   depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data inter-font dbus systemd tzdata)
-  optdepends=('orca: screen reader (rot-calendar exports AT-SPI via AccessKit)')
+  optdepends=('curl: CalDAV sync'
+              'orca: screen reader (rot-calendar exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
   _rot_ui_app rot-calendar Calendar
   install -Dm644 apps/rot-calendar/data/rot-calendar-reminders.service -t "$pkgdir/usr/lib/systemd/user"

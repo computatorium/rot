@@ -46,6 +46,9 @@ pub enum Pending {
     DeleteKeyring(String),
     Generator(bool),
     ImportFile,
+    ImportKdbx,
+    KdbxPassword(PathBuf),
+    SshImport,
     SshGenerate,
     GpgGenerate,
     SshAgent(PathBuf),
@@ -363,7 +366,7 @@ impl Secrets {
         self.tag(id, p);
     }
 
-    fn send(&mut self, ui: &mut Ui, req: Req) {
+    pub(crate) fn send(&mut self, ui: &mut Ui, req: Req) {
         let ok = self.service.as_ref().is_some_and(|s| s.send(req));
         if !ok {
             self.problem(ui, "The Secret Service worker is not running.");
@@ -902,6 +905,19 @@ impl Secrets {
         self.tag(id, Pending::ImportFile);
     }
 
+    fn import_kdbx(&mut self, ui: &mut Ui) {
+        if self.unlocked().is_empty() {
+            self.say(ui, "Unlock a keyring first.");
+            return;
+        }
+        let d = FileDialog::open()
+            .title("Import KeePass database")
+            .filter("KeePass databases", &["*.kdbx", "*.kdb"])
+            .filter("All files", &["*"]);
+        let id = ui.open_file_dialog(d);
+        self.tag(id, Pending::ImportKdbx);
+    }
+
     fn import_target(&self) -> Option<String> {
         self.ring
             .clone()
@@ -983,6 +999,7 @@ impl Secrets {
             }
             "generate" => self.generator(ui, false),
             "import_csv" => self.import_csv(ui),
+            "import_kdbx" => self.import_kdbx(ui),
             "lock" => self.lock_toggle(ui),
             "lock_all" => self.lock_all(ui),
             other => self.keys_command(ui, other),
@@ -1183,6 +1200,34 @@ impl Secrets {
                     self.import_file(ui, r.paths().into_iter().next());
                 }
             }
+            Pending::ImportKdbx => {
+                if r.is(rot_ui::FILE_OK)
+                    && let Some(file) = r.paths().into_iter().next()
+                {
+                    let name = file
+                        .file_name()
+                        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                    let spec = dialogs::passphrase(
+                        "Import KeePass database",
+                        &format!("Enter the master password of {name}."),
+                        false,
+                        "Import",
+                    );
+                    self.open(ui, spec, Pending::KdbxPassword(file));
+                }
+            }
+            Pending::KdbxPassword(file) => {
+                if r.is(dialogs::OK)
+                    && let Some(target) = self.import_target()
+                {
+                    let password =
+                        zeroize::Zeroizing::new(r.take_text(dialogs::SECRET).unwrap_or_default());
+                    self.say(ui, "Reading the KeePass database\u{2026}");
+                    self.job(ui, move || {
+                        Work::Import(crate::kdbx::read(&file, &password, &target))
+                    });
+                }
+            }
             other => self.keys_dialog(ui, other, r),
         }
     }
@@ -1375,6 +1420,7 @@ fn menu_bar() -> rot_ui::MenuBar {
             MenuItem::new("New &keyring", "new_keyring"),
             MenuItem::separator(),
             MenuItem::new("&Import CSV", "import_csv"),
+            MenuItem::new("Import &KeePass database", "import_kdbx"),
         ],
         edit: vec![
             MenuItem::new("Copy &secret", "copy_secret"),

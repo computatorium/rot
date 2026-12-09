@@ -10,7 +10,7 @@ use std::time::Duration;
 use rot_base::Lru;
 use rot_codec::Frame;
 use rot_core::fmt;
-use rot_core::watch::Batch;
+use rot_core::watch::{self, Batch, Guard};
 use rot_desktop::Entry as AppEntry;
 use rot_desktop::mime::{Associations, MimeDb};
 use rot_desktop::thumbs::{self, Size};
@@ -30,7 +30,6 @@ use crate::edit::{self, Op, Session};
 use crate::folder::{Entry, Folder, Sort, Source, scan};
 use crate::load::{self, Loaded};
 use crate::strip::Strip;
-use crate::watch::{self, Watcher};
 use rot_core::config::{LayerTexts, Loaded as ConfigLoaded};
 use rot_ui::standard::{Component, problem_line};
 
@@ -215,7 +214,7 @@ pub struct Viewer {
     cache: Lru<u64, Arc<Loaded>>,
     inflight: HashSet<u64>,
     rev: u64,
-    watcher: Option<Watcher>,
+    watcher: Option<Guard>,
 
     anim_token: u64,
     paused: bool,
@@ -592,9 +591,12 @@ impl Viewer {
             Source::Dir(dir) => {
                 if let Some(w) = self.waker.clone() {
                     let sink = w.clone();
-                    self.watcher =
-                        watch::watch(&dir, move |batch| sink.send(Msg::Changes { rev, batch }))
-                            .ok();
+                    self.watcher = watch::watch_batched(
+                        "rot-image-watch",
+                        std::slice::from_ref(&dir),
+                        move |batch| sink.send(Msg::Changes { rev, batch }),
+                    )
+                    .ok();
                 }
                 if let Some(first) = initial.as_ref()
                     && let Some(e) = Entry::probe(first)
@@ -1553,11 +1555,18 @@ impl Viewer {
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         let summary = s.summary();
         let path = s.path.clone();
+        let lossless = edit::lossless(&path, &path, &s.ops);
         let mut m =
             MessageDialog::confirm("Save changes", format!("Overwrite {name}?"), "Overwrite")
-                .change(format!("Edits: {summary}"))
-                .change("The picture is encoded again; EXIF and other metadata are not kept.");
-        if matches!(edit::target_format(&path), Ok(rot_codec::Format::Jpeg)) {
+                .change(format!("Edits: {summary}"));
+        m = if lossless {
+            m.change(
+                "The JPEG is transformed without re-encoding; EXIF and other metadata are kept.",
+            )
+        } else {
+            m.change("The picture is encoded again; EXIF and other metadata are not kept.")
+        };
+        if !lossless && matches!(edit::target_format(&path), Ok(rot_codec::Format::Jpeg)) {
             m = m.change(format!("JPEG quality {}", self.cfg.image.jpeg_quality));
         }
         ui.open_dialog_tagged(m.spec(), Tag::Save(path));
@@ -1566,13 +1575,16 @@ impl Viewer {
     fn write(&mut self, ui: &mut Ui, path: PathBuf, then: Then) {
         let Some(s) = &self.session else { return };
         let frame = s.current.clone();
+        let source = s.path.clone();
+        let ops = s.ops.clone();
         let quality = self.cfg.image.jpeg_quality;
         let target = path.clone();
         self.say(ui, format!("Saving {}\u{2026}", path.display()));
         self.spawn(ui, "save", move || Msg::Saved {
             path: target.clone(),
             then,
-            result: edit::save(&target, &frame, quality).map_err(|e| format!("{e:#}")),
+            result: edit::save(&source, &target, &ops, &frame, quality)
+                .map_err(|e| format!("{e:#}")),
         });
     }
 

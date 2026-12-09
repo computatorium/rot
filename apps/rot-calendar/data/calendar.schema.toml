@@ -9,6 +9,10 @@ id = "display"
 title = "Display"
 
 [[group]]
+id = "sync"
+title = "Synchronisation"
+
+[[group]]
 id = "events"
 title = "Events and reminders"
 
@@ -16,7 +20,7 @@ title = "Events and reminders"
 path = "calendar.view"
 group = "display"
 type = "choice"
-choices = [["day", "Day"], ["week", "Week"], ["month", "Month"], ["year", "Year"], ["agenda", "Agenda"]]
+choices = [["day", "Day"], ["week", "Week"], ["month", "Month"], ["year", "Year"], ["agenda", "Agenda"], ["tasks", "Tasks"]]
 default = "month"
 label = "Start view"
 help = "The view that opens first."
@@ -48,6 +52,17 @@ unit = "h"
 default = 8
 label = "First hour in view"
 help = "The hour scrolled into view when the day and week views open."
+
+[[key]]
+path = "calendar.sync_minutes"
+group = "sync"
+type = "int"
+min = 0
+max = 1440
+unit = "min"
+default = 15
+label = "Sync every"
+help = "How often CalDAV accounts are synchronised while the window is open. 0 syncs only on request."
 
 [[key]]
 path = "calendar.agenda_days"
@@ -236,3 +251,45 @@ chord = "Ctrl+5"
 scope = "global"
 label = "Agenda view"
 menu = "View"
+
+[[command]]
+name = "sync"
+chord = "Ctrl+Shift+S"
+scope = "global"
+label = "Sync CalDAV accounts"
+menu = "Sync"
+
+[[command]]
+name = "add_account"
+chord = ""
+scope = "global"
+label = "Add a CalDAV account"
+menu = "Sync"
+
+[[command]]
+name = "remove_account"
+chord = ""
+scope = "global"
+label = "Remove a CalDAV account"
+menu = "Sync"
+
+[[command]]
+name = "view.tasks"
+chord = "Ctrl+6"
+scope = "global"
+label = "Tasks view"
+menu = "View"
+
+[[command]]
+name = "new_task"
+chord = "Ctrl+Shift+N"
+scope = "global"
+label = "New task"
+menu = "File"
+
+[[command]]
+name = "toggle_task"
+chord = "Ctrl+D"
+scope = "global"
+label = "Complete or reopen the task"
+menu = "Edit"

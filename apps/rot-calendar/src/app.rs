@@ -7,6 +7,7 @@ use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use rot_core::config::{LayerTexts, Loaded as ConfigLoaded};
 use rot_core::locale::{self, CivilDate, DateStyle, Weekday};
+use rot_core::watch;
 use rot_ui::standard::{Component, problem_line};
 use rot_ui::{
     Align, App, ButtonRole, Canvas, Cell, Checkbox, ColorButton, Column, ComboBox, Container,
@@ -18,12 +19,14 @@ use rot_ui::{
 };
 
 use crate::Start;
+use crate::caldav::{self, Account, Report};
 use crate::config::Config;
 use crate::editor::{self, Out};
 use crate::model::{
     Form, Item, Occ, Status, item_occurrences, local_tzid, midnight, new_uid, plus_days,
 };
 use crate::store::{self, Calendar as Cal};
+use crate::tasks::{self, PRIORITIES, Task, TaskForm};
 use crate::timegrid::{self, ACT_DONE, Action, Data, Entry, TimeGrid, first_of_week};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,14 +36,16 @@ enum View {
     Month,
     Year,
     Agenda,
+    Tasks,
 }
 
-const VIEWS: [(View, &str, &str); 5] = [
+const VIEWS: [(View, &str, &str); 6] = [
     (View::Day, "day", "Day"),
     (View::Week, "week", "Week"),
     (View::Month, "month", "Month"),
     (View::Year, "year", "Year"),
     (View::Agenda, "agenda", "Agenda"),
+    (View::Tasks, "tasks", "Tasks"),
 ];
 
 impl View {
@@ -54,6 +59,13 @@ impl View {
 
 struct Tick;
 struct StoreChanged;
+struct SyncTick;
+struct SyncDone(Result<Report, String>);
+
+struct StoreLoaded {
+    generation: u64,
+    result: Result<store::Loaded, String>,
+}
 
 #[derive(Clone, Debug)]
 enum Target {
@@ -92,6 +104,10 @@ enum Pending {
     DeleteCalendar(usize),
     Goto,
     Import(Vec<Item>),
+    Task(Option<(usize, usize)>),
+    AddAccount,
+    RemoveAccount,
+    DeleteTask(usize, usize),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -137,6 +153,42 @@ impl TableModel for AgendaModel {
     }
 }
 
+struct TaskRow {
+    key: u64,
+    done: bool,
+    title: String,
+    due: String,
+    priority: &'static str,
+    calendar: String,
+}
+
+#[derive(Default)]
+struct TaskModel {
+    rows: Vec<TaskRow>,
+}
+
+impl TableModel for TaskModel {
+    fn len(&self) -> usize {
+        self.rows.len()
+    }
+    fn key(&self, row: usize) -> u64 {
+        self.rows.get(row).map_or(0, |r| r.key)
+    }
+    fn cell(&self, row: usize, column: usize) -> Cell<'_> {
+        let Some(r) = self.rows.get(row) else {
+            return Cell::text("");
+        };
+        let c = match column {
+            0 => Cell::text(if r.done { "\u{2713}" } else { "" }),
+            1 => Cell::text(&r.title).bold(!r.done),
+            2 => Cell::text(&r.due),
+            3 => Cell::text(r.priority),
+            _ => Cell::text(&r.calendar),
+        };
+        if r.done { c.muted() } else { c }
+    }
+}
+
 struct CalRow {
     check: Id<Checkbox>,
     color: Id<ColorButton>,
@@ -168,8 +220,15 @@ pub struct Calendar {
     year_box: Id<Container>,
     years: Vec<Id<DateGrid>>,
     agenda: Id<Table<AgendaModel>>,
+    tasks: Id<Table<TaskModel>>,
+    task_list: Vec<Task>,
     status: Id<StatusBar>,
     problems: usize,
+    load_gen: u64,
+    accounts: Vec<Account>,
+    syncing: bool,
+    watcher: Option<watch::Guard>,
+    watched: Vec<PathBuf>,
 }
 
 fn cd(d: Date) -> CivilDate {
@@ -214,6 +273,7 @@ fn menu_bar() -> MenuBar {
     rot_ui::standard_menu_bar(MenuSpec {
         file: vec![
             MenuItem::new("&New event\u{2026}", "new_event"),
+            MenuItem::new("New &task\u{2026}", "new_task"),
             MenuItem::new("New &calendar\u{2026}", "new_calendar"),
             MenuItem::new("Edit c&alendar\u{2026}", "edit_calendar"),
             MenuItem::new("Delete cal&endar\u{2026}", "delete_calendar"),
@@ -224,6 +284,7 @@ fn menu_bar() -> MenuBar {
         edit: vec![
             MenuItem::new("&Edit event\u{2026}", "edit"),
             MenuItem::new("&Delete event\u{2026}", "delete"),
+            MenuItem::new("&Complete or reopen task", "toggle_task"),
             MenuItem::separator(),
             MenuItem::new("&Search", "find"),
         ],
@@ -233,19 +294,31 @@ fn menu_bar() -> MenuBar {
             MenuItem::new("&Month", "view.month"),
             MenuItem::new("&Year", "view.year"),
             MenuItem::new("&Agenda", "view.agenda"),
+            MenuItem::new("&Tasks", "view.tasks"),
             MenuItem::separator(),
             MenuItem::new("&Reload", "refresh"),
         ],
-        menus: vec![(
-            "&Go".to_owned(),
-            vec![
-                MenuItem::new("&Today", "today"),
-                MenuItem::new("Go to &date\u{2026}", "goto"),
-                MenuItem::separator(),
-                MenuItem::new("&Next", "next"),
-                MenuItem::new("&Previous", "previous"),
-            ],
-        )],
+        menus: vec![
+            (
+                "&Go".to_owned(),
+                vec![
+                    MenuItem::new("&Today", "today"),
+                    MenuItem::new("Go to &date\u{2026}", "goto"),
+                    MenuItem::separator(),
+                    MenuItem::new("&Next", "next"),
+                    MenuItem::new("&Previous", "previous"),
+                ],
+            ),
+            (
+                "&Sync".to_owned(),
+                vec![
+                    MenuItem::new("&Sync now", "sync"),
+                    MenuItem::separator(),
+                    MenuItem::new("&Add CalDAV account\u{2026}", "add_account"),
+                    MenuItem::new("&Remove CalDAV account\u{2026}", "remove_account"),
+                ],
+            ),
+        ],
         ..MenuSpec::default()
     })
 }
@@ -385,6 +458,20 @@ impl Calendar {
             ),
             Layout::default().grow(1.0),
         );
+        let tasks = ui.add(
+            views,
+            Table::new(
+                vec![
+                    Column::new("Done").chars(6.0),
+                    Column::new("Task").chars(40.0),
+                    Column::new("Due").chars(22.0),
+                    Column::new("Priority").chars(10.0),
+                    Column::new("Calendar").chars(16.0),
+                ],
+                TaskModel::default(),
+            ),
+            Layout::default().grow(1.0),
+        );
         let status = ui.add(root, StatusBar::new(), Layout::default());
         let _ = year_scroll;
         let mut app = Calendar {
@@ -413,14 +500,22 @@ impl Calendar {
             year_box,
             years,
             agenda,
+            tasks,
+            task_list: Vec::new(),
             status,
             problems: 0,
+            load_gen: 0,
+            accounts: caldav::load_accounts(),
+            syncing: false,
+            watcher: None,
+            watched: Vec::new(),
         };
         app.bind_keys(ui);
         if let Some(p) = problem {
             app.problem(ui, p);
         }
-        app.reload(ui);
+        app.build_sidebar(ui);
+        app.refresh(ui);
         app
     }
 
@@ -445,7 +540,24 @@ impl Calendar {
     }
 
     fn reload(&mut self, ui: &mut Ui) {
-        match store::load(&self.tokens) {
+        let Some(w) = &self.waker else { return };
+        self.load_gen += 1;
+        let generation = self.load_gen;
+        let tokens = self.tokens.clone();
+        let started = w.spawn_job("calendar-load", move || StoreLoaded {
+            generation,
+            result: store::load(&tokens).map_err(|e| format!("{e:#}")),
+        });
+        if let Err(e) = started {
+            self.problem(ui, format!("Cannot start a worker thread: {e}"));
+        }
+    }
+
+    fn loaded(&mut self, ui: &mut Ui, l: StoreLoaded) {
+        if l.generation != self.load_gen {
+            return;
+        }
+        match l.result {
             Ok(l) => {
                 self.problems = l.problems.len();
                 if let Some(p) = l.problems.first() {
@@ -465,10 +577,29 @@ impl Calendar {
                     self.active = 0;
                 }
             }
-            Err(e) => self.problem(ui, format!("Cannot read the calendars: {e:#}")),
+            Err(e) => self.problem(ui, format!("Cannot read the calendars: {e}")),
         }
+        self.arm_watch(ui);
         self.build_sidebar(ui);
         self.refresh(ui);
+        self.open_start(ui);
+    }
+
+    fn arm_watch(&mut self, ui: &mut Ui) {
+        let Some(w) = self.waker.clone() else { return };
+        let Ok(root) = store::root() else { return };
+        let mut dirs = vec![root];
+        dirs.extend(self.cals.iter().map(|c| c.dir.clone()));
+        if dirs == self.watched {
+            return;
+        }
+        match watch::watch_batched("rot-calendar-store", &dirs, move |_| w.send(StoreChanged)) {
+            Ok(g) => {
+                self.watcher = Some(g);
+                self.watched = dirs;
+            }
+            Err(e) => self.problem(ui, format!("Cannot watch the calendars for changes: {e:#}")),
+        }
     }
 
     fn build_sidebar(&mut self, ui: &mut Ui) {
@@ -516,7 +647,7 @@ impl Calendar {
                 let a = Date::new(s.year(), 1, 1).unwrap_or(s);
                 (a, Date::new(s.year().saturating_add(1), 1, 1).unwrap_or(s))
             }
-            View::Agenda => (
+            View::Agenda | View::Tasks => (
                 s,
                 plus_days(s, i64::from(self.cfg.calendar.agenda_days.max(1))),
             ),
@@ -562,6 +693,10 @@ impl Calendar {
         v
     }
 
+    fn chip_color(&self, o: &Occ) -> Option<Rgba> {
+        (o.status == Status::Confirmed).then(|| self.color_of(o.cal))
+    }
+
     fn color_of(&self, cal: usize) -> Rgba {
         self.cals
             .get(cal)
@@ -586,6 +721,7 @@ impl Calendar {
         ui.set_hidden(self.grid, !matches!(view, View::Day | View::Week));
         ui.set_hidden(self.year_box, view != View::Year);
         ui.set_hidden(self.agenda, view != View::Agenda);
+        ui.set_hidden(self.tasks, view != View::Tasks);
         let first = self.first();
         let sel = self.selected;
         ui.update(self.mini, |g| {
@@ -598,12 +734,17 @@ impl Calendar {
             View::Day | View::Week => self.fill_grid(ui),
             View::Year => self.fill_year(ui, first),
             View::Agenda => self.fill_agenda(ui),
+            View::Tasks => self.fill_tasks(ui),
         }
         let text = self.title_text(view);
         ui.update(self.title, |l| l.set_text(text));
         let items = toolbar_items(self.view);
         ui.update(self.toolbar, |t| t.set_items(items));
-        let n = rot_core::fmt::count(self.occs.len(), "event", "events");
+        let n = if view == View::Tasks {
+            rot_core::fmt::count(self.task_list.len(), "task", "tasks")
+        } else {
+            rot_core::fmt::count(self.occs.len(), "event", "events")
+        };
         let summary = if searching {
             format!("{n} match \u{201c}{}\u{201d}", self.search)
         } else {
@@ -631,6 +772,7 @@ impl Calendar {
             View::Month => locale::format_date(cd(s), DateStyle::MonthYear),
             View::Year => s.year().to_string(),
             View::Agenda => "Agenda".to_owned(),
+            View::Tasks => "Tasks".to_owned(),
         }
     }
 
@@ -648,6 +790,7 @@ impl Calendar {
                         format!("{} {}", time_text(o.start), o.summary)
                     },
                     tone: tone_of(o, o.cal),
+                    color: self.chip_color(o),
                 });
                 d = plus_days(d, 1);
             }
@@ -679,6 +822,7 @@ impl Calendar {
                         key: i as u64,
                         text: o.summary.clone(),
                         tone: tone_of(o, o.cal),
+                        color: self.chip_color(o),
                     });
                 }
                 d = plus_days(d, 1);
@@ -766,6 +910,345 @@ impl Calendar {
         }
     }
 
+    fn fill_tasks(&mut self, ui: &mut Ui) {
+        self.task_list = tasks::collect(&self.cals);
+        let rows: Vec<TaskRow> = self
+            .task_list
+            .iter()
+            .enumerate()
+            .map(|(i, t)| TaskRow {
+                key: i as u64,
+                done: t.form.done,
+                title: t.form.summary.clone(),
+                due: t.form.due.map_or_else(String::new, day_text),
+                priority: PRIORITIES
+                    .iter()
+                    .find(|(v, _)| *v == t.form.priority)
+                    .map_or("", |(_, l)| *l),
+                calendar: self
+                    .cals
+                    .get(t.cal)
+                    .map_or_else(String::new, |c| c.name.clone()),
+            })
+            .collect();
+        if let Some(t) = ui.get_mut(self.tasks) {
+            t.update(|m| m.rows = rows);
+        }
+    }
+
+    fn current_task(&self, ui: &Ui) -> Option<usize> {
+        let key = ui.get(self.tasks)?.cursor_key()?;
+        usize::try_from(key).ok()
+    }
+
+    fn task_dialog(&mut self, ui: &mut Ui, at: Option<usize>) {
+        let (form, target) = match at.and_then(|i| self.task_list.get(i)) {
+            Some(t) => (t.form.clone(), Some((t.cal, t.item))),
+            None => (
+                TaskForm {
+                    calendar: self.active,
+                    ..TaskForm::default()
+                },
+                None,
+            ),
+        };
+        let names: Vec<String> = self.cals.iter().map(|c| c.name.clone()).collect();
+        let fallback = self.selected;
+        let editing = target.is_some();
+        let body = Box::new(move |ui: &mut Ui, body: WidgetId| {
+            let grid = ui.add(
+                body,
+                Container::new(),
+                Layout::grid(2).gap(Space::Sm).align(Align::Center),
+            );
+            let label_w = ui.theme().metrics.form_label_w;
+            let caption = |ui: &mut Ui, text: &str| {
+                ui.add(grid, Label::new(text), Layout::default().width(label_w));
+            };
+            caption(ui, "Task");
+            let summary = ui.add(
+                grid,
+                TextInput::new().with_value(form.summary.clone()),
+                Layout::default().grow(1.0),
+            );
+            ui.set_name(summary, "summary");
+            caption(ui, "Calendar");
+            let calendar = ui.add(
+                grid,
+                ComboBox::new(names, Some(form.calendar)),
+                Layout::default().align_self(Align::Start),
+            );
+            ui.set_name(calendar, "calendar");
+            caption(ui, "Due");
+            let row = ui.add(grid, Container::new(), Layout::row().gap(Space::Sm));
+            let has = ui.add(
+                row,
+                Checkbox::new("Has a due date", form.due.is_some()),
+                Layout::default(),
+            );
+            ui.set_name(has, "has_due");
+            let due = ui.add(
+                row,
+                DateEdit::new(cd(form.due.unwrap_or(fallback))),
+                Layout::default(),
+            );
+            ui.set_name(due, "due");
+            caption(ui, "Priority");
+            let at = PRIORITIES.iter().position(|(v, _)| *v == form.priority);
+            let priority = ui.add(
+                grid,
+                ComboBox::new(PRIORITIES.map(|(_, l)| l), at),
+                Layout::default().align_self(Align::Start),
+            );
+            ui.set_name(priority, "priority");
+            caption(ui, "Notes");
+            let notes = ui.add(
+                grid,
+                TextInput::new().with_value(form.notes.clone()),
+                Layout::default().grow(1.0),
+            );
+            ui.set_name(notes, "notes");
+            caption(ui, "");
+            let done = ui.add(
+                grid,
+                Checkbox::new("Completed", form.done),
+                Layout::default(),
+            );
+            ui.set_name(done, "done");
+            ui.set_focus(Some(summary.id()));
+        });
+        let mut spec = DialogSpec::new(
+            if editing { "Edit task" } else { "New task" },
+            DialogBody::Custom(body),
+        )
+        .button(DialogButton::new(0, "Cancel", ButtonRole::Cancel));
+        if editing {
+            spec = spec.button(DialogButton::new(
+                CAL_DELETE,
+                "Delete",
+                ButtonRole::Secondary,
+            ));
+        }
+        spec = spec.button(DialogButton::new(CAL_SAVE, "Save", ButtonRole::Primary));
+        ui.open_dialog_tagged(spec, Pending::Task(target));
+    }
+
+    fn task_saved(&mut self, ui: &mut Ui, target: Option<(usize, usize)>, r: &DialogResult) {
+        let summary = r.text("summary").unwrap_or_default().trim().to_owned();
+        if summary.is_empty() {
+            self.problem(ui, "A task needs a title.");
+            return;
+        }
+        let due = r
+            .bool("has_due")
+            .unwrap_or(false)
+            .then(|| r.text("due").and_then(|t| t.parse::<Date>().ok()))
+            .flatten();
+        let form = TaskForm {
+            summary,
+            due,
+            notes: r.text("notes").unwrap_or_default().to_owned(),
+            done: r.bool("done").unwrap_or(false),
+            priority: r
+                .index("priority")
+                .and_then(|i| PRIORITIES.get(i))
+                .map_or(0, |(v, _)| *v),
+            calendar: r.index("calendar").unwrap_or(self.active),
+        };
+        match target {
+            Some((ci, ii)) => {
+                let Some(mut item) = self.cals.get(ci).and_then(|c| c.items.get(ii)).cloned()
+                else {
+                    return;
+                };
+                tasks::save(&mut item, &form);
+                self.commit(ui, ci, Some(ii), item);
+            }
+            None => {
+                let item = tasks::new_task(&new_uid(), &form);
+                self.commit(ui, form.calendar, None, item);
+            }
+        }
+        self.reload_after(ui);
+    }
+
+    fn toggle_task(&mut self, ui: &mut Ui) {
+        let Some(t) = self
+            .current_task(ui)
+            .and_then(|i| self.task_list.get(i))
+            .cloned()
+        else {
+            self.say(ui, "Select a task first.");
+            return;
+        };
+        let Some(mut item) = self
+            .cals
+            .get(t.cal)
+            .and_then(|c| c.items.get(t.item))
+            .cloned()
+        else {
+            return;
+        };
+        tasks::toggle(&mut item);
+        self.commit(ui, t.cal, Some(t.item), item);
+        self.reload_after(ui);
+    }
+
+    fn ask_delete_task(&mut self, ui: &mut Ui, at: usize) {
+        let Some(t) = self.task_list.get(at) else {
+            return;
+        };
+        let (ci, ii) = (t.cal, t.item);
+        self.ask_delete_task_at(ui, ci, ii);
+    }
+
+    fn ask_delete_task_at(&mut self, ui: &mut Ui, ci: usize, ii: usize) {
+        let Some(t) = self
+            .cals
+            .get(ci)
+            .and_then(|c| c.items.get(ii))
+            .and_then(|i| i.cal.children.iter().find(|c| c.name == "VTODO"))
+            .map(|c| tasks::form_of(c, ci))
+        else {
+            return;
+        };
+        let spec = MessageDialog::confirm(
+            "Delete the task?",
+            "It cannot be brought back.",
+            "Delete task",
+        )
+        .change(t.summary);
+        ui.open_dialog_tagged(spec.spec(), Pending::DeleteTask(ci, ii));
+    }
+
+    fn schedule_sync(&self) {
+        let minutes = u64::from(self.cfg.calendar.sync_minutes);
+        if minutes == 0 || self.accounts.is_empty() {
+            return;
+        }
+        if let Some(w) = &self.waker {
+            w.send_after(Duration::from_secs(minutes * 60), SyncTick);
+        }
+    }
+
+    fn sync(&mut self, ui: &mut Ui) {
+        if self.syncing {
+            return;
+        }
+        if self.accounts.is_empty() {
+            self.say(
+                ui,
+                "Add a CalDAV account first (Sync > Add CalDAV account).",
+            );
+            return;
+        }
+        let Some(w) = &self.waker else { return };
+        let accounts = self.accounts.clone();
+        let accent = self.tokens.colors.accent;
+        match w.spawn_job("calendar-sync", move || {
+            SyncDone(Ok(caldav::sync_all(&accounts, accent)))
+        }) {
+            Ok(()) => {
+                self.syncing = true;
+                self.say(ui, "Syncing\u{2026}");
+            }
+            Err(e) => self.problem(ui, format!("Cannot start a worker thread: {e}")),
+        }
+    }
+
+    fn synced(&mut self, ui: &mut Ui, done: SyncDone) {
+        self.syncing = false;
+        self.accounts = caldav::load_accounts();
+        match done.0 {
+            Ok(r) if r.problems.is_empty() => self.say(ui, r.summary()),
+            Ok(r) => self.problem(ui, r.summary()),
+            Err(e) => self.problem(ui, e),
+        }
+        self.reload(ui);
+        self.schedule_sync();
+    }
+
+    fn add_account_dialog(&mut self, ui: &mut Ui) {
+        let spec = DialogSpec::new(
+            "Add a CalDAV account",
+            DialogBody::Text(
+                "Enter the address of your calendar server, for example https://cloud.example.com/remote.php/dav. The password is kept in the Secret Service.".into(),
+            ),
+        )
+        .text_field("name", "Name", "")
+        .text_field("url", "Server address", "https://")
+        .text_field("user", "User name", "")
+        .password_field("password", "Password")
+        .button(DialogButton::new(0, "Cancel", ButtonRole::Cancel))
+        .button(DialogButton::new(CAL_SAVE, "Add", ButtonRole::Primary));
+        ui.open_dialog_tagged(spec, Pending::AddAccount);
+    }
+
+    fn account_added(&mut self, ui: &mut Ui, mut r: DialogResult) {
+        let Some(w) = &self.waker else { return };
+        let name = r.text("name").unwrap_or_default().to_owned();
+        let url = r.text("url").unwrap_or_default().to_owned();
+        let user = r.text("user").unwrap_or_default().to_owned();
+        let password = rot_sys::secret::Secret::new(r.take_text("password").unwrap_or_default());
+        let accent = self.tokens.colors.accent;
+        match w.spawn_job("calendar-account", move || {
+            SyncDone(
+                caldav::add_account(&name, &url, &user, password, accent)
+                    .map_err(|e| format!("{e:#}")),
+            )
+        }) {
+            Ok(()) => {
+                self.syncing = true;
+                self.say(ui, "Connecting to the server\u{2026}");
+            }
+            Err(e) => self.problem(ui, format!("Cannot start a worker thread: {e}")),
+        }
+    }
+
+    fn remove_account_dialog(&mut self, ui: &mut Ui) {
+        if self.accounts.is_empty() {
+            self.say(ui, "There are no CalDAV accounts.");
+            return;
+        }
+        let names: Vec<String> = self.accounts.iter().map(|a| a.name.clone()).collect();
+        let body = Box::new(move |ui: &mut Ui, body: WidgetId| {
+            ui.add(
+                body,
+                Label::new("The account, its password and the local copies of its calendars are removed. The server keeps its data."),
+                Layout::default(),
+            );
+            let c = ui.add(
+                body,
+                ComboBox::new(names, Some(0)),
+                Layout::default().align_self(Align::Start),
+            );
+            ui.set_name(c, "account");
+        });
+        let spec = DialogSpec::new("Remove a CalDAV account", DialogBody::Custom(body))
+            .button(DialogButton::new(0, "Cancel", ButtonRole::Cancel))
+            .button(DialogButton::new(CAL_SAVE, "Remove", ButtonRole::Primary));
+        ui.open_dialog_tagged(spec, Pending::RemoveAccount);
+    }
+
+    fn account_removed(&mut self, ui: &mut Ui, r: &DialogResult) {
+        let Some(account) = r
+            .index("account")
+            .and_then(|i| self.accounts.get(i))
+            .cloned()
+        else {
+            return;
+        };
+        match caldav::remove_account(&account.id) {
+            Ok(()) => {
+                self.accounts = caldav::load_accounts();
+                self.say(ui, format!("Removed {}.", account.name));
+                self.active = 0;
+                self.reload(ui);
+            }
+            Err(e) => self.problem(ui, format!("{e:#}")),
+        }
+    }
+
     fn set_view(&mut self, ui: &mut Ui, v: View) {
         self.view = v;
         if !self.search.is_empty() {
@@ -779,6 +1262,7 @@ impl Calendar {
             View::Month => self.month.id(),
             View::Day | View::Week => self.grid.id(),
             View::Agenda => self.agenda.id(),
+            View::Tasks => self.tasks.id(),
             View::Year => self.years.first().map_or(self.month.id(), |y| y.id()),
         };
         ui.set_focus(Some(focus));
@@ -805,7 +1289,9 @@ impl Calendar {
             View::Week => plus_days(s, 7 * n),
             View::Month => jd(cd(s).add_months(dir)),
             View::Year => jd(cd(s).add_years(dir)),
-            View::Agenda => plus_days(s, n * i64::from(self.cfg.calendar.agenda_days.max(1))),
+            View::Agenda | View::Tasks => {
+                plus_days(s, n * i64::from(self.cfg.calendar.agenda_days.max(1)))
+            }
         };
         self.go(ui, d);
     }
@@ -1383,6 +1869,11 @@ impl Calendar {
             "refresh" => self.reload(ui),
             "find" => ui.set_focus(Some(self.search_field.id())),
             "new_event" => self.new_event(ui, None),
+            "new_task" => self.task_dialog(ui, None),
+            "sync" => self.sync(ui),
+            "add_account" => self.add_account_dialog(ui),
+            "remove_account" => self.remove_account_dialog(ui),
+            "toggle_task" => self.toggle_task(ui),
             "new_calendar" => self.calendar_dialog(ui, None),
             "edit_calendar" => {
                 let a = self.active;
@@ -1394,6 +1885,14 @@ impl Calendar {
             }
             "import" => self.pick_import(ui),
             "export" => self.pick_export(ui),
+            "edit" if self.view == View::Tasks => match self.current_task(ui) {
+                Some(i) => self.task_dialog(ui, Some(i)),
+                None => self.task_dialog(ui, None),
+            },
+            "delete" if self.view == View::Tasks => match self.current_task(ui) {
+                Some(i) => self.ask_delete_task(ui, i),
+                None => self.say(ui, "Select a task to delete."),
+            },
             "edit" => match self.current_occ(ui) {
                 Some(i) => self.edit_occ(ui, i),
                 None => self.new_event(ui, None),
@@ -1523,6 +2022,31 @@ impl Calendar {
                     self.imported(ui, items, &r);
                 }
             }
+            Pending::Task(target) => {
+                if r.is(CAL_SAVE) {
+                    self.task_saved(ui, target, &r);
+                } else if r.is(CAL_DELETE)
+                    && let Some((ci, ii)) = target
+                {
+                    self.ask_delete_task_at(ui, ci, ii);
+                }
+            }
+            Pending::AddAccount => {
+                if r.is(CAL_SAVE) {
+                    self.account_added(ui, r);
+                }
+            }
+            Pending::RemoveAccount => {
+                if r.is(CAL_SAVE) {
+                    self.account_removed(ui, &r);
+                }
+            }
+            Pending::DeleteTask(ci, ii) => {
+                if r.is(MESSAGE_CONFIRM) {
+                    self.drop_item(ui, ci, ii);
+                    self.reload_after(ui);
+                }
+            }
         }
     }
 
@@ -1609,18 +2133,13 @@ fn rebase(item: &Item, edited: &Form, rid: DateTime, local: &TimeZone) -> Form {
 impl App for Calendar {
     fn start(&mut self, ui: &mut Ui, waker: Waker) {
         if let Ok(root) = store::root() {
-            let w = waker.clone();
             let _ = std::fs::create_dir_all(&root);
-            let mut dirs = vec![root];
-            dirs.extend(self.cals.iter().map(|c| c.dir.clone()));
-            if let Err(e) = watch(dirs, move || w.send(StoreChanged)) {
-                self.problem(ui, format!("Cannot watch the calendars for changes: {e:#}"));
-            }
         }
         self.waker = Some(waker);
         self.schedule();
         ui.set_focus(Some(self.month.id()));
-        self.open_start(ui);
+        self.reload(ui);
+        self.sync(ui);
     }
 
     fn message(&mut self, ui: &mut Ui, msg: Message) {
@@ -1628,6 +2147,22 @@ impl App for Calendar {
             Ok(_) => {
                 self.refresh(ui);
                 self.schedule();
+                return;
+            }
+            Err(m) => m,
+        };
+        let msg = match msg.downcast::<StoreLoaded>() {
+            Ok(l) => return self.loaded(ui, *l),
+            Err(m) => m,
+        };
+        let msg = match msg.downcast::<SyncDone>() {
+            Ok(d) => return self.synced(ui, *d),
+            Err(m) => m,
+        };
+        let msg = match msg.downcast::<SyncTick>() {
+            Ok(_) => {
+                self.sync(ui);
+                self.schedule_sync();
                 return;
             }
             Err(m) => m,
@@ -1728,6 +2263,9 @@ impl App for Calendar {
                     self.edit_occ(ui, i);
                 }
             }
+            Event::RowActivated(w, key) if w == self.tasks => {
+                self.task_dialog(ui, usize::try_from(key).ok());
+            }
             Event::RowActivated(w, key) if w == self.agenda => {
                 if let Ok(i) = usize::try_from(key) {
                     self.edit_occ(ui, i);
@@ -1754,30 +2292,4 @@ impl App for Calendar {
             _ => {}
         }
     }
-}
-
-struct DirWatch;
-
-fn watch(
-    dirs: Vec<PathBuf>,
-    notify: impl Fn() -> bool + Send + 'static,
-) -> anyhow::Result<DirWatch> {
-    use rot_core::watch::{CONFIG, Watcher};
-    let mut watcher = Watcher::new()?;
-    for d in &dirs {
-        watcher.add(d, CONFIG)?;
-    }
-    std::thread::Builder::new()
-        .name("rot-calendar-store".into())
-        .spawn(move || {
-            loop {
-                if watcher.wait(None).is_err() {
-                    return;
-                }
-                if !watcher.drain().events.is_empty() && !notify() {
-                    return;
-                }
-            }
-        })?;
-    Ok(DirWatch)
 }

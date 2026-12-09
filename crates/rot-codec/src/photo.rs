@@ -139,7 +139,7 @@ pub(crate) fn guess(bytes: &[u8]) -> Option<ImageFormat> {
     image::guess_format(bytes).ok()
 }
 
-pub(crate) fn exif_orientation(bytes: &[u8]) -> u8 {
+pub fn exif_orientation(bytes: &[u8]) -> u8 {
     let Ok(e) = exif::Reader::new().read_from_container(&mut Cursor::new(bytes)) else {
         return 1;
     };
@@ -215,4 +215,76 @@ pub(crate) fn encode(
             .write_to(&mut out, ImageFormat::Pnm)?,
     }
     Ok(out.into_inner())
+}
+
+pub fn clear_exif_orientation(jpeg: &mut [u8]) -> bool {
+    let mut at = 2usize;
+    while jpeg.get(at) == Some(&0xFF) {
+        let Some(&marker) = jpeg.get(at + 1) else {
+            return false;
+        };
+        if marker == 0xDA || marker == 0xD9 {
+            return false;
+        }
+        let Some(len) = jpeg
+            .get(at + 2..at + 4)
+            .and_then(|b| <[u8; 2]>::try_from(b).ok())
+            .map(u16::from_be_bytes)
+        else {
+            return false;
+        };
+        let body = at + 4;
+        let end = at + 2 + usize::from(len);
+        if marker == 0xE1 && jpeg.get(body..body + 6) == Some(b"Exif\0\0") {
+            let tiff = body + 6;
+            return clear_in_tiff(jpeg, tiff, end);
+        }
+        at = end;
+    }
+    false
+}
+
+fn clear_in_tiff(buf: &mut [u8], tiff: usize, end: usize) -> bool {
+    let big = match buf.get(tiff..tiff + 2) {
+        Some(b"MM") => true,
+        Some(b"II") => false,
+        _ => return false,
+    };
+    let u16_at = |buf: &[u8], i: usize| -> Option<u16> {
+        let b = <[u8; 2]>::try_from(buf.get(i..i + 2)?).ok()?;
+        Some(if big {
+            u16::from_be_bytes(b)
+        } else {
+            u16::from_le_bytes(b)
+        })
+    };
+    let u32_at = |buf: &[u8], i: usize| -> Option<u32> {
+        let b = <[u8; 4]>::try_from(buf.get(i..i + 4)?).ok()?;
+        Some(if big {
+            u32::from_be_bytes(b)
+        } else {
+            u32::from_le_bytes(b)
+        })
+    };
+    let Some(ifd) = u32_at(buf, tiff + 4).map(|o| tiff + o as usize) else {
+        return false;
+    };
+    let Some(count) = u16_at(buf, ifd) else {
+        return false;
+    };
+    for n in 0..usize::from(count) {
+        let entry = ifd + 2 + n * 12;
+        if entry + 12 > end {
+            return false;
+        }
+        if u16_at(buf, entry) == Some(0x0112) {
+            let one: [u8; 2] = if big { [0, 1] } else { [1, 0] };
+            if let Some(dst) = buf.get_mut(entry + 8..entry + 10) {
+                dst.copy_from_slice(&one);
+                return true;
+            }
+            return false;
+        }
+    }
+    false
 }

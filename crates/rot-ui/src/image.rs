@@ -264,8 +264,6 @@ pub struct ImageStore {
     icons: Lru<IconKey, Entry>,
     scaled: Lru<ScaleKey, Image>,
 
-    sync: bool,
-
     resolver: Option<Arc<IconResolver>>,
     loader: Option<Loader>,
 
@@ -287,16 +285,11 @@ impl ImageStore {
             next_name: 0,
             icons: Lru::new(IMAGE_BUDGET),
             scaled: Lru::new(SCALED_BUDGET),
-            sync: false,
             resolver: None,
             loader: None,
             generation: 0,
             resolver_gen: RESOLVER_GEN.load(Ordering::Acquire),
         }
-    }
-
-    pub fn set_sync(&mut self, on: bool) {
-        self.sync = on;
     }
 
     pub fn set_resolver(
@@ -359,10 +352,6 @@ impl ImageStore {
                 State::Missing => Lookup::Missing,
             };
             return (key, found);
-        }
-        if self.sync {
-            let image = load_named(self.active_resolver().as_deref(), name, px);
-            return (key, self.store(key, epoch, image));
         }
         let job = Job {
             key,

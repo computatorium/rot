@@ -215,6 +215,13 @@ struct Unit {
     angle: bool,
 }
 
+pub struct UnitRow {
+    pub name: String,
+    pub aliases: String,
+    pub dimension: String,
+    pub prefixes: &'static str,
+}
+
 pub struct Units {
     list: Vec<Unit>,
     prefix: Vec<Num>,
@@ -279,6 +286,28 @@ impl Units {
             prefix.push(ar.parse(f)?);
         }
         Ok(Units { list, prefix })
+    }
+
+    pub fn rows(&self) -> Vec<UnitRow> {
+        self.list
+            .iter()
+            .map(|u| UnitRow {
+                name: u.names.first().cloned().unwrap_or_default(),
+                aliases: u
+                    .names
+                    .iter()
+                    .skip(1)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                dimension: dim_label(&u.dim),
+                prefixes: match u.prefixes {
+                    Prefixes::No => "",
+                    Prefixes::Si => "SI",
+                    Prefixes::Binary => "SI, binary",
+                },
+            })
+            .collect()
     }
 
     pub fn names(&self) -> Vec<String> {

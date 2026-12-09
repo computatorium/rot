@@ -262,3 +262,57 @@ impl Batcher {
         Some(std::mem::take(&mut self.pending))
     }
 }
+
+pub fn watch_batched(
+    name: &str,
+    dirs: &[PathBuf],
+    sink: impl Fn(Batch) -> bool + Send + 'static,
+) -> io::Result<Guard> {
+    let mut notify = Watcher::new()?;
+    let mut armed = 0;
+    for d in dirs {
+        if notify.add(d, FOLDER).is_ok() {
+            armed += 1;
+        }
+    }
+    if armed == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "no directory could be watched",
+        ));
+    }
+    let (guard, stop) = guard()?;
+    std::thread::Builder::new()
+        .name(name.to_string())
+        .spawn(move || {
+            let mut b = Batcher::new(Duration::from_millis(80), Duration::from_millis(400), 2000);
+            loop {
+                let now = Instant::now();
+                let timeout = b.deadline().map(|d| d.saturating_duration_since(now));
+                match stop.wait(notify.fd(), Interest::Readable, timeout) {
+                    Ok(Woken::Stopped) | Err(_) => return,
+                    Ok(Woken::Ready) => {
+                        let drained = notify.drain();
+                        let now = Instant::now();
+                        if drained.overflow {
+                            b.relist(now);
+                        }
+                        for e in &drained.events {
+                            if e.dir_gone() {
+                                b.relist(now);
+                            } else if e.name.is_some() && !e.is_dir() {
+                                b.path(e.path(), now);
+                            }
+                        }
+                    }
+                    Ok(Woken::Timeout) => {}
+                }
+                if let Some(batch) = b.take_due(Instant::now())
+                    && !sink(batch)
+                {
+                    return;
+                }
+            }
+        })?;
+    Ok(guard)
+}

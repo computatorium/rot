@@ -1,4 +1,5 @@
 mod app;
+mod browser;
 mod highlight;
 mod keypad;
 mod store;

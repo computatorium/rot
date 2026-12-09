@@ -131,7 +131,10 @@ fn menu_bar(calc: &Calc, mode: Mode) -> MenuBar {
         view,
         menus: vec![(
             "&Tools".to_string(),
-            vec![item("&Update Exchange Rates", "update_rates")],
+            vec![
+                item("&Units\u{2026}", "units"),
+                item("&Update Exchange Rates", "update_rates"),
+            ],
         )],
         ..MenuSpec::default()
     })
@@ -581,6 +584,17 @@ impl Calculator {
         let Some((kind, value)) = c.split_once('_') else {
             return false;
         };
+        let path = match kind {
+            "mode" => "calc.mode",
+            "angle" => "calc.angle",
+            "base" => "calc.base",
+            _ => "",
+        };
+        if !path.is_empty()
+            && let Err(e) = self.component.set(path, value)
+        {
+            self.problem(ui, format!("{e:#}"));
+        }
         match kind {
             "mode" => self.set_mode(ui, Mode::parse(value)),
             "angle" => self.calc.angle = value.into(),
@@ -654,6 +668,9 @@ impl Calculator {
                 if let Err(e) = store::save_history(&self.entries) {
                     self.problem(ui, format!("{e:#}"));
                 }
+            }
+            "units" => {
+                ui.open_dialog(crate::browser::units_dialog(self.engine.unit_rows()));
             }
             "update_rates" => self.update_rates(ui),
             other => {

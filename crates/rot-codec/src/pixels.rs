@@ -64,10 +64,120 @@ pub fn orient(frame: &mut Frame, o: u8) {
     frame.h = h;
 }
 
+pub fn compose_orient(first: u8, then: u8) -> u8 {
+    let probe: Vec<u8> = (0..6).collect();
+    let (a, w, h) = orient_px(&probe, 3, 2, first, 1);
+    let want = orient_px(&a, w, h, then, 1);
+    (1..=8u8)
+        .find(|o| orient_px(&probe, 3, 2, *o, 1) == want)
+        .unwrap_or(1)
+}
+
+fn lanczos3(x: f64) -> f64 {
+    let x = x.abs();
+    if x < 1e-9 {
+        1.0
+    } else if x >= 3.0 {
+        0.0
+    } else {
+        let px = std::f64::consts::PI * x;
+        3.0 * px.sin() * (px / 3.0).sin() / (px * px)
+    }
+}
+
+struct Taps {
+    start: usize,
+    weights: Vec<f32>,
+}
+
+fn taps(src: u32, dst: u32) -> Vec<Taps> {
+    let ratio = f64::from(src) / f64::from(dst);
+    let support = 3.0 * ratio.max(1.0);
+    (0..dst)
+        .map(|d| {
+            let centre = (f64::from(d) + 0.5) * ratio;
+            let lo = ((centre - support).floor().max(0.0)) as u32;
+            let hi = (((centre + support).ceil()) as u32).min(src);
+            let mut weights: Vec<f32> = (lo..hi)
+                .map(|i| lanczos3((f64::from(i) + 0.5 - centre) / ratio.max(1.0)) as f32)
+                .collect();
+            let sum: f32 = weights.iter().sum();
+            if sum.abs() > f32::EPSILON {
+                for w in &mut weights {
+                    *w /= sum;
+                }
+            }
+            Taps {
+                start: lo as usize,
+                weights,
+            }
+        })
+        .collect()
+}
+
+fn lanczos(frame: &Frame, nw: u32, nh: u32) -> Frame {
+    let (w, h) = (frame.w as usize, frame.h as usize);
+    let (tx, ty) = (taps(frame.w, nw), taps(frame.h, nh));
+    let mut mid = vec![0f32; nw as usize * h * 4];
+    for y in 0..h {
+        for (dx, t) in tx.iter().enumerate() {
+            let mut acc = [0f32; 4];
+            for (k, wt) in t.weights.iter().enumerate() {
+                let i = (y * w + t.start + k) * 4;
+                if let Some(p) = frame
+                    .rgba
+                    .get(i..i + 4)
+                    .and_then(|p| <[u8; 4]>::try_from(p).ok())
+                {
+                    let a = f32::from(p[3]);
+                    acc[0] += f32::from(p[0]) * a * wt;
+                    acc[1] += f32::from(p[1]) * a * wt;
+                    acc[2] += f32::from(p[2]) * a * wt;
+                    acc[3] += a * wt;
+                }
+            }
+            let o = (y * nw as usize + dx) * 4;
+            if let Some(d) = mid.get_mut(o..o + 4) {
+                d.copy_from_slice(&acc);
+            }
+        }
+    }
+    let mut out = Vec::with_capacity(nw as usize * nh as usize * 4);
+    for t in &ty {
+        for x in 0..nw as usize {
+            let mut acc = [0f32; 4];
+            for (k, wt) in t.weights.iter().enumerate() {
+                let i = ((t.start + k) * nw as usize + x) * 4;
+                if let Some(p) = mid.get(i..i + 4) {
+                    for (a, v) in acc.iter_mut().zip(p) {
+                        *a += v * wt;
+                    }
+                }
+            }
+            let a = acc[3].clamp(0.0, 255.0);
+            if a < 0.5 {
+                out.extend_from_slice(&[0, 0, 0, 0]);
+            } else {
+                let c = |v: f32| (v / a).clamp(0.0, 255.0) as u8;
+                out.extend_from_slice(&[c(acc[0]), c(acc[1]), c(acc[2]), (a + 0.5) as u8]);
+            }
+        }
+    }
+    Frame {
+        rgba: out,
+        w: nw,
+        h: nh,
+        delay: frame.delay,
+    }
+}
+
 pub fn scale(frame: &Frame, nw: u32, nh: u32) -> Frame {
     let (nw, nh) = (nw.max(1), nh.max(1));
     if (nw, nh) == (frame.w, frame.h) {
         return frame.clone();
+    }
+    if nw >= frame.w && nh >= frame.h {
+        return lanczos(frame, nw, nh);
     }
     let (w, h) = (u64::from(frame.w), u64::from(frame.h));
     let mut out = Vec::with_capacity(nw as usize * nh as usize * 4);
