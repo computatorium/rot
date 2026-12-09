@@ -104,13 +104,19 @@ pub fn set_timer(enable: bool) -> Result<(), String> {
 pub fn open_file(path: &Path) -> Result<(), String> {
     let xdg = rot_sys::tools::find("xdg-open")
         .ok_or("xdg-open is not installed (package xdg-utils); open the file in an editor")?;
-    let mut child = std::process::Command::new(xdg)
-        .arg(path)
+    let path = path.to_string_lossy();
+    spawn(&xdg, &[&path])
+}
+
+/// Start a program without waiting for it (output discarded).
+pub fn spawn(program: &Path, args: &[&str]) -> Result<(), String> {
+    let mut child = std::process::Command::new(program)
+        .args(args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()
-        .map_err(|e| format!("xdg-open {}: {e}", path.display()))?;
+        .map_err(|e| format!("{}: {e}", program.display()))?;
     std::thread::spawn(move || {
         let _ = child.wait();
     });

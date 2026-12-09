@@ -23,6 +23,10 @@ pub struct Env {
     pub data_dir: PathBuf,
     pub updates_json: PathBuf,
     pub wm_sock: Option<PathBuf>,
+    /// greetd's configuration (Login page).
+    pub greetd_config: PathBuf,
+    /// Where the display manager sessions are listed.
+    pub session_dirs: Vec<PathBuf>,
 }
 
 impl Env {
@@ -36,6 +40,11 @@ impl Env {
             wm_sock: std::env::var_os("ROT_WM_SOCK")
                 .filter(|s| !s.is_empty())
                 .map(PathBuf::from),
+            greetd_config: PathBuf::from(crate::backends::login::CONFIG),
+            session_dirs: crate::backends::login::SESSION_DIRS
+                .iter()
+                .map(PathBuf::from)
+                .collect(),
         })
     }
 }
@@ -275,6 +284,8 @@ pub mod testenv {
                 data_dir: self.0.join("data"),
                 updates_json: self.0.join("updates.json"),
                 wm_sock: None,
+                greetd_config: self.0.join("greetd/config.toml"),
+                session_dirs: vec![self.0.join("wayland-sessions"), self.0.join("xsessions")],
             }
         }
     }

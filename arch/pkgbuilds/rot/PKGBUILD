@@ -141,11 +141,15 @@ package_rot-launch() {
 }
 
 package_rot-settings() {
-  pkgdesc='Rot Settings: system-wide settings (appearance, displays, sound, network, power, windows, keyboard, default applications, updates, about)'
+  pkgdesc='Rot Settings: system-wide settings (appearance, displays, sound, network, power, windows, keyboard, default applications, users, login, updates, about)'
   # rot-cli: `rot theme apply`, `rot status`, `rot hardware`, `rot news`;
   # rot-data: palettes; Inter is the default UI face.
   depends=(gcc-libs glibc fontconfig libxkbcommon rot-data rot-cli inter-font dbus)
-  optdepends=('polkit: enable or disable the update check timer (pkexec)'
+  optdepends=('polkit: enable or disable the update check timer, write the Login page configuration (pkexec)'
+              'accountsservice: Users page (add, remove, rename, administrator)'
+              'foot: Users page, change the password (passwd in a terminal)'
+              'greetd: Login page (/etc/greetd/config.toml)'
+              'greetd-tuigreet: Login page greeter options'
               'xdg-utils: Default applications (xdg-mime), open wm.toml from the shortcuts page'
               'rot-wm: the Displays, Windows and Keyboard pages configure it'
               'pipewire: Sound page (pw-dump)'

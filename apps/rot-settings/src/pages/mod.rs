@@ -5,10 +5,6 @@
 //! Categories the settings plan names but that have no backend yet are not
 //! listed in the sidebar (no placeholder pages); each has a gap row.
 //!
-//! ROT-GAP(settings-users): Users (accounts, passwords, groups) needs a
-//! privileged helper behind polkit.
-//! ROT-GAP(settings-login): Login (greetd/tuigreet session, autologin)
-//! needs a privileged, validated writer for /etc/greetd.
 //! ROT-GAP(settings-storage): Storage (disks, mounts, usage) needs the
 //! rot-storage views, which wait for the Explorer's table widgets.
 
@@ -18,17 +14,21 @@ pub mod bluetooth;
 pub mod defaults;
 pub mod displays;
 pub mod keyboard;
+pub mod login;
 pub mod network;
 pub mod power;
 pub mod sound;
 pub mod updates;
+pub mod users;
 pub mod windows;
 
 use crate::backends::audio::AudioState;
 use crate::backends::bluez::BtState;
+use crate::backends::login::LoginState;
 use crate::backends::mime::MimeState;
 use crate::backends::nm::NetState;
 use crate::backends::power::{Battery, Profiles};
+use crate::backends::users::UsersState;
 use crate::live::Feed;
 use crate::model::{Choice, Page};
 use crate::store::Env;
@@ -52,6 +52,10 @@ pub struct Data {
     pub profiles: Feed<Profiles>,
     pub battery: Option<Battery>,
     pub mime: Feed<MimeState>,
+    pub users: Feed<UsersState>,
+    /// Whether AccountsService is there; unknown until the bus answers.
+    pub accounts: Option<bool>,
+    pub login: Feed<LoginState>,
 }
 
 /// Every page, in sidebar order, from the current files and data.
@@ -66,6 +70,8 @@ pub fn build_all(env: &Env, data: &Data) -> Vec<Page> {
         windows::page(),
         keyboard::page(env),
         defaults::page(&data.mime),
+        users::page(&data.users, data.accounts),
+        login::page(&data.login),
         updates::page(data),
         about::page(data),
     ]

@@ -22,7 +22,7 @@ use rot_ui::Waker;
 use zbus::Connection;
 
 use super::bluez::{self, Agent, Answer, Shared};
-use super::{nm, power};
+use super::{nm, power, users};
 use crate::live::{Op, Update};
 
 /// A feed that runs while its page is in use.
@@ -31,6 +31,8 @@ pub enum Svc {
     Net,
     Power,
     Bluetooth,
+    /// Whether AccountsService is there.
+    Users,
 }
 
 enum Cmd {
@@ -113,6 +115,7 @@ struct Gates {
     net: Gate,
     power: Gate,
     bt: Gate,
+    users: Gate,
 }
 
 impl Gates {
@@ -121,6 +124,7 @@ impl Gates {
             Svc::Net => &self.net,
             Svc::Power => &self.power,
             Svc::Bluetooth => &self.bt,
+            Svc::Users => &self.users,
         }
     }
 }
@@ -130,6 +134,7 @@ async fn run(rx: Receiver<Cmd>, waker: Waker, agent: Arc<Shared>) {
         net: Gate::new(),
         power: Gate::new(),
         bt: Gate::new(),
+        users: Gate::new(),
     });
     let served = agent.clone();
     supervise_bus(
@@ -145,10 +150,13 @@ async fn run(rx: Receiver<Cmd>, waker: Waker, agent: Arc<Shared>) {
                 let feeds = async {
                     future::try_zip(
                         future::try_zip(
-                            gates.net.run(nm::service(&conn, &waker)),
-                            gates.power.run(power::service(&conn, &waker)),
+                            future::try_zip(
+                                gates.net.run(nm::service(&conn, &waker)),
+                                gates.power.run(power::service(&conn, &waker)),
+                            ),
+                            gates.bt.run(bluez::service(&conn, &waker)),
                         ),
-                        gates.bt.run(bluez::service(&conn, &waker)),
+                        gates.users.run(users::service(&conn, &waker)),
                     )
                     .await
                     .map(|_| ())
@@ -194,6 +202,8 @@ async fn commands(
 async fn act(conn: &Connection, op: &Op, secret: Option<&Secret>) -> Result<(), String> {
     if op.is_bluetooth() {
         bluez::act(conn, op).await
+    } else if op.is_accounts() {
+        users::act(conn, op).await
     } else if matches!(op, Op::Profile(_)) {
         power::act(conn, op).await
     } else {

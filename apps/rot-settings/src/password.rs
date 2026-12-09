@@ -119,3 +119,31 @@ pub fn code_dialog(
     .button(DialogButton::new(CANCEL, "Cancel", ButtonRole::Cancel))
     .button(DialogButton::new(CONNECT, "Pair", ButtonRole::Primary))
 }
+
+/// A dialog with visible text fields (user names), one shared buffer each;
+/// the first field has the focus. Result ids: [`CANCEL`] and [`CONNECT`].
+pub fn form_dialog(
+    title: &str,
+    text: String,
+    fields: Vec<(&'static str, Shared)>,
+    action: &str,
+) -> DialogSpec {
+    DialogSpec::new(
+        title,
+        DialogBody::Custom(Box::new(move |ui, body| {
+            ui.add(body, Label::new(text).wrap(), Layout::default());
+            let mut first = None;
+            for (placeholder, shared) in fields {
+                let f = ui.add(
+                    body,
+                    SecretField::plain(shared, placeholder),
+                    Layout::default(),
+                );
+                first.get_or_insert(f.id());
+            }
+            ui.set_focus(first);
+        })),
+    )
+    .button(DialogButton::new(CANCEL, "Cancel", ButtonRole::Cancel))
+    .button(DialogButton::new(CONNECT, action, ButtonRole::Primary))
+}

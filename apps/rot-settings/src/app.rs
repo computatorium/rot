@@ -17,7 +17,7 @@ use rot_ui::{
 use crate::backends::bluez::{AgentEvent, Answer, AskKind};
 use crate::backends::bus::{self, Svc};
 use crate::backends::outputs::Cmd as OutCmd;
-use crate::backends::{audio, mime, outputs};
+use crate::backends::{audio, login, mime, outputs, users};
 use crate::debounce::{self, Debounce};
 use crate::live::{Feed, Op, Update};
 use crate::model::{self, Action, Control, Item, Kind, Page, State, Toggle};
@@ -25,8 +25,8 @@ use crate::pages::about::About;
 use crate::pages::displays::{self, Applied, DisplayState, KEEP_SECONDS, Reverter};
 use crate::pages::updates::{NewsItem, Pending};
 use crate::pages::{
-    self, Data, about, appearance, bluetooth, defaults, network, power as power_page, sound,
-    updates,
+    self, Data, about, appearance, bluetooth, defaults, login as login_page, network,
+    power as power_page, sound, updates, users as users_page,
 };
 use crate::password;
 use crate::store::{self, Env, Layers, Target};
@@ -147,6 +147,8 @@ fn act(op: &Op, secret: Option<&Secret>) -> Result<(), String> {
     match op {
         Op::AudioDefault { .. } | Op::AudioVolume { .. } | Op::AudioMute { .. } => audio::act(op),
         Op::MimeDefault { .. } => mime::act(op),
+        Op::UserPassword => users::change_password(),
+        Op::LoginSession { .. } | Op::LoginFlag { .. } => login::act(op),
         // D-Bus actions go to the worker (`Settings::act_async`).
         _ => {
             let _ = secret;
@@ -171,6 +173,21 @@ struct BtDialog {
     shared: password::Shared,
 }
 
+/// What a dialog of the Users page is for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum FormKind {
+    FullName { user: String },
+    AddUser,
+    RemoveUser { user: String, uid: u32 },
+}
+
+/// A Users dialog that is open and the buffers of its fields.
+struct FormAsk {
+    dialog: DialogId,
+    kind: FormKind,
+    fields: Vec<password::Shared>,
+}
+
 /// Backends started by opening their page, and the way back to them.
 #[derive(Default)]
 struct Started {
@@ -178,6 +195,8 @@ struct Started {
     /// The one D-Bus worker (network, power, Bluetooth).
     bus: Option<bus::Handle>,
     mime: bool,
+    users: bool,
+    login: bool,
     /// Sends a command to the output-management client; false when it is
     /// not available.
     outputs: Option<Box<dyn Fn(OutCmd) -> bool>>,
@@ -274,6 +293,9 @@ pub struct Settings {
     keep: Option<(DialogId, u64)>,
     ask: Option<PasswordAsk>,
     bt_asks: Vec<BtDialog>,
+    forms: Vec<FormAsk>,
+    /// A Login change is waiting for polkit or the installer.
+    login_busy: bool,
 }
 
 fn one_line(s: &str) -> String {
@@ -390,6 +412,8 @@ impl Settings {
             keep: None,
             ask: None,
             bt_asks: Vec::new(),
+            forms: Vec::new(),
+            login_busy: false,
         };
         let problem = s.reload_layers();
         if let Some(l) = ui.get_mut(sidebar) {
@@ -444,7 +468,17 @@ impl Settings {
 
     fn open_page(&mut self, ui: &mut Ui, i: usize) {
         self.flush_pending(ui);
+        // The page area is rebuilt; focus that was inside it would be lost
+        // and Tab would start at the menu bar. Focus stays where the user
+        // navigated (sidebar, search field); from anywhere else it goes to
+        // the sidebar, so the next Tab enters the new page.
+        let inside = ui
+            .focused()
+            .is_some_and(|f| self.shown.iter().any(|s| s.focusable().contains(&f)));
         self.show_page(ui, i);
+        if inside || ui.focused().is_none() {
+            ui.set_focus(Some(self.sidebar.id()));
+        }
         self.ensure_data(ui);
     }
 
@@ -478,6 +512,17 @@ impl Settings {
             network::ID => self.start_feed(w, Svc::Net),
             power_page::ID => self.start_feed(w, Svc::Power),
             bluetooth::ID => self.start_feed(w, Svc::Bluetooth),
+            users_page::ID => {
+                self.start_feed(w.clone(), Svc::Users);
+                if !self.started.users {
+                    self.started.users = true;
+                    self.reload_users();
+                }
+            }
+            login_page::ID if !self.started.login => {
+                self.started.login = true;
+                self.reload_login();
+            }
             defaults::ID if !self.started.mime => {
                 self.started.mime = true;
                 std::thread::spawn(move || {
@@ -485,6 +530,23 @@ impl Settings {
                 });
             }
             _ => {}
+        }
+    }
+
+    /// Read the accounts again, off the UI thread.
+    fn reload_users(&self) {
+        if let Some(w) = self.waker.clone() {
+            std::thread::spawn(move || w.send(Update::Users(users::read_state())));
+        }
+    }
+
+    fn reload_login(&self) {
+        if let Some(w) = self.waker.clone() {
+            let (path, dirs) = (
+                self.env.greetd_config.clone(),
+                self.env.session_dirs.clone(),
+            );
+            std::thread::spawn(move || w.send(Update::Login(login::read_state(&path, &dirs))));
         }
     }
 
@@ -1198,6 +1260,18 @@ impl Settings {
                 self.data.bt = Feed::from_result(r);
                 bluetooth::ID
             }
+            Update::Users(r) => {
+                self.data.users = Feed::from_result(r);
+                users_page::ID
+            }
+            Update::Accounts(on) => {
+                self.data.accounts = Some(on);
+                users_page::ID
+            }
+            Update::Login(r) => {
+                self.data.login = Feed::from_result(r);
+                login_page::ID
+            }
             Update::BtAgent(e) => {
                 self.bt_agent(ui, e);
                 return;
@@ -1329,8 +1403,30 @@ impl Settings {
             }
             _ => {}
         }
+        if op.is_accounts() {
+            self.reload_users();
+        }
+        if op.is_login() {
+            self.login_busy = false;
+            self.reload_login();
+        }
         match (result, op) {
             (Err(e), _) => self.say(ui, &e, true),
+            (Ok(()), Op::UserAdd { user, .. }) => self.say(
+                ui,
+                &format!(
+                    "User {user} added without a password. An administrator sets one with: \
+                     sudo passwd {user}"
+                ),
+                false,
+            ),
+            (Ok(()), Op::LoginSession { .. } | Op::LoginFlag { .. }) => {
+                self.say(
+                    ui,
+                    "Saved. The change shows at the next login screen.",
+                    false,
+                );
+            }
             (Ok(()), Op::WifiConnect { ssid, .. }) => {
                 self.say(ui, &format!("Connecting to {ssid}\u{2026}"), false);
             }
@@ -1373,6 +1469,19 @@ impl Settings {
             Op::OutApply => self.apply_displays(ui),
             Op::OutSave => self.save_displays(ui),
             Op::WifiConnect { .. } => self.connect(ui, op),
+            Op::AskFullName { user } => self.ask(ui, FormKind::FullName { user }),
+            Op::AskAddUser => self.ask(ui, FormKind::AddUser),
+            Op::AskRemoveUser { user, uid } => self.ask(ui, FormKind::RemoveUser { user, uid }),
+            Op::LoginSession { .. } | Op::LoginFlag { .. } => {
+                if self.login_busy {
+                    self.say(ui, "Waiting for the previous login change to finish.", true);
+                    self.rebuild(ui);
+                } else {
+                    self.login_busy = true;
+                    self.say(ui, "Saving the login configuration\u{2026}", false);
+                    self.act_async(ui, op, None);
+                }
+            }
             _ => self.act_async(ui, op, None),
         }
     }
@@ -1392,8 +1501,99 @@ impl Settings {
         }
     }
 
+    /// Open the dialog of a Users action.
+    fn ask(&mut self, ui: &mut Ui, kind: FormKind) {
+        let fields = |n: usize| -> Vec<password::Shared> {
+            (0..n).map(|_| password::Shared::default()).collect()
+        };
+        let (spec, fields) = match &kind {
+            FormKind::FullName { user } => {
+                let f = fields(1);
+                (
+                    password::form_dialog(
+                        "Change full name",
+                        format!("The name shown for {user} on the login screen and in Settings."),
+                        vec![("Full name", f[0].clone())],
+                        "Change",
+                    ),
+                    f,
+                )
+            }
+            FormKind::AddUser => {
+                let f = fields(2);
+                (
+                    password::form_dialog(
+                        "Add user",
+                        "A standard account with a home directory and no password yet.".into(),
+                        vec![
+                            ("User name (lowercase)", f[0].clone()),
+                            ("Full name", f[1].clone()),
+                        ],
+                        "Add user",
+                    ),
+                    f,
+                )
+            }
+            FormKind::RemoveUser { user, .. } => (
+                MessageDialog::confirm(
+                    format!("Remove {user}?"),
+                    "The account can no longer log in.",
+                    "Remove user",
+                )
+                .change("The home directory and its files are kept.")
+                .spec(),
+                Vec::new(),
+            ),
+        };
+        let dialog = ui.open_dialog(spec);
+        self.forms.push(FormAsk {
+            dialog,
+            kind,
+            fields,
+        });
+    }
+
+    fn form_closed(&mut self, ui: &mut Ui, ask: FormAsk, button: Option<u32>) {
+        if button != Some(password::CONNECT) {
+            return;
+        }
+        let text = |i: usize| -> String {
+            ask.fields
+                .get(i)
+                .and_then(|f| f.lock().ok().map(|s| s.trim().to_string()))
+                .unwrap_or_default()
+        };
+        let op = match &ask.kind {
+            FormKind::FullName { user } => {
+                let full = text(0);
+                match users::valid_full_name(&full) {
+                    Ok(()) => Op::UserFullName {
+                        user: user.clone(),
+                        full,
+                    },
+                    Err(e) => return self.say(ui, &e, true),
+                }
+            }
+            FormKind::AddUser => {
+                let (user, full) = (text(0), text(1));
+                if let Err(e) = users::valid_login(&user).and(users::valid_full_name(&full)) {
+                    return self.say(ui, &e, true);
+                }
+                Op::UserAdd { user, full }
+            }
+            FormKind::RemoveUser { user, uid } => Op::UserRemove {
+                user: user.clone(),
+                uid: *uid,
+            },
+        };
+        self.act_async(ui, op, None);
+    }
+
     fn dialog_closed(&mut self, ui: &mut Ui, id: DialogId, button: Option<u32>) {
-        if let Some(i) = self.bt_asks.iter().position(|d| d.dialog == id) {
+        if let Some(i) = self.forms.iter().position(|d| d.dialog == id) {
+            let ask = self.forms.remove(i);
+            self.form_closed(ui, ask, button);
+        } else if let Some(i) = self.bt_asks.iter().position(|d| d.dialog == id) {
             self.bt_answered(ui, i, button);
         } else if self.ask.as_ref().is_some_and(|a| a.dialog == id) {
             let Some(ask) = self.ask.take() else { return };
@@ -2049,7 +2249,7 @@ mod tests {
     fn unknown_page_is_an_error_naming_the_pages() {
         let tmp = Tmp::new();
         let mut ui = Ui::new(&builtin_tokens());
-        let e = Settings::build(&mut ui, tmp.env(), Some("users"))
+        let e = Settings::build(&mut ui, tmp.env(), Some("storage"))
             .err()
             .unwrap();
         assert!(e.to_string().contains("appearance"), "{e}");
@@ -2072,6 +2272,8 @@ mod tests {
                 "windows",
                 "keyboard",
                 "default-applications",
+                "users",
+                "login",
                 "updates",
                 "about"
             ]
@@ -2090,6 +2292,8 @@ mod tests {
             "windows",
             "keyboard",
             "default-applications",
+            "users",
+            "login",
         ] {
             let (mut ui, mut s) = app(&tmp, page);
             for q in ["", "font", "zzzz"] {
@@ -2589,5 +2793,242 @@ mod tests {
         );
         assert_eq!(s.shown.len(), before);
         assert!(matches!(s.data.audio, Feed::Down(_)));
+    }
+
+    fn first_control(s: &Settings) -> WidgetId {
+        s.shown
+            .iter()
+            .flat_map(Shown::focusable)
+            .next()
+            .expect("the page has a control")
+    }
+
+    #[test]
+    fn after_a_page_switch_tab_enters_the_new_page_and_focus_is_never_lost() {
+        let tmp = Tmp::new();
+        let (mut ui, mut s) = app(&tmp, "windows");
+        ui.resize(960.0, 640.0, 1.0);
+        // Alt+Down while a control of the old page has the focus.
+        let old = first_control(&s);
+        ui.set_focus(Some(old));
+        s.event(&mut ui, Event::Command("next-category".into()));
+        assert_eq!(
+            ui.focused(),
+            Some(s.sidebar.id()),
+            "focus moves to the sidebar, not to nothing"
+        );
+        // Tab: the search field, then the first control of the new page
+        // (not the menu bar, where a lost focus would restart).
+        assert!(ui.focus_next(true));
+        assert_eq!(ui.focused(), Some(s.search.id()));
+        assert!(ui.focus_next(true));
+        assert_eq!(ui.focused(), Some(first_control(&s)));
+
+        // The sidebar keeps the focus when it was used.
+        ui.set_focus(Some(s.sidebar.id()));
+        s.event(&mut ui, Event::Command("prev-category".into()));
+        assert_eq!(ui.focused(), Some(s.sidebar.id()));
+        s.event(&mut ui, Event::SelectionChanged(s.sidebar.id(), 0));
+        assert_eq!(s.current, 0);
+        assert_eq!(ui.focused(), Some(s.sidebar.id()));
+        assert!(ui.focus_next(true));
+        assert_eq!(ui.focused(), Some(s.search.id()));
+
+        // Focus in the search field stays there.
+        ui.set_focus(Some(s.search.id()));
+        s.event(&mut ui, Event::Command("next-category".into()));
+        assert_eq!(ui.focused(), Some(s.search.id()));
+    }
+
+    fn users_state() -> Feed<crate::backends::users::UsersState> {
+        use crate::backends::users::{Account, UsersState};
+        Feed::Up(UsersState {
+            accounts: vec![
+                Account {
+                    login: "alice".into(),
+                    uid: 1000,
+                    full_name: "Alice".into(),
+                    admin: true,
+                },
+                Account {
+                    login: "bob".into(),
+                    uid: 1001,
+                    full_name: String::new(),
+                    admin: false,
+                },
+            ],
+            current: "alice".into(),
+        })
+    }
+
+    fn users_app(tmp: &Tmp) -> (Ui, Settings) {
+        let (mut ui, mut s) = live_app(tmp, "users");
+        s.data.users = users_state();
+        s.data.accounts = Some(true);
+        s.rebuild(&mut ui);
+        (ui, s)
+    }
+
+    fn click(ui: &mut Ui, s: &mut Settings, id: &str) {
+        let Ctl::Do(b, _) = s.shown[shown_idx(s, id)].ctl else {
+            panic!("{id}: a button")
+        };
+        s.event(ui, Event::Clicked(b.id()));
+    }
+
+    #[test]
+    fn users_dialogs_validate_and_only_then_run_accountsservice_ops() {
+        let tmp = Tmp::new();
+        let (mut ui, mut s) = users_app(&tmp);
+        // Full name.
+        click(&mut ui, &mut s, "users.alice.name");
+        let f = s.forms.last().expect("dialog");
+        *f.fields[0].lock().unwrap() = "  Alice Q. Example ".into();
+        let d = f.dialog;
+        s.event(&mut ui, Event::DialogClosed(d, Some(password::CONNECT)));
+        assert_eq!(
+            acted(|o| matches!(o, Op::UserFullName { full, .. } if full == "Alice Q. Example"))
+                .len(),
+            1
+        );
+        // Invalid input is refused with a message and runs nothing.
+        click(&mut ui, &mut s, "users.add");
+        let f = s.forms.last().unwrap();
+        *f.fields[0].lock().unwrap() = "Bad Name".into();
+        let d = f.dialog;
+        s.event(&mut ui, Event::DialogClosed(d, Some(password::CONNECT)));
+        assert!(acted(|o| matches!(o, Op::UserAdd { .. })).is_empty());
+        // A valid user is added; Cancel adds nothing.
+        click(&mut ui, &mut s, "users.add");
+        let f = s.forms.last().unwrap();
+        *f.fields[0].lock().unwrap() = "carol9".into();
+        *f.fields[1].lock().unwrap() = "Carol".into();
+        let d = f.dialog;
+        s.event(&mut ui, Event::DialogClosed(d, Some(password::CONNECT)));
+        assert_eq!(
+            acted(
+                |o| matches!(o, Op::UserAdd { user, full } if user == "carol9" && full == "Carol")
+            )
+            .len(),
+            1
+        );
+        click(&mut ui, &mut s, "users.add");
+        let d = s.forms.last().unwrap().dialog;
+        s.event(&mut ui, Event::DialogClosed(d, Some(password::CANCEL)));
+        assert_eq!(acted(|o| matches!(o, Op::UserAdd { .. })).len(), 1);
+        assert!(s.forms.is_empty());
+        // Remove asks first.
+        click(&mut ui, &mut s, "users.bob.remove");
+        assert!(acted(|o| matches!(o, Op::UserRemove { uid: 1001, .. })).is_empty());
+        let d = s.forms.last().unwrap().dialog;
+        s.event(&mut ui, Event::DialogClosed(d, Some(MESSAGE_CONFIRM)));
+        assert_eq!(
+            acted(|o| matches!(o, Op::UserRemove { uid: 1001, .. })).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn administrator_switch_and_password_button_run_their_ops() {
+        let tmp = Tmp::new();
+        let (mut ui, mut s) = users_app(&tmp);
+        let Ctl::Switch(sw) = s.shown[shown_idx(&s, "users.bob.admin")].ctl else {
+            panic!("a switch")
+        };
+        s.event(&mut ui, Event::Toggled(sw.id(), true));
+        assert_eq!(
+            acted(|o| matches!(o, Op::UserAdmin { user, on: true } if user == "bob")).len(),
+            1
+        );
+        click(&mut ui, &mut s, "users.alice.password");
+        assert_eq!(acted(|o| matches!(o, Op::UserPassword)).len(), 1);
+        // Updates from the backends fill the page.
+        s.handle(&mut ui, Msg::Live(Update::Accounts(false)));
+        assert!(
+            s.shown.iter().all(|x| matches!(x.ctl, Ctl::Static)),
+            "no service: commands only"
+        );
+        s.handle(
+            &mut ui,
+            Msg::Live(Update::Users(Err("getent: failed".into()))),
+        );
+        assert!(matches!(s.data.users, Feed::Down(_)));
+    }
+
+    fn login_app(tmp: &Tmp) -> (Ui, Settings) {
+        use crate::backends::login::{Greeter, LoginState, Session};
+        let (mut ui, mut s) = live_app(tmp, "login");
+        s.data.login = Feed::Up(LoginState {
+            greeter: Greeter::parse("tuigreet --time --cmd sway").unwrap(),
+            sessions: vec![
+                Session {
+                    name: "Sway".into(),
+                    command: "sway".into(),
+                    x11: false,
+                },
+                Session {
+                    name: "River".into(),
+                    command: "river".into(),
+                    x11: false,
+                },
+            ],
+            autologin: false,
+        });
+        s.rebuild(&mut ui);
+        (ui, s)
+    }
+
+    #[test]
+    fn login_controls_run_one_change_at_a_time_and_reload_when_done() {
+        use crate::backends::login::Flag;
+        let tmp = Tmp::new();
+        let (mut ui, mut s) = login_app(&tmp);
+        let Ctl::Combo(c) = s.shown[shown_idx(&s, "login.session")].ctl else {
+            panic!("a combo box")
+        };
+        s.event(&mut ui, Event::SelectionChanged(c.id(), 1));
+        assert_eq!(
+            acted(|o| matches!(o, Op::LoginSession { command } if command == "river")).len(),
+            1
+        );
+        // Without a loop the change ran inline and is done.
+        assert!(!s.login_busy);
+        // A second change while one is in flight is refused.
+        s.login_busy = true;
+        s.rebuild(&mut ui);
+        let Ctl::Switch(sw) = s.shown[shown_idx(&s, "login.remember")].ctl else {
+            panic!("a switch")
+        };
+        s.event(&mut ui, Event::Toggled(sw.id(), true));
+        assert!(
+            acted(|o| matches!(
+                o,
+                Op::LoginFlag {
+                    flag: Flag::Remember,
+                    ..
+                }
+            ))
+            .is_empty()
+        );
+        let op = Op::LoginSession {
+            command: "river".into(),
+        };
+        s.handle(&mut ui, Msg::Live(Update::Done { op, result: Ok(()) }));
+        assert!(!s.login_busy);
+        let Ctl::Switch(sw) = s.shown[shown_idx(&s, "login.remember")].ctl else {
+            panic!("a switch")
+        };
+        s.event(&mut ui, Event::Toggled(sw.id(), true));
+        assert_eq!(
+            acted(|o| matches!(
+                o,
+                Op::LoginFlag {
+                    flag: Flag::Remember,
+                    on: true
+                }
+            ))
+            .len(),
+            1
+        );
     }
 }

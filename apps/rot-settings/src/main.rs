@@ -20,10 +20,11 @@ const USAGE: &str = "\
 Usage: rot-settings [PAGE]
 
 System-wide settings: appearance, displays, sound, network, bluetooth, power,
-windows, keyboard, default applications, updates, about.
+windows, keyboard, default applications, users, login, updates, about.
 
   PAGE            Open this page: appearance, displays, sound, network, bluetooth,
-                  power, windows, keyboard, default-applications, updates, about.
+                  power, windows, keyboard, default-applications, users, login, updates,
+                  about.
   -h, --help      Show this help.
 
 Keys: Ctrl+F search, Alt+Up/Down previous/next category, Ctrl+Q quit.";

@@ -5,10 +5,12 @@
 
 use crate::backends::audio::AudioState;
 use crate::backends::bluez::{AgentEvent, BtState};
+use crate::backends::login::{Flag, LoginState};
 use crate::backends::mime::MimeState;
 use crate::backends::nm::{NetState, Security};
 use crate::backends::outputs::Head;
 use crate::backends::power::{Battery, Profiles};
+use crate::backends::users::UsersState;
 
 /// What a live control does.
 #[derive(Clone, Debug, PartialEq)]
@@ -79,6 +81,41 @@ pub enum Op {
         role: usize,
         id: String,
     },
+    // Users: the Ask ops only open a dialog; the others go to
+    // AccountsService (`UserPassword` opens a terminal running `passwd`)
+    AskFullName {
+        user: String,
+    },
+    AskAddUser,
+    AskRemoveUser {
+        user: String,
+        uid: u32,
+    },
+    UserFullName {
+        user: String,
+        full: String,
+    },
+    UserAdd {
+        user: String,
+        full: String,
+    },
+    UserRemove {
+        user: String,
+        uid: u32,
+    },
+    UserAdmin {
+        user: String,
+        on: bool,
+    },
+    UserPassword,
+    // Login (greetd/tuigreet in /etc/greetd/config.toml)
+    LoginSession {
+        command: String,
+    },
+    LoginFlag {
+        flag: Flag,
+        on: bool,
+    },
     // Displays (edits of the draft; the compositor is only touched by
     // Apply)
     OutEnabled {
@@ -135,6 +172,8 @@ impl Op {
             Op::BtDiscoverable { adapter, .. } => Op::BtDiscoverable { adapter, on },
             Op::BtTrust { device, .. } => Op::BtTrust { device, on },
             Op::OutEnabled { head, .. } => Op::OutEnabled { head, on },
+            Op::UserAdmin { user, .. } => Op::UserAdmin { user, on },
+            Op::LoginFlag { flag, .. } => Op::LoginFlag { flag, on },
             other => other,
         }
     }
@@ -151,6 +190,22 @@ impl Op {
                 | Op::WifiForget { .. }
                 | Op::Profile(_)
         ) || self.is_bluetooth()
+            || self.is_accounts()
+    }
+
+    /// AccountsService calls.
+    pub fn is_accounts(&self) -> bool {
+        matches!(
+            self,
+            Op::UserFullName { .. }
+                | Op::UserAdd { .. }
+                | Op::UserRemove { .. }
+                | Op::UserAdmin { .. }
+        )
+    }
+
+    pub fn is_login(&self) -> bool {
+        matches!(self, Op::LoginSession { .. } | Op::LoginFlag { .. })
     }
 
     pub fn is_bluetooth(&self) -> bool {
@@ -205,6 +260,10 @@ pub enum Update {
     Battery(Option<Battery>),
     Mime(Result<MimeState, String>),
     Bt(Result<BtState, String>),
+    Users(Result<UsersState, String>),
+    /// Whether AccountsService is installed (running or activatable).
+    Accounts(bool),
+    Login(Result<LoginState, String>),
     /// The Bluetooth pairing agent has something for the user.
     BtAgent(AgentEvent),
     Outputs(Result<Vec<Head>, String>),
