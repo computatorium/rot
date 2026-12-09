@@ -370,10 +370,15 @@ scratch pixmap; GPU later behind the same methods), `Widget` + `Ui`
 `measure` + `input` + `paint` from its `Look` + `access`; the tree owns
 layout, focus chain, pointer capture, multi-click, scroll bubbling, damage
 per widget and app-facing `Event`s / platform `Request`s), and the
-platform layer `run(WindowSpec, Ui, App)`: one calloop loop, xdg-toplevel
-(server-side decorations requested) or layer surface (size from output
-fractions or content), `SlotPool` wl_shm buffers where each buffer
-remembers the damage it has not seen (only that region is repainted),
+platform layer `run(WindowSpec, Ui, App)`: one calloop loop (after each
+dispatch, app events and requests settle for at most 8 rounds; the rest
+continues from a calloop idle callback, never waiting for the next wakeup),
+xdg-toplevel (server-side decorations requested) or layer surface (size
+from output fractions or content), wl_shm buffers from a `SlotPool` per
+surface (sized for two of its buffers, so popups and tooltips get small
+ones; recreated smaller once its need drops below a quarter and no buffer
+is on screen) where each buffer remembers the damage it has not seen (only
+that region is repainted),
 `damage_buffer` + frame callbacks, nothing drawn without damage,
 fractional-scale-v1 + viewporter (integer buffer scale otherwise),
 keyboard via xkbcommon with compositor repeat, value120 wheel,
