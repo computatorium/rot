@@ -18,9 +18,9 @@
 //! `IconGrid` and `Breadcrumbs` are built, with in-place cell editing).
 //! ROT-GAP(ui-feedback): notifications, inline banners, empty/error states
 //! (`Progress`, `LevelMeter`, `Sparkline`, `LineChart` are built).
-//! ROT-GAP(ui-rich-text): multi-line editor (undo/redo, find/replace), rich
-//! text view, code editor, image view, custom canvas — `TextEdit` and
-//! rot-text's wrapping/line motions are the base.
+//! ROT-GAP(ui-rich-text): find/replace UI, rich text view, image view,
+//! custom canvas — `TextArea` (`textarea/`) is the multi-line and code
+//! editor.
 
 mod breadcrumbs;
 mod button;

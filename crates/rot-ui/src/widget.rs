@@ -362,6 +362,8 @@ pub enum Role {
     Button,
     CheckBox,
     TextInput,
+    /// A multi-line text area; its value is the lines on screen.
+    MultilineTextInput,
     /// A masked text field: no value is exported.
     PasswordInput,
     List,
