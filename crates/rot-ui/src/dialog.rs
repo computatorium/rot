@@ -147,8 +147,7 @@ impl DialogButton {
     }
 }
 
-// ROT-GAP(ui-dialogs): dialogs have a fixed size (the height is taken from
-// the body when it opens) and no portal-backed pickers.
+// ROT-GAP(ui-dialogs): no portal-backed file/colour/font pickers.
 /// Fills the body container of a dialog.
 pub type BodyBuilder = Box<dyn FnOnce(&mut Ui, WidgetId)>;
 
