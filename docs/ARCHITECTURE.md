@@ -107,6 +107,9 @@ subcommand requires it, and fails loudly on every error.
 | `apps/rot` | bin | `rot` CLI | rot-core, rot-sys, rot-storage, rot-theme |
 | `apps/rot-wm` | bin | Wayland compositor (`rot-wm`, `rot-wm msg`) | rot-core, rot-sys, rot-theme, rot-layout, smithay, calloop, tracing |
 | `apps/rot-install` | bin | `rot-install`: ratatui TUI, `--config` unattended, `--dry-run`, `--firstboot`, `--list-disks` | rot-install, rot-storage, rot-core, rot-sys, ratatui |
+| `crates/rot-text` | lib | fonts (fontique/Fontconfig), shaping + bidi + line breaking (parley), glyph rasterization (swash), bounded glyph cache, compositing into 8-bit RGBA/BGRA | rot-theme, parley, swash, unicode-segmentation |
+| `crates/rot-ui` | lib | native toolkit: widget tree, layout, painter (tiny-skia), theme looks, input/focus, Wayland surfaces (SCTK + calloop), clipboard, IME, AccessKit | rot-text, rot-theme, rot-core, smithay-client-toolkit, tiny-skia, accesskit_unix (feature `accessibility`) |
+| `apps/rot-launch` | bin | `rot-launch`: application launcher (layer shell), `--dmenu` chooser | rot-ui, rot-core, rot-sys |
 | `arch/` | data | catalog, PKGBUILDs, profiles, archiso, pacman config | — |
 | `themes/` | data | outward theme templates (`*.in`), Base16/24 scheme collection | — |
 | `assets/` | data | branding, artwork | — |
@@ -321,11 +324,64 @@ reimplementing behaviour:
 Firefox and Foot are the browser and terminal; Rot configures them, it
 does not replace them.
 
-`rot-text` owns fonts, shaping, layout, glyph cache (bounded, atlas per
-scale) and rasterization. `rot-ui` owns the widget tree, layout, input,
-focus, styling (from `rot-theme` tokens) and drawing. GPU rendering is an
-optional later backend behind the same painter interface, added only when
-a measured workload needs it.
+### As built (first slice)
+
+**rot-text.** `TextSystem` owns the parley `FontContext` (fontique with
+the system Fontconfig backend, linked, not dlopened) and `LayoutContext`,
+a swash `ScaleContext` and the glyph cache. `TextStyle::ui/mono(&Typography)`
+take family and size from theme tokens (callers never name fonts; a generic
+family and emoji follow every list for fallback); ligatures (`liga`, `clig`,
+`dlig`) off unless `appearance.ligatures`, `tnum` per style.
+`layout(text, style, max_width, scale)` / `layout_rich(…, spans)` shape at
+the display scale, so all internal coordinates are physical pixels and every
+accessor returns logical pixels: lines (top, height, baseline, width, byte
+range), ascent/descent, `hit(x, y)`, `caret(i)`, `selection_rects(range)`
+(several per line in mixed-direction text), `move_caret(i, Motion)` for
+visual moves; `prev/next_grapheme` and `prev/next_word` are the logical
+steps. `draw(layout, canvas, origin_px, colour)` rasterizes with swash —
+hinted up to 24 physical px, grayscale by default, horizontal RGB/BGR
+subpixel only through `RenderConfig` per output; baselines snap to whole
+pixels, x is quantized to ¼ px — and composites straight into the
+premultiplied target (RGBA, or BGRA for `wl_shm`), clipped. Colour glyphs
+(COLR, CBDT) blend as images. Cache: one mask per (font blob, index, glyph,
+size in 1/64 px, x bucket, mode, hinting, variation/synthesis hash), LRU by
+bytes (4 MiB default; eviction sweeps to ¾ of the budget). No atlas: on the
+CPU a per-glyph mask blits as fast as an atlas slot and needs no packing.
+
+**rot-ui.** Layers, each usable alone and testable without Wayland:
+`geom` (logical `Bounds` stored as edges; `snap` rounds edges, never sizes;
+`line_px` gives whole-pixel lines ≥ 1; bounded `Damage`), `layout`
+(one-pass measure/arrange: flex row/column with gap, padding, align,
+justify, grow/shrink, fixed/min/max; equal-column grid; vertical scroll
+area; rows mirror for RTL; `Space` steps follow the density token),
+`TextEdit` (text + caret + selection model shared by text widgets),
+`theme` (`Tokens` → `Metrics` + one `Look` per widget family; `LookOverride`
+per instance, `Ui::set_app_style` per app; `load_tokens()` reads
+`rot.toml [appearance]` exactly like the `rot` CLI), `Painter` (exact
+rectangles, frames, 1 px precision bevels, text, tiny-skia paths via a
+scratch pixmap; GPU later behind the same methods), `Widget` + `Ui`
+(retained tree of `Box<dyn Widget>` with typed `Id<W>`; a widget = state +
+`measure` + `input` + `paint` from its `Look` + `access`; the tree owns
+layout, focus chain, pointer capture, multi-click, scroll bubbling, damage
+per widget and app-facing `Event`s / platform `Request`s), and the
+platform layer `run(WindowSpec, Ui, App)`: one calloop loop, xdg-toplevel
+(server-side decorations requested) or layer surface (size from output
+fractions or content), `SlotPool` wl_shm buffers where each buffer
+remembers the damage it has not seen (only that region is repainted),
+`damage_buffer` + frame callbacks, nothing drawn without damage,
+fractional-scale-v1 + viewporter (integer buffer scale otherwise),
+keyboard via xkbcommon with compositor repeat, value120 wheel,
+cursor-shape-v1, clipboard + primary selection (text), text-input-v3
+preedit/commit, AccessKit over AT-SPI (feature `accessibility`, default on).
+Widgets of this slice: `Label`, `Button`, `Checkbox`, `TextInput` (visual
+bidi caret moves, Ctrl+Left/Right words, Home/End, selection by
+Shift/drag/double/triple click, inverted selection, clipboard, middle-click
+primary paste, IME preedit), `List` (virtualized: only visible rows are
+shaped, painted and exported; keyboard, wheel, click), `Separator`,
+`Container` (+ `Layout::scroll()` areas). The remaining component families
+are gaps below, each marked where it plugs in (`widgets/mod.rs`,
+`wayland.rs` for popups).
+
 ## Compositor (`apps/rot-wm`)
 A thin Smithay shell around `rot-layout`: Smithay speaks the protocols and
 drives the hardware, `rot_layout::State` decides where every window goes —
@@ -498,7 +554,9 @@ in `/opt/rot/repo` for pacstrap). Profiles are not
 metapackages: `rot catalog resolve <profile>` produces the package list
 for pacstrap/the installer, so every package stays individually removable.
 Installing themes never pulls the compositor; removing Rot packages
-leaves a conventional Arch system. `ci/rot-dev.py packages` builds the
+leaves a conventional Arch system. `rot-launch` (launcher + `--dmenu`, its
+reference `/usr/share/rot/launch.toml`) depends on fontconfig, libxkbcommon,
+rot-data and inter-font only. `ci/rot-dev.py packages` builds the
 release PKGBUILDs from `git archive HEAD`, unprivileged.
 
 ## Status
@@ -522,6 +580,9 @@ hardware-verified → release-ready. Only claim what is recorded here.
 | rot-layout | unit-tested, VM-tested via rot-wm | geometry + snapping (all 12 layout variants × n 1..12 × scales 1–3 fill exactly), manual trees, tag/output/focus state, rules, floating placement; drives rot-wm (master-stack tiling verified on screen in the VM) |
 | rot-wm | packaged, VM-tested (first slice) | 2026-12-09, x86_64 VM, virtio-gpu + llvmpipe: starts from a tty1 login via libseat/logind, KMS 1280x800@75, EGL/GLES, IPC (spawn/windows/tags), master-stack tiling with gaps and borders verified on screen with 3 foot windows. Found: focused border not visually distinct, session does not apply rot-defaults (XDG_CONFIG_DIRS) or `rot theme apply`, no cursor theme. Not yet: XWayland and the protocols listed under Compositor. 2026-12-08 (second slice, static only: build, clippy, unit tests; not yet runtime-tested): border colour fix, session environment/`rot theme apply`/autostart, cursor theme, XWayland, the protocols listed under Compositor, dmabuf scan-out feedback, explicit sync, VRR, DPMS |
 | rot-install | VM-tested end to end (one path) | 2026-12-09, x86_64 UEFI VM (OVMF): unattended install of profile standard onto a second virtio disk selected by serial — erase, GPT, ESP, LUKS2, btrfs with 5 subvolumes, zram, pacstrap of 124 packages, systemd initramfs, systemd-boot, services, snapper, receipt — exit 0; the installed disk then booted on a fresh UEFI machine: systemd-boot → LUKS prompt → unlocked → greetd/tuigreet → login → sway session. The installer refused its own system disk. Found and fixed: gpg-agent left by `pacstrap -K` kept /mnt busy (stop step added; verified by a second install — profile minimal, ext4, no encryption — after which `umount -R /mnt` succeeds). Untested: TUI on a real terminal, BIOS/GRUB, alongside Windows, manual, Apple Silicon first boot |
+| rot-text | unit-tested | 2026-12-08: caret motion visits every grapheme boundary (Latin, CJK, combining marks, emoji ZWJ/modifiers) at scales 1/1.25/2; hit-test round trips; RTL Arabic visual movement and hit-testing; mixed-direction selection geometry; wrapping and metrics; drawing clipped, BGRA order, cache hits on redraw; glyph cache stays within its byte budget (LRU). Layout tests skip on machines without any font |
+| rot-ui | unit-tested (headless) | 2026-12-08: snapping (shared edges, whole-pixel lines), flex/grid math incl. RTL, damage merging, TextEdit, exact render tests (button bevel/fill/background at 1–2×, focus ring = accent, pressed recess, separator line widths, checkbox, gapless flex rows at 6 fractional scales, list selection inversion and scrolling, text selection), damage = exactly the hovered widget, focus chain, live token change. Wayland layer (`run`), clipboard, IME and AccessKit compiled only — not yet run on a compositor |
+| rot-launch | unit-tested, packaged (PKGBUILD only) | 2026-12-08: desktop-entry parsing (field codes, quoting, locales, visibility, ids/shadowing), ranking, history bound, IPC quoting, config. `--bench` (no window): ~18–28 ms to the first painted frame with 60 entries on an x86_64 desktop, dominated by Fontconfig font enumeration (~20 ms); not yet shown on a compositor |
 
 ### Gaps
 
@@ -538,3 +599,20 @@ at least one marker (checked by `ci/rot-dev.py check-gaps`).
 | wm-output-disable | rot-wm | wlr-output-management cannot disable a connected output (request fails) |
 | wm-image-copy-capture | rot-wm | ext-image-copy-capture-v1 / ext-image-capture-source-v1 are not offered (wlr-screencopy is) |
 | wm-gamma-control | rot-wm | wlr-gamma-control (gammastep, wlsunset) is not offered |
+| ui-menus | rot-ui | menu bar, menus/submenus with accelerators, context menus, command palette, menu/split buttons |
+| ui-toolbars | rot-ui | configurable toolbar, status bar, toggle/icon buttons (needs icon loading) |
+| ui-containers | rot-ui | tabs, stack/pages, split pane, docking, group box, expander |
+| ui-dialogs | rot-ui | modal/modeless and confirmation dialogs, popovers, tooltips |
+| ui-inputs | rot-ui | search field, spin box, slider, range, radio, switch, combo/dropdown with search, date/time, colour, font and file pickers (portal), key-binding capture |
+| ui-data-views | rot-ui | virtualized tree and table (sortable, resizable, editable columns), icon grid, breadcrumbs |
+| ui-feedback | rot-ui | progress, level meters, sparklines/charts, notifications, banners, empty/error states |
+| ui-rich-text | rot-ui | multi-line editor, undo/redo (also missing in single-line fields), find/replace, rich text view, code editor, image view, custom canvas |
+| ui-popups | rot-ui | one surface per loop: no xdg_popup child surfaces (menus, popovers, tooltips) |
+| ui-dnd | rot-ui | drag and drop as source or target |
+| ui-scrollbars | rot-ui | no draggable scrollbars; lists show a passive indicator, scroll areas nothing |
+| ui-shortcuts | rot-ui | editing shortcuts are fixed in code; no shared, rebindable shortcut registry |
+| ui-theme-watch | rot-ui | appearance is read at start-up only; no reaction to rot.toml changes or `rot theme apply` |
+| ui-accessibility | rot-ui | text fields export value only (no AT-SPI Text caret/selection), list rows only while visible, no announcements, full-tree updates |
+| text-subpixel-config | rot-text / rot-ui | subpixel rendering exists but no per-output setting enables it (always grayscale) |
+| text-dictionary-breaks | rot-text | no dictionary line/word breaking for Thai, Lao, Khmer, Myanmar, CJK words (parley `complex-scripts` not compiled in) |
+| launch-icons-actions | rot-launch | no application icons, no desktop actions |

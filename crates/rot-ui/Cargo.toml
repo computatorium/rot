@@ -1,0 +1,29 @@
+[package]
+name = "rot-ui"
+description = "Rot's native toolkit: retained widgets, layout, input, theming and Wayland windows"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+default = ["accessibility"]
+# AccessKit tree exported over AT-SPI (accesskit_unix).
+accessibility = ["dep:accesskit", "dep:accesskit_unix"]
+
+[dependencies]
+anyhow.workspace = true
+rot-core.workspace = true
+rot-text = { path = "../rot-text" }
+rot-theme.workspace = true
+serde.workspace = true
+tiny-skia = "0.12"
+toml.workspace = true
+smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop", "xkbcommon"] }
+accesskit = { version = "0.25", optional = true }
+accesskit_unix = { version = "0.24", optional = true }
+
+[lints]
+workspace = true
