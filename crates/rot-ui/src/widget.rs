@@ -277,6 +277,8 @@ pub enum Request {
 
     SetPrimary(crate::ClipData),
 
+    ClearClipboardIf(crate::ClipData),
+
     Paste {
         target: WidgetId,
         primary: bool,

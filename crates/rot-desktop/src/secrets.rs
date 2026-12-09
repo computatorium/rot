@@ -142,6 +142,11 @@ pub struct Client {
 }
 
 impl Client {
+    pub async fn open() -> Result<Client> {
+        let conn = Connection::session().await?;
+        Client::connect(&conn).await
+    }
+
     pub async fn connect(conn: &Connection) -> Result<Client> {
         let ss = SecretService::connect_with_existing(EncryptionType::Dh, conn.clone()).await?;
         Ok(Client {
@@ -289,6 +294,10 @@ impl Client {
 
     pub async fn delete_collection(&self, path: &str) -> Result<()> {
         Ok(self.collection(path).await?.delete().await?)
+    }
+
+    pub async fn rename_collection(&self, path: &str, label: &str) -> Result<()> {
+        Ok(self.collection(path).await?.set_label(label).await?)
     }
 
     pub async fn set_default(&self, path: &str) -> Result<()> {

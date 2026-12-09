@@ -480,6 +480,10 @@ impl Ui {
         self.requests.push(Request::SetClipboard(data.into()));
     }
 
+    pub fn clear_clipboard_if(&mut self, data: impl Into<crate::ClipData>) {
+        self.requests.push(Request::ClearClipboardIf(data.into()));
+    }
+
     pub fn set_primary(&mut self, data: impl Into<crate::ClipData>) {
         self.requests.push(Request::SetPrimary(data.into()));
     }

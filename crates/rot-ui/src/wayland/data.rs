@@ -50,6 +50,15 @@ impl State {
                 self.copy_source = Some(src);
                 self.clipboard = d;
             }
+            Request::ClearClipboardIf(d) => {
+                if self.copy_source.is_some() && self.clipboard == d {
+                    if let Some(dev) = &self.data_device {
+                        dev.unset_selection(self.serial);
+                    }
+                    self.copy_source = None;
+                    self.clipboard = ClipData::new();
+                }
+            }
             Request::SetPrimary(d) => {
                 let (Some(psm), Some(dev)) = (&self.psm, &self.primary_device) else {
                     return;

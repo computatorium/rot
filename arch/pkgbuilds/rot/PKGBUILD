@@ -1,6 +1,6 @@
 
 pkgbase=rot
-pkgname=(rot-keyring rot-cli rot-data rot-branding rot-defaults rot-wm rot-install rot-launch rot-settings rot-monitor rot-software rot-explorer rot-clock rot-editor rot-image rot-shell rot-media rot-calculate rot-reader rot-calendar rot-fonts rot-color)
+pkgname=(rot-keyring rot-cli rot-data rot-branding rot-defaults rot-wm rot-install rot-launch rot-settings rot-monitor rot-software rot-explorer rot-clock rot-editor rot-image rot-shell rot-media rot-calculate rot-reader rot-calendar rot-fonts rot-color rot-secrets)
 pkgver=0.1.0
 pkgrel=1
 pkgdesc='Rot, an Arch Linux derivative'
@@ -273,6 +273,19 @@ package_rot-color() {
   optdepends=('orca: screen reader (rot-color exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
   _rot_ui_app rot-color Color
+}
+
+package_rot-secrets() {
+  pkgdesc='Rot Secrets: passwords, keyrings, SSH keys and OpenPGP keys'
+  depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data inter-font dbus)
+  optdepends=('gnome-keyring: default Secret Service provider'
+              'keepassxc: alternative Secret Service provider'
+              'openssh: SSH keys and agent'
+              'gnupg: OpenPGP keys'
+              'words: passphrase generator'
+              'orca: screen reader (rot-secrets exports AT-SPI via AccessKit)')
+  cd "$pkgbase-$pkgver"
+  _rot_ui_app rot-secrets Secrets
 }
 
 package_rot-keyring() {
