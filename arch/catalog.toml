@@ -224,7 +224,7 @@ id = "desktop-base"
 name = "Desktop services"
 category = "desktop"
 description = "Polkit, portals, XWayland, removable media, power management and the Rot default fonts."
-packages = ["polkit", "xdg-desktop-portal", "xdg-desktop-portal-gtk", "xdg-desktop-portal-wlr", "xdg-user-dirs", "xdg-utils", "xorg-xwayland", "udisks2", "upower", "power-profiles-daemon", "inter-font", "ttf-ibm-plex", "terminus-font", "noto-fonts", "noto-fonts-emoji", "wl-clipboard", "greetd"]
+packages = ["polkit", "xdg-desktop-portal", "xdg-desktop-portal-gtk", "xdg-desktop-portal-wlr", "xdg-user-dirs", "xdg-utils", "xorg-xwayland", "udisks2", "upower", "power-profiles-daemon", "inter-font", "ttf-ibm-plex", "terminus-font", "noto-fonts", "noto-fonts-emoji", "wl-clipboard", "greetd", "greetd-tuigreet"]
 
 [[group]]
 id = "firefox"

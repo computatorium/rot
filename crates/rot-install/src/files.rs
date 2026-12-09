@@ -123,6 +123,18 @@ pub fn vconsole(keymap: &str, terminus: bool) -> String {
     s
 }
 
+/// `/etc/greetd/config.toml`: tuigreet on the first VT, remembering the
+/// last user and session; `session` is the catalog desktop's command.
+pub fn greetd_config(session: &str) -> String {
+    format!(
+        "# greetd (Rot installer). The greeter runs as the unprivileged `greeter` user.\n\
+         [terminal]\nvt = 1\n\n[default_session]\n\
+         command = \"tuigreet --time --remember --remember-user-session --asterisks --cmd {}\"\n\
+         user = \"greeter\"\n",
+        session.replace(['"', '\\'], "")
+    )
+}
+
 pub fn hostname(h: &str) -> String {
     format!("{h}\n")
 }
@@ -242,6 +254,14 @@ mod tests {
             "asahi-alarm precedes Arch repos"
         );
         assert!(mac.contains("#[multilib]"));
+    }
+
+    #[test]
+    fn greetd() {
+        let g = greetd_config("sway");
+        let v: toml::Table = toml::from_str(&g).unwrap();
+        assert_eq!(v["default_session"]["user"].as_str(), Some("greeter"));
+        assert!(v["default_session"]["command"].as_str().unwrap().ends_with("--cmd sway"));
     }
 
     #[test]
