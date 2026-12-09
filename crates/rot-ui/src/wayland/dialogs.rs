@@ -139,6 +139,7 @@ impl State {
             frame_pending: false,
             buffers: Vec::new(),
             pending: Damage::default(),
+            pool: None,
         });
     }
 }

@@ -1,8 +1,11 @@
-//! Platform layer: one Wayland surface driven by one calloop loop.
+//! Platform layer: every Wayland surface of the app driven by one calloop
+//! loop.
 //!
 //! - xdg-toplevel (server-side decorations requested; Rot's compositor is
 //!   chromeless) or wlr layer-shell surface, chosen by [`WindowSpec`];
-//! - wl_shm buffers from an SCTK `SlotPool`: a buffer is reused once the
+//! - wl_shm buffers from a per-window SCTK `SlotPool` (sized for that
+//!   window, recreated smaller when it needs under a quarter of it and no
+//!   buffer is on screen): a buffer is reused once the
 //!   compositor released it; each buffer remembers the damage it has not
 //!   seen yet, so only damaged regions are repainted into it (no full
 //!   copies), and `wl_surface.damage_buffer` carries only the new damage;
@@ -53,7 +56,6 @@ use sctk::seat::pointer::cursor_shape::CursorShapeManager;
 use sctk::shell::wlr_layer::LayerShell;
 use sctk::shell::xdg::XdgShell;
 use sctk::shm::Shm;
-use sctk::shm::slot::SlotPool;
 use smithay_client_toolkit as sctk;
 
 use rot_text::TextSystem;
@@ -100,7 +102,6 @@ pub struct State {
     output_state: OutputState,
     compositor: CompositorState,
     shm: Shm,
-    pool: SlotPool,
     wins: Vec<Win>,
     next_win: WinId,
     xdg: Option<XdgShell>,
@@ -185,7 +186,6 @@ pub fn run_multi(
         EventLoop::try_new().context("creating the event loop")?;
     let compositor = CompositorState::bind(&globals, &qh).context("wl_compositor missing")?;
     let shm = Shm::bind(&globals, &qh).context("wl_shm missing")?;
-    let pool = SlotPool::new(256 * 256 * 4, &shm).context("creating the shm pool")?;
     let watch = match Watcher::new(appearance_dirs()) {
         Ok(w) => Some((w, ThemeWatch::new(tokens))),
         Err(e) => {
@@ -200,7 +200,6 @@ pub fn run_multi(
         output_state: OutputState::new(&globals, &qh),
         compositor,
         shm,
-        pool,
         wins: Vec::new(),
         next_win: 1,
         xdg: XdgShell::bind(&globals, &qh).ok(),

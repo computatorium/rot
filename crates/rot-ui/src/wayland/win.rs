@@ -12,7 +12,7 @@ use sctk::shell::xdg::XdgSurface as XdgSurfaceExt;
 use sctk::shell::xdg::dialog::Dialog;
 use sctk::shell::xdg::popup::Popup;
 use sctk::shell::xdg::window::Window;
-use sctk::shm::slot::Buffer;
+use sctk::shm::slot::{Buffer, SlotPool};
 use sctk::shm::{Shm, ShmHandler};
 use smithay_client_toolkit as sctk;
 
@@ -35,6 +35,21 @@ pub(super) struct Buf {
 /// Maximum buffers in flight (two normally; a third only if the
 /// compositor holds both).
 pub(super) const MAX_BUFFERS: usize = 3;
+
+/// Smallest pool a window gets (a small tooltip still fits two buffers).
+const MIN_POOL: usize = 64 * 64 * 4 * 2;
+
+/// A new pool for a window whose buffers are `size` physical pixels: room
+/// for two buffers (it grows by itself when a third is needed).
+pub(super) fn pool_size_for(size: (u32, u32)) -> usize {
+    (size.0 as usize * size.1 as usize * 4 * 2).max(MIN_POOL)
+}
+
+/// Recreate a window's pool smaller: it is more than four times what the
+/// current buffer size needs and the compositor holds none of its buffers.
+pub(super) fn pool_should_shrink(pool_len: usize, size: (u32, u32), in_flight: bool) -> bool {
+    !in_flight && pool_len > 4 * pool_size_for(size)
+}
 
 pub(super) type WinId = u32;
 
@@ -91,6 +106,9 @@ pub(super) struct Win {
     pub(super) frame_pending: bool,
     pub(super) buffers: Vec<Buf>,
     pub(super) pending: Damage,
+    /// This window's shm memory, created at the first draw and sized for
+    /// it (see [`pool_size_for`], [`pool_should_shrink`]).
+    pub(super) pool: Option<SlotPool>,
 }
 
 impl Win {
@@ -143,17 +161,37 @@ impl State {
             return;
         }
         win.buffers.retain(|b| b.size == (w, h));
-        let free = (0..win.buffers.len())
-            .find(|&b| win.buffers[b].buffer.canvas(&mut self.pool).is_some());
+        // Shrink a pool left large by a bigger size once nothing of it is
+        // on screen (the new buffers are repainted in full).
+        let in_flight = win
+            .buffers
+            .iter()
+            .any(|b| b.buffer.slot().has_active_buffers());
+        if let Some(p) = &win.pool
+            && pool_should_shrink(p.len(), (w, h), in_flight)
+        {
+            win.buffers.clear();
+            win.pool = None;
+        }
+        if win.pool.is_none() {
+            match SlotPool::new(pool_size_for((w, h)), &self.shm) {
+                Ok(p) => win.pool = Some(p),
+                Err(e) => {
+                    eprintln!("rot-ui: cannot create a shm pool: {e}");
+                    return;
+                }
+            }
+        }
+        let Some(pool) = win.pool.as_mut() else {
+            return;
+        };
+        let free = (0..win.buffers.len()).find(|&b| win.buffers[b].buffer.canvas(pool).is_some());
         let idx = match free {
             Some(b) => b,
             None if win.buffers.len() < MAX_BUFFERS => {
-                let Ok((buffer, _)) = self.pool.create_buffer(
-                    w as i32,
-                    h as i32,
-                    w as i32 * 4,
-                    wl_shm::Format::Argb8888,
-                ) else {
+                let Ok((buffer, _)) =
+                    pool.create_buffer(w as i32, h as i32, w as i32 * 4, wl_shm::Format::Argb8888)
+                else {
                     eprintln!("rot-ui: cannot allocate a {w}x{h} shm buffer");
                     return;
                 };
@@ -174,7 +212,7 @@ impl State {
             b.stale.extend(&frame);
         }
         let region = win.buffers[idx].stale.take();
-        let Some(canvas) = win.buffers[idx].buffer.canvas(&mut self.pool) else {
+        let Some(canvas) = win.buffers[idx].buffer.canvas(pool) else {
             return;
         };
         let mut painter = Painter::new(canvas, w, h, rot_text::PixelOrder::Bgra);
@@ -273,5 +311,29 @@ impl CompositorHandler for State {
 impl ShmHandler for State {
     fn shm_state(&mut self) -> &mut Shm {
         &mut self.shm
+    }
+}
+
+#[cfg(test)]
+mod pool_tests {
+    use super::*;
+
+    #[test]
+    fn pools_hold_two_buffers_and_have_a_floor() {
+        assert_eq!(pool_size_for((800, 600)), 800 * 600 * 4 * 2);
+        assert_eq!(pool_size_for((10, 10)), MIN_POOL);
+    }
+
+    #[test]
+    fn pools_shrink_only_when_far_too_big_and_idle() {
+        let big = pool_size_for((2000, 1500));
+        // Same size, or a modest shrink: keep the pool.
+        assert!(!pool_should_shrink(big, (2000, 1500), false));
+        assert!(!pool_should_shrink(big, (1200, 1000), false));
+        // Well below a quarter: recreate, unless a buffer is on screen.
+        assert!(pool_should_shrink(big, (400, 300), false));
+        assert!(!pool_should_shrink(big, (400, 300), true));
+        // A tooltip pool never shrinks below the floor.
+        assert!(!pool_should_shrink(MIN_POOL, (1, 1), false));
     }
 }
