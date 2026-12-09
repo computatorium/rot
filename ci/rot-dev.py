@@ -133,7 +133,8 @@ def build_packages(args: argparse.Namespace) -> None:
         for extra in pkgdir.iterdir():
             if extra.is_file() and extra.name != "PKGBUILD":
                 shutil.copy2(extra, work / extra.name)
-        flags = ["--cleanbuild", "--force"] + (["--noconfirm"] if args.noconfirm else [])
+        flags = ["--cleanbuild", "--force"] + (["--noconfirm"] if args.noconfirm else []) + \
+            (["--nocheck"] if getattr(args, "nocheck", False) else [])
         run(["makepkg", *flags], cwd=work)
         built = sorted(p.name for p in work.glob("*.pkg.tar.zst"))
         print(f"{pkgdir.name}: {' '.join(built)}")
@@ -318,37 +319,16 @@ def cmd_iso(args: argparse.Namespace) -> None:
 # ── VM ──────────────────────────────────────────────────────────────────────
 
 VM = TARGET / "vm"
+BASE_IMAGE = VM / "base.qcow2"
+VM_KEY = VM / "id"
 OVMF_CODE = Path("/usr/share/edk2/x64/OVMF_CODE.4m.fd")
 OVMF_VARS = Path("/usr/share/edk2/x64/OVMF_VARS.4m.fd")
-
-
-def uefi_args(vars_name: str) -> list[str]:
-    """UEFI firmware (edk2-ovmf) with a per-VM writable variable store."""
-    if not OVMF_CODE.is_file():
-        die("UEFI firmware missing: install edk2-ovmf")
-    vars_file = VM / vars_name
-    if not vars_file.is_file():
-        shutil.copyfile(OVMF_VARS, vars_file)
-    return ["-drive", f"if=pflash,format=raw,readonly=on,file={OVMF_CODE}",
-            "-drive", f"if=pflash,format=raw,file={vars_file}"]
 IMAGE = "https://geo.mirror.pkgbuild.com/images/latest/Arch-Linux-x86_64-cloudimg.qcow2"
-
-
-def vm_ssh_base(port: int) -> list[str]:
-    return ["ssh", "-q", "-i", str(VM / "id"), "-o", "StrictHostKeyChecking=no",
-            "-o", "UserKnownHostsFile=/dev/null", "-o", "ConnectTimeout=5",
-            "-p", str(port), "arch@127.0.0.1"]
-
-
-def vm_running() -> bool:
-    pidfile = VM / "qemu.pid"
-    if not pidfile.is_file():
-        return False
-    try:
-        os.kill(int(pidfile.read_text().strip()), 0)
-    except (ValueError, ProcessLookupError, PermissionError):
-        return False
-    return True
+# Installed systems: a login prompt on the serial console (systemd-getty-generator
+# credential) and the kernel's messages there too (systemd-boot appends this
+# SMBIOS string to the command line; GRUB ignores it).
+SERIAL_CREDENTIALS = ["-smbios", "type=11,value=io.systemd.credential:getty.ttys.serial=ttyS0",
+                      "-smbios", "type=11,value=io.systemd.boot.kernel-cmdline-extra=console=tty0 console=ttyS0,115200"]
 
 
 def download_verified(url: str, dest: Path) -> None:
@@ -366,108 +346,327 @@ def download_verified(url: str, dest: Path) -> None:
     part.rename(dest)
 
 
-def vm_up(port: int, seed_port: int) -> None:
-    require_unprivileged()
-    seed = VM / "seed"
-    seed.mkdir(parents=True, exist_ok=True)
-    if not (VM / "base.qcow2").is_file():
-        print("downloading the Arch cloud image (checksum-verified)…")
-        download_verified(IMAGE, VM / "base.qcow2")
-    if not (VM / "id").is_file():
-        run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", VM / "id"])
-    if not (VM / "disk.qcow2").is_file():
-        run(["qemu-img", "create", "-q", "-f", "qcow2", "-b", "base.qcow2", "-F", "qcow2", VM / "disk.qcow2", "30G"])
-    key = (VM / "id.pub").read_text().strip()
-    (seed / "user-data").write_text(
-        "#cloud-config\nusers:\n  - name: arch\n    sudo: ALL=(ALL) NOPASSWD:ALL\n"
-        f"    ssh_authorized_keys:\n      - {key}\n")
-    (seed / "meta-data").write_text("instance-id: rot-vm\nlocal-hostname: rotvm\n")
-    (seed / "vendor-data").write_text("")
-    if vm_running():
-        print("VM already running")
-        return
-    stop_seed_server()
-    server = subprocess.Popen([sys.executable, "-I", "-m", "http.server", str(seed_port), "--bind", "127.0.0.1"],
-                              cwd=seed, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    (VM / "seed.pid").write_text(str(server.pid))
-    # The test system always boots first, even when the extra disk holds a
-    # bootable installation from an earlier installer test.
-    drives = ["-drive", f"file={VM / 'disk.qcow2'},if=none,id=sys",
-              "-device", "virtio-blk-pci,drive=sys,bootindex=0"]
-    if (VM / "extra.qcow2").is_file():
-        drives += ["-drive", f"file={VM / 'extra.qcow2'},if=none,id=extra",
-                   "-device", "virtio-blk-pci,drive=extra,serial=rotextra,bootindex=1"]
-    try:
-        run(["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-smp", "4", "-m", "4096",
-             *uefi_args("vars.fd"), *drives,
-             "-nic", f"user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:{port}-:22",
-             "-smbios", f"type=1,serial=ds=nocloud;s=http://10.0.2.2:{seed_port}/",
-             "-device", "virtio-vga", "-display", "none",
-             "-monitor", f"unix:{VM / 'monitor.sock'},server,nowait",
-             "-serial", f"file:{VM / 'serial.log'}", "-daemonize", "-pidfile", VM / "qemu.pid"])
-    except Failure:
-        stop_seed_server()
-        raise
-    for _ in range(60):
-        if subprocess.run([*vm_ssh_base(port), "true"], check=False).returncode == 0:
-            print(f"VM up (ssh port {port})")
-            return
-        time.sleep(3)
-    die(f"the VM did not come up; see {VM / 'serial.log'}")
+# QEMU `sendkey` names for the characters `vm keys` types.
+KEY_NAMES = {" ": "spc", "\n": "ret", "\t": "tab", "-": "minus", "=": "equal", ".": "dot",
+             ",": "comma", "/": "slash", ";": "semicolon", "'": "apostrophe", "[": "bracket_left",
+             "]": "bracket_right", "\\": "backslash", "`": "grave_accent"}
+SHIFTED = {"_": "minus", "+": "equal", ">": "dot", "<": "comma", "?": "slash", ":": "semicolon",
+           '"': "apostrophe", "{": "bracket_left", "}": "bracket_right", "|": "backslash", "~": "grave_accent",
+           "!": "1", "@": "2", "#": "3", "$": "4", "%": "5", "^": "6", "&": "7", "*": "8", "(": "9", ")": "0"}
 
 
-def stop_seed_server() -> None:
-    seed_pid = VM / "seed.pid"
-    if seed_pid.is_file():
+def sendkey_names(text: str) -> list[str]:
+    """`vm keys` text -> QEMU key names. `<name>` sends a key by its QEMU
+    name (`<ret>`, `<esc>`, `<ctrl-c>`, `<down>`)."""
+    out: list[str] = []
+    i = 0
+    while i < len(text):
+        c = text[i]
+        if c == "<" and ">" in text[i + 1:]:
+            j = text.index(">", i)
+            out.append(text[i + 1:j])
+            i = j + 1
+            continue
+        if c.isascii() and (c.islower() or c.isdigit()):
+            out.append(c)
+        elif c.isascii() and c.isupper():
+            out.append(f"shift-{c.lower()}")
+        elif c in KEY_NAMES:
+            out.append(KEY_NAMES[c])
+        elif c in SHIFTED:
+            out.append(f"shift-{SHIFTED[c]}")
+        else:
+            die(f"cannot type {c!r} with sendkey")
+        i += 1
+    return out
+
+
+class Vm:
+    """A disposable QEMU machine in target/vm (the default) or target/vm/<name>.
+
+    The Arch cloud image and the SSH key in target/vm are shared. Disks are
+    the directory's qcow2 files: `disk.qcow2` (the test system, cloud image
+    overlay) and any other `<serial>.qcow2`, attached with that serial
+    (`extra.qcow2` keeps its historical serial `rotextra`).
+    """
+
+    def __init__(self, name: str, port: int, seed_port: int) -> None:
+        if name and not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name):
+            die(f"VM name {name!r}: use lower-case letters, digits and '-'")
+        self.name = name
+        self.dir = VM / name if name else VM
+        self.port = port
+        self.seed_port = seed_port
+
+    def path(self, f: str) -> Path:
+        return self.dir / f
+
+    def running(self) -> bool:
+        pidfile = self.path("qemu.pid")
+        if not pidfile.is_file():
+            return False
         try:
-            os.kill(int(seed_pid.read_text().strip()), 15)
-        except (ValueError, ProcessLookupError):
-            pass
-        seed_pid.unlink()
+            os.kill(int(pidfile.read_text().strip()), 0)
+        except (ValueError, ProcessLookupError, PermissionError):
+            return False
+        return True
 
+    def ssh_base(self) -> list[str]:
+        return ["ssh", "-q", "-i", str(VM_KEY), "-o", "StrictHostKeyChecking=no",
+                "-o", "UserKnownHostsFile=/dev/null", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=15",
+                "-p", str(self.port), "arch@127.0.0.1"]
 
-def vm_down(port: int) -> None:
-    if vm_running():
-        subprocess.run([*vm_ssh_base(port), "sudo", "systemctl", "poweroff"], check=False)
-        for _ in range(20):
-            if not vm_running():
-                break
-            time.sleep(1)
-        if vm_running():
-            os.kill(int((VM / "qemu.pid").read_text().strip()), 15)
-    stop_seed_server()
-    (VM / "qemu.pid").unlink(missing_ok=True)
+    def ssh(self, *cmd: str, capture: bool = False) -> str:
+        return run([*self.ssh_base(), *cmd], capture=capture)
 
+    def scp_base(self) -> list[str]:
+        return ["scp", "-q", "-i", str(VM_KEY), "-o", "StrictHostKeyChecking=no",
+                "-o", "UserKnownHostsFile=/dev/null", "-P", str(self.port)]
 
-def vm_shot(out: Path) -> None:
-    out = out.resolve()
-    with socket.socket(socket.AF_UNIX) as s:
-        s.connect(str(VM / "monitor.sock"))
-        s.sendall(f"screendump {out} -f png\n".encode())
-        time.sleep(1)
-    if not out.is_file():
-        die("screendump produced no file")
-    print(out)
+    def copy_in(self, files: Sequence[Path], dest: str = "/tmp/") -> None:
+        run([*self.scp_base(), *files, f"arch@127.0.0.1:{dest}"])
+
+    def copy_out(self, remote: str, local: Path) -> None:
+        run([*self.scp_base(), f"arch@127.0.0.1:{remote}", local])
+
+    def disks(self) -> list[Path]:
+        return sorted(p for p in self.dir.glob("*.qcow2") if p.name not in ("disk.qcow2", "base.qcow2"))
+
+    @staticmethod
+    def serial_of(disk: Path) -> str:
+        return "rotextra" if disk.stem == "extra" else disk.stem
+
+    def disk_args(self, disks: Sequence[Path], first_index: int) -> list[str]:
+        out: list[str] = []
+        for i, d in enumerate(disks):
+            out += ["-drive", f"file={d},if=none,id=d{i},cache=unsafe",
+                    "-device", f"virtio-blk-pci,drive=d{i},serial={self.serial_of(d)},bootindex={first_index + i}"]
+        return out
+
+    def firmware(self, bios: bool, vars_name: str, fresh: bool) -> list[str]:
+        """UEFI (edk2-ovmf, per-VM variable store) unless `bios` (SeaBIOS)."""
+        if bios:
+            return []
+        if not OVMF_CODE.is_file():
+            die("UEFI firmware missing: install edk2-ovmf")
+        vars_file = self.path(vars_name)
+        if fresh or not vars_file.is_file():
+            shutil.copyfile(OVMF_VARS, vars_file)
+        return ["-drive", f"if=pflash,format=raw,readonly=on,file={OVMF_CODE}",
+                "-drive", f"if=pflash,format=raw,file={vars_file}"]
+
+    def seed(self) -> list[str]:
+        """cloud-init NoCloud seed served over HTTP (cloud image and archiso)."""
+        seed = self.path("seed")
+        seed.mkdir(parents=True, exist_ok=True)
+        key = (VM / "id.pub").read_text().strip()
+        (seed / "user-data").write_text(
+            "#cloud-config\nusers:\n  - name: arch\n    sudo: ALL=(ALL) NOPASSWD:ALL\n"
+            f"    ssh_authorized_keys:\n      - {key}\n")
+        (seed / "meta-data").write_text(f"instance-id: rot-vm-{self.name or 'test'}\nlocal-hostname: rotvm\n")
+        (seed / "vendor-data").write_text("")
+        self.stop_seed_server()
+        server = subprocess.Popen([sys.executable, "-I", "-m", "http.server", str(self.seed_port), "--bind", "127.0.0.1"],
+                                  cwd=seed, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.path("seed.pid").write_text(str(server.pid))
+        return ["-smbios", f"type=1,serial=ds=nocloud;s=http://10.0.2.2:{self.seed_port}/"]
+
+    def stop_seed_server(self) -> None:
+        seed_pid = self.path("seed.pid")
+        if seed_pid.is_file():
+            try:
+                os.kill(int(seed_pid.read_text().strip()), 15)
+            except (ValueError, ProcessLookupError):
+                pass
+            seed_pid.unlink()
+
+    def start(self, args: list[str], *, ssh: bool, memory: str = "4096") -> None:
+        """Start QEMU in the background: monitor socket, serial console on a
+        socket (`vm console`) logged to serial.log, user networking."""
+        if self.running():
+            die(f"the VM {self.name or 'test'} is already running (`vm down` first)")
+        fwd = f",hostfwd=tcp:127.0.0.1:{self.port}-:22" if ssh else ""
+        self.path("serial.log").unlink(missing_ok=True)
+        try:
+            run(["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-smp", "4", "-m", memory, *args,
+                 "-nic", f"user,model=virtio-net-pci{fwd}",
+                 "-device", "virtio-vga", "-display", "none",
+                 "-monitor", f"unix:{self.path('monitor.sock')},server,nowait",
+                 "-chardev", f"socket,id=ser0,path={self.path('serial.sock')},server=on,wait=off,logfile={self.path('serial.log')}",
+                 "-serial", "chardev:ser0", "-daemonize", "-pidfile", self.path("qemu.pid")])
+        except Failure:
+            self.stop_seed_server()
+            raise
+
+    def wait_ssh(self, tries: int = 100) -> None:
+        for _ in range(tries):
+            if subprocess.run([*self.ssh_base(), "true"], check=False).returncode == 0:
+                print(f"VM {self.name or 'test'} up (ssh port {self.port})")
+                return
+            if not self.running():
+                die(f"the VM stopped; see {self.path('serial.log')}")
+            time.sleep(3)
+        die(f"the VM did not come up; see {self.path('serial.log')}")
+
+    def up(self, bios: bool) -> None:
+        require_unprivileged()
+        self.dir.mkdir(parents=True, exist_ok=True)
+        if not BASE_IMAGE.is_file():
+            print("downloading the Arch cloud image (checksum-verified)…")
+            download_verified(IMAGE, BASE_IMAGE)
+        if not VM_KEY.is_file():
+            run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", VM_KEY])
+        if not self.path("disk.qcow2").is_file():
+            run(["qemu-img", "create", "-q", "-f", "qcow2", "-b", BASE_IMAGE, "-F", "qcow2", self.path("disk.qcow2"), "40G"])
+        if self.running():
+            print("VM already running")
+            return
+        # The test system always boots first, even when an extra disk holds a
+        # bootable installation from an earlier installer test.
+        drives = ["-drive", f"file={self.path('disk.qcow2')},if=none,id=sys",
+                  "-device", "virtio-blk-pci,drive=sys,bootindex=0", *self.disk_args(self.disks(), 1)]
+        self.start([*self.firmware(bios, "vars.fd", False), *self.seed(), *drives], ssh=True)
+        self.wait_ssh()
+
+    def boot_iso(self, iso: Path, bios: bool) -> None:
+        """Boot the live ISO (first) with the directory's disks; cloud-init
+        on the medium gives SSH access as `arch`."""
+        require_unprivileged()
+        if not iso.is_file():
+            die(f"{iso} does not exist (build it with `ci/rot-dev.py iso-vm`)")
+        self.dir.mkdir(parents=True, exist_ok=True)
+        if not VM_KEY.is_file():
+            run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", VM_KEY])
+        cd = ["-drive", f"file={iso},media=cdrom,if=none,id=cd,readonly=on",
+              "-device", "virtio-scsi-pci", "-device", "scsi-cd,drive=cd,bootindex=0"]
+        self.start([*self.firmware(bios, "vars.fd", True), *self.seed(), *cd, *self.disk_args(self.disks(), 1),
+                    *SERIAL_CREDENTIALS], ssh=True)
+        self.wait_ssh()
+
+    def boot_disk(self, disk: Path, bios: bool) -> None:
+        """Boot only `disk` as a fresh machine (installed-system test); the
+        serial console gets a login prompt."""
+        if not disk.is_file():
+            die(f"{disk} does not exist")
+        vars_name = f"vars-{disk.stem}.fd"
+        self.start([*self.firmware(bios, vars_name, False), *self.disk_args([disk], 0), *SERIAL_CREDENTIALS],
+                   ssh=False)
+        print(f"booting {disk.name}; serial log: {self.path('serial.log')}")
+
+    def down(self) -> None:
+        if self.running():
+            if self.path("seed.pid").is_file():
+                subprocess.run([*self.ssh_base(), "sudo", "systemctl", "poweroff"], check=False,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+            else:
+                self.monitor("system_powerdown")
+            for _ in range(30):
+                if not self.running():
+                    break
+                time.sleep(1)
+            if self.running():
+                self.monitor("quit")
+                time.sleep(1)
+            if self.running():
+                os.kill(int(self.path("qemu.pid").read_text().strip()), 15)
+        self.stop_seed_server()
+        self.path("qemu.pid").unlink(missing_ok=True)
+
+    def monitor(self, command: str) -> str:
+        with socket.socket(socket.AF_UNIX) as s:
+            s.settimeout(10)
+            s.connect(str(self.path("monitor.sock")))
+            s.sendall(f"{command}\n".encode())
+            time.sleep(0.3)
+            try:
+                return s.recv(65536).decode(errors="replace")
+            except TimeoutError:
+                return ""
+
+    def keys(self, text: str, delay: float) -> None:
+        for k in sendkey_names(text):
+            self.monitor(f"sendkey {k}")
+            time.sleep(delay)
+
+    def console(self, user: str, password: str, command: str, timeout: float) -> int:
+        """Log in on the serial console, run `command` with a shell, print its
+        output, log out; returns the command's exit status."""
+        with socket.socket(socket.AF_UNIX) as s:
+            s.connect(str(self.path("serial.sock")))
+            buf = b""
+
+            def expect(patterns: Sequence[bytes], within: float, poke: bool = False) -> bytes:
+                nonlocal buf
+                end = time.monotonic() + within
+                while True:
+                    for p in patterns:
+                        i = buf.find(p)
+                        if i >= 0:
+                            got, buf = buf[:i + len(p)], buf[i + len(p):]
+                            return got
+                    left = end - time.monotonic()
+                    if left <= 0:
+                        die(f"serial console: none of {[p.decode() for p in patterns]} within {within:.0f} s; "
+                            f"last output: {buf[-400:].decode(errors='replace')!r}")
+                    s.settimeout(min(left, 2.0))
+                    try:
+                        chunk = s.recv(65536)
+                    except TimeoutError:
+                        if poke:
+                            s.sendall(b"\r")
+                        continue
+                    if not chunk:
+                        die("serial console closed")
+                    buf += chunk
+
+            s.sendall(b"\r")
+            expect([b"login: "], timeout, poke=True)
+            s.sendall(user.encode() + b"\r")
+            if password:
+                expect([b"assword: "], 30)
+                s.sendall(password.encode() + b"\r")
+            s.sendall(b"export TERM=dumb PS1='rot$ '; stty -echo cols 200\r")
+            expect([b"rot$ "], 30)
+            buf = b""
+            # The markers are split in the command so its echo never matches.
+            s.sendall(f"printf '%s\\n' '__ROT_''BEGIN__'; {command}; printf '\\n%s %s\\n' '__ROT_''END__' $?\r".encode())
+            expect([b"__ROT_BEGIN__\r\n", b"__ROT_BEGIN__\n"], 30)
+            out = expect([b"__ROT_END__ "], timeout)
+            status = expect([b"\n"], 30)
+            sys.stdout.write(out[:-len(b"__ROT_END__ ")].decode(errors="replace").replace("\r\n", "\n"))
+            s.sendall(b"exit\r")
+            try:
+                return int(status.strip())
+            except ValueError:
+                return 1
 
 
 def vm_trailing_options(args: argparse.Namespace) -> None:
     """`vm up --port 2232` puts the options after the action into `rest`
     (REMAINDER), where they were ignored and the default ports (possibly
-    another VM's) were used. Take them out of `rest`, except for `ssh`,
-    whose remainder is the remote command."""
-    if args.action == "ssh":
-        return
+    another VM's) were used. Take the known options out of `rest`, except
+    for `ssh` and `console` after `--`, whose remainder is the remote command."""
     rest, i = [], 0
+    flags = {"--bios"}
+    valued = {"--port", "--seed-port", "--name", "--user", "--timeout", "--disk"}
     while i < len(args.rest):
         a = args.rest[i]
+        if a == "--":
+            rest += args.rest[i + 1:]
+            break
         name, eq, value = a.partition("=")
-        if name in ("--port", "--seed-port"):
+        if name in valued:
             if not eq:
                 i += 1
                 value = args.rest[i] if i < len(args.rest) else ""
-            if not value.isdigit():
-                die(f"{name} needs a port number")
-            setattr(args, name[2:].replace("-", "_"), int(value))
+            if name in ("--port", "--seed-port", "--timeout") and not value.isdigit():
+                die(f"{name} needs a number")
+            setattr(args, name[2:].replace("-", "_"), int(value) if value.isdigit() and name != "--name" else value)
+        elif a in flags:
+            setattr(args, a[2:], True)
+        elif args.action in ("ssh", "console"):
+            rest += args.rest[i:]
+            break
         else:
             rest.append(a)
         i += 1
@@ -476,50 +675,134 @@ def vm_trailing_options(args: argparse.Namespace) -> None:
 
 def cmd_vm(args: argparse.Namespace) -> None:
     vm_trailing_options(args)
-    port, seed_port = args.port, args.seed_port
+    vm = Vm(args.name, args.port, args.seed_port)
     match args.action:
         case "up":
-            vm_up(port, seed_port)
+            vm.up(args.bios)
         case "ssh":
-            sys.exit(subprocess.run([*vm_ssh_base(port), *args.rest], check=False).returncode)
+            sys.exit(subprocess.run([*vm.ssh_base(), *args.rest], check=False).returncode)
+        case "copy":
+            if not args.rest:
+                die("vm copy <file>… (copied to /tmp/ in the VM)")
+            vm.copy_in([Path(f) for f in args.rest])
+        case "fetch":
+            if len(args.rest) != 2:
+                die("vm fetch <remote path> <local path>")
+            vm.copy_out(args.rest[0], Path(args.rest[1]))
         case "install":
-            cmd_packages(argparse.Namespace(allow_dirty=True, noconfirm=True))
+            cmd_packages(argparse.Namespace(allow_dirty=True, noconfirm=True, nocheck=True))
             pkgs = sorted((TARGET / "pkg").glob("*/*.pkg.tar.zst"))
-            run(["scp", "-q", "-i", VM / "id", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
-                 "-P", str(port), *pkgs, "arch@127.0.0.1:/tmp/"])
-            names = [f"/tmp/{p.name}" for p in pkgs]
-            run([*vm_ssh_base(port), "sudo", "pacman", "-U", "--noconfirm", *names])
+            vm.copy_in(pkgs)
+            vm.ssh("sudo", "pacman", "-U", "--noconfirm", *[f"/tmp/{p.name}" for p in pkgs])
         case "disk":
+            # vm disk [SIZE [NAME]]: a blank disk NAME.qcow2 (serial NAME), attached at the next start.
             size = args.rest[0] if args.rest else "20G"
-            vm_down(port)
-            (VM / "extra.qcow2").unlink(missing_ok=True)
-            run(["qemu-img", "create", "-q", "-f", "qcow2", VM / "extra.qcow2", size])
-            vm_up(port, seed_port)
-        case "shot":
-            vm_shot(Path(args.rest[0] if args.rest else str(VM / "shot.png")))
+            name = args.rest[1] if len(args.rest) > 1 else "extra"
+            if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name) or name in ("disk", "base"):
+                die(f"disk name {name!r}: lower-case letters, digits and '-', not disk/base")
+            if vm.running():
+                die("stop the VM first (`vm down`)")
+            vm.dir.mkdir(parents=True, exist_ok=True)
+            vm.path(f"{name}.qcow2").unlink(missing_ok=True)
+            run(["qemu-img", "create", "-q", "-f", "qcow2", vm.path(f"{name}.qcow2"), size])
+            print(f"{vm.path(name + '.qcow2')} (serial {Vm.serial_of(vm.path(name + '.qcow2'))})")
+        case "boot-iso":
+            iso = Path(args.rest[0]) if args.rest else latest_iso()
+            vm.boot_iso(iso.resolve(), args.bios)
         case "boot-installed":
-            # Boot only the disk an installer test wrote, as a fresh UEFI
-            # machine; watch it on the serial log / a screenshot.
-            disk = VM / "extra.qcow2"
-            if not disk.is_file():
-                die("no installed disk: run `vm disk` and an install first")
-            if vm_running():
-                die("stop the test VM first (`vm down`): the disk must not be in use twice")
-            (VM / "vars-installed.fd").unlink(missing_ok=True)
-            run(["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-smp", "4", "-m", "4096",
-                 *uefi_args("vars-installed.fd"), "-drive", f"file={disk},if=virtio",
-                 "-nic", "user,model=virtio-net-pci", "-device", "virtio-vga", "-display", "none",
-                 "-monitor", f"unix:{VM / 'monitor.sock'},server,nowait",
-                 "-serial", f"file:{VM / 'serial-installed.log'}", "-daemonize", "-pidfile", VM / "qemu.pid"])
-            print(f"booting the installed disk; serial log: {VM / 'serial-installed.log'}")
+            disk = vm.path(f"{args.disk}.qcow2")
+            vm.boot_disk(disk, args.bios)
+        case "shot":
+            out = Path(args.rest[0] if args.rest else str(vm.path("shot.png"))).resolve()
+            vm.monitor(f"screendump {out} -f png")
+            time.sleep(1)
+            if not out.is_file():
+                die("screendump produced no file")
+            print(out)
+        case "keys":
+            vm.keys(" ".join(args.rest), 0.05)
+        case "console":
+            if not args.rest:
+                die("vm console [--user NAME] -- <command>  (password in ROT_VM_PASSWORD)")
+            sys.exit(vm.console(args.user, os.environ.get("ROT_VM_PASSWORD", ""), " ".join(args.rest), args.timeout))
+        case "wait-login":
+            # Wait until the serial console shows a login prompt (a booted installed system).
+            end = time.monotonic() + args.timeout
+            while time.monotonic() < end:
+                log = vm.path("serial.log")
+                if log.is_file() and b"login: " in log.read_bytes():
+                    print("login prompt on the serial console")
+                    return
+                if not vm.running():
+                    die(f"the VM stopped; see {vm.path('serial.log')}")
+                time.sleep(2)
+            die(f"no login prompt within {args.timeout} s; see {vm.path('serial.log')}")
         case "down":
-            vm_down(port)
+            vm.down()
         case "reset":
-            vm_down(port)
-            for f in ("disk.qcow2", "extra.qcow2", "vars.fd", "vars-installed.fd"):
-                (VM / f).unlink(missing_ok=True)
+            vm.down()
+            for f in [vm.path("disk.qcow2"), *vm.disks(), *vm.dir.glob("vars*.fd")]:
+                f.unlink(missing_ok=True)
         case _:
             die(f"unknown vm action {args.action}")
+
+
+def latest_iso() -> Path:
+    isos = sorted((TARGET / "iso" / "out").glob("*.iso"), key=lambda p: p.stat().st_mtime)
+    if not isos:
+        die("no ISO in target/iso/out: run `ci/rot-dev.py iso-vm` first")
+    return isos[-1]
+
+
+def cmd_iso_vm(args: argparse.Namespace) -> None:
+    """Build the live ISO inside a disposable Arch VM (mkarchiso needs root,
+    which rot-dev never takes on the host): copy `git archive HEAD`, the
+    built packages and target/release/rot in, run `rot-dev iso` there as
+    root, copy the ISO back to target/iso/out, delete the VM."""
+    require_unprivileged()
+    pkgs = sorted((TARGET / "pkg").glob("*/*.pkg.tar.zst"))
+    if not pkgs:
+        die("no packages in target/pkg: run `ci/rot-dev.py packages` first")
+    rot = TARGET / "release" / "rot"
+    if not rot.is_file():
+        die("target/release/rot is missing: run `cargo build --release -p rot` first")
+    if run(["git", "-C", ROOT, "status", "--porcelain"], capture=True).strip():
+        print("note: uncommitted changes are not included (the ISO profile comes from HEAD)", file=sys.stderr)
+    vm = Vm("isobuild", args.port, args.seed_port)
+    with exclusive("iso-vm"):
+        vm.down()
+        remove_tree(vm.dir)
+        vm.up(False)
+        try:
+            src = vm.path("src.tar")
+            run(["git", "-C", ROOT, "archive", "--format=tar", "--prefix=rot/", "-o", src, "HEAD"])
+            vm.copy_in([src, rot, *pkgs])
+            script = " && ".join([
+                "set -e",
+                "sudo pacman -Sy --noconfirm --needed archlinux-keyring",
+                "sudo pacman -Su --noconfirm --needed archiso",
+                "rm -rf ~/rot && tar -xf /tmp/src.tar -C ~",
+                "mkdir -p ~/rot/target/pkg/rot ~/rot/target/release",
+                "mv /tmp/*.pkg.tar.zst ~/rot/target/pkg/rot/",
+                "mv /tmp/rot ~/rot/target/release/rot",
+                "sudo python3 -I ~/rot/ci/rot-dev.py iso",
+                "ls ~/rot/target/iso/out/",
+            ])
+            names = vm.ssh("bash", "-c", shlex_quote(script), capture=True).split()
+            isos = [n for n in names if n.endswith(".iso")]
+            if len(isos) != 1:
+                die(f"expected one ISO in the build VM, found {isos}")
+            out = TARGET / "iso" / "out"
+            out.mkdir(parents=True, exist_ok=True)
+            vm.copy_out(f"/home/arch/rot/target/iso/out/{isos[0]}", out / isos[0])
+            print(out / isos[0])
+        finally:
+            vm.down()
+            remove_tree(vm.dir)
+
+
+def shlex_quote(s: str) -> str:
+    return "'" + s.replace("'", "'\"'\"'") + "'"
 
 
 # ── catalog check ───────────────────────────────────────────────────────────
@@ -658,6 +941,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p = sub.add_parser("packages", help="build Arch packages from HEAD into target/pkg")
     p.add_argument("--noconfirm", action="store_true", help="pass --noconfirm to makepkg")
     p.add_argument("--allow-dirty", action="store_true", help="do not mention uncommitted changes")
+    p.add_argument("--nocheck", action="store_true", help="skip the PKGBUILD's check() (tests)")
     p.set_defaults(fn=cmd_packages)
     p = sub.add_parser("key", help="Rot signing key: init | export | show | extend")
     p.add_argument("action", choices=["init", "export", "show", "extend"])
@@ -669,9 +953,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     p = sub.add_parser("iso", help="build the live ISO (root; needs archiso)")
     p.add_argument("--out", help="output directory (default target/iso/out)")
     p.set_defaults(fn=cmd_iso)
-    p = sub.add_parser("vm", help="disposable Arch VM: up|ssh|install|disk|shot|down|reset")
-    p.add_argument("action", choices=["up", "ssh", "install", "disk", "boot-installed", "shot", "down", "reset"])
-    p.add_argument("rest", nargs=argparse.REMAINDER, help="command (ssh), size (disk) or file (shot)")
+    p = sub.add_parser("iso-vm", help="build the live ISO inside a disposable Arch VM (no root on the host)")
+    p.add_argument("--port", type=int, default=int(os.environ.get("ROT_VM_PORT", "2222")))
+    p.add_argument("--seed-port", type=int, default=int(os.environ.get("ROT_VM_SEED_PORT", "8642")))
+    p.set_defaults(fn=cmd_iso_vm)
+    p = sub.add_parser("vm", help="disposable VMs: up|ssh|copy|fetch|install|disk|boot-iso|boot-installed|"
+                       "console|wait-login|keys|shot|down|reset")
+    p.add_argument("action", choices=["up", "ssh", "copy", "fetch", "install", "disk", "boot-iso", "boot-installed",
+                                      "console", "wait-login", "keys", "shot", "down", "reset"])
+    p.add_argument("rest", nargs=argparse.REMAINDER,
+                   help="command (ssh, console), size and name (disk), ISO (boot-iso), text (keys) or file (shot)")
+    p.add_argument("--name", default="", help="VM directory target/vm/<name> (default target/vm)")
+    p.add_argument("--bios", action="store_true", help="legacy BIOS (SeaBIOS) instead of UEFI")
+    p.add_argument("--disk", default="extra", help="boot-installed: the disk <name>.qcow2 to boot")
+    p.add_argument("--user", default="root", help="console: account to log in as")
+    p.add_argument("--timeout", type=int, default=300, help="console, wait-login: seconds")
     p.add_argument("--port", type=int, default=int(os.environ.get("ROT_VM_PORT", "2222")))
     p.add_argument("--seed-port", type=int, default=int(os.environ.get("ROT_VM_SEED_PORT", "8642")))
     p.set_defaults(fn=cmd_vm)
