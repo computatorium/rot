@@ -428,7 +428,10 @@ menus and combos so the compositor dismisses on an outside click; a request
 from a surface opens a child of that surface, results return to the owning
 widget as `Input::Popup`), and dialogs (`xdg_toplevel` with parent, the
 `xdg-dialog-v1` modal hint where offered; the parent gets no input while a
-modal dialog is open). A popup's content is a small app of its own
+modal dialog is open; a dialog opens at the spec width (or the content's
+narrowest width, if wider) and the content's height there, which is its
+minimum height, with the narrowest width that still fits it as minimum
+width; it is user-resizable and its body reflows on every configure). A popup's content is a small app of its own
 (`PopupContent`). Popups follow their parent: positioners are reactive
 (xdg_wm_base v3+), and when the owner widget moves, the parent resizes or
 the content's preferred size changes, the loop sends `xdg_popup.reposition`
@@ -710,7 +713,7 @@ at least one marker (checked by `ci/rot-dev.py check-gaps`).
 | ui-menus | rot-ui | searchable command palette, menu/split buttons (menu bar, menus, submenus, context menus are built) |
 | ui-toolbars | rot-ui | configurable toolbar, status bar, toggle/icon buttons (needs icon loading) |
 | ui-containers | rot-ui | tabs, stack/pages, split pane, docking, group box, expander |
-| ui-dialogs | rot-ui | dialogs are fixed size (the height is taken from the body when it opens); no portal-backed file/colour/font pickers |
+| ui-dialogs | rot-ui | no portal-backed file/colour/font pickers |
 | ui-inputs | rot-ui | stand-alone search field, range (two-thumb slider), date/time, colour, font and file pickers (portal), key-binding capture |
 | ui-data-views | rot-ui | icon grid, breadcrumbs, editable table cells and drag-reordering of columns (the virtualized `Table` and `Tree` are built) |
 | ui-feedback | rot-ui | progress, level meters, sparklines/charts, notifications, banners, empty/error states |
