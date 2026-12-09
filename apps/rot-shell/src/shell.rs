@@ -5,7 +5,9 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use rot_ui::geom::{Bounds, PxRect, line_px, snap};
 use rot_ui::theme::Theme;
@@ -61,6 +63,47 @@ pub struct Model {
     /// be found (the first letter is drawn instead).
     icon_cache: HashMap<(String, u32), Option<Image>>,
     icon_dirs: Vec<PathBuf>,
+    /// Shaped bodies by notification id, valid for the key they were made
+    /// with; pruned to the visible cards.
+    body_cache: HashMap<u32, (u64, Rc<rot_text::TextLayout>)>,
+}
+
+/// The shaped body of a notification, made once per (text, spans, width,
+/// scale).
+fn body_layout(
+    cache: &mut HashMap<u32, (u64, Rc<rot_text::TextLayout>)>,
+    text: &mut TextSystem,
+    style: &rot_text::TextStyle,
+    n: &Notification,
+    inner: f32,
+    scale: f32,
+) -> Rc<rot_text::TextLayout> {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    n.body.hash(&mut h);
+    for s in &n.spans {
+        (s.start, s.end, s.bold, s.italic).hash(&mut h);
+    }
+    inner.to_bits().hash(&mut h);
+    scale.to_bits().hash(&mut h);
+    let key = h.finish();
+    if let Some((k, l)) = cache.get(&n.id)
+        && *k == key
+    {
+        return l.clone();
+    }
+    let spans: Vec<rot_text::Span> = n
+        .spans
+        .iter()
+        .map(|s| rot_text::Span {
+            range: s.start..s.end,
+            weight: s.bold.then_some(700.0),
+            italic: s.italic.then_some(true),
+            color: None,
+        })
+        .collect();
+    let lay = Rc::new(text.layout_rich(&n.body, style, &spans, Some(inner), scale));
+    cache.insert(n.id, (key, lay.clone()));
+    lay
 }
 
 /// The cell text of a tray icon: measured as the icon's width, painted as
@@ -142,6 +185,7 @@ impl Model {
             tray: Vec::new(),
             icon_cache: HashMap::new(),
             icon_dirs: icons::base_dirs(),
+            body_cache: HashMap::new(),
         }
     }
 
@@ -419,6 +463,8 @@ impl Model {
         let mut cards = Vec::new();
         let mut y = 0.0f32;
         let visible: Vec<Notification> = self.queue.visible().iter().map(|e| e.n.clone()).collect();
+        self.body_cache
+            .retain(|id, _| visible.iter().any(|n| n.id == *id));
         for n in &visible {
             let h = self.card_height(n, scale);
             cards.push(Card {
@@ -438,6 +484,11 @@ impl Model {
         (cards, (y - gap).max(0.0))
     }
 
+    #[cfg(test)]
+    pub fn body_cache_len(&self) -> usize {
+        self.body_cache.len()
+    }
+
     fn more_height(&mut self, scale: f32) -> f32 {
         let style = self.theme.text_style(&self.theme.label);
         let line = self.text.layout("Ag", &style, None, scale).height();
@@ -450,7 +501,14 @@ impl Model {
         }
         let inner = self.inner_width();
         let style = self.theme.text_style(&self.theme.label);
-        let lay = self.text.layout(&n.body, &style, Some(inner), scale);
+        let lay = body_layout(
+            &mut self.body_cache,
+            &mut self.text,
+            &style,
+            n,
+            inner,
+            scale,
+        );
         let max = self.cfg.notifications.body_lines;
         lay.lines()
             .take(max)
@@ -486,7 +544,12 @@ impl Model {
         let waiting = self.queue.waiting();
         let inner_w = self.inner_width();
         let max_lines = self.cfg.notifications.body_lines;
-        let Model { theme, text, .. } = self;
+        let Model {
+            theme,
+            text,
+            body_cache,
+            ..
+        } = self;
         let t = &theme.tokens;
         let m = theme.metrics;
         let style = theme.text_style(&theme.label);
@@ -546,17 +609,7 @@ impl Model {
             y += lay.height();
             if !n.body.is_empty() {
                 y += m.xs;
-                let spans: Vec<rot_text::Span> = n
-                    .spans
-                    .iter()
-                    .map(|s| rot_text::Span {
-                        range: s.start..s.end,
-                        weight: s.bold.then_some(700.0),
-                        italic: s.italic.then_some(true),
-                        color: None,
-                    })
-                    .collect();
-                let lay = text.layout_rich(&n.body, &style, &spans, Some(inner_w), scale);
+                let lay = body_layout(body_cache, text, &style, n, inner_w, scale);
                 let h = lay
                     .lines()
                     .take(max_lines)

@@ -77,7 +77,7 @@ impl Server {
         expire_timeout: i32,
     ) -> u32 {
         let id = self.allocate(replaces_id);
-        let inc = Incoming {
+        let mut inc = Incoming {
             id,
             app: app_name,
             summary,
@@ -88,6 +88,7 @@ impl Server {
             category: hint_str(&hints, "category"),
             expire_timeout,
         };
+        inc.clamp();
         let _ = self.tx.send(Msg::Notify(Box::new(inc)));
         id
     }

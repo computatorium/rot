@@ -15,7 +15,7 @@
 //! own).
 
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -202,40 +202,44 @@ pub fn volume_event(line: &str) -> bool {
 /// changed (including "gone": the module hides, and returns by itself).
 #[derive(Clone)]
 pub struct Volume {
-    tx: Waker,
-    last: Arc<Mutex<Option<Option<Vol>>>>,
+    kick: mpsc::Sender<()>,
 }
 
 impl Volume {
+    /// Start the one reader thread; it ends when the last handle is gone.
     pub fn new(tx: Waker) -> Volume {
-        Volume {
-            tx,
-            last: Arc::default(),
-        }
+        let (kick, kicked) = mpsc::channel::<()>();
+        thread::spawn(move || {
+            let mut last: Option<Option<Vol>> = None;
+            // A burst of kicks coalesces into one read (`wpctl` can take a
+            // moment).
+            while kicked.recv().is_ok() {
+                while kicked.try_recv().is_ok() {}
+                let cur = get_volume(SINK);
+                if last.as_ref() == Some(&cur) {
+                    continue;
+                }
+                match (&last, &cur) {
+                    (None | Some(Some(_)), None) => {
+                        eprintln!(
+                            "rot-shell: volume module hidden: wpctl cannot read the default sink"
+                        )
+                    }
+                    (Some(None), Some(_)) => {
+                        eprintln!("rot-shell: volume module back: sound server available");
+                    }
+                    _ => {}
+                }
+                let _ = tx.send(Msg::Volume(cur.clone()));
+                last = Some(cur);
+            }
+        });
+        Volume { kick }
     }
 
-    /// Read now, on a short-lived thread (`wpctl` can take a moment; the
-    /// lock keeps reads in order and a burst of events cheap).
+    /// Ask for a read; never blocks and never spawns.
     pub fn refresh(&self) {
-        let me = self.clone();
-        thread::spawn(move || {
-            let mut last = me.last.lock().unwrap_or_else(|e| e.into_inner());
-            let cur = get_volume(SINK);
-            if last.as_ref() == Some(&cur) {
-                return;
-            }
-            match (&*last, &cur) {
-                (None | Some(Some(_)), None) => {
-                    eprintln!("rot-shell: volume module hidden: wpctl cannot read the default sink")
-                }
-                (Some(None), Some(_)) => {
-                    eprintln!("rot-shell: volume module back: sound server available");
-                }
-                _ => {}
-            }
-            let _ = me.tx.send(Msg::Volume(cur.clone()));
-            *last = Some(cur);
-        });
+        let _ = self.kick.send(());
     }
 }
 
