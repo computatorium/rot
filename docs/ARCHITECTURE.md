@@ -879,3 +879,5 @@ Then: enforce clippy unwrap/expect/panic in non-test code, full audits of
 never-reviewed components (Audit ledger), app owners (Explorer, shell,
 Settings, Monitor/launcher/Software) and new apps (Media, Editor, Image,
 Reader, utilities). Every brief: refactor over patch, no sub-agents.
+New-app build briefs live in `docs/plans/` (`rot-ui-gaps.md` first, by one
+builder; then the per-app plans in the batches its README implies).
