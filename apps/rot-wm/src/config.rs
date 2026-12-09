@@ -91,6 +91,10 @@ pub struct General {
     pub allow_tearing: bool,
 
     pub render_delay_ms: u32,
+
+    pub snap_distance: f64,
+
+    pub edge_tile: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -112,9 +116,19 @@ pub struct Input {
     pub pointer: Pointer,
     pub cursor: Cursor,
     pub gestures: Gestures,
+    pub focus: FocusPolicy,
 
     #[serde(default)]
     pub keyboard_device: Vec<KeyboardDevice>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FocusPolicy {
+    Click,
+    #[default]
+    Floating,
+    Sloppy,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -207,6 +221,7 @@ pub struct RawOutput {
     pub position: String,
     pub transform: OutputTransform,
     pub vrr: VrrMode,
+    pub layout: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -218,6 +233,7 @@ pub struct OutputConfig {
     pub position: Option<(i32, i32)>,
     pub transform: Option<OutputTransform>,
     pub vrr: Option<VrrMode>,
+    pub layout: Option<LayoutName>,
 }
 
 fn tri(v: &str) -> Option<bool> {
@@ -253,6 +269,10 @@ impl RawOutput {
             position: position_pair(&self.position)?,
             transform: Some(self.transform),
             vrr: Some(self.vrr),
+            layout: match self.layout.as_str() {
+                "" | "inherit" => None,
+                l => Some(l.parse::<LayoutName>().map_err(|e| format!("layout: {e}"))?),
+            },
         })
     }
 }
@@ -273,6 +293,11 @@ pub struct RawRule {
     pub fullscreen: String,
     pub no_focus: String,
     pub scratchpad: String,
+    pub above: String,
+    pub sticky: String,
+    pub maximized: String,
+    pub no_border: String,
+    pub opacity: f64,
 }
 
 impl RawRule {
@@ -291,6 +316,9 @@ impl RawRule {
             "smart" => Some(Position::Smart),
             _ => None,
         };
+        if !(0.0..=1.0).contains(&self.opacity) {
+            return Err("opacity: expected 0 (unchanged) to 1".into());
+        }
         let size = match (self.width > 0.0, self.height > 0.0) {
             (true, true) => Some((self.width, self.height)),
             (false, false) => None,
@@ -312,6 +340,11 @@ impl RawRule {
                 fullscreen: tri(&self.fullscreen),
                 no_focus: tri(&self.no_focus),
                 scratchpad: text(&self.scratchpad),
+                above: tri(&self.above),
+                sticky: tri(&self.sticky),
+                maximized: tri(&self.maximized),
+                no_border: tri(&self.no_border),
+                opacity: Some(self.opacity as f32).filter(|o| *o > 0.0),
             },
         })
     }

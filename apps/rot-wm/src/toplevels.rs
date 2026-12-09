@@ -25,6 +25,8 @@ struct Sent {
     output: Option<Output>,
     activated: bool,
     fullscreen: bool,
+    maximized: bool,
+    minimized: bool,
 }
 
 #[derive(Default)]
@@ -85,6 +87,16 @@ fn states(s: &Sent) -> Vec<u8> {
             &(zwlr_foreign_toplevel_handle_v1::State::Fullscreen as u32).to_ne_bytes(),
         );
     }
+    if s.maximized {
+        v.extend_from_slice(
+            &(zwlr_foreign_toplevel_handle_v1::State::Maximized as u32).to_ne_bytes(),
+        );
+    }
+    if s.minimized {
+        v.extend_from_slice(
+            &(zwlr_foreign_toplevel_handle_v1::State::Minimized as u32).to_ne_bytes(),
+        );
+    }
     v
 }
 
@@ -115,7 +127,10 @@ fn send_wlr(h: &ZwlrForeignToplevelHandleV1, old: Option<&Sent>, now: &Sent) {
             send_output(h, o, true);
         }
     }
-    if old.is_none_or(|o| (o.activated, o.fullscreen) != (now.activated, now.fullscreen)) {
+    if old.is_none_or(|o| {
+        (o.activated, o.fullscreen, o.maximized, o.minimized)
+            != (now.activated, now.fullscreen, now.maximized, now.minimized)
+    }) {
         h.state(states(now));
     }
     h.done();
@@ -152,6 +167,8 @@ pub fn refresh(rot: &mut Rot) {
             output,
             activated: focused == Some(id),
             fullscreen: w.fullscreen,
+            maximized: w.maximized,
+            minimized: w.minimized.is_some(),
         };
         let entry = rot.c.toplevels.entries.get(&id);
         let old = entry.and_then(|e| e.sent.as_ref());
@@ -161,6 +178,8 @@ pub fn refresh(rot: &mut Rot) {
                 && o.output == now.output
                 && o.activated == now.activated
                 && o.fullscreen == now.fullscreen
+                && o.maximized == now.maximized
+                && o.minimized == now.minimized
         });
         if same {
             continue;
@@ -301,6 +320,21 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, WindowId> for Rot {
             R::UnsetFullscreen => {
                 rot.c.wm.state.set_fullscreen(id, false);
                 rot.apply();
+            }
+            R::SetMaximized => {
+                rot.c.wm.state.set_maximized(id, true);
+                rot.apply();
+            }
+            R::UnsetMaximized => {
+                rot.c.wm.state.set_maximized(id, false);
+                rot.apply();
+            }
+            R::SetMinimized => {
+                rot.c.wm.state.set_minimized(id, true);
+                rot.apply();
+            }
+            R::UnsetMinimized => {
+                activate(rot, id);
             }
 
             _ => {}

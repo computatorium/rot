@@ -5,7 +5,7 @@ pub mod rules;
 pub mod state;
 pub mod tree;
 
-pub use floating::{Position, clamp_visible, place, snap_floating};
+pub use floating::{Position, Snap, clamp_visible, place, snap_floating};
 pub use geom::{Dir, Orient, Point, PxRect, Rect, snap};
 pub use layout::{Layout, LayoutParams, Side, arrange, arrange_px};
 pub use rules::{

@@ -403,6 +403,10 @@ impl Core {
             "fullscreen": w.fullscreen,
             "urgent": w.urgent,
             "sticky": w.sticky,
+            "above": w.above,
+            "maximized": w.maximized,
+            "minimized": w.minimized.is_some(),
+            "opacity": w.opacity,
             "scratchpad": w.scratchpad,
             "visible": self.wm.state.is_visible(id),
             "focused": self.wm.state.focused() == Some(id),
@@ -1066,7 +1070,7 @@ impl Rot {
                     st.size = Some(size);
                     st.bounds = bounds;
                     for t in [S::TiledLeft, S::TiledRight, S::TiledTop, S::TiledBottom] {
-                        if f.floating || f.fullscreen {
+                        if f.floating || f.fullscreen || f.maximized {
                             st.states.unset(t);
                         } else {
                             st.states.set(t);
@@ -1077,6 +1081,7 @@ impl Rot {
                     } else {
                         st.states.unset(S::Fullscreen);
                     }
+                    set_state(st, S::Maximized, f.maximized);
                     set_state(st, S::Suspended, !visible.contains(&f.id));
                     if f.focused {
                         st.states.set(S::Activated);
@@ -1587,6 +1592,26 @@ impl Rot {
                 let on = st.window(id).is_some_and(|w| w.sticky);
                 st.set_sticky(id, !on)
             }),
+            Action::ToggleMaximized => f.map(|id| st.toggle_maximized(id)),
+            Action::ToggleAbove => f.map(|id| {
+                let on = st.window(id).is_some_and(|w| w.above);
+                st.set_above(id, !on)
+            }),
+            Action::Minimize => f.map(|id| st.set_minimized(id, true)),
+            Action::Restore => Some(st.restore_last()),
+            Action::ShowDesktop => Some(st.show_desktop()),
+            Action::Snap(region) => f.map(|id| st.snap(id, region)),
+            Action::MoveBy(dx, dy) => f.map(|id| st.move_by(id, dx, dy)),
+            Action::ResizeBy(dw, dh) => f.map(|id| st.resize_by(id, dw, dh)),
+            Action::Opacity(d) => f.map(|id| {
+                let cur = st.window(id).map_or(1.0, |w| w.opacity);
+                st.set_opacity(id, cur + d)
+            }),
+            Action::FocusRecent => Some(st.focus_recent()),
+            Action::MoveWorkspaceToOutput(t) => {
+                let to = self.target_output(&t).ok_or("no such output")?;
+                o.map(|from| self.c.wm.state.move_workspace(from, to))
+            }
             Action::ScratchpadToggle(name) => Some(st.scratchpad_toggle(&name)),
             Action::ScratchpadMove(name) => f.map(|id| st.set_scratchpad(id, Some(name))),
             Action::Mark(name) => f.map(|id| st.mark(id, &name)),

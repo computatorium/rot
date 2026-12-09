@@ -3,7 +3,7 @@ use std::rc::Rc;
 use anyhow::Result;
 use sctk::reexports::client::QueueHandle;
 use sctk::reexports::client::globals::GlobalList;
-use sctk::reexports::client::protocol::wl_output;
+use sctk::reexports::client::protocol::{wl_output, wl_seat};
 use smithay_client_toolkit as sctk;
 
 use rot_core::config::LayerTexts;
@@ -114,6 +114,10 @@ impl Wire<'_> {
 
     pub fn output_keys(&self) -> Vec<(wl_output::WlOutput, String)> {
         self.st.output_keys()
+    }
+
+    pub fn seat(&self) -> Option<wl_seat::WlSeat> {
+        self.st.seat.clone()
     }
 
     pub fn set_extra<T: 'static>(&mut self, extra: Rc<T>) {

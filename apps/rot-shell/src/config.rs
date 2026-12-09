@@ -26,6 +26,9 @@ pub enum Module {
     Network,
 
     Tray,
+    Taskbar,
+    Launcher,
+    Power,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -36,11 +39,38 @@ pub struct Config {
     pub battery: Battery,
     pub volume: Volume,
     pub notifications: Notifications,
+    pub launcher: Launcher,
+    pub power: Power,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Launcher {
+    pub command: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Power {
+    pub lock: String,
+    pub suspend: String,
+    pub reboot: String,
+    pub poweroff: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Position {
+    #[default]
+    Top,
+    Bottom,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Bar {
+    pub position: Position,
+    pub outputs: Vec<String>,
     pub left: Vec<Module>,
     pub center: Vec<Module>,
     pub right: Vec<Module>,

@@ -20,6 +20,8 @@ pub struct Frame {
     pub floating: bool,
     pub fullscreen: bool,
     pub focused: bool,
+    pub maximized: bool,
+    pub opacity: f32,
 }
 
 pub struct Wm {
@@ -28,6 +30,7 @@ pub struct Wm {
     border_width: f64,
     tag_names: Vec<String>,
     tag_layouts: Vec<LayoutMode>,
+    output_layouts: Vec<(String, LayoutMode)>,
     params: rot_layout::LayoutParams,
     next_window: u64,
     next_output: u32,
@@ -71,6 +74,7 @@ impl Wm {
             border_width: 0.0,
             tag_names: Vec::new(),
             tag_layouts: Vec::new(),
+            output_layouts: Vec::new(),
             params: cfg.params(),
             next_window: 1,
             next_output: 1,
@@ -85,13 +89,27 @@ impl Wm {
         self.rules = rules;
         self.border_width = cfg.raw.general.border_width;
         let old_layouts = std::mem::replace(&mut self.tag_layouts, cfg.tag_layouts.clone());
+        let old_output_layouts = std::mem::replace(
+            &mut self.output_layouts,
+            cfg.outputs
+                .iter()
+                .filter_map(|(o, _)| Some((o.name.clone(), o.layout?.0)))
+                .collect(),
+        );
         let old_params = std::mem::replace(&mut self.params, cfg.params());
         self.tag_names = cfg.raw.general.tags.clone();
         let outputs: Vec<OutputId> = self.state.outputs().iter().map(|o| o.id).collect();
         for o in outputs {
             for t in 0..self.state.tag_count() {
+                let name = self.state.output(o).map(|x| x.name.clone());
+                let pinned = |l: &[(String, LayoutMode)]| {
+                    name.as_ref()
+                        .and_then(|n| l.iter().find(|(k, _)| k == n))
+                        .map(|(_, m)| *m)
+                };
                 let layout_changed = initial
-                    || old_layouts.get(usize::from(t)) != self.tag_layouts.get(usize::from(t));
+                    || old_layouts.get(usize::from(t)) != self.tag_layouts.get(usize::from(t))
+                    || pinned(&old_output_layouts) != pinned(&self.output_layouts);
                 self.configure_tag(
                     o,
                     t,
@@ -115,7 +133,12 @@ impl Wm {
         let i = usize::from(t);
         let name = self.tag_names.get(i).cloned();
         self.state.set_tag_name(o, t, name);
-        if layout && let Some(&mode) = self.tag_layouts.get(i) {
+        let pinned = self
+            .state
+            .output(o)
+            .and_then(|x| self.output_layouts.iter().find(|(n, _)| *n == x.name))
+            .map(|(_, m)| *m);
+        if layout && let Some(mode) = pinned.or(self.tag_layouts.get(i).copied()) {
             self.state.set_layout(o, t, mode);
         }
         let Some(cur) = self
@@ -179,7 +202,8 @@ impl Wm {
             .filter_map(|p| {
                 let output = p.output?;
                 let scale = self.state.output(output)?.scale;
-                let border = if p.fullscreen {
+                let win = self.state.window(p.id)?;
+                let border = if p.fullscreen || win.no_border {
                     0
                 } else {
                     border_px(self.border_width, scale)
@@ -194,6 +218,8 @@ impl Wm {
                     floating: p.floating,
                     fullscreen: p.fullscreen,
                     focused: focused == Some(p.id),
+                    maximized: p.maximized,
+                    opacity: win.opacity,
                 })
             })
             .collect();

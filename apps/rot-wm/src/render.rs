@@ -169,7 +169,7 @@ fn window_elements<R: RotRenderer>(
     let loc = origin - geo.loc.to_physical_precise_round(scale);
     out.extend(
         AsRenderElements::<R>::render_elements::<WaylandSurfaceRenderElement<R>>(
-            w, renderer, loc, scale, 1.0,
+            w, renderer, loc, scale, f.opacity,
         )
         .into_iter()
         .map(RotElement::Surface),

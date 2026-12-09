@@ -7,12 +7,13 @@ use jiff::Zoned;
 use rot_core::locale::CivilDate;
 use rot_ui::{
     Anchor, BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT, DateGrid, Event, Extent, Host, KeyboardMode,
-    Layer, LayerSpec, Message, Metrics, MultiApp, OutputEvent, OutputId, OutputInfo, Point,
-    PointerEvent, PopupSpec, SurfaceId, Tokens, Ui, Waker, WidgetId, WidgetPopup, WindowSpec,
+    Layer, LayerSpec, Menu, MenuItem, Message, Metrics, MultiApp, OutputEvent, OutputId,
+    OutputInfo, Point, PointerEvent, PopupSpec, SurfaceId, Tokens, Ui, Waker, WidgetId,
+    WidgetPopup, WindowSpec,
 };
 
 use crate::bar::{self, Bar, BarData};
-use crate::config::{Config, Module};
+use crate::config::{Config, Module, Position};
 use crate::modules::{clock_text, format_has_seconds, next_wake, scroll_target};
 use crate::notes::{self, Notes};
 use crate::notify::{Pushed, REASON_CLOSED, REASON_DISMISSED, REASON_EXPIRED};
@@ -138,14 +139,15 @@ impl Shell {
 
     fn bar_spec(&self) -> LayerSpec {
         let height = bar::height(&self.metrics());
+        let bottom = self.model.cfg.bar.position == Position::Bottom;
         LayerSpec {
             namespace: "rot-shell-bar".into(),
             layer: Layer::Top,
             anchor: Anchor {
-                top: true,
+                top: !bottom,
                 left: true,
                 right: true,
-                bottom: false,
+                bottom,
             },
             width: Extent::Px(0),
             height: Extent::Px(height),
@@ -183,6 +185,10 @@ impl Shell {
     }
 
     fn open_bar(&mut self, host: &mut Host<'_>, info: &OutputInfo) {
+        let only = &self.model.cfg.bar.outputs;
+        if !only.is_empty() && !only.iter().any(|n| Some(n.as_str()) == info.key()) {
+            return;
+        }
         let key = info.key().map(str::to_string);
         let mut ui = Ui::new(&self.tokens);
         let mut bar = Bar::build(&mut ui, &self.model.cfg.bar);
@@ -526,7 +532,52 @@ impl Shell {
         self.open_menu = Some(p.item);
     }
 
+    fn run_command(&self, command: &str) {
+        match rot_desktop::split_exec(command) {
+            Some(argv) if !argv.is_empty() => {
+                if let Err(e) = rot_desktop::launch::launch(&argv, None) {
+                    eprintln!("rot-shell: {command}: {e:#}");
+                }
+            }
+            _ => eprintln!("rot-shell: {command:?} is not a command"),
+        }
+    }
+
+    fn open_power_menu(&mut self, host: &mut Host<'_>, surface: SurfaceId, button: WidgetId) {
+        let Some(ui) = host.ui(surface) else { return };
+        let Some(b) = ui.bounds(button) else { return };
+        let menu = Menu::new(vec![
+            MenuItem::new("Lock", "power:lock"),
+            MenuItem::new("Suspend", "power:suspend"),
+            MenuItem::separator(),
+            MenuItem::new("Log out", "power:logout"),
+            MenuItem::new("Restart", "power:reboot"),
+            MenuItem::new("Shut down", "power:poweroff"),
+        ]);
+        ui.open_menu_at(Point::new(b.x0, b.y1), menu, false);
+    }
+
+    fn power_chosen(&self, what: &str) {
+        let p = &self.model.cfg.power;
+        match what {
+            "lock" => self.run_command(&p.lock),
+            "suspend" => self.run_command(&p.suspend),
+            "reboot" => self.run_command(&p.reboot),
+            "poweroff" => self.run_command(&p.poweroff),
+            "logout" => {
+                if let Err(e) = rot_desktop::wm::action("exit") {
+                    eprintln!("rot-shell: log out: {e}");
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn menu_chosen(&mut self, command: &str) {
+        if let Some(what) = command.strip_prefix("power:") {
+            self.power_chosen(what);
+            return;
+        }
         let Some(item) = self.open_menu.take() else {
             return;
         };
@@ -578,7 +629,7 @@ impl Shell {
         sys::run_wpctl(args, self.volume.clone());
     }
 
-    fn clicked(&mut self, surface: SurfaceId, w: WidgetId) {
+    fn clicked(&mut self, host: &mut Host<'_>, surface: SurfaceId, w: WidgetId) {
         if let Some(n) = self.notes.as_ref().filter(|n| n.surface == surface) {
             let Some((id, key)) = n.notes.action_of(w).map(|(id, k)| (id, k.to_string())) else {
                 return;
@@ -587,11 +638,21 @@ impl Shell {
                 notifyd::action(c, id, &key);
             }
             self.dismiss(id, REASON_DISMISSED);
-        } else if let Some(b) = self.bar_of(surface)
-            && let (Some(index), Some(key), Some(p)) =
-                (b.bar.tag_of(w), b.key.as_deref(), &self.proto)
-        {
-            p.activate(key, index);
+        } else if let Some(b) = self.bar_of(surface) {
+            let key = b.key.clone();
+            if let Some(button) = b.bar.power_button(w) {
+                self.open_power_menu(host, surface, button);
+            } else if b.bar.is_launcher(w) {
+                self.run_command(&self.model.cfg.launcher.command);
+            } else if let (Some(index), Some(key), Some(p)) =
+                (b.bar.tag_of(w), key.as_deref(), &self.proto)
+            {
+                p.activate(key, index);
+            } else if let (Some(index), Some(key), Some(p)) =
+                (b.bar.task_of(w), key.as_deref(), &self.proto)
+            {
+                p.toggle_window(key, index, host.wire().seat().as_ref());
+            }
         }
     }
 }
@@ -607,7 +668,7 @@ impl MultiApp for Shell {
         self.volume = bus::start(waker.clone(), uses);
         let (tags, title) = (
             self.model.uses(Module::Tags),
-            self.model.uses(Module::Title),
+            self.model.uses(Module::Title) || self.model.uses(Module::Taskbar),
         );
         self.proto = Tracker::bind(&mut host.wire(), waker.clone(), tags, title);
         match ipc::serve(self.dnd.clone(), waker.clone()) {
@@ -645,7 +706,7 @@ impl MultiApp for Shell {
 
     fn event(&mut self, host: &mut Host<'_>, surface: SurfaceId, e: Event) {
         match e {
-            Event::Clicked(w) => self.clicked(surface, w),
+            Event::Clicked(w) => self.clicked(host, surface, w),
             Event::Pointer(_, tag, ev) => self.pointer(host, surface, tag, ev),
             Event::Command(c) => self.menu_chosen(&c),
             _ => {}
