@@ -1,0 +1,43 @@
+# rot-explorer defaults.
+#
+# Installed as /usr/share/rot/explorer.toml for reference; the same values
+# are compiled in. Put overrides in /etc/rot/explorer.toml (machine) or
+# ~/.config/rot/explorer.toml (user); a file only needs the keys it changes.
+# Appearance (colours, fonts, density) comes from rot.toml [appearance].
+schema = 1
+
+[explorer]
+# Show dotfiles. View > Show hidden files (Ctrl+H) changes it for the session.
+show_hidden = false
+# Initial sort: name, size, modified or type; descending when sort_desc.
+sort = "name"
+sort_desc = false
+# Folders before files whatever the sort column.
+folders_first = true
+# Open items with one click instead of two. Not available yet (needs
+# activate-on-click in rot-ui's Table): true is accepted and ignored, with a
+# note on standard error.
+single_click = false
+# Terminal started by "Open terminal here" as
+# `<terminal> --working-directory <folder>`.
+terminal = "foot"
+
+[keys]
+quit = "Ctrl+Q"
+back = "Alt+Left"
+forward = "Alt+Right"
+up = "Alt+Up"
+home = "Alt+Home"
+location = "Ctrl+L"
+hidden = "Ctrl+H"
+refresh = "F5"
+copy = "Ctrl+C"
+cut = "Ctrl+X"
+paste = "Ctrl+V"
+rename = "F2"
+new_folder = "Ctrl+Shift+N"
+trash = "Delete"
+delete = "Shift+Delete"
+properties = "Alt+Return"
+terminal = "F4"
+bookmark = "Ctrl+D"

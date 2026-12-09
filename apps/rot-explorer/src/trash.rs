@@ -1,0 +1,357 @@
+//! The freedesktop.org Trash specification: `files/` and `info/` under
+//! `$XDG_DATA_HOME/Trash`, or on other filesystems `$topdir/.Trash/$uid`
+//! (when the administrator made `.Trash` a sticky, non-link directory) or
+//! `$topdir/.Trash-$uid`. Paths in a `.trashinfo` are percent-encoded and,
+//! for a trash at a top directory, relative to it.
+//!
+//! This module only knows the layout and the file format; moving files is
+//! `ops`. The `directorysizes` cache of the specification is not written.
+
+use std::io::{self, Write};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+
+use crate::mime::MimeDb;
+use crate::model::{Item, Trashed};
+use crate::places::{percent_decode, percent_encode};
+
+/// A trash directory and the top directory its paths are relative to
+/// (`None` for the home trash: absolute paths).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrashDir {
+    pub root: PathBuf,
+    pub topdir: Option<PathBuf>,
+}
+
+impl TrashDir {
+    pub fn files(&self) -> PathBuf {
+        self.root.join("files")
+    }
+    pub fn info(&self) -> PathBuf {
+        self.root.join("info")
+    }
+}
+
+pub fn home_trash(data_home: &Path) -> TrashDir {
+    TrashDir {
+        root: data_home.join("Trash"),
+        topdir: None,
+    }
+}
+
+fn make_private_dir(p: &Path) -> io::Result<()> {
+    match std::fs::DirBuilder::new().mode(0o700).create(p) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists && p.is_dir() => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+/// Create `files/` and `info/` (and the trash directory) if needed.
+pub fn ensure(t: &TrashDir) -> io::Result<()> {
+    if let Some(parent) = t.root.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    make_private_dir(&t.root)?;
+    make_private_dir(&t.files())?;
+    make_private_dir(&t.info())
+}
+
+/// The mount's top directory for `path`: the highest ancestor on the same
+/// device.
+pub fn topdir_of(path: &Path) -> io::Result<PathBuf> {
+    let dev = std::fs::symlink_metadata(path)?.dev();
+    let parent = path.parent().unwrap_or(Path::new("/"));
+    let mut top = std::fs::canonicalize(parent)?;
+    while let Some(up) = top.parent() {
+        match std::fs::metadata(up) {
+            Ok(m) if m.dev() == dev => top = up.to_path_buf(),
+            _ => break,
+        }
+    }
+    Ok(top)
+}
+
+/// `$topdir/.Trash/$uid` if `.Trash` qualifies, else `$topdir/.Trash-$uid`.
+pub fn topdir_trash(topdir: &Path, uid: u32) -> TrashDir {
+    let shared = topdir.join(".Trash");
+    let usable = std::fs::symlink_metadata(&shared)
+        .is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink() && m.mode() & libc::S_ISVTX != 0);
+    let root = if usable {
+        shared.join(uid.to_string())
+    } else {
+        topdir.join(format!(".Trash-{uid}"))
+    };
+    TrashDir {
+        root,
+        topdir: Some(topdir.to_path_buf()),
+    }
+}
+
+/// Where `path` goes: the home trash when it is on the home trash's
+/// filesystem, else the trash at its top directory. The directory is
+/// created. `Err` when no trash can be made there (read-only medium…): the
+/// caller falls back to the home trash with a copy.
+pub fn trash_for(path: &Path, home: &TrashDir, uid: u32) -> io::Result<TrashDir> {
+    ensure(home)?;
+    let dev = std::fs::symlink_metadata(path)?.dev();
+    if std::fs::metadata(&home.root)?.dev() == dev {
+        return Ok(home.clone());
+    }
+    let t = topdir_trash(&topdir_of(path)?, uid);
+    ensure(&t)?;
+    Ok(t)
+}
+
+/// Every trash that exists: home plus those at the given mount points.
+pub fn roots(home: &TrashDir, mounts: &[PathBuf], uid: u32) -> Vec<TrashDir> {
+    let mut out = vec![home.clone()];
+    for m in mounts {
+        let t = topdir_trash(m, uid);
+        if t.root.join("info").is_dir() && !out.iter().any(|o| o.root == t.root) {
+            out.push(t);
+        }
+    }
+    out
+}
+
+// ── .trashinfo ──────────────────────────────────────────────────────────
+
+pub fn encode_info(path_value: &Path, deletion_date: &str) -> String {
+    format!(
+        "[Trash Info]\nPath={}\nDeletionDate={deletion_date}\n",
+        percent_encode(&path_value.to_string_lossy())
+    )
+}
+
+/// `(Path, DeletionDate)` of a `.trashinfo`, `Path` decoded and not yet
+/// made absolute.
+pub fn parse_info(text: &str) -> Option<(PathBuf, String)> {
+    let mut in_group = false;
+    let (mut path, mut date) = (None, String::new());
+    for l in text.lines() {
+        let l = l.trim_end();
+        if l.starts_with('[') {
+            in_group = l == "[Trash Info]";
+        } else if in_group && let Some(v) = l.strip_prefix("Path=") {
+            path.get_or_insert_with(|| PathBuf::from(percent_decode(v)));
+        } else if in_group && let Some(v) = l.strip_prefix("DeletionDate=") {
+            date = v.to_string();
+        }
+    }
+    path.map(|p| (p, date))
+}
+
+/// The original location recorded in `.trashinfo` text.
+pub fn original_of(t: &TrashDir, info_text: &str) -> Option<(PathBuf, String)> {
+    let (p, date) = parse_info(info_text)?;
+    let abs = match (&t.topdir, p.is_absolute()) {
+        (_, true) => p,
+        (Some(top), false) => top.join(p),
+        (None, false) => return None,
+    };
+    Some((abs, date))
+}
+
+/// A claimed name in a trash: the `.trashinfo` exists (created
+/// exclusively), the file goes to `file`.
+#[derive(Debug)]
+pub struct Reservation {
+    pub file: PathBuf,
+    pub info: PathBuf,
+}
+
+/// `report.pdf`, `report.2.pdf`, `report.3.pdf`…
+pub fn candidate(base: &str, n: u32) -> String {
+    if n <= 1 {
+        return base.to_string();
+    }
+    match base.rfind('.').filter(|i| *i > 0) {
+        Some(i) => format!("{}.{n}{}", &base[..i], &base[i..]),
+        None => format!("{base}.{n}"),
+    }
+}
+
+/// Claim a free name for `original` in `t` and write its `.trashinfo`.
+pub fn reserve(t: &TrashDir, original: &Path, now_iso: &str) -> io::Result<Reservation> {
+    let base = original
+        .file_name()
+        .map_or_else(|| "file".to_string(), |n| n.to_string_lossy().into_owned());
+    let recorded = match &t.topdir {
+        Some(top) => original.strip_prefix(top).unwrap_or(original),
+        None => original,
+    };
+    let text = encode_info(recorded, now_iso);
+    for n in 1..100_000u32 {
+        let name = candidate(&base, n);
+        let file = t.files().join(&name);
+        if std::fs::symlink_metadata(&file).is_ok() {
+            continue;
+        }
+        let info = t.info().join(format!("{name}.trashinfo"));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&info)
+        {
+            Ok(mut f) => {
+                if let Err(e) = f.write_all(text.as_bytes()) {
+                    let _ = std::fs::remove_file(&info);
+                    return Err(e);
+                }
+                return Ok(Reservation { file, info });
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::Error::other("no free name in the trash"))
+}
+
+/// The entries of the given trashes as Items (original names, the stored
+/// file's size and type, deletion date).
+pub fn list(dirs: &[TrashDir], db: &MimeDb) -> Vec<Item> {
+    let mut out = Vec::new();
+    for t in dirs {
+        let Ok(rd) = std::fs::read_dir(t.info()) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            let ip = e.path();
+            let Some(stored) = ip
+                .file_name()
+                .and_then(|n| n.to_str())
+                .and_then(|n| n.strip_suffix(".trashinfo"))
+            else {
+                continue;
+            };
+            let Ok(text) = std::fs::read_to_string(&ip) else {
+                continue;
+            };
+            let Some((original, deleted)) = original_of(t, &text) else {
+                continue;
+            };
+            let file = t.files().join(stored);
+            let name = original
+                .file_name()
+                .map_or_else(|| stored.to_string(), |n| n.to_string_lossy().into_owned());
+            let Ok(mut it) = Item::stat_named(&file, name, db) else {
+                continue;
+            };
+            it.trashed = Some(Trashed {
+                original,
+                deleted,
+                info: ip,
+            });
+            out.push(it);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::testutil::Tmp;
+
+    #[test]
+    fn trashinfo_format_encodes_the_path() {
+        assert_eq!(
+            encode_info(Path::new("/home/me/My Docs/a#b.txt"), "2026-12-09T10:00:00"),
+            "[Trash Info]\nPath=/home/me/My%20Docs/a%23b.txt\nDeletionDate=2026-12-09T10:00:00\n"
+        );
+        let (p, d) = parse_info(
+            "[Trash Info]\nPath=/home/me/My%20Docs/a%23b.txt\nDeletionDate=2026-12-09T10:00:00\n",
+        )
+        .unwrap();
+        assert_eq!(p, Path::new("/home/me/My Docs/a#b.txt"));
+        assert_eq!(d, "2026-12-09T10:00:00");
+        assert!(parse_info("[Other]\nPath=/x\n").is_none());
+    }
+
+    #[test]
+    fn relative_paths_are_relative_to_the_top_directory() {
+        let t = TrashDir {
+            root: "/mnt/d/.Trash-1000".into(),
+            topdir: Some("/mnt/d".into()),
+        };
+        let (p, _) = original_of(&t, "[Trash Info]\nPath=sub/a.txt\nDeletionDate=x\n").unwrap();
+        assert_eq!(p, Path::new("/mnt/d/sub/a.txt"));
+        let home = home_trash(Path::new("/h"));
+        assert!(original_of(&home, "[Trash Info]\nPath=rel\n").is_none());
+    }
+
+    #[test]
+    fn names_collide_into_numbered_candidates() {
+        assert_eq!(candidate("a.txt", 1), "a.txt");
+        assert_eq!(candidate("a.txt", 2), "a.2.txt");
+        assert_eq!(candidate(".bashrc", 2), ".bashrc.2");
+        assert_eq!(candidate("noext", 3), "noext.3");
+    }
+
+    #[test]
+    fn reservations_claim_unique_names_and_list_back() {
+        let t = Tmp::new();
+        let tr = home_trash(&t.dir("data"));
+        ensure(&tr).unwrap();
+        let orig = t.file("src/a.txt", "one");
+        let r1 = reserve(&tr, &orig, "2026-01-01T00:00:00").unwrap();
+        std::fs::rename(&orig, &r1.file).unwrap();
+        let orig = t.file("src/a.txt", "two");
+        let r2 = reserve(&tr, &orig, "2026-01-02T00:00:00").unwrap();
+        std::fs::rename(&orig, &r2.file).unwrap();
+        assert!(r1.file.ends_with("files/a.txt"));
+        assert!(r2.file.ends_with("files/a.2.txt"));
+        assert!(r2.info.ends_with("info/a.2.txt.trashinfo"));
+        let mode = std::fs::metadata(&tr.root).unwrap().mode() & 0o777;
+        assert_eq!(mode, 0o700);
+        let db = MimeDb::from_globs("50:text/plain:*.txt\n");
+        let mut items = list(std::slice::from_ref(&tr), &db);
+        items.sort_by(|a, b| {
+            a.trashed
+                .as_ref()
+                .unwrap()
+                .deleted
+                .cmp(&b.trashed.as_ref().unwrap().deleted)
+        });
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[1].name, "a.txt", "shown under the original name");
+        assert_eq!(items[1].path, tr.files().join("a.2.txt"));
+        assert_eq!(
+            items[1].trashed.as_ref().unwrap().original,
+            t.path().join("src/a.txt")
+        );
+    }
+
+    #[test]
+    fn the_home_trash_is_used_on_the_same_filesystem_and_top_dirs_are_found() {
+        let t = Tmp::new();
+        let home = home_trash(&t.dir("data"));
+        let f = t.file("x/y.txt", "");
+        let got = trash_for(&f, &home, 1000).unwrap();
+        assert_eq!(got, home);
+        assert!(home.files().is_dir() && home.info().is_dir());
+        // The top directory is at least the temp dir's mount, never below it.
+        let top = topdir_of(&f).unwrap();
+        assert!(f.starts_with(&top) || std::fs::canonicalize(&f).unwrap().starts_with(&top));
+    }
+
+    #[test]
+    fn a_sticky_shared_trash_is_preferred_to_the_private_one() {
+        let t = Tmp::new();
+        let top = t.dir("mnt");
+        let plain = topdir_trash(&top, 1000);
+        assert_eq!(plain.root, top.join(".Trash-1000"));
+        let shared = t.dir("mnt/.Trash");
+        use std::os::unix::fs::PermissionsExt;
+        // Not sticky: unusable.
+        assert_eq!(topdir_trash(&top, 1000).root, top.join(".Trash-1000"));
+        std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o1777)).unwrap();
+        assert_eq!(topdir_trash(&top, 1000).root, shared.join("1000"));
+        // A symlink named .Trash is refused.
+        std::fs::remove_dir(&shared).unwrap();
+        std::os::unix::fs::symlink(t.path(), top.join(".Trash")).unwrap();
+        assert_eq!(topdir_trash(&top, 1000).root, top.join(".Trash-1000"));
+    }
+}

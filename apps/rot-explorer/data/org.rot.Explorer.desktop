@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Explorer
+GenericName=File Manager
+Comment=Browse, open, copy, move and trash files
+Exec=rot-explorer %u
+Icon=system-file-manager
+Terminal=false
+Categories=System;FileTools;FileManager;
+MimeType=inode/directory;
+Keywords=files;folders;directories;trash;
+StartupNotify=false

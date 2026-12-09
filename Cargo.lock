@@ -3137,6 +3137,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "rot-explorer"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "libc",
+ "rot-core",
+ "rot-desktop",
+ "rot-sys",
+ "rot-ui",
+ "serde",
+]
+
+[[package]]
 name = "rot-install"
 version = "0.1.0"
 dependencies = [
