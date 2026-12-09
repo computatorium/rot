@@ -118,11 +118,11 @@ label = "Print"
 menu = "File"
 
 [[command]]
-name = "reload"
+name = "refresh"
 chord = "Ctrl+R"
 scope = "global"
-label = "Reload"
-menu = "File"
+label = "Refresh"
+menu = "View"
 
 [[command]]
 name = "properties"
@@ -284,10 +284,3 @@ chord = "Shift+F3|Ctrl+Shift+G"
 scope = "global"
 label = "Find previous"
 menu = "Edit"
-
-[[command]]
-name = "refresh"
-chord = ""
-scope = "global"
-label = "Refresh"
-menu = "View"

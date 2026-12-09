@@ -56,7 +56,7 @@ const ZOOMS: [(&str, Fit); 10] = [
 ];
 
 const DOC_COMMANDS: [&str; 26] = [
-    "reload",
+    "refresh",
     "properties",
     "next_page",
     "previous_page",
@@ -342,12 +342,14 @@ fn file_name(path: &Path) -> String {
 
 fn menu_bar(state: &State) -> MenuBar {
     rot_ui::standard_menu_bar(MenuSpec {
+        zoom: true,
+        fullscreen: true,
         file: vec![
             MenuItem::new("&Open\u{2026}", "open"),
             MenuItem::submenu("Open &Recent", recent_menu(state)),
             MenuItem::separator(),
             MenuItem::new("&Save Annotations", "save"),
-            MenuItem::new("&Reload", "reload"),
+            MenuItem::new("&Refresh", "refresh"),
             MenuItem::new("&Print\u{2026}", "print"),
             MenuItem::new("Propert&ies", "properties"),
         ],
@@ -364,9 +366,6 @@ fn menu_bar(state: &State) -> MenuBar {
             MenuItem::new("&Delete Annotation", "delete_mark"),
         ],
         view: vec![
-            MenuItem::new("Zoom &In", "zoom_in"),
-            MenuItem::new("Zoom &Out", "zoom_out"),
-            MenuItem::new("&Actual Size", "zoom_reset"),
             MenuItem::new("Fit &Width", "fit_width").radio(1, false),
             MenuItem::new("Fit &Page", "fit_page").radio(1, false),
             MenuItem::separator(),
@@ -380,7 +379,6 @@ fn menu_bar(state: &State) -> MenuBar {
             MenuItem::new("&Night Mode", "night").checkable(false),
             MenuItem::new("S&idebar", "sidebar").checkable(true),
             MenuItem::new("Pre&sentation", "presentation"),
-            MenuItem::new("F&ull Screen", "fullscreen").checkable(false),
             MenuItem::separator(),
             MenuItem::new("&Larger Text", "text_larger"),
             MenuItem::new("S&maller Text", "text_smaller"),
@@ -1858,7 +1856,7 @@ impl Reader {
             }
             "open" => self.open_dialog(ui),
             "save" => self.save(ui, Then::Nothing),
-            "reload" => {
+            "refresh" => {
                 if self.guard(ui, Then::Reload) {
                     self.run_then(ui, Then::Reload);
                 }

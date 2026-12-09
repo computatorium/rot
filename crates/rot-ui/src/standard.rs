@@ -257,6 +257,10 @@ pub struct MenuSpec {
     pub menus: Vec<(String, Vec<MenuItem>)>,
 
     pub help: Vec<MenuItem>,
+
+    pub zoom: bool,
+
+    pub fullscreen: bool,
 }
 
 pub fn standard_menu_bar(spec: MenuSpec) -> MenuBar {
@@ -280,12 +284,27 @@ pub fn standard_menu_bar(spec: MenuSpec) -> MenuBar {
         vec![MenuItem::new("&Help", "help")],
         with_sep(spec.help, vec![MenuItem::new("&About", "about")]),
     );
+    let mut view = spec.view;
+    if spec.zoom {
+        if !view.is_empty() {
+            view.push(MenuItem::separator());
+        }
+        view.push(MenuItem::new("Zoom &In", "zoom_in"));
+        view.push(MenuItem::new("Zoom &Out", "zoom_out"));
+        view.push(MenuItem::new("&Reset Zoom", "zoom_reset"));
+    }
+    if spec.fullscreen {
+        if !view.is_empty() {
+            view.push(MenuItem::separator());
+        }
+        view.push(MenuItem::new("F&ull Screen", "fullscreen").checkable(false));
+    }
     let mut menus = vec![("&File".to_string(), Menu::new(file))];
     if !edit.is_empty() {
         menus.push(("&Edit".to_string(), Menu::new(edit)));
     }
-    if !spec.view.is_empty() {
-        menus.push(("&View".to_string(), Menu::new(spec.view)));
+    if !view.is_empty() {
+        menus.push(("&View".to_string(), Menu::new(view)));
     }
     for (title, items) in spec.menus {
         menus.push((title, Menu::new(items)));
