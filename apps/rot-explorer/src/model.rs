@@ -53,7 +53,74 @@ pub struct Item {
     pub mime: Arc<str>,
 
     pub kind: Arc<str>,
+    pub mode: u32,
+    pub uid: u32,
+    pub gid: u32,
     pub trashed: Option<Trashed>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Group {
+    #[default]
+    None,
+    Type,
+    Date,
+    Size,
+}
+
+impl Group {
+    pub fn id(self) -> &'static str {
+        match self {
+            Group::None => "none",
+            Group::Type => "type",
+            Group::Date => "date",
+            Group::Size => "size",
+        }
+    }
+
+    pub fn parse(s: &str) -> Group {
+        match s {
+            "type" => Group::Type,
+            "date" => Group::Date,
+            "size" => Group::Size,
+            _ => Group::None,
+        }
+    }
+}
+
+const SIZE_STEPS: [(u64, &str); 5] = [
+    (16 << 10, "Tiny (under 16 KiB)"),
+    (1 << 20, "Small (under 1 MiB)"),
+    (128 << 20, "Medium (under 128 MiB)"),
+    (1 << 30, "Large (under 1 GiB)"),
+    (u64::MAX, "Huge (1 GiB and over)"),
+];
+
+const DATE_STEPS: [(i64, &str); 4] = [
+    (0, "Today"),
+    (1, "Yesterday"),
+    (7, "Last 7 days"),
+    (30, "Last 30 days"),
+];
+
+pub fn today() -> i64 {
+    day_of(rot_core::fmt::now())
+}
+
+fn day_of(secs: i64) -> i64 {
+    let text = rot_core::fmt::date(secs);
+    let mut it = text.split('-').map(str::parse::<i64>);
+    let (y, m, d) = (it.next(), it.next(), it.next());
+    match (y, m, d) {
+        (Some(Ok(y)), Some(Ok(m)), Some(Ok(d))) => {
+            u8::try_from(m)
+                .ok()
+                .zip(u8::try_from(d).ok())
+                .and_then(|(m, d)| rot_core::locale::CivilDate::new(y as i32, m, d))
+                .map_or(0, rot_core::locale::CivilDate::days)
+        }
+        _ => 0,
+    }
 }
 
 impl Item {
@@ -94,6 +161,9 @@ impl Item {
             is_link,
             broken,
             exec: !is_dir && m.permissions().mode() & 0o111 != 0,
+            mode: m.permissions().mode(),
+            uid: m.uid(),
+            gid: m.gid(),
             size: if is_dir { 0 } else { m.len() },
             mtime: m.mtime(),
             mime,
@@ -108,6 +178,39 @@ impl Item {
 
     pub fn key(&self) -> u64 {
         key_of(&self.path)
+    }
+
+    pub fn bucket(&self, group: Group, today: i64) -> Option<(u8, String)> {
+        if self.trashed.is_some() {
+            return None;
+        }
+        match group {
+            Group::None => None,
+            Group::Type => Some((u8::from(!self.is_dir), self.kind.to_string())),
+            Group::Size if self.is_dir => Some((0, "Folders".to_string())),
+            Group::Size => Some(match self.size {
+                0 => (1, "Empty".to_string()),
+                n => {
+                    let i = SIZE_STEPS.iter().position(|(max, _)| n < *max).unwrap_or(4);
+                    (
+                        i as u8 + 2,
+                        SIZE_STEPS.get(i).map_or_else(String::new, |(_, l)| (*l).to_string()),
+                    )
+                }
+            }),
+            Group::Date => {
+                let age = (today - day_of(self.mtime)).max(0);
+                let i = DATE_STEPS.iter().position(|(max, _)| age <= *max);
+                Some(match i {
+                    Some(i) => (
+                        i as u8,
+                        DATE_STEPS.get(i).map_or_else(String::new, |(_, l)| (*l).to_string()),
+                    ),
+                    None if age <= 365 => (4, "Earlier this year".to_string()),
+                    None => (5, "Older".to_string()),
+                })
+            }
+        }
     }
 
     pub fn type_text(&self) -> String {
@@ -137,6 +240,8 @@ pub struct SortSpec {
     pub column: usize,
     pub desc: bool,
     pub folders_first: bool,
+    pub group: Group,
+    pub today: i64,
 }
 
 pub fn natural_cmp(a: &str, b: &str) -> Ordering {
@@ -176,6 +281,13 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
 }
 
 pub fn compare(a: &Item, b: &Item, s: SortSpec) -> Ordering {
+    if s.group != Group::None {
+        let key = |i: &Item| i.bucket(s.group, s.today).map(|(n, l)| (n, l.to_lowercase()));
+        let o = key(a).cmp(&key(b));
+        if o != Ordering::Equal {
+            return o;
+        }
+    }
     if s.folders_first && a.is_dir != b.is_dir {
         return if a.is_dir {
             Ordering::Less
@@ -207,6 +319,8 @@ pub fn compare(a: &Item, b: &Item, s: SortSpec) -> Ordering {
             .to_lowercase()
             .cmp(&b.kind.to_lowercase())
             .then_with(by_name),
+        4 => (a.mode & 0o7777).cmp(&(b.mode & 0o7777)).then_with(by_name),
+        5 => a.uid.cmp(&b.uid).then_with(by_name),
         _ => by_name(),
     };
     if s.desc { o.reverse() } else { o }
@@ -250,6 +364,8 @@ pub struct Rows {
     pub show_hidden: bool,
 
     filter: String,
+    group: Group,
+    today: i64,
 
     shown: Vec<u32>,
     filtered: bool,
@@ -277,7 +393,13 @@ impl Rows {
         &self.filter
     }
 
+    pub fn group_label(&self, it: &Item) -> Option<String> {
+        it.bucket(self.group, self.today).map(|(_, l)| l)
+    }
+
     pub fn resort(&mut self, s: SortSpec) {
+        self.group = s.group;
+        self.today = s.today;
         sort(&mut self.all, s);
         self.reindex();
     }
@@ -365,6 +487,8 @@ impl Rows {
     }
 
     pub fn apply(&mut self, removed: &[PathBuf], upserts: Vec<Item>, s: SortSpec) {
+        self.group = s.group;
+        self.today = s.today;
         if !removed.is_empty() || !upserts.is_empty() {
             let mut gone: Vec<u64> = removed.iter().map(|p| key_of(p)).collect();
             gone.extend(upserts.iter().map(Item::key));

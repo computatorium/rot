@@ -7,6 +7,7 @@ mod dialogs;
 use rot_desktop::mime;
 mod model;
 mod ops;
+mod pane;
 mod places;
 mod props;
 mod rename;
