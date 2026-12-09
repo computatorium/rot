@@ -271,6 +271,8 @@ pub struct Settings {
     sidebar: Id<List>,
     search: Id<TextInput>,
     status: Id<Label>,
+    /// Who wrote the status line; a result clears only its own message.
+    status_owner: std::cell::Cell<Option<&'static str>>,
     content: Id<Container>,
     clip: Id<ClipSink>,
     shown: Vec<Shown>,
@@ -395,6 +397,7 @@ impl Settings {
             sidebar,
             search,
             status,
+            status_owner: std::cell::Cell::new(None),
             content,
             clip,
             shown: Vec::new(),
@@ -449,7 +452,24 @@ impl Settings {
         }
     }
 
+    /// Show `msg` on behalf of `owner` (None: the user's own action).
+    fn say_as(&self, ui: &mut Ui, owner: Option<&'static str>, msg: &str, error: bool) {
+        self.status_owner.set(owner);
+        self.paint_status(ui, msg, error);
+    }
+
+    /// Clear the status line only if `owner` wrote what it shows.
+    fn clear_as(&self, ui: &mut Ui, owner: &'static str) {
+        if self.status_owner.get() == Some(owner) {
+            self.say_as(ui, None, "", false);
+        }
+    }
+
     fn say(&self, ui: &mut Ui, msg: &str, error: bool) {
+        self.say_as(ui, None, msg, error);
+    }
+
+    fn paint_status(&self, ui: &mut Ui, msg: &str, error: bool) {
         let c = &ui.theme().tokens.colors;
         let fg = if error { c.urgent } else { c.text };
         ui.set_look(
@@ -650,14 +670,16 @@ impl Settings {
                 self.data.updates = Some(pending);
                 self.data.timer = Some(timer);
                 self.rebuild(ui);
-                self.say(ui, "", false);
             }
             Msg::News(r) => {
                 self.jobs.retain(|j| *j != Job::News);
                 let err = r.as_ref().err().cloned();
                 self.data.news = Some(r);
                 self.rebuild(ui);
-                self.say(ui, err.as_deref().unwrap_or(""), err.is_some());
+                match err {
+                    Some(e) => self.say_as(ui, Some("news"), &e, true),
+                    None => self.clear_as(ui, "news"),
+                }
             }
             Msg::About(r) => {
                 self.jobs.retain(|j| *j != Job::About);
@@ -1411,7 +1433,7 @@ impl Settings {
             self.reload_login();
         }
         match (result, op) {
-            (Err(e), _) => self.say(ui, &e, true),
+            (Err(e), _) => self.say_as(ui, Some("op"), &e, true),
             (Ok(()), Op::UserAdd { user, .. }) => self.say(
                 ui,
                 &format!(
@@ -1430,7 +1452,7 @@ impl Settings {
             (Ok(()), Op::WifiConnect { ssid, .. }) => {
                 self.say(ui, &format!("Connecting to {ssid}\u{2026}"), false);
             }
-            (Ok(()), _) => self.say(ui, "", false),
+            (Ok(()), _) => self.clear_as(ui, "op"),
         }
     }
 
@@ -1880,30 +1902,24 @@ fn row_widgets(rows: &[(String, String)], only: Option<&[usize]>) -> Vec<ListRow
     }
 }
 
-impl App for Settings {
-    fn wire(&mut self, wire: &mut Wire<'_>, waker: &Waker) {
-        if let Some(o) = outputs::Outputs::bind(wire, waker.clone()) {
-            self.started.outputs = Some(Box::new(move |c| o.command(c)));
-        }
-    }
-
-    fn start(&mut self, ui: &mut Ui, waker: Waker) {
-        self.waker = Some(waker);
-        self.ensure_data(ui);
-    }
-
-    fn message(&mut self, ui: &mut Ui, msg: Message) {
-        match msg.downcast::<Msg>() {
-            Ok(m) => self.handle(ui, *m),
-            Err(other) => {
-                if let Ok(u) = other.downcast::<Update>() {
-                    self.handle(ui, Msg::Live(*u));
-                }
+impl Settings {
+    /// Apply held text of fields the focus has left.
+    fn commit_unfocused_text(&mut self, ui: &mut Ui) {
+        let focus = ui.focused();
+        let left: Vec<String> = self
+            .shown
+            .iter()
+            .filter(|s| matches!(s.ctl, Ctl::Text(id) if Some(id.id()) != focus))
+            .map(|s| s.item.id.clone())
+            .collect();
+        for key in left {
+            if let Some(state) = self.debounce.take(&key) {
+                self.commit_key(ui, &key, state, true);
             }
         }
     }
 
-    fn event(&mut self, ui: &mut Ui, e: Event) {
+    fn on_event(&mut self, ui: &mut Ui, e: Event) {
         match e {
             Event::CloseRequested => self.request_quit(ui),
             Event::Command(c) => self.command(ui, &c),
@@ -1953,8 +1969,12 @@ impl App for Settings {
                             }
                         }
                         Ctl::Text(id) => {
+                            // Text fields apply on Enter or when the focus
+                            // leaves them, never while typing: hold the
+                            // text without a timer.
                             let t = ui.get(id).map(|t| t.text().to_string()).unwrap_or_default();
-                            self.schedule(idx, State::Text(t));
+                            let key = self.shown[idx].item.id.clone();
+                            self.debounce.touch(&key, State::Text(t));
                         }
                         Ctl::Rows { .. } => self.filter_rows(ui, idx),
                         _ => {}
@@ -2003,6 +2023,35 @@ impl App for Settings {
             Event::DialogClosed(id, button) => self.dialog_closed(ui, id, button),
             _ => {}
         }
+    }
+}
+
+impl App for Settings {
+    fn wire(&mut self, wire: &mut Wire<'_>, waker: &Waker) {
+        if let Some(o) = outputs::Outputs::bind(wire, waker.clone()) {
+            self.started.outputs = Some(Box::new(move |c| o.command(c)));
+        }
+    }
+
+    fn start(&mut self, ui: &mut Ui, waker: Waker) {
+        self.waker = Some(waker);
+        self.ensure_data(ui);
+    }
+
+    fn message(&mut self, ui: &mut Ui, msg: Message) {
+        match msg.downcast::<Msg>() {
+            Ok(m) => self.handle(ui, *m),
+            Err(other) => {
+                if let Ok(u) = other.downcast::<Update>() {
+                    self.handle(ui, Msg::Live(*u));
+                }
+            }
+        }
+    }
+
+    fn event(&mut self, ui: &mut Ui, e: Event) {
+        self.on_event(ui, e);
+        self.commit_unfocused_text(ui);
     }
 }
 
@@ -2114,6 +2163,51 @@ mod tests {
     }
 
     #[test]
+    fn typing_in_a_text_field_writes_nothing_until_enter_or_focus_leaves() {
+        let tmp = Tmp::new();
+        let (mut ui, mut s) = app(&tmp, "appearance");
+        let i = shown_idx(&s, "appearance.accent-hex");
+        let Ctl::Text(id) = s.shown[i].ctl else {
+            panic!("custom accent is text")
+        };
+        let file = Target::Rot.user_path(&tmp.env());
+        ui.set_focus(Some(id.id()));
+        for t in ["#", "#1", "#12", "#123456"] {
+            ui.get_mut(id).unwrap().set_text(t);
+            s.event(&mut ui, Event::Changed(id.id()));
+        }
+        assert!(!file.exists(), "nothing written while typing");
+        s.handle(
+            &mut ui,
+            Msg::Debounce {
+                key: "appearance.accent-hex".into(),
+                seq: 0,
+            },
+        );
+        assert!(!file.exists(), "no timer applies it either");
+        s.event(&mut ui, Event::Submitted(id.id()));
+        assert!(std::fs::read_to_string(&file).unwrap().contains("#123456"));
+    }
+
+    #[test]
+    fn leaving_a_text_field_applies_what_was_typed() {
+        let tmp = Tmp::new();
+        let (mut ui, mut s) = app(&tmp, "appearance");
+        let i = shown_idx(&s, "appearance.accent-hex");
+        let Ctl::Text(id) = s.shown[i].ctl else {
+            panic!("custom accent is text")
+        };
+        let file = Target::Rot.user_path(&tmp.env());
+        ui.set_focus(Some(id.id()));
+        ui.get_mut(id).unwrap().set_text("#abcdef");
+        s.event(&mut ui, Event::Changed(id.id()));
+        assert!(!file.exists());
+        ui.set_focus(Some(s.sidebar.id()));
+        s.event(&mut ui, Event::Cancel);
+        assert!(std::fs::read_to_string(&file).unwrap().contains("#abcdef"));
+    }
+
+    #[test]
     fn windows_spin_box_writes_integers() {
         let tmp = Tmp::new();
         let (mut ui, mut s) = app(&tmp, "windows");
@@ -2195,6 +2289,28 @@ mod tests {
         s.handle(&mut ui, Msg::News(Err("offline".into())));
         assert!(s.jobs.is_empty());
         assert!(ui.get(s.status).unwrap().text().contains("offline"));
+    }
+
+    #[test]
+    fn a_result_clears_only_its_own_message() {
+        let tmp = Tmp::new();
+        let (mut ui, mut s) = app(&tmp, "appearance");
+        s.say(&mut ui, "Saving failed: disk full", true);
+        s.jobs.push(Job::News);
+        s.handle(&mut ui, Msg::News(Ok(vec![])));
+        assert!(ui.get(s.status).unwrap().text().contains("disk full"));
+        s.jobs.push(Job::Updates);
+        s.handle(
+            &mut ui,
+            Msg::Updates {
+                pending: Err("x".into()),
+                timer: Err("y".into()),
+            },
+        );
+        assert!(ui.get(s.status).unwrap().text().contains("disk full"));
+        s.say_as(&mut ui, Some("news"), "offline", true);
+        s.handle(&mut ui, Msg::News(Ok(vec![])));
+        assert_eq!(ui.get(s.status).unwrap().text(), "");
     }
 
     #[test]
@@ -2745,6 +2861,7 @@ mod tests {
                     ("a9003.desktop".into(), "A".into()),
                     ("b9003.desktop".into(), "B".into()),
                 ],
+                error: None,
             }],
         });
         s.rebuild(&mut ui);
