@@ -105,6 +105,67 @@ pub fn ask_name(
         .button(DialogButton::new(OK, action, ButtonRole::Primary))
 }
 
+pub const FIND: &str = "find";
+pub const REPLACE_WITH: &str = "replace";
+pub const START: &str = "start";
+pub const LOWER: &str = "lower";
+pub const UPPER: &str = "upper";
+pub const EXT: &str = "ext";
+pub const PATTERN: &str = "pattern";
+pub const MODE: &str = "mode";
+pub const RECURSIVE: &str = "recursive";
+pub const QUERY: &str = "query";
+pub const CONTENT: &str = "content";
+
+pub fn batch_rename(count: usize) -> DialogSpec {
+    DialogSpec::new(
+        "Rename several",
+        DialogBody::Text(format!(
+            "Rename {count} items. Use # in the replacement for a number, and ### for 001. Leave Find empty to name every item from the replacement."
+        )),
+    )
+    .text_field(FIND, "Find", "")
+    .text_field(REPLACE_WITH, "Replace with", "")
+    .text_field(START, "Number from", "1")
+    .check_field(LOWER, "Lower case", false)
+    .check_field(UPPER, "Upper case", false)
+    .check_field(EXT, "Include the extension", false)
+    .button(DialogButton::new(CANCEL, "Cancel", ButtonRole::Cancel))
+    .button(DialogButton::new(OK, "Rename", ButtonRole::Primary))
+}
+
+pub fn pattern() -> DialogSpec {
+    DialogSpec::new(
+        "Select by pattern",
+        DialogBody::Text("Select the items whose names match. Use * for any text and ? for one character.".into()),
+    )
+    .text_field_selected(PATTERN, "Pattern", "*", 0..1)
+    .button(DialogButton::new(CANCEL, "Cancel", ButtonRole::Cancel))
+    .button(DialogButton::new(OK, "Select", ButtonRole::Primary))
+}
+
+pub fn permissions(mode: &str) -> DialogSpec {
+    DialogSpec::new(
+        "Permissions",
+        DialogBody::Text("Set the owner, group and other access as three octal digits, for example 644 for a file or 755 for a program or folder.".into()),
+    )
+    .text_field(MODE, "Mode", mode)
+    .check_field(RECURSIVE, "Apply to everything inside folders", false)
+    .button(DialogButton::new(CANCEL, "Cancel", ButtonRole::Cancel))
+    .button(DialogButton::new(OK, "Change", ButtonRole::Primary))
+}
+
+pub fn search(root: &str) -> DialogSpec {
+    DialogSpec::new(
+        "Search",
+        DialogBody::Text(format!("Search {root} and every folder inside it.")),
+    )
+    .text_field(QUERY, "Search for", "")
+    .check_field(CONTENT, "Search inside files", false)
+    .button(DialogButton::new(CANCEL, "Cancel", ButtonRole::Cancel))
+    .button(DialogButton::new(OK, "Search", ButtonRole::Primary))
+}
+
 pub fn notice(title: &str, lines: &[String]) -> DialogSpec {
     DialogSpec::new(title, DialogBody::Text(lines.join("\n"))).button(DialogButton::new(
         OK,

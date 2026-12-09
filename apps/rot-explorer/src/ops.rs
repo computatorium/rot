@@ -123,6 +123,28 @@ pub fn unique_sibling(p: &Path) -> PathBuf {
         .unwrap_or_else(|| p.to_path_buf())
 }
 
+pub fn unique_sibling_named(p: &Path) -> PathBuf {
+    if lstat(p).is_none() {
+        return p.to_path_buf();
+    }
+    let base = p.file_name().unwrap_or_default();
+    let dir = p.parent().unwrap_or(Path::new("/"));
+    let b = base.as_bytes();
+    let (stem, ext) = match b.iter().rposition(|c| *c == b'.').filter(|i| *i > 0) {
+        Some(i) => b.split_at(i),
+        None => (b, &[][..]),
+    };
+    (2..)
+        .map(|n| {
+            let mut name = stem.to_vec();
+            name.extend_from_slice(format!(" ({n})").as_bytes());
+            name.extend_from_slice(ext);
+            dir.join(OsString::from_vec(name))
+        })
+        .find(|c| lstat(c).is_none())
+        .unwrap_or_else(|| p.to_path_buf())
+}
+
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 fn temp_sibling(p: &Path) -> PathBuf {
@@ -640,6 +662,91 @@ impl<'a> Engine<'a> {
             }
         }
         self.finish(Ok(()))
+    }
+
+    pub fn rename_many(mut self, pairs: &[(PathBuf, PathBuf)]) -> Outcome {
+        let r = (|| {
+            self.p.total_items = pairs.len() as u64;
+            for (from, to) in pairs {
+                self.check()?;
+                if lstat(to).is_some() {
+                    self.fail(to, &"a file or folder with this name already exists");
+                    continue;
+                }
+                match fs::rename(from, to) {
+                    Ok(()) => {
+                        self.out.created.push(to.clone());
+                        self.item_done(to);
+                    }
+                    Err(e) => self.fail(from, &e),
+                }
+            }
+            Ok(())
+        })();
+        self.finish(r)
+    }
+
+    pub fn make_file(mut self, path: &Path) -> Outcome {
+        match OpenOptions::new().write(true).create_new(true).open(path) {
+            Ok(_) => {
+                self.out.created.push(path.to_path_buf());
+                self.out.done += 1;
+            }
+            Err(e) => self.fail(path, &e),
+        }
+        self.finish(Ok(()))
+    }
+
+    pub fn link(mut self, targets: &[PathBuf], dir: &Path) -> Outcome {
+        for t in targets {
+            let name = crate::model::file_name(t).to_string_lossy().into_owned();
+            let at = unique_sibling_named(&dir.join(format!("Link to {name}")));
+            match std::os::unix::fs::symlink(t, &at) {
+                Ok(()) => {
+                    self.out.created.push(at);
+                    self.out.done += 1;
+                }
+                Err(e) => self.fail(t, &e),
+            }
+        }
+        self.finish(Ok(()))
+    }
+
+    pub fn chmod(mut self, paths: &[PathBuf], set: u32, clear: u32, recursive: bool) -> Outcome {
+        let r = (|| {
+            for p in paths {
+                self.chmod_entry(p, set, clear, recursive)?;
+            }
+            Ok(())
+        })();
+        self.finish(r)
+    }
+
+    fn chmod_entry(&mut self, p: &Path, set: u32, clear: u32, recursive: bool) -> Flow {
+        self.check()?;
+        let Some(m) = lstat(p) else {
+            self.fail(p, &"it no longer exists");
+            return Ok(());
+        };
+        if m.file_type().is_symlink() {
+            return Ok(());
+        }
+        let mode = (m.permissions().mode() & !clear) | set;
+        match fs::set_permissions(p, fs::Permissions::from_mode(mode & 0o7777)) {
+            Ok(()) => self.item_done(p),
+            Err(e) => self.fail(p, &e),
+        }
+        if recursive && m.is_dir() {
+            match fs::read_dir(p) {
+                Ok(rd) => {
+                    for e in rd.flatten() {
+                        self.chmod_entry(&e.path(), set, clear, true)?;
+                    }
+                }
+                Err(e) => self.fail(p, &e),
+            }
+        }
+        Ok(())
     }
 
     pub fn make_dir(mut self, path: &Path) -> Outcome {

@@ -8,6 +8,7 @@ pub mod mime;
 pub mod nm;
 pub mod notify;
 pub mod secrets;
+pub mod thumbnailer;
 pub mod thumbs;
 pub mod trash;
 pub mod upower;

@@ -256,6 +256,25 @@ impl Cmd {
         self.stream(cancel, |_, _| {})
     }
 
+    pub fn capture_until(&self, stop: &(dyn Fn() -> bool + Sync)) -> Result<Finished> {
+        const POLL: Duration = Duration::from_millis(100);
+        let cancel = CancelToken::new();
+        let done = CancelToken::new();
+        thread::scope(|s| {
+            s.spawn(|| {
+                while !done.wait_timeout(POLL) {
+                    if stop() {
+                        cancel.cancel();
+                        return;
+                    }
+                }
+            });
+            let r = self.capture(&cancel);
+            done.cancel();
+            r
+        })
+    }
+
     pub fn stream<F>(&self, cancel: &CancelToken, mut on_line: F) -> Result<Finished>
     where
         F: FnMut(Stream, &str),

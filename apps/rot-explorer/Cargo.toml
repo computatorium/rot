@@ -23,6 +23,7 @@ rot-desktop = { path = "../../crates/rot-desktop" }
 rot-sys.workspace = true
 rot-ui = { path = "../../crates/rot-ui", default-features = false }
 serde.workspace = true
+toml.workspace = true
 
 [lints]
 workspace = true

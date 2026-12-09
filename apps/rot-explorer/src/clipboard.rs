@@ -44,6 +44,16 @@ pub fn offer(op: ClipOp, paths: &[PathBuf]) -> ClipData {
     d
 }
 
+pub fn offer_text(paths: &[PathBuf]) -> ClipData {
+    let text = to_paths(paths);
+    let mut d = ClipData::new();
+    for m in TEXT_MIMES {
+        let t = text.clone();
+        d = d.with(m, move || t.clone().into_bytes());
+    }
+    d
+}
+
 pub fn paste_mimes() -> Vec<&'static str> {
     [GNOME, URI_LIST].into_iter().chain(TEXT_MIMES).collect()
 }

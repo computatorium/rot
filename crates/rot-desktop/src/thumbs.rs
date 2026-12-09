@@ -97,12 +97,15 @@ pub fn fetch(path: &Path, size: Size) -> Option<rot_codec::Frame> {
     {
         return Some(f);
     }
-    match rot_codec::thumbnail(path, size.px()) {
-        Ok(f) => {
+    match rot_codec::thumbnail(path, size.px())
+        .ok()
+        .or_else(|| crate::thumbnailer::generate(path, size))
+    {
+        Some(f) => {
             let _ = store(path, size, f.w, f.h, &f.rgba);
             Some(f)
         }
-        Err(_) => {
+        None => {
             let _ = fail(path);
             None
         }

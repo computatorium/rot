@@ -17,6 +17,7 @@ pub const MIGRATIONS: Migrations<'static> = &[
 #[serde(deny_unknown_fields, default)]
 pub struct Config {
     pub explorer: Explorer,
+    pub actions: Vec<Action>,
 
     pub keys: KeyMap,
 }
@@ -29,8 +30,22 @@ pub struct Explorer {
     pub sort_desc: bool,
     pub folders_first: bool,
     pub single_click: bool,
+    pub remember_view: bool,
+    pub thumbnails: bool,
+    pub archive_format: String,
+    pub open_new_file: bool,
 
     pub view: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Action {
+    pub name: String,
+    pub command: String,
+    pub applies: String,
+    pub mime: String,
+    pub terminal: bool,
 }
 
 pub const SORTS: [&str; 4] = ["name", "size", "modified", "type"];
