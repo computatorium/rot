@@ -8,6 +8,35 @@ database or hides Arch behind an abstraction.
 This file is the one internal contract. Change it in the same commit as the
 code that changes a boundary.
 
+## Principles
+
+1. **Value add, never a fork.** Arch packages, pacman, systemd, mkinitcpio
+   and the Arch Wiki work unchanged. Rot never rebuilds or patches an Arch
+   package to change behaviour; it configures through supported drop-ins
+   (`/etc/*.d/`, `/usr/lib/*.d/`, pacman hooks, systemd presets).
+2. **Everything is a package.** Every file Rot puts on a system is owned
+   by a pacman package or created by an explicit, logged user action. No
+   curl-to-shell, no scripts that copy dotfiles, no unowned files in
+   `/usr`. Removing Rot's packages leaves a working, conventional Arch.
+3. **Lifecycle-safe.** Install, update, change and uninstall are each
+   validated, previewed and atomic where the underlying tool allows. No
+   partial upgrades. User files are never overwritten (backups get unique
+   names); destructive storage actions follow "Storage safety".
+4. **Data over code.** Facts that change with Arch or hardware live in
+   data shipped by `rot-data` (package catalog, repositories, platform
+   groups, palettes, templates, and hardware rules), not in compiled code,
+   so the system keeps working for years through data updates.
+5. **One implementation per concern.** The CLI, installer, Settings,
+   Software and Monitor call the same library functions.
+6. **Verified claims.** Catalog names are checked against the real Arch,
+   Arch Linux ARM, asahi-alarm and AUR databases (`ci/check-catalog.py`).
+   Status below only records what was actually built or tested.
+
+Target hardware: x86_64 PCs (incl. NVIDIA + Intel), generic ARM64 (Arch
+Linux ARM), and Apple Silicon through the Asahi stack (asahi-alarm
+repository: linux-asahi, m1n1/U-Boot, asahi-audio + speakersafetyd,
+firmware extraction, FEX/muvm gaming).
+
 ## Workspace
 
 | Path | Kind | Owns | May depend on |
@@ -62,6 +91,9 @@ groups, Software recommendations and generated `arch/profiles/*.packages`.
   names), `aur` (optional AUR names, never installed implicitly),
   `platforms` (`pc`, `arm64`, `apple-silicon`; absent = all),
   `requires_multilib`.
+- `[[repository]]` id, name, platforms, servers, keyring, `first`,
+  `replaces_arch` (Arch Linux ARM serves core/extra itself).
+- groups may restrict single packages with `only = { pkg = ["pc"] }`.
 - `[[profile]]` id (`bare`, `console`, `minimal`, `standard`, `workstation`,
   `gaming`, `custom`), `groups` (defaults; each individually deselectable).
 - `[[desktop]]` id, name, session, display (`wayland`/`x11`/`none`),
@@ -128,9 +160,12 @@ computes geometry.
 
 Split Arch packages from one `PKGBUILD` in `arch/pkgbuilds/rot`:
 `rot-cli` (the `rot` binary; no GUI deps), `rot-data` (catalog, templates,
-palettes), `rot-branding` (logos, artwork), `rot-meta-*` (profile
-metapackages that only depend). Installing themes never pulls the
-compositor; removing Rot packages leaves a conventional Arch system.
+palettes), `rot-branding` (logos, artwork). Profiles are not
+metapackages: `rot catalog resolve <profile>` produces the package list
+for pacstrap/the installer, so every package stays individually removable.
+Installing themes never pulls the compositor; removing Rot packages
+leaves a conventional Arch system. `ci/build-packages.sh` builds the
+release PKGBUILDs from `git archive HEAD`, unprivileged.
 
 ## Status
 
@@ -139,5 +174,11 @@ hardware-verified → release-ready. Only claim what is recorded here.
 
 | Component | Level | Notes |
 |---|---|---|
-| rot-sys | compiled | salvaged from the NixOS-era crate |
+| rot-sys | compiled, smoke-run | salvaged from the NixOS-era crate; `hw` probes ran read-only on an x86_64 NVIDIA host |
+| rot-core | unit-tested | catalog + validation, layered config, pacman CLI integration (`--` before names), profiles |
+| rot (CLI) | packaged, smoke-run | read-only commands run on a real Arch host; transactions are thin pacman calls, not yet exercised end-to-end |
+| arch/catalog.toml | verified | 0 problems against Arch, ALARM, asahi-alarm, AUR (2026-12-08) |
+| rot-cli/rot-data/rot-branding | packaged | `makepkg` builds all three; not yet installed in a test system |
+| Rot repository + rot-keyring | not started | needs a signing key decision; the catalog references it |
+| update timer, snapshots | not started | config keys removed until implemented |
 | rot-theme | unit-tested | Rgba/WCAG, palettes (`rot`, `rot-contrast`), Base16/24 import (all 386 schemes meet contrast minimums; 11 with a non-subtle base01 get a derived surface), template renderer, all `themes/templates/*.in` render |
