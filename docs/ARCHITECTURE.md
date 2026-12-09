@@ -709,3 +709,4 @@ at least one marker (checked by `ci/rot-dev.py check-gaps`).
 5. Rot repository + signing key (owner decision), ISO build and an install
    from the ISO; BIOS/alongside/manual/Apple paths; rot-wm memory on real
    GPU hardware.
+| ui-selection-all | rot-ui | Table select-all stores one key per row; represent it as an inverted set for very large models |

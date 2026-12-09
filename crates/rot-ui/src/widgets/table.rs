@@ -155,6 +155,8 @@ pub(crate) fn geometry(
 /// caller from row indices, so the set survives sorting and model updates.
 #[derive(Clone, Debug, Default)]
 pub struct Selection {
+    // ROT-GAP(ui-selection-all): Ctrl+A stores every key; select-all on
+    // huge tables should be "all except" (inverted set) instead.
     keys: HashSet<u64>,
     anchor: Option<u64>,
     cursor: Option<u64>,
