@@ -159,7 +159,7 @@ impl Clock {
             store,
             state,
             zones: None,
-            local: TimeZone::system(),
+            local: rot_core::locale::system_zone(),
             page,
             visible: true,
             systemd: true,

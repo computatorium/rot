@@ -1,22 +1,26 @@
-//! Calendar dates and the user's date/time conventions: one place for
-//! month and weekday names, the first day of the week, 12/24-hour time and
-//! the short date format, read from the C library's `LC_TIME` data
+//! Dates and the user's date/time conventions. The calendar, the time
+//! zones and daylight saving are `jiff`'s (the system tz database, `TZ`);
+//! this module is only *presentation* over jiff values: month and weekday
+//! names, the first day of the week, 12/24-hour time, the short date format
+//! and glibc-style `strftime`, read from the C library's `LC_TIME` data
 //! (`nl_langinfo`) with pure fallbacks (the C locale) when it is absent.
 //!
 //! The locale is read once with `newlocale(LC_TIME, "")` (the environment's
 //! `LC_ALL`/`LC_TIME`/`LANG`) and `nl_langinfo_l`: the process-wide locale is
 //! never changed, so it is safe next to threads and to other libraries.
 //!
-//! [`CivilDate`] is a proleptic Gregorian calendar date (years 1 to 9999)
-//! without a time zone; conversions to and from Unix time take the UTC
-//! offset explicitly ([`CivilDate::of_unix`], [`local_to_unix`]), so zone
-//! and daylight-saving rules stay with the caller's time-zone source.
+//! [`CivilDate`] is a calendar date (years 1 to 9999) without a time zone,
+//! a thin newtype over [`jiff::civil::Date`]. Wall-clock readings become
+//! instants through an explicit [`jiff::tz::TimeZone`] ([`local_to_unix`],
+//! [`CivilDate::at_unix`]) with jiff's `compatible` disambiguation.
 
 use std::ffi::CStr;
 use std::fmt;
 use std::sync::OnceLock;
 
-use crate::fmt::{civil_from_days, days_from_civil, local_offset, now};
+use jiff::civil::Date;
+use jiff::tz::{Offset, TimeZone};
+use jiff::{Span, Unit, Zoned};
 
 /// Day of the week, Monday first (ISO 8601).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -66,18 +70,35 @@ impl Weekday {
     }
 }
 
+impl From<jiff::civil::Weekday> for Weekday {
+    fn from(w: jiff::civil::Weekday) -> Weekday {
+        Weekday::from_index(i64::from(w.to_monday_zero_offset()))
+    }
+}
+
+impl From<Weekday> for jiff::civil::Weekday {
+    fn from(w: Weekday) -> jiff::civil::Weekday {
+        i8::try_from(w.index())
+            .ok()
+            .and_then(|i| jiff::civil::Weekday::from_monday_zero_offset(i).ok())
+            .unwrap_or(jiff::civil::Weekday::Monday)
+    }
+}
+
 /// A calendar date without a time zone, years 1 to 9999. Ordered
 /// chronologically.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct CivilDate {
-    pub year: i32,
-    pub month: u8,
-    pub day: u8,
-}
+pub struct CivilDate(Date);
 
 impl fmt::Debug for CivilDate {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{:04}-{:02}-{:02}", self.year, self.month, self.day)
+        write!(
+            f,
+            "{:04}-{:02}-{:02}",
+            self.year(),
+            self.month(),
+            self.day()
+        )
     }
 }
 
@@ -87,83 +108,98 @@ impl fmt::Display for CivilDate {
     }
 }
 
-/// Days in `month` (1..=12) of `year`; 0 for an invalid month.
-pub fn days_in_month(year: i32, month: u8) -> u8 {
-    match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 if is_leap_year(year) => 29,
-        2 => 28,
-        _ => 0,
+/// jiff's date, saturated to years 1 to 9999.
+impl From<Date> for CivilDate {
+    fn from(d: Date) -> CivilDate {
+        CivilDate(d.clamp(CivilDate::MIN.0, CivilDate::MAX.0))
     }
 }
 
-pub fn is_leap_year(year: i32) -> bool {
-    year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+impl From<CivilDate> for Date {
+    fn from(d: CivilDate) -> Date {
+        d.0
+    }
 }
 
+/// Days in `month` (1..=12) of `year`; 0 for an invalid month or a year
+/// outside the calendar.
+pub fn days_in_month(year: i32, month: u8) -> u8 {
+    CivilDate::new(year, month, 1).map_or(0, CivilDate::days_in_month)
+}
+
+pub fn is_leap_year(year: i32) -> bool {
+    CivilDate::new(year, 1, 1).is_some_and(CivilDate::is_leap_year)
+}
+
+/// The Unix epoch as a date.
+const EPOCH: Date = Date::constant(1970, 1, 1);
+
 impl CivilDate {
-    pub const MIN: CivilDate = CivilDate {
-        year: 1,
-        month: 1,
-        day: 1,
-    };
-    pub const MAX: CivilDate = CivilDate {
-        year: 9999,
-        month: 12,
-        day: 31,
-    };
+    pub const MIN: CivilDate = CivilDate(Date::constant(1, 1, 1));
+    pub const MAX: CivilDate = CivilDate(Date::constant(9999, 12, 31));
 
     /// A valid date, or `None`.
     pub fn new(year: i32, month: u8, day: u8) -> Option<CivilDate> {
-        let ok = (1..=9999).contains(&year) && day >= 1 && day <= days_in_month(year, month);
-        ok.then_some(CivilDate { year, month, day })
+        let date = Date::new(
+            i16::try_from(year).ok()?,
+            i8::try_from(month).ok()?,
+            i8::try_from(day).ok()?,
+        )
+        .ok()?;
+        (date >= CivilDate::MIN.0).then_some(CivilDate(date))
+    }
+
+    pub fn year(self) -> i32 {
+        i32::from(self.0.year())
+    }
+
+    /// 1 to 12.
+    pub fn month(self) -> u8 {
+        self.0.month().unsigned_abs()
+    }
+
+    /// 1 to 31.
+    pub fn day(self) -> u8 {
+        self.0.day().unsigned_abs()
     }
 
     /// Days since 1970-01-01 to a date, saturating at [`CivilDate::MIN`]
     /// and [`CivilDate::MAX`].
     pub fn from_days(days: i64) -> CivilDate {
         let days = days.clamp(CivilDate::MIN.days(), CivilDate::MAX.days());
-        let (y, m, d) = civil_from_days(days);
-        CivilDate {
-            year: y as i32,
-            month: m as u8,
-            day: d as u8,
-        }
+        let saturated = if days < 0 {
+            CivilDate::MIN
+        } else {
+            CivilDate::MAX
+        };
+        Span::new()
+            .try_days(days)
+            .and_then(|s| EPOCH.checked_add(s))
+            .map_or(saturated, CivilDate::from)
     }
 
     /// Days since 1970-01-01.
     pub fn days(self) -> i64 {
-        days_from_civil(
-            i64::from(self.year),
-            i64::from(self.month),
-            i64::from(self.day),
-        )
+        self.0
+            .since((Unit::Day, EPOCH))
+            .map_or(0, |s| i64::from(s.get_days()))
     }
 
     pub fn weekday(self) -> Weekday {
-        // 1970-01-01 was a Thursday.
-        Weekday::from_index(self.days() + 3)
+        self.0.weekday().into()
     }
 
     pub fn is_leap_year(self) -> bool {
-        is_leap_year(self.year)
+        self.0.in_leap_year()
     }
 
     pub fn days_in_month(self) -> u8 {
-        days_in_month(self.year, self.month)
+        self.0.days_in_month().unsigned_abs()
     }
 
     /// 1 to 366.
     pub fn ordinal(self) -> u16 {
-        (self.days()
-            - CivilDate {
-                month: 1,
-                day: 1,
-                ..self
-            }
-            .days()) as u16
-            + 1
+        u16::try_from(self.0.day_of_year()).unwrap_or(1)
     }
 
     /// `n` days later (earlier when negative), saturating at the ends of
@@ -178,27 +214,17 @@ impl CivilDate {
     /// (31 Jan, 28 Feb, 28 Mar); repeat from the original date with a
     /// growing `n` for "every month on the 31st".
     pub fn add_months(self, n: i32) -> CivilDate {
-        let total = i64::from(self.year) * 12 + i64::from(self.month) - 1 + i64::from(n);
-        let (year, month) = (total.div_euclid(12), total.rem_euclid(12) as u8 + 1);
-        let Ok(year) = i32::try_from(year) else {
-            return if n < 0 {
-                CivilDate::MIN
-            } else {
-                CivilDate::MAX
-            };
+        // Past this many months every date saturates anyway.
+        const FAR: i64 = 12 * 10_000;
+        let saturated = if n < 0 {
+            CivilDate::MIN
+        } else {
+            CivilDate::MAX
         };
-        if !(1..=9999).contains(&year) {
-            return if year < 1 {
-                CivilDate::MIN
-            } else {
-                CivilDate::MAX
-            };
-        }
-        CivilDate {
-            year,
-            month,
-            day: self.day.min(days_in_month(year, month)),
-        }
+        Span::new()
+            .try_months(i64::from(n).clamp(-FAR, FAR))
+            .and_then(|s| self.0.checked_add(s))
+            .map_or(saturated, CivilDate::from)
     }
 
     /// `n` years later; 29 February becomes 28 February in common years.
@@ -208,7 +234,12 @@ impl CivilDate {
 
     /// The first day of this date's month.
     pub fn month_start(self) -> CivilDate {
-        CivilDate { day: 1, ..self }
+        CivilDate(self.0.first_of_month())
+    }
+
+    /// The last day of this date's month.
+    pub fn month_end(self) -> CivilDate {
+        CivilDate(self.0.last_of_month())
     }
 
     /// The most recent `first` on or before this date (the start of its
@@ -219,9 +250,8 @@ impl CivilDate {
 
     /// ISO 8601 week-numbering year and week (1 to 53).
     pub fn iso_week(self) -> (i32, u8) {
-        // The week belongs to the year of its Thursday.
-        let thursday = self.add_days(3 - self.weekday().index() as i64);
-        (thursday.year, ((thursday.ordinal() - 1) / 7 + 1) as u8)
+        let w = self.0.iso_week_date();
+        (i32::from(w.year()), w.week().unsigned_abs())
     }
 
     /// The date `secs` Unix seconds fall on at `offset` seconds east of UTC.
@@ -231,36 +261,78 @@ impl CivilDate {
 
     /// Today in the local time zone.
     pub fn today() -> CivilDate {
-        let t = now();
-        CivilDate::of_unix(t, local_offset(t))
+        CivilDate::from(Zoned::now().date())
     }
 
-    /// Seconds from this date's local midnight, as in [`local_to_unix`].
-    pub fn at_unix(self, h: u8, m: u8, s: u8, offset_at: impl Fn(i64) -> i64) -> i64 {
-        let local = self.days() * 86_400 + i64::from(h) * 3600 + i64::from(m) * 60 + i64::from(s);
-        local_to_unix(local, offset_at)
+    /// Unix seconds of `h:m:s` on this date in `tz`, as in
+    /// [`local_to_unix`]; `None` for an impossible time of day.
+    pub fn at_unix(self, h: u8, m: u8, s: u8, tz: &TimeZone) -> Option<i64> {
+        // `Date::at` panics on an impossible time; `Time::new` reports it.
+        let time = jiff::civil::Time::new(
+            i8::try_from(h).ok()?,
+            i8::try_from(m).ok()?,
+            i8::try_from(s).ok()?,
+            0,
+        )
+        .ok()?;
+        let time = self.0.to_datetime(time);
+        let zoned = time.to_zoned(tz.clone()).ok()?;
+        Some(zoned.timestamp().as_second())
     }
 }
 
 /// Unix seconds of a wall-clock reading (`local` = seconds since
-/// 1970-01-01 00:00 on the wall clock) in a zone whose UTC offset at Unix
-/// time `t` is `offset_at(t)`.
+/// 1970-01-01 00:00 on the wall clock) in `tz`, `None` outside the
+/// calendar.
 ///
 /// Where the reading happens twice (clocks set back) the earlier instant
 /// is returned; where it never happens (clocks set forward) the reading is
 /// taken with the offset from before the change, which lands the time
-/// after the gap (02:30 in a 02:00 to 03:00 gap is 03:30).
-pub fn local_to_unix(local: i64, offset_at: impl Fn(i64) -> i64) -> i64 {
-    const DAY: i64 = 86_400;
-    let before = offset_at(local.saturating_sub(DAY));
-    let after = offset_at(local.saturating_add(DAY));
-    [before, after]
-        .into_iter()
-        .map(|off| (local - off, off))
-        .filter(|(t, off)| offset_at(*t) == *off)
-        .map(|(t, _)| t)
-        .min()
-        .unwrap_or(local - before)
+/// after the gap (02:30 in a 02:00 to 03:00 gap is 03:30). That is jiff's
+/// `compatible` disambiguation.
+pub fn local_to_unix(local: i64, tz: &TimeZone) -> Option<i64> {
+    let days = local.div_euclid(86_400);
+    let day = CivilDate::from_days(days);
+    if day.days() != days {
+        return None;
+    }
+    let s = local.rem_euclid(86_400);
+    let part = |v: i64| u8::try_from(v).ok();
+    day.at_unix(part(s / 3600)?, part(s / 60 % 60)?, part(s % 60)?, tz)
+}
+
+/// The system time zone: `TZ`, else `/etc/localtime`, from the system tz
+/// database (`/usr/share/zoneinfo`); UTC when it cannot be determined.
+pub fn system_zone() -> TimeZone {
+    TimeZone::system()
+}
+
+/// `secs` seconds east of UTC as a fixed zone; UTC for an impossible offset.
+pub fn fixed_zone(secs: i64) -> TimeZone {
+    i32::try_from(secs)
+        .ok()
+        .and_then(|s| Offset::from_seconds(s).ok())
+        .map_or(TimeZone::UTC, TimeZone::fixed)
+}
+
+/// The user's language as a BCP 47 tag (`ja-JP`, `de`), from `LC_ALL`,
+/// `LC_CTYPE`, then `LANG`; `None` for the C/POSIX locale or when unset.
+pub fn language_tag() -> Option<String> {
+    let get = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    let raw = get("LC_ALL")
+        .or_else(|| get("LC_CTYPE"))
+        .or_else(|| get("LANG"))?;
+    language_tag_of(&raw)
+}
+
+/// `ja_JP.UTF-8@x` to `ja-JP`; `None` for `C`/`POSIX`.
+fn language_tag_of(raw: &str) -> Option<String> {
+    let base = raw.split(['.', '@']).next().unwrap_or("");
+    let valid = !base.is_empty()
+        && base
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    (valid && !matches!(base, "C" | "POSIX")).then(|| base.replace('_', "-"))
 }
 
 /// How [`Locale::format_date`] writes a date.
@@ -297,6 +369,10 @@ pub struct Locale {
     date_fmt: String,
     /// strftime-style time, e.g. `%H:%M:%S` or `%r`.
     time_fmt: String,
+    /// strftime-style date and time (`%c`).
+    datetime_fmt: String,
+    /// strftime-style 12-hour time (`%r`).
+    time12_fmt: String,
     am: String,
     pm: String,
     first_weekday: Weekday,
@@ -343,6 +419,8 @@ impl Locale {
             days_short: to_array(short(&DAYS)),
             date_fmt: "%F".into(),
             time_fmt: "%H:%M:%S".into(),
+            datetime_fmt: "%a %b %e %H:%M:%S %Y".into(),
+            time12_fmt: "%I:%M:%S %p".into(),
             am: "AM".into(),
             pm: "PM".into(),
             first_weekday: Weekday::Monday,
@@ -400,6 +478,12 @@ impl Locale {
             time_fmt: item(libc::T_FMT)
                 .filter(|s| !s.is_empty())
                 .unwrap_or(base.time_fmt.clone()),
+            time12_fmt: item(libc::T_FMT_AMPM)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(base.time12_fmt.clone()),
+            datetime_fmt: item(libc::D_T_FMT)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(base.datetime_fmt.clone()),
             am: item(libc::AM_STR).unwrap_or(base.am.clone()),
             pm: item(libc::PM_STR).unwrap_or(base.pm.clone()),
             first_weekday: {
@@ -478,11 +562,11 @@ impl Locale {
     }
 
     pub fn format_date(&self, d: CivilDate, style: DateStyle) -> String {
-        let month = self.month_name(d.month, false);
+        let month = self.month_name(d.month(), false);
         let wd = self.weekday_name(d.weekday(), false);
         match style {
             DateStyle::Iso => d.to_string(),
-            DateStyle::MonthYear => format!("{month} {}", d.year),
+            DateStyle::MonthYear => format!("{month} {}", d.year()),
             DateStyle::Short => {
                 let s = self.strftime(&self.date_fmt, Some(d), None);
                 if s.trim().is_empty() {
@@ -492,9 +576,9 @@ impl Locale {
                 }
             }
             DateStyle::Long => match self.order() {
-                Order::Mdy => format!("{wd}, {month} {}, {}", d.day, d.year),
-                Order::Dmy => format!("{wd}, {} {month} {}", d.day, d.year),
-                Order::Ymd => format!("{} {month} {}, {wd}", d.year, d.day),
+                Order::Mdy => format!("{wd}, {month} {}, {}", d.day(), d.year()),
+                Order::Dmy => format!("{wd}, {} {month} {}", d.day(), d.year()),
+                Order::Ymd => format!("{} {month} {}, {wd}", d.year(), d.day()),
             },
         }
     }
@@ -568,15 +652,50 @@ impl Locale {
     }
 
     /// Expand a strftime-style pattern for a date and/or a time: the
-    /// conversions `%a %A %b %B %h %d %e %m %y %Y %j %H %I %k %l %M %S %p
-    /// %P %T %R %r %D %F %%` and the `-` flag (no padding). Anything else
-    /// is copied unchanged.
+    /// glibc conversions `%a %A %b %B %h %c %C %d %e %m %y %Y %G %j %u %w
+    /// %V %H %I %k %l %M %S %p %P %T %R %r %D %F %x %X %n %t %%` and the
+    /// `-` and `_` flags (no padding). A conversion that needs a field the
+    /// caller did not give (`%Y` without a date) and anything unknown is
+    /// copied unchanged. For the zone conversions see
+    /// [`Locale::strftime_zoned`].
     pub fn strftime(
         &self,
         fmt: &str,
         date: Option<CivilDate>,
         time: Option<(u8, u8, u8)>,
     ) -> String {
+        self.expand(
+            fmt,
+            &Fields {
+                date,
+                time,
+                zone: None,
+            },
+            0,
+        )
+    }
+
+    /// Like [`Locale::strftime`] for a zoned instant, which also gives
+    /// `%Z` (zone abbreviation), `%z` (`+0100`) and `%s` (Unix seconds).
+    pub fn strftime_zoned(&self, fmt: &str, at: &Zoned) -> String {
+        let part = |v: i8| u8::try_from(v).unwrap_or(0);
+        self.expand(
+            fmt,
+            &Fields {
+                date: Some(CivilDate::from(at.date())),
+                time: Some((part(at.hour()), part(at.minute()), part(at.second()))),
+                zone: Some(at),
+            },
+            0,
+        )
+    }
+
+    fn expand(&self, fmt: &str, f: &Fields<'_>, depth: u8) -> String {
+        // A locale's own patterns never nest this deep; stop a cycle.
+        if depth > 3 {
+            return fmt.to_owned();
+        }
+        let sub = |p: &str| self.expand(p, f, depth + 1);
         let mut out = String::new();
         let mut it = fmt.chars().peekable();
         while let Some(c) = it.next() {
@@ -597,46 +716,59 @@ impl Locale {
                     format!("{}{s}", fill.to_string().repeat(width - s.len()))
                 }
             };
-            let (h, mi, s) = time.map_or((0, 0, 0), |(h, m, s)| {
+            let (h, mi, s) = f.time.map_or((0, 0, 0), |(h, m, s)| {
                 (u32::from(h), u32::from(m), u32::from(s))
             });
             let h12 = (h + 11) % 12 + 1;
-            let piece = match (k, date) {
+            let ampm = if h >= 12 { &self.pm } else { &self.am };
+            let piece = match (k, f.date) {
                 ('%', _) => Some("%".to_owned()),
+                ('n', _) => Some("\n".to_owned()),
+                ('t', _) => Some("\t".to_owned()),
                 ('a', Some(d)) => Some(self.weekday_name(d.weekday(), true).to_owned()),
                 ('A', Some(d)) => Some(self.weekday_name(d.weekday(), false).to_owned()),
-                ('b' | 'h', Some(d)) => Some(self.month_name(d.month, true).to_owned()),
-                ('B', Some(d)) => Some(self.month_name(d.month, false).to_owned()),
-                ('d', Some(d)) => Some(pad(u32::from(d.day), 2, '0')),
-                ('e', Some(d)) => Some(pad(u32::from(d.day), 2, ' ')),
-                ('m', Some(d)) => Some(pad(u32::from(d.month), 2, '0')),
-                ('y', Some(d)) => Some(pad(d.year.rem_euclid(100) as u32, 2, '0')),
-                ('Y', Some(d)) => Some(d.year.to_string()),
+                ('b' | 'h', Some(d)) => Some(self.month_name(d.month(), true).to_owned()),
+                ('B', Some(d)) => Some(self.month_name(d.month(), false).to_owned()),
+                ('c', Some(_)) => Some(sub(&self.datetime_fmt)),
+                ('C', Some(d)) => Some(pad(d.year().unsigned_abs() / 100, 2, '0')),
+                ('d', Some(d)) => Some(pad(u32::from(d.day()), 2, '0')),
+                ('e', Some(d)) => Some(pad(u32::from(d.day()), 2, ' ')),
+                ('m', Some(d)) => Some(pad(u32::from(d.month()), 2, '0')),
+                ('y', Some(d)) => Some(pad(d.year().unsigned_abs() % 100, 2, '0')),
+                ('Y', Some(d)) => Some(d.year().to_string()),
+                ('G', Some(d)) => Some(d.iso_week().0.to_string()),
+                ('V', Some(d)) => Some(pad(u32::from(d.iso_week().1), 2, '0')),
                 ('j', Some(d)) => Some(pad(u32::from(d.ordinal()), 3, '0')),
+                ('u', Some(d)) => Some((d.weekday().index() + 1).to_string()),
+                ('w', Some(d)) => Some((d.weekday().days_since(Weekday::Sunday)).to_string()),
                 ('F', Some(d)) => Some(d.to_string()),
-                ('D', Some(d)) => Some(self.strftime("%m/%d/%y", Some(d), None)),
+                ('D', Some(_)) => Some(sub("%m/%d/%y")),
+                ('x', Some(_)) => Some(sub(&self.date_fmt)),
                 ('H', _) => Some(pad(h, 2, '0')),
                 ('k', _) => Some(pad(h, 2, ' ')),
                 ('I', _) => Some(pad(h12, 2, '0')),
                 ('l', _) => Some(pad(h12, 2, ' ')),
                 ('M', _) => Some(pad(mi, 2, '0')),
                 ('S', _) => Some(pad(s, 2, '0')),
-                ('p', _) => Some(if h >= 12 {
-                    self.pm.clone()
-                } else {
-                    self.am.clone()
+                ('p', _) => Some(ampm.clone()),
+                ('P', _) => Some(ampm.to_lowercase()),
+                ('T', _) => Some(sub("%H:%M:%S")),
+                ('R', _) => Some(sub("%H:%M")),
+                ('r', _) => Some(sub(&self.time12_fmt)),
+                ('X', _) => Some(sub(&self.time_fmt)),
+                ('Z', _) => f.zone.map(|z| {
+                    z.time_zone()
+                        .to_offset_info(z.timestamp())
+                        .abbreviation()
+                        .to_owned()
                 }),
-                ('P', _) => Some(
-                    if h >= 12 {
-                        self.pm.clone()
-                    } else {
-                        self.am.clone()
-                    }
-                    .to_lowercase(),
-                ),
-                ('T', _) => Some(self.strftime("%H:%M:%S", None, time)),
-                ('R', _) => Some(self.strftime("%H:%M", None, time)),
-                ('r', _) => Some(self.strftime("%I:%M:%S %p", None, time)),
+                ('z', _) => f.zone.map(|z| {
+                    let secs = z.offset().seconds();
+                    let abs = secs.unsigned_abs();
+                    let sign = if secs < 0 { '-' } else { '+' };
+                    format!("{sign}{:02}{:02}", abs / 3600, abs / 60 % 60)
+                }),
+                ('s', _) => f.zone.map(|z| z.timestamp().as_second().to_string()),
                 _ => None,
             };
             match piece {
@@ -652,6 +784,13 @@ impl Locale {
         }
         out
     }
+}
+
+/// What a pattern can draw on.
+struct Fields<'a> {
+    date: Option<CivilDate>,
+    time: Option<(u8, u8, u8)>,
+    zone: Option<&'a Zoned>,
 }
 
 /// The weekday glibc's `first_weekday` (1 = the day `week_1stday` falls on,
@@ -711,6 +850,12 @@ pub fn format_date(d: CivilDate, style: DateStyle) -> String {
 
 pub fn format_time(h: u8, m: u8, s: Option<u8>) -> String {
     locale().format_time(h, m, s)
+}
+
+/// Expand a glibc-style `strftime` pattern for a zoned instant with the
+/// user's locale names; see [`Locale::strftime`] for the conversions.
+pub fn strftime(at: &Zoned, pattern: &str) -> String {
+    locale().strftime_zoned(pattern, at)
 }
 
 #[cfg(test)]
@@ -805,7 +950,7 @@ mod tests {
     fn monthly_recurrence_on_the_31st_by_growing_the_offset() {
         // "Every month on the 31st": each occurrence from the original.
         let start = d(2026, 1, 31);
-        let days: Vec<u8> = (0..12).map(|n| start.add_months(n).day).collect();
+        let days: Vec<u8> = (0..12).map(|n| start.add_months(n).day()).collect();
         assert_eq!(days, [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]);
         // Weekly recurrence keeps the weekday through a year boundary.
         let weekly: Vec<CivilDate> = (0..4).map(|n| d(2026, 12, 16).add_days(7 * n)).collect();
@@ -841,21 +986,15 @@ mod tests {
         assert_eq!(CivilDate::of_unix(i64::MAX, 0), CivilDate::MAX);
     }
 
-    /// Europe/Berlin 2026: +1 h, clocks forward at 2026-03-29 01:00 UTC and
-    /// back at 2026-10-25 01:00 UTC.
-    fn berlin(t: i64) -> i64 {
-        let spring = d(2026, 3, 29).days() * 86_400 + 3600;
-        let autumn = d(2026, 10, 25).days() * 86_400 + 3600;
-        if (spring..autumn).contains(&t) {
-            7200
-        } else {
-            3600
-        }
+    fn zone(name: &str) -> TimeZone {
+        TimeZone::get(name).unwrap()
     }
 
     #[test]
     fn wall_clock_to_unix_across_daylight_saving_changes() {
-        let midnight = |day: CivilDate| day.at_unix(0, 0, 0, berlin);
+        let berlin = zone("Europe/Berlin");
+        let at = |day: CivilDate, h, m| day.at_unix(h, m, 0, &berlin).unwrap();
+        let midnight = |day: CivilDate| at(day, 0, 0);
         // An ordinary day is 24 h; the day clocks go forward is 23 h and
         // the day they go back 25 h.
         assert_eq!(midnight(d(2026, 6, 1)) - midnight(d(2026, 5, 31)), 86_400);
@@ -864,33 +1003,101 @@ mod tests {
             midnight(d(2026, 10, 26)) - midnight(d(2026, 10, 25)),
             90_000
         );
-        // 12:00 local is 11:00 UTC in summer, 11:00 UTC minus nothing in winter.
-        let noon = |day: CivilDate| day.at_unix(12, 0, 0, berlin);
-        assert_eq!(noon(d(2026, 7, 1)) % 86_400, 10 * 3600);
-        assert_eq!(noon(d(2026, 12, 1)) % 86_400, 11 * 3600);
-        // Alarm at 02:30 on the forward day does not exist: it rings at
-        // 03:30 local (01:30 UTC).
-        let gap = d(2026, 3, 29).at_unix(2, 30, 0, berlin);
+        // 12:00 local is 10:00 UTC in summer, 11:00 UTC in winter.
+        assert_eq!(at(d(2026, 7, 1), 12, 0) % 86_400, 10 * 3600);
+        assert_eq!(at(d(2026, 12, 1), 12, 0) % 86_400, 11 * 3600);
+        // 02:30 on the forward day does not exist: like jiff's
+        // `compatible` it rings at 03:30 local (01:30 UTC).
+        let gap = at(d(2026, 3, 29), 2, 30);
         assert_eq!(gap % 86_400, 3600 + 30 * 60);
-        assert_eq!(CivilDate::of_unix(gap, berlin(gap)), d(2026, 3, 29));
+        let jiff_compatible = jiff::civil::date(2026, 3, 29)
+            .at(2, 30, 0, 0)
+            .to_zoned(berlin.clone())
+            .unwrap();
+        assert_eq!(gap, jiff_compatible.timestamp().as_second());
+        assert_eq!(jiff_compatible.hour(), 3);
         // 02:30 on the back day happens twice; the first one is meant
         // (00:30 UTC, still summer time).
-        let twice = d(2026, 10, 25).at_unix(2, 30, 0, berlin);
-        assert_eq!(twice % 86_400, 30 * 60);
+        assert_eq!(at(d(2026, 10, 25), 2, 30) % 86_400, 30 * 60);
         // A daily alarm at 08:00 keeps its wall-clock time on both sides.
         for day in [d(2026, 3, 28), d(2026, 3, 29), d(2026, 3, 30)] {
-            let t = day.at_unix(8, 0, 0, berlin);
-            assert_eq!((t + berlin(t)).rem_euclid(86_400), 8 * 3600, "{day}");
+            let z = jiff::Timestamp::from_second(at(day, 8, 0))
+                .unwrap()
+                .to_zoned(berlin.clone());
+            assert_eq!((z.hour(), z.minute()), (8, 0), "{day}");
         }
+        assert_eq!(d(2026, 1, 1).at_unix(24, 0, 0, &berlin), None);
     }
 
     #[test]
-    fn local_to_unix_in_a_fixed_zone() {
-        let tokyo = |_: i64| 9 * 3600;
-        assert_eq!(d(1970, 1, 1).at_unix(9, 0, 0, tokyo), 0);
-        assert_eq!(d(1970, 1, 1).at_unix(0, 0, 0, tokyo), -9 * 3600);
-        let kolkata = |_: i64| 5 * 3600 + 1800;
-        assert_eq!(d(1970, 1, 1).at_unix(5, 30, 0, kolkata), 0);
+    fn wall_seconds_to_unix_in_fixed_and_named_zones() {
+        let tokyo = fixed_zone(9 * 3600);
+        assert_eq!(local_to_unix(9 * 3600, &tokyo), Some(0));
+        assert_eq!(local_to_unix(0, &tokyo), Some(-9 * 3600));
+        assert_eq!(d(1970, 1, 1).at_unix(9, 0, 0, &tokyo), Some(0));
+        assert_eq!(d(1970, 1, 1).at_unix(0, 0, 0, &tokyo), Some(-9 * 3600));
+        let kolkata = fixed_zone(5 * 3600 + 1800);
+        assert_eq!(d(1970, 1, 1).at_unix(5, 30, 0, &kolkata), Some(0));
+        assert_eq!(fixed_zone(i64::MAX), TimeZone::UTC);
+        // Wall seconds in Berlin across the spring change.
+        let berlin = zone("Europe/Berlin");
+        let wall = d(2026, 3, 29).days() * 86_400 + 2 * 3600 + 30 * 60;
+        assert_eq!(
+            local_to_unix(wall, &berlin),
+            d(2026, 3, 29).at_unix(2, 30, 0, &berlin)
+        );
+        assert_eq!(local_to_unix(i64::MAX, &berlin), None);
+        assert_eq!(local_to_unix(i64::MIN, &berlin), None);
+    }
+
+    #[test]
+    fn zones_with_other_rules_resolve_through_the_same_path() {
+        // Southern hemisphere: Sydney's clocks go forward in October.
+        let sydney = zone("Australia/Sydney");
+        let before = d(2026, 10, 3).at_unix(12, 0, 0, &sydney).unwrap();
+        let after = d(2026, 10, 4).at_unix(12, 0, 0, &sydney).unwrap();
+        assert_eq!(after - before, 82_800);
+        // Kolkata has no daylight saving and a half-hour offset.
+        let kolkata = zone("Asia/Kolkata");
+        assert_eq!(
+            d(2026, 7, 1).at_unix(5, 30, 0, &kolkata),
+            d(2026, 7, 1).at_unix(5, 30, 0, &fixed_zone(19_800))
+        );
+        // New York 2026-03-08 02:30 is in the gap and lands at 03:30 EDT.
+        let ny = zone("America/New_York");
+        let t = d(2026, 3, 8).at_unix(2, 30, 0, &ny).unwrap();
+        assert_eq!(t, d(2026, 3, 8).at_unix(3, 30, 0, &ny).unwrap());
+    }
+
+    #[test]
+    fn dates_convert_to_and_from_jiff() {
+        let j = jiff::civil::date(2026, 12, 9);
+        assert_eq!(CivilDate::from(j), d(2026, 12, 9));
+        assert_eq!(Date::from(d(2026, 12, 9)), j);
+        // Outside years 1 to 9999 the date saturates.
+        assert_eq!(CivilDate::from(jiff::civil::date(-5, 1, 1)), CivilDate::MIN);
+        for w in Weekday::ALL {
+            assert_eq!(Weekday::from(jiff::civil::Weekday::from(w)), w);
+        }
+        assert_eq!(
+            jiff::civil::Weekday::from(Weekday::Sunday),
+            jiff::civil::Weekday::Sunday
+        );
+        assert_eq!(Weekday::from(j.weekday()), Weekday::Wednesday);
+        assert_eq!(d(2026, 12, 9).month_end(), d(2026, 12, 31));
+        assert_eq!(d(2028, 2, 3).month_end(), d(2028, 2, 29));
+    }
+
+    #[test]
+    fn language_tags_from_the_environment_form() {
+        assert_eq!(language_tag_of("ja_JP.UTF-8").as_deref(), Some("ja-JP"));
+        assert_eq!(language_tag_of("de_DE@euro").as_deref(), Some("de-DE"));
+        assert_eq!(language_tag_of("en").as_deref(), Some("en"));
+        assert_eq!(language_tag_of("C"), None);
+        assert_eq!(language_tag_of("C.UTF-8"), None);
+        assert_eq!(language_tag_of("POSIX"), None);
+        assert_eq!(language_tag_of(""), None);
+        assert_eq!(language_tag_of("a b"), None);
     }
 
     #[test]
@@ -987,6 +1194,170 @@ mod tests {
         assert_eq!(l.strftime("%Q %", date, time), "%Q %");
         // A date field without a date is left as written.
         assert_eq!(l.strftime("%Y", None, time), "%Y");
+    }
+
+    /// glibc's own `strftime_l` for `pattern` at `z`, in the named locale;
+    /// `None` when the system has no such locale.
+    fn glibc_strftime(locale: &str, pattern: &str, z: &Zoned) -> Option<String> {
+        let name = std::ffi::CString::new(locale).ok()?;
+        let fmt = std::ffi::CString::new(pattern).ok()?;
+        let abbr =
+            std::ffi::CString::new(z.time_zone().to_offset_info(z.timestamp()).abbreviation())
+                .ok()?;
+        // SAFETY: `name` is a valid C string; the locale object is freed
+        // below and not used afterwards.
+        let loc =
+            unsafe { libc::newlocale(libc::LC_ALL_MASK, name.as_ptr(), std::ptr::null_mut()) };
+        if loc.is_null() {
+            return None;
+        }
+        // SAFETY: `tm` is plain data; every field glibc reads is set.
+        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+        tm.tm_year = i32::from(z.year()) - 1900;
+        tm.tm_mon = i32::from(z.month()) - 1;
+        tm.tm_mday = i32::from(z.day());
+        tm.tm_hour = i32::from(z.hour());
+        tm.tm_min = i32::from(z.minute());
+        tm.tm_sec = i32::from(z.second());
+        tm.tm_wday = i32::from(z.weekday().to_sunday_zero_offset());
+        tm.tm_yday = i32::from(z.day_of_year()) - 1;
+        tm.tm_zone = abbr.as_ptr();
+        let mut buf = [0u8; 512];
+        // SAFETY: `buf` is valid for its length, `fmt` and `abbr` are C
+        // strings that outlive the call, `loc` is a live locale object.
+        let n =
+            unsafe { libc::strftime_l(buf.as_mut_ptr().cast(), buf.len(), fmt.as_ptr(), &tm, loc) };
+        // SAFETY: `loc` came from newlocale.
+        unsafe { libc::freelocale(loc) };
+        String::from_utf8(buf.get(..n)?.to_vec()).ok()
+    }
+
+    /// The conversions compared with glibc; `%z` and `%s` need a
+    /// zone offset in `tm` and are covered by the table tests instead.
+    const PATTERNS: [&str; 30] = [
+        "%a", "%A", "%b", "%B", "%h", "%c", "%C", "%d", "%e", "%m", "%y", "%Y", "%G", "%j", "%u",
+        "%w", "%V", "%H", "%I", "%k", "%l", "%M", "%S", "%p", "%P", "%T", "%R", "%r", "%D", "%F",
+    ];
+    const MORE: [&str; 3] = ["%x", "%X", "%%"];
+
+    #[test]
+    fn strftime_table_in_the_c_locale() {
+        let at = jiff::civil::date(2026, 3, 5)
+            .at(7, 8, 9, 0)
+            .in_tz("Europe/Berlin")
+            .unwrap();
+        let c = Locale::posix();
+        let expect = [
+            ("%a", "Thu"),
+            ("%A", "Thursday"),
+            ("%b", "Mar"),
+            ("%B", "March"),
+            ("%c", "Thu Mar  5 07:08:09 2026"),
+            ("%C", "20"),
+            ("%d", "05"),
+            ("%e", " 5"),
+            ("%m", "03"),
+            ("%y", "26"),
+            ("%Y", "2026"),
+            ("%G", "2026"),
+            ("%j", "064"),
+            ("%u", "4"),
+            ("%w", "4"),
+            ("%V", "10"),
+            ("%H", "07"),
+            ("%I", "07"),
+            ("%k", " 7"),
+            ("%l", " 7"),
+            ("%M", "08"),
+            ("%S", "09"),
+            ("%p", "AM"),
+            ("%P", "am"),
+            ("%r", "07:08:09 AM"),
+            ("%x", "2026-03-05"),
+            ("%X", "07:08:09"),
+            ("%z", "+0100"),
+            ("%Z", "CET"),
+            ("%s", "1772690889"),
+            ("%a, %d %b %Y", "Thu, 05 Mar 2026"),
+            ("%Q", "%Q"),
+        ];
+        for (pattern, want) in expect {
+            assert_eq!(c.strftime_zoned(pattern, &at), want, "{pattern}");
+        }
+        // Afternoon, Sunday and an ISO week that belongs to the old year.
+        let later = jiff::civil::date(2027, 1, 3)
+            .at(15, 4, 5, 0)
+            .in_tz("Europe/Berlin")
+            .unwrap();
+        assert_eq!(
+            c.strftime_zoned("%a %G-W%V-%u %w %I %p %l", &later),
+            "Sun 2026-W53-7 0 03 PM  3"
+        );
+        // Summer time shows in %z and %Z.
+        let summer = jiff::civil::date(2026, 7, 1)
+            .at(12, 0, 0, 0)
+            .in_tz("Europe/Berlin")
+            .unwrap();
+        assert_eq!(c.strftime_zoned("%z %Z", &summer), "+0200 CEST");
+    }
+
+    #[test]
+    fn strftime_table_in_german() {
+        // What glibc's de_DE gives: names from LC_TIME, no AM/PM strings.
+        let mut de = Locale::posix();
+        de.days_short[3] = "Do".into();
+        de.days[3] = "Donnerstag".into();
+        de.months_short[2] = "Mär".into();
+        de.months[2] = "März".into();
+        de.date_fmt = "%d.%m.%Y".into();
+        de.time_fmt = "%T".into();
+        de.datetime_fmt = "%a %d %b %Y %T %Z".into();
+        de.am.clear();
+        de.pm.clear();
+        let at = jiff::civil::date(2026, 3, 5)
+            .at(15, 8, 9, 0)
+            .in_tz("Europe/Berlin")
+            .unwrap();
+        let expect = [
+            ("%a %A", "Do Donnerstag"),
+            ("%b %B %h", "Mär März Mär"),
+            ("%x", "05.03.2026"),
+            ("%X", "15:08:09"),
+            ("%c", "Do 05 Mär 2026 15:08:09 CET"),
+            ("%p|%P", "|"),
+            ("%l:%M", " 3:08"),
+        ];
+        for (pattern, want) in expect {
+            assert_eq!(de.strftime_zoned(pattern, &at), want, "{pattern}");
+        }
+    }
+
+    #[test]
+    fn strftime_matches_glibc() {
+        let times = [
+            jiff::civil::date(2026, 3, 5).at(7, 8, 9, 0),
+            jiff::civil::date(2027, 1, 3).at(15, 4, 5, 0),
+            jiff::civil::date(2026, 7, 1).at(0, 0, 0, 0),
+            jiff::civil::date(2028, 12, 31).at(23, 59, 59, 0),
+        ];
+        let mut compared = 0;
+        // C always exists; de_DE and en_US only where installed.
+        for name in ["C", "en_US.UTF-8", "de_DE.UTF-8", "de_DE"] {
+            let Some(ours) = Locale::load(name) else {
+                continue;
+            };
+            for t in &times {
+                let z = (*t).in_tz("Europe/Berlin").unwrap();
+                for pattern in PATTERNS.iter().chain(MORE.iter()) {
+                    let Some(want) = glibc_strftime(name, pattern, &z) else {
+                        continue;
+                    };
+                    assert_eq!(ours.strftime_zoned(pattern, &z), want, "{name} {pattern}");
+                    compared += 1;
+                }
+            }
+        }
+        assert!(compared > 0, "the C locale is always available");
     }
 
     #[test]

@@ -33,7 +33,7 @@ struct DatePopup {
 impl PopupContent for DatePopup {
     fn build(&mut self, ui: &mut Ui) {
         let root = ui.root();
-        let mut g = DateGrid::new(self.value.year, self.value.month)
+        let mut g = DateGrid::new(self.value.year(), self.value.month())
             .compact(true)
             .header(true)
             .activate_on_click(true);
@@ -49,9 +49,9 @@ impl PopupContent for DatePopup {
             Event::Activated(w, _) if self.grid.is_some_and(|g| w == g) => {
                 let d = ui.get(self.grid?)?.selected();
                 Some(PopupResult::Chosen(vec![
-                    d.year as usize,
-                    usize::from(d.month),
-                    usize::from(d.day),
+                    d.year() as usize,
+                    usize::from(d.month()),
+                    usize::from(d.day()),
                 ]))
             }
             _ => None,

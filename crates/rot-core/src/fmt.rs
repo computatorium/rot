@@ -4,8 +4,13 @@
 //!
 //! Sizes are binary (KiB, MiB, …) as pacman, df -h and the kernel print
 //! them; [`bytes_decimal`] is for numbers printed on device labels. Dates are
-//! proleptic Gregorian, computed without a time-zone database: UTC, or local
-//! through the C library's `localtime_r`.
+//! jiff's: UTC or a fixed offset, or local time from the system tz database.
+
+use jiff::Timestamp;
+use jiff::civil::DateTime;
+use jiff::tz::TimeZone;
+
+use crate::locale::{self, CivilDate};
 
 /// `0 B`, `1023 B`, `1.5 KiB`, `12.3 MiB`, `476 GiB`: one decimal below 100,
 /// none from 100 up.
@@ -114,82 +119,87 @@ pub fn now() -> i64 {
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
 }
 
-/// Days since 1970-01-01 for a proleptic Gregorian date (Howard Hinnant).
-pub fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let mp = (m + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
+/// The civil reading of `unix_secs` in `tz`; seconds outside the calendar
+/// saturate at its ends.
+fn civil(unix_secs: i64, tz: &TimeZone) -> DateTime {
+    let ts = Timestamp::from_second(
+        unix_secs.clamp(Timestamp::MIN.as_second(), Timestamp::MAX.as_second()),
+    )
+    .unwrap_or(Timestamp::UNIX_EPOCH);
+    ts.to_zoned(tz.clone()).datetime()
 }
 
-/// Days since 1970-01-01 to (year, month, day), proleptic Gregorian.
-pub fn civil_from_days(z: i64) -> (i64, u32, u32) {
-    let z = z + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    (if m <= 2 { y + 1 } else { y }, m, d)
+/// The civil reading in the system time zone (`TZ`, the system tz
+/// database), daylight saving included.
+fn local(unix_secs: i64) -> DateTime {
+    civil(unix_secs, &locale::system_zone())
 }
 
-/// Seconds east of UTC at `unix_secs` in the local time zone (0 if the C
-/// library cannot tell).
-pub fn local_offset(unix_secs: i64) -> i64 {
-    let t = unix_secs as libc::time_t;
-    // SAFETY: `tm` is plain data that localtime_r fills; both pointers are
-    // valid for the call.
-    unsafe {
-        let mut tm: libc::tm = std::mem::zeroed();
-        if libc::localtime_r(&t, &mut tm).is_null() {
-            0
-        } else {
-            tm.tm_gmtoff
-        }
-    }
+fn at_offset(unix_secs: i64, offset: i64) -> DateTime {
+    civil(unix_secs, &locale::fixed_zone(offset))
 }
 
-fn split(unix_secs: i64, offset: i64) -> (i64, u32, u32, i64, i64, i64) {
-    let t = unix_secs.saturating_add(offset);
-    let (y, m, d) = civil_from_days(t.div_euclid(86_400));
-    let s = t.rem_euclid(86_400);
-    (y, m, d, s / 3600, s / 60 % 60, s % 60)
+fn ymd_hm(t: DateTime) -> String {
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}",
+        t.year(),
+        t.month(),
+        t.day(),
+        t.hour(),
+        t.minute()
+    )
+}
+
+fn stamp(t: DateTime) -> String {
+    format!(
+        "{:02}-{:02} {:02}:{:02}:{:02}",
+        t.month(),
+        t.day(),
+        t.hour(),
+        t.minute(),
+        t.second()
+    )
 }
 
 /// `2026-12-09 14:03` in local time.
 pub fn datetime(unix_secs: i64) -> String {
-    datetime_at(unix_secs, local_offset(unix_secs))
+    ymd_hm(local(unix_secs))
 }
 
 /// `2026-12-09 14:03` at a fixed offset from UTC (tests, UTC display).
 pub fn datetime_at(unix_secs: i64, offset: i64) -> String {
-    let (y, m, d, h, mi, _) = split(unix_secs, offset);
-    format!("{y:04}-{m:02}-{d:02} {h:02}:{mi:02}")
+    ymd_hm(at_offset(unix_secs, offset))
 }
 
 /// `2026-12-09` in local time.
 pub fn date(unix_secs: i64) -> String {
-    let (y, m, d, ..) = split(unix_secs, local_offset(unix_secs));
-    format!("{y:04}-{m:02}-{d:02}")
+    let t = local(unix_secs);
+    format!("{:04}-{:02}-{:02}", t.year(), t.month(), t.day())
 }
 
 /// `2026-12-09T14:03:07` local time without a zone (freedesktop.org trash
 /// `DeletionDate`).
 pub fn iso_local(unix_secs: i64) -> String {
-    let (y, m, d, h, mi, s) = split(unix_secs, local_offset(unix_secs));
-    format!("{y:04}-{m:02}-{d:02}T{h:02}:{mi:02}:{s:02}")
+    let t = local(unix_secs);
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}",
+        t.year(),
+        t.month(),
+        t.day(),
+        t.hour(),
+        t.minute(),
+        t.second()
+    )
 }
 
 /// `MM-DD HH:MM:SS` at a fixed offset (journal and process tables).
 pub fn stamp_at(unix_secs: i64, offset: i64) -> String {
-    let (_, m, d, h, mi, s) = split(unix_secs, offset);
-    format!("{m:02}-{d:02} {h:02}:{mi:02}:{s:02}")
+    stamp(at_offset(unix_secs, offset))
+}
+
+/// `MM-DD HH:MM:SS` in local time.
+pub fn stamp_local(unix_secs: i64) -> String {
+    stamp(local(unix_secs))
 }
 
 /// RFC 3339 / ISO 8601 timestamp (`2026-12-09T14:03:07Z`,
@@ -227,7 +237,12 @@ pub fn parse_rfc3339(s: &str) -> Option<i64> {
             sign * (hm[..2].parse::<i64>().ok()? * 3600 + hm[2..].parse::<i64>().ok()? * 60)
         }
     };
-    Some(days_from_civil(y, mo, d) * 86_400 + h * 3600 + mi * 60 + se - off)
+    let day = CivilDate::new(
+        i32::try_from(y).ok()?,
+        u8::try_from(mo).ok()?,
+        u8::try_from(d).ok()?,
+    )?;
+    Some(day.days() * 86_400 + h * 3600 + mi * 60 + se - off)
 }
 
 // ── terminal text: widths, tables, key/value blocks, colour ────────────────
@@ -530,16 +545,42 @@ mod tests {
 
     #[test]
     fn dates() {
-        assert_eq!(civil_from_days(0), (1970, 1, 1));
-        assert_eq!(civil_from_days(19_782), (2024, 2, 29));
-        assert_eq!(days_from_civil(2024, 2, 29), 19_782);
-        let t = 19_782 * 86_400 + 13 * 3600 + 4 * 60 + 5;
+        let day = 19_782; // 2024-02-29
+        let t = day * 86_400 + 13 * 3600 + 4 * 60 + 5;
+        assert_eq!(CivilDate::from_days(day).to_string(), "2024-02-29");
         assert_eq!(stamp_at(t, 0), "02-29 13:04:05");
         assert_eq!(stamp_at(t, 3600 * 11), "03-01 00:04:05");
         assert_eq!(datetime_at(t, 0), "2024-02-29 13:04");
         assert_eq!(datetime(t).len(), 16);
         assert_eq!(date(t).len(), 10);
         assert_eq!(iso_local(t).len(), 19);
+        assert_eq!(stamp_local(t).len(), 14);
+        // Far outside the calendar nothing panics.
+        assert_eq!(datetime_at(i64::MAX, 0).len(), 16);
+        assert_eq!(datetime_at(i64::MIN, 0).len(), 17);
+    }
+
+    #[test]
+    fn civil_time_follows_the_zone_with_daylight_saving() {
+        let berlin = jiff::tz::TimeZone::get("Europe/Berlin").unwrap();
+        let at = |y, m, d, h| {
+            jiff::civil::date(y, m, d)
+                .at(h, 0, 0, 0)
+                .to_zoned(berlin.clone())
+                .unwrap()
+                .timestamp()
+                .as_second()
+        };
+        // Noon local is 11:00 UTC in winter and 10:00 UTC in summer; the
+        // wall clock reads the same through the zone.
+        let (w, s) = (at(2026, 1, 15, 12), at(2026, 7, 15, 12));
+        assert_eq!(datetime_at(w, 0), "2026-01-15 11:00");
+        assert_eq!(datetime_at(s, 0), "2026-07-15 10:00");
+        assert_eq!(ymd_hm(civil(w, &berlin)), "2026-01-15 12:00");
+        assert_eq!(ymd_hm(civil(s, &berlin)), "2026-07-15 12:00");
+        // The spring change: 01:59 UTC+1 is followed by 03:00 UTC+2.
+        let before = at(2026, 3, 29, 1);
+        assert_eq!(ymd_hm(civil(before + 3600, &berlin)), "2026-03-29 03:00");
     }
 
     #[test]

@@ -46,7 +46,7 @@ impl MonthView {
         let month = month.clamp(1, 12);
         let start = CivilDate::new(year.clamp(1, 9999), month, 1).unwrap_or(CivilDate::MIN);
         MonthView {
-            year: start.year,
+            year: start.year(),
             month,
             first: start.week_start(first_weekday),
         }
@@ -66,7 +66,7 @@ impl MonthView {
 
     /// Is `d` in the month itself (not a day of a neighbouring month)?
     pub fn in_month(&self, d: CivilDate) -> bool {
-        (d.year, d.month) == (self.year, self.month)
+        (d.year(), d.month()) == (self.year, self.month)
     }
 
     /// ISO week number of a row (of its Thursday).
@@ -284,7 +284,7 @@ impl DateGrid {
 
     /// Select a day and show its month; true if anything changed.
     pub fn select(&mut self, d: CivilDate) -> bool {
-        let moved = self.set_month(d.year, d.month);
+        let moved = self.set_month(d.year(), d.month());
         let changed = d != self.selected;
         self.selected = d;
         moved || changed
@@ -322,7 +322,7 @@ impl DateGrid {
 
     /// Move the selection by the user: shows its month, emits what changed.
     fn move_to(&mut self, cx: &mut Cx<'_>, d: CivilDate) {
-        let month_changed = self.set_month(d.year, d.month);
+        let month_changed = self.set_month(d.year(), d.month());
         if d != self.selected {
             self.selected = d;
             cx.emit(Event::SelectionChanged(cx.id, 0));
@@ -511,7 +511,7 @@ impl Widget for DateGrid {
                 if today {
                     cx.painter.frame(r, lw, fg);
                 }
-                let number = d.day.to_string();
+                let number = d.day().to_string();
                 let items = self.items.get(&d).map(Vec::as_slice).unwrap_or(&[]);
                 if self.compact {
                     draw(cx, &mut self.layouts, r, &number, today, fg, 0);
@@ -646,14 +646,10 @@ impl Widget for DateGrid {
                     Key::Up if !year => self.move_to(cx, sel.add_days(-7)),
                     Key::Down if !year => self.move_to(cx, sel.add_days(7)),
                     Key::Home if !year => {
-                        self.move_to(cx, CivilDate { day: 1, ..sel });
+                        self.move_to(cx, sel.month_start());
                     }
                     Key::End if !year => {
-                        let last = CivilDate {
-                            day: sel.days_in_month(),
-                            ..sel
-                        };
-                        self.move_to(cx, last);
+                        self.move_to(cx, sel.month_end());
                     }
                     Key::PageUp => self.shift_month(cx, if year { -12 } else { -1 }),
                     Key::PageDown => self.shift_month(cx, if year { 12 } else { 1 }),
@@ -727,7 +723,7 @@ impl DateGrid {
     fn shift_month_view(&mut self, cx: &mut Cx<'_>, months: i32) {
         let first = CivilDate::new(self.view.year, self.view.month, 1).unwrap_or(CivilDate::MIN);
         let n = first.add_months(months);
-        if self.set_month(n.year, n.month) {
+        if self.set_month(n.year(), n.month()) {
             cx.emit(Event::Changed(cx.id));
         }
         cx.repaint();
