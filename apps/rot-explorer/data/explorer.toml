@@ -18,23 +18,34 @@ sort_desc = false
 folders_first = true
 # Open items with one click instead of two.
 single_click = false
+# Initial view: "list" (details) or "icons". Ctrl+1 / Ctrl+2 switch it.
+view = "list"
 
 [keys]
-quit = "Ctrl+Q"
-back = "Alt+Left"
-forward = "Alt+Right"
-up = "Alt+Up"
-home = "Alt+Home"
-location = "Ctrl+L"
-hidden = "Ctrl+H"
-refresh = "F5"
-copy = "Ctrl+C"
-cut = "Ctrl+X"
-paste = "Ctrl+V"
-rename = "F2"
-new_folder = "Ctrl+Shift+N"
-trash = "Delete"
-delete = "Shift+Delete"
-properties = "Alt+Return"
-terminal = "F4"
-bookmark = "Ctrl+D"
+# Command = chord ("Ctrl+Shift+K", several separated by "|", "" unbinds).
+# Standard commands every Rot application shares:
+# quit = "Ctrl+Q"
+# close = "Ctrl+W"
+# help = "F1"
+# find = "Ctrl+F"          # filter this folder by name
+# refresh = "F5"
+# rename = "F2"
+# copy = "Ctrl+C"
+# cut = "Ctrl+X"
+# paste = "Ctrl+V"
+# select_all = "Ctrl+A"
+# Explorer's own:
+# back = "Alt+Left"
+# forward = "Alt+Right"
+# up = "Alt+Up"
+# home = "Alt+Home"
+# location = "Ctrl+L"
+# hidden = "Ctrl+H"
+# new_folder = "Ctrl+Shift+N"
+# trash = "Delete"
+# delete = "Shift+Delete"
+# properties = "Alt+Return"
+# terminal = "F4"
+# bookmark = "Ctrl+D"
+# "view.list" = "Ctrl+1"
+# "view.icons" = "Ctrl+2"

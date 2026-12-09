@@ -2,6 +2,7 @@
 //! batches of live changes.
 
 use std::cmp::Ordering;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::io;
@@ -101,16 +102,17 @@ impl Item {
         key_of(&self.path)
     }
 
-    /// `ls -F` style marker: `/` folders, `@` links, `*` programs.
-    pub fn marker(&self) -> &'static str {
-        if self.is_link {
-            "@"
-        } else if self.is_dir {
-            "/"
-        } else if self.exec {
-            "*"
+    /// The type column: the description, noting links and programs (the
+    /// name stays what the file is called, so renaming edits it as it is).
+    pub fn type_text(&self) -> String {
+        if self.broken {
+            self.kind.to_string()
+        } else if self.is_link {
+            format!("{} (link)", self.kind)
+        } else if self.exec && !self.is_dir {
+            format!("{} (program)", self.kind)
         } else {
-            ""
+            self.kind.to_string()
         }
     }
 }
@@ -251,24 +253,40 @@ pub fn list_dir(
 // ── the table's rows ────────────────────────────────────────────────────
 
 /// All entries of the folder shown, sorted; `shown` indexes the rows that
-/// pass the hidden-files filter.
+/// pass the hidden-files and name filters. One `Rows` is shared by the
+/// details table and the icon grid (`Rc<RefCell<Rows>>`).
 #[derive(Default)]
 pub struct Rows {
     pub all: Vec<Item>,
     pub show_hidden: bool,
-    /// Indices into `all` of the visible rows (empty = `all` when nothing
-    /// is hidden, see `len`).
+    /// Lower-cased text a name must contain (empty: every name).
+    filter: String,
+    /// Indices into `all` of the visible rows (unused while `filtered` is
+    /// false: every entry shows).
     shown: Vec<u32>,
     filtered: bool,
+    hidden_n: usize,
     index: HashMap<u64, usize>,
+    /// Icon name per MIME type (the theme is searched once per type).
+    icons: RefCell<HashMap<Arc<str>, Option<String>>>,
 }
 
 impl Rows {
-    pub fn new(show_hidden: bool) -> Rows {
+    pub fn new(show_hidden: bool, filter: &str) -> Rows {
         Rows {
             show_hidden,
+            filter: filter.to_lowercase(),
             ..Rows::default()
         }
+    }
+
+    pub fn set_filter(&mut self, filter: &str) {
+        self.filter = filter.to_lowercase();
+        self.reindex();
+    }
+
+    pub fn filter(&self) -> &str {
+        &self.filter
     }
 
     pub fn resort(&mut self, s: SortSpec) {
@@ -276,19 +294,35 @@ impl Rows {
         self.reindex();
     }
 
-    /// Recompute the visible rows after a change of `all` or of the filter.
+    /// Recompute the visible rows after a change of `all` or of a filter.
     pub fn reindex(&mut self) {
-        self.filtered = !self.show_hidden && self.all.iter().any(Item::hidden);
-        self.shown.clear();
+        let passes = |it: &Item| {
+            (self.show_hidden || !it.hidden())
+                && (self.filter.is_empty() || it.lname.contains(&self.filter))
+        };
+        let shown: Vec<u32> = self
+            .all
+            .iter()
+            .enumerate()
+            .filter(|(_, it)| passes(it))
+            .map(|(i, _)| i as u32)
+            .collect();
+        self.hidden_n = if self.show_hidden {
+            0
+        } else {
+            self.all.iter().filter(|i| i.hidden()).count()
+        };
+        self.filtered = shown.len() != self.all.len();
         self.index.clear();
         if self.filtered {
-            for (i, it) in self.all.iter().enumerate() {
-                if !it.hidden() {
-                    self.index.insert(it.key(), self.shown.len());
-                    self.shown.push(i as u32);
+            for (row, i) in shown.iter().enumerate() {
+                if let Some(it) = self.all.get(*i as usize) {
+                    self.index.insert(it.key(), row);
                 }
             }
+            self.shown = shown;
         } else {
+            self.shown.clear();
             self.index.reserve(self.all.len());
             for (i, it) in self.all.iter().enumerate() {
                 self.index.insert(it.key(), i);
@@ -304,8 +338,9 @@ impl Rows {
         }
     }
 
+    /// Entries the hidden-files setting leaves out.
     pub fn hidden_count(&self) -> usize {
-        self.all.len() - self.len()
+        self.hidden_n
     }
 
     pub fn get(&self, row: usize) -> Option<&Item> {
@@ -322,6 +357,28 @@ impl Rows {
 
     pub fn item_of(&self, key: u64) -> Option<&Item> {
         self.row_of(key).and_then(|r| self.get(r))
+    }
+
+    /// Keys of every shown row.
+    pub fn keys(&self) -> Vec<u64> {
+        (0..self.len())
+            .filter_map(|r| self.get(r).map(Item::key))
+            .collect()
+    }
+
+    /// The icon of `it` from the configured icon theme (`None` when the
+    /// theme has none).
+    pub fn icon(&self, it: &Item) -> Option<String> {
+        if it.is_dir {
+            return Some("folder".to_string());
+        }
+        let Ok(mut cache) = self.icons.try_borrow_mut() else {
+            return None;
+        };
+        cache
+            .entry(it.mime.clone())
+            .or_insert_with(|| rot_desktop::icons::mime_icon(&it.mime, 16))
+            .clone()
     }
 
     /// Apply a batch of changes: `removed` names go, `upserts` replace or
@@ -457,7 +514,7 @@ mod tests {
         t.dir(".hidden");
         std::os::unix::fs::symlink("b.txt", t.path().join("link")).unwrap();
         std::os::unix::fs::symlink("nowhere", t.path().join("dangling")).unwrap();
-        let mut rows = Rows::new(false);
+        let mut rows = Rows::new(false, "");
         rows.all = list(t.path());
         rows.resort(spec(0, false));
         assert_eq!(
@@ -469,8 +526,8 @@ mod tests {
         assert_eq!(rows.hidden_count(), 1);
         let dangling = rows.get(3).unwrap();
         assert!(dangling.broken && dangling.is_link);
-        assert_eq!(dangling.marker(), "@");
-        assert_eq!(rows.get(0).unwrap().marker(), "/");
+        assert_eq!(dangling.type_text(), "Broken link");
+        assert_eq!(rows.get(6).unwrap().type_text(), "application/octet-stream (link)");
         assert_eq!(&*rows.get(1).unwrap().kind, "text/plain");
         // Hidden files on: the dotfolder joins the folders.
         rows.show_hidden = true;
@@ -485,7 +542,7 @@ mod tests {
         t.file("small", "1");
         t.file("big", "123456");
         t.dir("d");
-        let mut rows = Rows::new(true);
+        let mut rows = Rows::new(true, "");
         rows.all = list(t.path());
         rows.resort(spec(1, false));
         assert_eq!(names(&rows), ["d", "small", "big"]);
@@ -502,7 +559,7 @@ mod tests {
         let t = Tmp::new();
         t.file("a", "1");
         t.file("b", "1");
-        let mut rows = Rows::new(true);
+        let mut rows = Rows::new(true, "");
         rows.all = list(t.path());
         rows.resort(spec(0, false));
         let kb = rows.get(1).unwrap().key();
@@ -517,6 +574,29 @@ mod tests {
         assert_eq!(rows.get(0).unwrap().size, 6);
         assert_eq!(rows.row_of(kb), None);
         assert_eq!(rows.row_of(rows.get(1).unwrap().key()), Some(1));
+    }
+
+    #[test]
+    fn the_name_filter_narrows_the_rows_and_counts_hidden_separately() {
+        let t = Tmp::new();
+        t.file("Report.txt", "1");
+        t.file("notes.txt", "1");
+        t.file(".report-old", "1");
+        let mut rows = Rows::new(false, "");
+        rows.all = list(t.path());
+        rows.resort(spec(0, false));
+        assert_eq!(names(&rows), ["notes.txt", "Report.txt"]);
+        rows.set_filter("REPORT");
+        assert_eq!(names(&rows), ["Report.txt"]);
+        assert_eq!(rows.hidden_count(), 1);
+        let k = rows.get(0).unwrap().key();
+        assert_eq!(rows.row_of(k), Some(0));
+        assert_eq!(rows.keys(), [k]);
+        rows.show_hidden = true;
+        rows.reindex();
+        assert_eq!(names(&rows), [".report-old", "Report.txt"]);
+        rows.set_filter("");
+        assert_eq!(rows.len(), 3);
     }
 
     #[test]
@@ -548,7 +628,7 @@ mod tests {
                 }
             })
             .collect();
-        let mut rows = Rows::new(false);
+        let mut rows = Rows::new(false, "");
         let t0 = std::time::Instant::now();
         rows.all = items;
         rows.resort(spec(0, false));

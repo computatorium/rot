@@ -340,6 +340,30 @@ pub fn lookup(name: &str, size: u32, scale: u32) -> Option<PathBuf> {
     system().lookup(name, size, scale, None)
 }
 
+/// Icon names for a MIME type, most specific first, as icon themes name
+/// them: the type with `/` as `-` (`application-pdf`), then the generic
+/// icon of its family (`text-x-generic`, `image-x-generic`, ...), then a
+/// plain document. Folders are `folder`.
+pub fn mime_icon_names(mime: &str) -> Vec<String> {
+    if mime == "inode/directory" {
+        return vec!["folder".to_string()];
+    }
+    let major = mime.split('/').next().unwrap_or("application");
+    let mut v = vec![mime.replace('/', "-")];
+    if !matches!(major, "inode" | "x-scheme-handler") {
+        v.push(format!("{major}-x-generic"));
+    }
+    v.push("text-x-generic".to_string());
+    v
+}
+
+/// The first of [`mime_icon_names`] the configured theme has at `size`.
+pub fn mime_icon(mime: &str, size: u32) -> Option<String> {
+    mime_icon_names(mime)
+        .into_iter()
+        .find(|n| lookup(n, size, 1).is_some())
+}
+
 /// The process-wide [`Icons::system`].
 pub fn system() -> &'static Icons {
     static SYSTEM: OnceLock<Icons> = OnceLock::new();
@@ -351,6 +375,16 @@ mod tests {
     use std::fs;
 
     use super::*;
+
+    #[test]
+    fn mime_types_fall_back_to_their_family() {
+        assert_eq!(
+            mime_icon_names("image/png"),
+            ["image-png", "image-x-generic", "text-x-generic"]
+        );
+        assert_eq!(mime_icon_names("inode/directory"), ["folder"]);
+        assert_eq!(mime_icon_names("inode/symlink"), ["inode-symlink", "text-x-generic"]);
+    }
 
     fn theme(root: &Path, name: &str, index: &str, files: &[&str]) {
         let d = root.join(name);
