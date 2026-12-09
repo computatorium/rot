@@ -15,6 +15,7 @@ mod scrollbar;
 mod shortcut;
 pub mod standard;
 mod surfaces;
+mod thumbs;
 mod textarea;
 pub mod theme;
 mod ui;
@@ -24,6 +25,7 @@ pub mod watch;
 mod wayland;
 mod widget;
 mod widgets;
+mod zoom;
 
 pub use anim::Tween;
 pub use clipboard::{ClipData, TEXT_MIMES, pick_mime};
@@ -54,11 +56,13 @@ pub use standard::{
     KeyDef, KeyMap, MenuSpec, STANDARD_KEYS, bind_keys, load_config, standard_menu_bar,
 };
 pub use surfaces::{OutputEvent, OutputId, OutputInfo, SurfaceId};
+pub use thumbs::{Ready as ThumbReady, Thumbs};
 pub use textarea::{Highlighter, Mark, TextArea, TextAreaOptions};
 pub use theme::SynRole;
 pub use theme::{Edge, Look, LookOverride, Metrics, Theme, Tone};
 pub use ui::{AccessDelta, AccessNode, FrameTime, TimerId, Ui};
 pub use video::{NativeSurface, VideoSurface};
+pub use zoom::{Fit, MAX_ZOOM, MIN_ZOOM, STEPS, WHEEL_STEP, Zoom};
 pub use waker::{JobFailed, Message, Waker};
 pub use wayland::{
     Anchor, App, Extent, Host, KeyboardMode, LayerSpec, MultiApp, State as WlState, SurfaceKind,
@@ -89,6 +93,9 @@ pub use widgets::{
 
 pub use dialog::{DialogLogic, Finish, LogicOut, PATHS_KEY};
 pub use file_dialog::{FILE_CANCEL, FILE_OK, FileDialog, Filter, glob_match};
-pub use widgets::{Canvas, CanvasDelegate, FindBar, FindOpts, Fit, ImageView, Matcher};
+pub use widgets::{
+    ACTIVATE_DOUBLE, ACTIVATE_NEXT, ACTIVATE_PREVIOUS, Backdrop, Canvas, CanvasDelegate, FindBar,
+    FindOpts, ImageView, Matcher, Wheel,
+};
 
 mod file_dialog;

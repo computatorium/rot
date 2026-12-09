@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Image
+GenericName=Image Viewer
+Comment=View, browse and lightly edit pictures
+Exec=rot-image %F
+Icon=image-x-generic
+Terminal=false
+Categories=Graphics;Viewer;2DGraphics;RasterGraphics;
+MimeType=image/png;image/jpeg;image/gif;image/webp;image/bmp;image/tiff;image/svg+xml;image/heif;image/heic;image/avif;image/jxl;image/vnd.microsoft.icon;image/x-icon;image/x-tga;image/x-portable-anymap;image/x-portable-graymap;image/x-portable-bitmap;image/x-portable-pixmap;image/qoi;image/x-qoi;image/x-exr;image/vnd.radiance;image/x-dcraw;image/x-adobe-dng;
+Keywords=image;picture;photo;viewer;gallery;slideshow;
+StartupNotify=false

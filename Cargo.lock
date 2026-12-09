@@ -4019,6 +4019,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "rot-image"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "rot-base",
+ "rot-codec",
+ "rot-core",
+ "rot-desktop",
+ "rot-sys",
+ "rot-ui",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rot-install"
 version = "0.1.0"
 dependencies = [

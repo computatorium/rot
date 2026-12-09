@@ -1,2 +1,25 @@
 [Default Applications]
 inode/directory=org.rot.Explorer.desktop
+image/png=org.rot.Image.desktop
+image/jpeg=org.rot.Image.desktop
+image/gif=org.rot.Image.desktop
+image/webp=org.rot.Image.desktop
+image/bmp=org.rot.Image.desktop
+image/tiff=org.rot.Image.desktop
+image/svg+xml=org.rot.Image.desktop
+image/heif=org.rot.Image.desktop
+image/heic=org.rot.Image.desktop
+image/avif=org.rot.Image.desktop
+image/jxl=org.rot.Image.desktop
+image/vnd.microsoft.icon=org.rot.Image.desktop
+image/x-icon=org.rot.Image.desktop
+image/x-tga=org.rot.Image.desktop
+image/x-portable-anymap=org.rot.Image.desktop
+image/x-portable-graymap=org.rot.Image.desktop
+image/x-portable-bitmap=org.rot.Image.desktop
+image/x-portable-pixmap=org.rot.Image.desktop
+image/qoi=org.rot.Image.desktop
+image/x-qoi=org.rot.Image.desktop
+image/x-exr=org.rot.Image.desktop
+image/vnd.radiance=org.rot.Image.desktop
+image/x-adobe-dng=org.rot.Image.desktop

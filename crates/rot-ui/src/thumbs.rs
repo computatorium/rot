@@ -4,12 +4,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use rot_desktop::thumbs::{self, Size};
-use rot_ui::{Image, Waker};
+use crate::{Image, Waker};
 
 const POOL: usize = 2;
 const KEPT: usize = 2048;
-const CLASS: Size = Size::Normal;
+
+type Make = dyn Fn(&Path) -> Option<Image> + Send + Sync;
 
 pub struct Ready {
     pub key: u64,
@@ -29,6 +29,7 @@ enum Slot {
 }
 
 pub struct Thumbs {
+    make: Arc<Make>,
     waker: RefCell<Option<Waker>>,
     slots: RefCell<HashMap<u64, Slot>>,
     queue: Arc<Mutex<VecDeque<Job>>>,
@@ -36,8 +37,9 @@ pub struct Thumbs {
 }
 
 impl Thumbs {
-    pub fn new() -> Thumbs {
+    pub fn new(make: impl Fn(&Path) -> Option<Image> + Send + Sync + 'static) -> Thumbs {
         Thumbs {
+            make: Arc::new(make),
             waker: RefCell::new(None),
             slots: RefCell::new(HashMap::new()),
             queue: Arc::new(Mutex::new(VecDeque::new())),
@@ -47,10 +49,6 @@ impl Thumbs {
 
     pub fn set_waker(&self, w: Waker) {
         *self.waker.borrow_mut() = Some(w);
-    }
-
-    pub fn wanted(mime: &str) -> bool {
-        mime.starts_with("image/")
     }
 
     pub fn get(&self, key: u64, mtime: i64, path: &Path) -> Option<Image> {
@@ -86,6 +84,13 @@ impl Thumbs {
             .insert(r.key, Slot::Done(r.mtime, r.image));
     }
 
+    pub fn clear(&self) {
+        self.slots.borrow_mut().clear();
+        if let Ok(mut q) = self.queue.lock() {
+            q.clear();
+        }
+    }
+
     fn pump(&self) {
         let Some(w) = self.waker.borrow().clone() else {
             return;
@@ -96,10 +101,11 @@ impl Thumbs {
                 break;
             }
             self.workers.fetch_add(1, Ordering::SeqCst);
-            let (queue, workers, reply) = (
+            let (queue, workers, reply, make) = (
                 Arc::clone(&self.queue),
                 Arc::clone(&self.workers),
                 w.clone(),
+                Arc::clone(&self.make),
             );
             let started = w.spawn_job("thumbs", move || {
                 loop {
@@ -128,25 +134,6 @@ impl Thumbs {
                 self.workers.fetch_sub(1, Ordering::SeqCst);
                 break;
             }
-        }
-    }
-}
-
-fn make(path: &Path) -> Option<Image> {
-    if thumbs::failed(path) {
-        return None;
-    }
-    if let Some(img) = thumbs::lookup(path, CLASS).and_then(|c| Image::load(&c, CLASS.px()).ok()) {
-        return Some(img);
-    }
-    match rot_codec::thumbnail(path, CLASS.px()) {
-        Ok(f) => {
-            let _ = thumbs::store(path, CLASS, f.w, f.h, &f.rgba);
-            Image::from_rgba(f.w, f.h, f.rgba).ok()
-        }
-        Err(_) => {
-            let _ = thumbs::fail(path);
-            None
         }
     }
 }

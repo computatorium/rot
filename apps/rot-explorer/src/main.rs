@@ -7,7 +7,6 @@ mod model;
 mod ops;
 mod places;
 mod props;
-mod thumbs;
 mod watch;
 
 use anyhow::Result;
