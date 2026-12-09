@@ -91,7 +91,8 @@ impl A11y {
 // ROT-GAP(ui-accessibility): text fields export their value only (no
 // caret/selection or text runs for the AT-SPI Text interface), list rows
 // only while visible, no announcements (live regions); full trees are sent
-// on every change instead of incremental updates.
+// on every change instead of incremental updates; only the main window is
+// exported (not popups, tooltips or dialogs).
 fn build(ui: &mut Ui, title: &str) -> TreeUpdate {
     let scale = f64::from(ui.scale());
     let tree = ui.access_tree();
@@ -116,6 +117,17 @@ fn build(ui: &mut Ui, title: &str) -> TreeUpdate {
             Role::ListItem => AkRole::ListBoxOption,
             Role::ScrollView => AkRole::ScrollView,
             Role::Separator => AkRole::Splitter,
+            Role::RadioButton => AkRole::RadioButton,
+            Role::Switch => AkRole::Switch,
+            Role::Slider => AkRole::Slider,
+            Role::SpinButton => AkRole::SpinButton,
+            Role::ComboBox => AkRole::ComboBox,
+            Role::Menu => AkRole::Menu,
+            Role::MenuBar => AkRole::MenuBar,
+            Role::MenuItem => AkRole::MenuItem,
+            Role::ScrollBar => AkRole::ScrollBar,
+            Role::Tooltip => AkRole::Tooltip,
+            Role::Dialog => AkRole::Dialog,
         };
         let mut node = Node::new(role);
         let b = n.bounds;
@@ -140,7 +152,7 @@ fn build(ui: &mut Ui, title: &str) -> TreeUpdate {
         if n.focusable {
             node.add_action(Action::Focus);
         }
-        if matches!(a.role, Role::Button | Role::CheckBox) {
+        if matches!(a.role, Role::Button | Role::CheckBox | Role::Switch) {
             node.add_action(Action::Click);
         }
         for c in &n.children {

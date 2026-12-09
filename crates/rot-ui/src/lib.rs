@@ -40,22 +40,37 @@
 
 #[cfg(feature = "accessibility")]
 mod a11y;
+mod dialog;
 mod edit;
 pub mod geom;
 pub mod layout;
 mod paint;
+mod popup;
+mod scrollbar;
+mod shortcut;
 pub mod theme;
 mod ui;
+pub mod watch;
 mod wayland;
 mod widget;
 mod widgets;
 
+pub use dialog::{
+    BodyBuilder, ButtonRole, DialogBody, DialogButton, DialogId, DialogOut, DialogSpec,
+    DialogState, MESSAGE_CANCEL, MESSAGE_CONFIRM, MessageDialog,
+};
 pub use edit::{Step, TextEdit};
 pub use geom::{Bounds, PxRect};
 pub use layout::{Align, Arrange, Direction, Justify, Layout, Size, Space};
 pub use paint::{Painter, read_pixel};
+pub use popup::{
+    Adjust, IRect, KeyAction, Placement, PopupContent, PopupResult, PopupSpec, Positioner, Side,
+    WidgetPopup,
+};
 pub use rot_text::{PixelOrder, TextSystem};
 pub use rot_theme::{Rgba, Tokens};
+pub use scrollbar::{Part as ScrollPart, Thumb as ScrollThumb};
+pub use shortcut::{Chord, Scope, ShortcutError, Shortcuts};
 /// Layer-shell layers.
 pub use smithay_client_toolkit::shell::wlr_layer::Layer;
 pub use theme::{Edge, FontRole, Look, LookOverride, Metrics, Theme};
@@ -65,9 +80,14 @@ pub use wayland::{
 };
 pub use widget::{
     Access, BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT, Container, CursorShape, Cx, Event, Id,
-    ImeState, Input, Key, KeyPress, Mods, PaintCx, Request, Role, Widget, WidgetId,
+    ImeState, Input, Key, KeyPress, Mods, PaintCx, Request, Role, SurfaceRequest, Widget, WidgetId,
 };
-pub use widgets::{Button, Checkbox, Label, List, ListRow, Separator, TextInput};
+pub use widgets::{
+    Button, Checkbox, ComboBox, ContextMenu, ItemKind, Label, List, ListRow, Menu, MenuBar,
+    MenuItem, MenuNav, MenuPanel, NavKey, NavOut, RadioGroup, SEARCH_THRESHOLD, ScrollBar,
+    Separator, Slider, SpinBox, SpinModel, Switch, TextInput, TooltipPanel, filter_items, frac_at,
+    snap_to_step, split_mnemonic, thumb_pos,
+};
 
 #[cfg(test)]
 mod tests;

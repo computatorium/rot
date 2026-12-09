@@ -43,7 +43,7 @@ impl Checkbox {
 }
 
 /// Box edge length in logical px for a control height.
-fn box_size(control_h: f32) -> f32 {
+pub(super) fn box_size(control_h: f32) -> f32 {
     (control_h * 0.55).round()
 }
 

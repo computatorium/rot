@@ -14,8 +14,11 @@ use std::collections::VecDeque;
 
 use rot_text::{Rect, TextSystem};
 
+use crate::dialog::{DialogId, DialogSpec};
 use crate::geom::{Bounds, PxRect};
 use crate::paint::Painter;
+use crate::popup::{PopupResult, PopupSpec};
+use crate::shortcut::Shortcuts;
 use crate::theme::{Look, LookOverride, Theme};
 
 /// Stable identifier of a node in a [`crate::Ui`].
@@ -106,6 +109,8 @@ pub enum Key {
     PageUp,
     PageDown,
     Space,
+    /// The context-menu key.
+    Menu,
     /// Function key F1..F24.
     F(u8),
     /// A key producing this character (lower-case for letters), for
@@ -203,6 +208,8 @@ pub enum Input {
         before: usize,
         after: usize,
     },
+    /// A popup this widget opened ended (see [`crate::PopupSpec`]).
+    Popup(PopupResult),
 }
 
 /// What a widget tells the application.
@@ -223,6 +230,13 @@ pub enum Event {
     Key(KeyPress),
     /// The window or layer surface was closed by the compositor or user.
     CloseRequested,
+    /// A menu item or shortcut triggered this command id.
+    Command(String),
+    /// A dialog closed: the id of the button that ended it (`Esc` and the
+    /// close button count as the Cancel button), `None` if it has none.
+    DialogClosed(DialogId, Option<u32>),
+    /// An event of a widget inside an app-built dialog body.
+    Dialog(DialogId, Box<Event>),
 }
 
 /// Something only the platform layer can do.
@@ -236,6 +250,22 @@ pub enum Request {
         target: WidgetId,
         primary: bool,
     },
+}
+
+/// Something only the platform layer can do with surfaces. Kept apart
+/// from [`Request`] because popups carry their content.
+pub enum SurfaceRequest {
+    /// Open a popup child of the requesting surface; the outcome goes back
+    /// to `owner` as [`Input::Popup`]. Opening replaces popups already
+    /// open from the same surface.
+    OpenPopup { owner: WidgetId, spec: PopupSpec },
+    /// Close popups opened from the requesting surface (submenus).
+    CloseChildren,
+    /// From inside a popup: it is done; close it (and what it opened) and
+    /// tell its owner.
+    PopupResult(PopupResult),
+    /// Open a dialog window.
+    OpenDialog { id: DialogId, spec: Box<DialogSpec> },
 }
 
 /// Pointer cursor a widget wants while hovered.
@@ -260,6 +290,17 @@ pub enum Role {
     ListItem,
     ScrollView,
     Separator,
+    RadioButton,
+    Switch,
+    Slider,
+    SpinButton,
+    ComboBox,
+    Menu,
+    MenuBar,
+    MenuItem,
+    ScrollBar,
+    Tooltip,
+    Dialog,
 }
 
 /// A widget's self-description for assistive technology.
@@ -295,7 +336,10 @@ pub struct Cx<'a> {
     pub id: WidgetId,
     pub focused: bool,
     pub hovered: bool,
+    /// The window's shortcut table (menus show chords from it).
+    pub shortcuts: &'a Shortcuts,
     pub(crate) look: Option<&'a LookOverride>,
+    pub(crate) surfaces: &'a mut Vec<SurfaceRequest>,
     pub(crate) events: &'a mut VecDeque<Event>,
     pub(crate) requests: &'a mut Vec<Request>,
     pub(crate) repaint: bool,
@@ -325,6 +369,20 @@ impl Cx<'_> {
     /// Size may have changed: re-run layout (implies repaint).
     pub fn relayout(&mut self) {
         self.relayout = true;
+    }
+    /// Open a popup owned by this widget (see [`PopupSpec`]).
+    pub fn open_popup(&mut self, spec: PopupSpec) {
+        let owner = self.id;
+        self.surfaces
+            .push(SurfaceRequest::OpenPopup { owner, spec });
+    }
+    /// Close popups opened from this widget's surface.
+    pub fn close_child_popups(&mut self) {
+        self.surfaces.push(SurfaceRequest::CloseChildren);
+    }
+    /// Popup content widgets: finish the popup with a result.
+    pub fn finish_popup(&mut self, r: PopupResult) {
+        self.surfaces.push(SurfaceRequest::PopupResult(r));
     }
     /// Take keyboard focus (e.g. on click).
     pub fn request_focus(&mut self) {
@@ -378,6 +436,12 @@ pub trait Widget: Any {
 
     /// Handle input; return true if consumed.
     fn input(&mut self, _cx: &mut Cx<'_>, _ev: &Input) -> bool {
+        false
+    }
+
+    /// Offered every key press before the focused widget (menu bar F10 and
+    /// Alt+letter). Return true to consume it.
+    fn global_key(&mut self, _cx: &mut Cx<'_>, _k: &KeyPress) -> bool {
         false
     }
 

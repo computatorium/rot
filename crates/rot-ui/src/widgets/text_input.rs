@@ -128,8 +128,8 @@ impl TextInput {
     }
 
     // ROT-GAP(ui-shortcuts): editing shortcuts (Ctrl+A/C/X/V, Shift/Ctrl+
-    // Insert, Shift+Delete) are fixed here; the conventions require every
-    // binding to be rebindable through a shared shortcut registry.
+    // Insert, Shift+Delete) are fixed here, not looked up in the window's
+    // shortcut registry, so they cannot be rebound.
     fn key(&mut self, cx: &mut Cx<'_>, k: &KeyPress) -> bool {
         let m = k.mods;
         let ext = m.shift;

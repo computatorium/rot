@@ -9,13 +9,17 @@ use std::collections::VecDeque;
 use rot_text::TextSystem;
 use rot_theme::Tokens;
 
-use crate::geom::{Bounds, Damage, PxRect, snap};
+use crate::dialog::{DialogId, DialogSpec};
+use crate::geom::{Bounds, Damage, PxRect, px, snap};
 use crate::layout::{Arrange, Direction, FlexItem, Layout, flex, flex_content, grid};
 use crate::paint::Painter;
-use crate::theme::{LookOverride, Theme};
+use crate::popup::PopupResult;
+use crate::scrollbar::{self, Part, Thumb};
+use crate::shortcut::{Scope, ShortcutError, Shortcuts};
+use crate::theme::{Look, LookOverride, Theme};
 use crate::widget::{
-    Access, Container, CursorShape, Cx, Event, Id, ImeState, Input, Key, KeyPress, PaintCx,
-    Request, Widget, WidgetId,
+    Access, BUTTON_LEFT, Container, CursorShape, Cx, Event, Id, ImeState, Input, Key, KeyPress,
+    PaintCx, Request, SurfaceRequest, Widget, WidgetId,
 };
 
 /// App-wide restyling hook.
@@ -35,11 +39,24 @@ struct Node {
     /// Vertical scroll offset and content height (`Arrange::Scroll`).
     scroll: f32,
     content_h: f32,
+    /// Scroll offset and content height the scrollbar was last damaged for.
+    bar_state: (f32, f32),
+    tooltip: Option<String>,
 }
 
 struct Slot {
     generation: u32,
     node: Option<Node>,
+}
+
+/// A scroll area's bar: strip, thumb (physical px) and what drives it.
+struct Bar {
+    strip: PxRect,
+    thumb: Thumb,
+    clip: PxRect,
+    look: Look,
+    viewport: f32,
+    max_offset: f32,
 }
 
 /// One node as exported for accessibility.
@@ -76,6 +93,11 @@ pub struct Ui {
     window_focused: bool,
     events: VecDeque<Event>,
     requests: Vec<Request>,
+    surfaces: Vec<SurfaceRequest>,
+    shortcuts: Shortcuts,
+    next_dialog: u32,
+    /// A scroll-area scrollbar thumb being dragged: node and grab offset.
+    sb_drag: Option<(WidgetId, i32)>,
     damage: Damage,
     needs_layout: bool,
     quit: bool,
@@ -111,6 +133,10 @@ impl Ui {
             window_focused: true,
             events: VecDeque::new(),
             requests: Vec::new(),
+            surfaces: Vec::new(),
+            shortcuts: Shortcuts::default(),
+            next_dialog: 1,
+            sb_drag: None,
             damage: Damage::default(),
             needs_layout: true,
             quit: false,
@@ -139,6 +165,8 @@ impl Ui {
             measured: (0.0, 0.0),
             scroll: 0.0,
             content_h: 0.0,
+            bar_state: (0.0, 0.0),
+            tooltip: None,
         };
         let id = if let Some(i) = self.free.pop() {
             let s = &mut self.slots[i as usize];
@@ -293,6 +321,13 @@ impl Ui {
     }
 
     /// App-wide restyling, re-applied after every token change.
+    /// Take over another Ui's finished theme (popups and dialogs follow the
+    /// main window, app styling included).
+    pub(crate) fn adopt_theme(&mut self, t: &Theme) {
+        self.theme = t.clone();
+        self.invalidate_all();
+    }
+
     pub fn set_app_style(&mut self, f: impl Fn(&mut Theme) + 'static) {
         f(&mut self.theme);
         self.app_style = Some(Box::new(f));
@@ -397,6 +432,83 @@ impl Ui {
         std::mem::take(&mut self.requests)
     }
 
+    /// Popups and dialogs widgets (or the app) asked for since the last
+    /// call. The platform layer creates the surfaces.
+    pub fn take_surface_requests(&mut self) -> Vec<SurfaceRequest> {
+        std::mem::take(&mut self.surfaces)
+    }
+
+    /// The outcome of a popup this surface's `owner` widget opened.
+    pub fn popup_result(&mut self, owner: WidgetId, r: PopupResult) {
+        self.deliver(owner, &Input::Popup(r));
+    }
+
+    /// Open a dialog window (modal unless the spec says otherwise); the app
+    /// gets [`Event::DialogClosed`] with this id when it ends.
+    pub fn open_dialog(&mut self, spec: DialogSpec) -> DialogId {
+        let id = DialogId(self.next_dialog);
+        self.next_dialog += 1;
+        self.surfaces.push(SurfaceRequest::OpenDialog {
+            id,
+            spec: Box::new(spec),
+        });
+        id
+    }
+
+    /// A Ui for a popup or dialog of this one: same look (including app
+    /// styling), its own tree. The text system is lent (see
+    /// [`Ui::into_text_system`]) so fonts and glyphs are not rebuilt.
+    pub fn new_like(&self, text: TextSystem) -> Ui {
+        let mut ui = Ui::with_text_system(&self.theme.tokens, text);
+        ui.theme = self.theme.clone();
+        ui.rtl = self.rtl;
+        ui
+    }
+
+    pub fn into_text_system(self) -> TextSystem {
+        self.text
+    }
+
+    // ── shortcuts and tooltips ──────────────────────────────────────────
+
+    /// The window's shortcut registry (see [`crate::Shortcuts`]).
+    pub fn shortcuts(&self) -> &Shortcuts {
+        &self.shortcuts
+    }
+
+    pub fn shortcuts_mut(&mut self) -> &mut Shortcuts {
+        &mut self.shortcuts
+    }
+
+    /// Bind a chord to a command; a taken chord is refused with an error to
+    /// report. Chords dispatch as [`Event::Command`].
+    pub fn bind_shortcut(
+        &mut self,
+        command: &str,
+        chord: &str,
+        scope: Scope,
+    ) -> Result<(), ShortcutError> {
+        self.shortcuts.bind(command, chord, scope)
+    }
+
+    /// Text shown in a tooltip after the pointer rests on the widget.
+    pub fn set_tooltip(&mut self, id: impl Into<WidgetId>, text: Option<String>) {
+        if let Some(n) = self.node_mut(id.into()) {
+            n.tooltip = text;
+        }
+    }
+
+    /// The hovered widget's tooltip: widget, text, its bounds.
+    pub fn tooltip_target(&self) -> Option<(WidgetId, String, Bounds)> {
+        let h = self.hover?;
+        let n = self.node(h)?;
+        Some((h, n.tooltip.clone()?, n.bounds))
+    }
+
+    pub fn hovered(&self) -> Option<WidgetId> {
+        self.hover
+    }
+
     // ── layout ──────────────────────────────────────────────────────────
 
     /// Intrinsic size of the whole tree at a given width (for surfaces that
@@ -437,7 +549,9 @@ impl Ui {
             id,
             focused,
             hovered,
+            shortcuts: &self.shortcuts,
             look: n.look.as_ref(),
+            surfaces: &mut self.surfaces,
             events: &mut self.events,
             requests: &mut self.requests,
             repaint: false,
@@ -516,7 +630,15 @@ impl Ui {
         let scale = self.scale;
         let rtl = self.rtl;
         let m = self.theme.metrics;
+        let sb_look = self.theme.scrollbar.clone();
         let Some(n) = self.node_mut(id) else { return };
+        let overlay = {
+            let mut l = sb_look;
+            if let Some(o) = &n.look {
+                o.apply(&mut l);
+            }
+            l.overlay
+        };
         let old = n.px.intersect(&n.clip);
         n.bounds = b;
         n.px = snap(b, scale);
@@ -596,11 +718,28 @@ impl Ui {
                 if let Some(n) = self.node_mut(id) {
                     n.scroll = s;
                     n.content_h = content_h;
+                    // The bar moves without any child's box changing.
+                    if n.bar_state != (s, content_h) {
+                        n.bar_state = (s, content_h);
+                        let r = n.px.intersect(&n.clip);
+                        self.damage.add(r);
+                    }
                 }
+                // A classic scrollbar takes a strip of its own at the end edge.
+                let bar = if content_h > inner.h() + 0.5 && !overlay {
+                    m.scrollbar
+                } else {
+                    0.0
+                };
+                let (ax0, ax1) = if rtl {
+                    (inner.x0 + bar, inner.x1)
+                } else {
+                    (inner.x0, inner.x1 - bar)
+                };
                 let area = Bounds::new(
-                    inner.x0,
+                    ax0,
                     inner.y0 - s,
-                    inner.x1,
+                    ax1.max(ax0),
                     inner.y0 - s + content_h.max(inner.h()),
                 );
                 (
@@ -669,6 +808,123 @@ impl Ui {
         for c in children {
             self.paint_node(painter, c, region);
         }
+        if let Some(bar) = self.scroll_bar(id) {
+            let clip = bar.clip.intersect(&region).intersect(&bar.strip);
+            if !clip.is_empty() {
+                painter.set_clip(clip);
+                let dragging = self.sb_drag.is_some_and(|(d, _)| d == id);
+                scrollbar::paint(
+                    painter,
+                    &bar.look,
+                    crate::geom::line_px(self.theme.metrics.bevel, scale),
+                    bar.strip,
+                    scrollbar::vertical_rects(bar.strip, bar.thumb),
+                    dragging,
+                );
+            }
+        }
+    }
+
+    // ── scroll area scrollbars ──────────────────────────────────────────
+
+    /// Geometry of a scroll area's bar, if it overflows.
+    fn scroll_bar(&self, id: WidgetId) -> Option<Bar> {
+        let n = self.node(id)?;
+        if n.layout.arrange != Arrange::Scroll {
+            return None;
+        }
+        let m = &self.theme.metrics;
+        let mut look = self.theme.scrollbar.clone();
+        if let Some(o) = &n.look {
+            o.apply(&mut look);
+        }
+        let inner = n
+            .bounds
+            .inset(n.layout.pad_x.resolve(m), n.layout.pad_y.resolve(m));
+        let ip = snap(inner, self.scale);
+        let w = px(m.scrollbar, self.scale).max(1);
+        let strip = if self.rtl {
+            PxRect::new(ip.x0, ip.y0, ip.x0 + w, ip.y1)
+        } else {
+            PxRect::new(ip.x1 - w, ip.y0, ip.x1, ip.y1)
+        };
+        let min = px(m.control_h / 2.0, self.scale);
+        let thumb = scrollbar::thumb(strip.h(), inner.h(), n.content_h, n.scroll, min)?;
+        Some(Bar {
+            strip,
+            thumb,
+            clip: n.clip,
+            look,
+            viewport: inner.h(),
+            max_offset: (n.content_h - inner.h()).max(0.0),
+        })
+    }
+
+    /// The scroll area whose bar is under a logical point.
+    fn scrollbar_at(&self, x: f32, y: f32) -> Option<WidgetId> {
+        let (px_x, px_y) = (
+            (x * self.scale).floor() as i32,
+            (y * self.scale).floor() as i32,
+        );
+        let mut found = None;
+        for (i, s) in self.slots.iter().enumerate() {
+            if s.node.is_none() {
+                continue;
+            }
+            let id = WidgetId {
+                index: i as u32,
+                generation: s.generation,
+            };
+            if let Some(b) = self.scroll_bar(id) {
+                let r = b.strip.intersect(&b.clip);
+                if px_x >= r.x0 && px_x < r.x1 && px_y >= r.y0 && px_y < r.y1 {
+                    found = Some(id);
+                }
+            }
+        }
+        found
+    }
+
+    fn set_scroll(&mut self, id: WidgetId, offset: f32) {
+        if let Some(n) = self.node_mut(id) {
+            n.scroll = offset.max(0.0);
+            self.needs_layout = true;
+            self.damage_node(id);
+        }
+    }
+
+    /// Left press: handle it if it landed on a scroll-area bar.
+    fn press_scrollbar(&mut self, x: f32, y: f32) -> bool {
+        let Some(id) = self.scrollbar_at(x, y) else {
+            return false;
+        };
+        let Some(bar) = self.scroll_bar(id) else {
+            return false;
+        };
+        let at = (y * self.scale).floor() as i32 - bar.strip.y0;
+        match scrollbar::part(bar.thumb, at) {
+            Part::Thumb => {
+                self.sb_drag = Some((id, at - bar.thumb.pos));
+                self.damage_node(id);
+            }
+            p => {
+                let cur = self.node(id).map_or(0.0, |n| n.scroll);
+                let line = self.theme.metrics.control_h;
+                let o = scrollbar::page_to(cur, bar.viewport, line, bar.max_offset, p);
+                self.set_scroll(id, o);
+            }
+        }
+        true
+    }
+
+    fn drag_scrollbar(&mut self, id: WidgetId, y: f32, grab: i32) {
+        let Some(bar) = self.scroll_bar(id) else {
+            self.sb_drag = None;
+            return;
+        };
+        let at = (y * self.scale).floor() as i32 - bar.strip.y0 - grab;
+        let o = scrollbar::offset_at(bar.strip.h(), bar.thumb.len, at, bar.max_offset);
+        self.set_scroll(id, o);
     }
 
     // ── focus ───────────────────────────────────────────────────────────
@@ -771,10 +1027,16 @@ impl Ui {
 
     /// Deliver input to one widget and apply what it asked for.
     fn deliver(&mut self, id: WidgetId, ev: &Input) -> bool {
+        self.call(id, |w, cx| w.input(cx, ev))
+    }
+
+    /// Run `f` on a widget with its context, then apply what it asked for
+    /// (repaint, relayout, focus).
+    fn call(&mut self, id: WidgetId, f: impl FnOnce(&mut dyn Widget, &mut Cx<'_>) -> bool) -> bool {
         let Some((w, mut cx)) = self.cx_parts(id) else {
             return false;
         };
-        let used = w.input(&mut cx, ev);
+        let used = f(&mut **w, &mut cx);
         let (repaint, relayout, focus_me) = (cx.repaint, cx.relayout, cx.focus_me);
         if relayout {
             self.needs_layout = true;
@@ -825,6 +1087,10 @@ impl Ui {
     pub fn pointer_move(&mut self, x: f32, y: f32) {
         self.layout();
         self.pointer = Some((x, y));
+        if let Some((id, grab)) = self.sb_drag {
+            self.drag_scrollbar(id, y, grab);
+            return;
+        }
         if let Some((c, _)) = self.capture {
             self.deliver(c, &Input::PointerMove { x, y });
             return;
@@ -862,7 +1128,10 @@ impl Ui {
         self.layout();
         let Some((x, y)) = self.pointer else { return };
         if pressed {
-            if self.capture.is_some() {
+            if self.capture.is_some() || self.sb_drag.is_some() {
+                return;
+            }
+            if button == BUTTON_LEFT && self.press_scrollbar(x, y) {
                 return;
             }
             let Some(t) = self.hit(x, y) else { return };
@@ -883,15 +1152,31 @@ impl Ui {
                 self.set_focus(Some(t));
             }
             self.damage_node(t);
-            self.deliver(
-                t,
-                &Input::Press {
-                    button,
-                    x,
-                    y,
-                    count,
-                },
-            );
+            let ev = Input::Press {
+                button,
+                x,
+                y,
+                count,
+            };
+            // A press nobody uses (other than the left button, which only
+            // selects) goes up to the ancestors: a context-menu container
+            // sees right clicks on its children.
+            let mut target = t;
+            if !self.deliver(t, &ev) && button != BUTTON_LEFT {
+                let mut up = self.node(t).and_then(|n| n.parent);
+                while let Some(p) = up {
+                    if self.deliver(p, &ev) {
+                        target = p;
+                        break;
+                    }
+                    up = self.node(p).and_then(|n| n.parent);
+                }
+            }
+            self.capture = Some((target, button));
+        } else if self.sb_drag.is_some() && button == BUTTON_LEFT {
+            if let Some((id, _)) = self.sb_drag.take() {
+                self.damage_node(id);
+            }
         } else if let Some((c, b)) = self.capture
             && b == button
         {
@@ -947,11 +1232,43 @@ impl Ui {
     /// Keyboard input after the application's own key handling: the
     /// focused widget first, then Tab/Shift+Tab focus movement, then Escape
     /// as [`Event::Cancel`]; anything left becomes [`Event::Key`].
+    /// Route one key press: global shortcuts, widgets that listen to every
+    /// key (menu bar), the focused widget and its ancestors, focus-scoped
+    /// shortcuts, then Tab and Escape.
     pub fn key(&mut self, k: KeyPress) {
         self.layout();
-        if let Some(f) = self.focus
-            && self.deliver(f, &Input::Key(k.clone()))
-        {
+        if let Some(cmd) = self.shortcuts.lookup(&k, Scope::Global) {
+            let cmd = cmd.to_string();
+            self.events.push_back(Event::Command(cmd));
+            return;
+        }
+        let ids: Vec<WidgetId> = self
+            .slots
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.node.is_some())
+            .map(|(i, s)| WidgetId {
+                index: i as u32,
+                generation: s.generation,
+            })
+            .collect();
+        for id in ids {
+            if self.call(id, |w, cx| w.global_key(cx, &k)) {
+                return;
+            }
+        }
+        // The focused widget first, then up through its ancestors (a context
+        // menu container sees the Menu key pressed in a child).
+        let mut at = self.focus;
+        while let Some(id) = at {
+            if self.deliver(id, &Input::Key(k.clone())) {
+                return;
+            }
+            at = self.node(id).and_then(|n| n.parent);
+        }
+        if let Some(cmd) = self.shortcuts.lookup(&k, Scope::Focused) {
+            let cmd = cmd.to_string();
+            self.events.push_back(Event::Command(cmd));
             return;
         }
         match k.key {
@@ -963,7 +1280,6 @@ impl Ui {
         }
     }
 
-    /// Deliver clipboard text requested via [`Request::Paste`].
     pub fn paste(&mut self, target: WidgetId, text: String) {
         self.deliver(target, &Input::Paste(text));
     }
