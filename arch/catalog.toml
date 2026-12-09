@@ -10,7 +10,7 @@
 # group individually deselectable in the installer and `rot group`.
 #
 # Validated by rot-core (ids, references, names) and by
-# `ci/check-catalog.sh` against the Arch sync databases.
+# `ci/rot-dev.py check-catalog` against the Arch, ALARM, asahi-alarm and AUR databases.
 
 schema = 1
 

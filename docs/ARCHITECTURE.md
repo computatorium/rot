@@ -29,7 +29,7 @@ code that changes a boundary.
 5. **One implementation per concern.** The CLI, installer, Settings,
    Software and Monitor call the same library functions.
 6. **Verified claims.** Catalog names are checked against the real Arch,
-   Arch Linux ARM, asahi-alarm and AUR databases (`ci/check-catalog.py`).
+   Arch Linux ARM, asahi-alarm and AUR databases (`ci/rot-dev.py check-catalog`).
    Status below only records what was actually built or tested.
 
 Target hardware: x86_64 PCs (incl. NVIDIA + Intel), generic ARM64 (Arch
@@ -71,12 +71,12 @@ system. New code follows these; deviations need a recorded reason.
   bounded caches; work off the input/render thread.
 - **Unfinished work** is never a silent stub. Code that knowingly lacks
   something carries `ROT-GAP(<id>)` in a comment at the exact place, and
-  the id is listed in the Gaps table under Status. `ci/rot-dev check-gaps`
+  the id is listed in the Gaps table under Status. `ci/rot-dev.py check-gaps`
   fails when a marker and the table disagree.
 
 ## Tooling
 
-All repository tooling is one typed Python program, `ci/rot-dev`
+All repository tooling is one typed Python program, `ci/rot-dev.py`
 (`mypy --strict`, stdlib only): packages, ISO, VM, catalog check, gap
 check. No shell scripts outside PKGBUILDs (bash by makepkg's definition).
 It deletes only inside `target/`, refuses to run as root unless a
@@ -241,7 +241,7 @@ behind the optional `serde` feature for config/IPC types).
 
 | Platform | Medium | Path |
 |---|---|---|
-| x86_64 PC (UEFI; BIOS for Erase only) | archiso live ISO (`ci/build-iso.sh`, overlay on releng) | boot ISO → `rot-install` (TUI; GUI later) → pacstrap + `rot-install` system steps → systemd-boot (UEFI) / GRUB (BIOS) |
+| x86_64 PC (UEFI; BIOS for Erase only) | archiso live ISO (`ci/rot-dev.py iso`, overlay on releng) | boot ISO → `rot-install` (TUI; GUI later) → pacstrap + `rot-install` system steps → systemd-boot (UEFI) / GRUB (BIOS) |
 | Generic ARM64 (UEFI or U-Boot) | Arch Linux ARM base + Rot repo | UEFI boards use the same `rot-install` flow with the `kernel-arm64` group; DeviceTree/U-Boot boards install ALARM's board image first, then `rot profile apply` |
 | Apple Silicon (M1/M2 families) | **upstream asahi-installer** with Rot's own `installer_data.json` | run from macOS (`curl … \| sh`, the Asahi way): it resizes APFS from macOS, installs m1n1 + U-Boot and the stub/ESP, then lays down a Rot root image (pacstrap from asahi-alarm + ALARM + Rot repos, built in an aarch64 VM). First boot runs `rot-install --firstboot` (user, locale, profile, groups). Rot never mutates APFS from Linux; storage mode `AppleFree` only fills space the Asahi installer left. |
 
@@ -344,7 +344,7 @@ example config and the `rot` Wayland session). Profiles are not
 metapackages: `rot catalog resolve <profile>` produces the package list
 for pacstrap/the installer, so every package stays individually removable.
 Installing themes never pulls the compositor; removing Rot packages
-leaves a conventional Arch system. `ci/build-packages.sh` builds the
+leaves a conventional Arch system. `ci/rot-dev.py packages` builds the
 release PKGBUILDs from `git archive HEAD`, unprivileged.
 
 ## Status
@@ -371,7 +371,7 @@ hardware-verified → release-ready. Only claim what is recorded here.
 ### Gaps
 
 Every `ROT-GAP(<id>)` marker in the code has a row here, and every row has
-at least one marker (checked by `ci/rot-dev check-gaps`).
+at least one marker (checked by `ci/rot-dev.py check-gaps`).
 
 | Id | Component | Missing |
 |---|---|---|

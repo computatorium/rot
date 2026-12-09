@@ -1,5 +1,5 @@
 # Rot live ISO: an overlay on archiso's own `releng` profile, which
-# ci/build-iso.sh copies from the installed archiso package at build time,
+# `ci/rot-dev.py iso` copies from the installed archiso package at build time,
 # so boot configuration follows upstream archiso.
 
 iso_name = "rot"

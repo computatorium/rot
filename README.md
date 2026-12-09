@@ -30,18 +30,20 @@ native UI toolkit and application suite, the Rot package repository.
 
 ```sh
 cargo build --release -p rot          # the CLI
-ci/build-packages.sh                  # Arch packages from HEAD (unprivileged)
-sudo ci/build-iso.sh                  # live ISO (needs archiso; builds as root)
+ci/rot-dev.py packages                # Arch packages from HEAD (unprivileged)
+sudo ci/rot-dev.py iso                 # live ISO (needs archiso; builds as root)
+ci/rot-dev.py vm up && ci/rot-dev.py vm install   # disposable test VM
 ```
 
 Checks run by CI: `cargo fmt --check`, `cargo clippy -D warnings`,
-`cargo test`, `mypy --strict ci/*.py`, `shellcheck`, `actionlint`, and
-`ci/check-catalog.py` against the live repositories.
+`cargo test`, `mypy --strict ci/*.py`, `actionlint`, and
+`ci/rot-dev.py check-catalog` against the live repositories and
+`ci/rot-dev.py check-gaps`.
 
 ## Try the CLI on Arch
 
 ```sh
-ci/build-packages.sh && sudo pacman -U target/pkg/rot/rot-{cli,data,branding}-*.pkg.tar.zst
+ci/rot-dev.py packages && sudo pacman -U target/pkg/rot/rot-{cli,data,branding}-*.pkg.tar.zst
 rot status && rot doctor && rot hardware
 ```
 

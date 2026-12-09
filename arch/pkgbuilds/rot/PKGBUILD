@@ -5,7 +5,7 @@
 #   rot-data      package catalog, palettes and theme templates
 #   rot-branding  logos and artwork
 #   rot-wm        the Rot Wayland compositor and its session
-# Local builds: ci/build-packages.sh (uses `git archive`, same PKGBUILD).
+# Local builds: ci/rot-dev.py packages (uses `git archive`, same PKGBUILD).
 
 pkgbase=rot
 pkgname=(rot-cli rot-data rot-branding rot-defaults rot-wm)

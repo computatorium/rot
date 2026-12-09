@@ -16,14 +16,14 @@ jobs:
     timeout-minutes: 30
     container: archlinux:base-devel
     steps:
-      - run: pacman -Syu --noconfirm --needed git cargo
+      - run: pacman -Syu --noconfirm --needed git cargo python
       - uses: actions/checkout@v4
       - name: makepkg as an unprivileged user
         run: |
           useradd -m builder
           git config --global --add safe.directory "$PWD"
           chown -R builder "$PWD"
-          su builder -c "git config --global --add safe.directory '$PWD' && ci/build-packages.sh --noconfirm"
+          su builder -c "git config --global --add safe.directory '$PWD' && ci/rot-dev.py packages --noconfirm"
       - uses: actions/upload-artifact@v4
         with:
           name: packages

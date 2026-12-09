@@ -38,5 +38,5 @@ jobs:
       - name: Scripts and workflows
         run: |
           pipx run mypy --strict ci/*.py
-          shellcheck ci/*.sh
+          python3 -I ci/rot-dev.py check-gaps
           docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:latest -color
