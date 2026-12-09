@@ -21,13 +21,14 @@ use std::ops::Range;
 use rot_text::{Align, TextLayout, TextStyle, TextSystem};
 use rot_theme::Rgba;
 
+use crate::edit::Step;
 use crate::geom::{Bounds, PxRect, px, snap};
 use crate::popup::{PopupResult, PopupSpec, WidgetPopup};
 use crate::scrollbar::{self, Part, Thumb};
 use crate::theme::{Edge, LookOverride, Tone};
 use crate::widget::{
-    Access, BUTTON_LEFT, BUTTON_RIGHT, CellAccess, CursorShape, Cx, Event, HeaderAccess, Input,
-    Key, KeyPress, PaintCx, Point, Role, RowAccess, TableAccess, Widget,
+    Access, BUTTON_LEFT, BUTTON_RIGHT, CellAccess, CursorShape, Cx, EditCmd, Event, HeaderAccess,
+    Input, Key, KeyPress, PaintCx, Point, Request, Role, RowAccess, TableAccess, Widget,
 };
 use crate::widgets::menu::{Menu, MenuPanel};
 
@@ -349,6 +350,11 @@ pub struct Column {
     /// Tabular numerals (and right alignment by default).
     pub numeric: bool,
     pub visible: bool,
+    /// Cells can be edited in place (F2, [`Table::begin_edit`]).
+    pub editable: bool,
+    /// Editing starts with the text before the last `.` selected (file
+    /// names); the whole text otherwise.
+    pub edit_stem: bool,
 }
 
 impl Column {
@@ -363,6 +369,8 @@ impl Column {
             sortable: false,
             numeric: false,
             visible: true,
+            editable: false,
+            edit_stem: false,
         }
     }
     pub fn width(mut self, w: f32) -> Column {
@@ -378,21 +386,29 @@ impl Column {
         self.align = a;
         self
     }
-    pub fn numeric(mut self) -> Column {
-        self.numeric = true;
-        self.align = Align::End;
+    /// Tabular numerals, right aligned.
+    pub fn numeric(mut self, n: bool) -> Column {
+        self.numeric = n;
+        self.align = if n { Align::End } else { Align::Start };
         self
     }
-    pub fn sortable(mut self) -> Column {
-        self.sortable = true;
+    pub fn sortable(mut self, s: bool) -> Column {
+        self.sortable = s;
         self
     }
-    pub fn fixed(mut self) -> Column {
-        self.resizable = false;
+    pub fn resizable(mut self, r: bool) -> Column {
+        self.resizable = r;
         self
     }
-    pub fn hidden(mut self) -> Column {
-        self.visible = false;
+    pub fn visible(mut self, v: bool) -> Column {
+        self.visible = v;
+        self
+    }
+    /// Editable in place; `stem`: start with the name before the last `.`
+    /// selected (file names).
+    pub fn editable(mut self, e: bool, stem: bool) -> Column {
+        self.editable = e;
+        self.edit_stem = stem;
         self
     }
 }
@@ -556,6 +572,19 @@ pub struct Table<M: TableModel> {
     vbar: Option<(PxRect, Thumb)>,
     hbar: Option<(PxRect, Thumb)>,
     context: Option<Menu>,
+    editing: Option<CellEdit>,
+}
+
+/// An in-place edit of one cell (rename): the editing model, the text it
+/// started from and the shaped text while visible.
+struct CellEdit {
+    key: u64,
+    col: usize,
+    edit: crate::edit::TextEdit,
+    original: String,
+    layout: Option<TextLayout>,
+    /// Text origin of the last paint (logical), for clicks.
+    origin: (f32, f32),
 }
 
 impl<M: TableModel> Table<M> {
@@ -586,6 +615,7 @@ impl<M: TableModel> Table<M> {
             vbar: None,
             hbar: None,
             context: None,
+            editing: None,
         }
     }
 
@@ -1090,10 +1120,258 @@ impl<M: TableModel> Table<M> {
         (ox, oy) != (self.offset_x, self.offset_y)
     }
 
+    /// Start editing cell `(key, column)` in place (Rename). False if the
+    /// row or a visible editable column is missing. Enter or focus-out
+    /// commits ([`Event::CellEdited`] when the text changed), Esc cancels.
+    pub fn begin_edit(&mut self, key: u64, column: usize) -> bool {
+        let Some(row) = self.model.row_of_key(key) else {
+            return false;
+        };
+        let Some(c) = self.columns.get(column).filter(|c| c.visible && c.editable) else {
+            return false;
+        };
+        let text = self.model.cell(row, column).text;
+        let mut edit = crate::edit::TextEdit::new(text.clone());
+        match text.rfind('.').filter(|i| c.edit_stem && *i > 0) {
+            Some(i) => edit.select(0..i),
+            None => edit.select_all(),
+        }
+        self.editing = Some(CellEdit {
+            key,
+            col: column,
+            edit,
+            original: text,
+            layout: None,
+            origin: (0.0, 0.0),
+        });
+        self.ensure_visible(row);
+        true
+    }
+
+    /// The cell being edited, if any.
+    pub fn editing(&self) -> Option<(u64, usize)> {
+        self.editing.as_ref().map(|e| (e.key, e.col))
+    }
+
+    /// End an edit: `commit` reports a changed text as
+    /// [`Event::CellEdited`].
+    fn end_edit(&mut self, cx: &mut Cx<'_>, commit: bool) {
+        let Some(e) = self.editing.take() else { return };
+        if commit && e.edit.text() != e.original {
+            cx.emit(Event::CellEdited(
+                cx.id,
+                e.key,
+                e.col,
+                e.edit.text().to_string(),
+            ));
+        }
+        cx.repaint();
+    }
+
+    fn edit_input(&mut self, cx: &mut Cx<'_>, ev: &Input) -> Option<bool> {
+        let (key, col) = self.editing()?;
+        let cell = self
+            .model
+            .row_of_key(key)
+            .and_then(|r| self.cell_bounds(r, col));
+        let e = self.editing.as_mut()?;
+        let changed = |e: &mut CellEdit| e.layout = None;
+        match ev {
+            Input::Key(k) => {
+                if let Some(c) = cx.edit_command(k) {
+                    match c {
+                        EditCmd::Copy | EditCmd::Cut if e.edit.has_selection() => {
+                            cx.request(Request::SetClipboard(
+                                e.edit.selected_text().to_string().into(),
+                            ));
+                            if c == EditCmd::Cut {
+                                e.edit.cut();
+                            }
+                        }
+                        EditCmd::Copy | EditCmd::Cut => {}
+                        EditCmd::Paste => cx.request(Request::Paste {
+                            target: cx.id,
+                            primary: false,
+                        }),
+                        EditCmd::SelectAll => e.edit.select_all(),
+                        EditCmd::Undo => {
+                            e.edit.undo();
+                        }
+                        EditCmd::Redo => {
+                            e.edit.redo();
+                        }
+                    }
+                    changed(e);
+                    cx.repaint();
+                    return Some(true);
+                }
+                let m = k.mods;
+                let ext = m.shift;
+                match k.key {
+                    Key::Enter => self.end_edit(cx, true),
+                    Key::Escape => self.end_edit(cx, false),
+                    Key::Tab => return Some(false),
+                    Key::Left if m.ctrl => e.edit.step(Step::PrevWord, ext),
+                    Key::Right if m.ctrl => e.edit.step(Step::NextWord, ext),
+                    Key::Left => e.edit.step(Step::PrevGrapheme, ext),
+                    Key::Right => e.edit.step(Step::NextGrapheme, ext),
+                    Key::Home => e.edit.step(Step::Start, ext),
+                    Key::End => e.edit.step(Step::End, ext),
+                    Key::Backspace => {
+                        e.edit.backspace(m.ctrl);
+                    }
+                    Key::Delete => {
+                        e.edit.delete(m.ctrl);
+                    }
+                    _ => {
+                        if let Some(t) = k.text.as_deref().filter(|t| {
+                            !m.ctrl && !m.alt && !t.is_empty() && !t.chars().any(char::is_control)
+                        }) {
+                            e.edit.insert(t);
+                        }
+                    }
+                }
+                if let Some(e) = self.editing.as_mut() {
+                    changed(e);
+                }
+                cx.repaint();
+                Some(true)
+            }
+            Input::Paste(t) => {
+                let clean: String = t.chars().filter(|c| !c.is_control()).collect();
+                e.edit.paste(&clean);
+                changed(e);
+                cx.repaint();
+                Some(true)
+            }
+            Input::Press { x, y, .. } => {
+                let inside = cell.is_some_and(|b| b.contains(*x, *y));
+                if inside {
+                    if let Some(l) = &e.layout {
+                        let i = l.hit(x - e.origin.0, y - e.origin.1);
+                        e.edit.set_caret(i, cx.mods.shift);
+                    }
+                    cx.repaint();
+                    return Some(true);
+                }
+                // A click elsewhere commits, then acts as usual.
+                self.end_edit(cx, true);
+                None
+            }
+            Input::Scroll { .. } | Input::FocusOut => {
+                self.end_edit(cx, true);
+                None
+            }
+            Input::Release { .. } | Input::PointerMove { .. } => {
+                let inside = cell.is_some_and(
+                    |b| matches!(ev, Input::PointerMove { x, y } if b.contains(*x, *y)),
+                );
+                inside.then_some(false)
+            }
+            _ => None,
+        }
+    }
+
+    /// Logical bounds of a visible cell.
+    fn cell_bounds(&self, row: usize, col: usize) -> Option<Bounds> {
+        let (_, x0, x1) = self.col_spans().into_iter().find(|(c, ..)| *c == col)?;
+        let (top, bot) = (self.row_edge(row), self.row_edge(row + 1));
+        Some(Bounds::new(
+            x0.max(self.geo.body.x0),
+            top.max(self.geo.body.y0),
+            x1.min(self.geo.body.x1),
+            bot.min(self.geo.body.y1),
+        ))
+        .filter(|b| b.w() > 0.0 && b.h() > 0.0)
+    }
+
+    /// Draw the edit box over its cell: the input look, the text, the
+    /// selection inverted and the caret.
+    fn paint_edit(&mut self, cx: &mut PaintCx<'_, '_>) {
+        let Some(row) = self
+            .editing
+            .as_ref()
+            .and_then(|e| self.model.row_of_key(e.key))
+        else {
+            return;
+        };
+        let Some(col) = self.editing.as_ref().map(|e| e.col) else {
+            return;
+        };
+        let Some(b) = self.cell_bounds(row, col) else {
+            return;
+        };
+        let s = cx.scale;
+        let look = cx.look(&cx.theme.input);
+        let clip = cx.painter.clip();
+        let bp = snap(b, s).intersect(&clip);
+        if bp.is_empty() {
+            return;
+        }
+        cx.painter.set_clip(bp);
+        let bp = snap(b, s);
+        if let Some(bg) = look.bg {
+            cx.painter.fill(bp, bg);
+        }
+        let fw = cx.line(cx.theme.metrics.border);
+        cx.painter.frame(bp, fw, look.focus);
+        let st = cx.theme.text_style(&look);
+        let Some(e) = self.editing.as_mut() else {
+            return;
+        };
+        if e.layout.as_ref().is_none_or(|l| l.scale() != s) {
+            e.layout = Some(cx.text.layout(e.edit.text(), &st, None, s));
+        }
+        let Some(l) = e.layout.as_ref() else { return };
+        let pad = look.pad_x.max(1.0);
+        let caret = l.caret(e.edit.caret().min(l.text_len()));
+        let inner_w = (b.w() - 2.0 * pad).max(1.0);
+        let scroll = (caret.x - inner_w + 1.0).max(0.0);
+        let ox = b.x0 + pad - scroll;
+        let oy = b.y0 + ((b.h() - l.height()) / 2.0 * s).round() / s;
+        e.origin = (ox, oy);
+        let (pxo, pyo) = ((ox * s).round(), (oy * s).round());
+        let inner = bp.inset(fw).intersect(&clip);
+        cx.painter.set_clip(inner);
+        cx.painter.text(cx.text, l, pxo, pyo, look.fg);
+        for r in l.selection_rects(e.edit.selection()) {
+            let rp = snap(
+                Bounds::new(ox + r.x, oy + r.y, ox + r.x + r.w, oy + r.y + r.h),
+                s,
+            )
+            .intersect(&inner);
+            if rp.is_empty() {
+                continue;
+            }
+            cx.painter.set_clip(rp);
+            cx.painter.fill(rp, look.selection);
+            cx.painter.text(cx.text, l, pxo, pyo, look.selection_text);
+        }
+        cx.painter.set_clip(inner);
+        if !e.edit.has_selection() {
+            let x = ((ox + caret.x) * s).round() as i32;
+            let y0 = ((oy + caret.y) * s).round() as i32;
+            let y1 = ((oy + caret.y + caret.h) * s).round() as i32;
+            cx.painter
+                .fill(PxRect::new(x, y0, x + cx.line(1.0), y1), look.fg);
+        }
+        cx.painter.set_clip(clip);
+    }
+
     fn key_input(&mut self, cx: &mut Cx<'_>, k: &KeyPress) -> bool {
         let n = self.model.len();
         let (ctrl, shift) = (k.mods.ctrl, k.mods.shift);
         if k.mods.alt || k.mods.logo {
+            return false;
+        }
+        if k.key == Key::F(2) && !ctrl && !shift {
+            let col = self.columns.iter().position(|c| c.visible && c.editable);
+            if let (Some(c), Some(r)) = (col, self.cursor_row()) {
+                let key = self.model.key(r);
+                self.begin_edit(key, c);
+                cx.repaint();
+                return true;
+            }
             return false;
         }
         let printable = k
@@ -1467,6 +1745,7 @@ impl<M: TableModel> Widget for Table<M> {
             }
         }
         cx.painter.set_clip(clip);
+        self.paint_edit(cx);
         // Scrollbars.
         self.vbar = None;
         self.hbar = None;
@@ -1528,6 +1807,9 @@ impl<M: TableModel> Widget for Table<M> {
     fn input(&mut self, cx: &mut Cx<'_>, ev: &Input) -> bool {
         let overlay = cx.look(&cx.theme.scrollbar).overlay;
         self.sync(cx.bounds, cx.theme, overlay);
+        if let Some(used) = self.edit_input(cx, ev) {
+            return used;
+        }
         match ev {
             Input::Popup(PopupResult::Chosen(path)) => {
                 if let Some(cmd) = self.context.as_mut().and_then(|m| m.activate(path)) {

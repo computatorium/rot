@@ -34,8 +34,8 @@ fn names(n: usize) -> Rows {
 
 fn cols() -> Vec<Column> {
     vec![
-        Column::new("Name").width(120.0).sortable(),
-        Column::new("Size").width(80.0).numeric(),
+        Column::new("Name").width(120.0).sortable(true),
+        Column::new("Size").width(80.0).numeric(true),
     ]
 }
 
@@ -748,4 +748,49 @@ fn visibility_changes_are_events_once() {
     ui.set_visible(false);
     ui.set_visible(false);
     assert_eq!(events(&mut ui), vec![Event::Visible(false)]);
+}
+
+#[test]
+fn inline_rename_commits_on_enter_and_cancels_on_escape() {
+    for scale in [1.0, 1.5] {
+        let columns = vec![
+            Column::new("Name").width(160.0).editable(true, true),
+            Column::new("Size").width(80.0).numeric(true),
+        ];
+        let rows = Rows(vec![(7, "photo.jpg".into(), 1), (9, "notes.txt".into(), 2)]);
+        let (mut ui, t) = table_ui(scale, Table::new(columns, rows));
+        ui.set_focus(Some(t.id()));
+        ui.key(KeyPress::new(Key::Down));
+        let _ = events(&mut ui);
+        // F2 edits the cursor row's editable column with the stem selected.
+        ui.key(KeyPress::new(Key::F(2)));
+        assert_eq!(ui.get(t).unwrap().editing(), Some((7, 0)));
+        let mut f = Frame::new(&ui);
+        f.paint(&mut ui);
+        // The edit box: focus frame on the cell's left edge, the stem
+        // inverted next to it.
+        let th = ui.theme().clone();
+        let b = ui.bounds(t).unwrap();
+        let ch = th.metrics.control_h;
+        let py = px(row_y(b, ch, 0), scale);
+        let fx = px(b.x0, scale);
+        assert_eq!(f.px(fx, py), th.input.focus, "scale {scale}");
+        let sel = (fx + 1..fx + px(40.0, scale)).any(|x| f.px(x, py) == th.input.selection);
+        assert!(sel, "stem selected at scale {scale}");
+        // Typing replaces the stem; Enter commits with the extension kept.
+        ui.key(KeyPress::text("cat"));
+        ui.key(KeyPress::new(Key::Enter));
+        assert_eq!(
+            events(&mut ui),
+            vec![Event::CellEdited(t.id(), 7, 0, "cat.jpg".into())]
+        );
+        assert_eq!(ui.get(t).unwrap().editing(), None);
+        // Esc cancels without an event.
+        assert!(ui.update(t, |w| w.begin_edit(9, 0)));
+        ui.key(KeyPress::text("x"));
+        ui.key(KeyPress::new(Key::Escape));
+        assert!(events(&mut ui).is_empty());
+        // Columns that are not editable refuse.
+        assert!(!ui.update(t, |w| w.begin_edit(9, 1)));
+    }
 }

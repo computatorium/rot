@@ -720,7 +720,7 @@ at least one marker (checked by `ci/rot-dev.py check-gaps`).
 | ui-containers | rot-ui | tabs, stack/pages, split pane, docking, group box, expander |
 | ui-dialogs | rot-ui | no portal-backed file/colour/font pickers |
 | ui-inputs | rot-ui | stand-alone search field, range (two-thumb slider), date/time, colour, font and file pickers (portal), key-binding capture |
-| ui-data-views | rot-ui | icon grid, breadcrumbs, editable table cells and drag-reordering of columns (the virtualized `Table` and `Tree` are built) |
+| ui-data-views | rot-ui | icon grid, breadcrumbs and drag-reordering of columns (`Table` and `Tree` are built, with in-place cell editing) |
 | ui-feedback | rot-ui | progress, level meters, sparklines/charts, notifications, banners, empty/error states |
 | ui-rich-text | rot-ui | multi-line editor, find/replace, rich text view, code editor, image view, custom canvas |
 | ui-dnd | rot-ui | drag and drop as source or target |

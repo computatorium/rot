@@ -14,7 +14,7 @@
 //! containers do not.
 //! ROT-GAP(ui-inputs): search field, range (two-thumb slider), date/time,
 //! colour, font and file pickers (portal), key-binding capture.
-//! ROT-GAP(ui-data-views): icon grid, breadcrumbs, editable table cells
+//! ROT-GAP(ui-data-views): icon grid, breadcrumbs, column drag-reordering
 //! (the virtualized `Table` and `Tree` are built).
 //! ROT-GAP(ui-feedback): progress (determinate/indeterminate), level
 //! meters, sparklines/charts, notifications, inline banners, empty/error
