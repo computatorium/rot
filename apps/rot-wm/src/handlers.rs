@@ -286,13 +286,7 @@ impl ShmHandler for Rot {
 
 impl DmabufHandler for Rot {
     fn dmabuf_state(&mut self) -> &mut DmabufState {
-        // The global is only created together with the state.
-        &mut self
-            .c
-            .dmabuf
-            .as_mut()
-            .expect("dmabuf global without state")
-            .0
+        &mut self.c.dmabuf
     }
 
     fn dmabuf_imported(

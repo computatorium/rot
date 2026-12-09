@@ -338,6 +338,7 @@ impl Validated {
     }
 
     /// The compiled-in defaults (always valid; guarded by a test).
+    #[allow(clippy::panic)] // compiled-in data; `defaults_validate_and_bind_the_documented_keys` checks it
     pub fn defaults() -> Validated {
         from_layers(&[]).unwrap_or_else(|e| panic!("built-in wm.toml is invalid: {}", e.join("; ")))
     }

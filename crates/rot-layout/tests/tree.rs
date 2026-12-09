@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // tests
+
 use rot_layout::{ContainerKind, Dir, Node, Orient, Rect, Tree, TreeParams, WindowId};
 
 const AREA: Rect = Rect::new(0.0, 0.0, 1200.0, 600.0);

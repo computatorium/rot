@@ -11,7 +11,7 @@ use smithay::output::{Mode, Output, PhysicalProperties, Subpixel};
 use smithay::reexports::calloop::EventLoop;
 use smithay::reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback;
 use smithay::utils::Transform;
-use smithay::wayland::dmabuf::{DmabufFeedbackBuilder, DmabufState};
+use smithay::wayland::dmabuf::DmabufFeedbackBuilder;
 use smithay::wayland::presentation::Refresh;
 use tracing::{info, warn};
 
@@ -79,7 +79,7 @@ pub fn init(
     rot.c.capture.dma = node.map(|n| {
         crate::capture::dma_constraints(n, renderer.egl_context().dmabuf_render_formats())
     });
-    let mut dmabuf_state = DmabufState::new();
+    let dmabuf_state = &mut rot.c.dmabuf;
     let global = match node.and_then(|n| {
         DmabufFeedbackBuilder::new(n.dev_id(), formats.clone())
             .build()
@@ -91,7 +91,7 @@ pub fn init(
             dmabuf_state.create_global::<Rot>(&rot.c.dh, formats)
         }
     };
-    rot.c.dmabuf = Some((dmabuf_state, global));
+    rot.c.dmabuf_global = Some(global);
 
     rot.add_output(output.clone());
 

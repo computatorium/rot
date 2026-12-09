@@ -84,6 +84,9 @@ pub fn x11_kind(ty: Option<WmWindowType>, modal: bool, fixed_size: bool) -> X11C
     X11Class::Managed(kind)
 }
 
+/// Window managers of exited XWayland servers kept for late callbacks.
+const RETIRED_WMS: usize = 2;
+
 /// Consecutive failed starts after which XWayland is given up.
 const MAX_FAILED_STARTS: u32 = 3;
 
@@ -428,7 +431,14 @@ impl Rot {
 
     /// XWayland went away: forget its windows, maybe restart it.
     fn xwayland_lost(&mut self) {
-        self.c.xwm = None;
+        // Keep the dead window manager a while: clipboard transfers still
+        // in flight call back into it (by id) after the disconnect.
+        if let Some(old) = self.c.xwm.take() {
+            if self.c.xwm_retired.len() == RETIRED_WMS {
+                self.c.xwm_retired.remove(0);
+            }
+            self.c.xwm_retired.push(old);
+        }
         self.c.x_display = None;
         self.c.xwayland_running = false;
         self.c.x11_or.clear();
@@ -487,12 +497,21 @@ impl XWaylandKeyboardGrabHandler for Rot {
 }
 
 impl XwmHandler for Rot {
-    fn xwm_state(&mut self, _xwm: XwmId) -> &mut X11Wm {
-        // Smithay only calls this for the running window manager.
-        self.c
-            .xwm
-            .as_mut()
-            .expect("X11 event without a running X11 window manager")
+    fn xwm_state(&mut self, xwm: XwmId) -> &mut X11Wm {
+        let c = &mut self.c;
+        let current = c.xwm.as_ref().is_some_and(|w| w.id() == xwm);
+        let retired = c.xwm_retired.iter().position(|w| w.id() == xwm);
+        match (current, retired) {
+            (false, Some(i)) => &mut c.xwm_retired[i],
+            _ => {
+                #[allow(clippy::expect_used)]
+                // Smithay calls this only from sources of a window manager Rot keeps (current or retired)
+                c.xwm
+                    .as_mut()
+                    .or(c.xwm_retired.last_mut())
+                    .expect("X11 callback with no window manager ever started")
+            }
+        }
     }
 
     fn new_window(&mut self, _xwm: XwmId, _window: X11Surface) {}
@@ -556,10 +575,10 @@ impl XwmHandler for Rot {
                 g.loc.y = y;
             }
             if let Some(w) = w {
-                g.size.w = w as i32;
+                g.size.w = i32::try_from(w).unwrap_or(i32::MAX);
             }
             if let Some(h) = h {
-                g.size.h = h as i32;
+                g.size.h = i32::try_from(h).unwrap_or(i32::MAX);
             }
             let _ = window.configure(g);
             return;

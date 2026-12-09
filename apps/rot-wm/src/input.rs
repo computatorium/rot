@@ -636,29 +636,13 @@ impl Rot {
 
     /// Clamp a point into the union of outputs.
     fn clamp(&self, p: Point<f64, Logical>) -> Point<f64, Logical> {
-        let geos: Vec<_> = self
-            .c
-            .space
-            .outputs()
-            .filter_map(|o| self.c.space.output_geometry(o))
-            .collect();
-        if geos.is_empty() || geos.iter().any(|g| g.to_f64().contains(p)) {
-            return p;
-        }
-        // Nearest point on any output.
-        geos.iter()
-            .map(|g| {
-                let g = g.to_f64();
-                let x = p.x.clamp(g.loc.x, g.loc.x + g.size.w - 1.0);
-                let y = p.y.clamp(g.loc.y, g.loc.y + g.size.h - 1.0);
-                Point::from((x, y))
-            })
-            .min_by(|a, b| {
-                let da = (a.x - p.x).powi(2) + (a.y - p.y).powi(2);
-                let db = (b.x - p.x).powi(2) + (b.y - p.y).powi(2);
-                da.total_cmp(&db)
-            })
-            .unwrap_or(p)
+        clamp_to_outputs(
+            p,
+            self.c
+                .space
+                .outputs()
+                .filter_map(|o| self.c.space.output_geometry(o)),
+        )
     }
 
     fn on_motion<I: InputBackend>(&mut self, event: I::PointerMotionEvent) {
@@ -1173,6 +1157,28 @@ impl PointerGrab<Rot> for FloatGrab {
     fn unset(&mut self, _data: &mut Rot) {}
 }
 
+/// `p` if it is on an output, else the nearest point on one (no outputs:
+/// `p`). Allocation-free: runs for every pointer motion.
+fn clamp_to_outputs(
+    p: Point<f64, Logical>,
+    outputs: impl Iterator<Item = smithay::utils::Rectangle<i32, Logical>>,
+) -> Point<f64, Logical> {
+    let mut best: Option<(f64, Point<f64, Logical>)> = None;
+    for g in outputs {
+        let g = g.to_f64();
+        if g.contains(p) {
+            return p;
+        }
+        let x = p.x.clamp(g.loc.x, g.loc.x + (g.size.w - 1.0).max(0.0));
+        let y = p.y.clamp(g.loc.y, g.loc.y + (g.size.h - 1.0).max(0.0));
+        let d = (x - p.x).powi(2) + (y - p.y).powi(2);
+        if best.is_none_or(|(bd, _)| d < bd) {
+            best = Some((d, Point::from((x, y))));
+        }
+    }
+    best.map_or(p, |(_, q)| q)
+}
+
 /// The tablet axes that changed in this event.
 fn axis_frame<I: InputBackend, E: TabletToolEvent<I>>(e: &E) -> tablet::tool::AxisFrame {
     tablet::tool::AxisFrame {
@@ -1184,5 +1190,38 @@ fn axis_frame<I: InputBackend, E: TabletToolEvent<I>>(e: &E) -> tablet::tool::Ax
         wheel: e
             .wheel_has_changed()
             .then(|| (e.wheel_delta(), e.wheel_delta_discrete())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use smithay::utils::Rectangle;
+
+    #[test]
+    fn pointer_stays_on_outputs() {
+        let a = Rectangle::<i32, Logical>::new((0, 0).into(), (100, 100).into());
+        let b = Rectangle::<i32, Logical>::new((100, 20).into(), (50, 50).into());
+        let p = |x, y| Point::<f64, Logical>::from((x, y));
+        assert_eq!(
+            clamp_to_outputs(p(50.0, 50.0), [a, b].into_iter()),
+            p(50.0, 50.0)
+        );
+        assert_eq!(
+            clamp_to_outputs(p(-5.0, 50.0), [a, b].into_iter()),
+            p(0.0, 50.0)
+        );
+        // Below b, nearer to b than to a.
+        assert_eq!(
+            clamp_to_outputs(p(140.0, 90.0), [a, b].into_iter()),
+            p(140.0, 69.0)
+        );
+        // A zero-size output must not panic.
+        let z = Rectangle::<i32, Logical>::new((0, 0).into(), (0, 0).into());
+        assert_eq!(clamp_to_outputs(p(5.0, 5.0), [z].into_iter()), p(0.0, 0.0));
+        assert_eq!(
+            clamp_to_outputs(p(5.0, 5.0), std::iter::empty()),
+            p(5.0, 5.0)
+        );
     }
 }

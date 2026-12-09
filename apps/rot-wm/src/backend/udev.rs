@@ -61,7 +61,7 @@ use smithay::reexports::wayland_protocols::wp::presentation_time::server::wp_pre
 use smithay::reexports::wayland_server::backend::GlobalId;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::DeviceFd;
-use smithay::wayland::dmabuf::{DmabufFeedbackBuilder, DmabufState};
+use smithay::wayland::dmabuf::DmabufFeedbackBuilder;
 use smithay::wayland::presentation::Refresh;
 use tracing::{debug, error, info, warn};
 
@@ -487,13 +487,14 @@ fn device_added(rot: &mut Rot, dev: libc::dev_t, path: &Path) -> Result<()> {
             u.primary,
             gles.egl_context().dmabuf_render_formats(),
         ));
-        if c.dmabuf.is_none() {
+        if c.dmabuf_global.is_none() {
             let fb = DmabufFeedbackBuilder::new(u.primary.dev_id(), r.dmabuf_formats())
                 .build()
                 .context("dmabuf feedback")?;
-            let mut st = DmabufState::new();
-            let global = st.create_global_with_default_feedback::<Rot>(&c.dh, &fb);
-            c.dmabuf = Some((st, global));
+            c.dmabuf_global = Some(
+                c.dmabuf
+                    .create_global_with_default_feedback::<Rot>(&c.dh, &fb),
+            );
         }
         if c.syncobj.is_none() && smithay::wayland::drm_syncobj::supports_syncobj_eventfd(&fd) {
             c.syncobj = Some(smithay::wayland::drm_syncobj::DrmSyncobjState::new::<Rot>(
