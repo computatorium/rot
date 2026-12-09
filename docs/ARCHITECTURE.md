@@ -40,7 +40,9 @@ firmware extraction, FEX/muvm gaming).
 ## Conventions (every Rot component)
 
 Rot's compositor, shell, toolkit, applications and CLI behave as one
-system. New code follows these; deviations need a recorded reason.
+system. New code follows these; deviations need a recorded reason. The
+detailed rules for look, layout, wording and terminal output (spacing and
+type scales, window and dialog anatomy, CLI style) are `docs/DESIGN.md`.
 
 - **Keys.** `Super` belongs to the compositor (window, tag, output and
   session actions; Sway/i3 conventions). Applications use the standard
@@ -221,7 +223,9 @@ semantic roles every consumer reads: `background surface raised sunken
 text muted separator unfocused focused accent selection selection_text
 urgent urgent_text warning warning_text success success_text info
 info_text bevel_light bevel_dark` + `ansi[16]` + typography (`font`,
-`mono_font`, `size`) + density and motion parameters. Selection defaults to
+`mono_font`, `size`; the type scale `TextRole` with `Typography::size/weight`,
+two weights 400/600) + density (`Spacing`, a 4 px grid at normal; `radius`
+is 0) and motion parameters. Selection defaults to
 monochrome inversion; the accent (muted cherry blossom) marks focus only.
 Templates use `@role@` substitution (camelCase, `hexRole` = without `#`).
 
