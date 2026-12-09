@@ -477,9 +477,9 @@ fn parse_function(name: &str, args: &str) -> Option<Rgba> {
         .split(|c: char| c == ',' || c == '/' || c.is_whitespace())
         .filter(|t| !t.is_empty())
         .collect();
-    if !(3..=4).contains(&toks.len()) {
+    let (&[t0, t1, t2] | &[t0, t1, t2, _]) = toks.as_slice() else {
         return None;
-    }
+    };
     let alpha = match toks.get(3) {
         Some(t) => quant(component(t, 1.0)?),
         None => 255,
@@ -487,32 +487,32 @@ fn parse_function(name: &str, args: &str) -> Option<Rgba> {
     let c = match name {
         "rgb" | "rgba" => {
             let ch = |t: &str| component(t, 255.0).map(|v| v.round().clamp(0.0, 255.0) as u8);
-            Rgba::rgb(ch(toks[0])?, ch(toks[1])?, ch(toks[2])?)
+            Rgba::rgb(ch(t0)?, ch(t1)?, ch(t2)?)
         }
         "hsl" | "hsla" => Rgba::from_hsl(Hsl {
-            h: angle(toks[0])?,
-            s: percent(toks[1])?,
-            l: percent(toks[2])?,
+            h: angle(t0)?,
+            s: percent(t1)?,
+            l: percent(t2)?,
         }),
         "hsv" | "hsva" => Rgba::from_hsv(Hsv {
-            h: angle(toks[0])?,
-            s: percent(toks[1])?,
-            v: percent(toks[2])?,
+            h: angle(t0)?,
+            s: percent(t1)?,
+            v: percent(t2)?,
         }),
         "oklab" => Rgba::from_oklab(Oklab {
-            l: component(toks[0], 1.0)?.clamp(0.0, 1.0),
-            a: component(toks[1], 0.4)?,
-            b: component(toks[2], 0.4)?,
+            l: component(t0, 1.0)?.clamp(0.0, 1.0),
+            a: component(t1, 0.4)?,
+            b: component(t2, 0.4)?,
         }),
         "oklch" => Rgba::from_oklch(Oklch {
-            l: component(toks[0], 1.0)?.clamp(0.0, 1.0),
-            c: component(toks[1], 0.4)?.max(0.0),
-            h: angle(toks[2])?,
+            l: component(t0, 1.0)?.clamp(0.0, 1.0),
+            c: component(t1, 0.4)?.max(0.0),
+            h: angle(t2)?,
         }),
         "lab" => Rgba::from_lab(Lab {
-            l: component(toks[0], 100.0)?.clamp(0.0, 100.0),
-            a: component(toks[1], 125.0)?,
-            b: component(toks[2], 125.0)?,
+            l: component(t0, 100.0)?.clamp(0.0, 100.0),
+            a: component(t1, 125.0)?,
+            b: component(t2, 125.0)?,
         }),
         _ => return None,
     };

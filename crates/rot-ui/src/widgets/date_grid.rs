@@ -355,7 +355,7 @@ impl DateGrid {
         layouts.entry((text.to_owned(), bold)).or_insert_with(|| {
             let mut l = look.clone();
             if bold {
-                l.weight = 700.0;
+                l.text = rot_theme::TextRole::Strong;
             }
             ts.layout(text, &theme.text_style(&l), None, scale)
         })

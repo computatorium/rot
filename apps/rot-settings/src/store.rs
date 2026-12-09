@@ -369,16 +369,16 @@ mod tests {
         );
         let l = Layers::load(&env, Target::Wm).unwrap();
         assert_eq!(l.effective("general.gaps_inner"), Some(Value::Integer(8)));
-        assert_eq!(l.effective("general.gaps_outer"), Some(Value::Integer(3)));
+        assert_eq!(l.effective("general.gaps_outer"), Some(Value::Integer(4)));
         assert!(l.user("bindings").is_some());
         // Choosing the default again drops the override instead of pinning it.
         assert_eq!(
-            write(&env, Target::Wm, "general.gaps_inner", &Value::Integer(3)),
+            write(&env, Target::Wm, "general.gaps_inner", &Value::Integer(4)),
             Ok(true)
         );
         let l = Layers::load(&env, Target::Wm).unwrap();
         assert_eq!(l.user("general.gaps_inner"), None);
-        assert_eq!(l.effective("general.gaps_inner"), Some(Value::Integer(3)));
+        assert_eq!(l.effective("general.gaps_inner"), Some(Value::Integer(4)));
         assert_eq!(reset(&env, Target::Wm, "general.gaps_inner"), Ok(false));
     }
 

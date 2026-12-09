@@ -48,7 +48,11 @@ impl Weekday {
 
     /// The weekday `i` days after Monday (any integer; wraps).
     pub fn from_index(i: i64) -> Weekday {
-        Weekday::ALL[i.rem_euclid(7) as usize]
+        // rem_euclid(7) is always in 0..7, so the fallback is unreachable.
+        Weekday::ALL
+            .get(i.rem_euclid(7) as usize)
+            .copied()
+            .unwrap_or(Weekday::Monday)
     }
 
     /// The weekday `n` days later (negative: earlier).
@@ -444,11 +448,9 @@ impl Locale {
     }
 
     pub fn weekday_name(&self, w: Weekday, short: bool) -> &str {
-        if short {
-            &self.days_short[w.index()]
-        } else {
-            &self.days[w.index()]
-        }
+        if short { &self.days_short } else { &self.days }
+            .get(w.index())
+            .map_or("", String::as_str)
     }
 
     /// True when the locale writes the time on a 24-hour clock.
@@ -676,7 +678,7 @@ fn fallback_cycle(fallback: &[String], sunday_first: bool) -> impl Iterator<Item
     let n = fallback.len();
     (0..n).map(move |i| {
         let j = if sunday_first { (i + 6) % 7 } else { i };
-        fallback[j].clone()
+        fallback.get(j).cloned().unwrap_or_default()
     })
 }
 
