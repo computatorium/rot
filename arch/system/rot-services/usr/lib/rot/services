@@ -1,0 +1,13 @@
+#!/bin/sh
+mode=$1
+preset=/usr/lib/systemd/system-preset/50-rot.preset
+while read -r verb unit; do
+  systemctl cat -- "$unit" >/dev/null 2>&1 || continue
+  case "$mode:$verb" in
+    enable:enable) systemctl preset --preset-mode=enable-only -- "$unit" ;;
+    enable:disable) systemctl disable -- "$unit" ;;
+    disable:enable) systemctl disable -- "$unit" ;;
+    disable:disable) systemctl enable -- "$unit" ;;
+  esac
+done < "$preset"
+exit 0
