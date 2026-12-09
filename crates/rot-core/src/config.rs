@@ -28,17 +28,11 @@ pub struct Config {
     pub snapshots: Snapshots,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct DesktopConfig {
     /// Session started by the login manager; a catalog desktop id.
     pub session: Option<String>,
-}
-
-impl Default for DesktopConfig {
-    fn default() -> Self {
-        DesktopConfig { session: None }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
