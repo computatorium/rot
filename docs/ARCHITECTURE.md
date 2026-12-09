@@ -140,3 +140,4 @@ hardware-verified → release-ready. Only claim what is recorded here.
 | Component | Level | Notes |
 |---|---|---|
 | rot-sys | compiled | salvaged from the NixOS-era crate |
+| rot-theme | unit-tested | Rgba/WCAG, palettes (`rot`, `rot-contrast`), Base16/24 import (all 386 schemes meet contrast minimums; 11 with a non-subtle base01 get a derived surface), template renderer, all `themes/templates/*.in` render |

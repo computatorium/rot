@@ -4,3 +4,4 @@
 /arch/pkgbuilds/*/*.pkg.tar.*
 /arch/iso/out
 /arch/iso/work
+/.claude/
