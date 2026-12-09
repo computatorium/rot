@@ -2,6 +2,7 @@ use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Read;
+use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
@@ -149,6 +150,8 @@ pub struct ProcSampler {
     last: Option<Instant>,
     round: u64,
     buf: Vec<u8>,
+    names: rot_sys::fsutil::DirNames,
+    path: PathBuf,
 }
 
 fn read_into(path: &std::path::Path, buf: &mut Vec<u8>) -> bool {
@@ -173,6 +176,8 @@ impl ProcSampler {
             last: None,
             round: 0,
             buf: Vec::with_capacity(4096),
+            names: rot_sys::fsutil::DirNames::new(),
+            path: PathBuf::new(),
         }
     }
 
@@ -206,19 +211,23 @@ impl ProcSampler {
         self.round += 1;
         let round = self.round;
         out.clear();
-        let Ok(dir) = fs::read_dir(&self.root) else {
+        if self.names.scan(&self.root).is_err() {
             return;
-        };
-        let mut path = self.root.clone();
+        }
+        let path = &mut self.path;
+        path.as_mut_os_string().clear();
+        path.push(&self.root);
         let mut passwd_stale = false;
-        for e in dir.flatten() {
-            let fname = e.file_name();
-            let Some(pid) = fname.to_str().and_then(|n| n.parse::<u32>().ok()) else {
+        for fname in self.names.iter() {
+            let Some(pid) = std::str::from_utf8(fname)
+                .ok()
+                .and_then(|n| n.parse::<u32>().ok())
+            else {
                 continue;
             };
-            path.push(&fname);
+            path.push(std::ffi::OsStr::from_bytes(fname));
             path.push("stat");
-            let ok = read_into(&path, &mut self.buf);
+            let ok = read_into(path, &mut self.buf);
             path.pop();
             let Some(st) = ok.then(|| parse_stat(text(&self.buf))).flatten() else {
                 path.pop();
@@ -234,10 +243,10 @@ impl ProcSampler {
             };
             if fresh {
                 path.push("status");
-                let status = read_into(&path, &mut self.buf).then(|| parse_status(text(&self.buf)));
+                let status = read_into(path, &mut self.buf).then(|| parse_status(text(&self.buf)));
                 path.pop();
                 path.push("cmdline");
-                let cmd = if read_into(&path, &mut self.buf) {
+                let cmd = if read_into(path, &mut self.buf) {
                     cmdline_text(&self.buf)
                 } else {
                     String::new()
@@ -290,7 +299,7 @@ impl ProcSampler {
             let mut pss = false;
             if pss_for.contains(&pid) && (my_uid == 0 || k.uid == my_uid) {
                 path.push("smaps_rollup");
-                if read_into(&path, &mut self.buf)
+                if read_into(path, &mut self.buf)
                     && let Some(v) = parse_smaps_rollup(text(&self.buf))
                 {
                     mem_kb = v;
@@ -300,7 +309,7 @@ impl ProcSampler {
             }
             if !pss {
                 path.push("statm");
-                if read_into(&path, &mut self.buf) {
+                if read_into(path, &mut self.buf) {
                     mem_kb = parse_statm(text(&self.buf)).unwrap_or(0) * self.page_kb;
                 }
                 path.pop();

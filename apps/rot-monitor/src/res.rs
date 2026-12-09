@@ -179,26 +179,26 @@ pub struct Filesystem {
     pub total: u64,
 }
 
-pub fn filesystems() -> Vec<Filesystem> {
-    let mut seen: Vec<String> = Vec::new();
-    let mut out = Vec::new();
-    for m in rot_sys::fsutil::mounts() {
-        if !m.source.starts_with("/dev/") || seen.contains(&m.source) {
-            continue;
-        }
-        seen.push(m.source.clone());
-        if let Ok((free, total)) = rot_sys::fsutil::space(&m.target)
-            && total > 0
-        {
-            out.push(Filesystem {
-                mount: m.target.display().to_string(),
-                fstype: m.fstype,
-                used: total.saturating_sub(free),
-                total,
+fn put_filesystem(rows: &mut Vec<Filesystem>, used: &mut usize, mount: &Path, fstype: &str) {
+    use std::fmt::Write;
+    let slot = match rows.get_mut(*used) {
+        Some(row) => row,
+        None => {
+            rows.push(Filesystem {
+                mount: String::new(),
+                fstype: String::new(),
+                used: 0,
+                total: 0,
             });
+            let Some(row) = rows.last_mut() else { return };
+            row
         }
-    }
-    out
+    };
+    slot.mount.clear();
+    let _ = write!(slot.mount, "{}", mount.display());
+    slot.fstype.clear();
+    slot.fstype.push_str(fstype);
+    *used += 1;
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -233,6 +233,8 @@ struct ProcPaths {
 
 pub struct ResSampler {
     sys_root: PathBuf,
+    drm_root: PathBuf,
+    hwmon_root: PathBuf,
     paths: ProcPaths,
     cpu_prev: HashMap<String, CpuTimes>,
     net_prev: HashMap<String, (u64, u64)>,
@@ -240,6 +242,44 @@ pub struct ResSampler {
     disk_ok: HashMap<String, bool>,
     last: Option<Instant>,
     buf: String,
+    scan: Scan,
+}
+
+#[derive(Default)]
+struct Scan {
+    names: rot_sys::fsutil::DirNames,
+    inner: rot_sys::fsutil::DirNames,
+    path: PathBuf,
+    file: String,
+    chip: String,
+    driver: Vec<u8>,
+    mounts: Vec<u8>,
+    target: Vec<u8>,
+    seen: String,
+}
+
+fn set_path(path: &mut PathBuf, base: &Path, parts: &[&str]) {
+    path.as_mut_os_string().clear();
+    path.push(base);
+    for p in parts {
+        path.push(p);
+    }
+}
+
+fn put_pair(rows: &mut Vec<(String, f32)>, used: &mut usize, name: std::fmt::Arguments, v: f32) {
+    use std::fmt::Write;
+    let slot = match rows.get_mut(*used) {
+        Some(row) => row,
+        None => {
+            rows.push((String::new(), 0.0));
+            let Some(row) = rows.last_mut() else { return };
+            row
+        }
+    };
+    slot.0.clear();
+    let _ = slot.0.write_fmt(name);
+    slot.1 = v;
+    *used += 1;
 }
 
 impl ResSampler {
@@ -252,6 +292,8 @@ impl ResSampler {
                 net_dev: proc_root.join("net/dev"),
                 diskstats: proc_root.join("diskstats"),
             },
+            drm_root: sys_root.join("class/drm"),
+            hwmon_root: sys_root.join("class/hwmon"),
             sys_root,
             cpu_prev: HashMap::new(),
             net_prev: HashMap::new(),
@@ -259,6 +301,7 @@ impl ResSampler {
             disk_ok: HashMap::new(),
             last: None,
             buf: String::new(),
+            scan: Scan::default(),
         }
     }
 
@@ -358,87 +401,125 @@ impl ResSampler {
             retain_names(&mut self.disk_prev, &r.disks);
             retain_names(&mut self.disk_ok, &r.disks);
         }
-        r.gpus = self.gpus();
-        r.temps = self.temps();
-        r.filesystems = filesystems();
+        self.gpus(&mut r.gpus);
+        self.temps(&mut r.temps);
+        self.filesystems(&mut r.filesystems);
     }
 
-    fn gpus(&mut self) -> Vec<(String, f32)> {
-        let mut out = Vec::new();
-        let Ok(dir) = fs::read_dir(self.sys_root.join("class/drm")) else {
-            return out;
-        };
-        let mut cards: Vec<PathBuf> = dir
-            .flatten()
-            .filter(|e| {
-                let n = e.file_name();
-                let n = n.to_string_lossy();
-                n.starts_with("card") && n[4..].chars().all(|c| c.is_ascii_digit())
-            })
-            .map(|e| e.path())
-            .collect();
-        cards.sort();
-        for c in cards {
-            let dev = c.join("device");
-            if read(&dev.join("gpu_busy_percent"), &mut self.buf)
-                && let Ok(p) = self.buf.trim().parse::<f32>()
-            {
-                let driver = fs::read_link(dev.join("driver"))
-                    .ok()
-                    .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
-                    .unwrap_or_default();
-                let card = c
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned();
-                out.push((format!("{card} {driver}").trim().to_string(), p));
+    fn filesystems(&mut self, out: &mut Vec<Filesystem>) {
+        let sc = &mut self.scan;
+        sc.seen.clear();
+        let seen = &mut sc.seen;
+        let mut used = 0;
+        rot_sys::fsutil::each_mount(&mut sc.mounts, &mut sc.target, |target, fstype, source| {
+            if !source.starts_with("/dev/") || seen.split('\n').any(|s| s == source) {
+                return;
             }
-        }
-        out
+            seen.push_str(source);
+            seen.push('\n');
+            if let Ok((free, total)) = rot_sys::fsutil::try_space(target)
+                && total > 0
+            {
+                put_filesystem(out, &mut used, target, fstype);
+                if let Some(row) = out.get_mut(used - 1) {
+                    row.used = total.saturating_sub(free);
+                    row.total = total;
+                }
+            }
+        });
+        out.truncate(used);
     }
 
-    fn temps(&mut self) -> Vec<(String, f32)> {
-        let mut out = Vec::new();
-        let Ok(dir) = fs::read_dir(self.sys_root.join("class/hwmon")) else {
-            return out;
-        };
-        let mut mons: Vec<PathBuf> = dir.flatten().map(|e| e.path()).collect();
-        mons.sort();
-        for m in mons {
-            let chip = if read(&m.join("name"), &mut self.buf) {
-                self.buf.trim().to_string()
-            } else {
-                continue;
-            };
-            let Ok(files) = fs::read_dir(&m) else {
-                continue;
-            };
-            let mut inputs: Vec<String> = files
-                .flatten()
-                .filter_map(|e| {
-                    let n = e.file_name().to_string_lossy().into_owned();
-                    (n.starts_with("temp") && n.ends_with("_input")).then_some(n)
-                })
-                .collect();
-            inputs.sort();
-            for f in inputs {
-                if !read(&m.join(&f), &mut self.buf) {
+    fn gpus(&mut self, out: &mut Vec<(String, f32)>) {
+        let mut used = 0;
+        let sc = &mut self.scan;
+        let drm = &self.drm_root;
+        if sc.names.scan(drm).is_ok() {
+            sc.names.sort();
+            for name in sc.names.iter() {
+                let Some(digits) = name.strip_prefix(b"card") else {
+                    continue;
+                };
+                if !digits.iter().all(u8::is_ascii_digit) {
                     continue;
                 }
-                let Some(t) = parse_milli(&self.buf) else {
+                let Ok(card) = std::str::from_utf8(name) else {
                     continue;
                 };
-                let stem = f.trim_end_matches("_input");
-                let label = if read(&m.join(format!("{stem}_label")), &mut self.buf) {
-                    self.buf.trim().to_string()
-                } else {
-                    stem.to_string()
+                set_path(&mut sc.path, drm, &[card, "device", "gpu_busy_percent"]);
+                if !read(&sc.path, &mut self.buf) {
+                    continue;
+                }
+                let Ok(p) = self.buf.trim().parse::<f32>() else {
+                    continue;
                 };
-                out.push((format!("{chip} {label}"), t));
+                set_path(&mut sc.path, drm, &[card, "device", "driver"]);
+                let driver = rot_sys::fsutil::link_name_into(&sc.path, &mut sc.driver)
+                    .ok()
+                    .and_then(|()| std::str::from_utf8(&sc.driver).ok())
+                    .unwrap_or("");
+                put_pair(out, &mut used, format_args!("{card} {driver}"), p);
+                if let Some(row) = out.get_mut(used - 1) {
+                    let t = row.0.trim_end().len();
+                    row.0.truncate(t);
+                }
             }
         }
-        out
+        out.truncate(used);
+    }
+
+    fn temps(&mut self, out: &mut Vec<(String, f32)>) {
+        let mut used = 0;
+        let sc = &mut self.scan;
+        let hwmon = &self.hwmon_root;
+        if sc.names.scan(hwmon).is_ok() {
+            sc.names.sort();
+            for mon in sc.names.iter() {
+                let Ok(mon) = std::str::from_utf8(mon) else {
+                    continue;
+                };
+                set_path(&mut sc.path, hwmon, &[mon, "name"]);
+                if !read(&sc.path, &mut self.buf) {
+                    continue;
+                }
+                sc.chip.clear();
+                sc.chip.push_str(self.buf.trim());
+                set_path(&mut sc.path, hwmon, &[mon]);
+                if sc.inner.scan(&sc.path).is_err() {
+                    continue;
+                }
+                sc.inner.sort();
+                for input in sc.inner.iter() {
+                    let Some(stem) = input
+                        .strip_prefix(b"temp")
+                        .and_then(|_| input.strip_suffix(b"_input"))
+                        .and_then(|s| std::str::from_utf8(s).ok())
+                    else {
+                        continue;
+                    };
+                    sc.file.clear();
+                    sc.file.push_str(stem);
+                    sc.file.push_str("_input");
+                    set_path(&mut sc.path, hwmon, &[mon, &sc.file]);
+                    if !read(&sc.path, &mut self.buf) {
+                        continue;
+                    }
+                    let Some(t) = parse_milli(&self.buf) else {
+                        continue;
+                    };
+                    sc.file.truncate(stem.len());
+                    sc.file.push_str("_label");
+                    set_path(&mut sc.path, hwmon, &[mon, &sc.file]);
+                    let label = if read(&sc.path, &mut self.buf) {
+                        self.buf.trim()
+                    } else {
+                        stem
+                    };
+                    put_pair(out, &mut used, format_args!("{} {label}", sc.chip), t);
+                }
+            }
+        }
+        out.truncate(used);
     }
 }
 

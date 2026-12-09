@@ -87,9 +87,8 @@ pub fn read_capped(path: &Path, max: u64) -> Result<String> {
 }
 
 pub fn read_bytes_capped(path: &Path, max: u64) -> std::io::Result<Vec<u8>> {
-    use std::io::Read;
     let mut buf = Vec::new();
-    File::open(path)?.take(max).read_to_end(&mut buf)?;
+    read_bytes_into(path, max, &mut buf)?;
     Ok(buf)
 }
 
@@ -268,21 +267,91 @@ pub fn free_bytes(path: &Path) -> Result<u64> {
     space(path).map(|(free, _)| free)
 }
 
+fn with_cstr<T>(path: &Path, f: impl FnOnce(*const libc::c_char) -> T) -> io::Result<T> {
+    let bytes = path.as_os_str().as_bytes();
+    if bytes.contains(&0) {
+        return Err(io::Error::from(io::ErrorKind::InvalidInput));
+    }
+    let mut buf = [0u8; libc::PATH_MAX as usize];
+    let dst = buf
+        .get_mut(..bytes.len())
+        .ok_or_else(|| io::Error::from_raw_os_error(libc::ENAMETOOLONG))?;
+    dst.copy_from_slice(bytes);
+    if bytes.len() >= libc::PATH_MAX as usize {
+        return Err(io::Error::from_raw_os_error(libc::ENAMETOOLONG));
+    }
+    Ok(f(buf.as_ptr().cast()))
+}
+
+pub fn try_space(path: &Path) -> io::Result<(u64, u64)> {
+    with_cstr(path, |c| {
+        let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+        if unsafe { libc::statvfs(c, &mut st) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok((
+            st.f_bavail.saturating_mul(st.f_frsize),
+            st.f_blocks.saturating_mul(st.f_frsize),
+        ))
+    })?
+}
+
 pub fn space(path: &Path) -> Result<(u64, u64)> {
-    let c = CString::new(path.as_os_str().as_bytes())
-        .with_context(|| format!("{} contains a NUL byte", path.display()))?;
+    try_space(path).with_context(|| format!("statvfs {}", path.display()))
+}
 
-    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+#[derive(Debug, Default)]
+pub struct DirNames {
+    bytes: Vec<u8>,
+    ranges: Vec<(usize, usize)>,
+}
 
-    if unsafe { libc::statvfs(c.as_ptr(), &mut st) } != 0 {
-        return Err(std::io::Error::last_os_error())
-            .with_context(|| format!("statvfs {}", path.display()));
+impl DirNames {
+    pub fn new() -> DirNames {
+        DirNames::default()
     }
 
-    Ok((
-        st.f_bavail.saturating_mul(st.f_frsize),
-        st.f_blocks.saturating_mul(st.f_frsize),
-    ))
+    pub fn scan(&mut self, dir: &Path) -> io::Result<()> {
+        self.bytes.clear();
+        self.ranges.clear();
+        with_cstr(dir, |c| {
+            let d = unsafe { libc::opendir(c) };
+            if d.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+            loop {
+                let ent = unsafe { libc::readdir(d) };
+                if ent.is_null() {
+                    break;
+                }
+                let name = unsafe { std::ffi::CStr::from_ptr((*ent).d_name.as_ptr()) }.to_bytes();
+                if name == b"." || name == b".." {
+                    continue;
+                }
+                let start = self.bytes.len();
+                self.bytes.extend_from_slice(name);
+                self.ranges.push((start, self.bytes.len()));
+            }
+            unsafe { libc::closedir(d) };
+            Ok(())
+        })?
+    }
+
+    pub fn sort(&mut self) {
+        let bytes = &self.bytes;
+        self.ranges.sort_unstable_by(|a, b| {
+            bytes
+                .get(a.0..a.1)
+                .unwrap_or_default()
+                .cmp(bytes.get(b.0..b.1).unwrap_or_default())
+        });
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &[u8]> {
+        self.ranges
+            .iter()
+            .filter_map(|&(a, b)| self.bytes.get(a..b))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -292,9 +361,8 @@ pub struct Mount {
     pub source: String,
 }
 
-pub fn unescape_octal(s: &str) -> String {
+pub fn unescape_octal_into(s: &str, out: &mut Vec<u8>) {
     let mut rest = s.as_bytes();
-    let mut out = Vec::with_capacity(rest.len());
     while let Some((&c, tail)) = rest.split_first() {
         if c == b'\\'
             && let [a, b, d, ..] = *tail
@@ -307,6 +375,11 @@ pub fn unescape_octal(s: &str) -> String {
             rest = tail;
         }
     }
+}
+
+pub fn unescape_octal(s: &str) -> String {
+    let mut out = Vec::with_capacity(s.len());
+    unescape_octal_into(s, &mut out);
     String::from_utf8_lossy(&out).into_owned()
 }
 
@@ -328,4 +401,54 @@ pub fn mounts() -> Vec<Mount> {
     read_capped(Path::new("/proc/self/mountinfo"), 4 << 20)
         .map(|t| parse_mountinfo(&t))
         .unwrap_or_default()
+}
+
+pub fn read_bytes_into(path: &Path, max: u64, buf: &mut Vec<u8>) -> io::Result<()> {
+    use std::io::Read;
+    buf.clear();
+    File::open(path)?.take(max).read_to_end(buf)?;
+    Ok(())
+}
+
+pub fn each_mount(
+    text: &mut Vec<u8>,
+    target: &mut Vec<u8>,
+    mut each: impl FnMut(&Path, &str, &str),
+) {
+    if read_bytes_into(Path::new("/proc/self/mountinfo"), 4 << 20, text).is_err() {
+        return;
+    }
+    let Ok(text) = std::str::from_utf8(text) else {
+        return;
+    };
+    for line in text.lines() {
+        let mut fields = line.split(' ');
+        let Some(raw_target) = fields.nth(4) else {
+            continue;
+        };
+        let mut rest = fields.skip_while(|f| *f != "-").skip(1);
+        let (Some(fstype), Some(source)) = (rest.next(), rest.next()) else {
+            continue;
+        };
+        target.clear();
+        unescape_octal_into(raw_target, target);
+        each(
+            Path::new(std::ffi::OsStr::from_bytes(target)),
+            fstype,
+            source,
+        );
+    }
+}
+
+pub fn link_name_into(path: &Path, out: &mut Vec<u8>) -> io::Result<()> {
+    let mut buf = [0u8; libc::PATH_MAX as usize];
+    let n = with_cstr(path, |c| {
+        let n = unsafe { libc::readlink(c, buf.as_mut_ptr().cast(), buf.len()) };
+        usize::try_from(n).map_err(|_| io::Error::last_os_error())
+    })??;
+    let target = buf.get(..n).unwrap_or_default();
+    let name = target.rsplit(|b| *b == b'/').next().unwrap_or_default();
+    out.clear();
+    out.extend_from_slice(name);
+    Ok(())
 }
