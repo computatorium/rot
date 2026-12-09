@@ -1,15 +1,14 @@
-//! `monitor.toml` (see `data/monitor.toml` for the documented defaults).
-
 use anyhow::{Result, bail};
 use rot_ui::{KeyDef, KeyMap};
 use serde::Deserialize;
 
-pub const COMPONENT: rot_core::config::Component<'static> = rot_core::config::Component {
-    name: "monitor",
-    schema: 1,
-    // 0 → 1: files without a `schema` key.
-    migrations: &[|_| {}],
-};
+pub const COMPONENT: rot_core::config::LegacyComponent<'static> =
+    rot_core::config::LegacyComponent {
+        name: "monitor",
+        schema: 1,
+
+        migrations: &[|_| {}],
+    };
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -17,7 +16,7 @@ pub struct Config {
     pub monitor: Monitor,
     pub processes: Processes,
     pub logs: Logs,
-    /// Command → chord; the standard commands plus [`KEYS`].
+
     pub keys: KeyMap,
 }
 
@@ -69,7 +68,6 @@ impl Default for Logs {
     }
 }
 
-/// Monitor's own commands next to the standard ones (`rot_ui::STANDARD_KEYS`).
 pub const KEYS: &[KeyDef] = &[
     KeyDef::global("tab.processes", "Ctrl+1"),
     KeyDef::global("tab.resources", "Ctrl+2"),
@@ -77,7 +75,6 @@ pub const KEYS: &[KeyDef] = &[
     KeyDef::global("tab.logs", "Ctrl+4"),
 ];
 
-/// The file name the configuration watch reports.
 pub const FILE: &str = "monitor.toml";
 
 pub const TABS: [&str; 4] = ["processes", "resources", "services", "logs"];
@@ -108,10 +105,8 @@ impl Config {
     }
 }
 
-/// Load `/etc/rot/monitor.toml` and `~/.config/rot/monitor.toml` over the
-/// built-in defaults.
 pub fn load() -> Result<Config> {
-    let c: Config = rot_core::config::load_component(&COMPONENT)?;
+    let c: Config = rot_core::config::load_legacy_component(&COMPONENT)?;
     c.validate()?;
     Ok(c)
 }
@@ -122,7 +117,7 @@ mod tests {
 
     #[test]
     fn shipped_defaults_equal_compiled_defaults() {
-        let c: Config = rot_core::config::component_from_layers(
+        let c: Config = rot_core::config::legacy_component_from_layers(
             &COMPONENT,
             &[(None, include_str!("../data/monitor.toml"))],
         )
@@ -134,12 +129,12 @@ mod tests {
 
     #[test]
     fn unknown_keys_and_bad_values_are_rejected() {
-        let r: Result<Config, _> = rot_core::config::component_from_layers(
+        let r: Result<Config, _> = rot_core::config::legacy_component_from_layers(
             &COMPONENT,
             &[(None, "[monitor]\nrefresh = 3\n")],
         );
         assert!(r.is_err());
-        let c: Config = rot_core::config::component_from_layers(
+        let c: Config = rot_core::config::legacy_component_from_layers(
             &COMPONENT,
             &[(None, "[monitor]\nrefresh_secs = 0\n")],
         )

@@ -1,9 +1,6 @@
-//! systemd unit state through `systemctl` (read-only queries).
-
 use rot_sys::cancel::CancelToken;
 use rot_sys::process::Cmd;
 
-/// Which service manager to ask.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Manager {
     System,
@@ -13,7 +10,6 @@ pub enum Manager {
 fn systemctl(m: Manager, args: &[&str]) -> Option<(bool, String)> {
     let mut c = Cmd::tool("systemctl").ok()?.env("LC_ALL", "C");
     if m == Manager::User {
-        // Without a user session bus there is no user manager to ask.
         rot_sys::fsutil::xdg_runtime_dir()?;
         c = c.arg("--user");
     }
@@ -25,7 +21,6 @@ fn systemctl(m: Manager, args: &[&str]) -> Option<(bool, String)> {
     Some((f.success(), f.stdout_str()))
 }
 
-/// Parse `systemctl --failed --plain --no-legend` output: unit names.
 pub fn parse_failed(out: &str) -> Vec<String> {
     out.lines()
         .filter_map(|l| {
@@ -36,21 +31,16 @@ pub fn parse_failed(out: &str) -> Vec<String> {
         .collect()
 }
 
-/// Failed units of a manager (empty when it cannot be asked).
 pub fn failed(m: Manager) -> Vec<String> {
     systemctl(m, &["--failed", "--plain", "--no-legend"])
         .map(|(_, out)| parse_failed(&out))
         .unwrap_or_default()
 }
 
-/// `systemctl is-active`: `active`, `inactive`, `failed`, … (`None` if
-/// systemctl is unavailable).
 pub fn active_state(m: Manager, unit: &str) -> Option<String> {
     systemctl(m, &["is-active", "--", unit]).map(|(_, out)| out.trim().to_string())
 }
 
-/// `systemctl is-enabled`: `enabled`, `disabled`, `static`, `masked`,
-/// `not-found`, … (`None` if systemctl is unavailable).
 pub fn enabled_state(m: Manager, unit: &str) -> Option<String> {
     systemctl(m, &["is-enabled", "--", unit]).map(|(_, out)| {
         let s = out.trim();
@@ -62,8 +52,6 @@ pub fn enabled_state(m: Manager, unit: &str) -> Option<String> {
     })
 }
 
-/// Whether a unit is enabled (or otherwise started without being enabled:
-/// static, indirect, alias, generated).
 pub fn is_enabled(m: Manager, unit: &str) -> bool {
     enabled_state(m, unit).is_some_and(|s| {
         matches!(

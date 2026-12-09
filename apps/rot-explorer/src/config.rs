@@ -1,33 +1,29 @@
-//! `explorer.toml` (see `data/explorer.toml` for the documented defaults).
-
 use anyhow::{Result, bail};
 use rot_ui::{KeyDef, KeyMap};
 use serde::Deserialize;
 
-pub const COMPONENT: rot_core::config::Component<'static> = rot_core::config::Component {
-    name: "explorer",
-    schema: 2,
-    // 0 → 1: files without a `schema` key. 1 → 2: `explorer.terminal`
-    // became the Default-applications "Terminal" role (`rot.toml
-    // [desktop] terminal`).
-    migrations: &[
-        |_| {},
-        |t| {
-            if let Some(e) = t.get_mut("explorer").and_then(|e| e.as_table_mut()) {
-                e.remove("terminal");
-            }
-        },
-    ],
-};
+pub const COMPONENT: rot_core::config::LegacyComponent<'static> =
+    rot_core::config::LegacyComponent {
+        name: "explorer",
+        schema: 2,
 
-/// The file name the configuration watch reports.
+        migrations: &[
+            |_| {},
+            |t| {
+                if let Some(e) = t.get_mut("explorer").and_then(|e| e.as_table_mut()) {
+                    e.remove("terminal");
+                }
+            },
+        ],
+    };
+
 pub const FILE: &str = "explorer.toml";
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Config {
     pub explorer: Explorer,
-    /// Command → chord; the standard commands plus [`KEYS`].
+
     pub keys: KeyMap,
 }
 
@@ -39,7 +35,7 @@ pub struct Explorer {
     pub sort_desc: bool,
     pub folders_first: bool,
     pub single_click: bool,
-    /// `list` (details table) or `icons` (icon grid).
+
     pub view: String,
 }
 
@@ -56,9 +52,6 @@ impl Default for Explorer {
     }
 }
 
-/// Explorer's own commands next to the standard ones. The commands that
-/// act on the selection are focus-scoped so a text field keeps its own
-/// Delete.
 pub const KEYS: &[KeyDef] = &[
     KeyDef::global("back", "Alt+Left"),
     KeyDef::global("forward", "Alt+Right"),
@@ -99,12 +92,10 @@ impl Config {
         Ok(())
     }
 
-    /// The icon grid is the configured view.
     pub fn icons(&self) -> bool {
         self.explorer.view == "icons"
     }
 
-    /// Index of the configured sort column (Name, Size, Modified, Type).
     pub fn sort_column(&self) -> usize {
         SORTS
             .iter()
@@ -113,10 +104,8 @@ impl Config {
     }
 }
 
-/// Load `/etc/rot/explorer.toml` and `~/.config/rot/explorer.toml` over the
-/// built-in defaults.
 pub fn load() -> Result<Config> {
-    let c: Config = rot_core::config::load_component(&COMPONENT)?;
+    let c: Config = rot_core::config::load_legacy_component(&COMPONENT)?;
     c.validate()?;
     Ok(c)
 }
@@ -127,7 +116,7 @@ mod tests {
 
     #[test]
     fn shipped_defaults_equal_compiled_defaults_and_bind_cleanly() {
-        let c: Config = rot_core::config::component_from_layers(
+        let c: Config = rot_core::config::legacy_component_from_layers(
             &COMPONENT,
             &[(None, include_str!("../data/explorer.toml"))],
         )
@@ -140,13 +129,13 @@ mod tests {
 
     #[test]
     fn unknown_keys_and_bad_values_are_rejected() {
-        let r: Result<Config, _> = rot_core::config::component_from_layers(
+        let r: Result<Config, _> = rot_core::config::legacy_component_from_layers(
             &COMPONENT,
             &[(None, "[explorer]\nhidden = true\n")],
         );
         assert!(r.is_err());
         for bad in ["sort = \"colour\"", "view = \"tree\""] {
-            let c: Config = rot_core::config::component_from_layers(
+            let c: Config = rot_core::config::legacy_component_from_layers(
                 &COMPONENT,
                 &[(None, &format!("[explorer]\n{bad}\n"))],
             )
@@ -157,7 +146,7 @@ mod tests {
 
     #[test]
     fn the_old_terminal_key_is_dropped() {
-        let c: Config = rot_core::config::component_from_layers(
+        let c: Config = rot_core::config::legacy_component_from_layers(
             &COMPONENT,
             &[(None, "schema = 1\n[explorer]\nterminal = \"xterm\"\n")],
         )
@@ -167,7 +156,7 @@ mod tests {
 
     #[test]
     fn rebinding_keeps_old_key_names_working() {
-        let c: Config = rot_core::config::component_from_layers(
+        let c: Config = rot_core::config::legacy_component_from_layers(
             &COMPONENT,
             &[(None, "[keys]\nhidden = \"Ctrl+Shift+H\"\nrename = \"\"\n")],
         )

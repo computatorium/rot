@@ -1,14 +1,3 @@
-//! User data backups with restic.
-//!
-//! restic over rsync: every run is an atomic, deduplicated, compressed and
-//! encrypted snapshot (an interrupted run leaves no half-written copy),
-//! `restic check` verifies the repository, retention is one `forget
-//! --prune`, and the same commands work for a USB disk, SFTP, S3 or a
-//! rest-server. Rot only builds argument vectors from `rot.toml [backup]`;
-//! the repository stays a plain restic repository anyone can use without
-//! Rot. The repository password is a file (`password_file`), passed by
-//! path, never in arguments or the environment.
-
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -16,26 +5,21 @@ use serde::{Deserialize, Serialize};
 
 use crate::step::Step;
 
-/// Tag on every snapshot Rot makes, so retention never touches snapshots
-/// made by hand in the same repository.
 pub const TAG: &str = "rot";
 
-/// The systemd user timer that runs `rot backup now --scheduled`.
 pub const TIMER: &str = "rot-backup.timer";
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct BackupConfig {
-    /// restic repository: a path (`/run/media/me/disk/backup`) or
-    /// `sftp:host:/path`, `s3:…`, `rest:…`. Unset: backups are off.
     pub repository: Option<String>,
-    /// File holding the repository password (created by `rot backup init`).
+
     pub password_file: String,
-    /// What to back up; `~` is the home directory.
+
     pub paths: Vec<String>,
-    /// restic `--exclude` patterns.
+
     pub exclude: Vec<String>,
-    /// Retention: snapshots kept per day/week/month; all 0 keeps everything.
+
     pub keep_daily: u32,
     pub keep_weekly: u32,
     pub keep_monthly: u32,
@@ -65,7 +49,6 @@ fn path_ok(p: &str) -> bool {
 }
 
 impl BackupConfig {
-    /// Semantic problems as (key, message), for configuration validation.
     pub fn problems(&self) -> Vec<(String, String)> {
         let mut v = Vec::new();
         if let Some(r) = &self.repository
@@ -106,7 +89,6 @@ impl BackupConfig {
         v
     }
 
-    /// The repository, or an error saying how to set one.
     pub fn repository(&self) -> Result<&str> {
         self.repository.as_deref().context(
             "no backup repository is configured: `rot config set backup.repository /path/to/backup-disk/rot`, then `rot backup init`",
@@ -114,7 +96,6 @@ impl BackupConfig {
     }
 }
 
-/// Expand a leading `~` against `home`.
 pub fn expand(home: &Path, p: &str) -> PathBuf {
     if p == "~" {
         home.to_path_buf()
@@ -125,7 +106,6 @@ pub fn expand(home: &Path, p: &str) -> PathBuf {
     }
 }
 
-/// restic invocations for one configuration.
 pub struct Restic {
     repo: String,
     password_file: PathBuf,
@@ -179,7 +159,6 @@ impl Restic {
         Step::new("Back up", a)
     }
 
-    /// Retention; `None` when every keep_* is 0 (keep everything).
     pub fn forget(&self, cfg: &BackupConfig) -> Option<Step> {
         if cfg.keep_daily == 0 && cfg.keep_weekly == 0 && cfg.keep_monthly == 0 {
             return None;
@@ -211,8 +190,6 @@ impl Restic {
         Step::new("Verify the repository", self.base("check"))
     }
 
-    /// Restore `snapshot` into `target` (a new or empty directory; never in
-    /// place), optionally only `include` paths.
     pub fn restore(&self, snapshot: &str, target: &Path, include: &[String]) -> Result<Step> {
         if !valid_snapshot_id(snapshot) {
             bail!("invalid snapshot id {snapshot:?} (see `rot backup list`)");
@@ -245,7 +222,6 @@ impl Restic {
     }
 }
 
-/// `latest` or a hexadecimal snapshot id (short or full).
 pub fn valid_snapshot_id(s: &str) -> bool {
     s == "latest" || ((8..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit()))
 }
@@ -255,7 +231,7 @@ pub fn valid_snapshot_id(s: &str) -> bool {
 pub struct BackupSnapshot {
     pub short_id: String,
     pub id: String,
-    /// RFC 3339.
+
     pub time: String,
     pub hostname: String,
     pub paths: Vec<String>,
@@ -271,15 +247,12 @@ pub struct Summary {
     pub data_added: u64,
 }
 
-/// Parse `restic snapshots --json`.
 pub fn parse_snapshots(json: &str) -> Result<Vec<BackupSnapshot>> {
     let v: Vec<BackupSnapshot> =
         serde_json::from_str(json.trim()).context("parsing restic output")?;
     Ok(v)
 }
 
-/// Create a new random repository password file (0600) at `path`. Refuses
-/// to replace an existing one: losing it makes the backups unreadable.
 pub fn create_password_file(path: &Path) -> Result<()> {
     use std::io::Read;
     if path.exists() {

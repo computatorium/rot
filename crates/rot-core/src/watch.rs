@@ -1,18 +1,3 @@
-//! The one inotify implementation. A [`Watcher`] is an inotify descriptor
-//! on a set of directories: the owner polls [`Watcher::fd`] (a calloop
-//! source, `poll(2)`) and calls [`Watcher::drain`], which decodes every
-//! pending event into [`Event`]s and says whether the kernel queue
-//! overflowed. What a change *means* is the caller's policy: the toolkit
-//! reloads the appearance on a `.toml` change, Explorer patches its list.
-//!
-//! [`Batcher`] (pure, tested) folds a stream of changed paths into batches
-//! so a program gets one update per burst, not one per event.
-//!
-//! Directories are watched, not files: editors and `rot theme apply`
-//! replace files by rename, which only a directory watch sees. The kernel
-//! drops a watch when its directory is deleted or unmounted; the watcher
-//! forgets it ([`Watcher::watches`]).
-
 use std::collections::{BTreeSet, HashMap};
 use std::ffi::OsString;
 use std::io;
@@ -23,15 +8,9 @@ use std::time::{Duration, Instant};
 use rot_sys::inotify::{self as ino, Inotify, parse_events};
 use rot_sys::poll::{self, Entry, Interest};
 
-/// Files created, written (closed after writing), moved or removed in a
-/// directory, and the directory itself going away: what a configuration
-/// reload needs.
 pub const CONFIG: u32 =
     ino::CLOSE_WRITE | ino::MOVED_TO | ino::MOVED_FROM | ino::DELETE | ino::CREATE;
 
-/// [`CONFIG`] plus in-place modification and attribute changes, and the
-/// directory itself moving, vanishing or being unmounted: what a folder
-/// view needs.
 pub const FOLDER: u32 = CONFIG
     | ino::MODIFY
     | ino::ATTRIB
@@ -40,24 +19,18 @@ pub const FOLDER: u32 = CONFIG
     | ino::UNMOUNT
     | ino::ONLYDIR;
 
-/// Most directories one watcher holds (below this the kernel's per-user
-/// limit is rarely a concern).
 pub const MAX_DIRS: usize = 4096;
 
-/// Something happened in (or to) a watched directory.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Event {
-    /// The watched directory, as it was added.
     pub dir: PathBuf,
-    /// The entry inside it; `None` for an event about the directory
-    /// itself (deleted, moved, unmounted).
+
     pub name: Option<OsString>,
-    /// The inotify mask (`rot_sys::inotify` constants).
+
     pub mask: u32,
 }
 
 impl Event {
-    /// The entry's full path; the directory's for a self event.
     pub fn path(&self) -> PathBuf {
         self.name
             .as_ref()
@@ -68,26 +41,22 @@ impl Event {
         self.mask & ino::ISDIR != 0
     }
 
-    /// A file or folder appeared (created or moved in).
     pub fn arrived(&self) -> bool {
         self.mask & (ino::CREATE | ino::MOVED_TO) != 0
     }
 
-    /// The watched directory itself moved, vanished or was unmounted.
     pub fn dir_gone(&self) -> bool {
         self.mask & (ino::DELETE_SELF | ino::MOVE_SELF | ino::UNMOUNT) != 0
     }
 }
 
-/// Everything one [`Watcher::drain`] read.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Drained {
     pub events: Vec<Event>,
-    /// The kernel queue overflowed: events were lost, look at everything.
+
     pub overflow: bool,
 }
 
-/// An inotify instance on a set of directories.
 pub struct Watcher {
     notify: Inotify,
     dirs: HashMap<i32, PathBuf>,
@@ -101,21 +70,15 @@ impl Watcher {
         })
     }
 
-    /// The descriptor to wait on; readable when [`Watcher::drain`] has
-    /// something.
     pub fn fd(&self) -> BorrowedFd<'_> {
         self.notify.fd()
     }
 
-    /// Block until there is something to drain or `timeout` passes (`None`:
-    /// no limit); true when there is.
     pub fn wait(&self, timeout: Option<Duration>) -> io::Result<bool> {
         let mut e = [Entry::new(self.fd(), Interest::Readable)];
         Ok(poll::wait(&mut e, timeout)? > 0)
     }
 
-    /// Watch `dir` for the events in `mask` ([`CONFIG`], [`FOLDER`]).
-    /// Watching a directory twice replaces its mask.
     pub fn add(&mut self, dir: &Path, mask: u32) -> io::Result<()> {
         if self.dirs.len() >= MAX_DIRS {
             return Err(io::Error::other("too many watched directories"));
@@ -125,7 +88,6 @@ impl Watcher {
         Ok(())
     }
 
-    /// The directories currently watched.
     pub fn watches(&self) -> impl Iterator<Item = &Path> {
         self.dirs.values().map(PathBuf::as_path)
     }
@@ -134,8 +96,6 @@ impl Watcher {
         self.dirs.is_empty()
     }
 
-    /// Read every pending event. A watch the kernel dropped (its directory
-    /// was deleted) leaves the table; its last event is still reported.
     pub fn drain(&mut self) -> Drained {
         let mut out = Drained::default();
         let mut buf = vec![0u8; 16 * 1024];
@@ -162,34 +122,27 @@ impl Watcher {
     }
 }
 
-/// Held by the owner of a watch thread; dropping it ends the thread.
 pub struct Guard {
     _write_end: OwnedFd,
 }
 
-/// The watch thread's end of a [`Guard`].
 pub struct Stop(OwnedFd);
 
-/// What ended a [`Stop::wait`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Woken {
-    /// The watched descriptor has something to report.
     Ready,
-    /// The timeout passed (or the wait was interrupted).
+
     Timeout,
-    /// The [`Guard`] was dropped: the thread should end.
+
     Stopped,
 }
 
-/// A [`Guard`] for the owner and its [`Stop`] for the watch thread.
 pub fn guard() -> io::Result<(Guard, Stop)> {
     let (rd, wr) = poll::pipe()?;
     Ok((Guard { _write_end: wr }, Stop(rd)))
 }
 
 impl Stop {
-    /// Wait until `fd` is ready for `interest`, `timeout` passes (`None`: no
-    /// limit), or the guard is dropped.
     pub fn wait(
         &self,
         fd: BorrowedFd<'_>,
@@ -211,20 +164,15 @@ impl Stop {
     }
 }
 
-/// Quiet time after the last mount-table change before the sink runs.
 const MOUNT_QUIET: Duration = Duration::from_millis(300);
-/// Longest a stream of changes delays the sink.
+
 const MOUNT_MAX: Duration = Duration::from_secs(1);
 
-/// Calls a sink, on its own thread, once per burst of changes to the mount
-/// table (`/proc/self/mountinfo` signals a change with `POLLPRI`). Dropping
-/// it stops the thread.
 pub struct MountWatch {
     _guard: Guard,
 }
 
 impl MountWatch {
-    /// `sink` returns false to stop (its owner is gone).
     pub fn spawn(sink: impl Fn() -> bool + Send + 'static) -> io::Result<MountWatch> {
         let table = std::fs::File::open("/proc/self/mountinfo")?;
         let (guard, stop) = guard()?;
@@ -250,20 +198,13 @@ impl MountWatch {
     }
 }
 
-/// What changed since the last batch.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Batch {
-    /// Full paths that were created, removed, renamed or changed; the
-    /// receiver stats each to learn which.
     pub paths: BTreeSet<PathBuf>,
-    /// Too much happened (or a watched folder itself moved, vanished or was
-    /// unmounted, or the kernel queue overflowed): look again at everything.
+
     pub relist: bool,
 }
 
-/// Folds events into batches: a batch is ready once nothing arrived for
-/// `quiet`, or `max` after its first event (a long stream still updates
-/// the window), and always becomes a relist beyond `limit` paths.
 pub struct Batcher {
     pending: Batch,
     first: Option<Instant>,
@@ -307,13 +248,11 @@ impl Batcher {
         self.pending.paths.clear();
     }
 
-    /// When to look again; `None` while nothing is pending.
     pub fn deadline(&self) -> Option<Instant> {
         let (first, last) = (self.first?, self.last?);
         Some((last + self.quiet).min(first + self.max))
     }
 
-    /// The batch, if it is due at `now`.
     pub fn take_due(&mut self, now: Instant) -> Option<Batch> {
         if self.deadline()? > now {
             return None;
@@ -329,7 +268,6 @@ mod tests {
     use super::*;
     use std::ffi::OsStr;
 
-    /// Replace a file's contents without renaming, so watchers see a modify.
     fn write_in_place(path: &Path, bytes: &[u8]) {
         use std::io::Write;
         std::fs::File::create(path)
@@ -345,7 +283,6 @@ mod tests {
         Batcher::new(ms(50), ms(200), 3)
     }
 
-    /// A fresh directory under the system temp dir, removed on drop.
     struct Tmp(PathBuf);
 
     impl Tmp {
@@ -399,7 +336,7 @@ mod tests {
         for i in 0..30 {
             b.path(format!("/d/f{}", i % 3).into(), t0 + ms(i * 10));
         }
-        // Last event at 290 ms, first at 0: due at first + max = 200 ms.
+
         assert!(b.take_due(t0 + ms(195)).is_none());
         assert!(b.take_due(t0 + ms(300)).is_some());
     }
@@ -445,7 +382,7 @@ mod tests {
         assert_eq!(ev[0].name.as_deref(), Some(OsStr::new("new file")));
         assert_eq!(ev[1].name, None);
         assert_eq!(ev[1].mask, ino::DELETE_SELF);
-        // A truncated trailing record is ignored, not misread.
+
         assert_eq!(
             parse_events(buf.get(..buf.len() - 4).unwrap_or(&[])).len(),
             1
@@ -462,7 +399,7 @@ mod tests {
         w.add(&dir, CONFIG).unwrap();
         assert_eq!(w.watches().collect::<Vec<_>>(), [dir.as_path()]);
         assert_eq!(w.drain(), Drained::default(), "nothing yet");
-        // Atomic replace: write a temp file, rename it over rot.toml.
+
         write_in_place(&dir.join(".rot.toml.tmp"), b"x");
         std::fs::rename(dir.join(".rot.toml.tmp"), dir.join("rot.toml")).unwrap();
         let d = w.drain();
@@ -476,7 +413,7 @@ mod tests {
         assert_eq!(moved.path(), dir.join("rot.toml"));
         assert_eq!(moved.dir, dir);
         assert!(w.drain().events.is_empty(), "events are consumed");
-        // CONFIG does not report in-place modification; FOLDER does.
+
         write_in_place(&dir.join("rot.toml"), b"y");
         assert!(
             names(&w.drain()).contains(&"rot.toml".to_owned()),
@@ -491,7 +428,7 @@ mod tests {
         assert!(names(&w.drain()).contains(&"rot.toml".to_owned()), "modify");
         drop(f);
         w.drain();
-        // Removing the directory reports it once and drops the watch.
+
         std::fs::remove_dir_all(&dir).unwrap();
         let d = w.drain();
         assert!(d.events.iter().any(Event::dir_gone), "{d:?}");

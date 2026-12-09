@@ -1,27 +1,24 @@
-//! `shell.toml` (see `data/shell.toml` for the documented defaults).
-
 use anyhow::{Result, bail};
 use serde::Deserialize;
 
-pub const COMPONENT: rot_core::config::Component<'static> = rot_core::config::Component {
-    name: "shell",
-    schema: 2,
-    // 0 → 1: files without a `schema` key. 1 → 2: `tray.icon_theme`
-    // became `rot.toml [appearance] icon_theme`, shared by every program.
-    migrations: &[
-        |_| {},
-        |t| {
-            if let Some(tray) = t.get_mut("tray").and_then(|v| v.as_table_mut()) {
-                tray.remove("icon_theme");
-                if tray.is_empty() {
-                    t.remove("tray");
-                }
-            }
-        },
-    ],
-};
+pub const COMPONENT: rot_core::config::LegacyComponent<'static> =
+    rot_core::config::LegacyComponent {
+        name: "shell",
+        schema: 2,
 
-/// A bar module.
+        migrations: &[
+            |_| {},
+            |t| {
+                if let Some(tray) = t.get_mut("tray").and_then(|v| v.as_table_mut()) {
+                    tray.remove("icon_theme");
+                    if tray.is_empty() {
+                        t.remove("tray");
+                    }
+                }
+            },
+        ],
+    };
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Module {
@@ -31,7 +28,7 @@ pub enum Module {
     Battery,
     Volume,
     Network,
-    /// StatusNotifierItem icons.
+
     Tray,
 }
 
@@ -72,11 +69,10 @@ impl Default for Bar {
 #[serde(deny_unknown_fields, default)]
 pub struct Clock {
     pub format: String,
-    /// First column of the calendar popup (a click on the clock).
+
     pub week_start: WeekStart,
 }
 
-/// First day of the week in the calendar.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum WeekStart {
@@ -225,10 +221,8 @@ impl Config {
     }
 }
 
-/// Load `/etc/rot/shell.toml` and `~/.config/rot/shell.toml` over the
-/// built-in defaults.
 pub fn load() -> Result<Config> {
-    let c: Config = rot_core::config::load_component(&COMPONENT)?;
+    let c: Config = rot_core::config::load_legacy_component(&COMPONENT)?;
     c.validate()?;
     Ok(c)
 }
@@ -238,7 +232,7 @@ mod tests {
     use super::*;
 
     fn parse(s: &str) -> Config {
-        rot_core::config::component_from_layers(&COMPONENT, &[(None, s)]).unwrap()
+        rot_core::config::legacy_component_from_layers(&COMPONENT, &[(None, s)]).unwrap()
     }
 
     #[test]
@@ -250,10 +244,12 @@ mod tests {
 
     #[test]
     fn unknown_keys_modules_and_bad_values_are_rejected() {
-        let r: Result<Config, _> =
-            rot_core::config::component_from_layers(&COMPONENT, &[(None, "[bar]\nlefty = []\n")]);
+        let r: Result<Config, _> = rot_core::config::legacy_component_from_layers(
+            &COMPONENT,
+            &[(None, "[bar]\nlefty = []\n")],
+        );
         assert!(r.is_err());
-        let r: Result<Config, _> = rot_core::config::component_from_layers(
+        let r: Result<Config, _> = rot_core::config::legacy_component_from_layers(
             &COMPONENT,
             &[(None, "[bar]\nleft = [\"weather\"]\n")],
         );

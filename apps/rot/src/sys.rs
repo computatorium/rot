@@ -1,11 +1,10 @@
-//! status, hardware, logs and config.
-
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use clap::Subcommand;
 use rot_core::config;
 use rot_core::fmt;
+use rot_core::schema;
 use rot_sys::cancel::CancelToken;
 use rot_sys::hw::{devices, system};
 use rot_sys::process::Cmd;
@@ -15,7 +14,8 @@ use rot_core::cli::emit;
 use rot_core::usage;
 
 fn os_release() -> (String, String) {
-    let text = rot_sys::fsutil::read_capped(std::path::Path::new("/etc/os-release"), 1 << 20).unwrap_or_default();
+    let text = rot_sys::fsutil::read_capped(std::path::Path::new("/etc/os-release"), 1 << 20)
+        .unwrap_or_default();
     let get = |k: &str| {
         text.lines()
             .find_map(|l| l.strip_prefix(&format!("{k}=")))
@@ -41,7 +41,7 @@ struct Status {
     orphans: usize,
     failed_units: Vec<String>,
     pending_updates: Option<usize>,
-    /// Unix seconds of the recorded background check, if any.
+
     updates_checked: Option<u64>,
 }
 
@@ -53,10 +53,13 @@ pub fn status(json: bool, updates: bool) -> Result<()> {
     let mut s = Status {
         os,
         os_id,
-        kernel: rot_sys::fsutil::read_capped(std::path::Path::new("/proc/sys/kernel/osrelease"), 1 << 20)
-            .unwrap_or_default()
-            .trim()
-            .to_string(),
+        kernel: rot_sys::fsutil::read_capped(
+            std::path::Path::new("/proc/sys/kernel/osrelease"),
+            1 << 20,
+        )
+        .unwrap_or_default()
+        .trim()
+        .to_string(),
         platform: system::platform(known, &machine).map(|p| p.id()),
         firmware: if system::uefi_booted() {
             "UEFI"
@@ -301,14 +304,13 @@ pub fn hardware(json: bool) -> Result<()> {
     })
 }
 
-/// A `rot logs` query; becomes a journalctl argument vector.
 pub struct LogQuery {
     pub json: bool,
     pub unit: Option<String>,
     pub priority: crate::Priority,
     pub since: Option<String>,
     pub until: Option<String>,
-    /// `None`: all boots.
+
     pub boot: Option<i32>,
     pub kernel: bool,
     pub user: bool,
@@ -318,8 +320,6 @@ pub struct LogQuery {
 }
 
 impl LogQuery {
-    /// journalctl arguments; values travel in `--opt=value` form so none
-    /// can be read as an option.
     pub fn argv(&self) -> Result<Vec<String>> {
         let p = match self.priority {
             crate::Priority::Emerg => "emerg",
@@ -388,45 +388,219 @@ pub fn logs(q: &LogQuery) -> Result<()> {
         .run_attached(&CancelToken::new())?;
     match status.code() {
         Some(0) => Ok(()),
-        // journalctl exits 1 for bad --since/--boot values and its message
-        // is already on stderr.
+
         _ => usage!("journalctl failed ({status}); check the --since/--until/--boot values"),
     }
 }
 
 #[derive(Subcommand)]
 pub enum ConfigCmd {
-    /// Print the user and machine configuration file paths.
     Path,
-    /// Print the effective value of a key (or the whole configuration).
-    Get { key: Option<String> },
-    /// Set a key in the user file (validated before it is written).
+    Get {
+        key: Option<String>,
+    },
     Set {
         key: String,
         value: String,
-        /// Write the machine file (/etc/rot/rot.toml) instead; needs root.
         #[arg(long)]
         system: bool,
     },
-    /// Remove a key from the user file, restoring the default.
     Reset {
         key: String,
         #[arg(long)]
         system: bool,
     },
-    /// Validate both configuration layers.
     Check,
+    Defaults {
+        #[arg(long)]
+        schema: Option<PathBuf>,
+    },
+    List,
 }
 
-fn target(system: bool) -> Result<PathBuf> {
+const DEFAULT_COMPONENT: &str = "rot";
+
+fn target(component: &str, system: bool) -> Result<PathBuf> {
     if system {
-        Ok(PathBuf::from(config::MACHINE_PATH))
+        Ok(config::machine_file(component))
     } else {
-        config::user_path()
+        config::user_file(component)
     }
 }
 
-pub fn config(json: bool, cmd: ConfigCmd) -> Result<()> {
+fn lookup<'a>(table: &'a toml::Table, key: &str) -> Option<&'a toml::Value> {
+    if let Some(command) = key.strip_prefix("keys.") {
+        return table.get("keys")?.get(command);
+    }
+    let mut parts = key.split('.');
+    let mut cur = table.get(parts.next()?)?;
+    for p in parts {
+        cur = cur.get(p)?;
+    }
+    Some(cur)
+}
+
+fn print_value(json: bool, v: &toml::Value) -> Result<()> {
+    if json {
+        println!("{}", serde_json::to_string_pretty(v)?);
+    } else if let toml::Value::Table(t) = v {
+        print!("{}", toml::to_string_pretty(t)?);
+    } else {
+        println!("{v}");
+    }
+    Ok(())
+}
+
+fn unknown_component(name: &str) -> anyhow::Error {
+    let known: Vec<String> = schema::registry()
+        .iter()
+        .map(|s| s.component().to_string())
+        .collect();
+    anyhow::Error::new(rot_core::cli::Usage(format!(
+        "no schema for component {name:?}; known: {}",
+        known.join(", ")
+    )))
+}
+
+fn check_problems(problems: Vec<config::Diagnostic>) -> Result<()> {
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(anyhow::Error::new(config::Invalid(problems)))
+    }
+}
+
+fn check(json: bool, component: Option<String>) -> Result<()> {
+    let mut problems = Vec::new();
+    let (all, broken) = schema::load_registry();
+    problems.extend(broken);
+    let wanted = |name: &str| component.as_deref().is_none_or(|c| c == name);
+    for s in all.iter().filter(|s| wanted(s.component())) {
+        problems.extend(config::load_component::<toml::Table>(s, &[]).problems);
+    }
+    let rot_has_schema = all.iter().any(|s| s.component() == DEFAULT_COMPONENT);
+    if !rot_has_schema && wanted(DEFAULT_COMPONENT) {
+        rot_core::appearance::load_config()?;
+    }
+    if let Some(c) = &component
+        && !all.iter().any(|s| s.component() == c)
+        && !(c == DEFAULT_COMPONENT && !rot_has_schema)
+    {
+        return Err(unknown_component(c));
+    }
+    if json {
+        let lines: Vec<String> = problems.iter().map(ToString::to_string).collect();
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({ "problems": lines }))?
+        );
+    } else if problems.is_empty() {
+        println!("Configuration is valid.");
+    }
+    check_problems(problems)
+}
+
+fn list(json: bool) -> Result<()> {
+    #[derive(Serialize)]
+    struct Row {
+        component: String,
+        title: String,
+        app: Option<String>,
+        schema: i64,
+        keys: usize,
+        commands: usize,
+    }
+    let (all, broken) = schema::load_registry();
+    for d in &broken {
+        eprintln!("{d}");
+    }
+    let rows: Vec<Row> = all
+        .iter()
+        .map(|s| Row {
+            component: s.component().into(),
+            title: s.title().into(),
+            app: s.app().map(Into::into),
+            schema: s.version(),
+            keys: s.keys().len(),
+            commands: s.commands().len(),
+        })
+        .collect();
+    emit(json, &rows, |rows| {
+        for r in rows {
+            println!(
+                "{:<12} schema {}  {} keys, {} commands  {}",
+                r.component, r.schema, r.keys, r.commands, r.title
+            );
+        }
+    })
+}
+
+fn defaults(component: Option<String>, file: Option<PathBuf>) -> Result<()> {
+    let s = match file {
+        Some(f) => schema::load_file(&f)?,
+        None => {
+            let name = component.as_deref().unwrap_or(DEFAULT_COMPONENT);
+            schema::find(name).ok_or_else(|| unknown_component(name))?
+        }
+    };
+    print!("{}", s.render_defaults());
+    Ok(())
+}
+
+fn with_schema(json: bool, s: &schema::Schema, cmd: ConfigCmd) -> Result<()> {
+    let name = s.component();
+    match cmd {
+        ConfigCmd::Path => {
+            let paths = [
+                config::user_file(name)?.display().to_string(),
+                config::machine_file(name).display().to_string(),
+            ];
+            emit(json, &paths, |p| p.iter().for_each(|x| println!("{x}")))
+        }
+        ConfigCmd::Get { key } => {
+            let loaded = config::load_component::<toml::Table>(s, &[]);
+            for d in &loaded.problems {
+                eprintln!("{d}");
+            }
+            match key {
+                Some(k) => {
+                    let v = lookup(&loaded.value, &k)
+                        .with_context(|| format!("{k} is not set and has no default"))?;
+                    print_value(json, v)
+                }
+                None => print_value(json, &toml::Value::Table(loaded.value)),
+            }
+        }
+        ConfigCmd::Set { key, value, system } => {
+            if s.key(&key).is_none()
+                && !key
+                    .strip_prefix("keys.")
+                    .is_some_and(|c| s.command(c).is_some())
+            {
+                usage!(
+                    "{name} has no setting {key:?}; `rot config --component {name} defaults` lists them"
+                );
+            }
+            let f = target(name, system)?;
+            let v = s.value_from_text(&key, &value);
+            config::set_key(&f, &key, v, s.version(), &config::schema_validator(s, &[]))?;
+            eprintln!("{key} set in {}", f.display());
+            Ok(())
+        }
+        ConfigCmd::Reset { key, system } => {
+            let f = target(name, system)?;
+            if config::unset_key(&f, &key, &config::parses_as_toml)? {
+                eprintln!("{key} reset in {}", f.display());
+            } else {
+                eprintln!("{key} was not set in {}", f.display());
+            }
+            Ok(())
+        }
+        ConfigCmd::Check | ConfigCmd::Defaults { .. } | ConfigCmd::List => Ok(()),
+    }
+}
+
+fn with_rot_toml(json: bool, cmd: ConfigCmd) -> Result<()> {
     match cmd {
         ConfigCmd::Path => {
             println!("{}", config::user_path()?.display());
@@ -440,21 +614,19 @@ pub fn config(json: bool, cmd: ConfigCmd) -> Result<()> {
                     .with_context(|| format!("{k} is not set and has no default"))?,
                 None => toml::Value::try_from(&c)?,
             };
-            if json {
-                println!("{}", serde_json::to_string_pretty(&v)?);
-            } else if let toml::Value::Table(t) = &v {
-                print!("{}", toml::to_string_pretty(t)?);
-            } else {
-                println!("{v}");
-            }
-            Ok(())
+            print_value(json, &v)
         }
         ConfigCmd::Set { key, value, system } => {
-            let f = target(system)?;
+            let f = if system {
+                PathBuf::from(config::MACHINE_PATH)
+            } else {
+                config::user_path()?
+            };
             config::set_key(
                 &f,
                 &key,
-                &value,
+                config::parse_value(&value),
+                config::SCHEMA,
                 &config::rot_toml_validator(Some(&rot_core::appearance::appearance_check)),
             )?;
             eprintln!("{key} set in {}", f.display());
@@ -464,32 +636,34 @@ pub fn config(json: bool, cmd: ConfigCmd) -> Result<()> {
             Ok(())
         }
         ConfigCmd::Reset { key, system } => {
-            let f = target(system)?;
-            // Removing a key cannot make the file invalid, and a file that
-            // is already broken elsewhere must stay repairable key by key:
-            // only require that the result still parses as TOML.
-            let parses = |text: &str| {
-                toml::from_str::<toml::Table>(text)
-                    .map(|_| ())
-                    .map_err(|e| {
-                        config::Invalid(vec![config::Diagnostic {
-                            file: Some(f.clone()),
-                            key: String::new(),
-                            message: e.message().to_string(),
-                        }])
-                    })
+            let f = if system {
+                PathBuf::from(config::MACHINE_PATH)
+            } else {
+                config::user_path()?
             };
-            if config::unset_key(&f, &key, &parses)? {
-                eprintln!("{key} reset to its default");
+            if config::unset_key(&f, &key, &config::parses_as_toml)? {
+                eprintln!("{key} reset in {}", f.display());
             } else {
                 eprintln!("{key} was not set in {}", f.display());
             }
             Ok(())
         }
-        ConfigCmd::Check => {
-            rot_core::appearance::load_config()?;
-            println!("Configuration is valid.");
-            Ok(())
+        ConfigCmd::Check | ConfigCmd::Defaults { .. } | ConfigCmd::List => Ok(()),
+    }
+}
+
+pub fn config(json: bool, component: Option<String>, cmd: ConfigCmd) -> Result<()> {
+    match cmd {
+        ConfigCmd::List => list(json),
+        ConfigCmd::Check => check(json, component),
+        ConfigCmd::Defaults { schema } => defaults(component, schema),
+        cmd => {
+            let name = component.as_deref().unwrap_or(DEFAULT_COMPONENT);
+            match schema::find(name) {
+                Some(s) => with_schema(json, &s, cmd),
+                None if name == DEFAULT_COMPONENT => with_rot_toml(json, cmd),
+                None => Err(unknown_component(name)),
+            }
         }
     }
 }

@@ -1,23 +1,20 @@
-//! `launch.toml` (see `data/launch.toml` for the documented defaults).
-
 use anyhow::{Result, bail};
 use serde::Deserialize;
 
-pub const COMPONENT: rot_core::config::Component<'static> = rot_core::config::Component {
-    name: "launch",
-    schema: 2,
-    // 0 → 1: files without a `schema` key. 1 → 2: `launcher.terminal`
-    // became the Default-applications "Terminal" role (`rot.toml
-    // [desktop] terminal`).
-    migrations: &[
-        |_| {},
-        |t| {
-            if let Some(l) = t.get_mut("launcher").and_then(|l| l.as_table_mut()) {
-                l.remove("terminal");
-            }
-        },
-    ],
-};
+pub const COMPONENT: rot_core::config::LegacyComponent<'static> =
+    rot_core::config::LegacyComponent {
+        name: "launch",
+        schema: 2,
+
+        migrations: &[
+            |_| {},
+            |t| {
+                if let Some(l) = t.get_mut("launcher").and_then(|l| l.as_table_mut()) {
+                    l.remove("terminal");
+                }
+            },
+        ],
+    };
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -66,10 +63,8 @@ impl Config {
     }
 }
 
-/// Load `/etc/rot/launch.toml` and `~/.config/rot/launch.toml` over the
-/// built-in defaults.
 pub fn load() -> Result<Config> {
-    let c: Config = rot_core::config::load_component(&COMPONENT)?;
+    let c: Config = rot_core::config::load_legacy_component(&COMPONENT)?;
     c.validate()?;
     Ok(c)
 }
@@ -80,7 +75,7 @@ mod tests {
 
     #[test]
     fn shipped_defaults_equal_compiled_defaults() {
-        let c: Config = rot_core::config::component_from_layers(
+        let c: Config = rot_core::config::legacy_component_from_layers(
             &COMPONENT,
             &[(None, include_str!("../data/launch.toml"))],
         )
@@ -91,12 +86,12 @@ mod tests {
 
     #[test]
     fn unknown_keys_and_bad_values_are_rejected() {
-        let r: Result<Config, _> = rot_core::config::component_from_layers(
+        let r: Result<Config, _> = rot_core::config::legacy_component_from_layers(
             &COMPONENT,
             &[(None, "[launcher]\nrowz = 3\n")],
         );
         assert!(r.is_err());
-        let c: Config = rot_core::config::component_from_layers(
+        let c: Config = rot_core::config::legacy_component_from_layers(
             &COMPONENT,
             &[(None, "[launcher]\nrows = 0\n")],
         )
@@ -106,7 +101,7 @@ mod tests {
 
     #[test]
     fn the_old_terminal_key_is_dropped() {
-        let c: Config = rot_core::config::component_from_layers(
+        let c: Config = rot_core::config::legacy_component_from_layers(
             &COMPONENT,
             &[(None, "schema = 1\n[launcher]\nterminal = [\"xterm\"]\n")],
         )
