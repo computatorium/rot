@@ -14,11 +14,11 @@ path = "src/main.rs"
 
 [features]
 default = ["accessibility"]
-# AT-SPI export (screen readers) through rot-ui/AccessKit.
 accessibility = ["rot-ui/accessibility"]
 
 [dependencies]
 anyhow.workspace = true
+rot-codec = { workspace = true, features = ["full"] }
 rot-core.workspace = true
 rot-desktop = { path = "../../crates/rot-desktop" }
 rot-sys.workspace = true

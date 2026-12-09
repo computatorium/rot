@@ -1,9 +1,4 @@
-//! Rot Explorer: the file manager.
-//!
-//! Preferences live in `explorer.toml` (see "Settings placement" in
-//! docs/ARCHITECTURE.md). Explorer changes files only when the user asks:
-//! copy, move, rename, create, Trash, restore and delete, each on a worker
-//! thread with progress and cancellation.
+
 
 mod app;
 mod clipboard;
@@ -14,6 +9,7 @@ mod model;
 mod ops;
 mod places;
 mod props;
+mod thumbs;
 mod watch;
 
 use anyhow::Result;
@@ -57,7 +53,7 @@ fn main() {
 }
 
 fn run(start: Option<std::ffi::OsString>) -> Result<()> {
-    // ui-thread-io: local config
+
     let cfg = config::load()?;
     let tokens = rot_ui::theme::load_tokens_or_builtin();
     rot_ui::set_icon_resolver(|name, px| rot_desktop::icons::lookup(name, px, 1));

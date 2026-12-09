@@ -1,5 +1,4 @@
-//! Directory entries: stat, listing in chunks, sorting, and applying
-//! batches of live changes.
+
 
 use std::cell::RefCell;
 use std::cmp::Ordering;
@@ -13,22 +12,18 @@ use std::sync::Arc;
 
 use crate::mime::MimeDb;
 
-/// The MIME type whose icon chain every folder shows.
 const DIR_MIME: &str = "inode/directory";
 
-/// What the Trash view knows beyond the file itself.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Trashed {
-    /// Where the file was before it was trashed.
+
     pub original: PathBuf,
-    /// `DeletionDate` as written in the `.trashinfo`.
+
     pub deleted: String,
-    /// The `.trashinfo` file.
+
     pub info: PathBuf,
 }
 
-/// The entries of the given trashes as Items (original names, the stored
-/// file's size and type, deletion date).
 pub fn list_trash(dirs: &[rot_desktop::trash::TrashDir], db: &MimeDb) -> Vec<Item> {
     rot_desktop::trash::entries(dirs)
         .into_iter()
@@ -47,26 +42,25 @@ pub fn list_trash(dirs: &[rot_desktop::trash::TrashDir], db: &MimeDb) -> Vec<Ite
 #[derive(Clone, Debug)]
 pub struct Item {
     pub name: String,
-    /// Lower-cased name for sorting.
+
     pub lname: String,
     pub path: PathBuf,
-    /// A folder, or a link to one.
+
     pub is_dir: bool,
     pub is_link: bool,
-    /// A link whose target is missing.
+
     pub broken: bool,
     pub exec: bool,
     pub size: u64,
     pub mtime: i64,
     pub mime: Arc<str>,
-    /// Description of `mime` ("PNG image").
+
     pub kind: Arc<str>,
     pub trashed: Option<Trashed>,
 }
 
 impl Item {
-    /// Stat `path` (links are not followed for the entry itself, only to
-    /// learn whether it points at a folder).
+
     pub fn stat(path: &Path, db: &MimeDb) -> io::Result<Item> {
         let name = path
             .file_name()
@@ -74,8 +68,6 @@ impl Item {
         Item::stat_named(path, name, db)
     }
 
-    /// As [`Item::stat`], shown under `name` (the Trash view shows the
-    /// original name of a file stored under another).
     pub fn stat_named(path: &Path, name: String, db: &MimeDb) -> io::Result<Item> {
         let lm = std::fs::symlink_metadata(path)?;
         let is_link = lm.file_type().is_symlink();
@@ -122,8 +114,6 @@ impl Item {
         key_of(&self.path)
     }
 
-    /// The type column: the description, noting links and programs (the
-    /// name stays what the file is called, so renaming edits it as it is).
     pub fn type_text(&self) -> String {
         if self.broken {
             self.kind.to_string()
@@ -137,7 +127,6 @@ impl Item {
     }
 }
 
-/// FNV-1a of the path bytes: the stable row key.
 pub fn key_of(p: &Path) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for b in p.as_os_str().as_bytes() {
@@ -147,17 +136,14 @@ pub fn key_of(p: &Path) -> u64 {
     h
 }
 
-// ── sorting ─────────────────────────────────────────────────────────────
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SortSpec {
-    /// 0 name, 1 size, 2 modified, 3 type.
+
     pub column: usize,
     pub desc: bool,
     pub folders_first: bool,
 }
 
-/// Compare names so that "file2" sorts before "file10".
 pub fn natural_cmp(a: &str, b: &str) -> Ordering {
     let (mut a, mut b) = (a.chars().peekable(), b.chars().peekable());
     loop {
@@ -210,7 +196,7 @@ pub fn compare(a: &Item, b: &Item, s: SortSpec) -> Ordering {
     if let (Some(ta), Some(tb)) = (&a.trashed, &b.trashed)
         && s.column >= 2
     {
-        // Trash view: column 2 is the deletion date, 3 the original place.
+
         let o = if s.column == 2 {
             ta.deleted.cmp(&tb.deleted)
         } else {
@@ -236,14 +222,8 @@ pub fn sort(items: &mut [Item], s: SortSpec) {
     items.sort_by(|a, b| compare(a, b, s));
 }
 
-// ── listing ─────────────────────────────────────────────────────────────
-
-/// Entries per chunk handed to the UI while a folder is read.
 pub const CHUNK: usize = 4096;
 
-/// Read `dir`, calling `chunk` with batches of at most [`CHUNK`] items.
-/// Entries that vanish or cannot be read are skipped. `stop` is polled
-/// between entries.
 pub fn list_dir(
     dir: &Path,
     db: &MimeDb,
@@ -270,24 +250,18 @@ pub fn list_dir(
     Ok(())
 }
 
-// ── the table's rows ────────────────────────────────────────────────────
-
-/// All entries of the folder shown, sorted; `shown` indexes the rows that
-/// pass the hidden-files and name filters. One `Rows` is shared by the
-/// details table and the icon grid (`Rc<RefCell<Rows>>`).
 #[derive(Default)]
 pub struct Rows {
     pub all: Vec<Item>,
     pub show_hidden: bool,
-    /// Lower-cased text a name must contain (empty: every name).
+
     filter: String,
-    /// Indices into `all` of the visible rows (unused while `filtered` is
-    /// false: every entry shows).
+
     shown: Vec<u32>,
     filtered: bool,
     hidden_n: usize,
     index: HashMap<u64, usize>,
-    /// Icon name per MIME type (the theme is searched once per type).
+
     icons: RefCell<HashMap<Arc<str>, Arc<str>>>,
 }
 
@@ -314,7 +288,6 @@ impl Rows {
         self.reindex();
     }
 
-    /// Recompute the visible rows after a change of `all` or of a filter.
     pub fn reindex(&mut self) {
         let passes = |it: &Item| {
             (self.show_hidden || !it.hidden())
@@ -358,7 +331,6 @@ impl Rows {
         }
     }
 
-    /// Entries the hidden-files setting leaves out.
     pub fn hidden_count(&self) -> usize {
         self.hidden_n
     }
@@ -379,16 +351,12 @@ impl Rows {
         self.row_of(key).and_then(|r| self.get(r))
     }
 
-    /// Keys of every shown row.
     pub fn keys(&self) -> Vec<u64> {
         (0..self.len())
             .filter_map(|r| self.get(r).map(Item::key))
             .collect()
     }
 
-    /// The icon of `it` as a fallback chain (`a;b;c`) of theme names: the
-    /// toolkit resolves it off the UI thread and takes the first the theme
-    /// has. The chain is built once per MIME type.
     pub fn icon(&self, it: &Item) -> Option<Arc<str>> {
         let mut cache = self.icons.try_borrow_mut().ok()?;
         let mime = if it.is_dir {
@@ -402,8 +370,6 @@ impl Rows {
         Some(Arc::clone(chain))
     }
 
-    /// Apply a batch of changes: `removed` names go, `upserts` replace or
-    /// add. Re-sorts (the sort adapts to nearly sorted input).
     pub fn apply(&mut self, removed: &[PathBuf], upserts: Vec<Item>, s: SortSpec) {
         if !removed.is_empty() || !upserts.is_empty() {
             let mut gone: Vec<u64> = removed.iter().map(|p| key_of(p)).collect();
@@ -424,7 +390,6 @@ impl Rows {
     }
 }
 
-/// `name` as a path component only: no separators, not `.`/`..`, not empty.
 pub fn valid_name(name: &str) -> Result<(), String> {
     if name.is_empty() {
         return Err("The name is empty.".into());
@@ -450,7 +415,6 @@ pub mod testutil {
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU32, Ordering};
 
-    /// A fresh directory under the system temp dir, removed on drop.
     pub struct Tmp(pub PathBuf);
 
     impl Tmp {
@@ -553,7 +517,7 @@ mod tests {
             "application/octet-stream (link)"
         );
         assert_eq!(&*rows.get(1).unwrap().kind, "text/plain");
-        // Hidden files on: the dotfolder joins the folders.
+
         rows.show_hidden = true;
         rows.reindex();
         assert_eq!(rows.get(0).unwrap().name, ".hidden");

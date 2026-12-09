@@ -1,10 +1,4 @@
-//! What copy and cut put on the clipboard and what paste accepts.
-//!
-//! File managers exchange `text/uri-list` (RFC 2483: `file://` URIs, CRLF)
-//! and GNOME's `x-special/gnome-copied-files` (`copy` or `cut`, then one URI
-//! per line, LF, no trailing newline), which also carries cut versus copy.
-//! Explorer offers both, plus the paths as text, and accepts any of them (or
-//! plain absolute paths).
+
 
 use std::path::PathBuf;
 
@@ -18,7 +12,6 @@ pub enum ClipOp {
     Cut,
 }
 
-/// `text/uri-list`.
 pub fn to_uri_list(paths: &[PathBuf]) -> String {
     paths
         .iter()
@@ -26,7 +19,6 @@ pub fn to_uri_list(paths: &[PathBuf]) -> String {
         .collect()
 }
 
-/// `x-special/gnome-copied-files`.
 pub fn to_gnome(op: ClipOp, paths: &[PathBuf]) -> String {
     let mut s = match op {
         ClipOp::Copy => "copy".to_string(),
@@ -42,7 +34,6 @@ pub fn to_gnome(op: ClipOp, paths: &[PathBuf]) -> String {
 pub const URI_LIST: &str = "text/uri-list";
 pub const GNOME: &str = "x-special/gnome-copied-files";
 
-/// What copy or cut offers: every format, each built when read.
 pub fn offer(op: ClipOp, paths: &[PathBuf]) -> ClipData {
     let (a, b, c) = (paths.to_vec(), paths.to_vec(), paths.to_vec());
     let mut d = ClipData::new()
@@ -55,7 +46,6 @@ pub fn offer(op: ClipOp, paths: &[PathBuf]) -> ClipData {
     d
 }
 
-/// What paste asks for, best first: the format that says cut or copy.
 pub fn paste_mimes() -> Vec<&'static str> {
     [GNOME, URI_LIST].into_iter().chain(TEXT_MIMES).collect()
 }
@@ -68,8 +58,6 @@ fn to_paths(paths: &[PathBuf]) -> String {
         .join("\n")
 }
 
-/// The files named by clipboard text and the operation if the text said
-/// one. `None` when no line is a `file://` URI or an absolute path.
 pub fn parse(text: &str) -> Option<(Option<ClipOp>, Vec<PathBuf>)> {
     let mut op = None;
     let mut paths = Vec::new();
@@ -140,7 +128,7 @@ mod tests {
             assert_eq!(got, files);
             assert_eq!(op.is_some(), m == GNOME);
         }
-        // Reader preference: gnome first, then the URI list, then text.
+
         let offered: Vec<String> = mimes.iter().map(|m| m.to_string()).collect();
         let wanted: Vec<String> = paste_mimes().iter().map(|m| m.to_string()).collect();
         assert_eq!(rot_ui::pick_mime(&wanted, &offered), Some(GNOME));

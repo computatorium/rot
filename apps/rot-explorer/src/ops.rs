@@ -1,12 +1,4 @@
-//! File operations: copy, move, trash, restore, delete. Runs on a worker
-//! thread; the UI hears about progress and answers conflicts through the
-//! closures of [`Engine`].
-//!
-//! Rules: symlinks are never followed when copying (they are recreated) or
-//! deleting (the link goes, not its target); a folder is never copied or
-//! moved into itself; files are written under a temporary name and renamed
-//! into place, so a cancelled or failed copy leaves no half file; modification
-//! time and permissions are preserved (ownership cannot be).
+
 
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
@@ -35,7 +27,7 @@ pub struct Progress {
 pub enum Resolution {
     Replace,
     Skip,
-    /// Keep both: the new one gets another name.
+
     KeepBoth,
     Cancel,
 }
@@ -43,7 +35,7 @@ pub enum Resolution {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Answer {
     pub res: Resolution,
-    /// Use this answer for every further conflict of the operation.
+
     pub all: bool,
 }
 
@@ -65,10 +57,10 @@ pub struct Conflict {
 pub struct Outcome {
     pub done: u64,
     pub skipped: u64,
-    /// "path: reason", one per failed item.
+
     pub errors: Vec<String>,
     pub cancelled: bool,
-    /// Top-level results (new locations), to select afterwards.
+
     pub created: Vec<PathBuf>,
 }
 
@@ -112,7 +104,6 @@ fn side(p: &Path, m: &fs::Metadata) -> Side {
     }
 }
 
-/// `name (copy).ext`, `name (copy 2).ext`…
 pub fn copy_name(base: &OsStr, n: u32) -> OsString {
     let tag = if n <= 1 {
         " (copy)".to_string()
@@ -130,7 +121,6 @@ pub fn copy_name(base: &OsStr, n: u32) -> OsString {
     OsString::from_vec(out)
 }
 
-/// A name next to `p` that does not exist yet.
 pub fn unique_sibling(p: &Path) -> PathBuf {
     let base = p.file_name().unwrap_or_default();
     let dir = p.parent().unwrap_or(Path::new("/"));
@@ -142,14 +132,11 @@ pub fn unique_sibling(p: &Path) -> PathBuf {
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
-/// A short hidden name next to `p` for work in progress. Short on purpose:
-/// a name derived from `p`'s own would overflow the 255-byte limit.
 fn temp_sibling(p: &Path) -> PathBuf {
     let n = TEMP_SEQ.fetch_add(1, AtomicOrdering::Relaxed);
     p.with_file_name(format!(".rot-part-{}-{n}", std::process::id()))
 }
 
-/// Best-effort removal of leftovers; ignores cancellation and errors.
 pub fn discard(p: &Path) {
     match lstat(p) {
         Some(m) if m.is_dir() => {
@@ -162,8 +149,6 @@ pub fn discard(p: &Path) {
     }
 }
 
-/// Put `new` at `dst`, replacing what is there, without a moment where `dst`
-/// is missing or partial. Returns where the old content now is (to delete).
 fn install(new: &Path, dst: &Path) -> io::Result<Option<PathBuf>> {
     install_via(new, dst, true)
 }
@@ -175,7 +160,7 @@ fn install_via(new: &Path, dst: &Path, use_exchange: bool) -> io::Result<Option<
             fs::rename(new, dst)?;
             Ok(None)
         }
-        // rename(2) replaces a non-folder atomically.
+
         Some(d) if !d.is_dir() && !new_dir => {
             fs::rename(new, dst)?;
             Ok(None)
@@ -188,8 +173,7 @@ fn install_via(new: &Path, dst: &Path, use_exchange: bool) -> io::Result<Option<
                     Err(e) => return Err(e),
                 }
             }
-            // No exchange: set the old one aside, move the new one in, and
-            // put the old one back if that fails.
+
             let aside = temp_sibling(dst);
             fs::rename(dst, &aside)?;
             if let Err(e) = fs::rename(new, dst) {
@@ -201,7 +185,6 @@ fn install_via(new: &Path, dst: &Path, use_exchange: bool) -> io::Result<Option<
     }
 }
 
-/// Is `dest` the folder `src` or somewhere inside it?
 pub fn into_itself(src: &Path, dest: &Path) -> bool {
     if !lstat(src).is_some_and(|m| m.is_dir()) {
         return false;
@@ -211,7 +194,6 @@ pub fn into_itself(src: &Path, dest: &Path) -> bool {
     d.starts_with(&s)
 }
 
-/// Items and bytes below `p` (links and special files count as one item).
 pub fn scan(p: &Path, cancel: &dyn Fn() -> bool) -> (u64, u64) {
     let Some(m) = lstat(p) else { return (0, 0) };
     if !m.is_dir() {
@@ -296,9 +278,6 @@ impl<'a> Engine<'a> {
         a.res
     }
 
-    // ── remove ──────────────────────────────────────────────────────────
-
-    /// Remove `p` and everything below it. A symlink is removed itself.
     fn remove_all(&mut self, p: &Path, count: bool) -> Flow {
         self.check()?;
         let Some(m) = lstat(p) else { return Ok(()) };
@@ -335,7 +314,6 @@ impl<'a> Engine<'a> {
         Ok(())
     }
 
-    /// Delete permanently.
     pub fn delete(mut self, paths: &[PathBuf]) -> Outcome {
         let r = (|| {
             for p in paths {
@@ -351,8 +329,6 @@ impl<'a> Engine<'a> {
         })();
         self.finish(r)
     }
-
-    // ── copy ────────────────────────────────────────────────────────────
 
     fn copy_file(&mut self, src: &Path, dst: &Path, m: &fs::Metadata) -> Flow {
         let mut input = match rot_sys::fsutil::open_nofollow(src) {
@@ -422,9 +398,6 @@ impl<'a> Engine<'a> {
         }
     }
 
-    /// Replace `dst` by a copy of `src`: the copy is made under a temporary
-    /// name next to `dst` and only a complete one is swapped in, so a failure
-    /// or cancel leaves `dst` exactly as it was.
     fn replace_copy(&mut self, src: &Path, dst: &Path, top: bool) -> Flow {
         let stage = temp_sibling(dst);
         let (errs, skipped) = (self.out.errors.len(), self.out.skipped);
@@ -450,8 +423,6 @@ impl<'a> Engine<'a> {
         Ok(())
     }
 
-    /// Replace `dst` by moving `src` onto it (atomic on one filesystem,
-    /// otherwise a safe replacing copy and removal of `src`).
     fn replace_move(&mut self, src: &Path, dst: &Path, top: bool) -> Flow {
         match install(src, dst) {
             Ok(old) => {
@@ -478,7 +449,6 @@ impl<'a> Engine<'a> {
         Ok(())
     }
 
-    /// Copy `src` to exactly `dst`, asking when `dst` exists.
     fn copy_entry(&mut self, src: &Path, dst: &Path, top: bool) -> Flow {
         self.check()?;
         let Some(m) = lstat(src) else {
@@ -491,7 +461,7 @@ impl<'a> Engine<'a> {
             if same {
                 dst = unique_sibling(&dst);
             } else if m.is_dir() && dm.is_dir() {
-                // Folders merge; only files inside can conflict.
+
             } else {
                 match self.resolve(&Conflict {
                     incoming: side(src, &m),
@@ -560,7 +530,6 @@ impl<'a> Engine<'a> {
         Ok(())
     }
 
-    /// Copy `srcs` into `dest_dir`.
     pub fn copy(mut self, srcs: &[PathBuf], dest_dir: &Path) -> Outcome {
         let r = (|| {
             let mut todo = Vec::new();
@@ -584,10 +553,6 @@ impl<'a> Engine<'a> {
         self.finish(r)
     }
 
-    // ── move ────────────────────────────────────────────────────────────
-
-    /// Move `src` to exactly `dst`: rename, or copy and delete across
-    /// filesystems.
     fn move_entry(&mut self, src: &Path, dst: &Path, top: bool) -> Flow {
         self.check()?;
         let Some(m) = lstat(src) else {
@@ -597,12 +562,12 @@ impl<'a> Engine<'a> {
         let mut dst = dst.to_path_buf();
         if let Some(dm) = lstat(&dst) {
             if dm.dev() == m.dev() && dm.ino() == m.ino() {
-                // Moving onto itself: nothing to do.
+
                 self.item_done(&dst);
                 return Ok(());
             }
             if m.is_dir() && dm.is_dir() {
-                // Merge: move the contents, then the emptied folder goes.
+
                 match fs::read_dir(src) {
                     Ok(rd) => {
                         for e in rd.flatten() {
@@ -646,7 +611,7 @@ impl<'a> Engine<'a> {
                 self.p.total_bytes += b;
                 let (errs, skipped) = (self.out.errors.len(), self.out.skipped);
                 self.copy_entry(src, &dst, top)?;
-                // Only a complete copy may take the original with it.
+
                 if self.out.errors.len() == errs && self.out.skipped == skipped {
                     self.remove_all(src, false)?;
                 }
@@ -656,7 +621,6 @@ impl<'a> Engine<'a> {
         Ok(())
     }
 
-    /// Move `srcs` into `dest_dir`.
     pub fn move_to(mut self, srcs: &[PathBuf], dest_dir: &Path) -> Outcome {
         let r = (|| {
             self.p.total_items = srcs.len() as u64;
@@ -673,8 +637,6 @@ impl<'a> Engine<'a> {
         self.finish(r)
     }
 
-    /// Rename `from` to `to` (same folder). Never replaces: an existing
-    /// `to` is an error.
     pub fn rename(mut self, from: &Path, to: &Path) -> Outcome {
         if lstat(to).is_some() {
             self.fail(to, &"a file or folder with this name already exists");
@@ -701,11 +663,6 @@ impl<'a> Engine<'a> {
         self.finish(Ok(()))
     }
 
-    // ── trash ───────────────────────────────────────────────────────────
-
-    /// Move to the Trash: a rename into the trash of the file's
-    /// filesystem, or (no trash there) a copy into the home trash and
-    /// removal of the original.
     pub fn trash(mut self, paths: &[PathBuf], home: &TrashDir, uid: u32) -> Outcome {
         let r = (|| {
             self.p.total_items = paths.len() as u64;
@@ -760,8 +717,7 @@ impl<'a> Engine<'a> {
                 }
             }
         }
-        // Copy into the trash, then remove the original; any problem undoes
-        // the copy so nothing is trashed twice or half.
+
         let (errs, skipped) = (self.out.errors.len(), self.out.skipped);
         let created = self.out.created.len();
         let (i, b) = scan(&abs, self.cancel);
@@ -776,14 +732,13 @@ impl<'a> Engine<'a> {
             r2.is_ok() && self.out.errors.len() == before
         };
         if !removed {
-            // Not remove_all: a cancel must not stop this cleanup.
+
             discard(&res.file);
             let _ = fs::remove_file(&res.info);
         }
         r
     }
 
-    /// Put trashed items back where they came from.
     pub fn restore(mut self, items: &[Restore]) -> Outcome {
         let r = (|| {
             self.p.total_items = items.len() as u64;
@@ -808,7 +763,6 @@ impl<'a> Engine<'a> {
         self.finish(r)
     }
 
-    /// Delete everything in the given trashes.
     pub fn empty_trash(mut self, dirs: &[TrashDir]) -> Outcome {
         let r = (|| {
             let mut all = Vec::new();
@@ -840,8 +794,6 @@ pub struct Restore {
     pub original: PathBuf,
 }
 
-/// Folder size, item counts and the time it took, for the Properties
-/// dialog (links are not followed).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Totals {
     pub files: u64,
@@ -870,7 +822,7 @@ pub fn totals(p: &Path, cancel: &dyn Fn() -> bool) -> Totals {
             }
         } else {
             t.files += 1;
-            // Hard links count once.
+
             if m.nlink() > 1 && !seen.insert((m.dev(), m.ino())) {
                 continue;
             }
@@ -966,7 +918,7 @@ mod tests {
         );
         assert_eq!(out.created, vec![dest.join("tree")]);
         assert!(a.exists(), "copy keeps the source");
-        // No temporary leftovers.
+
         assert!(fs::read_dir(dest.join("tree")).unwrap().all(|e| {
             !e.unwrap()
                 .file_name()
@@ -1031,7 +983,7 @@ mod tests {
         let out = run.go(|e| e.move_to(&[t.path().join("a")], &t.path().join("a")));
         assert_eq!(out.errors.len(), 1);
         assert!(t.path().join("a/b/c.txt").exists());
-        // A sibling whose name merely starts the same is fine.
+
         t.dir("ab");
         let out = run.go(|e| e.copy(&[t.path().join("a")], &t.path().join("ab")));
         assert!(out.ok(), "{:?}", out.errors);
@@ -1133,7 +1085,7 @@ mod tests {
         let run = Run::new(&[]);
         let cancel_after = Cell::new(0);
         let cancel = || {
-            // Cancel once a few checks have passed (mid-copy).
+
             cancel_after.set(cancel_after.get() + 1);
             cancel_after.get() > 12
         };
@@ -1231,7 +1183,7 @@ mod tests {
             "Path={}",
             rot_desktop::percent_encode(&f1.to_string_lossy())
         )));
-        // Restore both: the second finds the first's place taken.
+
         let db = crate::mime::MimeDb::from_globs("");
         let items = crate::model::list_trash(std::slice::from_ref(&home), &db);
         assert_eq!(items.len(), 2);
@@ -1356,7 +1308,7 @@ mod tests {
         assert_eq!(read(&t.path().join("dest/a")), "file over folder");
         assert_eq!(read(&t.path().join("dest/d/in")), "folder over file");
         assert!(leftovers(&t.path().join("dest")).is_empty());
-        // Moving replaces too.
+
         t.file("m/a", "moved");
         let run = Run::new(&[(Resolution::Replace, true)]);
         let out = run.go(|e| e.move_to(&[t.path().join("m/a")], &t.path().join("dest")));
@@ -1376,7 +1328,7 @@ mod tests {
             .unwrap();
         assert_eq!(read(&t.path().join("dst/in")), "new");
         assert_eq!(read(&old), "old");
-        // The new path is missing: the old content is put back.
+
         let r = install_via(&t.path().join("gone"), &t.path().join("dst"), false);
         assert!(r.is_err());
         assert_eq!(read(&t.path().join("dst/in")), "new");

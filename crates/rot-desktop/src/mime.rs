@@ -1,16 +1,4 @@
-//! File types and the applications that open them.
-//!
-//! - [`MimeDb`]: shared-mime-info `globs2` (names to types), `subclasses`
-//!   and `aliases` (type inheritance) and the `<type>.xml` comments
-//!   (descriptions). Content sniffing is limited to a text/binary check
-//!   and only for single files (never while listing).
-//! - [`Associations`]: the `mimeapps.list` files of the XDG MIME
-//!   Applications Associations specification, read and written directly
-//!   (no `xdg-mime`).
-//! - [`default_app`], [`candidates`], [`set_default`]: what opens a type,
-//!   what could, and choosing.
-//!
-//! Spec: <https://specifications.freedesktop.org/mime-apps-spec/latest/>
+
 
 use std::collections::HashMap;
 use std::io::Read;
@@ -26,13 +14,13 @@ pub const OCTET: &str = "application/octet-stream";
 pub const TEXT: &str = "text/plain";
 
 pub struct MimeDb {
-    /// Whole-name globs (`Makefile`), lower-cased.
+
     literal: HashMap<String, (u32, Arc<str>)>,
-    /// `*.ext` globs by the text after `*` (`.tar.gz`), lower-cased.
+
     suffix: HashMap<String, (u32, Arc<str>)>,
-    /// Type → its direct parents (`subclasses`).
+
     parents: HashMap<String, Vec<String>>,
-    /// Alias → canonical type (`aliases`).
+
     aliases: HashMap<String, String>,
     dirs: Vec<PathBuf>,
     described: Mutex<HashMap<Arc<str>, Arc<str>>>,
@@ -41,13 +29,11 @@ pub struct MimeDb {
 }
 
 impl MimeDb {
-    /// Read every `<dir>/mime/{globs2,subclasses,aliases}` of
-    /// [`data_dirs`]; earlier directories win on equal weight.
+
     pub fn load_system() -> MimeDb {
         MimeDb::load(&data_dirs())
     }
 
-    /// [`MimeDb::load_system`] over explicit data directories.
     pub fn load(dirs: &[PathBuf]) -> MimeDb {
         let mut db = MimeDb::empty(dirs.to_vec());
         let read = |d: &PathBuf, f: &str| {
@@ -70,7 +56,6 @@ impl MimeDb {
         db
     }
 
-    /// A database from `globs2` text alone (tests).
     pub fn from_globs(text: &str) -> MimeDb {
         let mut db = MimeDb::empty(Vec::new());
         db.add_globs(text);
@@ -138,13 +123,12 @@ impl MimeDb {
         }
     }
 
-    /// The type a file name suggests, if any glob matches.
     pub fn guess(&self, name: &str) -> Option<Arc<str>> {
         let l = name.to_lowercase();
         if let Some((_, m)) = self.literal.get(&l) {
             return Some(m.clone());
         }
-        // Longest suffix first: "a.tar.gz" tries ".tar.gz", then ".gz".
+
         for (i, _) in l.match_indices('.') {
             if let Some((_, m)) = self.suffix.get(&l[i..]) {
                 return Some(m.clone());
@@ -153,7 +137,6 @@ impl MimeDb {
         None
     }
 
-    /// Type of a listed entry: folders, name globs, else unknown.
     pub fn type_of(&self, name: &str, is_dir: bool) -> Arc<str> {
         if is_dir {
             return self.folder.clone();
@@ -161,8 +144,6 @@ impl MimeDb {
         self.guess(name).unwrap_or_else(|| self.octet.clone())
     }
 
-    /// Type of one file, looking at the first bytes when the name says
-    /// nothing: text without NUL bytes is `text/plain`.
     pub fn type_of_path(&self, path: &Path, is_dir: bool) -> Arc<str> {
         let name = path
             .file_name()
@@ -181,8 +162,6 @@ impl MimeDb {
         t
     }
 
-    /// "PNG image" for `image/png`, from the shared-mime-info comment; the
-    /// type itself when there is none.
     pub fn describe(&self, mime: &Arc<str>) -> Arc<str> {
         if &**mime == DIRECTORY {
             return Arc::from("Folder");
@@ -204,15 +183,10 @@ impl MimeDb {
         d
     }
 
-    /// The canonical name of `mime` (aliases resolved).
     pub fn canonical<'a>(&'a self, mime: &'a str) -> &'a str {
         self.aliases.get(mime).map_or(mime, String::as_str)
     }
 
-    /// `mime` (canonical) and every type it inherits from, nearest first:
-    /// `subclasses`, then `text/plain` for `text/*`, then
-    /// `application/octet-stream` for file contents (not `inode/*` or
-    /// `x-scheme-handler/*`).
     pub fn lineage(&self, mime: &str) -> Vec<String> {
         let mut out = vec![self.canonical(mime).to_string()];
         let mut i = 0;
@@ -237,7 +211,6 @@ impl MimeDb {
     }
 }
 
-/// Two-column lines (`a b`), comments skipped.
 fn pairs(text: &str) -> Vec<(String, String)> {
     text.lines()
         .filter(|l| !l.starts_with('#'))
@@ -248,11 +221,6 @@ fn pairs(text: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Read the first bytes of a regular file. Anything else (a FIFO, a device,
-/// a socket) is never read: opening a FIFO would block, and a device can
-/// have side effects. The file is opened without blocking and without
-/// following a link (a link is resolved first), and the opened handle, not
-/// the path, is checked to be a regular file.
 fn sniff(path: &Path, buf: &mut [u8]) -> usize {
     let Ok(real) = std::fs::canonicalize(path) else {
         return 0;
@@ -266,7 +234,6 @@ fn sniff(path: &Path, buf: &mut [u8]) -> usize {
     f.read(buf).unwrap_or(0)
 }
 
-/// The untranslated `<comment>` of a shared-mime-info type file.
 fn comment(xml: &str) -> Option<String> {
     let start = xml.find("<comment>")? + "<comment>".len();
     let end = start + xml[start..].find("</comment>")?;
@@ -278,9 +245,6 @@ fn comment(xml: &str) -> Option<String> {
     })
 }
 
-// ── mimeapps.list ───────────────────────────────────────────────────────
-
-/// One `mimeapps.list`: type → desktop file ids, per group.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct List {
     default: HashMap<String, Vec<String>>,
@@ -318,15 +282,10 @@ fn parse_list(text: &str) -> List {
     l
 }
 
-/// The user's `mimeapps.list`, where [`set_default`] writes.
 pub fn user_list() -> Result<PathBuf> {
     Ok(rot_sys::fsutil::xdg_config_home()?.join("mimeapps.list"))
 }
 
-/// Every `mimeapps.list` in precedence order (spec, "File name and
-/// location"): `$desktop-mimeapps.list` then `mimeapps.list` in
-/// `$XDG_CONFIG_HOME`, `$XDG_CONFIG_DIRS`, then (deprecated)
-/// `applications/` of `$XDG_DATA_HOME` and `$XDG_DATA_DIRS`.
 pub fn list_files() -> Vec<PathBuf> {
     let desktops: Vec<String> = current_desktops()
         .iter()
@@ -346,14 +305,13 @@ pub fn list_files() -> Vec<PathBuf> {
     out
 }
 
-/// The parsed `mimeapps.list` files, highest precedence first.
 #[derive(Clone, Debug, Default)]
 pub struct Associations {
     lists: Vec<List>,
 }
 
 impl Associations {
-    /// Read [`list_files`]; missing or unreadable files count as empty.
+
     pub fn load() -> Associations {
         let texts: Vec<String> = list_files()
             .iter()
@@ -362,15 +320,12 @@ impl Associations {
         Associations::from_texts(&texts)
     }
 
-    /// From file contents, highest precedence first.
     pub fn from_texts(texts: &[impl AsRef<str>]) -> Associations {
         Associations {
             lists: texts.iter().map(|t| parse_list(t.as_ref())).collect(),
         }
     }
 
-    /// The configured default for exactly `mime`: the first installed id
-    /// of the first file that names one.
     pub fn default_id(&self, mime: &str, installed: &dyn Fn(&str) -> bool) -> Option<String> {
         self.lists
             .iter()
@@ -379,9 +334,6 @@ impl Associations {
             .cloned()
     }
 
-    /// Added associations for `mime`, in precedence order, and the ids
-    /// removed for it (which also hide the desktop entries' own claims).
-    /// A removal hides additions from its own and lower-precedence files.
     fn associations(&self, mime: &str) -> (Vec<String>, Vec<String>) {
         let (mut added, mut removed) = (Vec::<String>::new(), Vec::<String>::new());
         for l in &self.lists {
@@ -396,7 +348,6 @@ impl Associations {
     }
 }
 
-/// Does `e` declare `mime` (exactly, or as `major/*`)?
 fn declares(e: &Entry, mime: &str) -> bool {
     let major = mime.split('/').next().unwrap_or("");
     e.mime_types.iter().any(|m| {
@@ -404,8 +355,6 @@ fn declares(e: &Entry, mime: &str) -> bool {
     })
 }
 
-/// Applications for exactly `mime`: added associations, then the entries
-/// declaring it by name, minus removed associations.
 fn associated<'a>(assoc: &Associations, apps: &'a [Entry], mime: &str) -> Vec<&'a Entry> {
     let (added, removed) = assoc.associations(mime);
     let mut out: Vec<&Entry> = added
@@ -425,11 +374,6 @@ fn associated<'a>(assoc: &Associations, apps: &'a [Entry], mime: &str) -> Vec<&'
     out
 }
 
-/// The application that opens `mime`: per type of its [`MimeDb::lineage`]
-/// (the type, then what it inherits from), the configured default, else
-/// the most preferred associated application. `apps` are the menu
-/// entries ([`crate::load_apps`]); a default hidden from menus
-/// (`NoDisplay`) is read on demand.
 pub fn default_app(db: &MimeDb, assoc: &Associations, apps: &[Entry], mime: &str) -> Option<Entry> {
     let find = |id: &str| {
         apps.iter()
@@ -449,10 +393,6 @@ pub fn default_app(db: &MimeDb, assoc: &Associations, apps: &[Entry], mime: &str
     None
 }
 
-/// Applications that can open `mime`, best first: for each type of its
-/// lineage the associated applications (added, then declaring it by
-/// name), without repeats. The "Open with" list; every application
-/// (`apps`) is the "Open with other…" list.
 pub fn candidates<'a>(
     db: &MimeDb,
     assoc: &Associations,
@@ -470,16 +410,13 @@ pub fn candidates<'a>(
     out
 }
 
-/// `text` (a `mimeapps.list`) with `id` as the default for every type in
-/// `mimes`, first among the added associations and no longer removed.
-/// Other lines are kept as they are.
 fn with_default(text: &str, id: &str, mimes: &[&str]) -> String {
     const GROUPS: [&str; 3] = [
         "Default Applications",
         "Added Associations",
         "Removed Associations",
     ];
-    // (group name, lines) with a nameless head for lines before any group.
+
     let mut groups: Vec<(Option<String>, Vec<String>)> = vec![(None, Vec::new())];
     for line in text.lines() {
         let t = line.trim();
@@ -532,7 +469,7 @@ fn with_default(text: &str, id: &str, mimes: &[&str]) -> String {
                     }
                 }
                 (None, false) => {
-                    // Before trailing blank lines, so groups stay apart.
+
                     let at = lines
                         .iter()
                         .rposition(|l| !l.trim().is_empty())
@@ -546,7 +483,7 @@ fn with_default(text: &str, id: &str, mimes: &[&str]) -> String {
     let mut out = String::new();
     for (i, (name, lines)) in groups.into_iter().enumerate() {
         if let Some(n) = name {
-            // A blank line between groups (not after the head comments).
+
             if i > 1 && !out.ends_with("\n\n") {
                 out.push('\n');
             }
@@ -560,8 +497,6 @@ fn with_default(text: &str, id: &str, mimes: &[&str]) -> String {
     out
 }
 
-/// Make desktop file `id` the default application for every type in
-/// `mimes`, in the user's `mimeapps.list` (written atomically).
 pub fn set_default(id: &str, mimes: &[&str]) -> Result<()> {
     if id.is_empty() || id.contains(['/', ';', '\n', '=']) || !id.ends_with(".desktop") {
         anyhow::bail!("{id:?} is not a desktop file id such as \"org.example.App.desktop\"");
@@ -732,8 +667,7 @@ mod tests {
         ]);
         let id = |m: &str| default_app(&db, &assoc, &apps, m).map(|e| e.id);
         assert_eq!(id("text/plain").as_deref(), Some("zed.desktop"));
-        // Inherited: text/x-c has no default of its own; its own
-        // associations come before the parent's default.
+
         assert_eq!(id("text/x-c").as_deref(), Some("edit.desktop"));
         assert_eq!(
             id("application/x-shellscript").as_deref(),
@@ -755,7 +689,7 @@ mod tests {
         assert_eq!(l.added["text/html"], ["new.desktop"]);
         assert_eq!(l.removed["text/plain"], ["other.desktop"]);
         assert!(after.starts_with("# mine\n[Default Applications]\n"));
-        // From nothing.
+
         let l = parse_list(&with_default("", "a.desktop", &["x/y"]));
         assert_eq!(l.default["x/y"], ["a.desktop"]);
         assert!(set_default("../evil", &["x/y"]).is_err());

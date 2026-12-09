@@ -1,9 +1,4 @@
-//! Explorer's folder policy on the one inotify implementation
-//! (`rot_core::watch`): watch the folder shown, and optionally a bounded
-//! number of levels below it, on a thread that folds events into batches
-//! ([`Batcher`]) so the window gets one update per burst. A folder that
-//! itself moves, vanishes or is unmounted, or a lost event queue, becomes a
-//! relist.
+
 
 use std::collections::HashMap;
 use std::io;
@@ -13,21 +8,16 @@ use std::time::{Duration, Instant};
 use rot_core::watch::{self, Batch, Batcher, Drained, Event, Guard, Woken};
 use rot_sys::poll::Interest;
 
-/// Keeps the watch thread alive; dropping it stops the thread.
 pub struct Watcher {
     _guard: Guard,
 }
 
-/// A watched folder: how many levels may still be added below it, and
-/// whether it is one the caller named.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Dir {
     depth: usize,
     root: bool,
 }
 
-/// What one event means for the batch. Returns the subfolder to start
-/// watching, if the event created one within the depth limit.
 fn fold_one(
     e: &Event,
     tree: &mut HashMap<PathBuf, Dir>,
@@ -36,8 +26,7 @@ fn fold_one(
 ) -> Option<(PathBuf, usize)> {
     let dir = *tree.get(&e.dir)?;
     if e.dir_gone() {
-        // A folder below the roots is reported by its parent; a root that
-        // went away leaves nothing to patch.
+
         if dir.root {
             b.relist(now);
         }
@@ -50,15 +39,13 @@ fn fold_one(
     (e.is_dir() && e.arrived() && dir.depth > 0).then(|| (path, dir.depth - 1))
 }
 
-/// The inotify descriptor and the folders it watches.
 struct Folders {
     notify: watch::Watcher,
     tree: HashMap<PathBuf, Dir>,
 }
 
 impl Folders {
-    /// Watch `path` and, `depth` levels down, its subfolders (symbolic
-    /// links are not followed). Only the named roots report an error.
+
     fn add_tree(&mut self, path: &Path, depth: usize, root: bool) -> io::Result<()> {
         self.notify.add(path, watch::FOLDER)?;
         self.tree.insert(path.to_path_buf(), Dir { depth, root });
@@ -70,7 +57,7 @@ impl Folders {
         };
         for e in rd.flatten() {
             if e.file_type().is_ok_and(|t| t.is_dir()) {
-                // A folder that vanished or cannot be read is skipped.
+
                 let _ = self.add_tree(&e.path(), depth - 1, false);
             }
         }
@@ -89,11 +76,6 @@ impl Folders {
     }
 }
 
-/// Watch `dirs` and the folders up to `recursive_depth` levels below them
-/// (0: just `dirs`); `sink` runs on the watch thread for every due batch
-/// and returns false to stop (the window is gone). Fails when none of
-/// `dirs` can be watched (missing, not a directory, no permission, kernel
-/// limit): the caller says so and carries on without live updates.
 pub fn watch(
     dirs: Vec<PathBuf>,
     recursive_depth: usize,
@@ -153,7 +135,6 @@ mod tests {
         Batcher::new(ms(50), ms(200), 3)
     }
 
-    /// A fresh directory under the system temp dir, removed on drop.
     struct Tmp(PathBuf);
 
     impl Tmp {
@@ -250,7 +231,7 @@ mod tests {
         assert_eq!(fold_one(&file, &mut root(1), &mut b, t0), None);
         let batch = b.take_due(t0 + ms(100)).unwrap();
         assert!(batch.paths.contains(Path::new("/d/f")));
-        // An event from a folder that is no longer watched is ignored.
+
         let stray = event("/gone", rot_sys::inotify::CREATE, Some("x"));
         assert_eq!(fold_one(&stray, &mut root(1), &mut b, t0), None);
         assert!(b.take_due(t0 + ms(100)).is_none());

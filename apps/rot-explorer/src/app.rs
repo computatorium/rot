@@ -1,20 +1,4 @@
-//! The window: standard menu bar, toolbar with breadcrumbs and a name
-//! filter, places sidebar, the folder as a details table or an icon grid
-//! over one shared model, and a status bar. Listing, live updates and file
-//! operations run on worker jobs and reach the UI as messages (`Msg`)
-//! through the Waker.
-//!
-//! ROT-GAP(explorer-views): thumbnails of images and documents (icons come
-//! from the theme by file type; rot-ui has image loading but no thumbnail
-//! cache).
-//! ROT-GAP(explorer-archives): browsing and extracting/creating archives.
-//! ROT-GAP(explorer-storage): disk usage view and partitions (rot-storage).
-//! ROT-GAP(explorer-panes): tabs and split or dual pane (rot-ui containers).
-//! ROT-GAP(explorer-search): search in the folder tree and by content (the
-//! name filter narrows the folder shown).
-//! ROT-GAP(explorer-mounting): mounting, unmounting and ejecting unmounted
-//! devices (udisks2); only mounted filesystems are listed.
-//! ROT-GAP(ui-dnd): dragging items to folders or other windows.
+
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -43,10 +27,9 @@ use crate::model::{Item, Rows, SortSpec, key_of, valid_name};
 use crate::ops::{Answer, Conflict, Engine, Outcome, Progress, Resolution, Restore, Totals};
 use crate::places::{self, Bookmark, Mount};
 use crate::props;
+use crate::thumbs::{Ready, Thumbs};
 use crate::watch::{self, Watcher};
 use rot_desktop::trash::{self, TrashDir};
-
-// ── locations ───────────────────────────────────────────────────────────
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Loc {
@@ -54,9 +37,6 @@ pub enum Loc {
     Trash,
 }
 
-/// Where the user wants to go, from text typed in the location field or
-/// given on the command line: a path (`~`, relative to `cwd`), a `file://`
-/// URI, or `trash:`.
 pub fn parse_location(text: &str, cwd: &Path, home: &Path) -> Option<Loc> {
     let t = text.trim();
     if t.is_empty() {
@@ -101,15 +81,11 @@ fn props_rows(paths: &[PathBuf], db: &MimeDb, totals: Option<&Totals>) -> Vec<(S
     }
 }
 
-/// Where a rename to the typed `name` goes; `None` when the name is the one
-/// shown (a name that is not UTF-8 is shown lossily, and typing that back
-/// must not rename the file to the lossy spelling).
 fn rename_target(from: &Path, name: &str) -> Option<PathBuf> {
     let shown = from.file_name()?.to_string_lossy();
     (shown != name).then(|| from.with_file_name(name))
 }
 
-/// Remove `.` and resolve `..` textually (symlinks are left alone).
 pub fn normalize(p: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for c in p.components() {
@@ -128,8 +104,6 @@ pub fn normalize(p: &Path) -> PathBuf {
     }
 }
 
-/// The breadcrumb segments of `p`: "/" and each folder, with the path each
-/// one leads to.
 fn crumbs(p: &Path) -> (Vec<String>, Vec<PathBuf>) {
     let mut labels = vec!["/".to_string()];
     let mut acc = PathBuf::from("/");
@@ -144,7 +118,6 @@ fn crumbs(p: &Path) -> (Vec<String>, Vec<PathBuf>) {
     (labels, paths)
 }
 
-/// The sidebar icon of a well-known folder.
 fn place_icon(label: &str) -> &'static str {
     match label {
         "Desktop" => "user-desktop",
@@ -157,12 +130,10 @@ fn place_icon(label: &str) -> &'static str {
     }
 }
 
-// ── the folder's data, shared by both views ─────────────────────────────
-
-/// What the details table and the icon grid show: the one `Rows`.
 #[derive(Clone)]
 pub struct DirModel {
     rows: Rc<RefCell<Rows>>,
+    thumbs: Rc<Thumbs>,
 }
 
 impl TableModel for DirModel {
@@ -180,6 +151,14 @@ impl TableModel for DirModel {
         rows.get(row)
             .and_then(|it| rows.icon(it))
             .map(|chain| std::borrow::Cow::Owned(chain.to_string()))
+    }
+    fn thumbnail(&self, row: usize) -> Option<rot_ui::Image> {
+        let rows = self.rows.borrow();
+        let it = rows.get(row)?;
+        if it.is_dir || it.trashed.is_some() || !Thumbs::wanted(&it.mime) {
+            return None;
+        }
+        self.thumbs.get(it.key(), it.mtime, &it.path)
     }
     fn cell(&self, row: usize, column: usize) -> Cell<'_> {
         let rows = self.rows.borrow();
@@ -251,8 +230,6 @@ fn sort_dir(sort: SortSpec) -> SortDir {
     }
 }
 
-// ── messages from workers ───────────────────────────────────────────────
-
 enum Msg {
     Chunk {
         rev: u64,
@@ -287,38 +264,36 @@ enum Msg {
         verb: &'static str,
         out: Outcome,
     },
-    /// The Properties rows, built off the UI thread (they open files and
-    /// walk folders).
+
     Props {
         token: u64,
         rows: Vec<(String, String)>,
     },
-    /// Opening files finished; what went wrong, if anything.
+
     Opened(Vec<String>),
-    /// The clipboard's files, told apart by whether they still exist.
+
     Pasted {
         op: ClipOp,
         dest: PathBuf,
         present: Vec<PathBuf>,
         missing: Vec<PathBuf>,
     },
-    /// A name for a new folder in `dir` that nothing uses yet.
+
     FreeName {
         dir: PathBuf,
         name: String,
     },
-    /// What the typed location is on disk.
+
     Located {
         path: PathBuf,
         kind: Kind,
     },
 }
 
-/// What a typed location turned out to be.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
     Folder,
-    /// Exists but is not a folder.
+
     Other,
     Missing,
 }
@@ -335,7 +310,6 @@ impl Kind {
     }
 }
 
-/// What a worker does with files.
 #[derive(Clone, Debug)]
 enum Task {
     Copy { srcs: Vec<PathBuf>, dest: PathBuf },
@@ -368,7 +342,6 @@ struct Running {
     reply: mpsc::Sender<Answer>,
 }
 
-/// What an open dialog is about (its tag; see `Ui::open_dialog_tagged`).
 enum Tag {
     Conflict { op: u64 },
     Rename { from: PathBuf },
@@ -380,7 +353,6 @@ enum Tag {
     Info,
 }
 
-/// The Properties dialog being filled by a worker.
 struct PropsOpen {
     dialog: DialogId,
     token: u64,
@@ -422,11 +394,12 @@ const SHORT_LIST: usize = 8;
 pub struct Explorer {
     cfg: Config,
     env: Env,
-    /// Reports changes to the mount table; stops with the window.
+
     mounts: Option<MountWatch>,
     db: Arc<MimeDb>,
     waker: Option<Waker>,
-    // widgets
+    thumbs: Rc<Thumbs>,
+
     menu: Id<MenuBar>,
     tools: Id<Toolbar>,
     crumbs: Id<Breadcrumbs>,
@@ -442,15 +415,15 @@ pub struct Explorer {
     icons_view: bool,
     table_trash: bool,
     status: Id<StatusBar>,
-    // the folder shown
+
     rows: Rc<RefCell<Rows>>,
-    // navigation
+
     loc: Loc,
     history: Vec<Loc>,
     hpos: usize,
     sort: SortSpec,
     show_hidden: bool,
-    // loading
+
     rev: u64,
     stop: Arc<AtomicBool>,
     watcher: Option<Watcher>,
@@ -460,19 +433,18 @@ pub struct Explorer {
     restore_scroll: f64,
     select_after: Vec<PathBuf>,
     space_text: String,
-    // clipboard and open
+
     paste_into: Option<PathBuf>,
     apps: Option<Arc<Vec<AppEntry>>>,
     ctx_apps: Vec<AppEntry>,
     ctx_target: Option<PathBuf>,
-    // operations
+
     running: Option<Running>,
     queue: VecDeque<Task>,
-    /// The user confirmed quitting: leave as soon as the cancelled
-    /// operation has removed its unfinished files.
+
     quitting: bool,
     next_id: u64,
-    // dialogs the app has to find again
+
     conflict_dialog: Option<(DialogId, u64)>,
     quit_dialog: Option<DialogId>,
     props: Option<PropsOpen>,
@@ -489,10 +461,10 @@ impl Explorer {
         let mut select_after = Vec::new();
         let located = start.and_then(|s| match s.to_str() {
             Some(t) => parse_location(t, &cwd, &env.home),
-            // Not UTF-8: it can only be a path.
+
             None => Some(Loc::Dir(normalize(&cwd.join(s)))),
         });
-        // ui-thread-io: the start argument, before the window exists
+
         let loc = match located {
             Some(Loc::Dir(p)) if p.is_file() || (p.exists() && !p.is_dir()) => {
                 let parent = p
@@ -512,7 +484,11 @@ impl Explorer {
         let show_hidden = cfg.explorer.show_hidden;
         let icons_view = cfg.icons();
         let rows = Rc::new(RefCell::new(Rows::new(show_hidden, "")));
-        let model = DirModel { rows: rows.clone() };
+        let thumbs = Rc::new(Thumbs::new());
+        let model = DirModel {
+            rows: rows.clone(),
+            thumbs: thumbs.clone(),
+        };
         let root = ui.root();
         ui.set_layout(root, Layout::column().align(Align::Stretch));
 
@@ -673,6 +649,7 @@ impl Explorer {
             mounts: None,
             db: Arc::new(db),
             waker: None,
+            thumbs,
             menu,
             tools,
             crumbs: crumbs_w,
@@ -737,15 +714,11 @@ impl Explorer {
         }
     }
 
-    // ── small helpers ───────────────────────────────────────────────────
-
-    /// A message in the status bar until the next one.
     fn say(&mut self, ui: &mut Ui, text: impl Into<String>) {
         let t = text.into();
         ui.update(self.status, |s| s.set_message(t, Tone::Normal));
     }
 
-    /// A failure: shown in the status bar's urgent tone.
     fn problem(&mut self, ui: &mut Ui, text: impl Into<String>) {
         let t = text.into();
         ui.update(self.status, |s| s.set_message(t, Tone::Urgent));
@@ -766,7 +739,6 @@ impl Explorer {
         self.loc == Loc::Trash
     }
 
-    /// The view that shows the folder now.
     fn view_id(&self) -> rot_ui::WidgetId {
         if self.icons_view {
             self.grid.id()
@@ -779,8 +751,6 @@ impl Explorer {
         w == self.table.id() || w == self.grid.id()
     }
 
-    /// Run `job` on a worker thread; its message arrives through
-    /// `App::message`. False when no worker could be started.
     fn spawn<F>(&mut self, ui: &mut Ui, name: &str, job: F) -> bool
     where
         F: FnOnce(Waker) -> Msg + Send + 'static,
@@ -803,8 +773,6 @@ impl Explorer {
         }
     }
 
-    /// Run `job` off the UI thread and handle its message when it arrives.
-    /// Without a run loop (no waker) it runs here and now.
     fn probe(&mut self, ui: &mut Ui, name: &str, job: impl FnOnce() -> Msg + Send + 'static) {
         if self.waker.is_some() {
             self.spawn(ui, name, move |_| job());
@@ -843,7 +811,6 @@ impl Explorer {
         self.selected(ui).into_iter().map(|i| i.path).collect()
     }
 
-    /// Change the rows, then let both views reconcile selection and scroll.
     fn edit_rows(&mut self, ui: &mut Ui, f: impl FnOnce(&mut Rows)) {
         f(&mut self.rows.borrow_mut());
         self.sync_views(ui);
@@ -858,10 +825,8 @@ impl Explorer {
         }
     }
 
-    // ── sidebar ─────────────────────────────────────────────────────────
-
     fn rebuild_places(&mut self, ui: &mut Ui) {
-        // ui-thread-io: local config and the kernel's mount table
+
         let mut rows = Vec::new();
         let mut places = Vec::new();
         let mut add = |label: String, detail: Option<String>, icon: &str, loc: Loc| {
@@ -906,8 +871,6 @@ impl Explorer {
         ui.update(self.sidebar, |l| l.set_value(idx));
     }
 
-    // ── chrome: breadcrumbs, toolbar and menu state ─────────────────────
-
     fn refresh_chrome(&mut self, ui: &mut Ui) {
         self.end_location_edit(ui, false);
         let (labels, paths) = match &self.loc {
@@ -948,8 +911,6 @@ impl Explorer {
         ui.set_focus(Some(self.loc_edit.id()));
     }
 
-    /// Back to the breadcrumbs; `refocus` returns the focus to the folder
-    /// (not when the field lost it to somewhere else).
     fn end_location_edit(&mut self, ui: &mut Ui, refocus: bool) {
         if !self.editing_loc {
             return;
@@ -962,7 +923,6 @@ impl Explorer {
         }
     }
 
-    /// Show the details table or the icon grid; the selection goes along.
     fn set_view(&mut self, ui: &mut Ui, icons: bool) {
         let keys = self.selected_keys(ui);
         self.icons_view = icons;
@@ -984,8 +944,6 @@ impl Explorer {
         }
         ui.set_focus(Some(shown));
     }
-
-    // ── navigation ──────────────────────────────────────────────────────
 
     fn go(&mut self, ui: &mut Ui, loc: Loc, record: bool) {
         if record {
@@ -1021,8 +979,6 @@ impl Explorer {
         self.load(ui);
     }
 
-    /// Start listing the current location on a worker, with a watch for
-    /// live changes.
     fn load(&mut self, ui: &mut Ui) {
         self.stop.store(true, Ordering::Relaxed);
         self.stop = Arc::new(AtomicBool::new(false));
@@ -1110,11 +1066,11 @@ impl Explorer {
         }
     }
 
-    /// The Trash shows other columns: a new table replaces the old one.
     fn rebuild_table(&mut self, ui: &mut Ui, trash_mode: bool) {
         ui.remove(self.table);
         let model = DirModel {
             rows: self.rows.clone(),
+            thumbs: self.thumbs.clone(),
         };
         self.table = ui.add(
             self.view_holder,
@@ -1125,8 +1081,6 @@ impl Explorer {
         self.table_trash = trash_mode;
         ui.set_focus(Some(self.view_id()));
     }
-
-    // ── status bar ──────────────────────────────────────────────────────
 
     fn update_status(&mut self, ui: &mut Ui) {
         let text = self.count_text(ui);
@@ -1176,8 +1130,6 @@ impl Explorer {
         });
         self.update_status(ui);
     }
-
-    // ── applying listing results ────────────────────────────────────────
 
     fn apply_changes(&mut self, ui: &mut Ui, removed: &[PathBuf], upserts: Vec<Item>) {
         let sort = self.sort;
@@ -1260,10 +1212,6 @@ impl Explorer {
         self.update_status(ui);
     }
 
-    // ── commands ────────────────────────────────────────────────────────
-
-    /// The folder (not a text field or the sidebar) has the focus, so
-    /// commands about "the selection" mean the files.
     fn files_focused(&self, ui: &Ui) -> bool {
         let f = ui.focused();
         f != Some(self.sidebar.id()) && f != Some(self.search.id()) && f != Some(self.loc_edit.id())
@@ -1396,8 +1344,6 @@ impl Explorer {
         self.update_status(ui);
     }
 
-    // ── clipboard ───────────────────────────────────────────────────────
-
     fn clip_selection(&mut self, ui: &mut Ui, op: ClipOp) {
         if self.in_trash() {
             self.say(
@@ -1493,8 +1439,6 @@ impl Explorer {
         self.enqueue(ui, task);
     }
 
-    // ── file commands ───────────────────────────────────────────────────
-
     fn new_folder(&mut self, ui: &mut Ui) {
         let Some(dir) = self.cur_dir().map(Path::to_path_buf) else {
             self.say(ui, "Folders cannot be created in the Trash.");
@@ -1522,8 +1466,6 @@ impl Explorer {
         ui.open_dialog_tagged(spec, Tag::NewFolder { dir });
     }
 
-    /// Rename the selected item: in place in the details table (F2), in a
-    /// dialog in the icon view.
     fn rename(&mut self, ui: &mut Ui) {
         if self.in_trash() {
             self.say(ui, "Restore an item before renaming it.");
@@ -1562,7 +1504,6 @@ impl Explorer {
         );
     }
 
-    /// A new name for `from` (typed in the table cell or a dialog).
     fn renamed(&mut self, ui: &mut Ui, from: PathBuf, name: &str) {
         if let Err(why) = valid_name(name) {
             self.problem(ui, format!("Not renamed: {why} Choose another name."));
@@ -1693,8 +1634,6 @@ impl Explorer {
         self.enqueue(ui, Task::Restore(items));
     }
 
-    // ── opening ─────────────────────────────────────────────────────────
-
     fn open_selection(&mut self, ui: &mut Ui) {
         let sel = self.selected(ui);
         self.open_items(ui, sel);
@@ -1764,13 +1703,11 @@ impl Explorer {
         }
     }
 
-    // ── bookmarks ───────────────────────────────────────────────────────
-
     fn toggle_bookmark(&mut self, ui: &mut Ui) {
         let Some(dir) = self.cur_dir().map(Path::to_path_buf) else {
             return;
         };
-        // ui-thread-io: local config
+
         let text = rot_sys::fsutil::read_capped(&places::bookmarks_path(&self.env.config_home), 1 << 20)
             .unwrap_or_default();
         let has = places::parse_bookmarks(&text).iter().any(|b| b.path == dir);
@@ -1791,8 +1728,6 @@ impl Explorer {
         }
     }
 
-    // ── properties ──────────────────────────────────────────────────────
-
     fn properties(&mut self, ui: &mut Ui) {
         let mut paths = self.selected_paths(ui);
         if self.in_trash() && paths.is_empty() {
@@ -1804,7 +1739,7 @@ impl Explorer {
                 None => return,
             }
         }
-        // A newer Properties window replaces the one still being filled.
+
         if let Some(old) = self.props.take() {
             old.cancel.store(true, Ordering::Relaxed);
             ui.close_dialog(old.dialog);
@@ -1864,8 +1799,6 @@ impl Explorer {
             dialogs::update_properties(ui, p.dialog, &p.values, rows);
         }
     }
-
-    // ── context menus ───────────────────────────────────────────────────
 
     fn context_menu(&mut self, ui: &mut Ui, key: Option<u64>) -> Menu {
         let sel = self.selected(ui);
@@ -1950,8 +1883,6 @@ impl Explorer {
         v.push(MenuItem::new("P&roperties", "properties"));
         Menu::new(v)
     }
-
-    // ── operations ──────────────────────────────────────────────────────
 
     fn enqueue(&mut self, ui: &mut Ui, task: Task) {
         if self.running.is_some() {
@@ -2073,7 +2004,7 @@ impl Explorer {
             return;
         }
         self.running = None;
-        // A conflict dialog still open for this operation is moot.
+
         if let Some((d, _)) = self.conflict_dialog.take_if(|(_, op)| *op == id) {
             ui.close_dialog(d);
         }
@@ -2100,7 +2031,7 @@ impl Explorer {
         if !out.errors.is_empty() {
             msg.push_str(&format!(" {} failed.", out.errors.len()));
         }
-        // Select what was just created or pasted if it is in this folder.
+
         if let Some(dir) = self.cur_dir() {
             let here: Vec<PathBuf> = out
                 .created
@@ -2137,8 +2068,6 @@ impl Explorer {
         }
     }
 
-    /// Quit, after asking when operations are running or queued: leaving
-    /// would otherwise kill a copy half way and leave its temporary files.
     fn request_quit(&mut self, ui: &mut Ui) {
         let n = self.queue.len() + usize::from(self.running.is_some());
         if n == 0 {
@@ -2162,8 +2091,6 @@ impl Explorer {
         self.quit_dialog = Some(d);
     }
 
-    /// Cancel everything, answer a waiting conflict question, and leave once
-    /// the worker has cleaned up.
     fn quit_now(&mut self, ui: &mut Ui) {
         self.quitting = true;
         self.cancel_ops(ui);
@@ -2185,8 +2112,6 @@ impl Explorer {
             self.say(ui, "Cancelling…");
         }
     }
-
-    // ── dialogs ─────────────────────────────────────────────────────────
 
     fn dialog_closed(&mut self, ui: &mut Ui, id: DialogId, result: DialogResult) {
         let Some(tag) = ui.take_dialog_tag::<Tag>(id) else {
@@ -2245,8 +2170,6 @@ impl Explorer {
         }
     }
 
-    // ── view events ─────────────────────────────────────────────────────
-
     fn activated(&mut self, ui: &mut Ui, key: u64) {
         let Some(it) = self.rows.borrow().item_of(key).cloned() else {
             return;
@@ -2265,8 +2188,6 @@ impl Explorer {
         self.resort(ui);
     }
 
-    /// The location field was submitted: go there, or to the folder of a
-    /// file with the file selected.
     fn location_submitted(&mut self, ui: &mut Ui) {
         let text = ui
             .get(self.loc_edit)
@@ -2287,8 +2208,6 @@ impl Explorer {
         }
     }
 
-    /// The typed location `path` is `kind`: go to a folder, show a file in
-    /// its folder, or say it is not there.
     fn located(&mut self, ui: &mut Ui, path: PathBuf, kind: Kind) {
         match kind {
             Kind::Folder => {
@@ -2336,6 +2255,7 @@ impl App for Explorer {
     fn start(&mut self, ui: &mut Ui, waker: Waker) {
         let mount_waker = waker.clone();
         self.mounts = MountWatch::spawn(move || mount_waker.send(Msg::Mounts)).ok();
+        self.thumbs.set_waker(waker.clone());
         self.waker = Some(waker);
         self.spawn(ui, "apps", |_| {
             Msg::Apps(Arc::new(rot_desktop::load_apps()))
@@ -2347,8 +2267,16 @@ impl App for Explorer {
         let msg = match msg.downcast::<Msg>() {
             Ok(m) => *m,
             Err(other) => {
-                if let Ok(f) = other.downcast::<rot_ui::JobFailed>() {
-                    self.problem(ui, f.to_string());
+                match other.downcast::<Ready>() {
+                    Ok(r) => {
+                        self.thumbs.store(*r);
+                        self.sync_views(ui);
+                    }
+                    Err(other) => {
+                        if let Ok(f) = other.downcast::<rot_ui::JobFailed>() {
+                            self.problem(ui, f.to_string());
+                        }
+                    }
                 }
                 return;
             }
@@ -2430,7 +2358,7 @@ impl App for Explorer {
     }
 
     fn key(&mut self, ui: &mut Ui, k: &KeyPress) -> bool {
-        // Down in the filter field moves to the files, as in a search box.
+
         if ui.focused() == Some(self.search.id()) && k.key == Key::Down {
             ui.set_focus(Some(self.view_id()));
             return true;
@@ -2579,7 +2507,6 @@ mod tests {
         assert_eq!(on_ui, 0, "an icon was resolved on the UI thread");
     }
 
-    /// What a worker would send for the folder shown.
     fn feed(ui: &mut Ui, e: &mut Explorer) {
         let dir = e.cur_dir().unwrap().to_path_buf();
         let mut items = Vec::new();
@@ -2618,7 +2545,6 @@ mod tests {
             .map(|(t, tone)| (t.to_string(), tone))
     }
 
-    /// The dialogs opened since the last call.
     fn opened(ui: &mut Ui) -> Vec<DialogId> {
         ui.take_surface_requests()
             .into_iter()
@@ -2652,7 +2578,7 @@ mod tests {
             rows(&e),
             [".config", ".local", "zdir", ".hidden", "a.txt", "b.txt"]
         );
-        // Selecting two files shows their combined size.
+
         let keys: Vec<u64> = ["a.txt", "b.txt"]
             .iter()
             .map(|n| key_of(&t.path().join("home").join(n)))
@@ -2677,7 +2603,7 @@ mod tests {
             }),
         );
         assert!(rows(&e).is_empty());
-        // A change that arrives while still listing is applied after it.
+
         let extra = t.file("home/new.txt", "x");
         let it = Item::stat(&extra, &e.db).unwrap();
         let rev = e.rev;
@@ -2693,7 +2619,7 @@ mod tests {
         assert!(rows(&e).is_empty());
         feed(&mut ui, &mut e);
         assert_eq!(rows(&e), ["a.txt", "new.txt"]);
-        // A removal batch.
+
         e.message(
             &mut ui,
             Box::new(Msg::Changes {
@@ -2721,7 +2647,7 @@ mod tests {
             panic!("a confirmation was expected");
         };
         assert_eq!(p, &vec![t.path().join("home/d")]);
-        // Cancelling leaves nothing queued.
+
         e.dialog_closed(&mut ui, ids[0], closed(dialogs::CANCEL));
         assert!(e.queue.is_empty() && e.running.is_none());
         assert!(t.path().join("home/d").exists());
@@ -2813,7 +2739,7 @@ mod tests {
         e.command(&mut ui, "back");
         assert_eq!(e.hpos, 1);
         assert!(matches!(&e.loc, Loc::Dir(p) if p.ends_with("sub")));
-        // A breadcrumb leads to its folder.
+
         let home_idx = e
             .crumb_paths
             .iter()
@@ -2823,7 +2749,7 @@ mod tests {
             Event::SelectionChanged(e.crumbs.id(), home_idx.unwrap()),
         );
         assert_eq!(e.loc, Loc::Dir(t.path().join("home")));
-        // The location field replaces the breadcrumbs until it is left.
+
         e.command(&mut ui, "location");
         assert!(e.editing_loc);
         ui.update(e.loc_edit, |t| t.set_value("sub"));
@@ -2855,14 +2781,14 @@ mod tests {
         e.command(&mut ui, "rename");
         assert_eq!(ui.get(e.table).unwrap().editing(), Some((key, 0)));
         assert!(opened(&mut ui).is_empty(), "no dialog in the table view");
-        // A name that is not a name is refused with a message.
+
         e.event(
             &mut ui,
             Event::CellEdited(e.table.id(), key, 0, "x/y".into()),
         );
         assert!(matches!(message(&ui, &e), Some((_, Tone::Urgent))));
         assert!(e.running.is_none() && e.queue.is_empty());
-        // The icon view asks in a dialog.
+
         e.command(&mut ui, "view.icons");
         e.command(&mut ui, "rename");
         let ids = opened(&mut ui);
@@ -2891,7 +2817,7 @@ mod tests {
             !cancel.load(Ordering::Relaxed),
             "nothing is cancelled before the answer"
         );
-        // Declining keeps everything running.
+
         e.dialog_closed(&mut ui, ids[0], closed(dialogs::CANCEL));
         assert!(!cancel.load(Ordering::Relaxed) && !e.quitting);
         e.event(&mut ui, Event::CloseRequested);

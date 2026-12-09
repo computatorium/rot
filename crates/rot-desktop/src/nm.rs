@@ -1,7 +1,4 @@
-//! NetworkManager on a shared system-bus connection: names, uncached
-//! proxies and the primary connection (rot-shell's network module);
-//! Settings' Network page builds its device and access point view on the
-//! same pieces.
+
 
 use zbus::Connection;
 use zbus::zvariant::OwnedObjectPath;
@@ -17,8 +14,6 @@ pub const I_WIRELESS: &str = "org.freedesktop.NetworkManager.Device.Wireless";
 pub const I_AP: &str = "org.freedesktop.NetworkManager.AccessPoint";
 pub const I_ACTIVE: &str = "org.freedesktop.NetworkManager.Connection.Active";
 
-/// A proxy for a NetworkManager object that reads every property from the
-/// bus.
 pub async fn proxy<'a>(
     conn: &Connection,
     path: &'a str,
@@ -27,13 +22,10 @@ pub async fn proxy<'a>(
     uncached(conn, NM, path, iface).await
 }
 
-/// NetworkManager's "no object" path `/` as `None`.
 pub fn object(p: OwnedObjectPath) -> Option<String> {
     (p.as_str() != "/").then(|| p.to_string())
 }
 
-/// Signals below NetworkManager's path: `PropertiesChanged` only, or
-/// every signal (devices and access points appearing and going too).
 pub fn rule(properties_only: bool) -> Result<zbus::MatchRule<'static>, String> {
     let mut b = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal);
     if properties_only {
@@ -47,18 +39,16 @@ pub fn rule(properties_only: bool) -> Result<zbus::MatchRule<'static>, String> {
         .build())
 }
 
-/// The connection NetworkManager routes through.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Primary {
     Offline,
     Wired,
-    /// Wi-Fi with the access point's signal strength in percent.
+
     Wifi(u8),
-    /// Anything else, by connection name.
+
     Other(String),
 }
 
-/// The strength of a wireless device's access point, if it has one.
 pub async fn ap_strength(conn: &Connection, device: &str) -> zbus::Result<Option<u8>> {
     let w = proxy(conn, device, I_WIRELESS).await?;
     let Some(ap) = w
@@ -77,7 +67,6 @@ pub async fn ap_strength(conn: &Connection, device: &str) -> zbus::Result<Option
         .map(|s| s.min(100)))
 }
 
-/// Read the primary connection.
 pub async fn primary(conn: &Connection) -> zbus::Result<Primary> {
     let nm = proxy(conn, NM_PATH, I_NM).await?;
     let Some(path) = object(nm.get_property("PrimaryConnection").await?) else {
@@ -107,9 +96,6 @@ pub async fn primary(conn: &Connection) -> zbus::Result<Primary> {
     })
 }
 
-/// Watch the primary connection: `send` gets every change (`None`:
-/// NetworkManager is not running or unusable); returns `Err` when the
-/// connection is gone, `Ok` once `send` returns false.
 pub async fn watch_primary(
     conn: &Connection,
     program: &'static str,

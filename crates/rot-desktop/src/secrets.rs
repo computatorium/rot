@@ -1,21 +1,4 @@
-//! The Secret Service (`org.freedesktop.secrets`: gnome-keyring, KeePassXC
-//! and others): a thin async client for programs that keep a password
-//! (Calendar's account credentials) and for the Secrets application.
-//!
-//! Built on the `secret-service` crate (zbus 5, the same zbus as the rest
-//! of the workspace; RustCrypto for the Diffie-Hellman session, no
-//! OpenSSL). It runs on a connection from [`crate::abus`], so the whole
-//! program's D-Bus work stays on the one thread that drives that
-//! connection (the futures here only make progress while
-//! [`crate::abus::supervise_bus`] or [`crate::abus::drive`] runs). Values
-//! are transported encrypted; they live in memory only as
-//! [`rot_sys::secret::Secret`], which never prints and wipes itself.
-//!
-//! Prompts (unlock, new keyring) are completed with `Prompt.Prompt("")`
-//! and awaited: the provider shows its own dialog, a dismissed one is
-//! [`SecretsError::Dismissed`].
-//!
-//! Object paths cross this API as strings (`/org/freedesktop/secrets/…`).
+
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -32,28 +15,25 @@ const SERVICE_PATH: &str = "/org/freedesktop/secrets";
 const SERVICE_IFACE: &str = "org.freedesktop.Secret.Service";
 const COLLECTION_IFACE: &str = "org.freedesktop.Secret.Collection";
 
-/// The attribute that names an item's kind (`org.freedesktop.Secret.Generic`,
-/// `org.gnome.keyring.NetworkPassword`, …).
 pub const SCHEMA_ATTRIBUTE: &str = "xdg:schema";
 
-/// Why a Secret Service call failed.
 #[derive(Debug, thiserror::Error)]
 pub enum SecretsError {
-    /// No provider owns `org.freedesktop.secrets` (or no bus).
+
     #[error(
         "no Secret Service provider is running; install gnome-keyring (or enable KeePassXC's Secret Service integration) and log in again"
     )]
     NoProvider,
-    /// The provider's prompt was dismissed.
+
     #[error("cancelled")]
     Dismissed,
-    /// The keyring is locked; unlock it first.
+
     #[error("the keyring is locked")]
     Locked,
-    /// The object does not exist (any more).
+
     #[error("not found")]
     NotFound,
-    /// The secret is not text.
+
     #[error("the secret is not valid UTF-8 text")]
     NotText,
     #[error("Secret Service: {0}")]
@@ -113,37 +93,34 @@ impl From<zbus::Error> for SecretsError {
     }
 }
 
-/// A keyring (collection).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CollectionInfo {
     pub path: String,
     pub label: String,
     pub locked: bool,
     pub items: usize,
-    /// It is the collection with the `default` alias.
+
     pub default: bool,
 }
 
-/// An item's metadata (never its secret).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ItemInfo {
     pub path: String,
     pub label: String,
     pub attributes: BTreeMap<String, String>,
-    /// Unix seconds.
+
     pub created: u64,
     pub modified: u64,
     pub locked: bool,
 }
 
 impl ItemInfo {
-    /// The `xdg:schema` attribute.
+
     pub fn schema(&self) -> Option<&str> {
         self.attributes.get(SCHEMA_ATTRIBUTE).map(String::as_str)
     }
 }
 
-/// Changes to an item; unset fields stay as they are.
 #[derive(Default)]
 pub struct ItemUpdate {
     pub label: Option<String>,
@@ -163,16 +140,13 @@ fn text_secret(bytes: Vec<u8>) -> Result<Secret> {
     Secret::from_utf8(bytes).ok_or(SecretsError::NotText)
 }
 
-/// A session with the provider: opened with [`Client::connect`], then any
-/// number of calls. Drop it to close the session.
 pub struct Client {
     conn: Connection,
     ss: SecretService<'static>,
 }
 
 impl Client {
-    /// Open an encrypted (Diffie-Hellman) session on `conn`, a session bus
-    /// connection from [`crate::abus::connect`] (or any zbus connection).
+
     pub async fn connect(conn: &Connection) -> Result<Client> {
         let ss = SecretService::connect_with_existing(EncryptionType::Dh, conn.clone()).await?;
         Ok(Client {
@@ -189,9 +163,6 @@ impl Client {
         Ok(self.ss.get_item_by_path(object_path(path)?).await?)
     }
 
-    /// Store `secret` under `label` with `attrs` in the default keyring
-    /// (unlocking it, with the provider's prompt, if needed), replacing an
-    /// item with the same attributes.
     pub async fn store(&self, label: &str, attrs: &[(&str, &str)], secret: &Secret) -> Result<()> {
         let c = self.ss.get_any_collection().await?;
         c.ensure_unlocked().await?;
@@ -206,8 +177,6 @@ impl Client {
         Ok(())
     }
 
-    /// The items matching all of `attrs`, unlocked ones first; locked ones
-    /// are unlocked (with the provider's prompt) when `unlock`.
     async fn find(&self, attrs: &[(&str, &str)], unlock: bool) -> Result<Vec<Item<'_>>> {
         let found = self.ss.search_items(attr_map(attrs)).await?;
         let mut items = found.unlocked;
@@ -219,7 +188,6 @@ impl Client {
         Ok(items)
     }
 
-    /// The secret of the first item matching all of `attrs`.
     pub async fn lookup(&self, attrs: &[(&str, &str)]) -> Result<Option<Secret>> {
         match self.find(attrs, true).await?.first() {
             Some(item) => Ok(Some(text_secret(item.get_secret().await?)?)),
@@ -227,7 +195,6 @@ impl Client {
         }
     }
 
-    /// Delete every item matching all of `attrs`; how many were deleted.
     pub async fn delete(&self, attrs: &[(&str, &str)]) -> Result<usize> {
         let items = self.find(attrs, true).await?;
         for item in &items {
@@ -236,7 +203,6 @@ impl Client {
         Ok(items.len())
     }
 
-    /// All keyrings.
     pub async fn collections(&self) -> Result<Vec<CollectionInfo>> {
         let default = self
             .ss
@@ -258,7 +224,6 @@ impl Client {
         Ok(out)
     }
 
-    /// The items of a keyring (metadata only).
     pub async fn items(&self, collection: &str) -> Result<Vec<ItemInfo>> {
         let c = self.collection(collection).await?;
         let mut out = Vec::new();
@@ -268,12 +233,10 @@ impl Client {
         Ok(out)
     }
 
-    /// Unlock keyrings or items, completing the provider's prompt.
     pub async fn unlock(&self, paths: &[&str]) -> Result<()> {
         self.lock_or_unlock(paths, true).await
     }
 
-    /// Lock keyrings or items.
     pub async fn lock(&self, paths: &[&str]) -> Result<()> {
         self.lock_or_unlock(paths, false).await
     }
@@ -302,8 +265,6 @@ impl Client {
         Ok(())
     }
 
-    /// Run a provider prompt to completion; `Dismissed` if the user
-    /// cancelled it.
     async fn run_prompt(&self, prompt: &OwnedObjectPath) -> Result<()> {
         let p = abus::uncached(
             &self.conn,
@@ -312,7 +273,7 @@ impl Client {
             "org.freedesktop.Secret.Prompt",
         )
         .await?;
-        // Subscribed before Prompt() so a quick answer is not missed.
+
         let mut done = p.receive_signal("Completed").await?;
         p.call_method("Prompt", &("",)).await?;
         let msg = done.next().await.ok_or_else(|| {
@@ -326,18 +287,15 @@ impl Client {
         }
     }
 
-    /// Create a keyring (the provider prompts for its password); its path.
     pub async fn create_collection(&self, label: &str) -> Result<String> {
         let c = self.ss.create_collection(label, "").await?;
         Ok(c.collection_path.to_string())
     }
 
-    /// Delete a keyring with everything in it.
     pub async fn delete_collection(&self, path: &str) -> Result<()> {
         Ok(self.collection(path).await?.delete().await?)
     }
 
-    /// Make a keyring the default (the `default` alias).
     pub async fn set_default(&self, path: &str) -> Result<()> {
         let p = object_path(path)?;
         self.conn
@@ -352,7 +310,6 @@ impl Client {
         Ok(())
     }
 
-    /// Add an item to a keyring; its path.
     pub async fn create_item(
         &self,
         collection: &str,
@@ -375,12 +332,10 @@ impl Client {
         Ok(item.item_path.to_string())
     }
 
-    /// An item's metadata.
     pub async fn item_info(&self, path: &str) -> Result<ItemInfo> {
         item_info(&self.item(path).await?).await
     }
 
-    /// An item's secret (the item's keyring must be unlocked).
     pub async fn item_secret(&self, path: &str) -> Result<Secret> {
         let item = self.item(path).await?;
         if item.is_locked().await? {
@@ -389,7 +344,6 @@ impl Client {
         text_secret(item.get_secret().await?)
     }
 
-    /// Write the changed fields of an item.
     pub async fn update_item(&self, path: &str, u: &ItemUpdate) -> Result<()> {
         let item = self.item(path).await?;
         if let Some(label) = &u.label {
@@ -409,7 +363,6 @@ impl Client {
         Ok(())
     }
 
-    /// Delete an item.
     pub async fn delete_item(&self, path: &str) -> Result<()> {
         Ok(self.item(path).await?.delete().await?)
     }
@@ -426,8 +379,6 @@ async fn item_info(item: &Item<'_>) -> Result<ItemInfo> {
     })
 }
 
-/// The signals that say keyrings or items changed: a keyring was
-/// created, deleted or changed, an item was created, deleted or changed.
 pub fn change_rules() -> Result<Vec<MatchRule<'static>>> {
     let rule = |iface: &'static str| -> zbus::Result<MatchRule<'static>> {
         Ok(MatchRule::builder()
@@ -439,9 +390,6 @@ pub fn change_rules() -> Result<Vec<MatchRule<'static>>> {
     Ok(vec![rule(SERVICE_IFACE)?, rule(COLLECTION_IFACE)?])
 }
 
-/// A stream with one [`abus::Ev::Changed`] per change signal of the provider;
-/// refresh the lists when it yields (a burst is several events: read the
-/// state once per batch, as [`abus::watch`] does).
 pub async fn change_events(conn: &Connection) -> Result<EvStream<'static>> {
     let mut stream: Option<EvStream<'static>> = None;
     for r in change_rules()? {
@@ -556,9 +504,6 @@ mod tests {
     use zbus::object_server::SignalEmitter;
     use zbus::zvariant::{OwnedValue, Value};
 
-    /// A provider that knows only what the prompt and alias paths need:
-    /// sessions, `Unlock`/`Lock` (answering with a prompt for any path that
-    /// contains `locked` or `dismiss`) and `SetAlias`.
     struct FakeService(Arc<Mutex<Vec<String>>>);
 
     fn owned_path(p: &str) -> OwnedObjectPath {

@@ -1,4 +1,4 @@
-//! `explorer.toml` (see `data/explorer.toml` for the documented defaults).
+
 
 use anyhow::{Result, bail};
 use rot_ui::{KeyDef, KeyMap};
@@ -7,9 +7,7 @@ use serde::Deserialize;
 pub const COMPONENT: rot_core::config::Component<'static> = rot_core::config::Component {
     name: "explorer",
     schema: 2,
-    // 0 → 1: files without a `schema` key. 1 → 2: `explorer.terminal`
-    // became the Default-applications "Terminal" role (`rot.toml
-    // [desktop] terminal`).
+
     migrations: &[
         |_| {},
         |t| {
@@ -20,14 +18,13 @@ pub const COMPONENT: rot_core::config::Component<'static> = rot_core::config::Co
     ],
 };
 
-/// The file name the configuration watch reports.
 pub const FILE: &str = "explorer.toml";
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Config {
     pub explorer: Explorer,
-    /// Command → chord; the standard commands plus [`KEYS`].
+
     pub keys: KeyMap,
 }
 
@@ -39,7 +36,7 @@ pub struct Explorer {
     pub sort_desc: bool,
     pub folders_first: bool,
     pub single_click: bool,
-    /// `list` (details table) or `icons` (icon grid).
+
     pub view: String,
 }
 
@@ -56,9 +53,6 @@ impl Default for Explorer {
     }
 }
 
-/// Explorer's own commands next to the standard ones. The commands that
-/// act on the selection are focus-scoped so a text field keeps its own
-/// Delete.
 pub const KEYS: &[KeyDef] = &[
     KeyDef::global("back", "Alt+Left"),
     KeyDef::global("forward", "Alt+Right"),
@@ -99,12 +93,10 @@ impl Config {
         Ok(())
     }
 
-    /// The icon grid is the configured view.
     pub fn icons(&self) -> bool {
         self.explorer.view == "icons"
     }
 
-    /// Index of the configured sort column (Name, Size, Modified, Type).
     pub fn sort_column(&self) -> usize {
         SORTS
             .iter()
@@ -113,8 +105,6 @@ impl Config {
     }
 }
 
-/// Load `/etc/rot/explorer.toml` and `~/.config/rot/explorer.toml` over the
-/// built-in defaults.
 pub fn load() -> Result<Config> {
     let c: Config = rot_core::config::load_component(&COMPONENT)?;
     c.validate()?;

@@ -1,15 +1,4 @@
-//! freedesktop Icon Theme lookup: the file for an icon name at a size and
-//! scale. Decoding is the caller's business (rot-ui, the shell's tray).
-//!
-//! Each theme's `index.theme` is parsed once and kept (`Inherits`,
-//! `Directories` with `Size`, `Scale`, `Type`, `MinSize`, `MaxSize`,
-//! `Threshold`); lookups are cached (bounded). Order per the
-//! specification: the configured theme and what it inherits, `hicolor`,
-//! then the base directories and `/usr/share/pixmaps` flat. Within a theme
-//! an exactly matching directory wins, else the nearest size; PNG is
-//! preferred over SVG in the same directory (XPM is not looked for).
-//!
-//! Spec: <https://specifications.freedesktop.org/icon-theme-spec/latest/>
+
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -18,14 +7,11 @@ use std::sync::{Arc, Mutex, OnceLock};
 use rot_theme::Overrides;
 use serde::Deserialize;
 
-/// Used when `rot.toml` names no icon theme (the GTK default too).
 pub const DEFAULT_THEME: &str = "Adwaita";
-/// Lookups remembered before the cache starts over.
+
 const CACHE_MAX: usize = 1024;
 const EXTENSIONS: [&str; 2] = ["png", "svg"];
 
-/// The icon theme from `rot.toml [appearance] icon_theme` (machine and
-/// user layers), [`DEFAULT_THEME`] when unset or unreadable.
 pub fn theme_name() -> String {
     let check = |t: &toml::Table| match Overrides::deserialize(toml::Value::Table(t.clone())) {
         Ok(_) => vec![],
@@ -38,12 +24,10 @@ pub fn theme_name() -> String {
         .unwrap_or_else(|| DEFAULT_THEME.to_string())
 }
 
-/// Icon base directories: `$XDG_DATA_HOME/icons`, `~/.icons`,
-/// `$XDG_DATA_DIRS/icons`.
 pub fn base_dirs() -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = Vec::new();
     let data = crate::entry::data_dirs();
-    // data_dirs() starts with $XDG_DATA_HOME; ~/.icons comes right after.
+
     let mut it = data.into_iter();
     v.extend(it.next().map(|d| d.join("icons")));
     v.extend(rot_sys::fsutil::home().ok().map(|h| h.join(".icons")));
@@ -58,7 +42,6 @@ enum Kind {
     Threshold,
 }
 
-/// One directory of a theme.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Dir {
     name: String,
@@ -71,7 +54,7 @@ struct Dir {
 }
 
 impl Dir {
-    /// DirectoryMatchesSize.
+
     fn matches(&self, size: i32, scale: i32) -> bool {
         if self.scale != scale {
             return false;
@@ -85,7 +68,6 @@ impl Dir {
         }
     }
 
-    /// DirectorySizeDistance.
     fn distance(&self, size: i32, scale: i32) -> i32 {
         let want = size * scale;
         let (lo, hi) = match self.kind {
@@ -104,7 +86,6 @@ impl Dir {
     }
 }
 
-/// `Inherits` and the directories of an `index.theme`.
 fn parse_index(text: &str) -> (Vec<String>, Vec<Dir>) {
     let mut sections: Vec<(String, Vec<(String, String)>)> = Vec::new();
     for line in text.lines() {
@@ -158,8 +139,6 @@ fn parse_index(text: &str) -> (Vec<String>, Vec<Dir>) {
     (inherits, dirs)
 }
 
-/// A parsed theme: where it is (one directory per base that has it) and
-/// its `index.theme` (from the first base).
 #[derive(Debug)]
 struct Theme {
     roots: Vec<PathBuf>,
@@ -168,10 +147,9 @@ struct Theme {
 }
 
 type Key = (String, u32, u32, Option<PathBuf>);
-/// A parsed theme, or `None`: not installed in these base directories.
+
 type Themed = Option<Arc<Theme>>;
 
-/// A lookup context: a theme, base directories and caches.
 pub struct Icons {
     theme: String,
     bases: Vec<PathBuf>,
@@ -191,8 +169,6 @@ impl Icons {
         }
     }
 
-    /// The configured theme ([`theme_name`]), [`base_dirs`] and
-    /// `/usr/share/pixmaps`.
     pub fn system() -> Icons {
         Icons::new(
             &theme_name(),
@@ -201,11 +177,6 @@ impl Icons {
         )
     }
 
-    /// The file for icon `name` at `size` logical pixels and `scale`
-    /// (`None`: not found). An absolute `name` is used as it is. `extra`
-    /// is an application's own icon directory (a tray item's
-    /// `IconThemePath`): searched flat first, then as one more base
-    /// directory.
     pub fn lookup(
         &self,
         name: &str,
@@ -262,7 +233,7 @@ impl Icons {
                 if let Some(p) = lookup_in(&theme, name, size, scale) {
                     return Some(p);
                 }
-                // Depth first: a theme's parents before the next sibling.
+
                 for (i, p) in theme.inherits.iter().enumerate() {
                     queue.insert(i, p.clone());
                 }
@@ -306,9 +277,8 @@ impl Icons {
     }
 }
 
-/// LookupIcon: an exactly matching directory first, else the nearest.
 fn lookup_in(theme: &Theme, name: &str, size: i32, scale: i32) -> Option<PathBuf> {
-    // PNG before SVG within a directory, in every root of the theme.
+
     let file = |d: &Dir| {
         theme
             .roots
@@ -334,16 +304,10 @@ fn lookup_in(theme: &Theme, name: &str, size: i32, scale: i32) -> Option<PathBuf
     best.map(|(_, p)| p)
 }
 
-/// [`Icons::lookup`] in the configured theme ([`Icons::system`], set up on
-/// first use), with no application directory.
 pub fn lookup(name: &str, size: u32, scale: u32) -> Option<PathBuf> {
     system().lookup(name, size, scale, None)
 }
 
-/// Icon names for a MIME type, most specific first, as icon themes name
-/// them: the type with `/` as `-` (`application-pdf`), then the generic
-/// icon of its family (`text-x-generic`, `image-x-generic`, ...), then a
-/// plain document. Folders are `folder`.
 pub fn mime_icon_names(mime: &str) -> Vec<String> {
     if mime == "inode/directory" {
         return vec!["folder".to_string()];
@@ -357,14 +321,12 @@ pub fn mime_icon_names(mime: &str) -> Vec<String> {
     v
 }
 
-/// The first of [`mime_icon_names`] the configured theme has at `size`.
 pub fn mime_icon(mime: &str, size: u32) -> Option<String> {
     mime_icon_names(mime)
         .into_iter()
         .find(|n| lookup(n, size, 1).is_some())
 }
 
-/// The process-wide [`Icons::system`].
 pub fn system() -> &'static Icons {
     static SYSTEM: OnceLock<Icons> = OnceLock::new();
     SYSTEM.get_or_init(Icons::system)
@@ -442,7 +404,6 @@ mod tests {
         let rel = |p: Option<PathBuf>| p.map(|p| p.strip_prefix(&tmp).unwrap().to_path_buf());
         let find = |n: &str, s: u32, sc: u32| rel(icons.lookup(n, s, sc, None));
 
-        // The configured theme first, exact or nearest size, per scale.
         assert_eq!(find("one", 16, 1), Some("a/Main/16x16/apps/one.png".into()));
         assert_eq!(find("one", 40, 1), Some("a/Main/48x48/apps/one.png".into()));
         assert_eq!(
@@ -457,7 +418,7 @@ mod tests {
             find("both", 48, 1),
             Some("a/Main/48x48/apps/both.png".into())
         );
-        // Not in Main: its parent, then hicolor, then pixmaps.
+
         assert_eq!(
             find("inherited", 22, 1),
             Some("b/Parent/22x22/apps/inherited.png".into())
@@ -469,13 +430,13 @@ mod tests {
         assert_eq!(find("flat", 22, 1), Some("pixmaps/flat.png".into()));
         assert_eq!(find("missing", 22, 1), None);
         assert_eq!(find("../x", 22, 1), None);
-        // An application's own directory beats every theme.
+
         rot_sys::fsutil::atomic_write(&pix.join("one.png"), b"png", 0o644).unwrap();
         assert_eq!(
             rel(icons.lookup("one", 20, 1, Some(&pix))),
             Some("pixmaps/one.png".into())
         );
-        // Absolute names are used as they are.
+
         let abs = pix.join("flat.png");
         assert_eq!(icons.lookup(&abs.to_string_lossy(), 22, 1, None), Some(abs));
         let _ = fs::remove_dir_all(&tmp);
