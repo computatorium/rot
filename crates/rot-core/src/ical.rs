@@ -692,7 +692,9 @@ struct Transition {
 fn transition_of(c: &Component) -> Option<Transition> {
     let start = c.get("DTSTART").and_then(When::parse)?.civil();
     let offset = c.get("TZOFFSETTO").and_then(|p| parse_offset(&p.value))?;
-    let rule = c.get("RRULE").and_then(|p| recur::Rule::parse(&p.value).ok())?;
+    let rule = c
+        .get("RRULE")
+        .and_then(|p| recur::Rule::parse(&p.value).ok())?;
     if rule.freq != recur::Freq::Yearly || rule.interval != 1 {
         return None;
     }
