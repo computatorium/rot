@@ -11,11 +11,12 @@
 #   rot-monitor   processes, resources, services, logs (rot-ui)
 #   rot-software  install, remove and update packages (rot-ui)
 #   rot-explorer  file manager (rot-ui)
+#   rot-clock     world clocks, alarms, timers, stopwatch (rot-ui)
 #   rot-shell     bar and notification daemon (replaces waybar + mako)
 # Local builds: ci/rot-dev.py packages (uses `git archive`, same PKGBUILD).
 
 pkgbase=rot
-pkgname=(rot-keyring rot-cli rot-data rot-branding rot-defaults rot-wm rot-install rot-launch rot-settings rot-monitor rot-software rot-explorer rot-shell)
+pkgname=(rot-keyring rot-cli rot-data rot-branding rot-defaults rot-wm rot-install rot-launch rot-settings rot-monitor rot-software rot-explorer rot-clock rot-shell)
 pkgver=0.1.0
 pkgrel=1
 pkgdesc='Rot, an Arch Linux derivative'
@@ -36,7 +37,7 @@ prepare() {
 build() {
   cd "$pkgbase-$pkgver"
   export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
-  cargo build --frozen --release -p rot -p rot-wm -p rot-install-app -p rot-launch -p rot-settings -p rot-monitor -p rot-software -p rot-explorer -p rot-shell
+  cargo build --frozen --release -p rot -p rot-wm -p rot-install-app -p rot-launch -p rot-settings -p rot-monitor -p rot-software -p rot-explorer -p rot-clock -p rot-shell
   mkdir -p completions
   for sh in bash zsh fish; do
     target/release/rot completions "$sh" > "completions/rot.$sh"
@@ -48,7 +49,7 @@ check() {
   cd "$pkgbase-$pkgver"
   export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
   cargo test --frozen --release -p rot-sys -p rot-core -p rot -p rot-theme -p rot-wm -p rot-layout -p rot-storage -p rot-install \
-    -p rot-text -p rot-ui -p rot-desktop -p rot-launch -p rot-settings -p rot-monitor -p rot-software -p rot-explorer -p rot-shell
+    -p rot-text -p rot-ui -p rot-desktop -p rot-launch -p rot-settings -p rot-monitor -p rot-software -p rot-explorer -p rot-clock -p rot-shell
   ROT_DATA_DIR="$PWD/target/checkdata" target/release/rot catalog check arch/catalog.toml
 }
 
@@ -210,6 +211,19 @@ package_rot-explorer() {
   install -Dm644 apps/rot-explorer/data/explorer.toml -t "$pkgdir/usr/share/rot"
   # Registers Explorer for inode/directory (the default folder handler).
   install -Dm644 apps/rot-explorer/data/org.rot.Explorer.desktop -t "$pkgdir/usr/share/applications"
+}
+
+package_rot-clock() {
+  pkgdesc='Rot Clock: world clocks, alarms, timers and a stopwatch (alarms are systemd user timers)'
+  # systemd: alarms and timers are user units (systemctl, systemd-run);
+  # pipewire: pw-play rings; sound-theme-freedesktop: the default ring sound;
+  # tzdata: the zone list.
+  depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data inter-font dbus systemd pipewire sound-theme-freedesktop tzdata)
+  optdepends=('orca: screen reader (rot-clock exports AT-SPI via AccessKit)')
+  cd "$pkgbase-$pkgver"
+  install -Dm755 target/release/rot-clock -t "$pkgdir/usr/bin"
+  install -Dm644 apps/rot-clock/data/clock.toml -t "$pkgdir/usr/share/rot"
+  install -Dm644 apps/rot-clock/data/org.rot.Clock.desktop -t "$pkgdir/usr/share/applications"
 }
 
 package_rot-shell() {
