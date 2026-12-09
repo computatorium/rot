@@ -50,3 +50,4 @@ image/x-qoi=org.rot.Image.desktop
 image/x-exr=org.rot.Image.desktop
 image/vnd.radiance=org.rot.Image.desktop
 image/x-adobe-dng=org.rot.Image.desktop
+text/plain=org.rot.Editor.desktop
