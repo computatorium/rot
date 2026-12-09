@@ -4,7 +4,7 @@ use rot_ui::{
 };
 
 use super::{Ctx, bar, page, role};
-use crate::moment::hms;
+use rot_core::fmt::hms;
 use crate::state::{Phase, State};
 
 pub const PRESETS: [u64; 6] = [1, 3, 5, 10, 15, 30];

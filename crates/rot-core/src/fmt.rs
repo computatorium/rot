@@ -82,6 +82,20 @@ pub fn duration(secs: u64) -> String {
     }
 }
 
+pub fn clock(secs: f64) -> String {
+    let t = secs.max(0.0) as u64;
+    let (h, m, s) = (t / 3600, t / 60 % 60, t % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
+    }
+}
+
+pub fn hms(secs: u64) -> String {
+    format!("{}:{:02}:{:02}", secs / 3600, secs % 3600 / 60, secs % 60)
+}
+
 pub fn ago(then: i64, now: i64) -> String {
     let d = now.saturating_sub(then);
     if d.unsigned_abs() < 5 {
