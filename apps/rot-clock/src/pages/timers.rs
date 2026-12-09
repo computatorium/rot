@@ -235,13 +235,19 @@ impl TimersPage {
                 Container::new(),
                 Layout::row().gap(Space::Md).align(Align::Center),
             );
+            let m = ui.theme().metrics;
             let name = ui.add(
                 container,
                 Label::new(title.clone()),
-                Layout::default().width(160.0),
+                Layout::default().width(m.form_label_w),
             );
             role(ui, name, TextRole::Strong);
-            let left = ui.add(container, Label::new(""), Layout::default().width(120.0));
+            let m = ui.theme().metrics;
+            let left = ui.add(
+                container,
+                Label::new(""),
+                Layout::default().width(m.value_w),
+            );
             role(ui, left, TextRole::Title);
             let bar = ui.add(container, Progress::new(), Layout::default().grow(1.0));
             let toggle = ui.add(

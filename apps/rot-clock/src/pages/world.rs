@@ -5,9 +5,9 @@ use std::rc::Rc;
 
 use jiff::tz::TimeZone;
 use rot_ui::{
-    Align, ButtonRole, Cell, Column, Container, DialogBody, DialogButton, DialogSpec, Id, Label,
-    Layout, Menu, MenuItem, SearchField, SidebarStack, Space, Table, TableModel, TextRole, Tone,
-    Ui,
+    Align, ButtonRole, Cell, Column, ColumnWidth, Container, DialogBody, DialogButton, DialogSpec,
+    DialogWidth, Id, Label, Layout, Menu, MenuItem, SearchField, SidebarStack, Space, Table,
+    TableModel, TextRole, Tone, Ui,
 };
 
 use super::{Ctx, key_of, page, role};
@@ -77,10 +77,10 @@ impl WorldPage {
             p,
             Table::new(
                 vec![
-                    Column::new("Place").width(240.0),
-                    Column::new("Time").width(140.0).numeric(true),
-                    Column::new("Offset").width(200.0),
-                    Column::new("Day").width(100.0),
+                    Column::new("Place").chars(30.0),
+                    Column::new("Time").chars(18.0).numeric(true),
+                    Column::new("Offset").chars(25.0),
+                    Column::new("Day").chars(12.0),
                 ],
                 PlaceModel::default(),
             )
@@ -256,7 +256,7 @@ impl Chooser {
 pub const ADD: u32 = 1;
 pub const CANCEL: u32 = 0;
 
-pub fn chooser_dialog(shared: &SharedChooser, width: f32) -> DialogSpec {
+pub fn chooser_dialog(shared: &SharedChooser) -> DialogSpec {
     let sh = shared.clone();
     DialogSpec::new(
         "Add a place",
@@ -272,9 +272,9 @@ pub fn chooser_dialog(shared: &SharedChooser, width: f32) -> DialogSpec {
                 body,
                 Table::new(
                     vec![
-                        Column::new("City").width(200.0),
-                        Column::new("Region").width(180.0),
-                        Column::new("Detail").width(260.0),
+                        Column::new("City").chars(25.0),
+                        Column::new("Region").chars(22.0),
+                        Column::new("Detail").width(ColumnWidth::Fr(1.0)),
                     ],
                     ZoneModel { zones, shown },
                 )
@@ -291,7 +291,7 @@ pub fn chooser_dialog(shared: &SharedChooser, width: f32) -> DialogSpec {
             ui.set_focus(Some(search.id()));
         })),
     )
-    .width(width)
+    .width(DialogWidth::Wide)
     .button(DialogButton::new(CANCEL, "Cancel", ButtonRole::Cancel))
     .button(DialogButton::new(ADD, "Add place", ButtonRole::Primary))
 }

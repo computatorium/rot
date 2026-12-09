@@ -95,8 +95,8 @@ pub use stack::SidebarStack;
 pub use status::{ProgressState, StatusBar};
 pub use switch::Switch;
 pub use table::{
-    Cell, Column, Expand, Selection, SortDir, Table, TableModel, max_row_offset, next_sort,
-    offset_for_row, resize_width, visible_rows,
+    Cell, Column, ColumnWidth, Expand, Selection, SortDir, Table, TableModel, max_row_offset,
+    next_sort, offset_for_row, resize_width, visible_rows,
 };
 pub use tabs::Tabs;
 pub use text_input::TextInput;

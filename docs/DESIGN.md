@@ -68,7 +68,8 @@ the plan.
 | `sidebar_w` | `48u` (144/192/240) | sidebars of 130, 190 and 200 px |
 | `form_label_w` | `50u` (150/200/250) | Settings `KEY_W` |
 | `form_control_w` | `75u` (225/300/375) | Settings `CONTROL_W` |
-| `dialog_narrow` / `dialog_normal` / `dialog_wide` | `100u` / `140u` / `180u` (400/560/720 at normal) | dialog widths 420, 560, 620 and 680 |
+| `dialog_narrow` / `dialog_normal` / `dialog_wide` | `100u` / `140u` / `195u` (400/560/780 at normal) | dialog widths 420, 560, 620, 680 and 780; `DialogWidth::{Narrow, Normal, Wide}` resolves them. Wide is 195u so the file dialog (places pane, three table columns and a preview-sized name column) fits without scrolling |
+| `search_w` / `value_w` | `50u` / `30u` (200/120 at normal) | toolbar search fields and short value labels (Explorer, Monitor, Clock) |
 | `icon_sm` / `icon_md` / `icon_lg` / `icon_xl` | 16 / 24 / 48 / 64, fixed: icon themes ship these sizes | `row_h − 4`, `icon_size: 48` |
 | `row_icon` | `icon_sm` if `control_h < 32`, else `icon_md` | icons in list, table and menu rows |
 
@@ -293,6 +294,11 @@ border). From top to bottom:
   permanent keyed fields on the right in `Caption`, and the progress slot with
   Cancel. Configuration problems (`file: key: message`) appear here.
   It never holds a `Label` row.
+
+Table column widths are `ColumnWidth::{Chars(n), Fr(weight), Auto}` (a
+column's minimum is `min_chars`), resolved from the body font's measured mean
+advance, so tables follow font size; a column that sets none uses
+`column_w`. Apps pass no pixel sizes for layout.
 
 ## 10. Dialogs
 

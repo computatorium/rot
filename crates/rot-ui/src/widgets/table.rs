@@ -23,7 +23,7 @@ use std::collections::HashSet;
 use std::fmt::Display;
 use std::ops::Range;
 
-use rot_text::{Align, TextLayout};
+use rot_text::{Align, TextLayout, TextStyle};
 use rot_theme::Rgba;
 
 use super::faces::Faces;
@@ -361,16 +361,39 @@ pub trait TableModel: 'static {
     }
 }
 
-/// A column: title, alignment, widths (logical px) and behaviour. A width
-/// or minimum width of 0 is unset and becomes `Metrics::column_w` /
-/// `column_min_w` when the table is measured.
+/// How a column gets its width. All variants follow the body font and the
+/// density, so a table keeps its proportions when either changes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ColumnWidth {
+    /// This many average characters of the body text.
+    Chars(f32),
+    /// A share of the width the other columns leave, by weight.
+    Fr(f32),
+    /// The widest of the title and the first rows' cells.
+    Auto,
+}
+
+/// Rows that [`ColumnWidth::Auto`] looks at.
+const AUTO_ROWS: usize = 64;
+/// Text whose mean advance is the width of one "character".
+const ADVANCE_SAMPLE: &str = "etaoinshrdlucmfwypvbgkjqxz0123456789 ";
+
+/// A column: title, alignment, width and behaviour. `width` is the
+/// resolved logical px (from `spec`, or what the user dragged it to);
+/// `min_w` is the resolved minimum.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Column {
     pub title: String,
     pub align: Align,
+    /// `None`: `Metrics::column_w`.
+    pub spec: Option<ColumnWidth>,
+    /// Minimum in characters; `None`: `Metrics::column_min_w`.
+    pub min_chars: Option<f32>,
     pub width: f32,
     pub min_w: f32,
     pub max_w: f32,
+    /// The user (or restored state) set `width`; `spec` no longer applies.
+    pub user_sized: bool,
     pub resizable: bool,
     pub sortable: bool,
     /// Tabular numerals (and right alignment by default).
@@ -388,9 +411,12 @@ impl Column {
         Column {
             title: title.into(),
             align: Align::Start,
+            spec: None,
+            min_chars: None,
             width: 0.0,
             min_w: 0.0,
             max_w: f32::INFINITY,
+            user_sized: false,
             resizable: true,
             sortable: false,
             numeric: false,
@@ -399,13 +425,17 @@ impl Column {
             edit_stem: false,
         }
     }
-    pub fn width(mut self, w: f32) -> Column {
-        self.width = w;
+    pub fn width(mut self, w: ColumnWidth) -> Column {
+        self.spec = Some(w);
         self
     }
-    pub fn min_width(mut self, w: f32) -> Column {
-        self.min_w = w;
-        self.width = self.width.max(w);
+    /// The width in average body characters.
+    pub fn chars(self, n: f32) -> Column {
+        self.width(ColumnWidth::Chars(n))
+    }
+    /// The minimum width in average body characters.
+    pub fn min_chars(mut self, n: f32) -> Column {
+        self.min_chars = Some(n);
         self
     }
     pub fn align(mut self, a: Align) -> Column {
@@ -596,6 +626,11 @@ pub struct Table<M: TableModel> {
     cursor_hint: usize,
     row_h: f32,
     geo: Geo,
+    /// Mean character advance of the body text: style key and logical px.
+    advance: Option<(u64, f32)>,
+    /// What [`ColumnWidth::Auto`] columns were last sized for: style key
+    /// and row count.
+    auto_key: Option<(u64, usize)>,
     /// Body text as regular/bold, proportional/tabular (see [`face_index`]).
     faces: Faces<4>,
     triangles: Triangles,
@@ -639,6 +674,8 @@ impl<M: TableModel> Table<M> {
             cursor_hint: 0,
             row_h: 0.0,
             geo: Geo::default(),
+            advance: None,
+            auto_key: None,
             faces: Faces::default(),
             triangles: Triangles::default(),
             vbar: None,
@@ -778,6 +815,7 @@ impl<M: TableModel> Table<M> {
     pub fn set_column_width(&mut self, column: usize, w: f32) {
         if let Some(c) = self.columns.get_mut(column) {
             c.width = w.clamp(c.min_w, c.max_w.max(c.min_w));
+            c.user_sized = true;
         }
     }
 
@@ -906,6 +944,13 @@ impl<M: TableModel> Table<M> {
 
     fn sync(&mut self, bounds: Bounds, theme: &crate::Theme, overlay: bool) {
         self.row_h = theme.metrics.control_h;
+        let room = bounds.w()
+            - if overlay {
+                0.0
+            } else {
+                theme.metrics.scrollbar
+            };
+        self.share_remaining(room);
         self.geo = geometry(
             bounds,
             theme.metrics.control_h,
@@ -916,6 +961,91 @@ impl<M: TableModel> Table<M> {
         );
         self.offset_y = self.offset_y.clamp(0.0, self.max_y());
         self.offset_x = self.offset_x.clamp(0.0, self.max_x());
+    }
+
+    /// Mean advance of one body character, measured from the font.
+    fn char_advance(&mut self, cx: &mut MeasureCx<'_>, style: &TextStyle) -> f32 {
+        let key = style.key();
+        if let Some((k, a)) = self.advance
+            && k == key
+        {
+            return a;
+        }
+        let n = ADVANCE_SAMPLE.chars().count().max(1) as f32;
+        let a = cx
+            .text
+            .layout(ADVANCE_SAMPLE, style, None, cx.scale)
+            .width()
+            / n;
+        self.advance = Some((key, a));
+        a
+    }
+
+    /// Resolve the widths of columns the user has not sized: `Chars`,
+    /// `Auto` and the default from the font and density, and the minimums.
+    fn resolve_widths(&mut self, cx: &mut MeasureCx<'_>, look: &crate::Look, avail: f32) {
+        let m = cx.theme.metrics;
+        let style = cx.theme.text_style(look).clone();
+        let adv = self.char_advance(cx, &style);
+        let key = (style.key(), self.model.len());
+        let auto_stale = self.auto_key != Some(key);
+        self.auto_key = Some(key);
+        let pad = 2.0 * look.pad_x + m.mark;
+        for i in 0..self.columns.len() {
+            let Some(c) = self.columns.get(i) else { break };
+            let min_w = c.min_chars.map_or(m.column_min_w, |n| n * adv);
+            let sized = c.user_sized;
+            let auto = !sized && c.spec == Some(ColumnWidth::Auto);
+            let w = match (sized, c.spec) {
+                (true, _) | (_, Some(ColumnWidth::Fr(_))) => c.width,
+                (false, Some(ColumnWidth::Chars(n))) => n * adv,
+                (false, Some(ColumnWidth::Auto)) => c.width,
+                (false, None) => m.column_w,
+            };
+            let content = (auto && (auto_stale || c.width <= 0.0))
+                .then(|| self.auto_content(cx, &style, i, pad));
+            if let Some(c) = self.columns.get_mut(i) {
+                c.min_w = min_w;
+                c.width = content.unwrap_or(w).clamp(min_w, c.max_w.max(min_w));
+            }
+        }
+        self.share_remaining(avail);
+    }
+
+    /// Width of column `col` for its title and its first rows' cells.
+    fn auto_content(&self, cx: &mut MeasureCx<'_>, style: &TextStyle, col: usize, pad: f32) -> f32 {
+        let title = self.columns.get(col).map_or("", |c| c.title.as_str());
+        let mut w = cx.text.layout(title, style, None, cx.scale).width();
+        for row in 0..self.model.len().min(AUTO_ROWS) {
+            let cell = self.model.cell(row, col);
+            w = w.max(cx.text.layout(&cell.text, style, None, cx.scale).width());
+        }
+        w + pad
+    }
+
+    /// Give the `Fr` columns the width the others leave in `avail`, by
+    /// weight, but never less than their minimum.
+    fn share_remaining(&mut self, avail: f32) {
+        let fr = |c: &Column| match c.spec {
+            Some(ColumnWidth::Fr(w)) if !c.user_sized && c.visible => Some(w.max(0.0)),
+            _ => None,
+        };
+        let total: f32 = self.columns.iter().filter_map(fr).sum();
+        if total <= 0.0 {
+            return;
+        }
+        let taken: f32 = self
+            .columns
+            .iter()
+            .filter(|c| c.visible && fr(c).is_none())
+            .map(|c| c.width)
+            .sum();
+        let left = (avail - taken).max(0.0);
+        for c in &mut self.columns {
+            if let Some(w) = fr(c) {
+                c.width = (left * w / total).clamp(c.min_w, c.max_w.max(c.min_w));
+            }
+        }
     }
 
     fn window(&self) -> Range<usize> {
@@ -1562,17 +1692,12 @@ impl<M: TableModel> Table<M> {
 }
 
 impl<M: TableModel> Widget for Table<M> {
-    fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
+    fn measure(&mut self, cx: &mut MeasureCx<'_>, c: Constraint) -> Measured {
         let m = cx.theme.metrics;
         self.row_h = m.control_h;
-        for c in &mut self.columns {
-            if c.width <= 0.0 {
-                c.width = m.column_w;
-            }
-            if c.min_w <= 0.0 {
-                c.min_w = m.column_min_w;
-            }
-        }
+        let avail = c.width.limit().unwrap_or(m.table_w);
+        let look = cx.look(&cx.theme.list);
+        self.resolve_widths(cx, &look, avail);
         Measured::from((
             self.content_w().min(m.table_w),
             m.control_h * (self.visible_rows as f32 + 1.0),
@@ -1880,6 +2005,7 @@ impl<M: TableModel> Widget for Table<M> {
                         let w = resize_width(start_w, *x - start_x, c.min_w, c.max_w);
                         if w != c.width {
                             c.width = w;
+                            c.user_sized = true;
                             self.sync(cx.bounds, cx.theme, overlay);
                             cx.repaint();
                         }

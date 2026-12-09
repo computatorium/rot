@@ -6,6 +6,15 @@ use super::*;
 use crate::geom::{line_px, px, snap};
 use crate::tests::{Frame, ui_with};
 
+/// A column the user has dragged to `w` logical px.
+fn sized(title: &str, w: f32) -> Column {
+    Column {
+        width: w,
+        user_sized: true,
+        ..Column::new(title)
+    }
+}
+
 struct Rows(Vec<(u64, String, i64)>);
 
 impl TableModel for Rows {
@@ -34,8 +43,8 @@ fn names(n: usize) -> Rows {
 
 fn cols() -> Vec<Column> {
     vec![
-        Column::new("Name").width(120.0).sortable(true),
-        Column::new("Size").width(80.0).numeric(true),
+        sized("Name", 120.0).sortable(true),
+        sized("Size", 80.0).numeric(true),
     ]
 }
 
@@ -487,7 +496,7 @@ impl TreeCells for Names {
 
 #[test]
 fn tree_keyboard_lazy_children_disclosure_and_collapse_fallback() {
-    let mut tree = Table::new(vec![Column::new("Name").width(200.0)], TreeData::new(Names));
+    let mut tree = Table::new(vec![sized("Name", 200.0)], TreeData::new(Names));
     tree.update(|m| m.set_roots(&[TreeNode::branch(1), TreeNode::leaf(2), TreeNode::branch(3)]));
     let (mut ui, t) = table_ui(1.0, tree);
     let mut f = Frame::new(&ui);
@@ -678,7 +687,7 @@ fn context_requests_type_ahead_columns_stripes_and_scrolling() {
     assert_eq!(ta.header[0].column, 1);
     assert_eq!(ta.header[0].title, "Size");
     // Horizontal scrolling: wide columns, wheel without vertical overflow.
-    let wide = vec![Column::new("A").width(300.0), Column::new("B").width(300.0)];
+    let wide = vec![sized("A", 300.0), sized("B", 300.0)];
     let (mut ui3, t3) = table_ui(1.0, Table::new(wide, names(3)));
     let mut f3 = Frame::new(&ui3);
     f3.paint(&mut ui3);
@@ -757,8 +766,8 @@ fn visibility_changes_are_events_once() {
 fn inline_rename_commits_on_enter_and_cancels_on_escape() {
     for scale in [1.0, 1.5] {
         let columns = vec![
-            Column::new("Name").width(160.0).editable(true, true),
-            Column::new("Size").width(80.0).numeric(true),
+            sized("Name", 160.0).editable(true, true),
+            sized("Size", 80.0).numeric(true),
         ];
         let rows = Rows(vec![(7, "photo.jpg".into(), 1), (9, "notes.txt".into(), 2)]);
         let (mut ui, t) = table_ui(scale, Table::new(columns, rows));
@@ -796,4 +805,58 @@ fn inline_rename_commits_on_enter_and_cancels_on_escape() {
         // Columns that are not editable refuse.
         assert!(!ui.update(t, |w| w.begin_edit(9, 1)));
     }
+}
+
+/// The resolved widths of three columns (10 chars, `Fr`, default) of a
+/// table in a 600 px window under these tokens.
+fn resolved(font_px: f32, density: rot_theme::Density) -> Vec<Column> {
+    let mut tokens = crate::theme::builtin_tokens();
+    tokens.typography.ui_size_px = font_px;
+    tokens.spacing = density.spacing();
+    let mut ui = Ui::new(&tokens);
+    let r = ui.root();
+    ui.set_layout(r, Layout::column().align(Align::Stretch));
+    let cols = vec![
+        Column::new("A").chars(10.0),
+        Column::new("B").width(ColumnWidth::Fr(1.0)),
+        Column::new("C"),
+        Column::new("D").width(ColumnWidth::Auto),
+    ];
+    let t = ui.add(r, Table::new(cols, names(3)), Layout::default());
+    ui.resize(600.0, 300.0, 1.0);
+    let _ = ui.access_tree();
+    ui.get(t).map(|t| t.columns().to_vec()).unwrap_or_default()
+}
+
+#[test]
+fn chars_columns_follow_font_size_and_density() {
+    use rot_theme::Density;
+    let base = resolved(14.0, Density::Normal);
+    let big = resolved(21.0, Density::Normal);
+    let tall = resolved(14.0, Density::Comfortable);
+    assert!(base[0].width > 0.0);
+    let ratio = big[0].width / base[0].width;
+    assert!((ratio - 1.5).abs() < 0.1, "font 14 -> 21 scaled by {ratio}");
+    // Density changes the metrics, not the character width: a Chars
+    // column stays the same and the default column follows the token.
+    assert!((tall[0].width - base[0].width).abs() < 0.5);
+    assert!(tall[2].width > base[2].width);
+}
+
+#[test]
+fn no_column_keeps_an_unset_width() {
+    use rot_theme::Density;
+    let cols = resolved(14.0, Density::Normal);
+    let m = crate::theme::Metrics::from_tokens(&crate::theme::builtin_tokens());
+    for c in &cols {
+        assert!(c.width > 0.0 && c.min_w > 0.0, "{}: {c:?}", c.title);
+    }
+    assert_eq!(cols[2].width, m.column_w, "no spec: the metric default");
+    assert_eq!(cols[2].min_w, m.column_min_w);
+    // `Fr` takes what the fixed columns leave of the window.
+    let fixed: f32 = [0, 2, 3].iter().map(|i| cols[*i].width).sum();
+    assert!(cols[1].width >= cols[1].min_w);
+    assert!(cols[1].width <= 600.0 - fixed + 0.5);
+    // `Auto` is at least as wide as its title.
+    assert!(cols[3].width >= cols[3].min_w);
 }

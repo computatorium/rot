@@ -66,10 +66,10 @@ impl WatchPage {
             p,
             Table::new(
                 vec![
-                    Column::new("Lap").width(80.0).numeric(true),
-                    Column::new("Lap time").width(160.0).numeric(true),
-                    Column::new("Total").width(160.0).numeric(true),
-                    Column::new("Against best").width(160.0).numeric(true),
+                    Column::new("Lap").chars(10.0).numeric(true),
+                    Column::new("Lap time").chars(20.0).numeric(true),
+                    Column::new("Total").chars(20.0).numeric(true),
+                    Column::new("Against best").chars(20.0).numeric(true),
                 ],
                 LapModel::default(),
             )

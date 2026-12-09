@@ -114,11 +114,11 @@ impl AlarmsPage {
             p,
             Table::new(
                 vec![
-                    Column::new("Time").width(120.0).numeric(true),
-                    Column::new("Repeat").width(160.0),
-                    Column::new("Label").width(260.0),
-                    Column::new("Next ring").width(160.0),
-                    Column::new("State").width(80.0),
+                    Column::new("Time").chars(15.0).numeric(true),
+                    Column::new("Repeat").chars(20.0),
+                    Column::new("Label").chars(32.0),
+                    Column::new("Next ring").chars(20.0),
+                    Column::new("State").chars(10.0),
                 ],
                 AlarmModel::default(),
             )
@@ -215,7 +215,7 @@ fn day_key(i: usize) -> String {
     format!("d{i}")
 }
 
-pub fn edit_dialog(a: &Alarm, fmt: TimeFormat, adding: bool, width: f32) -> DialogSpec {
+pub fn edit_dialog(a: &Alarm, fmt: TimeFormat, adding: bool) -> DialogSpec {
     let a = a.clone();
     DialogSpec::new(
         if adding { "New alarm" } else { "Edit alarm" },
@@ -279,7 +279,6 @@ pub fn edit_dialog(a: &Alarm, fmt: TimeFormat, adding: bool, width: f32) -> Dial
             ui.set_focus(Some(time.id()));
         })),
     )
-    .width(width)
     .button(DialogButton::new(CANCEL, "Cancel", ButtonRole::Cancel))
     .button(DialogButton::new(
         SAVE,

@@ -28,10 +28,10 @@ use std::time::Duration;
 use rot_core::fmt;
 use rot_desktop::Entry as AppEntry;
 use rot_ui::{
-    Align, App, Breadcrumbs, Cell, Column, Container, DialogId, DialogResult, Event, IconGrid, Id,
-    Key, KeyPress, Layout, List, ListRow, MESSAGE_CONFIRM, Menu, MenuBar, MenuItem, MenuSpec,
-    Message, MessageDialog, ProgressState, SearchField, Separator, SortDir, Space, StatusBar,
-    Table, TableModel, TextInput, Tone, ToolItem, Toolbar, Ui, Waker,
+    Align, App, Breadcrumbs, Cell, Column, ColumnWidth, Container, DialogId, DialogResult, Event,
+    IconGrid, Id, Key, KeyPress, Layout, List, ListRow, MESSAGE_CONFIRM, Menu, MenuBar, MenuItem,
+    MenuSpec, Message, MessageDialog, ProgressState, SearchField, Separator, SortDir, Space,
+    StatusBar, Table, TableModel, TextInput, Tone, ToolItem, Toolbar, Ui, Waker,
 };
 
 use crate::clipboard::{self, ClipOp};
@@ -229,15 +229,15 @@ type DirGrid = IconGrid<DirModel>;
 fn columns(trash: bool) -> Vec<Column> {
     vec![
         Column::new("Name")
-            .width(340.0)
+            .width(ColumnWidth::Fr(1.0))
             .sortable(true)
             .editable(!trash, true),
-        Column::new("Size").width(90.0).numeric(true).sortable(true),
+        Column::new("Size").chars(11.0).numeric(true).sortable(true),
         Column::new(if trash { "Deleted" } else { "Modified" })
-            .width(140.0)
+            .chars(18.0)
             .sortable(true),
         Column::new(if trash { "Original location" } else { "Type" })
-            .width(280.0)
+            .chars(35.0)
             .sortable(true),
     ]
 }
@@ -624,10 +624,11 @@ impl Explorer {
         );
         let loc_edit = ui.add(bar, TextInput::new(), Layout::default().grow(1.0));
         ui.set_hidden(loc_edit.id(), true);
+        let m = ui.theme().metrics;
         let search = ui.add(
             bar,
             SearchField::new().placeholder("Filter this folder"),
-            Layout::default().width(200.0),
+            Layout::default().width(m.search_w),
         );
         ui.add(root, Separator::horizontal(), Layout::default());
 
@@ -636,13 +637,14 @@ impl Explorer {
             Container::new(),
             Layout::row().align(Align::Stretch).grow(1.0),
         );
+        let m = ui.theme().metrics;
         let side = ui.add(
             body,
             Container::new(),
             Layout::column()
                 .align(Align::Stretch)
                 .pad(Space::Sm)
-                .width(190.0),
+                .width(m.sidebar_w),
         );
         let sidebar = ui.add(side, List::new(Vec::new()), Layout::default().grow(1.0));
         ui.add(body, Separator::vertical(), Layout::default());

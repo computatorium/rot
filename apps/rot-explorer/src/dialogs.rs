@@ -4,8 +4,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use rot_ui::{
-    Align, ButtonRole, DialogBody, DialogButton, DialogId, DialogSpec, Id, Label, Layout, Space,
-    Tone, Ui,
+    Align, ButtonRole, DialogBody, DialogButton, DialogId, DialogSpec, DialogWidth, Id, Label,
+    Layout, Space, Tone, Ui,
 };
 
 use crate::ops::{Conflict, Resolution, Side};
@@ -69,7 +69,7 @@ pub fn conflict(c: &Conflict) -> DialogSpec {
     ]
     .join("\n");
     DialogSpec::new("Name conflict", DialogBody::Text(text))
-        .width(680.0)
+        .width(DialogWidth::Wide)
         .button(DialogButton::new(
             CANCEL,
             "Cancel operation",
@@ -115,9 +115,11 @@ pub fn ask_name(
 
 /// Plain information with a Close button.
 pub fn notice(title: &str, lines: &[String]) -> DialogSpec {
-    DialogSpec::new(title, DialogBody::Text(lines.join("\n")))
-        .width(560.0)
-        .button(DialogButton::new(OK, "Close", ButtonRole::Primary))
+    DialogSpec::new(title, DialogBody::Text(lines.join("\n"))).button(DialogButton::new(
+        OK,
+        "Close",
+        ButtonRole::Primary,
+    ))
 }
 
 /// The value labels of a Properties dialog, filled when its body is built.
@@ -129,6 +131,7 @@ pub fn properties(title: &str, rows: Vec<(String, String)>, values: &Values) -> 
     DialogSpec::new(
         title,
         DialogBody::Custom(Box::new(move |ui, body| {
+            let narrow = ui.theme().metrics.dialog_narrow;
             let grid = ui.add(
                 body,
                 rot_ui::Container::new(),
@@ -139,13 +142,12 @@ pub fn properties(title: &str, rows: Vec<(String, String)>, values: &Values) -> 
                 let l = ui.add(
                     grid,
                     Label::new(v).wrap(true),
-                    Layout::default().max_w(420.0),
+                    Layout::default().max_w(narrow),
                 );
                 values.borrow_mut().push(l);
             }
         })),
     )
-    .width(620.0)
     .button(DialogButton::new(OK, "Close", ButtonRole::Primary))
 }
 

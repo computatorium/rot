@@ -206,15 +206,36 @@ pub enum DialogBody {
     Custom(BodyBuilder),
 }
 
+/// A dialog's width as a design token: [`Metrics::dialog_narrow`] for a
+/// prompt, `dialog_normal` for a form, `dialog_wide` for a list or table.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DialogWidth {
+    Narrow,
+    #[default]
+    Normal,
+    Wide,
+}
+
+impl DialogWidth {
+    /// The logical width of this token under `metrics`.
+    pub fn resolve(self, metrics: &crate::theme::Metrics) -> f32 {
+        match self {
+            DialogWidth::Narrow => metrics.dialog_narrow,
+            DialogWidth::Normal => metrics.dialog_normal,
+            DialogWidth::Wide => metrics.dialog_wide,
+        }
+    }
+}
+
 pub struct DialogSpec {
     pub title: String,
     pub body: DialogBody,
     fields: Vec<FormField>,
     logic: Option<Box<dyn DialogLogic>>,
     pub buttons: Vec<DialogButton>,
-    /// Logical width; the height follows the content. 0 means
-    /// `Metrics::dialog_normal` ([`DialogSpec::width_in`]).
-    pub width: f32,
+    /// Width token; the height follows the content
+    /// ([`DialogSpec::width_in`]).
+    pub width: DialogWidth,
     /// Block the parent while open (xdg-dialog modal hint + input gate).
     pub modal: bool,
 }
@@ -227,7 +248,7 @@ impl DialogSpec {
             fields: Vec::new(),
             logic: None,
             buttons: Vec::new(),
-            width: 0.0,
+            width: DialogWidth::default(),
             modal: true,
         }
     }
@@ -241,17 +262,13 @@ impl DialogSpec {
         self.buttons.push(b);
         self
     }
-    pub fn width(mut self, w: f32) -> DialogSpec {
+    pub fn width(mut self, w: DialogWidth) -> DialogSpec {
         self.width = w;
         self
     }
     /// The width this dialog opens at under `metrics`.
     pub fn width_in(&self, metrics: &crate::theme::Metrics) -> f32 {
-        if self.width > 0.0 {
-            self.width
-        } else {
-            metrics.dialog_normal
-        }
+        self.width.resolve(metrics)
     }
     pub fn modal(mut self, modal: bool) -> DialogSpec {
         self.modal = modal;
@@ -612,7 +629,7 @@ mod tests {
     }
 
     fn spec_width() -> f32 {
-        420.0
+        theme::Metrics::from_tokens(&theme::builtin_tokens()).dialog_narrow
     }
 
     fn three() -> DialogSpec {
@@ -643,7 +660,7 @@ mod tests {
         assert!(x[0] < x[1] && x[1] < x[2], "{x:?}");
         // The primary button is flush right (inside the padding).
         let last = ui.bounds(st.buttons[2].0).unwrap();
-        assert!((last.x1 - (420.0 - ui.theme().metrics.lg)).abs() < 0.5);
+        assert!((last.x1 - (spec_width() - ui.theme().metrics.lg)).abs() < 0.5);
         // The primary button has the focus.
         assert_eq!(ui.focused(), Some(st.buttons[2].0.id()));
     }
@@ -787,5 +804,22 @@ mod tests {
             .filter(|n| n.access.role == crate::Role::Label)
             .count();
         assert_eq!(labels, 3);
+    }
+
+    #[test]
+    fn dialog_widths_follow_the_tokens() {
+        use rot_theme::Density;
+        let spec = |w| DialogSpec::new("t", DialogBody::Text("x".into())).width(w);
+        for d in [Density::Compact, Density::Normal, Density::Comfortable] {
+            let mut t = theme::builtin_tokens();
+            t.spacing = d.spacing();
+            let m = theme::Metrics::from_tokens(&t);
+            assert_eq!(spec(DialogWidth::Narrow).width_in(&m), m.dialog_narrow);
+            assert_eq!(spec(DialogWidth::Normal).width_in(&m), m.dialog_normal);
+            assert_eq!(spec(DialogWidth::Wide).width_in(&m), m.dialog_wide);
+            let default = DialogSpec::new("t", DialogBody::Text("x".into()));
+            assert_eq!(default.width_in(&m), m.dialog_normal);
+            assert!(m.dialog_narrow < m.dialog_normal && m.dialog_normal < m.dialog_wide);
+        }
     }
 }

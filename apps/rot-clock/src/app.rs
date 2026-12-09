@@ -562,8 +562,7 @@ impl Clock {
                     return;
                 }
                 let chooser = world::Chooser::new(zones);
-                let width = ui.theme().metrics.dialog_wide;
-                let spec = world::chooser_dialog(&chooser, width);
+                let spec = world::chooser_dialog(&chooser);
                 ui.open_dialog_tagged(spec, Pending::AddPlace(chooser));
             }
             Page::Alarms => {
@@ -581,8 +580,7 @@ impl Clock {
     }
 
     fn alarm_dialog(&mut self, ui: &mut Ui, base: Alarm, adding: bool) {
-        let width = ui.theme().metrics.dialog_normal;
-        let spec = alarms::edit_dialog(&base, self.cfg.time_format(), adding, width);
+        let spec = alarms::edit_dialog(&base, self.cfg.time_format(), adding);
         ui.open_dialog_tagged(spec, Pending::Alarm { base, adding });
     }
 
@@ -892,8 +890,7 @@ impl Clock {
             return;
         }
         let ids = prefs::shared();
-        let width = ui.theme().metrics.dialog_normal;
-        let spec = prefs::dialog(&self.cfg, &ids, width);
+        let spec = prefs::dialog(&self.cfg, &ids);
         self.prefs_dialog = Some(ui.open_dialog_tagged(spec, Pending::Prefs(ids)));
     }
 

@@ -234,7 +234,8 @@ impl Entries {
 /// title (Rot Settings, Rot Monitor). Entries can be filtered (search).
 pub struct SidebarStack {
     e: Entries,
-    width: Option<f32>,
+    /// Use `Metrics::sidebar_w` instead of the widest title.
+    fixed: bool,
     side_w: f32,
 }
 
@@ -242,13 +243,13 @@ impl SidebarStack {
     pub fn new<S: Into<String>>(titles: impl IntoIterator<Item = S>) -> SidebarStack {
         SidebarStack {
             e: Entries::new(titles),
-            width: None,
+            fixed: false,
             side_w: 0.0,
         }
     }
-    /// Fixed sidebar width (logical px); the widest title otherwise.
-    pub fn sidebar_width(mut self, w: f32) -> SidebarStack {
-        self.width = Some(w);
+    /// Sidebar of `Metrics::sidebar_w`; the widest title otherwise.
+    pub fn fixed_width(mut self) -> SidebarStack {
+        self.fixed = true;
         self
     }
     pub fn value(&self) -> usize {
@@ -278,14 +279,16 @@ impl Widget for SidebarStack {
         let look = cx.look(&cx.theme.list);
         let m = cx.theme.metrics;
         let pad = look.pad_x.max(m.md);
-        let w = self.width.unwrap_or_else(|| {
+        let w = if self.fixed {
+            m.sidebar_w
+        } else {
             self.e
                 .text
                 .iter()
                 .map(|t| t.width().ceil())
                 .fold(0.0, f32::max)
                 + 2.0 * pad
-        });
+        };
         let mut y = 0.0;
         let shown: Vec<bool> = (0..self.e.titles.len()).map(|i| self.e.shown(i)).collect();
         self.e.rects = shown

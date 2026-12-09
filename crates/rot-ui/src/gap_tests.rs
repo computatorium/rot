@@ -5,6 +5,15 @@ use super::*;
 use crate::geom::{line_px, px, snap};
 use crate::tests::{Frame, px_of, ui_with};
 
+/// A column the user has dragged to `w` logical px.
+fn sized(title: &str, w: f32) -> Column {
+    Column {
+        width: w,
+        user_sized: true,
+        ..Column::new(title)
+    }
+}
+
 fn drain(ui: &mut Ui) -> Vec<Event> {
     std::iter::from_fn(|| ui.next_event()).collect()
 }
@@ -242,10 +251,7 @@ fn table_rows_and_icon_grid_items_draw_their_thumbnail_at_both_scales() {
         let mut ui = ui_with(360.0, 240.0, scale, |ui| {
             let r = ui.root();
             ui.set_layout(r, Layout::column().align(Align::Stretch));
-            let t = Table::new(
-                vec![Column::new("Name").width(200.0)],
-                Pics(solid(40, 20, tint)),
-            );
+            let t = Table::new(vec![sized("Name", 200.0)], Pics(solid(40, 20, tint)));
             id = Some(ui.add(r, t, Layout::default().grow(1.0)));
         });
         let id = id.expect("table");
