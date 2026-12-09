@@ -168,6 +168,19 @@ def cmd_iso(args: argparse.Namespace) -> None:
 # ── VM ──────────────────────────────────────────────────────────────────────
 
 VM = TARGET / "vm"
+OVMF_CODE = Path("/usr/share/edk2/x64/OVMF_CODE.4m.fd")
+OVMF_VARS = Path("/usr/share/edk2/x64/OVMF_VARS.4m.fd")
+
+
+def uefi_args(vars_name: str) -> list[str]:
+    """UEFI firmware (edk2-ovmf) with a per-VM writable variable store."""
+    if not OVMF_CODE.is_file():
+        die("UEFI firmware missing: install edk2-ovmf")
+    vars_file = VM / vars_name
+    if not vars_file.is_file():
+        shutil.copyfile(OVMF_VARS, vars_file)
+    return ["-drive", f"if=pflash,format=raw,readonly=on,file={OVMF_CODE}",
+            "-drive", f"if=pflash,format=raw,file={vars_file}"]
 IMAGE = "https://geo.mirror.pkgbuild.com/images/latest/Arch-Linux-x86_64-cloudimg.qcow2"
 
 
@@ -229,7 +242,8 @@ def vm_up(port: int, seed_port: int) -> None:
     drives = ["-drive", f"file={VM / 'disk.qcow2'},if=virtio"]
     if (VM / "extra.qcow2").is_file():
         drives += ["-drive", f"file={VM / 'extra.qcow2'},if=virtio,serial=rotextra"]
-    run(["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-smp", "4", "-m", "4096", *drives,
+    run(["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-smp", "4", "-m", "4096",
+         *uefi_args("vars.fd"), *drives,
          "-nic", f"user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:{port}-:22",
          "-smbios", f"type=1,serial=ds=nocloud;s=http://10.0.2.2:{seed_port}/",
          "-device", "virtio-vga", "-display", "none",
@@ -295,11 +309,26 @@ def cmd_vm(args: argparse.Namespace) -> None:
             vm_up(port, seed_port)
         case "shot":
             vm_shot(Path(args.rest[0] if args.rest else str(VM / "shot.png")))
+        case "boot-installed":
+            # Boot only the disk an installer test wrote, as a fresh UEFI
+            # machine; watch it on the serial log / a screenshot.
+            disk = VM / "extra.qcow2"
+            if not disk.is_file():
+                die("no installed disk: run `vm disk` and an install first")
+            if vm_running():
+                die("stop the test VM first (`vm down`): the disk must not be in use twice")
+            (VM / "vars-installed.fd").unlink(missing_ok=True)
+            run(["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-smp", "4", "-m", "4096",
+                 *uefi_args("vars-installed.fd"), "-drive", f"file={disk},if=virtio",
+                 "-nic", "user,model=virtio-net-pci", "-device", "virtio-vga", "-display", "none",
+                 "-monitor", f"unix:{VM / 'monitor.sock'},server,nowait",
+                 "-serial", f"file:{VM / 'serial-installed.log'}", "-daemonize", "-pidfile", VM / "qemu.pid"])
+            print(f"booting the installed disk; serial log: {VM / 'serial-installed.log'}")
         case "down":
             vm_down(port)
         case "reset":
             vm_down(port)
-            for f in ("disk.qcow2", "extra.qcow2"):
+            for f in ("disk.qcow2", "extra.qcow2", "vars.fd", "vars-installed.fd"):
                 (VM / f).unlink(missing_ok=True)
         case _:
             die(f"unknown vm action {args.action}")
@@ -446,7 +475,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--out", help="output directory (default target/iso/out)")
     p.set_defaults(fn=cmd_iso)
     p = sub.add_parser("vm", help="disposable Arch VM: up|ssh|install|disk|shot|down|reset")
-    p.add_argument("action", choices=["up", "ssh", "install", "disk", "shot", "down", "reset"])
+    p.add_argument("action", choices=["up", "ssh", "install", "disk", "boot-installed", "shot", "down", "reset"])
     p.add_argument("rest", nargs=argparse.REMAINDER, help="command (ssh), size (disk) or file (shot)")
     p.add_argument("--port", type=int, default=int(os.environ.get("ROT_VM_PORT", "2222")))
     p.add_argument("--seed-port", type=int, default=int(os.environ.get("ROT_VM_SEED_PORT", "8642")))
