@@ -50,6 +50,18 @@ rot status && rot doctor && rot hardware
 Removing the packages (`sudo pacman -R rot-cli rot-data rot-branding`)
 leaves a plain Arch system.
 
+## Use the Rot repository on an existing Arch system
+
+Once published (GitHub Releases), trust the key once, then install as usual:
+
+```sh
+curl -fsSLO https://github.com/computatorium/rot/releases/download/repo-x86_64/rot.asc
+sudo pacman-key --add rot.asc
+sudo pacman-key --lsign-key 0EA51E4169CE1B0947C1E022A036365718FD545F
+printf '\n[rot]\nServer = https://github.com/computatorium/rot/releases/download/repo-$arch\n' | sudo tee -a /etc/pacman.conf
+sudo pacman -Syu rot-keyring rot-cli
+```
+
 ## License
 
 Code GPL-3.0-or-later; branding CC-BY-SA-4.0; Base16/Base24 schemes MIT
