@@ -1,13 +1,13 @@
 
 pkgbase=rot
-pkgname=(rot-keyring rot-cli rot-data rot-branding rot-defaults rot-wm rot-install rot-launch rot-settings rot-monitor rot-software rot-explorer rot-clock rot-shell)
+pkgname=(rot-keyring rot-cli rot-data rot-branding rot-defaults rot-wm rot-install rot-launch rot-settings rot-monitor rot-software rot-explorer rot-clock rot-shell rot-media)
 pkgver=0.1.0
 pkgrel=1
 pkgdesc='Rot, an Arch Linux derivative'
 arch=(x86_64 aarch64)
 url='https://github.com/computatorium/rot'
 license=(GPL-3.0-or-later)
-makedepends=(cargo libinput seatd mesa libxkbcommon systemd-libs libdrm fontconfig wayland libheif dav1d lcms2 clang pkgconf)
+makedepends=(cargo libinput seatd mesa libxkbcommon systemd-libs libdrm fontconfig wayland libheif dav1d lcms2 clang pkgconf mpv libglvnd)
 options=(!lto !debug)
 source=("$pkgbase-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('SKIP')
@@ -203,6 +203,15 @@ package_rot-shell() {
               'libpulse: live volume updates (pactl subscribe, via pipewire-pulse)')
   cd "$pkgbase-$pkgver"
   _rot_ui_app rot-shell Shell
+}
+
+package_rot-media() {
+  pkgdesc='Rot Media: video and music player on libmpv'
+  depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data inter-font dbus mpv libglvnd mesa)
+  optdepends=('yt-dlp: streaming sites'
+              'orca: screen reader (rot-media exports AT-SPI via AccessKit)')
+  cd "$pkgbase-$pkgver"
+  _rot_ui_app rot-media Media
 }
 
 package_rot-keyring() {
