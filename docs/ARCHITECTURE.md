@@ -202,11 +202,12 @@ hardware-verified → release-ready. Only claim what is recorded here.
 |---|---|---|
 | rot-sys | compiled, smoke-run | salvaged from the NixOS-era crate; `hw` probes ran read-only on an x86_64 NVIDIA host |
 | rot-core | unit-tested | catalog + validation, layered config, pacman CLI integration (`--` before names), profiles |
-| rot (CLI) | packaged, smoke-run | read-only commands run on a real Arch host; transactions are thin pacman calls, not yet exercised end-to-end |
+| rot (CLI) | packaged, VM-tested | installed with pacman -U in an x86_64 Arch VM: status, doctor, hardware, group add/remove, add, config set/reset/check, theme set/apply, profile export/diff/apply (backups verified), news; argv injection refused |
 | arch/catalog.toml | verified | 0 problems against Arch, ALARM, asahi-alarm, AUR (2026-12-08) |
-| rot-cli/rot-data/rot-branding | packaged | `makepkg` builds all three; not yet installed in a test system |
+| rot-cli/rot-data/rot-branding | packaged, VM-tested | built with makepkg, installed and upgraded in the VM |
 | Rot repository + rot-keyring | not started | needs a signing key decision; the catalog references it |
-| update timer, snapshots | not started | config keys removed until implemented |
+| rot-update-check.timer | VM-tested | sysusers account, sandbox exposure 1.8 (systemd-analyze), writes /var/lib/rot/updates.json read by `rot status`; opt-in |
+| snapshots | not started | snapper/snap-pac groups exist; Rot configuration comes with the installer |
 | rot-theme | unit-tested | Rgba/WCAG, palettes (`rot`, `rot-contrast`), Base16/24 import (all 386 schemes meet contrast minimums; 11 with a non-subtle base01 get a derived surface), template renderer, all `themes/templates/*.in` render |
 | rot-storage | unit-tested | planning, digests, revalidation, step generation, executor control flow and receipts tested against fixture lsblk JSON with a recording runner; `discover`/inspections and the generated commands have never run on real disks; executor not independently reviewed (not release-ready) |
 | rot-layout | unit-tested | geometry + snapping (all 12 layout variants × n 1..12 × scales 1–3 fill exactly), manual trees, tag/output/focus state, rules, floating placement; not yet driven by a compositor |
