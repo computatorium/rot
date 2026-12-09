@@ -10,7 +10,17 @@ use ratatui::widgets::{Block, List, ListItem, ListState, Paragraph, Wrap};
 use rot_sys::secret::Secret;
 
 /// Rot's accent (muted cherry blossom) in the 256-colour palette.
-pub const ACCENT: Color = Color::Indexed(175);
+const ACCENT: Color = Color::Indexed(175);
+
+/// The style of the focused frame: the accent under a graphical terminal,
+/// bold on the Linux console (whose palette is a grey ramp, no indexed colour).
+pub fn focus() -> Style {
+    if std::env::var("TERM").is_ok_and(|t| t == "linux") {
+        Style::new().add_modifier(Modifier::BOLD)
+    } else {
+        Style::new().fg(ACCENT)
+    }
+}
 
 pub fn selected() -> Style {
     Style::new().add_modifier(Modifier::REVERSED)
@@ -27,7 +37,7 @@ pub fn bold() -> Style {
 pub fn block(title: &str, focused: bool) -> Block<'static> {
     let b = Block::bordered().title(format!(" {title} "));
     if focused {
-        b.border_style(Style::new().fg(ACCENT))
+        b.border_style(focus())
     } else {
         b
     }
@@ -248,7 +258,7 @@ pub fn field_line(label: &str, value: String, focused: bool) -> Line<'static> {
         Span::raw(format!(" {value}"))
     };
     let l = if focused {
-        Span::styled(format!("{label:>22}:"), Style::new().fg(ACCENT))
+        Span::styled(format!("{label:>22}:"), bold())
     } else {
         Span::raw(format!("{label:>22}:"))
     };

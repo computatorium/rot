@@ -10,7 +10,10 @@ use rot_core::service::{self, Manager};
 use rot_core::step::Step;
 use serde::Serialize;
 
-use crate::ui::{self, emit, usage};
+use rot_core::cli::emit;
+use rot_core::usage;
+
+use crate::ui;
 
 #[derive(Subcommand)]
 pub enum BackupCmd {
@@ -152,7 +155,7 @@ pub fn run(json: bool, yes: bool, cmd: Option<BackupCmd>) -> Result<()> {
             }
             let mut created = false;
             if !pw.exists() {
-                if !ui::confirm(
+                if !rot_core::cli::confirm(
                     &format!(
                         "Create a new random repository password in {}?",
                         pw.display()

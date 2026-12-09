@@ -430,7 +430,7 @@ GUI apps' argument handling, and `ci/rot-dev.py`.
   Services  no failed units
   ```
 
-- **Tables** go through one helper, `rot_core::fmt::Table` **(to add)**. It
+- **Tables** go through one helper, `rot_core::fmt::Table`. It
   measures widths from the content (by display width), separates columns with
   two spaces, right-aligns numeric columns, and elides only the last column
   with "…" to the terminal width when stdout is a TTY (never when piped).

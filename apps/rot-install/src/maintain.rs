@@ -4,14 +4,16 @@
 //! confirmation and run their steps through `rot_storage::run_steps` with a
 //! JSON-lines log, like the installation itself.
 
-use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow, bail};
 use rot_install::layer;
 use rot_storage::remove::{self, EfiEntry, Removal};
 use rot_storage::textlog::TextLog;
-use rot_storage::{DiscoverOptions, Executor, Receipt, Snapshot, Step, SystemRunner, run_steps};
+use rot_core::cli;
+use rot_storage::{
+    DiscoverOptions, Executor, Receipt, Snapshot, Step, StepInput, SystemRunner, run_steps,
+};
 use rot_sys::cancel::CancelToken;
 use rot_sys::process::Cmd;
 use rot_sys::secret::Secret;
@@ -28,29 +30,39 @@ pub fn stamp() -> String {
     crate::engine::now_utc().replace(['-', ':', 'Z'], "")
 }
 
-/// Ask for `word` on the terminal unless `yes`.
-pub fn confirm(word: &str, yes: bool) -> Result<()> {
-    if yes {
-        return Ok(());
+/// Ask for the typed `word` unless `yes`; false (after saying that nothing
+/// changed) when it did not match.
+pub fn confirm(word: &str, yes: bool) -> Result<bool> {
+    eprintln!();
+    let ok = cli::confirm_word(word, yes)?;
+    if !ok {
+        cli::declined();
     }
-    print!("\nType `{word}` to continue: ");
-    std::io::stdout().flush()?;
-    let mut line = String::new();
-    std::io::stdin().lock().read_line(&mut line)?;
-    if line.trim() != word {
-        bail!("not confirmed; nothing was changed");
+    Ok(ok)
+}
+
+/// Print one phase: its title, each step as `[n/N] what` with its command,
+/// and the contents of the files it writes.
+pub fn show_phase(phase: &str, steps: &[Step]) {
+    eprintln!("\n{phase}");
+    for (i, s) in steps.iter().enumerate() {
+        eprintln!(
+            "{}",
+            cli::format_step(i + 1, steps.len(), &s.label, &s.display())
+        );
+        if let StepInput::Text(t) = &s.input {
+            for l in t.lines() {
+                eprintln!("        | {l}");
+            }
+        }
     }
-    Ok(())
 }
 
 /// Run one phase; a dry run prints the steps instead.
 fn run_phase(o: &Opts, phase: &str, steps: &[Step]) -> Result<()> {
     if o.dry_run {
-        println!("\n== {phase} ({} steps)", steps.len());
-        for (i, s) in steps.iter().enumerate() {
-            println!("{:3}. {}\n     {}", i + 1, s.label, s.display());
-        }
-        println!("\nDry run: nothing was changed.");
+        show_phase(phase, steps);
+        cli::dry_run_done();
         return Ok(());
     }
     let mut log = TextLog::open(Some(&o.log))?;
@@ -66,14 +78,14 @@ fn run_phase(o: &Opts, phase: &str, steps: &[Step]) -> Result<()> {
 
 pub fn remove_layer(o: &Opts) -> Result<()> {
     if !o.dry_run && !rot_sys::tools::is_root() {
-        bail!(
+        rot_core::usage!(
             "removing the Rot layer needs root (sudo rot-install --remove-layer); nothing was changed"
         );
     }
     let facts = layer::Facts::read()?;
     let plan = layer::plan(&facts, &stamp())?;
     for l in &plan.lines {
-        println!("{l}");
+        eprintln!("{l}");
     }
     // pacman's own answer: exactly what -Rs removes, or why it cannot.
     let mut args = vec!["-Rs", "--print", "--print-format", "%n %v", "--"];
@@ -87,16 +99,16 @@ pub fn remove_layer(o: &Opts) -> Result<()> {
             preview.stderr_str().trim()
         );
     }
-    println!("\npacman will remove:");
+    eprintln!("\npacman will remove:");
     for l in preview.stdout_str().lines() {
-        println!("  {l}");
+        eprintln!("  {l}");
     }
-    if !o.dry_run {
-        confirm("remove", o.yes)?;
+    if !o.dry_run && !confirm("remove", o.yes)? {
+        return Ok(());
     }
     run_phase(o, "remove-layer", &plan.steps)?;
     if !o.dry_run {
-        println!(
+        eprintln!(
             "\nThis is now a plain Arch Linux system. Backups of changed files end in .rot-removed-*; the log is {}.",
             o.log.display()
         );
@@ -138,7 +150,7 @@ fn find_receipt(snap: &Snapshot, given: Option<&Path>) -> Result<Receipt> {
         return Receipt::load(p);
     }
     if !rot_sys::tools::is_root() {
-        bail!("reading the receipt from the disk needs root; or pass --receipt <file>");
+        rot_core::usage!("reading the receipt from the disk needs root; or pass --receipt <file>");
     }
     let candidates = remove::root_candidates(snap);
     if candidates.is_empty() {
@@ -162,7 +174,7 @@ fn find_receipt(snap: &Snapshot, given: Option<&Path>) -> Result<Receipt> {
         0 => bail!("No receipt could be read; pass --receipt <file>."),
         1 => {
             let (path, r) = found.remove(0);
-            println!("Receipt read from {path}.");
+            eprintln!("Receipt read from {path}.");
             Ok(r)
         }
         _ => bail!(
@@ -178,19 +190,21 @@ fn find_receipt(snap: &Snapshot, given: Option<&Path>) -> Result<Receipt> {
 
 pub fn uninstall(o: &Opts, receipt: Option<&Path>) -> Result<()> {
     if !o.dry_run && !rot_sys::tools::is_root() {
-        bail!("removing an installation needs root; nothing was changed");
+        rot_core::usage!("removing an installation needs root; nothing was changed");
     }
     let snap = snapshot()?;
     let receipt = find_receipt(&snap, receipt)?;
     let removal: Removal =
         remove::plan_removal(&receipt, &snap, &efi_entries(&snap)?).map_err(|r| anyhow!("{r}"))?;
     for l in removal.describe() {
-        println!("{l}");
+        eprintln!("{l}");
     }
     let digest = removal.digest();
-    println!("Plan digest: {}", &digest[..12]);
+    eprintln!("Plan digest: {}", &digest[..12]);
     if !o.dry_run {
-        confirm("remove", o.yes)?;
+        if !confirm("remove", o.yes)? {
+            return Ok(());
+        }
         // Immediately before the first step: the same plan on a fresh view.
         let fresh = snapshot()?;
         remove::revalidate_removal(&removal, &digest, &fresh, &efi_entries(&fresh)?)
@@ -198,7 +212,7 @@ pub fn uninstall(o: &Opts, receipt: Option<&Path>) -> Result<()> {
     }
     run_phase(o, "uninstall", &removal.steps())?;
     if !o.dry_run {
-        println!("\nRot is removed. The log is {}.", o.log.display());
+        eprintln!("\nRot is removed. The log is {}.", o.log.display());
     }
     Ok(())
 }

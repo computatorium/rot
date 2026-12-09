@@ -3020,6 +3020,7 @@ dependencies = [
  "rot-install",
  "rot-storage",
  "rot-sys",
+ "serde",
  "serde_json",
  "toml",
 ]

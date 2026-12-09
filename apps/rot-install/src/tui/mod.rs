@@ -25,7 +25,7 @@ use rot_install::config::{InstallConfig, StorageChoice, User};
 use rot_storage::{Ids, Snapshot};
 
 use crate::engine::Env;
-use widgets::{ACCENT, dim};
+use widgets::dim;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
@@ -221,7 +221,7 @@ impl App {
         if let Some(e) = &self.error {
             lines.insert(
                 0,
-                Line::styled(format!(" {e}"), ratatui::style::Style::new().fg(ACCENT)),
+                Line::styled(format!(" error: {e}"), widgets::bold()),
             );
         }
         f.render_widget(ratatui::widgets::Paragraph::new(lines), foot);

@@ -139,6 +139,12 @@ pub fn draw(app: &App, f: &mut Frame, area: Rect) {
     let s = &app.progress;
     let [list, out] =
         Layout::vertical([Constraint::Percentage(60), Constraint::Percentage(40)]).areas(area);
+    let phase_w = s
+        .rows
+        .iter()
+        .map(|r| rot_core::fmt::display_width(&r.phase))
+        .max()
+        .unwrap_or(0);
     let rows: Vec<Line> = s
         .rows
         .iter()
@@ -149,7 +155,7 @@ pub fn draw(app: &App, f: &mut Frame, area: Rect) {
                 Status::Ok => "[x]",
                 Status::Failed => "[!]",
             };
-            let l = format!("{mark} {:<9} {}", r.phase, r.label);
+            let l = format!("{mark} {:<phase_w$} {}", r.phase, r.label);
             match r.status {
                 Status::Failed => Line::styled(l, bold()),
                 Status::Planned | Status::Ok => Line::styled(l, dim()),
@@ -230,7 +236,7 @@ mod tests {
         }
         tick(&mut a);
         let s = render(&a);
-        assert!(s.contains("[x] storage   Wipe") && s.contains("[>] storage   Format"));
+        assert!(s.contains("[x] storage Wipe") && s.contains("[>] storage Format"));
         assert!(s.contains("wiped"));
         tx.send(Progress::Event(
             json!({"event": "step-failed", "phase": "storage", "index": 1,
@@ -241,7 +247,7 @@ mod tests {
             .unwrap();
         tick(&mut a);
         let s = render(&a);
-        assert!(s.contains("[!] storage   Format") && s.contains("Recovery: Try again."));
+        assert!(s.contains("[!] storage Format") && s.contains("Recovery: Try again."));
         assert!(final_message(&a).unwrap().contains("Try again."));
         key(&mut a, KeyEvent::from(KeyCode::Enter), false);
         assert!(a.quit);
