@@ -6,7 +6,9 @@
 
 mod backend;
 mod cursor;
+mod edid;
 mod focus;
+mod gamma;
 mod handlers;
 mod idle;
 mod input;

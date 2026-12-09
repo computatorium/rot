@@ -453,12 +453,17 @@ component families are gaps below, each marked where it plugs in
 A thin Smithay shell around `rot-layout`: Smithay speaks the protocols and
 drives the hardware, `rot_layout::State` decides where every window goes —
 Wayland and X11 windows alike. The compositor never computes layout itself.
-- **Smithay 0.7.0 from crates.io**, pinned `=0.7.0` (locked in
-  `Cargo.lock`), features: DRM/GBM/EGL/libinput/libseat/udev/winit,
-  `desktop`, `renderer_gl`, `wayland_frontend`, `xwayland`. No git
-  dependency: everything used exists in the release. Not in 0.7 and so
-  recorded as gaps: async page flips (tearing), ext-image-copy-capture,
-  wlr-gamma-control helpers.
+- **Smithay from git, pinned** to rev `2bfaac35` (2026-12-08, the 0.7.0
+  release plus ~550 commits; locked in `Cargo.lock`), features:
+  DRM/GBM/EGL/libinput/libseat/udev/winit, `desktop`, `renderer_gl`,
+  `renderer_multi`, `wayland_frontend`, `xwayland`. Why not 0.7.0: it
+  cannot pass extra arguments to XWayland (on-demand start needs
+  `-listenfd` for Rot's own sockets), has no ext-image-copy-capture /
+  ext-image-capture-source, and lacks fixes Rot relies on (session-lock
+  per-locker unlock, virtual keyboards as real input devices so bindings
+  and idle work, xdg-decoration destruction, `last_acked` configure
+  state). Move to the next crates.io release once it contains these.
+  Still missing upstream (gap): async page flips for tearing.
 - **One thread**, one calloop event loop (no async runtime): Wayland
   clients, XWayland's X11 connection, libinput, udev, the libseat session,
   DRM vblanks, timers, signals (signalfd: SIGCHLD reaps, SIGHUP reloads,
@@ -475,10 +480,14 @@ Wayland and X11 windows alike. The compositor never computes layout itself.
   differences only, never per frame — and queues a redraw. A window
   enters `State` at its initial commit (xdg) or map request (X11), so
   the first configure already has its tiled size.
-- **XWayland** (`xwayland.rs`): started with the session once the socket
-  exists (`[xwayland] enable`, default on; restarted up to 3 times if it
-  dies); `DISPLAY` is exported to children and the systemd user manager
-  when ready. Smithay's `X11Wm` is the X11 window manager. Window types
+- **XWayland** (`xwayland.rs`): on demand. At session start Rot binds an
+  X11 display itself (lock file, filesystem and abstract socket) and
+  exports `DISPLAY` at once; the first X11 connection spawns XWayland
+  with those sockets (`-listenfd`; the waiting client is accepted by it).
+  If it exits the sockets are watched again and the next client starts
+  a new server; three failed starts in a row (or `[xwayland] enable =
+  false` after a reload) make Rot refuse X11 connections instead of
+  leaving clients hanging. Smithay's `X11Wm` is the X11 window manager. Window types
   map to rot-layout kinds (`x11_kind`, unit-tested): DIALOG and modal or
   fixed-size windows → dialog, UTILITY/TOOLBAR/SPLASH → utility (both
   float centred, transients over their parent), managed MENU/TOOLTIP/
@@ -494,11 +503,21 @@ Wayland and X11 windows alike. The compositor never computes layout itself.
   xwayland-keyboard-grab apply to X11 windows through their wl_surface.
   X11 client scale is `xwayland.scale` (default 1).
 - **Backends:** DRM/KMS (libseat session, VT switching, udev hotplug,
-  libinput, one GBM/EGL GLES renderer on the primary GPU, one
-  `DrmCompositor` per connector) by default; `--nested` runs in a winit
-  window with an `OutputDamageTracker`. Displays on secondary GPUs are
-  not driven (gap `wm-multi-gpu`). A failing connector, commit or frame is
-  logged and retried; it never ends the session.
+  libinput, every DRM device of the seat; one `DrmOutput` per connector)
+  by default; `--nested` runs in a winit window with an
+  `OutputDamageTracker`. Multi-GPU: Smithay's `GpuManager` holds a GLES
+  renderer per GPU; the primary GPU renders every output — its own
+  directly, those of other GPUs (dGPU ports on hybrid laptops) through
+  the multi-GPU renderer, which copies the frame to the scan-out GPU;
+  display-only devices (DisplayLink) borrow the primary's allocator.
+  Software rasterizers count only for the primary GPU (VMs). Outputs
+  carry make/model/serial from the EDID (`edid.rs`). A failing
+  connector, commit or frame is logged and retried; it never ends the
+  session; three failures in a row reset the device state (another DRM
+  master changed the routing). `[[output]] enable = false` (or an
+  output-management client) switches a display off: the CRTC is
+  released, its windows move to the other outputs, and the connector
+  stays a disabled head until it is enabled again.
 - **Rendering and latency:** redraw only when something changed (commit,
   layout, cursor); damage tracking renders only changed regions; an empty
   frame is not submitted. Render elements go into one `Vec` reused every
@@ -577,14 +596,18 @@ Wayland and X11 windows alike. The compositor never computes layout itself.
   workspaces: one group per output, activate/deactivate), wlr-screencopy
   v3 (shm and dmabuf, `copy` and `copy_with_damage`; grim,
   xdg-desktop-portal-wlr), wlr-output-management v4 (mode, position,
-  transform, scale, adaptive sync; `test` validates without effect,
-  `apply` is all-or-restore; runtime changes last until the next reload;
-  disabling outputs is refused, gap `wm-output-disable`),
+  transform, scale, adaptive sync, enable/disable — a configuration
+  disabling every head fails; `test` validates without effect, `apply`
+  is all-or-restore; runtime changes last until the next reload),
+  wlr-gamma-control (`gamma.rs`: one control per output, ramp read from
+  a regular file without blocking, legacy CRTC gamma ioctl, re-applied
+  after modesets, DPMS and resume, linear ramp restored when the
+  control goes),
   security-context-v1.
 - **Sandboxes:** clients that connect through a security-context socket
   (Flatpak) cannot see layer shell, session lock, data control, input
-  method, virtual keyboard, foreign-toplevel list/management, screencopy
-  or output management, and cannot create nested security contexts.
+  method, virtual keyboard, foreign-toplevel list/management, screencopy,
+  output management or gamma control, and cannot create nested security contexts.
 - **Configuration** `wm.toml` (`rot_core::config::component_from_layers`):
   compiled-in defaults (`apps/rot-wm/data/wm.toml`, installed as
   `/usr/share/rot/wm.toml`) < `/etc/rot/wm.toml` < `~/.config/rot/wm.toml`.
@@ -593,8 +616,8 @@ Wayland and X11 windows alike. The compositor never computes layout itself.
   `lock_command`, `lock_before_sleep`; schema 2, the old
   `general.dpms_timeout` migrates to `idle.dpms_after`), `[input.keyboard]`,
   `[[input.keyboard_device]]`, `[input.pointer]`, `[input.cursor]`,
-  `[input.gestures]`, `[[output]]` (mode, scale, position, transform,
-  `vrr`), `[[rule]]` (rot-layout `Rule`), `[bindings]` (combo → action
+  `[input.gestures]`, `[[output]]` (`enable`, mode, scale, position,
+  transform, `vrr`), `[[rule]]` (rot-layout `Rule`), `[bindings]` (combo → action
   string; `"none"` unbinds), `[autostart] commands`, `[xwayland]
   enable/scale`. Actions are one typed enum shared by bindings and IPC.
   Reload on the `reload` action or SIGHUP; an invalid file keeps the last
@@ -691,13 +714,9 @@ at least one marker (checked by `ci/rot-dev.py check-gaps`).
 |---|---|---|
 | alt-desktop-themes | rot-theme / rot-defaults | Packaged integration of the generated themes into alternative desktops (include snippets per desktop), GTK 3/4 and Qt themes, Openbox themerc |
 | install-shared-esp-loader | rot-install | With a shared ESP (XBOOTLDR layout) Rot writes no `loader.conf` (systemd-boot reads it only from the ESP): the default entry and the boot-menu editor setting follow the existing one; only the menu timeout is set (EFI variable) |
-| wm-xwayland-lazy | rot-wm | XWayland starts with the session, not on the first X11 connection (Smithay 0.7 binds the X11 sockets inside `XWayland::spawn`) |
-| wm-tearing-async | rot-wm | `wp-tearing-control` hints and `general.allow_tearing` are recorded but frames stay vsynced: Smithay 0.7's `DrmCompositor` has no async page flips |
-| wm-multi-gpu | rot-wm | outputs on secondary GPUs are not driven (needs GpuManager/MultiRenderer: render on the primary, copy to the secondary) |
+| wm-tearing-async | rot-wm | `wp-tearing-control` hints and `general.allow_tearing` are recorded but frames stay vsynced: Smithay's `DrmCompositor` (0.7 and git master 2026-12-08) has no async page flips; upstream PRs #1335, #1948, #2276 are unmerged |
 | wm-header-titles | rot-wm | tab/stack headers show focus state only; window titles need rot-text |
-| wm-output-disable | rot-wm | wlr-output-management cannot disable a connected output (request fails) |
 | wm-image-copy-capture | rot-wm | ext-image-copy-capture-v1 / ext-image-capture-source-v1 are not offered (wlr-screencopy is) |
-| wm-gamma-control | rot-wm | wlr-gamma-control (gammastep, wlsunset) is not offered |
 | ui-menus | rot-ui | searchable command palette, menu/split buttons (menu bar, menus, submenus, context menus are built) |
 | ui-toolbars | rot-ui | configurable toolbar, status bar, toggle/icon buttons (needs icon loading) |
 | ui-containers | rot-ui | tabs, stack/pages, split pane, docking, group box, expander |

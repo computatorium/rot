@@ -17,6 +17,7 @@ use smithay::desktop::utils::{
 };
 use smithay::output::Output;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
+use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::Transform;
 
 use smithay::wayland::dmabuf::DmabufFeedback;
@@ -80,10 +81,15 @@ impl Backend {
     /// Test-import a client dmabuf with the renderer.
     pub fn import_dmabuf(&mut self, dmabuf: &Dmabuf) -> bool {
         match self {
-            Backend::Udev(u) => u
-                .renderer()
-                .is_some_and(|r| r.import_dmabuf(dmabuf, None).is_ok()),
+            Backend::Udev(u) => u.import_dmabuf(dmabuf),
             Backend::Winit(w) => w.backend.renderer().import_dmabuf(dmabuf, None).is_ok(),
+        }
+    }
+
+    /// Import a committed buffer onto other GPUs early (multi-GPU only).
+    pub fn early_import(&mut self, surface: &WlSurface) {
+        if let Backend::Udev(u) = self {
+            u.early_import(surface);
         }
     }
 }
@@ -112,10 +118,24 @@ pub fn render(rot: &mut Rot, output: &Output) {
     }
 }
 
+/// A connected display that is switched off (`[[output]] enable = false`
+/// or by an output-management client): still listed as a disabled head so
+/// it can be switched on again.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OffHead {
+    pub name: String,
+    pub description: String,
+    /// Physical size in mm.
+    pub physical: (i32, i32),
+    pub modes: Vec<crate::outman::ModeInfo>,
+    pub preferred: Option<crate::outman::ModeInfo>,
+}
+
 /// Everything Rot sets on an output: from `[[output]]`, or a runtime
 /// change by an output-management client (until the next reload).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OutputSettings {
+    pub enabled: bool,
     pub mode: Option<crate::config::ModeSpec>,
     pub scale: f64,
     pub transform: Transform,
@@ -131,6 +151,7 @@ impl Core {
         }
         let cfg = self.config.output(name);
         OutputSettings {
+            enabled: cfg.and_then(|(o, _)| o.enable).unwrap_or(true),
             mode: cfg.and_then(|(_, m)| *m),
             scale: cfg.and_then(|(o, _)| o.scale).unwrap_or(1.0),
             transform: cfg
@@ -192,6 +213,29 @@ pub fn apply_output_settings(
     Ok(())
 }
 
+/// Entries per channel of `output`'s gamma ramp (0 = not supported).
+pub fn gamma_size(rot: &Rot, output: &Output) -> u32 {
+    match rot.backend {
+        Backend::Udev(_) => udev::gamma_size(rot, output),
+        Backend::Winit(_) => 0,
+    }
+}
+
+/// Set or (`None`) reset `output`'s gamma ramp.
+pub fn set_gamma(rot: &mut Rot, output: &Output, ramp: Option<Vec<u16>>) -> Result<(), String> {
+    match rot.backend {
+        Backend::Udev(_) => udev::set_gamma(rot, output, ramp),
+        Backend::Winit(_) => Err("no gamma on the nested backend".into()),
+    }
+}
+
+/// Switch outputs on or off to match their settings.
+pub fn sync_enabled(rot: &mut Rot) {
+    if let Backend::Udev(_) = rot.backend {
+        udev::sync_enabled(rot);
+    }
+}
+
 /// Keyboard LEDs (caps/num/scroll lock) on every physical keyboard.
 pub fn set_leds(rot: &mut Rot, leds: smithay::input::keyboard::LedState) {
     if let Backend::Udev(u) = &mut rot.backend {
@@ -224,13 +268,13 @@ pub fn take_feedback(
     for f in c.frames.iter().filter(|f| Some(f.output) == oid) {
         if let Some(w) = c.windows.get(&f.id) {
             w.take_presentation_feedback(&mut fb, surface_primary_scanout_output, |s, _| {
-                surface_presentation_feedback_flags_from_states(s, states)
+                surface_presentation_feedback_flags_from_states(s, None, states)
             });
         }
     }
     for l in layer_map_for_output(output).layers() {
         l.take_presentation_feedback(&mut fb, surface_primary_scanout_output, |s, _| {
-            surface_presentation_feedback_flags_from_states(s, states)
+            surface_presentation_feedback_flags_from_states(s, None, states)
         });
     }
     fb

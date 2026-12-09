@@ -239,6 +239,9 @@ pub enum OutputTransform {
 #[serde(deny_unknown_fields)]
 pub struct OutputConfig {
     pub name: String,
+    /// `false` leaves the display dark (its windows move to the others).
+    #[serde(default)]
+    pub enable: Option<bool>,
     /// `WxH`, `WxH@Hz` or `preferred`.
     #[serde(default)]
     pub mode: Option<String>,

@@ -6,7 +6,7 @@
 
 use std::borrow::Cow;
 
-use smithay::backend::input::KeyState;
+use smithay::backend::input::{InputTime, KeyState};
 use smithay::desktop::PopupKind;
 use smithay::input::Seat;
 use smithay::input::keyboard::{KeyboardTarget, KeysymHandle, ModifiersState};
@@ -103,9 +103,20 @@ impl KeyboardTarget<Rot> for KbTarget {
         key: KeysymHandle<'_>,
         state: KeyState,
         serial: Serial,
-        time: u32,
+        time: InputTime,
     ) {
         each!(self, t => KeyboardTarget::key(t, seat, data, key, state, serial, time))
+    }
+
+    fn key_repeat(
+        &self,
+        seat: &Seat<Rot>,
+        data: &mut Rot,
+        key: KeysymHandle<'_>,
+        serial: Serial,
+        time: InputTime,
+    ) {
+        each!(self, t => KeyboardTarget::key_repeat(t, seat, data, key, serial, time))
     }
 
     fn modifiers(

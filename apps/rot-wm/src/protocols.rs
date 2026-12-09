@@ -10,9 +10,11 @@
 
 use std::sync::Arc;
 
+use smithay::backend::input::InputEvent;
 use smithay::backend::input::TabletToolDescriptor;
 use smithay::desktop::{PopupKind, PopupManager};
 use smithay::input::pointer::CursorImageStatus;
+use smithay::input::tablet::TabletSeatHandler;
 use smithay::reexports::wayland_server::Client;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, Rectangle};
@@ -25,8 +27,10 @@ use smithay::wayland::security_context::{
 };
 use smithay::wayland::selection::{ext_data_control, wlr_data_control};
 use smithay::wayland::shell::xdg::ToplevelSurface;
-use smithay::wayland::shell::xdg::dialog::XdgDialogHandler;
-use smithay::wayland::tablet_manager::TabletSeatHandler;
+use smithay::wayland::shell::xdg::dialog::{ToplevelDialogHint, XdgDialogHandler};
+use smithay::wayland::virtual_keyboard::{
+    VirtualKeyboardBackend, VirtualKeyboardHandler, VirtualKeyboardSpecialEvent,
+};
 use smithay::wayland::xdg_foreign::{XdgForeignHandler, XdgForeignState};
 use smithay::wayland::xdg_toplevel_icon::XdgToplevelIconHandler;
 use smithay::xwayland::XWaylandClientData;
@@ -50,7 +54,11 @@ pub fn is_modal(t: &ToplevelSurface) -> bool {
     smithay::wayland::compositor::with_states(t.wl_surface(), |st| {
         st.data_map
             .get::<smithay::wayland::shell::xdg::XdgToplevelSurfaceData>()
-            .and_then(|d| d.lock().ok().map(|d| d.modal))
+            .and_then(|d| {
+                d.lock()
+                    .ok()
+                    .map(|d| d.dialog_hint == ToplevelDialogHint::Modal)
+            })
             .unwrap_or(false)
     })
 }
@@ -58,23 +66,18 @@ pub fn is_modal(t: &ToplevelSurface) -> bool {
 // ---- clipboard managers ---------------------------------------------------
 
 impl wlr_data_control::DataControlHandler for Rot {
-    fn data_control_state(&self) -> &wlr_data_control::DataControlState {
-        &self.c.wlr_data_control
+    fn data_control_state(&mut self) -> &mut wlr_data_control::DataControlState {
+        &mut self.c.wlr_data_control
     }
 }
-smithay::delegate_data_control!(Rot);
 
 impl ext_data_control::DataControlHandler for Rot {
-    fn data_control_state(&self) -> &ext_data_control::DataControlState {
-        &self.c.ext_data_control
+    fn data_control_state(&mut self) -> &mut ext_data_control::DataControlState {
+        &mut self.c.ext_data_control
     }
 }
-smithay::delegate_ext_data_control!(Rot);
 
 // ---- input methods ----------------------------------------------------------
-
-smithay::delegate_text_input_manager!(Rot);
-smithay::delegate_virtual_keyboard_manager!(Rot);
 
 impl InputMethodHandler for Rot {
     fn new_popup(&mut self, surface: PopupSurface) {
@@ -99,7 +102,6 @@ impl InputMethodHandler for Rot {
             .unwrap_or_default()
     }
 }
-smithay::delegate_input_method_manager!(Rot);
 
 // ---- keyboard shortcut inhibition -----------------------------------------
 
@@ -115,36 +117,68 @@ impl KeyboardShortcutsInhibitHandler for Rot {
         inhibitor.activate();
     }
 }
-smithay::delegate_keyboard_shortcuts_inhibit!(Rot);
+
+impl smithay::wayland::text_input::TextInputActivation for Rot {}
+
+impl VirtualKeyboardHandler for Rot {
+    fn process_virtual_keyboard_event(&mut self, event: InputEvent<VirtualKeyboardBackend>) {
+        match event {
+            InputEvent::DeviceAdded { device }
+            | InputEvent::Special(VirtualKeyboardSpecialEvent::KeymapChanged { device }) => {
+                // Validated (compiled) now, activated with its first key.
+                if device.keymap().is_some() {
+                    self.c.kb_device = None;
+                    self.activate_virtual_keymap(&device);
+                }
+            }
+            InputEvent::Keyboard { event } => {
+                let seat = self.c.seat.clone();
+                self.c.idle_notifier.notify_activity(&seat);
+                self.activity();
+                self.virtual_key(event);
+            }
+            InputEvent::Special(VirtualKeyboardSpecialEvent::Modifiers {
+                device,
+                mods_depressed,
+                mods_latched,
+                mods_locked,
+                group,
+            }) => {
+                // The masks are relative to the device's keymap.
+                self.activate_virtual_keymap(&device);
+                if let Some(kb) = self.c.seat.get_keyboard() {
+                    kb.with_xkb_state(self, |mut ctx| {
+                        ctx.set_modifier_mask(mods_depressed, mods_latched, mods_locked, group);
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+}
 
 // ---- pointer extras, tablets ---------------------------------------------------
 
-smithay::delegate_pointer_gestures!(Rot);
-
 impl TabletSeatHandler for Rot {
+    type ToolFocus = WlSurface;
+
     fn tablet_tool_image(&mut self, _tool: &TabletToolDescriptor, image: CursorImageStatus) {
         self.c.cursor_status = image;
         self.queue_redraw_all();
     }
 }
-smithay::delegate_tablet_manager!(Rot);
 
 // ---- small surface extensions ----------------------------------------------
-
-smithay::delegate_single_pixel_buffer!(Rot);
-smithay::delegate_alpha_modifier!(Rot);
-smithay::delegate_content_type!(Rot);
-smithay::delegate_fifo!(Rot);
 
 impl XdgForeignHandler for Rot {
     fn xdg_foreign_state(&mut self) -> &mut XdgForeignState {
         &mut self.c.xdg_foreign
     }
 }
-smithay::delegate_xdg_foreign!(Rot);
 
 impl XdgDialogHandler for Rot {
-    fn modal_changed(&mut self, toplevel: ToplevelSurface, is_modal: bool) {
+    fn dialog_hint_changed(&mut self, toplevel: ToplevelSurface, hint: ToplevelDialogHint) {
+        let is_modal = hint == ToplevelDialogHint::Modal;
         // Modal dialogs float centred over their parent; the kind is read
         // when the window is managed, and a late change re-floats it.
         if let Some(id) = self.c.window_id(toplevel.wl_surface())
@@ -155,10 +189,8 @@ impl XdgDialogHandler for Rot {
         }
     }
 }
-smithay::delegate_xdg_dialog!(Rot);
 
 impl XdgToplevelIconHandler for Rot {}
-smithay::delegate_xdg_toplevel_icon!(Rot);
 
 // ---- sandboxes ----------------------------------------------------------------
 
@@ -183,4 +215,3 @@ impl SecurityContextHandler for Rot {
         }
     }
 }
-smithay::delegate_security_context!(Rot);

@@ -358,13 +358,14 @@ fn copy(
     let scale = o.current_scale().fractional_scale();
     let transform: Transform = o.current_transform();
     let size: Size<i32, Physical> = (info.full.w, info.full.h).into();
-    let clear = crate::render::output_elements(c, r, o, info.cursor);
+    let mut elements = std::mem::take(&mut c.elements);
+    let clear = crate::render::output_elements(c, r, o, info.cursor, &mut elements);
     let mut dt = OutputDamageTracker::new(size, scale, transform);
     let result = if let Ok(d) = smithay::wayland::dmabuf::get_dmabuf(buffer) {
         let mut d = d.clone();
         let mut fb = r.bind(&mut d).map_err(|e| format!("bind dmabuf: {e:?}"))?;
         let res = dt
-            .render_output(r, &mut fb, 0, &c.elements, clear)
+            .render_output(r, &mut fb, 0, &elements, clear)
             .map_err(|e| format!("render: {e:?}"))?;
         res.sync.wait().map_err(|e| format!("sync: {e:?}"))
     } else {
@@ -372,7 +373,7 @@ fn copy(
             .create_buffer(Fourcc::Xrgb8888, info.full)
             .map_err(|e| format!("offscreen buffer: {e:?}"))?;
         let mut fb = r.bind(&mut rb).map_err(|e| format!("bind: {e:?}"))?;
-        dt.render_output(r, &mut fb, 0, &c.elements, clear)
+        dt.render_output(r, &mut fb, 0, &elements, clear)
             .map_err(|e| format!("render: {e:?}"))?;
         let mapping = r
             .copy_framebuffer(&fb, info.region, Fourcc::Xrgb8888)
@@ -397,7 +398,8 @@ fn copy(
         })
         .map_err(|e| format!("shm access: {e:?}"))
     };
-    c.elements.clear();
+    elements.clear();
+    c.elements = elements;
     if let Err(e) = &result {
         warn!(output = %o.name(), error = %e, "screencopy");
     }

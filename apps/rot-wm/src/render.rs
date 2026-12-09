@@ -19,8 +19,8 @@ use smithay::backend::renderer::element::surface::{
     WaylandSurfaceRenderElement, render_elements_from_surface_tree,
 };
 use smithay::backend::renderer::element::{AsRenderElements, Id, Kind};
-use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::backend::renderer::utils::CommitCounter;
+use smithay::backend::renderer::{ImportAll, ImportMem, Renderer, Texture};
 use smithay::desktop::layer_map_for_output;
 use smithay::input::pointer::{CursorImageStatus, CursorImageSurfaceData};
 use smithay::output::Output;
@@ -37,13 +37,27 @@ use crate::theme::Color;
 use crate::wm::Frame;
 
 render_elements! {
-    pub RotElement<=GlesRenderer>;
-    Surface=WaylandSurfaceRenderElement<GlesRenderer>,
+    pub RotElement<R> where R: ImportAll + ImportMem;
+    Surface=WaylandSurfaceRenderElement<R>,
     Solid=SolidColorRenderElement,
-    Memory=MemoryRenderBufferRenderElement<GlesRenderer>,
+    Memory=MemoryRenderBufferRenderElement<R>,
 }
 
-impl std::fmt::Debug for RotElement {
+/// What the render helpers need from a renderer (GLES on the primary GPU,
+/// the multi-GPU renderer for outputs of other GPUs).
+pub trait RotRenderer: Renderer + ImportAll + ImportMem<TextureId = Self::Tex> {
+    type Tex: Texture + Clone + Send + 'static;
+}
+
+impl<R> RotRenderer for R
+where
+    R: Renderer + ImportAll + ImportMem,
+    R::TextureId: Texture + Clone + Send + 'static,
+{
+    type Tex = R::TextureId;
+}
+
+impl<R: Renderer> std::fmt::Debug for RotElement<R> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             RotElement::Surface(_) => f.write_str("Surface"),
@@ -90,7 +104,12 @@ impl Default for OutputIds {
     }
 }
 
-fn solid(id: &Id, r: Rectangle<i32, Physical>, commit: CommitCounter, color: Color) -> RotElement {
+fn solid<R: RotRenderer>(
+    id: &Id,
+    r: Rectangle<i32, Physical>,
+    commit: CommitCounter,
+    color: Color,
+) -> RotElement<R> {
     RotElement::Solid(SolidColorRenderElement::new(
         id.clone(),
         r,
@@ -150,7 +169,13 @@ fn surface_has_buffer(
         .unwrap_or(false)
 }
 
-fn window_elements(c: &mut Core, renderer: &mut GlesRenderer, f: &Frame, scale: Scale<f64>) {
+fn window_elements<R: RotRenderer>(
+    c: &mut Core,
+    renderer: &mut R,
+    out: &mut Vec<RotElement<R>>,
+    f: &Frame,
+    scale: Scale<f64>,
+) {
     let Some(w) = c.windows.get(&f.id) else {
         return;
     };
@@ -163,10 +188,10 @@ fn window_elements(c: &mut Core, renderer: &mut GlesRenderer, f: &Frame, scale: 
     let geo = w.geometry();
     let origin = Point::<i32, Physical>::from((f.content.x, f.content.y));
     let loc = origin - geo.loc.to_physical_precise_round(scale);
-    c.elements.extend(
-        AsRenderElements::<GlesRenderer>::render_elements::<
-            WaylandSurfaceRenderElement<GlesRenderer>,
-        >(w, renderer, loc, scale, 1.0)
+    out.extend(
+        AsRenderElements::<R>::render_elements::<WaylandSurfaceRenderElement<R>>(
+            w, renderer, loc, scale, 1.0,
+        )
         .into_iter()
         .map(RotElement::Surface),
     );
@@ -192,7 +217,7 @@ fn window_elements(c: &mut Core, renderer: &mut GlesRenderer, f: &Frame, scale: 
         };
         let (pieces, n) = border_pieces(outer, b, ring, c.colors.bevel_light, c.colors.bevel_dark);
         for (i, r, col) in &pieces[..n] {
-            c.elements.push(solid(&set[*i], *r, c.theme_commit, *col));
+            out.push(solid(&set[*i], *r, c.theme_commit, *col));
         }
     }
 }
@@ -200,7 +225,11 @@ fn window_elements(c: &mut Core, renderer: &mut GlesRenderer, f: &Frame, scale: 
 /// Tab/stack headers of tree layouts on `output`: a flat bar per entry,
 /// accent for the focused window's tab, `unfocused` for the other active
 /// tab, `raised` with a 1 px bevel for inactive ones.
-fn header_elements(c: &mut Core, output_id: rot_layout::OutputId) {
+fn header_elements<R: RotRenderer>(
+    c: &mut Core,
+    out: &mut Vec<RotElement<R>>,
+    output_id: rot_layout::OutputId,
+) {
     let focused = c.wm.state.focused();
     for i in 0..c.headers.len() {
         let (o, h) = c.headers[i];
@@ -221,17 +250,17 @@ fn header_elements(c: &mut Core, output_id: rot_layout::OutputId) {
         let (pieces, n) = border_pieces(r, 3, fill, c.colors.bevel_light, c.colors.bevel_dark);
         for (i, pr, col) in &pieces[..n] {
             if *i < 4 {
-                c.elements.push(solid(&set[*i], *pr, c.theme_commit, *col));
+                out.push(solid(&set[*i], *pr, c.theme_commit, *col));
             }
         }
         let inner = rect(r.loc.x + 1, r.loc.y + 1, r.size.w - 2, r.size.h - 2);
-        c.elements.push(solid(&set[4], inner, c.theme_commit, fill));
+        out.push(solid(&set[4], inner, c.theme_commit, fill));
     }
 }
 
-fn layer_elements(
-    c: &mut Core,
-    renderer: &mut GlesRenderer,
+fn layer_elements<R: RotRenderer>(
+    renderer: &mut R,
+    out: &mut Vec<RotElement<R>>,
     output: &Output,
     layer: Layer,
     scale: Scale<f64>,
@@ -242,10 +271,10 @@ fn layer_elements(
             continue;
         };
         let loc = geo.loc.to_physical_precise_round(scale);
-        c.elements.extend(
-            AsRenderElements::<GlesRenderer>::render_elements::<
-                WaylandSurfaceRenderElement<GlesRenderer>,
-            >(l, renderer, loc, scale, 1.0)
+        out.extend(
+            AsRenderElements::<R>::render_elements::<WaylandSurfaceRenderElement<R>>(
+                l, renderer, loc, scale, 1.0,
+            )
             .into_iter()
             .map(RotElement::Surface),
         );
@@ -254,9 +283,10 @@ fn layer_elements(
 
 /// X11 override-redirect windows (menus, tooltips) on this output, topmost
 /// first.
-fn x11_or_elements(
+fn x11_or_elements<R: RotRenderer>(
     c: &mut Core,
-    renderer: &mut GlesRenderer,
+    renderer: &mut R,
+    out: &mut Vec<RotElement<R>>,
     og: Rectangle<i32, smithay::utils::Logical>,
     scale: Scale<f64>,
 ) {
@@ -268,8 +298,8 @@ fn x11_or_elements(
         }
         let Some(s) = x.wl_surface() else { continue };
         let loc = (g.loc - og.loc).to_physical_precise_round(scale);
-        c.elements.extend(
-            render_elements_from_surface_tree::<_, WaylandSurfaceRenderElement<GlesRenderer>>(
+        out.extend(
+            render_elements_from_surface_tree::<_, WaylandSurfaceRenderElement<R>>(
                 renderer,
                 &s,
                 loc,
@@ -284,7 +314,12 @@ fn x11_or_elements(
 }
 
 /// Cursor (and drag icon) elements at the pointer, if it is on `output`.
-fn cursor_elements(c: &mut Core, renderer: &mut GlesRenderer, output: &Output) {
+fn cursor_elements<R: RotRenderer>(
+    c: &mut Core,
+    renderer: &mut R,
+    out: &mut Vec<RotElement<R>>,
+    output: &Output,
+) {
     let Some(og) = c.space.output_geometry(output) else {
         return;
     };
@@ -310,8 +345,8 @@ fn cursor_elements(c: &mut Core, renderer: &mut GlesRenderer, output: &Output) {
                     .unwrap_or_default()
             });
             let loc = (rel - hot.to_f64()).to_physical(scale).to_i32_round();
-            c.elements.extend(
-                render_elements_from_surface_tree::<_, WaylandSurfaceRenderElement<GlesRenderer>>(
+            out.extend(
+                render_elements_from_surface_tree::<_, WaylandSurfaceRenderElement<R>>(
                     renderer,
                     &s,
                     loc,
@@ -335,7 +370,7 @@ fn cursor_elements(c: &mut Core, renderer: &mut GlesRenderer, output: &Output) {
                 None,
                 Kind::Cursor,
             ) {
-                c.elements.push(RotElement::Memory(e));
+                out.push(RotElement::Memory(e));
             }
         }
     }
@@ -343,8 +378,8 @@ fn cursor_elements(c: &mut Core, renderer: &mut GlesRenderer, output: &Output) {
         && icon.is_alive()
     {
         let loc = rel.to_physical(scale).to_i32_round();
-        c.elements.extend(
-            render_elements_from_surface_tree::<_, WaylandSurfaceRenderElement<GlesRenderer>>(
+        out.extend(
+            render_elements_from_surface_tree::<_, WaylandSurfaceRenderElement<R>>(
                 renderer,
                 &icon,
                 loc,
@@ -361,13 +396,14 @@ fn cursor_elements(c: &mut Core, renderer: &mut GlesRenderer, output: &Output) {
 /// Fill `c.elements` with everything on `output`, front to back, and
 /// return the clear colour. `cursor` = include the pointer (screencopy may
 /// leave it out).
-pub fn output_elements(
+pub fn output_elements<R: RotRenderer>(
     c: &mut Core,
-    renderer: &mut GlesRenderer,
+    renderer: &mut R,
     output: &Output,
     cursor: bool,
+    out: &mut Vec<RotElement<R>>,
 ) -> Color {
-    c.elements.clear();
+    out.clear();
     let scale = Scale::from(output.current_scale().fractional_scale());
     let Some(og) = c.space.output_geometry(output) else {
         return [0.0, 0.0, 0.0, 1.0];
@@ -376,13 +412,13 @@ pub fn output_elements(
     let ids = c.output_ids(output);
 
     if cursor {
-        cursor_elements(c, renderer, output);
+        cursor_elements(c, renderer, out, output);
     }
 
     if c.lock.is_locked() {
         if let Some(s) = c.lock.surface_for(output).map(|ls| ls.wl_surface().clone()) {
-            c.elements.extend(
-                render_elements_from_surface_tree::<_, WaylandSurfaceRenderElement<GlesRenderer>>(
+            out.extend(
+                render_elements_from_surface_tree::<_, WaylandSurfaceRenderElement<R>>(
                     renderer,
                     &s,
                     (0, 0),
@@ -395,7 +431,7 @@ pub fn output_elements(
             );
         }
         let black = [0.0, 0.0, 0.0, 1.0];
-        c.elements.push(solid(
+        out.push(solid(
             &ids.lock_blank,
             full,
             CommitCounter::default(),
@@ -404,8 +440,8 @@ pub fn output_elements(
         return black;
     }
 
-    x11_or_elements(c, renderer, og, scale);
-    layer_elements(c, renderer, output, Layer::Overlay, scale);
+    x11_or_elements(c, renderer, out, og, scale);
+    layer_elements(renderer, out, output, Layer::Overlay, scale);
     let Some(oid) = c.output_id(output) else {
         return c.colors.background;
     };
@@ -413,21 +449,21 @@ pub fn output_elements(
     let top = c.frames.iter().rev().find(|f| f.output == oid);
     let fullscreen = top.is_some_and(|f| f.fullscreen);
     if !fullscreen {
-        layer_elements(c, renderer, output, Layer::Top, scale);
+        layer_elements(renderer, out, output, Layer::Top, scale);
     }
     for i in (0..c.frames.len()).rev() {
         let f = c.frames[i];
         if f.output == oid {
-            window_elements(c, renderer, &f, scale);
+            window_elements(c, renderer, out, &f, scale);
         }
     }
-    header_elements(c, oid);
+    header_elements(c, out, oid);
     if fullscreen {
-        layer_elements(c, renderer, output, Layer::Top, scale);
+        layer_elements(renderer, out, output, Layer::Top, scale);
     }
-    layer_elements(c, renderer, output, Layer::Bottom, scale);
-    layer_elements(c, renderer, output, Layer::Background, scale);
-    c.elements.push(solid(
+    layer_elements(renderer, out, output, Layer::Bottom, scale);
+    layer_elements(renderer, out, output, Layer::Background, scale);
+    out.push(solid(
         &ids.background,
         full,
         c.theme_commit,

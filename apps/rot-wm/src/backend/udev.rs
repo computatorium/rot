@@ -1,18 +1,27 @@
-//! DRM/KMS backend: libseat session, udev hotplug, libinput, one GBM/EGL
-//! GLES renderer on the primary GPU and a `DrmCompositor` per output
-//! (damage-tracked; planes and direct scan-out where the hardware allows).
+//! DRM/KMS backend: libseat session, udev hotplug, libinput, and every
+//! GPU of the seat. The primary GPU renders everything (GLES through
+//! Smithay's `GpuManager`); displays on other GPUs — the dGPU's HDMI port
+//! on a hybrid laptop, a DisplayLink adapter — are rendered on the primary
+//! and copied over by the multi-GPU renderer. Each driven connector is one
+//! `DrmOutput` (damage-tracked; planes and direct scan-out where the
+//! hardware allows).
 //!
 //! Failure policy: a device, connector or commit that fails is logged and
-//! skipped or retried; it never takes the session down.
+//! skipped or retried; it never takes the session down. A surface that
+//! keeps failing (typically after another DRM master changed the CRTC
+//! routing while we were switched away) gets the device state reset.
 //!
 //! Gaming path: every output gets dmabuf feedback with a scan-out tranche
 //! (formats its planes can display), so fullscreen clients that allocate
-//! from it are put on the primary plane directly by `DrmCompositor` (no
-//! composition copy). Explicit sync (linux-drm-syncobj-v1) is offered when
-//! the GPU supports syncobj eventfds; implicit-sync dmabufs are waited for
-//! with a blocker instead of stalling the renderer. VRR follows
-//! `[[output]] vrr`. The cursor goes to the hardware cursor plane when the
-//! driver offers one.
+//! from it are put on a plane directly (no composition copy). Explicit sync
+//! (linux-drm-syncobj-v1) is offered when the primary GPU supports syncobj
+//! eventfds. VRR follows `[[output]] vrr`. The cursor goes to the hardware
+//! cursor plane when the driver offers one. NVIDIA: overlay planes are not
+//! used (unreliable on that driver); primary and cursor planes are.
+//!
+//! Outputs can be switched off (`[[output]] enable = false`, or an
+//! output-management client): the CRTC is released and the connector is
+//! kept as an [`OffHead`](super::OffHead) until it is enabled again.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -20,43 +29,54 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use smithay::backend::allocator::Fourcc;
+use smithay::backend::allocator::dmabuf::Dmabuf;
 use smithay::backend::allocator::format::FormatSet;
 use smithay::backend::allocator::gbm::{GbmAllocator, GbmBufferFlags, GbmDevice};
 use smithay::backend::drm::compositor::FrameFlags;
-use smithay::backend::drm::exporter::gbm::GbmFramebufferExporter;
+use smithay::backend::drm::exporter::gbm::{GbmFramebufferExporter, NodeFilter};
 use smithay::backend::drm::output::{DrmOutput, DrmOutputManager, DrmOutputRenderElements};
 use smithay::backend::drm::{
     DrmDevice, DrmDeviceFd, DrmEvent, DrmEventMetadata, DrmEventTime, DrmNode, NodeType,
 };
+use smithay::backend::egl::context::ContextPriority;
 use smithay::backend::egl::{EGLContext, EGLDevice, EGLDisplay};
 use smithay::backend::input::InputEvent;
 use smithay::backend::libinput::{LibinputInputBackend, LibinputSessionInterface};
 use smithay::backend::renderer::gles::GlesRenderer;
-use smithay::backend::renderer::{ImportDma, ImportMemWl};
+use smithay::backend::renderer::multigpu::gbm::GbmGlesBackend;
+use smithay::backend::renderer::multigpu::{GpuManager, MultiRenderer};
+use smithay::backend::renderer::{Bind, ImportDma, ImportMemWl};
 use smithay::backend::session::libseat::{LibSeatSession, LibSeatSessionNotifier};
 use smithay::backend::session::{Event as SessionEvent, Session};
 use smithay::backend::udev::{UdevBackend, UdevEvent, all_gpus, primary_gpu};
 use smithay::desktop::utils::OutputPresentationFeedback;
-use smithay::output::{Mode as WlMode, Output, PhysicalProperties, Subpixel};
+use smithay::output::{Mode as WlMode, Output, PhysicalProperties};
 use smithay::reexports::calloop::{EventLoop, RegistrationToken};
 use smithay::reexports::drm::Device as _;
 use smithay::reexports::drm::control::{Device as _, ModeTypeFlags, connector, crtc};
 use smithay::reexports::input::{self as libinput, DeviceCapability, Libinput};
 use smithay::reexports::rustix::fs::OFlags;
+use smithay::reexports::wayland_protocols::wp::linux_dmabuf::zv1::server::zwp_linux_dmabuf_feedback_v1::TrancheFlags;
 use smithay::reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback;
 use smithay::reexports::wayland_server::backend::GlobalId;
+use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::DeviceFd;
 use smithay::wayland::dmabuf::{DmabufFeedbackBuilder, DmabufState};
 use smithay::wayland::presentation::Refresh;
 use tracing::{debug, error, info, warn};
 
-use super::{Backend, SurfaceFeedback, finish_after, refresh_interval, take_feedback};
+use super::{Backend, OffHead, SurfaceFeedback, finish_after, refresh_interval, take_feedback};
 use crate::config::{AccelProfile, ModeSpec, Pointer};
-use crate::render::RotElement;
-use crate::state::Rot;
+use crate::outman::ModeInfo;
+use crate::render::{RotElement, RotRenderer};
+use crate::state::{Core, Rot};
 
 const COLOR_FORMATS: &[Fourcc] = &[Fourcc::Argb8888, Fourcc::Abgr8888];
+/// Consecutive failed frames after which the device state is reset.
+const RESET_AFTER_FAILURES: u32 = 3;
 
+type Api = GbmGlesBackend<GlesRenderer, DrmDeviceFd>;
+type Multi<'a> = MultiRenderer<'a, 'a, Api, Api>;
 type Alloc = GbmAllocator<DrmDeviceFd>;
 type Exporter = GbmFramebufferExporter<DrmDeviceFd>;
 type Feedback = Option<OutputPresentationFeedback>;
@@ -66,31 +86,39 @@ struct Surface {
     connector: connector::Handle,
     drm_output: DrmOutput<Alloc, Exporter, Feedback, DrmDeviceFd>,
     global: GlobalId,
-    /// Suppresses repeated error logs while an output keeps failing.
-    failing: bool,
+    /// Consecutive failed frames (logs only the first; resets the device
+    /// state at [`RESET_AFTER_FAILURES`]).
+    failures: u32,
     feedback: Option<SurfaceFeedback>,
     /// The connector can switch adaptive sync without a modeset.
     vrr_capable: bool,
     /// Last tearing decision (for logging changes only).
     tearing: bool,
+    /// Gamma ramp set by a gamma-control client (red, green, blue
+    /// concatenated), re-applied after modesets and resume.
+    gamma: Option<Vec<u16>>,
 }
 
-struct Gpu {
-    node: DrmNode,
+/// One DRM device (a GPU, or a display-only device such as DisplayLink).
+struct Device {
     drm: DrmOutputManager<Alloc, Exporter, Feedback, DrmDeviceFd>,
-    renderer: GlesRenderer,
-    render_node: DrmNode,
+    /// This device's own render node, if it can render.
+    render_node: Option<DrmNode>,
     surfaces: HashMap<crtc::Handle, Surface>,
+    /// Connected connectors that are switched off, with their names.
+    off: HashMap<connector::Handle, String>,
     token: RegistrationToken,
 }
 
 pub struct UdevData {
     session: LibSeatSession,
-    /// Render node of the primary GPU.
+    /// Render node of the primary GPU (renders every output).
     primary: DrmNode,
-    gpu: Option<Gpu>,
+    gpus: GpuManager<Api>,
+    /// By primary (card) node.
+    devices: HashMap<DrmNode, Device>,
     libinput: Libinput,
-    devices: Vec<libinput::Device>,
+    inputs: Vec<libinput::Device>,
 }
 
 impl UdevData {
@@ -104,12 +132,42 @@ impl UdevData {
         }
     }
 
-    pub fn renderer(&mut self) -> Option<&mut GlesRenderer> {
-        self.gpu.as_mut().map(|g| &mut g.renderer)
+    /// Run `f` with the primary GPU's renderer.
+    pub fn with_renderer<T>(&mut self, f: impl FnOnce(&mut GlesRenderer) -> T) -> Option<T> {
+        let mut r = self.gpus.single_renderer(&self.primary).ok()?;
+        Some(f(r.as_mut()))
+    }
+
+    pub fn import_dmabuf(&mut self, dmabuf: &Dmabuf) -> bool {
+        let primary = self.primary;
+        let ok = self
+            .gpus
+            .single_renderer(&primary)
+            .is_ok_and(|mut r| r.import_dmabuf(dmabuf, None).is_ok());
+        if ok && dmabuf.node().is_none() {
+            dmabuf.set_node(primary);
+        }
+        ok
+    }
+
+    /// Import a committed buffer onto the GPUs that will need it (only
+    /// when outputs of other GPUs exist).
+    pub fn early_import(&mut self, surface: &WlSurface) {
+        let primary = self.primary;
+        if self
+            .devices
+            .values()
+            .all(|d| d.render_node.is_none_or(|n| n == primary))
+        {
+            return;
+        }
+        if let Err(e) = self.gpus.early_import(primary, surface) {
+            debug!(error = %e, "early buffer import");
+        }
     }
 
     pub fn set_leds(&mut self, leds: smithay::input::keyboard::LedState) {
-        for d in &mut self.devices {
+        for d in &mut self.inputs {
             if d.has_capability(DeviceCapability::Keyboard) {
                 d.led_update(leds.into());
             }
@@ -117,9 +175,24 @@ impl UdevData {
     }
 
     pub fn configure_devices(&mut self, p: &Pointer) {
-        for d in &mut self.devices {
+        for d in &mut self.inputs {
             configure_device(d, p);
         }
+    }
+
+    /// (device, crtc) driving `output`.
+    fn locate(&self, output: &Output) -> Option<(DrmNode, crtc::Handle)> {
+        self.devices.iter().find_map(|(n, d)| {
+            d.surfaces
+                .iter()
+                .find(|(_, s)| &s.output == output)
+                .map(|(c, _)| (*n, *c))
+        })
+    }
+
+    fn surface_mut(&mut self, output: &Output) -> Option<(&mut Device, crtc::Handle)> {
+        let (n, c) = self.locate(output)?;
+        Some((self.devices.get_mut(&n)?, c))
     }
 }
 
@@ -164,14 +237,23 @@ pub fn create() -> Result<(Backend, LibSeatSessionNotifier)> {
         .and_then(Result::ok)
         .unwrap_or(primary);
     info!(gpu = %primary, seat = %seat, "primary GPU");
+    let gpus = GpuManager::new(GbmGlesBackend::with_factory(|display| {
+        // High priority (where the driver allows) keeps composition ahead
+        // of games competing for the GPU.
+        let ctx = EGLContext::new_with_priority(display, ContextPriority::High)?;
+        // SAFETY: the context is used only from the event-loop thread.
+        Ok(unsafe { GlesRenderer::new(ctx) }?)
+    }))
+    .map_err(|e| anyhow!("GPU manager: {e}"))?;
     let libinput =
         Libinput::new_with_udev::<LibinputSessionInterface<LibSeatSession>>(session.clone().into());
     let data = UdevData {
         session,
         primary,
-        gpu: None,
+        gpus,
+        devices: HashMap::new(),
         libinput,
-        devices: Vec::new(),
+        inputs: Vec::new(),
     };
     Ok((Backend::Udev(Box::new(data)), notifier))
 }
@@ -196,9 +278,9 @@ pub fn init(
                 match &mut event {
                     InputEvent::DeviceAdded { device } => {
                         configure_device(device, &rot.c.config.raw.input.pointer);
-                        u.devices.push(device.clone());
+                        u.inputs.push(device.clone());
                     }
-                    InputEvent::DeviceRemoved { device } => u.devices.retain(|d| d != device),
+                    InputEvent::DeviceRemoved { device } => u.inputs.retain(|d| d != device),
                     _ => {}
                 }
             }
@@ -213,52 +295,32 @@ pub fn init(
                 info!("session paused (VT switched away)");
                 if let Backend::Udev(u) = &mut rot.backend {
                     u.libinput.suspend();
-                    if let Some(g) = &mut u.gpu {
-                        g.drm.pause();
+                    for d in u.devices.values_mut() {
+                        d.drm.pause();
                     }
                 }
             }
-            SessionEvent::ActivateSession => {
-                info!("session resumed");
-                if let Backend::Udev(u) = &mut rot.backend {
-                    if u.libinput.resume().is_err() {
-                        error!("libinput resume failed");
-                    }
-                    if let Some(g) = &mut u.gpu
-                        && let Err(e) = g.drm.activate(false)
-                    {
-                        error!(error = %e, "DRM activate failed");
-                    }
-                }
-                // Frames in flight were lost with the VT.
-                for e in &mut rot.c.outputs {
-                    e.redraw.in_flight = false;
-                    if let Some(t) = e.redraw.timer.take() {
-                        rot.c.handle.remove(t);
-                    }
-                }
-                if let Backend::Udev(_) = rot.backend {
-                    scan_connectors(rot);
-                }
-                rot.queue_redraw_all();
-            }
+            SessionEvent::ActivateSession => resume(rot),
         })
         .map_err(|e| anyhow!("{e}"))?;
 
     let udev = UdevBackend::new(&seat).context("udev")?;
-    let devices: Vec<(libc::dev_t, std::path::PathBuf)> = udev
+    let mut devices: Vec<(libc::dev_t, std::path::PathBuf)> = udev
         .device_list()
         .map(|(d, p)| (d, p.to_path_buf()))
         .collect();
+    // The primary GPU first: display-only devices borrow its allocator.
+    let primary = u.primary;
+    devices.sort_by_key(|(d, _)| !is_primary_dev(*d, primary));
     for (dev, path) in devices {
         if let Err(e) = device_added(rot, dev, &path) {
             warn!(device = %path.display(), error = %format!("{e:#}"), "skipping DRM device");
         }
     }
-    let Backend::Udev(u) = &rot.backend else {
-        unreachable!()
+    let Backend::Udev(u) = &mut rot.backend else {
+        return Ok(());
     };
-    if u.gpu.is_none() {
+    if u.gpus.single_renderer(&u.primary).is_err() {
         bail!("the primary GPU could not be initialized");
     }
     event_loop
@@ -270,13 +332,13 @@ pub fn init(
                 }
             }
             UdevEvent::Changed { device_id } => {
-                if is_ours(rot, device_id) {
-                    scan_connectors(rot);
+                if let Ok(node) = DrmNode::from_dev_id(device_id) {
+                    scan_connectors(rot, node);
                 }
             }
             UdevEvent::Removed { device_id } => {
-                if is_ours(rot, device_id) {
-                    device_removed(rot);
+                if let Ok(node) = DrmNode::from_dev_id(device_id) {
+                    device_removed(rot, node);
                 }
             }
         })
@@ -284,25 +346,54 @@ pub fn init(
     Ok(())
 }
 
-fn is_ours(rot: &Rot, dev: libc::dev_t) -> bool {
-    matches!(&rot.backend, Backend::Udev(u) if u.gpu.as_ref().is_some_and(|g| g.node.dev_id() == dev))
+/// Whether the card node `dev` belongs to the primary GPU (render node).
+fn is_primary_dev(dev: libc::dev_t, primary: DrmNode) -> bool {
+    DrmNode::from_dev_id(dev).is_ok_and(|n| {
+        n == primary || n.node_with_type(NodeType::Render).and_then(Result::ok) == Some(primary)
+    })
+}
+
+/// The session is ours again (VT switched back, resume from suspend).
+fn resume(rot: &mut Rot) {
+    info!("session resumed");
+    let nodes: Vec<DrmNode> = if let Backend::Udev(u) = &mut rot.backend {
+        if u.libinput.resume().is_err() {
+            error!("libinput resume failed");
+        }
+        for d in u.devices.values_mut() {
+            if let Err(e) = d.drm.lock().activate(false) {
+                error!(error = %e, "DRM activate failed");
+            }
+            for s in d.surfaces.values_mut() {
+                s.failures = 0;
+                apply_gamma(&d.drm, s);
+            }
+        }
+        u.devices.keys().copied().collect()
+    } else {
+        return;
+    };
+    // Frames in flight were lost with the VT.
+    for e in &mut rot.c.outputs {
+        e.redraw.in_flight = false;
+        if let Some(t) = e.redraw.timer.take() {
+            rot.c.handle.remove(t);
+        }
+    }
+    // Displays may have been plugged or unplugged meanwhile.
+    for n in nodes {
+        scan_connectors(rot, n);
+    }
+    rot.queue_redraw_all();
 }
 
 fn device_added(rot: &mut Rot, dev: libc::dev_t, path: &Path) -> Result<()> {
-    let Backend::Udev(u) = &mut rot.backend else {
+    let node = DrmNode::from_dev_id(dev)?;
+    let Rot { backend, c } = rot;
+    let Backend::Udev(u) = backend else {
         return Ok(());
     };
-    let node = DrmNode::from_dev_id(dev)?;
-    let same_gpu = node.node_with_type(NodeType::Render).and_then(Result::ok) == Some(u.primary)
-        || node == u.primary;
-    if !same_gpu {
-        // ROT-GAP(wm-multi-gpu): outputs on secondary GPUs (render on the
-        // primary, copy via Smithay's GpuManager/MultiRenderer) are not
-        // driven; only the primary GPU's connectors light up.
-        info!(device = %path.display(), "not the primary GPU; its outputs are not driven in this version");
-        return Ok(());
-    }
-    if u.gpu.is_some() {
+    if u.devices.contains_key(&node) {
         return Ok(());
     }
     let fd = u
@@ -314,35 +405,66 @@ fn device_added(rot: &mut Rot, dev: libc::dev_t, path: &Path) -> Result<()> {
         .map_err(|e| anyhow!("open {}: {e}", path.display()))?;
     let fd = DrmDeviceFd::new(DeviceFd::from(fd));
     let (drm, notifier) = DrmDevice::new(fd.clone(), true).context("DRM device")?;
-    if rot.c.syncobj.is_none() && smithay::wayland::drm_syncobj::supports_syncobj_eventfd(&fd) {
-        rot.c.syncobj = Some(
-            smithay::wayland::drm_syncobj::DrmSyncobjState::new_with_filter::<Rot, _>(
-                &rot.c.dh,
-                fd.clone(),
-                |_| true,
-            ),
-        );
-        info!("explicit sync (linux-drm-syncobj-v1) enabled");
-    }
-    let gbm = GbmDevice::new(fd).context("GBM device")?;
-    // SAFETY: the GBM device outlives the display (both are owned by Gpu
-    // / the renderer and dropped together).
-    let display = unsafe { EGLDisplay::new(gbm.clone()) }.context("EGL display")?;
-    let render_node = EGLDevice::device_for_display(&display)
-        .ok()
-        .and_then(|d| d.try_get_render_node().ok().flatten())
-        .unwrap_or(node);
-    let ctx = EGLContext::new(&display).context("EGL context")?;
-    // SAFETY: the context is current-able on this thread only; the
-    // renderer is used exclusively from the event-loop thread.
-    let renderer = unsafe { GlesRenderer::new(ctx) }.context("GLES renderer")?;
+    let gbm = GbmDevice::new(fd.clone()).context("GBM device")?;
 
-    let render_formats: FormatSet = renderer.egl_context().dmabuf_render_formats().clone();
-    let allocator = GbmAllocator::new(
+    // Can it render? Software rasterizers only count for the primary GPU
+    // (a VM without 3D acceleration); elsewhere the device is display-only.
+    let is_primary = is_primary_dev(dev, u.primary);
+    let render_node = (|| {
+        // SAFETY: the GBM device outlives the display (both are dropped
+        // with the device).
+        let display = unsafe { EGLDisplay::new(gbm.clone()) }.ok()?;
+        let egl = EGLDevice::device_for_display(&display).ok()?;
+        if egl.is_software() && !is_primary {
+            return None;
+        }
+        let rn = egl.try_get_render_node().ok().flatten().unwrap_or(node);
+        u.gpus.as_mut().add_node(rn, gbm.clone()).ok()?;
+        Some(rn)
+    })();
+    if is_primary && render_node != Some(u.primary) {
+        // The primary GPU must render: a mismatch means EGL found
+        // another node for it; use that one.
+        match render_node {
+            Some(rn) => {
+                warn!(expected = %u.primary, found = %rn, "primary GPU render node differs; using EGL's");
+                u.primary = rn;
+            }
+            None => bail!("the primary GPU cannot render"),
+        }
+    }
+    let allocator = match render_node {
+        Some(_) => GbmAllocator::new(
+            gbm.clone(),
+            GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT,
+        ),
+        None => u
+            .devices
+            .values()
+            .find(|d| d.render_node == Some(u.primary))
+            .map(|d| d.drm.allocator().clone())
+            .context("display-only device before the primary GPU")?,
+    };
+    let exporter = GbmFramebufferExporter::new(
         gbm.clone(),
-        GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT,
+        render_node.map_or(NodeFilter::None, NodeFilter::Node),
     );
-    let exporter = GbmFramebufferExporter::new(gbm.clone(), Some(render_node));
+    let render_with = render_node.unwrap_or(u.primary);
+    let render_formats: FormatSet = {
+        let mut r = u
+            .gpus
+            .single_renderer(&render_with)
+            .map_err(|e| anyhow!("renderer: {e}"))?;
+        let gles: &mut GlesRenderer = r.as_mut();
+        gles.egl_context()
+            .dmabuf_render_formats()
+            .iter()
+            .filter(|f| {
+                render_node.is_some() || f.modifier == smithay::backend::allocator::Modifier::Linear
+            })
+            .copied()
+            .collect()
+    };
     let manager = DrmOutputManager::new(
         drm,
         allocator,
@@ -352,57 +474,85 @@ fn device_added(rot: &mut Rot, dev: libc::dev_t, path: &Path) -> Result<()> {
         render_formats,
     );
 
-    // Client buffer formats and the dmabuf global.
-    rot.c.shm_state.update_formats(renderer.shm_formats());
-    let dmabuf_formats = renderer.dmabuf_formats();
-    if rot.c.dmabuf.is_none() {
-        let fb = DmabufFeedbackBuilder::new(render_node.dev_id(), dmabuf_formats)
-            .build()
-            .context("dmabuf feedback")?;
-        let mut st = DmabufState::new();
-        let global = st.create_global_with_default_feedback::<Rot>(&rot.c.dh, &fb);
-        rot.c.dmabuf = Some((st, global));
+    if render_node == Some(u.primary) {
+        // Client buffer formats, the dmabuf global and explicit sync
+        // come from the primary GPU.
+        let r = u
+            .gpus
+            .single_renderer(&u.primary)
+            .map_err(|e| anyhow!("renderer: {e}"))?;
+        c.shm_state.update_formats(r.shm_formats());
+        if c.dmabuf.is_none() {
+            let fb = DmabufFeedbackBuilder::new(u.primary.dev_id(), r.dmabuf_formats())
+                .build()
+                .context("dmabuf feedback")?;
+            let mut st = DmabufState::new();
+            let global = st.create_global_with_default_feedback::<Rot>(&c.dh, &fb);
+            c.dmabuf = Some((st, global));
+        }
+        if c.syncobj.is_none() && smithay::wayland::drm_syncobj::supports_syncobj_eventfd(&fd) {
+            c.syncobj = Some(smithay::wayland::drm_syncobj::DrmSyncobjState::new::<Rot>(
+                &c.dh, fd,
+            ));
+            info!("explicit sync (linux-drm-syncobj-v1) enabled");
+        }
     }
 
-    let token = rot
-        .c
+    let token = c
         .handle
         .insert_source(notifier, move |event, meta, rot| match event {
-            DrmEvent::VBlank(crtc) => vblank(rot, crtc, meta),
+            DrmEvent::VBlank(crtc) => vblank(rot, node, crtc, meta),
             DrmEvent::Error(e) => warn!(error = %e, "DRM event error"),
         })
         .map_err(|e| anyhow!("{e}"))?;
-    let Backend::Udev(u) = &mut rot.backend else {
-        return Ok(());
-    };
-    u.gpu = Some(Gpu {
+    u.devices.insert(
         node,
-        drm: manager,
-        renderer,
-        render_node,
-        surfaces: HashMap::new(),
-        token,
-    });
-    info!(device = %path.display(), render = %render_node, "GPU ready");
-    scan_connectors(rot);
+        Device {
+            drm: manager,
+            render_node,
+            surfaces: HashMap::new(),
+            off: HashMap::new(),
+            token,
+        },
+    );
+    info!(
+        device = %path.display(),
+        render = %render_node.map_or("none (rendered by the primary GPU)".into(), |n| n.to_string()),
+        primary = is_primary,
+        "DRM device ready"
+    );
+    scan_connectors(rot, node);
     Ok(())
 }
 
-fn device_removed(rot: &mut Rot) {
+fn device_removed(rot: &mut Rot, node: DrmNode) {
     let Backend::Udev(u) = &mut rot.backend else {
         return;
     };
-    let Some(gpu) = u.gpu.take() else { return };
-    rot.c.handle.remove(gpu.token);
-    let outputs: Vec<Output> = gpu.surfaces.values().map(|s| s.output.clone()).collect();
-    for s in gpu.surfaces.values() {
+    let Some(dev) = u.devices.remove(&node) else {
+        return;
+    };
+    rot.c.handle.remove(dev.token);
+    if let Some(rn) = dev.render_node {
+        u.gpus.as_mut().remove_node(&rn);
+    }
+    let was_primary = dev.render_node == Some(u.primary);
+    let outputs: Vec<Output> = dev.surfaces.values().map(|s| s.output.clone()).collect();
+    for s in dev.surfaces.values() {
         rot.c.dh.remove_global::<Rot>(s.global.clone());
     }
-    drop(gpu);
+    let off: Vec<String> = dev.off.values().cloned().collect();
+    drop(dev);
+    rot.c.heads_off.retain(|h| !off.contains(&h.name));
     for o in outputs {
         rot.remove_output(&o);
     }
-    error!("primary GPU removed; no outputs remain");
+    if was_primary {
+        error!("the primary GPU was removed; outputs of other GPUs cannot be rendered");
+    } else {
+        info!(device = %node, "DRM device removed");
+    }
+    rot.outputs_changed();
 }
 
 fn pick_mode(
@@ -411,24 +561,20 @@ fn pick_mode(
 ) -> Option<smithay::reexports::drm::control::Mode> {
     let modes = info.modes();
     if let Some(w) = want {
-        let mut matching: Vec<_> = modes
+        let best = modes
             .iter()
             .filter(|m| {
                 let (x, y) = m.size();
                 x == w.width && y == w.height
             })
-            .collect();
-        if let Some(hz) = w.refresh {
-            matching.sort_by(|a, b| {
-                (f64::from(a.vrefresh()) - hz)
+            .min_by(|a, b| match w.refresh {
+                Some(hz) => (f64::from(a.vrefresh()) - hz)
                     .abs()
-                    .total_cmp(&(f64::from(b.vrefresh()) - hz).abs())
+                    .total_cmp(&(f64::from(b.vrefresh()) - hz).abs()),
+                None => b.vrefresh().cmp(&a.vrefresh()),
             });
-        } else {
-            matching.sort_by_key(|m| std::cmp::Reverse(m.vrefresh()));
-        }
-        if let Some(m) = matching.first() {
-            return Some(**m);
+        if let Some(m) = best {
+            return Some(*m);
         }
         warn!(want = ?w, connector = ?info.interface(), "configured mode not offered; using preferred");
     }
@@ -443,91 +589,202 @@ fn connector_name(info: &connector::Info) -> String {
     format!("{}-{}", info.interface().as_str(), info.interface_id())
 }
 
-/// Compare connector state with what we drive; add and remove outputs.
-fn scan_connectors(rot: &mut Rot) {
+/// Make, model and serial of the display on a connector (EDID).
+fn identity(dev: &DrmDevice, conn: connector::Handle) -> crate::edid::Identity {
+    let blob = dev.get_properties(conn).ok().and_then(|props| {
+        props.into_iter().find_map(|(h, v)| {
+            let info = dev.get_property(h).ok()?;
+            (info.name().to_str() == Ok("EDID")).then_some(v)
+        })
+    });
+    blob.filter(|v| *v != 0)
+        .and_then(|v| dev.get_property_blob(v).ok())
+        .and_then(|b| crate::edid::parse(&b))
+        .unwrap_or_else(|| crate::edid::Identity {
+            make: "Unknown".into(),
+            model: "Unknown".into(),
+            serial: String::new(),
+        })
+}
+
+/// Compare connector state with what we drive: add, remove, switch on
+/// and off outputs of one device.
+fn scan_connectors(rot: &mut Rot, node: DrmNode) {
     let Backend::Udev(u) = &mut rot.backend else {
         return;
     };
-    let Some(gpu) = &mut u.gpu else { return };
-    let dev = gpu.drm.device();
-    let Ok(res) = dev.resource_handles() else {
-        warn!("could not read DRM resources");
+    let Some(dev) = u.devices.get_mut(&node) else {
         return;
     };
-    let mut connected = Vec::new();
-    let mut gone = Vec::new();
-    for &conn in res.connectors() {
-        let Ok(info) = dev.get_connector(conn, true) else {
-            continue;
+    let drm = dev.drm.device();
+    let Ok(res) = drm.resource_handles() else {
+        warn!(device = %node, "could not read DRM resources");
+        return;
+    };
+    let infos: Vec<connector::Info> = res
+        .connectors()
+        .iter()
+        .filter_map(|&c| drm.get_connector(c, true).ok())
+        .collect();
+    for info in infos {
+        let conn = info.handle();
+        let name = connector_name(&info);
+        let connected = info.state() == connector::State::Connected;
+        let enabled = rot.c.output_settings(&name).enabled;
+        let Backend::Udev(u) = &mut rot.backend else {
+            return;
         };
-        let is_on = info.state() == connector::State::Connected;
-        let driven = gpu
+        let Some(dev) = u.devices.get_mut(&node) else {
+            return;
+        };
+        let driven = dev
             .surfaces
             .iter()
             .find(|(_, s)| s.connector == conn)
             .map(|(c, _)| *c);
-        match (is_on, driven) {
-            (true, None) => connected.push(info),
-            (false, Some(crtc)) => gone.push(crtc),
+        let is_off = dev.off.contains_key(&conn);
+        match (connected, driven, is_off) {
+            (false, Some(crtc), _) => release(rot, node, crtc, false),
+            (false, None, true) => forget_off(rot, node, conn),
+            (true, Some(crtc), _) if !enabled => {
+                release(rot, node, crtc, true);
+            }
+            (true, None, true) if enabled => {
+                forget_off(rot, node, conn);
+                connect_logged(rot, node, &info);
+            }
+            (true, None, false) => connect_logged(rot, node, &info),
             _ => {}
         }
     }
-    let mut removed = Vec::new();
-    for crtc in gone {
-        if let Some(s) = gpu.surfaces.remove(&crtc) {
-            rot.c.dh.remove_global::<Rot>(s.global.clone());
-            removed.push(s.output.clone());
-        }
-    }
-    for o in removed {
-        rot.remove_output(&o);
-    }
-    for info in connected {
-        if let Err(e) = connect(rot, &info) {
-            warn!(connector = %connector_name(&info), error = %format!("{e:#}"), "output not enabled");
-        }
+    rot.outputs_changed();
+}
+
+fn connect_logged(rot: &mut Rot, node: DrmNode, info: &connector::Info) {
+    if let Err(e) = connect(rot, node, info) {
+        warn!(connector = %connector_name(info), error = %format!("{e:#}"), "output not enabled");
     }
 }
 
-fn connect(rot: &mut Rot, info: &connector::Info) -> Result<()> {
-    let name = connector_name(info);
-    let want = rot.c.output_settings(&name).mode;
+fn forget_off(rot: &mut Rot, node: DrmNode, conn: connector::Handle) {
     let Backend::Udev(u) = &mut rot.backend else {
+        return;
+    };
+    if let Some(name) = u.devices.get_mut(&node).and_then(|d| d.off.remove(&conn)) {
+        rot.c.heads_off.retain(|h| h.name != name);
+    }
+}
+
+/// Stop driving a CRTC: disconnected, or switched off (`keep_off`: the
+/// connector stays listed as a disabled head).
+fn release(rot: &mut Rot, node: DrmNode, crtc: crtc::Handle, keep_off: bool) {
+    let Backend::Udev(u) = &mut rot.backend else {
+        return;
+    };
+    let Some(dev) = u.devices.get_mut(&node) else {
+        return;
+    };
+    let Some(s) = dev.surfaces.remove(&crtc) else {
+        return;
+    };
+    if let Err(e) = s.drm_output.with_compositor(|c| c.surface().clear()) {
+        debug!(output = %s.output.name(), error = %e, "releasing CRTC");
+    }
+    rot.c.dh.remove_global::<Rot>(s.global.clone());
+    let name = s.output.name();
+    if keep_off {
+        let head = off_head(&dev.drm, s.connector, &name);
+        dev.off.insert(s.connector, name.clone());
+        rot.c.heads_off.retain(|h| h.name != name);
+        rot.c.heads_off.extend(head);
+        info!(output = %name, "output switched off");
+    }
+    let output = s.output.clone();
+    drop(s);
+    rot.remove_output(&output);
+}
+
+fn off_head(
+    drm: &DrmOutputManager<Alloc, Exporter, Feedback, DrmDeviceFd>,
+    conn: connector::Handle,
+    name: &str,
+) -> Option<OffHead> {
+    let dev = drm.device();
+    let info = dev.get_connector(conn, false).ok()?;
+    let id = identity(dev, conn);
+    let modes: Vec<ModeInfo> = info
+        .modes()
+        .iter()
+        .map(|m| ModeInfo::from(WlMode::from(*m)))
+        .collect();
+    let preferred = info
+        .modes()
+        .iter()
+        .find(|m| m.mode_type().contains(ModeTypeFlags::PREFERRED))
+        .map(|m| ModeInfo::from(WlMode::from(*m)));
+    let (w, h) = info.size().unwrap_or((0, 0));
+    Some(OffHead {
+        name: name.to_string(),
+        description: format!("{} {} ({name})", id.make, id.model),
+        physical: (w as i32, h as i32),
+        modes,
+        preferred,
+    })
+}
+
+fn connect(rot: &mut Rot, node: DrmNode, info: &connector::Info) -> Result<()> {
+    let name = connector_name(info);
+    let settings = rot.c.output_settings(&name);
+    let Rot { backend, c } = rot;
+    let Backend::Udev(u) = backend else {
         return Ok(());
     };
-    let Some(gpu) = &mut u.gpu else { return Ok(()) };
-    let dev = gpu.drm.device();
-    let res = dev.resource_handles()?;
-    // A CRTC no other output uses that an encoder of this connector reaches.
-    let used: Vec<crtc::Handle> = gpu.surfaces.keys().copied().collect();
+    let primary = u.primary;
+    let UdevData { gpus, devices, .. } = &mut **u;
+    let dev = devices.get_mut(&node).context("device gone")?;
+    if !settings.enabled {
+        c.heads_off.retain(|h| h.name != name);
+        c.heads_off.extend(off_head(&dev.drm, info.handle(), &name));
+        dev.off.insert(info.handle(), name.clone());
+        info!(output = %name, "output switched off by configuration");
+        return Ok(());
+    }
+    let drm = dev.drm.device();
+    let res = drm.resource_handles()?;
+    // A CRTC no other output of this device uses that an encoder of this
+    // connector reaches.
     let crtc = info
         .encoders()
         .iter()
-        .filter_map(|e| dev.get_encoder(*e).ok())
+        .filter_map(|e| drm.get_encoder(*e).ok())
         .flat_map(|e| res.filter_crtcs(e.possible_crtcs()))
-        .find(|c| !used.contains(c))
+        .find(|c| !dev.surfaces.contains_key(c))
         .context("no free CRTC")?;
-    let mode = pick_mode(info, want).context("connector offers no modes")?;
+    let mode = pick_mode(info, settings.mode).context("connector offers no modes")?;
     let wl_mode = WlMode::from(mode);
-    // Overlay planes are unreliable on the NVIDIA driver; keep primary and
-    // cursor planes only there.
-    let planes = match (dev.planes(&crtc), dev.get_driver()) {
-        (Ok(mut p), Ok(d)) => {
-            if d.name().to_string_lossy().to_lowercase().contains("nvidia") {
-                p.overlay.clear();
-            }
-            Some(p)
+    let nvidia = drm.get_driver().is_ok_and(|d| {
+        d.name().to_string_lossy().to_lowercase().contains("nvidia")
+            || d.description()
+                .to_string_lossy()
+                .to_lowercase()
+                .contains("nvidia")
+    });
+    let planes = drm.planes(&crtc).ok().map(|mut p| {
+        if nvidia {
+            p.overlay.clear();
         }
-        _ => None,
-    };
+        p
+    });
+    let id = identity(drm, info.handle());
     let (mm_w, mm_h) = info.size().unwrap_or((0, 0));
     let output = Output::new(
         name.clone(),
         PhysicalProperties {
             size: (mm_w as i32, mm_h as i32).into(),
-            subpixel: Subpixel::Unknown,
-            make: "Unknown".into(),
-            model: name.clone(),
+            subpixel: info.subpixel().into(),
+            make: id.make,
+            model: id.model,
+            serial_number: id.serial,
         },
     );
     for m in info.modes() {
@@ -535,60 +792,102 @@ fn connect(rot: &mut Rot, info: &connector::Info) -> Result<()> {
     }
     output.set_preferred(wl_mode);
     output.change_current_state(Some(wl_mode), None, None, None);
-    let global = output.create_global::<Rot>(&rot.c.dh);
-    let drm_output = gpu
-        .drm
-        .initialize_output::<_, RotElement>(
-            crtc,
-            mode,
-            &[info.handle()],
-            &output,
-            planes,
-            &mut gpu.renderer,
-            &DrmOutputRenderElements::default(),
-        )
-        .map_err(|e| {
-            rot.c.dh.remove_global::<Rot>(global.clone());
-            anyhow!("{e}")
-        })?;
-    let feedback = drm_output
-        .with_compositor(|comp| output_feedback(&gpu.renderer, gpu.render_node, comp.surface()));
+    let global = output.create_global::<Rot>(&c.dh);
+    let render_with = dev.render_node.unwrap_or(primary);
+    let init = if render_with == primary {
+        gpus.single_renderer(&primary)
+            .map_err(|e| anyhow!("renderer: {e}"))
+            .and_then(|mut r| {
+                let gles: &mut GlesRenderer = r.as_mut();
+                dev.drm
+                    .lock()
+                    .initialize_output::<_, RotElement<GlesRenderer>>(
+                        crtc,
+                        mode,
+                        &[info.handle()],
+                        &output,
+                        planes,
+                        gles,
+                        &DrmOutputRenderElements::default(),
+                    )
+                    .map_err(|e| anyhow!("{e}"))
+            })
+    } else {
+        gpus.single_renderer(&render_with)
+            .map_err(|e| anyhow!("renderer: {e}"))
+            .and_then(|mut r| {
+                dev.drm
+                    .lock()
+                    .initialize_output::<_, RotElement<Multi<'_>>>(
+                        crtc,
+                        mode,
+                        &[info.handle()],
+                        &output,
+                        planes,
+                        &mut r,
+                        &DrmOutputRenderElements::default(),
+                    )
+                    .map_err(|e| anyhow!("{e}"))
+            })
+    };
+    let drm_output = match init {
+        Ok(o) => o,
+        Err(e) => {
+            c.dh.remove_global::<Rot>(global);
+            return Err(e);
+        }
+    };
+    let feedback = drm_output.with_compositor(|comp| {
+        output_feedback(gpus, primary, dev.render_node, node, comp.surface())
+    });
     let vrr_capable = drm_output.with_compositor(|comp| {
         matches!(
             comp.vrr_supported(info.handle()),
             Ok(smithay::backend::drm::VrrSupport::Supported)
         )
     });
-    gpu.surfaces.insert(
+    dev.surfaces.insert(
         crtc,
         Surface {
             output: output.clone(),
             connector: info.handle(),
             drm_output,
             global,
-            failing: false,
+            failures: 0,
             feedback,
             vrr_capable,
             tearing: false,
+            gamma: None,
         },
     );
-    info!(output = %name, mode = %format!("{}x{}@{}", wl_mode.size.w, wl_mode.size.h, mode.vrefresh()), "connector enabled");
+    info!(
+        output = %name,
+        description = %output.description(),
+        mode = %format!("{}x{}@{}", wl_mode.size.w, wl_mode.size.h, mode.vrefresh()),
+        gpu = %render_with,
+        "connector enabled"
+    );
     rot.add_output(output);
     Ok(())
 }
 
-/// Switch mode on reload if `[[output]] mode` asks for a different one.
+/// Switch mode if the settings ask for a different one.
 pub fn apply_mode(rot: &mut Rot, output: &Output, want: Option<ModeSpec>) -> Result<(), String> {
     let Backend::Udev(u) = &mut rot.backend else {
         return Ok(());
     };
-    let Some(gpu) = &mut u.gpu else {
+    let primary = u.primary;
+    let Some((node, crtc)) = u.locate(output) else {
         return Ok(());
     };
-    let Some(s) = gpu.surfaces.values_mut().find(|s| &s.output == output) else {
+    let UdevData { gpus, devices, .. } = &mut **u;
+    let Some(dev) = devices.get_mut(&node) else {
         return Ok(());
     };
-    let info = gpu
+    let Some(s) = dev.surfaces.get_mut(&crtc) else {
+        return Ok(());
+    };
+    let info = dev
         .drm
         .device()
         .get_connector(s.connector, false)
@@ -600,12 +899,28 @@ pub fn apply_mode(rot: &mut Rot, output: &Output, want: Option<ModeSpec>) -> Res
     if output.current_mode() == Some(wl) {
         return Ok(());
     }
-    match s.drm_output.use_mode::<_, RotElement>(
-        mode,
-        &mut gpu.renderer,
-        &DrmOutputRenderElements::default(),
-    ) {
+    let render_with = dev.render_node.unwrap_or(primary);
+    let mut r = gpus
+        .single_renderer(&render_with)
+        .map_err(|e| format!("renderer: {e}"))?;
+    let res = if render_with == primary {
+        let gles: &mut GlesRenderer = r.as_mut();
+        s.drm_output
+            .use_mode::<_, RotElement<GlesRenderer>>(
+                mode,
+                gles,
+                &DrmOutputRenderElements::default(),
+            )
+            .map_err(|e| e.to_string())
+    } else {
+        s.drm_output
+            .use_mode::<_, RotElement<Multi<'_>>>(mode, &mut r, &DrmOutputRenderElements::default())
+            .map_err(|e| e.to_string())
+    };
+    drop(r);
+    match res {
         Ok(()) => {
+            apply_gamma(&dev.drm, s);
             output.change_current_state(Some(wl), None, None, None);
             info!(output = %output.name(), "mode changed");
             rot.output_changed(output);
@@ -615,12 +930,27 @@ pub fn apply_mode(rot: &mut Rot, output: &Output, want: Option<ModeSpec>) -> Res
     }
 }
 
-fn vblank(rot: &mut Rot, crtc: crtc::Handle, meta: &mut Option<DrmEventMetadata>) {
+/// Switch outputs on or off by name to match their settings (reload,
+/// output management).
+pub fn sync_enabled(rot: &mut Rot) {
+    let nodes: Vec<DrmNode> = match &rot.backend {
+        Backend::Udev(u) => u.devices.keys().copied().collect(),
+        Backend::Winit(_) => return,
+    };
+    for n in nodes {
+        scan_connectors(rot, n);
+    }
+}
+
+fn vblank(rot: &mut Rot, node: DrmNode, crtc: crtc::Handle, meta: &mut Option<DrmEventMetadata>) {
     let Backend::Udev(u) = &mut rot.backend else {
         return;
     };
-    let Some(gpu) = &mut u.gpu else { return };
-    let Some(s) = gpu.surfaces.get_mut(&crtc) else {
+    let Some(s) = u
+        .devices
+        .get_mut(&node)
+        .and_then(|d| d.surfaces.get_mut(&crtc))
+    else {
         return;
     };
     let output = s.output.clone();
@@ -645,6 +975,50 @@ fn vblank(rot: &mut Rot, crtc: crtc::Handle, meta: &mut Option<DrmEventMetadata>
     rot.frame_finished(&output);
 }
 
+/// What one render pass did.
+enum Pass {
+    /// A frame was queued; the vblank finishes it.
+    Queued,
+    /// Nothing changed; finish after an estimated frame.
+    Empty,
+    Failed(String),
+}
+
+/// Render `output`'s elements with `r` and queue the frame.
+fn draw<R>(
+    c: &mut Core,
+    s: &mut Surface,
+    r: &mut R,
+    out: &mut Vec<RotElement<R>>,
+    output: &Output,
+) -> Pass
+where
+    R: RotRenderer + Bind<Dmabuf>,
+    R::Error: Send + Sync + 'static,
+{
+    let clear = crate::render::output_elements(c, r, output, true, out);
+    let (empty, states) = match s
+        .drm_output
+        .render_frame(r, out, clear, FrameFlags::DEFAULT)
+    {
+        Ok(res) => (res.is_empty, res.states),
+        Err(e) => {
+            out.clear();
+            return Pass::Failed(format!("rendering: {e}"));
+        }
+    };
+    out.clear();
+    c.after_render(output, &states, s.feedback.as_ref());
+    if empty {
+        return Pass::Empty;
+    }
+    let fb = take_feedback(c, output, &states);
+    match s.drm_output.queue_frame(Some(fb)) {
+        Ok(()) => Pass::Queued,
+        Err(e) => Pass::Failed(format!("queueing frame: {e}")),
+    }
+}
+
 pub fn render(rot: &mut Rot, output: &Output) {
     let refresh = refresh_interval(output);
     let Rot { backend, c } = rot;
@@ -653,98 +1027,72 @@ pub fn render(rot: &mut Rot, output: &Output) {
         // Resumed with a full redraw on ActivateSession.
         return;
     }
-    let Some(gpu) = &mut u.gpu else { return };
-    let Some(s) = gpu.surfaces.values_mut().find(|s| &s.output == output) else {
+    let primary = u.primary;
+    let Some((node, crtc)) = u.locate(output) else {
         return;
     };
-    // Adaptive sync per `[[output]] vrr`.
-    let oid = c.output_id(output);
-    let fullscreen = c
-        .frames
-        .iter()
-        .rev()
-        .find(|f| Some(f.output) == oid)
-        .is_some_and(|f| f.fullscreen);
-    let mode = c
-        .outputs
-        .iter()
-        .find(|e| &e.output == output)
-        .map(|e| e.vrr)
-        .unwrap_or_default();
-    let want = super::want_vrr(mode, fullscreen) && s.vrr_capable;
-    s.drm_output.with_compositor(|comp| {
-        if comp.vrr_enabled() != want
-            && let Err(e) = comp.use_vrr(want)
-        {
-            debug!(output = %output.name(), error = %e, "VRR switch");
+    let UdevData { gpus, devices, .. } = &mut **u;
+    let Some(dev) = devices.get_mut(&node) else {
+        return;
+    };
+    let Some(s) = dev.surfaces.get_mut(&crtc) else {
+        return;
+    };
+    update_sync_modes(c, s, output);
+    let render_with = dev.render_node.unwrap_or(primary);
+    let locked_frame = c.lock.is_locked();
+    let pass = if render_with == primary {
+        match gpus.single_renderer(&primary) {
+            Ok(mut mr) => {
+                let gles: &mut GlesRenderer = mr.as_mut();
+                let mut els = std::mem::take(&mut c.elements);
+                let pass = draw(c, s, gles, &mut els, output);
+                c.elements = els;
+                crate::screencopy::serve(c, gles, output, !matches!(pass, Pass::Empty));
+                pass
+            }
+            Err(e) => Pass::Failed(format!("renderer: {e}")),
         }
-    });
-    let wants_tear = fullscreen
-        && c.frames
-            .iter()
-            .rev()
-            .find(|f| Some(f.output) == oid)
-            .and_then(|f| c.windows.get(&f.id))
-            .and_then(|w| {
-                use smithay::wayland::seat::WaylandFocus;
-                w.wl_surface()
-            })
-            .is_some_and(|s| crate::tearing::wants_tearing(&s));
-    let tear = super::tearing_allowed(c.config.raw.general.allow_tearing, fullscreen, wants_tear);
-    if tear != s.tearing {
-        s.tearing = tear;
-        // ROT-GAP(wm-tearing-async): Smithay 0.7's DrmCompositor has no
-        // async page flips, so an allowed tearing request is recorded but
-        // the frame is still presented with vsync.
-        debug!(output = %output.name(), tear, "tearing requested by the fullscreen window (presented vsynced)");
-    }
-    let clear = crate::render::output_elements(c, &mut gpu.renderer, output, true);
-    let result =
-        s.drm_output
-            .render_frame(&mut gpu.renderer, &c.elements, clear, FrameFlags::DEFAULT);
-    let retry = match result {
-        Ok(r) => {
-            let empty = r.is_empty;
-            let locked_frame = c.lock.is_locked();
-            c.after_render(output, &r.states, s.feedback.as_ref());
-            let queued = if empty {
-                None
-            } else {
-                let fb = take_feedback(c, output, &r.states);
-                Some(s.drm_output.queue_frame(Some(fb)))
-            };
-            c.elements.clear();
-            crate::screencopy::serve(c, &mut gpu.renderer, output, !empty);
-            match queued {
-                None => {
-                    s.failing = false;
-                    if locked_frame {
-                        c.lock.rendered(output);
-                    }
-                    Some(refresh) // nothing changed: estimate the vblank
+    } else {
+        let format = s.drm_output.format();
+        let pass = match gpus.renderer(&primary, &render_with, format) {
+            Ok(mut mr) => {
+                let mut els = Vec::with_capacity(c.elements.capacity());
+                draw(c, s, &mut mr, &mut els, output)
+            }
+            Err(e) => Pass::Failed(format!("renderer: {e}")),
+        };
+        // Captures render on the primary GPU (offscreen).
+        if let Ok(mut mr) = gpus.single_renderer(&primary) {
+            crate::screencopy::serve(c, mr.as_mut(), output, !matches!(pass, Pass::Empty));
+        }
+        pass
+    };
+    let retry = match pass {
+        Pass::Queued | Pass::Empty => {
+            s.failures = 0;
+            if locked_frame {
+                c.lock.rendered(output);
+            }
+            // An empty frame: nothing changed, estimate the vblank.
+            matches!(pass, Pass::Empty).then_some(refresh)
+        }
+        Pass::Failed(e) => {
+            s.failures += 1;
+            if s.failures == 1 {
+                warn!(output = %output.name(), error = %e, "frame failed; retrying");
+            }
+            if s.failures == RESET_AFTER_FAILURES {
+                // Typically another DRM master changed the CRTC routing
+                // while we were away: start from a clean device state.
+                warn!(output = %output.name(), "frames keep failing; resetting the DRM state");
+                if let Err(e) = dev.drm.device_mut().reset_state() {
+                    warn!(error = %e, "DRM state reset failed");
                 }
-                Some(Ok(())) => {
-                    s.failing = false;
-                    if locked_frame {
-                        c.lock.rendered(output);
-                    }
-                    None // wait for the real vblank
-                }
-                Some(Err(e)) => {
-                    if !s.failing {
-                        warn!(output = %output.name(), error = %e, "queueing frame failed; retrying");
-                    }
-                    s.failing = true;
-                    Some(Duration::from_millis(100))
+                for s in dev.surfaces.values() {
+                    s.drm_output.reset_buffers();
                 }
             }
-        }
-        Err(e) => {
-            c.elements.clear();
-            if !s.failing {
-                warn!(output = %output.name(), error = %e, "rendering failed; retrying");
-            }
-            s.failing = true;
             Some(Duration::from_millis(100))
         }
     };
@@ -767,16 +1115,65 @@ pub fn render(rot: &mut Rot, output: &Output) {
     }
 }
 
-/// Render and scan-out dmabuf feedback for one output: the scan-out
-/// tranche lists formats the CRTC's primary and overlay planes accept
-/// that the renderer can also sample (so a fallback always exists).
+/// Adaptive sync per `[[output]] vrr`, and the tearing decision.
+fn update_sync_modes(c: &Core, s: &mut Surface, output: &Output) {
+    let oid = c.output_id(output);
+    let top = c.frames.iter().rev().find(|f| Some(f.output) == oid);
+    let fullscreen = top.is_some_and(|f| f.fullscreen);
+    let mode = c
+        .outputs
+        .iter()
+        .find(|e| &e.output == output)
+        .map(|e| e.vrr)
+        .unwrap_or_default();
+    let want = super::want_vrr(mode, fullscreen) && s.vrr_capable;
+    s.drm_output.with_compositor(|comp| {
+        if comp.vrr_enabled() != want
+            && let Err(e) = comp.use_vrr(want)
+        {
+            debug!(output = %output.name(), error = %e, "VRR switch");
+        }
+    });
+    let wants_tear = fullscreen
+        && top
+            .and_then(|f| c.windows.get(&f.id))
+            .and_then(|w| {
+                use smithay::wayland::seat::WaylandFocus;
+                w.wl_surface()
+            })
+            .is_some_and(|s| crate::tearing::wants_tearing(&s));
+    let tear = super::tearing_allowed(c.config.raw.general.allow_tearing, fullscreen, wants_tear);
+    if tear != s.tearing {
+        s.tearing = tear;
+        // ROT-GAP(wm-tearing-async): Smithay's DrmCompositor (0.7 and git
+        // master) has no async page flips — upstream PRs #1335/#1948/#2276
+        // are unmerged — so an allowed tearing request is recorded but the
+        // frame is still presented with vsync.
+        debug!(output = %output.name(), tear, "tearing requested by the fullscreen window (presented vsynced)");
+    }
+}
+
+/// Render and scan-out dmabuf feedback for one output: the render tranche
+/// prefers the primary GPU (and the output's own GPU for sampling); the
+/// scan-out tranche lists formats the CRTC's planes accept that the
+/// renderers can also sample (so a fallback always exists).
 fn output_feedback(
-    renderer: &GlesRenderer,
-    render_node: DrmNode,
+    gpus: &mut GpuManager<Api>,
+    primary: DrmNode,
+    render_node: Option<DrmNode>,
+    scanout_node: DrmNode,
     surface: &smithay::backend::drm::DrmSurface,
 ) -> Option<SurfaceFeedback> {
-    use smithay::reexports::wayland_protocols::wp::linux_dmabuf::zv1::server::zwp_linux_dmabuf_feedback_v1::TrancheFlags;
-    let render_formats = renderer.dmabuf_formats();
+    let primary_formats = gpus.single_renderer(&primary).ok()?.dmabuf_formats();
+    let own_formats = match render_node.filter(|n| *n != primary) {
+        Some(n) => gpus.single_renderer(&n).ok()?.dmabuf_formats(),
+        None => FormatSet::default(),
+    };
+    let all: FormatSet = primary_formats
+        .iter()
+        .chain(own_formats.iter())
+        .copied()
+        .collect();
     let planes = surface.planes().clone();
     let scanout_formats: FormatSet = surface
         .plane_info()
@@ -785,17 +1182,41 @@ fn output_feedback(
         .copied()
         .chain(planes.overlay.into_iter().flat_map(|p| p.formats))
         .collect::<FormatSet>()
-        .intersection(&render_formats)
+        .intersection(&all)
         .copied()
         .collect();
-    let builder = DmabufFeedbackBuilder::new(render_node.dev_id(), render_formats.clone());
-    let render = builder.clone().build().ok()?;
-    let scanout_dev = surface.device_fd().dev_id().ok()?;
-    let scanout = builder
-        .add_preference_tranche(scanout_dev, Some(TrancheFlags::Scanout), scanout_formats)
-        .build()
-        .ok()?;
-    Some(SurfaceFeedback { render, scanout })
+    let builder = DmabufFeedbackBuilder::new(primary.dev_id(), primary_formats);
+    let render = match render_node.filter(|n| *n != primary) {
+        Some(n) => builder
+            .clone()
+            .add_preference_tranche(
+                n.dev_id(),
+                TrancheFlags::Sampling,
+                own_formats.clone(),
+                3..=6,
+            )
+            .build()
+            .ok()?,
+        None => builder.clone().build().ok()?,
+    };
+    let mut scanout = builder.add_preference_tranche(
+        surface.device_fd().dev_id().ok()?,
+        TrancheFlags::Scanout,
+        scanout_formats,
+        4..=6,
+    );
+    if render_node.is_some_and(|n| n != primary) {
+        scanout = scanout.add_preference_tranche(
+            scanout_node.dev_id(),
+            TrancheFlags::Sampling,
+            own_formats,
+            4..=6,
+        );
+    }
+    Some(SurfaceFeedback {
+        render,
+        scanout: scanout.build().ok()?,
+    })
 }
 
 /// DPMS: blank every CRTC (planes off, CRTC inactive) or re-enable them
@@ -804,12 +1225,14 @@ pub fn set_power(rot: &mut Rot, on: bool) {
     let Backend::Udev(u) = &mut rot.backend else {
         return;
     };
-    let Some(gpu) = &mut u.gpu else { return };
-    for s in gpu.surfaces.values_mut() {
-        if on {
-            s.drm_output.reset_buffers();
-        } else if let Err(e) = s.drm_output.with_compositor(|c| c.surface().clear()) {
-            warn!(output = %s.output.name(), error = %e, "power off");
+    for d in u.devices.values_mut() {
+        for s in d.surfaces.values_mut() {
+            if on {
+                s.drm_output.reset_buffers();
+                apply_gamma(&d.drm, s);
+            } else if let Err(e) = s.drm_output.with_compositor(|c| c.surface().clear()) {
+                warn!(output = %s.output.name(), error = %e, "power off");
+            }
         }
     }
     if on {
@@ -820,4 +1243,68 @@ pub fn set_power(rot: &mut Rot, on: bool) {
             }
         }
     }
+}
+
+/// Entries per channel of an output's gamma ramp (0 = no gamma support).
+pub fn gamma_size(rot: &Rot, output: &Output) -> u32 {
+    let Backend::Udev(u) = &rot.backend else {
+        return 0;
+    };
+    let Some((node, crtc)) = u.locate(output) else {
+        return 0;
+    };
+    u.devices
+        .get(&node)
+        .and_then(|d| d.drm.device().get_crtc(crtc).ok())
+        .map_or(0, |i| i.gamma_length())
+}
+
+/// Set (`Some`: red, green, blue concatenated, `gamma_size` each) or
+/// reset (`None`) an output's gamma ramp.
+pub fn set_gamma(rot: &mut Rot, output: &Output, ramp: Option<Vec<u16>>) -> Result<(), String> {
+    let Backend::Udev(u) = &mut rot.backend else {
+        return Err("no gamma on the nested backend".into());
+    };
+    let Some((dev, crtc)) = u.surface_mut(output) else {
+        return Err("output not driven".into());
+    };
+    let Some(s) = dev.surfaces.get_mut(&crtc) else {
+        return Err("output not driven".into());
+    };
+    s.gamma = ramp;
+    set_ramp(&dev.drm, s)
+}
+
+fn apply_gamma(drm: &DrmOutputManager<Alloc, Exporter, Feedback, DrmDeviceFd>, s: &Surface) {
+    if s.gamma.is_some()
+        && let Err(e) = set_ramp(drm, s)
+    {
+        debug!(output = %s.output.name(), error = %e, "re-applying gamma");
+    }
+}
+
+fn set_ramp(
+    drm: &DrmOutputManager<Alloc, Exporter, Feedback, DrmDeviceFd>,
+    s: &Surface,
+) -> Result<(), String> {
+    let dev = drm.device();
+    let crtc = s.drm_output.crtc();
+    let n = dev
+        .get_crtc(crtc)
+        .map_err(|e| e.to_string())?
+        .gamma_length() as usize;
+    if n == 0 {
+        return Err("the CRTC has no gamma ramp".into());
+    }
+    let linear;
+    let ramp: &[u16] = match &s.gamma {
+        Some(r) if r.len() == 3 * n => r,
+        Some(_) => return Err("gamma ramp size mismatch".into()),
+        None => {
+            linear = crate::gamma::linear_ramp(n);
+            &linear
+        }
+    };
+    dev.set_gamma(crtc, &ramp[..n], &ramp[n..2 * n], &ramp[2 * n..])
+        .map_err(|e| format!("setting gamma: {e}"))
 }

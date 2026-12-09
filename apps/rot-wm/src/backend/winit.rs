@@ -58,6 +58,7 @@ pub fn init(
             subpixel: Subpixel::Unknown,
             make: "Rot".into(),
             model: "Nested".into(),
+            serial_number: String::new(),
         },
     );
     output.create_global::<Rot>(&rot.c.dh);
@@ -120,20 +121,22 @@ pub fn render(rot: &mut Rot, output: &Output) {
     let Some(damage) = w.damage.as_mut() else {
         return;
     };
-    let clear = crate::render::output_elements(c, w.backend.renderer(), output, true);
+    let mut elements = std::mem::take(&mut c.elements);
+    let clear =
+        crate::render::output_elements(c, w.backend.renderer(), output, true, &mut elements);
     let age = w.backend.buffer_age().unwrap_or(0);
-    let elements = &c.elements;
     let result = w
         .backend
         .bind()
         .map_err(|e| e.to_string())
         .and_then(|(r, mut fb)| {
             damage
-                .render_output(r, &mut fb, age, elements, clear)
+                .render_output(r, &mut fb, age, &elements, clear)
                 .map(|res| (res.damage.cloned(), res.states))
                 .map_err(|e| format!("{e:?}"))
         });
-    c.elements.clear();
+    elements.clear();
+    c.elements = elements;
     match result {
         Ok((dmg, states)) => {
             c.after_render(output, &states, None);

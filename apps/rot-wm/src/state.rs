@@ -260,16 +260,25 @@ pub struct Core {
     /// output name; cleared by a reload.
     pub output_runtime: HashMap<String, crate::backend::OutputSettings>,
     pub outman: crate::outman::OutputManagement,
+    /// Connected displays that are switched off (kept by the backend).
+    pub heads_off: Vec<crate::backend::OffHead>,
+    pub gamma: crate::gamma::Gamma,
     /// Header ids per (window, active) for tree tab/stack headers.
     pub header_ids: HashMap<WindowId, BorderIds>,
     /// Render elements, reused every frame (no per-frame reallocation).
-    pub elements: Vec<crate::render::RotElement>,
+    pub elements: Vec<crate::render::RotElement<smithay::backend::renderer::gles::GlesRenderer>>,
 
     // XWayland
     pub xwm: Option<smithay::xwayland::X11Wm>,
     pub x_display: Option<u32>,
     pub xwayland_running: bool,
-    pub xwayland_restarts: u32,
+    /// Consecutive failed XWayland starts (see `xwayland.rs`).
+    pub xwayland_failed: u32,
+    pub xwayland_started: Option<std::time::Instant>,
+    /// The X11 display sockets (bound once per session).
+    pub xsockets: Option<crate::xwayland::XSockets>,
+    /// Sources watching them while XWayland is not running.
+    pub x_listen: Vec<smithay::reexports::calloop::RegistrationToken>,
     /// Mapped override-redirect X11 windows, bottom first.
     pub x11_or: Vec<smithay::xwayland::X11Surface>,
     /// Last state sent to each X11 window (rect, fullscreen, activated).
@@ -579,6 +588,7 @@ impl Core {
                     surface,
                     output,
                     sd,
+                    None,
                     states,
                     default_primary_scanout_output_compare,
                 );
@@ -701,10 +711,8 @@ impl Rot {
         // ext-image-capture-source-v1 are not offered; grim and
         // xdg-desktop-portal-wlr use wlr-screencopy below.
         let screencopy = crate::screencopy::Screencopy::new(&dh);
-        // ROT-GAP(wm-gamma-control): wlr-gamma-control (gammastep, wlsunset)
-        // is not offered; it needs per-CRTC GAMMA_LUT commits alongside
-        // DrmCompositor.
         let outman = crate::outman::OutputManagement::new(&dh);
+        let gamma = crate::gamma::Gamma::new(&dh);
 
         let mut seat = seat_state.new_wl_seat(&dh, backend.seat_name());
         let pointer = seat.add_pointer();
@@ -779,12 +787,17 @@ impl Rot {
                 border_ids: HashMap::new(),
                 output_runtime: HashMap::new(),
                 outman,
+                heads_off: Vec::new(),
+                gamma,
                 header_ids: HashMap::new(),
                 elements: Vec::new(),
                 xwm: None,
                 x_display: None,
                 xwayland_running: false,
-                xwayland_restarts: 0,
+                xwayland_failed: 0,
+                xwayland_started: None,
+                xsockets: None,
+                x_listen: Vec::new(),
                 x11_or: Vec::new(),
                 x11_conf: HashMap::new(),
                 dpms_off: false,
@@ -876,6 +889,7 @@ impl Rot {
         }
         self.c.lock.output_removed(output);
         self.c.screencopy.output_removed(output);
+        self.c.gamma.output_removed(output);
         self.c.space.unmap_output(output);
         self.c.wm.state.remove_output(e.id);
         info!(output = %output.name(), "output removed");
@@ -1382,7 +1396,11 @@ impl Rot {
         self.c.lock.confirm_if_done();
         // Drop all grabs so no client keeps input.
         if let Some(p) = self.c.seat.get_pointer() {
-            p.unset_grab(self, SERIAL_COUNTER.next_serial(), 0);
+            p.unset_grab(
+                self,
+                SERIAL_COUNTER.next_serial(),
+                smithay::backend::input::InputTime::now(),
+            );
         }
         if let Some(k) = self.c.seat.get_keyboard() {
             k.unset_grab(self);
@@ -1459,10 +1477,12 @@ impl Rot {
 
                 self.apply_input_config();
                 self.reset_idle_timer();
+                crate::xwayland::reconfigure(self);
                 let outs: Vec<Output> = self.c.outputs.iter().map(|e| e.output.clone()).collect();
                 for o in outs {
                     crate::backend::apply_output_config(self, &o);
                 }
+                crate::backend::sync_enabled(self);
                 info!("configuration reloaded");
             }
             Err(e) => {

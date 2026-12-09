@@ -17,18 +17,18 @@ use rot_layout::{Rect, WindowId};
 use smithay::backend::input::{
     AbsolutePositionEvent, Axis, AxisSource, ButtonState, Device as _, DeviceCapability, Event,
     GestureBeginEvent, GestureEndEvent, GesturePinchUpdateEvent as GesturePinchUpdateEvent_,
-    GestureSwipeUpdateEvent as GestureSwipeUpdateEvent_, InputBackend, InputEvent, KeyState,
-    KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent, ProximityState,
-    TabletToolButtonEvent, TabletToolEvent, TabletToolProximityEvent, TabletToolTipEvent,
-    TabletToolTipState, TouchEvent,
+    GestureSwipeUpdateEvent as GestureSwipeUpdateEvent_, InputBackend, InputEvent, InputTime,
+    KeyState, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent,
+    ProximityState, TabletToolButtonEvent, TabletToolEvent, TabletToolProximityEvent,
+    TabletToolTipEvent, TabletToolTipState, TouchEvent,
 };
 use smithay::input::keyboard::XkbConfig;
+use smithay::input::tablet::{self, TabletDescriptor, TabletSeatTrait};
 use smithay::wayland::keyboard_shortcuts_inhibit::KeyboardShortcutsInhibitorSeat;
-use smithay::wayland::tablet_manager::{TabletDescriptor, TabletSeatTrait};
 
 use smithay::desktop::WindowSurfaceType;
 use smithay::desktop::{PopupKind, find_popup_root_surface, layer_map_for_output};
-use smithay::input::keyboard::{FilterResult, Keysym};
+use smithay::input::keyboard::{FilterResult, KeyboardSource, Keysym};
 use smithay::input::pointer::{
     AxisFrame, ButtonEvent, Focus, GestureHoldBeginEvent, GestureHoldEndEvent,
     GesturePinchBeginEvent, GesturePinchEndEvent, GesturePinchUpdateEvent, GestureSwipeBeginEvent,
@@ -40,6 +40,9 @@ use smithay::utils::{Logical, Point, SERIAL_COUNTER, Serial};
 use smithay::wayland::compositor::get_parent;
 use smithay::wayland::pointer_constraints::{PointerConstraint, with_pointer_constraint};
 use smithay::wayland::shell::wlr_layer::KeyboardInteractivity;
+use smithay::wayland::virtual_keyboard::{
+    VirtualKeyboardBackend, VirtualKeyboardDevice, VirtualKeyboardKeyEvent,
+};
 use tracing::warn;
 
 use crate::action::{Action, Mods, normalize};
@@ -92,7 +95,7 @@ impl Rot {
                     self,
                     &GesturePinchBeginEvent {
                         serial: SERIAL_COUNTER.next_serial(),
-                        time: Event::time_msec(&event),
+                        time: event.time(),
                         fingers: GestureBeginEvent::fingers(&event),
                     },
                 );
@@ -102,7 +105,7 @@ impl Rot {
                 p.gesture_pinch_update(
                     self,
                     &GesturePinchUpdateEvent {
-                        time: Event::time_msec(&event),
+                        time: event.time(),
                         delta: GesturePinchUpdateEvent_::delta(&event),
                         scale: GesturePinchUpdateEvent_::scale(&event),
                         rotation: GesturePinchUpdateEvent_::rotation(&event),
@@ -115,7 +118,7 @@ impl Rot {
                     self,
                     &GesturePinchEndEvent {
                         serial: SERIAL_COUNTER.next_serial(),
-                        time: Event::time_msec(&event),
+                        time: event.time(),
                         cancelled: GestureEndEvent::cancelled(&event),
                     },
                 );
@@ -126,7 +129,7 @@ impl Rot {
                     self,
                     &GestureHoldBeginEvent {
                         serial: SERIAL_COUNTER.next_serial(),
-                        time: Event::time_msec(&event),
+                        time: event.time(),
                         fingers: GestureBeginEvent::fingers(&event),
                     },
                 );
@@ -137,7 +140,7 @@ impl Rot {
                     self,
                     &GestureHoldEndEvent {
                         serial: SERIAL_COUNTER.next_serial(),
-                        time: Event::time_msec(&event),
+                        time: event.time(),
                         cancelled: GestureEndEvent::cancelled(&event),
                     },
                 );
@@ -151,7 +154,7 @@ impl Rot {
                         &smithay::input::touch::UpEvent {
                             slot: TouchEvent::slot(&event),
                             serial: SERIAL_COUNTER.next_serial(),
-                            time: Event::time_msec(&event),
+                            time: event.time(),
                         },
                     );
                 }
@@ -171,23 +174,33 @@ impl Rot {
             InputEvent::TabletToolTip { event } => {
                 let tool = self.c.seat.tablet_seat().get_tool(&event.tool());
                 if let Some(tool) = tool {
+                    let serial = SERIAL_COUNTER.next_serial();
+                    let time = event.time();
                     match event.tip_state() {
                         TabletToolTipState::Down => {
-                            tool.tip_down(SERIAL_COUNTER.next_serial(), event.time_msec());
+                            tool.down(self, &tablet::tool::DownEvent { serial, time });
                             self.click_focus(self.c.pointer.current_location());
                         }
-                        TabletToolTipState::Up => tool.tip_up(event.time_msec()),
+                        TabletToolTipState::Up => {
+                            tool.up(self, &tablet::tool::UpEvent { serial, time });
+                        }
                     }
+                    tool.frame(self, time);
                 }
             }
             InputEvent::TabletToolButton { event } => {
                 if let Some(tool) = self.c.seat.tablet_seat().get_tool(&event.tool()) {
+                    let time = event.time();
                     tool.button(
-                        event.button(),
-                        event.button_state(),
-                        SERIAL_COUNTER.next_serial(),
-                        event.time_msec(),
+                        self,
+                        &tablet::tool::ButtonEvent {
+                            serial: SERIAL_COUNTER.next_serial(),
+                            button: event.button(),
+                            state: event.button_state(),
+                            time,
+                        },
                     );
+                    tool.frame(self, time);
                 }
             }
             InputEvent::DeviceAdded { device } => {
@@ -196,7 +209,7 @@ impl Rot {
                     self.c
                         .seat
                         .tablet_seat()
-                        .add_tablet::<Rot>(&dh, &TabletDescriptor::from(&device));
+                        .add_wp_tablet(&dh, &TabletDescriptor::from(&device));
                 }
                 if device.has_capability(DeviceCapability::Touch)
                     && self.c.seat.get_touch().is_none()
@@ -221,7 +234,9 @@ impl Rot {
     /// Switch the keymap to the one configured for `device` (only with
     /// `[[input.keyboard_device]]` entries; no-op when unchanged).
     fn keymap_for_device(&mut self, device: &str) {
-        if self.c.config.raw.input.keyboard_device.is_empty() {
+        // Nothing to do while the configured keymap is active and no
+        // per-device keymaps exist (`None` = the configured keymap).
+        if self.c.config.raw.input.keyboard_device.is_empty() && self.c.kb_device.is_none() {
             return;
         }
         let kb = self.c.config.keymap_for(device);
@@ -280,7 +295,7 @@ impl Rot {
             self,
             &GestureSwipeBeginEvent {
                 serial: SERIAL_COUNTER.next_serial(),
-                time: Event::time_msec(&event),
+                time: event.time(),
                 fingers,
             },
         );
@@ -296,7 +311,7 @@ impl Rot {
         p.gesture_swipe_update(
             self,
             &GestureSwipeUpdateEvent {
-                time: Event::time_msec(&event),
+                time: event.time(),
                 delta,
             },
         );
@@ -320,7 +335,7 @@ impl Rot {
             self,
             &GestureSwipeEndEvent {
                 serial: SERIAL_COUNTER.next_serial(),
-                time: Event::time_msec(&event),
+                time: event.time(),
                 cancelled,
             },
         );
@@ -353,7 +368,7 @@ impl Rot {
                 slot: TouchEvent::slot(&event),
                 location: pos,
                 serial: SERIAL_COUNTER.next_serial(),
-                time: Event::time_msec(&event),
+                time: event.time(),
             },
         );
     }
@@ -372,7 +387,7 @@ impl Rot {
             &smithay::input::touch::MotionEvent {
                 slot: TouchEvent::slot(&event),
                 location: pos,
-                time: Event::time_msec(&event),
+                time: event.time(),
             },
         );
     }
@@ -381,10 +396,9 @@ impl Rot {
         let Some(pos) = self.absolute_on_output::<I, _>(&event) else {
             return;
         };
-        let ts = self.c.seat.tablet_seat();
         let under = self.surface_under(pos);
-        let tablet = ts.get_tablet(&TabletDescriptor::from(&event.device()));
-        let tool = ts.get_tool(&event.tool());
+        let tool = self.c.seat.tablet_seat().get_tool(&event.tool());
+        let time = event.time();
         let p = self.c.pointer.clone();
         p.motion(
             self,
@@ -392,35 +406,21 @@ impl Rot {
             &MotionEvent {
                 location: pos,
                 serial: SERIAL_COUNTER.next_serial(),
-                time: event.time_msec(),
+                time,
             },
         );
-        if let (Some(tablet), Some(tool)) = (tablet, tool) {
-            if event.pressure_has_changed() {
-                tool.pressure(event.pressure());
-            }
-            if event.distance_has_changed() {
-                tool.distance(event.distance());
-            }
-            if event.tilt_has_changed() {
-                tool.tilt(event.tilt());
-            }
-            if event.slider_has_changed() {
-                tool.slider_position(event.slider_position());
-            }
-            if event.rotation_has_changed() {
-                tool.rotation(event.rotation());
-            }
-            if event.wheel_has_changed() {
-                tool.wheel(event.wheel_delta(), event.wheel_delta_discrete());
-            }
+        if let Some(tool) = tool {
+            tool.axis(self, axis_frame::<I, _>(&event));
             tool.motion(
-                pos,
+                self,
                 under,
-                &tablet,
-                SERIAL_COUNTER.next_serial(),
-                event.time_msec(),
+                &tablet::tool::MotionEvent {
+                    location: pos,
+                    serial: SERIAL_COUNTER.next_serial(),
+                    time,
+                },
             );
+            tool.frame(self, time);
         }
         p.frame(self);
         self.queue_redraw_all();
@@ -432,11 +432,14 @@ impl Rot {
         };
         let dh = self.c.dh.clone();
         let ts = self.c.seat.tablet_seat();
-        let tool = event.tool();
-        ts.add_tool::<Rot>(self, &dh, &tool);
+        let desc = event.tool();
+        let tool = match ts.get_tool(&desc) {
+            Some(t) => t,
+            None => ts.add_wp_tool(self, &dh, &desc),
+        };
         let under = self.surface_under(pos);
         let tablet = ts.get_tablet(&TabletDescriptor::from(&event.device()));
-        let tool = ts.get_tool(&tool);
+        let time = event.time();
         let p = self.c.pointer.clone();
         p.motion(
             self,
@@ -444,36 +447,82 @@ impl Rot {
             &MotionEvent {
                 location: pos,
                 serial: SERIAL_COUNTER.next_serial(),
-                time: event.time_msec(),
+                time,
             },
         );
         p.frame(self);
-        if let (Some(under), Some(tablet), Some(tool)) = (under, tablet, tool) {
-            match event.state() {
-                ProximityState::In => tool.proximity_in(
-                    pos,
-                    under,
-                    &tablet,
-                    SERIAL_COUNTER.next_serial(),
-                    event.time_msec(),
-                ),
-                ProximityState::Out => tool.proximity_out(event.time_msec()),
+        let Some(tablet) = tablet else {
+            return;
+        };
+        let serial = SERIAL_COUNTER.next_serial();
+        match event.state() {
+            ProximityState::In => tool.proximity_in(
+                self,
+                under,
+                tablet,
+                &tablet::tool::ProximityInEvent {
+                    location: pos,
+                    axis: Some(axis_frame::<I, _>(&event)),
+                    serial,
+                    time,
+                },
+            ),
+            ProximityState::Out => {
+                tool.proximity_out(self, &tablet::tool::ProximityOutEvent { serial, time });
             }
         }
+        tool.frame(self, time);
     }
 
     fn on_key<I: InputBackend>(&mut self, event: I::KeyboardKeyEvent) {
-        let Some(kb) = self.c.seat.get_keyboard() else {
-            return;
-        };
         if event.state() == KeyState::Pressed {
             let dev = event.device();
             self.keymap_for_device(&dev.name());
         }
+        self.key_input::<I>(event, KeyboardSource::MAIN, false);
+    }
+
+    /// Activate a virtual keyboard's own keymap (its keycodes mean nothing
+    /// under another one); the next physical key restores the configured
+    /// keymap through [`Self::keymap_for_device`].
+    pub fn activate_virtual_keymap(&mut self, device: &VirtualKeyboardDevice) {
+        let Some(keymap) = device.keymap() else {
+            return; // the client uses the seat's keymap
+        };
+        let key = format!("virtual:{}", device.id());
+        if self.c.kb_device.as_deref() == Some(key.as_str()) {
+            return;
+        }
+        let Some(k) = self.c.seat.get_keyboard() else {
+            return;
+        };
+        match k.set_keymap_from_keymap_file(self, keymap) {
+            Ok(()) => self.c.kb_device = Some(key),
+            Err(e) => warn!(error = ?e, "virtual keyboard keymap refused"),
+        }
+    }
+
+    /// A key from a virtual keyboard (wtype, remote desktop): bindings
+    /// apply as for real keys, VT switching does not.
+    pub fn virtual_key(&mut self, event: VirtualKeyboardKeyEvent) {
+        let dev = event.device();
+        self.activate_virtual_keymap(&dev);
+        self.key_input::<VirtualKeyboardBackend>(event, dev.source(), true);
+    }
+
+    fn key_input<I: InputBackend>(
+        &mut self,
+        event: I::KeyboardKeyEvent,
+        source: KeyboardSource,
+        from_virtual: bool,
+    ) {
+        let Some(kb) = self.c.seat.get_keyboard() else {
+            return;
+        };
         let code = event.key_code();
         let state = event.state();
         let serial = SERIAL_COUNTER.next_serial();
-        let time = Event::time_msec(&event);
+        let time = event.time();
         // Shortcut inhibition of the focused surface (looked up before
         // `input`, which holds the keyboard lock while filtering).
         let inhibitor = kb.current_focus().and_then(|f| {
@@ -483,68 +532,78 @@ impl Rot {
         });
         let has_inhibitor = inhibitor.is_some();
         let inhibited = inhibitor.as_ref().is_some_and(|i| i.is_active());
-        let result = kb.input(self, code, state, serial, time, |rot, mods, handle| {
-            if state == KeyState::Released {
-                // Swallow the release of a key whose press was a binding.
-                if rot.c_suppressed_remove(code.raw()) {
-                    return FilterResult::Intercept(None);
+        let result = kb.input_from_source(
+            source,
+            self,
+            code,
+            state,
+            serial,
+            time,
+            |rot, mods, handle| {
+                if state == KeyState::Released {
+                    // Swallow the release of a key whose press was a binding.
+                    if rot.c_suppressed_remove(code.raw()) {
+                        return FilterResult::Intercept(None);
+                    }
+                    return FilterResult::Forward;
                 }
-                return FilterResult::Forward;
-            }
-            let sym = handle.modified_sym().raw();
-            if (Keysym::XF86_Switch_VT_1.raw()..=Keysym::XF86_Switch_VT_12.raw()).contains(&sym) {
-                rot.c_suppressed_add(code.raw());
-                let vt = (sym - Keysym::XF86_Switch_VT_1.raw() + 1) as i32;
-                return FilterResult::Intercept(Some(KeyAction::SwitchVt(vt)));
-            }
-            if rot.c.lock.is_locked() {
-                if !rot.c.lock.has_live_locker() {
-                    rot.c_suppressed_add(code.raw());
-                    return FilterResult::Intercept(Some(KeyAction::Relock));
-                }
-                return FilterResult::Forward;
-            }
-            // Super+Escape always reaches the compositor.
-            if has_inhibitor && mods.logo && handle.modified_sym() == Keysym::Escape {
-                rot.c_suppressed_add(code.raw());
-                return FilterResult::Intercept(Some(KeyAction::ToggleInhibit));
-            }
-            if inhibited {
-                return FilterResult::Forward;
-            }
-            let m = Mods {
-                logo: mods.logo,
-                ctrl: mods.ctrl,
-                alt: mods.alt,
-                shift: mods.shift,
-            };
-            let mut syms: Vec<Keysym> = handle.raw_syms();
-            if let Some(s) = handle.raw_latin_sym_or_raw_current_sym() {
-                syms.push(s);
-            }
-            for s in syms {
-                let s = normalize(s);
-                if let Some(b) = rot
-                    .c
-                    .config
-                    .bindings
-                    .iter()
-                    .find(|b| b.combo.mods == m && b.combo.sym == s)
+                let sym = handle.modified_sym().raw();
+                if (Keysym::XF86_Switch_VT_1.raw()..=Keysym::XF86_Switch_VT_12.raw()).contains(&sym)
                 {
-                    let a = b.action.clone();
                     rot.c_suppressed_add(code.raw());
-                    return FilterResult::Intercept(Some(KeyAction::Run(a)));
+                    let vt = (sym - Keysym::XF86_Switch_VT_1.raw() + 1) as i32;
+                    return FilterResult::Intercept(Some(KeyAction::SwitchVt(vt)));
                 }
-            }
-            FilterResult::Forward
-        });
+                if rot.c.lock.is_locked() {
+                    if !rot.c.lock.has_live_locker() {
+                        rot.c_suppressed_add(code.raw());
+                        return FilterResult::Intercept(Some(KeyAction::Relock));
+                    }
+                    return FilterResult::Forward;
+                }
+                // Super+Escape always reaches the compositor.
+                if has_inhibitor && mods.logo && handle.modified_sym() == Keysym::Escape {
+                    rot.c_suppressed_add(code.raw());
+                    return FilterResult::Intercept(Some(KeyAction::ToggleInhibit));
+                }
+                if inhibited {
+                    return FilterResult::Forward;
+                }
+                let m = Mods {
+                    logo: mods.logo,
+                    ctrl: mods.ctrl,
+                    alt: mods.alt,
+                    shift: mods.shift,
+                };
+                let mut syms: Vec<Keysym> = handle.raw_syms();
+                if let Some(s) = handle.raw_latin_sym_or_raw_current_sym() {
+                    syms.push(s);
+                }
+                for s in syms {
+                    let s = normalize(s);
+                    if let Some(b) = rot
+                        .c
+                        .config
+                        .bindings
+                        .iter()
+                        .find(|b| b.combo.mods == m && b.combo.sym == s)
+                    {
+                        let a = b.action.clone();
+                        rot.c_suppressed_add(code.raw());
+                        return FilterResult::Intercept(Some(KeyAction::Run(a)));
+                    }
+                }
+                FilterResult::Forward
+            },
+        );
         match result.flatten() {
             Some(KeyAction::Run(a)) => {
                 if let Err(e) = self.run(a) {
                     warn!("action failed: {e}");
                 }
             }
-            Some(KeyAction::SwitchVt(vt)) => self.backend.change_vt(vt),
+            Some(KeyAction::SwitchVt(vt)) if !from_virtual => self.backend.change_vt(vt),
+            Some(KeyAction::SwitchVt(_)) => {}
             Some(KeyAction::Relock) => self.spawn_lock(),
             Some(KeyAction::ToggleInhibit) => {
                 if let Some(i) = inhibitor {
@@ -636,7 +695,7 @@ impl Rot {
             &RelativeMotionEvent {
                 delta: event.delta(),
                 delta_unaccel: event.delta_unaccel(),
-                utime: event.time(),
+                time: event.time(),
             },
         );
         if locked {
@@ -658,7 +717,7 @@ impl Rot {
                 return;
             }
         }
-        self.pointer_moved(pos, new_under, event.time_msec());
+        self.pointer_moved(pos, new_under, event.time());
         // Activate a constraint the pointer just entered.
         if let Some((surface, loc)) = self.surface_under(pos) {
             with_pointer_constraint(&surface, &pointer, |c| {
@@ -685,14 +744,14 @@ impl Rot {
         let Some(bbox) = bbox else { return };
         let pos = event.position_transformed(bbox.size) + bbox.loc.to_f64();
         let under = self.surface_under(pos);
-        self.pointer_moved(pos, under, event.time_msec());
+        self.pointer_moved(pos, under, event.time());
     }
 
     fn pointer_moved(
         &mut self,
         pos: Point<f64, Logical>,
         under: Option<(WlSurface, Point<f64, Logical>)>,
-        time: u32,
+        time: InputTime,
     ) {
         let pointer = self.c.pointer.clone();
         pointer.motion(
@@ -807,7 +866,7 @@ impl Rot {
                 button,
                 state,
                 serial,
-                time: event.time_msec(),
+                time: event.time(),
             },
         );
         pointer.frame(self);
@@ -828,7 +887,7 @@ impl Rot {
             &MotionEvent {
                 location: pos,
                 serial: SERIAL_COUNTER.next_serial(),
-                time: 0,
+                time: InputTime::now(),
             },
         );
         pointer.frame(self);
@@ -847,7 +906,7 @@ impl Rot {
                 .unwrap_or_else(|| event.amount_v120(axis).unwrap_or(0.0) * 15.0 / 120.0)
         };
         let (h, v) = (amount(Axis::Horizontal), amount(Axis::Vertical));
-        let mut frame = AxisFrame::new(event.time_msec()).source(source);
+        let mut frame = AxisFrame::new(event.time()).source(source);
         if h != 0.0 {
             frame = frame.value(Axis::Horizontal, h);
             if let Some(d) = event.amount_v120(Axis::Horizontal) {
@@ -1112,4 +1171,18 @@ impl PointerGrab<Rot> for FloatGrab {
     }
 
     fn unset(&mut self, _data: &mut Rot) {}
+}
+
+/// The tablet axes that changed in this event.
+fn axis_frame<I: InputBackend, E: TabletToolEvent<I>>(e: &E) -> tablet::tool::AxisFrame {
+    tablet::tool::AxisFrame {
+        pressure: e.pressure_has_changed().then(|| e.pressure()),
+        distance: e.distance_has_changed().then(|| e.distance()),
+        tilt: e.tilt_has_changed().then(|| e.tilt()),
+        rotation: e.rotation_has_changed().then(|| e.rotation()),
+        slider: e.slider_has_changed().then(|| e.slider_position()),
+        wheel: e
+            .wheel_has_changed()
+            .then(|| (e.wheel_delta(), e.wheel_delta_discrete())),
+    }
 }

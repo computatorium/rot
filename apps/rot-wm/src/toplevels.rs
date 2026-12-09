@@ -213,7 +213,6 @@ impl ForeignToplevelListHandler for Rot {
         &mut self.c.toplevels.ext
     }
 }
-smithay::delegate_foreign_toplevel_list!(Rot);
 
 // ---- wlr-foreign-toplevel-management -------------------------------------
 
