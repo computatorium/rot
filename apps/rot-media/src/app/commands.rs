@@ -501,6 +501,7 @@ impl Media {
         }
         match c {
             "quit" | "close" => self.shutdown(ui),
+            "preferences" => self.preferences(ui, None),
             "help" => {
                 ui.open_dialog(rot_ui::standard::help_dialog("Media", crate::USAGE));
             }

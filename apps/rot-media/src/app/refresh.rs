@@ -3,7 +3,9 @@ use std::time::Duration;
 use rot_ui::{Tone, ToolItem, Ui};
 
 use super::{HideControls, Media, PAGES, Page, SEEK_MAX, VideoFailed};
-use crate::config;
+use crate::config::Config;
+use rot_core::config::LayerTexts;
+use rot_ui::standard::problem_line;
 use crate::library::album_key;
 use crate::menus;
 use crate::models::{clock, file_title};
@@ -23,23 +25,26 @@ impl Media {
     }
 
     pub(super) fn bind_keys(&mut self, ui: &mut Ui) {
-        let errors = rot_ui::bind_keys(ui, &self.cfg.keys, config::KEYS);
-        if !errors.is_empty() {
-            let msg = format!("{}: {}", config::FILE, errors.join("; "));
+        if let Some(msg) = problem_line(&self.component.bind(ui, &self.cfg.keys)) {
             self.problem(ui, msg);
         }
     }
 
-    pub(super) fn reload_config(&mut self, ui: &mut Ui) {
-        let (cfg, problem) = rot_ui::load_config(config::load, Some(self.cfg.clone()));
+    pub(super) fn preferences(&mut self, ui: &mut Ui, focus: Option<&str>) {
+        if let Some(e) = self.component.open_preferences(ui, focus) {
+            self.problem(ui, e);
+        }
+    }
+
+    pub(super) fn reload_config(&mut self, ui: &mut Ui, texts: &LayerTexts) {
+        let loaded = self.component.reload::<Config>(texts);
+        let player_changed = loaded.value.player != self.cfg.player;
+        let problem = problem_line(&loaded.problems);
+        self.cfg = loaded.value;
+        self.bind_keys(ui);
         if let Some(p) = problem {
             self.problem(ui, p);
-            return;
-        }
-        let player_changed = cfg.player != self.cfg.player;
-        self.cfg = cfg;
-        self.bind_keys(ui);
-        if player_changed {
+        } else if player_changed {
             self.say(ui, "Player settings apply the next time Media starts.");
         }
     }

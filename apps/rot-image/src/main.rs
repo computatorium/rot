@@ -12,16 +12,19 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::Result;
-use rot_ui::{Ui, WindowSpec};
+use rot_ui::WindowSpec;
+use rot_ui::standard;
 
 pub struct Start {
     pub paths: Vec<PathBuf>,
     pub fullscreen: bool,
     pub slideshow: bool,
+    pub preferences: Option<Option<String>>,
 }
 
 fn main() -> ExitCode {
-    let mut args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    let argv = standard::argv(std::env::args_os().skip(1));
+    let mut args: Vec<OsString> = argv.rest;
     if let Some(first) = args.first().and_then(|a| a.to_str()).map(str::to_string) {
         let rest: Vec<String> = args
             .iter()
@@ -36,6 +39,7 @@ fn main() -> ExitCode {
         paths: Vec::new(),
         fullscreen: false,
         slideshow: false,
+        preferences: argv.preferences,
     };
     for a in args.drain(..) {
         match a.to_str() {
@@ -62,16 +66,14 @@ fn main() -> ExitCode {
 }
 
 fn run(start: Start) -> Result<()> {
-    let cfg = config::load()?;
-    let tokens = rot_ui::theme::load_tokens_or_builtin();
+    let read = standard::Config::<config::Config>::start(config::SCHEMA, &[])?;
     rot_ui::set_icon_resolver(|name, px| rot_desktop::icons::lookup(name, px, 1));
-    let mut ui = Ui::new(&tokens);
-    let app = app::Viewer::build(&mut ui, cfg, start);
     rot_ui::check_display()?;
-    rot_ui::run(
-        WindowSpec::toplevel("Image", "org.rot.Image", 1100, 760),
-        ui,
-        app,
-    )?;
+    rot_ui::run(read, |ui, loaded, component| {
+        (
+            WindowSpec::toplevel("Image", "org.rot.Image", 1100, 760),
+            app::Viewer::build(ui, loaded, component, start),
+        )
+    })?;
     Ok(())
 }

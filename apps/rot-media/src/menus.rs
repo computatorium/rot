@@ -48,7 +48,6 @@ pub fn bar(recent: &[String]) -> MenuBar {
             ("&Subtitles".to_string(), subtitles(&Lists::default(), true)),
             ("&Video".to_string(), video(0, false, true, &[], 0)),
         ],
-        no_preferences: true,
         ..MenuSpec::default()
     })
 }
