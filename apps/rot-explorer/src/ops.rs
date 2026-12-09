@@ -471,11 +471,13 @@ impl<'a> Engine<'a> {
             return Ok(());
         };
         let mut dst = dst.to_path_buf();
+        let mut merged = false;
         if let Some(dm) = lstat(&dst) {
             let same = dm.dev() == m.dev() && dm.ino() == m.ino();
             if same {
                 dst = unique_sibling(&dst);
             } else if m.is_dir() && dm.is_dir() {
+                merged = true;
             } else {
                 match self.resolve(&Conflict {
                     incoming: side(src, &m),
@@ -537,7 +539,7 @@ impl<'a> Engine<'a> {
             self.fail(src, &"not a regular file, folder or link; not copied");
             return Ok(());
         }
-        if top {
+        if top && !merged {
             self.out.created.push(dst.clone());
         }
         self.item_done(&dst);
@@ -590,9 +592,6 @@ impl<'a> Engine<'a> {
                 }
                 if fs::remove_dir(src).is_ok() {
                     self.item_done(&dst);
-                }
-                if top {
-                    self.out.created.push(dst);
                 }
                 return Ok(());
             }

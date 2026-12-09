@@ -1,10 +1,10 @@
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
-use rot_base::round_step;
+use rot_base::{Lru, round_step};
 use rot_core::fmt;
 use rot_ui::standard::{Component, problem_line};
 use rot_ui::{
@@ -179,10 +179,9 @@ impl TreeCells for OutlineCells {
     }
 }
 
-#[derive(Default)]
 struct ThumbData {
     count: usize,
-    images: HashMap<usize, Image>,
+    images: Lru<usize, Image>,
     asked: RefCell<HashSet<usize>>,
     engine: Option<Handle>,
     edge: f32,
@@ -190,6 +189,18 @@ struct ThumbData {
 
 #[derive(Clone)]
 struct ThumbModel(Rc<RefCell<ThumbData>>);
+
+impl ThumbData {
+    fn new(edge: f32, budget: usize) -> ThumbData {
+        ThumbData {
+            count: 0,
+            images: Lru::new(budget),
+            asked: RefCell::new(HashSet::new()),
+            engine: None,
+            edge,
+        }
+    }
+}
 
 impl TableModel for ThumbModel {
     fn len(&self) -> usize {
@@ -205,7 +216,7 @@ impl TableModel for ThumbModel {
     }
 
     fn thumbnail(&self, row: usize) -> Option<Image> {
-        let d = self.0.borrow();
+        let mut d = self.0.borrow_mut();
         if let Some(i) = d.images.get(&row) {
             return Some(i.clone());
         }
@@ -503,10 +514,10 @@ impl Reader {
             ),
             Layout::default().grow(1.0),
         );
-        let thumbs = Rc::new(RefCell::new(ThumbData {
-            edge: m.icon_xl * 4.0,
-            ..ThumbData::default()
-        }));
+        let thumbs = Rc::new(RefCell::new(ThumbData::new(
+            m.icon_xl * 4.0,
+            cfg.cache_bytes(),
+        )));
         let grid = ui.add(
             side_tabs,
             IconGrid::new(ThumbModel(thumbs.clone()))
@@ -806,10 +817,10 @@ impl Reader {
         self.with_view(ui, View::close);
         {
             let mut t = self.thumbs.borrow_mut();
-            *t = ThumbData {
-                edge: t.edge,
-                ..ThumbData::default()
-            };
+            t.count = 0;
+            t.images.clear();
+            t.asked.borrow_mut().clear();
+            t.engine = None;
         }
         ui.update(self.tree, |t| t.update(|m| m.set_roots(&[])));
         ui.update(self.marks, |l| l.set_rows(Vec::new()));
@@ -886,7 +897,11 @@ impl Reader {
                 self.with_view(ui, |v| v.set_data(data));
             }
             Body::Thumb(page, img) => {
-                self.thumbs.borrow_mut().images.insert(page, img);
+                let cost = img.width() as usize * img.height() as usize * 4;
+                let mut t = self.thumbs.borrow_mut();
+                t.asked.borrow_mut().remove(&page);
+                t.images.insert(page, img, cost);
+                drop(t);
                 ui.update(self.grid, |g| {
                     g.update(|_| ());
                     Change::Paint
