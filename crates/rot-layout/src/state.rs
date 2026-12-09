@@ -1,6 +1,6 @@
 use std::ops::{BitAnd, BitOr, BitXor};
 
-use crate::floating::{Position, clamp_visible, place};
+use crate::floating::{Position, Snap, clamp_visible, place};
 use crate::geom::{Dir, Orient, Point, PxRect, Rect, snap};
 use crate::layout::{Frame, Layout, LayoutParams, cells};
 use crate::rules::{Rule, Subject, WindowKind, resolve};
@@ -10,6 +10,12 @@ use crate::{OutputId, WindowId};
 const MIN_VISIBLE: f64 = 32.0;
 
 const FULLSCREEN_Z: u64 = 1 << 62;
+
+const ABOVE_Z: u64 = 1 << 61;
+
+const MIN_SIZE: f64 = 48.0;
+
+const MIN_OPACITY: f32 = 0.1;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -178,6 +184,18 @@ pub struct Window {
 
     pub scratchpad: Option<String>,
 
+    pub above: bool,
+
+    pub maximized: bool,
+
+    pub minimized: Option<u64>,
+
+    pub no_border: bool,
+
+    pub opacity: f32,
+
+    pub home: Option<String>,
+
     pub app_id: String,
 
     pub title: String,
@@ -185,6 +203,7 @@ pub struct Window {
     pub kind: WindowKind,
 
     pub parent: Option<WindowId>,
+    desktop_hidden: bool,
     scratch_shown: bool,
     focus_serial: u64,
     stack_serial: u64,
@@ -192,7 +211,7 @@ pub struct Window {
 
 impl Window {
     fn tiled(&self) -> bool {
-        !self.floating && self.scratchpad.is_none()
+        !self.floating && self.scratchpad.is_none() && self.minimized.is_none()
     }
 
     pub fn scratchpad_shown(&self) -> bool {
@@ -215,6 +234,8 @@ pub struct Placement {
     pub floating: bool,
 
     pub fullscreen: bool,
+
+    pub maximized: bool,
 
     pub z: u64,
 }
@@ -367,6 +388,7 @@ impl State {
             visible: false,
             floating: !w.tiled(),
             fullscreen: w.fullscreen,
+            maximized: w.maximized,
             z: 0,
         };
         let Some(o) = w.output.and_then(|o| self.output(o)) else {
@@ -380,14 +402,23 @@ impl State {
             p.rect_px = to_px(o.geometry);
             p.visible = true;
             p.z = FULLSCREEN_Z + w.stack_serial;
+        } else if w.maximized {
+            p.rect = o.area;
+            p.rect_px = to_px(o.area);
+            p.visible = true;
+            p.z = self.layer_z(w);
         } else if !w.tiled() {
             let r = w.float_rect.unwrap_or_else(|| default_float(o.area, None));
             p.rect = clamp_visible(r, o.area, MIN_VISIBLE);
             p.rect_px = to_px(p.rect);
             p.visible = true;
-            p.z = 1 + w.stack_serial;
+            p.z = self.layer_z(w);
         }
         p
+    }
+
+    fn layer_z(&self, w: &Window) -> u64 {
+        1 + w.stack_serial + if w.above { ABOVE_Z } else { 0 }
     }
 
     fn tile(&self, o: &Output, out: &mut [Placement], index: &mut Option<Vec<(WindowId, usize)>>) {
@@ -396,7 +427,7 @@ impl State {
         let (gx, gy) = (o.geometry.x, o.geometry.y);
         let tiled = |w: &Window| w.output == Some(o.id) && w.tiled() && shown_on(w, o);
         let apply = |p: &mut Placement, r: Rect, px: PxRect, visible: bool| {
-            if !p.fullscreen {
+            if !p.fullscreen && !p.maximized {
                 p.rect = r.offset(gx, gy);
                 p.rect_px = px;
                 p.visible = visible;
@@ -479,7 +510,11 @@ impl State {
             primary: 0,
             tags: vec![TagState::default(); usize::from(self.tag_count)],
         });
-        for w in self.windows.iter_mut().filter(|w| w.output.is_none()) {
+        for w in self
+            .windows
+            .iter_mut()
+            .filter(|w| w.output.is_none() || w.home.as_deref() == Some(name))
+        {
             w.output = Some(id);
         }
         self.focused_output.get_or_insert(id);
@@ -684,6 +719,7 @@ impl State {
             }
             _ => None,
         };
+        let home = out.map(|o| o.name.clone());
         self.serial += 1;
         self.windows.push(Window {
             id,
@@ -693,13 +729,20 @@ impl State {
             float_rect,
             fullscreen: act.fullscreen.unwrap_or(false),
             urgent: false,
-            sticky: false,
+            sticky: act.sticky.unwrap_or(false),
             no_focus: act.no_focus.unwrap_or(false),
             scratchpad: scratch,
+            above: act.above.unwrap_or(false),
+            maximized: act.maximized.unwrap_or(false),
+            minimized: None,
+            no_border: act.no_border.unwrap_or(false),
+            opacity: act.opacity.map_or(1.0, |o| o.clamp(MIN_OPACITY, 1.0)),
+            home,
             app_id: props.app_id,
             title: props.title,
             kind: props.kind,
             parent: props.parent,
+            desktop_hidden: false,
             scratch_shown: false,
             focus_serial: 0,
             stack_serial: self.serial,
@@ -749,7 +792,7 @@ impl State {
         let (Some(from), Some(to)) = (self.window(id), self.output(output)) else {
             return false;
         };
-        let (to_area, to_tag) = (to.area, to.primary);
+        let (to_area, to_tag, to_name) = (to.area, to.primary, to.name.clone());
         let from_area = from.output.and_then(|o| self.output(o)).map(|o| o.area);
         let Some(w) = self.window_mut(id) else {
             return false;
@@ -758,6 +801,7 @@ impl State {
             *r = r.offset(to_area.x - fa.x, to_area.y - fa.y);
         }
         w.output = Some(output);
+        w.home = Some(to_name);
         w.tags = Tags::single(to_tag);
         self.sync_trees();
         true
@@ -814,6 +858,181 @@ impl State {
 
     pub fn set_title(&mut self, id: WindowId, title: &str) -> bool {
         self.with(id, |w| w.title = title.to_owned())
+    }
+
+    pub fn set_above(&mut self, id: WindowId, on: bool) -> bool {
+        self.with(id, |w| w.above = on)
+    }
+
+    pub fn set_maximized(&mut self, id: WindowId, on: bool) -> bool {
+        self.with(id, |w| w.maximized = on)
+    }
+
+    pub fn toggle_maximized(&mut self, id: WindowId) -> bool {
+        self.with(id, |w| w.maximized = !w.maximized)
+    }
+
+    pub fn set_no_border(&mut self, id: WindowId, on: bool) -> bool {
+        self.with(id, |w| w.no_border = on)
+    }
+
+    pub fn set_opacity(&mut self, id: WindowId, opacity: f32) -> bool {
+        self.with(id, |w| w.opacity = opacity.clamp(MIN_OPACITY, 1.0))
+    }
+
+    pub fn set_minimized(&mut self, id: WindowId, on: bool) -> bool {
+        self.serial += 1;
+        let serial = self.serial;
+        let ok = self.with(id, |w| {
+            w.minimized = on.then_some(serial);
+            w.desktop_hidden = false;
+        });
+        self.sync_trees();
+        ok
+    }
+
+    pub fn restore_last(&mut self) -> bool {
+        let last = self
+            .windows
+            .iter()
+            .filter_map(|w| w.minimized.map(|s| (s, w.id)))
+            .max()
+            .map(|(_, id)| id);
+        match last {
+            Some(id) => self.focus(id),
+            None => false,
+        }
+    }
+
+    pub fn show_desktop(&mut self) -> bool {
+        let Some(o) = self.current_output() else {
+            return false;
+        };
+        let Some(visible) = self.output(o).map(|out| out.visible) else {
+            return false;
+        };
+        self.serial += 1;
+        let serial = self.serial;
+        let on_output = |w: &Window| w.output == Some(o) && w.scratchpad.is_none();
+        let any_shown = self
+            .windows
+            .iter()
+            .any(|w| on_output(w) && w.minimized.is_none() && (w.sticky || w.tags.intersects(visible)));
+        for w in self.windows.iter_mut().filter(|w| on_output(w)) {
+            if any_shown {
+                if w.minimized.is_none() && (w.sticky || w.tags.intersects(visible)) {
+                    w.minimized = Some(serial);
+                    w.desktop_hidden = true;
+                }
+            } else if w.desktop_hidden {
+                w.minimized = None;
+                w.desktop_hidden = false;
+            }
+        }
+        self.sync_trees();
+        true
+    }
+
+    pub fn snap(&mut self, id: WindowId, region: Snap) -> bool {
+        let Some(area) = self
+            .window(id)
+            .and_then(|w| w.output)
+            .and_then(|o| self.output(o))
+            .map(|o| o.area)
+        else {
+            return false;
+        };
+        if region == Snap::Full {
+            return self.toggle_maximized(id);
+        }
+        let rect = if region == Snap::Center {
+            let size = self
+                .arrange()
+                .into_iter()
+                .find(|p| p.id == id && p.visible)
+                .map_or((area.w * 0.5, area.h * 0.5), |p| (p.rect.w, p.rect.h));
+            place(Position::Center, size, area, &[], None)
+        } else {
+            region.rect(area)
+        };
+        self.with(id, |w| {
+            w.maximized = false;
+            w.float_rect = Some(rect);
+        });
+        self.set_floating(id, true)
+    }
+
+    pub fn move_by(&mut self, id: WindowId, dx: f64, dy: f64) -> bool {
+        self.adjust_float(id, |r, _| r.offset(dx, dy))
+    }
+
+    pub fn resize_by(&mut self, id: WindowId, dw: f64, dh: f64) -> bool {
+        self.adjust_float(id, |r, area| {
+            Rect::new(
+                r.x,
+                r.y,
+                (r.w + dw).clamp(MIN_SIZE, area.w.max(MIN_SIZE)),
+                (r.h + dh).clamp(MIN_SIZE, area.h.max(MIN_SIZE)),
+            )
+        })
+    }
+
+    fn adjust_float(&mut self, id: WindowId, f: impl FnOnce(Rect, Rect) -> Rect) -> bool {
+        let Some(w) = self.window(id) else {
+            return false;
+        };
+        if w.tiled() || w.fullscreen || w.maximized {
+            return false;
+        }
+        let Some(area) = w.output.and_then(|o| self.output(o)).map(|o| o.area) else {
+            return false;
+        };
+        let cur = self
+            .arrange()
+            .into_iter()
+            .find(|p| p.id == id && p.visible)
+            .map(|p| p.rect);
+        let Some(cur) = cur else { return false };
+        self.move_floating(id, f(cur, area))
+    }
+
+    pub fn move_workspace(&mut self, from: OutputId, to: OutputId) -> bool {
+        if from == to {
+            return false;
+        }
+        let (Some(f), Some(t)) = (self.output(from), self.output(to)) else {
+            return false;
+        };
+        let (tag, fa, ta, name) = (f.primary, f.area, t.area, t.name.clone());
+        for w in self
+            .windows
+            .iter_mut()
+            .filter(|w| w.output == Some(from) && w.tags.contains(tag) && !w.sticky)
+        {
+            if let Some(r) = w.float_rect.as_mut() {
+                *r = r.offset(ta.x - fa.x, ta.y - fa.y);
+            }
+            w.output = Some(to);
+            w.home = Some(name.clone());
+        }
+        self.sync_trees();
+        self.view(to, Tags::single(tag));
+        true
+    }
+
+    pub fn focus_recent(&mut self) -> bool {
+        let Some(o) = self.current_output() else {
+            return false;
+        };
+        let cur = self.focused();
+        let next = self
+            .focus_history(o)
+            .into_iter()
+            .find(|&id| Some(id) != cur && self.window(id).is_some_and(|w| w.scratchpad.is_none()));
+        match next {
+            Some(id) => self.focus(id),
+            None => false,
+        }
     }
 
     fn with(&mut self, id: WindowId, f: impl FnOnce(&mut Window)) -> bool {
@@ -914,6 +1133,12 @@ impl State {
             return false;
         };
         let Some(o) = w.output else { return false };
+        if w.minimized.is_some() {
+            self.set_minimized(id, false);
+        }
+        let Some(w) = self.windows.get(i) else {
+            return false;
+        };
         if !self.shown(w) {
             if w.scratchpad.is_some() {
                 if let Some(w) = self.windows.get_mut(i) {
@@ -1127,7 +1352,9 @@ impl State {
 }
 
 fn shown_on(w: &Window, o: &Output) -> bool {
-    if w.scratchpad.is_some() {
+    if w.minimized.is_some() {
+        false
+    } else if w.scratchpad.is_some() {
         w.scratch_shown
     } else {
         w.sticky || w.tags.intersects(o.visible)

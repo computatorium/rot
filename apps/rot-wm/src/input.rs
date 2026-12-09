@@ -1,4 +1,4 @@
-use rot_layout::{Rect, WindowId};
+use rot_layout::{Rect, Snap, WindowId, snap_floating};
 use smithay::backend::input::{
     AbsolutePositionEvent, Axis, AxisSource, ButtonState, Device as _, DeviceCapability, Event,
     GestureBeginEvent, GestureEndEvent, GesturePinchUpdateEvent as GesturePinchUpdateEvent_,
@@ -31,6 +31,7 @@ use smithay::wayland::virtual_keyboard::{
 use tracing::warn;
 
 use crate::action::{Action, Mods, normalize};
+use crate::config::FocusPolicy;
 use crate::state::Rot;
 
 const BTN_LEFT: u32 = 0x110;
@@ -721,7 +722,11 @@ impl Rot {
                 .wm
                 .state
                 .window(id)
-                .is_some_and(|w| w.floating || w.scratchpad.is_some())
+                .is_some_and(|w| match self.c.config.raw.input.focus {
+                    FocusPolicy::Click => false,
+                    FocusPolicy::Floating => w.floating || w.scratchpad.is_some(),
+                    FocusPolicy::Sloppy => true,
+                })
             && self.c.wm.state.focused() != Some(id)
             && self.hit_is_window(pos)
         {
@@ -834,6 +839,23 @@ impl Rot {
             },
         );
         pointer.frame(self);
+    }
+
+    fn snap_move(&self, id: WindowId, r: Rect, reach: f64) -> Rect {
+        let st = &self.c.wm.state;
+        let area = st
+            .window(id)
+            .and_then(|w| w.output)
+            .and_then(|o| st.output(o))
+            .map(|o| o.area);
+        let mut targets: Vec<Rect> = st
+            .arrange()
+            .into_iter()
+            .filter(|p| p.visible && p.floating && p.id != id)
+            .map(|p| p.rect)
+            .collect();
+        targets.extend(area);
+        snap_floating(r, &targets, reach)
     }
 
     fn output_id_at(&self, pos: Point<f64, Logical>) -> Option<rot_layout::OutputId> {
@@ -986,10 +1008,14 @@ impl PointerGrab<Rot> for FloatGrab {
         event: &MotionEvent,
     ) {
         handle.motion(data, None, event);
-        let r = self.rect_for(event.location);
+        let mut r = self.rect_for(event.location);
         if data.c.wm.state.window(self.id).is_none() {
             handle.unset_grab(self, data, event.serial, event.time, true);
             return;
+        }
+        let reach = data.c.config.raw.general.snap_distance;
+        if self.resize.is_none() && reach > 0.0 {
+            r = data.snap_move(self.id, r, reach);
         }
         data.c.wm.state.move_floating(self.id, r);
         data.apply();
@@ -1106,7 +1132,28 @@ impl PointerGrab<Rot> for FloatGrab {
         &self.start
     }
 
-    fn unset(&mut self, _data: &mut Rot) {}
+    fn unset(&mut self, data: &mut Rot) {
+        let g = &data.c.config.raw.general;
+        if self.resize.is_some() || !g.edge_tile || g.snap_distance <= 0.0 {
+            return;
+        }
+        let reach = g.snap_distance;
+        let p = data.c.pointer.current_location();
+        let st = &data.c.wm.state;
+        let Some(area) = st
+            .window(self.id)
+            .and_then(|w| w.output)
+            .and_then(|o| st.output(o))
+            .map(|o| o.area)
+        else {
+            return;
+        };
+        let at = rot_layout::Point { x: p.x, y: p.y };
+        if let Some(region) = Snap::at_edge(at, area, reach) {
+            data.c.wm.state.snap(self.id, region);
+            data.apply();
+        }
+    }
 }
 
 fn clamp_to_outputs(

@@ -325,6 +325,20 @@ impl Rot {
         });
     }
 
+    fn set_maximized_from(&mut self, surface: &ToplevelSurface, on: bool) {
+        match self.toplevel_id(surface) {
+            Some(id) => {
+                self.c.wm.state.set_maximized(id, on);
+                self.apply();
+            }
+            None => {
+                if surface.is_initial_configure_sent() {
+                    surface.send_configure();
+                }
+            }
+        }
+    }
+
     fn toplevel_id(&self, t: &ToplevelSurface) -> Option<rot_layout::WindowId> {
         self.c.window_id(t.wl_surface())
     }
@@ -447,14 +461,17 @@ impl XdgShellHandler for Rot {
     }
 
     fn maximize_request(&mut self, surface: ToplevelSurface) {
-        if surface.is_initial_configure_sent() {
-            surface.send_configure();
-        }
+        self.set_maximized_from(&surface, true);
     }
 
     fn unmaximize_request(&mut self, surface: ToplevelSurface) {
-        if surface.is_initial_configure_sent() {
-            surface.send_configure();
+        self.set_maximized_from(&surface, false);
+    }
+
+    fn minimize_request(&mut self, surface: ToplevelSurface) {
+        if let Some(id) = self.toplevel_id(&surface) {
+            self.c.wm.state.set_minimized(id, true);
+            self.apply();
         }
     }
 

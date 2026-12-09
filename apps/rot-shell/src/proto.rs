@@ -5,6 +5,7 @@ use std::rc::Rc;
 use rot_ui::{Waker, Wire, WlState};
 use sctk::dispatch2::Dispatch2;
 use sctk::reexports::client::protocol::wl_output::WlOutput;
+use sctk::reexports::client::protocol::wl_seat::WlSeat;
 use sctk::reexports::client::{Connection, QueueHandle, WEnum};
 use sctk::reexports::protocols::ext::workspace::v1::client::{
     ext_workspace_group_handle_v1::{self as group, ExtWorkspaceGroupHandleV1},
@@ -43,6 +44,7 @@ pub struct Top {
     pub handle: ZwlrForeignToplevelHandleV1,
     pub title: String,
     pub activated: bool,
+    pub minimized: bool,
     pub outputs: Vec<WlOutput>,
 }
 
@@ -93,6 +95,13 @@ impl Live {
             .map(|t| t.title.clone())
     }
 
+    fn output_tops(&self, output: &WlOutput) -> Vec<&Top> {
+        self.tops
+            .iter()
+            .filter(|t| !t.title.is_empty() && t.outputs.contains(output))
+            .collect()
+    }
+
     pub fn activate_workspace(&self, h: &ExtWorkspaceHandleV1) {
         h.activate();
         if let Some(m) = &self.ws_mgr {
@@ -108,6 +117,15 @@ impl Live {
                 OutputView {
                     tags: self.output_workspaces(o).1,
                     title: self.focused_title(o),
+                    windows: self
+                        .output_tops(o)
+                        .into_iter()
+                        .map(|t| TaskWin {
+                            title: t.title.clone(),
+                            active: t.activated,
+                            minimized: t.minimized,
+                        })
+                        .collect(),
                 },
             );
         }
@@ -155,6 +173,22 @@ impl Tracker {
         let me = Rc::new(Tracker(RefCell::new(live)));
         wire.set_extra(me.clone());
         Some(me)
+    }
+
+    pub fn toggle_window(&self, output: &str, index: usize, seat: Option<&WlSeat>) {
+        let l = self.0.borrow();
+        let Some(o) = l.keys.iter().find(|(_, k)| k == output).map(|(o, _)| o) else {
+            return;
+        };
+        let Some(t) = l.output_tops(o).into_iter().nth(index) else {
+            return;
+        };
+        if t.activated && !t.minimized {
+            t.handle.set_minimized();
+        } else if let Some(seat) = seat {
+            t.handle.unset_minimized();
+            t.handle.activate(seat);
+        }
     }
 
     pub fn outputs_changed(&self, keys: Vec<(WlOutput, String)>) {
@@ -318,6 +352,7 @@ impl Dispatch2<ZwlrForeignToplevelManagerV1, WlState> for TopMgrData {
                 handle: toplevel,
                 title: String::new(),
                 activated: false,
+                minimized: false,
                 outputs: vec![],
             }),
             top_mgr::Event::Finished => {
@@ -358,11 +393,15 @@ impl Dispatch2<ZwlrForeignToplevelHandleV1, WlState> for TopData {
             top::Event::OutputEnter { output } => t.outputs.push(output),
             top::Event::OutputLeave { output } => t.outputs.retain(|o| o != &output),
             top::Event::State { state } => {
-                t.activated = state
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .any(|c| u32::from_ne_bytes(*c) == top::State::Activated as u32);
+                let has = |s: top::State| {
+                    state
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .any(|c| u32::from_ne_bytes(*c) == s as u32)
+                };
+                t.activated = has(top::State::Activated);
+                t.minimized = has(top::State::Minimized);
             }
             top::Event::Done => p.publish(),
             top::Event::Closed => {
@@ -379,6 +418,14 @@ impl Dispatch2<ZwlrForeignToplevelHandleV1, WlState> for TopData {
 pub struct OutputView {
     pub tags: Vec<Ws>,
     pub title: Option<String>,
+    pub windows: Vec<TaskWin>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskWin {
+    pub title: String,
+    pub active: bool,
+    pub minimized: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -389,6 +436,12 @@ pub struct Protos {
 impl Protos {
     pub fn tags(&self, output: &str) -> &[Ws] {
         self.outputs.get(output).map_or(&[], |o| o.tags.as_slice())
+    }
+
+    pub fn windows(&self, output: &str) -> &[TaskWin] {
+        self.outputs
+            .get(output)
+            .map_or(&[], |o| o.windows.as_slice())
     }
 
     pub fn title(&self, output: &str) -> Option<String> {

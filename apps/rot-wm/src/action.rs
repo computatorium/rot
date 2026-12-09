@@ -1,7 +1,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use rot_layout::{ContainerKind, Dir, Layout, LayoutMode, Orient, Side};
+use rot_layout::{ContainerKind, Dir, Layout, LayoutMode, Orient, Side, Snap};
 use xkbcommon::xkb::{self, Keysym};
 
 pub const MAX_TAGS: u8 = 32;
@@ -137,6 +137,17 @@ pub enum Action {
     ToggleFloating,
     ToggleFullscreen,
     ToggleSticky,
+    ToggleMaximized,
+    ToggleAbove,
+    Minimize,
+    Restore,
+    ShowDesktop,
+    Snap(Snap),
+    MoveBy(f64, f64),
+    ResizeBy(f64, f64),
+    Opacity(f32),
+    FocusRecent,
+    MoveWorkspaceToOutput(OutputTarget),
 
     ScratchpadToggle(String),
 
@@ -178,6 +189,17 @@ impl Action {
         "toggle_floating",
         "toggle_fullscreen",
         "toggle_sticky",
+        "maximize",
+        "toggle_above",
+        "minimize",
+        "restore",
+        "show_desktop",
+        "snap",
+        "move_by",
+        "resize_by",
+        "opacity",
+        "focus_recent",
+        "move_workspace_to_output",
         "scratchpad_toggle",
         "scratchpad_move",
         "mark",
@@ -217,6 +239,22 @@ fn parse_output(verb: &str, arg: Option<&str>) -> Result<OutputTarget, String> {
         Some("prev") => Ok(OutputTarget::Prev),
         Some(name) => Ok(OutputTarget::Named(name.to_owned())),
         None => Err(format!("{verb}: missing output (next, prev or a name)")),
+    }
+}
+
+fn pair(verb: &str, words: &[&str]) -> Result<(f64, f64), String> {
+    let bad = || format!("{verb}: expected two numbers, for example 32 0");
+    match words {
+        [a, b] => {
+            let x = a.parse::<f64>().map_err(|_| bad())?;
+            let y = b.parse::<f64>().map_err(|_| bad())?;
+            if x.is_finite() && y.is_finite() {
+                Ok((x, y))
+            } else {
+                Err(bad())
+            }
+        }
+        _ => Err(bad()),
     }
 }
 
@@ -380,6 +418,27 @@ impl FromStr for Action {
             "toggle_floating" => no_args(Action::ToggleFloating),
             "toggle_fullscreen" => no_args(Action::ToggleFullscreen),
             "toggle_sticky" => no_args(Action::ToggleSticky),
+            "maximize" => no_args(Action::ToggleMaximized),
+            "toggle_above" => no_args(Action::ToggleAbove),
+            "minimize" => no_args(Action::Minimize),
+            "restore" => no_args(Action::Restore),
+            "show_desktop" => no_args(Action::ShowDesktop),
+            "focus_recent" => no_args(Action::FocusRecent),
+            "snap" => one_arg(match arg.and_then(Snap::parse) {
+                Some(r) => Ok(Action::Snap(r)),
+                None => Err(format!("snap: expected one of: {}", Snap::NAMES.join(", "))),
+            }),
+            "move_by" => pair(verb, &words).map(|(x, y)| Action::MoveBy(x, y)),
+            "resize_by" => pair(verb, &words).map(|(x, y)| Action::ResizeBy(x, y)),
+            "opacity" => one_arg(match arg.map(|a| a.parse::<f32>()) {
+                Some(Ok(d)) if d.is_finite() && d.abs() <= 1.0 => Ok(Action::Opacity(d)),
+                _ => Err(format!(
+                    "opacity: expected a delta like +0.1 or -0.1, got {rest:?}"
+                )),
+            }),
+            "move_workspace_to_output" => {
+                one_arg(parse_output(verb, arg).map(Action::MoveWorkspaceToOutput))
+            }
             "scratchpad_toggle" => one_arg(name_arg(verb, arg).map(Action::ScratchpadToggle)),
             "scratchpad_move" => one_arg(name_arg(verb, arg).map(Action::ScratchpadMove)),
             "mark" => one_arg(name_arg(verb, arg).map(Action::Mark)),

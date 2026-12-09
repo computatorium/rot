@@ -103,3 +103,82 @@ pub fn snap_floating(r: Rect, targets: &[Rect], threshold: f64) -> Rect {
     );
     r.offset(dx, dy)
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Snap {
+    Left,
+    Right,
+    Top,
+    Bottom,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+    Center,
+    Full,
+}
+
+impl Snap {
+    pub const NAMES: &'static [&'static str] = &[
+        "left",
+        "right",
+        "top",
+        "bottom",
+        "top_left",
+        "top_right",
+        "bottom_left",
+        "bottom_right",
+        "center",
+        "full",
+    ];
+
+    pub fn parse(s: &str) -> Option<Snap> {
+        Some(match s {
+            "left" => Snap::Left,
+            "right" => Snap::Right,
+            "top" => Snap::Top,
+            "bottom" => Snap::Bottom,
+            "top_left" => Snap::TopLeft,
+            "top_right" => Snap::TopRight,
+            "bottom_left" => Snap::BottomLeft,
+            "bottom_right" => Snap::BottomRight,
+            "center" => Snap::Center,
+            "full" => Snap::Full,
+            _ => return None,
+        })
+    }
+
+    pub fn rect(self, area: Rect) -> Rect {
+        let (hw, hh) = (area.w / 2.0, area.h / 2.0);
+        let (mx, my) = (area.x + hw, area.y + hh);
+        match self {
+            Snap::Left => Rect::new(area.x, area.y, hw, area.h),
+            Snap::Right => Rect::new(mx, area.y, hw, area.h),
+            Snap::Top => Rect::new(area.x, area.y, area.w, hh),
+            Snap::Bottom => Rect::new(area.x, my, area.w, hh),
+            Snap::TopLeft => Rect::new(area.x, area.y, hw, hh),
+            Snap::TopRight => Rect::new(mx, area.y, hw, hh),
+            Snap::BottomLeft => Rect::new(area.x, my, hw, hh),
+            Snap::BottomRight => Rect::new(mx, my, hw, hh),
+            Snap::Center => Rect::new(area.x + area.w / 4.0, area.y + area.h / 4.0, hw, hh),
+            Snap::Full => area,
+        }
+    }
+
+    pub fn at_edge(p: Point, area: Rect, reach: f64) -> Option<Snap> {
+        let left = p.x <= area.x + reach;
+        let right = p.x >= area.right() - reach;
+        let top = p.y <= area.y + reach;
+        let bottom = p.y >= area.bottom() - reach;
+        match (left, right, top, bottom) {
+            (true, _, true, _) => Some(Snap::TopLeft),
+            (true, _, _, true) => Some(Snap::BottomLeft),
+            (_, true, true, _) => Some(Snap::TopRight),
+            (_, true, _, true) => Some(Snap::BottomRight),
+            (true, ..) => Some(Snap::Left),
+            (_, true, ..) => Some(Snap::Right),
+            (_, _, true, _) => Some(Snap::Full),
+            _ => None,
+        }
+    }
+}

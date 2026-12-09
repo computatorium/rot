@@ -1,6 +1,7 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
     Tags,
+    Tasks,
     Clock,
     Volume,
 
@@ -20,6 +21,7 @@ impl Target {
             Target::Volume => (2, 0),
             Target::Tray(i) => (3, i as u64 & VALUE_MASK),
             Target::Card(id) => (4, u64::from(id)),
+            Target::Tasks => (5, 0),
         };
         kind << KIND_SHIFT | value
     }
@@ -32,6 +34,7 @@ impl Target {
             2 => Some(Target::Volume),
             3 => usize::try_from(value).ok().map(Target::Tray),
             4 => u32::try_from(value).ok().map(Target::Card),
+            5 => Some(Target::Tasks),
             _ => None,
         }
     }

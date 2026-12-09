@@ -123,6 +123,16 @@ pub struct RuleActions {
     pub no_focus: Option<bool>,
 
     pub scratchpad: Option<String>,
+
+    pub above: Option<bool>,
+
+    pub sticky: Option<bool>,
+
+    pub maximized: Option<bool>,
+
+    pub no_border: Option<bool>,
+
+    pub opacity: Option<f32>,
 }
 
 impl RuleActions {
@@ -140,6 +150,11 @@ impl RuleActions {
         set(&mut self.fullscreen, &later.fullscreen);
         set(&mut self.no_focus, &later.no_focus);
         set(&mut self.scratchpad, &later.scratchpad);
+        set(&mut self.above, &later.above);
+        set(&mut self.sticky, &later.sticky);
+        set(&mut self.maximized, &later.maximized);
+        set(&mut self.no_border, &later.no_border);
+        set(&mut self.opacity, &later.opacity);
     }
 }
 

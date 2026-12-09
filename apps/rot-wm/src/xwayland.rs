@@ -623,11 +623,30 @@ impl XwmHandler for Rot {
     }
 
     fn maximize_request(&mut self, _xwm: XwmId, window: X11Surface) {
-        let _ = window.configure(None);
+        if let Some(id) = self.x11_window_id(&window) {
+            self.c.wm.state.set_maximized(id, true);
+            self.apply();
+        }
     }
 
     fn unmaximize_request(&mut self, _xwm: XwmId, window: X11Surface) {
-        let _ = window.configure(None);
+        if let Some(id) = self.x11_window_id(&window) {
+            self.c.wm.state.set_maximized(id, false);
+            self.apply();
+        }
+    }
+
+    fn minimize_request(&mut self, _xwm: XwmId, window: X11Surface) {
+        if let Some(id) = self.x11_window_id(&window) {
+            self.c.wm.state.set_minimized(id, true);
+            self.apply();
+        }
+    }
+
+    fn unminimize_request(&mut self, _xwm: XwmId, window: X11Surface) {
+        if let Some(id) = self.x11_window_id(&window) {
+            crate::toplevels::activate(self, id);
+        }
     }
 
     fn resize_request(&mut self, _xwm: XwmId, window: X11Surface, _button: u32, _edge: ResizeEdge) {

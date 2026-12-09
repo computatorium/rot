@@ -7,7 +7,7 @@ use rot_ui::{
 
 use crate::config::{self, Module};
 use crate::modules::{self, Level, TagState};
-use crate::proto::Protos;
+use crate::proto::{Protos, TaskWin};
 use crate::shell::Model;
 use crate::sys::{BatteryState, NetState};
 use crate::target::Target;
@@ -259,7 +259,56 @@ impl Tray {
     }
 }
 
+struct TaskButton {
+    id: Id<Button>,
+    title: String,
+    look: LookOverride,
+}
+
+struct Tasks {
+    area: Id<PointerArea>,
+    buttons: Vec<TaskButton>,
+}
+
+impl Tasks {
+    fn sync(&mut self, ui: &mut Ui, colors: &Roles, wins: &[TaskWin]) {
+        let same = self.buttons.len() == wins.len()
+            && self.buttons.iter().zip(wins).all(|(b, w)| b.title == w.title);
+        if !same {
+            for b in self.buttons.drain(..) {
+                ui.remove(b.id);
+            }
+            for w in wins {
+                let id = ui.add(
+                    self.area,
+                    Button::new(w.title.clone()).style(ButtonStyle::Compact),
+                    Layout::default().shrink(1.0),
+                );
+                self.buttons.push(TaskButton {
+                    id,
+                    title: w.title.clone(),
+                    look: LookOverride::default(),
+                });
+            }
+        }
+        for (b, w) in self.buttons.iter_mut().zip(wins) {
+            let look = if w.active && !w.minimized {
+                fill(colors.selection, colors.selection_text)
+            } else {
+                LookOverride::default()
+            };
+            if look != b.look {
+                ui.set_look(b.id, look.clone());
+                b.look = look;
+            }
+        }
+    }
+}
+
 pub struct Bar {
+    tasks: Option<Tasks>,
+    launcher: Option<Id<Button>>,
+    power: Option<Id<Button>>,
     tags: Option<Tags>,
     title: Option<Text>,
     clock: Option<Text>,
@@ -273,6 +322,10 @@ impl Bar {
     pub fn build(ui: &mut Ui, cfg: &config::Bar) -> Bar {
         let root = ui.root();
         ui.set_layout(root, Layout::column());
+        let bottom = cfg.position == config::Position::Bottom;
+        if bottom {
+            ui.add(root, Separator::horizontal(), Layout::default());
+        }
         let row = ui.add(
             root,
             Container::new(),
@@ -283,8 +336,13 @@ impl Bar {
             ])
             .grow(1.0),
         );
-        ui.add(root, Separator::horizontal(), Layout::default());
+        if !bottom {
+            ui.add(root, Separator::horizontal(), Layout::default());
+        }
         let mut bar = Bar {
+            tasks: None,
+            launcher: None,
+            power: None,
             tags: None,
             title: None,
             clock: None,
@@ -315,6 +373,27 @@ impl Bar {
                     buttons: Vec::new(),
                 });
             }
+            Module::Taskbar => {
+                let area = ui.add(group, PointerArea::new(Target::Tasks.tag()), stretched());
+                self.tasks = Some(Tasks {
+                    area,
+                    buttons: Vec::new(),
+                });
+            }
+            Module::Launcher => {
+                self.launcher = Some(ui.add(
+                    group,
+                    Button::new("Apps").style(ButtonStyle::Compact),
+                    Layout::default().shrink(0.0),
+                ));
+            }
+            Module::Power => {
+                self.power = Some(ui.add(
+                    group,
+                    Button::new("Power").style(ButtonStyle::Compact),
+                    Layout::default().shrink(0.0),
+                ));
+            }
             Module::Title => self.title = Some(Text::build(ui, group, None, true)),
             Module::Clock => {
                 self.clock = Some(Text::build(ui, group, Some(Target::Clock), false));
@@ -341,6 +420,10 @@ impl Bar {
         if let Some(tags) = &mut self.tags {
             let ws = d.output.map_or(&[][..], |o| d.protos.tags(o));
             tags.sync(ui, &colors, &modules::tags(ws));
+        }
+        if let Some(tasks) = &mut self.tasks {
+            let wins = d.output.map_or(&[][..], |o| d.protos.windows(o));
+            tasks.sync(ui, &colors, wins);
         }
         if let Some(t) = &mut self.title {
             let title = d
@@ -403,9 +486,26 @@ impl Bar {
             .map(|b| b.index)
     }
 
+    pub fn task_of(&self, w: WidgetId) -> Option<usize> {
+        self.tasks
+            .as_ref()?
+            .buttons
+            .iter()
+            .position(|b| b.id.id() == w)
+    }
+
+    pub fn is_launcher(&self, w: WidgetId) -> bool {
+        self.launcher.is_some_and(|b| b.id() == w)
+    }
+
+    pub fn power_button(&self, w: WidgetId) -> Option<WidgetId> {
+        self.power.map(|b| b.id()).filter(|b| *b == w)
+    }
+
     pub fn area(&self, t: Target) -> Option<WidgetId> {
         match t {
             Target::Tags => self.tags.as_ref().map(|t| t.area.id()),
+            Target::Tasks => self.tasks.as_ref().map(|t| t.area.id()),
             Target::Clock => self.clock.as_ref()?.area.map(|a| a.id()),
             Target::Volume => self.volume.as_ref()?.area.map(|a| a.id()),
             Target::Tray(i) => {
