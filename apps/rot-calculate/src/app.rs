@@ -1,0 +1,754 @@
+use rot_core::config::{LayerTexts, Loaded as ConfigLoaded};
+use rot_ui::standard::{Component, about_dialog, help_dialog, problem_line};
+use rot_ui::{
+    Align, App, Button, ClipData, Container, Direction, Event, Id, JobFailed, Layout, List,
+    ListRow, MenuBar, MenuItem, MenuSpec, Message, Separator, Space, SplitPane, StatusBar,
+    TEXT_MIMES, TextArea, Tone, Track, Ui, Waker, WidgetId, standard_menu_bar,
+};
+
+use crate::config::{Calc, Config, Mode};
+use crate::engine::{Engine, Opts, Outcome};
+use crate::highlight::Highlight;
+use crate::keypad::{self, Act};
+use crate::rates::{Fetched, Rates};
+use crate::store;
+
+enum Cell {
+    Blank,
+    Note,
+    Ok {
+        shown: String,
+        bases: Option<String>,
+    },
+    Err(String),
+}
+
+pub struct Calculator {
+    cfg: Config,
+    calc: Calc,
+    mode: Mode,
+    component: Component,
+    engine: Engine,
+    rates: Option<Rates>,
+    editor: Id<TextArea>,
+    history: Id<List>,
+    split: Id<SplitPane>,
+    status: Id<StatusBar>,
+    menu: Id<MenuBar>,
+    pads: Vec<(Mode, Id<Container>)>,
+    keys: Vec<(WidgetId, Act)>,
+    cells: Vec<Cell>,
+    lines: Vec<String>,
+    entries: Vec<(String, String)>,
+    last_count: usize,
+    waker: Option<Waker>,
+    fetching: bool,
+    preferences: Option<Option<String>>,
+}
+
+fn radio(label: &str, command: &str, group: u16, on: bool) -> MenuItem {
+    MenuItem::new(label, command).radio(group, on)
+}
+
+fn menu_bar(calc: &Calc, mode: Mode) -> MenuBar {
+    let item = |label: &str, command: &str| MenuItem::new(label, command);
+    let sep = MenuItem::separator;
+    let mut view = vec![
+        MenuItem::new("&Keypad", "keypad").checkable(calc.keypad),
+        MenuItem::new("&History", "history").checkable(calc.history),
+        sep(),
+    ];
+    for m in Mode::ALL {
+        view.push(radio(
+            &format!("{} mode", m.label()),
+            &format!("mode_{}", m.key()),
+            1,
+            m == mode,
+        ));
+    }
+    view.push(sep());
+    for (label, key) in [
+        ("Degrees", "degrees"),
+        ("Radians", "radians"),
+        ("Gradians", "gradians"),
+    ] {
+        view.push(radio(label, &format!("angle_{key}"), 2, calc.angle == key));
+    }
+    view.push(sep());
+    for (label, key) in [
+        ("Decimal results", "dec"),
+        ("Hexadecimal results", "hex"),
+        ("Octal results", "oct"),
+        ("Binary results", "bin"),
+    ] {
+        view.push(radio(label, &format!("base_{key}"), 3, calc.base == key));
+    }
+    view.push(sep());
+    for bits in ["8", "16", "32", "64"] {
+        view.push(radio(
+            &format!("{bits}-bit words"),
+            &format!("word_{bits}"),
+            4,
+            calc.word_size == bits,
+        ));
+    }
+    view.push(MenuItem::new("Signed integers", "signed").checkable(calc.signed));
+    view.push(sep());
+    for (label, key) in [
+        ("Automatic notation", "auto"),
+        ("Scientific notation", "scientific"),
+        ("Engineering notation", "engineering"),
+    ] {
+        view.push(radio(
+            label,
+            &format!("notation_{key}"),
+            5,
+            calc.notation == key,
+        ));
+    }
+    view.push(sep());
+    view.push(item("Clear Histor&y", "clear_history"));
+    standard_menu_bar(MenuSpec {
+        file: vec![item("&New", "new")],
+        edit: vec![
+            item("&Undo", "undo"),
+            item("&Redo", "redo"),
+            sep(),
+            item("Cu&t", "cut"),
+            item("&Copy", "copy"),
+            item("&Paste", "paste"),
+            item("Select &All", "select_all"),
+            sep(),
+            item("Copy &Result", "copy_result"),
+            item("&Duplicate Line", "duplicate_line"),
+            item("Dele&te Line", "delete_line"),
+            item("Move Line &Up", "move_line_up"),
+            item("Move Line Do&wn", "move_line_down"),
+            item("&Join Lines", "join_lines"),
+            sep(),
+            item("Complete &Name", "complete"),
+        ],
+        view,
+        menus: vec![(
+            "&Tools".to_string(),
+            vec![item("&Update Exchange Rates", "update_rates")],
+        )],
+        ..MenuSpec::default()
+    })
+}
+
+impl Calculator {
+    pub fn build(
+        ui: &mut Ui,
+        loaded: ConfigLoaded<Config>,
+        component: Component,
+        preferences: Option<Option<String>>,
+    ) -> Calculator {
+        let problem = problem_line(&loaded.problems);
+        let cfg = loaded.value;
+        let calc = cfg.calc.clone();
+        let mode = Mode::parse(&calc.mode);
+        let rates = Rates::load();
+        let engine = match Engine::new(calc.opts(mode), calc.precision(), rates.as_ref()) {
+            Ok(e) => e,
+            Err(e) => {
+                eprintln!("rot-calculate: {e}");
+                std::process::exit(1);
+            }
+        };
+        let root = ui.root();
+        ui.set_layout(root, Layout::column().align(Align::Stretch));
+        let menu = ui.add(root, menu_bar(&calc, mode), Layout::default());
+        ui.add(root, Separator::horizontal(), Layout::default());
+        let m = ui.theme().metrics;
+        let split = ui.add(
+            root,
+            SplitPane::new(Direction::Row)
+                .position(m.sidebar_w)
+                .min(m.sidebar_w / 2.0, m.dialog_narrow)
+                .collapsed(!calc.history),
+            Layout::default().grow(1.0),
+        );
+        let history = ui.add(
+            split,
+            List::new(Vec::new()).activate_on_click(true),
+            Layout::default().grow(1.0),
+        );
+        let main = ui.add(
+            split,
+            Container::new(),
+            Layout::column().align(Align::Stretch).grow(1.0),
+        );
+        let editor = ui.add(
+            main,
+            TextArea::new()
+                .mono(true)
+                .wrap(true)
+                .line_numbers(false)
+                .highlight_line(false)
+                .label("Expressions"),
+            Layout::default().grow(1.0),
+        );
+        let mut pads = Vec::new();
+        let mut keys = Vec::new();
+        for pad_mode in Mode::ALL {
+            let tracks = [Track::Fr(1.0); keypad::COLUMNS];
+            let pad = ui.add(
+                main,
+                Container::new(),
+                Layout::grid_cols(&tracks).gap(Space::Xs).pad(Space::Sm),
+            );
+            for key in keypad::keys(pad_mode) {
+                let b = ui.add(pad, Button::new(key.label), Layout::default());
+                keys.push((b.id(), key.act));
+            }
+            ui.set_hidden(pad, !(calc.keypad && pad_mode == mode));
+            pads.push((pad_mode, pad));
+        }
+        let status = ui.add(root, StatusBar::new(), Layout::default());
+        ui.set_focus(Some(editor.id()));
+        let sheet = store::load_sheet();
+        ui.update(editor, |t| {
+            t.set_text(&sheet);
+            t.set_highlighter(Some(Box::new(Highlight)))
+        });
+        let mut c = Calculator {
+            cfg,
+            calc,
+            mode,
+            component,
+            engine,
+            rates,
+            editor,
+            history,
+            split,
+            status,
+            menu,
+            pads,
+            keys,
+            cells: Vec::new(),
+            lines: Vec::new(),
+            entries: store::load_history(),
+            last_count: 0,
+            waker: None,
+            fetching: false,
+            preferences,
+        };
+        c.bind_keys(ui);
+        c.fill_history(ui);
+        c.evaluate(ui);
+        c.sync_fields(ui);
+        if let Some(p) = problem {
+            c.problem(ui, p);
+        }
+        c
+    }
+
+    fn bind_keys(&mut self, ui: &mut Ui) {
+        if let Some(msg) = problem_line(&self.component.bind(ui, &self.cfg.keys)) {
+            self.problem(ui, msg);
+        }
+    }
+
+    fn say(&mut self, ui: &mut Ui, text: impl Into<String>) {
+        let t = text.into();
+        ui.update(self.status, |s| s.set_message(t, Tone::Normal));
+    }
+
+    fn problem(&mut self, ui: &mut Ui, text: impl Into<String>) {
+        let t = text.into();
+        ui.update(self.status, |s| s.set_message(t, Tone::Urgent));
+    }
+
+    fn with_text<R>(&self, ui: &mut Ui, f: impl FnOnce(&mut TextArea) -> R) -> Option<R> {
+        ui.get_mut(self.editor).map(f)
+    }
+
+    fn sync_opts(&mut self) {
+        let o: Opts = self.calc.opts(self.mode);
+        self.engine.digits = o.digits;
+        self.engine.opts = o;
+    }
+
+    fn rebuild(&mut self, ui: &mut Ui) {
+        match Engine::new(
+            self.calc.opts(self.mode),
+            self.calc.precision(),
+            self.rates.as_ref(),
+        ) {
+            Ok(e) => self.engine = e,
+            Err(e) => self.problem(ui, e),
+        }
+        self.evaluate(ui);
+        self.sync_fields(ui);
+    }
+
+    fn evaluate(&mut self, ui: &mut Ui) {
+        let text = ui.get(self.editor).map(TextArea::text).unwrap_or_default();
+        self.engine.reset();
+        let mut cells = Vec::new();
+        let mut notes = Vec::new();
+        let mut lines = Vec::new();
+        for (i, line) in text.split('\n').enumerate() {
+            lines.push(line.to_string());
+            let cell = match self.engine.run(line) {
+                Outcome::Empty => Cell::Blank,
+                Outcome::Defined(label) => {
+                    notes.push((i, label, Tone::Muted));
+                    Cell::Note
+                }
+                Outcome::Error(e) => {
+                    notes.push((i, e.clone(), Tone::Urgent));
+                    Cell::Err(e)
+                }
+                Outcome::Value(a) => match self.engine.show(&a) {
+                    Ok(shown) => {
+                        notes.push((i, shown.clone(), Tone::Normal));
+                        let bases = if self.mode == Mode::Programmer {
+                            self.engine.bases(&a)
+                        } else {
+                            None
+                        };
+                        Cell::Ok { shown, bases }
+                    }
+                    Err(e) => {
+                        notes.push((i, e.clone(), Tone::Urgent));
+                        Cell::Err(e)
+                    }
+                },
+            };
+            cells.push(cell);
+        }
+        self.cells = cells;
+        self.lines = lines;
+        ui.update(self.editor, |t| t.set_annotations(notes));
+        self.refresh_status(ui);
+    }
+
+    fn caret_line(&self, ui: &Ui) -> usize {
+        ui.get(self.editor).map_or(0, |t| t.line_col().0)
+    }
+
+    fn refresh_status(&mut self, ui: &mut Ui) {
+        let line = self.caret_line(ui);
+        match self.cells.get(line) {
+            Some(Cell::Err(e)) => {
+                let e = e.clone();
+                self.problem(ui, e);
+            }
+            Some(Cell::Ok { bases: Some(b), .. }) => {
+                let b = b.clone();
+                self.say(ui, b);
+            }
+            _ => {
+                ui.update(self.status, |s| s.clear_message());
+            }
+        }
+    }
+
+    fn sync_fields(&mut self, ui: &mut Ui) {
+        let angle = match self.calc.angle.as_str() {
+            "radians" => "RAD",
+            "gradians" => "GRAD",
+            _ => "DEG",
+        };
+        let mode = if self.mode == Mode::Programmer {
+            format!(
+                "{} \u{b7} {}-bit {}",
+                self.mode.label(),
+                self.calc.word_size,
+                if self.calc.signed {
+                    "signed"
+                } else {
+                    "unsigned"
+                }
+            )
+        } else {
+            format!("{} \u{b7} {angle}", self.mode.label())
+        };
+        let rates = match &self.rates {
+            Some(r) => format!("Exchange rates of {}", r.date),
+            None => "No exchange rates".to_string(),
+        };
+        ui.update(self.status, |s| {
+            let a = s.set_field("mode", mode);
+            let b = s.set_field("rates", rates);
+            a | b
+        });
+        let (calc, mode) = (self.calc.clone(), self.mode);
+        ui.update(self.menu, |m| {
+            let mut ch = m.set_checked("keypad", calc.keypad);
+            ch |= m.set_checked("history", calc.history);
+            ch |= m.set_checked("signed", calc.signed);
+            for md in Mode::ALL {
+                ch |= m.set_checked(&format!("mode_{}", md.key()), md == mode);
+            }
+            for k in ["degrees", "radians", "gradians"] {
+                ch |= m.set_checked(&format!("angle_{k}"), calc.angle == k);
+            }
+            for k in ["dec", "hex", "oct", "bin"] {
+                ch |= m.set_checked(&format!("base_{k}"), calc.base == k);
+            }
+            for k in ["8", "16", "32", "64"] {
+                ch |= m.set_checked(&format!("word_{k}"), calc.word_size == k);
+            }
+            for k in ["auto", "scientific", "engineering"] {
+                ch |= m.set_checked(&format!("notation_{k}"), calc.notation == k);
+            }
+            ch
+        });
+        self.show_pads(ui);
+    }
+
+    fn show_pads(&mut self, ui: &mut Ui) {
+        for (m, pad) in self.pads.clone() {
+            ui.set_hidden(pad, !(self.calc.keypad && m == self.mode));
+        }
+        let collapsed = !self.calc.history;
+        ui.update(self.split, |s| s.set_collapsed(collapsed));
+    }
+
+    fn fill_history(&mut self, ui: &mut Ui) {
+        self.entries.truncate(self.calc.history_max);
+        let rows: Vec<ListRow> = self
+            .entries
+            .iter()
+            .map(|(e, r)| ListRow::new(e.clone()).detail(r.clone()))
+            .collect();
+        ui.update(self.history, |l| l.set_rows(rows));
+    }
+
+    fn commit(&mut self, ui: &mut Ui, line: usize) {
+        let (Some(Cell::Ok { shown, .. }), Some(expr)) =
+            (self.cells.get(line), self.lines.get(line))
+        else {
+            return;
+        };
+        let entry = (expr.trim().to_string(), shown.clone());
+        if entry.0.is_empty() || self.entries.first() == Some(&entry) {
+            return;
+        }
+        self.entries.insert(0, entry);
+        self.fill_history(ui);
+        if let Err(e) = store::save_history(&self.entries) {
+            self.problem(ui, format!("{e:#}"));
+        }
+    }
+
+    fn edited(&mut self, ui: &mut Ui) {
+        self.evaluate(ui);
+        let (count, line) = ui
+            .get(self.editor)
+            .map_or((0, 0), |t| (t.line_count(), t.line_col().0));
+        if count == self.last_count + 1 && line > 0 {
+            self.commit(ui, line - 1);
+        }
+        self.last_count = count;
+    }
+
+    fn edit(&mut self, ui: &mut Ui, f: impl FnOnce(&mut TextArea) -> bool) {
+        if self.with_text(ui, f).unwrap_or(false) {
+            self.edited(ui);
+        }
+    }
+
+    fn insert(&mut self, ui: &mut Ui, s: &str) {
+        self.edit(ui, |t| {
+            let r = t.selection();
+            let at = r.start.min(r.end);
+            t.edit(r, s);
+            t.select(at + s.len()..at + s.len());
+            true
+        });
+    }
+
+    fn press(&mut self, ui: &mut Ui, act: Act) {
+        match act {
+            Act::Insert(s) => self.insert(ui, s),
+            Act::Clear => self.clear(ui),
+            Act::Back => self.edit(ui, |t| {
+                let r = t.selection();
+                if !r.is_empty() {
+                    t.edit(r, "");
+                    return true;
+                }
+                let c = t.caret();
+                let w = t
+                    .text()
+                    .get(..c)
+                    .and_then(|s| s.chars().last())
+                    .map_or(0, char::len_utf8);
+                if w == 0 {
+                    return false;
+                }
+                t.edit(c - w..c, "");
+                true
+            }),
+            Act::Enter => self.edit(ui, |t| {
+                let text = t.text();
+                let c = t.caret().min(text.len());
+                let end = text
+                    .get(c..)
+                    .and_then(|s| s.find('\n'))
+                    .map_or(text.len(), |p| c + p);
+                t.edit(end..end, "\n");
+                t.select(end + 1..end + 1);
+                true
+            }),
+        }
+        ui.set_focus(Some(self.editor.id()));
+    }
+
+    fn clear(&mut self, ui: &mut Ui) {
+        self.edit(ui, |t| t.set_text(""));
+    }
+
+    fn copy_result(&mut self, ui: &mut Ui) {
+        let line = self.caret_line(ui);
+        match self.cells.get(line) {
+            Some(Cell::Ok { shown, .. }) => {
+                let s = shown.clone();
+                ui.set_clipboard(ClipData::text(s));
+                self.say(ui, "Result copied.");
+            }
+            _ => self.say(ui, "This line has no result."),
+        }
+    }
+
+    fn copy(&mut self, ui: &mut Ui, cut: bool) {
+        let sel = self
+            .with_text(ui, |t| (t.selection(), t.selected_text()))
+            .filter(|(r, _)| !r.is_empty());
+        match sel {
+            Some((r, text)) => {
+                ui.set_clipboard(ClipData::text(text));
+                if cut {
+                    self.edit(ui, |t| {
+                        t.edit(r, "");
+                        true
+                    });
+                }
+            }
+            None if !cut => self.copy_result(ui),
+            None => {}
+        }
+    }
+
+    fn complete(&mut self, ui: &mut Ui) {
+        let items = self.engine.names();
+        let spec = self.with_text(ui, |t| t.complete(items)).flatten();
+        match spec {
+            Some(s) => ui.open_popup(self.editor, s),
+            None => self.say(ui, "No completions."),
+        }
+    }
+
+    fn update_rates(&mut self, ui: &mut Ui) {
+        if self.fetching {
+            return;
+        }
+        let Some(w) = &self.waker else { return };
+        match w.spawn_job("calc-rates", Rates::fetch) {
+            Ok(()) => {
+                self.fetching = true;
+                self.say(ui, "Fetching exchange rates\u{2026}");
+            }
+            Err(e) => self.problem(ui, format!("cannot fetch exchange rates: {e}")),
+        }
+    }
+
+    fn fetched(&mut self, ui: &mut Ui, f: Fetched) {
+        self.fetching = false;
+        match f.0 {
+            Ok(r) => {
+                let date = r.date.clone();
+                self.rates = Some(r);
+                self.rebuild(ui);
+                self.say(ui, format!("Exchange rates of {date}."));
+            }
+            Err(e) => self.problem(ui, e),
+        }
+    }
+
+    fn set_mode(&mut self, ui: &mut Ui, mode: Mode) {
+        self.mode = mode;
+        self.sync_opts();
+        self.evaluate(ui);
+        self.sync_fields(ui);
+    }
+
+    fn setting(&mut self, ui: &mut Ui, c: &str) -> bool {
+        let Some((kind, value)) = c.split_once('_') else {
+            return false;
+        };
+        match kind {
+            "mode" => self.set_mode(ui, Mode::parse(value)),
+            "angle" => self.calc.angle = value.into(),
+            "base" => self.calc.base = value.into(),
+            "word" => self.calc.word_size = value.into(),
+            "notation" => self.calc.notation = value.into(),
+            _ => return false,
+        }
+        if kind != "mode" {
+            self.sync_opts();
+            self.evaluate(ui);
+            self.sync_fields(ui);
+        }
+        true
+    }
+
+    fn command(&mut self, ui: &mut Ui, c: &str) {
+        match c {
+            "quit" | "close" => {
+                self.save(ui);
+                ui.quit();
+            }
+            "help" => {
+                ui.open_dialog(help_dialog("Calculate", crate::USAGE));
+            }
+            "about" => {
+                ui.open_dialog(about_dialog(
+                    "Rot Calculate",
+                    env!("CARGO_PKG_VERSION"),
+                    "A calculator with units, currencies, variables and history.",
+                ));
+            }
+            "preferences" => self.open_preferences(ui, None),
+            "new" => self.clear(ui),
+            "refresh" => self.evaluate(ui),
+            "undo" => self.edit(ui, TextArea::undo),
+            "redo" => self.edit(ui, TextArea::redo),
+            "cut" => self.copy(ui, true),
+            "copy" => self.copy(ui, false),
+            "paste" => ui.paste_as(self.editor, &TEXT_MIMES),
+            "select_all" => {
+                self.with_text(ui, |t| {
+                    let n = t.len();
+                    t.select(0..n)
+                });
+            }
+            "copy_result" => self.copy_result(ui),
+            "duplicate_line" => self.edit(ui, TextArea::duplicate_lines),
+            "delete_line" => self.edit(ui, TextArea::delete_lines),
+            "move_line_up" => self.edit(ui, |t| t.move_lines(false)),
+            "move_line_down" => self.edit(ui, |t| t.move_lines(true)),
+            "join_lines" => self.edit(ui, TextArea::join_lines),
+            "complete" => self.complete(ui),
+            "keypad" => {
+                self.calc.keypad = !self.calc.keypad;
+                self.sync_fields(ui);
+            }
+            "history" => {
+                self.calc.history = !self.calc.history;
+                self.sync_fields(ui);
+            }
+            "signed" => {
+                self.calc.signed = !self.calc.signed;
+                self.sync_opts();
+                self.evaluate(ui);
+                self.sync_fields(ui);
+            }
+            "clear_history" => {
+                self.entries.clear();
+                self.fill_history(ui);
+                if let Err(e) = store::save_history(&self.entries) {
+                    self.problem(ui, format!("{e:#}"));
+                }
+            }
+            "update_rates" => self.update_rates(ui),
+            other => {
+                self.setting(ui, other);
+            }
+        }
+    }
+
+    fn open_preferences(&mut self, ui: &mut Ui, focus: Option<&str>) {
+        if let Some(e) = self.component.open_preferences(ui, focus) {
+            self.problem(ui, e);
+        }
+    }
+
+    fn save(&mut self, ui: &mut Ui) {
+        let text = ui.get(self.editor).map(TextArea::text).unwrap_or_default();
+        if let Err(e) = store::save_sheet(&text) {
+            self.problem(ui, format!("{e:#}"));
+        }
+    }
+
+    fn reuse(&mut self, ui: &mut Ui, row: usize) {
+        let Some((expr, _)) = self.entries.get(row).cloned() else {
+            return;
+        };
+        self.edit(ui, |t| {
+            let text = t.text();
+            let blank_tail = text.is_empty() || text.ends_with('\n');
+            let add = if blank_tail {
+                expr.clone()
+            } else {
+                format!("\n{expr}")
+            };
+            let end = text.len();
+            t.edit(end..end, &add);
+            t.select(end + add.len()..end + add.len());
+            true
+        });
+        ui.set_focus(Some(self.editor.id()));
+    }
+
+    fn config_reloaded(&mut self, ui: &mut Ui, texts: &LayerTexts) {
+        let loaded = self.component.reload::<Config>(texts);
+        let problem = problem_line(&loaded.problems);
+        self.cfg = loaded.value;
+        self.calc = self.cfg.calc.clone();
+        self.mode = Mode::parse(&self.calc.mode);
+        self.bind_keys(ui);
+        self.fill_history(ui);
+        self.rebuild(ui);
+        if let Some(p) = problem {
+            self.problem(ui, p);
+        }
+    }
+}
+
+impl App for Calculator {
+    fn start(&mut self, ui: &mut Ui, waker: Waker) {
+        self.waker = Some(waker);
+        if let Some(focus) = self.preferences.take() {
+            self.open_preferences(ui, focus.as_deref());
+        }
+    }
+
+    fn message(&mut self, ui: &mut Ui, msg: Message) {
+        let msg = match msg.downcast::<Fetched>() {
+            Ok(f) => return self.fetched(ui, *f),
+            Err(m) => m,
+        };
+        if let Ok(f) = msg.downcast::<JobFailed>() {
+            self.fetching = false;
+            self.problem(ui, f.to_string());
+        }
+    }
+
+    fn config_changed(&mut self, ui: &mut Ui, texts: LayerTexts) {
+        if self.component.owns(&texts) {
+            self.config_reloaded(ui, &texts);
+        }
+    }
+
+    fn event(&mut self, ui: &mut Ui, e: Event) {
+        match e {
+            Event::CloseRequested => self.command(ui, "quit"),
+            Event::Command(c) => self.command(ui, &c),
+            Event::Changed(w) if w == self.editor => self.edited(ui),
+            Event::SelectionChanged(w, _) if w == self.editor => self.refresh_status(ui),
+            Event::Activated(w, row) if w == self.history => self.reuse(ui, row),
+            Event::Clicked(w) => {
+                if let Some((_, act)) = self.keys.iter().find(|(k, _)| *k == w) {
+                    let act = *act;
+                    self.press(ui, act);
+                }
+            }
+            _ => {}
+        }
+    }
+}

@@ -1,0 +1,228 @@
+component = "calculate"
+schema = 1
+title = "Calculator"
+app = "rot-calculate"
+include = ["standard"]
+
+[[group]]
+id = "mode"
+title = "Mode"
+
+[[group]]
+id = "numbers"
+title = "Numbers"
+
+[[group]]
+id = "layout"
+title = "Layout"
+
+[[key]]
+path = "calc.mode"
+group = "mode"
+type = "choice"
+choices = [["basic", "Basic"], ["scientific", "Scientific"], ["programmer", "Programmer"], ["financial", "Financial"]]
+default = "basic"
+label = "Mode"
+help = "The keypad and functions offered when the calculator opens."
+
+[[key]]
+path = "calc.angle"
+group = "mode"
+type = "choice"
+choices = [["degrees", "Degrees"], ["radians", "Radians"], ["gradians", "Gradians"]]
+default = "degrees"
+label = "Angle unit"
+help = "The unit trigonometric functions use for plain numbers."
+
+[[key]]
+path = "calc.base"
+group = "mode"
+type = "choice"
+choices = [["dec", "Decimal"], ["hex", "Hexadecimal"], ["oct", "Octal"], ["bin", "Binary"]]
+default = "dec"
+label = "Result base"
+help = "The base integer results are written in."
+
+[[key]]
+path = "calc.word_size"
+group = "mode"
+type = "choice"
+choices = [["8", "8 bits"], ["16", "16 bits"], ["32", "32 bits"], ["64", "64 bits"]]
+default = "64"
+label = "Word size"
+help = "The width in bits that bitwise operations and base conversions wrap to."
+
+[[key]]
+path = "calc.signed"
+group = "mode"
+type = "bool"
+default = true
+label = "Signed integers"
+help = "Treat integers as two's complement signed values."
+
+[[key]]
+path = "calc.digits"
+group = "numbers"
+type = "int"
+min = 3
+max = 1000
+default = 12
+label = "Digits shown"
+help = "How many significant digits a result shows."
+
+[[key]]
+path = "calc.precision"
+group = "numbers"
+type = "int"
+min = 15
+max = 1100
+default = 60
+label = "Working precision"
+help = "How many significant digits calculations keep. Must be at least 4 more than the digits shown."
+
+[[key]]
+path = "calc.notation"
+group = "numbers"
+type = "choice"
+choices = [["auto", "Automatic"], ["scientific", "Scientific"], ["engineering", "Engineering"]]
+default = "auto"
+label = "Notation"
+help = "How large and small results are written."
+
+[[key]]
+path = "calc.keypad"
+group = "layout"
+type = "bool"
+default = false
+label = "Show the keypad"
+help = "Show the on-screen keypad under the expression."
+
+[[key]]
+path = "calc.history"
+group = "layout"
+type = "bool"
+default = true
+label = "Show the history"
+help = "Show the list of past results beside the expression."
+
+[[key]]
+path = "calc.history_max"
+group = "layout"
+type = "int"
+min = 10
+max = 10000
+default = 500
+label = "History size"
+help = "How many past results are kept."
+
+[[command]]
+name = "new"
+chord = "Ctrl+N"
+scope = "global"
+label = "Clear the sheet"
+menu = "File"
+
+[[command]]
+name = "copy_result"
+chord = "Ctrl+Shift+C"
+scope = "global"
+label = "Copy the result"
+menu = "Edit"
+
+[[command]]
+name = "duplicate_line"
+chord = "Ctrl+D"
+scope = "global"
+label = "Duplicate the line"
+menu = "Edit"
+
+[[command]]
+name = "delete_line"
+chord = "Ctrl+Shift+K"
+scope = "global"
+label = "Delete the line"
+menu = "Edit"
+
+[[command]]
+name = "move_line_up"
+chord = "Alt+Up"
+scope = "global"
+label = "Move the line up"
+menu = "Edit"
+
+[[command]]
+name = "move_line_down"
+chord = "Alt+Down"
+scope = "global"
+label = "Move the line down"
+menu = "Edit"
+
+[[command]]
+name = "join_lines"
+chord = "Ctrl+J"
+scope = "global"
+label = "Join lines"
+menu = "Edit"
+
+[[command]]
+name = "complete"
+chord = "Ctrl+Space"
+scope = "global"
+label = "Complete the name"
+menu = "Edit"
+
+[[command]]
+name = "keypad"
+chord = "Ctrl+K"
+scope = "global"
+label = "Show the keypad"
+menu = "View"
+
+[[command]]
+name = "history"
+chord = "Ctrl+H"
+scope = "global"
+label = "Show the history"
+menu = "View"
+
+[[command]]
+name = "clear_history"
+chord = ""
+scope = "global"
+label = "Clear the history"
+menu = "View"
+
+[[command]]
+name = "update_rates"
+chord = "Ctrl+Shift+R"
+scope = "global"
+label = "Update exchange rates"
+menu = "Tools"
+
+[[command]]
+name = "mode_basic"
+chord = "Ctrl+1"
+scope = "global"
+label = "Basic mode"
+menu = "View"
+
+[[command]]
+name = "mode_scientific"
+chord = "Ctrl+2"
+scope = "global"
+label = "Scientific mode"
+menu = "View"
+
+[[command]]
+name = "mode_programmer"
+chord = "Ctrl+3"
+scope = "global"
+label = "Programmer mode"
+menu = "View"
+
+[[command]]
+name = "mode_financial"
+chord = "Ctrl+4"
+scope = "global"
+label = "Financial mode"
+menu = "View"

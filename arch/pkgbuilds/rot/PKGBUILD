@@ -1,6 +1,6 @@
 
 pkgbase=rot
-pkgname=(rot-keyring rot-cli rot-data rot-branding rot-defaults rot-wm rot-install rot-launch rot-settings rot-monitor rot-software rot-explorer rot-clock rot-editor rot-image rot-shell rot-media)
+pkgname=(rot-keyring rot-cli rot-data rot-branding rot-defaults rot-wm rot-install rot-launch rot-settings rot-monitor rot-software rot-explorer rot-clock rot-editor rot-image rot-shell rot-media rot-calculate)
 pkgver=0.1.0
 pkgrel=1
 pkgdesc='Rot, an Arch Linux derivative'
@@ -229,6 +229,14 @@ package_rot-media() {
               'orca: screen reader (rot-media exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
   _rot_ui_app rot-media Media
+}
+
+package_rot-calculate() {
+  pkgdesc='Rot Calculate: calculator with scientific, programmer and financial modes, units, currencies and history'
+  depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data inter-font ttf-ibm-plex curl)
+  optdepends=('orca: screen reader (rot-calculate exports AT-SPI via AccessKit)')
+  cd "$pkgbase-$pkgver"
+  _rot_ui_app rot-calculate Calculate
 }
 
 package_rot-keyring() {

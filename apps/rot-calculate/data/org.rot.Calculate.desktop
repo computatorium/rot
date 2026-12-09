@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Calculate
+GenericName=Calculator
+Comment=Calculator with units, currencies, variables and history
+Exec=rot-calculate
+Icon=accessories-calculator
+Terminal=false
+Categories=Utility;Calculator;
+Keywords=calculator;units;convert;currency;scientific;programmer;financial;
+StartupNotify=false

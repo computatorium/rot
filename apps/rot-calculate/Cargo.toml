@@ -1,0 +1,29 @@
+[package]
+name = "rot-calculate"
+description = "Rot Calculate: calculator with scientific, programmer and financial modes, units, currencies, variables and history"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "rot-calculate"
+path = "src/main.rs"
+
+[features]
+default = ["accessibility"]
+accessibility = ["rot-ui/accessibility"]
+
+[dependencies]
+anyhow.workspace = true
+astro-float = { version = "0.9", default-features = false, features = ["std"] }
+rot-core.workspace = true
+rot-desktop = { path = "../../crates/rot-desktop" }
+rot-sys.workspace = true
+rot-ui = { path = "../../crates/rot-ui", default-features = false }
+serde.workspace = true
+
+[lints]
+workspace = true
