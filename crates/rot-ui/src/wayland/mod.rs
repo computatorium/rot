@@ -18,10 +18,12 @@
 //! - text-input-v3 for input methods; AccessKit over AT-SPI.
 //!
 //! The loop blocks in `epoll` between events: no timers run unless a key
-//! repeats.
+//! repeats. After a batch of events, app events and requests settle for at
+//! most 8 rounds; anything still pending continues from an idle callback.
 
 use std::any::Any;
 use std::rc::Rc;
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use sctk::compositor::CompositorState;
@@ -74,6 +76,10 @@ use self::popups::Tip;
 use self::protocols::{Proto, ScaleData};
 use self::surface::output_id;
 use self::win::{Kind, Win, WinId};
+
+/// Rounds of event/request settling per dispatch before the rest is left
+/// to an idle callback.
+const PUMP_ROUNDS: usize = 8;
 
 mod app;
 mod data;
@@ -148,6 +154,8 @@ pub struct State {
     watch: Option<(Watcher, ThemeWatch)>,
     #[cfg(feature = "accessibility")]
     a11y: Option<crate::a11y::A11y>,
+    /// An idle callback continues pumping (see `schedule_pump`).
+    idle_pump: bool,
     exit: bool,
 }
 
@@ -242,6 +250,7 @@ pub fn run_multi(
         watch,
         #[cfg(feature = "accessibility")]
         a11y: None,
+        idle_pump: false,
         exit: false,
         globals,
     };
@@ -312,8 +321,10 @@ pub fn run_multi(
         .insert(event_loop.handle())
         .map_err(|e| anyhow::anyhow!("adding the Wayland source: {e}"))?;
     while !state.exit {
+        // Pending idle work (see `schedule_pump`) must not wait for an event.
+        let timeout = state.idle_pump.then_some(Duration::ZERO);
         event_loop
-            .dispatch(None, &mut state)
+            .dispatch(timeout, &mut state)
             .context("event loop")?;
         state.after_dispatch(&qh);
         // Flush requests made outside Wayland callbacks.
@@ -395,12 +406,10 @@ impl State {
     /// accessibility, drawing.
     fn after_dispatch(&mut self, qh: &QueueHandle<State>) {
         // Events can cause requests that cause events (a chosen menu item
-        // reaches the app through its owner widget): settle, bounded.
-        for _ in 0..8 {
-            if !self.pump(qh) {
-                break;
-            }
-        }
+        // reaches the app through its owner widget): settle, bounded. What
+        // is still pending after that continues from an idle callback, not
+        // at the next wakeup.
+        let settled = (0..PUMP_ROUNDS).any(|_| !self.pump(qh));
         if self
             .wins
             .iter()
@@ -420,6 +429,23 @@ impl State {
         {
             a.update(&mut self.wins[i].ui);
         }
+        if !settled {
+            self.schedule_pump();
+        }
+    }
+
+    /// Continue [`Self::after_dispatch`] from an idle callback (the loop
+    /// does not block while one is pending).
+    fn schedule_pump(&mut self) {
+        if self.idle_pump {
+            return;
+        }
+        self.idle_pump = true;
+        self.handle.insert_idle(|st: &mut State| {
+            st.idle_pump = false;
+            let qh = st.qh.clone();
+            st.after_dispatch(&qh);
+        });
     }
 
     /// Hand every window's pending events, requests and surface requests
