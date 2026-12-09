@@ -102,6 +102,13 @@ pub enum LayoutStep {
     Index(u32),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Magnify {
+    In,
+    Out,
+    Reset,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     Spawn(Vec<String>),
@@ -129,6 +136,8 @@ pub enum Action {
     ViewRelative(i8),
 
     Dpms(Option<bool>),
+
+    Magnify(Magnify),
 
     MoveToTag(u8),
 
@@ -202,6 +211,7 @@ impl Action {
         "view_previous",
         "view_relative",
         "dpms",
+        "magnify",
         "move_to_tag",
         "toggle_tag",
         "focus",
@@ -436,6 +446,12 @@ impl FromStr for Action {
                 Some("off") => Ok(Action::Dpms(Some(false))),
                 Some("toggle") => Ok(Action::Dpms(None)),
                 _ => Err(format!("{verb}: expected on, off or toggle")),
+            }),
+            "magnify" => one_arg(match arg {
+                Some("in") => Ok(Action::Magnify(Magnify::In)),
+                Some("out") => Ok(Action::Magnify(Magnify::Out)),
+                Some("reset") => Ok(Action::Magnify(Magnify::Reset)),
+                _ => Err(format!("{verb}: expected in, out or reset")),
             }),
             "move_to_tag" => one_arg(parse_tag(verb, arg).map(Action::MoveToTag)),
             "toggle_tag" => one_arg(parse_tag(verb, arg).map(Action::ToggleTag)),

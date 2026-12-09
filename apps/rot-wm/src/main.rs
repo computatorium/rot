@@ -9,6 +9,7 @@ mod idle;
 mod input;
 mod ipc;
 mod logind;
+mod nightlight;
 mod outman;
 
 mod protocols;

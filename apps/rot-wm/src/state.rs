@@ -241,6 +241,8 @@ pub struct Core {
 
     pub heads_off: Vec<crate::backend::OffHead>,
     pub gamma: crate::gamma::Gamma,
+    pub night: crate::nightlight::Night,
+    pub zoom: f64,
 
     pub header_ids: HashMap<WindowId, BorderIds>,
 
@@ -764,6 +766,8 @@ impl Rot {
                 outman,
                 heads_off: Vec::new(),
                 gamma,
+                night: crate::nightlight::Night::default(),
+                zoom: 1.0,
                 header_ids: HashMap::new(),
                 elements: Vec::new(),
                 xwm: None,
@@ -847,6 +851,7 @@ impl Rot {
         let v = self.c.outputs_json();
         self.c.broadcast(EventKind::Outputs, v);
         crate::outman::refresh(self);
+        self.reset_night_light();
     }
 
     pub fn remove_output(&mut self, output: &Output) {
@@ -1449,6 +1454,8 @@ impl Rot {
 
                 self.apply_input_config();
                 self.reset_idle_timer();
+                self.reset_night_light();
+                self.reset_session_helpers();
                 crate::xwayland::reconfigure(self);
                 let outs: Vec<Output> = self.c.outputs.iter().map(|e| e.output.clone()).collect();
                 for o in outs {
@@ -1590,6 +1597,10 @@ impl Rot {
                 let next = (cur + i32::from(n)).rem_euclid(count.max(1));
                 st.view(o, Tags::single(next as u8))
             }),
+            Action::Magnify(m) => {
+                self.magnify(m);
+                return Ok(());
+            }
             Action::Dpms(on) => {
                 let on = on.unwrap_or(self.c.dpms_off);
                 self.set_dpms(on);

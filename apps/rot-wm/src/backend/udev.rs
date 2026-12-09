@@ -960,6 +960,7 @@ where
     R::Error: Send + Sync + 'static,
 {
     let clear = crate::render::output_elements(c, r, output, true, out);
+    crate::render::magnify(c, output, out);
     let (empty, states) = match s
         .drm_output
         .render_frame(r, out, clear, FrameFlags::DEFAULT)

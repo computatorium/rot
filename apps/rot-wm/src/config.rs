@@ -48,6 +48,50 @@ pub struct Config {
     pub bindings: BTreeMap<String, String>,
     pub autostart: Autostart,
     pub xwayland: Xwayland,
+    pub night_light: NightLight,
+    pub accessibility: Accessibility,
+    pub privacy: Privacy,
+}
+
+pub fn parse_clock(text: &str) -> Option<u32> {
+    let (h, m) = text.trim().split_once(':')?;
+    let (h, m) = (h.parse::<u32>().ok()?, m.parse::<u32>().ok()?);
+    (h < 24 && m < 60).then_some(h * 60 + m)
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NightSchedule {
+    #[default]
+    Sun,
+    Fixed,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NightLight {
+    pub enable: bool,
+    pub schedule: NightSchedule,
+    pub latitude: f64,
+    pub longitude: f64,
+    pub start: String,
+    pub end: String,
+    pub temperature: u32,
+    pub transition: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Accessibility {
+    pub screen_reader: bool,
+    pub magnifier_step: f64,
+    pub magnifier_max: f64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Privacy {
+    pub location: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -501,6 +545,21 @@ impl Config {
             errs.push(format!(
                 "idle.dpms_after: must be at least idle.lock_after ({} s), got {}",
                 i.lock_after, i.dpms_after
+            ));
+        }
+        for (key, v) in [
+            ("night_light.start", &self.night_light.start),
+            ("night_light.end", &self.night_light.end),
+        ] {
+            if parse_clock(v).is_none() {
+                errs.push(format!("{key}: expected HH:MM, got {v:?}"));
+            }
+        }
+        let a = &self.accessibility;
+        if a.magnifier_max < a.magnifier_step {
+            errs.push(format!(
+                "accessibility.magnifier_max: must be at least the magnifier step ({}), got {}",
+                a.magnifier_step, a.magnifier_max
             ));
         }
         let mut lock_command = Vec::new();

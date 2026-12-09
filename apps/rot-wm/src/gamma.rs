@@ -27,6 +27,10 @@ impl Gamma {
         Gamma::default()
     }
 
+    pub fn controlled(&self, output: &Output) -> bool {
+        self.controls.iter().any(|(o, _)| o == output)
+    }
+
     pub fn output_removed(&mut self, output: &Output) {
         self.controls.retain(|(o, c)| {
             if o == output {
