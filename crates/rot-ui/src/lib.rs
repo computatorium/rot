@@ -106,11 +106,19 @@ pub use widgets::{
     filter_items, frac_at, max_row_offset, next_sort, offset_for_row, resize_width, snap_to_step,
     split_mnemonic, thumb_pos, visible_rows,
 };
+// Dates and colours.
+pub use widgets::{
+    Clock, ColorButton, ColorModel, ColorPart, ColorPicker, DateEdit, DateGrid, DayItem,
+    GridGeometry, MonthView, PickerGeometry, Segment, TimeEdit, TimeModel, WEEKS, alpha_pixels,
+    fraction_at, hue_pixels, plane_pixels,
+};
 
 #[cfg(test)]
 mod container_tests;
 #[cfg(test)]
 mod core_tests;
+#[cfg(test)]
+mod date_color_tests;
 #[cfg(test)]
 mod table_ui_tests;
 #[cfg(test)]

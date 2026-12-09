@@ -530,6 +530,54 @@ impl Cx<'_> {
         self.focus_me = true;
     }
 
+    /// Run `f` for an embedded part of this widget (a text field inside a
+    /// date editor, a spin box inside a colour picker) laid out at `bounds`
+    /// and `focused`/`hovered` as the part sees them. Returns what `f`
+    /// returned and the events the part emitted: they are taken out of the
+    /// application's queue, so the composite decides what its own events
+    /// are. Repaint, relayout and clipboard/popup requests carry over.
+    pub fn part<R>(
+        &mut self,
+        bounds: Bounds,
+        focused: bool,
+        hovered: bool,
+        f: impl FnOnce(&mut Cx<'_>) -> R,
+    ) -> (R, Vec<Event>) {
+        let before = self.events.len();
+        let mut sub = Cx {
+            theme: self.theme,
+            text: &mut *self.text,
+            scale: self.scale,
+            bounds,
+            id: self.id,
+            focused,
+            hovered,
+            mods: self.mods,
+            shortcuts: self.shortcuts,
+            look: self.look,
+            surfaces: &mut *self.surfaces,
+            events: &mut *self.events,
+            requests: &mut *self.requests,
+            repaint: false,
+            repaint_rects: Vec::new(),
+            relayout: false,
+            focus_me: false,
+        };
+        let r = f(&mut sub);
+        let (repaint, rects, relayout, focus) = (
+            sub.repaint,
+            std::mem::take(&mut sub.repaint_rects),
+            sub.relayout,
+            sub.focus_me,
+        );
+        self.repaint |= repaint;
+        self.repaint_rects.extend(rects);
+        self.relayout |= relayout;
+        self.focus_me |= focus;
+        let events = self.events.split_off(before).into();
+        (r, events)
+    }
+
     /// The editing command `k` means in a text widget: the chords of the
     /// standard commands (`copy`, `cut`, `paste`, `select_all`, `undo`,
     /// `redo`) as the app bound them from its `[keys]`, the Rot defaults
@@ -615,6 +663,32 @@ impl PaintCx<'_, '_> {
         }
         l
     }
+    /// Run `f` to paint an embedded part of this widget inside `bounds`
+    /// (see [`Cx::part`]); `focused` and `hovered` are the part's.
+    pub fn part<R>(
+        &mut self,
+        bounds: Bounds,
+        focused: bool,
+        hovered: bool,
+        f: impl FnOnce(&mut PaintCx<'_, '_>) -> R,
+    ) -> R {
+        let mut sub = PaintCx {
+            painter: &mut *self.painter,
+            theme: self.theme,
+            text: &mut *self.text,
+            scale: self.scale,
+            bounds,
+            px: crate::geom::snap(bounds, self.scale),
+            focused,
+            hovered,
+            pressed: false,
+            window_focused: self.window_focused,
+            disabled: self.disabled,
+            look: self.look,
+        };
+        f(&mut sub)
+    }
+
     /// The colour of a semantic tone on `look` (muted when disabled).
     pub fn tone(&self, look: &Look, tone: crate::theme::Tone) -> rot_theme::Rgba {
         if self.disabled {
