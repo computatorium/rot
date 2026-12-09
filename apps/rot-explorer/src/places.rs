@@ -251,3 +251,122 @@ fn label_of(p: &Path) -> String {
 pub fn write_bookmarks(config_home: &Path, text: &str) -> anyhow::Result<()> {
     rot_sys::fsutil::atomic_write(&bookmarks_path(config_home), text.as_bytes(), 0o644)
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Device {
+    pub path: String,
+    pub label: String,
+    pub size: String,
+}
+
+fn unescape_hex(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while let Some(&c) = b.get(i) {
+        let hex = b
+            .get(i + 2..i + 4)
+            .and_then(|h| std::str::from_utf8(h).ok())
+            .and_then(|h| u8::from_str_radix(h, 16).ok());
+        match (c, b.get(i + 1), hex) {
+            (b'\\', Some(b'x'), Some(v)) => {
+                out.push(v);
+                i += 4;
+            }
+            _ => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn pairs(line: &str) -> Vec<(&str, String)> {
+    let mut out = Vec::new();
+    let mut rest = line;
+    while let Some((key, after)) = rest.split_once("=\"") {
+        let Some((value, tail)) = after.split_once('"') else {
+            break;
+        };
+        out.push((key.trim(), unescape_hex(value)));
+        rest = tail;
+    }
+    out
+}
+
+pub fn parse_devices(text: &str) -> Vec<Device> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let f = pairs(line);
+        let get = |k: &str| {
+            f.iter()
+                .find(|(n, _)| *n == k)
+                .map_or("", |(_, v)| v.as_str())
+        };
+        let fstype = get("FSTYPE");
+        let usable = !fstype.is_empty()
+            && !["swap", "crypto_LUKS", "LVM2_member", "linux_raid_member"].contains(&fstype);
+        if get("MOUNTPOINT").is_empty()
+            && get("HOTPLUG") == "1"
+            && usable
+            && matches!(get("TYPE"), "part" | "disk" | "rom")
+        {
+            let path = get("PATH").to_string();
+            let label = match get("LABEL") {
+                "" => path.rsplit('/').next().unwrap_or("").to_string(),
+                l => l.to_string(),
+            };
+            out.push(Device {
+                path,
+                label,
+                size: get("SIZE").to_string(),
+            });
+        }
+    }
+    out
+}
+
+fn run(program: &str, args: &[&str]) -> Result<String, String> {
+    let cmd = rot_sys::process::Cmd::tool(program)
+        .map_err(|e| format!("{e:#}"))?
+        .args(args);
+    let f = cmd
+        .capture(&rot_sys::cancel::CancelToken::new())
+        .map_err(|e| format!("{e:#}"))?;
+    if f.success() {
+        Ok(f.stdout_str())
+    } else {
+        Err(f.describe_failure(program))
+    }
+}
+
+pub fn list_devices() -> Vec<Device> {
+    run(
+        "lsblk",
+        &["-P", "-n", "-o", "PATH,LABEL,FSTYPE,MOUNTPOINT,HOTPLUG,TYPE,SIZE"],
+    )
+    .map(|t| parse_devices(&t))
+    .unwrap_or_default()
+}
+
+pub fn mount_device(path: &str) -> Result<PathBuf, String> {
+    let out = run("udisksctl", &["mount", "-b", path])
+        .map_err(|e| format!("{e} Install udisks2 to mount drives."))?;
+    out.rsplit_once(" at ")
+        .map(|(_, p)| PathBuf::from(p.trim().trim_end_matches('.')))
+        .ok_or_else(|| format!("{path} was mounted but its location is unknown."))
+}
+
+pub fn unmount(m: &Mount) -> Result<String, String> {
+    let mountpoint = m.mountpoint.to_string_lossy();
+    run("udisksctl", &["unmount", "-b", &m.source])
+        .or_else(|first| run("umount", &[&mountpoint]).map_err(|_| first))?;
+    if m.removable
+        && let Ok(disk) = run("lsblk", &["-dnro", "PKNAME", &m.source])
+        && !disk.trim().is_empty()
+    {
+        let _ = run("udisksctl", &["power-off", "-b", &format!("/dev/{}", disk.trim())]);
+    }
+    Ok(format!("{} can be removed.", m.label))
+}

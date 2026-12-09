@@ -1,4 +1,6 @@
+mod actions;
 mod app;
+mod archive;
 mod clipboard;
 mod config;
 mod dialogs;
@@ -7,6 +9,9 @@ mod model;
 mod ops;
 mod places;
 mod props;
+mod rename;
+mod search;
+mod views;
 mod watch;
 
 use anyhow::Result;
@@ -22,9 +27,9 @@ Browse, open, copy, move, trash and delete files.
   trash:          Open the Trash.
   -h, --help      Show this help.
 
-Keys: Ctrl+L location, Ctrl+F filter by name, Ctrl+H hidden files,
+Keys: Ctrl+L location, Ctrl+F filter by name, Ctrl+Shift+F search, Ctrl+H hidden files,
 Ctrl+1/2 details or icon view, Ctrl+C/X/V copy/cut/paste, F2 rename,
-Delete to Trash, Shift+Delete delete, Ctrl+Shift+N new folder, F5 refresh,
+Delete to Trash, Shift+Delete delete, Ctrl+Z undo, Ctrl+Shift+N new folder, F5 refresh,
 Alt+Left/Right/Up history and parent, F1 help, Ctrl+Q quit.
 Every key is rebindable in Preferences (Ctrl+,) or the [keys] table of ~/.config/rot/explorer.toml
 and applies while Explorer runs.";

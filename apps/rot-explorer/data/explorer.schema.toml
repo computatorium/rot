@@ -12,6 +12,15 @@ title = "View"
 id = "behaviour"
 title = "Behaviour"
 
+[[group]]
+id = "files"
+title = "Files and archives"
+
+[[group]]
+id = "actions"
+title = "Custom actions"
+help = "Commands that appear in the context menu. In the command, %f is the selected file, %F every selected file, %d the folder shown, %n the file name and %u the file as a URI."
+
 [[key]]
 path = "explorer.view"
 group = "view"
@@ -61,6 +70,54 @@ type = "bool"
 default = false
 label = "Open with a single click"
 help = "Open files and folders with one click instead of two."
+
+[[key]]
+path = "explorer.remember_view"
+group = "view"
+type = "bool"
+default = true
+label = "Remember the view of each folder"
+help = "Return to the view, sort order and hidden-file setting a folder was last shown with."
+
+[[key]]
+path = "explorer.thumbnails"
+group = "view"
+type = "bool"
+default = true
+label = "Show thumbnails"
+help = "Show previews of images, videos and documents, using the installed thumbnailers."
+
+[[key]]
+path = "explorer.archive_format"
+group = "files"
+type = "choice"
+choices = [["tar.zst", "tar.zst"], ["tar.xz", "tar.xz"], ["tar.gz", "tar.gz"], ["zip", "zip"], ["7z", "7z"]]
+default = "tar.zst"
+label = "Archive format"
+help = "The format Compress creates. Archives are made and unpacked with bsdtar."
+
+[[key]]
+path = "explorer.open_new_file"
+group = "files"
+type = "bool"
+default = false
+label = "Open new files after creating them"
+help = "Open a file in its default application as soon as New File creates it."
+
+[[key]]
+path = "actions"
+group = "actions"
+type = "records"
+default = []
+label = "Custom actions"
+help = "Each action runs a command on the selection."
+fields = [
+  { path = "name", type = "string", label = "Menu label" },
+  { path = "command", type = "string", label = "Command" },
+  { path = "applies", type = "choice", choices = [["any", "Files and folders"], ["files", "Files"], ["folders", "Folders"], ["none", "Empty space in a folder"]], default = "any", label = "Shown for" },
+  { path = "mime", type = "string", default = "*", label = "File types (a pattern such as image/*)" },
+  { path = "terminal", type = "bool", default = false, label = "Run in a terminal" },
+]
 
 [[command]]
 name = "back"
@@ -159,3 +216,94 @@ chord = "Shift+Delete"
 scope = "focused"
 label = "Delete permanently"
 menu = "Edit"
+
+[[command]]
+name = "new_file"
+chord = "Ctrl+Alt+N"
+scope = "global"
+label = "New file"
+menu = "File"
+
+[[command]]
+name = "new_window"
+chord = "Ctrl+N"
+scope = "global"
+label = "New window"
+menu = "File"
+
+[[command]]
+name = "duplicate"
+chord = "Ctrl+Shift+D"
+scope = "focused"
+label = "Duplicate"
+menu = "Edit"
+
+[[command]]
+name = "link"
+chord = "Ctrl+Shift+M"
+scope = "focused"
+label = "Make link"
+menu = "Edit"
+
+[[command]]
+name = "copy_path"
+chord = "Ctrl+Shift+C"
+scope = "focused"
+label = "Copy path"
+menu = "Edit"
+
+[[command]]
+name = "select_pattern"
+chord = "Ctrl+S"
+scope = "global"
+label = "Select by pattern"
+menu = "Edit"
+
+[[command]]
+name = "select_invert"
+chord = "Ctrl+Shift+A"
+scope = "global"
+label = "Invert selection"
+menu = "Edit"
+
+[[command]]
+name = "batch_rename"
+chord = "Ctrl+F2"
+scope = "focused"
+label = "Rename several"
+menu = "Edit"
+
+[[command]]
+name = "extract"
+chord = ""
+scope = "focused"
+label = "Extract here"
+menu = "Edit"
+
+[[command]]
+name = "compress"
+chord = ""
+scope = "focused"
+label = "Compress"
+menu = "Edit"
+
+[[command]]
+name = "permissions"
+chord = ""
+scope = "focused"
+label = "Change permissions"
+menu = "Edit"
+
+[[command]]
+name = "search"
+chord = "Ctrl+Shift+F"
+scope = "global"
+label = "Search in this folder"
+menu = "Go"
+
+[[command]]
+name = "eject"
+chord = ""
+scope = "global"
+label = "Unmount or eject"
+menu = "Go"

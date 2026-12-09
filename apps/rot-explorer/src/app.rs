@@ -18,6 +18,8 @@ use rot_ui::{
     Waker,
 };
 
+use crate::actions::{self, Target as ActionTarget};
+use crate::archive;
 use crate::clipboard::{self, ClipOp};
 use crate::config::Config;
 use rot_core::config::{LayerTexts, Loaded};
@@ -26,8 +28,11 @@ use crate::dialogs;
 use crate::mime::MimeDb;
 use crate::model::{Item, Rows, SortSpec, key_of, valid_name};
 use crate::ops::{Answer, Conflict, Engine, Outcome, Progress, Resolution, Restore, Totals};
-use crate::places::{self, Bookmark, Mount};
+use crate::places::{self, Bookmark, Device, Mount};
 use crate::props;
+use crate::rename;
+use crate::search;
+use crate::views::Views;
 use crate::watch::{self, Watcher};
 use rot_desktop::trash::{self, TrashDir};
 
@@ -35,6 +40,7 @@ use rot_desktop::trash::{self, TrashDir};
 pub enum Loc {
     Dir(PathBuf),
     Trash,
+    Search(search::Query),
 }
 
 pub fn parse_location(text: &str, cwd: &Path, home: &Path) -> Option<Loc> {
@@ -130,10 +136,22 @@ fn place_icon(label: &str) -> &'static str {
     }
 }
 
+fn thumbable(mime: &str) -> bool {
+    mime.starts_with("image/")
+        || mime.starts_with("video/")
+        || mime.starts_with("audio/")
+        || mime.starts_with("font/")
+        || mime == "application/pdf"
+        || mime == "application/epub+zip"
+        || mime.starts_with("application/vnd.oasis.opendocument")
+        || mime.starts_with("application/vnd.openxmlformats-officedocument")
+}
+
 #[derive(Clone)]
 pub struct DirModel {
     rows: Rc<RefCell<Rows>>,
     thumbs: Rc<Thumbs>,
+    thumbs_on: Rc<std::cell::Cell<bool>>,
 }
 
 impl TableModel for DirModel {
@@ -155,7 +173,7 @@ impl TableModel for DirModel {
     fn thumbnail(&self, row: usize) -> Option<rot_ui::Image> {
         let rows = self.rows.borrow();
         let it = rows.get(row)?;
-        if it.is_dir || it.trashed.is_some() || !it.mime.starts_with("image/") {
+        if !self.thumbs_on.get() || it.is_dir || it.trashed.is_some() || !thumbable(&it.mime) {
             return None;
         }
         self.thumbs.get(it.key(), it.mtime, &it.path)
@@ -251,6 +269,9 @@ enum Msg {
     },
     Apps(Arc<Vec<AppEntry>>),
     Mounts,
+    Devices(Vec<Device>),
+    Mounted(Result<PathBuf, String>),
+    Ejected(Result<String, String>),
     Progress {
         id: u64,
         p: Progress,
@@ -280,6 +301,11 @@ enum Msg {
     },
 
     FreeName {
+        dir: PathBuf,
+        name: String,
+    },
+
+    FreeFile {
         dir: PathBuf,
         name: String,
     },
@@ -319,8 +345,64 @@ enum Task {
     Restore(Vec<Restore>),
     EmptyTrash,
     Rename { from: PathBuf, to: PathBuf },
+    Renames(Vec<(PathBuf, PathBuf)>),
+    Untrash(Vec<PathBuf>),
     Mkdir(PathBuf),
+    MakeFile(PathBuf),
+    Link { targets: Vec<PathBuf>, dir: PathBuf },
+    Chmod { paths: Vec<PathBuf>, set: u32, clear: u32, recursive: bool },
+    Extract(Vec<PathBuf>),
+    Compress { srcs: Vec<PathBuf>, archive: PathBuf },
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mode {
+    Fresh,
+    Undoing,
+    Redoing,
+}
+
+fn inverse(task: &Task, out: &Outcome) -> Option<Task> {
+    if !out.errors.is_empty() || out.cancelled || out.skipped > 0 {
+        return None;
+    }
+    match task {
+        Task::Rename { from, to } => Some(Task::Rename {
+            from: to.clone(),
+            to: from.clone(),
+        }),
+        Task::Renames(p) => Some(Task::Renames(
+            p.iter()
+                .rev()
+                .map(|(a, b)| (b.clone(), a.clone()))
+                .collect(),
+        )),
+        Task::Move { srcs, .. } if out.created.len() == srcs.len() => Some(Task::Renames(
+            srcs.iter()
+                .zip(&out.created)
+                .map(|(s, c)| (c.clone(), s.clone()))
+                .collect(),
+        )),
+        Task::Copy { .. }
+        | Task::Mkdir(_)
+        | Task::MakeFile(_)
+        | Task::Link { .. }
+        | Task::Extract(_)
+        | Task::Compress { .. }
+            if !out.created.is_empty() =>
+        {
+            Some(Task::Trash(out.created.clone()))
+        }
+        Task::Trash(p) => Some(Task::Untrash(p.clone())),
+        Task::Untrash(p) => Some(Task::Trash(p.clone())),
+        Task::Restore(items) => Some(Task::Trash(
+            items.iter().map(|r| r.original.clone()).collect(),
+        )),
+        _ => None,
+    }
+}
+
+const UNDO_LIMIT: usize = 100;
 
 impl Task {
     fn verb(&self) -> &'static str {
@@ -330,14 +412,22 @@ impl Task {
             Task::Trash(_) => "Moving to Trash",
             Task::Delete(_) | Task::EmptyTrash => "Deleting",
             Task::Restore(_) => "Restoring",
-            Task::Rename { .. } => "Renaming",
+            Task::Rename { .. } | Task::Renames(_) => "Renaming",
+            Task::Untrash(_) => "Restoring",
             Task::Mkdir(_) => "Creating folder",
+            Task::MakeFile(_) => "Creating file",
+            Task::Link { .. } => "Linking",
+            Task::Chmod { .. } => "Changing permissions",
+            Task::Extract(_) => "Extracting",
+            Task::Compress { .. } => "Compressing",
         }
     }
 }
 
 struct Running {
     id: u64,
+    task: Task,
+    mode: Mode,
     cancel: Arc<AtomicBool>,
     reply: mpsc::Sender<Answer>,
 }
@@ -346,6 +436,11 @@ enum Tag {
     Conflict { op: u64 },
     Rename { from: PathBuf },
     NewFolder { dir: PathBuf },
+    NewFile { dir: PathBuf },
+    Search { root: PathBuf },
+    Batch { paths: Vec<PathBuf> },
+    Pattern,
+    Chmod { paths: Vec<PathBuf> },
     Delete(Vec<PathBuf>),
     EmptyTrash,
     Quit,
@@ -360,8 +455,14 @@ struct PropsOpen {
     values: dialogs::Values,
 }
 
+enum Goto {
+    Loc(Loc),
+    Device(String),
+}
+
 struct Place {
-    loc: Loc,
+    goto: Goto,
+    mount: Option<Mount>,
 }
 
 struct Env {
@@ -440,9 +541,16 @@ pub struct Explorer {
     apps: Option<Arc<Vec<AppEntry>>>,
     ctx_apps: Vec<AppEntry>,
     ctx_target: Option<PathBuf>,
+    ctx_mime: Option<String>,
+    views: Views,
+    thumbs_on: Rc<std::cell::Cell<bool>>,
+    devices: Vec<Device>,
+    mount_list: Vec<Mount>,
+    undo: Vec<Task>,
+    redo: Vec<Task>,
 
     running: Option<Running>,
-    queue: VecDeque<Task>,
+    queue: VecDeque<(Task, Mode)>,
 
     quitting: bool,
     next_id: u64,
@@ -494,9 +602,11 @@ impl Explorer {
             let f = rot_desktop::thumbs::fetch(p, rot_desktop::thumbs::Size::Normal)?;
             rot_ui::Image::from_rgba(f.w, f.h, f.rgba).ok()
         }));
+        let thumbs_on = Rc::new(std::cell::Cell::new(cfg.explorer.thumbnails));
         let model = DirModel {
             rows: rows.clone(),
             thumbs: thumbs.clone(),
+            thumbs_on: thumbs_on.clone(),
         };
         let root = ui.root();
         ui.set_layout(root, Layout::column().align(Align::Stretch));
@@ -511,23 +621,38 @@ impl Explorer {
             rot_ui::standard_menu_bar(MenuSpec {
                 file: vec![
                     MenuItem::new("New &Folder", "new_folder"),
+                    MenuItem::new("New Fi&le", "new_file"),
+                    MenuItem::new("New &Window", "new_window"),
                     MenuItem::new("&Open", "open"),
                     MenuItem::new("Open &Terminal Here", "terminal"),
                     MenuItem::separator(),
                     MenuItem::new("&Properties", "properties"),
                 ],
                 edit: vec![
+                    MenuItem::new("&Undo", "undo"),
+                    MenuItem::new("&Redo", "redo"),
+                    MenuItem::separator(),
                     MenuItem::new("Cu&t", "cut"),
                     MenuItem::new("&Copy", "copy"),
                     MenuItem::new("&Paste", "paste"),
                     MenuItem::separator(),
                     MenuItem::new("&Rename…", "rename"),
+                    MenuItem::new("Rename Se&veral…", "batch_rename"),
+                    MenuItem::new("D&uplicate", "duplicate"),
+                    MenuItem::new("Make &Link", "link"),
+                    MenuItem::new("Copy Pat&h", "copy_path"),
                     MenuItem::new("Move to &Trash", "trash"),
                     MenuItem::new("&Delete Permanently…", "delete"),
                     MenuItem::new("Res&tore from Trash", "restore"),
                     MenuItem::new("&Empty Trash…", "empty_trash"),
                     MenuItem::separator(),
+                    MenuItem::new("E&xtract Here", "extract"),
+                    MenuItem::new("Co&mpress", "compress"),
+                    MenuItem::new("Permissi&ons…", "permissions"),
+                    MenuItem::separator(),
                     MenuItem::new("Select &All", "select_all"),
+                    MenuItem::new("Select by &Pattern…", "select_pattern"),
+                    MenuItem::new("&Invert Selection", "select_invert"),
                     MenuItem::new("&Filter by name", "find"),
                 ],
                 view: vec![
@@ -551,6 +676,8 @@ impl Explorer {
                         MenuItem::new("&Home", "home"),
                         MenuItem::new("&Trash", "go.trash"),
                         MenuItem::new("&Location…", "location"),
+                        MenuItem::new("&Search…", "search"),
+                        MenuItem::new("Unmount or &Eject", "eject"),
                         MenuItem::separator(),
                         MenuItem::new("Add or remove &bookmark", "bookmark"),
                     ],
@@ -694,6 +821,13 @@ impl Explorer {
             apps: None,
             ctx_apps: Vec::new(),
             ctx_target: None,
+            ctx_mime: None,
+            views: Views::load(),
+            thumbs_on,
+            devices: Vec::new(),
+            mount_list: Vec::new(),
+            undo: Vec::new(),
+            redo: Vec::new(),
             running: None,
             queue: VecDeque::new(),
             quitting: false,
@@ -748,7 +882,47 @@ impl Explorer {
     fn cur_dir(&self) -> Option<&Path> {
         match &self.loc {
             Loc::Dir(p) => Some(p.as_path()),
+            Loc::Trash | Loc::Search(_) => None,
+        }
+    }
+
+    fn base_dir(&self) -> Option<&Path> {
+        match &self.loc {
+            Loc::Dir(p) => Some(p.as_path()),
+            Loc::Search(q) => Some(q.root.as_path()),
             Loc::Trash => None,
+        }
+    }
+
+    fn remember(&mut self) {
+        if self.cfg.explorer.remember_view
+            && let Loc::Dir(p) = &self.loc
+        {
+            self.views
+                .set(p, self.icons_view, self.sort.column, self.sort.desc);
+        }
+    }
+
+    fn recall_view(&mut self, ui: &mut Ui) {
+        let Loc::Dir(dir) = &self.loc else { return };
+        if !self.cfg.explorer.remember_view {
+            return;
+        }
+        let (icons, column, desc) = match self.views.get(dir) {
+            Some(e) => (e.icons, e.sort.min(3), e.desc),
+            None => (
+                self.cfg.icons(),
+                self.cfg.sort_column(),
+                self.cfg.explorer.sort_desc,
+            ),
+        };
+        if icons != self.icons_view {
+            self.set_view(ui, icons);
+        }
+        if (column, desc) != (self.sort.column, self.sort.desc) {
+            self.sort.column = column;
+            self.sort.desc = desc;
+            self.resort(ui);
         }
     }
 
@@ -841,25 +1015,40 @@ impl Explorer {
     fn rebuild_places(&mut self, ui: &mut Ui) {
         let mut rows = Vec::new();
         let mut places = Vec::new();
-        let mut add = |label: String, detail: Option<String>, icon: &str, loc: Loc| {
-            let r = ListRow::new(label).icon(icon);
-            rows.push(match detail {
-                Some(d) => r.detail(d),
-                None => r,
-            });
-            places.push(Place { loc });
-        };
+        let mut add =
+            |label: String, detail: Option<String>, icon: &str, goto: Goto, mount: Option<Mount>| {
+                let r = ListRow::new(label).icon(icon);
+                rows.push(match detail {
+                    Some(d) => r.detail(d),
+                    None => r,
+                });
+                places.push(Place { goto, mount });
+            };
         add(
             "Home".into(),
             None,
             "user-home",
-            Loc::Dir(self.env.home.clone()),
+            Goto::Loc(Loc::Dir(self.env.home.clone())),
+            None,
         );
         for (label, p) in places::user_dirs(&self.env.home, &self.env.config_home) {
-            add(label.into(), None, place_icon(label), Loc::Dir(p));
+            add(
+                label.into(),
+                None,
+                place_icon(label),
+                Goto::Loc(Loc::Dir(p)),
+                None,
+            );
         }
-        add("Trash".into(), None, "user-trash", Loc::Trash);
+        add(
+            "Trash".into(),
+            None,
+            "user-trash",
+            Goto::Loc(Loc::Trash),
+            None,
+        );
         let mounts: Vec<Mount> = places::read_mounts(&self.env.home);
+        self.mount_list.clone_from(&mounts);
         for m in mounts {
             let dev = m.source.rsplit('/').next().unwrap_or("").to_string();
             let icon = if m.removable {
@@ -867,19 +1056,47 @@ impl Explorer {
             } else {
                 "drive-harddisk"
             };
-            add(m.label, Some(dev), icon, Loc::Dir(m.mountpoint));
+            add(
+                m.label.clone(),
+                Some(dev),
+                icon,
+                Goto::Loc(Loc::Dir(m.mountpoint.clone())),
+                Some(m),
+            );
+        }
+        for d in &self.devices {
+            add(
+                d.label.clone(),
+                Some(d.size.clone()),
+                "drive-removable-media",
+                Goto::Device(d.path.clone()),
+                None,
+            );
         }
         let marks: Vec<Bookmark> = places::read_bookmarks(&self.env.config_home);
         for b in marks {
-            add(b.label, None, "folder-bookmark", Loc::Dir(b.path));
+            add(
+                b.label,
+                None,
+                "folder-bookmark",
+                Goto::Loc(Loc::Dir(b.path)),
+                None,
+            );
         }
         self.places = places;
         ui.update(self.sidebar, |l| l.set_rows(rows));
         self.sync_sidebar(ui);
     }
 
+    fn refresh_devices(&mut self, ui: &mut Ui) {
+        self.probe(ui, "devices", || Msg::Devices(places::list_devices()));
+    }
+
     fn sync_sidebar(&mut self, ui: &mut Ui) {
-        let idx = self.places.iter().position(|p| p.loc == self.loc);
+        let idx = self
+            .places
+            .iter()
+            .position(|p| matches!(&p.goto, Goto::Loc(l) if *l == self.loc));
         ui.update(self.sidebar, |l| l.set_value(idx));
     }
 
@@ -888,11 +1105,16 @@ impl Explorer {
         let (labels, paths) = match &self.loc {
             Loc::Trash => (vec!["Trash".to_string()], Vec::new()),
             Loc::Dir(p) => crumbs(p),
+            Loc::Search(q) => {
+                let (mut labels, paths) = crumbs(&q.root);
+                labels.push(q.label());
+                (labels, paths)
+            }
         };
         self.crumb_paths = paths;
         ui.update(self.crumbs, |b| b.set_value(labels));
         let (can_back, can_fwd) = (self.hpos > 0, self.hpos + 1 < self.history.len());
-        let can_up = self.cur_dir().is_some_and(|p| p.parent().is_some());
+        let can_up = self.base_dir().is_some_and(|p| p.parent().is_some() || self.cur_dir().is_none());
         ui.update(self.tools, |t| {
             let a = t.set_enabled("back", can_back);
             let b = t.set_enabled("forward", can_fwd);
@@ -910,6 +1132,7 @@ impl Explorer {
         let text = match &self.loc {
             Loc::Dir(p) => p.display().to_string(),
             Loc::Trash => "trash:".to_string(),
+            Loc::Search(q) => q.root.display().to_string(),
         };
         self.editing_loc = true;
         ui.update(self.loc_edit, |t| t.set_value(text));
@@ -964,6 +1187,7 @@ impl Explorer {
             self.hpos = self.history.len() - 1;
         }
         self.loc = loc;
+        self.recall_view(ui);
         self.select_after.clear();
         self.restore_keys.clear();
         self.restore_scroll = 0.0;
@@ -1046,6 +1270,19 @@ impl Explorer {
                     }
                 });
             }
+            Loc::Search(q) => {
+                let show = self.show_hidden;
+                self.spawn(ui, "search", move |w| {
+                    let r = search::run(&q, show, &db, &|| stop.load(Ordering::Relaxed), |c| {
+                        w.send(Msg::Chunk { rev, items: c });
+                    });
+                    Msg::Listed {
+                        rev,
+                        error: r.err().map(|e| (e.kind(), e.to_string())),
+                        space: None,
+                    }
+                });
+            }
             Loc::Trash => {
                 let home = self.trash_dir();
                 let (uid, hm) = (self.env.uid, self.env.home.clone());
@@ -1081,6 +1318,7 @@ impl Explorer {
         let model = DirModel {
             rows: self.rows.clone(),
             thumbs: self.thumbs.clone(),
+            thumbs_on: self.thumbs_on.clone(),
         };
         self.table = ui.add(
             self.view_holder,
@@ -1224,7 +1462,23 @@ impl Explorer {
     }
 
     fn command(&mut self, ui: &mut Ui, cmd: &str) {
-        if matches!(cmd, "copy" | "cut" | "trash" | "delete" | "rename") && !self.files_focused(ui)
+        if matches!(
+            cmd,
+            "copy"
+                | "cut"
+                | "trash"
+                | "delete"
+                | "rename"
+                | "undo"
+                | "redo"
+                | "duplicate"
+                | "link"
+                | "copy_path"
+                | "batch_rename"
+                | "extract"
+                | "compress"
+                | "permissions"
+        ) && !self.files_focused(ui)
         {
             return;
         }
@@ -1237,7 +1491,11 @@ impl Explorer {
             }
             "forward" => self.go_history(ui, self.hpos + 1),
             "up" => {
-                if let Some(parent) = self.cur_dir().and_then(Path::parent) {
+                if matches!(self.loc, Loc::Search(_)) {
+                    if let Some(root) = self.base_dir().map(Path::to_path_buf) {
+                        self.go(ui, Loc::Dir(root), true);
+                    }
+                } else if let Some(parent) = self.cur_dir().and_then(Path::parent) {
                     let from = self.cur_dir().map(Path::to_path_buf);
                     let parent = parent.to_path_buf();
                     self.go(ui, Loc::Dir(parent), true);
@@ -1253,12 +1511,39 @@ impl Explorer {
                 self.sort.folders_first = !self.sort.folders_first;
                 self.resort(ui);
             }
-            "view.list" => self.set_view(ui, false),
-            "view.icons" => self.set_view(ui, true),
+            "view.list" => {
+                self.set_view(ui, false);
+                self.remember();
+            }
+            "view.icons" => {
+                self.set_view(ui, true);
+                self.remember();
+            }
             "refresh" => {
                 self.rebuild_places(ui);
+                self.refresh_devices(ui);
                 self.reload(ui);
             }
+            "undo" => self.undo_last(ui, Mode::Undoing),
+            "redo" => self.undo_last(ui, Mode::Redoing),
+            "new_file" => self.new_file(ui),
+            "new_window" => self.new_window(ui, None),
+            "new_window.item" => {
+                let t = self.ctx_target.clone();
+                self.new_window(ui, t);
+            }
+            "duplicate" => self.duplicate(ui),
+            "link" => self.make_link(ui),
+            "copy_path" => self.copy_path(ui),
+            "select_pattern" => self.select_pattern(ui),
+            "select_invert" => self.select_invert(ui),
+            "batch_rename" => self.batch_rename(ui),
+            "extract" => self.extract(ui),
+            "compress" => self.compress(ui),
+            "permissions" => self.permissions(ui),
+            "search" => self.search(ui),
+            "eject" => self.eject(ui),
+            "open_parent" => self.open_parent(ui),
             "select_all" => {
                 let keys = self.rows.borrow().keys();
                 self.select_keys(ui, &keys);
@@ -1275,7 +1560,13 @@ impl Explorer {
                 self.start_paste(ui);
             }
             "new_folder" => self.new_folder(ui),
-            "rename" => self.rename(ui),
+            "rename" => {
+                if self.selected_keys(ui).len() > 1 {
+                    self.batch_rename(ui);
+                } else {
+                    self.rename(ui);
+                }
+            }
             "trash" => self.trash_selection(ui),
             "delete" => self.delete_selection(ui),
             "restore" => self.restore_selection(ui),
@@ -1302,11 +1593,23 @@ impl Explorer {
             "sort.asc" | "sort.desc" => {
                 self.sort.desc = cmd == "sort.desc";
                 self.resort(ui);
+                self.remember();
             }
             c if c.starts_with("sort.") => {
                 if let Ok(i) = c[5..].parse::<usize>() {
                     self.sort.column = i.min(3);
                     self.resort(ui);
+                    self.remember();
+                }
+            }
+            c if c.starts_with("action.") => {
+                if let Ok(i) = c[7..].parse::<usize>() {
+                    self.run_action(ui, i);
+                }
+            }
+            c if c.starts_with("default.") => {
+                if let Ok(i) = c[8..].parse::<usize>() {
+                    self.set_default_app(ui, i);
                 }
             }
             c if c.starts_with("openwith.") => {
@@ -1807,26 +2110,52 @@ impl Explorer {
         }
     }
 
+    fn action_items(&self, target: ActionTarget, sel: &[Item]) -> Vec<MenuItem> {
+        self.cfg
+            .actions
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| actions::applies(a, target, sel))
+            .map(|(i, a)| MenuItem::new(a.name.replace('&', "&&"), format!("action.{i}")))
+            .collect()
+    }
+
     fn context_menu(&mut self, ui: &mut Ui, key: Option<u64>) -> Menu {
         let sel = self.selected(ui);
         let trash = self.in_trash();
+        let searching = matches!(self.loc, Loc::Search(_));
         self.ctx_target = None;
+        self.ctx_mime = None;
         self.ctx_apps.clear();
         let mut v: Vec<MenuItem> = Vec::new();
         if key.is_none() || sel.is_empty() {
             if trash {
                 v.push(MenuItem::new("&Empty Trash…", "empty_trash"));
                 v.push(MenuItem::separator());
-            } else {
-                v.push(MenuItem::new("New &Folder", "new_folder"));
-                v.push(MenuItem::new("&Paste", "paste"));
-                v.push(MenuItem::separator());
-                v.push(MenuItem::new("Open &Terminal Here", "terminal"));
+            } else if searching {
+                v.push(MenuItem::new("&Search Again…", "search"));
                 v.push(MenuItem::separator());
                 v.push(MenuItem::new("Select &All", "select_all"));
+            } else {
+                v.push(MenuItem::new("New &Folder", "new_folder"));
+                v.push(MenuItem::new("New Fi&le", "new_file"));
+                v.push(MenuItem::new("&Paste", "paste"));
+                v.push(MenuItem::new("&Undo", "undo"));
+                v.push(MenuItem::separator());
+                v.push(MenuItem::new("Open &Terminal Here", "terminal"));
+                v.push(MenuItem::new("&Search…", "search"));
+                let extra = self.action_items(ActionTarget::Empty, &[]);
+                if !extra.is_empty() {
+                    v.push(MenuItem::separator());
+                    v.extend(extra);
+                }
+                v.push(MenuItem::separator());
+                v.push(MenuItem::new("Select &All", "select_all"));
+                v.push(MenuItem::new("Select by &Pattern…", "select_pattern"));
+                v.push(MenuItem::new("&Invert Selection", "select_invert"));
             }
             v.push(MenuItem::new("&Refresh", "refresh"));
-            if !trash {
+            if !trash && !searching {
                 v.push(MenuItem::separator());
                 v.push(MenuItem::new("P&roperties", "properties"));
             }
@@ -1859,20 +2188,40 @@ impl Explorer {
                 })
                 .unwrap_or_default();
             if !apps.is_empty() {
+                let label = |e: &AppEntry| e.name.replace('&', "&&");
                 let items: Vec<MenuItem> = apps
                     .iter()
                     .enumerate()
-                    .map(|(i, e)| MenuItem::new(e.name.replace('&', "&&"), format!("openwith.{i}")))
+                    .map(|(i, e)| MenuItem::new(label(e), format!("openwith.{i}")))
                     .collect();
                 v.push(MenuItem::submenu("Open &With", Menu::new(items)));
+                let defaults: Vec<MenuItem> = apps
+                    .iter()
+                    .enumerate()
+                    .map(|(i, e)| MenuItem::new(label(e), format!("default.{i}")))
+                    .collect();
+                v.push(MenuItem::submenu(
+                    "Set Default &Application",
+                    Menu::new(defaults),
+                ));
             }
             self.ctx_apps = apps;
+            self.ctx_mime = Some(it.mime.to_string());
         }
         if let Some(it) = &single
             && it.is_dir
         {
             self.ctx_target = Some(it.path.clone());
+            v.push(MenuItem::new("Open in New &Window", "new_window.item"));
             v.push(MenuItem::new("Open &Terminal Here", "terminal.item"));
+        }
+        if searching && single.is_some() {
+            v.push(MenuItem::new("Open Containing &Folder", "open_parent"));
+        }
+        let extra = self.action_items(ActionTarget::Selection, &sel);
+        if !extra.is_empty() {
+            v.push(MenuItem::separator());
+            v.extend(extra);
         }
         v.push(MenuItem::separator());
         v.push(MenuItem::new("Cu&t", "cut"));
@@ -1880,44 +2229,376 @@ impl Explorer {
         if single.as_ref().is_some_and(|i| i.is_dir) {
             v.push(MenuItem::new("&Paste Into Folder", "paste.into"));
         }
+        v.push(MenuItem::new("Copy Pat&h", "copy_path"));
         v.push(MenuItem::separator());
         if single.is_some() {
             v.push(MenuItem::new("&Rename…", "rename"));
+        } else {
+            v.push(MenuItem::new("&Rename Several…", "batch_rename"));
         }
+        v.push(MenuItem::new("D&uplicate", "duplicate"));
+        v.push(MenuItem::new("Make &Link", "link"));
         v.push(MenuItem::new("Move to &Trash", "trash"));
         v.push(MenuItem::new("&Delete Permanently…", "delete"));
         v.push(MenuItem::separator());
+        if sel.iter().all(|i| !i.is_dir && archive::is_archive(&i.name)) {
+            v.push(MenuItem::new("E&xtract Here", "extract"));
+        }
+        v.push(MenuItem::new("Co&mpress", "compress"));
+        v.push(MenuItem::new("Permissi&ons…", "permissions"));
         v.push(MenuItem::new("P&roperties", "properties"));
         Menu::new(v)
     }
 
-    fn enqueue(&mut self, ui: &mut Ui, task: Task) {
-        if self.running.is_some() {
-            self.queue.push_back(task);
-            let n = self.queue.len();
-            self.say(ui, format!("Queued ({n} waiting)."));
+    fn undo_last(&mut self, ui: &mut Ui, mode: Mode) {
+        let task = if mode == Mode::Undoing {
+            self.undo.pop()
         } else {
-            self.spawn_task(ui, task);
+            self.redo.pop()
+        };
+        match task {
+            Some(t) => self.enqueue_as(ui, t, mode),
+            None => self.say(
+                ui,
+                if mode == Mode::Undoing {
+                    "Nothing to undo."
+                } else {
+                    "Nothing to redo."
+                },
+            ),
         }
     }
 
-    fn spawn_task(&mut self, ui: &mut Ui, task: Task) {
+    fn browse_only(&mut self, ui: &mut Ui, what: &str) -> Option<PathBuf> {
+        let dir = self.cur_dir().map(Path::to_path_buf);
+        if dir.is_none() {
+            self.say(ui, format!("{what} needs a folder: open one first."));
+        }
+        dir
+    }
+
+    fn new_file(&mut self, ui: &mut Ui) {
+        let Some(dir) = self.browse_only(ui, "New file") else {
+            return;
+        };
+        self.probe(ui, "new-file", move || {
+            let mut name = "New File".to_string();
+            let mut n = 2;
+            while dir.join(&name).symlink_metadata().is_ok() {
+                name = format!("New File {n}");
+                n += 1;
+            }
+            Msg::FreeFile { dir, name }
+        });
+    }
+
+    fn ask_file_name(&mut self, ui: &mut Ui, dir: PathBuf, name: String) {
+        let spec = dialogs::ask_name(
+            "New file",
+            format!("Create an empty file in {}.", dir.display()),
+            &name,
+            0..name.len(),
+            "Create",
+        );
+        ui.open_dialog_tagged(spec, Tag::NewFile { dir });
+    }
+
+    fn duplicate(&mut self, ui: &mut Ui) {
+        let Some(dir) = self.browse_only(ui, "Duplicate") else {
+            return;
+        };
+        let paths = self.selected_paths(ui);
+        if !paths.is_empty() {
+            self.enqueue(ui, Task::Copy { srcs: paths, dest: dir });
+        }
+    }
+
+    fn make_link(&mut self, ui: &mut Ui) {
+        let Some(dir) = self.browse_only(ui, "Make link") else {
+            return;
+        };
+        let targets = self.selected_paths(ui);
+        if !targets.is_empty() {
+            self.enqueue(ui, Task::Link { targets, dir });
+        }
+    }
+
+    fn copy_path(&mut self, ui: &mut Ui) {
+        let paths = self.selected_paths(ui);
+        if paths.is_empty() {
+            return;
+        }
+        ui.set_clipboard(clipboard::offer_text(&paths));
+        self.say(ui, "Copied the path as text.");
+    }
+
+    fn select_pattern(&mut self, ui: &mut Ui) {
+        ui.open_dialog_tagged(dialogs::pattern(), Tag::Pattern);
+    }
+
+    fn selected_by_pattern(&mut self, ui: &mut Ui, pattern: &str) {
+        let keys: Vec<u64> = {
+            let rows = self.rows.borrow();
+            (0..rows.len())
+                .filter_map(|r| rows.get(r))
+                .filter(|i| rot_ui::glob_match(pattern, &i.name))
+                .map(Item::key)
+                .collect()
+        };
+        self.select_keys(ui, &keys);
+        self.update_status(ui);
+    }
+
+    fn select_invert(&mut self, ui: &mut Ui) {
+        let chosen = self.selected_keys(ui);
+        let keys: Vec<u64> = self
+            .rows
+            .borrow()
+            .keys()
+            .into_iter()
+            .filter(|k| !chosen.contains(k))
+            .collect();
+        self.select_keys(ui, &keys);
+        self.update_status(ui);
+    }
+
+    fn batch_rename(&mut self, ui: &mut Ui) {
+        if self.in_trash() {
+            self.say(ui, "Restore items before renaming them.");
+            return;
+        }
+        let paths = self.selected_paths(ui);
+        if paths.is_empty() {
+            self.say(ui, "Select the items to rename.");
+            return;
+        }
+        ui.open_dialog_tagged(dialogs::batch_rename(paths.len()), Tag::Batch { paths });
+    }
+
+    fn batch_renamed(&mut self, ui: &mut Ui, paths: Vec<PathBuf>, r: &DialogResult) {
+        let plan = rename::Plan {
+            find: r.text(dialogs::FIND).unwrap_or_default().to_string(),
+            replace: r.text(dialogs::REPLACE_WITH).unwrap_or_default().to_string(),
+            start: r
+                .text(dialogs::START)
+                .and_then(|t| t.trim().parse().ok())
+                .unwrap_or(1),
+            lower: r.bool(dialogs::LOWER).unwrap_or(false),
+            upper: r.bool(dialogs::UPPER).unwrap_or(false),
+            extension: r.bool(dialogs::EXT).unwrap_or(false),
+        };
+        match rename::pairs(&plan, &paths) {
+            Ok(p) if p.is_empty() => self.say(ui, "No names would change."),
+            Ok(p) => self.enqueue(ui, Task::Renames(rename::ordered(p))),
+            Err(why) => self.problem(ui, format!("Not renamed: {why}")),
+        }
+    }
+
+    fn permissions(&mut self, ui: &mut Ui) {
+        if self.in_trash() {
+            return;
+        }
+        let paths = self.selected_paths(ui);
+        let Some(first) = paths.first() else {
+            self.say(ui, "Select the items to change.");
+            return;
+        };
+        let mode = std::fs::metadata(first)
+            .map(|m| std::os::unix::fs::PermissionsExt::mode(&m.permissions()) & 0o777)
+            .unwrap_or(0o644);
+        ui.open_dialog_tagged(
+            dialogs::permissions(&format!("{mode:03o}")),
+            Tag::Chmod { paths },
+        );
+    }
+
+    fn permissions_set(&mut self, ui: &mut Ui, paths: Vec<PathBuf>, r: &DialogResult) {
+        let text = r.text(dialogs::MODE).unwrap_or_default().trim().to_string();
+        let Some(mode) = u32::from_str_radix(&text, 8).ok().filter(|m| *m <= 0o777) else {
+            self.problem(
+                ui,
+                format!("\"{text}\" is not a mode. Use three octal digits such as 644 or 755."),
+            );
+            return;
+        };
+        self.enqueue(
+            ui,
+            Task::Chmod {
+                paths,
+                set: mode,
+                clear: 0o777,
+                recursive: r.bool(dialogs::RECURSIVE).unwrap_or(false),
+            },
+        );
+    }
+
+    fn extract(&mut self, ui: &mut Ui) {
+        let sel = self.selected(ui);
+        if sel.is_empty() || !sel.iter().all(|i| !i.is_dir && archive::is_archive(&i.name)) {
+            self.say(ui, "Select one or more archives to extract.");
+            return;
+        }
+        self.enqueue(ui, Task::Extract(sel.into_iter().map(|i| i.path).collect()));
+    }
+
+    fn compress(&mut self, ui: &mut Ui) {
+        if self.in_trash() {
+            return;
+        }
+        let paths = self.selected_paths(ui);
+        let same = paths
+            .first()
+            .and_then(|f| f.parent())
+            .is_some_and(|d| paths.iter().all(|p| p.parent() == Some(d)));
+        if !same {
+            self.say(ui, "Select items from one folder to compress.");
+            return;
+        }
+        match archive::archive_path(&paths, &self.cfg.explorer.archive_format) {
+            Some(archive) => self.enqueue(ui, Task::Compress { srcs: paths, archive }),
+            None => self.say(ui, "Select items to compress."),
+        }
+    }
+
+    fn search(&mut self, ui: &mut Ui) {
+        let Some(root) = self.base_dir().map(Path::to_path_buf) else {
+            self.say(ui, "Open a folder to search in.");
+            return;
+        };
+        ui.open_dialog_tagged(
+            dialogs::search(&root.display().to_string()),
+            Tag::Search { root },
+        );
+    }
+
+    fn search_started(&mut self, ui: &mut Ui, root: PathBuf, r: &DialogResult) {
+        let text = r.text(dialogs::QUERY).unwrap_or_default().trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        let q = search::Query {
+            root,
+            text,
+            content: r.bool(dialogs::CONTENT).unwrap_or(false),
+        };
+        self.go(ui, Loc::Search(q), true);
+    }
+
+    fn eject(&mut self, ui: &mut Ui) {
+        let from_sidebar = if ui.focused() == Some(self.sidebar.id()) {
+            ui.get(self.sidebar)
+                .and_then(|l| l.value())
+                .and_then(|i| self.places.get(i))
+                .and_then(|p| p.mount.clone())
+        } else {
+            None
+        };
+        let here = self.base_dir().map(Path::to_path_buf);
+        let found = from_sidebar.or_else(|| {
+            let here = here?;
+            self.mount_list
+                .iter()
+                .filter(|m| m.mountpoint != Path::new("/") && here.starts_with(&m.mountpoint))
+                .max_by_key(|m| m.mountpoint.as_os_str().len())
+                .cloned()
+        });
+        let Some(m) = found else {
+            self.say(ui, "This folder is not on a drive that can be unmounted.");
+            return;
+        };
+        if self.base_dir().is_some_and(|d| d.starts_with(&m.mountpoint)) {
+            let home = self.env.home.clone();
+            self.go(ui, Loc::Dir(home), true);
+        }
+        self.say(ui, format!("Unmounting {}…", m.label));
+        self.probe(ui, "eject", move || Msg::Ejected(places::unmount(&m)));
+    }
+
+    fn run_action(&mut self, ui: &mut Ui, i: usize) {
+        let Some(a) = self.cfg.actions.get(i).cloned() else {
+            return;
+        };
+        let files = self.selected_paths(ui);
+        let dir = self
+            .base_dir()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| self.env.home.clone());
+        if let Err(e) = actions::run(&a, &files, &dir) {
+            self.problem(ui, format!("{e:#}"));
+        }
+    }
+
+    fn new_window(&mut self, ui: &mut Ui, dir: Option<PathBuf>) {
+        let Some(dir) = dir.or_else(|| self.base_dir().map(Path::to_path_buf)) else {
+            return;
+        };
+        let argv = vec!["rot-explorer".to_string(), dir.display().to_string()];
+        if let Err(e) = rot_desktop::launch::launch(&argv, None) {
+            self.problem(ui, format!("{e:#}"));
+        }
+    }
+
+    fn open_parent(&mut self, ui: &mut Ui) {
+        let sel = self.selected_paths(ui);
+        if let [one] = sel.as_slice()
+            && let Some(parent) = one.parent()
+        {
+            self.go(ui, Loc::Dir(parent.to_path_buf()), true);
+            self.select_after.push(one.clone());
+        }
+    }
+
+    fn set_default_app(&mut self, ui: &mut Ui, i: usize) {
+        let (Some(entry), Some(mime)) = (self.ctx_apps.get(i).cloned(), self.ctx_mime.clone())
+        else {
+            return;
+        };
+        match rot_desktop::mime::set_default(&entry.id, &[mime.as_str()]) {
+            Ok(()) => self.say(ui, format!("{} now opens {mime} files.", entry.name)),
+            Err(e) => self.problem(ui, format!("{e:#}")),
+        }
+    }
+
+    fn enqueue(&mut self, ui: &mut Ui, task: Task) {
+        self.enqueue_as(ui, task, Mode::Fresh);
+    }
+
+    fn enqueue_as(&mut self, ui: &mut Ui, task: Task, mode: Mode) {
+        if self.running.is_some() {
+            self.queue.push_back((task, mode));
+            let n = self.queue.len();
+            self.say(ui, format!("Queued ({n} waiting)."));
+        } else {
+            self.spawn_task(ui, task, mode);
+        }
+    }
+
+    fn spawn_task(&mut self, ui: &mut Ui, task: Task, mode: Mode) {
         self.next_id += 1;
         let id = self.next_id;
         let cancel = Arc::new(AtomicBool::new(false));
         let (tx, rx) = mpsc::channel::<Answer>();
         self.running = Some(Running {
             id,
+            task: task.clone(),
+            mode,
             cancel: cancel.clone(),
             reply: tx,
         });
-        self.set_progress(ui, format!("{}…", task.verb()), Some(0.0));
+        let indefinite = matches!(task, Task::Extract(_) | Task::Compress { .. });
+        self.set_progress(
+            ui,
+            format!("{}…", task.verb()),
+            if indefinite { None } else { Some(0.0) },
+        );
         let home = self.trash_dir();
         let (uid, hm) = (self.env.uid, self.env.home.clone());
         let started = self.spawn(ui, "operation", move |w| {
             let verb = task.verb();
             let c1 = cancel.clone();
             let cancelled = move || c1.load(Ordering::Relaxed);
+            let c3 = cancel.clone();
+            let stop = move || c3.load(Ordering::Relaxed);
             let w1 = w.clone();
             let mut progress = move |p: &Progress| {
                 w1.send_latest("progress", Msg::Progress { id, p: p.clone() });
@@ -1956,7 +2637,37 @@ impl Explorer {
                     e.empty_trash(&trash::roots(&home, &mounts, uid))
                 }
                 Task::Rename { from, to } => e.rename(&from, &to),
+                Task::Renames(p) => e.rename_many(&p),
+                Task::Untrash(paths) => {
+                    let mounts: Vec<PathBuf> = places::read_mounts(&hm)
+                        .into_iter()
+                        .map(|m| m.mountpoint)
+                        .collect();
+                    let dirs = trash::roots(&home, &mounts, uid);
+                    let mut entries = trash::entries(&dirs);
+                    entries.sort_by(|a, b| b.deleted.cmp(&a.deleted));
+                    let found: Vec<Restore> = paths
+                        .iter()
+                        .filter_map(|p| entries.iter().find(|t| t.original == *p))
+                        .map(|t| Restore {
+                            stored: t.file.clone(),
+                            info: t.info.clone(),
+                            original: t.original.clone(),
+                        })
+                        .collect();
+                    e.restore(&found)
+                }
                 Task::Mkdir(p) => e.make_dir(&p),
+                Task::MakeFile(p) => e.make_file(&p),
+                Task::Link { targets, dir } => e.link(&targets, &dir),
+                Task::Chmod {
+                    paths,
+                    set,
+                    clear,
+                    recursive,
+                } => e.chmod(&paths, set, clear, recursive),
+                Task::Extract(a) => archive::extract(&a, &stop),
+                Task::Compress { srcs, archive } => archive::compress(&srcs, &archive, &stop),
             };
             Msg::Done { id, verb, out }
         });
@@ -2007,10 +2718,23 @@ impl Explorer {
     }
 
     fn done(&mut self, ui: &mut Ui, id: u64, verb: &'static str, out: Outcome) {
-        if self.running.as_ref().is_none_or(|r| r.id != id) {
+        let Some(run) = self.running.take_if(|r| r.id == id) else {
             return;
+        };
+        if let Some(inv) = inverse(&run.task, &out) {
+            let stack = match run.mode {
+                Mode::Fresh => {
+                    self.redo.clear();
+                    &mut self.undo
+                }
+                Mode::Undoing => &mut self.redo,
+                Mode::Redoing => &mut self.undo,
+            };
+            stack.push(inv);
+            if stack.len() > UNDO_LIMIT {
+                stack.remove(0);
+            }
         }
-        self.running = None;
 
         if let Some((d, _)) = self.conflict_dialog.take_if(|(_, op)| *op == id) {
             ui.close_dialog(d);
@@ -2022,7 +2746,11 @@ impl Explorer {
             "Moving to Trash" => "Moved to Trash:",
             "Restoring" => "Restored",
             "Renaming" => "Renamed",
-            "Creating folder" => "Created",
+            "Creating folder" | "Creating file" => "Created",
+            "Linking" => "Linked",
+            "Changing permissions" => "Changed permissions on",
+            "Extracting" => "Extracted",
+            "Compressing" => "Compressed",
             _ => "Deleted",
         };
         let mut msg = format!("{past} {}.", fmt::count(out.done as usize, "item", "items"));
@@ -2068,8 +2796,21 @@ impl Explorer {
                 Tag::Info,
             );
         }
-        if let Some(next) = self.queue.pop_front() {
-            self.spawn_task(ui, next);
+        if verb == "Creating file" && self.cfg.explorer.open_new_file {
+            for p in out.created.clone() {
+                self.probe(ui, "open", move || {
+                    Msg::Opened(
+                        rot_desktop::launch::open_path(&p)
+                            .err()
+                            .map(|e| format!("{e:#}"))
+                            .into_iter()
+                            .collect(),
+                    )
+                });
+            }
+        }
+        if let Some((next, mode)) = self.queue.pop_front() {
+            self.spawn_task(ui, next, mode);
         } else if self.quitting {
             ui.quit();
         }
@@ -2153,6 +2894,38 @@ impl Explorer {
                 }
                 self.enqueue(ui, Task::Mkdir(dir.join(name)));
             }
+            Tag::NewFile { dir } => {
+                if !result.is(dialogs::OK) {
+                    return;
+                }
+                let name = result.text(dialogs::NAME).unwrap_or_default().to_string();
+                if let Err(why) = valid_name(&name) {
+                    self.problem(ui, format!("File not created: {why} Choose another name."));
+                    return;
+                }
+                self.enqueue(ui, Task::MakeFile(dir.join(name)));
+            }
+            Tag::Search { root } => {
+                if result.is(dialogs::OK) {
+                    self.search_started(ui, root, &result);
+                }
+            }
+            Tag::Batch { paths } => {
+                if result.is(dialogs::OK) {
+                    self.batch_renamed(ui, paths, &result);
+                }
+            }
+            Tag::Pattern => {
+                if result.is(dialogs::OK) {
+                    let p = result.text(dialogs::PATTERN).unwrap_or_default().to_string();
+                    self.selected_by_pattern(ui, &p);
+                }
+            }
+            Tag::Chmod { paths } => {
+                if result.is(dialogs::OK) {
+                    self.permissions_set(ui, paths, &result);
+                }
+            }
             Tag::Delete(paths) => {
                 if result.is(MESSAGE_CONFIRM) {
                     self.enqueue(ui, Task::Delete(paths));
@@ -2193,6 +2966,7 @@ impl Explorer {
         self.sort.column = col;
         self.sort.desc = dir == SortDir::Desc;
         self.resort(ui);
+        self.remember();
     }
 
     fn location_submitted(&mut self, ui: &mut Ui) {
@@ -2245,6 +3019,8 @@ impl Explorer {
         let problem = problem_line(&loaded.problems);
         let single_click = loaded.value.explorer.single_click != self.cfg.explorer.single_click;
         self.cfg = loaded.value;
+        self.thumbs_on.set(self.cfg.explorer.thumbnails);
+        self.sync_views(ui);
         self.bind_keys(ui);
         if single_click {
             let keys = self.selected_keys(ui);
@@ -2271,6 +3047,8 @@ impl App for Explorer {
         self.spawn(ui, "apps", |_| {
             Msg::Apps(Arc::new(rot_desktop::load_apps()))
         });
+        self.refresh_devices(ui);
+        self.recall_view(ui);
         self.load(ui);
     }
 
@@ -2332,7 +3110,25 @@ impl App for Explorer {
                 }
             }
             Msg::Apps(a) => self.apps = Some(a),
-            Msg::Mounts => self.rebuild_places(ui),
+            Msg::Mounts => {
+                self.rebuild_places(ui);
+                self.refresh_devices(ui);
+            }
+            Msg::Devices(d) => {
+                self.devices = d;
+                self.rebuild_places(ui);
+            }
+            Msg::Mounted(r) => match r {
+                Ok(p) => self.go(ui, Loc::Dir(p), true),
+                Err(why) => self.problem(ui, why),
+            },
+            Msg::Ejected(r) => {
+                match r {
+                    Ok(done) => self.say(ui, done),
+                    Err(why) => self.problem(ui, why),
+                }
+                self.refresh_devices(ui);
+            }
             Msg::Progress { id, p } => {
                 if self.running.as_ref().is_some_and(|r| r.id == id) {
                     self.set_progress(ui, Self::progress_text(&p), Self::progress_fraction(&p));
@@ -2353,6 +3149,7 @@ impl App for Explorer {
                 missing,
             } => self.paste_checked(ui, op, dest, present, missing),
             Msg::FreeName { dir, name } => self.ask_folder_name(ui, dir, name),
+            Msg::FreeFile { dir, name } => self.ask_file_name(ui, dir, name),
             Msg::Located { path, kind } => self.located(ui, path, kind),
             Msg::Opened(errors) => {
                 if !errors.is_empty() {
@@ -2382,6 +3179,8 @@ impl App for Explorer {
             Event::Cancel => {
                 if self.editing_loc {
                     self.end_location_edit(ui, true);
+                } else if matches!(self.loc, Loc::Search(_)) && self.hpos > 0 {
+                    self.go_history(ui, self.hpos - 1);
                 } else if ui.focused() == Some(self.search.id()) {
                     ui.set_focus(Some(self.view_id()));
                 }
@@ -2395,11 +3194,19 @@ impl App for Explorer {
             }
             Event::SelectionChanged(w, i) => {
                 if w == self.sidebar.id() {
-                    if let Some(p) = self.places.get(i) {
-                        let loc = p.loc.clone();
-                        if loc != self.loc {
+                    match self.places.get(i).map(|p| &p.goto) {
+                        Some(Goto::Loc(loc)) if *loc != self.loc => {
+                            let loc = loc.clone();
                             self.go(ui, loc, true);
                         }
+                        Some(Goto::Device(dev)) => {
+                            let dev = dev.clone();
+                            self.say(ui, format!("Mounting {dev}…"));
+                            self.probe(ui, "mount", move || {
+                                Msg::Mounted(places::mount_device(&dev))
+                            });
+                        }
+                        _ => {}
                     }
                 } else if w == self.crumbs.id()
                     && let Some(p) = self.crumb_paths.get(i).cloned()
