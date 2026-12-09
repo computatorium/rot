@@ -458,7 +458,13 @@ impl Win {
         let s = self.scale();
         self.ui.resize(w as f32, h as f32, s);
         if let (Some(vp), true) = (&self.viewport, self.frac_scale.is_some()) {
-            vp.set_destination(w as i32, h as i32);
+            // A zero destination is a protocol error; (-1, -1) unsets it
+            // until the surface has a real size.
+            if w > 0 && h > 0 {
+                vp.set_destination(w as i32, h as i32);
+            } else {
+                vp.set_destination(-1, -1);
+            }
         }
     }
 }
@@ -1471,6 +1477,11 @@ impl State {
             return;
         }
         let (w, h) = win.ui.buffer_size();
+        if w == 0 || h == 0 {
+            // Nothing to show (e.g. an empty notification overlay): never
+            // attach a zero-sized buffer.
+            return;
+        }
         win.buffers.retain(|b| b.size == (w, h));
         let free = (0..win.buffers.len())
             .find(|&b| win.buffers[b].buffer.canvas(&mut self.pool).is_some());
