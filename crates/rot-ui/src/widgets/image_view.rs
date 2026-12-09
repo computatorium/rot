@@ -393,8 +393,8 @@ impl CanvasDelegate for ImageDelegate {
         let vpx = cx.px;
         let (iw, ih) = (img.width() as f32, img.height() as f32);
         let (cw, ch) = (iw * z, ih * z);
-        let dw = ((cw * s).round() as i32).max(1);
-        let dh = ((ch * s).round() as i32).max(1);
+        let dw = (px(cw, s)).max(1);
+        let dh = (px(ch, s)).max(1);
         let x0 = if cw >= self.view.0 {
             vpx.x0 - px(offset.0, s)
         } else {
@@ -567,10 +567,10 @@ fn paint_crop(cx: &mut PaintCx<'_, '_>, dest: PxRect, img: (f32, f32), r: IRect)
     let c = &cx.theme.tokens.colors;
     let (kx, ky) = (dest.w() as f32 / img.0, dest.h() as f32 / img.1);
     let sel = PxRect::new(
-        dest.x0 + (r.x as f32 * kx).round() as i32,
-        dest.y0 + (r.y as f32 * ky).round() as i32,
-        dest.x0 + (r.x1() as f32 * kx).round() as i32,
-        dest.y0 + ((r.y + r.h) as f32 * ky).round() as i32,
+        dest.x0 + px(r.x as f32, kx),
+        dest.y0 + px(r.y as f32, ky),
+        dest.x0 + px(r.x1() as f32, kx),
+        dest.y0 + px((r.y + r.h) as f32, ky),
     );
     let mut dim = c.background;
     dim.a = 150;
@@ -955,7 +955,7 @@ mod tests {
             // view background, not the image.
             let (cx, cy) = ((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2);
             assert_eq!(f.px(cx, cy), Rgba::rgb(200, 30, 40), "scale {scale}");
-            let dw = (40.0 * scale).round() as i32;
+            let dw = px(40.0, scale);
             assert_ne!(f.px(cx - dw / 2 - 3, cy), Rgba::rgb(200, 30, 40));
             // The image is opaque: no checkerboard shows. A second, transparent
             // image shows both checker tones.

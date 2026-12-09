@@ -43,7 +43,8 @@ impl ComboList {
     fn rows(&self) -> Vec<ListRow> {
         self.shown
             .iter()
-            .map(|i| ListRow::new(self.items[*i].clone()))
+            .filter_map(|i| self.items.get(*i))
+            .map(|t| ListRow::new(t.clone()))
             .collect()
     }
 
@@ -139,6 +140,7 @@ pub struct ComboBox {
     selected: Option<usize>,
     open: bool,
     dismissed: Option<Instant>,
+    arrow: super::Glyph,
 }
 
 /// A click right after the popup went away is the click that dismissed it.
@@ -156,13 +158,16 @@ impl ComboBox {
             selected,
             open: false,
             dismissed: None,
+            arrow: super::Glyph::default(),
         }
     }
     pub fn value(&self) -> Option<usize> {
         self.selected
     }
     pub fn value_text(&self) -> Option<&str> {
-        self.selected.map(|i| self.items[i].as_str())
+        self.selected
+            .and_then(|i| self.items.get(i))
+            .map(String::as_str)
     }
     /// True if it changed.
     pub fn set_value(&mut self, i: Option<usize>) -> bool {
@@ -247,8 +252,7 @@ impl Widget for ComboBox {
             s,
         );
         let arrow_w = crate::geom::px(cx.theme.metrics.control_h * 0.5, s);
-        let (tx, ty) =
-            super::baseline_origin(cx.bounds, inner, crate::geom::px(look.pad_x, s), &l, s);
+        let (tx, ty) = super::text_origin(cx.bounds, inner, crate::geom::px(look.pad_x, s), &l, s);
         let clip = cx.painter.clip();
         let mut text_clip = clip.intersect(&inner);
         text_clip.x1 = text_clip.x1.min(inner.x1 - arrow_w);
@@ -263,14 +267,14 @@ impl Widget for ComboBox {
             inner.x1 - ah / 2,
             inner.y0 + (inner.h() - ah) / 2 + ah,
         );
-        let mut pb = tiny_skia::PathBuilder::new();
-        pb.move_to(0.0, 0.0);
-        pb.line_to(area.w() as f32, 0.0);
-        pb.line_to(area.w() as f32 / 2.0, area.h() as f32);
-        pb.close();
-        if let Some(p) = pb.finish() {
-            cx.painter.path(area, &p, look.fg, None);
-        }
+        self.arrow.draw(cx.painter, area, look.fg, None, |w, h| {
+            let mut pb = tiny_skia::PathBuilder::new();
+            pb.move_to(0.0, 0.0);
+            pb.line_to(w, 0.0);
+            pb.line_to(w / 2.0, h);
+            pb.close();
+            pb.finish()
+        });
     }
 
     fn input(&mut self, cx: &mut Cx<'_>, ev: &Input) -> bool {

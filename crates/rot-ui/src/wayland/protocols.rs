@@ -51,7 +51,7 @@ impl Dispatch2<WpFractionalScaleV1, State> for ScaleData {
         };
         let Some(i) = st.idx(self.0) else { return };
         let s = scale as f32 / 120.0;
-        let w = &mut st.wins[i];
+        let Some(w) = st.win_mut(i) else { return };
         if w.frac_scale != Some(s) {
             if w.int_scale != 1 {
                 w.surf.wl().set_buffer_scale(1);

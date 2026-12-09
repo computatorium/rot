@@ -10,7 +10,7 @@ use rot_text::{TextStyle, TextSystem};
 
 use super::lines::{Line, ROLES, SynStyles, expand_tabs};
 use super::{Reveal, TextArea};
-use crate::geom::{Bounds, line_px};
+use crate::geom::{Bounds, line_px, px};
 use crate::theme::{Edge, Look, Theme};
 
 /// Font metrics for the current size and scale.
@@ -53,7 +53,7 @@ pub(crate) struct Geom {
 
 impl Geom {
     pub(crate) fn px(&self, v: f32) -> i32 {
-        (v * self.scale).round() as i32
+        px(v, self.scale)
     }
 }
 
@@ -118,7 +118,7 @@ impl TextArea {
             view_w,
             scale,
         };
-        let wrap_key = g.wrap_w.map(|w| (w * scale).round() as i32);
+        let wrap_key = g.wrap_w.map(|w| px(w, scale));
         if wrap_key != self.wrap_key || self.opts.tab_width != self.tab_key {
             self.cache.clear();
             self.wrap_key = wrap_key;

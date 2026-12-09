@@ -10,8 +10,7 @@ pub struct Checkbox {
     label: String,
     checked: bool,
     cache: Option<TextLayout>,
-    /// The check mark rasterized for the current box size and colour.
-    mark: Option<(PxRect, rot_theme::Rgba, f32, crate::Image)>,
+    mark: super::Glyph,
 }
 
 impl Checkbox {
@@ -20,7 +19,7 @@ impl Checkbox {
             label: label.into(),
             checked,
             cache: None,
-            mark: None,
+            mark: super::Glyph::default(),
         }
     }
     pub fn value(&self) -> bool {
@@ -78,38 +77,15 @@ impl Widget for Checkbox {
         let inner = super::control_frame(cx, &look, bx, false);
         if self.checked {
             let sw = (cx.scale * 1.6).max(1.5);
-            let size = PxRect::new(0, 0, inner.w(), inner.h());
-            let fresh = matches!(&self.mark, Some((s, c, w, _))
-                if *s == size && *c == look.fg && *w == sw);
-            if !fresh {
-                let (w, h) = (inner.w() as f32, inner.h() as f32);
-                let mut pb = tiny_skia::PathBuilder::new();
-                pb.move_to(w * 0.2, h * 0.52);
-                pb.line_to(w * 0.42, h * 0.74);
-                pb.line_to(w * 0.8, h * 0.28);
-                self.mark = pb
-                    .finish()
-                    .and_then(|path| {
-                        crate::render_path(
-                            inner.w() as u32,
-                            inner.h() as u32,
-                            &path,
-                            look.fg,
-                            Some(sw),
-                        )
-                    })
-                    .map(|img| (size, look.fg, sw, img));
-            }
-            if let Some((_, _, _, img)) = &self.mark {
-                cx.painter.image(img, inner, None);
-            }
+            self.mark
+                .draw(cx.painter, inner, look.fg, Some(sw), super::check_mark);
         }
         self.text(cx.text, cx.theme, cx.scale);
         let Some(l) = self.cache.as_ref() else {
             return;
         };
         let pad = bs + crate::geom::px(look.pad_x, cx.scale);
-        let (x, y) = super::baseline_origin(cx.bounds, cx.px, pad, l, cx.scale);
+        let (x, y) = super::text_origin(cx.bounds, cx.px, pad, l, cx.scale);
         // The focus ring is drawn around the box (control_frame), the
         // label stays plain.
         cx.painter.text(cx.text, l, x, y, look.fg);

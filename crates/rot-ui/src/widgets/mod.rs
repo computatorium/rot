@@ -1,9 +1,9 @@
-//! The widgets of this slice. Each file keeps behaviour (state + `input`),
+//! The widgets. Each file keeps behaviour (state + `input`),
 //! metrics (`measure`) and appearance (`paint`, reading only its `Look`)
 //! apart.
 //!
-//! Component families of the "Component library scope" that are not built
-//! yet plug in here as new widget modules:
+//! Component families that do not exist yet plug in here as new widget
+//! modules:
 //!
 //! ROT-GAP(ui-menus): searchable command palette, menu/split buttons — the
 //! menu model and `MenuPanel` popups they would reuse exist.
@@ -12,8 +12,9 @@
 //! shortcuts). `Toolbar` and `StatusBar` are built.
 //! ROT-GAP(ui-containers): docking, group box, expander (`Tabs`,
 //! `SidebarStack` page stacks and `SplitPane` are built).
-//! ROT-GAP(ui-inputs): range (two-thumb slider), date/time, colour and font
-//! pickers, key-binding capture (`SearchField` and `FindBar` are built).
+//! ROT-GAP(ui-inputs): range (two-thumb slider), font picker, key-binding
+//! capture (`SearchField`, `FindBar`, `DateEdit`, `TimeEdit` and
+//! `ColorPicker` are built).
 //! ROT-GAP(ui-data-views): column drag-reordering (`Table`, `Tree`,
 //! `IconGrid` and `Breadcrumbs` are built, with in-place cell editing).
 //! ROT-GAP(ui-feedback): notifications, inline banners, empty/error states
@@ -57,7 +58,7 @@ mod toolbar;
 mod tooltip;
 mod tree;
 
-// Dates and colours (checkpoint D).
+// Dates and colours.
 mod color_picker;
 mod date_edit;
 mod date_grid;
@@ -102,7 +103,7 @@ pub use tooltip::TooltipPanel;
 pub(crate) use tooltip::tooltip_popup;
 pub use tree::{Tree, TreeCells, TreeData, TreeNode};
 
-// Dates and colours (checkpoint D).
+// Dates and colours.
 pub use color_picker::{
     ColorButton, ColorModel, ColorPicker, Part as ColorPart, PickerGeometry, alpha_pixels,
     fraction_at, hue_pixels, plane_pixels,
@@ -113,14 +114,6 @@ pub use date_grid::{DateGrid, DayItem, GridGeometry, MonthView, WEEKS};
 use rot_text::TextLayout;
 
 use crate::geom::PxRect;
-
-/// Physical top-left for a text layout of `h` logical px, vertically
-/// centred in `px`, starting `pad_px` physical px from the left edge.
-pub(crate) fn text_origin(px: PxRect, pad_px: i32, l: &TextLayout, scale: f32) -> (f32, f32) {
-    let th = l.height() * scale;
-    let y = px.y0 as f32 + ((px.h() as f32 - th) / 2.0).round();
-    ((px.x0 + pad_px) as f32, y)
-}
 
 /// Baseline (from the top, logical px) of a text `l` centred vertically in
 /// a box `h` tall: what a control reports for `Align::Baseline`. Unrounded:
@@ -140,8 +133,9 @@ pub(crate) fn snap_baseline(y: f32, scale: f32) -> i32 {
 /// Physical top-left for text `l` centred vertically in `bounds`, starting
 /// `pad_px` from the left of `px` (its snapped box): the vertical origin
 /// places the first baseline on the row [`snap_baseline`] picks for the
-/// box's baseline, the one rule for every widget that reports a baseline.
-pub(crate) fn baseline_origin(
+/// box's baseline. The one text placement rule: every widget that draws a
+/// line of text, with or without a reported baseline, goes through here.
+pub(crate) fn text_origin(
     bounds: crate::geom::Bounds,
     px: PxRect,
     pad_px: i32,
@@ -152,6 +146,35 @@ pub(crate) fn baseline_origin(
     (
         (px.x0 + pad_px) as f32,
         row as f32 - l.first_baseline() * scale,
+    )
+}
+
+/// The logical box of a physical sub-rectangle (a row or a cell a widget
+/// laid out in whole pixels), for [`text_origin`].
+pub(crate) fn within(px: PxRect, scale: f32) -> crate::geom::Bounds {
+    let s = if scale.is_finite() && scale > 0.0 {
+        f64::from(scale)
+    } else {
+        1.0
+    };
+    let at = |v: i32| (f64::from(v) / s) as f32;
+    crate::geom::Bounds::new(at(px.x0), at(px.y0), at(px.x1), at(px.y1))
+}
+
+/// The physical pixel at a physical `origin` plus a logical offset `off`
+/// (a caret or underline inside text drawn at `origin`).
+pub(crate) fn at_px(origin: f32, off: f32, scale: f32) -> i32 {
+    crate::geom::px(f64::from(origin) + f64::from(off) * f64::from(scale), 1.0)
+}
+
+/// The physical box of a layout-relative rectangle `r` (logical) of text
+/// drawn at the physical origin `(tx, ty)`: each edge snaps by itself.
+pub(crate) fn rect_at(tx: f32, ty: f32, r: &rot_text::Rect, scale: f32) -> PxRect {
+    PxRect::new(
+        at_px(tx, r.x, scale),
+        at_px(ty, r.y, scale),
+        at_px(tx, r.x + r.w, scale),
+        at_px(ty, r.y + r.h, scale),
     )
 }
 
@@ -251,7 +274,13 @@ pub(crate) fn bar_with_text(
     cx.painter.fill(bar.intersect(&inner), fill);
     let Some(l) = text else { return };
     let tw = crate::geom::px(l.width(), cx.scale);
-    let (x, y) = text_origin(inner, ((inner.w() - tw) / 2).max(0), l, cx.scale);
+    let (x, y) = text_origin(
+        within(inner, cx.scale),
+        inner,
+        ((inner.w() - tw) / 2).max(0),
+        l,
+        cx.scale,
+    );
     let clip = cx.painter.clip();
     cx.painter.set_clip(clip.intersect(&inner));
     cx.painter.text(cx.text, l, x, y, fg);
@@ -263,30 +292,60 @@ pub(crate) fn bar_with_text(
     cx.painter.set_clip(clip);
 }
 
-/// A cached single-line text layout, rebuilt when the text or scale
-/// changes (theme changes call `invalidate`, which clears it).
-#[derive(Default)]
-pub(crate) struct TextCache(Option<(String, TextLayout)>);
+/// The check mark in a `w x h` box.
+pub(crate) fn check_mark(w: f32, h: f32) -> Option<tiny_skia::Path> {
+    let mut pb = tiny_skia::PathBuilder::new();
+    pb.move_to(w * 0.2, h * 0.52);
+    pb.line_to(w * 0.42, h * 0.74);
+    pb.line_to(w * 0.8, h * 0.28);
+    pb.finish()
+}
 
-impl TextCache {
-    pub(crate) fn get(
-        &mut self,
-        ts: &mut rot_text::TextSystem,
-        theme: &crate::Theme,
-        look: &crate::Look,
-        text: &str,
-        scale: f32,
-    ) -> &TextLayout {
-        let fresh = match self.0.take() {
-            Some(c) if c.0 == text && c.1.scale() == scale => c,
-            _ => (
-                text.to_string(),
-                ts.layout(text, theme.text_style(look), None, scale),
-            ),
-        };
-        &self.0.insert(fresh).1
-    }
+/// A small vector shape (check mark, arrow, cross, chart line) rasterized
+/// once per box size and stroke width as a coverage mask and blitted in
+/// any colour, so repainting it allocates nothing.
+#[derive(Default)]
+pub(crate) struct Glyph {
+    key: Option<(i32, i32, u32)>,
+    mask: Option<crate::Image>,
+}
+
+impl Glyph {
+    /// Forget the mask (the shape's data changed).
     pub(crate) fn clear(&mut self) {
-        self.0 = None;
+        self.key = None;
+        self.mask = None;
+    }
+
+    /// Draw the shape in `colour` into `area` (physical px). `shape` builds
+    /// the path in `w x h` box coordinates and runs only when `area`'s size
+    /// or `stroke` differ from the cached mask. `stroke` `None` fills.
+    pub(crate) fn draw(
+        &mut self,
+        painter: &mut crate::Painter<'_>,
+        area: PxRect,
+        colour: rot_theme::Rgba,
+        stroke: Option<f32>,
+        shape: impl FnOnce(f32, f32) -> Option<tiny_skia::Path>,
+    ) {
+        if area.is_empty() {
+            return;
+        }
+        let key = (area.w(), area.h(), stroke.map_or(0, f32::to_bits));
+        if self.key != Some(key) {
+            self.key = Some(key);
+            let black = rot_theme::Rgba {
+                r: 0,
+                g: 0,
+                b: 0,
+                a: 255,
+            };
+            self.mask = shape(area.w() as f32, area.h() as f32).and_then(|path| {
+                crate::render_path(area.w() as u32, area.h() as u32, &path, black, stroke)
+            });
+        }
+        if let Some(mask) = &self.mask {
+            painter.image(mask, area, Some(colour));
+        }
     }
 }

@@ -72,7 +72,9 @@ impl Ui {
                     return false;
                 };
                 let n = panes.len();
-                let target = panes[(i + if forward { 1 } else { n - 1 }) % n];
+                let Some(&target) = panes.get((i + if forward { 1 } else { n - 1 }) % n) else {
+                    return false;
+                };
                 let first = self
                     .focus_chain()
                     .into_iter()
@@ -118,7 +120,7 @@ impl Ui {
             (Some(i), true) => (i + 1) % chain.len(),
             (Some(i), false) => (i + chain.len() - 1) % chain.len(),
         };
-        self.set_focus(Some(chain[next]));
+        self.set_focus(chain.get(next).copied());
         true
     }
 
@@ -218,7 +220,10 @@ impl Ui {
         let (repaint, relayout, focus_me) = (cx.repaint, cx.relayout, cx.focus_me);
         let mut rects = std::mem::take(&mut cx.repaint_rects);
         drop(g);
-        if self.surfaces[before..]
+        if self
+            .surfaces
+            .get(before..)
+            .unwrap_or_default()
             .iter()
             .any(|s| matches!(s, SurfaceRequest::OpenPopup { owner, .. } if *owner == id))
             && !self.popup_owners.contains(&id)

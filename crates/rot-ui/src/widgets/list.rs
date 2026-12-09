@@ -277,12 +277,12 @@ impl Widget for List {
                 super::paint_icon(cx, Some(name), None, sz, area, None);
                 lead += w + pad;
             }
-            let (tx, ty) = super::text_origin(rp, lead, &title, s);
+            let (tx, ty) = super::text_origin(super::within(rp, s), rp, lead, &title, s);
             let mut text_clip = list_clip.intersect(&rp);
             if let Some(d) = &detail {
                 let dw = (d.width() * s).ceil() as i32;
                 let dx = rp.x1 - pad - dw;
-                let (_, dy) = super::text_origin(rp, 0, d, s);
+                let (_, dy) = super::text_origin(super::within(rp, s), rp, 0, d, s);
                 cx.painter.text(cx.text, d, dx as f32, dy, muted);
                 text_clip.x1 = text_clip.x1.min(dx - pad);
             }

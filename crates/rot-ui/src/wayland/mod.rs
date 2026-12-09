@@ -292,14 +292,15 @@ pub fn run_multi(
                 match m {
                     crate::a11y::Msg::Activate => {
                         if let Some(i) = st.main_idx()
+                            && let Some(w) = st.wins.get_mut(i)
                             && let Some(a) = &mut st.a11y
                         {
-                            a.activate(&mut st.wins[i].ui);
+                            a.activate(&mut w.ui);
                         }
                     }
                     crate::a11y::Msg::Action(r) => {
-                        if let Some(i) = st.main_idx() {
-                            crate::a11y::A11y::action(&mut st.wins[i].ui, &r);
+                        if let Some(w) = st.main_idx().and_then(|i| st.wins.get_mut(i)) {
+                            crate::a11y::A11y::action(&mut w.ui, &r);
                         }
                     }
                 }
@@ -378,6 +379,15 @@ impl State {
         self.wins.iter().position(|w| w.id == id)
     }
 
+    /// The window at index `i` (as `idx` and `win_at` return them).
+    fn win(&self, i: usize) -> Option<&Win> {
+        self.wins.get(i)
+    }
+
+    fn win_mut(&mut self, i: usize) -> Option<&mut Win> {
+        self.wins.get_mut(i)
+    }
+
     fn win_at(&self, s: &wl_surface::WlSurface) -> Option<usize> {
         self.wins.iter().position(|w| w.surf.wl() == s)
     }
@@ -454,9 +464,10 @@ impl State {
         self.draw_all(qh);
         #[cfg(feature = "accessibility")]
         if let Some(i) = self.main_idx()
+            && let Some(w) = self.wins.get_mut(i)
             && let Some(a) = &mut self.a11y
         {
-            a.update(&mut self.wins[i].ui);
+            a.update(&mut w.ui);
         }
         if !settled {
             self.schedule_pump();
@@ -484,18 +495,20 @@ impl State {
         let ids: Vec<WinId> = self.wins.iter().map(|w| w.id).collect();
         for id in ids {
             while let Some(i) = self.idx(id)
-                && let Some(e) = self.wins[i].ui.next_event()
+                && let Some(e) = self.win_mut(i).and_then(|w| w.ui.next_event())
             {
                 progressed = true;
                 self.on_event(id, e);
             }
             let Some(i) = self.idx(id) else { continue };
-            for r in self.wins[i].ui.take_requests() {
+            let requests = self.win_mut(i).map(|w| w.ui.take_requests());
+            for r in requests.into_iter().flatten() {
                 progressed = true;
                 self.request(qh, id, r);
             }
             let Some(i) = self.idx(id) else { continue };
-            for s in self.wins[i].ui.take_surface_requests() {
+            let surface_requests = self.win_mut(i).map(|w| w.ui.take_surface_requests());
+            for s in surface_requests.into_iter().flatten() {
                 progressed = true;
                 match s {
                     SurfaceRequest::OpenPopup { owner, spec } => {
@@ -509,8 +522,8 @@ impl State {
                     }
                     SurfaceRequest::CloseDialog(did) => self.close_dialog_of(id, did),
                     SurfaceRequest::UpdateDialog { id: did, update } => {
-                        if let Some(w) = self.dialog_win(id, did) {
-                            update(&mut self.wins[w].ui);
+                        if let Some(w) = self.dialog_win(id, did).and_then(|w| self.win_mut(w)) {
+                            update(&mut w.ui);
                         }
                     }
                     SurfaceRequest::SetTitle(t) => self.set_title(id, t),
@@ -529,10 +542,10 @@ impl State {
     /// The top-level surface a popup or dialog window belongs to.
     fn root_of(&self, mut id: WinId) -> WinId {
         while let Some(i) = self.idx(id) {
-            match &self.wins[i].kind {
-                Kind::Popup(p) => id = p.parent,
-                Kind::Dialog(d) => id = d.parent,
-                Kind::Surface(_) => break,
+            match self.win(i).map(|w| &w.kind) {
+                Some(Kind::Popup(p)) => id = p.parent,
+                Some(Kind::Dialog(d)) => id = d.parent,
+                Some(Kind::Surface(_)) | None => break,
             }
         }
         id
@@ -541,8 +554,9 @@ impl State {
     /// One event of a window's Ui: the app's (surface), the popup content's
     /// or the dialog's.
     fn on_event(&mut self, id: WinId, e: Event) {
-        let Some(i) = self.idx(id) else { return };
-        let w = &mut self.wins[i];
+        let Some(w) = self.idx(id).and_then(|i| self.wins.get_mut(i)) else {
+            return;
+        };
         match &mut w.kind {
             Kind::Surface(_) => {
                 self.with_app(|app, h| app.event(h, SurfaceId::new(id), e));
@@ -667,8 +681,8 @@ impl State {
                 }
                 // One shared environment: every surface restyles at its next
                 // layout.
-                if let Some(m) = self.main_idx() {
-                    self.wins[m].ui.set_tokens(&t);
+                if let Some(w) = self.main_idx().and_then(|m| self.wins.get_mut(m)) {
+                    w.ui.set_tokens(&t);
                 }
                 self.with_app(|app, h| app.theme_changed(h, &t));
             }

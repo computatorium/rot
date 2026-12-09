@@ -15,6 +15,7 @@ use super::TextInput;
 pub struct SearchField {
     input: TextInput,
     over_clear: bool,
+    cross: super::Glyph,
 }
 
 impl Default for SearchField {
@@ -28,6 +29,7 @@ impl SearchField {
         SearchField {
             input: TextInput::new().placeholder("Search"),
             over_clear: false,
+            cross: super::Glyph::default(),
         }
     }
     pub fn placeholder(mut self, p: impl Into<String>) -> SearchField {
@@ -63,6 +65,17 @@ impl SearchField {
     }
 }
 
+/// The × in a `side` square: two diagonals `lw` wide, inset by half of it.
+pub(super) fn cross(side: f32, lw: f32) -> Option<tiny_skia::Path> {
+    let mut pb = tiny_skia::PathBuilder::new();
+    let (a, z) = (lw / 2.0, side - lw / 2.0);
+    pb.move_to(a, a);
+    pb.line_to(z, z);
+    pb.move_to(z, a);
+    pb.line_to(a, z);
+    pb.finish()
+}
+
 impl Widget for SearchField {
     fn measure(&mut self, cx: &mut MeasureCx<'_>, c: Constraint) -> Measured {
         self.input.measure(cx, c)
@@ -83,20 +96,15 @@ impl Widget for SearchField {
         let x0 = r.x0 + (r.w() - side) / 2;
         let y0 = r.y0 + (r.h() - side) / 2;
         let area = PxRect::new(x0, y0, x0 + side, y0 + side);
-        let mut pb = tiny_skia::PathBuilder::new();
-        let (a, z) = (lw as f32 / 2.0, side as f32 - lw as f32 / 2.0);
-        pb.move_to(a, a);
-        pb.line_to(z, z);
-        pb.move_to(z, a);
-        pb.line_to(a, z);
         let c = if self.over_clear && !cx.disabled {
             look.fg
         } else {
             look.muted
         };
-        if let Some(p) = pb.finish() {
-            cx.painter.path(area, &p, c, Some(lw as f32));
-        }
+        self.cross
+            .draw(cx.painter, area, c, Some(lw as f32), |side, _| {
+                cross(side, lw as f32)
+            });
     }
 
     fn input(&mut self, cx: &mut Cx<'_>, ev: &Input) -> bool {

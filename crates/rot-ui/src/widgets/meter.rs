@@ -3,7 +3,7 @@ use crate::theme::Tone;
 use crate::widget::{Access, PaintCx, Role, Widget};
 use crate::widget::{Constraint, MeasureCx, Measured};
 
-use super::{TextCache, clamp01, fill_px, text_origin, trough};
+use super::{clamp01, fill_px, text_origin, trough, within};
 
 /// Changes smaller than this do not repaint (sampled data jitters).
 const NOISE: f32 = 0.002;
@@ -20,9 +20,9 @@ pub struct LevelMeter {
     show_label: bool,
     show_value: bool,
     value_text: String,
-    label_l: TextCache,
-    value_l: TextCache,
-    full_l: TextCache,
+    /// What the value column shows: `value_text`, or the percentage.
+    /// Rebuilt when either changes, so painting formats nothing.
+    shown: String,
 }
 
 impl LevelMeter {
@@ -36,9 +36,16 @@ impl LevelMeter {
             show_label: false,
             show_value: false,
             value_text: String::new(),
-            label_l: TextCache::default(),
-            value_l: TextCache::default(),
-            full_l: TextCache::default(),
+            shown: String::from("0%"),
+        }
+    }
+    fn refresh_shown(&mut self) {
+        use std::fmt::Write;
+        self.shown.clear();
+        if self.value_text.is_empty() {
+            let _ = write!(self.shown, "{:.0}%", self.value * 100.0);
+        } else {
+            self.shown.push_str(&self.value_text);
         }
     }
     /// Levels at which the bar turns warning and urgent (`> 1` = never).
@@ -71,6 +78,7 @@ impl LevelMeter {
         let changed = (v - self.value).abs() > NOISE || (v != self.value && (v == 0.0 || v == 1.0));
         if changed {
             self.value = v;
+            self.refresh_shown();
         }
         changed
     }
@@ -88,6 +96,7 @@ impl LevelMeter {
         let t = t.into();
         let changed = t != self.value_text;
         self.value_text = t;
+        self.refresh_shown();
         changed
     }
     /// The tone of the bar at the current value.
@@ -100,33 +109,26 @@ impl LevelMeter {
             Tone::Normal
         }
     }
-    fn shown_value(&self) -> String {
-        if self.value_text.is_empty() {
-            format!("{:.0}%", self.value * 100.0)
-        } else {
-            self.value_text.clone()
-        }
-    }
     /// Widths (logical) of the label and value columns.
     fn columns(
-        &mut self,
+        &self,
         ts: &mut rot_text::TextSystem,
         th: &crate::Theme,
         look: &crate::Look,
         s: f32,
     ) -> (f32, f32, f32) {
+        let st = th.text_style(look);
         let mut text_h: f32 = 0.0;
         let lw = if self.show_label {
-            let l = self.label_l.get(ts, th, look, &self.name, s);
+            let l = ts.layout_cached(&self.name, st, None, s);
             text_h = text_h.max(l.height());
             l.width().ceil()
         } else {
             0.0
         };
         let vw = if self.show_value {
-            let full = self.full_l.get(ts, th, look, "100%", s).width().ceil();
-            let v = self.shown_value();
-            let l = self.value_l.get(ts, th, look, &v, s);
+            let full = ts.layout_cached("100%", st, None, s).width().ceil();
+            let l = ts.layout_cached(&self.shown, st, None, s);
             text_h = text_h.max(l.height());
             full.max(l.width().ceil())
         } else {
@@ -178,30 +180,27 @@ impl Widget for LevelMeter {
                 .fill(PxRect::new(inner.x0, inner.y0, inner.x0 + w, inner.y1), col);
         }
         if self.show_label {
-            let l = self.label_l.get(cx.text, cx.theme, &look, &self.name, s);
-            let (x, y) = text_origin(p, 0, l, s);
-            cx.painter.text(cx.text, l, x, y, look.fg);
+            let l = cx
+                .text
+                .layout_cached(&self.name, cx.theme.text_style(&look), None, s);
+            let (x, y) = text_origin(within(p, s), p, 0, &l, s);
+            cx.painter.text(cx.text, &l, x, y, look.fg);
         }
         if self.show_value {
-            let v = self.shown_value();
-            let l = self.value_l.get(cx.text, cx.theme, &look, &v, s);
+            let l = cx
+                .text
+                .layout_cached(&self.shown, cx.theme.text_style(&look), None, s);
             let tw = crate::geom::px(l.width(), s);
-            let (_, y) = text_origin(p, 0, l, s);
-            cx.painter.text(cx.text, l, (p.x1 - tw) as f32, y, look.fg);
+            let (_, y) = text_origin(within(p, s), p, 0, &l, s);
+            cx.painter.text(cx.text, &l, (p.x1 - tw) as f32, y, look.fg);
         }
-    }
-
-    fn invalidate(&mut self) {
-        self.label_l.clear();
-        self.value_l.clear();
-        self.full_l.clear();
     }
 
     fn access(&self) -> Access {
         Access {
             role: Role::Meter,
             label: Some(self.name.clone()),
-            value: Some(self.shown_value()),
+            value: Some(self.shown.clone()),
             ..Access::default()
         }
     }

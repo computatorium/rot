@@ -21,7 +21,7 @@ use crate::widget::{
     Access, BUTTON_LEFT, BUTTON_RIGHT, Cx, Event, Input, Key, KeyPress, PaintCx, Role, Widget,
 };
 
-use super::text_origin;
+use super::{text_origin, within};
 
 // ── model ───────────────────────────────────────────────────────────────
 
@@ -136,7 +136,11 @@ impl Menu {
             return None;
         }
         match kind.kind {
-            ItemKind::Check => self.items[*first].checked = !kind.checked,
+            ItemKind::Check => {
+                if let Some(it) = self.items.get_mut(*first) {
+                    it.checked = !kind.checked;
+                }
+            }
             ItemKind::Radio(g) => {
                 for (i, it) in self.items.iter_mut().enumerate() {
                     if it.kind == ItemKind::Radio(g) {
@@ -323,12 +327,12 @@ impl MenuNav {
                     (start + n - d % n) % n
                 }
             })
-            .find(|i| self.rows[*i].selectable)
+            .find(|i| self.rows.get(*i).is_some_and(|r| r.selectable))
     }
 
     fn enter(&self) -> NavOut {
         match self.sel {
-            Some(i) if self.rows[i].submenu => NavOut::OpenSub(i),
+            Some(i) if self.rows.get(i).is_some_and(|r| r.submenu) => NavOut::OpenSub(i),
             Some(i) => NavOut::Activate(i),
             None => NavOut::None,
         }
@@ -352,7 +356,7 @@ impl MenuNav {
                 NavOut::Moved
             }
             NavKey::Right => match self.sel {
-                Some(i) if self.rows[i].submenu => NavOut::OpenSub(i),
+                Some(i) if self.rows.get(i).is_some_and(|r| r.submenu) => NavOut::OpenSub(i),
                 _ if self.bar => NavOut::Navigate(1),
                 _ => NavOut::None,
             },
@@ -363,12 +367,16 @@ impl MenuNav {
             NavKey::Escape => NavOut::Close,
             NavKey::Char(c) => {
                 let c = lower(c);
-                let by_mnemonic: Vec<usize> = (0..self.rows.len())
-                    .filter(|i| self.rows[*i].selectable && self.rows[*i].mnemonic == Some(c))
-                    .collect();
-                let by_initial: Vec<usize> = (0..self.rows.len())
-                    .filter(|i| self.rows[*i].selectable && self.rows[*i].initial == Some(c))
-                    .collect();
+                let matching = |key: fn(&NavRow) -> Option<char>| -> Vec<usize> {
+                    self.rows
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, r)| r.selectable && key(r) == Some(c))
+                        .map(|(i, _)| i)
+                        .collect()
+                };
+                let by_mnemonic = matching(|r| r.mnemonic);
+                let by_initial = matching(|r| r.initial);
                 let (cands, activates) = if by_mnemonic.is_empty() {
                     (by_initial, false)
                 } else {
@@ -383,8 +391,8 @@ impl MenuNav {
                     .iter()
                     .copied()
                     .find(|i| cur == usize::MAX || *i > cur)
-                    .unwrap_or(cands[0]);
-                self.sel = Some(next);
+                    .or_else(|| cands.first().copied());
+                self.sel = next;
                 if activates && cands.len() == 1 {
                     self.enter()
                 } else {
@@ -420,6 +428,7 @@ fn separator_h(sm: f32) -> f32 {
     sm
 }
 
+#[derive(Clone, Copy, Default)]
 struct RowGeom {
     y0: f32,
     h: f32,
@@ -437,6 +446,8 @@ pub struct MenuPanel {
     mnemonics: Vec<Option<(usize, char)>>,
     /// Row whose submenu popup is open.
     child: Option<usize>,
+    check: super::Glyph,
+    arrow: super::Glyph,
 }
 
 impl MenuPanel {
@@ -456,6 +467,8 @@ impl MenuPanel {
             text_scale: 0.0,
             mnemonics,
             child: None,
+            check: super::Glyph::default(),
+            arrow: super::Glyph::default(),
         }
     }
 
@@ -502,8 +515,21 @@ impl MenuPanel {
     }
 
     fn row_bounds(&self, i: usize, b: Bounds) -> Bounds {
-        let r = &self.rows[i];
+        let r = self.rows.get(i).copied().unwrap_or_default();
         Bounds::new(b.x0, b.y0 + r.y0, b.x1, b.y0 + r.y0 + r.h)
+    }
+
+    /// Is row `i` a selectable item?
+    fn selectable(&self, i: usize) -> bool {
+        self.menu.items.get(i).is_some_and(MenuItem::selectable)
+    }
+
+    /// Is row `i` a submenu?
+    fn is_submenu(&self, i: usize) -> bool {
+        self.menu
+            .items
+            .get(i)
+            .is_some_and(|it| matches!(it.kind, ItemKind::Submenu(_)))
     }
 
     fn open_sub(&mut self, cx: &mut Cx<'_>, i: usize) {
@@ -608,12 +634,20 @@ impl Widget for MenuPanel {
         let gap = px(m.xs, s);
         let arrow_w = px(indicator(m.control_h) / 2.0, s);
         let clip = cx.painter.clip();
-        for (i, it) in self.menu.items.iter().enumerate() {
+        let rows = self
+            .menu
+            .items
+            .iter()
+            .zip(&self.rows)
+            .zip(&self.text)
+            .zip(&self.mnemonics)
+            .enumerate();
+        for (i, (((it, geom), text), mnemonic)) in rows {
             let rb = Bounds::new(
                 cx.bounds.x0,
-                cx.bounds.y0 + self.rows[i].y0,
+                cx.bounds.y0 + geom.y0,
                 cx.bounds.x1,
-                cx.bounds.y0 + self.rows[i].y0 + self.rows[i].h,
+                cx.bounds.y0 + geom.y0 + geom.h,
             );
             let r = snap(rb, s);
             let rp = PxRect::new(inner.x0, r.y0, inner.x1, r.y1);
@@ -647,14 +681,9 @@ impl Widget for MenuPanel {
             );
             match it.kind {
                 ItemKind::Check if it.checked => {
-                    let (w, h) = (ibox.w() as f32, ibox.h() as f32);
-                    let mut pb = tiny_skia::PathBuilder::new();
-                    pb.move_to(w * 0.2, h * 0.52);
-                    pb.line_to(w * 0.42, h * 0.74);
-                    pb.line_to(w * 0.8, h * 0.28);
-                    if let Some(p) = pb.finish() {
-                        cx.painter.path(ibox, &p, fg, Some((s * 1.6).max(1.5)));
-                    }
+                    let sw = (s * 1.6).max(1.5);
+                    self.check
+                        .draw(cx.painter, ibox, fg, Some(sw), super::check_mark);
                 }
                 ItemKind::Radio(_) if it.checked => {
                     let q = ibox.w() / 3;
@@ -666,18 +695,15 @@ impl Widget for MenuPanel {
                 _ => {}
             }
             // Label with mnemonic underline.
-            let (lt, at) = &self.text[i];
+            let (lt, at) = text;
             let lx = rp.x0 + pad + ind + gap;
-            let (tx, ty) = text_origin(rp, lx - rp.x0, lt, s);
+            let (tx, ty) = text_origin(within(rp, s), rp, lx - rp.x0, lt, s);
             cx.painter.text(cx.text, lt, tx, ty, fg);
-            if let Some((idx, mc)) = self.mnemonics[i] {
+            if let Some((idx, mc)) = *mnemonic {
                 let a = lt.caret(idx);
                 let b = lt.caret(idx + mc.len_utf8());
-                let (x0, x1) = (
-                    tx.round() as i32 + (a.x * s).round() as i32,
-                    tx.round() as i32 + (b.x * s).round() as i32,
-                );
-                let uy = (ty + lt.first_baseline() * s).round() as i32 + 1;
+                let (x0, x1) = (super::at_px(tx, a.x, s), super::at_px(tx, b.x, s));
+                let uy = super::at_px(ty, lt.first_baseline(), s) + 1;
                 cx.painter
                     .fill(PxRect::new(x0, uy, x1.max(x0 + 1), uy + cx.line(1.0)), fg);
             }
@@ -689,7 +715,7 @@ impl Widget for MenuPanel {
             };
             if let Some(at) = at {
                 let aw = crate::geom::px(at.width(), s);
-                let (_, ay) = text_origin(rp, 0, at, s);
+                let (_, ay) = text_origin(within(rp, s), rp, 0, at, s);
                 let c = if it.enabled { muted } else { look.muted };
                 cx.painter.text(cx.text, at, (right - aw) as f32, ay, c);
             }
@@ -701,14 +727,14 @@ impl Widget for MenuPanel {
                     rp.x1 - pad,
                     rp.y0 + (rp.h() - ah) / 2 + ah,
                 );
-                let mut pb = tiny_skia::PathBuilder::new();
-                pb.move_to(0.0, ah as f32 * 0.2);
-                pb.line_to(arrow_w as f32, ah as f32 * 0.5);
-                pb.line_to(0.0, ah as f32 * 0.8);
-                pb.close();
-                if let Some(p) = pb.finish() {
-                    cx.painter.path(area, &p, fg, None);
-                }
+                self.arrow.draw(cx.painter, area, fg, None, |w, h| {
+                    let mut pb = tiny_skia::PathBuilder::new();
+                    pb.move_to(0.0, h * 0.2);
+                    pb.line_to(w, h * 0.5);
+                    pb.line_to(0.0, h * 0.8);
+                    pb.close();
+                    pb.finish()
+                });
             }
         }
         cx.painter.set_clip(clip);
@@ -726,14 +752,14 @@ impl Widget for MenuPanel {
             }
             Input::PointerMove { y, .. } => {
                 let row = self.row_at(*y, cx.bounds.y0);
-                let sel = row.filter(|r| self.menu.items[*r].selectable());
+                let sel = row.filter(|r| self.selectable(*r));
                 if sel != self.nav.sel {
                     self.nav.sel = sel;
                     if self.child.is_some() && self.child != sel {
                         self.close_sub(cx);
                     }
                     if let Some(i) = sel
-                        && matches!(self.menu.items[i].kind, ItemKind::Submenu(_))
+                        && self.is_submenu(i)
                     {
                         self.open_sub(cx, i);
                     }
@@ -754,8 +780,8 @@ impl Widget for MenuPanel {
                 ..
             } => {
                 if let Some(i) = self.row_at(*y, cx.bounds.y0)
-                    && self.menu.items[i].selectable()
-                    && matches!(self.menu.items[i].kind, ItemKind::Submenu(_))
+                    && self.selectable(i)
+                    && self.is_submenu(i)
                 {
                     self.open_sub(cx, i);
                     self.nav.sel = Some(i);
@@ -770,8 +796,8 @@ impl Widget for MenuPanel {
                 ..
             } => {
                 if let Some(i) = self.row_at(*y, cx.bounds.y0)
-                    && self.menu.items[i].selectable()
-                    && !matches!(self.menu.items[i].kind, ItemKind::Submenu(_))
+                    && self.selectable(i)
+                    && !self.is_submenu(i)
                 {
                     cx.finish_popup(PopupResult::Chosen(vec![i]));
                 }
@@ -983,15 +1009,15 @@ impl Widget for MenuBar {
                 cx.painter.fill(r, menu.selection);
             }
             let fg = if lit { menu.selection_text } else { look.fg };
-            let (tx, ty) = text_origin(r, pad, t, s);
+            let (tx, ty) = text_origin(within(r, s), r, pad, t, s);
             cx.painter.set_clip(clip.intersect(&r));
             cx.painter.text(cx.text, t, tx, ty, fg);
             if let Some((idx, mc)) = split_mnemonic(title).1 {
                 let ca = t.caret(idx);
                 let cb = t.caret(idx + mc.len_utf8());
-                let x0 = tx.round() as i32 + (ca.x * s).round() as i32;
-                let x1 = tx.round() as i32 + (cb.x * s).round() as i32;
-                let uy = (ty + t.first_baseline() * s).round() as i32 + 1;
+                let x0 = super::at_px(tx, ca.x, s);
+                let x1 = super::at_px(tx, cb.x, s);
+                let uy = super::at_px(ty, t.first_baseline(), s) + 1;
                 cx.painter
                     .fill(PxRect::new(x0, uy, x1.max(x0 + 1), uy + cx.line(1.0)), fg);
             }
@@ -1047,7 +1073,7 @@ impl Widget for MenuBar {
                 cx.repaint();
                 match (r, open) {
                     (PopupResult::Chosen(path), Some(i)) => {
-                        if let Some(cmd) = self.menus[i].1.activate(path) {
+                        if let Some(cmd) = self.menus.get_mut(i).and_then(|m| m.1.activate(path)) {
                             cx.emit(Event::Command(cmd));
                         }
                     }

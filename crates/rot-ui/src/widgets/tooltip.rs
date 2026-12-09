@@ -5,7 +5,7 @@ use crate::geom::px;
 use crate::popup::{Adjust, PopupContent, PopupSpec, Side, WidgetPopup};
 use crate::widget::{Access, PaintCx, Role, Widget};
 
-use super::text_origin;
+use super::{text_origin, within};
 
 /// The popup content of a tooltip: a framed text panel. Tooltips are set
 /// per widget with [`crate::Ui::set_tooltip`]; the platform layer shows one
@@ -60,7 +60,13 @@ impl Widget for TooltipPanel {
         let Some(l) = self.cache.as_ref() else {
             return;
         };
-        let (x, y) = text_origin(cx.px, bw + px(look.pad_x, cx.scale), l, cx.scale);
+        let (x, y) = text_origin(
+            within(cx.px, cx.scale),
+            cx.px,
+            bw + px(look.pad_x, cx.scale),
+            l,
+            cx.scale,
+        );
         cx.painter.text(cx.text, l, x, y, look.fg);
     }
 

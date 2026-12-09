@@ -117,18 +117,19 @@ impl Dispatch2<ZwpTextInputV3, State> for Proto {
                 // Order per protocol: delete, commit, then preedit.
                 let p = std::mem::take(&mut st.ime);
                 let Some(wi) = st.key_target() else { return };
+                let Some(w) = st.win_mut(wi) else { return };
                 if let Some((b, a)) = p.delete {
-                    st.wins[wi].ui.ime_input(Input::DeleteSurrounding {
+                    w.ui.ime_input(Input::DeleteSurrounding {
                         before: b as usize,
                         after: a as usize,
                     });
                 }
                 if let Some(t) = p.commit {
-                    st.wins[wi].ui.ime_input(Input::Commit(t));
+                    w.ui.ime_input(Input::Commit(t));
                 }
                 let (text, b, e) = p.preedit.unwrap_or_default();
                 let cursor = (b >= 0 && e >= 0).then_some((b as usize, e as usize));
-                st.wins[wi].ui.ime_input(Input::Preedit { text, cursor });
+                w.ui.ime_input(Input::Preedit { text, cursor });
             }
             _ => {}
         }

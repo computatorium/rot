@@ -5,7 +5,7 @@
 use rot_text::{Rect, TextSystem};
 
 use super::{Mark, TextArea};
-use crate::geom::PxRect;
+use crate::geom::{PxRect, px};
 use crate::paint::Painter;
 use crate::scrollbar;
 use crate::theme::Look;
@@ -185,8 +185,8 @@ impl TextArea {
             )
         };
         let ox = g.text_x0 - self.scroll_x;
-        let xr = |lx: f32| ((ox + lx) * s).round() as i32;
-        let rows_h = (e.rows as f32 * lh * s).round() as i32;
+        let xr = |lx: f32| px(ox + lx, s);
+        let rows_h = px(e.rows as f32 * lh, s);
         let row_px = PxRect::new(text_px.x0, y, text_px.x1, y + rows_h).intersect(&text_px);
         // Display offset of a byte inside this line, past the composition.
         let pre = self
@@ -201,14 +201,8 @@ impl TextArea {
             };
             e.tabs.to_disp(rel + shift)
         };
-        let rect_px = |r: &Rect| {
-            PxRect::new(
-                xr(r.x),
-                y + (r.y * s).round() as i32,
-                xr(r.x + r.w),
-                y + ((r.y + r.h) * s).round() as i32,
-            )
-        };
+        let rect_px =
+            |r: &Rect| PxRect::new(xr(r.x), y + px(r.y, s), xr(r.x + r.w), y + px(r.y + r.h, s));
         let sel = self.selection();
 
         // Current-line band, margin rule, marks.
@@ -317,8 +311,8 @@ impl TextArea {
             self.caret_rect = Rect::new(ox + c.x, y as f32 / s + c.y, c.w.max(1.0 / s), c.h);
             if cx.focused && cx.window_focused && sel.is_empty() {
                 let x = xr(c.x);
-                let top = y + (c.y * s).round() as i32;
-                let bot = y + ((c.y + c.h) * s).round() as i32;
+                let top = y + px(c.y, s);
+                let bot = y + px(c.y + c.h, s);
                 cx.painter
                     .fill(PxRect::new(x, top, x + cx.line(1.0), bot), look.fg);
             }
@@ -339,7 +333,7 @@ impl TextArea {
         lh: f32,
     ) {
         let col = bg.mix(&look.muted, 0.7);
-        let dot = ((lh * s) / 9.0).round().max(1.0) as i32;
+        let dot = px(lh / 9.0, s).max(1);
         let tabs: Vec<(usize, usize)> = e.tabs.cells().collect();
         let mut next_tab = tabs.iter().peekable();
         let mut skip_to = 0;
@@ -351,22 +345,19 @@ impl TextArea {
                 next_tab.next();
             }
             let at = e.layout.caret(i);
-            let (cx0, cy) = (
-                ((ox + at.x) * s).round() as i32,
-                y + ((at.y + at.h / 2.0) * s).round() as i32,
-            );
+            let (cx0, cy) = (px(ox + at.x, s), y + px(at.y + at.h / 2.0, s));
             if let Some(&&(start, width)) = next_tab.peek()
                 && start == i
             {
                 // A tab: an arrow shaft across its cells.
                 skip_to = start + width;
-                let w = (width as f32 * cw * s).round() as i32;
+                let w = px(width as f32 * cw, s);
                 painter.fill(
                     PxRect::new(cx0 + dot, cy, cx0 + w - dot, cy + 1.max(dot / 2)),
                     col,
                 );
             } else if c == ' ' {
-                let half = ((cw * s) / 2.0).round() as i32;
+                let half = px(cw / 2.0, s);
                 painter.fill(
                     PxRect::new(
                         cx0 + half - dot / 2,
@@ -385,7 +376,7 @@ impl TextArea {
         let s = cx.scale;
         let g = self.g.clone();
         let bw = cx.line(cx.theme.metrics.bevel);
-        let min = (cx.theme.metrics.control_h / 2.0 * s).round() as i32;
+        let min = px(cx.theme.metrics.control_h / 2.0, s);
         let _ = look;
         // Vertical.
         let strip = PxRect::new(

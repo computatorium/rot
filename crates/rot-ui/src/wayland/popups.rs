@@ -150,15 +150,17 @@ impl State {
             .collect();
         for id in ids {
             let Some(i) = self.idx(id) else { continue };
-            let Kind::Popup(p) = &self.wins[i].kind else {
+            let Some(Kind::Popup(p)) = self.win(i).map(|w| &w.kind) else {
                 continue;
             };
             let (parent, owner, min_width) = (p.parent, p.owner, p.place.min_width);
-            let Some(pi) = self.idx(parent) else { continue };
-            self.wins[pi].ui.layout();
-            let now = self.wins[pi].ui.bounds(owner);
-            let parent_size = self.wins[pi].logical;
-            let w = &mut self.wins[i];
+            let Some(parent_win) = self.idx(parent).and_then(|pi| self.win_mut(pi)) else {
+                continue;
+            };
+            parent_win.ui.layout();
+            let now = parent_win.ui.bounds(owner);
+            let parent_size = parent_win.logical;
+            let Some(w) = self.win_mut(i) else { continue };
             // The content's size only changes when something in it did.
             let content_changed = w.ui.has_damage();
             let pref = content_changed.then(|| w.ui.preferred_size(None));
@@ -180,16 +182,17 @@ impl State {
                 let Some(pos) = self.positioner(&place, &geom) else {
                     continue;
                 };
-                if let Kind::Popup(p) = &mut self.wins[i].kind {
+                if let Some(Kind::Popup(p)) = self.win_mut(i).map(|w| &mut w.kind) {
                     p.token = p.token.wrapping_add(1);
                     popup.reposition(&pos, p.token);
                 }
             } else {
                 // No reposition before v3: the popup keeps its place, but
                 // its surface still takes the content's new size.
-                let w = &mut self.wins[i];
                 let new = (geom.size.0 as u32, geom.size.1 as u32);
-                if w.logical != new {
+                if let Some(w) = self.win_mut(i)
+                    && w.logical != new
+                {
                     w.logical = new;
                     w.apply_size();
                 }
@@ -217,10 +220,12 @@ impl State {
             self.hide_tooltip();
             self.close_children(from);
         }
-        let scale = self.wins[fi].scale();
-        let (int_scale, frac_scale) = (self.wins[fi].int_scale, self.wins[fi].frac_scale);
+        let Some(from_win) = self.win(fi) else { return };
+        let scale = from_win.scale();
+        let (int_scale, frac_scale) = (from_win.int_scale, from_win.frac_scale);
+        let (parent_size, owner_at) = (from_win.logical, from_win.ui.bounds(owner));
+        let mut ui = from_win.ui.new_like();
         let pid = self.alloc_id();
-        let mut ui = self.wins[fi].ui.new_like();
         let PopupSpec {
             anchor_rect,
             anchor,
@@ -244,9 +249,8 @@ impl State {
         let geom = PopupGeom {
             anchor: anchor_rect,
             size: (w, h),
-            parent: self.wins[fi].logical,
+            parent: parent_size,
         };
-        let owner_at = self.wins[fi].ui.bounds(owner);
 
         let Some(pos) = self.positioner(&place, &geom) else {
             return;
@@ -254,7 +258,10 @@ impl State {
         let Some(xdg) = self.xdg.as_ref() else { return };
         let wl = self.compositor.create_surface(qh);
         let (fractional, viewport) = self.scale_objects(&wl, pid, qh);
-        let parent = self.wins[fi].surf.xdg_surface();
+        let Some(parent_surf) = self.win(fi).map(|w| &w.surf) else {
+            return;
+        };
+        let parent = parent_surf.xdg_surface();
         let popup = match Popup::from_surface(parent.as_ref(), &pos, qh, wl.clone(), xdg) {
             Ok(p) => p,
             Err(e) => {
@@ -262,7 +269,7 @@ impl State {
                 return;
             }
         };
-        if let Surf::Layer(l) = &self.wins[fi].surf {
+        if let Surf::Layer(l) = parent_surf {
             l.get_popup(popup.xdg_popup());
         }
         if grab && let Some(seat) = &self.seat {
@@ -331,7 +338,7 @@ impl State {
     /// The popup ended: close it and what it opened, and tell its owner.
     pub(super) fn finish_popup(&mut self, id: WinId, r: PopupResult) {
         let Some(i) = self.idx(id) else { return };
-        let Kind::Popup(p) = &self.wins[i].kind else {
+        let Some(Kind::Popup(p)) = self.win(i).map(|w| &w.kind) else {
             return;
         };
         let (owner, parent, tooltip) = (p.owner, p.parent, p.tooltip);
@@ -339,8 +346,8 @@ impl State {
         if tooltip {
             return;
         }
-        if let Some(pi) = self.idx(parent) {
-            self.wins[pi].ui.popup_result(owner, r);
+        if let Some(w) = self.idx(parent).and_then(|pi| self.win_mut(pi)) {
+            w.ui.popup_result(owner, r);
         }
     }
 
@@ -358,7 +365,7 @@ impl State {
             None
         } else {
             self.ptr_focus.and_then(|id| self.idx(id)).and_then(|i| {
-                let w = &self.wins[i];
+                let w = self.win(i)?;
                 w.ui.tooltip_target().map(|(wd, t, b)| (w.id, wd, t, b))
             })
         };
@@ -372,7 +379,8 @@ impl State {
                 self.hide_tooltip();
                 let ms = self
                     .idx(win)
-                    .map_or(500, |i| tooltip_delay_ms(&self.wins[i].ui.theme().tokens));
+                    .and_then(|i| self.win(i))
+                    .map_or(500, |w| tooltip_delay_ms(&w.ui.theme().tokens));
                 let timer = self
                     .handle
                     .insert_source(
@@ -438,7 +446,7 @@ impl PopupHandler for State {
         let Some(i) = self.win_at(popup.wl_surface()) else {
             return;
         };
-        let w = &mut self.wins[i];
+        let Some(w) = self.win_mut(i) else { return };
         if c.width > 0 && c.height > 0 {
             w.logical = (c.width as u32, c.height as u32);
         }
@@ -463,8 +471,11 @@ impl PopupHandler for State {
 
     /// The compositor dismissed the popup (outside click, focus lost).
     fn done(&mut self, _: &Connection, _: &QueueHandle<Self>, popup: &Popup) {
-        if let Some(i) = self.win_at(popup.wl_surface()) {
-            let id = self.wins[i].id;
+        if let Some(id) = self
+            .win_at(popup.wl_surface())
+            .and_then(|i| self.win(i))
+            .map(|w| w.id)
+        {
             self.finish_popup(id, PopupResult::Dismissed);
         }
     }

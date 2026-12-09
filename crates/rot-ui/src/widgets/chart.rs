@@ -15,7 +15,7 @@ use crate::geom::{PxRect, px};
 use crate::theme::Tone;
 use crate::widget::{Access, PaintCx, Role, Widget};
 
-use super::{text_origin, trough};
+use super::{text_origin, trough, within};
 
 /// A ring buffer of samples with a fixed capacity.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -60,7 +60,7 @@ fn resolve_range(fixed: Option<(f32, f32)>, data: Option<(f32, f32)>) -> (f32, f
     }
 }
 
-/// Physical pixel (column, row) of every sample of `h` inside `inner`
+/// Physical pixel (column, row) of every sample of `data` inside `inner`
 /// (top-left of the `lw`-wide line), newest at the right.
 pub(crate) fn plot_points(
     data: &VecDeque<f32>,
@@ -68,34 +68,42 @@ pub(crate) fn plot_points(
     range: (f32, f32),
     inner: PxRect,
     lw: i32,
-) -> Vec<(i32, i32)> {
+) -> impl Iterator<Item = (i32, i32)> + '_ {
     let (lo, hi) = range;
     let free_x = (inner.w() - lw).max(0) as f32;
     let free_y = (inner.h() - lw).max(0) as f32;
-    let first = cap - data.len();
-    data.iter()
-        .enumerate()
-        .map(|(i, &v)| {
-            let slot = (first + i) as f32 / (cap - 1) as f32;
-            let n = ((v - lo) / (hi - lo)).clamp(0.0, 1.0);
-            (
-                inner.x0 + (slot * free_x).round() as i32,
-                inner.y0 + ((1.0 - n) * free_y).round() as i32,
-            )
-        })
-        .collect()
+    let first = cap.saturating_sub(data.len());
+    let span = cap.saturating_sub(1).max(1) as f32;
+    data.iter().enumerate().map(move |(i, &v)| {
+        let slot = (first + i) as f32 / span;
+        let n = ((v - lo) / (hi - lo)).clamp(0.0, 1.0);
+        (
+            inner.x0 + (slot * free_x).round() as i32,
+            inner.y0 + ((1.0 - n) * free_y).round() as i32,
+        )
+    })
 }
 
-/// Draw a polyline through `pts` (top-left of each `lw` px dot), clipped
-/// to `inner`.
-fn polyline(cx: &mut PaintCx<'_, '_>, inner: PxRect, pts: &[(i32, i32)], lw: i32, c: Rgba) {
-    match pts {
-        [] => {}
-        [(x, y)] => cx.painter.fill(PxRect::new(*x, *y, x + lw, y + lw), c),
-        _ => {
+/// Draw the history `data` as a polyline of `lw` px in `c`, clipped to
+/// `inner`. One sample is a dot; more are rasterized into `line` once and
+/// blitted until the data or the box changes.
+fn polyline(
+    cx: &mut PaintCx<'_, '_>,
+    line: &mut super::Glyph,
+    inner: PxRect,
+    plot: (&VecDeque<f32>, usize, (f32, f32)),
+    lw: i32,
+    c: Rgba,
+) {
+    let (data, cap, range) = plot;
+    let mut pts = plot_points(data, cap, range, inner, lw);
+    match (pts.next(), data.len()) {
+        (None, _) => {}
+        (Some((x, y)), 1) => cx.painter.fill(PxRect::new(x, y, x + lw, y + lw), c),
+        _ => line.draw(cx.painter, inner, c, Some(lw as f32), |_, _| {
             let half = lw as f32 / 2.0;
             let mut pb = tiny_skia::PathBuilder::new();
-            for (i, (x, y)) in pts.iter().enumerate() {
+            for (i, (x, y)) in plot_points(data, cap, range, inner, lw).enumerate() {
                 let (fx, fy) = ((x - inner.x0) as f32 + half, (y - inner.y0) as f32 + half);
                 if i == 0 {
                     pb.move_to(fx, fy);
@@ -103,10 +111,8 @@ fn polyline(cx: &mut PaintCx<'_, '_>, inner: PxRect, pts: &[(i32, i32)], lw: i32
                     pb.line_to(fx, fy);
                 }
             }
-            if let Some(path) = pb.finish() {
-                cx.painter.path(inner, &path, c, Some(lw as f32));
-            }
-        }
+            pb.finish()
+        }),
     }
 }
 
@@ -117,6 +123,7 @@ pub struct Sparkline {
     range: Option<(f32, f32)>,
     tone: Tone,
     name: String,
+    line: super::Glyph,
 }
 
 impl Sparkline {
@@ -127,6 +134,7 @@ impl Sparkline {
             range: None,
             tone: Tone::Normal,
             name: String::new(),
+            line: super::Glyph::default(),
         }
     }
     /// Fixed range (`0.0, 1.0` for fractions); values outside are clamped.
@@ -138,6 +146,7 @@ impl Sparkline {
     pub fn set_range(&mut self, r: Option<(f32, f32)>) -> bool {
         let changed = r != self.range;
         self.range = r;
+        self.line.clear();
         changed
     }
     /// Line colour.
@@ -158,11 +167,13 @@ impl Sparkline {
     /// Append a sample (dropping the oldest when full); non-finite samples
     /// are ignored (false).
     pub fn push(&mut self, v: f32) -> bool {
+        self.line.clear();
         self.hist.push(v)
     }
     pub fn clear(&mut self) -> bool {
         let changed = !self.hist.data.is_empty();
         self.hist.data.clear();
+        self.line.clear();
         changed
     }
     pub fn values(&self) -> impl Iterator<Item = f32> + '_ {
@@ -183,11 +194,11 @@ impl Widget for Sparkline {
         let look = cx.look(&cx.theme.meter);
         let px = cx.px;
         let inner = trough(cx, &look, px);
-        let lw = cx.line(1.0);
+        let lw = cx.line(cx.theme.metrics.border);
         let r = resolve_range(self.range, self.hist.min_max());
-        let pts = plot_points(&self.hist.data, self.hist.cap, r, inner, lw);
         let c = cx.tone(&look, self.tone);
-        polyline(cx, inner, &pts, lw, c);
+        let plot = (&self.hist.data, self.hist.cap, r);
+        polyline(cx, &mut self.line, inner, plot, lw, c);
     }
 
     fn access(&self) -> Access {
@@ -201,11 +212,11 @@ impl Widget for Sparkline {
 }
 
 /// One line of a [`LineChart`].
-#[derive(Clone, Debug, PartialEq)]
 struct Series {
     label: String,
     tone: Tone,
     hist: History,
+    line: super::Glyph,
 }
 
 /// Several history lines over horizontal grid lines, sharing one range
@@ -252,6 +263,7 @@ impl LineChart {
             label: label.into(),
             tone,
             hist: History::new(self.cap),
+            line: super::Glyph::default(),
         });
         self.series.len() - 1
     }
@@ -267,6 +279,7 @@ impl LineChart {
     pub fn set_range(&mut self, r: Option<(f32, f32)>) -> bool {
         let changed = r != self.range;
         self.range = r;
+        self.clear_lines();
         changed
     }
     /// The plot is divided into `n` bands by `n - 1` grid lines (default 4;
@@ -297,10 +310,12 @@ impl LineChart {
     }
     /// Append a sample to one series; false if the index or value is bad.
     pub fn push(&mut self, series: usize, v: f32) -> bool {
+        self.clear_lines();
         self.series.get_mut(series).is_some_and(|s| s.hist.push(v))
     }
     /// Append one sample per series, in order; true if any was taken.
     pub fn push_all(&mut self, vs: &[f32]) -> bool {
+        self.clear_lines();
         let mut any = false;
         for (s, v) in self.series.iter_mut().zip(vs) {
             any |= s.hist.push(*v);
@@ -308,6 +323,7 @@ impl LineChart {
         any
     }
     pub fn clear(&mut self) -> bool {
+        self.clear_lines();
         let mut any = false;
         for s in &mut self.series {
             any |= !s.hist.data.is_empty();
@@ -320,6 +336,13 @@ impl LineChart {
             .get(series)
             .into_iter()
             .flat_map(|s| s.hist.data.iter().copied())
+    }
+
+    /// Every line shares the range, so any data change redraws them all.
+    fn clear_lines(&mut self) {
+        for s in &mut self.series {
+            s.line.clear();
+        }
     }
 
     fn data_range(&self) -> Option<(f32, f32)> {
@@ -347,7 +370,7 @@ impl Widget for LineChart {
         let look = cx.look(&cx.theme.meter);
         let p = cx.px;
         let inner = trough(cx, &look, p);
-        let lw = cx.line(1.0);
+        let lw = cx.line(cx.theme.metrics.border);
         let n = self.grid.max(1) as i32;
         for k in 1..n {
             let y = inner.y0 + (k * inner.h() + n / 2) / n;
@@ -367,17 +390,17 @@ impl Widget for LineChart {
             self.fmt_into(&mut lo, r.0);
             let face = cx.theme.text_style(&look);
             let l = cx.text.layout_cached(&hi, face, None, s);
-            let (x, _) = text_origin(inner, pad, &l, s);
+            let (x, _) = text_origin(within(inner, s), inner, pad, &l, s);
             cx.painter.text(cx.text, &l, x, inner.y0 as f32, c);
             let l = cx.text.layout_cached(&lo, face, None, s);
             let y = inner.y1 as f32 - (l.height() * s).round();
             cx.painter.text(cx.text, &l, x, y, c);
             (self.hi_text, self.lo_text) = (hi, lo);
         }
-        for s in &self.series {
-            let pts = plot_points(&s.hist.data, self.cap, r, inner, lw);
+        for s in &mut self.series {
             let c = cx.tone(&look, s.tone);
-            polyline(cx, inner, &pts, lw, c);
+            let plot = (&s.hist.data, self.cap, r);
+            polyline(cx, &mut s.line, inner, plot, lw, c);
         }
     }
 
@@ -420,9 +443,9 @@ mod tests {
         let inner = PxRect::new(10, 20, 110, 40);
         let data: VecDeque<f32> = [0.0, 1.0].into_iter().collect();
         // Capacity 5: two samples sit in the last two of five slots.
-        let p = plot_points(&data, 5, (0.0, 1.0), inner, 1);
+        let p: Vec<_> = plot_points(&data, 5, (0.0, 1.0), inner, 1).collect();
         assert_eq!(p, vec![(84, 39), (109, 20)]);
-        let p = plot_points(&data, 2, (0.0, 1.0), inner, 2);
+        let p: Vec<_> = plot_points(&data, 2, (0.0, 1.0), inner, 2).collect();
         assert_eq!(p, vec![(10, 38), (108, 20)]);
         assert_eq!(resolve_range(None, Some((3.0, 3.0))), (2.5, 3.5));
     }

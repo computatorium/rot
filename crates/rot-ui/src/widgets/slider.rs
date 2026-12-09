@@ -3,7 +3,7 @@ use crate::widget::{Constraint, MeasureCx, Measured};
 use crate::geom::{PxRect, px, snap};
 use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Input, Key, PaintCx, Role, Widget};
 
-use super::text_origin;
+use super::{text_origin, within};
 
 /// `v` clamped to `[min, max]` and rounded to the nearest `step` from `min`
 /// (the last step may fall short of `max`; `max` itself is always
@@ -68,12 +68,15 @@ pub struct Slider {
     drag: Option<i32>,
     /// Width reserved for the value label (logical px).
     label_w: f32,
+    /// The label texts: the value, and the two ends that size the column.
+    /// Rebuilt when the value, `decimals` or `unit` change.
+    texts: [String; 3],
 }
 
 impl Slider {
     pub fn new(min: f64, max: f64, value: f64) -> Slider {
         let (min, max) = if min <= max { (min, max) } else { (max, min) };
-        Slider {
+        let mut s = Slider {
             min,
             max,
             value: value.clamp(min, max),
@@ -85,11 +88,15 @@ impl Slider {
             marks: Vec::new(),
             drag: None,
             label_w: 0.0,
-        }
+            texts: Default::default(),
+        };
+        s.refresh_texts();
+        s
     }
     pub fn step(mut self, step: f64) -> Slider {
         self.step = step.max(f64::EPSILON);
         self.value = snap_to_step(self.value, self.min, self.max, self.step);
+        self.refresh_texts();
         self
     }
     /// Step of PageUp/PageDown.
@@ -100,11 +107,13 @@ impl Slider {
     /// Digits after the point in the value label.
     pub fn decimals(mut self, d: usize) -> Slider {
         self.decimals = d;
+        self.refresh_texts();
         self
     }
     /// Text after the value (`"%"`, `" px"`).
     pub fn unit(mut self, u: impl Into<String>) -> Slider {
         self.unit = u.into();
+        self.refresh_texts();
         self
     }
     /// Show the value next to the track (default on).
@@ -133,14 +142,25 @@ impl Slider {
         let v = snap_to_step(v, self.min, self.max, self.step);
         let changed = v != self.value;
         self.value = v;
+        if changed {
+            self.refresh_texts();
+        }
         changed
     }
     pub fn range(&self) -> (f64, f64) {
         (self.min, self.max)
     }
 
-    fn fmt(&self, v: f64) -> String {
-        format!("{v:.*}{}", self.decimals, self.unit)
+    fn refresh_texts(&mut self) {
+        use std::fmt::Write;
+        for (text, v) in self.texts.iter_mut().zip([self.value, self.min, self.max]) {
+            text.clear();
+            let _ = write!(text, "{v:.*}{}", self.decimals, self.unit);
+        }
+    }
+
+    fn shown(&self) -> &str {
+        self.texts.first().map_or("", String::as_str)
     }
 
     fn frac(&self) -> f64 {
@@ -178,6 +198,7 @@ impl Slider {
         let changed = v != self.value;
         if changed {
             self.value = v;
+            self.refresh_texts();
             cx.emit(Event::Changed(cx.id));
         }
         cx.repaint();
@@ -197,14 +218,10 @@ impl Widget for Slider {
         let m = cx.theme.metrics;
         let st = cx.theme.text_style(&cx.theme.label);
         self.label_w = if self.show_value {
-            [self.min, self.max]
+            self.texts
                 .iter()
-                .map(|v| {
-                    cx.text
-                        .layout(&self.fmt(*v), st, None, cx.scale)
-                        .width()
-                        .ceil()
-                })
+                .skip(1)
+                .map(|t| cx.text.layout_cached(t, st, None, cx.scale).width().ceil())
                 .fold(0.0, f32::max)
         } else {
             0.0
@@ -277,13 +294,12 @@ impl Widget for Slider {
                 .frame(thumb.inset(bw), cx.line(m.border), look.focus);
         }
         if self.show_value {
-            let text = self.fmt(self.value);
             let l = cx
                 .text
-                .layout_cached(&text, cx.theme.text_style(&look), None, s);
+                .layout_cached(self.shown(), cx.theme.text_style(&look), None, s);
             let full = snap(cx.bounds, s);
             let w = crate::geom::px(l.width(), s);
-            let (_, y) = text_origin(full, 0, &l, s);
+            let (_, y) = text_origin(within(full, s), full, 0, &l, s);
             cx.painter
                 .text(cx.text, &l, (full.x1 - w) as f32, y, look.fg);
         }
@@ -370,7 +386,7 @@ impl Widget for Slider {
     fn access(&self) -> Access {
         Access {
             role: Role::Slider,
-            value: Some(self.fmt(self.value)),
+            value: Some(self.shown().to_string()),
             ..Access::default()
         }
     }

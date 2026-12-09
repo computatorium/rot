@@ -1,6 +1,6 @@
 //! The layout engine: flexbox and grid maths on taffy, intrinsic sizing,
 //! baselines, right-to-left, pixel snapping, and the work counters that
-//! prove caching and incremental relayout (core plan C4).
+//! prove caching and incremental relayout.
 
 use rot_base::stats::{self, Stat};
 
@@ -522,6 +522,56 @@ fn a_label_and_a_text_input_share_a_baseline_at_every_scale() {
         .expect("input glyphs");
         // The row's baseline is snapped once, so the rows are equal.
         assert_eq!(lb, tb, "scale {scale}: label {lp:?} input {tp:?}");
+    }
+}
+
+#[test]
+fn a_row_of_text_controls_shares_one_physical_baseline_at_every_scale() {
+    use crate::widgets::{Button, ComboBox, SpinBox};
+    for scale in [1.0, 1.25, 1.5, 2.0] {
+        let mut ids: Vec<WidgetId> = Vec::new();
+        let mut ui = ui_with(520.0, 100.0, scale, |ui| {
+            let r = ui.root();
+            ui.set_layout(r, Layout::column().pad(Space::Md));
+            let row = ui.add(
+                r,
+                Container::new(),
+                Layout::row().align(Align::Baseline).gap(Space::Md),
+            );
+            ids.push(ui.add(row, Label::new("HHH"), Layout::default()).id());
+            ids.push(ui.add(row, Button::new("HHH"), Layout::default()).id());
+            ids.push(
+                ui.add(
+                    row,
+                    TextInput::new().with_value("HHH"),
+                    Layout::default().grow(1.0),
+                )
+                .id(),
+            );
+            ids.push(
+                ui.add(row, ComboBox::new(["HHH"], Some(0)), Layout::default())
+                    .id(),
+            );
+            ids.push(
+                ui.add(row, SpinBox::new(0.0, 999.0, 111.0), Layout::default())
+                    .id(),
+            );
+        });
+        let mut f = Frame::new(&ui);
+        f.paint(&mut ui);
+        let frame = crate::geom::line_px(2.0, scale);
+        let bottoms: Vec<Option<i32>> = ids
+            .iter()
+            .map(|id| {
+                let p = crate::tests::px_of(&ui, *id);
+                let left = PxRect::new(p.x0, p.y0, p.x0 + p.w() * 3 / 5, p.y1);
+                text_bottom(&f, left, frame + 1)
+            })
+            .collect();
+        let first = bottoms.first().copied().flatten().expect("label glyphs");
+        for (i, b) in bottoms.iter().enumerate() {
+            assert_eq!(*b, Some(first), "scale {scale}: control {i} of {bottoms:?}");
+        }
     }
 }
 

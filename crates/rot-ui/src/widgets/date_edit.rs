@@ -4,12 +4,13 @@
 
 use crate::widget::{Constraint, MeasureCx, Measured};
 use std::ops::Range;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use rot_core::locale::{self, CivilDate, DateStyle};
 use rot_text::TextLayout;
 
-use crate::geom::{Bounds, PxRect, px, snap};
+use crate::geom::{Bounds, px, snap};
 use crate::layout::Layout;
 use crate::popup::{PopupContent, PopupResult, PopupSpec};
 use crate::ui::Ui;
@@ -17,7 +18,7 @@ use crate::widget::{
     Access, BUTTON_LEFT, CursorShape, Cx, Event, ImeState, Input, Key, PaintCx, Role, Widget,
 };
 
-use super::{DateGrid, TextInput, baseline_origin, control_frame};
+use super::{DateGrid, TextInput, control_frame, text_origin};
 
 // ---------------------------------------------------------------------
 // DateEdit
@@ -76,6 +77,7 @@ pub struct DateEdit {
     open: bool,
     dismissed: Option<Instant>,
     over_button: bool,
+    arrow: super::Glyph,
 }
 
 impl DateEdit {
@@ -86,6 +88,7 @@ impl DateEdit {
             open: false,
             dismissed: None,
             over_button: false,
+            arrow: super::Glyph::default(),
         }
     }
 
@@ -194,16 +197,15 @@ impl Widget for DateEdit {
         }
         cx.painter
             .bevel(r, bevel, !self.open, btn.bevel_light, btn.bevel_dark);
-        let (w, h) = (r.w() as f32, r.h() as f32);
-        let a = (w.min(h) * 0.22).max(2.0);
-        let mut pb = tiny_skia::PathBuilder::new();
-        pb.move_to(w / 2.0 - a, h / 2.0 - a * 0.5);
-        pb.line_to(w / 2.0 + a, h / 2.0 - a * 0.5);
-        pb.line_to(w / 2.0, h / 2.0 + a * 0.5);
-        pb.close();
-        if let Some(p) = pb.finish() {
-            cx.painter.path(r, &p, btn.fg, None);
-        }
+        self.arrow.draw(cx.painter, r, btn.fg, None, |w, h| {
+            let a = (w.min(h) * 0.22).max(2.0);
+            let mut pb = tiny_skia::PathBuilder::new();
+            pb.move_to(w / 2.0 - a, h / 2.0 - a * 0.5);
+            pb.line_to(w / 2.0 + a, h / 2.0 - a * 0.5);
+            pb.line_to(w / 2.0, h / 2.0 + a * 0.5);
+            pb.close();
+            pb.finish()
+        });
     }
 
     fn input(&mut self, cx: &mut Cx<'_>, ev: &Input) -> bool {
@@ -509,9 +511,18 @@ pub struct TimeEdit {
     clock: Clock,
     segment: Segment,
     pending: Option<u8>,
-    layout: Option<(String, f32, TextLayout)>,
+    /// The shaped text and its segments, rebuilt when the value, the clock
+    /// or the scale change.
+    layout: Option<Rc<ShownTime>>,
     /// Text origin of the last paint (logical).
     origin: f32,
+}
+
+/// A time as shown: its layout at `scale` and where each segment is in it.
+struct ShownTime {
+    scale: f32,
+    layout: Rc<TextLayout>,
+    segs: Vec<(Segment, Range<usize>)>,
 }
 
 impl TimeEdit {
@@ -590,13 +601,19 @@ impl TimeEdit {
         theme: &crate::Theme,
         look: &crate::Look,
         s: f32,
-    ) {
-        let (text, _) = self.model.layout();
-        let stale = !matches!(&self.layout, Some((t, sc, _)) if *t == text && *sc == s);
-        if stale {
-            let l = TextLayout::clone(&ts.layout_cached(&text, theme.text_style(look), None, s));
-            self.layout = Some((text, s, l));
+    ) -> Rc<ShownTime> {
+        if let Some(l) = self.layout.as_ref().filter(|l| l.scale == s) {
+            return Rc::clone(l);
         }
+        let (text, segs) = self.model.layout();
+        let layout = ts.layout_cached(&text, theme.text_style(look), None, s);
+        let shown = Rc::new(ShownTime {
+            scale: s,
+            layout,
+            segs,
+        });
+        self.layout = Some(Rc::clone(&shown));
+        shown
     }
 }
 
@@ -628,31 +645,24 @@ impl Widget for TimeEdit {
             cx.painter.fill(cx.px, bg);
         }
         let inner = control_frame(cx, &look, cx.px, false);
-        self.ensure_layout(cx.text, cx.theme, &look, s);
-        let Some((_, _, l)) = &self.layout else {
-            return;
-        };
-        let (tx, ty) = baseline_origin(cx.bounds, inner, px(look.pad_x, s), l, s);
+        let shown = self.ensure_layout(cx.text, cx.theme, &look, s);
+        let (l, segs) = (&*shown.layout, &shown.segs);
+        let (tx, ty) = text_origin(cx.bounds, inner, px(look.pad_x, s), l, s);
         self.origin = tx / s;
         let clip = cx.painter.clip();
         cx.painter.set_clip(clip.intersect(&inner));
         cx.painter.text(cx.text, l, tx, ty, look.fg);
-        if cx.focused && cx.window_focused {
-            let (_, segs) = self.model.layout();
-            if let Some((_, r)) = segs.iter().find(|(sg, _)| *sg == self.segment) {
-                for rc in l.selection_rects(r.clone()) {
-                    let rp = PxRect::new(
-                        (tx + rc.x * s).round() as i32,
-                        (ty + rc.y * s).round() as i32,
-                        (tx + (rc.x + rc.w) * s).round() as i32,
-                        (ty + (rc.y + rc.h) * s).round() as i32,
-                    );
-                    cx.painter.fill(rp, look.selection);
-                    cx.painter.set_clip(clip.intersect(&inner).intersect(&rp));
-                    cx.painter.text(cx.text, l, tx, ty, look.selection_text);
-                    cx.painter.set_clip(clip.intersect(&inner));
-                }
-            }
+        if cx.focused
+            && cx.window_focused
+            && let Some((_, r)) = segs.iter().find(|(sg, _)| *sg == self.segment)
+        {
+            l.selection_rects_with(r.clone(), |rc| {
+                let rp = super::rect_at(tx, ty, &rc, s);
+                cx.painter.fill(rp, look.selection);
+                cx.painter.set_clip(clip.intersect(&inner).intersect(&rp));
+                cx.painter.text(cx.text, l, tx, ty, look.selection_text);
+                cx.painter.set_clip(clip.intersect(&inner));
+            });
         }
         cx.painter.set_clip(clip);
     }
@@ -666,22 +676,19 @@ impl Widget for TimeEdit {
             } => {
                 cx.request_focus();
                 let look = cx.look(&cx.theme.input);
-                self.ensure_layout(cx.text, cx.theme, &look, cx.scale);
-                if let Some((_, _, l)) = &self.layout {
-                    let i = l.hit(*x - self.origin, 0.0);
-                    let (_, segs) = self.model.layout();
-                    // The segment under the click, else the nearest.
-                    let nearest = segs.iter().min_by_key(|(_, r)| {
-                        if i < r.start {
-                            r.start - i
-                        } else {
-                            i.saturating_sub(r.end)
-                        }
-                    });
-                    if let Some((sg, _)) = nearest {
-                        self.segment = *sg;
-                        self.pending = None;
+                let shown = self.ensure_layout(cx.text, cx.theme, &look, cx.scale);
+                let i = shown.layout.hit(*x - self.origin, 0.0);
+                // The segment under the click, else the nearest.
+                let nearest = shown.segs.iter().min_by_key(|(_, r)| {
+                    if i < r.start {
+                        r.start - i
+                    } else {
+                        i.saturating_sub(r.end)
                     }
+                });
+                if let Some((sg, _)) = nearest {
+                    self.segment = *sg;
+                    self.pending = None;
                 }
                 cx.repaint();
                 true

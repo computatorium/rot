@@ -30,7 +30,7 @@ use crate::widget::{
 };
 
 use super::toolbar::flat_button;
-use super::{TextInput, text_origin};
+use super::{TextInput, text_origin, within};
 
 /// What a search matches.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -260,6 +260,8 @@ pub struct FindBar {
     /// Box and scale `rects` were computed for.
     arranged: Option<(Bounds, f32, bool)>,
     widths: Widths,
+    /// Masks of the previous, next and close buttons.
+    glyphs: [super::Glyph; 3],
 }
 
 impl Default for FindBar {
@@ -285,6 +287,7 @@ impl FindBar {
             rects: Vec::new(),
             arranged: None,
             widths: Widths::default(),
+            glyphs: Default::default(),
         }
     }
 
@@ -574,34 +577,37 @@ impl FindBar {
     }
 }
 
-fn glyph(cx: &mut PaintCx<'_, '_>, r: PxRect, p: Part, c: rot_theme::Rgba) {
-    let lw = cx.line(1.0) as f32;
+/// The arrow or cross of a find-bar button, in a square of ~32 % of the
+/// button's height centred in `r`; `cache` holds its mask.
+fn glyph(
+    cx: &mut PaintCx<'_, '_>,
+    cache: &mut super::Glyph,
+    r: PxRect,
+    p: Part,
+    c: rot_theme::Rgba,
+) {
+    let lw = cx.line(cx.theme.metrics.border) as f32;
     let side = ((r.h() as f32 * 0.32).round() as i32).max(4);
     let (x0, y0) = (r.x0 + (r.w() - side) / 2, r.y0 + (r.h() - side) / 2);
     let area = PxRect::new(x0, y0, x0 + side, y0 + side);
-    let (s, a, z) = (side as f32, lw / 2.0, side as f32 - lw / 2.0);
-    let mut pb = tiny_skia::PathBuilder::new();
-    match p {
-        Part::Prev => {
-            pb.move_to(a, s * 0.7);
-            pb.line_to(s / 2.0, s * 0.3);
-            pb.line_to(z, s * 0.7);
+    cache.draw(cx.painter, area, c, Some(lw), |s, _| {
+        let (a, z) = (lw / 2.0, s - lw / 2.0);
+        let mut pb = tiny_skia::PathBuilder::new();
+        match p {
+            Part::Prev => {
+                pb.move_to(a, s * 0.7);
+                pb.line_to(s / 2.0, s * 0.3);
+                pb.line_to(z, s * 0.7);
+            }
+            Part::Next => {
+                pb.move_to(a, s * 0.3);
+                pb.line_to(s / 2.0, s * 0.7);
+                pb.line_to(z, s * 0.3);
+            }
+            _ => return super::search::cross(s, lw),
         }
-        Part::Next => {
-            pb.move_to(a, s * 0.3);
-            pb.line_to(s / 2.0, s * 0.7);
-            pb.line_to(z, s * 0.3);
-        }
-        _ => {
-            pb.move_to(a, a);
-            pb.line_to(z, z);
-            pb.move_to(z, a);
-            pb.line_to(a, z);
-        }
-    }
-    if let Some(path) = pb.finish() {
-        cx.painter.path(area, &path, c, Some(lw));
-    }
+        pb.finish()
+    });
 }
 
 impl Widget for FindBar {
@@ -659,7 +665,7 @@ impl Widget for FindBar {
                         .layout_cached(&text, cx.theme.text_style(&look), None, s);
                     self.count_buf = text;
                     let tw = crate::geom::px(l.width(), s);
-                    let (x, y) = text_origin(r, (r.w() - tw).max(0), &l, s);
+                    let (x, y) = text_origin(within(r, s), r, (r.w() - tw).max(0), &l, s);
                     cx.painter.text(cx.text, &l, x, y, c);
                 }
                 btn => {
@@ -668,7 +674,16 @@ impl Widget for FindBar {
                     let down = on || (hover && self.pressed == Some(*btn));
                     flat_button(cx, &look, r, hover, down);
                     match btn {
-                        Part::Prev | Part::Next | Part::Close => glyph(cx, r, *btn, look.fg),
+                        Part::Prev | Part::Next | Part::Close => {
+                            let slot = match btn {
+                                Part::Prev => 0,
+                                Part::Next => 1,
+                                _ => 2,
+                            };
+                            if let Some(g) = self.glyphs.get_mut(slot) {
+                                glyph(cx, g, r, *btn, look.fg);
+                            }
+                        }
                         _ => {
                             let l = cx.text.layout_cached(
                                 btn.label(),
@@ -677,7 +692,8 @@ impl Widget for FindBar {
                                 s,
                             );
                             let tw = crate::geom::px(l.width(), s);
-                            let (x, mut y) = text_origin(r, ((r.w() - tw) / 2).max(0), &l, s);
+                            let (x, mut y) =
+                                text_origin(within(r, s), r, ((r.w() - tw) / 2).max(0), &l, s);
                             if down {
                                 y += lw as f32;
                             }

@@ -55,7 +55,7 @@ pub(super) fn pool_should_shrink(pool_len: usize, size: (u32, u32), in_flight: b
 
 pub(super) type WinId = u32;
 
-/// How glyphs are rasterized on a surface (core plan §3.5): LCD RGB or BGR
+/// How glyphs are rasterized on a surface: LCD RGB or BGR
 /// only where it is correct, which is an unrotated panel with a known
 /// horizontal stripe order at scale 1. Rotated, scaled or unknown outputs
 /// get grayscale.
@@ -220,7 +220,10 @@ impl State {
         let Some(pool) = win.pool.as_mut() else {
             return;
         };
-        let free = (0..win.buffers.len()).find(|&b| win.buffers[b].buffer.canvas(pool).is_some());
+        let free = win
+            .buffers
+            .iter()
+            .position(|b| b.buffer.canvas(pool).is_some());
         let idx = match free {
             Some(b) => b,
             None if win.buffers.len() < MAX_BUFFERS => {
@@ -248,8 +251,11 @@ impl State {
             b.stale.merge(&frame);
         }
         let mut region = Damage::default();
-        win.buffers[idx].stale.take_into(&mut region);
-        let Some(canvas) = win.buffers[idx].buffer.canvas(pool) else {
+        let Some(buf) = win.buffers.get_mut(idx) else {
+            return;
+        };
+        buf.stale.take_into(&mut region);
+        let Some(canvas) = buf.buffer.canvas(pool) else {
             return;
         };
         let mut painter = Painter::new(canvas, w, h, rot_text::PixelOrder::Bgra);
@@ -259,7 +265,7 @@ impl State {
             wl.damage_buffer(r.x0, r.y0, r.w(), r.h());
         }
         wl.frame(qh, FrameCallbackData(wl.clone()));
-        if let Err(e) = win.buffers[idx].buffer.attach_to(&wl) {
+        if let Err(e) = buf.buffer.attach_to(&wl) {
             eprintln!("rot-ui: attaching buffer: {e}");
             return;
         }
@@ -289,7 +295,7 @@ impl CompositorHandler for State {
         let Some(i) = self.win_at(surface) else {
             return;
         };
-        let w = &mut self.wins[i];
+        let Some(w) = self.win_mut(i) else { return };
         // With fractional scaling the viewport does the scaling.
         if w.fractional.is_some() || w.int_scale == factor {
             return;
@@ -317,7 +323,9 @@ impl CompositorHandler for State {
         _: u32,
     ) {
         if let Some(i) = self.win_at(surface) {
-            self.wins[i].frame_pending = false;
+            if let Some(w) = self.win_mut(i) {
+                w.frame_pending = false;
+            }
             self.draw_win(i, qh);
         }
     }
@@ -329,22 +337,25 @@ impl CompositorHandler for State {
         surface: &wl_surface::WlSurface,
         output: &wl_output::WlOutput,
     ) {
-        if let Some(i) = self.win_at(surface) {
-            self.wins[i].output = Some(output.clone());
+        if let Some(w) = self.win_at(surface).and_then(|i| self.win_mut(i)) {
+            w.output = Some(output.clone());
             // Glyph rendering depends on the output: draw again.
-            self.wins[i].ui.damage_all();
+            w.ui.damage_all();
         }
         // A layer surface sized for a guessed output is re-placed for the
         // one it actually landed on.
         if let Some(i) = self.win_at(surface)
-            && matches!(self.wins[i].surf, Surf::Layer(_))
-            && matches!(self.wins[i].kind, Kind::Surface(_))
+            && let Some(w) = self.win(i)
+            && matches!(w.surf, Surf::Layer(_))
+            && matches!(w.kind, Kind::Surface(_))
         {
+            let before = w.logical;
             let out = self.output_size(Some(output));
-            let before = self.wins[i].logical;
             self.place_layer(i, out);
-            if self.wins[i].logical != before {
-                self.wins[i].apply_size();
+            if let Some(w) = self.win_mut(i)
+                && w.logical != before
+            {
+                w.apply_size();
             }
         }
     }
@@ -356,10 +367,10 @@ impl CompositorHandler for State {
         surface: &wl_surface::WlSurface,
         output: &wl_output::WlOutput,
     ) {
-        if let Some(i) = self.win_at(surface)
-            && self.wins[i].output.as_ref() == Some(output)
+        if let Some(w) = self.win_at(surface).and_then(|i| self.win_mut(i))
+            && w.output.as_ref() == Some(output)
         {
-            self.wins[i].output = None;
+            w.output = None;
         }
     }
 }

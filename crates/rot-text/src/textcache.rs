@@ -31,7 +31,7 @@ const PER_BYTE: usize = 48;
 enum Mode {
     /// Shaped and wrapped at the quantised width in `width`.
     Plain,
-    /// Elided to the available width whose `f32` bits are in `width`.
+    /// Elided to the available width, quantised like `Plain`, in `width`.
     Elided,
 }
 
@@ -153,20 +153,18 @@ impl TextSystem {
         style: &TextStyle,
         avail: f32,
         scale: f32,
-    ) -> TextLayout {
+    ) -> Rc<TextLayout> {
         let scale = sane_scale(scale);
-        let avail = if avail.is_finite() {
-            avail.max(0.0)
-        } else {
-            0.0
-        };
-        let key = self.text_key(text, style, avail.to_bits(), scale, Mode::Elided);
+        // Keyed (and fitted) at the quantised width, rounded down: two
+        // widths in the same 1/64 px step share one entry and both fit.
+        let wk = WidthKey::new(Some(if avail.is_finite() { avail } else { 0.0 }));
+        let key = self.text_key(text, style, wk.bits(), scale, Mode::Elided);
         if let Some(l) = self.texts.get(&key, text) {
-            return TextLayout::clone(&l);
+            return l;
         }
-        let layout = self.elide(text, style, avail, scale);
+        let layout = self.elide(text, style, wk.px().unwrap_or(0.0), scale);
         self.texts.insert(key, text, Rc::clone(&layout));
-        TextLayout::clone(&layout)
+        layout
     }
 
     fn elide(&mut self, text: &str, style: &TextStyle, avail: f32, scale: f32) -> Rc<TextLayout> {
@@ -189,9 +187,10 @@ impl TextSystem {
             n -= 1;
             let Some(&(end, _)) = cuts.get(n) else { break };
             let candidate = format!("{}…", clean.get(..end).unwrap_or_default());
-            let l = self.layout_cached(&candidate, style, None, scale);
+            // Trial candidates are shaped, not cached: only the result is.
+            let l = self.build_layout(&candidate, style, &[], WidthKey::NONE, scale);
             if l.width() <= avail {
-                return l;
+                return Rc::new(l);
             }
         }
         ellipsis

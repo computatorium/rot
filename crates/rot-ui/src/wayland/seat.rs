@@ -31,7 +31,8 @@ impl State {
         let want = self
             .ptr_focus
             .and_then(|id| self.idx(id))
-            .map_or(CursorShape::Default, |i| self.wins[i].ui.cursor());
+            .and_then(|i| self.win(i))
+            .map_or(CursorShape::Default, |w| w.ui.cursor());
         if self.cursor == Some(want) {
             return;
         }
@@ -69,9 +70,13 @@ impl State {
         };
         self.hide_tooltip();
         let Some(i) = self.key_target() else { return };
-        let id = self.wins[i].id;
+        let Some(id) = self.win(i).map(|w| w.id) else {
+            return;
+        };
         let modal = self.modal_open();
-        let w = &mut self.wins[i];
+        let Some(w) = self.wins.get_mut(i) else {
+            return;
+        };
         match &mut w.kind {
             Kind::Surface(_) => {
                 // A modal dialog owns the keyboard.
@@ -82,8 +87,8 @@ impl State {
                 let used = self
                     .with_app(|app, h| app.key(h, sid, &kp))
                     .unwrap_or(false);
-                if !used && let Some(i) = self.idx(id) {
-                    self.wins[i].ui.key(kp);
+                if !used && let Some(w) = self.idx(id).and_then(|i| self.win_mut(i)) {
+                    w.ui.key(kp);
                 }
             }
             Kind::Popup(p) => match p.content.key(&mut w.ui, &kp) {
@@ -216,9 +221,11 @@ impl KeyboardHandler for State {
         _: &[Keysym],
     ) {
         self.serial = serial;
-        if let Some(i) = self.win_at(surface) {
-            self.kbd_focus = Some(self.wins[i].id);
-            self.wins[i].ui.set_window_focused(true);
+        if let Some(i) = self.win_at(surface)
+            && let Some(w) = self.wins.get_mut(i)
+        {
+            self.kbd_focus = Some(w.id);
+            w.ui.set_window_focused(true);
             #[cfg(feature = "accessibility")]
             if Some(i) == self.main_idx()
                 && let Some(a) = &mut self.a11y
@@ -236,11 +243,13 @@ impl KeyboardHandler for State {
         surface: &wl_surface::WlSurface,
         _: u32,
     ) {
-        if let Some(i) = self.win_at(surface) {
-            if self.kbd_focus == Some(self.wins[i].id) {
+        if let Some(i) = self.win_at(surface)
+            && let Some(w) = self.wins.get_mut(i)
+        {
+            if self.kbd_focus == Some(w.id) {
                 self.kbd_focus = None;
             }
-            self.wins[i].ui.set_window_focused(false);
+            w.ui.set_window_focused(false);
             #[cfg(feature = "accessibility")]
             if Some(i) == self.main_idx()
                 && let Some(a) = &mut self.a11y
@@ -318,11 +327,19 @@ impl PointerHandler for State {
             let Some(i) = self.win_at(&e.surface) else {
                 continue;
             };
-            let id = self.wins[i].id;
+            let Some((id, surface_kind)) = self
+                .win(i)
+                .map(|w| (w.id, matches!(w.kind, Kind::Surface(_))))
+            else {
+                continue;
+            };
             // A modal dialog blocks the window under it.
-            let blocked = matches!(self.wins[i].kind, Kind::Surface(_)) && self.modal_open();
+            let blocked = surface_kind && self.modal_open();
             let (x, y) = (e.position.0 as f32, e.position.1 as f32);
-            let ui = &mut self.wins[i].ui;
+            let Some(win) = self.wins.get_mut(i) else {
+                continue;
+            };
+            let ui = &mut win.ui;
             match e.kind {
                 PointerEventKind::Enter { serial } => {
                     self.cursor_serial = serial;

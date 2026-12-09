@@ -4,7 +4,7 @@
 //! node slots, through its low-level traits. A leaf's size comes from
 //! [`Widget::measure`]; everything else is taffy.
 //!
-//! The passes (core plan §3.3), in order, each skipped when nothing is
+//! The passes, in order, each skipped when nothing is
 //! dirty for it:
 //!
 //! 1. **Sync** rebuilds the style (and chrome) of nodes marked
@@ -38,7 +38,7 @@ use crate::widget::{Avail, Chrome, Constraint, MeasureCx};
 
 /// Taffy's view of a [`Ui`]: the node slots plus what measuring needs.
 /// Built per pass from disjoint fields of the `Ui`, so widgets measured
-/// here can never reach the `Ui` itself (core plan I1, I2).
+/// here can never reach the `Ui` itself.
 pub(super) struct LayoutTree<'a> {
     slots: &'a mut [Slot],
     theme: &'a Theme,
@@ -775,12 +775,16 @@ impl Ui {
     fn place_native_surfaces(&mut self) {
         let scale = self.scale;
         for k in 0..self.native.len() {
-            let id = self.native[k].0;
+            let Some(&(id, last)) = self.native.get(k) else {
+                break;
+            };
             let Some(place) = self.node(id).and_then(|n| VideoPlace::of(n.bounds, scale)) else {
                 continue;
             };
-            if self.native[k].1 != Some(place) {
-                self.native[k].1 = Some(place);
+            if last != Some(place) {
+                if let Some(entry) = self.native.get_mut(k) {
+                    entry.1 = Some(place);
+                }
                 self.surfaces.push(SurfaceRequest::PlaceVideo { id, place });
             }
         }
