@@ -10,13 +10,14 @@ use rot_ui::{
 };
 
 use crate::config::{self, Config};
+use rot_core::config::{LayerTexts, Loaded};
+use rot_ui::standard::{Component, problem_line};
 use crate::moment::{clock_text, until_boundary};
 use crate::pages::alarms::{self, AlarmsPage};
 use crate::pages::stopwatch::WatchPage;
 use crate::pages::timers::{Action, TimersPage};
 use crate::pages::world::{self, SharedChooser, WorldPage};
 use crate::pages::{self, Ctx};
-use crate::prefs::{self, Change};
 use crate::recur;
 use crate::ring;
 use crate::state::{Alarm, Phase, State, Store, Timer, clean_label, new_id};
@@ -64,11 +65,6 @@ struct TimerJob {
     error: Option<String>,
 }
 
-struct PrefSet {
-    key: &'static str,
-    value: String,
-}
-
 struct WakeProbed(Result<(), String>);
 
 enum Target {
@@ -81,12 +77,13 @@ enum Pending {
     AddPlace(SharedChooser),
     Alarm { base: Alarm, adding: bool },
     Delete(Target),
-    Prefs(prefs::Shared),
     Report,
 }
 
 pub struct Clock {
     cfg: Config,
+    component: Component,
+    preferences: Option<Option<String>>,
     store: Option<Store>,
     state: State,
     zones: Option<Rc<Vec<Zone>>>,
@@ -98,7 +95,6 @@ pub struct Clock {
     waker: Option<Waker>,
     generation: u64,
     stopwatch: Stopwatch,
-    prefs_dialog: Option<DialogId>,
     toolbar: rot_ui::Id<Toolbar>,
     stack: rot_ui::Id<SidebarStack>,
     status: rot_ui::Id<StatusBar>,
@@ -113,7 +109,18 @@ fn unix_ms() -> u128 {
 }
 
 impl Clock {
-    pub fn build(ui: &mut Ui, cfg: Config, problem: Option<String>) -> Clock {
+    pub fn build(
+        ui: &mut Ui,
+        loaded: Loaded<Config>,
+        component: Component,
+        page: Option<String>,
+        preferences: Option<Option<String>>,
+    ) -> Clock {
+        let problem = problem_line(&loaded.problems);
+        let mut cfg = loaded.value;
+        if let Some(p) = page {
+            cfg.clock.page = p;
+        }
         let root = ui.root();
         ui.set_layout(root, Layout::column().align(rot_ui::Align::Stretch));
         ui.add(root, menu_bar(), Layout::default());
@@ -140,6 +147,8 @@ impl Clock {
         let page = Page::named(&cfg.clock.page);
         let mut c = Clock {
             cfg,
+            component,
+            preferences,
             store,
             state,
             zones: None,
@@ -150,7 +159,6 @@ impl Clock {
             waker: None,
             generation: 0,
             stopwatch: Stopwatch::default(),
-            prefs_dialog: None,
             toolbar,
             stack,
             status,
@@ -173,9 +181,7 @@ impl Clock {
     }
 
     fn bind_keys(&mut self, ui: &mut Ui) {
-        let errors = rot_ui::bind_keys(ui, &self.cfg.keys, config::KEYS);
-        if !errors.is_empty() {
-            let msg = format!("{}: {}", config::FILE, errors.join("; "));
+        if let Some(msg) = problem_line(&self.component.bind(ui, &self.cfg.keys)) {
             self.problem(ui, msg);
         }
     }
@@ -481,7 +487,7 @@ impl Clock {
                     "World clocks, alarms, timers and a stopwatch.",
                 ));
             }
-            "preferences" => self.preferences(ui),
+            "preferences" => self.preferences(ui, None),
             "refresh" => {
                 if let Some(s) = &mut self.store {
                     match s.load() {
@@ -838,14 +844,10 @@ impl Clock {
         self.schedule();
     }
 
-    fn preferences(&mut self, ui: &mut Ui) {
-        if self.prefs_dialog.is_some() {
-            self.say(ui, "The preferences are already open.");
-            return;
+    fn preferences(&mut self, ui: &mut Ui, focus: Option<&str>) {
+        if let Some(e) = self.component.open_preferences(ui, focus) {
+            self.problem(ui, e);
         }
-        let ids = prefs::shared();
-        let spec = prefs::dialog(&self.cfg, &ids);
-        self.prefs_dialog = Some(ui.open_dialog_tagged(spec, Pending::Prefs(ids)));
     }
 
     fn dialog_closed(&mut self, ui: &mut Ui, id: DialogId, r: DialogResult) {
@@ -887,7 +889,6 @@ impl Clock {
                     self.delete_confirmed(ui, t);
                 }
             }
-            Pending::Prefs(_) => self.prefs_dialog = None,
             Pending::Report => {}
         }
     }
@@ -922,19 +923,11 @@ impl Clock {
     }
 
     fn dialog_event(&mut self, ui: &mut Ui, did: DialogId, e: Event) {
-        enum Which {
-            Chooser(SharedChooser),
-            Prefs(prefs::Shared),
-        }
-        let which = match ui.dialog_tag::<Pending>(did) {
-            Some(Pending::AddPlace(c)) => Which::Chooser(c.clone()),
-            Some(Pending::Prefs(p)) => Which::Prefs(p.clone()),
-            _ => return,
+        let Some(Pending::AddPlace(ch)) = ui.dialog_tag::<Pending>(did) else {
+            return;
         };
-        match which {
-            Which::Chooser(ch) => self.chooser_event(ui, did, &ch, e),
-            Which::Prefs(ids) => self.prefs_event(ui, did, &ids, &e),
-        }
+        let ch = ch.clone();
+        self.chooser_event(ui, did, &ch, e);
     }
 
     fn chooser_event(&mut self, ui: &mut Ui, did: DialogId, ch: &SharedChooser, e: Event) {
@@ -957,81 +950,34 @@ impl Clock {
         }
     }
 
-    fn prefs_event(&mut self, ui: &mut Ui, did: DialogId, ids: &prefs::Shared, e: &Event) {
-        let Some(change) = prefs::change(&ids.borrow(), e) else {
-            return;
-        };
-        let Some(w) = self.waker.clone() else { return };
-        match change {
-            Change::Set(key, value) => self.write_pref(ui, key, &value),
-            Change::Spin(key, id) => ui.update_dialog(did, move |dui| {
-                if let Some(s) = dui.get(id) {
-                    w.send(PrefSet {
-                        key,
-                        value: format!("{}", rot_base::round_step(s.value(), 1.0) as i64),
-                    });
-                }
-            }),
-            Change::Text(key, id) => ui.update_dialog(did, move |dui| {
-                if let Some(t) = dui.get(id) {
-                    w.send(PrefSet {
-                        key,
-                        value: prefs::toml_string(t.value()),
-                    });
-                }
-            }),
-            Change::Wake(false) => self.write_pref(ui, "wake_system", "false"),
-            Change::Wake(true) => {
+    fn wake_probed(&mut self, ui: &mut Ui, r: WakeProbed) {
+        if let Err(e) = r.0 {
+            self.problem(
+                ui,
+                format!(
+                    "clock.wake_system: cannot wake the computer for alarms: {e}. The user manager may not set wake alarms; alarms ring only while the computer is awake."
+                ),
+            );
+        }
+    }
+
+    fn apply_config(&mut self, ui: &mut Ui, texts: &LayerTexts) {
+        let loaded = self.component.reload::<Config>(texts);
+        let wake_changed = loaded.value.clock.wake_system != self.cfg.clock.wake_system;
+        self.cfg = loaded.value;
+        match problem_line(&loaded.problems) {
+            Some(p) => self.problem(ui, p),
+            None => self.say(ui, "Preferences reloaded."),
+        }
+        self.bind_keys(ui);
+        if wake_changed {
+            if self.cfg.clock.wake_system
+                && let Some(w) = self.waker.clone()
+            {
                 let _ = w.spawn_job("clock-wake-probe", || {
                     WakeProbed(units::probe_wake_system().map_err(|e| format!("{e:#}")))
                 });
             }
-        }
-    }
-
-    fn write_pref(&mut self, ui: &mut Ui, key: &str, value: &str) {
-        if let Err(e) = config::set(key, value) {
-            self.problem(ui, format!("Cannot save the preference: {e:#}."));
-        }
-    }
-
-    fn wake_probed(&mut self, ui: &mut Ui, r: WakeProbed) {
-        match r.0 {
-            Ok(()) => self.write_pref(ui, "wake_system", "true"),
-            Err(e) => {
-                self.problem(
-                    ui,
-                    format!(
-                        "Cannot wake the computer for alarms: {e}. The user manager may not set wake alarms; alarms ring only while the computer is awake."
-                    ),
-                );
-                let sw = self
-                    .prefs_dialog
-                    .and_then(|did| match ui.dialog_tag::<Pending>(did) {
-                        Some(Pending::Prefs(ids)) => {
-                            prefs::wake_switch(&ids.borrow()).map(|s| (did, s))
-                        }
-                        _ => None,
-                    });
-                if let Some((did, sw)) = sw {
-                    ui.update_dialog(did, move |dui| {
-                        dui.update(sw, |s| s.set_value(false));
-                    });
-                }
-            }
-        }
-    }
-
-    fn reload_config(&mut self, ui: &mut Ui) {
-        let (cfg, problem) = rot_ui::load_config(config::load, Some(self.cfg.clone()));
-        let wake_changed = cfg.clock.wake_system != self.cfg.clock.wake_system;
-        self.cfg = cfg;
-        match problem {
-            Some(p) => self.problem(ui, p),
-            None => self.say(ui, format!("{} reloaded.", config::FILE)),
-        }
-        self.bind_keys(ui);
-        if wake_changed {
             self.sync(false);
         }
         self.refresh_page(ui);
@@ -1097,6 +1043,9 @@ impl App for Clock {
             }
         }
         self.waker = Some(waker);
+        if let Some(focus) = self.preferences.take() {
+            self.preferences(ui, focus.as_deref());
+        }
         self.settle(ui);
         self.sync(true);
         self.refresh_page(ui);
@@ -1134,10 +1083,6 @@ impl App for Clock {
             }
             Err(m) => m,
         };
-        let msg = match msg.downcast::<PrefSet>() {
-            Ok(p) => return self.write_pref(ui, p.key, &p.value),
-            Err(m) => m,
-        };
         let msg = match msg.downcast::<WakeProbed>() {
             Ok(r) => return self.wake_probed(ui, *r),
             Err(m) => m,
@@ -1147,9 +1092,9 @@ impl App for Clock {
         }
     }
 
-    fn config_changed(&mut self, ui: &mut Ui, name: &str) {
-        if name == config::FILE {
-            self.reload_config(ui);
+    fn config_changed(&mut self, ui: &mut Ui, texts: LayerTexts) {
+        if self.component.owns(&texts) {
+            self.apply_config(ui, &texts);
         }
     }
 

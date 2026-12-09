@@ -10,7 +10,8 @@ mod store;
 mod sys;
 
 use anyhow::Result;
-use rot_ui::{Ui, WindowSpec};
+use rot_ui::WindowSpec;
+use rot_ui::standard;
 
 pub const USAGE: &str = "\
 Usage: rot-settings [PAGE]
@@ -29,7 +30,8 @@ Configuration: ~/.config/rot/settings.toml [keys] (see
 
 fn main() {
     let mut page = None;
-    for a in std::env::args().skip(1) {
+    let argv = standard::argv(std::env::args_os().skip(1));
+    for a in argv.text() {
         match a.as_str() {
             "-h" | "--help" => {
                 println!("{USAGE}");
@@ -42,22 +44,21 @@ fn main() {
             }
         }
     }
-    if let Err(e) = run(page.as_deref()) {
+    if let Err(e) = run(page, argv.preferences) {
         eprintln!("rot-settings: {e:#}");
         std::process::exit(1);
     }
 }
 
-fn run(page: Option<&str>) -> Result<()> {
+fn run(page: Option<String>, preferences: Option<Option<String>>) -> Result<()> {
+    let read = standard::Config::<config::Config>::start(config::SCHEMA, &[])?;
     let env = store::Env::system()?;
-    let tokens = rot_ui::theme::load_tokens_or_builtin();
-    let mut ui = Ui::new(&tokens);
-    let app = app::Settings::build(&mut ui, env, page)?;
     rot_ui::check_display()?;
-    rot_ui::run(
-        WindowSpec::toplevel("Settings", "org.rot.Settings", 960, 640),
-        ui,
-        app,
-    )?;
+    rot_ui::run(read, |ui, loaded, component| {
+        (
+            WindowSpec::toplevel("Settings", "org.rot.Settings", 960, 640),
+            app::Settings::build(ui, loaded, component, env, page, preferences),
+        )
+    })?;
     Ok(())
 }

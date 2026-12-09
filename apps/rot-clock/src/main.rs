@@ -2,7 +2,6 @@ mod app;
 mod config;
 mod moment;
 mod pages;
-mod prefs;
 mod recur;
 mod ring;
 mod state;
@@ -11,7 +10,8 @@ mod units;
 mod zones;
 
 use anyhow::Result;
-use rot_ui::{Ui, WindowSpec};
+use rot_ui::WindowSpec;
+use rot_ui::standard;
 
 pub const USAGE: &str = "\
 Usage: rot-clock [PAGE]
@@ -51,13 +51,13 @@ fn parse(args: &[String]) -> Result<Request, String> {
 }
 
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let result = match parse(&args) {
+    let argv = standard::argv(std::env::args_os().skip(1));
+    let result = match parse(&argv.text()) {
         Ok(Request::Help) => {
             println!("{USAGE}");
             return;
         }
-        Ok(Request::Window(page)) => run(page),
+        Ok(Request::Window(page)) => run(page, argv.preferences),
         Ok(Request::Ring(kind, id)) => ring::run(kind, &id),
         Err(e) => {
             eprintln!("rot-clock: {e}\n\n{USAGE}");
@@ -70,20 +70,15 @@ fn main() {
     }
 }
 
-fn run(page: Option<String>) -> Result<()> {
-    let (mut cfg, problem) = rot_ui::load_config(config::load, None);
-    if let Some(p) = page {
-        cfg.clock.page = p;
-    }
-    let tokens = rot_ui::theme::load_tokens_or_builtin();
+fn run(page: Option<String>, preferences: Option<Option<String>>) -> Result<()> {
+    let read = standard::Config::<config::Config>::start(config::SCHEMA, &[])?;
     rot_ui::set_icon_resolver(|name, px| rot_desktop::icons::lookup(name, px, 1));
-    let mut ui = Ui::new(&tokens);
-    let app = app::Clock::build(&mut ui, cfg, problem);
     rot_ui::check_display()?;
-    rot_ui::run(
-        WindowSpec::toplevel("Clock", "org.rot.Clock", 800, 560),
-        ui,
-        app,
-    )?;
+    rot_ui::run(read, |ui, loaded, component| {
+        (
+            WindowSpec::toplevel("Clock", "org.rot.Clock", 800, 560),
+            app::Clock::build(ui, loaded, component, page, preferences),
+        )
+    })?;
     Ok(())
 }

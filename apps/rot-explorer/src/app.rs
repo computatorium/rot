@@ -19,7 +19,9 @@ use rot_ui::{
 };
 
 use crate::clipboard::{self, ClipOp};
-use crate::config::{self, Config};
+use crate::config::Config;
+use rot_core::config::{LayerTexts, Loaded};
+use rot_ui::standard::{Component, problem_line};
 use crate::dialogs;
 use crate::mime::MimeDb;
 use crate::model::{Item, Rows, SortSpec, key_of, valid_name};
@@ -391,6 +393,8 @@ const SHORT_LIST: usize = 8;
 
 pub struct Explorer {
     cfg: Config,
+    component: Component,
+    preferences: Option<Option<String>>,
     env: Env,
 
     mounts: Option<MountWatch>,
@@ -449,12 +453,16 @@ pub struct Explorer {
 }
 
 impl Explorer {
-    pub fn build(ui: &mut Ui, cfg: Config, start: Option<&OsStr>) -> Explorer {
-        let db = MimeDb::load_system();
-        Explorer::build_in(ui, cfg, start, Env::detect(), db)
-    }
-
-    fn build_in(ui: &mut Ui, cfg: Config, start: Option<&OsStr>, env: Env, db: MimeDb) -> Explorer {
+    pub fn build(
+        ui: &mut Ui,
+        loaded: Loaded<Config>,
+        component: Component,
+        start: Option<&OsStr>,
+        preferences: Option<Option<String>>,
+    ) -> Explorer {
+        let (env, db) = (Env::detect(), MimeDb::load_system());
+        let problem = problem_line(&loaded.problems);
+        let cfg = loaded.value;
         let cwd = std::env::current_dir().unwrap_or_else(|_| env.home.clone());
         let mut select_after = Vec::new();
         let located = start.and_then(|s| match s.to_str() {
@@ -547,7 +555,6 @@ impl Explorer {
                         MenuItem::new("Add or remove &bookmark", "bookmark"),
                     ],
                 )],
-                no_preferences: true,
                 ..MenuSpec::default()
             }),
             Layout::default(),
@@ -646,6 +653,8 @@ impl Explorer {
 
         let mut e = Explorer {
             cfg,
+            component,
+            preferences,
             env,
             mounts: None,
             db: Arc::new(db),
@@ -694,6 +703,9 @@ impl Explorer {
             props: None,
         };
         e.bind_keys(ui);
+        if let Some(p) = problem {
+            e.problem(ui, p);
+        }
         ui.set_focus(Some(e.view_id()));
         e.rebuild_places(ui);
         e.refresh_chrome(ui);
@@ -707,10 +719,14 @@ impl Explorer {
             .with_sort(sort.column, sort_dir(sort))
     }
 
+    fn preferences(&mut self, ui: &mut Ui, focus: Option<&str>) {
+        if let Some(e) = self.component.open_preferences(ui, focus) {
+            self.problem(ui, e);
+        }
+    }
+
     fn bind_keys(&mut self, ui: &mut Ui) {
-        let errors = rot_ui::bind_keys(ui, &self.cfg.keys, config::KEYS);
-        if !errors.is_empty() {
-            let msg = format!("{}: {}", config::FILE, errors.join("; "));
+        if let Some(msg) = problem_line(&self.component.bind(ui, &self.cfg.keys)) {
             self.problem(ui, msg);
         }
     }
@@ -1272,6 +1288,7 @@ impl Explorer {
             }
             "properties" => self.properties(ui),
             "bookmark" => self.toggle_bookmark(ui),
+            "preferences" => self.preferences(ui, None),
             "help" => {
                 ui.open_dialog(rot_ui::standard::help_dialog("Explorer", crate::USAGE));
             }
@@ -2223,10 +2240,11 @@ impl Explorer {
         }
     }
 
-    fn config_reloaded(&mut self, ui: &mut Ui) {
-        let (cfg, problem) = rot_ui::load_config(config::load, Some(self.cfg.clone()));
-        let single_click = cfg.explorer.single_click != self.cfg.explorer.single_click;
-        self.cfg = cfg;
+    fn config_reloaded(&mut self, ui: &mut Ui, texts: &LayerTexts) {
+        let loaded = self.component.reload::<Config>(texts);
+        let problem = problem_line(&loaded.problems);
+        let single_click = loaded.value.explorer.single_click != self.cfg.explorer.single_click;
+        self.cfg = loaded.value;
         self.bind_keys(ui);
         if single_click {
             let keys = self.selected_keys(ui);
@@ -2236,7 +2254,7 @@ impl Explorer {
         }
         match problem {
             Some(p) => self.problem(ui, p),
-            None => self.say(ui, format!("{} reloaded.", config::FILE)),
+            None => self.say(ui, "Preferences reloaded."),
         }
     }
 }
@@ -2247,6 +2265,9 @@ impl App for Explorer {
         self.mounts = MountWatch::spawn(move || mount_waker.send(Msg::Mounts)).ok();
         self.thumbs.set_waker(waker.clone());
         self.waker = Some(waker);
+        if let Some(focus) = self.preferences.take() {
+            self.preferences(ui, focus.as_deref());
+        }
         self.spawn(ui, "apps", |_| {
             Msg::Apps(Arc::new(rot_desktop::load_apps()))
         });
@@ -2341,9 +2362,9 @@ impl App for Explorer {
         }
     }
 
-    fn config_changed(&mut self, ui: &mut Ui, name: &str) {
-        if name == config::FILE {
-            self.config_reloaded(ui);
+    fn config_changed(&mut self, ui: &mut Ui, texts: LayerTexts) {
+        if self.component.owns(&texts) {
+            self.config_reloaded(ui, &texts);
         }
     }
 

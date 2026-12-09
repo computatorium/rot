@@ -1,0 +1,161 @@
+component = "explorer"
+schema = 2
+title = "Explorer"
+app = "rot-explorer"
+include = ["standard"]
+
+[[group]]
+id = "view"
+title = "View"
+
+[[group]]
+id = "behaviour"
+title = "Behaviour"
+
+[[key]]
+path = "explorer.view"
+group = "view"
+type = "choice"
+choices = [["list", "List"], ["icons", "Icons"]]
+default = "list"
+label = "Folder view"
+help = "How folders are shown when Explorer opens."
+
+[[key]]
+path = "explorer.show_hidden"
+group = "view"
+type = "bool"
+default = false
+label = "Show hidden files"
+help = "Show files whose names start with a dot."
+
+[[key]]
+path = "explorer.sort"
+group = "view"
+type = "choice"
+choices = [["name", "Name"], ["size", "Size"], ["modified", "Modified"], ["type", "Type"]]
+default = "name"
+label = "Sort by"
+help = "The column folders are sorted by."
+
+[[key]]
+path = "explorer.sort_desc"
+group = "view"
+type = "bool"
+default = false
+label = "Sort descending"
+help = "Reverse the sort order."
+
+[[key]]
+path = "explorer.folders_first"
+group = "view"
+type = "bool"
+default = true
+label = "Folders first"
+help = "List folders before files."
+
+[[key]]
+path = "explorer.single_click"
+group = "behaviour"
+type = "bool"
+default = false
+label = "Open with a single click"
+help = "Open files and folders with one click instead of two."
+
+[[command]]
+name = "back"
+chord = "Alt+Left"
+scope = "global"
+label = "Back"
+menu = "Go"
+
+[[command]]
+name = "forward"
+chord = "Alt+Right"
+scope = "global"
+label = "Forward"
+menu = "Go"
+
+[[command]]
+name = "up"
+chord = "Alt+Up"
+scope = "global"
+label = "Up"
+menu = "Go"
+
+[[command]]
+name = "home"
+chord = "Alt+Home"
+scope = "global"
+label = "Home"
+menu = "Go"
+
+[[command]]
+name = "location"
+chord = "Ctrl+L"
+scope = "global"
+label = "Location"
+menu = "Go"
+
+[[command]]
+name = "hidden"
+chord = "Ctrl+H"
+scope = "global"
+label = "Show hidden files"
+menu = "View"
+
+[[command]]
+name = "new_folder"
+chord = "Ctrl+Shift+N"
+scope = "global"
+label = "New folder"
+menu = "File"
+
+[[command]]
+name = "properties"
+chord = "Alt+Return"
+scope = "global"
+label = "Properties"
+menu = "File"
+
+[[command]]
+name = "terminal"
+chord = "F4"
+scope = "global"
+label = "Open terminal here"
+menu = "File"
+
+[[command]]
+name = "bookmark"
+chord = "Ctrl+D"
+scope = "global"
+label = "Bookmark this folder"
+menu = "Go"
+
+[[command]]
+name = "view.list"
+chord = "Ctrl+1"
+scope = "global"
+label = "List view"
+menu = "View"
+
+[[command]]
+name = "view.icons"
+chord = "Ctrl+2"
+scope = "global"
+label = "Icon view"
+menu = "View"
+
+[[command]]
+name = "trash"
+chord = "Delete"
+scope = "focused"
+label = "Move to trash"
+menu = "Edit"
+
+[[command]]
+name = "delete"
+chord = "Shift+Delete"
+scope = "focused"
+label = "Delete permanently"
+menu = "Edit"

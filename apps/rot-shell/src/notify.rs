@@ -147,6 +147,10 @@ impl Queue {
         }
     }
 
+    pub fn set_config(&mut self, cfg: QueueConfig) {
+        self.cfg = cfg;
+    }
+
     pub fn take_overflow(&mut self) -> Vec<u32> {
         std::mem::take(&mut self.overflow)
     }

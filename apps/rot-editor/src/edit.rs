@@ -10,7 +10,6 @@ use rot_ui::{
 };
 
 use crate::app::{After, Editor, OpenReq, Pending, Target};
-use crate::config;
 use crate::dialogs;
 use crate::docs::SaveOpts;
 use crate::encoding::{self, Charset};
@@ -434,7 +433,7 @@ impl Editor {
                 self.apply_options(ui, i);
                 self.refresh_status(ui);
             }
-            "preferences" => self.dialog(ui, dialogs::prefs(&self.cfg), Pending::Prefs),
+            "preferences" => self.preferences(ui, None),
             "help" => {
                 ui.open_dialog(rot_ui::standard::help_dialog("Editor", crate::USAGE));
             }
@@ -535,7 +534,7 @@ impl Editor {
         let line = self
             .cfg
             .language(name)
-            .and_then(|l| l.comment.clone())
+            .and_then(|l| l.comment().map(str::to_string))
             .or_else(|| base.line.map(str::to_string));
         (
             line,
@@ -1313,38 +1312,13 @@ impl Editor {
                     );
                 }
             }
-            Pending::Prefs => {
-                if r.is(dialogs::OK) {
-                    self.save_prefs(ui, &r);
-                }
-            }
         }
     }
 
-    fn save_prefs(&mut self, ui: &mut Ui, r: &rot_ui::DialogResult) {
-        let mut errors = Vec::new();
-        for (key, _) in dialogs::BOOLS {
-            if let Some(v) = r.bool(key)
-                && v != dialogs::bool_value(&self.cfg, key)
-                && let Err(e) = config::set(key, &v.to_string())
-            {
-                errors.push(format!("{e:#}"));
-            }
+    pub fn preferences(&mut self, ui: &mut Ui, focus: Option<&str>) {
+        if let Some(e) = self.component.open_preferences(ui, focus) {
+            self.problem(ui, e);
         }
-        for (key, _, _, _) in dialogs::NUMS {
-            if let Some(v) = r.number(key) {
-                let v = rot_base::round_step(v, 1.0) as i64;
-                if (v as f64 - dialogs::num_value(&self.cfg, key)).abs() > 0.5
-                    && let Err(e) = config::set(key, &v.to_string())
-                {
-                    errors.push(format!("{e:#}"));
-                }
-            }
-        }
-        if let Some(e) = errors.first() {
-            self.problem(ui, format!("Cannot save the preferences: {e}"));
-        }
-        self.reload_config(ui);
     }
 
     fn assign_path(&mut self, ui: &mut Ui, idx: usize, path: PathBuf) {

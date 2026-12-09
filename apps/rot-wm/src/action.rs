@@ -47,6 +47,12 @@ impl LayoutName {
     }
 }
 
+impl Default for LayoutName {
+    fn default() -> Self {
+        LayoutName(LayoutMode::Auto(Layout::MasterStack { side: Side::Left }))
+    }
+}
+
 impl FromStr for LayoutName {
     type Err = String;
 

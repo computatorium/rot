@@ -42,6 +42,8 @@ use smithay_client_toolkit as sctk;
 
 use crate::clipboard::ClipData;
 use crate::dialog::DialogOut;
+use crate::standard::Component;
+use rot_core::config::Loaded;
 use crate::popup::PopupResult;
 use crate::surfaces::{OutputEvent, OutputId, OutputInfo, Registry, SurfaceId};
 use crate::ui::Ui;
@@ -144,25 +146,55 @@ pub struct State {
     input_at: Option<Instant>,
 }
 
-pub fn run(spec: WindowSpec, ui: Ui, app: impl App + 'static) -> Result<()> {
-    let (title, app_id) = (spec.title.clone(), spec.app_id.clone());
-    let tokens = ui.theme().tokens.clone();
-    let app = Single {
-        app,
-        open: Some((spec, ui)),
-        surface: None,
-    };
-    run_multi(&title, &app_id, &tokens, app)
+pub fn run<T, A>(
+    config: crate::standard::Config<T>,
+    build: impl FnOnce(&mut Ui, Loaded<T>, Component) -> (WindowSpec, A),
+) -> Result<()>
+where
+    T: serde::de::DeserializeOwned + Default,
+    A: App + 'static,
+{
+    let tokens = crate::theme::load_tokens_or_builtin();
+    serve(&tokens, config, |loaded, component| {
+        let mut ui = Ui::new(&tokens);
+        let (spec, app) = build(&mut ui, loaded, component);
+        (
+            spec.title.clone(),
+            spec.app_id.clone(),
+            Single {
+                app,
+                open: Some((spec, ui)),
+                surface: None,
+            },
+        )
+    })
 }
 
-pub fn run_multi(
+pub fn run_multi<T, M>(
     title: &str,
     app_id: &str,
     tokens: &crate::Tokens,
-    app: impl MultiApp + 'static,
-) -> Result<()> {
-    #[cfg(not(feature = "accessibility"))]
-    let _ = title;
+    config: crate::standard::Config<T>,
+    build: impl FnOnce(Loaded<T>, Component) -> M,
+) -> Result<()>
+where
+    T: serde::de::DeserializeOwned + Default,
+    M: MultiApp + 'static,
+{
+    serve(tokens, config, |loaded, component| {
+        (title.to_string(), app_id.to_string(), build(loaded, component))
+    })
+}
+
+fn serve<T, M>(
+    tokens: &crate::Tokens,
+    config: crate::standard::Config<T>,
+    build: impl FnOnce(Loaded<T>, Component) -> (String, String, M),
+) -> Result<()>
+where
+    T: serde::de::DeserializeOwned + Default,
+    M: MultiApp + 'static,
+{
     let conn = Connection::connect_to_env()
         .context("cannot connect to a Wayland compositor (is WAYLAND_DISPLAY set?)")?;
     let (globals, mut queue) =
@@ -196,11 +228,11 @@ pub fn run_multi(
         viewporter: globals.bind(&qh, 1..=1, Proto).ok(),
         subcompositor,
         videos: Vec::new(),
-        app_id: app_id.to_string(),
+        app_id: String::new(),
         layer_shell: LayerShell::bind(&globals, &qh).ok(),
         reg: Registry::default(),
         qh: qh.clone(),
-        app: Some(Box::new(app)),
+        app: None,
         started: false,
         handle: event_loop.handle(),
         seat: None,
@@ -245,11 +277,17 @@ pub fn run_multi(
 
     queue.roundtrip(&mut state).context("Wayland roundtrip")?;
     queue.roundtrip(&mut state).context("Wayland roundtrip")?;
+    let (loaded, component) = config.wait();
+    let (title, app_id, app) = build(loaded, component);
+    #[cfg(not(feature = "accessibility"))]
+    let _ = title;
+    state.app_id = app_id;
+    state.app = Some(Box::new(app));
 
     #[cfg(feature = "accessibility")]
     {
         let (tx, rx) = sctk::reexports::calloop::channel::channel::<crate::a11y::Msg>();
-        state.a11y = Some(crate::a11y::A11y::new(tx, title));
+        state.a11y = Some(crate::a11y::A11y::new(tx, &title));
         event_loop
             .handle()
             .insert_source(rx, |ev, _, st: &mut State| {
@@ -279,7 +317,7 @@ pub fn run_multi(
         .handle()
         .insert_source(config_rx, |ev, _, st: &mut State| {
             if let sctk::reexports::calloop::channel::Event::Msg(t) = ev {
-                st.with_app(|app, h| app.config_text(h, t));
+                st.with_app(|app, h| app.config_changed(h, t));
             }
         })
         .map_err(|e| anyhow::anyhow!("configuration channel: {e}"))?;

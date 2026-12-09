@@ -39,7 +39,7 @@ check() {
 _rot_ui_app() {
   local bin=$1 name=$2 lower=${2,,}
   install -Dm755 "target/release/$bin" -t "$pkgdir/usr/bin"
-  install -Dm644 "apps/$bin/data/$lower.toml" -t "$pkgdir/usr/share/rot"
+  install -Dm644 "apps/$bin/data/$lower.schema.toml" -t "$pkgdir/usr/share/rot/schema"
   if [[ -f apps/$bin/data/org.rot.$name.desktop ]]; then
     install -Dm644 "apps/$bin/data/org.rot.$name.desktop" -t "$pkgdir/usr/share/applications"
   fi
@@ -110,7 +110,7 @@ package_rot-wm() {
               'grim: screenshots (wlr-screencopy)')
   cd "$pkgbase-$pkgver"
   install -Dm755 target/release/rot-wm -t "$pkgdir/usr/bin"
-  install -Dm644 apps/rot-wm/data/wm.toml -t "$pkgdir/usr/share/rot"
+  install -Dm644 apps/rot-wm/data/wm.schema.toml -t "$pkgdir/usr/share/rot/schema"
   install -Dm644 apps/rot-wm/data/rot.desktop -t "$pkgdir/usr/share/wayland-sessions"
 }
 

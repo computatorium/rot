@@ -4263,7 +4263,6 @@ dependencies = [
  "ec4rs",
  "encoding_rs",
  "ignore",
- "rot-base",
  "rot-core",
  "rot-desktop",
  "rot-sys",

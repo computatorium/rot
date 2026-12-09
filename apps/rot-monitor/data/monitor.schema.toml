@@ -1,0 +1,103 @@
+component = "monitor"
+schema = 1
+title = "Monitor"
+app = "rot-monitor"
+include = ["standard"]
+
+[[group]]
+id = "general"
+title = "General"
+
+[[group]]
+id = "processes"
+title = "Processes"
+
+[[group]]
+id = "logs"
+title = "Logs"
+
+[[key]]
+path = "monitor.tab"
+group = "general"
+type = "choice"
+choices = [["processes", "Processes"], ["resources", "Resources"], ["services", "Services"], ["logs", "Logs"]]
+default = "processes"
+label = "Start tab"
+help = "The tab that opens first."
+
+[[key]]
+path = "monitor.refresh_secs"
+group = "general"
+type = "int"
+min = 1
+max = 60
+unit = "s"
+default = 2
+label = "Refresh every"
+help = "How often the tabs read new values."
+
+[[key]]
+path = "processes.tree"
+group = "processes"
+type = "bool"
+default = false
+label = "Tree view"
+help = "Show processes under the process that started them."
+
+[[key]]
+path = "processes.pss"
+group = "processes"
+type = "bool"
+default = true
+label = "Proportional memory"
+help = "Count shared memory by share (PSS) instead of the whole resident size. Reading it takes longer."
+
+[[key]]
+path = "logs.buffer"
+group = "logs"
+type = "int"
+min = 100
+max = 1000000
+unit = "lines"
+default = 20000
+label = "Lines kept"
+help = "How many journal lines the Logs tab keeps before it drops the oldest."
+
+[[key]]
+path = "logs.initial_lines"
+group = "logs"
+type = "int"
+min = 0
+max = 1000000
+unit = "lines"
+default = 500
+label = "Lines loaded at start"
+help = "How many past journal lines load when the Logs tab opens. More than the lines kept is cut to that."
+
+[[command]]
+name = "tab.processes"
+chord = "Ctrl+1"
+scope = "global"
+label = "Processes"
+menu = "View"
+
+[[command]]
+name = "tab.resources"
+chord = "Ctrl+2"
+scope = "global"
+label = "Resources"
+menu = "View"
+
+[[command]]
+name = "tab.services"
+chord = "Ctrl+3"
+scope = "global"
+label = "Services"
+menu = "View"
+
+[[command]]
+name = "tab.logs"
+chord = "Ctrl+4"
+scope = "global"
+label = "Logs"
+menu = "View"

@@ -1,0 +1,347 @@
+component = "media"
+schema = 1
+title = "Media player"
+app = "rot-media"
+include = ["standard"]
+
+[[group]]
+id = "playback"
+title = "Playback"
+
+[[group]]
+id = "video"
+title = "Video"
+
+[[group]]
+id = "library"
+title = "Library"
+
+[[group]]
+id = "advanced"
+title = "Advanced"
+
+[[key]]
+path = "player.volume"
+group = "playback"
+type = "int"
+min = 0
+max = 150
+unit = "%"
+default = 100
+label = "Start volume"
+help = "The volume when Media starts."
+
+[[key]]
+path = "player.resume"
+group = "playback"
+type = "bool"
+default = true
+label = "Resume where you left off"
+help = "Continue a file from the position it was stopped at."
+
+[[key]]
+path = "player.seek_step"
+group = "playback"
+type = "int"
+min = 1
+max = 3600
+unit = "s"
+default = 5
+label = "Small seek"
+help = "How far the Left and Right keys seek."
+
+[[key]]
+path = "player.seek_step_large"
+group = "playback"
+type = "int"
+min = 1
+max = 3600
+unit = "s"
+default = 60
+label = "Large seek"
+help = "How far the Up and Down keys seek."
+
+[[key]]
+path = "player.hwdec"
+group = "video"
+type = "string"
+default = "auto-safe"
+label = "Hardware decoding"
+help = "The mpv hwdec mode: auto-safe, auto, vaapi, no, and so on."
+
+[[key]]
+path = "player.autohide_ms"
+group = "video"
+type = "int"
+min = 200
+max = 60000
+unit = "ms"
+default = 2000
+label = "Hide the controls after"
+help = "How long the controls stay visible without mouse movement."
+
+[[key]]
+path = "player.screenshot_dir"
+group = "video"
+type = "string"
+default = ""
+label = "Screenshot folder"
+help = "Where screenshots are saved. Empty uses Pictures/Screenshots."
+
+[[key]]
+path = "library.folders"
+group = "library"
+type = "list"
+item = { type = "path", kind = "dir" }
+default = []
+label = "Music folders"
+help = "Folders scanned for the library. Empty uses the Music folder."
+
+[[key]]
+path = "player.mpv_config"
+group = "advanced"
+type = "bool"
+default = false
+label = "Read the mpv configuration"
+help = "Also read ~/.config/mpv. Options below still win."
+
+[[key]]
+path = "player.mpv"
+group = "advanced"
+type = "map"
+key_type = "string"
+value = { type = "string" }
+default = {}
+label = "mpv options"
+help = "Extra mpv options, one name and value per row."
+
+[[command]]
+name = "play_pause"
+chord = "Space"
+scope = "focused"
+label = "Play or pause"
+menu = "Playback"
+
+[[command]]
+name = "seek_forward"
+chord = "Right"
+scope = "focused"
+label = "Seek forward"
+menu = "Playback"
+
+[[command]]
+name = "seek_back"
+chord = "Left"
+scope = "focused"
+label = "Seek back"
+menu = "Playback"
+
+[[command]]
+name = "seek_forward_large"
+chord = "Up"
+scope = "focused"
+label = "Seek forward a lot"
+menu = "Playback"
+
+[[command]]
+name = "seek_back_large"
+chord = "Down"
+scope = "focused"
+label = "Seek back a lot"
+menu = "Playback"
+
+[[command]]
+name = "next"
+chord = "Ctrl+Right"
+scope = "global"
+label = "Next"
+menu = "Playback"
+
+[[command]]
+name = "previous"
+chord = "Ctrl+Left"
+scope = "global"
+label = "Previous"
+menu = "Playback"
+
+[[command]]
+name = "fullscreen"
+chord = "F11"
+scope = "global"
+label = "Full screen"
+menu = "View"
+
+[[command]]
+name = "mute"
+chord = "m"
+scope = "focused"
+label = "Mute"
+menu = "Playback"
+
+[[command]]
+name = "volume_up"
+chord = "Ctrl+Up"
+scope = "global"
+label = "Volume up"
+menu = "Playback"
+
+[[command]]
+name = "volume_down"
+chord = "Ctrl+Down"
+scope = "global"
+label = "Volume down"
+menu = "Playback"
+
+[[command]]
+name = "frame_step"
+chord = "."
+scope = "focused"
+label = "Next frame"
+menu = "Playback"
+
+[[command]]
+name = "frame_back"
+chord = ","
+scope = "focused"
+label = "Previous frame"
+menu = "Playback"
+
+[[command]]
+name = "speed_up"
+chord = "]"
+scope = "focused"
+label = "Faster"
+menu = "Playback"
+
+[[command]]
+name = "speed_down"
+chord = "["
+scope = "focused"
+label = "Slower"
+menu = "Playback"
+
+[[command]]
+name = "speed_reset"
+chord = "Backspace"
+scope = "focused"
+label = "Normal speed"
+menu = "Playback"
+
+[[command]]
+name = "subtitle_next"
+chord = "j"
+scope = "focused"
+label = "Next subtitle track"
+menu = "Playback"
+
+[[command]]
+name = "audio_next"
+chord = "Shift+j"
+scope = "focused"
+label = "Next audio track"
+menu = "Playback"
+
+[[command]]
+name = "ab_loop"
+chord = "l"
+scope = "focused"
+label = "A-B loop"
+menu = "Playback"
+
+[[command]]
+name = "screenshot"
+chord = "s"
+scope = "focused"
+label = "Screenshot"
+menu = "Playback"
+
+[[command]]
+name = "open"
+chord = "Ctrl+O"
+scope = "global"
+label = "Open"
+menu = "File"
+
+[[command]]
+name = "open_folder"
+chord = "Ctrl+Shift+O"
+scope = "global"
+label = "Open folder"
+menu = "File"
+
+[[command]]
+name = "open_url"
+chord = "Ctrl+U"
+scope = "global"
+label = "Open URL"
+menu = "File"
+
+[[command]]
+name = "add_subtitle"
+chord = "Ctrl+Shift+S"
+scope = "global"
+label = "Add subtitles"
+menu = "File"
+
+[[command]]
+name = "page.now"
+chord = "Ctrl+1"
+scope = "global"
+label = "Now playing"
+menu = "View"
+
+[[command]]
+name = "page.queue"
+chord = "Ctrl+2"
+scope = "global"
+label = "Queue"
+menu = "View"
+
+[[command]]
+name = "page.albums"
+chord = "Ctrl+3"
+scope = "global"
+label = "Albums"
+menu = "View"
+
+[[command]]
+name = "page.artists"
+chord = "Ctrl+4"
+scope = "global"
+label = "Artists"
+menu = "View"
+
+[[command]]
+name = "page.tracks"
+chord = "Ctrl+5"
+scope = "global"
+label = "Tracks"
+menu = "View"
+
+[[command]]
+name = "page.genres"
+chord = "Ctrl+6"
+scope = "global"
+label = "Genres"
+menu = "View"
+
+[[command]]
+name = "remove"
+chord = "Delete"
+scope = "focused"
+label = "Remove from the queue"
+menu = "Edit"
+
+[[command]]
+name = "move_up"
+chord = "Alt+Up"
+scope = "focused"
+label = "Move up"
+menu = "Edit"
+
+[[command]]
+name = "move_down"
+chord = "Alt+Down"
+scope = "focused"
+label = "Move down"
+menu = "Edit"

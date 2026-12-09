@@ -1,23 +1,17 @@
-use anyhow::{Result, bail};
-use rot_ui::{KeyDef, KeyMap};
+use rot_core::config::Migrations;
+use rot_ui::KeyMap;
 use serde::Deserialize;
 
-pub const COMPONENT: rot_core::config::LegacyComponent<'static> =
-    rot_core::config::LegacyComponent {
-        name: "explorer",
-        schema: 2,
+pub const SCHEMA: &str = include_str!("../data/explorer.schema.toml");
 
-        migrations: &[
-            |_| {},
-            |t| {
-                if let Some(e) = t.get_mut("explorer").and_then(|e| e.as_table_mut()) {
-                    e.remove("terminal");
-                }
-            },
-        ],
-    };
-
-pub const FILE: &str = "explorer.toml";
+pub const MIGRATIONS: Migrations<'static> = &[
+    |_| {},
+    |t| {
+        if let Some(e) = t.get_mut("explorer").and_then(|e| e.as_table_mut()) {
+            e.remove("terminal");
+        }
+    },
+];
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -27,7 +21,7 @@ pub struct Config {
     pub keys: KeyMap,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Explorer {
     pub show_hidden: bool,
@@ -39,59 +33,9 @@ pub struct Explorer {
     pub view: String,
 }
 
-impl Default for Explorer {
-    fn default() -> Self {
-        Explorer {
-            show_hidden: false,
-            sort: "name".into(),
-            sort_desc: false,
-            folders_first: true,
-            single_click: false,
-            view: "list".into(),
-        }
-    }
-}
-
-pub const KEYS: &[KeyDef] = &[
-    KeyDef::global("back", "Alt+Left"),
-    KeyDef::global("forward", "Alt+Right"),
-    KeyDef::global("up", "Alt+Up"),
-    KeyDef::global("home", "Alt+Home"),
-    KeyDef::global("location", "Ctrl+L"),
-    KeyDef::global("hidden", "Ctrl+H"),
-    KeyDef::global("new_folder", "Ctrl+Shift+N"),
-    KeyDef::global("properties", "Alt+Return"),
-    KeyDef::global("terminal", "F4"),
-    KeyDef::global("bookmark", "Ctrl+D"),
-    KeyDef::global("view.list", "Ctrl+1"),
-    KeyDef::global("view.icons", "Ctrl+2"),
-    KeyDef::focused("trash", "Delete"),
-    KeyDef::focused("delete", "Shift+Delete"),
-];
-
 pub const SORTS: [&str; 4] = ["name", "size", "modified", "type"];
-pub const VIEWS: [&str; 2] = ["list", "icons"];
 
 impl Config {
-    pub fn validate(&self) -> Result<()> {
-        let e = &self.explorer;
-        if !SORTS.contains(&e.sort.as_str()) {
-            bail!(
-                "explorer.sort: {:?} is not one of {}",
-                e.sort,
-                SORTS.join(", ")
-            );
-        }
-        if !VIEWS.contains(&e.view.as_str()) {
-            bail!(
-                "explorer.view: {:?} is not one of {}",
-                e.view,
-                VIEWS.join(", ")
-            );
-        }
-        Ok(())
-    }
-
     pub fn icons(&self) -> bool {
         self.explorer.view == "icons"
     }
@@ -102,10 +46,4 @@ impl Config {
             .position(|s| *s == self.explorer.sort)
             .unwrap_or(0)
     }
-}
-
-pub fn load() -> Result<Config> {
-    let c: Config = rot_core::config::load_legacy_component(&COMPONENT)?;
-    c.validate()?;
-    Ok(c)
 }

@@ -13,7 +13,9 @@ mod commands;
 mod library_ui;
 mod refresh;
 
-use crate::config::{self, Config};
+use crate::config::Config;
+use rot_core::config::{LayerTexts, Loaded};
+use rot_ui::standard::{Component, problem_line};
 use crate::library::{self, Cover, Index, Song};
 use crate::menus;
 use crate::models::{GroupModel, QueueModel, SongsModel};
@@ -123,6 +125,8 @@ struct Ids {
 
 pub struct Media {
     cfg: Config,
+    component: Component,
+    preferences: Option<Option<String>>,
     ids: Ids,
     video: Option<Video>,
     player: Option<Player>,
@@ -202,7 +206,15 @@ fn group_table(first: &str) -> Table<GroupModel> {
 }
 
 impl Media {
-    pub fn build(ui: &mut Ui, cfg: Config, problem: Option<String>, startup: Vec<String>) -> Media {
+    pub fn build(
+        ui: &mut Ui,
+        loaded: Loaded<Config>,
+        component: Component,
+        startup: Vec<String>,
+        preferences: Option<Option<String>>,
+    ) -> Media {
+        let problem = problem_line(&loaded.problems);
+        let cfg = loaded.value;
         let m = ui.theme().metrics;
         let recent = open::load_recent();
         let root = ui.root();
@@ -375,6 +387,8 @@ impl Media {
         ui.accept_drops(root, &["text/uri-list"]);
         let mut app = Media {
             cfg,
+            component,
+            preferences,
             ids,
             video: None,
             player: None,
@@ -437,6 +451,9 @@ impl App for Media {
         let folders = self.cfg.library_folders();
         let _ = waker.spawn_job("library-cache", || Cached(library::load_cached()));
         let _ = waker.spawn_job("library-scan", move || library::scan(&folders));
+        if let Some(focus) = self.preferences.take() {
+            self.preferences(ui, focus.as_deref());
+        }
         let startup = std::mem::take(&mut self.startup);
         if !startup.is_empty() {
             self.open_items(ui, open::expand(&startup), true);
@@ -454,9 +471,9 @@ impl App for Media {
         self.deliver(ui, msg);
     }
 
-    fn config_changed(&mut self, ui: &mut Ui, name: &str) {
-        if name == config::FILE {
-            self.reload_config(ui);
+    fn config_changed(&mut self, ui: &mut Ui, texts: LayerTexts) {
+        if self.component.owns(&texts) {
+            self.reload_config(ui, &texts);
         }
     }
 

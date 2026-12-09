@@ -11,7 +11,9 @@ use rot_ui::{
 };
 
 use crate::chrome::{self, Toggles};
-use crate::config::{self, Config};
+use crate::config::Config;
+use rot_core::config::{LayerTexts, Loaded};
+use rot_ui::standard::{Component, problem_line};
 use crate::encoding::Charset;
 use crate::files::Entries;
 use crate::page::{Page, Split};
@@ -77,7 +79,6 @@ pub enum Pending {
     SaveEncoding,
     Indentation,
     FindInFiles,
-    Prefs,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -93,6 +94,7 @@ pub struct View {
 
 pub struct Editor {
     pub cfg: Config,
+    pub component: Component,
     pub state: session::State,
     pub sets: Arc<Sets>,
     pub pages: Vec<Page>,
@@ -127,10 +129,13 @@ pub struct Editor {
 impl Editor {
     pub fn build(
         ui: &mut Ui,
-        cfg: Config,
-        problem: Option<String>,
+        loaded: Loaded<Config>,
+        component: Component,
         targets: Vec<Target>,
+        preferences: Option<Option<String>>,
     ) -> Editor {
+        let problem = problem_line(&loaded.problems);
+        let cfg = loaded.value;
         let state = session::load();
         let view = View {
             wrap: cfg.editor.wrap,
@@ -223,6 +228,7 @@ impl Editor {
         let mut ed = Editor {
             zoom: state.zoom,
             cfg,
+            component,
             state,
             sets: syntax::sets(),
             pages: Vec::new(),
@@ -258,13 +264,14 @@ impl Editor {
             ed.problem(ui, p);
         }
         ed.start_documents(ui, targets);
+        if let Some(focus) = preferences {
+            ed.preferences(ui, focus.as_deref());
+        }
         ed
     }
 
     pub fn bind_keys(&mut self, ui: &mut Ui) {
-        let errors = rot_ui::bind_keys(ui, &self.cfg.keys, config::KEYS);
-        if !errors.is_empty() {
-            let msg = format!("{}: {}", config::FILE, errors.join("; "));
+        if let Some(msg) = problem_line(&self.component.bind(ui, &self.cfg.keys)) {
             self.problem(ui, msg);
         }
     }
@@ -381,9 +388,9 @@ impl App for Editor {
         self.event_message(ui, msg);
     }
 
-    fn config_changed(&mut self, ui: &mut Ui, name: &str) {
-        if name == config::FILE {
-            self.reload_config(ui);
+    fn config_changed(&mut self, ui: &mut Ui, texts: LayerTexts) {
+        if self.component.owns(&texts) {
+            self.reload_config(ui, &texts);
         }
     }
 

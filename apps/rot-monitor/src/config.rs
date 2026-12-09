@@ -1,14 +1,7 @@
-use anyhow::{Result, bail};
-use rot_ui::{KeyDef, KeyMap};
+use rot_ui::KeyMap;
 use serde::Deserialize;
 
-pub const COMPONENT: rot_core::config::LegacyComponent<'static> =
-    rot_core::config::LegacyComponent {
-        name: "monitor",
-        schema: 1,
-
-        migrations: &[|_| {}],
-    };
+pub const SCHEMA: &str = include_str!("../data/monitor.schema.toml");
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -20,93 +13,25 @@ pub struct Config {
     pub keys: KeyMap,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Monitor {
     pub tab: String,
     pub refresh_secs: u64,
 }
 
-impl Default for Monitor {
-    fn default() -> Self {
-        Monitor {
-            tab: "processes".into(),
-            refresh_secs: 2,
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Processes {
     pub tree: bool,
     pub pss: bool,
 }
 
-impl Default for Processes {
-    fn default() -> Self {
-        Processes {
-            tree: false,
-            pss: true,
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Logs {
     pub buffer: usize,
     pub initial_lines: usize,
 }
 
-impl Default for Logs {
-    fn default() -> Self {
-        Logs {
-            buffer: 20_000,
-            initial_lines: 500,
-        }
-    }
-}
-
-pub const KEYS: &[KeyDef] = &[
-    KeyDef::global("tab.processes", "Ctrl+1"),
-    KeyDef::global("tab.resources", "Ctrl+2"),
-    KeyDef::global("tab.services", "Ctrl+3"),
-    KeyDef::global("tab.logs", "Ctrl+4"),
-];
-
-pub const FILE: &str = "monitor.toml";
-
 pub const TABS: [&str; 4] = ["processes", "resources", "services", "logs"];
-
-impl Config {
-    pub fn validate(&self) -> Result<()> {
-        if !TABS.contains(&self.monitor.tab.as_str()) {
-            bail!(
-                "monitor.tab: {:?} is not one of {}",
-                self.monitor.tab,
-                TABS.join(", ")
-            );
-        }
-        if !(1..=60).contains(&self.monitor.refresh_secs) {
-            bail!(
-                "monitor.refresh_secs: {} is outside 1..=60",
-                self.monitor.refresh_secs
-            );
-        }
-        let l = &self.logs;
-        if !(100..=1_000_000).contains(&l.buffer) {
-            bail!("logs.buffer: {} is outside 100..=1000000", l.buffer);
-        }
-        if l.initial_lines > l.buffer {
-            bail!("logs.initial_lines is larger than logs.buffer");
-        }
-        Ok(())
-    }
-}
-
-pub fn load() -> Result<Config> {
-    let c: Config = rot_core::config::load_legacy_component(&COMPONENT)?;
-    c.validate()?;
-    Ok(c)
-}
