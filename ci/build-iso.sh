@@ -21,8 +21,8 @@ ls "$root"/target/pkg/rot/*.pkg.tar.zst >/dev/null 2>&1 \
 get() { sed -n "s/^$1 = \"\(.*\)\"$/\1/p" "$root/arch/iso/overlay.toml"; }
 
 rm -rf "$profile" "$repo" "$work"
-cp -r "$releng" "$profile"
-cp -r "$root/arch/iso/airootfs/." "$profile/airootfs/"
+cp -R "$releng" "$profile"
+cp -R "$root/arch/iso/airootfs/." "$profile/airootfs/"
 
 # Local repository with Rot's packages.
 mkdir -p "$repo"
