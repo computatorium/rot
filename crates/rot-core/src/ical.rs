@@ -8,6 +8,7 @@ use jiff::{Timestamp, Zoned};
 use crate::recur;
 
 const FOLD: usize = 75;
+const MAX_DEPTH: usize = 16;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Param {
@@ -318,7 +319,12 @@ pub fn parse(text: &str) -> Result<Vec<Component>> {
     for (n, line) in unfold(text).iter().enumerate() {
         let prop = parse_line(line).map_err(|e| anyhow::anyhow!("line {}: {e}", n + 1))?;
         match prop.name.as_str() {
-            "BEGIN" => stack.push(Component::new(prop.value.trim())),
+            "BEGIN" => {
+                if stack.len() >= MAX_DEPTH {
+                    bail!("line {}: components are nested too deeply", n + 1);
+                }
+                stack.push(Component::new(prop.value.trim()));
+            }
             "END" => {
                 let Some(c) = stack.pop() else {
                     bail!("line {}: END without BEGIN", n + 1);

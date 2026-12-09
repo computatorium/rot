@@ -558,6 +558,9 @@ impl Item {
                         .to_zoned(TimeZone::UTC)
                         .map_or(Timestamp::UNIX_EPOCH, |z| z.timestamp()),
                 ),
+                When::Zoned(..) => until
+                    .to_zoned(start.zone(Some(&self.cal), &TimeZone::UTC))
+                    .map_or(Until::Local(until), |z| Until::Utc(z.timestamp())),
                 _ => Until::Local(until),
             }
         };
@@ -766,6 +769,15 @@ impl Occ {
     }
 }
 
+fn in_zone(w: &When, tz: &TimeZone) -> DateTime {
+    match w {
+        When::Utc(dt) => dt
+            .to_zoned(TimeZone::UTC)
+            .map_or(*dt, |z| z.with_time_zone(tz.clone()).datetime()),
+        other => other.civil(),
+    }
+}
+
 fn to_local(civil: DateTime, tz: &TimeZone, local: &TimeZone, all_day: bool) -> DateTime {
     if all_day {
         return civil;
@@ -848,18 +860,22 @@ pub fn item_occurrences(
     let rdates: Vec<DateTime> = master
         .all("RDATE")
         .flat_map(When::parse_all)
-        .map(|w| w.civil())
+        .map(|w| in_zone(&w, &tz))
         .collect();
     let exdates: Vec<DateTime> = master
         .all("EXDATE")
         .flat_map(When::parse_all)
-        .map(|w| w.civil())
+        .map(|w| in_zone(&w, &tz))
         .collect();
     let lo = midnight(plus_days(from, -2))
         .checked_sub(SignedDuration::from_secs(dur))
         .unwrap_or(midnight(from));
     let hi = midnight(plus_days(to, 2));
-    let overridden: Vec<DateTime> = item.overrides().filter_map(Item::rid_of).collect();
+    let overridden: Vec<DateTime> = item
+        .overrides()
+        .filter_map(|c| c.get("RECURRENCE-ID").and_then(When::parse))
+        .map(|w| in_zone(&w, &tz))
+        .collect();
     let recurring = !rules.is_empty() || !rdates.is_empty();
     let set = Set {
         start: start.civil(),

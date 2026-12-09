@@ -74,7 +74,7 @@ pub fn parse(text: &str, collection: &str) -> Result<Vec<NewItem>, String> {
     };
     let mut out = Vec::new();
     for mut row in rows {
-        let secret = row.get(pass).cloned().unwrap_or_default();
+        let secret = row.get_mut(pass).map(std::mem::take).unwrap_or_default();
         let mut label = at(&row, title);
         let user_name = at(&row, user);
         let address = at(&row, url);
