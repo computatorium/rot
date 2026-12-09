@@ -1,6 +1,6 @@
 use std::fs::File;
-use std::io::{self, BufWriter};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::io;
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
 use rot_core::uri::file_uri;
@@ -115,15 +115,13 @@ fn valid(p: &Path, uri: &str, mtime: u64) -> bool {
     let Ok(f) = File::open(p) else {
         return false;
     };
-    let Ok(r) = png::Decoder::new(io::BufReader::new(f)).read_info() else {
+    let Ok(text) = rot_codec::png_text(f) else {
         return false;
     };
-    let info = r.info();
     let get = |k: &str| {
-        info.uncompressed_latin1_text
-            .iter()
-            .find(|c| c.keyword == k)
-            .map(|c| c.text.as_str())
+        text.iter()
+            .find(|(key, _)| key == k)
+            .map(|(_, v)| v.as_str())
     };
     get("Thumb::URI") == Some(uri) && get("Thumb::MTime") == Some(mtime.to_string().as_str())
 }
@@ -144,40 +142,20 @@ fn write_png(
     height: u32,
     rgba: &[u8],
 ) -> io::Result<PathBuf> {
-    if width == 0 || height == 0 || rgba.len() != width as usize * height as usize * 4 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "pixel data does not match the size",
-        ));
-    }
+    let opts = rot_codec::EncodeOptions {
+        text: vec![
+            ("Thumb::URI".into(), uri.into()),
+            ("Thumb::MTime".into(), mtime.to_string()),
+        ],
+        ..Default::default()
+    };
+    let bytes = rot_codec::encode(rot_codec::Format::Png, rgba, width, height, &opts)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.to_string()))?;
     private_dirs(dir)?;
-    let tmp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
-    let result = (|| {
-        let f = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&tmp)?;
-        let mut enc = png::Encoder::new(BufWriter::new(f), width, height);
-        enc.set_color(png::ColorType::Rgba);
-        enc.set_depth(png::BitDepth::Eight);
-        enc.add_text_chunk("Thumb::URI".into(), uri.into())
-            .map_err(io::Error::other)?;
-        enc.add_text_chunk("Thumb::MTime".into(), mtime.to_string())
-            .map_err(io::Error::other)?;
-        let mut w = enc.write_header().map_err(io::Error::other)?;
-        w.write_image_data(rgba).map_err(io::Error::other)?;
-        w.finish().map_err(io::Error::other)
-    })();
     let dest = dir.join(name);
-    match result.and_then(|()| std::fs::rename(&tmp, &dest)) {
-        Ok(()) => Ok(dest),
-        Err(e) => {
-            let _ = std::fs::remove_file(&tmp);
-            Err(e)
-        }
-    }
+    rot_sys::fsutil::atomic_write(&dest, &bytes, 0o600)
+        .map_err(|e| io::Error::other(e.to_string()))?;
+    Ok(dest)
 }
 
 fn store_in(

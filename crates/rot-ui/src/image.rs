@@ -41,8 +41,6 @@ fn next_image_id() -> u64 {
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
-const MAX_EDGE: u32 = 8192;
-
 impl Image {
     pub fn from_rgba(width: u32, height: u32, mut rgba: Vec<u8>) -> Result<Image> {
         if rgba.len() != width as usize * height as usize * 4 {
@@ -103,75 +101,37 @@ impl Image {
     }
 
     pub fn from_png(bytes: &[u8]) -> Result<Image> {
-        let mut dec = png::Decoder::new(std::io::Cursor::new(bytes));
-        dec.set_transformations(png::Transformations::normalize_to_color8());
-        let mut r = dec.read_info().context("reading the PNG header")?;
-        let (w, h) = (r.info().width, r.info().height);
-        if w == 0 || h == 0 || w > MAX_EDGE || h > MAX_EDGE {
-            bail!("PNG size {w}×{h} is outside 1..={MAX_EDGE}");
-        }
-        let size = r
-            .output_buffer_size()
-            .context("PNG output size overflows")?;
-        let mut buf = vec![0; size];
-        let info = r.next_frame(&mut buf).context("decoding the PNG")?;
-        buf.truncate(info.buffer_size());
-        let rgba: Vec<u8> = match info.color_type {
-            png::ColorType::Rgba => buf,
-            png::ColorType::Rgb => buf
-                .as_chunks::<3>()
-                .0
-                .iter()
-                .flat_map(|p| [p[0], p[1], p[2], 255])
-                .collect(),
-            png::ColorType::GrayscaleAlpha => buf
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .flat_map(|p| [p[0], p[0], p[0], p[1]])
-                .collect(),
-            png::ColorType::Grayscale => buf.iter().flat_map(|g| [*g, *g, *g, 255]).collect(),
-            png::ColorType::Indexed => bail!("indexed PNG was not expanded"),
-        };
-        Image::from_rgba(info.width, info.height, rgba)
+        Image::from_decoded(rot_codec::decode(bytes, "png", u64::MAX)?)
     }
 
     pub fn from_svg(bytes: &[u8], size: u32) -> Result<Image> {
-        let size = size.clamp(1, MAX_EDGE);
-        let tree = resvg::usvg::Tree::from_data(bytes, &resvg::usvg::Options::default())
-            .context("parsing the SVG")?;
-        let ts = tree.size();
-        let k = size as f32 / ts.width().max(ts.height()).max(1e-3);
-        let (w, h) = (
-            (crate::geom::px(ts.width() * k, 1.0) as u32).max(1),
-            (crate::geom::px(ts.height() * k, 1.0) as u32).max(1),
-        );
-        let mut pm = tiny_skia::Pixmap::new(w, h).context("allocating the SVG raster")?;
-        resvg::render(
-            &tree,
-            tiny_skia::Transform::from_scale(k, k),
-            &mut pm.as_mut(),
-        );
-        Ok(Image(Arc::new(ImageData {
-            id: next_image_id(),
-            width: w,
-            height: h,
-            rgba: pm.take(),
-        })))
+        let f = rot_codec::rasterize_svg(bytes, size)?;
+        Image::from_rgba(f.w, f.h, f.rgba)
     }
 
     pub fn load(path: &Path, size: u32) -> Result<Image> {
         let bytes = rot_sys::fsutil::read_bytes_capped(path, IMAGE_FILE_MAX)
             .with_context(|| format!("reading {}", path.display()))?;
-        let svg = path
+        let ext = path
             .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("svg"));
-        let r = if svg {
+            .and_then(|e| e.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let r = if ext == "svg" {
             Image::from_svg(&bytes, size)
         } else {
-            Image::from_png(&bytes)
+            rot_codec::decode(&bytes, &ext, u64::MAX).and_then(Image::from_decoded)
         };
         r.with_context(|| format!("loading {}", path.display()))
+    }
+
+    fn from_decoded(d: rot_codec::Decoded) -> Result<Image> {
+        let f = d
+            .frames
+            .into_iter()
+            .next()
+            .context("the image has no frames")?;
+        Image::from_rgba(f.w, f.h, f.rgba)
     }
 }
 

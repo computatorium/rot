@@ -25,6 +25,7 @@ use crate::model::{Item, Rows, SortSpec, key_of, valid_name};
 use crate::ops::{Answer, Conflict, Engine, Outcome, Progress, Resolution, Restore, Totals};
 use crate::places::{self, Bookmark, Mount};
 use crate::props;
+use crate::thumbs::{Ready, Thumbs};
 use crate::watch::{self, Watcher};
 use rot_desktop::trash::{self, TrashDir};
 
@@ -130,6 +131,7 @@ fn place_icon(label: &str) -> &'static str {
 #[derive(Clone)]
 pub struct DirModel {
     rows: Rc<RefCell<Rows>>,
+    thumbs: Rc<Thumbs>,
 }
 
 impl TableModel for DirModel {
@@ -147,6 +149,14 @@ impl TableModel for DirModel {
         rows.get(row)
             .and_then(|it| rows.icon(it))
             .map(|chain| std::borrow::Cow::Owned(chain.to_string()))
+    }
+    fn thumbnail(&self, row: usize) -> Option<rot_ui::Image> {
+        let rows = self.rows.borrow();
+        let it = rows.get(row)?;
+        if it.is_dir || it.trashed.is_some() || !Thumbs::wanted(&it.mime) {
+            return None;
+        }
+        self.thumbs.get(it.key(), it.mtime, &it.path)
     }
     fn cell(&self, row: usize, column: usize) -> Cell<'_> {
         let rows = self.rows.borrow();
@@ -386,6 +396,7 @@ pub struct Explorer {
     mounts: Option<MountWatch>,
     db: Arc<MimeDb>,
     waker: Option<Waker>,
+    thumbs: Rc<Thumbs>,
 
     menu: Id<MenuBar>,
     tools: Id<Toolbar>,
@@ -471,7 +482,11 @@ impl Explorer {
         let show_hidden = cfg.explorer.show_hidden;
         let icons_view = cfg.icons();
         let rows = Rc::new(RefCell::new(Rows::new(show_hidden, "")));
-        let model = DirModel { rows: rows.clone() };
+        let thumbs = Rc::new(Thumbs::new());
+        let model = DirModel {
+            rows: rows.clone(),
+            thumbs: thumbs.clone(),
+        };
         let root = ui.root();
         ui.set_layout(root, Layout::column().align(Align::Stretch));
 
@@ -632,6 +647,7 @@ impl Explorer {
             mounts: None,
             db: Arc::new(db),
             waker: None,
+            thumbs,
             menu,
             tools,
             crumbs: crumbs_w,
@@ -1051,6 +1067,7 @@ impl Explorer {
         ui.remove(self.table);
         let model = DirModel {
             rows: self.rows.clone(),
+            thumbs: self.thumbs.clone(),
         };
         self.table = ui.add(
             self.view_holder,
@@ -2236,6 +2253,7 @@ impl App for Explorer {
     fn start(&mut self, ui: &mut Ui, waker: Waker) {
         let mount_waker = waker.clone();
         self.mounts = MountWatch::spawn(move || mount_waker.send(Msg::Mounts)).ok();
+        self.thumbs.set_waker(waker.clone());
         self.waker = Some(waker);
         self.spawn(ui, "apps", |_| {
             Msg::Apps(Arc::new(rot_desktop::load_apps()))
@@ -2247,8 +2265,16 @@ impl App for Explorer {
         let msg = match msg.downcast::<Msg>() {
             Ok(m) => *m,
             Err(other) => {
-                if let Ok(f) = other.downcast::<rot_ui::JobFailed>() {
-                    self.problem(ui, f.to_string());
+                match other.downcast::<Ready>() {
+                    Ok(r) => {
+                        self.thumbs.store(*r);
+                        self.sync_views(ui);
+                    }
+                    Err(other) => {
+                        if let Ok(f) = other.downcast::<rot_ui::JobFailed>() {
+                            self.problem(ui, f.to_string());
+                        }
+                    }
                 }
                 return;
             }
