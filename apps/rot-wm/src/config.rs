@@ -138,6 +138,8 @@ pub struct General {
 
     pub snap_distance: f64,
 
+    pub min_window_size: f64,
+
     pub edge_tile: bool,
 }
 
@@ -189,6 +191,8 @@ pub struct Gestures {
     pub tag_swipe_fingers: u32,
 
     pub tag_swipe_super: bool,
+
+    pub tag_swipe_distance: f64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]

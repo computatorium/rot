@@ -37,10 +37,6 @@ use crate::state::Rot;
 pub const BTN_LEFT: u32 = 0x110;
 const BTN_RIGHT: u32 = 0x111;
 
-const MIN_SIZE: f64 = 48.0;
-
-const SWIPE_DISTANCE: f64 = 120.0;
-
 enum KeyAction {
     Run(Action),
     SwitchVt(i32),
@@ -300,7 +296,7 @@ impl Rot {
     fn on_swipe_end<I: InputBackend>(&mut self, event: I::GestureSwipeEndEvent) {
         let cancelled = GestureEndEvent::cancelled(&event);
         if let Some(s) = self.c.swipe.take() {
-            if !cancelled && s.dx.abs() >= SWIPE_DISTANCE {
+            if !cancelled && s.dx.abs() >= self.c.config.raw.input.gestures.tag_swipe_distance {
                 let step = if s.dx < 0.0 { 1 } else { -1 };
                 if let Err(e) = self.run(Action::ViewRelative(step)) {
                     warn!("tag swipe: {e}");
@@ -1004,14 +1000,14 @@ pub struct FloatGrab {
 }
 
 impl FloatGrab {
-    fn rect_for(&self, p: Point<f64, Logical>) -> Rect {
+    fn rect_for(&self, p: Point<f64, Logical>, min: f64) -> Rect {
         let (dx, dy) = (p.x - self.start.location.x, p.y - self.start.location.y);
         let r = self.initial;
         match self.resize {
             None => Rect::new(r.x + dx, r.y + dy, r.w, r.h),
             Some((left, top)) => {
-                let w = if left { r.w - dx } else { r.w + dx }.max(MIN_SIZE);
-                let h = if top { r.h - dy } else { r.h + dy }.max(MIN_SIZE);
+                let w = if left { r.w - dx } else { r.w + dx }.max(min);
+                let h = if top { r.h - dy } else { r.h + dy }.max(min);
                 let x = if left { r.right() - w } else { r.x };
                 let y = if top { r.bottom() - h } else { r.y };
                 Rect::new(x, y, w, h)
@@ -1029,7 +1025,7 @@ impl PointerGrab<Rot> for FloatGrab {
         event: &MotionEvent,
     ) {
         handle.motion(data, None, event);
-        let mut r = self.rect_for(event.location);
+        let mut r = self.rect_for(event.location, data.c.config.raw.general.min_window_size);
         if data.c.wm.state.window(self.id).is_none() {
             handle.unset_grab(self, data, event.serial, event.time, true);
             return;

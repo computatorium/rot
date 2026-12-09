@@ -19,7 +19,7 @@ use smithay::wayland::shell::wlr_layer::Layer;
 use smithay::wayland::seat::WaylandFocus;
 
 use crate::state::Core;
-use crate::theme::Color;
+use crate::theme::{BLANK, Color};
 use crate::titles::Spec;
 use crate::wm::Frame;
 
@@ -111,11 +111,16 @@ fn rect(x: i32, y: i32, w: i32, h: i32) -> Rectangle<i32, Physical> {
     Rectangle::new((x, y).into(), (w.max(0), h.max(0)).into())
 }
 
+fn bevel_px(scale: f64) -> i32 {
+    rot_base::line_px(1.0, scale as f32).max(1)
+}
+
 pub type Pieces = ([(usize, Rectangle<i32, Physical>, Color); 8], usize);
 
 pub fn border_pieces(
     r: Rectangle<i32, Physical>,
     b: i32,
+    bevel: i32,
     ring: Color,
     light: Color,
     dark: Color,
@@ -132,12 +137,18 @@ pub fn border_pieces(
             n += 1;
         }
     };
-    let (rx, ry, rw, rh, rb) = if b >= 3 {
-        push((0, rect(x, y, w - 1, 1), light));
-        push((1, rect(x, y + 1, 1, h - 2), light));
-        push((2, rect(x, y + h - 1, w, 1), dark));
-        push((3, rect(x + w - 1, y, 1, h - 1), dark));
-        (x + 1, y + 1, w - 2, h - 2, b - 1)
+    let (rx, ry, rw, rh, rb) = if b >= 3 * bevel {
+        push((0, rect(x, y, w - bevel, bevel), light));
+        push((1, rect(x, y + bevel, bevel, h - 2 * bevel), light));
+        push((2, rect(x, y + h - bevel, w, bevel), dark));
+        push((3, rect(x + w - bevel, y, bevel, h - bevel), dark));
+        (
+            x + bevel,
+            y + bevel,
+            w - 2 * bevel,
+            h - 2 * bevel,
+            b - bevel,
+        )
     } else {
         (x, y, w, h, b)
     };
@@ -199,7 +210,14 @@ fn window_elements<R: RotRenderer>(
         } else {
             (c.colors.unfocused, &ids.unfocused)
         };
-        let (pieces, n) = border_pieces(outer, b, ring, c.colors.bevel_light, c.colors.bevel_dark);
+        let (pieces, n) = border_pieces(
+            outer,
+            b,
+            bevel_px(scale.x),
+            ring,
+            c.colors.bevel_light,
+            c.colors.bevel_dark,
+        );
         for (i, r, col) in pieces.iter().take(n) {
             if let Some(id) = set.get(*i) {
                 out.push(solid(id, *r, c.theme_commit, *col));
@@ -232,7 +250,13 @@ fn header_elements<R: RotRenderer>(
         } else {
             (c.colors.raised, c.colors.text, &ids.inactive)
         };
-        let inner = rect(r.loc.x + 1, r.loc.y + 1, r.size.w - 2, r.size.h - 2);
+        let bevel = bevel_px(scale);
+        let inner = rect(
+            r.loc.x + bevel,
+            r.loc.y + bevel,
+            r.size.w - 2 * bevel,
+            r.size.h - 2 * bevel,
+        );
         let title =
             c.wm.state
                 .window(h.window)
@@ -259,7 +283,14 @@ fn header_elements<R: RotRenderer>(
         ) {
             out.push(RotElement::Memory(e));
         }
-        let (pieces, n) = border_pieces(r, 3, fill, c.colors.bevel_light, c.colors.bevel_dark);
+        let (pieces, n) = border_pieces(
+            r,
+            3 * bevel,
+            bevel,
+            fill,
+            c.colors.bevel_light,
+            c.colors.bevel_dark,
+        );
 
         for (i, pr, col) in pieces.iter().take(n).filter(|p| p.0 < 4) {
             if let Some(id) = set.get(*i) {
@@ -436,7 +467,7 @@ pub fn output_elements<R: RotRenderer>(
     out.clear();
     let scale = Scale::from(output.current_scale().fractional_scale());
     let Some(og) = c.space.output_geometry(output) else {
-        return [0.0, 0.0, 0.0, 1.0];
+        return BLANK;
     };
     let full = Rectangle::<i32, Physical>::from_size(og.size.to_physical_precise_round(scale));
     let ids = c.output_ids(output);
@@ -460,7 +491,7 @@ pub fn output_elements<R: RotRenderer>(
                 .map(RotElement::Surface),
             );
         }
-        let black = [0.0, 0.0, 0.0, 1.0];
+        let black = BLANK;
         out.push(solid(
             &ids.lock_blank,
             full,

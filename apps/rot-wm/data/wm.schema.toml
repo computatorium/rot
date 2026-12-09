@@ -164,6 +164,17 @@ label = "Render delay"
 help = "Delay drawing after each refresh to cut input lag."
 
 [[key]]
+path = "general.min_window_size"
+group = "layout"
+type = "float"
+min = 16.0
+max = 512.0
+unit = "px"
+default = 48.0
+label = "Smallest window size"
+help = "The smallest width or height a floating window can be resized to."
+
+[[key]]
 path = "general.snap_distance"
 group = "layout"
 type = "float"
@@ -375,6 +386,17 @@ max = 5
 default = 3
 label = "Workspace swipe fingers"
 help = "Fingers for the touchpad swipe between workspaces: 3 to 5, or 0 for off."
+
+[[key]]
+path = "input.gestures.tag_swipe_distance"
+group = "pointer"
+type = "float"
+min = 10.0
+max = 1000.0
+unit = "px"
+default = 120.0
+label = "Workspace swipe distance"
+help = "How far the swipe must travel before it switches workspace."
 
 [[key]]
 path = "input.gestures.tag_swipe_super"
