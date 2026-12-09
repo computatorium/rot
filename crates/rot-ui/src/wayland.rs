@@ -83,6 +83,22 @@ use smithay_client_toolkit as sctk;
 use rot_text::TextSystem;
 
 use crate::clipboard::{ClipData, pick_mime};
+
+/// Largest clipboard payload accepted by a paste.
+const PASTE_LIMIT: usize = 64 << 20;
+const PASTE_TOO_LARGE: &str =
+    "Paste failed: the clipboard content is larger than 64 MiB. Copy less and try again.";
+
+/// Add a chunk of a pasted payload; past [`PASTE_LIMIT`] the data is
+/// dropped and `over` set, so the paste ends in an error, not a truncation.
+fn paste_accumulate(buf: &mut Vec<u8>, over: &mut bool, chunk: &[u8]) {
+    if *over || buf.len() + chunk.len() > PASTE_LIMIT {
+        *over = true;
+        *buf = Vec::new();
+    } else {
+        buf.extend_from_slice(chunk);
+    }
+}
 use crate::dialog::{DialogId, DialogOut, DialogSpec, DialogState};
 use crate::geom::{Bounds, Damage, PxRect};
 use crate::paint::Painter;
@@ -1058,6 +1074,7 @@ impl State {
                         self.open_popup(qh, id, owner, spec);
                     }
                     SurfaceRequest::CloseChildren => self.close_children(id),
+                    SurfaceRequest::ClosePopupsOf(owner) => self.close_popups_of(id, owner),
                     SurfaceRequest::PopupResult(r) => self.finish_popup(id, r),
                     SurfaceRequest::OpenDialog { id: did, spec } => {
                         self.open_dialog(qh, id, did, *spec);
@@ -1249,6 +1266,19 @@ impl State {
             .wins
             .iter()
             .filter(|w| matches!(&w.kind, Kind::Popup(p) if p.parent == parent))
+            .map(|w| w.id)
+            .collect();
+        for k in kids {
+            self.remove_tree(k);
+        }
+    }
+
+    /// The widget `owner` of window `parent` is gone: close its popups.
+    fn close_popups_of(&mut self, parent: WinId, owner: WidgetId) {
+        let kids: Vec<WinId> = self
+            .wins
+            .iter()
+            .filter(|w| matches!(&w.kind, Kind::Popup(p) if p.parent == parent && p.owner == owner))
             .map(|w| w.id)
             .collect();
         for k in kids {
@@ -1703,6 +1733,7 @@ impl State {
         };
         let Some((mime, pipe)) = got else { return };
         let mut buf = Vec::new();
+        let mut over = false;
         let res = self
             .handle
             .insert_source(pipe, move |_, file, st: &mut State| {
@@ -1710,14 +1741,17 @@ impl State {
                 let f: &std::fs::File = file;
                 match (&*f).read(&mut chunk) {
                     Ok(0) | Err(_) => {
-                        st.pasted(id, target, mime.clone(), std::mem::take(&mut buf), as_text);
+                        if over {
+                            st.paste_too_large(id, target);
+                        } else {
+                            st.pasted(id, target, mime.clone(), std::mem::take(&mut buf), as_text);
+                        }
                         PostAction::Remove
                     }
                     Ok(n) => {
-                        // Bounded: 64 MiB is plenty for a file list or text.
-                        if buf.len() + n <= 64 << 20 {
-                            buf.extend_from_slice(&chunk[..n]);
-                        }
+                        // Bounded: 64 MiB is plenty for a file list or text;
+                        // more is an error, never a truncated delivery.
+                        paste_accumulate(&mut buf, &mut over, &chunk[..n]);
                         PostAction::Continue
                     }
                 }
@@ -1725,6 +1759,14 @@ impl State {
         if let Err(e) = res {
             eprintln!("rot-ui: reading the clipboard: {e}");
         }
+    }
+
+    fn paste_too_large(&mut self, id: WinId, target: WidgetId) {
+        eprintln!("rot-ui: the clipboard content is larger than 64 MiB; paste refused");
+        let Some(i) = self.idx(id) else { return };
+        self.wins[i]
+            .ui
+            .paste_failed(target, PASTE_TOO_LARGE.to_string());
     }
 
     fn pasted(&mut self, id: WinId, target: WidgetId, mime: String, data: Vec<u8>, as_text: bool) {
@@ -2791,4 +2833,25 @@ fn apply_layer(l: &LayerSurface, ls: &LayerSpec) {
         KeyboardMode::OnDemand => KeyboardInteractivity::OnDemand,
     });
     l.set_exclusive_zone(ls.exclusive_zone);
+}
+
+#[cfg(test)]
+mod paste_tests {
+    use super::*;
+
+    #[test]
+    fn oversized_paste_is_an_error_not_a_truncation() {
+        let mut buf = Vec::new();
+        let mut over = false;
+        let chunk = vec![1u8; 1 << 20];
+        for _ in 0..64 {
+            paste_accumulate(&mut buf, &mut over, &chunk);
+        }
+        assert!(!over);
+        assert_eq!(buf.len(), PASTE_LIMIT);
+        paste_accumulate(&mut buf, &mut over, &[1]);
+        assert!(over && buf.is_empty());
+        paste_accumulate(&mut buf, &mut over, &[1]);
+        assert!(over && buf.is_empty());
+    }
 }

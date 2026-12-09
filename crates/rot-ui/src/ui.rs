@@ -96,6 +96,8 @@ pub struct Ui {
     events: VecDeque<Event>,
     requests: Vec<Request>,
     surfaces: Vec<SurfaceRequest>,
+    /// Widgets that asked for popups (closed again when they are removed).
+    popup_owners: Vec<WidgetId>,
     shortcuts: Shortcuts,
     next_dialog: u32,
     /// A scroll-area scrollbar thumb being dragged: node and grab offset.
@@ -138,6 +140,7 @@ impl Ui {
             events: VecDeque::new(),
             requests: Vec::new(),
             surfaces: Vec::new(),
+            popup_owners: Vec::new(),
             shortcuts: Shortcuts::default(),
             next_dialog: 1,
             sb_drag: None,
@@ -233,6 +236,28 @@ impl Ui {
         }
         let Some(n) = self.node(id) else { return };
         let (parent, px) = (n.parent, n.px);
+        // Focus inside the removed subtree moves to the nearest focusable
+        // neighbour (after it, else before it) instead of nowhere.
+        let heir = self.focus.and_then(|f| {
+            let mut sub = vec![id];
+            let mut k = 0;
+            while k < sub.len() {
+                if let Some(n) = self.node(sub[k]) {
+                    sub.extend(n.children.iter().copied());
+                }
+                k += 1;
+            }
+            if !sub.contains(&f) {
+                return None;
+            }
+            let chain = self.focus_chain();
+            let pos = chain.iter().position(|c| *c == f)?;
+            chain[pos + 1..]
+                .iter()
+                .chain(chain[..pos].iter().rev())
+                .find(|c| !sub.contains(c))
+                .copied()
+        });
         if let Some(p) = parent
             && let Some(pn) = self.node_mut(p)
         {
@@ -253,6 +278,15 @@ impl Ui {
             if self.capture.is_some_and(|(c, _)| c == i) {
                 self.capture = None;
             }
+            if self.popup_owners.contains(&i) {
+                self.popup_owners.retain(|o| *o != i);
+                self.surfaces.push(SurfaceRequest::ClosePopupsOf(i));
+            }
+        }
+        if let Some(h) = heir
+            && self.focus.is_none()
+        {
+            self.set_focus(Some(h));
         }
         self.needs_layout = true;
         self.a11y_dirty = true;
@@ -1089,12 +1123,20 @@ impl Ui {
     /// Run `f` on a widget with its context, then apply what it asked for
     /// (repaint, relayout, focus).
     fn call(&mut self, id: WidgetId, f: impl FnOnce(&mut dyn Widget, &mut Cx<'_>) -> bool) -> bool {
+        let before = self.surfaces.len();
         let Some((w, mut cx)) = self.cx_parts(id) else {
             return false;
         };
         let used = f(&mut **w, &mut cx);
         let (repaint, relayout, focus_me) = (cx.repaint, cx.relayout, cx.focus_me);
         let rects = std::mem::take(&mut cx.repaint_rects);
+        if self.surfaces[before..]
+            .iter()
+            .any(|s| matches!(s, SurfaceRequest::OpenPopup { owner, .. } if *owner == id))
+            && !self.popup_owners.contains(&id)
+        {
+            self.popup_owners.push(id);
+        }
         if relayout {
             self.needs_layout = true;
             self.a11y_dirty = true;
@@ -1353,6 +1395,13 @@ impl Ui {
 
     pub fn paste_data(&mut self, target: WidgetId, mime: String, data: Vec<u8>) {
         self.deliver(target, &Input::PasteData { mime, data });
+    }
+
+    /// A paste into `target` could not be delivered (too large); the app
+    /// gets [`Event::PasteFailed`] instead of truncated data.
+    pub fn paste_failed(&mut self, target: WidgetId, message: String) {
+        self.events
+            .push_back(Event::PasteFailed { target, message });
     }
 
     /// Input-method input for the focused widget.
