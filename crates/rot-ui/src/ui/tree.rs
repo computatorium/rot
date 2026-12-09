@@ -197,12 +197,14 @@ impl Ui {
         Id::new(self.insert_node(Some(parent.into()), Some(index), Box::new(w), layout))
     }
 
-    pub fn remove(&mut self, id: impl Into<WidgetId>) {
+    pub fn remove(&mut self, id: impl Into<WidgetId>) -> bool {
         let id = id.into();
         if id == self.root {
-            return;
+            return false;
         }
-        let Some(n) = self.node(id) else { return };
+        let Some(n) = self.node(id) else {
+            return false;
+        };
         let (parent, px) = (n.parent, n.px);
 
         let heir = self.focus.and_then(|f| {
@@ -272,6 +274,7 @@ impl Ui {
             self.mark_access(p);
         }
         self.order_stale = true;
+        true
     }
 
     pub fn children(&self, id: impl Into<WidgetId>) -> &[WidgetId] {
@@ -329,30 +332,38 @@ impl Ui {
         self.node(id.into()).map(|n| n.layout)
     }
 
-    pub fn set_layout(&mut self, id: impl Into<WidgetId>, l: Layout) {
+    pub fn set_layout(&mut self, id: impl Into<WidgetId>, l: Layout) -> bool {
         let id = id.into();
         if let Some(n) = self.node_mut(id)
             && n.layout != l
         {
             n.layout = l;
             self.relayout(id);
+            return true;
         }
+        false
     }
 
-    pub fn set_look(&mut self, id: impl Into<WidgetId>, o: LookOverride) {
+    pub fn set_look(&mut self, id: impl Into<WidgetId>, o: LookOverride) -> bool {
         let id = id.into();
-        if let Some(n) = self.node_mut(id) {
+        if let Some(n) = self.node_mut(id)
+            && n.look.as_ref() != Some(&o)
+        {
             n.look = Some(o);
             self.relayout(id);
             self.damage_node(id);
+            return true;
         }
+        false
     }
 
-    pub fn set_disabled(&mut self, id: impl Into<WidgetId>, disabled: bool) {
+    pub fn set_disabled(&mut self, id: impl Into<WidgetId>, disabled: bool) -> bool {
         let id = id.into();
-        let Some(n) = self.node_mut(id) else { return };
+        let Some(n) = self.node_mut(id) else {
+            return false;
+        };
         if n.disabled == disabled {
-            return;
+            return false;
         }
         n.disabled = disabled;
 
@@ -365,16 +376,19 @@ impl Ui {
         {
             self.set_focus(None);
         }
+        true
     }
 
-    pub fn set_hidden(&mut self, id: impl Into<WidgetId>, hidden: bool) {
+    pub fn set_hidden(&mut self, id: impl Into<WidgetId>, hidden: bool) -> bool {
         let id = id.into();
         if let Some(n) = self.node_mut(id)
             && n.hidden != hidden
         {
             n.hidden = hidden;
             self.mark(id, Dirty::STYLE);
+            return true;
         }
+        false
     }
 
     pub(super) fn is_shown(&self, id: WidgetId) -> bool {
@@ -393,9 +407,14 @@ impl Ui {
         false
     }
 
-    pub fn set_name(&mut self, id: impl Into<WidgetId>, name: impl Into<String>) {
-        if let Some(n) = self.node_mut(id.into()) {
-            n.name = Some(name.into());
+    pub fn set_name(&mut self, id: impl Into<WidgetId>, name: impl Into<String>) -> bool {
+        let name = name.into();
+        match self.node_mut(id.into()) {
+            Some(n) if n.name.as_deref() != Some(&name) => {
+                n.name = Some(name);
+                true
+            }
+            _ => false,
         }
     }
 

@@ -55,6 +55,7 @@ pub struct LayerSpec {
     pub margin_left: i32,
     pub keyboard: KeyboardMode,
     pub exclusive_zone: i32,
+    pub opaque: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]

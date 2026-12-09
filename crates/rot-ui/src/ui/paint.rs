@@ -66,6 +66,12 @@ impl Ui {
         let Some(mut g) = Guards::take(&env) else {
             return;
         };
+        if self.transparent {
+            for r in region {
+                painter.set_clip(*r);
+                painter.clear(*r);
+            }
+        }
         let order = std::mem::take(&mut self.order);
         for e in &order {
             match e.kind {

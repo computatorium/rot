@@ -135,9 +135,7 @@ impl WorldPage {
     }
 
     pub fn select(&self, ui: &mut Ui, zone: &str) {
-        if let Some(t) = ui.get_mut(self.table) {
-            t.select_keys(&[key_of(zone)]);
-        }
+        ui.update(self.table, |t| t.select_keys(&[key_of(zone)]));
     }
 }
 
@@ -270,9 +268,7 @@ pub fn chooser_dialog(shared: &SharedChooser) -> DialogSpec {
                 .visible_rows(12),
                 Layout::default().grow(1.0).align_self(Align::Stretch),
             );
-            if let Some(t) = ui.get_mut(table) {
-                t.select_row(0);
-            }
+            ui.update(table, |t| t.select_row(0));
             let mut c = sh.borrow_mut();
             c.search = Some(search);
             c.table = Some(table);

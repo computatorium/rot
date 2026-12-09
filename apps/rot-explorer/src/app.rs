@@ -789,12 +789,8 @@ impl Explorer {
     }
 
     fn select_keys(&self, ui: &mut Ui, keys: &[u64]) {
-        if let Some(t) = ui.get_mut(self.table) {
-            t.select_keys(keys);
-        }
-        if let Some(g) = ui.get_mut(self.grid) {
-            g.select_keys(keys);
-        }
+        ui.update(self.table, |t| t.select_keys(keys));
+        ui.update(self.grid, |g| g.select_keys(keys));
     }
 
     fn selected(&self, ui: &Ui) -> Vec<Item> {
@@ -885,9 +881,7 @@ impl Explorer {
             a | b | c
         });
         let hidden = self.show_hidden;
-        if let Some(m) = ui.get_mut(self.menu) {
-            m.set_checked("hidden", hidden);
-        }
+        ui.update(self.menu, |m| m.set_checked("hidden", hidden));
     }
 
     fn edit_location(&mut self, ui: &mut Ui) {
@@ -936,9 +930,9 @@ impl Explorer {
             let b = t.set_checked("view.icons", icons);
             a | b
         });
-        if let Some(m) = ui.get_mut(self.menu) {
-            m.set_checked(if icons { "view.icons" } else { "view.list" }, true);
-        }
+        ui.update(self.menu, |m| {
+            m.set_checked(if icons { "view.icons" } else { "view.list" }, true)
+        });
         ui.set_focus(Some(shown));
     }
 
@@ -1154,10 +1148,8 @@ impl Explorer {
             return;
         }
         self.select_keys(ui, &found);
-        if let Some(r) = first
-            && let Some(t) = ui.get_mut(self.table)
-        {
-            t.scroll_to_row(r);
+        if let Some(r) = first {
+            ui.update(self.table, |t| t.scroll_to_row(r));
         }
         if found.len() == keys.len() {
             self.select_after.clear();
@@ -1177,9 +1169,7 @@ impl Explorer {
         });
         if !keys.is_empty() {
             self.select_keys(ui, &keys);
-            if let Some(t) = ui.get_mut(self.table) {
-                t.set_scroll_y(scroll);
-            }
+            ui.update(self.table, |t| t.set_scroll_y(scroll));
         }
         self.try_select_after(ui);
         if let Some((kind, why)) = error {
@@ -1314,9 +1304,7 @@ impl Explorer {
             r.show_hidden = on;
             r.reindex();
         });
-        if let Some(m) = ui.get_mut(self.menu) {
-            m.set_checked("hidden", on);
-        }
+        ui.update(self.menu, |m| m.set_checked("hidden", on));
         self.update_status(ui);
     }
 
@@ -1327,11 +1315,12 @@ impl Explorer {
             true
         });
         self.edit_rows(ui, |r| r.resort(sort));
-        if let Some(m) = ui.get_mut(self.menu) {
-            m.set_checked(&format!("sort.{}", sort.column), true);
-            m.set_checked(if sort.desc { "sort.desc" } else { "sort.asc" }, true);
-            m.set_checked("folders_first", sort.folders_first);
-        }
+        ui.update(self.menu, |m| {
+            let a = m.set_checked(&format!("sort.{}", sort.column), true);
+            let b = m.set_checked(if sort.desc { "sort.desc" } else { "sort.asc" }, true);
+            let c = m.set_checked("folders_first", sort.folders_first);
+            a | b | c
+        });
     }
 
     fn filter_changed(&mut self, ui: &mut Ui) {
@@ -1475,7 +1464,7 @@ impl Explorer {
         };
         if !self.icons_view {
             let key = it.key();
-            let started = ui.get_mut(self.table).is_some_and(|t| t.begin_edit(key, 0));
+            let started = ui.update(self.table, |t| t.begin_edit(key, 0));
             if started {
                 ui.set_focus(Some(self.table.id()));
                 return;

@@ -4,6 +4,14 @@ use std::path::{Path, PathBuf};
 use rot_core::uri::file_uri;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Action {
+    pub id: String,
+    pub name: String,
+    pub icon: Option<String>,
+    pub exec: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Entry {
     pub id: String,
     pub name: String,
@@ -22,6 +30,7 @@ pub struct Entry {
     pub terminal: bool,
 
     pub path: Option<String>,
+    pub actions: Vec<Action>,
 }
 
 pub fn locale_keys(locale: &str) -> Vec<String> {
@@ -190,6 +199,15 @@ impl Entry {
         groups.into_iter().map(|g| self.expand(g)).collect()
     }
 
+    pub fn action_command(&self, id: &str, files: &[PathBuf]) -> Option<Vec<Vec<String>>> {
+        let a = self.actions.iter().find(|a| a.id == id)?;
+        let mut as_entry = self.clone();
+        as_entry.exec = a.exec.clone();
+        as_entry.icon = a.icon.clone().or_else(|| self.icon.clone());
+        as_entry.actions.clear();
+        Some(as_entry.command(files))
+    }
+
     pub fn program(&self) -> &str {
         let p = self.exec.first().map_or("", String::as_str);
         p.rsplit('/').next().unwrap_or(p)
@@ -266,7 +284,10 @@ fn parse_with(
     exists: &dyn Fn(&str) -> bool,
     menu_hidden: bool,
 ) -> Option<Entry> {
-    let mut in_main = false;
+    let mut section = Section::Other;
+    let mut action_ids: Vec<String> = Vec::new();
+    let mut raw_actions: Vec<RawAction> = Vec::new();
+
     let mut name: (Option<String>, usize) = (None, usize::MAX);
     let mut generic: (Option<String>, usize) = (None, usize::MAX);
     let mut keywords: (Vec<String>, usize) = (Vec::new(), usize::MAX);
@@ -289,10 +310,21 @@ fn parse_with(
             continue;
         }
         if line.starts_with('[') {
-            in_main = line.trim_end() == "[Desktop Entry]";
+            let header = line.trim_end();
+            section = if header == "[Desktop Entry]" {
+                Section::Main
+            } else if let Some(id) = header
+                .strip_prefix("[Desktop Action ")
+                .and_then(|h| h.strip_suffix(']'))
+            {
+                raw_actions.push(RawAction::new(id));
+                Section::Action
+            } else {
+                Section::Other
+            };
             continue;
         }
-        if !in_main {
+        if section == Section::Other {
             continue;
         }
         let Some((k, v)) = line.split_once('=') else {
@@ -303,7 +335,24 @@ fn parse_with(
             Some((b, l)) => (b, Some(l.trim_end_matches(']'))),
             None => (k, None),
         };
+        if section == Section::Action {
+            let Some(a) = raw_actions.last_mut() else {
+                continue;
+            };
+            match key {
+                "Name" => {
+                    if let Some(r) = rank(loc).filter(|r| *r < a.name.1) {
+                        a.name = (Some(unescape(v)), r);
+                    }
+                }
+                "Icon" if loc.is_none() => a.icon = Some(unescape(v)),
+                "Exec" if loc.is_none() => a.exec = Some(unescape(v)),
+                _ => {}
+            }
+            continue;
+        }
         match key {
+            "Actions" if loc.is_none() => action_ids = list(v),
             "Name" | "GenericName" | "Keywords" => {
                 let Some(r) = rank(loc) else { continue };
                 match key {
@@ -352,6 +401,29 @@ fn parse_with(
     {
         return None;
     }
+    let actions = action_ids
+        .iter()
+        .filter_map(|aid| {
+            let Some(raw) = raw_actions.iter().find(|r| r.id == *aid) else {
+                eprintln!("{file}: Actions lists {aid} but there is no [Desktop Action {aid}]");
+                return None;
+            };
+            let name = raw.name.0.clone().filter(|n| !n.is_empty())?;
+            let exec = split_exec(raw.exec.as_deref()?)?;
+            if exec
+                .first()
+                .is_none_or(|p| p.is_empty() || p.starts_with('%'))
+            {
+                return None;
+            }
+            Some(Action {
+                id: aid.clone(),
+                name,
+                icon: raw.icon.clone().filter(|i| !i.is_empty()),
+                exec,
+            })
+        })
+        .collect();
     Some(Entry {
         id: id.to_string(),
         name,
@@ -364,7 +436,33 @@ fn parse_with(
         file: file.to_string(),
         terminal,
         path,
+        actions,
     })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Section {
+    Other,
+    Main,
+    Action,
+}
+
+struct RawAction {
+    id: String,
+    name: (Option<String>, usize),
+    icon: Option<String>,
+    exec: Option<String>,
+}
+
+impl RawAction {
+    fn new(id: &str) -> RawAction {
+        RawAction {
+            id: id.to_string(),
+            name: (None, usize::MAX),
+            icon: None,
+            exec: None,
+        }
+    }
 }
 
 pub fn data_dirs() -> Vec<PathBuf> {

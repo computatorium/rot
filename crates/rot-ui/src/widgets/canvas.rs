@@ -126,9 +126,11 @@ impl<D: CanvasDelegate> Canvas<D> {
         self.offset
     }
 
-    pub fn set_offset(&mut self, x: f32, y: f32) {
+    pub fn set_offset(&mut self, x: f32, y: f32) -> bool {
+        let before = self.offset;
         self.offset = (x.max(0.0), y.max(0.0));
         self.clamp();
+        self.offset != before
     }
 
     pub fn viewport(&self) -> Bounds {

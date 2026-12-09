@@ -28,7 +28,8 @@ Find and start applications (desktop entries) by typing part of their name.
   --bench         Measure start-up without opening a window, then exit.
   -h, --help      Show this help.
 
-Keys: type to filter, Up/Down/Tab/Shift+Tab select, Enter starts, Esc closes.
+Keys: type to filter, Up/Down/Tab/Shift+Tab select, Right/Left show or hide an
+application's actions, Enter starts, Esc closes.
 Configuration: ~/.config/rot/launch.toml (see /usr/share/rot/launch.toml).";
 
 #[derive(Default)]
@@ -93,6 +94,21 @@ struct Item {
 enum Outcome {
     None,
     Chosen(usize),
+    Action(usize, usize),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Row {
+    Item(usize),
+    Action(usize, usize),
+}
+
+impl Row {
+    fn item(self) -> usize {
+        match self {
+            Row::Item(i) | Row::Action(i, _) => i,
+        }
+    }
 }
 
 struct Launcher {
@@ -101,7 +117,9 @@ struct Launcher {
     cands: Vec<Candidate>,
     uses: Vec<u32>,
     items: Rc<Vec<Item>>,
-    shown: Vec<usize>,
+    action_cands: Vec<(usize, usize, Candidate)>,
+    expanded: Option<usize>,
+    shown: Vec<Row>,
     dmenu: bool,
     outcome: Rc<RefCell<Outcome>>,
 }
@@ -116,7 +134,7 @@ impl Launcher {
             .get(self.input)
             .map(|t| t.value().to_string())
             .unwrap_or_default();
-        self.shown = if q.trim().is_empty() {
+        let entries = if q.trim().is_empty() {
             let mut v: Vec<usize> = (0..self.cands.len()).collect();
             if !self.dmenu {
                 v.sort_by_key(|i| std::cmp::Reverse(self.uses_of(*i)));
@@ -125,28 +143,103 @@ impl Launcher {
         } else {
             fuzzy::rank(&q, &self.cands, |i| self.uses_of(i))
         };
+        let mut shown = Vec::new();
+        for i in &entries {
+            shown.push(Row::Item(*i));
+            if self.expanded == Some(*i) {
+                let n = self.actions_of(*i);
+                shown.extend((0..n).map(|a| Row::Action(*i, a)));
+            }
+        }
+        if !q.trim().is_empty() && !self.dmenu {
+            let cands: Vec<Candidate> = self.action_cands.iter().map(|c| c.2.clone()).collect();
+            for k in fuzzy::rank(&q, &cands, |_| 0) {
+                let Some((i, a, _)) = self.action_cands.get(k) else {
+                    continue;
+                };
+                let row = Row::Action(*i, *a);
+                if !shown.contains(&row) {
+                    shown.push(row);
+                }
+            }
+        }
+        self.shown = shown;
         let rows = self
             .shown
             .iter()
-            .filter_map(|i| self.items.get(*i))
-            .map(|it| {
-                let mut r = ListRow::new(it.name.clone());
-                if let Some(d) = &it.detail {
-                    r = r.detail(d.clone());
-                }
-                if let Some(icon) = it.entry.as_ref().and_then(|e| e.icon.clone()) {
-                    r = r.icon(icon);
-                }
-                r
-            })
+            .filter_map(|r| self.list_row(*r))
             .collect();
         ui.update(self.list, |l| l.set_rows(rows));
     }
 
+    fn actions_of(&self, item: usize) -> usize {
+        self.items
+            .get(item)
+            .and_then(|it| it.entry.as_ref())
+            .map_or(0, |e| e.actions.len())
+    }
+
+    fn list_row(&self, row: Row) -> Option<ListRow> {
+        let it = self.items.get(row.item())?;
+        let entry = it.entry.as_ref();
+        Some(match row {
+            Row::Item(_) => {
+                let mut r = ListRow::new(it.name.clone());
+                if let Some(d) = &it.detail {
+                    r = r.detail(d.clone());
+                }
+                if let Some(icon) = entry.and_then(|e| e.icon.clone()) {
+                    r = r.icon(icon);
+                }
+                r
+            }
+            Row::Action(_, a) => {
+                let e = entry?;
+                let act = e.actions.get(a)?;
+                let mut r = ListRow::new(act.name.clone()).detail(e.name.clone());
+                if let Some(icon) = act.icon.clone().or_else(|| e.icon.clone()) {
+                    r = r.icon(icon);
+                }
+                r
+            }
+        })
+    }
+
+    fn selected_row(&self, ui: &Ui) -> Option<usize> {
+        ui.get(self.list).and_then(List::value)
+    }
+
+    fn expand(&mut self, ui: &mut Ui, open: bool) -> bool {
+        let at = self.selected_row(ui);
+        let Some(row) = at.and_then(|r| self.shown.get(r).copied()) else {
+            return false;
+        };
+        let target = match (open, row) {
+            (true, Row::Item(i)) if self.expanded != Some(i) && self.actions_of(i) > 0 => Some(i),
+            (false, r) if self.expanded == Some(r.item()) => None,
+            _ => return false,
+        };
+        self.expanded = target;
+        self.filter(ui);
+        let keep = Row::Item(row.item());
+        if let Some(pos) = self.shown.iter().position(|r| *r == keep) {
+            ui.update(self.list, |l| l.set_value(Some(pos)));
+        }
+        true
+    }
+
+    fn caret_at_end(&self, ui: &Ui) -> bool {
+        ui.get(self.input)
+            .is_none_or(|t| t.edit().caret() == t.value().len())
+    }
+
     fn choose(&mut self, ui: &mut Ui, row: Option<usize>) {
-        let row = row.or_else(|| ui.get(self.list).and_then(List::value));
-        if let Some(i) = row.and_then(|r| self.shown.get(r)) {
-            *self.outcome.borrow_mut() = Outcome::Chosen(*i);
+        let row = row.or_else(|| self.selected_row(ui));
+        if let Some(r) = row.and_then(|r| self.shown.get(r)) {
+            *self.outcome.borrow_mut() = match *r {
+                Row::Item(i) => Outcome::Chosen(i),
+                Row::Action(i, a) => Outcome::Action(i, a),
+            };
             ui.quit();
         } else if self.dmenu {
             ui.quit();
@@ -171,6 +264,10 @@ impl App for Launcher {
                 self.choose(ui, None);
                 return true;
             }
+            Key::Right if !self.dmenu && self.caret_at_end(ui) => {
+                return self.expand(ui, true);
+            }
+            Key::Left if !self.dmenu => return self.expand(ui, false),
             _ => return false,
         };
         ui.update(self.list, |l| {
@@ -317,6 +414,17 @@ fn run(args: Args) -> Result<i32> {
             None => Candidate::new(&it.name, []),
         })
         .collect();
+    let action_cands: Vec<(usize, usize, Candidate)> = items
+        .iter()
+        .enumerate()
+        .filter_map(|(i, it)| it.entry.as_ref().map(|e| (i, e)))
+        .flat_map(|(i, e)| {
+            e.actions
+                .iter()
+                .enumerate()
+                .map(move |(a, act)| (i, a, Candidate::new(&act.name, [e.name.clone()])))
+        })
+        .collect();
     let uses: Vec<u32> = items
         .iter()
         .map(|it| it.entry.as_ref().map_or(0, |e| hist.count(&e.id)))
@@ -329,6 +437,8 @@ fn run(args: Args) -> Result<i32> {
         cands,
         uses,
         items: Rc::clone(&items),
+        action_cands,
+        expanded: None,
         shown: Vec::new(),
         dmenu,
         outcome: Rc::clone(&outcome),
@@ -365,6 +475,7 @@ fn run(args: Args) -> Result<i32> {
             margin_left: 0,
             keyboard: KeyboardMode::Exclusive,
             exclusive_zone: -1,
+            opaque: true,
         },
     );
     let typed = Rc::new(RefCell::new(String::new()));
@@ -377,9 +488,10 @@ fn run(args: Args) -> Result<i32> {
         },
     )?;
 
-    let chosen = match *outcome.borrow() {
-        Outcome::Chosen(i) => Some(i),
-        Outcome::None => None,
+    let (chosen, action) = match *outcome.borrow() {
+        Outcome::Chosen(i) => (Some(i), None),
+        Outcome::Action(i, a) => (Some(i), Some(a)),
+        Outcome::None => (None, None),
     };
     if dmenu {
         let out = match chosen {
@@ -395,7 +507,10 @@ fn run(args: Args) -> Result<i32> {
     let Some(e) = items.get(i).and_then(|it| it.entry.as_ref()) else {
         return Ok(0);
     };
-    rot_desktop::launch::launch_entry(e, &[])?;
+    match action.and_then(|a| e.actions.get(a)) {
+        Some(a) => rot_desktop::launch::launch_action(e, &a.id, &[])?,
+        None => rot_desktop::launch::launch_entry(e, &[])?,
+    }
     if let Some(p) = &hist_path {
         let mut h = hist;
         h.bump(&e.id);

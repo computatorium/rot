@@ -599,18 +599,26 @@ impl ImageView {
         self
     }
 
-    pub fn set_image(&mut self, img: Option<Image>) {
+    pub fn set_image(&mut self, img: Option<Image>) -> bool {
+        if self.image() == img.as_ref() {
+            return false;
+        }
         self.canvas.update(|d| d.set_image(img));
         self.canvas.set_offset(0.0, 0.0);
+        true
     }
 
     pub fn image(&self) -> Option<&Image> {
         self.canvas.delegate().image.as_ref()
     }
 
-    pub fn set_fit(&mut self, f: Fit) {
+    pub fn set_fit(&mut self, f: Fit) -> bool {
+        if self.fit() == f {
+            return false;
+        }
         self.canvas.update(|d| d.fit = f);
         self.canvas.set_offset(0.0, 0.0);
+        true
     }
 
     pub fn fit(&self) -> Fit {
@@ -629,7 +637,10 @@ impl ImageView {
         self.canvas.update(|d| d.zoom_about(factor, at));
     }
 
-    pub fn set_crop(&mut self, on: bool, ratio: Option<(u32, u32)>) {
+    pub fn set_crop(&mut self, on: bool, ratio: Option<(u32, u32)>) -> bool {
+        if !on && self.canvas.delegate().crop.is_none() {
+            return false;
+        }
         self.canvas.update(|d| {
             if !on {
                 d.crop = None;
@@ -647,6 +658,7 @@ impl ImageView {
             }
             d.init_crop();
         });
+        true
     }
 
     pub fn crop(&self) -> Option<IRect> {

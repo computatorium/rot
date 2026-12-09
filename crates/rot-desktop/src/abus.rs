@@ -6,9 +6,6 @@ use futures_lite::{Stream, StreamExt, future};
 use zbus::Connection;
 use zbus::connection::Builder;
 
-use rot_sys::cancel::CancelToken;
-use rot_sys::process::Cmd;
-
 use crate::backend::{Backoff, Reporter};
 
 pub async fn sleep(d: Duration) {
@@ -173,28 +170,4 @@ pub async fn uncached<'a>(
         .cache_properties(zbus::proxy::CacheProperties::No)
         .build()
         .await
-}
-
-pub struct PrivateBus {
-    address: String,
-    _daemon: rot_sys::process::Lines,
-}
-
-impl PrivateBus {
-    pub fn start() -> Option<PrivateBus> {
-        let mut daemon = Cmd::tool("dbus-daemon")
-            .ok()?
-            .args(["--session", "--nofork", "--print-address=1"])
-            .spawn_lines(&CancelToken::new())
-            .ok()?;
-        let address = daemon.next_line()?.trim().to_string();
-        Some(PrivateBus {
-            address,
-            _daemon: daemon,
-        })
-    }
-
-    pub fn address(&self) -> &str {
-        &self.address
-    }
 }

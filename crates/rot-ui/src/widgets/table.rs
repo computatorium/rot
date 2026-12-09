@@ -156,27 +156,35 @@ impl Selection {
     pub fn cursor(&self) -> Option<u64> {
         self.cursor
     }
-    pub fn clear(&mut self) {
+    pub fn clear(&mut self) -> bool {
+        let had = !self.keys.is_empty();
         self.keys.clear();
+        had
     }
-
-    pub fn set_single(&mut self, key: u64) {
+    pub fn set_single(&mut self, key: u64) -> bool {
+        let same = self.keys.len() == 1
+            && self.keys.contains(&key)
+            && self.anchor == Some(key)
+            && self.cursor == Some(key);
+        if same {
+            return false;
+        }
         self.keys.clear();
         self.keys.insert(key);
         self.anchor = Some(key);
         self.cursor = Some(key);
+        true
     }
-
-    pub fn toggle(&mut self, key: u64) {
+    pub fn toggle(&mut self, key: u64) -> bool {
         if !self.keys.remove(&key) {
             self.keys.insert(key);
         }
         self.anchor = Some(key);
         self.cursor = Some(key);
+        true
     }
-
-    pub fn set_cursor(&mut self, key: u64) {
-        self.cursor = Some(key);
+    pub fn set_cursor(&mut self, key: u64) -> bool {
+        self.cursor.replace(key) != Some(key)
     }
 
     pub fn select_range(
@@ -694,11 +702,15 @@ impl<M: TableModel> Table<M> {
         &self.columns
     }
 
-    pub fn set_column_width(&mut self, column: usize, w: f32) {
-        if let Some(c) = self.columns.get_mut(column) {
-            c.width = w.clamp(c.min_w, c.max_w.max(c.min_w));
-            c.user_sized = true;
-        }
+    pub fn set_column_width(&mut self, column: usize, w: f32) -> bool {
+        let Some(c) = self.columns.get_mut(column) else {
+            return false;
+        };
+        let w = w.clamp(c.min_w, c.max_w.max(c.min_w));
+        let changed = c.width != w;
+        c.width = w;
+        c.user_sized = true;
+        changed
     }
 
     pub fn set_column_visible(&mut self, column: usize, visible: bool) -> bool {
@@ -750,7 +762,8 @@ impl<M: TableModel> Table<M> {
         self.sel.cursor().and_then(|k| self.model.row_of_key(k))
     }
 
-    pub fn select_keys(&mut self, keys: &[u64]) {
+    pub fn select_keys(&mut self, keys: &[u64]) -> bool {
+        let before = (self.sel.keys.clone(), self.sel.cursor, self.sel.anchor);
         self.sel.clear();
         for k in keys {
             if self.model.row_of_key(*k).is_some() {
@@ -762,30 +775,33 @@ impl<M: TableModel> Table<M> {
         if let Some(r) = self.cursor_row() {
             self.cursor_hint = r;
         }
+        before != (self.sel.keys.clone(), self.sel.cursor, self.sel.anchor)
     }
 
-    pub fn select_row(&mut self, row: usize) {
-        if row < self.model.len() {
-            self.sel.set_single(self.model.key(row));
-            self.cursor_hint = row;
-            self.ensure_visible(row);
+    pub fn select_row(&mut self, row: usize) -> bool {
+        if row >= self.model.len() {
+            return false;
         }
+        let sel = self.sel.set_single(self.model.key(row));
+        self.cursor_hint = row;
+        self.ensure_visible(row) | sel
     }
 
-    pub fn clear_selection(&mut self) {
-        self.sel.clear();
+    pub fn clear_selection(&mut self) -> bool {
+        self.sel.clear()
     }
 
-    pub fn scroll_to_row(&mut self, row: usize) {
-        self.ensure_visible(row.min(self.model.len().saturating_sub(1)));
+    pub fn scroll_to_row(&mut self, row: usize) -> bool {
+        self.ensure_visible(row.min(self.model.len().saturating_sub(1)))
     }
 
     pub fn scroll_y(&self) -> f64 {
         self.offset_y
     }
 
-    pub fn set_scroll_y(&mut self, y: f64) {
-        self.offset_y = y.clamp(0.0, self.max_y().max(0.0));
+    pub fn set_scroll_y(&mut self, y: f64) -> bool {
+        let y = y.clamp(0.0, self.max_y().max(0.0));
+        std::mem::replace(&mut self.offset_y, y) != y
     }
 
     pub fn visible_window(&self) -> Range<usize> {
@@ -945,16 +961,18 @@ impl<M: TableModel> Table<M> {
         (r >= 0.0 && (r as usize) < self.model.len()).then_some(r as usize)
     }
 
-    fn ensure_visible(&mut self, row: usize) {
-        if self.row_h > 0.0 {
-            self.offset_y = offset_for_row(
-                self.offset_y,
-                row,
-                self.row_h,
-                self.view_h(),
-                self.model.len(),
-            );
+    fn ensure_visible(&mut self, row: usize) -> bool {
+        if self.row_h <= 0.0 {
+            return false;
         }
+        let y = offset_for_row(
+            self.offset_y,
+            row,
+            self.row_h,
+            self.view_h(),
+            self.model.len(),
+        );
+        std::mem::replace(&mut self.offset_y, y) != y
     }
 
     fn col_spans(&self) -> impl Iterator<Item = (usize, &Column, f32, f32)> + '_ {
