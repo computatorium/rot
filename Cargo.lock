@@ -3513,6 +3513,7 @@ dependencies = [
  "smithay-client-toolkit",
  "taffy",
  "tiny-skia",
+ "toml",
  "wayland-backend",
 ]
 

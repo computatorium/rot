@@ -363,39 +363,64 @@ pub fn component_from_layers<T: serde::de::DeserializeOwned + Default>(
     Loaded { value, problems }
 }
 
-pub fn load_component<T: serde::de::DeserializeOwned + Default>(
-    schema: &Schema,
-    migrations: Migrations<'_>,
-) -> Loaded<T> {
-    let mut problems = Vec::new();
-    let mut files = vec![machine_file(schema.component())];
-    match user_file(schema.component()) {
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LayerTexts {
+    pub component: String,
+    pub layers: Vec<(PathBuf, String)>,
+    pub problems: Vec<Diagnostic>,
+}
+
+pub fn read_layers(component: &str) -> LayerTexts {
+    let mut out = LayerTexts {
+        component: component.to_string(),
+        ..LayerTexts::default()
+    };
+    let mut files = vec![machine_file(component)];
+    match user_file(component) {
         Ok(f) => files.push(f),
-        Err(e) => problems.push(Diagnostic {
+        Err(e) => out.problems.push(Diagnostic {
             file: None,
             key: String::new(),
             message: format!("{e:#}"),
         }),
     }
-    let mut texts = Vec::new();
     for f in files {
         match rot_sys::fsutil::read_opt(&f) {
-            Ok(t) => texts.push((f, t.unwrap_or_default())),
-            Err(e) => problems.push(Diagnostic {
+            Ok(t) => out.layers.push((f, t.unwrap_or_default())),
+            Err(e) => out.problems.push(Diagnostic {
                 file: Some(f),
                 key: String::new(),
                 message: format!("{e:#}"),
             }),
         }
     }
-    let layers: Vec<(Option<&Path>, &str)> = texts
-        .iter()
-        .map(|(f, t)| (Some(f.as_path()), t.as_str()))
-        .collect();
-    let mut loaded = component_from_layers(schema, migrations, &layers);
-    problems.append(&mut loaded.problems);
-    loaded.problems = problems;
-    loaded
+    out
+}
+
+impl LayerTexts {
+    pub fn parse<T: serde::de::DeserializeOwned + Default>(
+        &self,
+        schema: &Schema,
+        migrations: Migrations<'_>,
+    ) -> Loaded<T> {
+        let layers: Vec<(Option<&Path>, &str)> = self
+            .layers
+            .iter()
+            .map(|(f, t)| (Some(f.as_path()), t.as_str()))
+            .collect();
+        let mut loaded = component_from_layers(schema, migrations, &layers);
+        let mut problems = self.problems.clone();
+        problems.append(&mut loaded.problems);
+        loaded.problems = problems;
+        loaded
+    }
+}
+
+pub fn load_component<T: serde::de::DeserializeOwned + Default>(
+    schema: &Schema,
+    migrations: Migrations<'_>,
+) -> Loaded<T> {
+    read_layers(schema.component()).parse(schema, migrations)
 }
 
 pub fn schema_validator<'a>(
@@ -412,6 +437,18 @@ pub fn schema_validator<'a>(
             Err(Invalid(diags))
         }
     }
+}
+
+pub fn lookup<'a>(table: &'a Table, path: &str) -> Option<&'a Value> {
+    if let Some(command) = path.strip_prefix("keys.") {
+        return table.get("keys")?.get(command);
+    }
+    let mut parts = path.split('.');
+    let mut cur = table.get(parts.next()?)?;
+    for p in parts {
+        cur = cur.get(p)?;
+    }
+    Some(cur)
 }
 
 pub fn parses_as_toml(text: &str) -> Result<(), Invalid> {

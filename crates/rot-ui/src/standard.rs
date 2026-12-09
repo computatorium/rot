@@ -1,16 +1,7 @@
-//! The conventions every Rot application shares, in code: the standard
-//! commands with their default chords, the `[keys]` table of each
-//! `<app>.toml`, and the standard menu bar.
-//!
-//! A command's name is its id everywhere: the `[keys]` entry
-//! (`quit = "Ctrl+Q"`), the [`crate::Event::Command`] it triggers and the
-//! menu item that shows its chord. An app lists its own commands next to
-//! [`STANDARD_KEYS`]; [`KeyMap::bindings`] validates the user's table against
-//! both and [`bind_keys`] binds the result, returning every problem as a
-//! `file: key: message` line for the app's status bar.
-
 use std::collections::BTreeMap;
 
+use rot_core::config::{self, Diagnostic, LayerTexts, Loaded, Migrations};
+use rot_core::schema::{self, Schema};
 use serde::Deserialize;
 
 use crate::dialog::{ButtonRole, DialogBody, DialogButton, DialogSpec};
@@ -18,8 +9,6 @@ use crate::shortcut::Scope;
 use crate::ui::Ui;
 use crate::widgets::{Menu, MenuBar, MenuItem};
 
-/// One bindable command: name (= command id), default chord(s) separated
-/// by `|` (empty = unbound) and dispatch scope.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KeyDef {
     pub name: &'static str,
@@ -28,7 +17,6 @@ pub struct KeyDef {
 }
 
 impl KeyDef {
-    /// A command dispatched before the focused widget.
     pub const fn global(name: &'static str, chord: &'static str) -> KeyDef {
         KeyDef {
             name,
@@ -36,7 +24,7 @@ impl KeyDef {
             scope: Scope::Global,
         }
     }
-    /// A command the focused widget may take first (editing keys).
+
     pub const fn focused(name: &'static str, chord: &'static str) -> KeyDef {
         KeyDef {
             name,
@@ -46,9 +34,6 @@ impl KeyDef {
     }
 }
 
-/// The commands every application has, with the Rot conventions
-/// (docs/ARCHITECTURE.md "Keys"). Editing commands are focus-scoped so a
-/// text field keeps Ctrl+C for its own selection.
 pub const STANDARD_KEYS: &[KeyDef] = &[
     KeyDef::global("quit", "Ctrl+Q"),
     KeyDef::global("close", "Ctrl+W"),
@@ -65,15 +50,10 @@ pub const STANDARD_KEYS: &[KeyDef] = &[
     KeyDef::focused("select_all", "Ctrl+A"),
 ];
 
-/// The `[keys]` table of an `<app>.toml`: command name → chords (`"Ctrl+S"`,
-/// several separated by `|`, `""` to unbind). Only the entries the user
-/// changes need to be present; the rest keep their defaults.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(transparent)]
 pub struct KeyMap(pub BTreeMap<String, String>);
 
-/// The chords of [`STANDARD_KEYS`] entry `name`, parsed once for the
-/// process: text widgets ask on every key press.
 pub(crate) fn default_chords(name: &str) -> impl Iterator<Item = crate::shortcut::Chord> + '_ {
     static PARSED: std::sync::OnceLock<Vec<(&'static str, crate::shortcut::Chord)>> =
         std::sync::OnceLock::new();
@@ -91,9 +71,6 @@ pub(crate) fn default_chords(name: &str) -> impl Iterator<Item = crate::shortcut
 }
 
 impl KeyMap {
-    /// The effective `(command, chord, scope)` list: [`STANDARD_KEYS`], then
-    /// `app` (an app entry with a standard name replaces it), with the
-    /// user's table applied. Unknown names are errors (`keys.<name>: …`).
     pub fn bindings(&self, app: &[KeyDef]) -> (Vec<(String, String, Scope)>, Vec<String>) {
         let mut defs: Vec<KeyDef> = STANDARD_KEYS
             .iter()
@@ -118,10 +95,6 @@ impl KeyMap {
     }
 }
 
-/// Bind the standard and app commands with the user's `[keys]` on `ui`
-/// (replacing earlier bindings of those commands: call it again after a
-/// config reload). Returns every problem (unknown names, unparsable
-/// chords, conflicts) as `keys.<name>: message` lines; the rest is bound.
 pub fn bind_keys(ui: &mut Ui, map: &KeyMap, app: &[KeyDef]) -> Vec<String> {
     let (bindings, mut errors) = map.bindings(app);
     let sc = ui.shortcuts_mut();
@@ -136,14 +109,6 @@ pub fn bind_keys(ui: &mut Ui, map: &KeyMap, app: &[KeyDef]) -> Vec<String> {
     errors
 }
 
-/// Load a component's configuration the Rot way: a valid file wins; an
-/// invalid one keeps `last` (the last good value, or the defaults at
-/// start) and returns its problem as one `file: key: message` line for the
-/// status bar (windowless components send it as a notification). Use it at
-/// start and from [`crate::App::config_changed`].
-// ROT-GAP(ui-config-io): the file is read on the UI thread (a few hundred
-// bytes at start and on a watcher event); Settings also reads its config
-// layers before the first frame.
 pub fn load_config<C: Default>(
     load: impl FnOnce() -> anyhow::Result<C>,
     last: Option<C>,
@@ -154,15 +119,103 @@ pub fn load_config<C: Default>(
     }
 }
 
-/// Help › Help: the application's usage text (keys, files) in a modeless
-/// dialog with one Close button.
+pub(crate) fn scope_of(s: schema::Scope) -> Scope {
+    match s {
+        schema::Scope::Global => Scope::Global,
+        schema::Scope::Focused => Scope::Focused,
+    }
+}
+
+pub fn bind_commands(ui: &mut Ui, schema: &Schema, keys: &KeyMap) -> Vec<Diagnostic> {
+    let mut problems = Vec::new();
+    for name in keys.0.keys() {
+        if schema.command(name).is_none() {
+            problems.push(Diagnostic {
+                file: None,
+                key: format!("keys.{name}"),
+                message: "unknown command".into(),
+            });
+        }
+    }
+    let sc = ui.shortcuts_mut();
+    for c in schema.commands() {
+        sc.unbind(&c.name);
+    }
+    for c in schema.commands() {
+        let chords = keys.0.get(&c.name).unwrap_or(&c.chord);
+        let scope = scope_of(c.scope);
+        for chord in chords.split('|').map(str::trim).filter(|x| !x.is_empty()) {
+            if let Err(e) = sc.bind(&c.name, chord, scope) {
+                problems.push(Diagnostic {
+                    file: None,
+                    key: format!("keys.{}", c.name),
+                    message: e.to_string(),
+                });
+            }
+        }
+    }
+    problems
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Argv {
+    pub preferences: Option<Option<String>>,
+    pub rest: Vec<String>,
+}
+
+pub fn argv(args: impl IntoIterator<Item = String>) -> Argv {
+    let mut out = Argv::default();
+    let mut it = args.into_iter().peekable();
+    while let Some(a) = it.next() {
+        if a == "--preferences" {
+            out.preferences = Some(it.next_if(|n| !n.starts_with('-')));
+        } else if let Some(k) = a.strip_prefix("--preferences=") {
+            out.preferences = Some(Some(k.to_string()));
+        } else {
+            out.rest.push(a);
+        }
+    }
+    out
+}
+
+pub struct Config<T> {
+    schema: Schema,
+    migrations: Migrations<'static>,
+    read: std::thread::JoinHandle<LayerTexts>,
+    value: std::marker::PhantomData<fn() -> T>,
+}
+
+impl<T: serde::de::DeserializeOwned + Default> Config<T> {
+    pub fn start(schema: Schema, migrations: Migrations<'static>) -> Config<T> {
+        let component = schema.component().to_string();
+        Config {
+            schema,
+            migrations,
+            read: std::thread::spawn(move || config::read_layers(&component)),
+            value: std::marker::PhantomData,
+        }
+    }
+
+    pub fn wait(self) -> (Loaded<T>, Schema) {
+        let texts = self.read.join().unwrap_or_else(|_| LayerTexts {
+            component: self.schema.component().to_string(),
+            layers: Vec::new(),
+            problems: vec![Diagnostic {
+                file: None,
+                key: String::new(),
+                message: "the configuration reader failed".into(),
+            }],
+        });
+        (texts.parse(&self.schema, self.migrations), self.schema)
+    }
+}
+
 pub fn help_dialog(app: &str, text: &str) -> DialogSpec {
     DialogSpec::new(format!("{app} help"), DialogBody::Text(text.to_string()))
         .modal(false)
         .button(DialogButton::new(0, "Close", ButtonRole::Cancel))
 }
 
-/// Help › About: name, version and one sentence.
 pub fn about_dialog(name: &str, version: &str, what: &str) -> DialogSpec {
     DialogSpec::new(
         format!("About {name}"),
@@ -173,26 +226,21 @@ pub fn about_dialog(name: &str, version: &str, what: &str) -> DialogSpec {
     .button(DialogButton::new(0, "Close", ButtonRole::Cancel))
 }
 
-/// What an app puts into the standard menu bar. Every list may be empty.
 #[derive(Default)]
 pub struct MenuSpec {
-    /// File items before Close and Quit.
     pub file: Vec<MenuItem>,
-    /// Edit items before Preferences (Undo/Cut/Copy… as the app supports).
+
     pub edit: Vec<MenuItem>,
-    /// View items.
+
     pub view: Vec<MenuItem>,
-    /// App menus between View and Help, `(title with & mnemonic, items)`.
+
     pub menus: Vec<(String, Vec<MenuItem>)>,
-    /// Help items before About.
+
     pub help: Vec<MenuItem>,
-    /// Leave out Edit › Preferences (an app without preferences).
+
     pub no_preferences: bool,
 }
 
-/// The standard menu bar: File (… Close, Quit), Edit (… Preferences),
-/// View, the app's menus, Help (Help, … About). Items carry their
-/// command names; chords come from the shortcut registry.
 pub fn standard_menu_bar(spec: MenuSpec) -> MenuBar {
     let with_sep = |mut v: Vec<MenuItem>, tail: Vec<MenuItem>| {
         if !v.is_empty() && !tail.is_empty() {
@@ -269,7 +317,7 @@ mod tests {
         };
         ui.key(KeyPress::new(Key::Char('y')).with_mods(ctrl));
         assert_eq!(ui.next_event(), Some(Event::Command("redo".into())));
-        // Rebinding after a reload replaces, not conflicts.
+
         assert!(bind_keys(&mut ui, &KeyMap::default(), APP).is_empty());
     }
 

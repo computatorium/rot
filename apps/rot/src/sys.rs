@@ -428,18 +428,6 @@ fn target(component: &str, system: bool) -> Result<PathBuf> {
     }
 }
 
-fn lookup<'a>(table: &'a toml::Table, key: &str) -> Option<&'a toml::Value> {
-    if let Some(command) = key.strip_prefix("keys.") {
-        return table.get("keys")?.get(command);
-    }
-    let mut parts = key.split('.');
-    let mut cur = table.get(parts.next()?)?;
-    for p in parts {
-        cur = cur.get(p)?;
-    }
-    Some(cur)
-}
-
 fn print_value(json: bool, v: &toml::Value) -> Result<()> {
     if json {
         println!("{}", serde_json::to_string_pretty(v)?);
@@ -564,7 +552,7 @@ fn with_schema(json: bool, s: &schema::Schema, cmd: ConfigCmd) -> Result<()> {
             }
             match key {
                 Some(k) => {
-                    let v = lookup(&loaded.value, &k)
+                    let v = config::lookup(&loaded.value, &k)
                         .with_context(|| format!("{k} is not set and has no default"))?;
                     print_value(json, v)
                 }

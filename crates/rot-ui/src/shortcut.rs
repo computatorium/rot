@@ -1,39 +1,29 @@
-//! Shortcut registry: one per window ([`crate::Ui`]).
-//!
-//! A shortcut binds a chord (`"Ctrl+Shift+S"`) to a command id. Apps (and
-//! menus, which show the chord next to their items) refer to commands by
-//! id only, so every binding is rebindable from configuration: call
-//! [`Shortcuts::bind`] with the strings from the app's `<app>.toml`.
-//! [`Scope::Global`] chords are dispatched before the focused widget sees
-//! the key, [`Scope::Focused`] chords only when the focused widget (and its
-//! ancestors) did not use it. A chord triggers one command; binding a taken
-//! chord is reported and refused.
-
 use std::fmt;
+
+use rot_core::chord::ChordKey;
 
 use crate::widget::{Key, KeyPress, Mods};
 
-/// A key plus exact modifiers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Chord {
     pub mods: Mods,
     pub key: Key,
 }
 
-/// When a binding is dispatched.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scope {
-    /// Before the focused widget (Ctrl+Q, F1…).
     Global,
-    /// After the focused widget declined the key.
+
     Focused,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ShortcutError {
-    /// The text is not a chord; the message says what is wrong.
-    Parse { spec: String, why: String },
-    /// The chord already triggers another command.
+    Parse {
+        spec: String,
+        why: String,
+    },
+
     Conflict {
         chord: String,
         existing: String,
@@ -59,126 +49,99 @@ impl fmt::Display for ShortcutError {
 
 impl std::error::Error for ShortcutError {}
 
-fn key_name(k: Key) -> String {
+fn key_of(k: ChordKey) -> Key {
     match k {
-        Key::Escape => "Esc".into(),
-        Key::Enter => "Enter".into(),
-        Key::Tab => "Tab".into(),
-        Key::Backspace => "Backspace".into(),
-        Key::Delete => "Delete".into(),
-        Key::Insert => "Insert".into(),
-        Key::Left => "Left".into(),
-        Key::Right => "Right".into(),
-        Key::Up => "Up".into(),
-        Key::Down => "Down".into(),
-        Key::Home => "Home".into(),
-        Key::End => "End".into(),
-        Key::PageUp => "PageUp".into(),
-        Key::PageDown => "PageDown".into(),
-        Key::Space => "Space".into(),
-        Key::Menu => "Menu".into(),
-        Key::F(n) => format!("F{n}"),
-        Key::Char(c) => c.to_uppercase().collect(),
-        Key::Other => "?".into(),
+        ChordKey::Escape => Key::Escape,
+        ChordKey::Enter => Key::Enter,
+        ChordKey::Tab => Key::Tab,
+        ChordKey::Backspace => Key::Backspace,
+        ChordKey::Delete => Key::Delete,
+        ChordKey::Insert => Key::Insert,
+        ChordKey::Left => Key::Left,
+        ChordKey::Right => Key::Right,
+        ChordKey::Up => Key::Up,
+        ChordKey::Down => Key::Down,
+        ChordKey::Home => Key::Home,
+        ChordKey::End => Key::End,
+        ChordKey::PageUp => Key::PageUp,
+        ChordKey::PageDown => Key::PageDown,
+        ChordKey::Space => Key::Space,
+        ChordKey::Menu => Key::Menu,
+        ChordKey::F(n) => Key::F(n),
+        ChordKey::Char(c) => Key::Char(c),
     }
 }
 
-fn parse_key(t: &str) -> Option<Key> {
-    let l = t.to_lowercase();
-    Some(match l.as_str() {
-        "esc" | "escape" => Key::Escape,
-        "enter" | "return" => Key::Enter,
-        "tab" => Key::Tab,
-        "backspace" => Key::Backspace,
-        "delete" | "del" => Key::Delete,
-        "insert" | "ins" => Key::Insert,
-        "left" => Key::Left,
-        "right" => Key::Right,
-        "up" => Key::Up,
-        "down" => Key::Down,
-        "home" => Key::Home,
-        "end" => Key::End,
-        "pageup" | "pgup" => Key::PageUp,
-        "pagedown" | "pgdn" | "pgdown" => Key::PageDown,
-        "space" => Key::Space,
-        "menu" => Key::Menu,
-        _ => {
-            if let Some(n) = l.strip_prefix('f').and_then(|n| n.parse::<u8>().ok()) {
-                return (1..=24).contains(&n).then_some(Key::F(n));
-            }
-            let mut cs = l.chars();
-            match (cs.next(), cs.next()) {
-                (Some(c), None) if !c.is_control() && !c.is_whitespace() => Key::Char(c),
-                _ => return None,
-            }
-        }
+fn chord_key_of(k: Key) -> Option<ChordKey> {
+    Some(match k {
+        Key::Escape => ChordKey::Escape,
+        Key::Enter => ChordKey::Enter,
+        Key::Tab => ChordKey::Tab,
+        Key::Backspace => ChordKey::Backspace,
+        Key::Delete => ChordKey::Delete,
+        Key::Insert => ChordKey::Insert,
+        Key::Left => ChordKey::Left,
+        Key::Right => ChordKey::Right,
+        Key::Up => ChordKey::Up,
+        Key::Down => ChordKey::Down,
+        Key::Home => ChordKey::Home,
+        Key::End => ChordKey::End,
+        Key::PageUp => ChordKey::PageUp,
+        Key::PageDown => ChordKey::PageDown,
+        Key::Space => ChordKey::Space,
+        Key::Menu => ChordKey::Menu,
+        Key::F(n) => ChordKey::F(n),
+        Key::Char(c) => ChordKey::Char(c),
+        Key::Other => return None,
     })
 }
 
 impl Chord {
-    /// Parse `"Ctrl+Shift+S"`, `"Alt+F4"`, `"Ctrl++"`, `"F2"`. Modifier and
-    /// key names are case-insensitive; `Super`/`Logo`/`Meta` are the logo
-    /// key.
     pub fn parse(spec: &str) -> Result<Chord, ShortcutError> {
-        let err = |why: &str| ShortcutError::Parse {
+        let c = rot_core::chord::Chord::parse(spec).map_err(|why| ShortcutError::Parse {
             spec: spec.to_string(),
-            why: why.to_string(),
-        };
-        let s = spec.trim();
-        // "Ctrl++" ends in the key '+'.
-        let (mods_part, key_part) = if let Some(head) = s.strip_suffix("++") {
-            (head.to_string(), "+".to_string())
-        } else if s == "+" {
-            (String::new(), "+".to_string())
-        } else {
-            match s.rsplit_once('+') {
-                Some((m, k)) => (m.to_string(), k.to_string()),
-                None => (String::new(), s.to_string()),
-            }
-        };
-        let mut mods = Mods::default();
-        for m in mods_part.split('+').filter(|m| !m.is_empty()) {
-            let slot = match m.trim().to_lowercase().as_str() {
-                "ctrl" | "control" => &mut mods.ctrl,
-                "alt" => &mut mods.alt,
-                "shift" => &mut mods.shift,
-                "super" | "logo" | "meta" | "win" => &mut mods.logo,
-                other => return Err(err(&format!("unknown modifier {other:?}"))),
-            };
-            if *slot {
-                return Err(err("a modifier is repeated"));
-            }
-            *slot = true;
-        }
-        if key_part.is_empty() {
-            return Err(err("no key"));
-        }
-        let key = parse_key(key_part.trim()).ok_or_else(|| err("unknown key"))?;
-        Ok(Chord { mods, key })
+            why,
+        })?;
+        Ok(Chord {
+            mods: Mods {
+                ctrl: c.ctrl,
+                alt: c.alt,
+                shift: c.shift,
+                logo: c.logo,
+            },
+            key: key_of(c.key),
+        })
     }
 
-    /// Does this key press trigger the chord? Modifiers must match exactly.
+    pub fn of(k: &KeyPress) -> Option<Chord> {
+        chord_key_of(k.key)?;
+        Some(Chord {
+            mods: k.mods,
+            key: k.key,
+        })
+    }
+
     pub fn matches(&self, k: &KeyPress) -> bool {
         self.key == k.key && self.mods == k.mods
     }
 }
 
 impl fmt::Display for Chord {
-    /// Canonical text (`Ctrl+Alt+Shift+Super+Key`), shown in menus.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.mods.ctrl {
-            f.write_str("Ctrl+")?;
+        match chord_key_of(self.key) {
+            Some(key) => write!(
+                f,
+                "{}",
+                rot_core::chord::Chord {
+                    ctrl: self.mods.ctrl,
+                    alt: self.mods.alt,
+                    shift: self.mods.shift,
+                    logo: self.mods.logo,
+                    key,
+                }
+            ),
+            None => f.write_str("?"),
         }
-        if self.mods.alt {
-            f.write_str("Alt+")?;
-        }
-        if self.mods.shift {
-            f.write_str("Shift+")?;
-        }
-        if self.mods.logo {
-            f.write_str("Super+")?;
-        }
-        f.write_str(&key_name(self.key))
     }
 }
 
@@ -189,17 +152,12 @@ struct Binding {
     scope: Scope,
 }
 
-/// The per-window table.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Shortcuts {
     bindings: Vec<Binding>,
 }
 
 impl Shortcuts {
-    /// Bind `spec` to `command`. A command can have several chords; a chord
-    /// only one command. Re-binding the same pair is a no-op. Errors are
-    /// returned to report (log, or show in the shortcut settings) — nothing
-    /// is registered then.
     pub fn bind(&mut self, command: &str, spec: &str, scope: Scope) -> Result<(), ShortcutError> {
         let chord = Chord::parse(spec)?;
         if let Some(b) = self.bindings.iter().find(|b| b.chord == chord) {
@@ -220,13 +178,10 @@ impl Shortcuts {
         Ok(())
     }
 
-    /// Remove every chord of a command (before rebinding it).
     pub fn unbind(&mut self, command: &str) {
         self.bindings.retain(|b| b.command != command);
     }
 
-    /// Bind many `(command, chord)` pairs, e.g. from a config table; every
-    /// failure is collected so all problems are reported at once.
     pub fn bind_all<'a>(
         &mut self,
         pairs: impl IntoIterator<Item = (&'a str, &'a str)>,
@@ -238,7 +193,6 @@ impl Shortcuts {
             .collect()
     }
 
-    /// The command a key press triggers in `scope`.
     pub fn lookup(&self, k: &KeyPress, scope: Scope) -> Option<&str> {
         self.bindings
             .iter()
@@ -246,19 +200,23 @@ impl Shortcuts {
             .map(|b| b.command.as_str())
     }
 
-    /// Whether `command` has any chord.
+    pub fn owner_of(&self, chord: &Chord) -> Option<&str> {
+        self.bindings
+            .iter()
+            .find(|b| b.chord == *chord)
+            .map(|b| b.command.as_str())
+    }
+
     pub fn is_bound(&self, command: &str) -> bool {
         self.bindings.iter().any(|b| b.command == command)
     }
 
-    /// Whether `k` is one of `command`'s chords (any scope).
     pub fn triggers(&self, command: &str, k: &KeyPress) -> bool {
         self.bindings
             .iter()
             .any(|b| b.command == command && b.chord.matches(k))
     }
 
-    /// Chord text of a command, for menus (`"Ctrl+S"`).
     pub fn chord_for(&self, command: &str) -> Option<String> {
         self.bindings
             .iter()
