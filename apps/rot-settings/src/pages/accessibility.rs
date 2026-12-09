@@ -12,7 +12,16 @@ pub fn page() -> Page {
     Page {
         id: ID,
         title: "Accessibility",
-        keywords: &["a11y", "screen reader", "contrast", "magnify", "large text"],
+        keywords: &[
+            "a11y",
+            "screen reader",
+            "contrast",
+            "magnify",
+            "magnifier",
+            "zoom",
+            "orca",
+            "large text",
+        ],
         groups: vec![
             Group::new(
                 "Seeing",
@@ -25,6 +34,14 @@ pub fn page() -> Page {
                 ["appearance.motion", "appearance.motion_ms"]
                     .map(|p| schemas::item_of("rot", p))
                     .into(),
+            ),
+            Group::new("Screen reader", wm(&["accessibility.screen_reader"])),
+            Group::new(
+                "Magnifier",
+                wm(&[
+                    "accessibility.magnifier_step",
+                    "accessibility.magnifier_max",
+                ]),
             ),
             Group::new("Pointer", wm(&["input.cursor.size", "input.cursor.theme"])),
             Group::new(

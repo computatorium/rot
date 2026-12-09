@@ -1,6 +1,7 @@
 use crate::backends::nm::{Ap, DevKind, DevState, Device, NetState};
 use crate::live::{Feed, Op};
 use crate::model::{Group, Item, Kind, Page};
+use rot_desktop::nm::{Vpn, VpnState};
 
 pub const ID: &str = "network";
 
@@ -178,5 +179,72 @@ fn up(n: &NetState) -> Vec<Group> {
         }
         groups.push(Group::new("Wi-Fi", items));
     }
+    groups.push(Group::new("VPN", vpn_items(&n.vpns)));
     groups
+}
+
+fn vpn_items(vpns: &[Vpn]) -> Vec<Item> {
+    let mut items: Vec<Item> = vpns
+        .iter()
+        .map(|v| {
+            let (button, op) = match v.state {
+                VpnState::Off => (
+                    "Connect",
+                    Op::VpnConnect {
+                        uuid: v.uuid.clone(),
+                    },
+                ),
+                VpnState::Connecting | VpnState::On => (
+                    "Disconnect",
+                    Op::VpnDisconnect {
+                        uuid: v.uuid.clone(),
+                    },
+                ),
+            };
+            let state = match v.state {
+                VpnState::Off => "not connected",
+                VpnState::Connecting => "connecting",
+                VpnState::On => "connected",
+            };
+            Item::new(
+                format!("network.vpn.{}", v.uuid),
+                v.name.clone(),
+                Kind::Do {
+                    button: button.into(),
+                    op,
+                    extra: Some((
+                        "Remove".to_string(),
+                        Op::VpnRemove {
+                            uuid: v.uuid.clone(),
+                        },
+                    )),
+                    enabled: true,
+                },
+            )
+            .describe(format!("{} \u{b7} {state}", v.kind()))
+            .keywords(["vpn", "wireguard", "openvpn", "tunnel"])
+        })
+        .collect();
+    if items.is_empty() {
+        items.push(Item::new(
+            "network.vpn.none",
+            "VPN",
+            Kind::Value("No VPN connections are set up.".into()),
+        ));
+    }
+    items.push(
+        Item::new(
+            "network.vpn.import",
+            "Import a connection",
+            Kind::Do {
+                button: "Import\u{2026}".into(),
+                op: Op::AskVpnImport,
+                extra: None,
+                enabled: true,
+            },
+        )
+        .describe("An OpenVPN .ovpn file or a WireGuard .conf file.")
+        .keywords(["vpn", "wireguard", "openvpn", "import"]),
+    );
+    items
 }

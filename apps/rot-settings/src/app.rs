@@ -13,7 +13,7 @@ use rot_ui::{
 use crate::backends::bluez::{AgentEvent, Answer, AskKind};
 use crate::backends::bus::{self, Svc};
 use crate::backends::outputs::Cmd as OutCmd;
-use crate::backends::{audio, login, mime, outputs, users};
+use crate::backends::{alerts, audio, login, mime, outputs, users};
 use crate::bindings;
 use crate::config::Config;
 use crate::debounce::{self, Debounce};
@@ -25,7 +25,7 @@ use crate::pages::displays::{self, Applied, DisplayState, KEEP_SECONDS, Reverter
 use crate::pages::updates::NewsItem;
 use crate::pages::{
     self, Data, about, appearance, bluetooth, datetime, defaults, login as login_page, network,
-    power as power_page, sound, updates, users as users_page,
+    notifications, power as power_page, printers, region, sound, updates, users as users_page,
 };
 use crate::store::{self, Env, Layers, Target};
 use crate::sys::{self, TimerState};
@@ -134,6 +134,21 @@ fn act(op: &Op, secret: Option<&Secret>) -> Result<(), String> {
         Op::MimeDefault { .. } => mime::act(op),
         Op::UserPassword => users::change_password(),
         Op::LoginSession { .. } | Op::LoginFlag { .. } => login::act(op),
+        Op::VpnImport { path } => rot_desktop::nm::vpn_import(path),
+        Op::RegionLanguage { value } => rot_desktop::region::set_language(value),
+        Op::RegionLayout { value } => rot_desktop::region::set_layout(value),
+        Op::RegionFormat { key, value } => rot_desktop::region::set_format(key, value),
+        Op::PrinterAdd { label, uri } => rot_desktop::printers::add(label, uri),
+        Op::PrinterDefault { name } => rot_desktop::printers::set_default(name),
+        Op::PrinterTest { name } => rot_desktop::printers::test_page(name),
+        Op::PrinterRemove { name } => rot_desktop::printers::remove(name),
+        Op::JobCancel { id } => rot_desktop::printers::cancel(id),
+        Op::ClearRecent => rot_desktop::privacy::clear_recent().map_err(|e| format!("{e:#}")),
+        Op::CleanNow => rot_core::appearance::load_config()
+            .and_then(|c| rot_desktop::privacy::clean(&c.privacy))
+            .map(|_| ())
+            .map_err(|e| format!("{e:#}")),
+        Op::NotifyDnd { on } => alerts::set_dnd(*on),
 
         _ => {
             let _ = secret;
@@ -148,6 +163,7 @@ enum FormKind {
     AddUser,
     RemoveUser { user: String, uid: u32 },
     Timezone,
+    VpnImport,
 }
 
 enum Ask {
@@ -167,6 +183,9 @@ struct Started {
     mime: bool,
     users: bool,
     login: bool,
+    region: bool,
+    printers: bool,
+    alerts: bool,
 
     outputs: Option<Box<dyn Fn(OutCmd) -> bool>>,
 }
@@ -542,6 +561,21 @@ impl Settings {
                 self.started.login = true;
                 self.reload_login();
             }
+            region::ID if !self.started.region => {
+                self.started.region = true;
+                self.work(
+                    "region-read",
+                    || Update::Region(rot_desktop::region::read()),
+                );
+            }
+            printers::ID if !self.started.printers => {
+                self.started.printers = true;
+                self.reload_printers();
+            }
+            notifications::ID if !self.started.alerts => {
+                self.started.alerts = true;
+                self.reload_alerts();
+            }
             defaults::ID if !self.started.mime => {
                 self.started.mime = true;
                 self.reload_mime();
@@ -560,6 +594,19 @@ impl Settings {
 
     fn reload_users(&self) {
         self.work("users-read", || Update::Users(users::read_state()));
+    }
+
+    fn reload_printers(&self) {
+        self.work("printers-read", || {
+            Update::Printers(rot_desktop::printers::overview())
+        });
+    }
+
+    fn reload_alerts(&self) {
+        let env = self.env.clone();
+        self.work("alerts-read", move || {
+            Update::Alerts(alerts::read_state(&env))
+        });
     }
 
     fn reload_mime(&self) {
@@ -1433,6 +1480,25 @@ impl Settings {
                 self.data.login = Feed::from_result(r);
                 login_page::ID
             }
+            Update::Region(r) => {
+                self.data.region = Feed::from_result(r);
+                region::ID
+            }
+            Update::Printers(r) => {
+                self.data.printers = Feed::from_result(r);
+                printers::ID
+            }
+            Update::Found(r) => {
+                match r {
+                    Ok(found) => self.data.found = found,
+                    Err(e) => self.say(ui, &e, true),
+                }
+                printers::ID
+            }
+            Update::Alerts(r) => {
+                self.data.alerts = Feed::from_result(r);
+                notifications::ID
+            }
             Update::BtAgent(e) => {
                 self.bt_agent(ui, e);
                 return;
@@ -1549,6 +1615,18 @@ impl Settings {
         if op.is_accounts() {
             self.reload_users();
         }
+        if op.is_printer() {
+            self.reload_printers();
+        }
+        if matches!(op, Op::NotifyDnd { .. }) {
+            self.reload_alerts();
+        }
+        if op.is_region() {
+            self.work(
+                "region-read",
+                || Update::Region(rot_desktop::region::read()),
+            );
+        }
         if op.is_login() {
             self.login_busy = false;
             self.reload_login();
@@ -1610,6 +1688,18 @@ impl Settings {
             Op::OutApply => self.apply_displays(ui),
             Op::OutSave => self.save_displays(ui),
             Op::WifiConnect { .. } => self.connect(ui, op),
+            Op::AskVpnImport => self.ask(ui, FormKind::VpnImport),
+            Op::PrinterScan => {
+                let known = match &self.data.printers {
+                    Feed::Up(o) => o.printers.clone(),
+                    _ => Vec::new(),
+                };
+                self.say(ui, "Searching for printers\u{2026}", false);
+                self.work("printers-scan", move || {
+                    Update::Found(rot_desktop::printers::discover(&known))
+                });
+            }
+            Op::NotifyMute { app, on } => self.mute_app(ui, app, on),
             Op::AskFullName { user } => self.ask(ui, FormKind::FullName { user }),
             Op::AskAddUser => self.ask(ui, FormKind::AddUser),
             Op::AskRemoveUser { user, uid } => self.ask(ui, FormKind::RemoveUser { user, uid }),
@@ -1625,6 +1715,38 @@ impl Settings {
             }
             _ => self.act_async(ui, op, None),
         }
+    }
+
+    fn mute_app(&mut self, ui: &mut Ui, app: String, on: bool) {
+        let Some(target) = alerts::shell_target() else {
+            return;
+        };
+        let mut muted = match &self.data.alerts {
+            Feed::Up(s) => s.muted.clone(),
+            _ => Vec::new(),
+        };
+        muted.retain(|m| *m != app);
+        if on {
+            muted.push(app);
+        }
+        if let Feed::Up(s) = &mut self.data.alerts {
+            s.muted.clone_from(&muted);
+        }
+        let value = toml::Value::Array(muted.into_iter().map(toml::Value::String).collect());
+        let env = self.env.clone();
+        self.spawn(ui, move || {
+            let _files = store::FILES.lock();
+            let result = store::write(&env, target, alerts::MUTED_KEY, &value);
+            Msg::Written {
+                target,
+                label: "Muted applications".into(),
+                layers: matches!(result, Ok(true)).then(|| store::load_all(&env)),
+                result,
+                refresh_on_err: true,
+                refresh_on_same: false,
+                same_note: None,
+            }
+        });
     }
 
     fn connect(&mut self, ui: &mut Ui, op: Op) {
@@ -1653,6 +1775,12 @@ impl Settings {
                 "A standard account with a home directory and no password yet.".into(),
                 &[("user", "User name (lowercase)"), ("full", "Full name")],
                 "Add user",
+            ),
+            FormKind::VpnImport => dialogs::form(
+                "Import a VPN connection",
+                "The full path to an OpenVPN .ovpn file or a WireGuard .conf file.".into(),
+                &[("path", "File")],
+                "Import",
             ),
             FormKind::Timezone => dialogs::form(
                 "Change time zone",
@@ -1693,6 +1821,12 @@ impl Settings {
                     return self.say(ui, &e, true);
                 }
                 Op::UserAdd { user, full }
+            }
+            FormKind::VpnImport => {
+                if !r.is(dialogs::CONNECT) {
+                    return;
+                }
+                Op::VpnImport { path: text("path") }
             }
             FormKind::Timezone => {
                 if !r.is(dialogs::CONNECT) {

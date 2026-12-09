@@ -9,13 +9,18 @@ pub mod keyboard;
 pub mod login;
 pub mod mouse;
 pub mod network;
+pub mod nightlight;
 pub mod notifications;
 pub mod power;
+pub mod printers;
+pub mod privacy;
+pub mod region;
 pub mod sound;
 pub mod updates;
 pub mod users;
 pub mod windows;
 
+use crate::backends::alerts::AlertState;
 use crate::backends::audio::AudioState;
 use crate::backends::bluez::BtState;
 use crate::backends::login::LoginState;
@@ -48,6 +53,10 @@ pub struct Data {
 
     pub accounts: Option<bool>,
     pub login: Feed<LoginState>,
+    pub region: Feed<rot_desktop::region::Region>,
+    pub printers: Feed<rot_desktop::printers::Overview>,
+    pub found: Vec<rot_desktop::printers::Found>,
+    pub alerts: Feed<AlertState>,
 }
 
 pub fn build_all(env: &Env, data: &Data) -> Vec<Page> {
@@ -59,9 +68,13 @@ pub fn build_all(env: &Env, data: &Data) -> Vec<Page> {
         bluetooth::page(&data.bt),
         power::page(&data.profiles, &data.battery),
         windows::page(),
-        notifications::page(),
+        nightlight::page(),
+        notifications::page(&data.alerts),
         accessibility::page(),
         keyboard::page(),
+        region::page(&data.region),
+        printers::page(&data.printers, &data.found),
+        privacy::page(),
         mouse::page(),
         defaults::page(&data.mime),
         datetime::page(data),

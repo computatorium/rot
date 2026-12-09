@@ -1,3 +1,4 @@
+pub mod alerts;
 pub mod audio;
 pub mod bluez;
 pub mod bus;
