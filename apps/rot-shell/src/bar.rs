@@ -7,9 +7,9 @@ use rot_ui::{
 
 use crate::config::{self, Module};
 use crate::modules::{self, Level, TagState};
-use crate::proto::{Protos, TaskWin};
+use crate::proto::Protos;
 use crate::shell::Model;
-use crate::sys::{BatteryState, NetState};
+use crate::sys::{BatteryState, NetState, VpnState};
 use crate::target::Target;
 use crate::tray::{self, Item, Status};
 
@@ -261,7 +261,9 @@ impl Tray {
 
 struct TaskButton {
     id: Id<Button>,
-    title: String,
+    label: String,
+    windows: Vec<usize>,
+    lead: usize,
     look: LookOverride,
 }
 
@@ -271,32 +273,36 @@ struct Tasks {
 }
 
 impl Tasks {
-    fn sync(&mut self, ui: &mut Ui, colors: &Roles, wins: &[TaskWin]) {
-        let same = self.buttons.len() == wins.len()
+    fn sync(&mut self, ui: &mut Ui, colors: &Roles, groups: &[modules::TaskGroup]) {
+        let same = self.buttons.len() == groups.len()
             && self
                 .buttons
                 .iter()
-                .zip(wins)
-                .all(|(b, w)| b.title == w.title);
+                .zip(groups)
+                .all(|(b, g)| b.label == g.label);
         if !same {
             for b in self.buttons.drain(..) {
                 ui.remove(b.id);
             }
-            for w in wins {
+            for g in groups {
                 let id = ui.add(
                     self.area,
-                    Button::new(w.title.clone()).style(ButtonStyle::Compact),
+                    Button::new(g.label.clone()).style(ButtonStyle::Compact),
                     Layout::default().shrink(1.0),
                 );
                 self.buttons.push(TaskButton {
                     id,
-                    title: w.title.clone(),
+                    label: g.label.clone(),
+                    windows: Vec::new(),
+                    lead: 0,
                     look: LookOverride::default(),
                 });
             }
         }
-        for (b, w) in self.buttons.iter_mut().zip(wins) {
-            let look = if w.active && !w.minimized {
+        for (b, g) in self.buttons.iter_mut().zip(groups) {
+            b.windows.clone_from(&g.windows);
+            b.lead = g.lead;
+            let look = if g.active && !g.minimized {
                 fill(colors.selection, colors.selection_text)
             } else {
                 LookOverride::default()
@@ -454,7 +460,7 @@ impl Bar {
         }
         if let Some(tasks) = &mut self.tasks {
             let wins = d.output.map_or(&[][..], |o| d.protos.windows(o));
-            tasks.sync(ui, &colors, wins);
+            tasks.sync(ui, &colors, &modules::task_groups(wins));
         }
         if let Some(t) = &mut self.title {
             let title = d
@@ -494,13 +500,18 @@ impl Bar {
             t.set(ui, &colors, text.as_deref(), tone, Level::Normal);
         }
         if let Some(t) = &mut self.network {
-            let (text, tone) = match &m.net {
+            let (link, tone) = match &m.net.link {
                 NetState::Unavailable => (None, Tone::Normal),
                 NetState::Offline => (Some("offline".to_string()), Tone::Muted),
                 NetState::Wired => (Some("wired".to_string()), Tone::Normal),
                 NetState::Wifi(s) => (Some(format!("wifi {s}%")), Tone::Normal),
                 NetState::Other(n) => (Some(n.clone()), Tone::Normal),
             };
+            let text = link.map(|l| match m.net.vpn {
+                Some(VpnState::On) => format!("{l} vpn"),
+                Some(VpnState::Connecting) => format!("{l} vpn..."),
+                _ => l,
+            });
             t.set(ui, &colors, text.as_deref(), tone, Level::Normal);
         }
         if let Some(t) = &mut self.brightness {
@@ -560,11 +571,16 @@ impl Bar {
         }
     }
 
-    pub fn task_at(&self, ui: &Ui, x: f32, y: f32) -> Option<usize> {
-        self.tasks.as_ref()?.buttons.iter().position(|b| {
-            ui.bounds(b.id)
-                .is_some_and(|r| x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1)
-        })
+    pub fn lead_at(&self, ui: &Ui, x: f32, y: f32) -> Option<usize> {
+        self.tasks
+            .as_ref()?
+            .buttons
+            .iter()
+            .find(|b| {
+                ui.bounds(b.id)
+                    .is_some_and(|r| x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1)
+            })
+            .map(|b| b.lead)
     }
 
     pub fn tag_of(&self, w: WidgetId) -> Option<usize> {
@@ -576,12 +592,13 @@ impl Bar {
             .map(|b| b.index)
     }
 
-    pub fn task_of(&self, w: WidgetId) -> Option<usize> {
+    pub fn task_windows(&self, w: WidgetId) -> Option<&[usize]> {
         self.tasks
             .as_ref()?
             .buttons
             .iter()
-            .position(|b| b.id.id() == w)
+            .find(|b| b.id.id() == w)
+            .map(|b| b.windows.as_slice())
     }
 
     pub fn is_launcher(&self, w: WidgetId) -> bool {

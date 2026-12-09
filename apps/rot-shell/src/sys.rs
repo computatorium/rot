@@ -23,15 +23,33 @@ pub enum NetState {
     Other(String),
 }
 
-impl From<Option<nm::Primary>> for NetState {
-    fn from(p: Option<nm::Primary>) -> NetState {
-        match p {
-            None => NetState::Unavailable,
-            Some(nm::Primary::Offline) => NetState::Offline,
-            Some(nm::Primary::Wired) => NetState::Wired,
-            Some(nm::Primary::Wifi(s)) => NetState::Wifi(s),
-            Some(nm::Primary::Other(n)) => NetState::Other(n),
-        }
+pub use rot_desktop::nm::VpnState;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Net {
+    pub link: NetState,
+    pub vpn: Option<VpnState>,
+}
+
+impl Net {
+    pub const UNAVAILABLE: Net = Net {
+        link: NetState::Unavailable,
+        vpn: None,
+    };
+}
+
+impl From<Option<nm::Status>> for Net {
+    fn from(s: Option<nm::Status>) -> Net {
+        let Some(s) = s else {
+            return Net::UNAVAILABLE;
+        };
+        let link = match s.primary {
+            nm::Primary::Offline => NetState::Offline,
+            nm::Primary::Wired => NetState::Wired,
+            nm::Primary::Wifi(s) => NetState::Wifi(s),
+            nm::Primary::Other(n) => NetState::Other(n),
+        };
+        Net { link, vpn: s.vpn }
     }
 }
 
@@ -45,7 +63,7 @@ pub async fn battery(conn: &Connection, tx: &Tx) -> Result<(), String> {
 }
 
 pub async fn network(conn: &Connection, tx: &Tx) -> Result<(), String> {
-    nm::watch_primary(conn, PROGRAM, "network module", |p| {
+    nm::watch_status(conn, PROGRAM, "network module", |p| {
         tx.send(Msg::Network(p.into()))
     })
     .await

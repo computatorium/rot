@@ -4,6 +4,7 @@ use jiff::Zoned;
 use rot_core::locale;
 
 use crate::config;
+use crate::proto::TaskWin;
 use crate::sys::{Battery, BatteryState};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -109,4 +110,52 @@ pub fn next_wake(secs: u64, nanos: u32, seconds: bool) -> Duration {
 
 pub fn clock_text(fmt: &str, at: &Zoned) -> String {
     locale::strftime(at, fmt)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskGroup {
+    pub label: String,
+    pub windows: Vec<usize>,
+    pub lead: usize,
+    pub active: bool,
+    pub minimized: bool,
+}
+
+pub fn task_groups(wins: &[TaskWin]) -> Vec<TaskGroup> {
+    let mut groups: Vec<(&str, Vec<usize>)> = Vec::new();
+    for (i, w) in wins.iter().enumerate() {
+        match groups
+            .iter_mut()
+            .find(|(id, _)| !id.is_empty() && *id == w.app_id)
+        {
+            Some((_, members)) => members.push(i),
+            None => groups.push((w.app_id.as_str(), vec![i])),
+        }
+    }
+    groups
+        .into_iter()
+        .filter_map(|(_, windows)| {
+            let shown = windows
+                .iter()
+                .copied()
+                .find(|i| wins.get(*i).is_some_and(|w| w.active && !w.minimized));
+            let lead = shown.or_else(|| windows.first().copied())?;
+            let title = &wins.get(lead)?.title;
+            let label = if windows.len() > 1 {
+                format!("{title} ({})", windows.len())
+            } else {
+                title.clone()
+            };
+            let minimized = windows
+                .iter()
+                .all(|i| wins.get(*i).is_none_or(|w| w.minimized));
+            Some(TaskGroup {
+                label,
+                windows,
+                lead,
+                active: shown.is_some(),
+                minimized,
+            })
+        })
+        .collect()
 }

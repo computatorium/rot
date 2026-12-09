@@ -65,12 +65,12 @@ pub async fn ap_strength(conn: &Connection, device: &str) -> zbus::Result<Option
         .map(|s| s.min(100)))
 }
 
-pub async fn primary(conn: &Connection) -> zbus::Result<Primary> {
-    let nm = proxy(conn, NM_PATH, I_NM).await?;
-    let Some(path) = object(nm.get_property("PrimaryConnection").await?) else {
-        return Ok(Primary::Offline);
-    };
-    let active = proxy(conn, &path, I_ACTIVE).await?;
+fn is_vpn_type(ty: &str) -> bool {
+    ty == "vpn" || ty == "wireguard"
+}
+
+async fn describe(conn: &Connection, path: &str) -> zbus::Result<Primary> {
+    let active = proxy(conn, path, I_ACTIVE).await?;
     let ty: String = active.get_property("Type").await?;
     Ok(match ty.as_str() {
         "802-3-ethernet" => Primary::Wired,
@@ -94,11 +94,56 @@ pub async fn primary(conn: &Connection) -> zbus::Result<Primary> {
     })
 }
 
-pub async fn watch_primary(
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Status {
+    pub primary: Primary,
+    pub vpn: Option<VpnState>,
+}
+
+pub async fn status(conn: &Connection) -> zbus::Result<Status> {
+    let nm = proxy(conn, NM_PATH, I_NM).await?;
+    let actives: Vec<OwnedObjectPath> = nm.get_property("ActiveConnections").await?;
+    let mut vpn = None;
+    let mut carrier: Option<(String, String)> = None;
+    for p in &actives {
+        let a = proxy(conn, p.as_str(), I_ACTIVE).await?;
+        let (Ok(ty), Ok(state)) = (
+            a.get_property::<String>("Type").await,
+            a.get_property::<u32>("State").await,
+        ) else {
+            continue;
+        };
+        if is_vpn_type(&ty) {
+            vpn = match (vpn, state) {
+                (Some(VpnState::On), _) | (_, ACTIVATED) => Some(VpnState::On),
+                (_, ACTIVATING) => Some(VpnState::Connecting),
+                (other, _) => other,
+            };
+        } else if state == ACTIVATED && carrier.as_ref().is_none_or(|c| c.1 != "802-3-ethernet") {
+            carrier = Some((p.to_string(), ty));
+        }
+    }
+    let primary = match object(nm.get_property("PrimaryConnection").await?) {
+        None => Primary::Offline,
+        Some(path) => {
+            let ty: String = proxy(conn, &path, I_ACTIVE)
+                .await?
+                .get_property("Type")
+                .await?;
+            match carrier {
+                Some((under, _)) if is_vpn_type(&ty) => describe(conn, &under).await?,
+                _ => describe(conn, &path).await?,
+            }
+        }
+    };
+    Ok(Status { primary, vpn })
+}
+
+pub async fn watch_status(
     conn: &Connection,
     program: &'static str,
     label: &'static str,
-    send: impl Fn(Option<Primary>) -> bool,
+    send: impl Fn(Option<Status>) -> bool,
 ) -> Result<(), String> {
     let mut rep = Reporter::new(program, label);
     watch(
@@ -106,7 +151,7 @@ pub async fn watch_primary(
         &mut rep,
         NM,
         vec![rule(true)?],
-        async |c: &Connection| primary(c).await.map_err(|e| e.to_string()),
+        async |c: &Connection| status(c).await.map_err(|e| e.to_string()),
         send,
     )
     .await

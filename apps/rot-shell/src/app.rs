@@ -788,10 +788,10 @@ impl Shell {
                 (b.bar.tag_of(w), key.as_deref(), &self.proto)
             {
                 p.activate(key, index);
-            } else if let (Some(index), Some(key), Some(p)) =
-                (b.bar.task_of(w), key.as_deref(), &self.proto)
+            } else if let (Some(windows), Some(key), Some(p)) =
+                (b.bar.task_windows(w), key.as_deref(), &self.proto)
             {
-                p.toggle_window(key, index, host.wire().seat().as_ref());
+                p.task_click(key, windows, host.wire().seat().as_ref());
             }
         }
     }
@@ -885,7 +885,7 @@ impl Shell {
             return;
         };
         let Some(ui) = host.ui(surface) else { return };
-        let index = self.bar_of(surface).and_then(|b| b.bar.task_at(ui, x, y));
+        let index = self.bar_of(surface).and_then(|b| b.bar.lead_at(ui, x, y));
         if let (Some(i), Some(p)) = (index, &self.proto) {
             p.close_window(&key, i);
         }

@@ -43,6 +43,7 @@ pub struct Group {
 pub struct Top {
     pub handle: ZwlrForeignToplevelHandleV1,
     pub title: String,
+    pub app_id: String,
     pub activated: bool,
     pub minimized: bool,
     pub outputs: Vec<WlOutput>,
@@ -122,6 +123,7 @@ impl Live {
                         .into_iter()
                         .map(|t| TaskWin {
                             title: t.title.clone(),
+                            app_id: t.app_id.clone(),
                             active: t.activated,
                             minimized: t.minimized,
                         })
@@ -175,17 +177,24 @@ impl Tracker {
         Some(me)
     }
 
-    pub fn toggle_window(&self, output: &str, index: usize, seat: Option<&WlSeat>) {
+    pub fn task_click(&self, output: &str, windows: &[usize], seat: Option<&WlSeat>) {
         let l = self.0.borrow();
         let Some(o) = l.keys.iter().find(|(_, k)| k == output).map(|(o, _)| o) else {
             return;
         };
-        let Some(t) = l.output_tops(o).into_iter().nth(index) else {
-            return;
+        let tops = l.output_tops(o);
+        let shown = |i: &usize| tops.get(*i).is_some_and(|t| t.activated && !t.minimized);
+        let target = match windows.iter().position(shown) {
+            Some(_) if windows.len() == 1 => {
+                if let Some(t) = windows.first().and_then(|i| tops.get(*i)) {
+                    t.handle.set_minimized();
+                }
+                return;
+            }
+            Some(c) => windows.get((c + 1) % windows.len()),
+            None => windows.first(),
         };
-        if t.activated && !t.minimized {
-            t.handle.set_minimized();
-        } else if let Some(seat) = seat {
+        if let (Some(t), Some(seat)) = (target.and_then(|i| tops.get(*i)), seat) {
             t.handle.unset_minimized();
             t.handle.activate(seat);
         }
@@ -361,6 +370,7 @@ impl Dispatch2<ZwlrForeignToplevelManagerV1, WlState> for TopMgrData {
             top_mgr::Event::Toplevel { toplevel } => p.tops.push(Top {
                 handle: toplevel,
                 title: String::new(),
+                app_id: String::new(),
                 activated: false,
                 minimized: false,
                 outputs: vec![],
@@ -400,6 +410,7 @@ impl Dispatch2<ZwlrForeignToplevelHandleV1, WlState> for TopData {
         };
         match e {
             top::Event::Title { title } => t.title = title,
+            top::Event::AppId { app_id } => t.app_id = app_id,
             top::Event::OutputEnter { output } => t.outputs.push(output),
             top::Event::OutputLeave { output } => t.outputs.retain(|o| o != &output),
             top::Event::State { state } => {
@@ -434,6 +445,7 @@ pub struct OutputView {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaskWin {
     pub title: String,
+    pub app_id: String,
     pub active: bool,
     pub minimized: bool,
 }

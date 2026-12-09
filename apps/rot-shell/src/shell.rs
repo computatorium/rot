@@ -1,6 +1,6 @@
 use crate::config::{Config, Module};
 use crate::notify::{Queue, QueueConfig};
-use crate::sys::{Backlight, Battery, NetState, Track, Vol};
+use crate::sys::{Backlight, Battery, Net, Track, Vol};
 use crate::tray::Item;
 use crate::wmlink::Layouts;
 
@@ -9,7 +9,7 @@ pub struct Model {
     pub queue: Queue,
     pub battery: Option<Battery>,
     pub volume: Option<Vol>,
-    pub net: NetState,
+    pub net: Net,
     pub clock_text: String,
     pub tray: Vec<Item>,
     pub brightness: Option<Backlight>,
@@ -40,7 +40,7 @@ impl Model {
             cfg,
             battery: None,
             volume: None,
-            net: NetState::Unavailable,
+            net: Net::UNAVAILABLE,
             clock_text: String::new(),
             tray: Vec::new(),
             brightness: None,

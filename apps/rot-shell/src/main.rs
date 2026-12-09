@@ -23,7 +23,7 @@ use serde_json::json;
 
 pub enum Msg {
     Battery(Option<sys::Battery>),
-    Network(sys::NetState),
+    Network(sys::Net),
     Volume(Option<sys::Vol>),
     Notify(Box<notify::Incoming>),
     CloseNotification(u32),
