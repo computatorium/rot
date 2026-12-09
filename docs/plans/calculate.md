@@ -2,8 +2,8 @@
 
 A calculator scratchpad with units on the Numbat engine. Parity:
 Qalculate! (expressions, units, currencies, bases, history) / Numbat
-(scratchpad) / GNOME Calculator (keypad). Needs: G3 split pane, G5 TextArea
-(annotations, custom Highlighter), G13 FileDialog (open/save sheets); S9 trash.
+(scratchpad) / GNOME Calculator (keypad). Uses: `SplitPane`, `List`, `TextArea` (`set_annotations`, a custom
+`Highlighter`, Editor's commands), `FileDialog`; `rot_desktop::trash`.
 
 ## Features
 
@@ -46,7 +46,7 @@ Qalculate! (expressions, units, currencies, bases, history) / Numbat
 
 ```
 src/main.rs       argv: [EXPR] prints the result and exits (CLI mode, exit 1 on error), else window
-src/config.rs     calculate.toml, KEYS
+src/config.rs     SCHEMA (data/calculate.schema.toml), semantics()
 src/app.rs        Calculate: sheets list, TextArea, keypad, status, dialogs
 src/engine.rs     Engine { ctx: numbat::Context } built once with the prelude; evaluate(sheet text)
                   → Vec<LineResult { line, Ok(String) | Err(String) }>; evaluation runs on a worker
@@ -54,21 +54,25 @@ src/engine.rs     Engine { ctx: numbat::Context } built once with the prelude; e
                   statement split = Numbat's parser over the whole text, mapped back to lines
 src/highlight.rs  impl rot_ui::Highlighter: Numbat tokens (numbers, units, identifiers,
                   operators, comments, strings) → SynRole; no state across lines needed
-src/rates.rs      ECB fetch + cache + age
-src/sheets.rs     sheet files: list, load, save (atomic), rename, delete (to Trash, S9)
+src/rates.rs      ECB fetch (ureq on `Waker::spawn_job`) + cache (`atomic_write`) + age
+src/sheets.rs     sheet files: list, load, save (atomic), rename, delete (to Trash, `rot_desktop::trash`)
 src/units.rs      UnitModel (TableModel) for the Units dialog
 ```
 
 ## Widgets
 
 Root column: `MenuBar` · `SplitPane`(sheets `List` | column(`TextArea`
-(G5: mono, line numbers off, wrap on, `set_annotations`, highlighter) ·
+(mono, line numbers off, wrap on, `set_annotations`, highlighter) ·
 keypad `Container` grid, hidden by default)) · `StatusBar` fields `rates`
 (e.g. "EUR rates 2026-12-08"), `mode`. Units dialog: `SearchField` +
-`Table`. Preferences: `SpinBox` digits, `ComboBox` keypad kind,
-`Switch` currency fetch.
+`Table`. Preferences: generated from the schema.
 
-## Config (`calculate.toml`)
+## Configuration (`data/calculate.schema.toml`)
+
+The keys and defaults below go into the schema file. Give each key its type,
+its range or choices (as the comments say), a label, help text and a group.
+Each `[keys]` line becomes a `[[command]]` with that default chord. Several
+chords are written `A|B`, and `""` unbinds a standard command.
 
 ```toml
 schema = 1

@@ -2,8 +2,9 @@
 
 Font manager and character map. Parity: Font Manager (browse, preview,
 compare, install, enable/disable) + GNOME Characters / gucharmap (glyph
-grid, search by name, copy). Needs: G3 split pane, G7 Canvas (glyph
-grid), G13 FileDialog, G14 drop target; S1 watch, S7 rot-text fonts, S9 trash.
+grid, search by name, copy). Uses: `SplitPane`, `Table`, `Canvas` (glyph grid), `FileDialog`, drop
+target; `rot_core::watch`, rot-text font enumeration (`TextSystem::families`,
+`add_font_file`, `reload_fonts`, `features`), `rot_desktop::trash`.
 
 ## Features
 
@@ -15,14 +16,14 @@ grid), G13 FileDialog, G14 drop target; S1 watch, S7 rot-text fonts, S9 trash.
 - Preview pane: sample text `TextInput` (default pangram per script of
   the locale), size `Slider` 8–144 with `SpinBox`, style `ComboBox` (faces
   of the family), modes: Waterfall (sizes 8…72), Paragraph (lorem in the
-  family's best-covered script), Single (user text). Uses S7
+  family's best-covered script), Single (user text). Uses rot-text
   `TextStyle::family/weight/italic`.
 - Details tab: per face: full name, PostScript name, version, designer,
   vendor, license text + URL (name table), file path(s), format, glyph
   count, supported scripts/Unicode blocks (cmap coverage), OpenType
   features list (GSUB/GPOS feature tags) with toggles applied to the
-  preview (S7 `features`).
-- Characters tab (character map) for the selected face: G7 `Canvas` glyph
+  preview (rot-text `features`).
+- Characters tab (character map) for the selected face: `Canvas` glyph
   grid of the face's cmap (virtualized; cells at `fonts.cell_px`), block
   `ComboBox` to jump, search by name/code point (`U+00E9`, `e acute`,
   literal char) via `unicode_names2`; selected glyph detail: big glyph,
@@ -33,9 +34,9 @@ grid), G13 FileDialog, G14 drop target; S1 watch, S7 rot-text fonts, S9 trash.
   row renders the same sample.
 - Install: File › Install fonts (FileDialog, multi; `.ttf .otf .ttc
   .otc`; web fonts `.woff/.woff2` are refused with that reason) or drop
-  files: preview the file first (S7 `add_font_file`), then copy to `~/.local/share/fonts/
-  <Family>/`, run `fc-cache -f ~/.local/share/fonts` on a worker, S7
-  `reload_fonts`. Remove (user fonts only, confirm, move to Trash S9).
+  files: preview the file first (rot-text `add_font_file`), then copy to `~/.local/share/fonts/
+  <Family>/`, run `fc-cache -f ~/.local/share/fonts` on a worker, rot-text
+  `reload_fonts`. Remove (user fonts only, confirm, move to Trash through `rot_desktop::trash`).
   System fonts: "Installed by package <pkg>" (`pacman -Qo path`), with a
   Software cross-link (`rot-software --search <pkg>` via launch).
 - Enable/disable (user scope): writes `~/.config/fontconfig/conf.d/
@@ -43,7 +44,7 @@ grid), G13 FileDialog, G14 drop target; S1 watch, S7 rot-text fonts, S9 trash.
   disabled families' files (whole file regenerated atomically from
   `fonts.toml` `disabled`), then `fc-cache`. Disabled families stay
   listed under Disabled.
-- Live updates: S1 watch on font directories (user + `/usr/share/fonts`)
+- Live updates: `rot_core::watch` on font directories (user + `/usr/share/fonts`)
   refreshes the list after pacman installs.
 
 Allowed gaps: `fonts-google` (online catalogs), `fonts-variable-axes`
@@ -53,8 +54,8 @@ Allowed gaps: `fonts-google` (online catalogs), `fonts-variable-axes`
 
 ```
 src/main.rs     argv: [FONT_FILE] (preview + install offer) | --help
-src/config.rs   fonts.toml (disabled list, preview prefs), KEYS
-src/catalog.rs  families from S7 TextSystem::families + per-face metadata (ttf-parser), cached by
+src/config.rs   SCHEMA (data/fonts.schema.toml), semantics()
+src/catalog.rs  families from rot-text TextSystem::families + per-face metadata (ttf-parser), cached by
                 (path, mtime) in ~/.local/state/rot/fonts/faces.json
 src/meta.rs     name/OS2/post/cmap/feature parsing with ttf-parser (pure, fixture tests)
 src/charmap.rs  CanvasDelegate for the glyph grid; block ranges from unicode-blocks crate
@@ -68,9 +69,14 @@ src/app.rs      Fonts: views, commands, dialogs
 `SplitPane`(families `Table` | `Tabs`[Preview, Details, Characters]) ·
 `StatusBar` (family count, fc-cache progress via `set_progress`). Preview
 rows are `Label`s with per-instance `LookOverride` font family set from
-S7 (one canonical way: `LookOverride::font(TextStyle)`; see gaps S7).
+rot-text (one canonical way: `LookOverride::font(TextStyle)`).
 
-## Config (`fonts.toml`)
+## Configuration (`data/fonts.schema.toml`)
+
+The keys and defaults below go into the schema file. Give each key its type,
+its range or choices (as the comments say), a label, help text and a group.
+Each `[keys]` line becomes a `[[command]]` with that default chord. Several
+chords are written `A|B`, and `""` unbinds a standard command.
 
 ```toml
 schema = 1

@@ -1,8 +1,8 @@
 # Rot Color (`apps/rot-color`)
 
 Colour picker, converter and palette keeper. Parity: GNOME Color Picker
-(Eyedropper) / gpick / KColorChooser. Needs: G3 split pane, G12 ColorPicker/ColorButton,
-G13 FileDialog, G15 thumbnails (swatch grids); S8 colour spaces.
+(Eyedropper) / gpick / KColorChooser. Uses: `SplitPane`, `ColorPicker`/`ColorButton`, `FileDialog`, `Table` +
+`TableModel::thumbnail` (swatches); `rot_theme::Rgba` colour spaces.
 
 ## Features
 
@@ -11,13 +11,13 @@ G13 FileDialog, G15 thumbnails (swatch grids); S8 colour spaces.
   output can be picked, the window included), then `grim -g "X,Y 1x1"
   -t ppm -` returns the pixel (binary P6, 8-bit). Esc in slurp (exit 1)
   cancels with no change.
-- Editor: G12 `ColorPicker` (saturation/value square, hue strip, alpha
+- Editor: `ColorPicker` (saturation/value square, hue strip, alpha
   strip, hex field, numeric fields) for the current colour.
 - Formats panel: HEX (`#rrggbb[aa]`), `rgb()`, `hsl()`, `hsv`,
   `oklch()`, `lab()`, CMYK (naive, labelled so), nearest CSS named
   colour with ΔE (OKLab distance); each row a `Label` + Copy `Button`;
   click on the value copies; the preferred format (`color.format`) is
-  what Ctrl+C copies. Paste (Ctrl+V) parses any of these forms (S8
+  what Ctrl+C copies. Paste (Ctrl+V) parses any of these forms (`rot_theme::Rgba`
   `Rgba::parse_css`).
 - History: last `color.history` picks/edits as a swatch strip
   (`IconGrid` with solid-colour thumbnails), click restores.
@@ -42,9 +42,9 @@ G13 FileDialog, G15 thumbnails (swatch grids); S8 colour spaces.
 
 ```
 src/main.rs      argv: [COLOR] | pick [--format F] | --help
-src/config.rs    color.toml, KEYS
+src/config.rs    SCHEMA (data/color.schema.toml), semantics()
 src/pick.rs      slurp/grim via Cmd, P6 parse (pure, tested)
-src/formats.rs   format rows built on S8 conversions; CSS names table (148 entries) + nearest
+src/formats.rs   format rows built on `rot_theme::Rgba` conversions; CSS names table (148 entries) + nearest
 src/gpl.rs       GIMP palette read/write (pure, tested on fixtures)
 src/palettes.rs  palette files: list/load/save (atomic)/delete; history in state.toml (bounded)
 src/derive.rs    tints, shades, harmonies (OKLCH)
@@ -59,9 +59,14 @@ grid(3) of `Label`/`Label`/`Button` · `Tabs`[Palette `IconGrid`, Derived
 (rows of `IconGrid`), Contrast (`ColorButton`, `Label`s)] · history
 `IconGrid`)) · `StatusBar`. Swatch images: `Image::from_rgba` of a solid
 24×24 (logical, made at the window scale) square with a 1 px separator
-edge, served by `TableModel::thumbnail` (G15).
+edge, served by `TableModel::thumbnail`.
 
-## Config (`color.toml`)
+## Configuration (`data/color.schema.toml`)
+
+The keys and defaults below go into the schema file. Give each key its type,
+its range or choices (as the comments say), a label, help text and a group.
+Each `[keys]` line becomes a `[[command]]` with that default chord. Several
+chords are written `A|B`, and `""` unbinds a standard command.
 
 ```toml
 schema = 1
@@ -89,7 +94,7 @@ versions have their own names so text fields keep Ctrl+C/V.)
 
 ## Dependencies
 
-Crates: none beyond the base set (colour maths in S8, GPL parsing local).
+Crates: none beyond the base set (colour maths in `rot_theme::Rgba`, GPL parsing local).
 Tools: `slurp`, `grim`. Arch `depends`: base set + `grim`, `slurp`.
 
 ## Packaging and catalog

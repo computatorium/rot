@@ -1,9 +1,10 @@
 # Rot Media (`apps/rot-media`)
 
 Video and music player on libmpv. Parity: Celluloid / Haruna (video),
-Elisa (music library). Needs from `rot-ui-gaps.md`: G1 window requests,
-G2 overlay layout, G3 split pane, G9 VideoSurface, G13 FileDialog, G14 drop
-target, G15 thumbnails, G16 slider marks; S1 watch, S5 thumbs.
+Elisa (music library). Uses: `Ui::set_fullscreen`/`inhibit_idle`, `Layout::overlay()`,
+`SplitPane`, `SidebarStack`, `VideoSurface`, `FileDialog`, drop target,
+`IconGrid` + `TableModel::thumbnail`, `Slider::marks`; `rot-codec` (covers),
+`rot_core::watch`, `rot_desktop::{thumbs, abus}`.
 
 ## Features
 
@@ -42,18 +43,20 @@ Allowed gaps: `media-seek-preview` (thumbnail on seek-bar hover),
 
 ```
 src/main.rs      argv (files/URLs, --help), run()
-src/config.rs    media.toml, KEYS
+src/config.rs    SCHEMA (data/media.schema.toml), semantics()
 src/app.rs       Media: build, command(), event(), message()
 src/player.rs    Player: libmpv2 handle; property observers → PlayerEvent on a thread
                  (wait_event loop) → Waker; typed commands (load, seek, set_prop, cycle)
 src/video.rs     EGL on the VideoSurface: khronos-egl display/context, wayland-egl window,
                  libmpv2 render context (OpenGL, get_proc_address = eglGetProcAddress,
-                 MPV_RENDER_PARAM_WL_DISPLAY for VA-API interop); render on UI thread when
-                 mpv's update callback fires (callback → waker.send_latest("frame"))
+                 MPV_RENDER_PARAM_WL_DISPLAY for VA-API interop); render on one dedicated
+                 render thread that owns the EGL context (mpv's update callback wakes it;
+                 the UI thread never waits for GL)
 src/queue.rs     Queue model (TableModel), shuffle order, m3u read/write
-src/library.rs   scan (walkdir) + lofty tags → Track index; cover extraction (embedded,
-                 then cover.jpg/folder.jpg); index cache library.json; S1 watch for changes
-src/mpris.rs     zbus (async-io) server on one worker thread; commands → Waker
+src/library.rs   scan (walkdir) + lofty tags → Track index on a worker; covers (embedded,
+                 then cover.jpg/folder.jpg) through rot_codec::thumbnail; index cache library.json; `rot_core::watch` for changes
+src/mpris.rs     MPRIS server on rot_desktop::abus (one worker thread, executor-less connection,
+                 backoff); commands → Waker
 src/menus.rs     menu bar construction and dynamic track/chapter menus (MenuBar::menu_mut)
 ```
 
@@ -69,7 +72,12 @@ fullscreen, the transport row anchored bottom; for audio a cover
 the video: `Ui::open_menu_at`. Dialogs: `FileDialog`, Open URL
 (`DialogSpec::text_field`), Equalizer (custom body of `Slider`s).
 
-## Config (`media.toml`)
+## Configuration (`data/media.schema.toml`)
+
+The keys and defaults below go into the schema file. Give each key its type,
+its range or choices (as the comments say), a label, help text and a group.
+Each `[keys]` line becomes a `[[command]]` with that default chord. Several
+chords are written `A|B`, and `""` unbinds a standard command.
 
 ```toml
 schema = 1
@@ -104,7 +112,7 @@ folders = []            # [] = $XDG_MUSIC_DIR
   (`send_latest`).
 - Library index: `~/.local/state/rot/media/library.json` (path, mtime,
   tags); rescans only changed files; covers cached as PNG thumbnails via
-  S5 `thumbs` keyed by file URI.
+  `rot_desktop::thumbs` keyed by file URI.
 - Errors: mpv `end-file` with error → status bar "Could not play
   <name>: <mpv reason>" and the queue moves on; EGL/GL failure → status
   bar names the failing call and audio keeps playing; MPRIS name taken →
@@ -113,8 +121,8 @@ folders = []            # [] = $XDG_MUSIC_DIR
 ## Dependencies
 
 Crates: `libmpv2` (feature `render`), `khronos-egl` (feature `static`),
-`wayland-egl`, `lofty`, `image` (jpeg, png only), `walkdir`, `zbus` (async-io),
-`async-io`, `serde_json`. Arch `depends`: `mpv` (libmpv), `libglvnd`,
+`wayland-egl`, `lofty`, `rot-codec` (`photo`), `walkdir`, `serde_json`; D-Bus
+through `rot_desktop::abus`. Arch `depends`: `mpv` (libmpv), `libglvnd`,
 `mesa`, `wayland`, `fontconfig`, `libxkbcommon`, `inter-font`, `rot-data`,
 `dbus`; `optdepends`: `yt-dlp: streaming sites`, `orca`. `makedepends`: none new
 (`wayland` is already a makedepends/depends of every rot-ui package since

@@ -1,12 +1,13 @@
 # Rot Editor (`apps/rot-editor`)
 
 Text and code editor. Parity: gedit (simplicity) / Geany / Kate (code
-features). Needs: G1 title, G3 split pane, G4 closable tabs, G5 TextArea,
-G6 FindBar, G13 FileDialog, G14 drop target; S1 watch.
+features). Uses: `Tabs` (closable), `SplitPane`, `TextArea` (with the editing commands this
+package adds to rot-ui), `FindBar` + `Matcher`, `FileDialog`, drop target,
+`Ui::set_title`; `rot_core::watch`.
 
 ## Features
 
-- Documents in closable tabs (`Tabs`, G4); New, Open (multi), Open
+- Documents in closable tabs (`Tabs`, closable); New, Open (multi), Open
   Recent, Save, Save As, Save All, Reload, Close, Close Others; unsaved
   marker `•` in tab and window title; confirm on close/quit naming every
   unsaved file (`MessageDialog::confirm` with one `change` line each).
@@ -38,7 +39,7 @@ G6 FindBar, G13 FileDialog, G14 drop target; S1 watch.
 - Side panel (F9): folder tree (`Tree` over the opened folder, lazy
   children, filtered by `.gitignore` via `ignore` crate) and the
   documents list.
-- External change detection (S1 watch on each file's folder): unmodified
+- External change detection (`rot_core::watch` on each file's folder): unmodified
   buffers reload silently; modified ones show a banner row "Changed on
   disk — Reload / Keep mine". Deleted file: banner "Deleted on disk".
 - Large files: opens files up to `editor.max_file_mb` (default 64);
@@ -50,7 +51,7 @@ G6 FindBar, G13 FileDialog, G14 drop target; S1 watch.
 
 ```
 src/main.rs        argv: FILE[:LINE[:COL]]..., --new-window, --help
-src/config.rs      editor.toml, KEYS, per-language overrides
+src/config.rs      SCHEMA (data/editor.schema.toml), semantics(); per-language overrides
 src/app.rs         Editor: tabs ↔ docs, menus, commands, dialogs, session
 src/doc.rs         Doc { path, encoding, eol, syntax, modified, disk_stamp } + load/save (atomic,
                    keeps mode/owner; refuses to overwrite a newer disk file without confirm)
@@ -60,22 +61,43 @@ src/encoding.rs    detect, decode, encode (encoding_rs, chardetng)
 src/editorconfig.rs parse .editorconfig chain (ec4rs crate)
 src/search.rs      Find in Files worker (ignore::WalkBuilder + regex), cancellable
 src/session.rs     state.toml: open docs, carets, recent (bounded 20)
-src/complete.rs    word completion index
+src/complete.rs    word completion index (the popup is `TextArea::complete`)
 ```
+
+The editing commands themselves live in rot-ui (`textarea/ops.rs`), not
+in the app:
+- line duplicate, move, delete and join;
+- toggle comment with a token from the syntax;
+- bracket match and auto-close;
+- indent and unindent of the selection;
+- upper and lower case;
+- sort lines;
+- trim trailing whitespace;
+- `TextArea::complete(items)`, a completion popup on `WidgetPopup`.
+
+Each command is one undo step, and each has headless tests in rot-ui.
+The app maps its commands onto them, so Calculate gets the same
+behaviour.
 
 ## Widgets
 
 `MenuBar` (File, Edit, View, Search, Document, Help) · `Toolbar` (new,
 open, save, undo, redo, find; `editor.toolbar = false` hides) ·
 `SplitPane`(side panel `Tabs`[Files: `Tree`, Documents: `List`] | `Tabs`
-(G4, closable) of pages each = column(banner row (`Label` + `Button`s,
-hidden by default) · `TextArea` (G5, mono, line numbers) · `FindBar`
+(closable) of pages each = column(banner row (`Label` + `Button`s,
+hidden by default) · `TextArea` (mono, line numbers) · `FindBar`
 (hidden until Ctrl+F/Ctrl+H))) · `StatusBar` fields `pos` ("Ln 12, Col
 4"), `lang`, `indent`, `encoding`, `eol` (each a clickable field opening
 the matching `ComboBox` dialog). Go to line: `DialogSpec::text_field`.
-Preferences: custom dialog (`Switch`, `SpinBox`, `ComboBox`).
+Preferences: generated from the schema (`prefs::preferences_dialog`);
+the per-language overrides are a `records` key there.
 
-## Config (`editor.toml`)
+## Configuration (`data/editor.schema.toml`)
+
+The keys and defaults below go into the schema file. Give each key its type,
+its range or choices (as the comments say), a label, help text and a group.
+Each `[keys]` line becomes a `[[command]]` with that default chord. Several
+chords are written `A|B`, and `""` unbinds a standard command.
 
 ```toml
 schema = 1

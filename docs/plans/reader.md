@@ -2,14 +2,16 @@
 
 Document viewer on MuPDF: PDF, EPUB, MOBI, FB2, XPS, CBZ/CBR(zip only),
 SVG, single images. Parity: Evince / Papers / Okular reading features.
-Needs: G1 title/fullscreen/idle, G2 overlay, G3 split pane, G4 closable
-tabs, G6 FindBar, G7 Canvas, G13 FileDialog, G14 drop target, G15
-thumbnails; S1 watch, S4 open_uri.
+Uses: `Ui::set_title`/`set_fullscreen`/`inhibit_idle`, `Layout::overlay()`,
+`SplitPane`, `Tabs` (closable), `FindBar`, `Canvas` + `CanvasDelegate` on
+`rot_ui::Zoom` (from Image), `FileDialog`, drop target, `IconGrid` +
+`TableModel::thumbnail`; `rot_base::Lru`, `rot_core::watch`,
+`rot_desktop::launch::open_uri`.
 
 ## Features
 
 - Open file / recent / drop / CLI `rot-reader FILE [--page N]`; one
-  document per tab (G4) with Ctrl+W closing a tab.
+  document per tab with Ctrl+W closing a tab.
 - Password-protected PDFs: password dialog (`DialogSpec::password_field`),
   three attempts, the secret is wiped after use (`rot_ui::wipe`).
 - Layout: continuous (default) or single page, one or two pages side by
@@ -24,7 +26,7 @@ thumbnails; S1 watch, S4 open_uri.
   link jumps, outline sidebar (`Tree` from `fz_load_outline`), thumbnail
   sidebar (`IconGrid` with page thumbnails rendered on a worker),
   bookmarks per document (Ctrl+D, sidebar list).
-- Links: internal links jump; external URIs open through S4
+- Links: internal links jump; external URIs open through
   `rot_desktop::launch::open_uri` after the status bar shows the target
   on hover.
 - Search (FindBar, no replace): `fz_search_page` per page on a worker,
@@ -43,7 +45,7 @@ thumbnails; S1 watch, S4 open_uri.
 - Print: File › Print opens a page-range dialog and runs `lp` (CUPS)
   with `-P range -o number-up=..`; disabled with an explanation when `lp`
   is absent.
-- Reload on change (S1 watch on the file's folder), keeps page.
+- Reload on change (`rot_core::watch` on the file's folder), keeps page.
 - Annotations and form fields are rendered (MuPDF draws them);
   creating/editing them is the `reader-annotate` gap; digital signature
   verification is the `reader-signatures` gap.
@@ -52,33 +54,39 @@ thumbnails; S1 watch, S4 open_uri.
 
 ```
 src/main.rs       argv, run()
-src/config.rs     reader.toml, KEYS
+src/config.rs     SCHEMA (data/reader.schema.toml), semantics()
 src/app.rs        Reader: tabs of DocView, menus, sidebars, dialogs
 src/engine.rs     the only module touching `mupdf`: one Engine thread per document owning the
                   fz_context/Document (MuPDF objects are !Send); requests over a channel:
                   Render{page, scale, rotation, invert} → Image, Text{page} → stext, Search,
                   Outline, Links, Meta, Layout{w,h,em}; responses via Waker::send
-src/view.rs       DocView: impl CanvasDelegate — page rectangles for the current layout
+src/view.rs       DocView: impl CanvasDelegate on `rot_ui::Zoom` (fit width/page, steps, zoom
+                  around the pointer) — page rectangles for the current layout
                   (continuous/dual), visible-page set, tile cache keyed (page, scale_bucket,
-                  rotation, invert) with LRU by bytes (`reader.cache_mb`), paints cached tiles
+                  rotation, invert) in a `rot_base::Lru` by bytes (`reader.cache_mb`), paints cached tiles
                   and a page-coloured placeholder until a render arrives; selection and search
                   highlights; link hit-testing; cursor (text/pointer)
 src/outline.rs    TreeData from the outline
 src/state.rs      per-document state keyed by file hash (sha256 of first 1 MiB + size):
                   page/location, zoom, layout, bookmarks; ~/.local/state/rot/reader/docs.toml (LRU 500)
-src/print.rs      lp argv
+src/print.rs      lp argv (`Cmd`)
 ```
 
 ## Widgets
 
 Root column: `MenuBar` · `Toolbar` (open, sidebar, prev/next page,
 `SpinBox` page, zoom `ComboBox` [Fit width, Fit page, 50…400 %], find) ·
-`Tabs` (G4) of documents, each page = `SplitPane`(sidebar `Tabs`[Outline
+`Tabs` of documents, each page = `SplitPane`(sidebar `Tabs`[Outline
 `Tree`, Thumbnails `IconGrid`, Bookmarks `List`] | column(`Canvas`(DocView)
 · `FindBar`)) · `StatusBar` fields `page`, `zoom`, hovered link target.
 Presentation uses `Layout::overlay()` for the page-number `Label`.
 
-## Config (`reader.toml`)
+## Configuration (`data/reader.schema.toml`)
+
+The keys and defaults below go into the schema file. Give each key its type,
+its range or choices (as the comments say), a label, help text and a group.
+Each `[keys]` line becomes a `[[command]]` with that default chord. Several
+chords are written `A|B`, and `""` unbinds a standard command.
 
 ```toml
 schema = 1

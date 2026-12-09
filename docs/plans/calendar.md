@@ -2,14 +2,15 @@
 
 Calendars stored as vdirs (one `.ics` per item), synced with CalDAV and
 ICS subscriptions by `vdirsyncer`. Parity: GNOME Calendar / Merkuro
-(events). Needs: G3 split pane, G5 TextArea (notes), G7 Canvas (week/day
-grid), G10 DateGrid, G11 DateEdit/TimeEdit, G12 ColorButton, G13
-FileDialog; S1 watch, S2 locale, S3 notifications, S4 open_uri, S6 secrets.
+(events). Uses: `SplitPane`, `TextArea` (notes), `Canvas` (week/day grid), `DateGrid`,
+`DateEdit`/`TimeEdit`, `ColorButton`, `FileDialog`; `rot_core::{watch,
+locale, recur, ical}` (`recur` and `ical` are built by this package),
+`rot_desktop::{notify, launch::open_uri, secrets}`.
 
 ## Features
 
-- Views: Month (G10 `DateGrid`, full mode with event chips, "+3 more"),
-  Week and Day (G7 `Canvas`: all-day strip, hour grid, overlapping events
+- Views: Month (`DateGrid`, full mode with event chips, "+3 more"),
+  Week and Day (`Canvas`: all-day strip, hour grid, overlapping events
   laid out in columns, now-line), Agenda (`Table` of upcoming events,
   grouped by day). Mini month (compact `DateGrid`) in the sidebar;
   Today (Ctrl+T), previous/next (PageUp/PageDown, Alt+Left/Right),
@@ -18,7 +19,7 @@ FileDialog; S1 watch, S2 locale, S3 notifications, S4 open_uri, S6 secrets.
   New local calendar (name, `ColorButton`), rename, recolour, delete
   (confirm naming the event count), merge none (out of scope).
 - Events: create by double click / drag in week/day view / Ctrl+N;
-  editor dialog: title, location (URL → clickable via S4), all-day
+  editor dialog: title, location (URL → clickable via `rot_desktop::launch::open_uri`), all-day
   `Switch`, start/end (`DateEdit` + `TimeEdit`), time zone (`ComboBox`
   with search; default local), calendar, repeat (none, daily, weekdays,
   weekly on chosen days, monthly by date or by "2nd Tuesday", yearly;
@@ -38,9 +39,11 @@ FileDialog; S1 watch, S2 locale, S3 notifications, S4 open_uri, S6 secrets.
   subscription (URL, read-only). The app writes a managed section into
   `~/.config/vdirsyncer/config` between `# BEGIN rot-calendar` / `# END
   rot-calendar` markers (never touching the user's own sections), stores
-  the password with S6 (attributes `{service: "rot-calendar", account:
+  the password with `rot_desktop::secrets` (attributes `{service: "rot-calendar", account:
   <id>}`) and references it as `password.fetch = ["command",
-  "secret-tool", "lookup", "service", "rot-calendar", "account", "<id>"]`;
+  "/usr/bin/rot-calendar", "--password", "<id>"]`. That mode prints the
+  secret from `rot_desktop::secrets` to stdout and exits, so there is one
+  Secret Service client and no libsecret;
   then runs `vdirsyncer discover <pair>` (answering prompts via stdin
   "y"), `vdirsyncer metasync`, `vdirsyncer sync`. Sync now = F5; periodic
   sync = `vdirsyncer.timer` (shipped by Arch), enabled with `systemctl
@@ -52,8 +55,9 @@ FileDialog; S1 watch, S2 locale, S3 notifications, S4 open_uri, S6 secrets.
   as the packaged user unit `rot-calendar-reminders.service`
   (WantedBy=graphical-session.target), enabled by the app when the first
   event with a reminder is saved (`calendar.reminders = true`); it indexes
-  VALARMs of the next 48 h, sleeps until the next one (re-indexed on S1
-  watch events), and sends S3 notifications with actions Open / Snooze 5
+  VALARMs of the next 48 h, and waits for the next one or for a
+  `rot_core::watch` event, whichever comes first (`Watcher::wait_until`, no
+  sleeping; it re-indexes on watch events), and sends `rot_desktop::notify` with actions Open / Snooze 5
   min / Dismiss.
 - Tasks (VTODO) are the `calendar-tasks` gap; birthdays from contacts are
   the `calendar-contacts` gap.
@@ -62,11 +66,15 @@ FileDialog; S1 watch, S2 locale, S3 notifications, S4 open_uri, S6 secrets.
 
 ```
 src/main.rs       argv: [FILE.ics] | --reminders | --help
-src/config.rs     calendar.toml, KEYS
+src/config.rs     SCHEMA (data/calendar.schema.toml), semantics()
 src/store.rs      vdir store under ~/.local/share/rot/calendars/<calendar>/ (+ `displayname`, `color`
                   files per vdir spec); load all on a worker; write item = atomic write of <uid>.ics
-src/ical.rs       parse/serialize with `icalendar` (parser feature); Event model ↔ VEVENT
-src/recur.rs      expansion for a range with `rrule` (only module using chrono), EXDATE/RDATE,
+(rot-core) ical.rs   RFC 5545 content lines (unfolding, escaping, parameters), VCALENDAR/VEVENT/
+                     VALARM/VTIMEZONE components, typed values on jiff; serialize round-trips
+                     unknown properties untouched
+(rot-core) recur.rs  RRULE/RDATE/EXDATE expansion for a range on jiff (FREQ, INTERVAL, COUNT, UNTIL,
+                     BYxxx, WKST); Clock's alarm repeats become `FREQ=WEEKLY;BYDAY=..` on it
+src/recur.rs      the app's use of rot_core::recur for its index,
                   overrides by RECURRENCE-ID; converts to jiff at its boundary
 src/index.rs      Occurrence index by day for the visible range (rebuilt on store change)
 src/sync.rs       vdirsyncer config section (pure text, tested), discover/sync via Cmd
@@ -83,7 +91,12 @@ Root column: `MenuBar` · `Toolbar` (today, prev, next, title `Label`
 new, search) · `SplitPane`(sidebar column(compact `DateGrid`, calendars
 `List`/`Table` with `ColorButton`s) | view stack) · `StatusBar` (sync state).
 
-## Config (`calendar.toml`)
+## Configuration (`data/calendar.schema.toml`)
+
+The keys and defaults below go into the schema file. Give each key its type,
+its range or choices (as the comments say), a label, help text and a group.
+Each `[keys]` line becomes a `[[command]]` with that default chord. Several
+chords are written `A|B`, and `""` unbinds a standard command.
 
 ```toml
 schema = 1
@@ -107,7 +120,7 @@ agenda_days = 30
 - Source of truth: the vdir files (shared with vdirsyncer, khal and any
   vdir tool). Writes keep unknown properties (round-trip the parsed
   component, edit only changed properties).
-- Index is rebuilt on a worker after S1 watch batches; UI shows the old
+- Index is rebuilt on a worker after `rot_core::watch` batches; UI shows the old
   index until the new one arrives.
 - Errors: unparsable `.ics` → skipped, counted in the status bar with a
   "Show problems" dialog listing file: error; vdirsyncer missing → the
@@ -117,9 +130,9 @@ agenda_days = 30
 
 ## Dependencies
 
-Crates: `icalendar` (feature `parser`), `rrule`, `chrono-tz` (via rrule),
-`jiff`, `getrandom` (UIDs). Tools: `vdirsyncer`, `secret-tool` (libsecret),
-`systemctl`. Arch `depends`: base set + `libsecret`, `systemd`, `tzdata`;
+Crates: `jiff`, `getrandom` (UIDs); iCalendar and recurrence are rot-core's
+(no chrono anywhere, by the workspace rule). Tools: `vdirsyncer`,
+`systemctl`. Arch `depends`: base set + `systemd`, `tzdata`;
 `optdepends`: `vdirsyncer: CalDAV and ICS subscriptions`, `gnome-keyring:
 Secret Service provider`.
 

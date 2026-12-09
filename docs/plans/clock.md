@@ -2,8 +2,17 @@
 
 World clocks, alarms, timers and a stopwatch. Parity: GNOME Clocks (+
 KClock). Alarms and timers fire with the window closed, through systemd
-user timers: no resident daemon. Needs: G11 TimeEdit; S2 locale, S3
-notification actions.
+user timers: no resident daemon.
+
+**Status: built** (`apps/rot-clock`, on the core). This plan is the
+feature reference. Wave 2 changes it in three places:
+- **C3**: the configuration moves to `data/clock.schema.toml`, and the
+  hand-built preferences dialog and `KEYS` are deleted;
+- **D1**: alarms become `rot-alarm-<id>.timer` files that trigger the
+  packaged template `rot-alarm@.service`;
+- **APP-Calendar**: the repeat-day computation moves onto
+  `rot_core::recur`.
+Nothing else is planned for Clock.
 
 ## Features
 
@@ -14,19 +23,19 @@ notification actions.
   time big at the top. Updates once per minute aligned to :00
   (`send_after` to the next minute), per second only while seconds are
   shown (`clock.seconds`).
-- Alarms: time (G11 `TimeEdit`), repeat days (seven `Checkbox`es, none
+- Alarms: time (`TimeEdit`), repeat days (seven `Checkbox`es, none
   = once), label, snooze minutes, ring duration, enabled `Switch`;
   list sorted by next ring with "in 7 h 12 min". Each enabled alarm is a
   user timer: `~/.config/systemd/user/rot-alarm-<id>.timer` (`OnCalendar=
   Mon,Tue *-*-* 07:30:00`, `Persistent=false`, `AccuracySec=1s`,
-  `WakeSystem=` from `clock.wake_system`) + `.service`
-  (`ExecStart=/usr/bin/rot-clock --ring alarm <id>`); written atomically,
+  `WakeSystem=` from `clock.wake_system`, `Unit=rot-alarm@<id>.service`; the
+  packaged template runs `/usr/bin/rot-clock --ring alarm %i`); written atomically,
   then `systemctl --user daemon-reload` and `enable --now` / `disable
   --now` through `Cmd`. One-shot alarms disable themselves after ringing.
   The app reconciles unit files with `clock.toml` state at start (adds
   missing, removes stale `rot-alarm-*` files it owns, reports each).
 - Ringing (`rot-clock --ring alarm|timer <id>`, no window): sends a
-  notification with actions Stop / Snooze (S3, urgency critical,
+  notification with actions Stop / Snooze (`rot_desktop::notify`, urgency critical,
   `resident`), plays `clock.sound` in a loop with `pw-play` (PipeWire)
   until Stop, Snooze, notification dismissal or `ring_minutes`; Snooze =
   `systemd-run --user --on-active=<snooze>m --unit rot-snooze-<id>
@@ -51,7 +60,7 @@ privileges the user lacks (then the toggle explains and stays off).
 
 ```
 src/main.rs      argv: [world|alarms|timers|stopwatch] | --ring alarm|timer <id> | --help
-src/config.rs    clock.toml (preferences + [keys]); KEYS
+src/config.rs    SCHEMA (data/clock.schema.toml), semantics(); the WakeSystem= probe is a schema check hook
 src/state.rs     ~/.local/state/rot/clock/state.toml: places, alarms, timers (id, label, deadline,
                  remaining, running); atomic writes; the only writer is the app (ring mode
                  reads it and updates one-shot alarms under rot_sys::lock)
@@ -73,7 +82,12 @@ Timers: per timer a row `Container` (label, remaining `Label`,
 `Progress`, `Button`s). Stopwatch: big `Label`, `Button`s, laps `Table`.
 Zone chooser: dialog with `SearchField` + `Table`.
 
-## Config (`clock.toml`)
+## Configuration (`data/clock.schema.toml`)
+
+The keys and defaults below go into the schema file. Give each key its type,
+its range or choices (as the comments say), a label, help text and a group.
+Each `[keys]` line becomes a `[[command]]` with that default chord. Several
+chords are written `A|B`, and `""` unbinds a standard command.
 
 ```toml
 schema = 1

@@ -3,8 +3,8 @@
 A front end for the Secret Service (`org.freedesktop.secrets`: the
 provider is gnome-keyring by default, or KeePassXC with its Secret
 Service integration) plus a read-mostly view of SSH and OpenPGP keys.
-Parity: Seahorse (Passwords and Keys). Needs: G3 split pane, G5 TextArea
-(notes); S6 secrets.
+Parity: Seahorse (Passwords and Keys). Uses: `SplitPane`, `Table`, `TextInput::password()`, `TextArea` (notes);
+`rot_desktop::secrets`.
 
 ## Features
 
@@ -48,8 +48,8 @@ Allowed gaps: `secrets-import` (KeePass/CSV import), `secrets-ssh-agent`
 
 ```
 src/main.rs     argv, run()
-src/config.rs   secrets.toml, KEYS
-src/service.rs  worker thread: S6 rot_desktop::secrets client (collections, items, prompts,
+src/config.rs   SCHEMA (data/secrets.schema.toml), semantics()
+src/service.rs  worker thread: `rot_desktop::secrets` client (collections, items, prompts,
                 change watching via CollectionCreated/ItemChanged signals) → Waker messages;
                 requests over a channel; one session (DH-encrypted transport)
 src/model.rs    Collection/Item models (TableModel) keyed by object path hash
@@ -68,7 +68,12 @@ column: `TextInput` label, `TextInput::password()` secret + `Switch` +
 Revert)) · Keys page: `Tabs`[SSH, OpenPGP] each a `Table` + `Toolbar` ·
 `StatusBar`.
 
-## Config (`secrets.toml`)
+## Configuration (`data/secrets.schema.toml`)
+
+The keys and defaults below go into the schema file. Give each key its type,
+its range or choices (as the comments say), a label, help text and a group.
+Each `[keys]` line becomes a `[[command]]` with that default chord. Several
+chords are written `A|B`, and `""` unbinds a standard command.
 
 ```toml
 schema = 1
@@ -94,7 +99,7 @@ generator_length = 24
 
 ## Dependencies
 
-Crates (via S6): `secret-service` (zbus 5, `rt-async-io-crypto-rust`),
+Crates (via `rot_desktop::secrets`): `secret-service` (zbus 5, `rt-async-io-crypto-rust`),
 plus `getrandom`. Tools: `ssh-keygen` (openssh), `gpg` (gnupg). Arch
 `depends`: base set + `dbus`; `optdepends`: `gnome-keyring: default Secret
 Service provider`, `keepassxc: alternative provider`, `openssh: SSH keys`,

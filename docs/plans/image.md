@@ -3,9 +3,11 @@
 Image viewer with basic edits and a scriptable CLI. Parity: Gwenview /
 gThumb / nomacs viewing; the simple edits of Gwenview (rotate, flip,
 crop, resize). Pinta/KolourPaint painting is out of scope (`image-paint`
-gap). Needs: G1 title/fullscreen, G2 overlay, G3 split pane, G8
-ImageView, G13 FileDialog, G14 drop target, G15 thumbnails; S1 watch,
-S5 thumbs, S9 trash.
+gap). Uses: `Ui::set_title`/`set_fullscreen`/`inhibit_idle`, `Layout::overlay()`,
+`SplitPane`, `ImageView` on `rot_ui::Zoom` (extracted by this package),
+`FileDialog`, drop target, `IconGrid` + `TableModel::thumbnail`; `rot-codec`
+(`photo`, `heif`, `jxl`), `rot_core::watch`, `rot_desktop::{thumbs, trash,
+launch}`.
 
 ## Features
 
@@ -21,10 +23,10 @@ S5 thumbs, S9 trash.
   pause/step with `.`.
 - Filmstrip (bottom, toggle `F4`) and browser mode (Enter/Esc switches
   between the thumbnail grid and the single view); thumbnails from the
-  freedesktop cache (S5), generated on a worker pool of 2.
+  freedesktop cache (`rot_desktop::thumbs`), generated on a worker pool of 2.
 - Info side panel (`F9`): file name, size, dimensions, type, modified,
   and EXIF (camera, lens, exposure, aperture, ISO, focal length, date
-  taken, GPS as text with an "Open in map" link through S4 `open_uri`
+  taken, GPS as text with an "Open in map" link through `rot_desktop::launch::open_uri`
   `geo:` → falls back to an OpenStreetMap https URL).
 - EXIF orientation applied on display; embedded ICC profiles converted to
   sRGB (lcms2).
@@ -40,7 +42,7 @@ S5 thumbs, S9 trash.
   confirm dialog).
 - File actions: copy image to clipboard (`image/png` via `ClipData`), copy
   path, open with (default app via `rot_desktop::launch`), Show in
-  Explorer, rename (F2), move to Trash (Delete, S9 `rot_desktop::trash`),
+  Explorer, rename (F2), move to Trash (Delete, `rot_desktop::trash`),
   set as wallpaper is a Settings concern (cross-link only when Settings
   grows the page: `image-wallpaper` gap).
 - CLI (no window): `rot-image info FILE... [--json]`,
@@ -53,16 +55,15 @@ S5 thumbs, S9 trash.
 ```
 src/main.rs       argv: view (default) vs subcommands info/convert/thumbnail
 src/cli.rs        the subcommands (no rot-ui window)
-src/config.rs     image.toml, KEYS
+src/config.rs     SCHEMA (data/image.schema.toml), semantics()
 src/app.rs        ImageApp: views, commands, edits, dialogs
-src/decode.rs     load(path, max_pixels) -> Decoded { frames: Vec<(Image, delay)>, icc, exif }:
-                  `image` crate (png, jpeg, gif, webp, bmp, tiff, ico, tga, pnm, qoi, hdr, exr),
-                  resvg for SVG/SVGZ, libheif-rs for HEIC/AVIF, jxl-oxide for JPEG XL
-src/color.rs      ICC → sRGB with lcms2; EXIF orientation
-src/meta.rs       kamadak-exif → sorted (label, value) rows
+src/load.rs       rot_codec::decode on a worker → rot_ui::Image frames; ICC → sRGB and EXIF
+                  orientation through rot_codec (no decoder code in the app)
+src/meta.rs       rot_codec::exif_fields → sorted (label, value) rows (P1 exposes it; one EXIF reader)
 src/folder.rs     FolderSet (TableModel with thumbnail()), sort, natural order, watch
 src/edit.rs       EditOp enum, apply on DynamicImage, undo stack, save/encode, jpegtran path
-src/thumbs.rs     worker pool feeding S5 rot_desktop::thumbs; results → rows_changed
+src/thumbs.rs     pool of 2 `spawn_job`s: rot_codec::thumbnail → rot_desktop::thumbs::store; results →
+                  rows_changed (the same calls Explorer makes)
 ```
 
 ## Widgets
@@ -76,7 +77,12 @@ filmstrip `IconGrid` (one row height, horizontal) · `StatusBar` fields
 `Tabs`-less stack (hide/show). Resize: custom dialog. Confirm save:
 `MessageDialog::confirm(..).change("Overwrite photo.jpg (re-encoded at quality 90)")`.
 
-## Config (`image.toml`)
+## Configuration (`data/image.schema.toml`)
+
+The keys and defaults below go into the schema file. Give each key its type,
+its range or choices (as the comments say), a label, help text and a group.
+Each `[keys]` line becomes a `[[command]]` with that default chord. Several
+chords are written `A|B`, and `""` unbinds a standard command.
 
 ```toml
 schema = 1
@@ -101,19 +107,33 @@ loop = true              # wrap at folder end
 `refresh` (F5) is rebound to `slideshow` here; F5 in the standard list
 gets `refresh = ""` in `data/image.toml` (documented).
 
+## Zoom (rot-ui, built by this package)
+
+Move the zoom model out of `ImageView` into a public `rot_ui::Zoom`:
+- `Fit::{Window, Width, Actual}`;
+- the zoom step table;
+- `zoom_by(factor, around)`;
+- pan clamping;
+- `visible_rect()`.
+
+`ImageView` keeps no zoom code of its own, and Reader's `DocView` uses
+the same type. Tests: the existing ImageView zoom tests move to `Zoom`,
+plus zoom around a point keeps that point fixed.
+
 ## Data, state, errors
 
-- `FolderSet` holds paths + metadata; decoded images live in an LRU of
-  `image.cache` = 3 entries (current, next, previous) bounded by bytes.
+- `FolderSet` holds paths and metadata. Decoded images live in a
+  `rot_base::Lru` bounded by bytes (`image.cache_mb`), which holds the
+  current, next and previous image.
 - Errors: undecodable file → `ImageView` empty + centered `Label`
   "Cannot show photo.heic: <decoder message>" and navigation continues.
   Save failures keep the edit stack.
 
 ## Dependencies
 
-Crates: `image` (default features off: png, jpeg, gif, webp, bmp, tiff,
-ico, tga, pnm, qoi, hdr, exr), `resvg` (already in rot-ui), `libheif-rs`,
-`jxl-oxide`, `kamadak-exif`, `lcms2`, `fast_image_resize`. Arch `depends`:
+Crates: `rot-codec` (features `photo`, `heif`, `jxl`), `fast_image_resize`
+(resize edits); encoding for Save goes through `rot_codec::encode` (P1 adds
+JPEG/PNG/WebP encoders behind `photo`). Arch `depends`:
 `libheif`, `lcms2`, `libjpeg-turbo` (jpegtran), `shared-mime-info`, plus the
 README base; `optdepends`: `orca`.
 
