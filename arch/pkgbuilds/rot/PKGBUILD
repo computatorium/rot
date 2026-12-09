@@ -7,7 +7,7 @@ pkgdesc='Rot, an Arch Linux derivative'
 arch=(x86_64 aarch64)
 url='https://github.com/computatorium/rot'
 license=(GPL-3.0-or-later)
-makedepends=(cargo libinput seatd mesa libxkbcommon systemd-libs libdrm fontconfig wayland)
+makedepends=(cargo libinput seatd mesa libxkbcommon systemd-libs libdrm fontconfig wayland libheif dav1d lcms2 clang pkgconf)
 options=(!lto !debug)
 source=("$pkgbase-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('SKIP')
@@ -177,7 +177,7 @@ package_rot-software() {
 
 package_rot-explorer() {
   pkgdesc='Rot Explorer: the file manager'
-  depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data inter-font xdg-utils shared-mime-info)
+  depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data inter-font xdg-utils shared-mime-info libheif dav1d lcms2)
   optdepends=('foot: Open terminal here'
               'orca: screen reader (rot-explorer exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
