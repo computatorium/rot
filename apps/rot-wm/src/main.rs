@@ -8,15 +8,25 @@ mod action;
 mod backend;
 mod config;
 mod cursor;
+mod focus;
 mod handlers;
 mod input;
 mod ipc;
+mod outman;
+
+mod protocols;
 mod render;
+mod screencopy;
 mod server;
+mod session;
 mod spawn;
 mod state;
+mod tearing;
 mod theme;
+mod toplevels;
 mod wm;
+mod workspaces;
+mod xwayland;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -186,7 +196,7 @@ fn run(nested: bool, user_config: Option<PathBuf>) -> Result<()> {
         }
         None => warn!("XDG_RUNTIME_DIR is not set; IPC disabled"),
     }
-    rot.c.child_env = spawn::session_env(&socket_name, rot.c.ipc_path.as_deref());
+    rot.update_child_env();
 
     use smithay::reexports::calloop::signals::{Signal, Signals};
     let signals = Signals::new(&[
@@ -199,7 +209,11 @@ fn run(nested: bool, user_config: Option<PathBuf>) -> Result<()> {
     event_loop
         .handle()
         .insert_source(signals, |ev, _, rot| match ev.signal() {
-            Signal::SIGCHLD => spawn::reap(),
+            Signal::SIGCHLD => {
+                for pid in spawn::reap() {
+                    rot.child_exited(pid);
+                }
+            }
             Signal::SIGHUP => {
                 info!("SIGHUP: reloading configuration");
                 if let Err(e) = rot.reload() {
@@ -208,6 +222,7 @@ fn run(nested: bool, user_config: Option<PathBuf>) -> Result<()> {
             }
             _ => {
                 info!("terminating on signal");
+                rot.c.exiting = true;
                 rot.c.signal.stop();
             }
         })
@@ -218,12 +233,11 @@ fn run(nested: bool, user_config: Option<PathBuf>) -> Result<()> {
         Init::Winit(ev) => backend::winit::init(&mut rot, &event_loop, *ev)?,
     }
 
-    if !nested {
-        spawn::import_environment(&rot.c.child_env);
-    }
+    rot.session_start();
     info!(wayland_display = %socket_name, nested, "rot-wm running");
     let result = event_loop.run(None, &mut rot, |rot| rot.refresh());
 
+    rot.c.exiting = true;
     if let Some(p) = &rot.c.ipc_path {
         let _ = std::fs::remove_file(p);
     }

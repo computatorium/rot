@@ -181,6 +181,22 @@ fn rules_float_dialogs_centered() {
 }
 
 #[test]
+fn popups_float_without_taking_focus() {
+    let mut s = state();
+    add(&mut s, &[1]);
+    let props = WindowProps {
+        kind: WindowKind::Popup,
+        size: Some((100.0, 50.0)),
+        ..Default::default()
+    };
+    s.add_window(w(2), props, &default_rules());
+    assert!(place_of(&s, 2).floating && place_of(&s, 2).visible);
+    assert_eq!(s.focused(), Some(w(1)));
+    assert!(s.move_floating(w(2), Rect::new(10.0, 20.0, 100.0, 50.0)));
+    assert_eq!(place_of(&s, 2).rect, Rect::new(10.0, 20.0, 100.0, 50.0));
+}
+
+#[test]
 fn transients_center_on_parent() {
     let mut s = state();
     add(&mut s, &[1, 2]); // 2 is the right stack column

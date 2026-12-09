@@ -45,15 +45,19 @@ use crate::action::{Action, OutputTarget};
 use crate::backend::Backend;
 use crate::config::{Paths, Validated};
 use crate::cursor::Cursors;
+use crate::focus::KbTarget;
 use crate::ipc::{self, EventKind};
 use crate::render::{BorderIds, OutputIds};
 use crate::theme::Colors;
 use crate::wm::{Frame, Wm};
+use smithay::wayland::seat::WaylandFocus;
 
 /// Per-client data for wayland-server.
 #[derive(Default)]
 pub struct ClientState {
     pub compositor_state: CompositorClientState,
+    /// Set for clients of a sandbox socket (wp_security_context_v1).
+    pub security_context: Option<smithay::wayland::security_context::SecurityContext>,
 }
 
 impl ClientData for ClientState {
@@ -79,6 +83,8 @@ pub struct OutputEntry {
     pub output: Output,
     pub redraw: Redraw,
     pub ids: OutputIds,
+    /// Adaptive sync policy (from the effective output settings).
+    pub vrr: crate::config::VrrMode,
 }
 
 /// ext-session-lock-v1 state. Once locked, only an explicit unlock from
@@ -162,6 +168,16 @@ pub struct Core {
     pub session_lock_state: SessionLockManagerState,
     pub idle_notifier: IdleNotifierState<Rot>,
     pub idle_inhibitors: HashSet<WlSurface>,
+    pub wlr_data_control: smithay::wayland::selection::wlr_data_control::DataControlState,
+    pub ext_data_control: smithay::wayland::selection::ext_data_control::DataControlState,
+    pub kb_inhibit_state:
+        smithay::wayland::keyboard_shortcuts_inhibit::KeyboardShortcutsInhibitState,
+    pub xdg_foreign: smithay::wayland::xdg_foreign::XdgForeignState,
+    pub xwayland_shell: smithay::wayland::xwayland_shell::XWaylandShellState,
+    pub syncobj: Option<smithay::wayland::drm_syncobj::DrmSyncobjState>,
+    pub toplevels: crate::toplevels::Toplevels,
+    pub workspaces: crate::workspaces::Workspaces,
+    pub screencopy: crate::screencopy::Screencopy,
     pub popups: PopupManager,
     pub seat: Seat<Rot>,
     pub pointer: PointerHandle<Rot>,
@@ -174,8 +190,36 @@ pub struct Core {
     /// Windows that have shown a buffer (to notice null-buffer unmaps).
     pub mapped: HashSet<WindowId>,
     pub frames: Vec<Frame>,
+    /// Tab/stack headers of tree layouts (physical, output-local).
+    pub headers: Vec<(OutputId, rot_layout::Header<rot_layout::PxRect>)>,
     pub outputs: Vec<OutputEntry>,
     pub border_ids: HashMap<WindowId, BorderIds>,
+    /// Output settings changed at runtime (wlr-output-management) by
+    /// output name; cleared by a reload.
+    pub output_runtime: HashMap<String, crate::backend::OutputSettings>,
+    pub outman: crate::outman::OutputManagement,
+    /// Header ids per (window, active) for tree tab/stack headers.
+    pub header_ids: HashMap<WindowId, BorderIds>,
+    /// Render elements, reused every frame (no per-frame reallocation).
+    pub elements: Vec<crate::render::RotElement>,
+
+    // XWayland
+    pub xwm: Option<smithay::xwayland::X11Wm>,
+    pub x_display: Option<u32>,
+    pub xwayland_running: bool,
+    pub xwayland_restarts: u32,
+    /// Mapped override-redirect X11 windows, bottom first.
+    pub x11_or: Vec<smithay::xwayland::X11Surface>,
+    /// Last state sent to each X11 window (rect, fullscreen, activated).
+    pub x11_conf: HashMap<WindowId, (smithay::utils::Rectangle<i32, Logical>, bool, bool)>,
+
+    /// Outputs powered off by DPMS (idle) — any input powers them on.
+    pub dpms_off: bool,
+    pub startup: crate::session::Startup,
+    pub exiting: bool,
+    /// Keyboard device whose keymap is active (per-device keymaps).
+    pub kb_device: Option<String>,
+    pub swipe: Option<crate::input::Swipe>,
 
     pub config: Validated,
     pub config_paths: Paths,
@@ -226,7 +270,7 @@ impl Core {
     pub fn window_id(&self, surface: &WlSurface) -> Option<WindowId> {
         self.windows
             .iter()
-            .find(|(_, w)| w.toplevel().is_some_and(|t| t.wl_surface() == surface))
+            .find(|(_, w)| w.wl_surface().is_some_and(|s| s.as_ref() == surface))
             .map(|(id, _)| *id)
     }
 
@@ -253,7 +297,7 @@ impl Core {
 
     /// The surface keyboard focus should be on, in priority order: lock
     /// surface, exclusive top/overlay layer, clicked layer, focused window.
-    pub fn focus_target(&self) -> Option<WlSurface> {
+    pub fn focus_target(&self) -> Option<KbTarget> {
         let focused = self.focused_output();
         let mut outputs: Vec<Output> = focused.iter().cloned().collect();
         outputs.extend(
@@ -266,7 +310,7 @@ impl Core {
             return outputs
                 .iter()
                 .find_map(|o| self.lock.surface_for(o))
-                .map(|s| s.wl_surface().clone());
+                .map(|s| KbTarget::Surface(s.wl_surface().clone()));
         }
         for o in &outputs {
             let map = layer_map_for_output(o);
@@ -274,20 +318,23 @@ impl Core {
                 if let Some(l) = map.layers_on(layer).find(|l| {
                     l.cached_state().keyboard_interactivity == KeyboardInteractivity::Exclusive
                 }) {
-                    return Some(l.wl_surface().clone());
+                    return Some(KbTarget::Surface(l.wl_surface().clone()));
                 }
             }
         }
         if let Some(s) = &self.layer_focus
             && s.is_alive()
         {
-            return Some(s.clone());
+            return Some(KbTarget::Surface(s.clone()));
         }
         let id = self.wm.state.focused()?;
-        self.windows
-            .get(&id)
-            .and_then(|w| w.toplevel())
-            .map(|t| t.wl_surface().clone())
+        let w = self.windows.get(&id)?;
+        match w.x11_surface() {
+            Some(x) => KbTarget::x11(x),
+            None => w
+                .toplevel()
+                .map(|t| KbTarget::Surface(t.wl_surface().clone())),
+        }
     }
 
     pub fn window_json(&self, id: WindowId) -> Value {
@@ -408,6 +455,96 @@ impl Core {
     }
 }
 
+impl Core {
+    /// Call `f` for every surface tree root that may be shown on `output`
+    /// (windows on it, layers, X11 override-redirect windows, cursor, drag
+    /// icon, lock surface).
+    pub fn for_each_root(&self, output: &Output, mut f: impl FnMut(&WlSurface)) {
+        if self.lock.is_locked() {
+            if let Some(ls) = self.lock.surface_for(output) {
+                f(ls.wl_surface());
+            }
+        } else {
+            let oid = self.output_id(output);
+            for fr in self.frames.iter().filter(|fr| Some(fr.output) == oid) {
+                if let Some(s) = self.windows.get(&fr.id).and_then(|w| w.wl_surface()) {
+                    f(&s);
+                    for (p, _) in smithay::desktop::PopupManager::popups_for_surface(&s) {
+                        f(p.wl_surface());
+                    }
+                }
+            }
+            for l in layer_map_for_output(output).layers() {
+                f(l.wl_surface());
+                for (p, _) in smithay::desktop::PopupManager::popups_for_surface(l.wl_surface()) {
+                    f(p.wl_surface());
+                }
+            }
+            for x in &self.x11_or {
+                if let Some(s) = x.wl_surface() {
+                    f(&s);
+                }
+            }
+        }
+        if let CursorImageStatus::Surface(s) = &self.cursor_status {
+            f(s);
+        }
+        if let Some(s) = &self.dnd_icon {
+            f(s);
+        }
+    }
+
+    /// After a frame was rendered: which output each surface is primarily
+    /// shown on (presentation feedback, frame-callback throttling,
+    /// fractional scale when a window moved between outputs) and the
+    /// dmabuf feedback (scan-out tranche for surfaces that could be
+    /// scanned out directly).
+    pub fn after_render(
+        &self,
+        output: &Output,
+        states: &smithay::backend::renderer::element::RenderElementStates,
+        feedback: Option<&crate::backend::SurfaceFeedback>,
+    ) {
+        use smithay::backend::renderer::element::default_primary_scanout_output_compare;
+        use smithay::desktop::utils::{
+            surface_primary_scanout_output, update_surface_primary_scanout_output,
+            with_surfaces_surface_tree,
+        };
+        use smithay::wayland::fractional_scale::with_fractional_scale;
+        self.for_each_root(output, |root| {
+            with_surfaces_surface_tree(root, |surface, sd| {
+                update_surface_primary_scanout_output(
+                    surface,
+                    output,
+                    sd,
+                    states,
+                    default_primary_scanout_output_compare,
+                );
+                if let Some(o) = surface_primary_scanout_output(surface, sd) {
+                    with_fractional_scale(sd, |fs| {
+                        fs.set_preferred_scale(o.current_scale().fractional_scale());
+                    });
+                }
+            });
+            if let Some(fb) = feedback {
+                smithay::desktop::utils::send_dmabuf_feedback_surface_tree(
+                    root,
+                    output,
+                    surface_primary_scanout_output,
+                    |surface, _| {
+                        smithay::backend::renderer::element::utils::select_dmabuf_feedback(
+                            surface,
+                            states,
+                            &fb.render,
+                            &fb.scanout,
+                        )
+                    },
+                );
+            }
+        });
+    }
+}
+
 impl Rot {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -432,14 +569,16 @@ impl Rot {
         let compositor_state = CompositorState::new::<Rot>(&dh);
         let xdg_shell_state = XdgShellState::new::<Rot>(&dh);
         let _xdg_decoration_state = XdgDecorationState::new::<Rot>(&dh);
-        let layer_shell_state = WlrLayerShellState::new::<Rot>(&dh);
+        let layer_shell_state =
+            WlrLayerShellState::new_with_filter::<Rot, _>(&dh, crate::protocols::unrestricted);
         let shm_state = ShmState::new::<Rot>(&dh, vec![]);
         let _output_manager_state = OutputManagerState::new_with_xdg_output::<Rot>(&dh);
         let mut seat_state = SeatState::new();
         let data_device_state = DataDeviceState::new::<Rot>(&dh);
         let primary_selection_state = PrimarySelectionState::new::<Rot>(&dh);
         let xdg_activation_state = XdgActivationState::new::<Rot>(&dh);
-        let session_lock_state = SessionLockManagerState::new::<Rot, _>(&dh, |_| true);
+        let session_lock_state =
+            SessionLockManagerState::new::<Rot, _>(&dh, crate::protocols::unrestricted);
         let idle_notifier = IdleNotifierState::new(&dh, handle.clone());
         ViewporterState::new::<Rot>(&dh);
         FractionalScaleManagerState::new::<Rot>(&dh);
@@ -448,6 +587,62 @@ impl Rot {
         RelativePointerManagerState::new::<Rot>(&dh);
         PointerConstraintsState::new::<Rot>(&dh);
         IdleInhibitManagerState::new::<Rot>(&dh);
+        {
+            use crate::protocols::unrestricted;
+            use smithay::wayland::{
+                alpha_modifier::AlphaModifierState, content_type::ContentTypeState,
+                fifo::FifoManagerState, input_method::InputMethodManagerState,
+                pointer_gestures::PointerGesturesState, security_context::SecurityContextState,
+                shell::xdg::dialog::XdgDialogState, single_pixel_buffer::SinglePixelBufferState,
+                tablet_manager::TabletManagerState, text_input::TextInputManagerState,
+                virtual_keyboard::VirtualKeyboardManagerState,
+                xdg_toplevel_icon::XdgToplevelIconManager,
+                xwayland_keyboard_grab::XWaylandKeyboardGrabState,
+            };
+            TextInputManagerState::new::<Rot>(&dh);
+            InputMethodManagerState::new::<Rot, _>(&dh, unrestricted);
+            VirtualKeyboardManagerState::new::<Rot, _>(&dh, unrestricted);
+            PointerGesturesState::new::<Rot>(&dh);
+            TabletManagerState::new::<Rot>(&dh);
+            SinglePixelBufferState::new::<Rot>(&dh);
+            AlphaModifierState::new::<Rot>(&dh);
+            ContentTypeState::new::<Rot>(&dh);
+            FifoManagerState::new::<Rot>(&dh);
+            XdgDialogState::new::<Rot>(&dh);
+            XdgToplevelIconManager::new::<Rot>(&dh);
+            XWaylandKeyboardGrabState::new::<Rot>(&dh);
+            // Sandboxed clients may not nest security contexts.
+            SecurityContextState::new::<Rot, _>(&dh, unrestricted);
+        }
+        let wlr_data_control =
+            smithay::wayland::selection::wlr_data_control::DataControlState::new::<Rot, _>(
+                &dh,
+                Some(&primary_selection_state),
+                crate::protocols::unrestricted,
+            );
+        let ext_data_control =
+            smithay::wayland::selection::ext_data_control::DataControlState::new::<Rot, _>(
+                &dh,
+                Some(&primary_selection_state),
+                crate::protocols::unrestricted,
+            );
+        let kb_inhibit_state =
+            smithay::wayland::keyboard_shortcuts_inhibit::KeyboardShortcutsInhibitState::new::<Rot>(
+                &dh,
+            );
+        let xdg_foreign = smithay::wayland::xdg_foreign::XdgForeignState::new::<Rot>(&dh);
+        let xwayland_shell = smithay::wayland::xwayland_shell::XWaylandShellState::new::<Rot>(&dh);
+        crate::tearing::create_global(&dh);
+        let toplevels = crate::toplevels::Toplevels::new(&dh);
+        let workspaces = crate::workspaces::Workspaces::new(&dh);
+        // ROT-GAP(wm-image-copy-capture): ext-image-copy-capture-v1 /
+        // ext-image-capture-source-v1 are not offered; grim and
+        // xdg-desktop-portal-wlr use wlr-screencopy below.
+        let screencopy = crate::screencopy::Screencopy::new(&dh);
+        // ROT-GAP(wm-gamma-control): wlr-gamma-control (gammastep, wlsunset)
+        // is not offered; it needs per-CRTC GAMMA_LUT commits alongside
+        // DrmCompositor.
+        let outman = crate::outman::OutputManagement::new(&dh);
 
         let mut seat = seat_state.new_wl_seat(&dh, backend.seat_name());
         let pointer = seat.add_pointer();
@@ -475,6 +670,7 @@ impl Rot {
         });
 
         let wm = Wm::new(&config);
+        let cursors = Cursors::load(&config.raw.input.cursor.theme, config.raw.input.cursor.size);
         Rot {
             backend,
             c: Core {
@@ -498,6 +694,15 @@ impl Rot {
                 session_lock_state,
                 idle_notifier,
                 idle_inhibitors: HashSet::new(),
+                wlr_data_control,
+                ext_data_control,
+                kb_inhibit_state,
+                xdg_foreign,
+                xwayland_shell,
+                syncobj: None,
+                toplevels,
+                workspaces,
+                screencopy,
                 popups: PopupManager::default(),
                 seat,
                 pointer,
@@ -507,8 +712,24 @@ impl Rot {
                 pending: Vec::new(),
                 mapped: HashSet::new(),
                 frames: Vec::new(),
+                headers: Vec::new(),
                 outputs: Vec::new(),
                 border_ids: HashMap::new(),
+                output_runtime: HashMap::new(),
+                outman,
+                header_ids: HashMap::new(),
+                elements: Vec::new(),
+                xwm: None,
+                x_display: None,
+                xwayland_running: false,
+                xwayland_restarts: 0,
+                x11_or: Vec::new(),
+                x11_conf: HashMap::new(),
+                dpms_off: false,
+                startup: Default::default(),
+                exiting: false,
+                kb_device: None,
+                swipe: None,
                 config,
                 config_paths,
                 colors,
@@ -516,7 +737,7 @@ impl Rot {
                 lock: Lock::default(),
                 layer_focus: None,
                 cursor_status: CursorImageStatus::default_named(),
-                cursors: Cursors::load(),
+                cursors,
                 dnd_icon: None,
                 suppressed: Vec::new(),
                 ipc: ipc::Clients::default(),
@@ -533,14 +754,10 @@ impl Rot {
     /// Place, configure and manage a new output (already has a mode).
     pub fn add_output(&mut self, output: Output) {
         let name = output.name();
-        let cfg = self.c.config.output(&name).map(|(o, _)| o.clone());
-        let scale = cfg.as_ref().and_then(|o| o.scale).unwrap_or(1.0);
-        let transform = cfg
-            .as_ref()
-            .and_then(|o| o.transform)
-            .map(crate::backend::transform)
-            .unwrap_or(smithay::utils::Transform::Normal);
-        let pos = cfg.as_ref().and_then(|o| o.position).unwrap_or_else(|| {
+        let settings = self.c.output_settings(&name);
+        let scale = settings.scale;
+        let transform = settings.transform;
+        let pos = settings.position.unwrap_or_else(|| {
             // Right of the rightmost output.
             let x = self
                 .c
@@ -567,11 +784,18 @@ impl Rot {
             output: output.clone(),
             redraw: Redraw::default(),
             ids: OutputIds::default(),
+            vrr: settings.vrr,
         });
         self.update_work_areas();
         self.apply();
+        self.outputs_changed();
+    }
+
+    /// Output set or state changed: IPC subscribers and output managers.
+    pub fn outputs_changed(&mut self) {
         let v = self.c.outputs_json();
         self.c.broadcast(EventKind::Outputs, v);
+        crate::outman::refresh(self);
     }
 
     pub fn remove_output(&mut self, output: &Output) {
@@ -589,12 +813,12 @@ impl Rot {
             layer_map_for_output(output).unmap_layer(&l);
         }
         self.c.lock.output_removed(output);
+        self.c.screencopy.output_removed(output);
         self.c.space.unmap_output(output);
         self.c.wm.state.remove_output(e.id);
         info!(output = %output.name(), "output removed");
         self.apply();
-        let v = self.c.outputs_json();
-        self.c.broadcast(EventKind::Outputs, v);
+        self.outputs_changed();
     }
 
     /// Output geometry or scale changed (mode switch, resize, reload).
@@ -617,8 +841,7 @@ impl Rot {
             e.ids = OutputIds::default();
         }
         self.apply();
-        let v = self.c.outputs_json();
-        self.c.broadcast(EventKind::Outputs, v);
+        self.outputs_changed();
     }
 
     /// Re-arrange layer surfaces and give rot-layout each output's usable
@@ -663,7 +886,7 @@ impl Rot {
 
     // ---- windows -------------------------------------------------------
 
-    /// Start managing a toplevel at its initial commit.
+    /// Start managing an xdg toplevel at its initial commit.
     pub fn manage(&mut self, w: Window, force_configure: bool) {
         let Some(toplevel) = w.toplevel().cloned() else {
             return;
@@ -687,13 +910,14 @@ impl Rot {
             let cur = c.current();
             (cur.min_size, cur.max_size)
         });
+        let modal = crate::protocols::is_modal(&toplevel);
         let fixed = min.w > 0 && min.h > 0 && min == max;
         let parent = parent.and_then(|p| self.c.window_id(&p));
         let pos = self.c.pointer_location();
         let props = WindowProps {
             app_id,
             title,
-            kind: if fixed {
+            kind: if fixed || modal {
                 WindowKind::Dialog
             } else {
                 WindowKind::Normal
@@ -708,13 +932,24 @@ impl Rot {
         let id = self.c.wm.next_window_id();
         self.c.wm.map(id, props);
         self.c.windows.insert(id, w);
-        self.c.border_ids.insert(id, BorderIds::default());
-        self.apply();
+        self.window_added(id);
         if force_configure || !toplevel.is_initial_configure_sent() {
             toplevel.send_configure();
         }
+    }
+
+    /// Common bookkeeping once a window (Wayland or X11) entered `State`.
+    pub fn window_added(&mut self, id: WindowId) {
+        self.c.border_ids.insert(id, BorderIds::default());
+        self.c.toplevels.window_added(id);
+        self.apply();
         let v = json!({"change": "open", "window": self.c.window_json(id)});
         self.c.broadcast(EventKind::Window, v);
+    }
+
+    /// Title or app id changed (taskbars are told on the next apply).
+    pub fn window_changed(&mut self, _id: WindowId) {
+        self.emit_changes();
     }
 
     /// Stop managing a window (destroyed or unmapped).
@@ -724,7 +959,10 @@ impl Rot {
         self.c.space.unmap_elem(&w);
         self.c.wm.state.remove_window(id);
         self.c.border_ids.remove(&id);
+        self.c.header_ids.remove(&id);
+        self.c.x11_conf.remove(&id);
         self.c.mapped.remove(&id);
+        self.c.toplevels.window_removed(id);
         self.apply();
         self.c.broadcast(
             EventKind::Window,
@@ -733,85 +971,137 @@ impl Rot {
         Some(w)
     }
 
+    /// Close a window politely (xdg close / WM_DELETE_WINDOW).
+    pub fn close_window(&mut self, id: WindowId) {
+        let Some(w) = self.c.windows.get(&id) else {
+            return;
+        };
+        if let Some(t) = w.toplevel() {
+            t.send_close();
+        } else if let Some(x) = w.x11_surface()
+            && let Err(e) = x.close()
+        {
+            warn!(error = %e, "closing X11 window");
+        }
+    }
+
     /// Apply `State::arrange()`: configure, position, focus, notify.
     pub fn apply(&mut self) {
         let c = &mut self.c;
         c.frames = c.wm.frames();
-        let mut shown = HashSet::new();
-        for f in c.frames.clone() {
-            let Some(w) = c.windows.get(&f.id).cloned() else {
+        c.headers = c.wm.state.headers();
+
+        let mut shown = HashSet::with_capacity(c.frames.len());
+        for i in 0..c.frames.len() {
+            let f = c.frames[i];
+            let Some(w) = c.windows.get(&f.id) else {
                 continue;
             };
             let Some(entry) = c.outputs.iter().find(|e| e.id == f.output) else {
                 continue;
             };
-            let output = entry.output.clone();
-            let Some(toplevel) = w.toplevel() else {
-                continue;
-            };
+            let output = &entry.output;
             shown.insert(f.id);
             let s = output.current_scale().fractional_scale();
             let size = Size::<i32, Logical>::from((
                 (f64::from(f.content.w) / s).round().max(1.0) as i32,
                 (f64::from(f.content.h) / s).round().max(1.0) as i32,
             ));
-            let bounds =
-                c.wm.state
-                    .output(f.output)
-                    .map(|o| Size::from((o.area.w as i32, o.area.h as i32)));
-            toplevel.with_pending_state(|st| {
-                use xdg_toplevel::State as S;
-                st.size = Some(size);
-                st.bounds = bounds;
-                for t in [S::TiledLeft, S::TiledRight, S::TiledTop, S::TiledBottom] {
-                    if f.floating || f.fullscreen {
-                        st.states.unset(t);
-                    } else {
-                        st.states.set(t);
-                    }
-                }
-                if f.fullscreen {
-                    st.states.set(S::Fullscreen);
-                } else {
-                    st.states.unset(S::Fullscreen);
-                }
-                if f.focused {
-                    st.states.set(S::Activated);
-                } else {
-                    st.states.unset(S::Activated);
-                }
-            });
-            if toplevel.is_initial_configure_sent() {
-                toplevel.send_pending_configure();
-            }
-            // Logical position for hit-testing and wl_surface.enter/leave;
-            // rendering uses the exact physical frame.
             let og = c
                 .space
-                .output_geometry(&output)
+                .output_geometry(output)
                 .map(|g| g.loc)
                 .unwrap_or_default();
-            let loc = og
+            let origin = og
                 + Point::<f64, Logical>::from((
                     f64::from(f.content.x) / s,
                     f64::from(f.content.y) / s,
                 ))
-                .to_i32_round()
-                - w.geometry().loc;
-            c.space.map_element(w, loc, false);
+                .to_i32_round();
+            if let Some(toplevel) = w.toplevel() {
+                let bounds =
+                    c.wm.state
+                        .output(f.output)
+                        .map(|o| Size::from((o.area.w as i32, o.area.h as i32)));
+                toplevel.with_pending_state(|st| {
+                    use xdg_toplevel::State as S;
+                    st.size = Some(size);
+                    st.bounds = bounds;
+                    for t in [S::TiledLeft, S::TiledRight, S::TiledTop, S::TiledBottom] {
+                        if f.floating || f.fullscreen {
+                            st.states.unset(t);
+                        } else {
+                            st.states.set(t);
+                        }
+                    }
+                    if f.fullscreen {
+                        st.states.set(S::Fullscreen);
+                    } else {
+                        st.states.unset(S::Fullscreen);
+                    }
+                    if f.focused {
+                        st.states.set(S::Activated);
+                    } else {
+                        st.states.unset(S::Activated);
+                    }
+                });
+                if toplevel.is_initial_configure_sent() {
+                    toplevel.send_pending_configure();
+                }
+            } else if let Some(x) = w.x11_surface() {
+                // X11: root-relative logical rectangle (scaled by XWayland's
+                // client scale inside Smithay). Sent only when it changes.
+                let rect = smithay::utils::Rectangle::new(origin, size);
+                let want = (rect, f.fullscreen, f.focused);
+                if c.x11_conf.get(&f.id) != Some(&want) {
+                    let old = c.x11_conf.insert(f.id, want);
+                    if old.map(|o| o.0) != Some(rect) {
+                        let _ = x.configure(rect);
+                    }
+                    if old.map(|o| o.1) != Some(f.fullscreen) {
+                        let _ = x.set_fullscreen(f.fullscreen);
+                    }
+                    if old.map(|o| o.2) != Some(f.focused) {
+                        let _ = x.set_activated(f.focused);
+                        if f.focused
+                            && let Some(xwm) = c.xwm.as_mut()
+                        {
+                            let _ = xwm.raise_window(x);
+                        }
+                    }
+                }
+            }
+            // Logical position for hit-testing and wl_surface.enter/leave;
+            // rendering uses the exact physical frame.
+            let loc = origin - w.geometry().loc;
+            if c.space.element_location(w) != Some(loc) {
+                c.space.map_element(w.clone(), loc, false);
+            }
         }
-        let hidden: Vec<Window> = c
+        let hidden: Vec<WindowId> = c
             .windows
-            .iter()
-            .filter(|(id, _)| !shown.contains(*id))
-            .map(|(_, w)| w.clone())
+            .keys()
+            .filter(|id| !shown.contains(*id))
+            .copied()
             .collect();
-        for w in hidden {
-            c.space.unmap_elem(&w);
+        for id in hidden {
+            let Some(w) = c.windows.get(&id) else {
+                continue;
+            };
+            if c.space.element_location(w).is_some() {
+                c.space.unmap_elem(w);
+            }
             if let Some(t) = w.toplevel() {
                 t.with_pending_state(|st| st.states.unset(xdg_toplevel::State::Activated));
                 if t.is_initial_configure_sent() {
                     t.send_pending_configure();
+                }
+            } else if let Some(x) = w.x11_surface()
+                && c.x11_conf.get(&id).is_some_and(|v| v.2)
+            {
+                let _ = x.set_activated(false);
+                if let Some(v) = c.x11_conf.get_mut(&id) {
+                    v.2 = false;
                 }
             }
         }
@@ -847,6 +1137,8 @@ impl Rot {
             self.c.last_tags = tags.clone();
             self.c.broadcast(EventKind::Tags, tags);
         }
+        crate::toplevels::refresh(self);
+        crate::workspaces::refresh(self);
     }
 
     // ---- redraw --------------------------------------------------------
@@ -901,43 +1193,81 @@ impl Rot {
             }
             None => return,
         };
-        if again {
+        if !again {
+            return;
+        }
+        // `general.render_delay_ms`: wait until shortly before the next
+        // vblank so client commits made in reply to this frame's
+        // callbacks make it into the next frame (lower latency).
+        let delay =
+            std::time::Duration::from_millis(u64::from(self.c.config.raw.general.render_delay_ms));
+        let wait = crate::backend::render_at(crate::backend::refresh_interval(output), delay);
+        if wait.is_zero() || self.c.nested {
+            self.render(output);
+            return;
+        }
+        let o = output.clone();
+        let token = self
+            .c
+            .handle
+            .insert_source(
+                smithay::reexports::calloop::timer::Timer::from_duration(wait),
+                move |_, _, rot| {
+                    if let Some(e) = rot.c.outputs.iter_mut().find(|e| e.output == o) {
+                        e.redraw.in_flight = false;
+                        e.redraw.timer = None;
+                    }
+                    rot.render(&o);
+                    smithay::reexports::calloop::timer::TimeoutAction::Drop
+                },
+            )
+            .ok();
+        let ok = token.is_some();
+        if let Some(e) = self.c.outputs.iter_mut().find(|e| &e.output == output) {
+            // Hold further redraw requests until the timer fires.
+            e.redraw.in_flight = ok;
+            e.redraw.timer = token;
+        }
+        if !ok {
             self.render(output);
         }
     }
 
-    /// Frame callbacks for everything visible on `output`.
+    /// The frame left the screen: frame callbacks and FIFO barriers for
+    /// everything primarily shown on `output`.
     pub fn send_frames(&mut self, output: &Output) {
+        use smithay::desktop::utils::{
+            send_frames_surface_tree, surface_primary_scanout_output, with_surfaces_surface_tree,
+        };
+        use smithay::wayland::compositor::CompositorHandler;
+        use smithay::wayland::fifo::FifoBarrierCachedState;
         let time = self.c.clock.now();
         let throttle = Some(std::time::Duration::from_secs(1));
-        let pick =
-            |_: &WlSurface, _: &smithay::wayland::compositor::SurfaceData| Some(output.clone());
-        if self.c.lock.is_locked() {
-            if let Some(ls) = self.c.lock.surface_for(output) {
-                smithay::desktop::utils::send_frames_surface_tree(
-                    ls.wl_surface(),
-                    output,
-                    time,
-                    throttle,
-                    pick,
-                );
-            }
-        } else {
-            let oid = self.c.output_id(output);
-            for f in self.c.frames.iter().filter(|f| Some(f.output) == oid) {
-                if let Some(w) = self.c.windows.get(&f.id) {
-                    w.send_frame(output, time, throttle, pick);
+        let mut clients: Vec<smithay::reexports::wayland_server::Client> = Vec::new();
+        self.c.for_each_root(output, |root| {
+            send_frames_surface_tree(root, output, time, throttle, surface_primary_scanout_output);
+            with_surfaces_surface_tree(root, |surface, sd| {
+                if surface_primary_scanout_output(surface, sd).is_none_or(|o| &o == output) {
+                    let barrier = sd
+                        .cached_state
+                        .get::<FifoBarrierCachedState>()
+                        .current()
+                        .barrier
+                        .take();
+                    if let Some(b) = barrier {
+                        b.signal();
+                        if let Some(c) = surface.client()
+                            && !clients.contains(&c)
+                        {
+                            clients.push(c);
+                        }
+                    }
                 }
-            }
-            for l in layer_map_for_output(output).layers() {
-                l.send_frame(output, time, throttle, pick);
-            }
-        }
-        if let CursorImageStatus::Surface(s) = &self.c.cursor_status {
-            smithay::desktop::utils::send_frames_surface_tree(s, output, time, throttle, pick);
-        }
-        if let Some(s) = &self.c.dnd_icon {
-            smithay::desktop::utils::send_frames_surface_tree(s, output, time, throttle, pick);
+            });
+        });
+        let dh = self.c.dh.clone();
+        for c in clients {
+            self.client_compositor_state(&c).blocker_cleared(self, &dh);
         }
     }
 
@@ -956,7 +1286,12 @@ impl Rot {
             info!("new locker took over the session lock");
             return;
         }
-        let remaining: Vec<Output> = self.c.outputs.iter().map(|e| e.output.clone()).collect();
+        // Outputs powered off by DPMS show nothing: already "locked".
+        let remaining: Vec<Output> = if self.c.dpms_off {
+            Vec::new()
+        } else {
+            self.c.outputs.iter().map(|e| e.output.clone()).collect()
+        };
         self.c.lock.phase = LockPhase::Pending { locker, remaining };
         self.c.lock.surfaces.clear();
         self.c.lock.confirm_if_done();
@@ -1027,7 +1362,16 @@ impl Rot {
                     warn!("{note}");
                 }
                 self.c.config = cfg;
+                let cur = &self.c.config.raw.input.cursor;
+                if !self.c.cursors.is(&cur.theme, cur.size) {
+                    self.c.cursors = Cursors::load(&cur.theme, cur.size);
+                    self.update_child_env();
+                }
+                self.c.kb_device = None;
+                self.c.output_runtime.clear();
+
                 self.apply_input_config();
+                self.reset_dpms_timer();
                 let outs: Vec<Output> = self.c.outputs.iter().map(|e| e.output.clone()).collect();
                 for o in outs {
                     crate::backend::apply_output_config(self, &o);
@@ -1106,16 +1450,14 @@ impl Rot {
                 return Ok(());
             }
             Action::Close => {
-                if let Some(t) = f
-                    .and_then(|id| self.c.windows.get(&id))
-                    .and_then(|w| w.toplevel())
-                {
-                    t.send_close();
+                if let Some(id) = f {
+                    self.close_window(id);
                 }
                 return Ok(());
             }
             Action::Exit => {
                 info!("exit requested");
+                self.c.exiting = true;
                 self.c.signal.stop();
                 return Ok(());
             }
@@ -1124,6 +1466,18 @@ impl Rot {
             Action::View(t) => o.map(|o| st.view(o, Tags::single(t))),
             Action::ToggleView(t) => o.map(|o| st.toggle_view(o, Tags::single(t))),
             Action::ViewPrevious => o.map(|o| st.view_previous(o)),
+            Action::ViewRelative(n) => o.map(|o| {
+                let count = i32::from(st.tag_count());
+                let cur = st.output(o).map_or(0, |x| i32::from(x.primary()));
+                let next = (cur + i32::from(n)).rem_euclid(count.max(1));
+                st.view(o, Tags::single(next as u8))
+            }),
+            Action::Dpms(on) => {
+                let on = on.unwrap_or(self.c.dpms_off);
+                self.set_dpms(on);
+                return Ok(());
+            }
+
             Action::MoveToTag(t) => f.map(|id| st.tag_window(id, Tags::single(t))),
             Action::ToggleTag(t) => f.map(|id| st.toggle_tag(id, Tags::single(t))),
             Action::FocusNext => Some(st.focus_next(true)),
@@ -1231,9 +1585,19 @@ impl Rot {
             .rev()
             .find(|f| Some(f.output) == c.output_id(&output))
             .is_some_and(|f| f.fullscreen);
+        // X11 override-redirect windows (menus, tooltips) are on top.
+        for x in c.x11_or.iter().rev() {
+            let g = x.geometry();
+            if g.to_f64().contains(pos)
+                && let Some(s) = x.wl_surface()
+            {
+                return Some((s, g.loc.to_f64()));
+            }
+        }
         if let Some(hit) = layer_hit(Layer::Overlay) {
             return Some(hit);
         }
+
         if !fullscreen && let Some(hit) = layer_hit(Layer::Top) {
             return Some(hit);
         }

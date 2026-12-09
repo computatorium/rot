@@ -3,8 +3,16 @@
 //! (damage-tracked; planes and direct scan-out where the hardware allows).
 //!
 //! Failure policy: a device, connector or commit that fails is logged and
-//! skipped or retried; it never takes the session down. Displays on
-//! secondary GPUs are not driven in this slice (logged).
+//! skipped or retried; it never takes the session down.
+//!
+//! Gaming path: every output gets dmabuf feedback with a scan-out tranche
+//! (formats its planes can display), so fullscreen clients that allocate
+//! from it are put on the primary plane directly by `DrmCompositor` (no
+//! composition copy). Explicit sync (linux-drm-syncobj-v1) is offered when
+//! the GPU supports syncobj eventfds; implicit-sync dmabufs are waited for
+//! with a blocker instead of stalling the renderer. VRR follows
+//! `[[output]] vrr`. The cursor goes to the hardware cursor plane when the
+//! driver offers one.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -42,7 +50,7 @@ use smithay::wayland::dmabuf::{DmabufFeedbackBuilder, DmabufState};
 use smithay::wayland::presentation::Refresh;
 use tracing::{debug, error, info, warn};
 
-use super::{Backend, finish_after, refresh_interval, take_feedback};
+use super::{Backend, SurfaceFeedback, finish_after, refresh_interval, take_feedback};
 use crate::config::{AccelProfile, ModeSpec, Pointer};
 use crate::render::RotElement;
 use crate::state::Rot;
@@ -60,12 +68,18 @@ struct Surface {
     global: GlobalId,
     /// Suppresses repeated error logs while an output keeps failing.
     failing: bool,
+    feedback: Option<SurfaceFeedback>,
+    /// The connector can switch adaptive sync without a modeset.
+    vrr_capable: bool,
+    /// Last tearing decision (for logging changes only).
+    tearing: bool,
 }
 
 struct Gpu {
     node: DrmNode,
     drm: DrmOutputManager<Alloc, Exporter, Feedback, DrmDeviceFd>,
     renderer: GlesRenderer,
+    render_node: DrmNode,
     surfaces: HashMap<crtc::Handle, Surface>,
     token: RegistrationToken,
 }
@@ -92,6 +106,14 @@ impl UdevData {
 
     pub fn renderer(&mut self) -> Option<&mut GlesRenderer> {
         self.gpu.as_mut().map(|g| &mut g.renderer)
+    }
+
+    pub fn set_leds(&mut self, leds: smithay::input::keyboard::LedState) {
+        for d in &mut self.devices {
+            if d.has_capability(DeviceCapability::Keyboard) {
+                d.led_update(leds.into());
+            }
+        }
     }
 
     pub fn configure_devices(&mut self, p: &Pointer) {
@@ -274,6 +296,9 @@ fn device_added(rot: &mut Rot, dev: libc::dev_t, path: &Path) -> Result<()> {
     let same_gpu = node.node_with_type(NodeType::Render).and_then(Result::ok) == Some(u.primary)
         || node == u.primary;
     if !same_gpu {
+        // ROT-GAP(wm-multi-gpu): outputs on secondary GPUs (render on the
+        // primary, copy via Smithay's GpuManager/MultiRenderer) are not
+        // driven; only the primary GPU's connectors light up.
         info!(device = %path.display(), "not the primary GPU; its outputs are not driven in this version");
         return Ok(());
     }
@@ -289,6 +314,16 @@ fn device_added(rot: &mut Rot, dev: libc::dev_t, path: &Path) -> Result<()> {
         .map_err(|e| anyhow!("open {}: {e}", path.display()))?;
     let fd = DrmDeviceFd::new(DeviceFd::from(fd));
     let (drm, notifier) = DrmDevice::new(fd.clone(), true).context("DRM device")?;
+    if rot.c.syncobj.is_none() && smithay::wayland::drm_syncobj::supports_syncobj_eventfd(&fd) {
+        rot.c.syncobj = Some(
+            smithay::wayland::drm_syncobj::DrmSyncobjState::new_with_filter::<Rot, _>(
+                &rot.c.dh,
+                fd.clone(),
+                |_| true,
+            ),
+        );
+        info!("explicit sync (linux-drm-syncobj-v1) enabled");
+    }
     let gbm = GbmDevice::new(fd).context("GBM device")?;
     // SAFETY: the GBM device outlives the display (both are owned by Gpu
     // / the renderer and dropped together).
@@ -344,6 +379,7 @@ fn device_added(rot: &mut Rot, dev: libc::dev_t, path: &Path) -> Result<()> {
         node,
         drm: manager,
         renderer,
+        render_node,
         surfaces: HashMap::new(),
         token,
     });
@@ -455,7 +491,7 @@ fn scan_connectors(rot: &mut Rot) {
 
 fn connect(rot: &mut Rot, info: &connector::Info) -> Result<()> {
     let name = connector_name(info);
-    let want = rot.c.config.output(&name).and_then(|(_, m)| *m);
+    let want = rot.c.output_settings(&name).mode;
     let Backend::Udev(u) = &mut rot.backend else {
         return Ok(());
     };
@@ -515,6 +551,14 @@ fn connect(rot: &mut Rot, info: &connector::Info) -> Result<()> {
             rot.c.dh.remove_global::<Rot>(global.clone());
             anyhow!("{e}")
         })?;
+    let feedback = drm_output
+        .with_compositor(|comp| output_feedback(&gpu.renderer, gpu.render_node, comp.surface()));
+    let vrr_capable = drm_output.with_compositor(|comp| {
+        matches!(
+            comp.vrr_supported(info.handle()),
+            Ok(smithay::backend::drm::VrrSupport::Supported)
+        )
+    });
     gpu.surfaces.insert(
         crtc,
         Surface {
@@ -523,6 +567,9 @@ fn connect(rot: &mut Rot, info: &connector::Info) -> Result<()> {
             drm_output,
             global,
             failing: false,
+            feedback,
+            vrr_capable,
+            tearing: false,
         },
     );
     info!(output = %name, mode = %format!("{}x{}@{}", wl_mode.size.w, wl_mode.size.h, mode.vrefresh()), "connector enabled");
@@ -531,23 +578,27 @@ fn connect(rot: &mut Rot, info: &connector::Info) -> Result<()> {
 }
 
 /// Switch mode on reload if `[[output]] mode` asks for a different one.
-pub fn apply_mode(rot: &mut Rot, output: &Output, want: Option<ModeSpec>) {
+pub fn apply_mode(rot: &mut Rot, output: &Output, want: Option<ModeSpec>) -> Result<(), String> {
     let Backend::Udev(u) = &mut rot.backend else {
-        return;
+        return Ok(());
     };
-    let Some(gpu) = &mut u.gpu else { return };
+    let Some(gpu) = &mut u.gpu else {
+        return Ok(());
+    };
     let Some(s) = gpu.surfaces.values_mut().find(|s| &s.output == output) else {
-        return;
+        return Ok(());
     };
-    let Ok(info) = gpu.drm.device().get_connector(s.connector, false) else {
-        return;
-    };
+    let info = gpu
+        .drm
+        .device()
+        .get_connector(s.connector, false)
+        .map_err(|e| format!("reading the connector: {e}"))?;
     let Some(mode) = pick_mode(&info, want) else {
-        return;
+        return Err("the connector offers no modes".into());
     };
     let wl = WlMode::from(mode);
     if output.current_mode() == Some(wl) {
-        return;
+        return Ok(());
     }
     match s.drm_output.use_mode::<_, RotElement>(
         mode,
@@ -558,8 +609,9 @@ pub fn apply_mode(rot: &mut Rot, output: &Output, want: Option<ModeSpec>) {
             output.change_current_state(Some(wl), None, None, None);
             info!(output = %output.name(), "mode changed");
             rot.output_changed(output);
+            Ok(())
         }
-        Err(e) => warn!(output = %output.name(), error = %e, "mode change failed"),
+        Err(e) => Err(format!("mode change failed: {e}")),
     }
 }
 
@@ -605,22 +657,64 @@ pub fn render(rot: &mut Rot, output: &Output) {
     let Some(s) = gpu.surfaces.values_mut().find(|s| &s.output == output) else {
         return;
     };
-    let (elements, clear) = crate::render::output_elements(c, &mut gpu.renderer, output);
-    let retry = match s.drm_output.render_frame(
-        &mut gpu.renderer,
-        &elements,
-        clear,
-        FrameFlags::DEFAULT,
-    ) {
+    // Adaptive sync per `[[output]] vrr`.
+    let oid = c.output_id(output);
+    let fullscreen = c
+        .frames
+        .iter()
+        .rev()
+        .find(|f| Some(f.output) == oid)
+        .is_some_and(|f| f.fullscreen);
+    let mode = c
+        .outputs
+        .iter()
+        .find(|e| &e.output == output)
+        .map(|e| e.vrr)
+        .unwrap_or_default();
+    let want = super::want_vrr(mode, fullscreen) && s.vrr_capable;
+    s.drm_output.with_compositor(|comp| {
+        if comp.vrr_enabled() != want
+            && let Err(e) = comp.use_vrr(want)
+        {
+            debug!(output = %output.name(), error = %e, "VRR switch");
+        }
+    });
+    let wants_tear = fullscreen
+        && c.frames
+            .iter()
+            .rev()
+            .find(|f| Some(f.output) == oid)
+            .and_then(|f| c.windows.get(&f.id))
+            .and_then(|w| {
+                use smithay::wayland::seat::WaylandFocus;
+                w.wl_surface()
+            })
+            .is_some_and(|s| crate::tearing::wants_tearing(&s));
+    let tear = super::tearing_allowed(c.config.raw.general.allow_tearing, fullscreen, wants_tear);
+    if tear != s.tearing {
+        s.tearing = tear;
+        // ROT-GAP(wm-tearing-async): Smithay 0.7's DrmCompositor has no
+        // async page flips, so an allowed tearing request is recorded but
+        // the frame is still presented with vsync.
+        debug!(output = %output.name(), tear, "tearing requested by the fullscreen window (presented vsynced)");
+    }
+    let clear = crate::render::output_elements(c, &mut gpu.renderer, output, true);
+    let result =
+        s.drm_output
+            .render_frame(&mut gpu.renderer, &c.elements, clear, FrameFlags::DEFAULT);
+    let retry = match result {
         Ok(r) => {
             let empty = r.is_empty;
             let locked_frame = c.lock.is_locked();
+            c.after_render(output, &r.states, s.feedback.as_ref());
             let queued = if empty {
                 None
             } else {
                 let fb = take_feedback(c, output, &r.states);
                 Some(s.drm_output.queue_frame(Some(fb)))
             };
+            c.elements.clear();
+            crate::screencopy::serve(c, &mut gpu.renderer, output, !empty);
             match queued {
                 None => {
                     s.failing = false;
@@ -646,6 +740,7 @@ pub fn render(rot: &mut Rot, output: &Output) {
             }
         }
         Err(e) => {
+            c.elements.clear();
             if !s.failing {
                 warn!(output = %output.name(), error = %e, "rendering failed; retrying");
             }
@@ -653,6 +748,7 @@ pub fn render(rot: &mut Rot, output: &Output) {
             Some(Duration::from_millis(100))
         }
     };
+
     match retry {
         Some(after) => {
             // Errors must not spin: ask for another frame after the delay.
@@ -666,6 +762,61 @@ pub fn render(rot: &mut Rot, output: &Output) {
         None => {
             if let Some(e) = rot.c.outputs.iter_mut().find(|e| &e.output == output) {
                 e.redraw.in_flight = true;
+            }
+        }
+    }
+}
+
+/// Render and scan-out dmabuf feedback for one output: the scan-out
+/// tranche lists formats the CRTC's primary and overlay planes accept
+/// that the renderer can also sample (so a fallback always exists).
+fn output_feedback(
+    renderer: &GlesRenderer,
+    render_node: DrmNode,
+    surface: &smithay::backend::drm::DrmSurface,
+) -> Option<SurfaceFeedback> {
+    use smithay::reexports::wayland_protocols::wp::linux_dmabuf::zv1::server::zwp_linux_dmabuf_feedback_v1::TrancheFlags;
+    let render_formats = renderer.dmabuf_formats();
+    let planes = surface.planes().clone();
+    let scanout_formats: FormatSet = surface
+        .plane_info()
+        .formats
+        .iter()
+        .copied()
+        .chain(planes.overlay.into_iter().flat_map(|p| p.formats))
+        .collect::<FormatSet>()
+        .intersection(&render_formats)
+        .copied()
+        .collect();
+    let builder = DmabufFeedbackBuilder::new(render_node.dev_id(), render_formats.clone());
+    let render = builder.clone().build().ok()?;
+    let scanout_dev = surface.device_fd().dev_id().ok()?;
+    let scanout = builder
+        .add_preference_tranche(scanout_dev, Some(TrancheFlags::Scanout), scanout_formats)
+        .build()
+        .ok()?;
+    Some(SurfaceFeedback { render, scanout })
+}
+
+/// DPMS: blank every CRTC (planes off, CRTC inactive) or re-enable them
+/// with a full redraw on the next frame.
+pub fn set_power(rot: &mut Rot, on: bool) {
+    let Backend::Udev(u) = &mut rot.backend else {
+        return;
+    };
+    let Some(gpu) = &mut u.gpu else { return };
+    for s in gpu.surfaces.values_mut() {
+        if on {
+            s.drm_output.reset_buffers();
+        } else if let Err(e) = s.drm_output.with_compositor(|c| c.surface().clear()) {
+            warn!(output = %s.output.name(), error = %e, "power off");
+        }
+    }
+    if on {
+        for e in &mut rot.c.outputs {
+            e.redraw.in_flight = false;
+            if let Some(t) = e.redraw.timer.take() {
+                rot.c.handle.remove(t);
             }
         }
     }

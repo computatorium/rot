@@ -120,20 +120,25 @@ pub fn render(rot: &mut Rot, output: &Output) {
     let Some(damage) = w.damage.as_mut() else {
         return;
     };
-    let (elements, clear) = crate::render::output_elements(c, w.backend.renderer(), output);
+    let clear = crate::render::output_elements(c, w.backend.renderer(), output, true);
     let age = w.backend.buffer_age().unwrap_or(0);
+    let elements = &c.elements;
     let result = w
         .backend
         .bind()
         .map_err(|e| e.to_string())
         .and_then(|(r, mut fb)| {
             damage
-                .render_output(r, &mut fb, age, &elements, clear)
+                .render_output(r, &mut fb, age, elements, clear)
                 .map(|res| (res.damage.cloned(), res.states))
                 .map_err(|e| format!("{e:?}"))
         });
+    c.elements.clear();
     match result {
         Ok((dmg, states)) => {
+            c.after_render(output, &states, None);
+            crate::screencopy::serve(c, w.backend.renderer(), output, dmg.is_some());
+
             if let Some(dmg) = dmg {
                 if let Err(e) = w.backend.submit(Some(&dmg)) {
                     warn!(error = %e, "submit");

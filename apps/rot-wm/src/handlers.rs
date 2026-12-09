@@ -65,6 +65,7 @@ use smithay::{
 };
 use tracing::{debug, warn};
 
+use crate::focus::KbTarget;
 use crate::ipc::EventKind;
 use crate::state::{ClientState, Rot};
 
@@ -88,6 +89,9 @@ impl CompositorHandler for Rot {
     }
 
     fn client_compositor_state<'a>(&self, client: &'a Client) -> &'a CompositorClientState {
+        if let Some(x) = client.get_data::<smithay::xwayland::XWaylandClientData>() {
+            return &x.compositor_state;
+        }
         match client.get_data::<ClientState>() {
             Some(s) => &s.compositor_state,
             // Every client is inserted with ClientState; this is unreachable
@@ -98,6 +102,79 @@ impl CompositorHandler for Rot {
                 FALLBACK.get_or_init(CompositorClientState::default)
             }
         }
+    }
+
+    fn new_surface(&mut self, surface: &WlSurface) {
+        // Do not let a client's not-yet-finished GPU work stall our
+        // renderer: wait for its explicit-sync acquire point, or for the
+        // implicit fence of its dmabuf, before the commit is applied.
+        smithay::wayland::compositor::add_pre_commit_hook::<Self, _>(
+            surface,
+            |rot, _dh, surface| {
+                use smithay::wayland::compositor::{BufferAssignment, add_blocker};
+                use smithay::wayland::drm_syncobj::DrmSyncobjCachedState;
+                let (acquire, dmabuf) = with_states(surface, |st| {
+                    let acquire = st
+                        .cached_state
+                        .get::<DrmSyncobjCachedState>()
+                        .pending()
+                        .acquire_point
+                        .clone();
+                    let dmabuf = st
+                        .cached_state
+                        .get::<SurfaceAttributes>()
+                        .pending()
+                        .buffer
+                        .as_ref()
+                        .and_then(|b| match b {
+                            BufferAssignment::NewBuffer(b) => {
+                                smithay::wayland::dmabuf::get_dmabuf(b).cloned().ok()
+                            }
+                            _ => None,
+                        });
+                    (acquire, dmabuf)
+                });
+                let Some(client) = surface.client() else {
+                    return;
+                };
+                let unblock = move |rot: &mut Rot| {
+                    let dh = rot.c.dh.clone();
+                    rot.client_compositor_state(&client)
+                        .blocker_cleared(rot, &dh);
+                };
+                if let Some(point) = acquire {
+                    if let Ok((blocker, source)) = point.generate_blocker() {
+                        let u = unblock.clone();
+                        if rot
+                            .c
+                            .handle
+                            .insert_source(source, move |_, _, rot| {
+                                u(rot);
+                                Ok(())
+                            })
+                            .is_ok()
+                        {
+                            add_blocker(surface, blocker);
+                        }
+                    }
+                    return;
+                }
+                if let Some(d) = dmabuf
+                    && let Ok((blocker, source)) =
+                        d.generate_blocker(smithay::reexports::calloop::Interest::READ)
+                    && rot
+                        .c
+                        .handle
+                        .insert_source(source, move |_, _, rot| {
+                            unblock(rot);
+                            Ok(())
+                        })
+                        .is_ok()
+                {
+                    add_blocker(surface, blocker);
+                }
+            },
+        );
     }
 
     fn commit(&mut self, surface: &WlSurface) {
@@ -123,7 +200,12 @@ impl CompositorHandler for Rot {
                 if let Some(w) = self.c.windows.get(&id) {
                     w.on_commit();
                 }
-                if &root == surface {
+                let xdg = self
+                    .c
+                    .windows
+                    .get(&id)
+                    .is_some_and(|w| w.toplevel().is_some());
+                if &root == surface && xdg {
                     if has_buffer(surface) {
                         self.c.mapped.insert(id);
                     } else if self.c.mapped.contains(&id) {
@@ -322,7 +404,11 @@ impl XdgShellHandler for Rot {
         let Ok(root) = find_popup_root_surface(&kind) else {
             return;
         };
-        let Ok(mut grab) = self.c.popups.grab_popup(root, kind, &seat, serial) else {
+        let Ok(mut grab) = self
+            .c
+            .popups
+            .grab_popup(KbTarget::Surface(root), kind, &seat, serial)
+        else {
             return;
         };
         if let Some(keyboard) = seat.get_keyboard() {
@@ -519,7 +605,7 @@ delegate_layer_shell!(Rot);
 // ---- seat, selection ----------------------------------------------------
 
 impl SeatHandler for Rot {
-    type KeyboardFocus = WlSurface;
+    type KeyboardFocus = KbTarget;
     type PointerFocus = WlSurface;
     type TouchFocus = WlSurface;
 
@@ -527,10 +613,14 @@ impl SeatHandler for Rot {
         &mut self.c.seat_state
     }
 
-    fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&WlSurface>) {
-        let client = focused.and_then(|s| self.c.dh.get_client(s.id()).ok());
+    fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&KbTarget>) {
+        let client = focused.and_then(|s| self.c.dh.get_client(s.surface().id()).ok());
         set_data_device_focus(&self.c.dh, seat, client.clone());
         set_primary_focus(&self.c.dh, seat, client);
+    }
+
+    fn led_state_changed(&mut self, _seat: &Seat<Self>, leds: smithay::input::keyboard::LedState) {
+        crate::backend::set_leds(self, leds);
     }
 
     fn cursor_image(&mut self, _seat: &Seat<Self>, image: CursorImageStatus) {
@@ -542,6 +632,36 @@ delegate_seat!(Rot);
 
 impl SelectionHandler for Rot {
     type SelectionUserData = ();
+
+    fn new_selection(
+        &mut self,
+        ty: smithay::wayland::selection::SelectionTarget,
+        source: Option<smithay::wayland::selection::SelectionSource>,
+        _seat: Seat<Self>,
+    ) {
+        // Wayland → X11.
+        if let Some(xwm) = self.c.xwm.as_mut()
+            && let Err(e) = xwm.new_selection(ty, source.map(|s| s.mime_types()))
+        {
+            warn!(error = ?e, ?ty, "X11 selection");
+        }
+    }
+
+    fn send_selection(
+        &mut self,
+        ty: smithay::wayland::selection::SelectionTarget,
+        mime_type: String,
+        fd: OwnedFd,
+        _seat: Seat<Self>,
+        _user_data: &(),
+    ) {
+        // X11 → Wayland.
+        if let Some(xwm) = self.c.xwm.as_mut()
+            && let Err(e) = xwm.send_selection(ty, mime_type, fd, self.c.handle.clone())
+        {
+            warn!(error = ?e, "sending X11 selection");
+        }
+    }
 }
 
 impl DataDeviceHandler for Rot {
@@ -692,12 +812,12 @@ delegate_idle_notify!(Rot);
 
 // ---- pointer ------------------------------------------------------------
 
-impl smithay::wayland::tablet_manager::TabletSeatHandler for Rot {}
 delegate_cursor_shape!(Rot);
 delegate_relative_pointer!(Rot);
 
 impl PointerConstraintsHandler for Rot {
     fn new_constraint(&mut self, surface: &WlSurface, pointer: &PointerHandle<Self>) {
+        // Only the focused window's surface may confine/lock the pointer.
         if pointer.current_focus().as_ref() == Some(surface) {
             with_pointer_constraint(surface, pointer, |c| {
                 if let Some(c) = c {
@@ -722,14 +842,23 @@ impl PointerConstraintsHandler for Rot {
             .c
             .window_id(surface)
             .and_then(|id| self.c.windows.get(&id))
-            .and_then(|w| self.c.space.element_geometry(w))
-            .map(|g| g.loc.to_f64());
+            .and_then(|w| {
+                let loc = self.c.space.element_location(w)?;
+                Some((loc + w.geometry().loc).to_f64())
+            });
         if let Some(o) = origin {
             pointer.set_location(o + location);
         }
     }
 }
 delegate_pointer_constraints!(Rot);
+
+impl smithay::wayland::drm_syncobj::DrmSyncobjHandler for Rot {
+    fn drm_syncobj_state(&mut self) -> Option<&mut smithay::wayland::drm_syncobj::DrmSyncobjState> {
+        self.c.syncobj.as_mut()
+    }
+}
+smithay::delegate_drm_syncobj!(Rot);
 
 /// Keep `WaylandFocus` in use for trait method resolution on WlSurface.
 #[allow(dead_code)]

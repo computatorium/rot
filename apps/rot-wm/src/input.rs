@@ -1,15 +1,31 @@
-//! Input: key bindings, pointer focus rules and interactive move/resize.
+//! Input: key bindings, pointer focus rules, interactive move/resize,
+//! touchpad gestures, touch and tablets.
 //!
 //! Keyboard focus always follows `State::focused()` (see
 //! [`crate::state::Core::focus_target`]). The pointer focuses floating
 //! windows on hover and anything on click; Super+left-drag moves and
-//! Super+right-drag resizes floating windows.
+//! Super+right-drag resizes floating windows. A client holding a
+//! keyboard-shortcuts inhibitor (VMs, remote desktops) gets every key —
+//! except VT switching and Super+Escape, which toggles the inhibitor off
+//! and on so the compositor's bindings are always reachable. With
+//! `[[input.keyboard_device]]` the keymap follows the device a key came
+//! from. A horizontal touchpad swipe with `tag_swipe_fingers` (and Super,
+//! unless disabled) switches to the previous/next tag; other gestures go
+//! to the client (pointer-gestures-v1).
 
 use rot_layout::{Rect, WindowId};
 use smithay::backend::input::{
-    AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event, InputBackend, InputEvent,
-    KeyState, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent,
+    AbsolutePositionEvent, Axis, AxisSource, ButtonState, Device as _, DeviceCapability, Event,
+    GestureBeginEvent, GestureEndEvent, GesturePinchUpdateEvent as GesturePinchUpdateEvent_,
+    GestureSwipeUpdateEvent as GestureSwipeUpdateEvent_, InputBackend, InputEvent, KeyState,
+    KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent, ProximityState,
+    TabletToolButtonEvent, TabletToolEvent, TabletToolProximityEvent, TabletToolTipEvent,
+    TabletToolTipState, TouchEvent,
 };
+use smithay::input::keyboard::XkbConfig;
+use smithay::wayland::keyboard_shortcuts_inhibit::KeyboardShortcutsInhibitorSeat;
+use smithay::wayland::tablet_manager::{TabletDescriptor, TabletSeatTrait};
+
 use smithay::desktop::WindowSurfaceType;
 use smithay::desktop::{PopupKind, find_popup_root_surface, layer_map_for_output};
 use smithay::input::keyboard::{FilterResult, Keysym};
@@ -34,9 +50,18 @@ const BTN_RIGHT: u32 = 0x111;
 /// Smallest floating size an interactive resize produces, logical px.
 const MIN_SIZE: f64 = 48.0;
 
+/// Logical px of horizontal travel that make a tag swipe.
+const SWIPE_DISTANCE: f64 = 120.0;
+
 enum KeyAction {
     Run(Action),
     SwitchVt(i32),
+    ToggleInhibit,
+}
+
+/// A touchpad swipe the compositor took for tag switching.
+pub struct Swipe {
+    dx: f64,
 }
 
 impl Rot {
@@ -48,6 +73,7 @@ impl Rot {
         if activity {
             let seat = self.c.seat.clone();
             self.c.idle_notifier.notify_activity(&seat);
+            self.activity();
         }
         match event {
             InputEvent::Keyboard { event } => self.on_key::<I>(event),
@@ -55,7 +81,382 @@ impl Rot {
             InputEvent::PointerMotionAbsolute { event } => self.on_motion_absolute::<I>(event),
             InputEvent::PointerButton { event } => self.on_button::<I>(event),
             InputEvent::PointerAxis { event } => self.on_axis::<I>(event),
+            InputEvent::GestureSwipeBegin { event } => self.on_swipe_begin::<I>(event),
+            InputEvent::GestureSwipeUpdate { event } => self.on_swipe_update::<I>(event),
+            InputEvent::GestureSwipeEnd { event } => self.on_swipe_end::<I>(event),
+            InputEvent::GesturePinchBegin { event } => {
+                let p = self.c.pointer.clone();
+                p.gesture_pinch_begin(
+                    self,
+                    &GesturePinchBeginEvent {
+                        serial: SERIAL_COUNTER.next_serial(),
+                        time: Event::time_msec(&event),
+                        fingers: GestureBeginEvent::fingers(&event),
+                    },
+                );
+            }
+            InputEvent::GesturePinchUpdate { event } => {
+                let p = self.c.pointer.clone();
+                p.gesture_pinch_update(
+                    self,
+                    &GesturePinchUpdateEvent {
+                        time: Event::time_msec(&event),
+                        delta: GesturePinchUpdateEvent_::delta(&event),
+                        scale: GesturePinchUpdateEvent_::scale(&event),
+                        rotation: GesturePinchUpdateEvent_::rotation(&event),
+                    },
+                );
+            }
+            InputEvent::GesturePinchEnd { event } => {
+                let p = self.c.pointer.clone();
+                p.gesture_pinch_end(
+                    self,
+                    &GesturePinchEndEvent {
+                        serial: SERIAL_COUNTER.next_serial(),
+                        time: Event::time_msec(&event),
+                        cancelled: GestureEndEvent::cancelled(&event),
+                    },
+                );
+            }
+            InputEvent::GestureHoldBegin { event } => {
+                let p = self.c.pointer.clone();
+                p.gesture_hold_begin(
+                    self,
+                    &GestureHoldBeginEvent {
+                        serial: SERIAL_COUNTER.next_serial(),
+                        time: Event::time_msec(&event),
+                        fingers: GestureBeginEvent::fingers(&event),
+                    },
+                );
+            }
+            InputEvent::GestureHoldEnd { event } => {
+                let p = self.c.pointer.clone();
+                p.gesture_hold_end(
+                    self,
+                    &GestureHoldEndEvent {
+                        serial: SERIAL_COUNTER.next_serial(),
+                        time: Event::time_msec(&event),
+                        cancelled: GestureEndEvent::cancelled(&event),
+                    },
+                );
+            }
+            InputEvent::TouchDown { event } => self.on_touch_down::<I>(event),
+            InputEvent::TouchMotion { event } => self.on_touch_motion::<I>(event),
+            InputEvent::TouchUp { event } => {
+                if let Some(t) = self.c.seat.get_touch() {
+                    t.up(
+                        self,
+                        &smithay::input::touch::UpEvent {
+                            slot: TouchEvent::slot(&event),
+                            serial: SERIAL_COUNTER.next_serial(),
+                            time: Event::time_msec(&event),
+                        },
+                    );
+                }
+            }
+            InputEvent::TouchFrame { .. } => {
+                if let Some(t) = self.c.seat.get_touch() {
+                    t.frame(self);
+                }
+            }
+            InputEvent::TouchCancel { .. } => {
+                if let Some(t) = self.c.seat.get_touch() {
+                    t.cancel(self);
+                }
+            }
+            InputEvent::TabletToolAxis { event } => self.on_tablet_axis::<I>(event),
+            InputEvent::TabletToolProximity { event } => self.on_tablet_proximity::<I>(event),
+            InputEvent::TabletToolTip { event } => {
+                let tool = self.c.seat.tablet_seat().get_tool(&event.tool());
+                if let Some(tool) = tool {
+                    match event.tip_state() {
+                        TabletToolTipState::Down => {
+                            tool.tip_down(SERIAL_COUNTER.next_serial(), event.time_msec());
+                            self.click_focus(self.c.pointer.current_location());
+                        }
+                        TabletToolTipState::Up => tool.tip_up(event.time_msec()),
+                    }
+                }
+            }
+            InputEvent::TabletToolButton { event } => {
+                if let Some(tool) = self.c.seat.tablet_seat().get_tool(&event.tool()) {
+                    tool.button(
+                        event.button(),
+                        event.button_state(),
+                        SERIAL_COUNTER.next_serial(),
+                        event.time_msec(),
+                    );
+                }
+            }
+            InputEvent::DeviceAdded { device } => {
+                if device.has_capability(DeviceCapability::TabletTool) {
+                    let dh = self.c.dh.clone();
+                    self.c
+                        .seat
+                        .tablet_seat()
+                        .add_tablet::<Rot>(&dh, &TabletDescriptor::from(&device));
+                }
+                if device.has_capability(DeviceCapability::Touch)
+                    && self.c.seat.get_touch().is_none()
+                {
+                    self.c.seat.add_touch();
+                }
+            }
+            InputEvent::DeviceRemoved { device }
+                if device.has_capability(DeviceCapability::TabletTool) =>
+            {
+                let ts = self.c.seat.tablet_seat();
+                ts.remove_tablet(&TabletDescriptor::from(&device));
+                if ts.count_tablets() == 0 {
+                    ts.clear_tools();
+                }
+            }
+
             _ => {}
+        }
+    }
+
+    /// Switch the keymap to the one configured for `device` (only with
+    /// `[[input.keyboard_device]]` entries; no-op when unchanged).
+    fn keymap_for_device(&mut self, device: &str) {
+        if self.c.config.raw.input.keyboard_device.is_empty() {
+            return;
+        }
+        let kb = self.c.config.keymap_for(device);
+        let key = format!("{}|{}|{}|{}", kb.layout, kb.variant, kb.options, kb.model);
+        if self.c.kb_device.as_deref() == Some(key.as_str()) {
+            return;
+        }
+        let Some(k) = self.c.seat.get_keyboard() else {
+            return;
+        };
+        let xkb = XkbConfig {
+            rules: &kb.rules,
+            model: &kb.model,
+            layout: &kb.layout,
+            variant: &kb.variant,
+            options: (!kb.options.is_empty()).then(|| kb.options.clone()),
+        };
+        match k.set_xkb_config(self, xkb) {
+            Ok(()) => self.c.kb_device = Some(key),
+            Err(e) => warn!(device, error = ?e, "per-device keymap"),
+        }
+    }
+
+    /// Focus what is under `pos` (touch/tablet tip).
+    fn click_focus(&mut self, pos: Point<f64, Logical>) {
+        if self.c.lock.is_locked() {
+            return;
+        }
+        if let Some(id) = self.window_under(pos)
+            && self.c.wm.state.focused() != Some(id)
+        {
+            self.c.wm.state.focus(id);
+            self.c.layer_focus = None;
+            self.apply();
+        }
+    }
+
+    fn on_swipe_begin<I: InputBackend>(&mut self, event: I::GestureSwipeBeginEvent) {
+        let g = &self.c.config.raw.input.gestures;
+        let fingers = GestureBeginEvent::fingers(&event);
+        let logo = self
+            .c
+            .seat
+            .get_keyboard()
+            .is_some_and(|k| k.modifier_state().logo);
+        if g.tag_swipe_fingers != 0
+            && fingers == g.tag_swipe_fingers
+            && (logo || !g.tag_swipe_super)
+            && !self.c.lock.is_locked()
+        {
+            self.c.swipe = Some(Swipe { dx: 0.0 });
+            return;
+        }
+        let p = self.c.pointer.clone();
+        p.gesture_swipe_begin(
+            self,
+            &GestureSwipeBeginEvent {
+                serial: SERIAL_COUNTER.next_serial(),
+                time: Event::time_msec(&event),
+                fingers,
+            },
+        );
+    }
+
+    fn on_swipe_update<I: InputBackend>(&mut self, event: I::GestureSwipeUpdateEvent) {
+        let delta = GestureSwipeUpdateEvent_::delta(&event);
+        if let Some(s) = &mut self.c.swipe {
+            s.dx += delta.x;
+            return;
+        }
+        let p = self.c.pointer.clone();
+        p.gesture_swipe_update(
+            self,
+            &GestureSwipeUpdateEvent {
+                time: Event::time_msec(&event),
+                delta,
+            },
+        );
+    }
+
+    fn on_swipe_end<I: InputBackend>(&mut self, event: I::GestureSwipeEndEvent) {
+        let cancelled = GestureEndEvent::cancelled(&event);
+        if let Some(s) = self.c.swipe.take() {
+            if !cancelled && s.dx.abs() >= SWIPE_DISTANCE {
+                // Fingers moving left reveal the next tag (content follows
+                // the fingers), as on other touchpad desktops.
+                let step = if s.dx < 0.0 { 1 } else { -1 };
+                if let Err(e) = self.run(Action::ViewRelative(step)) {
+                    warn!("tag swipe: {e}");
+                }
+            }
+            return;
+        }
+        let p = self.c.pointer.clone();
+        p.gesture_swipe_end(
+            self,
+            &GestureSwipeEndEvent {
+                serial: SERIAL_COUNTER.next_serial(),
+                time: Event::time_msec(&event),
+                cancelled,
+            },
+        );
+    }
+
+    /// Absolute device position on the focused output (touch screens and
+    /// tablets map to one output).
+    fn absolute_on_output<I: InputBackend, E: AbsolutePositionEvent<I>>(
+        &self,
+        event: &E,
+    ) -> Option<Point<f64, Logical>> {
+        let o = self.c.focused_output()?;
+        let g = self.c.space.output_geometry(&o)?;
+        Some(event.position_transformed(g.size) + g.loc.to_f64())
+    }
+
+    fn on_touch_down<I: InputBackend>(&mut self, event: I::TouchDownEvent) {
+        let Some(t) = self.c.seat.get_touch() else {
+            return;
+        };
+        let Some(pos) = self.absolute_on_output::<I, _>(&event) else {
+            return;
+        };
+        self.click_focus(pos);
+        let under = self.surface_under(pos);
+        t.down(
+            self,
+            under,
+            &smithay::input::touch::DownEvent {
+                slot: TouchEvent::slot(&event),
+                location: pos,
+                serial: SERIAL_COUNTER.next_serial(),
+                time: Event::time_msec(&event),
+            },
+        );
+    }
+
+    fn on_touch_motion<I: InputBackend>(&mut self, event: I::TouchMotionEvent) {
+        let Some(t) = self.c.seat.get_touch() else {
+            return;
+        };
+        let Some(pos) = self.absolute_on_output::<I, _>(&event) else {
+            return;
+        };
+        let under = self.surface_under(pos);
+        t.motion(
+            self,
+            under,
+            &smithay::input::touch::MotionEvent {
+                slot: TouchEvent::slot(&event),
+                location: pos,
+                time: Event::time_msec(&event),
+            },
+        );
+    }
+
+    fn on_tablet_axis<I: InputBackend>(&mut self, event: I::TabletToolAxisEvent) {
+        let Some(pos) = self.absolute_on_output::<I, _>(&event) else {
+            return;
+        };
+        let ts = self.c.seat.tablet_seat();
+        let under = self.surface_under(pos);
+        let tablet = ts.get_tablet(&TabletDescriptor::from(&event.device()));
+        let tool = ts.get_tool(&event.tool());
+        let p = self.c.pointer.clone();
+        p.motion(
+            self,
+            under.clone(),
+            &MotionEvent {
+                location: pos,
+                serial: SERIAL_COUNTER.next_serial(),
+                time: event.time_msec(),
+            },
+        );
+        if let (Some(tablet), Some(tool)) = (tablet, tool) {
+            if event.pressure_has_changed() {
+                tool.pressure(event.pressure());
+            }
+            if event.distance_has_changed() {
+                tool.distance(event.distance());
+            }
+            if event.tilt_has_changed() {
+                tool.tilt(event.tilt());
+            }
+            if event.slider_has_changed() {
+                tool.slider_position(event.slider_position());
+            }
+            if event.rotation_has_changed() {
+                tool.rotation(event.rotation());
+            }
+            if event.wheel_has_changed() {
+                tool.wheel(event.wheel_delta(), event.wheel_delta_discrete());
+            }
+            tool.motion(
+                pos,
+                under,
+                &tablet,
+                SERIAL_COUNTER.next_serial(),
+                event.time_msec(),
+            );
+        }
+        p.frame(self);
+        self.queue_redraw_all();
+    }
+
+    fn on_tablet_proximity<I: InputBackend>(&mut self, event: I::TabletToolProximityEvent) {
+        let Some(pos) = self.absolute_on_output::<I, _>(&event) else {
+            return;
+        };
+        let dh = self.c.dh.clone();
+        let ts = self.c.seat.tablet_seat();
+        let tool = event.tool();
+        ts.add_tool::<Rot>(self, &dh, &tool);
+        let under = self.surface_under(pos);
+        let tablet = ts.get_tablet(&TabletDescriptor::from(&event.device()));
+        let tool = ts.get_tool(&tool);
+        let p = self.c.pointer.clone();
+        p.motion(
+            self,
+            under.clone(),
+            &MotionEvent {
+                location: pos,
+                serial: SERIAL_COUNTER.next_serial(),
+                time: event.time_msec(),
+            },
+        );
+        p.frame(self);
+        if let (Some(under), Some(tablet), Some(tool)) = (under, tablet, tool) {
+            match event.state() {
+                ProximityState::In => tool.proximity_in(
+                    pos,
+                    under,
+                    &tablet,
+                    SERIAL_COUNTER.next_serial(),
+                    event.time_msec(),
+                ),
+                ProximityState::Out => tool.proximity_out(event.time_msec()),
+            }
         }
     }
 
@@ -63,10 +464,23 @@ impl Rot {
         let Some(kb) = self.c.seat.get_keyboard() else {
             return;
         };
+        if event.state() == KeyState::Pressed {
+            let dev = event.device();
+            self.keymap_for_device(&dev.name());
+        }
         let code = event.key_code();
         let state = event.state();
         let serial = SERIAL_COUNTER.next_serial();
         let time = Event::time_msec(&event);
+        // Shortcut inhibition of the focused surface (looked up before
+        // `input`, which holds the keyboard lock while filtering).
+        let inhibitor = kb.current_focus().and_then(|f| {
+            self.c
+                .seat
+                .keyboard_shortcuts_inhibitor_for_surface(f.surface())
+        });
+        let has_inhibitor = inhibitor.is_some();
+        let inhibited = inhibitor.as_ref().is_some_and(|i| i.is_active());
         let result = kb.input(self, code, state, serial, time, |rot, mods, handle| {
             if state == KeyState::Released {
                 // Swallow the release of a key whose press was a binding.
@@ -82,6 +496,14 @@ impl Rot {
                 return FilterResult::Intercept(Some(KeyAction::SwitchVt(vt)));
             }
             if rot.c.lock.is_locked() {
+                return FilterResult::Forward;
+            }
+            // Super+Escape always reaches the compositor.
+            if has_inhibitor && mods.logo && handle.modified_sym() == Keysym::Escape {
+                rot.c_suppressed_add(code.raw());
+                return FilterResult::Intercept(Some(KeyAction::ToggleInhibit));
+            }
+            if inhibited {
                 return FilterResult::Forward;
             }
             let m = Mods {
@@ -117,6 +539,19 @@ impl Rot {
                 }
             }
             Some(KeyAction::SwitchVt(vt)) => self.backend.change_vt(vt),
+            Some(KeyAction::ToggleInhibit) => {
+                if let Some(i) = inhibitor {
+                    if i.is_active() {
+                        i.inactivate();
+                        tracing::info!(
+                            "keyboard shortcuts restored to the compositor (Super+Escape)"
+                        );
+                    } else {
+                        i.activate();
+                        tracing::info!("keyboard shortcuts given back to the client");
+                    }
+                }
+            }
             None => {}
         }
     }
@@ -489,6 +924,24 @@ fn start_client_grab(rot: &mut Rot, id: WindowId, serial: Serial, resize: bool) 
         return;
     }
     let Some(start) = pointer.grab_start_data() else {
+        return;
+    };
+    rot.start_float_grab(id, start, serial, resize);
+}
+
+/// An X11 window asked to be moved/resized (_NET_WM_MOVERESIZE): floating
+/// only, and only while a button is held (the implicit grab).
+pub fn start_x11_grab(rot: &mut Rot, id: WindowId, serial: Serial, resize: bool) {
+    let floating = rot
+        .c
+        .wm
+        .state
+        .window(id)
+        .is_some_and(|w| w.floating || w.scratchpad.is_some());
+    if !floating {
+        return;
+    }
+    let Some(start) = rot.c.pointer.grab_start_data() else {
         return;
     };
     rot.start_float_grab(id, start, serial, resize);

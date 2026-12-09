@@ -113,6 +113,11 @@ pub enum Action {
     ToggleView(u8),
     /// Go back to the previously shown tags.
     ViewPrevious,
+    /// Show the tag `n` steps after (negative: before) the primary one,
+    /// wrapping around.
+    ViewRelative(i8),
+    /// Output power: Some(on) or None = toggle.
+    Dpms(Option<bool>),
     /// Move the focused window to exactly this tag.
     MoveToTag(u8),
     /// Toggle a tag on the focused window.
@@ -163,6 +168,8 @@ impl Action {
         "view",
         "toggle_view",
         "view_previous",
+        "view_relative",
+        "dpms",
         "move_to_tag",
         "toggle_tag",
         "focus",
@@ -323,6 +330,18 @@ impl FromStr for Action {
             "view" => one_arg(parse_tag(verb, arg).map(Action::View)),
             "toggle_view" => one_arg(parse_tag(verb, arg).map(Action::ToggleView)),
             "view_previous" => no_args(Action::ViewPrevious),
+            "view_relative" => {
+                one_arg(match arg.map(|a| a.trim_start_matches('+').parse::<i8>()) {
+                    Some(Ok(n)) if n != 0 => Ok(Action::ViewRelative(n)),
+                    _ => Err(format!("{verb}: expected a non-zero step like +1 or -1")),
+                })
+            }
+            "dpms" => one_arg(match arg {
+                Some("on") => Ok(Action::Dpms(Some(true))),
+                Some("off") => Ok(Action::Dpms(Some(false))),
+                Some("toggle") => Ok(Action::Dpms(None)),
+                _ => Err(format!("{verb}: expected on, off or toggle")),
+            }),
             "move_to_tag" => one_arg(parse_tag(verb, arg).map(Action::MoveToTag)),
             "toggle_tag" => one_arg(parse_tag(verb, arg).map(Action::ToggleTag)),
             "focus" => one_arg(match arg {
@@ -474,6 +493,11 @@ mod tests {
 
     #[test]
     fn actions_parse() {
+        assert_eq!("view_relative +1".parse(), Ok(Action::ViewRelative(1)));
+        assert_eq!("view_relative -1".parse(), Ok(Action::ViewRelative(-1)));
+        assert!("view_relative 0".parse::<Action>().is_err());
+        assert_eq!("dpms off".parse(), Ok(Action::Dpms(Some(false))));
+        assert_eq!("dpms toggle".parse(), Ok(Action::Dpms(None)));
         assert_eq!("view 1".parse(), Ok(Action::View(0)));
         assert_eq!("view 9".parse(), Ok(Action::View(8)));
         assert_eq!("toggle_view 3".parse(), Ok(Action::ToggleView(2)));

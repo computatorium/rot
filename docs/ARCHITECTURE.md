@@ -328,57 +328,139 @@ optional later backend behind the same painter interface, added only when
 a measured workload needs it.
 ## Compositor (`apps/rot-wm`)
 A thin Smithay shell around `rot-layout`: Smithay speaks the protocols and
-drives the hardware, `rot_layout::State` decides where every window goes.
-The compositor never computes layout itself.
+drives the hardware, `rot_layout::State` decides where every window goes —
+Wayland and X11 windows alike. The compositor never computes layout itself.
 - **Smithay 0.7.0 from crates.io**, pinned `=0.7.0` (locked in
-  `Cargo.lock`): a release with everything this slice needs
-  (`DrmOutputManager`, ext-session-lock, cursor-shape, idle-notify), so no
-  git dependency. Default features off; no XWayland, Vulkan or pixman.
+  `Cargo.lock`), features: DRM/GBM/EGL/libinput/libseat/udev/winit,
+  `desktop`, `renderer_gl`, `wayland_frontend`, `xwayland`. No git
+  dependency: everything used exists in the release. Not in 0.7 and so
+  recorded as gaps: async page flips (tearing), ext-image-copy-capture,
+  wlr-gamma-control helpers.
 - **One thread**, one calloop event loop (no async runtime): Wayland
-  clients, libinput, udev, the libseat session, DRM vblanks, timers,
-  signals (signalfd: SIGCHLD reaps, SIGHUP reloads, SIGTERM/SIGINT exit)
-  and the IPC socket are all loop sources.
+  clients, XWayland's X11 connection, libinput, udev, the libseat session,
+  DRM vblanks, timers, signals (signalfd: SIGCHLD reaps, SIGHUP reloads,
+  SIGTERM/SIGINT exit) and the IPC socket are all loop sources.
 - **Data flow:** protocol event or action → `State` method → `apply()`:
   `State::arrange()` becomes `Frame`s (`wm.rs`, unit-tested without a
   display): border and client rectangles in physical pixels. `apply()`
-  sends configures (size, tiled/fullscreen/activated), positions windows
-  in the Smithay `Space` for hit-testing and output enter/leave, moves
-  keyboard focus to `State::focused()` (unless the lock, an exclusive
-  layer surface or a clicked on-demand layer surface has it), emits IPC
-  events and queues a redraw. A window enters `State` at its initial
-  commit, so the first configure already has its tiled size.
+  sends configures (xdg: size, tiled/fullscreen/activated; X11: root
+  rectangle, `_NET_WM_STATE` fullscreen/focused, only when changed),
+  positions windows in the Smithay `Space` for hit-testing and output
+  enter/leave, moves keyboard focus to `State::focused()` (unless the
+  lock, an exclusive layer surface or a clicked on-demand layer surface
+  has it), emits IPC, taskbar (foreign-toplevel) and workspace events —
+  differences only, never per frame — and queues a redraw. A window
+  enters `State` at its initial commit (xdg) or map request (X11), so
+  the first configure already has its tiled size.
+- **XWayland** (`xwayland.rs`): started with the session once the socket
+  exists (`[xwayland] enable`, default on; restarted up to 3 times if it
+  dies); `DISPLAY` is exported to children and the systemd user manager
+  when ready. Smithay's `X11Wm` is the X11 window manager. Window types
+  map to rot-layout kinds (`x11_kind`, unit-tested): DIALOG and modal or
+  fixed-size windows → dialog, UTILITY/TOOLBAR/SPLASH → utility (both
+  float centred, transients over their parent), managed MENU/TOOLTIP/
+  NOTIFICATION → popup (floats where it asked, never takes focus),
+  everything else tiles. Override-redirect windows (menus, tooltips) are
+  not managed: drawn and hit-tested where they put themselves, above all
+  windows. `_NET_WM_STATE` fullscreen requests, configure requests
+  (honoured for floating windows, answered with the layout otherwise),
+  `_NET_WM_MOVERESIZE`, `WM_DELETE_WINDOW`, titles, and clipboard +
+  primary selection both ways are handled; keyboard focus uses
+  `SetInputFocus`/`WM_TAKE_FOCUS` through a focus target that carries the
+  X11 window. Games: pointer constraints, relative pointer and
+  xwayland-keyboard-grab apply to X11 windows through their wl_surface.
+  X11 client scale is `xwayland.scale` (default 1).
 - **Backends:** DRM/KMS (libseat session, VT switching, udev hotplug,
   libinput, one GBM/EGL GLES renderer on the primary GPU, one
   `DrmCompositor` per connector) by default; `--nested` runs in a winit
   window with an `OutputDamageTracker`. Displays on secondary GPUs are
-  not driven yet. A failing connector, commit or frame is logged and
-  retried; it never ends the session.
-- **Rendering:** redraw only when something changed (commit, layout,
-  cursor); damage tracking (`DrmCompositor` uses Smithay's damage tracker
-  plus planes and direct scan-out) renders only changed regions, and an
-  empty frame is not submitted. Frame callbacks go to visible surfaces
-  after each frame. Order: cursor, overlay layer, top layer (below a
-  fullscreen window), windows by `z`, bottom and background layers, solid
-  `background` token. Borders: `border_width` logical px snapped to whole
-  physical px, a 1 px `bevel_light`/`bevel_dark` raised edge outside a
-  ring of `focused` (accent) / `unfocused` / `urgent`; no radius, no
-  shadow. Decorations are always server-side (chromeless).
+  not driven (gap `wm-multi-gpu`). A failing connector, commit or frame is
+  logged and retried; it never ends the session.
+- **Rendering and latency:** redraw only when something changed (commit,
+  layout, cursor); damage tracking renders only changed regions; an empty
+  frame is not submitted. Render elements go into one `Vec` reused every
+  frame. Frame callbacks and FIFO barriers go to surfaces whose primary
+  scan-out output is this one, at vblank; after each render Rot records
+  each surface's primary output (presentation feedback, frame-callback
+  throttling of occluded surfaces to 1 Hz; windows on hidden tags get none, `wp_fractional_scale`
+  updates when a window moves between outputs). `general.render_delay_ms`
+  (default 0 = render right after vblank) starts the next frame that long
+  before the following vblank instead, so client commits answering the
+  callbacks make it in. The cursor is a `Kind::Cursor` element and goes
+  to the hardware cursor plane when the driver has one.
+- **Gaming path:** linux-dmabuf v4 with per-output feedback: a render
+  tranche and a scan-out tranche (formats the CRTC's primary/overlay
+  planes take that the renderer can also sample), so fullscreen clients
+  allocating from it are scanned out directly by `DrmCompositor` (no
+  composition copy). `linux-drm-syncobj-v1` explicit sync is offered when
+  the GPU supports syncobj eventfds; commits wait (blocker, not a GPU
+  stall) for their acquire point or, for implicit sync, their dmabuf
+  fence. `[[output]] vrr = "off"|"on"|"fullscreen"` drives adaptive sync
+  when the connector supports it without a modeset. `wp-tearing-control`
+  hints are recorded and the policy (`general.allow_tearing`, fullscreen
+  only) is implemented, but frames stay vsynced (gap `wm-tearing-async`).
+  `wp-content-type`, `fifo-v1` and `presentation-time` are offered.
+- **Look:** borders are `border_width` logical px snapped to whole
+  physical px in the state colour — `focused` (the accent), `unfocused`,
+  `urgent` — across the full width up to 2 px; from 3 px a 1 px
+  `bevel_light`/`bevel_dark` raised edge sits outside the ring. No
+  radius, no shadow, server-side decorations only. Tree layouts' tab and
+  stack headers are compact bars (accent for the focused tab, `unfocused`
+  for the other active tab, `raised` + bevel for inactive ones); titles
+  wait for rot-text (gap `wm-header-titles`). Colours re-resolve from
+  `rot.toml [appearance]` on reload and after `rot theme apply`.
 - **Session lock** (ext-session-lock-v1): while locked only lock surfaces
   and black are rendered, bindings and IPC actions are refused (VT
   switching still works). The lock is confirmed after every output showed
-  a locked frame. If the locker dies the session stays locked and blank;
-  a new locker may take over. Only the current locker's own unlock is
-  honoured.
+  a locked frame (outputs powered off by DPMS count as locked). If the
+  locker dies the session stays locked and blank; a new locker may take
+  over. Only the current locker's own unlock is honoured.
+- **Power:** `general.dpms_timeout` seconds without input (idle inhibitors
+  hold it off) blank every CRTC; any input wakes them. `dpms on|off|toggle`
+  is also an action. ext-idle-notify and idle-inhibit are offered.
+- **Input:** keyboard (`[input.keyboard]`; `[[input.keyboard_device]]`
+  switches the keymap by libinput device name), pointer, touchpad gestures
+  (pointer-gestures-v1 to clients; a horizontal swipe with
+  `[input.gestures] tag_swipe_fingers` — and Super unless
+  `tag_swipe_super = false` — shows the previous/next tag), touch
+  (wl_touch), tablets (tablet-v2), text-input-v3 + input-method-v2 (IMEs
+  such as fcitx5), virtual-keyboard-v1, keyboard-shortcuts-inhibit
+  (granted; VT switching and Super+Escape, which toggles the inhibitor,
+  always reach the compositor), pointer constraints, relative pointer,
+  cursor-shape. Cursor theme and size come from `[input.cursor]`
+  (default Adwaita 24) and are exported as `XCURSOR_THEME`/`XCURSOR_SIZE`;
+  a drawn arrow is the fallback.
+- **Other protocols:** xdg-shell, xdg-decoration (server side), layer
+  shell, xdg-activation, xdg-foreign v2, xdg-dialog-v1 (modal → floats),
+  xdg-toplevel-icon (stored), viewporter, fractional-scale,
+  single-pixel-buffer, alpha-modifier, wl_data_device, primary selection,
+  wlr-data-control + ext-data-control (clipboard managers),
+  ext-foreign-toplevel-list + wlr-foreign-toplevel-management v3
+  (taskbars: activate, close, fullscreen), ext-workspace-v1 (tags as
+  workspaces: one group per output, activate/deactivate), wlr-screencopy
+  v3 (shm and dmabuf, `copy` and `copy_with_damage`; grim,
+  xdg-desktop-portal-wlr), wlr-output-management v4 (mode, position,
+  transform, scale, adaptive sync; `test` validates without effect,
+  `apply` is all-or-restore; runtime changes last until the next reload;
+  disabling outputs is refused, gap `wm-output-disable`),
+  security-context-v1.
+- **Sandboxes:** clients that connect through a security-context socket
+  (Flatpak) cannot see layer shell, session lock, data control, input
+  method, virtual keyboard, foreign-toplevel list/management, screencopy
+  or output management, and cannot create nested security contexts.
 - **Configuration** `wm.toml` (`rot_core::config::component_from_layers`):
   compiled-in defaults (`apps/rot-wm/data/wm.toml`, installed as
   `/usr/share/rot/wm.toml`) < `/etc/rot/wm.toml` < `~/.config/rot/wm.toml`.
-  `[general]`, `[input.keyboard]`, `[input.pointer]`, `[[output]]`,
-  `[[rule]]` (rot-layout `Rule`), `[bindings]` (combo → action string;
-  `"none"` unbinds). Actions are one typed enum shared by bindings and
-  IPC. Reload on the `reload` action or SIGHUP; an invalid file keeps the
-  last good config and logs every problem with its key. Colours come from
-  `rot.toml [appearance]` through `rot-theme` (built-in `rot` palette as
-  fallback). The tag count is fixed per session.
+  `[general]` (gaps, border, tags, layouts, `allow_tearing`,
+  `render_delay_ms`, `dpms_timeout`), `[input.keyboard]`,
+  `[[input.keyboard_device]]`, `[input.pointer]`, `[input.cursor]`,
+  `[input.gestures]`, `[[output]]` (mode, scale, position, transform,
+  `vrr`), `[[rule]]` (rot-layout `Rule`), `[bindings]` (combo → action
+  string; `"none"` unbinds), `[autostart] commands`, `[xwayland]
+  enable/scale`. Actions are one typed enum shared by bindings and IPC.
+  Reload on the `reload` action or SIGHUP; an invalid file keeps the last
+  good config and logs every problem with its key; outputs, keymaps and
+  the cursor theme are re-applied. The tag count is fixed per session.
 - **IPC:** `$XDG_RUNTIME_DIR/rot-wm-$WAYLAND_DISPLAY.sock` (0600, peer uid
   checked with `SO_PEERCRED`), newline-delimited JSON with `"v": 1`, 64 KiB
   message limit, 1 MiB bounded outgoing queue per client (slow
@@ -387,13 +469,22 @@ The compositor never computes layout itself.
   `tags`, `outputs`). `rot-wm msg` is the client.
 - **Session:** `/usr/share/wayland-sessions/rot.desktop` (`Exec=rot-wm`).
   Children get `WAYLAND_DISPLAY`, `XDG_CURRENT_DESKTOP=rot`,
-  `XDG_SESSION_TYPE=wayland`, `ROT_WM_SOCK`; on DRM the same variables are
-  imported into the systemd user manager and D-Bus activation. Programs
-  are resolved to an absolute path and started with an argument vector,
-  never a shell, in their own session with a clean signal mask. Exception
-  to the `rot_sys::process::Cmd` rule: `Cmd` has no detached spawn, so
-  `rot-wm` uses `std::process::Command` directly with the same rules
-  (absolute path, argv); move it to `Cmd` once `rot-sys` offers one.
+  `XDG_SESSION_DESKTOP=rot`, `XDG_SESSION_TYPE=wayland`,
+  `XDG_CONFIG_DIRS` with `/usr/share/rot/xdg` prepended (existing entries
+  kept, default `/etc/xdg`), `XCURSOR_THEME`/`XCURSOR_SIZE`, `ROT_WM_SOCK`
+  and, once XWayland is up, `DISPLAY`; on DRM the same variables are
+  imported into the systemd user manager and D-Bus activation (again when
+  `DISPLAY` appears). Start-up order: socket + IPC → backend → environment
+  export → XWayland and `rot theme apply` (if `rot` is installed; failure
+  is non-fatal) in parallel → `[autostart] commands` once both finished
+  (at most 5 s later). Programs are resolved to an absolute path and
+  started with an argument vector, never a shell, in their own session
+  with a clean signal mask; arguments get only a leading `~`/`~/` and
+  braced `${NAME}` expansion from the session environment (`XDG_*_HOME`
+  fall back to their defaults under `$HOME`; unset → "" with a warning).
+  Exception to the `rot_sys::process::Cmd` rule: `Cmd` has no detached
+  spawn, so `rot-wm` uses `std::process::Command` directly with the same
+  rules (absolute path, argv); move it to `Cmd` once `rot-sys` offers one.
 
 ## Packages
 
@@ -429,7 +520,7 @@ hardware-verified → release-ready. Only claim what is recorded here.
 | rot-theme | unit-tested | Rgba/WCAG, palettes (`rot`, `rot-contrast`), Base16/24 import (all 386 schemes meet contrast minimums; 11 with a non-subtle base01 get a derived surface), template renderer, all `themes/templates/*.in` render |
 | rot-storage | unit-tested | planning, digests, revalidation, step generation, executor control flow and receipts tested against fixture lsblk JSON with a recording runner; independent safety review findings fixed with a regression test each (duplicate PARTUUIDs / new-id collisions refused, kernel device paths verified per step, no kernels on a reused ESP, receipt ownership on all identity fields, hibernated NTFS on any written disk, private temp mount dir, root-only execution); `discover`/inspections, the device probe (sysfs, `blkid -p`) and the generated commands have never run on real disks (runtime-unverified, not release-ready) |
 | rot-layout | unit-tested | geometry + snapping (all 12 layout variants × n 1..12 × scales 1–3 fill exactly), manual trees, tag/output/focus state, rules, floating placement; not yet driven by a compositor |
-| rot-wm | packaged, VM-tested (first slice) | 2026-12-09, x86_64 VM, virtio-gpu + llvmpipe: starts from a tty1 login via libseat/logind, KMS 1280x800@75, EGL/GLES, IPC (spawn/windows/tags), master-stack tiling with gaps and borders verified on screen with 3 foot windows. Found: focused border not visually distinct, session does not apply rot-defaults (XDG_CONFIG_DIRS) or `rot theme apply`, no cursor theme. Not yet: XWayland and the protocols listed under Compositor |
+| rot-wm | packaged, VM-tested (first slice) | 2026-12-09, x86_64 VM, virtio-gpu + llvmpipe: starts from a tty1 login via libseat/logind, KMS 1280x800@75, EGL/GLES, IPC (spawn/windows/tags), master-stack tiling with gaps and borders verified on screen with 3 foot windows. Found: focused border not visually distinct, session does not apply rot-defaults (XDG_CONFIG_DIRS) or `rot theme apply`, no cursor theme. Not yet: XWayland and the protocols listed under Compositor. 2026-12-08 (second slice, static only: build, clippy, unit tests; not yet runtime-tested): border colour fix, session environment/`rot theme apply`/autostart, cursor theme, XWayland, the protocols listed under Compositor, dmabuf scan-out feedback, explicit sync, VRR, DPMS |
 | rot-install | VM-tested end to end (one path) | 2026-12-09, x86_64 UEFI VM (OVMF): unattended install of profile standard onto a second virtio disk selected by serial — erase, GPT, ESP, LUKS2, btrfs with 5 subvolumes, zram, pacstrap of 124 packages, systemd initramfs, systemd-boot, services, snapper, receipt — exit 0; the installed disk then booted on a fresh UEFI machine: systemd-boot → LUKS prompt → unlocked → greetd/tuigreet → login → sway session. The installer refused its own system disk. Found and fixed: gpg-agent left by `pacstrap -K` kept /mnt busy (stop step added; verified by a second install — profile minimal, ext4, no encryption — after which `umount -R /mnt` succeeds). Untested: TUI on a real terminal, BIOS/GRUB, alongside Windows, manual, Apple Silicon first boot |
 
 ### Gaps
@@ -440,3 +531,10 @@ at least one marker (checked by `ci/rot-dev.py check-gaps`).
 | Id | Component | Missing |
 |---|---|---|
 | alt-desktop-themes | rot-theme / rot-defaults | Packaged integration of the generated themes into alternative desktops (include snippets per desktop), GTK 3/4 and Qt themes, Openbox themerc |
+| wm-xwayland-lazy | rot-wm | XWayland starts with the session, not on the first X11 connection (Smithay 0.7 binds the X11 sockets inside `XWayland::spawn`) |
+| wm-tearing-async | rot-wm | `wp-tearing-control` hints and `general.allow_tearing` are recorded but frames stay vsynced: Smithay 0.7's `DrmCompositor` has no async page flips |
+| wm-multi-gpu | rot-wm | outputs on secondary GPUs are not driven (needs GpuManager/MultiRenderer: render on the primary, copy to the secondary) |
+| wm-header-titles | rot-wm | tab/stack headers show focus state only; window titles need rot-text |
+| wm-output-disable | rot-wm | wlr-output-management cannot disable a connected output (request fails) |
+| wm-image-copy-capture | rot-wm | ext-image-copy-capture-v1 / ext-image-capture-source-v1 are not offered (wlr-screencopy is) |
+| wm-gamma-control | rot-wm | wlr-gamma-control (gammastep, wlsunset) is not offered |
