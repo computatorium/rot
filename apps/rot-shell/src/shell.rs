@@ -6,7 +6,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
-use std::path::PathBuf;
+use std::path::Path;
 use std::rc::Rc;
 
 use rot_ui::geom::{Bounds, PxRect, line_px, snap};
@@ -18,7 +18,7 @@ use crate::icons::{self, Image};
 use crate::modules::{self, Seg, Target, Tone};
 use crate::notify::{Notification, Queue, QueueConfig, Urgency};
 use crate::proto::Protos;
-use crate::sys::{Battery, NetState, Vol};
+use crate::sys::{Battery, BatteryState, NetState, Vol};
 use crate::tray::{Item, Status};
 
 /// What a pointer press or scroll on a region means.
@@ -62,7 +62,6 @@ pub struct Model {
     /// Scaled icons by item id and pixel size; `None` when nothing could
     /// be found (the first letter is drawn instead).
     icon_cache: HashMap<(String, u32), Option<Image>>,
-    icon_dirs: Vec<PathBuf>,
     /// Shaped bodies by notification id, valid for the key they were made
     /// with; pruned to the visible cards.
     body_cache: HashMap<u32, (u64, Rc<rot_text::TextLayout>)>,
@@ -110,9 +109,9 @@ fn body_layout(
 /// the icon.
 pub const ICON_CELL: &str = "\u{FFFC}";
 
-/// The image for an item at `px` pixels: the named icon from the theme,
-/// else the pixmap closest in size.
-fn resolve_icon(item: &Item, px: u32, theme: &str, dirs: &[PathBuf]) -> Option<Image> {
+/// The image for an item at `px` pixels: the named icon (the item's own
+/// directory, then the icon theme), else the pixmap closest in size.
+fn resolve_icon(item: &Item, px: u32) -> Option<Image> {
     let attention = item.status == Status::NeedsAttention
         && !(item.attention_name.is_empty() && item.attention_pixmaps.is_empty());
     let (name, maps) = if attention {
@@ -120,8 +119,9 @@ fn resolve_icon(item: &Item, px: u32, theme: &str, dirs: &[PathBuf]) -> Option<I
     } else {
         (&item.icon_name, &item.pixmaps)
     };
-    let pixmaps = [PathBuf::from("/usr/share/pixmaps")];
-    icons::lookup(name, px, theme, &item.theme_path, dirs, &pixmaps)
+    let own = Some(Path::new(&item.theme_path)).filter(|p| p.is_absolute());
+    rot_desktop::icons::system()
+        .lookup(name, px, 1, own)
         .and_then(|p| icons::load_png(&p))
         .map(|i| i.fit(px))
         .or_else(|| icons::pick_pixmap(maps, px).map(|p| p.to_image().fit(px)))
@@ -184,7 +184,6 @@ impl Model {
             clock_text: String::new(),
             tray: Vec::new(),
             icon_cache: HashMap::new(),
-            icon_dirs: icons::base_dirs(),
             body_cache: HashMap::new(),
         }
     }
@@ -281,7 +280,8 @@ impl Model {
                 .as_ref()
                 .map(|b| {
                     let c = &self.cfg.battery;
-                    let tone = if b.charging || b.full {
+                    let charging = b.state == BatteryState::Charging;
+                    let tone = if charging || b.state == BatteryState::Full {
                         Tone::Normal
                     } else if b.percent <= c.critical {
                         Tone::Critical
@@ -290,7 +290,7 @@ impl Model {
                     } else {
                         Tone::Normal
                     };
-                    let plus = if b.charging { "+" } else { "" };
+                    let plus = if charging { "+" } else { "" };
                     plain(Target::Battery, format!("bat {}%{plus}", b.percent), tone)
                 })
                 .unwrap_or_default(),
@@ -353,10 +353,8 @@ impl Model {
         let Model {
             theme,
             text,
-            cfg,
             tray,
             icon_cache,
-            icon_dirs,
             ..
         } = self;
         let t = &theme.tokens;
@@ -389,9 +387,9 @@ impl Model {
             if let Target::Tray(i) = c.target {
                 let item = &tray[i];
                 let key = (item.id.clone(), icon_px);
-                let img = icon_cache.entry(key).or_insert_with(|| {
-                    resolve_icon(item, icon_px, &cfg.tray.icon_theme, icon_dirs)
-                });
+                let img = icon_cache
+                    .entry(key)
+                    .or_insert_with(|| resolve_icon(item, icon_px));
                 let x0 = ((c.x + pad) * scale).round() as i32;
                 let y0 = ((content_h - icon_px as f32) / 2.0).round() as i32;
                 match img {

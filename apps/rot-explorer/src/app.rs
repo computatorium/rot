@@ -34,7 +34,6 @@ use crate::dialogs;
 use crate::fmt;
 use crate::mime::MimeDb;
 use crate::model::{Item, Rows, SortSpec, key_of, valid_name};
-use crate::open;
 use crate::ops::{Answer, Conflict, Engine, Outcome, Progress, Resolution, Restore, Totals};
 use crate::places::{self, Bookmark, Mount};
 use crate::props;
@@ -457,7 +456,7 @@ pub struct Explorer {
 
 impl Explorer {
     pub fn build(ui: &mut Ui, cfg: Config, start: Option<&OsStr>) -> Explorer {
-        let db = MimeDb::load(&crate::mime::data_dirs());
+        let db = MimeDb::load_system();
         Explorer::build_in(ui, cfg, start, Env::detect(), db)
     }
 
@@ -1592,13 +1591,9 @@ impl Explorer {
             return;
         }
         let Some(w) = self.waker.clone() else { return };
-        let (apps, term, db) = (
-            self.apps.clone(),
-            self.cfg.explorer.terminal.clone(),
-            self.db.clone(),
-        );
+        let (apps, db) = (self.apps.clone(), self.db.clone());
         std::thread::spawn(move || {
-            let apps = apps.unwrap_or_else(|| Arc::new(open::load_apps()));
+            let apps = apps.unwrap_or_else(|| Arc::new(rot_desktop::load_apps()));
             let files: Vec<(PathBuf, String)> = files
                 .into_iter()
                 .map(|(p, m)| {
@@ -1610,7 +1605,8 @@ impl Explorer {
                     }
                 })
                 .collect();
-            let errors = open::open_default(&apps, &files, &term);
+            let assoc = rot_desktop::mime::Associations::load();
+            let errors = rot_desktop::launch::open_files(&db, &assoc, &apps, &files);
             if !errors.is_empty() {
                 w.send(Msg::Note(errors.join("; ")));
             }
@@ -1625,8 +1621,7 @@ impl Explorer {
         if paths.is_empty() {
             return;
         }
-        let term = self.cfg.explorer.terminal.clone();
-        match open::open_with(&entry, &paths, &term) {
+        match rot_desktop::launch::launch_entry(&entry, &paths) {
             Ok(()) => {}
             Err(e) => self.say(ui, format!("{e:#}")),
         }
@@ -1640,7 +1635,7 @@ impl Explorer {
             );
             return;
         };
-        if let Err(e) = open::terminal_here(&self.cfg.explorer.terminal, &dir) {
+        if let Err(e) = rot_desktop::launch::terminal_in(&dir) {
             self.say(ui, format!("{e:#}"));
         }
     }
@@ -1774,7 +1769,13 @@ impl Explorer {
             let apps: Vec<AppEntry> = self
                 .apps
                 .as_ref()
-                .map(|a| open::candidates(a, &it.mime).into_iter().cloned().collect())
+                .map(|a| {
+                    let assoc = rot_desktop::mime::Associations::load();
+                    rot_desktop::mime::candidates(&self.db, &assoc, a, &it.mime)
+                        .into_iter()
+                        .cloned()
+                        .collect()
+                })
                 .unwrap_or_default();
             if !apps.is_empty() {
                 let items: Vec<MenuItem> = apps
@@ -2150,7 +2151,7 @@ impl App for Explorer {
         watch_mounts(waker.clone());
         let w = waker.clone();
         std::thread::spawn(move || {
-            w.send(Msg::Apps(Arc::new(open::load_apps())));
+            w.send(Msg::Apps(Arc::new(rot_desktop::load_apps())));
         });
         self.waker = Some(waker);
         self.load(ui);

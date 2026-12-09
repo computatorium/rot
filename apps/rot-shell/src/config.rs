@@ -5,9 +5,20 @@ use serde::Deserialize;
 
 pub const COMPONENT: rot_core::config::Component<'static> = rot_core::config::Component {
     name: "shell",
-    schema: 1,
-    // 0 → 1: files without a `schema` key.
-    migrations: &[|_| {}],
+    schema: 2,
+    // 0 → 1: files without a `schema` key. 1 → 2: `tray.icon_theme`
+    // became `rot.toml [appearance] icon_theme`, shared by every program.
+    migrations: &[
+        |_| {},
+        |t| {
+            if let Some(tray) = t.get_mut("tray").and_then(|v| v.as_table_mut()) {
+                tray.remove("icon_theme");
+                if tray.is_empty() {
+                    t.remove("tray");
+                }
+            }
+        },
+    ],
 };
 
 /// A bar module.
@@ -31,7 +42,6 @@ pub struct Config {
     pub clock: Clock,
     pub battery: Battery,
     pub volume: Volume,
-    pub tray: Tray,
     pub notifications: Notifications,
 }
 
@@ -116,22 +126,6 @@ impl Default for Volume {
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
-pub struct Tray {
-    /// Icon theme for items that name their icon; `hicolor` is always the
-    /// fallback.
-    pub icon_theme: String,
-}
-
-impl Default for Tray {
-    fn default() -> Self {
-        Tray {
-            icon_theme: "Adwaita".into(),
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields, default)]
 pub struct Notifications {
     pub max_visible: usize,
     pub width: u32,
@@ -185,9 +179,6 @@ impl Config {
         }
         if !(100..=200).contains(&v.max) {
             bail!("volume.max: {} is outside 100..=200", v.max);
-        }
-        if self.tray.icon_theme.is_empty() || self.tray.icon_theme.contains(['/', '\0']) {
-            bail!("tray.icon_theme: must be a theme name such as \"Adwaita\"");
         }
         let n = &self.notifications;
         if !(1..=10).contains(&n.max_visible) {
@@ -273,6 +264,12 @@ mod tests {
         ] {
             assert!(parse(bad).validate().is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn the_old_tray_icon_theme_is_dropped() {
+        let c = parse("schema = 1\n[tray]\nicon_theme = \"Papirus\"\n");
+        assert_eq!(c, Config::default());
     }
 
     #[test]

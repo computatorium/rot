@@ -3,8 +3,10 @@
 # Installed as /usr/share/rot/explorer.toml for reference; the same values
 # are compiled in. Put overrides in /etc/rot/explorer.toml (machine) or
 # ~/.config/rot/explorer.toml (user); a file only needs the keys it changes.
-# Appearance (colours, fonts, density) comes from rot.toml [appearance].
-schema = 1
+# Appearance (colours, fonts, density) comes from rot.toml [appearance];
+# "Open Terminal Here" and Terminal=true applications use the terminal
+# chosen in Rot Settings > Default applications (rot.toml [desktop] terminal).
+schema = 2
 
 [explorer]
 # Show dotfiles. View > Show hidden files (Ctrl+H) changes it for the session.
@@ -16,9 +18,6 @@ sort_desc = false
 folders_first = true
 # Open items with one click instead of two.
 single_click = false
-# Terminal started by "Open terminal here" as
-# `<terminal> --working-directory <folder>`.
-terminal = "foot"
 
 [keys]
 quit = "Ctrl+Q"

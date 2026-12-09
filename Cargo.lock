@@ -3130,9 +3130,16 @@ dependencies = [
 name = "rot-desktop"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "async-io",
  "futures-lite",
+ "libc",
+ "rot-core",
  "rot-sys",
+ "rot-theme",
+ "serde",
+ "serde_json",
+ "toml",
  "zbus",
 ]
 
@@ -3182,13 +3189,11 @@ name = "rot-launch"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "libc",
  "rot-core",
  "rot-desktop",
  "rot-sys",
  "rot-ui",
  "serde",
- "serde_json",
 ]
 
 [[package]]

@@ -1,7 +1,9 @@
 //! Default applications: which program opens web links, mail, folders,
-//! text, images, video, music and PDFs. `xdg-mime` owns `mimeapps.list`.
+//! text, images, video, music and PDFs (`mimeapps.list` through
+//! rot-desktop), and which terminal runs terminal programs (`rot.toml
+//! [desktop] terminal`).
 
-use crate::backends::mime::{MimeState, ROLES, choices};
+use crate::backends::mime::{MimeState, ROLES, TERMINAL, choices};
 use crate::live::{Feed, Op};
 use crate::model::{Group, Item, Kind, Page};
 
@@ -51,6 +53,11 @@ pub fn page(feed: &Feed<MimeState>) -> Page {
                 if role.mimes.len() > 1 {
                     item = item.describe(format!("Applies to {}.", role.mimes.join(", ")));
                 }
+                if role.id == TERMINAL {
+                    item = item.keywords(["terminal", "console", "shell"]).describe(
+                        "Runs terminal applications and \u{201c}Open Terminal Here\u{201d}.",
+                    );
+                }
                 item
             })
             .collect(),
@@ -58,7 +65,14 @@ pub fn page(feed: &Feed<MimeState>) -> Page {
     Page {
         id: ID,
         title: "Default applications",
-        keywords: &["browser", "mime", "open with", "file type", "associations"],
+        keywords: &[
+            "browser",
+            "mime",
+            "open with",
+            "file type",
+            "associations",
+            "terminal",
+        ],
         groups: vec![Group::new("Open with", items)],
     }
 }
@@ -99,5 +113,27 @@ mod tests {
         ));
         assert!(items[0].description.contains("text/html"));
         assert!(matches!(&items[1].kind, Kind::Value(_)));
+    }
+
+    #[test]
+    fn the_terminal_row_offers_terminals_and_shows_a_command() {
+        let t = ROLES.iter().position(|r| r.id == TERMINAL).unwrap();
+        let st = MimeState {
+            roles: vec![RoleView {
+                role: t,
+                current: Some("alacritty -o x=1".into()),
+                candidates: vec![("foot.desktop".into(), "foot".into())],
+                error: None,
+            }],
+        };
+        let p = page(&Feed::Up(st));
+        let item = &p.groups[0].items[0];
+        assert_eq!(item.label, "Terminal");
+        assert!(matches!(
+            &item.kind,
+            Kind::Pick { selected: Some(0), options, ops, .. }
+                if options[0] == "alacritty -o x=1 (not listed)"
+                    && ops[1] == Op::MimeDefault { role: t, id: "foot.desktop".into() }
+        ));
     }
 }

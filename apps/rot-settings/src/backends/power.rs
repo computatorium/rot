@@ -6,6 +6,8 @@ use std::collections::HashMap;
 use futures_lite::future;
 use rot_desktop::abus::{uncached, watch};
 use rot_desktop::backend::Reporter;
+use rot_desktop::upower;
+pub use rot_desktop::upower::{Battery, BatteryState};
 use rot_ui::Waker;
 use zbus::Connection;
 use zbus::zvariant::OwnedValue;
@@ -16,9 +18,6 @@ use crate::live::{Op, Update};
 // newer ones also answer on org.freedesktop.UPower.PowerProfiles.
 const PPD: &str = "net.hadess.PowerProfiles";
 const PPD_PATH: &str = "/net/hadess/PowerProfiles";
-const UPOWER: &str = "org.freedesktop.UPower";
-const DISPLAY_DEVICE: &str = "/org/freedesktop/UPower/devices/DisplayDevice";
-const I_DEVICE: &str = "org.freedesktop.UPower.Device";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Profiles {
@@ -27,34 +26,6 @@ pub struct Profiles {
     pub active: String,
     /// Why performance is throttled, when it is ("lap-detected", …).
     pub degraded: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Battery {
-    pub percent: u8,
-    pub state: BatteryState,
-    /// Seconds until empty or full, when UPower knows.
-    pub seconds: Option<u64>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BatteryState {
-    Charging,
-    Discharging,
-    Full,
-    Idle,
-}
-
-impl BatteryState {
-    /// `UPowerDeviceState`.
-    pub fn from_upower(s: u32) -> BatteryState {
-        match s {
-            1 | 5 => BatteryState::Charging,
-            2 | 6 => BatteryState::Discharging,
-            4 => BatteryState::Full,
-            _ => BatteryState::Idle,
-        }
-    }
 }
 
 /// "Charging", "Discharging, 2 h 5 min left", …
@@ -114,48 +85,14 @@ async fn read_profiles(conn: &Connection) -> Result<Profiles, String> {
     })
 }
 
-async fn read_battery(conn: &Connection) -> Result<Option<Battery>, String> {
-    let e = |e: zbus::Error| e.to_string();
-    let d = uncached(conn, UPOWER, DISPLAY_DEVICE, I_DEVICE)
-        .await
-        .map_err(e)?;
-    if !d.get_property::<bool>("IsPresent").await.map_err(e)? {
-        return Ok(None);
-    }
-    let state = BatteryState::from_upower(d.get_property("State").await.map_err(e)?);
-    let key = if state == BatteryState::Charging {
-        "TimeToFull"
-    } else {
-        "TimeToEmpty"
-    };
-    let seconds = d
-        .get_property::<i64>(key)
-        .await
-        .ok()
-        .and_then(|s| u64::try_from(s).ok())
-        .filter(|s| *s > 0);
-    let pct: f64 = d.get_property("Percentage").await.map_err(e)?;
-    Ok(Some(Battery {
-        percent: pct.round().clamp(0.0, 100.0) as u8,
-        state,
-        seconds,
-    }))
-}
-
-fn rule(
-    sender: &'static str,
-    path: Option<&'static str>,
-) -> Result<zbus::MatchRule<'static>, String> {
-    let b = zbus::MatchRule::builder()
+fn rule(sender: &'static str) -> Result<zbus::MatchRule<'static>, String> {
+    Ok(zbus::MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .sender(sender)
         .and_then(|b| b.interface("org.freedesktop.DBus.Properties"))
         .and_then(|b| b.member("PropertiesChanged"))
-        .map_err(|e| e.to_string())?;
-    Ok(match path {
-        Some(p) => b.path(p).map_err(|e| e.to_string())?.build(),
-        None => b.build(),
-    })
+        .map_err(|e| e.to_string())?
+        .build())
 }
 
 /// The Power page's two feeds on the shared system-bus connection.
@@ -166,7 +103,7 @@ pub async fn service(conn: &Connection, waker: &Waker) -> Result<(), String> {
             conn,
             &mut rep,
             PPD,
-            vec![rule(PPD, None)?],
+            vec![rule(PPD)?],
             async |c: &Connection| read_profiles(c).await,
             |p| {
                 waker.send(Update::Profiles(
@@ -176,18 +113,9 @@ pub async fn service(conn: &Connection, waker: &Waker) -> Result<(), String> {
         )
         .await
     };
-    let battery = async {
-        let mut rep = Reporter::new("rot-settings", "battery");
-        watch(
-            conn,
-            &mut rep,
-            UPOWER,
-            vec![rule(UPOWER, Some(DISPLAY_DEVICE))?],
-            async |c: &Connection| read_battery(c).await,
-            |b| waker.send(Update::Battery(b.flatten())),
-        )
-        .await
-    };
+    let battery = upower::watch_battery(conn, "rot-settings", "battery", |b| {
+        waker.send(Update::Battery(b))
+    });
     future::try_zip(profiles, battery).await.map(|_| ())
 }
 
@@ -205,6 +133,8 @@ pub async fn act(conn: &Connection, op: &Op) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    use rot_desktop::upower::{DISPLAY_DEVICE, UPOWER};
+
     use super::*;
 
     fn profile(name: &str) -> HashMap<String, OwnedValue> {
@@ -254,9 +184,6 @@ mod tests {
             battery_text(&b(BatteryState::Full, None)),
             "82%, Fully charged"
         );
-        assert_eq!(BatteryState::from_upower(1), BatteryState::Charging);
-        assert_eq!(BatteryState::from_upower(2), BatteryState::Discharging);
-        assert_eq!(BatteryState::from_upower(0), BatteryState::Idle);
     }
 
     struct FakePpd(std::sync::Mutex<String>);
@@ -348,7 +275,7 @@ mod tests {
                 let p = read_profiles(&me).await.unwrap();
                 assert_eq!(p.available, ["power-saver", "balanced"]);
                 assert_eq!((p.active.as_str(), p.degraded), ("balanced", None));
-                let b = read_battery(&me).await.unwrap().unwrap();
+                let b = upower::read(&me).await.unwrap().unwrap();
                 assert_eq!(
                     (b.percent, b.state, b.seconds),
                     (82, BatteryState::Discharging, Some(7500))

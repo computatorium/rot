@@ -158,13 +158,12 @@ pub fn terminal(w: &Waker, what: String, argv: Vec<String>) {
     });
 }
 
-/// Open a news link in the default browser.
+/// Open a news link in the default browser (detached: the browser
+/// outlives this window and is not waited for).
 pub fn open_url(link: String) {
-    std::thread::spawn(move || {
-        if link.starts_with("https://")
-            && let Ok(c) = Cmd::tool("xdg-open")
-        {
-            let _ = c.arg(&link).capture(&CancelToken::new());
-        }
-    });
+    if link.starts_with("https://")
+        && let Err(e) = rot_sys::process::spawn_detached(&["xdg-open", &link], None)
+    {
+        eprintln!("rot-software: {e:#}");
+    }
 }

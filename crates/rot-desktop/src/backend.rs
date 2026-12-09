@@ -4,14 +4,10 @@
 //! backend works) and one line is logged per state change, not per retry
 //! ([`Reporter`]). D-Bus services are the business of [`crate::abus`];
 //! `pactl` has no bus to watch, so a missing or ended `pactl subscribe` is
-//! the one place that retries on a thread's backoff clock
-//! ([`supervise_pactl`]).
+//! the one place that retries on the backoff clock
+//! ([`crate::audio::subscribe`]).
 
-use std::thread;
-use std::time::{Duration, Instant};
-
-use rot_sys::cancel::CancelToken;
-use rot_sys::process::{Cmd, Stream};
+use std::time::Duration;
 
 /// Capped exponential delay between attempts: 1 s, 2 s, 4 s … 30 s.
 #[derive(Clone, Debug)]
@@ -51,7 +47,6 @@ pub struct Reporter {
     program: &'static str,
     label: &'static str,
     up: Option<bool>,
-    backoff: Backoff,
 }
 
 impl Reporter {
@@ -60,13 +55,11 @@ impl Reporter {
             program,
             label,
             up: None,
-            backoff: Backoff::new(),
         }
     }
 
     /// The backend works.
     pub fn up(&mut self) {
-        self.backoff.reset();
         if self.up == Some(false) {
             eprintln!("{}: {} back: backend available", self.program, self.label);
         }
@@ -82,100 +75,16 @@ impl Reporter {
     }
 }
 
-/// Run `attempt` until it returns `Ok` (the UI loop is gone). An `Err` ends
-/// the attempt: `hide` empties the module or page (false: nobody listens,
-/// stop) and the next attempt follows after the backoff delay.
-pub fn supervise(
-    program: &'static str,
-    label: &'static str,
-    mut hide: impl FnMut() -> bool,
-    mut attempt: impl FnMut(&mut Reporter) -> Result<(), String>,
-) {
-    let mut rep = Reporter::new(program, label);
-    loop {
-        match attempt(&mut rep) {
-            Ok(()) => return,
-            Err(why) => {
-                rep.down(&format!("{why}; retrying"));
-                if !hide() {
-                    return;
-                }
-            }
-        }
-        thread::sleep(rep.backoff.next_delay());
-    }
-}
-
-/// Run `pactl subscribe` and call `kick` once at every (re)start and end
-/// and for every event line `relevant` accepts; `kick` returns false once
-/// nobody listens. Retried on the backoff clock.
-pub fn supervise_pactl(
-    program: &'static str,
-    label: &'static str,
-    kick: impl Fn() -> bool,
-    relevant: impl Fn(&str) -> bool,
-) {
-    supervise(
-        program,
-        label,
-        // Hiding is the reader's job: ask it to look again.
-        &kick,
-        |rep| {
-            if !kick() {
-                return Err("the program is gone".to_string());
-            }
-            if rot_sys::tools::find("pactl").is_none() {
-                return Err("pactl not found".into());
-            }
-            let cmd = Cmd::tool("pactl")
-                .map_err(|e| e.to_string())?
-                .arg("subscribe");
-            let started = Instant::now();
-            let mut seen = false;
-            let r = cmd.stream(&CancelToken::new(), |stream, line| {
-                if heard(stream, &mut seen, rep) && relevant(line) {
-                    let _ = kick();
-                }
-            });
-            if started.elapsed() >= Duration::from_secs(3) {
-                rep.up();
-            }
-            match r {
-                Ok(_) => Err("pactl subscribe ended".into()),
-                Err(e) => Err(format!("pactl subscribe failed ({e:#})")),
-            }
-        },
-    );
-}
-
-/// A line of `pactl subscribe`. Only standard output proves the sound
-/// server answered: a failure to connect is one line on standard error, and
-/// counting it would call the backend up (resetting the backoff) on every
-/// retry. Marks the backend up on the first event; false for error output.
-fn heard(stream: Stream, seen: &mut bool, rep: &mut Reporter) -> bool {
-    if stream != Stream::Stdout {
-        return false;
-    }
-    if !*seen {
-        *seen = true;
-        rep.up();
-    }
-    true
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn only_standard_output_marks_pactl_up() {
+    fn reporter_tracks_changes() {
         let mut rep = Reporter::new("t", "x");
-        let mut seen = false;
         rep.down("down");
-        assert!(!heard(Stream::Stderr, &mut seen, &mut rep));
-        assert!(!seen);
         assert_eq!(rep.up, Some(false));
-        assert!(heard(Stream::Stdout, &mut seen, &mut rep));
+        rep.up();
         assert_eq!(rep.up, Some(true));
     }
 

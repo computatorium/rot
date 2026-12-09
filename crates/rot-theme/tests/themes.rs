@@ -238,7 +238,10 @@ fn override_precedence() {
     let ov: Overrides = toml::from_str("icon_theme = \"Papirus\"").unwrap();
     assert_eq!(ov.icon_theme.as_deref(), Some("Papirus"));
     assert_eq!(
-        Extra::default().with_both_modes(&p, &ov).unwrap().icon_theme,
+        Extra::default()
+            .with_both_modes(&p, &ov)
+            .unwrap()
+            .icon_theme,
         "Papirus"
     );
     for bad in ["\"../x\"", "\"a/b\"", "\"\"", "\"..\""] {

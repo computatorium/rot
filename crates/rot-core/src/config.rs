@@ -177,7 +177,9 @@ pub fn from_layers(
         diags.push(Diagnostic {
             file: None,
             key: "desktop.terminal".into(),
-            message: "must be a desktop file id such as \"foot.desktop\" or a command such as \"foot\"".into(),
+            message:
+                "must be a desktop file id such as \"foot.desktop\" or a command such as \"foot\""
+                    .into(),
         });
     }
     if let Some(check) = appearance {
