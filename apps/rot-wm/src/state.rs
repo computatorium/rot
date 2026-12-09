@@ -119,6 +119,11 @@ impl Lock {
         !matches!(self.phase, LockPhase::Unlocked)
     }
 
+    /// Whether `obj` is the lock object of the current locker.
+    pub fn is_current(&self, obj: &ExtSessionLockV1) -> bool {
+        self.lock_obj.as_ref() == Some(obj)
+    }
+
     /// A locker client is connected (or locking). A locked session whose
     /// locker died has none: it stays blank and a new locker must be able
     /// to take over, or the user could never unlock.
@@ -1253,9 +1258,24 @@ impl Rot {
     // ---- redraw --------------------------------------------------------
 
     pub fn queue_redraw_all(&mut self) {
-        let outs: Vec<Output> = self.c.outputs.iter().map(|e| e.output.clone()).collect();
-        for o in outs {
+        for i in 0..self.c.outputs.len() {
+            let o = self.c.outputs[i].output.clone();
             self.queue_redraw(&o);
+        }
+    }
+
+    /// The cursor moved from `old` to `new`: redraw only the outputs it
+    /// left or entered (not every output on every motion event).
+    pub fn queue_redraw_cursor(&mut self, old: Point<f64, Logical>, new: Point<f64, Logical>) {
+        for i in 0..self.c.outputs.len() {
+            let o = self.c.outputs[i].output.clone();
+            let Some(g) = self.c.space.output_geometry(&o) else {
+                continue;
+            };
+            let g = g.to_f64();
+            if g.contains(old) || g.contains(new) {
+                self.queue_redraw(&o);
+            }
         }
     }
 

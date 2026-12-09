@@ -738,6 +738,7 @@ impl Rot {
         time: InputTime,
     ) {
         let pointer = self.c.pointer.clone();
+        let old = pointer.current_location();
         pointer.motion(
             self,
             under,
@@ -764,7 +765,7 @@ impl Rot {
             self.c.layer_focus = None;
             self.apply();
         }
-        self.queue_redraw_all();
+        self.queue_redraw_cursor(old, pos);
     }
 
     /// True if the topmost surface at `pos` belongs to a window (not a

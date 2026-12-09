@@ -785,6 +785,11 @@ impl SessionLockHandler for Rot {
     }
 
     fn new_surface(&mut self, surface: LockSurface, output: WlOutput) {
+        // Only the current locker draws the lock screen (a refused second
+        // locker keeps its object and could otherwise replace surfaces).
+        if !self.c.lock.is_current(surface.ext_session_lock()) {
+            return;
+        }
         if let Some(o) = Output::from_resource(&output) {
             self.new_lock_surface(surface, o);
         }
