@@ -16,6 +16,8 @@ Usage: ci/rot-dev.py <command> [options]   (``--help`` for details)
 from __future__ import annotations
 
 import argparse
+import contextlib
+import fcntl
 import hashlib
 import json
 import os
@@ -77,6 +79,18 @@ def remove_tree(path: Path) -> None:
         shutil.rmtree(resolved)
 
 
+@contextlib.contextmanager
+def exclusive(name: str) -> Any:
+    """Hold an exclusive lock so two runs never build into the same target/."""
+    TARGET.mkdir(exist_ok=True)
+    with open(TARGET / f".{name}.lock", "w") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            die(f"another `rot-dev {name}` is running; wait for it to finish")
+        yield
+
+
 def require_unprivileged() -> None:
     if os.geteuid() == 0:
         die("do not run this as root; it builds and tests as your user")
@@ -94,6 +108,11 @@ def pkgbuild_var(pkgbuild: Path, name: str) -> str:
 def cmd_packages(args: argparse.Namespace) -> None:
     """Build every arch/pkgbuilds/* from `git archive HEAD` with makepkg."""
     require_unprivileged()
+    with exclusive("packages"):
+        build_packages(args)
+
+
+def build_packages(args: argparse.Namespace) -> None:
     if run(["git", "-C", ROOT, "status", "--porcelain"], capture=True).strip() and not args.allow_dirty:
         print("note: uncommitted changes are not included (packages build from HEAD)", file=sys.stderr)
     out_root = TARGET / "pkg"
@@ -508,6 +527,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     except KeyboardInterrupt:
         print("rot-dev: interrupted", file=sys.stderr)
         return 130
+    except OSError as e:
+        print(f"rot-dev: {e.strerror or e}: {e.filename or ''}".rstrip(": "), file=sys.stderr)
+        return 1
     return 0
 
 
