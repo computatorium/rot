@@ -1,4 +1,4 @@
-use rot_text::{Motion, Rect, TextLayout};
+use rot_text::{Motion, Rect, TextLayout, next_grapheme};
 
 use crate::edit::{Step, TextEdit};
 use crate::geom::{PxRect, snap};
@@ -7,10 +7,19 @@ use crate::widget::{
     PaintCx, Request, Role, Widget,
 };
 
+/// What a masked field shows for each grapheme; the font stack falls back
+/// to another face when the primary one lacks it.
+const MASK: char = '\u{2022}';
+
 /// Single-line text field: caret, selection, visual (bidi) and word
 /// movement, clipboard and primary selection, IME preedit.
+///
+/// [`TextInput::password`] makes a masked field: one bullet per grapheme, no
+/// copy, cut or primary selection, no IME, no value in the accessibility
+/// tree, and the old text is overwritten when it is replaced or dropped.
 pub struct TextInput {
     edit: TextEdit,
+    masked: bool,
     placeholder: String,
     preedit: Option<(String, Option<(usize, usize)>)>,
     /// Horizontal scroll of the text inside the field (logical px).
@@ -27,6 +36,7 @@ impl TextInput {
     pub fn new() -> TextInput {
         TextInput {
             edit: TextEdit::default(),
+            masked: false,
             placeholder: String::new(),
             preedit: None,
             scroll_x: 0.0,
@@ -36,6 +46,18 @@ impl TextInput {
             origin: (0.0, 0.0),
             caret_rect: Rect::default(),
         }
+    }
+
+    /// A masked field for secrets.
+    pub fn password() -> TextInput {
+        TextInput {
+            masked: true,
+            ..TextInput::new()
+        }
+    }
+
+    pub fn is_masked(&self) -> bool {
+        self.masked
     }
 
     pub fn placeholder(mut self, p: impl Into<String>) -> TextInput {
@@ -67,8 +89,44 @@ impl TextInput {
         &mut self.edit
     }
 
+    /// Byte offset in the masked display of real offset `i`.
+    fn disp_offset(&self, i: usize) -> usize {
+        if !self.masked {
+            return i;
+        }
+        let t = self.edit.text();
+        let (mut at, mut n) = (0, 0);
+        while at < i.min(t.len()) {
+            at = next_grapheme(t, at);
+            n += 1;
+        }
+        n * MASK.len_utf8()
+    }
+
+    /// Real byte offset of masked display offset `j`.
+    fn real_offset(&self, j: usize) -> usize {
+        if !self.masked {
+            return j;
+        }
+        let t = self.edit.text();
+        let (mut at, mut n) = (0, 0);
+        while at < t.len() && n < j / MASK.len_utf8() {
+            at = next_grapheme(t, at);
+            n += 1;
+        }
+        at
+    }
+
+    fn disp_range(&self, r: std::ops::Range<usize>) -> std::ops::Range<usize> {
+        self.disp_offset(r.start)..self.disp_offset(r.end)
+    }
+
     /// Text as displayed: the preedit string sits at the caret.
     fn display(&self) -> String {
+        if self.masked {
+            let n = self.disp_offset(self.edit.text().len()) / MASK.len_utf8();
+            return MASK.to_string().repeat(n);
+        }
         match &self.preedit {
             Some((p, _)) if !p.is_empty() => {
                 let c = self.edit.caret();
@@ -103,7 +161,7 @@ impl TextInput {
     }
 
     fn moved(&mut self, cx: &mut Cx<'_>) {
-        if self.edit.has_selection() {
+        if self.edit.has_selection() && !self.masked {
             cx.request(Request::SetPrimary(self.edit.selected_text().to_string()));
         }
         cx.repaint();
@@ -122,7 +180,9 @@ impl TextInput {
 
     fn hit(&self, x: f32, y: f32) -> usize {
         match &self.layout {
-            Some(l) if self.preedit.is_none() => l.hit(x - self.origin.0, y - self.origin.1),
+            Some(l) if self.preedit.is_none() => {
+                self.real_offset(l.hit(x - self.origin.0, y - self.origin.1))
+            }
             _ => self.edit.caret(),
         }
     }
@@ -136,6 +196,17 @@ impl TextInput {
         let rtl = self.layout.as_ref().is_some_and(TextLayout::is_rtl);
         match k.key {
             Key::Left | Key::Right if m.ctrl => {
+                // A masked field does not reveal word boundaries.
+                if self.masked {
+                    let to = if (k.key == Key::Left) != rtl {
+                        Step::Start
+                    } else {
+                        Step::End
+                    };
+                    self.edit.step(to, ext);
+                    self.moved(cx);
+                    return true;
+                }
                 let back = (k.key == Key::Left) != rtl;
                 self.edit
                     .step(if back { Step::PrevWord } else { Step::NextWord }, ext);
@@ -153,7 +224,8 @@ impl TextInput {
                     } else {
                         Motion::Right
                     };
-                    let i = l.move_caret(self.edit.caret(), mo);
+                    let i = l.move_caret(self.disp_offset(self.edit.caret()), mo);
+                    let i = self.real_offset(i);
                     self.edit.set_caret(i, ext);
                 }
                 self.moved(cx);
@@ -171,6 +243,10 @@ impl TextInput {
                     self.changed(cx);
                 }
             }
+            // A masked field never puts its text on the clipboard.
+            Key::Delete if m.shift && !m.ctrl && self.masked => {}
+            Key::Char('c' | 'x') if m.ctrl && !m.alt && self.masked => {}
+            Key::Insert if m.ctrl && !m.shift && self.masked => {}
             Key::Delete if m.shift && !m.ctrl => {
                 if self.edit.has_selection() {
                     cx.request(Request::SetClipboard(self.edit.selected_text().to_string()));
@@ -264,7 +340,7 @@ impl Widget for TextInput {
                 .as_ref()
                 .and_then(|(_, c)| c.map(|c| c.1))
                 .unwrap_or(0);
-        let caret = l.caret(disp_caret.min(l.text_len()));
+        let caret = l.caret(self.disp_offset(disp_caret).min(l.text_len()));
         if caret.x - self.scroll_x > inner_w - 1.0 {
             self.scroll_x = caret.x - inner_w + 1.0;
         }
@@ -289,7 +365,7 @@ impl Widget for TextInput {
             // Selection: monochrome inversion — fill, then the same text in
             // selection_text clipped to the highlight.
             if self.edit.has_selection() && self.preedit.is_none() {
-                for r in l.selection_rects(self.edit.selection()) {
+                for r in l.selection_rects(self.disp_range(self.edit.selection())) {
                     let rp = snap(
                         crate::geom::Bounds::new(
                             ox + r.x,
@@ -348,6 +424,7 @@ impl Widget for TextInput {
             } => {
                 let i = self.hit(*x, *y);
                 match count {
+                    2 if self.masked => self.edit.select_all(),
                     2 => self.edit.select_word_at(i),
                     3 => self.edit.select_all(),
                     _ => {
@@ -368,10 +445,12 @@ impl Widget for TextInput {
                 let i = self.hit(*x, *y);
                 self.edit.set_caret(i, false);
                 cx.request_focus();
-                cx.request(Request::Paste {
-                    target: cx.id,
-                    primary: true,
-                });
+                if !self.masked {
+                    cx.request(Request::Paste {
+                        target: cx.id,
+                        primary: true,
+                    });
+                }
                 true
             }
             Input::PointerMove { x, y } if self.dragging => {
@@ -401,6 +480,7 @@ impl Widget for TextInput {
                 self.insert(cx, &t);
                 true
             }
+            Input::Preedit { .. } if self.masked => true,
             Input::Preedit { text, cursor } => {
                 self.preedit = if text.is_empty() {
                     None
@@ -448,14 +528,22 @@ impl Widget for TextInput {
 
     fn access(&self) -> Access {
         Access {
-            role: Role::TextInput,
+            role: if self.masked {
+                Role::PasswordInput
+            } else {
+                Role::TextInput
+            },
             label: (!self.placeholder.is_empty()).then(|| self.placeholder.clone()),
-            value: Some(self.edit.text().to_string()),
+            value: (!self.masked).then(|| self.edit.text().to_string()),
             ..Access::default()
         }
     }
 
     fn ime(&self) -> Option<ImeState> {
+        // No input method sees a secret: text-input stays disabled.
+        if self.masked {
+            return None;
+        }
         Some(ImeState {
             text: self.edit.text().to_string(),
             caret: self.edit.caret(),

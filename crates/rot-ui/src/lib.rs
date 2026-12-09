@@ -61,7 +61,7 @@ pub use dialog::{
     BodyBuilder, ButtonRole, DialogBody, DialogButton, DialogId, DialogOut, DialogSpec,
     DialogState, MESSAGE_CANCEL, MESSAGE_CONFIRM, MessageDialog,
 };
-pub use edit::{Step, TextEdit};
+pub use edit::{Step, TextEdit, wipe};
 pub use geom::{Bounds, PxRect};
 pub use layout::{Align, Arrange, Direction, Justify, Layout, Size, Space};
 pub use paint::{Painter, read_pixel};
@@ -80,8 +80,8 @@ pub use theme::{Edge, FontRole, Look, LookOverride, Metrics, Theme};
 pub use ui::{AccessNode, Ui};
 pub use waker::{Message, Waker};
 pub use wayland::{
-    Anchor, App, Extent, Host, KeyboardMode, LayerSpec, MultiApp, SurfaceKind, WindowSpec,
-    check_display, run, run_multi,
+    Anchor, App, Extent, Host, KeyboardMode, LayerSpec, MultiApp, State as WlState, SurfaceKind,
+    WindowSpec, Wire, check_display, run, run_multi,
 };
 pub use widget::{
     Access, BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT, Container, CursorShape, Cx, Event, Id,

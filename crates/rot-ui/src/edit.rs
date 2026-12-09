@@ -24,6 +24,19 @@ pub struct TextEdit {
     pub max_len: Option<usize>,
 }
 
+/// Overwrite a string's bytes with zeros before it is freed.
+pub fn wipe(s: String) {
+    let mut b = s.into_bytes();
+    b.fill(0);
+    std::hint::black_box(&b);
+}
+
+impl Drop for TextEdit {
+    fn drop(&mut self) {
+        wipe(std::mem::take(&mut self.text));
+    }
+}
+
 /// Logical caret motions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
@@ -72,9 +85,10 @@ impl TextEdit {
         &self.text[self.selection()]
     }
 
-    /// Replace the whole text; caret at the end.
+    /// Replace the whole text; caret at the end. The old text is
+    /// overwritten (it may have been a secret).
     pub fn set_text(&mut self, t: impl Into<String>) {
-        self.text = t.into();
+        wipe(std::mem::replace(&mut self.text, t.into()));
         self.caret = self.text.len();
         self.anchor = self.caret;
     }

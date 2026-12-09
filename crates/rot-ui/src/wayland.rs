@@ -17,7 +17,9 @@
 //! The loop blocks in `epoll` between events: no timers run unless a key
 //! repeats.
 
+use std::any::Any;
 use std::io::{Read, Write};
+use std::rc::Rc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
@@ -36,7 +38,7 @@ use sctk::reexports::calloop::{
     EventLoop, Interest, LoopHandle, Mode, PostAction, RegistrationToken,
 };
 use sctk::reexports::calloop_wayland_source::WaylandSource;
-use sctk::reexports::client::globals::registry_queue_init;
+use sctk::reexports::client::globals::{GlobalList, registry_queue_init};
 use sctk::reexports::client::protocol::{
     wl_data_device, wl_data_device_manager, wl_data_source, wl_keyboard, wl_output, wl_pointer,
     wl_seat, wl_shm, wl_surface,
@@ -191,6 +193,67 @@ impl Host<'_> {
     pub fn quit(&mut self) {
         self.st.exit = true;
     }
+
+    /// Close a dialog that `surface` opened; no result reaches the app
+    /// (see [`crate::Ui::close_dialog`]). Unknown ids are ignored.
+    pub fn close_dialog(&mut self, surface: SurfaceId, id: DialogId) {
+        self.st.close_dialog_of(surface.raw(), id);
+    }
+
+    /// Bind protocols rot-ui does not know on its own connection.
+    pub fn wire(&mut self) -> Wire<'_> {
+        Wire { st: self.st }
+    }
+}
+
+/// Access to rot-ui's own Wayland connection for protocols it does not
+/// know (ext-workspace, wlr-output-management, ...). Bind the objects with
+/// `wire.globals().bind(&wire.queue(), versions, user_data)` where the user
+/// data implements `sctk::dispatch2::Dispatch2<Proxy, WlState>`; their events
+/// arrive on rot-ui's loop with no extra thread. Keep the app's state for
+/// the handlers in an `Rc` shared with the app ([`Wire::set_extra`]) and send
+/// results to the app as [`Message`]s through a [`Waker`]. Requests on the
+/// objects are flushed after the callback that made them.
+pub struct Wire<'a> {
+    st: &'a mut State,
+}
+
+impl Wire<'_> {
+    pub fn globals(&self) -> &GlobalList {
+        &self.st.globals
+    }
+
+    pub fn queue(&self) -> QueueHandle<State> {
+        self.st.qh.clone()
+    }
+
+    /// The compositor's outputs with a key (name, else description).
+    pub fn output_keys(&self) -> Vec<(wl_output::WlOutput, String)> {
+        self.st.output_keys()
+    }
+
+    /// Store the state the protocol handlers reach with [`State::extra`].
+    pub fn set_extra<T: 'static>(&mut self, extra: Rc<T>) {
+        self.st.extra = Some(extra);
+    }
+}
+
+impl State {
+    /// The app's state stored by [`Wire::set_extra`], if it is a `T`.
+    pub fn extra<T: 'static>(&self) -> Option<Rc<T>> {
+        self.extra.clone()?.downcast::<T>().ok()
+    }
+
+    /// The compositor's outputs with a key (name, else description).
+    pub fn output_keys(&self) -> Vec<(wl_output::WlOutput, String)> {
+        self.output_state
+            .outputs()
+            .filter_map(|o| {
+                let i = self.output_state.info(&o)?;
+                Some((o, i.name.or(i.description)?))
+            })
+            .collect()
+    }
 }
 
 /// Adapter: an [`App`] with one surface is a [`MultiApp`].
@@ -202,6 +265,7 @@ struct Single<A: App> {
 
 impl<A: App> MultiApp for Single<A> {
     fn start(&mut self, host: &mut Host<'_>, waker: Waker) {
+        self.app.wire(&mut host.wire(), &waker);
         let Some((spec, ui)) = self.open.take() else {
             return;
         };
@@ -245,6 +309,9 @@ impl<A: App> MultiApp for Single<A> {
 
 /// The application side of the loop for a single window (see [`run`]).
 pub trait App {
+    /// Called once before `start`: bind extra protocols on rot-ui's
+    /// connection (see [`Wire`]).
+    fn wire(&mut self, _wire: &mut Wire<'_>, _waker: &Waker) {}
     /// Every key press first comes here (bindings, list navigation from a
     /// search field…). Return true to consume it.
     fn key(&mut self, _ui: &mut Ui, _k: &KeyPress) -> bool {
@@ -492,7 +559,14 @@ pub(crate) struct Proto;
 /// User data of a surface's fractional-scale object: which window.
 pub(crate) struct ScaleData(WinId);
 
-struct State {
+/// The loop's Wayland state. Opaque: apps implement
+/// `sctk::dispatch2::Dispatch2<Proxy, WlState>` for the user data of the
+/// protocol objects they bind through [`Wire`], and reach their own state
+/// from those handlers with [`State::extra`].
+pub struct State {
+    globals: GlobalList,
+    /// The app's state for protocols it bound itself ([`Wire::set_extra`]).
+    extra: Option<Rc<dyn Any>>,
     registry: RegistryState,
     seat_state: SeatState,
     output_state: OutputState,
@@ -593,6 +667,7 @@ pub fn run_multi(
     };
     let mut state = State {
         registry: RegistryState::new(&globals),
+        extra: None,
         seat_state: SeatState::new(&globals, &qh),
         output_state: OutputState::new(&globals, &qh),
         compositor,
@@ -641,6 +716,7 @@ pub fn run_multi(
         #[cfg(feature = "accessibility")]
         a11y: None,
         exit: false,
+        globals,
     };
     // Output sizes are needed to place a layer surface.
     queue.roundtrip(&mut state).context("Wayland roundtrip")?;
@@ -993,10 +1069,24 @@ impl State {
                     SurfaceRequest::OpenDialog { id: did, spec } => {
                         self.open_dialog(qh, id, did, *spec);
                     }
+                    SurfaceRequest::CloseDialog(did) => self.close_dialog_of(id, did),
                 }
             }
         }
         progressed
+    }
+
+    /// Close dialog `did` opened from window `from` (or from a window of
+    /// the same top-level surface). No event: the app asked for it.
+    fn close_dialog_of(&mut self, from: WinId, did: DialogId) {
+        let root = self.root_of(from);
+        let found = self.wins.iter().find_map(|w| match &w.kind {
+            Kind::Dialog(d) if d.id == did && self.root_of(d.parent) == root => Some(w.id),
+            _ => None,
+        });
+        if let Some(id) = found {
+            self.remove_tree(id);
+        }
     }
 
     /// The top-level surface a popup or dialog window belongs to.

@@ -3,10 +3,8 @@
 //! NetworkManager in one call and is overwritten. It is never logged,
 //! stored or put into a model type.
 //!
-//! ROT-GAP(ui-password-input): rot-ui's TextInput has no masked mode and a
-//! dialog's widgets cannot be read by the app, so the field below wraps a
-//! TextInput and mirrors its text into the shared buffer; the password is
-//! shown while it is typed.
+//! A dialog's widgets cannot be read by the app, so the masked field below
+//! wraps a password `TextInput` and mirrors its text into the shared buffer.
 
 use std::sync::{Arc, Mutex};
 
@@ -21,7 +19,7 @@ pub const CANCEL: u32 = 0;
 /// What the dialog collects; the app keeps the other end.
 pub type Shared = Arc<Mutex<String>>;
 
-/// A text field that copies what is typed into `shared`.
+/// A masked field that copies what is typed into `shared`.
 pub struct SecretField {
     inner: TextInput,
     shared: Shared,
@@ -30,15 +28,14 @@ pub struct SecretField {
 impl SecretField {
     pub fn new(shared: Shared) -> SecretField {
         SecretField {
-            inner: TextInput::new().placeholder("Password"),
+            inner: TextInput::password().placeholder("Password"),
             shared,
         }
     }
 
     fn mirror(&self) {
         if let Ok(mut s) = self.shared.lock() {
-            s.clear();
-            s.push_str(self.inner.text());
+            rot_ui::wipe(std::mem::replace(&mut *s, self.inner.text().to_string()));
         }
     }
 }

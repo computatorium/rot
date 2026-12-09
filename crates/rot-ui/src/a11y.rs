@@ -113,6 +113,7 @@ fn build(ui: &mut Ui, title: &str) -> TreeUpdate {
             Role::Button => AkRole::Button,
             Role::CheckBox => AkRole::CheckBox,
             Role::TextInput => AkRole::TextInput,
+            Role::PasswordInput => AkRole::PasswordInput,
             Role::List => AkRole::ListBox,
             Role::ListItem => AkRole::ListBoxOption,
             Role::ScrollView => AkRole::ScrollView,

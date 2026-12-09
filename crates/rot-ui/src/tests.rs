@@ -1198,3 +1198,80 @@ fn opening_a_dialog_queues_a_request_with_a_fresh_id() {
     assert_eq!(reqs.len(), 2);
     assert!(matches!(&reqs[0], SurfaceRequest::OpenDialog { id, spec } if *id == a && spec.modal));
 }
+
+#[test]
+fn password_field_shows_one_bullet_per_grapheme_and_nothing_else() {
+    // Same pixels as a plain field holding bullets: "ab" + e-acute (two
+    // code points, one grapheme) is three bullets.
+    let paint = |field: TextInput| {
+        let mut ui = ui_with(200.0, 60.0, 1.0, |ui| {
+            let r = ui.root();
+            ui.add(r, field, Layout::default());
+        });
+        let mut f = Frame::new(&ui);
+        f.paint(&mut ui);
+        f.buf
+    };
+    let masked = paint(TextInput::password().with_text("ab\u{65}\u{301}"));
+    let bullets = paint(TextInput::new().with_text("\u{2022}\u{2022}\u{2022}"));
+    let four = paint(TextInput::new().with_text("\u{2022}\u{2022}\u{2022}\u{2022}"));
+    assert_eq!(masked, bullets);
+    assert_ne!(masked, four);
+}
+
+#[test]
+fn password_field_refuses_clipboard_primary_ime_and_accessibility_value() {
+    let mut field = None;
+    let mut ui = ui_with(200.0, 60.0, 1.0, |ui| {
+        let r = ui.root();
+        field = Some(ui.add(
+            r,
+            TextInput::password().with_text("hunter2"),
+            Layout::default(),
+        ));
+    });
+    let field = field.unwrap();
+    ui.set_focus(Some(field.id()));
+    ui.key(ctrl('a'));
+    for k in [
+        ctrl('c'),
+        ctrl('x'),
+        KeyPress::new(Key::Insert).with_mods(Mods {
+            ctrl: true,
+            ..Mods::default()
+        }),
+        KeyPress::new(Key::Delete).with_mods(Mods {
+            shift: true,
+            ..Mods::default()
+        }),
+    ] {
+        ui.key(k);
+    }
+    assert!(
+        ui.take_requests().is_empty(),
+        "no clipboard or primary request"
+    );
+    assert_eq!(ui.get(field).unwrap().text(), "hunter2", "cut did nothing");
+    assert!(ui.get(field).unwrap().ime().is_none());
+    let node = ui
+        .access_tree()
+        .into_iter()
+        .find(|n| n.id == field.id())
+        .unwrap();
+    assert_eq!(node.access.role, Role::PasswordInput);
+    assert_eq!(node.access.value, None);
+    // Typing still works.
+    ui.key(KeyPress::text("x"));
+    assert_eq!(ui.get(field).unwrap().text(), "x");
+}
+
+#[test]
+fn closing_a_dialog_is_a_request_without_a_result() {
+    let mut ui = ui_with(100.0, 50.0, 1.0, |_| {});
+    let id = ui.open_dialog(DialogSpec::new("T", DialogBody::Text("x".into())));
+    ui.take_surface_requests();
+    ui.close_dialog(id);
+    let got = ui.take_surface_requests();
+    assert!(matches!(got.as_slice(), [SurfaceRequest::CloseDialog(d)] if *d == id));
+    assert_eq!(ui.next_event(), None, "the app is told nothing");
+}

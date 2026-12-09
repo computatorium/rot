@@ -455,6 +455,12 @@ impl Ui {
         id
     }
 
+    /// Close a dialog this Ui opened (a no-op if it already ended). The
+    /// app gets no [`Event::DialogClosed`] for it: it asked for the close.
+    pub fn close_dialog(&mut self, id: DialogId) {
+        self.surfaces.push(SurfaceRequest::CloseDialog(id));
+    }
+
     /// A Ui for a popup or dialog of this one: same look (including app
     /// styling), its own tree. The text system is lent (see
     /// [`Ui::into_text_system`]) so fonts and glyphs are not rebuilt.

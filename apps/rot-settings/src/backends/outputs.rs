@@ -1,21 +1,15 @@
 //! Displays: a wlr-output-management-v1 client (rot-wm serves it).
 //!
-//! rot-ui owns Settings' Wayland connection and has no place for protocols
-//! it does not know, so this runs on a second connection in its own thread,
-//! the same way rot-shell's proto.rs does: the thread publishes the heads to
-//! the UI thread through rot-ui's `Waker` and takes [`Cmd`]s back.
-//!
-//! ROT-GAP(shell-extra-protocols): a second Wayland connection only
-//! because rot-ui offers no way to bind these globals on its own connection
-//! (the same limitation as in rot-shell's proto.rs).
+//! The protocol runs on rot-ui's own Wayland connection and event loop
+//! ([`rot_ui::Wire`]): its events reach [`Outputs`] through the `Dispatch2`
+//! handlers below, the heads go to the UI as [`Update`]s through rot-ui's
+//! `Waker`, and the app calls [`Outputs::command`] directly.
 
-use anyhow::{Context, Result};
-use rot_ui::Waker;
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use rot_ui::{Waker, Wire, WlState};
 use sctk::dispatch2::Dispatch2;
-use sctk::reexports::calloop::EventLoop;
-use sctk::reexports::calloop::channel::{self, Channel, Sender};
-use sctk::reexports::calloop_wayland_source::WaylandSource;
-use sctk::reexports::client::globals::registry_queue_init;
 use sctk::reexports::client::protocol::wl_output::Transform as WlTransform;
 use sctk::reexports::client::{Connection, QueueHandle, WEnum};
 use sctk::reexports::protocols_wlr::output_management::v1::client::{
@@ -25,7 +19,6 @@ use sctk::reexports::protocols_wlr::output_management::v1::client::{
     zwlr_output_manager_v1::{self as manager, ZwlrOutputManagerV1},
     zwlr_output_mode_v1::{self as mode, ZwlrOutputModeV1},
 };
-use sctk::registry::{ProvidesRegistryState, RegistryState};
 use smithay_client_toolkit as sctk;
 
 use crate::live::Update;
@@ -231,40 +224,75 @@ struct Pending {
     apply_after_test: bool,
 }
 
-struct State {
-    registry: RegistryState,
+struct Inner {
     manager: Option<ZwlrOutputManagerV1>,
     serial: u32,
     heads: Vec<HeadData>,
     pending: Option<(u64, Pending)>,
-    dirty: bool,
     tx: Waker,
-    exit: bool,
+    qh: QueueHandle<WlState>,
 }
 
-impl State {
-    fn publish(&mut self) {
-        if std::mem::take(&mut self.dirty) {
-            let list = self.heads.iter().map(HeadData::view).collect();
-            if !self.tx.send(Update::Outputs(Ok(list))) {
-                self.exit = true;
+/// The output-management client, shared between rot-ui's protocol handlers
+/// and the app (which sends [`Cmd`]s).
+pub struct Outputs(RefCell<Inner>);
+
+impl Outputs {
+    /// Bind the manager on rot-ui's connection. Without the protocol the UI
+    /// gets an error update and `None`.
+    pub fn bind(wire: &mut Wire<'_>, waker: Waker) -> Option<Rc<Outputs>> {
+        let qh = wire.queue();
+        let manager = match wire.globals().bind(&qh, 1..=4, ManagerUd) {
+            Ok(m) => m,
+            Err(_) => {
+                waker.send(Update::Outputs(Err(
+                    "the compositor has no wlr-output-management".into(),
+                )));
+                return None;
             }
+        };
+        let me = Rc::new(Outputs(RefCell::new(Inner {
+            manager: Some(manager),
+            serial: 0,
+            heads: Vec::new(),
+            pending: None,
+            tx: waker,
+            qh,
+        })));
+        wire.set_extra(me.clone());
+        Some(me)
+    }
+
+    /// Run a command; false if the compositor went away.
+    pub fn command(&self, c: Cmd) -> bool {
+        let mut st = self.0.borrow_mut();
+        if st.manager.is_none() {
+            return false;
         }
+        st.command(c);
+        true
+    }
+}
+
+impl Inner {
+    fn publish(&mut self) {
+        let list = self.heads.iter().map(HeadData::view).collect();
+        self.tx.send(Update::Outputs(Ok(list)));
     }
 
     fn fail(&mut self, e: &str) {
-        self.exit |= !self.tx.send(Update::Outputs(Err(e.to_string())));
+        self.tx.send(Update::Outputs(Err(e.to_string())));
     }
 
     fn done(&mut self, token: u64, result: Result<(), String>) {
         self.pending = None;
-        self.exit |= !self.tx.send(Update::OutputsApplied { token, result });
+        self.tx.send(Update::OutputsApplied { token, result });
     }
 
     /// Build a configuration object for `cfg` against the current serial.
     fn configure(
         &self,
-        qh: &QueueHandle<State>,
+        qh: &QueueHandle<WlState>,
         cfg: &[HeadCfg],
         token: u64,
         stage: Stage,
@@ -287,7 +315,7 @@ impl State {
         c: &ZwlrOutputConfigurationV1,
         h: &HeadData,
         want: &HeadCfg,
-        qh: &QueueHandle<State>,
+        qh: &QueueHandle<WlState>,
     ) -> Result<(), String> {
         if !want.enabled {
             c.disable_head(&h.handle);
@@ -309,7 +337,9 @@ impl State {
         Ok(())
     }
 
-    fn command(&mut self, qh: &QueueHandle<State>, c: Cmd) {
+    fn command(&mut self, c: Cmd) {
+        let qh = self.qh.clone();
+        let qh = &qh;
         let Cmd::Apply {
             token,
             cfg,
@@ -343,7 +373,7 @@ impl State {
         &mut self,
         obj: &ZwlrOutputConfigurationV1,
         ud: &ConfigUd,
-        qh: &QueueHandle<State>,
+        qh: &QueueHandle<WlState>,
         result: Result<(), String>,
     ) {
         obj.destroy();
@@ -375,15 +405,19 @@ impl State {
     }
 }
 
-impl Dispatch2<ZwlrOutputManagerV1, State> for ManagerUd {
+impl Dispatch2<ZwlrOutputManagerV1, WlState> for ManagerUd {
     fn event(
         &self,
-        st: &mut State,
+        st: &mut WlState,
         _: &ZwlrOutputManagerV1,
         e: manager::Event,
         _: &Connection,
-        _: &QueueHandle<State>,
+        _: &QueueHandle<WlState>,
     ) {
+        let Some(shared) = st.extra::<Outputs>() else {
+            return;
+        };
+        let mut st = shared.0.borrow_mut();
         match e {
             manager::Event::Head { head } => st.heads.push(HeadData {
                 handle: head,
@@ -405,7 +439,7 @@ impl Dispatch2<ZwlrOutputManagerV1, State> for ManagerUd {
             }),
             manager::Event::Done { serial } => {
                 st.serial = serial;
-                st.dirty = true;
+                st.publish();
             }
             manager::Event::Finished => {
                 st.manager = None;
@@ -415,20 +449,24 @@ impl Dispatch2<ZwlrOutputManagerV1, State> for ManagerUd {
         }
     }
 
-    sctk::reexports::client::event_created_child!(State, ZwlrOutputManagerV1, [
+    sctk::reexports::client::event_created_child!(WlState, ZwlrOutputManagerV1, [
         manager::EVT_HEAD_OPCODE => (ZwlrOutputHeadV1, HeadUd),
     ]);
 }
 
-impl Dispatch2<ZwlrOutputHeadV1, State> for HeadUd {
+impl Dispatch2<ZwlrOutputHeadV1, WlState> for HeadUd {
     fn event(
         &self,
-        st: &mut State,
+        st: &mut WlState,
         h: &ZwlrOutputHeadV1,
         e: head::Event,
         _: &Connection,
-        _: &QueueHandle<State>,
+        _: &QueueHandle<WlState>,
     ) {
+        let Some(shared) = st.extra::<Outputs>() else {
+            return;
+        };
+        let mut st = shared.0.borrow_mut();
         let Some(d) = st.heads.iter_mut().find(|d| &d.handle == h) else {
             return;
         };
@@ -458,27 +496,30 @@ impl Dispatch2<ZwlrOutputHeadV1, State> for HeadUd {
             head::Event::Scale { scale } => d.head.scale = scale,
             head::Event::Finished => {
                 st.heads.retain(|d| &d.handle != h);
-                st.dirty = true;
                 h.release();
             }
             _ => {}
         }
     }
 
-    sctk::reexports::client::event_created_child!(State, ZwlrOutputHeadV1, [
+    sctk::reexports::client::event_created_child!(WlState, ZwlrOutputHeadV1, [
         head::EVT_MODE_OPCODE => (ZwlrOutputModeV1, ModeUd),
     ]);
 }
 
-impl Dispatch2<ZwlrOutputModeV1, State> for ModeUd {
+impl Dispatch2<ZwlrOutputModeV1, WlState> for ModeUd {
     fn event(
         &self,
-        st: &mut State,
+        st: &mut WlState,
         m: &ZwlrOutputModeV1,
         e: mode::Event,
         _: &Connection,
-        _: &QueueHandle<State>,
+        _: &QueueHandle<WlState>,
     ) {
+        let Some(shared) = st.extra::<Outputs>() else {
+            return;
+        };
+        let mut st = shared.0.borrow_mut();
         let Some(d) = st
             .heads
             .iter_mut()
@@ -499,15 +540,19 @@ impl Dispatch2<ZwlrOutputModeV1, State> for ModeUd {
     }
 }
 
-impl Dispatch2<ZwlrOutputConfigurationV1, State> for ConfigUd {
+impl Dispatch2<ZwlrOutputConfigurationV1, WlState> for ConfigUd {
     fn event(
         &self,
-        st: &mut State,
+        st: &mut WlState,
         obj: &ZwlrOutputConfigurationV1,
         e: config::Event,
         _: &Connection,
-        qh: &QueueHandle<State>,
+        qh: &QueueHandle<WlState>,
     ) {
+        let Some(shared) = st.extra::<Outputs>() else {
+            return;
+        };
+        let mut st = shared.0.borrow_mut();
         let result = match e {
             config::Event::Succeeded => Ok(()),
             config::Event::Failed => Err("rot-wm refused this configuration".to_string()),
@@ -518,89 +563,16 @@ impl Dispatch2<ZwlrOutputConfigurationV1, State> for ConfigUd {
     }
 }
 
-impl Dispatch2<ZwlrOutputConfigurationHeadV1, State> for ConfigHeadUd {
+impl Dispatch2<ZwlrOutputConfigurationHeadV1, WlState> for ConfigHeadUd {
     fn event(
         &self,
-        _: &mut State,
+        _: &mut WlState,
         _: &ZwlrOutputConfigurationHeadV1,
         _: sctk::reexports::protocols_wlr::output_management::v1::client::zwlr_output_configuration_head_v1::Event,
         _: &Connection,
-        _: &QueueHandle<State>,
+        _: &QueueHandle<WlState>,
     ) {
     }
-}
-
-impl ProvidesRegistryState for State {
-    fn registry(&mut self) -> &mut RegistryState {
-        &mut self.registry
-    }
-    sctk::registry_handlers![];
-}
-
-sctk::delegate_registry!(State);
-sctk::delegate_dispatch2!(State);
-
-/// Start the protocol thread; the sender takes [`Cmd`]s.
-pub fn spawn(waker: Waker) -> Option<Sender<Cmd>> {
-    let (tx, rx) = channel::channel::<Cmd>();
-    let w = waker.clone();
-    let spawned = std::thread::Builder::new()
-        .name("rot-settings-outputs".into())
-        .spawn(move || {
-            if let Err(e) = client(waker, rx) {
-                eprintln!("rot-settings: displays unavailable: {e:#}");
-                w.send(Update::Outputs(Err(format!("{e:#}"))));
-            }
-        });
-    match spawned {
-        Ok(_) => Some(tx),
-        Err(e) => {
-            eprintln!("rot-settings: cannot start the outputs thread: {e}");
-            None
-        }
-    }
-}
-
-fn client(waker: Waker, rx: Channel<Cmd>) -> Result<()> {
-    let conn = Connection::connect_to_env().context("cannot connect to the compositor")?;
-    let (globals, mut queue) =
-        registry_queue_init::<State>(&conn).context("reading the Wayland registry")?;
-    let qh = queue.handle();
-    let mut event_loop: EventLoop<'static, State> =
-        EventLoop::try_new().context("creating the event loop")?;
-    let manager = globals
-        .bind(&qh, 1..=4, ManagerUd)
-        .map_err(|_| anyhow::anyhow!("the compositor has no wlr-output-management"))?;
-    let mut st = State {
-        registry: RegistryState::new(&globals),
-        manager: Some(manager),
-        serial: 0,
-        heads: Vec::new(),
-        pending: None,
-        dirty: false,
-        tx: waker,
-        exit: false,
-    };
-    let qh2 = qh.clone();
-    event_loop
-        .handle()
-        .insert_source(rx, move |ev, _, st: &mut State| {
-            if let channel::Event::Msg(c) = ev {
-                st.command(&qh2, c);
-            }
-        })
-        .map_err(|e| anyhow::anyhow!("command channel: {e}"))?;
-    queue.roundtrip(&mut st).context("Wayland roundtrip")?;
-    st.publish();
-    WaylandSource::new(conn.clone(), queue)
-        .insert(event_loop.handle())
-        .map_err(|e| anyhow::anyhow!("adding the Wayland source: {e}"))?;
-    while !st.exit {
-        event_loop.dispatch(None, &mut st).context("event loop")?;
-        st.publish();
-        conn.flush().context("flushing to the compositor")?;
-    }
-    Ok(())
 }
 
 #[cfg(test)]

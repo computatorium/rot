@@ -17,13 +17,11 @@ use rot_ui::{
     Align, Anchor, Event, Extent, Host, Id, KeyboardMode, Layer, LayerSpec, Layout, Message,
     MultiApp, OutputEvent, OutputId, OutputInfo, SurfaceId, Tokens, Ui, Waker, WindowSpec,
 };
-use sctk::reexports::calloop::channel::Sender;
-use smithay_client_toolkit as sctk;
 
 use crate::config::{Config, Module};
 use crate::modules::{format_has_seconds, format_local, next_wake, scroll_target};
 use crate::notify::{Pushed, REASON_CLOSED, REASON_DISMISSED, REASON_EXPIRED};
-use crate::proto::{self, Cmd};
+use crate::proto::Tracker;
 use crate::shell::{Act, Model};
 use crate::sys::{self, VolumeAction};
 use crate::view::{BarView, NotesView, Origin, Shared, Touch};
@@ -48,7 +46,7 @@ struct Shell {
     shared: Rc<Shared>,
     tokens: Tokens,
     waker: Option<Waker>,
-    proto: Option<Sender<Cmd>>,
+    proto: Option<Rc<Tracker>>,
     bars: Vec<Bar>,
     notes: Option<Notes>,
     notes_dirty: bool,
@@ -394,10 +392,7 @@ impl Shell {
         match act {
             Act::Tag(i) if left => {
                 if let (Origin::Bar(Some(out)), Some(p)) = (origin, &self.proto) {
-                    let _ = p.send(Cmd::Activate {
-                        output: out.clone(),
-                        index: i,
-                    });
+                    p.activate(out, i);
                 }
             }
             Act::Volume if left || button == BTN_MIDDLE => self.volume(VolumeAction::ToggleMute),
@@ -445,10 +440,7 @@ impl Shell {
                     if let Some(t) = scroll_target(&ws, dir)
                         && let Some(p) = &self.proto
                     {
-                        let _ = p.send(Cmd::Activate {
-                            output: out.clone(),
-                            index: t,
-                        });
+                        p.activate(out, t);
                     }
                 }
                 Act::Volume => self.volume(if dir > 0 {
@@ -487,7 +479,7 @@ impl MultiApp for Shell {
             let m = self.model();
             (m.uses(Module::Tags), m.uses(Module::Title))
         };
-        self.proto = proto::spawn(waker.clone(), tags, title);
+        self.proto = Tracker::bind(&mut host.wire(), waker.clone(), tags, title);
         match notifyd::start(waker.clone()) {
             Ok(Some(c)) => self.dbus = Some(c),
             Ok(None) => eprintln!(
@@ -526,6 +518,10 @@ impl MultiApp for Shell {
                 }
                 self.bars.retain(|b| b.output != id);
             }
+        }
+        // Tags and titles are keyed by output name.
+        if let Some(p) = &self.proto {
+            p.outputs_changed(host.wire().output_keys());
         }
     }
 

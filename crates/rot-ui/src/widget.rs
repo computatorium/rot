@@ -266,6 +266,8 @@ pub enum SurfaceRequest {
     PopupResult(PopupResult),
     /// Open a dialog window.
     OpenDialog { id: DialogId, spec: Box<DialogSpec> },
+    /// The app closed a dialog it opened; no [`Event::DialogClosed`].
+    CloseDialog(DialogId),
 }
 
 /// Pointer cursor a widget wants while hovered.
@@ -286,6 +288,8 @@ pub enum Role {
     Button,
     CheckBox,
     TextInput,
+    /// A masked text field: no value is exported.
+    PasswordInput,
     List,
     ListItem,
     ScrollView,

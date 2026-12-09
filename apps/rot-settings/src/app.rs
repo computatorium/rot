@@ -11,9 +11,8 @@ use rot_ui::{
     Align, App, Button, ButtonRole, ComboBox, Container, Cx, DialogBody, DialogButton, DialogId,
     DialogSpec, Event, Id, Input, Key, Label, Layout, List, ListRow, LookOverride, MESSAGE_CONFIRM,
     Menu, MenuBar, MenuItem, Message, MessageDialog, PaintCx, RadioGroup, Request, Scope,
-    Separator, Space, SpinBox, Switch, TextInput, Ui, Waker, Widget, WidgetId,
+    Separator, Space, SpinBox, Switch, TextInput, Ui, Waker, Widget, WidgetId, Wire,
 };
-use smithay_client_toolkit::reexports::calloop::channel::Sender as LoopSender;
 
 use crate::backends::outputs::Cmd as OutCmd;
 use crate::backends::{audio, mime, nm, outputs, power};
@@ -134,7 +133,9 @@ struct Started {
     net: bool,
     power: bool,
     mime: bool,
-    outputs: Option<LoopSender<OutCmd>>,
+    /// Sends a command to the output-management client; false when it is
+    /// not available.
+    outputs: Option<Box<dyn Fn(OutCmd) -> bool>>,
 }
 
 /// A slow thing that runs on a worker thread; the control that started it
@@ -434,14 +435,6 @@ impl Settings {
             power_page::ID if !self.started.power => {
                 self.started.power = true;
                 power::spawn(w);
-            }
-            displays::ID if self.started.outputs.is_none() => {
-                self.started.outputs = outputs::spawn(w);
-                if self.started.outputs.is_none() {
-                    self.data.displays = Feed::Down("Cannot start the output thread.".into());
-                    self.pages = pages::build_all(&self.env, &self.data);
-                    self.shown.clear();
-                }
             }
             defaults::ID if !self.started.mime => {
                 self.started.mime = true;
@@ -1324,13 +1317,12 @@ impl Settings {
         let Some(token) = self.reverter.start(previous) else {
             return;
         };
-        let sent = self.started.outputs.as_ref().is_some_and(|tx| {
-            tx.send(OutCmd::Apply {
+        let sent = self.started.outputs.as_ref().is_some_and(|send| {
+            send(OutCmd::Apply {
                 token,
                 cfg,
                 test_first: true,
             })
-            .is_ok()
         });
         if sent {
             self.say(ui, "Testing the new display settings\u{2026}", false);
@@ -1386,13 +1378,19 @@ impl Settings {
         let Some((rt, cfg)) = self.reverter.expired(token) else {
             return;
         };
-        let sent = self.started.outputs.as_ref().is_some_and(|tx| {
-            tx.send(OutCmd::Apply {
+        // The question is moot now: take the dialog down (no result comes).
+        if let Some((dialog, t)) = self.keep
+            && t == token
+        {
+            self.keep = None;
+            ui.close_dialog(dialog);
+        }
+        let sent = self.started.outputs.as_ref().is_some_and(|send| {
+            send(OutCmd::Apply {
                 token: rt,
                 cfg,
                 test_first: false,
             })
-            .is_ok()
         });
         if sent {
             self.say(ui, "Restoring the previous display settings\u{2026}", false);
@@ -1509,6 +1507,12 @@ fn row_widgets(rows: &[(String, String)], only: Option<&[usize]>) -> Vec<ListRow
 }
 
 impl App for Settings {
+    fn wire(&mut self, wire: &mut Wire<'_>, waker: &Waker) {
+        if let Some(o) = outputs::Outputs::bind(wire, waker.clone()) {
+            self.started.outputs = Some(Box::new(move |c| o.command(c)));
+        }
+    }
+
     fn start(&mut self, ui: &mut Ui, waker: Waker) {
         self.waker = Some(waker);
         self.ensure_data(ui);
@@ -1911,6 +1915,7 @@ mod tests {
     use crate::backends::audio::{AudioState, Device};
     use crate::backends::nm::{Ap, DevKind, DevState, Device as NetDevice, NetState, Security};
     use crate::backends::outputs::{Head, Mode, Transform};
+    use rot_ui::SurfaceRequest;
     use std::sync::Mutex;
 
     /// Actions recorded by [`record`] (tests of one binary share it, so
@@ -2100,7 +2105,7 @@ mod tests {
     fn displays_app(tmp: &Tmp) -> (Ui, Settings, calloop_channel::Channel<OutCmd>) {
         let (mut ui, mut s) = live_app(tmp, "displays");
         let (tx, rx) = calloop_channel::channel::<OutCmd>();
-        s.started.outputs = Some(tx);
+        s.started.outputs = Some(Box::new(move |c| tx.send(c).is_ok()));
         s.handle(
             &mut ui,
             Msg::Live(Update::Outputs(Ok(vec![head("DP-1"), head("HDMI-A-1")]))),
@@ -2180,14 +2185,13 @@ mod tests {
         );
         assert!(!s.reverter.busy());
         assert_eq!(draft_scale(&s), 1.0);
-        // Pressing Keep after the revert says so.
-        let (dialog, _) = s.keep.unwrap();
-        s.event(&mut ui, Event::DialogClosed(dialog, Some(MESSAGE_CONFIRM)));
+        // The timeout closed the dialog itself; a stray result is ignored.
+        assert!(s.keep.is_none(), "the dialog is closed with the revert");
         assert!(
-            ui.get(s.status)
-                .unwrap()
-                .text()
-                .contains("already reverted")
+            ui.take_surface_requests()
+                .iter()
+                .any(|r| matches!(r, SurfaceRequest::CloseDialog(_))),
+            "the app asked rot-ui to close it"
         );
     }
 
