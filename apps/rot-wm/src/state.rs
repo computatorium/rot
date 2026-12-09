@@ -105,8 +105,7 @@ impl Lock {
     }
 
     pub fn has_live_locker(&self) -> bool {
-        matches!(self.phase, LockPhase::Pending { .. })
-            || self.lock_obj.as_ref().is_some_and(|o| o.is_alive())
+        self.lock_obj.as_ref().is_some_and(|o| o.is_alive())
     }
 
     pub fn may_spawn_locker(&mut self) -> bool {
