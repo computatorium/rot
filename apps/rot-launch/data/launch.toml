@@ -1,0 +1,19 @@
+# rot-launch defaults.
+#
+# Installed as /usr/share/rot/launch.toml for reference; the same values
+# are compiled in. Put overrides in /etc/rot/launch.toml (machine) or
+# ~/.config/rot/launch.toml (user); a file only needs the keys it changes.
+# Appearance (colours, fonts, density) comes from rot.toml [appearance].
+schema = 1
+
+[launcher]
+# Result rows shown at once (the list scrolls beyond that).
+rows = 8
+# Command that runs Terminal=true applications; the program follows "-e".
+terminal = ["foot"]
+# Launch counts remembered for ranking (most used kept).
+history_size = 200
+# Width as a fraction of the output, and its limits in logical px.
+width_fraction = 0.4
+min_width = 360
+max_width = 760

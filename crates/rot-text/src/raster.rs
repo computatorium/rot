@@ -1,0 +1,318 @@
+//! Glyph rasterization (swash) and compositing into a pixmap.
+
+use std::hash::{Hash, Hasher};
+
+use parley::PositionedLayoutItem;
+use swash::FontRef;
+use swash::scale::image::Content;
+use swash::scale::{Render, Source, StrikeWith};
+use swash::zeno::{Format, Vector};
+
+use crate::cache::{GlyphKey, GlyphMask, MaskKind};
+use crate::{Antialias, Rgba, TextLayout, TextSystem};
+
+/// Horizontal subpixel positions per pixel (glyph x is quantized to 1/4 px).
+const SUBPIXEL_BUCKETS: u8 = 4;
+
+/// Byte order of the target pixels. tiny-skia pixmaps are premultiplied
+/// RGBA; `wl_shm` ARGB8888 is premultiplied BGRA in memory.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PixelOrder {
+    #[default]
+    Rgba,
+    Bgra,
+}
+
+/// A premultiplied 8-bit target with a clip rectangle (physical px).
+pub struct Canvas<'a> {
+    pub data: &'a mut [u8],
+    pub width: u32,
+    pub height: u32,
+    pub order: PixelOrder,
+    /// Clip as `(x0, y0, x1, y1)`, exclusive end.
+    pub clip: (i32, i32, i32, i32),
+}
+
+impl<'a> Canvas<'a> {
+    /// Whole-pixmap canvas.
+    pub fn new(data: &'a mut [u8], width: u32, height: u32, order: PixelOrder) -> Canvas<'a> {
+        assert_eq!(data.len(), width as usize * height as usize * 4);
+        let clip = (0, 0, width as i32, height as i32);
+        Canvas {
+            data,
+            width,
+            height,
+            order,
+            clip,
+        }
+    }
+
+    /// Intersect the clip with `(x0, y0, x1, y1)`.
+    pub fn with_clip(mut self, c: (i32, i32, i32, i32)) -> Canvas<'a> {
+        self.clip = (
+            self.clip.0.max(c.0),
+            self.clip.1.max(c.1),
+            self.clip.2.min(c.2),
+            self.clip.3.min(c.3),
+        );
+        self
+    }
+}
+
+#[inline]
+fn mul255(a: u32, b: u32) -> u32 {
+    let t = a * b + 128;
+    (t + (t >> 8)) >> 8
+}
+
+impl TextSystem {
+    /// Draw `layout` with its top-left at `origin` (physical px). Spans
+    /// without their own colour use `color`.
+    pub fn draw(
+        &mut self,
+        layout: &TextLayout,
+        canvas: &mut Canvas<'_>,
+        origin: (f32, f32),
+        color: Rgba,
+    ) {
+        let (cx0, cy0, cx1, cy1) = canvas.clip;
+        if cx0 >= cx1 || cy0 >= cy1 {
+            return;
+        }
+        let mode = self.config.antialias;
+        let hint_max = self.config.hint_max_px;
+        for line in layout.inner.lines() {
+            for item in line.items() {
+                let PositionedLayoutItem::GlyphRun(run) = item else {
+                    continue;
+                };
+                let style = run.style();
+                let col = style.brush.unwrap_or(color);
+                let r = run.run();
+                let font = r.font();
+                let size = r.font_size();
+                let coords = r.normalized_coords();
+                let synth = r.synthesis();
+                let hinted = size <= hint_max;
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                for c in coords {
+                    c.to_bits().hash(&mut h);
+                }
+                synth.embolden().hash(&mut h);
+                synth.skew().map(f32::to_bits).hash(&mut h);
+                let variant = if coords.is_empty() && !synth.any() {
+                    0
+                } else {
+                    h.finish()
+                };
+                let Some(fref) = FontRef::from_index(font.data.data(), font.index as usize) else {
+                    continue;
+                };
+                let baseline_y = (origin.1 + run.baseline()).round() as i32;
+                // Pass 1: place glyphs, collect cache misses.
+                self.placed.clear();
+                let mut misses = 0;
+                for g in run.positioned_glyphs() {
+                    let gx = origin.0 + g.x;
+                    let mut px = gx.floor();
+                    let mut bucket = ((gx - px) * f32::from(SUBPIXEL_BUCKETS)).round() as u8;
+                    if bucket >= SUBPIXEL_BUCKETS {
+                        px += 1.0;
+                        bucket = 0;
+                    }
+                    let gy = baseline_y + (g.y - run.baseline()).round() as i32;
+                    let key = GlyphKey {
+                        font: font.data.id(),
+                        font_index: font.index,
+                        glyph: g.id,
+                        size_64: (size * 64.0).round() as u32,
+                        x_bucket: bucket,
+                        mode: mode as u8,
+                        hinted,
+                        variant,
+                    };
+                    if self.cache.get(&key).is_none() {
+                        misses += 1;
+                    }
+                    self.placed.push((key, px as i32, gy));
+                }
+                // Pass 2: rasterize misses with one scaler for the run.
+                if misses > 0 {
+                    let mut scaler = self
+                        .scx
+                        .builder(fref)
+                        .size(size)
+                        .hint(hinted)
+                        .normalized_coords(coords.iter().map(|c| c.to_bits()))
+                        .build();
+                    for (key, _, _) in &self.placed {
+                        if self.cache.peek(key).is_none() {
+                            let m = rasterize(
+                                &mut scaler,
+                                key.glyph,
+                                key.x_bucket,
+                                mode,
+                                synth.embolden(),
+                                synth.skew(),
+                            );
+                            self.cache.insert(*key, m);
+                        }
+                    }
+                }
+                // Pass 3: composite.
+                for (key, x, y) in &self.placed {
+                    if let Some(m) = self.cache.peek(key) {
+                        blit(canvas, m, *x, *y, col);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn rasterize(
+    scaler: &mut swash::scale::Scaler<'_>,
+    glyph: u32,
+    bucket: u8,
+    mode: Antialias,
+    embolden: bool,
+    skew: Option<f32>,
+) -> GlyphMask {
+    let Ok(gid) = u16::try_from(glyph) else {
+        return GlyphMask::empty();
+    };
+    let format = match mode {
+        Antialias::Grayscale => Format::Alpha,
+        Antialias::SubpixelRgb => Format::Subpixel,
+        Antialias::SubpixelBgr => Format::subpixel_bgra(),
+    };
+    let sources = [
+        Source::ColorOutline(0),
+        Source::ColorBitmap(StrikeWith::BestFit),
+        Source::Outline,
+    ];
+    let mut r = Render::new(&sources);
+    r.format(format).offset(Vector::new(
+        f32::from(bucket) / f32::from(SUBPIXEL_BUCKETS),
+        0.0,
+    ));
+    if embolden {
+        r.embolden(0.5);
+    }
+    if let Some(deg) = skew {
+        r.transform(Some(swash::zeno::Transform::skew(
+            swash::zeno::Angle::from_degrees(deg),
+            swash::zeno::Angle::ZERO,
+        )));
+    }
+    let Some(img) = r.render(scaler, gid) else {
+        return GlyphMask::empty();
+    };
+    let kind = match img.content {
+        Content::Mask => MaskKind::Alpha,
+        Content::SubpixelMask => MaskKind::Subpixel,
+        Content::Color => MaskKind::Color,
+    };
+    let mut data = img.data;
+    if kind == MaskKind::Color {
+        // swash yields straight alpha; blend expects premultiplied.
+        for p in data.as_chunks_mut::<4>().0 {
+            let a = u32::from(p[3]);
+            for c in &mut p[..3] {
+                *c = mul255(u32::from(*c), a) as u8;
+            }
+        }
+    }
+    GlyphMask {
+        left: img.placement.left,
+        top: img.placement.top,
+        width: img.placement.width,
+        height: img.placement.height,
+        kind,
+        data,
+    }
+}
+
+/// Composite one glyph mask with source-over at pen position (`x`, baseline `y`).
+fn blit(c: &mut Canvas<'_>, m: &GlyphMask, x: i32, y: i32, color: Rgba) {
+    if m.width == 0 || m.height == 0 {
+        return;
+    }
+    let x0 = x + m.left;
+    let y0 = y - m.top;
+    let (cx0, cy0, cx1, cy1) = c.clip;
+    let sx0 = (cx0 - x0).max(0);
+    let sy0 = (cy0 - y0).max(0);
+    let sx1 = (cx1 - x0).min(m.width as i32);
+    let sy1 = (cy1 - y0).min(m.height as i32);
+    if sx0 >= sx1 || sy0 >= sy1 {
+        return;
+    }
+    let (r, b) = match c.order {
+        PixelOrder::Rgba => (u32::from(color.r), u32::from(color.b)),
+        PixelOrder::Bgra => (u32::from(color.b), u32::from(color.r)),
+    };
+    let (g, ca) = (u32::from(color.g), u32::from(color.a));
+    let stride = c.width as usize * 4;
+    let w = m.width as usize;
+    for sy in sy0..sy1 {
+        let row = (y0 + sy) as usize * stride;
+        for sx in sx0..sx1 {
+            let di = row + (x0 + sx) as usize * 4;
+            let d = &mut c.data[di..di + 4];
+            match m.kind {
+                MaskKind::Alpha => {
+                    let cov = u32::from(m.data[sy as usize * w + sx as usize]);
+                    if cov == 0 {
+                        continue;
+                    }
+                    let a = mul255(cov, ca);
+                    let inv = 255 - a;
+                    d[0] = (mul255(r, a) + mul255(u32::from(d[0]), inv)) as u8;
+                    d[1] = (mul255(g, a) + mul255(u32::from(d[1]), inv)) as u8;
+                    d[2] = (mul255(b, a) + mul255(u32::from(d[2]), inv)) as u8;
+                    d[3] = (a + mul255(u32::from(d[3]), inv)) as u8;
+                }
+                MaskKind::Subpixel => {
+                    let si = (sy as usize * w + sx as usize) * 4;
+                    let mut cov = [
+                        u32::from(m.data[si]),
+                        u32::from(m.data[si + 1]),
+                        u32::from(m.data[si + 2]),
+                    ];
+                    if c.order == PixelOrder::Bgra {
+                        cov.swap(0, 2);
+                    }
+                    if cov == [0, 0, 0] {
+                        continue;
+                    }
+                    let src = [r, g, b];
+                    let mut amax = 0;
+                    for i in 0..3 {
+                        let a = mul255(cov[i], ca);
+                        amax = amax.max(a);
+                        d[i] = (mul255(src[i], a) + mul255(u32::from(d[i]), 255 - a)) as u8;
+                    }
+                    d[3] = (amax + mul255(u32::from(d[3]), 255 - amax)) as u8;
+                }
+                MaskKind::Color => {
+                    let si = (sy as usize * w + sx as usize) * 4;
+                    let s = &m.data[si..si + 4];
+                    let a = mul255(u32::from(s[3]), ca);
+                    if a == 0 {
+                        continue;
+                    }
+                    let (sr, sb) = match c.order {
+                        PixelOrder::Rgba => (s[0], s[2]),
+                        PixelOrder::Bgra => (s[2], s[0]),
+                    };
+                    let inv = 255 - a;
+                    d[0] = (mul255(u32::from(sr), ca) + mul255(u32::from(d[0]), inv)) as u8;
+                    d[1] = (mul255(u32::from(s[1]), ca) + mul255(u32::from(d[1]), inv)) as u8;
+                    d[2] = (mul255(u32::from(sb), ca) + mul255(u32::from(d[2]), inv)) as u8;
+                    d[3] = (a + mul255(u32::from(d[3]), inv)) as u8;
+                }
+            }
+        }
+    }
+}

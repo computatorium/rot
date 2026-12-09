@@ -1,0 +1,18 @@
+[package]
+name = "rot-text"
+description = "Rot text: font discovery, shaping, layout, glyph cache and rasterization"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+parley = "0.14"
+swash = "0.2.10"
+unicode-segmentation = "1.12"
+rot-theme.workspace = true
+
+[lints]
+workspace = true

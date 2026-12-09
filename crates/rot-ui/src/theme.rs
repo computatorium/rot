@@ -1,0 +1,317 @@
+//! Appearance: theme tokens → resolved looks per widget family.
+//!
+//! Every visual value comes from `rot_theme::Tokens`. A [`Theme`] holds one
+//! [`Look`] per widget family plus density [`Metrics`]; widgets read their
+//! family's look and the node's [`LookOverride`] (per instance). Apps
+//! restyle globally with [`crate::Ui::set_app_style`], which runs after
+//! every token change. Behaviour never reads colours, so restyling never
+//! touches it.
+
+use std::path::PathBuf;
+
+use anyhow::{Context, Result};
+use rot_text::TextStyle;
+use rot_theme::Typography;
+use rot_theme::{Overrides, Palette, Rgba, Schemes, Tokens};
+use serde::Deserialize;
+
+const BUILTIN_PALETTE: &str = include_str!("../../../themes/palettes/rot.toml");
+
+/// Spacing and sizes in logical pixels, from the density preset.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Metrics {
+    pub xs: f32,
+    pub sm: f32,
+    pub md: f32,
+    pub lg: f32,
+    pub xl: f32,
+    /// Height of buttons, entries and list rows.
+    pub control_h: f32,
+    /// Border and focus ring width (snapped to whole physical px, ≥ 1).
+    pub border: f32,
+    /// Bevel width (1 px precision bevel).
+    pub bevel: f32,
+    /// Width of the scroll indicator.
+    pub scrollbar: f32,
+}
+
+impl Metrics {
+    pub fn from_tokens(t: &Tokens) -> Metrics {
+        let s = t.spacing;
+        Metrics {
+            xs: f32::from(s.xs),
+            sm: f32::from(s.sm),
+            md: f32::from(s.md),
+            lg: f32::from(s.lg),
+            xl: f32::from(s.xl),
+            control_h: f32::from(s.control_height),
+            border: 1.0,
+            bevel: 1.0,
+            scrollbar: f32::from(s.xs),
+        }
+    }
+}
+
+/// Which typography role a look uses.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FontRole {
+    #[default]
+    Ui,
+    Mono,
+}
+
+/// Edge treatment of a control.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Edge {
+    /// Flat: no bevel, no border.
+    #[default]
+    Flat,
+    /// 1 px border in `border` colour.
+    Border,
+    /// Raised precision bevel (recessed while pressed).
+    Raised,
+    /// Recessed bevel (entries, check boxes).
+    Sunken,
+}
+
+/// Resolved appearance of one widget family.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Look {
+    pub bg: Option<Rgba>,
+    pub bg_hover: Option<Rgba>,
+    pub bg_pressed: Option<Rgba>,
+    pub fg: Rgba,
+    pub muted: Rgba,
+    pub border: Rgba,
+    pub edge: Edge,
+    pub bevel_light: Rgba,
+    pub bevel_dark: Rgba,
+    /// Focus ring (the accent marks focus only).
+    pub focus: Rgba,
+    pub selection: Rgba,
+    pub selection_text: Rgba,
+    pub pad_x: f32,
+    pub pad_y: f32,
+    pub font: FontRole,
+    /// Font size override (logical px); `None` = the role's size.
+    pub size: Option<f32>,
+    pub weight: f32,
+}
+
+/// Per-instance changes to a [`Look`]; unset fields keep the theme value.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LookOverride {
+    pub bg: Option<Option<Rgba>>,
+    pub fg: Option<Rgba>,
+    pub border: Option<Rgba>,
+    pub edge: Option<Edge>,
+    pub pad_x: Option<f32>,
+    pub pad_y: Option<f32>,
+    pub font: Option<FontRole>,
+    pub size: Option<f32>,
+    pub weight: Option<f32>,
+}
+
+impl LookOverride {
+    pub fn apply(&self, l: &mut Look) {
+        if let Some(v) = self.bg {
+            l.bg = v;
+            l.bg_hover = v;
+            l.bg_pressed = v;
+        }
+        if let Some(v) = self.fg {
+            l.fg = v;
+        }
+        if let Some(v) = self.border {
+            l.border = v;
+        }
+        if let Some(v) = self.edge {
+            l.edge = v;
+        }
+        if let Some(v) = self.pad_x {
+            l.pad_x = v;
+        }
+        if let Some(v) = self.pad_y {
+            l.pad_y = v;
+        }
+        if let Some(v) = self.font {
+            l.font = v;
+        }
+        if let Some(v) = self.size {
+            l.size = Some(v);
+        }
+        if let Some(v) = self.weight {
+            l.weight = v;
+        }
+    }
+}
+
+/// Everything the widgets read to draw.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Theme {
+    pub tokens: Tokens,
+    pub metrics: Metrics,
+    /// Window / container background.
+    pub window: Look,
+    pub label: Look,
+    pub button: Look,
+    pub input: Look,
+    pub checkbox: Look,
+    pub list: Look,
+    pub separator: Look,
+}
+
+impl Theme {
+    pub fn from_tokens(t: &Tokens) -> Theme {
+        let c = &t.colors;
+        let m = Metrics::from_tokens(t);
+        let base = Look {
+            bg: None,
+            bg_hover: None,
+            bg_pressed: None,
+            fg: c.text,
+            muted: c.muted,
+            border: c.separator,
+            edge: Edge::Flat,
+            bevel_light: c.bevel_light,
+            bevel_dark: c.bevel_dark,
+            focus: c.focused,
+            selection: c.selection,
+            selection_text: c.selection_text,
+            pad_x: 0.0,
+            pad_y: 0.0,
+            font: FontRole::Ui,
+            size: None,
+            weight: 400.0,
+        };
+        Theme {
+            window: Look {
+                bg: Some(c.background),
+                bg_hover: Some(c.background),
+                bg_pressed: Some(c.background),
+                ..base.clone()
+            },
+            label: base.clone(),
+            button: Look {
+                bg: Some(c.raised),
+                bg_hover: Some(c.raised.mix(&c.text, 0.06)),
+                bg_pressed: Some(c.sunken),
+                edge: Edge::Raised,
+                pad_x: m.md,
+                ..base.clone()
+            },
+            input: Look {
+                bg: Some(c.sunken),
+                bg_hover: Some(c.sunken),
+                bg_pressed: Some(c.sunken),
+                edge: Edge::Sunken,
+                pad_x: m.sm,
+                ..base.clone()
+            },
+            checkbox: Look {
+                bg: Some(c.sunken),
+                bg_hover: Some(c.sunken.mix(&c.text, 0.06)),
+                bg_pressed: Some(c.sunken),
+                edge: Edge::Sunken,
+                pad_x: m.sm,
+                ..base.clone()
+            },
+            list: Look {
+                bg: Some(c.surface),
+                bg_hover: Some(c.surface.mix(&c.text, 0.06)),
+                bg_pressed: Some(c.surface),
+                pad_x: m.sm,
+                ..base.clone()
+            },
+            separator: Look {
+                bg: Some(c.separator),
+                ..base
+            },
+            metrics: m,
+            tokens: t.clone(),
+        }
+    }
+
+    /// Text style for a look (size and weight applied).
+    pub fn text_style(&self, l: &Look) -> TextStyle {
+        let ty: &Typography = &self.tokens.typography;
+        let mut s = match l.font {
+            FontRole::Ui => TextStyle::ui(ty),
+            FontRole::Mono => TextStyle::mono(ty),
+        };
+        if let Some(sz) = l.size {
+            s.size = sz;
+        }
+        s.weight = l.weight;
+        s
+    }
+
+    /// The built-in `rot` palette, dark, default settings.
+    pub fn builtin() -> Theme {
+        Theme::from_tokens(&builtin_tokens())
+    }
+}
+
+/// Built-in tokens: the compiled-in `rot` palette in dark mode.
+pub fn builtin_tokens() -> Tokens {
+    let p = Palette::from_toml(BUILTIN_PALETTE).expect("built-in palette parses");
+    Tokens::resolve_auto(&p, true, &Overrides::default()).expect("built-in palette resolves")
+}
+
+fn data_dir() -> PathBuf {
+    std::env::var_os("ROT_DATA_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/usr/share/rot"))
+}
+
+fn appearance_check(t: &toml::Table) -> Vec<(String, String)> {
+    match Overrides::deserialize(toml::Value::Table(t.clone())) {
+        Ok(_) => vec![],
+        Err(e) => vec![("*".to_string(), e.message().to_string())],
+    }
+}
+
+fn find_palette(id: &str) -> Result<Palette> {
+    let themes = data_dir().join("themes");
+    if let Ok(own) = Palette::load_dir(&themes.join("palettes"))
+        && let Some(p) = own.into_iter().find(|p| p.id == id)
+    {
+        return Ok(p);
+    }
+    if id == "rot" {
+        return Ok(Palette::from_toml(BUILTIN_PALETTE)?);
+    }
+    let schemes = Schemes::load(&themes.join("schemes.json"))?;
+    let s = schemes
+        .get(id)
+        .with_context(|| format!("no palette or scheme named {id:?}"))?;
+    Ok(Palette::from_base16(s)?)
+}
+
+/// Resolve the user's appearance exactly as the `rot` CLI does:
+/// `rot.toml [appearance]` (machine + user layers) and palettes from
+/// `$ROT_DATA_DIR/themes` (default `/usr/share/rot/themes`), the built-in
+/// `rot` palette as fallback.
+// ROT-GAP(ui-theme-watch): tokens are read once at start-up. `Ui::set_tokens`
+// repaints live, but nothing watches rot.toml or listens for `rot theme
+// apply` yet (needs an inotify source or a session theme-changed event).
+pub fn load_tokens() -> Result<Tokens> {
+    let cfg = rot_core::config::load(Some(&appearance_check))?;
+    let o = Overrides::deserialize(toml::Value::Table(cfg.appearance)).context("[appearance]")?;
+    let p = find_palette(o.palette.as_deref().unwrap_or("rot"))?;
+    // `auto` follows the desktop preference once the session publishes
+    // one; until then Rot is dark (same rule as `rot theme` and rot-wm).
+    Ok(Tokens::resolve_auto(&p, true, &o)?)
+}
+
+/// [`load_tokens`], falling back to the built-in tokens with a one-line
+/// warning on stderr (an app must still start with a broken rot.toml).
+pub fn load_tokens_or_builtin() -> Tokens {
+    match load_tokens() {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("rot-ui: appearance: {e:#}; using the built-in theme");
+            builtin_tokens()
+        }
+    }
+}

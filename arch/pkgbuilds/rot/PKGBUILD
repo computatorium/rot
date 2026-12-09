@@ -6,17 +6,18 @@
 #   rot-branding  logos and artwork
 #   rot-wm        the Rot Wayland compositor and its session
 #   rot-install   the installer (live medium; Apple Silicon first boot)
+#   rot-launch    application launcher (rot-ui), dmenu mode
 # Local builds: ci/rot-dev.py packages (uses `git archive`, same PKGBUILD).
 
 pkgbase=rot
-pkgname=(rot-cli rot-data rot-branding rot-defaults rot-wm rot-install)
+pkgname=(rot-cli rot-data rot-branding rot-defaults rot-wm rot-install rot-launch)
 pkgver=0.1.0
 pkgrel=1
 pkgdesc='Rot, an Arch Linux derivative'
 arch=(x86_64 aarch64)
 url='https://github.com/computatorium/rot'
 license=(GPL-3.0-or-later)
-makedepends=(cargo libinput seatd mesa libxkbcommon systemd-libs libdrm)
+makedepends=(cargo libinput seatd mesa libxkbcommon systemd-libs libdrm fontconfig)
 options=(!lto !debug)
 source=("$pkgbase-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('SKIP')
@@ -30,7 +31,7 @@ prepare() {
 build() {
   cd "$pkgbase-$pkgver"
   export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
-  cargo build --frozen --release -p rot -p rot-wm -p rot-install-app
+  cargo build --frozen --release -p rot -p rot-wm -p rot-install-app -p rot-launch
   mkdir -p completions
   for sh in bash zsh fish; do
     target/release/rot completions "$sh" > "completions/rot.$sh"
@@ -41,7 +42,8 @@ build() {
 check() {
   cd "$pkgbase-$pkgver"
   export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
-  cargo test --frozen --release -p rot-core -p rot-theme -p rot-wm -p rot-layout -p rot-storage -p rot-install
+  cargo test --frozen --release -p rot-core -p rot-theme -p rot-wm -p rot-layout -p rot-storage -p rot-install \
+    -p rot-text -p rot-ui -p rot-launch
   ROT_DATA_DIR="$PWD/target/checkdata" target/release/rot catalog check arch/catalog.toml
 }
 
@@ -121,4 +123,16 @@ package_rot-install() {
   cd "$pkgbase-$pkgver"
   install -Dm755 target/release/rot-install -t "$pkgdir/usr/bin"
   install -Dm644 arch/install.example.toml -t "$pkgdir/usr/share/doc/rot-install"
+}
+
+package_rot-launch() {
+  pkgdesc='Rot application launcher (layer-shell overlay; dmenu-compatible chooser)'
+  # rot-data: palettes for rot.toml [appearance]; Inter is the default UI
+  # face (Fontconfig falls back to any sans-serif without it).
+  depends=(gcc-libs glibc fontconfig libxkbcommon rot-data inter-font)
+  optdepends=('foot: terminal for Terminal=true applications (launch.toml terminal)'
+              'orca: screen reader (rot-launch exports AT-SPI via AccessKit)')
+  cd "$pkgbase-$pkgver"
+  install -Dm755 target/release/rot-launch -t "$pkgdir/usr/bin"
+  install -Dm644 apps/rot-launch/data/launch.toml -t "$pkgdir/usr/share/rot"
 }

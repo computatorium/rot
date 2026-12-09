@@ -1,0 +1,447 @@
+//! The widget contract.
+//!
+//! A widget is a plain struct implementing [`Widget`]: it owns its state
+//! (behaviour), reports an intrinsic size (metrics), handles [`Input`]
+//! (behaviour), paints itself from its family's [`Look`] (appearance) and
+//! describes itself for assistive technology. The tree, layout, focus,
+//! damage and routing live in [`crate::Ui`], so a widget never positions
+//! its siblings or touches Wayland. Restyling = a different `Look`
+//! (theme, app style or per-instance [`crate::LookOverride`]); behaviour
+//! code never reads colours.
+
+use std::any::Any;
+use std::collections::VecDeque;
+
+use rot_text::{Rect, TextSystem};
+
+use crate::geom::{Bounds, PxRect};
+use crate::paint::Painter;
+use crate::theme::{Look, LookOverride, Theme};
+
+/// Stable identifier of a node in a [`crate::Ui`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct WidgetId {
+    pub(crate) index: u32,
+    pub(crate) generation: u32,
+}
+
+impl WidgetId {
+    /// A number unique among live widgets (for accessibility ids).
+    pub fn raw(self) -> u64 {
+        (u64::from(self.generation) << 32) | u64::from(self.index)
+    }
+}
+
+/// A [`WidgetId`] that remembers the widget type, for typed access with
+/// [`crate::Ui::get`] / [`crate::Ui::get_mut`].
+pub struct Id<W> {
+    pub(crate) id: WidgetId,
+    _w: std::marker::PhantomData<fn() -> W>,
+}
+
+impl<W> Id<W> {
+    pub(crate) fn new(id: WidgetId) -> Id<W> {
+        Id {
+            id,
+            _w: std::marker::PhantomData,
+        }
+    }
+    pub fn id(&self) -> WidgetId {
+        self.id
+    }
+}
+
+impl<W> Clone for Id<W> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<W> Copy for Id<W> {}
+impl<W> PartialEq for Id<W> {
+    fn eq(&self, o: &Self) -> bool {
+        self.id == o.id
+    }
+}
+impl<W> Eq for Id<W> {}
+impl<W> std::fmt::Debug for Id<W> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Id({:?})", self.id)
+    }
+}
+impl<W> PartialEq<Id<W>> for WidgetId {
+    fn eq(&self, o: &Id<W>) -> bool {
+        *self == o.id
+    }
+}
+impl<W> From<Id<W>> for WidgetId {
+    fn from(i: Id<W>) -> WidgetId {
+        i.id
+    }
+}
+
+/// Modifier keys.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Mods {
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub logo: bool,
+}
+
+/// Keys the toolkit gives meaning to; everything else is `Char`/`Other`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key {
+    Escape,
+    Enter,
+    Tab,
+    Backspace,
+    Delete,
+    Insert,
+    Left,
+    Right,
+    Up,
+    Down,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    Space,
+    /// Function key F1..F24.
+    F(u8),
+    /// A key producing this character (lower-case for letters), for
+    /// shortcuts such as Ctrl+C.
+    Char(char),
+    Other,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeyPress {
+    pub key: Key,
+    pub mods: Mods,
+    /// Text the key produces with the current layout, if any.
+    pub text: Option<String>,
+    /// A compositor key repeat rather than a fresh press.
+    pub repeat: bool,
+}
+
+impl KeyPress {
+    pub fn new(key: Key) -> KeyPress {
+        KeyPress {
+            key,
+            mods: Mods::default(),
+            text: None,
+            repeat: false,
+        }
+    }
+    pub fn with_mods(mut self, m: Mods) -> KeyPress {
+        self.mods = m;
+        self
+    }
+    pub fn text(t: &str) -> KeyPress {
+        let key = t.chars().next().map_or(Key::Other, Key::Char);
+        KeyPress {
+            key,
+            mods: Mods::default(),
+            text: Some(t.to_string()),
+            repeat: false,
+        }
+    }
+}
+
+/// Pointer buttons (Linux input codes).
+pub const BUTTON_LEFT: u32 = 0x110;
+pub const BUTTON_RIGHT: u32 = 0x111;
+pub const BUTTON_MIDDLE: u32 = 0x112;
+
+/// Input routed to one widget. Pointer coordinates are logical and
+/// relative to the window (compare with `cx.bounds`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Input {
+    PointerEnter,
+    PointerLeave,
+    PointerMove {
+        x: f32,
+        y: f32,
+    },
+    /// `count` is 2 for a double click, 3 for a triple click.
+    Press {
+        button: u32,
+        x: f32,
+        y: f32,
+        count: u8,
+    },
+    /// `inside`: released over the widget that got the press.
+    Release {
+        button: u32,
+        x: f32,
+        y: f32,
+        inside: bool,
+    },
+    /// Scroll in logical px; `steps120` are wheel detents × 120 (0 for
+    /// continuous sources such as touchpads).
+    Scroll {
+        dx: f32,
+        dy: f32,
+        steps120_x: i32,
+        steps120_y: i32,
+    },
+    Key(KeyPress),
+    FocusIn,
+    FocusOut,
+    /// Text arriving from a clipboard read requested by this widget.
+    Paste(String),
+    /// IME composition (text-input-v3). Empty text ends it. The cursor is a
+    /// byte range inside the preedit text.
+    Preedit {
+        text: String,
+        cursor: Option<(usize, usize)>,
+    },
+    /// IME commit: insert as typed text.
+    Commit(String),
+    /// IME: delete bytes around the caret.
+    DeleteSurrounding {
+        before: usize,
+        after: usize,
+    },
+}
+
+/// What a widget tells the application.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event {
+    Clicked(WidgetId),
+    Toggled(WidgetId, bool),
+    /// Text or value changed by the user.
+    Changed(WidgetId),
+    /// Enter in a text field.
+    Submitted(WidgetId),
+    SelectionChanged(WidgetId, usize),
+    /// Row activated (Enter, double click, or click when configured).
+    Activated(WidgetId, usize),
+    /// Escape not consumed by a widget.
+    Cancel,
+    /// A key press no widget or the focus chain consumed.
+    Key(KeyPress),
+    /// The window or layer surface was closed by the compositor or user.
+    CloseRequested,
+}
+
+/// Something only the platform layer can do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Request {
+    SetClipboard(String),
+    SetPrimary(String),
+    /// Read the clipboard (or primary selection) and deliver
+    /// [`Input::Paste`] to `target`.
+    Paste {
+        target: WidgetId,
+        primary: bool,
+    },
+}
+
+/// Pointer cursor a widget wants while hovered.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CursorShape {
+    #[default]
+    Default,
+    Text,
+    Pointer,
+}
+
+/// Accessibility role, mapped to AccessKit roles by the platform layer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Role {
+    #[default]
+    Group,
+    Label,
+    Button,
+    CheckBox,
+    TextInput,
+    List,
+    ListItem,
+    ScrollView,
+    Separator,
+}
+
+/// A widget's self-description for assistive technology.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Access {
+    pub role: Role,
+    pub label: Option<String>,
+    pub value: Option<String>,
+    pub toggled: Option<bool>,
+    pub disabled: bool,
+    /// Accessible children that are not widgets (list rows): label,
+    /// selected, bounds (logical, window coordinates).
+    pub items: Vec<(String, bool, Bounds)>,
+}
+
+/// IME-relevant state of a focused text widget.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ImeState {
+    pub text: String,
+    pub caret: usize,
+    pub anchor: usize,
+    /// Caret rectangle, logical window coordinates.
+    pub caret_rect: Rect,
+}
+
+/// Context for measuring and handling input.
+pub struct Cx<'a> {
+    pub theme: &'a Theme,
+    pub text: &'a mut TextSystem,
+    pub scale: f32,
+    /// The widget's laid-out box (logical, window coordinates).
+    pub bounds: Bounds,
+    pub id: WidgetId,
+    pub focused: bool,
+    pub hovered: bool,
+    pub(crate) look: Option<&'a LookOverride>,
+    pub(crate) events: &'a mut VecDeque<Event>,
+    pub(crate) requests: &'a mut Vec<Request>,
+    pub(crate) repaint: bool,
+    pub(crate) relayout: bool,
+    pub(crate) focus_me: bool,
+}
+
+impl Cx<'_> {
+    /// The family look with this node's per-instance override applied.
+    pub fn look(&self, family: &Look) -> Look {
+        let mut l = family.clone();
+        if let Some(o) = self.look {
+            o.apply(&mut l);
+        }
+        l
+    }
+    pub fn emit(&mut self, e: Event) {
+        self.events.push_back(e);
+    }
+    pub fn request(&mut self, r: Request) {
+        self.requests.push(r);
+    }
+    /// Repaint this widget's box.
+    pub fn repaint(&mut self) {
+        self.repaint = true;
+    }
+    /// Size may have changed: re-run layout (implies repaint).
+    pub fn relayout(&mut self) {
+        self.relayout = true;
+    }
+    /// Take keyboard focus (e.g. on click).
+    pub fn request_focus(&mut self) {
+        self.focus_me = true;
+    }
+}
+
+/// Context for painting one widget.
+pub struct PaintCx<'a, 'p> {
+    pub painter: &'a mut Painter<'p>,
+    pub theme: &'a Theme,
+    pub text: &'a mut TextSystem,
+    pub scale: f32,
+    pub bounds: Bounds,
+    /// `bounds` snapped to physical pixels.
+    pub px: PxRect,
+    pub focused: bool,
+    pub hovered: bool,
+    pub pressed: bool,
+    /// The window has keyboard focus (focus rings only show then).
+    pub window_focused: bool,
+    pub(crate) look: Option<&'a LookOverride>,
+}
+
+impl PaintCx<'_, '_> {
+    pub fn look(&self, family: &Look) -> Look {
+        let mut l = family.clone();
+        if let Some(o) = self.look {
+            o.apply(&mut l);
+        }
+        l
+    }
+    /// Logical length as whole physical pixels (≥ 1).
+    pub fn line(&self, logical: f32) -> i32 {
+        crate::geom::line_px(logical, self.scale)
+    }
+}
+
+/// One node's behaviour, metrics and appearance. All methods but `paint`
+/// have defaults, so a decorative widget is a few lines.
+pub trait Widget: Any {
+    /// Intrinsic size (logical px). `max_w` is the width available when the
+    /// parent knows it (columns), for wrapping content.
+    fn measure(&mut self, _cx: &mut Cx<'_>, _max_w: Option<f32>) -> (f32, f32) {
+        (0.0, 0.0)
+    }
+
+    /// Paint inside `cx.px`; the painter is already clipped to the damage
+    /// region and the parent's clip.
+    fn paint(&mut self, cx: &mut PaintCx<'_, '_>);
+
+    /// Handle input; return true if consumed.
+    fn input(&mut self, _cx: &mut Cx<'_>, _ev: &Input) -> bool {
+        false
+    }
+
+    /// Takes part in the Tab focus chain.
+    fn focusable(&self) -> bool {
+        false
+    }
+
+    fn cursor(&self) -> CursorShape {
+        CursorShape::Default
+    }
+
+    /// Scale or theme changed: drop cached text layouts and metrics.
+    fn invalidate(&mut self) {}
+
+    fn access(&self) -> Access {
+        Access::default()
+    }
+
+    /// Text widgets: state for the input method.
+    fn ime(&self) -> Option<ImeState> {
+        None
+    }
+}
+
+/// A plain container: lays out children (by its node's [`crate::Layout`])
+/// and paints an optional background.
+#[derive(Clone, Debug, Default)]
+pub struct Container {
+    /// Paint the window background (`Theme::window`) behind children.
+    pub background: bool,
+}
+
+impl Container {
+    pub fn new() -> Container {
+        Container::default()
+    }
+    pub fn with_background() -> Container {
+        Container { background: true }
+    }
+}
+
+impl Widget for Container {
+    fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {
+        // Plain containers are transparent unless the instance look gives
+        // them a background or an edge.
+        let mut l = cx.look(&cx.theme.window);
+        if !self.background && cx.look.and_then(|o| o.bg).is_none() {
+            l.bg = None;
+        }
+        if let Some(bg) = l.bg {
+            cx.painter.fill(cx.px, bg);
+        }
+        let w = cx.line(cx.theme.metrics.border);
+        match l.edge {
+            crate::theme::Edge::Flat => {}
+            crate::theme::Edge::Border => cx.painter.frame(cx.px, w, l.border),
+            crate::theme::Edge::Raised | crate::theme::Edge::Sunken => cx.painter.bevel(
+                cx.px,
+                w,
+                l.edge == crate::theme::Edge::Raised,
+                l.bevel_light,
+                l.bevel_dark,
+            ),
+        }
+    }
+}

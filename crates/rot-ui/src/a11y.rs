@@ -1,0 +1,176 @@
+//! AccessKit export over AT-SPI (accesskit_unix).
+//!
+//! The adapter's handlers run on its own thread; they only post messages
+//! into the calloop loop, which owns the [`Ui`]. While no assistive
+//! technology is listening the adapter stays inactive and no tree is built.
+//! When active, every change that marks the tree dirty sends a full update
+//! (trees of this slice are small; incremental updates come with large
+//! virtualized views).
+
+use accesskit::{
+    Action, ActionRequest, ActivationHandler, DeactivationHandler, Node, NodeId, Rect,
+    Role as AkRole, Toggled, TreeId, TreeInfo, TreeUpdate,
+};
+use smithay_client_toolkit::reexports::calloop::channel::Sender;
+
+use crate::ui::Ui;
+use crate::widget::{Role, WidgetId};
+
+/// Messages from the adapter thread.
+pub(crate) enum Msg {
+    Activate,
+    Action(ActionRequest),
+}
+
+struct Activate(Sender<Msg>);
+impl ActivationHandler for Activate {
+    fn request_initial_tree(&mut self) -> Option<TreeUpdate> {
+        let _ = self.0.send(Msg::Activate);
+        None
+    }
+}
+
+struct Act(Sender<Msg>);
+impl accesskit::ActionHandler for Act {
+    fn do_action(&mut self, r: ActionRequest) {
+        let _ = self.0.send(Msg::Action(r));
+    }
+}
+
+struct Deactivate;
+impl DeactivationHandler for Deactivate {
+    fn deactivate_accessibility(&mut self) {}
+}
+
+pub(crate) struct A11y {
+    adapter: accesskit_unix::Adapter,
+    title: String,
+}
+
+/// Window node id; widget ids are offset by one, list rows live above 2^48.
+const WINDOW: NodeId = NodeId(0);
+const ROW_BASE: u64 = 1 << 48;
+
+fn node_id(w: WidgetId) -> NodeId {
+    NodeId(w.raw() + 1)
+}
+
+impl A11y {
+    pub fn new(tx: Sender<Msg>, title: &str) -> A11y {
+        A11y {
+            adapter: accesskit_unix::Adapter::new(Activate(tx.clone()), Act(tx), Deactivate),
+            title: title.to_string(),
+        }
+    }
+
+    pub fn focus_changed(&mut self, focused: bool) {
+        self.adapter.update_window_focus_state(focused);
+    }
+
+    /// Send the current tree if an AT is listening.
+    pub fn update(&mut self, ui: &mut Ui) {
+        let title = self.title.clone();
+        self.adapter.update_if_active(|| build(ui, &title));
+    }
+
+    /// Apply an action request. Returns true if the UI may have changed.
+    pub fn action(ui: &mut Ui, r: &ActionRequest) -> bool {
+        let tree = ui.access_tree();
+        let Some(n) = tree.iter().find(|n| node_id(n.id) == r.target_node) else {
+            return false;
+        };
+        match r.action {
+            Action::Focus if n.focusable => ui.set_focus(Some(n.id)),
+            Action::Click => ui.activate(n.id),
+            _ => return false,
+        }
+        true
+    }
+}
+
+// ROT-GAP(ui-accessibility): text fields export their value only (no
+// caret/selection or text runs for the AT-SPI Text interface), list rows
+// only while visible, no announcements (live regions); full trees are sent
+// on every change instead of incremental updates.
+fn build(ui: &mut Ui, title: &str) -> TreeUpdate {
+    let scale = f64::from(ui.scale());
+    let tree = ui.access_tree();
+    let focus = ui.focused().map_or(WINDOW, node_id);
+    let mut nodes = Vec::with_capacity(tree.len() + 1);
+    let mut window = Node::new(AkRole::Window);
+    window.set_label(title.to_string());
+    if let Some(root) = tree.first() {
+        window.push_child(node_id(root.id));
+    }
+    nodes.push((WINDOW, window));
+    let mut row = ROW_BASE;
+    for n in &tree {
+        let a = &n.access;
+        let role = match a.role {
+            Role::Group => AkRole::GenericContainer,
+            Role::Label => AkRole::Label,
+            Role::Button => AkRole::Button,
+            Role::CheckBox => AkRole::CheckBox,
+            Role::TextInput => AkRole::TextInput,
+            Role::List => AkRole::ListBox,
+            Role::ListItem => AkRole::ListBoxOption,
+            Role::ScrollView => AkRole::ScrollView,
+            Role::Separator => AkRole::Splitter,
+        };
+        let mut node = Node::new(role);
+        let b = n.bounds;
+        node.set_bounds(Rect {
+            x0: f64::from(b.x0) * scale,
+            y0: f64::from(b.y0) * scale,
+            x1: f64::from(b.x1) * scale,
+            y1: f64::from(b.y1) * scale,
+        });
+        if let Some(l) = &a.label {
+            node.set_label(l.clone());
+        }
+        if let Some(v) = &a.value {
+            node.set_value(v.clone());
+        }
+        if let Some(t) = a.toggled {
+            node.set_toggled(if t { Toggled::True } else { Toggled::False });
+        }
+        if a.disabled {
+            node.set_disabled();
+        }
+        if n.focusable {
+            node.add_action(Action::Focus);
+        }
+        if matches!(a.role, Role::Button | Role::CheckBox) {
+            node.add_action(Action::Click);
+        }
+        for c in &n.children {
+            node.push_child(node_id(*c));
+        }
+        for (label, selected, rb) in &a.items {
+            let id = NodeId(row);
+            row += 1;
+            let mut item = Node::new(AkRole::ListBoxOption);
+            item.set_label(label.clone());
+            item.set_selected(*selected);
+            item.set_bounds(Rect {
+                x0: f64::from(b.x0) * scale,
+                y0: f64::from(rb.y0) * scale,
+                x1: f64::from(b.x1) * scale,
+                y1: f64::from(rb.y1) * scale,
+            });
+            node.push_child(id);
+            nodes.push((id, item));
+        }
+        nodes.push((node_id(n.id), node));
+    }
+    TreeUpdate {
+        nodes,
+        tree: Some(TreeInfo {
+            root: WINDOW,
+            toolkit_name: Some("rot-ui".into()),
+            toolkit_version: Some(env!("CARGO_PKG_VERSION").into()),
+        }),
+        tree_id: TreeId::ROOT,
+        focus,
+    }
+}
