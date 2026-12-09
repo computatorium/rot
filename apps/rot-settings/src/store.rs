@@ -64,6 +64,7 @@ fn appearance_defaults() -> Table {
     a.insert("accent".into(), "palette".into());
     a.insert("font".into(), t.ui_family.into());
     a.insert("mono_font".into(), t.mono_family.into());
+    a.insert("document_font".into(), t.document_family.into());
     a.insert("size".into(), Value::Float(f64::from(t.ui_size_px)));
     a.insert("density".into(), "normal".into());
     let m = rot_theme::Motion::default();

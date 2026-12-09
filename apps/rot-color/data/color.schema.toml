@@ -1,0 +1,132 @@
+component = "color"
+schema = 1
+title = "Color"
+app = "rot-color"
+include = ["standard"]
+
+[[group]]
+id = "copying"
+title = "Copying"
+
+[[group]]
+id = "history"
+title = "History"
+
+[[key]]
+path = "color.format"
+group = "copying"
+type = "choice"
+choices = [["hex", "Hex"], ["rgb", "rgb()"], ["hsl", "hsl()"], ["hsv", "hsv()"], ["oklch", "oklch()"], ["lab", "lab()"]]
+default = "hex"
+label = "Copy format"
+help = "The format Copy colour puts on the clipboard."
+
+[[key]]
+path = "color.uppercase_hex"
+group = "copying"
+type = "bool"
+default = false
+label = "Uppercase hex"
+help = "Write hexadecimal colours with capital letters."
+
+[[key]]
+path = "color.alpha"
+group = "copying"
+type = "bool"
+default = true
+label = "Include transparency"
+help = "Show and copy the alpha value when the colour is not opaque."
+
+[[key]]
+path = "color.history"
+group = "history"
+type = "int"
+min = 1
+max = 500
+default = 50
+label = "Colours remembered"
+help = "How many recent colours the history keeps."
+
+[[command]]
+name = "pick"
+chord = "Ctrl+P"
+scope = "global"
+label = "Pick from screen"
+menu = "File"
+
+[[command]]
+name = "copy_color"
+chord = "Ctrl+Shift+C"
+scope = "global"
+label = "Copy colour"
+menu = "Edit"
+
+[[command]]
+name = "paste_color"
+chord = "Ctrl+Shift+V"
+scope = "global"
+label = "Paste colour"
+menu = "Edit"
+
+[[command]]
+name = "add_to_palette"
+chord = "Ctrl+D"
+scope = "global"
+label = "Add to palette"
+menu = "Palette"
+
+[[command]]
+name = "new_palette"
+chord = "Ctrl+N"
+scope = "global"
+label = "New palette"
+menu = "Palette"
+
+[[command]]
+name = "rename_palette"
+chord = "F2"
+scope = "global"
+label = "Rename palette"
+menu = "Palette"
+
+[[command]]
+name = "delete_palette"
+chord = ""
+scope = "global"
+label = "Delete palette"
+menu = "Palette"
+
+[[command]]
+name = "remove_swatch"
+chord = "Delete"
+scope = "focused"
+label = "Remove colour from palette"
+menu = "Palette"
+
+[[command]]
+name = "swatch_earlier"
+chord = "Alt+Left"
+scope = "focused"
+label = "Move colour earlier"
+menu = "Palette"
+
+[[command]]
+name = "swatch_later"
+chord = "Alt+Right"
+scope = "focused"
+label = "Move colour later"
+menu = "Palette"
+
+[[command]]
+name = "import"
+chord = "Ctrl+I"
+scope = "global"
+label = "Import palette"
+menu = "File"
+
+[[command]]
+name = "export"
+chord = "Ctrl+E"
+scope = "global"
+label = "Export palette"
+menu = "File"

@@ -4290,6 +4290,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "rot-color"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "rot-core",
+ "rot-sys",
+ "rot-theme",
+ "rot-ui",
+ "serde",
+]
+
+[[package]]
 name = "rot-core"
 version = "0.1.0"
 dependencies = [
@@ -4351,6 +4363,22 @@ dependencies = [
  "rot-sys",
  "rot-ui",
  "serde",
+ "toml 0.9.12+spec-1.1.0",
+]
+
+[[package]]
+name = "rot-fonts"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "rot-base",
+ "rot-core",
+ "rot-desktop",
+ "rot-sys",
+ "rot-text",
+ "rot-ui",
+ "serde",
+ "swash",
  "toml 0.9.12+spec-1.1.0",
 ]
 

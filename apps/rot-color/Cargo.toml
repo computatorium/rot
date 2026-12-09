@@ -1,0 +1,28 @@
+[package]
+name = "rot-color"
+description = "Rot Color: pick colours from the screen, convert between colour spaces, check contrast and keep palettes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "rot-color"
+path = "src/main.rs"
+
+[features]
+default = ["accessibility"]
+accessibility = ["rot-ui/accessibility"]
+
+[dependencies]
+anyhow.workspace = true
+rot-core.workspace = true
+rot-sys.workspace = true
+rot-theme.workspace = true
+rot-ui = { path = "../../crates/rot-ui", default-features = false }
+serde.workspace = true
+
+[lints]
+workspace = true
