@@ -108,6 +108,20 @@ impl<'a> Painter<'a> {
         }
     }
 
+    /// Make a rectangle fully transparent (for surfaces that show what is
+    /// behind them between their widgets).
+    pub fn clear(&mut self, r: PxRect) {
+        let r = r.intersect(&self.clip());
+        if r.is_empty() {
+            return;
+        }
+        let stride = self.canvas.width as usize * 4;
+        for y in r.y0..r.y1 {
+            let row = y as usize * stride;
+            self.canvas.data[row + r.x0 as usize * 4..row + r.x1 as usize * 4].fill(0);
+        }
+    }
+
     /// A `w`-pixel frame just inside `r`.
     pub fn frame(&mut self, r: PxRect, w: i32, c: Rgba) {
         if r.is_empty() || w <= 0 {

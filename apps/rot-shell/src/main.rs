@@ -3,6 +3,8 @@
 //! `rot-shell` runs the shell; `rot-shell msg dnd on|off|toggle|status`
 //! talks to a running one.
 
+mod app;
+mod calendar;
 mod config;
 mod ipc;
 mod modules;
@@ -13,7 +15,7 @@ mod shell;
 #[cfg(test)]
 mod shell_tests;
 mod sys;
-mod wl;
+mod view;
 
 use std::process::ExitCode;
 
@@ -28,6 +30,12 @@ pub enum Msg {
     CloseNotification(u32),
     /// The do-not-disturb flag changed.
     Dnd,
+    /// Tags and titles from the protocol thread.
+    Protos(Box<proto::Protos>),
+    /// The notification expiry for this deadline (ms) is due.
+    Expiry(u64),
+    /// The clock boundary passed.
+    Tick,
 }
 
 const USAGE: &str = "usage: rot-shell [--version]\n       rot-shell msg dnd on|off|toggle|status";
@@ -88,7 +96,7 @@ fn run() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    match wl::run(cfg) {
+    match app::run(cfg) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("rot-shell: {e:#}");

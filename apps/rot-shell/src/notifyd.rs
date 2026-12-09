@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use smithay_client_toolkit::reexports::calloop::channel::Sender;
+use rot_ui::Waker;
 use zbus::blocking::Connection;
 use zbus::zvariant::OwnedValue;
 
@@ -17,7 +17,7 @@ pub const NAME: &str = "org.freedesktop.Notifications";
 pub const PATH: &str = "/org/freedesktop/Notifications";
 
 struct Server {
-    tx: Sender<Msg>,
+    tx: Waker,
     next_id: Arc<AtomicU32>,
 }
 
@@ -117,7 +117,7 @@ impl Server {
 }
 
 /// Claim the name. `Ok(None)` when another daemon owns it.
-pub fn start(tx: Sender<Msg>) -> zbus::Result<Option<Connection>> {
+pub fn start(tx: Waker) -> zbus::Result<Option<Connection>> {
     let conn = Connection::session()?;
     conn.object_server().at(
         PATH,

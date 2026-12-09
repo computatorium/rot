@@ -19,8 +19,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
+use rot_ui::Waker;
 use serde_json::{Value, json};
-use smithay_client_toolkit::reexports::calloop::channel::Sender;
 
 use crate::Msg;
 
@@ -61,7 +61,7 @@ pub fn handle(line: &str, dnd: &AtomicBool) -> (Value, bool) {
 }
 
 /// Bind the socket (replacing a stale one) and serve it on a thread.
-pub fn serve(dnd: Arc<AtomicBool>, tx: Sender<Msg>) -> Result<PathBuf> {
+pub fn serve(dnd: Arc<AtomicBool>, tx: Waker) -> Result<PathBuf> {
     let path = socket_path()?;
     if path.exists() {
         if UnixStream::connect(&path).is_ok() {
@@ -89,7 +89,7 @@ pub fn serve(dnd: Arc<AtomicBool>, tx: Sender<Msg>) -> Result<PathBuf> {
                 Ok(_) => handle(&line, &dnd),
                 Err(_) => continue,
             };
-            if changed && tx.send(Msg::Dnd).is_err() {
+            if changed && !tx.send(Msg::Dnd) {
                 return;
             }
             let _ = writeln!(&stream, "{reply}");
