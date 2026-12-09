@@ -135,6 +135,48 @@ pub fn greetd_config(session: &str) -> String {
     )
 }
 
+/// Set `KEY="value"` assignments in a shell-style config such as snapper's
+/// `/usr/share/snapper/config-templates/default`, keeping comments and
+/// every other line; missing keys are appended.
+pub fn set_shell_vars(template: &str, vars: &[(&str, &str)]) -> String {
+    let mut done = vec![false; vars.len()];
+    let mut out = String::new();
+    for line in template.lines() {
+        let key = line.split_once('=').map(|(k, _)| k.trim());
+        match key.and_then(|k| vars.iter().position(|(n, _)| *n == k)) {
+            Some(i) => {
+                out.push_str(&format!("{}=\"{}\"\n", vars[i].0, vars[i].1));
+                done[i] = true;
+            }
+            None => {
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
+    }
+    for (i, (k, v)) in vars.iter().enumerate() {
+        if !done[i] {
+            out.push_str(&format!("{k}=\"{v}\"\n"));
+        }
+    }
+    out
+}
+
+/// Rot's snapper policy for `/`: pre/post pairs from snap-pac around every
+/// pacman transaction, no hourly timeline, bounded count and space.
+pub const SNAPPER_ROOT: &[(&str, &str)] = &[
+    ("SUBVOLUME", "/"),
+    ("FSTYPE", "btrfs"),
+    ("ALLOW_GROUPS", "wheel"),
+    ("SYNC_ACL", "yes"),
+    ("TIMELINE_CREATE", "no"),
+    ("NUMBER_CLEANUP", "yes"),
+    ("NUMBER_LIMIT", "10"),
+    ("NUMBER_LIMIT_IMPORTANT", "5"),
+    ("SPACE_LIMIT", "0.3"),
+    ("FREE_LIMIT", "0.2"),
+];
+
 pub fn hostname(h: &str) -> String {
     format!("{h}\n")
 }
@@ -262,6 +304,13 @@ mod tests {
         let v: toml::Table = toml::from_str(&g).unwrap();
         assert_eq!(v["default_session"]["user"].as_str(), Some("greeter"));
         assert!(v["default_session"]["command"].as_str().unwrap().ends_with("--cmd sway"));
+    }
+
+    #[test]
+    fn shell_vars() {
+        let t = "# comment\nSUBVOLUME=\"/x\"\nNUMBER_LIMIT=\"50\"\nOTHER=\"keep\"\n";
+        let o = set_shell_vars(t, &[("SUBVOLUME", "/"), ("NUMBER_LIMIT", "10"), ("NEW", "1")]);
+        assert_eq!(o, "# comment\nSUBVOLUME=\"/\"\nNUMBER_LIMIT=\"10\"\nOTHER=\"keep\"\nNEW=\"1\"\n");
     }
 
     #[test]
