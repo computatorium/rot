@@ -7,11 +7,13 @@
 
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, Read, Write};
+use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::mpsc;
 use std::thread;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 
@@ -378,6 +380,125 @@ impl Cmd {
         Ok(f)
     }
 
+    /// Start the command and read its standard output line by line. The
+    /// child runs in its own process group registered with `cancel`, so
+    /// cancelling ends it and [`Lines::next_line`] then returns `None`.
+    /// Standard error goes to `/dev/null`; standard input is the secret or
+    /// bytes given, else `/dev/null`.
+    pub fn spawn_lines(&self, cancel: &CancelToken) -> Result<Lines> {
+        if cancel.is_cancelled() {
+            bail!("cancelled before starting {}", self.display());
+        }
+        let mut c = self.build();
+        c.process_group(0)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        if self.stdin.is_some() || self.stdin_plain.is_some() {
+            c.stdin(Stdio::piped());
+        } else {
+            c.stdin(Stdio::null());
+        }
+        let mut child = c
+            .spawn()
+            .with_context(|| format!("could not start {}", self.program.display()))?;
+        let pgid = child.id() as i32;
+        cancel.register_group(pgid);
+        let fed = self.feed_stdin(&mut child);
+        let Some(out) = child.stdout.take() else {
+            let _ = child.kill();
+            let _ = child.wait();
+            cancel.unregister_group(pgid);
+            bail!("{} has no output", self.display());
+        };
+        // On an error `lines` is dropped, which ends the child.
+        let lines = Lines {
+            out: BufReader::new(out),
+            child: Some(child),
+            cancel: cancel.clone(),
+            pgid,
+        };
+        fed?;
+        Ok(lines)
+    }
+
+    /// Start a program that outlives the caller (an application the user
+    /// launched): argument vector only, standard streams on `/dev/null`,
+    /// in its own session with an empty signal mask and every signal at
+    /// its default disposition, with this command's environment and
+    /// directory. Returns its pid once it has `exec`ed; a failed `exec` is
+    /// an error.
+    ///
+    /// Double fork: the direct child forks the program and exits at once;
+    /// it is reaped here before returning, and the program is re-parented
+    /// to the session's subreaper or init. No zombie is left and no reaper
+    /// thread exists.
+    pub fn detach(&self) -> Result<u32> {
+        let mut fds = [0; 2];
+        // SAFETY: `fds` is a valid two-element array.
+        if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
+            return Err(std::io::Error::last_os_error()).context("cannot start a program: pipe2");
+        }
+        // SAFETY: both descriptors are fresh and owned by nobody else.
+        let (rd, wr) = unsafe {
+            use std::os::fd::FromRawFd;
+            (
+                std::fs::File::from_raw_fd(fds[0]),
+                std::os::fd::OwnedFd::from_raw_fd(fds[1]),
+            )
+        };
+        let wr_fd = std::os::fd::AsRawFd::as_raw_fd(&wr);
+        let sigrtmax = libc::SIGRTMAX();
+        let mut c = self.build();
+        c.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        // SAFETY: runs in the forked child before exec and uses only
+        // async-signal-safe calls (fork, write, _exit, setsid, sigaction,
+        // sigprocmask) on its own stack.
+        unsafe {
+            c.pre_exec(move || {
+                match libc::fork() {
+                    -1 => return Err(std::io::Error::last_os_error()),
+                    0 => {}
+                    pid => {
+                        // The intermediate child: report the program's pid, go.
+                        let b = pid.to_ne_bytes();
+                        libc::write(wr_fd, b.as_ptr().cast(), b.len());
+                        libc::_exit(0);
+                    }
+                }
+                libc::setsid();
+                let mut dfl: libc::sigaction = std::mem::zeroed();
+                dfl.sa_sigaction = libc::SIG_DFL;
+                for sig in 1..=sigrtmax {
+                    if sig != libc::SIGKILL && sig != libc::SIGSTOP {
+                        libc::sigaction(sig, &dfl, std::ptr::null_mut());
+                    }
+                }
+                let mut set: libc::sigset_t = std::mem::zeroed();
+                libc::sigemptyset(&mut set);
+                libc::sigprocmask(libc::SIG_SETMASK, &set, std::ptr::null_mut());
+                Ok(())
+            });
+        }
+        // `spawn` returns once the program has exec'ed, or with the reason
+        // it could not: the standard library's error pipe is inherited by
+        // the grandchild and closes on its exec.
+        let spawned = c.spawn();
+        drop(wr);
+        let mut child =
+            spawned.with_context(|| format!("cannot start {}", self.program.display()))?;
+        let _ = child.wait();
+        let mut b = [0u8; 4];
+        (&rd).read_exact(&mut b).with_context(|| {
+            format!(
+                "cannot start {}: the launch did not report a process id",
+                self.program.display()
+            )
+        })?;
+        Ok(i32::from_ne_bytes(b) as u32)
+    }
+
     fn feed_stdin(&self, child: &mut std::process::Child) -> Result<()> {
         let data: Option<Vec<u8>> = match (&self.stdin, &self.stdin_plain) {
             (Some(s), _) => Some(s.expose().as_bytes().to_vec()),
@@ -397,96 +518,68 @@ impl Cmd {
     }
 }
 
-/// Start a program that outlives the caller (an application the user
-/// launched): resolved to an absolute path with [`tools::find`], argument
-/// vector only (never a shell), standard streams on `/dev/null`, in its own
-/// session with an empty signal mask and every signal at its default
-/// disposition. Returns its pid once it has `exec`ed; a missing program or
-/// a failed `exec` is an error.
-///
-/// Double fork: the direct child forks the program and exits at once; it is
-/// reaped here before returning, and the program is re-parented to the
-/// session's subreaper or init. No zombie is left and no reaper thread
-/// exists. The one spawn that does not go through [`Cmd`], which always
-/// waits for its children.
-pub fn spawn_detached(argv: &[impl AsRef<OsStr>], cwd: Option<&Path>) -> Result<u32> {
-    let Some(first) = argv.first() else {
-        bail!("nothing to run: the command is empty");
-    };
-    let first = first.as_ref();
-    let name = first
-        .to_str()
-        .with_context(|| format!("cannot start {first:?}: the program name is not UTF-8"))?;
-    let program = tools::find(name).with_context(|| {
-        format!("cannot start {name}: it is not installed (not found in PATH); install it or choose another program")
-    })?;
-    let mut fds = [0; 2];
-    // SAFETY: `fds` is a valid two-element array.
-    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
-        return Err(std::io::Error::last_os_error()).context("cannot start a program: pipe2");
+/// The standard output of a running command, read line by line. Dropping
+/// it ends the child: SIGTERM to its group, a bounded wait, then SIGKILL,
+/// and the child is reaped.
+pub struct Lines {
+    out: BufReader<ChildStdout>,
+    child: Option<Child>,
+    cancel: CancelToken,
+    pgid: i32,
+}
+
+/// How long a dropped [`Lines`] waits for the child to obey SIGTERM.
+const TERM_GRACE: Duration = Duration::from_secs(2);
+
+impl Lines {
+    /// The next line without its line ending, blocking until one arrives;
+    /// `None` once the child closed its output (it exited or was
+    /// cancelled).
+    pub fn next_line(&mut self) -> Option<String> {
+        let mut buf = Vec::new();
+        match self.out.read_until(b'\n', &mut buf) {
+            Ok(0) | Err(_) => None,
+            Ok(_) => Some(
+                String::from_utf8_lossy(&buf)
+                    .trim_end_matches(['\n', '\r'])
+                    .to_string(),
+            ),
+        }
     }
-    // SAFETY: both descriptors are fresh and owned by nobody else.
-    let (rd, wr) = unsafe {
-        use std::os::fd::FromRawFd;
-        (
-            std::fs::File::from_raw_fd(fds[0]),
-            std::os::fd::OwnedFd::from_raw_fd(fds[1]),
-        )
-    };
-    let wr_fd = std::os::fd::AsRawFd::as_raw_fd(&wr);
-    let sigrtmax = libc::SIGRTMAX();
-    let mut c = Command::new(&program);
-    c.args(argv.iter().skip(1))
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    if let Some(d) = cwd {
-        c.current_dir(d);
+
+    /// The output pipe, for async callers: duplicate it
+    /// (`try_clone_to_owned`) and wrap the duplicate in
+    /// `async_io::Async`. Lines read that way bypass [`Lines::next_line`].
+    pub fn stdout_fd(&self) -> BorrowedFd<'_> {
+        self.out.get_ref().as_fd()
     }
-    // SAFETY: runs in the forked child before exec and uses only
-    // async-signal-safe calls (fork, write, _exit, setsid, sigaction,
-    // sigprocmask) on its own stack.
-    unsafe {
-        c.pre_exec(move || {
-            match libc::fork() {
-                -1 => return Err(std::io::Error::last_os_error()),
-                0 => {}
-                pid => {
-                    // The intermediate child: report the program's pid, go.
-                    let b = pid.to_ne_bytes();
-                    libc::write(wr_fd, b.as_ptr().cast(), b.len());
-                    libc::_exit(0);
-                }
+
+    /// Wait for the child to end and return how; call after
+    /// [`Lines::next_line`] returned `None`.
+    pub fn finish(mut self) -> Option<ExitStatus> {
+        self.child.take()?.wait().ok()
+    }
+}
+
+impl Drop for Lines {
+    fn drop(&mut self) {
+        self.cancel.unregister_group(self.pgid);
+        let Some(mut child) = self.child.take() else {
+            return;
+        };
+        // SAFETY: kill(2) on the process group this value created.
+        unsafe { libc::kill(-self.pgid, libc::SIGTERM) };
+        let deadline = Instant::now() + TERM_GRACE;
+        while !matches!(child.try_wait(), Ok(Some(_))) {
+            if Instant::now() >= deadline {
+                // SAFETY: as above.
+                unsafe { libc::kill(-self.pgid, libc::SIGKILL) };
+                let _ = child.wait();
+                return;
             }
-            libc::setsid();
-            let mut dfl: libc::sigaction = std::mem::zeroed();
-            dfl.sa_sigaction = libc::SIG_DFL;
-            for sig in 1..=sigrtmax {
-                if sig != libc::SIGKILL && sig != libc::SIGSTOP {
-                    libc::sigaction(sig, &dfl, std::ptr::null_mut());
-                }
-            }
-            let mut set: libc::sigset_t = std::mem::zeroed();
-            libc::sigemptyset(&mut set);
-            libc::sigprocmask(libc::SIG_SETMASK, &set, std::ptr::null_mut());
-            Ok(())
-        });
+            thread::sleep(Duration::from_millis(5));
+        }
     }
-    // `spawn` returns once the program has exec'ed, or with the reason it
-    // could not: the standard library's error pipe is inherited by the
-    // grandchild and closes on its exec.
-    let spawned = c.spawn();
-    drop(wr);
-    let mut child = spawned.with_context(|| format!("cannot start {}", program.display()))?;
-    let _ = child.wait();
-    let mut b = [0u8; 4];
-    (&rd).read_exact(&mut b).with_context(|| {
-        format!(
-            "cannot start {}: the launch did not report a process id",
-            program.display()
-        )
-    })?;
-    Ok(i32::from_ne_bytes(b) as u32)
 }
 
 /// Quote an argument for display only (never executed).
@@ -512,25 +605,83 @@ mod tests {
         rest.split(' ').nth(n - 3)?.parse().ok()
     }
 
+    fn sh(script: &str) -> Cmd {
+        Cmd::tool("sh").unwrap().args(["-c", script])
+    }
+
+    #[test]
+    fn lines_arrive_in_order_and_the_exit_status_follows() {
+        let mut l = sh("echo one; echo two; echo three; exit 3")
+            .spawn_lines(&CancelToken::new())
+            .unwrap();
+        let got: Vec<String> = std::iter::from_fn(|| l.next_line()).collect();
+        assert_eq!(got, ["one", "two", "three"]);
+        assert_eq!(l.finish().and_then(|s| s.code()), Some(3));
+    }
+
+    #[test]
+    fn dropping_lines_ends_and_reaps_the_child() {
+        let mut l = sh("echo up; exec sleep 30")
+            .spawn_lines(&CancelToken::new())
+            .unwrap();
+        assert_eq!(l.next_line().as_deref(), Some("up"));
+        let pid = l.child.as_ref().unwrap().id() as i32;
+        drop(l);
+        // Reaped by the drop: nothing left to wait for.
+        // SAFETY: plain waitpid on a pid with WNOHANG.
+        let r = unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) };
+        assert_eq!(r, -1);
+        assert_eq!(
+            std::io::Error::last_os_error().raw_os_error(),
+            Some(libc::ECHILD)
+        );
+    }
+
+    #[test]
+    fn cancelling_ends_the_stream() {
+        let cancel = CancelToken::new();
+        let mut l = sh("echo up; exec sleep 30").spawn_lines(&cancel).unwrap();
+        assert_eq!(l.next_line().as_deref(), Some("up"));
+        cancel.cancel();
+        assert_eq!(l.next_line(), None);
+        assert!(sh("true").spawn_lines(&cancel).is_err());
+    }
+
     #[test]
     fn detached_programs_get_their_own_session_and_need_no_reaping() {
-        let pid = spawn_detached(&["sleep", "5"], Some(Path::new("/"))).unwrap();
+        let dir = std::env::temp_dir().join(format!("rot-detach-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = dir.join("out");
+        let pid = sh("echo \"$ROT_DETACH_TEST $(pwd)\" > out; exec sleep 5")
+            .env("ROT_DETACH_TEST", "marker")
+            .cwd(&dir)
+            .detach()
+            .unwrap();
         // Field 4 is the parent, 6 the session.
         assert_ne!(stat_field(pid, 4), Some(i64::from(std::process::id())));
         assert_eq!(stat_field(pid, 6), Some(i64::from(pid)));
-        assert_eq!(
-            std::fs::read_link(format!("/proc/{pid}/cwd")).unwrap(),
-            Path::new("/")
-        );
         // Not our child: nothing to wait for, no zombie left behind.
         // SAFETY: plain waitpid on a pid with WNOHANG.
         let r = unsafe { libc::waitpid(pid as i32, std::ptr::null_mut(), libc::WNOHANG) };
         assert_eq!(r, -1);
+        // The program wrote the file before it reached `sleep`.
+        let mut written = String::new();
+        for _ in 0..200 {
+            written = std::fs::read_to_string(&out).unwrap_or_default();
+            if !written.is_empty() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(written.trim(), format!("marker {}", dir.display()));
         // SAFETY: signalling the program this test started.
         unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+        let _ = std::fs::remove_dir_all(&dir);
 
-        let e = spawn_detached(&["rot-no-such-program"], None).unwrap_err();
-        assert!(format!("{e:#}").contains("not installed"), "{e:#}");
-        assert!(spawn_detached(&[] as &[&str], None).is_err());
+        assert!(
+            Cmd::path("/nonexistent/rot-no-such-program")
+                .detach()
+                .is_err()
+        );
     }
 }

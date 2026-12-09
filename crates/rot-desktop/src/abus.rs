@@ -20,6 +20,9 @@ use futures_lite::{Stream, StreamExt, future};
 use zbus::Connection;
 use zbus::connection::Builder;
 
+use rot_sys::cancel::CancelToken;
+use rot_sys::process::Cmd;
+
 use crate::backend::{Backoff, Reporter};
 
 /// Sleep without a thread (the async-io reactor wakes the task).
@@ -209,28 +212,39 @@ pub async fn uncached<'a>(
         .await
 }
 
+/// A private session bus for tests (never the real session or system
+/// bus): a `dbus-daemon` that is ended and reaped on drop.
+pub struct PrivateBus {
+    address: String,
+    _daemon: rot_sys::process::Lines,
+}
+
+impl PrivateBus {
+    /// Start a bus; `None` when `dbus-daemon` is not installed or does not
+    /// report an address.
+    pub fn start() -> Option<PrivateBus> {
+        let mut daemon = Cmd::tool("dbus-daemon")
+            .ok()?
+            .args(["--session", "--nofork", "--print-address=1"])
+            .spawn_lines(&CancelToken::new())
+            .ok()?;
+        let address = daemon.next_line()?.trim().to_string();
+        Some(PrivateBus {
+            address,
+            _daemon: daemon,
+        })
+    }
+
+    /// The bus address, for `zbus::connection::Builder::address`.
+    pub fn address(&self) -> &str {
+        &self.address
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use std::io::{BufRead, BufReader};
-    use std::process::{Child, Command, Stdio};
 
     use super::*;
-
-    /// A private bus (never the real session or system bus); `None` when
-    /// `dbus-daemon` is not installed.
-    fn private_bus() -> Option<(Child, String)> {
-        let mut child = Command::new("dbus-daemon")
-            .args(["--session", "--nofork", "--print-address=1"])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .ok()?;
-        let mut addr = String::new();
-        BufReader::new(child.stdout.take()?)
-            .read_line(&mut addr)
-            .ok()?;
-        Some((child, addr.trim().to_string()))
-    }
 
     struct Hello;
 
@@ -257,9 +271,10 @@ mod tests {
     /// on this thread: zbus starts no executor thread.
     #[test]
     fn connections_without_executor_threads_serve_and_call() {
-        let Some((mut daemon, addr)) = private_bus() else {
+        let Some(bus) = PrivateBus::start() else {
             return;
         };
+        let addr = bus.address().to_string();
         let got = async_io::block_on(async {
             let server = build(&addr, true).await;
             let client = build(&addr, false).await;
@@ -287,7 +302,5 @@ mod tests {
             !names.iter().any(|n| n.starts_with("zbus")),
             "no zbus executor thread: {names:?}"
         );
-        let _ = daemon.kill();
-        let _ = daemon.wait();
     }
 }

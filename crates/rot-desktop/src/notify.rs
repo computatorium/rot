@@ -265,8 +265,6 @@ pub fn problem(app: &str, summary: &str, body: &str) {
 
 #[cfg(test)]
 mod tests {
-    use std::io::{BufRead, BufReader};
-    use std::process::{Child, Command, Stdio};
     use std::sync::{Arc, Mutex};
 
     use zbus::object_server::SignalEmitter;
@@ -359,27 +357,12 @@ mod tests {
         ) -> zbus::Result<()>;
     }
 
-    /// A private bus (never the real session bus); `None` when
-    /// `dbus-daemon` is not installed.
-    fn private_bus() -> Option<(Child, String)> {
-        let mut child = Command::new("dbus-daemon")
-            .args(["--session", "--nofork", "--print-address=1"])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .ok()?;
-        let mut addr = String::new();
-        BufReader::new(child.stdout.take()?)
-            .read_line(&mut addr)
-            .ok()?;
-        Some((child, addr.trim().to_string()))
-    }
-
     #[test]
     fn show_wait_and_close_against_a_server() {
-        let Some((mut daemon, addr)) = private_bus() else {
+        let Some(bus) = crate::abus::PrivateBus::start() else {
             return;
         };
+        let addr = bus.address().to_string();
         let seen = Arc::new(Mutex::new(Seen::default()));
         let out = async_io::block_on(async {
             let server = zbus::connection::Builder::address(addr.as_str())?
@@ -430,7 +413,5 @@ mod tests {
         assert_eq!((app.as_str(), summary.as_str()), ("Rot Clock", "invoke"));
         assert_eq!(actions, &["stop", "Stop", "snooze", "Snooze"]);
         assert_eq!((*urgency, *resident, *timeout), (2, true, 0));
-        let _ = daemon.kill();
-        let _ = daemon.wait();
     }
 }

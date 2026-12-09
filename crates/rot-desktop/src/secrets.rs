@@ -550,8 +550,6 @@ mod tests {
         );
     }
 
-    use std::io::{BufRead, BufReader};
-    use std::process::{Child, Command, Stdio};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
@@ -622,25 +620,12 @@ mod tests {
         ) -> zbus::Result<()>;
     }
 
-    fn private_bus() -> Option<(Child, String)> {
-        let mut child = Command::new("dbus-daemon")
-            .args(["--session", "--nofork", "--print-address=1"])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .ok()?;
-        let mut addr = String::new();
-        BufReader::new(child.stdout.take()?)
-            .read_line(&mut addr)
-            .ok()?;
-        Some((child, addr.trim().to_string()))
-    }
-
     #[test]
     fn prompts_aliases_and_dismissal_against_a_fake_provider() {
-        let Some((mut daemon, addr)) = private_bus() else {
+        let Some(bus) = crate::abus::PrivateBus::start() else {
             return;
         };
+        let addr = bus.address().to_string();
         let log = Arc::new(Mutex::new(Vec::new()));
         let out = async_io::block_on(async {
             let server = zbus::connection::Builder::address(addr.as_str())?
@@ -699,7 +684,5 @@ mod tests {
             log.contains(&"alias default /org/freedesktop/secrets/collection/work".to_owned()),
             "{log:?}"
         );
-        let _ = daemon.kill();
-        let _ = daemon.wait();
     }
 }

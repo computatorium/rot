@@ -9,9 +9,7 @@
 //! are inherited), stdin from /dev/null and the session environment.
 //! Children are reaped on SIGCHLD ([`reap`]).
 
-use std::os::unix::process::CommandExt;
-use std::process::{Command, Stdio};
-
+use rot_sys::process::Cmd;
 use tracing::{info, warn};
 
 /// Where Rot ships its XDG config defaults (`rot-defaults`).
@@ -91,30 +89,18 @@ pub fn spawn(argv: &[String], env: &[(String, String)]) -> Option<u32> {
         warn!(program = %prog, "spawn: program not found in PATH");
         return None;
     };
-    let mut cmd = Command::new(&path);
-    cmd.args(args).stdin(Stdio::null());
+    let mut cmd = Cmd::path(&path).args(args);
     for (k, v) in env {
-        cmd.env(k, v);
+        cmd = cmd.env(k, v);
     }
-    // SAFETY: the closure runs in the forked child before exec and only
-    // calls async-signal-safe functions (sigemptyset, sigprocmask, setsid).
-    unsafe {
-        cmd.pre_exec(|| {
-            let mut set: libc::sigset_t = std::mem::zeroed();
-            libc::sigemptyset(&mut set);
-            libc::sigprocmask(libc::SIG_SETMASK, &set, std::ptr::null_mut());
-            libc::setsid();
-            Ok(())
-        });
-    }
-    match cmd.spawn() {
-        // The Child handle is dropped; the process is reaped by `reap`.
-        Ok(child) => {
-            info!(pid = child.id(), program = %path.display(), "spawned");
-            Some(child.id())
+    match cmd.detach() {
+        // The program is not our child: it is re-parented at once.
+        Ok(pid) => {
+            info!(pid, program = %path.display(), "spawned");
+            Some(pid)
         }
         Err(e) => {
-            warn!(program = %path.display(), error = %e, "spawn failed");
+            warn!(program = %path.display(), error = %format!("{e:#}"), "spawn failed");
             None
         }
     }

@@ -237,21 +237,10 @@ mod tests {
     /// private bus (never the real system bus).
     #[test]
     fn profiles_and_battery_are_read_and_set_over_a_private_bus() {
-        use std::io::{BufRead, BufReader};
-        use std::process::{Command, Stdio};
-        let Ok(mut daemon) = Command::new("dbus-daemon")
-            .args(["--session", "--nofork", "--print-address=1"])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-        else {
+        let Some(bus) = rot_desktop::abus::PrivateBus::start() else {
             return;
         };
-        let mut addr = String::new();
-        BufReader::new(daemon.stdout.take().unwrap())
-            .read_line(&mut addr)
-            .unwrap();
-        let addr = addr.trim().to_string();
+        let addr = bus.address().to_string();
         let r = async_io::block_on(async {
             let build = |b: zbus::connection::Builder<'static>| b.internal_executor(false);
             let ppd = build(zbus::connection::Builder::address(addr.as_str()).unwrap())
@@ -296,8 +285,6 @@ mod tests {
             )
             .await
         });
-        let _ = daemon.kill();
-        let _ = daemon.wait();
         r.unwrap();
     }
 }

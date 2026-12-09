@@ -3,7 +3,6 @@
 //! about the sound changed", and [`Reader`], the thread that re-reads on
 //! such a kick (rot-shell's volume module, Settings' Sound page).
 
-use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -104,26 +103,12 @@ impl Reader {
     }
 }
 
-/// Kills and reaps the child when dropped.
-struct Reap(Child);
-
-impl Drop for Reap {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-
 /// Follow `pactl subscribe` and call `kick` at every (re)start and end and
 /// for every event line `relevant` accepts, so a reader shows the sound
 /// server going away and coming back. Retried with [`Backoff`], one log
 /// line per state change; returns once `kick` returns false. Async (no
 /// thread of its own): the shell runs it on its D-Bus worker, Settings in
 /// `async_io::block_on` on a thread.
-///
-/// Exception to the `rot_sys::process::Cmd` rule: `Cmd` has no
-/// asynchronous line stream, so `pactl` (resolved to an absolute path,
-/// argument vector) is started with `std::process::Command` here.
 pub async fn subscribe(
     program: &'static str,
     label: &'static str,
@@ -155,27 +140,20 @@ async fn follow(
     kick: &impl Fn() -> bool,
     relevant: &impl Fn(&str) -> bool,
 ) -> String {
-    let Some(pactl) = rot_sys::tools::find("pactl") else {
-        return "pactl not found (package libpulse)".into();
+    let lines = match Cmd::tool("pactl")
+        .map(|c| c.arg("subscribe").env("LC_ALL", "C"))
+        .and_then(|c| c.spawn_lines(&CancelToken::new()))
+    {
+        Ok(l) => l,
+        Err(e) => return format!("pactl subscribe failed ({e:#}); package libpulse provides it"),
     };
-    let child = Command::new(pactl)
-        .arg("subscribe")
-        .env("LC_ALL", "C")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        // A failure to connect is one line on standard error; only
-        // standard output proves the sound server answered.
-        .stderr(Stdio::null())
-        .spawn();
-    let mut child = match child {
-        Ok(c) => c,
-        Err(e) => return format!("pactl subscribe failed ({e})"),
-    };
-    let Some(out) = child.stdout.take() else {
-        return "pactl has no output".into();
-    };
-    let _reap = Reap(child);
-    let out = match async_io::Async::new(out) {
+    // Only standard output proves the sound server answered; `lines` ends
+    // and reaps the child when it goes out of scope.
+    let out = match lines
+        .stdout_fd()
+        .try_clone_to_owned()
+        .and_then(|fd| async_io::Async::new(std::fs::File::from(fd)))
+    {
         Ok(o) => o,
         Err(e) => return format!("pactl subscribe: {e}"),
     };

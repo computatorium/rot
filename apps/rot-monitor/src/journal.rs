@@ -4,12 +4,11 @@
 //! otherwise).
 
 use std::collections::VecDeque;
-use std::io::{BufRead, BufReader};
-use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
+use rot_sys::cancel::CancelToken;
+use rot_sys::process::Cmd;
 use rot_ui::Waker;
 use serde::Deserialize;
 use serde_json::Value;
@@ -229,43 +228,36 @@ struct Shared {
     queue: Mutex<VecDeque<Entry>>,
     /// The UI wants to be woken for new entries.
     active: AtomicBool,
-    /// A [`Wake`] is on its way.
-    pending: AtomicBool,
     cap: usize,
 }
 
 /// The running `journalctl` and the queue it fills.
 pub struct Feed {
     shared: Arc<Shared>,
-    child: Arc<Mutex<Child>>,
+    /// Cancelling ends `journalctl`, which ends the reader thread.
+    cancel: CancelToken,
 }
 
 impl Feed {
     /// Start following the journal; `lines` is the history read first.
     pub fn start(waker: Waker, lines: usize, cap: usize) -> Result<Feed, String> {
-        let mut child = Command::new("journalctl")
+        let cancel = CancelToken::new();
+        let mut journal = Cmd::tool("journalctl")
+            .map_err(|e| format!("cannot run journalctl: {e:#}"))?
             .args(["-o", "json", "--follow", "--no-pager", "-n"])
             .arg(lines.to_string())
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| format!("cannot run journalctl: {e}"))?;
-        let out = child.stdout.take().ok_or("journalctl has no output")?;
+            .spawn_lines(&cancel)
+            .map_err(|e| format!("cannot run journalctl: {e:#}"))?;
         let shared = Arc::new(Shared {
             queue: Mutex::new(VecDeque::new()),
             active: AtomicBool::new(false),
-            pending: AtomicBool::new(false),
             cap,
         });
-        let child = Arc::new(Mutex::new(child));
         let s = shared.clone();
-        let c = child.clone();
         let started = std::thread::Builder::new()
             .name("rot-monitor journal".into())
             .spawn(move || {
-                for line in BufReader::new(out).lines() {
-                    let Ok(line) = line else { break };
+                while let Some(line) = journal.next_line() {
                     let Some(e) = parse_entry(&line) else {
                         continue;
                     };
@@ -276,26 +268,21 @@ impl Feed {
                             q.pop_front();
                         }
                     }
-                    if s.active.load(Ordering::Acquire) && !s.pending.swap(true, Ordering::AcqRel) {
-                        if !waker.send(Wake) {
-                            return;
-                        }
-                        // At most ~16 wakeups a second during a flood; the
-                        // pipe buffers what arrives meanwhile.
-                        std::thread::sleep(Duration::from_millis(60));
+                    // One wake stays pending until the UI takes it, however
+                    // fast entries arrive.
+                    if s.active.load(Ordering::Acquire) && !waker.send_latest("journal", Wake) {
+                        return;
                     }
                 }
-                let status = c
-                    .lock()
-                    .ok()
-                    .and_then(|mut c| c.wait().ok())
+                let status = journal
+                    .finish()
                     .map_or_else(|| "unknown".to_string(), |s| s.to_string());
                 waker.send(Ended(format!("journalctl ended ({status})")));
             });
         if let Err(e) = started {
             return Err(format!("cannot start the journal reader: {e}"));
         }
-        Ok(Feed { shared, child })
+        Ok(Feed { shared, cancel })
     }
 
     /// Wake the UI for new entries (the Logs tab is shown and visible), or
@@ -306,7 +293,6 @@ impl Feed {
 
     /// Take everything queued; entries arriving later wake the UI again.
     pub fn drain(&self) -> Vec<Entry> {
-        self.shared.pending.store(false, Ordering::Release);
         let mut q = self.shared.queue.lock().unwrap_or_else(|p| p.into_inner());
         q.drain(..).collect()
     }
@@ -314,9 +300,7 @@ impl Feed {
 
 impl Drop for Feed {
     fn drop(&mut self) {
-        if let Ok(mut c) = self.child.lock() {
-            let _ = c.kill();
-        }
+        self.cancel.cancel();
     }
 }
 

@@ -443,15 +443,14 @@ pub fn uninstall(yes: bool, dry_run: bool) -> Result<()> {
             "removing Rot's layer needs a terminal to confirm; pass --yes to proceed without one"
         );
     }
-    let mut cmd = std::process::Command::new(bin);
-    cmd.arg("--remove-layer");
+    let mut cmd = rot_sys::process::Cmd::path(bin).arg("--remove-layer");
     if yes {
-        cmd.arg("--yes");
+        cmd = cmd.arg("--yes");
     }
     if dry_run {
-        cmd.arg("--dry-run");
+        cmd = cmd.arg("--dry-run");
     }
-    let status = cmd.status()?;
+    let status = cmd.run_attached(&rot_sys::cancel::CancelToken::new())?;
     if status.code() == Some(2) {
         rot_core::diagnosed!("rot-install --remove-layer refused or found a problem (see above)");
     }

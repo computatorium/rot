@@ -411,20 +411,6 @@ mod tests {
         }
     }
 
-    fn private_bus() -> Option<(std::process::Child, String)> {
-        use std::io::{BufRead, BufReader};
-        use std::process::{Command, Stdio};
-        let mut d = Command::new("dbus-daemon")
-            .args(["--session", "--nofork", "--print-address=1"])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .ok()?;
-        let mut addr = String::new();
-        BufReader::new(d.stdout.take()?).read_line(&mut addr).ok()?;
-        Some((d, addr.trim().to_string()))
-    }
-
     async fn connect(addr: &str, calls: Option<Calls>) -> Connection {
         let mut b = zbus::connection::Builder::address(addr)
             .unwrap()
@@ -445,9 +431,10 @@ mod tests {
     /// (never the real system bus).
     #[test]
     fn operations_map_to_accounts_service_calls() {
-        let Some((mut daemon, addr)) = private_bus() else {
+        let Some(bus) = rot_desktop::abus::PrivateBus::start() else {
             return;
         };
+        let addr = bus.address().to_string();
         let calls: Calls = Arc::default();
         let r = async_io::block_on(async {
             let svc = connect(&addr, Some(calls.clone())).await;
@@ -507,8 +494,6 @@ mod tests {
             )
             .await
         });
-        let _ = daemon.kill();
-        let _ = daemon.wait();
         r.unwrap();
         let got = calls.lock().unwrap().clone();
         assert_eq!(
@@ -531,9 +516,10 @@ mod tests {
     /// exact command, and availability is false.
     #[test]
     fn a_missing_service_gives_the_command() {
-        let Some((mut daemon, addr)) = private_bus() else {
+        let Some(bus) = rot_desktop::abus::PrivateBus::start() else {
             return;
         };
+        let addr = bus.address().to_string();
         let r = async_io::block_on(async {
             let me = connect(&addr, None).await;
             let op = Op::UserAdmin {
@@ -550,8 +536,6 @@ mod tests {
             };
             futures_lite::future::or(scenario, driver).await
         });
-        let _ = daemon.kill();
-        let _ = daemon.wait();
         let (there, res) = r.unwrap();
         assert!(!there);
         let e = res.unwrap_err();

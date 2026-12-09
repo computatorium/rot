@@ -20,10 +20,10 @@
 //! impl App for Worker {
 //!     fn start(&mut self, _ui: &mut Ui, waker: Waker) {
 //!         std::thread::spawn(move || {
-//!             let out = std::process::Command::new("uname").output();
+//!             let out = rot_sys::process::Cmd::tool("uname")
+//!                 .and_then(|c| c.capture(&rot_sys::cancel::CancelToken::new()));
 //!             waker.send(Done(
-//!                 out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-//!                     .map_err(|e| e.to_string()),
+//!                 out.map(|o| o.stdout_str()).map_err(|e| format!("{e:#}")),
 //!             ));
 //!         });
 //!     }
