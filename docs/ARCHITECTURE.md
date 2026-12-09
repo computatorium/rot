@@ -45,7 +45,7 @@ firmware extraction, FEX/muvm gaming).
 | `crates/rot-core` | lib | config schema + migrations, package/profile catalog, portable profiles, pacman queries, system actions | rot-sys, serde, toml |
 | `crates/rot-storage` | lib | storage discovery, **pure** planning, plan digests, revalidation, command generation, installation receipts, privileged executor | rot-sys, libc, serde, serde_json, toml, sha2, thiserror |
 | `crates/rot-theme` | lib | semantic design tokens, palettes, Base16/24 import, outward theme rendering | serde, toml |
-| `crates/rot-layout` | lib | pure, deterministic window layout geometry | std only |
+| `crates/rot-layout` | lib | pure window-management core: geometry, layouts, trees, tags/workspaces, focus, rules, floating | std (serde optional) |
 | `apps/rot` | bin | `rot` CLI | rot-core, rot-sys, rot-storage, rot-theme |
 | `arch/` | data | catalog, PKGBUILDs, profiles, archiso, pacman config | — |
 | `themes/` | data | outward theme templates (`*.in`), Base16/24 scheme collection | — |
@@ -149,12 +149,38 @@ Templates use `@role@` substitution (camelCase, `hexRole` = without `#`).
 
 ## Layout (`rot_layout`)
 
-Input: output rectangle (logical), ordered window ids, layout parameters,
-gaps, scale. Output: one physical-pixel-snapped rectangle per window, edges
-shared between neighbours snapping to the same pixel. Layouts are values of
-an enum (master-stack variants, grid, columns, rows, centered master,
-monocle, dwindle/spiral, BSP); the compositor owns state, `rot-layout` only
-computes geometry.
+Pure window-management semantics and geometry; `rot-wm` holds surfaces and
+calls in. No I/O, clock, randomness or globals; std only (`serde` derives
+behind the optional `serde` feature for config/IPC types).
+
+- Geometry: logical `Rect` (f64), physical `PxRect` (i32). `snap` rounds
+  edges, never sizes, so a logical edge shared by two rects lands on one
+  pixel at any scale.
+- Auto layouts (`Layout` enum: master-stack left/right/top/bottom,
+  centered master, grid, columns, rows, monocle, dwindle, spiral, deck):
+  partition the area (after the outer gap) into cells with bit-identical
+  shared edges, then inset each inner side by half the inner gap. In pixels
+  the inner gap is rounded once and split ceil/floor between neighbours, so
+  every gap is exactly `round(gap * scale)` px and tiles + gaps fill the
+  area exactly. Smart gaps: none when one window is shown (always in
+  monocle).
+- Manual `Tree` (i3/sway): weighted splits, tabbed, stacked; insert after
+  focus, remove collapses single-child containers on the path, directional
+  move (swap / lift out / wrap root), split, resize. Tab/stack headers are
+  returned separately and attach to their content without a gap.
+- `State`: workspaces are tags (dwm/awesome). Each output owns up to 32
+  tags (name, `LayoutMode::Auto(Layout)` or `Tree`, params); a window has
+  one output and a tag mask and is shown when the mask meets the output's
+  visible tags (or it is sticky / a shown scratchpad). The output's layout
+  is its *primary* tag's (last selected). Outputs sharing a group id switch
+  tags together. Focus = most recently focused shown window on the focused
+  output (per-window serials, so MRU fallback is implicit).
+  `State::arrange()` returns one `Placement` per window: logical global
+  rect, output-local physical rect, visible, floating, fullscreen, z.
+- Rules: all matching rules apply in order, later set fields override
+  earlier ones; `default_rules()` (dialogs, utility, transients float
+  centred) go first. Patterns: `exact`, `prefix*`, `*suffix`,
+  `*contains*`, `*`.
 
 ## Packages
 
@@ -183,3 +209,4 @@ hardware-verified → release-ready. Only claim what is recorded here.
 | update timer, snapshots | not started | config keys removed until implemented |
 | rot-theme | unit-tested | Rgba/WCAG, palettes (`rot`, `rot-contrast`), Base16/24 import (all 386 schemes meet contrast minimums; 11 with a non-subtle base01 get a derived surface), template renderer, all `themes/templates/*.in` render |
 | rot-storage | unit-tested | planning, digests, revalidation, step generation, executor control flow and receipts tested against fixture lsblk JSON with a recording runner; `discover`/inspections and the generated commands have never run on real disks; executor not independently reviewed (not release-ready) |
+| rot-layout | unit-tested | geometry + snapping (all 12 layout variants × n 1..12 × scales 1–3 fill exactly), manual trees, tag/output/focus state, rules, floating placement; not yet driven by a compositor |
