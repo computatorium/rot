@@ -682,6 +682,30 @@ hardware-verified → release-ready. Only claim what is recorded here.
 | rot-explorer | unit-tested (headless), packaged (PKGBUILD only) | 2026-12-09, first slice (not yet run on a compositor): window with menu bar (File/Edit/View/Go/Help), toolbar (back/forward/up, breadcrumbs that become the location field on Ctrl+L), sidebar (Home, `xdg-user-dirs`, Trash, mounted filesystems from `/proc/self/mountinfo` filtered to real devices and removable media and refreshed when the mount table changes, GTK bookmarks from `~/.config/gtk-3.0/bookmarks` with Ctrl+D add/remove), the folder as a rot-ui `Table` (name with `/ @ *` markers, size, modified, type from shared-mime-info globs; natural-order sort, folders first), status line (items, hidden, selection size, free space). Listing on a worker in chunks, one inotify watch with a pure `Batcher` (60 ms quiet, 300 ms maximum, more than 2000 names or an overflow become a relist), 100k-entry model tested. File operations on a worker with progress, Cancel, conflict dialog (replace / skip / keep both, each for all): copy keeps mtime and permissions, writes under a temporary name and renames, recreates symlinks, refuses a folder into itself; move renames or copies and deletes across filesystems; delete never follows links; Trash per the freedesktop.org specification (`.trashinfo`, collisions, `$topdir/.Trash/$uid` or `.Trash-$uid` on other filesystems, copy fallback into the home trash), Restore, Empty with a confirmation naming the count. Clipboard offers `text/uri-list`, `x-special/gnome-copied-files` (copy or cut) and the paths as text, and pastes from any of them (interoperates with Nautilus/Thunar/Dolphin); open with the `xdg-mime` default through rot-desktop entries started detached (fallback `xdg-open`), Open With submenu, Open terminal here, Properties (recursive size on a worker). `explorer.toml`. Tests use temp dirs only. Properties of a folder updates the size in place (`Ui::update_dialog`); `explorer.single_click` activates on one click (`Table::single_click`). Open/Open With expand `Exec` field codes through `rot_desktop::Entry::command`. Not done: see the `explorer-*` gaps. VM smoke 2026-12-09 under rot-wm: opens a 20k-entry folder at PSS 24 MB, 6 threads; registered handler for inode/directory |
 | rot-shell | packaged, VM-tested | Per-output bar (tags via ext-workspace, focused title, clock with calendar popup, battery/UPower, volume/PipeWire, network/NetworkManager) and org.freedesktop.Notifications daemon with DND IPC, on rot-ui `run_multi`. VM 2026-12-09 under rot-wm: autostarts instead of waybar/mako, PSS 15 MB, notifications delivered, survives a PipeWire restart with the volume module recovering by itself (backoff + NameOwnerChanged). A zero-size viewport protocol error in rot-ui that killed it was found and fixed in the VM. Not yet exercised: hot-plug, calendar popup interaction, fractional scale. After moving to rot-ui's single connection (2026-12-09): runs without protocol errors; 19 threads. D-Bus consolidated (2026-12-09, headless only, not yet run in the VM): UPower, NetworkManager, the Notifications server and the tray share one system-bus and one session-bus connection built without zbus executor threads (`rot_desktop::abus`) and driven, together with the `pactl subscribe` reader, by one worker thread; expected threads: UI loop, bus worker, async-io reactor, control socket = 4 (plus short-lived `wpctl` readers). StatusNotifierItem tray (right, before volume): owns `org.kde.StatusNotifierWatcher` when free (takes over when the owner leaves) else registers as a host; icon from the named icon (config `tray.icon_theme`, then inherited themes, hicolor, pixmaps; PNG) else the `IconPixmap` closest to the bar height × scale; tooltip, Passive hidden, NeedsAttention outlined in the urgent colour; left `Activate`, middle `SecondaryActivate`, right (or left for `ItemIsMenu`) a dbusmenu popup (labels, mnemonics, separators, check/radio, submenus, enabled/visible, `Event(clicked)`, `AboutToShow`, `LayoutUpdated`); live add/remove. Tested against a private `dbus-daemon` (item registration → UI message with menu → click back). VM checks to do: thread count in `/proc/<pid>/task`, a real tray app (nm-applet, blueman, Steam) and its menu, watcher already owned by another host, bus restart. Tray + shared D-Bus VM-checked 2026-12-09: 7 threads (was 19; target ≤5 — check short-lived wpctl readers), PSS 15 MB, nm-applet registered with rot-shell's StatusNotifierWatcher |
 
+### Audit ledger
+
+Every crate, app and tool gets a full independent read (all files, not
+just recent diffs) at least once per milestone, oldest first, checking
+for dead code, duplicated logic, weak architecture, debt, robustness and
+safety. Findings are fixed by refactoring, not special cases. The
+auditor updates this table. Mechanical checks run in CI on every change:
+clippy `-D warnings` (with `unwrap_used`/`expect_used`/`panic` denied in
+non-test code once the current wave lands), `cargo machete` (unused
+dependencies), `check-gaps`, `mypy --strict`.
+
+| Component | Last full review | By | Notes |
+|---|---|---|---|
+| rot-storage | 2026-12-09 | independent reviews #1, #2 | all findings fixed |
+| rot-install, apps/rot-install | 2026-12-09 | independent review #2 | all findings fixed |
+| rot-sys | 2026-12-08 | review #1 (process, fsutil, lock) | hw/ not reviewed |
+| rot-core | 2026-12-08 | review #1 (pacman, config, profile) | catalog, hardware, news not reviewed |
+| apps/rot (CLI) | 2026-12-08 | review #1 (pkg, profile, theme, sys) | doctor not reviewed |
+| rot-ui | 2026-12-09 | Opus app review | platform v2 in progress |
+| rot-settings, rot-monitor, rot-explorer, rot-shell, rot-launch | 2026-12-09 | Opus app review | hotfixes merged; platform adoption in progress |
+| rot-wm | never | — | owner agent hardening in progress |
+| rot-layout, rot-theme, rot-text, rot-desktop, rot-software | never | — | |
+| ci/rot-dev.py, arch/ (PKGBUILD, catalog, systemd, iso) | never | — | |
+
 ### Gaps
 
 Every `ROT-GAP(<id>)` marker in the code has a row here, and every row has
