@@ -79,7 +79,11 @@ fn appearance_defaults() -> Table {
     a.insert("mono_font".into(), t.mono_family.into());
     a.insert("size".into(), Value::Float(f64::from(t.ui_size_px)));
     a.insert("density".into(), "normal".into());
+    let m = rot_theme::Motion::default();
     a.insert("motion".into(), true.into());
+    a.insert("motion_ms".into(), i64::from(m.duration_ms).into());
+    a.insert("easing".into(), "ease-out".into());
+    a.insert("sweep_ms".into(), i64::from(m.sweep_ms).into());
     let mut top = Table::new();
     top.insert("appearance".into(), Value::Table(a));
     top

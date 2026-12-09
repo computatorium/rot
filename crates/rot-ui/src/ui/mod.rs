@@ -29,14 +29,17 @@ use crate::widget::{
 };
 
 mod access;
+pub(crate) mod frame;
 mod input;
 mod layout;
 mod paint;
 mod tree;
 
+use frame::{Timers, Tip};
 use tree::{Dirty, Node, Slot};
 
 pub use access::AccessDelta;
+pub use frame::{FrameTime, TimerId};
 
 /// The environment borrows one top-level pass (layout, paint, one input
 /// call) holds while widgets run.
@@ -143,6 +146,16 @@ pub struct Ui {
     /// Reused by [`Cx::repaint_rect`] so input handling does not allocate.
     scratch_rects: Vec<Bounds>,
     access: access::AccessQueue,
+    /// Deadlines of widgets and of the tooltip delay.
+    timers: Timers,
+    /// Widgets that asked for the next frame ([`Cx::request_frame`]).
+    animating: Vec<WidgetId>,
+    /// The time of the last frame of the current run of frames.
+    last_frame: Option<std::time::Instant>,
+    /// Widgets whose [`Widget::changed`] is due.
+    touched: Vec<WidgetId>,
+    /// The tooltip being waited for or shown.
+    tip: Option<Tip>,
 }
 
 impl Ui {
@@ -197,6 +210,11 @@ impl Ui {
             order_stale: true,
             scratch_rects: Vec::new(),
             access: access::AccessQueue::default(),
+            timers: Timers::default(),
+            animating: Vec::new(),
+            last_frame: None,
+            touched: Vec::new(),
+            tip: None,
         };
         ui.root = ui.insert_node(
             None,
@@ -292,6 +310,7 @@ impl Ui {
             self.seen_epoch = epoch;
             self.waiting.clear();
             self.invalidate_all();
+            self.touch_all();
         }
     }
 

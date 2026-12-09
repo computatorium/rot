@@ -347,6 +347,8 @@ pub enum SurfaceRequest {
     OpenPopup { owner: WidgetId, spec: PopupSpec },
     /// Close popups opened from the requesting surface (submenus).
     CloseChildren,
+    /// Close the tooltip popup of the requesting surface.
+    CloseTooltip,
     /// The widget that owned popups was removed: close those popups (and
     /// what they opened) without delivering a result.
     ClosePopupsOf(WidgetId),
@@ -658,6 +660,8 @@ pub struct Cx<'a> {
     pub(crate) repaint_rects: Vec<Bounds>,
     pub(crate) relayout: bool,
     pub(crate) focus_me: bool,
+    pub(crate) frame: bool,
+    pub(crate) timers: &'a mut crate::ui::frame::Timers,
 }
 
 impl Cx<'_> {
@@ -687,6 +691,22 @@ impl Cx<'_> {
     /// Size may have changed: re-run layout (implies repaint).
     pub fn relayout(&mut self) {
         self.relayout = true;
+    }
+    /// Ask for the next frame: [`Widget::frame`] runs when the compositor
+    /// presents the previous one. A widget that is still moving asks again
+    /// from `frame`; nothing is scheduled once it stops. Do not ask when
+    /// `theme.tokens.motion.animates()` is false: animations jump to their
+    /// end.
+    pub fn request_frame(&mut self) {
+        self.frame = true;
+    }
+    /// Deliver [`Widget::timer`] with the returned id after `after`.
+    pub fn set_timer(&mut self, after: std::time::Duration) -> crate::TimerId {
+        self.timers.set(self.id, after)
+    }
+    /// Drop a timer that has not fired (a no-op once it has).
+    pub fn cancel_timer(&mut self, id: crate::TimerId) {
+        self.timers.cancel(id);
     }
     /// Open a popup owned by this widget (see [`PopupSpec`]).
     pub fn open_popup(&mut self, spec: PopupSpec) {
@@ -740,14 +760,18 @@ impl Cx<'_> {
             repaint_rects: Vec::new(),
             relayout: false,
             focus_me: false,
+            frame: false,
+            timers: &mut *self.timers,
         };
         let r = f(&mut sub);
-        let (repaint, rects, relayout, focus) = (
+        let (repaint, rects, relayout, focus, frame) = (
             sub.repaint,
             std::mem::take(&mut sub.repaint_rects),
             sub.relayout,
             sub.focus_me,
+            sub.frame,
         );
+        self.frame |= frame;
         self.repaint |= repaint;
         self.repaint_rects.extend(rects);
         self.relayout |= relayout;
@@ -965,6 +989,18 @@ pub trait Widget: Any {
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>);
 
     /// Handle input; return true if consumed.
+    /// The next frame, after [`Cx::request_frame`]: advance animation by
+    /// `t.dt`, repaint with [`Cx::repaint`], and ask again to continue.
+    fn frame(&mut self, _cx: &mut Cx<'_>, _t: crate::FrameTime) {}
+
+    /// A timer set with [`Cx::set_timer`] expired.
+    fn timer(&mut self, _cx: &mut Cx<'_>, _id: crate::TimerId) {}
+
+    /// The widget was added or changed by the app ([`crate::Ui::update`],
+    /// [`crate::Ui::get_mut`]), or the theme changed: start or stop what
+    /// the new state needs (frames, timers) with `cx`.
+    fn changed(&mut self, _cx: &mut Cx<'_>) {}
+
     fn input(&mut self, _cx: &mut Cx<'_>, _ev: &Input) -> bool {
         false
     }

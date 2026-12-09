@@ -79,7 +79,7 @@ pub use menu::{
     split_mnemonic,
 };
 pub use meter::LevelMeter;
-pub use progress::{PROGRESS_CYCLE, Progress};
+pub use progress::Progress;
 pub use radio::RadioGroup;
 pub use scrollbar::ScrollBar;
 pub use search::SearchField;

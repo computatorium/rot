@@ -85,6 +85,8 @@ pub(super) struct Node {
     /// Whether the last placement showed it: a change of this (a page
     /// switch, hide, show) changes its parent's child list.
     pub(super) access_shown: bool,
+    /// Queued for [`Widget::changed`] ([`Ui::touch`]).
+    pub(super) touched: bool,
 }
 
 pub(super) struct Slot {
@@ -130,6 +132,7 @@ impl Ui {
             drops: Vec::new(),
             access_dirty: false,
             access_shown: false,
+            touched: false,
         };
         let id = if let Some(i) = self.free.pop() {
             let s = &mut self.slots[i as usize];
@@ -162,6 +165,7 @@ impl Ui {
             self.native.push((id, None));
         }
         self.mark_access(id);
+        self.touch(id);
         if let Some(p) = parent {
             self.mark_access(p);
         }
@@ -262,6 +266,7 @@ impl Ui {
             if self.capture.is_some_and(|(c, _)| c == i) {
                 self.capture = None;
             }
+            self.forget_widget(i);
             self.global_keys.retain(|g| *g != i);
             if self.native.iter().any(|(n, _)| *n == i) {
                 self.native.retain(|(n, _)| *n != i);
@@ -315,6 +320,7 @@ impl Ui {
             Change::Layout => self.relayout(id.id),
         }
         self.mark_access(id.id);
+        self.touch(id.id);
         self.damage_node(id.id);
         true
     }
@@ -323,6 +329,7 @@ impl Ui {
     /// [`Ui::update`] when the change may be a no-op).
     pub fn get_mut<W: Widget>(&mut self, id: Id<W>) -> Option<&mut W> {
         self.mark_access(id.id);
+        self.touch(id.id);
         let n = self.node_mut(id.id)?;
         let (px, clip) = (n.px, n.clip);
         self.damage.add(px.intersect(&clip));
@@ -336,6 +343,7 @@ impl Ui {
     /// partial updates followed by [`Ui::damage_bounds`].
     pub fn get_mut_quiet<W: Widget>(&mut self, id: Id<W>) -> Option<&mut W> {
         self.mark_access(id.id);
+        self.touch(id.id);
         let any: &mut dyn Any = self.node_mut(id.id)?.widget.as_mut();
         any.downcast_mut()
     }

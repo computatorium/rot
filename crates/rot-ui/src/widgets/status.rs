@@ -1,12 +1,12 @@
+use crate::FrameTime;
 use crate::widget::{Constraint, MeasureCx, Measured};
-use std::time::Duration;
 
 use crate::geom::{Bounds, PxRect, px};
 use crate::theme::Tone;
 use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Input, PaintCx, Role, Widget};
 
-use super::progress::paint_bar;
-use super::{PROGRESS_CYCLE, TextCache, control_frame_ring, text_origin};
+use super::progress::{Sweep, paint_bar};
+use super::{TextCache, control_frame_ring, text_origin};
 
 /// Work in progress shown in a [`StatusBar`].
 #[derive(Clone, Debug, PartialEq)]
@@ -40,12 +40,13 @@ const CANCEL: &str = "Cancel";
 /// separated by lines) and, left of them, a progress slot (label, bar and
 /// a Cancel button). Clicking Cancel emits [`Event::Clicked`] with the
 /// status bar's id — the only event it emits. One widget paints all parts.
-/// Indeterminate progress moves with [`StatusBar::tick`] (no timers inside).
+/// Indeterminate progress animates itself on the frame clock while the
+/// surface is visible (the shared `Sweep` of the progress bar).
 pub struct StatusBar {
     message: Option<(String, Tone)>,
     fields: Vec<(String, String)>,
     progress: Option<ProgressState>,
-    phase: f32,
+    sweep: Sweep,
     msg_l: TextCache,
     field_l: Vec<TextCache>,
     prog_l: TextCache,
@@ -69,7 +70,7 @@ impl StatusBar {
             message: None,
             fields: Vec::new(),
             progress: None,
-            phase: 0.0,
+            sweep: Sweep::default(),
             msg_l: TextCache::default(),
             field_l: Vec::new(),
             prog_l: TextCache::default(),
@@ -148,13 +149,8 @@ impl StatusBar {
         self.progress = p;
         changed
     }
-    /// Advance an indeterminate progress sweep by `dt`; true if it moved.
-    pub fn tick(&mut self, dt: Duration) -> bool {
-        if !self.progress.as_ref().is_some_and(|p| p.fraction.is_none()) || dt.is_zero() {
-            return false;
-        }
-        self.phase = (self.phase + dt.as_secs_f32() / PROGRESS_CYCLE.as_secs_f32()).rem_euclid(1.0);
-        true
+    fn sweeping(&self) -> bool {
+        self.progress.as_ref().is_some_and(|p| p.fraction.is_none())
     }
 
     fn on_cancel(&self, x: f32, y: f32, s: f32) -> bool {
@@ -165,6 +161,14 @@ impl StatusBar {
 }
 
 impl Widget for StatusBar {
+    fn changed(&mut self, cx: &mut Cx<'_>) {
+        self.sweep.changed(self.sweeping(), cx);
+    }
+
+    fn frame(&mut self, cx: &mut Cx<'_>, t: FrameTime) {
+        self.sweep.frame(self.sweeping(), cx, t);
+    }
+
     fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
         let m = cx.theme.metrics;
         Measured::from((m.control_h * 4.0, m.control_h + m.border))
@@ -233,7 +237,7 @@ impl Widget for StatusBar {
             let bh = px((m.control_h * 0.6).round(), s).min(row.h());
             let by = row.y0 + (row.h() - bh) / 2;
             let bar = PxRect::new(x - bw, by, x, by + bh);
-            paint_bar(cx, &mlook, bar, pr.fraction, self.phase, None);
+            paint_bar(cx, &mlook, bar, pr.fraction, self.sweep.phase(), None);
             x = bar.x0 - sm;
             if !pr.label.is_empty() {
                 let l = self.prog_l.get(cx.text, cx.theme, &look, &pr.label, s);

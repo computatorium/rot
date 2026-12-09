@@ -1,27 +1,59 @@
-use crate::widget::{Constraint, MeasureCx, Measured};
-use std::time::Duration;
-
 use rot_text::TextLayout;
 
+use crate::FrameTime;
 use crate::geom::{PxRect, px};
-use crate::widget::{Access, PaintCx, Role, Widget};
+use crate::widget::{Access, Constraint, Cx, MeasureCx, Measured, PaintCx, Role, Widget};
 
 use super::{TextCache, bar_with_text, clamp01, fill_px, trough};
 
-/// One sweep of the indeterminate block across the bar.
-pub const PROGRESS_CYCLE: Duration = Duration::from_millis(1600);
+/// The indeterminate sweep, shared by [`Progress`] and the status bar: a
+/// phase in 0..1 that advances with the frame clock, one sweep per
+/// `appearance.sweep_ms`. It asks for frames only while it moves: the
+/// surface is visible (the tree runs no frames otherwise), the progress is
+/// indeterminate and motion is on.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Sweep {
+    phase: f32,
+}
+
+impl Sweep {
+    pub(crate) fn phase(&self) -> f32 {
+        self.phase
+    }
+
+    fn moving(indeterminate: bool, cx: &Cx<'_>) -> bool {
+        indeterminate && cx.theme.tokens.motion.animates()
+    }
+
+    /// The widget changed: start asking for frames if it needs them.
+    pub(crate) fn changed(&self, indeterminate: bool, cx: &mut Cx<'_>) {
+        if Sweep::moving(indeterminate, cx) {
+            cx.request_frame();
+        }
+    }
+
+    /// One frame: move by the time since the last and ask for the next.
+    pub(crate) fn frame(&mut self, indeterminate: bool, cx: &mut Cx<'_>, t: FrameTime) {
+        if !Sweep::moving(indeterminate, cx) {
+            return;
+        }
+        let sweep = f32::from(cx.theme.tokens.motion.sweep_ms.max(1)) / 1000.0;
+        self.phase = (self.phase + t.dt.as_secs_f32() / sweep).rem_euclid(1.0);
+        cx.repaint();
+        cx.request_frame();
+    }
+}
 
 /// A progress bar: determinate (`set_value(0..=1)`) or indeterminate (a
-/// block sweeping across the bar). The widget has no timer: whoever drives
-/// the work advances the phase with [`Progress::tick`] (frame-independent:
-/// pass the elapsed time) or [`Progress::set_phase`]. With
-/// `appearance.motion = false` the indeterminate bar is static stripes
-/// (drivers need not tick then). Optional label text centred over the bar,
-/// inverted where the bar covers it.
+/// block sweeping across the bar). An indeterminate bar animates itself on
+/// the frame clock while its surface is visible ([`Sweep`]); with
+/// `appearance.motion = false` it is static stripes and asks for no frames.
+/// Optional label text centred over the bar, inverted where the bar covers
+/// it.
 pub struct Progress {
     value: f32,
     indeterminate: bool,
-    phase: f32,
+    sweep: Sweep,
     label: String,
     text: TextCache,
 }
@@ -37,7 +69,7 @@ impl Progress {
         Progress {
             value: 0.0,
             indeterminate: false,
-            phase: 0.0,
+            sweep: Sweep::default(),
             label: String::new(),
             text: TextCache::default(),
         }
@@ -81,28 +113,9 @@ impl Progress {
         self.label = t;
         changed
     }
+    /// Position of the indeterminate sweep, 0..1.
     pub fn phase(&self) -> f32 {
-        self.phase
-    }
-    /// Position of the indeterminate sweep, 0..1 (wraps); true if it
-    /// changed.
-    pub fn set_phase(&mut self, p: f32) -> bool {
-        let p = if p.is_finite() {
-            p.rem_euclid(1.0)
-        } else {
-            0.0
-        };
-        let changed = p != self.phase;
-        self.phase = p;
-        changed
-    }
-    /// Advance the sweep by `dt` ([`PROGRESS_CYCLE`] per sweep); true if
-    /// the picture moves (indeterminate only).
-    pub fn tick(&mut self, dt: Duration) -> bool {
-        if !self.indeterminate || dt.is_zero() {
-            return false;
-        }
-        self.set_phase(self.phase + dt.as_secs_f32() / PROGRESS_CYCLE.as_secs_f32())
+        self.sweep.phase()
     }
 }
 
@@ -129,7 +142,7 @@ pub(crate) fn paint_bar(
             let bar = PxRect::new(inner.x0, inner.y0, inner.x0 + w, inner.y1);
             bar_with_text(cx, inner, bar, fill, text, fg, on);
         }
-        None if cx.theme.tokens.motion.enabled => {
+        None if cx.theme.tokens.motion.animates() => {
             let bw = (inner.w() / 4).max(1);
             let x0 = inner.x0 - bw + (phase * (inner.w() + bw) as f32).round() as i32;
             let bar = PxRect::new(x0, inner.y0, x0 + bw, inner.y1);
@@ -162,6 +175,14 @@ impl Widget for Progress {
         Measured::from((m.control_h * 6.0, h))
     }
 
+    fn changed(&mut self, cx: &mut Cx<'_>) {
+        self.sweep.changed(self.indeterminate, cx);
+    }
+
+    fn frame(&mut self, cx: &mut Cx<'_>, t: FrameTime) {
+        self.sweep.frame(self.indeterminate, cx, t);
+    }
+
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {
         let look = cx.look(&cx.theme.meter);
         let value = (!self.indeterminate).then_some(self.value);
@@ -174,7 +195,7 @@ impl Widget for Progress {
             )
         };
         let px = cx.px;
-        paint_bar(cx, &look, px, value, self.phase, text);
+        paint_bar(cx, &look, px, value, self.sweep.phase(), text);
     }
 
     fn invalidate(&mut self) {

@@ -181,7 +181,14 @@ every shipped palette and by derivation for Base16/24 imports:
 
 Budget: `Motion::duration_ms` (90 ms) is the ceiling for any transition,
 and `appearance.motion = false` makes every duration 0
-(`Motion::effective_duration_ms`).
+(`Motion::effective_duration_ms`). All of it is configuration under
+`[appearance]`: `motion` (on/off), `motion_ms` (1..=500), `easing`
+(`linear`, `ease-out`, `ease-in-out`) and `sweep_ms` (200..=10000, one
+indeterminate sweep). Animation runs only on the frame clock
+(`rot_ui::Tween`, `Widget::frame`): a frame callback is requested only while
+a widget asked for one and the surface is visible, and with motion off
+animations jump to their end and request none. Delays and expiries are
+`Cx::set_timer` timers, never polling.
 
 | Interaction | Duration |
 |---|---|
@@ -189,7 +196,7 @@ and `appearance.motion = false` makes every duration 0
 | opening and closing menus, popups, combos, tooltips, dialogs | 0 (no fade or slide) |
 | page and tab switches, sidebar navigation, window map/unmap, workspace switch | 0 |
 | scrolling (wheel, keys, scrollbar) | 0: jump to the target offset; no smoothing or inertia |
-| indeterminate progress | continuous sweep driven by `tick(dt)`; static stripes with motion off |
+| indeterminate progress | continuous sweep on the frame clock (`sweep_ms`), only while visible; static stripes with motion off |
 | tooltip delay | `tooltip_delay_ms` (6 × duration ≈ 540 ms): waiting, not animation, so it applies with motion off too |
 | notification expiry, debounce | timers through `Waker::send_after`, never animation |
 

@@ -200,7 +200,7 @@ impl Ui {
 
     /// [`Ui::call`]; `access`: a repaint it asks for may have changed what
     /// the widget exports for accessibility.
-    fn call_with(
+    pub(super) fn call_with(
         &mut self,
         id: WidgetId,
         access: bool,
@@ -215,7 +215,7 @@ impl Ui {
             return false;
         };
         let used = f(&mut **w, &mut cx);
-        let (repaint, relayout, focus_me) = (cx.repaint, cx.relayout, cx.focus_me);
+        let (repaint, relayout, focus_me, frame) = (cx.repaint, cx.relayout, cx.focus_me, cx.frame);
         let mut rects = std::mem::take(&mut cx.repaint_rects);
         drop(g);
         if self.surfaces[before..]
@@ -224,6 +224,9 @@ impl Ui {
             && !self.popup_owners.contains(&id)
         {
             self.popup_owners.push(id);
+        }
+        if frame {
+            self.note_animating(id);
         }
         if relayout {
             self.relayout(id);

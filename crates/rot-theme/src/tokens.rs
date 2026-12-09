@@ -105,11 +105,32 @@ pub enum Easing {
     EaseInOut,
 }
 
+impl Easing {
+    /// The eased fraction for a linear one: `t` is clamped to 0..=1 (a
+    /// non-finite `t` is 0), and 0 and 1 map to themselves.
+    pub fn apply(self, t: f32) -> f32 {
+        let t = if t.is_finite() {
+            t.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        match self {
+            Easing::Linear => t,
+            Easing::EaseOut => 1.0 - (1.0 - t) * (1.0 - t),
+            Easing::EaseInOut if t < 0.5 => 2.0 * t * t,
+            Easing::EaseInOut => 1.0 - 2.0 * (1.0 - t) * (1.0 - t),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Motion {
     pub enabled: bool,
+    /// The ceiling for any transition (`appearance.motion_ms`).
     pub duration_ms: u16,
     pub easing: Easing,
+    /// One sweep of an indeterminate progress bar (`appearance.sweep_ms`).
+    pub sweep_ms: u16,
 }
 
 impl Default for Motion {
@@ -118,6 +139,7 @@ impl Default for Motion {
             enabled: true,
             duration_ms: 90,
             easing: Easing::EaseOut,
+            sweep_ms: 1600,
         }
     }
 }
@@ -126,6 +148,12 @@ impl Motion {
     /// Duration to animate with: 0 when motion is disabled.
     pub fn effective_duration_ms(&self) -> u16 {
         if self.enabled { self.duration_ms } else { 0 }
+    }
+
+    /// Whether anything may animate: false when motion is disabled, and
+    /// then animations jump to their end and ask for no frames.
+    pub fn animates(&self) -> bool {
+        self.effective_duration_ms() > 0
     }
 }
 
@@ -250,6 +278,13 @@ pub struct Overrides {
     pub density: Option<Density>,
     /// `false` disables animation.
     pub motion: Option<bool>,
+    /// Ceiling for any transition, in milliseconds (1..=500, default 90).
+    pub motion_ms: Option<u16>,
+    /// Easing curve of transitions: `linear`, `ease-out`, `ease-in-out`.
+    pub easing: Option<Easing>,
+    /// One sweep of an indeterminate progress bar, in milliseconds
+    /// (200..=10000, default 1600).
+    pub sweep_ms: Option<u16>,
     pub ligatures: Option<bool>,
     /// freedesktop icon theme name (`Adwaita`, `Papirus`): a plain
     /// directory name under an icons directory, never a path.
@@ -354,6 +389,25 @@ impl Tokens {
         let mut motion = Motion::default();
         if let Some(on) = overrides.motion {
             motion.enabled = on;
+        }
+        if let Some(ms) = overrides.motion_ms {
+            if !(1..=500).contains(&ms) {
+                return Err(ThemeError::Invalid(format!(
+                    "appearance.motion_ms {ms} is outside 1..=500 (use motion = false to switch animation off)"
+                )));
+            }
+            motion.duration_ms = ms;
+        }
+        if let Some(e) = overrides.easing {
+            motion.easing = e;
+        }
+        if let Some(ms) = overrides.sweep_ms {
+            if !(200..=10_000).contains(&ms) {
+                return Err(ThemeError::Invalid(format!(
+                    "appearance.sweep_ms {ms} is outside 200..=10000"
+                )));
+            }
+            motion.sweep_ms = ms;
         }
 
         Ok(Tokens {
