@@ -1,20 +1,22 @@
-//! Network: NetworkManager over the system bus (blocking zbus on worker
-//! threads, signal-driven through the shared supervisor).
+//! Network: NetworkManager over the system bus, on the one D-Bus worker
+//! ([`super::bus`]), signal-driven through `abus::watch`.
 //!
 //! Wi-Fi secrets go to NetworkManager in the one call that creates the
 //! connection (`AddAndActivateConnection`) and nowhere else: not logged, not
 //! stored by Settings, not part of any model type.
 
 use std::collections::HashMap;
-use std::thread;
 
-use rot_desktop::backend::{dbus_backend, supervise, uncached};
+use rot_desktop::abus::{uncached, watch};
+use rot_desktop::backend::Reporter;
 use rot_sys::secret::Secret;
 use rot_ui::Waker;
-use zbus::blocking::Connection;
+use zbus::Connection;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
 use crate::live::{Op, Update};
+
+type Proxy<'a> = zbus::Proxy<'a>;
 
 const NM: &str = "org.freedesktop.NetworkManager";
 const NM_PATH: &str = "/org/freedesktop/NetworkManager";
@@ -258,12 +260,8 @@ pub fn build_aps(device: &str, raw: Vec<RawAp>, active: Option<&str>, known: &[S
 
 // -- reading ------------------------------------------------------------
 
-fn proxy<'a>(
-    conn: &Connection,
-    path: &'a str,
-    iface: &'a str,
-) -> zbus::Result<zbus::blocking::Proxy<'a>> {
-    uncached(conn, NM, path, iface)
+async fn proxy<'a>(conn: &Connection, path: &'a str, iface: &'a str) -> zbus::Result<Proxy<'a>> {
+    uncached(conn, NM, path, iface).await
 }
 
 fn none_if_root(p: OwnedObjectPath) -> Option<String> {
@@ -271,14 +269,15 @@ fn none_if_root(p: OwnedObjectPath) -> Option<String> {
 }
 
 /// SSIDs of saved Wi-Fi connections with the connection's object path.
-fn saved_wifi(conn: &Connection) -> zbus::Result<Vec<(String, String)>> {
-    let settings = proxy(conn, SETTINGS_PATH, I_SETTINGS)?;
-    let list: Vec<OwnedObjectPath> = settings.call("ListConnections", &())?;
+async fn saved_wifi(conn: &Connection) -> zbus::Result<Vec<(String, String)>> {
+    let settings = proxy(conn, SETTINGS_PATH, I_SETTINGS).await?;
+    let list: Vec<OwnedObjectPath> = settings.call("ListConnections", &()).await?;
     let mut out = Vec::new();
     for p in list {
-        let c = proxy(conn, p.as_str(), I_CONNECTION)?;
-        let Ok(s) =
-            c.call::<_, _, HashMap<String, HashMap<String, OwnedValue>>>("GetSettings", &())
+        let c = proxy(conn, p.as_str(), I_CONNECTION).await?;
+        let Ok(s) = c
+            .call::<_, _, HashMap<String, HashMap<String, OwnedValue>>>("GetSettings", &())
+            .await
         else {
             continue;
         };
@@ -296,10 +295,10 @@ fn saved_wifi(conn: &Connection) -> zbus::Result<Vec<(String, String)>> {
     Ok(out)
 }
 
-fn read_ip4(conn: &Connection, device: &zbus::blocking::Proxy<'_>) -> Option<String> {
-    let path = none_if_root(device.get_property("Ip4Config").ok()?)?;
-    let ip = proxy(conn, &path, I_IP4).ok()?;
-    let data: Vec<HashMap<String, OwnedValue>> = ip.get_property("AddressData").ok()?;
+async fn read_ip4(conn: &Connection, device: &Proxy<'_>) -> Option<String> {
+    let path = none_if_root(device.get_property("Ip4Config").await.ok()?)?;
+    let ip = proxy(conn, &path, I_IP4).await.ok()?;
+    let data: Vec<HashMap<String, OwnedValue>> = ip.get_property("AddressData").await.ok()?;
     let a = data.first()?;
     let addr = String::try_from(a.get("address")?.try_clone().ok()?).ok()?;
     let prefix = a
@@ -311,12 +310,12 @@ fn read_ip4(conn: &Connection, device: &zbus::blocking::Proxy<'_>) -> Option<Str
     })
 }
 
-pub fn read(conn: &Connection) -> zbus::Result<NetState> {
-    let nm = proxy(conn, NM_PATH, I_NM)?;
-    let wifi_enabled: bool = nm.get_property("WirelessEnabled")?;
-    let wwan_enabled: bool = nm.get_property("WwanEnabled").unwrap_or(false);
-    let paths: Vec<OwnedObjectPath> = nm.get_property("Devices")?;
-    let saved = saved_wifi(conn).unwrap_or_default();
+pub async fn read(conn: &Connection) -> zbus::Result<NetState> {
+    let nm = proxy(conn, NM_PATH, I_NM).await?;
+    let wifi_enabled: bool = nm.get_property("WirelessEnabled").await?;
+    let wwan_enabled: bool = nm.get_property("WwanEnabled").await.unwrap_or(false);
+    let paths: Vec<OwnedObjectPath> = nm.get_property("Devices").await?;
+    let saved = saved_wifi(conn).await.unwrap_or_default();
     let known: Vec<String> = saved.iter().map(|s| s.0.clone()).collect();
     let mut st = NetState {
         wifi_enabled,
@@ -324,91 +323,96 @@ pub fn read(conn: &Connection) -> zbus::Result<NetState> {
         ..NetState::default()
     };
     for p in paths {
-        let dev = proxy(conn, p.as_str(), I_DEVICE)?;
+        let dev = proxy(conn, p.as_str(), I_DEVICE).await?;
         let Some(kind) = dev
             .get_property::<u32>("DeviceType")
+            .await
             .ok()
             .and_then(DevKind::from_nm)
         else {
             continue;
         };
-        let state = DevState::from_nm(dev.get_property("State")?);
-        let connection = dev
+        let state = DevState::from_nm(dev.get_property("State").await?);
+        let mut connection = None;
+        if let Some(a) = dev
             .get_property::<OwnedObjectPath>("ActiveConnection")
+            .await
             .ok()
             .and_then(none_if_root)
-            .and_then(|a| {
-                proxy(conn, &a, I_ACTIVE)
-                    .ok()?
-                    .get_property::<String>("Id")
-                    .ok()
-            });
+            && let Ok(ac) = proxy(conn, &a, I_ACTIVE).await
+        {
+            connection = ac.get_property::<String>("Id").await.ok();
+        }
         if kind == DevKind::Wifi && wifi_enabled && state != DevState::Unavailable {
-            let w = proxy(conn, p.as_str(), I_WIRELESS)?;
+            let w = proxy(conn, p.as_str(), I_WIRELESS).await?;
             let active = w
                 .get_property::<OwnedObjectPath>("ActiveAccessPoint")
+                .await
                 .ok()
                 .and_then(none_if_root);
-            let aps: Vec<OwnedObjectPath> = w.get_property("AccessPoints")?;
+            let aps: Vec<OwnedObjectPath> = w.get_property("AccessPoints").await?;
             let mut raw = Vec::new();
             for a in aps {
-                let ap = proxy(conn, a.as_str(), I_AP)?;
+                let ap = proxy(conn, a.as_str(), I_AP).await?;
                 // An access point can vanish between the list and the read.
-                let (Ok(ssid), Ok(strength)) =
-                    (ap.get_property("Ssid"), ap.get_property("Strength"))
-                else {
+                let (Ok(ssid), Ok(strength)) = (
+                    ap.get_property("Ssid").await,
+                    ap.get_property("Strength").await,
+                ) else {
                     continue;
                 };
                 raw.push(RawAp {
                     path: a.to_string(),
                     ssid,
                     strength,
-                    flags: ap.get_property("Flags").unwrap_or(0),
-                    wpa: ap.get_property("WpaFlags").unwrap_or(0),
-                    rsn: ap.get_property("RsnFlags").unwrap_or(0),
+                    flags: ap.get_property("Flags").await.unwrap_or(0),
+                    wpa: ap.get_property("WpaFlags").await.unwrap_or(0),
+                    rsn: ap.get_property("RsnFlags").await.unwrap_or(0),
                 });
             }
             st.aps
                 .extend(build_aps(p.as_str(), raw, active.as_deref(), &known));
         }
+        let ip4 = if state == DevState::Connected {
+            read_ip4(conn, &dev).await
+        } else {
+            None
+        };
         st.devices.push(Device {
             path: p.to_string(),
-            iface: dev.get_property("Interface")?,
+            iface: dev.get_property("Interface").await?,
             kind,
             state,
-            ip4: (state == DevState::Connected)
-                .then(|| read_ip4(conn, &dev))
-                .flatten(),
+            ip4,
             connection,
         });
     }
     Ok(st)
 }
 
-pub fn spawn(waker: Waker) {
-    thread::spawn(move || {
-        let hide = || waker.send(Update::Net(Err("NetworkManager is not running".into())));
-        supervise("rot-settings", "network", hide, |rep| {
-            // Everything below NetworkManager's path: device and
-            // connection state, access points appearing and going.
-            let rule = zbus::MatchRule::builder()
-                .msg_type(zbus::message::Type::Signal)
-                .path_namespace(NM_PATH)
-                .map_err(|e| e.to_string())?
-                .build();
-            dbus_backend(
-                rep,
-                NM,
-                rule,
-                |conn| read(conn).map_err(|e| e.to_string()),
-                |n| {
-                    waker.send(Update::Net(
-                        n.ok_or_else(|| "NetworkManager is not running".to_string()),
-                    ))
-                },
-            )
-        });
-    });
+/// The Network page's feed on the shared system-bus connection.
+pub async fn service(conn: &Connection, waker: &Waker) -> Result<(), String> {
+    // Everything below NetworkManager's path: device and connection state,
+    // access points appearing and going.
+    let rule = zbus::MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .path_namespace(NM_PATH)
+        .map_err(|e| e.to_string())?
+        .build();
+    let mut rep = Reporter::new("rot-settings", "network");
+    watch(
+        conn,
+        &mut rep,
+        NM,
+        vec![rule],
+        async |c: &Connection| read(c).await.map_err(|e| e.to_string()),
+        |n| {
+            waker.send(Update::Net(
+                n.ok_or_else(|| "NetworkManager is not running".to_string()),
+            ))
+        },
+    )
+    .await
 }
 
 // -- actions ------------------------------------------------------------
@@ -455,31 +459,31 @@ fn new_connection<'a>(
 }
 
 /// Run one action. `secret` is the password typed for a new connection.
-pub fn act(op: &Op, secret: Option<&Secret>) -> Result<(), String> {
-    let conn = Connection::system().map_err(|e| format!("system bus unavailable ({e})"))?;
+pub async fn act(conn: &Connection, op: &Op, secret: Option<&Secret>) -> Result<(), String> {
     let nm = |e| failed("NetworkManager", e);
     match op {
         Op::Airplane { on } => {
-            let p = proxy(&conn, NM_PATH, I_NM).map_err(nm)?;
+            let p = proxy(conn, NM_PATH, I_NM).await.map_err(nm)?;
             p.set_property("WirelessEnabled", !on)
+                .await
                 .map_err(|e| format!("NetworkManager: {e}"))?;
             // Not every machine has a WWAN radio.
-            let _ = p.set_property("WwanEnabled", !on);
+            let _ = p.set_property("WwanEnabled", !on).await;
             Ok(())
         }
         Op::WifiScan => {
-            let nmp = proxy(&conn, NM_PATH, I_NM).map_err(nm)?;
-            let devices: Vec<OwnedObjectPath> = nmp.get_property("Devices").map_err(nm)?;
+            let nmp = proxy(conn, NM_PATH, I_NM).await.map_err(nm)?;
+            let devices: Vec<OwnedObjectPath> = nmp.get_property("Devices").await.map_err(nm)?;
             for d in devices {
-                let dev = proxy(&conn, d.as_str(), I_DEVICE).map_err(nm)?;
-                if dev.get_property::<u32>("DeviceType") != Ok(2) {
+                let dev = proxy(conn, d.as_str(), I_DEVICE).await.map_err(nm)?;
+                if dev.get_property::<u32>("DeviceType").await.ok() != Some(2) {
                     continue;
                 }
-                let w = proxy(&conn, d.as_str(), I_WIRELESS).map_err(nm)?;
+                let w = proxy(conn, d.as_str(), I_WIRELESS).await.map_err(nm)?;
                 let none: HashMap<&str, Value<'_>> = HashMap::new();
                 // NetworkManager refuses scans that come too often; that
                 // is not worth an error line.
-                let _ = w.call::<_, _, ()>("RequestScan", &(none,));
+                let _ = w.call::<_, _, ()>("RequestScan", &(none,)).await;
             }
             Ok(())
         }
@@ -489,12 +493,13 @@ pub fn act(op: &Op, secret: Option<&Secret>) -> Result<(), String> {
             ssid,
             security,
         } => {
-            let nmp = proxy(&conn, NM_PATH, I_NM).map_err(nm)?;
+            let nmp = proxy(conn, NM_PATH, I_NM).await.map_err(nm)?;
             let (dev, ap) = (path(device)?, path(ap)?);
-            let saved = saved_wifi(&conn).map_err(nm)?;
+            let saved = saved_wifi(conn).await.map_err(nm)?;
             match saved.iter().find(|s| &s.0 == ssid) {
                 Some((_, c)) if secret.is_none() => nmp
                     .call::<_, _, OwnedObjectPath>("ActivateConnection", &(path(c)?, dev, ap))
+                    .await
                     .map(|_| ())
                     .map_err(|e| failed(&format!("connect to {ssid}"), e)),
                 _ => {
@@ -506,20 +511,25 @@ pub fn act(op: &Op, secret: Option<&Secret>) -> Result<(), String> {
                         "AddAndActivateConnection",
                         &(settings, dev, ap),
                     )
+                    .await
                     .map(|_| ())
                     .map_err(|e| failed(&format!("connect to {ssid}"), e))
                 }
             }
         }
-        Op::WifiDisconnect { device } => proxy(&conn, device, I_DEVICE)
-            .and_then(|d| d.call::<_, _, ()>("Disconnect", &()))
-            .map_err(|e| failed("disconnect", e)),
+        Op::WifiDisconnect { device } => {
+            let d = proxy(conn, device, I_DEVICE).await.map_err(nm)?;
+            d.call::<_, _, ()>("Disconnect", &())
+                .await
+                .map_err(|e| failed("disconnect", e))
+        }
         Op::WifiForget { ssid } => {
-            let saved = saved_wifi(&conn).map_err(nm)?;
+            let saved = saved_wifi(conn).await.map_err(nm)?;
             let mut any = false;
             for (_, c) in saved.iter().filter(|s| &s.0 == ssid) {
-                proxy(&conn, c, I_CONNECTION)
-                    .and_then(|c| c.call::<_, _, ()>("Delete", &()))
+                let c = proxy(conn, c, I_CONNECTION).await.map_err(nm)?;
+                c.call::<_, _, ()>("Delete", &())
+                    .await
                     .map_err(|e| failed(&format!("forget {ssid}"), e))?;
                 any = true;
             }

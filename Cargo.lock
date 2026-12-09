@@ -3190,6 +3190,9 @@ name = "rot-settings"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-channel",
+ "async-io",
+ "futures-lite",
  "rot-core",
  "rot-desktop",
  "rot-sys",

@@ -8,7 +8,7 @@
 //! anything it spawns on `conn.executor()`) costs the one thread that
 //! calls `async_io::block_on`.
 //!
-//! The recovery semantics are those of [`crate::backend`]: capped
+//! The recovery semantics: capped
 //! exponential [`Backoff`], one log line per state change, services waited
 //! for through `NameOwnerChanged`.
 

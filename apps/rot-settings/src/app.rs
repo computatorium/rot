@@ -14,8 +14,10 @@ use rot_ui::{
     Separator, Space, SpinBox, Switch, TextInput, Ui, Waker, Widget, WidgetId, Wire,
 };
 
+use crate::backends::bluez::{AgentEvent, Answer, AskKind};
+use crate::backends::bus::{self, Svc};
 use crate::backends::outputs::Cmd as OutCmd;
-use crate::backends::{audio, mime, nm, outputs, power};
+use crate::backends::{audio, mime, outputs};
 use crate::debounce::{self, Debounce};
 use crate::live::{Feed, Op, Update};
 use crate::model::{self, Action, Control, Item, Kind, Page, State, Toggle};
@@ -23,7 +25,8 @@ use crate::pages::about::About;
 use crate::pages::displays::{self, Applied, DisplayState, KEEP_SECONDS, Reverter};
 use crate::pages::updates::{NewsItem, Pending};
 use crate::pages::{
-    self, Data, about, appearance, defaults, network, power as power_page, sound, updates,
+    self, Data, about, appearance, bluetooth, defaults, network, power as power_page, sound,
+    updates,
 };
 use crate::password;
 use crate::store::{self, Env, Layers, Target};
@@ -113,9 +116,12 @@ type Act = fn(&Op, Option<&Secret>) -> Result<(), String>;
 fn act(op: &Op, secret: Option<&Secret>) -> Result<(), String> {
     match op {
         Op::AudioDefault { .. } | Op::AudioVolume { .. } | Op::AudioMute { .. } => audio::act(op),
-        Op::Profile(_) => power::act(op),
         Op::MimeDefault { .. } => mime::act(op),
-        _ => nm::act(op, secret),
+        // D-Bus actions go to the worker (`Settings::act_async`).
+        _ => {
+            let _ = secret;
+            Err("The D-Bus worker is not running.".into())
+        }
     }
 }
 
@@ -126,12 +132,21 @@ struct PasswordAsk {
     shared: password::Shared,
 }
 
+/// A Bluetooth pairing question that is on screen.
+struct BtDialog {
+    dialog: DialogId,
+    id: u64,
+    kind: AskKind,
+    /// What the code field collected (PIN and passkey requests).
+    shared: password::Shared,
+}
+
 /// Backends started by opening their page, and the way back to them.
 #[derive(Default)]
 struct Started {
     audio: Option<mpsc::Sender<()>>,
-    net: bool,
-    power: bool,
+    /// The one D-Bus worker (network, power, Bluetooth).
+    bus: Option<bus::Handle>,
     mime: bool,
     /// Sends a command to the output-management client; false when it is
     /// not available.
@@ -228,6 +243,7 @@ pub struct Settings {
     /// The "Keep these settings?" dialog and the apply it belongs to.
     keep: Option<(DialogId, u64)>,
     ask: Option<PasswordAsk>,
+    bt_asks: Vec<BtDialog>,
 }
 
 fn one_line(s: &str) -> String {
@@ -343,6 +359,7 @@ impl Settings {
             reverter: Reverter::default(),
             keep: None,
             ask: None,
+            bt_asks: Vec::new(),
         };
         let problem = s.reload_layers();
         if let Some(l) = ui.get_mut(sidebar) {
@@ -428,14 +445,9 @@ impl Settings {
             sound::ID if self.started.audio.is_none() => {
                 self.started.audio = Some(audio::spawn(w));
             }
-            network::ID if !self.started.net => {
-                self.started.net = true;
-                nm::spawn(w);
-            }
-            power_page::ID if !self.started.power => {
-                self.started.power = true;
-                power::spawn(w);
-            }
+            network::ID => self.start_feed(w, Svc::Net),
+            power_page::ID => self.start_feed(w, Svc::Power),
+            bluetooth::ID => self.start_feed(w, Svc::Bluetooth),
             defaults::ID if !self.started.mime => {
                 self.started.mime = true;
                 std::thread::spawn(move || {
@@ -443,6 +455,17 @@ impl Settings {
                 });
             }
             _ => {}
+        }
+    }
+
+    /// Start `svc`'s feed on the D-Bus worker (which starts with the
+    /// first one); asking again does nothing.
+    fn start_feed(&mut self, w: Waker, svc: Svc) {
+        if self.started.bus.is_none() {
+            self.started.bus = bus::Handle::spawn(w);
+        }
+        if let Some(h) = &self.started.bus {
+            h.start(svc);
         }
     }
 
@@ -1118,6 +1141,14 @@ impl Settings {
                 self.data.mime = Feed::from_result(r);
                 defaults::ID
             }
+            Update::Bt(r) => {
+                self.data.bt = Feed::from_result(r);
+                bluetooth::ID
+            }
+            Update::BtAgent(e) => {
+                self.bt_agent(ui, e);
+                return;
+            }
             Update::Outputs(Ok(heads)) => {
                 match &mut self.data.displays {
                     Feed::Up(st) => st.update(heads, true),
@@ -1141,6 +1172,88 @@ impl Settings {
         self.pages = pages::build_all(&self.env, &self.data);
         if self.pages[self.current].id == page || !self.query.trim().is_empty() {
             self.render(ui);
+        }
+    }
+
+    /// The name of a Bluetooth device (its address, else the path).
+    fn bt_name(&self, path: &str) -> String {
+        match &self.data.bt {
+            Feed::Up(st) => st.devices.iter().find(|d| d.path == path).map_or_else(
+                || path.rsplit('/').next().unwrap_or(path).to_string(),
+                |d| d.name.clone(),
+            ),
+            _ => path.rsplit('/').next().unwrap_or(path).to_string(),
+        }
+    }
+
+    /// The pairing agent wants something from the user.
+    fn bt_agent(&mut self, ui: &mut Ui, e: AgentEvent) {
+        match e {
+            AgentEvent::Ask { id, device, kind } => {
+                let name = self.bt_name(&device);
+                let (title, text) = bluetooth::ask_text(&name, &kind);
+                let shared = password::Shared::default();
+                let spec = match kind {
+                    AskKind::Confirm { .. } => MessageDialog::confirm(title, text, "Pair")
+                        .cancel_label("Cancel")
+                        .spec(),
+                    AskKind::Pin => password::code_dialog(title, text, "PIN code", shared.clone()),
+                    AskKind::Passkey => {
+                        password::code_dialog(title, text, "Passkey", shared.clone())
+                    }
+                };
+                let dialog = ui.open_dialog(spec);
+                self.bt_asks.push(BtDialog {
+                    dialog,
+                    id,
+                    kind,
+                    shared,
+                });
+            }
+            AgentEvent::Cancelled(ids) => {
+                for d in self.bt_asks.extract_if(.., |d| ids.contains(&d.id)) {
+                    ui.close_dialog(d.dialog);
+                }
+                self.say(ui, "Pairing was cancelled.", true);
+            }
+            e @ (AgentEvent::ShowPin { .. } | AgentEvent::ShowPasskey { .. }) => {
+                let (AgentEvent::ShowPin { device, .. } | AgentEvent::ShowPasskey { device, .. }) =
+                    &e
+                else {
+                    return;
+                };
+                let name = self.bt_name(device);
+                if let Some(t) = bluetooth::event_text(&name, &e) {
+                    self.say(ui, &t, false);
+                }
+            }
+        }
+    }
+
+    /// The user closed a pairing question.
+    fn bt_answered(&mut self, ui: &mut Ui, i: usize, button: Option<u32>) {
+        let d = self.bt_asks.remove(i);
+        let typed = d
+            .shared
+            .lock()
+            .map(|mut s| std::mem::take(&mut *s))
+            .unwrap_or_default();
+        let answer = match (&d.kind, button) {
+            (AskKind::Confirm { .. }, Some(MESSAGE_CONFIRM)) => Answer::Yes,
+            (AskKind::Pin, Some(password::CONNECT)) if !typed.trim().is_empty() => {
+                Answer::Pin(typed.trim().to_string())
+            }
+            (AskKind::Passkey, Some(password::CONNECT)) => match typed.trim().parse::<u32>() {
+                Ok(k) if k <= 999_999 => Answer::Passkey(k),
+                _ => {
+                    self.say(ui, "A passkey is up to six digits.", true);
+                    Answer::No
+                }
+            },
+            _ => Answer::No,
+        };
+        if let Some(h) = &self.started.bus {
+            h.answer(d.id, answer);
         }
     }
 
@@ -1174,6 +1287,12 @@ impl Settings {
 
     /// Run `op` on a worker thread and report through [`Update::Done`].
     fn act_async(&mut self, ui: &mut Ui, op: Op, secret: Option<Secret>) {
+        if op.is_bus()
+            && let Some(h) = &self.started.bus
+        {
+            h.act(op, secret);
+            return;
+        }
         let act = self.act;
         self.spawn(ui, move || {
             let result = act(&op, secret.as_ref());
@@ -1221,7 +1340,9 @@ impl Settings {
     }
 
     fn dialog_closed(&mut self, ui: &mut Ui, id: DialogId, button: Option<u32>) {
-        if self.ask.as_ref().is_some_and(|a| a.dialog == id) {
+        if let Some(i) = self.bt_asks.iter().position(|d| d.dialog == id) {
+            self.bt_answered(ui, i, button);
+        } else if self.ask.as_ref().is_some_and(|a| a.dialog == id) {
             let Some(ask) = self.ask.take() else { return };
             let typed = ask
                 .shared
@@ -1854,7 +1975,7 @@ mod tests {
     fn unknown_page_is_an_error_naming_the_pages() {
         let tmp = Tmp::new();
         let mut ui = Ui::new(&builtin_tokens());
-        let e = Settings::build(&mut ui, tmp.env(), Some("bluetooth"))
+        let e = Settings::build(&mut ui, tmp.env(), Some("users"))
             .err()
             .unwrap();
         assert!(e.to_string().contains("appearance"), "{e}");
@@ -1872,6 +1993,7 @@ mod tests {
                 "displays",
                 "sound",
                 "network",
+                "bluetooth",
                 "power",
                 "windows",
                 "keyboard",
@@ -2052,6 +2174,89 @@ mod tests {
             acted(|o| matches!(o, Op::WifiConnect { ssid, .. } if ssid == "Cafe9001")).len(),
             1
         );
+    }
+
+    #[test]
+    fn bluetooth_controls_run_their_ops() {
+        use crate::backends::bluez::{Adapter, BtDevice, BtState};
+        let tmp = Tmp::new();
+        let (mut ui, mut s) = live_app(&tmp, "bluetooth");
+        s.data.bt = Feed::Up(BtState {
+            adapter: Some(Adapter {
+                path: "/org/bluez/hci0".into(),
+                name: "laptop".into(),
+                powered: true,
+                discoverable: false,
+                discovering: false,
+            }),
+            devices: vec![BtDevice {
+                path: "/org/bluez/hci0/dev_1".into(),
+                address: "11:22".into(),
+                name: "Buds".into(),
+                icon: None,
+                paired: false,
+                connected: false,
+                trusted: false,
+                battery: None,
+            }],
+        });
+        s.rebuild(&mut ui);
+        let i = shown_idx(&s, "bluetooth.11:22.act");
+        let Ctl::Do(pair, Some(remove)) = s.shown[i].ctl else {
+            panic!("two buttons")
+        };
+        s.event(&mut ui, Event::Clicked(pair.id()));
+        assert_eq!(acted(|o| matches!(o, Op::BtPair { .. })).len(), 1);
+        s.event(&mut ui, Event::Clicked(remove.id()));
+        assert_eq!(acted(|o| matches!(o, Op::BtRemove { .. })).len(), 1);
+        let i = shown_idx(&s, "bluetooth.scan");
+        let Ctl::Do(scan, _) = s.shown[i].ctl else {
+            panic!("a button")
+        };
+        s.event(&mut ui, Event::Clicked(scan.id()));
+        assert_eq!(acted(|o| matches!(o, Op::BtScan { on: true, .. })).len(), 1);
+    }
+
+    #[test]
+    fn pairing_questions_open_dialogs_and_cancel_takes_them_down() {
+        use crate::backends::bluez::AgentEvent;
+        let tmp = Tmp::new();
+        let (mut ui, mut s) = live_app(&tmp, "bluetooth");
+        s.bt_agent(
+            &mut ui,
+            AgentEvent::Ask {
+                id: 7,
+                device: "/org/bluez/hci0/dev_1".into(),
+                kind: AskKind::Confirm { passkey: 123456 },
+            },
+        );
+        s.bt_agent(
+            &mut ui,
+            AgentEvent::Ask {
+                id: 8,
+                device: "/org/bluez/hci0/dev_1".into(),
+                kind: AskKind::Pin,
+            },
+        );
+        assert_eq!(s.bt_asks.len(), 2);
+        // The user answers one (no worker in tests: nothing to deliver to).
+        let d = s.bt_asks[1].dialog;
+        *s.bt_asks[1].shared.lock().unwrap() = "0000".into();
+        s.event(&mut ui, Event::DialogClosed(d, Some(password::CONNECT)));
+        assert_eq!(s.bt_asks.len(), 1);
+        // BlueZ cancels the other.
+        s.bt_agent(&mut ui, AgentEvent::Cancelled(vec![7]));
+        assert!(s.bt_asks.is_empty());
+        assert!(ui.get(s.status).unwrap().text().contains("cancelled"));
+        s.bt_agent(
+            &mut ui,
+            AgentEvent::ShowPasskey {
+                device: "/org/bluez/hci0/dev_1".into(),
+                passkey: 42,
+                entered: 1,
+            },
+        );
+        assert!(ui.get(s.status).unwrap().text().contains("000042"));
     }
 
     #[test]

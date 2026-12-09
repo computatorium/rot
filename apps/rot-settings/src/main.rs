@@ -19,11 +19,11 @@ use rot_ui::{Ui, WindowSpec};
 const USAGE: &str = "\
 Usage: rot-settings [PAGE]
 
-System-wide settings: appearance, displays, sound, network, power, windows,
-keyboard, default applications, updates, about.
+System-wide settings: appearance, displays, sound, network, bluetooth, power,
+windows, keyboard, default applications, updates, about.
 
-  PAGE            Open this page: appearance, displays, sound, network, power,
-                  windows, keyboard, default-applications, updates, about.
+  PAGE            Open this page: appearance, displays, sound, network, bluetooth,
+                  power, windows, keyboard, default-applications, updates, about.
   -h, --help      Show this help.
 
 Keys: Ctrl+F search, Alt+Up/Down previous/next category, Ctrl+Q quit.";

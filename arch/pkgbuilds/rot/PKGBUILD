@@ -154,6 +154,8 @@ package_rot-settings() {
               'networkmanager: Network page'
               'power-profiles-daemon: Power page profiles'
               'upower: Power page battery summary'
+              'bluez: Bluetooth page (bluetoothd)'
+              'bluez-utils: Bluetooth tools, rfkill unblocking for the Bluetooth page'
               'orca: screen reader (rot-settings exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
   install -Dm755 target/release/rot-settings -t "$pkgdir/usr/bin"

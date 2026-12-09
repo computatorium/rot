@@ -4,6 +4,8 @@
 //! each backend so it is tested without a bus, a socket or a device.
 
 pub mod audio;
+pub mod bluez;
+pub mod bus;
 pub mod mime;
 pub mod nm;
 pub mod outputs;

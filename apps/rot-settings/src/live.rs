@@ -1,9 +1,10 @@
-//! What the live pages (Displays, Sound, Network, Power, Default
+//! What the live pages (Displays, Sound, Network, Power, Bluetooth, Default
 //! applications) send around: [`Update`]s from backend threads to the UI
 //! thread and [`Op`]s from controls to whoever acts on them. Both are plain
 //! data, so pages and tests never touch a bus, a socket or a process.
 
 use crate::backends::audio::AudioState;
+use crate::backends::bluez::{AgentEvent, BtState};
 use crate::backends::mime::MimeState;
 use crate::backends::nm::{NetState, Security};
 use crate::backends::outputs::Head;
@@ -43,6 +44,36 @@ pub enum Op {
     },
     // Power
     Profile(String),
+    // Bluetooth (object paths of the adapter and the device)
+    BtPower {
+        adapter: String,
+        on: bool,
+    },
+    BtDiscoverable {
+        adapter: String,
+        on: bool,
+    },
+    BtScan {
+        adapter: String,
+        on: bool,
+    },
+    BtPair {
+        device: String,
+    },
+    BtConnect {
+        device: String,
+    },
+    BtDisconnect {
+        device: String,
+    },
+    BtTrust {
+        device: String,
+        on: bool,
+    },
+    BtRemove {
+        adapter: String,
+        device: String,
+    },
     // Default applications
     MimeDefault {
         role: usize,
@@ -100,9 +131,40 @@ impl Op {
         match self.clone() {
             Op::AudioMute { id, .. } => Op::AudioMute { id, on },
             Op::Airplane { .. } => Op::Airplane { on },
+            Op::BtPower { adapter, .. } => Op::BtPower { adapter, on },
+            Op::BtDiscoverable { adapter, .. } => Op::BtDiscoverable { adapter, on },
+            Op::BtTrust { device, .. } => Op::BtTrust { device, on },
             Op::OutEnabled { head, .. } => Op::OutEnabled { head, on },
             other => other,
         }
+    }
+
+    /// Runs on the D-Bus worker (NetworkManager, power-profiles-daemon,
+    /// BlueZ).
+    pub fn is_bus(&self) -> bool {
+        matches!(
+            self,
+            Op::Airplane { .. }
+                | Op::WifiScan
+                | Op::WifiConnect { .. }
+                | Op::WifiDisconnect { .. }
+                | Op::WifiForget { .. }
+                | Op::Profile(_)
+        ) || self.is_bluetooth()
+    }
+
+    pub fn is_bluetooth(&self) -> bool {
+        matches!(
+            self,
+            Op::BtPower { .. }
+                | Op::BtDiscoverable { .. }
+                | Op::BtScan { .. }
+                | Op::BtPair { .. }
+                | Op::BtConnect { .. }
+                | Op::BtDisconnect { .. }
+                | Op::BtTrust { .. }
+                | Op::BtRemove { .. }
+        )
     }
 
     /// Edits of the Displays draft change no widgets that need rebuilding
@@ -142,6 +204,9 @@ pub enum Update {
     /// `None`: no battery.
     Battery(Option<Battery>),
     Mime(Result<MimeState, String>),
+    Bt(Result<BtState, String>),
+    /// The Bluetooth pairing agent has something for the user.
+    BtAgent(AgentEvent),
     Outputs(Result<Vec<Head>, String>),
     OutputsApplied {
         token: u64,

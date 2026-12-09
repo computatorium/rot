@@ -33,6 +33,15 @@ impl SecretField {
         }
     }
 
+    /// A visible field (a Bluetooth PIN or passkey is typed on another
+    /// device too).
+    pub fn plain(shared: Shared, placeholder: &str) -> SecretField {
+        SecretField {
+            inner: TextInput::new().placeholder(placeholder),
+            shared,
+        }
+    }
+
     fn mirror(&self) {
         if let Ok(mut s) = self.shared.lock() {
             rot_ui::wipe(std::mem::replace(&mut *s, self.inner.text().to_string()));
@@ -86,4 +95,27 @@ pub fn dialog(ssid: &str, shared: Shared) -> DialogSpec {
     )
     .button(DialogButton::new(CANCEL, "Cancel", ButtonRole::Cancel))
     .button(DialogButton::new(CONNECT, "Connect", ButtonRole::Primary))
+}
+
+/// A dialog that asks for a short code (Bluetooth PIN or passkey).
+pub fn code_dialog(
+    title: &str,
+    text: String,
+    placeholder: &'static str,
+    shared: Shared,
+) -> DialogSpec {
+    DialogSpec::new(
+        title,
+        DialogBody::Custom(Box::new(move |ui, body| {
+            ui.add(body, Label::new(text).wrap(), Layout::default());
+            let f = ui.add(
+                body,
+                SecretField::plain(shared, placeholder),
+                Layout::default(),
+            );
+            ui.set_focus(Some(f.id()));
+        })),
+    )
+    .button(DialogButton::new(CANCEL, "Cancel", ButtonRole::Cancel))
+    .button(DialogButton::new(CONNECT, "Pair", ButtonRole::Primary))
 }
