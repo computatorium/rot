@@ -178,6 +178,44 @@ def cmd_repo(args: argparse.Namespace) -> None:
         print(f"clients: pacman-key --add rot.asc && pacman-key --lsign-key {key}")
 
 
+# ── publish (GitHub Releases) ───────────────────────────────────────────────
+
+def cmd_publish(args: argparse.Namespace) -> None:
+    """Upload target/repo/<arch>/ to the GitHub release `repo-<arch>`.
+
+    pacman reads `Server = …/releases/download/repo-$arch`; GitHub serves
+    assets through redirects pacman follows. Release assets cannot be
+    symlinks, so the repo-add links (rot.db -> rot.db.tar.gz, …) are
+    uploaded as real files under the link names. This publishes: run it
+    only when you mean to.
+    """
+    require_unprivileged()
+    repo_root = TARGET / "repo"
+    arches = sorted(d.name for d in repo_root.iterdir() if d.is_dir()) if repo_root.is_dir() else []
+    if not arches:
+        die("no signed repository: run `ci/rot-dev.py repo --key <fingerprint>` first")
+    for arch in arches:
+        d = repo_root / arch
+        if not (d / "rot.db.tar.gz.sig").is_file():
+            die(f"{d} is not signed (rot.db.tar.gz.sig missing)")
+        tag = f"repo-{arch}"
+        staging = TARGET / "publish" / arch
+        remove_tree(staging)
+        staging.mkdir(parents=True)
+        for f in sorted(d.iterdir()):
+            if ":" in f.name:
+                die(f"{f.name}: GitHub release assets cannot contain ':' (package epoch)")
+            shutil.copyfile(f.resolve(), staging / f.name)  # resolves repo-add symlinks
+        exists = subprocess.run(["gh", "release", "view", tag], cwd=ROOT, capture_output=True).returncode == 0
+        if not exists:
+            run(["gh", "release", "create", tag, "--title", f"Rot repository ({arch})",
+                 "--notes", "pacman repository; see docs. Assets are replaced on every publish.",
+                 "--latest=false"], cwd=ROOT)
+        run(["gh", "release", "upload", tag, "--clobber", *sorted(staging.iterdir())], cwd=ROOT)
+        print(f"published {tag}: {len(list(staging.iterdir()))} files")
+    print("then set `published = true` for the rot repository in arch/catalog.toml")
+
+
 # ── ISO ─────────────────────────────────────────────────────────────────────
 
 def cmd_iso(args: argparse.Namespace) -> None:
@@ -574,6 +612,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     p = sub.add_parser("repo", help="sign built packages into target/repo with a local GnuPG key")
     p.add_argument("--key", required=True, help="fingerprint of a secret key in your keyring")
     p.set_defaults(fn=cmd_repo)
+    p = sub.add_parser("publish", help="upload target/repo to GitHub releases repo-<arch> (publishes!)")
+    p.set_defaults(fn=cmd_publish)
     p = sub.add_parser("iso", help="build the live ISO (root; needs archiso)")
     p.add_argument("--out", help="output directory (default target/iso/out)")
     p.set_defaults(fn=cmd_iso)
