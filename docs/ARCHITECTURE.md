@@ -47,6 +47,7 @@ firmware extraction, FEX/muvm gaming).
 | `crates/rot-theme` | lib | semantic design tokens, palettes, Base16/24 import, outward theme rendering | serde, toml |
 | `crates/rot-layout` | lib | pure window-management core: geometry, layouts, trees, tags/workspaces, focus, rules, floating | std (serde optional) |
 | `apps/rot` | bin | `rot` CLI | rot-core, rot-sys, rot-storage, rot-theme |
+| `apps/rot-wm` | bin | Wayland compositor (`rot-wm`, `rot-wm msg`) | rot-core, rot-sys, rot-theme, rot-layout, smithay, calloop, tracing |
 | `arch/` | data | catalog, PKGBUILDs, profiles, archiso, pacman config | — |
 | `themes/` | data | outward theme templates (`*.in`), Base16/24 scheme collection | — |
 | `assets/` | data | branding, artwork | — |
@@ -182,11 +183,83 @@ behind the optional `serde` feature for config/IPC types).
   centred) go first. Patterns: `exact`, `prefix*`, `*suffix`,
   `*contains*`, `*`.
 
+## Compositor (`apps/rot-wm`)
+
+A thin Smithay shell around `rot-layout`: Smithay speaks the protocols and
+drives the hardware, `rot_layout::State` decides where every window goes.
+The compositor never computes layout itself.
+
+- **Smithay 0.7.0 from crates.io**, pinned `=0.7.0` (locked in
+  `Cargo.lock`): a release with everything this slice needs
+  (`DrmOutputManager`, ext-session-lock, cursor-shape, idle-notify), so no
+  git dependency. Default features off; no XWayland, Vulkan or pixman.
+- **One thread**, one calloop event loop (no async runtime): Wayland
+  clients, libinput, udev, the libseat session, DRM vblanks, timers,
+  signals (signalfd: SIGCHLD reaps, SIGHUP reloads, SIGTERM/SIGINT exit)
+  and the IPC socket are all loop sources.
+- **Data flow:** protocol event or action → `State` method → `apply()`:
+  `State::arrange()` becomes `Frame`s (`wm.rs`, unit-tested without a
+  display): border and client rectangles in physical pixels. `apply()`
+  sends configures (size, tiled/fullscreen/activated), positions windows
+  in the Smithay `Space` for hit-testing and output enter/leave, moves
+  keyboard focus to `State::focused()` (unless the lock, an exclusive
+  layer surface or a clicked on-demand layer surface has it), emits IPC
+  events and queues a redraw. A window enters `State` at its initial
+  commit, so the first configure already has its tiled size.
+- **Backends:** DRM/KMS (libseat session, VT switching, udev hotplug,
+  libinput, one GBM/EGL GLES renderer on the primary GPU, one
+  `DrmCompositor` per connector) by default; `--nested` runs in a winit
+  window with an `OutputDamageTracker`. Displays on secondary GPUs are
+  not driven yet. A failing connector, commit or frame is logged and
+  retried; it never ends the session.
+- **Rendering:** redraw only when something changed (commit, layout,
+  cursor); damage tracking (`DrmCompositor` uses Smithay's damage tracker
+  plus planes and direct scan-out) renders only changed regions, and an
+  empty frame is not submitted. Frame callbacks go to visible surfaces
+  after each frame. Order: cursor, overlay layer, top layer (below a
+  fullscreen window), windows by `z`, bottom and background layers, solid
+  `background` token. Borders: `border_width` logical px snapped to whole
+  physical px, a 1 px `bevel_light`/`bevel_dark` raised edge outside a
+  ring of `focused` (accent) / `unfocused` / `urgent`; no radius, no
+  shadow. Decorations are always server-side (chromeless).
+- **Session lock** (ext-session-lock-v1): while locked only lock surfaces
+  and black are rendered, bindings and IPC actions are refused (VT
+  switching still works). The lock is confirmed after every output showed
+  a locked frame. If the locker dies the session stays locked and blank;
+  a new locker may take over. Only the current locker's own unlock is
+  honoured.
+- **Configuration** `wm.toml` (`rot_core::config::component_from_layers`):
+  compiled-in defaults (`apps/rot-wm/data/wm.toml`, installed as
+  `/usr/share/rot/wm.toml`) < `/etc/rot/wm.toml` < `~/.config/rot/wm.toml`.
+  `[general]`, `[input.keyboard]`, `[input.pointer]`, `[[output]]`,
+  `[[rule]]` (rot-layout `Rule`), `[bindings]` (combo → action string;
+  `"none"` unbinds). Actions are one typed enum shared by bindings and
+  IPC. Reload on the `reload` action or SIGHUP; an invalid file keeps the
+  last good config and logs every problem with its key. Colours come from
+  `rot.toml [appearance]` through `rot-theme` (built-in `rot` palette as
+  fallback). The tag count is fixed per session.
+- **IPC:** `$XDG_RUNTIME_DIR/rot-wm-$WAYLAND_DISPLAY.sock` (0600, peer uid
+  checked with `SO_PEERCRED`), newline-delimited JSON with `"v": 1`, 64 KiB
+  message limit, 1 MiB bounded outgoing queue per client (slow
+  subscribers are dropped, never waited for). Requests: `version`,
+  `outputs`, `windows`, `tags`, `action`, `subscribe` (`focus`, `window`,
+  `tags`, `outputs`). `rot-wm msg` is the client.
+- **Session:** `/usr/share/wayland-sessions/rot.desktop` (`Exec=rot-wm`).
+  Children get `WAYLAND_DISPLAY`, `XDG_CURRENT_DESKTOP=rot`,
+  `XDG_SESSION_TYPE=wayland`, `ROT_WM_SOCK`; on DRM the same variables are
+  imported into the systemd user manager and D-Bus activation. Programs
+  are resolved to an absolute path and started with an argument vector,
+  never a shell, in their own session with a clean signal mask. Exception
+  to the `rot_sys::process::Cmd` rule: `Cmd` has no detached spawn, so
+  `rot-wm` uses `std::process::Command` directly with the same rules
+  (absolute path, argv); move it to `Cmd` once `rot-sys` offers one.
+
 ## Packages
 
 Split Arch packages from one `PKGBUILD` in `arch/pkgbuilds/rot`:
 `rot-cli` (the `rot` binary; no GUI deps), `rot-data` (catalog, templates,
-palettes), `rot-branding` (logos, artwork). Profiles are not
+palettes), `rot-branding` (logos, artwork), `rot-wm` (compositor, its
+example config and the `rot` Wayland session). Profiles are not
 metapackages: `rot catalog resolve <profile>` produces the package list
 for pacstrap/the installer, so every package stays individually removable.
 Installing themes never pulls the compositor; removing Rot packages
@@ -209,4 +282,5 @@ hardware-verified → release-ready. Only claim what is recorded here.
 | update timer, snapshots | not started | config keys removed until implemented |
 | rot-theme | unit-tested | Rgba/WCAG, palettes (`rot`, `rot-contrast`), Base16/24 import (all 386 schemes meet contrast minimums; 11 with a non-subtle base01 get a derived surface), template renderer, all `themes/templates/*.in` render |
 | rot-storage | unit-tested | planning, digests, revalidation, step generation, executor control flow and receipts tested against fixture lsblk JSON with a recording runner; `discover`/inspections and the generated commands have never run on real disks; executor not independently reviewed (not release-ready) |
-| rot-layout | unit-tested | geometry + snapping (all 12 layout variants × n 1..12 × scales 1–3 fill exactly), manual trees, tag/output/focus state, rules, floating placement; not yet driven by a compositor |
+| rot-layout | unit-tested | geometry + snapping (all 12 layout variants × n 1..12 × scales 1–3 fill exactly), manual trees, tag/output/focus state, rules, floating placement; driven by rot-wm (compiled, not yet runtime-tested) |
+| rot-wm | compiled, unit-tested | first slice: DRM/KMS + nested backends, xdg-shell, layer-shell, session lock, IPC, config; tests cover action/key parsing, config defaults and errors, IPC framing and version, map → State → frames, border geometry. Never run yet (no runtime test on any machine); PKGBUILD split package written, not yet built with makepkg. Not in the catalog until a VM test shows a usable session |

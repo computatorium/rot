@@ -1,0 +1,48 @@
+[package]
+name = "rot-wm"
+description = "Rot's Wayland compositor: a thin Smithay shell around rot-layout"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "rot-wm"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+libc.workspace = true
+rot-core.workspace = true
+rot-layout = { workspace = true, features = ["serde"] }
+rot-sys.workspace = true
+rot-theme.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt", "ansi", "std"] }
+xcursor = "0.3"
+calloop = { version = "0.14", features = ["signals"] }
+
+[dependencies.smithay]
+version = "=0.7.0"
+default-features = false
+features = [
+    "backend_drm",
+    "backend_gbm",
+    "backend_egl",
+    "backend_libinput",
+    "backend_session_libseat",
+    "backend_udev",
+    "backend_winit",
+    "desktop",
+    "renderer_gl",
+    "wayland_frontend",
+]
+
+[lints]
+workspace = true

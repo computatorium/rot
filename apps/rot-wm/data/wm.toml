@@ -1,0 +1,127 @@
+# rot-wm defaults.
+#
+# This file is compiled into rot-wm as its lowest configuration layer and
+# installed as /usr/share/rot/wm.toml for reference. Do not edit it; put
+# overrides in /etc/rot/wm.toml (machine) or ~/.config/rot/wm.toml (user).
+# Tables merge key by key (a user file only needs the keys it changes);
+# arrays ([[output]], [[rule]], tags, cycle_layouts) replace the default.
+#
+# Reload with Super+Shift+c, `rot-wm msg reload` or SIGHUP. An invalid file
+# keeps the last good configuration and logs where the problem is.
+schema = 1
+
+[general]
+# Gaps between windows and around the edge, logical px.
+gaps_inner = 3
+gaps_outer = 3
+# No gaps when a single window is shown.
+smart_gaps = true
+# Window border, logical px (snapped to whole physical pixels).
+border_width = 2
+# Tag (workspace) names; their count is the number of tags (1..=32).
+tags = ["1", "2", "3", "4", "5", "6", "7", "8", "9"]
+# Layout of every tag unless tag_layouts names another.
+# tile, tile_right, tile_top, tile_bottom, centered_master, grid, columns,
+# rows, monocle, dwindle, spiral, deck, tree
+layout = "tile"
+# Per-tag layout by 1-based tag number, e.g. { 9 = "monocle" }.
+tag_layouts = {}
+master_ratio = 0.55
+master_count = 1
+# Layouts visited by `cycle_layout`.
+cycle_layouts = ["tile", "monocle", "grid", "dwindle"]
+
+[input.keyboard]
+# xkb names; see xkeyboard-config(7).
+rules = ""
+model = ""
+layout = "us"
+variant = ""
+options = ""
+# Key repeat: characters per second, delay in ms.
+repeat_rate = 25
+repeat_delay = 600
+
+[input.pointer]
+# -1.0 (slowest) .. 1.0 (fastest).
+accel_speed = 0.0
+# "adaptive" or "flat".
+accel_profile = "adaptive"
+natural_scroll = false
+# Tap-to-click on touchpads.
+tap = true
+left_handed = false
+
+# Outputs are configured by connector name; unlisted outputs use their
+# preferred mode, scale 1 and are placed left to right.
+#
+# [[output]]
+# name = "DP-1"
+# mode = "2560x1440@144"   # or "preferred"
+# scale = 1.25
+# position = [0, 0]        # logical px
+# transform = "normal"     # normal, 90, 180, 270, flipped, flipped-90, flipped-180, flipped-270
+
+# Window rules: all matching rules apply in order, later ones win. Dialogs,
+# utility windows and transients float centred by default.
+#
+# [[rule]]
+# match = { app_id = "pavucontrol" }
+# actions = { floating = true, size = [800, 600] }
+#
+# [[rule]]
+# match = { app_id = "firefox*" }
+# actions = { tags = 2 }        # tag bitmask: 1 = tag 1, 2 = tag 2, 4 = tag 3
+
+# Key combination -> action. Modifiers: Super, Ctrl, Alt, Shift; keys are
+# xkb keysym names. "none" removes a default binding.
+[bindings]
+"Super+Return" = "spawn foot"
+"Super+d" = "spawn fuzzel"
+"Super+Shift+q" = "close"
+"Super+j" = "focus next"
+"Super+k" = "focus prev"
+"Super+h" = "master_ratio -0.05"
+"Super+l" = "master_ratio +0.05"
+"Super+i" = "inc_master 1"
+"Super+o" = "inc_master -1"
+"Super+Shift+Return" = "swap_master"
+"Super+space" = "cycle_layout"
+"Super+Shift+space" = "toggle_floating"
+"Super+f" = "toggle_fullscreen"
+"Super+minus" = "scratchpad_toggle default"
+"Super+Shift+minus" = "scratchpad_move default"
+"Super+Tab" = "view_previous"
+"Super+comma" = "focus_output prev"
+"Super+period" = "focus_output next"
+"Super+Shift+comma" = "move_to_output prev"
+"Super+Shift+period" = "move_to_output next"
+"Super+Shift+c" = "reload"
+"Super+Shift+e" = "exit"
+"Super+1" = "view 1"
+"Super+2" = "view 2"
+"Super+3" = "view 3"
+"Super+4" = "view 4"
+"Super+5" = "view 5"
+"Super+6" = "view 6"
+"Super+7" = "view 7"
+"Super+8" = "view 8"
+"Super+9" = "view 9"
+"Super+Shift+1" = "move_to_tag 1"
+"Super+Shift+2" = "move_to_tag 2"
+"Super+Shift+3" = "move_to_tag 3"
+"Super+Shift+4" = "move_to_tag 4"
+"Super+Shift+5" = "move_to_tag 5"
+"Super+Shift+6" = "move_to_tag 6"
+"Super+Shift+7" = "move_to_tag 7"
+"Super+Shift+8" = "move_to_tag 8"
+"Super+Shift+9" = "move_to_tag 9"
+"Super+Ctrl+1" = "toggle_view 1"
+"Super+Ctrl+2" = "toggle_view 2"
+"Super+Ctrl+3" = "toggle_view 3"
+"Super+Ctrl+4" = "toggle_view 4"
+"Super+Ctrl+5" = "toggle_view 5"
+"Super+Ctrl+6" = "toggle_view 6"
+"Super+Ctrl+7" = "toggle_view 7"
+"Super+Ctrl+8" = "toggle_view 8"
+"Super+Ctrl+9" = "toggle_view 9"
