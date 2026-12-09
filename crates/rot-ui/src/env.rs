@@ -82,7 +82,7 @@ pub struct Env {
 
 impl Env {
     fn new(tokens: &Tokens) -> Env {
-        stats::count(Stat::TextSystems);
+        // TextSystem::new counts Stat::TextSystems itself.
         Env {
             text: RefCell::new(TextSystem::new()),
             theme: RefCell::new(Theme::from_tokens(tokens)),
