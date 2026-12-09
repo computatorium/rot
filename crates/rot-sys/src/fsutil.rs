@@ -7,9 +7,26 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
-/// Write a file atomically (temporary file in the same directory, fsync,
-/// rename). Creates parent directories.
+/// Write a file atomically: a fresh temporary file in the same directory
+/// (created exclusively, never following symlinks), fsync, rename, fsync
+/// the directory. Creates parent directories.
+///
+/// If `path` is a symlink (e.g. managed by a dotfile tool) the link is kept
+/// and its target is replaced. An existing file keeps its permissions;
+/// `mode` applies to new files.
 pub fn atomic_write(path: &Path, contents: &[u8], mode: u32) -> Result<()> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    let path = match fs::symlink_metadata(path) {
+        Ok(m) if m.file_type().is_symlink() => {
+            let target = fs::read_link(path)?;
+            let base = path.parent().unwrap_or(Path::new("/"));
+            base.join(target)
+        }
+        _ => path.to_path_buf(),
+    };
+    let mode = fs::metadata(&path).map_or(mode, |m| m.permissions().mode() & 0o7777);
     let dir = path
         .parent()
         .ok_or_else(|| anyhow::anyhow!("{} has no parent directory", path.display()))?;
@@ -18,20 +35,32 @@ pub fn atomic_write(path: &Path, contents: &[u8], mode: u32) -> Result<()> {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let tmp: PathBuf = dir.join(format!(".{name}.tmp-{}", std::process::id()));
-    {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos());
+    let tmp: PathBuf = dir.join(format!(
+        ".{name}.tmp-{}-{}-{nanos:x}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    let result = (|| -> Result<()> {
         let mut f = OpenOptions::new()
             .write(true)
-            .create(true)
-            .truncate(true)
+            .create_new(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
             .mode(mode)
             .open(&tmp)
             .with_context(|| format!("creating {}", tmp.display()))?;
         f.write_all(contents)?;
+        // The umask may have narrowed the creation mode.
+        f.set_permissions(fs::Permissions::from_mode(mode))?;
         f.sync_all()?;
+        fs::rename(&tmp, &path).with_context(|| format!("replacing {}", path.display()))
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
     }
-    fs::set_permissions(&tmp, fs::Permissions::from_mode(mode))?;
-    fs::rename(&tmp, path).with_context(|| format!("replacing {}", path.display()))?;
+    result?;
     if let Ok(d) = File::open(dir) {
         let _ = d.sync_all();
     }
@@ -91,4 +120,38 @@ pub fn free_bytes(path: &Path) -> Result<u64> {
     }
     // Both fields are u64 on Rot's 64-bit targets (x86_64, aarch64).
     Ok(st.f_bavail.saturating_mul(st.f_frsize))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn atomic_write_keeps_links_and_modes() {
+        let d = std::env::temp_dir().join(format!("rot-sys-aw-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        let real = d.join("real.toml");
+        let link = d.join("link.toml");
+        atomic_write(&real, b"a", 0o600).unwrap();
+        std::os::unix::fs::symlink("real.toml", &link).unwrap();
+        atomic_write(&link, b"b", 0o644).unwrap();
+        assert!(
+            fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(fs::read(&real).unwrap(), b"b");
+        assert_eq!(
+            fs::metadata(&real).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(
+            fs::read_dir(&d).unwrap().count(),
+            2,
+            "no temporary files left"
+        );
+        fs::remove_dir_all(&d).unwrap();
+    }
 }

@@ -19,7 +19,10 @@ fn is_executable(path: &Path) -> bool {
 }
 
 fn search(dirs: &OsStr, name: &str) -> Option<PathBuf> {
+    // Relative entries (".", "") would let the working directory supply
+    // programs that may then run with sudo.
     env::split_paths(dirs)
+        .filter(|d| d.is_absolute())
         .map(|d| d.join(name))
         .find(|p| is_executable(p))
 }
@@ -28,6 +31,9 @@ fn search(dirs: &OsStr, name: &str) -> Option<PathBuf> {
 /// Absolute paths are returned unchanged if executable.
 pub fn find(name: &str) -> Option<PathBuf> {
     let p = Path::new(name);
+    if name.contains('/') && !p.is_absolute() {
+        return None;
+    }
     if p.is_absolute() {
         return is_executable(p).then(|| p.to_path_buf());
     }

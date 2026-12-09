@@ -92,21 +92,27 @@ pub fn run(json: bool, cmd: ProfileCmd) -> Result<()> {
             let p = load_valid(&dir, &catalog)?;
             let d = diff(&p, &catalog)?;
             print_diff(&d);
-            let copies: Vec<&String> = p
-                .config
+            // Check every file before anything is installed or written.
+            let files = profile::config_files(&p, &dir)?;
+            let home = rot_sys::fsutil::xdg_config_home()?;
+            let src_root = dir.join("config");
+            let changed: Vec<&std::path::PathBuf> = files
                 .iter()
-                .filter(|c| dir.join("config").join(c).exists())
+                .filter(|f| {
+                    std::fs::read(src_root.join(f)).ok() != std::fs::read(home.join(f)).ok()
+                })
                 .collect();
-            if d.install.is_empty() && copies.is_empty() {
+            if d.install.is_empty() && changed.is_empty() {
                 println!("Nothing to apply.");
                 return Ok(());
             }
-            if !copies.is_empty() {
+            if !changed.is_empty() {
                 println!(
-                    "Configuration to copy into ~/.config (changed files are kept as *.rot-bak, never overwritten):"
+                    "Files to write in {} (existing ones are kept as *.rot-bak):",
+                    home.display()
                 );
-                for c in &copies {
-                    println!("  {c}");
+                for f in &changed {
+                    println!("  {}", f.display());
                 }
             }
             if !yes && !confirm("Apply this profile?")? {
@@ -115,9 +121,8 @@ pub fn run(json: bool, cmd: ProfileCmd) -> Result<()> {
             if !d.install.is_empty() {
                 Transaction::Install(d.install.iter().cloned().collect()).run(yes)?;
             }
-            let home = rot_sys::fsutil::xdg_config_home()?;
-            for c in copies {
-                copy_with_backup(&dir.join("config").join(c), &home.join(c))?;
+            for f in changed {
+                write_with_backup(&std::fs::read(src_root.join(f))?, &home.join(f))?;
             }
             if !d.install_aur.is_empty() {
                 eprintln!(
@@ -179,19 +184,10 @@ fn print_diff(d: &profile::Diff) {
     }
 }
 
-fn copy_with_backup(src: &std::path::Path, dst: &std::path::Path) -> Result<()> {
-    if src.is_dir() {
-        std::fs::create_dir_all(dst)?;
-        for e in std::fs::read_dir(src)?.flatten() {
-            copy_with_backup(&e.path(), &dst.join(e.file_name()))?;
-        }
-        return Ok(());
-    }
-    if dst.exists() {
-        if std::fs::read(src)? == std::fs::read(dst)? {
-            return Ok(());
-        }
-        // Never overwrite an earlier backup: pick the first free name.
+/// Write `contents` to `dst`, first moving any existing file or link to the
+/// first unused `*.rot-bak[.N]` name.
+fn write_with_backup(contents: &[u8], dst: &std::path::Path) -> Result<()> {
+    if std::fs::symlink_metadata(dst).is_ok() {
         let bak = (0..)
             .map(|i| {
                 let mut b = dst.as_os_str().to_owned();
@@ -206,6 +202,5 @@ fn copy_with_backup(src: &std::path::Path, dst: &std::path::Path) -> Result<()> 
             .expect("an unused backup name exists");
         std::fs::rename(dst, &bak)?;
     }
-    std::fs::copy(src, dst)?;
-    Ok(())
+    rot_sys::fsutil::atomic_write(dst, contents, 0o644)
 }

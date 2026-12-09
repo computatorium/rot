@@ -93,7 +93,8 @@ impl Profile {
         }
         for c in &self.config {
             let p = Path::new(c);
-            if p.is_absolute()
+            if c.trim().is_empty()
+                || p.is_absolute()
                 || p.components()
                     .any(|c| !matches!(c, std::path::Component::Normal(_)))
             {
@@ -178,6 +179,55 @@ impl Profile {
     }
 }
 
+/// Every regular file the profile would copy, relative to its `config/`
+/// directory. Refuses symlinks and special files anywhere in the tree, so
+/// nothing outside the profile can be read and nothing can hang.
+pub fn config_files(profile: &Profile, dir: &Path) -> Result<Vec<PathBuf>> {
+    fn walk(root: &Path, rel: &Path, out: &mut Vec<PathBuf>, depth: u32) -> Result<()> {
+        let p = root.join(rel);
+        let m =
+            std::fs::symlink_metadata(&p).with_context(|| format!("reading {}", p.display()))?;
+        if m.file_type().is_symlink() {
+            bail!(
+                "{} is a symbolic link; profiles may only contain regular files",
+                p.display()
+            );
+        } else if m.is_dir() {
+            if depth > 32 {
+                bail!("{} is nested too deeply", p.display());
+            }
+            let mut entries: Vec<_> = std::fs::read_dir(&p)?.collect::<std::io::Result<_>>()?;
+            entries.sort_by_key(|e| e.file_name());
+            for e in entries {
+                walk(root, &rel.join(e.file_name()), out, depth + 1)?;
+            }
+        } else if m.is_file() {
+            out.push(rel.to_path_buf());
+        } else {
+            bail!("{} is not a regular file", p.display());
+        }
+        Ok(())
+    }
+    let root = dir.join("config");
+    if let Ok(m) = std::fs::symlink_metadata(&root)
+        && m.file_type().is_symlink()
+    {
+        bail!("{} is a symbolic link", root.display());
+    }
+    let mut out = Vec::new();
+    for c in &profile.config {
+        if std::fs::symlink_metadata(root.join(c)).is_ok() {
+            walk(&root, Path::new(c), &mut out, 0)?;
+        }
+    }
+    Ok(out)
+}
+
+fn contains_private_key(path: &Path) -> bool {
+    std::fs::read(path)
+        .is_ok_and(|b| b.len() < 4 << 20 && b.windows(11).any(|w| w == b"PRIVATE KEY"))
+}
+
 fn copy_tree(src: &Path, dst: &Path, skipped: &mut Vec<PathBuf>) -> Result<()> {
     let meta = std::fs::symlink_metadata(src)?;
     if meta.file_type().is_symlink() {
@@ -189,7 +239,7 @@ fn copy_tree(src: &Path, dst: &Path, skipped: &mut Vec<PathBuf>) -> Result<()> {
             let e = e?;
             copy_tree(&e.path(), &dst.join(e.file_name()), skipped)?;
         }
-    } else if looks_secret(src) {
+    } else if looks_secret(src) || contains_private_key(src) {
         skipped.push(src.to_path_buf());
     } else if meta.is_file() {
         std::fs::copy(src, dst).with_context(|| format!("copying {}", src.display()))?;
@@ -287,6 +337,35 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(p.validate(&c).len(), 4);
+    }
+
+    #[test]
+    fn config_files_refuse_links_and_empty_entries() {
+        let c = Catalog::parse(BUILTIN).unwrap();
+        let p = Profile {
+            schema: SCHEMA,
+            name: "x".into(),
+            config: set(&[""]),
+            ..Default::default()
+        };
+        assert_eq!(p.validate(&c).len(), 1);
+        let d = std::env::temp_dir().join(format!("rot-profile-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("config/rot/sub")).unwrap();
+        std::fs::write(d.join("config/rot/a.toml"), "x").unwrap();
+        std::fs::write(d.join("config/rot/sub/b"), "y").unwrap();
+        let p = Profile {
+            config: set(&["rot"]),
+            ..p
+        };
+        let files = config_files(&p, &d).unwrap();
+        assert_eq!(
+            files,
+            vec![PathBuf::from("rot/a.toml"), PathBuf::from("rot/sub/b")]
+        );
+        std::os::unix::fs::symlink("/etc/passwd", d.join("config/rot/leak")).unwrap();
+        assert!(config_files(&p, &d).is_err());
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
