@@ -182,6 +182,25 @@ behind the optional `serde` feature for config/IPC types).
   centred) go first. Patterns: `exact`, `prefix*`, `*suffix`,
   `*contains*`, `*`.
 
+## Native platform (`rot-text`, `rot-ui`)
+
+Decided stack — one implementation per concern, no overlapping stacks:
+
+| Concern | Choice | Why |
+|---|---|---|
+| Font discovery + fallback | `fontique` (Fontconfig backend) | honours the system Fontconfig configuration Rot generates |
+| Shaping, bidi, line breaking, layout | `parley` | HarfBuzz-compatible shaping (harfrust), ICU4X segmentation, reusable layout contexts |
+| Glyph rasterization | `swash` scaler (hinting, grayscale + subpixel) | hinting matters at 14 px on 1× panels; per-monitor subpixel policy |
+| 2D painting | `tiny-skia` into shared-memory buffers | no GPU requirement, small memory, damage-limited repaint |
+| Windows, input, layer surfaces | `smithay-client-toolkit` + `calloop` | Wayland-native, same event model as the compositor |
+| Accessibility | AccessKit → AT-SPI | standard Linux screen readers (Orca) |
+
+`rot-text` owns fonts, shaping, layout, glyph cache (bounded, atlas per
+scale) and rasterization. `rot-ui` owns the widget tree, layout, input,
+focus, styling (from `rot-theme` tokens) and drawing. GPU rendering is an
+optional later backend behind the same painter interface, added only when
+a measured workload needs it.
+
 ## Packages
 
 Split Arch packages from one `PKGBUILD` in `arch/pkgbuilds/rot`:
@@ -202,6 +221,7 @@ hardware-verified → release-ready. Only claim what is recorded here.
 |---|---|---|
 | rot-sys | compiled, smoke-run | salvaged from the NixOS-era crate; `hw` probes ran read-only on an x86_64 NVIDIA host |
 | rot-core | unit-tested | catalog + validation, layered config, pacman CLI integration (`--` before names), profiles |
+| independent review #1 | done | storage/CLI/rot-sys review: 1 critical (cloned-disk PARTUUIDs), 2 high, 1 medium, 5 low; CLI/rot-sys/profile fixes applied and VM-verified, storage fixes in progress |
 | rot (CLI) | packaged, VM-tested | installed with pacman -U in an x86_64 Arch VM: status, doctor, hardware, group add/remove, add, config set/reset/check, theme set/apply, profile export/diff/apply (backups verified), news; argv injection refused |
 | arch/catalog.toml | verified | 0 problems against Arch, ALARM, asahi-alarm, AUR (2026-12-08) |
 | rot-cli/rot-data/rot-branding | packaged, VM-tested | built with makepkg, installed and upgraded in the VM |
