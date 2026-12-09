@@ -30,6 +30,15 @@ master_ratio = 0.55
 master_count = 1
 # Layouts visited by `cycle_layout`.
 cycle_layouts = ["tile", "monocle", "grid", "dwindle"]
+# Fullscreen windows that ask for tearing (wp-tearing-control-v1, games)
+# may present without waiting for vblank.
+allow_tearing = false
+# Render this many ms before the next vblank instead of right after the
+# previous one (lower latency, less GPU headroom). 0 = off.
+render_delay_ms = 0
+# Power outputs off after this many idle seconds; any input wakes them.
+# 0 = never. Idle inhibitors (video players) keep outputs on.
+dpms_timeout = 0
 
 [input.keyboard]
 # xkb names; see xkeyboard-config(7).
@@ -52,6 +61,28 @@ natural_scroll = false
 tap = true
 left_handed = false
 
+[input.cursor]
+# XCursor theme and size, also exported to every client as
+# XCURSOR_THEME / XCURSOR_SIZE. A drawn arrow is used if the theme is
+# missing (install adwaita-cursors for the default).
+theme = "Adwaita"
+size = 24
+
+[input.gestures]
+# Horizontal touchpad swipe with this many fingers switches to the
+# previous/next tag; 0 = off.
+tag_swipe_fingers = 3
+# Only while Super is held; otherwise the swipe goes to the client.
+tag_swipe_super = true
+
+# Per-device keymaps, first match by libinput device name wins; the rest
+# use [input.keyboard].
+#
+# [[input.keyboard_device]]
+# name = "*Keychron*"
+# layout = "de"
+# variant = "nodeadkeys"
+
 # Outputs are configured by connector name; unlisted outputs use their
 # preferred mode, scale 1 and are placed left to right.
 #
@@ -61,6 +92,7 @@ left_handed = false
 # scale = 1.25
 # position = [0, 0]        # logical px
 # transform = "normal"     # normal, 90, 180, 270, flipped, flipped-90, flipped-180, flipped-270
+# vrr = "off"              # off, on, fullscreen (adaptive sync while a fullscreen window shows)
 
 # Window rules: all matching rules apply in order, later ones win. Dialogs,
 # utility windows and transients float centred by default.
@@ -72,6 +104,21 @@ left_handed = false
 # [[rule]]
 # match = { app_id = "firefox*" }
 # actions = { tags = 2 }        # tag bitmask: 1 = tag 1, 2 = tag 2, 4 = tag 3
+
+[autostart]
+# Started once after the session is up (after `rot theme apply`), each an
+# argument string like `spawn`: no shell; `~/` and ${VAR} are expanded.
+# e.g. ["waybar", "mako"]
+commands = []
+
+[xwayland]
+# Run X11 programs through XWayland (started with the session; DISPLAY
+# is exported to every client).
+enable = true
+# Client scale for X11 windows: 1 = X11 apps see logical pixels (blurry
+# when scaled on HiDPI outputs); 2 = sharp on 2x outputs, but X11 apps
+# must scale their UI themselves.
+scale = 1.0
 
 # Key combination -> action. Modifiers: Super, Ctrl, Alt, Shift; keys are
 # xkb keysym names. "none" removes a default binding.

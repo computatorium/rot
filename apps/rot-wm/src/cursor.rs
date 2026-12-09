@@ -1,6 +1,7 @@
 //! Themed cursor images for named cursors (cursor-shape-v1 and the
-//! default pointer). XCursor themes from `XCURSOR_THEME`/`XCURSOR_SIZE`
-//! (default theme, 24 px); a drawn arrow if no theme is installed.
+//! default pointer). The XCursor theme and size come from
+//! `[input.cursor]` (the same values are exported to clients as
+//! `XCURSOR_THEME`/`XCURSOR_SIZE`); a drawn arrow if no theme is installed.
 
 use std::collections::HashMap;
 
@@ -10,6 +11,9 @@ use smithay::input::pointer::CursorIcon;
 use smithay::utils::{Logical, Point, Transform};
 use tracing::warn;
 use xcursor::parser::{Image, parse_xcursor};
+
+/// RGBA pixels, size, hotspot.
+pub type CursorImage = (Vec<u8>, (u16, u16), (u16, u16));
 
 pub struct Cursors {
     theme: xcursor::CursorTheme,
@@ -45,13 +49,9 @@ fn fallbacks(icon: CursorIcon) -> &'static [&'static str] {
 }
 
 impl Cursors {
-    pub fn load() -> Cursors {
-        let theme_name = std::env::var("XCURSOR_THEME").unwrap_or_else(|_| "default".into());
-        let size = std::env::var("XCURSOR_SIZE")
-            .ok()
-            .and_then(|s| s.parse().ok())
-            .filter(|s| (8..=256).contains(s))
-            .unwrap_or(24);
+    pub fn load(theme_name: &str, size: u32) -> Cursors {
+        let theme_name = theme_name.to_string();
+        let size = size.clamp(8, 256);
         Cursors {
             theme: xcursor::CursorTheme::load(&theme_name),
             theme_name,
@@ -59,6 +59,25 @@ impl Cursors {
             cache: HashMap::new(),
             warned: false,
         }
+    }
+
+    /// The configured theme or size changed.
+    pub fn is(&self, theme: &str, size: u32) -> bool {
+        self.theme_name == theme && self.size == size
+    }
+
+    /// The default cursor image at scale 1 (XWayland's root cursor):
+    /// RGBA pixels, size, hotspot.
+    pub fn default_image(&self) -> Option<CursorImage> {
+        let imgs = self.images(CursorIcon::Default)?;
+        let img = imgs
+            .iter()
+            .min_by_key(|i| (i64::from(self.size) - i64::from(i.size)).abs())?;
+        Some((
+            img.pixels_rgba.clone(),
+            (img.width as u16, img.height as u16),
+            (img.xhot as u16, img.yhot as u16),
+        ))
     }
 
     fn images(&self, icon: CursorIcon) -> Option<Vec<Image>> {

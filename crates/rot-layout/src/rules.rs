@@ -80,6 +80,10 @@ pub enum WindowKind {
     Dialog,
     /// A utility/toolbox window.
     Utility,
+    /// A transient popup the client positions itself (X11 menus, tooltips
+    /// and notifications that are not override-redirect): floats where it
+    /// asked to be and never takes focus.
+    Popup,
 }
 
 /// The facts a rule matches against.
@@ -207,5 +211,16 @@ pub fn default_rules() -> Vec<Rule> {
             transient: Some(true),
             ..Default::default()
         }),
+        Rule {
+            matches: RuleMatch {
+                kind: Some(WindowKind::Popup),
+                ..Default::default()
+            },
+            actions: RuleActions {
+                floating: Some(true),
+                no_focus: Some(true),
+                ..Default::default()
+            },
+        },
     ]
 }

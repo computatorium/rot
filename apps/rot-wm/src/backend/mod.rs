@@ -19,8 +19,44 @@ use smithay::output::Output;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::utils::Transform;
 
-use crate::config::OutputTransform;
+use smithay::wayland::dmabuf::DmabufFeedback;
+
+use crate::config::{OutputTransform, VrrMode};
 use crate::state::{Core, Rot};
+
+/// dmabuf feedback of one output: the plain render tranche and one that
+/// prefers formats the output's planes can scan out directly.
+#[derive(Clone, Debug)]
+pub struct SurfaceFeedback {
+    pub render: DmabufFeedback,
+    pub scanout: DmabufFeedback,
+}
+
+/// Whether an output should run with adaptive sync this frame.
+pub fn want_vrr(mode: VrrMode, fullscreen_shown: bool) -> bool {
+    match mode {
+        VrrMode::Off => false,
+        VrrMode::On => true,
+        VrrMode::Fullscreen => fullscreen_shown,
+    }
+}
+
+/// Whether a frame may tear: the config allows it, a fullscreen window is
+/// on top of the output and that window asked for async presentation
+/// (wp-tearing-control-v1).
+pub fn tearing_allowed(allow: bool, fullscreen_shown: bool, hint_async: bool) -> bool {
+    allow && fullscreen_shown && hint_async
+}
+
+/// When to start the next frame after a vblank at `t0`: `render_delay`
+/// before the following vblank, never in the past (0 = immediately).
+pub fn render_at(refresh: Duration, render_delay: Duration) -> Duration {
+    if render_delay.is_zero() || render_delay >= refresh {
+        Duration::ZERO
+    } else {
+        refresh - render_delay
+    }
+}
 
 pub enum Backend {
     Udev(Box<udev::UdevData>),
@@ -67,26 +103,67 @@ pub fn transform(t: OutputTransform) -> Transform {
 
 /// Render one output with whichever backend is active.
 pub fn render(rot: &mut Rot, output: &Output) {
+    if rot.c.dpms_off {
+        return;
+    }
     match rot.backend {
         Backend::Udev(_) => udev::render(rot, output),
         Backend::Winit(_) => winit::render(rot, output),
     }
 }
 
-/// Apply `[[output]]` scale/transform/position (and mode on DRM) after a
-/// reload.
+/// Everything Rot sets on an output: from `[[output]]`, or a runtime
+/// change by an output-management client (until the next reload).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OutputSettings {
+    pub mode: Option<crate::config::ModeSpec>,
+    pub scale: f64,
+    pub transform: Transform,
+    pub position: Option<(i32, i32)>,
+    pub vrr: VrrMode,
+}
+
+impl Core {
+    /// Effective settings of the output named `name`.
+    pub fn output_settings(&self, name: &str) -> OutputSettings {
+        if let Some(s) = self.output_runtime.get(name) {
+            return *s;
+        }
+        let cfg = self.config.output(name);
+        OutputSettings {
+            mode: cfg.and_then(|(_, m)| *m),
+            scale: cfg.and_then(|(o, _)| o.scale).unwrap_or(1.0),
+            transform: cfg
+                .and_then(|(o, _)| o.transform)
+                .map(transform)
+                .unwrap_or(Transform::Normal),
+            position: cfg.and_then(|(o, _)| o.position),
+            vrr: cfg.and_then(|(o, _)| o.vrr).unwrap_or_default(),
+        }
+    }
+}
+
+/// Apply the effective settings (config or runtime) to an output.
 pub fn apply_output_config(rot: &mut Rot, output: &Output) {
-    let name = output.name();
-    let cfg = rot.c.config.output(&name).cloned();
-    let scale = cfg.as_ref().and_then(|(o, _)| o.scale).unwrap_or(1.0);
-    let t = cfg
-        .as_ref()
-        .and_then(|(o, _)| o.transform)
-        .map(transform)
-        .unwrap_or(Transform::Normal);
-    let pos = cfg.as_ref().and_then(|(o, _)| o.position);
+    let s = rot.c.output_settings(&output.name());
+    if let Err(e) = apply_output_settings(rot, output, &s) {
+        tracing::warn!(output = %output.name(), "{e}");
+    }
+}
+
+/// Apply settings: mode first (DRM only), then scale, transform and
+/// position. Fails only if the mode could not be set.
+pub fn apply_output_settings(
+    rot: &mut Rot,
+    output: &Output,
+    s: &OutputSettings,
+) -> Result<(), String> {
+    let (scale, t, pos) = (s.scale, s.transform, s.position);
+    if let Some(e) = rot.c.outputs.iter_mut().find(|e| &e.output == output) {
+        e.vrr = s.vrr;
+    }
     if let Backend::Udev(_) = rot.backend {
-        udev::apply_mode(rot, output, cfg.as_ref().and_then(|(_, m)| *m));
+        udev::apply_mode(rot, output, s.mode)?;
     }
     let cur_scale = output.current_scale().fractional_scale();
     let cur_pos = rot
@@ -111,6 +188,21 @@ pub fn apply_output_config(rot: &mut Rot, output: &Output) {
             rot.c.space.map_output(output, p);
         }
         rot.output_changed(output);
+    }
+    Ok(())
+}
+
+/// Keyboard LEDs (caps/num/scroll lock) on every physical keyboard.
+pub fn set_leds(rot: &mut Rot, leds: smithay::input::keyboard::LedState) {
+    if let Backend::Udev(u) = &mut rot.backend {
+        u.set_leds(leds);
+    }
+}
+
+/// DPMS: power outputs off (blank, CRTC inactive) or back on.
+pub fn set_power(rot: &mut Rot, on: bool) {
+    if let Backend::Udev(_) = rot.backend {
+        udev::set_power(rot, on);
     }
 }
 
@@ -178,5 +270,38 @@ impl Rot {
     pub fn frame_finished(&mut self, output: &Output) {
         self.send_frames(output);
         self.frame_done(output);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vrr_policy() {
+        assert!(!want_vrr(VrrMode::Off, true));
+        assert!(want_vrr(VrrMode::On, false));
+        assert!(want_vrr(VrrMode::Fullscreen, true));
+        assert!(!want_vrr(VrrMode::Fullscreen, false));
+    }
+
+    #[test]
+    fn tearing_needs_config_fullscreen_and_the_client_hint() {
+        assert!(tearing_allowed(true, true, true));
+        assert!(!tearing_allowed(false, true, true));
+        assert!(!tearing_allowed(true, false, true));
+        assert!(!tearing_allowed(true, true, false));
+    }
+
+    #[test]
+    fn render_delay_schedules_before_the_next_vblank() {
+        let r = Duration::from_micros(16_667);
+        assert_eq!(render_at(r, Duration::ZERO), Duration::ZERO);
+        assert_eq!(
+            render_at(r, Duration::from_millis(4)),
+            Duration::from_micros(12_667)
+        );
+        // A delay longer than the frame means "render now".
+        assert_eq!(render_at(r, Duration::from_millis(20)), Duration::ZERO);
     }
 }

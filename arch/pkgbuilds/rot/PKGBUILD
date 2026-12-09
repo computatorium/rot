@@ -99,7 +99,11 @@ package_rot-wm() {
               'foot: terminal of the default Super+Return binding'
               'fuzzel: launcher of the default Super+d binding'
               'swaylock: screen locking (ext-session-lock-v1)'
-              'xdg-desktop-portal-wlr: screenshots and screencasts for portal clients')
+              'xdg-desktop-portal-wlr: screenshots and screencasts for portal clients'
+              'xorg-xwayland: X11 programs and games ([xwayland] enable)'
+              'adwaita-cursors: default cursor theme ([input.cursor] theme = "Adwaita")'
+              'rot-cli: rot theme apply at session start'
+              'grim: screenshots (wlr-screencopy)')
   cd "$pkgbase-$pkgver"
   install -Dm755 target/release/rot-wm -t "$pkgdir/usr/bin"
   install -Dm644 apps/rot-wm/data/wm.toml -t "$pkgdir/usr/share/rot"

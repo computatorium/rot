@@ -19,6 +19,8 @@ pub type Color = [f32; 4];
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Colors {
     pub background: Color,
+    /// Inactive tab/stack headers.
+    pub raised: Color,
     pub focused: Color,
     pub unfocused: Color,
     pub urgent: Color,
@@ -40,6 +42,7 @@ impl Colors {
         let r = &t.colors;
         Colors {
             background: c(r.background),
+            raised: c(r.raised),
             focused: c(r.focused),
             unfocused: c(r.unfocused),
             urgent: c(r.urgent),
@@ -109,5 +112,40 @@ mod tests {
         assert_eq!(c.background[3], 1.0);
         assert_ne!(c.focused, c.unfocused);
         assert_ne!(c.bevel_light, c.bevel_dark);
+        // Focus is the accent (muted cherry blossom #d8a0b4 in `rot` dark).
+        assert_eq!(
+            c.focused,
+            [
+                0xd8 as f32 / 255.0,
+                0xa0 as f32 / 255.0,
+                0xb4 as f32 / 255.0,
+                1.0
+            ]
+        );
+        // Clearly different from unfocused: at least 0.2 apart in some channel.
+        let d = c
+            .focused
+            .iter()
+            .zip(c.unfocused)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0, f32::max);
+        assert!(d > 0.2, "focused and unfocused too similar: {d}");
+    }
+
+    #[test]
+    fn appearance_accent_override_reaches_the_focused_border() {
+        let p = Palette::from_toml(BUILTIN_PALETTE).unwrap();
+        let o: Overrides = toml::from_str("accent = \"#3366cc\"").unwrap();
+        let t = Tokens::resolve_auto(&p, true, &o).unwrap();
+        let c = Colors::from_tokens(&t);
+        assert_eq!(
+            c.focused,
+            [
+                0x33 as f32 / 255.0,
+                0x66 as f32 / 255.0,
+                0xcc as f32 / 255.0,
+                1.0
+            ]
+        );
     }
 }

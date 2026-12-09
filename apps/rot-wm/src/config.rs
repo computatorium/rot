@@ -43,6 +43,36 @@ pub struct Config {
     #[serde(default)]
     pub rule: Vec<Rule>,
     pub bindings: BTreeMap<String, String>,
+    pub autostart: Autostart,
+    pub xwayland: Xwayland,
+}
+
+/// Programs started once after the session is up (argument strings,
+/// split like `spawn`; never a shell).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Autostart {
+    pub commands: Vec<String>,
+}
+
+/// XWayland: started eagerly once the Wayland socket exists, or not at all.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Xwayland {
+    pub enable: bool,
+    /// Client scale for X11 windows (X11 apps see `scale` × logical px).
+    pub scale: f64,
+}
+
+/// Variable refresh rate policy of an output.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VrrMode {
+    #[default]
+    Off,
+    On,
+    /// Only while a fullscreen window is shown on the output.
+    Fullscreen,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -58,6 +88,13 @@ pub struct General {
     pub master_ratio: f64,
     pub master_count: u32,
     pub cycle_layouts: Vec<LayoutName>,
+    /// Let fullscreen windows that ask for it (wp-tearing-control) tear.
+    pub allow_tearing: bool,
+    /// Start rendering this long before the next vblank (0 = right after
+    /// the previous one). Trades GPU headroom for input-to-photon latency.
+    pub render_delay_ms: u32,
+    /// Power outputs off after this many idle seconds (0 = never).
+    pub dpms_timeout: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -65,6 +102,45 @@ pub struct General {
 pub struct Input {
     pub keyboard: Keyboard,
     pub pointer: Pointer,
+    pub cursor: Cursor,
+    pub gestures: Gestures,
+    /// Per-device keymaps (first match by device name wins).
+    #[serde(default)]
+    pub keyboard_device: Vec<KeyboardDevice>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Cursor {
+    /// XCursor theme (exported as XCURSOR_THEME).
+    pub theme: String,
+    /// Logical size in px (exported as XCURSOR_SIZE).
+    pub size: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Gestures {
+    /// Horizontal touchpad swipe with this many fingers switches tags
+    /// (0 = off).
+    pub tag_swipe_fingers: u32,
+    /// Only while Super is held (otherwise the swipe goes to the client).
+    pub tag_swipe_super: bool,
+}
+
+/// A keymap for keyboards whose name matches `name` (rule pattern:
+/// `exact`, `prefix*`, `*suffix`, `*contains*`).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KeyboardDevice {
+    pub name: String,
+    #[serde(default)]
+    pub model: String,
+    pub layout: String,
+    #[serde(default)]
+    pub variant: String,
+    #[serde(default)]
+    pub options: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -131,6 +207,8 @@ pub struct OutputConfig {
     pub position: Option<(i32, i32)>,
     #[serde(default)]
     pub transform: Option<OutputTransform>,
+    #[serde(default)]
+    pub vrr: Option<VrrMode>,
 }
 
 /// A requested mode.
@@ -188,6 +266,8 @@ pub struct Validated {
     /// Layout per tag (index = tag).
     pub tag_layouts: Vec<LayoutMode>,
     pub outputs: Vec<(OutputConfig, Option<ModeSpec>)>,
+    /// `[autostart] commands` as argument vectors.
+    pub autostart: Vec<Vec<String>>,
 }
 
 impl Validated {
@@ -275,6 +355,57 @@ impl Config {
         if !(-1.0..=1.0).contains(&p.accel_speed) {
             errs.push("input.pointer.accel_speed: must be -1.0..=1.0".into());
         }
+        let cur = &self.input.cursor;
+        if !(8..=256).contains(&cur.size) {
+            errs.push(format!(
+                "input.cursor.size: must be 8..=256, got {}",
+                cur.size
+            ));
+        }
+        if cur.theme.trim().is_empty() || cur.theme.contains('/') {
+            errs.push(format!(
+                "input.cursor.theme: not a theme name: {:?}",
+                cur.theme
+            ));
+        }
+        let gf = self.input.gestures.tag_swipe_fingers;
+        if gf != 0 && !(3..=5).contains(&gf) {
+            errs.push(format!(
+                "input.gestures.tag_swipe_fingers: must be 0 (off) or 3..=5, got {gf}"
+            ));
+        }
+        for (i, d) in self.input.keyboard_device.iter().enumerate() {
+            if d.name.is_empty() {
+                errs.push(format!("input.keyboard_device[{i}].name: empty"));
+            }
+            if d.layout.is_empty() {
+                errs.push(format!("input.keyboard_device[{i}].layout: empty"));
+            }
+        }
+        if g.render_delay_ms > 50 {
+            errs.push(format!(
+                "general.render_delay_ms: must be 0..=50, got {}",
+                g.render_delay_ms
+            ));
+        }
+        if g.dpms_timeout != 0 && g.dpms_timeout < 10 {
+            errs.push(format!(
+                "general.dpms_timeout: must be 0 (never) or at least 10 s, got {}",
+                g.dpms_timeout
+            ));
+        }
+        let xs = self.xwayland.scale;
+        if !(1.0..=4.0).contains(&xs) {
+            errs.push(format!("xwayland.scale: must be 1..=4, got {xs}"));
+        }
+        let mut autostart = Vec::new();
+        for (i, c) in self.autostart.commands.iter().enumerate() {
+            match crate::action::split_words(c) {
+                Ok(v) if !v.is_empty() => autostart.push(v),
+                Ok(_) => errs.push(format!("autostart.commands[{i}]: empty command")),
+                Err(e) => errs.push(format!("autostart.commands[{i}]: {e}")),
+            }
+        }
 
         let mut outputs = Vec::new();
         for (i, o) in self.output.iter().enumerate() {
@@ -344,6 +475,7 @@ impl Config {
                 bindings,
                 tag_layouts,
                 outputs,
+                autostart,
             })
         } else {
             Err(errs)
@@ -401,7 +533,39 @@ impl Paths {
         }
         let v = from_layers(&layers)?;
         check_keymap(&v.raw.input.keyboard)?;
+        for d in &v.raw.input.keyboard_device {
+            check_keymap(&d.as_keyboard(&v.raw.input.keyboard))?;
+        }
         Ok(v)
+    }
+}
+
+impl KeyboardDevice {
+    /// The device keymap with repeat settings from `[input.keyboard]`.
+    pub fn as_keyboard(&self, base: &Keyboard) -> Keyboard {
+        Keyboard {
+            rules: base.rules.clone(),
+            model: self.model.clone(),
+            layout: self.layout.clone(),
+            variant: self.variant.clone(),
+            options: self.options.clone(),
+            ..base.clone()
+        }
+    }
+}
+
+impl Validated {
+    /// The keymap for a keyboard device name (`[[input.keyboard_device]]`,
+    /// else `[input.keyboard]`).
+    pub fn keymap_for(&self, device: &str) -> Keyboard {
+        let base = &self.raw.input.keyboard;
+        self.raw
+            .input
+            .keyboard_device
+            .iter()
+            .find(|d| rot_layout::Pattern::parse(&d.name).matches(device))
+            .map(|d| d.as_keyboard(base))
+            .unwrap_or_else(|| base.clone())
     }
 }
 
@@ -550,6 +714,59 @@ mod tests {
         assert_eq!(v.raw.rule[0].actions.size, Some((800.0, 600.0)));
         assert!(load("[[output]]\nname = \"X\"\nmode = \"big\"\n").is_err());
         assert!(load("[[output]]\nname = \"X\"\nscale = 0\n").is_err());
+    }
+
+    #[test]
+    fn new_sections_have_documented_defaults() {
+        let v = Validated::defaults();
+        let g = &v.raw.general;
+        assert!(!g.allow_tearing);
+        assert_eq!((g.render_delay_ms, g.dpms_timeout), (0, 0));
+        assert_eq!(v.raw.input.cursor.theme, "Adwaita");
+        assert_eq!(v.raw.input.cursor.size, 24);
+        assert_eq!(v.raw.input.gestures.tag_swipe_fingers, 3);
+        assert!(v.raw.xwayland.enable);
+        assert_eq!(v.raw.xwayland.scale, 1.0);
+        assert!(v.autostart.is_empty());
+    }
+
+    #[test]
+    fn output_vrr_and_power_settings_validate() {
+        let v = load("[[output]]\nname = \"DP-1\"\nvrr = \"fullscreen\"\n").unwrap();
+        assert_eq!(v.output("DP-1").unwrap().0.vrr, Some(VrrMode::Fullscreen));
+        assert!(load("[[output]]\nname = \"DP-1\"\nvrr = \"sometimes\"\n").is_err());
+        assert!(load("[general]\ndpms_timeout = 5\n").is_err());
+        assert!(load("[general]\ndpms_timeout = 600\n").is_ok());
+        assert!(load("[general]\nrender_delay_ms = 51\n").is_err());
+        assert!(load("[input.cursor]\nsize = 4\n").is_err());
+        assert!(load("[input.cursor]\ntheme = \"../x\"\n").is_err());
+        assert!(load("[input.gestures]\ntag_swipe_fingers = 2\n").is_err());
+        assert!(load("[xwayland]\nscale = 0.5\n").is_err());
+        let e = load("[autostart]\ncommands = [\"waybar\", \"'unterminated\"]\n").unwrap_err();
+        assert!(
+            e.iter().any(|m| m.contains("autostart.commands[1]")),
+            "{e:?}"
+        );
+        let v = load("[autostart]\ncommands = [\"waybar -s ~/.local/state/rot/waybar.css\"]\n")
+            .unwrap();
+        assert_eq!(v.autostart[0][0], "waybar");
+        assert_eq!(v.autostart[0].len(), 3);
+    }
+
+    #[test]
+    fn keyboard_devices_pick_their_keymap() {
+        let v = load(
+            "[[input.keyboard_device]]\nname = \"*Keychron*\"\nlayout = \"de\"\n\
+             variant = \"nodeadkeys\"\n",
+        )
+        .unwrap();
+        let k = v.keymap_for("Keychron K2 Keyboard");
+        assert_eq!(
+            (k.layout.as_str(), k.variant.as_str()),
+            ("de", "nodeadkeys")
+        );
+        assert_eq!(k.repeat_rate, 25);
+        assert_eq!(v.keymap_for("AT Translated Set 2 keyboard").layout, "us");
     }
 
     #[test]
