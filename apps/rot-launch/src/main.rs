@@ -15,6 +15,8 @@ use rot_ui::{
 };
 
 use crate::fuzzy::Candidate;
+use rot_core::config::Loaded;
+use rot_ui::standard::{self, Component};
 
 const USAGE: &str = "\
 Usage: rot-launch [--dmenu] [--prompt TEXT] [--rows N]
@@ -25,12 +27,13 @@ Find and start applications (desktop entries) by typing part of their name.
                   chosen line. Exit 1 if nothing was chosen.
   --prompt TEXT   Placeholder text of the search field.
   --rows N        Result rows shown at once (default from launch.toml).
+  --preferences [KEY]  Open the preferences, at KEY.
   --bench         Measure start-up without opening a window, then exit.
   -h, --help      Show this help.
 
 Keys: type to filter, Up/Down/Tab/Shift+Tab select, Right/Left show or hide an
 application's actions, Enter starts, Esc closes.
-Configuration: ~/.config/rot/launch.toml (see /usr/share/rot/launch.toml).";
+Every key is rebindable in the preferences or in ~/.config/rot/launch.toml [keys].";
 
 #[derive(Default)]
 struct Args {
@@ -38,11 +41,16 @@ struct Args {
     prompt: Option<String>,
     rows: Option<usize>,
     bench: bool,
+    preferences: Option<Option<String>>,
 }
 
 fn parse_args() -> Result<Args, String> {
-    let mut a = Args::default();
-    let mut it = std::env::args().skip(1);
+    let argv = standard::argv(std::env::args_os().skip(1));
+    let mut a = Args {
+        preferences: argv.preferences.clone(),
+        ..Args::default()
+    };
+    let mut it = argv.text().into_iter();
     while let Some(x) = it.next() {
         match x.as_str() {
             "--dmenu" => a.dmenu = true,
@@ -121,6 +129,7 @@ struct Launcher {
     expanded: Option<usize>,
     shown: Vec<Row>,
     dmenu: bool,
+    rows: usize,
     outcome: Rc<RefCell<Outcome>>,
 }
 
@@ -249,31 +258,30 @@ impl Launcher {
 
 impl App for Launcher {
     fn key(&mut self, ui: &mut Ui, k: &KeyPress) -> bool {
-        if k.mods.ctrl || k.mods.alt {
+        let page = self.rows as isize;
+        let sc = ui.shortcuts();
+        let (delta, wrap) = if sc.triggers("select_prev", k) {
+            (-1, k.key == Key::Tab)
+        } else if sc.triggers("select_next", k) {
+            (1, k.key == Key::Tab)
+        } else if sc.triggers("page_up", k) {
+            (-page, false)
+        } else if sc.triggers("page_down", k) {
+            (page, false)
+        } else if sc.triggers("accept", k) {
+            self.choose(ui, None);
+            return true;
+        } else if sc.triggers("actions_show", k) {
+            return !self.dmenu && self.caret_at_end(ui) && self.expand(ui, true);
+        } else if sc.triggers("actions_hide", k) {
+            return !self.dmenu && self.expand(ui, false);
+        } else {
             return false;
-        }
-        let page = 8;
-        let delta = match k.key {
-            Key::Up => -1,
-            Key::Down => 1,
-            Key::Tab if k.mods.shift => -1,
-            Key::Tab => 1,
-            Key::PageUp => -page,
-            Key::PageDown => page,
-            Key::Enter => {
-                self.choose(ui, None);
-                return true;
-            }
-            Key::Right if !self.dmenu && self.caret_at_end(ui) => {
-                return self.expand(ui, true);
-            }
-            Key::Left if !self.dmenu => return self.expand(ui, false),
-            _ => return false,
         };
         ui.update(self.list, |l| {
             let n = l.len() as isize;
             let before = l.value();
-            if n > 0 && k.key == Key::Tab {
+            if n > 0 && wrap {
                 let cur = before.unwrap_or(0) as isize;
                 l.set_value(Some(((cur + delta).rem_euclid(n)) as usize));
             } else {
@@ -295,73 +303,31 @@ impl App for Launcher {
     }
 }
 
-fn run(args: Args) -> Result<i32> {
-    let t0 = Instant::now();
+struct Assembled {
+    app: Launcher,
+    items: Rc<Vec<Item>>,
+    outcome: Rc<RefCell<Outcome>>,
+}
 
-    let (cfg, problem) = rot_ui::load_config(config::load, None);
-    if let Some(p) = problem {
-        rot_desktop::notify::problem(
-            "rot-launch",
-            "launch.toml is invalid; using the defaults",
-            &p,
-        );
-    }
-    let rows = args.rows.unwrap_or(cfg.launcher.rows);
-    let hist_path = history::path().ok();
-    let t_cfg = t0.elapsed();
-
+fn assemble(
+    ui: &mut Ui,
+    args: &Args,
+    loaded: Loaded<config::Config>,
+    component: &Component,
+    items: Vec<Item>,
+    hist: &history::History,
+) -> Assembled {
     let dmenu = args.dmenu;
-    let scan_hist = hist_path.clone();
-    let scan = std::thread::spawn(move || {
-        if dmenu {
-            let lines: Vec<String> = std::io::stdin()
-                .lock()
-                .lines()
-                .map_while(Result::ok)
-                .filter(|l| !l.is_empty())
-                .collect();
-            return (
-                lines
-                    .into_iter()
-                    .map(|l| Item {
-                        name: l,
-                        detail: None,
-                        entry: None,
-                    })
-                    .collect::<Vec<_>>(),
-                history::History::default(),
-            );
-        }
-        let files = rot_desktop::find_files(&rot_desktop::app_dirs());
-        let entries = rot_desktop::load_all(
-            files,
-            &rot_desktop::locale_keys(&rot_desktop::env_locale()),
-            &rot_desktop::current_desktops(),
-        );
-        let hist = scan_hist
-            .as_deref()
-            .map(history::History::load)
-            .unwrap_or_default();
-        let items = entries
-            .into_iter()
-            .map(|e| Item {
-                name: e.name.clone(),
-                detail: e.generic_name.clone(),
-                entry: Some(e),
-            })
-            .collect();
-        (items, hist)
-    });
-
-    let tokens = rot_ui::theme::load_tokens_or_builtin();
-    rot_ui::set_icon_resolver(|name, px| rot_desktop::icons::lookup(name, px, 1));
-    let mut ui = Ui::new(&tokens);
-    let t_ui = t0.elapsed();
-    let (items, hist) = scan
-        .join()
-        .map_err(|_| anyhow::anyhow!("reading desktop entries failed"))?;
-    let t_scan = t0.elapsed();
-
+    let cfg = loaded.value;
+    let rows = args.rows.unwrap_or(cfg.launcher.rows);
+    let tokens = ui.theme().tokens.clone();
+    let problems = [
+        standard::problem_line(&loaded.problems),
+        standard::problem_line(&component.bind(ui, &cfg.keys)),
+    ];
+    for p in problems.iter().flatten() {
+        rot_desktop::notify::problem("rot-launch", "launch.toml has problems", p);
+    }
     let root = ui.root();
     ui.set_layout(
         root,
@@ -441,61 +407,157 @@ fn run(args: Args) -> Result<i32> {
         expanded: None,
         shown: Vec::new(),
         dmenu,
+        rows,
         outcome: Rc::clone(&outcome),
     };
-    app.filter(&mut ui);
+    app.filter(ui);
+    Assembled {
+        app,
+        items,
+        outcome,
+    }
+}
 
+fn run(args: Args) -> Result<i32> {
+    let t0 = Instant::now();
+
+    let read = standard::Config::<config::Config>::start(config::SCHEMA, config::MIGRATIONS)?;
+    if let Some(focus) = args.preferences.clone() {
+        rot_ui::check_display()?;
+        rot_ui::run(read, |ui, _, component| {
+            (
+                WindowSpec::toplevel("Launcher preferences", "org.rot.Launch", 520, 420),
+                PrefsHost::build(ui, component, focus),
+            )
+        })?;
+        return Ok(0);
+    }
+    let hist_path = history::path().ok();
+
+    let dmenu = args.dmenu;
+    let scan_hist = hist_path.clone();
+    let scan = std::thread::spawn(move || {
+        if dmenu {
+            let lines: Vec<String> = std::io::stdin()
+                .lock()
+                .lines()
+                .map_while(Result::ok)
+                .filter(|l| !l.is_empty())
+                .collect();
+            return (
+                lines
+                    .into_iter()
+                    .map(|l| Item {
+                        name: l,
+                        detail: None,
+                        entry: None,
+                    })
+                    .collect::<Vec<_>>(),
+                history::History::default(),
+            );
+        }
+        let files = rot_desktop::find_files(&rot_desktop::app_dirs());
+        let entries = rot_desktop::load_all(
+            files,
+            &rot_desktop::locale_keys(&rot_desktop::env_locale()),
+            &rot_desktop::current_desktops(),
+        );
+        let hist = scan_hist
+            .as_deref()
+            .map(history::History::load)
+            .unwrap_or_default();
+        let items = entries
+            .into_iter()
+            .map(|e| Item {
+                name: e.name.clone(),
+                detail: e.generic_name.clone(),
+                entry: Some(e),
+            })
+            .collect();
+        (items, hist)
+    });
+
+    rot_ui::set_icon_resolver(|name, px| rot_desktop::icons::lookup(name, px, 1));
+    let dmenu = args.dmenu;
     if args.bench {
-        return bench(&mut ui, &items, t_cfg, t_ui, t_scan, t0);
+        let (loaded, component) = read.wait();
+        let t_cfg = t0.elapsed();
+        let tokens = rot_ui::theme::load_tokens_or_builtin();
+        let mut ui = Ui::new(&tokens);
+        let t_ui = t0.elapsed();
+        let (items, hist) = scan
+            .join()
+            .map_err(|_| anyhow::anyhow!("reading desktop entries failed"))?;
+        let t_scan = t0.elapsed();
+        let made = assemble(&mut ui, &args, loaded, &component, items, &hist);
+        return bench(&mut ui, &made.items, t_cfg, t_ui, t_scan, t0);
     }
     rot_ui::check_display()?;
-    let l = &cfg.launcher;
-    let spec = WindowSpec::layer(
-        "Run application",
-        LayerSpec {
-            namespace: "rot-launch".into(),
-            layer: Layer::Overlay,
-            anchor: rot_ui::Anchor {
-                top: true,
-                ..Default::default()
-            },
-            width: Extent::Output {
-                fraction: l.width_fraction,
-                min: l.min_width,
-                max: l.max_width,
-            },
-            height: Extent::Content { max: 4000 },
-            margin_top: Extent::Output {
-                fraction: 1.0 / 6.0,
-                min: 0,
-                max: 100_000,
-            },
-            margin_right: 0,
-            margin_bottom: 0,
-            margin_left: 0,
-            keyboard: KeyboardMode::Exclusive,
-            exclusive_zone: -1,
-            opaque: true,
-        },
-    );
     let typed = Rc::new(RefCell::new(String::new()));
-    rot_ui::run(
-        spec,
-        ui,
-        TrackText {
-            inner: app,
-            typed: Rc::clone(&typed),
-        },
-    )?;
+    let kept: Rc<RefCell<Option<Kept>>> = Rc::new(RefCell::new(None));
+    let (slot, typed_in) = (Rc::clone(&kept), Rc::clone(&typed));
+    rot_ui::run(read, |ui, loaded, component| {
+        let (items, hist) = scan.join().unwrap_or_default();
+        let l = loaded.value.launcher.clone();
+        let made = assemble(ui, &args, loaded, &component, items, &hist);
+        let spec = WindowSpec::layer(
+            "Run application",
+            LayerSpec {
+                namespace: "rot-launch".into(),
+                layer: Layer::Overlay,
+                anchor: rot_ui::Anchor {
+                    top: true,
+                    ..Default::default()
+                },
+                width: Extent::Output {
+                    fraction: l.width_fraction,
+                    min: l.min_width,
+                    max: l.max_width.max(l.min_width),
+                },
+                height: Extent::Content { max: 4000 },
+                margin_top: Extent::Output {
+                    fraction: 1.0 / 6.0,
+                    min: 0,
+                    max: 100_000,
+                },
+                margin_right: 0,
+                margin_bottom: 0,
+                margin_left: 0,
+                keyboard: KeyboardMode::Exclusive,
+                exclusive_zone: -1,
+                opaque: true,
+            },
+        );
+        *slot.borrow_mut() = Some(Kept {
+            items: made.items,
+            outcome: made.outcome,
+            hist,
+            history_size: l.history_size,
+        });
+        (
+            spec,
+            TrackText {
+                inner: made.app,
+                typed: typed_in,
+            },
+        )
+    })?;
 
-    let (chosen, action) = match *outcome.borrow() {
+    let Some(kept) = kept.borrow_mut().take() else {
+        return Ok(0);
+    };
+    let (chosen, action) = match *kept.outcome.borrow() {
         Outcome::Chosen(i) => (Some(i), None),
         Outcome::Action(i, a) => (Some(i), Some(a)),
         Outcome::None => (None, None),
     };
     if dmenu {
         let out = match chosen {
-            Some(i) => items.get(i).map(|it| it.name.clone()).unwrap_or_default(),
+            Some(i) => kept
+                .items
+                .get(i)
+                .map(|it| it.name.clone())
+                .unwrap_or_default(),
             None if !typed.borrow().is_empty() => typed.borrow().clone(),
             None => return Ok(1),
         };
@@ -504,7 +566,7 @@ fn run(args: Args) -> Result<i32> {
         return Ok(0);
     }
     let Some(i) = chosen else { return Ok(0) };
-    let Some(e) = items.get(i).and_then(|it| it.entry.as_ref()) else {
+    let Some(e) = kept.items.get(i).and_then(|it| it.entry.as_ref()) else {
         return Ok(0);
     };
     match action.and_then(|a| e.actions.get(a)) {
@@ -512,13 +574,48 @@ fn run(args: Args) -> Result<i32> {
         None => rot_desktop::launch::launch_entry(e, &[])?,
     }
     if let Some(p) = &hist_path {
-        let mut h = hist;
+        let mut h = kept.hist;
         h.bump(&e.id);
-        if let Err(err) = h.save(p, l.history_size) {
+        if let Err(err) = h.save(p, kept.history_size) {
             eprintln!("rot-launch: saving {}: {err:#}", p.display());
         }
     }
     Ok(0)
+}
+
+struct Kept {
+    items: Rc<Vec<Item>>,
+    outcome: Rc<RefCell<Outcome>>,
+    hist: history::History,
+    history_size: usize,
+}
+
+struct PrefsHost {
+    component: Component,
+    focus: Option<String>,
+}
+
+impl PrefsHost {
+    fn build(ui: &mut Ui, component: Component, focus: Option<String>) -> PrefsHost {
+        let root = ui.root();
+        ui.set_layout(root, Layout::column().pad(Space::Md));
+        PrefsHost { component, focus }
+    }
+}
+
+impl App for PrefsHost {
+    fn start(&mut self, ui: &mut Ui, _waker: rot_ui::Waker) {
+        if let Some(e) = self.component.open_preferences(ui, self.focus.as_deref()) {
+            eprintln!("rot-launch: {e}");
+            ui.quit();
+        }
+    }
+
+    fn event(&mut self, ui: &mut Ui, e: Event) {
+        if matches!(e, Event::DialogClosed(..) | Event::CloseRequested) {
+            ui.quit();
+        }
+    }
 }
 
 struct TrackText {

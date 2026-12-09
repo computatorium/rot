@@ -22,7 +22,6 @@ chardetng = "0.1"
 ec4rs = "1"
 encoding_rs = "0.8"
 ignore = "0.4"
-rot-base.workspace = true
 rot-core.workspace = true
 rot-desktop = { path = "../../crates/rot-desktop" }
 rot-sys.workspace = true

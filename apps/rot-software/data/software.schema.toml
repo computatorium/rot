@@ -1,0 +1,46 @@
+component = "software"
+schema = 1
+title = "Software"
+app = "rot-software"
+include = ["standard"]
+
+[[group]]
+id = "general"
+title = "General"
+
+[[key]]
+path = "software.view"
+group = "general"
+type = "choice"
+choices = [["groups", "Groups"], ["search", "Search"], ["installed", "Installed"], ["updates", "Updates"]]
+default = "groups"
+label = "Start view"
+help = "The view that opens first."
+
+[[command]]
+name = "view.groups"
+chord = "Ctrl+1"
+scope = "global"
+label = "Groups"
+menu = "View"
+
+[[command]]
+name = "view.search"
+chord = "Ctrl+2"
+scope = "global"
+label = "Search"
+menu = "View"
+
+[[command]]
+name = "view.installed"
+chord = "Ctrl+3"
+scope = "global"
+label = "Installed"
+menu = "View"
+
+[[command]]
+name = "view.updates"
+chord = "Ctrl+4"
+scope = "global"
+label = "Updates"
+menu = "View"

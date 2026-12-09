@@ -1,0 +1,157 @@
+component = "clock"
+schema = 1
+title = "Clock"
+app = "rot-clock"
+include = ["standard"]
+
+[[group]]
+id = "display"
+title = "Display"
+
+[[group]]
+id = "alarms"
+title = "Alarms"
+
+[[key]]
+path = "clock.page"
+group = "display"
+type = "choice"
+choices = [["world", "World"], ["alarms", "Alarms"], ["timers", "Timers"], ["stopwatch", "Stopwatch"]]
+default = "world"
+label = "Start page"
+help = "The page that opens first."
+
+[[key]]
+path = "clock.seconds"
+group = "display"
+type = "bool"
+default = false
+label = "Show seconds"
+help = "Show seconds on the world clocks."
+
+[[key]]
+path = "clock.format"
+group = "display"
+type = "choice"
+choices = [["locale", "As the language says"], ["24h", "24-hour"], ["12h", "12-hour"]]
+default = "locale"
+label = "Time format"
+help = "How times are written in every view."
+
+[[key]]
+path = "clock.sound"
+group = "alarms"
+type = "path"
+kind = "file"
+mime = ["audio/*"]
+default = "/usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga"
+label = "Ring sound"
+help = "The sound an alarm or timer plays while it rings."
+
+[[key]]
+path = "clock.ring_minutes"
+group = "alarms"
+type = "int"
+min = 1
+max = 60
+unit = "min"
+default = 5
+label = "Ring for"
+help = "How long an alarm rings before it stops by itself."
+
+[[key]]
+path = "clock.snooze_minutes"
+group = "alarms"
+type = "int"
+min = 1
+max = 60
+unit = "min"
+default = 10
+label = "Snooze for"
+help = "How long a snoozed alarm waits before it rings again."
+
+[[key]]
+path = "clock.wake_system"
+group = "alarms"
+type = "bool"
+default = false
+label = "Wake the computer"
+help = "Wake the computer from suspend for alarms. Needs a user manager that may set wake alarms."
+
+[[command]]
+name = "page.world"
+chord = "Ctrl+1"
+scope = "global"
+label = "World"
+menu = "View"
+
+[[command]]
+name = "page.alarms"
+chord = "Ctrl+2"
+scope = "global"
+label = "Alarms"
+menu = "View"
+
+[[command]]
+name = "page.timers"
+chord = "Ctrl+3"
+scope = "global"
+label = "Timers"
+menu = "View"
+
+[[command]]
+name = "page.stopwatch"
+chord = "Ctrl+4"
+scope = "global"
+label = "Stopwatch"
+menu = "View"
+
+[[command]]
+name = "new"
+chord = "Ctrl+N"
+scope = "global"
+label = "New"
+menu = "File"
+
+[[command]]
+name = "toggle"
+chord = "Ctrl+E"
+scope = "global"
+label = "Turn on or off"
+
+[[command]]
+name = "reset"
+chord = "Ctrl+R"
+scope = "global"
+label = "Reset"
+
+[[command]]
+name = "delete"
+chord = "Delete"
+scope = "focused"
+label = "Delete"
+menu = "Edit"
+
+[[command]]
+name = "start_stop"
+chord = "Space"
+scope = "focused"
+label = "Start or stop"
+
+[[command]]
+name = "lap"
+chord = "l"
+scope = "focused"
+label = "Lap"
+
+[[command]]
+name = "move_up"
+chord = "Alt+Up"
+scope = "focused"
+label = "Move up"
+
+[[command]]
+name = "move_down"
+chord = "Alt+Down"
+scope = "focused"
+label = "Move down"

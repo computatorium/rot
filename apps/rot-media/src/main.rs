@@ -13,7 +13,8 @@ mod player;
 mod video;
 
 use anyhow::Result;
-use rot_ui::{Ui, WindowSpec};
+use rot_ui::WindowSpec;
+use rot_ui::standard;
 
 pub const USAGE: &str = "\
 Usage: rot-media [FILE|URL|FOLDER]...
@@ -30,7 +31,8 @@ cycle subtitles and audio, Ctrl+O open, Ctrl+U open a URL, Ctrl+1..6 pages
 (rebindable in media.toml [keys]; see /usr/share/rot/media.toml).";
 
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let argv = standard::argv(std::env::args_os().skip(1));
+    let args = argv.text();
     if args.iter().any(|a| a == "-h" || a == "--help") {
         println!("{USAGE}");
         return;
@@ -39,23 +41,21 @@ fn main() {
         eprintln!("rot-media: unknown option {o:?}\n\n{USAGE}");
         std::process::exit(2);
     }
-    if let Err(e) = run(args) {
+    if let Err(e) = run(args, argv.preferences) {
         eprintln!("rot-media: {e:#}");
         std::process::exit(1);
     }
 }
 
-fn run(startup: Vec<String>) -> Result<()> {
-    let (cfg, problem) = rot_ui::load_config(config::load, None);
-    let tokens = rot_ui::theme::load_tokens_or_builtin();
+fn run(startup: Vec<String>, preferences: Option<Option<String>>) -> Result<()> {
+    let read = standard::Config::<config::Config>::start(config::SCHEMA, &[])?;
     rot_ui::set_icon_resolver(|name, px| rot_desktop::icons::lookup(name, px, 1));
-    let mut ui = Ui::new(&tokens);
-    let app = app::Media::build(&mut ui, cfg, problem, startup);
     rot_ui::check_display()?;
-    rot_ui::run(
-        WindowSpec::toplevel("Media", "org.rot.Media", 1000, 640),
-        ui,
-        app,
-    )?;
+    rot_ui::run(read, |ui, loaded, component| {
+        (
+            WindowSpec::toplevel("Media", "org.rot.Media", 1000, 640),
+            app::Media::build(ui, loaded, component, startup, preferences),
+        )
+    })?;
     Ok(())
 }

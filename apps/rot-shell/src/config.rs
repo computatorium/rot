@@ -1,23 +1,19 @@
-use anyhow::{Result, bail};
+use rot_core::config::Migrations;
 use serde::Deserialize;
 
-pub const COMPONENT: rot_core::config::LegacyComponent<'static> =
-    rot_core::config::LegacyComponent {
-        name: "shell",
-        schema: 2,
+pub const SCHEMA: &str = include_str!("../data/shell.schema.toml");
 
-        migrations: &[
-            |_| {},
-            |t| {
-                if let Some(tray) = t.get_mut("tray").and_then(|v| v.as_table_mut()) {
-                    tray.remove("icon_theme");
-                    if tray.is_empty() {
-                        t.remove("tray");
-                    }
-                }
-            },
-        ],
-    };
+pub const MIGRATIONS: Migrations<'static> = &[
+    |_| {},
+    |t| {
+        if let Some(tray) = t.get_mut("tray").and_then(|v| v.as_table_mut()) {
+            tray.remove("icon_theme");
+            if tray.is_empty() {
+                t.remove("tray");
+            }
+        }
+    },
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -42,7 +38,7 @@ pub struct Config {
     pub notifications: Notifications,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Bar {
     pub left: Vec<Module>,
@@ -50,22 +46,7 @@ pub struct Bar {
     pub right: Vec<Module>,
 }
 
-impl Default for Bar {
-    fn default() -> Self {
-        Bar {
-            left: vec![Module::Tags, Module::Title],
-            center: vec![Module::Clock],
-            right: vec![
-                Module::Tray,
-                Module::Volume,
-                Module::Network,
-                Module::Battery,
-            ],
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Clock {
     pub format: String,
@@ -93,45 +74,21 @@ impl WeekStart {
     }
 }
 
-impl Default for Clock {
-    fn default() -> Self {
-        Clock {
-            format: "%a %d %b  %H:%M".into(),
-            week_start: WeekStart::Monday,
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Battery {
     pub warning: u8,
     pub critical: u8,
 }
 
-impl Default for Battery {
-    fn default() -> Self {
-        Battery {
-            warning: 20,
-            critical: 10,
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Volume {
     pub step: u8,
     pub max: u16,
 }
 
-impl Default for Volume {
-    fn default() -> Self {
-        Volume { step: 2, max: 150 }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Notifications {
     pub max_visible: usize,
@@ -143,86 +100,30 @@ pub struct Notifications {
     pub history: usize,
 }
 
-impl Default for Notifications {
-    fn default() -> Self {
-        Notifications {
-            max_visible: 4,
-            width: 360,
-            output: "focused".into(),
-            timeout_low: 5,
-            timeout_normal: 8,
-            body_lines: 5,
-            history: 100,
-        }
-    }
-}
-
 impl Config {
-    pub fn validate(&self) -> Result<()> {
-        let mut seen = Vec::new();
+    pub fn reconcile(&mut self) -> Vec<String> {
+        let mut notes = Vec::new();
+        let mut seen: Vec<Module> = Vec::new();
         for (region, list) in [
-            ("left", &self.bar.left),
-            ("center", &self.bar.center),
-            ("right", &self.bar.right),
+            ("left", &mut self.bar.left),
+            ("center", &mut self.bar.center),
+            ("right", &mut self.bar.right),
         ] {
-            for m in list {
-                if seen.contains(m) {
-                    bail!("bar.{region}: module {m:?} is listed twice");
+            list.retain(|m| {
+                let fresh = !seen.contains(m);
+                if fresh {
+                    seen.push(*m);
+                } else {
+                    notes.push(format!("bar.{region}: module {m:?} is listed twice; dropped"));
                 }
-                seen.push(*m);
-            }
+                fresh
+            });
         }
-        let c = &self.clock.format;
-        if c.is_empty() || c.len() > 128 || c.contains('\0') {
-            bail!("clock.format: must be 1..=128 bytes without NUL");
+        let b = &mut self.battery;
+        if b.critical > b.warning {
+            notes.push("battery.critical: above battery.warning; lowered to it".into());
+            b.critical = b.warning;
         }
-        let b = &self.battery;
-        if b.critical > b.warning || b.warning > 100 {
-            bail!("battery: needs critical <= warning <= 100");
-        }
-        let v = &self.volume;
-        if !(1..=20).contains(&v.step) {
-            bail!("volume.step: {} is outside 1..=20", v.step);
-        }
-        if !(100..=200).contains(&v.max) {
-            bail!("volume.max: {} is outside 100..=200", v.max);
-        }
-        let n = &self.notifications;
-        if !(1..=10).contains(&n.max_visible) {
-            bail!(
-                "notifications.max_visible: {} is outside 1..=10",
-                n.max_visible
-            );
-        }
-        if !(200..=800).contains(&n.width) {
-            bail!("notifications.width: {} is outside 200..=800", n.width);
-        }
-        if n.output.is_empty() {
-            bail!("notifications.output: use \"focused\" or an output name");
-        }
-        for (k, t) in [
-            ("timeout_low", n.timeout_low),
-            ("timeout_normal", n.timeout_normal),
-        ] {
-            if !(1..=600).contains(&t) {
-                bail!("notifications.{k}: {t} is outside 1..=600 seconds");
-            }
-        }
-        if !(1..=20).contains(&n.body_lines) {
-            bail!(
-                "notifications.body_lines: {} is outside 1..=20",
-                n.body_lines
-            );
-        }
-        if n.history > 10_000 {
-            bail!("notifications.history: {} is above 10000", n.history);
-        }
-        Ok(())
+        notes
     }
-}
-
-pub fn load() -> Result<Config> {
-    let c: Config = rot_core::config::load_legacy_component(&COMPONENT)?;
-    c.validate()?;
-    Ok(c)
 }

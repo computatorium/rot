@@ -1,21 +1,18 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use rot_core::config::{LegacyComponent, legacy_component_from_layers};
-use rot_layout::{LayoutMode, LayoutParams, Rule};
+use rot_core::config::{Migrations, component_from_layers};
+use rot_core::schema::Schema;
+use rot_layout::{
+    LayoutMode, LayoutParams, Pattern, Position, Rule, RuleActions, RuleMatch, Tags, WindowKind,
+};
 use serde::Deserialize;
 
 use crate::action::{Action, KeyCombo, LayoutName};
 
-pub const DEFAULTS: &str = include_str!("../data/wm.toml");
+pub const SCHEMA: &str = include_str!("../data/wm.schema.toml");
 
-pub const SCHEMA: i64 = 2;
-
-const COMPONENT: LegacyComponent<'static> = LegacyComponent {
-    name: "wm",
-    schema: SCHEMA,
-    migrations: &[|_| {}, migrate_dpms_timeout],
-};
+pub const MIGRATIONS: Migrations<'static> = &[|_| {}, migrate_dpms_timeout];
 
 fn migrate_dpms_timeout(t: &mut toml::Table) {
     use toml::Value;
@@ -38,28 +35,28 @@ fn migrate_dpms_timeout(t: &mut toml::Table) {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub general: General,
     pub idle: Idle,
     pub input: Input,
     #[serde(default)]
-    pub output: Vec<OutputConfig>,
+    pub output: Vec<RawOutput>,
     #[serde(default)]
-    pub rule: Vec<Rule>,
+    pub rule: Vec<RawRule>,
     pub bindings: BTreeMap<String, String>,
     pub autostart: Autostart,
     pub xwayland: Xwayland,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Autostart {
     pub commands: Vec<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Xwayland {
     pub enable: bool,
@@ -77,7 +74,7 @@ pub enum VrrMode {
     Fullscreen,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct General {
     pub gaps_inner: f64,
@@ -96,7 +93,7 @@ pub struct General {
     pub render_delay_ms: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Idle {
     pub lock_after: u32,
@@ -108,7 +105,7 @@ pub struct Idle {
     pub lock_before_sleep: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Input {
     pub keyboard: Keyboard,
@@ -120,7 +117,7 @@ pub struct Input {
     pub keyboard_device: Vec<KeyboardDevice>,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Cursor {
     pub theme: String,
@@ -128,7 +125,7 @@ pub struct Cursor {
     pub size: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Gestures {
     pub tag_swipe_fingers: u32,
@@ -136,7 +133,7 @@ pub struct Gestures {
     pub tag_swipe_super: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct KeyboardDevice {
     pub name: String,
@@ -149,7 +146,7 @@ pub struct KeyboardDevice {
     pub options: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Keyboard {
     pub rules: String,
@@ -161,14 +158,15 @@ pub struct Keyboard {
     pub repeat_delay: i32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AccelProfile {
+    #[default]
     Adaptive,
     Flat,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Pointer {
     pub accel_speed: f64,
@@ -199,24 +197,124 @@ pub enum OutputTransform {
     Flipped270,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct RawOutput {
+    pub name: String,
+    pub enable: String,
+    pub mode: String,
+    pub scale: f64,
+    pub position: String,
+    pub transform: OutputTransform,
+    pub vrr: VrrMode,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct OutputConfig {
     pub name: String,
-
-    #[serde(default)]
     pub enable: Option<bool>,
-
-    #[serde(default)]
     pub mode: Option<String>,
-    #[serde(default)]
     pub scale: Option<f64>,
-    #[serde(default)]
     pub position: Option<(i32, i32)>,
-    #[serde(default)]
     pub transform: Option<OutputTransform>,
-    #[serde(default)]
     pub vrr: Option<VrrMode>,
+}
+
+fn tri(v: &str) -> Option<bool> {
+    match v {
+        "yes" => Some(true),
+        "no" => Some(false),
+        _ => None,
+    }
+}
+
+fn text(v: &str) -> Option<String> {
+    Some(v.to_string()).filter(|s| !s.is_empty())
+}
+
+fn position_pair(s: &str) -> Result<Option<(i32, i32)>, String> {
+    if s.is_empty() {
+        return Ok(None);
+    }
+    let bad = || format!("position: expected X,Y, got {s:?}");
+    let (x, y) = s.split_once(',').ok_or_else(bad)?;
+    let x = x.trim().parse::<i32>().map_err(|_| bad())?;
+    let y = y.trim().parse::<i32>().map_err(|_| bad())?;
+    Ok(Some((x, y)))
+}
+
+impl RawOutput {
+    fn typed(&self) -> Result<OutputConfig, String> {
+        Ok(OutputConfig {
+            name: self.name.clone(),
+            enable: tri(&self.enable),
+            mode: text(&self.mode),
+            scale: Some(self.scale).filter(|s| *s != 0.0),
+            position: position_pair(&self.position)?,
+            transform: Some(self.transform),
+            vrr: Some(self.vrr),
+        })
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct RawRule {
+    pub app_id: String,
+    pub title: String,
+    pub kind: String,
+    pub transient: String,
+    pub floating: String,
+    pub tags: u32,
+    pub output: String,
+    pub width: f64,
+    pub height: f64,
+    pub position: String,
+    pub fullscreen: String,
+    pub no_focus: String,
+    pub scratchpad: String,
+}
+
+impl RawRule {
+    fn typed(&self) -> Result<Rule, String> {
+        let kind = match self.kind.as_str() {
+            "normal" => Some(WindowKind::Normal),
+            "dialog" => Some(WindowKind::Dialog),
+            "utility" => Some(WindowKind::Utility),
+            "popup" => Some(WindowKind::Popup),
+            _ => None,
+        };
+        let position = match self.position.as_str() {
+            "center" => Some(Position::Center),
+            "under_pointer" => Some(Position::UnderPointer),
+            "cascade" => Some(Position::Cascade),
+            "smart" => Some(Position::Smart),
+            _ => None,
+        };
+        let size = match (self.width > 0.0, self.height > 0.0) {
+            (true, true) => Some((self.width, self.height)),
+            (false, false) => None,
+            _ => return Err("width and height go together".into()),
+        };
+        Ok(Rule {
+            matches: RuleMatch {
+                app_id: text(&self.app_id).map(|s| Pattern::parse(&s)),
+                title: text(&self.title).map(|s| Pattern::parse(&s)),
+                kind,
+                transient: tri(&self.transient),
+            },
+            actions: RuleActions {
+                floating: tri(&self.floating),
+                tags: Some(self.tags).filter(|t| *t != 0).map(Tags),
+                output: text(&self.output),
+                size,
+                position,
+                fullscreen: tri(&self.fullscreen),
+                no_focus: tri(&self.no_focus),
+                scratchpad: text(&self.scratchpad),
+            },
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -267,6 +365,7 @@ pub struct Binding {
 pub struct Validated {
     pub raw: Config,
     pub bindings: Vec<Binding>,
+    pub rules: Vec<Rule>,
 
     pub tag_layouts: Vec<LayoutMode>,
     pub outputs: Vec<(OutputConfig, Option<ModeSpec>)>,
@@ -315,26 +414,6 @@ impl Config {
                 errs.push(format!("general.tags[{i}]: empty tag name"));
             }
         }
-        for (k, v) in [("gaps_inner", g.gaps_inner), ("gaps_outer", g.gaps_outer)] {
-            if !(0.0..=256.0).contains(&v) {
-                errs.push(format!("general.{k}: must be 0..=256, got {v}"));
-            }
-        }
-        if !(0.0..=64.0).contains(&g.border_width) {
-            errs.push(format!(
-                "general.border_width: must be 0..=64, got {}",
-                g.border_width
-            ));
-        }
-        if !(0.05..=0.95).contains(&g.master_ratio) {
-            errs.push(format!(
-                "general.master_ratio: must be 0.05..=0.95, got {}",
-                g.master_ratio
-            ));
-        }
-        if g.master_count > 32 {
-            errs.push("general.master_count: must be 0..=32".into());
-        }
         if g.cycle_layouts.is_empty() {
             errs.push("general.cycle_layouts: must name at least one layout".into());
         }
@@ -353,24 +432,7 @@ impl Config {
             }
         }
 
-        let kb = &self.input.keyboard;
-        if !(0..=1000).contains(&kb.repeat_rate) {
-            errs.push("input.keyboard.repeat_rate: must be 0..=1000".into());
-        }
-        if !(1..=10_000).contains(&kb.repeat_delay) {
-            errs.push("input.keyboard.repeat_delay: must be 1..=10000 ms".into());
-        }
-        let p = &self.input.pointer;
-        if !(-1.0..=1.0).contains(&p.accel_speed) {
-            errs.push("input.pointer.accel_speed: must be -1.0..=1.0".into());
-        }
         let cur = &self.input.cursor;
-        if !(8..=256).contains(&cur.size) {
-            errs.push(format!(
-                "input.cursor.size: must be 8..=256, got {}",
-                cur.size
-            ));
-        }
         if cur.theme.trim().is_empty() || cur.theme.contains('/') {
             errs.push(format!(
                 "input.cursor.theme: not a theme name: {:?}",
@@ -390,12 +452,6 @@ impl Config {
             if d.layout.is_empty() {
                 errs.push(format!("input.keyboard_device[{i}].layout: empty"));
             }
-        }
-        if g.render_delay_ms > 50 {
-            errs.push(format!(
-                "general.render_delay_ms: must be 0..=50, got {}",
-                g.render_delay_ms
-            ));
         }
         let i = &self.idle;
         for (key, v) in [("lock_after", i.lock_after), ("dpms_after", i.dpms_after)] {
@@ -417,10 +473,6 @@ impl Config {
             Ok(_) => errs.push("idle.lock_command: empty".into()),
             Err(e) => errs.push(format!("idle.lock_command: {e}")),
         }
-        let xs = self.xwayland.scale;
-        if !(1.0..=4.0).contains(&xs) {
-            errs.push(format!("xwayland.scale: must be 1..=4, got {xs}"));
-        }
         let mut autostart = Vec::new();
         for (i, c) in self.autostart.commands.iter().enumerate() {
             match crate::action::split_words(c) {
@@ -431,21 +483,34 @@ impl Config {
         }
 
         let mut outputs = Vec::new();
-        for (i, o) in self.output.iter().enumerate() {
-            if o.name.is_empty() {
+        for (i, raw) in self.output.iter().enumerate() {
+            if raw.name.is_empty() {
                 errs.push(format!("output[{i}].name: empty"));
             }
-            if self.output.iter().take(i).any(|p| p.name == o.name) {
-                errs.push(format!("output[{i}].name: {:?} configured twice", o.name));
+            if self.output.iter().take(i).any(|p| p.name == raw.name) {
+                errs.push(format!(
+                    "output[{i}].name: {:?} configured twice",
+                    raw.name
+                ));
             }
-            if let Some(s) = o.scale
-                && !(0.25..=8.0).contains(&s)
-            {
-                errs.push(format!("output[{i}].scale: must be 0.25..=8, got {s}"));
-            }
+            let o = match raw.typed() {
+                Ok(o) => o,
+                Err(e) => {
+                    errs.push(format!("output[{i}].{e}"));
+                    continue;
+                }
+            };
             match o.mode.as_deref().map(parse_mode).transpose() {
-                Ok(m) => outputs.push((o.clone(), m.flatten())),
+                Ok(m) => outputs.push((o, m.flatten())),
                 Err(e) => errs.push(format!("output[{i}].{e}")),
+            }
+        }
+
+        let mut rules = Vec::new();
+        for (i, r) in self.rule.iter().enumerate() {
+            match r.typed() {
+                Ok(r) => rules.push(r),
+                Err(e) => errs.push(format!("rule[{i}]: {e}")),
             }
         }
 
@@ -496,6 +561,7 @@ impl Config {
             Ok(Validated {
                 raw: self,
                 bindings,
+                rules,
                 tag_layouts,
                 outputs,
                 autostart,
@@ -507,12 +573,24 @@ impl Config {
     }
 }
 
+fn schema() -> Result<Schema, Vec<String>> {
+    Schema::parse(SCHEMA).map_err(|e| e.0.iter().map(ToString::to_string).collect())
+}
+
+pub fn defaults_text() -> anyhow::Result<String> {
+    match schema() {
+        Ok(s) => Ok(s.render_defaults()),
+        Err(e) => rot_core::diagnosed!("{}", e.join("\n")),
+    }
+}
+
 pub fn from_layers(layers: &[(Option<&Path>, &str)]) -> Result<Validated, Vec<String>> {
-    let mut all: Vec<(Option<&Path>, &str)> = vec![(None, DEFAULTS)];
-    all.extend_from_slice(layers);
-    let cfg: Config = legacy_component_from_layers(&COMPONENT, &all)
-        .map_err(|inv| inv.0.iter().map(ToString::to_string).collect::<Vec<_>>())?;
-    cfg.validate()
+    let loaded: rot_core::config::Loaded<Config> =
+        component_from_layers(&schema()?, MIGRATIONS, layers);
+    if !loaded.problems.is_empty() {
+        return Err(loaded.problems.iter().map(ToString::to_string).collect());
+    }
+    loaded.value.validate()
 }
 
 #[derive(Clone, Debug)]

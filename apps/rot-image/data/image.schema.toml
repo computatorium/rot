@@ -1,0 +1,406 @@
+component = "image"
+schema = 1
+title = "Image viewer"
+app = "rot-image"
+include = ["standard"]
+
+[[group]]
+id = "view"
+title = "View"
+
+[[group]]
+id = "folder"
+title = "Folder"
+
+[[group]]
+id = "slideshow"
+title = "Slideshow"
+
+[[group]]
+id = "editing"
+title = "Editing and limits"
+
+[[key]]
+path = "image.fit"
+group = "view"
+type = "choice"
+choices = [["window", "Fit the window"], ["width", "Fit the width"], ["height", "Fit the height"], ["fill", "Fill the window"], ["actual", "Actual size"]]
+default = "window"
+label = "Initial zoom"
+help = "How an image is scaled when it opens."
+
+[[key]]
+path = "image.background"
+group = "view"
+type = "choice"
+choices = [["theme", "Theme"], ["sunken", "Sunken"], ["checker", "Checkerboard"]]
+default = "theme"
+label = "Background"
+help = "What shows behind an image."
+
+[[key]]
+path = "image.wheel"
+group = "view"
+type = "choice"
+choices = [["navigate", "Next or previous image"], ["zoom", "Zoom"], ["pan", "Pan"]]
+default = "navigate"
+label = "Mouse wheel"
+help = "What the mouse wheel does over an image."
+
+[[key]]
+path = "image.smooth_zoom"
+group = "view"
+type = "bool"
+default = false
+label = "Smooth zoom"
+help = "Animate zoom changes."
+
+[[key]]
+path = "image.keep_zoom"
+group = "view"
+type = "bool"
+default = false
+label = "Keep the zoom between images"
+help = "Keep the zoom level when you move to another image."
+
+[[key]]
+path = "image.filmstrip"
+group = "view"
+type = "bool"
+default = true
+label = "Show the filmstrip"
+help = "Show thumbnails of the folder under the image."
+
+[[key]]
+path = "image.info"
+group = "view"
+type = "bool"
+default = false
+label = "Show the information panel"
+help = "Show file and camera details beside the image."
+
+[[key]]
+path = "image.sort"
+group = "folder"
+type = "choice"
+choices = [["name", "Name"], ["modified", "Modified"], ["size", "Size"]]
+default = "name"
+label = "Sort by"
+help = "The order images are visited in."
+
+[[key]]
+path = "image.sort_desc"
+group = "folder"
+type = "bool"
+default = false
+label = "Sort descending"
+help = "Reverse the order."
+
+[[key]]
+path = "image.loop"
+group = "folder"
+type = "bool"
+default = true
+label = "Wrap around"
+help = "Go from the last image to the first and back."
+
+[[key]]
+path = "image.slideshow_secs"
+group = "slideshow"
+type = "int"
+min = 1
+max = 3600
+unit = "s"
+default = 4
+label = "Seconds per image"
+help = "How long each image shows in a slideshow."
+
+[[key]]
+path = "image.jpeg_quality"
+group = "editing"
+type = "int"
+min = 1
+max = 100
+default = 90
+label = "JPEG quality"
+help = "The quality used when saving JPEG files."
+
+[[key]]
+path = "image.confirm_trash"
+group = "editing"
+type = "bool"
+default = false
+label = "Confirm before trashing"
+help = "Ask before moving an image to the Trash."
+
+[[key]]
+path = "image.max_megapixels"
+group = "editing"
+type = "int"
+min = 1
+max = 100000
+unit = "MP"
+default = 200
+label = "Largest image"
+help = "Images larger than this are not opened."
+
+[[key]]
+path = "image.cache_mb"
+group = "editing"
+type = "int"
+min = 1
+max = 65536
+unit = "MB"
+default = 256
+label = "Image cache"
+help = "Memory used to keep decoded neighbours ready."
+
+[[command]]
+name = "next"
+chord = "Right|Space|PageDown"
+scope = "focused"
+label = "Next image"
+menu = "Go"
+
+[[command]]
+name = "previous"
+chord = "Left|Backspace|PageUp"
+scope = "focused"
+label = "Previous image"
+menu = "Go"
+
+[[command]]
+name = "first"
+chord = "Home"
+scope = "focused"
+label = "First image"
+menu = "Go"
+
+[[command]]
+name = "last"
+chord = "End"
+scope = "focused"
+label = "Last image"
+menu = "Go"
+
+[[command]]
+name = "random"
+chord = "g"
+scope = "focused"
+label = "Random image"
+menu = "Go"
+
+[[command]]
+name = "zoom_in"
+chord = "=|+|Shift++|Ctrl+=|Ctrl++"
+scope = "focused"
+label = "Zoom in"
+menu = "View"
+
+[[command]]
+name = "zoom_out"
+chord = "-|Ctrl+-"
+scope = "focused"
+label = "Zoom out"
+menu = "View"
+
+[[command]]
+name = "zoom_fit"
+chord = "f|Ctrl+0"
+scope = "focused"
+label = "Fit the window"
+menu = "View"
+
+[[command]]
+name = "zoom_fill"
+chord = "Shift+F"
+scope = "focused"
+label = "Fill the window"
+menu = "View"
+
+[[command]]
+name = "zoom_width"
+chord = "w"
+scope = "focused"
+label = "Fit the width"
+menu = "View"
+
+[[command]]
+name = "zoom_height"
+chord = "Shift+W"
+scope = "focused"
+label = "Fit the height"
+menu = "View"
+
+[[command]]
+name = "zoom_actual"
+chord = "1"
+scope = "focused"
+label = "Actual size"
+menu = "View"
+
+[[command]]
+name = "fullscreen"
+chord = "F11"
+scope = "global"
+label = "Full screen"
+menu = "View"
+
+[[command]]
+name = "slideshow"
+chord = "F5"
+scope = "global"
+label = "Slideshow"
+menu = "View"
+
+[[command]]
+name = "filmstrip"
+chord = "F4"
+scope = "global"
+label = "Filmstrip"
+menu = "View"
+
+[[command]]
+name = "info"
+chord = "F9"
+scope = "global"
+label = "Information panel"
+menu = "View"
+
+[[command]]
+name = "browse"
+chord = "Return"
+scope = "focused"
+label = "Browse the folder"
+menu = "View"
+
+[[command]]
+name = "anim_toggle"
+chord = "."
+scope = "focused"
+label = "Play or pause the animation"
+
+[[command]]
+name = "anim_step"
+chord = ","
+scope = "focused"
+label = "Step the animation"
+
+[[command]]
+name = "rotate_left"
+chord = "Ctrl+Left|["
+scope = "focused"
+label = "Rotate left"
+menu = "Edit"
+
+[[command]]
+name = "rotate_right"
+chord = "Ctrl+Right|]"
+scope = "focused"
+label = "Rotate right"
+menu = "Edit"
+
+[[command]]
+name = "rotate_180"
+chord = ""
+scope = "focused"
+label = "Rotate 180 degrees"
+menu = "Edit"
+
+[[command]]
+name = "flip_h"
+chord = "h"
+scope = "focused"
+label = "Flip horizontally"
+menu = "Edit"
+
+[[command]]
+name = "flip_v"
+chord = "v"
+scope = "focused"
+label = "Flip vertically"
+menu = "Edit"
+
+[[command]]
+name = "crop"
+chord = "c"
+scope = "focused"
+label = "Crop"
+menu = "Edit"
+
+[[command]]
+name = "resize"
+chord = "Shift+R"
+scope = "focused"
+label = "Resize"
+menu = "Edit"
+
+[[command]]
+name = "save"
+chord = "Ctrl+S"
+scope = "global"
+label = "Save"
+menu = "File"
+
+[[command]]
+name = "save_as"
+chord = "Ctrl+Shift+S"
+scope = "global"
+label = "Save as"
+menu = "File"
+
+[[command]]
+name = "open"
+chord = "Ctrl+O"
+scope = "global"
+label = "Open"
+menu = "File"
+
+[[command]]
+name = "open_folder"
+chord = "Ctrl+Shift+O"
+scope = "global"
+label = "Open folder"
+menu = "File"
+
+[[command]]
+name = "reveal"
+chord = "Ctrl+E"
+scope = "global"
+label = "Show in Explorer"
+menu = "File"
+
+[[command]]
+name = "copy_path"
+chord = "Ctrl+Shift+C"
+scope = "global"
+label = "Copy the path"
+menu = "Edit"
+
+[[command]]
+name = "open_map"
+chord = ""
+scope = "global"
+label = "Show on a map"
+menu = "File"
+
+[[command]]
+name = "trash"
+chord = "Delete"
+scope = "focused"
+label = "Move to trash"
+menu = "File"
+
+[[command]]
+name = "delete"
+chord = "Shift+Delete"
+scope = "focused"
+label = "Delete permanently"
+menu = "File"
+
+[[command]]
+name = "refresh"
+chord = "Ctrl+R"
+scope = "global"
+label = "Refresh"
+menu = "View"

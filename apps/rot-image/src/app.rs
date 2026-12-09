@@ -25,7 +25,9 @@ use rot_ui::{
 };
 
 use crate::Start;
-use crate::config::{self, Config};
+use crate::config::Config;
+use rot_core::config::{LayerTexts, Loaded as ConfigLoaded};
+use rot_ui::standard::{Component, problem_line};
 use crate::edit::{self, Op, Session};
 use crate::folder::{Entry, Folder, Sort, Source, scan};
 use crate::load::{self, Loaded};
@@ -183,6 +185,7 @@ struct Env {
 
 pub struct Viewer {
     cfg: Config,
+    component: Component,
     env: Env,
     db: Arc<MimeDb>,
     waker: Option<Waker>,
@@ -299,7 +302,14 @@ fn parse_size(text: &str, of: u32) -> Option<u32> {
 }
 
 impl Viewer {
-    pub fn build(ui: &mut Ui, cfg: Config, start: Start) -> Viewer {
+    pub fn build(
+        ui: &mut Ui,
+        loaded: ConfigLoaded<Config>,
+        component: Component,
+        start: Start,
+    ) -> Viewer {
+        let problem = problem_line(&loaded.problems);
+        let cfg = loaded.value;
         let env = Env {
             data_home: rot_sys::fsutil::xdg_data_home().unwrap_or_else(|_| {
                 rot_sys::fsutil::home()
@@ -447,9 +457,13 @@ impl Viewer {
             file_dialog: None,
             ctx_apps: Vec::new(),
             cfg,
+            component,
         };
         v.apply_view_config(ui);
         v.bind_keys(ui);
+        if let Some(p) = problem {
+            v.problem(ui, p);
+        }
         ui.set_focus(Some(v.view.id()));
         v.sync_layout(ui);
         v.sync_menu(ui);
@@ -475,10 +489,14 @@ impl Viewer {
     }
 
     fn bind_keys(&mut self, ui: &mut Ui) {
-        let errors = rot_ui::bind_keys(ui, &self.cfg.keys, config::KEYS);
-        if !errors.is_empty() {
-            let msg = format!("{}: {}", config::FILE, errors.join("; "));
+        if let Some(msg) = problem_line(&self.component.bind(ui, &self.cfg.keys)) {
             self.problem(ui, msg);
+        }
+    }
+
+    fn preferences(&mut self, ui: &mut Ui, focus: Option<&str>) {
+        if let Some(e) = self.component.open_preferences(ui, focus) {
+            self.problem(ui, e);
         }
     }
 
@@ -2089,6 +2107,7 @@ impl Viewer {
             "rename" => self.rename_target(ui),
             "trash" => self.trash_target(ui),
             "delete" => self.delete_target(ui),
+            "preferences" => self.preferences(ui, None),
             "help" => {
                 ui.open_dialog(rot_ui::standard::help_dialog("Image", crate::cli::USAGE));
             }
@@ -2209,9 +2228,10 @@ impl Viewer {
         }
     }
 
-    fn config_reloaded(&mut self, ui: &mut Ui) {
-        let (cfg, problem) = rot_ui::load_config(config::load, Some(self.cfg.clone()));
-        let old = std::mem::replace(&mut self.cfg, cfg);
+    fn config_reloaded(&mut self, ui: &mut Ui, texts: &LayerTexts) {
+        let loaded = self.component.reload::<Config>(texts);
+        let problem = problem_line(&loaded.problems);
+        let old = std::mem::replace(&mut self.cfg, loaded.value);
         self.bind_keys(ui);
         if old.image.cache_mb != self.cfg.image.cache_mb {
             self.cache = Lru::new(self.cfg.cache_bytes());
@@ -2236,7 +2256,7 @@ impl Viewer {
         self.sync_menu(ui);
         match problem {
             Some(p) => self.problem(ui, p),
-            None => self.say(ui, format!("{} reloaded.", config::FILE)),
+            None => self.say(ui, "Preferences reloaded."),
         }
     }
 
@@ -2340,7 +2360,6 @@ fn menu_bar(cfg: &Config) -> MenuBar {
                 MenuItem::new("&Random", "random"),
             ],
         )],
-        no_preferences: true,
         ..MenuSpec::default()
     })
 }
@@ -2403,6 +2422,9 @@ impl App for Viewer {
         self.waker = Some(waker);
         self.spawn(ui, "apps", || Msg::Apps(Arc::new(rot_desktop::load_apps())));
         if let Some(start) = self.start.take() {
+            if let Some(focus) = start.preferences {
+                self.preferences(ui, focus.as_deref());
+            }
             self.open_paths(ui, start.paths);
             if start.fullscreen {
                 self.set_fullscreen(ui, true);
@@ -2467,9 +2489,9 @@ impl App for Viewer {
         }
     }
 
-    fn config_changed(&mut self, ui: &mut Ui, name: &str) {
-        if name == config::FILE {
-            self.config_reloaded(ui);
+    fn config_changed(&mut self, ui: &mut Ui, texts: LayerTexts) {
+        if self.component.owns(&texts) {
+            self.config_reloaded(ui, &texts);
         }
     }
 

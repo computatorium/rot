@@ -34,11 +34,7 @@ pub trait MultiApp {
 
     fn theme_changed(&mut self, _host: &mut Host<'_>, _tokens: &crate::Tokens) {}
 
-    fn config_changed(&mut self, _host: &mut Host<'_>, _name: &str) {}
-
-    fn config_text(&mut self, host: &mut Host<'_>, text: LayerTexts) {
-        self.config_changed(host, &format!("{}.toml", text.component));
-    }
+    fn config_changed(&mut self, _host: &mut Host<'_>, _text: LayerTexts) {}
 
     fn scale_changed(&mut self, _host: &mut Host<'_>, _surface: SurfaceId, _scale: f32) {}
 }
@@ -197,19 +193,11 @@ impl<A: App> MultiApp for Single<A> {
         }
     }
 
-    fn config_changed(&mut self, host: &mut Host<'_>, name: &str) {
+    fn config_changed(&mut self, host: &mut Host<'_>, text: LayerTexts) {
         if let Some(id) = self.surface
             && let Some(ui) = host.ui(id)
         {
-            self.app.config_changed(ui, name);
-        }
-    }
-
-    fn config_text(&mut self, host: &mut Host<'_>, text: LayerTexts) {
-        if let Some(id) = self.surface
-            && let Some(ui) = host.ui(id)
-        {
-            self.app.config_text(ui, text);
+            self.app.config_changed(ui, text);
         }
     }
 }
@@ -229,9 +217,5 @@ pub trait App {
 
     fn theme_changed(&mut self, _ui: &mut Ui, _tokens: &crate::Tokens) {}
 
-    fn config_changed(&mut self, _ui: &mut Ui, _name: &str) {}
-
-    fn config_text(&mut self, ui: &mut Ui, text: LayerTexts) {
-        self.config_changed(ui, &format!("{}.toml", text.component));
-    }
+    fn config_changed(&mut self, _ui: &mut Ui, _text: LayerTexts) {}
 }

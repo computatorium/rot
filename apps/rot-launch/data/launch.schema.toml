@@ -1,0 +1,108 @@
+component = "launch"
+schema = 2
+title = "Launcher"
+app = "rot-launch"
+
+[[group]]
+id = "list"
+title = "List"
+
+[[group]]
+id = "window"
+title = "Window"
+
+[[key]]
+path = "launcher.rows"
+group = "list"
+type = "int"
+min = 1
+max = 50
+unit = "rows"
+default = 8
+label = "Rows shown"
+help = "How many results show at once."
+
+[[key]]
+path = "launcher.history_size"
+group = "list"
+type = "int"
+min = 0
+max = 100000
+unit = "entries"
+default = 200
+label = "History size"
+help = "How many started applications are remembered to rank results. 0 forgets them all."
+
+[[key]]
+path = "launcher.width_fraction"
+group = "window"
+type = "float"
+min = 0.1
+max = 1.0
+default = 0.4
+label = "Width"
+help = "The window width as a fraction of the screen width."
+
+[[key]]
+path = "launcher.min_width"
+group = "window"
+type = "int"
+min = 0
+max = 100000
+unit = "px"
+default = 360
+label = "Narrowest"
+help = "The window is never narrower than this."
+
+[[key]]
+path = "launcher.max_width"
+group = "window"
+type = "int"
+min = 0
+max = 100000
+unit = "px"
+default = 760
+label = "Widest"
+help = "The window is never wider than this. A value below the narrowest width is raised to it."
+
+[[command]]
+name = "select_prev"
+chord = "Up|Shift+Tab"
+scope = "focused"
+label = "Select the previous result"
+
+[[command]]
+name = "select_next"
+chord = "Down|Tab"
+scope = "focused"
+label = "Select the next result"
+
+[[command]]
+name = "page_up"
+chord = "PageUp"
+scope = "focused"
+label = "Select a page up"
+
+[[command]]
+name = "page_down"
+chord = "PageDown"
+scope = "focused"
+label = "Select a page down"
+
+[[command]]
+name = "accept"
+chord = "Enter"
+scope = "focused"
+label = "Start the selected result"
+
+[[command]]
+name = "actions_show"
+chord = "Right"
+scope = "focused"
+label = "Show the actions of the selected application"
+
+[[command]]
+name = "actions_hide"
+chord = "Left"
+scope = "focused"
+label = "Hide the actions"

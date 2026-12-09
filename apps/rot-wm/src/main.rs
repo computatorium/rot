@@ -85,10 +85,7 @@ fn main() -> std::process::ExitCode {
     let result = match cli.cmd {
         Some(Cmd::Msg { args }) => ipc::run_client(&args),
         Some(Cmd::CheckConfig) => check_config(cli.config),
-        Some(Cmd::PrintDefaults) => {
-            print!("{}", config::DEFAULTS);
-            Ok(())
-        }
+        Some(Cmd::PrintDefaults) => config::defaults_text().map(|t| print!("{t}")),
         None => {
             init_logging();
             run(cli.nested, cli.config)
@@ -103,7 +100,7 @@ fn check_config(user: Option<PathBuf>) -> Result<()> {
             println!(
                 "ok: {} bindings, {} rules, {} output entries, {} tags",
                 v.bindings.len(),
-                v.raw.rule.len(),
+                v.rules.len(),
                 v.outputs.len(),
                 v.tag_count()
             );

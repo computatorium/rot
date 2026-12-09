@@ -97,14 +97,17 @@ fn send(req: serde_json::Value) -> ExitCode {
 }
 
 fn run() -> ExitCode {
-    let cfg = match config::load() {
+    let read = match rot_ui::standard::Config::<config::Config>::start(
+        config::SCHEMA,
+        config::MIGRATIONS,
+    ) {
         Ok(c) => c,
         Err(e) => {
             eprintln!("rot-shell: {e:#}");
             return ExitCode::from(2);
         }
     };
-    match app::run(cfg) {
+    match app::run(read) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("rot-shell: {e:#}");

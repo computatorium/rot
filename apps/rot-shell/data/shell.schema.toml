@@ -1,0 +1,185 @@
+component = "shell"
+schema = 2
+title = "Panel and notifications"
+include = ["standard"]
+
+[[group]]
+id = "bar"
+title = "Panel"
+
+[[group]]
+id = "clock"
+title = "Clock"
+
+[[group]]
+id = "battery"
+title = "Battery"
+
+[[group]]
+id = "volume"
+title = "Volume"
+
+[[group]]
+id = "notifications"
+title = "Notifications"
+
+[[key]]
+path = "bar.left"
+group = "bar"
+type = "list"
+item = { type = "choice", choices = [["tags", "Workspaces"], ["title", "Window title"], ["clock", "Clock"], ["battery", "Battery"], ["volume", "Volume"], ["network", "Network"], ["tray", "Tray"]] }
+default = ["tags", "title"]
+label = "Left of the panel"
+help = "The modules at the left edge, in order. A module can appear once in the whole panel."
+
+[[key]]
+path = "bar.center"
+group = "bar"
+type = "list"
+item = { type = "choice", choices = [["tags", "Workspaces"], ["title", "Window title"], ["clock", "Clock"], ["battery", "Battery"], ["volume", "Volume"], ["network", "Network"], ["tray", "Tray"]] }
+default = ["clock"]
+label = "Middle of the panel"
+help = "The modules in the middle, in order."
+
+[[key]]
+path = "bar.right"
+group = "bar"
+type = "list"
+item = { type = "choice", choices = [["tags", "Workspaces"], ["title", "Window title"], ["clock", "Clock"], ["battery", "Battery"], ["volume", "Volume"], ["network", "Network"], ["tray", "Tray"]] }
+default = ["tray", "volume", "network", "battery"]
+label = "Right of the panel"
+help = "The modules at the right edge, in order."
+
+[[key]]
+path = "clock.format"
+group = "clock"
+type = "string"
+default = "%a %d %b  %H:%M"
+label = "Time format"
+help = "The strftime pattern of the panel clock, 1 to 128 characters."
+
+[[key]]
+path = "clock.week_start"
+group = "clock"
+type = "choice"
+choices = [["monday", "Monday"], ["sunday", "Sunday"], ["saturday", "Saturday"]]
+default = "monday"
+label = "First day of the week"
+help = "The first column of the calendar."
+
+[[key]]
+path = "battery.warning"
+group = "battery"
+type = "int"
+min = 0
+max = 100
+unit = "%"
+default = 20
+label = "Warn at"
+help = "The battery level that shows a warning. A critical level above it is lowered to it."
+
+[[key]]
+path = "battery.critical"
+group = "battery"
+type = "int"
+min = 0
+max = 100
+unit = "%"
+default = 10
+label = "Critical at"
+help = "The battery level that shows a critical alert."
+
+[[key]]
+path = "volume.step"
+group = "volume"
+type = "int"
+min = 1
+max = 20
+unit = "%"
+default = 2
+label = "Scroll step"
+help = "How much one wheel notch over the volume changes it."
+
+[[key]]
+path = "volume.max"
+group = "volume"
+type = "int"
+min = 100
+max = 200
+unit = "%"
+default = 150
+label = "Maximum volume"
+help = "The highest volume the panel sets."
+
+[[key]]
+path = "notifications.max_visible"
+group = "notifications"
+type = "int"
+min = 1
+max = 10
+default = 4
+label = "Shown at once"
+help = "How many notifications stack on screen."
+
+[[key]]
+path = "notifications.width"
+group = "notifications"
+type = "int"
+min = 200
+max = 800
+unit = "px"
+default = 360
+label = "Width"
+help = "The width of a notification."
+
+[[key]]
+path = "notifications.output"
+group = "notifications"
+type = "string"
+default = "focused"
+label = "Screen"
+help = "\"focused\" shows notifications on the focused screen; an output name pins them to that screen."
+
+[[key]]
+path = "notifications.timeout_low"
+group = "notifications"
+type = "int"
+min = 1
+max = 600
+unit = "s"
+default = 5
+label = "Low urgency lasts"
+help = "How long a low-urgency notification stays."
+
+[[key]]
+path = "notifications.timeout_normal"
+group = "notifications"
+type = "int"
+min = 1
+max = 600
+unit = "s"
+default = 8
+label = "Normal urgency lasts"
+help = "How long a normal notification stays."
+
+[[key]]
+path = "notifications.body_lines"
+group = "notifications"
+type = "int"
+min = 1
+max = 20
+unit = "lines"
+default = 5
+label = "Body lines"
+help = "How many lines of a notification body show."
+
+[[key]]
+path = "notifications.history"
+group = "notifications"
+type = "int"
+min = 0
+max = 10000
+unit = "entries"
+default = 100
+label = "History kept"
+help = "How many past notifications are remembered."

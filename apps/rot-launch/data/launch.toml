@@ -1,8 +1,0 @@
-schema = 2
-
-[launcher]
-rows = 8
-history_size = 200
-width_fraction = 0.4
-min_width = 360
-max_width = 760

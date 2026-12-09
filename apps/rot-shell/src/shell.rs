@@ -24,6 +24,11 @@ pub fn queue_config(cfg: &Config) -> QueueConfig {
 }
 
 impl Model {
+    pub fn apply(&mut self, cfg: Config) {
+        self.queue.set_config(queue_config(&cfg));
+        self.cfg = cfg;
+    }
+
     pub fn new(cfg: Config) -> Model {
         Model {
             queue: Queue::new(queue_config(&cfg)),

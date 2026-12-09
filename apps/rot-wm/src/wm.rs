@@ -81,7 +81,7 @@ impl Wm {
 
     pub fn set_config(&mut self, cfg: &Validated, initial: bool) -> Option<String> {
         let mut rules = default_rules();
-        rules.extend(cfg.raw.rule.iter().cloned());
+        rules.extend(cfg.rules.iter().cloned());
         self.rules = rules;
         self.border_width = cfg.raw.general.border_width;
         let old_layouts = std::mem::replace(&mut self.tag_layouts, cfg.tag_layouts.clone());

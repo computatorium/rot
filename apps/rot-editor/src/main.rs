@@ -18,7 +18,8 @@ mod words;
 use std::path::PathBuf;
 
 use anyhow::Result;
-use rot_ui::{Ui, WindowSpec};
+use rot_ui::WindowSpec;
+use rot_ui::standard;
 
 pub const USAGE: &str = "\
 Usage: rot-editor [FILE[:LINE[:COL]] | +LINE FILE]...
@@ -38,8 +39,8 @@ Alt+Down move lines, Ctrl+Space complete, F8 split, F9 side panel, Alt+Z wrap,
 Ctrl+= and Ctrl+- zoom, Ctrl+, preferences (all rebindable in editor.toml
 [keys]; see /usr/share/rot/editor.toml).
 
-Settings are in ~/.config/rot/editor.toml; per-language settings are
-[languages.<name in lowercase>]. .editorconfig files are honoured.";
+Settings are in Preferences (Ctrl+,) and ~/.config/rot/editor.toml; per-language settings are
+[[languages]] tables. .editorconfig files are honoured.";
 
 fn split_position(arg: &str) -> app::Target {
     let whole = PathBuf::from(arg);
@@ -89,7 +90,8 @@ fn parse(args: &[String]) -> Result<Vec<app::Target>, String> {
 }
 
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let argv = standard::argv(std::env::args_os().skip(1));
+    let args = argv.text();
     if args.iter().any(|a| a == "-h" || a == "--help") {
         println!("{USAGE}");
         return;
@@ -101,23 +103,21 @@ fn main() {
             std::process::exit(2);
         }
     };
-    if let Err(e) = run(targets) {
+    if let Err(e) = run(targets, argv.preferences) {
         eprintln!("rot-editor: {e:#}");
         std::process::exit(1);
     }
 }
 
-fn run(targets: Vec<app::Target>) -> Result<()> {
-    let (cfg, problem) = rot_ui::load_config(config::load, None);
-    let tokens = rot_ui::theme::load_tokens_or_builtin();
+fn run(targets: Vec<app::Target>, preferences: Option<Option<String>>) -> Result<()> {
+    let read = standard::Config::<config::Config>::start(config::SCHEMA, &[])?;
     rot_ui::set_icon_resolver(|name, px| rot_desktop::icons::lookup(name, px, 1));
-    let mut ui = Ui::new(&tokens);
-    let editor = app::Editor::build(&mut ui, cfg, problem, targets);
     rot_ui::check_display()?;
-    rot_ui::run(
-        WindowSpec::toplevel("Editor", "org.rot.Editor", 1000, 680),
-        ui,
-        editor,
-    )?;
+    rot_ui::run(read, |ui, loaded, component| {
+        (
+            WindowSpec::toplevel("Editor", "org.rot.Editor", 1000, 680),
+            app::Editor::build(ui, loaded, component, targets, preferences),
+        )
+    })?;
     Ok(())
 }
