@@ -383,9 +383,14 @@ impl Config {
         }
         let mut tag_layouts = vec![g.layout.0; n.clamp(1, 32)];
         for (k, l) in &g.tag_layouts {
-            match k.parse::<usize>() {
-                Ok(i) if (1..=n).contains(&i) => tag_layouts[i - 1] = l.0,
-                _ => errs.push(format!(
+            let slot = k
+                .parse::<usize>()
+                .ok()
+                .filter(|i| (1..=n).contains(i))
+                .and_then(|i| tag_layouts.get_mut(i - 1));
+            match slot {
+                Some(slot) => *slot = l.0,
+                None => errs.push(format!(
                     "general.tag_layouts.{k}: not a tag number (1..={n})"
                 )),
             }
@@ -473,7 +478,7 @@ impl Config {
             if o.name.is_empty() {
                 errs.push(format!("output[{i}].name: empty"));
             }
-            if self.output[..i].iter().any(|p| p.name == o.name) {
+            if self.output.iter().take(i).any(|p| p.name == o.name) {
                 errs.push(format!("output[{i}].name: {:?} configured twice", o.name));
             }
             if let Some(s) = o.scale
@@ -729,7 +734,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(v.raw.general.gaps_inner, 8.0);
-        assert_eq!(v.raw.general.gaps_outer, 3.0);
+        assert_eq!(v.raw.general.gaps_outer, 4.0);
         assert_eq!(v.tag_layouts[8], LayoutMode::Auto(Layout::Monocle));
         assert_eq!(
             v.tag_layouts[0],

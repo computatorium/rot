@@ -11,7 +11,7 @@
   font-size: @fontSize@pt;
   min-height: 0;
   border: none;
-  border-radius: 0;
+  border-radius: @radius@px;
   box-shadow: none;
   text-shadow: none;
 }

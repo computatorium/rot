@@ -5,7 +5,10 @@ use clap::Subcommand;
 use rot_core::boot::{self, BootInfo};
 use rot_core::fmt;
 
-use crate::ui::{self, emit, usage};
+use rot_core::cli::emit;
+use rot_core::usage;
+
+use crate::ui;
 
 #[derive(Subcommand)]
 pub enum BootCmd {
@@ -18,36 +21,45 @@ pub enum BootCmd {
 }
 
 fn print(b: &BootInfo) {
-    println!(
-        "Firmware   {}",
-        if b.uefi { "UEFI" } else { "BIOS (legacy)" }
-    );
-    println!(
-        "Loader     {}{}",
-        b.loader.name(),
-        b.loader_version
-            .as_ref()
-            .map(|v| format!(" ({v})"))
-            .unwrap_or_default()
-    );
+    let mut facts: Vec<(&str, String)> = vec![
+        (
+            "Firmware",
+            if b.uefi { "UEFI" } else { "BIOS (legacy)" }.to_string(),
+        ),
+        (
+            "Loader",
+            format!(
+                "{}{}",
+                b.loader.name(),
+                b.loader_version
+                    .as_ref()
+                    .map(|v| format!(" ({v})"))
+                    .unwrap_or_default()
+            ),
+        ),
+    ];
     for (label, s) in [("ESP", &b.esp), ("/boot", &b.boot)] {
         if let Some(s) = s {
-            println!(
-                "{label:<10} {}: {} free of {}",
-                s.mount.display(),
-                fmt::bytes(s.free),
-                fmt::bytes(s.size)
-            );
+            facts.push((
+                label,
+                format!(
+                    "{}: {} free of {}",
+                    s.mount.display(),
+                    fmt::bytes(s.free),
+                    fmt::bytes(s.size)
+                ),
+            ));
         }
     }
-    println!(
-        "Default    {}",
-        b.default.as_deref().unwrap_or("(loader's choice)")
-    );
-    println!(
-        "Timeout    {}",
-        b.timeout.as_deref().unwrap_or("(loader default)")
-    );
+    facts.push((
+        "Default",
+        b.default.as_deref().unwrap_or("(loader's choice)").into(),
+    ));
+    facts.push((
+        "Timeout",
+        b.timeout.as_deref().unwrap_or("(loader default)").into(),
+    ));
+    print!("{}", fmt::kv(&facts));
     if !b.entries.is_empty() {
         println!("\nEntries");
         for e in &b.entries {
@@ -71,6 +83,7 @@ fn print(b: &BootInfo) {
     }
     if !b.kernels.is_empty() {
         println!("\nKernels");
+        let mut t = fmt::Table::new(&["Kernel", "Version", "State"]);
         for k in &b.kernels {
             let mut state = Vec::new();
             match &k.missing {
@@ -86,8 +99,9 @@ fn print(b: &BootInfo) {
                 Some(false) => state.push("NO boot entry".into()),
                 None => {}
             }
-            println!("  {:<12} {:<24} {}", k.pkgbase, k.version, state.join("; "));
+            t.row([k.pkgbase.clone(), k.version.clone(), state.join("; ")]);
         }
+        crate::ui::print_table(&t);
     }
     for n in &b.notes {
         println!("\n{n}");

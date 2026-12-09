@@ -52,8 +52,10 @@ mod scrollbar;
 mod shortcut;
 pub mod standard;
 mod surfaces;
+mod textarea;
 pub mod theme;
 mod ui;
+mod video;
 mod waker;
 pub mod watch;
 mod wayland;
@@ -75,7 +77,9 @@ pub use popup::{
     WidgetPopup,
 };
 pub use rot_core::uri::uri_list_paths;
+pub use ropey;
 pub use rot_text::{PixelOrder, TextSystem};
+pub use rot_theme::TextRole;
 pub use rot_theme::{Rgba, Tokens};
 pub use scrollbar::{Part as ScrollPart, Thumb as ScrollThumb};
 pub use shortcut::{Chord, Scope, ShortcutError, Shortcuts};
@@ -85,8 +89,11 @@ pub use standard::{
     KeyDef, KeyMap, MenuSpec, STANDARD_KEYS, bind_keys, load_config, standard_menu_bar,
 };
 pub use surfaces::{OutputEvent, OutputId, OutputInfo, SurfaceId};
-pub use theme::{Edge, FontRole, Look, LookOverride, Metrics, Theme, Tone};
+pub use textarea::{Highlighter, Mark, TextArea, TextAreaOptions};
+pub use theme::SynRole;
+pub use theme::{Edge, Look, LookOverride, Metrics, Theme, Tone};
 pub use ui::{AccessNode, Ui};
+pub use video::{NativeSurface, VideoSurface};
 pub use waker::{JobFailed, Message, Waker};
 pub use wayland::{
     Anchor, App, Extent, Host, KeyboardMode, LayerSpec, MultiApp, State as WlState, SurfaceKind,
@@ -107,6 +114,12 @@ pub use widgets::{
     fill_px, filter_items, frac_at, max_row_offset, next_sort, offset_for_row, resize_width,
     snap_to_step, split_mnemonic, thumb_pos, visible_rows,
 };
+// Dates and colours.
+pub use widgets::{
+    Clock, ColorButton, ColorModel, ColorPart, ColorPicker, DateEdit, DateGrid, DayItem,
+    GridGeometry, MonthView, PickerGeometry, Segment, TimeEdit, TimeModel, WEEKS, alpha_pixels,
+    fraction_at, hue_pixels, plane_pixels,
+};
 
 // Gap checkpoint B: canvas, image view, find bar, file dialog.
 pub use dialog::{DialogLogic, Finish, LogicOut, PATHS_KEY};
@@ -121,6 +134,8 @@ mod container_tests;
 mod core_tests;
 #[cfg(test)]
 mod gap_tests;
+#[cfg(test)]
+mod date_color_tests;
 #[cfg(test)]
 mod table_ui_tests;
 #[cfg(test)]

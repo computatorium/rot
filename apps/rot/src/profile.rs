@@ -8,7 +8,9 @@ use rot_core::catalog::Catalog;
 use rot_core::pacman::{self, Transaction};
 use rot_core::profile::{self, Profile};
 
-use crate::ui::{confirm, emit, transact};
+use rot_core::cli::{confirm, emit};
+
+use crate::ui::transact;
 
 #[derive(Subcommand)]
 pub enum ProfileCmd {
@@ -29,7 +31,7 @@ pub enum ProfileCmd {
 }
 
 fn current_desktop() -> Option<String> {
-    crate::sys::load_config()
+    rot_core::appearance::load_config()
         .ok()
         .and_then(|c| c.desktop.session)
 }

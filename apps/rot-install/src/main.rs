@@ -3,20 +3,22 @@
 //! without running anything (no root needed); `--firstboot` configures an
 //! installed system (Apple Silicon).
 
+mod disks;
 mod engine;
 mod maintain;
 mod tui;
 
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
+use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::mpsc::channel;
 
 use anyhow::{Context, Result, bail};
 use clap::Parser;
+use rot_core::{cli, diagnosed, usage};
 use rot_install::config::InstallConfig;
 use rot_install::system::{LOG_PATH, TargetFiles, firstboot_steps};
-use rot_storage::{AlongsideTarget, Step, StepInput, alongside, units::human_bytes};
 use rot_sys::cancel::CancelToken;
 use rot_sys::secret::Secret;
 
@@ -35,11 +37,14 @@ struct Args {
     #[arg(long)]
     firstboot: bool,
     /// Unattended: skip typing the confirmation word.
-    #[arg(long)]
+    #[arg(short = 'y', long)]
     yes: bool,
     /// Print the disks with their stable ids and where Rot could go.
     #[arg(long)]
     list_disks: bool,
+    /// With --list-disks: one JSON array of disks.
+    #[arg(long, requires = "list_disks")]
+    json: bool,
     /// Return this installed system to plain Arch Linux: remove Rot's
     /// packages, repository, login session and key (user data is kept).
     #[arg(long, conflicts_with_all = ["config", "firstboot", "uninstall", "list_disks"])]
@@ -60,12 +65,8 @@ struct Args {
     log: PathBuf,
 }
 
-fn main() {
-    let args = Args::parse();
-    if let Err(e) = real_main(args) {
-        eprintln!("rot-install: {e:#}");
-        std::process::exit(1);
-    }
+fn main() -> ExitCode {
+    cli::finish("rot-install", real_main(Args::parse()))
 }
 
 fn real_main(a: Args) -> Result<()> {
@@ -83,13 +84,13 @@ fn real_main(a: Args) -> Result<()> {
     }
     let env = Env::load(a.dry_run, a.firstboot, a.log, a.rot_repo)?;
     if a.list_disks {
-        return list_disks(&env);
+        return list_disks(&env, a.json);
     }
     match a.config {
         Some(path) => unattended(env, &path, a.yes),
         None => {
             if !env.dry_run && !env.is_root() {
-                bail!("run the installer as root (or try it with --dry-run)");
+                usage!("run the installer as root (or try it with --dry-run)");
             }
             tui::run(env)
         }
@@ -98,9 +99,11 @@ fn real_main(a: Args) -> Result<()> {
 
 fn unattended(env: Env, path: &std::path::Path, yes: bool) -> Result<()> {
     let text =
-        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    let cfg: InstallConfig =
-        toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
+        std::fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
+    let cfg: InstallConfig = match toml::from_str(&text) {
+        Ok(c) => c,
+        Err(e) => diagnosed!("{}: {e}", path.display()),
+    };
     let snap = if env.firstboot {
         None
     } else {
@@ -108,16 +111,18 @@ fn unattended(env: Env, path: &std::path::Path, yes: bool) -> Result<()> {
     };
     let p = engine::prepare(&env, &cfg, snap.as_ref())?;
     for l in p.review(&env)? {
-        println!("{l}");
+        eprintln!("{l}");
     }
     if env.dry_run {
         return print_steps(&env, &p);
     }
     if !env.is_root() {
-        bail!("installing needs root; nothing was changed");
+        usage!("installing needs root; nothing was changed");
     }
     let secrets = secrets(&p)?;
-    maintain::confirm(p.confirm_word(), yes)?;
+    if !maintain::confirm(p.confirm_word(), yes)? {
+        return Ok(());
+    }
     let cancel = CancelToken::new();
     cancel.install_signal_handler()?;
     let (tx, rx) = channel();
@@ -129,10 +134,10 @@ fn unattended(env: Env, path: &std::path::Path, yes: bool) -> Result<()> {
         match m {
             Progress::Event(v) => {
                 if let Some(l) = rot_storage::textlog::event_line(&v) {
-                    println!("{l}");
+                    eprintln!("{l}");
                 }
             }
-            Progress::Finished(Ok(s)) => println!("\n{s}"),
+            Progress::Finished(Ok(s)) => eprintln!("\n{s}"),
             Progress::Finished(Err(e)) => result = Err(anyhow::anyhow!(e)),
         }
     }
@@ -142,32 +147,21 @@ fn unattended(env: Env, path: &std::path::Path, yes: bool) -> Result<()> {
 
 /// Every step of every phase, with file contents.
 fn print_steps(env: &Env, p: &Prepared) -> Result<()> {
-    let print = |phase: &str, steps: &[Step]| {
-        println!("\n== {phase} ({} steps)", steps.len());
-        for (i, s) in steps.iter().enumerate() {
-            println!("{:3}. {}\n     {}", i + 1, s.label, s.display());
-            if let StepInput::Text(t) = &s.input {
-                for l in t.lines() {
-                    println!("       | {l}");
-                }
-            }
-        }
-    };
     match (&p.plan, p.install(env)?) {
         (Some(plan), Some(install)) => {
-            print("storage", &rot_storage::steps(plan));
-            print("pacstrap", &install.pacstrap_steps());
-            print(
+            maintain::show_phase("storage", &rot_storage::steps(plan));
+            maintain::show_phase("pacstrap", &install.pacstrap_steps());
+            maintain::show_phase(
                 "system (files from the target shown as templates)",
                 &install.configure_steps(&TargetFiles::preview())?,
             );
         }
-        _ => print(
+        _ => maintain::show_phase(
             "firstboot",
             &firstboot_steps(&p.inputs(env), &TargetFiles::preview()),
         ),
     }
-    println!("\nDry run: nothing was changed.");
+    cli::dry_run_done();
     Ok(())
 }
 
@@ -240,70 +234,9 @@ fn prompt_hidden(prompt: &str) -> Result<Secret> {
     Ok(s)
 }
 
-fn list_disks(env: &Env) -> Result<()> {
-    let snap = env.snapshot()?;
-    println!(
-        "Platform {}, firmware {}{}.\n",
-        snap.platform.id(),
-        snap.firmware.id(),
-        if env.is_root() {
-            ""
-        } else {
-            " (not root: partitions were not inspected, so next-to-existing modes are not offered)"
-        }
-    );
-    for d in &snap.storage.disks {
-        let boot = snap.boot_disk.as_deref() == Some(d.dev.kname.as_str());
-        println!(
-            "{}{}\n  erase:  mode = {{ kind = \"erase\", disk = \"{}\" }}",
-            d.identity_line(),
-            if boot {
-                "  (the installer's own medium)"
-            } else {
-                ""
-            },
-            d.stable_id()
-        );
-        for p in &d.parts {
-            println!(
-                "  part:   {}  PARTUUID {}",
-                p.describe(),
-                p.partuuid.as_deref().unwrap_or("-")
-            );
-        }
-    }
-    let sp = alongside::spaces(&snap);
-    for s in &sp.spaces {
-        let target = match &s.target {
-            AlongsideTarget::Free { start } => format!("{{ kind = \"free\", start = {start} }}"),
-            AlongsideTarget::Shrink { partuuid } => {
-                format!("{{ kind = \"shrink\", partuuid = \"{partuuid}\" }}")
-            }
-        };
-        println!(
-            "\nNext to existing systems on {}: {} (up to {})\n  mode = {{ kind = \"alongside\", disk = \"{}\", target = {target} }}",
-            s.disk,
-            s.reason,
-            human_bytes(s.max),
-            s.disk_id
-        );
-    }
-    for u in &sp.unusable {
-        println!("\nNot usable: {}: {}", u.what, u.why);
-    }
-    if snap.platform == rot_sys::hw::system::Platform::AppleSilicon {
-        for d in &snap.storage.disks {
-            if let Ok(regions) = rot_storage::plan::apple_regions(d) {
-                for r in regions {
-                    println!(
-                        "\nAsahi-prepared space on {}: {}\n  mode = {{ kind = \"apple-free\", region_start = {} }}",
-                        d.dev.path,
-                        human_bytes(r.sectors() * d.log_sec()),
-                        r.start
-                    );
-                }
-            }
-        }
-    }
-    Ok(())
+fn list_disks(env: &Env, json: bool) -> Result<()> {
+    let report = disks::report(&env.snapshot()?);
+    cli::emit(json, &report.disks, |_| {
+        disks::print(&report, env.is_root())
+    })
 }

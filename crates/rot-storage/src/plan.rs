@@ -14,8 +14,9 @@ use crate::lsblk::{self, BlockDev, Disk, FreeRegion, gpt};
 use crate::refusal::Refusal;
 use crate::request::{AlongsideTarget, EspChoice, Filesystem, Ids, Mode, Request, Swap, fat_uuid};
 use crate::safety;
-use crate::units::{GIB, MIB, align_down, human_bytes};
+use crate::units::{GIB, MIB, align_down};
 use crate::verify::{DiskCheck, PartCheck};
+use rot_core::fmt;
 
 pub const PLAN_SCHEMA: u32 = 2;
 pub const ESP_SIZE: u64 = GIB;
@@ -125,7 +126,7 @@ impl DiskIdentity {
             "{} ({}, {}, serial {}, WWN {}, {}-byte sectors, partition table {})",
             self.path,
             self.model.clone().unwrap_or_else(unknown),
-            crate::units::human_bytes_both(self.size),
+            crate::units::bytes_both(self.size),
             self.serial.clone().unwrap_or_else(unknown),
             self.wwn.clone().unwrap_or_else(unknown),
             self.log_sec,
@@ -359,8 +360,8 @@ impl Plan {
                 s.path,
                 s.fs.name(),
                 s.label,
-                human_bytes(s.old_sectors * self.log_sec(&s.disk)),
-                human_bytes(s.new_bytes),
+                fmt::bytes(s.old_sectors * self.log_sec(&s.disk)),
+                fmt::bytes(s.new_bytes),
                 if s.fs == ShrinkFs::Ntfs {
                     " Windows checks the file system once at its next start."
                 } else {
@@ -373,7 +374,7 @@ impl Plan {
                 "Create the {} partition on {}: {} at sector {}, PARTUUID {}.",
                 p.role.id(),
                 p.disk,
-                human_bytes(p.sectors * self.log_sec(&p.disk)),
+                fmt::bytes(p.sectors * self.log_sec(&p.disk)),
                 p.start,
                 p.partuuid
             ));
@@ -426,7 +427,7 @@ impl Plan {
         match (&self.request.swap, &self.swapfile) {
             (_, Some(f)) => v.push(format!(
                 "Swap: a {} swap file at {}.",
-                human_bytes(f.bytes),
+                fmt::bytes(f.bytes),
                 f.path
             )),
             (Swap::Zram, _) => v.push("Swap: compressed RAM (zram); nothing on disk.".into()),
@@ -672,8 +673,8 @@ fn root_size_warning(bytes: u64) -> Option<String> {
     (bytes < RECOMMENDED_ROOT).then(|| {
         format!(
             "The root partition will be {}; {} or more is recommended for desktops and updates.",
-            human_bytes(bytes),
-            human_bytes(RECOMMENDED_ROOT)
+            fmt::bytes(bytes),
+            fmt::bytes(RECOMMENDED_ROOT)
         )
     })
 }
@@ -771,7 +772,7 @@ fn plan_erase(req: &Request, snap: &Snapshot, disk_id: &str) -> Result<Layout, R
     let root_end = align_down(last_usable + 1, align).saturating_sub(1);
     if root_end <= next || (root_end + 1 - next) * ls < MIN_ROOT {
         return Err(Refusal::TooSmall {
-            what: format!("{path} ({})", human_bytes(disk.dev.size)),
+            what: format!("{path} ({})", fmt::bytes(disk.dev.size)),
             have: disk.dev.size,
             need: MIN_ROOT + next * ls,
         });
@@ -850,8 +851,8 @@ fn plan_alongside(
     let lay = sp.layout(size).ok_or_else(|| {
         Refusal::InvalidRequest(format!(
             "Rot's size must be a multiple of 1 MiB between {} and {} here.",
-            human_bytes(alongside::MIN_TOTAL),
-            human_bytes(sp.max)
+            fmt::bytes(alongside::MIN_TOTAL),
+            fmt::bytes(sp.max)
         ))
     })?;
     let ids = &req.ids;
@@ -1215,7 +1216,7 @@ fn plan_apple(
     if !size.is_multiple_of(MIB) || size > avail {
         return Err(Refusal::InvalidRequest(format!(
             "Rot's size must be a multiple of 1 MiB and at most {}.",
-            human_bytes(avail)
+            fmt::bytes(avail)
         )));
     }
     if size < MIN_ROOT {
@@ -1259,8 +1260,8 @@ fn plan_apple(
             warnings.push(format!(
                 "The Asahi EFI system partition {} has only {} free; kernels and initramfs images are stored on it ({} or more is recommended).",
                 esp.path,
-                human_bytes(info.free),
-                human_bytes(ASAHI_ESP_FREE)
+                fmt::bytes(info.free),
+                fmt::bytes(ASAHI_ESP_FREE)
             ));
         }
         BootLocation::Esp
@@ -1389,10 +1390,12 @@ fn verify_geometry(snap: &Snapshot, lay: &Layout) -> Result<(), Refusal> {
         }
         ranges.sort();
         for w in ranges.windows(2) {
-            if w[1].0 <= w[0].1 {
+            if let [prev, next] = w
+                && next.0 <= prev.1
+            {
                 return Err(Refusal::Internal(format!(
                     "{} would overlap {}",
-                    w[1].2, w[0].2
+                    next.2, prev.2
                 )));
             }
         }
@@ -1470,7 +1473,7 @@ pub fn plan(req: &Request, snap: &Snapshot) -> Result<Plan, Refusal> {
             if bytes == 0 || !bytes.is_multiple_of(MIB) || bytes > root_bytes / 2 {
                 return Err(Refusal::InvalidRequest(format!(
                     "The swap file must be a multiple of 1 MiB and at most half the root partition ({}).",
-                    human_bytes(root_bytes / 2)
+                    fmt::bytes(root_bytes / 2)
                 )));
             }
             Some(SwapFile {

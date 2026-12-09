@@ -15,7 +15,7 @@ const HEADER: [u8; 8] = [0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00];
 
 /// Parse the 128-byte base block; `None` if it is not an EDID.
 pub fn parse(edid: &[u8]) -> Option<Identity> {
-    let b = edid.get(..128)?;
+    let b: &[u8; 128] = edid.first_chunk()?;
     if b[..8] != HEADER {
         return None;
     }
@@ -39,8 +39,8 @@ pub fn parse(edid: &[u8]) -> Option<Identity> {
         }
         let text = || {
             let raw = &d[5..18];
-            let end = raw.iter().position(|&c| c == b'\n').unwrap_or(raw.len());
-            String::from_utf8_lossy(&raw[..end]).trim().to_string()
+            let line = raw.split(|&c| c == b'\n').next().unwrap_or_default();
+            String::from_utf8_lossy(line).trim().to_string()
         };
         match d[3] {
             0xfc => out.model = text(),

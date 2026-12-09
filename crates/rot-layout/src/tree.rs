@@ -52,6 +52,11 @@ pub enum Node {
     },
 }
 
+/// The first `depth` steps of `path` (all of it if `depth` is larger).
+fn prefix(path: &[usize], depth: usize) -> &[usize] {
+    path.get(..depth).unwrap_or(path)
+}
+
 impl Node {
     fn container(kind: ContainerKind, children: Vec<(Node, f64)>) -> Node {
         Node::Container {
@@ -62,12 +67,12 @@ impl Node {
     }
 
     /// The leaf a header for this node names: the active descendant.
-    fn active_leaf(&self) -> WindowId {
+    fn active_leaf(&self) -> Option<WindowId> {
         match self {
-            Node::Leaf(id) => *id,
+            Node::Leaf(id) => Some(*id),
             Node::Container {
                 children, active, ..
-            } => children[(*active).min(children.len() - 1)].0.active_leaf(),
+            } => children.get(*active).or(children.last())?.0.active_leaf(),
         }
     }
 
@@ -94,19 +99,22 @@ impl Node {
         }
     }
 
-    fn at_mut(&mut self, path: &[usize]) -> &mut Node {
+    /// The node at `path`; `None` if the path leaves the tree.
+    fn at_mut(&mut self, path: &[usize]) -> Option<&mut Node> {
         match (path.split_first(), self) {
-            (None, n) => n,
-            (Some((i, rest)), Node::Container { children, .. }) => children[*i].0.at_mut(rest),
-            (Some(_), n) => n,
+            (None, n) => Some(n),
+            (Some((i, rest)), Node::Container { children, .. }) => {
+                children.get_mut(*i)?.0.at_mut(rest)
+            }
+            (Some(_), _) => None,
         }
     }
 
-    fn at(&self, path: &[usize]) -> &Node {
+    fn at(&self, path: &[usize]) -> Option<&Node> {
         match (path.split_first(), self) {
-            (None, n) => n,
-            (Some((i, rest)), Node::Container { children, .. }) => children[*i].0.at(rest),
-            (Some(_), n) => n,
+            (None, n) => Some(n),
+            (Some((i, rest)), Node::Container { children, .. }) => children.get(*i)?.0.at(rest),
+            (Some(_), _) => None,
         }
     }
 }
@@ -227,9 +235,9 @@ impl Tree {
         let Some(root) = self.root.as_mut() else {
             return;
         };
-        for d in 0..path.len() {
-            if let Node::Container { active, .. } = root.at_mut(&path[..d]) {
-                *active = path[d];
+        for (d, &i) in path.iter().enumerate() {
+            if let Some(Node::Container { active, .. }) = root.at_mut(prefix(path, d)) {
+                *active = i;
             }
         }
     }
@@ -252,11 +260,11 @@ impl Tree {
                 ));
             }
             (Some(mut root), path) => {
-                let (parent, idx) = match &path {
-                    Some(p) if !p.is_empty() => (&p[..p.len() - 1], p[p.len() - 1] + 1),
-                    _ => (&[][..], usize::MAX),
+                let (parent, idx) = match path.as_deref().and_then(<[usize]>::split_last) {
+                    Some((last, parent)) => (parent, last + 1),
+                    None => (&[][..], usize::MAX),
                 };
-                if let Node::Container { children, .. } = root.at_mut(parent) {
+                if let Some(Node::Container { children, .. }) = root.at_mut(parent) {
                     let w = children.iter().map(|c| c.1).sum::<f64>() / children.len() as f64;
                     let at = idx.min(children.len());
                     children.insert(at, (leaf, if w > 0.0 { w } else { 1.0 }));
@@ -289,10 +297,14 @@ impl Tree {
                     } else {
                         i
                     };
-                    node = &children[j.min(children.len() - 1)].0;
+                    let Some(next) = children.get(j).or(children.last()) else {
+                        break;
+                    };
+                    node = &next.0;
                 }
-                let leaf = node.active_leaf();
-                self.set_focus(leaf);
+                if let Some(leaf) = node.active_leaf() {
+                    self.set_focus(leaf);
+                }
             }
         }
         true
@@ -304,8 +316,9 @@ impl Tree {
             return self.root.take().map(|n| (n, 1.0));
         }
         let root = self.root.as_mut()?;
-        let (last, mut parent) = (path[path.len() - 1], path[..path.len() - 1].to_vec());
-        let removed = match root.at_mut(&parent) {
+        let (&last, parent) = path.split_last()?;
+        let mut parent = parent.to_vec();
+        let removed = match root.at_mut(&parent)? {
             Node::Container {
                 children, active, ..
             } => {
@@ -319,7 +332,9 @@ impl Tree {
         };
         loop {
             let root = self.root.as_mut()?;
-            let node = root.at_mut(&parent);
+            let Some(node) = root.at_mut(&parent) else {
+                break;
+            };
             let count = match node {
                 Node::Container { children, .. } => children.len(),
                 Node::Leaf(_) => break,
@@ -341,9 +356,9 @@ impl Tree {
                 break;
             }
             let Some(idx) = parent.pop() else { break };
-            if let Node::Container {
+            if let Some(Node::Container {
                 children, active, ..
-            } = root.at_mut(&parent)
+            }) = root.at_mut(&parent)
             {
                 children.remove(idx);
                 *active = (*active).min(children.len().saturating_sub(1));
@@ -367,9 +382,9 @@ impl Tree {
         let Some(root) = self.root.as_mut() else {
             return false;
         };
-        for depth in (0..path.len()).rev() {
-            let idx = path[depth];
-            let Node::Container { kind, children, .. } = root.at_mut(&path[..depth]) else {
+        for (depth, &idx) in path.iter().enumerate().rev() {
+            let Some(Node::Container { kind, children, .. }) = root.at_mut(prefix(&path, depth))
+            else {
                 continue;
             };
             if kind.axis() != axis {
@@ -386,7 +401,7 @@ impl Tree {
                 continue;
             }
             // Leaf is nested under child `idx`: lift it out next to that child.
-            let anc = path[..depth].to_vec();
+            let anc = prefix(&path, depth).to_vec();
             let before = len;
             let Some((leaf, _)) = self.detach(&path) else {
                 return false;
@@ -397,7 +412,7 @@ impl Tree {
                 self.set_focus(id);
                 return true;
             };
-            if let Node::Container { children, .. } = root.at_mut(&anc) {
+            if let Some(Node::Container { children, .. }) = root.at_mut(&anc) {
                 let shift = before - children.len();
                 let pos = if fwd { idx + 1 - shift } else { idx };
                 let w = children.iter().map(|c| c.1).sum::<f64>() / children.len() as f64;
@@ -454,16 +469,16 @@ impl Tree {
         let Some(root) = self.root.as_mut() else {
             return;
         };
-        if !path.is_empty() {
-            let parent = &path[..path.len() - 1];
-            if let Node::Container { kind, children, .. } = root.at_mut(parent)
-                && (!wrap || children.len() == 1)
-            {
-                *kind = new_kind;
-                return;
-            }
+        if let Some((_, parent)) = path.split_last()
+            && let Some(Node::Container { kind, children, .. }) = root.at_mut(parent)
+            && (!wrap || children.len() == 1)
+        {
+            *kind = new_kind;
+            return;
         }
-        let node = root.at_mut(&path);
+        let Some(node) = root.at_mut(&path) else {
+            return;
+        };
         let leaf = std::mem::replace(node, Node::Leaf(WindowId(0)));
         *node = Node::container(new_kind, vec![(leaf, 1.0)]);
     }
@@ -479,9 +494,8 @@ impl Tree {
         let Some(root) = self.root.as_mut() else {
             return false;
         };
-        for depth in (0..path.len()).rev() {
-            let idx = path[depth];
-            if let Node::Container { kind, children, .. } = root.at_mut(&path[..depth])
+        for (depth, &idx) in path.iter().enumerate().rev() {
+            if let Some(Node::Container { kind, children, .. }) = root.at_mut(prefix(&path, depth))
                 && *kind == ContainerKind::Split(orient)
                 && children.len() > 1
             {
@@ -492,11 +506,18 @@ impl Tree {
                     idx - 1
                 };
                 let min = total * MIN_SHARE;
-                let d = (delta * total)
-                    .min(children[other].1 - min)
-                    .max(min - children[idx].1);
-                children[idx].1 += d;
-                children[other].1 -= d;
+                let (Some(&(_, other_share)), Some(&(_, idx_share))) =
+                    (children.get(other), children.get(idx))
+                else {
+                    continue;
+                };
+                let d = (delta * total).min(other_share - min).max(min - idx_share);
+                if let Some(c) = children.get_mut(idx) {
+                    c.1 += d;
+                }
+                if let Some(c) = children.get_mut(other) {
+                    c.1 -= d;
+                }
                 return true;
             }
         }
@@ -626,13 +647,9 @@ fn walk(
                     (strip.slice(Orient::V, i, n), ng)
                 };
                 ng |= top(&cell);
-                sink(Item::Header(
-                    child.active_leaf(),
-                    cell,
-                    ng,
-                    i == active,
-                    visible,
-                ));
+                if let Some(leaf) = child.active_leaf() {
+                    sink(Item::Header(leaf, cell, ng, i == active, visible));
+                }
             }
             for (i, (child, _)) in children.iter().enumerate() {
                 walk(
@@ -661,6 +678,6 @@ impl Tree {
 
     /// The node at a path of child indices (for inspection and tests).
     pub fn node(&self, path: &[usize]) -> Option<&Node> {
-        self.root.as_ref().map(|r| r.at(path))
+        self.root.as_ref()?.at(path)
     }
 }

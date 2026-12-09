@@ -116,7 +116,14 @@ Crates: `libmpv2` (feature `render`), `khronos-egl` (feature `static`),
 `wayland-egl`, `lofty`, `image` (jpeg, png only), `walkdir`, `zbus` (async-io),
 `async-io`, `serde_json`. Arch `depends`: `mpv` (libmpv), `libglvnd`,
 `mesa`, `wayland`, `fontconfig`, `libxkbcommon`, `inter-font`, `rot-data`,
-`dbus`; `optdepends`: `yt-dlp: streaming sites`, `orca`. `makedepends`: none new.
+`dbus`; `optdepends`: `yt-dlp: streaming sites`, `orca`. `makedepends`: none new
+(`wayland` is already a makedepends/depends of every rot-ui package since
+rot-ui links libwayland-client; `libglvnd` provides libEGL for
+`khronos-egl`/`wayland-egl`, `mesa` the drivers). rot-ui's `VideoSurface`
+(see ARCHITECTURE, "VideoSurface and fonts") hands `video.rs` a
+`NativeSurface`; `libmpv2` 7.0.1 (Nov 2026) and `libmpv2-sys` are maintained,
+so no hand-written FFI is needed. Render on a dedicated thread; destroy the
+EGL surface before removing the widget.
 
 ## Packaging and catalog
 

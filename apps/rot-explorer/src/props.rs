@@ -4,9 +4,9 @@ use std::ffi::CStr;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-use rot_core::fmt;
 use crate::mime::MimeDb;
 use crate::ops::Totals;
+use rot_core::fmt;
 
 /// `rwxr-xr-x`, with setuid/setgid/sticky as `s`/`S`/`t`/`T`.
 pub fn mode_string(mode: u32) -> String {

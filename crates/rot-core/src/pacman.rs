@@ -242,11 +242,14 @@ pub fn parse_updates(out: &str) -> Vec<Update> {
     out.lines()
         .filter_map(|l| {
             let p: Vec<&str> = l.split_whitespace().collect();
-            (p.len() == 4 && p[2] == "->").then(|| Update {
-                name: p[0].into(),
-                from: p[1].into(),
-                to: p[3].into(),
-            })
+            match p.as_slice() {
+                [name, from, "->", to] => Some(Update {
+                    name: (*name).into(),
+                    from: (*from).into(),
+                    to: (*to).into(),
+                }),
+                _ => None,
+            }
         })
         .collect()
 }
@@ -401,8 +404,11 @@ impl Transaction {
     /// Run [`Transaction::preview_argv`] and return pacman's output.
     pub fn preview(&self) -> Result<String> {
         let argv = self.preview_argv()?;
-        let f = Cmd::tool(&argv[0])?
-            .args(&argv[1..])
+        let (program, args) = argv
+            .split_first()
+            .ok_or_else(|| anyhow::anyhow!("pacman preview: empty command"))?;
+        let f = Cmd::tool(program)?
+            .args(args)
             .env("LC_ALL", "C")
             .capture(&CancelToken::new())?;
         if !f.success() {
@@ -433,13 +439,16 @@ impl Transaction {
                 .root()
                 .display(false)
         );
-        let status = Cmd::tool(&argv[0])?
-            .args(&argv[1..])
+        let (program, args) = argv
+            .split_first()
+            .ok_or_else(|| anyhow::anyhow!("pacman: empty command"))?;
+        let status = Cmd::tool(program)?
+            .args(args)
             .elevate(Elevation::Sudo { interactive: true })
             .interactive()
             .run_attached(&CancelToken::new())?;
         if !status.success() {
-            bail!("{} failed ({status})", argv[0]);
+            bail!("{program} failed ({status})");
         }
         Ok(())
     }

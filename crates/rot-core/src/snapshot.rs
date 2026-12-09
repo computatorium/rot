@@ -125,7 +125,10 @@ mod tests {
         assert!(c.root);
         assert_eq!(c.argv.last().map(String::as_str), Some("before update"));
         assert!(create_step("root", "two\nlines").is_err());
-        assert!(delete_step("root", &[9], &[1, 2]).is_err(), "missing snapshot");
+        assert!(
+            delete_step("root", &[9], &[1, 2]).is_err(),
+            "missing snapshot"
+        );
         assert!(delete_step("root", &[], &[1, 2]).is_err());
         assert_eq!(
             delete_step("root", &[2, 3], &[1, 2, 3]).unwrap().argv,

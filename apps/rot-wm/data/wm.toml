@@ -11,9 +11,10 @@
 schema = 2
 
 [general]
-# Gaps between windows and around the edge, logical px.
-gaps_inner = 3
-gaps_outer = 3
+# Gaps between windows and around the edge, logical px. They follow the
+# 4 px grid of the design system.
+gaps_inner = 4
+gaps_outer = 4
 # No gaps when a single window is shown.
 smart_gaps = true
 # Window border, logical px (snapped to whole physical pixels).

@@ -47,6 +47,16 @@ def die(msg: str) -> NoReturn:
     raise Failure(msg)
 
 
+def note(msg: str) -> None:
+    """Progress and status: stderr. Results (fingerprints, paths) go to stdout."""
+    print(msg, file=sys.stderr)
+
+
+def warn(msg: str) -> None:
+    """A warning that does not stop the command."""
+    print(f"rot-dev: warning: {msg}", file=sys.stderr)
+
+
 def run(argv: Sequence[str | Path], *, cwd: Path | None = None, capture: bool = False,
         input_text: str | None = None, env: dict[str, str] | None = None) -> str:
     """Run a program; raise Failure with its output if it fails."""
@@ -114,7 +124,7 @@ def cmd_packages(args: argparse.Namespace) -> None:
 
 def build_packages(args: argparse.Namespace) -> None:
     if run(["git", "-C", ROOT, "status", "--porcelain"], capture=True).strip() and not args.allow_dirty:
-        print("note: uncommitted changes are not included (packages build from HEAD)", file=sys.stderr)
+        warn("uncommitted changes are not included (packages build from HEAD)")
     out_root = TARGET / "pkg"
     for pkgdir in sorted((ROOT / "arch" / "pkgbuilds").iterdir()):
         pkgbuild = pkgdir / "PKGBUILD"
@@ -176,14 +186,15 @@ def cmd_key(args: argparse.Namespace) -> None:
         if not rev.is_file():
             die(f"gpg did not write a revocation certificate ({rev})")
         print(f"created signing key {fpr}\nkeyring: {KEY_HOME}\nrevocation certificate: {rev}")
-        print("back up the keyring directory somewhere offline; then run `ci/rot-dev.py key export`")
+        note("back up the keyring directory somewhere offline; then run `ci/rot-dev.py key export`")
     elif args.action == "export":
         fpr = managed_fingerprint()
         KEYRING_DIR.mkdir(parents=True, exist_ok=True)
         (KEYRING_DIR / "rot.gpg").write_text(gpg("--armor", "--export", fpr))
         (KEYRING_DIR / "rot-trusted").write_text(f"{fpr}:4:\n")
         (KEYRING_DIR / "rot-revoked").write_text("")
-        print(f"exported public key {fpr} to {KEYRING_DIR} (commit it; rot-keyring packages it)")
+        print(fpr)
+        note(f"exported the public key to {KEYRING_DIR} (commit it; rot-keyring packages it)")
     elif args.action == "show":
         fpr = managed_fingerprint()
         print(gpg("--list-keys", fpr).strip())
@@ -191,7 +202,7 @@ def cmd_key(args: argparse.Namespace) -> None:
     elif args.action == "extend":
         fpr = managed_fingerprint()
         gpg("--passphrase", "", "--quick-set-expire", fpr, "2y")
-        print(f"{fpr} now expires in 2 years; run `key export` and rebuild rot-keyring")
+        note(f"{fpr} now expires in 2 years; run `key export` and rebuild rot-keyring")
 
 
 # ── signed repository ───────────────────────────────────────────────────────
@@ -226,7 +237,7 @@ def cmd_repo(args: argparse.Namespace) -> None:
         pub = gpg("--armor", "--export", key)
         (repo_root / "rot.asc").write_text(pub)
         print(f"signed repository in {repo_root} for {', '.join(arches)}; public key {repo_root / 'rot.asc'}")
-        print(f"clients: pacman-key --add rot.asc && pacman-key --lsign-key {key}")
+        note(f"clients: pacman-key --add rot.asc && pacman-key --lsign-key {key}")
 
 
 # ── publish (GitHub Releases) ───────────────────────────────────────────────
@@ -264,7 +275,7 @@ def cmd_publish(args: argparse.Namespace) -> None:
                  "--latest=false"], cwd=ROOT)
         run(["gh", "release", "upload", tag, "--clobber", *sorted(staging.iterdir())], cwd=ROOT)
         print(f"published {tag}: {len(list(staging.iterdir()))} files")
-    print("then set `published = true` for the rot repository in arch/catalog.toml")
+    note("then set `published = true` for the rot repository in arch/catalog.toml")
 
 
 # ── ISO ─────────────────────────────────────────────────────────────────────
@@ -501,7 +512,7 @@ class Vm:
     def wait_ssh(self, tries: int = 100) -> None:
         for _ in range(tries):
             if subprocess.run([*self.ssh_base(), "true"], check=False).returncode == 0:
-                print(f"VM {self.name or 'test'} up (ssh port {self.port})")
+                note(f"VM {self.name or 'test'} up (ssh port {self.port})")
                 return
             if not self.running():
                 die(f"the VM stopped; see {self.path('serial.log')}")
@@ -512,14 +523,14 @@ class Vm:
         require_unprivileged()
         self.dir.mkdir(parents=True, exist_ok=True)
         if not BASE_IMAGE.is_file():
-            print("downloading the Arch cloud image (checksum-verified)…")
+            note("downloading the Arch cloud image (checksum-verified)…")
             download_verified(IMAGE, BASE_IMAGE)
         if not VM_KEY.is_file():
             run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", VM_KEY])
         if not self.path("disk.qcow2").is_file():
             run(["qemu-img", "create", "-q", "-f", "qcow2", "-b", BASE_IMAGE, "-F", "qcow2", self.path("disk.qcow2"), "40G"])
         if self.running():
-            print("VM already running")
+            note("VM already running")
             return
         # The test system always boots first, even when an extra disk holds a
         # bootable installation from an earlier installer test.
@@ -551,7 +562,7 @@ class Vm:
         vars_name = f"vars-{disk.stem}.fd"
         self.start([*self.firmware(bios, vars_name, False), *self.disk_args([disk], 0), *SERIAL_CREDENTIALS],
                    ssh=False)
-        print(f"booting {disk.name}; serial log: {self.path('serial.log')}")
+        note(f"booting {disk.name}; serial log: {self.path('serial.log')}")
 
     def down(self) -> None:
         if self.running():
@@ -740,7 +751,7 @@ def cmd_vm(args: argparse.Namespace) -> None:
             while time.monotonic() < end:
                 log = vm.path("serial.log")
                 if log.is_file() and b"login: " in log.read_bytes():
-                    print("login prompt on the serial console")
+                    note("login prompt on the serial console")
                     return
                 if not vm.running():
                     die(f"the VM stopped; see {vm.path('serial.log')}")
@@ -776,7 +787,7 @@ def cmd_iso_vm(args: argparse.Namespace) -> None:
     if not rot.is_file():
         die("target/release/rot is missing: run `cargo build --release -p rot` first")
     if run(["git", "-C", ROOT, "status", "--porcelain"], capture=True).strip():
-        print("note: uncommitted changes are not included (the ISO profile comes from HEAD)", file=sys.stderr)
+        warn("uncommitted changes are not included (the ISO profile comes from HEAD)")
     vm = Vm("isobuild", args.port, args.seed_port)
     with exclusive("iso-vm"):
         vm.down()

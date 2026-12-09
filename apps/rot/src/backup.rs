@@ -10,7 +10,10 @@ use rot_core::service::{self, Manager};
 use rot_core::step::Step;
 use serde::Serialize;
 
-use crate::ui::{self, emit, usage};
+use rot_core::cli::emit;
+use rot_core::usage;
+
+use crate::ui;
 
 #[derive(Subcommand)]
 pub enum BackupCmd {
@@ -60,7 +63,7 @@ fn need_restic() -> Result<()> {
 }
 
 fn setup() -> Result<(BackupConfig, Restic)> {
-    let cfg = crate::sys::load_config()?.backup;
+    let cfg = rot_core::appearance::load_config()?.backup;
     let r = match Restic::new(&cfg, &home()?) {
         Ok(r) => r,
         Err(e) => usage!("{e:#}"),
@@ -95,7 +98,7 @@ fn list(r: &Restic) -> Result<Vec<backup::BackupSnapshot>> {
 pub fn run(json: bool, yes: bool, cmd: Option<BackupCmd>) -> Result<()> {
     match cmd.unwrap_or(BackupCmd::Status) {
         BackupCmd::Status => {
-            let cfg = crate::sys::load_config()?.backup;
+            let cfg = rot_core::appearance::load_config()?.backup;
             let last = Restic::new(&cfg, &home()?)
                 .ok()
                 .filter(|r| r.password_file().exists() && rot_sys::tools::find("restic").is_some())
@@ -152,7 +155,7 @@ pub fn run(json: bool, yes: bool, cmd: Option<BackupCmd>) -> Result<()> {
             }
             let mut created = false;
             if !pw.exists() {
-                if !ui::confirm(
+                if !rot_core::cli::confirm(
                     &format!(
                         "Create a new random repository password in {}?",
                         pw.display()

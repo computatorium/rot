@@ -264,7 +264,7 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
         );
         // Every shrink step addresses the partition by its kernel path: verify
         // it (and its disk) before each one.
-        for st in &mut v[first..] {
+        for st in v.iter_mut().skip(first) {
             st.checks.push(DeviceCheck::Partition(s.check.clone()));
         }
     }

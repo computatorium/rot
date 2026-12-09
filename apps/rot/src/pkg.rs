@@ -8,7 +8,11 @@ use rot_core::catalog::{Catalog, Source};
 use rot_core::pacman::{self, Transaction};
 use serde::Serialize;
 
-use crate::ui::{emit, transact, usage};
+use rot_core::cli::emit;
+use rot_core::fmt;
+use rot_core::usage;
+
+use crate::ui::transact;
 
 pub fn search(json: bool, terms: &[String]) -> Result<()> {
     if terms.is_empty() {
@@ -80,7 +84,7 @@ pub fn update(json: bool, yes: bool, check: bool, record: bool, no_news: bool) -
         match rot_core::news::unread() {
             Ok(items) if !items.is_empty() => {
                 print_news(&items);
-                if !crate::ui::confirm(
+                if !rot_core::cli::confirm(
                     "Arch news was published since your last upgrade. Continue with the upgrade?",
                     yes,
                 )? {
@@ -190,20 +194,22 @@ pub fn group(json: bool, yes: bool, cmd: GroupCmd) -> Result<()> {
                 })
                 .collect();
             emit(json, &rows, |rows| {
+                let mut t = fmt::Table::new(&["", "Id", "Category", "Name"]);
                 for r in rows {
                     let state = match (r.installed, r.total) {
                         (0, _) => " ",
                         (i, t) if i == t => "*",
                         _ => "~",
                     };
-                    println!("{state} {:<22} {:<14} {}", r.id, r.category, r.name);
+                    t.row([state, r.id, r.category, r.name]);
                 }
+                crate::ui::print_table(&t);
                 println!("\n* installed   ~ partly installed");
             })
         }
         GroupCmd::Show { id } => {
             let g = c.group(&id).ok_or_else(|| {
-                crate::ui::Usage(format!("no group {id:?} (see `rot group list`)"))
+                rot_core::cli::Usage(format!("no group {id:?} (see `rot group list`)"))
             })?;
             #[derive(Serialize)]
             struct Row<'a> {
@@ -221,10 +227,12 @@ pub fn group(json: bool, yes: bool, cmd: GroupCmd) -> Result<()> {
                 .collect();
             emit(json, &rows, |rows| {
                 println!("{} — {}\n", g.name, g.description);
+                let mut t = fmt::Table::new(&["Package", "Source", "State"]);
                 for r in rows {
                     let i = if r.installed { "installed" } else { "" };
-                    println!("  {:<32} {:<9} {i}", r.package, r.source.to_string());
+                    t.row([r.package, &r.source.to_string(), i]);
                 }
+                crate::ui::print_table(&t);
             })
         }
         GroupCmd::Add { id, without } => {
@@ -261,7 +269,7 @@ pub fn group(json: bool, yes: bool, cmd: GroupCmd) -> Result<()> {
         }
         GroupCmd::Remove { id } => {
             let g = c.group(&id).ok_or_else(|| {
-                crate::ui::Usage(format!("no group {id:?} (see `rot group list`)"))
+                rot_core::cli::Usage(format!("no group {id:?} (see `rot group list`)"))
             })?;
             if g.required {
                 usage!("{id} is required by Rot and cannot be removed");
@@ -316,20 +324,17 @@ pub fn desktop(json: bool, yes: bool, cmd: DesktopCmd) -> Result<()> {
                 })
                 .collect();
             emit(json, &rows, |rows| {
+                let mut t = fmt::Table::new(&["", "Id", "Display", "Name"]);
                 for r in rows {
                     let i = if r.installed { "*" } else { " " };
-                    println!(
-                        "{i} {:<10} {:<8} {}",
-                        r.id,
-                        format!("{:?}", r.display).to_lowercase(),
-                        r.name
-                    );
+                    t.row([i, r.id, &format!("{:?}", r.display).to_lowercase(), r.name]);
                 }
+                crate::ui::print_table(&t);
             })
         }
         DesktopCmd::Add { id } => {
             let d = c.desktop(&id).ok_or_else(|| {
-                crate::ui::Usage(format!("no desktop {id:?} (see `rot desktop list`)"))
+                rot_core::cli::Usage(format!("no desktop {id:?} (see `rot desktop list`)"))
             })?;
             if !d.aur.is_empty() {
                 eprintln!("{} also needs AUR packages: {}", d.name, d.aur.join(" "));
@@ -387,9 +392,11 @@ pub fn catalog(json: bool, cmd: CatalogCmd) -> Result<()> {
         CatalogCmd::Profiles => {
             let c = Catalog::system()?;
             emit(json, &c.profiles, |ps| {
+                let mut t = fmt::Table::new(&["Id", "Name", "Description"]);
                 for p in ps {
-                    println!("{:<12} {:<14} {}", p.id, p.name, p.description);
+                    t.row([p.id.as_str(), p.name.as_str(), p.description.as_str()]);
                 }
+                crate::ui::print_table(&t);
             })
         }
         CatalogCmd::Resolve {
@@ -406,7 +413,7 @@ pub fn catalog(json: bool, cmd: CatalogCmd) -> Result<()> {
                 None => Catalog::system()?,
             };
             let p = c.profile(&profile).ok_or_else(|| {
-                crate::ui::Usage(format!(
+                rot_core::cli::Usage(format!(
                     "no profile {profile:?} (see `rot catalog profiles`)"
                 ))
             })?;
@@ -424,7 +431,6 @@ pub fn catalog(json: bool, cmd: CatalogCmd) -> Result<()> {
     }
 }
 
-
 /// Removing Rot's layer is the installer's job (`rot_install::layer`: it
 /// backs up what it changes, previews pacman's removal and keeps user data);
 /// this only hands over the terminal.
@@ -432,7 +438,7 @@ pub fn uninstall(yes: bool, dry_run: bool) -> Result<()> {
     let Some(bin) = rot_sys::tools::find("rot-install") else {
         usage!("rot-install is not installed: `sudo pacman -S rot-install`");
     };
-    if !yes && !dry_run && !crate::ui::terminal() {
+    if !yes && !dry_run && !rot_core::cli::terminal() {
         usage!(
             "removing Rot's layer needs a terminal to confirm; pass --yes to proceed without one"
         );
@@ -445,7 +451,11 @@ pub fn uninstall(yes: bool, dry_run: bool) -> Result<()> {
     if dry_run {
         cmd.arg("--dry-run");
     }
-    if !cmd.status()?.success() {
+    let status = cmd.status()?;
+    if status.code() == Some(2) {
+        rot_core::diagnosed!("rot-install --remove-layer refused or found a problem (see above)");
+    }
+    if !status.success() {
         anyhow::bail!("rot-install --remove-layer failed");
     }
     Ok(())

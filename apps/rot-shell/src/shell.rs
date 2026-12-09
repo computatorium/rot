@@ -551,7 +551,7 @@ impl Model {
         let t = &theme.tokens;
         let m = theme.metrics;
         let style = theme.text_style(&theme.label);
-        let bold = style.clone().with_weight(700.0);
+        let bold = style.clone().weight(700);
         let line_w = line_px(1.0, scale);
         let mut hits = Vec::new();
         let mut bodies = Vec::new();

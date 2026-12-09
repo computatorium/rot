@@ -16,7 +16,6 @@ mod sys;
 mod theme;
 mod ui;
 
-use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::Result;
@@ -227,13 +226,6 @@ enum Cmd {
     Manpage,
 }
 
-/// Root of Rot's installed data (catalog, palettes, templates).
-pub fn data_dir() -> PathBuf {
-    std::env::var_os("ROT_DATA_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/usr/share/rot"))
-}
-
 fn run(cli: Cli) -> Result<()> {
     let (json, yes) = (cli.json, cli.yes);
     match cli.cmd {
@@ -310,19 +302,7 @@ fn main() -> ExitCode {
     unsafe {
         libc::signal(libc::SIGPIPE, libc::SIG_DFL);
     }
-    match run(Cli::parse()) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(e) => {
-            eprintln!("rot: {e:#}");
-            if e.downcast_ref::<ui::Usage>().is_some()
-                || e.downcast_ref::<rot_core::config::Invalid>().is_some()
-            {
-                ExitCode::from(2)
-            } else {
-                ExitCode::FAILURE
-            }
-        }
-    }
+    rot_core::cli::finish("rot", run(Cli::parse()))
 }
 
 #[cfg(test)]

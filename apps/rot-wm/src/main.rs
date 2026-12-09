@@ -90,7 +90,7 @@ fn init_logging() {
         .init();
 }
 
-fn main() {
+fn main() -> std::process::ExitCode {
     let cli = Cli::parse();
     let result = match cli.cmd {
         Some(Cmd::Msg { args }) => ipc::run_client(&args),
@@ -104,10 +104,7 @@ fn main() {
             run(cli.nested, cli.config)
         }
     };
-    if let Err(e) = result {
-        eprintln!("rot-wm: {e:#}");
-        std::process::exit(1);
-    }
+    rot_core::cli::finish("rot-wm", result)
 }
 
 fn check_config(user: Option<PathBuf>) -> Result<()> {
@@ -122,7 +119,7 @@ fn check_config(user: Option<PathBuf>) -> Result<()> {
             );
             Ok(())
         }
-        Err(e) => Err(anyhow!("{}", e.join("\n"))),
+        Err(e) => rot_core::diagnosed!("{}", e.join("\n")),
     }
 }
 

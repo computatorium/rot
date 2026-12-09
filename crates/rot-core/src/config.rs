@@ -108,11 +108,19 @@ pub fn migrate(table: &mut Table) -> Result<(), Diagnostic> {
         });
     }
     while v < SCHEMA {
-        MIGRATIONS[usize::try_from(v).map_err(|_| Diagnostic {
+        let step = usize::try_from(v).map_err(|_| Diagnostic {
             file: None,
             key: "schema".into(),
             message: "must not be negative".into(),
-        })?](table);
+        })?;
+        let Some(migrate) = MIGRATIONS.get(step) else {
+            return Err(Diagnostic {
+                file: None,
+                key: "schema".into(),
+                message: format!("no migration from schema {v}; this version reads up to {SCHEMA}"),
+            });
+        };
+        migrate(table);
         v += 1;
     }
     table.insert("schema".into(), Value::Integer(SCHEMA));
@@ -347,12 +355,16 @@ pub fn rot_toml_validator<'a>(
     move |text| from_layers(&[(None, text)], appearance).map(|_| ())
 }
 
-fn dotted(path: &str) -> Result<Vec<&str>> {
+/// Split a dotted key into its parent tables and the final key.
+fn dotted(path: &str) -> Result<(Vec<&str>, &str)> {
     let keys: Vec<&str> = path.split('.').collect();
     if keys.iter().any(|k| k.is_empty()) {
         anyhow::bail!("invalid key {path:?}");
     }
-    Ok(keys)
+    let Some((last, parents)) = keys.split_last() else {
+        anyhow::bail!("invalid key {path:?}");
+    };
+    Ok((parents.to_vec(), last))
 }
 
 /// Read-modify-write of one key in a TOML file, validated before the atomic
@@ -364,9 +376,9 @@ pub fn set_key(file: &Path, path: &str, value: &str, validate: Validator<'_>) ->
     let mut table: Table =
         toml::from_str(&text).with_context(|| format!("parsing {}", file.display()))?;
     let parsed = parse_value(value);
-    let keys = dotted(path)?;
+    let (parents, last) = dotted(path)?;
     let mut t = &mut table;
-    for k in &keys[..keys.len() - 1] {
+    for k in &parents {
         let e = t
             .entry((*k).to_string())
             .or_insert_with(|| Value::Table(Table::new()));
@@ -374,7 +386,7 @@ pub fn set_key(file: &Path, path: &str, value: &str, validate: Validator<'_>) ->
             .as_table_mut()
             .with_context(|| format!("{k} is not a table"))?;
     }
-    t.insert(keys[keys.len() - 1].to_string(), parsed);
+    t.insert(last.to_string(), parsed);
     if !table.contains_key("schema") {
         table.insert("schema".into(), Value::Integer(SCHEMA));
     }
@@ -399,15 +411,15 @@ pub fn unset_key(file: &Path, path: &str, validate: Validator<'_>) -> Result<boo
     };
     let mut table: Table =
         toml::from_str(&text).with_context(|| format!("parsing {}", file.display()))?;
-    let keys = dotted(path)?;
+    let (parents, last) = dotted(path)?;
     let mut t = &mut table;
-    for k in &keys[..keys.len() - 1] {
+    for k in &parents {
         match t.get_mut(*k).and_then(Value::as_table_mut) {
             Some(n) => t = n,
             None => return Ok(false),
         }
     }
-    let removed = t.remove(keys[keys.len() - 1]).is_some();
+    let removed = t.remove(last).is_some();
     if removed {
         let out = toml::to_string(&table)?;
         validate(&out)?;

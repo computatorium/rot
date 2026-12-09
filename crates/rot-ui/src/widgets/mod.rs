@@ -56,6 +56,11 @@ mod toolbar;
 mod tooltip;
 mod tree;
 
+// Dates and colours (checkpoint D).
+mod color_picker;
+mod date_edit;
+mod date_grid;
+
 pub use breadcrumbs::Breadcrumbs;
 pub use button::Button;
 pub use canvas::{Canvas, CanvasDelegate};
@@ -95,6 +100,14 @@ pub use toolbar::{ToolItem, Toolbar};
 pub use tooltip::TooltipPanel;
 pub(crate) use tooltip::tooltip_popup;
 pub use tree::{Tree, TreeCells, TreeData, TreeNode};
+
+// Dates and colours (checkpoint D).
+pub use color_picker::{
+    ColorButton, ColorModel, ColorPicker, Part as ColorPart, PickerGeometry, alpha_pixels,
+    fraction_at, hue_pixels, plane_pixels,
+};
+pub use date_edit::{Clock, DateEdit, Segment, TimeEdit, TimeModel};
+pub use date_grid::{DateGrid, DayItem, GridGeometry, MonthView, WEEKS};
 
 use rot_text::TextLayout;
 

@@ -275,14 +275,14 @@ pub fn greetd_config(session: &str) -> String {
 /// `/usr/share/snapper/config-templates/default`, keeping comments and
 /// every other line; missing keys are appended.
 pub fn set_shell_vars(template: &str, vars: &[(&str, &str)]) -> String {
-    let mut done = vec![false; vars.len()];
+    let mut done = std::collections::BTreeSet::new();
     let mut out = String::new();
     for line in template.lines() {
         let key = line.split_once('=').map(|(k, _)| k.trim());
-        match key.and_then(|k| vars.iter().position(|(n, _)| *n == k)) {
-            Some(i) => {
-                out.push_str(&format!("{}=\"{}\"\n", vars[i].0, vars[i].1));
-                done[i] = true;
+        match key.and_then(|k| vars.iter().enumerate().find(|(_, (n, _))| *n == k)) {
+            Some((i, (name, value))) => {
+                out.push_str(&format!("{name}=\"{value}\"\n"));
+                done.insert(i);
             }
             None => {
                 out.push_str(line);
@@ -291,7 +291,7 @@ pub fn set_shell_vars(template: &str, vars: &[(&str, &str)]) -> String {
         }
     }
     for (i, (k, v)) in vars.iter().enumerate() {
-        if !done[i] {
+        if !done.contains(&i) {
             out.push_str(&format!("{k}=\"{v}\"\n"));
         }
     }

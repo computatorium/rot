@@ -54,17 +54,17 @@ fn hms(s: &str) -> Option<i64> {
 pub fn parse_rfc2822(s: &str) -> Option<i64> {
     let s = s.split_once(',').map_or(s, |(_, r)| r).trim();
     let p: Vec<&str> = s.split_whitespace().collect();
-    if p.len() < 5 {
+    let [day, mon, year, time, tz, ..] = p.as_slice() else {
         return None;
-    }
+    };
     let month = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ]
     .iter()
-    .position(|m| *m == p[1])? as i64
+    .position(|m| m == mon)? as i64
         + 1;
-    let days = days_from_civil(p[2].parse().ok()?, month, p[0].parse().ok()?);
-    Some(days * 86_400 + hms(p[3])? - offset_secs(p[4])?)
+    let days = days_from_civil(year.parse().ok()?, month, day.parse().ok()?);
+    Some(days * 86_400 + hms(time)? - offset_secs(tz)?)
 }
 
 /// pacman log timestamp: `2026-12-08T21:30:00-0600`.

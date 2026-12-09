@@ -48,7 +48,7 @@ pub fn appearance_dirs() -> Vec<PathBuf> {
     if let Some(d) = Path::new(rot_core::config::MACHINE_PATH).parent() {
         dirs.push(d.to_path_buf());
     }
-    let themes = crate::theme::data_dir().join("themes");
+    let themes = rot_core::appearance::themes_dir();
     dirs.push(themes.join("palettes"));
     dirs.push(themes);
     dirs

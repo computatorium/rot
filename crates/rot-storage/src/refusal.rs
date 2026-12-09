@@ -1,6 +1,6 @@
 //! Why a plan was not made (or a reviewed plan may no longer run).
 
-use crate::units::human_bytes;
+use rot_core::fmt;
 
 /// Every refusal carries a message meant for the person installing.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -64,7 +64,7 @@ pub enum Refusal {
     UnsupportedLayout { disk: String, detail: String },
     #[error("{0}")]
     NoSpace(String),
-    #[error("{what} is {}; at least {} is needed.", human_bytes(*have), human_bytes(*need))]
+    #[error("{what} is {}; at least {} is needed.", fmt::bytes(*have), fmt::bytes(*need))]
     TooSmall { what: String, have: u64, need: u64 },
     #[error("{0}")]
     Firmware(String),

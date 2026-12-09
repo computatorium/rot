@@ -224,8 +224,8 @@ impl Prepared {
 pub fn prepare(env: &Env, cfg: &InstallConfig, snap: Option<&Snapshot>) -> Result<Prepared> {
     let problems = cfg.validate(&env.catalog, &env.facts);
     if !problems.is_empty() {
-        bail!(
-            "The configuration has problems:\n{}",
+        rot_core::diagnosed!(
+            "invalid configuration:\n{}",
             problems
                 .iter()
                 .map(|(k, m)| format!("  {k}: {m}"))
@@ -460,7 +460,7 @@ fn run_inner(
     run_steps("system", &steps, &ex)?;
     drop(ex);
     if env.dry_run {
-        return Ok("Dry run: every step above was planned, nothing was run.".into());
+        return Ok(rot_core::cli::DRY_RUN_DONE.into());
     }
     let dest = format!("{target}{LOG_PATH}");
     sink.flush()?;

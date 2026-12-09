@@ -40,7 +40,9 @@ firmware extraction, FEX/muvm gaming).
 ## Conventions (every Rot component)
 
 Rot's compositor, shell, toolkit, applications and CLI behave as one
-system. New code follows these; deviations need a recorded reason.
+system. New code follows these; deviations need a recorded reason. The
+detailed rules for look, layout, wording and terminal output (spacing and
+type scales, window and dialog anatomy, CLI style) are `docs/DESIGN.md`.
 
 - **Keys.** `Super` belongs to the compositor (window, tag, output and
   session actions; Sway/i3 conventions). Applications use the standard
@@ -53,8 +55,10 @@ system. New code follows these; deviations need a recorded reason.
   `/usr/share/rot/<name>.toml`, loaded with `rot_core::config::load_component`:
   schema version, migrations, unknown keys rejected, invalid reloads keep
   the last good value and report `file: key: message`. Appearance always
-  comes from `rot.toml [appearance]` via `rot-theme` tokens — no component
-  defines its own colours, fonts, spacing or motion.
+  comes from `rot.toml [appearance]` via `rot-theme` tokens, loaded only by
+  `rot_core::appearance`. No component defines its own colours, fonts,
+  spacing or motion; sizes come from `rot_ui::Metrics` and the `TextRole`
+  scale.
 - **IPC.** Unix socket in `$XDG_RUNTIME_DIR`, newline-delimited JSON,
   `{"v":1,…}` versioned, 64 KiB message limit, peer uid checked, bounded
   per-client queues, `request`/`event` vocabulary as in `rot-wm`.
@@ -81,6 +85,8 @@ system. New code follows these; deviations need a recorded reason.
   rasterized at physical size; borders and bevels are whole physical
   pixels. Correctness is enforced by layout and render tests that check
   exact pixel values in code, not by screenshots.
+- **Panics.** Panicking calls (`unwrap`, `expect`, `panic!`, `todo!`,
+  `unimplemented!`, indexing/slicing) are denied outside tests (workspace lints).
 - **Unfinished work** is never a silent stub. Code that knowingly lacks
   something carries `ROT-GAP(<id>)` in a comment at the exact place, and
   the id is listed in the Gaps table under Status. `ci/rot-dev.py check-gaps`
@@ -99,17 +105,17 @@ subcommand requires it, and fails loudly on every error.
 | Path | Kind | Owns | May depend on |
 |---|---|---|---|
 | `crates/rot-sys` | lib | process spawning (argv only, never a shell; `process::spawn_detached` for programs that outlive the caller: double fork so nothing is reaped, own session, default signal dispositions and empty mask, stdio on /dev/null), cancellation, atomic writes, locks, secrets, hardware discovery (`hw`), inotify watches folded into batches (`watch`: several folders, bounded depth) | std, libc, signal-hook |
-| `crates/rot-core` | lib | config schema + migrations, package/profile catalog, portable profiles, pacman queries, system health checks + repairs, boot inspection, snapper and restic argv, the one human formatter (`fmt`), `file://` URIs and percent-encoding (`uri`), previewable command `Step`s | rot-sys, serde, serde_json, toml, libc |
-| `crates/rot-storage` | lib | storage discovery, **pure** planning, plan digests, revalidation, command generation, installation receipts, privileged executor | rot-sys, libc, serde, serde_json, toml, sha2, thiserror |
+| `crates/rot-core` | lib | config schema + migrations, package/profile catalog, portable profiles, pacman queries, system health checks + repairs, boot inspection, snapper and restic argv, the one human formatter (`fmt`), `file://` URIs and percent-encoding (`uri`), calendar dates and locale (`locale`), previewable command `Step`s, the one appearance loader (`appearance`: data dir, palette lookup, `[appearance]` check, `load_tokens`) | rot-sys, rot-theme, serde, serde_json, toml, libc |
+| `crates/rot-storage` | lib | storage discovery, **pure** planning, plan digests, revalidation, command generation, installation receipts, privileged executor | rot-core, rot-sys, libc, serde, serde_json, toml, sha2, thiserror |
 | `crates/rot-theme` | lib | semantic design tokens, palettes, Base16/24 import, outward theme rendering | serde, toml |
 | `crates/rot-layout` | lib | pure window-management core: geometry, layouts, trees, tags/workspaces, focus, rules, floating | std (serde optional) |
 | `crates/rot-install` | lib | installer configuration + validation, generated system files, ordered post-storage steps (pacstrap, configuration, boot loader, services, receipt), live-system facts | rot-core, rot-storage, rot-sys, serde, toml |
 | `apps/rot` | bin | `rot` CLI | rot-core, rot-sys, rot-storage, rot-theme |
 | `apps/rot-wm` | bin + lib | Wayland compositor (`rot-wm`, `rot-wm msg`); the lib (`wm.toml` parsing, validation, xkb keymap check; feature `compositor` off) is what Rot Settings validates against | rot-core, rot-sys, rot-theme, rot-layout, xkbcommon; compositor: smithay (git, pinned), rot-text, rot-desktop, calloop, tracing |
 | `apps/rot-install` | bin | `rot-install`: ratatui TUI, `--config` unattended, `--dry-run`, `--firstboot`, `--list-disks` | rot-install, rot-storage, rot-core, rot-sys, ratatui |
-| `crates/rot-text` | lib | fonts (fontique/Fontconfig), shaping + bidi + line breaking (parley), glyph rasterization (swash), bounded glyph cache, compositing into 8-bit RGBA/BGRA | rot-theme, parley, swash, unicode-segmentation |
-| `crates/rot-ui` | lib | native toolkit: widget tree, layout, painter (tiny-skia), theme looks, input/focus, Wayland surfaces (SCTK + calloop), clipboard, IME, AccessKit | rot-text, rot-theme, rot-core, smithay-client-toolkit, tiny-skia, accesskit_unix (feature `accessibility`) |
-| `crates/rot-desktop` | lib | the desktop services every app shares, one implementation each: Desktop Entries (`entry`), launching (`launch`: through rot-wm IPC in a session, else `spawn_detached`; the Default-applications Terminal role `rot.toml [desktop] terminal`, default `foot`; opening files by type and links by `x-scheme-handler/*`), the freedesktop Trash (`trash`: layout, `.trashinfo`, moving in, listing), the freedesktop thumbnail cache (`thumbs`: MD5-named PNGs with `Thumb::URI`/`Thumb::MTime`, validity check, atomic 0600 writes, `fail/rot` markers), file types and default applications (`mime`: shared-mime-info globs/subclasses/aliases, `mimeapps.list` read and written per the XDG spec, no `xdg-mime`), icon theme lookup (`icons`: `index.theme` cache, Inherits, hicolor, pixmaps, PNG before SVG; theme from `rot.toml [appearance] icon_theme`), the rot-wm IPC client (`wm`), async D-Bus with executor-less connections (`abus`: backoff, `NameOwnerChanged` waits, one log line per state change) and its UPower and NetworkManager readers (`upower`, `nm`), the `wpctl` volume reader, coalescing re-read thread and the one async `pactl subscribe` follower (`audio`; exception to the `Cmd` rule: `Cmd` has no async line stream). Users: launcher, Explorer, shell, Settings | rot-sys, rot-core, rot-theme, zbus (async), async-io, futures-lite, serde, serde_json, toml, libc |
+| `crates/rot-text` | lib | fonts (fontique/Fontconfig), shaping + bidi + line breaking (parley), glyph rasterization (swash), bounded glyph cache, compositing into 8-bit RGBA/BGRA | rot-theme, parley, swash, unicode-segmentation, anyhow |
+| `crates/rot-ui` | lib | native toolkit: widget tree, layout, painter (tiny-skia), theme looks, input/focus, Wayland surfaces (SCTK + calloop), clipboard, IME, AccessKit | rot-text, rot-theme, rot-core, smithay-client-toolkit, wayland-backend (`client_system`: libwayland-client), tiny-skia, accesskit_unix (feature `accessibility`) |
+| `crates/rot-desktop` | lib | the desktop services every app shares, one implementation each: Desktop Entries (`entry`), launching (`launch`: through rot-wm IPC in a session, else `spawn_detached`; the Default-applications Terminal role `rot.toml [desktop] terminal`, default `foot`; opening files by type and links by `x-scheme-handler/*`), the freedesktop Trash (`trash`), the freedesktop thumbnail cache (`thumbs`: MD5-named PNGs with `Thumb::URI`/`Thumb::MTime`, atomic 0600 writes, `fail/rot` markers), file types and default applications (`mime`: shared-mime-info globs/subclasses/aliases, `mimeapps.list` read and written per the XDG spec, no `xdg-mime`), icon theme lookup (`icons`: `index.theme` cache, Inherits, hicolor, pixmaps, PNG before SVG; theme from `rot.toml [appearance] icon_theme`), the rot-wm IPC client (`wm`), async D-Bus with executor-less connections (`abus`: backoff, `NameOwnerChanged` waits, one log line per state change) and its UPower and NetworkManager readers (`upower`, `nm`), desktop notifications with actions (`notify`), the Secret Service client (`secrets`), the `wpctl` volume reader, coalescing re-read thread and the one async `pactl subscribe` follower (`audio`; exception to the `Cmd` rule: `Cmd` has no async line stream). Users: launcher, Explorer, shell, Settings | rot-sys, rot-core, rot-theme, zbus (async), async-io, futures-lite, serde, serde_json, toml, libc |
 | `apps/rot-launch` | bin | `rot-launch`: application launcher (layer shell), `--dmenu` chooser | rot-ui, rot-desktop, rot-core, rot-sys |
 | `apps/rot-settings` | bin | `rot-settings`: system-wide settings (sidebar categories, search, forms; live pages for displays, sound, network, power, default applications) | rot-ui, rot-desktop, rot-core, rot-sys, rot-theme, rot-wm (lib), smithay-client-toolkit (wlr-output-management on rot-ui's connection), zbus (async, `rot_desktop::abus`, one worker thread) |
 | `apps/rot-monitor` | bin | `rot-monitor`: Processes (flat/tree table, signals), Resources (meters), Services (systemd over D-Bus), Logs (journal) | rot-ui, rot-desktop, rot-core |
@@ -221,7 +227,9 @@ semantic roles every consumer reads: `background surface raised sunken
 text muted separator unfocused focused accent selection selection_text
 urgent urgent_text warning warning_text success success_text info
 info_text bevel_light bevel_dark` + `ansi[16]` + typography (`font`,
-`mono_font`, `size`) + density and motion parameters. Selection defaults to
+`mono_font`, `size`; the type scale `TextRole` with `Typography::size/weight`,
+two weights 400/600) + density (`Spacing`, a 4 px grid at normal; `radius`
+is 0) and motion parameters. Selection defaults to
 monochrome inversion; the accent (muted cherry blossom) marks focus only.
 Templates use `@role@` substitution (camelCase, `hexRole` = without `#`).
 
@@ -281,6 +289,7 @@ Decided stack — one implementation per concern, no overlapping stacks:
 | Shaping, bidi, line breaking, layout | `parley` | HarfBuzz-compatible shaping (harfrust), ICU4X segmentation, reusable layout contexts |
 | Glyph rasterization | `swash` scaler (hinting, grayscale + subpixel) | hinting matters at 14 px on 1× panels; per-monitor subpixel policy |
 | 2D painting | `tiny-skia` into shared-memory buffers | no GPU requirement, small memory, damage-limited repaint |
+| Editor text buffer | `ropey` (LF/CRLF/CR lines only) | O(log n) edits and byte↔line mapping, O(1) copy-on-write snapshots for workers |
 | Windows, input, layer surfaces | `smithay-client-toolkit` + `calloop` | Wayland-native, same event model as the compositor |
 | Accessibility | AccessKit → AT-SPI | standard Linux screen readers (Orca) |
 
@@ -477,12 +486,98 @@ that do not fit go into a "»" `MenuPanel`; per-item tooltips through
 `Widget::tooltip`; icons draw once an icon resolver exists, the label is
 the fallback), `Breadcrumbs` (flat segment buttons, leading segments elided
 into a "…" menu, `Event::SelectionChanged(id, index)`). Looks: `Theme::meter`,
-`toolbar`, `status`. The remaining
+`toolbar`, `status`. Dates and colours (`date_grid.rs`, `date_edit.rs`, `color_picker.rs`, checkpoint D):
+`DateGrid` (month grid in compact mode or full mode with per-day `DayItem` chips,
+a "+N more" line, ISO week numbers, header arrows; first weekday from
+`rot_core::locale`; arrows/PageUp/PageDown/Home/End move the selection, Ctrl
+by year; `Event::SelectionChanged/Activated/RowActivated(key)/RowContext`;
+cells exported to assistive technology), `DateEdit` (segmented or typed text
+in the locale's order, Up/Down step, Enter applies, a month pop-up),
+`TimeEdit` (H/M/(S)/AM-PM segments, 12 or 24 h from the locale, typed digits
+advance), `ColorPicker` (saturation/value square, hue and alpha strips drawn
+as cached images at physical size, hex/CSS field, R G B (A) `SpinBox`es; the
+model keeps the hue through greys; Tab walks the parts) and `ColorButton`
+(swatch that opens a picker; applies when the pop-up closes, Esc cancels;
+translucent colours over a checkerboard from `sunken`/`raised`). Composite
+widgets embed `TextInput`/`SpinBox` through `Cx::part`/`PaintCx::part`.
+`rot_core::locale` (S2): `CivilDate`, `Weekday`, month/weekday names, first
+weekday, 12/24 h and date order from the glibc `LC_TIME` of `LC_ALL/LC_TIME/LANG`
+through `newlocale`/`nl_langinfo_l` (no process-global `setlocale`), `strftime`,
+`local_to_unix` with an explicit offset function (DST gaps and overlaps),
+date math with month clamping (unit-tested: recurrence by month/year/week,
+time zones, DST days of 23 and 25 h). `rot_theme::Rgba` gains HSV, HSL,
+Oklab/Oklch, CIE Lab (D65), CSS Color parse/format and the 148 CSS names
+(`space.rs`, S8). `rot_desktop::notify` (S3): `Notification` builder with
+actions, urgency, resident/timeout, `show/close/wait_action/show_and_wait`
+over zbus, plus the old `send`/`problem`. `rot_desktop::secrets` (S6):
+Secret Service client on the `secret-service` crate 5.2 (zbus 5, the
+workspace's single zbus; used on the `abus` connection) with direct zbus for
+Lock/Unlock prompts, `SetAlias` (default collection) and collection/item
+changes (`change_rules/change_events`); secrets are `rot_sys::Secret`.
+The remaining
 component families are gaps below, each marked where it plugs in
 (`widgets/mod.rs`, `dialog.rs`). The platform layer is the module tree
 `wayland/` (`mod.rs` loop and `State`, `app.rs`, `spec.rs`, `win.rs`,
 `surface.rs`, `popups.rs`, `dialogs.rs`, `seat.rs`, `data.rs`, `ime.rs`,
-`protocols.rs`).
+`protocols.rs`, `video.rs`).
+
+**VideoSurface and fonts** (checkpoint E; `rot-ui/src/video.rs`, `wayland/video.rs`,
+`rot-text/src/fonts.rs`). rot-ui links the system libwayland-client
+(`wayland-backend` with `client_system`; every rot-ui package depends on `wayland`), so
+libmpv and EGL share the process's `wl_display`. `VideoSurface` paints a transparent
+hole (`Painter::clear`); after each layout `Ui` compares the box (edges rounded to whole
+logical px) and the scale of every widget that answers `Widget::native_surface` with where
+it was last placed and queues `SurfaceRequest::PlaceVideo`/`RemoveVideo` (removal of the
+widget or its window). The platform layer owns one desynchronized `wl_subsurface` per
+widget, placed below the window surface, with an empty input region (pointer and keyboard
+stay with the window; overlays draw above in the window's own buffer): position by the
+parent's commit, size by `wp_viewport` destination (fractional scale) or
+`set_buffer_scale`; it then sends `Event::SurfaceReady(id, NativeSurface { display,
+surface })` once and `Event::SurfaceResized(id, physical px, scale)` on every change.
+rot-ui never attaches buffers to it and does nothing per video frame: the application
+renders (libmpv render API on an EGL window surface, `video.rs` of Rot Media) on its own
+thread, paced by Mesa's frame callbacks on a private queue, and must destroy its EGL
+surface before removing the widget (contract in the module docs). A compositor without
+`wl_subcompositor` logs one line and the app gets no `SurfaceReady`. Fonts: `TextSystem::families()`
+(`Family { name, faces: Vec<Face { style, weight, italic, path, index }> }`, sorted),
+`add_font_file(path)` (preview a file without installing it; refuses non-fonts),
+`reload_fonts()` (after `fc-cache`; added files stay); `TextStyle::family/weight(u16)/
+italic/features` (`with_weight` is gone: one way); `LookOverride::font(TextStyle)` gives one
+widget instance a whole face (`Look::face`; its size unless `size` is set). Tests: placement
+rounding and the place/replace/remove request sequence, face override, style names and
+feature override, refusal of non-font files, family ordering and reload stability.
+Compiled only (no compositor here): the subsurface wiring and the EGL hand-off.
+
+**TextArea** (`rot-ui/src/textarea/`, checkpoint C; `Theme::editor`, `Theme::syntax`).
+A multi-line editor over a `ropey` rope addressed by byte offsets (`buffer.rs`:
+line/char-column ↔ offset mapping, grapheme/word steps that cross lines, CRLF one
+step). Text, the undo `History`, the `Highlighter` and a bounded log of recent
+edits live in one shared `Doc` (`doc.rs`); `share_buffer()` makes another view of it
+and every view catches up from the log (caret/anchor, cached lines, scroll, highlight
+checks), so split views need no signalling. `History` (edit.rs) is the one undo
+implementation of `TextEdit` and `TextArea`: typing/erase/other grouping, explicit
+`group` (Replace All = one step), bounded steps/bytes, and a saved marker
+(`is_modified`/`mark_saved`, exact through undo/redo). Only the lines on screen are
+shaped (parley via rot-text, tabs expanded to spaces with an offset map; rows are a
+whole number of physical pixels); shaped lines live in a cache that an edit adjusts
+instead of clearing (lines above stay, the edited lines are reshaped, lines below move to
+their new index), a repaint reshapes nothing, and a changed highlight reshapes only
+visible lines whose spans differ (`edited(first_line)` / `spans(rope, line)`; syntax
+colours come from `Theme::syntax(SynRole)` = ANSI palette tokens, muted, urgent;
+selected text is redrawn colourless for inversion). Scroll is `(first line, px into it)`,
+so a 300 000-line file costs the same as a short one; thumb/jumps set it directly.
+Optional soft wrap, line-number gutter, current-line band, margin rule, whitespace marks,
+`Mark` ranges (match, current match, bracket, error underline), right-aligned annotations,
+zoom, scrollbars as `List`, IME (preedit shaped inline and underlined; surrounding text =
+the caret's line), clipboard and primary selection (≤ 4 MiB), double/triple click, drag
+with edge scrolling, auto-indent, auto-close (complete, step over, wrap selection,
+erase pair), Tab/Shift+Tab indent of lines, soft-tab backspace, AccessKit
+`MultilineTextInput` whose value is the lines on screen. Deviations from the plan text:
+`rope()` returns a cheap `Rope` snapshot (not `&Rope`, the buffer being shared);
+caret motion is logical (not visual in bidi text); `line_col()` is 0-based with char
+columns; `zoom(steps)` sets an absolute level. Tests: buffer maths, undo grouping and
+saved state, the edit log, tab maps, no reshaping of unchanged lines (counter), highlight
+recheck, a 300 000-line file, wrap, shared views, IME, AccessKit, exact pixels at 1× and 1.5×.
 
 **Checkpoint A of `docs/plans/rot-ui-gaps.md`.** `Ui::set_title`,
 `set_fullscreen` and `inhibit_idle` are surface requests handled for main
@@ -854,8 +949,8 @@ hardware-verified → release-ready. Only claim what is recorded here.
 | rot-layout | unit-tested, VM-tested via rot-wm | geometry + snapping (all 12 layout variants × n 1..12 × scales 1–3 fill exactly), manual trees, tag/output/focus state, rules, floating placement; drives rot-wm (master-stack tiling verified on screen in the VM) |
 | rot-wm | packaged, VM-tested (first slice) | 2026-12-09, x86_64 VM, virtio-gpu + llvmpipe: starts from a tty1 login via libseat/logind, KMS 1280x800@75, EGL/GLES, IPC (spawn/windows/tags), master-stack tiling with gaps and borders verified on screen with 3 foot windows. Found: focused border not visually distinct, session does not apply rot-defaults (XDG_CONFIG_DIRS) or `rot theme apply`, no cursor theme. Not yet: XWayland and the protocols listed under Compositor. 2026-12-08 (second slice, static only: build, clippy, unit tests; not yet runtime-tested): border colour fix, session environment/`rot theme apply`/autostart, cursor theme, XWayland, the protocols listed under Compositor, dmabuf scan-out feedback, explicit sync, VRR, DPMS. Second slice VM-tested 2026-12-09 (virtio-gpu + llvmpipe): XWayland starts and manages X11 clients (xterm tiled beside foot), grim (wlr-screencopy) and wlr-randr (output management) work, 0 voluntary context switches in 30 s idle. 2026-12-09 (static + unit tests, not yet run in a VM): built-in idle lock/DPMS/lock-before-sleep and logind `Lock`, xdg `suspended`. VM checks pending: `loginctl lock-session` spawns swaylock, idle lock after a short `lock_after`, `systemctl suspend` locks first (inhibitor released on confirmation), Rot Monitor stops sampling on a hidden tag. PSS 125 MB + Xwayland 57 MB — measured with llvmpipe (Mesa software GL maps LLVM into the compositor), so not representative; the 35–50 MB target must be measured on real GPU hardware. Idle/lock VM-checked 2026-12-09: idle lock fires at `idle.lock_after`, logind sleep delay inhibitor is held ("Lock the screen before sleeping"), `loginctl lock-session` locks; found and fixed: a locked session whose locker died refused every new locker (user could never unlock) — now `lock-session` or any key starts a new locker (rate-limited) and it takes over the lock |
 | rot-install | VM-tested end to end (one path) | 2026-12-09, x86_64 UEFI VM (OVMF): unattended install of profile standard onto a second virtio disk selected by serial — erase, GPT, ESP, LUKS2, btrfs with 5 subvolumes, zram, pacstrap of 124 packages, systemd initramfs, systemd-boot, services, snapper, receipt — exit 0; the installed disk then booted on a fresh UEFI machine: systemd-boot → LUKS prompt → unlocked → greetd/tuigreet → login → sway session. The installer refused its own system disk. Found and fixed: gpg-agent left by `pacstrap -K` kept /mnt busy (stop step added; verified by a second install — profile minimal, ext4, no encryption — after which `umount -R /mnt` succeeds). Untested: TUI on a real terminal, BIOS/GRUB, alongside Windows, manual, Apple Silicon first boot ; after review #2 fixes (2026-12-09): encrypted btrfs install exit 0, only boot entries the preset builds are written (no broken fallback), /mnt unmounts cleanly |
-| rot-text | unit-tested | 2026-12-08: caret motion visits every grapheme boundary (Latin, CJK, combining marks, emoji ZWJ/modifiers) at scales 1/1.25/2; hit-test round trips; RTL Arabic visual movement and hit-testing; mixed-direction selection geometry; wrapping and metrics; drawing clipped, BGRA order, cache hits on redraw; glyph cache stays within its byte budget (LRU). Layout tests skip on machines without any font |
-| rot-ui | unit-tested (headless) | 2026-12-08: snapping (shared edges, whole-pixel lines), flex/grid math incl. RTL, damage merging, TextEdit, exact render tests (button bevel/fill/background at 1–2×, focus ring = accent, pressed recess, separator line widths, checkbox, gapless flex rows at 6 fractional scales, list selection inversion and scrolling, text selection), damage = exactly the hovered widget, focus chain, live token change. Wayland layer (`run`), clipboard, IME and AccessKit compiled only — not yet run on a compositor. 2026-12-08 (second slice, static + headless only): popups (positioner maths with flip/slide, menu panels with keyboard state machine, menu bar F10/Alt, context menus, combo with search), shortcut registry (parse, scopes, conflicts), scrollbars (thumb maths + exact pixels, click-to-page, drag, overlay look), switch/slider/radio/spin box (exact pixels, snapping, clamping, typing), dialogs (button row order, Enter/Esc), tooltips, inotify theme watch (real inotify test, invalid keeps last good). xdg_popup/xdg-dialog/inotify wiring in `run` is compiled only |
+| rot-text | unit-tested | 2026-12-08: caret motion visits every grapheme boundary (Latin, CJK, combining marks, emoji ZWJ/modifiers) at scales 1/1.25/2; hit-test round trips; RTL Arabic visual movement and hit-testing; mixed-direction selection geometry; wrapping and metrics; drawing clipped, BGRA order, cache hits on redraw; glyph cache stays within its byte budget (LRU). Layout tests skip on machines without any font. Checkpoint E: font enumeration, style builders and feature overrides (see "VideoSurface and fonts") |
+| rot-ui | unit-tested (headless) | 2026-12-08: snapping (shared edges, whole-pixel lines), flex/grid math incl. RTL, damage merging, TextEdit, TextArea (see its As built paragraph), exact render tests (button bevel/fill/background at 1–2×, focus ring = accent, pressed recess, separator line widths, checkbox, gapless flex rows at 6 fractional scales, list selection inversion and scrolling, text selection), damage = exactly the hovered widget, focus chain, live token change. Wayland layer (`run`), clipboard, IME and AccessKit compiled only — not yet run on a compositor. 2026-12-08 (second slice, static + headless only): popups (positioner maths with flip/slide, menu panels with keyboard state machine, menu bar F10/Alt, context menus, combo with search), shortcut registry (parse, scopes, conflicts), scrollbars (thumb maths + exact pixels, click-to-page, drag, overlay look), switch/slider/radio/spin box (exact pixels, snapping, clamping, typing), dialogs (button row order, Enter/Esc), tooltips, inotify theme watch (real inotify test, invalid keeps last good). xdg_popup/xdg-dialog/inotify wiring in `run` is compiled only. Checkpoint E: `VideoSurface` placement requests and face overrides headless; the video subsurface wiring is compiled only |
 | rot-launch | unit-tested, packaged (PKGBUILD only) | 2026-12-08: desktop-entry parsing (field codes, quoting, locales, visibility, ids/shadowing), ranking, history bound, IPC quoting, config. `--bench` (no window): ~18–28 ms to the first painted frame with 60 entries on an x86_64 desktop, dominated by Fontconfig font enumeration (~20 ms); not yet shown on a compositor. VM-tested 2026-12-09 under rot-wm: starts as a layer-shell overlay via Super+d/IPC, cold start 28 ms to first frame (off-screen bench, guest), PSS 11 MB Shared services (2026-12-09): launching through `rot_desktop::launch`; `launcher.terminal` is gone (schema 2 migration) in favour of the Terminal role. |
 | rot-settings | unit-tested (headless), packaged (PKGBUILD only) | 2026-12-09, live-pages slice (not yet run on a compositor or against real services): **Displays** (wlr-output-management-v1 client on rot-ui's own connection and loop through `Wire` (no thread; bound at startup); per output enabled, mode, scale presets 1 to 2 plus a custom spin, x/y position, rotation, edited as a draft; Apply = `test` then `apply`, then a MessageDialog "Keep these display settings?" that reverts to the previous settings by itself after 15 s, on Revert and on quit; Save merges the running layout into `[[output]]` of wm.toml through the validated store, keeping other keys such as vrr), **Sound** (`pw-dump` JSON for devices, streams and defaults, `wpctl` for volume and every action, live through the shared `pactl subscribe` supervisor), **Network** (NetworkManager over D-Bus: devices with state and IP, Wi-Fi scan/connect/disconnect/forget, WPA/WPA3 password dialog whose secret goes only into `AddAndActivateConnection`, enterprise and WEP show "connect with nmtui or nmcli", airplane mode through the radio switches), **Power** (power-profiles-daemon radio, UPower battery summary, `idle.lock_after`, `idle.dpms_after` and `idle.lock_before_sleep` as validated wm.toml settings) and **Default applications** (`xdg-mime query default`/`default` per role, candidates from desktop entries declaring the MIME type, parsed by rot-desktop) and **Bluetooth** (BlueZ through `org.freedesktop.DBus.ObjectManager` on the system bus: adapter power and visible switches, scan start/stop with devices appearing live from InterfacesAdded/Removed and PropertiesChanged, a group per device with type text, paired/connected state and `Battery1` percentage, pair, connect, disconnect, trust switch and remove; pairing agent `org.bluez.Agent1` served on the system bus with capability KeyboardDisplay: confirmation dialog with the passkey, PIN and passkey entry dialogs, DisplayPasskey/DisplayPinCode in the status line, Cancel closes the dialogs, service authorization and unsolicited authorization refused; one adapter (the first) is shown; a missing bluez service is one line; tests: object tree to model from a fixture, the agent's request state machine, the agent over a private dbus-daemon, page model and app events; VM and real-hardware checks pending). Live pages are data too (`Kind::Pick/Level/Flip/Do` carrying an `Op`); D-Bus backends (NetworkManager, power-profiles-daemon, UPower, BlueZ) are services of ONE worker thread (`backends/bus.rs`) that owns one system-bus connection without executor threads (`rot_desktop::abus`: backoff, `NameOwnerChanged` owner watching, one log line per change), started when the first of those pages opens, each feed when its page is first shown; actions run as tasks on that connection and report `Update::Done` through the `Waker`; `pactl subscribe` keeps its own supervisor; a page whose service is missing shows one line. The old blocking D-Bus backend layer is gone (rot-desktop `backend` keeps `Backoff`, `Reporter` and the pactl supervisor); expected threads: idle 4 as before, plus the bus worker and the async-io reactor once a D-Bus page was opened (before: four threads per blocking backend, plus one more per action). Tests add the pw-dump fixture, NetworkManager flag/state/AP mapping, output-config to wm.toml round trip, the apply/confirm/revert state machine, scale/mode validation, xdg-mime candidate selection and event-level app tests for each page. The Wi-Fi password dialog uses `TextInput::password()`; the 15 s auto-revert closes the Keep dialog with `Ui::close_dialog`. Limits: rot-wm refuses to disable an output (`wm-output-disable`). VM checks pending: all five pages against a live session. Earlier, first slice, static + headless only (not yet run on a compositor): data-driven pages (Appearance → `rot.toml [appearance]` via `set_key`/`unset_key` + `rot theme apply`; Windows and Keyboard → `wm.toml` user layer + IPC `reload`; Updates → `updates.json`, update timer via pkexec, `rot news`; About → `rot status`/`rot hardware`/meminfo with Copy), cross-page search (label, keywords, description, page), writes only changed values (choosing the default removes the override), per-setting Reset, validation of the whole resulting file before it replaces the old one (`rot.toml` through rot-core's schema + rot-theme, `wm.toml` through `rot_wm::validate_layers`: semantics and xkb keymaps, over the defaults and `/etc/rot/wm.toml`). Every subprocess (`rot theme apply`, `rot news/status/hardware`, pkexec, xdg-open) runs on a worker thread and reports through rot-ui's `Waker`: the button/switch shows a disabled "Working…" until the result arrives, a saved setting shows "Applying…" (applies per target never overlap; one more run follows if it changed meanwhile), quit waits for work in flight (a second Ctrl+Q forces it). SpinBox and typed values write once after 300 ms without change (`debounce.rs`, timer-free state machine; leaving the page, searching or quitting flushes). wm.toml has no focus-follows-mouse key, so none is offered. Tests: search/filter model, value conversions and TOML → control → TOML round trips in a temp config dir for Appearance, Windows and Keyboard, `updates.json`/news/About parsing, event-level app tests (write, reset, refuse invalid, debounce, busy states, quit with work in flight, search, Alt+Up/Down), wm.toml validator refusals and an off-screen layout + paint of three pages. **Users** (2026-12-09, headless + private-bus tests, not yet run in a VM): human accounts from `getent passwd` (UID 1000 to 59999) with `wheel` membership as Administrator; the current user changes the full name (AccountsService `SetRealName`, polkit asks) and the password (a `foot -e passwd` window: AccountsService `SetPassword` needs a crypt hash and admin rights and a pty around `passwd` is fragile, so Settings never handles a password); other accounts get an Administrator switch (`SetAccountType`, no self-demotion) and Remove (`DeleteUser`, home kept, confirmation dialog); Add user (`CreateUser`, standard, no password); all on the one D-Bus worker (`Svc::Users` reports whether AccountsService is installed or activatable); without it every control becomes the exact `chfn`/`useradd`/`userdel`/`gpasswd` command and nothing privileged runs. **Login** (greetd/tuigreet as the installer wrote `/etc/greetd/config.toml`): default session from `wayland-sessions` and `xsessions` (X11 through tuigreet's `startx /usr/bin/env` wrapper), switches for time, remember user, remember each user's session and asterisks, every other tuigreet option and every other key kept; a change is applied to the parsed file, validated (TOML, `default_session` command and user, tuigreet, `terminal.vt`, no `initial_session` added), written to a 0600 file in a fresh 0700 temp directory and installed with `pkexec install -m 644` (argv, no shell; without pkexec the exact `sudo install` command is shown and the file kept); automatic login is not offered, and an existing `[initial_session]` is only reported. Focus fix: Alt+Up/Down and sidebar clicks leave the focus on the sidebar (it used to be lost when it was inside the rebuilt page, so Tab restarted at the menu bar); the next Tab reaches the search field and then the first control of the page. Tests: focus order after switching, passwd/group parsing, AccountsService calls against a fake service on a private dbus-daemon (and the missing-service message), greetd read, model, write round trip, validation and the staged-file permissions, page models and event-level dialogs. VM checks pending: Users against a real accountsservice (add, rename, admin switch, remove; polkit prompt), `foot -e passwd`, Login write through pkexec on an installed system (and that tuigreet shows the new default session and X11 wrapper). Unlisted until implemented: Storage (gap row). VM smoke-tested 2026-12-09 under rot-wm: opens as a managed window (org.rot.Settings), PSS 14.7 MB. Interactive keyboard pass 2026-12-09 (QEMU `sendkey`/wtype, text and OCR checked): Windows gap (Alt+Down, Ctrl+F search, spin box) writes wm.toml and rot-wm logs the reload; Appearance mode and palette write rot.toml and run `rot theme apply`; Power profile reaches power-profiles-daemon; Default applications changes `xdg-mime query default`; Displays scale 1.5 Apply reverts by itself after 15 s, Keep keeps it, Save writes `[[output]]`; F10 and Alt+F open File, Quit closes. Found and fixed: focus lost on every page rebuild, SpinBox rounding 1.5 to 2.00, controls scrolled out of view unreachable by Tab (Save), pactl stderr counted as the sound server answering. Not yet run: Sound/Network/Bluetooth pages against live services (no audio device, Wi-Fi or Bluetooth in the VM), Network password dialog Shared services (2026-12-09, headless only): Default applications reads and writes `mimeapps.list` through `rot_desktop::mime` (no `xdg-mime`) and gains the Terminal role (`rot.toml [desktop] terminal`); Power, Network and Sound use the shared UPower/NetworkManager readers and `pactl subscribe` follower; password change opens `passwd` in that terminal. Ported to rot-ui v2 (2026-12-09, headless): every category is a persistent `SidebarStack` page (a page is rebuilt only when its shape changes, otherwise values and enabled states update in place; search results are one more page), `StatusBar`, standard menu and `[keys]` from `settings.toml` with live reload, tagged dialogs with `DialogResult` form values (no shared password buffers), `Waker::spawn_job`/`send_latest` for workers and backend feeds, `rot_core::fmt` and `Recorded`. |
 | rot-monitor | unit-tested (headless), packaged (PKGBUILD only) | 2026-12-09, first slice (not yet run on a compositor or against a real systemd): **Processes** (rot-ui `Tree`/`Table` over /proc: pid, name, user, state, CPU % from utime+stime tick deltas, memory as PSS for the on-screen rows of the user's own processes else RSS, threads, command; flat or by parent, sort, Ctrl+F filter, collapse state kept; unchanged rows are not repainted; context menu Stop/Kill (confirmation naming the processes)/Suspend/Continue; only the user's own processes are signalled, for others the exact `sudo kill -SIG pid...` is shown and can be copied), **Resources** (CPU total and per core, RAM, swap, load, network and disk rates per device, amdgpu `gpu_busy_percent`, hwmon temperatures; read-only painter meters), **Services** (org.freedesktop.systemd1 over `rot-desktop::abus` for the system and user manager; unit list with load/active/sub/enabled, type and text filter, Start/Stop (confirmed)/Restart/Enable/Disable with interactive polkit authorization; list follows `Subscribe`, `UnitNew`/`UnitRemoved`/`UnitFilesChanged` and unit `PropertiesChanged`), **Logs** (`journalctl -o json --follow -n 500`, 20k-entry ring, priority/unit/text filter, pause/resume, Ctrl+C copies the selected lines, colours from tokens). `monitor.toml` (tab, interval, tree, PSS, buffer, keys). rot-ui additions: `Table::with_context_menu` (the table opens its own menu after selecting the row) and `Event::Visible` (xdg-toplevel `suspended`). Tests: /proc stat/status/statm/smaps_rollup/passwd, meminfo, net/dev, diskstats, loadavg and cpu parsers on fixture text, CPU delta maths, forest building (orphans, cycles), tree/flat order, in-place row change detection, journal JSON parsing and bounded store, unit-state mapping, signal permission rule, config. Cost: threads exist only on demand: sampler (after the first Processes/Resources sample is wanted; blocks without a timer while hidden or on another tab), D-Bus worker (only while Services is shown and the window visible), journal reader (from the first Logs view; wakes the UI only while Logs is shown). VM smoke 2026-12-09 under rot-wm: 5 threads, PSS 14 MB, < 10 ms CPU per 10 s on the Processes tab at 1 s refresh |
@@ -898,14 +993,15 @@ at least one marker (checked by `ci/rot-dev.py check-gaps`).
 | alt-desktop-themes | rot-theme / rot-defaults | Packaged integration of the generated themes into alternative desktops (include snippets per desktop), GTK 3/4 and Qt themes, Openbox themerc |
 | install-shared-esp-loader | rot-install | With a shared ESP (XBOOTLDR layout) Rot writes no `loader.conf` (systemd-boot reads it only from the ESP): the default entry and the boot-menu editor setting follow the existing one; only the menu timeout is set (EFI variable) |
 | wm-tearing-async | rot-wm | `wp-tearing-control` hints and `general.allow_tearing` are recorded but frames stay vsynced: Smithay's `DrmCompositor` (0.7 and git master 2026-12-08) has no async page flips; upstream PRs #1335, #1948, #2276 are unmerged |
+| indexing-lint | rot-ui, rot-explorer, rot-install (app), rot-launch, rot-monitor, rot-settings, rot-shell, rot-software | `clippy::indexing_slicing` is denied workspace-wide but these crates still index/slice with `[]` in about 400 places (widgets, pixel and layout math, table code); they carry an explicit lint table without it until converted to `get()`/iterators |
 | ui-menus | rot-ui | searchable command palette, menu/split buttons (menu bar, menus, submenus, context menus are built) |
 | ui-toolbars | rot-ui | stand-alone toggle and icon buttons; keyboard navigation inside a toolbar (pointer-only; its commands have shortcuts). `Toolbar` and `StatusBar` are built |
 | ui-containers | rot-ui | docking, group box, expander (`Tabs`, `SidebarStack` page stacks and `SplitPane` are built) |
-| ui-dialogs | rot-ui | no colour/font pickers (`FileDialog` is built) |
-| ui-inputs | rot-ui | range (two-thumb slider), date/time, colour and font pickers, key-binding capture (`SearchField` and `FindBar` are built; files are chosen with `FileDialog`) |
+| ui-dialogs | rot-ui | no font picker (`FileDialog` and the in-app `ColorButton` picker are built) |
+| ui-inputs | rot-ui | range (two-thumb slider), font picker, key-binding capture (`SearchField`, `FindBar`, date/time and colour inputs are built; files: `FileDialog`) |
 | ui-data-views | rot-ui | drag-reordering of columns (`Table`, `Tree`, `IconGrid` and `Breadcrumbs` are built, with in-place cell editing) |
 | ui-feedback | rot-ui | notifications, banners, empty/error states (progress, level meters, sparklines and line charts are built) |
-| ui-rich-text | rot-ui | multi-line editor, rich text view, code editor (`Canvas`, `ImageView`, and `FindBar` with `Matcher` are built) |
+| ui-rich-text | rot-ui | rich text view (`TextArea` is the multi-line and code editor; `Canvas`, `ImageView`, `FindBar` and `Matcher` are built) |
 | ui-dnd | rot-ui | drag and drop as a source (widgets cannot start a drag; drop targets are built: `Ui::accept_drops`, `Event::Dropped`) |
 | ui-accessibility | rot-ui | text fields export value only (no AT-SPI Text caret/selection), list rows and table rows/cells only while visible (counts and real indices are exported; no select/expand/sort/scroll actions on tables), no announcements, full-tree updates; only the main window is exported (not popups, tooltips or dialogs) |
 | text-subpixel-config | rot-text / rot-ui | subpixel rendering exists but no per-output setting enables it (always grayscale) |
@@ -929,20 +1025,11 @@ at least one marker (checked by `ci/rot-dev.py check-gaps`).
 | software-aur-search | rot-software | AUR packages appear only through catalog groups (install = `foot -e paru -S`); searching the AUR and showing AUR details needs an RPC client, not paru screen-scraping |
 | software-ratings | rot-software | No screenshots, ratings or AppStream metadata: Arch repositories carry none, and pacman descriptions are all there is |
 
-### Next (checkpoint 2026-12-09, paused at 82% of the 5-hour budget)
+### Next (2026-12-09)
 
-Owner-area agents were stopped mid-work; their branches hold unreviewed,
-unmerged commits (worktrees under `.claude/worktrees/`). Resume each by
-giving a new Opus owner its branch, then review and merge:
+Paused branches are merged. In flight, as Sonnet builders working from Opus plans:
+- rot-ui gap checkpoints A–D (`docs/plans/rot-ui-gaps.md`);
+- UX work packages (`docs/plans/ux-cohesion.md`, with `docs/DESIGN.md` as the contract);
+- the new apps, in the batches `docs/plans/README.md` implies.
 
-| Branch | Area | State |
-|---|---|---|
-| worktree-agent-a2216c651cffba78e | rot-ui platform v2, shared services, app adoption | 23 commits; was porting Monitor; integrate its sub-agent branches a06968fd82df2fbba (wayland split, 6), a7757179c204634ea (rot-desktop services, 4), a8c06e9cac33c8c57 (feedback/chrome widgets, 2), a574c6d7ee5016737 and ae49b101ba5751120 (1 each) |
-| worktree-agent-ad4597632bf2bf939 | rot-wm gaps + hardening | 6 commits |
-
-Then: enforce clippy unwrap/expect/panic in non-test code, full audits of
-never-reviewed components (Audit ledger), app owners (Explorer, shell,
-Settings, Monitor/launcher/Software) and new apps (Media, Editor, Image,
-Reader, utilities). Every brief: refactor over patch, no sub-agents.
-New-app build briefs live in `docs/plans/` (`rot-ui-gaps.md` first, by one
-builder; then the per-app plans in the batches its README implies).
+The indexing-lint carve-outs (`ROT-GAP(indexing-lint)`) are closed per crate whenever an app or toolkit package touches that crate.

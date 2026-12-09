@@ -26,6 +26,7 @@
 //! ```
 
 mod cache;
+mod fonts;
 mod layout;
 mod raster;
 
@@ -39,6 +40,7 @@ pub use rot_theme::Rgba;
 use rot_theme::Typography;
 
 pub use cache::{CacheStats, GlyphCache};
+pub use fonts::{Face, Family};
 pub use layout::{LineInfo, Motion, TextLayout};
 pub use raster::{Canvas, PixelOrder};
 
@@ -130,6 +132,9 @@ pub struct TextStyle {
     /// Line height as a multiple of the font's own line height.
     pub line_height: f32,
     pub align: Align,
+    /// OpenType features switched on or off in addition to the ones the
+    /// fields above imply (a tag listed here wins over them).
+    pub features: Vec<([u8; 4], bool)>,
 }
 
 impl TextStyle {
@@ -145,6 +150,7 @@ impl TextStyle {
             ligatures: t.ligatures,
             line_height: 1.0,
             align: Align::Start,
+            features: Vec::new(),
         }
     }
 
@@ -163,8 +169,33 @@ impl TextStyle {
         self
     }
 
-    pub fn with_weight(mut self, weight: f32) -> TextStyle {
-        self.weight = weight;
+    /// Use exactly this family first (a generic family and Fontconfig
+    /// fallback still follow). Only an application whose subject is fonts
+    /// names families; everything else takes them from the theme.
+    pub fn family(mut self, name: &str) -> TextStyle {
+        self.families = vec![name.to_owned()];
+        self
+    }
+
+    /// CSS weight (400 regular, 700 bold).
+    pub fn weight(mut self, weight: u16) -> TextStyle {
+        self.weight = f32::from(weight);
+        self
+    }
+
+    pub fn italic(mut self, on: bool) -> TextStyle {
+        self.italic = on;
+        self
+    }
+
+    /// Switch OpenType features (`*b"smcp"`, `*b"ss01"`, ..) on or off.
+    pub fn features(mut self, f: &[([u8; 4], bool)]) -> TextStyle {
+        for &(tag, on) in f {
+            match self.features.iter_mut().find(|(t, _)| *t == tag) {
+                Some(e) => e.1 = on,
+                None => self.features.push((tag, on)),
+            }
+        }
         self
     }
 
@@ -193,6 +224,8 @@ pub struct TextSystem {
     pub(crate) config: RenderConfig,
     /// Scratch: placed glyphs of the run being drawn.
     pub(crate) placed: Vec<(cache::GlyphKey, i32, i32)>,
+    /// Font files added at run time ([`TextSystem::add_font_file`]).
+    pub(crate) added: Vec<std::path::PathBuf>,
 }
 
 impl Default for TextSystem {
@@ -218,6 +251,7 @@ impl TextSystem {
             cache: GlyphCache::new(bytes),
             config: RenderConfig::default(),
             placed: Vec::new(),
+            added: Vec::new(),
         }
     }
 
@@ -287,15 +321,22 @@ impl TextSystem {
             style.line_height,
         )));
         let lig = u16::from(style.ligatures);
-        let features = [
-            FontFeature::new(parley::setting::Tag::new(b"liga"), lig),
-            FontFeature::new(parley::setting::Tag::new(b"clig"), lig),
-            FontFeature::new(parley::setting::Tag::new(b"dlig"), lig),
-            FontFeature::new(
-                parley::setting::Tag::new(b"tnum"),
-                u16::from(style.tabular_numerals),
-            ),
-        ];
+        let mut features: Vec<FontFeature> = [
+            (*b"liga", lig),
+            (*b"clig", lig),
+            (*b"dlig", lig),
+            (*b"tnum", u16::from(style.tabular_numerals)),
+        ]
+        .into_iter()
+        .map(|(t, v)| FontFeature::new(parley::setting::Tag::new(&t), v))
+        .collect();
+        for &(tag, on) in &style.features {
+            let f = FontFeature::new(parley::setting::Tag::new(&tag), u16::from(on));
+            match features.iter_mut().find(|e| e.tag == f.tag) {
+                Some(e) => *e = f,
+                None => features.push(f),
+            }
+        }
         b.push_default(StyleProperty::FontFeatures((&features[..]).into()));
         for s in spans {
             let r = clamp_range(text, &s.range);
@@ -362,7 +403,8 @@ impl TextSystem {
         let mut best: Option<TextLayout> = None;
         while lo < hi {
             let mid = (lo + hi) / 2;
-            let cand = format!("{}…", &text[..ends[mid]]);
+            let end = ends.get(mid).copied().unwrap_or(text.len());
+            let cand = format!("{}…", text.get(..end).unwrap_or(text));
             let l = self.layout(&cand, style, None, scale);
             if l.width() <= avail {
                 best = Some(l);

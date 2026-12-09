@@ -11,7 +11,11 @@ use rot_storage::textlog::TextLog;
 use rot_storage::{Executor, SystemRunner, run_steps};
 use rot_sys::cancel::CancelToken;
 
-use crate::ui::{self, emit, usage};
+use rot_core::cli::emit;
+use rot_core::fmt;
+use rot_core::usage;
+
+use crate::ui;
 
 /// JSON-lines log of every rollback.
 pub const LOG: &str = "/var/log/rot-rollback.log";
@@ -72,7 +76,7 @@ fn facts(device: Option<&str>) -> Result<Facts> {
     }
     match device {
         Some(d) => snapshot::read_device(d, &CancelToken::new()),
-        None => Facts::running().map_err(|e| ui::Usage(format!("{e:#}")).into()),
+        None => Facts::running().map_err(|e| rot_core::cli::Usage(format!("{e:#}")).into()),
     }
 }
 
@@ -93,26 +97,28 @@ pub fn run(json: bool, yes: bool, cmd: Option<SnapshotCmd>) -> Result<()> {
                     println!("No snapshots.");
                     return;
                 }
-                println!(
-                    "{:>5}  {:<6} {:<19}  {:<8} description",
-                    "#", "type", "date", "cleanup"
-                );
+                let mut t =
+                    fmt::Table::new(&["#", "Type", "Date", "Cleanup", "Description"]).numeric(0);
                 for x in s {
                     let pre = x
                         .pre_number
                         .map(|p| format!(" [pre {p}]"))
                         .unwrap_or_default();
-                    println!(
-                        "{:>5}  {:<6} {:<19}  {:<8} {}{pre}",
-                        x.number, x.kind, x.date, x.cleanup, x.description
-                    );
+                    t.row([
+                        x.number.to_string(),
+                        x.kind.to_string(),
+                        x.date.to_string(),
+                        x.cleanup.to_string(),
+                        format!("{}{pre}", x.description),
+                    ]);
                 }
+                ui::print_table(&t);
             })
         }
         SnapshotCmd::Create { description } => {
             need_snapper()?;
             let step = snapper::create_step(DEFAULT_CONFIG, &description)
-                .map_err(|e| ui::Usage(format!("{e:#}")))?;
+                .map_err(|e| rot_core::cli::Usage(format!("{e:#}")))?;
             ui::run_steps("Create the snapshot?", &[step], yes, false)?;
             Ok(())
         }
@@ -124,7 +130,7 @@ pub fn run(json: bool, yes: bool, cmd: Option<SnapshotCmd>) -> Result<()> {
                 &numbers,
                 &existing.iter().map(|s| s.number).collect::<Vec<_>>(),
             )
-            .map_err(|e| ui::Usage(format!("{e:#}")))?;
+            .map_err(|e| rot_core::cli::Usage(format!("{e:#}")))?;
             for n in &numbers {
                 if let Some(s) = existing.iter().find(|s| s.number == *n) {
                     eprintln!("  #{n} {} {} {}", s.kind, s.date, s.description);
@@ -145,7 +151,7 @@ pub fn run(json: bool, yes: bool, cmd: Option<SnapshotCmd>) -> Result<()> {
             }
             if let Some(p) = path {
                 let step = snapper::diff_step(DEFAULT_CONFIG, from, to, &p)
-                    .map_err(|e| ui::Usage(format!("{e:#}")))?;
+                    .map_err(|e| rot_core::cli::Usage(format!("{e:#}")))?;
                 print!("{}", ui::query(&step)?);
                 return Ok(());
             }
@@ -171,22 +177,25 @@ pub fn run(json: bool, yes: bool, cmd: Option<SnapshotCmd>) -> Result<()> {
 fn rollback(json: bool, yes: bool, number: u32, device: Option<&str>, dry_run: bool) -> Result<()> {
     let f = facts(device)?;
     let r = snapshot::plan_rollback(&f, number, &stamp()?)
-        .map_err(|e| ui::Usage(format!("{e:#}")))?;
+        .map_err(|e| rot_core::cli::Usage(format!("{e:#}")))?;
     if json && dry_run {
         return emit(json, &r, |_| {});
     }
     for l in r.describe() {
         eprintln!("{l}");
     }
+    let rows: Vec<(&str, String)> = r
+        .steps
+        .iter()
+        .map(|s| (s.label.as_str(), s.display()))
+        .collect();
+    rot_core::cli::preview(&rows);
     if dry_run {
-        for (i, s) in r.steps.iter().enumerate() {
-            eprintln!("{:3}. {}\n     {}", i + 1, s.label, s.display());
-        }
-        eprintln!("(dry run: nothing was changed)");
+        rot_core::cli::dry_run_done();
         return Ok(());
     }
-    if !ui::confirm(&format!("Roll back to snapshot {number}?"), yes)? {
-        eprintln!("Nothing was changed.");
+    if !rot_core::cli::confirm(&format!("Roll back to snapshot {number}?"), yes)? {
+        rot_core::cli::declined();
         return Ok(());
     }
     let mut log = TextLog::open(Some(std::path::Path::new(LOG)))?;

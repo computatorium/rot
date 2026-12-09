@@ -15,6 +15,8 @@
 //! - [`trash`]: the freedesktop.org Trash (layout, `.trashinfo`, moving in, listing).
 //! - [`notify`]: desktop notifications (windowless components report
 //!   problems this way).
+//! - [`secrets`]: the Secret Service (keyrings, items, prompts) on an
+//!   [`abus`] connection.
 //! - [`backend`]: [`backend::Backoff`] and [`backend::Reporter`].
 
 pub mod abus;
@@ -28,6 +30,7 @@ pub mod nm;
 pub mod notify;
 pub mod thumbs;
 pub mod trash;
+pub mod secrets;
 pub mod upower;
 pub mod wm;
 

@@ -1,6 +1,11 @@
 //! Tests against the shipped data in `themes/`.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -94,6 +99,20 @@ fn rot_palette_contrast() {
             ] {
                 assert!(ratio(fg, state) >= 4.5, "{ctx} {name} text");
                 assert!(ratio(state, bg) >= 3.0, "{ctx} {name} vs background");
+            }
+            // State colours also serve as text (`Tone::Urgent` ...), on the
+            // background and on the surface.
+            for (name, state) in [
+                ("urgent", &c.urgent),
+                ("warning", &c.warning),
+                ("success", &c.success),
+                ("info", &c.info),
+            ] {
+                assert!(ratio(state, bg) >= text_min, "{ctx} {name} text/background");
+                assert!(
+                    ratio(state, &c.surface) >= text_min,
+                    "{ctx} {name} text/surface"
+                );
             }
             // The four states are distinct.
             let states = [c.urgent, c.warning, c.success, c.info];

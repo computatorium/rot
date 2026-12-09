@@ -31,7 +31,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use rot_core::catalog::{Catalog, Repository, Selection, Source};
 use rot_storage::plan::{BootLocation, Plan, Role};
 use rot_storage::receipt::RECEIPT_PATH;
@@ -701,7 +701,11 @@ impl<'a> Install<'a> {
                         ),
                         unbootable,
                     ));
-                    let default = self.kernels[0].entry_name(false);
+                    let default = self
+                        .kernels
+                        .first()
+                        .context("no kernel is selected to boot")?
+                        .entry_name(false);
                     v.push(r.note(
                         r.write(
                             "/boot/loader/loader.conf",

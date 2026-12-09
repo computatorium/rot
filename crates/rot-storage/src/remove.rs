@@ -31,8 +31,8 @@ use crate::plan::{DiskIdentity, Role};
 use crate::receipt::{OwnedResource, Receipt, ownership_check};
 use crate::refusal::Refusal;
 use crate::steps::Step;
-use crate::units::human_bytes;
 use crate::verify::{DeviceCheck, DiskCheck, PartCheck};
+use rot_core::fmt;
 
 pub const REMOVAL_SCHEMA: u32 = 1;
 /// Where the steps mount a shared ESP to delete Rot's files.
@@ -164,7 +164,7 @@ impl Removal {
                 },
                 p.path,
                 p.role.id(),
-                human_bytes(p.size),
+                fmt::bytes(p.size),
                 p.fstype
                     .as_deref()
                     .map(|f| format!(", {f}"))
@@ -452,7 +452,7 @@ pub fn plan_removal(
                 "the {} partition with PARTUUID {} ({})",
                 rp.role.id(),
                 rp.partuuid,
-                human_bytes(rp.size)
+                fmt::bytes(rp.size)
             )
         })
         .collect();

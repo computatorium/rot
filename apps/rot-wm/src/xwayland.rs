@@ -519,7 +519,12 @@ impl XwmHandler for Rot {
         let current = c.xwm.as_ref().is_some_and(|w| w.id() == xwm);
         let retired = c.xwm_retired.iter().position(|w| w.id() == xwm);
         match (current, retired) {
-            (false, Some(i)) => &mut c.xwm_retired[i],
+            #[allow(clippy::expect_used)]
+            // `position` just found this index.
+            (false, Some(i)) => c
+                .xwm_retired
+                .get_mut(i)
+                .expect("retired window manager vanished"),
             _ => {
                 #[allow(clippy::expect_used)]
                 // Smithay calls this only from sources of a window manager Rot keeps (current or retired)

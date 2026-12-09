@@ -12,6 +12,7 @@ publish.workspace = true
 parley = "0.14"
 swash = "0.2.10"
 unicode-segmentation = "1.12"
+anyhow.workspace = true
 rot-theme.workspace = true
 
 [lints]

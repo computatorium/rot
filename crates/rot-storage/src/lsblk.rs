@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
 
-use crate::units::human_bytes;
+use rot_core::fmt;
 
 /// Columns requested from lsblk. `START` is in 512-byte units regardless of
 /// the logical sector size.
@@ -110,7 +110,7 @@ impl BlockDev {
     }
 
     pub fn describe(&self) -> String {
-        let mut parts = vec![self.path.clone(), human_bytes(self.size)];
+        let mut parts = vec![self.path.clone(), fmt::bytes(self.size)];
         if let Some(t) = self.parttypename.as_ref() {
             parts.push(t.clone());
         }
@@ -187,7 +187,7 @@ impl Disk {
             "{}  {}  {}",
             d.path,
             d.model.clone().unwrap_or_else(|| "unknown model".into()),
-            crate::units::human_bytes_both(d.size)
+            crate::units::bytes_both(d.size)
         );
         if let Some(serial) = &d.serial {
             s.push_str(&format!("  serial {serial}"));
@@ -463,7 +463,7 @@ pub fn assemble(all: Vec<BlockDev>) -> Storage {
         out: &mut Vec<String>,
         depth: usize,
     ) {
-        let d = &all[idx];
+        let Some(d) = all.get(idx) else { return };
         for m in &d.mountpoints {
             out.push(mount_reason(&d.path, m));
         }
@@ -493,7 +493,7 @@ pub fn assemble(all: Vec<BlockDev>) -> Storage {
             .get(&d.kname)
             .into_iter()
             .flatten()
-            .map(|&c| all[c].clone())
+            .filter_map(|&c| all.get(c).cloned())
             .filter(|c| c.kind == "part")
             .collect();
         parts.sort_by_key(|p| p.start512.unwrap_or(u64::MAX));
@@ -534,8 +534,9 @@ pub fn gaps_between(disk: &Disk) -> Vec<FreeRegion> {
     ranges.sort();
     let mut out = Vec::new();
     for w in ranges.windows(2) {
-        let (_, prev_end) = w[0];
-        let (next_start, _) = w[1];
+        let [(_, prev_end), (next_start, _)] = *w else {
+            continue;
+        };
         if next_start > prev_end + 1 {
             out.push(FreeRegion {
                 start: prev_end + 1,

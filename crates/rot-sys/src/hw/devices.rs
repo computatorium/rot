@@ -126,8 +126,8 @@ fn lspci_names(cancel: &CancelToken) -> BTreeMap<String, (String, String)> {
     }
     for line in out.stdout_str().lines() {
         let fields = split_quoted(line);
-        if fields.len() >= 4 {
-            map.insert(fields[0].clone(), (fields[2].clone(), fields[3].clone()));
+        if let [a, _, c, d, ..] = fields.as_slice() {
+            map.insert(a.clone(), (c.clone(), d.clone()));
         }
     }
     map
@@ -352,10 +352,10 @@ pub fn displays() -> Vec<DisplayOut> {
 
 /// Maximum image size from an EDID base block (bytes 21 and 22, in cm).
 fn edid_size_mm(edid: &[u8]) -> Option<(u32, u32)> {
-    if edid.len() < 128 || edid[0..8] != [0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00] {
+    if edid.len() < 128 || edid.get(0..8)? != [0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00] {
         return None;
     }
-    let (w, h) = (edid[21] as u32, edid[22] as u32);
+    let (w, h) = (*edid.get(21)? as u32, *edid.get(22)? as u32);
     (w > 0 && h > 0).then_some((w * 10, h * 10))
 }
 

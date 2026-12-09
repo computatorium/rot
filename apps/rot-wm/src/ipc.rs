@@ -185,7 +185,7 @@ impl OutQueue {
     /// Write as much as the socket takes. Err on a real I/O error.
     pub fn flush(&mut self, w: &mut impl Write) -> std::io::Result<()> {
         while let Some(front) = self.q.front() {
-            match w.write(&front[self.front_done..]) {
+            match w.write(front.get(self.front_done..).unwrap_or_default()) {
                 Ok(0) => return Err(ErrorKind::WriteZero.into()),
                 Ok(n) => {
                     self.front_done += n;
@@ -307,7 +307,7 @@ impl Client {
                         Ok(lines)
                     };
                 }
-                Ok(n) => match self.framer.push(&buf[..n]) {
+                Ok(n) => match self.framer.push(buf.get(..n).unwrap_or_default()) {
                     Ok(l) => lines.extend(l),
                     Err(FrameError::TooLong) => {
                         return Err(format!("message exceeds {MAX_MESSAGE} bytes"));
@@ -354,22 +354,22 @@ pub fn run_client(args: &[String]) -> anyhow::Result<()> {
             socket_path(Path::new(&rt), &wd)
         }
     };
-    if args.is_empty() {
+    let Some((first, rest)) = args.split_first() else {
         bail!(
             "usage: rot-wm msg <action…> | version | outputs | windows | tags | subscribe [focus window tags outputs] | '<json>'"
         );
-    }
-    let first = args[0].as_str();
+    };
+    let first = first.as_str();
     let (req, streaming) = if first.starts_with('{') {
         (args.join(" "), args.join(" ").contains("\"subscribe\""))
     } else {
         match first {
-            "version" | "outputs" | "windows" | "tags" if args.len() == 1 => {
+            "version" | "outputs" | "windows" | "tags" if rest.is_empty() => {
                 (json!({"v": VERSION, "request": first}).to_string(), false)
             }
             "subscribe" => {
-                let events: Vec<&str> = if args.len() > 1 {
-                    args[1..].iter().map(String::as_str).collect()
+                let events: Vec<&str> = if !rest.is_empty() {
+                    rest.iter().map(String::as_str).collect()
                 } else {
                     vec!["focus", "window", "tags", "outputs"]
                 };

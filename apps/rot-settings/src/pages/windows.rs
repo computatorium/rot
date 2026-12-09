@@ -169,7 +169,7 @@ mod tests {
             s.control.state(l.effective(s.key).as_ref())
         };
         assert_eq!(state("windows.gaps_inner"), State::Number(10.0));
-        assert_eq!(state("windows.gaps_outer"), State::Number(3.0));
+        assert_eq!(state("windows.gaps_outer"), State::Number(4.0));
         assert_eq!(state("windows.layout"), State::Choice(Some(5)));
         assert_eq!(state("windows.smart_gaps"), State::On(false));
 
@@ -180,7 +180,7 @@ mod tests {
         };
         assert!(set("windows.border_width", State::Number(4.0)));
         assert!(set("windows.layout", State::Choice(Some(0))));
-        assert!(!set("windows.gaps_outer", State::Number(3.0)));
+        assert!(!set("windows.gaps_outer", State::Number(4.0)));
         let l = Layers::load(&env, Target::Wm).unwrap();
         assert_eq!(l.effective("general.border_width"), Some(Value::Integer(4)));
         assert_eq!(l.effective("general.layout"), Some("tile".into()));

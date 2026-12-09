@@ -27,7 +27,7 @@ fn unchanged_updates_cause_no_damage_and_changes_do() {
 }
 
 #[test]
-fn disabled_subtrees_take_no_input_or_focus_and_paint_muted() {
+fn disabled_subtrees_take_no_input_or_focus_and_paint_unfocused() {
     let (mut c, mut b, mut t) = (None, None, None);
     let mut ui = ui_with(300.0, 120.0, 1.0, |ui| {
         let r = ui.root();
@@ -51,13 +51,13 @@ fn disabled_subtrees_take_no_input_or_focus_and_paint_muted() {
     assert_eq!(ui.focused(), Some(t.id()), "skipped in the focus chain");
     let a = ui.access_tree();
     assert!(a.iter().find(|n| n.id == b.id()).unwrap().access.disabled);
-    // Muted label colour on the face.
+    // Disabled text uses the `unfocused` token (DESIGN §5).
     let mut f = Frame::new(&ui);
     f.paint(&mut ui);
-    let muted = ui.theme().button.muted;
+    let muted = ui.theme().tokens.colors.unfocused;
     let p = px_of(&ui, b);
     let found = (p.y0..p.y1).any(|y| (p.x0..p.x1).any(|x| f.px(x, y) == muted));
-    assert!(found, "text painted in the muted colour");
+    assert!(found, "text painted in the unfocused colour");
     ui.set_disabled(c, false);
     assert!(!ui.is_disabled(b));
 }

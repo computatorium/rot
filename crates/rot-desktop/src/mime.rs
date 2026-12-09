@@ -172,7 +172,8 @@ impl MimeDb {
         }
         let mut buf = [0u8; 1024];
         let n = sniff(path, &mut buf);
-        if n > 0 && !buf[..n].contains(&0) && std::str::from_utf8(&buf[..n]).is_ok() {
+        let head = buf.get(..n).unwrap_or_default();
+        if !head.is_empty() && !head.contains(&0) && std::str::from_utf8(head).is_ok() {
             return self.intern(TEXT);
         }
         t
@@ -214,8 +215,8 @@ impl MimeDb {
     pub fn lineage(&self, mime: &str) -> Vec<String> {
         let mut out = vec![self.canonical(mime).to_string()];
         let mut i = 0;
-        while i < out.len() {
-            for p in self.parents.get(&out[i]).into_iter().flatten() {
+        while let Some(cur) = out.get(i).cloned() {
+            for p in self.parents.get(&cur).into_iter().flatten() {
                 let p = self.canonical(p).to_string();
                 if !out.contains(&p) {
                     out.push(p);
@@ -223,7 +224,7 @@ impl MimeDb {
             }
             i += 1;
         }
-        let first = out[0].clone();
+        let first = out.first().cloned().unwrap_or_default();
         if first.starts_with("text/") && !out.iter().any(|t| t == TEXT) {
             out.push(TEXT.into());
         }
@@ -515,8 +516,9 @@ fn with_default(text: &str, id: &str, mimes: &[&str]) -> String {
             let pos = lines.iter().position(|l| key_of(l).as_deref() == Some(m));
             let mut ids: Vec<String> = pos
                 .map(|i| {
-                    lines[i]
-                        .split_once('=')
+                    lines
+                        .get(i)
+                        .and_then(|l| l.split_once('='))
                         .map(|(_, v)| v)
                         .unwrap_or("")
                         .split(';')
@@ -537,7 +539,11 @@ fn with_default(text: &str, id: &str, mimes: &[&str]) -> String {
                 (Some(i), true) => {
                     lines.remove(i);
                 }
-                (Some(i), false) => lines[i] = line,
+                (Some(i), false) => {
+                    if let Some(l) = lines.get_mut(i) {
+                        *l = line;
+                    }
+                }
                 (None, false) => {
                     // Before trailing blank lines, so groups stay apart.
                     let at = lines

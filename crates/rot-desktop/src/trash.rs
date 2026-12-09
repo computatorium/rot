@@ -171,7 +171,7 @@ pub fn candidate(base: &OsStr, n: u32) -> OsString {
     let b = base.as_bytes();
     let (stem, ext) = match b.iter().rposition(|c| *c == b'.').filter(|i| *i > 0) {
         Some(i) => b.split_at(i),
-        None => (b, &b[b.len()..]),
+        None => (b, &[][..]),
     };
     let mut out = stem.to_vec();
     out.extend_from_slice(format!(".{n}").as_bytes());

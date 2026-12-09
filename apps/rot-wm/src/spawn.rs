@@ -153,7 +153,9 @@ pub fn import_environment(env: &[(String, String)]) {
     ];
     dbus.extend(names);
     for argv in [sd, dbus] {
-        if rot_sys::tools::find(&argv[0]).is_some() {
+        if let Some(prog) = argv.first()
+            && rot_sys::tools::find(prog).is_some()
+        {
             spawn(&argv, env);
         }
     }
