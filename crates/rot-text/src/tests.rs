@@ -189,3 +189,20 @@ fn draw_paints_inside_clip_only_and_caches_glyphs() {
     assert_eq!(after.entries, before.entries, "redraw must hit the cache");
     assert!(after.hits > before.hits);
 }
+
+#[test]
+fn style_builders_set_one_face_and_features_override_by_tag() {
+    let st = TextStyle::ui(&Typography::default())
+        .family("Inter")
+        .weight(700)
+        .italic(true)
+        .features(&[(*b"smcp", true), (*b"liga", false)])
+        .features(&[(*b"smcp", false)]);
+    assert_eq!(st.families, ["Inter"]);
+    assert_eq!((st.weight, st.italic), (700.0, true));
+    assert_eq!(st.features, [(*b"smcp", false), (*b"liga", false)]);
+    // Features reach the shaper without breaking layout.
+    if let Some((mut ts, _)) = sys() {
+        assert!(ts.layout("Hello", &st, None, 1.0).width() > 0.0);
+    }
+}

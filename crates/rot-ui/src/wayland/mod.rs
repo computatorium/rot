@@ -90,6 +90,7 @@ mod protocols;
 mod seat;
 mod spec;
 mod surface;
+mod video;
 mod win;
 
 pub use app::{App, Host, MultiApp, Wire};
@@ -113,6 +114,9 @@ pub struct State {
     xdg: Option<XdgShell>,
     frac_mgr: Option<WpFractionalScaleManagerV1>,
     viewporter: Option<WpViewporter>,
+    subcompositor: Option<sctk::subcompositor::SubcompositorState>,
+    /// Native surfaces of video widgets.
+    videos: Vec<video::VideoSub>,
     app_id: String,
     layer_shell: Option<LayerShell>,
     reg: Registry,
@@ -194,6 +198,7 @@ pub fn run_multi(
         EventLoop::try_new().context("creating the event loop")?;
     let compositor = CompositorState::bind(&globals, &qh).context("wl_compositor missing")?;
     let shm = Shm::bind(&globals, &qh).context("wl_shm missing")?;
+    let subcompositor = video::bind(&compositor, &globals, &qh);
     let watch = match Watcher::new(appearance_dirs()) {
         Ok(w) => Some((w, ThemeWatch::new(tokens))),
         Err(e) => {
@@ -213,6 +218,8 @@ pub fn run_multi(
         xdg: XdgShell::bind(&globals, &qh).ok(),
         frac_mgr: globals.bind(&qh, 1..=1, Proto).ok(),
         viewporter: globals.bind(&qh, 1..=1, Proto).ok(),
+        subcompositor,
+        videos: Vec::new(),
         app_id: app_id.to_string(),
         layer_shell: LayerShell::bind(&globals, &qh).ok(),
         reg: Registry::default(),
@@ -485,6 +492,10 @@ impl State {
                             update(&mut self.wins[w].ui);
                         }
                     }
+                    SurfaceRequest::PlaceVideo { id: widget, place } => {
+                        self.place_video(id, widget, place);
+                    }
+                    SurfaceRequest::RemoveVideo(widget) => self.remove_video(id, widget),
                 }
             }
         }
@@ -566,6 +577,7 @@ impl State {
 
     fn remove_win(&mut self, i: usize) {
         let w = self.wins.remove(i);
+        self.drop_videos_of(w.id);
         self.reg.remove_surface(SurfaceId::new(w.id));
         if self.tip.as_ref().is_some_and(|t| t.win == w.id) {
             self.hide_tooltip();

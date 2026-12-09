@@ -114,6 +114,9 @@ pub struct Look {
     /// Font size override (logical px); `None` = the role's size.
     pub size: Option<f32>,
     pub weight: f32,
+    /// A complete face for this instance ([`LookOverride::font`]); replaces
+    /// the role's family, weight, slope and features.
+    pub face: Option<TextStyle>,
     /// Scrollbars: draw only the thumb, over the content, instead of a
     /// track in a strip of its own.
     pub overlay: bool,
@@ -134,11 +137,23 @@ pub struct LookOverride {
     pub font: Option<FontRole>,
     pub size: Option<f32>,
     pub weight: Option<f32>,
+    /// See [`LookOverride::font`].
+    pub face: Option<TextStyle>,
     pub overlay: Option<bool>,
     pub stripe: Option<Option<Rgba>>,
 }
 
 impl LookOverride {
+    /// This instance draws its text in `face` (family, weight, slope,
+    /// features; its size too, unless `size` is set): the one way to show a
+    /// specific font, for applications whose subject is fonts.
+    pub fn font(face: TextStyle) -> LookOverride {
+        LookOverride {
+            face: Some(face),
+            ..LookOverride::default()
+        }
+    }
+
     pub fn apply(&self, l: &mut Look) {
         if let Some(v) = self.bg {
             l.bg = v;
@@ -168,6 +183,9 @@ impl LookOverride {
         }
         if let Some(v) = self.weight {
             l.weight = v;
+        }
+        if let Some(v) = &self.face {
+            l.face = Some(v.clone());
         }
         if let Some(v) = self.overlay {
             l.overlay = v;
@@ -260,6 +278,7 @@ impl Theme {
             font: FontRole::Ui,
             size: None,
             weight: 400.0,
+            face: None,
             overlay: false,
             stripe: None,
         };
@@ -415,14 +434,17 @@ impl Theme {
     /// Text style for a look (size and weight applied).
     pub fn text_style(&self, l: &Look) -> TextStyle {
         let ty: &Typography = &self.tokens.typography;
-        let mut s = match l.font {
-            FontRole::Ui => TextStyle::ui(ty),
-            FontRole::Mono => TextStyle::mono(ty),
+        let mut s = match (&l.face, l.font) {
+            (Some(face), _) => face.clone(),
+            (None, FontRole::Ui) => TextStyle::ui(ty),
+            (None, FontRole::Mono) => TextStyle::mono(ty),
         };
         if let Some(sz) = l.size {
             s.size = sz;
         }
-        s.weight = l.weight;
+        if l.face.is_none() {
+            s.weight = l.weight;
+        }
         s
     }
 
@@ -510,6 +532,23 @@ pub fn tooltip_delay_ms(t: &Tokens) -> u32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_face_override_replaces_the_role_font_and_keeps_its_size_unless_set() {
+        use super::{LookOverride, Theme};
+        let theme = Theme::builtin();
+        let face = rot_text::TextStyle::ui(&theme.tokens.typography)
+            .family("Some Family")
+            .weight(300)
+            .with_size(40.0);
+        let mut look = theme.button.clone();
+        LookOverride::font(face).apply(&mut look);
+        let st = theme.text_style(&look);
+        assert_eq!(st.families, ["Some Family"]);
+        assert_eq!((st.weight, st.size), (300.0, 40.0));
+        look.size = Some(12.0);
+        assert_eq!(theme.text_style(&look).size, 12.0);
+    }
+
     #[test]
     fn builtin_palette_resolves() {
         let t = super::builtin_tokens();

@@ -3153,6 +3153,7 @@ dependencies = [
 name = "rot-text"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "parley",
  "rot-theme",
  "swash",
@@ -3187,6 +3188,7 @@ dependencies = [
  "smithay-client-toolkit",
  "tiny-skia",
  "toml",
+ "wayland-backend",
 ]
 
 [[package]]

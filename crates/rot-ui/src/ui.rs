@@ -17,6 +17,7 @@ use crate::popup::PopupResult;
 use crate::scrollbar::{self, Part, Thumb};
 use crate::shortcut::{Scope, ShortcutError, Shortcuts};
 use crate::theme::{Look, LookOverride, Theme};
+use crate::video::VideoPlace;
 use crate::widget::{
     Access, BUTTON_LEFT, Container, CursorShape, Cx, Event, Id, ImeState, Input, Key, KeyPress,
     PaintCx, Request, SurfaceRequest, Widget, WidgetId,
@@ -107,6 +108,9 @@ pub struct Ui {
     shortcuts: Shortcuts,
     /// Widgets offered every key first ([`Widget::wants_global_keys`]).
     global_keys: Vec<WidgetId>,
+    /// Video widgets ([`Widget::native_surface`]) and where each was last
+    /// placed.
+    native: Vec<(WidgetId, Option<VideoPlace>)>,
     next_dialog: u32,
     /// App context of open dialogs ([`Ui::open_dialog_tagged`]).
     dialog_tags: Vec<(DialogId, Box<dyn Any>)>,
@@ -155,6 +159,7 @@ impl Ui {
             popup_owners: Vec::new(),
             shortcuts: Shortcuts::default(),
             global_keys: Vec::new(),
+            native: Vec::new(),
             next_dialog: 1,
             dialog_tags: Vec::new(),
             app_menu: None,
@@ -176,6 +181,7 @@ impl Ui {
 
     fn insert(&mut self, parent: Option<WidgetId>, w: Box<dyn Widget>, layout: Layout) -> WidgetId {
         let global = w.wants_global_keys();
+        let native = w.native_surface();
         let node = Node {
             parent,
             children: Vec::new(),
@@ -219,6 +225,9 @@ impl Ui {
         }
         if global {
             self.global_keys.push(id);
+        }
+        if native {
+            self.native.push((id, None));
         }
         self.needs_layout = true;
         self.a11y_dirty = true;
@@ -301,6 +310,10 @@ impl Ui {
                 self.capture = None;
             }
             self.global_keys.retain(|g| *g != i);
+            if self.native.iter().any(|(n, _)| *n == i) {
+                self.native.retain(|(n, _)| *n != i);
+                self.surfaces.push(SurfaceRequest::RemoveVideo(i));
+            }
             if self.popup_owners.contains(&i) {
                 self.popup_owners.retain(|o| *o != i);
                 self.surfaces.push(SurfaceRequest::ClosePopupsOf(i));
@@ -859,7 +872,40 @@ impl Ui {
         self.measure(root, Some(w));
         let clip = self.full_px();
         self.arrange(root, Bounds::from_size(w, h), clip);
+        self.place_native_surfaces();
         self.a11y_dirty = true;
+    }
+
+    /// Ask the platform layer to move the native surface of every video
+    /// widget whose whole-pixel box or scale changed. A hidden widget (no
+    /// box) keeps its last place: the window background covers it.
+    fn place_native_surfaces(&mut self) {
+        let scale = self.scale;
+        for k in 0..self.native.len() {
+            let id = self.native[k].0;
+            let Some(place) = self.node(id).and_then(|n| VideoPlace::of(n.bounds, scale)) else {
+                continue;
+            };
+            if self.native[k].1 != Some(place) {
+                self.native[k].1 = Some(place);
+                self.surfaces.push(SurfaceRequest::PlaceVideo { id, place });
+            }
+        }
+    }
+
+    /// The platform layer made the native surface of video widget `id`.
+    pub(crate) fn native_ready(&mut self, id: WidgetId, surface: crate::video::NativeSurface) {
+        if self.node(id).is_some() {
+            self.events.push_back(Event::SurfaceReady(id, surface));
+        }
+    }
+
+    /// The native surface of video widget `id` now needs `px` pixels at
+    /// `scale`.
+    pub(crate) fn native_resized(&mut self, id: WidgetId, px: (u32, u32), scale: f32) {
+        if self.node(id).is_some() {
+            self.events.push_back(Event::SurfaceResized(id, px, scale));
+        }
     }
 
     fn cx_parts(&mut self, id: WidgetId) -> Option<(&mut Box<dyn Widget>, Cx<'_>)> {
