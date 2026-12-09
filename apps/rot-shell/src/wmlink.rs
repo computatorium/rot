@@ -107,3 +107,19 @@ pub fn start(waker: Waker) {
         eprintln!("{PROGRAM}: cannot start the window manager link: {e}");
     }
 }
+
+pub fn background<E: std::fmt::Display>(
+    what: &'static str,
+    job: impl FnOnce() -> Result<(), E> + Send + 'static,
+) {
+    let spawned = thread::Builder::new()
+        .name(format!("{PROGRAM} {what}"))
+        .spawn(move || {
+            if let Err(e) = job() {
+                eprintln!("{PROGRAM}: {what}: {e}");
+            }
+        });
+    if let Err(e) = spawned {
+        eprintln!("{PROGRAM}: {what}: cannot start a worker thread: {e}");
+    }
+}

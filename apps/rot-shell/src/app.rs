@@ -666,9 +666,9 @@ impl Shell {
     fn run_command(&self, command: &str) {
         match rot_desktop::split_exec(command) {
             Some(argv) if !argv.is_empty() => {
-                if let Err(e) = rot_desktop::launch::launch(&argv, None) {
-                    eprintln!("rot-shell: {command}: {e:#}");
-                }
+                crate::wmlink::background("launch", move || {
+                    rot_desktop::launch::launch(&argv, None)
+                });
             }
             _ => eprintln!("rot-shell: {command:?} is not a command"),
         }
@@ -697,9 +697,7 @@ impl Shell {
             "reboot" => self.run_command(&p.reboot),
             "poweroff" => self.run_command(&p.poweroff),
             "logout" => {
-                if let Err(e) = rot_desktop::wm::action("exit") {
-                    eprintln!("rot-shell: log out: {e}");
-                }
+                crate::wmlink::background("log out", || rot_desktop::wm::action("exit").map(|_| ()));
             }
             _ => {}
         }
@@ -849,9 +847,10 @@ impl Shell {
             BUTTON_RIGHT => "prev",
             _ => return,
         };
-        if let Err(e) = rot_desktop::wm::action(&format!("keyboard_layout {step}")) {
-            eprintln!("rot-shell: keyboard layout: {e}");
-        }
+        let request = format!("keyboard_layout {step}");
+        crate::wmlink::background("keyboard layout", move || {
+            rot_desktop::wm::action(&request).map(|_| ())
+        });
     }
 
     fn toggle_dnd(&mut self, host: &mut Host<'_>) {
@@ -985,9 +984,10 @@ impl Shell {
         let Some((_, action)) = m.items.iter().find(|(i, _)| *i == w) else {
             return;
         };
-        if let Err(e) = rot_desktop::wm::action(&format!("window {} {action}", m.window)) {
-            eprintln!("rot-shell: window menu: {e}");
-        }
+        let request = format!("window {} {action}", m.window);
+        crate::wmlink::background("window menu", move || {
+            rot_desktop::wm::action(&request).map(|_| ())
+        });
     }
 
     fn show_switcher(&mut self, host: &mut Host<'_>, s: &Switch) {
