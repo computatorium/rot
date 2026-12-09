@@ -313,7 +313,10 @@ dependencies = [
 name = "rot-install"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "rot-core",
+ "rot-storage",
+ "rot-sys",
  "serde",
  "toml",
 ]

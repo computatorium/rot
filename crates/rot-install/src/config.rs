@@ -5,6 +5,7 @@
 use std::collections::BTreeSet;
 
 use rot_core::catalog::Catalog;
+use rot_storage::{EspChoice, Filesystem, Ids, Mode, Request, Swap};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -41,10 +42,63 @@ pub struct InstallConfig {
     /// Enable the background update check timer.
     #[serde(default = "yes")]
     pub update_check: bool,
+    /// Server for the Rot repository during pacstrap only (for example
+    /// `file:///opt/rot/repo`, the copy on the live medium); the installed
+    /// system's pacman.conf always names the catalog's servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rot_repo: Option<String>,
+    /// Where to install (unattended installs; the TUI fills it in).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub storage: Option<StorageChoice>,
 }
 
 fn yes() -> bool {
     true
+}
+
+/// The storage part of a request, without the identifiers (those are
+/// generated fresh for every plan).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct StorageChoice {
+    /// `{ kind = "erase", disk = "<stable id>" }`, `{ kind = "alongside", … }`,
+    /// `{ kind = "manual", root = "<PARTUUID>" }` or `{ kind = "apple-free" }`.
+    pub mode: Mode,
+    /// Bytes for Rot (Alongside, AppleFree); absent = the default.
+    #[serde(default)]
+    pub size: Option<u64>,
+    #[serde(default)]
+    pub filesystem: Filesystem,
+    #[serde(default)]
+    pub encrypt: bool,
+    #[serde(default)]
+    pub swap: Swap,
+    #[serde(default)]
+    pub esp: EspChoice,
+}
+
+impl StorageChoice {
+    pub fn new(mode: Mode) -> StorageChoice {
+        StorageChoice {
+            mode,
+            size: None,
+            filesystem: Filesystem::default(),
+            encrypt: false,
+            swap: Swap::default(),
+            esp: EspChoice::default(),
+        }
+    }
+
+    /// The planner request with these choices and `ids`.
+    pub fn request(&self, ids: Ids) -> Request {
+        let mut r = Request::new(self.mode.clone(), ids);
+        r.size = self.size;
+        r.filesystem = self.filesystem;
+        r.encrypt = self.encrypt;
+        r.swap = self.swap;
+        r.esp = self.esp.clone();
+        r
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -176,7 +230,18 @@ impl InstallConfig {
                 }
             }
         }
-        if let Some(d) = &self.desktop {
+        if let Some(r) = &self.rot_repo
+            && (!["https://", "http://", "file:///"]
+                .iter()
+                .any(|p| r.starts_with(p))
+                || r.contains(char::is_whitespace))
+        {
+            bad(
+                "rot_repo",
+                "must be an http(s):// or file:/// URL without spaces".into(),
+            );
+        }
+        if let Some(d) = self.desktop.as_ref().filter(|d| *d != NO_DESKTOP) {
             match catalog.desktop(d) {
                 None => bad("desktop", format!("unknown desktop {d:?}")),
                 Some(d) if !d.available_on(&facts.platform) => bad(
@@ -211,13 +276,19 @@ impl InstallConfig {
         v
     }
 
-    /// The desktop session: explicit choice, else the profile's.
+    /// The desktop session: explicit choice (`"none"` for none), else the
+    /// profile's.
     pub fn desktop<'a>(&'a self, catalog: &'a Catalog) -> Option<&'a str> {
-        self.desktop
-            .as_deref()
-            .or_else(|| catalog.profile(&self.profile)?.desktop.as_deref())
+        match self.desktop.as_deref() {
+            Some(NO_DESKTOP) => None,
+            Some(d) => Some(d),
+            None => catalog.profile(&self.profile)?.desktop.as_deref(),
+        }
     }
 }
+
+/// `desktop = "none"`: no graphical session even if the profile has one.
+pub const NO_DESKTOP: &str = "none";
 
 #[cfg(test)]
 mod tests {
@@ -251,6 +322,10 @@ mod tests {
             desktop: None,
             multilib: true,
             update_check: true,
+            rot_repo: None,
+            storage: Some(StorageChoice::new(Mode::Erase {
+                disk: "serial:x".into(),
+            })),
         }
     }
 

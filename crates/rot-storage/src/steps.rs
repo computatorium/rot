@@ -375,20 +375,18 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
         ));
     }
     if let Some(l) = &plan.luks {
+        let mut args = vec!["luksFormat", "--batch-mode", "--type", "luks2"];
+        // With kernels on the encrypted root, GRUB must unlock it at boot, and
+        // GRUB reads LUKS2 key slots only with PBKDF2 (not the argon2id default).
+        if plan.boot == crate::plan::BootLocation::RootFs {
+            args.extend(["--pbkdf", "pbkdf2"]);
+        }
+        args.extend(["--uuid", &l.uuid, "--key-file=-", &l.device]);
         v.push(
             Step::new(
                 "Encrypt the root partition (LUKS2)",
                 "cryptsetup",
-                [
-                    "luksFormat",
-                    "--batch-mode",
-                    "--type",
-                    "luks2",
-                    "--uuid",
-                    &l.uuid,
-                    "--key-file=-",
-                    &l.device,
-                ],
+                args,
                 after_table.clone(),
             )
             .secret(LUKS_SECRET),
