@@ -69,7 +69,7 @@ pub fn foreign() -> Result<BTreeSet<String>> {
 
 /// Members of a pacman group (e.g. `xfce4`); empty if it is not a group.
 pub fn group_members(group: &str) -> Result<BTreeSet<String>> {
-    let out = query(&["-Sgq", group])?;
+    let out = query(&["-Sgq", "--", group])?;
     Ok(names(&out))
 }
 
@@ -102,18 +102,21 @@ pub fn parse_search(out: &str) -> Vec<Package> {
 }
 
 pub fn search(terms: &[String]) -> Result<Vec<Package>> {
-    let mut args = vec!["-Ss"];
+    let mut args = vec!["-Ss", "--"];
     args.extend(terms.iter().map(String::as_str));
     Ok(parse_search(&query(&args)?))
 }
 
 /// `pacman -Si`/`-Qi` raw information for display.
 pub fn info(name: &str) -> Result<String> {
-    let local = query(&["-Qi", name]).unwrap_or_default();
+    if !crate::catalog::valid_package_name(name) {
+        bail!("invalid package name {name:?}");
+    }
+    let local = query(&["-Qi", "--", name]).unwrap_or_default();
     if !local.trim().is_empty() {
         return Ok(local);
     }
-    let out = query(&["-Si", name])?;
+    let out = query(&["-Si", "--", name])?;
     if out.trim().is_empty() {
         bail!("no package named {name}");
     }
@@ -163,29 +166,51 @@ pub enum Transaction {
 }
 
 impl Transaction {
+    fn packages(&self) -> &[String] {
+        match self {
+            Transaction::Upgrade { install } => install,
+            Transaction::Install(p) | Transaction::Remove(p) => p,
+            Transaction::CleanCache { .. } => &[],
+        }
+    }
+
+    /// Check every package name, so nothing user- or file-supplied can be
+    /// read as a pacman option.
+    pub fn validate(&self) -> Result<()> {
+        if let Some(p) = self
+            .packages()
+            .iter()
+            .find(|p| !crate::catalog::valid_package_name(p))
+        {
+            bail!("invalid package name {p:?}");
+        }
+        if matches!(self, Transaction::Install(p) | Transaction::Remove(p) if p.is_empty()) {
+            bail!("no packages given");
+        }
+        Ok(())
+    }
+
+    /// The argument vector. Options come first; package names follow `--`.
     pub fn argv(&self, no_confirm: bool) -> Vec<String> {
-        let mut a: Vec<String> = match self {
-            Transaction::Upgrade { install } => {
-                let mut v = vec!["pacman".into(), "-Syu".into()];
-                v.extend(install.iter().cloned());
-                v
-            }
-            Transaction::Install(p) => {
-                let mut v = vec!["pacman".into(), "-S".into(), "--needed".into()];
-                v.extend(p.iter().cloned());
-                v
-            }
-            Transaction::Remove(p) => {
-                let mut v = vec!["pacman".into(), "-Rs".into()];
-                v.extend(p.iter().cloned());
-                v
-            }
+        let (program, opts): (&str, &[&str]) = match self {
+            Transaction::Upgrade { .. } => ("pacman", &["-Syu"]),
+            Transaction::Install(_) => ("pacman", &["-S", "--needed"]),
+            Transaction::Remove(_) => ("pacman", &["-Rs"]),
             Transaction::CleanCache { keep } => {
                 return vec!["paccache".into(), "-r".into(), format!("-k{keep}")];
             }
         };
+        let mut a: Vec<String> = std::iter::once(program)
+            .chain(opts.iter().copied())
+            .map(String::from)
+            .collect();
         if no_confirm {
             a.push("--noconfirm".into());
+        }
+        let pkgs = self.packages();
+        if !pkgs.is_empty() {
+            a.push("--".into());
+            a.extend(pkgs.iter().cloned());
         }
         a
     }
@@ -193,12 +218,8 @@ impl Transaction {
     /// Run interactively on the terminal: pacman shows its own preview and
     /// confirmation unless `no_confirm`.
     pub fn run(&self, no_confirm: bool) -> Result<()> {
+        self.validate()?;
         let argv = self.argv(no_confirm);
-        for p in argv.iter().skip(1) {
-            if !p.starts_with('-') && !crate::catalog::valid_package_name(p) {
-                bail!("invalid package name {p:?}");
-            }
-        }
         let status = Cmd::tool(&argv[0])?
             .args(&argv[1..])
             .elevate(Elevation::Sudo { interactive: true })
@@ -249,6 +270,13 @@ mod tests {
         ] {
             let a = t.argv(false);
             assert!(!a.iter().any(|s| s == "-Sy"), "{a:?}");
+            assert_eq!(a[a.len() - 2], "--", "{a:?}");
         }
+        assert!(
+            Transaction::Install(vec!["--root=/".into()])
+                .validate()
+                .is_err()
+        );
+        assert!(Transaction::Remove(vec![]).validate().is_err());
     }
 }

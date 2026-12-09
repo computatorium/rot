@@ -103,7 +103,7 @@ pub fn run(json: bool, cmd: ProfileCmd) -> Result<()> {
             }
             if !copies.is_empty() {
                 println!(
-                    "Configuration to copy into ~/.config (existing files are backed up as *.rot-bak):"
+                    "Configuration to copy into ~/.config (changed files are kept as *.rot-bak, never overwritten):"
                 );
                 for c in &copies {
                     println!("  {c}");
@@ -182,8 +182,19 @@ fn copy_with_backup(src: &std::path::Path, dst: &std::path::Path) -> Result<()> 
         if std::fs::read(src)? == std::fs::read(dst)? {
             return Ok(());
         }
-        let mut bak = dst.as_os_str().to_owned();
-        bak.push(".rot-bak");
+        // Never overwrite an earlier backup: pick the first free name.
+        let bak = (0..)
+            .map(|i| {
+                let mut b = dst.as_os_str().to_owned();
+                b.push(if i == 0 {
+                    ".rot-bak".to_string()
+                } else {
+                    format!(".rot-bak.{i}")
+                });
+                std::path::PathBuf::from(b)
+            })
+            .find(|b| std::fs::symlink_metadata(b).is_err())
+            .expect("an unused backup name exists");
         std::fs::rename(dst, &bak)?;
     }
     std::fs::copy(src, dst)?;
