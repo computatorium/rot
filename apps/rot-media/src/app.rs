@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
@@ -13,8 +14,11 @@ mod commands;
 mod library_ui;
 mod refresh;
 
+use rot_base::Lru;
+use rot_ui::Image;
+
 use crate::config::Config;
-use crate::library::{self, Cover, Index, Song};
+use crate::library::{self, Index, Song};
 use crate::menus;
 use crate::models::{GroupModel, QueueModel, SongsModel};
 use crate::mpris::{self, Snapshot};
@@ -135,7 +139,8 @@ pub struct Media {
     props: Props,
     lists: Lists,
     songs: Vec<Song>,
-    covers: HashMap<String, Cover>,
+    cover_images: Rc<RefCell<Lru<u64, Image>>>,
+    cover_paths: HashMap<u64, PathBuf>,
     recent: Vec<String>,
     page: Page,
     fullscreen: bool,
@@ -402,7 +407,8 @@ impl Media {
             },
             lists: Lists::default(),
             songs: Vec::new(),
-            covers: HashMap::new(),
+            cover_images: Rc::new(RefCell::new(Lru::new(0))),
+            cover_paths: HashMap::new(),
             recent,
             page: Page::Now,
             fullscreen: false,
