@@ -4,5 +4,6 @@
 pub mod catalog;
 pub mod config;
 pub mod hardware;
+pub mod news;
 pub mod pacman;
 pub mod profile;

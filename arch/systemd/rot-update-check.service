@@ -1,0 +1,36 @@
+[Unit]
+Description=Discover available package updates
+Documentation=man:checkupdates(8)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# checkupdates syncs a private copy of the databases; the system database
+# and installed packages are never touched.
+ExecStart=/usr/bin/rot update --check --record
+Environment=CHECKUPDATES_DB=%C/rot-update-check
+DynamicUser=yes
+StateDirectory=rot
+StateDirectoryMode=0755
+CacheDirectory=rot-update-check
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+Nice=19
+IOSchedulingClass=idle

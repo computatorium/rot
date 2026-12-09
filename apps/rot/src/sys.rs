@@ -59,6 +59,8 @@ struct Status {
     orphans: usize,
     failed_units: Vec<String>,
     pending_updates: Option<usize>,
+    /// Unix seconds of the recorded background check, if any.
+    updates_checked: Option<u64>,
 }
 
 pub fn failed_units() -> Vec<String> {
@@ -77,7 +79,7 @@ pub fn status(json: bool, updates: bool) -> Result<()> {
     let (os, os_id) = os_release();
     let machine = system::machine_info();
     let (_, known) = system::system_string();
-    let s = Status {
+    let mut s = Status {
         os,
         os_id,
         kernel: std::fs::read_to_string("/proc/sys/kernel/osrelease")
@@ -96,12 +98,17 @@ pub fn status(json: bool, updates: bool) -> Result<()> {
         foreign: pacman::foreign()?.len(),
         orphans: pacman::orphans()?.len(),
         failed_units: failed_units(),
-        pending_updates: if updates {
-            Some(pacman::pending_updates()?.len())
-        } else {
-            None
-        },
+        pending_updates: None,
+        updates_checked: None,
     };
+    if updates {
+        s.pending_updates = Some(pacman::pending_updates()?.len());
+    } else if let Ok(text) = std::fs::read(crate::pkg::UPDATES_STATE)
+        && let Ok(r) = serde_json::from_slice::<crate::pkg::Recorded>(&text)
+    {
+        s.pending_updates = Some(r.updates.len());
+        s.updates_checked = Some(r.checked);
+    }
     emit(json, &s, |s| {
         println!("System    {}", s.os);
         println!("Kernel    {}", s.kernel);
@@ -116,7 +123,13 @@ pub fn status(json: bool, updates: bool) -> Result<()> {
             s.packages, s.explicit, s.foreign, s.orphans
         );
         if let Some(n) = s.pending_updates {
-            println!("Updates   {n} pending");
+            let when = s.updates_checked.map(|t| {
+                let age = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs().saturating_sub(t));
+                format!(" (checked {} min ago)", age / 60)
+            });
+            println!("Updates   {n} pending{}", when.unwrap_or_default());
         }
         if s.failed_units.is_empty() {
             println!("Services  no failed units");

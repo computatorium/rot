@@ -79,11 +79,24 @@ enum Cmd {
     },
     /// Package details.
     Info { package: String },
-    /// Full system upgrade (pacman -Syu), or only list pending updates.
+    /// Full system upgrade (pacman -Syu) after showing unread Arch news.
     Update {
         /// List pending updates without installing them.
         #[arg(long)]
         check: bool,
+        /// With --check: save the result for `rot status` (used by
+        /// rot-update-check.timer).
+        #[arg(long, requires = "check")]
+        record: bool,
+        /// Do not fetch Arch news first.
+        #[arg(long)]
+        no_news: bool,
+    },
+    /// Arch Linux news published since the last full upgrade.
+    News {
+        /// Show all recent news, not only unread items.
+        #[arg(long)]
+        all: bool,
     },
     /// Remove old package cache entries, keeping the newest N versions.
     Clean {
@@ -177,7 +190,12 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Remove { packages } => pkg::remove(packages),
         Cmd::List { explicit, foreign } => pkg::list(json, explicit, foreign),
         Cmd::Info { package } => pkg::info(&package),
-        Cmd::Update { check } => pkg::update(json, check),
+        Cmd::Update {
+            check,
+            record,
+            no_news,
+        } => pkg::update(json, check, record, no_news),
+        Cmd::News { all } => pkg::news(json, all),
         Cmd::Clean { keep } => pkg::clean(keep),
         Cmd::Orphans { remove } => pkg::orphans(json, remove),
         Cmd::Group { cmd } => pkg::group(json, cmd),

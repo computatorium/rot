@@ -21,7 +21,7 @@ pub struct Package {
     pub description: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct Update {
     pub name: String,
     pub from: String,

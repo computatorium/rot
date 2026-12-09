@@ -1,0 +1,10 @@
+[Unit]
+Description=Discover available package updates periodically
+
+[Timer]
+OnBootSec=15min
+OnUnitActiveSec=6h
+RandomizedDelaySec=20min
+
+[Install]
+WantedBy=timers.target

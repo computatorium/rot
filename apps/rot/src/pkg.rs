@@ -54,9 +54,36 @@ pub fn info(package: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn update(json: bool, check: bool) -> Result<()> {
+/// Where the update timer records pending updates.
+pub const UPDATES_STATE: &str = "/var/lib/rot/updates.json";
+
+#[derive(Serialize, serde::Deserialize)]
+pub struct Recorded {
+    /// Unix seconds.
+    pub checked: u64,
+    pub updates: Vec<pacman::Update>,
+}
+
+pub fn update(json: bool, check: bool, record: bool, no_news: bool) -> Result<()> {
     if check {
         let u = pacman::pending_updates()?;
+        if record {
+            let dir = std::env::var_os("STATE_DIRECTORY")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| std::path::PathBuf::from("/var/lib/rot"));
+            let rec = Recorded {
+                checked: std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)?
+                    .as_secs(),
+                updates: u,
+            };
+            rot_sys::fsutil::atomic_write(
+                &dir.join("updates.json"),
+                &serde_json::to_vec(&rec)?,
+                0o644,
+            )?;
+            return Ok(());
+        }
         return emit(json, &u, |u| {
             if u.is_empty() {
                 println!("The system is up to date.");
@@ -66,7 +93,45 @@ pub fn update(json: bool, check: bool) -> Result<()> {
             }
         });
     }
-    Transaction::Upgrade { install: vec![] }.run(false)
+    if !no_news {
+        match rot_core::news::unread() {
+            Ok(items) if !items.is_empty() => {
+                print_news(&items);
+                if !crate::confirm(
+                    "Arch news was published since your last upgrade. Continue with the upgrade?",
+                )? {
+                    return Ok(());
+                }
+            }
+            Ok(_) => {}
+            Err(e) => eprintln!("rot: could not read Arch news ({e:#}); continuing"),
+        }
+    }
+    Transaction::Upgrade { install: vec![] }.run(false)?;
+    eprintln!(
+        "Upgrade complete. Run `rot doctor` to check for .pacnew files and a pending reboot."
+    );
+    Ok(())
+}
+
+fn print_news(items: &[rot_core::news::Item]) {
+    for i in items {
+        println!("• {}\n  {}", i.title, i.link);
+    }
+}
+
+pub fn news(json: bool, all: bool) -> Result<()> {
+    let items = if all {
+        rot_core::news::fetch()?
+    } else {
+        rot_core::news::unread()?
+    };
+    emit(json, &items, |items| {
+        if items.is_empty() {
+            println!("No Arch news since your last full upgrade.");
+        }
+        print_news(items);
+    })
 }
 
 pub fn clean(keep: u32) -> Result<()> {
