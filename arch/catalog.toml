@@ -5,13 +5,43 @@
 # `rot` (built from arch/pkgbuilds, served by the Rot repository) or `aur`
 # (never installed implicitly; offered through paru with an explicit prompt).
 # `platforms` restricts a group or desktop: pc, arm64, apple-silicon. Absent =
-# all. Every group is individually selectable and every package inside a
+# all. `only` restricts single packages within a group (e.g. not built for
+# ARM): `only = { blender = ["pc"] }`. Every group is individually selectable and every package inside a
 # group individually deselectable in the installer and `rot group`.
 #
 # Validated by rot-core (ids, references, names) and by
 # `ci/check-catalog.sh` against the Arch sync databases.
 
 schema = 1
+
+# ── Repositories ────────────────────────────────────────────────────────────
+#
+# Repositories beyond Arch's own, per platform. The installer writes them to
+# pacman.conf; `rot doctor` checks them. Arch's core/extra/multilib are
+# assumed on pc. Servers use pacman's $arch/$repo variables.
+
+[[repository]]
+id = "rot"
+name = "Rot"
+platforms = ["pc", "arm64", "apple-silicon"]
+servers = ["https://github.com/computatorium/rot/releases/download/repo-$arch"]
+keyring = "rot-keyring"
+
+[[repository]]
+id = "asahi-alarm"
+name = "Asahi Linux (Arch Linux ARM)"
+platforms = ["apple-silicon"]
+servers = ["https://github.com/asahi-alarm/asahi-alarm/releases/download/$arch"]
+keyring = "asahi-alarm-keyring"
+first = true
+
+[[repository]]
+id = "alarm"
+name = "Arch Linux ARM"
+platforms = ["arm64", "apple-silicon"]
+servers = ["http://mirror.archlinuxarm.org/$arch/$repo"]
+keyring = "archlinuxarm-keyring"
+replaces_arch = ["core", "extra", "alarm"]
 
 # ── Categories (display order) ───────────────────────────────────────────────
 
@@ -53,9 +83,25 @@ name = "Fonts"
 id = "base"
 name = "Base system"
 category = "system"
-description = "Arch base, kernel, firmware, sudo and the package manager."
+description = "Arch base system, sudo and package-manager tools."
 required = true
-packages = ["base", "linux", "linux-firmware", "sudo", "pacman-contrib", "man-db", "man-pages", "less", "which"]
+packages = ["base", "sudo", "pacman-contrib", "man-db", "man-pages", "less", "which"]
+
+[[group]]
+id = "kernel"
+name = "Linux kernel"
+category = "system"
+description = "The Arch Linux kernel and firmware."
+platforms = ["pc"]
+packages = ["linux", "linux-firmware"]
+
+[[group]]
+id = "kernel-arm64"
+name = "Linux kernel (ARM64)"
+category = "system"
+description = "Arch Linux ARM generic kernel and firmware."
+platforms = ["arm64"]
+external = ["linux-aarch64", "linux-firmware"]
 
 [[group]]
 id = "kernel-lts"
@@ -197,8 +243,9 @@ id = "browsers"
 name = "Other browsers"
 category = "applications"
 description = "Alternative browsers from the Arch repositories. Chrome, Brave and Ungoogled Chromium are AUR packages."
-packages = ["chromium", "torbrowser-launcher", "firefox-developer-edition", "epiphany"]
-aur = ["google-chrome", "brave-bin", "ungoogled-chromium-bin", "librewolf-bin", "firefox-nightly-bin"]
+packages = ["chromium", "torbrowser-launcher", "firefox-developer-edition", "epiphany", "librewolf"]
+aur = ["google-chrome", "brave-bin", "ungoogled-chromium-bin", "firefox-nightly-bin"]
+only = { firefox-developer-edition = ["pc"], librewolf = ["pc"] }
 
 [[group]]
 id = "office"
@@ -213,14 +260,16 @@ name = "Education"
 category = "applications"
 description = "Mathematics, geography, astronomy and learning tools."
 packages = ["geogebra", "stellarium", "marble", "anki", "kalzium"]
+only = { geogebra = ["pc"] }
 
 [[group]]
 id = "communication"
 name = "Communication"
 category = "leisure"
 description = "Email, chat and video calls."
-packages = ["thunderbird", "signal-desktop", "telegram-desktop", "element-desktop", "halloy"]
-aur = ["discord", "zoom", "slack-desktop"]
+packages = ["thunderbird", "signal-desktop", "telegram-desktop", "element-desktop", "halloy", "discord"]
+aur = ["zoom", "slack-desktop"]
+only = { element-desktop = ["pc"], discord = ["pc"] }
 
 # ── Development ─────────────────────────────────────────────────────────────
 
@@ -237,6 +286,7 @@ name = "Rust"
 category = "development"
 description = "rustup toolchain manager and rust-analyzer."
 packages = ["rustup", "rust-analyzer"]
+only = { rust-analyzer = ["pc"] }
 
 [[group]]
 id = "devel-python"
@@ -251,6 +301,7 @@ name = "Web and JavaScript"
 category = "development"
 description = "Node.js, npm, Deno and TypeScript tooling."
 packages = ["nodejs", "npm", "pnpm", "deno", "typescript", "typescript-language-server"]
+only = { deno = ["pc"] }
 
 [[group]]
 id = "devel-go"
@@ -273,6 +324,7 @@ category = "development"
 description = "Larger editors and IDEs. VS Code builds from Microsoft are AUR packages."
 packages = ["code", "kate", "geany", "emacs-wayland", "helix", "zed"]
 aur = ["visual-studio-code-bin"]
+only = { code = ["pc"], zed = ["pc"] }
 
 [[group]]
 id = "scientific"
@@ -280,6 +332,7 @@ name = "Scientific computing"
 category = "development"
 description = "Python scientific stack, Jupyter, R, Julia, Octave and LaTeX."
 packages = ["python-numpy", "python-scipy", "python-matplotlib", "python-pandas", "jupyterlab", "r", "julia", "octave", "texlive-basic", "texlive-latexextra", "texlive-fontsrecommended", "gnuplot"]
+only = { julia = ["pc"] }
 
 [[group]]
 id = "containers"
@@ -294,6 +347,7 @@ name = "Virtualization"
 category = "development"
 description = "QEMU/KVM with libvirt and virt-manager."
 packages = ["qemu-desktop", "libvirt", "virt-manager", "dnsmasq", "edk2-ovmf", "swtpm"]
+only = { edk2-ovmf = ["pc"] }
 
 [[group]]
 id = "networking-tools"
@@ -324,6 +378,7 @@ name = "Audio and video production"
 category = "creative"
 description = "Video editing, 3D, recording and audio production."
 packages = ["blender", "kdenlive", "obs-studio", "audacity", "ardour", "carla"]
+only = { blender = ["pc"], obs-studio = ["pc"] }
 
 # ── Games ───────────────────────────────────────────────────────────────────
 
@@ -350,8 +405,16 @@ aur = ["game-devices-udev"]
 id = "graphics-mesa"
 name = "Open graphics drivers"
 category = "hardware"
-description = "Mesa OpenGL and Vulkan drivers for AMD, Intel and others."
-packages = ["mesa", "vulkan-radeon", "vulkan-intel", "vulkan-mesa-layers", "libva-utils"]
+description = "Mesa OpenGL and Vulkan for every GPU Mesa supports."
+packages = ["mesa", "vulkan-mesa-layers", "libva-utils"]
+
+[[group]]
+id = "graphics-pc"
+name = "AMD and Intel Vulkan"
+category = "hardware"
+description = "Vulkan and video acceleration drivers for AMD and Intel GPUs."
+platforms = ["pc"]
+packages = ["vulkan-radeon", "vulkan-intel", "intel-media-driver", "libva-mesa-driver"]
 
 [[group]]
 id = "graphics-mesa-32"
@@ -392,6 +455,7 @@ name = "Laptop power"
 category = "hardware"
 description = "Thermal management and battery tools."
 packages = ["thermald", "acpi", "brightnessctl"]
+only = { thermald = ["pc"] }
 
 [[group]]
 id = "accessibility"
@@ -418,17 +482,26 @@ packages = ["qemu-guest-agent", "spice-vdagent"]
 id = "asahi"
 name = "Apple Silicon support"
 category = "hardware"
-description = "Asahi Linux kernel, firmware handling, audio DSP and speaker protection, from the Asahi ALARM repository."
+description = "Asahi kernel, boot chain (m1n1, U-Boot), firmware extraction, audio DSP with speaker protection, Wi-Fi/Bluetooth pairing sync with macOS and Touch Bar support."
 platforms = ["apple-silicon"]
-external = ["linux-asahi", "asahi-fwextract", "asahi-scripts", "asahi-audio", "speakersafetyd", "m1n1", "uboot-asahi", "mesa-asahi"]
+external = ["asahi-meta", "linux-asahi", "asahi-scripts", "asahi-configs", "asahi-fwextract", "m1n1", "uboot-asahi", "asahi-audio", "alsa-ucm-conf-asahi", "speakersafetyd", "asahi-bless", "asahi-nvram", "asahi-wifisync", "asahi-btsync", "tiny-dfr"]
+
+[[group]]
+id = "gaming-asahi"
+name = "Gaming (Apple Silicon)"
+category = "leisure"
+description = "Steam and x86 games through muvm and the FEX-Emu x86 emulator, as packaged by Asahi."
+platforms = ["apple-silicon"]
+external = ["steam", "muvm", "FEX-Emu", "fex-emu-rootfs-arch"]
+packages = ["gamemode"]
 
 [[group]]
 id = "arm64-generic"
 name = "ARM64 boards"
 category = "hardware"
-description = "Arch Linux ARM generic kernel and firmware."
+description = "Boot tools for DeviceTree/U-Boot ARM64 boards."
 platforms = ["arm64"]
-external = ["linux-aarch64", "firmware-raspberrypi", "uboot-tools"]
+external = ["uboot-tools"]
 
 # ── Fonts ───────────────────────────────────────────────────────────────────
 
@@ -506,6 +579,7 @@ display = "x11"
 session = "xmonad"
 login = "lightdm"
 packages = ["xmonad", "xmonad-contrib", "xmobar", "dmenu", "xorg-server", "lightdm", "lightdm-gtk-greeter"]
+platforms = ["pc"]
 
 [[desktop]]
 id = "openbox"
@@ -578,44 +652,44 @@ packages = ["lxqt", "lxqt-wayland-session", "labwc", "breeze-icons", "sddm"]
 id = "bare"
 name = "Bare"
 description = "Arch base system and the rot command. Nothing else."
-groups = ["base", "rot-cli", "network"]
+groups = ["base", "kernel", "kernel-arm64", "asahi", "rot-cli", "network"]
 
 [[profile]]
 id = "console"
 name = "Console"
 description = "A capable console system without a graphical session."
-groups = ["base", "rot-cli", "network", "microcode", "console-tools", "storage-tools", "zram", "firmware-updates"]
+groups = ["base", "kernel", "kernel-arm64", "asahi", "rot-cli", "network", "microcode", "console-tools", "storage-tools", "zram", "firmware-updates"]
 
 [[profile]]
 id = "minimal"
 name = "Rot Minimal"
 description = "A lean graphical desktop with Foot and Firefox."
 desktop = "sway"
-groups = ["base", "rot-cli", "network", "microcode", "storage-tools", "zram", "audio", "bluetooth", "desktop-base", "graphics-mesa", "foot", "firefox"]
+groups = ["base", "kernel", "kernel-arm64", "asahi", "rot-cli", "network", "microcode", "storage-tools", "zram", "audio", "bluetooth", "desktop-base", "graphics-mesa", "graphics-pc", "foot", "firefox"]
 
 [[profile]]
 id = "standard"
 name = "Rot Standard"
 description = "The complete desktop: applications, media, printing and snapshots."
 desktop = "sway"
-groups = ["base", "rot-cli", "network", "microcode", "console-tools", "storage-tools", "snapshots", "zram", "audio", "bluetooth", "desktop-base", "graphics-mesa", "foot", "firefox", "multimedia", "printing", "firmware-updates", "aur-helper", "fonts-international", "accessibility"]
+groups = ["base", "kernel", "kernel-arm64", "asahi", "rot-cli", "network", "microcode", "console-tools", "storage-tools", "snapshots", "zram", "audio", "bluetooth", "desktop-base", "graphics-mesa", "graphics-pc", "foot", "firefox", "multimedia", "printing", "firmware-updates", "aur-helper", "fonts-international", "accessibility"]
 
 [[profile]]
 id = "workstation"
 name = "Workstation"
 description = "Standard plus development, containers, virtualization and office."
 desktop = "sway"
-groups = ["base", "rot-cli", "network", "microcode", "console-tools", "storage-tools", "snapshots", "zram", "audio", "bluetooth", "desktop-base", "graphics-mesa", "foot", "firefox", "multimedia", "printing", "firmware-updates", "aur-helper", "fonts-international", "fonts-programming", "accessibility", "devel-base", "devel-rust", "devel-python", "containers", "virtualization", "office", "networking-tools"]
+groups = ["base", "kernel", "kernel-arm64", "asahi", "rot-cli", "network", "microcode", "console-tools", "storage-tools", "snapshots", "zram", "audio", "bluetooth", "desktop-base", "graphics-mesa", "graphics-pc", "foot", "firefox", "multimedia", "printing", "firmware-updates", "aur-helper", "fonts-international", "fonts-programming", "accessibility", "devel-base", "devel-rust", "devel-python", "containers", "virtualization", "office", "networking-tools"]
 
 [[profile]]
 id = "gaming"
 name = "Gaming"
 description = "Standard plus Steam, Proton, Lutris and 32-bit graphics."
 desktop = "sway"
-groups = ["base", "rot-cli", "network", "microcode", "console-tools", "storage-tools", "snapshots", "zram", "audio", "bluetooth", "desktop-base", "graphics-mesa", "graphics-mesa-32", "foot", "firefox", "multimedia", "firmware-updates", "aur-helper", "gaming", "game-controllers", "communication"]
+groups = ["base", "kernel", "kernel-arm64", "asahi", "rot-cli", "network", "microcode", "console-tools", "storage-tools", "snapshots", "zram", "audio", "bluetooth", "desktop-base", "graphics-mesa", "graphics-pc", "graphics-mesa-32", "foot", "firefox", "multimedia", "firmware-updates", "aur-helper", "gaming", "gaming-asahi", "game-controllers", "communication"]
 
 [[profile]]
 id = "custom"
 name = "Custom"
 description = "Start from the base system and choose every group yourself."
-groups = ["base", "rot-cli"]
+groups = ["base", "kernel", "kernel-arm64", "asahi", "rot-cli"]

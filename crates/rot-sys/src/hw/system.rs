@@ -153,7 +153,11 @@ pub fn platform(known_system: Option<&str>, machine: &MachineInfo) -> Option<Pla
     match known_system? {
         "x86_64-linux" => Some(Platform::Pc),
         "aarch64-linux" => Some(
-            if machine.dt_compatible.iter().any(|c| c.starts_with("apple,")) {
+            if machine
+                .dt_compatible
+                .iter()
+                .any(|c| c.starts_with("apple,"))
+            {
                 Platform::AppleSilicon
             } else {
                 Platform::Arm64

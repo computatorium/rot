@@ -1,0 +1,191 @@
+//! `rot profile`: capture, export, compare and apply portable profiles.
+
+use std::path::PathBuf;
+
+use anyhow::{Result, bail};
+use clap::Subcommand;
+use rot_core::catalog::Catalog;
+use rot_core::pacman::{self, Transaction};
+use rot_core::profile::{self, Profile};
+
+use crate::{confirm, emit};
+
+#[derive(Subcommand)]
+pub enum ProfileCmd {
+    /// Export this system's selections and Rot configuration to a directory.
+    Export {
+        dir: PathBuf,
+        /// Profile name.
+        #[arg(long, default_value = "my-rot")]
+        name: String,
+        /// Additional ~/.config subdirectories to include (e.g. foot, nvim).
+        #[arg(long = "include", value_name = "DIR")]
+        include: Vec<String>,
+    },
+    /// Validate a profile and show what applying it would change.
+    Diff { dir: PathBuf },
+    /// Install what the profile selects (never removes packages) and copy its configuration.
+    Apply {
+        dir: PathBuf,
+        /// Do not ask for confirmation.
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+fn platform() -> &'static str {
+    use rot_sys::hw::system::{machine_info, platform, system_string};
+    platform(system_string().1, &machine_info()).map_or("pc", |p| p.id())
+}
+
+fn current_desktop() -> Option<String> {
+    crate::sys::load_config()
+        .ok()
+        .and_then(|c| c.desktop.session)
+}
+
+fn load_valid(dir: &std::path::Path, catalog: &Catalog) -> Result<Profile> {
+    let p = Profile::load(dir)?;
+    let problems = p.validate(catalog);
+    if !problems.is_empty() {
+        bail!("the profile is invalid:\n  {}", problems.join("\n  "));
+    }
+    Ok(p)
+}
+
+pub fn run(json: bool, cmd: ProfileCmd) -> Result<()> {
+    let catalog = Catalog::system()?;
+    match cmd {
+        ProfileCmd::Export { dir, name, include } => {
+            let mut p = Profile::capture(
+                &name,
+                &catalog,
+                &pacman::explicit()?,
+                &pacman::installed()?,
+                &pacman::foreign()?,
+                current_desktop(),
+            );
+            p.config.extend(include);
+            let problems = p.validate(&catalog);
+            if !problems.is_empty() {
+                bail!("{}", problems.join("\n"));
+            }
+            let skipped = p.export(&dir, &rot_sys::fsutil::xdg_config_home()?)?;
+            for s in &skipped {
+                eprintln!("skipped (secret or symlink): {}", s.display());
+            }
+            eprintln!(
+                "Exported {} groups, {} packages, {} AUR packages to {}",
+                p.groups.len(),
+                p.packages.len(),
+                p.aur.len(),
+                dir.display()
+            );
+            Ok(())
+        }
+        ProfileCmd::Diff { dir } => {
+            let p = load_valid(&dir, &catalog)?;
+            let d = diff(&p, &catalog)?;
+            emit(json, &d, print_diff)
+        }
+        ProfileCmd::Apply { dir, yes } => {
+            let p = load_valid(&dir, &catalog)?;
+            let d = diff(&p, &catalog)?;
+            print_diff(&d);
+            let copies: Vec<&String> = p
+                .config
+                .iter()
+                .filter(|c| dir.join("config").join(c).exists())
+                .collect();
+            if d.install.is_empty() && copies.is_empty() {
+                println!("Nothing to apply.");
+                return Ok(());
+            }
+            if !copies.is_empty() {
+                println!(
+                    "Configuration to copy into ~/.config (existing files are backed up as *.rot-bak):"
+                );
+                for c in &copies {
+                    println!("  {c}");
+                }
+            }
+            if !yes && !confirm("Apply this profile?")? {
+                return Ok(());
+            }
+            if !d.install.is_empty() {
+                Transaction::Install(d.install.iter().cloned().collect()).run(yes)?;
+            }
+            let home = rot_sys::fsutil::xdg_config_home()?;
+            for c in copies {
+                copy_with_backup(&dir.join("config").join(c), &home.join(c))?;
+            }
+            if !d.install_aur.is_empty() {
+                eprintln!(
+                    "AUR packages to review and install with paru: {}",
+                    d.install_aur.iter().cloned().collect::<Vec<_>>().join(" ")
+                );
+            }
+            Ok(())
+        }
+    }
+}
+
+fn diff(p: &Profile, catalog: &Catalog) -> Result<profile::Diff> {
+    profile::diff(
+        p,
+        catalog,
+        &pacman::installed()?,
+        &pacman::explicit()?,
+        current_desktop().as_deref(),
+        platform(),
+        crate::pkg::multilib_enabled(),
+    )
+}
+
+fn print_diff(d: &profile::Diff) {
+    let list = |label: &str, s: &std::collections::BTreeSet<String>| {
+        if !s.is_empty() {
+            println!(
+                "{label} ({}):\n  {}",
+                s.len(),
+                s.iter().cloned().collect::<Vec<_>>().join(" ")
+            );
+        }
+    };
+    list("Install", &d.install);
+    list("Install from AUR (manual review)", &d.install_aur);
+    list(
+        "Installed here but not in the profile (kept)",
+        &d.not_in_profile,
+    );
+    for (g, why) in &d.skipped_groups {
+        println!("Skipped group {g}: {why}");
+    }
+    if let Some((from, to)) = &d.desktop_change {
+        println!(
+            "Desktop session: {} -> {}",
+            from.as_deref().unwrap_or("none"),
+            to.as_deref().unwrap_or("none")
+        );
+    }
+}
+
+fn copy_with_backup(src: &std::path::Path, dst: &std::path::Path) -> Result<()> {
+    if src.is_dir() {
+        std::fs::create_dir_all(dst)?;
+        for e in std::fs::read_dir(src)?.flatten() {
+            copy_with_backup(&e.path(), &dst.join(e.file_name()))?;
+        }
+        return Ok(());
+    }
+    if dst.exists() {
+        if std::fs::read(src)? == std::fs::read(dst)? {
+            return Ok(());
+        }
+        let mut bak = dst.as_os_str().to_owned();
+        bak.push(".rot-bak");
+        std::fs::rename(dst, &bak)?;
+    }
+    std::fs::copy(src, dst)?;
+    Ok(())
+}

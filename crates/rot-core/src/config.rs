@@ -24,8 +24,6 @@ pub struct Config {
     /// validates this table.
     pub appearance: Table,
     pub desktop: DesktopConfig,
-    pub updates: Updates,
-    pub snapshots: Snapshots,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
@@ -33,44 +31,6 @@ pub struct Config {
 pub struct DesktopConfig {
     /// Session started by the login manager; a catalog desktop id.
     pub session: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields, default)]
-pub struct Updates {
-    /// Discover available updates in the background (systemd timer running
-    /// `checkupdates`, which never touches the system sync database).
-    pub check: bool,
-    /// Optional scheduled full upgrade as a systemd OnCalendar expression.
-    /// Absent: upgrades only happen when the user runs `rot update`.
-    pub schedule: Option<String>,
-}
-
-impl Default for Updates {
-    fn default() -> Self {
-        Updates {
-            check: true,
-            schedule: None,
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields, default)]
-pub struct Snapshots {
-    /// Take a snapshot before each upgrade (Btrfs root only).
-    pub before_upgrade: bool,
-    /// Pre-upgrade snapshots kept.
-    pub keep: u32,
-}
-
-impl Default for Snapshots {
-    fn default() -> Self {
-        Snapshots {
-            before_upgrade: true,
-            keep: 10,
-        }
-    }
 }
 
 /// A located configuration problem.
@@ -216,15 +176,6 @@ pub fn from_layers(
             });
         }
     }
-    if let Some(s) = &cfg.updates.schedule
-        && (s.trim().is_empty() || s.contains(['\n', '\0']))
-    {
-        diags.push(Diagnostic {
-            file: None,
-            key: "updates.schedule".into(),
-            message: "must be a systemd OnCalendar expression".into(),
-        });
-    }
     if diags.is_empty() {
         Ok(cfg)
     } else {
@@ -274,7 +225,7 @@ impl Live {
 }
 
 /// Read-modify-write of one key in a TOML file, validated before the atomic
-/// replace. `path` is dotted (`updates.check`); `value` is TOML syntax
+/// replace. `path` is dotted (`desktop.session`); `value` is TOML syntax
 /// (`true`, `"dark"`, `10`); bare words are taken as strings.
 pub fn set_key(
     file: &Path,
@@ -365,26 +316,24 @@ mod tests {
     fn empty_is_defaults() {
         let c = load(&[""]).unwrap();
         assert_eq!(c.schema, SCHEMA);
-        assert!(c.updates.check);
-        assert_eq!(c.snapshots.keep, 10);
+        assert_eq!(c.desktop.session, None);
     }
 
     #[test]
     fn user_overrides_machine_per_key() {
         let c = load(&[
-            "[snapshots]\nkeep = 3\nbefore_upgrade = false\n[appearance]\nmode = \"light\"\npalette = \"rot\"",
-            "[snapshots]\nkeep = 5\n[appearance]\nmode = \"dark\"",
+            "[desktop]\nsession = \"sway\"\n[appearance]\nmode = \"light\"\npalette = \"rot\"",
+            "[appearance]\nmode = \"dark\"",
         ])
         .unwrap();
-        assert_eq!(c.snapshots.keep, 5);
-        assert!(!c.snapshots.before_upgrade);
+        assert_eq!(c.desktop.session.as_deref(), Some("sway"));
         assert_eq!(c.appearance["mode"].as_str(), Some("dark"));
         assert_eq!(c.appearance["palette"].as_str(), Some("rot"));
     }
 
     #[test]
     fn unknown_keys_and_newer_schema_rejected() {
-        assert!(load(&["[updates]\nchekc = true"]).is_err());
+        assert!(load(&["[desktop]\nsesion = \"x\""]).is_err());
         assert!(load(&["bogus = 1"]).is_err());
         let e = load(&["schema = 99"]).unwrap_err();
         assert!(e.to_string().contains("newer Rot"));
@@ -406,9 +355,12 @@ mod tests {
     #[test]
     fn live_keeps_last_good() {
         let mut live = Live::new(load(&[""]).unwrap());
-        assert!(live.reload(load(&["[snapshots]\nkeep = 2"])).unwrap());
-        assert!(live.reload(load(&["[snapshots]\nkeep = \"x\""])).is_err());
-        assert_eq!(live.get().snapshots.keep, 2);
+        assert!(
+            live.reload(load(&["[desktop]\nsession = \"niri\""]))
+                .unwrap()
+        );
+        assert!(live.reload(load(&["[desktop]\nsession = 3"])).is_err());
+        assert_eq!(live.get().desktop.session.as_deref(), Some("niri"));
     }
 
     #[test]
@@ -416,22 +368,20 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("rot-core-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let f = dir.join("rot.toml");
-        set_key(&f, "snapshots.keep", "4", None).unwrap();
+        set_key(&f, "desktop.session", "niri", None).unwrap();
         set_key(&f, "appearance.mode", "light", None).unwrap();
-        assert!(set_key(&f, "snapshots.keep", "\"four\"", None).is_err());
+        assert!(set_key(&f, "desktop.session", "4", None).is_err());
         let text = std::fs::read_to_string(&f).unwrap();
         let c = from_layers(&[(None, &text)], None).unwrap();
-        assert_eq!(c.snapshots.keep, 4);
+        assert_eq!(c.desktop.session.as_deref(), Some("niri"));
         assert_eq!(
             get_key(&c, "appearance.mode").unwrap(),
             Some(Value::String("light".into()))
         );
-        assert!(unset_key(&f, "snapshots.keep").unwrap());
+        assert!(unset_key(&f, "desktop.session").unwrap());
         let text = std::fs::read_to_string(&f).unwrap();
-        assert_eq!(
-            from_layers(&[(None, &text)], None).unwrap().snapshots.keep,
-            10
-        );
+        let c = from_layers(&[(None, &text)], None).unwrap();
+        assert_eq!(c.desktop.session, None);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

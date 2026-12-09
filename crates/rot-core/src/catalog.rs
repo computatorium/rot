@@ -23,6 +23,8 @@ pub const PLATFORMS: [&str; 3] = ["pc", "arm64", "apple-silicon"];
 #[serde(deny_unknown_fields)]
 pub struct Catalog {
     pub schema: u32,
+    #[serde(rename = "repository", default)]
+    pub repositories: Vec<Repository>,
     #[serde(rename = "category")]
     pub categories: Vec<Category>,
     #[serde(rename = "group")]
@@ -31,6 +33,46 @@ pub struct Catalog {
     pub desktops: Vec<Desktop>,
     #[serde(rename = "profile")]
     pub profiles: Vec<Profile>,
+}
+
+/// A pacman repository beyond Arch's own, for some platforms.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Repository {
+    pub id: String,
+    pub name: String,
+    pub platforms: Vec<String>,
+    /// `Server =` lines; may use pacman's `$arch` and `$repo`.
+    pub servers: Vec<String>,
+    /// Package holding the repository's signing keys.
+    pub keyring: String,
+    /// Listed before Arch's repositories so its packages take precedence.
+    #[serde(default)]
+    pub first: bool,
+    /// Repository names served from these servers instead of Arch's mirrors
+    /// on these platforms (Arch Linux ARM's core/extra).
+    #[serde(default)]
+    pub replaces_arch: Vec<String>,
+}
+
+impl Repository {
+    /// The pacman.conf sections for this repository.
+    pub fn pacman_conf(&self) -> String {
+        let names: Vec<&str> = if self.replaces_arch.is_empty() {
+            vec![self.id.as_str()]
+        } else {
+            self.replaces_arch.iter().map(String::as_str).collect()
+        };
+        let mut out = String::new();
+        for n in names {
+            out.push_str(&format!("[{n}]\n"));
+            for s in &self.servers {
+                out.push_str(&format!("Server = {s}\n"));
+            }
+            out.push('\n');
+        }
+        out
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -64,6 +106,9 @@ pub struct Group {
     pub aur: Vec<String>,
     #[serde(default)]
     pub platforms: Vec<String>,
+    /// Per-package platform restrictions within the group.
+    #[serde(default)]
+    pub only: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     pub requires_multilib: bool,
 }
@@ -130,6 +175,13 @@ impl Group {
         self.platforms.is_empty() || self.platforms.iter().any(|p| p == platform)
     }
 
+    /// Whether one of this group's packages is built for `platform`.
+    pub fn package_on(&self, package: &str, platform: &str) -> bool {
+        self.only
+            .get(package)
+            .is_none_or(|ps| ps.iter().any(|p| p == platform))
+    }
+
     /// Every package with its source, in catalog order.
     pub fn all_packages(&self) -> impl Iterator<Item = (&str, Source)> {
         fn tag(v: &[String], s: Source) -> impl Iterator<Item = (&str, Source)> {
@@ -168,14 +220,14 @@ impl fmt::Display for Problem {
     }
 }
 
-/// Arch package naming rules: lowercase alphanumerics and `@._+-`, not
+/// makepkg's package-name rule: ASCII alphanumerics and `@._+-`, not
 /// starting with `-` or `.`.
 pub fn valid_package_name(name: &str) -> bool {
     !name.is_empty()
         && !name.starts_with(['-', '.'])
         && name
             .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"@._+-".contains(&b))
+            .all(|b| b.is_ascii_alphanumeric() || b"@._+-".contains(&b))
 }
 
 fn valid_id(id: &str) -> bool {
@@ -213,6 +265,18 @@ impl Catalog {
         }
     }
 
+    /// Repositories to configure on a platform, in pacman.conf order
+    /// relative to Arch's (`first` ones go before).
+    pub fn repositories_for(&self, platform: &str) -> Vec<&Repository> {
+        let mut v: Vec<&Repository> = self
+            .repositories
+            .iter()
+            .filter(|r| r.platforms.iter().any(|p| p == platform))
+            .collect();
+        v.sort_by_key(|r| !r.first);
+        v
+    }
+
     pub fn group(&self, id: &str) -> Option<&Group> {
         self.groups.iter().find(|g| g.id == id)
     }
@@ -244,9 +308,10 @@ impl Catalog {
         }
         let mut seen = BTreeSet::new();
         let ids = self
-            .categories
+            .repositories
             .iter()
-            .map(|c| ("category", &c.id))
+            .map(|r| ("repository", &r.id))
+            .chain(self.categories.iter().map(|c| ("category", &c.id)))
             .chain(self.groups.iter().map(|g| ("group", &g.id)))
             .chain(self.desktops.iter().map(|d| ("desktop", &d.id)))
             .chain(self.profiles.iter().map(|p| ("profile", &p.id)));
@@ -269,8 +334,40 @@ impl Catalog {
                 }
             }
         };
+        for r in &self.repositories {
+            let at = format!("repository {}", r.id);
+            check_platforms(&at, &r.platforms, &mut bad);
+            if r.servers.is_empty() || r.servers.iter().any(|s| !s.starts_with("http")) {
+                bad(at.clone(), "needs http(s) servers".into());
+            }
+            if !valid_package_name(&r.keyring) {
+                bad(
+                    at.clone(),
+                    format!("invalid keyring package {:?}", r.keyring),
+                );
+            }
+        }
         for g in &self.groups {
             let at = format!("group {}", g.id);
+            if !g.external.is_empty() {
+                let plats: Vec<&str> = if g.platforms.is_empty() {
+                    PLATFORMS.to_vec()
+                } else {
+                    g.platforms.iter().map(String::as_str).collect()
+                };
+                for p in plats {
+                    let served = self
+                        .repositories
+                        .iter()
+                        .any(|r| r.id != "rot" && r.platforms.iter().any(|x| x == p));
+                    if !served {
+                        bad(
+                            at.clone(),
+                            format!("platform packages on {p} need a repository for {p}"),
+                        );
+                    }
+                }
+            }
             if !categories.contains(g.category.as_str()) {
                 bad(at.clone(), format!("unknown category {:?}", g.category));
             }
@@ -287,6 +384,15 @@ impl Catalog {
                 }
             }
             check_platforms(&at, &g.platforms, &mut bad);
+            for (p, ps) in &g.only {
+                if !in_group.contains(p.as_str()) {
+                    bad(
+                        at.clone(),
+                        format!("`only` names {p}, which the group does not list"),
+                    );
+                }
+                check_platforms(&at, ps, &mut bad);
+            }
         }
         for d in &self.desktops {
             let at = format!("desktop {}", d.id);
@@ -365,7 +471,7 @@ impl Catalog {
                 continue;
             }
             for (p, s) in g.all_packages() {
-                if excluded.contains(p) {
+                if excluded.contains(p) || !g.package_on(p, platform) {
                     continue;
                 }
                 match s {
@@ -406,6 +512,25 @@ mod tests {
     }
 
     #[test]
+    fn repositories_per_platform() {
+        let c = Catalog::parse(BUILTIN).unwrap();
+        let ids = |p| {
+            c.repositories_for(p)
+                .iter()
+                .map(|r| r.id.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids("apple-silicon")[0], "asahi-alarm");
+        assert!(!ids("pc").contains(&"alarm".to_string()));
+        let alarm = c.repositories.iter().find(|r| r.id == "alarm").unwrap();
+        assert!(
+            alarm
+                .pacman_conf()
+                .contains("[core]\nServer = http://mirror.archlinuxarm.org/$arch/$repo")
+        );
+    }
+
+    #[test]
     fn package_names() {
         for ok in [
             "linux",
@@ -417,7 +542,7 @@ mod tests {
         ] {
             assert!(valid_package_name(ok), "{ok}");
         }
-        for bad in ["", "-x", ".x", "Firefox", "a b", "a/b"] {
+        for bad in ["", "-x", ".x", "a b", "a/b", "ü"] {
             assert!(!valid_package_name(bad), "{bad}");
         }
     }
@@ -460,7 +585,7 @@ mod tests {
     #[test]
     fn resolve_respects_platform_multilib_and_exclusions() {
         let c = Catalog::parse(BUILTIN).unwrap();
-        let groups: Vec<String> = ["base", "gaming", "asahi", "aur-helper"]
+        let groups: Vec<String> = ["base", "kernel", "gaming", "asahi", "aur-helper"]
             .map(String::from)
             .to_vec();
         let excl = BTreeSet::from(["man-pages".to_string()]);
@@ -474,5 +599,8 @@ mod tests {
         assert!(s.aur.contains("paru") && !s.repo.contains("paru"));
         let s = c.resolve(&groups, None, &excl, "pc", true).unwrap();
         assert!(s.repo.contains("steam"));
+        let cp = ["creative-production".to_string()];
+        let arm = c.resolve(&cp, None, &excl, "arm64", false).unwrap();
+        assert!(!arm.repo.contains("blender") && arm.repo.contains("kdenlive"));
     }
 }

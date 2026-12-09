@@ -253,7 +253,7 @@ mod tests {
             .collect();
         let mut installed: BTreeSet<String> = base.iter().cloned().collect();
         installed.extend(set(&["htop", "glibc", "paru"]));
-        let explicit = set(&["base", "linux", "htop", "paru"]);
+        let explicit = set(&["base", "htop", "paru"]);
         let foreign = set(&["paru"]);
         let p = Profile::capture("t", &c, &explicit, &installed, &foreign, None);
         assert!(p.groups.contains("base"));
