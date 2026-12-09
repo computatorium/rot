@@ -3,22 +3,17 @@
 //! apart.
 //!
 //! Component families of the "Component library scope" that are not built
-//! yet plug in here as new widget modules (and, for popups, as additional
-//! surfaces in `crate::wayland`):
+//! yet plug in here as new widget modules:
 //!
-//! ROT-GAP(ui-menus): menu bar, menus/submenus with accelerators, context
-//! menus, command palette, menu/split buttons — need xdg_popup surfaces
-//! (see `wayland.rs`) and a shortcut registry.
+//! ROT-GAP(ui-menus): searchable command palette, menu/split buttons — the
+//! menu model and `MenuPanel` popups they would reuse exist.
 //! ROT-GAP(ui-toolbars): toolbar (configurable), status bar, toggle/icon
 //! buttons — need icon loading (SVG/PNG via tiny-skia) first.
 //! ROT-GAP(ui-containers): tabs, stack/pages, split pane, docking, group
 //! box, expander — layout exists (flex/grid/scroll); the interactive
 //! containers do not.
-//! ROT-GAP(ui-dialogs): modal/modeless dialogs, confirmation dialogs,
-//! popovers and tooltips — need transient toplevels/xdg_popup.
-//! ROT-GAP(ui-inputs): search field, spin box, slider, range, radio,
-//! switch, combo/dropdown with search, date/time, colour, font and file
-//! pickers (portal), key-binding capture.
+//! ROT-GAP(ui-inputs): search field, range (two-thumb slider), date/time,
+//! colour, font and file pickers (portal), key-binding capture.
 //! ROT-GAP(ui-data-views): virtualized tree and table (sortable, resizable,
 //! editable columns), icon grid, breadcrumbs — `List`'s row virtualization
 //! is the pattern to extend.
@@ -31,17 +26,37 @@
 
 mod button;
 mod checkbox;
+mod combo;
 mod label;
 mod list;
+mod menu;
+mod radio;
+mod scrollbar;
 mod separator;
+mod slider;
+mod spinbox;
+mod switch;
 mod text_input;
+mod tooltip;
 
 pub use button::Button;
 pub use checkbox::Checkbox;
+pub use combo::{ComboBox, SEARCH_THRESHOLD, filter_items};
 pub use label::Label;
 pub use list::{List, ListRow};
+pub use menu::{
+    ContextMenu, ItemKind, Menu, MenuBar, MenuItem, MenuNav, MenuPanel, NavKey, NavOut,
+    split_mnemonic,
+};
+pub use radio::RadioGroup;
+pub use scrollbar::ScrollBar;
 pub use separator::Separator;
+pub use slider::{Slider, frac_at, snap_to_step, thumb_pos};
+pub use spinbox::{SpinBox, SpinModel};
+pub use switch::Switch;
 pub use text_input::TextInput;
+pub use tooltip::TooltipPanel;
+pub(crate) use tooltip::tooltip_popup;
 
 use rot_text::TextLayout;
 
@@ -62,6 +77,19 @@ pub(crate) fn control_frame(
     px: PxRect,
     pressed: bool,
 ) -> PxRect {
+    let ring = cx.focused && cx.window_focused;
+    control_frame_ring(cx, look, px, pressed, ring)
+}
+
+/// [`control_frame`] with the focus ring decided by the caller (one ring
+/// for a widget that draws several boxes).
+pub(crate) fn control_frame_ring(
+    cx: &mut crate::PaintCx<'_, '_>,
+    look: &crate::Look,
+    px: PxRect,
+    pressed: bool,
+    ring: bool,
+) -> PxRect {
     use crate::theme::Edge;
     let bw = cx.line(cx.theme.metrics.bevel);
     let inner = match look.edge {
@@ -81,7 +109,7 @@ pub(crate) fn control_frame(
             px.inset(bw)
         }
     };
-    if cx.focused && cx.window_focused {
+    if ring {
         let fw = cx.line(cx.theme.metrics.border);
         cx.painter.frame(inner, fw, look.focus);
         return inner.inset(fw);

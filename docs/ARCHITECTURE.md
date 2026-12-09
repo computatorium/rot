@@ -378,9 +378,30 @@ bidi caret moves, Ctrl+Left/Right words, Home/End, selection by
 Shift/drag/double/triple click, inverted selection, clipboard, middle-click
 primary paste, IME preedit), `List` (virtualized: only visible rows are
 shaped, painted and exported; keyboard, wheel, click), `Separator`,
-`Container` (+ `Layout::scroll()` areas). The remaining component families
-are gaps below, each marked where it plugs in (`widgets/mod.rs`,
-`wayland.rs` for popups).
+`Container` (+ `Layout::scroll()` areas), and the second slice:
+`RadioGroup`, `Switch`, `Slider`, `SpinBox`, `ComboBox` (popup list, search
+field above 8 entries), `ScrollBar` (scroll areas and lists have thin
+classic scrollbars with track, thumb, click-to-page and drag; the overlay
+variant is `LookOverride::overlay`), `MenuBar`/`MenuPanel`/`ContextMenu`
+(items with accelerators from the shortcut registry, check/radio items,
+submenus, `&` mnemonics, F10/Alt+letter, arrows, Enter, Esc closes one level,
+type-to-select), tooltips (`Ui::set_tooltip`, delay = 6 × the motion token),
+dialogs (`Ui::open_dialog`, `MessageDialog`). Each Wayland surface is a
+`Win` (own `Ui`, scale, buffers) of the one loop: the main window or layer
+surface, `xdg_popup`s (positioner with anchor/gravity/flip/slide; grab for
+menus and combos so the compositor dismisses on an outside click; a request
+from a surface opens a child of that surface, results return to the owning
+widget as `Input::Popup`), and dialogs (`xdg_toplevel` with parent, the
+`xdg-dialog-v1` modal hint where offered; the parent gets no input while a
+modal dialog is open). A popup's content is a small app of its own
+(`PopupContent`). Each `Ui` has a shortcut registry (`Ui::bind_shortcut`;
+global chords run before the focused widget, focused ones after; conflicts are
+refused with an error to report); chords and menu items both emit
+`Event::Command`. `watch` follows `rot.toml` and the palette directories with
+inotify on the loop: a valid change calls `Ui::set_tokens` everywhere, an
+invalid one keeps the last good theme and logs one line. The remaining
+component families are gaps below, each marked where it plugs in
+(`widgets/mod.rs`, `wayland.rs` for popup repositioning).
 
 ## Compositor (`apps/rot-wm`)
 A thin Smithay shell around `rot-layout`: Smithay speaks the protocols and
@@ -586,7 +607,7 @@ hardware-verified → release-ready. Only claim what is recorded here.
 | rot-wm | packaged, VM-tested (first slice) | 2026-12-09, x86_64 VM, virtio-gpu + llvmpipe: starts from a tty1 login via libseat/logind, KMS 1280x800@75, EGL/GLES, IPC (spawn/windows/tags), master-stack tiling with gaps and borders verified on screen with 3 foot windows. Found: focused border not visually distinct, session does not apply rot-defaults (XDG_CONFIG_DIRS) or `rot theme apply`, no cursor theme. Not yet: XWayland and the protocols listed under Compositor. 2026-12-08 (second slice, static only: build, clippy, unit tests; not yet runtime-tested): border colour fix, session environment/`rot theme apply`/autostart, cursor theme, XWayland, the protocols listed under Compositor, dmabuf scan-out feedback, explicit sync, VRR, DPMS. Second slice VM-tested 2026-12-09 (virtio-gpu + llvmpipe): XWayland starts and manages X11 clients (xterm tiled beside foot), grim (wlr-screencopy) and wlr-randr (output management) work, 0 voluntary context switches in 30 s idle. PSS 125 MB + Xwayland 57 MB — measured with llvmpipe (Mesa software GL maps LLVM into the compositor), so not representative; the 35–50 MB target must be measured on real GPU hardware |
 | rot-install | VM-tested end to end (one path) | 2026-12-09, x86_64 UEFI VM (OVMF): unattended install of profile standard onto a second virtio disk selected by serial — erase, GPT, ESP, LUKS2, btrfs with 5 subvolumes, zram, pacstrap of 124 packages, systemd initramfs, systemd-boot, services, snapper, receipt — exit 0; the installed disk then booted on a fresh UEFI machine: systemd-boot → LUKS prompt → unlocked → greetd/tuigreet → login → sway session. The installer refused its own system disk. Found and fixed: gpg-agent left by `pacstrap -K` kept /mnt busy (stop step added; verified by a second install — profile minimal, ext4, no encryption — after which `umount -R /mnt` succeeds). Untested: TUI on a real terminal, BIOS/GRUB, alongside Windows, manual, Apple Silicon first boot |
 | rot-text | unit-tested | 2026-12-08: caret motion visits every grapheme boundary (Latin, CJK, combining marks, emoji ZWJ/modifiers) at scales 1/1.25/2; hit-test round trips; RTL Arabic visual movement and hit-testing; mixed-direction selection geometry; wrapping and metrics; drawing clipped, BGRA order, cache hits on redraw; glyph cache stays within its byte budget (LRU). Layout tests skip on machines without any font |
-| rot-ui | unit-tested (headless) | 2026-12-08: snapping (shared edges, whole-pixel lines), flex/grid math incl. RTL, damage merging, TextEdit, exact render tests (button bevel/fill/background at 1–2×, focus ring = accent, pressed recess, separator line widths, checkbox, gapless flex rows at 6 fractional scales, list selection inversion and scrolling, text selection), damage = exactly the hovered widget, focus chain, live token change. Wayland layer (`run`), clipboard, IME and AccessKit compiled only — not yet run on a compositor |
+| rot-ui | unit-tested (headless) | 2026-12-08: snapping (shared edges, whole-pixel lines), flex/grid math incl. RTL, damage merging, TextEdit, exact render tests (button bevel/fill/background at 1–2×, focus ring = accent, pressed recess, separator line widths, checkbox, gapless flex rows at 6 fractional scales, list selection inversion and scrolling, text selection), damage = exactly the hovered widget, focus chain, live token change. Wayland layer (`run`), clipboard, IME and AccessKit compiled only — not yet run on a compositor. 2026-12-08 (second slice, static + headless only): popups (positioner maths with flip/slide, menu panels with keyboard state machine, menu bar F10/Alt, context menus, combo with search), shortcut registry (parse, scopes, conflicts), scrollbars (thumb maths + exact pixels, click-to-page, drag, overlay look), switch/slider/radio/spin box (exact pixels, snapping, clamping, typing), dialogs (button row order, Enter/Esc), tooltips, inotify theme watch (real inotify test, invalid keeps last good). xdg_popup/xdg-dialog/inotify wiring in `run` is compiled only |
 | rot-launch | unit-tested, packaged (PKGBUILD only) | 2026-12-08: desktop-entry parsing (field codes, quoting, locales, visibility, ids/shadowing), ranking, history bound, IPC quoting, config. `--bench` (no window): ~18–28 ms to the first painted frame with 60 entries on an x86_64 desktop, dominated by Fontconfig font enumeration (~20 ms); not yet shown on a compositor. VM-tested 2026-12-09 under rot-wm: starts as a layer-shell overlay via Super+d/IPC, cold start 28 ms to first frame (off-screen bench, guest), PSS 11 MB |
 
 ### Gaps
@@ -605,20 +626,18 @@ at least one marker (checked by `ci/rot-dev.py check-gaps`).
 | wm-output-disable | rot-wm | wlr-output-management cannot disable a connected output (request fails) |
 | wm-image-copy-capture | rot-wm | ext-image-copy-capture-v1 / ext-image-capture-source-v1 are not offered (wlr-screencopy is) |
 | wm-gamma-control | rot-wm | wlr-gamma-control (gammastep, wlsunset) is not offered |
-| ui-menus | rot-ui | menu bar, menus/submenus with accelerators, context menus, command palette, menu/split buttons |
+| ui-menus | rot-ui | searchable command palette, menu/split buttons (menu bar, menus, submenus, context menus are built) |
 | ui-toolbars | rot-ui | configurable toolbar, status bar, toggle/icon buttons (needs icon loading) |
 | ui-containers | rot-ui | tabs, stack/pages, split pane, docking, group box, expander |
-| ui-dialogs | rot-ui | modal/modeless and confirmation dialogs, popovers, tooltips |
-| ui-inputs | rot-ui | search field, spin box, slider, range, radio, switch, combo/dropdown with search, date/time, colour, font and file pickers (portal), key-binding capture |
+| ui-dialogs | rot-ui | a dialog's body is built once (the app gets its widgets' events but cannot change them afterwards); dialogs are fixed size; no portal-backed file/colour/font pickers |
+| ui-inputs | rot-ui | stand-alone search field, range (two-thumb slider), date/time, colour, font and file pickers (portal), key-binding capture |
 | ui-data-views | rot-ui | virtualized tree and table (sortable, resizable, editable columns), icon grid, breadcrumbs |
 | ui-feedback | rot-ui | progress, level meters, sparklines/charts, notifications, banners, empty/error states |
 | ui-rich-text | rot-ui | multi-line editor, undo/redo (also missing in single-line fields), find/replace, rich text view, code editor, image view, custom canvas |
-| ui-popups | rot-ui | one surface per loop: no xdg_popup child surfaces (menus, popovers, tooltips) |
+| ui-popups | rot-ui | popups are placed once when opened: no `xdg_popup.reposition`/`set_reactive` when the parent moves or resizes, and they do not resize afterwards; the compositor's final position is not reported to widgets |
 | ui-dnd | rot-ui | drag and drop as source or target |
-| ui-scrollbars | rot-ui | no draggable scrollbars; lists show a passive indicator, scroll areas nothing |
-| ui-shortcuts | rot-ui | editing shortcuts are fixed in code; no shared, rebindable shortcut registry |
-| ui-theme-watch | rot-ui | appearance is read at start-up only; no reaction to rot.toml changes or `rot theme apply` |
-| ui-accessibility | rot-ui | text fields export value only (no AT-SPI Text caret/selection), list rows only while visible, no announcements, full-tree updates |
+| ui-shortcuts | rot-ui | the text field's editing keys (Ctrl+A/C/X/V, Shift+Insert, …) are fixed in code, not in the registry, so they cannot be rebound |
+| ui-accessibility | rot-ui | text fields export value only (no AT-SPI Text caret/selection), list rows only while visible, no announcements, full-tree updates; only the main window is exported (not popups, tooltips or dialogs) |
 | text-subpixel-config | rot-text / rot-ui | subpixel rendering exists but no per-output setting enables it (always grayscale) |
 | text-dictionary-breaks | rot-text | no dictionary line/word breaking for Thai, Lao, Khmer, Myanmar, CJK words (parley `complex-scripts` not compiled in) |
 | launch-icons-actions | rot-launch | no application icons, no desktop actions |

@@ -2,7 +2,8 @@ use std::collections::HashMap;
 
 use rot_text::{Align, TextLayout};
 
-use crate::geom::{Bounds, PxRect, snap};
+use crate::geom::{Bounds, PxRect, px, snap};
+use crate::scrollbar::{self, Part, Thumb};
 use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Input, Key, PaintCx, Role, Widget};
 
 /// One row: primary text and optional secondary text (right-aligned,
@@ -44,6 +45,10 @@ pub struct List {
     top: f32,
     cache: HashMap<usize, (TextLayout, Option<TextLayout>)>,
     cache_scale: f32,
+    /// Scrollbar strip and thumb of the last paint (physical).
+    bar: Option<(PxRect, Thumb)>,
+    /// Grab offset inside the thumb while dragging it.
+    bar_grab: Option<i32>,
 }
 
 /// Wheel scroll in rows per detent.
@@ -65,6 +70,8 @@ impl List {
             top: 0.0,
             cache: HashMap::new(),
             cache_scale: 0.0,
+            bar: None,
+            bar_grab: None,
         }
     }
 
@@ -196,6 +203,15 @@ impl Widget for List {
         if let Some(bg) = look.bg {
             cx.painter.fill(cx.px, bg);
         }
+        let sb = cx.look(&cx.theme.scrollbar);
+        let total = self.rows.len() as f32 * self.row_h;
+        let overflow = total > self.view_h + 0.5;
+        let bar_l = if overflow && !sb.overlay {
+            cx.theme.metrics.scrollbar
+        } else {
+            0.0
+        };
+        self.bar = None;
         if self.rows.is_empty() || self.row_h <= 0.0 {
             return;
         }
@@ -210,7 +226,7 @@ impl Widget for List {
         let st_detail = st.clone().with_align(Align::Start);
         for i in first..last {
             let y0 = cx.bounds.y0 + i as f32 * self.row_h - self.offset;
-            let rb = Bounds::new(cx.bounds.x0, y0, cx.bounds.x1, y0 + self.row_h);
+            let rb = Bounds::new(cx.bounds.x0, y0, cx.bounds.x1 - bar_l, y0 + self.row_h);
             let rp = snap(rb, s);
             if !rp.intersects(&list_clip) {
                 continue;
@@ -253,23 +269,23 @@ impl Widget for List {
             cx.painter.text(cx.text, &e.0, tx, ty, fg);
         }
         cx.painter.set_clip(clip);
-        // ROT-GAP(ui-scrollbars): the list shows a passive position
-        // indicator and scroll areas none; draggable scrollbars (and
-        // keyboard paging in scroll areas) are missing.
-        // Scroll position indicator (no interaction in this slice).
-        let total = self.rows.len() as f32 * self.row_h;
-        if total > self.view_h + 0.5 {
-            let w = cx.line(cx.theme.metrics.scrollbar);
-            let th =
-                (self.view_h / total * cx.px.h() as f32).max(cx.theme.metrics.control_h / 2.0 * s);
-            let ty = cx.px.y0 as f32 + self.offset / self.max_offset() * (cx.px.h() as f32 - th);
-            let r = PxRect::new(
-                cx.px.x1 - w,
-                ty.round() as i32,
-                cx.px.x1,
-                (ty + th).round() as i32,
-            );
-            cx.painter.fill(r, look.muted);
+        if overflow {
+            let w = px(cx.theme.metrics.scrollbar, s);
+            let strip = PxRect::new(cx.px.x1 - w, cx.px.y0, cx.px.x1, cx.px.y1);
+            let min = px(cx.theme.metrics.control_h / 2.0, s);
+            if let Some(t) = scrollbar::thumb(strip.h(), self.view_h, total, self.offset, min) {
+                cx.painter.set_clip(list_clip);
+                scrollbar::paint(
+                    cx.painter,
+                    &sb,
+                    cx.line(cx.theme.metrics.bevel),
+                    strip,
+                    scrollbar::vertical_rects(strip, t),
+                    self.bar_grab.is_some(),
+                );
+                cx.painter.set_clip(clip);
+                self.bar = Some((strip, t));
+            }
         }
     }
 
@@ -313,6 +329,17 @@ impl Widget for List {
                 }
                 true
             }
+            Input::PointerMove { y, .. } if self.bar_grab.is_some() => {
+                if let (Some(g), Some((strip, t))) = (self.bar_grab, self.bar) {
+                    let at = px(*y, cx.scale) - strip.y0 - g;
+                    let o = scrollbar::offset_at(strip.h(), t.len, at, self.max_offset());
+                    if o != self.offset {
+                        self.offset = o;
+                        cx.repaint();
+                    }
+                }
+                true
+            }
             Input::PointerMove { y, .. } => {
                 let r = self.row_at(*y);
                 if r != self.hover_row {
@@ -325,6 +352,34 @@ impl Widget for List {
                 self.hover_row = None;
                 cx.repaint();
                 false
+            }
+            Input::Press {
+                button: BUTTON_LEFT,
+                x,
+                y,
+                ..
+            } if self
+                .bar
+                .is_some_and(|(strip, _)| px(*x, cx.scale) >= strip.x0) =>
+            {
+                if let Some((strip, t)) = self.bar {
+                    let at = px(*y, cx.scale) - strip.y0;
+                    match scrollbar::part(t, at) {
+                        Part::Thumb => self.bar_grab = Some(at - t.pos),
+                        p => {
+                            self.offset = scrollbar::page_to(
+                                self.offset,
+                                self.view_h,
+                                self.row_h,
+                                self.max_offset(),
+                                p,
+                            );
+                        }
+                    }
+                    cx.repaint();
+                }
+                self.press_row = None;
+                true
             }
             Input::Press {
                 button: BUTTON_LEFT,
@@ -347,6 +402,10 @@ impl Widget for List {
                 inside,
                 ..
             } => {
+                if self.bar_grab.take().is_some() {
+                    cx.repaint();
+                    return true;
+                }
                 if let Some(r) = self.row_at(*y)
                     && self.activate_on_click
                     && *inside

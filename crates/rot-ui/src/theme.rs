@@ -47,7 +47,7 @@ impl Metrics {
             control_h: f32::from(s.control_height),
             border: 1.0,
             bevel: 1.0,
-            scrollbar: f32::from(s.xs),
+            scrollbar: f32::from(s.sm),
         }
     }
 }
@@ -96,6 +96,9 @@ pub struct Look {
     /// Font size override (logical px); `None` = the role's size.
     pub size: Option<f32>,
     pub weight: f32,
+    /// Scrollbars: draw only the thumb, over the content, instead of a
+    /// track in a strip of its own.
+    pub overlay: bool,
 }
 
 /// Per-instance changes to a [`Look`]; unset fields keep the theme value.
@@ -110,6 +113,7 @@ pub struct LookOverride {
     pub font: Option<FontRole>,
     pub size: Option<f32>,
     pub weight: Option<f32>,
+    pub overlay: Option<bool>,
 }
 
 impl LookOverride {
@@ -143,6 +147,9 @@ impl LookOverride {
         if let Some(v) = self.weight {
             l.weight = v;
         }
+        if let Some(v) = self.overlay {
+            l.overlay = v;
+        }
     }
 }
 
@@ -159,6 +166,13 @@ pub struct Theme {
     pub checkbox: Look,
     pub list: Look,
     pub separator: Look,
+    /// Popup menus: `bg` panel, `border` frame, `selection` highlight.
+    pub menu: Look,
+    /// Scrollbars: `bg` track, `bg_hover` thumb, `bg_pressed` thumb while
+    /// dragged, `edge` the thumb's bevel.
+    pub scrollbar: Look,
+    /// Tooltips: a framed panel.
+    pub tooltip: Look,
 }
 
 impl Theme {
@@ -183,6 +197,7 @@ impl Theme {
             font: FontRole::Ui,
             size: None,
             weight: 400.0,
+            overlay: false,
         };
         Theme {
             window: Look {
@@ -223,6 +238,30 @@ impl Theme {
                 pad_x: m.sm,
                 ..base.clone()
             },
+            menu: Look {
+                bg: Some(c.surface),
+                bg_hover: Some(c.surface),
+                bg_pressed: Some(c.surface),
+                edge: Edge::Border,
+                pad_x: m.sm,
+                ..base.clone()
+            },
+            scrollbar: Look {
+                bg: Some(c.sunken),
+                bg_hover: Some(c.raised),
+                bg_pressed: Some(c.raised.mix(&c.text, 0.12)),
+                edge: Edge::Raised,
+                ..base.clone()
+            },
+            tooltip: Look {
+                bg: Some(c.surface),
+                bg_hover: Some(c.surface),
+                bg_pressed: Some(c.surface),
+                edge: Edge::Border,
+                pad_x: m.sm,
+                pad_y: m.xs,
+                ..base.clone()
+            },
             separator: Look {
                 bg: Some(c.separator),
                 ..base
@@ -258,7 +297,7 @@ pub fn builtin_tokens() -> Tokens {
     Tokens::resolve_auto(&p, true, &Overrides::default()).expect("built-in palette resolves")
 }
 
-fn data_dir() -> PathBuf {
+pub(crate) fn data_dir() -> PathBuf {
     std::env::var_os("ROT_DATA_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/usr/share/rot"))
@@ -292,9 +331,7 @@ fn find_palette(id: &str) -> Result<Palette> {
 /// `rot.toml [appearance]` (machine + user layers) and palettes from
 /// `$ROT_DATA_DIR/themes` (default `/usr/share/rot/themes`), the built-in
 /// `rot` palette as fallback.
-// ROT-GAP(ui-theme-watch): tokens are read once at start-up. `Ui::set_tokens`
-// repaints live, but nothing watches rot.toml or listens for `rot theme
-// apply` yet (needs an inotify source or a session theme-changed event).
+/// Reloaded live by [`crate::watch`] while a window is open.
 pub fn load_tokens() -> Result<Tokens> {
     let cfg = rot_core::config::load(Some(&appearance_check))?;
     let o = Overrides::deserialize(toml::Value::Table(cfg.appearance)).context("[appearance]")?;
@@ -314,4 +351,15 @@ pub fn load_tokens_or_builtin() -> Tokens {
             builtin_tokens()
         }
     }
+}
+
+/// Steps of the motion duration a pointer must rest before a tooltip shows
+/// (90 ms tokens give about half a second).
+const TOOLTIP_DELAY_STEPS: u32 = 6;
+
+/// How long the pointer rests on a widget before its tooltip appears. Comes
+/// from the motion token (not zeroed when animation is switched off:
+/// tooltips are not animation, only waiting).
+pub fn tooltip_delay_ms(t: &Tokens) -> u32 {
+    u32::from(t.motion.duration_ms).max(1) * TOOLTIP_DELAY_STEPS
 }

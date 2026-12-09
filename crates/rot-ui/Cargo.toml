@@ -15,6 +15,7 @@ accessibility = ["dep:accesskit", "dep:accesskit_unix"]
 
 [dependencies]
 anyhow.workspace = true
+libc.workspace = true
 rot-core.workspace = true
 rot-text = { path = "../rot-text" }
 rot-theme.workspace = true

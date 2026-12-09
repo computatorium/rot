@@ -18,6 +18,7 @@
 //! repeats.
 
 use std::io::{Read, Write};
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use sctk::compositor::{CompositorHandler, CompositorState, FrameCallbackData};
@@ -29,7 +30,11 @@ use sctk::output::{OutputHandler, OutputState};
 use sctk::primary_selection::PrimarySelectionManagerState;
 use sctk::primary_selection::device::{PrimarySelectionDevice, PrimarySelectionDeviceHandler};
 use sctk::primary_selection::selection::{PrimarySelectionSource, PrimarySelectionSourceHandler};
-use sctk::reexports::calloop::{self, EventLoop, LoopHandle, PostAction};
+use sctk::reexports::calloop::generic::Generic;
+use sctk::reexports::calloop::timer::{TimeoutAction, Timer};
+use sctk::reexports::calloop::{
+    self, EventLoop, Interest, LoopHandle, Mode, PostAction, RegistrationToken,
+};
 use sctk::reexports::calloop_wayland_source::WaylandSource;
 use sctk::reexports::client::globals::{GlobalList, registry_queue_init};
 use sctk::reexports::client::protocol::{
@@ -55,6 +60,7 @@ use sctk::reexports::protocols::wp::text_input::zv3::client::{
 use sctk::reexports::protocols::wp::viewporter::client::{
     wp_viewport::WpViewport, wp_viewporter::WpViewporter,
 };
+use sctk::reexports::protocols::xdg::shell::client::{xdg_positioner, xdg_surface};
 use sctk::registry::{ProvidesRegistryState, RegistryState};
 use sctk::seat::keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers};
 use sctk::seat::pointer::cursor_shape::CursorShapeManager;
@@ -64,16 +70,27 @@ use sctk::shell::WaylandSurface;
 use sctk::shell::wlr_layer::{
     self, KeyboardInteractivity, LayerShell, LayerShellHandler, LayerSurface, LayerSurfaceConfigure,
 };
-use sctk::shell::xdg::XdgShell;
+use sctk::shell::xdg::dialog::{Dialog, DialogHandler};
+use sctk::shell::xdg::popup::{Popup, PopupConfigure, PopupHandler};
 use sctk::shell::xdg::window::{Window, WindowConfigure, WindowDecorations, WindowHandler};
+use sctk::shell::xdg::{XdgPositioner, XdgShell, XdgSurface as XdgSurfaceExt};
 use sctk::shm::slot::{Buffer, SlotPool};
 use sctk::shm::{Shm, ShmHandler};
 use smithay_client_toolkit as sctk;
 
-use crate::geom::{Damage, PxRect};
+use rot_text::TextSystem;
+
+use crate::dialog::{DialogId, DialogOut, DialogSpec, DialogState};
+use crate::geom::{Bounds, Damage, PxRect};
 use crate::paint::Painter;
+use crate::popup::{Adjust, IRect, KeyAction, PopupContent, PopupResult, PopupSpec, Side};
+use crate::theme::tooltip_delay_ms;
 use crate::ui::Ui;
-use crate::widget::{CursorShape, Event, Input, Key, KeyPress, Mods, Request};
+use crate::watch::{Reload, ThemeWatch, Watcher, appearance_dirs};
+use crate::widget::{
+    CursorShape, Event, Input, Key, KeyPress, Mods, Request, SurfaceRequest, WidgetId,
+};
+use crate::widgets::tooltip_popup;
 
 /// The application side of the loop.
 pub trait App {
@@ -179,20 +196,6 @@ impl WindowSpec {
     }
 }
 
-enum Surf {
-    Window(Window),
-    Layer(LayerSurface),
-}
-
-impl Surf {
-    fn wl(&self) -> &wl_surface::WlSurface {
-        match self {
-            Surf::Window(w) => w.wl_surface(),
-            Surf::Layer(l) => l.wl_surface(),
-        }
-    }
-}
-
 struct Buf {
     buffer: Buffer,
     size: (u32, u32),
@@ -212,6 +215,102 @@ const TEXT_MIMES: [&str; 5] = [
     "TEXT",
 ];
 
+type WinId = u32;
+
+enum Surf {
+    Window(Window),
+    Layer(LayerSurface),
+    Popup(Popup),
+    Dialog(Dialog),
+}
+
+impl Surf {
+    fn wl(&self) -> &wl_surface::WlSurface {
+        match self {
+            Surf::Window(w) => w.wl_surface(),
+            Surf::Layer(l) => l.wl_surface(),
+            Surf::Popup(p) => p.wl_surface(),
+            Surf::Dialog(d) => d.wl_surface(),
+        }
+    }
+
+    /// The `xdg_surface` popups attach to (layer surfaces use
+    /// `get_popup` instead).
+    fn xdg_surface(&self) -> Option<xdg_surface::XdgSurface> {
+        match self {
+            Surf::Window(w) => Some(XdgSurfaceExt::xdg_surface(w).clone()),
+            Surf::Popup(p) => Some(p.xdg_surface().clone()),
+            Surf::Dialog(d) => Some(d.xdg_surface().clone()),
+            Surf::Layer(_) => None,
+        }
+    }
+}
+
+/// What a surface is for.
+enum Kind {
+    Main,
+    Popup(PopupInfo),
+    Dialog(DialogInfo),
+}
+
+struct PopupInfo {
+    /// The widget (in the parent's Ui) that asked for it.
+    owner: WidgetId,
+    parent: WinId,
+    content: Box<dyn PopupContent>,
+    tooltip: bool,
+    grab: bool,
+}
+
+struct DialogInfo {
+    id: DialogId,
+    state: DialogState,
+    modal: bool,
+}
+
+/// One Wayland surface with its Ui, scale and buffers: the main window, a
+/// popup or a dialog.
+struct Win {
+    id: WinId,
+    kind: Kind,
+    surf: Surf,
+    ui: Ui,
+    viewport: Option<WpViewport>,
+    fractional: Option<WpFractionalScaleV1>,
+    int_scale: i32,
+    frac_scale: Option<f32>,
+    logical: (u32, u32),
+    configured: bool,
+    frame_pending: bool,
+    buffers: Vec<Buf>,
+    pending: Damage,
+}
+
+impl Win {
+    fn scale(&self) -> f32 {
+        self.frac_scale.unwrap_or(self.int_scale as f32)
+    }
+
+    fn apply_size(&mut self) {
+        let (w, h) = self.logical;
+        let s = self.scale();
+        self.ui.resize(w as f32, h as f32, s);
+        if let (Some(vp), true) = (&self.viewport, self.frac_scale.is_some()) {
+            vp.set_destination(w as i32, h as i32);
+        }
+    }
+}
+
+/// The tooltip being waited for or shown.
+struct Tip {
+    win: WinId,
+    widget: WidgetId,
+    text: String,
+    anchor: Bounds,
+    timer: Option<RegistrationToken>,
+    shown: bool,
+}
+
 #[derive(Default)]
 struct ImePending {
     preedit: Option<(String, i32, i32)>,
@@ -222,6 +321,9 @@ struct ImePending {
 /// User data for protocol objects this module dispatches itself.
 pub(crate) struct Proto;
 
+/// User data of a surface's fractional-scale object: which window.
+pub(crate) struct ScaleData(WinId);
+
 struct State {
     registry: RegistryState,
     seat_state: SeatState,
@@ -229,22 +331,21 @@ struct State {
     compositor: CompositorState,
     shm: Shm,
     pool: SlotPool,
-    buffers: Vec<Buf>,
-    pending: Damage,
-    surface: Option<Surf>,
+    wins: Vec<Win>,
+    next_win: WinId,
+    xdg: Option<XdgShell>,
+    frac_mgr: Option<WpFractionalScaleManagerV1>,
+    viewporter: Option<WpViewporter>,
     spec: WindowSpec,
-    viewport: Option<WpViewport>,
-    fractional: Option<WpFractionalScaleV1>,
-    int_scale: i32,
-    frac_scale: Option<f32>,
-    logical: (u32, u32),
-    configured: bool,
-    frame_pending: bool,
-    ui: Ui,
+    qh: QueueHandle<State>,
     app: Box<dyn App>,
     handle: LoopHandle<'static, State>,
+    seat: Option<wl_seat::WlSeat>,
     keyboard: Option<wl_keyboard::WlKeyboard>,
     pointer: Option<wl_pointer::WlPointer>,
+    /// Window with keyboard focus / under the pointer.
+    kbd_focus: Option<WinId>,
+    ptr_focus: Option<WinId>,
     cursor_mgr: Option<CursorShapeManager>,
     cursor_dev: Option<WpCursorShapeDeviceV1>,
     cursor_serial: u32,
@@ -266,6 +367,10 @@ struct State {
     ti_entered: bool,
     ti_state: Option<(String, usize, usize, [i32; 4])>,
     ime: ImePending,
+    /// Text systems of closed popups, reused by the next ones.
+    text_pool: Vec<TextSystem>,
+    tip: Option<Tip>,
+    watch: Option<(Watcher, ThemeWatch)>,
     #[cfg(feature = "accessibility")]
     a11y: Option<crate::a11y::A11y>,
     exit: bool,
@@ -283,6 +388,13 @@ pub fn run(spec: WindowSpec, ui: Ui, app: impl App + 'static) -> Result<()> {
     let compositor = CompositorState::bind(&globals, &qh).context("wl_compositor missing")?;
     let shm = Shm::bind(&globals, &qh).context("wl_shm missing")?;
     let pool = SlotPool::new(256 * 256 * 4, &shm).context("creating the shm pool")?;
+    let watch = match Watcher::new(appearance_dirs()) {
+        Ok(w) => Some((w, ThemeWatch::new(&ui.theme().tokens))),
+        Err(e) => {
+            eprintln!("rot-ui: not watching rot.toml for changes: {e}");
+            None
+        }
+    };
     let mut state = State {
         registry: RegistryState::new(&globals),
         seat_state: SeatState::new(&globals, &qh),
@@ -290,22 +402,20 @@ pub fn run(spec: WindowSpec, ui: Ui, app: impl App + 'static) -> Result<()> {
         compositor,
         shm,
         pool,
-        buffers: Vec::new(),
-        pending: Damage::default(),
-        surface: None,
+        wins: Vec::new(),
+        next_win: 1,
+        xdg: None,
+        frac_mgr: globals.bind(&qh, 1..=1, Proto).ok(),
+        viewporter: globals.bind(&qh, 1..=1, Proto).ok(),
         spec: spec.clone(),
-        viewport: None,
-        fractional: None,
-        int_scale: 1,
-        frac_scale: None,
-        logical: (0, 0),
-        configured: false,
-        frame_pending: false,
-        ui,
+        qh: qh.clone(),
         app: Box::new(app),
         handle: event_loop.handle(),
+        seat: None,
         keyboard: None,
         pointer: None,
+        kbd_focus: None,
+        ptr_focus: None,
         cursor_mgr: CursorShapeManager::bind(&globals, &qh).ok(),
         cursor_dev: None,
         cursor_serial: 0,
@@ -326,6 +436,9 @@ pub fn run(spec: WindowSpec, ui: Ui, app: impl App + 'static) -> Result<()> {
         ti_entered: false,
         ti_state: None,
         ime: ImePending::default(),
+        text_pool: Vec::new(),
+        tip: None,
+        watch,
         #[cfg(feature = "accessibility")]
         a11y: None,
         exit: false,
@@ -333,7 +446,7 @@ pub fn run(spec: WindowSpec, ui: Ui, app: impl App + 'static) -> Result<()> {
     // Output sizes are needed to place a layer surface.
     queue.roundtrip(&mut state).context("Wayland roundtrip")?;
     queue.roundtrip(&mut state).context("Wayland roundtrip")?;
-    state.create_surface(&globals, &qh)?;
+    state.create_surface(&globals, &qh, ui)?;
 
     #[cfg(feature = "accessibility")]
     {
@@ -347,17 +460,36 @@ pub fn run(spec: WindowSpec, ui: Ui, app: impl App + 'static) -> Result<()> {
                 };
                 match m {
                     crate::a11y::Msg::Activate => {
-                        st.ui.take_access_dirty();
+                        st.wins[0].ui.take_access_dirty();
                         if let Some(a) = &mut st.a11y {
-                            a.update(&mut st.ui);
+                            a.update(&mut st.wins[0].ui);
                         }
                     }
                     crate::a11y::Msg::Action(r) => {
-                        crate::a11y::A11y::action(&mut st.ui, &r);
+                        crate::a11y::A11y::action(&mut st.wins[0].ui, &r);
                     }
                 }
             })
             .map_err(|e| anyhow::anyhow!("accessibility channel: {e}"))?;
+    }
+
+    // Live appearance: the inotify descriptor wakes the loop on changes.
+    if let Some((w, _)) = &state.watch {
+        match w.fd().try_clone_to_owned() {
+            Ok(fd) => {
+                event_loop
+                    .handle()
+                    .insert_source(
+                        Generic::new(fd, Interest::READ, Mode::Level),
+                        |_, _, st: &mut State| {
+                            st.theme_changed();
+                            Ok(PostAction::Continue)
+                        },
+                    )
+                    .map_err(|e| anyhow::anyhow!("watching rot.toml: {e}"))?;
+            }
+            Err(e) => eprintln!("rot-ui: not watching rot.toml for changes: {e}"),
+        }
     }
 
     WaylandSource::new(conn.clone(), queue)
@@ -375,31 +507,64 @@ pub fn run(spec: WindowSpec, ui: Ui, app: impl App + 'static) -> Result<()> {
 }
 
 impl State {
-    fn create_surface(&mut self, globals: &GlobalList, qh: &QueueHandle<State>) -> Result<()> {
-        let wl = self.compositor.create_surface(qh);
-        if let Ok(fm) = globals.bind::<WpFractionalScaleManagerV1, _, _>(qh, 1..=1, Proto)
-            && let Ok(vp) = globals.bind::<WpViewporter, _, _>(qh, 1..=1, Proto)
-        {
-            self.fractional = Some(fm.get_fractional_scale(&wl, qh, Proto));
-            self.viewport = Some(vp.get_viewport(&wl, qh, Proto));
+    fn alloc_id(&mut self) -> WinId {
+        let id = self.next_win;
+        self.next_win += 1;
+        id
+    }
+
+    fn idx(&self, id: WinId) -> Option<usize> {
+        self.wins.iter().position(|w| w.id == id)
+    }
+
+    fn win_at(&self, s: &wl_surface::WlSurface) -> Option<usize> {
+        self.wins.iter().position(|w| w.surf.wl() == s)
+    }
+
+    /// Fractional-scale and viewport objects for a new surface (both or
+    /// neither; integer buffer scale otherwise).
+    fn scale_objects(
+        &self,
+        wl: &wl_surface::WlSurface,
+        id: WinId,
+        qh: &QueueHandle<State>,
+    ) -> (Option<WpFractionalScaleV1>, Option<WpViewport>) {
+        match (&self.frac_mgr, &self.viewporter) {
+            (Some(fm), Some(vp)) => (
+                Some(fm.get_fractional_scale(wl, qh, ScaleData(id))),
+                Some(vp.get_viewport(wl, qh, Proto)),
+            ),
+            _ => (None, None),
         }
-        // ROT-GAP(ui-popups): one surface per loop. Menus, popovers and
-        // tooltips need xdg_popup child surfaces with their own Ui, buffers
-        // and scale, positioned relative to a widget.
-        match self.spec.kind.clone() {
+    }
+
+    fn create_surface(
+        &mut self,
+        globals: &GlobalList,
+        qh: &QueueHandle<State>,
+        ui: Ui,
+    ) -> Result<()> {
+        let wl = self.compositor.create_surface(qh);
+        let id = self.alloc_id();
+        let (fractional, viewport) = self.scale_objects(&wl, id, qh);
+        let mut logical = (0, 0);
+        let surf = match self.spec.kind.clone() {
             SurfaceKind::Toplevel { width, height } => {
                 let xdg = XdgShell::bind(globals, qh).context("xdg_wm_base missing")?;
                 let w = xdg.create_window(wl, WindowDecorations::RequestServer, qh);
                 w.set_title(self.spec.title.clone());
                 w.set_app_id(self.spec.app_id.clone());
                 w.set_min_size(Some((160, 80)));
-                self.logical = (width, height);
+                logical = (width, height);
                 w.commit();
-                self.surface = Some(Surf::Window(w));
+                self.xdg = Some(xdg);
+                Surf::Window(w)
             }
             SurfaceKind::Layer(ls) => {
                 let shell = LayerShell::bind(globals, qh)
                     .context("the compositor does not offer wlr-layer-shell")?;
+                // Popups of a layer surface still need xdg_wm_base.
+                self.xdg = XdgShell::bind(globals, qh).ok();
                 let l =
                     shell.create_layer_surface(qh, wl, ls.layer, Some(ls.namespace.clone()), None);
                 let mut a = wlr_layer::Anchor::empty();
@@ -422,15 +587,32 @@ impl State {
                     KeyboardMode::OnDemand => KeyboardInteractivity::OnDemand,
                 });
                 l.set_exclusive_zone(ls.exclusive_zone);
-                self.surface = Some(Surf::Layer(l));
-                let out = self.output_size(None);
-                self.place_layer(out);
+                Surf::Layer(l)
             }
+        };
+        let is_layer = matches!(surf, Surf::Layer(_));
+        self.wins.push(Win {
+            id,
+            kind: Kind::Main,
+            surf,
+            ui,
+            viewport,
+            fractional,
+            int_scale: 1,
+            frac_scale: None,
+            logical,
+            configured: false,
+            frame_pending: false,
+            buffers: Vec::new(),
+            pending: Damage::default(),
+        });
+        if is_layer {
+            let out = self.output_size(None);
+            self.place_layer(out);
         }
         Ok(())
     }
 
-    /// Logical size of an output (the given one, else the first known).
     fn output_size(&self, o: Option<&wl_output::WlOutput>) -> (i32, i32) {
         let info = match o {
             Some(o) => self.output_state.info(o),
@@ -448,13 +630,14 @@ impl State {
         let SurfaceKind::Layer(ls) = &self.spec.kind else {
             return;
         };
-        let Some(Surf::Layer(l)) = &self.surface else {
+        let Some(Surf::Layer(l)) = self.wins.first().map(|w| &w.surf) else {
             return;
         };
+        let l = l.clone();
         let w = ls.width.resolve(out.0);
         let h = match ls.height {
             Extent::Content { max } => {
-                let (_, ph) = self.ui.preferred_size(Some(w as f32));
+                let (_, ph) = self.wins[0].ui.preferred_size(Some(w as f32));
                 (ph.ceil() as u32).min(max).max(1)
             }
             e => e.resolve(out.1),
@@ -462,69 +645,522 @@ impl State {
         let top = ls.margin_top.resolve(out.1) as i32;
         l.set_size(w, h);
         l.set_margin(top, 0, 0, 0);
-        self.logical = (w, h);
+        self.wins[0].logical = (w, h);
         l.commit();
-    }
-
-    fn scale(&self) -> f32 {
-        self.frac_scale.unwrap_or(self.int_scale as f32)
     }
 
     // ROT-GAP(text-subpixel-config): glyphs are always grayscale; rot-text
     // supports RGB/BGR subpixel per output, but there is no per-output
     // setting (rot.toml / wl_output subpixel + transform + scale policy) to
     // turn it on here.
-    fn apply_size(&mut self) {
-        let (w, h) = self.logical;
-        let s = self.scale();
-        self.ui.resize(w as f32, h as f32, s);
-        if let (Some(vp), true) = (&self.viewport, self.frac_scale.is_some()) {
-            vp.set_destination(w as i32, h as i32);
-        }
-    }
 
     /// Everything that happens after a batch of events: app events,
-    /// platform requests, cursor, IME, accessibility, drawing.
+    /// popup/dialog plumbing, platform requests, cursor, IME,
+    /// accessibility, drawing.
     fn after_dispatch(&mut self, qh: &QueueHandle<State>) {
-        while let Some(e) = self.ui.next_event() {
-            self.app.event(&mut self.ui, e);
+        // Events can cause requests that cause events (a chosen menu item
+        // reaches the app through its owner widget): settle, bounded.
+        for _ in 0..8 {
+            if !self.pump(qh) {
+                break;
+            }
         }
-        for r in self.ui.take_requests() {
-            self.request(qh, r);
-        }
-        if self.ui.should_quit() {
+        if self.wins[0].ui.should_quit() {
             self.exit = true;
             return;
         }
+        self.update_tooltip();
         self.update_cursor();
         self.update_ime();
-        self.draw(qh);
+        self.draw_all(qh);
         #[cfg(feature = "accessibility")]
-        if self.ui.take_access_dirty()
+        if self.wins[0].ui.take_access_dirty()
             && let Some(a) = &mut self.a11y
         {
-            a.update(&mut self.ui);
+            a.update(&mut self.wins[0].ui);
         }
     }
 
-    fn draw(&mut self, qh: &QueueHandle<State>) {
-        if !self.configured || self.frame_pending {
+    /// Hand every window's pending events, requests and surface requests
+    /// on. True if anything was pending.
+    fn pump(&mut self, qh: &QueueHandle<State>) -> bool {
+        let mut progressed = false;
+        let ids: Vec<WinId> = self.wins.iter().map(|w| w.id).collect();
+        for id in ids {
+            while let Some(i) = self.idx(id)
+                && let Some(e) = self.wins[i].ui.next_event()
+            {
+                progressed = true;
+                self.on_event(id, e);
+            }
+            let Some(i) = self.idx(id) else { continue };
+            for r in self.wins[i].ui.take_requests() {
+                progressed = true;
+                self.request(qh, id, r);
+            }
+            let Some(i) = self.idx(id) else { continue };
+            for s in self.wins[i].ui.take_surface_requests() {
+                progressed = true;
+                match s {
+                    SurfaceRequest::OpenPopup { owner, spec } => {
+                        self.open_popup(qh, id, owner, spec);
+                    }
+                    SurfaceRequest::CloseChildren => self.close_children(id),
+                    SurfaceRequest::PopupResult(r) => self.finish_popup(id, r),
+                    SurfaceRequest::OpenDialog { id: did, spec } => {
+                        self.open_dialog(qh, did, *spec);
+                    }
+                }
+            }
+        }
+        progressed
+    }
+
+    /// One event of a window's Ui: the app's (main), the popup content's or
+    /// the dialog's.
+    fn on_event(&mut self, id: WinId, e: Event) {
+        let Some(i) = self.idx(id) else { return };
+        let w = &mut self.wins[i];
+        match &mut w.kind {
+            Kind::Main => self.app.event(&mut w.ui, e),
+            Kind::Popup(p) => {
+                let r = if e == Event::Cancel {
+                    Some(PopupResult::Dismissed)
+                } else {
+                    p.content.event(&mut w.ui, e)
+                };
+                if let Some(r) = r {
+                    self.finish_popup(id, r);
+                }
+            }
+            Kind::Dialog(d) => match d.state.event(e) {
+                Some(DialogOut::Close(r)) => {
+                    let did = d.id;
+                    self.remove_tree(id);
+                    self.app
+                        .event(&mut self.wins[0].ui, Event::DialogClosed(did, r));
+                }
+                Some(DialogOut::Forward(ev)) => {
+                    let did = d.id;
+                    self.app
+                        .event(&mut self.wins[0].ui, Event::Dialog(did, Box::new(ev)));
+                }
+                None => {}
+            },
+        }
+    }
+
+    // ── popups ──────────────────────────────────────────────────────────
+
+    /// A popup (menu, combo list, tooltip) of window `from`, owned by widget
+    /// `owner` of that window's Ui.
+    // ROT-GAP(ui-popups): popups are placed once when opened — no
+    // xdg_popup.reposition / set_reactive when the parent moves or resizes
+    // and no resize afterwards.
+    fn open_popup(
+        &mut self,
+        qh: &QueueHandle<State>,
+        from: WinId,
+        owner: WidgetId,
+        spec: PopupSpec,
+    ) {
+        let Some(fi) = self.idx(from) else { return };
+        if self.xdg.is_none() {
+            eprintln!("rot-ui: popups need xdg_wm_base, which the compositor does not offer");
             return;
         }
-        let Some(surf) = &self.surface else { return };
-        let wl = surf.wl().clone();
-        let new = self.ui.take_damage();
-        self.pending.extend(&new);
-        if self.pending.is_empty() {
+        let tooltip = !spec.grab;
+        if spec.grab {
+            // A new menu replaces the open ones of the same window.
+            self.hide_tooltip();
+            self.close_children(from);
+        }
+        let scale = self.wins[fi].scale();
+        let (int_scale, frac_scale) = (self.wins[fi].int_scale, self.wins[fi].frac_scale);
+        let pid = self.alloc_id();
+        let text = self.text_pool.pop().unwrap_or_default();
+        let mut ui = self.wins[fi].ui.new_like(text);
+        let PopupSpec {
+            anchor_rect,
+            anchor,
+            gravity,
+            adjust,
+            offset,
+            min_width,
+            grab,
+            mut content,
+        } = spec;
+        content.build(&mut ui);
+        let (pw, ph) = ui.preferred_size(None);
+        let (w, h) = (
+            (pw.max(min_width).ceil() as i32).max(1),
+            (ph.ceil() as i32).max(1),
+        );
+        ui.resize(w as f32, h as f32, scale);
+
+        let Some(xdg) = self.xdg.as_ref() else { return };
+        let Ok(pos) = XdgPositioner::new(xdg) else {
+            return;
+        };
+        let wl = self.compositor.create_surface(qh);
+        let (fractional, viewport) = self.scale_objects(&wl, pid, qh);
+        let r = IRect::around(anchor_rect);
+        pos.set_size(w, h);
+        pos.set_anchor_rect(r.x, r.y, r.w, r.h);
+        pos.set_anchor(map_anchor(anchor));
+        pos.set_gravity(map_gravity(gravity));
+        pos.set_constraint_adjustment(map_adjust(adjust));
+        pos.set_offset(offset.0, offset.1);
+
+        let parent = self.wins[fi].surf.xdg_surface();
+        let popup = match Popup::from_surface(parent.as_ref(), &pos, qh, wl.clone(), xdg) {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("rot-ui: cannot create a popup: {e}");
+                return;
+            }
+        };
+        if let Surf::Layer(l) = &self.wins[fi].surf {
+            l.get_popup(popup.xdg_popup());
+        }
+        if grab && let Some(seat) = &self.seat {
+            popup.xdg_popup().grab(seat, self.serial);
+        }
+        if fractional.is_none() && int_scale != 1 {
+            wl.set_buffer_scale(int_scale);
+        }
+        popup.wl_surface().commit();
+        self.wins.push(Win {
+            id: pid,
+            kind: Kind::Popup(PopupInfo {
+                owner,
+                parent: from,
+                content,
+                tooltip,
+                grab,
+            }),
+            surf: Surf::Popup(popup),
+            ui,
+            viewport,
+            fractional,
+            int_scale,
+            frac_scale,
+            logical: (w as u32, h as u32),
+            configured: false,
+            frame_pending: false,
+            buffers: Vec::new(),
+            pending: Damage::default(),
+        });
+    }
+
+    /// Close every popup opened from `parent` (and what they opened).
+    fn close_children(&mut self, parent: WinId) {
+        let kids: Vec<WinId> = self
+            .wins
+            .iter()
+            .filter(|w| matches!(&w.kind, Kind::Popup(p) if p.parent == parent))
+            .map(|w| w.id)
+            .collect();
+        for k in kids {
+            self.remove_tree(k);
+        }
+    }
+
+    /// The popup ended: close it and what it opened, and tell its owner.
+    fn finish_popup(&mut self, id: WinId, r: PopupResult) {
+        let Some(i) = self.idx(id) else { return };
+        let Kind::Popup(p) = &self.wins[i].kind else {
+            return;
+        };
+        let (owner, parent, tooltip) = (p.owner, p.parent, p.tooltip);
+        self.remove_tree(id);
+        if tooltip {
             return;
         }
-        let (w, h) = self.ui.buffer_size();
-        self.buffers.retain(|b| b.size == (w, h));
-        let free = (0..self.buffers.len())
-            .find(|&i| self.buffers[i].buffer.canvas(&mut self.pool).is_some());
+        if let Some(pi) = self.idx(parent) {
+            self.wins[pi].ui.popup_result(owner, r);
+        }
+    }
+
+    /// Remove a window and every popup opened from it, topmost first
+    /// (xdg_popup must be destroyed in stacking order).
+    fn remove_tree(&mut self, id: WinId) {
+        let mut tree = vec![id];
+        for w in &self.wins {
+            if let Kind::Popup(p) = &w.kind
+                && tree.contains(&p.parent)
+            {
+                tree.push(w.id);
+            }
+        }
+        // Creation order = stacking order; remove the newest first.
+        let mut order: Vec<usize> = tree.iter().filter_map(|t| self.idx(*t)).collect();
+        order.sort_unstable_by(|a, b| b.cmp(a));
+        for i in order {
+            self.remove_win(i);
+        }
+    }
+
+    fn remove_win(&mut self, i: usize) {
+        if i == 0 {
+            return;
+        }
+        let w = self.wins.remove(i);
+        if self.kbd_focus == Some(w.id) {
+            self.kbd_focus = None;
+        }
+        if self.ptr_focus == Some(w.id) {
+            self.ptr_focus = None;
+        }
+        let Win {
+            viewport,
+            fractional,
+            ui,
+            ..
+        } = w;
+        if let Some(v) = viewport {
+            v.destroy();
+        }
+        if let Some(f) = fractional {
+            f.destroy();
+        }
+        self.text_pool.push(ui.into_text_system());
+    }
+
+    fn has_grab_popup(&self) -> bool {
+        self.wins
+            .iter()
+            .any(|w| matches!(&w.kind, Kind::Popup(p) if p.grab))
+    }
+
+    fn modal_open(&self) -> bool {
+        self.wins
+            .iter()
+            .any(|w| matches!(&w.kind, Kind::Dialog(d) if d.modal))
+    }
+
+    // ── dialogs ─────────────────────────────────────────────────────────
+
+    fn open_dialog(&mut self, qh: &QueueHandle<State>, did: DialogId, spec: DialogSpec) {
+        if self.xdg.is_none() {
+            eprintln!("rot-ui: dialogs need xdg_wm_base, which the compositor does not offer");
+            self.app
+                .event(&mut self.wins[0].ui, Event::DialogClosed(did, None));
+            return;
+        }
+        let id = self.alloc_id();
+        let (title, width, modal) = (spec.title.clone(), spec.width, spec.modal);
+        let scale = self.wins[0].scale();
+        let (int_scale, frac_scale) = (self.wins[0].int_scale, self.wins[0].frac_scale);
+        let text = self.text_pool.pop().unwrap_or_default();
+        let mut ui = self.wins[0].ui.new_like(text);
+        let state = DialogState::build(spec, &mut ui);
+        let (_, ph) = ui.preferred_size(Some(width));
+        let (w, h) = (width.ceil() as u32, ph.ceil().max(1.0) as u32);
+        ui.resize(w as f32, h as f32, scale);
+
+        let wl = self.compositor.create_surface(qh);
+        let (fractional, viewport) = self.scale_objects(&wl, id, qh);
+        let Some(xdg) = self.xdg.as_ref() else { return };
+        let parent = match &self.wins[0].surf {
+            Surf::Window(p) => Some(p.clone()),
+            _ => None,
+        };
+        let surf = match &parent {
+            Some(p) => match xdg.create_dialog(
+                wl.clone(),
+                WindowDecorations::RequestServer,
+                qh,
+                p.xdg_toplevel(),
+            ) {
+                Ok(d) => {
+                    d.xdg_toplevel().set_title(title);
+                    d.xdg_toplevel().set_app_id(self.spec.app_id.clone());
+                    d.xdg_toplevel().set_min_size(w as i32, h as i32);
+                    d.set_modal(modal);
+                    d.wl_surface().commit();
+                    Surf::Dialog(d)
+                }
+                // No xdg-dialog-v1: a plain child toplevel; the input gate
+                // below still blocks the parent.
+                Err(_) => {
+                    let win = xdg.create_window(wl.clone(), WindowDecorations::RequestServer, qh);
+                    win.set_title(title);
+                    win.set_app_id(self.spec.app_id.clone());
+                    win.set_parent(Some(p));
+                    win.set_min_size(Some((w, h)));
+                    win.commit();
+                    Surf::Window(win)
+                }
+            },
+            None => {
+                let win = xdg.create_window(wl.clone(), WindowDecorations::RequestServer, qh);
+                win.set_title(title);
+                win.set_app_id(self.spec.app_id.clone());
+                win.set_min_size(Some((w, h)));
+                win.commit();
+                Surf::Window(win)
+            }
+        };
+        if fractional.is_none() && int_scale != 1 {
+            wl.set_buffer_scale(int_scale);
+        }
+        self.wins.push(Win {
+            id,
+            kind: Kind::Dialog(DialogInfo {
+                id: did,
+                state,
+                modal,
+            }),
+            surf,
+            ui,
+            viewport,
+            fractional,
+            int_scale,
+            frac_scale,
+            logical: (w, h),
+            configured: false,
+            frame_pending: false,
+            buffers: Vec::new(),
+            pending: Damage::default(),
+        });
+    }
+
+    // ── tooltips ────────────────────────────────────────────────────────
+
+    /// Arm, keep or drop the tooltip for what the pointer rests on.
+    fn update_tooltip(&mut self) {
+        let want = if self.has_grab_popup() {
+            None
+        } else {
+            self.ptr_focus.and_then(|id| self.idx(id)).and_then(|i| {
+                let w = &self.wins[i];
+                w.ui.tooltip_target().map(|(wd, t, b)| (w.id, wd, t, b))
+            })
+        };
+        match want {
+            Some((win, widget, ..))
+                if self
+                    .tip
+                    .as_ref()
+                    .is_some_and(|t| t.win == win && t.widget == widget) => {}
+            Some((win, widget, text, anchor)) => {
+                self.hide_tooltip();
+                let ms = tooltip_delay_ms(&self.wins[0].ui.theme().tokens);
+                let timer = self
+                    .handle
+                    .insert_source(
+                        Timer::from_duration(Duration::from_millis(u64::from(ms))),
+                        |_, _, st: &mut State| {
+                            st.tooltip_fire();
+                            TimeoutAction::Drop
+                        },
+                    )
+                    .ok();
+                self.tip = Some(Tip {
+                    win,
+                    widget,
+                    text,
+                    anchor,
+                    timer,
+                    shown: false,
+                });
+            }
+            None => self.hide_tooltip(),
+        }
+    }
+
+    fn hide_tooltip(&mut self) {
+        let Some(t) = self.tip.take() else { return };
+        if let Some(tok) = t.timer {
+            self.handle.remove(tok);
+        }
+        if t.shown {
+            let tips: Vec<WinId> = self
+                .wins
+                .iter()
+                .filter(|w| matches!(&w.kind, Kind::Popup(p) if p.tooltip))
+                .map(|w| w.id)
+                .collect();
+            for id in tips {
+                self.remove_tree(id);
+            }
+        }
+    }
+
+    fn tooltip_fire(&mut self) {
+        let Some(t) = self.tip.as_mut() else { return };
+        t.timer = None;
+        if t.shown {
+            return;
+        }
+        t.shown = true;
+        let (win, widget, text, anchor) = (t.win, t.widget, t.text.clone(), t.anchor);
+        let qh = self.qh.clone();
+        self.open_popup(&qh, win, widget, tooltip_popup(&text, anchor));
+    }
+
+    // ── theme ───────────────────────────────────────────────────────────
+
+    /// rot.toml or a palette changed on disk.
+    fn theme_changed(&mut self) {
+        let Some((w, tw)) = &mut self.watch else {
+            return;
+        };
+        if !w.drain() {
+            return;
+        }
+        match tw.apply(crate::theme::load_tokens()) {
+            Reload::Changed(t) => {
+                self.hide_tooltip();
+                let popups: Vec<WinId> = self
+                    .wins
+                    .iter()
+                    .filter(|w| matches!(&w.kind, Kind::Popup(p) if p.parent == self.wins[0].id))
+                    .map(|w| w.id)
+                    .collect();
+                for p in popups {
+                    self.remove_tree(p);
+                }
+                self.wins[0].ui.set_tokens(&t);
+                let theme = self.wins[0].ui.theme().clone();
+                for w in self.wins.iter_mut().skip(1) {
+                    w.ui.adopt_theme(&theme);
+                }
+            }
+            Reload::Invalid(line) => eprintln!("{line}"),
+            Reload::Unchanged => {}
+        }
+    }
+
+    // ── drawing ─────────────────────────────────────────────────────────
+
+    fn draw_all(&mut self, qh: &QueueHandle<State>) {
+        for i in 0..self.wins.len() {
+            self.draw_win(i, qh);
+        }
+    }
+
+    fn draw_win(&mut self, i: usize, qh: &QueueHandle<State>) {
+        let Some(win) = self.wins.get_mut(i) else {
+            return;
+        };
+        if !win.configured || win.frame_pending {
+            return;
+        }
+        let wl = win.surf.wl().clone();
+        let new = win.ui.take_damage();
+        win.pending.extend(&new);
+        if win.pending.is_empty() {
+            return;
+        }
+        let (w, h) = win.ui.buffer_size();
+        win.buffers.retain(|b| b.size == (w, h));
+        let free = (0..win.buffers.len())
+            .find(|&b| win.buffers[b].buffer.canvas(&mut self.pool).is_some());
         let idx = match free {
-            Some(i) => i,
-            None if self.buffers.len() < MAX_BUFFERS => {
+            Some(b) => b,
+            None if win.buffers.len() < MAX_BUFFERS => {
                 let Ok((buffer, _)) = self.pool.create_buffer(
                     w as i32,
                     h as i32,
@@ -536,39 +1172,40 @@ impl State {
                 };
                 let mut stale = Damage::default();
                 stale.add(PxRect::new(0, 0, w as i32, h as i32));
-                self.buffers.push(Buf {
+                win.buffers.push(Buf {
                     buffer,
                     size: (w, h),
                     stale,
                 });
-                self.buffers.len() - 1
+                win.buffers.len() - 1
             }
             // All buffers held: retry on the next frame callback.
             None => return,
         };
-        let frame = self.pending.take();
-        for b in &mut self.buffers {
+        let frame = win.pending.take();
+        for b in &mut win.buffers {
             b.stale.extend(&frame);
         }
-        let region = self.buffers[idx].stale.take();
-        let Some(canvas) = self.buffers[idx].buffer.canvas(&mut self.pool) else {
+        let region = win.buffers[idx].stale.take();
+        let Some(canvas) = win.buffers[idx].buffer.canvas(&mut self.pool) else {
             return;
         };
         let mut painter = Painter::new(canvas, w, h, rot_text::PixelOrder::Bgra);
-        self.ui.paint(&mut painter, &region);
+        win.ui.paint(&mut painter, &region);
         for r in &frame {
             wl.damage_buffer(r.x0, r.y0, r.w(), r.h());
         }
         wl.frame(qh, FrameCallbackData(wl.clone()));
-        if let Err(e) = self.buffers[idx].buffer.attach_to(&wl) {
+        if let Err(e) = win.buffers[idx].buffer.attach_to(&wl) {
             eprintln!("rot-ui: attaching buffer: {e}");
             return;
         }
-        self.frame_pending = true;
+        win.frame_pending = true;
         wl.commit();
     }
 
-    fn request(&mut self, qh: &QueueHandle<State>, r: Request) {
+    /// Clipboard and selection requests of window `id`.
+    fn request(&mut self, qh: &QueueHandle<State>, id: WinId, r: Request) {
         match r {
             Request::SetClipboard(t) => {
                 let (Some(ddm), Some(dev)) = (&self.ddm, &self.data_device) else {
@@ -592,12 +1229,12 @@ impl State {
                 // Our own selection: no pipe round trip (and no deadlock).
                 if primary && self.primary_source.is_some() {
                     let t = self.primary.clone();
-                    self.ui.paste(target, t);
+                    self.paste_to(id, target, t);
                     return;
                 }
                 if !primary && self.copy_source.is_some() {
                     let t = self.clipboard.clone();
-                    self.ui.paste(target, t);
+                    self.paste_to(id, target, t);
                     return;
                 }
                 let pipe = if primary {
@@ -627,7 +1264,7 @@ impl State {
                         match (&*f).read(&mut chunk) {
                             Ok(0) | Err(_) => {
                                 let text = String::from_utf8_lossy(&buf).into_owned();
-                                st.ui.paste(target, text);
+                                st.paste_to(id, target, text);
                                 PostAction::Remove
                             }
                             Ok(n) => {
@@ -646,8 +1283,27 @@ impl State {
         }
     }
 
+    fn paste_to(&mut self, id: WinId, target: WidgetId, text: String) {
+        if let Some(i) = self.idx(id) {
+            self.wins[i].ui.paste(target, text);
+        }
+    }
+
+    /// Window that gets keys: the topmost grabbing popup, else the one with
+    /// keyboard focus, else the main window.
+    fn key_target(&self) -> usize {
+        self.wins
+            .iter()
+            .rposition(|w| matches!(&w.kind, Kind::Popup(p) if p.grab))
+            .or_else(|| self.kbd_focus.and_then(|id| self.idx(id)))
+            .unwrap_or(0)
+    }
+
     fn update_cursor(&mut self) {
-        let want = self.ui.cursor();
+        let want = self
+            .ptr_focus
+            .and_then(|id| self.idx(id))
+            .map_or(CursorShape::Default, |i| self.wins[i].ui.cursor());
         if self.cursor == Some(want) {
             return;
         }
@@ -666,13 +1322,15 @@ impl State {
         self.cursor = Some(want);
     }
 
-    /// Keep text-input-v3 in step with the focused widget.
+    /// Keep text-input-v3 in step with the focused widget of the window
+    /// that has the keyboard.
     fn update_ime(&mut self) {
         let Some(ti) = &self.text_input else { return };
         if !self.ti_entered {
             return;
         }
-        let st = self.ui.ime();
+        let target = self.key_target();
+        let st = self.wins.get(target).and_then(|w| w.ui.ime());
         match st {
             Some(s) => {
                 let r = s.caret_rect;
@@ -717,8 +1375,27 @@ impl State {
             text: ev.utf8.filter(|t| !t.is_empty()),
             repeat,
         };
-        if !self.app.key(&mut self.ui, &kp) {
-            self.ui.key(kp);
+        self.hide_tooltip();
+        let i = self.key_target();
+        let id = self.wins[i].id;
+        let modal = self.modal_open();
+        let w = &mut self.wins[i];
+        match &mut w.kind {
+            Kind::Main => {
+                // A modal dialog owns the keyboard.
+                if modal {
+                    return;
+                }
+                if !self.app.key(&mut w.ui, &kp) {
+                    w.ui.key(kp);
+                }
+            }
+            Kind::Popup(p) => match p.content.key(&mut w.ui, &kp) {
+                KeyAction::Pass => w.ui.key(kp),
+                KeyAction::Used => {}
+                KeyAction::Close(r) => self.finish_popup(id, r),
+            },
+            Kind::Dialog(_) => w.ui.key(kp),
         }
     }
 }
@@ -767,13 +1444,17 @@ impl CompositorHandler for State {
         surface: &wl_surface::WlSurface,
         factor: i32,
     ) {
+        let Some(i) = self.win_at(surface) else {
+            return;
+        };
+        let w = &mut self.wins[i];
         // With fractional scaling the viewport does the scaling.
-        if self.fractional.is_some() || self.int_scale == factor {
+        if w.fractional.is_some() || w.int_scale == factor {
             return;
         }
-        self.int_scale = factor.max(1);
-        surface.set_buffer_scale(self.int_scale);
-        self.apply_size();
+        w.int_scale = factor.max(1);
+        surface.set_buffer_scale(w.int_scale);
+        w.apply_size();
     }
 
     fn transform_changed(
@@ -785,26 +1466,34 @@ impl CompositorHandler for State {
     ) {
     }
 
-    fn frame(&mut self, _: &Connection, qh: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: u32) {
-        self.frame_pending = false;
-        self.draw(qh);
+    fn frame(
+        &mut self,
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+        surface: &wl_surface::WlSurface,
+        _: u32,
+    ) {
+        if let Some(i) = self.win_at(surface) {
+            self.wins[i].frame_pending = false;
+            self.draw_win(i, qh);
+        }
     }
 
     fn surface_enter(
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
-        _: &wl_surface::WlSurface,
+        surface: &wl_surface::WlSurface,
         output: &wl_output::WlOutput,
     ) {
         // A layer surface sized for a guessed output is re-placed for the
         // one it actually landed on.
-        if matches!(self.surface, Some(Surf::Layer(_))) {
+        if self.win_at(surface) == Some(0) && matches!(self.wins[0].surf, Surf::Layer(_)) {
             let out = self.output_size(Some(output));
-            let before = self.logical;
+            let before = self.wins[0].logical;
             self.place_layer(out);
-            if self.logical != before {
-                self.apply_size();
+            if self.wins[0].logical != before {
+                self.wins[0].apply_size();
             }
         }
     }
@@ -830,7 +1519,7 @@ impl OutputHandler for State {
 
 impl LayerShellHandler for State {
     fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &LayerSurface) {
-        self.ui.close_requested();
+        self.wins[0].ui.close_requested();
         // The surface is gone; nothing more can be shown.
         self.exit = true;
     }
@@ -843,42 +1532,111 @@ impl LayerShellHandler for State {
         c: LayerSurfaceConfigure,
         _: u32,
     ) {
-        let (w, h) = c.new_size;
-        if w > 0 {
-            self.logical.0 = w;
+        let w = &mut self.wins[0];
+        let (nw, nh) = c.new_size;
+        if nw > 0 {
+            w.logical.0 = nw;
         }
-        if h > 0 {
-            self.logical.1 = h;
+        if nh > 0 {
+            w.logical.1 = nh;
         }
-        self.configured = true;
-        self.apply_size();
-        self.draw(qh);
+        w.configured = true;
+        w.apply_size();
+        self.draw_win(0, qh);
+    }
+}
+
+impl State {
+    /// A toplevel (the main window or a dialog) was configured.
+    fn toplevel_configured(
+        &mut self,
+        qh: &QueueHandle<State>,
+        surface: &wl_surface::WlSurface,
+        c: &WindowConfigure,
+    ) {
+        let Some(i) = self.win_at(surface) else {
+            return;
+        };
+        let w = &mut self.wins[i];
+        if let Some(nw) = c.new_size.0 {
+            w.logical.0 = nw.get();
+        }
+        if let Some(nh) = c.new_size.1 {
+            w.logical.1 = nh.get();
+        }
+        w.ui.set_window_focused(c.is_activated());
+        w.configured = true;
+        w.apply_size();
+        self.draw_win(i, qh);
+    }
+
+    fn close_requested_for(&mut self, surface: &wl_surface::WlSurface) {
+        if let Some(i) = self.win_at(surface) {
+            self.wins[i].ui.close_requested();
+        }
     }
 }
 
 impl WindowHandler for State {
-    fn request_close(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &Window) {
-        self.ui.close_requested();
+    fn request_close(&mut self, _: &Connection, _: &QueueHandle<Self>, w: &Window) {
+        self.close_requested_for(w.wl_surface());
     }
 
     fn configure(
         &mut self,
         _: &Connection,
         qh: &QueueHandle<Self>,
-        _: &Window,
+        w: &Window,
         c: WindowConfigure,
         _: u32,
     ) {
-        if let Some(w) = c.new_size.0 {
-            self.logical.0 = w.get();
+        self.toplevel_configured(qh, w.wl_surface(), &c);
+    }
+}
+
+impl DialogHandler for State {
+    fn request_close(&mut self, _: &Connection, _: &QueueHandle<Self>, d: &Dialog) {
+        self.close_requested_for(d.wl_surface());
+    }
+
+    fn configure(
+        &mut self,
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+        d: &Dialog,
+        c: WindowConfigure,
+        _: u32,
+    ) {
+        self.toplevel_configured(qh, d.wl_surface(), &c);
+    }
+}
+
+impl PopupHandler for State {
+    fn configure(
+        &mut self,
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+        popup: &Popup,
+        c: PopupConfigure,
+    ) {
+        let Some(i) = self.win_at(popup.wl_surface()) else {
+            return;
+        };
+        let w = &mut self.wins[i];
+        if c.width > 0 && c.height > 0 {
+            w.logical = (c.width as u32, c.height as u32);
         }
-        if let Some(h) = c.new_size.1 {
-            self.logical.1 = h.get();
+        w.configured = true;
+        w.apply_size();
+        self.draw_win(i, qh);
+    }
+
+    /// The compositor dismissed the popup (outside click, focus lost).
+    fn done(&mut self, _: &Connection, _: &QueueHandle<Self>, popup: &Popup) {
+        if let Some(i) = self.win_at(popup.wl_surface()) {
+            let id = self.wins[i].id;
+            self.finish_popup(id, PopupResult::Dismissed);
         }
-        self.ui.set_window_focused(c.is_activated());
-        self.configured = true;
-        self.apply_size();
-        self.draw(qh);
     }
 }
 
@@ -888,6 +1646,9 @@ impl SeatHandler for State {
     }
 
     fn new_seat(&mut self, _: &Connection, qh: &QueueHandle<Self>, seat: wl_seat::WlSeat) {
+        if self.seat.is_none() {
+            self.seat = Some(seat.clone());
+        }
         if self.data_device.is_none()
             && let Some(m) = &self.ddm
         {
@@ -966,16 +1727,21 @@ impl KeyboardHandler for State {
         _: &Connection,
         _: &QueueHandle<Self>,
         _: &wl_keyboard::WlKeyboard,
-        _: &wl_surface::WlSurface,
+        surface: &wl_surface::WlSurface,
         serial: u32,
         _: &[u32],
         _: &[Keysym],
     ) {
         self.serial = serial;
-        self.ui.set_window_focused(true);
-        #[cfg(feature = "accessibility")]
-        if let Some(a) = &mut self.a11y {
-            a.focus_changed(true);
+        if let Some(i) = self.win_at(surface) {
+            self.kbd_focus = Some(self.wins[i].id);
+            self.wins[i].ui.set_window_focused(true);
+            #[cfg(feature = "accessibility")]
+            if i == 0
+                && let Some(a) = &mut self.a11y
+            {
+                a.focus_changed(true);
+            }
         }
     }
 
@@ -984,13 +1750,20 @@ impl KeyboardHandler for State {
         _: &Connection,
         _: &QueueHandle<Self>,
         _: &wl_keyboard::WlKeyboard,
-        _: &wl_surface::WlSurface,
+        surface: &wl_surface::WlSurface,
         _: u32,
     ) {
-        self.ui.set_window_focused(false);
-        #[cfg(feature = "accessibility")]
-        if let Some(a) = &mut self.a11y {
-            a.focus_changed(false);
+        if let Some(i) = self.win_at(surface) {
+            if self.kbd_focus == Some(self.wins[i].id) {
+                self.kbd_focus = None;
+            }
+            self.wins[i].ui.set_window_focused(false);
+            #[cfg(feature = "accessibility")]
+            if i == 0
+                && let Some(a) = &mut self.a11y
+            {
+                a.focus_changed(false);
+            }
         }
     }
 
@@ -1050,23 +1823,41 @@ impl PointerHandler for State {
         events: &[PointerEvent],
     ) {
         for e in events {
+            let Some(i) = self.win_at(&e.surface) else {
+                continue;
+            };
+            let id = self.wins[i].id;
+            // A modal dialog blocks the window under it.
+            let blocked = i == 0 && self.modal_open();
             let (x, y) = (e.position.0 as f32, e.position.1 as f32);
+            let ui = &mut self.wins[i].ui;
             match e.kind {
                 PointerEventKind::Enter { serial } => {
                     self.cursor_serial = serial;
                     self.cursor = None;
-                    self.ui.pointer_move(x, y);
+                    self.ptr_focus = Some(id);
+                    if !blocked {
+                        ui.pointer_move(x, y);
+                    }
                 }
-                PointerEventKind::Leave { .. } => self.ui.pointer_leave(),
-                PointerEventKind::Motion { .. } => self.ui.pointer_move(x, y),
+                PointerEventKind::Leave { .. } => {
+                    if self.ptr_focus == Some(id) {
+                        self.ptr_focus = None;
+                    }
+                    ui.pointer_leave();
+                }
+                PointerEventKind::Motion { .. } if !blocked => ui.pointer_move(x, y),
                 PointerEventKind::Press {
                     button,
                     serial,
                     time,
                 } => {
                     self.serial = serial;
-                    self.ui.pointer_move(x, y);
-                    self.ui.pointer_button(button, true, time);
+                    if !blocked {
+                        ui.pointer_move(x, y);
+                        ui.pointer_button(button, true, time);
+                        self.hide_tooltip();
+                    }
                 }
                 PointerEventKind::Release {
                     button,
@@ -1074,14 +1865,16 @@ impl PointerHandler for State {
                     time,
                 } => {
                     self.serial = serial;
-                    self.ui.pointer_move(x, y);
-                    self.ui.pointer_button(button, false, time);
+                    if !blocked {
+                        ui.pointer_move(x, y);
+                        ui.pointer_button(button, false, time);
+                    }
                 }
                 PointerEventKind::Axis {
                     horizontal,
                     vertical,
                     ..
-                } => {
+                } if !blocked => {
                     let v120 = |a: &sctk::seat::pointer::AxisScroll| {
                         if a.value120 != 0 {
                             a.value120
@@ -1089,13 +1882,14 @@ impl PointerHandler for State {
                             a.discrete * 120
                         }
                     };
-                    self.ui.scroll(
+                    ui.scroll(
                         horizontal.absolute as f32,
                         vertical.absolute as f32,
                         v120(&horizontal),
                         v120(&vertical),
                     );
                 }
+                _ => {}
             }
         }
     }
@@ -1279,7 +2073,7 @@ impl Dispatch2<WpFractionalScaleManagerV1, State> for Proto {
     }
 }
 
-impl Dispatch2<WpFractionalScaleV1, State> for Proto {
+impl Dispatch2<WpFractionalScaleV1, State> for ScaleData {
     fn event(
         &self,
         st: &mut State,
@@ -1288,19 +2082,20 @@ impl Dispatch2<WpFractionalScaleV1, State> for Proto {
         _: &Connection,
         qh: &QueueHandle<State>,
     ) {
-        if let wp_fractional_scale_v1::Event::PreferredScale { scale } = e {
-            let s = scale as f32 / 120.0;
-            if st.frac_scale != Some(s) {
-                if st.int_scale != 1
-                    && let Some(surf) = &st.surface
-                {
-                    surf.wl().set_buffer_scale(1);
-                    st.int_scale = 1;
-                }
-                st.frac_scale = Some(s);
-                st.apply_size();
-                st.draw(qh);
+        let wp_fractional_scale_v1::Event::PreferredScale { scale } = e else {
+            return;
+        };
+        let Some(i) = st.idx(self.0) else { return };
+        let s = scale as f32 / 120.0;
+        let w = &mut st.wins[i];
+        if w.frac_scale != Some(s) {
+            if w.int_scale != 1 {
+                w.surf.wl().set_buffer_scale(1);
+                w.int_scale = 1;
             }
+            w.frac_scale = Some(s);
+            w.apply_size();
+            st.draw_win(i, qh);
         }
     }
 }
@@ -1382,18 +2177,19 @@ impl Dispatch2<ZwpTextInputV3, State> for Proto {
             E::Done { .. } => {
                 // Order per protocol: delete, commit, then preedit.
                 let p = std::mem::take(&mut st.ime);
+                let wi = st.key_target();
                 if let Some((b, a)) = p.delete {
-                    st.ui.ime_input(Input::DeleteSurrounding {
+                    st.wins[wi].ui.ime_input(Input::DeleteSurrounding {
                         before: b as usize,
                         after: a as usize,
                     });
                 }
                 if let Some(t) = p.commit {
-                    st.ui.ime_input(Input::Commit(t));
+                    st.wins[wi].ui.ime_input(Input::Commit(t));
                 }
                 let (text, b, e) = p.preedit.unwrap_or_default();
                 let cursor = (b >= 0 && e >= 0).then_some((b as usize, e as usize));
-                st.ui.ime_input(Input::Preedit { text, cursor });
+                st.wins[wi].ui.ime_input(Input::Preedit { text, cursor });
             }
             _ => {}
         }
@@ -1410,4 +2206,52 @@ pub fn check_display() -> Result<()> {
         bail!("no Wayland session: WAYLAND_DISPLAY is not set");
     }
     Ok(())
+}
+
+fn map_anchor(s: Side) -> xdg_positioner::Anchor {
+    use xdg_positioner::Anchor as A;
+    match s {
+        Side::None => A::None,
+        Side::Top => A::Top,
+        Side::Bottom => A::Bottom,
+        Side::Left => A::Left,
+        Side::Right => A::Right,
+        Side::TopLeft => A::TopLeft,
+        Side::TopRight => A::TopRight,
+        Side::BottomLeft => A::BottomLeft,
+        Side::BottomRight => A::BottomRight,
+    }
+}
+
+fn map_gravity(s: Side) -> xdg_positioner::Gravity {
+    use xdg_positioner::Gravity as G;
+    match s {
+        Side::None => G::None,
+        Side::Top => G::Top,
+        Side::Bottom => G::Bottom,
+        Side::Left => G::Left,
+        Side::Right => G::Right,
+        Side::TopLeft => G::TopLeft,
+        Side::TopRight => G::TopRight,
+        Side::BottomLeft => G::BottomLeft,
+        Side::BottomRight => G::BottomRight,
+    }
+}
+
+fn map_adjust(a: Adjust) -> xdg_positioner::ConstraintAdjustment {
+    use xdg_positioner::ConstraintAdjustment as C;
+    let mut c = C::None;
+    if a.slide_x {
+        c |= C::SlideX;
+    }
+    if a.slide_y {
+        c |= C::SlideY;
+    }
+    if a.flip_x {
+        c |= C::FlipX;
+    }
+    if a.flip_y {
+        c |= C::FlipY;
+    }
+    c
 }
