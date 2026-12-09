@@ -121,6 +121,15 @@ impl TextArea {
                 self.delete_around(*before, *after);
                 true
             }
+            Input::Popup(r) => {
+                match r {
+                    crate::popup::PopupResult::Index(i) => {
+                        self.complete_chosen(*i);
+                    }
+                    _ => self.complete_dismissed(),
+                }
+                true
+            }
             Input::FocusIn => {
                 cx.repaint();
                 false

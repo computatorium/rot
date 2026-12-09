@@ -1,0 +1,390 @@
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::mpsc::Sender;
+
+use rot_ui::{
+    Align, App, Column, ColumnWidth, Container, Direction, DialogId, DialogResult, Event, Id, JobFailed,
+    Layout, List, MenuBar, Message, Separator, SplitPane, StatusBar, Table, Tabs, TextArea, Tone,
+    Toolbar, Tree, TreeData, Ui, Waker,
+};
+
+use crate::chrome::{self, Toggles};
+use crate::config::{self, Config};
+use crate::encoding::Charset;
+use crate::files::Entries;
+use crate::page::{Page, Split};
+use crate::search::{self, Hits};
+use crate::session;
+use crate::syntax::{self, Sets};
+use crate::watch::DiskChanged;
+
+pub type FileTree = Tree<Entries>;
+pub type ResultTable = Table<Hits>;
+
+#[derive(Clone, Debug, Default)]
+pub struct Target {
+    pub path: PathBuf,
+    pub line: Option<usize>,
+    pub col: Option<usize>,
+    pub top: Option<usize>,
+}
+
+#[derive(Clone, Debug)]
+pub struct OpenReq {
+    pub target: Target,
+    pub forced: Option<Charset>,
+    pub confirmed: bool,
+    pub create: bool,
+}
+
+impl OpenReq {
+    pub fn new(target: Target) -> OpenReq {
+        OpenReq {
+            target,
+            forced: None,
+            confirmed: false,
+            create: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum After {
+    Close(Vec<u64>),
+    Quit,
+}
+
+#[derive(Debug)]
+pub struct Chain {
+    pub remaining: Vec<u64>,
+    pub then: After,
+}
+
+pub enum Pending {
+    Unsaved {
+        dirty: Vec<u64>,
+        then: After,
+    },
+    SaveAs {
+        id: u64,
+        encoding: bool,
+    },
+    Overwrite(u64),
+    Lossy(u64),
+    OpenAnyway(OpenReq),
+    DiscardReload {
+        id: u64,
+        forced: Option<Charset>,
+    },
+    Open,
+    OpenFolder,
+    Goto,
+    Language,
+    Reopen,
+    SaveEncoding,
+    Indentation,
+    FindInFiles,
+    Prefs,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct View {
+    pub wrap: bool,
+    pub wrap_touched: bool,
+    pub line_numbers: bool,
+    pub whitespace: bool,
+    pub toolbar: bool,
+    pub side: bool,
+    pub fullscreen: bool,
+}
+
+pub struct Editor {
+    pub cfg: Config,
+    pub state: session::State,
+    pub sets: Arc<Sets>,
+    pub pages: Vec<Page>,
+    pub active: usize,
+    pub next_id: u64,
+    pub next_untitled: u32,
+    pub tabs: Id<Tabs>,
+    pub menu: Id<MenuBar>,
+    pub toolbar: Id<Toolbar>,
+    pub status: Id<StatusBar>,
+    pub side: Id<SplitPane>,
+    pub files: Id<FileTree>,
+    pub docs: Id<List>,
+    pub results: Id<ResultTable>,
+    pub waker: Option<Waker>,
+    pub watch_tx: Option<Sender<PathBuf>>,
+    pub watched: HashSet<PathBuf>,
+    pub dialogs: Vec<(DialogId, Pending)>,
+    pub chain: Option<Chain>,
+    pub folder: PathBuf,
+    pub view: View,
+    pub zoom: i8,
+    pub search_run: u64,
+    pub search_cancel: Option<Arc<AtomicBool>>,
+    pub last_query: String,
+    pub last_globs: String,
+    pub toolbar_key: (bool, bool, bool),
+    pub quitting: bool,
+    pub results_open: bool,
+}
+
+impl Editor {
+    pub fn build(ui: &mut Ui, cfg: Config, problem: Option<String>, targets: Vec<Target>) -> Editor {
+        let state = session::load();
+        let view = View {
+            wrap: cfg.editor.wrap,
+            wrap_touched: false,
+            line_numbers: cfg.editor.line_numbers,
+            whitespace: cfg.editor.show_whitespace,
+            toolbar: cfg.editor.toolbar,
+            side: cfg.editor.side_panel,
+            fullscreen: false,
+        };
+        let root = ui.root();
+        ui.set_layout(root, Layout::column().align(Align::Stretch));
+        let toggles = Toggles {
+            side_panel: view.side,
+            wrap: view.wrap,
+            line_numbers: view.line_numbers,
+            whitespace: view.whitespace,
+            toolbar: view.toolbar,
+            ..Toggles::default()
+        };
+        let menu = ui.add(root, chrome::menu_bar(&state.recent, toggles), Layout::default());
+        let toolbar = ui.add(
+            root,
+            Toolbar::new(chrome::toolbar_items(false, false, false)),
+            Layout::default(),
+        );
+        ui.set_hidden(toolbar, !view.toolbar);
+        ui.add(root, Separator::horizontal(), Layout::default());
+        let m = ui.theme().metrics;
+        let side = ui.add(
+            root,
+            SplitPane::new(Direction::Row)
+                .position(m.sidebar_w)
+                .min(m.sidebar_w / 2.0, m.dialog_narrow)
+                .collapsed(!view.side),
+            Layout::default().grow(1.0),
+        );
+        let side_tabs = ui.add(side, Tabs::new(["Files", "Documents"]), Layout::default());
+        let files = ui.add(
+            side_tabs,
+            Table::new(
+                vec![Column::new("Name").width(ColumnWidth::Fr(1.0))],
+                TreeData::new(Entries::default()),
+            ),
+            Layout::default().grow(1.0),
+        );
+        let docs = ui.add(
+            side_tabs,
+            List::new(Vec::new()).activate_on_click(true),
+            Layout::default().grow(1.0),
+        );
+        let main = ui.add(
+            side,
+            Container::new(),
+            Layout::column().align(Align::Stretch).grow(1.0),
+        );
+        let tabs = ui.add(
+            main,
+            Tabs::new(Vec::<String>::new()).closable(true),
+            Layout::default().grow(1.0),
+        );
+        let results = ui.add(
+            main,
+            Table::new(
+                vec![
+                    Column::new("File").chars(36.0),
+                    Column::new("Line").chars(7.0).numeric(true),
+                    Column::new("Text").width(ColumnWidth::Fr(1.0)),
+                ],
+                Hits::default(),
+            )
+            .visible_rows(8),
+            Layout::default(),
+        );
+        ui.set_hidden(results, true);
+        let status = ui.add(root, StatusBar::new(), Layout::default());
+        ui.accept_drops(root, &["text/uri-list"]);
+
+        let folder = state
+            .folder
+            .as_deref()
+            .map(PathBuf::from)
+            .filter(|p| p.is_dir())
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_default();
+        let mut ed = Editor {
+            zoom: state.zoom,
+            cfg,
+            state,
+            sets: syntax::sets(),
+            pages: Vec::new(),
+            active: 0,
+            next_id: 1,
+            next_untitled: 1,
+            tabs,
+            menu,
+            toolbar,
+            status,
+            side,
+            files,
+            docs,
+            results,
+            waker: None,
+            watch_tx: None,
+            watched: HashSet::new(),
+            dialogs: Vec::new(),
+            chain: None,
+            folder,
+            view,
+            search_run: 0,
+            search_cancel: None,
+            last_query: String::new(),
+            last_globs: String::new(),
+            toolbar_key: (false, false, false),
+            quitting: false,
+            results_open: false,
+        };
+        ed.bind_keys(ui);
+        ed.load_folder(ui);
+        if let Some(p) = problem {
+            ed.problem(ui, p);
+        }
+        ed.start_documents(ui, targets);
+        ed
+    }
+
+    pub fn bind_keys(&mut self, ui: &mut Ui) {
+        let errors = rot_ui::bind_keys(ui, &self.cfg.keys, config::KEYS);
+        if !errors.is_empty() {
+            let msg = format!("{}: {}", config::FILE, errors.join("; "));
+            self.problem(ui, msg);
+        }
+    }
+
+    pub fn say(&mut self, ui: &mut Ui, note: impl Into<String>) {
+        let t = note.into().split_whitespace().collect::<Vec<_>>().join(" ");
+        ui.update(self.status, |s| s.set_message(t, Tone::Normal));
+    }
+
+    pub fn problem(&mut self, ui: &mut Ui, note: impl Into<String>) {
+        let t = note.into();
+        ui.update(self.status, |s| s.set_message(t, Tone::Urgent));
+    }
+
+    pub fn index_of(&self, id: u64) -> Option<usize> {
+        self.pages.iter().position(|p| p.id == id)
+    }
+
+    pub fn page(&self) -> Option<&Page> {
+        self.pages.get(self.active)
+    }
+
+    pub fn view_id(&self, ui: &Ui, idx: usize) -> Option<Id<TextArea>> {
+        let p = self.pages.get(idx)?;
+        let second = p.split != Split::None && ui.focused().is_some_and(|f| f == p.views[1]);
+        Some(if second { p.views[1] } else { p.views[0] })
+    }
+
+    pub fn with_view<R>(&mut self, ui: &mut Ui, f: impl FnOnce(&mut TextArea) -> R) -> Option<R> {
+        let id = self.view_id(ui, self.active)?;
+        ui.get_mut(id).map(f)
+    }
+
+    pub fn read_view<R>(&self, ui: &Ui, idx: usize, f: impl FnOnce(&TextArea) -> R) -> Option<R> {
+        let id = self.view_id(ui, idx)?;
+        ui.get(id).map(f)
+    }
+
+    pub fn toggles(&self) -> Toggles {
+        Toggles {
+            side_panel: self.view.side,
+            wrap: self.view.wrap,
+            line_numbers: self.view.line_numbers,
+            whitespace: self.view.whitespace,
+            toolbar: self.view.toolbar,
+            read_only: self.page().is_some_and(|p| p.read_only),
+            eol: self.page().map(|p| p.eol).unwrap_or_default(),
+        }
+    }
+
+    pub fn find_pending(&mut self, id: DialogId) -> Option<Pending> {
+        let i = self.dialogs.iter().position(|(d, _)| *d == id)?;
+        Some(self.dialogs.swap_remove(i).1)
+    }
+
+    pub fn dialog(&mut self, ui: &mut Ui, spec: rot_ui::DialogSpec, p: Pending) {
+        let id = ui.open_dialog(spec);
+        self.dialogs.push((id, p));
+    }
+
+    pub fn file_dialog(&mut self, ui: &mut Ui, spec: rot_ui::FileDialog, p: Pending) {
+        let id = ui.open_file_dialog(spec);
+        self.dialogs.push((id, p));
+    }
+
+    fn event_message(&mut self, ui: &mut Ui, msg: Message) {
+        let msg = match msg.downcast::<DiskChanged>() {
+            Ok(d) => return self.disk_changed(ui, &d.0),
+            Err(m) => m,
+        };
+        let msg = match msg.downcast::<search::Batch>() {
+            Ok(b) => return self.search_batch(ui, *b),
+            Err(m) => m,
+        };
+        let msg = match msg.downcast::<search::Done>() {
+            Ok(d) => return self.search_done(ui, *d),
+            Err(m) => m,
+        };
+        if let Ok(f) = msg.downcast::<JobFailed>() {
+            self.problem(ui, f.to_string());
+        }
+    }
+
+    pub fn dialog_closed(&mut self, ui: &mut Ui, id: DialogId, r: DialogResult) {
+        let Some(p) = self.find_pending(id) else {
+            return;
+        };
+        self.dialog_result(ui, p, r);
+    }
+}
+
+impl App for Editor {
+    fn start(&mut self, ui: &mut Ui, waker: Waker) {
+        self.watch_tx = crate::watch::spawn(&waker).ok();
+        if self.watch_tx.is_none() {
+            self.problem(ui, "Cannot watch files for changes: inotify is unavailable.");
+        }
+        self.waker = Some(waker);
+        let dirs: Vec<PathBuf> = self
+            .pages
+            .iter()
+            .filter_map(|p| p.path.as_deref()?.parent().map(PathBuf::from))
+            .collect();
+        for d in dirs {
+            self.watch_dir(&d);
+        }
+        self.refresh_all(ui);
+    }
+
+    fn message(&mut self, ui: &mut Ui, msg: Message) {
+        self.event_message(ui, msg);
+    }
+
+    fn config_changed(&mut self, ui: &mut Ui, name: &str) {
+        if name == config::FILE {
+            self.reload_config(ui);
+        }
+    }
+
+    fn event(&mut self, ui: &mut Ui, e: Event) {
+        self.handle(ui, e);
+    }
+}

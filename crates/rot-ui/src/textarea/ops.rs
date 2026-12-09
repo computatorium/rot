@@ -1,9 +1,11 @@
 use std::ops::Range;
 use std::rc::Rc;
 
+use super::complete::CompleteList;
 use super::doc::{EditRec, map_pos};
 use super::{Reveal, TextArea};
 use crate::edit::EditKind;
+use crate::popup::PopupSpec;
 
 const PAIRS: [(char, char); 6] = [
     ('(', ')'),
@@ -369,6 +371,14 @@ impl TextArea {
         true
     }
 
+    pub fn indent(&mut self) -> bool {
+        self.shift_lines(false)
+    }
+
+    pub fn outdent(&mut self) -> bool {
+        self.shift_lines(true)
+    }
+
     fn shift_lines(&mut self, outdent: bool) -> bool {
         let (first, last) = {
             let d = self.doc.borrow();
@@ -412,5 +422,583 @@ impl TextArea {
             }
         });
         true
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Case {
+    Upper,
+    Lower,
+    Title,
+    Swap,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SortOpts {
+    pub reverse: bool,
+    pub unique: bool,
+    pub ignore_case: bool,
+}
+
+const BRACKETS: [(char, char); 3] = [('(', ')'), ('[', ']'), ('{', '}')];
+const BRACKET_SCAN: usize = 200_000;
+const COMPLETE_MAX: usize = 200;
+
+fn convert_case(s: &str, case: Case) -> String {
+    match case {
+        Case::Upper => s.to_uppercase(),
+        Case::Lower => s.to_lowercase(),
+        Case::Swap => s
+            .chars()
+            .flat_map(|c| {
+                if c.is_uppercase() {
+                    c.to_lowercase().collect::<Vec<_>>()
+                } else {
+                    c.to_uppercase().collect::<Vec<_>>()
+                }
+            })
+            .collect(),
+        Case::Title => {
+            let mut out = String::with_capacity(s.len());
+            let mut start = true;
+            for c in s.chars() {
+                if c.is_alphanumeric() {
+                    if start {
+                        out.extend(c.to_uppercase());
+                    } else {
+                        out.extend(c.to_lowercase());
+                    }
+                    start = false;
+                } else {
+                    out.push(c);
+                    start = c != '\'';
+                }
+            }
+            out
+        }
+    }
+}
+
+fn is_word_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+fn leading_ws(s: &str) -> &str {
+    let n = s.len() - s.trim_start_matches([' ', '\t']).len();
+    s.get(..n).unwrap_or("")
+}
+
+impl TextArea {
+    fn line_span(&self) -> (usize, usize) {
+        let d = self.doc.borrow();
+        let b = &d.core.buf;
+        let cover = b.lines_covering(self.selection());
+        (
+            b.line_of(cover.start),
+            b.line_of(cover.end.saturating_sub(1).max(cover.start)),
+        )
+    }
+
+    fn line_block(&self, first: usize, last: usize) -> (Range<usize>, String) {
+        let d = self.doc.borrow();
+        let b = &d.core.buf;
+        let r = b.line_start(first)..b.line_next(last);
+        let t = b.slice(r.clone());
+        (r, t)
+    }
+
+    fn rewrite_lines(
+        &mut self,
+        first: usize,
+        last: usize,
+        mut f: impl FnMut(&str) -> String,
+    ) -> bool {
+        if self.opts.read_only {
+            return false;
+        }
+        let (r, text) = self.line_block(first, last);
+        let mut out = String::with_capacity(text.len() + 16);
+        let mut marks: Vec<(usize, usize, usize, usize)> = Vec::new();
+        let mut old_at = r.start;
+        for seg in text.split_inclusive('\n') {
+            let body = seg.strip_suffix('\n').unwrap_or(seg);
+            let new = f(body);
+            marks.push((old_at, body.len(), out.len(), new.len()));
+            out.push_str(&new);
+            if seg.len() > body.len() {
+                out.push('\n');
+            }
+            old_at += seg.len();
+        }
+        if out == text {
+            return false;
+        }
+        let total = out.len();
+        let map = |p: usize| -> usize {
+            if p >= r.end {
+                return r.start + total + (p - r.end);
+            }
+            let i = marks.partition_point(|m| m.0 <= p).saturating_sub(1);
+            match marks.get(i) {
+                Some(&(old, old_len, new, new_len)) => {
+                    let col = (p - old) as isize + new_len as isize - old_len as isize;
+                    r.start + new + col.clamp(0, new_len as isize) as usize
+                }
+                None => p,
+            }
+        };
+        let after = (map(self.caret), map(self.anchor));
+        self.change(r, &out, EditKind::Other, Some(after));
+        true
+    }
+
+    pub fn duplicate_lines(&mut self) -> bool {
+        if self.opts.read_only {
+            return false;
+        }
+        let (first, last) = self.line_span();
+        let (r, text) = self.line_block(first, last);
+        let (ins, shift) = if text.ends_with('\n') {
+            (text.clone(), text.len())
+        } else {
+            (format!("\n{text}"), text.len() + 1)
+        };
+        let after = (self.caret + shift, self.anchor + shift);
+        self.change(r.end..r.end, &ins, EditKind::Other, Some(after));
+        true
+    }
+
+    pub fn move_lines(&mut self, down: bool) -> bool {
+        if self.opts.read_only {
+            return false;
+        }
+        let (first, last) = self.line_span();
+        let n = self.line_count();
+        if (down && last + 1 >= n) || (!down && first == 0) {
+            return false;
+        }
+        let (lo, hi, other_line) = if down {
+            (first, last + 1, last + 1)
+        } else {
+            (first - 1, last, first - 1)
+        };
+        let (r, region) = self.line_block(lo, hi);
+        let (_, own_text) = self.line_block(first, last);
+        let (_, other_text) = self.line_block(other_line, other_line);
+        let own = own_text.strip_suffix('\n').unwrap_or(&own_text);
+        let other = other_text.strip_suffix('\n').unwrap_or(&other_text);
+        let mut out = if down {
+            format!("{other}\n{own}")
+        } else {
+            format!("{own}\n{other}")
+        };
+        if region.ends_with('\n') {
+            out.push('\n');
+        }
+        let k = other.len() + 1;
+        let shift = |p: usize| if down { p + k } else { p.saturating_sub(k) };
+        let after = (shift(self.caret), shift(self.anchor));
+        self.change(r, &out, EditKind::Other, Some(after));
+        true
+    }
+
+    pub fn delete_lines(&mut self) -> bool {
+        if self.opts.read_only {
+            return false;
+        }
+        let (first, last) = self.line_span();
+        let (mut r, text) = self.line_block(first, last);
+        if r.is_empty() {
+            return false;
+        }
+        if !text.ends_with('\n') && r.start > 0 {
+            r.start -= 1;
+        }
+        let at = r.start;
+        self.change(r, "", EditKind::Other, Some((at, at)));
+        true
+    }
+
+    pub fn insert_line(&mut self, above: bool) -> bool {
+        if self.opts.read_only {
+            return false;
+        }
+        let (at, indent) = {
+            let d = self.doc.borrow();
+            let b = &d.core.buf;
+            let sel = self.selection();
+            let line = b.line_of(if above { sel.start } else { sel.end });
+            let ind = if self.opts.auto_indent {
+                b.slice(b.indent_range(line))
+            } else {
+                String::new()
+            };
+            let at = if above {
+                b.line_start(line)
+            } else {
+                b.line_end(line)
+            };
+            (at, ind)
+        };
+        let (ins, caret) = if above {
+            (format!("{indent}\n"), at + indent.len())
+        } else {
+            (format!("\n{indent}"), at + 1 + indent.len())
+        };
+        self.change(at..at, &ins, EditKind::Other, Some((caret, caret)));
+        true
+    }
+
+    pub fn join_lines(&mut self) -> bool {
+        if self.opts.read_only {
+            return false;
+        }
+        let (first, mut last) = self.line_span();
+        if first == last {
+            last += 1;
+        }
+        if last >= self.line_count() {
+            return false;
+        }
+        let (r, caret, joined) = {
+            let d = self.doc.borrow();
+            let b = &d.core.buf;
+            let mut out = b.line_text(first).trim_end().to_string();
+            let mut caret = None;
+            for l in first + 1..=last {
+                let t = b.line_text(l);
+                let t = t.trim();
+                if t.is_empty() {
+                    continue;
+                }
+                if !out.is_empty() {
+                    out.push(' ');
+                }
+                if caret.is_none() {
+                    caret = Some(out.len());
+                }
+                out.push_str(t);
+            }
+            let start = b.line_start(first);
+            (
+                start..b.line_end(last),
+                start + caret.unwrap_or(out.len()).saturating_sub(1),
+                out,
+            )
+        };
+        self.change(r, &joined, EditKind::Other, Some((caret, caret)));
+        true
+    }
+
+    pub fn toggle_comment(&mut self, token: &str) -> bool {
+        if self.opts.read_only || token.is_empty() {
+            return false;
+        }
+        let (first, last) = self.line_span();
+        let (_, text) = self.line_block(first, last);
+        let live: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+        if live.is_empty() {
+            return false;
+        }
+        let all = live
+            .iter()
+            .all(|l| l.trim_start_matches([' ', '\t']).starts_with(token));
+        if all {
+            self.rewrite_lines(first, last, |l| {
+                let ind = leading_ws(l);
+                match l.get(ind.len()..).and_then(|rest| rest.strip_prefix(token)) {
+                    Some(rest) => format!("{ind}{}", rest.strip_prefix(' ').unwrap_or(rest)),
+                    None => l.to_string(),
+                }
+            })
+        } else {
+            let width = live.iter().map(|l| leading_ws(l).len()).min().unwrap_or(0);
+            self.rewrite_lines(first, last, |l| {
+                if l.trim().is_empty() {
+                    return l.to_string();
+                }
+                let (head, tail) = l.split_at(width.min(l.len()));
+                format!("{head}{token} {tail}")
+            })
+        }
+    }
+
+    pub fn toggle_block_comment(&mut self, open: &str, close: &str) -> bool {
+        if self.opts.read_only || open.is_empty() || close.is_empty() {
+            return false;
+        }
+        let r = if self.has_selection() {
+            self.selection()
+        } else {
+            let (first, last) = self.line_span();
+            let (r, t) = self.line_block(first, last);
+            r.start..r.start + t.trim_end_matches('\n').len()
+        };
+        let text = self.doc.borrow().core.buf.slice(r.clone());
+        let t = text.trim();
+        if t.is_empty() {
+            return false;
+        }
+        let wrapped = t.len() >= open.len() + close.len() && t.starts_with(open) && t.ends_with(close);
+        let out = if wrapped {
+            let inner = t
+                .get(open.len()..t.len() - close.len())
+                .unwrap_or("")
+                .trim_matches(' ');
+            text.replacen(t, inner, 1)
+        } else {
+            text.replacen(t, &format!("{open} {t} {close}"), 1)
+        };
+        let end = r.start + out.len();
+        self.change(r.clone(), &out, EditKind::Other, Some((end, r.start)));
+        true
+    }
+
+    pub fn change_case(&mut self, case: Case) -> bool {
+        if self.opts.read_only {
+            return false;
+        }
+        let sel = self.selection();
+        let r = if sel.is_empty() {
+            let word = self.doc.borrow().core.buf.word_at(self.caret);
+            match word {
+                Some(w) => w,
+                None => return false,
+            }
+        } else {
+            sel.clone()
+        };
+        let old = self.doc.borrow().core.buf.slice(r.clone());
+        let new = convert_case(&old, case);
+        if new == old {
+            return false;
+        }
+        let end = r.start + new.len();
+        let after = if sel.is_empty() {
+            let c = self.caret.min(end);
+            (c, c)
+        } else if self.caret >= self.anchor {
+            (end, r.start)
+        } else {
+            (r.start, end)
+        };
+        self.change(r, &new, EditKind::Other, Some(after));
+        true
+    }
+
+    pub fn sort_lines(&mut self, opts: SortOpts) -> bool {
+        if self.opts.read_only {
+            return false;
+        }
+        let (mut first, mut last) = self.line_span();
+        if first == last {
+            first = 0;
+            last = self.line_count() - 1;
+        }
+        let (r, text) = self.line_block(first, last);
+        let nl = text.ends_with('\n');
+        let mut lines: Vec<&str> = text
+            .strip_suffix('\n')
+            .unwrap_or(&text)
+            .split('\n')
+            .collect();
+        let key = |l: &str| {
+            if opts.ignore_case {
+                l.to_lowercase()
+            } else {
+                l.to_string()
+            }
+        };
+        lines.sort_by_cached_key(|l| key(l));
+        if opts.unique {
+            lines.dedup_by(|a, b| key(a) == key(b));
+        }
+        if opts.reverse {
+            lines.reverse();
+        }
+        let mut out = lines.join("\n");
+        if nl {
+            out.push('\n');
+        }
+        if out == text {
+            return false;
+        }
+        let end = r.start + out.len();
+        self.change(r.clone(), &out, EditKind::Other, Some((end, r.start)));
+        true
+    }
+
+    pub fn trim_trailing_whitespace(&mut self) -> bool {
+        if self.opts.read_only {
+            return false;
+        }
+        let span = {
+            let d = self.doc.borrow();
+            let dirty = |l: ropey::RopeSlice<'_>| {
+                let mut chars = l.chars().reversed().skip_while(|c| matches!(c, '\n' | '\r'));
+                matches!(chars.next(), Some(' ' | '\t'))
+            };
+            let mut it = d
+                .core
+                .buf
+                .rope()
+                .lines()
+                .enumerate()
+                .filter(|(_, l)| dirty(*l))
+                .map(|(i, _)| i);
+            it.next().map(|f| (f, it.last().unwrap_or(f)))
+        };
+        match span {
+            Some((first, last)) => self.rewrite_lines(first, last, |l| {
+                l.trim_end_matches([' ', '\t']).to_string()
+            }),
+            None => false,
+        }
+    }
+
+    pub fn ensure_final_newline(&mut self) -> bool {
+        if self.opts.read_only {
+            return false;
+        }
+        let len = self.len();
+        if len == 0 || self.doc.borrow().core.buf.char_before(len) == Some('\n') {
+            return false;
+        }
+        self.change(len..len, "\n", EditKind::Other, None);
+        true
+    }
+
+    pub fn convert_indent(&mut self, to_spaces: bool) -> bool {
+        let tw = usize::from(self.opts.tab_width);
+        let last = self.line_count() - 1;
+        self.rewrite_lines(0, last, |l| {
+            let ind = leading_ws(l);
+            let rest = l.get(ind.len()..).unwrap_or("");
+            let mut cols = 0;
+            for c in ind.chars() {
+                cols += if c == '\t' { tw - cols % tw } else { 1 };
+            }
+            let new = if to_spaces {
+                " ".repeat(cols)
+            } else {
+                format!("{}{}", "\t".repeat(cols / tw), " ".repeat(cols % tw))
+            };
+            format!("{new}{rest}")
+        })
+    }
+
+    pub fn select_line(&mut self) -> bool {
+        let (first, last) = self.line_span();
+        let (r, _) = self.line_block(first, last);
+        self.select(r)
+    }
+
+    pub fn matching_bracket(&self) -> Option<(usize, usize)> {
+        let d = self.doc.borrow();
+        let b = &d.core.buf;
+        let rope = b.rope();
+        let c = rope.byte_to_char(b.floor(self.caret));
+        let probe = |at: usize| -> Option<(usize, char)> {
+            let ch = (at < rope.len_chars()).then(|| rope.char(at))?;
+            BRACKETS
+                .iter()
+                .any(|(o, cl)| *o == ch || *cl == ch)
+                .then_some((at, ch))
+        };
+        let (at, ch) = probe(c).or_else(|| c.checked_sub(1).and_then(probe))?;
+        let found = if let Some((o, cl)) = BRACKETS.iter().find(|(o, _)| *o == ch) {
+            let mut depth = 0usize;
+            let mut found = None;
+            for (i, x) in rope.chars_at(at).enumerate().take(BRACKET_SCAN) {
+                if x == *o {
+                    depth += 1;
+                } else if x == *cl {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        found = Some(at + i);
+                        break;
+                    }
+                }
+            }
+            found
+        } else {
+            let (o, cl) = BRACKETS.iter().find(|(_, cl)| *cl == ch)?;
+            let mut depth = 0usize;
+            let mut found = None;
+            for (i, x) in rope
+                .chars_at(at + 1)
+                .reversed()
+                .enumerate()
+                .take(BRACKET_SCAN)
+            {
+                if x == *cl {
+                    depth += 1;
+                } else if x == *o {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        found = Some(at - i);
+                        break;
+                    }
+                }
+            }
+            found
+        };
+        let other = found?;
+        Some((rope.char_to_byte(at), rope.char_to_byte(other)))
+    }
+
+    pub fn word_prefix(&self) -> Range<usize> {
+        let d = self.doc.borrow();
+        let b = &d.core.buf;
+        let mut start = self.caret;
+        while let Some(c) = b.char_before(start)
+            && is_word_char(c)
+        {
+            start -= c.len_utf8();
+        }
+        start..self.caret
+    }
+
+    pub fn complete(&mut self, items: Vec<String>) -> Option<PopupSpec> {
+        if self.opts.read_only {
+            return None;
+        }
+        let prefix = self.word_prefix();
+        let typed = self.doc.borrow().core.buf.slice(prefix.clone());
+        let mut seen = std::collections::HashSet::new();
+        let mut shown: Vec<String> = items
+            .into_iter()
+            .filter(|w| w.len() > typed.len() && w.starts_with(&typed) && seen.insert(w.clone()))
+            .collect();
+        shown.sort();
+        shown.truncate(COMPLETE_MAX);
+        if shown.is_empty() {
+            return None;
+        }
+        self.pending = Some((shown.clone(), prefix));
+        let r = self.caret_rect;
+        let anchor = crate::geom::Bounds::new(r.x, r.y, r.x + r.w, r.y + r.h);
+        Some(PopupSpec::below(anchor, Box::new(CompleteList::new(shown))))
+    }
+
+    pub(crate) fn complete_chosen(&mut self, index: usize) -> bool {
+        let Some((items, prefix)) = self.pending.take() else {
+            return false;
+        };
+        let Some(word) = items.get(index) else {
+            return false;
+        };
+        let end = prefix.start + word.len();
+        self.change(
+            prefix.start..self.caret,
+            word,
+            EditKind::Other,
+            Some((end, end)),
+        );
+        true
+    }
+
+    pub(crate) fn complete_dismissed(&mut self) {
+        self.pending = None;
     }
 }

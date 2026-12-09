@@ -1,2 +1,3 @@
 [Default Applications]
 inode/directory=org.rot.Explorer.desktop
+text/plain=org.rot.Editor.desktop
