@@ -15,6 +15,23 @@ pub enum Refusal {
     AmbiguousDisk { id: String },
     #[error("No partition with PARTUUID {partuuid} exists. Read the disks again and choose again.")]
     PartitionNotFound { partuuid: String },
+    #[error(
+        "PARTUUID {partuuid} is carried by several devices ({devices}), probably because a disk was cloned. Rot cannot tell them apart safely; disconnect the copy or give it new identifiers (sgdisk -G), then read the disks again."
+    )]
+    DuplicatePartuuid { partuuid: String, devices: String },
+    #[error(
+        "The new {what} {id} is already used by {device} ({used_as}). Read the disks again so that new identifiers are chosen."
+    )]
+    IdCollision {
+        what: String,
+        id: String,
+        device: String,
+        used_as: String,
+    },
+    #[error(
+        "{device} is not the device the plan was made for ({detail}). Stopped before changing it; read the disks again and review a new plan."
+    )]
+    DeviceChanged { device: String, detail: String },
     #[error("{device} is in use ({reason}). Unmount or deactivate it, or choose another device.")]
     InUse { device: String, reason: String },
     #[error("{device} is read-only.")]

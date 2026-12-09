@@ -77,6 +77,32 @@ pub struct EspInfo {
     pub arch: bool,
     /// Other systems' loaders, for messages and chainloading.
     pub loaders: Vec<Loader>,
+    /// Every directory under `EFI/`, as stored.
+    pub efi_dirs: Vec<String>,
+    /// `loader/entries` holds entries that are not Rot's.
+    pub foreign_entries: bool,
+}
+
+impl EspInfo {
+    /// Anything of another system on it: loaders, `EFI/*` directories other
+    /// than Rot's (the removable-media fallback `EFI/BOOT` counts only when
+    /// `count_fallback`), or boot-loader entries that are not Rot's.
+    pub fn foreign(&self, count_fallback: bool) -> bool {
+        self.windows
+            || self.arch
+            || self.systemd_boot
+            || self.foreign_entries
+            || !self.loaders.is_empty()
+            || self.efi_dirs.iter().any(|d| {
+                !d.eq_ignore_ascii_case("rot")
+                    && (count_fallback || !d.eq_ignore_ascii_case("boot"))
+            })
+    }
+
+    /// Shared with another system: kernels must never be put on it.
+    pub fn shared(&self) -> bool {
+        self.foreign(true)
+    }
 }
 
 /// Everything learned beyond lsblk. Keys are device paths as lsblk reported them
@@ -242,9 +268,11 @@ pub fn read_esp(root: &Path) -> Result<EspInfo> {
     }
     let efi = child(root, "EFI").map(|e| root.join(e));
     let mut loaders = Vec::new();
+    let mut efi_dirs = Vec::new();
     if let Some(efi) = &efi {
         let mut dirs = entries(efi);
         dirs.sort();
+        efi_dirs = dirs.clone();
         for d in dirs {
             if NOT_OTHER_SYSTEMS.iter().any(|n| d.eq_ignore_ascii_case(n)) {
                 continue;
@@ -274,7 +302,60 @@ pub fn read_esp(root: &Path) -> Result<EspInfo> {
         rot: has(root, &["EFI", "rot"]) || entry_starts("rot"),
         arch: has(root, &["EFI", "arch"]) || entry_starts("arch"),
         loaders,
+        efi_dirs,
+        foreign_entries: loader_entries
+            .iter()
+            .any(|n| !n.to_ascii_lowercase().starts_with("rot")),
     })
+}
+
+/// A private, freshly created directory (mkdtemp semantics: random name,
+/// creation fails if it exists, mode 0700). Dropping it removes the directory
+/// if it is empty and not a mount point; it is never removed recursively.
+#[derive(Debug)]
+pub struct PrivateDir {
+    path: PathBuf,
+}
+
+impl PrivateDir {
+    /// Create `<parent>/<prefix>XXXXXXXXXXXXXXXX`.
+    pub fn new_in(parent: &Path, prefix: &str) -> Result<PrivateDir> {
+        let mut last = None;
+        for _ in 0..16 {
+            let mut b = [0u8; 8];
+            fs::File::open("/dev/urandom")
+                .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut b))
+                .context("reading /dev/urandom")?;
+            let name: String = b.iter().map(|x| format!("{x:02x}")).collect();
+            let path = parent.join(format!("{prefix}{name}"));
+            match fs::DirBuilder::new().mode(0o700).create(&path) {
+                Ok(()) => {
+                    let meta = fs::symlink_metadata(&path)?;
+                    if !meta.is_dir() || meta.mode() & 0o077 != 0 {
+                        bail!("{} is not a private directory", path.display());
+                    }
+                    return Ok(PrivateDir { path });
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => last = Some(e),
+                Err(e) => return Err(e).with_context(|| format!("creating {}", path.display())),
+            }
+        }
+        Err(last
+            .map(anyhow::Error::from)
+            .unwrap_or_else(|| anyhow::anyhow!("no name")))
+        .context("creating a private temporary directory")
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for PrivateDir {
+    fn drop(&mut self) {
+        // Fails harmlessly (EBUSY/ENOTEMPTY) if something is still mounted on it.
+        let _ = fs::remove_dir(&self.path);
+    }
 }
 
 /// Whether the kernel refuses exclusive access to a block device because
@@ -418,15 +499,14 @@ fn esp_info(esp: &BlockDev, e: Elevation, cancel: &CancelToken) -> Result<EspInf
         info.free = rot_sys::fsutil::free_bytes(Path::new(m))?;
         return Ok(info);
     }
-    let dir: PathBuf = std::env::temp_dir().join(format!("rot-esp-inspect-{}", std::process::id()));
-    if !dir.exists() {
-        fs::DirBuilder::new()
-            .mode(0o700)
-            .create(&dir)
-            .with_context(|| format!("creating {}", dir.display()))?;
-    }
+    // Resolve both tools before creating or mounting anything, so that every
+    // path after a successful mount reaches the unmount.
+    let mount = Cmd::tool("mount")?;
+    let umount = Cmd::tool("umount")?;
+    let tmp = PrivateDir::new_in(&std::env::temp_dir(), "rot-esp-inspect-")?;
+    let dir = tmp.path().to_path_buf();
     let meta = fs::metadata("/proc/self").context("reading /proc/self")?;
-    Cmd::tool("mount")?
+    mount
         .args(["-t", "vfat", "-o"])
         .arg(format!(
             "ro,nodev,nosuid,noexec,uid={},gid={},umask=0077",
@@ -441,14 +521,21 @@ fn esp_info(esp: &BlockDev, e: Elevation, cancel: &CancelToken) -> Result<EspInf
         i.free = rot_sys::fsutil::free_bytes(&dir)?;
         Ok(i)
     });
-    let umount = Cmd::tool("umount")?
+    // A fresh token: cleanup runs even when the inspection was cancelled.
+    let unmounted = umount
         .arg(&dir)
         .elevate(e)
-        .run_checked(cancel, "unmounting the EFI system partition");
-    let info = info?;
-    umount?;
-    let _ = fs::remove_dir(&dir);
-    Ok(info)
+        .run_checked(&CancelToken::new(), "unmounting the EFI system partition");
+    if let Err(err) = unmounted {
+        // Keep the directory (dropping `tmp` cannot remove a mount point).
+        return Err(err.context(format!(
+            "{} is still mounted at {}",
+            esp.path,
+            dir.display()
+        )));
+    }
+    drop(tmp);
+    info
 }
 
 #[cfg(test)]

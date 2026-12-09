@@ -12,11 +12,12 @@ use crate::discover::{Firmware, Snapshot};
 use crate::inspect::ShrinkFs;
 use crate::lsblk::{self, BlockDev, Disk, FreeRegion, gpt};
 use crate::refusal::Refusal;
-use crate::request::{EspChoice, Filesystem, Mode, Request, Swap, fat_uuid};
+use crate::request::{AlongsideTarget, EspChoice, Filesystem, Ids, Mode, Request, Swap, fat_uuid};
 use crate::safety;
 use crate::units::{GIB, MIB, align_down, human_bytes};
+use crate::verify::{DiskCheck, PartCheck};
 
-pub const PLAN_SCHEMA: u32 = 1;
+pub const PLAN_SCHEMA: u32 = 2;
 pub const ESP_SIZE: u64 = GIB;
 pub const MIN_ESP: u64 = 256 * MIB;
 pub const BIOS_BOOT_SIZE: u64 = MIB;
@@ -139,13 +140,33 @@ pub struct TableChange {
     pub disk: String,
     /// `Some(guid)`: a new GPT replaces everything. `None`: partitions are appended.
     pub new_label: Option<String>,
+    /// Verified immediately before the table is changed.
+    pub check: DiskCheck,
+}
+
+/// Where the kernels and initramfs images live.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BootLocation {
+    /// An ESP that belongs to this installation only (created by Rot, or the
+    /// Asahi ESP made for this OS and free of other loaders), mounted at /boot.
+    Esp,
+    /// Rot's XBOOTLDR partition at /boot; the shared ESP at /efi.
+    Xbootldr,
+    /// Rot's ext4 /boot partition (legacy BIOS).
+    BootPartition,
+    /// A directory on the root file system; the ESP Rot does not own is at
+    /// /efi. The boot loader must be able to read the root file system.
+    RootFs,
 }
 
 /// A partition shrunk from its end; its start, type, PARTUUID, name and attributes stay.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShrinkOp {
     pub disk: String,
+    /// Kernel device path; every step on it is preceded by verifying `check`.
     pub path: String,
+    pub check: PartCheck,
     pub partn: u32,
     pub partuuid: String,
     pub fs: ShrinkFs,
@@ -184,14 +205,26 @@ pub struct Format {
 pub struct Volume {
     pub role: Role,
     pub partuuid: String,
-    /// Stable device path (`/dev/disk/by-partuuid/...`).
+    /// A partition Rot creates: `/dev/disk/by-partuuid/<new PARTUUID>` (the
+    /// PARTUUID is checked to be new). An existing partition: its kernel
+    /// device path, verified with `check` before every step that uses it.
     pub device: String,
     /// The partition's signature after installation (`crypto_LUKS` for an encrypted root).
     pub fstype: Option<String>,
+    /// The id lsblk reports for that signature after installation: file
+    /// system UUID, LUKS UUID or FAT volume id (`ABCD-EF01`).
+    pub fs_id: Option<String>,
     /// `None`: kept as it is.
     pub format: Option<Format>,
     pub created: bool,
+    /// Start on the disk, bytes.
+    pub start: u64,
     pub bytes: u64,
+    /// [`Disk::stable_id`] and partition-table UUID of its disk after installation.
+    pub disk_id: String,
+    pub disk_ptuuid: Option<String>,
+    /// Identity of an existing partition (`None` for one Rot creates).
+    pub check: Option<PartCheck>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -237,6 +270,7 @@ pub struct Plan {
     pub shrink: Option<ShrinkOp>,
     pub new_partitions: Vec<NewPartition>,
     pub volumes: Vec<Volume>,
+    pub boot: BootLocation,
     pub luks: Option<LuksSpec>,
     /// The device the root file system is created on (the LUKS mapping if encrypted).
     pub root_device: String,
@@ -265,6 +299,28 @@ impl Plan {
 
     pub fn volume(&self, role: Role) -> Option<&Volume> {
         self.volumes.iter().find(|v| v.role == role)
+    }
+
+    /// PARTUUIDs of existing partitions the plan uses (reused, formatted or
+    /// shrunk), sorted, without repeats.
+    pub fn referenced_partuuids(&self) -> Vec<String> {
+        let set: std::collections::BTreeSet<String> = self
+            .volumes
+            .iter()
+            .filter(|v| !v.created)
+            .map(|v| v.partuuid.to_ascii_lowercase())
+            .chain(self.shrink.iter().map(|s| s.partuuid.to_ascii_lowercase()))
+            .collect();
+        set.into_iter().collect()
+    }
+
+    /// The identity check of an existing partition the plan uses by `device`.
+    pub fn check_for_device(&self, device: &str) -> Option<&PartCheck> {
+        self.volumes
+            .iter()
+            .filter_map(|v| v.check.as_ref())
+            .chain(self.shrink.iter().map(|s| &s.check))
+            .find(|c| c.path == device)
     }
 
     /// Human summary of the consequences: what is erased, created, changed and kept.
@@ -381,6 +437,14 @@ impl Plan {
             .map(|m| format!("{} at {}", m.source, m.target))
             .collect();
         v.push(format!("Mount {}.", mounts.join(", ")));
+        v.push(match self.boot {
+            BootLocation::Esp => {
+                "Kernels go on the EFI system partition, which belongs to this installation (/boot).".into()
+            }
+            BootLocation::Xbootldr => "Kernels go on Rot's own boot partition (/boot); only the boot loader is added to the shared EFI system partition (/efi).".into(),
+            BootLocation::BootPartition => "Kernels go on Rot's own /boot partition.".into(),
+            BootLocation::RootFs => "Kernels stay in /boot on the root file system; nothing but the boot loader is added to the EFI system partition (/efi).".into(),
+        });
         for k in &self.kept {
             v.push(format!("Kept unchanged: {k}"));
         }
@@ -418,10 +482,12 @@ struct Layout {
     new_partitions: Vec<NewPartition>,
     /// ESP, boot and BIOS boot volumes.
     volumes: Vec<Volume>,
-    root_partuuid: String,
-    root_bytes: u64,
-    root_created: bool,
+    /// The root partition; `fstype` and `fs_id` are filled in by [`plan`].
+    root: Volume,
+    boot: BootLocation,
     erased: Vec<String>,
+    /// Device paths of existing partitions whose contents are destroyed.
+    erased_paths: Vec<String>,
     kept: Vec<String>,
     warnings: Vec<String>,
 }
@@ -434,15 +500,82 @@ fn find_disk<'a>(snap: &'a Snapshot, id: &str) -> Result<&'a Disk, Refusal> {
     }
 }
 
+/// Refuse a PARTUUID carried by more than one device anywhere in the snapshot.
+fn unique_partuuid(snap: &Snapshot, partuuid: &str) -> Result<(), Refusal> {
+    let devices = snap.storage.partuuid_devices(partuuid);
+    if devices.len() > 1 {
+        return Err(Refusal::DuplicatePartuuid {
+            partuuid: partuuid.to_ascii_lowercase(),
+            devices: devices.join(", "),
+        });
+    }
+    Ok(())
+}
+
 fn find_partition<'a>(
     snap: &'a Snapshot,
     partuuid: &str,
 ) -> Result<(&'a Disk, &'a BlockDev), Refusal> {
+    unique_partuuid(snap, partuuid)?;
     snap.storage
         .by_partuuid(partuuid)
         .ok_or_else(|| Refusal::PartitionNotFound {
             partuuid: partuuid.into(),
         })
+}
+
+/// Every identifier Rot would create must be new on this machine.
+fn check_new_ids(ids: &Ids, snap: &Snapshot) -> Result<(), Refusal> {
+    let new = [
+        ("disk GUID", ids.disk_guid.clone()),
+        ("ESP PARTUUID", ids.esp_partuuid.clone()),
+        ("boot PARTUUID", ids.boot_partuuid.clone()),
+        ("BIOS boot PARTUUID", ids.bios_boot_partuuid.clone()),
+        ("root PARTUUID", ids.root_partuuid.clone()),
+        ("LUKS UUID", ids.luks_uuid.clone()),
+        ("root file system UUID", ids.root_fs_uuid.clone()),
+        ("boot file system UUID", ids.boot_fs_uuid.clone()),
+        ("ESP volume id", fat_uuid(&ids.esp_volid)),
+        ("boot volume id", fat_uuid(&ids.boot_volid)),
+    ];
+    for (what, id) in new {
+        if let Some((d, used_as)) = snap.storage.id_in_use(&id) {
+            return Err(Refusal::IdCollision {
+                what: what.into(),
+                id,
+                device: d.path.clone(),
+                used_as: used_as.into(),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// PARTUUIDs of existing partitions the request names.
+fn request_partuuids(req: &Request, snap: &Snapshot) -> Vec<String> {
+    let mut v = Vec::new();
+    match &req.mode {
+        Mode::Manual { root } => v.push(root.clone()),
+        Mode::Alongside {
+            target: AlongsideTarget::Shrink { partuuid },
+            ..
+        } => v.push(partuuid.clone()),
+        Mode::AppleFree { .. } => v.extend(snap.asahi_esp.clone()),
+        _ => {}
+    }
+    match &req.esp {
+        EspChoice::Reuse { partuuid } | EspChoice::Format { partuuid } => v.push(partuuid.clone()),
+        EspChoice::Auto => {}
+    }
+    v
+}
+
+/// [`Disk::stable_id`] and partition-table UUID once `new_label` (if any) is written.
+fn disk_after(disk: &Disk, new_label: Option<&str>) -> (String, Option<String>) {
+    let pt = new_label
+        .map(str::to_ascii_lowercase)
+        .or_else(|| disk.dev.ptuuid.clone());
+    (disk.stable_id_with_ptuuid(pt.as_deref()), pt)
 }
 
 fn new_part(
@@ -465,31 +598,64 @@ fn new_part(
     }
 }
 
-fn existing_volume(role: Role, p: &BlockDev, format: Option<Format>) -> Volume {
-    let partuuid = p.partuuid.clone().unwrap_or_default();
-    Volume {
+fn part_check(disk: &Disk, p: &BlockDev) -> Result<PartCheck, Refusal> {
+    PartCheck::of(disk, p).ok_or_else(|| Refusal::UnsupportedLayout {
+        disk: disk.dev.path.clone(),
+        detail: format!(
+            "the partition entry of {} could not be read completely (number, PARTUUID, start)",
+            p.path
+        ),
+    })
+}
+
+fn existing_volume(
+    role: Role,
+    disk: &Disk,
+    p: &BlockDev,
+    format: Option<Format>,
+) -> Result<Volume, Refusal> {
+    let check = part_check(disk, p)?;
+    Ok(Volume {
         role,
-        device: by_partuuid(&partuuid),
-        partuuid,
+        partuuid: check.partuuid.clone(),
+        device: p.path.clone(),
         fstype: format
             .as_ref()
             .map(|f| f.fstype.clone())
             .or_else(|| p.fstype.clone()),
+        fs_id: match &format {
+            Some(f) => Some(f.uuid.clone()),
+            None => p.uuid.clone(),
+        },
         format,
         created: false,
+        start: check.start512 * 512,
         bytes: p.size,
-    }
+        disk_id: disk.stable_id(),
+        disk_ptuuid: disk.dev.ptuuid.clone(),
+        check: Some(check),
+    })
 }
 
-fn created_volume(np: &NewPartition, ls: u64, format: Option<Format>) -> Volume {
+fn created_volume(
+    np: &NewPartition,
+    ls: u64,
+    disk: &(String, Option<String>),
+    format: Option<Format>,
+) -> Volume {
     Volume {
         role: np.role,
         partuuid: np.partuuid.clone(),
         device: by_partuuid(&np.partuuid),
         fstype: format.as_ref().map(|f| f.fstype.clone()),
+        fs_id: format.as_ref().map(|f| f.uuid.clone()),
         format,
         created: true,
+        start: np.start * ls,
         bytes: np.sectors * ls,
+        disk_id: disk.0.clone(),
+        disk_ptuuid: disk.1.clone(),
+        check: None,
     }
 }
 
@@ -547,6 +713,7 @@ fn plan_erase(req: &Request, snap: &Snapshot, disk_id: &str) -> Result<Layout, R
     let mut volumes = Vec::new();
     let mut next = align;
     let bios = snap.firmware == Firmware::Bios;
+    let after = disk_after(disk, Some(&ids.disk_guid));
     if bios {
         let bb = new_part(
             Role::BiosBoot,
@@ -568,10 +735,11 @@ fn plan_erase(req: &Request, snap: &Snapshot, disk_id: &str) -> Result<Layout, R
             "rot-boot",
         );
         next += boot.sectors;
-        volumes.push(created_volume(&bb, ls, None));
+        volumes.push(created_volume(&bb, ls, &after, None));
         volumes.push(created_volume(
             &boot,
             ls,
+            &after,
             Some(Format {
                 fstype: "ext4".into(),
                 uuid: ids.boot_fs_uuid.clone(),
@@ -594,6 +762,7 @@ fn plan_erase(req: &Request, snap: &Snapshot, disk_id: &str) -> Result<Layout, R
         volumes.push(created_volume(
             &esp,
             ls,
+            &after,
             Some(vfat(&ids.esp_volid, ESP_LABEL)),
         ));
         parts.push(esp);
@@ -616,6 +785,7 @@ fn plan_erase(req: &Request, snap: &Snapshot, disk_id: &str) -> Result<Layout, R
         ROOT_LABEL,
     );
     let root_bytes = root.sectors * ls;
+    let root_vol = created_volume(&root, ls, &after, None);
     parts.push(root);
 
     let mut warnings: Vec<String> = root_size_warning(root_bytes).into_iter().collect();
@@ -644,14 +814,19 @@ fn plan_erase(req: &Request, snap: &Snapshot, disk_id: &str) -> Result<Layout, R
         table: Some(TableChange {
             disk: path,
             new_label: Some(ids.disk_guid.clone()),
+            check: DiskCheck::of(disk),
         }),
         shrink: None,
         new_partitions: parts,
         volumes,
-        root_partuuid: ids.root_partuuid.clone(),
-        root_bytes,
-        root_created: true,
+        root: root_vol,
+        boot: if bios {
+            BootLocation::BootPartition
+        } else {
+            BootLocation::Esp
+        },
         erased,
+        erased_paths: disk.parts.iter().map(|p| p.path.clone()).collect(),
         kept: Vec::new(),
         warnings,
     })
@@ -700,10 +875,24 @@ fn plan_alongside(
         ROOT_LABEL,
     );
     let root_bytes = root.sectors * ls;
-    let shrink = match (&sp.shrink, lay.shrink_end) {
-        (Some(sh), Some(new_end)) => Some(ShrinkOp {
+    let after = disk_after(disk, None);
+    let shrink_check = match &sp.shrink {
+        Some(sh) => {
+            unique_partuuid(snap, &sh.partuuid)?;
+            let p =
+                disk.part_by_partuuid(&sh.partuuid)
+                    .ok_or_else(|| Refusal::PartitionNotFound {
+                        partuuid: sh.partuuid.clone(),
+                    })?;
+            Some(part_check(disk, p)?)
+        }
+        None => None,
+    };
+    let shrink = match (&sp.shrink, lay.shrink_end, shrink_check) {
+        (Some(sh), Some(new_end), Some(check)) => Some(ShrinkOp {
             disk: disk.dev.path.clone(),
             path: sh.path.clone(),
+            check,
             partn: sh.partn,
             partuuid: sh.partuuid.clone(),
             fs: sh.fs,
@@ -737,22 +926,24 @@ fn plan_alongside(
         .map(BlockDev::describe)
         .collect();
     let volumes = vec![
-        existing_volume(Role::Esp, esp, None),
-        created_volume(&boot, ls, Some(vfat(&ids.boot_volid, BOOT_LABEL))),
+        existing_volume(Role::Esp, disk, esp, None)?,
+        created_volume(&boot, ls, &after, Some(vfat(&ids.boot_volid, BOOT_LABEL))),
     ];
+    let root_vol = created_volume(&root, ls, &after, None);
     Ok(Layout {
         disks: vec![DiskIdentity::of(disk, snap)],
         table: Some(TableChange {
             disk: disk.dev.path.clone(),
             new_label: None,
+            check: DiskCheck::of(disk),
         }),
         shrink,
         new_partitions: vec![boot, root],
         volumes,
-        root_partuuid: ids.root_partuuid.clone(),
-        root_bytes,
-        root_created: true,
+        root: root_vol,
+        boot: BootLocation::Xbootldr,
         erased: Vec::new(),
+        erased_paths: Vec::new(),
         kept,
         warnings,
     })
@@ -843,19 +1034,21 @@ fn plan_manual(req: &Request, snap: &Snapshot, root_partuuid: &str) -> Result<La
         ));
     }
     erased.push(root.describe());
-    if format_esp {
+    let mut erased_paths = vec![root.path.clone()];
+    let shared = if format_esp {
         warnings.push(format!(
             "{} will be formatted; boot files of every other system on it are erased.",
             esp.path
         ));
         erased.push(esp.describe());
-    } else if esp.size < 512 * MIB {
-        warnings.push(format!(
-            "{} is {}; kernels and initramfs images are stored on it, 512 MiB or more is recommended.",
-            esp.path,
-            human_bytes(esp.size)
-        ));
-    }
+        erased_paths.push(esp.path.clone());
+        false
+    } else {
+        alongside::esp_problem(&esp.path, snap.inspection.esps.get(&esp.path))?;
+        !matches!(snap.inspection.esps.get(&esp.path), Some(Ok(i)) if !i.shared())
+    };
+    // Rot did not create this ESP, so kernels never go on it.
+    warnings.push(rootfs_boot_warning(&esp.path, shared, req));
     let mut disks = vec![DiskIdentity::of(root_disk, snap)];
     if esp_disk.dev.path != root_disk.dev.path {
         disks.push(DiskIdentity::of(esp_disk, snap));
@@ -875,14 +1068,36 @@ fn plan_manual(req: &Request, snap: &Snapshot, root_partuuid: &str) -> Result<La
         table: None,
         shrink: None,
         new_partitions: Vec::new(),
-        volumes: vec![existing_volume(Role::Esp, esp, esp_format)],
-        root_partuuid: root.partuuid.clone().unwrap_or_default(),
-        root_bytes: root.size,
-        root_created: false,
+        volumes: vec![existing_volume(Role::Esp, esp_disk, esp, esp_format)?],
+        root: existing_volume(Role::Root, root_disk, root, None)?,
+        boot: BootLocation::RootFs,
         erased,
+        erased_paths,
         kept,
         warnings,
     })
+}
+
+/// The warning for [`BootLocation::RootFs`].
+fn rootfs_boot_warning(esp: &str, shared: bool, req: &Request) -> String {
+    let mut s = format!(
+        "{esp} {}, so Rot mounts it at /efi and keeps its kernels in /boot on the root file system. The boot loader must be able to read {}",
+        if shared {
+            "is shared with other systems"
+        } else {
+            "was not created by Rot"
+        },
+        req.filesystem.id()
+    );
+    if req.encrypt {
+        s.push_str(
+            " inside the LUKS2 volume (GRUB can, with PBKDF2 key slots only; systemd-boot cannot)",
+        );
+    } else {
+        s.push_str(" (GRUB can; systemd-boot needs an EFI file-system driver for it)");
+    }
+    s.push('.');
+    s
 }
 
 /// Free regions after the macOS container and before the final
@@ -1025,23 +1240,56 @@ fn plan_apple(
         ROOT_LABEL,
     );
     let root_bytes = root.sectors * ls;
+    let mut warnings: Vec<String> = root_size_warning(root_bytes).into_iter().collect();
+    // The Asahi convention: the ESP the Asahi installer made for this OS (named
+    // by the device tree) is dedicated to it and holds its kernels at /boot,
+    // unless another system's loaders are already on it.
+    alongside::esp_problem(&esp.path, snap.inspection.esps.get(&esp.path))?;
+    let info = match snap.inspection.esps.get(&esp.path) {
+        Some(Ok(i)) => i,
+        _ => return Err(Refusal::Internal("the Asahi ESP was not inspected".into())),
+    };
+    let named = esp
+        .partuuid
+        .as_deref()
+        .is_some_and(|u| u.eq_ignore_ascii_case(asahi));
+    let boot = if named && !info.foreign(false) {
+        if info.free < ASAHI_ESP_FREE {
+            warnings.push(format!(
+                "The Asahi EFI system partition {} has only {} free; kernels and initramfs images are stored on it ({} or more is recommended).",
+                esp.path,
+                human_bytes(info.free),
+                human_bytes(ASAHI_ESP_FREE)
+            ));
+        }
+        BootLocation::Esp
+    } else {
+        warnings.push(rootfs_boot_warning(&esp.path, true, req));
+        BootLocation::RootFs
+    };
+    let after = disk_after(disk, None);
+    let root_vol = created_volume(&root, ls, &after, None);
     Ok(Layout {
         disks: vec![DiskIdentity::of(disk, snap)],
         table: Some(TableChange {
             disk: disk.dev.path.clone(),
             new_label: None,
+            check: DiskCheck::of(disk),
         }),
         shrink: None,
         new_partitions: vec![root],
-        volumes: vec![existing_volume(Role::Esp, esp, None)],
-        root_partuuid: req.ids.root_partuuid.clone(),
-        root_bytes,
-        root_created: true,
+        volumes: vec![existing_volume(Role::Esp, disk, esp, None)?],
+        root: root_vol,
+        boot,
         erased: Vec::new(),
+        erased_paths: Vec::new(),
         kept: disk.parts.iter().map(BlockDev::describe).collect(),
-        warnings: root_size_warning(root_bytes).into_iter().collect(),
+        warnings,
     })
 }
+
+/// Free space recommended on an ESP that holds kernels (Asahi).
+pub const ASAHI_ESP_FREE: u64 = 256 * MIB;
 
 fn validate_target(target: &str) -> Result<(), Refusal> {
     let bad = !target.starts_with('/')
@@ -1181,6 +1429,10 @@ pub fn plan(req: &Request, snap: &Snapshot) -> Result<Plan, Refusal> {
             reason: "a device-mapper volume with that name is already open".into(),
         });
     }
+    check_new_ids(&req.ids, snap)?;
+    for u in request_partuuids(req, snap) {
+        unique_partuuid(snap, &u)?;
+    }
     let mut lay = match &req.mode {
         Mode::Erase { disk } => plan_erase(req, snap, disk)?,
         Mode::Alongside { disk, target } => plan_alongside(req, snap, disk, target)?,
@@ -1188,15 +1440,36 @@ pub fn plan(req: &Request, snap: &Snapshot) -> Result<Plan, Refusal> {
         Mode::AppleFree { region_start } => plan_apple(req, snap, *region_start)?,
     };
     verify_geometry(snap, &lay)?;
+    // Every existing partition the plan addresses must be unique on the machine.
+    for v in lay.volumes.iter().chain([&lay.root]).filter(|v| !v.created) {
+        unique_partuuid(snap, &v.partuuid)?;
+    }
+    if let Some(s) = &lay.shrink {
+        unique_partuuid(snap, &s.partuuid)?;
+    }
+    // A disk that keeps data must not hold a hibernated or dirty Windows file
+    // system (erasing a whole disk destroys it, so it does not matter there).
+    if !matches!(req.mode, Mode::Erase { .. }) {
+        let erased: Vec<&str> = lay.erased_paths.iter().map(String::as_str).collect();
+        for d in &lay.disks {
+            let disk = snap
+                .storage
+                .disk(&d.path)
+                .ok_or_else(|| Refusal::Internal(format!("{} vanished while planning", d.path)))?;
+            let w = safety::check_ntfs_on_disk(snap, disk, &erased)?;
+            lay.warnings.extend(w);
+        }
+    }
 
     let ids = &req.ids;
     let fs = req.filesystem;
+    let root_bytes = lay.root.bytes;
     let swapfile = match req.swap {
         Swap::File { bytes } => {
-            if bytes == 0 || !bytes.is_multiple_of(MIB) || bytes > lay.root_bytes / 2 {
+            if bytes == 0 || !bytes.is_multiple_of(MIB) || bytes > root_bytes / 2 {
                 return Err(Refusal::InvalidRequest(format!(
                     "The swap file must be a multiple of 1 MiB and at most half the root partition ({}).",
-                    human_bytes(lay.root_bytes / 2)
+                    human_bytes(root_bytes / 2)
                 )));
             }
             Some(SwapFile {
@@ -1210,9 +1483,9 @@ pub fn plan(req: &Request, snap: &Snapshot) -> Result<Plan, Refusal> {
         }
         Swap::None | Swap::Zram => None,
     };
-    let root_part_device = by_partuuid(&lay.root_partuuid);
+    let root_part_device = lay.root.device.clone();
     let luks = req.encrypt.then(|| LuksSpec {
-        partuuid: lay.root_partuuid.clone(),
+        partuuid: lay.root.partuuid.clone(),
         device: root_part_device.clone(),
         uuid: ids.luks_uuid.clone(),
         mapper: MAPPER.into(),
@@ -1226,20 +1499,16 @@ pub fn plan(req: &Request, snap: &Snapshot) -> Result<Plan, Refusal> {
         uuid: ids.root_fs_uuid.clone(),
         label: ROOT_LABEL.into(),
     };
-    lay.volumes.push(Volume {
-        role: Role::Root,
-        partuuid: lay.root_partuuid.clone(),
-        device: root_part_device,
-        fstype: Some(if req.encrypt {
-            "crypto_LUKS".into()
-        } else {
-            fs.id().into()
-        }),
-        // The partition itself is formatted as LUKS or directly with the file system.
-        format: None,
-        created: lay.root_created,
-        bytes: lay.root_bytes,
-    });
+    // The partition itself is formatted as LUKS or directly with the file
+    // system; `format` stays `None`.
+    let mut root = lay.root;
+    root.format = None;
+    (root.fstype, root.fs_id) = if req.encrypt {
+        (Some("crypto_LUKS".into()), Some(ids.luks_uuid.clone()))
+    } else {
+        (Some(fs.id().into()), Some(ids.root_fs_uuid.clone()))
+    };
+    lay.volumes.push(root);
 
     let subvolumes = if fs == Filesystem::Btrfs {
         subvolumes(swapfile.is_some())
@@ -1270,13 +1539,13 @@ pub fn plan(req: &Request, snap: &Snapshot) -> Result<Plan, Refusal> {
             options: vec!["noatime".into()],
         });
     }
-    let has_boot = lay.volumes.iter().any(|v| v.role == Role::Boot);
     for v in &lay.volumes {
         let (mp, options) = match v.role {
             Role::BiosBoot | Role::Root => continue,
             Role::Boot => ("/boot", v.fstype.as_deref() == Some("vfat")),
-            Role::Esp if has_boot => ("/efi", true),
-            Role::Esp => ("/boot", true),
+            // Kernels go on an ESP only when it belongs to this installation.
+            Role::Esp if lay.boot == BootLocation::Esp => ("/boot", true),
+            Role::Esp => ("/efi", true),
         };
         mounts.push(MountSpec {
             source: v.device.clone(),
@@ -1302,6 +1571,7 @@ pub fn plan(req: &Request, snap: &Snapshot) -> Result<Plan, Refusal> {
         shrink: lay.shrink,
         new_partitions: lay.new_partitions,
         volumes: lay.volumes,
+        boot: lay.boot,
         luks,
         root_device,
         root_format,

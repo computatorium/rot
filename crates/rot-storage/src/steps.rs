@@ -5,10 +5,11 @@
 //! subvolumes; mount; create the swap file. Every step has a recovery note for
 //! the case where it fails.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
-use rot_sys::process::{Cmd, Elevation, shell_quote};
+use rot_sys::process::{Cmd, shell_quote};
 use rot_sys::secret::Secret;
 use serde::{Deserialize, Serialize};
 
@@ -16,16 +17,22 @@ use crate::inspect::ShrinkFs;
 use crate::plan::{Format, NewPartition, Plan};
 use crate::request::Filesystem;
 use crate::units::MIB;
+use crate::verify::DeviceCheck;
+
+/// The secret holding the LUKS passphrase.
+pub const LUKS_SECRET: &str = "luks";
 
 /// What a step reads on stdin.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "text", rename_all = "kebab-case")]
 pub enum StepInput {
     None,
-    /// Non-secret text (an sfdisk script, a confirmation answer).
+    /// Non-secret text (an sfdisk script, a confirmation answer, file
+    /// contents). It is written to the log in full.
     Text(String),
-    /// The encryption passphrase, supplied by the executor.
-    Passphrase,
+    /// The secret with this name from [`crate::execute::Executor::secrets`];
+    /// only ever written to stdin, logged as `<secret:name>`.
+    Secret(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,26 +44,52 @@ pub struct Step {
     pub input: StepInput,
     /// What state the system is in if this step fails, and what to do.
     pub recovery: String,
+    /// Devices verified immediately before the step runs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<DeviceCheck>,
 }
 
 impl Step {
-    fn new(
+    /// A step running `program` (a name, resolved to an absolute path at
+    /// execution) with `args`, no standard input and no device checks.
+    pub fn new<I, S>(
         label: impl Into<String>,
-        program: &str,
-        args: &[&str],
+        program: impl Into<String>,
+        args: I,
         recovery: impl Into<String>,
-    ) -> Step {
+    ) -> Step
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
         Step {
             label: label.into(),
             program: program.into(),
-            args: args.iter().map(|a| a.to_string()).collect(),
+            args: args.into_iter().map(|a| a.as_ref().to_string()).collect(),
             input: StepInput::None,
             recovery: recovery.into(),
+            checks: Vec::new(),
         }
     }
 
-    fn input(mut self, i: StepInput) -> Step {
+    pub fn input(mut self, i: StepInput) -> Step {
         self.input = i;
+        self
+    }
+
+    /// Non-secret text on standard input.
+    pub fn text(self, t: impl Into<String>) -> Step {
+        self.input(StepInput::Text(t.into()))
+    }
+
+    /// The named secret on standard input.
+    pub fn secret(self, name: impl Into<String>) -> Step {
+        self.input(StepInput::Secret(name.into()))
+    }
+
+    /// Verify `check` immediately before running.
+    pub fn check(mut self, check: DeviceCheck) -> Step {
+        self.checks.push(check);
         self
     }
 
@@ -68,31 +101,56 @@ impl Step {
             .join(" ");
         match &self.input {
             StepInput::None => {}
-            StepInput::Text(_) => s.push_str("  (script on standard input)"),
-            StepInput::Passphrase => s.push_str("  (passphrase on standard input)"),
+            StepInput::Text(_) => s.push_str("  (text on standard input)"),
+            StepInput::Secret(n) => s.push_str(&format!("  (<secret:{n}> on standard input)")),
         }
         s
     }
 
-    /// The command to run. `resolve` maps a program name to its absolute path.
+    /// The command to run. `resolve` maps a program name to its absolute
+    /// path; a [`StepInput::Secret`] is looked up in `secrets`.
     pub fn to_cmd(
         &self,
         resolve: &dyn Fn(&str) -> Option<PathBuf>,
-        elevation: Elevation,
-        passphrase: Option<&Secret>,
+        secrets: &BTreeMap<String, Secret>,
     ) -> Result<Cmd> {
         let path = resolve(&self.program)
             .with_context(|| format!("required program `{}` was not found", self.program))?;
-        let mut cmd = Cmd::path(path).args(&self.args).elevate(elevation);
+        let mut cmd = Cmd::path(path).args(&self.args);
         match &self.input {
             StepInput::None => {}
             StepInput::Text(t) => cmd = cmd.stdin_bytes(t.as_bytes().to_vec()),
-            StepInput::Passphrase => match passphrase {
+            StepInput::Secret(name) => match secrets.get(name) {
                 Some(p) if !p.is_empty() => cmd = cmd.stdin_secret(p.clone()),
-                _ => bail!("{} needs the encryption passphrase", self.label),
+                _ => bail!(
+                    "{} needs the secret `{name}`, which was not given",
+                    self.label
+                ),
             },
         }
         Ok(cmd)
+    }
+}
+
+/// Write `contents` to the absolute `path` with `mode`, creating parent
+/// directories: `install -D -m <mode> /dev/stdin <path>`, contents on
+/// standard input (argv only, no shell). The contents are logged.
+pub fn write_file_step(path: &str, contents: &str, mode: u32) -> Step {
+    Step::new(
+        format!("Write {path}"),
+        "install",
+        ["-D", "-m", &format!("{:04o}", mode & 0o7777), "/dev/stdin", path],
+        format!("{path} may be missing or incomplete; nothing else was changed by this step. Retrying it is safe."),
+    )
+    .text(contents)
+}
+
+/// Add the identity check of the existing partition `device` (if the plan
+/// uses one by that path).
+fn on_device(s: Step, plan: &Plan, device: &str) -> Step {
+    match plan.check_for_device(device) {
+        Some(c) => s.check(DeviceCheck::Partition(c.clone())),
+        None => s,
     }
 }
 
@@ -115,20 +173,20 @@ fn mkfs(f: &Format, device: &str, recovery: &str) -> Step {
             Step::new(
                 label,
                 "mkfs.vfat",
-                &["-F", "32", "-n", &f.label, "-i", &volid, device],
+                ["-F", "32", "-n", &f.label, "-i", &volid, device],
                 recovery,
             )
         }
         "ext4" => Step::new(
             label,
             "mkfs.ext4",
-            &["-F", "-U", &f.uuid, "-L", &f.label, device],
+            ["-F", "-U", &f.uuid, "-L", &f.label, device],
             recovery,
         ),
         "btrfs" => Step::new(
             label,
             "mkfs.btrfs",
-            &["-f", "-U", &f.uuid, "-L", &f.label, device],
+            ["-f", "-U", &f.uuid, "-L", &f.label, device],
             recovery,
         ),
         _ => {
@@ -136,7 +194,7 @@ fn mkfs(f: &Format, device: &str, recovery: &str) -> Step {
             Step::new(
                 label,
                 "mkfs.xfs",
-                &["-f", "-m", &uuid, "-L", &f.label, device],
+                ["-f", "-m", &uuid, "-L", &f.label, device],
                 recovery,
             )
         }
@@ -157,21 +215,22 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
     );
 
     if let Some(s) = &plan.shrink {
-        let dev = crate::plan::by_partuuid(&s.partuuid);
+        let dev = s.path.clone();
+        let first = v.len();
         let bytes = s.new_bytes.to_string();
         match s.fs {
             ShrinkFs::Ntfs => {
                 v.push(Step::new(
                     format!("Check that the NTFS file system on {} can shrink to {bytes} bytes", s.path),
                     "ntfsresize",
-                    &["--no-action", "--no-progress-bar", "--size", &bytes, &dev],
+                    ["--no-action", "--no-progress-bar", "--size", &bytes, &dev],
                     "Nothing was changed. Start Windows, run chkdsk, shut it down fully and try again.",
                 ));
                 v.push(
                     Step::new(
                         format!("Shrink the NTFS file system on {}", s.path),
                         "ntfsresize",
-                        &["--no-progress-bar", "--size", &bytes, &dev],
+                        ["--no-progress-bar", "--size", &bytes, &dev],
                         format!("The partition table is unchanged, but the NTFS file system on {} may be partly resized. Do not write to it from Linux; start Windows (it checks the disk) or run `ntfsresize --info {}` before trying again.", s.path, s.path),
                     )
                     .input(StepInput::Text("y\n".into())),
@@ -181,14 +240,14 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
                 v.push(Step::new(
                     format!("Check the ext4 file system on {}", s.path),
                     "e2fsck",
-                    &["-f", "-p", &dev],
+                    ["-f", "-p", &dev],
                     format!("Nothing was resized. Run `e2fsck -f {}` to see and repair the problem, then try again.", s.path),
                 ));
                 let k = format!("{}K", s.new_bytes / 1024);
                 v.push(Step::new(
                     format!("Shrink the ext4 file system on {}", s.path),
                     "resize2fs",
-                    &[&dev, &k],
+                    [&dev, &k],
                     format!("The partition table is unchanged, but the file system on {} may be partly resized. Run `e2fsck -f {}` before using it or trying again.", s.path, s.path),
                 ));
             }
@@ -198,11 +257,16 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
             Step::new(
                 format!("End partition {} of {} at its new size", s.partn, s.disk),
                 "sfdisk",
-                &["--lock", "-N", &partn, &s.disk],
+                ["--lock", "-N", &partn, &s.disk],
                 format!("The file system on {} already fits the new size; the partition may still have its old size, which is harmless. Retrying this step is safe; nothing else was changed.", s.path),
             )
             .input(StepInput::Text(format!("start={}, size={}\n", s.start, s.new_sectors))),
         );
+        // Every shrink step addresses the partition by its kernel path: verify
+        // it (and its disk) before each one.
+        for st in &mut v[first..] {
+            st.checks.push(DeviceCheck::Partition(s.check.clone()));
+        }
     }
 
     if let Some(t) = &plan.table {
@@ -216,9 +280,9 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
                 v.push(Step::new(
                     format!("Erase the partition table signatures on {}", t.disk),
                     "wipefs",
-                    &["--all", &t.disk],
+                    ["--all", &t.disk],
                     format!("Old partition-table signatures on {} may be partly erased; the data in the old partitions is still there until overwritten. To install, try again; to recover the old layout, use testdisk.", t.disk),
-                ));
+                ).check(DeviceCheck::Disk(t.check.clone())));
                 let mut script = format!(
                     "label: gpt\nlabel-id: {}\nunit: sectors\n\n",
                     guid.to_ascii_uppercase()
@@ -230,7 +294,7 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
                     Step::new(
                         format!("Create a new GPT partition table on {}", t.disk),
                         "sfdisk",
-                        &[
+                        [
                             "--lock",
                             "--wipe",
                             "always",
@@ -243,7 +307,9 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
                             t.disk
                         ),
                     )
-                    .input(StepInput::Text(script)),
+                    .input(StepInput::Text(script))
+                    // The old table UUID is gone after wipefs.
+                    .check(DeviceCheck::Disk(t.check.clone().without_ptuuid())),
                 );
             }
             None => {
@@ -252,17 +318,18 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
                     Step::new(
                         format!("Add Rot's partitions to {}", t.disk),
                         "sfdisk",
-                        &["--lock", "--append", "--wipe-partitions", "always", &t.disk],
+                        ["--lock", "--append", "--wipe-partitions", "always", &t.disk],
                         format!("Existing partitions on {} were not moved. Check the table with `sfdisk --dump {}`; remove any partially added Rot partition before trying again.", t.disk, t.disk),
                     )
-                    .input(StepInput::Text(script)),
+                    .input(StepInput::Text(script))
+                    .check(DeviceCheck::Disk(t.check.clone())),
                 );
             }
         }
         v.push(Step::new(
             "Wait for the new partitions to appear",
             "udevadm",
-            &["settle", "--timeout=30"],
+            ["settle", "--timeout=30"],
             after_table.clone(),
         ));
     }
@@ -270,14 +337,22 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
     for vol in &plan.volumes {
         let Some(f) = &vol.format else { continue };
         if !vol.created {
-            v.push(Step::new(
-                format!("Erase old signatures on the {} partition", vol.role.id()),
-                "wipefs",
-                &["--all", &vol.device],
-                after_table.clone(),
+            v.push(on_device(
+                Step::new(
+                    format!("Erase old signatures on the {} partition", vol.role.id()),
+                    "wipefs",
+                    ["--all", &vol.device],
+                    after_table.clone(),
+                ),
+                plan,
+                &vol.device,
             ));
         }
-        v.push(mkfs(f, &vol.device, &after_table));
+        v.push(on_device(
+            mkfs(f, &vol.device, &after_table),
+            plan,
+            &vol.device,
+        ));
     }
 
     let root_created = plan
@@ -288,11 +363,15 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
         .map(|r| r.device.clone())
         .unwrap_or_default();
     if !root_created {
-        v.push(Step::new(
-            "Erase old signatures on the root partition",
-            "wipefs",
-            &["--all", &root_part],
-            after_table.clone(),
+        v.push(on_device(
+            Step::new(
+                "Erase old signatures on the root partition",
+                "wipefs",
+                ["--all", &root_part],
+                after_table.clone(),
+            ),
+            plan,
+            &root_part,
         ));
     }
     if let Some(l) = &plan.luks {
@@ -300,7 +379,7 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
             Step::new(
                 "Encrypt the root partition (LUKS2)",
                 "cryptsetup",
-                &[
+                [
                     "luksFormat",
                     "--batch-mode",
                     "--type",
@@ -312,13 +391,15 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
                 ],
                 after_table.clone(),
             )
-            .input(StepInput::Passphrase),
+            .secret(LUKS_SECRET),
         );
+        let format_step = v.pop().expect("just pushed");
+        v.push(on_device(format_step, plan, &l.device));
         v.push(
             Step::new(
                 "Open the encrypted root partition",
                 "cryptsetup",
-                &[
+                [
                     "open",
                     "--type",
                     "luks2",
@@ -328,22 +409,28 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
                 ],
                 after_table.clone(),
             )
-            .input(StepInput::Passphrase),
+            .secret(LUKS_SECRET),
         );
+        let open_step = v.pop().expect("just pushed");
+        v.push(on_device(open_step, plan, &l.device));
     }
-    v.push(mkfs(&plan.root_format, &plan.root_device, &after_table));
+    v.push(on_device(
+        mkfs(&plan.root_format, &plan.root_device, &after_table),
+        plan,
+        &plan.root_device,
+    ));
 
     v.push(Step::new(
         format!("Create the target directory {target}"),
         "mkdir",
-        &["-p", target],
+        ["-p", target],
         after_table.clone(),
     ));
     if !plan.subvolumes.is_empty() {
         v.push(Step::new(
             "Mount the btrfs top level to create subvolumes",
             "mount",
-            &["-t", "btrfs", "-o", "subvolid=5", &plan.root_device, target],
+            ["-t", "btrfs", "-o", "subvolid=5", &plan.root_device, target],
             after_table.clone(),
         ));
         for s in &plan.subvolumes {
@@ -351,14 +438,14 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
             v.push(Step::new(
                 format!("Create the btrfs subvolume {}", s.name),
                 "btrfs",
-                &["subvolume", "create", &path],
+                ["subvolume", "create", &path],
                 after_table.clone(),
             ));
         }
         v.push(Step::new(
             "Unmount the btrfs top level",
             "umount",
-            &[target],
+            [target],
             after_table.clone(),
         ));
     }
@@ -368,7 +455,7 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
             v.push(Step::new(
                 format!("Create the mount point {}", m.target),
                 "mkdir",
-                &["-p", &m.target],
+                ["-p", &m.target],
                 after_table.clone(),
             ));
         }
@@ -378,11 +465,15 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
             args.extend(["-o", opts.as_str()]);
         }
         args.extend([m.source.as_str(), m.target.as_str()]);
-        v.push(Step::new(
-            format!("Mount {} at {}", m.source, m.target),
-            "mount",
-            &args,
-            after_table.clone(),
+        v.push(on_device(
+            Step::new(
+                format!("Mount {} at {}", m.source, m.target),
+                "mount",
+                &args,
+                after_table.clone(),
+            ),
+            plan,
+            &m.source,
         ));
     }
 
@@ -393,14 +484,14 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
             Step::new(
                 "Create the swap file",
                 "btrfs",
-                &["filesystem", "mkswapfile", "--size", &size, &path],
+                ["filesystem", "mkswapfile", "--size", &size, &path],
                 after_table.clone(),
             )
         } else {
             Step::new(
                 "Create the swap file",
                 "mkswap",
-                &["--file", "--size", &size, &path],
+                ["--file", "--size", &size, &path],
                 after_table.clone(),
             )
         };

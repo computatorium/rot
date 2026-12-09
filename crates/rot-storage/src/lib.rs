@@ -18,13 +18,15 @@ pub mod request;
 pub mod safety;
 pub mod steps;
 pub mod units;
+pub mod verify;
 
 pub use discover::{DiscoverOptions, Firmware, Snapshot, discover};
 pub use execute::{
-    ExecError, Executor, Outcome, Report, Runner, SystemRunner, execute, revalidate,
+    ExecError, Executor, Outcome, Report, Runner, SystemRunner, execute, revalidate, run_steps,
 };
-pub use plan::{Plan, Role, plan};
+pub use plan::{BootLocation, Plan, Role, plan};
 pub use receipt::{OwnedResource, Receipt, ownership_check};
 pub use refusal::Refusal;
 pub use request::{AlongsideTarget, EspChoice, Filesystem, Ids, Mode, Request, Swap};
-pub use steps::{Step, StepInput, steps};
+pub use steps::{LUKS_SECRET, Step, StepInput, steps, write_file_step};
+pub use verify::{DeviceCheck, DeviceProbe, DiskCheck, PartCheck, verify_device};

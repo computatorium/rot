@@ -1,16 +1,20 @@
-//! Revalidation and execution of a reviewed plan.
+//! Revalidation and execution of a reviewed plan, and the generic step
+//! runner later installation phases use.
 //!
-//! [`execute`] refuses unless the confirmed digest equals the plan's digest
-//! and a fresh snapshot still yields exactly the same plan. It resolves every
-//! program before running anything, then runs the steps in order, writing one
-//! JSON object per line to the log, and stops at the first failure.
+//! [`execute`] refuses unless it runs as root, the confirmed digest equals the
+//! plan's digest, and a fresh snapshot still yields exactly the same plan
+//! (with every PARTUUID the plan uses still unique). It then hands the steps
+//! to [`run_steps`], which resolves every program and secret before running
+//! anything, verifies each step's devices immediately before it runs, writes
+//! one JSON object per line to the log, and stops at the first failure.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::PathBuf;
 
 use rot_sys::cancel::CancelToken;
-use rot_sys::process::{Cmd, Elevation, Stream};
+use rot_sys::process::{Cmd, Stream};
 use rot_sys::secret::Secret;
 use serde_json::json;
 
@@ -18,10 +22,11 @@ use crate::discover::Snapshot;
 use crate::plan::{DiskIdentity, Plan, plan};
 use crate::refusal::Refusal;
 use crate::steps::{Step, StepInput, steps};
+use crate::verify::{DeviceCheck, DeviceProbe, verify_device};
 
 /// Compare a reviewed plan with a fresh snapshot: disk identities, partition
-/// tables, mount state, and the digest of the plan recomputed from the stored
-/// request.
+/// tables, mount state, uniqueness of every PARTUUID the plan uses, and the
+/// digest of the plan recomputed from the stored request.
 pub fn revalidate(reviewed: &Plan, fresh: &Snapshot) -> Result<(), Refusal> {
     for id in &reviewed.disks {
         let Some(disk) = fresh.storage.disk(&id.path) else {
@@ -36,6 +41,20 @@ pub fn revalidate(reviewed: &Plan, fresh: &Snapshot) -> Result<(), Refusal> {
             return Err(Refusal::Changed {
                 what: id.path.clone(),
                 detail: diffs.join("; "),
+            });
+        }
+    }
+    // A clone attached since review is not on the disks above: look everywhere.
+    for u in reviewed.referenced_partuuids() {
+        let devices = fresh.storage.partuuid_devices(&u);
+        if devices.len() != 1 {
+            return Err(Refusal::Changed {
+                what: format!("PARTUUID {u}"),
+                detail: if devices.is_empty() {
+                    "no device carries it now".into()
+                } else {
+                    format!("it is now carried by {}", devices.join(", "))
+                },
             });
         }
     }
@@ -145,38 +164,49 @@ impl Runner for SystemRunner {
     }
 }
 
-/// Everything execution needs from its environment.
+/// Reads a device for [`verify_device`].
+pub type Probe<'a> = &'a dyn Fn(&DeviceCheck, &CancelToken) -> anyhow::Result<DeviceProbe>;
+
+/// Everything execution needs from its environment. Commands run as the
+/// current user, which must be root (no sudo or other elevation is used).
 pub struct Executor<'a> {
     /// Log commands only; run nothing (revalidation still happens).
     pub dry_run: bool,
-    pub elevation: Elevation,
-    pub passphrase: Option<Secret>,
+    /// Secrets steps read on stdin, by name ([`crate::steps::LUKS_SECRET`]
+    /// for the encryption passphrase). Never logged or put in argv.
+    pub secrets: BTreeMap<String, Secret>,
     pub cancel: CancelToken,
-    /// Produces a fresh snapshot for revalidation.
-    pub rediscover: &'a dyn Fn() -> anyhow::Result<Snapshot>,
+    /// Produces a fresh snapshot for revalidation; required by [`execute`].
+    pub rediscover: Option<&'a dyn Fn() -> anyhow::Result<Snapshot>>,
     pub runner: &'a dyn Runner,
     /// Program name -> absolute path (default: [`rot_sys::tools::find`]).
     pub resolve: &'a dyn Fn(&str) -> Option<PathBuf>,
+    /// Device probe for per-step verification (default: [`crate::verify::probe_device`]).
+    pub probe: Probe<'a>,
+    /// Whether the process runs as root (default: [`rot_sys::tools::is_root`]).
+    pub is_root: &'a dyn Fn() -> bool,
     /// JSON-lines log.
     pub log: RefCell<&'a mut dyn Write>,
 }
 
 impl<'a> Executor<'a> {
-    pub fn new(
-        rediscover: &'a dyn Fn() -> anyhow::Result<Snapshot>,
-        runner: &'a dyn Runner,
-        log: &'a mut dyn Write,
-    ) -> Self {
+    pub fn new(runner: &'a dyn Runner, log: &'a mut dyn Write) -> Self {
         Executor {
             dry_run: false,
-            elevation: Elevation::None,
-            passphrase: None,
+            secrets: BTreeMap::new(),
             cancel: CancelToken::new(),
-            rediscover,
+            rediscover: None,
             runner,
             resolve: &rot_sys::tools::find,
+            probe: &crate::verify::probe_device,
+            is_root: &rot_sys::tools::is_root,
             log: RefCell::new(log),
         }
+    }
+
+    /// Set the secret `name` (e.g. [`crate::steps::LUKS_SECRET`]).
+    pub fn secret(&mut self, name: &str, value: Secret) {
+        self.secrets.insert(name.to_string(), value);
     }
 
     fn emit(&self, v: serde_json::Value) -> Result<(), ExecError> {
@@ -185,12 +215,24 @@ impl<'a> Executor<'a> {
             .and_then(|_| w.flush())
             .map_err(|e| ExecError::Log(e.to_string()))
     }
+
+    fn require_root(&self) -> Result<(), ExecError> {
+        if self.dry_run || (self.is_root)() {
+            Ok(())
+        } else {
+            Err(ExecError::NotRoot)
+        }
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
 pub enum ExecError {
     #[error(transparent)]
     Refused(#[from] Refusal),
+    #[error(
+        "Changing the system needs root privileges; run the installer as root (it does not use sudo for this). Nothing was written."
+    )]
+    NotRoot,
     #[error("The disks could not be read again for revalidation: {0}. Nothing was written.")]
     Rediscover(String),
     #[error("{0}. Nothing was written.")]
@@ -208,12 +250,16 @@ pub enum ExecError {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Report {
-    pub digest: String,
+    pub phase: String,
+    /// The plan digest (storage phase only).
+    pub digest: Option<String>,
     pub steps: usize,
     pub dry_run: bool,
 }
 
-/// Execute a reviewed plan. See the module documentation.
+/// Execute a reviewed storage plan: digest check, root check, revalidation on
+/// a fresh snapshot, then [`run_steps`] (`"storage"`) with each step's device
+/// verification.
 pub fn execute(p: &Plan, confirmed_digest: &str, ex: &Executor) -> Result<Report, ExecError> {
     let digest = p.digest();
     if confirmed_digest != digest {
@@ -223,7 +269,11 @@ pub fn execute(p: &Plan, confirmed_digest: &str, ex: &Executor) -> Result<Report
         }
         .into());
     }
-    let fresh = (ex.rediscover)().map_err(|e| ExecError::Rediscover(format!("{e:#}")))?;
+    ex.require_root()?;
+    let rediscover = ex
+        .rediscover
+        .ok_or_else(|| ExecError::Prepare("no way to read the disks again was given".into()))?;
+    let fresh = rediscover().map_err(|e| ExecError::Rediscover(format!("{e:#}")))?;
     if let Err(r) = revalidate(p, &fresh) {
         ex.emit(json!({"event": "refused", "digest": digest, "reason": r.to_string()}))?;
         return Err(r.into());
@@ -235,43 +285,103 @@ pub fn execute(p: &Plan, confirmed_digest: &str, ex: &Executor) -> Result<Report
         "steps": list.len(),
         "dry_run": ex.dry_run,
     }))?;
+    let mut report = run_steps("storage", &list, ex)?;
+    report.digest = Some(digest);
+    Ok(report)
+}
+
+fn checks_desc(s: &Step) -> serde_json::Value {
+    json!(
+        s.checks
+            .iter()
+            .map(DeviceCheck::describe)
+            .collect::<Vec<_>>()
+    )
+}
+
+/// Run `steps` in order as one phase (`"storage"`, `"pacstrap"`, ...):
+/// resolve every program and secret first, then for each step verify its
+/// devices, run it, and stop at the first failure (or cancellation) with that
+/// step's recovery note. Every event is one JSON line in the log; secrets
+/// appear only as `<secret:name>`.
+pub fn run_steps(phase: &str, list: &[Step], ex: &Executor) -> Result<Report, ExecError> {
+    ex.require_root()?;
+    ex.emit(json!({
+        "event": "phase",
+        "phase": phase,
+        "steps": list.len(),
+        "dry_run": ex.dry_run,
+    }))?;
 
     if ex.dry_run {
         for (i, s) in list.iter().enumerate() {
             ex.emit(json!({
                 "event": "dry-run",
+                "phase": phase,
                 "index": i,
                 "label": s.label,
                 "argv": argv(s),
                 "stdin": stdin_desc(&s.input),
+                "checks": checks_desc(s),
             }))?;
         }
-        ex.emit(json!({"event": "done", "digest": digest, "dry_run": true}))?;
+        ex.emit(json!({"event": "done", "phase": phase, "dry_run": true}))?;
         return Ok(Report {
-            digest,
+            phase: phase.into(),
+            digest: None,
             steps: list.len(),
             dry_run: true,
         });
     }
 
-    // Resolve every program and check inputs before the first write.
-    let needs_pass = list.iter().any(|s| s.input == StepInput::Passphrase);
-    if needs_pass && ex.passphrase.as_ref().is_none_or(Secret::is_empty) {
-        return Err(ExecError::Prepare(
-            "the plan encrypts the root partition but no passphrase was given".into(),
-        ));
-    }
+    // Resolve every program and secret before the first command.
     let mut cmds = Vec::with_capacity(list.len());
-    for s in &list {
+    for s in list {
         let c = s
-            .to_cmd(ex.resolve, ex.elevation, ex.passphrase.as_ref())
+            .to_cmd(ex.resolve, &ex.secrets)
             .map_err(|e| ExecError::Prepare(format!("{e:#}")))?;
         cmds.push(c);
     }
 
     for (i, (s, cmd)) in list.iter().zip(cmds).enumerate() {
+        let fail = |detail: String| -> Result<Report, ExecError> {
+            ex.emit(json!({
+                "event": "step-failed",
+                "phase": phase,
+                "index": i,
+                "label": s.label,
+                "detail": detail,
+                "recovery": s.recovery,
+            }))?;
+            Err(ExecError::StepFailed {
+                index: i,
+                label: s.label.clone(),
+                detail,
+                recovery: s.recovery.clone(),
+            })
+        };
+        if ex.cancel.is_cancelled() {
+            return fail(format!("cancelled before {} started", s.label));
+        }
+        for c in &s.checks {
+            let verified = (ex.probe)(c, &ex.cancel)
+                .map_err(|e| format!("{} could not be checked: {e:#}", c.path()))
+                .and_then(|probe| verify_device(c, &probe).map_err(|r| r.to_string()));
+            match verified {
+                Ok(()) => ex.emit(json!({
+                    "event": "verified",
+                    "phase": phase,
+                    "index": i,
+                    "check": c.describe(),
+                }))?,
+                Err(detail) => {
+                    return fail(format!("device check failed, step not run: {detail}"));
+                }
+            }
+        }
         ex.emit(json!({
             "event": "step-start",
+            "phase": phase,
             "index": i,
             "label": s.label,
             "argv": argv(s),
@@ -281,6 +391,7 @@ pub fn execute(p: &Plan, confirmed_digest: &str, ex: &Executor) -> Result<Report
         let result = ex.runner.run(s, cmd, &ex.cancel, &mut |stream, line| {
             let r = ex.emit(json!({
                 "event": "output",
+                "phase": phase,
                 "index": i,
                 "stream": match stream { Stream::Stdout => "stdout", Stream::Stderr => "stderr" },
                 "line": line,
@@ -299,31 +410,18 @@ pub fn execute(p: &Plan, confirmed_digest: &str, ex: &Executor) -> Result<Report
                 detail: format!("{e:#}"),
             },
         };
-        if !outcome.success || ex.cancel.is_cancelled() {
-            let detail = if ex.cancel.is_cancelled() {
-                format!("{} was cancelled", s.label)
-            } else {
-                outcome.detail
-            };
-            ex.emit(json!({
-                "event": "step-failed",
-                "index": i,
-                "label": s.label,
-                "detail": detail,
-                "recovery": s.recovery,
-            }))?;
-            return Err(ExecError::StepFailed {
-                index: i,
-                label: s.label.clone(),
-                detail,
-                recovery: s.recovery.clone(),
-            });
+        if ex.cancel.is_cancelled() {
+            return fail(format!("{} was cancelled", s.label));
         }
-        ex.emit(json!({"event": "step-ok", "index": i}))?;
+        if !outcome.success {
+            return fail(outcome.detail);
+        }
+        ex.emit(json!({"event": "step-ok", "phase": phase, "index": i}))?;
     }
-    ex.emit(json!({"event": "done", "digest": digest, "dry_run": false}))?;
+    ex.emit(json!({"event": "done", "phase": phase, "dry_run": false}))?;
     Ok(Report {
-        digest,
+        phase: phase.into(),
+        digest: None,
         steps: list.len(),
         dry_run: false,
     })
@@ -339,6 +437,6 @@ fn stdin_desc(i: &StepInput) -> serde_json::Value {
     match i {
         StepInput::None => serde_json::Value::Null,
         StepInput::Text(t) => json!(t),
-        StepInput::Passphrase => json!("<passphrase>"),
+        StepInput::Secret(name) => json!(format!("<secret:{name}>")),
     }
 }

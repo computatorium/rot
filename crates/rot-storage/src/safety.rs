@@ -1,6 +1,7 @@
 //! Hazard checks shared by every planning mode. Pure.
 
 use crate::discover::Snapshot;
+use crate::inspect::FsState;
 use crate::lsblk::{BlockDev, Disk};
 use crate::refusal::Refusal;
 
@@ -99,6 +100,47 @@ pub fn check_erase_disk(snap: &Snapshot, disk: &Disk) -> Result<(), Refusal> {
         }
     }
     Ok(())
+}
+
+/// A disk Rot writes to (partition table, shrink, ESP files) must not hold an
+/// NTFS file system of a hibernated Windows or with Fast Startup, or a dirty
+/// one, other than partitions the plan erases (`erased`, device paths).
+/// Returns warnings for NTFS file systems that were not inspected.
+pub fn check_ntfs_on_disk(
+    snap: &Snapshot,
+    disk: &Disk,
+    erased: &[&str],
+) -> Result<Vec<String>, Refusal> {
+    let mut warnings = Vec::new();
+    for p in &disk.parts {
+        // Recovery and other system partitions are not inspected and never
+        // hold a hibernated Windows.
+        if p.fstype.as_deref() != Some("ntfs")
+            || erased.contains(&p.path.as_str())
+            || crate::inspect::system_partition(p)
+        {
+            continue;
+        }
+        match snap.inspection.fs.get(&p.path) {
+            Some(FsState::Hibernated) => {
+                return Err(Refusal::WindowsHibernated {
+                    device: p.path.clone(),
+                });
+            }
+            Some(FsState::Dirty(d)) => {
+                return Err(Refusal::DirtyFilesystem {
+                    device: p.path.clone(),
+                    detail: d.clone(),
+                });
+            }
+            Some(_) => {}
+            None => warnings.push(format!(
+                "The NTFS file system on {} was not checked for Windows hibernation or Fast Startup; shut Windows down fully before installing.",
+                p.path
+            )),
+        }
+    }
+    Ok(warnings)
 }
 
 /// A partition that will be mounted (and possibly formatted or shrunk).

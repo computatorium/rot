@@ -2,7 +2,7 @@
 //! used, so that removal touches only resources the receipt names *and*
 //! rediscovery confirms. Contains no secrets.
 
-use std::path::Path;
+use std::path::{Component, Path};
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::discover::{Firmware, Snapshot};
 use crate::plan::{Plan, Role};
 
-pub const RECEIPT_SCHEMA: u32 = 1;
+pub const RECEIPT_SCHEMA: u32 = 2;
 pub const RECEIPT_PATH: &str = "/var/lib/rot/receipt.toml";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,6 +36,8 @@ pub struct Receipt {
     pub packages: Vec<String>,
 }
 
+/// A partition Rot created or used. Every field must match the running
+/// system before the partition counts as Rot's.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReceiptPartition {
@@ -45,6 +47,17 @@ pub struct ReceiptPartition {
     /// encrypted root); absent for a BIOS boot partition.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fstype: Option<String>,
+    /// File system UUID, LUKS UUID or FAT volume id (`ABCD-EF01`) of that signature.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fs_id: Option<String>,
+    /// [`crate::lsblk::Disk::stable_id`] of the disk.
+    pub disk_id: String,
+    /// Partition-table UUID of the disk.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ptuuid: Option<String>,
+    /// Start and size in bytes.
+    pub start: u64,
+    pub size: u64,
     pub created_by_rot: bool,
 }
 
@@ -60,9 +73,38 @@ pub struct ReceiptLuks {
 #[serde(deny_unknown_fields)]
 pub struct ReceiptEsp {
     pub partuuid: String,
-    /// Paths relative to the ESP root that Rot wrote (filled by the bootloader setup).
+    /// Paths relative to the ESP root that Rot wrote (filled by the
+    /// bootloader setup); each must pass [`esp_path_ok`].
     #[serde(default)]
     pub paths_written: Vec<String>,
+}
+
+/// A path Rot may record as written on an ESP: relative, plain components
+/// only, and under `EFI/rot/` or a `loader/entries/rot*` entry.
+pub fn esp_path_ok(path: &str) -> bool {
+    if path.is_empty() || path.contains(['\\', '\0']) {
+        return false;
+    }
+    let mut parts = Vec::new();
+    for c in Path::new(path).components() {
+        match c {
+            Component::Normal(n) => match n.to_str() {
+                Some(s) => parts.push(s),
+                None => return false,
+            },
+            _ => return false,
+        }
+    }
+    // `Path::components` drops `.` and repeated or trailing slashes; require
+    // the text to be exactly the normal components joined.
+    if parts.join("/") != path {
+        return false;
+    }
+    match parts.as_slice() {
+        ["EFI", "rot", _, ..] => true,
+        ["loader", "entries", name] => name.starts_with("rot"),
+        _ => false,
+    }
 }
 
 impl Receipt {
@@ -82,6 +124,11 @@ impl Receipt {
                     partuuid: v.partuuid.clone(),
                     role: v.role,
                     fstype: v.fstype.clone(),
+                    fs_id: v.fs_id.clone(),
+                    disk_id: v.disk_id.clone(),
+                    ptuuid: v.disk_ptuuid.clone(),
+                    start: v.start,
+                    size: v.bytes,
                     created_by_rot: v.created,
                 })
                 .collect(),
@@ -100,18 +147,32 @@ impl Receipt {
         }
     }
 
+    /// Schema and recorded ESP paths are valid.
+    pub fn validate(&self) -> Result<()> {
+        if self.schema != RECEIPT_SCHEMA {
+            bail!(
+                "receipt schema {} is not supported (expected {RECEIPT_SCHEMA})",
+                self.schema
+            );
+        }
+        if let Some(esp) = &self.esp
+            && let Some(bad) = esp.paths_written.iter().find(|p| !esp_path_ok(p))
+        {
+            bail!(
+                "the receipt names {bad:?} as written on the EFI system partition; only relative paths under EFI/rot/ or loader/entries/rot* are accepted"
+            );
+        }
+        Ok(())
+    }
+
     pub fn to_toml(&self) -> Result<String> {
+        self.validate()?;
         toml::to_string_pretty(self).context("serializing the receipt")
     }
 
     pub fn from_toml(text: &str) -> Result<Receipt> {
         let r: Receipt = toml::from_str(text).context("parsing the receipt")?;
-        if r.schema != RECEIPT_SCHEMA {
-            bail!(
-                "receipt schema {} is not supported (expected {RECEIPT_SCHEMA})",
-                r.schema
-            );
-        }
+        r.validate()?;
         Ok(r)
     }
 
@@ -145,18 +206,36 @@ pub enum OwnedResource {
     },
 }
 
+fn ieq(a: Option<&str>, b: Option<&str>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
 /// Only resources the receipt names AND rediscovery confirms: a partition
-/// counts when a partition with the same PARTUUID exists and reports the same
-/// file-system signature. ESP paths count only if their ESP is confirmed.
-/// Subvolumes, boot entries and packages are not confirmable from a snapshot
-/// and are never returned.
+/// counts when exactly one device carries its PARTUUID and that partition
+/// matches every recorded field (disk identity and partition-table UUID,
+/// start, size, signature and its UUID). ESP paths count only if their ESP is
+/// confirmed and each path is valid. Subvolumes, boot entries and packages
+/// are not confirmable from a snapshot and are never returned.
 pub fn ownership_check(receipt: &Receipt, snap: &Snapshot) -> Vec<OwnedResource> {
     let mut out = Vec::new();
     for rp in &receipt.partitions {
-        let Some((_, p)) = snap.storage.by_partuuid(&rp.partuuid) else {
+        if snap.storage.partuuid_devices(&rp.partuuid).len() != 1 {
+            continue;
+        }
+        let Some((disk, p)) = snap.storage.by_partuuid(&rp.partuuid) else {
             continue;
         };
-        if p.fstype != rp.fstype {
+        let matches = disk.stable_id() == rp.disk_id
+            && ieq(disk.dev.ptuuid.as_deref(), rp.ptuuid.as_deref())
+            && p.start512.and_then(|s| s.checked_mul(512)) == Some(rp.start)
+            && p.size == rp.size
+            && p.fstype == rp.fstype
+            && ieq(p.uuid.as_deref(), rp.fs_id.as_deref());
+        if !matches {
             continue;
         }
         out.push(OwnedResource::Partition {
@@ -172,10 +251,16 @@ pub fn ownership_check(receipt: &Receipt, snap: &Snapshot) -> Vec<OwnedResource>
             matches!(r, OwnedResource::Partition { partuuid, role: Role::Esp, .. }
                 if partuuid.eq_ignore_ascii_case(&esp.partuuid))
         });
-        if confirmed && !esp.paths_written.is_empty() {
+        let paths: Vec<String> = esp
+            .paths_written
+            .iter()
+            .filter(|p| esp_path_ok(p))
+            .cloned()
+            .collect();
+        if confirmed && !paths.is_empty() {
             out.push(OwnedResource::EspPaths {
                 partuuid: esp.partuuid.clone(),
-                paths: esp.paths_written.clone(),
+                paths,
             });
         }
     }
