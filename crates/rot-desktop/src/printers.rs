@@ -1,0 +1,177 @@
+use rot_sys::process::{run_elevated, run_tool};
+
+pub const TEST_PAGE: &str = "/usr/share/cups/data/testprint";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Printer {
+    pub name: String,
+    pub state: String,
+    pub enabled: bool,
+    pub default: bool,
+    pub uri: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Job {
+    pub id: String,
+    pub user: String,
+    pub bytes: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Found {
+    pub label: String,
+    pub uri: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Overview {
+    pub printers: Vec<Printer>,
+    pub jobs: Vec<Job>,
+}
+
+pub fn installed() -> bool {
+    rot_sys::tools::find("lpstat").is_some() && rot_sys::tools::find("lpadmin").is_some()
+}
+
+fn sentence(rest: &str) -> String {
+    rest.split_once('.')
+        .map_or(rest, |(first, _)| first)
+        .trim()
+        .to_string()
+}
+
+pub fn parse_printers(lpstat_p: &str, lpstat_d: &str, lpstat_v: &str) -> Vec<Printer> {
+    let default = lpstat_d
+        .lines()
+        .find_map(|l| l.strip_prefix("system default destination:"))
+        .map(|n| n.trim().to_string());
+    let uri_of = |name: &str| {
+        lpstat_v
+            .lines()
+            .find_map(|l| {
+                let (head, uri) = l.split_once(": ")?;
+                (head.strip_prefix("device for ")? == name).then(|| uri.trim().to_string())
+            })
+            .unwrap_or_default()
+    };
+    lpstat_p
+        .lines()
+        .filter_map(|l| {
+            let rest = l.strip_prefix("printer ")?;
+            let (name, state) = rest.split_once(' ')?;
+            let state = state.strip_prefix("is ").unwrap_or(state);
+            Some(Printer {
+                name: name.to_string(),
+                enabled: !state.contains("disabled"),
+                state: sentence(state),
+                default: default.as_deref() == Some(name),
+                uri: uri_of(name),
+            })
+        })
+        .collect()
+}
+
+pub fn parse_jobs(lpstat_o: &str) -> Vec<Job> {
+    lpstat_o
+        .lines()
+        .filter_map(|l| {
+            let mut w = l.split_whitespace();
+            let id = w.next()?.to_string();
+            id.rsplit_once('-')?.1.parse::<u32>().ok()?;
+            Some(Job {
+                id,
+                user: w.next()?.to_string(),
+                bytes: w.next()?.parse().unwrap_or(0),
+            })
+        })
+        .collect()
+}
+
+pub fn overview() -> Result<Overview, String> {
+    let printers = run_tool("lpstat", &["-p"]).unwrap_or_default();
+    let default = run_tool("lpstat", &["-d"]).unwrap_or_default();
+    let devices = run_tool("lpstat", &["-v"]).unwrap_or_default();
+    if printers.is_empty() && !installed() {
+        return Err("CUPS is not installed.".into());
+    }
+    Ok(Overview {
+        printers: parse_printers(&printers, &default, &devices),
+        jobs: parse_jobs(&run_tool("lpstat", &["-o"]).unwrap_or_default()),
+    })
+}
+
+pub fn queue_name(label: &str) -> String {
+    let name: String = label
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    name.trim_matches('_').chars().take(60).collect()
+}
+
+pub fn parse_found(lpinfo_v: &str, known: &[Printer]) -> Vec<Found> {
+    lpinfo_v
+        .lines()
+        .filter_map(|l| {
+            let uri = l.strip_prefix("network ")?.trim();
+            let rest = ["dnssd://", "ipp://", "ipps://"]
+                .iter()
+                .find_map(|p| uri.strip_prefix(p))?;
+            if known.iter().any(|k| k.uri == uri) {
+                return None;
+            }
+            let host = rest.split(['/', '?']).next().unwrap_or(rest);
+            let label = host.split("._").next().unwrap_or(host);
+            let label = String::from_utf8_lossy(&crate::percent_decode_bytes(label)).into_owned();
+            Some(Found {
+                label,
+                uri: uri.to_string(),
+            })
+        })
+        .collect()
+}
+
+pub fn discover(known: &[Printer]) -> Result<Vec<Found>, String> {
+    let out = run_elevated("lpinfo", &["--include-schemes", "dnssd,ipp,ipps", "-v"])?;
+    Ok(parse_found(&out, known))
+}
+
+pub fn add(label: &str, uri: &str) -> Result<(), String> {
+    let name = queue_name(label);
+    if name.is_empty() || uri.starts_with('-') {
+        return Err(format!("{label:?} cannot be used as a printer name"));
+    }
+    run_elevated(
+        "lpadmin",
+        &["-p", &name, "-E", "-v", uri, "-m", "everywhere"],
+    )
+    .map(|_| ())
+}
+
+pub fn remove(name: &str) -> Result<(), String> {
+    safe(name)?;
+    run_elevated("lpadmin", &["-x", name]).map(|_| ())
+}
+
+pub fn set_default(name: &str) -> Result<(), String> {
+    safe(name)?;
+    run_tool("lpoptions", &["-d", name]).map(|_| ())
+}
+
+pub fn test_page(name: &str) -> Result<(), String> {
+    safe(name)?;
+    run_tool("lp", &["-d", name, TEST_PAGE]).map(|_| ())
+}
+
+pub fn cancel(job: &str) -> Result<(), String> {
+    safe(job)?;
+    run_tool("cancel", &[job]).map(|_| ())
+}
+
+fn safe(name: &str) -> Result<(), String> {
+    if name.is_empty() || name.starts_with('-') || name.chars().any(char::is_whitespace) {
+        Err(format!("{name:?} is not a printer or job name"))
+    } else {
+        Ok(())
+    }
+}

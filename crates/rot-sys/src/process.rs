@@ -565,3 +565,34 @@ pub fn reap_exited() -> Vec<u32> {
     }
     out
 }
+
+fn finish(tool: &str, done: Result<Finished>) -> Result<String, String> {
+    let done = done.map_err(|e| format!("{tool}: {e:#}"))?;
+    if done.success() {
+        Ok(done.stdout_str())
+    } else {
+        Err(done.describe_failure(tool))
+    }
+}
+
+pub fn run_tool(tool: &str, args: &[&str]) -> Result<String, String> {
+    let cmd = Cmd::tool(tool).map_err(|e| format!("{tool}: {e:#}"))?;
+    finish(
+        tool,
+        cmd.env("LC_ALL", "C")
+            .args(args)
+            .capture(&CancelToken::new()),
+    )
+}
+
+pub fn run_elevated(tool: &str, args: &[&str]) -> Result<String, String> {
+    let pkexec = Cmd::tool("pkexec")
+        .map_err(|_| format!("{tool} needs administrator rights and pkexec (polkit) is missing"))?;
+    let program = Cmd::tool(tool).map_err(|e| format!("{tool}: {e:#}"))?;
+    let cmd = pkexec
+        .arg("env")
+        .arg("LC_ALL=C")
+        .arg(program.program())
+        .args(args);
+    finish(tool, cmd.capture(&CancelToken::new()))
+}

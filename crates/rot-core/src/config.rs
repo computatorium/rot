@@ -20,6 +20,15 @@ pub struct Config {
     pub desktop: DesktopConfig,
 
     pub backup: crate::backup::BackupConfig,
+    pub privacy: PrivacyConfig,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct PrivacyConfig {
+    pub recent_days: u32,
+    pub trash_days: u32,
+    pub temp_days: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
