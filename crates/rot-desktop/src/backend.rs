@@ -11,7 +11,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rot_sys::cancel::CancelToken;
-use rot_sys::process::Cmd;
+use rot_sys::process::{Cmd, Stream};
 
 /// Capped exponential delay between attempts: 1 s, 2 s, 4 s … 30 s.
 #[derive(Clone, Debug)]
@@ -132,12 +132,8 @@ pub fn supervise_pactl(
                 .arg("subscribe");
             let started = Instant::now();
             let mut seen = false;
-            let r = cmd.stream(&CancelToken::new(), |_, line| {
-                if !seen {
-                    seen = true;
-                    rep.up();
-                }
-                if relevant(line) {
+            let r = cmd.stream(&CancelToken::new(), |stream, line| {
+                if heard(stream, &mut seen, rep) && relevant(line) {
                     let _ = kick();
                 }
             });
@@ -152,9 +148,36 @@ pub fn supervise_pactl(
     );
 }
 
+/// A line of `pactl subscribe`. Only standard output proves the sound
+/// server answered: a failure to connect is one line on standard error, and
+/// counting it would call the backend up (resetting the backoff) on every
+/// retry. Marks the backend up on the first event; false for error output.
+fn heard(stream: Stream, seen: &mut bool, rep: &mut Reporter) -> bool {
+    if stream != Stream::Stdout {
+        return false;
+    }
+    if !*seen {
+        *seen = true;
+        rep.up();
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_standard_output_marks_pactl_up() {
+        let mut rep = Reporter::new("t", "x");
+        let mut seen = false;
+        rep.down("down");
+        assert!(!heard(Stream::Stderr, &mut seen, &mut rep));
+        assert!(!seen);
+        assert_eq!(rep.up, Some(false));
+        assert!(heard(Stream::Stdout, &mut seen, &mut rep));
+        assert_eq!(rep.up, Some(true));
+    }
 
     #[test]
     fn backoff_doubles_to_a_cap_and_resets() {
