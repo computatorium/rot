@@ -78,6 +78,7 @@ pub fn bind_commands(ui: &mut Ui, schema: &Schema, keys: &KeyMap) -> Vec<Diagnos
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Argv {
     pub preferences: Option<Option<String>>,
+    pub version: bool,
     pub rest: Vec<OsString>,
 }
 
@@ -95,7 +96,9 @@ pub fn argv(args: impl IntoIterator<Item = OsString>) -> Argv {
     let mut it = args.into_iter().peekable();
     while let Some(a) = it.next() {
         let text = a.to_str();
-        if text == Some("--preferences") {
+        if text == Some("--version") {
+            out.version = true;
+        } else if text == Some("--preferences") {
             let key = it.next_if(|n| n.to_str().is_some_and(|n| !n.starts_with('-')));
             out.preferences = Some(key.and_then(|k| k.into_string().ok()));
         } else if let Some(k) = text.and_then(|t| t.strip_prefix("--preferences=")) {
