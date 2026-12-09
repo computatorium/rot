@@ -375,6 +375,9 @@ impl Theme {
 }
 
 /// Built-in tokens: the compiled-in `rot` palette in dark mode.
+// The palette is compiled in and covered by `builtin_palette_resolves`
+// below: a failure here is a build defect, not a runtime condition.
+#[allow(clippy::expect_used)]
 pub fn builtin_tokens() -> Tokens {
     let p = Palette::from_toml(BUILTIN_PALETTE).expect("built-in palette parses");
     Tokens::resolve_auto(&p, true, &Overrides::default()).expect("built-in palette resolves")
@@ -445,4 +448,13 @@ const TOOLTIP_DELAY_STEPS: u32 = 6;
 /// tooltips are not animation, only waiting).
 pub fn tooltip_delay_ms(t: &Tokens) -> u32 {
     u32::from(t.motion.duration_ms).max(1) * TOOLTIP_DELAY_STEPS
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn builtin_palette_resolves() {
+        let t = super::builtin_tokens();
+        assert_eq!(t.palette_id, "rot");
+    }
 }

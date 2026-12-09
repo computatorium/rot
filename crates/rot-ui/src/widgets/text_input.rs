@@ -357,7 +357,9 @@ impl Widget for TextInput {
         let s = cx.scale;
         let pad = look.pad_x;
         let inner_w = (cx.bounds.w() - 2.0 * pad - self.reserve_right).max(0.0);
-        let l = self.layout.as_ref().expect("laid out");
+        let Some(l) = self.layout.as_ref() else {
+            return;
+        };
         // Keep the caret visible.
         let disp_caret = self.edit.caret()
             + self
@@ -385,8 +387,9 @@ impl Widget for TextInput {
         let text_clip = clip.intersect(&text_px);
         cx.painter.set_clip(text_clip);
         if self.edit.text().is_empty() && self.preedit.is_none() {
-            let ph = self.ph_layout.as_ref().expect("laid out");
-            cx.painter.text(cx.text, ph, pxo, pyo, look.muted);
+            if let Some(ph) = self.ph_layout.as_ref() {
+                cx.painter.text(cx.text, ph, pxo, pyo, look.muted);
+            }
         } else {
             cx.painter.text(cx.text, l, pxo, pyo, look.fg);
             // Selection: monochrome inversion — fill, then the same text in

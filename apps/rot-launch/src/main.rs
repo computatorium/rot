@@ -86,9 +86,8 @@ fn main() {
     }
 }
 
-// ROT-GAP(launch-icons-actions): no application icons (needs the icon theme
-// lookup + SVG/PNG decoding shared with rot-ui toolbars) and no desktop
-// actions (`[Desktop Action …]` groups).
+// ROT-GAP(launch-icons-actions): no desktop actions (`[Desktop Action …]`
+// groups) are offered; entries show their icons.
 /// One choice: shown text, secondary text, what to do when chosen.
 struct Item {
     name: String,
@@ -116,7 +115,7 @@ impl Launcher {
     fn filter(&mut self, ui: &mut Ui) {
         let q = ui
             .get(self.input)
-            .map(|t| t.text().to_string())
+            .map(|t| t.value().to_string())
             .unwrap_or_default();
         self.shown = if q.trim().is_empty() {
             let mut v: Vec<usize> = (0..self.cands.len()).collect();
@@ -133,20 +132,21 @@ impl Launcher {
             .iter()
             .map(|i| {
                 let it = &self.items[*i];
-                let r = ListRow::new(it.name.clone());
-                match &it.detail {
-                    Some(d) => r.detail(d.clone()),
-                    None => r,
+                let mut r = ListRow::new(it.name.clone());
+                if let Some(d) = &it.detail {
+                    r = r.detail(d.clone());
                 }
+                if let Some(icon) = it.entry.as_ref().and_then(|e| e.icon.clone()) {
+                    r = r.icon(icon);
+                }
+                r
             })
             .collect();
-        if let Some(l) = ui.get_mut(self.list) {
-            l.set_rows(rows);
-        }
+        ui.update(self.list, |l| l.set_rows(rows));
     }
 
     fn choose(&mut self, ui: &mut Ui, row: Option<usize>) {
-        let row = row.or_else(|| ui.get(self.list).and_then(List::selected));
+        let row = row.or_else(|| ui.get(self.list).and_then(List::value));
         if let Some(i) = row.and_then(|r| self.shown.get(r)) {
             *self.outcome.borrow_mut() = Outcome::Chosen(*i);
             ui.quit();
@@ -176,16 +176,18 @@ impl App for Launcher {
             }
             _ => return false,
         };
-        if let Some(l) = ui.get_mut(self.list) {
+        ui.update(self.list, |l| {
             let n = l.len() as isize;
+            let before = l.value();
             if n > 0 && k.key == Key::Tab {
                 // Tab wraps around; arrows stop at the ends.
-                let cur = l.selected().unwrap_or(0) as isize;
-                l.select(Some(((cur + delta).rem_euclid(n)) as usize));
+                let cur = before.unwrap_or(0) as isize;
+                l.set_value(Some(((cur + delta).rem_euclid(n)) as usize));
             } else {
                 l.move_selection(delta);
             }
-        }
+            l.value() != before
+        });
         true
     }
 
@@ -202,10 +204,12 @@ impl App for Launcher {
 
 fn run(args: Args) -> Result<i32> {
     let t0 = Instant::now();
-    let cfg = config::load().unwrap_or_else(|e| {
-        eprintln!("rot-launch: launch.toml: {e:#}; using the defaults");
-        config::Config::default()
-    });
+    // An invalid launch.toml: start with the defaults and say why (the
+    // launcher has no status bar, so as a notification).
+    let (cfg, problem) = rot_ui::load_config(config::load, None);
+    if let Some(p) = problem {
+        rot_desktop::notify::problem("rot-launch", "launch.toml is invalid; using the defaults", &p);
+    }
     let rows = args.rows.unwrap_or(cfg.launcher.rows);
     let hist_path = history::path().ok();
     let t_cfg = t0.elapsed();
@@ -255,6 +259,7 @@ fn run(args: Args) -> Result<i32> {
     });
 
     let tokens = rot_ui::theme::load_tokens_or_builtin();
+    rot_ui::set_icon_resolver(|name, px| rot_desktop::icons::lookup(name, px, 1));
     let mut ui = Ui::new(&tokens);
     let t_ui = t0.elapsed();
     let (items, hist) = scan
@@ -417,7 +422,7 @@ impl App for TrackText {
         if matches!(e, Event::Changed(_) | Event::Submitted(_)) {
             *self.typed.borrow_mut() = ui
                 .get(self.inner.input)
-                .map(|t| t.text().to_string())
+                .map(|t| t.value().to_string())
                 .unwrap_or_default();
         }
         // Enter on an empty match list: the dmenu caller gets the text.

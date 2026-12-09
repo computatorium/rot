@@ -83,7 +83,9 @@ impl Widget for Checkbox {
             }
         }
         self.text(cx.text, cx.theme, cx.scale);
-        let l = self.cache.as_ref().expect("laid out");
+        let Some(l) = self.cache.as_ref() else {
+            return;
+        };
         let pad = bs + crate::geom::px(look.pad_x, cx.scale);
         let (x, y) = text_origin(cx.px, pad, l, cx.scale);
         // The focus ring is drawn around the box (control_frame), the

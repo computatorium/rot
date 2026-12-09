@@ -104,7 +104,9 @@ impl Widget for Switch {
                 .frame(track.inset(bw), cx.line(m.border), look.focus);
         }
         self.text(cx.text, cx.theme, s);
-        let l = self.cache.as_ref().expect("laid out");
+        let Some(l) = self.cache.as_ref() else {
+            return;
+        };
         let (x, y) = text_origin(cx.px, tw + px(look.pad_x, s), l, s);
         cx.painter.text(cx.text, l, x, y, look.fg);
     }

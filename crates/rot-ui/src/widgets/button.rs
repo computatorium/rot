@@ -68,7 +68,9 @@ impl Widget for Button {
         }
         control_frame(cx, &look, cx.px, pressed);
         self.text(cx.text, cx.theme, &look, cx.scale);
-        let l = self.cache.as_ref().expect("laid out");
+        let Some(l) = self.cache.as_ref() else {
+            return;
+        };
         let tw = (l.width() * cx.scale).round() as i32;
         let pad = ((cx.px.w() - tw) / 2).max(0);
         let (x, mut y) = text_origin(cx.px, pad, l, cx.scale);

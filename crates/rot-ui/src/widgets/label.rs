@@ -71,12 +71,14 @@ impl Label {
         } else {
             None
         };
-        let stale = !matches!(&self.cache, Some((l, cw)) if *cw == w && l.scale() == scale);
-        if stale {
-            let st = theme.text_style(look).with_align(self.align);
-            self.cache = Some((ts.layout(&self.text, &st, w, scale), w));
-        }
-        &self.cache.as_ref().expect("just built").0
+        let fresh = match self.cache.take() {
+            Some(c) if c.1 == w && c.0.scale() == scale => c,
+            _ => {
+                let st = theme.text_style(look).with_align(self.align);
+                (ts.layout(&self.text, &st, w, scale), w)
+            }
+        };
+        &self.cache.insert(fresh).0
     }
 }
 

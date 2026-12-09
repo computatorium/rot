@@ -197,6 +197,21 @@ pub(crate) fn bar_with_text(
     cx.painter.set_clip(clip);
 }
 
+/// The layout cached in `slot` if it is for `text` at scale `s`, else a
+/// fresh one from `make` (kept for the next call).
+pub(crate) fn keyed_layout<'c>(
+    slot: &'c mut Option<(String, f32, TextLayout)>,
+    text: &str,
+    s: f32,
+    make: impl FnOnce() -> TextLayout,
+) -> &'c TextLayout {
+    let fresh = match slot.take() {
+        Some(c) if c.0 == text && c.1 == s => c,
+        _ => (text.to_string(), s, make()),
+    };
+    &slot.insert(fresh).2
+}
+
 /// A cached single-line text layout, rebuilt when the text or scale
 /// changes (theme changes call `invalidate`, which clears it).
 #[derive(Default)]
@@ -211,12 +226,14 @@ impl TextCache {
         text: &str,
         scale: f32,
     ) -> &TextLayout {
-        let stale = !matches!(&self.0, Some((t, l)) if t == text && l.scale() == scale);
-        if stale {
-            let l = ts.layout(text, &theme.text_style(look), None, scale);
-            self.0 = Some((text.to_string(), l));
-        }
-        &self.0.as_ref().expect("just built").1
+        let fresh = match self.0.take() {
+            Some(c) if c.0 == text && c.1.scale() == scale => c,
+            _ => (
+                text.to_string(),
+                ts.layout(text, &theme.text_style(look), None, scale),
+            ),
+        };
+        &self.0.insert(fresh).1
     }
     pub(crate) fn clear(&mut self) {
         self.0 = None;

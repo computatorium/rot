@@ -226,15 +226,10 @@ impl Widget for Slider {
         }
         if self.show_value {
             let text = self.fmt(self.value);
-            if self
-                .label
-                .as_ref()
-                .is_none_or(|(t, sc, _)| *t != text || *sc != s)
-            {
-                let st = cx.theme.text_style(&look);
-                self.label = Some((text.clone(), s, cx.text.layout(&text, &st, None, s)));
-            }
-            let l = &self.label.as_ref().expect("set above").2;
+            let st = cx.theme.text_style(&look);
+            let l = super::keyed_layout(&mut self.label, &text, s, || {
+                cx.text.layout(&text, &st, None, s)
+            });
             let full = snap(cx.bounds, s);
             let w = (l.width() * s).round() as i32;
             let (_, y) = text_origin(full, 0, l, s);

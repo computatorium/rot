@@ -1362,8 +1362,9 @@ impl Ui {
                 } else if b.y1 > inner.y1 {
                     s += b.y1 - inner.y1;
                 }
-                if s != pn.scroll {
-                    let pn = self.node_mut(pid).expect("exists");
+                if s != pn.scroll
+                    && let Some(pn) = self.node_mut(pid)
+                {
                     pn.scroll = s.max(0.0);
                     self.needs_layout = true;
                 }

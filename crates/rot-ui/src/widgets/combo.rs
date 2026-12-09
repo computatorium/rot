@@ -246,15 +246,10 @@ impl Widget for ComboBox {
         }
         let inner = control_frame(cx, &look, cx.px, self.open);
         let text = self.value_text().unwrap_or("").to_string();
-        if self
-            .cache
-            .as_ref()
-            .is_none_or(|(t, sc, _)| *t != text || *sc != s)
-        {
-            let st = cx.theme.text_style(&look);
-            self.cache = Some((text.clone(), s, cx.text.layout(&text, &st, None, s)));
-        }
-        let l = &self.cache.as_ref().expect("set above").2;
+        let st = cx.theme.text_style(&look);
+        let l = super::keyed_layout(&mut self.cache, &text, s, || {
+            cx.text.layout(&text, &st, None, s)
+        });
         let arrow_w = crate::geom::px(cx.theme.metrics.control_h * 0.5, s);
         let (tx, ty) = text_origin(inner, crate::geom::px(look.pad_x, s), l, s);
         let clip = cx.painter.clip();

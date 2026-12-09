@@ -38,7 +38,9 @@ impl Widget for TooltipPanel {
     fn measure(&mut self, cx: &mut Cx<'_>, _max_w: Option<f32>) -> (f32, f32) {
         self.layout(cx.text, cx.theme, cx.scale);
         let look = cx.look(&cx.theme.tooltip);
-        let l = self.cache.as_ref().expect("laid out");
+        let Some(l) = self.cache.as_ref() else {
+            return (0.0, 0.0);
+        };
         let b = cx.theme.metrics.border;
         (
             l.width().ceil() + 2.0 * look.pad_x + 2.0 * b,
@@ -54,7 +56,9 @@ impl Widget for TooltipPanel {
         let bw = cx.line(cx.theme.metrics.border);
         cx.painter.frame(cx.px, bw, look.border);
         self.layout(cx.text, cx.theme, cx.scale);
-        let l = self.cache.as_ref().expect("laid out");
+        let Some(l) = self.cache.as_ref() else {
+            return;
+        };
         let (x, y) = text_origin(cx.px, bw + px(look.pad_x, cx.scale), l, cx.scale);
         cx.painter.text(cx.text, l, x, y, look.fg);
     }
