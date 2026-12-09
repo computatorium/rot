@@ -238,7 +238,7 @@ fn render(
         What::Window(id) => {
             let scale = window_scale(c, *id);
             crate::render::window_capture_elements(c, r, *id, scale, &mut elements);
-            ([0.0, 0.0, 0.0, 0.0], scale, Transform::Normal)
+            (crate::theme::CLEAR, scale, Transform::Normal)
         }
     };
     let size: Size<i32, Physical> = (t.full.w, t.full.h).into();

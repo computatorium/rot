@@ -4,6 +4,9 @@ use rot_theme::{Rgba, Tokens};
 
 pub type Color = [f32; 4];
 
+pub const BLANK: Color = [0.0, 0.0, 0.0, 1.0];
+pub const CLEAR: Color = [0.0, 0.0, 0.0, 0.0];
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Colors {
     pub background: Color,
