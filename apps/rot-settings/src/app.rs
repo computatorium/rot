@@ -2,19 +2,31 @@
 //! Everything shown comes from [`crate::model`]; this file only turns items
 //! into widgets and widget events into writes.
 
-use anyhow::{Result, anyhow};
-use rot_ui::{
-    Align, App, Button, ButtonRole, ComboBox, Container, Cx, DialogBody, DialogButton, DialogSpec,
-    Event, Id, Input, Key, Label, Layout, List, ListRow, LookOverride, Menu, MenuBar, MenuItem,
-    Message, PaintCx, RadioGroup, Request, Scope, Separator, Space, SpinBox, Switch, TextInput, Ui,
-    Waker, Widget, WidgetId,
-};
+use std::sync::mpsc;
+use std::time::Duration;
 
+use anyhow::{Result, anyhow};
+use rot_sys::secret::Secret;
+use rot_ui::{
+    Align, App, Button, ButtonRole, ComboBox, Container, Cx, DialogBody, DialogButton, DialogId,
+    DialogSpec, Event, Id, Input, Key, Label, Layout, List, ListRow, LookOverride, MESSAGE_CONFIRM,
+    Menu, MenuBar, MenuItem, Message, MessageDialog, PaintCx, RadioGroup, Request, Scope,
+    Separator, Space, SpinBox, Switch, TextInput, Ui, Waker, Widget, WidgetId,
+};
+use smithay_client_toolkit::reexports::calloop::channel::Sender as LoopSender;
+
+use crate::backends::outputs::Cmd as OutCmd;
+use crate::backends::{audio, mime, nm, outputs, power};
 use crate::debounce::{self, Debounce};
+use crate::live::{Feed, Op, Update};
 use crate::model::{self, Action, Control, Item, Kind, Page, State, Toggle};
 use crate::pages::about::About;
+use crate::pages::displays::{self, Applied, DisplayState, KEEP_SECONDS, Reverter};
 use crate::pages::updates::{NewsItem, Pending};
-use crate::pages::{self, Data, about, appearance, updates};
+use crate::pages::{
+    self, Data, about, appearance, defaults, network, power as power_page, sound, updates,
+};
+use crate::password;
 use crate::store::{self, Env, Layers, Target};
 use crate::sys::{self, TimerState};
 
@@ -50,6 +62,8 @@ enum Ctl {
     Switch(Id<Switch>),
     Text(Id<TextInput>),
     Button(Id<Button>),
+    /// A button and an optional second one.
+    Do(Id<Button>, Option<Id<Button>>),
     Rows {
         filter: Option<Id<TextInput>>,
         list: Option<Id<List>>,
@@ -66,6 +80,7 @@ impl Ctl {
             Ctl::Switch(i) => i.id() == w,
             Ctl::Text(i) => i.id() == w,
             Ctl::Button(i) => i.id() == w,
+            Ctl::Do(a, b) => a.id() == w || b.is_some_and(|b| b.id() == w),
             Ctl::Rows { filter, .. } => filter.is_some_and(|f| f.id() == w),
             Ctl::Static => false,
         }
@@ -90,6 +105,36 @@ fn after_write(env: &Env, target: Target) -> Result<(), String> {
             None => Ok(()),
         },
     }
+}
+
+/// What runs a live control's action, so tests can leave the system alone.
+type Act = fn(&Op, Option<&Secret>) -> Result<(), String>;
+
+/// Run one action on whoever owns it.
+fn act(op: &Op, secret: Option<&Secret>) -> Result<(), String> {
+    match op {
+        Op::AudioDefault { .. } | Op::AudioVolume { .. } | Op::AudioMute { .. } => audio::act(op),
+        Op::Profile(_) => power::act(op),
+        Op::MimeDefault { .. } => mime::act(op),
+        _ => nm::act(op, secret),
+    }
+}
+
+/// The Wi-Fi password dialog that is open.
+struct PasswordAsk {
+    dialog: DialogId,
+    op: Op,
+    shared: password::Shared,
+}
+
+/// Backends started by opening their page, and the way back to them.
+#[derive(Default)]
+struct Started {
+    audio: Option<mpsc::Sender<()>>,
+    net: bool,
+    power: bool,
+    mime: bool,
+    outputs: Option<LoopSender<OutCmd>>,
 }
 
 /// A slow thing that runs on a worker thread; the control that started it
@@ -127,6 +172,12 @@ enum Msg {
         state: Result<TimerState, String>,
     },
     Opened(Result<(), String>),
+    /// From a backend thread of a live page.
+    Live(Update),
+    /// The time to keep new display settings ran out.
+    KeepTimeout {
+        token: u64,
+    },
 }
 
 fn job_of(kind: &Kind) -> Option<Job> {
@@ -170,6 +221,12 @@ pub struct Settings {
     reapply: Vec<Target>,
     /// Quit was requested while work was in flight.
     quitting: bool,
+    act: Act,
+    started: Started,
+    reverter: Reverter,
+    /// The "Keep these settings?" dialog and the apply it belongs to.
+    keep: Option<(DialogId, u64)>,
+    ask: Option<PasswordAsk>,
 }
 
 fn one_line(s: &str) -> String {
@@ -280,6 +337,11 @@ impl Settings {
             applying: Vec::new(),
             reapply: Vec::new(),
             quitting: false,
+            act,
+            started: Started::default(),
+            reverter: Reverter::default(),
+            keep: None,
+            ask: None,
         };
         let problem = s.reload_layers();
         if let Some(l) = ui.get_mut(sidebar) {
@@ -353,6 +415,40 @@ impl Settings {
         match self.pages[self.current].id {
             updates::ID if self.data.updates.is_none() => self.start_updates(ui),
             about::ID if self.data.about.is_none() => self.start_about(ui),
+            id => self.start_backend(id),
+        }
+    }
+
+    /// Start the backend of a live page the first time it is shown. Without
+    /// a loop (tests) nothing starts.
+    fn start_backend(&mut self, page: &str) {
+        let Some(w) = self.waker.clone() else { return };
+        match page {
+            sound::ID if self.started.audio.is_none() => {
+                self.started.audio = Some(audio::spawn(w));
+            }
+            network::ID if !self.started.net => {
+                self.started.net = true;
+                nm::spawn(w);
+            }
+            power_page::ID if !self.started.power => {
+                self.started.power = true;
+                power::spawn(w);
+            }
+            displays::ID if self.started.outputs.is_none() => {
+                self.started.outputs = outputs::spawn(w);
+                if self.started.outputs.is_none() {
+                    self.data.displays = Feed::Down("Cannot start the output thread.".into());
+                    self.pages = pages::build_all(&self.env, &self.data);
+                    self.shown.clear();
+                }
+            }
+            defaults::ID if !self.started.mime => {
+                self.started.mime = true;
+                std::thread::spawn(move || {
+                    w.send(Update::Mime(mime::read_state()));
+                });
+            }
             _ => {}
         }
     }
@@ -364,7 +460,7 @@ impl Settings {
     }
 
     fn idle(&self) -> bool {
-        self.jobs.is_empty() && self.applying.is_empty()
+        self.jobs.is_empty() && self.applying.is_empty() && !self.reverter.busy()
     }
 
     /// Run `work` on a worker thread and deliver its message to `handle`.
@@ -484,6 +580,8 @@ impl Settings {
                     self.say(ui, &e, true);
                 }
             }
+            Msg::Live(u) => self.live(ui, u),
+            Msg::KeepTimeout { token } => self.revert_displays(ui, token),
         }
         if self.quitting && self.idle() {
             ui.quit();
@@ -500,6 +598,10 @@ impl Settings {
     /// Quit once nothing is in flight; a second request quits at once.
     fn request_quit(&mut self, ui: &mut Ui) {
         self.flush_pending(ui);
+        if let Some((_, token)) = self.keep {
+            // Unconfirmed display settings do not outlive the window.
+            self.revert_displays(ui, token);
+        }
         if self.quitting || self.idle() {
             ui.quit();
         } else {
@@ -729,6 +831,64 @@ impl Settings {
                 }
                 ctl
             }
+            Kind::Pick {
+                options,
+                selected,
+                radio,
+                ..
+            } => {
+                if *radio {
+                    Ctl::Radio(ui.add(
+                        cell,
+                        RadioGroup::new(options.iter().cloned(), selected.unwrap_or(0)),
+                        grow,
+                    ))
+                } else {
+                    Ctl::Combo(ui.add(
+                        cell,
+                        ComboBox::new(options.iter().cloned(), *selected),
+                        grow,
+                    ))
+                }
+            }
+            Kind::Level {
+                min,
+                max,
+                step,
+                decimals,
+                value,
+                suffix,
+                ..
+            } => Ctl::Spin(
+                ui.add(
+                    cell,
+                    SpinBox::new(*min, *max, *value)
+                        .step(*step)
+                        .decimals(*decimals)
+                        .suffix(*suffix),
+                    grow,
+                ),
+            ),
+            Kind::Flip { on, .. } => Ctl::Switch(ui.add(cell, Switch::new("", *on), grow)),
+            Kind::Do {
+                button,
+                extra,
+                enabled,
+                ..
+            } => {
+                let a = ui.add(cell, Button::new(button.clone()), grow);
+                let b = extra
+                    .as_ref()
+                    .map(|(l, _)| ui.add(cell, Button::new(l.clone()), Layout::default()));
+                if !*enabled {
+                    for id in std::iter::once(a).chain(b) {
+                        if let Some(w) = ui.get_mut(id) {
+                            w.set_disabled(true);
+                        }
+                    }
+                }
+                Ctl::Do(a, b)
+            }
             _ if job_of(&item.kind).is_some_and(|j| self.busy(j)) => {
                 let b = ui.add(cell, Button::new("Working\u{2026}"), grow);
                 if let Some(w) = ui.get_mut(b) {
@@ -795,6 +955,13 @@ impl Settings {
     /// value came from typing or stepping, so a refusal leaves the field as
     /// it is (it only says why).
     fn commit(&mut self, ui: &mut Ui, idx: usize, state: State, keep_input: bool) {
+        if let Kind::Level { op, .. } = &self.shown[idx].item.kind {
+            if let State::Number(v) = state {
+                let op = op.with_level(v);
+                self.run_op(ui, op);
+            }
+            return;
+        }
         let Kind::Setting(s) = self.shown[idx].item.kind.clone() else {
             return;
         };
@@ -933,6 +1100,325 @@ impl Settings {
         }
     }
 
+    // -- live pages ------------------------------------------------------
+
+    /// A backend thread reported.
+    fn live(&mut self, ui: &mut Ui, u: Update) {
+        let page = match u {
+            Update::Audio(r) => {
+                self.data.audio = Feed::from_result(r);
+                sound::ID
+            }
+            Update::Net(r) => {
+                self.data.net = Feed::from_result(r);
+                network::ID
+            }
+            Update::Profiles(r) => {
+                self.data.profiles = Feed::from_result(r);
+                power_page::ID
+            }
+            Update::Battery(b) => {
+                self.data.battery = b;
+                power_page::ID
+            }
+            Update::Mime(r) => {
+                self.data.mime = Feed::from_result(r);
+                defaults::ID
+            }
+            Update::Outputs(Ok(heads)) => {
+                match &mut self.data.displays {
+                    Feed::Up(st) => st.update(heads, true),
+                    d => *d = Feed::Up(DisplayState::new(heads)),
+                }
+                displays::ID
+            }
+            Update::Outputs(Err(e)) => {
+                self.data.displays = Feed::Down(e);
+                displays::ID
+            }
+            Update::OutputsApplied { token, result } => {
+                self.outputs_applied(ui, token, result);
+                return;
+            }
+            Update::Done { op, result } => {
+                self.done(ui, &op, result);
+                return;
+            }
+        };
+        self.pages = pages::build_all(&self.env, &self.data);
+        if self.pages[self.current].id == page || !self.query.trim().is_empty() {
+            self.render(ui);
+        }
+    }
+
+    /// An action of a live control finished.
+    fn done(&mut self, ui: &mut Ui, op: &Op, result: Result<(), String>) {
+        // The services announce their own changes; `pactl` and `xdg-mime`
+        // need a nudge.
+        match op {
+            Op::AudioDefault { .. } | Op::AudioVolume { .. } | Op::AudioMute { .. } => {
+                if let Some(k) = &self.started.audio {
+                    let _ = k.send(());
+                }
+            }
+            Op::MimeDefault { .. } => {
+                if let Some(w) = self.waker.clone() {
+                    std::thread::spawn(move || {
+                        w.send(Update::Mime(mime::read_state()));
+                    });
+                }
+            }
+            _ => {}
+        }
+        match (result, op) {
+            (Err(e), _) => self.say(ui, &e, true),
+            (Ok(()), Op::WifiConnect { ssid, .. }) => {
+                self.say(ui, &format!("Connecting to {ssid}\u{2026}"), false);
+            }
+            (Ok(()), _) => self.say(ui, "", false),
+        }
+    }
+
+    /// Run `op` on a worker thread and report through [`Update::Done`].
+    fn act_async(&mut self, ui: &mut Ui, op: Op, secret: Option<Secret>) {
+        let act = self.act;
+        self.spawn(ui, move || {
+            let result = act(&op, secret.as_ref());
+            Msg::Live(Update::Done { op, result })
+        });
+    }
+
+    /// What a live control does.
+    fn run_op(&mut self, ui: &mut Ui, op: Op) {
+        match op {
+            Op::OutEnabled { .. }
+            | Op::OutMode { .. }
+            | Op::OutScalePreset { .. }
+            | Op::OutScale { .. }
+            | Op::OutX { .. }
+            | Op::OutY { .. }
+            | Op::OutTransform { .. } => self.edit_display(ui, &op),
+            Op::OutReset => {
+                if let Feed::Up(st) = &mut self.data.displays {
+                    st.discard();
+                }
+                self.say(ui, "", false);
+                self.rebuild(ui);
+            }
+            Op::OutApply => self.apply_displays(ui),
+            Op::OutSave => self.save_displays(ui),
+            Op::WifiConnect { .. } => self.connect(ui, op),
+            _ => self.act_async(ui, op, None),
+        }
+    }
+
+    fn connect(&mut self, ui: &mut Ui, op: Op) {
+        let Op::WifiConnect { ssid, security, .. } = &op else {
+            return;
+        };
+        let known = matches!(&self.data.net, Feed::Up(n)
+            if n.aps.iter().any(|a| &a.ssid == ssid && a.known));
+        if security.needs_password() && !known {
+            let shared = password::Shared::default();
+            let dialog = ui.open_dialog(password::dialog(ssid, shared.clone()));
+            self.ask = Some(PasswordAsk { dialog, op, shared });
+        } else {
+            self.act_async(ui, op, None);
+        }
+    }
+
+    fn dialog_closed(&mut self, ui: &mut Ui, id: DialogId, button: Option<u32>) {
+        if self.ask.as_ref().is_some_and(|a| a.dialog == id) {
+            let Some(ask) = self.ask.take() else { return };
+            let typed = ask
+                .shared
+                .lock()
+                .map(|mut s| std::mem::take(&mut *s))
+                .unwrap_or_default();
+            if button == Some(password::CONNECT) {
+                if typed.is_empty() {
+                    self.say(ui, "A password is needed to connect.", true);
+                } else {
+                    self.act_async(ui, ask.op, Some(Secret::new(typed)));
+                }
+            }
+        } else if let Some((d, token)) = self.keep
+            && d == id
+        {
+            self.keep = None;
+            if button == Some(MESSAGE_CONFIRM) {
+                if self.reverter.keep(token) {
+                    self.say(
+                        ui,
+                        "Display settings kept. Save them to make them permanent.",
+                        false,
+                    );
+                    self.displays_changed(ui);
+                } else {
+                    self.say(ui, "These display settings were already reverted.", true);
+                }
+            } else {
+                self.revert_displays(ui, token);
+            }
+        }
+    }
+
+    // -- displays --------------------------------------------------------
+
+    fn displays_changed(&mut self, ui: &mut Ui) {
+        self.data.displays_busy = self.reverter.busy();
+        self.rebuild(ui);
+    }
+
+    fn edit_display(&mut self, ui: &mut Ui, op: &Op) {
+        if self.reverter.busy() {
+            self.say(ui, "Wait for the current display change to finish.", true);
+            self.rebuild(ui);
+            return;
+        }
+        let Feed::Up(st) = &mut self.data.displays else {
+            return;
+        };
+        match st.edit(op) {
+            Err(e) => {
+                self.say(ui, &e, true);
+                self.rebuild(ui);
+            }
+            Ok(()) if op.is_draft_edit() => self.sync_apply_buttons(ui),
+            Ok(()) => self.rebuild(ui),
+        }
+    }
+
+    /// Typing in a position or scale field must not rebuild the page under
+    /// the cursor: only the Apply and Save buttons follow the draft.
+    fn sync_apply_buttons(&mut self, ui: &mut Ui) {
+        self.pages = pages::build_all(&self.env, &self.data);
+        let Feed::Up(st) = &self.data.displays else {
+            return;
+        };
+        let dirty = st.dirty();
+        for sh in &self.shown {
+            let Ctl::Do(a, b) = &sh.ctl else { continue };
+            let on = match sh.item.id.as_str() {
+                "displays.apply" => dirty,
+                "displays.save" => !dirty,
+                _ => continue,
+            };
+            for id in std::iter::once(*a).chain(*b) {
+                if let Some(w) = ui.get_mut(id) {
+                    w.set_disabled(!on);
+                }
+            }
+        }
+    }
+
+    fn apply_displays(&mut self, ui: &mut Ui) {
+        let Feed::Up(st) = &self.data.displays else {
+            return;
+        };
+        if let Err(e) = st.validate() {
+            self.say(ui, &e, true);
+            return;
+        }
+        let (cfg, previous) = (st.draft.clone(), st.current());
+        let Some(token) = self.reverter.start(previous) else {
+            return;
+        };
+        let sent = self.started.outputs.as_ref().is_some_and(|tx| {
+            tx.send(OutCmd::Apply {
+                token,
+                cfg,
+                test_first: true,
+            })
+            .is_ok()
+        });
+        if sent {
+            self.say(ui, "Testing the new display settings\u{2026}", false);
+        } else {
+            let _ = self
+                .reverter
+                .applied(token, Err("Output management is not available.".into()));
+            self.say(ui, "Output management is not available.", true);
+        }
+        self.displays_changed(ui);
+    }
+
+    fn outputs_applied(&mut self, ui: &mut Ui, token: u64, result: Result<(), String>) {
+        match self.reverter.applied(token, result) {
+            Applied::AskToKeep { token } => {
+                let spec = MessageDialog::confirm(
+                    "Keep these display settings?",
+                    format!(
+                        "The new settings are active. They are reverted in {KEEP_SECONDS} seconds unless you keep them."
+                    ),
+                    "Keep settings",
+                )
+                .cancel_label("Revert")
+                .spec();
+                let id = ui.open_dialog(spec);
+                self.keep = Some((id, token));
+                if let Some(w) = &self.waker {
+                    w.send_after(
+                        Duration::from_secs(KEEP_SECONDS),
+                        Msg::KeepTimeout { token },
+                    );
+                }
+                self.say(ui, "Display settings applied. Keep them?", false);
+            }
+            Applied::Failed(e) => {
+                self.say(ui, &format!("Display settings not applied: {e}"), true);
+                self.displays_changed(ui);
+            }
+            Applied::Reverted => {
+                if let Feed::Up(st) = &mut self.data.displays {
+                    st.discard();
+                }
+                self.say(ui, "The previous display settings are back.", false);
+                self.displays_changed(ui);
+            }
+            Applied::Stale => {}
+        }
+    }
+
+    /// Put the previous settings back (the timer ran out, the user chose
+    /// Revert, or Settings is quitting). Does nothing when they were kept.
+    fn revert_displays(&mut self, ui: &mut Ui, token: u64) {
+        let Some((rt, cfg)) = self.reverter.expired(token) else {
+            return;
+        };
+        let sent = self.started.outputs.as_ref().is_some_and(|tx| {
+            tx.send(OutCmd::Apply {
+                token: rt,
+                cfg,
+                test_first: false,
+            })
+            .is_ok()
+        });
+        if sent {
+            self.say(ui, "Restoring the previous display settings\u{2026}", false);
+        } else {
+            let _ = self
+                .reverter
+                .applied(rt, Err("Output management is not available.".into()));
+            self.displays_changed(ui);
+        }
+    }
+
+    fn save_displays(&mut self, ui: &mut Ui) {
+        let Feed::Up(st) = &self.data.displays else {
+            return;
+        };
+        if st.dirty() || self.reverter.busy() {
+            self.say(ui, "Apply or discard the changes first.", true);
+            return;
+        }
+        match displays::save(&self.env, &st.current()) {
+            Ok(true) => self.written(ui, Target::Wm, "Display layout"),
+            Ok(false) => self.say(ui, "The display layout is already saved.", false),
+            Err(e) => self.say(ui, &format!("Display layout: {e}"), true),
+        }
+    }
+
     // -- events ----------------------------------------------------------
 
     fn position(&self, w: WidgetId) -> Option<usize> {
@@ -1029,8 +1515,13 @@ impl App for Settings {
     }
 
     fn message(&mut self, ui: &mut Ui, msg: Message) {
-        if let Ok(m) = msg.downcast::<Msg>() {
-            self.handle(ui, *m);
+        match msg.downcast::<Msg>() {
+            Ok(m) => self.handle(ui, *m),
+            Err(other) => {
+                if let Ok(u) = other.downcast::<Update>() {
+                    self.handle(ui, Msg::Live(*u));
+                }
+            }
         }
     }
 
@@ -1055,7 +1546,13 @@ impl App for Settings {
                 if let Some(idx) = self.position(w)
                     && matches!(self.shown[idx].ctl, Ctl::Combo(_) | Ctl::Radio(_))
                 {
-                    self.commit(ui, idx, State::Choice(Some(i)), false);
+                    if let Kind::Pick { ops, .. } = &self.shown[idx].item.kind {
+                        if let Some(op) = ops.get(i).cloned() {
+                            self.run_op(ui, op);
+                        }
+                    } else {
+                        self.commit(ui, idx, State::Choice(Some(i)), false);
+                    }
                 }
             }
             Event::Changed(w) if w == self.search.id() => self.on_search(ui),
@@ -1064,7 +1561,18 @@ impl App for Settings {
                     match self.shown[idx].ctl {
                         Ctl::Spin(id) => {
                             let v = ui.get(id).map_or(0.0, SpinBox::value);
-                            self.schedule(idx, State::Number(v));
+                            // Edits of the display draft change nothing
+                            // outside Settings: no need to wait.
+                            let draft = match &self.shown[idx].item.kind {
+                                Kind::Level { op, .. } if op.is_draft_edit() => {
+                                    Some(op.with_level(v))
+                                }
+                                _ => None,
+                            };
+                            match draft {
+                                Some(op) => self.run_op(ui, op),
+                                None => self.schedule(idx, State::Number(v)),
+                            }
                         }
                         Ctl::Text(id) => {
                             let t = ui.get(id).map(|t| t.text().to_string()).unwrap_or_default();
@@ -1088,6 +1596,7 @@ impl App for Settings {
                 if let Some(idx) = self.position(w) {
                     match self.shown[idx].item.kind.clone() {
                         Kind::Setting(_) => self.commit(ui, idx, State::On(on), false),
+                        Kind::Flip { op, .. } => self.run_op(ui, op.with_on(on)),
                         Kind::Switch { toggle, .. } => self.toggle(ui, toggle, on),
                         _ => {}
                     }
@@ -1096,12 +1605,24 @@ impl App for Settings {
             Event::Clicked(w) => {
                 if let Some(idx) = self.reset_position(w) {
                     self.reset(ui, idx);
-                } else if let Some(idx) = self.position(w)
-                    && let Kind::Action { action, .. } = self.shown[idx].item.kind
-                {
-                    self.action(ui, action);
+                } else if let Some(idx) = self.position(w) {
+                    match (&self.shown[idx].ctl, self.shown[idx].item.kind.clone()) {
+                        (_, Kind::Action { action, .. }) => self.action(ui, action),
+                        (Ctl::Do(a, _), Kind::Do { op, extra, .. }) => {
+                            let op = if a.id() == w {
+                                Some(op)
+                            } else {
+                                extra.map(|e| e.1)
+                            };
+                            if let Some(op) = op {
+                                self.run_op(ui, op);
+                            }
+                        }
+                        _ => {}
+                    }
                 }
             }
+            Event::DialogClosed(id, button) => self.dialog_closed(ui, id, button),
             _ => {}
         }
     }
@@ -1318,7 +1839,7 @@ mod tests {
         let tmp = Tmp::new();
         let (mut ui, mut s) = app(&tmp, "appearance");
         s.event(&mut ui, Event::Command("next-category".into()));
-        assert_eq!(s.pages[s.current].id, "windows");
+        assert_eq!(s.pages[s.current].id, "displays");
         s.event(&mut ui, Event::Command("prev-category".into()));
         s.event(&mut ui, Event::Command("prev-category".into()));
         assert_eq!(s.current, 0);
@@ -1329,7 +1850,7 @@ mod tests {
     fn unknown_page_is_an_error_naming_the_pages() {
         let tmp = Tmp::new();
         let mut ui = Ui::new(&builtin_tokens());
-        let e = Settings::build(&mut ui, tmp.env(), Some("sound"))
+        let e = Settings::build(&mut ui, tmp.env(), Some("bluetooth"))
             .err()
             .unwrap();
         assert!(e.to_string().contains("appearance"), "{e}");
@@ -1342,14 +1863,34 @@ mod tests {
         let ids: Vec<&str> = s.pages.iter().map(|p| p.id).collect();
         assert_eq!(
             ids,
-            ["appearance", "windows", "keyboard", "updates", "about"]
+            [
+                "appearance",
+                "displays",
+                "sound",
+                "network",
+                "power",
+                "windows",
+                "keyboard",
+                "default-applications",
+                "updates",
+                "about"
+            ]
         );
     }
 
     #[test]
     fn pages_lay_out_and_paint_off_screen() {
         let tmp = Tmp::new();
-        for page in ["appearance", "windows", "keyboard"] {
+        for page in [
+            "appearance",
+            "displays",
+            "sound",
+            "network",
+            "power",
+            "windows",
+            "keyboard",
+            "default-applications",
+        ] {
             let (mut ui, mut s) = app(&tmp, page);
             for q in ["", "font", "zzzz"] {
                 ui.get_mut(s.search).unwrap().set_text(q);
@@ -1363,5 +1904,407 @@ mod tests {
                 assert!(buf.iter().any(|b| *b != 0), "{page} {q:?} painted nothing");
             }
         }
+    }
+
+    // -- live pages ------------------------------------------------------
+
+    use crate::backends::audio::{AudioState, Device};
+    use crate::backends::nm::{Ap, DevKind, DevState, Device as NetDevice, NetState, Security};
+    use crate::backends::outputs::{Head, Mode, Transform};
+    use std::sync::Mutex;
+
+    /// Actions recorded by [`record`] (tests of one binary share it, so
+    /// each test filters on its own ids).
+    static ACTS: Mutex<Vec<(Op, bool)>> = Mutex::new(Vec::new());
+
+    fn record(op: &Op, secret: Option<&Secret>) -> Result<(), String> {
+        ACTS.lock()
+            .unwrap()
+            .push((op.clone(), secret.is_some_and(|s| s.expose() == "hunter22")));
+        Ok(())
+    }
+
+    fn acted(f: impl Fn(&Op) -> bool) -> Vec<(Op, bool)> {
+        ACTS.lock()
+            .unwrap()
+            .iter()
+            .filter(|(o, _)| f(o))
+            .cloned()
+            .collect()
+    }
+
+    fn live_app(tmp: &Tmp, page: &str) -> (Ui, Settings) {
+        let (ui, mut s) = app(tmp, page);
+        s.act = record;
+        (ui, s)
+    }
+
+    fn dev(id: u32, label: &str) -> Device {
+        Device {
+            id,
+            name: format!("n{id}"),
+            label: label.into(),
+            percent: 40,
+            muted: false,
+        }
+    }
+
+    #[test]
+    fn sound_controls_send_ops_for_the_chosen_device_and_volume() {
+        let tmp = Tmp::new();
+        let (mut ui, mut s) = live_app(&tmp, "sound");
+        s.data.audio = Feed::Up(AudioState {
+            sinks: vec![dev(9001, "Speakers"), dev(9002, "Headphones")],
+            default_sink: Some(9001),
+            ..AudioState::default()
+        });
+        s.rebuild(&mut ui);
+        let Ctl::Combo(c) = s.shown[shown_idx(&s, "sound.out.device")].ctl else {
+            panic!("a combo")
+        };
+        s.event(&mut ui, Event::SelectionChanged(c.id(), 1));
+        assert_eq!(
+            acted(|o| matches!(o, Op::AudioDefault { id: 9002 })).len(),
+            1
+        );
+        let vol = shown_idx(&s, "sound.out.volume");
+        let Ctl::Spin(v) = s.shown[vol].ctl else {
+            panic!("a spin box")
+        };
+        ui.get_mut(v).unwrap().set_value(65.0);
+        s.event(&mut ui, Event::Changed(v.id()));
+        s.flush_pending(&mut ui);
+        assert_eq!(
+            acted(|o| matches!(o, Op::AudioVolume { id: 9001, percent } if *percent == 65.0)).len(),
+            1
+        );
+        let Ctl::Switch(m) = s.shown[shown_idx(&s, "sound.out.mute")].ctl else {
+            panic!("a switch")
+        };
+        s.event(&mut ui, Event::Toggled(m.id(), true));
+        assert_eq!(
+            acted(|o| matches!(o, Op::AudioMute { id: 9001, on: true })).len(),
+            1
+        );
+    }
+
+    fn net_state() -> NetState {
+        NetState {
+            wifi_enabled: true,
+            wwan_enabled: true,
+            devices: vec![NetDevice {
+                path: "/d/2".into(),
+                iface: "wlan0".into(),
+                kind: DevKind::Wifi,
+                state: DevState::Disconnected,
+                ip4: None,
+                connection: None,
+            }],
+            aps: vec![Ap {
+                path: "/ap/1".into(),
+                device: "/d/2".into(),
+                ssid: "Cafe9001".into(),
+                strength: 60,
+                security: Security::WpaPsk,
+                active: false,
+                known: false,
+            }],
+        }
+    }
+
+    #[test]
+    fn a_new_wifi_network_asks_for_the_password_and_only_nm_gets_it() {
+        let tmp = Tmp::new();
+        let (mut ui, mut s) = live_app(&tmp, "network");
+        s.data.net = Feed::Up(net_state());
+        s.rebuild(&mut ui);
+        let i = shown_idx(&s, "network.wifi.Cafe9001");
+        let Ctl::Do(connect, _) = s.shown[i].ctl else {
+            panic!("a button")
+        };
+        s.event(&mut ui, Event::Clicked(connect.id()));
+        let ask = s.ask.as_ref().expect("password dialog open");
+        assert!(
+            acted(|o| matches!(o, Op::WifiConnect { ssid, .. } if ssid == "Cafe9001")).is_empty(),
+            "nothing runs before the password is typed"
+        );
+        *ask.shared.lock().unwrap() = "hunter22".into();
+        let dialog = ask.dialog;
+        assert!(!format!("{:?}", ask.op).contains("hunter22"));
+        s.event(
+            &mut ui,
+            Event::DialogClosed(dialog, Some(password::CONNECT)),
+        );
+        let ran = acted(|o| matches!(o, Op::WifiConnect { ssid, .. } if ssid == "Cafe9001"));
+        assert_eq!(ran.len(), 1);
+        assert!(ran[0].1, "the secret reached the action");
+        assert!(s.ask.is_none());
+        // Cancelling runs nothing.
+        s.event(&mut ui, Event::Clicked(connect.id()));
+        let dialog = s.ask.as_ref().unwrap().dialog;
+        s.event(&mut ui, Event::DialogClosed(dialog, Some(password::CANCEL)));
+        assert_eq!(
+            acted(|o| matches!(o, Op::WifiConnect { ssid, .. } if ssid == "Cafe9001")).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_saved_wifi_network_connects_without_asking() {
+        let tmp = Tmp::new();
+        let (mut ui, mut s) = live_app(&tmp, "network");
+        let mut n = net_state();
+        n.aps[0].ssid = "Home9002".into();
+        n.aps[0].known = true;
+        s.data.net = Feed::Up(n);
+        s.rebuild(&mut ui);
+        let Ctl::Do(connect, Some(forget)) = s.shown[shown_idx(&s, "network.wifi.Home9002")].ctl
+        else {
+            panic!("connect and forget")
+        };
+        s.event(&mut ui, Event::Clicked(connect.id()));
+        assert!(s.ask.is_none());
+        s.event(&mut ui, Event::Clicked(forget.id()));
+        assert_eq!(
+            acted(|o| matches!(o, Op::WifiConnect { ssid, .. } if ssid == "Home9002")).len(),
+            1
+        );
+        assert_eq!(
+            acted(|o| matches!(o, Op::WifiForget { ssid } if ssid == "Home9002")).len(),
+            1
+        );
+    }
+
+    fn head(name: &str) -> Head {
+        let m = |w, h, hz| Mode {
+            w,
+            h,
+            mhz: hz * 1000,
+            preferred: false,
+        };
+        Head {
+            name: name.into(),
+            make: "Dell".into(),
+            model: "U2720Q".into(),
+            description: "Dell U2720Q".into(),
+            enabled: true,
+            modes: vec![m(1920, 1080, 60), m(3840, 2160, 60)],
+            current: Some(1),
+            scale: 1.0,
+            x: 0,
+            y: 0,
+            transform: Transform::Normal,
+        }
+    }
+
+    fn displays_app(tmp: &Tmp) -> (Ui, Settings, calloop_channel::Channel<OutCmd>) {
+        let (mut ui, mut s) = live_app(tmp, "displays");
+        let (tx, rx) = calloop_channel::channel::<OutCmd>();
+        s.started.outputs = Some(tx);
+        s.handle(
+            &mut ui,
+            Msg::Live(Update::Outputs(Ok(vec![head("DP-1"), head("HDMI-A-1")]))),
+        );
+        (ui, s, rx)
+    }
+
+    use smithay_client_toolkit::reexports::calloop::channel as calloop_channel;
+
+    fn draft_scale(s: &Settings) -> f64 {
+        let Feed::Up(st) = &s.data.displays else {
+            panic!("displays are up")
+        };
+        st.draft[0].scale
+    }
+
+    #[test]
+    fn apply_asks_to_keep_and_keeping_ends_it() {
+        let tmp = Tmp::new();
+        let (mut ui, mut s, _rx) = displays_app(&tmp);
+        let Ctl::Combo(sc) = s.shown[shown_idx(&s, "displays.DP-1.scale")].ctl else {
+            panic!("a combo")
+        };
+        s.event(&mut ui, Event::SelectionChanged(sc.id(), 2));
+        assert_eq!(draft_scale(&s), 1.5, "an edit changes the draft only");
+        let apply = shown_idx(&s, "displays.apply");
+        let Ctl::Do(btn, _) = s.shown[apply].ctl else {
+            panic!("a button")
+        };
+        s.event(&mut ui, Event::Clicked(btn.id()));
+        assert!(s.reverter.busy());
+        let token = 1;
+        s.handle(
+            &mut ui,
+            Msg::Live(Update::OutputsApplied {
+                token,
+                result: Ok(()),
+            }),
+        );
+        let (dialog, t) = s.keep.expect("the keep dialog is open");
+        assert_eq!(t, token);
+        s.event(&mut ui, Event::DialogClosed(dialog, Some(MESSAGE_CONFIRM)));
+        assert!(!s.reverter.busy());
+        assert!(ui.get(s.status).unwrap().text().contains("kept"));
+        // A timer that fires later does nothing.
+        s.handle(&mut ui, Msg::KeepTimeout { token });
+        assert!(!s.reverter.busy());
+    }
+
+    #[test]
+    fn unconfirmed_settings_revert_and_the_draft_returns_to_the_running_state() {
+        let tmp = Tmp::new();
+        let (mut ui, mut s, _rx) = displays_app(&tmp);
+        s.run_op(
+            &mut ui,
+            Op::OutScalePreset {
+                head: "DP-1".into(),
+                index: 4,
+            },
+        );
+        s.run_op(&mut ui, Op::OutApply);
+        s.handle(
+            &mut ui,
+            Msg::Live(Update::OutputsApplied {
+                token: 1,
+                result: Ok(()),
+            }),
+        );
+        s.handle(&mut ui, Msg::KeepTimeout { token: 1 });
+        assert!(s.reverter.busy(), "reverting");
+        s.handle(
+            &mut ui,
+            Msg::Live(Update::OutputsApplied {
+                token: 2,
+                result: Ok(()),
+            }),
+        );
+        assert!(!s.reverter.busy());
+        assert_eq!(draft_scale(&s), 1.0);
+        // Pressing Keep after the revert says so.
+        let (dialog, _) = s.keep.unwrap();
+        s.event(&mut ui, Event::DialogClosed(dialog, Some(MESSAGE_CONFIRM)));
+        assert!(
+            ui.get(s.status)
+                .unwrap()
+                .text()
+                .contains("already reverted")
+        );
+    }
+
+    #[test]
+    fn a_refused_apply_leaves_the_draft_and_says_why() {
+        let tmp = Tmp::new();
+        let (mut ui, mut s, _rx) = displays_app(&tmp);
+        s.run_op(
+            &mut ui,
+            Op::OutX {
+                head: "HDMI-A-1".into(),
+                value: 1920.0,
+            },
+        );
+        s.run_op(&mut ui, Op::OutApply);
+        s.handle(
+            &mut ui,
+            Msg::Live(Update::OutputsApplied {
+                token: 1,
+                result: Err("rot-wm refused this configuration".into()),
+            }),
+        );
+        assert!(!s.reverter.busy());
+        assert!(s.keep.is_none());
+        let Feed::Up(st) = &s.data.displays else {
+            panic!()
+        };
+        assert!(st.dirty(), "the edit is still there to fix");
+        assert!(ui.get(s.status).unwrap().text().contains("refused"));
+    }
+
+    #[test]
+    fn save_writes_the_running_layout_and_refuses_unapplied_edits() {
+        let tmp = Tmp::new();
+        let (mut ui, mut s, _rx) = displays_app(&tmp);
+        s.run_op(
+            &mut ui,
+            Op::OutScalePreset {
+                head: "DP-1".into(),
+                index: 1,
+            },
+        );
+        s.run_op(&mut ui, Op::OutSave);
+        assert!(!Target::Wm.user_path(&tmp.env()).exists());
+        assert!(
+            ui.get(s.status)
+                .unwrap()
+                .text()
+                .contains("Apply or discard")
+        );
+        s.run_op(&mut ui, Op::OutReset);
+        s.run_op(&mut ui, Op::OutSave);
+        let text = std::fs::read_to_string(Target::Wm.user_path(&tmp.env())).unwrap();
+        assert!(text.contains("name = \"DP-1\""), "{text}");
+        assert!(text.contains("mode = \"3840x2160@60\""), "{text}");
+    }
+
+    #[test]
+    fn mime_default_choice_runs_xdg_mime_op() {
+        use crate::backends::mime::{MimeState, RoleView};
+        let tmp = Tmp::new();
+        let (mut ui, mut s) = live_app(&tmp, "default-applications");
+        s.data.mime = Feed::Up(MimeState {
+            roles: vec![RoleView {
+                role: 3,
+                current: Some("a9003.desktop".into()),
+                candidates: vec![
+                    ("a9003.desktop".into(), "A".into()),
+                    ("b9003.desktop".into(), "B".into()),
+                ],
+            }],
+        });
+        s.rebuild(&mut ui);
+        let Ctl::Combo(c) = s.shown[shown_idx(&s, "defaults.editor")].ctl else {
+            panic!("a combo")
+        };
+        s.event(&mut ui, Event::SelectionChanged(c.id(), 1));
+        assert_eq!(
+            acted(|o| matches!(o, Op::MimeDefault { role: 3, id } if id == "b9003.desktop")).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn power_profile_radio_sends_the_profile() {
+        use crate::backends::power::Profiles;
+        let tmp = Tmp::new();
+        let (mut ui, mut s) = live_app(&tmp, "power");
+        s.data.profiles = Feed::Up(Profiles {
+            available: vec!["power-saver".into(), "balanced".into(), "perf9004".into()],
+            active: "balanced".into(),
+            degraded: None,
+        });
+        s.rebuild(&mut ui);
+        let Ctl::Radio(r) = s.shown[shown_idx(&s, "power.profile")].ctl else {
+            panic!("a radio group")
+        };
+        s.event(&mut ui, Event::SelectionChanged(r.id(), 2));
+        assert_eq!(
+            acted(|o| matches!(o, Op::Profile(p) if p == "perf9004")).len(),
+            1
+        );
+        // The screen timeout is the ordinary validated wm.toml setting.
+        let dpms = &s.shown[shown_idx(&s, "power.dpms")];
+        assert!(matches!(dpms.ctl, Ctl::Spin(_)));
+    }
+
+    #[test]
+    fn backend_updates_only_redraw_the_page_that_is_shown() {
+        let tmp = Tmp::new();
+        let (mut ui, mut s) = live_app(&tmp, "appearance");
+        let before = s.shown.len();
+        s.handle(
+            &mut ui,
+            Msg::Live(Update::Audio(Err("pw-dump is not installed".into()))),
+        );
+        assert_eq!(s.shown.len(), before);
+        assert!(matches!(s.data.audio, Feed::Down(_)));
     }
 }

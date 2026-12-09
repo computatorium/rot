@@ -3189,13 +3189,16 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "rot-core",
+ "rot-desktop",
  "rot-sys",
  "rot-theme",
  "rot-ui",
  "rot-wm",
  "serde",
  "serde_json",
+ "smithay-client-toolkit 0.21.1",
  "toml",
+ "zbus",
 ]
 
 [[package]]

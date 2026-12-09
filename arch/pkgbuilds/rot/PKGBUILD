@@ -45,7 +45,7 @@ check() {
   cd "$pkgbase-$pkgver"
   export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
   cargo test --frozen --release -p rot-core -p rot-theme -p rot-wm -p rot-layout -p rot-storage -p rot-install \
-    -p rot-text -p rot-ui -p rot-launch -p rot-settings -p rot-shell
+    -p rot-text -p rot-ui -p rot-desktop -p rot-launch -p rot-settings -p rot-shell
   ROT_DATA_DIR="$PWD/target/checkdata" target/release/rot catalog check arch/catalog.toml
 }
 
@@ -141,13 +141,19 @@ package_rot-launch() {
 }
 
 package_rot-settings() {
-  pkgdesc='Rot Settings: system-wide settings (appearance, windows, keyboard, updates, about)'
+  pkgdesc='Rot Settings: system-wide settings (appearance, displays, sound, network, power, windows, keyboard, default applications, updates, about)'
   # rot-cli: `rot theme apply`, `rot status`, `rot hardware`, `rot news`;
   # rot-data: palettes; Inter is the default UI face.
-  depends=(gcc-libs glibc fontconfig libxkbcommon rot-data rot-cli inter-font)
+  depends=(gcc-libs glibc fontconfig libxkbcommon rot-data rot-cli inter-font dbus)
   optdepends=('polkit: enable or disable the update check timer (pkexec)'
-              'xdg-utils: open wm.toml from the shortcuts page'
-              'rot-wm: the Windows and Keyboard pages configure it'
+              'xdg-utils: Default applications (xdg-mime), open wm.toml from the shortcuts page'
+              'rot-wm: the Displays, Windows and Keyboard pages configure it'
+              'pipewire: Sound page (pw-dump)'
+              'wireplumber: Sound page (wpctl)'
+              'libpulse: live Sound updates (pactl subscribe, via pipewire-pulse)'
+              'networkmanager: Network page'
+              'power-profiles-daemon: Power page profiles'
+              'upower: Power page battery summary'
               'orca: screen reader (rot-settings exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
   install -Dm755 target/release/rot-settings -t "$pkgdir/usr/bin"

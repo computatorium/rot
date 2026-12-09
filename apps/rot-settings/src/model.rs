@@ -4,6 +4,7 @@
 
 use toml::Value;
 
+use crate::live::Op;
 use crate::store::Target;
 
 /// One option of a [`Control::Choice`]: the TOML string and its label.
@@ -141,6 +142,37 @@ pub enum Kind {
     },
     /// Read-only text on the right of the label.
     Value(String),
+    /// One of a list, on live state (no config key): choosing option `i`
+    /// does `ops[i]`.
+    Pick {
+        options: Vec<String>,
+        selected: Option<usize>,
+        radio: bool,
+        ops: Vec<Op>,
+    },
+    /// A number on live state: `op.with_level(value)` runs once the value
+    /// has been quiet.
+    Level {
+        min: f64,
+        max: f64,
+        step: f64,
+        decimals: usize,
+        value: f64,
+        suffix: &'static str,
+        op: Op,
+    },
+    /// A switch on live state: `op.with_on(on)`.
+    Flip {
+        on: bool,
+        op: Op,
+    },
+    /// A button (and an optional second one) on live state.
+    Do {
+        button: String,
+        op: Op,
+        extra: Option<(String, Op)>,
+        enabled: bool,
+    },
     /// A list of (left, right) rows, optionally with a filter field.
     Rows {
         rows: Vec<(String, String)>,

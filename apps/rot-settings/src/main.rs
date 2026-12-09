@@ -4,9 +4,12 @@
 //! system-wide lives here (see "Settings placement" in docs/ARCHITECTURE.md).
 
 mod app;
+mod backends;
 mod debounce;
+mod live;
 mod model;
 mod pages;
+mod password;
 mod store;
 mod sys;
 
@@ -16,9 +19,11 @@ use rot_ui::{Ui, WindowSpec};
 const USAGE: &str = "\
 Usage: rot-settings [PAGE]
 
-System-wide settings: appearance, windows, keyboard, updates, about.
+System-wide settings: appearance, displays, sound, network, power, windows,
+keyboard, default applications, updates, about.
 
-  PAGE            Open this page: appearance, windows, keyboard, updates, about.
+  PAGE            Open this page: appearance, displays, sound, network, power,
+                  windows, keyboard, default-applications, updates, about.
   -h, --help      Show this help.
 
 Keys: Ctrl+F search, Alt+Up/Down previous/next category, Ctrl+Q quit.";

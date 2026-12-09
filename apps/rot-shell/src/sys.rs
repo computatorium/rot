@@ -136,7 +136,9 @@ fn read_net(conn: &Connection) -> zbus::Result<NetState> {
     if primary.as_str() == "/" {
         return Ok(NetState::Offline);
     }
-    let active = nm_proxy(conn, primary.as_str(),
+    let active = nm_proxy(
+        conn,
+        primary.as_str(),
         "org.freedesktop.NetworkManager.Connection.Active",
     )?;
     let ty: String = active.get_property("Type")?;
@@ -146,7 +148,9 @@ fn read_net(conn: &Connection) -> zbus::Result<NetState> {
             let devices: Vec<zbus::zvariant::OwnedObjectPath> = active.get_property("Devices")?;
             let mut strength = None;
             for d in &devices {
-                let w = nm_proxy(conn, d.as_str(),
+                let w = nm_proxy(
+                    conn,
+                    d.as_str(),
                     "org.freedesktop.NetworkManager.Device.Wireless",
                 )?;
                 let Ok(ap) = w.get_property::<zbus::zvariant::OwnedObjectPath>("ActiveAccessPoint")
@@ -156,7 +160,9 @@ fn read_net(conn: &Connection) -> zbus::Result<NetState> {
                 if ap.as_str() == "/" {
                     continue;
                 }
-                let ap = nm_proxy(conn, ap.as_str(),
+                let ap = nm_proxy(
+                    conn,
+                    ap.as_str(),
                     "org.freedesktop.NetworkManager.AccessPoint",
                 )?;
                 strength = ap.get_property::<u8>("Strength").ok();
