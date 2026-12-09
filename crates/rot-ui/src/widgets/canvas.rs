@@ -25,6 +25,7 @@ use crate::scrollbar::{self, Part, Thumb};
 use crate::widget::{
     Access, BUTTON_LEFT, CursorShape, Cx, Input, Key, PaintCx, Point, Role, Widget,
 };
+use crate::widget::{Constraint, MeasureCx, Measured};
 
 /// Wheel detents scroll this many lines.
 const LINES_PER_DETENT: f32 = 3.0;
@@ -368,10 +369,10 @@ impl<D: CanvasDelegate> Canvas<D> {
 }
 
 impl<D: CanvasDelegate> Widget for Canvas<D> {
-    fn measure(&mut self, cx: &mut Cx<'_>, _max_w: Option<f32>) -> (f32, f32) {
+    fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
         self.line = cx.theme.metrics.control_h;
         let s = cx.theme.metrics.control_h * 4.0;
-        (s, s)
+        Measured::from((s, s))
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {

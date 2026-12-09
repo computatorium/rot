@@ -1,6 +1,7 @@
 use crate::geom::{PxRect, px};
 use crate::theme::Tone;
-use crate::widget::{Access, Cx, PaintCx, Role, Widget};
+use crate::widget::{Access, PaintCx, Role, Widget};
+use crate::widget::{Constraint, MeasureCx, Measured};
 
 use super::{TextCache, clamp01, fill_px, text_origin, trough};
 
@@ -136,14 +137,14 @@ impl LevelMeter {
 }
 
 impl Widget for LevelMeter {
-    fn measure(&mut self, cx: &mut Cx<'_>, _max_w: Option<f32>) -> (f32, f32) {
+    fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
         let m = cx.theme.metrics;
         let look = cx.look(&cx.theme.meter);
         let (lw, vw, th) = self.columns(cx.text, cx.theme, &look, cx.scale);
         let bar_h = (m.control_h * 0.6).round();
         let w =
             80.0 + if lw > 0.0 { lw + m.md } else { 0.0 } + if vw > 0.0 { vw + m.sm } else { 0.0 };
-        (w, bar_h.max(th))
+        Measured::from((w, bar_h.max(th)))
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {

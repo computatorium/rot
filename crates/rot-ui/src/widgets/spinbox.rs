@@ -1,3 +1,4 @@
+use crate::widget::{Constraint, MeasureCx, Measured};
 use rot_text::{Motion, TextLayout};
 
 use crate::edit::{Step, TextEdit};
@@ -192,9 +193,9 @@ impl SpinBox {
 }
 
 impl Widget for SpinBox {
-    fn measure(&mut self, cx: &mut Cx<'_>, _max_w: Option<f32>) -> (f32, f32) {
+    fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
         let h = cx.theme.metrics.control_h;
-        (h * 3.5, h)
+        Measured::from((h * 3.5, h))
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {

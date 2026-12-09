@@ -8,6 +8,7 @@
 //! picture itself comes from the theme; colour spaces are
 //! `rot_theme::Rgba`'s (S8).
 
+use crate::widget::{Constraint, MeasureCx, Measured};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -680,9 +681,11 @@ fn p_index(p: Part) -> usize {
 }
 
 impl Widget for ColorPicker {
-    fn measure(&mut self, cx: &mut Cx<'_>, _max_w: Option<f32>) -> (f32, f32) {
-        self.geometry(Bounds::from_size(0.0, 0.0), &cx.theme.metrics)
-            .size
+    fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
+        Measured::from(
+            self.geometry(Bounds::from_size(0.0, 0.0), &cx.theme.metrics)
+                .size,
+        )
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {
@@ -1042,9 +1045,9 @@ impl ColorButton {
 }
 
 impl Widget for ColorButton {
-    fn measure(&mut self, cx: &mut Cx<'_>, _max_w: Option<f32>) -> (f32, f32) {
+    fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
         let h = cx.theme.metrics.control_h;
-        (h * 2.2, h)
+        Measured::from((h * 2.2, h))
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {

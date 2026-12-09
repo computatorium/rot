@@ -80,7 +80,7 @@ impl State {
         // minimum; the minimum width is the narrowest one at which the
         // content still fits in it. The user may resize beyond; the body
         // reflows on every configure (`Ui::resize`).
-        let narrowest = ui.preferred_size(Some(1.0)).0.ceil().max(1.0) as u32;
+        let narrowest = ui.min_content_width().ceil().max(1.0) as u32;
         let mut height = |w: u32| ui.preferred_size(Some(w as f32)).1.ceil().max(1.0) as u32;
         let w = (width.ceil() as u32).max(narrowest);
         let h = height(w);

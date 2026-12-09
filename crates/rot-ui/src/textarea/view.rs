@@ -15,9 +15,10 @@ use crate::theme::{Edge, Look, Theme};
 
 /// Font metrics for the current size and scale.
 pub(crate) struct Metrics {
-    /// The style as asked (before the line-height adjustment); a change
-    /// invalidates everything shaped.
-    base: TextStyle,
+    /// What the metrics were made for: the theme style's key and the zoom
+    /// step. A change invalidates everything shaped; comparing it costs no
+    /// clone of the style.
+    asked: (u64, i16),
     pub(crate) scale: f32,
     /// The style lines are shaped with: its line height makes a row exactly
     /// `lh`.
@@ -137,15 +138,17 @@ impl TextArea {
         if !self.opts.mono {
             look.text = rot_theme::TextRole::Body;
         }
-        let mut base = theme.text_style(&look).clone();
-        base.size *= ZOOM_STEP.powi(i32::from(self.zoom));
+        let src = theme.text_style(&look);
+        let asked = (src.key(), i16::from(self.zoom));
         if self
             .m
             .as_ref()
-            .is_some_and(|m| m.base == base && m.scale == scale)
+            .is_some_and(|m| m.asked == asked && m.scale == scale)
         {
             return;
         }
+        let mut base = src.clone();
+        base.size *= ZOOM_STEP.powi(i32::from(self.zoom));
         let probe = ts.layout("0", &base, None, scale);
         let h0 = probe.height().max(1.0 / scale);
         let lh = ((h0 * scale).ceil() / scale).max(1.0 / scale);
@@ -154,7 +157,7 @@ impl TextArea {
         self.cache.clear();
         self.max_w_seen = 0.0;
         self.m = Some(Metrics {
-            base,
+            asked,
             scale,
             style,
             lh,

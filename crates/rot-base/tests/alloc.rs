@@ -1,6 +1,6 @@
 //! Allocation-free guarantees, counted with `CountingAlloc`.
 
-use rot_base::{CountingAlloc, Damage, Lru, PxRect, snap, Bounds};
+use rot_base::{Bounds, CountingAlloc, Damage, Lru, PxRect, snap};
 
 #[global_allocator]
 static ALLOC: CountingAlloc = CountingAlloc;

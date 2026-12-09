@@ -1,5 +1,6 @@
 use crate::geom::PxRect;
-use crate::widget::{Access, Cx, PaintCx, Role, Widget};
+use crate::widget::{Access, PaintCx, Role, Widget};
+use crate::widget::{Constraint, MeasureCx, Measured};
 
 /// A 1 px rule in the `separator` colour, centred in its box. Horizontal
 /// rules stretch across a column, vertical ones across a row.
@@ -17,9 +18,13 @@ impl Separator {
 }
 
 impl Widget for Separator {
-    fn measure(&mut self, cx: &mut Cx<'_>, _max_w: Option<f32>) -> (f32, f32) {
+    fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
         let t = cx.theme.metrics.border;
-        if self.vertical { (t, 0.0) } else { (0.0, t) }
+        if self.vertical {
+            Measured::from((t, 0.0))
+        } else {
+            Measured::from((0.0, t))
+        }
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {

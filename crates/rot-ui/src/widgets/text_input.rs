@@ -1,3 +1,4 @@
+use crate::widget::{Constraint, MeasureCx, Measured};
 use rot_text::{Motion, Rect, TextLayout, next_grapheme};
 
 use crate::edit::{Step, TextEdit};
@@ -342,9 +343,10 @@ impl Default for TextInput {
 }
 
 impl Widget for TextInput {
-    fn measure(&mut self, cx: &mut Cx<'_>, _max_w: Option<f32>) -> (f32, f32) {
+    fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
         let h = cx.theme.metrics.control_h;
-        (h * 6.0, h)
+        let look = cx.look(&cx.theme.input);
+        Measured::from((h * 6.0, h)).with_baseline(super::control_baseline(cx, &look, h))
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {

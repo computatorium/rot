@@ -2,6 +2,7 @@ use crate::geom::{Bounds, PxRect, snap};
 use crate::widget::{
     Access, BUTTON_LEFT, CursorShape, Cx, Event, ImeState, Input, Key, PaintCx, Role, Widget,
 };
+use crate::widget::{Constraint, MeasureCx, Measured};
 
 use super::TextInput;
 
@@ -63,8 +64,8 @@ impl SearchField {
 }
 
 impl Widget for SearchField {
-    fn measure(&mut self, cx: &mut Cx<'_>, max_w: Option<f32>) -> (f32, f32) {
-        self.input.measure(cx, max_w)
+    fn measure(&mut self, cx: &mut MeasureCx<'_>, c: Constraint) -> Measured {
+        self.input.measure(cx, c)
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {

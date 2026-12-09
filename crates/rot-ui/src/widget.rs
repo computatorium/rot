@@ -501,7 +501,140 @@ pub struct ImeState {
     pub caret_rect: Rect,
 }
 
-/// Context for measuring and handling input.
+/// What a parent offers a leaf along one axis ([`Constraint`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Avail {
+    /// The size is decided: report what the content needs at it (a label's
+    /// height at a known width).
+    Exact(f32),
+    /// At most this much (wrap within it).
+    AtMost(f32),
+    /// As small as the content can get without overflowing (the widest
+    /// unbreakable fragment).
+    MinContent,
+    /// As large as the content wants (no soft break taken).
+    MaxContent,
+}
+
+impl Avail {
+    /// The width to wrap within: the decided or maximum size, if any.
+    pub fn limit(self) -> Option<f32> {
+        match self {
+            Avail::Exact(v) | Avail::AtMost(v) => Some(v),
+            Avail::MinContent | Avail::MaxContent => None,
+        }
+    }
+}
+
+/// The question [`Widget::measure`] answers: how big is this content under
+/// these constraints.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Constraint {
+    pub width: Avail,
+    pub height: Avail,
+}
+
+impl Constraint {
+    /// Unconstrained: the content's natural size.
+    pub const MAX_CONTENT: Constraint = Constraint {
+        width: Avail::MaxContent,
+        height: Avail::MaxContent,
+    };
+
+    /// The width to wrap within, if the parent decided or limited one.
+    pub fn max_w(&self) -> Option<f32> {
+        self.width.limit()
+    }
+}
+
+/// A leaf's answer: its content size and, for text, where the first
+/// baseline sits (from the top, logical px) for [`crate::Align::Baseline`].
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Measured {
+    pub w: f32,
+    pub h: f32,
+    pub baseline: Option<f32>,
+}
+
+impl Measured {
+    pub fn new(w: f32, h: f32) -> Measured {
+        Measured {
+            w,
+            h,
+            baseline: None,
+        }
+    }
+    /// Report the first baseline `b` px below the top.
+    pub fn with_baseline(mut self, b: f32) -> Measured {
+        self.baseline = Some(b);
+        self
+    }
+}
+
+impl From<(f32, f32)> for Measured {
+    fn from((w, h): (f32, f32)) -> Measured {
+        Measured::new(w, h)
+    }
+}
+
+/// What a widget change needs from the tree ([`crate::Ui::update`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Change {
+    /// Nothing changed: no work at all.
+    None,
+    /// Only the pixels changed (a hover colour, a caret): repaint the box,
+    /// measure and place nothing.
+    Paint,
+    /// The size or the children's rules may have changed: measure again
+    /// along the path to the root, then place and repaint what moved.
+    Layout,
+}
+
+impl From<bool> for Change {
+    /// Widget setters return whether they changed anything: true is
+    /// [`Change::Layout`] (the safe answer for a setter).
+    fn from(changed: bool) -> Change {
+        if changed {
+            Change::Layout
+        } else {
+            Change::None
+        }
+    }
+}
+
+/// What a container widget keeps for its own drawing: space around its
+/// children (left, top, right, bottom; logical px) and the smallest size
+/// the whole node may take (a tab strip's titles).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Chrome {
+    pub inset: [f32; 4],
+    pub min: (f32, f32),
+}
+
+/// Context for [`Widget::measure`] and [`Widget::chrome`]. It has no event,
+/// request or surface queues: measuring is pure toward the app, so the
+/// engine may cache and skip it.
+pub struct MeasureCx<'a> {
+    pub theme: &'a Theme,
+    pub text: &'a mut TextSystem,
+    pub scale: f32,
+    /// Right-to-left layout: rows are mirrored.
+    pub rtl: bool,
+    pub(crate) look: Option<&'a LookOverride>,
+}
+
+impl MeasureCx<'_> {
+    /// The family look with this node's per-instance override applied.
+    pub fn look(&self, family: &Look) -> Look {
+        let mut l = family.clone();
+        if let Some(o) = self.look {
+            o.apply(&mut l);
+        }
+        l
+    }
+}
+
+/// Context for handling input.
 pub struct Cx<'a> {
     pub theme: &'a Theme,
     pub text: &'a mut TextSystem,
@@ -804,11 +937,28 @@ impl PaintCx<'_, '_> {
 /// One node's behaviour, metrics and appearance. All methods but `paint`
 /// have defaults, so a decorative widget is a few lines.
 pub trait Widget: Any {
-    /// Intrinsic size (logical px). `max_w` is the width available when the
-    /// parent knows it (columns), for wrapping content.
-    fn measure(&mut self, _cx: &mut Cx<'_>, _max_w: Option<f32>) -> (f32, f32) {
-        (0.0, 0.0)
+    /// Content size (logical px) of a leaf under `c`, plus its first
+    /// baseline for text. Pure toward the app ([`MeasureCx`]), so the engine
+    /// caches the answer per constraint and skips the call when nothing
+    /// changed. Non-wrapping controls answer the same for every constraint.
+    fn measure(&mut self, _cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
+        Measured::default()
     }
+
+    /// Containers with their own drawing (a tab strip, a sidebar): the space
+    /// kept around the children and the minimum size. Asked when the node's
+    /// style is (re)built, not per layout.
+    fn chrome(&mut self, _cx: &mut MeasureCx<'_>) -> Chrome {
+        Chrome::default()
+    }
+
+    /// Containers that arrange their children by their own rule (a split
+    /// pane): amend the node's own layout before it becomes a style.
+    fn arrange(&self, _own: &mut crate::Layout) {}
+
+    /// The same for the layout of shown child number `index` (a split pane
+    /// gives its first child the divider position).
+    fn child_layout(&self, _index: usize, _child: &mut crate::Layout) {}
 
     /// Paint inside `cx.px`; the painter is already clipped to the damage
     /// region and the parent's clip.
@@ -840,32 +990,10 @@ pub trait Widget: Any {
         self.stack_page().is_none_or(|p| p == index)
     }
 
-    /// Containers that place their (shown) children themselves instead of
-    /// by the node's [`crate::Layout`]: `inner` is the area inside padding
-    /// and [`Widget::inset`]; return one box per shown child, or `None`
-    /// for the node's own arrangement (when `count` is not what the widget
-    /// expects).
-    fn place(&self, _inner: Bounds, _count: usize, _scale: f32, _rtl: bool) -> Option<Vec<Bounds>> {
-        None
-    }
-
-    /// The intrinsic size of the shown children for a container with its own
-    /// placement ([`Widget::place`]); `None`: from the node's layout.
-    fn content_size(&self, _sizes: &[(f32, f32)]) -> Option<(f32, f32)> {
-        None
-    }
-
     /// F6 moves focus between the children of such containers (split
     /// panes) instead of passing the key on.
     fn cycles_panes(&self) -> bool {
         false
-    }
-
-    /// Space (left, top, right, bottom; logical px) the widget keeps for its
-    /// own drawing around its children (a tab strip, a sidebar). Read after
-    /// `measure`.
-    fn inset(&self) -> [f32; 4] {
-        [0.0; 4]
     }
 
     /// The widget is a hole over a native Wayland surface

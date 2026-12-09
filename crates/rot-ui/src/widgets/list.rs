@@ -1,3 +1,4 @@
+use crate::widget::{Constraint, MeasureCx, Measured};
 use std::collections::HashMap;
 
 use rot_text::{Align, TextLayout};
@@ -196,12 +197,12 @@ impl List {
 }
 
 impl Widget for List {
-    fn measure(&mut self, cx: &mut Cx<'_>, _max_w: Option<f32>) -> (f32, f32) {
+    fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
         self.row_h = cx.theme.metrics.control_h;
-        (
+        Measured::from((
             cx.theme.metrics.control_h * 8.0,
             self.row_h * self.visible_rows as f32,
-        )
+        ))
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {
@@ -238,7 +239,13 @@ impl Widget for List {
         let list_clip = clip.intersect(&cx.px);
         let pad = crate::geom::px(look.pad_x, s);
         let st = cx.theme.text_style(&look);
-        let st_detail = st.clone().with_align(Align::Start);
+        let start;
+        let st_detail = if st.align == Align::Start {
+            st
+        } else {
+            start = st.clone().with_align(Align::Start);
+            &start
+        };
         for i in first..last {
             let y0 = cx.bounds.y0 + i as f32 * self.row_h - self.offset;
             let rb = Bounds::new(cx.bounds.x0, y0, cx.bounds.x1 - bar_l, y0 + self.row_h);
@@ -268,7 +275,7 @@ impl Widget for List {
                     cx.text.layout(&row.text, st, None, s),
                     row.detail
                         .as_ref()
-                        .map(|d| cx.text.layout(d, &st_detail, None, s)),
+                        .map(|d| cx.text.layout(d, st_detail, None, s)),
                 )
             });
             let mut lead = pad;

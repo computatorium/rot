@@ -21,6 +21,7 @@ use crate::popup::IRect;
 use crate::widget::{
     Access, BUTTON_LEFT, BUTTON_MIDDLE, CursorShape, Cx, Event, Input, PaintCx, Point, Role, Widget,
 };
+use crate::widget::{Constraint, MeasureCx, Measured};
 
 use super::canvas::{Canvas, CanvasDelegate};
 
@@ -726,8 +727,8 @@ impl ImageView {
 }
 
 impl Widget for ImageView {
-    fn measure(&mut self, cx: &mut Cx<'_>, max_w: Option<f32>) -> (f32, f32) {
-        self.canvas.measure(cx, max_w)
+    fn measure(&mut self, cx: &mut MeasureCx<'_>, c: Constraint) -> Measured {
+        self.canvas.measure(cx, c)
     }
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {
         self.canvas.paint(cx);

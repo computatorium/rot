@@ -9,6 +9,7 @@
 //! bound to that command produces. Accelerator text comes from the window's
 //! shortcut registry unless an item sets its own.
 
+use crate::widget::{Constraint, MeasureCx, Measured};
 use std::time::{Duration, Instant};
 
 use rot_text::TextLayout;
@@ -553,7 +554,7 @@ fn indicator(control_h: f32) -> f32 {
 }
 
 impl Widget for MenuPanel {
-    fn measure(&mut self, cx: &mut Cx<'_>, _max_w: Option<f32>) -> (f32, f32) {
+    fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
         self.ensure_text(cx.text, cx.theme, cx.scale);
         let m = cx.theme.metrics;
         let look = cx.look(&cx.theme.menu);
@@ -588,7 +589,7 @@ impl Widget for MenuPanel {
         if has_sub {
             w += m.sm + ind / 2.0;
         }
-        (w.ceil(), (y + m.border).ceil())
+        Measured::from((w.ceil(), (y + m.border).ceil()))
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {
@@ -941,7 +942,7 @@ impl MenuBar {
 }
 
 impl Widget for MenuBar {
-    fn measure(&mut self, cx: &mut Cx<'_>, _max_w: Option<f32>) -> (f32, f32) {
+    fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
         self.ensure_text(cx.text, cx.theme, cx.scale);
         let pad = cx.theme.menu.pad_x;
         let mut x = 0.0;
@@ -951,7 +952,7 @@ impl Widget for MenuBar {
             self.spans.push((x, x + w));
             x += w;
         }
-        (x, cx.theme.metrics.control_h)
+        Measured::from((x, cx.theme.metrics.control_h))
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {

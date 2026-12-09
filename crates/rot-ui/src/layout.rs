@@ -1,13 +1,36 @@
-//! Layout description and the pure flex/grid algorithms.
+//! Layout description and its translation to taffy styles.
 //!
-//! One pass: children are measured bottom-up (intrinsic size, given the
-//! width available to a column), then arranged top-down. No constraint
-//! iteration. Everything here is logical pixels on edges (see
-//! [`crate::geom`]); positions are accumulated so neighbouring edges are
-//! bit-identical and snap to one physical pixel.
+//! [`Layout`] is what apps write: a small builder (`Layout::row().gap(..)`).
+//! [`style_of`] is the one function that turns it, plus what the node's
+//! widget and parent contribute, into the [`taffy::Style`] the engine in
+//! `ui/layout.rs` runs flexbox and grid on. Everything is logical pixels.
+//!
+//! | `Layout`                    | `taffy::Style`                                   |
+//! |-----------------------------|--------------------------------------------------|
+//! | `Arrange::Flex` + direction | `Display::Flex`, `flex_direction`                |
+//! | `Arrange::Grid { columns }` | `Display::Grid`, `repeat(n, minmax(0, 1fr))`     |
+//! | `grid_cols(&[Track])`       | explicit column tracks                           |
+//! | `Arrange::Overlay`          | one-cell grid, every child in cell (1, 1)        |
+//! | `Arrange::Scroll`           | flex column, `overflow.y = Scroll`, stable gutter |
+//! | `gap`, `pad`                | `gap`, `padding` (+ the widget's chrome inset)   |
+//! | `align`, `justify`          | `align_items`, `justify_content`                 |
+//! | `grow`, `shrink`, `width`…  | `flex_grow`, `flex_shrink`, `size`, `min_size`, `max_size` |
+//!
+//! Deliberate differences from CSS: `min_size` is always explicit (0 unless
+//! set), so items may shrink below their content, as Rot's flex always did,
+//! and a scroll area's classic scrollbar gutter is always reserved.
 
-use crate::geom::Bounds;
+use taffy::prelude::{
+    AlignItems, AlignSelf, Dimension, Display, FlexDirection, FlexWrap, GridPlacement,
+    GridTemplateComponent, JustifyContent, LengthPercentage, LengthPercentageAuto, Line,
+    MaxTrackSizingFunction, MinTrackSizingFunction, Rect, Size as TSize, Style, TaffyAuto,
+    TrackSizingFunction, auto, fr, length, line, minmax, percent, span, zero,
+};
+use taffy::style::{Direction as TDirection, GridTemplateRepetition, Overflow};
+use taffy::{Point, RepetitionCount};
+
 use crate::theme::Metrics;
+use crate::widget::Chrome;
 
 /// A spacing value: a step of the theme's density scale, or explicit
 /// logical pixels. Steps follow `appearance.density` live.
@@ -54,6 +77,9 @@ pub enum Align {
     End,
     #[default]
     Stretch,
+    /// Align the first text baselines of the children (a row of labels
+    /// and controls). Items without a baseline use their bottom edge.
+    Baseline,
 }
 
 /// Main-axis distribution of leftover space (when nothing grows).
@@ -76,13 +102,32 @@ pub enum Size {
     Px(f32),
 }
 
+/// One grid column ([`Layout::grid_cols`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Track {
+    /// As wide as the widest cell needs.
+    #[default]
+    Auto,
+    /// Fixed logical pixels.
+    Px(f32),
+    /// A share of the free width.
+    Fr(f32),
+    /// At least `min` logical px, at most `fr` shares of the free width.
+    MinMax(f32, f32),
+}
+
+/// Most explicit columns a [`Layout`] can name (the description stays
+/// `Copy`; further tracks are ignored).
+pub const MAX_TRACKS: usize = 8;
+
 /// How a node arranges its children.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Arrange {
-    /// Flexbox-like line in one direction.
+    /// Flexbox line in one direction.
     #[default]
     Flex,
-    /// Equal-width columns; rows as tall as their tallest cell.
+    /// Columns (equal unless [`Layout::grid_cols`] names them); rows as
+    /// tall as their tallest cell.
     Grid { columns: u16 },
     /// Like `Flex` (column), with a vertical scroll offset and clipping.
     Scroll,
@@ -92,6 +137,9 @@ pub enum Arrange {
     /// a video, badges over an image.
     Overlay,
 }
+
+/// Where a child sits inside an overlay: horizontal, vertical.
+pub type OverlayAnchor = (Align, Align);
 
 /// Per-node layout properties. Builder methods keep call sites short:
 /// `Layout::column().gap(Space::Sm).pad(Space::Md)`.
@@ -117,6 +165,12 @@ pub struct Layout {
     pub max_w: f32,
     pub min_h: f32,
     pub max_h: f32,
+    /// Flex children wrap onto further lines when they do not fit.
+    pub wrap: bool,
+    /// Columns a grid cell spans.
+    pub span: u16,
+    tracks: [Track; MAX_TRACKS],
+    track_count: u8,
 }
 
 impl Default for Layout {
@@ -139,6 +193,10 @@ impl Default for Layout {
             max_w: f32::INFINITY,
             min_h: 0.0,
             max_h: f32::INFINITY,
+            wrap: false,
+            span: 1,
+            tracks: [Track::Auto; MAX_TRACKS],
+            track_count: 0,
         }
     }
 }
@@ -154,6 +212,7 @@ impl Layout {
     pub fn column() -> Layout {
         Layout::default()
     }
+    /// `columns` equal columns.
     pub fn grid(columns: u16) -> Layout {
         Layout {
             arrange: Arrange::Grid {
@@ -161,6 +220,17 @@ impl Layout {
             },
             ..Layout::default()
         }
+    }
+    /// Explicit columns, e.g. `[Track::Px(200.0), Track::Fr(1.0)]` for a
+    /// form: a 200 px label column and controls filling the rest. Takes at
+    /// most [`MAX_TRACKS`] tracks.
+    pub fn grid_cols(tracks: &[Track]) -> Layout {
+        let mut l = Layout::grid(u16::try_from(tracks.len().min(MAX_TRACKS)).unwrap_or(1));
+        for (slot, t) in l.tracks.iter_mut().zip(tracks) {
+            *slot = *t;
+        }
+        l.track_count = u8::try_from(tracks.len().min(MAX_TRACKS)).unwrap_or(0);
+        l
     }
     /// Children stacked on top of each other (see [`Arrange::Overlay`]).
     pub fn overlay() -> Layout {
@@ -244,346 +314,359 @@ impl Layout {
         self.max_h = h;
         self
     }
-
-    /// Apply fixed size and min/max to a measured size.
-    pub fn constrain(&self, w: f32, h: f32) -> (f32, f32) {
-        let w = match self.width {
-            Size::Px(v) => v,
-            Size::Auto => w,
-        };
-        let h = match self.height {
-            Size::Px(v) => v,
-            Size::Auto => h,
-        };
-        (
-            w.min(self.max_w).max(self.min_w),
-            h.min(self.max_h).max(self.min_h),
-        )
+    /// Let flex children wrap onto further lines (rows of chips, tags).
+    pub fn wrap(mut self) -> Layout {
+        self.wrap = true;
+        self
+    }
+    /// A grid cell spanning `n` columns.
+    pub fn span(mut self, n: u16) -> Layout {
+        self.span = n.max(1);
+        self
+    }
+    /// The explicit grid columns, if [`Layout::grid_cols`] named any.
+    pub fn tracks(&self) -> &[Track] {
+        self.tracks
+            .get(..usize::from(self.track_count))
+            .unwrap_or(&[])
     }
 }
 
-/// One child as the flex algorithm sees it.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct FlexItem {
-    /// Measured (or fixed) size along the main axis.
-    pub main: f32,
-    /// Measured size along the cross axis.
-    pub cross: f32,
-    pub grow: f32,
-    pub shrink: f32,
-    pub min_main: f32,
-    pub max_main: f32,
-    pub align: Align,
+/// What a node's style depends on besides its own [`Layout`].
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct StyleCx<'a> {
+    pub metrics: &'a Metrics,
+    /// The surface mirrors rows (`direction: rtl` on every node).
+    pub rtl: bool,
+    /// Width reserved for a scroll area's classic scrollbar (0 for overlay
+    /// bars).
+    pub scrollbar: f32,
+    /// The widget's own drawing space and minimum size.
+    pub chrome: Chrome,
+    /// Takes no space: hidden, or not the shown page of its parent.
+    pub none: bool,
+    /// How the parent arranges this node.
+    pub parent: Option<Arrange>,
+    /// The node is the root: it fills the surface.
+    pub fill: Option<(f32, f32)>,
 }
 
-/// Place `items` along `dir` inside `inner`. Returns one box per item.
-/// `rtl` mirrors rows (columns are unaffected).
-pub fn flex(
-    dir: Direction,
-    items: &[FlexItem],
-    inner: Bounds,
-    gap: f32,
-    justify: Justify,
-    rtl: bool,
-) -> Vec<Bounds> {
-    let n = items.len();
-    if n == 0 {
-        return Vec::new();
-    }
-    let (m0, m1, c0, c1) = match dir {
-        Direction::Row => (inner.x0, inner.x1, inner.y0, inner.y1),
-        Direction::Column => (inner.y0, inner.y1, inner.x0, inner.x1),
-    };
-    let avail = (m1 - m0).max(0.0);
-    let gaps = gap * (n - 1) as f32;
-    let mut sizes: Vec<f32> = items.iter().map(|i| i.main).collect();
-    let used: f32 = sizes.iter().sum::<f32>() + gaps;
-    let free = avail - used;
-    let mut filled = false;
-    if free > 0.0 {
-        let total_grow: f32 = items.iter().map(|i| i.grow).sum();
-        if total_grow > 0.0 {
-            let mut clamped = false;
-            for (s, it) in sizes.iter_mut().zip(items) {
-                let want = *s + free * it.grow / total_grow;
-                *s = want.min(it.max_main);
-                clamped |= *s < want;
-            }
-            filled = !clamped;
-        }
-    } else if free < 0.0 {
-        let total: f32 = items.iter().map(|i| i.shrink * i.main).sum();
-        if total > 0.0 {
-            for (s, it) in sizes.iter_mut().zip(items) {
-                *s = (*s + free * it.shrink * it.main / total).max(it.min_main);
-            }
-        }
-    }
-    let leftover = (avail - sizes.iter().sum::<f32>() - gaps).max(0.0);
-    let (mut pos, between) = if filled {
-        (m0, gap)
+fn dim(v: f32) -> Dimension {
+    length(v)
+}
+
+fn limit(v: f32) -> LengthPercentageAuto {
+    length(v)
+}
+
+fn lp(v: f32) -> LengthPercentage {
+    length(v)
+}
+
+/// A maximum size: the layout's own, else (for a child, when `bounded`) the
+/// parent's size on that axis as far as the parent has a definite one, so a
+/// box never outgrows its parent: wide content is clipped, not overflowed,
+/// exactly as Rot's flex always clamped it.
+fn max_limit(v: f32, bounded: bool) -> LengthPercentageAuto {
+    if v.is_finite() {
+        length(v)
+    } else if bounded {
+        percent(1.0)
     } else {
-        match justify {
-            Justify::Start => (m0, gap),
-            Justify::Center => (m0 + leftover / 2.0, gap),
-            Justify::End => (m0 + leftover, gap),
-            Justify::SpaceBetween if n > 1 => (m0, gap + leftover / (n - 1) as f32),
-            Justify::SpaceBetween => (m0, gap),
-        }
-    };
-    let mut out = Vec::with_capacity(n);
-    for (i, (s, it)) in sizes.iter().zip(items).enumerate() {
-        let a = pos;
-        pos += s;
-        // The last growing item ends exactly on the container edge.
-        let b = if filled && i == n - 1 { m1 } else { pos };
-        pos = b + between;
-        let cross_len = (c1 - c0).max(0.0);
-        let cs = it.cross.min(cross_len);
-        let (ca, cb) = match it.align {
-            Align::Stretch => (c0, c1),
-            Align::Start => (c0, c0 + cs),
-            Align::End => (c1 - cs, c1),
-            Align::Center => {
-                let a = c0 + ((cross_len - cs) / 2.0).floor();
-                (a, a + cs)
-            }
-        };
-        out.push(match dir {
-            Direction::Row => Bounds::new(a, ca, b, cb),
-            Direction::Column => Bounds::new(ca, a, cb, b),
-        });
+        auto()
     }
-    if rtl && dir == Direction::Row {
-        let s = inner.x0 + inner.x1;
-        for r in &mut out {
-            *r = Bounds::new(s - r.x1, r.y0, s - r.x0, r.y1);
-        }
-    }
-    out
 }
 
-/// Where a child sits inside an overlay: horizontal, vertical.
-pub type OverlayAnchor = (Align, Align);
+fn items(a: Align) -> AlignItems {
+    match a {
+        Align::Start => AlignItems::START,
+        Align::Center => AlignItems::CENTER,
+        Align::End => AlignItems::END,
+        Align::Stretch => AlignItems::STRETCH,
+        Align::Baseline => AlignItems::BASELINE,
+    }
+}
 
-/// Place overlay children: each is `(anchor, measured size)`; every one is
-/// positioned inside `inner` on its own. `rtl` mirrors `Start`/`End`
-/// horizontally.
-pub fn overlay(items: &[(OverlayAnchor, (f32, f32))], inner: Bounds, rtl: bool) -> Vec<Bounds> {
-    let axis = |a: Align, lo: f32, hi: f32, size: f32| -> (f32, f32) {
-        let len = (hi - lo).max(0.0);
-        let s = size.min(len);
-        match a {
-            Align::Stretch => (lo, hi),
-            Align::Start => (lo, lo + s),
-            Align::End => (hi - s, hi),
-            Align::Center => {
-                let a = lo + ((len - s) / 2.0).floor();
-                (a, a + s)
-            }
-        }
+fn own(a: Align) -> AlignSelf {
+    items(a)
+}
+
+fn justify_self(a: Align) -> AlignSelf {
+    match a {
+        Align::Baseline => AlignItems::STRETCH,
+        a => items(a),
+    }
+}
+
+fn content(j: Justify) -> JustifyContent {
+    match j {
+        Justify::Start => JustifyContent::START,
+        Justify::Center => JustifyContent::CENTER,
+        Justify::End => JustifyContent::END,
+        Justify::SpaceBetween => JustifyContent::SPACE_BETWEEN,
+    }
+}
+
+fn track(t: Track) -> GridTemplateComponent<String> {
+    GridTemplateComponent::Single(match t {
+        Track::Auto => TrackSizingFunction {
+            min: MinTrackSizingFunction::AUTO,
+            max: MaxTrackSizingFunction::AUTO,
+        },
+        Track::Px(v) => TrackSizingFunction {
+            min: MinTrackSizingFunction::length(v),
+            max: MaxTrackSizingFunction::length(v),
+        },
+        Track::Fr(f) => minmax(zero(), fr(f)),
+        Track::MinMax(min, f) => minmax(length(min), fr(f)),
+    })
+}
+
+/// The taffy style of a node. Pure: the same inputs give an equal style,
+/// which is how the engine knows a restyle changed nothing.
+pub(crate) fn style_of(l: &Layout, cx: &StyleCx<'_>) -> Style {
+    let m = cx.metrics;
+    let [il, it, ir, ib] = cx.chrome.inset;
+    let (px, py) = (l.pad_x.resolve(m), l.pad_y.resolve(m));
+    let in_scroll = cx.parent == Some(Arrange::Scroll);
+    let mut s = Style {
+        display: if cx.none {
+            Display::None
+        } else {
+            Display::Flex
+        },
+        direction: if cx.rtl {
+            TDirection::Rtl
+        } else {
+            TDirection::Ltr
+        },
+        size: TSize {
+            width: match (cx.fill, l.width) {
+                (Some((w, _)), _) => dim(w),
+                (None, Size::Px(v)) => dim(v),
+                (None, Size::Auto) => auto(),
+            },
+            height: match (cx.fill, l.height) {
+                (Some((_, h)), _) => dim(h),
+                (None, Size::Px(v)) => dim(v),
+                (None, Size::Auto) => auto(),
+            },
+        },
+        min_size: TSize {
+            width: limit(l.min_w.max(cx.chrome.min.0 + 2.0 * px)),
+            height: limit(l.min_h.max(cx.chrome.min.1 + 2.0 * py)),
+        },
+        max_size: TSize {
+            width: max_limit(l.max_w, cx.parent.is_some()),
+            // A scroll area's content is as tall as it wants.
+            height: max_limit(l.max_h, cx.parent.is_some() && !in_scroll),
+        },
+        padding: Rect {
+            left: lp(px + il),
+            right: lp(px + ir),
+            top: lp(py + it),
+            bottom: lp(py + ib),
+        },
+        gap: TSize {
+            width: lp(l.gap.resolve(m)),
+            height: lp(l.gap.resolve(m)),
+        },
+        flex_grow: if in_scroll { 0.0 } else { l.grow },
+        flex_shrink: if in_scroll { 0.0 } else { l.shrink },
+        align_items: items(l.align),
+        justify_content: content(l.justify),
+        align_self: l.align_self.map(own),
+        ..Style::DEFAULT
     };
-    items
-        .iter()
-        .map(|((ax, ay), (w, h))| {
-            let ax = match (rtl, ax) {
-                (true, Align::Start) => Align::End,
-                (true, Align::End) => Align::Start,
-                (_, a) => *a,
+    match l.arrange {
+        Arrange::Flex | Arrange::Scroll => {
+            s.flex_direction = match (l.arrange, l.direction) {
+                (Arrange::Scroll, _) | (_, Direction::Column) => FlexDirection::Column,
+                (_, Direction::Row) => FlexDirection::Row,
             };
-            let (x0, x1) = axis(ax, inner.x0, inner.x1, *w);
-            let (y0, y1) = axis(*ay, inner.y0, inner.y1, *h);
-            Bounds::new(x0, y0, x1, y1)
-        })
-        .collect()
-}
-
-/// Equal-width grid. `heights` are the measured cell heights in order.
-pub fn grid(columns: usize, heights: &[f32], inner: Bounds, gap: f32, rtl: bool) -> Vec<Bounds> {
-    let cols = columns.max(1);
-    let w = ((inner.w() - gap * (cols - 1) as f32) / cols as f32).max(0.0);
-    let col_edges: Vec<(f32, f32)> = (0..cols)
-        .map(|c| {
-            let x0 = inner.x0 + c as f32 * (w + gap);
-            let x1 = if c == cols - 1 { inner.x1 } else { x0 + w };
-            if rtl {
-                let s = inner.x0 + inner.x1;
-                (s - x1, s - x0)
-            } else {
-                (x0, x1)
+            if l.wrap {
+                s.flex_wrap = FlexWrap::Wrap;
             }
-        })
-        .collect();
-    let mut out = Vec::with_capacity(heights.len());
-    let mut y = inner.y0;
-    for row in heights.chunks(cols) {
-        let h = row.iter().copied().fold(0.0, f32::max);
-        let y1 = y + h;
-        for (c, _) in row.iter().enumerate() {
-            out.push(Bounds::new(col_edges[c].0, y, col_edges[c].1, y1));
+            if l.arrange == Arrange::Scroll {
+                s.overflow = Point {
+                    x: Overflow::Hidden,
+                    y: Overflow::Scroll,
+                };
+                s.scrollbar_width = cx.scrollbar;
+            }
         }
-        y = y1 + gap;
+        Arrange::Grid { columns } => {
+            s.display = if cx.none {
+                Display::None
+            } else {
+                Display::Grid
+            };
+            s.grid_template_columns = match l.tracks() {
+                [] => std::iter::once(GridTemplateComponent::Repeat(GridTemplateRepetition {
+                    count: RepetitionCount::Count(columns.max(1)),
+                    tracks: vec![minmax(zero(), fr(1.0))],
+                    line_names: Vec::new(),
+                }))
+                .collect(),
+                tracks => tracks.iter().map(|t| track(*t)).collect(),
+            };
+            s.justify_items = AlignItems::STRETCH;
+        }
+        Arrange::Overlay => {
+            s.display = if cx.none {
+                Display::None
+            } else {
+                Display::Grid
+            };
+            s.grid_template_columns
+                .push(GridTemplateComponent::Single(minmax(zero(), fr(1.0))));
+            s.grid_template_rows = s.grid_template_columns.clone();
+        }
     }
-    out
-}
-
-/// Intrinsic size of a flex line from its children's sizes.
-pub fn flex_content(dir: Direction, sizes: &[(f32, f32)], gap: f32) -> (f32, f32) {
-    let gaps = gap * sizes.len().saturating_sub(1) as f32;
-    match dir {
-        Direction::Row => (
-            sizes.iter().map(|s| s.0).sum::<f32>() + gaps,
-            sizes.iter().map(|s| s.1).fold(0.0, f32::max),
-        ),
-        Direction::Column => (
-            sizes.iter().map(|s| s.0).fold(0.0, f32::max),
-            sizes.iter().map(|s| s.1).sum::<f32>() + gaps,
-        ),
+    // What the parent's arrangement asks of this node.
+    match cx.parent {
+        Some(Arrange::Overlay) => {
+            let cell = Line {
+                start: line(1),
+                end: GridPlacement::Auto,
+            };
+            s.grid_row = cell.clone();
+            s.grid_column = cell;
+            s.justify_self = Some(justify_self(l.anchor.0));
+            s.align_self = Some(own(l.anchor.1));
+        }
+        Some(Arrange::Grid { .. }) if l.span > 1 => {
+            s.grid_column = Line {
+                start: GridPlacement::Auto,
+                end: span(l.span),
+            };
+        }
+        _ => {}
     }
+    s
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::geom::snap;
 
-    fn item(main: f32, grow: f32) -> FlexItem {
-        FlexItem {
-            main,
-            cross: 10.0,
-            grow,
-            shrink: 1.0,
-            min_main: 0.0,
-            max_main: f32::INFINITY,
-            align: Align::Stretch,
-        }
+    fn metrics() -> Metrics {
+        Metrics::from_tokens(&crate::theme::builtin_tokens())
+    }
+
+    fn style(l: Layout, parent: Option<Arrange>) -> Style {
+        let m = metrics();
+        style_of(
+            &l,
+            &StyleCx {
+                metrics: &m,
+                rtl: false,
+                scrollbar: 12.0,
+                chrome: Chrome::default(),
+                none: false,
+                parent,
+                fill: None,
+            },
+        )
     }
 
     #[test]
-    fn grow_fills_exactly_and_edges_are_shared() {
-        let inner = Bounds::new(3.3, 0.0, 403.7, 20.0);
-        let items = [item(50.0, 1.0), item(30.0, 0.0), item(10.0, 2.0)];
-        let r = flex(Direction::Row, &items, inner, 0.0, Justify::Start, false);
-        assert_eq!(r[0].x0, inner.x0);
-        assert_eq!(r[0].x1, r[1].x0);
-        assert_eq!(r[1].x1, r[2].x0);
-        assert_eq!(r[2].x1, inner.x1);
-        assert!((r[1].w() - 30.0).abs() < 1e-4);
-        // Leftover split 1:2.
-        let extra0 = r[0].w() - 50.0;
-        let extra2 = r[2].w() - 10.0;
-        assert!((extra2 - 2.0 * extra0).abs() < 1e-3);
-        for s in [1.0, 1.25, 1.5, 2.0, 2.5] {
-            let p: Vec<_> = r.iter().map(|b| snap(*b, s)).collect();
-            assert_eq!(p[0].x1, p[1].x0);
-            assert_eq!(p[1].x1, p[2].x0);
-            assert_eq!(p.iter().map(|q| q.w()).sum::<i32>(), snap(inner, s).w());
-        }
-    }
-
-    #[test]
-    fn gaps_justify_and_alignment() {
-        let inner = Bounds::new(0.0, 0.0, 100.0, 40.0);
-        let mut a = item(20.0, 0.0);
-        a.align = Align::Center;
-        let mut b = item(20.0, 0.0);
-        b.align = Align::End;
-        let r = flex(Direction::Row, &[a, b], inner, 10.0, Justify::End, false);
-        assert_eq!(r[0].x0, 50.0);
-        assert_eq!(r[1].x0, 80.0);
-        assert_eq!(r[1].x1, 100.0);
-        assert_eq!((r[0].y0, r[0].y1), (15.0, 25.0));
-        assert_eq!((r[1].y0, r[1].y1), (30.0, 40.0));
-        let r = flex(
-            Direction::Row,
-            &[a, b],
-            inner,
-            0.0,
-            Justify::SpaceBetween,
-            false,
-        );
-        assert_eq!((r[0].x0, r[1].x1), (0.0, 100.0));
-        let r = flex(Direction::Row, &[a, b], inner, 0.0, Justify::Center, false);
-        assert_eq!((r[0].x0, r[1].x1), (30.0, 70.0));
-    }
-
-    #[test]
-    fn shrink_respects_min_and_max_caps_growth() {
-        let inner = Bounds::new(0.0, 0.0, 100.0, 10.0);
-        let mut a = item(80.0, 0.0);
-        a.min_main = 70.0;
-        let b = item(80.0, 0.0);
-        let r = flex(Direction::Row, &[a, b], inner, 0.0, Justify::Start, false);
-        assert!(r[0].w() >= 70.0);
-        assert!(r[1].w() < 80.0);
-        let mut c = item(10.0, 1.0);
-        c.max_main = 30.0;
-        let r = flex(
-            Direction::Column,
-            &[c],
-            inner.inset(0.0, 0.0),
-            0.0,
-            Justify::Start,
-            false,
-        );
-        assert_eq!(r[0].h(), 10.0, "column main axis is height");
-        let tall = Bounds::new(0.0, 0.0, 10.0, 100.0);
-        let r = flex(Direction::Column, &[c], tall, 0.0, Justify::Start, false);
-        assert_eq!(r[0].h(), 30.0);
-    }
-
-    #[test]
-    fn rtl_mirrors_rows_exactly() {
-        let inner = Bounds::new(10.0, 0.0, 110.0, 10.0);
-        let items = [item(20.0, 0.0), item(30.0, 1.0)];
-        let l = flex(Direction::Row, &items, inner, 5.0, Justify::Start, false);
-        let r = flex(Direction::Row, &items, inner, 5.0, Justify::Start, true);
-        assert_eq!(r[0].x1, inner.x1);
-        assert_eq!(r[1].x0, inner.x0);
-        assert_eq!(l[0].w(), r[0].w());
-    }
-
-    #[test]
-    fn grid_columns_tile_the_width() {
-        let inner = Bounds::new(0.0, 0.0, 301.0, 100.0);
-        let r = grid(3, &[10.0, 20.0, 5.0, 7.0], inner, 4.0, false);
-        assert_eq!(r.len(), 4);
-        assert_eq!(r[0].x0, 0.0);
-        assert_eq!(r[2].x1, 301.0);
-        assert_eq!(r[0].h(), 20.0);
-        assert_eq!(r[3].y0, 24.0);
-        assert_eq!(r[3].x0, r[0].x0);
-        assert!((r[1].x0 - r[0].x1 - 4.0).abs() < 1e-4);
-    }
-
-    #[test]
-    fn overlay_children_anchor_inside_the_inner_bounds() {
-        let inner = Bounds::new(10.0, 20.0, 110.0, 70.0);
-        let items = [
-            ((Align::Stretch, Align::Stretch), (5.0, 5.0)),
-            ((Align::Center, Align::End), (40.0, 10.0)),
-            ((Align::Start, Align::Start), (30.0, 12.0)),
-            ((Align::End, Align::Center), (500.0, 20.0)),
-        ];
-        let r = overlay(&items, inner, false);
-        assert_eq!(r[0], inner, "stretch fills both axes");
-        assert_eq!(r[1], Bounds::new(40.0, 60.0, 80.0, 70.0));
-        assert_eq!(r[2], Bounds::new(10.0, 20.0, 40.0, 32.0));
-        assert_eq!((r[3].x0, r[3].x1), (10.0, 110.0), "clamped to the width");
-        assert_eq!((r[3].y0, r[3].y1), (35.0, 55.0));
-        let m = overlay(&items, inner, true);
+    fn row_and_column_map_to_flex() {
+        let s = style(Layout::row().gap(Space::Px(5.0)), None);
+        assert_eq!(s.display, Display::Flex);
+        assert_eq!(s.flex_direction, FlexDirection::Row);
+        assert_eq!(s.gap.width, lp(5.0));
         assert_eq!(
-            (m[2].x0, m[2].x1),
-            (80.0, 110.0),
-            "Start is the right in rtl"
+            style(Layout::column(), None).flex_direction,
+            FlexDirection::Column
         );
-        assert_eq!(m[1], r[1], "centre does not move");
     }
 
     #[test]
-    fn content_size_sums_main_and_maxes_cross() {
-        let s = [(10.0, 5.0), (20.0, 8.0)];
-        assert_eq!(flex_content(Direction::Row, &s, 2.0), (32.0, 8.0));
-        assert_eq!(flex_content(Direction::Column, &s, 2.0), (20.0, 15.0));
+    fn min_size_is_explicit_zero() {
+        let s = style(Layout::column(), None);
+        assert_eq!(s.min_size.width, limit(0.0));
+        assert_eq!(s.max_size.width, auto());
+        let s = style(Layout::column().min_w(10.0).max_w(40.0), None);
+        assert_eq!(
+            (s.min_size.width, s.max_size.width),
+            (limit(10.0), limit(40.0))
+        );
+    }
+
+    #[test]
+    fn scroll_reserves_a_stable_gutter_and_pins_children() {
+        let s = style(Layout::scroll(), None);
+        assert_eq!(s.overflow.y, Overflow::Scroll);
+        assert_eq!(s.scrollbar_width, 12.0);
+        let child = style(Layout::column().grow(1.0), Some(Arrange::Scroll));
+        assert_eq!((child.flex_grow, child.flex_shrink), (0.0, 0.0));
+    }
+
+    #[test]
+    fn grid_equal_and_explicit_columns() {
+        let s = style(Layout::grid(3), None);
+        assert_eq!(s.display, Display::Grid);
+        assert_eq!(s.grid_template_columns.len(), 1, "one repeat()");
+        let s = style(Layout::grid_cols(&[Track::Px(200.0), Track::Fr(1.0)]), None);
+        assert_eq!(s.grid_template_columns.len(), 2);
+        assert_eq!(
+            Layout::grid_cols(&[Track::Auto; 12]).tracks().len(),
+            MAX_TRACKS
+        );
+    }
+
+    #[test]
+    fn overlay_children_share_one_cell() {
+        let child = style(
+            Layout::anchor(Align::End, Align::Center),
+            Some(Arrange::Overlay),
+        );
+        assert_eq!(child.grid_row.start, line(1));
+        assert_eq!(child.grid_column.start, line(1));
+        assert_eq!(child.justify_self, Some(AlignItems::END));
+        assert_eq!(child.align_self, Some(AlignItems::CENTER));
+    }
+
+    #[test]
+    fn hidden_and_rtl() {
+        let m = metrics();
+        let s = style_of(
+            &Layout::row(),
+            &StyleCx {
+                metrics: &m,
+                rtl: true,
+                scrollbar: 0.0,
+                chrome: Chrome::default(),
+                none: true,
+                parent: None,
+                fill: None,
+            },
+        );
+        assert_eq!(s.display, Display::None);
+        assert_eq!(s.direction, TDirection::Rtl);
+    }
+
+    #[test]
+    fn chrome_adds_padding_and_minimum() {
+        let m = metrics();
+        let s = style_of(
+            &Layout::column().pad(Space::Px(2.0)),
+            &StyleCx {
+                metrics: &m,
+                rtl: false,
+                scrollbar: 0.0,
+                chrome: Chrome {
+                    inset: [0.0, 20.0, 0.0, 0.0],
+                    min: (100.0, 20.0),
+                },
+                none: false,
+                parent: None,
+                fill: None,
+            },
+        );
+        assert_eq!(s.padding.top, lp(22.0));
+        assert_eq!(s.padding.left, lp(2.0));
+        assert_eq!(s.min_size.width, limit(104.0));
     }
 }

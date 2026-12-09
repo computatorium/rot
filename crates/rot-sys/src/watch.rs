@@ -114,7 +114,11 @@ pub struct Raw {
 /// Decode a buffer read from an inotify descriptor.
 pub fn parse_events(buf: &[u8]) -> Vec<Raw> {
     const HEAD: usize = std::mem::size_of::<libc::inotify_event>();
-    let word = |at: usize| -> [u8; 4] { buf.get(at..at + 4).and_then(|b| b.try_into().ok()).unwrap_or([0; 4]) };
+    let word = |at: usize| -> [u8; 4] {
+        buf.get(at..at + 4)
+            .and_then(|b| b.try_into().ok())
+            .unwrap_or([0; 4])
+    };
     let mut out = Vec::new();
     let mut i = 0;
     while i + HEAD <= buf.len() {

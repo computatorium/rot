@@ -5,13 +5,14 @@
 //! (whole physical pixels at every scale) through pixel centres, so flat
 //! runs are crisp; slopes are anti-aliased by tiny-skia.
 
+use crate::widget::{Constraint, MeasureCx, Measured};
 use std::collections::VecDeque;
 
 use rot_theme::Rgba;
 
 use crate::geom::{PxRect, px};
 use crate::theme::Tone;
-use crate::widget::{Access, Cx, PaintCx, Role, Widget};
+use crate::widget::{Access, PaintCx, Role, Widget};
 
 use super::{TextCache, text_origin, trough};
 
@@ -172,9 +173,9 @@ impl Sparkline {
 }
 
 impl Widget for Sparkline {
-    fn measure(&mut self, cx: &mut Cx<'_>, _max_w: Option<f32>) -> (f32, f32) {
+    fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
         let m = cx.theme.metrics;
-        (m.control_h * 3.0, (m.control_h * 0.6).round())
+        Measured::from((m.control_h * 3.0, (m.control_h * 0.6).round()))
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {
@@ -332,9 +333,9 @@ impl LineChart {
 }
 
 impl Widget for LineChart {
-    fn measure(&mut self, cx: &mut Cx<'_>, _max_w: Option<f32>) -> (f32, f32) {
+    fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
         let m = cx.theme.metrics;
-        (m.control_h * 10.0, m.control_h * 4.0)
+        Measured::from((m.control_h * 10.0, m.control_h * 4.0))
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {

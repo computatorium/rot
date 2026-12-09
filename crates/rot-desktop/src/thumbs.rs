@@ -285,7 +285,10 @@ fn md5(data: &[u8]) -> [u8; 16] {
                 2 => (b ^ c ^ d, (3 * i + 5) % 16),
                 _ => (c ^ (b | !d), (7 * i) % 16),
             };
-            let f2 = f.wrapping_add(a).wrapping_add(ki).wrapping_add(m.get(g).copied().unwrap_or(0));
+            let f2 = f
+                .wrapping_add(a)
+                .wrapping_add(ki)
+                .wrapping_add(m.get(g).copied().unwrap_or(0));
             a = d;
             d = c;
             c = b;

@@ -1,8 +1,9 @@
+use crate::widget::{Constraint, MeasureCx, Measured};
 use rot_text::TextLayout;
 
 use crate::geom::px;
 use crate::popup::{Adjust, PopupContent, PopupSpec, Side, WidgetPopup};
-use crate::widget::{Access, Cx, PaintCx, Role, Widget};
+use crate::widget::{Access, PaintCx, Role, Widget};
 
 use super::text_origin;
 
@@ -35,17 +36,17 @@ impl TooltipPanel {
 }
 
 impl Widget for TooltipPanel {
-    fn measure(&mut self, cx: &mut Cx<'_>, _max_w: Option<f32>) -> (f32, f32) {
+    fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
         self.layout(cx.text, cx.theme, cx.scale);
         let look = cx.look(&cx.theme.tooltip);
         let Some(l) = self.cache.as_ref() else {
-            return (0.0, 0.0);
+            return Measured::from((0.0, 0.0));
         };
         let b = cx.theme.metrics.border;
-        (
+        Measured::from((
             l.width().ceil() + 2.0 * look.pad_x + 2.0 * b,
             l.height().ceil() + 2.0 * look.pad_y + 2.0 * b,
-        )
+        ))
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {

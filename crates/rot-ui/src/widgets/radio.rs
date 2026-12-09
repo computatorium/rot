@@ -1,3 +1,4 @@
+use crate::widget::{Constraint, MeasureCx, Measured};
 use rot_text::TextLayout;
 
 use crate::geom::{Bounds, PxRect, px, snap};
@@ -81,7 +82,7 @@ impl RadioGroup {
 }
 
 impl Widget for RadioGroup {
-    fn measure(&mut self, cx: &mut Cx<'_>, _max_w: Option<f32>) -> (f32, f32) {
+    fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
         self.ensure_text(cx.text, cx.theme, cx.scale);
         let m = cx.theme.metrics;
         let look = cx.look(&cx.theme.checkbox);
@@ -103,7 +104,7 @@ impl Widget for RadioGroup {
                 h = y;
             }
         }
-        (w, h)
+        Measured::from((w, h))
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {

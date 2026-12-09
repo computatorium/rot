@@ -9,6 +9,7 @@
 //! Ctrl+A, Ctrl+Space, type-ahead. Events are the table's, keyed:
 //! [`Event::RowSelected`], [`Event::RowActivated`], [`Event::RowContext`].
 
+use crate::widget::{Constraint, MeasureCx, Measured};
 use std::collections::HashMap;
 
 use rot_text::{Align, TextLayout};
@@ -316,10 +317,10 @@ impl<M: TableModel> IconGrid<M> {
 }
 
 impl<M: TableModel> Widget for IconGrid<M> {
-    fn measure(&mut self, cx: &mut Cx<'_>, _max_w: Option<f32>) -> (f32, f32) {
+    fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
         let m = cx.theme.metrics;
         let w = self.icon_size * 2.0 + m.md;
-        (w, self.icon_size * 2.0 + m.control_h)
+        Measured::from((w, self.icon_size * 2.0 + m.control_h))
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {
@@ -334,7 +335,7 @@ impl<M: TableModel> Widget for IconGrid<M> {
         if let Some(bg) = look.bg {
             cx.painter.fill(cx.px, bg);
         }
-        let st = cx.theme.text_style(&look).clone().with_align(Align::Center);
+        let face = cx.theme.text_style(&look);
         let line_h = cx.theme.tokens.typography.ui_size_px * 1.4;
         let pad = m.sm;
         let clip = cx.painter.clip();
@@ -376,10 +377,11 @@ impl<M: TableModel> Widget for IconGrid<M> {
             let tw = b.w() - 2.0 * pad;
             let text = &mut *cx.text;
             let model = &self.model;
-            let l = self
-                .labels
-                .entry(i)
-                .or_insert_with(|| text.layout(&model.cell(i, 0).text, &st, Some(tw), s));
+            let l = self.labels.entry(i).or_insert_with(|| {
+                // Cloned for the centring on a miss only.
+                let st = face.clone().with_align(Align::Center);
+                text.layout(&model.cell(i, 0).text, &st, Some(tw), s)
+            });
             let ty = b.y0 + 2.0 * pad + self.icon_size;
             let lb = Bounds::new(b.x0 + pad, ty, b.x1 - pad, (ty + 2.0 * line_h).min(b.y1));
             let lp = snap(lb, s);

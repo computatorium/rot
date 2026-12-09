@@ -1,3 +1,4 @@
+use crate::widget::{Constraint, MeasureCx, Measured};
 use std::time::Duration;
 
 use crate::geom::{Bounds, PxRect, px};
@@ -164,9 +165,9 @@ impl StatusBar {
 }
 
 impl Widget for StatusBar {
-    fn measure(&mut self, cx: &mut Cx<'_>, _max_w: Option<f32>) -> (f32, f32) {
+    fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
         let m = cx.theme.metrics;
-        (m.control_h * 4.0, m.control_h + m.border)
+        Measured::from((m.control_h * 4.0, m.control_h + m.border))
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {

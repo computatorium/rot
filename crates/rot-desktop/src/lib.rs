@@ -28,9 +28,9 @@ pub mod launch;
 pub mod mime;
 pub mod nm;
 pub mod notify;
+pub mod secrets;
 pub mod thumbs;
 pub mod trash;
-pub mod secrets;
 pub mod upower;
 pub mod wm;
 
