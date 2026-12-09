@@ -49,16 +49,54 @@ impl Explorer {
     }
 
     pub(super) fn drag_over(&mut self, ui: &mut Ui, w: rot_ui::WidgetId, at: Point) {
-        let key = {
+        if w == self.sidebar.id() {
+            let target = match self.drop_dest(ui, w, at) {
+                Some(Dest::Dir(d)) => Some(d),
+                _ => None,
+            };
+            self.spring_to(ui, target);
+            return;
+        }
+        let (key, target) = {
             let Some(p) = self.pane_ref(w) else { return };
             let found = self.key_at(ui, p, at);
-            found.filter(|k| p.rows.borrow().item_of(*k).is_some_and(|i| i.is_dir))
+            let key = found.filter(|k| p.rows.borrow().item_of(*k).is_some_and(|i| i.is_dir));
+            let target = key.and_then(|k| p.rows.borrow().item_of(k).map(|i| i.path.clone()));
+            (key, target)
         };
         let Some(p) = self.pane_ref(w) else { return };
         Self::set_drop_key(ui, p, key);
+        self.spring_to(ui, target);
+    }
+
+    fn spring_to(&mut self, ui: &mut Ui, target: Option<PathBuf>) {
+        if self.spring.as_ref().map(|s| &s.path) == target.as_ref() {
+            return;
+        }
+        self.spring_token += 1;
+        self.spring = target.map(|path| Spring {
+            path,
+            token: self.spring_token,
+        });
+        if let (Some(s), Some(waker)) = (&self.spring, &self.waker) {
+            let ms = ui.theme().tokens.motion.spring_ms;
+            waker.send_after(
+                Duration::from_millis(u64::from(ms)),
+                Msg::Spring { token: s.token },
+            );
+        }
+    }
+
+    pub(super) fn spring_fired(&mut self, ui: &mut Ui, token: u64) {
+        let Some(s) = self.spring.take_if(|s| s.token == token) else {
+            return;
+        };
+        self.drag_left(ui);
+        self.go(ui, Loc::Dir(s.path), true);
     }
 
     pub(super) fn drag_left(&mut self, ui: &mut Ui) {
+        self.spring = None;
         if let Some(t) = self.tabs.get(self.tab) {
             for p in t.slots.iter().flatten() {
                 Self::set_drop_key(ui, p, None);

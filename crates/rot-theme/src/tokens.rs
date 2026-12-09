@@ -127,6 +127,8 @@ pub struct Motion {
     pub easing: Easing,
 
     pub sweep_ms: u16,
+
+    pub spring_ms: u16,
 }
 
 impl Default for Motion {
@@ -136,6 +138,7 @@ impl Default for Motion {
             duration_ms: 90,
             easing: Easing::EaseOut,
             sweep_ms: 1600,
+            spring_ms: 700,
         }
     }
 }
@@ -268,6 +271,7 @@ pub struct Overrides {
     pub easing: Option<Easing>,
 
     pub sweep_ms: Option<u16>,
+    pub spring_ms: Option<u16>,
     pub ligatures: Option<bool>,
 
     #[serde(default, deserialize_with = "icon_theme_name")]
@@ -390,6 +394,14 @@ impl Tokens {
                 )));
             }
             motion.sweep_ms = ms;
+        }
+        if let Some(ms) = overrides.spring_ms {
+            if !(100..=5000).contains(&ms) {
+                return Err(ThemeError::Invalid(format!(
+                    "appearance.spring_ms {ms} is outside 100..=5000"
+                )));
+            }
+            motion.spring_ms = ms;
         }
 
         Ok(Tokens {

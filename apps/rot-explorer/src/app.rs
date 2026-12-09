@@ -172,6 +172,9 @@ enum Msg {
     },
     Apps(Arc<Vec<AppEntry>>),
     Mounts,
+    Spring {
+        token: u64,
+    },
     Devices(Vec<Device>),
     Mounted(Result<PathBuf, String>),
     Connected {
@@ -397,6 +400,11 @@ enum Goto {
     Server(Server),
 }
 
+struct Spring {
+    path: PathBuf,
+    token: u64,
+}
+
 struct Place {
     goto: Goto,
     mount: Option<Mount>,
@@ -428,6 +436,7 @@ fn space_of(dir: &Path) -> Option<(u64, u64)> {
 }
 
 const SHORT_LIST: usize = 8;
+const COMPLETIONS: usize = 16;
 
 pub struct Explorer {
     cfg: Config,
@@ -461,6 +470,9 @@ pub struct Explorer {
     foreign: bool,
     next_rev: u64,
     drop_ask: Option<(Vec<PathBuf>, PathBuf)>,
+    spring: Option<Spring>,
+    completions: Vec<String>,
+    spring_token: u64,
 
     paste_into: Option<PathBuf>,
     apps: Option<Arc<Vec<AppEntry>>>,
@@ -789,6 +801,9 @@ impl Explorer {
             foreign: false,
             next_rev: 0,
             drop_ask: None,
+            spring: None,
+            completions: Vec::new(),
+            spring_token: 0,
             paste_into: None,
             apps: None,
             ctx_apps: Vec::new(),
@@ -1629,6 +1644,9 @@ impl Explorer {
             "pane.switch" => self.switch_pane(ui),
             "pane.copy" => self.send_to_other_pane(ui, false),
             "pane.move" => self.send_to_other_pane(ui, true),
+            c if let Some(i) = c.strip_prefix("loc.pick.").and_then(|n| n.parse().ok()) => {
+                self.completion_picked(ui, i)
+            }
             "drop.copy" => self.drop_chosen(ui, false),
             "drop.move" => self.drop_chosen(ui, true),
             c if c.starts_with("group.") => {
@@ -3340,20 +3358,36 @@ impl Explorer {
             t.set_value(done.text);
             t.select(end..end)
         });
-        if !done.matches.is_empty() {
-            let shown: Vec<&str> = done
-                .matches
-                .iter()
-                .take(SHORT_LIST * 2)
-                .map(String::as_str)
-                .collect();
-            let more = done.matches.len().saturating_sub(shown.len());
-            let mut line = format!("Folders: {}", shown.join(", "));
-            if more > 0 {
-                line.push_str(&format!(" and {more} more"));
-            }
-            self.say(ui, line);
+        if done.matches.is_empty() {
+            return;
         }
+        let Some(b) = ui.bounds(self.loc_edit) else {
+            return;
+        };
+        let items = done
+            .matches
+            .iter()
+            .take(COMPLETIONS)
+            .enumerate()
+            .map(|(i, full)| {
+                let name = full.trim_end_matches('/').rsplit('/').next().unwrap_or("");
+                MenuItem::new(name.replace('&', "&&"), format!("loc.pick.{i}"))
+            })
+            .collect();
+        self.completions = done.matches;
+        ui.open_menu_at(rot_ui::Point { x: b.x0, y: b.y1 }, Menu::new(items), true);
+    }
+
+    fn completion_picked(&mut self, ui: &mut Ui, i: usize) {
+        let Some(text) = self.completions.get(i).cloned() else {
+            return;
+        };
+        let end = text.len();
+        ui.update(self.loc_edit, |t| {
+            t.set_value(text);
+            t.select(end..end)
+        });
+        ui.set_focus(Some(self.loc_edit.id()));
     }
 
     fn located(&mut self, ui: &mut Ui, path: PathBuf, kind: Kind) {
@@ -3473,6 +3507,7 @@ impl App for Explorer {
                 self.on_pane(ui, rev, |e, ui| e.reload(ui));
             }
             Msg::Apps(a) => self.apps = Some(a),
+            Msg::Spring { token } => self.spring_fired(ui, token),
             Msg::Mounts => {
                 self.rebuild_places(ui);
                 self.refresh_devices(ui);
