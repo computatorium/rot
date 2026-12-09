@@ -14,9 +14,12 @@ pub mod lsblk;
 pub mod plan;
 pub mod receipt;
 pub mod refusal;
+pub mod remove;
 pub mod request;
 pub mod safety;
+pub mod snapshot;
 pub mod steps;
+pub mod textlog;
 pub mod units;
 pub mod verify;
 

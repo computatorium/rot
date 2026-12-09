@@ -168,7 +168,7 @@ id = "storage-tools"
 name = "Storage tools"
 category = "system"
 description = "Filesystem utilities for Btrfs, ext4, XFS, FAT, NTFS and exFAT, plus SMART monitoring."
-packages = ["btrfs-progs", "e2fsprogs", "xfsprogs", "dosfstools", "ntfs-3g", "exfatprogs", "smartmontools", "gptfdisk", "parted", "cryptsetup", "lvm2"]
+packages = ["btrfs-progs", "e2fsprogs", "xfsprogs", "dosfstools", "ntfs-3g", "ntfsprogs", "exfatprogs", "smartmontools", "gptfdisk", "parted", "cryptsetup", "lvm2"]
 
 [[group]]
 id = "snapshots"

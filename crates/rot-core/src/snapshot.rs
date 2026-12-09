@@ -1,4 +1,4 @@
-//! btrfs snapshots through snapper: list, create, delete, compare.
+//! btrfs snapshots through snapper: create, delete, compare.
 //!
 //! snapper owns the snapshots, their numbering, cleanup algorithms and the
 //! pre/post pairs snap-pac makes around every pacman transaction; Rot only
@@ -6,38 +6,16 @@
 //! the root configuration (/.snapshots is 0750), so every operation is a
 //! [`Step`] that elevates when the caller is not root.
 //!
-//! Rolling the whole system back is not done here: that belongs to the
-//! installation lifecycle (it must know the subvolume layout the installer
-//! created and the boot entries that point at it).
+//! Listing and rolling the system back belong to `rot_storage::snapshot`: they
+//! read the snapshot directory itself (also from the live medium, without
+//! snapper) and know the subvolume layout and boot entries.
 
 use anyhow::{Result, bail};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::step::Step;
 
 pub const DEFAULT_CONFIG: &str = "root";
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Snapshot {
-    pub number: u32,
-    /// `single`, `pre` or `post`.
-    #[serde(rename = "type")]
-    pub kind: String,
-    #[serde(rename = "pre-number", skip_serializing_if = "Option::is_none")]
-    pub pre_number: Option<u32>,
-    /// `YYYY-MM-DD HH:MM:SS` local time as snapper prints it.
-    pub date: String,
-    pub user: String,
-    pub cleanup: String,
-    pub description: String,
-    /// Snapshot the system boots by default (btrfs default subvolume).
-    pub default: bool,
-    /// Snapshot the system runs from now.
-    pub active: bool,
-    #[serde(rename = "used-space", skip_serializing_if = "Option::is_none")]
-    pub used_space: Option<u64>,
-}
 
 /// Validate a snapper configuration name (an argument, never an option).
 pub fn valid_config(c: &str) -> bool {
@@ -53,27 +31,6 @@ fn base(config: &str) -> Result<Vec<String>> {
         bail!("invalid snapper configuration name {config:?}");
     }
     Ok(vec!["snapper".into(), "-c".into(), config.into()])
-}
-
-/// `snapper --jsonout -c CONFIG list`.
-pub fn list_step(config: &str) -> Result<Step> {
-    let mut a = base(config)?;
-    a.insert(1, "--jsonout".into());
-    a.extend(["list".into(), "--disable-used-space".into()]);
-    Ok(Step::new("List snapshots", a).root())
-}
-
-/// Parse `snapper --jsonout list` (`{"root": [ … ]}`), dropping the
-/// "current" pseudo-snapshot 0.
-pub fn parse_list(json: &str, config: &str) -> Result<Vec<Snapshot>> {
-    let v: serde_json::Value = serde_json::from_str(json)?;
-    let arr = v
-        .get(config)
-        .cloned()
-        .unwrap_or(serde_json::Value::Array(vec![]));
-    let mut s: Vec<Snapshot> = serde_json::from_value(arr)?;
-    s.retain(|x| x.number != 0);
-    Ok(s)
 }
 
 /// `snapper -c CONFIG create` with a description; cleanup by number so
@@ -96,21 +53,15 @@ pub fn create_step(config: &str, description: &str) -> Result<Step> {
     Ok(Step::new("Create a snapshot", a).root())
 }
 
-/// `snapper -c CONFIG delete N…`, refusing the snapshot the system runs
-/// from or boots by default.
-pub fn delete_step(config: &str, numbers: &[u32], existing: &[Snapshot]) -> Result<Step> {
+/// `snapper -c CONFIG delete N…`; `existing` are the snapshot numbers there
+/// are (`rot_storage::snapshot::list`).
+pub fn delete_step(config: &str, numbers: &[u32], existing: &[u32]) -> Result<Step> {
     if numbers.is_empty() {
         bail!("give at least one snapshot number");
     }
     for n in numbers {
-        let Some(s) = existing.iter().find(|s| s.number == *n) else {
+        if !existing.contains(n) {
             bail!("there is no snapshot {n} (see `rot snapshot list`)");
-        };
-        if s.active || s.default {
-            bail!(
-                "snapshot {n} is the one the system {} from; it cannot be deleted",
-                if s.active { "runs" } else { "boots" }
-            );
         }
     }
     let mut a = base(config)?;
@@ -167,37 +118,17 @@ pub fn parse_status(out: &str) -> Vec<Change> {
 mod tests {
     use super::*;
 
-    const LIST: &str = r#"{"root":[
-      {"subvolume":"/","number":0,"default":false,"active":false,"type":"single","pre-number":null,"date":"","user":"root","used-space":null,"cleanup":"","description":"current","userdata":null},
-      {"subvolume":"/","number":1,"default":true,"active":true,"type":"single","pre-number":null,"date":"2026-12-09 10:00:00","user":"root","cleanup":"","description":"first root filesystem","userdata":null},
-      {"subvolume":"/","number":2,"default":false,"active":false,"type":"pre","date":"2026-12-09 11:00:00","user":"root","cleanup":"number","description":"pacman -S vim","userdata":{"important":"no"}},
-      {"subvolume":"/","number":3,"default":false,"active":false,"type":"post","pre-number":2,"date":"2026-12-09 11:00:05","user":"root","cleanup":"number","description":"vim","userdata":null}
-    ]}"#;
-
-    #[test]
-    fn list_parses_and_drops_current() {
-        let s = parse_list(LIST, "root").unwrap();
-        assert_eq!(s.len(), 3);
-        assert!(s[0].active && s[0].default);
-        assert_eq!(s[2].kind, "post");
-        assert_eq!(s[2].pre_number, Some(2));
-        assert!(parse_list(LIST, "home").unwrap().is_empty());
-        assert!(parse_list("nope", "root").is_err());
-    }
-
     #[test]
     fn steps_are_safe() {
-        assert!(list_step("-x").is_err());
-        assert!(list_step("root").unwrap().root);
+        assert!(create_step("-x", "d").is_err());
         let c = create_step("root", "before update").unwrap();
+        assert!(c.root);
         assert_eq!(c.argv.last().map(String::as_str), Some("before update"));
         assert!(create_step("root", "two\nlines").is_err());
-        let s = parse_list(LIST, "root").unwrap();
-        assert!(delete_step("root", &[1], &s).is_err(), "active snapshot");
-        assert!(delete_step("root", &[9], &s).is_err(), "missing snapshot");
-        assert!(delete_step("root", &[], &s).is_err());
+        assert!(delete_step("root", &[9], &[1, 2]).is_err(), "missing snapshot");
+        assert!(delete_step("root", &[], &[1, 2]).is_err());
         assert_eq!(
-            delete_step("root", &[2, 3], &s).unwrap().argv,
+            delete_step("root", &[2, 3], &[1, 2, 3]).unwrap().argv,
             ["snapper", "-c", "root", "delete", "2", "3"]
         );
         assert_eq!(status_step("root", 2, 0).unwrap().argv[4], "2..0");

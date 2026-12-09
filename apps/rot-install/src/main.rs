@@ -4,6 +4,7 @@
 //! installed system (Apple Silicon).
 
 mod engine;
+mod maintain;
 mod tui;
 
 use std::io::{BufRead, Write};
@@ -39,6 +40,17 @@ struct Args {
     /// Print the disks with their stable ids and where Rot could go.
     #[arg(long)]
     list_disks: bool,
+    /// Return this installed system to plain Arch Linux: remove Rot's
+    /// packages, repository, login session and key (user data is kept).
+    #[arg(long, conflicts_with_all = ["config", "firstboot", "uninstall", "list_disks"])]
+    remove_layer: bool,
+    /// From the live medium: remove an installation, deleting only what its
+    /// receipt names and the disks confirm.
+    #[arg(long, conflicts_with_all = ["config", "firstboot", "list_disks"])]
+    uninstall: bool,
+    /// The receipt for --uninstall (default: read from Rot's root partition).
+    #[arg(long, value_name = "FILE", requires = "uninstall")]
+    receipt: Option<PathBuf>,
     /// Rot repository server for pacstrap (default: the live medium's copy
     /// in /opt/rot/repo when present, else the catalog's).
     #[arg(long, value_name = "URL")]
@@ -57,6 +69,18 @@ fn main() {
 }
 
 fn real_main(a: Args) -> Result<()> {
+    if a.remove_layer || a.uninstall {
+        let o = maintain::Opts {
+            dry_run: a.dry_run,
+            yes: a.yes,
+            log: a.log,
+        };
+        return if a.remove_layer {
+            maintain::remove_layer(&o)
+        } else {
+            maintain::uninstall(&o, a.receipt.as_deref())
+        };
+    }
     let env = Env::load(a.dry_run, a.firstboot, a.log, a.rot_repo)?;
     if a.list_disks {
         return list_disks(&env);
@@ -93,16 +117,7 @@ fn unattended(env: Env, path: &std::path::Path, yes: bool) -> Result<()> {
         bail!("installing needs root; nothing was changed");
     }
     let secrets = secrets(&p)?;
-    if !yes {
-        let word = p.confirm_word();
-        print!("\nType `{word}` to continue: ");
-        std::io::stdout().flush()?;
-        let mut line = String::new();
-        std::io::stdin().lock().read_line(&mut line)?;
-        if line.trim() != word {
-            bail!("not confirmed; nothing was changed");
-        }
-    }
+    maintain::confirm(p.confirm_word(), yes)?;
     let cancel = CancelToken::new();
     cancel.install_signal_handler()?;
     let (tx, rx) = channel();
@@ -112,30 +127,17 @@ fn unattended(env: Env, path: &std::path::Path, yes: bool) -> Result<()> {
     let mut result = Ok(());
     for m in rx {
         match m {
-            Progress::Event(v) => print_event(&v),
+            Progress::Event(v) => {
+                if let Some(l) = rot_storage::textlog::event_line(&v) {
+                    println!("{l}");
+                }
+            }
             Progress::Finished(Ok(s)) => println!("\n{s}"),
             Progress::Finished(Err(e)) => result = Err(anyhow::anyhow!(e)),
         }
     }
     let _ = worker.join();
     result
-}
-
-fn print_event(v: &serde_json::Value) {
-    let s = |k: &str| v[k].as_str().unwrap_or_default().to_string();
-    match v["event"].as_str() {
-        Some("phase") => println!("== {} ({} steps)", s("phase"), v["steps"]),
-        Some("step-start") => println!("[{} {}] {}", s("phase"), v["index"], s("label")),
-        Some("output") => println!("    {}", s("line")),
-        Some("step-failed") => eprintln!(
-            "FAILED: {}\n  {}\n  Recovery: {}",
-            s("label"),
-            s("detail"),
-            s("recovery")
-        ),
-        Some("refused") => eprintln!("REFUSED: {}", s("reason")),
-        _ => {}
-    }
 }
 
 /// Every step of every phase, with file contents.

@@ -2946,6 +2946,7 @@ dependencies = [
  "clap_mangen",
  "libc",
  "rot-core",
+ "rot-storage",
  "rot-sys",
  "rot-theme",
  "serde",

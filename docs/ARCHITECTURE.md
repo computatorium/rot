@@ -722,9 +722,12 @@ One implementation per concern, shared by the CLI and (later) Settings:
   `/usr/lib/modules/*/pkgbase` against their mkinitcpio preset images and
   entries, ESP and /boot space. Changes: `bootctl set-default|set-timeout`
   (EFI variables) and `grub-set-default` (only with `GRUB_DEFAULT=saved`).
-- **`rot_core::snapshot`**: snapper argv and JSON parsing (list, create,
-  delete — never the running or default snapshot — status/diff). Rollback is
-  the installation lifecycle's.
+- **`rot_core::snapshot`**: snapper argv and status parsing (create, delete,
+  status/diff). Listing and rollback are `rot_storage::snapshot`'s (snapshot
+  directory and btrfs layout, also from the live medium); there is no second
+  listing. `rot uninstall` runs `rot-install --remove-layer` (`rot_install::layer`);
+  removing a whole installation from the live medium is `rot-install --uninstall`
+  (receipt-driven, `rot_storage::remove`).
 - **`rot_core::backup`**: restic (atomic, deduplicated, encrypted snapshots,
   `check`, retention with one `forget --prune`, local disks and remote
   repositories alike) configured by `rot.toml [backup]` (`repository`,
@@ -781,7 +784,7 @@ hardware-verified → release-ready. Only claim what is recorded here.
 | rot-cli/rot-data/rot-branding | packaged, VM-tested | built with makepkg, installed and upgraded in the VM |
 | Rot repository + rot-keyring | signing VM-verified; not yet published | Key managed by `ci/rot-dev.py key` in a dedicated 0700 keyring (`~/.local/share/rot-dev/gnupg`), ed25519, expires 2028-12-08 (`key extend`), GnuPG revocation certificate kept there; public key committed in `arch/keyring/` and shipped as `rot-keyring` (populates pacman's keyring like archlinux-keyring). VM 2026-12-09: after the documented bootstrap (`pacman-key --add` + `--lsign-key`) the signed database and packages are accepted, a byte-flipped package is rejected (checksum from the signed DB), a truncated/extended one too. Fresh installs get the key through pacstrap from the medium. Hosting: GitHub Releases `repo-<arch>` via `ci/rot-dev.py publish`; catalog `published = false` until then |
 | rot-update-check.timer | VM-tested | sysusers account, sandbox exposure 1.8 (systemd-analyze), writes /var/lib/rot/updates.json read by `rot status`; opt-in |
-| snapshots | VM-tested (CLI) | `rot snapshot` over snapper on a btrfs root; rollback belongs to the installation lifecycle |
+| snapshots | VM-tested (CLI), rollback unit-tested | one module per concern: `rot_storage::snapshot` lists (reads the snapshot directory, also from the live medium with `--device`) and rolls back (`@` replaced by a copy of snapshot N, kept as `@rot-before-rollback-<stamp>`, kernels reinstalled when `/boot` is separate); `rot_core::snapshot` builds snapper create/delete/diff. `rot snapshot list|create|delete|diff|rollback` is the only front end; rollback needs `--yes` without a terminal and supports `--dry-run`. Rollback has not run in a VM yet |
 | rot-theme | unit-tested | Rgba/WCAG, palettes (`rot`, `rot-contrast`), Base16/24 import (all 386 schemes meet contrast minimums; 11 with a non-subtle base01 get a derived surface), template renderer, all `themes/templates/*.in` render |
 | rot-storage | unit-tested, VM-verified | planning, digests, revalidation, per-step device checks, step generation, executor and receipts tested against fixture lsblk JSON; independent reviews #1 (fixed) and #2 (in progress); every generated argv form verified on a loop device in an Arch VM (2026-12-09); two complete VM installs (UEFI: btrfs+LUKS2, ext4) executed the storage phase successfully. Not release-ready until review #2 findings are resolved and BIOS/alongside/manual/Apple paths run |
 | rot-layout | unit-tested, VM-tested via rot-wm | geometry + snapping (all 12 layout variants × n 1..12 × scales 1–3 fill exactly), manual trees, tag/output/focus state, rules, floating placement; drives rot-wm (master-stack tiling verified on screen in the VM) |
@@ -849,7 +852,6 @@ at least one marker (checked by `ci/rot-dev.py check-gaps`).
 | shell-tray-svg-icons | rot-shell | tray items whose icon exists only as SVG (no PNG in the theme, no pixmap) show their first letter: no SVG renderer is in the dependency tree |
 | shell-tray-menu-sync | rot-shell | a tray menu opens from the cached layout while `AboutToShow` runs concurrently (rot-ui can open a popup only from widget input, not once an async answer arrives); the fresh layout is used the next time. Tray tooltips are anchored to the bar, not the icon, and there is no scroll (`Scroll`) forwarding |
 | shell-notification-center | rot-shell | the bounded in-memory history exists but no panel shows it (nor IPC to list it) |
-| rot-uninstall-layer | rot (CLI) | `rot uninstall` lists the Rot packages, the `[rot]` repository section and Rot's settings and describes their removal; running it (and keyring trust, receipt-named boot entries) waits for the installation-lifecycle library |
 | shell-ext-toplevel-list | rot-shell | titles come from wlr-foreign-toplevel only: ext-foreign-toplevel-list has no activated state and its handles cannot be matched to wlr ones |
 | explorer-views | rot-explorer / rot-ui | Icon and grid views, thumbnails and icons next to names (need rot-ui's icon grid, icon and image loading); the folder is a details table only |
 | explorer-archives | rot-explorer | Browsing, extracting and creating archives |
@@ -873,7 +875,6 @@ giving a new Opus owner its branch, then review and merge:
 |---|---|---|
 | worktree-agent-a2216c651cffba78e | rot-ui platform v2, shared services, app adoption | 23 commits; was porting Monitor; integrate its sub-agent branches a06968fd82df2fbba (wayland split, 6), a7757179c204634ea (rot-desktop services, 4), a8c06e9cac33c8c57 (feedback/chrome widgets, 2), a574c6d7ee5016737 and ae49b101ba5751120 (1 each) |
 | worktree-agent-ad4597632bf2bf939 | rot-wm gaps + hardening | 6 commits |
-| worktree-agent-af1ad7c72cb345d14 | install lifecycle: ISO in VM, all storage modes, snapshots/rollback, uninstall | 3 commits + 2 uncommitted files |
 
 Then: enforce clippy unwrap/expect/panic in non-test code, full audits of
 never-reviewed components (Audit ledger), app owners (Explorer, shell,

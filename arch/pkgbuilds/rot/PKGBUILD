@@ -129,9 +129,10 @@ package_rot-install() {
   # Storage: sfdisk/wipefs/lsblk/blkid (util-linux), mkfs.* and fsck tools,
   # cryptsetup; system: pacstrap/arch-chroot; boot: bootctl/udevadm
   # (systemd), efibootmgr for shared EFI system partitions.
+  # NTFS: ntfs-3g.probe (hibernation/dirty checks), ntfsresize (ntfsprogs,
+  # split from ntfs-3g in Arch 2026.11) to shrink Windows.
   depends=(gcc-libs glibc arch-install-scripts rot-data rot-cli dosfstools e2fsprogs
-           btrfs-progs xfsprogs cryptsetup util-linux efibootmgr systemd)
-  optdepends=('ntfs-3g: shrink a Windows partition to install next to it')
+           btrfs-progs xfsprogs cryptsetup util-linux efibootmgr systemd ntfs-3g ntfsprogs)
   cd "$pkgbase-$pkgver"
   install -Dm755 target/release/rot-install -t "$pkgdir/usr/bin"
   install -Dm644 arch/install.example.toml -t "$pkgdir/usr/share/doc/rot-install"

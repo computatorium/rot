@@ -214,8 +214,12 @@ enum Cmd {
         #[command(subcommand)]
         cmd: theme::ThemeCmd,
     },
-    /// What removing Rot from this system involves (leaves plain Arch).
-    Uninstall,
+    /// Return this system to plain Arch Linux (runs `rot-install --remove-layer`).
+    Uninstall {
+        /// Show what would change; change nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Print shell completions.
     Completions { shell: clap_complete::Shell },
     /// Print the rot(1) manual page (roff).
@@ -288,7 +292,7 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Config { cmd } => sys::config(json, cmd),
         Cmd::Profile { cmd } => profile::run(json, yes, cmd),
         Cmd::Theme { cmd } => theme::run(json, cmd),
-        Cmd::Uninstall => pkg::uninstall(json),
+        Cmd::Uninstall { dry_run } => pkg::uninstall(yes, dry_run),
         Cmd::Manpage => {
             clap_mangen::Man::new(Cli::command()).render(&mut std::io::stdout())?;
             Ok(())
@@ -340,7 +344,7 @@ mod tests {
             &["rot", "snapshot", "diff", "3", "0", "--path", "/etc/fstab"],
             &["rot", "backup", "restore", "latest", "--target", "/tmp/x"],
             &["rot", "profile", "apply", "dir", "--yes"],
-            &["rot", "uninstall"],
+            &["rot", "uninstall", "--dry-run"],
         ] {
             Cli::try_parse_from(argv).unwrap_or_else(|e| panic!("{argv:?}: {e}"));
         }

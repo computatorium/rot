@@ -424,87 +424,29 @@ pub fn catalog(json: bool, cmd: CatalogCmd) -> Result<()> {
     }
 }
 
-/// Removing Rot's layer: what it consists of here, and how.
-#[derive(Serialize)]
-struct Layer {
-    packages: Vec<String>,
-    repository_configured: bool,
-    files: Vec<String>,
-    steps: Vec<String>,
-}
 
-pub fn uninstall(json: bool) -> Result<()> {
-    let c = Catalog::system()?;
-    let installed = pacman::installed()?;
-    let packages: Vec<String> = c
-        .rot_packages()
-        .into_iter()
-        .filter(|p| installed.contains(p))
-        .collect();
-    let conf = rot_sys::fsutil::read_capped(std::path::Path::new("/etc/pacman.conf"), 1 << 20)
-        .unwrap_or_default();
-    let repository_configured = conf.lines().any(|l| l.trim() == "[rot]");
-    let files: Vec<String> = [
-        "/etc/rot".to_string(),
-        rot_core::config::user_path()
-            .ok()
-            .and_then(|p| p.parent().map(|d| d.display().to_string()))
-            .unwrap_or_default(),
-        rot_sys::fsutil::xdg_state_home()
-            .map(|d| d.join("rot").display().to_string())
-            .unwrap_or_default(),
-        "/var/lib/rot".to_string(),
-    ]
-    .into_iter()
-    .filter(|f| !f.is_empty() && std::path::Path::new(f).exists())
-    .collect();
-    let mut steps = Vec::new();
-    if !packages.is_empty() {
-        steps.push(format!("sudo pacman -Rs -- {}", packages.join(" ")));
-    }
-    if repository_configured {
-        steps.push("delete the [rot] section from /etc/pacman.conf".into());
-    }
-    if !files.is_empty() {
-        steps.push(format!(
-            "optionally delete Rot's settings and state: {}",
-            files.join(" ")
-        ));
-    }
-    let layer = Layer {
-        packages,
-        repository_configured,
-        files,
-        steps,
+/// Removing Rot's layer is the installer's job (`rot_install::layer`: it
+/// backs up what it changes, previews pacman's removal and keeps user data);
+/// this only hands over the terminal.
+pub fn uninstall(yes: bool, dry_run: bool) -> Result<()> {
+    let Some(bin) = rot_sys::tools::find("rot-install") else {
+        usage!("rot-install is not installed: `sudo pacman -S rot-install`");
     };
-    emit(json, &layer, |l| {
-        println!(
-            "Removing Rot leaves a conventional Arch Linux system: Arch packages, /etc and your\n\
-             files are untouched. Installed Rot packages: {}\n",
-            if l.packages.is_empty() {
-                "none".to_string()
-            } else {
-                l.packages.join(" ")
-            }
-        );
-        if l.steps.is_empty() {
-            println!("Nothing of Rot's layer is installed.");
-        } else {
-            println!("To remove it:");
-            for (i, s) in l.steps.iter().enumerate() {
-                println!("  {}. {s}", i + 1);
-            }
-        }
-    })?;
-    // ROT-GAP(rot-uninstall-layer): removal itself (packages, the pacman.conf
-    // section, keyring trust, boot entries named in the installation
-    // receipt) belongs to the installation-lifecycle library; until it
-    // exists `rot uninstall` describes the steps instead of running them.
-    if layer.steps.is_empty() {
-        Ok(())
-    } else {
+    if !yes && !dry_run && !crate::ui::terminal() {
         usage!(
-            "`rot uninstall` lists the steps; run them yourself (automatic removal is not available yet)"
-        )
+            "removing Rot's layer needs a terminal to confirm; pass --yes to proceed without one"
+        );
     }
+    let mut cmd = std::process::Command::new(bin);
+    cmd.arg("--remove-layer");
+    if yes {
+        cmd.arg("--yes");
+    }
+    if dry_run {
+        cmd.arg("--dry-run");
+    }
+    if !cmd.status()?.success() {
+        anyhow::bail!("rot-install --remove-layer failed");
+    }
+    Ok(())
 }

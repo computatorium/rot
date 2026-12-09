@@ -1656,3 +1656,121 @@ fn receipt_round_trip_and_ownership() {
     // With nothing confirmed, nothing is owned.
     assert!(ownership_check(&rc, &snap("nvme_empty")).is_empty());
 }
+
+// ── removal by receipt ──────────────────────────────────────────────────────
+
+/// A receipt naming partitions of `s` as Rot's: `(partition path, role, created by Rot)`.
+fn receipt_for(s: &Snapshot, parts: &[(&str, Role, bool)], esp_paths: &[&str]) -> Receipt {
+    let mut partitions = Vec::new();
+    let mut esp = None;
+    for (path, role, created) in parts {
+        let (disk, p) = s.storage.partition(path).unwrap();
+        let partuuid = p.partuuid.clone().unwrap();
+        if *role == Role::Esp {
+            esp = Some(rot_storage::receipt::ReceiptEsp {
+                partuuid: partuuid.clone(),
+                paths_written: esp_paths.iter().map(|p| p.to_string()).collect(),
+            });
+        }
+        partitions.push(rot_storage::receipt::ReceiptPartition {
+            partuuid,
+            role: *role,
+            fstype: p.fstype.clone(),
+            fs_id: p.uuid.clone(),
+            disk_id: disk.stable_id(),
+            ptuuid: disk.dev.ptuuid.clone(),
+            start: p.start512.unwrap() * 512,
+            size: p.size,
+            created_by_rot: *created,
+        });
+    }
+    Receipt {
+        schema: rot_storage::receipt::RECEIPT_SCHEMA,
+        rot_version: "0.1.0".into(),
+        created: "2026-12-09T00:00:00Z".into(),
+        platform: "pc".into(),
+        firmware: Firmware::Uefi,
+        partitions,
+        luks: None,
+        subvolumes: Vec::new(),
+        esp,
+        boot_entries: Vec::new(),
+        packages: Vec::new(),
+    }
+}
+
+#[test]
+fn removal_touches_only_confirmed_receipt_resources() {
+    use rot_storage::remove::{EfiEntry, plan_removal, revalidate_removal};
+    let s = snap("windows");
+    let esp = s.storage.partition("/dev/nvme0n1p1").unwrap().1.clone();
+    let esp_uuid = esp.partuuid.clone().unwrap();
+    let mut r = receipt_for(
+        &s,
+        &[
+            ("/dev/nvme0n1p1", Role::Esp, false),
+            ("/dev/nvme0n1p4", Role::Root, true),
+        ],
+        &["EFI/rot/grubx64.efi"],
+    );
+    let entry = |n: &str, label: &str, path: &str| EfiEntry {
+        number: n.into(),
+        label: label.into(),
+        partuuid: Some(esp_uuid.to_ascii_lowercase()),
+        path: Some(path.into()),
+    };
+    let efi = [
+        entry("0000", "Windows Boot Manager", "\\EFI\\Microsoft\\Boot\\bootmgfw.efi"),
+        entry("0003", "Rot", "\\EFI\\rot\\grubx64.efi"),
+    ];
+    let removal = plan_removal(&r, &s, &efi).unwrap();
+    // The shared ESP is never wiped or deleted: only Rot's file goes.
+    assert_eq!(removal.partitions.len(), 1);
+    assert_eq!(removal.partitions[0].path, "/dev/nvme0n1p4");
+    assert!(removal.partitions[0].delete);
+    let files = removal.esp_files.as_ref().unwrap();
+    assert_eq!(files.paths, ["EFI/rot/grubx64.efi"]);
+    assert_eq!(removal.efi_entries.len(), 1);
+    assert_eq!(removal.efi_entries[0].number, "0003");
+    let argv: Vec<String> = removal
+        .steps()
+        .iter()
+        .map(|s| format!("{} {}", s.program, s.args.join(" ")))
+        .collect();
+    assert!(argv.contains(&"sfdisk --lock --delete /dev/nvme0n1 4".to_string()));
+    assert!(argv.contains(&"rm -f -- /run/rot-remove/esp/EFI/rot/grubx64.efi".to_string()));
+    assert!(!argv.iter().any(|a| a.starts_with("wipefs") && a.contains("nvme0n1p1")));
+    let digest = removal.digest();
+    revalidate_removal(&removal, &digest, &s, &efi).unwrap();
+    assert!(revalidate_removal(&removal, "x", &s, &efi).is_err());
+    // A new firmware entry changes the plan: refused until reviewed again.
+    let mut more = efi.to_vec();
+    more.push(entry("0004", "Rot", "\\EFI\\rot\\shim.efi"));
+    assert!(revalidate_removal(&removal, &digest, &s, &more).is_err());
+
+    // A partition whose recorded size differs is not Rot's: left alone.
+    r.partitions[1].size += 512;
+    let removal = plan_removal(&r, &s, &efi).unwrap();
+    assert!(removal.partitions.is_empty());
+    assert_eq!(removal.unconfirmed.len(), 1);
+    // Nothing confirmed at all: refused.
+    r.esp = None;
+    r.partitions.remove(0);
+    assert!(plan_removal(&r, &s, &efi).is_err());
+}
+
+#[test]
+fn removal_refuses_mounted_partitions() {
+    let s = snap("mounted");
+    let path = s
+        .storage
+        .disks
+        .iter()
+        .flat_map(|d| &d.parts)
+        .find(|p| p.mounted() && p.partuuid.is_some())
+        .map(|p| p.path.clone())
+        .unwrap();
+    let r = receipt_for(&s, &[(&path, Role::Root, true)], &[]);
+    let err = rot_storage::remove::plan_removal(&r, &s, &[]).unwrap_err();
+    assert!(matches!(err, Refusal::InUse { .. }), "{err}");
+}
