@@ -4,7 +4,6 @@ use rot_ui::{FileDialog, ListRow, MessageDialog, TextAreaOptions, Ui};
 
 use crate::app::{After, Chain, Editor, OpenReq, Pending, Target};
 use crate::chrome;
-use crate::config;
 use crate::dialogs;
 use crate::editorconfig::{self, Rules};
 use crate::encoding::{self, Charset};
@@ -52,17 +51,17 @@ impl Editor {
         let (spaces, width) = indent.unwrap_or((
             rules
                 .insert_spaces
-                .or(lang.and_then(|l| l.insert_spaces))
+                .or(lang.and_then(|l| l.insert_spaces()))
                 .unwrap_or(!builtin_tabs && e.insert_spaces),
             rules
                 .tab_width
-                .or(lang.and_then(|l| l.tab_width))
+                .or(lang.and_then(|l| l.tab_width()))
                 .unwrap_or(e.tab_width),
         ));
         let wrap = if self.view.wrap_touched {
             self.view.wrap
         } else {
-            lang.and_then(|l| l.wrap).unwrap_or(self.view.wrap)
+            lang.and_then(|l| l.wrap()).unwrap_or(self.view.wrap)
         };
         TextAreaOptions {
             mono: true,
@@ -931,15 +930,12 @@ impl Editor {
             .and_then(|t| t.model().cells().path(key).map(Path::to_path_buf))
     }
 
-    pub fn reload_config(&mut self, ui: &mut Ui) {
-        let (cfg, problem) = rot_ui::load_config(config::load, Some(self.cfg.clone()));
-        self.cfg = cfg;
-        match problem {
+    pub fn reload_config(&mut self, ui: &mut Ui, texts: &rot_core::config::LayerTexts) {
+        let loaded = self.component.reload::<crate::config::Config>(texts);
+        self.cfg = loaded.value;
+        match rot_ui::standard::problem_line(&loaded.problems) {
             Some(p) => self.problem(ui, p),
-            None => {
-                let msg = format!("{} reloaded.", config::FILE);
-                self.say(ui, msg);
-            }
+            None => self.say(ui, "Preferences reloaded."),
         }
         self.bind_keys(ui);
         ui.set_hidden(self.toolbar, !self.view.toolbar);
