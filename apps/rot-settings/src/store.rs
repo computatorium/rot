@@ -224,6 +224,18 @@ fn invalid(message: String) -> Invalid {
     Invalid(vec![diagnostic(message)])
 }
 
+/// Held while a job reads or rewrites the config files, so that workers of
+/// different settings never interleave their read-modify-write.
+pub static FILES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Both config files' layers, as they are now.
+pub fn load_both(env: &Env) -> (Result<Layers, String>, Result<Layers, String>) {
+    (
+        Layers::load(env, Target::Rot),
+        Layers::load(env, Target::Wm),
+    )
+}
+
 /// Write `key = value` in the user's file. Returns false (and writes
 /// nothing) when the effective value already equals `value`.
 pub fn write(env: &Env, target: Target, key: &str, value: &Value) -> Result<bool, String> {

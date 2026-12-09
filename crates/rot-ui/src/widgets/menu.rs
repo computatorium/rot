@@ -162,13 +162,20 @@ impl Menu {
         }
     }
 
-    /// Set the checked state of every item with this command.
-    pub fn set_checked(&mut self, command: &str, checked: bool) {
+    /// Set the checked state of every item with this command; true if one
+    /// changed.
+    pub fn set_checked(&mut self, command: &str, checked: bool) -> bool {
+        let mut changed = false;
         self.each_mut(&mut |it| {
-            if it.command == command && matches!(it.kind, ItemKind::Check | ItemKind::Radio(_)) {
+            if it.command == command
+                && matches!(it.kind, ItemKind::Check | ItemKind::Radio(_))
+                && it.checked != checked
+            {
                 it.checked = checked;
+                changed = true;
             }
         });
+        changed
     }
 
     pub fn set_enabled(&mut self, command: &str, enabled: bool) {
@@ -895,10 +902,14 @@ impl MenuBar {
         self.menus.iter().map(|(t, _)| t.as_str())
     }
 
-    pub fn set_checked(&mut self, command: &str, checked: bool) {
+    /// Set the checked state of the items with this command; true if one
+    /// changed.
+    pub fn set_checked(&mut self, command: &str, checked: bool) -> bool {
+        let mut changed = false;
         for (_, m) in &mut self.menus {
-            m.set_checked(command, checked);
+            changed |= m.set_checked(command, checked);
         }
+        changed
     }
 
     pub fn is_checked(&self, command: &str) -> Option<bool> {
@@ -1156,8 +1167,8 @@ impl ContextMenu {
         &mut self.menu
     }
 
-    pub fn set_checked(&mut self, command: &str, checked: bool) {
-        self.menu.set_checked(command, checked);
+    pub fn set_checked(&mut self, command: &str, checked: bool) -> bool {
+        self.menu.set_checked(command, checked)
     }
 
     fn open_at(&mut self, cx: &mut Cx<'_>, x: f32, y: f32, keyboard: bool) {

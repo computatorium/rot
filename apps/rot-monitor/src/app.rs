@@ -20,7 +20,7 @@ use crate::journal::{self, Entry, Feed, Filter, Store, priority_name};
 use crate::proc::{self, COLUMNS, Proc, Sig};
 use crate::procview::{self, Data, ProcCells};
 use crate::res::{self, RRow, Resources, Summary};
-use crate::telemetry::{Mode, Telemetry, Tick};
+use crate::telemetry::{self, Due, Mode, Sampled, Telemetry, Tick};
 use crate::units::{self, Action, Level, TYPES, Unit};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -319,11 +319,9 @@ impl Monitor {
             }),
             Layout::default(),
         );
-        if let Some(b) = ui.get_mut(menu) {
-            for i in 0..COLUMNS.len() {
-                b.set_checked(&format!("col.{i}"), true);
-            }
-        }
+        ui.update(menu, |b| {
+            (0..COLUMNS.len()).fold(false, |c, i| b.set_checked(&format!("col.{i}"), true) | c)
+        });
         let stack = ui.add(
             root,
             SidebarStack::new(TITLES).fixed_width(),
@@ -608,15 +606,15 @@ impl Monitor {
             && self.telemetry.is_none()
             && let Some(w) = &self.waker
         {
-            self.telemetry = Telemetry::spawn(
+            self.telemetry = Some(Telemetry::new(
                 w.clone(),
                 Duration::from_secs(self.interval),
                 self.cfg.processes.pss,
-            );
+            ));
         }
         if mode != self.mode {
             self.mode = mode;
-            if let Some(t) = &self.telemetry {
+            if let Some(t) = &mut self.telemetry {
                 t.set_mode(mode);
             }
         }
@@ -698,8 +696,8 @@ impl Monitor {
     }
 
     /// Tell the sampler which rows are on screen (their PSS is read).
-    fn report_visible(&self, ui: &Ui) {
-        let Some(t) = &self.telemetry else { return };
+    fn report_visible(&mut self, ui: &Ui) {
+        let Some(t) = &mut self.telemetry else { return };
         if !self.cfg.processes.pss {
             return;
         }
@@ -796,7 +794,7 @@ impl Monitor {
                 format!("SIG{} failed: {}", sig.name(), failed.join("; ")),
             );
         }
-        if let Some(t) = &self.telemetry {
+        if let Some(t) = &mut self.telemetry {
             t.now();
         }
     }
@@ -815,9 +813,7 @@ impl Monitor {
 
     fn set_tree(&mut self, ui: &mut Ui, on: bool) {
         self.ps.tree_on = on;
-        if let Some(b) = ui.get_mut(self.menu) {
-            b.set_checked("tree", on);
-        }
+        ui.update(self.menu, |b| b.set_checked("tree", on));
         ui.update(self.ps.tree, |c| c.set_value(on));
         self.refresh_procs(ui);
     }
@@ -1289,21 +1285,21 @@ impl Monitor {
 
     fn set_interval(&mut self, ui: &mut Ui, secs: u64) {
         self.interval = secs;
-        if let Some(t) = &self.telemetry {
+        if let Some(t) = &mut self.telemetry {
             t.set_interval(Duration::from_secs(secs));
         }
-        if let Some(b) = ui.get_mut(self.menu) {
-            for s in [1, 2, 5] {
-                b.set_checked(&format!("interval.{s}"), s == secs);
-            }
-        }
+        ui.update(self.menu, |b| {
+            [1, 2, 5].into_iter().fold(false, |c, s| {
+                b.set_checked(&format!("interval.{s}"), s == secs) | c
+            })
+        });
     }
 
     fn command(&mut self, ui: &mut Ui, c: &str) {
         match c {
             "quit" | "close" => ui.quit(),
             "refresh" => {
-                if let Some(t) = &self.telemetry {
+                if let Some(t) = &mut self.telemetry {
                     t.now();
                 }
             }
@@ -1361,9 +1357,7 @@ impl Monitor {
                         .get(self.menu)
                         .and_then(|m| m.is_checked(c))
                         .unwrap_or(true);
-                    if let Some(t) = ui.get_mut(self.ps.table) {
-                        t.set_column_visible(i, on);
-                    }
+                    ui.update(self.ps.table, |t| t.set_column_visible(i, on));
                 }
             }
         }
@@ -1392,15 +1386,11 @@ impl Monitor {
     fn sort(&mut self, ui: &mut Ui, w: WidgetId, col: usize, dir: SortDir) {
         if w == self.ps.table {
             self.ps.sort = (col, dir);
-            if let Some(t) = ui.get_mut(self.ps.table) {
-                t.set_sort(Some((col, dir)));
-            }
+            ui.update(self.ps.table, |t| t.set_sort(Some((col, dir))));
             self.refresh_procs(ui);
         } else if w == self.ss.table {
             self.ss.sort = (col, dir);
-            if let Some(t) = ui.get_mut(self.ss.table) {
-                t.set_sort(Some((col, dir)));
-            }
+            ui.update(self.ss.table, |t| t.set_sort(Some((col, dir))));
             self.refresh_units(ui);
         }
     }
@@ -1425,8 +1415,22 @@ impl App for Monitor {
     }
 
     fn message(&mut self, ui: &mut Ui, msg: Message) {
-        let msg = match msg.downcast::<Tick>() {
-            Ok(t) => return self.tick(ui, *t),
+        let msg = match msg.downcast::<Sampled>() {
+            Ok(s) => {
+                if let Some(t) = self.telemetry.as_mut().and_then(|t| t.sampled(*s)) {
+                    self.tick(ui, t);
+                }
+                return;
+            }
+            Err(m) => m,
+        };
+        let msg = match msg.downcast::<Due>() {
+            Ok(d) => {
+                if let Some(t) = &mut self.telemetry {
+                    t.due(*d);
+                }
+                return;
+            }
             Err(m) => m,
         };
         let msg = match msg.downcast::<units::Update>() {
@@ -1457,6 +1461,11 @@ impl App for Monitor {
             Err(m) => m,
         };
         if let Ok(f) = msg.downcast::<JobFailed>() {
+            if f.job == telemetry::JOB
+                && let Some(t) = &mut self.telemetry
+            {
+                t.failed();
+            }
             self.problem(ui, f.to_string());
         }
     }
