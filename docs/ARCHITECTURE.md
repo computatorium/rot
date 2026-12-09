@@ -375,3 +375,4 @@ at least one marker (checked by `ci/rot-dev.py check-gaps`).
 
 | Id | Component | Missing |
 |---|---|---|
+| alt-desktop-themes | rot-theme / rot-defaults | Packaged integration of the generated themes into alternative desktops (include snippets per desktop), GTK 3/4 and Qt themes, Openbox themerc |

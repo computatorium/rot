@@ -1,0 +1,44 @@
+// Rot default bar (package rot-defaults), used inside the Rot session only.
+// Your own ~/.config/waybar/config.jsonc replaces it. Colours and fonts come
+// from `rot theme apply` (the session starts waybar with the generated
+// style sheet). Tags come from rot-wm through the standard ext-workspace-v1
+// protocol.
+{
+  "layer": "top",
+  "position": "top",
+  "height": 24,
+  "spacing": 0,
+  "modules-left": ["ext/workspaces"],
+  "modules-center": ["clock"],
+  "modules-right": ["tray", "wireplumber", "network", "battery"],
+
+  "ext/workspaces": {
+    "format": "{name}",
+    "on-click": "activate",
+    "ignore-hidden": true,
+    "sort-by-coordinates": true
+  },
+  "clock": {
+    "format": "{:%a %d %b  %H:%M}",
+    "tooltip-format": "<tt>{calendar}</tt>"
+  },
+  "tray": { "spacing": 6, "icon-size": 14 },
+  "wireplumber": {
+    "format": "vol {volume}%",
+    "format-muted": "muted",
+    "on-click": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle",
+    "scroll-step": 2
+  },
+  "network": {
+    "format-wifi": "{essid} {signalStrength}%",
+    "format-ethernet": "wired",
+    "format-disconnected": "offline",
+    "tooltip-format": "{ifname} {ipaddr}/{cidr}",
+    "on-click": "foot -e nmtui"
+  },
+  "battery": {
+    "format": "bat {capacity}%",
+    "format-charging": "chg {capacity}%",
+    "states": { "warning": 20, "critical": 8 }
+  }
+}

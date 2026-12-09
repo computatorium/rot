@@ -69,6 +69,12 @@ pub fn current_tokens() -> Result<Tokens> {
     Ok(Tokens::resolve_auto(&p, prefers_dark(), &o)?)
 }
 
+// ROT-GAP(alt-desktop-themes): templates render correct theme files for
+// sway, i3, niri, hyprland, awesome, bspwm/polybar, dunst, rofi, tint2 and
+// X11, but nothing installs them into those desktops yet (users add the
+// include line from each template's header). Needed: optional
+// rot-theme-<desktop> integration packages, a GTK 3/4 + Qt theme (libadwaita
+// colour overrides, Kvantum/qt6ct palette) and an Openbox `themerc`.
 /// Render every `*.in` template under `templates` into `out/<app>/<name>`.
 pub fn render_all(
     templates: &Path,
