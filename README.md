@@ -1,0 +1,54 @@
+# rot
+
+An Arch Linux derivative: Arch, pacman and the Arch Wiki stay authoritative;
+Rot adds a curated package catalog, hardware-aware installation, a coherent
+look, safe system management and (in progress) a native Rust desktop.
+
+Rot is **under construction**. What exists today is real and tested at the
+level stated in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#status); nothing
+here is release-ready yet.
+
+## What works now
+
+- `rot` — system management on any Arch install: `status`, `doctor`,
+  `hardware`, `news`, `update` (shows Arch news first, never partial
+  upgrades), `search/add/remove/list/info/clean/orphans`, catalog `group`s
+  and `desktop`s, layered `config`, portable `profile`s, `theme`s.
+- A package catalog for x86_64, generic ARM64 and Apple Silicon (Asahi),
+  verified weekly against the Arch, Arch Linux ARM, asahi-alarm and AUR
+  databases.
+- Hardware rules as data: NVIDIA generations, hybrid graphics, Apple SoC
+  support status.
+- Palettes and themes for foot, fuzzel, sway, i3, niri, hyprland, mako and
+  more, from one token model; 300+ Base16/Base24 schemes importable.
+- A sandboxed, opt-in update-discovery timer.
+
+In progress: the storage engine and installer, the `rot-wm` compositor, the
+native UI toolkit and application suite, the Rot package repository.
+
+## Build
+
+```sh
+cargo build --release -p rot          # the CLI
+ci/build-packages.sh                  # Arch packages from HEAD (unprivileged)
+sudo ci/build-iso.sh                  # live ISO (needs archiso; builds as root)
+```
+
+Checks run by CI: `cargo fmt --check`, `cargo clippy -D warnings`,
+`cargo test`, `mypy --strict ci/*.py`, `shellcheck`, `actionlint`, and
+`ci/check-catalog.py` against the live repositories.
+
+## Try the CLI on Arch
+
+```sh
+ci/build-packages.sh && sudo pacman -U target/pkg/rot/rot-{cli,data,branding}-*.pkg.tar.zst
+rot status && rot doctor && rot hardware
+```
+
+Removing the packages (`sudo pacman -R rot-cli rot-data rot-branding`)
+leaves a plain Arch system.
+
+## License
+
+Code GPL-3.0-or-later; branding CC-BY-SA-4.0; Base16/Base24 schemes MIT
+(tinted-theming).
