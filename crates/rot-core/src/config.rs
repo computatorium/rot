@@ -187,6 +187,86 @@ pub fn from_layers(
     }
 }
 
+/// Schema metadata a component passes to [`load_component`].
+pub struct Component<'a> {
+    /// File stem: `wm` → `/etc/rot/wm.toml`, `~/.config/rot/wm.toml`.
+    pub name: &'a str,
+    /// Current schema version written into new files.
+    pub schema: i64,
+    /// Migrations from version N to N+1, indexed by N (index 0 upgrades
+    /// files without a `schema` key).
+    pub migrations: &'a [fn(&mut Table)],
+}
+
+/// Parse, migrate and merge layers (lowest priority first) into a
+/// component's own schema type. Unknown keys are rejected by `T`'s
+/// `deny_unknown_fields`; semantic checks belong to the caller, who keeps
+/// the previous value on error (see [`Live`] for the pattern).
+pub fn component_from_layers<T: serde::de::DeserializeOwned>(
+    c: &Component<'_>,
+    layers: &[(Option<&Path>, &str)],
+) -> Result<T, Invalid> {
+    let mut merged = Table::new();
+    let mut diags = Vec::new();
+    for (file, text) in layers {
+        let at = |message: String, key: &str| Diagnostic {
+            file: file.map(Path::to_path_buf),
+            key: key.into(),
+            message,
+        };
+        let mut t: Table = match toml::from_str(text) {
+            Ok(t) => t,
+            Err(e) => {
+                diags.push(at(e.message().to_string(), ""));
+                continue;
+            }
+        };
+        let v = match t.get("schema") {
+            None => 0,
+            Some(Value::Integer(n)) if *n >= 0 => *n,
+            Some(_) => {
+                diags.push(at("must be a non-negative integer".into(), "schema"));
+                continue;
+            }
+        };
+        if v > c.schema {
+            diags.push(at(
+                format!(
+                    "written by a newer Rot (schema {v}, this version reads up to {})",
+                    c.schema
+                ),
+                "schema",
+            ));
+            continue;
+        }
+        for m in c.migrations.iter().take(c.schema as usize).skip(v as usize) {
+            m(&mut t);
+        }
+        t.remove("schema");
+        merge(&mut merged, t);
+    }
+    if !diags.is_empty() {
+        return Err(Invalid(diags));
+    }
+    T::deserialize(merged).map_err(|e| {
+        Invalid(vec![Diagnostic {
+            file: None,
+            key: String::new(),
+            message: e.message().to_string(),
+        }])
+    })
+}
+
+/// Load a component's machine and user layers from disk.
+pub fn load_component<T: serde::de::DeserializeOwned>(c: &Component<'_>) -> Result<T> {
+    let machine = PathBuf::from(format!("/etc/rot/{}.toml", c.name));
+    let user = rot_sys::fsutil::xdg_config_home()?.join(format!("rot/{}.toml", c.name));
+    let read = |p: &Path| rot_sys::fsutil::read_opt(p).map(Option::unwrap_or_default);
+    let (mt, ut) = (read(&machine)?, read(&user)?);
+    component_from_layers(c, &[(Some(&machine), &mt), (Some(&user), &ut)])
+        .map_err(anyhow::Error::from)
+}
+
 /// Default user configuration path (`$XDG_CONFIG_HOME/rot/rot.toml`).
 pub fn user_path() -> Result<PathBuf> {
     Ok(rot_sys::fsutil::xdg_config_home()?.join("rot/rot.toml"))
@@ -354,6 +434,40 @@ mod tests {
         };
         let e = from_layers(&[(None, "[appearance]\nbad = 1")], Some(&check)).unwrap_err();
         assert_eq!(e.0[0].key, "appearance.bad");
+    }
+
+    #[test]
+    fn component_layers_and_migrations() {
+        #[derive(Deserialize, Debug, PartialEq)]
+        #[serde(deny_unknown_fields)]
+        struct Wm {
+            gaps: u32,
+            #[serde(default)]
+            border: u32,
+        }
+        // v0 called it `gap`.
+        let c = Component {
+            name: "wm",
+            schema: 1,
+            migrations: &[|t| {
+                if let Some(v) = t.remove("gap") {
+                    t.insert("gaps".into(), v);
+                }
+            }],
+        };
+        let w: Wm = component_from_layers(
+            &c,
+            &[
+                (None, "gap = 3\nborder = 1"),
+                (None, "schema = 1\ngaps = 4"),
+            ],
+        )
+        .unwrap();
+        assert_eq!(w, Wm { gaps: 4, border: 1 });
+        assert!(component_from_layers::<Wm>(&c, &[(None, "schema = 2\ngaps = 1")]).is_err());
+        assert!(
+            component_from_layers::<Wm>(&c, &[(None, "schema = 1\ngaps = 1\nbogus = 1")]).is_err()
+        );
     }
 
     #[test]
