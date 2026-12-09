@@ -29,7 +29,9 @@ impl SpinModel {
             step: 1.0,
             decimals: 0,
         };
-        m.value = m.fit(value);
+        // Only clamped: the decimals are set after construction (builder
+        // order), and rounding to the default of 0 here would lose 1.5.
+        m.value = value.clamp(m.min, m.max);
         m
     }
 
@@ -459,6 +461,15 @@ mod tests {
         assert!(m.step_by(-1000.0));
         assert_eq!(m.value, 0.0);
         assert!(!m.step_by(-1.0));
+    }
+
+    #[test]
+    fn a_fractional_start_value_survives_setting_the_decimals() {
+        let b = SpinBox::new(0.25, 8.0, 1.5).step(0.05).decimals(2);
+        assert_eq!(b.value(), 1.5);
+        assert_eq!(b.model().text(), "1.50");
+        let b = SpinBox::new(0.0, 10.0, 2.6).decimals(0);
+        assert_eq!(b.value(), 3.0, "rounded once the decimals are known");
     }
 
     #[test]
