@@ -715,6 +715,15 @@ at least one marker (checked by `ci/rot-dev.py check-gaps`).
 | shell-tray-menu-sync | rot-shell | a tray menu opens from the cached layout while `AboutToShow` runs concurrently (rot-ui can open a popup only from widget input, not once an async answer arrives); the fresh layout is used the next time. Tray tooltips are anchored to the bar, not the icon, and there is no scroll (`Scroll`) forwarding |
 | shell-notification-center | rot-shell | the bounded in-memory history exists but no panel shows it (nor IPC to list it) |
 | shell-ext-toplevel-list | rot-shell | titles come from wlr-foreign-toplevel only: ext-foreign-toplevel-list has no activated state and its handles cannot be matched to wlr ones |
+| explorer-views | rot-explorer / rot-ui | Icon and grid views, thumbnails and icons next to names (need rot-ui's icon grid, icon and image loading); the folder is a details table only |
+| explorer-archives | rot-explorer | Browsing, extracting and creating archives |
+| explorer-storage | rot-explorer / rot-storage | Disk usage view and partitions view |
+| explorer-panes | rot-explorer / rot-ui | Tabs and split or dual pane (need rot-ui containers, `ui-containers`) |
+| explorer-search | rot-explorer | Search by name and content in the folder tree, filter as you type |
+| explorer-mounting | rot-explorer | Mount, unmount and eject of unmounted or removable devices (udisks2); only filesystems that are already mounted are listed |
+| monitor-history | rot-monitor / rot-ui | Resources shows current values in level meters only; history sparklines and charts need rot-ui's `ui-feedback` charts |
+| monitor-gpu-fdinfo | rot-monitor | GPU busy % only where the kernel exposes `gpu_busy_percent` (amdgpu); i915, xe, nouveau and NVIDIA need DRM fdinfo of every client |
+| ui-selection-all | rot-ui | Table select-all stores one key per row; represent it as an inverted set for very large models |
 
 ### Next (checkpoint 2026-12-09, morning)
 
@@ -729,12 +738,3 @@ at least one marker (checked by `ci/rot-dev.py check-gaps`).
 5. Rot repository + signing key (owner decision), ISO build and an install
    from the ISO; BIOS/alongside/manual/Apple paths; rot-wm memory on real
    GPU hardware.
-| explorer-views | rot-explorer / rot-ui | Icon and grid views, thumbnails and icons next to names (need rot-ui's icon grid, icon and image loading); the folder is a details table only |
-| explorer-archives | rot-explorer | Browsing, extracting and creating archives |
-| explorer-storage | rot-explorer / rot-storage | Disk usage view and partitions view |
-| explorer-panes | rot-explorer / rot-ui | Tabs and split or dual pane (need rot-ui containers, `ui-containers`) |
-| explorer-search | rot-explorer | Search by name and content in the folder tree, filter as you type |
-| explorer-mounting | rot-explorer | Mount, unmount and eject of unmounted or removable devices (udisks2); only filesystems that are already mounted are listed |
-| monitor-history | rot-monitor / rot-ui | Resources shows current values in level meters only; history sparklines and charts need rot-ui's `ui-feedback` charts |
-| monitor-gpu-fdinfo | rot-monitor | GPU busy % only where the kernel exposes `gpu_busy_percent` (amdgpu); i915, xe, nouveau and NVIDIA need DRM fdinfo of every client |
-| ui-selection-all | rot-ui | Table select-all stores one key per row; represent it as an inverted set for very large models |
