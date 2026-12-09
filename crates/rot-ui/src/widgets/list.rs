@@ -12,6 +12,8 @@ use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Input, Key, PaintCx, Role, W
 pub struct ListRow {
     pub text: String,
     pub detail: Option<String>,
+    /// Icon name (or absolute path) before the text.
+    pub icon: Option<String>,
 }
 
 impl ListRow {
@@ -19,7 +21,12 @@ impl ListRow {
         ListRow {
             text: text.into(),
             detail: None,
+            icon: None,
         }
+    }
+    pub fn icon(mut self, name: impl Into<String>) -> ListRow {
+        self.icon = Some(name.into());
+        self
     }
     pub fn detail(mut self, d: impl Into<String>) -> ListRow {
         self.detail = Some(d.into());
@@ -264,7 +271,16 @@ impl Widget for List {
                         .map(|d| cx.text.layout(d, &st_detail, None, s)),
                 )
             });
-            let (tx, ty) = super::text_origin(rp, pad, &e.0, s);
+            let mut lead = pad;
+            if let Some(name) = &row.icon {
+                let sz = (self.row_h - 4.0).max(8.0).floor();
+                let w = px(sz, s);
+                let area = PxRect::new(rp.x0 + pad, rp.y0, rp.x0 + pad + w, rp.y1);
+                cx.painter.set_clip(list_clip.intersect(&rp));
+                super::paint_icon(cx, Some(name), None, sz, area, None);
+                lead += w + pad;
+            }
+            let (tx, ty) = super::text_origin(rp, lead, &e.0, s);
             let mut text_clip = list_clip.intersect(&rp);
             if let Some(d) = &e.1 {
                 let dw = (d.width() * s).ceil() as i32;

@@ -12,6 +12,8 @@
 //!   executor driven by the caller, supervised reconnects and signal-driven
 //!   reads; [`upower`] and [`nm`] read UPower and NetworkManager on it.
 //! - [`audio`]: the volume reader and the `pactl subscribe` follower.
+//! - [`notify`]: desktop notifications (windowless components report
+//!   problems this way).
 //! - [`backend`]: [`backend::Backoff`] and [`backend::Reporter`].
 
 pub mod abus;
@@ -22,6 +24,7 @@ pub mod icons;
 pub mod launch;
 pub mod mime;
 pub mod nm;
+pub mod notify;
 pub mod upower;
 pub mod wm;
 
