@@ -90,7 +90,8 @@ pub fn discover(opts: DiscoverOptions, cancel: &CancelToken) -> Result<Snapshot>
         .args(["--json", "--bytes", "--list", "--output", LSBLK_COLUMNS])
         .run_checked(cancel, "lsblk")?;
     let storage = lsblk::assemble(lsblk::parse_lsblk(&out.stdout_str())?);
-    let inspection = if opts.inspect && platform != Platform::AppleSilicon {
+    // Apple Silicon too: reusing the Asahi ESP needs its contents inspected.
+    let inspection = if opts.inspect {
         inspect::run(
             &storage,
             InspectOptions {

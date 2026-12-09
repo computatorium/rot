@@ -118,17 +118,26 @@ show preview → apply only on confirmation.
 2. **Plan** — `plan(&Request, &Snapshot) -> Result<Plan, Refusal>`; pure,
    no I/O, deterministic. Refuses ambiguous/unsafe layouts (mounted, held,
    LUKS/LVM/RAID members, BitLocker, Windows hibernation/Fast Startup
-   markers, APFS mutation, dirty filesystems, unknown partition tables).
+   markers on any disk it writes, APFS mutation, dirty filesystems, unknown
+   partition tables, PARTUUIDs it uses that occur twice anywhere (cloned
+   disks), and new identifiers that already exist). Kernels go on an ESP
+   only when it belongs to this installation (created by Rot, or the
+   dedicated Asahi ESP); a reused ESP is mounted at /efi.
 3. **Digest** — `Plan::digest()`: SHA-256 over a canonical serialization
    including every device's stable identity (WWN/serial/PTUUID/size/sector
    sizes). Confirmation is bound to this digest; any change invalidates it.
 4. **Revalidate** — immediately before execution, rediscover and verify
    identities, mount state and the digest.
-5. **Execute** — ordered argv steps (`sfdisk`, `cryptsetup`, `mkfs.*`,
-   `btrfs`, `mount`), structured log, stop on first failure with the
-   recovery note for that step.
+5. **Execute** — as root only (no sudo); ordered argv steps (`sfdisk`,
+   `cryptsetup`, `mkfs.*`, `btrfs`, `mount`) via `run_steps`, which later
+   installation phases reuse; existing partitions are addressed by kernel
+   path and verified (sysfs + `blkid -p`: disk, PARTUUID, number, position)
+   right before each step; secrets by name on stdin only; structured log;
+   stop on first failure with the recovery note for that step.
 6. **Receipt** — `receipt.toml` (schema-versioned): Rot-owned partitions
-   (PARTUUID), subvolumes, ESP paths written, bootloader entries, packages.
+   (PARTUUID + disk identity, PTUUID, start, size, file-system/LUKS id),
+   subvolumes, ESP paths written (only under `EFI/rot/`, `loader/entries/rot*`),
+   bootloader entries, packages.
    Uninstallation deletes only what the receipt names *and* rediscovery
    confirms.
 
@@ -240,5 +249,5 @@ hardware-verified → release-ready. Only claim what is recorded here.
 | rot-update-check.timer | VM-tested | sysusers account, sandbox exposure 1.8 (systemd-analyze), writes /var/lib/rot/updates.json read by `rot status`; opt-in |
 | snapshots | not started | snapper/snap-pac groups exist; Rot configuration comes with the installer |
 | rot-theme | unit-tested | Rgba/WCAG, palettes (`rot`, `rot-contrast`), Base16/24 import (all 386 schemes meet contrast minimums; 11 with a non-subtle base01 get a derived surface), template renderer, all `themes/templates/*.in` render |
-| rot-storage | unit-tested | planning, digests, revalidation, step generation, executor control flow and receipts tested against fixture lsblk JSON with a recording runner; `discover`/inspections and the generated commands have never run on real disks; executor not independently reviewed (not release-ready) |
+| rot-storage | unit-tested | planning, digests, revalidation, step generation, executor control flow and receipts tested against fixture lsblk JSON with a recording runner; independent safety review findings fixed with a regression test each (duplicate PARTUUIDs / new-id collisions refused, kernel device paths verified per step, no kernels on a reused ESP, receipt ownership on all identity fields, hibernated NTFS on any written disk, private temp mount dir, root-only execution); `discover`/inspections, the device probe (sysfs, `blkid -p`) and the generated commands have never run on real disks (runtime-unverified, not release-ready) |
 | rot-layout | unit-tested | geometry + snapping (all 12 layout variants × n 1..12 × scales 1–3 fill exactly), manual trees, tag/output/focus state, rules, floating placement; not yet driven by a compositor |

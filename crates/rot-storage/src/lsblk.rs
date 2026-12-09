@@ -163,13 +163,19 @@ impl Disk {
     /// WWN, then serial, then partition-table UUID, then kernel name plus size
     /// (weakest; revalidation still compares every identity field).
     pub fn stable_id(&self) -> String {
+        self.stable_id_with_ptuuid(self.dev.ptuuid.as_deref())
+    }
+
+    /// [`Disk::stable_id`] as it reads once the partition table UUID is
+    /// `ptuuid` (after Rot writes a new partition table).
+    pub fn stable_id_with_ptuuid(&self, ptuuid: Option<&str>) -> String {
         let d = &self.dev;
         if let Some(w) = &d.wwn {
             format!("wwn:{w}")
         } else if let Some(s) = &d.serial {
             format!("serial:{s}")
-        } else if let Some(p) = &d.ptuuid {
-            format!("ptuuid:{p}")
+        } else if let Some(p) = ptuuid {
+            format!("ptuuid:{}", p.to_ascii_lowercase())
         } else {
             format!("dev:{}:{}", d.kname, d.size)
         }
@@ -231,10 +237,57 @@ impl Storage {
             .find_map(|d| d.parts.iter().find(|p| p.path == path).map(|p| (d, p)))
     }
 
+    /// The partition with this PARTUUID, only when exactly one device anywhere
+    /// in the snapshot carries it (cloned disks share PARTUUIDs).
     pub fn by_partuuid(&self, partuuid: &str) -> Option<(&Disk, &BlockDev)> {
+        if self.partuuid_devices(partuuid).len() != 1 {
+            return None;
+        }
         self.disks
             .iter()
             .find_map(|d| d.part_by_partuuid(partuuid).map(|p| (d, p)))
+    }
+
+    /// Paths of every device (partition of any disk, loop or other device)
+    /// carrying this PARTUUID, sorted and without repeats.
+    pub fn partuuid_devices(&self, partuuid: &str) -> Vec<String> {
+        let has = |d: &&BlockDev| {
+            d.partuuid
+                .as_deref()
+                .is_some_and(|u| u.eq_ignore_ascii_case(partuuid))
+        };
+        let set: BTreeSet<String> = self
+            .all
+            .iter()
+            .chain(self.disks.iter().flat_map(|d| &d.parts))
+            .filter(has)
+            .map(|d| d.path.clone())
+            .collect();
+        set.into_iter().collect()
+    }
+
+    /// A device whose PARTUUID, partition-table UUID or file-system/LUKS UUID
+    /// equals `id` (case-insensitive), with which of them matched.
+    pub fn id_in_use(&self, id: &str) -> Option<(&BlockDev, &'static str)> {
+        let eq = |v: &Option<String>| v.as_deref().is_some_and(|u| u.eq_ignore_ascii_case(id));
+        self.all
+            .iter()
+            .chain(
+                self.disks
+                    .iter()
+                    .flat_map(|d| std::iter::once(&d.dev).chain(&d.parts)),
+            )
+            .find_map(|d| {
+                if eq(&d.partuuid) {
+                    Some((d, "PARTUUID"))
+                } else if eq(&d.ptuuid) {
+                    Some((d, "partition table UUID"))
+                } else if eq(&d.uuid) {
+                    Some((d, "UUID"))
+                } else {
+                    None
+                }
+            })
     }
 
     /// Why a partition (or anything stacked on it) is in use: mounts, swap,

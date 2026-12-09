@@ -2,11 +2,13 @@
 //! fixture lsblk output. Nothing here touches the host.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use rot_storage::discover::boot_disk;
 use rot_storage::execute::{ExecError, Outcome, Runner};
 use rot_storage::inspect::{EspInfo, FsState};
+use rot_storage::lsblk::BlockDev;
 use rot_storage::plan::Role;
 use rot_storage::units::{GIB, MIB};
 use rot_storage::*;
@@ -246,7 +248,10 @@ fn erase_encrypted_ext4_with_swapfile() {
     let st = steps(&p);
     let luks: Vec<_> = st.iter().filter(|s| s.program == "cryptsetup").collect();
     assert_eq!(luks.len(), 2);
-    assert!(luks.iter().all(|s| s.input == StepInput::Passphrase));
+    assert!(
+        luks.iter()
+            .all(|s| s.input == StepInput::Secret("luks".into()))
+    );
     assert!(
         st.iter()
             .any(|s| s.program == "mkfs.ext4" && s.args.last().unwrap() == "/dev/mapper/cryptroot")
@@ -358,23 +363,31 @@ fn alongside_free_space_touches_nothing_existing() {
     // The ESP is mounted, never formatted.
     let esp = p.volume(Role::Esp).unwrap();
     assert!(esp.format.is_none() && !esp.created);
+    assert_eq!(esp.device, "/dev/nvme0n1p1");
     assert!(
         p.mounts
             .iter()
-            .any(|m| m.target == "/mnt/efi" && m.source.ends_with(WIN_ESP))
+            .any(|m| m.target == "/mnt/efi" && m.source == "/dev/nvme0n1p1")
     );
+    assert_eq!(p.boot, BootLocation::Xbootldr);
     for t in all_step_text(&p) {
         for u in WIN_UNTOUCHABLE {
             assert!(!t.contains(u), "step touches {u}: {t}");
         }
-        assert!(
-            !t.contains("/dev/nvme0n1p"),
-            "step names an existing partition: {t}"
-        );
-        if t.contains(WIN_ESP) {
-            assert!(t.contains("/mnt/efi"), "ESP used other than mounting: {t}");
+        if t.contains("/dev/nvme0n1p") {
+            assert!(
+                t.contains("/dev/nvme0n1p1 /mnt/efi"),
+                "existing partition used other than mounting the ESP: {t}"
+            );
         }
     }
+    // The ESP mount verifies the partition (and its disk) right before it runs.
+    let mount = steps(&p)
+        .into_iter()
+        .find(|s| s.program == "mount" && s.args.contains(&"/dev/nvme0n1p1".to_string()))
+        .unwrap();
+    assert!(matches!(&mount.checks[..], [DeviceCheck::Partition(c)]
+        if c.partuuid == WIN_ESP && c.partn == 1 && c.disk.kname == "nvme0n1"));
     assert_eq!(p.kept.len(), 4);
 }
 
@@ -420,6 +433,22 @@ fn alongside_shrink_only_touches_target() {
         StepInput::Text(format!("start=239616, size={}\n", sh.new_sectors))
     );
     assert!(st[3].args.contains(&"--append".to_string()));
+    // The shrink steps use the kernel path and verify that partition first.
+    for s in &st[..3] {
+        let [DeviceCheck::Partition(c)] = &s.checks[..] else {
+            panic!("{s:?} is not verified")
+        };
+        assert_eq!(
+            (c.path.as_str(), c.partuuid.as_str()),
+            ("/dev/nvme0n1p3", WIN_C)
+        );
+        assert_eq!(
+            c.disk.ptuuid.as_deref(),
+            Some("5f0e7c2a-1b3d-4e5f-8a9b-0c1d2e3f4a5b")
+        );
+    }
+    assert_eq!(st[0].args.last().unwrap(), "/dev/nvme0n1p3");
+    assert!(matches!(&st[3].checks[..], [DeviceCheck::Disk(d)] if d.ptuuid.is_some()));
     // Nothing else on the disk is referenced, except mounting the ESP.
     for t in all_step_text(&p) {
         for u in &WIN_UNTOUCHABLE[..] {
@@ -428,7 +457,10 @@ fn alongside_shrink_only_touches_target() {
             }
             assert!(!t.contains(u), "step touches {u}: {t}");
         }
-        if t.contains(WIN_ESP) {
+        for n in [2, 4] {
+            assert!(!t.contains(&format!("/dev/nvme0n1p{n}")), "{t}");
+        }
+        if t.contains("/dev/nvme0n1p1") {
             assert!(t.contains("/mnt/efi"));
         }
     }
@@ -623,6 +655,15 @@ fn manual_refusals_and_plan() {
     r.esp = EspChoice::Reuse {
         partuuid: "0b9a8c7d-0001-4000-8000-000000000001".into(),
     };
+    // A reused ESP must have been inspected.
+    assert!(matches!(plan(&r, &m), Err(Refusal::NotInspected { .. })));
+    m.inspection.esps.insert(
+        "/dev/sda1".into(),
+        Ok(EspInfo {
+            free: 400 * MIB,
+            ..Default::default()
+        }),
+    );
     let p = plan(&r, &m).unwrap();
     assert!(p.table.is_none() && p.new_partitions.is_empty());
     assert!(
@@ -632,7 +673,8 @@ fn manual_refusals_and_plan() {
     );
     let st = steps(&p);
     assert_eq!(st[0].program, "wipefs");
-    assert!(st[0].args.last().unwrap().ends_with(root));
+    assert_eq!(st[0].args.last().unwrap(), "/dev/sda3");
+    assert!(matches!(&st[0].checks[..], [DeviceCheck::Partition(c)] if c.partuuid == root));
     assert!(
         !st.iter()
             .any(|s| s.program == "sfdisk" || s.program == "mkfs.vfat")
@@ -650,6 +692,15 @@ fn apple_snap() -> Snapshot {
     let mut s = Snapshot::from_lsblk_json(fixture("apple"), Platform::AppleSilicon, Firmware::Uefi)
         .unwrap();
     s.asahi_esp = Some("e6f7a8b9-0004-4000-8000-000000000004".into());
+    // What the Asahi installer leaves on the ESP it made for this OS.
+    s.inspection.esps.insert(
+        "/dev/nvme0n1p4".into(),
+        Ok(EspInfo {
+            free: 450 * MIB,
+            efi_dirs: vec!["BOOT".into()],
+            ..Default::default()
+        }),
+    );
     s
 }
 
@@ -667,9 +718,11 @@ fn apple_free_never_touches_apfs() {
     let rec = &s.storage.disks[0].parts[4];
     assert!(root.start + root.sectors <= rec.start512.unwrap() / 8);
     assert!(
-        p.mounts.iter().any(|m| m.target == "/mnt/boot"
-            && m.source.ends_with("e6f7a8b9-0004-4000-8000-000000000004"))
+        p.mounts
+            .iter()
+            .any(|m| m.target == "/mnt/boot" && m.source == "/dev/nvme0n1p4")
     );
+    assert_eq!(p.boot, BootLocation::Esp);
     for t in all_step_text(&p) {
         for n in [1, 2, 3, 5] {
             let u = format!("e6f7a8b9-000{n}-4000-8000-00000000000{n}");
@@ -762,7 +815,7 @@ fn digest_is_stable_and_binds_identity_and_request() {
 
 type Mutation<T> = Box<dyn Fn(&mut T)>;
 
-const PINNED_DIGEST: &str = "f80a4bd7523b82a602dffbde9ffc1e10c477adcdcf9c1305a800f984441a99df";
+const PINNED_DIGEST: &str = "e0d2044ed80a3b9c041bdb0accdc3cdeaa7a9c3f3e17a00ef3e9e32768e7756f";
 
 // ---------------------------------------------------------------- revalidation
 
@@ -819,6 +872,15 @@ struct Recorder {
     fail_at: Option<usize>,
 }
 
+impl Recorder {
+    fn new(fail_at: Option<usize>) -> Recorder {
+        Recorder {
+            calls: RefCell::new(Vec::new()),
+            fail_at,
+        }
+    }
+}
+
 impl Runner for Recorder {
     fn run(
         &self,
@@ -841,6 +903,91 @@ fn fake_resolve(name: &str) -> Option<PathBuf> {
     Some(PathBuf::from("/nonexistent/bin").join(name))
 }
 
+/// What an unchanged machine reports for a check.
+fn honest_probe(c: &DeviceCheck) -> DeviceProbe {
+    let disk = |d: &DiskCheck| BlockDev {
+        name: d.kname.clone(),
+        kname: d.kname.clone(),
+        path: d.path.clone(),
+        kind: "disk".into(),
+        size: d.size,
+        wwn: d.wwn.clone(),
+        serial: d.serial.clone(),
+        model: d.model.clone(),
+        log_sec: d.log_sec,
+        ..Default::default()
+    };
+    let pt = |d: &DiskCheck| -> BTreeMap<String, String> {
+        d.ptuuid
+            .iter()
+            .map(|u| ("PTUUID".to_string(), u.clone()))
+            .collect()
+    };
+    match c {
+        DeviceCheck::Disk(d) => DeviceProbe {
+            path_devno: Some("259:0".into()),
+            sysfs_devno: Some("259:0".into()),
+            disk: Some(disk(d)),
+            disk_blkid: pt(d),
+            ..Default::default()
+        },
+        DeviceCheck::Partition(p) => DeviceProbe {
+            path_devno: Some("259:3".into()),
+            sysfs_devno: Some("259:3".into()),
+            partition: Some(p.partn),
+            parent_kname: Some(p.disk.kname.clone()),
+            parent_devno: Some("259:0".into()),
+            blkid: [
+                ("PART_ENTRY_UUID", p.partuuid.clone()),
+                ("PART_ENTRY_DISK", "259:0".into()),
+                ("PART_ENTRY_NUMBER", p.partn.to_string()),
+                ("PART_ENTRY_OFFSET", p.start512.to_string()),
+                ("PART_ENTRY_SIZE", (p.size / 512).to_string()),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .collect(),
+            disk: Some(disk(&p.disk)),
+            disk_blkid: pt(&p.disk),
+        },
+    }
+}
+
+fn honest(c: &DeviceCheck, _: &CancelToken) -> anyhow::Result<DeviceProbe> {
+    Ok(honest_probe(c))
+}
+
+fn as_root() -> bool {
+    true
+}
+
+fn not_root() -> bool {
+    false
+}
+
+type Rediscover = dyn Fn() -> anyhow::Result<Snapshot>;
+
+fn executor<'a>(
+    fresh: &'a Rediscover,
+    runner: &'a dyn Runner,
+    log: &'a mut Vec<u8>,
+) -> Executor<'a> {
+    let mut ex = Executor::new(runner, log);
+    ex.rediscover = Some(fresh);
+    ex.resolve = &fake_resolve;
+    ex.probe = &honest;
+    ex.is_root = &as_root;
+    ex
+}
+
+fn log_lines(log: Vec<u8>) -> Vec<serde_json::Value> {
+    String::from_utf8(log)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+
 #[test]
 fn execute_guards_and_logs() {
     let s = snap("nvme_empty");
@@ -852,56 +999,59 @@ fn execute_guards_and_logs() {
     let n_steps = steps(&p).len();
 
     // Wrong digest: nothing runs.
-    let rec = Recorder {
-        calls: RefCell::new(Vec::new()),
-        fail_at: None,
-    };
+    let rec = Recorder::new(None);
     let mut log = Vec::new();
-    let mut ex = Executor::new(&fresh, &rec, &mut log);
-    ex.resolve = &fake_resolve;
+    let ex = executor(&fresh, &rec, &mut log);
     assert!(matches!(
         execute(&p, "00", &ex),
         Err(ExecError::Refused(Refusal::DigestMismatch { .. }))
     ));
-    assert!(rec.calls.borrow().is_empty());
+    drop(ex);
 
-    // Dry run: JSON lines, nothing runs.
+    // Dry run (allowed without root): JSON lines, nothing runs.
+    let mut log = Vec::new();
+    let mut ex = executor(&fresh, &rec, &mut log);
+    ex.is_root = &not_root;
     ex.dry_run = true;
     let rep = execute(&p, &digest, &ex).unwrap();
     assert!(rep.dry_run && rep.steps == n_steps);
+    assert_eq!(rep.digest.as_deref(), Some(digest.as_str()));
     drop(ex);
     assert!(rec.calls.borrow().is_empty());
-    let lines: Vec<serde_json::Value> = String::from_utf8(log)
-        .unwrap()
-        .lines()
-        .map(|l| serde_json::from_str(l).unwrap())
-        .collect();
+    let lines = log_lines(log);
     assert_eq!(lines[0]["event"], "plan");
     assert_eq!(
         lines.iter().filter(|l| l["event"] == "dry-run").count(),
         n_steps
     );
-    assert!(lines.iter().any(|l| l["stdin"] == "<passphrase>"));
+    assert!(lines.iter().any(|l| l["stdin"] == "<secret:luks>"));
 
-    // Missing passphrase: refused before the first command.
+    // Not root: refused before anything, with a clear error.
     let mut log = Vec::new();
-    let mut ex = Executor::new(&fresh, &rec, &mut log);
-    ex.resolve = &fake_resolve;
+    let mut ex = executor(&fresh, &rec, &mut log);
+    ex.is_root = &not_root;
+    ex.secret(LUKS_SECRET, Secret::new("x".into()));
+    let err = execute(&p, &digest, &ex).unwrap_err();
+    assert!(matches!(err, ExecError::NotRoot), "{err:?}");
+    assert!(err.to_string().contains("root"));
+    drop(ex);
+    assert!(rec.calls.borrow().is_empty());
+
+    // Missing secret: refused before the first command.
+    let mut log = Vec::new();
+    let ex = executor(&fresh, &rec, &mut log);
     assert!(matches!(
         execute(&p, &digest, &ex),
-        Err(ExecError::Prepare(_))
+        Err(ExecError::Prepare(m)) if m.contains("`luks`")
     ));
+    drop(ex);
     assert!(rec.calls.borrow().is_empty());
 
     // Failure at step 3 stops there with its recovery note; the passphrase never reaches the log.
-    let failing = Recorder {
-        calls: RefCell::new(Vec::new()),
-        fail_at: Some(3),
-    };
+    let failing = Recorder::new(Some(3));
     let mut log = Vec::new();
-    let mut ex = Executor::new(&fresh, &failing, &mut log);
-    ex.resolve = &fake_resolve;
-    ex.passphrase = Some(Secret::new("correct horse battery".into()));
+    let mut ex = executor(&fresh, &failing, &mut log);
+    ex.secret(LUKS_SECRET, Secret::new("correct horse battery".into()));
     let err = execute(&p, &digest, &ex).unwrap_err();
     drop(ex);
     let ExecError::StepFailed {
@@ -916,18 +1066,23 @@ fn execute_guards_and_logs() {
     let text = String::from_utf8(log).unwrap();
     assert!(!text.contains("correct horse"));
     assert!(text.contains("\"step-failed\""));
+    assert!(text.contains("\"verified\""));
 
     // Full run.
-    let ok = Recorder {
-        calls: RefCell::new(Vec::new()),
-        fail_at: None,
-    };
+    let ok = Recorder::new(None);
     let mut log = Vec::new();
-    let mut ex = Executor::new(&fresh, &ok, &mut log);
-    ex.resolve = &fake_resolve;
-    ex.passphrase = Some(Secret::new("correct horse battery".into()));
-    assert_eq!(execute(&p, &digest, &ex).unwrap().steps, n_steps);
+    let mut ex = executor(&fresh, &ok, &mut log);
+    ex.secret(LUKS_SECRET, Secret::new("correct horse battery".into()));
+    let rep = execute(&p, &digest, &ex).unwrap();
+    assert_eq!((rep.steps, rep.phase.as_str()), (n_steps, "storage"));
+    drop(ex);
     assert_eq!(ok.calls.borrow().len(), n_steps);
+    assert!(
+        ok.calls
+            .borrow()
+            .iter()
+            .all(|c| !c.contains("correct horse") && !c.contains("sudo"))
+    );
 
     // Revalidation failure: nothing runs.
     let changed = || {
@@ -935,73 +1090,554 @@ fn execute_guards_and_logs() {
         s.storage.disks[1].dev.serial = Some("SWAPPED".into());
         Ok(s)
     };
-    let none = Recorder {
-        calls: RefCell::new(Vec::new()),
-        fail_at: None,
-    };
+    let none = Recorder::new(None);
     let mut log = Vec::new();
-    let mut ex = Executor::new(&changed, &none, &mut log);
-    ex.resolve = &fake_resolve;
-    ex.passphrase = Some(Secret::new("x".into()));
+    let mut ex = executor(&changed, &none, &mut log);
+    ex.secret(LUKS_SECRET, Secret::new("x".into()));
     assert!(matches!(
         execute(&p, &digest, &ex),
         Err(ExecError::Refused(Refusal::Changed { .. }))
     ));
+    drop(ex);
     assert!(none.calls.borrow().is_empty());
 }
 
-// ---------------------------------------------------------------- receipt
+#[test]
+fn run_steps_for_later_phases() {
+    let fresh = || Ok(snap("nvme_empty"));
+    let w = write_file_step("/mnt/etc/hostname", "rot\n", 0o644);
+    assert_eq!(w.program, "install");
+    assert_eq!(
+        w.args,
+        ["-D", "-m", "0644", "/dev/stdin", "/mnt/etc/hostname"]
+    );
+    assert_eq!(w.input, StepInput::Text("rot\n".into()));
+    let pw = Step::new(
+        "Set the password",
+        "arch-chroot",
+        ["/mnt", "chpasswd"],
+        "Set it again later with passwd.",
+    )
+    .secret("user");
+    let list = vec![w.clone(), pw];
+
+    // A missing secret is refused before anything runs.
+    let rec = Recorder::new(None);
+    let mut log = Vec::new();
+    let ex = executor(&fresh, &rec, &mut log);
+    assert!(matches!(
+        run_steps("configure", &list, &ex),
+        Err(ExecError::Prepare(_))
+    ));
+    drop(ex);
+    assert!(rec.calls.borrow().is_empty());
+
+    // With the secret: both run; the secret shows only as its name.
+    let mut log = Vec::new();
+    let mut ex = executor(&fresh, &rec, &mut log);
+    ex.secret("user", Secret::new("hunter2-secret".into()));
+    let rep = run_steps("configure", &list, &ex).unwrap();
+    assert_eq!(
+        (rep.phase.as_str(), rep.steps, rep.digest),
+        ("configure", 2, None)
+    );
+    drop(ex);
+    assert_eq!(rec.calls.borrow().len(), 2);
+    assert!(
+        rec.calls
+            .borrow()
+            .iter()
+            .all(|c| !c.contains("hunter2-secret"))
+    );
+    let text = String::from_utf8(log.clone()).unwrap();
+    assert!(!text.contains("hunter2-secret"));
+    let lines = log_lines(log);
+    assert_eq!(lines[0]["event"], "phase");
+    assert!(lines.iter().all(|l| l["phase"] == "configure"));
+    assert!(lines.iter().any(|l| l["stdin"] == "<secret:user>"));
+
+    // Cancelled: stops before the first step, with its recovery note.
+    let rec = Recorder::new(None);
+    let mut log = Vec::new();
+    let ex = executor(&fresh, &rec, &mut log);
+    ex.cancel.cancel();
+    assert!(matches!(
+        run_steps("configure", &[w], &ex),
+        Err(ExecError::StepFailed { index: 0, .. })
+    ));
+    drop(ex);
+    assert!(rec.calls.borrow().is_empty());
+}
+
+// ---------------------------------------------------------------- finding 1: cloned disks
+
+/// The Windows fixture with an extra (cloned) device carrying `partuuid`:
+/// the live USB stick's second partition.
+fn windows_with_clone_of(partuuid: &str) -> Snapshot {
+    let json = fixture("windows").replace("6d1a2b3c-02", partuuid);
+    let mut s = Snapshot::from_lsblk_json(&json, Platform::Pc, Firmware::Uefi).unwrap();
+    s.inspection = windows_inspected().inspection;
+    s
+}
+
+fn free_target(s: &Snapshot) -> AlongsideTarget {
+    alongside::spaces(s)
+        .spaces
+        .iter()
+        .find(|sp| !sp.shrinks())
+        .unwrap()
+        .target
+        .clone()
+}
+
+#[test]
+fn duplicate_partuuids_are_refused() {
+    let w = windows_inspected();
+    let mut manual = Request::new(Mode::Manual { root: WIN_C.into() }, ids());
+    manual.esp = EspChoice::Reuse {
+        partuuid: WIN_ESP.into(),
+    };
+    for (dup, req) in [
+        (WIN_C, shrink_request(&w)),
+        (WIN_ESP, alongside(&w, free_target(&w))),
+        (WIN_C, manual),
+    ] {
+        let s = windows_with_clone_of(dup);
+        assert_eq!(s.storage.partuuid_devices(dup).len(), 2);
+        assert!(s.storage.by_partuuid(dup).is_none());
+        let r = plan(&req, &s).unwrap_err();
+        assert!(
+            matches!(&r, Refusal::DuplicatePartuuid { partuuid, devices } if partuuid == dup && devices.contains("/dev/sda2")),
+            "{r:?}"
+        );
+    }
+}
+
+#[test]
+fn new_ids_must_not_exist() {
+    let s = windows_inspected();
+    let free = free_target(&s);
+    assert!(plan(&alongside(&s, free.clone()), &s).is_ok());
+    let mutations: Vec<Mutation<Ids>> = vec![
+        // An existing PARTUUID as the new root PARTUUID.
+        Box::new(|i| i.root_partuuid = "a1b2c3d4-0002-4000-8000-000000000002".into()),
+        // The disk's partition-table UUID as the new LUKS UUID.
+        Box::new(|i| i.luks_uuid = "5f0e7c2a-1b3d-4e5f-8a9b-0c1d2e3f4a5b".into()),
+        // The Windows ESP's FAT volume id as Rot's boot volume id.
+        Box::new(|i| i.boot_volid = "5A3C1F2E".into()),
+        // Unused by this mode, still refused.
+        Box::new(|i| i.bios_boot_partuuid = WIN_C.into()),
+    ];
+    for m in mutations {
+        let mut r = alongside(&s, free.clone());
+        m(&mut r.ids);
+        let res = plan(&r, &s);
+        assert!(matches!(res, Err(Refusal::IdCollision { .. })), "{res:?}");
+    }
+}
+
+#[test]
+fn revalidation_refuses_a_clone_attached_after_review() {
+    let s = windows_inspected();
+    let p = plan(&shrink_request(&s), &s).unwrap();
+    assert_eq!(p.referenced_partuuids(), [WIN_ESP, WIN_C]);
+    // The clone is on a disk the plan does not touch.
+    let fresh = windows_with_clone_of(WIN_C);
+    let r = revalidate(&p, &fresh);
+    assert!(
+        matches!(&r, Err(Refusal::Changed { what, detail }) if what.contains(WIN_C) && detail.contains("/dev/sda2")),
+        "{r:?}"
+    );
+}
+
+#[test]
+fn device_verification_compares_everything() {
+    let s = windows_inspected();
+    let p = plan(&shrink_request(&s), &s).unwrap();
+    let c = DeviceCheck::Partition(p.shrink.as_ref().unwrap().check.clone());
+    assert_eq!(verify_device(&c, &honest_probe(&c)), Ok(()));
+    let set = |k: &'static str, v: &'static str| -> Mutation<DeviceProbe> {
+        Box::new(move |p| {
+            p.blkid.insert(k.into(), v.into());
+        })
+    };
+    let mutations: Vec<(&str, Mutation<DeviceProbe>)> = vec![
+        (
+            "partuuid",
+            set("PART_ENTRY_UUID", "a1b2c3d4-0004-4000-8000-000000000004"),
+        ),
+        ("entry number", set("PART_ENTRY_NUMBER", "4")),
+        ("start", set("PART_ENTRY_OFFSET", "2048")),
+        ("size", set("PART_ENTRY_SIZE", "2048")),
+        ("entry disk", set("PART_ENTRY_DISK", "8:0")),
+        ("unreadable", Box::new(|p| p.blkid.clear())),
+        ("parent", Box::new(|p| p.parent_kname = Some("sda".into()))),
+        ("node", Box::new(|p| p.path_devno = Some("8:2".into()))),
+        ("number", Box::new(|p| p.partition = Some(4))),
+        (
+            "serial",
+            Box::new(|p| p.disk.as_mut().unwrap().serial = Some("CLONE".into())),
+        ),
+        (
+            "disk size",
+            Box::new(|p| p.disk.as_mut().unwrap().size += 512),
+        ),
+        (
+            "ptuuid",
+            Box::new(|p| {
+                p.disk_blkid.insert(
+                    "PTUUID".into(),
+                    "00000000-0000-4000-8000-000000000000".into(),
+                );
+            }),
+        ),
+        ("no disk", Box::new(|p| p.disk = None)),
+    ];
+    for (what, m) in mutations {
+        let mut probe = honest_probe(&c);
+        m(&mut probe);
+        assert!(
+            matches!(
+                verify_device(&c, &probe),
+                Err(Refusal::DeviceChanged { .. })
+            ),
+            "verification ignores {what}"
+        );
+    }
+
+    // In execution: a device that changed after revalidation stops the run
+    // before its step; nothing is written.
+    fn liar(c: &DeviceCheck, _: &CancelToken) -> anyhow::Result<DeviceProbe> {
+        let mut p = honest_probe(c);
+        p.blkid.insert(
+            "PART_ENTRY_UUID".into(),
+            "ffffffff-0000-4000-8000-000000000000".into(),
+        );
+        Ok(p)
+    }
+    let fresh = || Ok(windows_inspected());
+    let rec = Recorder::new(None);
+    let mut log = Vec::new();
+    let mut ex = executor(&fresh, &rec, &mut log);
+    ex.probe = &liar;
+    let err = execute(&p, &p.digest(), &ex).unwrap_err();
+    drop(ex);
+    assert!(
+        matches!(&err, ExecError::StepFailed { index: 0, detail, .. } if detail.contains("device check failed")),
+        "{err:?}"
+    );
+    assert!(rec.calls.borrow().is_empty());
+}
+
+// ---------------------------------------------------------------- finding 2: reused ESPs
+
+fn manual_snap(esp: Option<EspInfo>) -> (Snapshot, Request) {
+    let mut m = snap("mounted");
+    for d in m.storage.all.iter_mut() {
+        d.mountpoints.clear();
+    }
+    m.storage = rot_storage::lsblk::assemble(m.storage.all.clone());
+    if let Some(info) = esp {
+        m.inspection.esps.insert("/dev/sda1".into(), Ok(info));
+    }
+    let mut r = Request::new(
+        Mode::Manual {
+            root: "0b9a8c7d-0003-4000-8000-000000000003".into(),
+        },
+        ids(),
+    );
+    r.esp = EspChoice::Reuse {
+        partuuid: "0b9a8c7d-0001-4000-8000-000000000001".into(),
+    };
+    (m, r)
+}
+
+fn no_kernels_on_esp(p: &Plan) {
+    assert_eq!(p.boot, BootLocation::RootFs);
+    assert!(p.mounts.iter().any(|m| m.target == "/mnt/efi"));
+    assert!(!p.mounts.iter().any(|m| m.target == "/mnt/boot"));
+    assert!(
+        p.warnings
+            .iter()
+            .any(|w| w.contains("/boot on the root file system") && w.contains("boot loader must"))
+    );
+}
+
+#[test]
+fn reused_esps_never_hold_kernels() {
+    // Shared with Windows: mounted at /efi, kernels stay on the root file system.
+    let shared = EspInfo {
+        free: 100 * MIB,
+        windows: true,
+        efi_dirs: vec!["Boot".into(), "Microsoft".into()],
+        ..Default::default()
+    };
+    assert!(shared.shared());
+    let (m, r) = manual_snap(Some(shared.clone()));
+    let p = plan(&r, &m).unwrap();
+    no_kernels_on_esp(&p);
+    assert!(
+        p.warnings
+            .iter()
+            .any(|w| w.contains("shared with other systems"))
+    );
+    // Even an empty ESP Rot did not create.
+    let (m, r) = manual_snap(Some(EspInfo {
+        free: 100 * MIB,
+        ..Default::default()
+    }));
+    no_kernels_on_esp(&plan(&r, &m).unwrap());
+    // Shared-ESP checks: inspected, no EFI/rot, enough free space.
+    for info in [
+        None,
+        Some(EspInfo {
+            rot: true,
+            free: 100 * MIB,
+            ..Default::default()
+        }),
+        Some(EspInfo {
+            free: MIB,
+            ..shared.clone()
+        }),
+    ] {
+        let (m, r) = manual_snap(info);
+        let res = plan(&r, &m);
+        assert!(
+            matches!(res, Err(Refusal::NotInspected { .. } | Refusal::Esp { .. })),
+            "{res:?}"
+        );
+    }
+    // A Rot-created ESP (Erase) holds the kernels.
+    let s = snap("nvme_empty");
+    let e = plan(&erase(&s, "/dev/nvme0n1"), &s).unwrap();
+    assert_eq!(e.boot, BootLocation::Esp);
+    assert!(e.mounts.iter().any(|m| m.target == "/mnt/boot"));
+
+    // Apple: the Asahi ESP holds kernels only while no other system uses it.
+    let mut a = apple_snap();
+    a.inspection.esps.insert(
+        "/dev/nvme0n1p4".into(),
+        Ok(EspInfo {
+            free: 450 * MIB,
+            efi_dirs: vec!["BOOT".into(), "fedora".into()],
+            ..Default::default()
+        }),
+    );
+    let r = Request::new(Mode::AppleFree { region_start: None }, ids());
+    no_kernels_on_esp(&plan(&r, &a).unwrap());
+    a.inspection.esps.insert(
+        "/dev/nvme0n1p4".into(),
+        Ok(EspInfo {
+            free: 450 * MIB,
+            rot: true,
+            efi_dirs: vec!["rot".into()],
+            ..Default::default()
+        }),
+    );
+    assert!(matches!(plan(&r, &a), Err(Refusal::Esp { .. })));
+    a.inspection.esps.clear();
+    assert!(matches!(plan(&r, &a), Err(Refusal::NotInspected { .. })));
+}
+
+// ---------------------------------------------------------------- finding 4: hibernation
+
+#[test]
+fn hibernated_windows_blocks_any_write_to_its_disk() {
+    let free = free_target(&windows_inspected());
+    for (state, hib) in [
+        (FsState::Hibernated, true),
+        (FsState::Dirty("not clean".into()), false),
+    ] {
+        let mut s = windows_inspected();
+        s.inspection.fs.insert("/dev/nvme0n1p3".into(), state);
+        // Free space only: the NTFS partition is not the shrink target.
+        let r = plan(&alongside(&s, free.clone()), &s).unwrap_err();
+        if hib {
+            assert!(matches!(r, Refusal::WindowsHibernated { .. }), "{r:?}");
+        } else {
+            assert!(matches!(r, Refusal::DirtyFilesystem { .. }), "{r:?}");
+        }
+        // Erasing the whole disk destroys the file system anyway.
+        assert!(plan(&erase(&s, "/dev/nvme0n1"), &s).is_ok());
+    }
+}
+
+// ---------------------------------------------------------------- finding 5: temp dir
+
+#[test]
+fn private_temp_dir() {
+    use rot_storage::inspect::PrivateDir;
+    use std::os::unix::fs::MetadataExt;
+    let parent = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let a = PrivateDir::new_in(&parent, "rot-esp-inspect-").unwrap();
+    let b = PrivateDir::new_in(&parent, "rot-esp-inspect-").unwrap();
+    assert_ne!(a.path(), b.path());
+    let meta = std::fs::symlink_metadata(a.path()).unwrap();
+    assert!(meta.is_dir());
+    assert_eq!(meta.mode() & 0o777, 0o700);
+    let path = a.path().to_path_buf();
+    drop(a);
+    assert!(!path.exists());
+    assert!(PrivateDir::new_in(&parent.join("does-not-exist"), "x").is_err());
+}
+
+// ---------------------------------------------------------------- finding 3: receipt
+
+/// The machine after an Erase installation of `p` on the empty NVMe disk.
+fn after_install(p: &Plan) -> Snapshot {
+    let mut s = snap("nvme_empty");
+    let mut all = s.storage.all.clone();
+    for d in all.iter_mut().filter(|d| d.kname == "nvme0n1") {
+        d.ptuuid = Some(p.request.ids.disk_guid.clone());
+    }
+    for (i, v) in p.volumes.iter().enumerate() {
+        all.push(BlockDev {
+            name: format!("nvme0n1p{}", i + 1),
+            kname: format!("nvme0n1p{}", i + 1),
+            path: format!("/dev/nvme0n1p{}", i + 1),
+            kind: "part".into(),
+            size: v.bytes,
+            start512: Some(v.start / 512),
+            partn: Some(i as u32 + 1),
+            partuuid: Some(v.partuuid.clone()),
+            ptuuid: Some(p.request.ids.disk_guid.clone()),
+            fstype: v.fstype.clone(),
+            uuid: v.fs_id.clone(),
+            pkname: Some("nvme0n1".into()),
+            log_sec: 512,
+            phy_sec: 512,
+            ..Default::default()
+        });
+    }
+    s.storage = rot_storage::lsblk::assemble(all);
+    s
+}
+
+fn owned_roles(owned: &[OwnedResource]) -> Vec<Role> {
+    owned
+        .iter()
+        .filter_map(|o| match o {
+            OwnedResource::Partition { role, .. } => Some(*role),
+            _ => None,
+        })
+        .collect()
+}
+
+fn edit_all(s: &mut Snapshot, f: impl Fn(&mut BlockDev)) {
+    let mut all = s.storage.all.clone();
+    all.iter_mut().for_each(f);
+    s.storage = rot_storage::lsblk::assemble(all);
+}
 
 #[test]
 fn receipt_round_trip_and_ownership() {
-    let s = windows_inspected();
-    let p = plan(&shrink_request(&s), &s).unwrap();
+    let s = snap("nvme_empty");
+    let mut r = erase(&s, "/dev/nvme0n1");
+    r.encrypt = true;
+    let p = plan(&r, &s).unwrap();
     let mut rc = Receipt::from_plan(&p, "0.1.0", "2026-12-08T12:00:00Z");
-    rc.esp.as_mut().unwrap().paths_written = vec!["/EFI/rot/systemd-bootx64.efi".into()];
+    rc.esp.as_mut().unwrap().paths_written = vec![
+        "EFI/rot/systemd-bootx64.efi".into(),
+        "loader/entries/rot.conf".into(),
+    ];
     rc.boot_entries = vec!["rot.conf".into()];
     rc.packages = vec!["base".into(), "linux".into()];
+    let root = rc.partitions.iter().find(|p| p.role == Role::Root).unwrap();
+    assert_eq!(root.fs_id.as_deref(), Some(ids().luks_uuid.as_str()));
+    assert_eq!(root.ptuuid.as_deref(), Some(ids().disk_guid.as_str()));
+    let esp = rc.partitions.iter().find(|p| p.role == Role::Esp).unwrap();
+    assert_eq!((esp.start, esp.size), (MIB, GIB));
+    assert_eq!(esp.fs_id.as_deref(), Some("1A2B-3C4D"));
     let text = rc.to_toml().unwrap();
-    assert!(text.contains("schema = 1"));
+    assert!(text.contains("schema = 2"));
     assert_eq!(Receipt::from_toml(&text).unwrap(), rc);
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("receipt-test");
     let path = dir.join("receipt.toml");
     rc.save(&path).unwrap();
     assert_eq!(Receipt::load(&path).unwrap(), rc);
-    assert!(Receipt::from_toml(&text.replace("schema = 1", "schema = 2")).is_err());
+    assert!(Receipt::from_toml(&text.replace("schema = 2", "schema = 1")).is_err());
 
-    // After installation: the boot partition exists as vfat, but the partition
-    // with root's PARTUUID reports ext4 instead of btrfs.
-    let mut after = windows_inspected();
-    let disk = &mut after.storage.disks[1];
-    let mk = |uuid: &str, fstype: &str, n: u32| rot_storage::lsblk::BlockDev {
-        name: format!("nvme0n1p{n}"),
-        kname: format!("nvme0n1p{n}"),
-        path: format!("/dev/nvme0n1p{n}"),
-        kind: "part".into(),
-        partuuid: Some(uuid.into()),
-        fstype: Some(fstype.into()),
-        partn: Some(n),
-        ..Default::default()
-    };
-    disk.parts.push(mk(&ids().boot_partuuid, "vfat", 5));
-    disk.parts.push(mk(&ids().root_partuuid, "ext4", 6));
+    // Recorded ESP paths are validated on load.
+    for bad in [
+        "/EFI/rot/x.efi",
+        "EFI/rot/../../EFI/Microsoft/Boot/bootmgfw.efi",
+        "EFI/rot",
+        "EFI/Microsoft/Boot/bootmgfw.efi",
+        "loader/entries/arch.conf",
+        "./EFI/rot/x.efi",
+        "EFI//rot/x.efi",
+        "",
+    ] {
+        assert!(!rot_storage::receipt::esp_path_ok(bad), "{bad}");
+        let t = text.replace("EFI/rot/systemd-bootx64.efi", bad);
+        assert!(Receipt::from_toml(&t).is_err(), "accepted {bad:?}");
+    }
+
+    // The installed system confirms every partition and the ESP paths.
+    let after = after_install(&p);
     let owned = ownership_check(&rc, &after);
-    let parts: Vec<(Role, bool)> = owned
-        .iter()
-        .filter_map(|o| match o {
-            OwnedResource::Partition {
-                role,
-                created_by_rot,
-                ..
-            } => Some((*role, *created_by_rot)),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(parts, [(Role::Esp, false), (Role::Boot, true)]);
+    assert_eq!(owned_roles(&owned), [Role::Esp, Role::Root]);
     assert!(
         owned
             .iter()
-            .any(|o| matches!(o, OwnedResource::EspPaths { paths, .. } if paths.len() == 1))
+            .any(|o| matches!(o, OwnedResource::EspPaths { paths, .. } if paths.len() == 2))
+    );
+
+    // Any single difference and the root partition is not Rot's.
+    let mutations: Vec<(&str, Mutation<BlockDev>)> = vec![
+        ("start", Box::new(|d| *d.start512.as_mut().unwrap() += 2048)),
+        ("size", Box::new(|d| d.size -= MIB)),
+        ("fstype", Box::new(|d| d.fstype = Some("ext4".into()))),
+        (
+            "fs id",
+            Box::new(|d| d.uuid = Some("99999999-9999-4999-8999-999999999999".into())),
+        ),
+    ];
+    for (what, m) in mutations {
+        let mut a = after_install(&p);
+        edit_all(&mut a, |d| {
+            if d.kname == "nvme0n1p2" {
+                m(d)
+            }
+        });
+        assert_eq!(
+            owned_roles(&ownership_check(&rc, &a)),
+            [Role::Esp],
+            "ownership ignores {what}"
+        );
+    }
+    // Same PARTUUIDs on a different disk, or another partition table.
+    let mut other = after_install(&p);
+    edit_all(&mut other, |d| {
+        if d.kname == "nvme0n1" {
+            d.serial = Some("CLONE".into());
+            d.wwn = None;
+        }
+    });
+    assert!(ownership_check(&rc, &other).is_empty());
+    let mut other = after_install(&p);
+    edit_all(&mut other, |d| {
+        if d.kname == "nvme0n1" {
+            d.ptuuid = Some("00000000-0000-4000-8000-000000000000".into());
+        }
+    });
+    assert!(ownership_check(&rc, &other).is_empty());
+    // A clone of the ESP anywhere: the ESP and its paths are not confirmed.
+    let mut dup = after_install(&p);
+    let mut all = dup.storage.all.clone();
+    let mut clone = all.iter().find(|d| d.kname == "nvme0n1p1").unwrap().clone();
+    clone.name = "sda3".into();
+    clone.kname = "sda3".into();
+    clone.path = "/dev/sda3".into();
+    clone.pkname = Some("sda".into());
+    all.push(clone);
+    dup.storage = rot_storage::lsblk::assemble(all);
+    let owned = ownership_check(&rc, &dup);
+    assert_eq!(owned_roles(&owned), [Role::Root]);
+    assert!(
+        !owned
+            .iter()
+            .any(|o| matches!(o, OwnedResource::EspPaths { .. }))
     );
 
     // With nothing confirmed, nothing is owned.
