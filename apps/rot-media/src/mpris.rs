@@ -99,7 +99,13 @@ impl Root {
 
     #[zbus(property)]
     fn supported_mime_types(&self) -> Vec<&'static str> {
-        vec!["audio/mpeg", "audio/flac", "audio/ogg", "video/mp4", "video/x-matroska"]
+        vec![
+            "audio/mpeg",
+            "audio/flac",
+            "audio/ogg",
+            "video/mp4",
+            "video/x-matroska",
+        ]
     }
 }
 
@@ -159,13 +165,23 @@ impl Player {
     #[zbus(property)]
     fn playback_status(&self) -> String {
         let s = read(&self.state);
-        if s.status.is_empty() { "Stopped" } else { s.status }.to_string()
+        if s.status.is_empty() {
+            "Stopped"
+        } else {
+            s.status
+        }
+        .to_string()
     }
 
     #[zbus(property)]
     fn loop_status(&self) -> String {
         let s = read(&self.state);
-        if s.loop_status.is_empty() { "None" } else { s.loop_status }.to_string()
+        if s.loop_status.is_empty() {
+            "None"
+        } else {
+            s.loop_status
+        }
+        .to_string()
     }
 
     #[zbus(property)]
@@ -291,14 +307,13 @@ pub fn spawn(waker: Waker, state: Shared) -> std::io::Result<()> {
                 {
                     let (w, s) = (waker.clone(), state.clone());
                     move |b| {
-                        b.serve_at(PATH, Root { waker: w.clone() })?
-                            .serve_at(
-                                PATH,
-                                Player {
-                                    state: s.clone(),
-                                    waker: w.clone(),
-                                },
-                            )
+                        b.serve_at(PATH, Root { waker: w.clone() })?.serve_at(
+                            PATH,
+                            Player {
+                                state: s.clone(),
+                                waker: w.clone(),
+                            },
+                        )
                     }
                 },
                 |_| true,
@@ -334,9 +349,21 @@ async fn serve(conn: Connection, state: Shared) -> Result<(), String> {
         if now.status != last.status {
             guard.playback_status_changed(em).await.map_err(e)?;
         }
-        if (&now.title, &now.artist, &now.album, &now.art_url, now.length_us, now.loaded)
-            != (&last.title, &last.artist, &last.album, &last.art_url, last.length_us, last.loaded)
-        {
+        if (
+            &now.title,
+            &now.artist,
+            &now.album,
+            &now.art_url,
+            now.length_us,
+            now.loaded,
+        ) != (
+            &last.title,
+            &last.artist,
+            &last.album,
+            &last.art_url,
+            last.length_us,
+            last.loaded,
+        ) {
             guard.metadata_changed(em).await.map_err(e)?;
         }
         if now.volume != last.volume {
@@ -357,8 +384,7 @@ async fn serve(conn: Connection, state: Shared) -> Result<(), String> {
         if now.can_prev != last.can_prev {
             guard.can_go_previous_changed(em).await.map_err(e)?;
         }
-        if (now.position_us - last.position_us).abs() > SEEK_JUMP_US && now.status == last.status
-        {
+        if (now.position_us - last.position_us).abs() > SEEK_JUMP_US && now.status == last.status {
             Player::seeked(em, now.position_us).await.map_err(e)?;
         }
         last = now;

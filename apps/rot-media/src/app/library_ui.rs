@@ -18,7 +18,14 @@ fn order(songs: &[Song], mut idx: Vec<usize>) -> Vec<usize> {
         let key = |i: &usize| {
             songs
                 .get(*i)
-                .map(|s| (s.album.to_lowercase(), s.disc, s.track, s.title.to_lowercase()))
+                .map(|s| {
+                    (
+                        s.album.to_lowercase(),
+                        s.disc,
+                        s.track,
+                        s.title.to_lowercase(),
+                    )
+                })
                 .unwrap_or_default()
         };
         key(a).cmp(&key(b))
@@ -189,9 +196,24 @@ impl Media {
                 .and_then(|t| t.model().songs.get(k))
                 .map(|s| vec![s.path.clone()])
                 .unwrap_or_default(),
-            Page::Albums => self.members.first().and_then(|m| m.get(k)).cloned().unwrap_or_default(),
-            Page::Artists => self.members.get(1).and_then(|m| m.get(k)).cloned().unwrap_or_default(),
-            Page::Genres => self.members.get(2).and_then(|m| m.get(k)).cloned().unwrap_or_default(),
+            Page::Albums => self
+                .members
+                .first()
+                .and_then(|m| m.get(k))
+                .cloned()
+                .unwrap_or_default(),
+            Page::Artists => self
+                .members
+                .get(1)
+                .and_then(|m| m.get(k))
+                .cloned()
+                .unwrap_or_default(),
+            Page::Genres => self
+                .members
+                .get(2)
+                .and_then(|m| m.get(k))
+                .cloned()
+                .unwrap_or_default(),
             Page::Now | Page::Queue => Vec::new(),
         }
     }

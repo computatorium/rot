@@ -57,7 +57,12 @@ pub fn recent_menu(recent: &[String]) -> Menu {
     let mut items: Vec<MenuItem> = recent
         .iter()
         .enumerate()
-        .map(|(i, r)| MenuItem::new(crate::models::file_title(r).replace('&', "&&"), format!("recent.{i}")))
+        .map(|(i, r)| {
+            MenuItem::new(
+                crate::models::file_title(r).replace('&', "&&"),
+                format!("recent.{i}"),
+            )
+        })
         .collect();
     if items.is_empty() {
         items.push(MenuItem::new("(none)", "").disabled());
@@ -111,7 +116,9 @@ fn track_items(tracks: &[&Track], prefix: &str, off: bool, group: u16) -> Vec<Me
         v.push(MenuItem::new("&Off", format!("{prefix}.off")).radio(group, none));
     }
     for t in tracks {
-        let label = format!("{}  {}", t.label(), t.codec).trim().replace('&', "&&");
+        let label = format!("{}  {}", t.label(), t.codec)
+            .trim()
+            .replace('&', "&&");
         v.push(MenuItem::new(label, format!("{prefix}.{}", t.id)).radio(group, t.selected));
     }
     if v.is_empty() {

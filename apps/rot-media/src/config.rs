@@ -5,12 +5,13 @@ use anyhow::{Result, bail};
 use rot_ui::{KeyDef, KeyMap};
 use serde::Deserialize;
 
-pub const COMPONENT: rot_core::config::Component<'static> = rot_core::config::Component {
-    name: "media",
-    schema: 1,
+pub const COMPONENT: rot_core::config::LegacyComponent<'static> =
+    rot_core::config::LegacyComponent {
+        name: "media",
+        schema: 1,
 
-    migrations: &[|_| {}],
-};
+        migrations: &[|_| {}],
+    };
 
 pub const FILE: &str = "media.toml";
 
@@ -156,7 +157,7 @@ fn user_dir(key: &str, fallback: &str) -> PathBuf {
 }
 
 pub fn load() -> Result<Config> {
-    let c: Config = rot_core::config::load_component(&COMPONENT)?;
+    let c: Config = rot_core::config::load_legacy_component(&COMPONENT)?;
     c.validate()?;
     Ok(c)
 }

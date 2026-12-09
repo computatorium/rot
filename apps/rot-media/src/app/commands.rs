@@ -103,10 +103,9 @@ impl Media {
                 self.pending(ui, spec, Pending::Url);
             }
             "add_subtitle" => {
-                let d = FileDialog::open().title("Load subtitles").filter(
-                    "Subtitles",
-                    &["*.srt", "*.ass", "*.ssa", "*.vtt", "*.sub"],
-                );
+                let d = FileDialog::open()
+                    .title("Load subtitles")
+                    .filter("Subtitles", &["*.srt", "*.ass", "*.ssa", "*.vtt", "*.sub"]);
                 let id = ui.open_file_dialog(d);
                 self.tag(ui, id, Pending::Subtitle);
             }
@@ -156,7 +155,9 @@ impl Media {
                     );
                     let s = ui.add(
                         grid,
-                        Slider::new(-100.0, 100.0, *value).step(1.0).show_value(true),
+                        Slider::new(-100.0, 100.0, *value)
+                            .step(1.0)
+                            .show_value(true),
                         Layout::default().width(m.form_control_w),
                     );
                     held.borrow_mut().push((*key, s));
@@ -235,12 +236,7 @@ impl Media {
     }
 
     fn save_queue(&mut self, ui: &mut Ui, path: PathBuf) {
-        let paths: Vec<String> = self
-            .lists
-            .playlist
-            .iter()
-            .map(|e| e.path.clone())
-            .collect();
+        let paths: Vec<String> = self.lists.playlist.iter().map(|e| e.path.clone()).collect();
         let text = open::m3u(&paths);
         let Some(w) = self.waker.clone() else { return };
         let job = move || {
@@ -362,7 +358,11 @@ impl Media {
         let next = if up {
             menus::SPEEDS.iter().copied().find(|s| *s > cur + 0.001)
         } else {
-            menus::SPEEDS.iter().rev().copied().find(|s| *s < cur - 0.001)
+            menus::SPEEDS
+                .iter()
+                .rev()
+                .copied()
+                .find(|s| *s < cur - 0.001)
         };
         if let Some(s) = next {
             self.act(ui, |p| p.set_speed(s));
@@ -457,7 +457,11 @@ impl Media {
                 self.recent.clear();
                 open::save_recent(&self.recent);
                 self.refresh_recent(ui);
-            } else if let Some(t) = n.parse::<usize>().ok().and_then(|i| self.recent.get(i)).cloned()
+            } else if let Some(t) = n
+                .parse::<usize>()
+                .ok()
+                .and_then(|i| self.recent.get(i))
+                .cloned()
             {
                 self.open_paths(ui, &[t], true);
             }
@@ -582,10 +586,14 @@ impl Media {
             "deinterlace" => {
                 self.deinterlace = !self.deinterlace;
                 let on = self.deinterlace;
-                self.act(ui, |p| p.set_option_text("deinterlace", if on { "yes" } else { "no" }));
+                self.act(ui, |p| {
+                    p.set_option_text("deinterlace", if on { "yes" } else { "no" })
+                });
                 self.refresh_menus(ui);
             }
-            "rotate" => self.act(ui, |p| p.cycle_values("video-rotate", &["90", "180", "270", "0"])),
+            "rotate" => self.act(ui, |p| {
+                p.cycle_values("video-rotate", &["90", "180", "270", "0"])
+            }),
             "hwdec" => {
                 self.hwdec = !self.hwdec;
                 let value = if self.hwdec {

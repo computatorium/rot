@@ -184,7 +184,10 @@ fn tracks_table() -> Table<SongsModel> {
             Column::new("Artist").chars(24.0).sortable(true),
             Column::new("Album").chars(24.0).sortable(true),
             Column::new("Genre").chars(14.0).sortable(true),
-            Column::new("Length").chars(8.0).numeric(true).sortable(true),
+            Column::new("Length")
+                .chars(8.0)
+                .numeric(true)
+                .sortable(true),
         ],
         SongsModel::default(),
     )
@@ -234,11 +237,7 @@ impl Media {
             SearchField::new().placeholder("Filter the library"),
             Layout::default().width(m.search_w),
         );
-        let area = ui.add(
-            stage,
-            Container::new(),
-            Layout::overlay().grow(1.0),
-        );
+        let area = ui.add(stage, Container::new(), Layout::overlay().grow(1.0));
         let page_layout = || Layout::overlay().grow(1.0);
         let now = ui.add(area, Container::new(), page_layout());
         let video = ui.add(now, VideoSurface::new(), Layout::default());
@@ -250,7 +249,11 @@ impl Media {
                 .justify(rot_ui::Justify::Center)
                 .gap(Space::Md),
         );
-        let cover = ui.add(art, Icon::named("audio-x-generic", m.icon_xl * 4.0), Layout::default());
+        let cover = ui.add(
+            art,
+            Icon::named("audio-x-generic", m.icon_xl * 4.0),
+            Layout::default(),
+        );
         let title = ui.add(art, Label::new("Nothing playing"), Layout::default());
         role(ui, title, TextRole::Title);
         let artist = ui.add(art, Label::new("").tone(Tone::Muted), Layout::default());
@@ -297,12 +300,19 @@ impl Media {
         let tracks_page = ui.add(area, Container::with_background(), column());
         let tracks = ui.add(tracks_page, tracks_table(), Layout::default().grow(1.0));
         let genres_page = ui.add(area, Container::with_background(), column());
-        let genres = ui.add(genres_page, group_table("Genre"), Layout::default().grow(1.0));
+        let genres = ui.add(
+            genres_page,
+            group_table("Genre"),
+            Layout::default().grow(1.0),
+        );
         ui.add(root, Separator::horizontal(), Layout::default());
         let transport = ui.add(
             root,
             Container::new(),
-            Layout::row().gap(Space::Sm).pad(Space::Sm).align(Align::Center),
+            Layout::row()
+                .gap(Space::Sm)
+                .pad(Space::Sm)
+                .align(Align::Center),
         );
         let left = ui.add(transport, Toolbar::new(Vec::new()), Layout::default());
         let elapsed = ui.add(

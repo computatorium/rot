@@ -167,7 +167,10 @@ impl Media {
             let v = p.volume;
             ui.update(self.ids.volume, |s| s.set_value(v));
         }
-        if old.title != p.title || old.artist != p.artist || old.album != p.album || old.path != p.path
+        if old.title != p.title
+            || old.artist != p.artist
+            || old.album != p.album
+            || old.path != p.path
         {
             self.refresh_now(ui);
         }
@@ -289,7 +292,10 @@ impl Media {
         } else {
             format!("{title} - Media")
         });
-        let cover = self.covers.get(&album_key(&artist, &album)).map(|c| c.image.clone());
+        let cover = self
+            .covers
+            .get(&album_key(&artist, &album))
+            .map(|c| c.image.clone());
         ui.update(self.ids.cover, |i| match cover {
             Some(img) => i.set_image(img),
             None => i.set_name("audio-x-generic"),
@@ -306,7 +312,8 @@ impl Media {
             &self.lists.chapters,
             self.props.chapter,
         );
-        let playback = menus::playback(self.props.loop_file, self.props.loop_playlist, self.shuffle);
+        let playback =
+            menus::playback(self.props.loop_file, self.props.loop_playlist, self.shuffle);
         ui.update(self.ids.bar, |b| {
             for (i, items) in [
                 (menus::PLAYBACK, playback),

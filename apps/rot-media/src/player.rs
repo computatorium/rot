@@ -185,10 +185,7 @@ impl Player {
             init.set_option("save-position-on-quit", p.resume)?;
             init.set_option("resume-playback", p.resume)?;
             init.set_option("watch-later-dir", state.to_string_lossy().into_owned())?;
-            init.set_option(
-                "screenshot-directory",
-                shots.to_string_lossy().into_owned(),
-            )?;
+            init.set_option("screenshot-directory", shots.to_string_lossy().into_owned())?;
             if p.mpv_config {
                 if let Ok(c) = rot_sys::fsutil::xdg_config_home() {
                     init.set_option("config-dir", c.join("mpv").to_string_lossy().into_owned())?;
@@ -296,7 +293,14 @@ impl Player {
     }
 
     pub fn shuffle(&self, on: bool) -> Done {
-        self.cmd(if on { "playlist-shuffle" } else { "playlist-unshuffle" }, &[])
+        self.cmd(
+            if on {
+                "playlist-shuffle"
+            } else {
+                "playlist-unshuffle"
+            },
+            &[],
+        )
     }
 
     pub fn stop(&self) -> Done {
@@ -329,7 +333,14 @@ impl Player {
     }
 
     pub fn frame_step(&self, forward: bool) -> Done {
-        self.cmd(if forward { "frame-step" } else { "frame-back-step" }, &[])
+        self.cmd(
+            if forward {
+                "frame-step"
+            } else {
+                "frame-back-step"
+            },
+            &[],
+        )
     }
 
     pub fn set_volume(&self, v: f64) -> Done {
@@ -399,7 +410,10 @@ impl Player {
     }
 
     pub fn screenshot(&self, with_subs: bool) -> Done {
-        self.cmd("screenshot", &[if with_subs { "subtitles" } else { "video" }])
+        self.cmd(
+            "screenshot",
+            &[if with_subs { "subtitles" } else { "video" }],
+        )
     }
 
     pub fn property_f64(&self, name: &str) -> Option<f64> {

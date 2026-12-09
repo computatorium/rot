@@ -81,7 +81,9 @@ fn read_song(path: &Path, mtime: u64) -> Option<Song> {
     let tagged = lofty::read_from_path(path).ok()?;
     let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
     let text = |f: fn(&lofty::tag::Tag) -> Option<std::borrow::Cow<'_, str>>| {
-        tag.and_then(f).map(|s| s.trim().to_string()).unwrap_or_default()
+        tag.and_then(f)
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default()
     };
     let stem = path
         .file_stem()
@@ -139,20 +141,17 @@ pub fn scan(folders: &[PathBuf]) -> Scanned {
 
 fn cover_file(dir: &Path) -> Option<PathBuf> {
     let names = std::fs::read_dir(dir).ok()?;
-    names
-        .filter_map(Result::ok)
-        .map(|e| e.path())
-        .find(|p| {
-            let stem = p
-                .file_stem()
-                .map(|s| s.to_string_lossy().to_ascii_lowercase())
-                .unwrap_or_default();
-            let ext = p
-                .extension()
-                .map(|s| s.to_string_lossy().to_ascii_lowercase())
-                .unwrap_or_default();
-            COVER_NAMES.contains(&stem.as_str()) && COVER_EXTS.contains(&ext.as_str())
-        })
+    names.filter_map(Result::ok).map(|e| e.path()).find(|p| {
+        let stem = p
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default();
+        let ext = p
+            .extension()
+            .map(|s| s.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default();
+        COVER_NAMES.contains(&stem.as_str()) && COVER_EXTS.contains(&ext.as_str())
+    })
 }
 
 fn covers(index: &Index) -> HashMap<String, Cover> {

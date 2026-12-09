@@ -5,9 +5,7 @@ use std::thread::JoinHandle;
 
 use khronos_egl as egl;
 use libmpv2::Mpv;
-use libmpv2::render::{
-    OpenGLInitParams, RenderContext, RenderParam, RenderParamApiType,
-};
+use libmpv2::render::{OpenGLInitParams, RenderContext, RenderParam, RenderParamApiType};
 use rot_ui::NativeSurface;
 use wayland_egl::WlEglSurface;
 
