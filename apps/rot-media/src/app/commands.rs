@@ -533,6 +533,13 @@ impl Media {
             "seek_forward_large" => self.act(ui, |p| p.seek_by(large)),
             "seek_back_large" => self.act(ui, |p| p.seek_by(-large)),
             "fullscreen" => ui.set_fullscreen(!self.fullscreen),
+            "pip" => {
+                std::thread::spawn(|| {
+                    if let Err(e) = rot_desktop::wm::action("pip toggle") {
+                        eprintln!("rot-media: picture in picture: {e}");
+                    }
+                });
+            }
             "mute" => self.act(ui, |p| p.set_mute(!props.mute)),
             "volume_up" => self.act(ui, |p| p.set_volume(volume + VOLUME_STEP)),
             "volume_down" => self.act(ui, |p| p.set_volume(volume - VOLUME_STEP)),

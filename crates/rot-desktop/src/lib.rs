@@ -1,10 +1,12 @@
 pub mod abus;
 pub mod audio;
 pub mod backend;
+pub mod brightness;
 pub mod entry;
 pub mod icons;
 pub mod launch;
 pub mod mime;
+pub mod mpris;
 pub mod nm;
 pub mod notify;
 pub mod secrets;

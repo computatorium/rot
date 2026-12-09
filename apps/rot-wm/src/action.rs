@@ -1,7 +1,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use rot_layout::{ContainerKind, Dir, Layout, LayoutMode, Orient, Side, Snap};
+use rot_layout::{ContainerKind, Dir, Layout, LayoutMode, Orient, Side, Snap, WindowId};
 use xkbcommon::xkb::{self, Keysym};
 
 pub const MAX_TAGS: u8 = 32;
@@ -94,9 +94,28 @@ pub enum OutputTarget {
     Named(String),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LayoutStep {
+    Next,
+    Prev,
+    Index(u32),
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     Spawn(Vec<String>),
+
+    Window(WindowId, Box<Action>),
+
+    WindowMenu,
+
+    Switcher(bool),
+
+    Grab(bool),
+
+    Pip(Option<bool>),
+
+    KeyboardLayout(LayoutStep),
 
     Close,
 
@@ -169,6 +188,12 @@ pub enum Action {
 impl Action {
     pub const VERBS: &'static [&'static str] = &[
         "spawn",
+        "window",
+        "window_menu",
+        "switcher",
+        "grab",
+        "pip",
+        "keyboard_layout",
         "close",
         "view",
         "toggle_view",
@@ -356,6 +381,43 @@ impl FromStr for Action {
                 }
                 Ok(Action::Spawn(argv))
             }
+            "window" => {
+                let (id, inner) = rest
+                    .split_once(char::is_whitespace)
+                    .ok_or("window: expected a window id and an action")?;
+                let id = id
+                    .parse::<u64>()
+                    .map_err(|_| format!("window: {id:?} is not a window id"))?;
+                inner
+                    .parse::<Action>()
+                    .map(|a| Action::Window(WindowId(id), Box::new(a)))
+            }
+            "window_menu" => no_args(Action::WindowMenu),
+            "switcher" => one_arg(match arg {
+                Some("next") => Ok(Action::Switcher(true)),
+                Some("prev") => Ok(Action::Switcher(false)),
+                _ => Err("switcher: expected next or prev".into()),
+            }),
+            "grab" => one_arg(match arg {
+                Some("move") => Ok(Action::Grab(false)),
+                Some("resize") => Ok(Action::Grab(true)),
+                _ => Err("grab: expected move or resize".into()),
+            }),
+            "pip" => one_arg(match arg {
+                None | Some("toggle") => Ok(Action::Pip(None)),
+                Some("on") => Ok(Action::Pip(Some(true))),
+                Some("off") => Ok(Action::Pip(Some(false))),
+                _ => Err("pip: expected on, off or toggle".into()),
+            }),
+            "keyboard_layout" => one_arg(match arg {
+                Some("next") => Ok(Action::KeyboardLayout(LayoutStep::Next)),
+                Some("prev") => Ok(Action::KeyboardLayout(LayoutStep::Prev)),
+                Some(n) => n
+                    .parse::<u32>()
+                    .map(|i| Action::KeyboardLayout(LayoutStep::Index(i)))
+                    .map_err(|_| "keyboard_layout: expected next, prev or an index".into()),
+                None => Err("keyboard_layout: expected next, prev or an index".into()),
+            }),
             "close" => no_args(Action::Close),
             "view" => one_arg(parse_tag(verb, arg).map(Action::View)),
             "toggle_view" => one_arg(parse_tag(verb, arg).map(Action::ToggleView)),

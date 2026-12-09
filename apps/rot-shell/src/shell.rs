@@ -1,6 +1,7 @@
 use crate::config::{Config, Module};
 use crate::notify::{Queue, QueueConfig};
-use crate::sys::{Battery, NetState, Vol};
+use crate::sys::{Backlight, Battery, NetState, Track, Vol};
+use crate::wmlink::Layouts;
 use crate::tray::Item;
 
 pub struct Model {
@@ -11,6 +12,9 @@ pub struct Model {
     pub net: NetState,
     pub clock_text: String,
     pub tray: Vec<Item>,
+    pub brightness: Option<Backlight>,
+    pub media: Option<Track>,
+    pub keyboard: Option<Layouts>,
 }
 
 pub fn queue_config(cfg: &Config) -> QueueConfig {
@@ -20,6 +24,7 @@ pub fn queue_config(cfg: &Config) -> QueueConfig {
         timeout_low_ms: u64::from(n.timeout_low) * 1000,
         timeout_normal_ms: u64::from(n.timeout_normal) * 1000,
         history: n.history,
+        muted: n.muted.clone(),
     }
 }
 
@@ -38,6 +43,9 @@ impl Model {
             net: NetState::Unavailable,
             clock_text: String::new(),
             tray: Vec::new(),
+            brightness: None,
+            media: None,
+            keyboard: None,
         }
     }
 

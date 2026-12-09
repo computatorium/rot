@@ -90,3 +90,31 @@ pub fn spawn_action(argv: &[impl AsRef<OsStr>]) -> String {
 pub fn spawn(argv: &[impl AsRef<OsStr>]) -> Result<(), Error> {
     action(&spawn_action(argv)).map(|_| ())
 }
+
+pub fn subscribe(events: &[&str], mut on: impl FnMut(Value) -> bool) -> Result<(), Error> {
+    let sock = socket().ok_or_else(|| Error::Unreachable("ROT_WM_SOCK is not set".into()))?;
+    let io = |e: std::io::Error| Error::Unreachable(format!("{}: {e}", sock.display()));
+    let mut s = UnixStream::connect(&sock).map_err(io)?;
+    s.set_write_timeout(Some(TIMEOUT)).map_err(io)?;
+    let req = serde_json::json!({"v": 1, "request": "subscribe", "events": events});
+    writeln!(s, "{req}").map_err(io)?;
+    let mut r = BufReader::new(s);
+    let mut line = String::new();
+    let mut first = true;
+    loop {
+        line.clear();
+        if r.by_ref().take(MAX_MESSAGE).read_line(&mut line).map_err(io)? == 0 {
+            return Ok(());
+        }
+        if first {
+            first = false;
+            parse_reply(&line)?;
+            continue;
+        }
+        let v: Value = serde_json::from_str(&line)
+            .map_err(|e| Error::Unreachable(format!("unreadable event ({e})")))?;
+        if !on(v) {
+            return Ok(());
+        }
+    }
+}

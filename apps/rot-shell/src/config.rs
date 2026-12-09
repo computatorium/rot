@@ -29,6 +29,10 @@ pub enum Module {
     Taskbar,
     Launcher,
     Power,
+    Brightness,
+    Media,
+    Keyboard,
+    Notifications,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -41,6 +45,28 @@ pub struct Config {
     pub notifications: Notifications,
     pub launcher: Launcher,
     pub power: Power,
+    pub brightness: Brightness,
+    pub osd: Osd,
+    pub switcher: Switcher,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Brightness {
+    pub step: u8,
+    pub floor: u8,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Osd {
+    pub timeout: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Switcher {
+    pub width: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -70,6 +96,8 @@ pub enum Position {
 #[serde(deny_unknown_fields, default)]
 pub struct Bar {
     pub position: Position,
+    pub autohide: bool,
+    pub autohide_delay: u32,
     pub outputs: Vec<String>,
     pub left: Vec<Module>,
     pub center: Vec<Module>,
@@ -128,6 +156,7 @@ pub struct Notifications {
     pub timeout_normal: u32,
     pub body_lines: usize,
     pub history: usize,
+    pub muted: Vec<String>,
 }
 
 impl Config {

@@ -40,6 +40,7 @@ pub fn bar(recent: &[String]) -> MenuBar {
             MenuItem::new("&Genres", "page.genres"),
             MenuItem::separator(),
             MenuItem::new("&Fullscreen", "fullscreen"),
+            MenuItem::new("&Picture in picture", "pip"),
             MenuItem::new("Re&scan library", "refresh"),
         ],
         menus: vec![

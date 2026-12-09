@@ -1,0 +1,109 @@
+use std::thread;
+use std::time::Duration;
+
+use rot_desktop::wm;
+use rot_sys::cancel::CancelToken;
+use rot_ui::Waker;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::Msg;
+use crate::sys::PROGRAM;
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct WinInfo {
+    pub id: u64,
+    pub app_id: String,
+    pub title: String,
+    pub floating: bool,
+    pub fullscreen: bool,
+    pub sticky: bool,
+    pub above: bool,
+    pub maximized: bool,
+    pub minimized: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct MenuOpen {
+    pub window: WinInfo,
+    pub output: String,
+    pub x: f64,
+    pub y: f64,
+    pub tags: Vec<String>,
+    pub outputs: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Switch {
+    pub index: usize,
+    pub windows: Vec<WinInfo>,
+    pub output: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Layouts {
+    pub layouts: Vec<String>,
+    pub active: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum WmEvent {
+    Menu(Option<MenuOpen>),
+    Switcher(Option<Switch>),
+    Keyboard(Option<Layouts>),
+}
+
+fn open_of(data: &Value) -> bool {
+    data.get("open").and_then(Value::as_bool).unwrap_or(false)
+}
+
+pub fn parse(v: &Value) -> Option<WmEvent> {
+    let data = v.get("data")?.clone();
+    match v.get("event")?.as_str()? {
+        "menu" => Some(WmEvent::Menu(
+            open_of(&data)
+                .then(|| serde_json::from_value(data).ok())
+                .flatten(),
+        )),
+        "switcher" => Some(WmEvent::Switcher(
+            open_of(&data)
+                .then(|| serde_json::from_value(data).ok())
+                .flatten(),
+        )),
+        "keyboard" => Some(WmEvent::Keyboard(serde_json::from_value(data).ok())),
+        _ => None,
+    }
+}
+
+const RETRY: Duration = Duration::from_secs(2);
+
+pub fn start(waker: Waker) {
+    let spawned = thread::Builder::new()
+        .name("rot-shell wm".into())
+        .spawn(move || {
+            let cancel = CancelToken::new();
+            loop {
+                if let Ok(data) = wm::request(json!({"request": "keyboard"})) {
+                    let ev = json!({"event": "keyboard", "data": data});
+                    if let Some(e) = parse(&ev) {
+                        waker.send(Msg::Wm(Box::new(e)));
+                    }
+                }
+                let mut open = true;
+                let _ = wm::subscribe(&["menu", "switcher", "keyboard"], |v| {
+                    if let Some(e) = parse(&v) {
+                        open = waker.send(Msg::Wm(Box::new(e)));
+                    }
+                    open
+                });
+                if !open {
+                    return;
+                }
+                cancel.wait_timeout(RETRY);
+            }
+        });
+    if let Err(e) = spawned {
+        eprintln!("{PROGRAM}: cannot start the window manager link: {e}");
+    }
+}
