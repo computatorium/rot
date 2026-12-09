@@ -1,0 +1,238 @@
+component = "calendar"
+schema = 1
+title = "Calendar"
+app = "rot-calendar"
+include = ["standard"]
+
+[[group]]
+id = "display"
+title = "Display"
+
+[[group]]
+id = "events"
+title = "Events and reminders"
+
+[[key]]
+path = "calendar.view"
+group = "display"
+type = "choice"
+choices = [["day", "Day"], ["week", "Week"], ["month", "Month"], ["year", "Year"], ["agenda", "Agenda"]]
+default = "month"
+label = "Start view"
+help = "The view that opens first."
+
+[[key]]
+path = "calendar.week_numbers"
+group = "display"
+type = "bool"
+default = false
+label = "Show week numbers"
+help = "Show ISO week numbers in the month view and the mini calendar."
+
+[[key]]
+path = "calendar.first_weekday"
+group = "display"
+type = "choice"
+choices = [["locale", "As the language says"], ["monday", "Monday"], ["sunday", "Sunday"], ["saturday", "Saturday"]]
+default = "locale"
+label = "First day of the week"
+help = "The weekday that starts a week."
+
+[[key]]
+path = "calendar.day_start"
+group = "display"
+type = "int"
+min = 0
+max = 23
+unit = "h"
+default = 8
+label = "First hour in view"
+help = "The hour scrolled into view when the day and week views open."
+
+[[key]]
+path = "calendar.agenda_days"
+group = "display"
+type = "int"
+min = 1
+max = 365
+unit = "days"
+default = 30
+label = "Agenda length"
+help = "How many days ahead the agenda lists."
+
+[[key]]
+path = "calendar.default_duration_min"
+group = "events"
+type = "int"
+min = 5
+max = 1440
+unit = "min"
+default = 60
+label = "Default event length"
+help = "The length of a new event."
+
+[[key]]
+path = "calendar.default_reminder_min"
+group = "events"
+type = "int"
+min = -1
+max = 10080
+unit = "min"
+default = 15
+label = "Default reminder"
+help = "Minutes before a new event that a reminder fires. -1 adds no reminder."
+
+[[key]]
+path = "calendar.reminders"
+group = "events"
+type = "bool"
+default = true
+label = "Reminders when the window is closed"
+help = "Run rot-calendar-reminders.service so reminders appear while Calendar is closed."
+
+[[command]]
+name = "new_event"
+chord = "Ctrl+N"
+scope = "global"
+label = "New event"
+menu = "File"
+
+[[command]]
+name = "new_calendar"
+chord = "Ctrl+Shift+N"
+scope = "global"
+label = "New calendar"
+menu = "File"
+
+[[command]]
+name = "edit_calendar"
+chord = ""
+scope = "global"
+label = "Edit calendar"
+menu = "File"
+
+[[command]]
+name = "delete_calendar"
+chord = ""
+scope = "global"
+label = "Delete calendar"
+menu = "File"
+
+[[command]]
+name = "import"
+chord = "Ctrl+I"
+scope = "global"
+label = "Import iCalendar file"
+menu = "File"
+
+[[command]]
+name = "export"
+chord = "Ctrl+E"
+scope = "global"
+label = "Export calendar"
+menu = "File"
+
+[[command]]
+name = "edit"
+chord = "Return"
+scope = "focused"
+label = "Edit event"
+menu = "Edit"
+
+[[command]]
+name = "delete"
+chord = "Delete"
+scope = "focused"
+label = "Delete event"
+menu = "Edit"
+
+[[command]]
+name = "today"
+chord = "Ctrl+T"
+scope = "global"
+label = "Today"
+menu = "Go"
+
+[[command]]
+name = "goto"
+chord = "Ctrl+G"
+scope = "global"
+label = "Go to date"
+menu = "Go"
+
+[[command]]
+name = "next"
+chord = "PageDown|Alt+Right"
+scope = "global"
+label = "Next period"
+menu = "Go"
+
+[[command]]
+name = "previous"
+chord = "PageUp|Alt+Left"
+scope = "global"
+label = "Previous period"
+menu = "Go"
+
+[[command]]
+name = "day_next"
+chord = "Right"
+scope = "focused"
+label = "Next day"
+menu = "Go"
+
+[[command]]
+name = "day_previous"
+chord = "Left"
+scope = "focused"
+label = "Previous day"
+menu = "Go"
+
+[[command]]
+name = "week_next"
+chord = "Down"
+scope = "focused"
+label = "Next week"
+menu = "Go"
+
+[[command]]
+name = "week_previous"
+chord = "Up"
+scope = "focused"
+label = "Previous week"
+menu = "Go"
+
+[[command]]
+name = "view.day"
+chord = "Ctrl+1"
+scope = "global"
+label = "Day view"
+menu = "View"
+
+[[command]]
+name = "view.week"
+chord = "Ctrl+2"
+scope = "global"
+label = "Week view"
+menu = "View"
+
+[[command]]
+name = "view.month"
+chord = "Ctrl+3"
+scope = "global"
+label = "Month view"
+menu = "View"
+
+[[command]]
+name = "view.year"
+chord = "Ctrl+4"
+scope = "global"
+label = "Year view"
+menu = "View"
+
+[[command]]
+name = "view.agenda"
+chord = "Ctrl+5"
+scope = "global"
+label = "Agenda view"
+menu = "View"

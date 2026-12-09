@@ -1,6 +1,6 @@
 
 pkgbase=rot
-pkgname=(rot-keyring rot-cli rot-data rot-branding rot-defaults rot-wm rot-install rot-launch rot-settings rot-monitor rot-software rot-explorer rot-clock rot-editor rot-image rot-shell rot-media rot-calculate rot-reader)
+pkgname=(rot-keyring rot-cli rot-data rot-branding rot-defaults rot-wm rot-install rot-launch rot-settings rot-monitor rot-software rot-explorer rot-clock rot-editor rot-image rot-shell rot-media rot-calculate rot-reader rot-calendar)
 pkgver=0.1.0
 pkgrel=1
 pkgdesc='Rot, an Arch Linux derivative'
@@ -248,6 +248,15 @@ package_rot-calculate() {
   optdepends=('orca: screen reader (rot-calculate exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
   _rot_ui_app rot-calculate Calculate
+}
+
+package_rot-calendar() {
+  pkgdesc='Rot Calendar: day, week, month, year and agenda views, recurring events, reminders and iCalendar import and export'
+  depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data inter-font dbus systemd tzdata)
+  optdepends=('orca: screen reader (rot-calendar exports AT-SPI via AccessKit)')
+  cd "$pkgbase-$pkgver"
+  _rot_ui_app rot-calendar Calendar
+  install -Dm644 apps/rot-calendar/data/rot-calendar-reminders.service -t "$pkgdir/usr/lib/systemd/user"
 }
 
 package_rot-keyring() {

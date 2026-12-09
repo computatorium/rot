@@ -1,0 +1,1726 @@
+use std::collections::{BTreeMap, HashSet};
+use std::path::PathBuf;
+use std::time::Duration;
+
+use jiff::civil::{Date, DateTime};
+use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp};
+use rot_core::config::{LayerTexts, Loaded as ConfigLoaded};
+use rot_core::locale::{self, CivilDate, DateStyle, Weekday};
+use rot_ui::standard::{Component, problem_line};
+use rot_ui::{
+    Align, App, ButtonRole, Canvas, Cell, Checkbox, Column, ColorButton, ComboBox, Container,
+    DateEdit, DateGrid, DayItem, DialogBody, DialogButton, DialogId, DialogResult, DialogSpec,
+    Direction, Event, FILE_OK, FileDialog, Id, JobFailed, Label, Layout, MESSAGE_CONFIRM, MenuBar,
+    MenuItem, MenuSpec, Message, MessageDialog, Metrics, Rgba, SearchField, Separator,
+    SplitPane, Space, StatusBar, Table, TableModel, TextInput, ToolItem, Toolbar, Tone, Ui, Waker,
+    WidgetId,
+};
+
+use crate::Start;
+use crate::config::Config;
+use crate::editor::{self, Out};
+use crate::model::{Form, Item, Occ, Status, item_occurrences, local_tzid, midnight, new_uid, plus_days};
+use crate::store::{self, Calendar as Cal};
+use crate::timegrid::{self, ACT_DONE, Action, Data, Entry, TimeGrid, first_of_week};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum View {
+    Day,
+    Week,
+    Month,
+    Year,
+    Agenda,
+}
+
+const VIEWS: [(View, &str, &str); 5] = [
+    (View::Day, "day", "Day"),
+    (View::Week, "week", "Week"),
+    (View::Month, "month", "Month"),
+    (View::Year, "year", "Year"),
+    (View::Agenda, "agenda", "Agenda"),
+];
+
+impl View {
+    fn named(n: &str) -> View {
+        VIEWS
+            .iter()
+            .find(|(_, k, _)| *k == n)
+            .map_or(View::Month, |(v, _, _)| *v)
+    }
+}
+
+struct Tick;
+struct StoreChanged;
+
+#[derive(Clone, Debug)]
+enum Target {
+    New,
+    Event {
+        cal: usize,
+        item: usize,
+        rid: Option<DateTime>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Scope {
+    This,
+    Following,
+    All,
+}
+
+const SCOPE_THIS: u32 = 1;
+const SCOPE_FOLLOWING: u32 = 2;
+const SCOPE_ALL: u32 = 3;
+const CAL_SAVE: u32 = 1;
+const CAL_DELETE: u32 = 2;
+
+enum Pending {
+    Edit { out: Out, target: Target },
+    Scope { target: Target, form: Option<Box<Form>> },
+    Confirm(Target),
+    Calendar(Option<usize>),
+    DeleteCalendar(usize),
+    Goto,
+    Import(Vec<Item>),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FileKind {
+    Import,
+    Export,
+}
+
+struct AgendaRow {
+    key: u64,
+    date: String,
+    time: String,
+    title: String,
+    calendar: String,
+    place: String,
+    tone: Tone,
+}
+
+#[derive(Default)]
+struct AgendaModel {
+    rows: Vec<AgendaRow>,
+}
+
+impl TableModel for AgendaModel {
+    fn len(&self) -> usize {
+        self.rows.len()
+    }
+    fn key(&self, row: usize) -> u64 {
+        self.rows.get(row).map_or(0, |r| r.key)
+    }
+    fn cell(&self, row: usize, column: usize) -> Cell<'_> {
+        let Some(r) = self.rows.get(row) else {
+            return Cell::text("");
+        };
+        let c = match column {
+            0 => Cell::text(&r.date),
+            1 => Cell::text(&r.time),
+            2 => Cell::text(&r.title).bold(true),
+            3 => Cell::text(&r.calendar),
+            _ => Cell::text(&r.place),
+        };
+        if r.tone == Tone::Muted { c.muted() } else { c }
+    }
+}
+
+struct CalRow {
+    check: Id<Checkbox>,
+    color: Id<ColorButton>,
+}
+
+pub struct Calendar {
+    cfg: Config,
+    component: Component,
+    tokens: rot_ui::Tokens,
+    local: TimeZone,
+    cals: Vec<Cal>,
+    view: View,
+    before_search: View,
+    selected: Date,
+    occs: Vec<Occ>,
+    search: String,
+    active: usize,
+    waker: Option<Waker>,
+    file: Option<(DialogId, FileKind)>,
+    start: Option<Start>,
+    toolbar: Id<Toolbar>,
+    title: Id<Label>,
+    search_field: Id<SearchField>,
+    mini: Id<DateGrid>,
+    cal_box: Id<Container>,
+    rows: Vec<CalRow>,
+    month: Id<DateGrid>,
+    grid: Id<Canvas<TimeGrid>>,
+    year_box: Id<Container>,
+    years: Vec<Id<DateGrid>>,
+    agenda: Id<Table<AgendaModel>>,
+    status: Id<StatusBar>,
+    problems: usize,
+}
+
+fn cd(d: Date) -> CivilDate {
+    CivilDate::from(d)
+}
+
+fn jd(c: CivilDate) -> Date {
+    Date::from(c)
+}
+
+fn today() -> Date {
+    jd(CivilDate::today())
+}
+
+fn tone_of(o: &Occ, cal: usize) -> Tone {
+    if o.status == Status::Confirmed {
+        timegrid::tone_of(cal)
+    } else {
+        Tone::Muted
+    }
+}
+
+fn day_text(d: Date) -> String {
+    locale::format_date(cd(d), DateStyle::Long)
+}
+
+fn time_text(dt: DateTime) -> String {
+    locale::format_time(dt.hour().unsigned_abs(), dt.minute().unsigned_abs(), None)
+}
+
+fn occ_time(o: &Occ) -> String {
+    if o.all_day {
+        "All day".into()
+    } else if o.end > o.start {
+        format!("{} \u{2013} {}", time_text(o.start), time_text(o.end))
+    } else {
+        time_text(o.start)
+    }
+}
+
+fn menu_bar() -> MenuBar {
+    rot_ui::standard_menu_bar(MenuSpec {
+        file: vec![
+            MenuItem::new("&New event\u{2026}", "new_event"),
+            MenuItem::new("New &calendar\u{2026}", "new_calendar"),
+            MenuItem::new("Edit c&alendar\u{2026}", "edit_calendar"),
+            MenuItem::new("Delete cal&endar\u{2026}", "delete_calendar"),
+            MenuItem::separator(),
+            MenuItem::new("&Import\u{2026}", "import"),
+            MenuItem::new("E&xport\u{2026}", "export"),
+        ],
+        edit: vec![
+            MenuItem::new("&Edit event\u{2026}", "edit"),
+            MenuItem::new("&Delete event\u{2026}", "delete"),
+            MenuItem::separator(),
+            MenuItem::new("&Search", "find"),
+        ],
+        view: vec![
+            MenuItem::new("&Day", "view.day"),
+            MenuItem::new("&Week", "view.week"),
+            MenuItem::new("&Month", "view.month"),
+            MenuItem::new("&Year", "view.year"),
+            MenuItem::new("&Agenda", "view.agenda"),
+            MenuItem::separator(),
+            MenuItem::new("&Reload", "refresh"),
+        ],
+        menus: vec![(
+            "&Go".to_owned(),
+            vec![
+                MenuItem::new("&Today", "today"),
+                MenuItem::new("Go to &date\u{2026}", "goto"),
+                MenuItem::separator(),
+                MenuItem::new("&Next", "next"),
+                MenuItem::new("&Previous", "previous"),
+            ],
+        )],
+        ..MenuSpec::default()
+    })
+}
+
+fn toolbar_items(view: View) -> Vec<ToolItem> {
+    let mut v = vec![
+        ToolItem::new("today", "Today").tooltip("Go to today"),
+        ToolItem::new("previous", "Previous")
+            .icon("go-previous")
+            .tooltip("Previous period"),
+        ToolItem::new("next", "Next")
+            .icon("go-next")
+            .tooltip("Next period"),
+        ToolItem::separator(),
+    ];
+    for (k, name, label) in VIEWS {
+        v.push(ToolItem::new(format!("view.{name}"), label).toggle(k == view));
+    }
+    v.push(ToolItem::separator());
+    v.push(
+        ToolItem::new("new_event", "New event")
+            .icon("list-add")
+            .tooltip("New event"),
+    );
+    v
+}
+
+impl Calendar {
+    pub fn build(
+        ui: &mut Ui,
+        loaded: ConfigLoaded<Config>,
+        component: Component,
+        start: Start,
+    ) -> Calendar {
+        let problem = problem_line(&loaded.problems);
+        let cfg = loaded.value;
+        let tokens = rot_ui::theme::load_tokens_or_builtin();
+        let m = ui.theme().metrics;
+        let view = View::named(&cfg.calendar.view);
+        let first = cfg.first_weekday();
+        let now = today();
+        let root = ui.root();
+        ui.set_layout(root, Layout::column().align(Align::Stretch));
+        ui.add(root, menu_bar(), Layout::default());
+        let toolbar = ui.add(root, Toolbar::new(toolbar_items(view)), Layout::default());
+        let bar = ui.add(
+            root,
+            Container::new(),
+            Layout::row().gap(Space::Md).pad_xy(Space::Md, Space::Xs),
+        );
+        let title = ui.add(
+            bar,
+            Label::new("").tone(Tone::Normal),
+            Layout::default().grow(1.0),
+        );
+        let search_field = ui.add(
+            bar,
+            SearchField::new().placeholder("Search events"),
+            Layout::default().width(m.search_w),
+        );
+        ui.add(root, Separator::horizontal(), Layout::default());
+        let split = ui.add(
+            root,
+            SplitPane::new(Direction::Row)
+                .position(m.sidebar_w)
+                .min(m.sidebar_w / 2.0, m.dialog_narrow),
+            Layout::default().grow(1.0),
+        );
+        let side = ui.add(
+            split,
+            Container::new(),
+            Layout::column().gap(Space::Md).pad(Space::Sm),
+        );
+        let mini = ui.add(
+            side,
+            DateGrid::new(now.year().into(), now.month().unsigned_abs())
+                .compact(true)
+                .header(true)
+                .week_numbers(cfg.calendar.week_numbers)
+                .first_weekday(first),
+            Layout::default(),
+        );
+        ui.add(side, Label::new("Calendars"), Layout::default());
+        let cal_box = ui.add(
+            side,
+            Container::new(),
+            Layout::column().gap(Space::Xs).align(Align::Stretch),
+        );
+        let views = ui.add(
+            split,
+            Container::new(),
+            Layout::column().align(Align::Stretch).grow(1.0),
+        );
+        let month = ui.add(
+            views,
+            DateGrid::new(now.year().into(), now.month().unsigned_abs())
+                .header(true)
+                .week_numbers(cfg.calendar.week_numbers)
+                .first_weekday(first),
+            Layout::default().grow(1.0),
+        );
+        let grid = ui.add(
+            views,
+            Canvas::new(TimeGrid::new(now)).focusable(true),
+            Layout::default().grow(1.0),
+        );
+        let year_scroll = ui.add(views, Container::new(), Layout::scroll());
+        let year_box = ui.add(
+            year_scroll,
+            Container::new(),
+            Layout::grid(3).gap(Space::Md).pad(Space::Md),
+        );
+        let mut years = Vec::new();
+        for mo in 1..=12u8 {
+            years.push(ui.add(
+                year_box,
+                DateGrid::new(now.year().into(), mo)
+                    .compact(true)
+                    .header(true)
+                    .first_weekday(first),
+                Layout::default().grow(1.0),
+            ));
+        }
+        let agenda = ui.add(
+            views,
+            Table::new(
+                vec![
+                    Column::new("Date").chars(22.0),
+                    Column::new("Time").chars(16.0),
+                    Column::new("Event").chars(36.0),
+                    Column::new("Calendar").chars(16.0),
+                    Column::new("Where").chars(24.0),
+                ],
+                AgendaModel::default(),
+            ),
+            Layout::default().grow(1.0),
+        );
+        let status = ui.add(root, StatusBar::new(), Layout::default());
+        let _ = year_scroll;
+        let mut app = Calendar {
+            cfg,
+            component,
+            tokens,
+            local: locale::system_zone(),
+            cals: Vec::new(),
+            view,
+            before_search: view,
+            selected: start.date.unwrap_or(now),
+            occs: Vec::new(),
+            search: String::new(),
+            active: 0,
+            waker: None,
+            file: None,
+            start: Some(start),
+            toolbar,
+            title,
+            search_field,
+            mini,
+            cal_box,
+            rows: Vec::new(),
+            month,
+            grid,
+            year_box,
+            years,
+            agenda,
+            status,
+            problems: 0,
+        };
+        app.bind_keys(ui);
+        if let Some(p) = problem {
+            app.problem(ui, p);
+        }
+        app.reload(ui);
+        app
+    }
+
+    fn bind_keys(&mut self, ui: &mut Ui) {
+        if let Some(msg) = problem_line(&self.component.bind(ui, &self.cfg.keys)) {
+            self.problem(ui, msg);
+        }
+    }
+
+    fn say(&mut self, ui: &mut Ui, text: impl Into<String>) {
+        let t = text.into();
+        ui.update(self.status, |s| s.set_message(t, Tone::Normal));
+    }
+
+    fn problem(&mut self, ui: &mut Ui, text: impl Into<String>) {
+        let t = text.into();
+        ui.update(self.status, |s| s.set_message(t, Tone::Urgent));
+    }
+
+    fn first(&self) -> Weekday {
+        self.cfg.first_weekday()
+    }
+
+    fn reload(&mut self, ui: &mut Ui) {
+        match store::load(&self.tokens) {
+            Ok(l) => {
+                self.problems = l.problems.len();
+                if let Some(p) = l.problems.first() {
+                    let more = l.problems.len().saturating_sub(1);
+                    let t = if more == 0 {
+                        format!("Skipped an unreadable file: {p}")
+                    } else {
+                        format!("Skipped {} unreadable files: {p} and {more} more", l.problems.len())
+                    };
+                    self.problem(ui, t);
+                }
+                self.cals = l.calendars;
+                if self.active >= self.cals.len() {
+                    self.active = 0;
+                }
+            }
+            Err(e) => self.problem(ui, format!("Cannot read the calendars: {e:#}")),
+        }
+        self.build_sidebar(ui);
+        self.refresh(ui);
+    }
+
+    fn build_sidebar(&mut self, ui: &mut Ui) {
+        for c in ui.children(self.cal_box).to_vec() {
+            ui.remove(c);
+        }
+        self.rows.clear();
+        for cal in &self.cals {
+            let row = ui.add(
+                self.cal_box,
+                Container::new(),
+                Layout::row().gap(Space::Sm).align(Align::Center),
+            );
+            let check = ui.add(
+                row,
+                Checkbox::new(
+                    format!("{} ({})", cal.name, cal.items.len()),
+                    cal.visible,
+                ),
+                Layout::default().grow(1.0),
+            );
+            let color = ui.add(row, ColorButton::new(cal.color), Layout::default());
+            self.rows.push(CalRow { check, color });
+        }
+    }
+
+    fn month_start(&self) -> Date {
+        self.selected.first_of_month()
+    }
+
+    fn week_start(&self) -> Date {
+        first_of_week(self.selected, self.first())
+    }
+
+    fn range(&self) -> (Date, Date) {
+        let s = self.selected;
+        match self.view {
+            View::Day => (s, plus_days(s, 1)),
+            View::Week => {
+                let w = self.week_start();
+                (w, plus_days(w, 7))
+            }
+            View::Month => {
+                let first = first_of_week(self.month_start(), self.first());
+                (first, plus_days(first, 42))
+            }
+            View::Year => {
+                let a = Date::new(s.year(), 1, 1).unwrap_or(s);
+                (a, Date::new(s.year().saturating_add(1), 1, 1).unwrap_or(s))
+            }
+            View::Agenda => (s, plus_days(s, i64::from(self.cfg.calendar.agenda_days.max(1)))),
+        }
+    }
+
+    fn collect(&self, from: Date, to: Date) -> Vec<Occ> {
+        let mut v = Vec::new();
+        for (ci, c) in self.cals.iter().enumerate().filter(|(_, c)| c.visible) {
+            for (ii, item) in c.items.iter().enumerate() {
+                item_occurrences(item, (ci, ii), from, to, &self.local, &mut v);
+            }
+        }
+        v.sort_by_key(|o| (o.start, o.end));
+        v
+    }
+
+    fn search_hits(&self) -> Vec<Occ> {
+        let needle = self.search.to_lowercase();
+        let t = today();
+        let from = plus_days(t, -366);
+        let to = plus_days(t, 731);
+        let mut v = Vec::new();
+        for (ci, c) in self.cals.iter().enumerate().filter(|(_, c)| c.visible) {
+            for (ii, item) in c.items.iter().enumerate() {
+                let text = item
+                    .cal
+                    .children
+                    .iter()
+                    .filter(|e| e.name == "VEVENT")
+                    .flat_map(|e| ["SUMMARY", "LOCATION", "DESCRIPTION"].map(|k| e.text(k)))
+                    .flatten()
+                    .collect::<Vec<_>>()
+                    .join("\n")
+                    .to_lowercase();
+                if text.contains(&needle) {
+                    item_occurrences(item, (ci, ii), from, to, &self.local, &mut v);
+                }
+            }
+        }
+        v.sort_by_key(|o| (o.start, o.end));
+        v.truncate(500);
+        v
+    }
+
+    fn color_of(&self, cal: usize) -> Rgba {
+        self.cals
+            .get(cal)
+            .map_or(self.tokens.colors.accent, |c| c.color)
+    }
+
+    fn metrics(&self, ui: &Ui) -> Metrics {
+        ui.theme().metrics
+    }
+
+    fn refresh(&mut self, ui: &mut Ui) {
+        let searching = !self.search.is_empty();
+        let view = if searching { View::Agenda } else { self.view };
+        let (from, to) = self.range();
+        self.occs = if searching {
+            self.search_hits()
+        } else {
+            self.collect(from, to)
+        };
+        let now_t = today();
+        ui.set_hidden(self.month, view != View::Month);
+        ui.set_hidden(self.grid, !matches!(view, View::Day | View::Week));
+        ui.set_hidden(self.year_box, view != View::Year);
+        ui.set_hidden(self.agenda, view != View::Agenda);
+        let first = self.first();
+        let sel = self.selected;
+        ui.update(self.mini, |g| {
+            let a = g.select(cd(sel));
+            let b = g.set_today(cd(now_t));
+            a | b
+        });
+        match view {
+            View::Month => self.fill_month(ui, first),
+            View::Day | View::Week => self.fill_grid(ui),
+            View::Year => self.fill_year(ui, first),
+            View::Agenda => self.fill_agenda(ui),
+        }
+        let text = self.title_text(view);
+        ui.update(self.title, |l| l.set_text(text));
+        let items = toolbar_items(self.view);
+        ui.update(self.toolbar, |t| t.set_items(items));
+        let n = rot_core::fmt::count(self.occs.len(), "event", "events");
+        let summary = if searching {
+            format!("{n} match \u{201c}{}\u{201d}", self.search)
+        } else {
+            n
+        };
+        ui.update(self.status, |s| s.set_field("summary", summary));
+    }
+
+    fn title_text(&self, view: View) -> String {
+        let s = self.selected;
+        if !self.search.is_empty() {
+            return format!("Search: {}", self.search);
+        }
+        match view {
+            View::Day => day_text(s),
+            View::Week => {
+                let a = self.week_start();
+                let b = plus_days(a, 6);
+                format!(
+                    "{} \u{2013} {}",
+                    locale::format_date(cd(a), DateStyle::Short),
+                    locale::format_date(cd(b), DateStyle::Short)
+                )
+            }
+            View::Month => locale::format_date(cd(s), DateStyle::MonthYear),
+            View::Year => s.year().to_string(),
+            View::Agenda => "Agenda".to_owned(),
+        }
+    }
+
+    fn fill_month(&mut self, ui: &mut Ui, first: Weekday) {
+        let mut items: BTreeMap<CivilDate, Vec<DayItem>> = BTreeMap::new();
+        for (i, o) in self.occs.iter().enumerate() {
+            let mut d = o.first_day();
+            let last = o.last_day().max(d);
+            while d <= last {
+                items.entry(cd(d)).or_default().push(DayItem {
+                    key: i as u64,
+                    text: if o.all_day {
+                        o.summary.clone()
+                    } else {
+                        format!("{} {}", time_text(o.start), o.summary)
+                    },
+                    tone: tone_of(o, o.cal),
+                });
+                d = plus_days(d, 1);
+            }
+        }
+        let sel = self.selected;
+        let fw = self.cfg.calendar.week_numbers;
+        let _ = (first, fw);
+        let now_t = today();
+        ui.update(self.month, |g| {
+            let a = g.select(cd(sel));
+            let b = g.set_today(cd(now_t));
+            let c = g.set_items(items);
+            a | b | c
+        });
+    }
+
+    fn fill_year(&mut self, ui: &mut Ui, _first: Weekday) {
+        let year = self.selected.year();
+        let now_t = today();
+        let mut per_month: Vec<BTreeMap<CivilDate, Vec<DayItem>>> = vec![BTreeMap::new(); 12];
+        for (i, o) in self.occs.iter().enumerate() {
+            let mut d = o.first_day();
+            let last = o.last_day().max(d);
+            while d <= last {
+                if d.year() == year
+                    && let Some(m) = per_month.get_mut(usize::try_from(d.month() - 1).unwrap_or(0))
+                {
+                    m.entry(cd(d)).or_default().push(DayItem {
+                        key: i as u64,
+                        text: o.summary.clone(),
+                        tone: tone_of(o, o.cal),
+                    });
+                }
+                d = plus_days(d, 1);
+            }
+        }
+        for (i, (id, items)) in self.years.clone().into_iter().zip(per_month).enumerate() {
+            let month = u8::try_from(i + 1).unwrap_or(1);
+            ui.update(id, |g| {
+                let a = g.set_month(year.into(), month);
+                let b = g.set_today(cd(now_t));
+                let c = g.set_items(items);
+                a | b | c
+            });
+        }
+    }
+
+    fn fill_grid(&mut self, ui: &mut Ui) {
+        let days: Vec<Date> = if self.view == View::Day {
+            vec![self.selected]
+        } else {
+            let w = self.week_start();
+            (0..7).map(|i| plus_days(w, i)).collect()
+        };
+        let entries: Vec<Entry> = self
+            .occs
+            .iter()
+            .map(|o| Entry {
+                occ: o.clone(),
+                color: self.color_of(o.cal),
+            })
+            .collect();
+        let m = self.metrics(ui);
+        let now = Timestamp::now().to_zoned(self.local.clone());
+        let (sel, t) = (self.selected, today());
+        let dur = i64::from(self.cfg.calendar.default_duration_min);
+        let hour = self.cfg.calendar.day_start;
+        if let Some(c) = ui.get_mut(self.grid) {
+            c.update(|g| {
+                g.set_data(Data {
+                    days,
+                    entries,
+                    today: t,
+                    now: now.datetime(),
+                    selected: sel,
+                    metrics: m,
+                    default_min: dur,
+                })
+            });
+            if c.offset() == (0.0, 0.0) {
+                c.update(|g| g.scroll_to_hour(hour));
+            }
+        }
+    }
+
+    fn fill_agenda(&mut self, ui: &mut Ui) {
+        let mut rows = Vec::new();
+        let mut last: Option<Date> = None;
+        for (i, o) in self.occs.iter().enumerate() {
+            let day = o.first_day();
+            let date = if last == Some(day) {
+                String::new()
+            } else {
+                day_text(day)
+            };
+            last = Some(day);
+            rows.push(AgendaRow {
+                key: i as u64,
+                date,
+                time: occ_time(o),
+                title: o.summary.clone(),
+                calendar: self
+                    .cals
+                    .get(o.cal)
+                    .map_or_else(String::new, |c| c.name.clone()),
+                place: o.location.clone(),
+                tone: if o.status == Status::Confirmed {
+                    Tone::Normal
+                } else {
+                    Tone::Muted
+                },
+            });
+        }
+        if let Some(t) = ui.get_mut(self.agenda) {
+            t.update(|m| m.rows = rows);
+        }
+    }
+
+    fn set_view(&mut self, ui: &mut Ui, v: View) {
+        self.view = v;
+        if !self.search.is_empty() {
+            self.clear_search(ui);
+        }
+        if let Some(c) = ui.get_mut(self.grid) {
+            c.set_offset(0.0, 0.0);
+        }
+        self.refresh(ui);
+        let focus: WidgetId = match v {
+            View::Month => self.month.id(),
+            View::Day | View::Week => self.grid.id(),
+            View::Agenda => self.agenda.id(),
+            View::Year => self.years.first().map_or(self.month.id(), |y| y.id()),
+        };
+        ui.set_focus(Some(focus));
+    }
+
+    fn clear_search(&mut self, ui: &mut Ui) {
+        self.search.clear();
+        if let Some(s) = ui.get_mut(self.search_field) {
+            s.set_value("");
+        }
+        self.view = self.before_search;
+    }
+
+    fn go(&mut self, ui: &mut Ui, d: Date) {
+        self.selected = d;
+        self.refresh(ui);
+    }
+
+    fn step(&mut self, ui: &mut Ui, dir: i32) {
+        let s = self.selected;
+        let n = i64::from(dir);
+        let d = match self.view {
+            View::Day => plus_days(s, n),
+            View::Week => plus_days(s, 7 * n),
+            View::Month => jd(cd(s).add_months(dir)),
+            View::Year => jd(cd(s).add_years(dir)),
+            View::Agenda => plus_days(s, n * i64::from(self.cfg.calendar.agenda_days.max(1))),
+        };
+        self.go(ui, d);
+    }
+
+    fn blank(&self, start: DateTime, end: DateTime, all_day: bool) -> Form {
+        let reminders = if self.cfg.calendar.default_reminder_min >= 0 && !all_day {
+            vec![i64::from(self.cfg.calendar.default_reminder_min) * 60]
+        } else {
+            Vec::new()
+        };
+        Form {
+            summary: String::new(),
+            location: String::new(),
+            description: String::new(),
+            all_day,
+            start,
+            end,
+            tzid: local_tzid(&self.local),
+            status: Status::Confirmed,
+            repeat: crate::model::Repeat::never(),
+            reminders,
+            calendar: self.active,
+        }
+    }
+
+    fn new_event(&mut self, ui: &mut Ui, span: Option<(DateTime, DateTime)>) {
+        let dur = i64::from(self.cfg.calendar.default_duration_min);
+        let (s, e) = span.unwrap_or_else(|| {
+            let start = if self.selected == today() {
+                let now = Timestamp::now().to_zoned(self.local.clone());
+                midnight(self.selected)
+                    .checked_add(SignedDuration::from_secs(
+                        (i64::from(now.hour()) + 1).min(23) * 3600,
+                    ))
+                    .unwrap_or(midnight(self.selected))
+            } else {
+                midnight(self.selected)
+                    .checked_add(SignedDuration::from_secs(9 * 3600))
+                    .unwrap_or(midnight(self.selected))
+            };
+            (
+                start,
+                start
+                    .checked_add(SignedDuration::from_secs(dur * 60))
+                    .unwrap_or(start),
+            )
+        });
+        let form = self.blank(s, e, false);
+        self.open_editor(ui, "New event", form, Target::New, false);
+    }
+
+    fn open_editor(&mut self, ui: &mut Ui, title: &str, form: Form, target: Target, deletable: bool) {
+        let out: Out = Out::default();
+        let names: Vec<String> = self.cals.iter().map(|c| c.name.clone()).collect();
+        let spec = editor::dialog(
+            title,
+            form,
+            names,
+            rot_ui::Clock::Locale,
+            self.first().into(),
+            deletable,
+            &out,
+        );
+        ui.open_dialog_tagged(spec, Pending::Edit { out, target });
+    }
+
+    fn occ(&self, i: usize) -> Option<&Occ> {
+        self.occs.get(i)
+    }
+
+    fn edit_occ(&mut self, ui: &mut Ui, i: usize) {
+        let Some(o) = self.occ(i).cloned() else { return };
+        let Some(item) = self.cals.get(o.cal).and_then(|c| c.items.get(o.item)) else {
+            return;
+        };
+        let Some(comp) = item.component_at(o.rid) else {
+            return;
+        };
+        let mut form = item.form(comp, o.rid, &self.local);
+        form.calendar = o.cal;
+        let target = Target::Event {
+            cal: o.cal,
+            item: o.item,
+            rid: o.rid,
+        };
+        self.open_editor(ui, "Edit event", form, target, true);
+    }
+
+    fn current_occ(&self, ui: &Ui) -> Option<usize> {
+        if self.view == View::Agenda || !self.search.is_empty() {
+            let key = ui.get(self.agenda)?.cursor_key()?;
+            return usize::try_from(key).ok();
+        }
+        let d = self.selected;
+        self.occs
+            .iter()
+            .position(|o| o.first_day() <= d && d <= o.last_day())
+    }
+
+    fn needs_scope(&self, target: &Target) -> bool {
+        match target {
+            Target::New => false,
+            Target::Event { cal, item, rid } => {
+                let Some(it) = self.cals.get(*cal).and_then(|c| c.items.get(*item)) else {
+                    return false;
+                };
+                it.recurring() && rid.is_some_and(|r| !it.is_override(r))
+            }
+        }
+    }
+
+    fn scope_dialog(&mut self, ui: &mut Ui, target: Target, form: Option<Box<Form>>) {
+        let (title, body) = if form.is_some() {
+            ("Edit a repeating event", "Which events should the change apply to?")
+        } else {
+            ("Delete a repeating event", "Which events should be deleted?")
+        };
+        let spec = DialogSpec::new(title, DialogBody::Text(body.into()))
+            .button(DialogButton::new(0, "Cancel", ButtonRole::Cancel))
+            .button(DialogButton::new(SCOPE_THIS, "This event", ButtonRole::Secondary))
+            .button(DialogButton::new(
+                SCOPE_FOLLOWING,
+                "This and following",
+                ButtonRole::Secondary,
+            ))
+            .button(DialogButton::new(SCOPE_ALL, "All events", ButtonRole::Primary));
+        ui.open_dialog_tagged(spec, Pending::Scope { target, form });
+    }
+
+    fn submit(&mut self, ui: &mut Ui, target: Target, form: Form) {
+        if self.needs_scope(&target) {
+            self.scope_dialog(ui, target, Some(Box::new(form)));
+        } else {
+            let scope = match &target {
+                Target::Event { rid: Some(_), .. } => Scope::This,
+                _ => Scope::All,
+            };
+            self.save(ui, target, form, scope);
+        }
+    }
+
+    fn commit(&mut self, ui: &mut Ui, ci: usize, slot: Option<usize>, mut item: Item) -> bool {
+        let Some(cal) = self.cals.get(ci) else {
+            return false;
+        };
+        if let Err(e) = store::write_item(cal, &mut item) {
+            self.problem(ui, format!("Cannot save the event: {e:#}"));
+            return false;
+        }
+        if let Some(cal) = self.cals.get_mut(ci) {
+            match slot.and_then(|i| cal.items.get_mut(i)) {
+                Some(s) => *s = item,
+                None => cal.items.push(item),
+            }
+        }
+        true
+    }
+
+    fn drop_item(&mut self, ui: &mut Ui, ci: usize, ii: usize) {
+        let Some(item) = self.cals.get(ci).and_then(|c| c.items.get(ii)).cloned() else {
+            return;
+        };
+        match store::delete_item(&item) {
+            Ok(()) => {
+                if let Some(c) = self.cals.get_mut(ci)
+                    && ii < c.items.len()
+                {
+                    c.items.remove(ii);
+                }
+            }
+            Err(e) => self.problem(ui, format!("Cannot delete the event: {e:#}")),
+        }
+    }
+
+    fn save(&mut self, ui: &mut Ui, target: Target, form: Form, scope: Scope) {
+        match target {
+            Target::New => {
+                let item = Item::new_event(&new_uid(), &form);
+                self.commit(ui, form.calendar, None, item);
+            }
+            Target::Event { cal, item, rid } => {
+                let Some(orig) = self.cals.get(cal).and_then(|c| c.items.get(item)).cloned() else {
+                    return;
+                };
+                let mut it = orig.clone();
+                let mut moved_out = false;
+                match (scope, rid) {
+                    (Scope::All, Some(r)) => {
+                        let f = rebase(&orig, &form, r, &self.local);
+                        it.save_all(&f);
+                        moved_out = form.calendar != cal;
+                    }
+                    (Scope::All, None) => {
+                        it.save_all(&form);
+                        moved_out = form.calendar != cal;
+                    }
+                    (Scope::This, Some(r)) => it.save_this(r, &form),
+                    (Scope::This, None) => it.save_all(&form),
+                    (Scope::Following, Some(r)) => {
+                        let Some(mut tail) = it.split_at(r, &self.local) else {
+                            return;
+                        };
+                        tail.save_all(&form);
+                        let gone = it.truncate(r);
+                        if !self.commit(ui, form.calendar, None, tail) {
+                            return;
+                        }
+                        if gone {
+                            self.drop_item(ui, cal, item);
+                        } else {
+                            self.commit(ui, cal, Some(item), it);
+                        }
+                        self.reload_after(ui);
+                        return;
+                    }
+                    (Scope::Following, None) => it.save_all(&form),
+                }
+                if moved_out {
+                    let mut fresh = it;
+                    fresh.path = PathBuf::new();
+                    if self.commit(ui, form.calendar, None, fresh) {
+                        self.drop_item(ui, cal, item);
+                    }
+                } else {
+                    self.commit(ui, cal, Some(item), it);
+                }
+            }
+        }
+        self.reload_after(ui);
+    }
+
+    fn reload_after(&mut self, ui: &mut Ui) {
+        self.build_sidebar(ui);
+        self.refresh(ui);
+    }
+
+    fn delete(&mut self, ui: &mut Ui, target: Target, scope: Scope) {
+        let Target::Event { cal, item, rid } = target else {
+            return;
+        };
+        let Some(mut it) = self.cals.get(cal).and_then(|c| c.items.get(item)).cloned() else {
+            return;
+        };
+        match (scope, rid) {
+            (Scope::This, Some(r)) => {
+                it.delete_this(r);
+                self.commit(ui, cal, Some(item), it);
+            }
+            (Scope::Following, Some(r)) => {
+                if it.truncate(r) {
+                    self.drop_item(ui, cal, item);
+                } else {
+                    self.commit(ui, cal, Some(item), it);
+                }
+            }
+            _ => self.drop_item(ui, cal, item),
+        }
+        self.say(ui, "Deleted the event.");
+        self.reload_after(ui);
+    }
+
+    fn ask_delete(&mut self, ui: &mut Ui, i: usize) {
+        let Some(o) = self.occ(i).cloned() else { return };
+        let target = Target::Event {
+            cal: o.cal,
+            item: o.item,
+            rid: o.rid,
+        };
+        if self.needs_scope(&target) {
+            self.scope_dialog(ui, target, None);
+        } else {
+            let spec = MessageDialog::confirm(
+                "Delete the event?",
+                "It cannot be brought back.",
+                "Delete event",
+            )
+            .change(format!("{} ({})", o.summary, day_text(o.first_day())));
+            ui.open_dialog_tagged(spec.spec(), Pending::Confirm(target));
+        }
+    }
+
+    fn shift(&mut self, ui: &mut Ui, i: usize, minutes: i64, resize: bool) {
+        let Some(o) = self.occ(i).cloned() else { return };
+        let Some(item) = self.cals.get(o.cal).and_then(|c| c.items.get(o.item)) else {
+            return;
+        };
+        let Some(comp) = item.component_at(o.rid) else {
+            return;
+        };
+        let mut form = item.form(comp, o.rid, &self.local);
+        form.calendar = o.cal;
+        let by = SignedDuration::from_secs(minutes * 60);
+        form.end = form.end.checked_add(by).unwrap_or(form.end);
+        if !resize {
+            form.start = form.start.checked_add(by).unwrap_or(form.start);
+        }
+        let target = Target::Event {
+            cal: o.cal,
+            item: o.item,
+            rid: o.rid,
+        };
+        self.submit(ui, target, form);
+    }
+
+    fn timegrid_action(&mut self, ui: &mut Ui) {
+        let action = ui
+            .get_mut(self.grid)
+            .and_then(|c| c.update(|g| g.action.take()));
+        match action {
+            Some(Action::Create { start, end }) => self.new_event(ui, Some((start, end))),
+            Some(Action::Open(i)) => self.edit_occ(ui, i),
+            Some(Action::Shift {
+                occ,
+                minutes,
+                resize,
+            }) => self.shift(ui, occ, minutes, resize),
+            None => {}
+        }
+    }
+
+    fn calendar_dialog(&mut self, ui: &mut Ui, index: Option<usize>) {
+        let (name, color) = match index.and_then(|i| self.cals.get(i)) {
+            Some(c) => (c.name.clone(), c.color),
+            None => (
+                String::new(),
+                store::default_color(self.cals.len(), &self.tokens),
+            ),
+        };
+        let title = if index.is_some() {
+            "Edit calendar"
+        } else {
+            "New calendar"
+        };
+        let body = Box::new(move |ui: &mut Ui, body: WidgetId| {
+            let m = ui.theme().metrics;
+            let grid = ui.add(
+                body,
+                Container::new(),
+                Layout::grid(2).gap(Space::Sm).align(Align::Center),
+            );
+            ui.add(grid, Label::new("Name"), Layout::default().width(m.form_label_w));
+            let n = ui.add(
+                grid,
+                TextInput::new().with_value(name.clone()),
+                Layout::default().grow(1.0),
+            );
+            ui.set_name(n, "name");
+            ui.add(grid, Label::new("Colour"), Layout::default());
+            let c = ui.add(
+                grid,
+                ColorButton::new(color),
+                Layout::default().align_self(Align::Start),
+            );
+            ui.set_name(c, "color");
+            ui.set_focus(Some(n.id()));
+        });
+        let mut spec = DialogSpec::new(title, DialogBody::Custom(body))
+            .button(DialogButton::new(0, "Cancel", ButtonRole::Cancel));
+        if index.is_some() {
+            spec = spec.button(DialogButton::new(CAL_DELETE, "Delete", ButtonRole::Secondary));
+        }
+        spec = spec.button(DialogButton::new(CAL_SAVE, "Save", ButtonRole::Primary));
+        ui.open_dialog_tagged(spec, Pending::Calendar(index));
+    }
+
+    fn calendar_saved(&mut self, ui: &mut Ui, index: Option<usize>, r: &DialogResult) {
+        let name = r.text("name").unwrap_or_default().trim().to_owned();
+        if name.is_empty() {
+            self.problem(ui, "A calendar needs a name.");
+            return;
+        }
+        let color = r
+            .text("color")
+            .and_then(|t| Rgba::parse(t).ok())
+            .unwrap_or(self.tokens.colors.accent);
+        let result = match index.and_then(|i| self.cals.get(i).cloned()) {
+            Some(mut c) => {
+                c.name = name;
+                c.color = color;
+                store::write_meta(&c)
+            }
+            None => store::root().and_then(|root| store::create(&root, &name, color).map(|_| ())),
+        };
+        if let Err(e) = result {
+            self.problem(ui, format!("Cannot save the calendar: {e:#}"));
+        }
+        self.reload(ui);
+    }
+
+    fn active_calendar(&self) -> Option<&Cal> {
+        self.cals.get(self.active)
+    }
+
+    fn pick_import(&mut self, ui: &mut Ui) {
+        let dlg = FileDialog::open()
+            .title("Import iCalendar file")
+            .filter("iCalendar", &["*.ics", "*.ical", "*.ifb"])
+            .filter("All files", &[]);
+        let id = ui.open_file_dialog(dlg);
+        self.file = Some((id, FileKind::Import));
+    }
+
+    fn pick_export(&mut self, ui: &mut Ui) {
+        let Some(c) = self.active_calendar() else {
+            return;
+        };
+        let dlg = FileDialog::save(format!("{}.ics", c.name))
+            .title("Export calendar")
+            .filter("iCalendar", &["*.ics"]);
+        let id = ui.open_file_dialog(dlg);
+        self.file = Some((id, FileKind::Export));
+    }
+
+    fn import_path(&mut self, ui: &mut Ui, path: &std::path::Path) {
+        let parsed = rot_sys::fsutil::read_capped(path, 64 << 20)
+            .and_then(|t| store::parse_import(&t));
+        match parsed {
+            Ok(items) if items.is_empty() => {
+                self.problem(ui, format!("{} has no events.", path.display()));
+            }
+            Ok(items) => {
+                let n = items.iter().filter(|i| i.has_events()).count();
+                let names: Vec<String> = self.cals.iter().map(|c| c.name.clone()).collect();
+                let at = self.active;
+                let file = path
+                    .file_name()
+                    .map(|f| f.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let body = Box::new(move |ui: &mut Ui, body: WidgetId| {
+                    ui.add(
+                        body,
+                        Label::new(format!(
+                            "{file} holds {}. Choose the calendar to import them into. Events already in that calendar are skipped.",
+                            rot_core::fmt::count(n, "event", "events")
+                        ))
+                        .wrap(true),
+                        Layout::default(),
+                    );
+                    let c = ui.add(
+                        body,
+                        ComboBox::new(names.clone(), Some(at)),
+                        Layout::default().align_self(Align::Start),
+                    );
+                    ui.set_name(c, "cal");
+                });
+                let spec = DialogSpec::new("Import events", DialogBody::Custom(body))
+                    .button(DialogButton::new(0, "Cancel", ButtonRole::Cancel))
+                    .button(DialogButton::new(CAL_SAVE, "Import", ButtonRole::Primary));
+                ui.open_dialog_tagged(spec, Pending::Import(items));
+            }
+            Err(e) => self.problem(ui, format!("Cannot import {}: {e:#}", path.display())),
+        }
+    }
+
+    fn imported(&mut self, ui: &mut Ui, items: Vec<Item>, r: &DialogResult) {
+        let ci = r.index("cal").unwrap_or(self.active);
+        let Some(cal) = self.cals.get(ci) else { return };
+        let known: HashSet<String> = cal.items.iter().map(Item::uid).collect();
+        let (mut added, mut skipped) = (0, 0);
+        for item in items {
+            if known.contains(&item.uid()) {
+                skipped += 1;
+                continue;
+            }
+            if self.commit(ui, ci, None, item) {
+                added += 1;
+            }
+        }
+        self.say(
+            ui,
+            format!(
+                "Imported {}; skipped {} already there.",
+                rot_core::fmt::count(added, "item", "items"),
+                skipped
+            ),
+        );
+        self.reload_after(ui);
+    }
+
+    fn file_chosen(&mut self, ui: &mut Ui, kind: FileKind, r: &DialogResult) {
+        if !r.is(FILE_OK) {
+            return;
+        }
+        let Some(path) = r.paths().into_iter().next() else {
+            return;
+        };
+        match kind {
+            FileKind::Import => self.import_path(ui, &path),
+            FileKind::Export => {
+                let Some(c) = self.active_calendar() else {
+                    return;
+                };
+                let text = store::export(c);
+                match rot_sys::fsutil::atomic_write(&path, text.as_bytes(), 0o644) {
+                    Ok(()) => self.say(ui, format!("Exported to {}.", path.display())),
+                    Err(e) => self.problem(ui, format!("Cannot export: {e:#}")),
+                }
+            }
+        }
+    }
+
+    fn goto_dialog(&mut self, ui: &mut Ui) {
+        let d = self.selected;
+        let body = Box::new(move |ui: &mut Ui, body: WidgetId| {
+            let e = ui.add(
+                body,
+                DateEdit::new(cd(d)),
+                Layout::default().align_self(Align::Start),
+            );
+            ui.set_name(e, "date");
+            ui.set_focus(Some(e.id()));
+        });
+        let spec = DialogSpec::new("Go to date", DialogBody::Custom(body))
+            .button(DialogButton::new(0, "Cancel", ButtonRole::Cancel))
+            .button(DialogButton::new(CAL_SAVE, "Go", ButtonRole::Primary));
+        ui.open_dialog_tagged(spec, Pending::Goto);
+    }
+
+    fn command(&mut self, ui: &mut Ui, c: &str) {
+        match c {
+            "quit" | "close" => ui.quit(),
+            "help" => {
+                ui.open_dialog(rot_ui::standard::help_dialog("Calendar", crate::USAGE));
+            }
+            "about" => {
+                ui.open_dialog(rot_ui::standard::about_dialog(
+                    "Rot Calendar",
+                    env!("CARGO_PKG_VERSION"),
+                    "Calendars, events, recurrence and reminders.",
+                ));
+            }
+            "preferences" => {
+                if let Some(e) = self.component.open_preferences(ui, None) {
+                    self.problem(ui, e);
+                }
+            }
+            "refresh" => self.reload(ui),
+            "find" => ui.set_focus(Some(self.search_field.id())),
+            "new_event" => self.new_event(ui, None),
+            "new_calendar" => self.calendar_dialog(ui, None),
+            "edit_calendar" => {
+                let a = self.active;
+                self.calendar_dialog(ui, Some(a));
+            }
+            "delete_calendar" => {
+                let a = self.active;
+                self.ask_delete_calendar(ui, a);
+            }
+            "import" => self.pick_import(ui),
+            "export" => self.pick_export(ui),
+            "edit" => match self.current_occ(ui) {
+                Some(i) => self.edit_occ(ui, i),
+                None => self.new_event(ui, None),
+            },
+            "delete" => match self.current_occ(ui) {
+                Some(i) => self.ask_delete(ui, i),
+                None => self.say(ui, "Select an event to delete."),
+            },
+            "today" => {
+                self.go(ui, today());
+            }
+            "goto" => self.goto_dialog(ui),
+            "next" => self.step(ui, 1),
+            "previous" => self.step(ui, -1),
+            "day_next" => self.go(ui, plus_days(self.selected, 1)),
+            "day_previous" => self.go(ui, plus_days(self.selected, -1)),
+            "week_next" => self.go(ui, plus_days(self.selected, 7)),
+            "week_previous" => self.go(ui, plus_days(self.selected, -7)),
+            _ => {
+                if let Some(v) = c
+                    .strip_prefix("view.")
+                    .and_then(|n| VIEWS.iter().find(|(_, k, _)| *k == n))
+                {
+                    self.set_view(ui, v.0);
+                }
+            }
+        }
+    }
+
+    fn ask_delete_calendar(&mut self, ui: &mut Ui, index: usize) {
+        let Some(c) = self.cals.get(index) else { return };
+        if self.cals.len() <= 1 {
+            self.problem(ui, "Keep at least one calendar.");
+            return;
+        }
+        let spec = MessageDialog::confirm(
+            "Delete the calendar?",
+            "Its events are deleted with it and cannot be brought back.",
+            "Delete calendar",
+        )
+        .change(format!(
+            "{} ({})",
+            c.name,
+            rot_core::fmt::count(c.items.len(), "event", "events")
+        ));
+        ui.open_dialog_tagged(spec.spec(), Pending::DeleteCalendar(index));
+    }
+
+    fn dialog_closed(&mut self, ui: &mut Ui, id: DialogId, r: DialogResult) {
+        if let Some((fid, kind)) = self.file
+            && fid == id
+        {
+            self.file = None;
+            self.file_chosen(ui, kind, &r);
+            return;
+        }
+        let Some(p) = ui.take_dialog_tag::<Pending>(id) else {
+            return;
+        };
+        match p {
+            Pending::Edit { out, target } => {
+                if r.is(editor::DELETE) {
+                    if let Target::Event { cal, item, rid } = target {
+                        let occ = self
+                            .occs
+                            .iter()
+                            .position(|o| o.cal == cal && o.item == item && o.rid == rid);
+                        if let Some(i) = occ {
+                            self.ask_delete(ui, i);
+                        }
+                    }
+                } else if r.is(editor::SAVE) {
+                    let form = out.borrow_mut().take();
+                    if let Some(f) = form {
+                        self.submit(ui, target, f);
+                    }
+                }
+            }
+            Pending::Scope { target, form } => {
+                let scope = match r.button {
+                    Some(SCOPE_THIS) => Scope::This,
+                    Some(SCOPE_FOLLOWING) => Scope::Following,
+                    Some(SCOPE_ALL) => Scope::All,
+                    _ => return,
+                };
+                match form {
+                    Some(f) => self.save(ui, target, *f, scope),
+                    None => self.delete(ui, target, scope),
+                }
+            }
+            Pending::Confirm(target) => {
+                if r.is(MESSAGE_CONFIRM) {
+                    self.delete(ui, target, Scope::All);
+                }
+            }
+            Pending::Calendar(index) => {
+                if r.is(CAL_SAVE) {
+                    self.calendar_saved(ui, index, &r);
+                } else if r.is(CAL_DELETE)
+                    && let Some(i) = index
+                {
+                    self.ask_delete_calendar(ui, i);
+                }
+            }
+            Pending::DeleteCalendar(i) => {
+                if r.is(MESSAGE_CONFIRM)
+                    && let Some(c) = self.cals.get(i).cloned()
+                {
+                    if let Err(e) = store::remove(&c) {
+                        self.problem(ui, format!("{e:#}"));
+                    }
+                    self.active = 0;
+                    self.reload(ui);
+                }
+            }
+            Pending::Goto => {
+                if r.is(CAL_SAVE)
+                    && let Some(d) = r.text("date").and_then(|t| t.parse::<Date>().ok())
+                {
+                    self.go(ui, d);
+                }
+            }
+            Pending::Import(items) => {
+                if r.is(CAL_SAVE) {
+                    self.imported(ui, items, &r);
+                }
+            }
+        }
+    }
+
+    fn sidebar_event(&mut self, ui: &mut Ui, e: &Event) -> bool {
+        match e {
+            Event::Toggled(w, on) => {
+                let Some(i) = self.rows.iter().position(|r| *w == r.check) else {
+                    return false;
+                };
+                self.active = i;
+                if let Some(c) = self.cals.get_mut(i) {
+                    c.visible = *on;
+                }
+                if let Err(e) = store::write_hidden(&self.cals) {
+                    self.problem(ui, format!("Cannot remember the visible calendars: {e:#}"));
+                }
+                self.refresh(ui);
+                true
+            }
+            Event::Changed(w) => {
+                let Some(i) = self.rows.iter().position(|r| *w == r.color) else {
+                    return false;
+                };
+                self.active = i;
+                let color = self.rows.get(i).and_then(|r| ui.get(r.color)).map(ColorButton::value);
+                if let (Some(color), Some(c)) = (color, self.cals.get_mut(i)) {
+                    c.color = color;
+                    if let Err(e) = store::write_meta(c) {
+                        let m = format!("Cannot save the colour: {e:#}");
+                        self.problem(ui, m);
+                    }
+                }
+                self.refresh(ui);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn open_start(&mut self, ui: &mut Ui) {
+        if let Some(start) = self.start.take() {
+            if let Some(d) = start.date {
+                self.selected = d;
+                self.refresh(ui);
+            }
+            if let Some(f) = start.preferences
+                && let Some(e) = self.component.open_preferences(ui, f.as_deref())
+            {
+                self.problem(ui, e);
+            }
+            if let Some(p) = start.files.first() {
+                self.import_path(ui, p);
+            }
+        }
+    }
+
+    fn schedule(&self) {
+        if let Some(w) = &self.waker {
+            w.send_after(Duration::from_secs(60), Tick);
+        }
+    }
+}
+
+fn rebase(item: &Item, edited: &Form, rid: DateTime, local: &TimeZone) -> Form {
+    let Some(m) = item.master() else {
+        return edited.clone();
+    };
+    let base = item.form(m, None, local);
+    let delta = edited.start.duration_since(rid);
+    let len = edited.end.duration_since(edited.start);
+    let start = base.start.checked_add(delta).unwrap_or(base.start);
+    let end = start.checked_add(len).unwrap_or(start);
+    Form {
+        start,
+        end,
+        ..edited.clone()
+    }
+}
+
+impl App for Calendar {
+    fn start(&mut self, ui: &mut Ui, waker: Waker) {
+        if let Ok(root) = store::root() {
+            let w = waker.clone();
+            let _ = std::fs::create_dir_all(&root);
+            let mut dirs = vec![root];
+            dirs.extend(self.cals.iter().map(|c| c.dir.clone()));
+            if let Err(e) = watch(dirs, move || w.send(StoreChanged)) {
+                self.problem(ui, format!("Cannot watch the calendars for changes: {e:#}"));
+            }
+        }
+        self.waker = Some(waker);
+        self.schedule();
+        ui.set_focus(Some(self.month.id()));
+        self.open_start(ui);
+    }
+
+    fn message(&mut self, ui: &mut Ui, msg: Message) {
+        let msg = match msg.downcast::<Tick>() {
+            Ok(_) => {
+                self.refresh(ui);
+                self.schedule();
+                return;
+            }
+            Err(m) => m,
+        };
+        let msg = match msg.downcast::<StoreChanged>() {
+            Ok(_) => {
+                self.reload(ui);
+                return;
+            }
+            Err(m) => m,
+        };
+        if let Ok(f) = msg.downcast::<JobFailed>() {
+            self.problem(ui, f.to_string());
+        }
+    }
+
+    fn config_changed(&mut self, ui: &mut Ui, texts: LayerTexts) {
+        if self.component.owns(&texts) {
+            let loaded = self.component.reload::<Config>(&texts);
+            let problem = problem_line(&loaded.problems);
+            self.cfg = loaded.value;
+            self.bind_keys(ui);
+            if let Some(p) = problem {
+                self.problem(ui, p);
+            }
+            self.refresh(ui);
+        }
+    }
+
+    fn event(&mut self, ui: &mut Ui, e: Event) {
+        if self.sidebar_event(ui, &e) {
+            return;
+        }
+        match e {
+            Event::CloseRequested => ui.quit(),
+            Event::Command(c) => self.command(ui, &c),
+            Event::DialogClosed(id, r) => self.dialog_closed(ui, id, r),
+            Event::Cancel if !self.search.is_empty() => {
+                self.clear_search(ui);
+                self.refresh(ui);
+            }
+            Event::Changed(w) if w == self.search_field => {
+                let text = ui
+                    .get(self.search_field)
+                    .map(|s| s.value().trim().to_owned())
+                    .unwrap_or_default();
+                if self.search.is_empty() {
+                    self.before_search = self.view;
+                }
+                self.search = text;
+                if self.search.is_empty() {
+                    self.view = self.before_search;
+                }
+                self.refresh(ui);
+            }
+            Event::SelectionChanged(w, _) if w == self.mini => {
+                if let Some(g) = ui.get(self.mini) {
+                    self.selected = jd(g.selected());
+                    self.refresh(ui);
+                }
+            }
+            Event::SelectionChanged(w, _) if w == self.month => {
+                if let Some(g) = ui.get(self.month) {
+                    self.selected = jd(g.selected());
+                    ui.update(self.mini, |m| m.select(cd(self.selected)));
+                    let t = self.title_text(self.view);
+                    ui.update(self.title, |l| l.set_text(t));
+                }
+            }
+            Event::Changed(w) if w == self.month => {
+                if let Some(g) = ui.get(self.month) {
+                    self.selected = jd(g.selected());
+                    self.refresh(ui);
+                }
+            }
+            Event::SelectionChanged(w, i) if w == self.grid => {
+                let day = if self.view == View::Day {
+                    Some(self.selected)
+                } else {
+                    Some(plus_days(self.week_start(), i64::try_from(i).unwrap_or(0)))
+                };
+                if let Some(d) = day {
+                    self.selected = d;
+                    ui.update(self.mini, |m| m.select(cd(d)));
+                    let t = self.title_text(self.view);
+                    ui.update(self.title, |l| l.set_text(t));
+                }
+            }
+            Event::Activated(w, ACT_DONE) if w == self.grid => self.timegrid_action(ui),
+            Event::Activated(w, _) if w == self.month => {
+                if let Some(g) = ui.get(self.month) {
+                    self.selected = jd(g.selected());
+                }
+                self.new_event(ui, None);
+            }
+            Event::RowActivated(w, key) if w == self.month => {
+                if let Ok(i) = usize::try_from(key) {
+                    self.edit_occ(ui, i);
+                }
+            }
+            Event::RowActivated(w, key) if w == self.agenda => {
+                if let Ok(i) = usize::try_from(key) {
+                    self.edit_occ(ui, i);
+                }
+            }
+            Event::RowActivated(w, key) if self.years.iter().any(|y| w == *y) => {
+                if let Ok(i) = usize::try_from(key) {
+                    self.edit_occ(ui, i);
+                }
+            }
+            Event::SelectionChanged(w, _) if self.years.iter().any(|y| w == *y) => {
+                let d = self
+                    .years
+                    .iter()
+                    .find(|y| w == **y)
+                    .and_then(|y| ui.get(*y))
+                    .map(|g| jd(g.selected()));
+                if let Some(d) = d {
+                    self.selected = d;
+                    self.view = View::Month;
+                    self.refresh(ui);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+struct DirWatch;
+
+fn watch(
+    dirs: Vec<PathBuf>,
+    notify: impl Fn() -> bool + Send + 'static,
+) -> anyhow::Result<DirWatch> {
+    use rot_core::watch::{CONFIG, Watcher};
+    let mut watcher = Watcher::new()?;
+    for d in &dirs {
+        watcher.add(d, CONFIG)?;
+    }
+    std::thread::Builder::new()
+        .name("rot-calendar-store".into())
+        .spawn(move || {
+            loop {
+                if watcher.wait(None).is_err() {
+                    return;
+                }
+                if !watcher.drain().events.is_empty() && !notify() {
+                    return;
+                }
+            }
+        })?;
+    Ok(DirWatch)
+}

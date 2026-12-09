@@ -1,4 +1,4 @@
-use jiff::civil::Date;
+use jiff::civil::{Date, Time};
 use jiff::tz::TimeZone;
 use jiff::{Span, Zoned};
 
@@ -15,13 +15,31 @@ pub fn next_ring(a: &Alarm, now: &Zoned) -> Option<Zoned> {
     if a.days.is_empty() {
         return at(a, a.once_date()?, tz).filter(|z| z > now);
     }
-    (0..=7).find_map(|n| {
-        let d = now.date().checked_add(Span::new().days(n)).ok()?;
-        if !a.days.contains(&Day::of(d.weekday())) {
-            return None;
-        }
-        at(a, d, tz).filter(|z| z > now)
-    })
+    let rule = rot_core::recur::Rule::weekly(days_of(&a.days));
+    let start = now
+        .date()
+        .to_datetime(Time::new(i8::try_from(a.hour).ok()?, i8::try_from(a.minute).ok()?, 0, 0).ok()?);
+    let from = now.datetime();
+    let to = now.date().checked_add(Span::new().days(8)).ok()?.to_datetime(Time::midnight());
+    rot_core::recur::expand(
+        &rot_core::recur::Set {
+            start,
+            rules: &[rule],
+            rdates: &[],
+            exdates: &[],
+        },
+        tz,
+        from,
+        to,
+        8,
+    )
+    .into_iter()
+    .find_map(|dt| dt.to_zoned(tz.clone()).ok().filter(|z| z > now))
+}
+
+fn days_of(days: &[Day]) -> impl Iterator<Item = jiff::civil::Weekday> + '_ {
+    days.iter()
+        .map(|d| jiff::civil::Weekday::from(rot_core::locale::Weekday::from_index(d.index() as i64)))
 }
 
 pub fn missed(a: &Alarm, now: &Zoned) -> bool {

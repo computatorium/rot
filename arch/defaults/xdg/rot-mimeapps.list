@@ -58,3 +58,4 @@ application/vnd.ms-xpsdocument=org.rot.Reader.desktop
 application/x-fictionbook+xml=org.rot.Reader.desktop
 application/vnd.comicbook+zip=org.rot.Reader.desktop
 application/x-cbz=org.rot.Reader.desktop
+text/calendar=org.rot.Calendar.desktop

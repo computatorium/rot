@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Calendar
+GenericName=Calendar
+Comment=Events, recurring events, reminders and iCalendar files
+Exec=rot-calendar %F
+Icon=office-calendar
+Terminal=false
+Categories=Office;Calendar;
+MimeType=text/calendar;
+Keywords=calendar;event;agenda;appointment;reminder;ics;
+StartupNotify=false
