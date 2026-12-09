@@ -16,7 +16,7 @@ title = "Events and reminders"
 path = "calendar.view"
 group = "display"
 type = "choice"
-choices = [["day", "Day"], ["week", "Week"], ["month", "Month"], ["year", "Year"], ["agenda", "Agenda"]]
+choices = [["day", "Day"], ["week", "Week"], ["month", "Month"], ["year", "Year"], ["agenda", "Agenda"], ["tasks", "Tasks"]]
 default = "month"
 label = "Start view"
 help = "The view that opens first."
@@ -236,3 +236,24 @@ chord = "Ctrl+5"
 scope = "global"
 label = "Agenda view"
 menu = "View"
+
+[[command]]
+name = "view.tasks"
+chord = "Ctrl+6"
+scope = "global"
+label = "Tasks view"
+menu = "View"
+
+[[command]]
+name = "new_task"
+chord = "Ctrl+Shift+N"
+scope = "global"
+label = "New task"
+menu = "File"
+
+[[command]]
+name = "toggle_task"
+chord = "Ctrl+D"
+scope = "global"
+label = "Complete or reopen the task"
+menu = "Edit"

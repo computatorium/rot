@@ -4,6 +4,7 @@ mod editor;
 mod model;
 mod reminders;
 mod store;
+mod tasks;
 mod timegrid;
 
 use std::path::PathBuf;
