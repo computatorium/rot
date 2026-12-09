@@ -1,0 +1,6 @@
+/target
+/arch/pkgbuilds/*/src
+/arch/pkgbuilds/*/pkg
+/arch/pkgbuilds/*/*.pkg.tar.*
+/arch/iso/out
+/arch/iso/work

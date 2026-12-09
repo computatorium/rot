@@ -1,0 +1,16 @@
+[package]
+name = "rot-sys"
+description = "Rot system primitives: process spawning, cancellation, atomic files, locking, secrets, hardware discovery"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+libc.workspace = true
+signal-hook = "0.3"
+
+[lints]
+workspace = true
