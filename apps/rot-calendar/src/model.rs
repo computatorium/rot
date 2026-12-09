@@ -352,14 +352,20 @@ impl Item {
         self.cal.write()
     }
 
-    fn rid_of(c: &Component) -> Option<DateTime> {
-        c.get("RECURRENCE-ID")
+    fn rid_zone(&self) -> TimeZone {
+        self.master()
+            .and_then(|m| m.get("DTSTART"))
             .and_then(When::parse)
-            .map(|w| w.civil())
+            .map_or(TimeZone::UTC, |s| s.zone(Some(&self.cal), &TimeZone::UTC))
+    }
+
+    fn rid_of(&self, c: &Component) -> Option<DateTime> {
+        rid_in(c, &self.rid_zone())
     }
 
     fn override_at(&self, rid: DateTime) -> Option<&Component> {
-        self.overrides().find(|c| Item::rid_of(c) == Some(rid))
+        let tz = self.rid_zone();
+        self.overrides().find(|c| rid_in(c, &tz) == Some(rid))
     }
 
     pub fn component_at(&self, rid: Option<DateTime>) -> Option<&Component> {
@@ -459,11 +465,12 @@ impl Item {
             .get("DTSTART")
             .and_then(When::parse)
             .map(|w| w.same_kind(rid));
+        let tz = self.rid_zone();
         let existing = self
             .cal
             .children
             .iter()
-            .position(|c| is_event(c) && Item::rid_of(c) == Some(rid));
+            .position(|c| is_event(c) && rid_in(c, &tz) == Some(rid));
         let mut ov = match existing.and_then(|i| self.cal.children.get(i).cloned()) {
             Some(c) => c,
             None => {
@@ -491,9 +498,10 @@ impl Item {
     }
 
     pub fn delete_this(&mut self, rid: DateTime) {
+        let tz = self.rid_zone();
         self.cal
             .children
-            .retain(|c| !(is_event(c) && Item::rid_of(c) == Some(rid)));
+            .retain(|c| !(is_event(c) && rid_in(c, &tz) == Some(rid)));
         let Some(m) = self.master_mut() else { return };
         let when = m
             .get("DTSTART")
@@ -548,6 +556,7 @@ impl Item {
     }
 
     fn truncate_before(&mut self, rid: DateTime, start: &When) {
+        let tz = self.rid_zone();
         let until = plus_secs(rid, -1);
         let until_prop = if start.is_date() {
             Until::Date(plus_days(rid.date(), -1))
@@ -566,7 +575,7 @@ impl Item {
         };
         self.cal
             .children
-            .retain(|c| !(is_event(c) && Item::rid_of(c).is_some_and(|r| r >= rid)));
+            .retain(|c| !(is_event(c) && rid_in(c, &tz).is_some_and(|r| r >= rid)));
         if let Some(m) = self.master_mut() {
             let rules = rules_of(m);
             m.remove("RRULE");
@@ -769,6 +778,12 @@ impl Occ {
     }
 }
 
+fn rid_in(c: &Component, tz: &TimeZone) -> Option<DateTime> {
+    c.get("RECURRENCE-ID")
+        .and_then(When::parse)
+        .map(|w| in_zone(&w, tz))
+}
+
 fn in_zone(w: &When, tz: &TimeZone) -> DateTime {
     match w {
         When::Utc(dt) => dt
@@ -843,7 +858,7 @@ pub fn item_occurrences(
     let Some(master) = item.master() else {
         for c in item.overrides() {
             if let Some(w) = c.get("DTSTART").and_then(When::parse)
-                && let Some(o) = occ_of(c, item, ids, Item::rid_of(c), w.civil(), local)
+                && let Some(o) = occ_of(c, item, ids, item.rid_of(c), w.civil(), local)
                 && overlaps(&o, from, to)
             {
                 out.push(o);
@@ -871,11 +886,7 @@ pub fn item_occurrences(
         .checked_sub(SignedDuration::from_secs(dur))
         .unwrap_or(midnight(from));
     let hi = midnight(plus_days(to, 2));
-    let overridden: Vec<DateTime> = item
-        .overrides()
-        .filter_map(|c| c.get("RECURRENCE-ID").and_then(When::parse))
-        .map(|w| in_zone(&w, &tz))
-        .collect();
+    let overridden: Vec<DateTime> = item.overrides().filter_map(|c| rid_in(c, &tz)).collect();
     let recurring = !rules.is_empty() || !rdates.is_empty();
     let set = Set {
         start: start.civil(),
@@ -896,7 +907,7 @@ pub fn item_occurrences(
     }
     for c in item.overrides() {
         if let Some(w) = c.get("DTSTART").and_then(When::parse)
-            && let Some(o) = occ_of(c, item, ids, Item::rid_of(c), w.civil(), local)
+            && let Some(o) = occ_of(c, item, ids, item.rid_of(c), w.civil(), local)
             && overlaps(&o, from, to)
         {
             out.push(o);
