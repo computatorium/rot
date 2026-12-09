@@ -146,11 +146,13 @@ pub fn unread() -> Result<Vec<Item>> {
     let log = std::fs::read_to_string(PACMAN_LOG)
         .with_context(|| format!("reading {PACMAN_LOG}"))
         .unwrap_or_default();
-    let since = last_upgrade(&log).unwrap_or(i64::MIN);
-    Ok(fetch()?
-        .into_iter()
-        .filter(|i| i.published > since)
-        .collect())
+    Ok(filter_unread(fetch()?, &log))
+}
+
+/// The items published after the last full upgrade in `log`.
+pub fn filter_unread(items: Vec<Item>, log: &str) -> Vec<Item> {
+    let since = last_upgrade(log).unwrap_or(i64::MIN);
+    items.into_iter().filter(|i| i.published > since).collect()
 }
 
 #[cfg(test)]
@@ -187,5 +189,9 @@ mod tests {
                    [2025-11-02T10:00:00+0000] [PACMAN] Running 'pacman -S htop'\n";
         let since = last_upgrade(log).unwrap();
         assert!(v[0].published > since);
+        assert_eq!(filter_unread(v.clone(), log).len(), 1);
+        let upgraded =
+            format!("{log}[2025-12-01T10:00:00+0000] [PACMAN] starting full system upgrade\n");
+        assert!(filter_unread(v, &upgraded).is_empty());
     }
 }

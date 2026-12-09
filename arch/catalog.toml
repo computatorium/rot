@@ -562,7 +562,7 @@ name = "Rot"
 display = "wayland"
 session = "rot"
 login = "greetd"
-rot = ["rot-wm", "rot-defaults", "rot-launch", "rot-settings", "rot-monitor", "rot-explorer", "rot-shell"]
+rot = ["rot-wm", "rot-defaults", "rot-launch", "rot-settings", "rot-monitor", "rot-software", "rot-explorer", "rot-shell"]
 packages = ["xorg-xwayland", "foot", "swaylock", "grim", "slurp", "wl-clipboard", "xdg-desktop-portal-wlr", "adwaita-cursors"]
 
 [[desktop]]

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Software
+GenericName=Package Manager
+Comment=Install, remove and update software
+Exec=rot-software
+Icon=system-software-install
+Terminal=false
+Categories=System;PackageManager;
+Keywords=packages;pacman;install;update;aur;apps;
+StartupNotify=false

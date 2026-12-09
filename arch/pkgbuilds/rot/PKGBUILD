@@ -9,12 +9,13 @@
 #   rot-launch    application launcher (rot-ui), dmenu mode
 #   rot-settings  system-wide settings (rot-ui)
 #   rot-monitor   processes, resources, services, logs (rot-ui)
+#   rot-software  install, remove and update packages (rot-ui)
 #   rot-explorer  file manager (rot-ui)
 #   rot-shell     bar and notification daemon (replaces waybar + mako)
 # Local builds: ci/rot-dev.py packages (uses `git archive`, same PKGBUILD).
 
 pkgbase=rot
-pkgname=(rot-keyring rot-cli rot-data rot-branding rot-defaults rot-wm rot-install rot-launch rot-settings rot-monitor rot-explorer rot-shell)
+pkgname=(rot-keyring rot-cli rot-data rot-branding rot-defaults rot-wm rot-install rot-launch rot-settings rot-monitor rot-software rot-explorer rot-shell)
 pkgver=0.1.0
 pkgrel=1
 pkgdesc='Rot, an Arch Linux derivative'
@@ -35,7 +36,7 @@ prepare() {
 build() {
   cd "$pkgbase-$pkgver"
   export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
-  cargo build --frozen --release -p rot -p rot-wm -p rot-install-app -p rot-launch -p rot-settings -p rot-monitor -p rot-explorer -p rot-shell
+  cargo build --frozen --release -p rot -p rot-wm -p rot-install-app -p rot-launch -p rot-settings -p rot-monitor -p rot-software -p rot-explorer -p rot-shell
   mkdir -p completions
   for sh in bash zsh fish; do
     target/release/rot completions "$sh" > "completions/rot.$sh"
@@ -47,7 +48,7 @@ check() {
   cd "$pkgbase-$pkgver"
   export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
   cargo test --frozen --release -p rot-core -p rot-theme -p rot-wm -p rot-layout -p rot-storage -p rot-install \
-    -p rot-text -p rot-ui -p rot-desktop -p rot-launch -p rot-settings -p rot-monitor -p rot-explorer -p rot-shell
+    -p rot-text -p rot-ui -p rot-desktop -p rot-launch -p rot-settings -p rot-monitor -p rot-software -p rot-explorer -p rot-shell
   ROT_DATA_DIR="$PWD/target/checkdata" target/release/rot catalog check arch/catalog.toml
 }
 
@@ -175,6 +176,20 @@ package_rot-monitor() {
   cd "$pkgbase-$pkgver"
   install -Dm755 target/release/rot-monitor -t "$pkgdir/usr/bin"
   install -Dm644 apps/rot-monitor/data/monitor.toml -t "$pkgdir/usr/share/rot"
+}
+
+package_rot-software() {
+  pkgdesc='Rot Software: install, remove and update packages (pacman, AUR through paru)'
+  # pacman-contrib: checkupdates; polkit: pkexec runs the confirmed pacman
+  # transaction; curl: Arch news (also a pacman dependency).
+  depends=(gcc-libs glibc fontconfig libxkbcommon rot-data inter-font rot-cli pacman pacman-contrib polkit curl)
+  optdepends=('foot: terminal for AUR installs (paru)'
+              'paru: install AUR packages with PKGBUILD review'
+              'xdg-utils: open Arch news in the browser'
+              'orca: screen reader (rot-software exports AT-SPI via AccessKit)')
+  cd "$pkgbase-$pkgver"
+  install -Dm755 target/release/rot-software -t "$pkgdir/usr/bin"
+  install -Dm644 apps/rot-software/data/org.rot.Software.desktop -t "$pkgdir/usr/share/applications"
 }
 
 package_rot-explorer() {

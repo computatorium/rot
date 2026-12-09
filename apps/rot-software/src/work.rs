@@ -1,0 +1,170 @@
+//! Background work. Every command runs on a short-lived worker thread and
+//! reports through rot-ui's `Waker`; the UI thread never blocks.
+
+use std::collections::BTreeSet;
+
+use rot_core::news;
+use rot_core::pacman::{self, Package, Transaction, Update};
+use rot_sys::cancel::CancelToken;
+use rot_sys::process::Cmd;
+use rot_ui::Waker;
+
+use crate::model::{self, Change, Fields};
+
+pub const LOCK_TEXT: &str = "The package database is locked (/var/lib/pacman/db.lck): another \
+package manager is running. Wait for it to finish; if none is running, remove the stale lock \
+with `sudo rm /var/lib/pacman/db.lck`.";
+
+/// Results of workers, delivered as app messages.
+pub enum Msg {
+    Inventory(Result<(BTreeSet<String>, BTreeSet<String>), String>),
+    Search(String, Result<Vec<Package>, String>),
+    Installed(bool, Result<Vec<Fields>, String>),
+    Updates(Result<Vec<Update>, String>),
+    News(Result<Vec<news::Item>, String>),
+    Details(String, Result<Fields, String>),
+    Preview(u64, Result<Vec<Change>, String>),
+    Line(String),
+    TxnDone(Result<(), String>),
+    Terminal(String, Result<(), String>),
+}
+
+fn go(w: &Waker, f: impl FnOnce() -> Msg + Send + 'static) {
+    let w = w.clone();
+    std::thread::spawn(move || {
+        w.send(f());
+    });
+}
+
+fn text<T>(r: anyhow::Result<T>) -> Result<T, String> {
+    r.map_err(|e| format!("{e:#}"))
+}
+
+pub fn inventory(w: &Waker) {
+    go(w, || {
+        Msg::Inventory(text(
+            pacman::installed().and_then(|i| Ok((i, pacman::foreign()?))),
+        ))
+    });
+}
+
+pub fn search(w: &Waker, q: String) {
+    go(w, move || {
+        let terms: Vec<String> = q.split_whitespace().map(String::from).collect();
+        Msg::Search(q, text(pacman::search(&terms)))
+    });
+}
+
+pub fn installed(w: &Waker, orphans: bool) {
+    go(w, move || {
+        Msg::Installed(
+            orphans,
+            text(pacman::installed_info(orphans).map(|t| model::parse_info(&t))),
+        )
+    });
+}
+
+pub fn check_updates(w: &Waker) {
+    go(w, || Msg::Updates(text(pacman::pending_updates())));
+}
+
+pub fn fetch_news(w: &Waker) {
+    go(w, || Msg::News(text(news::unread())));
+}
+
+pub fn details(w: &Waker, name: String) {
+    go(w, move || {
+        let r = pacman::info(&name).map(|t| model::parse_info(&t).into_iter().next());
+        let r = match r {
+            Ok(Some(f)) => Ok(f),
+            Ok(None) => Err(format!("no information for {name}")),
+            Err(e) => Err(format!("{e:#}")),
+        };
+        Msg::Details(name, r)
+    });
+}
+
+/// The unprivileged preview of `t`.
+pub fn preview(w: &Waker, id: u64, t: Transaction, installed: BTreeSet<String>) {
+    go(w, move || {
+        let r = (|| -> Result<Vec<Change>, String> {
+            let out = t.preview().map_err(|e| {
+                let s = format!("{e:#}");
+                if pacman::lock_error(&s) {
+                    LOCK_TEXT.to_string()
+                } else {
+                    s
+                }
+            })?;
+            let rows = model::parse_preview(&out, matches!(t, Transaction::Remove(_)), &installed);
+            if matches!(t, Transaction::Upgrade { .. }) {
+                // A fresh private sync copy: what -Syu will really fetch.
+                let fresh = pacman::pending_updates().map_err(|e| format!("{e:#}"))?;
+                return Ok(model::merge_upgrades(rows, &fresh));
+            }
+            Ok(rows)
+        })();
+        Msg::Preview(id, r)
+    });
+}
+
+/// The confirmed transaction through pkexec; pacman's output streams into
+/// the log pane line by line.
+pub fn run_transaction(w: &Waker, t: Transaction) {
+    let wl = w.clone();
+    go(w, move || {
+        let r = (|| -> Result<(), String> {
+            let argv = model::privileged_argv(&t).map_err(|e| format!("{e:#}"))?;
+            let f = Cmd::tool(&argv[0])
+                .map_err(|e| format!("{e:#}"))?
+                .args(&argv[1..])
+                .env("LC_ALL", "C")
+                .stream(&CancelToken::new(), |_, l| {
+                    wl.send(Msg::Line(l.to_string()));
+                })
+                .map_err(|e| format!("{e:#}"))?;
+            if f.success() {
+                return Ok(());
+            }
+            let err = f.stderr_str();
+            Err(match f.status.code() {
+                _ if pacman::lock_error(&err) => LOCK_TEXT.to_string(),
+                Some(126) | Some(127) => {
+                    "Authorization was cancelled or refused; nothing was changed.".to_string()
+                }
+                _ => f.describe_failure("pacman"),
+            })
+        })();
+        Msg::TxnDone(r)
+    });
+}
+
+/// A command in its own terminal window (`foot -e paru -S ...`).
+pub fn terminal(w: &Waker, what: String, argv: Vec<String>) {
+    go(w, move || {
+        let r = (|| -> Result<(), String> {
+            let f = Cmd::tool(&argv[0])
+                .map_err(|e| format!("{e:#}"))?
+                .args(&argv[1..])
+                .capture(&CancelToken::new())
+                .map_err(|e| format!("{e:#}"))?;
+            if f.success() {
+                Ok(())
+            } else {
+                Err(f.describe_failure(&argv[0]))
+            }
+        })();
+        Msg::Terminal(what, r)
+    });
+}
+
+/// Open a news link in the default browser.
+pub fn open_url(link: String) {
+    std::thread::spawn(move || {
+        if link.starts_with("https://")
+            && let Ok(c) = Cmd::tool("xdg-open")
+        {
+            let _ = c.arg(&link).capture(&CancelToken::new());
+        }
+    });
+}
