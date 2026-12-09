@@ -1,8 +1,6 @@
 use crate::widget::{Constraint, MeasureCx, Measured};
 use std::time::{Duration, Instant};
 
-use rot_text::TextLayout;
-
 use crate::layout::Layout;
 use crate::popup::{KeyAction, PopupContent, PopupResult, PopupSpec};
 use crate::ui::Ui;
@@ -141,7 +139,6 @@ pub struct ComboBox {
     selected: Option<usize>,
     open: bool,
     dismissed: Option<Instant>,
-    cache: Option<(String, f32, TextLayout)>,
 }
 
 /// A click right after the popup went away is the click that dismissed it.
@@ -159,7 +156,6 @@ impl ComboBox {
             selected,
             open: false,
             dismissed: None,
-            cache: None,
         }
     }
     pub fn value(&self) -> Option<usize> {
@@ -175,7 +171,6 @@ impl ComboBox {
             return false;
         }
         self.selected = i;
-        self.cache = None;
         true
     }
     /// Replace the entries (the selection is kept if still in range); true
@@ -187,14 +182,12 @@ impl ComboBox {
         }
         self.items = items;
         self.selected = self.selected.filter(|i| *i < self.items.len());
-        self.cache = None;
         true
     }
 
     fn choose(&mut self, cx: &mut Cx<'_>, i: usize) {
         if self.selected != Some(i) && i < self.items.len() {
             self.selected = Some(i);
-            self.cache = None;
             cx.emit(Event::SelectionChanged(cx.id, i));
         }
         cx.repaint();
@@ -247,19 +240,20 @@ impl Widget for ComboBox {
             cx.painter.fill(cx.px, bg);
         }
         let inner = control_frame(cx, &look, cx.px, self.open);
-        let text = self.value_text().unwrap_or("").to_string();
-        let st = cx.theme.text_style(&look);
-        let l = super::keyed_layout(&mut self.cache, &text, s, || {
-            cx.text.layout(&text, st, None, s)
-        });
+        let l = cx.text.layout_cached(
+            self.value_text().unwrap_or(""),
+            cx.theme.text_style(&look),
+            None,
+            s,
+        );
         let arrow_w = crate::geom::px(cx.theme.metrics.control_h * 0.5, s);
         let (tx, ty) =
-            super::baseline_origin(cx.bounds, inner, crate::geom::px(look.pad_x, s), l, s);
+            super::baseline_origin(cx.bounds, inner, crate::geom::px(look.pad_x, s), &l, s);
         let clip = cx.painter.clip();
         let mut text_clip = clip.intersect(&inner);
         text_clip.x1 = text_clip.x1.min(inner.x1 - arrow_w);
         cx.painter.set_clip(text_clip);
-        cx.painter.text(cx.text, l, tx, ty, look.fg);
+        cx.painter.text(cx.text, &l, tx, ty, look.fg);
         cx.painter.set_clip(clip);
         // The arrow.
         let ah = arrow_w / 2;
@@ -342,10 +336,6 @@ impl Widget for ComboBox {
 
     fn focusable(&self) -> bool {
         true
-    }
-
-    fn invalidate(&mut self) {
-        self.cache = None;
     }
 
     fn access(&self) -> Access {

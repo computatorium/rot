@@ -185,7 +185,7 @@ impl Widget for LevelMeter {
         if self.show_value {
             let v = self.shown_value();
             let l = self.value_l.get(cx.text, cx.theme, &look, &v, s);
-            let tw = (l.width() * s).round() as i32;
+            let tw = crate::geom::px(l.width(), s);
             let (_, y) = text_origin(p, 0, l, s);
             cx.painter.text(cx.text, l, (p.x1 - tw) as f32, y, look.fg);
         }

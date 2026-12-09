@@ -124,6 +124,13 @@ pub fn px(v: impl Into<f64>, scale: impl Into<f64>) -> i32 {
     (v.into() * scale.into()).round() as i32
 }
 
+/// The physical pixel a logical *point* falls in (floor, in `f64`): pointer
+/// hit testing. Edges and sizes use [`px`]; a pointer is not an edge, it is
+/// inside the pixel whose area contains it.
+pub fn hit_px(v: impl Into<f64>, scale: impl Into<f64>) -> i32 {
+    (v.into() * scale.into()).floor() as i32
+}
+
 /// Snap logical bounds to physical pixels by rounding each edge. The result
 /// is never inverted (`x1 >= x0`, `y1 >= y0`).
 pub fn snap(b: Bounds, scale: f32) -> PxRect {

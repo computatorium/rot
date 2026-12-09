@@ -395,7 +395,7 @@ impl TextArea {
 
     fn press(&mut self, cx: &mut Cx<'_>, x: f32, y: f32, count: u8) -> bool {
         let s = cx.scale;
-        let (px, py) = ((x * s).round() as i32, (y * s).round() as i32);
+        let (px, py) = (crate::geom::hit_px(x, s), crate::geom::hit_px(y, s));
         if let Some((strip, t)) = self.vbar
             && px >= strip.x0
         {
@@ -471,7 +471,7 @@ impl TextArea {
         match self.drag {
             Drag::VBar(grab) => {
                 if let Some((strip, t)) = self.vbar {
-                    let at = (y * s).round() as i32 - strip.y0 - grab;
+                    let at = crate::geom::hit_px(y, s) - strip.y0 - grab;
                     let o = scrollbar::offset_at(strip.h(), t.len, at, self.max_offset());
                     self.set_offset_est(o);
                 }
@@ -479,7 +479,7 @@ impl TextArea {
             }
             Drag::HBar(grab) => {
                 if let Some((strip, t)) = self.hbar {
-                    let at = (x * s).round() as i32 - strip.x0 - grab;
+                    let at = crate::geom::hit_px(x, s) - strip.x0 - grab;
                     let o = scrollbar::offset_at(strip.w(), t.len, at, self.max_scroll_x());
                     self.scroll_x = o;
                 }

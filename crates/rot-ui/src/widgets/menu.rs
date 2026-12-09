@@ -688,7 +688,7 @@ impl Widget for MenuPanel {
                 rp.x1 - pad
             };
             if let Some(at) = at {
-                let aw = (at.width() * s).round() as i32;
+                let aw = crate::geom::px(at.width(), s);
                 let (_, ay) = text_origin(rp, 0, at, s);
                 let c = if it.enabled { muted } else { look.muted };
                 cx.painter.text(cx.text, at, (right - aw) as f32, ay, c);

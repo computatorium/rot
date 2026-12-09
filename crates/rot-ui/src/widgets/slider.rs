@@ -1,5 +1,4 @@
 use crate::widget::{Constraint, MeasureCx, Measured};
-use rot_text::TextLayout;
 
 use crate::geom::{PxRect, px, snap};
 use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Input, Key, PaintCx, Role, Widget};
@@ -67,7 +66,6 @@ pub struct Slider {
     marks: Vec<f64>,
     /// Distance from the thumb centre to the grab point while dragging.
     drag: Option<i32>,
-    label: Option<(String, f32, TextLayout)>,
     /// Width reserved for the value label (logical px).
     label_w: f32,
 }
@@ -86,7 +84,6 @@ impl Slider {
             show_value: true,
             marks: Vec::new(),
             drag: None,
-            label: None,
             label_w: 0.0,
         }
     }
@@ -281,15 +278,14 @@ impl Widget for Slider {
         }
         if self.show_value {
             let text = self.fmt(self.value);
-            let st = cx.theme.text_style(&look);
-            let l = super::keyed_layout(&mut self.label, &text, s, || {
-                cx.text.layout(&text, st, None, s)
-            });
+            let l = cx
+                .text
+                .layout_cached(&text, cx.theme.text_style(&look), None, s);
             let full = snap(cx.bounds, s);
-            let w = (l.width() * s).round() as i32;
-            let (_, y) = text_origin(full, 0, l, s);
+            let w = crate::geom::px(l.width(), s);
+            let (_, y) = text_origin(full, 0, &l, s);
             cx.painter
-                .text(cx.text, l, (full.x1 - w) as f32, y, look.fg);
+                .text(cx.text, &l, (full.x1 - w) as f32, y, look.fg);
         }
     }
 
@@ -369,10 +365,6 @@ impl Widget for Slider {
 
     fn focusable(&self) -> bool {
         true
-    }
-
-    fn invalidate(&mut self) {
-        self.label = None;
     }
 
     fn access(&self) -> Access {

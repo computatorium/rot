@@ -5,7 +5,6 @@ use crate::geom::{PxRect, px};
 use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Input, Key, PaintCx, Role, Widget};
 
 use super::checkbox::box_size;
-use super::text_origin;
 
 /// On/off switch with a label: a sunken track with a raised square thumb;
 /// "on" fills the track in the selection colour (inversion) and puts the
@@ -60,7 +59,11 @@ impl Widget for Switch {
         let look = cx.look(&cx.theme.checkbox);
         let tw = self.cache.as_ref().map_or(0.0, |l| l.width().ceil());
         let m = &cx.theme.metrics;
-        Measured::from((track_size(m.control_h).0 + look.pad_x + tw, m.control_h))
+        let b = match self.cache.as_ref() {
+            Some(l) => super::centred_baseline(m.control_h, l),
+            None => 0.0,
+        };
+        Measured::from((track_size(m.control_h).0 + look.pad_x + tw, m.control_h)).with_baseline(b)
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {
@@ -108,7 +111,7 @@ impl Widget for Switch {
         let Some(l) = self.cache.as_ref() else {
             return;
         };
-        let (x, y) = text_origin(cx.px, tw + px(look.pad_x, s), l, s);
+        let (x, y) = super::baseline_origin(cx.bounds, cx.px, tw + px(look.pad_x, s), l, s);
         cx.painter.text(cx.text, l, x, y, look.fg);
     }
 

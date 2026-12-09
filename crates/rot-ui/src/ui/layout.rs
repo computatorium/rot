@@ -159,11 +159,11 @@ impl<'a> LayoutTree<'a> {
     /// itself was restyled (its arrangement or widget may have changed what
     /// it asks of them), else the ones marked. Then descend.
     fn sync_children(&mut self, id: usize, restyled: bool) {
-        let children = match slot_node(self.slots, id) {
-            Some(n) => n.children.clone(),
-            None => return,
-        };
-        for (i, c) in children.iter().enumerate() {
+        // Indexed, not cloned: restyling never changes a child list.
+        for i in 0.. {
+            let Some(c) = slot_node(self.slots, id).and_then(|n| n.children.get(i).copied()) else {
+                break;
+            };
             let ci = c.index as usize;
             let Some(cn) = slot_node(self.slots, ci) else {
                 continue;
@@ -544,11 +544,15 @@ impl Ui {
     /// ([`Change::Layout`]): its chrome and style are rebuilt, its
     /// children's styles are reconsidered, caches along the path cleared.
     pub(super) fn relayout(&mut self, id: WidgetId) {
-        let Some(n) = self.node(id) else { return };
-        let children = n.children.clone();
+        if self.node(id).is_none() {
+            return;
+        }
         self.invalidate(id);
         self.mark(id, Dirty::STYLE);
-        for c in children {
+        for i in 0.. {
+            let Some(c) = self.node(id).and_then(|n| n.children.get(i).copied()) else {
+                break;
+            };
             self.mark(c, Dirty::STYLE);
         }
     }
@@ -721,7 +725,6 @@ impl Ui {
                 damage = Some((new, new));
             }
         }
-        let children = n.children.clone();
         let lost = !shown && (old != new || moved);
         if toggled && let Some(p) = parent_id {
             // Its parent's child list changed; a node that comes back
@@ -747,7 +750,11 @@ impl Ui {
                 self.hover = None;
             }
         }
-        for c in children {
+        // Indexed, not cloned: placing never changes a child list.
+        for i in 0.. {
+            let Some(c) = self.node(id).and_then(|n| n.children.get(i).copied()) else {
+                break;
+            };
             let frame = Frame {
                 origin: child_origin,
                 shown,

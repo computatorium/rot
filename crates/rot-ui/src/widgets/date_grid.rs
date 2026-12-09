@@ -414,7 +414,7 @@ impl Widget for DateGrid {
             let l = cx
                 .text
                 .layout_cached(text, Self::face(cx.theme, &look, bold), None, s);
-            let tw = (l.width() * s).round() as i32;
+            let tw = crate::geom::px(l.width(), s);
             let x = match align {
                 -1 => area.x0 + pad,
                 1 => area.x1 - pad - tw,

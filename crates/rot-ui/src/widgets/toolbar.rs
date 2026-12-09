@@ -403,7 +403,7 @@ impl Widget for Toolbar {
                 }
                 Part::More => self.more_text.get(cx.text, cx.theme, &look, MORE, s),
             };
-            let tw = (l.width() * s).round() as i32;
+            let tw = crate::geom::px(l.width(), s);
             let (x, mut y) = text_origin(r, ((r.w() - tw) / 2).max(0), l, s);
             if down {
                 y += lw as f32;

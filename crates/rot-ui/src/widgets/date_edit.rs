@@ -17,7 +17,7 @@ use crate::widget::{
     Access, BUTTON_LEFT, CursorShape, Cx, Event, ImeState, Input, Key, PaintCx, Role, Widget,
 };
 
-use super::{DateGrid, TextInput, control_frame, text_origin};
+use super::{DateGrid, TextInput, baseline_origin, control_frame};
 
 // ---------------------------------------------------------------------
 // DateEdit
@@ -618,6 +618,7 @@ impl Widget for TimeEdit {
             .ceil();
         let h = cx.theme.metrics.control_h;
         Measured::from((w + 2.0 * look.pad_x + h * 0.3, h))
+            .with_baseline(super::control_baseline(cx, &look, h))
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {
@@ -631,7 +632,7 @@ impl Widget for TimeEdit {
         let Some((_, _, l)) = &self.layout else {
             return;
         };
-        let (tx, ty) = text_origin(inner, px(look.pad_x, s), l, s);
+        let (tx, ty) = baseline_origin(cx.bounds, inner, px(look.pad_x, s), l, s);
         self.origin = tx / s;
         let clip = cx.painter.clip();
         cx.painter.set_clip(clip.intersect(&inner));

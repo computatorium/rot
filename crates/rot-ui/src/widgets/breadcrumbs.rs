@@ -176,7 +176,7 @@ impl Widget for Breadcrumbs {
                 Part::More => self.more_l.get(cx.text, cx.theme, &look, MORE, s),
                 Part::Sep => self.sep_l.get(cx.text, cx.theme, &look, SEP, s),
             };
-            let tw = (l.width() * s).round() as i32;
+            let tw = crate::geom::px(l.width(), s);
             let (x, mut y) = text_origin(r, ((r.w() - tw) / 2).max(0), l, s);
             if down {
                 y += lw as f32;

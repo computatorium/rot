@@ -247,8 +247,8 @@ impl Ui {
 
     pub(super) fn hit(&self, x: f32, y: f32) -> Option<WidgetId> {
         let p = (
-            (x * self.scale).floor() as i32,
-            (y * self.scale).floor() as i32,
+            crate::geom::hit_px(x, self.scale),
+            crate::geom::hit_px(y, self.scale),
         );
         let inside = |n: &Node| {
             let r = n.px.intersect(&n.clip);
@@ -439,7 +439,10 @@ impl Ui {
             self.events.push_back(Event::Command(cmd));
             return;
         }
-        for id in self.global_keys.clone() {
+        for i in 0.. {
+            let Some(&id) = self.global_keys.get(i) else {
+                break;
+            };
             if !self.is_disabled(id) && self.call(id, |w, cx| w.global_key(cx, &k)) {
                 return;
             }
@@ -476,10 +479,9 @@ impl Ui {
     /// ([`Event::Pasted`]) otherwise.
     pub fn paste_data(&mut self, target: WidgetId, mime: String, data: Vec<u8>) {
         let ev = Input::PasteData { mime, data };
-        if !self.deliver(target, &ev) {
-            let Input::PasteData { mime, data } = ev else {
-                unreachable!()
-            };
+        if !self.deliver(target, &ev)
+            && let Input::PasteData { mime, data } = ev
+        {
             self.events.push_back(Event::Pasted(target, mime, data));
         }
     }

@@ -29,7 +29,7 @@ impl TextArea {
         self.apply_reveal(cx.text);
         self.shape_visible(cx.text);
         let g = self.g.clone();
-        let lh_px = (self.lh() * s).round() as i32;
+        let lh_px = crate::geom::px(self.lh(), s);
         let (vt, vb) = (g.px(g.view_top), g.px(g.view_top + g.view_h));
         let clip0 = cx.painter.clip().intersect(&cx.px);
         let text_px = PxRect::new(g.px(g.clip_x0), vt, g.px(g.clip_x1), vb).intersect(&clip0);
@@ -141,7 +141,7 @@ impl TextArea {
         };
         let s = cx.scale;
         let right = g.px(g.clip_x0 - g.pad);
-        let x = right - (num.width() * s).round() as i32;
+        let x = right - crate::geom::px(num.width(), s);
         let c = if current { look.fg } else { look.muted };
         cx.painter.text(cx.text, num, x as f32, y as f32, c);
     }

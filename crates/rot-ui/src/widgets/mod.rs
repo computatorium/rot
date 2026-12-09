@@ -250,7 +250,7 @@ pub(crate) fn bar_with_text(
 ) {
     cx.painter.fill(bar.intersect(&inner), fill);
     let Some(l) = text else { return };
-    let tw = (l.width() * cx.scale).round() as i32;
+    let tw = crate::geom::px(l.width(), cx.scale);
     let (x, y) = text_origin(inner, ((inner.w() - tw) / 2).max(0), l, cx.scale);
     let clip = cx.painter.clip();
     cx.painter.set_clip(clip.intersect(&inner));
@@ -261,21 +261,6 @@ pub(crate) fn bar_with_text(
         cx.painter.text(cx.text, l, x, y, on_fill);
     }
     cx.painter.set_clip(clip);
-}
-
-/// The layout cached in `slot` if it is for `text` at scale `s`, else a
-/// fresh one from `make` (kept for the next call).
-pub(crate) fn keyed_layout<'c>(
-    slot: &'c mut Option<(String, f32, TextLayout)>,
-    text: &str,
-    s: f32,
-    make: impl FnOnce() -> TextLayout,
-) -> &'c TextLayout {
-    let fresh = match slot.take() {
-        Some(c) if c.0 == text && c.1 == s => c,
-        _ => (text.to_string(), s, make()),
-    };
-    &slot.insert(fresh).2
 }
 
 /// A cached single-line text layout, rebuilt when the text or scale

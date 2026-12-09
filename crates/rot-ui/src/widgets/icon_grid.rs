@@ -457,7 +457,7 @@ impl<M: TableModel> Widget for IconGrid<M> {
                 if let Some(grab) = self.bar_grab
                     && let Some((strip, t)) = self.bar
                 {
-                    let at = (y * s).floor() as i32 - strip.y0 - grab;
+                    let at = crate::geom::hit_px(*y, s) - strip.y0 - grab;
                     self.offset = scrollbar::offset_at(strip.h(), t.len, at, self.max_offset());
                     cx.repaint();
                     return true;
@@ -487,7 +487,7 @@ impl<M: TableModel> Widget for IconGrid<M> {
                 count,
             } => {
                 cx.request_focus();
-                let (px_, py) = ((x * s).floor() as i32, (y * s).floor() as i32);
+                let (px_, py) = (crate::geom::hit_px(*x, s), crate::geom::hit_px(*y, s));
                 if *button == BUTTON_LEFT
                     && let Some((strip, t)) = self.bar
                     && px_ >= strip.x0

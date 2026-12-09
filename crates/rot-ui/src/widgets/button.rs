@@ -76,7 +76,7 @@ impl Widget for Button {
         let Some(l) = self.cache.as_ref() else {
             return;
         };
-        let tw = (l.width() * cx.scale).round() as i32;
+        let tw = crate::geom::px(l.width(), cx.scale);
         let pad = ((cx.px.w() - tw) / 2).max(0);
         let (x, mut y) = baseline_origin(cx.bounds, cx.px, pad, l, cx.scale);
         if pressed {

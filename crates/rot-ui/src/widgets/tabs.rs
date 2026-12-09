@@ -636,7 +636,7 @@ fn paint_mark(
     if hot {
         cx.painter.frame(r, bw, fg);
     }
-    let tw = (l.width() * cx.scale).round() as i32;
+    let tw = crate::geom::px(l.width(), cx.scale);
     let (x, y) = text_origin(r, ((r.w() - tw) / 2).max(0), l, cx.scale);
     cx.painter.text(cx.text, l, x, y, fg);
 }

@@ -5,7 +5,7 @@ use crate::geom::{Bounds, PxRect, px, snap};
 use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Input, Key, PaintCx, Role, Widget};
 
 use super::checkbox::box_size;
-use super::{control_frame_ring, text_origin};
+use super::{baseline_origin, control_frame_ring};
 
 /// A group of mutually exclusive options drawn as a column (or row) of
 /// sunken boxes, the chosen one filled. One tab stop: arrows move the
@@ -104,7 +104,11 @@ impl Widget for RadioGroup {
                 h = y;
             }
         }
-        Measured::from((w, h))
+        let m = Measured::from((w, h));
+        match self.text.first() {
+            Some(l) => m.with_baseline(super::centred_baseline(cx.theme.metrics.control_h, l)),
+            None => m,
+        }
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {
@@ -116,7 +120,8 @@ impl Widget for RadioGroup {
         let bw = cx.line(m.bevel);
         let ring = cx.focused && cx.window_focused;
         for (i, r) in self.rects.iter().enumerate() {
-            let rp = snap(r.translate(cx.bounds.x0, cx.bounds.y0), s);
+            let rb = r.translate(cx.bounds.x0, cx.bounds.y0);
+            let rp = snap(rb, s);
             let y0 = rp.y0 + (rp.h() - bs) / 2;
             let bx = PxRect::new(rp.x0, y0, rp.x0 + bs, y0 + bs);
             let bg = if self.hover == Some(i) {
@@ -135,7 +140,7 @@ impl Widget for RadioGroup {
                 cx.painter.fill(inner.inset(q), look.fg);
             }
             let l = &self.text[i];
-            let (x, y) = text_origin(rp, bs + px(look.pad_x, s), l, s);
+            let (x, y) = baseline_origin(rb, rp, bs + px(look.pad_x, s), l, s);
             cx.painter.text(cx.text, l, x, y, look.fg);
         }
     }

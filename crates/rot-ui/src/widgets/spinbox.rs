@@ -1,4 +1,6 @@
 use crate::widget::{Constraint, MeasureCx, Measured};
+use std::rc::Rc;
+
 use rot_text::{Motion, TextLayout};
 
 use crate::edit::{Step, TextEdit};
@@ -7,7 +9,7 @@ use crate::widget::{
     Access, BUTTON_LEFT, CursorShape, Cx, Event, Input, Key, PaintCx, Role, Widget,
 };
 
-use super::{control_frame, text_origin};
+use super::{baseline_origin, control_frame};
 
 /// The numeric rules of a spin box, without any UI.
 #[derive(Clone, Debug, PartialEq)]
@@ -96,7 +98,7 @@ pub struct SpinBox {
     model: SpinModel,
     edit: TextEdit,
     editing: bool,
-    layout: Option<(String, f32, TextLayout)>,
+    layout: Option<Rc<TextLayout>>,
     /// Text origin of the last paint (logical).
     origin: f32,
     suffix: String,
@@ -195,7 +197,8 @@ impl SpinBox {
 impl Widget for SpinBox {
     fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
         let h = cx.theme.metrics.control_h;
-        Measured::from((h * 3.5, h))
+        let look = cx.look(&cx.theme.input);
+        Measured::from((h * 3.5, h)).with_baseline(super::control_baseline(cx, &look, h))
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {
@@ -236,13 +239,14 @@ impl Widget for SpinBox {
         }
         // Text.
         let text = self.shown();
-        let st = cx.theme.text_style(&look);
-        let l = super::keyed_layout(&mut self.layout, &text, s, || {
-            cx.text.layout(&text, st, None, s)
-        });
+        let l = cx
+            .text
+            .layout_cached(&text, cx.theme.text_style(&look), None, s);
+        self.layout = Some(Rc::clone(&l));
+        let l = &*l;
         let area = PxRect::new(inner.x0, inner.y0, up.x0, inner.y1);
         let pad = px(look.pad_x, s);
-        let (tx, ty) = text_origin(area, pad, l, s);
+        let (tx, ty) = baseline_origin(cx.bounds, area, pad, l, s);
         self.origin = tx / s;
         let clip = cx.painter.clip();
         cx.painter.set_clip(clip.intersect(&area));
@@ -303,7 +307,7 @@ impl Widget for SpinBox {
                     self.bump(cx, 1.0);
                 } else if hit(down) {
                     self.bump(cx, -1.0);
-                } else if let Some((_, _, l)) = &self.layout {
+                } else if let Some(l) = &self.layout {
                     let i = l.hit(*x - self.origin, 0.0);
                     if self.editing {
                         self.edit.set_caret(i.min(self.edit.text().len()), false);
@@ -360,7 +364,7 @@ impl Widget for SpinBox {
                                         if key == Key::Left { r.start } else { r.end },
                                         false,
                                     );
-                                } else if let Some((_, _, l)) = &self.layout {
+                                } else if let Some(l) = &self.layout {
                                     let mo = if key == Key::Left {
                                         Motion::Left
                                     } else {

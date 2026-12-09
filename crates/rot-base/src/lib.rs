@@ -25,4 +25,4 @@ mod alloc;
 pub use alloc::CountingAlloc;
 pub use damage::{DAMAGE_CAPACITY, Damage};
 pub use lru::{Lru, LruStats};
-pub use units::{Bounds, PxRect, line_px, px, snap};
+pub use units::{Bounds, PxRect, hit_px, line_px, px, snap};

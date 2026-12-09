@@ -208,22 +208,16 @@ impl Ui {
     /// The scroll area whose bar is under a logical point.
     pub(super) fn scrollbar_at(&self, x: f32, y: f32) -> Option<WidgetId> {
         let (px_x, px_y) = (
-            (x * self.scale).floor() as i32,
-            (y * self.scale).floor() as i32,
+            crate::geom::hit_px(x, self.scale),
+            crate::geom::hit_px(y, self.scale),
         );
         let mut found = None;
-        for (i, s) in self.slots.iter().enumerate() {
-            if s.node.is_none() {
-                continue;
-            }
-            let id = WidgetId {
-                index: i as u32,
-                generation: s.generation,
-            };
-            if let Some(b) = self.scroll_bar(id) {
+        // The paint order lists every shown scroll area's bar, last on top.
+        for e in self.order.iter().filter(|e| e.kind == EntryKind::ScrollBar) {
+            if let Some(b) = self.scroll_bar(e.id) {
                 let r = b.strip.intersect(&b.clip);
                 if px_x >= r.x0 && px_x < r.x1 && px_y >= r.y0 && px_y < r.y1 {
-                    found = Some(id);
+                    found = Some(e.id);
                 }
             }
         }
@@ -246,7 +240,7 @@ impl Ui {
         let Some(bar) = self.scroll_bar(id) else {
             return false;
         };
-        let at = (y * self.scale).floor() as i32 - bar.strip.y0;
+        let at = crate::geom::hit_px(y, self.scale) - bar.strip.y0;
         match scrollbar::part(bar.thumb, at) {
             Part::Thumb => {
                 self.sb_drag = Some((id, at - bar.thumb.pos));
@@ -267,7 +261,7 @@ impl Ui {
             self.sb_drag = None;
             return;
         };
-        let at = (y * self.scale).floor() as i32 - bar.strip.y0 - grab;
+        let at = crate::geom::hit_px(y, self.scale) - bar.strip.y0 - grab;
         let o = scrollbar::offset_at(bar.strip.h(), bar.thumb.len, at, bar.max_offset);
         self.set_scroll(id, o);
     }

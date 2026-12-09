@@ -158,7 +158,7 @@ impl StatusBar {
     }
 
     fn on_cancel(&self, x: f32, y: f32, s: f32) -> bool {
-        let (x, y) = ((x * s).floor() as i32, (y * s).floor() as i32);
+        let (x, y) = (crate::geom::hit_px(x, s), crate::geom::hit_px(y, s));
         self.cancel
             .is_some_and(|r| x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1)
     }
@@ -190,7 +190,7 @@ impl Widget for StatusBar {
         let mut x = row.x1 - pad;
         for i in (0..self.fields.len()).rev() {
             let l = self.field_l[i].get(cx.text, cx.theme, &look, &self.fields[i].1, s);
-            let w = (l.width() * s).round() as i32;
+            let w = crate::geom::px(l.width(), s);
             let (_, y) = text_origin(row, 0, l, s);
             cx.painter.text(cx.text, l, (x - w) as f32, y, look.fg);
             x -= w + sm;
@@ -206,7 +206,7 @@ impl Widget for StatusBar {
             let ch = row.h() - 2 * xs;
             if pr.cancellable {
                 let l = self.cancel_l.get(cx.text, cx.theme, &blook, CANCEL, s);
-                let w = (l.width() * s).round() as i32 + 2 * px(blook.pad_x, s);
+                let w = crate::geom::px(l.width(), s) + 2 * px(blook.pad_x, s);
                 let r = PxRect::new(x - w, row.y0 + xs, x, row.y0 + xs + ch);
                 let down = self.cancel_pressed && self.cancel_hover;
                 let bg = if down {
@@ -221,7 +221,7 @@ impl Widget for StatusBar {
                 }
                 control_frame_ring(cx, &blook, r, down, false);
                 let l = self.cancel_l.get(cx.text, cx.theme, &blook, CANCEL, s);
-                let tw = (l.width() * s).round() as i32;
+                let tw = crate::geom::px(l.width(), s);
                 let (tx, ty) = text_origin(r, (r.w() - tw) / 2, l, s);
                 cx.painter.text(cx.text, l, tx, ty, blook.fg);
                 self.cancel = Some(r);
@@ -237,7 +237,7 @@ impl Widget for StatusBar {
             x = bar.x0 - sm;
             if !pr.label.is_empty() {
                 let l = self.prog_l.get(cx.text, cx.theme, &look, &pr.label, s);
-                let w = (l.width() * s).round() as i32;
+                let w = crate::geom::px(l.width(), s);
                 let (_, y) = text_origin(row, 0, l, s);
                 cx.painter.text(cx.text, l, (x - w) as f32, y, look.fg);
                 x -= w + sm;
