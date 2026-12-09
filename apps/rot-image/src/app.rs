@@ -1925,12 +1925,12 @@ impl Viewer {
         if to == from {
             return;
         }
-        if to.exists() {
-            self.problem(ui, format!("Not renamed: {name} already exists."));
-            return;
-        }
-        if let Err(e) = std::fs::rename(&from, &to) {
-            self.problem(ui, format!("Not renamed: {e}."));
+        if let Err(e) = rot_sys::fsutil::rename_noreplace(&from, &to) {
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                self.problem(ui, format!("Not renamed: {name} already exists."));
+            } else {
+                self.problem(ui, format!("Not renamed: {e}."));
+            }
             return;
         }
         let was_current = self.shown.as_ref().is_some_and(|s| s.entry.path == from);
