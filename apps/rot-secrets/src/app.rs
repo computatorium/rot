@@ -1415,6 +1415,8 @@ fn attr_rows(rows: &[(String, String)]) -> TextRows {
 
 fn menu_bar() -> rot_ui::MenuBar {
     rot_ui::standard_menu_bar(MenuSpec {
+        zoom: false,
+        fullscreen: false,
         file: vec![
             MenuItem::new("&New item", "new_item"),
             MenuItem::new("New &keyring", "new_keyring"),
