@@ -77,6 +77,26 @@ pub fn parse_location(text: &str, cwd: &Path, home: &Path) -> Option<Loc> {
     Some(Loc::Dir(normalize(&p)))
 }
 
+fn props_title(paths: &[PathBuf]) -> String {
+    match paths {
+        [one] => format!(
+            "Properties: {}",
+            one.file_name().map_or_else(
+                || one.display().to_string(),
+                |n| n.to_string_lossy().into_owned()
+            )
+        ),
+        _ => "Properties".to_string(),
+    }
+}
+
+fn props_rows(paths: &[PathBuf], db: &MimeDb, totals: Option<&Totals>) -> Vec<(String, String)> {
+    match paths {
+        [one] => props::rows(one, db, totals),
+        many => props::rows_many(many, totals),
+    }
+}
+
 /// Where a rename to the typed `name` goes; `None` when the name is the one
 /// shown (a name that is not UTF-8 is shown lossily, and typing that back
 /// must not rename the file to the lossy spelling).
@@ -239,9 +259,11 @@ enum Msg {
         verb: &'static str,
         out: Outcome,
     },
-    Totals {
+    /// The Properties rows, built off the UI thread (they open files and
+    /// walk folders).
+    Props {
         token: u64,
-        totals: Totals,
+        rows: Vec<(String, String)>,
     },
     Note(String),
 }
@@ -295,7 +317,6 @@ enum Pending {
     EmptyTrash,
     Props {
         token: u64,
-        paths: Vec<PathBuf>,
         cancel: Arc<AtomicBool>,
         values: dialogs::Values,
     },
@@ -1658,20 +1679,31 @@ impl Explorer {
         let cancel = Arc::new(AtomicBool::new(false));
         self.next_id += 1;
         let token = self.next_id;
-        let (title, rows) = self.props_rows(&paths, None);
+        let title = props_title(&paths);
         let values = dialogs::Values::default();
-        let id = ui.open_dialog(dialogs::properties(&title, rows, &values));
+        let first = match self.waker {
+            Some(_) => vec![("Status".to_string(), "Reading…".to_string())],
+            None => props_rows(&paths, &self.db, None),
+        };
+        let id = ui.open_dialog(dialogs::properties(&title, first, &values));
         self.dialogs.push((
             id,
             Pending::Props {
                 token,
-                paths: paths.clone(),
                 cancel: cancel.clone(),
                 values,
             },
         ));
-        if needs_totals && let Some(w) = self.waker.clone() {
+        if let Some(w) = self.waker.clone() {
+            let db = self.db.clone();
             std::thread::spawn(move || {
+                let rows = props_rows(&paths, &db, None);
+                if cancel.load(Ordering::Relaxed) || !w.send(Msg::Props { token, rows }) {
+                    return;
+                }
+                if !needs_totals {
+                    return;
+                }
                 let mut t = Totals::default();
                 for p in &paths {
                     let one = crate::ops::totals(p, &|| cancel.load(Ordering::Relaxed));
@@ -1681,29 +1713,10 @@ impl Explorer {
                     t.unreadable += one.unreadable;
                 }
                 if !cancel.load(Ordering::Relaxed) {
-                    w.send(Msg::Totals { token, totals: t });
+                    let rows = props_rows(&paths, &db, Some(&t));
+                    w.send(Msg::Props { token, rows });
                 }
             });
-        }
-    }
-
-    fn props_rows(
-        &self,
-        paths: &[PathBuf],
-        totals: Option<&Totals>,
-    ) -> (String, Vec<(String, String)>) {
-        match paths {
-            [one] => (
-                format!(
-                    "Properties: {}",
-                    one.file_name().map_or_else(
-                        || one.display().to_string(),
-                        |n| n.to_string_lossy().into_owned()
-                    )
-                ),
-                props::rows(one, &self.db, totals),
-            ),
-            many => ("Properties".to_string(), props::rows_many(many, totals)),
         }
     }
 
@@ -2037,7 +2050,7 @@ impl Explorer {
         }
     }
 
-    fn totals_arrived(&mut self, ui: &mut Ui, token: u64, totals: Totals) {
+    fn props_arrived(&mut self, ui: &mut Ui, token: u64, rows: Vec<(String, String)>) {
         let Some(i) = self
             .dialogs
             .iter()
@@ -2045,10 +2058,9 @@ impl Explorer {
         else {
             return;
         };
-        let (id, Pending::Props { paths, values, .. }) = &self.dialogs[i] else {
+        let (id, Pending::Props { values, .. }) = &self.dialogs[i] else {
             return;
         };
-        let (_, rows) = self.props_rows(paths, Some(&totals));
         dialogs::update_properties(ui, *id, values, rows);
     }
 
@@ -2144,7 +2156,7 @@ impl App for Explorer {
                 }
             }
             Msg::Done { id, verb, out } => self.done(ui, id, verb, out),
-            Msg::Totals { token, totals } => self.totals_arrived(ui, token, totals),
+            Msg::Props { token, rows } => self.props_arrived(ui, token, rows),
             Msg::Note(n) => self.say(ui, n),
         }
     }

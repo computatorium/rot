@@ -159,9 +159,7 @@ impl MimeDb {
             return t;
         }
         let mut buf = [0u8; 1024];
-        let n = std::fs::File::open(path)
-            .and_then(|mut f| f.read(&mut buf))
-            .unwrap_or(0);
+        let n = sniff(path, &mut buf);
         if n > 0 && !buf[..n].contains(&0) && std::str::from_utf8(&buf[..n]).is_ok() {
             return self.intern("text/plain");
         }
@@ -193,6 +191,29 @@ impl MimeDb {
     }
 }
 
+/// Read the first bytes of a regular file. Anything else (a FIFO, a device,
+/// a socket) is never read: opening a FIFO would block, and a device can
+/// have side effects. The file is opened without blocking and without
+/// following a link (a link is resolved first), and the opened handle, not
+/// the path, is checked to be a regular file.
+fn sniff(path: &Path, buf: &mut [u8]) -> usize {
+    use std::os::unix::fs::OpenOptionsExt;
+    let Ok(real) = std::fs::canonicalize(path) else {
+        return 0;
+    };
+    let Ok(mut f) = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW | libc::O_NOCTTY)
+        .open(real)
+    else {
+        return 0;
+    };
+    if !f.metadata().is_ok_and(|m| m.is_file()) {
+        return 0;
+    }
+    f.read(buf).unwrap_or(0)
+}
+
 /// The untranslated `<comment>` of a shared-mime-info type file.
 fn comment(xml: &str) -> Option<String> {
     let start = xml.find("<comment>")? + "<comment>".len();
@@ -208,6 +229,26 @@ fn comment(xml: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sniffing_never_blocks_on_a_fifo_and_reads_regular_files() {
+        let dir = std::env::temp_dir().join(format!("rot-mime-fifo-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fifo = dir.join("pipe");
+        let c = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        let mut buf = [0u8; 16];
+        assert_eq!(sniff(&fifo, &mut buf), 0);
+        let db = MimeDb::from_globs("");
+        assert_eq!(&*db.type_of_path(&fifo, false), OCTET);
+        let f = dir.join("plain");
+        std::fs::write(&f, "hello").unwrap();
+        assert_eq!(sniff(&f, &mut buf), 5);
+        let l = dir.join("link");
+        std::os::unix::fs::symlink(&f, &l).unwrap();
+        assert_eq!(&*db.type_of_path(&l, false), "text/plain");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     const GLOBS: &str = "\
 # Generated
