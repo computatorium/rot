@@ -72,10 +72,12 @@ impl TableModel for Rows {
         self.0.len()
     }
     fn key(&self, r: usize) -> u64 {
-        key_of(&self.0[r].key)
+        self.0.get(r).map_or(0, |row| key_of(&row.key))
     }
     fn cell(&self, r: usize, c: usize) -> rot_ui::Cell<'_> {
-        let row = &self.0[r];
+        let Some(row) = self.0.get(r) else {
+            return rot_ui::Cell::text("");
+        };
         rot_ui::Cell::text(row.cells.get(c).map_or("", String::as_str)).tone(row.tone)
     }
 }
@@ -335,7 +337,8 @@ impl Software {
         let (pending, pending_problem) = load_pending();
         let v = view
             .and_then(|v| VIEWS.iter().position(|x| *x == v))
-            .map_or(View::Groups, |i| ALL[i]);
+            .and_then(|i| ALL.get(i).copied())
+            .unwrap_or(View::Groups);
         let mut s = Software {
             view: v,
             waker: None,
@@ -658,7 +661,7 @@ impl Software {
                 View::Groups if self.open_group.is_some() => "Enter checks or unchecks a package.",
                 View::Groups => "",
                 View::Search => "AUR packages are not searched here; open a group or use paru.",
-                View::Installed if self.inst[self.orphans as usize].is_none() => {
+                View::Installed if self.installed_loaded(self.orphans).is_none() => {
                     "Reading installed packages"
                 }
                 View::Installed if self.orphans => {
@@ -675,7 +678,7 @@ impl Software {
         }
         let Some(w) = self.waker.clone() else { return };
         match v {
-            View::Installed if self.inst[self.orphans as usize].is_none() => {
+            View::Installed if self.installed_loaded(self.orphans).is_none() => {
                 work::installed(&w, self.orphans);
             }
             View::Updates if self.news.is_none() => work::fetch_news(&w),
@@ -838,12 +841,17 @@ impl Software {
 
     // Installed
 
+    /// The installed (or orphan) listing once it has arrived.
+    fn installed_loaded(&self, orphans: bool) -> Option<&[Fields]> {
+        self.inst.get(usize::from(orphans))?.as_deref()
+    }
+
     fn installed_rows(&self, ui: &Ui) -> Vec<Row> {
         let f = ui
             .get(self.inst_page.filter)
             .map(|f| f.value().trim().to_lowercase())
             .unwrap_or_default();
-        let Some(blocks) = &self.inst[self.orphans as usize] else {
+        let Some(blocks) = self.installed_loaded(self.orphans) else {
             return Vec::new();
         };
         blocks
@@ -872,7 +880,7 @@ impl Software {
         let n = rows.len();
         set_rows(ui, self.inst_page.list, rows);
         ui.set_hidden(self.inst_page.remove_orphans, !self.orphans);
-        if self.inst[self.orphans as usize].is_some() && self.view == View::Installed {
+        if self.installed_loaded(self.orphans).is_some() && self.view == View::Installed {
             self.say(ui, rot_core::fmt::count(n, "package", "packages"));
         }
     }
@@ -1244,7 +1252,7 @@ pacman checks again and asks nothing more.",
                     self.foreign = f;
                     self.refresh_groups(ui);
                     if self.view == View::Installed
-                        && self.inst[self.orphans as usize].is_none()
+                        && self.installed_loaded(self.orphans).is_none()
                         && let Some(w) = self.waker.clone()
                     {
                         work::installed(&w, self.orphans);
@@ -1268,7 +1276,9 @@ pacman checks again and asks nothing more.",
             }
             Msg::Installed(orphans, r) => match r {
                 Ok(v) => {
-                    self.inst[orphans as usize] = Some(v);
+                    if let Some(slot) = self.inst.get_mut(usize::from(orphans)) {
+                        *slot = Some(v);
+                    }
                     if orphans == self.orphans {
                         self.refresh_installed(ui);
                     }
@@ -1562,8 +1572,9 @@ pacman checks again and asks nothing more.",
                 if let Some(v) = c
                     .strip_prefix("view.")
                     .and_then(|n| VIEWS.iter().position(|x| *x == n))
+                    .and_then(|i| ALL.get(i).copied())
                 {
-                    self.goto(ui, ALL[v]);
+                    self.goto(ui, v);
                 }
             }
         }

@@ -46,23 +46,24 @@ pub struct Change {
 pub fn parse_preview(out: &str, remove: bool, installed: &BTreeSet<String>) -> Vec<Change> {
     out.lines()
         .filter_map(|l| {
-            let p: Vec<&str> = l.split_whitespace().collect();
-            if p.len() != 4 {
+            let &[name, version, repo, size] =
+                l.split_whitespace().collect::<Vec<&str>>().as_slice()
+            else {
                 return None;
-            }
+            };
             let kind = if remove {
                 Kind::Remove
-            } else if installed.contains(p[0]) {
+            } else if installed.contains(name) {
                 Kind::Upgrade
             } else {
                 Kind::Install
             };
             Some(Change {
                 kind,
-                name: p[0].into(),
-                version: p[1].into(),
-                repo: p[2].into(),
-                size: p[3].parse().unwrap_or(0),
+                name: name.into(),
+                version: version.into(),
+                repo: repo.into(),
+                size: size.parse().unwrap_or(0),
             })
         })
         .collect()

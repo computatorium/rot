@@ -124,8 +124,7 @@ pub fn fill(td: &mut Data, o: &Order, collapsed: &HashSet<u64>, map: HashMap<u64
             let mut queue: Vec<u32> = f.roots.clone();
             let mut branches = Vec::new();
             let mut i = 0;
-            while i < queue.len() {
-                let p = queue[i];
+            while let Some(&p) = queue.get(i) {
                 i += 1;
                 if let Some(c) = f.children.get(&p).filter(|c| !c.is_empty()) {
                     let kids: Vec<TreeNode> = c.iter().map(|x| node(*x)).collect();

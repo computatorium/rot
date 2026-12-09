@@ -152,7 +152,7 @@ pub fn enter(app: &mut App) {
         }
     }
     app.disk.opts = opts;
-    let ok = |i: usize| app.disk.opts[i].choice.is_some();
+    let ok = |i: usize| app.disk.opts.get(i).is_some_and(|o| o.choice.is_some());
     let n = app.disk.opts.len();
     app.disk.menu.settle(n, ok);
 }
@@ -187,7 +187,7 @@ pub fn draw(app: &App, f: &mut Frame, area: Rect) {
 
 pub fn key(app: &mut App, k: KeyEvent) {
     let n = app.disk.opts.len();
-    let ok = |i: usize| !app.disk.opts[i].heading;
+    let ok = |i: usize| app.disk.opts.get(i).is_some_and(|o| !o.heading);
     if app.disk.menu.key(&k, n, ok) {
         return;
     }

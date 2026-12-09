@@ -143,7 +143,9 @@ fn check(s: &State) -> Result<(), String> {
 pub fn key(app: &mut App, k: KeyEvent) {
     let s = &mut app.user;
     let rows = s.rows();
-    let row = rows[s.row.min(rows.len() - 1)];
+    let Some(&row) = rows.get(s.row).or(rows.last()) else {
+        return;
+    };
     match (k.code, row) {
         (KeyCode::Esc, _) => app.go(-1),
         (KeyCode::Up | KeyCode::BackTab, _) => s.row = s.row.saturating_sub(1),

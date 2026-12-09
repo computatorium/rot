@@ -153,11 +153,11 @@ impl App {
     pub fn go(&mut self, delta: i32) {
         let o = self.order();
         let i = o.iter().position(|s| *s == self.screen).unwrap_or(0) as i32 + delta;
-        if i < 0 || i >= o.len() as i32 {
+        let Some(&next) = usize::try_from(i).ok().and_then(|i| o.get(i)) else {
             return;
-        }
+        };
         self.error = None;
-        self.screen = o[i as usize];
+        self.screen = next;
         match self.screen {
             Screen::Disk => disk::enter(self),
             Screen::Storage => storage::enter(self),

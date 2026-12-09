@@ -31,16 +31,39 @@ pub fn parse_stat(text: &str) -> Option<Stat<'_>> {
     }
     let comm = &text[open + 1..close];
     let rest: Vec<&str> = text[close + 1..].split_whitespace().collect();
-    if rest.len() < 20 {
+    let &[
+        state,
+        ppid,
+        _,
+        _,
+        _,
+        _,
+        _,
+        _,
+        _,
+        _,
+        _,
+        utime,
+        stime,
+        _,
+        _,
+        _,
+        _,
+        threads,
+        _,
+        start,
+        ..,
+    ] = rest.as_slice()
+    else {
         return None;
-    }
+    };
     Some(Stat {
         comm,
-        state: rest[0].chars().next()?,
-        ppid: rest[1].parse().ok()?,
-        ticks: rest[11].parse::<u64>().ok()? + rest[12].parse::<u64>().ok()?,
-        threads: rest[17].parse().ok()?,
-        start: rest[19].parse().ok()?,
+        state: state.chars().next()?,
+        ppid: ppid.parse().ok()?,
+        ticks: utime.parse::<u64>().ok()? + stime.parse::<u64>().ok()?,
+        threads: threads.parse().ok()?,
+        start: start.parse().ok()?,
     })
 }
 
@@ -94,11 +117,11 @@ pub fn parse_smaps_rollup(text: &str) -> Option<u64> {
 pub fn parse_passwd(text: &str) -> HashMap<u32, Arc<str>> {
     let mut m = HashMap::new();
     for line in text.lines() {
-        let f: Vec<&str> = line.split(':').collect();
-        if f.len() > 2
-            && let Ok(uid) = f[2].parse::<u32>()
+        let mut f = line.split(':');
+        if let (Some(name), Some(_), Some(uid)) = (f.next(), f.next(), f.next())
+            && let Ok(uid) = uid.parse::<u32>()
         {
-            m.entry(uid).or_insert_with(|| Arc::from(f[0]));
+            m.entry(uid).or_insert_with(|| Arc::from(name));
         }
     }
     m

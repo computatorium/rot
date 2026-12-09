@@ -116,9 +116,10 @@ pub fn run_transaction(w: &Waker, t: Transaction) {
     go(w, move || {
         let r = (|| -> Result<(), String> {
             let argv = model::privileged_argv(&t).map_err(|e| format!("{e:#}"))?;
-            let f = Cmd::tool(&argv[0])
+            let (prog, args) = argv.split_first().ok_or("Empty command.")?;
+            let f = Cmd::tool(prog)
                 .map_err(|e| format!("{e:#}"))?
-                .args(&argv[1..])
+                .args(args)
                 .env("LC_ALL", "C")
                 .stream(&CancelToken::new(), |_, l| {
                     wl.send(Msg::Line(l.to_string()));
@@ -144,15 +145,16 @@ pub fn run_transaction(w: &Waker, t: Transaction) {
 pub fn terminal(w: &Waker, what: String, argv: Vec<String>) {
     go(w, move || {
         let r = (|| -> Result<(), String> {
-            let f = Cmd::tool(&argv[0])
+            let (prog, args) = argv.split_first().ok_or("Empty command.")?;
+            let f = Cmd::tool(prog)
                 .map_err(|e| format!("{e:#}"))?
-                .args(&argv[1..])
+                .args(args)
                 .capture(&CancelToken::new())
                 .map_err(|e| format!("{e:#}"))?;
             if f.success() {
                 Ok(())
             } else {
-                Err(f.describe_failure(&argv[0]))
+                Err(f.describe_failure(prog))
             }
         })();
         Msg::Terminal(what, r)

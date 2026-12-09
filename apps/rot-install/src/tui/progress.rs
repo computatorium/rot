@@ -71,8 +71,17 @@ pub fn tick(app: &mut App) {
     loop {
         match rx.try_recv() {
             Ok(Progress::Event(v)) => {
-                let st = |k: &str| v[k].as_str().unwrap_or_default().to_string();
-                let (phase, index) = (st("phase"), v["index"].as_u64().unwrap_or(0));
+                let st = |k: &str| {
+                    v.get(k)
+                        .and_then(|x| x.as_str())
+                        .unwrap_or_default()
+                        .to_string()
+                };
+                let event = v.get("event").and_then(|x| x.as_str());
+                let (phase, index) = (
+                    st("phase"),
+                    v.get("index").and_then(|x| x.as_u64()).unwrap_or(0),
+                );
                 let set = |rows: &mut Vec<Row>, status| {
                     if let Some(r) = rows
                         .iter_mut()
@@ -82,12 +91,12 @@ pub fn tick(app: &mut App) {
                         r.status = status;
                     }
                 };
-                match v["event"].as_str() {
+                match event {
                     Some("dry-run") | Some("step-start") => s.rows.push(Row {
                         phase: phase.clone(),
                         index,
                         label: st("label"),
-                        status: if v["event"] == "dry-run" {
+                        status: if event == Some("dry-run") {
                             Status::Planned
                         } else {
                             Status::Running

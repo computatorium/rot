@@ -16,7 +16,7 @@ use rot_ui::{
 };
 
 use crate::config::{self, Config, TABS};
-use crate::journal::{self, Entry, Feed, Filter, PRIORITY_NAMES, Store};
+use crate::journal::{self, Entry, Feed, Filter, Store, priority_name};
 use crate::proc::{self, COLUMNS, Proc, Sig};
 use crate::procview::{self, Data, ProcCells};
 use crate::res::{self, RRow, Resources, Summary};
@@ -80,10 +80,12 @@ impl TableModel for UnitModel {
         self.0.len()
     }
     fn key(&self, row: usize) -> u64 {
-        key_of(&self.0[row].name)
+        self.0.get(row).map_or(0, |u| key_of(&u.name))
     }
     fn cell(&self, row: usize, column: usize) -> rot_ui::Cell<'_> {
-        let u = &self.0[row];
+        let Some(u) = self.0.get(row) else {
+            return rot_ui::Cell::text("");
+        };
         let c = rot_ui::Cell::text(match column {
             0 => &u.name,
             1 => &u.description,
@@ -109,7 +111,7 @@ fn stamp(e: &Entry) -> String {
 }
 
 fn log_line(e: &Entry) -> String {
-    let prio = PRIORITY_NAMES[e.prio.min(7) as usize];
+    let prio = priority_name(e.prio);
     format!("{} {prio} {}: {}", stamp(e), e.unit, e.message)
 }
 
@@ -130,7 +132,7 @@ impl TableModel for LogModel {
         };
         let c = match column {
             0 => rot_ui::Cell::text(stamp(e)),
-            1 => rot_ui::Cell::text(PRIORITY_NAMES[e.prio.min(7) as usize]),
+            1 => rot_ui::Cell::text(priority_name(e.prio)),
             2 => rot_ui::Cell::text(e.unit.clone()),
             _ => rot_ui::Cell::text(e.message.lines().next().unwrap_or("").to_string()),
         };
@@ -243,7 +245,8 @@ pub struct Monitor {
 fn tab_from(name: &str) -> Tab {
     TABS.iter()
         .position(|t| *t == name)
-        .map_or(Tab::Processes, |i| ALL_TABS[i])
+        .and_then(|i| ALL_TABS.get(i).copied())
+        .unwrap_or(Tab::Processes)
 }
 
 fn bar(ui: &mut Ui, parent: impl Into<WidgetId>) -> Id<Container> {
@@ -378,10 +381,11 @@ impl Monitor {
         const CHARS: [f32; 8] = [22.0, 8.0, 11.0, 7.0, 9.0, 11.0, 9.0, 52.0];
         let cols: Vec<Column> = COLUMNS
             .iter()
+            .zip(CHARS)
             .enumerate()
-            .map(|(i, t)| {
+            .map(|(i, (t, chars))| {
                 Column::new(*t)
-                    .chars(CHARS[i])
+                    .chars(chars)
                     .sortable(true)
                     .numeric(matches!(i, 1 | 4 | 5 | 6))
                     .min_chars(if i == 7 { 15.0 } else { 5.0 })
@@ -929,10 +933,10 @@ impl Monitor {
 
     fn visible_units(&self, ui: &Ui) -> Vec<Unit> {
         let s = &self.ss;
-        let Some(Some(all)) = &s.units[s.user as usize] else {
+        let Some(Some(Some(all))) = s.units.get(usize::from(s.user)) else {
             return Vec::new();
         };
-        let suffix = TYPES[s.kind_i.min(TYPES.len() - 1)].1;
+        let suffix = TYPES.get(s.kind_i).or(TYPES.first()).and_then(|t| t.1);
         let needle = field_text(ui, s.filter).trim().to_lowercase();
         let mut v: Vec<Unit> = all
             .iter()
@@ -962,7 +966,12 @@ impl Monitor {
 
     fn refresh_units(&mut self, ui: &mut Ui) {
         let rows = self.visible_units(ui);
-        let text = match &self.ss.units[self.ss.user as usize] {
+        let text = match self
+            .ss
+            .units
+            .get(usize::from(self.ss.user))
+            .and_then(Option::as_ref)
+        {
             None => "Connecting to systemd...".to_string(),
             Some(None) => format!(
                 "The systemd {} manager is not available.",
@@ -1247,7 +1256,9 @@ impl Monitor {
     fn unit_update(&mut self, ui: &mut Ui, u: units::Update) {
         match u {
             units::Update::Units { user, units } => {
-                self.ss.units[user as usize] = Some(units);
+                if let Some(slot) = self.ss.units.get_mut(usize::from(user)) {
+                    *slot = Some(units);
+                }
                 if user == self.ss.user {
                     self.refresh_units(ui);
                 }
@@ -1336,11 +1347,12 @@ impl Monitor {
             "unit.enable" => self.unit_action(ui, Action::Enable),
             "unit.disable" => self.unit_action(ui, Action::Disable),
             _ => {
-                if let Some(i) = c
+                if let Some(tab) = c
                     .strip_prefix("tab.")
                     .and_then(|n| TABS.iter().position(|t| *t == n))
+                    .and_then(|i| ALL_TABS.get(i).copied())
                 {
-                    self.show_tab(ui, ALL_TABS[i]);
+                    self.show_tab(ui, tab);
                 } else if let Some(n) = c.strip_prefix("interval.").and_then(|n| n.parse().ok()) {
                     self.set_interval(ui, n);
                 } else if let Some(i) = c.strip_prefix("col.").and_then(|n| n.parse::<usize>().ok())

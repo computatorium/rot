@@ -32,8 +32,15 @@ const TITLES: [&str; 3] = ["Language", "Console keyboard", "Time zone"];
 
 pub fn draw(app: &App, f: &mut Frame, area: Rect) {
     let cols = Layout::horizontal([Constraint::Ratio(1, 3); 3]).split(area);
-    for (i, p) in app.locale.pickers.iter().enumerate() {
-        p.render(f, cols[i], TITLES[i], i == app.locale.focus);
+    for (i, ((p, col), title)) in app
+        .locale
+        .pickers
+        .iter()
+        .zip(cols.iter())
+        .zip(TITLES)
+        .enumerate()
+    {
+        p.render(f, *col, title, i == app.locale.focus);
     }
 }
 
@@ -44,7 +51,7 @@ pub fn key(app: &mut App, k: KeyEvent) {
         KeyCode::BackTab => s.focus = (s.focus + 2) % 3,
         KeyCode::Esc => app.go(-1),
         KeyCode::Enter => {
-            let pick = |i: usize| s.pickers[i].selected().map(str::to_string);
+            let pick = |i: usize| s.pickers.get(i)?.selected().map(str::to_string);
             match (pick(0), pick(1), pick(2)) {
                 (Some(l), Some(k), Some(z)) => {
                     app.cfg.locale = l;
@@ -56,7 +63,9 @@ pub fn key(app: &mut App, k: KeyEvent) {
             }
         }
         _ => {
-            s.pickers[s.focus].key(&k);
+            if let Some(p) = s.pickers.get_mut(s.focus) {
+                p.key(&k);
+            }
         }
     }
 }

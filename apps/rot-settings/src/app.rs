@@ -438,7 +438,13 @@ impl Settings {
     }
 
     fn shown(&self) -> &[Shown] {
-        &self.views[self.active()].shown
+        self.views
+            .get(self.active())
+            .map_or(&[], |v| v.shown.as_slice())
+    }
+
+    fn shown_at(&self, idx: usize) -> Option<&Shown> {
+        self.shown().get(idx)
     }
 
     /// Show `msg` on behalf of `owner` (None: the user's own action).
@@ -492,7 +498,10 @@ impl Settings {
 
     /// Start loading what the current page shows and does not have yet.
     fn ensure_data(&mut self, ui: &mut Ui) {
-        match self.pages[self.current].id {
+        let Some(id) = self.pages.get(self.current).map(|p| p.id) else {
+            return;
+        };
+        match id {
             updates::ID if self.data.updates.is_none() => self.start_updates(ui),
             about::ID if self.data.about.is_none() => self.start_about(ui),
             id => self.start_backend(id),
@@ -737,8 +746,8 @@ impl Settings {
 
     /// (heading, items) for view `v`: a page's groups, or the search hits.
     fn sections(&self, v: usize) -> Vec<(String, Vec<Item>)> {
-        if v < self.pages.len() {
-            return self.pages[v]
+        if let Some(page) = self.pages.get(v) {
+            return page
                 .groups
                 .iter()
                 .map(|g| (g.title.clone(), g.items.clone()))
@@ -746,8 +755,17 @@ impl Settings {
         }
         let mut out: Vec<(usize, String, Vec<Item>)> = Vec::new();
         for h in model::search(&self.pages, &self.query) {
-            let page = &self.pages[h.page];
-            let item = page.groups[h.group].items[h.item].clone();
+            let Some(page) = self.pages.get(h.page) else {
+                continue;
+            };
+            let Some(item) = page
+                .groups
+                .get(h.group)
+                .and_then(|g| g.items.get(h.item))
+                .cloned()
+            else {
+                continue;
+            };
             if out
                 .iter()
                 .any(|(_, _, v)| v.iter().any(|i| i.id == item.id))
@@ -809,22 +827,27 @@ impl Settings {
         if sections.is_empty() && searching {
             shape.push(format!("none {}", self.query.trim()));
         }
-        if self.views[v].shape == shape {
-            let mut shown = std::mem::take(&mut self.views[v].shown);
+        let Some(view) = self.views.get_mut(v) else {
+            return;
+        };
+        if view.shape == shape {
+            let mut shown = std::mem::take(&mut view.shown);
             let items = sections.into_iter().flat_map(|(_, items)| items);
             for (sh, item) in shown.iter_mut().zip(items) {
                 self.update_item(ui, sh, item);
             }
-            self.views[v].shown = shown;
+            if let Some(view) = self.views.get_mut(v) {
+                view.shown = shown;
+            }
             return;
         }
         let focused = ui.focused().and_then(|f| {
-            self.views[v].shown.iter().find_map(|s| {
+            view.shown.iter().find_map(|s| {
                 let at = s.focusable().iter().position(|w| *w == f)?;
                 Some((s.item.id.clone(), at))
             })
         });
-        let parent = self.views[v].content.id();
+        let parent = view.content.id();
         for k in ui.children(parent).to_vec() {
             ui.remove(k);
         }
@@ -861,8 +884,10 @@ impl Settings {
                 .find(|s| s.item.id == id)
                 .and_then(|s| s.focusable().get(at).copied())
         });
-        self.views[v].shown = shown;
-        self.views[v].shape = shape;
+        if let Some(view) = self.views.get_mut(v) {
+            view.shown = shown;
+            view.shape = shape;
+        }
         if let Some(w) = target {
             ui.set_focus(Some(w));
         }
@@ -1194,24 +1219,28 @@ impl Settings {
     /// value came from typing or stepping, so a refusal leaves the field as
     /// it is (it only says why).
     fn commit(&mut self, ui: &mut Ui, idx: usize, state: State, keep_input: bool) {
-        if let Kind::Level { op, .. } = &self.shown()[idx].item.kind {
+        let Some(sh) = self.shown_at(idx) else {
+            return;
+        };
+        if let Kind::Level { op, .. } = &sh.item.kind {
             if let State::Number(v) = state {
                 let op = op.with_level(v);
                 self.run_op(ui, op);
             }
             return;
         }
-        let Kind::Setting(s) = self.shown()[idx].item.kind.clone() else {
+        let Kind::Setting(s) = sh.item.kind.clone() else {
             return;
         };
-        let label = self.shown()[idx].item.label.clone();
+        let label = sh.item.label.clone();
+        let text_ctl = matches!(sh.ctl, Ctl::Text(_));
         let result = s
             .control
             .to_value(&state)
             .and_then(|v| store::write(&self.env, s.target, s.key, &v));
         match result {
             Err(e) => {
-                if !keep_input || !matches!(self.shown()[idx].ctl, Ctl::Text(_)) {
+                if !keep_input || !text_ctl {
                     self.refresh_values(ui);
                 }
                 self.say(ui, &format!("{label}: {e}"), true);
@@ -1234,7 +1263,9 @@ impl Settings {
     /// Hold a continuous control's value until it has been quiet for
     /// [`debounce::DELAY`].
     fn schedule(&mut self, idx: usize, state: State) {
-        let key = self.shown()[idx].item.id.clone();
+        let Some(key) = self.shown_at(idx).map(|s| s.item.id.clone()) else {
+            return;
+        };
         let seq = self.debounce.touch(&key, state);
         if let Some(w) = &self.waker {
             w.send_after(debounce::DELAY, Msg::Debounce { key, seq });
@@ -1242,11 +1273,14 @@ impl Settings {
     }
 
     fn reset(&mut self, ui: &mut Ui, idx: usize) {
-        let Kind::Setting(s) = self.shown()[idx].item.kind.clone() else {
+        let Some(sh) = self.shown_at(idx) else {
             return;
         };
-        let label = self.shown()[idx].item.label.clone();
-        let id = self.shown()[idx].item.id.clone();
+        let Kind::Setting(s) = sh.item.kind.clone() else {
+            return;
+        };
+        let label = sh.item.label.clone();
+        let id = sh.item.id.clone();
         self.debounce.cancel(&id);
         match store::reset(&self.env, s.target, s.key) {
             Err(e) => self.say(ui, &format!("{label}: {e}"), true),
@@ -1403,7 +1437,9 @@ impl Settings {
             }
         };
         self.pages = pages::build_all(&self.env, &self.data);
-        if self.pages[self.current].id == page || !self.query.trim().is_empty() {
+        if self.pages.get(self.current).is_some_and(|p| p.id == page)
+            || !self.query.trim().is_empty()
+        {
             let v = self.active();
             self.refresh_view(ui, v);
         }
@@ -1878,7 +1914,9 @@ impl Settings {
     }
 
     fn filter_rows(&mut self, ui: &mut Ui, idx: usize) {
-        let sh = &self.shown()[idx];
+        let Some(sh) = self.shown_at(idx) else {
+            return;
+        };
         let (
             Ctl::Rows {
                 filter: Some(f),
@@ -1989,9 +2027,10 @@ impl Settings {
             }
             Event::SelectionChanged(w, i) => {
                 if let Some(idx) = self.position(w)
-                    && matches!(self.shown()[idx].ctl, Ctl::Combo(_) | Ctl::Radio(_))
+                    && let Some(sh) = self.shown_at(idx)
+                    && matches!(sh.ctl, Ctl::Combo(_) | Ctl::Radio(_))
                 {
-                    if let Kind::Pick { ops, .. } = &self.shown()[idx].item.kind {
+                    if let Kind::Pick { ops, .. } = &sh.item.kind {
                         if let Some(op) = ops.get(i).cloned() {
                             self.run_op(ui, op);
                         }
@@ -2002,13 +2041,15 @@ impl Settings {
             }
             Event::Changed(w) if w == self.search.id() => self.on_search(ui),
             Event::Changed(w) => {
-                if let Some(idx) = self.position(w) {
-                    match self.shown()[idx].ctl {
+                if let Some(idx) = self.position(w)
+                    && let Some(sh) = self.shown_at(idx)
+                {
+                    match sh.ctl {
                         Ctl::Spin(id) => {
                             let v = ui.get(id).map_or(0.0, SpinBox::value);
                             // Edits of the display draft change nothing
                             // outside Settings: no need to wait.
-                            let draft = match &self.shown()[idx].item.kind {
+                            let draft = match &sh.item.kind {
                                 Kind::Level { op, .. } if op.is_draft_edit() => {
                                     Some(op.with_level(v))
                                 }
@@ -2027,7 +2068,7 @@ impl Settings {
                                 .get(id)
                                 .map(|t| t.value().to_string())
                                 .unwrap_or_default();
-                            let key = self.shown()[idx].item.id.clone();
+                            let key = sh.item.id.clone();
                             self.debounce.touch(&key, State::Text(t));
                         }
                         Ctl::Rows { .. } => self.filter_rows(ui, idx),
@@ -2037,20 +2078,23 @@ impl Settings {
             }
             Event::Submitted(w) => {
                 if let Some(idx) = self.position(w)
-                    && let Ctl::Text(id) = self.shown()[idx].ctl
+                    && let Some(sh) = self.shown_at(idx)
+                    && let Ctl::Text(id) = sh.ctl
                 {
                     let t = ui
                         .get(id)
                         .map(|t| t.value().to_string())
                         .unwrap_or_default();
-                    let key = self.shown()[idx].item.id.clone();
+                    let key = sh.item.id.clone();
                     self.debounce.cancel(&key);
                     self.commit(ui, idx, State::Text(t), false);
                 }
             }
             Event::Toggled(w, on) => {
-                if let Some(idx) = self.position(w) {
-                    match self.shown()[idx].item.kind.clone() {
+                if let Some(idx) = self.position(w)
+                    && let Some(sh) = self.shown_at(idx)
+                {
+                    match sh.item.kind.clone() {
                         Kind::Setting(_) => self.commit(ui, idx, State::On(on), false),
                         Kind::Flip { op, .. } => self.run_op(ui, op.with_on(on)),
                         Kind::Switch { toggle, .. } => self.toggle(ui, toggle, on),
@@ -2061,8 +2105,10 @@ impl Settings {
             Event::Clicked(w) => {
                 if let Some(idx) = self.reset_position(w) {
                     self.reset(ui, idx);
-                } else if let Some(idx) = self.position(w) {
-                    match (&self.shown()[idx].ctl, self.shown()[idx].item.kind.clone()) {
+                } else if let Some(idx) = self.position(w)
+                    && let Some(sh) = self.shown_at(idx)
+                {
+                    match (&sh.ctl, sh.item.kind.clone()) {
                         (_, Kind::Action { action, .. }) => self.action(ui, action),
                         (Ctl::Do(a, _), Kind::Do { op, extra, .. }) => {
                             let op = if a.id() == w {

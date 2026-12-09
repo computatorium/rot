@@ -81,7 +81,7 @@ impl State {
 
     /// Defaults of the current profile plus the hardware recommendation.
     fn reset(&mut self, env: &Env) {
-        let Some(p) = env.catalog.profile(&self.profiles[self.profile]) else {
+        let Some(p) = self.profile_id().and_then(|id| env.catalog.profile(id)) else {
             return;
         };
         self.chosen = p.groups.iter().cloned().collect();
@@ -92,6 +92,14 @@ impl State {
             .as_ref()
             .and_then(|d| self.desktops.iter().position(|x| x == d))
             .unwrap_or(0);
+    }
+
+    fn profile_id(&self) -> Option<&String> {
+        self.profiles.get(self.profile)
+    }
+
+    fn desktop_id(&self) -> Option<&String> {
+        self.desktops.get(self.desktop)
     }
 
     fn rows(&self, env: &Env) -> Vec<Row> {
@@ -117,17 +125,18 @@ impl State {
 
     /// Write the choices into the configuration.
     pub fn apply(&self, env: &Env, cfg: &mut InstallConfig) {
-        let profile = &self.profiles[self.profile];
-        cfg.profile = profile.clone();
-        let defaults: BTreeSet<String> = env
-            .catalog
-            .profile(profile)
+        if let Some(profile) = self.profile_id() {
+            cfg.profile = profile.clone();
+        }
+        let defaults: BTreeSet<String> = self
+            .profile_id()
+            .and_then(|id| env.catalog.profile(id))
             .map(|p| p.groups.iter().cloned().collect())
             .unwrap_or_default();
         cfg.add_groups = self.chosen.difference(&defaults).cloned().collect();
         cfg.remove_groups = defaults.difference(&self.chosen).cloned().collect();
         cfg.exclude_packages = self.excluded.clone();
-        cfg.desktop = Some(self.desktops[self.desktop].clone());
+        cfg.desktop = self.desktop_id().cloned();
         cfg.multilib = self.multilib;
     }
 }
@@ -208,20 +217,19 @@ pub fn draw(app: &App, f: &mut Frame, area: Rect) {
         .iter()
         .map(|r| match r {
             Row::Profile => {
-                let p = env.catalog.profile(&s.profiles[s.profile]);
+                let p = s.profile_id().and_then(|id| env.catalog.profile(id));
                 Line::raw(format!(
                     "Profile  ‹ {} ›  {}",
                     p.map_or("", |p| p.name.as_str()),
                     p.map_or("", |p| p.description.as_str())
                 ))
             }
-            Row::Desktop => {
-                let d = &s.desktops[s.desktop];
-                Line::raw(format!(
-                    "Desktop  ‹ {} ›",
-                    env.catalog.desktop(d).map_or("none", |d| d.name.as_str())
-                ))
-            }
+            Row::Desktop => Line::raw(format!(
+                "Desktop  ‹ {} ›",
+                s.desktop_id()
+                    .and_then(|d| env.catalog.desktop(d))
+                    .map_or("none", |d| d.name.as_str())
+            )),
             Row::Multilib => Line::raw(format!(
                 "{} 32-bit libraries (multilib; Steam, Wine)",
                 checkbox(s.multilib)
@@ -271,7 +279,7 @@ pub fn key(app: &mut App, k: KeyEvent) {
                 )
             })
             .collect();
-        if menu.key(&k, pkgs.len(), |i| pkgs[i].1) {
+        if menu.key(&k, pkgs.len(), |i| pkgs.get(i).is_some_and(|p| p.1)) {
             return;
         }
         match k.code {
@@ -295,7 +303,7 @@ pub fn key(app: &mut App, k: KeyEvent) {
         return;
     }
     let rows = s.rows(&env);
-    let ok = |i: usize| !matches!(rows[i], Row::Category(_));
+    let ok = |i: usize| !matches!(rows.get(i), Some(Row::Category(_)) | None);
     if s.menu.key(&k, rows.len(), ok) {
         return;
     }
@@ -351,7 +359,7 @@ pub fn key(app: &mut App, k: KeyEvent) {
                         src != Source::Aur && g.package_on(p, &env.facts.platform) && !g.required
                     })
                     .collect();
-                m.settle(n, |i| pkgs[i]);
+                m.settle(n, |i| pkgs.get(i).copied().unwrap_or(false));
             }
             s.detail = Some((id, m));
         }

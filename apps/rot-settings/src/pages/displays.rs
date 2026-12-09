@@ -146,15 +146,14 @@ pub fn preset_of(s: f64) -> Option<usize> {
 
 /// Mode indices in display order: larger first, then faster.
 pub fn mode_order(modes: &[Mode]) -> Vec<usize> {
-    let mut ix: Vec<usize> = (0..modes.len()).collect();
-    ix.sort_by_key(|&i| {
-        let m = modes[i];
+    let mut ix: Vec<(usize, &Mode)> = modes.iter().enumerate().collect();
+    ix.sort_by_key(|(_, m)| {
         (
             std::cmp::Reverse(i64::from(m.w) * i64::from(m.h)),
             std::cmp::Reverse(m.mhz),
         )
     });
-    ix
+    ix.into_iter().map(|(i, _)| i).collect()
 }
 
 // -- apply and revert -----------------------------------------------------
@@ -380,8 +379,8 @@ fn groups(st: &DisplayState, busy: bool) -> Vec<Group> {
         let order = mode_order(&h.modes);
         let labels: Vec<String> = order
             .iter()
-            .map(|&i| {
-                let m = h.modes[i];
+            .filter_map(|&i| h.modes.get(i))
+            .map(|m| {
                 if m.preferred {
                     format!("{} (preferred)", m.label())
                 } else {
@@ -391,7 +390,7 @@ fn groups(st: &DisplayState, busy: bool) -> Vec<Group> {
             .collect();
         let selected = d
             .mode
-            .and_then(|m| order.iter().position(|&i| h.modes[i] == m));
+            .and_then(|m| order.iter().position(|&i| h.modes.get(i) == Some(&m)));
         let mut scale_labels: Vec<String> = SCALE_PRESETS
             .iter()
             .map(|s| format!("{}\u{d7}", s))

@@ -24,9 +24,17 @@ pub struct Entry {
     pub message: String,
 }
 
-pub const PRIORITY_NAMES: [&str; 8] = [
+const PRIORITY_NAMES: [&str; 8] = [
     "emerg", "alert", "crit", "err", "warning", "notice", "info", "debug",
 ];
+
+/// Name of a journal priority; anything above 7 is `debug`.
+pub fn priority_name(prio: u8) -> &'static str {
+    PRIORITY_NAMES
+        .get(usize::from(prio))
+        .copied()
+        .unwrap_or("debug")
+}
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
@@ -178,9 +186,12 @@ impl Store {
 
     pub fn set_filter(&mut self, f: Filter) {
         self.filter = f;
-        self.shown = (0..self.entries.len())
-            .filter(|i| self.filter.matches(&self.entries[*i]))
-            .map(|i| self.base + i as u64)
+        self.shown = self
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| self.filter.matches(e))
+            .map(|(i, _)| self.base + i as u64)
             .collect();
     }
 
@@ -190,9 +201,9 @@ impl Store {
         self.shown.clear();
     }
 
-    /// Sequence number (row key) of shown row `row`.
+    /// Sequence number (row key) of shown row `row`; `u64::MAX` past the end.
     pub fn key(&self, row: usize) -> u64 {
-        self.shown[row]
+        self.shown.get(row).copied().unwrap_or(u64::MAX)
     }
 
     pub fn row_of(&self, seq: u64) -> Option<usize> {

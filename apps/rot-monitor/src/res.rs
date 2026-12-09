@@ -30,7 +30,7 @@ pub fn parse_proc_stat(text: &str) -> Vec<(String, CpuTimes)> {
         // user nice system idle iowait irq softirq steal (guest is already
         // inside user/nice).
         let total: u64 = v.iter().take(8).sum();
-        let idle = v[3] + v.get(4).copied().unwrap_or(0);
+        let idle = v.get(3).copied().unwrap_or(0) + v.get(4).copied().unwrap_or(0);
         out.push((name.to_string(), CpuTimes { total, idle }));
     }
     out
@@ -109,8 +109,8 @@ pub fn parse_net_dev(text: &str) -> Vec<(String, u64, u64)> {
             .split_whitespace()
             .map(|x| x.parse().unwrap_or(0))
             .collect();
-        if v.len() >= 9 {
-            out.push((name.to_string(), v[0], v[8]));
+        if let (Some(&rx), Some(&tx)) = (v.first(), v.get(8)) {
+            out.push((name.to_string(), rx, tx));
         }
     }
     out
@@ -125,12 +125,15 @@ pub fn parse_diskstats(
     let mut out = Vec::new();
     for line in text.lines() {
         let f: Vec<&str> = line.split_whitespace().collect();
-        if f.len() < 10 || !is_disk(f[2]) {
+        let &[_, _, name, _, _, rd, _, _, _, wr, ..] = f.as_slice() else {
+            continue;
+        };
+        if !is_disk(name) {
             continue;
         }
-        let rd: u64 = f[5].parse().unwrap_or(0);
-        let wr: u64 = f[9].parse().unwrap_or(0);
-        out.push((f[2].to_string(), rd * 512, wr * 512));
+        let rd: u64 = rd.parse().unwrap_or(0);
+        let wr: u64 = wr.parse().unwrap_or(0);
+        out.push((name.to_string(), rd * 512, wr * 512));
     }
     out
 }

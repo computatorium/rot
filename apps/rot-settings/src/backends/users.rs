@@ -70,20 +70,24 @@ pub fn parse_passwd(passwd: &str, wheel: &str) -> Vec<Account> {
     let mut out: Vec<Account> = passwd
         .lines()
         .filter_map(|l| {
-            let f: Vec<&str> = l.split(':').collect();
-            if f.len() < 7 || f[0].is_empty() {
+            let &[login, _, uid, gid, gecos, _, _, ..] =
+                l.split(':').collect::<Vec<&str>>().as_slice()
+            else {
+                return None;
+            };
+            if login.is_empty() {
                 return None;
             }
-            let uid: u32 = f[2].parse().ok()?;
-            let gid: Option<u32> = f[3].parse().ok();
+            let uid: u32 = uid.parse().ok()?;
+            let gid: Option<u32> = gid.parse().ok();
             if !(UID_MIN..UID_MAX).contains(&uid) {
                 return None;
             }
             Some(Account {
-                login: f[0].to_string(),
+                login: login.to_string(),
                 uid,
-                full_name: f[4].split(',').next().unwrap_or("").trim().to_string(),
-                admin: members.iter().any(|m| m == f[0])
+                full_name: gecos.split(',').next().unwrap_or("").trim().to_string(),
+                admin: members.iter().any(|m| m == login)
                     || (wheel_gid.is_some() && gid == wheel_gid),
             })
         })

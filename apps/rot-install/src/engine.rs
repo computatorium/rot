@@ -430,12 +430,18 @@ fn run_inner(
         let before = read_target("/");
         check_user_free(&before, user)?;
         let all = firstboot_steps(&inputs, &before);
-        log_planned(&mut sink, "packages", &all[..1])?;
-        log_planned(&mut sink, "firstboot", &all[1..])?;
-        run_steps("packages", &all[..1], &ex)?;
-        let rest = firstboot_steps(&inputs, &read_target("/"));
-        log_planned(&mut sink, "firstboot", &rest[1..])?;
-        run_steps("firstboot", &rest[1..], &ex)?;
+        let (packages, firstboot) = all
+            .split_at_checked(1)
+            .ok_or_else(|| anyhow!("no first-boot steps"))?;
+        log_planned(&mut sink, "packages", packages)?;
+        log_planned(&mut sink, "firstboot", firstboot)?;
+        run_steps("packages", packages, &ex)?;
+        let again = firstboot_steps(&inputs, &read_target("/"));
+        let (_, rest) = again
+            .split_at_checked(1)
+            .ok_or_else(|| anyhow!("no first-boot steps"))?;
+        log_planned(&mut sink, "firstboot", rest)?;
+        run_steps("firstboot", rest, &ex)?;
         return Ok(
             "This system is configured. Log out, or reboot to start the login screen.".into(),
         );

@@ -59,6 +59,14 @@ impl State {
     }
 }
 
+fn filesystem(s: &State) -> Filesystem {
+    FS.get(s.fs).copied().unwrap_or_default()
+}
+
+fn swap(s: &State) -> (&'static str, Swap) {
+    SWAP.get(s.swap).copied().unwrap_or(("none", Swap::None))
+}
+
 fn rows(app: &App) -> Vec<Row> {
     let mut v = vec![Row::Fs, Row::Encrypt, Row::Swap];
     if matches!(
@@ -76,9 +84,9 @@ fn rows(app: &App) -> Vec<Row> {
 fn choice(app: &App) -> Result<StorageChoice, String> {
     let s = &app.storage;
     let mut c = app.choice.clone().ok_or("no place chosen")?;
-    c.filesystem = FS[s.fs];
+    c.filesystem = filesystem(s);
     c.encrypt = s.encrypt;
-    c.swap = SWAP[s.swap].1;
+    c.swap = swap(s).1;
     c.size = match s.size.value.trim() {
         "" => None,
         v => {
@@ -127,8 +135,8 @@ pub fn draw(app: &App, f: &mut Frame, area: Rect) {
                     "File system",
                     format!(
                         "‹ {} ›{}",
-                        FS[s.fs].id(),
-                        if FS[s.fs] == Filesystem::Btrfs {
+                        filesystem(s).id(),
+                        if filesystem(s) == Filesystem::Btrfs {
                             "  subvolumes, compression, snapshots"
                         } else {
                             ""
@@ -139,7 +147,7 @@ pub fn draw(app: &App, f: &mut Frame, area: Rect) {
                 Row::Encrypt => {
                     field_line("Encrypt (LUKS2)", checkbox(s.encrypt).to_string(), focus)
                 }
-                Row::Swap => field_line("Swap", format!("‹ {} ›", SWAP[s.swap].0), focus),
+                Row::Swap => field_line("Swap", format!("‹ {} ›", swap(s).0), focus),
                 Row::Size => field_line(
                     s.size.label,
                     if s.size.value.is_empty() && !focus {
@@ -170,7 +178,9 @@ pub fn draw(app: &App, f: &mut Frame, area: Rect) {
 
 pub fn key(app: &mut App, k: KeyEvent) {
     let rs = rows(app);
-    let row = rs[app.storage.row.min(rs.len() - 1)];
+    let Some(&row) = rs.get(app.storage.row).or(rs.last()) else {
+        return;
+    };
     let s = &mut app.storage;
     let cycle = |v: &mut usize, n: usize, back: bool| {
         *v = if back { (*v + n - 1) % n } else { (*v + 1) % n }

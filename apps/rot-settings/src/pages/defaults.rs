@@ -24,8 +24,8 @@ pub fn page(feed: &Feed<MimeState>) -> Page {
         Feed::Up(st) => st
             .roles
             .iter()
-            .map(|v| {
-                let role = &ROLES[v.role];
+            .filter_map(|v| {
+                let role = ROLES.get(v.role)?;
                 let (opts, selected) = choices(v);
                 let mut item = Item::new(
                     format!("defaults.{}", role.id),
@@ -58,7 +58,7 @@ pub fn page(feed: &Feed<MimeState>) -> Page {
                         "Runs terminal applications and \u{201c}Open Terminal Here\u{201d}.",
                     );
                 }
-                item
+                Some(item)
             })
             .collect(),
     };

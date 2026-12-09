@@ -136,17 +136,18 @@ impl Picker {
         p
     }
 
-    fn visible(&self) -> Vec<usize> {
+    fn visible(&self) -> Vec<&String> {
         let f = self.filter.to_lowercase();
-        (0..self.items.len())
-            .filter(|&i| f.is_empty() || self.items[i].to_lowercase().contains(&f))
+        self.items
+            .iter()
+            .filter(|i| f.is_empty() || i.to_lowercase().contains(&f))
             .collect()
     }
 
     pub fn selected(&self) -> Option<&str> {
         let v = self.visible();
         v.get(self.menu.cursor.min(v.len().saturating_sub(1)))
-            .map(|&i| self.items[i].as_str())
+            .map(|i| i.as_str())
     }
 
     pub fn key(&mut self, k: &KeyEvent) -> bool {
@@ -171,18 +172,14 @@ impl Picker {
     }
 
     fn reselect(&mut self, keep: Option<String>) {
-        let v = self.visible();
         self.menu.cursor = keep
-            .and_then(|k| v.iter().position(|&i| self.items[i] == k))
+            .and_then(|k| self.visible().iter().position(|i| **i == k))
             .unwrap_or(0);
     }
 
     pub fn render(&self, f: &mut Frame, area: Rect, title: &str, focused: bool) {
         let v = self.visible();
-        let rows = v
-            .iter()
-            .map(|&i| Line::from(self.items[i].clone()))
-            .collect();
+        let rows = v.iter().map(|i| Line::from((*i).clone())).collect();
         let t = if self.filter.is_empty() {
             format!("{title} — type to search")
         } else {
