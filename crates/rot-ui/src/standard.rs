@@ -95,7 +95,7 @@ pub fn argv(args: impl IntoIterator<Item = OsString>) -> Argv {
     let mut it = args.into_iter().peekable();
     while let Some(a) = it.next() {
         let text = a.to_str();
-        if text == Some("--version") {
+        if matches!(text, Some("--version" | "-V")) {
             let exe = std::env::current_exe().ok();
             let name = exe
                 .as_deref()
