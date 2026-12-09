@@ -1,22 +1,23 @@
 use anyhow::{Result, bail};
 use serde::Deserialize;
 
-pub const COMPONENT: rot_core::config::Component<'static> = rot_core::config::Component {
-    name: "shell",
-    schema: 2,
+pub const COMPONENT: rot_core::config::LegacyComponent<'static> =
+    rot_core::config::LegacyComponent {
+        name: "shell",
+        schema: 2,
 
-    migrations: &[
-        |_| {},
-        |t| {
-            if let Some(tray) = t.get_mut("tray").and_then(|v| v.as_table_mut()) {
-                tray.remove("icon_theme");
-                if tray.is_empty() {
-                    t.remove("tray");
+        migrations: &[
+            |_| {},
+            |t| {
+                if let Some(tray) = t.get_mut("tray").and_then(|v| v.as_table_mut()) {
+                    tray.remove("icon_theme");
+                    if tray.is_empty() {
+                        t.remove("tray");
+                    }
                 }
-            }
-        },
-    ],
-};
+            },
+        ],
+    };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -221,7 +222,7 @@ impl Config {
 }
 
 pub fn load() -> Result<Config> {
-    let c: Config = rot_core::config::load_component(&COMPONENT)?;
+    let c: Config = rot_core::config::load_legacy_component(&COMPONENT)?;
     c.validate()?;
     Ok(c)
 }

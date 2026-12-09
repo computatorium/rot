@@ -134,6 +134,7 @@ pub struct State {
 
     drag: Option<data::Drag>,
     watch: Option<(Watcher, ThemeWatch)>,
+    config_tx: sctk::reexports::calloop::channel::Sender<rot_core::config::LayerTexts>,
     #[cfg(feature = "accessibility")]
     a11y: Option<crate::a11y::A11y>,
 
@@ -179,6 +180,8 @@ pub fn run_multi(
             None
         }
     };
+    let (config_tx, config_rx) =
+        sctk::reexports::calloop::channel::channel::<rot_core::config::LayerTexts>();
     let mut state = State {
         registry: RegistryState::new(&globals),
         extra: None,
@@ -231,6 +234,7 @@ pub fn run_multi(
         idle_logged: false,
         drag: None,
         watch,
+        config_tx,
         #[cfg(feature = "accessibility")]
         a11y: None,
         idle_pump: false,
@@ -270,6 +274,15 @@ pub fn run_multi(
             })
             .map_err(|e| anyhow::anyhow!("accessibility channel: {e}"))?;
     }
+
+    event_loop
+        .handle()
+        .insert_source(config_rx, |ev, _, st: &mut State| {
+            if let sctk::reexports::calloop::channel::Event::Msg(t) = ev {
+                st.with_app(|app, h| app.config_text(h, t));
+            }
+        })
+        .map_err(|e| anyhow::anyhow!("configuration channel: {e}"))?;
 
     let waker = crate::waker::attach(&event_loop.handle(), |st: &mut State, m| {
         st.with_app(|app, h| app.message(h, m));
@@ -536,8 +549,16 @@ impl State {
                 Some(DialogOut::Close(r)) => {
                     let (did, parent) = (d.id, d.parent);
                     self.remove_tree(id);
-                    let to = SurfaceId::new(self.root_of(parent));
-                    self.with_app(|app, h| app.event(h, to, Event::DialogClosed(did, r)));
+                    let nested = self
+                        .idx(parent)
+                        .and_then(|i| self.win(i))
+                        .is_some_and(|w| matches!(w.kind, Kind::Dialog(_)));
+                    if nested {
+                        self.on_event(parent, Event::DialogClosed(did, r));
+                    } else {
+                        let to = SurfaceId::new(self.root_of(parent));
+                        self.with_app(|app, h| app.event(h, to, Event::DialogClosed(did, r)));
+                    }
                 }
                 Some(DialogOut::Forward(ev)) => {
                     let (did, parent) = (d.id, d.parent);
@@ -610,8 +631,15 @@ impl State {
             return;
         }
 
-        for name in changed.iter().filter(|n| n.as_str() != "rot.toml") {
-            self.with_app(|app, h| app.config_changed(h, name));
+        for component in changed
+            .iter()
+            .filter(|n| n.as_str() != "rot.toml")
+            .filter_map(|n| n.strip_suffix(".toml"))
+        {
+            let (tx, component) = (self.config_tx.clone(), component.to_string());
+            std::thread::spawn(move || {
+                let _ = tx.send(rot_core::config::read_layers(&component));
+            });
         }
         let Some((_, tw)) = &mut self.watch else {
             return;

@@ -2,19 +2,20 @@ use anyhow::{Result, bail};
 use rot_ui::{KeyDef, KeyMap};
 use serde::Deserialize;
 
-pub const COMPONENT: rot_core::config::Component<'static> = rot_core::config::Component {
-    name: "explorer",
-    schema: 2,
+pub const COMPONENT: rot_core::config::LegacyComponent<'static> =
+    rot_core::config::LegacyComponent {
+        name: "explorer",
+        schema: 2,
 
-    migrations: &[
-        |_| {},
-        |t| {
-            if let Some(e) = t.get_mut("explorer").and_then(|e| e.as_table_mut()) {
-                e.remove("terminal");
-            }
-        },
-    ],
-};
+        migrations: &[
+            |_| {},
+            |t| {
+                if let Some(e) = t.get_mut("explorer").and_then(|e| e.as_table_mut()) {
+                    e.remove("terminal");
+                }
+            },
+        ],
+    };
 
 pub const FILE: &str = "explorer.toml";
 
@@ -104,7 +105,7 @@ impl Config {
 }
 
 pub fn load() -> Result<Config> {
-    let c: Config = rot_core::config::load_component(&COMPONENT)?;
+    let c: Config = rot_core::config::load_legacy_component(&COMPONENT)?;
     c.validate()?;
     Ok(c)
 }

@@ -1,19 +1,20 @@
 use anyhow::{Result, bail};
 use serde::Deserialize;
 
-pub const COMPONENT: rot_core::config::Component<'static> = rot_core::config::Component {
-    name: "launch",
-    schema: 2,
+pub const COMPONENT: rot_core::config::LegacyComponent<'static> =
+    rot_core::config::LegacyComponent {
+        name: "launch",
+        schema: 2,
 
-    migrations: &[
-        |_| {},
-        |t| {
-            if let Some(l) = t.get_mut("launcher").and_then(|l| l.as_table_mut()) {
-                l.remove("terminal");
-            }
-        },
-    ],
-};
+        migrations: &[
+            |_| {},
+            |t| {
+                if let Some(l) = t.get_mut("launcher").and_then(|l| l.as_table_mut()) {
+                    l.remove("terminal");
+                }
+            },
+        ],
+    };
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -63,7 +64,7 @@ impl Config {
 }
 
 pub fn load() -> Result<Config> {
-    let c: Config = rot_core::config::load_component(&COMPONENT)?;
+    let c: Config = rot_core::config::load_legacy_component(&COMPONENT)?;
     c.validate()?;
     Ok(c)
 }

@@ -1,5 +1,7 @@
 use std::collections::BTreeMap;
 
+use rot_core::config::{self, Diagnostic, LayerTexts, Loaded, Migrations};
+use rot_core::schema::{self, Schema};
 use serde::Deserialize;
 
 use crate::dialog::{ButtonRole, DialogBody, DialogButton, DialogSpec};
@@ -114,6 +116,97 @@ pub fn load_config<C: Default>(
     match load() {
         Ok(c) => (c, None),
         Err(e) => (last.unwrap_or_default(), Some(format!("{e:#}"))),
+    }
+}
+
+pub(crate) fn scope_of(s: schema::Scope) -> Scope {
+    match s {
+        schema::Scope::Global => Scope::Global,
+        schema::Scope::Focused => Scope::Focused,
+    }
+}
+
+pub fn bind_commands(ui: &mut Ui, schema: &Schema, keys: &KeyMap) -> Vec<Diagnostic> {
+    let mut problems = Vec::new();
+    for name in keys.0.keys() {
+        if schema.command(name).is_none() {
+            problems.push(Diagnostic {
+                file: None,
+                key: format!("keys.{name}"),
+                message: "unknown command".into(),
+            });
+        }
+    }
+    let sc = ui.shortcuts_mut();
+    for c in schema.commands() {
+        sc.unbind(&c.name);
+    }
+    for c in schema.commands() {
+        let chords = keys.0.get(&c.name).unwrap_or(&c.chord);
+        let scope = scope_of(c.scope);
+        for chord in chords.split('|').map(str::trim).filter(|x| !x.is_empty()) {
+            if let Err(e) = sc.bind(&c.name, chord, scope) {
+                problems.push(Diagnostic {
+                    file: None,
+                    key: format!("keys.{}", c.name),
+                    message: e.to_string(),
+                });
+            }
+        }
+    }
+    problems
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Argv {
+    pub preferences: Option<Option<String>>,
+    pub rest: Vec<String>,
+}
+
+pub fn argv(args: impl IntoIterator<Item = String>) -> Argv {
+    let mut out = Argv::default();
+    let mut it = args.into_iter().peekable();
+    while let Some(a) = it.next() {
+        if a == "--preferences" {
+            out.preferences = Some(it.next_if(|n| !n.starts_with('-')));
+        } else if let Some(k) = a.strip_prefix("--preferences=") {
+            out.preferences = Some(Some(k.to_string()));
+        } else {
+            out.rest.push(a);
+        }
+    }
+    out
+}
+
+pub struct Config<T> {
+    schema: Schema,
+    migrations: Migrations<'static>,
+    read: std::thread::JoinHandle<LayerTexts>,
+    value: std::marker::PhantomData<fn() -> T>,
+}
+
+impl<T: serde::de::DeserializeOwned + Default> Config<T> {
+    pub fn start(schema: Schema, migrations: Migrations<'static>) -> Config<T> {
+        let component = schema.component().to_string();
+        Config {
+            schema,
+            migrations,
+            read: std::thread::spawn(move || config::read_layers(&component)),
+            value: std::marker::PhantomData,
+        }
+    }
+
+    pub fn wait(self) -> (Loaded<T>, Schema) {
+        let texts = self.read.join().unwrap_or_else(|_| LayerTexts {
+            component: self.schema.component().to_string(),
+            layers: Vec::new(),
+            problems: vec![Diagnostic {
+                file: None,
+                key: String::new(),
+                message: "the configuration reader failed".into(),
+            }],
+        });
+        (texts.parse(&self.schema, self.migrations), self.schema)
     }
 }
 

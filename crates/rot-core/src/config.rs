@@ -4,6 +4,9 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use toml::{Table, Value};
+use toml_edit::{DocumentMut, Item, TableLike};
+
+use crate::schema::Schema;
 
 pub const SCHEMA: i64 = 1;
 pub const MACHINE_PATH: &str = "/etc/rot/rot.toml";
@@ -198,7 +201,7 @@ pub fn from_layers(
     }
 }
 
-pub struct Component<'a> {
+pub struct LegacyComponent<'a> {
     pub name: &'a str,
 
     pub schema: i64,
@@ -206,8 +209,8 @@ pub struct Component<'a> {
     pub migrations: &'a [fn(&mut Table)],
 }
 
-pub fn component_from_layers<T: serde::de::DeserializeOwned>(
-    c: &Component<'_>,
+pub fn legacy_component_from_layers<T: serde::de::DeserializeOwned>(
+    c: &LegacyComponent<'_>,
     layers: &[(Option<&Path>, &str)],
 ) -> Result<T, Invalid> {
     let mut merged = Table::new();
@@ -261,13 +264,201 @@ pub fn component_from_layers<T: serde::de::DeserializeOwned>(
     })
 }
 
-pub fn load_component<T: serde::de::DeserializeOwned>(c: &Component<'_>) -> Result<T> {
+pub fn load_legacy_component<T: serde::de::DeserializeOwned>(c: &LegacyComponent<'_>) -> Result<T> {
     let machine = PathBuf::from(format!("/etc/rot/{}.toml", c.name));
     let user = rot_sys::fsutil::xdg_config_home()?.join(format!("rot/{}.toml", c.name));
     let read = |p: &Path| rot_sys::fsutil::read_opt(p).map(Option::unwrap_or_default);
     let (mt, ut) = (read(&machine)?, read(&user)?);
-    component_from_layers(c, &[(Some(&machine), &mt), (Some(&user), &ut)])
+    legacy_component_from_layers(c, &[(Some(&machine), &mt), (Some(&user), &ut)])
         .map_err(anyhow::Error::from)
+}
+
+pub type Migrations<'a> = &'a [fn(&mut Table)];
+
+#[derive(Debug)]
+pub struct Loaded<T> {
+    pub value: T,
+    pub problems: Vec<Diagnostic>,
+}
+
+pub fn machine_file(component: &str) -> PathBuf {
+    PathBuf::from(format!("/etc/rot/{component}.toml"))
+}
+
+pub fn user_file(component: &str) -> Result<PathBuf> {
+    Ok(rot_sys::fsutil::xdg_config_home()?.join(format!("rot/{component}.toml")))
+}
+
+pub fn parse_layer_with(
+    schema: &Schema,
+    migrations: Migrations<'_>,
+    text: &str,
+) -> Result<(Table, Vec<Diagnostic>), Diagnostic> {
+    let at = |message: String, key: &str| Diagnostic {
+        file: None,
+        key: key.into(),
+        message,
+    };
+    let mut t: Table = toml::from_str(text).map_err(|e| at(e.message().to_string(), ""))?;
+    let v = match t.get("schema") {
+        None => 0,
+        Some(Value::Integer(n)) if *n >= 0 => *n,
+        Some(_) => return Err(at("must be a non-negative integer".into(), "schema")),
+    };
+    if v > schema.version() {
+        return Err(at(
+            format!(
+                "written by a newer Rot (schema {v}, this version reads up to {})",
+                schema.version()
+            ),
+            "schema",
+        ));
+    }
+    let (from, to) = (usize::try_from(v).unwrap_or(0), schema.version());
+    for m in migrations
+        .iter()
+        .take(usize::try_from(to).unwrap_or(0))
+        .skip(from)
+    {
+        m(&mut t);
+    }
+    t.remove("schema");
+    Ok(schema.check_layer(&t))
+}
+
+fn with_file(file: Option<&Path>, mut d: Diagnostic) -> Diagnostic {
+    d.file = file.map(Path::to_path_buf);
+    d
+}
+
+pub fn component_from_layers<T: serde::de::DeserializeOwned + Default>(
+    schema: &Schema,
+    migrations: Migrations<'_>,
+    layers: &[(Option<&Path>, &str)],
+) -> Loaded<T> {
+    let mut merged = Table::new();
+    let mut problems = Vec::new();
+    for (file, text) in layers {
+        match parse_layer_with(schema, migrations, text) {
+            Ok((t, ds)) => {
+                problems.extend(ds.into_iter().map(|d| with_file(*file, d)));
+                merge(&mut merged, t);
+            }
+            Err(d) => problems.push(with_file(*file, d)),
+        }
+    }
+    let (table, more) = schema.finish(merged);
+    problems.extend(more);
+    let value = match T::deserialize(table) {
+        Ok(v) => v,
+        Err(e) => {
+            problems.push(Diagnostic {
+                file: None,
+                key: schema.component().into(),
+                message: format!("the schema and the program disagree: {}", e.message()),
+            });
+            T::deserialize(schema.defaults()).unwrap_or_default()
+        }
+    };
+    Loaded { value, problems }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LayerTexts {
+    pub component: String,
+    pub layers: Vec<(PathBuf, String)>,
+    pub problems: Vec<Diagnostic>,
+}
+
+pub fn read_layers(component: &str) -> LayerTexts {
+    let mut out = LayerTexts {
+        component: component.to_string(),
+        ..LayerTexts::default()
+    };
+    let mut files = vec![machine_file(component)];
+    match user_file(component) {
+        Ok(f) => files.push(f),
+        Err(e) => out.problems.push(Diagnostic {
+            file: None,
+            key: String::new(),
+            message: format!("{e:#}"),
+        }),
+    }
+    for f in files {
+        match rot_sys::fsutil::read_opt(&f) {
+            Ok(t) => out.layers.push((f, t.unwrap_or_default())),
+            Err(e) => out.problems.push(Diagnostic {
+                file: Some(f),
+                key: String::new(),
+                message: format!("{e:#}"),
+            }),
+        }
+    }
+    out
+}
+
+impl LayerTexts {
+    pub fn parse<T: serde::de::DeserializeOwned + Default>(
+        &self,
+        schema: &Schema,
+        migrations: Migrations<'_>,
+    ) -> Loaded<T> {
+        let layers: Vec<(Option<&Path>, &str)> = self
+            .layers
+            .iter()
+            .map(|(f, t)| (Some(f.as_path()), t.as_str()))
+            .collect();
+        let mut loaded = component_from_layers(schema, migrations, &layers);
+        let mut problems = self.problems.clone();
+        problems.append(&mut loaded.problems);
+        loaded.problems = problems;
+        loaded
+    }
+}
+
+pub fn load_component<T: serde::de::DeserializeOwned + Default>(
+    schema: &Schema,
+    migrations: Migrations<'_>,
+) -> Loaded<T> {
+    read_layers(schema.component()).parse(schema, migrations)
+}
+
+pub fn schema_validator<'a>(
+    schema: &'a Schema,
+    migrations: Migrations<'a>,
+) -> impl Fn(&str) -> Result<(), Invalid> + 'a {
+    move |text| {
+        let (t, mut diags) =
+            parse_layer_with(schema, migrations, text).map_err(|d| Invalid(vec![d]))?;
+        diags.extend(schema.finish(t).1);
+        if diags.is_empty() {
+            Ok(())
+        } else {
+            Err(Invalid(diags))
+        }
+    }
+}
+
+pub fn lookup<'a>(table: &'a Table, path: &str) -> Option<&'a Value> {
+    if let Some(command) = path.strip_prefix("keys.") {
+        return table.get("keys")?.get(command);
+    }
+    let mut parts = path.split('.');
+    let mut cur = table.get(parts.next()?)?;
+    for p in parts {
+        cur = cur.get(p)?;
+    }
+    Some(cur)
+}
+
+pub fn parses_as_toml(text: &str) -> Result<(), Invalid> {
+    toml::from_str::<Table>(text).map(|_| ()).map_err(|e| {
+        Invalid(vec![Diagnostic {
+            file: None,
+            key: String::new(),
+            message: e.message().to_string(),
+        }])
+    })
 }
 
 pub fn user_path() -> Result<PathBuf> {
@@ -315,6 +506,11 @@ pub fn rot_toml_validator<'a>(
 }
 
 fn dotted(path: &str) -> Result<(Vec<&str>, &str)> {
+    if let Some(command) = path.strip_prefix("keys.")
+        && !command.is_empty()
+    {
+        return Ok((vec!["keys"], command));
+    }
     let keys: Vec<&str> = path.split('.').collect();
     if keys.iter().any(|k| k.is_empty()) {
         anyhow::bail!("invalid key {path:?}");
@@ -325,28 +521,23 @@ fn dotted(path: &str) -> Result<(Vec<&str>, &str)> {
     Ok((parents.to_vec(), last))
 }
 
-pub fn set_key(file: &Path, path: &str, value: &str, validate: Validator<'_>) -> Result<()> {
-    let text = rot_sys::fsutil::read_opt(file)?.unwrap_or_default();
-    let mut table: Table =
-        toml::from_str(&text).with_context(|| format!("parsing {}", file.display()))?;
-    let parsed = parse_value(value);
-    let (parents, last) = dotted(path)?;
-    let mut t = &mut table;
-    for k in &parents {
-        let e = t
-            .entry((*k).to_string())
-            .or_insert_with(|| Value::Table(Table::new()));
-        t = e
-            .as_table_mut()
-            .with_context(|| format!("{k} is not a table"))?;
-    }
-    t.insert(last.to_string(), parsed);
-    if !table.contains_key("schema") {
-        table.insert("schema".into(), Value::Integer(SCHEMA));
-    }
-    let out = toml::to_string(&table)?;
+fn load_document(file: &Path) -> Result<Option<DocumentMut>> {
+    let Some(text) = rot_sys::fsutil::read_opt(file)? else {
+        return Ok(None);
+    };
+    let doc = text
+        .parse::<DocumentMut>()
+        .with_context(|| format!("parsing {}", file.display()))?;
+    Ok(Some(doc))
+}
 
-    validate(&out).map_err(|Invalid(mut d)| {
+fn value_item(v: &Value) -> Result<Item> {
+    let doc: DocumentMut = format!("v = {v}").parse().context("encoding the value")?;
+    doc.get("v").cloned().context("encoding the value")
+}
+
+fn store(file: &Path, out: &str, validate: Validator<'_>, path: &str) -> Result<()> {
+    validate(out).map_err(|Invalid(mut d)| {
         for x in &mut d {
             if x.key.is_empty() {
                 x.key = path.to_string();
@@ -357,27 +548,55 @@ pub fn set_key(file: &Path, path: &str, value: &str, validate: Validator<'_>) ->
     rot_sys::fsutil::atomic_write(file, out.as_bytes(), 0o644)
 }
 
+pub fn set_key(
+    file: &Path,
+    path: &str,
+    value: Value,
+    version: i64,
+    validate: Validator<'_>,
+) -> Result<()> {
+    let mut doc = load_document(file)?.unwrap_or_default();
+    let (parents, last) = dotted(path)?;
+    let mut t: &mut dyn TableLike = doc.as_table_mut();
+    for k in &parents {
+        let mut fresh = toml_edit::Table::new();
+        fresh.set_implicit(true);
+        t = t
+            .entry(k)
+            .or_insert(Item::Table(fresh))
+            .as_table_like_mut()
+            .with_context(|| format!("{k} is not a table"))?;
+    }
+    let item = value_item(&value)?;
+    match t.get_mut(last) {
+        Some(old) => *old = item,
+        None => {
+            t.insert(last, item);
+        }
+    }
+    if !doc.contains_key("schema") {
+        doc.insert("schema", Item::Value(version.into()));
+    }
+    store(file, &doc.to_string(), validate, path)
+}
+
 pub fn unset_key(file: &Path, path: &str, validate: Validator<'_>) -> Result<bool> {
-    let Some(text) = rot_sys::fsutil::read_opt(file)? else {
+    let Some(mut doc) = load_document(file)? else {
         return Ok(false);
     };
-    let mut table: Table =
-        toml::from_str(&text).with_context(|| format!("parsing {}", file.display()))?;
     let (parents, last) = dotted(path)?;
-    let mut t = &mut table;
+    let mut t: &mut dyn TableLike = doc.as_table_mut();
     for k in &parents {
-        match t.get_mut(*k).and_then(Value::as_table_mut) {
+        match t.get_mut(k).and_then(Item::as_table_like_mut) {
             Some(n) => t = n,
             None => return Ok(false),
         }
     }
-    let removed = t.remove(last).is_some();
-    if removed {
-        let out = toml::to_string(&table)?;
-        validate(&out)?;
-        rot_sys::fsutil::atomic_write(file, out.as_bytes(), 0o644)?;
+    if t.remove(last).is_none() {
+        return Ok(false);
     }
-    Ok(removed)
+    store(file, &doc.to_string(), validate, path)?;
+    Ok(true)
 }
 
 pub fn get_key(cfg: &Config, path: &str) -> Result<Option<Value>> {
@@ -392,7 +611,7 @@ pub fn get_key(cfg: &Config, path: &str) -> Result<Option<Value>> {
     Ok(Some(cur.clone()))
 }
 
-fn parse_value(s: &str) -> Value {
+pub fn parse_value(s: &str) -> Value {
     #[derive(Deserialize)]
     struct W {
         v: Value,

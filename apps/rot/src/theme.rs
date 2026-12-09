@@ -128,7 +128,8 @@ pub fn run(json: bool, cmd: ThemeCmd) -> Result<()> {
             rot_core::config::set_key(
                 &f,
                 "appearance.palette",
-                &format!("{palette:?}"),
+                toml::Value::String(palette.clone()),
+                rot_core::config::SCHEMA,
                 &rot_core::config::rot_toml_validator(Some(&appearance::appearance_check)),
             )?;
             run(json, ThemeCmd::Apply { system: false })

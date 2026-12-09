@@ -2,12 +2,13 @@ use anyhow::Result;
 use rot_ui::{KeyDef, KeyMap};
 use serde::Deserialize;
 
-pub const COMPONENT: rot_core::config::Component<'static> = rot_core::config::Component {
-    name: "software",
-    schema: 1,
+pub const COMPONENT: rot_core::config::LegacyComponent<'static> =
+    rot_core::config::LegacyComponent {
+        name: "software",
+        schema: 1,
 
-    migrations: &[|_| {}],
-};
+        migrations: &[|_| {}],
+    };
 
 pub const FILE: &str = "software.toml";
 
@@ -25,5 +26,5 @@ pub const KEYS: &[KeyDef] = &[
 ];
 
 pub fn load() -> Result<Config> {
-    rot_core::config::load_component(&COMPONENT)
+    rot_core::config::load_legacy_component(&COMPONENT)
 }

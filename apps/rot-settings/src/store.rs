@@ -213,7 +213,7 @@ pub fn write(env: &Env, target: Target, key: &str, value: &Value) -> Result<bool
     if layers.base(key).is_some_and(|b| same(&b, value)) {
         return rot_core::config::unset_key(&file, key, &check).map_err(|e| format!("{e:#}"));
     }
-    rot_core::config::set_key(&file, key, &value.to_string(), &check)
+    rot_core::config::set_key(&file, key, value.clone(), rot_core::config::SCHEMA, &check)
         .map_err(|e| format!("{e:#}"))?;
     Ok(true)
 }

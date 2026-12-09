@@ -6,6 +6,8 @@ use sctk::reexports::client::globals::GlobalList;
 use sctk::reexports::client::protocol::wl_output;
 use smithay_client_toolkit as sctk;
 
+use rot_core::config::LayerTexts;
+
 use crate::dialog::DialogId;
 use crate::surfaces::{OutputEvent, OutputId, OutputInfo, SurfaceId};
 use crate::ui::Ui;
@@ -33,6 +35,10 @@ pub trait MultiApp {
     fn theme_changed(&mut self, _host: &mut Host<'_>, _tokens: &crate::Tokens) {}
 
     fn config_changed(&mut self, _host: &mut Host<'_>, _name: &str) {}
+
+    fn config_text(&mut self, host: &mut Host<'_>, text: LayerTexts) {
+        self.config_changed(host, &format!("{}.toml", text.component));
+    }
 
     fn scale_changed(&mut self, _host: &mut Host<'_>, _surface: SurfaceId, _scale: f32) {}
 }
@@ -198,6 +204,14 @@ impl<A: App> MultiApp for Single<A> {
             self.app.config_changed(ui, name);
         }
     }
+
+    fn config_text(&mut self, host: &mut Host<'_>, text: LayerTexts) {
+        if let Some(id) = self.surface
+            && let Some(ui) = host.ui(id)
+        {
+            self.app.config_text(ui, text);
+        }
+    }
 }
 
 pub trait App {
@@ -216,4 +230,8 @@ pub trait App {
     fn theme_changed(&mut self, _ui: &mut Ui, _tokens: &crate::Tokens) {}
 
     fn config_changed(&mut self, _ui: &mut Ui, _name: &str) {}
+
+    fn config_text(&mut self, ui: &mut Ui, text: LayerTexts) {
+        self.config_changed(ui, &format!("{}.toml", text.component));
+    }
 }

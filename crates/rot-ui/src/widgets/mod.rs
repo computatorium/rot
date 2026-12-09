@@ -9,6 +9,7 @@ mod find;
 mod icon;
 mod icon_grid;
 mod image_view;
+mod key_capture;
 mod label;
 mod list;
 mod menu;
@@ -47,6 +48,7 @@ pub use icon::Icon;
 pub(crate) use icon::paint_icon;
 pub use icon_grid::IconGrid;
 pub use image_view::{Fit, ImageView};
+pub use key_capture::{Capture, KeyCapture};
 pub use label::Label;
 pub use list::{List, ListRow};
 pub use menu::{

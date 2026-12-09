@@ -1,5 +1,7 @@
 use std::fmt;
 
+use rot_core::chord::ChordKey;
+
 use crate::widget::{Key, KeyPress, Mods};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,99 +49,76 @@ impl fmt::Display for ShortcutError {
 
 impl std::error::Error for ShortcutError {}
 
-fn key_name(k: Key) -> String {
+fn key_of(k: ChordKey) -> Key {
     match k {
-        Key::Escape => "Esc".into(),
-        Key::Enter => "Enter".into(),
-        Key::Tab => "Tab".into(),
-        Key::Backspace => "Backspace".into(),
-        Key::Delete => "Delete".into(),
-        Key::Insert => "Insert".into(),
-        Key::Left => "Left".into(),
-        Key::Right => "Right".into(),
-        Key::Up => "Up".into(),
-        Key::Down => "Down".into(),
-        Key::Home => "Home".into(),
-        Key::End => "End".into(),
-        Key::PageUp => "PageUp".into(),
-        Key::PageDown => "PageDown".into(),
-        Key::Space => "Space".into(),
-        Key::Menu => "Menu".into(),
-        Key::F(n) => format!("F{n}"),
-        Key::Char(c) => c.to_uppercase().collect(),
-        Key::Other => "?".into(),
+        ChordKey::Escape => Key::Escape,
+        ChordKey::Enter => Key::Enter,
+        ChordKey::Tab => Key::Tab,
+        ChordKey::Backspace => Key::Backspace,
+        ChordKey::Delete => Key::Delete,
+        ChordKey::Insert => Key::Insert,
+        ChordKey::Left => Key::Left,
+        ChordKey::Right => Key::Right,
+        ChordKey::Up => Key::Up,
+        ChordKey::Down => Key::Down,
+        ChordKey::Home => Key::Home,
+        ChordKey::End => Key::End,
+        ChordKey::PageUp => Key::PageUp,
+        ChordKey::PageDown => Key::PageDown,
+        ChordKey::Space => Key::Space,
+        ChordKey::Menu => Key::Menu,
+        ChordKey::F(n) => Key::F(n),
+        ChordKey::Char(c) => Key::Char(c),
     }
 }
 
-fn parse_key(t: &str) -> Option<Key> {
-    let l = t.to_lowercase();
-    Some(match l.as_str() {
-        "esc" | "escape" => Key::Escape,
-        "enter" | "return" => Key::Enter,
-        "tab" => Key::Tab,
-        "backspace" => Key::Backspace,
-        "delete" | "del" => Key::Delete,
-        "insert" | "ins" => Key::Insert,
-        "left" => Key::Left,
-        "right" => Key::Right,
-        "up" => Key::Up,
-        "down" => Key::Down,
-        "home" => Key::Home,
-        "end" => Key::End,
-        "pageup" | "pgup" => Key::PageUp,
-        "pagedown" | "pgdn" | "pgdown" => Key::PageDown,
-        "space" => Key::Space,
-        "menu" => Key::Menu,
-        _ => {
-            if let Some(n) = l.strip_prefix('f').and_then(|n| n.parse::<u8>().ok()) {
-                return (1..=24).contains(&n).then_some(Key::F(n));
-            }
-            let mut cs = l.chars();
-            match (cs.next(), cs.next()) {
-                (Some(c), None) if !c.is_control() && !c.is_whitespace() => Key::Char(c),
-                _ => return None,
-            }
-        }
+fn chord_key_of(k: Key) -> Option<ChordKey> {
+    Some(match k {
+        Key::Escape => ChordKey::Escape,
+        Key::Enter => ChordKey::Enter,
+        Key::Tab => ChordKey::Tab,
+        Key::Backspace => ChordKey::Backspace,
+        Key::Delete => ChordKey::Delete,
+        Key::Insert => ChordKey::Insert,
+        Key::Left => ChordKey::Left,
+        Key::Right => ChordKey::Right,
+        Key::Up => ChordKey::Up,
+        Key::Down => ChordKey::Down,
+        Key::Home => ChordKey::Home,
+        Key::End => ChordKey::End,
+        Key::PageUp => ChordKey::PageUp,
+        Key::PageDown => ChordKey::PageDown,
+        Key::Space => ChordKey::Space,
+        Key::Menu => ChordKey::Menu,
+        Key::F(n) => ChordKey::F(n),
+        Key::Char(c) => ChordKey::Char(c),
+        Key::Other => return None,
     })
 }
 
 impl Chord {
     pub fn parse(spec: &str) -> Result<Chord, ShortcutError> {
-        let err = |why: &str| ShortcutError::Parse {
+        let c = rot_core::chord::Chord::parse(spec).map_err(|why| ShortcutError::Parse {
             spec: spec.to_string(),
-            why: why.to_string(),
-        };
-        let s = spec.trim();
+            why,
+        })?;
+        Ok(Chord {
+            mods: Mods {
+                ctrl: c.ctrl,
+                alt: c.alt,
+                shift: c.shift,
+                logo: c.logo,
+            },
+            key: key_of(c.key),
+        })
+    }
 
-        let (mods_part, key_part) = if let Some(head) = s.strip_suffix("++") {
-            (head.to_string(), "+".to_string())
-        } else if s == "+" {
-            (String::new(), "+".to_string())
-        } else {
-            match s.rsplit_once('+') {
-                Some((m, k)) => (m.to_string(), k.to_string()),
-                None => (String::new(), s.to_string()),
-            }
-        };
-        let mut mods = Mods::default();
-        for m in mods_part.split('+').filter(|m| !m.is_empty()) {
-            let slot = match m.trim().to_lowercase().as_str() {
-                "ctrl" | "control" => &mut mods.ctrl,
-                "alt" => &mut mods.alt,
-                "shift" => &mut mods.shift,
-                "super" | "logo" | "meta" | "win" => &mut mods.logo,
-                other => return Err(err(&format!("unknown modifier {other:?}"))),
-            };
-            if *slot {
-                return Err(err("a modifier is repeated"));
-            }
-            *slot = true;
-        }
-        if key_part.is_empty() {
-            return Err(err("no key"));
-        }
-        let key = parse_key(key_part.trim()).ok_or_else(|| err("unknown key"))?;
-        Ok(Chord { mods, key })
+    pub fn of(k: &KeyPress) -> Option<Chord> {
+        chord_key_of(k.key)?;
+        Some(Chord {
+            mods: k.mods,
+            key: k.key,
+        })
     }
 
     pub fn matches(&self, k: &KeyPress) -> bool {
@@ -149,19 +128,20 @@ impl Chord {
 
 impl fmt::Display for Chord {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.mods.ctrl {
-            f.write_str("Ctrl+")?;
+        match chord_key_of(self.key) {
+            Some(key) => write!(
+                f,
+                "{}",
+                rot_core::chord::Chord {
+                    ctrl: self.mods.ctrl,
+                    alt: self.mods.alt,
+                    shift: self.mods.shift,
+                    logo: self.mods.logo,
+                    key,
+                }
+            ),
+            None => f.write_str("?"),
         }
-        if self.mods.alt {
-            f.write_str("Alt+")?;
-        }
-        if self.mods.shift {
-            f.write_str("Shift+")?;
-        }
-        if self.mods.logo {
-            f.write_str("Super+")?;
-        }
-        f.write_str(&key_name(self.key))
     }
 }
 
@@ -217,6 +197,13 @@ impl Shortcuts {
         self.bindings
             .iter()
             .find(|b| b.scope == scope && b.chord.matches(k))
+            .map(|b| b.command.as_str())
+    }
+
+    pub fn owner_of(&self, chord: &Chord) -> Option<&str> {
+        self.bindings
+            .iter()
+            .find(|b| b.chord == *chord)
             .map(|b| b.command.as_str())
     }
 

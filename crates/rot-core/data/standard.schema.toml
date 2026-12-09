@@ -1,0 +1,98 @@
+component = "standard"
+schema = 1
+title = "Standard commands"
+
+[[command]]
+name = "quit"
+chord = "Ctrl+Q"
+scope = "global"
+label = "Quit"
+menu = "File"
+
+[[command]]
+name = "close"
+chord = "Ctrl+W"
+scope = "global"
+label = "Close"
+menu = "File"
+
+[[command]]
+name = "preferences"
+chord = "Ctrl+,"
+scope = "global"
+label = "Preferences"
+menu = "Edit"
+
+[[command]]
+name = "help"
+chord = "F1"
+scope = "global"
+label = "Help"
+menu = "Help"
+
+[[command]]
+name = "about"
+chord = ""
+scope = "global"
+label = "About"
+menu = "Help"
+
+[[command]]
+name = "find"
+chord = "Ctrl+F"
+scope = "global"
+label = "Find"
+
+[[command]]
+name = "refresh"
+chord = "F5"
+scope = "global"
+label = "Refresh"
+
+[[command]]
+name = "rename"
+chord = "F2"
+scope = "focused"
+label = "Rename"
+
+[[command]]
+name = "copy"
+chord = "Ctrl+C"
+scope = "focused"
+label = "Copy"
+menu = "Edit"
+
+[[command]]
+name = "cut"
+chord = "Ctrl+X"
+scope = "focused"
+label = "Cut"
+menu = "Edit"
+
+[[command]]
+name = "paste"
+chord = "Ctrl+V"
+scope = "focused"
+label = "Paste"
+menu = "Edit"
+
+[[command]]
+name = "undo"
+chord = "Ctrl+Z"
+scope = "focused"
+label = "Undo"
+menu = "Edit"
+
+[[command]]
+name = "redo"
+chord = "Ctrl+Shift+Z|Ctrl+Y"
+scope = "focused"
+label = "Redo"
+menu = "Edit"
+
+[[command]]
+name = "select_all"
+chord = "Ctrl+A"
+scope = "focused"
+label = "Select all"
+menu = "Edit"

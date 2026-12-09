@@ -185,6 +185,8 @@ enum Cmd {
     },
 
     Config {
+        #[arg(long)]
+        component: Option<String>,
         #[command(subcommand)]
         cmd: sys::ConfigCmd,
     },
@@ -267,7 +269,7 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Group { cmd } => pkg::group(json, yes, cmd),
         Cmd::Catalog { cmd } => pkg::catalog(json, cmd),
         Cmd::Desktop { cmd } => pkg::desktop(json, yes, cmd),
-        Cmd::Config { cmd } => sys::config(json, cmd),
+        Cmd::Config { component, cmd } => sys::config(json, component, cmd),
         Cmd::Profile { cmd } => profile::run(json, yes, cmd),
         Cmd::Theme { cmd } => theme::run(json, cmd),
         Cmd::Uninstall { dry_run } => pkg::uninstall(yes, dry_run),

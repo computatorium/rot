@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use rot_core::config::{Component, component_from_layers};
+use rot_core::config::{LegacyComponent, legacy_component_from_layers};
 use rot_layout::{LayoutMode, LayoutParams, Rule};
 use serde::Deserialize;
 
@@ -11,7 +11,7 @@ pub const DEFAULTS: &str = include_str!("../data/wm.toml");
 
 pub const SCHEMA: i64 = 2;
 
-const COMPONENT: Component<'static> = Component {
+const COMPONENT: LegacyComponent<'static> = LegacyComponent {
     name: "wm",
     schema: SCHEMA,
     migrations: &[|_| {}, migrate_dpms_timeout],
@@ -510,7 +510,7 @@ impl Config {
 pub fn from_layers(layers: &[(Option<&Path>, &str)]) -> Result<Validated, Vec<String>> {
     let mut all: Vec<(Option<&Path>, &str)> = vec![(None, DEFAULTS)];
     all.extend_from_slice(layers);
-    let cfg: Config = component_from_layers(&COMPONENT, &all)
+    let cfg: Config = legacy_component_from_layers(&COMPONENT, &all)
         .map_err(|inv| inv.0.iter().map(ToString::to_string).collect::<Vec<_>>())?;
     cfg.validate()
 }

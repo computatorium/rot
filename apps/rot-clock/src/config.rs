@@ -2,12 +2,13 @@ use anyhow::{Result, bail};
 use rot_ui::{KeyDef, KeyMap};
 use serde::Deserialize;
 
-pub const COMPONENT: rot_core::config::Component<'static> = rot_core::config::Component {
-    name: "clock",
-    schema: 1,
+pub const COMPONENT: rot_core::config::LegacyComponent<'static> =
+    rot_core::config::LegacyComponent {
+        name: "clock",
+        schema: 1,
 
-    migrations: &[|_| {}],
-};
+        migrations: &[|_| {}],
+    };
 
 pub const FILE: &str = "clock.toml";
 
@@ -127,7 +128,7 @@ impl Config {
 }
 
 pub fn check(text: &str) -> Result<(), rot_core::config::Invalid> {
-    let c: Config = rot_core::config::component_from_layers(&COMPONENT, &[(None, text)])?;
+    let c: Config = rot_core::config::legacy_component_from_layers(&COMPONENT, &[(None, text)])?;
     c.validate().map_err(|e| {
         rot_core::config::Invalid(vec![rot_core::config::Diagnostic {
             file: None,
@@ -138,12 +139,18 @@ pub fn check(text: &str) -> Result<(), rot_core::config::Invalid> {
 }
 
 pub fn load() -> Result<Config> {
-    let c: Config = rot_core::config::load_component(&COMPONENT)?;
+    let c: Config = rot_core::config::load_legacy_component(&COMPONENT)?;
     c.validate()?;
     Ok(c)
 }
 
 pub fn set(key: &str, value: &str) -> Result<()> {
     let file = rot_sys::fsutil::xdg_config_home()?.join("rot/clock.toml");
-    rot_core::config::set_key(&file, &format!("clock.{key}"), value, &check)
+    rot_core::config::set_key(
+        &file,
+        &format!("clock.{key}"),
+        rot_core::config::parse_value(value),
+        COMPONENT.schema,
+        &check,
+    )
 }
