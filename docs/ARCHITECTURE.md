@@ -545,19 +545,24 @@ Wayland and X11 windows alike. The compositor never computes layout itself.
 ## Packages
 
 Split Arch packages from one `PKGBUILD` in `arch/pkgbuilds/rot`:
-`rot-cli` (the `rot` binary; no GUI deps), `rot-data` (catalog, templates,
-palettes), `rot-branding` (logos, artwork), `rot-wm` (compositor, its
-example config and the `rot` Wayland session). Profiles are not
-palettes), `rot-branding` (logos, artwork), `rot-install` (the installer;
-on the live ISO, which also carries the Rot packages as a local repository
-in `/opt/rot/repo` for pacstrap). Profiles are not
-metapackages: `rot catalog resolve <profile>` produces the package list
-for pacstrap/the installer, so every package stays individually removable.
-Installing themes never pulls the compositor; removing Rot packages
-leaves a conventional Arch system. `rot-launch` (launcher + `--dmenu`, its
-reference `/usr/share/rot/launch.toml`) depends on fontconfig, libxkbcommon,
-rot-data and inter-font only. `ci/rot-dev.py packages` builds the
-release PKGBUILDs from `git archive HEAD`, unprivileged.
+
+| Package | Contents | Depends on (beyond glibc/gcc-libs) |
+|---|---|---|
+| `rot-cli` | the `rot` command, completions, man page, update-check timer | pacman, pacman-contrib, fakeroot, sudo, curl, rot-data |
+| `rot-data` | catalog, hardware rules, palettes, theme templates | — |
+| `rot-branding` | logos and artwork | — |
+| `rot-defaults` | Rot-session application defaults (`/usr/share/rot/xdg`) | rot-cli |
+| `rot-wm` | compositor, reference `wm.toml`, the `rot` Wayland session | libinput, seatd, mesa, libxkbcommon, systemd-libs, libdrm, rot-data |
+| `rot-launch` | launcher and `--dmenu`, reference `launch.toml` | fontconfig, libxkbcommon, inter-font, rot-data |
+| `rot-install` | installer (TUI, unattended, first boot) | arch-install-scripts, filesystem tools, cryptsetup, efibootmgr, systemd, rot-cli |
+
+Profiles are not metapackages: `rot catalog resolve <profile>` produces
+the package list for pacstrap and the installer, so every package stays
+individually removable. Installing themes never pulls the compositor;
+removing Rot packages leaves a conventional Arch system. The live ISO
+carries the Rot packages as a local repository in `/opt/rot/repo` for
+pacstrap. `ci/rot-dev.py packages` builds the release PKGBUILDs from
+`git archive HEAD`, unprivileged.
 
 ## Status
 

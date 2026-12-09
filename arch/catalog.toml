@@ -562,8 +562,8 @@ name = "Rot"
 display = "wayland"
 session = "rot"
 login = "greetd"
-rot = ["rot-wm", "rot-defaults"]
-packages = ["xorg-xwayland", "foot", "fuzzel", "waybar", "mako", "swaylock", "swayidle", "grim", "slurp", "wl-clipboard", "xdg-desktop-portal-wlr", "adwaita-cursors"]
+rot = ["rot-wm", "rot-defaults", "rot-launch"]
+packages = ["xorg-xwayland", "foot", "waybar", "mako", "swaylock", "swayidle", "grim", "slurp", "wl-clipboard", "xdg-desktop-portal-wlr", "adwaita-cursors"]
 
 [[desktop]]
 id = "sway"

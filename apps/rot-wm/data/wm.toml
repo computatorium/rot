@@ -131,7 +131,7 @@ scale = 1.0
 # xkb keysym names. "none" removes a default binding.
 [bindings]
 "Super+Return" = "spawn foot"
-"Super+d" = "spawn fuzzel"
+"Super+d" = "spawn rot-launch"
 "Super+Shift+q" = "close"
 "Super+j" = "focus next"
 "Super+k" = "focus prev"

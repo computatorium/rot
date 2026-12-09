@@ -99,7 +99,7 @@ package_rot-wm() {
   depends=(gcc-libs glibc libinput seatd mesa libxkbcommon systemd-libs libdrm rot-data)
   optdepends=('wayland: rot-wm --nested (development window on another session)'
               'foot: terminal of the default Super+Return binding'
-              'fuzzel: launcher of the default Super+d binding'
+              'rot-launch: launcher of the default Super+d binding'
               'swaylock: screen locking (ext-session-lock-v1)'
               'xdg-desktop-portal-wlr: screenshots and screencasts for portal clients'
               'xorg-xwayland: X11 programs and games ([xwayland] enable)'

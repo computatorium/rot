@@ -617,7 +617,10 @@ mod tests {
             find("Super+Return"),
             Some(Action::Spawn(vec!["foot".into()]))
         );
-        assert_eq!(find("Super+d"), Some(Action::Spawn(vec!["fuzzel".into()])));
+        assert_eq!(
+            find("Super+d"),
+            Some(Action::Spawn(vec!["rot-launch".into()]))
+        );
         assert_eq!(find("Super+Shift+q"), Some(Action::Close));
         assert_eq!(find("Super+3"), Some(Action::View(2)));
         assert_eq!(find("Super+Shift+9"), Some(Action::MoveToTag(8)));
