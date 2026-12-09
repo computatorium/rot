@@ -1251,17 +1251,29 @@ fn plan_apple(
 
 pub const ASAHI_ESP_FREE: u64 = 256 * MIB;
 
+const PROTECTED_TARGETS: [&str; 17] = [
+    "bin", "boot", "dev", "efi", "etc", "home", "lib", "lib64", "opt", "proc", "root", "run",
+    "sbin", "srv", "sys", "usr", "var",
+];
+
 fn validate_target(target: &str) -> Result<(), Refusal> {
     let bad = !target.starts_with('/')
         || target == "/"
         || target.ends_with('/')
-        || target.split('/').any(|c| c == "." || c == "..")
+        || target
+            .split('/')
+            .skip(1)
+            .any(|c| c.is_empty() || c == "." || c == "..")
+        || target
+            .split('/')
+            .nth(1)
+            .is_some_and(|c| PROTECTED_TARGETS.contains(&c))
         || target
             .chars()
             .any(|c| c.is_whitespace() || c.is_control() || c == ',');
     if bad {
         return Err(Refusal::InvalidRequest(format!(
-            "The target {target:?} must be an absolute directory other than / (for example /mnt)."
+            "The target {target:?} must be an absolute directory outside the running system's own directories (for example /mnt)."
         )));
     }
     Ok(())

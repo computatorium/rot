@@ -760,7 +760,7 @@ impl<'a> Install<'a> {
                         }
                         s
                     }
-                    _ => unreachable!("matched GRUB above"),
+                    _ => bail!("{:?} is not a GRUB boot loader", self.boot),
                 };
                 v.push(r.note(install, unbootable));
                 v.push(r.note(
