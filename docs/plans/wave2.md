@@ -70,6 +70,28 @@ wins: the app plans were revised against the real API for this wave.
 
 ---
 
+## Owner decisions
+
+- Licensing is not a constraint. Choose the most widely supported option
+  with the fewest dependencies and the most functionality.
+- Format breadth is a requirement: images (P1), media (libmpv/ffmpeg) and
+  documents (MuPDF) should open what users actually have.
+- Calendar parses iCalendar and expands RRULE itself on jiff
+  (`docs/plans/calendar.md`), with no chrono anywhere.
+- No legacy or unused files. A6 also deletes any unreferenced file it finds.
+- **D0, dependency audit (phase 3b, alone, after A5/A6).** Inputs are
+  `cargo tree -d`, `cargo tree -e normal` per binary, `cargo machete` and
+  `cargo bloat --crates` on rot-ui, rot-wm and rot-shell where that tool is
+  installed. Remove duplicate versions by unifying them. Replace any heavy
+  crate used for a small need with std or with a crate already in the tree;
+  list each change with its reason in the commit. Drop unused features
+  (`default-features = false` throughout). No `chrono`, `time`, `dirs`,
+  `nix`, `lazy_static` or `once_cell` (std has `LazyLock`/`OnceLock`).
+  Record the dependency count and the release sizes of rot-ui consumers
+  before and after in ARCHITECTURE Status. Acceptance: clippy, the
+  workspace tests and `cargo machete` all pass, and `cargo tree -d` shows
+  no duplicates that the work could have unified.
+
 ## Phase plan
 
 | Phase | Lane A | Lane B |
@@ -312,7 +334,7 @@ disallowed-types = [
 
 **Rules:** R.
 
-### A5 / A6: comment sweep and CI checks (phase 3; A5 = `crates/**`, A6 = `apps/**`, `ci/**`, `arch/**`, `.github/**`, `legacy-salvage/**`)
+### A5 / A6: comment sweep and CI checks (phase 3; A5 = `crates/**`, A6 = `apps/**`, `ci/**`, `arch/**`, `.github/**`)
 
 **Change:**
 1. Read every comment and doc comment in your tree. Rewrite or delete
@@ -372,7 +394,7 @@ disallowed-types = [
      `.sh`).
 4. A6 wires `check-comments`, `check-canon` and `self-test` into
    `.github/workflows/ci.yml`, next to `check-gaps`.
-5. `legacy-salvage/` is referenced nowhere. Delete it (git keeps it),
+5. Any file referenced nowhere is deleted (git keeps it),
    unless the owner decides otherwise (see the report).
    `rot-icon-overlay.py` breaks the "tooling is `ci/rot-dev.py`" rule
    either way.
@@ -1034,7 +1056,13 @@ app's last commit. They use `_rot_ui_app` and append to `rot-apps` and
    - `icons` (png, svg via resvg) is the default and is what rot-ui uses;
    - `photo` adds jpeg, gif, webp, bmp, tiff, ico, tga, pnm, qoi, hdr,
      exr through `image`, plus lcms2 and kamadak-exif;
-   - `heif` (libheif-rs) and `jxl` (jxl-oxide).
+   - `heif` (libheif-rs), `avif` (dav1d through `image`'s native AVIF
+     decoder) and `jxl` (jxl-oxide);
+   - `raw` (camera RAW: DNG, CR2/CR3, NEF, ARW, RAF, ORF through `rawler` or
+     LibRaw, whichever has fewer dependencies and wider camera coverage; pick
+     one and record the reason).
+   The packaged apps enable every feature: format breadth comes before
+   binary size, while rot-ui keeps only `icons`.
    Decoding is pure: no threads, no caches.
 2. rot-ui `Image::load` and the icon loader call `rot_codec`; remove the
    `png`/`resvg` direct dependencies from rot-ui.
