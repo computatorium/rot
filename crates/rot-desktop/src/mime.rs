@@ -1,3 +1,4 @@
+use rot_base::Lru;
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -22,7 +23,7 @@ pub struct MimeDb {
 
     aliases: HashMap<String, String>,
     dirs: Vec<PathBuf>,
-    described: Mutex<HashMap<Arc<str>, Arc<str>>>,
+    described: Mutex<Lru<Arc<str>, Arc<str>>>,
     folder: Arc<str>,
     octet: Arc<str>,
 }
@@ -67,7 +68,7 @@ impl MimeDb {
             parents: HashMap::new(),
             aliases: HashMap::new(),
             dirs,
-            described: Mutex::new(HashMap::new()),
+            described: Mutex::new(Lru::new(DESCRIBED_MAX)),
             folder: Arc::from(DIRECTORY),
             octet: Arc::from(OCTET),
         }
@@ -164,7 +165,7 @@ impl MimeDb {
         if &**mime == DIRECTORY {
             return Arc::from("Folder");
         }
-        if let Ok(c) = self.described.lock()
+        if let Ok(mut c) = self.described.lock()
             && let Some(d) = c.get(mime)
         {
             return d.clone();
@@ -176,10 +177,7 @@ impl MimeDb {
             .and_then(|t| comment(&t))
             .map_or_else(|| mime.clone(), |c| Arc::from(c.as_str()));
         if let Ok(mut c) = self.described.lock() {
-            if c.len() >= DESCRIBED_MAX {
-                c.clear();
-            }
-            c.insert(mime.clone(), d.clone());
+            c.insert(mime.clone(), d.clone(), 1);
         }
         d
     }
