@@ -100,7 +100,10 @@ pub fn parse(zi: &str, tab: &str) -> Vec<Zone> {
 
 /// The zones of this system (empty without tzdata).
 pub fn load() -> Vec<Zone> {
-    let read = |f: &str| rot_sys::fsutil::read_capped(std::path::Path::new(&format!("{ZONEINFO}/{f}")), 1 << 20).unwrap_or_default();
+    let read = |f: &str| {
+        rot_sys::fsutil::read_capped(std::path::Path::new(&format!("{ZONEINFO}/{f}")), 1 << 20)
+            .unwrap_or_default()
+    };
     parse(&read("tzdata.zi"), &read("zone1970.tab"))
 }
 

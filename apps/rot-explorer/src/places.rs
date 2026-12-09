@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 /// Videos as set in `user-dirs.dirs`, keeping only those that exist and are
 /// not the home folder itself.
 pub fn user_dirs(home: &Path, config_home: &Path) -> Vec<(&'static str, PathBuf)> {
-    let text = rot_sys::fsutil::read_capped(&config_home.join("user-dirs.dirs"), 1 << 20).unwrap_or_default();
+    let text = rot_sys::fsutil::read_capped(&config_home.join("user-dirs.dirs"), 1 << 20)
+        .unwrap_or_default();
     parse_user_dirs(&text, home)
         .into_iter()
         .filter(|(_, p)| p.is_dir())

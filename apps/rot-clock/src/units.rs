@@ -1,13 +1,14 @@
 //! Alarms and timers as systemd user units, so they fire with the window
 //! closed: no resident daemon.
 //!
-//! * An enabled alarm is `~/.config/systemd/user/rot-alarm-<id>.timer` and
-//!   `.service`, owned by the user and by this app.
+//! * An enabled alarm is `~/.config/systemd/user/rot-alarm-<id>.timer`,
+//!   owned by the user and by this app. Its `Unit=` is an instance of the
+//!   packaged `rot-alarm@.service`, so removing the package leaves inert
+//!   timers and no service that runs a missing program.
 //! * A running timer (and a snooze) is a transient unit made with
 //!   `systemd-run --user`; pausing stops it.
 //!
-//! Everything that decides what the files say is a pure function ([`timer_text`],
-//! [`service_text`], [`plan`]); the `systemctl` calls are at the end.
+//! Everything that decides what the files say is a pure function ([`timer_text`], [`plan`]); the `systemctl` calls are at the end.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -38,6 +39,10 @@ pub fn exe() -> String {
 
 pub fn alarm_unit(id: &str) -> String {
     format!("{ALARM_PREFIX}{id}")
+}
+
+pub fn alarm_service(id: &str) -> String {
+    format!("rot-alarm@{id}.service")
 }
 
 pub fn timer_unit(id: &str) -> String {
@@ -71,36 +76,16 @@ fn escape_specifiers(s: &str) -> String {
     s.replace('%', "%%")
 }
 
-/// A program path as `ExecStart=` reads it.
-fn exec_word(s: &str) -> String {
-    let s = escape_specifiers(s);
-    if s.chars()
-        .any(|c| c.is_whitespace() || c == '"' || c == '\'' || c == '\\')
-    {
-        format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
-    } else {
-        s
-    }
-}
-
 /// The text of `rot-alarm-<id>.timer`; `None` when the alarm has no time to
 /// ring at.
 pub fn timer_text(a: &Alarm, wake_system: bool) -> Option<String> {
     Some(format!(
-        "{HEADER}[Unit]\nDescription=Rot Clock alarm: {}\n\n[Timer]\nOnCalendar={}\nPersistent=false\nAccuracySec=1s\nWakeSystem={}\n\n[Install]\nWantedBy=timers.target\n",
+        "{HEADER}[Unit]\nDescription=Rot Clock alarm: {}\n\n[Timer]\nUnit={}\nOnCalendar={}\nPersistent=false\nAccuracySec=1s\nWakeSystem={}\n\n[Install]\nWantedBy=timers.target\n",
         escape_specifiers(a.title()),
+        alarm_service(&a.id),
         on_calendar(a)?,
         if wake_system { "true" } else { "false" },
     ))
-}
-
-/// The text of `rot-alarm-<id>.service`.
-pub fn service_text(a: &Alarm, exe: &str) -> String {
-    format!(
-        "{HEADER}[Unit]\nDescription=Rot Clock alarm {id}\n\n[Service]\nType=oneshot\nExecStart={} --ring alarm {id}\n",
-        exec_word(exe),
-        id = a.id,
-    )
 }
 
 /// What the user unit directory holds that belongs to alarms.
@@ -144,8 +129,8 @@ fn file_id(file: &str) -> Option<&str> {
 
 /// What to do so that exactly the enabled alarms have unit files, with the
 /// text they should have, and are enabled. Files of alarms that are off or
-/// gone are removed; alarm units nobody owns are reported.
-pub fn plan(alarms: &[Alarm], wake_system: bool, exe: &str, existing: &Existing) -> Plan {
+/// gone, and per-alarm service files, are removed.
+pub fn plan(alarms: &[Alarm], wake_system: bool, existing: &Existing) -> Plan {
     let wanted: Vec<(&Alarm, String)> = alarms
         .iter()
         .filter(|a| a.enabled)
@@ -174,22 +159,23 @@ pub fn plan(alarms: &[Alarm], wake_system: bool, exe: &str, existing: &Existing)
         }
     }
     for (a, timer) in &wanted {
-        let want = [
-            (format!("{}.timer", alarm_unit(&a.id)), timer.clone()),
-            (
-                format!("{}.service", alarm_unit(&a.id)),
-                service_text(a, exe),
-            ),
-        ];
+        let file = format!("{}.timer", alarm_unit(&a.id));
+        let service = format!("{}.service", alarm_unit(&a.id));
+        if existing.files.contains_key(&service) {
+            remove.push(Op::Remove(service));
+        }
         let mut fresh = false;
         let mut changed = false;
-        for (file, text) in want {
-            match existing.files.get(&file) {
-                None => fresh = true,
-                Some(t) if *t == text => continue,
-                Some(_) => changed = true,
-            }
-            write.push(Op::Write { file, text });
+        match existing.files.get(&file) {
+            None => fresh = true,
+            Some(t) if t == timer => {}
+            Some(_) => changed = true,
+        }
+        if fresh || changed {
+            write.push(Op::Write {
+                file,
+                text: timer.clone(),
+            });
         }
         let when = format!("{:02}:{:02}", a.hour, a.minute);
         if fresh {
@@ -420,7 +406,7 @@ pub fn apply(dir: &Path, ops: &[Op]) -> Vec<String> {
 /// failed.
 pub fn reconcile(alarms: &[Alarm], wake_system: bool) -> Result<(Vec<String>, Vec<String>)> {
     let dir = user_dir()?;
-    let plan = plan(alarms, wake_system, &exe(), &scan(&dir)?);
+    let plan = plan(alarms, wake_system, &scan(&dir)?);
     let errors = apply(&dir, &plan.ops);
     Ok((plan.notes, errors))
 }

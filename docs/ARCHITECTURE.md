@@ -955,14 +955,16 @@ Split Arch packages from one `PKGBUILD` in `arch/pkgbuilds/rot`:
 | `rot-cli` | the `rot` command, completions, man page, update-check timer | pacman, pacman-contrib, fakeroot, sudo, curl, rot-data |
 | `rot-data` | catalog, hardware rules, palettes, theme templates | — |
 | `rot-branding` | logos and artwork | — |
-| `rot-defaults` | Rot-session application defaults (`/usr/share/rot/xdg`) | rot-cli |
+| `rot-keyring` | Rot package signing key for pacman | — |
+| `rot-defaults` | Rot session defaults (`/usr/share/rot/xdg`: `rot-mimeapps.list`, foot) | rot-cli |
 | `rot-wm` | compositor, reference `wm.toml`, the `rot` Wayland session | libinput, seatd, mesa, libxkbcommon, systemd-libs, libdrm, rot-data |
 | `rot-launch` | launcher and `--dmenu`, reference `launch.toml` | fontconfig, libxkbcommon, inter-font, rot-data |
 | `rot-settings` | system-wide settings (Appearance, Displays, Sound, Network, Bluetooth, Power, Windows, Keyboard & shortcuts, Default applications, Users, Login, Updates, About) | fontconfig, libxkbcommon, inter-font, rot-data, rot-cli, dbus (optional: networkmanager, bluez, bluez-utils, wireplumber, pipewire, libpulse, power-profiles-daemon, upower, xdg-utils, rot-wm, accountsservice, polkit, foot) |
 | `rot-monitor` | processes, resources, systemd services and journal viewer | fontconfig, libxkbcommon, inter-font, rot-data, dbus, systemd (optional: polkit) |
 | `rot-software` | package manager: catalog groups, search, installed, updates, Arch news | fontconfig, libxkbcommon, inter-font, rot-data, rot-cli, pacman, pacman-contrib, polkit, curl (optional: foot, paru, xdg-utils) |
 | `rot-explorer` | file manager; registers as the `inode/directory` handler | fontconfig, libxkbcommon, inter-font, rot-data, xdg-utils, shared-mime-info (optional: foot) |
-| `rot-clock` | world clocks, alarms, timers, stopwatch; alarms and timers fire through systemd user units | fontconfig, libxkbcommon, inter-font, rot-data, dbus, systemd, pipewire, sound-theme-freedesktop, tzdata |
+| `rot-clock` | world clocks, alarms, timers, stopwatch; alarms are user timers that start the packaged `rot-alarm@.service` | fontconfig, libxkbcommon, inter-font, rot-data, dbus, systemd, pipewire, sound-theme-freedesktop, tzdata |
+| `rot-shell` | per-output bar and notification daemon | fontconfig, wayland, inter-font, rot-data, dbus |
 | `rot-install` | installer (TUI, unattended, first boot) | arch-install-scripts, filesystem tools, cryptsetup, efibootmgr, systemd, rot-cli |
 
 Profiles are not metapackages: `rot catalog resolve <profile>` produces
@@ -971,7 +973,23 @@ individually removable. Installing themes never pulls the compositor;
 removing Rot packages leaves a conventional Arch system. The live ISO
 carries the Rot packages as a local repository in `/opt/rot/repo` for
 pacstrap. `ci/rot-dev.py packages` builds the release PKGBUILDs from
-`git archive HEAD`, unprivileged.
+`git archive HEAD`, unprivileged. Every Rot package is listed in exactly
+one `rot = [...]` list of the catalog (`rot-cli` group, `[[desktop]] rot`,
+`rot-apps`, `rot-installer`); `ci/rot-dev.py check-packaging` fails unless
+the PKGBUILD `pkgname` equals those lists, and every rot-ui app package
+installs through `_rot_ui_app`.
+
+**Lifecycle.** Install is catalog resolve plus pacstrap or pacman. Update
+is `pacman -Syu` only (no partial upgrades); config migrations happen in
+memory and a file is rewritten only by a user write. Rollback is
+`rot snapshot rollback`; an older binary skips a file of a newer schema,
+says so and leaves it untouched. Uninstall is `rot uninstall`
+(catalog-driven: `rot_core::catalog::rot_packages`) or
+`rot-install --uninstall` (receipt-driven). Files Rot apps create
+(`~/.config/rot/*`, `~/.local/state/rot/*`,
+`~/.config/systemd/user/rot-alarm-*.timer`) are never removed by package
+removal; removing `rot-clock` leaves inert timers, since their service
+`rot-alarm@.service` ships in the package.
 
 ## Status
 

@@ -1,0 +1,6 @@
+[Unit]
+Description=Rot Clock alarm %i
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/rot-clock --ring alarm %i

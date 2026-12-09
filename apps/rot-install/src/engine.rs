@@ -58,8 +58,11 @@ impl Env {
             catalog: Catalog::system()?,
             rules: Rules::system()?,
             facts: rot_install::facts::gather(),
-            live_pacman_conf: rot_sys::fsutil::read_capped(std::path::Path::new("/etc/pacman.conf"), 1 << 20)
-                .context("reading /etc/pacman.conf")?,
+            live_pacman_conf: rot_sys::fsutil::read_capped(
+                std::path::Path::new("/etc/pacman.conf"),
+                1 << 20,
+            )
+            .context("reading /etc/pacman.conf")?,
             dry_run,
             firstboot,
             log_path,

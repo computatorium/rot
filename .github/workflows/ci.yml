@@ -43,4 +43,5 @@ jobs:
         run: |
           pipx run mypy --strict ci/*.py
           python3 -I ci/rot-dev.py check-gaps
+          python3 -I ci/rot-dev.py check-packaging
           docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:latest -color
