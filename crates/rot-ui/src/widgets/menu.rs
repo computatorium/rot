@@ -1063,6 +1063,10 @@ impl Widget for MenuBar {
         }
     }
 
+    fn wants_global_keys(&self) -> bool {
+        true
+    }
+
     fn global_key(&mut self, cx: &mut Cx<'_>, k: &KeyPress) -> bool {
         if self.menus.is_empty() || k.mods.ctrl || k.mods.logo {
             return false;

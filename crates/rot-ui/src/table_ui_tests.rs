@@ -224,7 +224,7 @@ fn multi_selection_with_ctrl_shift_keys_and_activation() {
     let mut time = 0;
     let x = b.x0 + 20.0;
     click(&mut ui, x, row_y(b, ch, 2), BUTTON_LEFT, &mut time);
-    assert!(events(&mut ui).contains(&Event::SelectionChanged(t.id(), 2)));
+    assert!(events(&mut ui).contains(&Event::RowSelected(t.id(), Some(1002))));
     assert_eq!(ui.get(t).unwrap().selected_keys(), vec![1002]);
     ui.set_modifiers(shift());
     click(&mut ui, x, row_y(b, ch, 5), BUTTON_LEFT, &mut time);
@@ -270,7 +270,10 @@ fn multi_selection_with_ctrl_shift_keys_and_activation() {
     assert!((10..19).contains(&page), "page {page}");
     let _ = events(&mut ui);
     ui.key(KeyPress::new(Key::Enter));
-    assert_eq!(events(&mut ui), vec![Event::Activated(t.id(), page)]);
+    assert_eq!(
+        events(&mut ui),
+        vec![Event::RowActivated(t.id(), 1000 + page as u64)]
+    );
     // Double click activates.
     ui.key(KeyPress::new(Key::Home));
     ui.pointer_move(x, row_y(b, ch, 1));
@@ -279,7 +282,7 @@ fn multi_selection_with_ctrl_shift_keys_and_activation() {
     ui.pointer_button(BUTTON_LEFT, true, 50_100);
     ui.pointer_button(BUTTON_LEFT, false, 50_110);
     let ev = events(&mut ui);
-    assert!(ev.contains(&Event::Activated(t.id(), 1)), "{ev:?}");
+    assert!(ev.contains(&Event::RowActivated(t.id(), 1001)), "{ev:?}");
     // A single-selection table ignores Ctrl and Shift.
     let (mut ui, t) = table_ui(1.0, Table::new(cols(), names(20)));
     let b = ui.bounds(t).unwrap();
@@ -305,8 +308,11 @@ fn single_click_activates_but_modified_clicks_only_select() {
     let mut time = 0;
     click(&mut ui, x, row_y(b, ch, 3), BUTTON_LEFT, &mut time);
     let ev = events(&mut ui);
-    assert!(ev.contains(&Event::SelectionChanged(t.id(), 3)), "{ev:?}");
-    assert!(ev.contains(&Event::Activated(t.id(), 3)), "{ev:?}");
+    assert!(
+        ev.contains(&Event::RowSelected(t.id(), Some(1003))),
+        "{ev:?}"
+    );
+    assert!(ev.contains(&Event::RowActivated(t.id(), 1003)), "{ev:?}");
     assert_eq!(ui.get(t).unwrap().selected_keys(), vec![1003]);
     // Ctrl and Shift clicks select without opening anything.
     ui.set_modifiers(ctrl());
@@ -316,7 +322,7 @@ fn single_click_activates_but_modified_clicks_only_select() {
     ui.set_modifiers(Mods::default());
     let ev = events(&mut ui);
     assert!(
-        !ev.iter().any(|e| matches!(e, Event::Activated(..))),
+        !ev.iter().any(|e| matches!(e, Event::RowActivated(..))),
         "{ev:?}"
     );
     assert_eq!(ui.get(t).unwrap().selected_keys(), vec![1005, 1006, 1007]);
@@ -329,12 +335,12 @@ fn single_click_activates_but_modified_clicks_only_select() {
     }
     let n = events(&mut ui)
         .iter()
-        .filter(|e| matches!(e, Event::Activated(..)))
+        .filter(|e| matches!(e, Event::RowActivated(..)))
         .count();
     assert_eq!(n, 1);
     // Enter still activates.
     ui.key(KeyPress::new(Key::Enter));
-    assert!(events(&mut ui).contains(&Event::Activated(t.id(), 1)));
+    assert!(events(&mut ui).contains(&Event::RowActivated(t.id(), 1001)));
 }
 
 #[test]
@@ -582,15 +588,15 @@ fn context_requests_type_ahead_columns_stripes_and_scrolling() {
     // Right click selects the row (if it is not selected) and asks for a menu.
     click(&mut ui, x, row_y(b, ch, 3), BUTTON_RIGHT, &mut time);
     let ev = events(&mut ui);
-    assert!(ev.contains(&Event::SelectionChanged(t.id(), 3)));
+    assert!(ev.contains(&Event::RowSelected(t.id(), Some(503))));
     assert!(
         ev.iter()
-            .any(|e| matches!(e, Event::RowContext { key: Some(503), .. }))
+            .any(|e| matches!(e, Event::RowContext(_, Some(503), _)))
     );
     // On the selected row: no change of selection.
     click(&mut ui, x, row_y(b, ch, 3), BUTTON_RIGHT, &mut time);
     let ev = events(&mut ui);
-    assert!(!ev.iter().any(|e| matches!(e, Event::SelectionChanged(..))));
+    assert!(!ev.iter().any(|e| matches!(e, Event::RowSelected(..))));
     // Empty space below the rows and the header have their own requests.
     let (mut ui2, t2) = table_ui(1.0, Table::new(cols(), names(2)));
     let b2 = ui2.bounds(t2).unwrap();
@@ -598,7 +604,7 @@ fn context_requests_type_ahead_columns_stripes_and_scrolling() {
     assert!(
         events(&mut ui2)
             .iter()
-            .any(|e| matches!(e, Event::RowContext { key: None, .. }))
+            .any(|e| matches!(e, Event::RowContext(_, None, _)))
     );
     click(&mut ui2, x, b2.y0 + 4.0, BUTTON_RIGHT, &mut time);
     let ev = events(&mut ui2);
@@ -613,7 +619,7 @@ fn context_requests_type_ahead_columns_stripes_and_scrolling() {
     assert!(
         events(&mut ui)
             .iter()
-            .any(|e| matches!(e, Event::RowContext { key: Some(503), .. }))
+            .any(|e| matches!(e, Event::RowContext(_, Some(503), _)))
     );
     // Type-ahead on the first column: "b" -> banana, "bl" -> blueberry.
     ui.key(KeyPress::new(Key::Home));
@@ -713,7 +719,7 @@ fn context_menu_opens_after_the_row_is_selected_and_the_choice_is_a_command() {
         &mut time,
     );
     let ev = events(&mut ui);
-    assert!(ev.contains(&Event::SelectionChanged(t.id(), 2)));
+    assert!(ev.contains(&Event::RowSelected(t.id(), Some(1002))));
     let reqs = ui.take_surface_requests();
     assert!(
         matches!(reqs.as_slice(), [SurfaceRequest::OpenPopup { owner, .. }] if *owner == t.id()),

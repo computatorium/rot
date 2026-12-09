@@ -107,24 +107,32 @@ impl List {
     }
 
     /// Replace all rows; selection resets to the first row, scroll to top.
-    pub fn set_rows(&mut self, rows: Vec<ListRow>) {
+    /// True if the rows differ.
+    pub fn set_rows(&mut self, rows: Vec<ListRow>) -> bool {
+        if rows == self.rows {
+            return false;
+        }
         self.selected = if rows.is_empty() { None } else { Some(0) };
         self.rows = rows;
         self.offset = 0.0;
         self.hover_row = None;
         self.cache.clear();
+        true
     }
 
-    pub fn selected(&self) -> Option<usize> {
+    pub fn value(&self) -> Option<usize> {
         self.selected
     }
 
-    /// Select a row and scroll it into view.
-    pub fn select(&mut self, i: Option<usize>) {
-        self.selected = i.filter(|i| *i < self.rows.len());
+    /// Select a row and scroll it into view; true if it changed.
+    pub fn set_value(&mut self, i: Option<usize>) -> bool {
+        let i = i.filter(|i| *i < self.rows.len());
+        let changed = i != self.selected;
+        self.selected = i;
         if let Some(i) = self.selected {
             self.ensure_visible(i);
         }
+        changed
     }
 
     /// Move the selection by `delta` rows, clamped to the ends.
@@ -134,7 +142,7 @@ impl List {
         }
         let cur = self.selected.unwrap_or(0) as isize;
         let n = (cur + delta).clamp(0, self.rows.len() as isize - 1);
-        self.select(Some(n as usize));
+        self.set_value(Some(n as usize));
     }
 
     fn page(&self) -> isize {
@@ -173,7 +181,7 @@ impl List {
 
     fn set_selected(&mut self, cx: &mut Cx<'_>, i: usize) {
         if self.selected != Some(i) {
-            self.select(Some(i));
+            self.set_value(Some(i));
             cx.emit(Event::SelectionChanged(cx.id, i));
         }
         cx.repaint();

@@ -239,7 +239,7 @@ fn checkbox_toggles_by_click_and_space() {
     assert!(inside(&f) > 4, "check mark drawn");
     ui.key(KeyPress::new(Key::Space));
     assert_eq!(ui.next_event(), Some(Event::Toggled(cb.id(), false)));
-    assert!(!ui.get(cb).unwrap().checked());
+    assert!(!ui.get(cb).unwrap().value());
 }
 
 fn typed(ui: &mut Ui, s: &str) {
@@ -269,13 +269,13 @@ fn text_input_editing_clipboard_and_selection_paint() {
     let ti = ti.unwrap();
     ui.set_focus(Some(ti.id()));
     typed(&mut ui, "hello wörld");
-    assert_eq!(ui.get(ti).unwrap().text(), "hello wörld");
+    assert_eq!(ui.get(ti).unwrap().value(), "hello wörld");
     assert!(matches!(ui.next_event(), Some(Event::Changed(_))));
     ui.key(KeyPress::new(Key::Backspace).with_mods(Mods {
         ctrl: true,
         ..Mods::default()
     }));
-    assert_eq!(ui.get(ti).unwrap().text(), "hello ");
+    assert_eq!(ui.get(ti).unwrap().value(), "hello ");
     ui.key(ctrl('a'));
     ui.key(ctrl('c'));
     let reqs = ui.take_requests();
@@ -293,7 +293,7 @@ fn text_input_editing_clipboard_and_selection_paint() {
     assert!(sel > 100, "selection highlight painted ({sel} px)");
     // Typing replaces the selection; Ctrl+V asks the platform to paste.
     typed(&mut ui, "x");
-    assert_eq!(ui.get(ti).unwrap().text(), "x");
+    assert_eq!(ui.get(ti).unwrap().value(), "x");
     ui.key(ctrl('v'));
     assert_eq!(
         ui.take_requests(),
@@ -304,7 +304,7 @@ fn text_input_editing_clipboard_and_selection_paint() {
     );
     ui.paste(ti.id(), "y\nz".into());
     assert_eq!(
-        ui.get(ti).unwrap().text(),
+        ui.get(ti).unwrap().value(),
         "xy z",
         "single line: newline → space"
     );
@@ -316,9 +316,9 @@ fn text_input_editing_clipboard_and_selection_paint() {
         text: "にほ".into(),
         cursor: Some((6, 6)),
     });
-    assert_eq!(ui.get(ti).unwrap().text(), "xy z");
+    assert_eq!(ui.get(ti).unwrap().value(), "xy z");
     ui.ime_input(Input::Commit("日本".into()));
-    assert_eq!(ui.get(ti).unwrap().text(), "xy z日本");
+    assert_eq!(ui.get(ti).unwrap().value(), "xy z日本");
     assert!(ui.ime().is_some());
 }
 
@@ -351,7 +351,7 @@ fn list_keyboard_selection_virtualization_and_paint() {
     assert_eq!(f.px(x, r.y0 + 1), c.surface);
     assert_eq!(f.px(x, r.y0 + rh + 1), c.selection);
     ui.key(KeyPress::new(Key::End));
-    assert_eq!(ui.get(l).unwrap().selected(), Some(999));
+    assert_eq!(ui.get(l).unwrap().value(), Some(999));
     f.paint(&mut ui);
     // Last row scrolled into view at the bottom.
     assert_eq!(f.px(x, r.y1 - 2), c.selection);
@@ -394,6 +394,7 @@ fn tab_cycles_focus_and_escape_cancels() {
     assert_eq!(ui.focused(), a, "wraps");
     ui.key(shift_tab);
     assert_eq!(ui.focused(), b);
+    while ui.next_event().is_some() {}
     ui.key(KeyPress::new(Key::Escape));
     assert_eq!(ui.next_event(), Some(Event::Cancel));
     ui.key(KeyPress::new(Key::F(5)));
@@ -737,7 +738,7 @@ fn global_shortcuts_precede_the_focused_widget_and_focused_ones_follow_it() {
     let mut field = None;
     let mut ui = ui_with(200.0, 100.0, 1.0, |ui| {
         let r = ui.root();
-        field = Some(ui.add(r, TextInput::new().with_text("abc"), Layout::default()));
+        field = Some(ui.add(r, TextInput::new().with_value("abc"), Layout::default()));
     });
     let field = field.unwrap();
     ui.bind_shortcut("app.copy-all", "Ctrl+C", Scope::Global)
@@ -797,7 +798,7 @@ fn switch_on_and_off_paint_exactly() {
         assert_eq!(f.px(inner.x0 + t / 2, mid), th.button.bg.unwrap());
         assert_eq!(f.px(inner.x0, inner.y0), c.bevel_light, "thumb bevel");
         // On: the track inverts to the selection colour, the thumb moves.
-        ui.get_mut(sw).unwrap().set_on(true);
+        ui.get_mut(sw).unwrap().set_value(true);
         f.paint(&mut ui);
         assert_eq!(f.px(inner.x0 + 1, mid), th.checkbox.selection);
         assert_eq!(f.px(inner.x1 - t / 2, mid), th.button.bg.unwrap());
@@ -823,7 +824,7 @@ fn slider_thumb_snaps_to_steps_and_sits_on_exact_pixels() {
                     Slider::new(0.0, 100.0, 0.0)
                         .step(5.0)
                         .page(25.0)
-                        .hide_value(),
+                        .show_value(false),
                     Layout::default(),
                 ),
             );
@@ -958,7 +959,7 @@ fn checked_radio_has_a_filled_square_and_the_others_do_not() {
         ui.pointer_move(b0.x0 + 4.0, b0.y0 + 4.0);
         ui.pointer_button(BUTTON_LEFT, true, 1);
         ui.pointer_button(BUTTON_LEFT, false, 2);
-        assert_eq!(ui.get(rg).unwrap().selected(), 0);
+        assert_eq!(ui.get(rg).unwrap().value(), 0);
     }
 }
 
@@ -1146,7 +1147,7 @@ fn combo_box_opens_a_popup_with_search_only_for_long_lists() {
         // The owner takes the result.
         ui.popup_result(cb.id(), PopupResult::Index(3));
         assert_eq!(ui.next_event(), Some(Event::SelectionChanged(cb.id(), 3)));
-        assert_eq!(ui.get(cb).unwrap().selected(), Some(3));
+        assert_eq!(ui.get(cb).unwrap().value(), Some(3));
         // Closed: Down moves the choice without a popup.
         ui.key(KeyPress::new(Key::Down));
         assert_eq!(ui.next_event(), Some(Event::SelectionChanged(cb.id(), 4)));
@@ -1239,9 +1240,9 @@ fn password_field_shows_one_bullet_per_grapheme_and_nothing_else() {
         f.paint(&mut ui);
         f.buf
     };
-    let masked = paint(TextInput::password().with_text("ab\u{65}\u{301}"));
-    let bullets = paint(TextInput::new().with_text("\u{2022}\u{2022}\u{2022}"));
-    let four = paint(TextInput::new().with_text("\u{2022}\u{2022}\u{2022}\u{2022}"));
+    let masked = paint(TextInput::password().with_value("ab\u{65}\u{301}"));
+    let bullets = paint(TextInput::new().with_value("\u{2022}\u{2022}\u{2022}"));
+    let four = paint(TextInput::new().with_value("\u{2022}\u{2022}\u{2022}\u{2022}"));
     assert_eq!(masked, bullets);
     assert_ne!(masked, four);
 }
@@ -1253,7 +1254,7 @@ fn password_field_refuses_clipboard_primary_ime_and_accessibility_value() {
         let r = ui.root();
         field = Some(ui.add(
             r,
-            TextInput::password().with_text("hunter2"),
+            TextInput::password().with_value("hunter2"),
             Layout::default(),
         ));
     });
@@ -1278,7 +1279,7 @@ fn password_field_refuses_clipboard_primary_ime_and_accessibility_value() {
         ui.take_requests().is_empty(),
         "no clipboard or primary request"
     );
-    assert_eq!(ui.get(field).unwrap().text(), "hunter2", "cut did nothing");
+    assert_eq!(ui.get(field).unwrap().value(), "hunter2", "cut did nothing");
     assert!(ui.get(field).unwrap().ime().is_none());
     let node = ui
         .access_tree()
@@ -1289,7 +1290,7 @@ fn password_field_refuses_clipboard_primary_ime_and_accessibility_value() {
     assert_eq!(node.access.value, None);
     // Typing still works.
     ui.key(KeyPress::text("x"));
-    assert_eq!(ui.get(field).unwrap().text(), "x");
+    assert_eq!(ui.get(field).unwrap().value(), "x");
 }
 
 #[test]

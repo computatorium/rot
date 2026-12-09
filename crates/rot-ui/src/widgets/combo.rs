@@ -50,7 +50,7 @@ impl ComboList {
 
     fn current(&self, ui: &Ui) -> Option<usize> {
         let l = ui.get(self.list?)?;
-        l.selected().and_then(|r| self.shown.get(r).copied())
+        l.value().and_then(|r| self.shown.get(r).copied())
     }
 }
 
@@ -75,7 +75,7 @@ impl PopupContent for ComboList {
             Layout::default().grow(1.0),
         );
         if let Some(l) = ui.get_mut(list) {
-            l.select(self.selected);
+            l.set_value(self.selected);
         }
         self.list = Some(list);
         ui.set_focus(Some(self.search.map_or(list.id(), |s| s.id())));
@@ -87,7 +87,7 @@ impl PopupContent for ComboList {
                 self.shown.get(row).map(|i| PopupResult::Index(*i))
             }
             Event::Changed(w) if self.search.is_some_and(|s| w == s) => {
-                let needle = ui.get(self.search?)?.text().to_string();
+                let needle = ui.get(self.search?)?.value().to_string();
                 self.shown = filter_items(&self.items, &needle);
                 let rows = self.rows();
                 if let Some(l) = ui.get_mut(self.list?) {
@@ -161,20 +161,33 @@ impl ComboBox {
             cache: None,
         }
     }
-    pub fn selected(&self) -> Option<usize> {
+    pub fn value(&self) -> Option<usize> {
         self.selected
     }
-    pub fn selected_text(&self) -> Option<&str> {
+    pub fn value_text(&self) -> Option<&str> {
         self.selected.map(|i| self.items[i].as_str())
     }
-    pub fn set_selected(&mut self, i: Option<usize>) {
-        self.selected = i.filter(|i| *i < self.items.len());
+    /// True if it changed.
+    pub fn set_value(&mut self, i: Option<usize>) -> bool {
+        let i = i.filter(|i| *i < self.items.len());
+        if i == self.selected {
+            return false;
+        }
+        self.selected = i;
         self.cache = None;
+        true
     }
-    pub fn set_items<S: Into<String>>(&mut self, items: impl IntoIterator<Item = S>) {
-        self.items = items.into_iter().map(Into::into).collect();
+    /// Replace the entries (the selection is kept if still in range); true
+    /// if anything changed.
+    pub fn set_items<S: Into<String>>(&mut self, items: impl IntoIterator<Item = S>) -> bool {
+        let items: Vec<String> = items.into_iter().map(Into::into).collect();
+        if items == self.items {
+            return false;
+        }
+        self.items = items;
         self.selected = self.selected.filter(|i| *i < self.items.len());
         self.cache = None;
+        true
     }
 
     fn choose(&mut self, cx: &mut Cx<'_>, i: usize) {
@@ -232,7 +245,7 @@ impl Widget for ComboBox {
             cx.painter.fill(cx.px, bg);
         }
         let inner = control_frame(cx, &look, cx.px, self.open);
-        let text = self.selected_text().unwrap_or("").to_string();
+        let text = self.value_text().unwrap_or("").to_string();
         if self
             .cache
             .as_ref()
@@ -340,9 +353,13 @@ impl Widget for ComboBox {
     fn access(&self) -> Access {
         Access {
             role: Role::ComboBox,
-            value: self.selected_text().map(str::to_string),
+            value: self.value_text().map(str::to_string),
             ..Access::default()
         }
+    }
+
+    fn form_value(&self) -> Option<crate::dialog::Value> {
+        Some(crate::dialog::Value::Index(self.selected))
     }
 }
 

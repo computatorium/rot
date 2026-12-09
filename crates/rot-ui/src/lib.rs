@@ -60,8 +60,8 @@ mod widgets;
 
 pub use clipboard::{ClipData, TEXT_MIMES, pick_mime};
 pub use dialog::{
-    BodyBuilder, ButtonRole, DialogBody, DialogButton, DialogId, DialogOut, DialogSpec,
-    DialogState, MESSAGE_CANCEL, MESSAGE_CONFIRM, MessageDialog,
+    BodyBuilder, ButtonRole, DialogBody, DialogButton, DialogId, DialogOut, DialogResult,
+    DialogSpec, DialogState, MESSAGE_CANCEL, MESSAGE_CONFIRM, MessageDialog, Value,
 };
 pub use edit::{Step, TextEdit, wipe};
 pub use geom::{Bounds, PxRect};
@@ -78,16 +78,16 @@ pub use shortcut::{Chord, Scope, ShortcutError, Shortcuts};
 /// Layer-shell layers.
 pub use smithay_client_toolkit::shell::wlr_layer::Layer;
 pub use surfaces::{OutputEvent, OutputId, OutputInfo, SurfaceId};
-pub use theme::{Edge, FontRole, Look, LookOverride, Metrics, Theme};
+pub use theme::{Edge, FontRole, Look, LookOverride, Metrics, Theme, Tone};
 pub use ui::{AccessNode, Ui};
-pub use waker::{Message, Waker};
+pub use waker::{JobFailed, Message, Waker};
 pub use wayland::{
     Anchor, App, Extent, Host, KeyboardMode, LayerSpec, MultiApp, State as WlState, SurfaceKind,
     WindowSpec, Wire, check_display, run, run_multi,
 };
 pub use widget::{
     Access, BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT, CellAccess, Container, CursorShape, Cx,
-    Event, HeaderAccess, Id, ImeState, Input, Key, KeyPress, Mods, PaintCx, Request, Role,
+    Event, HeaderAccess, Id, ImeState, Input, Key, KeyPress, Mods, PaintCx, Point, Request, Role,
     RowAccess, SurfaceRequest, TableAccess, Widget, WidgetId,
 };
 pub use widgets::{
@@ -99,6 +99,8 @@ pub use widgets::{
     split_mnemonic, thumb_pos, visible_rows,
 };
 
+#[cfg(test)]
+mod core_tests;
 #[cfg(test)]
 mod table_ui_tests;
 #[cfg(test)]

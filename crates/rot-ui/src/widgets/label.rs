@@ -1,5 +1,6 @@
 use rot_text::{Align, TextLayout};
 
+use crate::theme::Tone;
 use crate::widget::{Access, Cx, PaintCx, Role, Widget};
 
 use super::text_origin;
@@ -8,7 +9,7 @@ use super::text_origin;
 pub struct Label {
     text: String,
     wrap: bool,
-    muted: bool,
+    tone: Tone,
     align: Align,
     cache: Option<(TextLayout, Option<f32>)>,
 }
@@ -18,19 +19,26 @@ impl Label {
         Label {
             text: text.into(),
             wrap: false,
-            muted: false,
+            tone: Tone::Normal,
             align: Align::Start,
             cache: None,
         }
     }
-    pub fn wrap(mut self) -> Label {
-        self.wrap = true;
+    /// Wrap at the available width.
+    pub fn wrap(mut self, wrap: bool) -> Label {
+        self.wrap = wrap;
         self
     }
-    /// Secondary text in the `muted` colour.
-    pub fn muted(mut self) -> Label {
-        self.muted = true;
+    /// Semantic colour (`Tone::Muted` for secondary text).
+    pub fn tone(mut self, t: Tone) -> Label {
+        self.tone = t;
         self
+    }
+    /// Change the tone; true if it changed.
+    pub fn set_tone(&mut self, t: Tone) -> bool {
+        let changed = self.tone != t;
+        self.tone = t;
+        changed
     }
     pub fn align(mut self, a: Align) -> Label {
         self.align = a;
@@ -39,9 +47,15 @@ impl Label {
     pub fn text(&self) -> &str {
         &self.text
     }
-    pub fn set_text(&mut self, t: impl Into<String>) {
-        self.text = t.into();
+    /// Change the text; true if it changed.
+    pub fn set_text(&mut self, t: impl Into<String>) -> bool {
+        let t = t.into();
+        if t == self.text {
+            return false;
+        }
+        self.text = t;
         self.cache = None;
+        true
     }
 
     fn layout(
@@ -78,7 +92,7 @@ impl Widget for Label {
         let look = cx.look(&cx.theme.label);
         let w = Some(cx.bounds.w());
         let scale = cx.scale;
-        let c = if self.muted { look.muted } else { look.fg };
+        let c = cx.tone(&look, self.tone);
         let l = self.layout(cx.text, cx.theme, &look, w, scale);
         let (x, y) = text_origin(cx.px, 0, l, scale);
         cx.painter.text(cx.text, l, x, y, c);

@@ -14,7 +14,7 @@ use std::collections::VecDeque;
 
 use rot_text::{Rect, TextSystem};
 
-use crate::dialog::{DialogId, DialogSpec};
+use crate::dialog::{DialogId, DialogResult, DialogSpec};
 use crate::geom::{Bounds, PxRect};
 use crate::paint::Painter;
 use crate::popup::{PopupResult, PopupSpec};
@@ -217,7 +217,22 @@ pub enum Input {
     Popup(PopupResult),
 }
 
-/// What a widget tells the application.
+/// A logical point in window coordinates.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Point {
+    pub x: f32,
+    pub y: f32,
+}
+
+impl Point {
+    pub fn new(x: f32, y: f32) -> Point {
+        Point { x, y }
+    }
+}
+
+/// What a widget tells the application. Widget events are
+/// `(WidgetId, payload)`; table and tree events carry row keys
+/// ([`crate::TableModel::key`]), never row indices.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     Clicked(WidgetId),
@@ -226,15 +241,18 @@ pub enum Event {
     Changed(WidgetId),
     /// Enter in a text field.
     Submitted(WidgetId),
+    /// The widget lost keyboard focus (fields that apply on focus-out).
+    FocusLost(WidgetId),
+    /// List, combo box, radio group: the selected index changed.
     SelectionChanged(WidgetId, usize),
-    /// Row activated (Enter, double click, or click when configured).
+    /// List row activated (Enter, double click, or click when configured).
     Activated(WidgetId, usize),
     /// A paste was refused (for example more than 64 MiB): say so, do not
     /// insert anything.
-    PasteFailed {
-        target: WidgetId,
-        message: String,
-    },
+    PasteFailed(WidgetId, String),
+    /// Clipboard data asked for with [`crate::Ui::paste_as`] (or a widget's
+    /// paste it did not take): the chosen MIME type and the bytes.
+    Pasted(WidgetId, String, Vec<u8>),
     /// Escape not consumed by a widget.
     Cancel,
     /// A key press no widget or the focus chain consumed.
@@ -243,26 +261,31 @@ pub enum Event {
     CloseRequested,
     /// A menu item or shortcut triggered this command id.
     Command(String),
-    /// A dialog closed: the id of the button that ended it (`Esc` and the
-    /// close button count as the Cancel button), `None` if it has none.
-    DialogClosed(DialogId, Option<u32>),
+    /// A dialog closed: the button that ended it and the values of its
+    /// fields (see [`crate::DialogResult`]). Tagged dialogs: take the tag
+    /// with [`crate::Ui::take_dialog_tag`].
+    DialogClosed(DialogId, DialogResult),
     /// An event of a widget inside an app-built dialog body.
     Dialog(DialogId, Box<Event>),
+    /// Table: the cursor row changed (its key; `None` when empty); the
+    /// selected set is `Table::selection`.
+    RowSelected(WidgetId, Option<u64>),
+    /// Table: Enter or double click (single click when configured) on the
+    /// row with this key.
+    RowActivated(WidgetId, u64),
     /// Table: the user asked to sort by this column (model index) in this
     /// direction; the app supplies the sorted data.
     SortRequested(WidgetId, usize, crate::widgets::SortDir),
     /// Table: context menu wanted (right click or the Menu key) for the
     /// row with this key (`None` on empty space), at this window position.
-    RowContext {
-        table: WidgetId,
-        key: Option<u64>,
-        x: f32,
-        y: f32,
-    },
+    RowContext(WidgetId, Option<u64>, Point),
     /// Table: context menu wanted on the column header (column visibility).
-    HeaderContext(WidgetId, f32, f32),
+    HeaderContext(WidgetId, Point),
     /// Table: column widths or visibility changed by the user.
     ColumnsChanged(WidgetId),
+    /// Table: an inline edit (rename) of the cell `(key, column)` was
+    /// committed with this text.
+    CellEdited(WidgetId, u64, usize, String),
     /// Tree: the node with this key was expanded but its children are not
     /// loaded; the app supplies them (`TreeData::set_children`).
     TreeExpandRequested(WidgetId, u64),
@@ -505,6 +528,9 @@ pub struct PaintCx<'a, 'p> {
     pub pressed: bool,
     /// The window has keyboard focus (focus rings only show then).
     pub window_focused: bool,
+    /// Disabled ([`crate::Ui::set_disabled`]): [`PaintCx::look`] already
+    /// returns muted text and no hover/pressed backgrounds.
+    pub disabled: bool,
     pub(crate) look: Option<&'a LookOverride>,
 }
 
@@ -514,7 +540,19 @@ impl PaintCx<'_, '_> {
         if let Some(o) = self.look {
             o.apply(&mut l);
         }
+        if self.disabled {
+            l.fg = l.muted;
+            l.bg_hover = l.bg;
+            l.bg_pressed = l.bg;
+        }
         l
+    }
+    /// The colour of a semantic tone on `look` (muted when disabled).
+    pub fn tone(&self, look: &Look, tone: crate::theme::Tone) -> rot_theme::Rgba {
+        if self.disabled {
+            return look.muted;
+        }
+        self.theme.tone(look, tone)
     }
     /// Logical length as whole physical pixels (≥ 1).
     pub fn line(&self, logical: f32) -> i32 {
@@ -541,9 +579,21 @@ pub trait Widget: Any {
     }
 
     /// Offered every key press before the focused widget (menu bar F10 and
-    /// Alt+letter). Return true to consume it.
+    /// Alt+letter) when [`Widget::wants_global_keys`]. Return true to
+    /// consume it.
     fn global_key(&mut self, _cx: &mut Cx<'_>, _k: &KeyPress) -> bool {
         false
+    }
+
+    /// Register for [`Widget::global_key`] (asked once, when added).
+    fn wants_global_keys(&self) -> bool {
+        false
+    }
+
+    /// The value a form reports for this widget when it is named
+    /// ([`crate::Ui::set_name`]; dialog results).
+    fn form_value(&self) -> Option<crate::dialog::Value> {
+        None
     }
 
     /// Takes part in the Tab focus chain.

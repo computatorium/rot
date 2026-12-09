@@ -1140,7 +1140,7 @@ impl State {
                     self.finish_popup(id, r);
                 }
             }
-            Kind::Dialog(d) => match d.state.event(e) {
+            Kind::Dialog(d) => match d.state.event(&w.ui, e) {
                 Some(DialogOut::Close(r)) => {
                     let (did, parent) = (d.id, d.parent);
                     self.remove_tree(id);
@@ -1380,7 +1380,13 @@ impl State {
         if self.xdg.is_none() {
             eprintln!("rot-ui: dialogs need xdg_wm_base, which the compositor does not offer");
             let to = SurfaceId::new(self.root_of(from));
-            self.with_app(|app, h| app.event(h, to, Event::DialogClosed(did, None)));
+            self.with_app(|app, h| {
+                app.event(
+                    h,
+                    to,
+                    Event::DialogClosed(did, crate::dialog::DialogResult::new(None)),
+                )
+            });
             return;
         }
         let id = self.alloc_id();

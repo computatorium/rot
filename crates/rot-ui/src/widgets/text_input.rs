@@ -65,17 +65,30 @@ impl TextInput {
         self
     }
 
-    pub fn with_text(mut self, t: impl Into<String>) -> TextInput {
+    pub fn with_value(mut self, t: impl Into<String>) -> TextInput {
         self.edit.set_text(t);
         self
     }
 
-    pub fn text(&self) -> &str {
+    pub fn value(&self) -> &str {
         self.edit.text()
     }
 
-    pub fn set_text(&mut self, t: impl Into<String>) {
+    /// Replace the text (caret at the end); true if it changed. Typing
+    /// in progress is not disturbed by an equal value.
+    pub fn set_value(&mut self, t: impl Into<String>) -> bool {
+        let t = t.into();
+        if t == self.edit.text() {
+            return false;
+        }
         self.edit.set_text(t);
+        self.layout = None;
+        true
+    }
+
+    /// Select this byte range of the text.
+    pub fn select(&mut self, r: std::ops::Range<usize>) {
+        self.edit.select(r);
         self.layout = None;
     }
 
@@ -560,5 +573,9 @@ impl Widget for TextInput {
             anchor: self.edit.anchor(),
             caret_rect: self.caret_rect,
         })
+    }
+
+    fn form_value(&self) -> Option<crate::dialog::Value> {
+        Some(crate::dialog::Value::Text(self.edit.text().to_string()))
     }
 }

@@ -134,11 +134,13 @@ impl SpinBox {
     pub fn value(&self) -> f64 {
         self.model.value
     }
-    pub fn set_value(&mut self, v: f64) {
-        self.model.set(v);
-        if !self.editing {
+    /// True if it changed.
+    pub fn set_value(&mut self, v: f64) -> bool {
+        let changed = self.model.set(v);
+        if changed && !self.editing {
             self.edit.set_text(self.model.text());
         }
+        changed
     }
     pub fn model(&self) -> &SpinModel {
         &self.model
@@ -437,6 +439,10 @@ impl Widget for SpinBox {
             value: Some(format!("{}{}", self.model.text(), self.suffix)),
             ..Access::default()
         }
+    }
+
+    fn form_value(&self) -> Option<crate::dialog::Value> {
+        Some(crate::dialog::Value::Number(self.model.value))
     }
 }
 

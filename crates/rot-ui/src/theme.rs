@@ -74,6 +74,24 @@ pub enum Edge {
     Sunken,
 }
 
+/// A semantic colour role for text and marks (table cells, status bar
+/// messages, meters). Resolved against the current theme when painting, so
+/// a live theme change never leaves stale colours behind.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Tone {
+    /// The look's own foreground.
+    #[default]
+    Normal,
+    /// Secondary text.
+    Muted,
+    Accent,
+    Success,
+    Warning,
+    /// Errors and failures.
+    Urgent,
+    Info,
+}
+
 /// Resolved appearance of one widget family.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Look {
@@ -286,6 +304,20 @@ impl Theme {
             },
             metrics: m,
             tokens: t.clone(),
+        }
+    }
+
+    /// The colour of `tone` as text or a mark on `look`'s background.
+    pub fn tone(&self, look: &Look, tone: Tone) -> Rgba {
+        let c = &self.tokens.colors;
+        match tone {
+            Tone::Normal => look.fg,
+            Tone::Muted => look.muted,
+            Tone::Accent => self.tokens.accent_fg,
+            Tone::Success => c.success,
+            Tone::Warning => c.warning,
+            Tone::Urgent => c.urgent,
+            Tone::Info => c.info,
         }
     }
 

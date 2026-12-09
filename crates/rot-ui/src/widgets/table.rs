@@ -24,10 +24,10 @@ use rot_theme::Rgba;
 use crate::geom::{Bounds, PxRect, px, snap};
 use crate::popup::{PopupResult, PopupSpec, WidgetPopup};
 use crate::scrollbar::{self, Part, Thumb};
-use crate::theme::{Edge, LookOverride};
+use crate::theme::{Edge, LookOverride, Tone};
 use crate::widget::{
     Access, BUTTON_LEFT, BUTTON_RIGHT, CellAccess, CursorShape, Cx, Event, HeaderAccess, Input,
-    Key, KeyPress, PaintCx, Role, RowAccess, TableAccess, Widget,
+    Key, KeyPress, PaintCx, Point, Role, RowAccess, TableAccess, Widget,
 };
 use crate::widgets::menu::{Menu, MenuPanel};
 
@@ -257,8 +257,8 @@ impl Selection {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Cell {
     pub text: String,
-    pub fg: Option<Rgba>,
-    pub muted: bool,
+    /// Semantic colour, resolved when painting (selected rows invert).
+    pub tone: Tone,
     pub bold: bool,
 }
 
@@ -274,16 +274,16 @@ impl Cell {
     pub fn number(n: impl Display) -> Cell {
         Cell::text(n.to_string())
     }
-    pub fn muted(mut self) -> Cell {
-        self.muted = true;
+    pub fn tone(mut self, t: Tone) -> Cell {
+        self.tone = t;
         self
     }
-    pub fn bold(mut self) -> Cell {
-        self.bold = true;
-        self
+    /// Shorthand for `tone(Tone::Muted)`.
+    pub fn muted(self) -> Cell {
+        self.tone(Tone::Muted)
     }
-    pub fn fg(mut self, c: Rgba) -> Cell {
-        self.fg = Some(c);
+    pub fn bold(mut self, b: bool) -> Cell {
+        self.bold = b;
         self
     }
 }
@@ -526,8 +526,7 @@ enum Grab {
 /// A shaped cell, kept while its row is visible.
 struct Shaped {
     layout: TextLayout,
-    fg: Option<Rgba>,
-    muted: bool,
+    tone: Tone,
 }
 
 /// A virtualized, sortable, resizable table over a [`TableModel`].
@@ -1029,7 +1028,7 @@ impl<M: TableModel> Table<M> {
             cx.repaint();
         }
         if changed {
-            cx.emit(Event::SelectionChanged(cx.id, row));
+            cx.emit(Event::RowSelected(cx.id, Some(self.model.key(row))));
         }
     }
 
@@ -1040,10 +1039,8 @@ impl<M: TableModel> Table<M> {
             return;
         }
         if self.reconcile(Some(key)) {
-            cx.emit(Event::SelectionChanged(
-                cx.id,
-                self.cursor_row().unwrap_or(0),
-            ));
+            let key = self.cursor_row().map(|r| self.model.key(r));
+            cx.emit(Event::RowSelected(cx.id, key));
         }
         if e == Expand::NeedsChildren {
             cx.emit(Event::TreeExpandRequested(cx.id, key));
@@ -1056,12 +1053,7 @@ impl<M: TableModel> Table<M> {
         if !self.sel.contains(key) {
             self.pick(cx, row, false, false, false);
         }
-        cx.emit(Event::RowContext {
-            table: cx.id,
-            key: Some(key),
-            x,
-            y,
-        });
+        cx.emit(Event::RowContext(cx.id, Some(key), Point::new(x, y)));
         self.open_context(cx, x, y, false);
     }
 
@@ -1165,7 +1157,7 @@ impl<M: TableModel> Table<M> {
             }
             Key::Enter => {
                 let Some(c) = cur else { return false };
-                cx.emit(Event::Activated(cx.id, c));
+                cx.emit(Event::RowActivated(cx.id, self.model.key(c)));
                 true
             }
             Key::Space if ctrl || self.typed.is_empty() => {
@@ -1177,7 +1169,8 @@ impl<M: TableModel> Table<M> {
                 let model = &self.model;
                 self.sel.select_all(n, &|r| model.key(r));
                 cx.repaint();
-                cx.emit(Event::SelectionChanged(cx.id, cur.unwrap_or(0)));
+                let key = cur.map(|r| self.model.key(r));
+                cx.emit(Event::RowSelected(cx.id, key));
                 true
             }
             Key::Menu | Key::F(10) if k.key == Key::Menu || shift => {
@@ -1185,12 +1178,11 @@ impl<M: TableModel> Table<M> {
                     let b = self.row_bounds(c).unwrap_or(self.geo.body);
                     self.context_at_row(cx, c, b.x0 + self.row_h, b.y1);
                 } else {
-                    cx.emit(Event::RowContext {
-                        table: cx.id,
-                        key: None,
-                        x: self.geo.body.x0,
-                        y: self.geo.body.y0,
-                    });
+                    cx.emit(Event::RowContext(
+                        cx.id,
+                        None,
+                        Point::new(self.geo.body.x0, self.geo.body.y0),
+                    ));
                 }
                 true
             }
@@ -1275,7 +1267,7 @@ impl<M: TableModel> Table<M> {
             count == 2
         };
         if activate {
-            cx.emit(Event::Activated(cx.id, row));
+            cx.emit(Event::RowActivated(cx.id, self.model.key(row)));
         }
     }
 }
@@ -1387,8 +1379,7 @@ impl<M: TableModel> Widget for Table<M> {
                     }
                     Shaped {
                         layout: elided_layout(text, &cell.text, &ts, avail, s),
-                        fg: cell.fg,
-                        muted: cell.muted,
+                        tone: cell.tone,
                     }
                 });
                 let wpx = (sh.layout.width() * s).ceil() as i32;
@@ -1396,14 +1387,10 @@ impl<M: TableModel> Widget for Table<M> {
                 inner.x0 += px(indent, s);
                 let x = aligned_x(inner, pad, wpx, col.align);
                 let y = rp.y0 + ((rp.h() as f32 - sh.layout.height() * s) / 2.0).round() as i32;
-                let c = if selected {
-                    fg
-                } else if let Some(c) = sh.fg {
-                    c
-                } else if sh.muted {
-                    muted
-                } else {
-                    fg
+                let c = match (selected, sh.tone) {
+                    (true, _) | (false, Tone::Normal) => fg,
+                    (false, Tone::Muted) => muted,
+                    (false, t) => cx.theme.tone(&look, t),
                 };
                 cx.painter.text(cx.text, &sh.layout, x as f32, y as f32, c);
             }
@@ -1649,7 +1636,7 @@ impl<M: TableModel> Widget for Table<M> {
                 }
                 if self.in_header(*y) {
                     if *button == BUTTON_RIGHT {
-                        cx.emit(Event::HeaderContext(cx.id, *x, *y));
+                        cx.emit(Event::HeaderContext(cx.id, Point::new(*x, *y)));
                         return true;
                     }
                     if *button != BUTTON_LEFT {
@@ -1669,12 +1656,7 @@ impl<M: TableModel> Widget for Table<M> {
                 }
                 let Some(row) = self.row_at(*x, *y) else {
                     if *button == BUTTON_RIGHT {
-                        cx.emit(Event::RowContext {
-                            table: cx.id,
-                            key: None,
-                            x: *x,
-                            y: *y,
-                        });
+                        cx.emit(Event::RowContext(cx.id, None, Point::new(*x, *y)));
                         return true;
                     }
                     return false;
