@@ -319,7 +319,32 @@ def vm_shot(out: Path) -> None:
     print(out)
 
 
+def vm_trailing_options(args: argparse.Namespace) -> None:
+    """`vm up --port 2232` puts the options after the action into `rest`
+    (REMAINDER), where they were ignored and the default ports (possibly
+    another VM's) were used. Take them out of `rest`, except for `ssh`,
+    whose remainder is the remote command."""
+    if args.action == "ssh":
+        return
+    rest, i = [], 0
+    while i < len(args.rest):
+        a = args.rest[i]
+        name, eq, value = a.partition("=")
+        if name in ("--port", "--seed-port"):
+            if not eq:
+                i += 1
+                value = args.rest[i] if i < len(args.rest) else ""
+            if not value.isdigit():
+                die(f"{name} needs a port number")
+            setattr(args, name[2:].replace("-", "_"), int(value))
+        else:
+            rest.append(a)
+        i += 1
+    args.rest = rest
+
+
 def cmd_vm(args: argparse.Namespace) -> None:
+    vm_trailing_options(args)
     port, seed_port = args.port, args.seed_port
     match args.action:
         case "up":
