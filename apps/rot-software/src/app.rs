@@ -11,6 +11,7 @@ use rot_ui::{
 };
 
 use crate::config::Config;
+use crate::flatpak::{self, Verb};
 use crate::model::{
     self, AUR_MARK, Change, Fields, Kind, State, field, group_packages, group_state,
 };
@@ -296,10 +297,7 @@ impl Software {
                     MenuItem::new("Search or &filter", "find"),
                     MenuItem::new("&Refresh", "refresh"),
                 ],
-                menus: vec![(
-                    "&Tools".into(),
-                    vec![MenuItem::new("Clean package &cache", "clean-cache")],
-                )],
+                menus: vec![("&Tools".into(), tools_menu())],
                 ..MenuSpec::default()
             }),
             Layout::default(),
@@ -822,6 +820,8 @@ impl Software {
                         if p.installed { "yes" } else { "no" }.into(),
                         if p.repo == model::AUR_REPO {
                             format!("{AUR_MARK}. {}", p.description)
+                        } else if p.repo == flatpak::REPO {
+                            format!("{}. {}", flatpak::MARK, p.description)
                         } else {
                             p.description.clone()
                         },
@@ -1006,6 +1006,26 @@ impl Software {
         let pending = self.updates_pending();
         let t = model::install_transaction(names.clone(), pending);
         self.begin(ui, t, pending.then_some(names), aur);
+    }
+
+    fn is_flatpak(&self, name: &str, installed: bool) -> bool {
+        self.results
+            .iter()
+            .any(|p| p.name == name && p.repo == flatpak::REPO && (!installed || p.installed))
+    }
+
+    fn run_flatpak(&mut self, ui: &mut Ui, verb: Verb, ids: Vec<String>) {
+        match flatpak::argv(verb, &ids) {
+            Ok(argv) => {
+                let argv =
+                    rot_desktop::launch::in_terminal(&rot_desktop::launch::terminal(), &argv);
+                if let Some(w) = &self.waker {
+                    work::terminal(w, format!("flatpak ({})", ids.join(" ")), argv);
+                }
+                self.say(ui, "flatpak opened in a terminal.");
+            }
+            Err(e) => self.problem(ui, format!("Refused: {e:#}")),
+        }
     }
 
     fn run_paru(&mut self, ui: &mut Ui, names: Vec<String>) {
@@ -1398,7 +1418,14 @@ pacman checks again and asks nothing more.",
         } else if w == s.go {
             self.run_search(ui);
         } else if w == s.install {
-            let (aur, names): (Vec<String>, Vec<String>) = selected(ui, self.search.results)
+            let (apps, rest): (Vec<String>, Vec<String>) = selected(ui, self.search.results)
+                .into_iter()
+                .partition(|n| self.is_flatpak(n, false));
+            let only_apps = rest.is_empty() && !apps.is_empty();
+            if !apps.is_empty() {
+                self.run_flatpak(ui, Verb::Install, apps);
+            }
+            let (aur, names): (Vec<String>, Vec<String>) = rest
                 .into_iter()
                 .filter(|n| !self.installed.contains(n))
                 .partition(|n| {
@@ -1406,14 +1433,25 @@ pacman checks again and asks nothing more.",
                         .iter()
                         .any(|p| p.name == *n && p.repo == model::AUR_REPO)
                 });
-            self.install(ui, names, aur);
+            if !only_apps {
+                self.install(ui, names, aur);
+            }
         } else if w == s.remove || w == i.remove {
             let table = if w == s.remove { s.results } else { i.list };
-            let names = selected(ui, table)
+            let (apps, rest): (Vec<String>, Vec<String>) = selected(ui, table)
+                .into_iter()
+                .partition(|n| self.is_flatpak(n, true));
+            let only_apps = rest.is_empty() && !apps.is_empty();
+            if !apps.is_empty() {
+                self.run_flatpak(ui, Verb::Remove, apps);
+            }
+            let names = rest
                 .into_iter()
                 .filter(|n| self.installed.contains(n))
                 .collect();
-            self.remove(ui, names);
+            if !only_apps {
+                self.remove(ui, names);
+            }
         } else if w == i.remove_orphans {
             let names = self.inst[1]
                 .as_deref()
@@ -1540,6 +1578,7 @@ pacman checks again and asks nothing more.",
     fn command(&mut self, ui: &mut Ui, c: &str) {
         match c {
             "quit" | "close" => self.quit(ui),
+            "update-flatpak" => self.run_flatpak(ui, Verb::Update, Vec::new()),
             "clean-cache" => {
                 if self.txn.is_none() {
                     let keep = self.config.software.cache_keep;
@@ -1707,4 +1746,12 @@ impl App for Software {
             _ => {}
         }
     }
+}
+
+fn tools_menu() -> Vec<MenuItem> {
+    let mut items = vec![MenuItem::new("Clean package &cache", "clean-cache")];
+    if flatpak::available() {
+        items.push(MenuItem::new("Update &Flatpak apps", "update-flatpak"));
+    }
+    items
 }
