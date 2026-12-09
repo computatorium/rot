@@ -11,7 +11,8 @@ use crate::lsblk::{self, BlockDev, Disk, FreeRegion, gpt};
 use crate::refusal::Refusal;
 use crate::request::{AlongsideTarget, EspChoice};
 use crate::safety;
-use crate::units::{GIB, MIB, align_down, align_up, human_bytes};
+use crate::units::{GIB, MIB, align_down, align_up};
+use rot_core::fmt;
 
 pub const MIN_ROOT: u64 = 16 * GIB;
 pub const RECOMMENDED_ROOT: u64 = 40 * GIB;
@@ -255,8 +256,8 @@ pub fn esp_problem(device: &str, info: Option<&Result<EspInfo, String>>) -> Resu
         }
         Some(Ok(i)) if i.free < ESP_FREE_NEEDED => err(format!(
             "it has only {} free; {} are needed",
-            human_bytes(i.free),
-            human_bytes(ESP_FREE_NEEDED)
+            fmt::bytes(i.free),
+            fmt::bytes(ESP_FREE_NEEDED)
         )),
         Some(Ok(_)) => Ok(()),
     }
@@ -282,7 +283,7 @@ fn gap_space(snap_disk: &Disk, esp: &BlockDev, r: FreeRegion) -> Option<Space> {
         shrink: None,
         max,
         default: max,
-        reason: format!("{} of free space on {}", human_bytes(max), disk.dev.path),
+        reason: format!("{} of free space on {}", fmt::bytes(max), disk.dev.path),
     })
 }
 
@@ -313,16 +314,16 @@ pub fn shrink_space(
     if first > end {
         return Err(unshrinkable(format!(
             "it is too full: it needs to keep {} and is {}",
-            human_bytes(min_keep),
-            human_bytes(p.size)
+            fmt::bytes(min_keep),
+            fmt::bytes(p.size)
         )));
     }
     let max = align_down((region_end + 1 - first) * ls, MIB);
     if max < MIN_TOTAL {
         return Err(unshrinkable(format!(
             "only {} could be freed; Rot needs {}",
-            human_bytes(max),
-            human_bytes(MIN_TOTAL)
+            fmt::bytes(max),
+            fmt::bytes(MIN_TOTAL)
         )));
     }
     let partn = p
@@ -369,8 +370,8 @@ pub fn shrink_space(
     space.reason = format!(
         "about half of the free space on \"{}\"; it keeps {} with {} free",
         p.display_label(),
-        human_bytes(kept),
-        human_bytes(kept.saturating_sub(fs_min))
+        fmt::bytes(kept),
+        fmt::bytes(kept.saturating_sub(fs_min))
     );
     Ok(space)
 }

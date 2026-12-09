@@ -7,7 +7,7 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::Line;
 use rot_install::config::StorageChoice;
 use rot_storage::inspect::system_partition;
-use rot_storage::units::human_bytes;
+use rot_core::fmt;
 use rot_storage::{EspChoice, Mode, alongside};
 use rot_sys::hw::system::Platform;
 
@@ -82,7 +82,7 @@ pub fn enter(app: &mut App) {
                         opts.push(planned(
                             format!(
                                 "{} free on {}",
-                                human_bytes(r.sectors() * d.log_sec()),
+                                fmt::bytes(r.sectors() * d.log_sec()),
                                 d.dev.path
                             ),
                             StorageChoice::new(Mode::AppleFree {
@@ -113,7 +113,7 @@ pub fn enter(app: &mut App) {
         opts.push(heading("Next to the existing systems"));
         for s in &sp.spaces {
             opts.push(planned(
-                format!("{} on {}, up to {}", s.reason, s.disk, human_bytes(s.max)),
+                format!("{} on {}, up to {}", s.reason, s.disk, fmt::bytes(s.max)),
                 StorageChoice::new(Mode::Alongside {
                     disk: s.disk_id.clone(),
                     target: s.target.clone(),

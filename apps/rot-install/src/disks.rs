@@ -8,7 +8,7 @@
 //! `[storage] mode` in the installer configuration, plus `max_bytes`? and
 //! `note`?. Reasons a place cannot be used are in the text output only.
 
-use rot_storage::units::human_bytes;
+use rot_core::fmt;
 use rot_storage::{Mode, Snapshot, alongside};
 use rot_sys::hw::system::Platform;
 use serde::Serialize;
@@ -171,12 +171,12 @@ pub fn print(r: &Report, root: bool) {
                 (Mode::Alongside { .. }, Some(max)) => format!(
                     "next to existing systems: {} (up to {})",
                     t.note.as_deref().unwrap_or(""),
-                    human_bytes(max)
+                    fmt::bytes(max)
                 ),
                 (_, Some(max)) => format!(
                     "{} ({})",
                     t.note.as_deref().unwrap_or("free space"),
-                    human_bytes(max)
+                    fmt::bytes(max)
                 ),
                 _ => String::new(),
             };

@@ -34,6 +34,7 @@ use smithay::wayland::seat::WaylandFocus;
 
 use crate::state::Core;
 use crate::theme::Color;
+use crate::titles::Spec;
 use crate::wm::Frame;
 
 render_elements! {
@@ -141,8 +142,11 @@ pub fn border_pieces(
     let mut v = [(0, Rectangle::default(), ring); 8];
     let mut n = 0;
     let mut push = |p: (usize, Rectangle<i32, Physical>, Color)| {
-        if p.1.size.w > 0 && p.1.size.h > 0 {
-            v[n] = p;
+        if p.1.size.w > 0
+            && p.1.size.h > 0
+            && let Some(slot) = v.get_mut(n)
+        {
+            *slot = p;
             n += 1;
         }
     };
@@ -216,8 +220,10 @@ fn window_elements<R: RotRenderer>(
             (c.colors.unfocused, &ids.unfocused)
         };
         let (pieces, n) = border_pieces(outer, b, ring, c.colors.bevel_light, c.colors.bevel_dark);
-        for (i, r, col) in &pieces[..n] {
-            out.push(solid(&set[*i], *r, c.theme_commit, *col));
+        for (i, r, col) in pieces.iter().take(n) {
+            if let Some(id) = set.get(*i) {
+                out.push(solid(id, *r, c.theme_commit, *col));
+            }
         }
     }
 }
@@ -235,7 +241,9 @@ fn header_elements<R: RotRenderer>(
 ) {
     let focused = c.wm.state.focused();
     for i in 0..c.headers.len() {
-        let (o, h) = c.headers[i];
+        let Some(&(o, h)) = c.headers.get(i) else {
+            break;
+        };
         if o != output_id || !h.visible {
             continue;
         }
@@ -256,11 +264,14 @@ fn header_elements<R: RotRenderer>(
                 .unwrap_or("");
         if let Some(buf) = c.titles.get(
             h.window,
-            title,
-            (inner.size.w, inner.size.h),
-            ink,
-            scale,
-            &c.typography,
+            &Spec {
+                title,
+                size: (inner.size.w, inner.size.h),
+                color: ink,
+                scale,
+                typography: &c.typography,
+                inset: c.title_inset,
+            },
         ) && let Ok(e) = MemoryRenderBufferRenderElement::from_buffer(
             renderer,
             inner.loc.to_f64(),
@@ -273,12 +284,15 @@ fn header_elements<R: RotRenderer>(
             out.push(RotElement::Memory(e));
         }
         let (pieces, n) = border_pieces(r, 3, fill, c.colors.bevel_light, c.colors.bevel_dark);
-        for (i, pr, col) in &pieces[..n] {
-            if *i < 4 {
-                out.push(solid(&set[*i], *pr, c.theme_commit, *col));
+        // Pieces 0..4 are the bevel; the fill is the fifth id of the set.
+        for (i, pr, col) in pieces.iter().take(n).filter(|p| p.0 < 4) {
+            if let Some(id) = set.get(*i) {
+                out.push(solid(id, *pr, c.theme_commit, *col));
             }
         }
-        out.push(solid(&set[4], inner, c.theme_commit, fill));
+        if let Some(id) = set.get(4) {
+            out.push(solid(id, inner, c.theme_commit, fill));
+        }
     }
 }
 
@@ -315,7 +329,7 @@ fn x11_or_elements<R: RotRenderer>(
     scale: Scale<f64>,
 ) {
     for i in (0..c.x11_or.len()).rev() {
-        let x = &c.x11_or[i];
+        let Some(x) = c.x11_or.get(i) else { continue };
         let g = x.geometry();
         if !g.overlaps(og) {
             continue;
@@ -500,7 +514,7 @@ pub fn output_elements<R: RotRenderer>(
         layer_elements(renderer, out, output, Layer::Top, scale);
     }
     for i in (0..c.frames.len()).rev() {
-        let f = c.frames[i];
+        let Some(&f) = c.frames.get(i) else { continue };
         if f.output == oid {
             window_elements(c, renderer, out, &f, scale);
         }

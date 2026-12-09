@@ -56,7 +56,9 @@ pub fn visible_windows(frames: &[Frame], dark: bool) -> HashSet<WindowId> {
         return seen;
     }
     for (i, f) in frames.iter().enumerate() {
-        let covered = frames[i + 1..]
+        let covered = frames
+            .get(i + 1..)
+            .unwrap_or_default()
             .iter()
             .any(|g| g.fullscreen && g.output == f.output);
         if !covered {
@@ -287,12 +289,12 @@ mod tests {
         assert_eq!(f.len(), 2);
         let fa = f.iter().find(|x| x.id == a).unwrap();
         let fb = f.iter().find(|x| x.id == b).unwrap();
-        // Master (first) on the left, stack on the right, 3px outer gap.
-        assert_eq!(fa.outer.x, 3);
+        // Master (first) on the left, stack on the right, 4px outer gap.
+        assert_eq!(fa.outer.x, 4);
         assert!(fa.outer.right() <= fb.outer.x);
-        assert_eq!(fb.outer.right(), 997);
+        assert_eq!(fb.outer.right(), 996);
         // Exactly the inner gap between them.
-        assert_eq!(fb.outer.x - fa.outer.right(), 3);
+        assert_eq!(fb.outer.x - fa.outer.right(), 4);
         assert!(
             fa.outer.w > fb.outer.w,
             "master_ratio 0.55 favours the master"

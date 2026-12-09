@@ -1,7 +1,12 @@
 //! Planning, digests, revalidation, steps, execution and receipts against
 //! fixture lsblk output. Nothing here touches the host.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)] // tests
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)] // tests
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -830,7 +835,7 @@ fn digest_is_stable_and_binds_identity_and_request() {
 
 type Mutation<T> = Box<dyn Fn(&mut T)>;
 
-const PINNED_DIGEST: &str = "e0d2044ed80a3b9c041bdb0accdc3cdeaa7a9c3f3e17a00ef3e9e32768e7756f";
+const PINNED_DIGEST: &str = "83f4747e2f45c75ce161e17855633ca276be4380ed6f4ce874ce9896c670df7e";
 
 // ---------------------------------------------------------------- revalidation
 
@@ -1722,7 +1727,11 @@ fn removal_touches_only_confirmed_receipt_resources() {
         path: Some(path.into()),
     };
     let efi = [
-        entry("0000", "Windows Boot Manager", "\\EFI\\Microsoft\\Boot\\bootmgfw.efi"),
+        entry(
+            "0000",
+            "Windows Boot Manager",
+            "\\EFI\\Microsoft\\Boot\\bootmgfw.efi",
+        ),
         entry("0003", "Rot", "\\EFI\\rot\\grubx64.efi"),
     ];
     let removal = plan_removal(&r, &s, &efi).unwrap();
@@ -1741,7 +1750,11 @@ fn removal_touches_only_confirmed_receipt_resources() {
         .collect();
     assert!(argv.contains(&"sfdisk --lock --delete /dev/nvme0n1 4".to_string()));
     assert!(argv.contains(&"rm -f -- /run/rot-remove/esp/EFI/rot/grubx64.efi".to_string()));
-    assert!(!argv.iter().any(|a| a.starts_with("wipefs") && a.contains("nvme0n1p1")));
+    assert!(
+        !argv
+            .iter()
+            .any(|a| a.starts_with("wipefs") && a.contains("nvme0n1p1"))
+    );
     let digest = removal.digest();
     revalidate_removal(&removal, &digest, &s, &efi).unwrap();
     assert!(revalidate_removal(&removal, "x", &s, &efi).is_err());

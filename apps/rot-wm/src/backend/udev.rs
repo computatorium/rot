@@ -1317,6 +1317,8 @@ fn set_ramp(
             &linear
         }
     };
-    dev.set_gamma(crtc, &ramp[..n], &ramp[n..2 * n], &ramp[2 * n..])
+    let (red, rest) = ramp.split_at_checked(n).ok_or("gamma ramp size mismatch")?;
+    let (green, blue) = rest.split_at_checked(n).ok_or("gamma ramp size mismatch")?;
+    dev.set_gamma(crtc, red, green, blue)
         .map_err(|e| format!("setting gamma: {e}"))
 }
