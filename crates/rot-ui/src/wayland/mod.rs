@@ -598,9 +598,19 @@ impl State {
         let Some((w, tw)) = &mut self.watch else {
             return;
         };
-        if !w.drain() {
+        let changed = w.drain();
+        if changed.is_empty() {
             return;
         }
+        // Component files (`monitor.toml`, …) go to the app; any change may
+        // be the appearance (rot.toml, palettes), and an equal result is a
+        // no-op.
+        for name in changed.iter().filter(|n| n.as_str() != "rot.toml") {
+            self.with_app(|app, h| app.config_changed(h, name));
+        }
+        let Some((_, tw)) = &mut self.watch else {
+            return;
+        };
         match tw.apply(crate::theme::load_tokens()) {
             Reload::Changed(t) => {
                 self.hide_tooltip();

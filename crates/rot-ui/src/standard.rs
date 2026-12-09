@@ -117,6 +117,21 @@ pub fn bind_keys(ui: &mut Ui, map: &KeyMap, app: &[KeyDef]) -> Vec<String> {
     errors
 }
 
+/// Load a component's configuration the Rot way: a valid file wins; an
+/// invalid one keeps `last` (the last good value, or the defaults at
+/// start) and returns its problem as one `file: key: message` line for the
+/// status bar (windowless components send it as a notification). Use it at
+/// start and from [`crate::App::config_changed`].
+pub fn load_config<C: Default>(
+    load: impl FnOnce() -> anyhow::Result<C>,
+    last: Option<C>,
+) -> (C, Option<String>) {
+    match load() {
+        Ok(c) => (c, None),
+        Err(e) => (last.unwrap_or_default(), Some(format!("{e:#}"))),
+    }
+}
+
 /// What an app puts into the standard menu bar. Every list may be empty.
 #[derive(Default)]
 pub struct MenuSpec {

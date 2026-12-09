@@ -45,6 +45,10 @@ pub trait MultiApp {
     /// `rot.toml [appearance]` changed; every surface already has the new
     /// theme.
     fn theme_changed(&mut self, _host: &mut Host<'_>, _tokens: &crate::Tokens) {}
+    /// A file in the configuration directories changed (`name` such as
+    /// `"shell.toml"`): reload yours if it is (keep the last good value
+    /// and report `file: key: message` if the new one is invalid).
+    fn config_changed(&mut self, _host: &mut Host<'_>, _name: &str) {}
     /// The compositor announced a new scale for `surface` (its text
     /// metrics, and so a content-sized layer surface, may change).
     fn scale_changed(&mut self, _host: &mut Host<'_>, _surface: SurfaceId, _scale: f32) {}
@@ -228,6 +232,22 @@ impl<A: App> MultiApp for Single<A> {
         // The only surface is gone; nothing more can be shown.
         host.quit();
     }
+
+    fn theme_changed(&mut self, host: &mut Host<'_>, tokens: &crate::Tokens) {
+        if let Some(id) = self.surface
+            && let Some(ui) = host.ui(id)
+        {
+            self.app.theme_changed(ui, tokens);
+        }
+    }
+
+    fn config_changed(&mut self, host: &mut Host<'_>, name: &str) {
+        if let Some(id) = self.surface
+            && let Some(ui) = host.ui(id)
+        {
+            self.app.config_changed(ui, name);
+        }
+    }
 }
 
 /// The application side of the loop for a single window (see [`run`]).
@@ -247,4 +267,11 @@ pub trait App {
     fn start(&mut self, _ui: &mut Ui, _waker: Waker) {}
     /// A message sent through a [`Waker`], on the UI thread.
     fn message(&mut self, _ui: &mut Ui, _msg: Message) {}
+    /// `rot.toml [appearance]` changed; the Ui already repaints with the
+    /// new theme (semantic tones need nothing here).
+    fn theme_changed(&mut self, _ui: &mut Ui, _tokens: &crate::Tokens) {}
+    /// A configuration file changed (`name` such as `"monitor.toml"`):
+    /// reload yours if it is; on an invalid file keep the last good value
+    /// and show `file: key: message` in the status bar.
+    fn config_changed(&mut self, _ui: &mut Ui, _name: &str) {}
 }

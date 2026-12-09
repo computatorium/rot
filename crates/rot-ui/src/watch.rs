@@ -1,5 +1,8 @@
-//! Live appearance: watch `rot.toml` (user and machine layers) and the
-//! palette directories with inotify, and reload tokens when they change.
+//! Live configuration: watch `~/.config/rot`, `/etc/rot` and the palette
+//! directories with inotify. A change reloads the tokens (`rot.toml`,
+//! palettes) and tells the app which `<component>.toml` changed
+//! ([`crate::App::config_changed`]), so every component reloads its own
+//! file through the same mechanism.
 //!
 //! The platform layer registers [`Watcher::fd`] on its calloop loop. When
 //! it becomes readable, [`Watcher::drain`] says whether a relevant file
@@ -110,9 +113,16 @@ impl Watcher {
         new
     }
 
-    /// Read all pending events. True if the appearance may have changed.
-    pub fn drain(&mut self) -> bool {
-        let mut changed = false;
+    /// Read all pending events: the names of the `.toml` (and scheme) files
+    /// that changed, without duplicates. A directory that just appeared
+    /// reports `rot.toml` (everything in it may be new).
+    pub fn drain(&mut self) -> Vec<String> {
+        let mut changed: Vec<String> = Vec::new();
+        let mut note = |n: String| {
+            if !changed.contains(&n) {
+                changed.push(n);
+            }
+        };
         let mut buf = [0u8; 4096];
         loop {
             // SAFETY: reads into a local buffer of the stated length.
@@ -128,13 +138,13 @@ impl Watcher {
             }
             for name in parse_events(&buf[..n as usize]) {
                 if relevant_name(&name) {
-                    changed = true;
+                    note(name.to_string_lossy().into_owned());
                 }
             }
             // Something appeared in an ancestor: a missing directory may
             // exist now.
             if self.arm() {
-                changed = true;
+                note("rot.toml".into());
             }
         }
         changed
@@ -269,16 +279,16 @@ mod tests {
         std::fs::create_dir_all(&base).unwrap();
         let dir = base.join("cfg/rot");
         let mut w = Watcher::new(vec![dir.clone()]).unwrap();
-        assert!(!w.drain(), "nothing yet");
+        assert!(w.drain().is_empty(), "nothing yet");
         // The directory appears (first `rot theme apply`).
         std::fs::create_dir_all(&dir).unwrap();
-        assert!(w.drain(), "the directory is now watched");
+        assert_eq!(w.drain(), ["rot.toml"], "the directory is now watched");
         // Atomic replace: write a temp file, rename it over rot.toml.
         std::fs::write(dir.join(".rot.toml.tmp"), "[appearance]\n").unwrap();
-        assert!(!w.drain(), "temp file is not a theme file");
+        assert!(w.drain().is_empty(), "temp file is not a config file");
         std::fs::rename(dir.join(".rot.toml.tmp"), dir.join("rot.toml")).unwrap();
-        assert!(w.drain(), "rename into place is seen");
-        assert!(!w.drain(), "events are consumed");
+        assert_eq!(w.drain(), ["rot.toml"], "rename into place is seen");
+        assert!(w.drain().is_empty(), "events are consumed");
         std::fs::remove_dir_all(&base).unwrap();
     }
 }

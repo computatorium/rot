@@ -60,7 +60,13 @@ impl State {
         if self.xdg.is_none() {
             eprintln!("rot-ui: dialogs need xdg_wm_base, which the compositor does not offer");
             let to = SurfaceId::new(self.root_of(from));
-            self.with_app(|app, h| app.event(h, to, Event::DialogClosed(did, crate::dialog::DialogResult::new(None))));
+            self.with_app(|app, h| {
+                app.event(
+                    h,
+                    to,
+                    Event::DialogClosed(did, crate::dialog::DialogResult::new(None)),
+                )
+            });
             return;
         }
         let id = self.alloc_id();
