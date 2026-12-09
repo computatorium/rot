@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Fonts
+GenericName=Font Manager
+Comment=Browse, preview, compare and install fonts
+Exec=rot-fonts %F
+Icon=preferences-desktop-font
+Terminal=false
+Categories=Utility;
+MimeType=font/ttf;font/otf;font/collection;application/x-font-ttf;application/x-font-otf;
+Keywords=font;fonts;typeface;glyph;character;install;
+StartupNotify=false

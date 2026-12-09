@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use rot_core::config::{LayerTexts, Loaded as ConfigLoaded};
 use rot_ui::standard::{Component, about_dialog, help_dialog, problem_line};
 use rot_ui::{
-    Align, App, Button, ButtonRole, ClipData, Column, ColorButton, ColorPicker, ColumnWidth,
+    Align, App, Button, ButtonRole, ClipData, ColorButton, ColorPicker, Column, ColumnWidth,
     Container, DialogBody, DialogButton, DialogId, DialogResult, DialogSpec, Direction, Event,
     FILE_OK, FileDialog, IconGrid, Id, JobFailed, Label, Layout, List, ListRow, LookOverride,
     MESSAGE_CONFIRM, MenuBar, MenuItem, MenuSpec, Message, MessageDialog, Rgba, Separator, Space,
@@ -118,8 +118,7 @@ impl ColorApp {
         let rows = ui.add(
             main,
             Container::new(),
-            Layout::grid_cols(&[Track::Auto, Track::Fr(1.0), Track::Auto])
-                .gap(Space::Sm),
+            Layout::grid_cols(&[Track::Auto, Track::Fr(1.0), Track::Auto]).gap(Space::Sm),
         );
         let mut values = Vec::new();
         let kinds = Format::ALL
@@ -139,7 +138,9 @@ impl ColorApp {
         );
         let grid = ui.add(
             tabs,
-            IconGrid::new(Swatches::new(edge)).multi(false).icon_size(m.icon_md),
+            IconGrid::new(Swatches::new(edge))
+                .multi(false)
+                .icon_size(m.icon_md),
             Layout::default().grow(1.0),
         );
         let derived = ui.add(
@@ -157,7 +158,10 @@ impl ColorApp {
         let contrast_page = ui.add(
             tabs,
             Container::new(),
-            Layout::column().align(Align::Stretch).gap(Space::Sm).pad(Space::Sm),
+            Layout::column()
+                .align(Align::Stretch)
+                .gap(Space::Sm)
+                .pad(Space::Sm),
         );
         let bg_row = ui.add(
             contrast_page,
@@ -176,7 +180,9 @@ impl ColorApp {
         );
         let history_grid = ui.add(
             main,
-            IconGrid::new(Swatches::new(edge)).multi(false).icon_size(m.icon_sm),
+            IconGrid::new(Swatches::new(edge))
+                .multi(false)
+                .icon_size(m.icon_sm),
             Layout::default().height(m.icon_xl),
         );
         let status = ui.add(root, StatusBar::new(), Layout::default());
@@ -401,7 +407,10 @@ impl ColorApp {
             return;
         }
         if !pick::available() {
-            self.problem(ui, "Install grim and slurp to pick colours from the screen.");
+            self.problem(
+                ui,
+                "Install grim and slurp to pick colours from the screen.",
+            );
             return;
         }
         let Some(w) = &self.waker else { return };
@@ -448,7 +457,9 @@ impl ColorApp {
                 self.after_edit(ui, i);
                 self.say(ui, "Added to the palette.");
             }
-            None if self.user.is_empty() => self.name_dialog(ui, "New palette", "", Tag::NewPalette { add: true }),
+            None if self.user.is_empty() => {
+                self.name_dialog(ui, "New palette", "", Tag::NewPalette { add: true })
+            }
             None => self.problem(ui, "Choose one of your palettes first."),
         }
     }
@@ -491,7 +502,11 @@ impl ColorApp {
             self.problem(ui, "A palette needs a name.");
             return;
         }
-        if self.user.iter().any(|p| store::stem(&p.name) == store::stem(name)) {
+        if self
+            .user
+            .iter()
+            .any(|p| store::stem(&p.name) == store::stem(name))
+        {
             self.problem(ui, format!("A palette named {name} already exists."));
             return;
         }
@@ -518,7 +533,10 @@ impl ColorApp {
             return;
         };
         if store::stem(&old) != store::stem(name)
-            && self.user.iter().any(|p| store::stem(&p.name) == store::stem(name))
+            && self
+                .user
+                .iter()
+                .any(|p| store::stem(&p.name) == store::stem(name))
         {
             self.problem(ui, format!("A palette named {name} already exists."));
             return;
@@ -569,7 +587,9 @@ impl ColorApp {
         let (Some(i), Some(s)) = (self.user_index(), self.chosen_swatch(ui)) else {
             return;
         };
-        let Some(p) = self.user.get_mut(i) else { return };
+        let Some(p) = self.user.get_mut(i) else {
+            return;
+        };
         let to = if later { s + 1 } else { s.wrapping_sub(1) };
         if s >= p.swatches.len() || to >= p.swatches.len() {
             return;
@@ -645,7 +665,11 @@ impl ColorApp {
         if p.name.is_empty() {
             p.name = stem;
         }
-        while self.user.iter().any(|u| store::stem(&u.name) == store::stem(&p.name)) {
+        while self
+            .user
+            .iter()
+            .any(|u| store::stem(&u.name) == store::stem(&p.name))
+        {
             p.name.push_str(" copy");
         }
         let n = p.swatches.len();
@@ -716,7 +740,9 @@ impl ColorApp {
             "copy_color" | "copy" => self.copy_preferred(ui),
             "paste_color" | "paste" => ui.paste_as(self.picker.id(), &TEXT_MIMES),
             "add_to_palette" => self.add_to_palette(ui),
-            "new_palette" => self.name_dialog(ui, "New palette", "", Tag::NewPalette { add: false }),
+            "new_palette" => {
+                self.name_dialog(ui, "New palette", "", Tag::NewPalette { add: false })
+            }
             "rename_palette" => self.rename_palette(ui),
             "delete_palette" => self.delete_palette(ui),
             "remove_swatch" => self.remove_swatch(ui),
@@ -835,7 +861,11 @@ impl App for ColorApp {
             Event::RowSelected(w, Some(key)) => self.row_selected(ui, w, key),
             Event::Pasted(w, _, data) if w == self.picker.id() => self.pasted(ui, &data),
             Event::Clicked(w) => {
-                let hit = self.values.iter().find(|(_, _, b)| *b == w).map(|(k, _, _)| *k);
+                let hit = self
+                    .values
+                    .iter()
+                    .find(|(_, _, b)| *b == w)
+                    .map(|(k, _, _)| *k);
                 if let Some(k) = hit {
                     let t = self.text_of(k);
                     self.copy_text(ui, t);

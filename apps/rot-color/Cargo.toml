@@ -18,7 +18,6 @@ accessibility = ["rot-ui/accessibility"]
 
 [dependencies]
 anyhow.workspace = true
-rot-base.workspace = true
 rot-core.workspace = true
 rot-sys.workspace = true
 rot-theme.workspace = true

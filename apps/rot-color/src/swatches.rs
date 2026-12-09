@@ -38,9 +38,7 @@ impl Swatches {
     }
 
     pub fn color(&self, key: u64) -> Option<Rgba> {
-        self.items
-            .get(usize::try_from(key).ok()?)
-            .map(|s| s.color)
+        self.items.get(usize::try_from(key).ok()?).map(|s| s.color)
     }
 }
 

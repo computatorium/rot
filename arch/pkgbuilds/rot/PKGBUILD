@@ -1,6 +1,6 @@
 
 pkgbase=rot
-pkgname=(rot-keyring rot-cli rot-data rot-branding rot-defaults rot-wm rot-install rot-launch rot-settings rot-monitor rot-software rot-explorer rot-clock rot-editor rot-image rot-shell rot-media rot-calculate rot-reader rot-calendar)
+pkgname=(rot-keyring rot-cli rot-data rot-branding rot-defaults rot-wm rot-install rot-launch rot-settings rot-monitor rot-software rot-explorer rot-clock rot-editor rot-image rot-shell rot-media rot-calculate rot-reader rot-calendar rot-fonts rot-color)
 pkgver=0.1.0
 pkgrel=1
 pkgdesc='Rot, an Arch Linux derivative'
@@ -257,6 +257,22 @@ package_rot-calendar() {
   cd "$pkgbase-$pkgver"
   _rot_ui_app rot-calendar Calendar
   install -Dm644 apps/rot-calendar/data/rot-calendar-reminders.service -t "$pkgdir/usr/lib/systemd/user"
+}
+
+package_rot-fonts() {
+  pkgdesc='Rot Fonts: font browser, character map, comparison and per-user font installer'
+  depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data inter-font pacman)
+  optdepends=('orca: screen reader (rot-fonts exports AT-SPI via AccessKit)')
+  cd "$pkgbase-$pkgver"
+  _rot_ui_app rot-fonts Fonts
+}
+
+package_rot-color() {
+  pkgdesc='Rot Color: colour picker with screen eyedropper, colour spaces, contrast checks and palettes'
+  depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data inter-font grim slurp)
+  optdepends=('orca: screen reader (rot-color exports AT-SPI via AccessKit)')
+  cd "$pkgbase-$pkgver"
+  _rot_ui_app rot-color Color
 }
 
 package_rot-keyring() {

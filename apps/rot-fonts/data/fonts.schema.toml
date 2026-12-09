@@ -1,0 +1,136 @@
+component = "fonts"
+schema = 1
+title = "Fonts"
+app = "rot-fonts"
+include = ["standard"]
+
+[[group]]
+id = "preview"
+title = "Preview"
+
+[[group]]
+id = "characters"
+title = "Characters"
+
+[[key]]
+path = "fonts.sample"
+group = "preview"
+type = "string"
+default = ""
+label = "Sample text"
+help = "The text shown in previews. Empty uses a pangram for the language of your locale."
+
+[[key]]
+path = "fonts.size"
+group = "preview"
+type = "int"
+min = 8
+max = 144
+unit = "px"
+default = 24
+label = "Preview size"
+help = "The size of the preview text."
+
+[[key]]
+path = "fonts.mode"
+group = "preview"
+type = "choice"
+choices = [["waterfall", "Waterfall"], ["paragraph", "Paragraph"], ["single", "Single line"]]
+default = "waterfall"
+label = "Preview mode"
+help = "Whether the sample shows at many sizes, as a paragraph or as one line."
+
+[[key]]
+path = "fonts.cell_px"
+group = "characters"
+type = "int"
+min = 24
+max = 160
+unit = "px"
+default = 48
+label = "Character cell size"
+help = "The size of each cell in the character grid."
+
+[[command]]
+name = "install"
+chord = "Ctrl+O"
+scope = "global"
+label = "Install fonts"
+menu = "File"
+
+[[command]]
+name = "remove"
+chord = "Delete"
+scope = "focused"
+label = "Remove font"
+menu = "File"
+
+[[command]]
+name = "compare"
+chord = "F8"
+scope = "global"
+label = "Add to comparison"
+menu = "View"
+
+[[command]]
+name = "clear_compare"
+chord = ""
+scope = "global"
+label = "Clear comparison"
+menu = "View"
+
+[[command]]
+name = "tab_preview"
+chord = "Ctrl+1"
+scope = "global"
+label = "Preview"
+menu = "View"
+
+[[command]]
+name = "tab_details"
+chord = "Ctrl+2"
+scope = "global"
+label = "Details"
+menu = "View"
+
+[[command]]
+name = "tab_characters"
+chord = "Ctrl+3"
+scope = "global"
+label = "Characters"
+menu = "View"
+
+[[command]]
+name = "tab_compare"
+chord = "Ctrl+4"
+scope = "global"
+label = "Comparison"
+menu = "View"
+
+[[command]]
+name = "use_ui"
+chord = ""
+scope = "global"
+label = "Use as the interface font"
+menu = "Use"
+
+[[command]]
+name = "use_document"
+chord = ""
+scope = "global"
+label = "Use as the document font"
+menu = "Use"
+
+[[command]]
+name = "use_mono"
+chord = ""
+scope = "global"
+label = "Use as the monospace font"
+menu = "Use"
+
+[[command]]
+name = "copy_glyph"
+chord = "Ctrl+Shift+C"
+scope = "global"
+label = "Copy the character"
+menu = "Edit"
