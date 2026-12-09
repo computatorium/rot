@@ -8,7 +8,7 @@
 #
 # Reload with Super+Shift+c, `rot-wm msg reload` or SIGHUP. An invalid file
 # keeps the last good configuration and logs where the problem is.
-schema = 1
+schema = 2
 
 [general]
 # Gaps between windows and around the edge, logical px.
@@ -36,9 +36,21 @@ allow_tearing = false
 # Render this many ms before the next vblank instead of right after the
 # previous one (lower latency, less GPU headroom). 0 = off.
 render_delay_ms = 0
-# Power outputs off after this many idle seconds; any input wakes them.
-# 0 = never. Idle inhibitors (video players) keep outputs on.
-dpms_timeout = 0
+
+[idle]
+# Idle = no input on any seat; idle inhibitors (video players) hold it off.
+# Seconds, 0 = never, otherwise at least 10.
+# Run lock_command after this long.
+lock_after = 600
+# Power outputs off after this long; any input wakes them. At least
+# lock_after when both are set.
+dpms_after = 900
+# Argument string like `spawn`: no shell; `~/` and ${VAR} are expanded.
+# `rot theme apply` writes the swaylock configuration it uses.
+lock_command = "swaylock -f -C ~/.local/state/rot/theme/swaylock/swaylock.conf"
+# Also lock before the system suspends (logind `loginctl lock-session` and
+# `PrepareForSleep`): the suspend waits up to 2 s for the lock.
+lock_before_sleep = true
 
 [input.keyboard]
 # xkb names; see xkeyboard-config(7).
@@ -109,11 +121,10 @@ tag_swipe_super = true
 # Started once after the session is up (after `rot theme apply`), each an
 # argument string like `spawn`: no shell; `~/` and ${VAR} are expanded.
 # The Rot session: the shell (bar and notifications, themed live from
-# rot.toml, configured in shell.toml) and idle locking (10 min, themed by
-# `rot theme apply`). Replace or empty the list to change it.
+# rot.toml, configured in shell.toml). Idle locking is [idle] above.
+# Replace or empty the list to change it.
 commands = [
   "rot-shell",
-  "swayidle -w timeout 600 'swaylock -f -C ~/.local/state/rot/theme/swaylock/swaylock.conf' before-sleep 'swaylock -f -C ~/.local/state/rot/theme/swaylock/swaylock.conf'",
 ]
 
 [xwayland]

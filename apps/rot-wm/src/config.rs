@@ -22,7 +22,7 @@ use crate::action::{Action, KeyCombo, LayoutName};
 pub const DEFAULTS: &str = include_str!("../data/wm.toml");
 
 /// Current schema of `wm.toml`.
-pub const SCHEMA: i64 = 1;
+pub const SCHEMA: i64 = 2;
 
 const COMPONENT: Component<'static> = Component {
     name: "wm",
@@ -30,13 +30,41 @@ const COMPONENT: Component<'static> = Component {
     migrations: &[
         // 0 → 1: files written before versioning had no `schema` key.
         |_| {},
+        // 1 → 2: `general.dpms_timeout` became `idle.dpms_after`.
+        migrate_dpms_timeout,
     ],
 };
+
+/// 1 → 2: `general.dpms_timeout` moved to `idle.dpms_after`. A value below
+/// the default `lock_after` (600 s) also lowers `lock_after` to it, so the
+/// old file keeps validating (the screen used to blank first and swayidle
+/// locked at 600 s; now it locks when it blanks).
+fn migrate_dpms_timeout(t: &mut toml::Table) {
+    use toml::Value;
+    let Some(Value::Table(g)) = t.get_mut("general") else {
+        return;
+    };
+    let Some(old) = g.remove("dpms_timeout") else {
+        return;
+    };
+    let secs = old.as_integer();
+    let idle = t
+        .entry("idle")
+        .or_insert_with(|| Value::Table(toml::Table::new()));
+    let Value::Table(idle) = idle else { return };
+    idle.entry("dpms_after").or_insert(old);
+    if let Some(n) = secs
+        && (1..600).contains(&n)
+    {
+        idle.entry("lock_after").or_insert(Value::Integer(n));
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub general: General,
+    pub idle: Idle,
     pub input: Input,
     #[serde(default)]
     pub output: Vec<OutputConfig>,
@@ -93,8 +121,21 @@ pub struct General {
     /// Start rendering this long before the next vblank (0 = right after
     /// the previous one). Trades GPU headroom for input-to-photon latency.
     pub render_delay_ms: u32,
-    /// Power outputs off after this many idle seconds (0 = never).
-    pub dpms_timeout: u32,
+}
+
+/// Idle handling: lock, then power the outputs off.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Idle {
+    /// Run `lock_command` after this many seconds without input (0 = never).
+    pub lock_after: u32,
+    /// Power outputs off after this many idle seconds (0 = never); any
+    /// input wakes them. At least `lock_after` when both are set.
+    pub dpms_after: u32,
+    /// Argument string like `spawn` (no shell).
+    pub lock_command: String,
+    /// Lock the session before the system suspends (logind delay inhibitor).
+    pub lock_before_sleep: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -268,6 +309,8 @@ pub struct Validated {
     pub outputs: Vec<(OutputConfig, Option<ModeSpec>)>,
     /// `[autostart] commands` as argument vectors.
     pub autostart: Vec<Vec<String>>,
+    /// `idle.lock_command` as an argument vector.
+    pub lock_command: Vec<String>,
 }
 
 impl Validated {
@@ -388,11 +431,25 @@ impl Config {
                 g.render_delay_ms
             ));
         }
-        if g.dpms_timeout != 0 && g.dpms_timeout < 10 {
+        let i = &self.idle;
+        for (key, v) in [("lock_after", i.lock_after), ("dpms_after", i.dpms_after)] {
+            if v != 0 && v < 10 {
+                errs.push(format!(
+                    "idle.{key}: must be 0 (never) or at least 10 s, got {v}"
+                ));
+            }
+        }
+        if i.lock_after != 0 && i.dpms_after != 0 && i.dpms_after < i.lock_after {
             errs.push(format!(
-                "general.dpms_timeout: must be 0 (never) or at least 10 s, got {}",
-                g.dpms_timeout
+                "idle.dpms_after: must be at least idle.lock_after ({} s), got {}",
+                i.lock_after, i.dpms_after
             ));
+        }
+        let mut lock_command = Vec::new();
+        match crate::action::split_words(&i.lock_command) {
+            Ok(v) if !v.is_empty() => lock_command = v,
+            Ok(_) => errs.push("idle.lock_command: empty".into()),
+            Err(e) => errs.push(format!("idle.lock_command: {e}")),
         }
         let xs = self.xwayland.scale;
         if !(1.0..=4.0).contains(&xs) {
@@ -476,6 +533,7 @@ impl Config {
                 tag_layouts,
                 outputs,
                 autostart,
+                lock_command,
             })
         } else {
             Err(errs)
@@ -704,7 +762,7 @@ mod tests {
         assert!(load("[general]\ngap = 3\n").is_err());
         assert!(load("[input.pointer]\naccel_profile = \"fast\"\n").is_err());
         assert!(load("[general]\nlayout = \"spiralz\"\n").is_err());
-        assert!(load("schema = 2\n").is_err());
+        assert!(load("schema = 3\n").is_err());
         // Binding to a tag that does not exist with fewer tags.
         let e = load("[general]\ntags = [\"a\", \"b\"]\n").unwrap_err();
         assert!(e.iter().any(|m| m.contains("does not exist")), "{e:?}");
@@ -748,20 +806,52 @@ mod tests {
         let v = Validated::defaults();
         let g = &v.raw.general;
         assert!(!g.allow_tearing);
-        assert_eq!((g.render_delay_ms, g.dpms_timeout), (0, 0));
+        assert_eq!(g.render_delay_ms, 0);
+        let i = &v.raw.idle;
+        assert_eq!((i.lock_after, i.dpms_after), (600, 900));
+        assert!(i.lock_before_sleep);
+        assert_eq!(v.lock_command[0], "swaylock");
+        assert_eq!(v.lock_command.len(), 4);
         assert_eq!(v.raw.input.cursor.theme, "Adwaita");
         assert_eq!(v.raw.input.cursor.size, 24);
         assert_eq!(v.raw.input.gestures.tag_swipe_fingers, 3);
         assert!(v.raw.xwayland.enable);
         assert_eq!(v.raw.xwayland.scale, 1.0);
-        // The Rot session starts its shell (bar + notifications) and idle locker.
-        assert_eq!(v.autostart.len(), 2);
-        assert_eq!(v.autostart[0], ["rot-shell"]);
-        // Quoted arguments stay whole: swayidle gets its commands as single
-        // arguments (it runs them through sh itself).
-        let idle = &v.autostart[1];
-        assert_eq!(idle.len(), 7, "{idle:?}");
-        assert!(idle[4].starts_with("swaylock -f -C ") && idle[6].starts_with("swaylock -f -C "));
+        // The Rot session starts its shell (bar + notifications); idle
+        // locking is built in.
+        assert_eq!(v.autostart, [["rot-shell"]]);
+    }
+
+    #[test]
+    fn dpms_after_must_not_precede_lock_after() {
+        let e = load("[idle]\nlock_after = 600\ndpms_after = 300\n").unwrap_err();
+        assert!(e.iter().any(|m| m.contains("idle.dpms_after")), "{e:?}");
+        assert!(load("[idle]\nlock_after = 300\ndpms_after = 300\n").is_ok());
+        // Zero means never: no ordering to keep.
+        assert!(load("[idle]\nlock_after = 0\ndpms_after = 60\n").is_ok());
+        assert!(load("[idle]\nlock_after = 60\ndpms_after = 0\n").is_ok());
+    }
+
+    #[test]
+    fn old_dpms_timeout_migrates_to_idle_dpms_after() {
+        // Files without a schema key and schema 1 files still load.
+        for head in ["", "schema = 1\n"] {
+            let v = load(&format!("{head}[general]\ndpms_timeout = 700\n")).unwrap();
+            assert_eq!((v.raw.idle.lock_after, v.raw.idle.dpms_after), (600, 700));
+            let v = load(&format!("{head}[general]\ndpms_timeout = 0\n")).unwrap();
+            assert_eq!(v.raw.idle.dpms_after, 0);
+            // Below the default lock time the lock moves with it.
+            let v = load(&format!("{head}[general]\ndpms_timeout = 300\n")).unwrap();
+            assert_eq!((v.raw.idle.lock_after, v.raw.idle.dpms_after), (300, 300));
+        }
+        // An explicit [idle] wins over the old key.
+        let v = load(
+            "schema = 1\n[general]\ndpms_timeout = 300\n[idle]\nlock_after = 100\ndpms_after = 200\n",
+        )
+        .unwrap();
+        assert_eq!((v.raw.idle.lock_after, v.raw.idle.dpms_after), (100, 200));
+        // The key is gone from schema 2.
+        assert!(load("schema = 2\n[general]\ndpms_timeout = 700\n").is_err());
     }
 
     #[test]
@@ -769,8 +859,11 @@ mod tests {
         let v = load("[[output]]\nname = \"DP-1\"\nvrr = \"fullscreen\"\n").unwrap();
         assert_eq!(v.output("DP-1").unwrap().0.vrr, Some(VrrMode::Fullscreen));
         assert!(load("[[output]]\nname = \"DP-1\"\nvrr = \"sometimes\"\n").is_err());
-        assert!(load("[general]\ndpms_timeout = 5\n").is_err());
-        assert!(load("[general]\ndpms_timeout = 600\n").is_ok());
+        assert!(load("[idle]\ndpms_after = 5\n").is_err());
+        assert!(load("[idle]\ndpms_after = 600\n").is_ok());
+        assert!(load("[idle]\nlock_after = 5\n").is_err());
+        assert!(load("[idle]\nlock_command = \"\"\n").is_err());
+        assert!(load("[idle]\nlock_command = \"'x\"\n").is_err());
         assert!(load("[general]\nrender_delay_ms = 51\n").is_err());
         assert!(load("[input.cursor]\nsize = 4\n").is_err());
         assert!(load("[input.cursor]\ntheme = \"../x\"\n").is_err());

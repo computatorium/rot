@@ -8,6 +8,8 @@
 //! display. The compositor only ever: allocates an id, calls a `State`
 //! method, then applies `frames()`.
 
+use std::collections::HashSet;
+
 use rot_layout::{
     LayoutMode, OutputId, PxRect, Rect, Rule, State, Tags, WindowId, WindowProps, default_rules,
 };
@@ -41,6 +43,27 @@ pub struct Wm {
     params: rot_layout::LayoutParams,
     next_window: u64,
     next_output: u32,
+}
+
+/// The windows a user can see: every frame (bottom-most first) except those
+/// under a fullscreen window on the same output; none while `dark` (session
+/// locked or outputs powered off). Everything else is suspended
+/// (xdg_toplevel `suspended`): hidden tags and inactive tabs have no frame
+/// at all, so the caller suspends whatever is not in this set.
+pub fn visible_windows(frames: &[Frame], dark: bool) -> HashSet<WindowId> {
+    let mut seen = HashSet::with_capacity(frames.len());
+    if dark {
+        return seen;
+    }
+    for (i, f) in frames.iter().enumerate() {
+        let covered = frames[i + 1..]
+            .iter()
+            .any(|g| g.fullscreen && g.output == f.output);
+        if !covered {
+            seen.insert(f.id);
+        }
+    }
+    seen
 }
 
 /// Border width in whole physical pixels: never 0 unless configured 0.
@@ -308,6 +331,70 @@ mod tests {
         assert_eq!(wm.state.focused(), None);
         wm.state.view(o, Tags::single(0));
         assert_eq!(wm.frames().len(), 2);
+    }
+
+    fn suspended(wm: &Wm, dark: bool, ids: &[WindowId]) -> Vec<bool> {
+        let vis = visible_windows(&wm.frames(), dark);
+        ids.iter().map(|i| !vis.contains(i)).collect()
+    }
+
+    #[test]
+    fn hidden_tags_and_darkness_suspend_windows() {
+        let (mut wm, o) = wm("");
+        let a = open(&mut wm, "a");
+        let b = open(&mut wm, "b");
+        assert_eq!(suspended(&wm, false, &[a, b]), [false, false]);
+        // Dark outputs (DPMS) or a locked session: everything is suspended.
+        assert_eq!(suspended(&wm, true, &[a, b]), [true, true]);
+        // Tag switch: both windows are on tag 1, which is no longer shown.
+        wm.state.view(o, Tags::single(1));
+        assert_eq!(suspended(&wm, false, &[a, b]), [true, true]);
+        let c = open(&mut wm, "c");
+        assert_eq!(suspended(&wm, false, &[a, c]), [true, false]);
+        wm.state.view(o, Tags::single(0));
+        assert_eq!(suspended(&wm, false, &[a, b, c]), [false, false, true]);
+    }
+
+    #[test]
+    fn fullscreen_occludes_what_is_below_it_on_its_output_only() {
+        let (mut wm, o) = wm("");
+        let r2 = Rect::new(1000.0, 0.0, 1000.0, 800.0);
+        let o2 = wm.add_output("TEST-2", r2, r2, 1.0);
+        wm.state.focus_output(o);
+        let a = open(&mut wm, "a");
+        let b = open(&mut wm, "b");
+        wm.state.focus_output(o2);
+        let other = open(&mut wm, "other");
+        wm.state.focus_output(o);
+        assert_eq!(suspended(&wm, false, &[a, b, other]), [false, false, false]);
+        wm.state.focus(b);
+        wm.state.set_fullscreen(b, true);
+        // `a` is fully covered by fullscreen `b`; the other output is not.
+        assert_eq!(suspended(&wm, false, &[a, b, other]), [true, false, false]);
+        wm.state.set_fullscreen(b, false);
+        assert_eq!(suspended(&wm, false, &[a, b, other]), [false, false, false]);
+    }
+
+    #[test]
+    fn fullscreen_stacks_above_floating_windows_and_covers_them() {
+        let (mut wm, _) = wm("");
+        let a = open(&mut wm, "a");
+        wm.state.set_fullscreen(a, true);
+        let d = wm.next_window_id();
+        wm.map(
+            d,
+            WindowProps {
+                app_id: "d".into(),
+                kind: WindowKind::Dialog,
+                size: Some((400.0, 300.0)),
+                ..Default::default()
+            },
+        );
+        let frames = wm.frames();
+        assert_eq!(frames.last().unwrap().id, a, "fullscreen stacks above");
+        assert_eq!(suspended(&wm, false, &[a, d]), [false, true]);
+        wm.state.set_fullscreen(a, false);
+        assert_eq!(suspended(&wm, false, &[a, d]), [false, false]);
     }
 
     #[test]

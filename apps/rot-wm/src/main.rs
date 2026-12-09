@@ -8,8 +8,10 @@ mod backend;
 mod cursor;
 mod focus;
 mod handlers;
+mod idle;
 mod input;
 mod ipc;
+mod logind;
 mod outman;
 
 mod protocols;

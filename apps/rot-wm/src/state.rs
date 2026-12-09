@@ -96,6 +96,8 @@ pub struct Lock {
     /// The lock object of the current locker.
     lock_obj: Option<ExtSessionLockV1>,
     surfaces: Vec<(Output, LockSurface)>,
+    /// Pinged when the lock becomes confirmed (kept across unlocks).
+    ping: Option<smithay::reexports::calloop::ping::Ping>,
 }
 
 #[derive(Default)]
@@ -113,6 +115,23 @@ enum LockPhase {
 impl Lock {
     pub fn is_locked(&self) -> bool {
         !matches!(self.phase, LockPhase::Unlocked)
+    }
+
+    /// Every output showed a locked frame.
+    pub fn is_confirmed(&self) -> bool {
+        matches!(self.phase, LockPhase::Locked)
+    }
+
+    pub fn set_ping(&mut self, p: smithay::reexports::calloop::ping::Ping) {
+        self.ping = Some(p);
+    }
+
+    /// Back to unlocked; the ping stays.
+    fn reset(&mut self) {
+        *self = Lock {
+            ping: self.ping.take(),
+            ..Lock::default()
+        };
     }
 
     pub fn surface_for(&self, o: &Output) -> Option<&LockSurface> {
@@ -137,12 +156,27 @@ impl Lock {
         {
             locker.lock();
             info!("session locked");
+            if let Some(p) = &self.ping {
+                p.ping();
+            }
         }
     }
 
     fn output_removed(&mut self, o: &Output) {
         self.surfaces.retain(|(out, _)| out != o);
         self.rendered(o);
+    }
+}
+
+fn set_state(
+    st: &mut smithay::wayland::shell::xdg::ToplevelState,
+    s: xdg_toplevel::State,
+    on: bool,
+) {
+    if on {
+        st.states.set(s);
+    } else {
+        st.states.unset(s);
     }
 }
 
@@ -991,6 +1025,8 @@ impl Rot {
         c.frames = c.wm.frames();
         c.headers = c.wm.state.headers();
 
+        let dark = c.dpms_off || c.lock.is_locked();
+        let visible = crate::wm::visible_windows(&c.frames, dark);
         let mut shown = HashSet::with_capacity(c.frames.len());
         for i in 0..c.frames.len() {
             let f = c.frames[i];
@@ -1039,9 +1075,7 @@ impl Rot {
                     } else {
                         st.states.unset(S::Fullscreen);
                     }
-                    // ROT-GAP(wm-xdg-suspended): the `suspended` state is never
-                    // sent, so clients (Rot Monitor) cannot tell that a window
-                    // on a hidden tag or workspace is not visible.
+                    set_state(st, S::Suspended, !visible.contains(&f.id));
                     if f.focused {
                         st.states.set(S::Activated);
                     } else {
@@ -1095,7 +1129,10 @@ impl Rot {
                 c.space.unmap_elem(w);
             }
             if let Some(t) = w.toplevel() {
-                t.with_pending_state(|st| st.states.unset(xdg_toplevel::State::Activated));
+                t.with_pending_state(|st| {
+                    st.states.unset(xdg_toplevel::State::Activated);
+                    st.states.set(xdg_toplevel::State::Suspended);
+                });
                 if t.is_initial_configure_sent() {
                     t.send_pending_configure();
                 }
@@ -1111,6 +1148,23 @@ impl Rot {
         self.update_focus();
         self.emit_changes();
         self.queue_redraw_all();
+    }
+
+    /// Visibility changed without a layout change (session lock, outputs
+    /// powered on or off): update every toplevel's `suspended` state. A
+    /// configure goes out only where the state changed.
+    pub fn sync_suspended(&mut self) {
+        let c = &self.c;
+        let visible = crate::wm::visible_windows(&c.frames, c.dpms_off || c.lock.is_locked());
+        for (id, w) in &c.windows {
+            if let Some(t) = w.toplevel() {
+                let sus = !visible.contains(id);
+                t.with_pending_state(|st| set_state(st, xdg_toplevel::State::Suspended, sus));
+                if t.is_initial_configure_sent() {
+                    t.send_pending_configure();
+                }
+            }
+        }
     }
 
     /// Point keyboard focus at [`Core::focus_target`] (unless a popup grab
@@ -1305,6 +1359,7 @@ impl Rot {
         if let Some(k) = self.c.seat.get_keyboard() {
             k.unset_grab(self);
         }
+        self.sync_suspended();
         self.update_focus();
         self.refresh_pointer_focus();
         self.queue_redraw_all();
@@ -1325,7 +1380,8 @@ impl Rot {
                 warn!("ignoring unlock from a client that does not hold the lock");
                 return;
             }
-            rot.c.lock = Lock::default();
+            rot.c.lock.reset();
+            rot.sync_suspended();
             info!("session unlocked");
             rot.update_focus();
             rot.refresh_pointer_focus();
@@ -1374,7 +1430,7 @@ impl Rot {
                 self.c.output_runtime.clear();
 
                 self.apply_input_config();
-                self.reset_dpms_timer();
+                self.reset_idle_timer();
                 let outs: Vec<Output> = self.c.outputs.iter().map(|e| e.output.clone()).collect();
                 for o in outs {
                     crate::backend::apply_output_config(self, &o);
