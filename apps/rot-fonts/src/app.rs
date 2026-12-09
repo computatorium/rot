@@ -20,11 +20,14 @@ use crate::meta::{self, Info, Traits};
 use crate::rows::{Row, Rows};
 
 const SIZES: [f32; 9] = [8.0, 10.0, 12.0, 14.0, 18.0, 24.0, 36.0, 48.0, 72.0];
-const CATEGORIES: [&str; 6] = [
+const CATEGORIES: [&str; 9] = [
     "All families",
     "User",
     "System",
     "Monospace",
+    "Serif",
+    "Sans serif",
+    "Script and display",
     "Variable",
     "Disabled",
 ];
@@ -154,6 +157,7 @@ fn menu_bar() -> MenuBar {
         file: vec![
             item("&Install Fonts\u{2026}", "install"),
             item("&Remove Font", "remove"),
+            item("Show &Package in Software", "show_in_software"),
             item("&Disable or Enable Family", "toggle_enabled"),
         ],
         edit: vec![item("&Copy Character", "copy_glyph")],
@@ -190,6 +194,7 @@ impl Fonts {
         let cfg = loaded.value;
         let m = ui.theme().metrics;
         let root = ui.root();
+        ui.accept_drops(root, &["text/uri-list"]);
         ui.set_layout(root, Layout::column().align(Align::Stretch));
         ui.add(root, menu_bar(), Layout::default());
         ui.add(root, Separator::horizontal(), Layout::default());
@@ -393,28 +398,42 @@ impl Fonts {
             preferences,
         };
         app.bind_keys(ui);
-        let mut first = None;
-        for f in files {
-            match app.preview_file(ui, &f) {
-                Ok(name) => first = first.or(Some(name)),
-                Err(e) => app.problem(ui, e),
-            }
-        }
-        app.reload(ui);
-        if let Some(name) = first
-            && let Some(i) = app.entries.iter().position(|e| e.family.name == name)
-        {
-            app.select(ui, Some(i));
-            app.say(
-                ui,
-                format!("Previewing {name}. Choose File > Install Fonts to add it."),
-            );
-        }
+        app.preview_files(ui, files);
         if let Some(p) = problem {
             app.problem(ui, p);
         }
         ui.set_focus(Some(search.id()));
         app
+    }
+
+    fn preview_files(&mut self, ui: &mut Ui, files: Vec<PathBuf>) {
+        let mut first = None;
+        for f in files {
+            match self.preview_file(ui, &f) {
+                Ok(name) => first = first.or(Some(name)),
+                Err(e) => self.problem(ui, e),
+            }
+        }
+        self.reload(ui);
+        if let Some(name) = first
+            && let Some(i) = self.entries.iter().position(|e| e.family.name == name)
+        {
+            self.select(ui, Some(i));
+            self.say(
+                ui,
+                format!("Previewing {name}. Choose File > Install Fonts to add it."),
+            );
+        }
+    }
+
+    fn show_in_software(&mut self, ui: &mut Ui) {
+        if self.owner.is_none() {
+            return self.problem(ui, "This font is not installed by a package.");
+        }
+        let argv = ["rot-software".to_owned(), "search".to_owned()];
+        if let Err(e) = rot_desktop::launch::launch(&argv, None) {
+            self.problem(ui, format!("cannot open Software: {e:#}"));
+        }
     }
 
     fn bind_keys(&mut self, ui: &mut Ui) {
@@ -574,8 +593,11 @@ impl Fonts {
             1 => e.user || e.preview,
             2 => !e.user && !e.preview,
             3 => traits.is_some_and(|t| t.mono),
-            4 => traits.is_some_and(|t| t.variable),
-            5 => self.is_disabled(&e.family.name),
+            4 => traits.is_some_and(|t| matches!(t.class, 1..=5 | 7)),
+            5 => traits.is_some_and(|t| t.class == 8),
+            6 => traits.is_some_and(|t| matches!(t.class, 9 | 10)),
+            7 => traits.is_some_and(|t| t.variable),
+            8 => self.is_disabled(&e.family.name),
             _ => true,
         };
         let by_language = match language.checked_sub(1).and_then(|i| self.languages.get(i)) {
@@ -1357,6 +1379,7 @@ impl Fonts {
             "refresh" => self.refresh_families(ui),
             "install" => self.install_command(ui),
             "remove" => self.remove_command(ui),
+            "show_in_software" => self.show_in_software(ui),
             "toggle_enabled" => self.toggle_enabled(ui),
             "compare" => self.pin(ui),
             "clear_compare" => {
@@ -1515,6 +1538,13 @@ impl App for Fonts {
                     .map(|b| b.value().to_owned())
                     .unwrap_or_default();
                 self.copy_text(ui, t);
+            }
+            Event::Dropped(_, data, _) => {
+                let paths = data
+                    .produce("text/uri-list")
+                    .map(|b| rot_ui::uri_list_paths(&b))
+                    .unwrap_or_default();
+                self.preview_files(ui, paths);
             }
             Event::DialogClosed(id, r) => self.dialog_closed(ui, id, r),
             _ => {}

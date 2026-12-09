@@ -43,6 +43,7 @@ pub struct Info {
 pub struct Traits {
     pub mono: bool,
     pub variable: bool,
+    pub class: u8,
     pub scripts: Vec<String>,
 }
 
@@ -71,11 +72,22 @@ fn tag_text(tag: swash::Tag) -> String {
     tag.to_be_bytes().iter().map(|b| char::from(*b)).collect()
 }
 
+const OS2: swash::Tag = swash::tag_from_bytes(b"OS/2");
+const FAMILY_CLASS_OFFSET: usize = 30;
+
+fn family_class(font: &FontRef<'_>) -> u8 {
+    font.table(OS2)
+        .and_then(|t| t.get(FAMILY_CLASS_OFFSET))
+        .copied()
+        .unwrap_or(0)
+}
+
 pub fn traits(data: &[u8], index: u32) -> Option<Traits> {
     let font = FontRef::from_index(data, usize::try_from(index).ok()?)?;
     Some(Traits {
         mono: font.metrics(&[]).is_monospace,
         variable: font.variations().count() > 0,
+        class: family_class(&font),
         scripts: scripts_of(&font).into_iter().map(str::to_owned).collect(),
     })
 }

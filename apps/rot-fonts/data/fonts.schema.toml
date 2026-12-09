@@ -72,6 +72,13 @@ label = "Disable or enable the family"
 menu = "File"
 
 [[command]]
+name = "show_in_software"
+chord = ""
+scope = "focused"
+label = "Show package in Software"
+menu = "File"
+
+[[command]]
 name = "install"
 chord = "Ctrl+O"
 scope = "global"
