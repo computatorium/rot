@@ -36,6 +36,10 @@ pub struct Colors {
 pub struct Look {
     pub colors: Colors,
     pub typography: rot_theme::Typography,
+    /// Tab/stack header height, logical px: a control less one step.
+    pub header_height: f64,
+    /// Logical px between the header edge and its title.
+    pub title_inset: f32,
 }
 
 fn c(x: Rgba) -> Color {
@@ -59,14 +63,7 @@ impl Colors {
             bevel_light: c(r.bevel_light),
             bevel_dark: c(r.bevel_dark),
             text: c(r.text),
-            // Whichever of text and background reads better on the accent.
-            text_on_focused: c(
-                if r.text.contrast(&r.focused) >= r.background.contrast(&r.focused) {
-                    r.text
-                } else {
-                    r.background
-                },
-            ),
+            text_on_focused: c(r.accent_text),
         }
     }
 }
@@ -76,6 +73,8 @@ impl Look {
         Look {
             colors: Colors::from_tokens(t),
             typography: t.typography.clone(),
+            header_height: f64::from(t.spacing.control_height.saturating_sub(t.spacing.sm)),
+            title_inset: f32::from(t.spacing.sm),
         }
     }
 
@@ -90,6 +89,8 @@ impl Look {
             .unwrap_or_else(|| Look {
                 colors: Colors::fallback(),
                 typography: rot_theme::Typography::default(),
+                header_height: 20.0,
+                title_inset: 8.0,
             })
     }
 }

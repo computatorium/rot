@@ -107,13 +107,12 @@ impl Cursors {
                 .then(|| self.images(CursorIcon::Default))
                 .flatten()
         });
-        let entry = match images {
-            Some(imgs) => {
-                let img = imgs
-                    .iter()
-                    .min_by_key(|i| (i64::from(want) - i64::from(i.size)).abs())
-                    .cloned()
-                    .unwrap_or_else(|| imgs[0].clone());
+        let best = images.and_then(|imgs| {
+            imgs.into_iter()
+                .min_by_key(|i| (i64::from(want) - i64::from(i.size)).abs())
+        });
+        let entry = match best {
+            Some(img) => {
                 let buf = MemoryRenderBuffer::from_slice(
                     &img.pixels_rgba,
                     Fourcc::Argb8888,
@@ -159,18 +158,14 @@ fn fallback_arrow(px: u32, scale: u32) -> (MemoryRenderBuffer, Point<i32, Logica
             x >= sx && x <= sx + h / 8 && y < h
         }
     };
-    for y in 0..h {
-        for x in 0..w {
-            let i = ((y * w + x) * 4) as usize;
-            if inside(x, y) {
-                let edge = !inside(x - 1, y)
-                    || !inside(x + 1, y)
-                    || !inside(x, y - 1)
-                    || !inside(x, y + 1);
-                // Argb8888 little-endian byte order: B, G, R, A.
-                let v = if edge { 255 } else { 0 };
-                data[i..i + 4].copy_from_slice(&[v, v, v, 255]);
-            }
+    for (i, px) in data.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let (x, y) = (i as i32 % w, i as i32 / w);
+        if inside(x, y) {
+            let edge =
+                !inside(x - 1, y) || !inside(x + 1, y) || !inside(x, y - 1) || !inside(x, y + 1);
+            // Argb8888 little-endian byte order: B, G, R, A.
+            let v = if edge { 255 } else { 0 };
+            *px = [v, v, v, 255];
         }
     }
     let buf = MemoryRenderBuffer::from_slice(

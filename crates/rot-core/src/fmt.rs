@@ -390,7 +390,7 @@ impl Table {
             }
         }
         // The last column is never padded; it may be cut to fit.
-        let fixed: usize = widths[..cols - 1].iter().map(|w| w + 2).sum();
+        let fixed: usize = widths.iter().take(cols - 1).map(|w| w + 2).sum();
         let last_max = tty_width
             .map(|t| t.saturating_sub(fixed))
             .filter(|room| *room >= MIN_LAST_COLUMN);
@@ -402,8 +402,12 @@ impl Table {
                     Some(m) if last => elide(c, m),
                     _ => c.clone(),
                 };
-                let pad = widths[i].saturating_sub(display_width(&c));
-                if self.numeric[i] {
+                let pad = widths
+                    .get(i)
+                    .copied()
+                    .unwrap_or(0)
+                    .saturating_sub(display_width(&c));
+                if self.numeric.get(i).copied().unwrap_or(false) {
                     s.push_str(&" ".repeat(pad));
                     s.push_str(&c);
                 } else {

@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
 
-use crate::units::human_bytes;
+use rot_core::fmt;
 
 /// Columns requested from lsblk. `START` is in 512-byte units regardless of
 /// the logical sector size.
@@ -110,7 +110,7 @@ impl BlockDev {
     }
 
     pub fn describe(&self) -> String {
-        let mut parts = vec![self.path.clone(), human_bytes(self.size)];
+        let mut parts = vec![self.path.clone(), fmt::bytes(self.size)];
         if let Some(t) = self.parttypename.as_ref() {
             parts.push(t.clone());
         }
@@ -187,7 +187,7 @@ impl Disk {
             "{}  {}  {}",
             d.path,
             d.model.clone().unwrap_or_else(|| "unknown model".into()),
-            crate::units::human_bytes_both(d.size)
+            crate::units::bytes_both(d.size)
         );
         if let Some(serial) = &d.serial {
             s.push_str(&format!("  serial {serial}"));

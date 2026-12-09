@@ -307,6 +307,8 @@ pub struct Core {
     pub colors: Colors,
     /// UI typography (tab/stack titles).
     pub typography: rot_theme::Typography,
+    /// Header title inset, logical px.
+    pub title_inset: f32,
     pub titles: crate::titles::Titles,
     pub theme_commit: smithay::backend::renderer::utils::CommitCounter,
     pub lock: Lock,
@@ -750,7 +752,8 @@ impl Rot {
             crate::theme::Look::builtin()
         });
 
-        let wm = Wm::new(&config);
+        let mut wm = Wm::new(&config);
+        wm.state.header_height = look.header_height;
         let cursors = Cursors::load(&config.raw.input.cursor.theme, config.raw.input.cursor.size);
         Rot {
             backend,
@@ -823,6 +826,7 @@ impl Rot {
                 config_paths,
                 colors: look.colors,
                 typography: look.typography,
+                title_inset: look.title_inset,
                 titles: crate::titles::Titles::default(),
                 theme_commit: Default::default(),
                 lock: Lock::default(),
@@ -1088,7 +1092,7 @@ impl Rot {
         let visible = crate::wm::visible_windows(&c.frames, dark);
         let mut shown = HashSet::with_capacity(c.frames.len());
         for i in 0..c.frames.len() {
-            let f = c.frames[i];
+            let Some(&f) = c.frames.get(i) else { break };
             let Some(w) = c.windows.get(&f.id) else {
                 continue;
             };
@@ -1262,7 +1266,9 @@ impl Rot {
 
     pub fn queue_redraw_all(&mut self) {
         for i in 0..self.c.outputs.len() {
-            let o = self.c.outputs[i].output.clone();
+            let Some(o) = self.c.outputs.get(i).map(|e| e.output.clone()) else {
+                break;
+            };
             self.queue_redraw(&o);
         }
     }
@@ -1271,7 +1277,9 @@ impl Rot {
     /// left or entered (not every output on every motion event).
     pub fn queue_redraw_cursor(&mut self, old: Point<f64, Logical>, new: Point<f64, Logical>) {
         for i in 0..self.c.outputs.len() {
-            let o = self.c.outputs[i].output.clone();
+            let Some(o) = self.c.outputs.get(i).map(|e| e.output.clone()) else {
+                break;
+            };
             let Some(g) = self.c.space.output_geometry(&o) else {
                 continue;
             };
@@ -1486,6 +1494,13 @@ impl Rot {
     /// Re-read wm.toml and appearance; keep the last good config on error.
     /// Use new appearance settings (only changes cause redraws).
     pub fn set_look(&mut self, look: crate::theme::Look) {
+        let metrics = (look.header_height, look.title_inset);
+        if metrics != (self.c.wm.state.header_height, self.c.title_inset) {
+            self.c.wm.state.header_height = look.header_height;
+            self.c.title_inset = look.title_inset;
+            self.c.titles.clear();
+            self.apply();
+        }
         if look.typography != self.c.typography {
             self.c.typography = look.typography;
             self.c.titles.clear();
@@ -1639,8 +1654,8 @@ impl Rot {
             Action::MasterRatio(d) => o.map(|o| {
                 let r = st
                     .output(o)
-                    .map(|out| out.tags()[usize::from(out.primary())].params.ratio())
-                    .unwrap_or(0.55);
+                    .and_then(|out| out.tags().get(usize::from(out.primary())))
+                    .map_or(0.55, |t| t.params.ratio());
                 st.set_ratio(o, r + d)
             }),
             Action::IncMaster(d) => o.map(|o| st.inc_master(o, d)),
@@ -1648,11 +1663,15 @@ impl Rot {
                 let cycle = &self.c.config.raw.general.cycle_layouts;
                 let (tag, cur) = st
                     .output(o)
-                    .map(|out| (out.primary(), out.tags()[usize::from(out.primary())].mode))
+                    .and_then(|out| {
+                        let t = out.tags().get(usize::from(out.primary()))?;
+                        Some((out.primary(), t.mode))
+                    })
                     .unwrap_or((0, Default::default()));
                 let i = cycle.iter().position(|l| l.0 == cur).map_or(0, |i| i + 1);
-                let next = cycle[i % cycle.len()].0;
-                st.set_layout(o, tag, next)
+                cycle
+                    .get(i % cycle.len().max(1))
+                    .is_some_and(|next| st.set_layout(o, tag, next.0))
             }),
             Action::SetLayout(l) => o.map(|o| {
                 let tag = st.output(o).map(|x| x.primary()).unwrap_or(0);

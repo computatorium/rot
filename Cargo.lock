@@ -3132,6 +3132,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "libc",
+ "rot-core",
  "rot-sys",
  "serde",
  "serde_json",

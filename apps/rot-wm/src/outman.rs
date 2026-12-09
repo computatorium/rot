@@ -406,7 +406,9 @@ pub fn refresh(rot: &mut Rot) {
     if any {
         om.serial = om.serial.wrapping_add(1).max(1);
         for mi in changed_managers {
-            om.managers[mi].handle.done(om.serial);
+            if let Some(m) = om.managers.get(mi) {
+                m.handle.done(om.serial);
+            }
         }
     }
 }
