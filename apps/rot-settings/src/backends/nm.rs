@@ -392,9 +392,10 @@ pub async fn service(conn: &Connection, waker: &Waker) -> Result<(), String> {
         vec![rule],
         async |c: &Connection| read(c).await.map_err(|e| e.to_string()),
         |n| {
-            waker.send(Update::Net(
-                n.ok_or_else(|| "NetworkManager is not running".to_string()),
-            ))
+            waker.send_latest(
+                "net",
+                Update::Net(n.ok_or_else(|| "NetworkManager is not running".to_string())),
+            )
         },
     )
     .await

@@ -173,6 +173,7 @@ package_rot-settings() {
               'orca: screen reader (rot-settings exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
   install -Dm755 target/release/rot-settings -t "$pkgdir/usr/bin"
+  install -Dm644 apps/rot-settings/data/settings.toml -t "$pkgdir/usr/share/rot"
 }
 
 package_rot-monitor() {

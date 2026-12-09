@@ -240,7 +240,7 @@ pub fn relevant(line: &str) -> bool {
 /// action).
 pub fn spawn(waker: Waker) -> Reader {
     let reader = Reader::spawn("rot-settings sound", read_state, move |st| {
-        waker.send(Update::Audio(st.clone()))
+        waker.send_latest("audio", Update::Audio(st.clone()))
     });
     let r = reader.clone();
     thread::spawn(move || {

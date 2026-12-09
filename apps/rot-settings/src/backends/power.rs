@@ -106,15 +106,18 @@ pub async fn service(conn: &Connection, waker: &Waker) -> Result<(), String> {
             vec![rule(PPD)?],
             async |c: &Connection| read_profiles(c).await,
             |p| {
-                waker.send(Update::Profiles(
-                    p.ok_or_else(|| "power-profiles-daemon is not running".to_string()),
-                ))
+                waker.send_latest(
+                    "profiles",
+                    Update::Profiles(
+                        p.ok_or_else(|| "power-profiles-daemon is not running".to_string()),
+                    ),
+                )
             },
         )
         .await
     };
     let battery = upower::watch_battery(conn, "rot-settings", "battery", |b| {
-        waker.send(Update::Battery(b))
+        waker.send_latest("battery", Update::Battery(b))
     });
     future::try_zip(profiles, battery).await.map(|_| ())
 }

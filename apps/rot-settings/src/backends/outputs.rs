@@ -245,9 +245,10 @@ impl Outputs {
         let manager = match wire.globals().bind(&qh, 1..=4, ManagerUd) {
             Ok(m) => m,
             Err(_) => {
-                waker.send(Update::Outputs(Err(
-                    "the compositor has no wlr-output-management".into(),
-                )));
+                waker.send_latest(
+                    "outputs",
+                    Update::Outputs(Err("the compositor has no wlr-output-management".into())),
+                );
                 return None;
             }
         };
@@ -277,11 +278,12 @@ impl Outputs {
 impl Inner {
     fn publish(&mut self) {
         let list = self.heads.iter().map(HeadData::view).collect();
-        self.tx.send(Update::Outputs(Ok(list)));
+        self.tx.send_latest("outputs", Update::Outputs(Ok(list)));
     }
 
     fn fail(&mut self, e: &str) {
-        self.tx.send(Update::Outputs(Err(e.to_string())));
+        self.tx
+            .send_latest("outputs", Update::Outputs(Err(e.to_string())));
     }
 
     fn done(&mut self, token: u64, result: Result<(), String>) {

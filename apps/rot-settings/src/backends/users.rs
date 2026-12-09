@@ -284,7 +284,7 @@ pub async fn present(conn: &Connection) -> Result<bool, String> {
 
 /// The Users page's feed: one answer per connection.
 pub async fn service(conn: &Connection, waker: &Waker) -> Result<(), String> {
-    waker.send(Update::Accounts(present(conn).await?));
+    waker.send_latest("accounts", Update::Accounts(present(conn).await?));
     Ok(())
 }
 
