@@ -315,6 +315,7 @@ enum Pending {
     },
     Delete(Vec<PathBuf>),
     EmptyTrash,
+    Quit,
     Props {
         token: u64,
         cancel: Arc<AtomicBool>,
@@ -447,6 +448,9 @@ pub struct Explorer {
     // operations
     running: Option<Running>,
     queue: VecDeque<Task>,
+    /// The user confirmed quitting: leave as soon as the cancelled
+    /// operation has removed its unfinished files.
+    quitting: bool,
     next_id: u64,
     dialogs: Vec<(DialogId, Pending)>,
 }
@@ -711,6 +715,7 @@ impl Explorer {
             ctx_target: None,
             running: None,
             queue: VecDeque::new(),
+            quitting: false,
             next_id: 0,
             dialogs: Vec::new(),
         };
@@ -1168,8 +1173,15 @@ impl Explorer {
     // ── commands ────────────────────────────────────────────────────────
 
     fn command(&mut self, ui: &mut Ui, cmd: &str) {
+        // These act on the table's selection: not while the sidebar has the
+        // focus (its highlighted place is not a selection of files).
+        if matches!(cmd, "copy" | "cut" | "trash" | "delete" | "rename")
+            && ui.focused() == Some(self.sidebar.id())
+        {
+            return;
+        }
         match cmd {
-            "quit" => ui.quit(),
+            "quit" => self.request_quit(ui),
             "back" => {
                 if self.hpos > 0 {
                     self.go_history(ui, self.hpos - 1);
@@ -1982,6 +1994,48 @@ impl Explorer {
         }
         if let Some(next) = self.queue.pop_front() {
             self.spawn_task(ui, next);
+        } else if self.quitting {
+            ui.quit();
+        }
+    }
+
+    /// Quit, after asking when operations are running or queued: leaving
+    /// would otherwise kill a copy half way and leave its temporary files.
+    fn request_quit(&mut self, ui: &mut Ui) {
+        let n = self.queue.len() + usize::from(self.running.is_some());
+        if n == 0 {
+            ui.quit();
+            return;
+        }
+        if self.dialogs.iter().any(|(_, p)| matches!(p, Pending::Quit)) {
+            return;
+        }
+        self.confirm(
+            ui,
+            "Quit",
+            format!(
+                "{} running. Quit anyway?",
+                fmt::count(n, "operation is", "operations are")
+            ),
+            "Quit".into(),
+            vec!["Cancel the running operations and remove their unfinished files".into()],
+            Pending::Quit,
+        );
+    }
+
+    /// Cancel everything, answer a waiting conflict question, and leave once
+    /// the worker has cleaned up.
+    fn quit_now(&mut self, ui: &mut Ui) {
+        self.quitting = true;
+        self.cancel_ops(ui);
+        if let Some(r) = &self.running {
+            let _ = r.reply.send(Answer {
+                res: Resolution::Cancel,
+                all: true,
+            });
+        }
+        if self.running.is_none() {
+            ui.quit();
         }
     }
 
@@ -2039,6 +2093,11 @@ impl Explorer {
             Pending::Delete(paths) => {
                 if button == Some(MESSAGE_CONFIRM) {
                     self.enqueue(ui, Task::Delete(paths));
+                }
+            }
+            Pending::Quit => {
+                if button == Some(MESSAGE_CONFIRM) {
+                    self.quit_now(ui);
                 }
             }
             Pending::EmptyTrash => {
@@ -2163,7 +2222,7 @@ impl App for Explorer {
 
     fn event(&mut self, ui: &mut Ui, e: Event) {
         match e {
-            Event::CloseRequested => ui.quit(),
+            Event::CloseRequested => self.request_quit(ui),
             Event::Cancel => {
                 if self.loc_edit.is_some() {
                     self.end_location_edit(ui);
@@ -2491,5 +2550,51 @@ mod tests {
         let from = PathBuf::from(std::ffi::OsString::from_vec(b"/d/a\xffb".to_vec()));
         assert_eq!(rename_target(&from, "a\u{fffd}b"), None);
         assert_eq!(rename_target(&from, "c"), Some(PathBuf::from("/d/c")));
+    }
+    #[test]
+    fn quitting_during_an_operation_asks_and_cancels_it() {
+        let t = Tmp::new();
+        let (mut ui, mut e) = app(&t);
+        feed(&mut ui, &mut e);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (tx, rx) = mpsc::channel();
+        e.running = Some(Running {
+            id: 7,
+            cancel: cancel.clone(),
+            reply: tx,
+        });
+        e.command(&mut ui, "quit");
+        assert!(matches!(e.dialogs.last(), Some((_, Pending::Quit))));
+        assert!(
+            !cancel.load(Ordering::Relaxed),
+            "nothing is cancelled before the answer"
+        );
+        // Declining keeps everything running.
+        let id = e.dialogs[0].0;
+        e.dialog_closed(&mut ui, id, Some(dialogs::CANCEL));
+        assert!(!cancel.load(Ordering::Relaxed) && !e.quitting);
+        e.event(&mut ui, Event::CloseRequested);
+        let id = e.dialogs[0].0;
+        e.dialog_closed(&mut ui, id, Some(MESSAGE_CONFIRM));
+        assert!(cancel.load(Ordering::Relaxed) && e.quitting);
+        assert_eq!(rx.try_recv().unwrap().res, Resolution::Cancel);
+    }
+
+    #[test]
+    fn selection_commands_ignore_the_sidebar_focus() {
+        let t = Tmp::new();
+        let (mut ui, mut e) = app(&t);
+        t.file("home/a.txt", "1");
+        feed(&mut ui, &mut e);
+        ui.get_mut(e.table).unwrap().select_row(0);
+        ui.set_focus(Some(e.sidebar.id()));
+        e.command(&mut ui, "delete");
+        assert!(
+            e.dialogs.is_empty(),
+            "no confirmation for the table's selection"
+        );
+        ui.set_focus(Some(e.table.id()));
+        e.command(&mut ui, "delete");
+        assert_eq!(e.dialogs.len(), 1);
     }
 }

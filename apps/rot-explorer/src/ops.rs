@@ -807,9 +807,8 @@ impl<'a> Engine<'a> {
             r2.is_ok() && self.out.errors.len() == before
         };
         if !removed {
-            let quiet = self.out.errors.len();
-            let _ = self.remove_all(&res.file, false);
-            self.out.errors.truncate(quiet);
+            // Not remove_all: a cancel must not stop this cleanup.
+            discard(&res.file);
             let _ = fs::remove_file(&res.info);
         }
         r
@@ -1483,5 +1482,28 @@ mod tests {
             crate::clipboard::to_gnome(crate::clipboard::ClipOp::Copy, std::slice::from_ref(&p));
         let (_, got) = crate::clipboard::parse(&text).unwrap();
         assert_eq!(got, vec![p]);
+    }
+    #[test]
+    fn a_cancelled_folder_replace_leaves_no_staging_folder() {
+        let t = Tmp::new();
+        for i in 0..4 {
+            t.file(&format!("src/d/f{i}"), &"z".repeat(BUF + 1));
+        }
+        t.file("dest/d", "original file");
+        let calls = Cell::new(0u32);
+        let cancel = || {
+            calls.set(calls.get() + 1);
+            calls.get() > 6
+        };
+        let mut progress = |_: &Progress| {};
+        let mut ask = |_: &Conflict| Answer {
+            res: Resolution::Replace,
+            all: true,
+        };
+        let out = Engine::new("Testing", &cancel, &mut progress, &mut ask)
+            .copy(&[t.path().join("src/d")], &t.path().join("dest"));
+        assert!(out.cancelled);
+        assert_eq!(read(&t.path().join("dest/d")), "original file");
+        assert!(leftovers(&t.path().join("dest")).is_empty());
     }
 }
