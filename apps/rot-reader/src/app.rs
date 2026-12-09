@@ -37,9 +37,9 @@ const KEY_TEXT: &str = "text";
 const KEY_RANGE: &str = "range";
 const KEY_COPIES: &str = "copies";
 const NOTE_MARGIN: f32 = 36.0;
-const EXTENSIONS: [&str; 13] = [
+const EXTENSIONS: [&str; 17] = [
     "*.pdf", "*.epub", "*.mobi", "*.fb2", "*.xps", "*.oxps", "*.cbz", "*.svg", "*.html", "*.htm",
-    "*.xhtml", "*.txt", "*.zip",
+    "*.xhtml", "*.txt", "*.zip", "*.djvu", "*.djv", "*.ps", "*.eps",
 ];
 
 const ZOOMS: [(&str, Fit); 10] = [
@@ -221,6 +221,13 @@ impl TableModel for ThumbModel {
     }
 }
 
+type Stamp = (u64, Option<std::time::SystemTime>);
+
+fn stamp_of(path: &Path) -> Option<Stamp> {
+    let m = std::fs::metadata(path).ok()?;
+    Some((m.len(), m.modified().ok()))
+}
+
 struct Open {
     id: u64,
     path: PathBuf,
@@ -230,6 +237,8 @@ struct Open {
     info: Option<Info>,
     dirty: bool,
     attempts: u8,
+    stamp: Option<Stamp>,
+    pending: Option<Stamp>,
 }
 
 struct Searching {
@@ -712,6 +721,8 @@ impl Reader {
             info: None,
             dirty: false,
             attempts: 0,
+            stamp: stamp_of(&path),
+            pending: None,
         });
         self.with_view(ui, View::close);
         self.search = None;
@@ -1313,8 +1324,31 @@ impl Reader {
         ui.update(self.marks, |l| l.set_rows(rows));
     }
 
+    fn changed_on_disk(&mut self) -> bool {
+        let Some(d) = &mut self.doc else {
+            return false;
+        };
+        if d.info.is_none() || d.dirty {
+            return false;
+        }
+        let now = stamp_of(&d.path);
+        if now.is_none() || now == d.stamp {
+            d.pending = None;
+            return false;
+        }
+        if d.pending == now {
+            return true;
+        }
+        d.pending = now;
+        false
+    }
+
     fn poll(&mut self, ui: &mut Ui, token: u64) {
         if token != self.poll_token || self.doc.is_none() {
+            return;
+        }
+        if self.changed_on_disk() {
+            self.run_then(ui, Then::Reload);
             return;
         }
         if self.restore.is_some() && self.read_view(ui, View::ready).unwrap_or(false) {
