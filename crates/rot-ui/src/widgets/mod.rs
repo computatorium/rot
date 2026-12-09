@@ -37,6 +37,7 @@ mod label;
 mod list;
 mod menu;
 mod meter;
+mod pointer_area;
 mod progress;
 mod radio;
 mod scrollbar;
@@ -63,7 +64,7 @@ mod date_edit;
 mod date_grid;
 
 pub use breadcrumbs::Breadcrumbs;
-pub use button::Button;
+pub use button::{Button, ButtonStyle};
 pub use canvas::{Canvas, CanvasDelegate};
 pub use chart::{LineChart, Sparkline};
 pub use checkbox::Checkbox;
@@ -80,6 +81,7 @@ pub use menu::{
     split_mnemonic,
 };
 pub use meter::LevelMeter;
+pub use pointer_area::{PointerArea, PointerEvent};
 pub use progress::Progress;
 pub use radio::RadioGroup;
 pub use scrollbar::ScrollBar;

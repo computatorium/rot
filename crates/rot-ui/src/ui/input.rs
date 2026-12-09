@@ -293,15 +293,8 @@ impl Ui {
         }
         let h = self.hit(x, y);
         if h != self.hover {
-            if let Some(old) = self.hover {
-                self.deliver(old, &Input::PointerLeave);
-                self.damage_node(old);
-            }
-            self.hover = h;
-            if let Some(new) = h {
-                self.deliver(new, &Input::PointerEnter);
-                self.damage_node(new);
-            }
+            let old = std::mem::replace(&mut self.hover, h);
+            self.move_hover(old, h);
         }
         if let Some(h) = h {
             self.deliver(h, &Input::PointerMove { x, y });
@@ -313,9 +306,52 @@ impl Ui {
         if self.capture.is_none()
             && let Some(old) = self.hover.take()
         {
-            self.deliver(old, &Input::PointerLeave);
-            self.damage_node(old);
+            self.move_hover(Some(old), None);
         }
+    }
+
+    /// The pointer went from the subtree of `old` to the one of `new`:
+    /// every widget it left gets `PointerLeave` and every widget it
+    /// entered `PointerEnter`, innermost first. The hit nodes themselves
+    /// repaint (hover looks); their ancestors only hear about it.
+    fn move_hover(&mut self, old: Option<WidgetId>, new: Option<WidgetId>) {
+        let mut cur = old;
+        while let Some(id) = cur {
+            if new.is_some_and(|n| self.is_within(n, id)) {
+                break;
+            }
+            self.deliver(id, &Input::PointerLeave);
+            if Some(id) == old {
+                self.damage_node(id);
+            }
+            cur = self.node(id).and_then(|n| n.parent);
+        }
+        let mut cur = new;
+        while let Some(id) = cur {
+            if old.is_some_and(|o| self.is_within(o, id)) {
+                break;
+            }
+            self.deliver(id, &Input::PointerEnter);
+            if Some(id) == new {
+                self.damage_node(id);
+            }
+            cur = self.node(id).and_then(|n| n.parent);
+        }
+    }
+
+    /// Where a press of `button` on `hit` goes first: the outermost
+    /// ancestor that claims it, else `hit` itself.
+    fn press_target(&self, hit: WidgetId, button: u32) -> WidgetId {
+        let mut target = hit;
+        let mut cur = Some(hit);
+        while let Some(id) = cur {
+            let Some(n) = self.node(id) else { break };
+            if n.widget.claims_press(button) && !n.disabled {
+                target = id;
+            }
+            cur = n.parent;
+        }
+        target
     }
 
     /// Button press/release at the last pointer position. `time_ms` is the
@@ -330,7 +366,8 @@ impl Ui {
             if button == BUTTON_LEFT && self.press_scrollbar(x, y) {
                 return;
             }
-            let Some(t) = self.hit(x, y) else { return };
+            let Some(hit) = self.hit(x, y) else { return };
+            let t = self.press_target(hit, button);
             let repeat = matches!(self.last_click, Some((lt, lb, lx, ly, _))
                 if lt == t
                     && lb == button
@@ -356,11 +393,11 @@ impl Ui {
                 y,
                 count,
             };
-            // A press nobody uses (other than the left button, which only
-            // selects) goes up to the ancestors: a context-menu container
-            // sees right clicks on its children.
+            // A press nobody uses goes up to the ancestors until one does:
+            // a context-menu container sees right clicks on its children,
+            // a pointer area every press on its content.
             let mut target = t;
-            if !self.deliver(t, &ev) && button != BUTTON_LEFT {
+            if !self.deliver(t, &ev) {
                 let mut up = self.node(t).and_then(|n| n.parent);
                 while let Some(p) = up {
                     if self.deliver(p, &ev) {
@@ -379,7 +416,7 @@ impl Ui {
             && b == button
         {
             self.capture = None;
-            let inside = self.hit(x, y) == Some(c);
+            let inside = self.hit(x, y).is_some_and(|h| self.is_within(h, c));
             if self.node(c).is_none_or(|n| n.widget.press_feedback()) {
                 self.damage_node(c);
             }

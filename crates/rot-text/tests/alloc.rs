@@ -17,12 +17,12 @@ fn cached_and_elided_hits_allocate_nothing_and_shape_nothing() {
     }
     let text = "A moderately long row label that will wrap and elide";
     let first = ts.layout_cached(text, &st, Some(120.0), 1.5);
-    let elided = ts.layout_elided(text, &st, 90.0, 1.5);
+    let elided = ts.layout_elided(text, &st, 90.0, 1.5, rot_text::Elide::End);
     let shapes = rot_base::stats::get(rot_base::stats::Stat::Shape);
 
     let (n, (again, elided_again)) = CountingAlloc::count_in(|| {
         let a = ts.layout_cached(text, &st, Some(120.0), 1.5);
-        let b = ts.layout_elided(text, &st, 90.0, 1.5);
+        let b = ts.layout_elided(text, &st, 90.0, 1.5, rot_text::Elide::End);
         (a, b)
     });
     assert_eq!(n, 0, "cache hits allocated");

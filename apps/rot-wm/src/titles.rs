@@ -107,7 +107,13 @@ impl Titles {
             .text
             .get_or_insert_with(|| TextSystem::with_cache_bytes(CACHE_BYTES));
         let style = TextStyle::ui(typography).with_size(px);
-        let layout = ts.layout_elided(title, &style, w as f32 / s - 2.0 * inset, s);
+        let layout = ts.layout_elided(
+            title,
+            &style,
+            w as f32 / s - 2.0 * inset,
+            s,
+            rot_text::Elide::End,
+        );
         let mut px_data = vec![0u8; (w * h * 4) as usize];
         {
             let mut canvas = Canvas::new(&mut px_data, w as u32, h as u32, PixelOrder::Rgba);

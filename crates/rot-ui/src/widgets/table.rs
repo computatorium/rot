@@ -1669,7 +1669,9 @@ impl<M: TableModel> Widget for Table<M> {
                 let avail = ((x1 - x0) - 2.0 * look.pad_x - indent).max(0.0);
                 let cell = self.model.cell(i, ci);
                 let face = self.faces.get(st, face_index(col.numeric, cell.bold));
-                let layout = cx.text.layout_elided(&cell.text, face, avail, s);
+                let layout =
+                    cx.text
+                        .layout_elided(&cell.text, face, avail, s, rot_text::Elide::End);
                 let wpx = (layout.width() * s).ceil() as i32;
                 let mut inner = cell_px;
                 inner.x0 += px(indent, s);
@@ -1726,7 +1728,9 @@ impl<M: TableModel> Widget for Table<M> {
                 let sorted = self.sort.filter(|(c, _)| *c == ci).map(|(_, d)| d);
                 let reserve = if sorted.is_some() { tri + hpad } else { 0 };
                 let avail = (x1 - x0 - 2.0 * hlook.pad_x - reserve as f32 / s).max(0.0);
-                let ly = cx.text.layout_elided(&col.title, hst, avail, s);
+                let ly = cx
+                    .text
+                    .layout_elided(&col.title, hst, avail, s, rot_text::Elide::End);
                 let wpx = (ly.width() * s).ceil() as i32;
                 let text_box = PxRect::new(cb.x0, cb.y0, cb.x1 - reserve, cb.y1);
                 let x = aligned_x(text_box, hpad, wpx, col.align);

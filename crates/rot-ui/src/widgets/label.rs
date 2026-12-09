@@ -1,4 +1,4 @@
-use rot_text::{Align, Paragraph, TextStyle, TextSystem};
+use rot_text::{Align, Elide, Paragraph, Span, TextStyle, TextSystem};
 
 use crate::theme::{Look, Theme, Tone};
 use crate::widget::{Access, Avail, Constraint, MeasureCx, Measured, PaintCx, Role, Widget};
@@ -9,8 +9,15 @@ use crate::widget::{Access, Avail, Constraint, MeasureCx, Measured, PaintCx, Rol
 /// widest unbreakable fragment), max-content (the whole text on one line),
 /// a height at any width, and its first baseline, from one retained
 /// [`Paragraph`]: a width change re-breaks, never reshapes.
+///
+/// Text can carry [`Span`] runs (weight, slope, colour). A label that
+/// elides ends in an ellipsis where its box is too narrow
+/// ([`TextSystem::layout_elided`]); it shows one unstyled line, so spans and
+/// wrapping do not apply to it.
 pub struct Label {
     text: String,
+    spans: Vec<Span>,
+    elide: Option<Elide>,
     wrap: bool,
     tone: Tone,
     align: Align,
@@ -24,6 +31,8 @@ impl Label {
     pub fn new(text: impl Into<String>) -> Label {
         Label {
             text: text.into(),
+            spans: Vec::new(),
+            elide: None,
             wrap: false,
             tone: Tone::Normal,
             align: Align::Start,
@@ -35,6 +44,26 @@ impl Label {
     pub fn wrap(mut self, wrap: bool) -> Label {
         self.wrap = wrap;
         self
+    }
+    /// Replace the text with an ellipsis (at the end or the middle) when it
+    /// does not fit the box.
+    pub fn elide(mut self, how: Elide) -> Label {
+        self.elide = Some(how);
+        self
+    }
+    /// Styled runs over the text (byte ranges).
+    pub fn spans(mut self, spans: Vec<Span>) -> Label {
+        self.spans = spans;
+        self
+    }
+    /// Change the runs; true if they changed.
+    pub fn set_spans(&mut self, spans: &[Span]) -> bool {
+        if self.spans == spans {
+            return false;
+        }
+        self.spans.clear();
+        self.spans.extend_from_slice(spans);
+        true
     }
     /// Semantic colour (`Tone::Muted` for secondary text).
     pub fn tone(mut self, t: Tone) -> Label {
@@ -91,6 +120,7 @@ impl Label {
             .get_or_insert_with(|| Paragraph::new(&self.text, style));
         p.set_text(&self.text);
         p.set_style(style);
+        p.set_spans(&self.spans);
         p
     }
 
@@ -143,8 +173,17 @@ impl Widget for Label {
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {
         let look = cx.look(&cx.theme.label);
         let c = cx.tone(&look, self.tone);
-        let at = self.wraps_at(Some(cx.bounds.w()));
         let scale = cx.scale;
+        if let (Some(how), true) = (self.elide, self.spans.is_empty()) {
+            let style = Label::style(&mut self.aligned, self.align, cx.theme, &look);
+            let l = cx
+                .text
+                .layout_elided(&self.text, style, cx.bounds.w(), scale, how);
+            let (x, y) = super::baseline_origin(cx.bounds, cx.px, 0, &l, scale);
+            cx.painter.text(cx.text, &l, x, y, c);
+            return;
+        }
+        let at = self.wraps_at(Some(cx.bounds.w()));
         let l = self.paragraph(cx.theme, &look).layout(cx.text, at, scale);
         let (x, y) = super::baseline_origin(cx.bounds, cx.px, 0, l, scale);
         cx.painter.text(cx.text, l, x, y, c);

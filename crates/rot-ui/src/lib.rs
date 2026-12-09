@@ -111,14 +111,14 @@ pub use widget::{
     TableAccess, Widget, WidgetId,
 };
 pub use widgets::{
-    Breadcrumbs, Button, Cell, Checkbox, Column, ComboBox, ContextMenu, Expand, Icon, IconGrid,
-    ItemKind, Label, LevelMeter, LineChart, List, ListRow, Menu, MenuBar, MenuItem, MenuNav,
-    MenuPanel, NavKey, NavOut, Progress, ProgressState, RadioGroup, SEARCH_THRESHOLD, ScrollBar,
-    SearchField, Selection, Separator, SidebarStack, Slider, SortDir, Sparkline, SpinBox,
-    SpinModel, SplitPane, StatusBar, Switch, Table, TableModel, Tabs, TextInput, ToolItem, Toolbar,
-    TooltipPanel, Tree, TreeCells, TreeData, TreeNode, fill_px, filter_items, frac_at,
-    max_row_offset, next_sort, offset_for_row, resize_width, snap_to_step, split_mnemonic,
-    thumb_pos, visible_rows,
+    Breadcrumbs, Button, ButtonStyle, Cell, Checkbox, Column, ComboBox, ContextMenu, Expand, Icon,
+    IconGrid, ItemKind, Label, LevelMeter, LineChart, List, ListRow, Menu, MenuBar, MenuItem,
+    MenuNav, MenuPanel, NavKey, NavOut, PointerArea, PointerEvent, Progress, ProgressState,
+    RadioGroup, SEARCH_THRESHOLD, ScrollBar, SearchField, Selection, Separator, SidebarStack,
+    Slider, SortDir, Sparkline, SpinBox, SpinModel, SplitPane, StatusBar, Switch, Table,
+    TableModel, Tabs, TextInput, ToolItem, Toolbar, TooltipPanel, Tree, TreeCells, TreeData,
+    TreeNode, fill_px, filter_items, frac_at, max_row_offset, next_sort, offset_for_row,
+    resize_width, snap_to_step, split_mnemonic, thumb_pos, visible_rows,
 };
 // Dates and colours.
 pub use widgets::{
@@ -150,6 +150,8 @@ mod gap_tests;
 mod layout_tests;
 #[cfg(test)]
 mod pipeline_tests;
+#[cfg(test)]
+mod pointer_tests;
 #[cfg(test)]
 mod table_ui_tests;
 #[cfg(test)]

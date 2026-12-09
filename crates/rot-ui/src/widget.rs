@@ -239,6 +239,8 @@ impl Point {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     Clicked(WidgetId),
+    /// A [`crate::PointerArea`] with this tag saw the pointer.
+    Pointer(WidgetId, u64, crate::PointerEvent),
     Toggled(WidgetId, bool),
     /// Text or value changed by the user.
     Changed(WidgetId),
@@ -1046,6 +1048,12 @@ pub trait Widget: Any {
 
     /// Takes part in the Tab focus chain.
     fn focusable(&self) -> bool {
+        false
+    }
+
+    /// A container that takes presses of `button` before the widgets inside
+    /// it see them (the outermost claimant wins).
+    fn claims_press(&self, _button: u32) -> bool {
         false
     }
 
