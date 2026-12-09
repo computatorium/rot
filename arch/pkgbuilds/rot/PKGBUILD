@@ -1,0 +1,76 @@
+# Maintainer: Rot <https://github.com/computatorium/rot>
+#
+# Split packages built from one source tree:
+#   rot-cli       the `rot` command (no GUI dependencies)
+#   rot-data      package catalog, palettes and theme templates
+#   rot-branding  logos and artwork
+# Local builds: ci/build-packages.sh (uses `git archive`, same PKGBUILD).
+
+pkgbase=rot
+pkgname=(rot-cli rot-data rot-branding)
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Rot, an Arch Linux derivative'
+arch=(x86_64 aarch64)
+url='https://github.com/computatorium/rot'
+license=(GPL-3.0-or-later)
+makedepends=(cargo)
+options=(!lto !debug)
+source=("$pkgbase-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+prepare() {
+  cd "$pkgbase-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc --print host-tuple)"
+}
+
+build() {
+  cd "$pkgbase-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
+  cargo build --frozen --release -p rot
+  mkdir -p completions
+  for sh in bash zsh fish; do
+    target/release/rot completions "$sh" > "completions/rot.$sh"
+  done
+}
+
+check() {
+  cd "$pkgbase-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
+  cargo test --frozen --release -p rot-core -p rot-theme
+  ROT_DATA_DIR="$PWD/target/checkdata" target/release/rot catalog check arch/catalog.toml
+}
+
+package_rot-cli() {
+  pkgdesc='Rot system management command'
+  depends=(gcc-libs glibc pacman pacman-contrib sudo rot-data)
+  optdepends=('paru: AUR packages in groups and profiles')
+  cd "$pkgbase-$pkgver"
+  install -Dm755 target/release/rot -t "$pkgdir/usr/bin"
+  install -Dm644 completions/rot.bash "$pkgdir/usr/share/bash-completion/completions/rot"
+  install -Dm644 completions/rot.zsh "$pkgdir/usr/share/zsh/site-functions/_rot"
+  install -Dm644 completions/rot.fish "$pkgdir/usr/share/fish/vendor_completions.d/rot.fish"
+}
+
+package_rot-data() {
+  pkgdesc='Rot package catalog, palettes and theme templates'
+  arch=(any)
+  license=(GPL-3.0-or-later MIT)
+  cd "$pkgbase-$pkgver"
+  install -Dm644 arch/catalog.toml -t "$pkgdir/usr/share/rot"
+  install -d "$pkgdir/usr/share/rot/themes"
+  cp -r --no-preserve=ownership themes/palettes themes/templates "$pkgdir/usr/share/rot/themes/"
+  install -Dm644 themes/schemes.json -t "$pkgdir/usr/share/rot/themes"
+  install -Dm644 themes/LICENSE.tinted-theming "$pkgdir/usr/share/licenses/$pkgname/LICENSE.tinted-theming"
+}
+
+package_rot-branding() {
+  pkgdesc='Rot logos and artwork'
+  arch=(any)
+  license=(CC-BY-SA-4.0)
+  cd "$pkgbase-$pkgver"
+  install -Dm644 assets/branding/*.svg -t "$pkgdir/usr/share/rot/branding"
+  install -Dm644 assets/branding/rot-mark.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/rot.svg"
+  install -Dm644 assets/branding/LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
