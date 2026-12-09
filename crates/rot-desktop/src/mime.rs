@@ -253,15 +253,10 @@ fn pairs(text: &str) -> Vec<(String, String)> {
 /// following a link (a link is resolved first), and the opened handle, not
 /// the path, is checked to be a regular file.
 fn sniff(path: &Path, buf: &mut [u8]) -> usize {
-    use std::os::unix::fs::OpenOptionsExt;
     let Ok(real) = std::fs::canonicalize(path) else {
         return 0;
     };
-    let Ok(mut f) = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW | libc::O_NOCTTY)
-        .open(real)
-    else {
+    let Ok(mut f) = rot_sys::fsutil::open_probe(&real) else {
         return 0;
     };
     if !f.metadata().is_ok_and(|m| m.is_file()) {
@@ -338,16 +333,7 @@ pub fn list_files() -> Vec<PathBuf> {
         .collect();
     let mut dirs: Vec<PathBuf> = Vec::new();
     dirs.extend(rot_sys::fsutil::xdg_config_home().ok());
-    let config_dirs = std::env::var("XDG_CONFIG_DIRS")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "/etc/xdg".into());
-    dirs.extend(
-        config_dirs
-            .split(':')
-            .filter(|d| d.starts_with('/'))
-            .map(PathBuf::from),
-    );
+    dirs.extend(rot_sys::fsutil::xdg_config_dirs());
     dirs.extend(data_dirs().into_iter().map(|d| d.join("applications")));
     let mut out = Vec::new();
     for d in dirs {
@@ -594,8 +580,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("rot-mime-fifo-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let fifo = dir.join("pipe");
-        let c = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
-        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        rot_sys::fsutil::mkfifo(&fifo, 0o600).unwrap();
         let mut buf = [0u8; 16];
         assert_eq!(sniff(&fifo, &mut buf), 0);
         let db = MimeDb::from_globs("");

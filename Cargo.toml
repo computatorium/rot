@@ -32,6 +32,7 @@ sha2 = "0.10"
 taffy = { version = "0.16", default-features = false, features = ["std", "flexbox", "grid", "content_size"] }
 
 [workspace.lints.rust]
+unsafe_code = "deny"
 unsafe_op_in_unsafe_fn = "deny"
 
 [workspace.lints.clippy]

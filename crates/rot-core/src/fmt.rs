@@ -255,17 +255,12 @@ pub enum Stream {
 }
 
 impl Stream {
-    fn fd(self) -> i32 {
-        match self {
-            Stream::Stdout => 1,
-            Stream::Stderr => 2,
-        }
-    }
-
     /// Whether the stream is a terminal.
     pub fn is_tty(self) -> bool {
-        // SAFETY: isatty only inspects a descriptor number.
-        unsafe { libc::isatty(self.fd()) == 1 }
+        match self {
+            Stream::Stdout => rot_sys::term::is_tty(&std::io::stdout()),
+            Stream::Stderr => rot_sys::term::is_tty(&std::io::stderr()),
+        }
     }
 }
 
@@ -289,15 +284,10 @@ pub fn terminal_width(stream: Stream) -> Option<usize> {
     if !stream.is_tty() {
         return None;
     }
-    // SAFETY: TIOCGWINSZ fills a plain-old-data struct we own.
-    let ws = unsafe {
-        let mut ws: libc::winsize = std::mem::zeroed();
-        if libc::ioctl(stream.fd(), libc::TIOCGWINSZ, &mut ws) != 0 {
-            return None;
-        }
-        ws
-    };
-    (ws.ws_col > 0).then_some(usize::from(ws.ws_col))
+    match stream {
+        Stream::Stdout => rot_sys::term::columns(&std::io::stdout()),
+        Stream::Stderr => rot_sys::term::columns(&std::io::stderr()),
+    }
 }
 
 /// Columns `s` occupies on a terminal: combining marks and joiners take

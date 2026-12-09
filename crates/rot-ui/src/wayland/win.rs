@@ -293,7 +293,7 @@ impl State {
             .iter()
             .any(|r| (r.w(), r.h()) == (w as i32, h as i32));
         crate::report::frame(&started, full);
-        if let Some(t) = self.input_ms.take() {
+        if let Some(t) = self.input_at.take() {
             crate::report::input_to_commit(t);
         }
     }

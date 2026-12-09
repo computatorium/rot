@@ -46,7 +46,7 @@ pub fn base_dirs() -> Vec<PathBuf> {
     // data_dirs() starts with $XDG_DATA_HOME; ~/.icons comes right after.
     let mut it = data.into_iter();
     v.extend(it.next().map(|d| d.join("icons")));
-    v.extend(std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".icons")));
+    v.extend(rot_sys::fsutil::home().ok().map(|h| h.join(".icons")));
     v.extend(it.map(|d| d.join("icons")));
     v
 }

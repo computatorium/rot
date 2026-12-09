@@ -1,6 +1,5 @@
 //! The rows of the Properties dialog.
 
-use std::ffi::CStr;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
@@ -33,26 +32,11 @@ pub fn mode_string(mode: u32) -> String {
 }
 
 pub fn user_name(uid: u32) -> String {
-    // SAFETY: getpwuid returns null or a pointer to static storage that is
-    // copied immediately; only the UI thread calls it.
-    unsafe {
-        let p = libc::getpwuid(uid);
-        if p.is_null() {
-            return uid.to_string();
-        }
-        CStr::from_ptr((*p).pw_name).to_string_lossy().into_owned()
-    }
+    rot_sys::user::user_name(uid).unwrap_or_else(|| uid.to_string())
 }
 
 pub fn group_name(gid: u32) -> String {
-    // SAFETY: as for `user_name`.
-    unsafe {
-        let p = libc::getgrgid(gid);
-        if p.is_null() {
-            return gid.to_string();
-        }
-        CStr::from_ptr((*p).gr_name).to_string_lossy().into_owned()
-    }
+    rot_sys::user::group_name(gid).unwrap_or_else(|| gid.to_string())
 }
 
 fn count_line(t: &Totals) -> String {

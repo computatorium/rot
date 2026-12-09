@@ -294,15 +294,11 @@ fn media_mounts() -> Vec<PathBuf> {
 }
 
 fn home_dir() -> PathBuf {
-    std::env::var_os("HOME")
-        .filter(|h| !h.is_empty())
-        .map_or_else(|| PathBuf::from("/"), PathBuf::from)
+    rot_sys::fsutil::home().unwrap_or_else(|_| PathBuf::from("/"))
 }
 
 fn system_places(home: &Path) -> Vec<Place> {
-    let cfg = std::env::var_os("XDG_CONFIG_HOME")
-        .filter(|c| !c.is_empty())
-        .map_or_else(|| home.join(".config"), PathBuf::from);
+    let cfg = rot_sys::fsutil::xdg_config_home().unwrap_or_else(|_| home.join(".config"));
     let text = std::fs::read_to_string(cfg.join("user-dirs.dirs")).unwrap_or_default();
     places(home, &parse_user_dirs(&text, home), &media_mounts())
 }

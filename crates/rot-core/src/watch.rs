@@ -16,69 +16,32 @@
 use std::collections::{BTreeSet, HashMap};
 use std::ffi::OsString;
 use std::io;
-use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+
+use rot_sys::inotify::{self as ino, Inotify, parse_events};
+use rot_sys::poll::{self, Entry, Interest};
 
 /// Files created, written (closed after writing), moved or removed in a
 /// directory, and the directory itself going away: what a configuration
 /// reload needs.
-pub const CONFIG: u32 = libc::IN_CLOSE_WRITE
-    | libc::IN_MOVED_TO
-    | libc::IN_MOVED_FROM
-    | libc::IN_DELETE
-    | libc::IN_CREATE;
+pub const CONFIG: u32 = ino::CLOSE_WRITE | ino::MOVED_TO | ino::MOVED_FROM | ino::DELETE | ino::CREATE;
 
 /// [`CONFIG`] plus in-place modification and attribute changes, and the
 /// directory itself moving, vanishing or being unmounted: what a folder
 /// view needs.
 pub const FOLDER: u32 = CONFIG
-    | libc::IN_MODIFY
-    | libc::IN_ATTRIB
-    | libc::IN_DELETE_SELF
-    | libc::IN_MOVE_SELF
-    | libc::IN_UNMOUNT
-    | libc::IN_ONLYDIR;
+    | ino::MODIFY
+    | ino::ATTRIB
+    | ino::DELETE_SELF
+    | ino::MOVE_SELF
+    | ino::UNMOUNT
+    | ino::ONLYDIR;
 
 /// Most directories one watcher holds (below this the kernel's per-user
 /// limit is rarely a concern).
 pub const MAX_DIRS: usize = 4096;
-
-/// One decoded inotify record.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Raw {
-    pub wd: i32,
-    pub mask: u32,
-    pub name: Option<OsString>,
-}
-
-/// Decode a buffer read from an inotify descriptor.
-pub fn parse_events(buf: &[u8]) -> Vec<Raw> {
-    const HEAD: usize = std::mem::size_of::<libc::inotify_event>();
-    let word = |at: usize| -> [u8; 4] {
-        buf.get(at..at + 4)
-            .and_then(|b| b.try_into().ok())
-            .unwrap_or([0; 4])
-    };
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i + HEAD <= buf.len() {
-        let wd = i32::from_ne_bytes(word(i));
-        let mask = u32::from_ne_bytes(word(i + 4));
-        let len = u32::from_ne_bytes(word(i + 12)) as usize;
-        let end = (i + HEAD + len).min(buf.len());
-        let raw = buf.get(i + HEAD..end).unwrap_or(&[]);
-        let raw = raw.split(|b| *b == 0).next().unwrap_or(&[]);
-        out.push(Raw {
-            wd,
-            mask,
-            name: (!raw.is_empty()).then(|| OsString::from_vec(raw.to_vec())),
-        });
-        i += HEAD + len;
-    }
-    out
-}
 
 /// Something happened in (or to) a watched directory.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -88,7 +51,7 @@ pub struct Event {
     /// The entry inside it; `None` for an event about the directory
     /// itself (deleted, moved, unmounted).
     pub name: Option<OsString>,
-    /// The inotify mask (`libc::IN_*`).
+    /// The inotify mask (`rot_sys::inotify` constants).
     pub mask: u32,
 }
 
@@ -101,17 +64,17 @@ impl Event {
     }
 
     pub fn is_dir(&self) -> bool {
-        self.mask & libc::IN_ISDIR != 0
+        self.mask & ino::ISDIR != 0
     }
 
     /// A file or folder appeared (created or moved in).
     pub fn arrived(&self) -> bool {
-        self.mask & (libc::IN_CREATE | libc::IN_MOVED_TO) != 0
+        self.mask & (ino::CREATE | ino::MOVED_TO) != 0
     }
 
     /// The watched directory itself moved, vanished or was unmounted.
     pub fn dir_gone(&self) -> bool {
-        self.mask & (libc::IN_DELETE_SELF | libc::IN_MOVE_SELF | libc::IN_UNMOUNT) != 0
+        self.mask & (ino::DELETE_SELF | ino::MOVE_SELF | ino::UNMOUNT) != 0
     }
 }
 
@@ -125,21 +88,14 @@ pub struct Drained {
 
 /// An inotify instance on a set of directories.
 pub struct Watcher {
-    fd: OwnedFd,
+    notify: Inotify,
     dirs: HashMap<i32, PathBuf>,
 }
 
 impl Watcher {
     pub fn new() -> io::Result<Watcher> {
-        // SAFETY: plain syscall; the result is checked.
-        let raw = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
-        if raw < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: `raw` is a fresh, valid descriptor nobody else owns.
-        let fd = unsafe { OwnedFd::from_raw_fd(raw) };
         Ok(Watcher {
-            fd,
+            notify: Inotify::new()?,
             dirs: HashMap::new(),
         })
     }
@@ -147,7 +103,14 @@ impl Watcher {
     /// The descriptor to wait on; readable when [`Watcher::drain`] has
     /// something.
     pub fn fd(&self) -> BorrowedFd<'_> {
-        self.fd.as_fd()
+        self.notify.fd()
+    }
+
+    /// Block until there is something to drain or `timeout` passes (`None`:
+    /// no limit); true when there is.
+    pub fn wait(&self, timeout: Option<Duration>) -> io::Result<bool> {
+        let mut e = [Entry::new(self.fd(), Interest::Readable)];
+        Ok(poll::wait(&mut e, timeout)? > 0)
     }
 
     /// Watch `dir` for the events in `mask` ([`CONFIG`], [`FOLDER`]).
@@ -156,13 +119,7 @@ impl Watcher {
         if self.dirs.len() >= MAX_DIRS {
             return Err(io::Error::other("too many watched directories"));
         }
-        let c = std::ffi::CString::new(dir.as_os_str().as_bytes())
-            .map_err(|_| io::Error::other("path contains a NUL byte"))?;
-        // SAFETY: valid descriptor and NUL-terminated path.
-        let wd = unsafe { libc::inotify_add_watch(self.fd.as_raw_fd(), c.as_ptr(), mask) };
-        if wd < 0 {
-            return Err(io::Error::last_os_error());
-        }
+        let wd = self.notify.add_watch(dir, mask)?;
         self.dirs.insert(wd, dir.to_path_buf());
         Ok(())
     }
@@ -182,16 +139,14 @@ impl Watcher {
         let mut out = Drained::default();
         let mut buf = vec![0u8; 16 * 1024];
         loop {
-            // SAFETY: `buf` is valid for `buf.len()` bytes.
-            let n = unsafe { libc::read(self.fd.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) };
-            let Ok(n) = usize::try_from(n) else { break };
+            let n = self.notify.read(&mut buf);
             if n == 0 {
                 break;
             }
             for raw in parse_events(buf.get(..n).unwrap_or(&[])) {
-                if raw.mask & libc::IN_Q_OVERFLOW != 0 {
+                if raw.mask & ino::Q_OVERFLOW != 0 {
                     out.overflow = true;
-                } else if raw.mask & libc::IN_IGNORED != 0 {
+                } else if raw.mask & ino::IGNORED != 0 {
                     self.dirs.remove(&raw.wd);
                 } else if let Some(dir) = self.dirs.get(&raw.wd) {
                     out.events.push(Event {
@@ -203,6 +158,94 @@ impl Watcher {
             }
         }
         out
+    }
+}
+
+/// Held by the owner of a watch thread; dropping it ends the thread.
+pub struct Guard {
+    _write_end: OwnedFd,
+}
+
+/// The watch thread's end of a [`Guard`].
+pub struct Stop(OwnedFd);
+
+/// What ended a [`Stop::wait`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Woken {
+    /// The watched descriptor has something to report.
+    Ready,
+    /// The timeout passed (or the wait was interrupted).
+    Timeout,
+    /// The [`Guard`] was dropped: the thread should end.
+    Stopped,
+}
+
+/// A [`Guard`] for the owner and its [`Stop`] for the watch thread.
+pub fn guard() -> io::Result<(Guard, Stop)> {
+    let (rd, wr) = poll::pipe()?;
+    Ok((Guard { _write_end: wr }, Stop(rd)))
+}
+
+impl Stop {
+    /// Wait until `fd` is ready for `interest`, `timeout` passes (`None`: no
+    /// limit), or the guard is dropped.
+    pub fn wait(
+        &self,
+        fd: BorrowedFd<'_>,
+        interest: Interest,
+        timeout: Option<Duration>,
+    ) -> io::Result<Woken> {
+        let mut e = [
+            Entry::new(fd, interest),
+            Entry::new(self.0.as_fd(), Interest::Readable),
+        ];
+        poll::wait(&mut e, timeout)?;
+        Ok(if e[1].ready() {
+            Woken::Stopped
+        } else if e[0].ready() {
+            Woken::Ready
+        } else {
+            Woken::Timeout
+        })
+    }
+}
+
+/// Quiet time after the last mount-table change before the sink runs.
+const MOUNT_QUIET: Duration = Duration::from_millis(300);
+/// Longest a stream of changes delays the sink.
+const MOUNT_MAX: Duration = Duration::from_secs(1);
+
+/// Calls a sink, on its own thread, once per burst of changes to the mount
+/// table (`/proc/self/mountinfo` signals a change with `POLLPRI`). Dropping
+/// it stops the thread.
+pub struct MountWatch {
+    _guard: Guard,
+}
+
+impl MountWatch {
+    /// `sink` returns false to stop (its owner is gone).
+    pub fn spawn(sink: impl Fn() -> bool + Send + 'static) -> io::Result<MountWatch> {
+        let table = std::fs::File::open("/proc/self/mountinfo")?;
+        let (guard, stop) = guard()?;
+        std::thread::Builder::new()
+            .name("rot-mounts".into())
+            .spawn(move || {
+                let mut b = Batcher::new(MOUNT_QUIET, MOUNT_MAX, 0);
+                loop {
+                    let timeout = b
+                        .deadline()
+                        .map(|d| d.saturating_duration_since(Instant::now()));
+                    match stop.wait(table.as_fd(), Interest::Priority, timeout) {
+                        Ok(Woken::Stopped) | Err(_) => return,
+                        Ok(Woken::Ready) => b.relist(Instant::now()),
+                        Ok(Woken::Timeout) => {}
+                    }
+                    if b.take_due(Instant::now()).is_some() && !sink() {
+                        return;
+                    }
+                }
+            })?;
+        Ok(MountWatch { _guard: guard })
     }
 }
 
@@ -373,7 +416,7 @@ mod tests {
     #[test]
     fn records_decode_with_and_without_names() {
         let mut buf = Vec::new();
-        for (mask, name) in [(libc::IN_CREATE, "new file"), (libc::IN_DELETE_SELF, "")] {
+        for (mask, name) in [(ino::CREATE, "new file"), (ino::DELETE_SELF, "")] {
             let mut padded = name.as_bytes().to_vec();
             if !padded.is_empty() {
                 padded.push(0);
@@ -392,7 +435,7 @@ mod tests {
         assert_eq!(ev[0].wd, 1);
         assert_eq!(ev[0].name.as_deref(), Some(OsStr::new("new file")));
         assert_eq!(ev[1].name, None);
-        assert_eq!(ev[1].mask, libc::IN_DELETE_SELF);
+        assert_eq!(ev[1].mask, ino::DELETE_SELF);
         // A truncated trailing record is ignored, not misread.
         assert_eq!(
             parse_events(buf.get(..buf.len() - 4).unwrap_or(&[])).len(),
@@ -448,5 +491,32 @@ mod tests {
             w.add(&dir, CONFIG).is_err(),
             "a missing directory is an error"
         );
+    }
+
+    #[test]
+    fn a_bind_mount_fires_the_mount_watch() {
+        use rot_sys::cancel::CancelToken;
+        use rot_sys::process::Cmd;
+        use std::sync::mpsc;
+        if rot_sys::user::uid() != 0 {
+            return;
+        }
+        let t = Tmp::new();
+        let (src, dst) = (t.0.join("src"), t.0.join("dst"));
+        std::fs::create_dir(&src).unwrap();
+        std::fs::create_dir(&dst).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let _w = MountWatch::spawn(move || tx.send(()).is_ok()).unwrap();
+        let cancel = CancelToken::new();
+        let Ok(mount) = Cmd::tool("mount") else {
+            return;
+        };
+        let bind = mount.clone().arg("--bind").arg(&src).arg(&dst);
+        if !bind.capture(&cancel).is_ok_and(|f| f.success()) {
+            return;
+        }
+        let fired = rx.recv_timeout(Duration::from_secs(5));
+        let _ = Cmd::tool("umount").map(|u| u.arg(&dst).capture(&cancel));
+        assert!(fired.is_ok(), "the bind mount was not reported");
     }
 }

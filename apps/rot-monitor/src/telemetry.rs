@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use rot_ui::Waker;
 
-use crate::proc::{self, Proc, ProcSampler};
+use crate::proc::{Proc, ProcSampler};
 use crate::res::{ResSampler, Resources, Summary};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -196,7 +196,7 @@ impl Telemetry {
         self.timer += 1;
         let mut samplers = self.samplers.take();
         let reset = std::mem::take(&mut self.reset);
-        let (mode, epoch, my_uid) = (self.mode, self.epoch, proc::my_uid());
+        let (mode, epoch, my_uid) = (self.mode, self.epoch, rot_sys::user::uid());
         let visible = if self.pss {
             self.visible.clone()
         } else {

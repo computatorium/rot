@@ -77,8 +77,7 @@ pub fn topdir_of(path: &Path) -> io::Result<PathBuf> {
 /// `$topdir/.Trash/$uid` if `.Trash` qualifies, else `$topdir/.Trash-$uid`.
 pub fn topdir_trash(topdir: &Path, uid: u32) -> TrashDir {
     let shared = topdir.join(".Trash");
-    let usable = std::fs::symlink_metadata(&shared)
-        .is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink() && m.mode() & libc::S_ISVTX != 0);
+    let usable = rot_sys::fsutil::is_sticky_dir(&shared);
     let root = if usable {
         shared.join(uid.to_string())
     } else {

@@ -12,7 +12,6 @@ publish.workspace = true
 anyhow.workspace = true
 async-io = "2"
 futures-lite = "2"
-libc.workspace = true
 png = "0.18"
 rot-core.workspace = true
 rot-sys.workspace = true

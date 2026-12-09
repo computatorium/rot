@@ -343,7 +343,7 @@ impl Monitor {
             stack,
             status,
             summary: None,
-            my_uid: proc::my_uid(),
+            my_uid: rot_sys::user::uid(),
             telemetry: None,
             mode: Mode::Off,
             ps,

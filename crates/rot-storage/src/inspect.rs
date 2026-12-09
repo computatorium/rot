@@ -9,7 +9,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -362,11 +362,8 @@ impl Drop for PrivateDir {
 /// something holds it (a mount in any namespace, device mapper, RAID). Needs
 /// root; reports `false` otherwise.
 pub fn held_exclusive(dev: &str) -> bool {
-    fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_EXCL)
-        .open(dev)
-        .is_err_and(|e| e.raw_os_error() == Some(libc::EBUSY))
+    rot_sys::fsutil::open_exclusive(Path::new(dev))
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::ResourceBusy)
 }
 
 /// Holders listed in sysfs (readable unprivileged).

@@ -11,7 +11,6 @@
 //! loop reads after a [`Msg::Dnd`](crate::Msg::Dnd) wake-up.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
@@ -28,8 +27,8 @@ use crate::Msg;
 pub const MAX_MESSAGE: u64 = 64 * 1024;
 
 pub fn socket_path() -> Result<PathBuf> {
-    let dir = std::env::var_os("XDG_RUNTIME_DIR").context("XDG_RUNTIME_DIR is not set")?;
-    Ok(PathBuf::from(dir).join("rot-shell.sock"))
+    let dir = rot_sys::fsutil::xdg_runtime_dir().context("XDG_RUNTIME_DIR is not set")?;
+    Ok(dir.join("rot-shell.sock"))
 }
 
 /// Answer one request line. Returns the reply and whether DND changed.
@@ -126,24 +125,7 @@ fn serve_one(mut stream: &UnixStream, dnd: &AtomicBool, changed_cb: &dyn Fn() ->
 }
 
 fn same_user(s: &UnixStream) -> bool {
-    let mut cred = libc::ucred {
-        pid: 0,
-        uid: 0,
-        gid: 0,
-    };
-    let mut len = size_of::<libc::ucred>() as libc::socklen_t;
-    // SAFETY: `cred`/`len` are valid for SO_PEERCRED and outlive the call.
-    let r = unsafe {
-        libc::getsockopt(
-            s.as_raw_fd(),
-            libc::SOL_SOCKET,
-            libc::SO_PEERCRED,
-            (&raw mut cred).cast(),
-            &mut len,
-        )
-    };
-    // SAFETY: geteuid has no preconditions.
-    r == 0 && cred.uid == unsafe { libc::geteuid() }
+    rot_sys::ipc::peer_uid(s).is_ok_and(|uid| uid == rot_sys::user::euid())
 }
 
 /// The `rot-shell msg …` client: one request, print the reply.

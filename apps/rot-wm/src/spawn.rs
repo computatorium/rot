@@ -9,6 +9,9 @@
 //! are inherited), stdin from /dev/null and the session environment.
 //! Children are reaped on SIGCHLD ([`reap`]).
 
+// DRM/EGL, shm and libwayland handles, and fork/exec hooks have no safe API.
+#![allow(unsafe_code)]
+
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 

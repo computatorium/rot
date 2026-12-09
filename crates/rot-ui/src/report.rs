@@ -6,6 +6,7 @@
 //! when the loop ends. Everything goes to stderr, prefixed `rot-ui:`.
 
 use std::sync::OnceLock;
+use std::time::Instant;
 
 use rot_base::stats::{self, Snapshot, Stat};
 
@@ -22,23 +23,6 @@ const INPUT_TO_COMMIT_US: u64 = 4_000;
 pub(crate) fn enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("ROT_UI_STATS").is_some_and(|v| v == "1"))
-}
-
-/// The compositor's clock, in milliseconds (wrapping like Wayland's event
-/// timestamps).
-fn now_ms() -> u32 {
-    let mut ts = libc::timespec {
-        tv_sec: 0,
-        tv_nsec: 0,
-    };
-    // SAFETY: `ts` is a valid, writable timespec for the call's duration.
-    let ok = unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) } == 0;
-    if !ok {
-        return 0;
-    }
-    (ts.tv_sec as u64)
-        .wrapping_mul(1000)
-        .wrapping_add(ts.tv_nsec as u64 / 1_000_000) as u32
 }
 
 /// A frame was committed; `before` is the counters when it started and
@@ -62,9 +46,9 @@ pub(crate) fn frame(before: &Snapshot, full: bool) {
     }
 }
 
-/// A frame caused by the input event stamped `input_ms` was committed.
-pub(crate) fn input_to_commit(input_ms: u32) {
-    let us = u64::from(now_ms().wrapping_sub(input_ms)) * 1000;
+/// A frame caused by the input event that arrived at `arrived` was committed.
+pub(crate) fn input_to_commit(arrived: Instant) {
+    let us = u64::try_from(arrived.elapsed().as_micros()).unwrap_or(u64::MAX);
     stats::add(Stat::InputToCommitUs, us);
     if enabled() && us > INPUT_TO_COMMIT_US {
         eprintln!("rot-ui: input to commit {us} us > {INPUT_TO_COMMIT_US} us");

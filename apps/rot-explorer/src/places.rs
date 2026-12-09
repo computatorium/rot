@@ -17,21 +17,23 @@ pub fn user_dirs(home: &Path, config_home: &Path) -> Vec<(&'static str, PathBuf)
         .collect()
 }
 
+/// `user-dirs.dirs` keys (`XDG_<key>_DIR`) and the label of each folder.
 pub const USER_DIRS: [(&str, &str); 6] = [
-    ("XDG_DESKTOP_DIR", "Desktop"),
-    ("XDG_DOCUMENTS_DIR", "Documents"),
-    ("XDG_DOWNLOAD_DIR", "Downloads"),
-    ("XDG_MUSIC_DIR", "Music"),
-    ("XDG_PICTURES_DIR", "Pictures"),
-    ("XDG_VIDEOS_DIR", "Videos"),
+    ("DESKTOP", "Desktop"),
+    ("DOCUMENTS", "Documents"),
+    ("DOWNLOAD", "Downloads"),
+    ("MUSIC", "Music"),
+    ("PICTURES", "Pictures"),
+    ("VIDEOS", "Videos"),
 ];
 
 pub fn parse_user_dirs(text: &str, home: &Path) -> Vec<(&'static str, PathBuf)> {
     let mut out = Vec::new();
-    for (var, label) in USER_DIRS {
+    for (key, label) in USER_DIRS {
+        let var = format!("XDG_{key}_DIR");
         let Some(v) = text.lines().find_map(|l| {
             let l = l.trim();
-            let rest = l.strip_prefix(var)?.trim_start().strip_prefix('=')?;
+            let rest = l.strip_prefix(var.as_str())?.trim_start().strip_prefix('=')?;
             Some(rest.trim().trim_matches('"').to_string())
         }) else {
             continue;

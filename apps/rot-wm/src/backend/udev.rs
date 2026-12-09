@@ -23,6 +23,9 @@
 //! output-management client): the CRTC is released and the connector is
 //! kept as an [`OffHead`](super::OffHead) until it is enabled again.
 
+// DRM/EGL, shm and libwayland handles, and fork/exec hooks have no safe API.
+#![allow(unsafe_code)]
+
 use std::collections::HashMap;
 use std::path::Path;
 use std::time::Duration;

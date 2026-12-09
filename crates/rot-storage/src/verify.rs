@@ -284,7 +284,8 @@ pub fn parse_blkid_export(text: &str) -> BTreeMap<String, String> {
 fn devno_of_path(path: &str) -> Option<String> {
     use std::os::unix::fs::MetadataExt;
     let rdev = std::fs::metadata(path).ok()?.rdev();
-    Some(format!("{}:{}", libc::major(rdev), libc::minor(rdev)))
+    let (major, minor) = rot_sys::fsutil::dev_numbers(rdev);
+    Some(format!("{major}:{minor}"))
 }
 
 fn blkid(path: &str, cancel: &CancelToken) -> Result<BTreeMap<String, String>> {

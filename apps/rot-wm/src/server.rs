@@ -41,8 +41,8 @@ pub fn start(rot: &mut Rot, path: &Path) -> Result<()> {
 }
 
 fn accept(rot: &mut Rot, s: UnixStream) {
-    match ipc::peer_uid(&s) {
-        Ok(uid) if uid == ipc::my_uid() => {}
+    match rot_sys::ipc::peer_uid(&s) {
+        Ok(uid) if uid == rot_sys::user::uid() => {}
         Ok(uid) => {
             warn!(uid, "IPC: rejecting a peer with another uid");
             return;

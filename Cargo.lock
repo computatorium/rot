@@ -3244,7 +3244,6 @@ dependencies = [
  "clap",
  "clap_complete",
  "clap_mangen",
- "libc",
  "rot-core",
  "rot-storage",
  "rot-sys",
@@ -3268,7 +3267,6 @@ dependencies = [
  "anyhow",
  "getrandom 0.3.4",
  "jiff",
- "libc",
  "rot-core",
  "rot-desktop",
  "rot-sys",
@@ -3283,7 +3281,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "jiff",
- "libc",
  "rot-sys",
  "rot-theme",
  "serde",
@@ -3298,7 +3295,6 @@ dependencies = [
  "anyhow",
  "async-io",
  "futures-lite",
- "libc",
  "png",
  "rot-core",
  "rot-sys",
@@ -3316,7 +3312,6 @@ name = "rot-explorer"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "libc",
  "rot-core",
  "rot-desktop",
  "rot-sys",
@@ -3342,7 +3337,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
- "libc",
  "ratatui",
  "rot-core",
  "rot-install",
@@ -3382,9 +3376,9 @@ dependencies = [
  "async-channel",
  "async-io",
  "futures-lite",
- "libc",
  "rot-core",
  "rot-desktop",
+ "rot-sys",
  "rot-ui",
  "serde",
  "serde_json",
@@ -3421,7 +3415,6 @@ dependencies = [
  "async-io",
  "futures-lite",
  "jiff",
- "libc",
  "rot-base",
  "rot-core",
  "rot-desktop",
@@ -3445,7 +3438,6 @@ dependencies = [
  "rot-sys",
  "rot-ui",
  "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -3453,7 +3445,6 @@ name = "rot-storage"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "libc",
  "rot-core",
  "rot-sys",
  "serde",
@@ -3501,7 +3492,6 @@ dependencies = [
  "accesskit",
  "accesskit_unix",
  "anyhow",
- "libc",
  "png",
  "regex",
  "resvg",
@@ -3509,13 +3499,13 @@ dependencies = [
  "rot-base",
  "rot-core",
  "rot-layout",
+ "rot-sys",
  "rot-text",
  "rot-theme",
  "serde",
  "smithay-client-toolkit",
  "taffy",
  "tiny-skia",
- "toml",
  "wayland-backend",
 ]
 

@@ -18,7 +18,6 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{ErrorKind, Read, Write};
-use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -209,36 +208,6 @@ pub fn socket_path(runtime_dir: &Path, wayland_display: &str) -> PathBuf {
     runtime_dir.join(format!("rot-wm-{wayland_display}.sock"))
 }
 
-/// uid of the peer of a connected Unix socket.
-pub fn peer_uid(s: &UnixStream) -> std::io::Result<u32> {
-    let mut cred = libc::ucred {
-        pid: 0,
-        uid: 0,
-        gid: 0,
-    };
-    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
-    // SAFETY: `cred` and `len` are valid for writes of the sizes passed;
-    // the fd is a live socket owned by `s` for the duration of the call.
-    let r = unsafe {
-        libc::getsockopt(
-            s.as_raw_fd(),
-            libc::SOL_SOCKET,
-            libc::SO_PEERCRED,
-            (&raw mut cred).cast(),
-            &mut len,
-        )
-    };
-    if r != 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    Ok(cred.uid)
-}
-
-pub fn my_uid() -> u32 {
-    // SAFETY: getuid has no preconditions and cannot fail.
-    unsafe { libc::getuid() }
-}
-
 /// Bind the listening socket, replacing a stale one (a socket file nobody
 /// answers on) but never another live instance or a non-socket file.
 pub fn bind(path: &Path) -> std::io::Result<UnixListener> {
@@ -348,10 +317,10 @@ pub fn run_client(args: &[String]) -> anyhow::Result<()> {
     let path = match std::env::var_os("ROT_WM_SOCK") {
         Some(p) => PathBuf::from(p),
         None => {
-            let rt = std::env::var_os("XDG_RUNTIME_DIR").context("XDG_RUNTIME_DIR is not set")?;
+            let rt = rot_sys::fsutil::xdg_runtime_dir().context("XDG_RUNTIME_DIR is not set")?;
             let wd = std::env::var("WAYLAND_DISPLAY")
                 .context("neither ROT_WM_SOCK nor WAYLAND_DISPLAY is set")?;
-            socket_path(Path::new(&rt), &wd)
+            socket_path(&rt, &wd)
         }
     };
     let Some((first, rest)) = args.split_first() else {
@@ -525,11 +494,5 @@ mod tests {
         assert_eq!(v["ok"], false);
         let v: Value = serde_json::from_str(&event(EventKind::Focus, json!(null))).unwrap();
         assert_eq!(v["event"], "focus");
-    }
-
-    #[test]
-    fn peer_uid_of_a_socketpair_is_ours() {
-        let (a, _b) = UnixStream::pair().unwrap();
-        assert_eq!(peer_uid(&a).unwrap(), my_uid());
     }
 }
