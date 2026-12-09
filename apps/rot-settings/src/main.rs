@@ -4,6 +4,7 @@
 //! system-wide lives here (see "Settings placement" in docs/ARCHITECTURE.md).
 
 mod app;
+mod debounce;
 mod model;
 mod pages;
 mod store;

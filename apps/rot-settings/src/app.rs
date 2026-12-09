@@ -6,14 +6,17 @@ use anyhow::{Result, anyhow};
 use rot_ui::{
     Align, App, Button, ButtonRole, ComboBox, Container, Cx, DialogBody, DialogButton, DialogSpec,
     Event, Id, Input, Key, Label, Layout, List, ListRow, LookOverride, Menu, MenuBar, MenuItem,
-    PaintCx, RadioGroup, Request, Scope, Separator, Space, SpinBox, Switch, TextInput, Ui, Widget,
-    WidgetId,
+    Message, PaintCx, RadioGroup, Request, Scope, Separator, Space, SpinBox, Switch, TextInput, Ui,
+    Waker, Widget, WidgetId,
 };
 
+use crate::debounce::{self, Debounce};
 use crate::model::{self, Action, Control, Item, Kind, Page, State, Toggle};
+use crate::pages::about::About;
+use crate::pages::updates::{NewsItem, Pending};
 use crate::pages::{self, Data, about, appearance, updates};
 use crate::store::{self, Env, Layers, Target};
-use crate::sys;
+use crate::sys::{self, TimerState};
 
 /// Width of the control column.
 const CONTROL_W: f32 = 300.0;
@@ -89,6 +92,59 @@ fn after_write(env: &Env, target: Target) -> Result<(), String> {
     }
 }
 
+/// A slow thing that runs on a worker thread; the control that started it
+/// shows a busy state until its result message arrives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Job {
+    Updates,
+    News,
+    About,
+    Timer,
+    Open,
+}
+
+/// What worker threads and timers send back to the UI thread.
+enum Msg {
+    /// The quiet time of a continuous control ended (see [`Debounce`]).
+    Debounce {
+        key: String,
+        seq: u64,
+    },
+    Applied {
+        target: Target,
+        label: String,
+        result: Result<(), String>,
+    },
+    Updates {
+        pending: Result<Pending, String>,
+        timer: Result<TimerState, String>,
+    },
+    News(Result<Vec<NewsItem>, String>),
+    About(Result<About, String>),
+    Timer {
+        on: bool,
+        set: Result<(), String>,
+        state: Result<TimerState, String>,
+    },
+    Opened(Result<(), String>),
+}
+
+fn job_of(kind: &Kind) -> Option<Job> {
+    match kind {
+        Kind::Action { action, .. } => match action {
+            Action::EditWmToml => Some(Job::Open),
+            Action::ReloadUpdates => Some(Job::Updates),
+            Action::ShowNews => Some(Job::News),
+            Action::CopyAbout => None,
+        },
+        Kind::Switch {
+            toggle: Toggle::UpdateTimer,
+            ..
+        } => Some(Job::Timer),
+        _ => None,
+    }
+}
+
 pub struct Settings {
     env: Env,
     data: Data,
@@ -104,6 +160,16 @@ pub struct Settings {
     shown: Vec<Shown>,
     query: String,
     after_write: AfterWrite,
+    /// Set by `App::start`; before that (tests) jobs run inline.
+    waker: Option<Waker>,
+    debounce: Debounce<State>,
+    jobs: Vec<Job>,
+    /// Targets whose `after_write` is running, and those that changed again
+    /// meanwhile (one more run follows; runs never overlap).
+    applying: Vec<Target>,
+    reapply: Vec<Target>,
+    /// Quit was requested while work was in flight.
+    quitting: bool,
 }
 
 fn one_line(s: &str) -> String {
@@ -208,12 +274,19 @@ impl Settings {
             shown: Vec::new(),
             query: String::new(),
             after_write,
+            waker: None,
+            debounce: Debounce::default(),
+            jobs: Vec::new(),
+            applying: Vec::new(),
+            reapply: Vec::new(),
+            quitting: false,
         };
         let problem = s.reload_layers();
         if let Some(l) = ui.get_mut(sidebar) {
             l.select(Some(current));
         }
-        s.open_page(ui, current);
+        // Page data loads in `App::start`, once there is a loop to deliver it.
+        s.show_page(ui, current);
         if let Some(p) = problem {
             s.say(ui, &p, true);
         }
@@ -260,23 +333,183 @@ impl Settings {
     // -- pages -----------------------------------------------------------
 
     fn open_page(&mut self, ui: &mut Ui, i: usize) {
+        self.flush_pending(ui);
+        self.show_page(ui, i);
+        self.ensure_data(ui);
+    }
+
+    fn show_page(&mut self, ui: &mut Ui, i: usize) {
         self.current = i;
         self.query.clear();
         if let Some(t) = ui.get_mut(self.search) {
             t.set_text("");
         }
-        match self.pages[i].id {
-            updates::ID if self.data.updates.is_none() => self.load_updates(),
-            about::ID if self.data.about.is_none() => self.data.about = Some(about::load()),
-            _ => {}
-        }
         self.rebuild(ui);
         self.say(ui, "", false);
     }
 
-    fn load_updates(&mut self) {
-        self.data.updates = Some(updates::load_pending(&self.env.updates_json));
-        self.data.timer = Some(sys::timer_state());
+    /// Start loading what the current page shows and does not have yet.
+    fn ensure_data(&mut self, ui: &mut Ui) {
+        match self.pages[self.current].id {
+            updates::ID if self.data.updates.is_none() => self.start_updates(ui),
+            about::ID if self.data.about.is_none() => self.start_about(ui),
+            _ => {}
+        }
+    }
+
+    // -- jobs ------------------------------------------------------------
+
+    fn busy(&self, job: Job) -> bool {
+        self.jobs.contains(&job)
+    }
+
+    fn idle(&self) -> bool {
+        self.jobs.is_empty() && self.applying.is_empty()
+    }
+
+    /// Run `work` on a worker thread and deliver its message to `handle`.
+    /// Without a loop (tests) it runs inline.
+    fn spawn(&mut self, ui: &mut Ui, work: impl FnOnce() -> Msg + Send + 'static) {
+        match &self.waker {
+            Some(w) => {
+                let w = w.clone();
+                std::thread::spawn(move || {
+                    w.send(work());
+                });
+            }
+            None => self.handle(ui, work()),
+        }
+    }
+
+    /// Mark `job` busy and run it, then show the busy state.
+    fn start(&mut self, ui: &mut Ui, job: Job, work: impl FnOnce() -> Msg + Send + 'static) {
+        if self.busy(job) {
+            return;
+        }
+        self.jobs.push(job);
+        self.rebuild(ui);
+        self.spawn(ui, work);
+    }
+
+    fn start_updates(&mut self, ui: &mut Ui) {
+        let path = self.env.updates_json.clone();
+        self.start(ui, Job::Updates, move || Msg::Updates {
+            pending: updates::load_pending(&path),
+            timer: sys::timer_state(),
+        });
+    }
+
+    fn start_about(&mut self, ui: &mut Ui) {
+        self.start(ui, Job::About, || Msg::About(about::load()));
+    }
+
+    fn start_apply(&mut self, ui: &mut Ui, target: Target, label: &str) {
+        if self.applying.contains(&target) {
+            if !self.reapply.contains(&target) {
+                self.reapply.push(target);
+            }
+            return;
+        }
+        self.applying.push(target);
+        self.say(ui, &format!("{label} saved. Applying\u{2026}"), false);
+        let (env, apply, label) = (self.env.clone(), self.after_write, label.to_string());
+        self.spawn(ui, move || Msg::Applied {
+            target,
+            result: apply(&env, target),
+            label,
+        });
+    }
+
+    /// A worker's or timer's message, on the UI thread.
+    fn handle(&mut self, ui: &mut Ui, msg: Msg) {
+        match msg {
+            Msg::Debounce { key, seq } => {
+                if let Some(state) = self.debounce.due(&key, seq) {
+                    self.commit_key(ui, &key, state, true);
+                }
+            }
+            Msg::Applied {
+                target,
+                label,
+                result,
+            } => {
+                self.applying.retain(|t| *t != target);
+                if let Some(i) = self.reapply.iter().position(|t| *t == target) {
+                    self.reapply.remove(i);
+                    self.start_apply(ui, target, &label);
+                } else {
+                    self.applied(ui, target, &label, result);
+                }
+            }
+            Msg::Updates { pending, timer } => {
+                self.jobs.retain(|j| *j != Job::Updates);
+                self.data.updates = Some(pending);
+                self.data.timer = Some(timer);
+                self.rebuild(ui);
+                self.say(ui, "", false);
+            }
+            Msg::News(r) => {
+                self.jobs.retain(|j| *j != Job::News);
+                let err = r.as_ref().err().cloned();
+                self.data.news = Some(r);
+                self.rebuild(ui);
+                self.say(ui, err.as_deref().unwrap_or(""), err.is_some());
+            }
+            Msg::About(r) => {
+                self.jobs.retain(|j| *j != Job::About);
+                self.data.about = Some(r);
+                self.rebuild(ui);
+            }
+            Msg::Timer { on, set, state } => {
+                self.jobs.retain(|j| *j != Job::Timer);
+                self.data.timer = Some(state);
+                self.rebuild(ui);
+                match set {
+                    Ok(()) => self.say(
+                        ui,
+                        if on {
+                            "Update check enabled."
+                        } else {
+                            "Update check disabled."
+                        },
+                        false,
+                    ),
+                    Err(e) => self.say(ui, &e, true),
+                }
+            }
+            Msg::Opened(r) => {
+                self.jobs.retain(|j| *j != Job::Open);
+                self.rebuild(ui);
+                if let Err(e) = r {
+                    self.say(ui, &e, true);
+                }
+            }
+        }
+        if self.quitting && self.idle() {
+            ui.quit();
+        }
+    }
+
+    /// Write what the continuous controls are still holding back, now.
+    fn flush_pending(&mut self, ui: &mut Ui) {
+        for (key, state) in self.debounce.take_all() {
+            self.commit_key(ui, &key, state, true);
+        }
+    }
+
+    /// Quit once nothing is in flight; a second request quits at once.
+    fn request_quit(&mut self, ui: &mut Ui) {
+        self.flush_pending(ui);
+        if self.quitting || self.idle() {
+            ui.quit();
+        } else {
+            self.quitting = true;
+            self.say(
+                ui,
+                "Finishing before quit. Press Ctrl+Q again to quit now.",
+                false,
+            );
+        }
     }
 
     /// Rebuild the page model from current files and data, then redraw.
@@ -496,6 +729,13 @@ impl Settings {
                 }
                 ctl
             }
+            _ if job_of(&item.kind).is_some_and(|j| self.busy(j)) => {
+                let b = ui.add(cell, Button::new("Working\u{2026}"), grow);
+                if let Some(w) = ui.get_mut(b) {
+                    w.set_disabled(true);
+                }
+                Ctl::Static
+            }
             Kind::Action { button, .. } => {
                 Ctl::Button(ui.add(cell, Button::new(button.clone()), grow))
             }
@@ -551,8 +791,10 @@ impl Settings {
 
     // -- writes ----------------------------------------------------------
 
-    /// Validate and write one setting, then apply it.
-    fn commit(&mut self, ui: &mut Ui, idx: usize, state: State) {
+    /// Validate and write one setting, then apply it. `keep_input`: the
+    /// value came from typing or stepping, so a refusal leaves the field as
+    /// it is (it only says why).
+    fn commit(&mut self, ui: &mut Ui, idx: usize, state: State, keep_input: bool) {
         let Kind::Setting(s) = self.shown[idx].item.kind.clone() else {
             return;
         };
@@ -563,13 +805,33 @@ impl Settings {
             .and_then(|v| store::write(&self.env, s.target, s.key, &v));
         match result {
             Err(e) => {
-                self.refresh_values(ui);
+                if !keep_input || !matches!(self.shown[idx].ctl, Ctl::Text(_)) {
+                    self.refresh_values(ui);
+                }
                 self.say(ui, &format!("{label}: {e}"), true);
             }
             Ok(false) => {
-                self.refresh_values(ui);
+                if !keep_input {
+                    self.refresh_values(ui);
+                }
             }
             Ok(true) => self.written(ui, s.target, &label),
+        }
+    }
+
+    fn commit_key(&mut self, ui: &mut Ui, key: &str, state: State, keep_input: bool) {
+        if let Some(idx) = self.shown.iter().position(|s| s.item.id == key) {
+            self.commit(ui, idx, state, keep_input);
+        }
+    }
+
+    /// Hold a continuous control's value until it has been quiet for
+    /// [`debounce::DELAY`].
+    fn schedule(&mut self, idx: usize, state: State) {
+        let key = self.shown[idx].item.id.clone();
+        let seq = self.debounce.touch(&key, state);
+        if let Some(w) = &self.waker {
+            w.send_after(debounce::DELAY, Msg::Debounce { key, seq });
         }
     }
 
@@ -578,6 +840,7 @@ impl Settings {
             return;
         };
         let label = self.shown[idx].item.label.clone();
+        self.debounce.cancel(&self.shown[idx].item.id);
         match store::reset(&self.env, s.target, s.key) {
             Err(e) => self.say(ui, &format!("{label}: {e}"), true),
             Ok(false) => self.refresh_values(ui),
@@ -588,20 +851,26 @@ impl Settings {
     fn written(&mut self, ui: &mut Ui, target: Target, label: &str) {
         let problem = self.reload_layers();
         self.refresh_values(ui);
-        let applied = (self.after_write)(&self.env, target);
-        match (problem, applied) {
-            (Some(p), _) => self.say(ui, &p, true),
-            (None, Err(e)) => self.say(
+        match problem {
+            Some(p) => self.say(ui, &p, true),
+            None => self.start_apply(ui, target, label),
+        }
+    }
+
+    /// `after_write` finished.
+    fn applied(&mut self, ui: &mut Ui, target: Target, label: &str, result: Result<(), String>) {
+        match result {
+            Err(e) => self.say(
                 ui,
                 &format!("{label} saved, but applying it failed: {e}"),
                 true,
             ),
-            (None, Ok(())) if target == Target::Wm && self.env.wm_sock.is_none() => self.say(
+            Ok(()) if target == Target::Wm && self.env.wm_sock.is_none() => self.say(
                 ui,
                 &format!("{label} saved. rot-wm is not running here; it reads the file at start."),
                 false,
             ),
-            (None, Ok(())) => self.say(ui, &format!("{label} saved."), false),
+            Ok(()) => self.say(ui, &format!("{label} saved."), false),
         }
     }
 
@@ -621,32 +890,25 @@ impl Settings {
                     self.say(ui, &format!("{}: {e:#}", f.display()), true);
                     return;
                 }
-                match sys::open_file(&f) {
-                    Ok(()) => self.say(
-                        ui,
-                        &format!(
-                            "Opening {}. If nothing opens, edit the file in your editor.",
-                            f.display()
-                        ),
-                        false,
+                self.say(
+                    ui,
+                    &format!(
+                        "Opening {}. If nothing opens, edit the file in your editor.",
+                        f.display()
                     ),
-                    Err(e) => self.say(ui, &e, true),
-                }
+                    false,
+                );
+                self.start(ui, Job::Open, move || Msg::Opened(sys::open_file(&f)));
             }
             Action::ReloadUpdates => {
-                self.load_updates();
-                self.rebuild(ui);
-                self.say(ui, "Reloaded.", false);
+                self.start_updates(ui);
+                self.say(ui, "", false);
             }
             Action::ShowNews => {
-                let r = sys::rot_json(&["news"]).and_then(|j| updates::parse_news(&j));
-                let err = r.as_ref().err().cloned();
-                self.data.news = Some(r);
-                self.rebuild(ui);
-                match err {
-                    Some(e) => self.say(ui, &e, true),
-                    None => self.say(ui, "", false),
-                }
+                self.start(ui, Job::News, || {
+                    Msg::News(sys::rot_json(&["news"]).and_then(|j| updates::parse_news(&j)))
+                });
+                self.say(ui, "", false);
             }
             Action::CopyAbout => match &self.data.about {
                 Some(Ok(a)) => {
@@ -663,26 +925,11 @@ impl Settings {
 
     fn toggle(&mut self, ui: &mut Ui, t: Toggle, on: bool) {
         match t {
-            Toggle::UpdateTimer => match sys::set_timer(on) {
-                Ok(()) => {
-                    self.data.timer = Some(sys::timer_state());
-                    self.rebuild(ui);
-                    self.say(
-                        ui,
-                        if on {
-                            "Update check enabled."
-                        } else {
-                            "Update check disabled."
-                        },
-                        false,
-                    );
-                }
-                Err(e) => {
-                    // Put the switch back where the system still is.
-                    self.rebuild(ui);
-                    self.say(ui, &e, true);
-                }
-            },
+            Toggle::UpdateTimer => self.start(ui, Job::Timer, move || Msg::Timer {
+                on,
+                set: sys::set_timer(on),
+                state: sys::timer_state(),
+            }),
         }
     }
 
@@ -706,6 +953,7 @@ impl Settings {
         if q == self.query {
             return;
         }
+        self.flush_pending(ui);
         self.query = q;
         self.render(ui);
         self.say(ui, "", false);
@@ -744,7 +992,7 @@ impl Settings {
 
     fn command(&mut self, ui: &mut Ui, c: &str) {
         match c {
-            "quit" => ui.quit(),
+            "quit" => self.request_quit(ui),
             "find" => ui.set_focus(Some(self.search.id())),
             "prev-category" => self.step_category(ui, -1),
             "next-category" => self.step_category(ui, 1),
@@ -775,9 +1023,20 @@ fn row_widgets(rows: &[(String, String)], only: Option<&[usize]>) -> Vec<ListRow
 }
 
 impl App for Settings {
+    fn start(&mut self, ui: &mut Ui, waker: Waker) {
+        self.waker = Some(waker);
+        self.ensure_data(ui);
+    }
+
+    fn message(&mut self, ui: &mut Ui, msg: Message) {
+        if let Ok(m) = msg.downcast::<Msg>() {
+            self.handle(ui, *m);
+        }
+    }
+
     fn event(&mut self, ui: &mut Ui, e: Event) {
         match e {
-            Event::CloseRequested => ui.quit(),
+            Event::CloseRequested => self.request_quit(ui),
             Event::Command(c) => self.command(ui, &c),
             Event::Cancel => {
                 if !self.query.is_empty() {
@@ -796,7 +1055,7 @@ impl App for Settings {
                 if let Some(idx) = self.position(w)
                     && matches!(self.shown[idx].ctl, Ctl::Combo(_) | Ctl::Radio(_))
                 {
-                    self.commit(ui, idx, State::Choice(Some(i)));
+                    self.commit(ui, idx, State::Choice(Some(i)), false);
                 }
             }
             Event::Changed(w) if w == self.search.id() => self.on_search(ui),
@@ -805,7 +1064,11 @@ impl App for Settings {
                     match self.shown[idx].ctl {
                         Ctl::Spin(id) => {
                             let v = ui.get(id).map_or(0.0, SpinBox::value);
-                            self.commit(ui, idx, State::Number(v));
+                            self.schedule(idx, State::Number(v));
+                        }
+                        Ctl::Text(id) => {
+                            let t = ui.get(id).map(|t| t.text().to_string()).unwrap_or_default();
+                            self.schedule(idx, State::Text(t));
                         }
                         Ctl::Rows { .. } => self.filter_rows(ui, idx),
                         _ => {}
@@ -817,13 +1080,14 @@ impl App for Settings {
                     && let Ctl::Text(id) = self.shown[idx].ctl
                 {
                     let t = ui.get(id).map(|t| t.text().to_string()).unwrap_or_default();
-                    self.commit(ui, idx, State::Text(t));
+                    self.debounce.cancel(&self.shown[idx].item.id);
+                    self.commit(ui, idx, State::Text(t), false);
                 }
             }
             Event::Toggled(w, on) => {
                 if let Some(idx) = self.position(w) {
                     match self.shown[idx].item.kind.clone() {
-                        Kind::Setting(_) => self.commit(ui, idx, State::On(on)),
+                        Kind::Setting(_) => self.commit(ui, idx, State::On(on), false),
                         Kind::Switch { toggle, .. } => self.toggle(ui, toggle, on),
                         _ => {}
                     }
@@ -937,10 +1201,103 @@ mod tests {
         let Ctl::Spin(id) = s.shown[i].ctl else {
             panic!("gaps are spin boxes")
         };
-        ui.get_mut(id).unwrap().set_value(12.0);
-        s.event(&mut ui, Event::Changed(id.id()));
-        let text = std::fs::read_to_string(Target::Wm.user_path(&tmp.env())).unwrap();
+        let file = Target::Wm.user_path(&tmp.env());
+        // Stepping holds the write back until the value is quiet.
+        for v in [9.0, 10.0, 11.0, 12.0] {
+            ui.get_mut(id).unwrap().set_value(v);
+            s.event(&mut ui, Event::Changed(id.id()));
+        }
+        assert!(!file.exists(), "nothing written while stepping");
+        s.flush_pending(&mut ui);
+        let text = std::fs::read_to_string(&file).unwrap();
         assert!(text.contains("gaps_inner = 12"), "{text}");
+    }
+
+    #[test]
+    fn debounce_message_writes_once_and_stale_ones_do_nothing() {
+        let tmp = Tmp::new();
+        let (mut ui, mut s) = app(&tmp, "windows");
+        let i = shown_idx(&s, "windows.gaps_inner");
+        let Ctl::Spin(id) = s.shown[i].ctl else {
+            panic!("gaps are spin boxes")
+        };
+        let key = "windows.gaps_inner".to_string();
+        let file = Target::Wm.user_path(&tmp.env());
+        ui.get_mut(id).unwrap().set_value(7.0);
+        s.event(&mut ui, Event::Changed(id.id()));
+        let stale = s.debounce.touch(&key, State::Number(7.0)) - 1;
+        s.handle(
+            &mut ui,
+            Msg::Debounce {
+                key: key.clone(),
+                seq: stale,
+            },
+        );
+        assert!(!file.exists());
+        let seq = s.debounce.touch(&key, State::Number(7.0));
+        s.handle(&mut ui, Msg::Debounce { key, seq });
+        assert!(
+            std::fs::read_to_string(&file)
+                .unwrap()
+                .contains("gaps_inner = 7")
+        );
+    }
+
+    #[test]
+    fn slow_jobs_show_a_busy_control_until_their_message_arrives() {
+        let tmp = Tmp::new();
+        let (mut ui, mut s) = app(&tmp, "updates");
+        let news = s
+            .shown
+            .iter()
+            .position(|x| {
+                matches!(
+                    x.item.kind,
+                    Kind::Action {
+                        action: Action::ShowNews,
+                        ..
+                    }
+                )
+            })
+            .unwrap();
+        assert!(matches!(s.shown[news].ctl, Ctl::Button(_)));
+        s.jobs.push(Job::News);
+        s.rebuild(&mut ui);
+        let news = s
+            .shown
+            .iter()
+            .position(|x| x.item.id == s.shown[news].item.id)
+            .unwrap();
+        assert!(
+            matches!(s.shown[news].ctl, Ctl::Static),
+            "busy: no live button"
+        );
+        s.handle(&mut ui, Msg::News(Err("offline".into())));
+        assert!(s.jobs.is_empty());
+        assert!(ui.get(s.status).unwrap().text().contains("offline"));
+    }
+
+    #[test]
+    fn quit_waits_for_work_in_flight_and_a_second_request_forces_it() {
+        let tmp = Tmp::new();
+        let (mut ui, mut s) = app(&tmp, "appearance");
+        s.applying.push(Target::Rot);
+        s.request_quit(&mut ui);
+        assert!(!ui.should_quit());
+        s.handle(
+            &mut ui,
+            Msg::Applied {
+                target: Target::Rot,
+                label: "x".into(),
+                result: Ok(()),
+            },
+        );
+        assert!(ui.should_quit());
+        let (mut ui, mut s) = app(&tmp, "appearance");
+        s.jobs.push(Job::About);
+        s.request_quit(&mut ui);
+        s.request_quit(&mut ui);
+        assert!(ui.should_quit());
     }
 
     #[test]

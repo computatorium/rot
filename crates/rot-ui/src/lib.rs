@@ -50,6 +50,7 @@ mod scrollbar;
 mod shortcut;
 pub mod theme;
 mod ui;
+mod waker;
 pub mod watch;
 mod wayland;
 mod widget;
@@ -75,6 +76,7 @@ pub use shortcut::{Chord, Scope, ShortcutError, Shortcuts};
 pub use smithay_client_toolkit::shell::wlr_layer::Layer;
 pub use theme::{Edge, FontRole, Look, LookOverride, Metrics, Theme};
 pub use ui::{AccessNode, Ui};
+pub use waker::{Message, Waker};
 pub use wayland::{
     Anchor, App, Extent, KeyboardMode, LayerSpec, SurfaceKind, WindowSpec, check_display, run,
 };

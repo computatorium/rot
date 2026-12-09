@@ -86,6 +86,7 @@ use crate::paint::Painter;
 use crate::popup::{Adjust, IRect, KeyAction, PopupContent, PopupResult, PopupSpec, Side};
 use crate::theme::tooltip_delay_ms;
 use crate::ui::Ui;
+use crate::waker::{Message, Waker};
 use crate::watch::{Reload, ThemeWatch, Watcher, appearance_dirs};
 use crate::widget::{
     CursorShape, Event, Input, Key, KeyPress, Mods, Request, SurfaceRequest, WidgetId,
@@ -101,6 +102,11 @@ pub trait App {
     }
     /// Widget and window events.
     fn event(&mut self, ui: &mut Ui, e: Event);
+    /// Called once when the loop starts. Keep the [`Waker`] (or clones of
+    /// it) to deliver results from worker threads.
+    fn start(&mut self, _ui: &mut Ui, _waker: Waker) {}
+    /// A message sent through a [`Waker`], on the UI thread.
+    fn message(&mut self, _ui: &mut Ui, _msg: Message) {}
 }
 
 /// Which edges a layer surface is anchored to.
@@ -472,6 +478,12 @@ pub fn run(spec: WindowSpec, ui: Ui, app: impl App + 'static) -> Result<()> {
             })
             .map_err(|e| anyhow::anyhow!("accessibility channel: {e}"))?;
     }
+
+    let waker = crate::waker::attach(&event_loop.handle(), |st: &mut State, m| {
+        st.app.message(&mut st.wins[0].ui, m);
+    })
+    .map_err(|e| anyhow::anyhow!(e))?;
+    state.app.start(&mut state.wins[0].ui, waker);
 
     // Live appearance: the inotify descriptor wakes the loop on changes.
     if let Some((w, _)) = &state.watch {

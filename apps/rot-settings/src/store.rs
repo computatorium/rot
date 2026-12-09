@@ -7,6 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
+use rot_core::config::{Diagnostic, Invalid};
 use rot_theme::Overrides;
 use serde::Deserialize;
 use toml::{Table, Value};
@@ -185,6 +186,43 @@ pub fn appearance_check(t: &Table) -> Vec<(String, String)> {
     }
 }
 
+/// The check a whole file must pass before it replaces the user's file:
+/// rot.toml's schema with rot-theme's `[appearance]` check, or rot-wm's own
+/// validation (semantics and xkb keymaps) of `wm.toml` over its defaults and
+/// the machine layer.
+type Check = Box<dyn Fn(&str) -> Result<(), Invalid>>;
+
+fn validator(env: &Env, target: Target) -> Check {
+    match target {
+        Target::Rot => Box::new(rot_core::config::rot_toml_validator(Some(
+            &appearance_check,
+        ))),
+        Target::Wm => {
+            let machine_path = target.machine_path(env);
+            Box::new(move |text| {
+                let machine = rot_sys::fsutil::read_opt(&machine_path)
+                    .map(Option::unwrap_or_default)
+                    .map_err(|e| invalid(format!("{}: {e:#}", machine_path.display())))?;
+                rot_wm::validate_layers(&[(None, &machine), (None, text)])
+                    .map(|_| ())
+                    .map_err(|errs| Invalid(errs.into_iter().map(diagnostic).collect()))
+            })
+        }
+    }
+}
+
+fn diagnostic(message: String) -> Diagnostic {
+    Diagnostic {
+        file: None,
+        key: String::new(),
+        message,
+    }
+}
+
+fn invalid(message: String) -> Invalid {
+    Invalid(vec![diagnostic(message)])
+}
+
 /// Write `key = value` in the user's file. Returns false (and writes
 /// nothing) when the effective value already equals `value`.
 pub fn write(env: &Env, target: Target, key: &str, value: &Value) -> Result<bool, String> {
@@ -193,46 +231,20 @@ pub fn write(env: &Env, target: Target, key: &str, value: &Value) -> Result<bool
         return Ok(false);
     }
     let file = target.user_path(env);
+    let check = validator(env, target);
     // Going back to what the lower layers say removes the override.
     if layers.base(key).is_some_and(|b| same(&b, value)) {
-        return rot_core::config::unset_key(&file, key).map_err(|e| format!("{e:#}"));
+        return rot_core::config::unset_key(&file, key, &check).map_err(|e| format!("{e:#}"));
     }
-    match target {
-        Target::Rot => {
-            rot_core::config::set_key(&file, key, &value.to_string(), Some(&appearance_check))
-                .map_err(|e| format!("{e:#}"))?;
-        }
-        Target::Wm => set_wm_key(&file, key, value).map_err(|e| format!("{e:#}"))?,
-    }
+    rot_core::config::set_key(&file, key, &value.to_string(), &check)
+        .map_err(|e| format!("{e:#}"))?;
     Ok(true)
 }
 
 /// Remove the user's entry for `key`.
 pub fn reset(env: &Env, target: Target, key: &str) -> Result<bool, String> {
-    rot_core::config::unset_key(&target.user_path(env), key).map_err(|e| format!("{e:#}"))
-}
-
-// ROT-GAP(settings-wm-write): `rot_core::config::set_key` validates the file
-// against the rot.toml schema, which rejects every wm.toml table, so wm.toml
-// is edited here (same read-modify-write, atomic replace). It needs a
-// schema-parameterised `set_key` and rot-wm's validation as a library.
-fn set_wm_key(file: &Path, key: &str, value: &Value) -> anyhow::Result<()> {
-    use anyhow::Context;
-    let text = rot_sys::fsutil::read_opt(file)?.unwrap_or_default();
-    let mut table: Table =
-        toml::from_str(&text).with_context(|| format!("parsing {}", file.display()))?;
-    let keys: Vec<&str> = key.split('.').collect();
-    let mut t = &mut table;
-    for k in &keys[..keys.len() - 1] {
-        t = t
-            .entry((*k).to_string())
-            .or_insert_with(|| Value::Table(Table::new()))
-            .as_table_mut()
-            .with_context(|| format!("{k} is not a table in {}", file.display()))?;
-    }
-    t.insert(keys[keys.len() - 1].to_string(), value.clone());
-    table.entry("schema").or_insert_with(|| Value::Integer(1));
-    rot_sys::fsutil::atomic_write(file, toml::to_string(&table)?.as_bytes(), 0o644)
+    rot_core::config::unset_key(&target.user_path(env), key, &validator(env, target))
+        .map_err(|e| format!("{e:#}"))
 }
 
 #[cfg(test)]
@@ -369,6 +381,35 @@ mod tests {
         assert_eq!(l.user("general.gaps_inner"), None);
         assert_eq!(l.effective("general.gaps_inner"), Some(Value::Integer(3)));
         assert_eq!(reset(&env, Target::Wm, "general.gaps_inner"), Ok(false));
+    }
+
+    #[test]
+    fn wm_writes_are_validated_by_rot_wm_before_replacing_the_file() {
+        let tmp = Tmp::new();
+        let env = tmp.env();
+        let f = Target::Wm.user_path(&env);
+        assert_eq!(
+            write(&env, Target::Wm, "general.gaps_inner", &Value::Integer(8)),
+            Ok(true)
+        );
+        let before = std::fs::read_to_string(&f).unwrap();
+        let e = write(
+            &env,
+            Target::Wm,
+            "general.border_width",
+            &Value::Integer(100),
+        )
+        .unwrap_err();
+        assert!(e.contains("general.border_width"), "{e}");
+        // The xkb check runs too: a layout that does not compile is refused.
+        let e = write(
+            &env,
+            Target::Wm,
+            "input.keyboard.layout",
+            &Value::String("no-such-layout".into()),
+        );
+        assert!(e.is_err(), "{e:?}");
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), before);
     }
 
     #[test]

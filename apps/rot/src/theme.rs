@@ -172,7 +172,7 @@ pub fn run(json: bool, cmd: ThemeCmd) -> Result<()> {
                 &f,
                 "appearance.palette",
                 &format!("{palette:?}"),
-                Some(&crate::sys::appearance_check),
+                &rot_core::config::rot_toml_validator(Some(&crate::sys::appearance_check)),
             )?;
             run(json, ThemeCmd::Apply { system: false })
         }

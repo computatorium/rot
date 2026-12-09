@@ -12,10 +12,9 @@ use rot_sys::process::Cmd;
 
 pub const TIMER: &str = "rot-update-check.timer";
 
-// ROT-GAP(settings-blocking-tasks): these calls run on the UI thread (rot-ui
-// has no handle to wake its loop from a worker), so the window does not
-// repaint while `rot news` fetches, `rot status` counts packages or polkit
-// waits for a password.
+// These calls block (`rot news` fetches, polkit waits for a password): the
+// window runs them on worker threads (see `Job` in app.rs), never on the UI
+// thread.
 fn capture(cmd: Cmd, what: &str) -> Result<String, String> {
     let f = cmd
         .capture(&CancelToken::new())

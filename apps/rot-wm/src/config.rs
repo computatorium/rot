@@ -531,13 +531,25 @@ impl Paths {
         if let Some(p) = &self.user {
             layers.push((Some(p), &user));
         }
-        let v = from_layers(&layers)?;
-        check_keymap(&v.raw.input.keyboard)?;
-        for d in &v.raw.input.keyboard_device {
-            check_keymap(&d.as_keyboard(&v.raw.input.keyboard))?;
-        }
-        Ok(v)
+        validate_layers(&layers)
     }
+}
+
+/// Everything the compositor checks on (re)load, for the layers above the
+/// built-in defaults: schema, semantics and the xkb keymaps. Other programs
+/// (Rot Settings) call this before writing `wm.toml`.
+pub fn validate_layers(layers: &[(Option<&Path>, &str)]) -> Result<Validated, Vec<String>> {
+    let v = from_layers(layers)?;
+    check_keymap(&v.raw.input.keyboard)?;
+    for d in &v.raw.input.keyboard_device {
+        check_keymap(&d.as_keyboard(&v.raw.input.keyboard))?;
+    }
+    Ok(v)
+}
+
+/// [`validate_layers`] for a single user file over the defaults.
+pub fn validate_config_text(text: &str) -> Result<(), Vec<String>> {
+    validate_layers(&[(None, text)]).map(|_| ())
 }
 
 impl KeyboardDevice {
@@ -572,7 +584,7 @@ impl Validated {
 /// Compile the configured keymap once so a typo in a layout name is a
 /// config error, not a dead keyboard.
 pub fn check_keymap(kb: &Keyboard) -> Result<(), Vec<String>> {
-    use smithay::input::keyboard::xkb;
+    use xkbcommon::xkb;
     let ctx = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
     let opts = (!kb.options.is_empty()).then(|| kb.options.clone());
     match xkb::Keymap::new_from_names(
@@ -596,6 +608,18 @@ pub fn check_keymap(kb: &Keyboard) -> Result<(), Vec<String>> {
 mod tests {
     use super::*;
     use rot_layout::Layout;
+
+    #[test]
+    fn text_validation_accepts_defaults_and_refuses_bad_values() {
+        assert!(validate_config_text("").is_ok());
+        assert!(validate_config_text(DEFAULTS).is_ok());
+        assert!(validate_config_text("[general]\ngaps_inner = 8").is_ok());
+        let e = validate_config_text("[general]\ngaps_inner = -1\nborder_width = 100").unwrap_err();
+        let all = e.join("\n");
+        assert!(all.contains("general.gaps_inner"), "{all}");
+        assert!(all.contains("general.border_width"), "{all}");
+        assert!(validate_config_text("[general]\nbogus = 1").is_err());
+    }
 
     fn load(user: &str) -> Result<Validated, Vec<String>> {
         from_layers(&[(None, user)])

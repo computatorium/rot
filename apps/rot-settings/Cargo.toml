@@ -22,6 +22,7 @@ anyhow.workspace = true
 rot-core.workspace = true
 rot-sys.workspace = true
 rot-theme.workspace = true
+rot-wm = { path = "../rot-wm", default-features = false }
 rot-ui = { path = "../../crates/rot-ui", default-features = false }
 serde.workspace = true
 serde_json.workspace = true

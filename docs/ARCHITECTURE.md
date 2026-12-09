@@ -105,7 +105,7 @@ subcommand requires it, and fails loudly on every error.
 | `crates/rot-layout` | lib | pure window-management core: geometry, layouts, trees, tags/workspaces, focus, rules, floating | std (serde optional) |
 | `crates/rot-install` | lib | installer configuration + validation, generated system files, ordered post-storage steps (pacstrap, configuration, boot loader, services, receipt), live-system facts | rot-core, rot-storage, rot-sys, serde, toml |
 | `apps/rot` | bin | `rot` CLI | rot-core, rot-sys, rot-storage, rot-theme |
-| `apps/rot-wm` | bin | Wayland compositor (`rot-wm`, `rot-wm msg`) | rot-core, rot-sys, rot-theme, rot-layout, smithay, calloop, tracing |
+| `apps/rot-wm` | bin + lib | Wayland compositor (`rot-wm`, `rot-wm msg`); the lib (`wm.toml` parsing, validation, xkb keymap check; feature `compositor` off) is what Rot Settings validates against | rot-core, rot-sys, rot-theme, rot-layout, xkbcommon; compositor: smithay, calloop, tracing |
 | `apps/rot-install` | bin | `rot-install`: ratatui TUI, `--config` unattended, `--dry-run`, `--firstboot`, `--list-disks` | rot-install, rot-storage, rot-core, rot-sys, ratatui |
 | `crates/rot-text` | lib | fonts (fontique/Fontconfig), shaping + bidi + line breaking (parley), glyph rasterization (swash), bounded glyph cache, compositing into 8-bit RGBA/BGRA | rot-theme, parley, swash, unicode-segmentation |
 | `crates/rot-ui` | lib | native toolkit: widget tree, layout, painter (tiny-skia), theme looks, input/focus, Wayland surfaces (SCTK + calloop), clipboard, IME, AccessKit | rot-text, rot-theme, rot-core, smithay-client-toolkit, tiny-skia, accesskit_unix (feature `accessibility`) |
@@ -398,7 +398,10 @@ modal dialog is open). A popup's content is a small app of its own
 (`PopupContent`). Each `Ui` has a shortcut registry (`Ui::bind_shortcut`;
 global chords run before the focused widget, focused ones after; conflicts are
 refused with an error to report); chords and menu items both emit
-`Event::Command`. `watch` follows `rot.toml` and the palette directories with
+`Event::Command`. `App::start` hands the app a `Waker` (Clone + Send, a calloop channel):
+worker threads call `send(msg)` and the loop calls `App::message` on the UI
+thread, then repaints; `send_after(delay, msg)` delivers through a calloop
+timer (debounce, timeouts). `watch` follows `rot.toml` and the palette directories with
 inotify on the loop: a valid change calls `Ui::set_tokens` everywhere, an
 invalid one keeps the last good theme and logs one line. The remaining
 component families are gaps below, each marked where it plugs in
@@ -611,7 +614,7 @@ hardware-verified → release-ready. Only claim what is recorded here.
 | rot-text | unit-tested | 2026-12-08: caret motion visits every grapheme boundary (Latin, CJK, combining marks, emoji ZWJ/modifiers) at scales 1/1.25/2; hit-test round trips; RTL Arabic visual movement and hit-testing; mixed-direction selection geometry; wrapping and metrics; drawing clipped, BGRA order, cache hits on redraw; glyph cache stays within its byte budget (LRU). Layout tests skip on machines without any font |
 | rot-ui | unit-tested (headless) | 2026-12-08: snapping (shared edges, whole-pixel lines), flex/grid math incl. RTL, damage merging, TextEdit, exact render tests (button bevel/fill/background at 1–2×, focus ring = accent, pressed recess, separator line widths, checkbox, gapless flex rows at 6 fractional scales, list selection inversion and scrolling, text selection), damage = exactly the hovered widget, focus chain, live token change. Wayland layer (`run`), clipboard, IME and AccessKit compiled only — not yet run on a compositor. 2026-12-08 (second slice, static + headless only): popups (positioner maths with flip/slide, menu panels with keyboard state machine, menu bar F10/Alt, context menus, combo with search), shortcut registry (parse, scopes, conflicts), scrollbars (thumb maths + exact pixels, click-to-page, drag, overlay look), switch/slider/radio/spin box (exact pixels, snapping, clamping, typing), dialogs (button row order, Enter/Esc), tooltips, inotify theme watch (real inotify test, invalid keeps last good). xdg_popup/xdg-dialog/inotify wiring in `run` is compiled only |
 | rot-launch | unit-tested, packaged (PKGBUILD only) | 2026-12-08: desktop-entry parsing (field codes, quoting, locales, visibility, ids/shadowing), ranking, history bound, IPC quoting, config. `--bench` (no window): ~18–28 ms to the first painted frame with 60 entries on an x86_64 desktop, dominated by Fontconfig font enumeration (~20 ms); not yet shown on a compositor. VM-tested 2026-12-09 under rot-wm: starts as a layer-shell overlay via Super+d/IPC, cold start 28 ms to first frame (off-screen bench, guest), PSS 11 MB |
-| rot-settings | unit-tested (headless), packaged (PKGBUILD only) | 2026-12-09, first slice, static + headless only (not yet run on a compositor): data-driven pages (Appearance → `rot.toml [appearance]` via `set_key`/`unset_key` + `rot theme apply`; Windows and Keyboard → `wm.toml` user layer + IPC `reload`; Updates → `updates.json`, update timer via pkexec, `rot news`; About → `rot status`/`rot hardware`/meminfo with Copy), cross-page search (label, keywords, description, page), writes only changed values (choosing the default removes the override), per-setting Reset, validation before writing. Tests: search/filter model, value conversions and TOML → control → TOML round trips in a temp config dir for Appearance, Windows and Keyboard, `updates.json`/news/About parsing, event-level app tests (write, reset, refuse invalid, search, Alt+Up/Down) and an off-screen layout + paint of three pages. Unlisted until implemented: Displays, Sound, Network, Bluetooth, Power, Users, Default applications, Login, Storage (gap rows). VM smoke-tested 2026-12-09 under rot-wm: opens as a managed window (org.rot.Settings), PSS 14.7 MB; interactive checks pending |
+| rot-settings | unit-tested (headless), packaged (PKGBUILD only) | 2026-12-09, first slice, static + headless only (not yet run on a compositor): data-driven pages (Appearance → `rot.toml [appearance]` via `set_key`/`unset_key` + `rot theme apply`; Windows and Keyboard → `wm.toml` user layer + IPC `reload`; Updates → `updates.json`, update timer via pkexec, `rot news`; About → `rot status`/`rot hardware`/meminfo with Copy), cross-page search (label, keywords, description, page), writes only changed values (choosing the default removes the override), per-setting Reset, validation of the whole resulting file before it replaces the old one (`rot.toml` through rot-core's schema + rot-theme, `wm.toml` through `rot_wm::validate_layers`: semantics and xkb keymaps, over the defaults and `/etc/rot/wm.toml`). Every subprocess (`rot theme apply`, `rot news/status/hardware`, pkexec, xdg-open) runs on a worker thread and reports through rot-ui's `Waker`: the button/switch shows a disabled "Working…" until the result arrives, a saved setting shows "Applying…" (applies per target never overlap; one more run follows if it changed meanwhile), quit waits for work in flight (a second Ctrl+Q forces it). SpinBox and typed values write once after 300 ms without change (`debounce.rs`, timer-free state machine; leaving the page, searching or quitting flushes). wm.toml has no focus-follows-mouse key, so none is offered. Tests: search/filter model, value conversions and TOML → control → TOML round trips in a temp config dir for Appearance, Windows and Keyboard, `updates.json`/news/About parsing, event-level app tests (write, reset, refuse invalid, debounce, busy states, quit with work in flight, search, Alt+Up/Down), wm.toml validator refusals and an off-screen layout + paint of three pages. Unlisted until implemented: Displays, Sound, Network, Bluetooth, Power, Users, Default applications, Login, Storage (gap rows). VM smoke-tested 2026-12-09 under rot-wm: opens as a managed window (org.rot.Settings), PSS 14.7 MB; interactive checks pending |
 
 ### Gaps
 
@@ -653,21 +656,16 @@ at least one marker (checked by `ci/rot-dev.py check-gaps`).
 | settings-default-applications | rot-settings | Default applications page (needs `mimeapps.list` editing) |
 | settings-login | rot-settings | Login page: greetd session, autologin (needs a privileged, validated writer for /etc/greetd) |
 | settings-storage | rot-settings | Storage page: disks, mounts, usage (needs rot-storage views and the Explorer table widgets) |
-| settings-wm-write | rot-core / rot-wm | `rot_core::config::set_key` validates the file against the rot.toml schema and so rejects every wm.toml table; Settings edits wm.toml with its own read-modify-write and range checks, and rot-wm's validation (including the xkb keymap check) is only seen when the compositor reloads. Needs a schema-parameterised `set_key` and rot-wm's config as a library. Also: wm.toml has no focus-follows-mouse key, so none is offered |
-| settings-blocking-tasks | rot-settings / rot-ui | `rot status`, `rot hardware`, `rot news`, `rot theme apply` and pkexec run on the UI thread; rot-ui has no handle to wake its loop from a worker thread, so the window does not repaint while they run. Stepping a spin box writes (and applies) on every step |
 | settings-binding-editor | rot-settings / rot-ui | compositor shortcuts are listed and edited in wm.toml ("Edit in wm.toml"); in-app rebinding needs rot-ui's key-binding capture (ui-inputs) |
 
 ### Next (checkpoint 2026-12-09)
 
-1. Fix the recorded design debt first: `settings-blocking-tasks` (rot-ui
-   needs a cross-thread loop waker; run slow commands on workers),
-   `settings-wm-write` (schema-aware `set_key` in rot-core, rot-wm config
-   validation as a library), debounce Settings writes.
-2. Interactive VM pass over rot-ui popups/menus/dialogs and Settings (the
-   checklists are in the merge commits' reports).
-3. rot-shell on rot-ui (bar, tray, notifications) replacing waybar/mako.
-4. Remaining Settings pages (Displays, Sound, Network, Bluetooth, Power,
+1. Interactive VM pass over rot-ui popups/menus/dialogs and Settings (the
+   checklists are in the merge commits' reports), including the new busy
+   states and the 300 ms debounce.
+2. rot-shell on rot-ui (bar, tray, notifications) replacing waybar/mako.
+3. Remaining Settings pages (Displays, Sound, Network, Bluetooth, Power,
    Users, Default applications, Login, Storage), then Explorer, Monitor,
    Software, Editor.
-5. Rot repository + signing key (needs the owner's decision), ISO build
+4. Rot repository + signing key (needs the owner's decision), ISO build
    and an installer run from the ISO; BIOS/alongside/manual/Apple paths.

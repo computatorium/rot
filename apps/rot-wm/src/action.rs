@@ -9,7 +9,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use rot_layout::{Dir, Layout, LayoutMode, Side};
-use smithay::input::keyboard::{Keysym, xkb};
+use xkbcommon::xkb::{self, Keysym};
 
 /// Highest tag number accepted in actions (rot-layout supports 32 tags).
 pub const MAX_TAGS: u8 = 32;

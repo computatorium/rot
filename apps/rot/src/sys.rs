@@ -376,7 +376,12 @@ pub fn config(json: bool, cmd: ConfigCmd) -> Result<()> {
         }
         ConfigCmd::Set { key, value, system } => {
             let f = target(system)?;
-            config::set_key(&f, &key, &value, Some(&appearance_check))?;
+            config::set_key(
+                &f,
+                &key,
+                &value,
+                &config::rot_toml_validator(Some(&appearance_check)),
+            )?;
             eprintln!("{key} set in {}", f.display());
             if key.starts_with("appearance.") {
                 eprintln!("Run `rot theme apply` to regenerate application themes.");
@@ -385,7 +390,11 @@ pub fn config(json: bool, cmd: ConfigCmd) -> Result<()> {
         }
         ConfigCmd::Reset { key, system } => {
             let f = target(system)?;
-            if config::unset_key(&f, &key)? {
+            if config::unset_key(
+                &f,
+                &key,
+                &config::rot_toml_validator(Some(&appearance_check)),
+            )? {
                 eprintln!("{key} reset to its default");
             } else {
                 eprintln!("{key} was not set in {}", f.display());

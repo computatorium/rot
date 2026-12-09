@@ -8,27 +8,51 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[lib]
+name = "rot_wm"
+path = "src/lib.rs"
+
 [[bin]]
 name = "rot-wm"
 path = "src/main.rs"
+required-features = ["compositor"]
+
+[features]
+default = ["compositor"]
+# The compositor binary and its native stack (DRM, libinput, seat, Wayland).
+# The library (wm.toml parsing and validation) needs none of it:
+# `default-features = false` gives Rot Settings just that.
+compositor = [
+    "dep:calloop",
+    "dep:clap",
+    "dep:libc",
+    "dep:rot-theme",
+    "dep:serde_json",
+    "dep:smithay",
+    "dep:tracing",
+    "dep:tracing-subscriber",
+    "dep:xcursor",
+]
 
 [dependencies]
 anyhow.workspace = true
-clap.workspace = true
-libc.workspace = true
+clap = { workspace = true, optional = true }
+libc = { workspace = true, optional = true }
 rot-core.workspace = true
 rot-layout = { workspace = true, features = ["serde"] }
 rot-sys.workspace = true
-rot-theme.workspace = true
+rot-theme = { workspace = true, optional = true }
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, optional = true }
 toml.workspace = true
-tracing = "0.1"
-tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt", "ansi", "std"] }
-xcursor = "0.3"
-calloop = { version = "0.14", features = ["signals"] }
+tracing = { version = "0.1", optional = true }
+tracing-subscriber = { version = "0.3", optional = true, default-features = false, features = ["env-filter", "fmt", "ansi", "std"] }
+xcursor = { version = "0.3", optional = true }
+xkbcommon = "0.8"
+calloop = { version = "0.14", optional = true, features = ["signals"] }
 
 [dependencies.smithay]
+optional = true
 version = "=0.7.0"
 default-features = false
 features = [

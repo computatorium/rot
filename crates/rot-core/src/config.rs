@@ -308,23 +308,37 @@ impl Live {
     }
 }
 
-/// Read-modify-write of one key in a TOML file, validated before the atomic
-/// replace. `path` is dotted (`desktop.session`); `value` is TOML syntax
-/// (`true`, `"dark"`, `10`); bare words are taken as strings.
-pub fn set_key(
-    file: &Path,
-    path: &str,
-    value: &str,
-    appearance: Option<SectionCheck<'_>>,
-) -> Result<()> {
-    let text = rot_sys::fsutil::read_opt(file)?.unwrap_or_default();
-    let mut table: Table =
-        toml::from_str(&text).with_context(|| format!("parsing {}", file.display()))?;
-    let parsed = parse_value(value);
+/// Validates the complete text of a configuration file before it replaces
+/// the old one. Each component supplies its own (the schema lives with the
+/// component); [`rot_toml_validator`] is the one for `rot.toml`.
+pub type Validator<'a> = &'a dyn Fn(&str) -> Result<(), Invalid>;
+
+/// The validator for `rot.toml`: the full schema plus the `[appearance]`
+/// check owned by rot-theme.
+pub fn rot_toml_validator<'a>(
+    appearance: Option<SectionCheck<'a>>,
+) -> impl Fn(&str) -> Result<(), Invalid> + 'a {
+    move |text| from_layers(&[(None, text)], appearance).map(|_| ())
+}
+
+fn dotted(path: &str) -> Result<Vec<&str>> {
     let keys: Vec<&str> = path.split('.').collect();
     if keys.iter().any(|k| k.is_empty()) {
         anyhow::bail!("invalid key {path:?}");
     }
+    Ok(keys)
+}
+
+/// Read-modify-write of one key in a TOML file, validated before the atomic
+/// replace: `validate` sees the whole resulting text and a refusal leaves
+/// the file untouched. `path` is dotted (`desktop.session`); `value` is TOML
+/// syntax (`true`, `"dark"`, `10`); bare words are taken as strings.
+pub fn set_key(file: &Path, path: &str, value: &str, validate: Validator<'_>) -> Result<()> {
+    let text = rot_sys::fsutil::read_opt(file)?.unwrap_or_default();
+    let mut table: Table =
+        toml::from_str(&text).with_context(|| format!("parsing {}", file.display()))?;
+    let parsed = parse_value(value);
+    let keys = dotted(path)?;
     let mut t = &mut table;
     for k in &keys[..keys.len() - 1] {
         let e = t
@@ -339,17 +353,19 @@ pub fn set_key(
         table.insert("schema".into(), Value::Integer(SCHEMA));
     }
     let out = toml::to_string(&table)?;
-    from_layers(&[(Some(file), &out)], appearance)?;
+    validate(&out)?;
     rot_sys::fsutil::atomic_write(file, out.as_bytes(), 0o644)
 }
 
-/// Remove a key from a TOML file (reset to default). Returns whether it existed.
-pub fn unset_key(file: &Path, path: &str) -> Result<bool> {
+/// Remove a key from a TOML file (reset to default), validated like
+/// [`set_key`]. Returns whether it existed.
+pub fn unset_key(file: &Path, path: &str, validate: Validator<'_>) -> Result<bool> {
     let Some(text) = rot_sys::fsutil::read_opt(file)? else {
         return Ok(false);
     };
-    let mut table: Table = toml::from_str(&text)?;
-    let keys: Vec<&str> = path.split('.').collect();
+    let mut table: Table =
+        toml::from_str(&text).with_context(|| format!("parsing {}", file.display()))?;
+    let keys = dotted(path)?;
     let mut t = &mut table;
     for k in &keys[..keys.len() - 1] {
         match t.get_mut(*k).and_then(Value::as_table_mut) {
@@ -359,7 +375,9 @@ pub fn unset_key(file: &Path, path: &str) -> Result<bool> {
     }
     let removed = t.remove(keys[keys.len() - 1]).is_some();
     if removed {
-        rot_sys::fsutil::atomic_write(file, toml::to_string(&table)?.as_bytes(), 0o644)?;
+        let out = toml::to_string(&table)?;
+        validate(&out)?;
+        rot_sys::fsutil::atomic_write(file, out.as_bytes(), 0o644)?;
     }
     Ok(removed)
 }
@@ -486,9 +504,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("rot-core-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let f = dir.join("rot.toml");
-        set_key(&f, "desktop.session", "niri", None).unwrap();
-        set_key(&f, "appearance.mode", "light", None).unwrap();
-        assert!(set_key(&f, "desktop.session", "4", None).is_err());
+        let v = rot_toml_validator(None);
+        set_key(&f, "desktop.session", "niri", &v).unwrap();
+        set_key(&f, "appearance.mode", "light", &v).unwrap();
+        assert!(set_key(&f, "desktop.session", "4", &v).is_err());
         let text = std::fs::read_to_string(&f).unwrap();
         let c = from_layers(&[(None, &text)], None).unwrap();
         assert_eq!(c.desktop.session.as_deref(), Some("niri"));
@@ -496,10 +515,47 @@ mod tests {
             get_key(&c, "appearance.mode").unwrap(),
             Some(Value::String("light".into()))
         );
-        assert!(unset_key(&f, "desktop.session").unwrap());
+        assert!(unset_key(&f, "desktop.session", &v).unwrap());
         let text = std::fs::read_to_string(&f).unwrap();
         let c = from_layers(&[(None, &text)], None).unwrap();
         assert_eq!(c.desktop.session, None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn custom_validator_refuses_and_leaves_file_unchanged() {
+        let dir = std::env::temp_dir().join(format!("rot-core-validator-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("wm.toml");
+        // A component-style validator: gaps must be 0..=10.
+        let v = |text: &str| {
+            let t: Table = toml::from_str(text).unwrap();
+            match t.get("gaps").and_then(Value::as_integer) {
+                Some(n) if !(0..=10).contains(&n) => Err(Invalid(vec![Diagnostic {
+                    file: None,
+                    key: "gaps".into(),
+                    message: "out of range".into(),
+                }])),
+                _ => Ok(()),
+            }
+        };
+        set_key(&f, "gaps", "4", &v).unwrap();
+        let before = std::fs::read_to_string(&f).unwrap();
+        assert!(before.contains("schema = 1"));
+        let e = set_key(&f, "gaps", "40", &v).unwrap_err();
+        assert!(e.to_string().contains("out of range"));
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), before);
+        // Unsetting is validated too.
+        let never = |_: &str| {
+            Err(Invalid(vec![Diagnostic {
+                file: None,
+                key: String::new(),
+                message: "no".into(),
+            }]))
+        };
+        assert!(unset_key(&f, "gaps", &never).is_err());
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), before);
+        assert!(unset_key(&f, "gaps", &v).unwrap());
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

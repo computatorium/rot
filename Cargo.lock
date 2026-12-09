@@ -3183,6 +3183,7 @@ dependencies = [
  "rot-sys",
  "rot-theme",
  "rot-ui",
+ "rot-wm",
  "serde",
  "serde_json",
  "toml",
@@ -3267,6 +3268,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "xcursor",
+ "xkbcommon",
 ]
 
 [[package]]

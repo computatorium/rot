@@ -4,9 +4,7 @@
 //! and drives the hardware, `rot-layout` decides where every window goes.
 //! See `docs/ARCHITECTURE.md` ("Compositor").
 
-mod action;
 mod backend;
-mod config;
 mod cursor;
 mod focus;
 mod handlers;
@@ -38,6 +36,8 @@ use smithay::reexports::calloop::{EventLoop, Interest, Mode, PostAction};
 use smithay::reexports::wayland_server::Display;
 use smithay::wayland::socket::ListeningSocketSource;
 use tracing::{error, info, warn};
+
+use rot_wm::{action, config};
 
 use crate::config::{Paths, Validated};
 use crate::state::Rot;
