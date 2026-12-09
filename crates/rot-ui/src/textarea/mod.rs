@@ -1,4 +1,5 @@
 mod buffer;
+mod complete;
 mod doc;
 mod input;
 mod lines;
@@ -23,6 +24,7 @@ use crate::widget::{Access, CursorShape, Cx, ImeState, Input, PaintCx, Role, Wid
 pub use doc::Highlighter;
 use doc::{Doc, map_pos};
 use lines::{Line, SynStyles};
+pub use ops::{Case, SortOpts};
 use view::{Geom, Metrics};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -133,6 +135,7 @@ pub struct TextArea {
 
     marks: Vec<(Range<usize>, Mark)>,
     notes: Vec<(usize, String, Tone)>,
+    pending: Option<(Vec<String>, Range<usize>)>,
     preedit: Option<(String, Option<(usize, usize)>)>,
 
     caret_rect: Rect,
@@ -181,6 +184,7 @@ impl TextArea {
             shaped: 0,
             marks: Vec::new(),
             notes: Vec::new(),
+            pending: None,
             preedit: None,
             caret_rect: Rect::default(),
             vbar: None,
@@ -363,6 +367,17 @@ impl TextArea {
         self.doc.borrow_mut().history.seal();
         self.reveal = Some(Reveal::Caret);
         before != (self.anchor, self.caret, self.reveal)
+    }
+
+    pub fn top_line(&self) -> usize {
+        self.top
+    }
+
+    pub fn set_top_line(&mut self, line: usize) {
+        self.sync();
+        self.top = line.min(self.line_count() - 1);
+        self.top_sub = 0.0;
+        self.reveal = None;
     }
 
     pub fn scroll_to(&mut self, byte: usize, center: bool) -> bool {

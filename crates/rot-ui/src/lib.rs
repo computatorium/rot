@@ -57,7 +57,7 @@ pub use standard::{
     KeyDef, KeyMap, MenuSpec, STANDARD_KEYS, bind_keys, load_config, standard_menu_bar,
 };
 pub use surfaces::{OutputEvent, OutputId, OutputInfo, SurfaceId};
-pub use textarea::{Highlighter, Mark, TextArea, TextAreaOptions};
+pub use textarea::{Case, Highlighter, Mark, SortOpts, TextArea, TextAreaOptions};
 pub use theme::SynRole;
 pub use theme::{Edge, Look, LookOverride, Metrics, Theme, Tone};
 pub use thumbs::{Ready as ThumbReady, Thumbs};
