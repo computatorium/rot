@@ -1,0 +1,570 @@
+//! `wm.toml`: rot-wm's own configuration component.
+//!
+//! Layers, lowest first: the compiled-in defaults (`data/wm.toml`, also
+//! installed as `/usr/share/rot/wm.toml`), `/etc/rot/wm.toml`,
+//! `~/.config/rot/wm.toml`. They merge key by key through
+//! [`rot_core::config::component_from_layers`], which also migrates old
+//! schemas and rejects unknown keys. [`Config::validate`] then turns every
+//! string (key combos, actions, layouts, modes) into typed values and
+//! reports all problems at once; the caller keeps the last good config on
+//! error.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use rot_core::config::{Component, component_from_layers};
+use rot_layout::{LayoutMode, LayoutParams, Rule};
+use serde::Deserialize;
+
+use crate::action::{Action, KeyCombo, LayoutName};
+
+/// The compiled-in default layer.
+pub const DEFAULTS: &str = include_str!("../data/wm.toml");
+
+/// Current schema of `wm.toml`.
+pub const SCHEMA: i64 = 1;
+
+const COMPONENT: Component<'static> = Component {
+    name: "wm",
+    schema: SCHEMA,
+    migrations: &[
+        // 0 → 1: files written before versioning had no `schema` key.
+        |_| {},
+    ],
+};
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    pub general: General,
+    pub input: Input,
+    #[serde(default)]
+    pub output: Vec<OutputConfig>,
+    #[serde(default)]
+    pub rule: Vec<Rule>,
+    pub bindings: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct General {
+    pub gaps_inner: f64,
+    pub gaps_outer: f64,
+    pub smart_gaps: bool,
+    pub border_width: f64,
+    pub tags: Vec<String>,
+    pub layout: LayoutName,
+    pub tag_layouts: BTreeMap<String, LayoutName>,
+    pub master_ratio: f64,
+    pub master_count: u32,
+    pub cycle_layouts: Vec<LayoutName>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Input {
+    pub keyboard: Keyboard,
+    pub pointer: Pointer,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Keyboard {
+    pub rules: String,
+    pub model: String,
+    pub layout: String,
+    pub variant: String,
+    pub options: String,
+    pub repeat_rate: i32,
+    pub repeat_delay: i32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccelProfile {
+    Adaptive,
+    Flat,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pointer {
+    pub accel_speed: f64,
+    pub accel_profile: AccelProfile,
+    pub natural_scroll: bool,
+    pub tap: bool,
+    pub left_handed: bool,
+}
+
+/// Output transform, as named in the config.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+pub enum OutputTransform {
+    #[default]
+    #[serde(rename = "normal")]
+    Normal,
+    #[serde(rename = "90")]
+    R90,
+    #[serde(rename = "180")]
+    R180,
+    #[serde(rename = "270")]
+    R270,
+    #[serde(rename = "flipped")]
+    Flipped,
+    #[serde(rename = "flipped-90")]
+    Flipped90,
+    #[serde(rename = "flipped-180")]
+    Flipped180,
+    #[serde(rename = "flipped-270")]
+    Flipped270,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OutputConfig {
+    pub name: String,
+    /// `WxH`, `WxH@Hz` or `preferred`.
+    #[serde(default)]
+    pub mode: Option<String>,
+    #[serde(default)]
+    pub scale: Option<f64>,
+    #[serde(default)]
+    pub position: Option<(i32, i32)>,
+    #[serde(default)]
+    pub transform: Option<OutputTransform>,
+}
+
+/// A requested mode.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ModeSpec {
+    pub width: u16,
+    pub height: u16,
+    /// Refresh in Hz, if given.
+    pub refresh: Option<f64>,
+}
+
+/// Parse `WxH`, `WxH@Hz` (`preferred` is `None`).
+pub fn parse_mode(s: &str) -> Result<Option<ModeSpec>, String> {
+    if s == "preferred" {
+        return Ok(None);
+    }
+    let err = || format!("mode {s:?}: expected WIDTHxHEIGHT, WIDTHxHEIGHT@HZ or \"preferred\"");
+    let (size, refresh) = match s.split_once('@') {
+        Some((a, b)) => {
+            let hz = b.trim_end_matches("Hz").parse::<f64>().map_err(|_| err())?;
+            if !(1.0..=1000.0).contains(&hz) {
+                return Err(err());
+            }
+            (a, Some(hz))
+        }
+        None => (s, None),
+    };
+    let (w, h) = size.split_once('x').ok_or_else(err)?;
+    let (width, height) = (
+        w.parse::<u16>().map_err(|_| err())?,
+        h.parse::<u16>().map_err(|_| err())?,
+    );
+    if width == 0 || height == 0 {
+        return Err(err());
+    }
+    Ok(Some(ModeSpec {
+        width,
+        height,
+        refresh,
+    }))
+}
+
+/// A validated binding.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Binding {
+    pub combo: KeyCombo,
+    pub action: Action,
+}
+
+/// The typed, validated form the compositor runs on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Validated {
+    pub raw: Config,
+    pub bindings: Vec<Binding>,
+    /// Layout per tag (index = tag).
+    pub tag_layouts: Vec<LayoutMode>,
+    pub outputs: Vec<(OutputConfig, Option<ModeSpec>)>,
+}
+
+impl Validated {
+    /// Layout params every tag starts with.
+    pub fn params(&self) -> LayoutParams {
+        let g = &self.raw.general;
+        LayoutParams {
+            master_count: g.master_count,
+            master_ratio: g.master_ratio,
+            gaps_inner: g.gaps_inner,
+            gaps_outer: g.gaps_outer,
+            smart_gaps: g.smart_gaps,
+        }
+    }
+
+    pub fn tag_count(&self) -> u8 {
+        u8::try_from(self.raw.general.tags.len()).unwrap_or(1)
+    }
+
+    pub fn output(&self, name: &str) -> Option<&(OutputConfig, Option<ModeSpec>)> {
+        self.outputs.iter().find(|(o, _)| o.name == name)
+    }
+
+    /// The compiled-in defaults (always valid; guarded by a test).
+    pub fn defaults() -> Validated {
+        from_layers(&[]).unwrap_or_else(|e| panic!("built-in wm.toml is invalid: {}", e.join("; ")))
+    }
+}
+
+impl Config {
+    /// Semantic validation; every problem is reported with its key path.
+    pub fn validate(self) -> Result<Validated, Vec<String>> {
+        let mut errs = Vec::new();
+        let g = &self.general;
+        let n = g.tags.len();
+        if !(1..=32).contains(&n) {
+            errs.push(format!("general.tags: need 1..=32 tags, got {n}"));
+        }
+        for (i, t) in g.tags.iter().enumerate() {
+            if t.trim().is_empty() {
+                errs.push(format!("general.tags[{i}]: empty tag name"));
+            }
+        }
+        for (k, v) in [("gaps_inner", g.gaps_inner), ("gaps_outer", g.gaps_outer)] {
+            if !(0.0..=256.0).contains(&v) {
+                errs.push(format!("general.{k}: must be 0..=256, got {v}"));
+            }
+        }
+        if !(0.0..=64.0).contains(&g.border_width) {
+            errs.push(format!(
+                "general.border_width: must be 0..=64, got {}",
+                g.border_width
+            ));
+        }
+        if !(0.05..=0.95).contains(&g.master_ratio) {
+            errs.push(format!(
+                "general.master_ratio: must be 0.05..=0.95, got {}",
+                g.master_ratio
+            ));
+        }
+        if g.master_count > 32 {
+            errs.push("general.master_count: must be 0..=32".into());
+        }
+        if g.cycle_layouts.is_empty() {
+            errs.push("general.cycle_layouts: must name at least one layout".into());
+        }
+        let mut tag_layouts = vec![g.layout.0; n.clamp(1, 32)];
+        for (k, l) in &g.tag_layouts {
+            match k.parse::<usize>() {
+                Ok(i) if (1..=n).contains(&i) => tag_layouts[i - 1] = l.0,
+                _ => errs.push(format!(
+                    "general.tag_layouts.{k}: not a tag number (1..={n})"
+                )),
+            }
+        }
+
+        let kb = &self.input.keyboard;
+        if !(0..=1000).contains(&kb.repeat_rate) {
+            errs.push("input.keyboard.repeat_rate: must be 0..=1000".into());
+        }
+        if !(1..=10_000).contains(&kb.repeat_delay) {
+            errs.push("input.keyboard.repeat_delay: must be 1..=10000 ms".into());
+        }
+        let p = &self.input.pointer;
+        if !(-1.0..=1.0).contains(&p.accel_speed) {
+            errs.push("input.pointer.accel_speed: must be -1.0..=1.0".into());
+        }
+
+        let mut outputs = Vec::new();
+        for (i, o) in self.output.iter().enumerate() {
+            if o.name.is_empty() {
+                errs.push(format!("output[{i}].name: empty"));
+            }
+            if self.output[..i].iter().any(|p| p.name == o.name) {
+                errs.push(format!("output[{i}].name: {:?} configured twice", o.name));
+            }
+            if let Some(s) = o.scale
+                && !(0.25..=8.0).contains(&s)
+            {
+                errs.push(format!("output[{i}].scale: must be 0.25..=8, got {s}"));
+            }
+            match o.mode.as_deref().map(parse_mode).transpose() {
+                Ok(m) => outputs.push((o.clone(), m.flatten())),
+                Err(e) => errs.push(format!("output[{i}].{e}")),
+            }
+        }
+
+        let mut bindings: Vec<Binding> = Vec::new();
+        for (k, v) in &self.bindings {
+            let combo = match k.parse::<KeyCombo>() {
+                Ok(c) => c,
+                Err(e) => {
+                    errs.push(format!("bindings: {e}"));
+                    continue;
+                }
+            };
+            let action = match v.parse::<Action>() {
+                Ok(a) => a,
+                Err(e) => {
+                    errs.push(format!("bindings.{k:?}: {e}"));
+                    continue;
+                }
+            };
+            if let Some(other) = bindings.iter().find(|b| b.combo == combo) {
+                errs.push(format!(
+                    "bindings.{k:?}: same key combination as {} (spelled differently)",
+                    other.combo
+                ));
+                continue;
+            }
+            if action != Action::None {
+                bindings.push(Binding { combo, action });
+            }
+        }
+        // A binding to a tag beyond the configured count is a mistake.
+        for b in &bindings {
+            if let Action::View(t)
+            | Action::ToggleView(t)
+            | Action::MoveToTag(t)
+            | Action::ToggleTag(t) = b.action
+                && usize::from(t) >= n
+            {
+                errs.push(format!(
+                    "bindings.\"{}\": tag {} does not exist ({n} tags configured)",
+                    b.combo,
+                    t + 1
+                ));
+            }
+        }
+
+        if errs.is_empty() {
+            Ok(Validated {
+                raw: self,
+                bindings,
+                tag_layouts,
+                outputs,
+            })
+        } else {
+            Err(errs)
+        }
+    }
+}
+
+/// Merge the defaults with `layers` (file, text; lowest priority first)
+/// and validate.
+pub fn from_layers(layers: &[(Option<&Path>, &str)]) -> Result<Validated, Vec<String>> {
+    let mut all: Vec<(Option<&Path>, &str)> = vec![(None, DEFAULTS)];
+    all.extend_from_slice(layers);
+    let cfg: Config = component_from_layers(&COMPONENT, &all)
+        .map_err(|inv| inv.0.iter().map(ToString::to_string).collect::<Vec<_>>())?;
+    cfg.validate()
+}
+
+/// Where the layers live.
+#[derive(Clone, Debug)]
+pub struct Paths {
+    pub machine: PathBuf,
+    pub user: Option<PathBuf>,
+}
+
+impl Paths {
+    /// `/etc/rot/wm.toml` and `$XDG_CONFIG_HOME/rot/wm.toml`, or an
+    /// explicit user file.
+    pub fn standard(user_override: Option<PathBuf>) -> Paths {
+        let user = user_override.or_else(|| {
+            rot_sys::fsutil::xdg_config_home()
+                .ok()
+                .map(|d| d.join("rot/wm.toml"))
+        });
+        Paths {
+            machine: PathBuf::from("/etc/rot/wm.toml"),
+            user,
+        }
+    }
+
+    /// Read every layer from disk and validate. Missing files are empty.
+    pub fn load(&self) -> Result<Validated, Vec<String>> {
+        let read = |p: &Path| -> Result<String, String> {
+            rot_sys::fsutil::read_opt(p)
+                .map(Option::unwrap_or_default)
+                .map_err(|e| format!("{}: {e:#}", p.display()))
+        };
+        let machine = read(&self.machine).map_err(|e| vec![e])?;
+        let user = match &self.user {
+            Some(p) => read(p).map_err(|e| vec![e])?,
+            None => String::new(),
+        };
+        let mut layers: Vec<(Option<&Path>, &str)> = vec![(Some(&self.machine), &machine)];
+        if let Some(p) = &self.user {
+            layers.push((Some(p), &user));
+        }
+        let v = from_layers(&layers)?;
+        check_keymap(&v.raw.input.keyboard)?;
+        Ok(v)
+    }
+}
+
+/// Compile the configured keymap once so a typo in a layout name is a
+/// config error, not a dead keyboard.
+pub fn check_keymap(kb: &Keyboard) -> Result<(), Vec<String>> {
+    use smithay::input::keyboard::xkb;
+    let ctx = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
+    let opts = (!kb.options.is_empty()).then(|| kb.options.clone());
+    match xkb::Keymap::new_from_names(
+        &ctx,
+        &kb.rules,
+        &kb.model,
+        &kb.layout,
+        &kb.variant,
+        opts,
+        xkb::KEYMAP_COMPILE_NO_FLAGS,
+    ) {
+        Some(_) => Ok(()),
+        None => Err(vec![format!(
+            "input.keyboard: xkb could not compile layout {:?} variant {:?} options {:?}",
+            kb.layout, kb.variant, kb.options
+        )]),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rot_layout::Layout;
+
+    fn load(user: &str) -> Result<Validated, Vec<String>> {
+        from_layers(&[(None, user)])
+    }
+
+    #[test]
+    fn defaults_validate_and_bind_the_documented_keys() {
+        let v = Validated::defaults();
+        assert_eq!(v.tag_count(), 9);
+        assert_eq!(v.raw.general.border_width, 2.0);
+        let find = |k: &str| {
+            let c: KeyCombo = k.parse().unwrap();
+            v.bindings
+                .iter()
+                .find(|b| b.combo == c)
+                .map(|b| b.action.clone())
+        };
+        assert_eq!(
+            find("Super+Return"),
+            Some(Action::Spawn(vec!["foot".into()]))
+        );
+        assert_eq!(find("Super+d"), Some(Action::Spawn(vec!["fuzzel".into()])));
+        assert_eq!(find("Super+Shift+q"), Some(Action::Close));
+        assert_eq!(find("Super+3"), Some(Action::View(2)));
+        assert_eq!(find("Super+Shift+9"), Some(Action::MoveToTag(8)));
+        assert_eq!(find("Super+Ctrl+1"), Some(Action::ToggleView(0)));
+        assert_eq!(find("Super+space"), Some(Action::CycleLayout));
+        assert_eq!(find("Super+Shift+space"), Some(Action::ToggleFloating));
+        assert_eq!(find("Super+Shift+c"), Some(Action::Reload));
+        assert_eq!(find("Super+Shift+e"), Some(Action::Exit));
+        assert_eq!(
+            find("Super+minus"),
+            Some(Action::ScratchpadToggle("default".into()))
+        );
+    }
+
+    #[test]
+    fn user_layer_overrides_key_by_key_and_none_unbinds() {
+        let v = load(
+            "schema = 1\n[general]\ngaps_inner = 8\ntag_layouts = { 9 = \"monocle\" }\n\
+             [bindings]\n\"Super+Return\" = \"spawn alacritty\"\n\"Super+d\" = \"none\"\n",
+        )
+        .unwrap();
+        assert_eq!(v.raw.general.gaps_inner, 8.0);
+        assert_eq!(v.raw.general.gaps_outer, 3.0);
+        assert_eq!(v.tag_layouts[8], LayoutMode::Auto(Layout::Monocle));
+        assert_eq!(
+            v.tag_layouts[0],
+            LayoutMode::Auto(Layout::MasterStack {
+                side: rot_layout::Side::Left
+            })
+        );
+        let d: KeyCombo = "Super+d".parse().unwrap();
+        assert!(v.bindings.iter().all(|b| b.combo != d));
+        let r: KeyCombo = "Super+Return".parse().unwrap();
+        assert!(
+            v.bindings
+                .iter()
+                .any(|b| b.combo == r && b.action == Action::Spawn(vec!["alacritty".into()]))
+        );
+    }
+
+    #[test]
+    fn errors_are_collected_with_paths() {
+        let e = load(
+            "[general]\nborder_width = 100\ntag_layouts = { 12 = \"grid\" }\n\
+             [bindings]\n\"Super+Hyper+x\" = \"close\"\n\"Super+x\" = \"view 0\"\n",
+        )
+        .unwrap_err();
+        let all = e.join("\n");
+        assert!(all.contains("general.border_width"), "{all}");
+        assert!(all.contains("general.tag_layouts.12"), "{all}");
+        assert!(all.contains("unknown modifier"), "{all}");
+        assert!(all.contains("bindings.\"Super+x\""), "{all}");
+    }
+
+    #[test]
+    fn unknown_keys_and_bad_values_are_rejected() {
+        assert!(load("[general]\ngap = 3\n").is_err());
+        assert!(load("[input.pointer]\naccel_profile = \"fast\"\n").is_err());
+        assert!(load("[general]\nlayout = \"spiralz\"\n").is_err());
+        assert!(load("schema = 2\n").is_err());
+        // Binding to a tag that does not exist with fewer tags.
+        let e = load("[general]\ntags = [\"a\", \"b\"]\n").unwrap_err();
+        assert!(e.iter().any(|m| m.contains("does not exist")), "{e:?}");
+    }
+
+    #[test]
+    fn duplicate_combos_spelled_differently_are_rejected() {
+        let e = load("[bindings]\n\"super+RETURN\" = \"close\"\n").unwrap_err();
+        assert!(
+            e.iter().any(|m| m.contains("same key combination")),
+            "{e:?}"
+        );
+    }
+
+    #[test]
+    fn outputs_and_rules_parse() {
+        let v = load(
+            "[[output]]\nname = \"DP-1\"\nmode = \"2560x1440@143.9\"\nscale = 1.25\n\
+             position = [0, 0]\ntransform = \"90\"\n\
+             [[rule]]\nmatch = { app_id = \"pavucontrol\" }\nactions = { floating = true, size = [800, 600] }\n",
+        )
+        .unwrap();
+        let (o, m) = v.output("DP-1").unwrap();
+        assert_eq!(o.transform, Some(OutputTransform::R90));
+        assert_eq!(
+            *m,
+            Some(ModeSpec {
+                width: 2560,
+                height: 1440,
+                refresh: Some(143.9)
+            })
+        );
+        assert_eq!(v.raw.rule.len(), 1);
+        assert_eq!(v.raw.rule[0].actions.size, Some((800.0, 600.0)));
+        assert!(load("[[output]]\nname = \"X\"\nmode = \"big\"\n").is_err());
+        assert!(load("[[output]]\nname = \"X\"\nscale = 0\n").is_err());
+    }
+
+    #[test]
+    fn modes_parse() {
+        assert_eq!(parse_mode("preferred"), Ok(None));
+        assert_eq!(
+            parse_mode("1920x1080").unwrap(),
+            Some(ModeSpec {
+                width: 1920,
+                height: 1080,
+                refresh: None
+            })
+        );
+        assert!(parse_mode("1920x").is_err());
+        assert!(parse_mode("0x1080").is_err());
+        assert!(parse_mode("1920x1080@0").is_err());
+    }
+}

@@ -4,17 +4,18 @@
 #   rot-cli       the `rot` command (no GUI dependencies)
 #   rot-data      package catalog, palettes and theme templates
 #   rot-branding  logos and artwork
+#   rot-wm        the Rot Wayland compositor and its session
 # Local builds: ci/build-packages.sh (uses `git archive`, same PKGBUILD).
 
 pkgbase=rot
-pkgname=(rot-cli rot-data rot-branding rot-defaults)
+pkgname=(rot-cli rot-data rot-branding rot-defaults rot-wm)
 pkgver=0.1.0
 pkgrel=1
 pkgdesc='Rot, an Arch Linux derivative'
 arch=(x86_64 aarch64)
 url='https://github.com/computatorium/rot'
 license=(GPL-3.0-or-later)
-makedepends=(cargo)
+makedepends=(cargo libinput seatd mesa libxkbcommon systemd-libs libdrm)
 options=(!lto !debug)
 source=("$pkgbase-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('SKIP')
@@ -28,7 +29,7 @@ prepare() {
 build() {
   cd "$pkgbase-$pkgver"
   export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
-  cargo build --frozen --release -p rot
+  cargo build --frozen --release -p rot -p rot-wm
   mkdir -p completions
   for sh in bash zsh fish; do
     target/release/rot completions "$sh" > "completions/rot.$sh"
@@ -39,7 +40,7 @@ build() {
 check() {
   cd "$pkgbase-$pkgver"
   export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
-  cargo test --frozen --release -p rot-core -p rot-theme
+  cargo test --frozen --release -p rot-core -p rot-theme -p rot-wm
   ROT_DATA_DIR="$PWD/target/checkdata" target/release/rot catalog check arch/catalog.toml
 }
 
@@ -88,4 +89,18 @@ package_rot-defaults() {
   cd "$pkgbase-$pkgver"
   install -d "$pkgdir/usr/share/rot/xdg"
   cp -r --no-preserve=ownership arch/defaults/xdg/. "$pkgdir/usr/share/rot/xdg/"
+}
+
+package_rot-wm() {
+  pkgdesc='Rot tiling Wayland compositor'
+  depends=(gcc-libs glibc libinput seatd mesa libxkbcommon systemd-libs libdrm rot-data)
+  optdepends=('wayland: rot-wm --nested (development window on another session)'
+              'foot: terminal of the default Super+Return binding'
+              'fuzzel: launcher of the default Super+d binding'
+              'swaylock: screen locking (ext-session-lock-v1)'
+              'xdg-desktop-portal-wlr: screenshots and screencasts for portal clients')
+  cd "$pkgbase-$pkgver"
+  install -Dm755 target/release/rot-wm -t "$pkgdir/usr/bin"
+  install -Dm644 apps/rot-wm/data/wm.toml -t "$pkgdir/usr/share/rot"
+  install -Dm644 apps/rot-wm/data/rot.desktop -t "$pkgdir/usr/share/wayland-sessions"
 }

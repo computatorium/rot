@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Rot
+Comment=Rot's tiling Wayland compositor
+Exec=rot-wm
+Type=Application
+DesktopNames=rot

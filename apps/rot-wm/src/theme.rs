@@ -1,0 +1,113 @@
+//! Border and background colours from Rot's design tokens.
+//!
+//! Appearance comes from `rot.toml [appearance]` (palette, mode, accent),
+//! resolved with `rot_theme::Tokens::resolve_auto`. Palettes are read from
+//! `$ROT_DATA_DIR/themes` (default `/usr/share/rot/themes`); the built-in
+//! `rot` palette is compiled in so the session always has colours.
+
+use std::path::PathBuf;
+
+use anyhow::{Context, Result};
+use rot_theme::{Overrides, Palette, Rgba, Schemes, Tokens};
+use serde::Deserialize;
+
+const BUILTIN_PALETTE: &str = include_str!("../../../themes/palettes/rot.toml");
+
+/// Linear-alpha RGBA in 0..=1, as the renderer wants it.
+pub type Color = [f32; 4];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Colors {
+    pub background: Color,
+    pub focused: Color,
+    pub unfocused: Color,
+    pub urgent: Color,
+    pub bevel_light: Color,
+    pub bevel_dark: Color,
+}
+
+fn c(x: Rgba) -> Color {
+    [
+        f32::from(x.r) / 255.0,
+        f32::from(x.g) / 255.0,
+        f32::from(x.b) / 255.0,
+        f32::from(x.a) / 255.0,
+    ]
+}
+
+impl Colors {
+    pub fn from_tokens(t: &Tokens) -> Colors {
+        let r = &t.colors;
+        Colors {
+            background: c(r.background),
+            focused: c(r.focused),
+            unfocused: c(r.unfocused),
+            urgent: c(r.urgent),
+            bevel_light: c(r.bevel_light),
+            bevel_dark: c(r.bevel_dark),
+        }
+    }
+
+    /// The built-in palette, dark.
+    pub fn builtin() -> Colors {
+        let p = Palette::from_toml(BUILTIN_PALETTE).expect("built-in palette parses");
+        let t = Tokens::resolve_auto(&p, true, &Overrides::default())
+            .expect("built-in palette resolves");
+        Colors::from_tokens(&t)
+    }
+}
+
+fn data_dir() -> PathBuf {
+    std::env::var_os("ROT_DATA_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/usr/share/rot"))
+}
+
+fn appearance_check(t: &toml::Table) -> Vec<(String, String)> {
+    match Overrides::deserialize(toml::Value::Table(t.clone())) {
+        Ok(_) => vec![],
+        Err(e) => vec![("*".to_string(), e.message().to_string())],
+    }
+}
+
+fn find_palette(id: &str) -> Result<Palette> {
+    let themes = data_dir().join("themes");
+    if let Ok(own) = Palette::load_dir(&themes.join("palettes"))
+        && let Some(p) = own.into_iter().find(|p| p.id == id)
+    {
+        return Ok(p);
+    }
+    if id == "rot" {
+        return Ok(Palette::from_toml(BUILTIN_PALETTE)?);
+    }
+    let schemes = Schemes::load(&themes.join("schemes.json"))?;
+    let s = schemes
+        .get(id)
+        .with_context(|| format!("no palette or scheme named {id:?}"))?;
+    Ok(Palette::from_base16(s)?)
+}
+
+/// Resolve the user's appearance settings. The caller keeps the previous
+/// colours on error.
+pub fn load() -> Result<Colors> {
+    let cfg = rot_core::config::load(Some(&appearance_check))?;
+    let o = Overrides::deserialize(toml::Value::Table(cfg.appearance)).context("[appearance]")?;
+    let p = find_palette(o.palette.as_deref().unwrap_or("rot"))?;
+    // `auto` follows the desktop preference once one is published; until
+    // then Rot is dark (same rule as `rot theme`).
+    let t = Tokens::resolve_auto(&p, true, &o)?;
+    Ok(Colors::from_tokens(&t))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builtin_palette_gives_opaque_distinct_border_colours() {
+        let c = Colors::builtin();
+        assert_eq!(c.background[3], 1.0);
+        assert_ne!(c.focused, c.unfocused);
+        assert_ne!(c.bevel_light, c.bevel_dark);
+    }
+}
