@@ -459,7 +459,25 @@ bar per output; popups, tooltips and dialogs work on every surface (layer
 surfaces included) and their events reach the opening surface. `TextInput::password()` is a masked field (one bullet per grapheme; no copy, cut, primary selection or IME; role PasswordInput with no value; old text overwritten). `Ui::close_dialog(id)` / `Host::close_dialog(surface, id)` let the app end a dialog it opened, without a result. `Host::wire()` / `App::wire` give a `Wire` (GlobalList, QueueHandle, `set_extra`) to bind further protocols on rot-ui's connection: the object user data implements sctk `Dispatch2<_, WlState>` and reaches the app's `Rc` state with `WlState::extra`; results go to the app as `Message`s (rot-shell: ext-workspace and foreign-toplevel; rot-settings: wlr-output-management). The surface
 and output bookkeeping is pure (`surfaces.rs`, unit-tested). `watch` follows `rot.toml` and the palette directories with
 inotify on the loop: a valid change calls `Ui::set_tokens` everywhere, an
-invalid one keeps the last good theme and logs one line. The remaining
+invalid one keeps the last good theme and logs one line. Feedback, command and navigation widgets (`progress.rs`, `meter.rs`,
+`chart.rs`, `status.rs`, `search.rs`, `toolbar.rs`, `breadcrumbs.rs`):
+`Progress` (determinate `set_value`, indeterminate sweep advanced by the
+driver with `tick(dt)`/`set_phase` — no timers in widgets — static stripes
+with `appearance.motion = false`, optional label inverted over the bar),
+`LevelMeter` (0..1 with warning/urgent `Tone` levels, optional label and
+value text, sub-0.2 % noise ignored), `Sparkline` and `LineChart` (fixed
+ring buffers, newest at the right, fixed or auto range, 1 px lines through
+pixel centres, horizontal grid lines, optional range labels), `StatusBar`
+(toned transient message, `clear_message_if`, keyed permanent fields,
+progress slot with Cancel = `Event::Clicked(status_bar)`), `SearchField`
+(a `TextInput` with a × button; Esc clears, then passes; Up/Down reach the
+app as `Event::Key`), `Toolbar` (app-supplied `ToolItem`s: command, label,
+icon name, tooltip, toggle, enabled, separators; `Event::Command`; items
+that do not fit go into a "»" `MenuPanel`; per-item tooltips through
+`Widget::tooltip`; icons draw once an icon resolver exists, the label is
+the fallback), `Breadcrumbs` (flat segment buttons, leading segments elided
+into a "…" menu, `Event::SelectionChanged(id, index)`). Looks: `Theme::meter`,
+`toolbar`, `status`. The remaining
 component families are gaps below, each marked where it plugs in
 (`widgets/mod.rs`, `dialog.rs`). The platform layer is the module tree
 `wayland/` (`mod.rs` loop and `State`, `app.rs`, `spec.rs`, `win.rs`,
@@ -716,12 +734,12 @@ at least one marker (checked by `ci/rot-dev.py check-gaps`).
 | wm-image-copy-capture | rot-wm | ext-image-copy-capture-v1 / ext-image-capture-source-v1 are not offered (wlr-screencopy is) |
 | wm-gamma-control | rot-wm | wlr-gamma-control (gammastep, wlsunset) is not offered |
 | ui-menus | rot-ui | searchable command palette, menu/split buttons (menu bar, menus, submenus, context menus are built) |
-| ui-toolbars | rot-ui | configurable toolbar, status bar, toggle/icon buttons (needs icon loading) |
-| ui-containers | rot-ui | tabs, stack/pages, split pane, docking, group box, expander |
+| ui-toolbars | rot-ui | stand-alone toggle and icon buttons; keyboard navigation inside a toolbar (pointer-only; its commands have shortcuts). `Toolbar` and `StatusBar` are built |
+| ui-containers | rot-ui | split pane, docking, group box, expander (`Tabs` and `SidebarStack` page stacks are built) |
 | ui-dialogs | rot-ui | no portal-backed file/colour/font pickers |
-| ui-inputs | rot-ui | stand-alone search field, range (two-thumb slider), date/time, colour, font and file pickers (portal), key-binding capture |
-| ui-data-views | rot-ui | breadcrumbs and drag-reordering of columns (`Table` and `Tree` are built, with in-place cell editing) |
-| ui-feedback | rot-ui | progress, level meters, sparklines/charts, notifications, banners, empty/error states |
+| ui-inputs | rot-ui | range (two-thumb slider), date/time, colour, font and file pickers (portal), key-binding capture (`SearchField` is built) |
+| ui-data-views | rot-ui | drag-reordering of columns (`Table`, `Tree`, `IconGrid` and `Breadcrumbs` are built, with in-place cell editing) |
+| ui-feedback | rot-ui | notifications, banners, empty/error states (progress, level meters, sparklines and line charts are built) |
 | ui-rich-text | rot-ui | multi-line editor, find/replace, rich text view, code editor, image view, custom canvas |
 | ui-dnd | rot-ui | drag and drop as source or target |
 | ui-accessibility | rot-ui | text fields export value only (no AT-SPI Text caret/selection), list rows and table rows/cells only while visible (counts and real indices are exported; no select/expand/sort/scroll actions on tables), no announcements, full-tree updates; only the main window is exported (not popups, tooltips or dialogs) |
@@ -737,10 +755,10 @@ at least one marker (checked by `ci/rot-dev.py check-gaps`).
 | explorer-views | rot-explorer / rot-ui | Icon and grid views, thumbnails and icons next to names (need rot-ui's icon grid, icon and image loading); the folder is a details table only |
 | explorer-archives | rot-explorer | Browsing, extracting and creating archives |
 | explorer-storage | rot-explorer / rot-storage | Disk usage view and partitions view |
-| explorer-panes | rot-explorer / rot-ui | Tabs and split or dual pane (need rot-ui containers, `ui-containers`) |
+| explorer-panes | rot-explorer / rot-ui | Tabs and split or dual pane (rot-ui has `Tabs`; split pane is `ui-containers`) |
 | explorer-search | rot-explorer | Search by name and content in the folder tree, filter as you type |
 | explorer-mounting | rot-explorer | Mount, unmount and eject of unmounted or removable devices (udisks2); only filesystems that are already mounted are listed |
-| monitor-history | rot-monitor / rot-ui | Resources shows current values in level meters only; history sparklines and charts need rot-ui's `ui-feedback` charts |
+| monitor-history | rot-monitor | Resources shows current values in its own level meters only: it keeps no history and does not use rot-ui's `LevelMeter`, `Sparkline` and `LineChart` yet |
 | monitor-gpu-fdinfo | rot-monitor | GPU busy % only where the kernel exposes `gpu_busy_percent` (amdgpu); i915, xe, nouveau and NVIDIA need DRM fdinfo of every client |
 | ui-selection-all | rot-ui | Table select-all stores one key per row; represent it as an inverted set for very large models |
 | software-flatpak | rot-software | Flatpak applications (list, install, update through the `flatpak` CLI and portals) are not offered; pacman and AUR only |

@@ -97,12 +97,14 @@ pub use widget::{
     Request, Role, RowAccess, SurfaceRequest, TableAccess, Widget, WidgetId,
 };
 pub use widgets::{
-    Button, Cell, Checkbox, Column, ComboBox, ContextMenu, Expand, Icon, IconGrid, ItemKind, Label,
-    List, ListRow, Menu, MenuBar, MenuItem, MenuNav, MenuPanel, NavKey, NavOut, RadioGroup,
-    SEARCH_THRESHOLD, ScrollBar, Selection, Separator, SidebarStack, Slider, SortDir, SpinBox,
-    SpinModel, Switch, Table, TableModel, Tabs, TextInput, TooltipPanel, Tree, TreeCells, TreeData,
-    TreeNode, elided_layout, filter_items, frac_at, max_row_offset, next_sort, offset_for_row,
-    resize_width, snap_to_step, split_mnemonic, thumb_pos, visible_rows,
+    Breadcrumbs, Button, Cell, Checkbox, Column, ComboBox, ContextMenu, Expand, Icon, IconGrid,
+    ItemKind, Label, LevelMeter, LineChart, List, ListRow, Menu, MenuBar, MenuItem, MenuNav,
+    MenuPanel, NavKey, NavOut, PROGRESS_CYCLE, Progress, ProgressState, RadioGroup,
+    SEARCH_THRESHOLD, ScrollBar, SearchField, Selection, Separator, SidebarStack, Slider, SortDir,
+    Sparkline, SpinBox, SpinModel, StatusBar, Switch, Table, TableModel, Tabs, TextInput, ToolItem,
+    Toolbar, TooltipPanel, Tree, TreeCells, TreeData, TreeNode, elided_layout, fill_px,
+    filter_items, frac_at, max_row_offset, next_sort, offset_for_row, resize_width, snap_to_step,
+    split_mnemonic, thumb_pos, visible_rows,
 };
 
 #[cfg(test)]
@@ -113,3 +115,5 @@ mod core_tests;
 mod table_ui_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod widget_tests;

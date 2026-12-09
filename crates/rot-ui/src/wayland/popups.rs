@@ -363,11 +363,11 @@ impl State {
             })
         };
         match want {
-            Some((win, widget, ..))
+            Some((win, widget, ref text, _))
                 if self
                     .tip
                     .as_ref()
-                    .is_some_and(|t| t.win == win && t.widget == widget) => {}
+                    .is_some_and(|t| t.win == win && t.widget == widget && t.text == *text) => {}
             Some((win, widget, text, anchor)) => {
                 self.hide_tooltip();
                 let ms = self

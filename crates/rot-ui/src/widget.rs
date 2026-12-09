@@ -383,6 +383,19 @@ pub enum Role {
     /// Tabs or a sidebar of pages (items = the titles).
     TabList,
     Image,
+    /// Determinate or indeterminate progress (value = percent text).
+    ProgressIndicator,
+    /// A level in a known range (level meters).
+    Meter,
+    /// A picture of data (sparklines, charts); value = a text summary.
+    Figure,
+    /// Status bar.
+    Status,
+    /// Toolbar; its `items` are its buttons.
+    Toolbar,
+    SearchInput,
+    /// Breadcrumbs; its `items` are the segment buttons.
+    Navigation,
 }
 
 /// A widget's self-description for assistive technology.
@@ -393,8 +406,9 @@ pub struct Access {
     pub value: Option<String>,
     pub toggled: Option<bool>,
     pub disabled: bool,
-    /// Accessible children that are not widgets (list rows): label,
-    /// selected, bounds (logical, window coordinates).
+    /// Accessible children that are not widgets (list rows; toolbar and
+    /// breadcrumb buttons): label, selected (checked for buttons), bounds
+    /// (logical, window coordinates).
     pub items: Vec<(String, bool, Bounds)>,
     /// Tables and trees: counts, header and the visible rows.
     pub table: Option<Box<TableAccess>>,
@@ -685,6 +699,13 @@ pub trait Widget: Any {
 
     fn access(&self) -> Access {
         Access::default()
+    }
+
+    /// The tooltip of the part under the pointer (toolbar buttons) and
+    /// that part's bounds (logical, window coordinates); used when the node
+    /// has no [`crate::Ui::set_tooltip`] text.
+    fn tooltip(&self) -> Option<(String, Bounds)> {
+        None
     }
 
     /// Text widgets: state for the input method.

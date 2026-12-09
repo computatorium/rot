@@ -827,7 +827,11 @@ impl Ui {
     pub fn tooltip_target(&self) -> Option<(WidgetId, String, Bounds)> {
         let h = self.hover?;
         let n = self.node(h)?;
-        Some((h, n.tooltip.clone()?, n.bounds))
+        if let Some(t) = &n.tooltip {
+            return Some((h, t.clone(), n.bounds));
+        }
+        let (t, b) = n.widget.tooltip()?;
+        Some((h, t, b))
     }
 
     pub fn hovered(&self) -> Option<WidgetId> {

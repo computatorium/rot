@@ -134,6 +134,13 @@ fn build(ui: &mut Ui, title: &str) -> TreeUpdate {
             Role::Table => AkRole::Table,
             Role::TabList => AkRole::TabList,
             Role::Image => AkRole::Image,
+            Role::ProgressIndicator => AkRole::ProgressIndicator,
+            Role::Meter => AkRole::Meter,
+            Role::Figure => AkRole::Figure,
+            Role::Status => AkRole::Status,
+            Role::Toolbar => AkRole::Toolbar,
+            Role::SearchInput => AkRole::SearchInput,
+            Role::Navigation => AkRole::Navigation,
         };
         let mut node = Node::new(role);
         let b = n.bounds;
@@ -167,13 +174,31 @@ fn build(ui: &mut Ui, title: &str) -> TreeUpdate {
         for (label, selected, rb) in &a.items {
             let id = NodeId(row);
             row += 1;
-            let mut item = Node::new(AkRole::ListBoxOption);
+            // Toolbar, breadcrumb and status bar items are buttons with their own
+            // horizontal extent; list rows span the list.
+            let buttons = matches!(a.role, Role::Toolbar | Role::Navigation | Role::Status);
+            let mut item = Node::new(if buttons {
+                AkRole::Button
+            } else {
+                AkRole::ListBoxOption
+            });
             item.set_label(label.clone());
-            item.set_selected(*selected);
+            if buttons {
+                if *selected {
+                    item.set_toggled(Toggled::True);
+                }
+            } else {
+                item.set_selected(*selected);
+            }
+            let (x0, x1) = if buttons {
+                (rb.x0, rb.x1)
+            } else {
+                (b.x0, b.x1)
+            };
             item.set_bounds(Rect {
-                x0: f64::from(b.x0) * scale,
+                x0: f64::from(x0) * scale,
                 y0: f64::from(rb.y0) * scale,
-                x1: f64::from(b.x1) * scale,
+                x1: f64::from(x1) * scale,
                 y1: f64::from(rb.y1) * scale,
             });
             node.push_child(id);

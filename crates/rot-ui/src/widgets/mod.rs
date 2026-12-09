@@ -7,23 +7,24 @@
 //!
 //! ROT-GAP(ui-menus): searchable command palette, menu/split buttons — the
 //! menu model and `MenuPanel` popups they would reuse exist.
-//! ROT-GAP(ui-toolbars): toolbar (configurable), status bar, toggle/icon
-//! buttons — need icon loading (SVG/PNG via tiny-skia) first.
-//! ROT-GAP(ui-containers): tabs, stack/pages, split pane, docking, group
-//! box, expander — layout exists (flex/grid/scroll); the interactive
-//! containers do not.
-//! ROT-GAP(ui-inputs): search field, range (two-thumb slider), date/time,
-//! colour, font and file pickers (portal), key-binding capture.
-//! ROT-GAP(ui-data-views): breadcrumbs, column drag-reordering
-//! (the virtualized `Table` and `Tree` are built).
-//! ROT-GAP(ui-feedback): progress (determinate/indeterminate), level
-//! meters, sparklines/charts, notifications, inline banners, empty/error
-//! states.
+//! ROT-GAP(ui-toolbars): stand-alone toggle and icon buttons; keyboard
+//! navigation inside a `Toolbar` (it is pointer-only; its commands have
+//! shortcuts). `Toolbar` and `StatusBar` are built.
+//! ROT-GAP(ui-containers): split pane, docking, group box, expander
+//! (`Tabs` and `SidebarStack` page stacks are built).
+//! ROT-GAP(ui-inputs): range (two-thumb slider), date/time, colour, font
+//! and file pickers (portal), key-binding capture (`SearchField` is built).
+//! ROT-GAP(ui-data-views): column drag-reordering (`Table`, `Tree`,
+//! `IconGrid` and `Breadcrumbs` are built, with in-place cell editing).
+//! ROT-GAP(ui-feedback): notifications, inline banners, empty/error states
+//! (`Progress`, `LevelMeter`, `Sparkline`, `LineChart` are built).
 //! ROT-GAP(ui-rich-text): multi-line editor (undo/redo, find/replace), rich
 //! text view, code editor, image view, custom canvas — `TextEdit` and
 //! rot-text's wrapping/line motions are the base.
 
+mod breadcrumbs;
 mod button;
+mod chart;
 mod checkbox;
 mod combo;
 mod icon;
@@ -31,21 +32,28 @@ mod icon_grid;
 mod label;
 mod list;
 mod menu;
+mod meter;
+mod progress;
 mod radio;
 mod scrollbar;
+mod search;
 mod separator;
 mod slider;
 mod spinbox;
 mod stack;
+mod status;
 mod switch;
 mod table;
 #[cfg(test)]
 mod table_tests;
 mod text_input;
+mod toolbar;
 mod tooltip;
 mod tree;
 
+pub use breadcrumbs::Breadcrumbs;
 pub use button::Button;
+pub use chart::{LineChart, Sparkline};
 pub use checkbox::Checkbox;
 pub use combo::{ComboBox, SEARCH_THRESHOLD, filter_items};
 pub use icon::Icon;
@@ -57,18 +65,23 @@ pub use menu::{
     ContextMenu, ItemKind, Menu, MenuBar, MenuItem, MenuNav, MenuPanel, NavKey, NavOut,
     split_mnemonic,
 };
+pub use meter::LevelMeter;
+pub use progress::{PROGRESS_CYCLE, Progress};
 pub use radio::RadioGroup;
 pub use scrollbar::ScrollBar;
+pub use search::SearchField;
 pub use separator::Separator;
 pub use slider::{Slider, frac_at, snap_to_step, thumb_pos};
 pub use spinbox::{SpinBox, SpinModel};
 pub use stack::{SidebarStack, Tabs};
+pub use status::{ProgressState, StatusBar};
 pub use switch::Switch;
 pub use table::{
     Cell, Column, Expand, Selection, SortDir, Table, TableModel, elided_layout, max_row_offset,
     next_sort, offset_for_row, resize_width, visible_rows,
 };
 pub use text_input::TextInput;
+pub use toolbar::{ToolItem, Toolbar};
 pub use tooltip::TooltipPanel;
 pub(crate) use tooltip::tooltip_popup;
 pub use tree::{Tree, TreeCells, TreeData, TreeNode};
@@ -130,4 +143,82 @@ pub(crate) fn control_frame_ring(
         return inner.inset(fw);
     }
     inner
+}
+
+/// How many of `inner` pixels a fraction fills: whole pixels, clamped.
+pub fn fill_px(frac: f32, inner: i32) -> i32 {
+    let f = if frac.is_finite() { frac } else { 0.0 };
+    ((f.clamp(0.0, 1.0) * inner as f32).round() as i32).clamp(0, inner.max(0))
+}
+
+/// A fraction made safe: non-finite becomes 0, the rest is clamped to 0..1.
+pub(crate) fn clamp01(v: f32) -> f32 {
+    if v.is_finite() {
+        v.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+/// Trough of meters, progress bars and charts: `bg` and the look's edge
+/// (a 1 px border by default). Returns the inside.
+pub(crate) fn trough(cx: &mut crate::PaintCx<'_, '_>, look: &crate::Look, px: PxRect) -> PxRect {
+    if let Some(bg) = look.bg {
+        cx.painter.fill(px, bg);
+    }
+    control_frame_ring(cx, look, px, false, false)
+}
+
+/// A bar of `w` px from the left of `inner` in `fill`, with `text` centred
+/// over the whole inside: `fg` over the trough, `on_fill` over the bar
+/// (inversion). Shared by progress bars and level meters.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn bar_with_text(
+    cx: &mut crate::PaintCx<'_, '_>,
+    inner: PxRect,
+    bar: PxRect,
+    fill: rot_theme::Rgba,
+    text: Option<&TextLayout>,
+    fg: rot_theme::Rgba,
+    on_fill: rot_theme::Rgba,
+) {
+    cx.painter.fill(bar.intersect(&inner), fill);
+    let Some(l) = text else { return };
+    let tw = (l.width() * cx.scale).round() as i32;
+    let (x, y) = text_origin(inner, ((inner.w() - tw) / 2).max(0), l, cx.scale);
+    let clip = cx.painter.clip();
+    cx.painter.set_clip(clip.intersect(&inner));
+    cx.painter.text(cx.text, l, x, y, fg);
+    let on = clip.intersect(&bar).intersect(&inner);
+    if !on.is_empty() {
+        cx.painter.set_clip(on);
+        cx.painter.text(cx.text, l, x, y, on_fill);
+    }
+    cx.painter.set_clip(clip);
+}
+
+/// A cached single-line text layout, rebuilt when the text or scale
+/// changes (theme changes call `invalidate`, which clears it).
+#[derive(Default)]
+pub(crate) struct TextCache(Option<(String, TextLayout)>);
+
+impl TextCache {
+    pub(crate) fn get(
+        &mut self,
+        ts: &mut rot_text::TextSystem,
+        theme: &crate::Theme,
+        look: &crate::Look,
+        text: &str,
+        scale: f32,
+    ) -> &TextLayout {
+        let stale = !matches!(&self.0, Some((t, l)) if t == text && l.scale() == scale);
+        if stale {
+            let l = ts.layout(text, &theme.text_style(look), None, scale);
+            self.0 = Some((text.to_string(), l));
+        }
+        &self.0.as_ref().expect("just built").1
+    }
+    pub(crate) fn clear(&mut self) {
+        self.0 = None;
+    }
 }

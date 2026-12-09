@@ -30,6 +30,9 @@ pub struct TextInput {
     /// Text origin from the last paint (logical, window coordinates).
     origin: (f32, f32),
     caret_rect: Rect,
+    /// Logical px at the right kept free of text (a search field's clear
+    /// button).
+    pub(crate) reserve_right: f32,
 }
 
 impl TextInput {
@@ -45,6 +48,7 @@ impl TextInput {
             ph_layout: None,
             origin: (0.0, 0.0),
             caret_rect: Rect::default(),
+            reserve_right: 0.0,
         }
     }
 
@@ -352,7 +356,7 @@ impl Widget for TextInput {
         self.ensure_layout(cx.text, cx.theme, &look, cx.scale);
         let s = cx.scale;
         let pad = look.pad_x;
-        let inner_w = (cx.bounds.w() - 2.0 * pad).max(0.0);
+        let inner_w = (cx.bounds.w() - 2.0 * pad - self.reserve_right).max(0.0);
         let l = self.layout.as_ref().expect("laid out");
         // Keep the caret visible.
         let disp_caret = self.edit.caret()
@@ -376,7 +380,9 @@ impl Widget for TextInput {
         self.origin = (ox, oy);
         let (pxo, pyo) = ((ox * s).round(), (oy * s).round());
         let clip = cx.painter.clip();
-        let text_clip = clip.intersect(&inner_px);
+        let mut text_px = inner_px;
+        text_px.x1 -= crate::geom::px(self.reserve_right, s);
+        let text_clip = clip.intersect(&text_px);
         cx.painter.set_clip(text_clip);
         if self.edit.text().is_empty() && self.preedit.is_none() {
             let ph = self.ph_layout.as_ref().expect("laid out");
