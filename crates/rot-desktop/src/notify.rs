@@ -20,7 +20,16 @@ pub fn send(app: &str, summary: &str, body: &str) -> Result<u32> {
                 "/org/freedesktop/Notifications",
                 Some("org.freedesktop.Notifications"),
                 "Notify",
-                &(app, 0u32, "", summary, body, Vec::<&str>::new(), hints, -1i32),
+                &(
+                    app,
+                    0u32,
+                    "",
+                    summary,
+                    body,
+                    Vec::<&str>::new(),
+                    hints,
+                    -1i32,
+                ),
             )
             .await
             .context("sending the notification")?;

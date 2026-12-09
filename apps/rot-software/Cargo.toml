@@ -20,6 +20,7 @@ accessibility = ["rot-ui/accessibility"]
 [dependencies]
 anyhow.workspace = true
 rot-core.workspace = true
+rot-desktop = { path = "../../crates/rot-desktop" }
 rot-sys.workspace = true
 rot-ui = { path = "../../crates/rot-ui", default-features = false }
 serde.workspace = true

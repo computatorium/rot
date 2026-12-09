@@ -208,7 +208,11 @@ fn run(args: Args) -> Result<i32> {
     // launcher has no status bar, so as a notification).
     let (cfg, problem) = rot_ui::load_config(config::load, None);
     if let Some(p) = problem {
-        rot_desktop::notify::problem("rot-launch", "launch.toml is invalid; using the defaults", &p);
+        rot_desktop::notify::problem(
+            "rot-launch",
+            "launch.toml is invalid; using the defaults",
+            &p,
+        );
     }
     let rows = args.rows.unwrap_or(cfg.launcher.rows);
     let hist_path = history::path().ok();

@@ -196,6 +196,7 @@ package_rot-software() {
   cd "$pkgbase-$pkgver"
   install -Dm755 target/release/rot-software -t "$pkgdir/usr/bin"
   install -Dm644 apps/rot-software/data/org.rot.Software.desktop -t "$pkgdir/usr/share/applications"
+  install -Dm644 apps/rot-software/data/software.toml -t "$pkgdir/usr/share/rot"
 }
 
 package_rot-explorer() {

@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
+use crate::dialog::{ButtonRole, DialogBody, DialogButton, DialogSpec};
 use crate::shortcut::Scope;
 use crate::ui::Ui;
 use crate::widgets::{Menu, MenuBar, MenuItem};
@@ -130,6 +131,26 @@ pub fn load_config<C: Default>(
         Ok(c) => (c, None),
         Err(e) => (last.unwrap_or_default(), Some(format!("{e:#}"))),
     }
+}
+
+/// Help › Help: the application's usage text (keys, files) in a modeless
+/// dialog with one Close button.
+pub fn help_dialog(app: &str, text: &str) -> DialogSpec {
+    DialogSpec::new(format!("{app} help"), DialogBody::Text(text.to_string()))
+        .width(560.0)
+        .modal(false)
+        .button(DialogButton::new(0, "Close", ButtonRole::Cancel))
+}
+
+/// Help › About: name, version and one sentence.
+pub fn about_dialog(name: &str, version: &str, what: &str) -> DialogSpec {
+    DialogSpec::new(
+        format!("About {name}"),
+        DialogBody::Text(format!(
+            "{name} {version}\n\n{what}\n\nPart of Rot. Configuration lives in ~/.config/rot/."
+        )),
+    )
+    .button(DialogButton::new(0, "Close", ButtonRole::Cancel))
 }
 
 /// What an app puts into the standard menu bar. Every list may be empty.
