@@ -47,7 +47,7 @@ build() {
 check() {
   cd "$pkgbase-$pkgver"
   export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
-  cargo test --frozen --release -p rot-core -p rot-theme -p rot-wm -p rot-layout -p rot-storage -p rot-install \
+  cargo test --frozen --release -p rot-sys -p rot-core -p rot -p rot-theme -p rot-wm -p rot-layout -p rot-storage -p rot-install \
     -p rot-text -p rot-ui -p rot-desktop -p rot-launch -p rot-settings -p rot-monitor -p rot-software -p rot-explorer -p rot-shell
   ROT_DATA_DIR="$PWD/target/checkdata" target/release/rot catalog check arch/catalog.toml
 }
@@ -55,7 +55,11 @@ check() {
 package_rot-cli() {
   pkgdesc='Rot system management command'
   depends=(gcc-libs glibc pacman pacman-contrib fakeroot sudo curl rot-data)
-  optdepends=('paru: AUR packages in groups and profiles')
+  optdepends=('paru: AUR packages in groups and profiles'
+              'snapper: rot snapshot'
+              'restic: rot backup'
+              'smartmontools: disk health in rot doctor (as root)'
+              'fwupd: firmware updates in rot doctor')
   cd "$pkgbase-$pkgver"
   install -Dm755 target/release/rot -t "$pkgdir/usr/bin"
   install -Dm644 rot.1 -t "$pkgdir/usr/share/man/man1"
@@ -65,6 +69,8 @@ package_rot-cli() {
   # Opt-in: systemctl enable --now rot-update-check.timer (the installer asks).
   install -Dm644 arch/systemd/rot-update-check.{service,timer} -t "$pkgdir/usr/lib/systemd/system"
   install -Dm644 arch/systemd/rot.sysusers "$pkgdir/usr/lib/sysusers.d/rot.conf"
+  # Opt-in per user: rot backup enable.
+  install -Dm644 arch/systemd/rot-backup.{service,timer} -t "$pkgdir/usr/lib/systemd/user"
 }
 
 package_rot-data() {

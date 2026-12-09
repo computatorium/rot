@@ -24,6 +24,8 @@ pub struct Config {
     /// validates this table.
     pub appearance: Table,
     pub desktop: DesktopConfig,
+    /// User data backups (`rot backup`).
+    pub backup: crate::backup::BackupConfig,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
@@ -166,7 +168,16 @@ pub fn from_layers(
             message: e.message().to_string(),
         }])
     })?;
-    let mut diags = Vec::new();
+    let mut diags: Vec<Diagnostic> = cfg
+        .backup
+        .problems()
+        .into_iter()
+        .map(|(k, m)| Diagnostic {
+            file: None,
+            key: format!("backup.{k}"),
+            message: m,
+        })
+        .collect();
     if let Some(check) = appearance {
         for (k, m) in check(&cfg.appearance) {
             diags.push(Diagnostic {
@@ -439,6 +450,17 @@ mod tests {
         assert!(load(&["bogus = 1"]).is_err());
         let e = load(&["schema = 99"]).unwrap_err();
         assert!(e.to_string().contains("newer Rot"));
+    }
+
+    #[test]
+    fn backup_section_is_validated() {
+        let c = load(&["[backup]\nrepository = \"/mnt/b\"\nkeep_daily = 3"]).unwrap();
+        assert_eq!(c.backup.repository.as_deref(), Some("/mnt/b"));
+        assert_eq!(c.backup.keep_daily, 3);
+        assert_eq!(c.backup.keep_weekly, 4);
+        let e = load(&["[backup]\npaths = []"]).unwrap_err();
+        assert_eq!(e.0[0].key, "backup.paths");
+        assert!(load(&["[backup]\nrepo = \"x\""]).is_err());
     }
 
     #[test]

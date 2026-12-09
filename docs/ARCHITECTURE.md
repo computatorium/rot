@@ -99,7 +99,7 @@ subcommand requires it, and fails loudly on every error.
 | Path | Kind | Owns | May depend on |
 |---|---|---|---|
 | `crates/rot-sys` | lib | process spawning (argv only, never a shell), cancellation, atomic writes, locks, secrets, hardware discovery (`hw`) | std, libc, signal-hook |
-| `crates/rot-core` | lib | config schema + migrations, package/profile catalog, portable profiles, pacman queries, system actions | rot-sys, serde, toml |
+| `crates/rot-core` | lib | config schema + migrations, package/profile catalog, portable profiles, pacman queries, system health checks + repairs, boot inspection, snapper and restic argv, the one human formatter (`fmt`), previewable command `Step`s | rot-sys, serde, serde_json, toml, libc |
 | `crates/rot-storage` | lib | storage discovery, **pure** planning, plan digests, revalidation, command generation, installation receipts, privileged executor | rot-sys, libc, serde, serde_json, toml, sha2, thiserror |
 | `crates/rot-theme` | lib | semantic design tokens, palettes, Base16/24 import, outward theme rendering | serde, toml |
 | `crates/rot-layout` | lib | pure window-management core: geometry, layouts, trees, tags/workspaces, focus, rules, floating | std (serde optional) |
@@ -625,6 +625,48 @@ Wayland and X11 windows alike. The compositor never computes layout itself.
   spawn, so `rot-wm` uses `std::process::Command` directly with the same
   rules (absolute path, argv); move it to `Cmd` once `rot-sys` offers one.
 
+## System management (`rot`, `rot_core`)
+
+One implementation per concern, shared by the CLI and (later) Settings:
+
+- **`rot_core::step::Step`** is every command Rot proposes on the user's
+  behalf: description, argv, `root` (sudo unless already root),
+  `interactive` (needs the terminal), and the flag that answers the
+  program's own prompt once the user confirmed (`--noconfirm`). `display`
+  shows exactly what runs; front ends preview, confirm, then `run`.
+- **`rot_core::health`**: ordered checks (`pacman-lock`, `disk-space`,
+  `boot-space`, `kernel`, `initramfs`, `boot-entries`, `keyring`,
+  `multilib`, `microcode`, `firmware`, `graphics`, `services`, `network`,
+  `audio`, `bluetooth`, `disks`, `firmware-updates`, `pacnew`,
+  `mirrorlist`, `rot-repo`, `orphans`, `config`), run concurrently,
+  read-only and unprivileged (SMART only as root). A finding carries a
+  `Fix` (steps) only when the repair is safe, small and idempotent; `rot
+  repair` re-runs the check right before and after each fix. Removing
+  orphans, flashing firmware and editing pacman.conf stay advice.
+- **`rot_core::boot`**: loader (systemd-boot via its EFI variables, GRUB via
+  grub.cfg), entries (`bootctl list --json` or, when the ESP is not
+  readable, `LoaderEntries`), default, timeout, kernels from
+  `/usr/lib/modules/*/pkgbase` against their mkinitcpio preset images and
+  entries, ESP and /boot space. Changes: `bootctl set-default|set-timeout`
+  (EFI variables) and `grub-set-default` (only with `GRUB_DEFAULT=saved`).
+- **`rot_core::snapshot`**: snapper argv and JSON parsing (list, create,
+  delete — never the running or default snapshot — status/diff). Rollback is
+  the installation lifecycle's.
+- **`rot_core::backup`**: restic (atomic, deduplicated, encrypted snapshots,
+  `check`, retention with one `forget --prune`, local disks and remote
+  repositories alike) configured by `rot.toml [backup]` (`repository`,
+  `password_file`, `paths`, `exclude`, `keep_daily/weekly/monthly`); every
+  snapshot is tagged `rot` so retention never touches others; restores go to
+  a new or empty directory only; the daily `rot-backup.timer` is a systemd
+  *user* unit, enabled with `rot backup enable`.
+- **`rot_core::fmt`**: sizes (binary units), rates, counts, durations,
+  "ago", local/UTC dates, RFC 3339 parsing. Every program formats through
+  it.
+- **CLI exit codes**: 0 success, 1 a command failed, 2 usage errors and
+  diagnosed problems (`rot doctor` with an ERROR, a refusal without a
+  terminal, an unknown id). The global `--yes` answers confirmations;
+  without it and without a terminal nothing prompts and nothing changes.
+
 ## Packages
 
 Split Arch packages from one `PKGBUILD` in `arch/pkgbuilds/rot`:
@@ -718,6 +760,7 @@ at least one marker (checked by `ci/rot-dev.py check-gaps`).
 | shell-tray-svg-icons | rot-shell | tray items whose icon exists only as SVG (no PNG in the theme, no pixmap) show their first letter: no SVG renderer is in the dependency tree |
 | shell-tray-menu-sync | rot-shell | a tray menu opens from the cached layout while `AboutToShow` runs concurrently (rot-ui can open a popup only from widget input, not once an async answer arrives); the fresh layout is used the next time. Tray tooltips are anchored to the bar, not the icon, and there is no scroll (`Scroll`) forwarding |
 | shell-notification-center | rot-shell | the bounded in-memory history exists but no panel shows it (nor IPC to list it) |
+| rot-uninstall-layer | rot (CLI) | `rot uninstall` lists the Rot packages, the `[rot]` repository section and Rot's settings and describes their removal; running it (and keyring trust, receipt-named boot entries) waits for the installation-lifecycle library |
 | shell-ext-toplevel-list | rot-shell | titles come from wlr-foreign-toplevel only: ext-foreign-toplevel-list has no activated state and its handles cannot be matched to wlr ones |
 
 ### Next (checkpoint 2026-12-09, morning)

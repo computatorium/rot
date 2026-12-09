@@ -134,10 +134,25 @@ impl Rules {
         })
     }
 
-    pub fn soc(&self, compatible: &[String]) -> Option<&Soc> {
-        self.socs
+    /// The Apple SoC named by DeviceTree `compatible`; an Apple SoC (`apple,t…`)
+    /// missing from the rules is reported as unsupported, never guessed.
+    pub fn soc(&self, compatible: &[String]) -> Option<Soc> {
+        if let Some(s) = self
+            .socs
             .iter()
             .find(|s| compatible.contains(&s.compatible))
+        {
+            return Some(s.clone());
+        }
+        let id = compatible.iter().find(|c| {
+            c.strip_prefix("apple,t")
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        })?;
+        Some(Soc {
+            compatible: id.clone(),
+            name: format!("Apple SoC {}", &id["apple,".len()..]),
+            supported: false,
+        })
     }
 
     pub fn recommend(&self, d: &Detected, multilib: bool) -> Recommendation {
@@ -172,7 +187,7 @@ impl Rules {
         if portable {
             r.groups.extend(self.traits.portable_groups.iter().cloned());
         }
-        r.soc = self.soc(&d.dt_compatible).cloned();
+        r.soc = self.soc(&d.dt_compatible);
         r
     }
 }
@@ -209,6 +224,14 @@ mod tests {
         // GTX 1080 (Pascal): Mesa, legacy driver only from the AUR.
         let p = rec(0x1b80);
         assert!(!p.groups.contains("nvidia-open") && p.aur.contains("nvidia-580xx-dkms"));
+        // GTX 680 (Kepler GK104) and GT 610 (Fermi GF119, inside the old
+        // Kepler range).
+        assert!(rec(0x1180).aur.contains("nvidia-470xx-dkms"));
+        let fermi = rec(0x104a);
+        assert!(fermi.aur.is_empty() && fermi.groups.contains("graphics-mesa"));
+        // GTX 1650 (TU117) and RTX 4090 (AD102).
+        assert!(rec(0x1f82).groups.contains("nvidia-open"));
+        assert!(rec(0x2684).groups.contains("nvidia-open"));
     }
 
     #[test]
@@ -243,5 +266,8 @@ mod tests {
             false,
         );
         assert!(m3.soc.is_some_and(|s| !s.supported));
+        let future = r.soc(&["apple,j999".into(), "apple,t9999".into()]);
+        assert!(future.is_some_and(|s| !s.supported && s.name == "Apple SoC t9999"));
+        assert!(r.soc(&["brcm,bcm2712".into()]).is_none());
     }
 }

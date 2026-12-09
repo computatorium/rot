@@ -27,13 +27,24 @@ groups = ["graphics-mesa"]
 aur = ["nvidia-580xx-dkms", "nvidia-580xx-utils"]
 note = "The current NVIDIA driver no longer supports this GPU. Nouveau (Mesa) works out of the box; the 580xx legacy driver is available from the AUR."
 
+# Kepler device ids interleave with Fermi's (GF119 104x, GF110 108x,
+# GF114/GF116 120x-125x): only the Kepler blocks are listed.
 [[gpu]]
 name = "NVIDIA Kepler"
 vendor = "10de"
-ranges = [["0fc0", "12ff"]]
+ranges = [["0fc0", "0fff"], ["1000", "103f"], ["1180", "11ff"], ["1280", "12ff"]]
 groups = ["graphics-mesa"]
 aur = ["nvidia-470xx-dkms", "nvidia-470xx-utils"]
 note = "Nouveau (Mesa) works out of the box; the 470xx legacy driver is available from the AUR."
+
+# Fermi, Tesla and older: Nouveau only (the 390xx and older drivers do
+# not build against current kernels without patches).
+[[gpu]]
+name = "NVIDIA (Fermi or older)"
+vendor = "10de"
+ranges = [["0000", "ffff"]]
+groups = ["graphics-mesa"]
+note = "Nouveau (Mesa) is the only maintained driver for this GPU."
 
 [[gpu]]
 name = "AMD"
@@ -75,7 +86,8 @@ groups = ["graphics-mesa", "virt-guest"]
 
 # ── Apple Silicon ───────────────────────────────────────────────────────────
 # Matched by DeviceTree `compatible`. `supported` follows Asahi Linux's
-# support status; the installer refuses unsupported SoCs.
+# support status; the installer refuses unsupported SoCs, and any other
+# `apple,t*` SoC is treated as unsupported until it is listed here.
 
 [[soc]]
 compatible = "apple,t8103"
