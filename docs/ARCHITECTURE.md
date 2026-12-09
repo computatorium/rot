@@ -182,6 +182,17 @@ behind the optional `serde` feature for config/IPC types).
   centred) go first. Patterns: `exact`, `prefix*`, `*suffix`,
   `*contains*`, `*`.
 
+## Platforms and installation media
+
+| Platform | Medium | Path |
+|---|---|---|
+| x86_64 PC (UEFI; BIOS for Erase only) | archiso live ISO (`ci/build-iso.sh`, overlay on releng) | boot ISO → `rot-install` (TUI; GUI later) → pacstrap + `rot-install` system steps → systemd-boot (UEFI) / GRUB (BIOS) |
+| Generic ARM64 (UEFI or U-Boot) | Arch Linux ARM base + Rot repo | UEFI boards use the same `rot-install` flow with the `kernel-arm64` group; DeviceTree/U-Boot boards install ALARM's board image first, then `rot profile apply` |
+| Apple Silicon (M1/M2 families) | **upstream asahi-installer** with Rot's own `installer_data.json` | run from macOS (`curl … \| sh`, the Asahi way): it resizes APFS from macOS, installs m1n1 + U-Boot and the stub/ESP, then lays down a Rot root image (pacstrap from asahi-alarm + ALARM + Rot repos, built in an aarch64 VM). First boot runs `rot-install --firstboot` (user, locale, profile, groups). Rot never mutates APFS from Linux; storage mode `AppleFree` only fills space the Asahi installer left. |
+
+Apple Silicon images are separate artifacts from generic ARM64 media. SoC
+support follows `arch/hardware.toml` (Asahi supports M1/M2; M3+ refused).
+
 ## Native platform (`rot-text`, `rot-ui`)
 
 Decided stack — one implementation per concern, no overlapping stacks:
