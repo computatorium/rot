@@ -697,7 +697,9 @@ impl Shell {
             "reboot" => self.run_command(&p.reboot),
             "poweroff" => self.run_command(&p.poweroff),
             "logout" => {
-                crate::wmlink::background("log out", || rot_desktop::wm::action("exit").map(|_| ()));
+                crate::wmlink::background("log out", || {
+                    rot_desktop::wm::action("exit").map(|_| ())
+                });
             }
             _ => {}
         }

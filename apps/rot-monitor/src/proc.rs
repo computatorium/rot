@@ -227,7 +227,11 @@ impl ProcSampler {
             let (state, ppid, ticks, threads, start) =
                 (st.state, st.ppid, st.ticks, st.threads, st.start);
             let fresh = !matches!(self.known.get(&pid), Some(k) if k.start == start);
-            let comm = if fresh { st.comm.to_string() } else { String::new() };
+            let comm = if fresh {
+                st.comm.to_string()
+            } else {
+                String::new()
+            };
             if fresh {
                 path.push("status");
                 let status = read_into(&path, &mut self.buf).then(|| parse_status(text(&self.buf)));
