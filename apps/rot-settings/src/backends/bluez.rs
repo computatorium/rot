@@ -457,9 +457,12 @@ pub async fn service(conn: &Connection, waker: &rot_ui::Waker) -> Result<(), Str
         rules,
         async |c: &Connection| read(c).await,
         |s| {
-            waker.send(Update::Bt(s.ok_or_else(|| {
-                "The Bluetooth service (bluez) is not running.".to_string()
-            })))
+            waker.send_latest(
+                "bluetooth",
+                Update::Bt(
+                    s.ok_or_else(|| "The Bluetooth service (bluez) is not running.".to_string()),
+                ),
+            )
         },
     );
     futures_lite::future::try_zip(feed, registrar(conn))

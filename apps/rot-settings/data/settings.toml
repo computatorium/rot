@@ -1,0 +1,18 @@
+# rot-settings defaults.
+#
+# Installed as /usr/share/rot/settings.toml for reference; the same values
+# are compiled in. Put overrides in /etc/rot/settings.toml (machine) or
+# ~/.config/rot/settings.toml (user); a file only needs the keys it changes.
+# Changes apply while Settings runs. Appearance comes from rot.toml.
+schema = 1
+
+[keys]
+# Command = chord ("Ctrl+Shift+K", several separated by "|", "" unbinds).
+# Standard commands every Rot application shares:
+# quit = "Ctrl+Q"
+# close = "Ctrl+W"
+# help = "F1"
+# find = "Ctrl+F"
+# Settings' categories:
+# "prev-category" = "Alt+Up"
+# "next-category" = "Alt+Down"

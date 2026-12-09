@@ -1,60 +1,43 @@
-//! The window: menu bar, category sidebar, search field and the page area.
-//! Everything shown comes from [`crate::model`]; this file only turns items
-//! into widgets and widget events into writes.
+//! The window: menu bar, search field, the categories as pages of a sidebar
+//! stack (built once, updated in place) plus one page for search results,
+//! and the status bar. Everything shown comes from [`crate::model`]; this
+//! file only turns items into widgets and widget events into writes.
 
 use std::time::Duration;
 
 use anyhow::{Result, anyhow};
 use rot_sys::secret::Secret;
 use rot_ui::{
-    Align, App, Button, ButtonRole, ComboBox, Container, Cx, DialogBody, DialogButton, DialogId,
-    DialogSpec, Event, Id, Input, Key, Label, Layout, List, ListRow, LookOverride, MESSAGE_CONFIRM,
-    Menu, MenuBar, MenuItem, Message, MessageDialog, PaintCx, RadioGroup, Request, Scope,
-    Separator, Space, SpinBox, Switch, TextInput, Ui, Waker, Widget, WidgetId, Wire,
+    Align, App, Button, ComboBox, Container, DialogId, DialogResult, Event, Id, JobFailed, Label,
+    Layout, List, ListRow, LookOverride, MESSAGE_CONFIRM, MenuItem, MenuSpec, Message,
+    MessageDialog, RadioGroup, SearchField, Separator, SidebarStack, Space, SpinBox, StatusBar,
+    Switch, TextInput, Tone, Ui, Waker, WidgetId, Wire,
 };
 
 use crate::backends::bluez::{AgentEvent, Answer, AskKind};
 use crate::backends::bus::{self, Svc};
 use crate::backends::outputs::Cmd as OutCmd;
 use crate::backends::{audio, login, mime, outputs, users};
+use crate::config::{self, Config};
 use crate::debounce::{self, Debounce};
+use crate::dialogs;
 use crate::live::{Feed, Op, Update};
 use crate::model::{self, Action, Control, Item, Kind, Page, State, Toggle};
 use crate::pages::about::About;
 use crate::pages::displays::{self, Applied, DisplayState, KEEP_SECONDS, Reverter};
-use crate::pages::updates::{NewsItem, Pending};
+use crate::pages::updates::NewsItem;
 use crate::pages::{
     self, Data, about, appearance, bluetooth, defaults, login as login_page, network,
     power as power_page, sound, updates, users as users_page,
 };
-use crate::password;
 use crate::store::{self, Env, Layers, Target};
 use crate::sys::{self, TimerState};
+use rot_core::pacman::Recorded;
 
 /// Width of the control column.
 const CONTROL_W: f32 = 300.0;
 /// Width of the label column of read-only values.
 const KEY_W: f32 = 200.0;
-
-/// Invisible; puts its text on the clipboard when activated. rot-ui hands
-/// clipboard requests to widgets only, so the Copy button drives this.
-#[derive(Default)]
-struct ClipSink {
-    text: String,
-}
-
-impl Widget for ClipSink {
-    fn paint(&mut self, _cx: &mut PaintCx<'_, '_>) {}
-    fn input(&mut self, cx: &mut Cx<'_>, ev: &Input) -> bool {
-        if let Input::Key(k) = ev
-            && k.key == Key::Space
-        {
-            cx.request(Request::SetClipboard(self.text.clone().into()));
-            return true;
-        }
-        false
-    }
-}
 
 enum Ctl {
     Combo(Id<ComboBox>),
@@ -69,6 +52,9 @@ enum Ctl {
         filter: Option<Id<TextInput>>,
         list: Option<Id<List>>,
     },
+    /// Read-only text.
+    Value(Id<Label>),
+    /// Nothing to operate (an empty list, a setting without a control).
     Static,
 }
 
@@ -83,7 +69,7 @@ impl Ctl {
             Ctl::Button(i) => i.id() == w,
             Ctl::Do(a, b) => a.id() == w || b.is_some_and(|b| b.id() == w),
             Ctl::Rows { filter, .. } => filter.is_some_and(|f| f.id() == w),
-            Ctl::Static => false,
+            Ctl::Value(_) | Ctl::Static => false,
         }
     }
 
@@ -104,7 +90,7 @@ impl Ctl {
                 .into_iter()
                 .flatten()
                 .collect(),
-            Ctl::Static => Vec::new(),
+            Ctl::Value(_) | Ctl::Static => Vec::new(),
         }
     }
 }
@@ -123,6 +109,14 @@ impl Shown {
         w.extend(self.reset.map(|r| r.id()));
         w
     }
+}
+
+/// One page of the stack: the container its sections live in, what is
+/// built in it and the shape of that (see [`Settings::refresh_view`]).
+struct View {
+    content: Id<Container>,
+    shown: Vec<Shown>,
+    shape: Vec<String>,
 }
 
 /// What runs after a successful write, so tests can leave the system alone.
@@ -156,22 +150,6 @@ fn act(op: &Op, secret: Option<&Secret>) -> Result<(), String> {
     }
 }
 
-/// The Wi-Fi password dialog that is open.
-struct PasswordAsk {
-    dialog: DialogId,
-    op: Op,
-    shared: password::Shared,
-}
-
-/// A Bluetooth pairing question that is on screen.
-struct BtDialog {
-    dialog: DialogId,
-    id: u64,
-    kind: AskKind,
-    /// What the code field collected (PIN and passkey requests).
-    shared: password::Shared,
-}
-
 /// What a dialog of the Users page is for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum FormKind {
@@ -180,11 +158,19 @@ enum FormKind {
     RemoveUser { user: String, uid: u32 },
 }
 
-/// A Users dialog that is open and the buffers of its fields.
-struct FormAsk {
-    dialog: DialogId,
-    kind: FormKind,
-    fields: Vec<password::Shared>,
+/// What an open dialog is about: the tag it is opened with and taken back
+/// from when it closes.
+enum Ask {
+    /// The Wi-Fi password for this connect.
+    Wifi(Op),
+    /// A Bluetooth pairing question (the agent's request id).
+    Bluetooth {
+        id: u64,
+        kind: AskKind,
+    },
+    Form(FormKind),
+    /// "Keep these display settings?" for the apply with this token.
+    Keep(u64),
 }
 
 /// Backends started by opening their page, and the way back to them.
@@ -225,7 +211,7 @@ enum Msg {
         result: Result<(), String>,
     },
     Updates {
-        pending: Result<Pending, String>,
+        pending: Result<Recorded, String>,
         timer: Result<TimerState, String>,
     },
     News(Result<Vec<NewsItem>, String>),
@@ -267,15 +253,14 @@ pub struct Settings {
     current: usize,
     rot: Layers,
     wm: Layers,
-    sidebar: Id<List>,
-    search: Id<TextInput>,
-    status: Id<Label>,
-    /// Who wrote the status line; a result clears only its own message.
-    status_owner: std::cell::Cell<Option<&'static str>>,
-    content: Id<Container>,
-    clip: Id<ClipSink>,
-    shown: Vec<Shown>,
+    stack: Id<SidebarStack>,
+    search: Id<SearchField>,
+    status: Id<StatusBar>,
+    /// One view per page, then the search results.
+    views: Vec<View>,
     query: String,
+    /// Who wrote the status line; a result clears only its own message.
+    status_owner: Option<&'static str>,
     after_write: AfterWrite,
     /// Set by `App::start`; before that (tests) jobs run inline.
     waker: Option<Waker>,
@@ -290,13 +275,14 @@ pub struct Settings {
     act: Act,
     started: Started,
     reverter: Reverter,
-    /// The "Keep these settings?" dialog and the apply it belongs to.
+    /// The "Keep these settings?" dialog and the apply it belongs to (its
+    /// tag says the same; this one lets a timeout close it).
     keep: Option<(DialogId, u64)>,
-    ask: Option<PasswordAsk>,
-    bt_asks: Vec<BtDialog>,
-    forms: Vec<FormAsk>,
+    /// Open Bluetooth questions by agent request id (BlueZ may cancel one).
+    bt_open: Vec<(u64, DialogId)>,
     /// A Login change is waiting for polkit or the installer.
     login_busy: bool,
+    config: Config,
 }
 
 fn one_line(s: &str) -> String {
@@ -324,68 +310,56 @@ impl Settings {
         ui.set_layout(root, Layout::column().align(Align::Stretch));
         ui.add(
             root,
-            MenuBar::new(vec![
-                (
-                    "&File".into(),
-                    Menu::new(vec![MenuItem::new("&Quit", "quit")]),
-                ),
-                (
-                    "&Help".into(),
-                    Menu::new(vec![MenuItem::new("&About", "about")]),
-                ),
-            ]),
+            rot_ui::standard_menu_bar(MenuSpec {
+                view: vec![
+                    MenuItem::new("&Search settings", "find"),
+                    MenuItem::separator(),
+                    MenuItem::new("&Previous category", "prev-category"),
+                    MenuItem::new("&Next category", "next-category"),
+                ],
+                no_preferences: true,
+                ..MenuSpec::default()
+            }),
             Layout::default(),
         );
-        let body = ui.add(
+        let bar = ui.add(
             root,
             Container::new(),
-            Layout::row().align(Align::Stretch).grow(1.0),
-        );
-        let side = ui.add(
-            body,
-            Container::new(),
-            Layout::column().pad(Space::Sm).width(200.0),
-        );
-        let sidebar = ui.add(
-            side,
-            List::new(pages.iter().map(|p| ListRow::new(p.title)).collect())
-                .visible_rows(pages.len().max(1)),
-            Layout::default(),
-        );
-        ui.add(body, Separator::vertical(), Layout::default());
-        let main = ui.add(
-            body,
-            Container::new(),
-            Layout::column().pad(Space::Md).gap(Space::Sm).grow(1.0),
+            Layout::row().align(Align::Center).pad(Space::Sm),
         );
         let search = ui.add(
-            main,
-            TextInput::new().placeholder("Search settings (Ctrl+F)"),
-            Layout::default(),
+            bar,
+            SearchField::new().placeholder("Search settings (Ctrl+F)"),
+            Layout::default().grow(1.0),
         );
-        let status = ui.add(main, Label::new(""), Layout::default());
-        let content = ui.add(
-            main,
-            Container::new(),
-            Layout::scroll().gap(Space::Lg).pad_xy(Space::Sm, Space::Sm),
-        );
-        let clip = ui.add(
+        let titles: Vec<&str> = pages
+            .iter()
+            .map(|p| p.title)
+            .chain(["Search results"])
+            .collect();
+        let stack = ui.add(
             root,
-            ClipSink::default(),
-            Layout::default().width(0.0).height(0.0),
+            SidebarStack::new(titles).sidebar_width(200.0),
+            Layout::row().align(Align::Stretch).grow(1.0),
         );
+        let views = (0..=pages.len())
+            .map(|_| View {
+                content: ui.add(
+                    stack,
+                    Container::new(),
+                    Layout::scroll()
+                        .gap(Space::Lg)
+                        .pad_xy(Space::Md, Space::Sm)
+                        .grow(1.0),
+                ),
+                shown: Vec::new(),
+                shape: Vec::new(),
+            })
+            .collect();
+        ui.update(stack, |s| s.set_filter(Some((0..pages.len()).collect())));
+        let status = ui.add(root, StatusBar::new(), Layout::default());
 
-        for (cmd, chord) in [
-            ("quit", "Ctrl+Q"),
-            ("find", "Ctrl+F"),
-            ("prev-category", "Alt+Up"),
-            ("next-category", "Alt+Down"),
-        ] {
-            if let Err(e) = ui.bind_shortcut(cmd, chord, Scope::Global) {
-                eprintln!("rot-settings: {e}");
-            }
-        }
-
+        let (config, config_problem) = rot_ui::load_config(config::load, None);
         let mut s = Settings {
             env,
             data,
@@ -393,14 +367,12 @@ impl Settings {
             current,
             rot: Layers::default(),
             wm: Layers::default(),
-            sidebar,
+            stack,
             search,
             status,
-            status_owner: std::cell::Cell::new(None),
-            content,
-            clip,
-            shown: Vec::new(),
+            views,
             query: String::new(),
+            status_owner: None,
             after_write,
             waker: None,
             debounce: Debounce::default(),
@@ -412,22 +384,31 @@ impl Settings {
             started: Started::default(),
             reverter: Reverter::default(),
             keep: None,
-            ask: None,
-            bt_asks: Vec::new(),
-            forms: Vec::new(),
+            bt_open: Vec::new(),
             login_busy: false,
+            config,
         };
-        let problem = s.reload_layers();
-        if let Some(l) = ui.get_mut(sidebar) {
-            l.select(Some(current));
+        let layers_problem = s.reload_layers();
+        for v in 0..s.views.len() {
+            s.refresh_view(ui, v);
         }
+        ui.update(stack, |w| w.set_value(current));
+        s.bind_keys(ui);
         // Page data loads in `App::start`, once there is a loop to deliver it.
-        s.show_page(ui, current);
-        if let Some(p) = problem {
+        if let Some(p) = config_problem.or(layers_problem) {
             s.say(ui, &p, true);
         }
-        ui.set_focus(Some(sidebar.id()));
+        ui.set_focus(Some(stack.id()));
         Ok(s)
+    }
+
+    /// Bind the standard and Settings' own commands with the user's `[keys]`.
+    fn bind_keys(&mut self, ui: &mut Ui) {
+        let errors = rot_ui::bind_keys(ui, &self.config.keys, config::KEYS);
+        if !errors.is_empty() {
+            let msg = format!("{}: {}", config::FILE, errors.join("; "));
+            self.say(ui, &msg, true);
+        }
     }
 
     /// Re-read both config files; returns a problem to show.
@@ -451,64 +432,67 @@ impl Settings {
         }
     }
 
+    /// The view that is on screen: the search results while there is a
+    /// query, else the current page.
+    fn active(&self) -> usize {
+        if self.query.trim().is_empty() {
+            self.current
+        } else {
+            self.pages.len()
+        }
+    }
+
+    fn shown(&self) -> &[Shown] {
+        &self.views[self.active()].shown
+    }
+
     /// Show `msg` on behalf of `owner` (None: the user's own action).
-    fn say_as(&self, ui: &mut Ui, owner: Option<&'static str>, msg: &str, error: bool) {
-        self.status_owner.set(owner);
-        self.paint_status(ui, msg, error);
+    fn say_as(&mut self, ui: &mut Ui, owner: Option<&'static str>, msg: &str, error: bool) {
+        self.status_owner = owner;
+        let text = one_line(msg);
+        let tone = if error { Tone::Urgent } else { Tone::Normal };
+        ui.update(self.status, |s| {
+            if text.is_empty() {
+                s.clear_message()
+            } else {
+                s.set_message(text, tone)
+            }
+        });
     }
 
     /// Clear the status line only if `owner` wrote what it shows.
-    fn clear_as(&self, ui: &mut Ui, owner: &'static str) {
-        if self.status_owner.get() == Some(owner) {
+    fn clear_as(&mut self, ui: &mut Ui, owner: &'static str) {
+        if self.status_owner == Some(owner) {
             self.say_as(ui, None, "", false);
         }
     }
 
-    fn say(&self, ui: &mut Ui, msg: &str, error: bool) {
+    fn say(&mut self, ui: &mut Ui, msg: &str, error: bool) {
         self.say_as(ui, None, msg, error);
-    }
-
-    fn paint_status(&self, ui: &mut Ui, msg: &str, error: bool) {
-        let c = &ui.theme().tokens.colors;
-        let fg = if error { c.urgent } else { c.text };
-        ui.set_look(
-            self.status.id(),
-            LookOverride {
-                fg: Some(fg),
-                ..LookOverride::default()
-            },
-        );
-        if let Some(l) = ui.get_mut(self.status) {
-            l.set_text(one_line(msg));
-        }
     }
 
     // -- pages -----------------------------------------------------------
 
     fn open_page(&mut self, ui: &mut Ui, i: usize) {
         self.flush_pending(ui);
-        // The page area is rebuilt; focus that was inside it would be lost
-        // and Tab would start at the menu bar. Focus stays where the user
-        // navigated (sidebar, search field); from anywhere else it goes to
-        // the sidebar, so the next Tab enters the new page.
+        // Focus that was inside the old page would be lost with it and Tab
+        // would start at the menu bar. Focus stays where the user navigated
+        // (sidebar, search field); from anywhere else it goes to the
+        // sidebar, so the next Tab enters the new page.
         let inside = ui
             .focused()
-            .is_some_and(|f| self.shown.iter().any(|s| s.focusable().contains(&f)));
-        self.show_page(ui, i);
-        if inside || ui.focused().is_none() {
-            ui.set_focus(Some(self.sidebar.id()));
-        }
-        self.ensure_data(ui);
-    }
-
-    fn show_page(&mut self, ui: &mut Ui, i: usize) {
+            .is_some_and(|f| self.shown().iter().any(|s| s.focusable().contains(&f)));
         self.current = i;
         self.query.clear();
-        if let Some(t) = ui.get_mut(self.search) {
-            t.set_text("");
-        }
-        self.rebuild(ui);
+        ui.update(self.search, |s| s.set_value(""));
+        self.pages = pages::build_all(&self.env, &self.data);
+        self.refresh_view(ui, i);
+        ui.update(self.stack, |s| s.set_value(i));
         self.say(ui, "", false);
+        if inside || ui.focused().is_none() {
+            ui.set_focus(Some(self.stack.id()));
+        }
+        self.ensure_data(ui);
     }
 
     /// Start loading what the current page shows and does not have yet.
@@ -544,29 +528,40 @@ impl Settings {
             }
             defaults::ID if !self.started.mime => {
                 self.started.mime = true;
-                std::thread::spawn(move || {
-                    w.send(Update::Mime(mime::read_state()));
-                });
+                self.reload_mime();
             }
             _ => {}
         }
     }
 
-    /// Read the accounts again, off the UI thread.
-    fn reload_users(&self) {
-        if let Some(w) = self.waker.clone() {
-            std::thread::spawn(move || w.send(Update::Users(users::read_state())));
+    /// Run `f` on a worker thread and deliver its result to `message`. A
+    /// panic reaches the app as `JobFailed`. Without a loop (tests) nothing
+    /// starts.
+    fn work<T: Send + 'static>(&self, name: &str, f: impl FnOnce() -> T + Send + 'static) {
+        if let Some(w) = &self.waker
+            && let Err(e) = w.spawn_job(name, f)
+        {
+            eprintln!("rot-settings: cannot start a worker thread: {e}");
         }
     }
 
+    /// Read the accounts again, off the UI thread.
+    fn reload_users(&self) {
+        self.work("users-read", || Update::Users(users::read_state()));
+    }
+
+    fn reload_mime(&self) {
+        self.work("mime-read", || Update::Mime(mime::read_state()));
+    }
+
     fn reload_login(&self) {
-        if let Some(w) = self.waker.clone() {
-            let (path, dirs) = (
-                self.env.greetd_config.clone(),
-                self.env.session_dirs.clone(),
-            );
-            std::thread::spawn(move || w.send(Update::Login(login::read_state(&path, &dirs))));
-        }
+        let (path, dirs) = (
+            self.env.greetd_config.clone(),
+            self.env.session_dirs.clone(),
+        );
+        self.work("login-read", move || {
+            Update::Login(login::read_state(&path, &dirs))
+        });
     }
 
     /// Start `svc`'s feed on the D-Bus worker (which starts with the
@@ -594,12 +589,7 @@ impl Settings {
     /// Without a loop (tests) it runs inline.
     fn spawn(&mut self, ui: &mut Ui, work: impl FnOnce() -> Msg + Send + 'static) {
         match &self.waker {
-            Some(w) => {
-                let w = w.clone();
-                std::thread::spawn(move || {
-                    w.send(work());
-                });
-            }
+            Some(_) => self.work("settings-job", work),
             None => self.handle(ui, work()),
         }
     }
@@ -743,16 +733,17 @@ impl Settings {
         }
     }
 
-    /// Rebuild the page model from current files and data, then redraw.
+    /// Rebuild the page model from current files and data, then show it.
     fn rebuild(&mut self, ui: &mut Ui) {
         self.pages = pages::build_all(&self.env, &self.data);
-        self.render(ui);
+        let v = self.active();
+        self.refresh_view(ui, v);
     }
 
-    /// (heading, items) for what the page area shows now.
-    fn sections(&self) -> Vec<(String, Vec<Item>)> {
-        if self.query.trim().is_empty() {
-            return self.pages[self.current]
+    /// (heading, items) for view `v`: a page's groups, or the search hits.
+    fn sections(&self, v: usize) -> Vec<(String, Vec<Item>)> {
+        if v < self.pages.len() {
+            return self.pages[v]
                 .groups
                 .iter()
                 .map(|g| (g.title.clone(), g.items.clone()))
@@ -776,47 +767,83 @@ impl Settings {
         out.into_iter().map(|(_, t, v)| (t, v)).collect()
     }
 
-    /// Show the sections again. The widgets are replaced, so the focused
-    /// control of an item that is still shown gets the focus back: a page
-    /// that rebuilds while the keyboard is in use (a draft changed, a service
-    /// answered) must not drop it.
-    fn render(&mut self, ui: &mut Ui) {
+    /// What an item's widgets are made of; values and enabled states are
+    /// not part of it (they change in place).
+    fn shape_of(item: &Item) -> String {
+        let kind = match &item.kind {
+            Kind::Setting(s) => format!("setting {:?} {:?}", s.target, s.control),
+            Kind::Action { button, .. } => format!("action {button}"),
+            Kind::Switch { .. } => "switch".into(),
+            Kind::Value(_) => "value".into(),
+            Kind::Pick { options, radio, .. } => format!("pick {radio} {options:?}"),
+            Kind::Level {
+                min,
+                max,
+                step,
+                decimals,
+                suffix,
+                ..
+            } => format!("level {min} {max} {step} {decimals} {suffix}"),
+            Kind::Flip { .. } => "flip".into(),
+            Kind::Do { button, extra, .. } => {
+                format!("do {button} {:?}", extra.as_ref().map(|e| &e.0))
+            }
+            Kind::Rows {
+                rows,
+                filter,
+                empty,
+            } => format!("rows {} {filter} {empty}", rows.is_empty()),
+        };
+        format!("{}|{}|{}|{kind}", item.id, item.label, item.description)
+    }
+
+    /// Bring view `v` up to date with the model. The widgets stay: when the
+    /// view holds the same items in the same shape only their values and
+    /// enabled states change (focus, caret and scroll position survive a
+    /// backend update). A different shape (a device appeared, a search
+    /// started) rebuilds the view's sections, and the focused control of an
+    /// item that is still shown gets the focus back.
+    fn refresh_view(&mut self, ui: &mut Ui, v: usize) {
+        let sections = self.sections(v);
+        let mut shape = Vec::new();
+        for (title, items) in &sections {
+            shape.push(format!("# {title}"));
+            shape.extend(items.iter().map(Self::shape_of));
+        }
+        let searching = v == self.pages.len() && !self.query.trim().is_empty();
+        if sections.is_empty() && searching {
+            shape.push(format!("none {}", self.query.trim()));
+        }
+        if self.views[v].shape == shape {
+            let mut shown = std::mem::take(&mut self.views[v].shown);
+            let items = sections.into_iter().flat_map(|(_, items)| items);
+            for (sh, item) in shown.iter_mut().zip(items) {
+                self.update_item(ui, sh, item);
+            }
+            self.views[v].shown = shown;
+            return;
+        }
         let focused = ui.focused().and_then(|f| {
-            self.shown.iter().find_map(|s| {
+            self.views[v].shown.iter().find_map(|s| {
                 let at = s.focusable().iter().position(|w| *w == f)?;
                 Some((s.item.id.clone(), at))
             })
         });
-        self.populate(ui);
-        if let Some((id, at)) = focused
-            && let Some(w) = self
-                .shown
-                .iter()
-                .find(|s| s.item.id == id)
-                .and_then(|s| s.focusable().get(at).copied())
-        {
-            ui.set_focus(Some(w));
-        }
-    }
-
-    fn populate(&mut self, ui: &mut Ui) {
-        let parent = self.content.id();
+        let parent = self.views[v].content.id();
         for k in ui.children(parent).to_vec() {
             ui.remove(k);
         }
-        self.shown.clear();
-        let sections = self.sections();
-        if sections.is_empty() {
+        let mut shown = Vec::new();
+        if sections.is_empty() && searching {
             ui.add(
                 parent,
                 Label::new(format!(
                     "No settings match \u{201c}{}\u{201d}.",
                     self.query.trim()
                 ))
-                .muted(),
+                .tone(Tone::Muted),
                 Layout::default(),
             );
-            return;
         }
         for (title, items) in sections {
             let grp = ui.add(parent, Container::new(), Layout::column().gap(Space::Sm));
@@ -830,9 +857,19 @@ impl Settings {
             );
             ui.add(grp, Separator::horizontal(), Layout::default());
             for item in items {
-                let shown = self.add_item(ui, grp.id(), item);
-                self.shown.push(shown);
+                shown.push(self.add_item(ui, grp.id(), item));
             }
+        }
+        let target = focused.and_then(|(id, at)| {
+            shown
+                .iter()
+                .find(|s| s.item.id == id)
+                .and_then(|s| s.focusable().get(at).copied())
+        });
+        self.views[v].shown = shown;
+        self.views[v].shape = shape;
+        if let Some(w) = target {
+            ui.set_focus(Some(w));
         }
     }
 
@@ -849,12 +886,18 @@ impl Settings {
             if !item.description.is_empty() {
                 ui.add(
                     col,
-                    Label::new(item.description.clone()).wrap().muted(),
+                    Label::new(item.description.clone())
+                        .wrap(true)
+                        .tone(Tone::Muted),
                     Layout::default(),
                 );
             }
             if rows.is_empty() {
-                ui.add(col, Label::new(empty.clone()).muted(), Layout::default());
+                ui.add(
+                    col,
+                    Label::new(empty.clone()).tone(Tone::Muted),
+                    Layout::default(),
+                );
                 return Shown {
                     item,
                     ctl: Ctl::Static,
@@ -890,14 +933,14 @@ impl Settings {
                 Label::new(item.label.clone()),
                 Layout::default().width(KEY_W).shrink(0.0),
             );
-            ui.add(
+            let value = ui.add(
                 row,
-                Label::new(v.clone()).wrap(),
+                Label::new(v.clone()).wrap(true),
                 Layout::default().grow(1.0),
             );
             return Shown {
                 item,
-                ctl: Ctl::Static,
+                ctl: Ctl::Value(value),
                 reset: None,
             };
         }
@@ -910,7 +953,9 @@ impl Settings {
         if !item.description.is_empty() {
             ui.add(
                 left,
-                Label::new(item.description.clone()).wrap().muted(),
+                Label::new(item.description.clone())
+                    .wrap(true)
+                    .tone(Tone::Muted),
                 Layout::default(),
             );
         }
@@ -920,6 +965,7 @@ impl Settings {
             Layout::row().gap(Space::Sm).width(CONTROL_W).shrink(0.0),
         );
         let grow = Layout::default().grow(1.0);
+        let busy = job_of(&item.kind).is_some_and(|j| self.busy(j));
         let mut reset = None;
         let ctl = match &item.kind {
             Kind::Setting(s) => {
@@ -939,7 +985,7 @@ impl Settings {
                                 options.iter().map(|o| o.label.clone()),
                                 i.unwrap_or(0),
                             )
-                            .horizontal(),
+                            .horizontal(true),
                             grow,
                         ),
                     ),
@@ -971,16 +1017,13 @@ impl Settings {
                         Ctl::Switch(ui.add(cell, Switch::new("", b), grow))
                     }
                     (Control::Text { .. }, State::Text(t)) => {
-                        Ctl::Text(ui.add(cell, TextInput::new().with_text(t), grow))
+                        Ctl::Text(ui.add(cell, TextInput::new().with_value(t), grow))
                     }
                     _ => Ctl::Static,
                 };
-                reset = Some(ui.add(cell, Button::new("Reset"), Layout::default().shrink(0.0)));
-                if let Some(b) = reset
-                    && let Some(w) = ui.get_mut(b)
-                {
-                    w.set_disabled(!layers.differs(s.key));
-                }
+                let b = ui.add(cell, Button::new("Reset"), Layout::default().shrink(0.0));
+                ui.set_disabled(b, !layers.differs(s.key));
+                reset = Some(b);
                 ctl
             }
             Kind::Pick {
@@ -1032,72 +1075,116 @@ impl Settings {
                 let b = extra
                     .as_ref()
                     .map(|(l, _)| ui.add(cell, Button::new(l.clone()), Layout::default()));
-                if !*enabled {
-                    for id in std::iter::once(a).chain(b) {
-                        if let Some(w) = ui.get_mut(id) {
-                            w.set_disabled(true);
-                        }
-                    }
+                for id in std::iter::once(a).chain(b) {
+                    ui.set_disabled(id, !*enabled);
                 }
                 Ctl::Do(a, b)
             }
-            _ if job_of(&item.kind).is_some_and(|j| self.busy(j)) => {
-                let b = ui.add(cell, Button::new("Working\u{2026}"), grow);
-                if let Some(w) = ui.get_mut(b) {
-                    w.set_disabled(true);
-                }
-                Ctl::Static
-            }
             Kind::Action { button, .. } => {
-                Ctl::Button(ui.add(cell, Button::new(button.clone()), grow))
+                let b = ui.add(cell, Button::new(action_label(button, busy)), grow);
+                ui.set_disabled(b, busy);
+                Ctl::Button(b)
             }
-            Kind::Switch { on, .. } => Ctl::Switch(ui.add(cell, Switch::new("", *on), grow)),
+            Kind::Switch { on, .. } => {
+                let sw = ui.add(cell, Switch::new("", *on), grow);
+                ui.set_disabled(sw, busy);
+                Ctl::Switch(sw)
+            }
             Kind::Value(_) | Kind::Rows { .. } => Ctl::Static,
         };
         Shown { item, ctl, reset }
     }
 
+    /// Put `item`'s current values into the widgets built for the same
+    /// shape of item, and replace the stored item (its ops are the fresh
+    /// ones).
+    fn update_item(&self, ui: &mut Ui, sh: &mut Shown, item: Item) {
+        let busy = job_of(&item.kind).is_some_and(|j| self.busy(j));
+        match (&sh.ctl, &item.kind) {
+            (Ctl::Value(l), Kind::Value(v)) => {
+                ui.update(*l, |w| w.set_text(v.clone()));
+            }
+            (Ctl::Combo(c), Kind::Pick { selected, .. }) => {
+                ui.update(*c, |w| w.set_value(*selected));
+            }
+            (Ctl::Radio(r), Kind::Pick { selected, .. }) => {
+                ui.update(*r, |w| w.set_value(selected.unwrap_or(0)));
+            }
+            // A field the user is typing in keeps its text.
+            (Ctl::Spin(s), Kind::Level { value, .. }) if ui.focused() != Some(s.id()) => {
+                ui.update(*s, |w| w.set_value(*value));
+            }
+            (Ctl::Switch(s), Kind::Flip { on, .. }) => {
+                ui.update(*s, |w| w.set_value(*on));
+            }
+            (Ctl::Switch(s), Kind::Switch { on, .. }) => {
+                ui.update(*s, |w| w.set_value(*on));
+                ui.set_disabled(*s, busy);
+            }
+            (Ctl::Do(a, b), Kind::Do { enabled, .. }) => {
+                for id in std::iter::once(*a).chain(*b) {
+                    ui.set_disabled(id, !*enabled);
+                }
+            }
+            (Ctl::Button(b), Kind::Action { button, .. }) => {
+                ui.update(*b, |w| w.set_label(action_label(button, busy)));
+                ui.set_disabled(*b, busy);
+            }
+            (
+                Ctl::Rows {
+                    filter,
+                    list: Some(l),
+                },
+                Kind::Rows { rows, .. },
+            ) => {
+                let q = filter
+                    .and_then(|f| ui.get(f))
+                    .map(|t| t.value().to_string())
+                    .unwrap_or_default();
+                let keep = model::filter_rows(rows, &q);
+                ui.update(*l, |w| w.set_rows(row_widgets(rows, Some(&keep))));
+            }
+            _ => {}
+        }
+        sh.item = item;
+        self.sync_setting(ui, sh);
+    }
+
+    /// Put a setting's value from the files into its widgets and update
+    /// Reset.
+    fn sync_setting(&self, ui: &mut Ui, sh: &Shown) {
+        let Kind::Setting(s) = &sh.item.kind else {
+            return;
+        };
+        let layers = self.layers(s.target);
+        let st = s.control.state(layers.effective(s.key).as_ref());
+        match (&sh.ctl, st) {
+            (Ctl::Combo(id), State::Choice(i)) => {
+                ui.update(*id, |w| w.set_value(i));
+            }
+            (Ctl::Radio(id), State::Choice(i)) => {
+                ui.update(*id, |w| w.set_value(i.unwrap_or(0)));
+            }
+            (Ctl::Spin(id), State::Number(n)) => {
+                ui.update(*id, |w| w.set_value(n));
+            }
+            (Ctl::Switch(id), State::On(b)) => {
+                ui.update(*id, |w| w.set_value(b));
+            }
+            (Ctl::Text(id), State::Text(t)) => {
+                ui.update(*id, |w| w.set_value(t));
+            }
+            _ => {}
+        }
+        if let Some(b) = sh.reset {
+            ui.set_disabled(b, !layers.differs(s.key));
+        }
+    }
+
     /// Put the files' values back into the widgets and update Reset.
     fn refresh_values(&mut self, ui: &mut Ui) {
-        for sh in &self.shown {
-            let Kind::Setting(s) = &sh.item.kind else {
-                continue;
-            };
-            let layers = self.layers(s.target);
-            let st = s.control.state(layers.effective(s.key).as_ref());
-            match (&sh.ctl, st) {
-                (Ctl::Combo(id), State::Choice(i)) => {
-                    if let Some(w) = ui.get_mut(*id) {
-                        w.set_selected(i);
-                    }
-                }
-                (Ctl::Radio(id), State::Choice(i)) => {
-                    if let Some(w) = ui.get_mut(*id) {
-                        w.set_selected(i.unwrap_or(0));
-                    }
-                }
-                (Ctl::Spin(id), State::Number(n)) => {
-                    if let Some(w) = ui.get_mut(*id) {
-                        w.set_value(n);
-                    }
-                }
-                (Ctl::Switch(id), State::On(b)) => {
-                    if let Some(w) = ui.get_mut(*id) {
-                        w.set_on(b);
-                    }
-                }
-                (Ctl::Text(id), State::Text(t)) => {
-                    if let Some(w) = ui.get_mut(*id) {
-                        w.set_text(t);
-                    }
-                }
-                _ => {}
-            }
-            if let Some(b) = sh.reset
-                && let Some(w) = ui.get_mut(b)
-            {
-                w.set_disabled(!layers.differs(s.key));
-            }
+        for sh in self.shown() {
+            self.sync_setting(ui, sh);
         }
     }
 
@@ -1107,24 +1194,24 @@ impl Settings {
     /// value came from typing or stepping, so a refusal leaves the field as
     /// it is (it only says why).
     fn commit(&mut self, ui: &mut Ui, idx: usize, state: State, keep_input: bool) {
-        if let Kind::Level { op, .. } = &self.shown[idx].item.kind {
+        if let Kind::Level { op, .. } = &self.shown()[idx].item.kind {
             if let State::Number(v) = state {
                 let op = op.with_level(v);
                 self.run_op(ui, op);
             }
             return;
         }
-        let Kind::Setting(s) = self.shown[idx].item.kind.clone() else {
+        let Kind::Setting(s) = self.shown()[idx].item.kind.clone() else {
             return;
         };
-        let label = self.shown[idx].item.label.clone();
+        let label = self.shown()[idx].item.label.clone();
         let result = s
             .control
             .to_value(&state)
             .and_then(|v| store::write(&self.env, s.target, s.key, &v));
         match result {
             Err(e) => {
-                if !keep_input || !matches!(self.shown[idx].ctl, Ctl::Text(_)) {
+                if !keep_input || !matches!(self.shown()[idx].ctl, Ctl::Text(_)) {
                     self.refresh_values(ui);
                 }
                 self.say(ui, &format!("{label}: {e}"), true);
@@ -1139,7 +1226,7 @@ impl Settings {
     }
 
     fn commit_key(&mut self, ui: &mut Ui, key: &str, state: State, keep_input: bool) {
-        if let Some(idx) = self.shown.iter().position(|s| s.item.id == key) {
+        if let Some(idx) = self.shown().iter().position(|s| s.item.id == key) {
             self.commit(ui, idx, state, keep_input);
         }
     }
@@ -1147,7 +1234,7 @@ impl Settings {
     /// Hold a continuous control's value until it has been quiet for
     /// [`debounce::DELAY`].
     fn schedule(&mut self, idx: usize, state: State) {
-        let key = self.shown[idx].item.id.clone();
+        let key = self.shown()[idx].item.id.clone();
         let seq = self.debounce.touch(&key, state);
         if let Some(w) = &self.waker {
             w.send_after(debounce::DELAY, Msg::Debounce { key, seq });
@@ -1155,11 +1242,12 @@ impl Settings {
     }
 
     fn reset(&mut self, ui: &mut Ui, idx: usize) {
-        let Kind::Setting(s) = self.shown[idx].item.kind.clone() else {
+        let Kind::Setting(s) = self.shown()[idx].item.kind.clone() else {
             return;
         };
-        let label = self.shown[idx].item.label.clone();
-        self.debounce.cancel(&self.shown[idx].item.id);
+        let label = self.shown()[idx].item.label.clone();
+        let id = self.shown()[idx].item.id.clone();
+        self.debounce.cancel(&id);
         match store::reset(&self.env, s.target, s.key) {
             Err(e) => self.say(ui, &format!("{label}: {e}"), true),
             Ok(false) => self.refresh_values(ui),
@@ -1231,10 +1319,7 @@ impl Settings {
             }
             Action::CopyAbout => match &self.data.about {
                 Some(Ok(a)) => {
-                    if let Some(c) = ui.get_mut(self.clip) {
-                        c.text = a.text();
-                    }
-                    ui.activate(self.clip.id());
+                    ui.set_clipboard(a.text());
                     self.say(ui, "Copied to the clipboard.", false);
                 }
                 _ => self.say(ui, "System information is not available.", true),
@@ -1319,7 +1404,8 @@ impl Settings {
         };
         self.pages = pages::build_all(&self.env, &self.data);
         if self.pages[self.current].id == page || !self.query.trim().is_empty() {
-            self.render(ui);
+            let v = self.active();
+            self.refresh_view(ui, v);
         }
     }
 
@@ -1340,27 +1426,20 @@ impl Settings {
             AgentEvent::Ask { id, device, kind } => {
                 let name = self.bt_name(&device);
                 let (title, text) = bluetooth::ask_text(&name, &kind);
-                let shared = password::Shared::default();
                 let spec = match kind {
                     AskKind::Confirm { .. } => MessageDialog::confirm(title, text, "Pair")
                         .cancel_label("Cancel")
                         .spec(),
-                    AskKind::Pin => password::code_dialog(title, text, "PIN code", shared.clone()),
-                    AskKind::Passkey => {
-                        password::code_dialog(title, text, "Passkey", shared.clone())
-                    }
+                    AskKind::Pin => dialogs::code(title, text, "PIN code"),
+                    AskKind::Passkey => dialogs::code(title, text, "Passkey"),
                 };
-                let dialog = ui.open_dialog(spec);
-                self.bt_asks.push(BtDialog {
-                    dialog,
-                    id,
-                    kind,
-                    shared,
-                });
+                let dialog = ui.open_dialog_tagged(spec, Ask::Bluetooth { id, kind });
+                self.bt_open.push((id, dialog));
             }
             AgentEvent::Cancelled(ids) => {
-                for d in self.bt_asks.extract_if(.., |d| ids.contains(&d.id)) {
-                    ui.close_dialog(d.dialog);
+                for (_, d) in self.bt_open.extract_if(.., |(id, _)| ids.contains(id)) {
+                    ui.close_dialog(d);
+                    drop(ui.take_dialog_tag::<Ask>(d));
                 }
                 self.say(ui, "Pairing was cancelled.", true);
             }
@@ -1379,19 +1458,15 @@ impl Settings {
     }
 
     /// The user closed a pairing question.
-    fn bt_answered(&mut self, ui: &mut Ui, i: usize, button: Option<u32>) {
-        let d = self.bt_asks.remove(i);
-        let typed = d
-            .shared
-            .lock()
-            .map(|mut s| std::mem::take(&mut *s))
-            .unwrap_or_default();
-        let answer = match (&d.kind, button) {
+    fn bt_answered(&mut self, ui: &mut Ui, id: u64, kind: AskKind, mut r: DialogResult) {
+        self.bt_open.retain(|(i, _)| *i != id);
+        let typed = r.take_text(dialogs::CODE).unwrap_or_default();
+        let answer = match (&kind, r.button) {
             (AskKind::Confirm { .. }, Some(MESSAGE_CONFIRM)) => Answer::Yes,
-            (AskKind::Pin, Some(password::CONNECT)) if !typed.trim().is_empty() => {
+            (AskKind::Pin, Some(dialogs::CONNECT)) if !typed.trim().is_empty() => {
                 Answer::Pin(typed.trim().to_string())
             }
-            (AskKind::Passkey, Some(password::CONNECT)) => match typed.trim().parse::<u32>() {
+            (AskKind::Passkey, Some(dialogs::CONNECT)) => match typed.trim().parse::<u32>() {
                 Ok(k) if k <= 999_999 => Answer::Passkey(k),
                 _ => {
                     self.say(ui, "A passkey is up to six digits.", true);
@@ -1401,7 +1476,7 @@ impl Settings {
             _ => Answer::No,
         };
         if let Some(h) = &self.started.bus {
-            h.answer(d.id, answer);
+            h.answer(id, answer);
         }
     }
 
@@ -1416,11 +1491,7 @@ impl Settings {
                 }
             }
             Op::MimeDefault { .. } => {
-                if let Some(w) = self.waker.clone() {
-                    std::thread::spawn(move || {
-                        w.send(Update::Mime(mime::read_state()));
-                    });
-                }
+                self.reload_mime();
             }
             _ => {}
         }
@@ -1514,9 +1585,7 @@ impl Settings {
         let known = matches!(&self.data.net, Feed::Up(n)
             if n.aps.iter().any(|a| &a.ssid == ssid && a.known));
         if security.needs_password() && !known {
-            let shared = password::Shared::default();
-            let dialog = ui.open_dialog(password::dialog(ssid, shared.clone()));
-            self.ask = Some(PasswordAsk { dialog, op, shared });
+            ui.open_dialog_tagged(dialogs::wifi(ssid), Ask::Wifi(op));
         } else {
             self.act_async(ui, op, None);
         }
@@ -1524,129 +1593,95 @@ impl Settings {
 
     /// Open the dialog of a Users action.
     fn ask(&mut self, ui: &mut Ui, kind: FormKind) {
-        let fields = |n: usize| -> Vec<password::Shared> {
-            (0..n).map(|_| password::Shared::default()).collect()
-        };
-        let (spec, fields) = match &kind {
-            FormKind::FullName { user } => {
-                let f = fields(1);
-                (
-                    password::form_dialog(
-                        "Change full name",
-                        format!("The name shown for {user} on the login screen and in Settings."),
-                        vec![("Full name", f[0].clone())],
-                        "Change",
-                    ),
-                    f,
-                )
-            }
-            FormKind::AddUser => {
-                let f = fields(2);
-                (
-                    password::form_dialog(
-                        "Add user",
-                        "A standard account with a home directory and no password yet.".into(),
-                        vec![
-                            ("User name (lowercase)", f[0].clone()),
-                            ("Full name", f[1].clone()),
-                        ],
-                        "Add user",
-                    ),
-                    f,
-                )
-            }
-            FormKind::RemoveUser { user, .. } => (
-                MessageDialog::confirm(
-                    format!("Remove {user}?"),
-                    "The account can no longer log in.",
-                    "Remove user",
-                )
-                .change("The home directory and its files are kept.")
-                .spec(),
-                Vec::new(),
+        let spec = match &kind {
+            FormKind::FullName { user } => dialogs::form(
+                "Change full name",
+                format!("The name shown for {user} on the login screen and in Settings."),
+                &[("full", "Full name")],
+                "Change",
             ),
+            FormKind::AddUser => dialogs::form(
+                "Add user",
+                "A standard account with a home directory and no password yet.".into(),
+                &[("user", "User name (lowercase)"), ("full", "Full name")],
+                "Add user",
+            ),
+            FormKind::RemoveUser { user, .. } => MessageDialog::confirm(
+                format!("Remove {user}?"),
+                "The account can no longer log in.",
+                "Remove user",
+            )
+            .change("The home directory and its files are kept.")
+            .spec(),
         };
-        let dialog = ui.open_dialog(spec);
-        self.forms.push(FormAsk {
-            dialog,
-            kind,
-            fields,
-        });
+        ui.open_dialog_tagged(spec, Ask::Form(kind));
     }
 
-    fn form_closed(&mut self, ui: &mut Ui, ask: FormAsk, button: Option<u32>) {
-        if button != Some(password::CONNECT) {
-            return;
-        }
-        let text = |i: usize| -> String {
-            ask.fields
-                .get(i)
-                .and_then(|f| f.lock().ok().map(|s| s.trim().to_string()))
-                .unwrap_or_default()
-        };
-        let op = match &ask.kind {
+    fn form_closed(&mut self, ui: &mut Ui, kind: FormKind, r: &DialogResult) {
+        let text = |key: &str| r.text(key).unwrap_or_default().trim().to_string();
+        let op = match kind {
             FormKind::FullName { user } => {
-                let full = text(0);
+                if !r.is(dialogs::CONNECT) {
+                    return;
+                }
+                let full = text("full");
                 match users::valid_full_name(&full) {
-                    Ok(()) => Op::UserFullName {
-                        user: user.clone(),
-                        full,
-                    },
+                    Ok(()) => Op::UserFullName { user, full },
                     Err(e) => return self.say(ui, &e, true),
                 }
             }
             FormKind::AddUser => {
-                let (user, full) = (text(0), text(1));
+                if !r.is(dialogs::CONNECT) {
+                    return;
+                }
+                let (user, full) = (text("user"), text("full"));
                 if let Err(e) = users::valid_login(&user).and(users::valid_full_name(&full)) {
                     return self.say(ui, &e, true);
                 }
                 Op::UserAdd { user, full }
             }
-            FormKind::RemoveUser { user, uid } => Op::UserRemove {
-                user: user.clone(),
-                uid: *uid,
-            },
+            FormKind::RemoveUser { user, uid } => {
+                if !r.is(MESSAGE_CONFIRM) {
+                    return;
+                }
+                Op::UserRemove { user, uid }
+            }
         };
         self.act_async(ui, op, None);
     }
 
-    fn dialog_closed(&mut self, ui: &mut Ui, id: DialogId, button: Option<u32>) {
-        if let Some(i) = self.forms.iter().position(|d| d.dialog == id) {
-            let ask = self.forms.remove(i);
-            self.form_closed(ui, ask, button);
-        } else if let Some(i) = self.bt_asks.iter().position(|d| d.dialog == id) {
-            self.bt_answered(ui, i, button);
-        } else if self.ask.as_ref().is_some_and(|a| a.dialog == id) {
-            let Some(ask) = self.ask.take() else { return };
-            let typed = ask
-                .shared
-                .lock()
-                .map(|mut s| std::mem::take(&mut *s))
-                .unwrap_or_default();
-            if button == Some(password::CONNECT) {
-                if typed.is_empty() {
-                    self.say(ui, "A password is needed to connect.", true);
-                } else {
-                    self.act_async(ui, ask.op, Some(Secret::new(typed)));
+    fn dialog_closed(&mut self, ui: &mut Ui, id: DialogId, mut r: DialogResult) {
+        let Some(ask) = ui.take_dialog_tag::<Ask>(id) else {
+            return;
+        };
+        match ask {
+            Ask::Form(kind) => self.form_closed(ui, kind, &r),
+            Ask::Bluetooth { id, kind } => self.bt_answered(ui, id, kind, r),
+            Ask::Wifi(op) => {
+                if !r.is(dialogs::CONNECT) {
+                    return;
+                }
+                match r.take_text(dialogs::PASSWORD).filter(|t| !t.is_empty()) {
+                    Some(typed) => self.act_async(ui, op, Some(Secret::new(typed))),
+                    None => self.say(ui, "A password is needed to connect.", true),
                 }
             }
-        } else if let Some((d, token)) = self.keep
-            && d == id
-        {
-            self.keep = None;
-            if button == Some(MESSAGE_CONFIRM) {
-                if self.reverter.keep(token) {
-                    self.say(
-                        ui,
-                        "Display settings kept. Save them to make them permanent.",
-                        false,
-                    );
-                    self.displays_changed(ui);
+            Ask::Keep(token) => {
+                self.keep = None;
+                if r.is(MESSAGE_CONFIRM) {
+                    if self.reverter.keep(token) {
+                        self.say(
+                            ui,
+                            "Display settings kept. Save them to make them permanent.",
+                            false,
+                        );
+                        self.displays_changed(ui);
+                    } else {
+                        self.say(ui, "These display settings were already reverted.", true);
+                    }
                 } else {
-                    self.say(ui, "These display settings were already reverted.", true);
+                    self.revert_displays(ui, token);
                 }
-            } else {
-                self.revert_displays(ui, token);
             }
         }
     }
@@ -1685,7 +1720,7 @@ impl Settings {
             return;
         };
         let dirty = st.dirty();
-        for sh in &self.shown {
+        for sh in self.shown() {
             let Ctl::Do(a, b) = &sh.ctl else { continue };
             let on = match sh.item.id.as_str() {
                 "displays.apply" => dirty,
@@ -1693,9 +1728,7 @@ impl Settings {
                 _ => continue,
             };
             for id in std::iter::once(*a).chain(*b) {
-                if let Some(w) = ui.get_mut(id) {
-                    w.set_disabled(!on);
-                }
+                ui.set_disabled(id, !on);
             }
         }
     }
@@ -1742,7 +1775,7 @@ impl Settings {
                 )
                 .cancel_label("Revert")
                 .spec();
-                let id = ui.open_dialog(spec);
+                let id = ui.open_dialog_tagged(spec, Ask::Keep(token));
                 self.keep = Some((id, token));
                 if let Some(w) = &self.waker {
                     w.send_after(
@@ -1779,6 +1812,7 @@ impl Settings {
         {
             self.keep = None;
             ui.close_dialog(dialog);
+            drop(ui.take_dialog_tag::<Ask>(dialog));
         }
         let sent = self.started.outputs.as_ref().is_some_and(|send| {
             send(OutCmd::Apply {
@@ -1815,81 +1849,101 @@ impl Settings {
     // -- events ----------------------------------------------------------
 
     fn position(&self, w: WidgetId) -> Option<usize> {
-        self.shown.iter().position(|s| s.ctl.is(w))
+        self.shown().iter().position(|s| s.ctl.is(w))
     }
 
     fn reset_position(&self, w: WidgetId) -> Option<usize> {
-        self.shown
+        self.shown()
             .iter()
             .position(|s| s.reset.is_some_and(|b| b.id() == w))
     }
 
+    /// The query changed: show the matches, or the current page again when
+    /// it is empty.
     fn on_search(&mut self, ui: &mut Ui) {
         let q = ui
             .get(self.search)
-            .map(|t| t.text().to_string())
+            .map(|t| t.value().to_string())
             .unwrap_or_default();
         if q == self.query {
             return;
         }
         self.flush_pending(ui);
         self.query = q;
-        self.render(ui);
+        let v = self.active();
+        self.pages = pages::build_all(&self.env, &self.data);
+        self.refresh_view(ui, v);
+        ui.update(self.stack, |s| s.set_value(v));
         self.say(ui, "", false);
     }
 
     fn filter_rows(&mut self, ui: &mut Ui, idx: usize) {
-        let Ctl::Rows {
-            filter: Some(f),
-            list: Some(l),
-        } = &self.shown[idx].ctl
+        let sh = &self.shown()[idx];
+        let (
+            Ctl::Rows {
+                filter: Some(f),
+                list: Some(l),
+            },
+            Kind::Rows { rows, .. },
+        ) = (&sh.ctl, &sh.item.kind)
         else {
             return;
         };
-        let Kind::Rows { rows, .. } = &self.shown[idx].item.kind else {
-            return;
-        };
-        let q = ui.get(*f).map(|t| t.text().to_string()).unwrap_or_default();
+        let q = ui
+            .get(*f)
+            .map(|t| t.value().to_string())
+            .unwrap_or_default();
         let keep = model::filter_rows(rows, &q);
-        let l = *l;
         let rows = row_widgets(rows, Some(&keep));
-        if let Some(list) = ui.get_mut(l) {
-            list.set_rows(rows);
-        }
+        ui.update(*l, |list| list.set_rows(rows));
     }
 
     fn step_category(&mut self, ui: &mut Ui, delta: isize) {
         let n = self.pages.len() as isize;
         let to = (self.current as isize + delta).clamp(0, n - 1) as usize;
         if to != self.current || !self.query.is_empty() {
-            if let Some(l) = ui.get_mut(self.sidebar) {
-                l.select(Some(to));
-            }
             self.open_page(ui, to);
         }
     }
 
     fn command(&mut self, ui: &mut Ui, c: &str) {
         match c {
-            "quit" => self.request_quit(ui),
+            "quit" | "close" => self.request_quit(ui),
             "find" => ui.set_focus(Some(self.search.id())),
             "prev-category" => self.step_category(ui, -1),
             "next-category" => self.step_category(ui, 1),
+            "help" => {
+                ui.open_dialog(rot_ui::standard::help_dialog("Settings", crate::USAGE));
+            }
             "about" => {
-                ui.open_dialog(
-                    DialogSpec::new(
-                        "About Rot Settings",
-                        DialogBody::Text(format!(
-                            "Rot Settings {}\n\nSystem-wide settings for the Rot desktop. \
-                                 Application preferences live in each application (Ctrl+,).",
-                            env!("CARGO_PKG_VERSION")
-                        )),
-                    )
-                    .button(DialogButton::new(0, "Close", ButtonRole::Cancel)),
-                );
+                ui.open_dialog(rot_ui::standard::about_dialog(
+                    "Rot Settings",
+                    env!("CARGO_PKG_VERSION"),
+                    "System-wide settings for the Rot desktop. Application preferences \
+                     live in each application (Ctrl+,).",
+                ));
             }
             _ => {}
         }
+    }
+
+    fn config_reloaded(&mut self, ui: &mut Ui) {
+        let (cfg, problem) = rot_ui::load_config(config::load, Some(self.config.clone()));
+        self.config = cfg;
+        match problem {
+            Some(p) => self.say(ui, &p, true),
+            None => self.say(ui, &format!("{} reloaded.", config::FILE), false),
+        }
+        self.bind_keys(ui);
+    }
+}
+
+/// The text of a job's button.
+fn action_label(button: &str, busy: bool) -> String {
+    if busy {
+        "Working\u{2026}".into()
+    } else {
+        button.to_string()
     }
 }
 
@@ -1906,7 +1960,7 @@ impl Settings {
     fn commit_unfocused_text(&mut self, ui: &mut Ui) {
         let focus = ui.focused();
         let left: Vec<String> = self
-            .shown
+            .shown()
             .iter()
             .filter(|s| matches!(s.ctl, Ctl::Text(id) if Some(id.id()) != focus))
             .map(|s| s.item.id.clone())
@@ -1924,22 +1978,20 @@ impl Settings {
             Event::Command(c) => self.command(ui, &c),
             Event::Cancel => {
                 if !self.query.is_empty() {
-                    if let Some(t) = ui.get_mut(self.search) {
-                        t.set_text("");
-                    }
+                    ui.update(self.search, |t| t.set_value(""));
                     self.on_search(ui);
                 }
             }
-            Event::SelectionChanged(w, i) if w == self.sidebar.id() => {
+            Event::SelectionChanged(w, i) if w == self.stack.id() => {
                 if i < self.pages.len() {
                     self.open_page(ui, i);
                 }
             }
             Event::SelectionChanged(w, i) => {
                 if let Some(idx) = self.position(w)
-                    && matches!(self.shown[idx].ctl, Ctl::Combo(_) | Ctl::Radio(_))
+                    && matches!(self.shown()[idx].ctl, Ctl::Combo(_) | Ctl::Radio(_))
                 {
-                    if let Kind::Pick { ops, .. } = &self.shown[idx].item.kind {
+                    if let Kind::Pick { ops, .. } = &self.shown()[idx].item.kind {
                         if let Some(op) = ops.get(i).cloned() {
                             self.run_op(ui, op);
                         }
@@ -1951,12 +2003,12 @@ impl Settings {
             Event::Changed(w) if w == self.search.id() => self.on_search(ui),
             Event::Changed(w) => {
                 if let Some(idx) = self.position(w) {
-                    match self.shown[idx].ctl {
+                    match self.shown()[idx].ctl {
                         Ctl::Spin(id) => {
                             let v = ui.get(id).map_or(0.0, SpinBox::value);
                             // Edits of the display draft change nothing
                             // outside Settings: no need to wait.
-                            let draft = match &self.shown[idx].item.kind {
+                            let draft = match &self.shown()[idx].item.kind {
                                 Kind::Level { op, .. } if op.is_draft_edit() => {
                                     Some(op.with_level(v))
                                 }
@@ -1971,8 +2023,11 @@ impl Settings {
                             // Text fields apply on Enter or when the focus
                             // leaves them, never while typing: hold the
                             // text without a timer.
-                            let t = ui.get(id).map(|t| t.text().to_string()).unwrap_or_default();
-                            let key = self.shown[idx].item.id.clone();
+                            let t = ui
+                                .get(id)
+                                .map(|t| t.value().to_string())
+                                .unwrap_or_default();
+                            let key = self.shown()[idx].item.id.clone();
                             self.debounce.touch(&key, State::Text(t));
                         }
                         Ctl::Rows { .. } => self.filter_rows(ui, idx),
@@ -1982,16 +2037,20 @@ impl Settings {
             }
             Event::Submitted(w) => {
                 if let Some(idx) = self.position(w)
-                    && let Ctl::Text(id) = self.shown[idx].ctl
+                    && let Ctl::Text(id) = self.shown()[idx].ctl
                 {
-                    let t = ui.get(id).map(|t| t.text().to_string()).unwrap_or_default();
-                    self.debounce.cancel(&self.shown[idx].item.id);
+                    let t = ui
+                        .get(id)
+                        .map(|t| t.value().to_string())
+                        .unwrap_or_default();
+                    let key = self.shown()[idx].item.id.clone();
+                    self.debounce.cancel(&key);
                     self.commit(ui, idx, State::Text(t), false);
                 }
             }
             Event::Toggled(w, on) => {
                 if let Some(idx) = self.position(w) {
-                    match self.shown[idx].item.kind.clone() {
+                    match self.shown()[idx].item.kind.clone() {
                         Kind::Setting(_) => self.commit(ui, idx, State::On(on), false),
                         Kind::Flip { op, .. } => self.run_op(ui, op.with_on(on)),
                         Kind::Switch { toggle, .. } => self.toggle(ui, toggle, on),
@@ -2003,7 +2062,7 @@ impl Settings {
                 if let Some(idx) = self.reset_position(w) {
                     self.reset(ui, idx);
                 } else if let Some(idx) = self.position(w) {
-                    match (&self.shown[idx].ctl, self.shown[idx].item.kind.clone()) {
+                    match (&self.shown()[idx].ctl, self.shown()[idx].item.kind.clone()) {
                         (_, Kind::Action { action, .. }) => self.action(ui, action),
                         (Ctl::Do(a, _), Kind::Do { op, extra, .. }) => {
                             let op = if a.id() == w {
@@ -2019,7 +2078,7 @@ impl Settings {
                     }
                 }
             }
-            Event::DialogClosed(id, button) => self.dialog_closed(ui, id, button),
+            Event::DialogClosed(id, r) => self.dialog_closed(ui, id, r),
             _ => {}
         }
     }
@@ -2038,13 +2097,27 @@ impl App for Settings {
     }
 
     fn message(&mut self, ui: &mut Ui, msg: Message) {
-        match msg.downcast::<Msg>() {
-            Ok(m) => self.handle(ui, *m),
-            Err(other) => {
-                if let Ok(u) = other.downcast::<Update>() {
-                    self.handle(ui, Msg::Live(*u));
-                }
-            }
+        let msg = match msg.downcast::<Msg>() {
+            Ok(m) => return self.handle(ui, *m),
+            Err(other) => other,
+        };
+        let msg = match msg.downcast::<Update>() {
+            Ok(u) => return self.handle(ui, Msg::Live(*u)),
+            Err(other) => other,
+        };
+        if let Ok(f) = msg.downcast::<JobFailed>() {
+            // Whatever the worker was doing is over; nothing waits for it.
+            self.jobs.clear();
+            self.applying.clear();
+            self.login_busy = false;
+            self.rebuild(ui);
+            self.say(ui, &f.to_string(), true);
+        }
+    }
+
+    fn config_changed(&mut self, ui: &mut Ui, name: &str) {
+        if name == config::FILE {
+            self.config_reloaded(ui);
         }
     }
 
@@ -2059,6 +2132,7 @@ mod tests {
     use super::*;
     use crate::store::testenv::Tmp;
     use rot_ui::theme::builtin_tokens;
+    use rot_ui::{SurfaceRequest, Value};
 
     fn no_apply(_: &Env, _: Target) -> Result<(), String> {
         Ok(())
@@ -2071,29 +2145,86 @@ mod tests {
         (ui, s)
     }
 
+    /// What the status bar says.
+    fn status(ui: &Ui, s: &Settings) -> String {
+        ui.get(s.status)
+            .and_then(|b| b.message().map(|(t, _)| t.to_string()))
+            .unwrap_or_default()
+    }
+
+    /// The dialogs opened since the last call.
+    fn opened(ui: &mut Ui) -> Vec<DialogId> {
+        ui.take_surface_requests()
+            .into_iter()
+            .filter_map(|r| match r {
+                SurfaceRequest::OpenDialog { id, .. } => Some(id),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The result of a dialog that ended with `button` and these text values.
+    fn answer(button: u32, values: &[(&str, &str)]) -> DialogResult {
+        DialogResult {
+            button: Some(button),
+            values: values
+                .iter()
+                .map(|(k, v)| (k.to_string(), Value::Text(v.to_string())))
+                .collect(),
+        }
+    }
+
     fn shown_idx(s: &Settings, id: &str) -> usize {
-        s.shown.iter().position(|x| x.item.id == id).unwrap()
+        s.shown().iter().position(|x| x.item.id == id).unwrap()
     }
 
     #[test]
-    fn a_rebuild_keeps_the_focused_control() {
+    fn a_refresh_updates_the_widgets_in_place_and_keeps_the_focus() {
         let tmp = Tmp::new();
         let (mut ui, mut s) = app(&tmp, "windows");
         let i = shown_idx(&s, "windows.gaps_inner");
-        let Ctl::Spin(old) = s.shown[i].ctl else {
+        let Ctl::Spin(old) = s.shown()[i].ctl else {
             panic!("a spin box")
         };
         ui.set_focus(Some(old.id()));
         s.rebuild(&mut ui);
-        let Ctl::Spin(new) = s.shown[shown_idx(&s, "windows.gaps_inner")].ctl else {
+        let Ctl::Spin(new) = s.shown()[shown_idx(&s, "windows.gaps_inner")].ctl else {
             panic!("a spin box")
         };
-        assert_ne!(old.id(), new.id(), "the widgets were replaced");
+        assert_eq!(old.id(), new.id(), "the widgets stay");
         assert_eq!(ui.focused(), Some(new.id()));
         // Focus outside the page content (the search field) is left alone.
         ui.set_focus(Some(s.search.id()));
         s.rebuild(&mut ui);
         assert_eq!(ui.focused(), Some(s.search.id()));
+    }
+
+    #[test]
+    fn a_changed_shape_rebuilds_the_page_and_the_focused_control_returns() {
+        let tmp = Tmp::new();
+        let (mut ui, mut s) = app(&tmp, "sound");
+        let before = s.shown().len();
+        s.data.audio = Feed::Up(AudioState {
+            sinks: vec![dev(9001, "Speakers")],
+            default_sink: Some(9001),
+            ..AudioState::default()
+        });
+        s.rebuild(&mut ui);
+        assert!(s.shown().len() > before, "the device controls appeared");
+        let Ctl::Switch(mute) = s.shown()[shown_idx(&s, "sound.out.mute")].ctl else {
+            panic!("a switch")
+        };
+        ui.set_focus(Some(mute.id()));
+        s.data.audio = Feed::Up(AudioState {
+            sinks: vec![dev(9001, "Speakers"), dev(9002, "Headphones")],
+            default_sink: Some(9001),
+            ..AudioState::default()
+        });
+        s.rebuild(&mut ui);
+        let Ctl::Switch(mute) = s.shown()[shown_idx(&s, "sound.out.mute")].ctl else {
+            panic!("a switch")
+        };
+        assert_eq!(ui.focused(), Some(mute.id()));
     }
 
     #[test]
@@ -2110,7 +2241,7 @@ mod tests {
             "appearance.density",
             "appearance.motion",
         ] {
-            let sh = &s.shown[shown_idx(&s, id)];
+            let sh = &s.shown()[shown_idx(&s, id)];
             assert!(!matches!(sh.ctl, Ctl::Static), "{id} has no control");
             assert!(sh.reset.is_some());
         }
@@ -2121,11 +2252,11 @@ mod tests {
         let tmp = Tmp::new();
         let (mut ui, mut s) = app(&tmp, "appearance");
         let i = shown_idx(&s, "appearance.mode");
-        let Ctl::Radio(id) = s.shown[i].ctl else {
+        let Ctl::Radio(id) = s.shown()[i].ctl else {
             panic!("mode is a radio group")
         };
         // Reset starts disabled: nothing differs from the default.
-        let rb = s.shown[i].reset.unwrap();
+        let rb = s.shown()[i].reset.unwrap();
         assert!(!ui.get(rb).is_none());
         s.event(&mut ui, Event::SelectionChanged(id.id(), 1));
         let file = Target::Rot.user_path(&tmp.env());
@@ -2142,7 +2273,7 @@ mod tests {
         s.event(&mut ui, Event::Clicked(rb.id()));
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(!text.contains("mode"), "{text}");
-        assert_eq!(ui.get(id).unwrap().selected(), 2, "back to Auto");
+        assert_eq!(ui.get(id).unwrap().value(), 2, "back to Auto");
     }
 
     #[test]
@@ -2150,15 +2281,15 @@ mod tests {
         let tmp = Tmp::new();
         let (mut ui, mut s) = app(&tmp, "appearance");
         let i = shown_idx(&s, "appearance.accent-hex");
-        let Ctl::Text(id) = s.shown[i].ctl else {
+        let Ctl::Text(id) = s.shown()[i].ctl else {
             panic!("custom accent is text")
         };
-        ui.get_mut(id).unwrap().set_text("not a colour");
+        ui.get_mut(id).unwrap().set_value("not a colour");
         s.event(&mut ui, Event::Submitted(id.id()));
         assert!(!Target::Rot.user_path(&tmp.env()).exists());
-        let msg = ui.get(s.status).unwrap().text().to_string();
+        let msg = status(&ui, &s);
         assert!(msg.contains("not a colour"), "{msg}");
-        assert_eq!(ui.get(id).unwrap().text(), "palette", "reverted");
+        assert_eq!(ui.get(id).unwrap().value(), "palette", "reverted");
     }
 
     #[test]
@@ -2166,13 +2297,13 @@ mod tests {
         let tmp = Tmp::new();
         let (mut ui, mut s) = app(&tmp, "appearance");
         let i = shown_idx(&s, "appearance.accent-hex");
-        let Ctl::Text(id) = s.shown[i].ctl else {
+        let Ctl::Text(id) = s.shown()[i].ctl else {
             panic!("custom accent is text")
         };
         let file = Target::Rot.user_path(&tmp.env());
         ui.set_focus(Some(id.id()));
         for t in ["#", "#1", "#12", "#123456"] {
-            ui.get_mut(id).unwrap().set_text(t);
+            ui.get_mut(id).unwrap().set_value(t);
             s.event(&mut ui, Event::Changed(id.id()));
         }
         assert!(!file.exists(), "nothing written while typing");
@@ -2193,15 +2324,15 @@ mod tests {
         let tmp = Tmp::new();
         let (mut ui, mut s) = app(&tmp, "appearance");
         let i = shown_idx(&s, "appearance.accent-hex");
-        let Ctl::Text(id) = s.shown[i].ctl else {
+        let Ctl::Text(id) = s.shown()[i].ctl else {
             panic!("custom accent is text")
         };
         let file = Target::Rot.user_path(&tmp.env());
         ui.set_focus(Some(id.id()));
-        ui.get_mut(id).unwrap().set_text("#abcdef");
+        ui.get_mut(id).unwrap().set_value("#abcdef");
         s.event(&mut ui, Event::Changed(id.id()));
         assert!(!file.exists());
-        ui.set_focus(Some(s.sidebar.id()));
+        ui.set_focus(Some(s.stack.id()));
         s.event(&mut ui, Event::Cancel);
         assert!(std::fs::read_to_string(&file).unwrap().contains("#abcdef"));
     }
@@ -2211,7 +2342,7 @@ mod tests {
         let tmp = Tmp::new();
         let (mut ui, mut s) = app(&tmp, "windows");
         let i = shown_idx(&s, "windows.gaps_inner");
-        let Ctl::Spin(id) = s.shown[i].ctl else {
+        let Ctl::Spin(id) = s.shown()[i].ctl else {
             panic!("gaps are spin boxes")
         };
         let file = Target::Wm.user_path(&tmp.env());
@@ -2231,7 +2362,7 @@ mod tests {
         let tmp = Tmp::new();
         let (mut ui, mut s) = app(&tmp, "windows");
         let i = shown_idx(&s, "windows.gaps_inner");
-        let Ctl::Spin(id) = s.shown[i].ctl else {
+        let Ctl::Spin(id) = s.shown()[i].ctl else {
             panic!("gaps are spin boxes")
         };
         let key = "windows.gaps_inner".to_string();
@@ -2261,7 +2392,7 @@ mod tests {
         let tmp = Tmp::new();
         let (mut ui, mut s) = app(&tmp, "updates");
         let news = s
-            .shown
+            .shown()
             .iter()
             .position(|x| {
                 matches!(
@@ -2273,21 +2404,18 @@ mod tests {
                 )
             })
             .unwrap();
-        assert!(matches!(s.shown[news].ctl, Ctl::Button(_)));
+        assert!(matches!(s.shown()[news].ctl, Ctl::Button(_)));
+        let Ctl::Button(b) = s.shown()[news].ctl else {
+            panic!("a button")
+        };
         s.jobs.push(Job::News);
         s.rebuild(&mut ui);
-        let news = s
-            .shown
-            .iter()
-            .position(|x| x.item.id == s.shown[news].item.id)
-            .unwrap();
-        assert!(
-            matches!(s.shown[news].ctl, Ctl::Static),
-            "busy: no live button"
-        );
+        assert!(ui.is_disabled(b), "busy: the button cannot start it twice");
+        assert_eq!(ui.get(b).unwrap().label(), "Working\u{2026}");
         s.handle(&mut ui, Msg::News(Err("offline".into())));
         assert!(s.jobs.is_empty());
-        assert!(ui.get(s.status).unwrap().text().contains("offline"));
+        assert!(!ui.is_disabled(b));
+        assert!(status(&ui, &s).contains("offline"));
     }
 
     #[test]
@@ -2297,7 +2425,7 @@ mod tests {
         s.say(&mut ui, "Saving failed: disk full", true);
         s.jobs.push(Job::News);
         s.handle(&mut ui, Msg::News(Ok(vec![])));
-        assert!(ui.get(s.status).unwrap().text().contains("disk full"));
+        assert!(status(&ui, &s).contains("disk full"));
         s.jobs.push(Job::Updates);
         s.handle(
             &mut ui,
@@ -2306,10 +2434,10 @@ mod tests {
                 timer: Err("y".into()),
             },
         );
-        assert!(ui.get(s.status).unwrap().text().contains("disk full"));
+        assert!(status(&ui, &s).contains("disk full"));
         s.say_as(&mut ui, Some("news"), "offline", true);
         s.handle(&mut ui, Msg::News(Ok(vec![])));
-        assert_eq!(ui.get(s.status).unwrap().text(), "");
+        assert_eq!(status(&ui, &s), "");
     }
 
     #[test]
@@ -2339,13 +2467,13 @@ mod tests {
     fn search_shows_matches_from_other_pages_and_clears() {
         let tmp = Tmp::new();
         let (mut ui, mut s) = app(&tmp, "appearance");
-        ui.get_mut(s.search).unwrap().set_text("gap");
+        ui.get_mut(s.search).unwrap().set_value("gap");
         s.event(&mut ui, Event::Changed(s.search.id()));
-        let ids: Vec<&str> = s.shown.iter().map(|x| x.item.id.as_str()).collect();
+        let ids: Vec<&str> = s.shown().iter().map(|x| x.item.id.as_str()).collect();
         assert!(ids.contains(&"windows.gaps_inner"), "{ids:?}");
         assert!(!ids.contains(&"appearance.mode"));
         s.event(&mut ui, Event::Cancel);
-        assert!(s.shown.iter().any(|x| x.item.id == "appearance.mode"));
+        assert!(s.shown().iter().any(|x| x.item.id == "appearance.mode"));
     }
 
     #[test]
@@ -2357,7 +2485,7 @@ mod tests {
         s.event(&mut ui, Event::Command("prev-category".into()));
         s.event(&mut ui, Event::Command("prev-category".into()));
         assert_eq!(s.current, 0);
-        assert_eq!(ui.get(s.sidebar).unwrap().selected(), Some(0));
+        assert_eq!(ui.get(s.stack).unwrap().value(), 0);
     }
 
     #[test]
@@ -2412,7 +2540,7 @@ mod tests {
         ] {
             let (mut ui, mut s) = app(&tmp, page);
             for q in ["", "font", "zzzz"] {
-                ui.get_mut(s.search).unwrap().set_text(q);
+                ui.get_mut(s.search).unwrap().set_value(q);
                 s.event(&mut ui, Event::Changed(s.search.id()));
                 ui.resize(960.0, 640.0, 1.0);
                 let (w, h) = ui.buffer_size();
@@ -2430,7 +2558,6 @@ mod tests {
     use crate::backends::audio::{AudioState, Device};
     use crate::backends::nm::{Ap, DevKind, DevState, Device as NetDevice, NetState, Security};
     use crate::backends::outputs::{Head, Mode, Transform};
-    use rot_ui::SurfaceRequest;
     use std::sync::Mutex;
 
     /// Actions recorded by [`record`] (tests of one binary share it, so
@@ -2479,7 +2606,7 @@ mod tests {
             ..AudioState::default()
         });
         s.rebuild(&mut ui);
-        let Ctl::Combo(c) = s.shown[shown_idx(&s, "sound.out.device")].ctl else {
+        let Ctl::Combo(c) = s.shown()[shown_idx(&s, "sound.out.device")].ctl else {
             panic!("a combo")
         };
         s.event(&mut ui, Event::SelectionChanged(c.id(), 1));
@@ -2488,7 +2615,7 @@ mod tests {
             1
         );
         let vol = shown_idx(&s, "sound.out.volume");
-        let Ctl::Spin(v) = s.shown[vol].ctl else {
+        let Ctl::Spin(v) = s.shown()[vol].ctl else {
             panic!("a spin box")
         };
         ui.get_mut(v).unwrap().set_value(65.0);
@@ -2498,7 +2625,7 @@ mod tests {
             acted(|o| matches!(o, Op::AudioVolume { id: 9001, percent } if *percent == 65.0)).len(),
             1
         );
-        let Ctl::Switch(m) = s.shown[shown_idx(&s, "sound.out.mute")].ctl else {
+        let Ctl::Switch(m) = s.shown()[shown_idx(&s, "sound.out.mute")].ctl else {
             panic!("a switch")
         };
         s.event(&mut ui, Event::Toggled(m.id(), true));
@@ -2539,30 +2666,37 @@ mod tests {
         s.data.net = Feed::Up(net_state());
         s.rebuild(&mut ui);
         let i = shown_idx(&s, "network.wifi.Cafe9001");
-        let Ctl::Do(connect, _) = s.shown[i].ctl else {
+        let Ctl::Do(connect, _) = s.shown()[i].ctl else {
             panic!("a button")
         };
         s.event(&mut ui, Event::Clicked(connect.id()));
-        let ask = s.ask.as_ref().expect("password dialog open");
+        let dialog = opened(&mut ui).pop().expect("password dialog open");
         assert!(
             acted(|o| matches!(o, Op::WifiConnect { ssid, .. } if ssid == "Cafe9001")).is_empty(),
             "nothing runs before the password is typed"
         );
-        *ask.shared.lock().unwrap() = "hunter22".into();
-        let dialog = ask.dialog;
-        assert!(!format!("{:?}", ask.op).contains("hunter22"));
+        let Some(Ask::Wifi(op)) = ui.dialog_tag::<Ask>(dialog) else {
+            panic!("tagged with the connect")
+        };
+        assert!(!format!("{op:?}").contains("hunter22"));
         s.event(
             &mut ui,
-            Event::DialogClosed(dialog, Some(password::CONNECT)),
+            Event::DialogClosed(
+                dialog,
+                answer(dialogs::CONNECT, &[(dialogs::PASSWORD, "hunter22")]),
+            ),
         );
         let ran = acted(|o| matches!(o, Op::WifiConnect { ssid, .. } if ssid == "Cafe9001"));
         assert_eq!(ran.len(), 1);
         assert!(ran[0].1, "the secret reached the action");
-        assert!(s.ask.is_none());
+        assert!(ui.dialog_tag::<Ask>(dialog).is_none());
         // Cancelling runs nothing.
         s.event(&mut ui, Event::Clicked(connect.id()));
-        let dialog = s.ask.as_ref().unwrap().dialog;
-        s.event(&mut ui, Event::DialogClosed(dialog, Some(password::CANCEL)));
+        let dialog = opened(&mut ui).pop().expect("asks again");
+        s.event(
+            &mut ui,
+            Event::DialogClosed(dialog, answer(dialogs::CANCEL, &[])),
+        );
         assert_eq!(
             acted(|o| matches!(o, Op::WifiConnect { ssid, .. } if ssid == "Cafe9001")).len(),
             1
@@ -2595,7 +2729,7 @@ mod tests {
         });
         s.rebuild(&mut ui);
         let i = shown_idx(&s, "bluetooth.11:22.act");
-        let Ctl::Do(pair, Some(remove)) = s.shown[i].ctl else {
+        let Ctl::Do(pair, Some(remove)) = s.shown()[i].ctl else {
             panic!("two buttons")
         };
         s.event(&mut ui, Event::Clicked(pair.id()));
@@ -2603,7 +2737,7 @@ mod tests {
         s.event(&mut ui, Event::Clicked(remove.id()));
         assert_eq!(acted(|o| matches!(o, Op::BtRemove { .. })).len(), 1);
         let i = shown_idx(&s, "bluetooth.scan");
-        let Ctl::Do(scan, _) = s.shown[i].ctl else {
+        let Ctl::Do(scan, _) = s.shown()[i].ctl else {
             panic!("a button")
         };
         s.event(&mut ui, Event::Clicked(scan.id()));
@@ -2631,16 +2765,28 @@ mod tests {
                 kind: AskKind::Pin,
             },
         );
-        assert_eq!(s.bt_asks.len(), 2);
+        let asked = opened(&mut ui);
+        assert_eq!(asked.len(), 2);
+        assert_eq!(s.bt_open.len(), 2);
         // The user answers one (no worker in tests: nothing to deliver to).
-        let d = s.bt_asks[1].dialog;
-        *s.bt_asks[1].shared.lock().unwrap() = "0000".into();
-        s.event(&mut ui, Event::DialogClosed(d, Some(password::CONNECT)));
-        assert_eq!(s.bt_asks.len(), 1);
+        s.event(
+            &mut ui,
+            Event::DialogClosed(
+                asked[1],
+                answer(dialogs::CONNECT, &[(dialogs::CODE, "0000")]),
+            ),
+        );
+        assert_eq!(s.bt_open.len(), 1);
         // BlueZ cancels the other.
         s.bt_agent(&mut ui, AgentEvent::Cancelled(vec![7]));
-        assert!(s.bt_asks.is_empty());
-        assert!(ui.get(s.status).unwrap().text().contains("cancelled"));
+        assert!(s.bt_open.is_empty());
+        assert!(ui.dialog_tag::<Ask>(asked[0]).is_none());
+        assert!(
+            ui.take_surface_requests()
+                .iter()
+                .any(|r| matches!(r, SurfaceRequest::CloseDialog(d) if *d == asked[0]))
+        );
+        assert!(status(&ui, &s).contains("cancelled"));
         s.bt_agent(
             &mut ui,
             AgentEvent::ShowPasskey {
@@ -2649,7 +2795,7 @@ mod tests {
                 entered: 1,
             },
         );
-        assert!(ui.get(s.status).unwrap().text().contains("000042"));
+        assert!(status(&ui, &s).contains("000042"));
     }
 
     #[test]
@@ -2661,12 +2807,12 @@ mod tests {
         n.aps[0].known = true;
         s.data.net = Feed::Up(n);
         s.rebuild(&mut ui);
-        let Ctl::Do(connect, Some(forget)) = s.shown[shown_idx(&s, "network.wifi.Home9002")].ctl
+        let Ctl::Do(connect, Some(forget)) = s.shown()[shown_idx(&s, "network.wifi.Home9002")].ctl
         else {
             panic!("connect and forget")
         };
         s.event(&mut ui, Event::Clicked(connect.id()));
-        assert!(s.ask.is_none());
+        assert!(opened(&mut ui).is_empty(), "no question");
         s.event(&mut ui, Event::Clicked(forget.id()));
         assert_eq!(
             acted(|o| matches!(o, Op::WifiConnect { ssid, .. } if ssid == "Home9002")).len(),
@@ -2724,13 +2870,13 @@ mod tests {
     fn apply_asks_to_keep_and_keeping_ends_it() {
         let tmp = Tmp::new();
         let (mut ui, mut s, _rx) = displays_app(&tmp);
-        let Ctl::Combo(sc) = s.shown[shown_idx(&s, "displays.DP-1.scale")].ctl else {
+        let Ctl::Combo(sc) = s.shown()[shown_idx(&s, "displays.DP-1.scale")].ctl else {
             panic!("a combo")
         };
         s.event(&mut ui, Event::SelectionChanged(sc.id(), 2));
         assert_eq!(draft_scale(&s), 1.5, "an edit changes the draft only");
         let apply = shown_idx(&s, "displays.apply");
-        let Ctl::Do(btn, _) = s.shown[apply].ctl else {
+        let Ctl::Do(btn, _) = s.shown()[apply].ctl else {
             panic!("a button")
         };
         s.event(&mut ui, Event::Clicked(btn.id()));
@@ -2745,9 +2891,12 @@ mod tests {
         );
         let (dialog, t) = s.keep.expect("the keep dialog is open");
         assert_eq!(t, token);
-        s.event(&mut ui, Event::DialogClosed(dialog, Some(MESSAGE_CONFIRM)));
+        s.event(
+            &mut ui,
+            Event::DialogClosed(dialog, answer(MESSAGE_CONFIRM, &[])),
+        );
         assert!(!s.reverter.busy());
-        assert!(ui.get(s.status).unwrap().text().contains("kept"));
+        assert!(status(&ui, &s).contains("kept"));
         // A timer that fires later does nothing.
         s.handle(&mut ui, Msg::KeepTimeout { token });
         assert!(!s.reverter.busy());
@@ -2818,7 +2967,7 @@ mod tests {
             panic!()
         };
         assert!(st.dirty(), "the edit is still there to fix");
-        assert!(ui.get(s.status).unwrap().text().contains("refused"));
+        assert!(status(&ui, &s).contains("refused"));
     }
 
     #[test]
@@ -2834,12 +2983,7 @@ mod tests {
         );
         s.run_op(&mut ui, Op::OutSave);
         assert!(!Target::Wm.user_path(&tmp.env()).exists());
-        assert!(
-            ui.get(s.status)
-                .unwrap()
-                .text()
-                .contains("Apply or discard")
-        );
+        assert!(status(&ui, &s).contains("Apply or discard"));
         s.run_op(&mut ui, Op::OutReset);
         s.run_op(&mut ui, Op::OutSave);
         let text = std::fs::read_to_string(Target::Wm.user_path(&tmp.env())).unwrap();
@@ -2864,7 +3008,7 @@ mod tests {
             }],
         });
         s.rebuild(&mut ui);
-        let Ctl::Combo(c) = s.shown[shown_idx(&s, "defaults.editor")].ctl else {
+        let Ctl::Combo(c) = s.shown()[shown_idx(&s, "defaults.editor")].ctl else {
             panic!("a combo")
         };
         s.event(&mut ui, Event::SelectionChanged(c.id(), 1));
@@ -2885,7 +3029,7 @@ mod tests {
             degraded: None,
         });
         s.rebuild(&mut ui);
-        let Ctl::Radio(r) = s.shown[shown_idx(&s, "power.profile")].ctl else {
+        let Ctl::Radio(r) = s.shown()[shown_idx(&s, "power.profile")].ctl else {
             panic!("a radio group")
         };
         s.event(&mut ui, Event::SelectionChanged(r.id(), 2));
@@ -2894,7 +3038,7 @@ mod tests {
             1
         );
         // The screen timeout is the ordinary validated wm.toml setting.
-        let dpms = &s.shown[shown_idx(&s, "power.dpms")];
+        let dpms = &s.shown()[shown_idx(&s, "power.dpms")];
         assert!(matches!(dpms.ctl, Ctl::Spin(_)));
     }
 
@@ -2902,17 +3046,17 @@ mod tests {
     fn backend_updates_only_redraw_the_page_that_is_shown() {
         let tmp = Tmp::new();
         let (mut ui, mut s) = live_app(&tmp, "appearance");
-        let before = s.shown.len();
+        let before = s.shown().len();
         s.handle(
             &mut ui,
             Msg::Live(Update::Audio(Err("pw-dump is not installed".into()))),
         );
-        assert_eq!(s.shown.len(), before);
+        assert_eq!(s.shown().len(), before);
         assert!(matches!(s.data.audio, Feed::Down(_)));
     }
 
     fn first_control(s: &Settings) -> WidgetId {
-        s.shown
+        s.shown()
             .iter()
             .flat_map(Shown::focusable)
             .next()
@@ -2930,25 +3074,23 @@ mod tests {
         s.event(&mut ui, Event::Command("next-category".into()));
         assert_eq!(
             ui.focused(),
-            Some(s.sidebar.id()),
+            Some(s.stack.id()),
             "focus moves to the sidebar, not to nothing"
         );
-        // Tab: the search field, then the first control of the new page
-        // (not the menu bar, where a lost focus would restart).
-        assert!(ui.focus_next(true));
-        assert_eq!(ui.focused(), Some(s.search.id()));
+        // Tab: the first control of the new page (not the menu bar, where a
+        // lost focus would restart).
         assert!(ui.focus_next(true));
         assert_eq!(ui.focused(), Some(first_control(&s)));
 
         // The sidebar keeps the focus when it was used.
-        ui.set_focus(Some(s.sidebar.id()));
+        ui.set_focus(Some(s.stack.id()));
         s.event(&mut ui, Event::Command("prev-category".into()));
-        assert_eq!(ui.focused(), Some(s.sidebar.id()));
-        s.event(&mut ui, Event::SelectionChanged(s.sidebar.id(), 0));
+        assert_eq!(ui.focused(), Some(s.stack.id()));
+        s.event(&mut ui, Event::SelectionChanged(s.stack.id(), 0));
         assert_eq!(s.current, 0);
-        assert_eq!(ui.focused(), Some(s.sidebar.id()));
+        assert_eq!(ui.focused(), Some(s.stack.id()));
         assert!(ui.focus_next(true));
-        assert_eq!(ui.focused(), Some(s.search.id()));
+        assert_eq!(ui.focused(), Some(first_control(&s)));
 
         // Focus in the search field stays there.
         ui.set_focus(Some(s.search.id()));
@@ -2986,7 +3128,7 @@ mod tests {
     }
 
     fn click(ui: &mut Ui, s: &mut Settings, id: &str) {
-        let Ctl::Do(b, _) = s.shown[shown_idx(s, id)].ctl else {
+        let Ctl::Do(b, _) = s.shown()[shown_idx(s, id)].ctl else {
             panic!("{id}: a button")
         };
         s.event(ui, Event::Clicked(b.id()));
@@ -2998,10 +3140,14 @@ mod tests {
         let (mut ui, mut s) = users_app(&tmp);
         // Full name.
         click(&mut ui, &mut s, "users.alice.name");
-        let f = s.forms.last().expect("dialog");
-        *f.fields[0].lock().unwrap() = "  Alice Q. Example ".into();
-        let d = f.dialog;
-        s.event(&mut ui, Event::DialogClosed(d, Some(password::CONNECT)));
+        let d = opened(&mut ui).pop().expect("dialog");
+        s.event(
+            &mut ui,
+            Event::DialogClosed(
+                d,
+                answer(dialogs::CONNECT, &[("full", "  Alice Q. Example ")]),
+            ),
+        );
         assert_eq!(
             acted(|o| matches!(o, Op::UserFullName { full, .. } if full == "Alice Q. Example"))
                 .len(),
@@ -3009,18 +3155,25 @@ mod tests {
         );
         // Invalid input is refused with a message and runs nothing.
         click(&mut ui, &mut s, "users.add");
-        let f = s.forms.last().unwrap();
-        *f.fields[0].lock().unwrap() = "Bad Name".into();
-        let d = f.dialog;
-        s.event(&mut ui, Event::DialogClosed(d, Some(password::CONNECT)));
+        let d = opened(&mut ui).pop().expect("dialog");
+        s.event(
+            &mut ui,
+            Event::DialogClosed(
+                d,
+                answer(dialogs::CONNECT, &[("user", "Bad Name"), ("full", "")]),
+            ),
+        );
         assert!(acted(|o| matches!(o, Op::UserAdd { .. })).is_empty());
         // A valid user is added; Cancel adds nothing.
         click(&mut ui, &mut s, "users.add");
-        let f = s.forms.last().unwrap();
-        *f.fields[0].lock().unwrap() = "carol9".into();
-        *f.fields[1].lock().unwrap() = "Carol".into();
-        let d = f.dialog;
-        s.event(&mut ui, Event::DialogClosed(d, Some(password::CONNECT)));
+        let d = opened(&mut ui).pop().expect("dialog");
+        s.event(
+            &mut ui,
+            Event::DialogClosed(
+                d,
+                answer(dialogs::CONNECT, &[("user", "carol9"), ("full", "Carol")]),
+            ),
+        );
         assert_eq!(
             acted(
                 |o| matches!(o, Op::UserAdd { user, full } if user == "carol9" && full == "Carol")
@@ -3029,15 +3182,21 @@ mod tests {
             1
         );
         click(&mut ui, &mut s, "users.add");
-        let d = s.forms.last().unwrap().dialog;
-        s.event(&mut ui, Event::DialogClosed(d, Some(password::CANCEL)));
+        let d = opened(&mut ui).pop().expect("dialog");
+        s.event(
+            &mut ui,
+            Event::DialogClosed(d, answer(dialogs::CANCEL, &[])),
+        );
         assert_eq!(acted(|o| matches!(o, Op::UserAdd { .. })).len(), 1);
-        assert!(s.forms.is_empty());
+        assert!(ui.dialog_tag::<Ask>(d).is_none(), "the tag is taken back");
         // Remove asks first.
         click(&mut ui, &mut s, "users.bob.remove");
         assert!(acted(|o| matches!(o, Op::UserRemove { uid: 1001, .. })).is_empty());
-        let d = s.forms.last().unwrap().dialog;
-        s.event(&mut ui, Event::DialogClosed(d, Some(MESSAGE_CONFIRM)));
+        let d = opened(&mut ui).pop().expect("dialog");
+        s.event(
+            &mut ui,
+            Event::DialogClosed(d, answer(MESSAGE_CONFIRM, &[])),
+        );
         assert_eq!(
             acted(|o| matches!(o, Op::UserRemove { uid: 1001, .. })).len(),
             1
@@ -3048,7 +3207,7 @@ mod tests {
     fn administrator_switch_and_password_button_run_their_ops() {
         let tmp = Tmp::new();
         let (mut ui, mut s) = users_app(&tmp);
-        let Ctl::Switch(sw) = s.shown[shown_idx(&s, "users.bob.admin")].ctl else {
+        let Ctl::Switch(sw) = s.shown()[shown_idx(&s, "users.bob.admin")].ctl else {
             panic!("a switch")
         };
         s.event(&mut ui, Event::Toggled(sw.id(), true));
@@ -3061,7 +3220,9 @@ mod tests {
         // Updates from the backends fill the page.
         s.handle(&mut ui, Msg::Live(Update::Accounts(false)));
         assert!(
-            s.shown.iter().all(|x| matches!(x.ctl, Ctl::Static)),
+            s.shown()
+                .iter()
+                .all(|x| matches!(x.ctl, Ctl::Static | Ctl::Value(_))),
             "no service: commands only"
         );
         s.handle(
@@ -3099,7 +3260,7 @@ mod tests {
         use crate::backends::login::Flag;
         let tmp = Tmp::new();
         let (mut ui, mut s) = login_app(&tmp);
-        let Ctl::Combo(c) = s.shown[shown_idx(&s, "login.session")].ctl else {
+        let Ctl::Combo(c) = s.shown()[shown_idx(&s, "login.session")].ctl else {
             panic!("a combo box")
         };
         s.event(&mut ui, Event::SelectionChanged(c.id(), 1));
@@ -3112,7 +3273,7 @@ mod tests {
         // A second change while one is in flight is refused.
         s.login_busy = true;
         s.rebuild(&mut ui);
-        let Ctl::Switch(sw) = s.shown[shown_idx(&s, "login.remember")].ctl else {
+        let Ctl::Switch(sw) = s.shown()[shown_idx(&s, "login.remember")].ctl else {
             panic!("a switch")
         };
         s.event(&mut ui, Event::Toggled(sw.id(), true));
@@ -3131,7 +3292,7 @@ mod tests {
         };
         s.handle(&mut ui, Msg::Live(Update::Done { op, result: Ok(()) }));
         assert!(!s.login_busy);
-        let Ctl::Switch(sw) = s.shown[shown_idx(&s, "login.remember")].ctl else {
+        let Ctl::Switch(sw) = s.shown()[shown_idx(&s, "login.remember")].ctl else {
             panic!("a switch")
         };
         s.event(&mut ui, Event::Toggled(sw.id(), true));

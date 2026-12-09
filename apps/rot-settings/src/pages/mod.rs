@@ -39,7 +39,7 @@ use crate::store::Env;
 pub struct Data {
     /// Palettes and imported schemes (read once at start).
     pub palettes: Vec<Choice>,
-    pub updates: Option<Result<updates::Pending, String>>,
+    pub updates: Option<Result<rot_core::pacman::Recorded, String>>,
     pub timer: Option<Result<crate::sys::TimerState, String>>,
     pub news: Option<Result<Vec<updates::NewsItem>, String>>,
     pub about: Option<Result<about::About, String>>,

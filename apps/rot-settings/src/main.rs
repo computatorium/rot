@@ -5,18 +5,19 @@
 
 mod app;
 mod backends;
+mod config;
 mod debounce;
+mod dialogs;
 mod live;
 mod model;
 mod pages;
-mod password;
 mod store;
 mod sys;
 
 use anyhow::Result;
 use rot_ui::{Ui, WindowSpec};
 
-const USAGE: &str = "\
+pub const USAGE: &str = "\
 Usage: rot-settings [PAGE]
 
 System-wide settings: appearance, displays, sound, network, bluetooth, power,
@@ -27,7 +28,9 @@ windows, keyboard, default applications, users, login, updates, about.
                   about.
   -h, --help      Show this help.
 
-Keys: Ctrl+F search, Alt+Up/Down previous/next category, Ctrl+Q quit.";
+Keys: Ctrl+F search, Alt+Up/Down previous/next category, F1 help, Ctrl+Q quit.
+Configuration: ~/.config/rot/settings.toml [keys] (see
+/usr/share/rot/settings.toml).";
 
 fn main() {
     let mut page = None;

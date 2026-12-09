@@ -172,14 +172,14 @@ impl About {
 
 /// "15.6 GiB" from the `MemTotal` line of `/proc/meminfo`.
 pub fn memory(meminfo: &str) -> Option<String> {
-    let kb: f64 = meminfo
+    let kb: u64 = meminfo
         .lines()
         .find_map(|l| l.strip_prefix("MemTotal:"))?
         .split_whitespace()
         .next()?
         .parse()
         .ok()?;
-    Some(format!("{:.1} GiB", kb / 1024.0 / 1024.0))
+    Some(rot_core::fmt::kib(kb))
 }
 
 pub fn load() -> Result<About, String> {
