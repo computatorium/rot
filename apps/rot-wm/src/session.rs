@@ -186,10 +186,14 @@ impl Rot {
 
     /// Run `idle.lock_command` (unless the session is already locked).
     pub fn spawn_lock(&mut self) {
-        if self.c.lock.is_locked() {
+        if !self.c.lock.may_spawn_locker() {
             return;
         }
-        info!("locking the session");
+        if self.c.lock.is_locked() {
+            info!("the session is locked without a locker; starting a new one");
+        } else {
+            info!("locking the session");
+        }
         spawn::spawn(&self.c.config.lock_command, &self.c.child_env);
     }
 

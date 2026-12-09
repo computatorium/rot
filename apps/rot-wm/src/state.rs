@@ -98,6 +98,8 @@ pub struct Lock {
     surfaces: Vec<(Output, LockSurface)>,
     /// Pinged when the lock becomes confirmed (kept across unlocks).
     ping: Option<smithay::reexports::calloop::ping::Ping>,
+    /// When a lock command was last started (rate limit while it connects).
+    last_spawn: Option<std::time::Instant>,
 }
 
 #[derive(Default)]
@@ -117,6 +119,31 @@ impl Lock {
         !matches!(self.phase, LockPhase::Unlocked)
     }
 
+    /// A locker client is connected (or locking). A locked session whose
+    /// locker died has none: it stays blank and a new locker must be able
+    /// to take over, or the user could never unlock.
+    pub fn has_live_locker(&self) -> bool {
+        matches!(self.phase, LockPhase::Pending { .. })
+            || self.lock_obj.as_ref().is_some_and(|o| o.is_alive())
+    }
+
+    /// Whether a lock command may be started now: no live locker, and none
+    /// started in the last 2 s (it may still be connecting).
+    pub fn may_spawn_locker(&mut self) -> bool {
+        if self.has_live_locker() {
+            return false;
+        }
+        let now = std::time::Instant::now();
+        if self
+            .last_spawn
+            .is_some_and(|t| now.duration_since(t) < std::time::Duration::from_secs(2))
+        {
+            return false;
+        }
+        self.last_spawn = Some(now);
+        true
+    }
+
     /// Every output showed a locked frame.
     pub fn is_confirmed(&self) -> bool {
         matches!(self.phase, LockPhase::Locked)
@@ -130,6 +157,7 @@ impl Lock {
     fn reset(&mut self) {
         *self = Lock {
             ping: self.ping.take(),
+            last_spawn: self.last_spawn,
             ..Lock::default()
         };
     }

@@ -57,6 +57,8 @@ enum KeyAction {
     Run(Action),
     SwitchVt(i32),
     ToggleInhibit,
+    /// A key while locked without a live locker: start a new one.
+    Relock,
 }
 
 /// A touchpad swipe the compositor took for tag switching.
@@ -496,6 +498,10 @@ impl Rot {
                 return FilterResult::Intercept(Some(KeyAction::SwitchVt(vt)));
             }
             if rot.c.lock.is_locked() {
+                if !rot.c.lock.has_live_locker() {
+                    rot.c_suppressed_add(code.raw());
+                    return FilterResult::Intercept(Some(KeyAction::Relock));
+                }
                 return FilterResult::Forward;
             }
             // Super+Escape always reaches the compositor.
@@ -539,6 +545,7 @@ impl Rot {
                 }
             }
             Some(KeyAction::SwitchVt(vt)) => self.backend.change_vt(vt),
+            Some(KeyAction::Relock) => self.spawn_lock(),
             Some(KeyAction::ToggleInhibit) => {
                 if let Some(i) = inhibitor {
                     if i.is_active() {
