@@ -16,6 +16,7 @@ path = "src/main.rs"
 anyhow.workspace = true
 libc.workspace = true
 rot-core.workspace = true
+rot-desktop = { path = "../../crates/rot-desktop" }
 rot-sys.workspace = true
 rot-text = { path = "../../crates/rot-text" }
 rot-ui = { path = "../../crates/rot-ui", default-features = false }

@@ -14,6 +14,8 @@ pub struct Entry {
     pub name: String,
     pub generic_name: Option<String>,
     pub keywords: Vec<String>,
+    /// `MimeType=`: the types the application says it opens.
+    pub mime_types: Vec<String>,
     /// Program and arguments with field codes expanded/removed.
     pub argv: Vec<String>,
     pub terminal: bool,
@@ -232,6 +234,7 @@ pub fn parse(
     let mut name: (Option<String>, usize) = (None, usize::MAX);
     let mut generic: (Option<String>, usize) = (None, usize::MAX);
     let mut keywords: (Vec<String>, usize) = (Vec::new(), usize::MAX);
+    let mut mime_types = Vec::new();
     let (mut exec, mut try_exec, mut icon, mut path) = (None, None, None, None);
     let mut kind = None;
     let (mut terminal, mut hidden) = (false, false);
@@ -276,6 +279,7 @@ pub fn parse(
             _ if loc.is_some() => {}
             "Type" => kind = Some(v.to_string()),
             "Exec" => exec = Some(unescape(v)),
+            "MimeType" => mime_types = list(v),
             "TryExec" => try_exec = Some(unescape(v)),
             "Icon" => icon = Some(unescape(v)),
             "Path" => path = Some(unescape(v)).filter(|p| !p.is_empty()),
@@ -312,6 +316,7 @@ pub fn parse(
         name,
         generic_name: generic.0.filter(|g| !g.is_empty()),
         keywords: keywords.0,
+        mime_types,
         argv,
         terminal,
         path,

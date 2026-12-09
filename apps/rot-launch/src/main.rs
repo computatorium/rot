@@ -2,7 +2,6 @@
 //! dmenu-compatible chooser (`--dmenu`).
 
 mod config;
-mod desktop;
 mod fuzzy;
 mod history;
 mod launch;
@@ -95,7 +94,7 @@ fn main() {
 struct Item {
     name: String,
     detail: Option<String>,
-    entry: Option<desktop::Entry>,
+    entry: Option<rot_desktop::Entry>,
 }
 
 enum Outcome {
@@ -235,11 +234,11 @@ fn run(args: Args) -> Result<i32> {
                 history::History::default(),
             );
         }
-        let files = desktop::find_files(&desktop::app_dirs());
-        let entries = desktop::load_all(
+        let files = rot_desktop::find_files(&rot_desktop::app_dirs());
+        let entries = rot_desktop::load_all(
             files,
-            &desktop::locale_keys(&desktop::env_locale()),
-            &desktop::current_desktops(),
+            &rot_desktop::locale_keys(&rot_desktop::env_locale()),
+            &rot_desktop::current_desktops(),
         );
         let hist = scan_hist
             .as_deref()

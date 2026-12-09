@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 
-use crate::desktop::Entry;
+use rot_desktop::Entry;
 
 /// The argument vector to run, with the terminal wrapper if needed.
 pub fn command(e: &Entry, terminal: &[String]) -> Vec<String> {
@@ -123,6 +123,7 @@ mod tests {
             name: "htop".into(),
             generic_name: None,
             keywords: vec![],
+            mime_types: vec![],
             argv: vec!["htop".into(), "-d".into(), "5".into()],
             terminal: true,
             path: None,
