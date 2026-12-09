@@ -37,6 +37,51 @@ Linux ARM), and Apple Silicon through the Asahi stack (asahi-alarm
 repository: linux-asahi, m1n1/U-Boot, asahi-audio + speakersafetyd,
 firmware extraction, FEX/muvm gaming).
 
+## Conventions (every Rot component)
+
+Rot's compositor, shell, toolkit, applications and CLI behave as one
+system. New code follows these; deviations need a recorded reason.
+
+- **Keys.** `Super` belongs to the compositor (window, tag, output and
+  session actions; Sway/i3 conventions). Applications use the standard
+  `Ctrl` shortcuts (Ctrl+Q quit, Ctrl+W close tab/document, Ctrl+, settings,
+  F1 help, F2 rename, F5 refresh, Ctrl+F find, Esc cancels). Every binding
+  in every component is rebindable in its config file.
+- **Configuration.** One TOML file per component under `~/.config/rot/`
+  (`rot.toml`, `wm.toml`, `shell.toml`, `<app>.toml`), layered over
+  `/etc/rot/` and compiled-in defaults shipped as
+  `/usr/share/rot/<name>.toml`, loaded with `rot_core::config::load_component`:
+  schema version, migrations, unknown keys rejected, invalid reloads keep
+  the last good value and report `file: key: message`. Appearance always
+  comes from `rot.toml [appearance]` via `rot-theme` tokens — no component
+  defines its own colours, fonts, spacing or motion.
+- **IPC.** Unix socket in `$XDG_RUNTIME_DIR`, newline-delimited JSON,
+  `{"v":1,…}` versioned, 64 KiB message limit, peer uid checked, bounded
+  per-client queues, `request`/`event` vocabulary as in `rot-wm`.
+- **Look.** Rectangular, flat surfaces; 1 px precision bevels on
+  interactive controls; selection = monochrome inversion; the accent marks
+  focus only; no blur, rounding, shadows or decorative animation; motion
+  ≤ ~90 ms and fully disableable (`appearance.motion = false`).
+- **Errors.** Say what failed, why, and what to do, in one or two lines;
+  never a bare stack trace. Destructive actions show exactly what changes
+  and require explicit confirmation.
+- **CLIs.** `--json` for structured output; exit 0 success, 1 failure, 2
+  usage/diagnosed error; no prompts without a terminal.
+- **Performance.** Event-driven; no polling or redraw without damage;
+  bounded caches; work off the input/render thread.
+- **Unfinished work** is never a silent stub. Code that knowingly lacks
+  something carries `ROT-GAP(<id>)` in a comment at the exact place, and
+  the id is listed in the Gaps table under Status. `ci/rot-dev check-gaps`
+  fails when a marker and the table disagree.
+
+## Tooling
+
+All repository tooling is one typed Python program, `ci/rot-dev`
+(`mypy --strict`, stdlib only): packages, ISO, VM, catalog check, gap
+check. No shell scripts outside PKGBUILDs (bash by makepkg's definition).
+It deletes only inside `target/`, refuses to run as root unless a
+subcommand requires it, and fails loudly on every error.
+
 ## Workspace
 
 | Path | Kind | Owns | May depend on |
@@ -320,7 +365,13 @@ hardware-verified → release-ready. Only claim what is recorded here.
 | snapshots | not started | snapper/snap-pac groups exist; Rot configuration comes with the installer |
 | rot-theme | unit-tested | Rgba/WCAG, palettes (`rot`, `rot-contrast`), Base16/24 import (all 386 schemes meet contrast minimums; 11 with a non-subtle base01 get a derived surface), template renderer, all `themes/templates/*.in` render |
 | rot-storage | unit-tested | planning, digests, revalidation, step generation, executor control flow and receipts tested against fixture lsblk JSON with a recording runner; independent safety review findings fixed with a regression test each (duplicate PARTUUIDs / new-id collisions refused, kernel device paths verified per step, no kernels on a reused ESP, receipt ownership on all identity fields, hibernated NTFS on any written disk, private temp mount dir, root-only execution); `discover`/inspections, the device probe (sysfs, `blkid -p`) and the generated commands have never run on real disks (runtime-unverified, not release-ready); VM-verified (2026-12-09, loop device in an Arch VM): every generated argv form of sfdisk (new table, --append, -N keeps type/uuid/name), wipefs, mkfs.vfat/ext4/btrfs/xfs with fixed ids, cryptsetup luksFormat/open via stdin, btrfs mkswapfile, mkswap --file; `blkid -p` reports PART_ENTRY_* for fs-less partitions |
-| rot-layout | unit-tested | geometry + snapping (all 12 layout variants × n 1..12 × scales 1–3 fill exactly), manual trees, tag/output/focus state, rules, floating placement; not yet driven by a compositor |
-| rot-storage | unit-tested | planning, digests, revalidation, step generation, executor control flow and receipts tested against fixture lsblk JSON with a recording runner; `discover`/inspections and the generated commands have never run on real disks; executor not independently reviewed (not release-ready) |
 | rot-layout | unit-tested | geometry + snapping (all 12 layout variants × n 1..12 × scales 1–3 fill exactly), manual trees, tag/output/focus state, rules, floating placement; driven by rot-wm (compiled, not yet runtime-tested) |
 | rot-wm | compiled, unit-tested | first slice: DRM/KMS + nested backends, xdg-shell, layer-shell, session lock, IPC, config; tests cover action/key parsing, config defaults and errors, IPC framing and version, map → State → frames, border geometry. Never run yet (no runtime test on any machine); PKGBUILD split package written, not yet built with makepkg. Not in the catalog until a VM test shows a usable session |
+
+### Gaps
+
+Every `ROT-GAP(<id>)` marker in the code has a row here, and every row has
+at least one marker (checked by `ci/rot-dev check-gaps`).
+
+| Id | Component | Missing |
+|---|---|---|
