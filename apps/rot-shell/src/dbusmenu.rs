@@ -1,13 +1,6 @@
-//! `com.canonical.dbusmenu` layouts as rot-ui menus. Pure: the D-Bus
-//! values are first reduced to a [`Node`] tree, which is then converted
-//! (`visible`, `enabled`, separators, check marks, radio groups, submenus,
-//! mnemonics). The menu item's command is the dbusmenu item id in decimal,
-//! which is what `Event("clicked")` needs.
-
 use rot_ui::{ItemKind, Menu, MenuItem};
 use zbus::zvariant::Value;
 
-/// One layout node with the properties the menu needs.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Node {
     pub id: i32,
@@ -15,9 +8,9 @@ pub struct Node {
     pub separator: bool,
     pub visible: bool,
     pub enabled: bool,
-    /// "checkmark", "radio" or empty.
+
     pub toggle: String,
-    /// 1 checked, 0 unchecked, -1 indeterminate (shown unchecked).
+
     pub state: i32,
     pub submenu: bool,
     pub children: Vec<Node>,
@@ -44,7 +37,6 @@ fn as_int(v: &Value<'_>) -> Option<i32> {
 }
 
 impl Node {
-    /// Apply one dbusmenu property.
     fn set(&mut self, key: &str, val: &Value<'_>) {
         match (key, strip_variant(val)) {
             ("label", Value::Str(s)) => self.label = s.to_string(),
@@ -59,7 +51,6 @@ impl Node {
     }
 }
 
-/// The reply of `GetLayout` after the revision: `(ia{sv}av)`.
 #[derive(Debug, serde::Deserialize, zbus::zvariant::Type)]
 pub struct Layout {
     pub id: i32,
@@ -87,8 +78,6 @@ impl Layout {
     }
 }
 
-/// The D-Bus layout struct `(ia{sv}av)` (possibly inside a variant) as a
-/// node tree; `None` when it is not one.
 pub fn parse_value(v: &Value<'_>) -> Option<Node> {
     let Value::Structure(s) = strip_variant(v) else {
         return None;
@@ -115,8 +104,6 @@ pub fn parse_value(v: &Value<'_>) -> Option<Node> {
     Some(n)
 }
 
-/// dbusmenu labels mark the mnemonic with `_` (`__` is a literal one);
-/// rot-ui uses `&` (`&&` literal).
 pub fn label(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut it = raw.chars().peekable();
@@ -143,7 +130,6 @@ fn items(children: &[Node]) -> Vec<MenuItem> {
     let mut out: Vec<MenuItem> = Vec::new();
     for c in children.iter().filter(|c| c.visible) {
         let item = if c.separator {
-            // No leading or doubled separators.
             if out.last().is_none_or(|l| l.kind == ItemKind::Separator) {
                 continue;
             }
@@ -168,9 +154,7 @@ fn items(children: &[Node]) -> Vec<MenuItem> {
     out
 }
 
-/// The menu shown for a layout root; `None` when nothing is visible.
 pub fn to_menu(root: &Node) -> Option<Menu> {
     let it = items(&root.children);
     (!it.is_empty()).then(|| Menu::new(it))
 }
-

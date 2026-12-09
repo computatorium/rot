@@ -1,12 +1,3 @@
-//! Per-step device verification: immediately before a step changes an
-//! existing device, the executor checks that the kernel device the plan names
-//! is still the same partition (PARTUUID, number, position, size) on the same
-//! disk (identity and partition-table UUID).
-//!
-//! [`verify_device`] is a pure comparison of a [`DeviceCheck`] recorded in
-//! the plan with a [`DeviceProbe`]; [`probe_device`] gathers the probe from
-//! sysfs, `blkid -p` and `lsblk` for that single device.
-
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -19,7 +10,6 @@ use serde::{Deserialize, Serialize};
 use crate::lsblk::{self, BlockDev, Disk, LSBLK_COLUMNS};
 use crate::refusal::Refusal;
 
-/// Identity of a whole disk as the plan saw it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiskCheck {
     pub path: String,
@@ -29,7 +19,7 @@ pub struct DiskCheck {
     pub wwn: Option<String>,
     pub serial: Option<String>,
     pub model: Option<String>,
-    /// Compared only when `Some` (it is gone after the table is wiped).
+
     pub ptuuid: Option<String>,
 }
 
@@ -54,22 +44,19 @@ impl DiskCheck {
     }
 }
 
-/// Identity of an existing partition as the plan saw it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PartCheck {
-    /// Kernel device path the steps use, e.g. `/dev/nvme0n1p3`.
     pub path: String,
     pub kname: String,
     pub partn: u32,
     pub partuuid: String,
-    /// Start in 512-byte units.
+
     pub start512: u64,
     pub size: u64,
     pub disk: DiskCheck,
 }
 
 impl PartCheck {
-    /// `None` when lsblk did not report everything needed to verify it.
     pub fn of(disk: &Disk, p: &BlockDev) -> Option<PartCheck> {
         Some(PartCheck {
             path: p.path.clone(),
@@ -83,7 +70,6 @@ impl PartCheck {
     }
 }
 
-/// What a step's device must still be.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum DeviceCheck {
@@ -118,24 +104,22 @@ impl DeviceCheck {
     }
 }
 
-/// What the system reports about one device right now.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DeviceProbe {
-    /// `major:minor` of the device node at the path.
     pub path_devno: Option<String>,
-    /// `/sys/class/block/<kname>/dev`.
+
     pub sysfs_devno: Option<String>,
-    /// `/sys/class/block/<kname>/partition` (absent for a whole disk).
+
     pub partition: Option<u32>,
-    /// Name of the sysfs parent of a partition (its disk).
+
     pub parent_kname: Option<String>,
-    /// `/sys/class/block/<kname>/../dev`.
+
     pub parent_devno: Option<String>,
-    /// `blkid -p -o export <path>` (read from the device, not the udev database).
+
     pub blkid: BTreeMap<String, String>,
-    /// `lsblk --nodeps` of the disk (the parent, for a partition).
+
     pub disk: Option<BlockDev>,
-    /// `blkid -p -o export <disk>`.
+
     pub disk_blkid: BTreeMap<String, String>,
 }
 
@@ -186,7 +170,6 @@ fn disk_diffs(want: &DiskCheck, probe: &DeviceProbe, d: &mut Vec<String>) {
     }
 }
 
-/// Compare a device with what the plan recorded. Pure.
 pub fn verify_device(check: &DeviceCheck, probe: &DeviceProbe) -> Result<(), Refusal> {
     let mut d = Vec::new();
     match (&probe.path_devno, &probe.sysfs_devno) {
@@ -271,7 +254,6 @@ pub fn verify_device(check: &DeviceCheck, probe: &DeviceProbe) -> Result<(), Ref
     }
 }
 
-/// `KEY=value` lines of `blkid -o export`.
 pub fn parse_blkid_export(text: &str) -> BTreeMap<String, String> {
     text.lines()
         .filter_map(|l| {
@@ -292,7 +274,7 @@ fn blkid(path: &str, cancel: &CancelToken) -> Result<BTreeMap<String, String>> {
     let out = Cmd::tool("blkid")?
         .args(["-p", "-o", "export", path])
         .capture(cancel)?;
-    // Exit status 2: nothing was found; the map stays empty and the check fails.
+
     Ok(parse_blkid_export(&out.stdout_str()))
 }
 
@@ -311,7 +293,6 @@ fn lsblk_one(path: &str, cancel: &CancelToken) -> Result<Option<BlockDev>> {
     Ok(lsblk::parse_lsblk(&out.stdout_str())?.into_iter().next())
 }
 
-/// Read what [`verify_device`] compares, for one device. Read-only.
 pub fn probe_device(check: &DeviceCheck, cancel: &CancelToken) -> Result<DeviceProbe> {
     let (path, kname, disk_path) = match check {
         DeviceCheck::Disk(d) => (&d.path, &d.kname, &d.path),

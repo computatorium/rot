@@ -1,5 +1,3 @@
-//! Dialog surfaces (xdg-toplevel with a parent, xdg-dialog-v1).
-
 use sctk::reexports::client::{Connection, QueueHandle};
 use sctk::shell::WaylandSurface;
 use sctk::shell::xdg::dialog::{Dialog, DialogHandler};
@@ -22,8 +20,6 @@ pub(super) struct DialogInfo {
 }
 
 impl State {
-    /// Close dialog `did` opened from window `from` (or from a window of
-    /// the same top-level surface). No event: the app asked for it.
     pub(super) fn close_dialog_of(&mut self, from: WinId, did: DialogId) {
         if let Some(i) = self.dialog_win(from, did) {
             let id = self.win(i).map(|w| w.id);
@@ -33,8 +29,6 @@ impl State {
         }
     }
 
-    /// Index of the window of dialog `did` that a window of the same
-    /// top-level surface as `from` opened.
     pub(super) fn dialog_win(&self, from: WinId, did: DialogId) -> Option<usize> {
         let root = self.root_of(from);
         self.wins.iter().position(
@@ -48,9 +42,6 @@ impl State {
             .any(|w| matches!(&w.kind, Kind::Dialog(d) if d.modal))
     }
 
-    // ── dialogs ─────────────────────────────────────────────────────────
-
-    /// A dialog of window `from`.
     pub(super) fn open_dialog(
         &mut self,
         qh: &QueueHandle<State>,
@@ -79,11 +70,7 @@ impl State {
         let mut ui = from_win.ui.new_like();
         let width = spec.width_in(&ui.theme().metrics);
         let state = DialogState::build(spec, &mut ui);
-        // Open at the spec width (wider if the content cannot be that
-        // narrow) and the content's height there. That height is the
-        // minimum; the minimum width is the narrowest one at which the
-        // content still fits in it. The user may resize beyond; the body
-        // reflows on every configure (`Ui::resize`).
+
         let narrowest = ui.min_content_width().ceil().max(1.0) as u32;
         let mut height = |w: u32| ui.preferred_size(Some(w as f32)).1.ceil().max(1.0) as u32;
         let w = (width.ceil() as u32).max(narrowest);
@@ -113,8 +100,7 @@ impl State {
                     d.wl_surface().commit();
                     Surf::Dialog(d)
                 }
-                // No xdg-dialog-v1: a plain child toplevel; the input gate
-                // below still blocks the parent.
+
                 Err(_) => {
                     let win = xdg.create_window(wl.clone(), WindowDecorations::RequestServer, qh);
                     win.set_title(title);
@@ -162,9 +148,6 @@ impl State {
     }
 }
 
-/// The narrowest width in `lo..=hi` at which content `height(width)` high
-/// still fits in `h` (content never gets taller as it gets wider); `hi`
-/// when nothing narrower fits.
 pub(super) fn min_fitting_width(
     lo: u32,
     hi: u32,
@@ -199,4 +182,3 @@ impl DialogHandler for State {
         self.toplevel_configured(qh, d.wl_surface(), &c);
     }
 }
-

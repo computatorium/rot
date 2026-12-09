@@ -1,5 +1,3 @@
-//! Dialog specifications.
-
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -14,14 +12,12 @@ use rot_core::fmt;
 pub const CANCEL: u32 = 0;
 pub const OK: u32 = 1;
 
-// Conflict answers.
 pub const REPLACE: u32 = 11;
 pub const REPLACE_ALL: u32 = 12;
 pub const SKIP: u32 = 13;
 pub const SKIP_ALL: u32 = 14;
 pub const KEEP_BOTH: u32 = 15;
 
-/// The conflict answer a button id stands for.
 pub fn answer(button: Option<u32>) -> (Resolution, bool) {
     match button {
         Some(REPLACE) => (Resolution::Replace, false),
@@ -94,12 +90,8 @@ pub fn conflict(c: &Conflict) -> DialogSpec {
         ))
 }
 
-/// The key of the name field in [`ask_name`] dialogs.
 pub const NAME: &str = "name";
 
-/// A one-line name question (rename, new folder): the typed name comes back
-/// as `DialogResult::text(NAME)`. `select` is the part of `initial` that
-/// starts selected (a file name without its extension).
 pub fn ask_name(
     title: &str,
     prompt: String,
@@ -113,7 +105,6 @@ pub fn ask_name(
         .button(DialogButton::new(OK, action, ButtonRole::Primary))
 }
 
-/// Plain information with a Close button.
 pub fn notice(title: &str, lines: &[String]) -> DialogSpec {
     DialogSpec::new(title, DialogBody::Text(lines.join("\n"))).button(DialogButton::new(
         OK,
@@ -122,10 +113,8 @@ pub fn notice(title: &str, lines: &[String]) -> DialogSpec {
     ))
 }
 
-/// The value labels of a Properties dialog, filled when its body is built.
 pub type Values = Rc<RefCell<Vec<Id<Label>>>>;
 
-/// Name / value rows (Properties); the value labels are put in `values`.
 pub fn properties(title: &str, rows: Vec<(String, String)>, values: &Values) -> DialogSpec {
     let values = values.clone();
     DialogSpec::new(
@@ -151,7 +140,6 @@ pub fn properties(title: &str, rows: Vec<(String, String)>, values: &Values) -> 
     .button(DialogButton::new(OK, "Close", ButtonRole::Primary))
 }
 
-/// Replace the values of an open Properties dialog (same rows, new text).
 pub fn update_properties(ui: &mut Ui, id: DialogId, values: &Values, rows: Vec<(String, String)>) {
     let values = values.clone();
     ui.update_dialog(id, move |dui| {
@@ -160,4 +148,3 @@ pub fn update_properties(ui: &mut Ui, id: DialogId, values: &Values, rows: Vec<(
         }
     });
 }
-

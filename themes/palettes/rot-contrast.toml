@@ -1,8 +1,3 @@
-# Rot Contrast: the Rot palette with stronger lines, secondary text and
-# state colours, for low-contrast panels, bright rooms and projectors.
-# Pure black/white backgrounds; unfocused, muted and separator are lifted.
-# Same identity: the accent marks focus only, selection is a monochrome
-# inversion. Text colours are at least 7:1 on the background (WCAG AAA).
 schema = 1
 id = "rot-contrast"
 name = "Rot Contrast"

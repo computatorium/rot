@@ -14,7 +14,6 @@ path = "src/main.rs"
 
 [features]
 default = ["accessibility"]
-# AT-SPI export (screen readers) through rot-ui/AccessKit.
 accessibility = ["rot-ui/accessibility"]
 
 [dependencies]

@@ -16,13 +16,9 @@ enum Part {
     Sep,
 }
 
-/// A path as flat segment buttons with separators (`a › b › c`). When too
-/// narrow, leading segments go into a "…" menu (the last segment always
-/// shows). Clicking segment `i` (or choosing it from the menu) emits
-/// [`Event::SelectionChanged`]`(id, i)`.
 pub struct Breadcrumbs {
     segs: Vec<String>,
-    /// Laid-out parts: kind and logical x span relative to the left edge.
+
     parts: Vec<(Part, f32, f32)>,
     elided: usize,
     bounds: Bounds,
@@ -46,7 +42,7 @@ impl Breadcrumbs {
     pub fn value(&self) -> &[String] {
         &self.segs
     }
-    /// Replace the path; true if it changed.
+
     pub fn set_value(&mut self, segs: Vec<String>) -> bool {
         if segs == self.segs {
             return false;
@@ -56,12 +52,11 @@ impl Breadcrumbs {
         self.pressed = None;
         true
     }
-    /// How many leading segments are in the "…" menu after the last layout.
+
     pub fn elided(&self) -> usize {
         self.elided
     }
 
-    /// Width (logical) of `text` as a button: its text plus padding.
     fn text_width(
         ts: &mut rot_text::TextSystem,
         th: &crate::Theme,
@@ -75,7 +70,6 @@ impl Breadcrumbs {
             + 2.0 * look.pad_x
     }
 
-    /// Width of a separator: its glyph plus `xs` on both sides.
     fn sep_width(
         ts: &mut rot_text::TextSystem,
         th: &crate::Theme,
@@ -110,8 +104,7 @@ impl Breadcrumbs {
             .iter()
             .map(|t| Self::text_width(ts, th, look, s, t))
             .sum();
-        // The first `k` whose remaining segments (behind a "…" button when
-        // k > 0) fit; the last segment always shows.
+
         let mut k = n - 1;
         let mut skipped = 0.0;
         for (i, t) in self.segs.iter().enumerate() {

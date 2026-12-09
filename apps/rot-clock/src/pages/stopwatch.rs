@@ -1,5 +1,3 @@
-//! Stopwatch: the time big, three buttons, the laps below.
-
 use std::time::Instant;
 
 use rot_ui::{
@@ -12,7 +10,6 @@ use crate::stopwatch::{self as sw, Lap, Stopwatch};
 
 #[derive(Default)]
 pub struct LapModel {
-    /// Newest first.
     laps: Vec<Lap>,
 }
 
@@ -98,7 +95,6 @@ impl WatchPage {
         w == self.reset
     }
 
-    /// Show the stopwatch as of `now`.
     pub fn refresh(&mut self, ui: &mut Ui, w: &Stopwatch, now: Instant) {
         let t = sw::text(w.elapsed(now));
         ui.update(self.time, |l| l.set_text(t));
@@ -125,4 +121,3 @@ impl WatchPage {
         }
     }
 }
-

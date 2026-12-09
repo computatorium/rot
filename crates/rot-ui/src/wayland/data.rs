@@ -1,5 +1,3 @@
-//! Clipboard and primary selection: sources, offers and pastes.
-
 use std::io::{Read, Write};
 
 use sctk::data_device_manager::WritePipe;
@@ -27,13 +25,10 @@ use crate::widget::{Request, WidgetId};
 use super::State;
 use super::win::WinId;
 
-/// Largest clipboard payload accepted by a paste.
 pub(super) const PASTE_LIMIT: usize = 64 << 20;
 pub(super) const PASTE_TOO_LARGE: &str =
     "Paste failed: the clipboard content is larger than 64 MiB. Copy less and try again.";
 
-/// Add a chunk of a pasted payload; past [`PASTE_LIMIT`] the data is
-/// dropped and `over` set, so the paste ends in an error, not a truncation.
 pub(super) fn paste_accumulate(buf: &mut Vec<u8>, over: &mut bool, chunk: &[u8]) {
     if *over || buf.len() + chunk.len() > PASTE_LIMIT {
         *over = true;
@@ -44,7 +39,6 @@ pub(super) fn paste_accumulate(buf: &mut Vec<u8>, over: &mut bool, chunk: &[u8])
 }
 
 impl State {
-    /// Clipboard and selection requests of window `id`.
     pub(super) fn request(&mut self, qh: &QueueHandle<State>, id: WinId, r: Request) {
         match r {
             Request::SetClipboard(d) => {
@@ -76,9 +70,6 @@ impl State {
         }
     }
 
-    /// Read the best of `wanted` from the selection and deliver it to
-    /// `target`: as text (`as_text`) or as typed data. The pipe is read as
-    /// it becomes readable, so a slow source never blocks the UI.
     pub(super) fn paste(
         &mut self,
         id: WinId,
@@ -87,7 +78,6 @@ impl State {
         wanted: Vec<String>,
         as_text: bool,
     ) {
-        // Our own selection: no pipe round trip (and no deadlock).
         let own = if primary {
             self.primary_source.is_some().then_some(&self.primary)
         } else {
@@ -139,8 +129,6 @@ impl State {
                         PostAction::Remove
                     }
                     Ok(n) => {
-                        // Bounded: 64 MiB is plenty for a file list or text;
-                        // more is an error, never a truncated delivery.
                         paste_accumulate(&mut buf, &mut over, chunk.get(..n).unwrap_or_default());
                         PostAction::Continue
                     }
@@ -179,8 +167,6 @@ impl State {
     }
 }
 
-/// A drag over one of our surfaces: what it offers and which widget (and
-/// type) would take it.
 pub(super) struct Drag {
     pub(super) win: WinId,
     offered: Vec<String>,
@@ -188,8 +174,6 @@ pub(super) struct Drag {
 }
 
 impl State {
-    /// The pointer of a drag is at `(x, y)` of window `win`: find the widget
-    /// that would take the drop and tell the source whether it is accepted.
     fn drag_at(&mut self, win: WinId, offered: Vec<String>, x: f64, y: f64) {
         let Some(target) = self
             .idx(win)
@@ -217,8 +201,6 @@ impl State {
         });
     }
 
-    /// The drop: read the data the target asked for without blocking, then
-    /// hand it to the widget ([`crate::Event::Dropped`]).
     fn drop_now(&mut self) {
         let Some(drag) = self.drag.take() else { return };
         let Some(off) = self
@@ -343,12 +325,9 @@ impl DataOfferHandler for State {
     }
 }
 
-/// Produce `mime` and write it to the reader on a worker thread: the
-/// producer may be slow and the reader may not read until it is ready.
 pub(super) fn send(data: &ClipData, mime: &str, mut pipe: WritePipe) {
     let Some(f) = data.producer(mime) else { return };
     std::thread::spawn(move || {
-        // A broken pipe (reader gone) is not an error for us.
         let _ = pipe.write_all(&f());
     });
 }
@@ -382,7 +361,7 @@ impl DataSourceHandler for State {
             self.copy_source = None;
         }
     }
-    // ROT-GAP(ui-dnd): no drag source: widgets cannot start a drag.
+
     fn dnd_dropped(
         &mut self,
         _: &Connection,
@@ -439,4 +418,3 @@ impl PrimarySelectionSourceHandler for State {
         }
     }
 }
-

@@ -1,13 +1,8 @@
-//! Settings as data: pages hold groups, groups hold items, an item is a
-//! setting (config key + control kind), an action, a read-only value or a
-//! list. The window, the search and the tests all work on this model.
-
 use toml::Value;
 
 use crate::live::Op;
 use crate::store::Target;
 
-/// One option of a [`Control::Choice`]: the TOML string and its label.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Choice {
     pub value: String,
@@ -23,12 +18,10 @@ impl Choice {
     }
 }
 
-/// Parses and validates the text of a [`Control::Text`].
 pub type ParseText = fn(&str) -> Result<Value, String>;
 
 #[derive(Clone, Debug)]
 pub enum Control {
-    /// One of a fixed list: radio buttons, or a searchable combo box.
     Choice {
         options: Vec<Choice>,
         radio: bool,
@@ -41,13 +34,12 @@ pub enum Control {
         suffix: &'static str,
     },
     Switch,
-    /// Free text, applied with Enter after `parse` accepted it.
+
     Text {
         parse: ParseText,
     },
 }
 
-/// What a control shows.
 #[derive(Clone, Debug, PartialEq)]
 pub enum State {
     Choice(Option<usize>),
@@ -57,7 +49,6 @@ pub enum State {
 }
 
 impl Control {
-    /// Config value (or none) → control state.
     pub fn state(&self, v: Option<&Value>) -> State {
         match self {
             Control::Choice { options, .. } => State::Choice(
@@ -76,7 +67,6 @@ impl Control {
         }
     }
 
-    /// Control state → config value, validated.
     pub fn to_value(&self, s: &State) -> Result<Value, String> {
         match (self, s) {
             (Control::Choice { options, .. }, State::Choice(Some(i))) => options
@@ -109,12 +99,11 @@ impl Control {
 #[derive(Clone, Debug)]
 pub struct Setting {
     pub target: Target,
-    /// Dotted key in the file, e.g. `appearance.mode`.
+
     pub key: &'static str,
     pub control: Control,
 }
 
-/// Things a button does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     EditWmToml,
@@ -123,7 +112,6 @@ pub enum Action {
     CopyAbout,
 }
 
-/// Switches that are not configuration keys.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Toggle {
     UpdateTimer,
@@ -140,18 +128,16 @@ pub enum Kind {
         toggle: Toggle,
         on: bool,
     },
-    /// Read-only text on the right of the label.
+
     Value(String),
-    /// One of a list, on live state (no config key): choosing option `i`
-    /// does `ops[i]`.
+
     Pick {
         options: Vec<String>,
         selected: Option<usize>,
         radio: bool,
         ops: Vec<Op>,
     },
-    /// A number on live state: `op.with_level(value)` runs once the value
-    /// has been quiet.
+
     Level {
         min: f64,
         max: f64,
@@ -161,19 +147,19 @@ pub enum Kind {
         suffix: &'static str,
         op: Op,
     },
-    /// A switch on live state: `op.with_on(on)`.
+
     Flip {
         on: bool,
         op: Op,
     },
-    /// A button (and an optional second one) on live state.
+
     Do {
         button: String,
         op: Op,
         extra: Option<(String, Op)>,
         enabled: bool,
     },
-    /// A list of (left, right) rows, optionally with a filter field.
+
     Rows {
         rows: Vec<(String, String)>,
         filter: bool,
@@ -233,7 +219,6 @@ pub struct Page {
     pub groups: Vec<Group>,
 }
 
-/// A search hit: indices into the page list, the page's groups and items.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Hit {
     pub page: usize,
@@ -241,9 +226,6 @@ pub struct Hit {
     pub item: usize,
 }
 
-/// Every whitespace-separated word of `query` must occur (case-insensitive)
-/// in the item's label, keywords, description, group or page. Label matches
-/// rank before keyword, description and page matches; ties keep page order.
 pub fn search(pages: &[Page], query: &str) -> Vec<Hit> {
     let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
     if words.is_empty() {
@@ -291,7 +273,6 @@ pub fn search(pages: &[Page], query: &str) -> Vec<Hit> {
     hits.into_iter().map(|(_, h)| h).collect()
 }
 
-/// Rows containing every word of `query` in either column.
 pub fn filter_rows(rows: &[(String, String)], query: &str) -> Vec<usize> {
     let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
     rows.iter()
@@ -303,4 +284,3 @@ pub fn filter_rows(rows: &[(String, String)], query: &str) -> Vec<usize> {
         .map(|(i, _)| i)
         .collect()
 }
-

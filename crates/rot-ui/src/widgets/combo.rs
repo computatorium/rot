@@ -10,25 +10,19 @@ use crate::widget::{
 
 use super::{List, ListRow, TextInput, control_frame};
 
-/// Lists longer than this get a search field.
 pub const SEARCH_THRESHOLD: usize = 8;
 
-/// Rows shown at once in the popup list.
 const POPUP_ROWS: usize = 8;
 
-/// The popup of a [`ComboBox`]: the list, with a search field above it when
-/// there are more than [`SEARCH_THRESHOLD`] entries.
 struct ComboList {
     items: Vec<String>,
     selected: Option<usize>,
     list: Option<Id<List>>,
     search: Option<Id<TextInput>>,
-    /// Index into `items` of every row currently shown.
+
     shown: Vec<usize>,
 }
 
-/// Indices of the items containing `needle` (case-insensitive); all when
-/// the needle is empty.
 pub fn filter_items(items: &[String], needle: &str) -> Vec<usize> {
     let n = needle.trim().to_lowercase();
     items
@@ -106,8 +100,7 @@ impl PopupContent for ComboList {
         let Some(list) = self.list else {
             return KeyAction::Pass;
         };
-        // From the search field the list is driven by these keys; with no
-        // search field the list has the focus and handles them itself.
+
         if self.search.is_none() {
             return KeyAction::Pass;
         }
@@ -131,10 +124,6 @@ impl PopupContent for ComboList {
     }
 }
 
-/// Drop-down list. Closed it shows the chosen entry; click, Enter, Space,
-/// Alt+Down or F4 open the popup, Up/Down/Home/End change the choice
-/// without opening it. With more than [`SEARCH_THRESHOLD`] entries the
-/// popup has a search field. Emits [`Event::SelectionChanged`].
 pub struct ComboBox {
     items: Vec<String>,
     selected: Option<usize>,
@@ -143,7 +132,6 @@ pub struct ComboBox {
     arrow: super::Glyph,
 }
 
-/// A click right after the popup went away is the click that dismissed it.
 const REOPEN_GUARD: Duration = Duration::from_millis(250);
 
 impl ComboBox {
@@ -169,7 +157,7 @@ impl ComboBox {
             .and_then(|i| self.items.get(i))
             .map(String::as_str)
     }
-    /// True if it changed.
+
     pub fn set_value(&mut self, i: Option<usize>) -> bool {
         let i = i.filter(|i| *i < self.items.len());
         if i == self.selected {
@@ -178,8 +166,7 @@ impl ComboBox {
         self.selected = i;
         true
     }
-    /// Replace the entries (the selection is kept if still in range); true
-    /// if anything changed.
+
     pub fn set_items<S: Into<String>>(&mut self, items: impl IntoIterator<Item = S>) -> bool {
         let items: Vec<String> = items.into_iter().map(Into::into).collect();
         if items == self.items {
@@ -259,7 +246,7 @@ impl Widget for ComboBox {
         cx.painter.set_clip(text_clip);
         cx.painter.text(cx.text, &l, tx, ty, look.fg);
         cx.painter.set_clip(clip);
-        // The arrow.
+
         let ah = arrow_w / 2;
         let area = crate::geom::PxRect::new(
             inner.x1 - arrow_w - ah / 2,
@@ -354,4 +341,3 @@ impl Widget for ComboBox {
         Some(crate::dialog::Value::Index(self.selected))
     }
 }
-

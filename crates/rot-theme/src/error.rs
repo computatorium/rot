@@ -3,7 +3,6 @@ use std::path::PathBuf;
 use crate::color::ColorError;
 use crate::tokens::Mode;
 
-/// Errors from loading palettes/schemes and resolving tokens.
 #[derive(Debug, thiserror::Error)]
 pub enum ThemeError {
     #[error("{path}: {source}")]
@@ -23,7 +22,6 @@ pub enum ThemeError {
     Invalid(String),
 }
 
-/// Read a palette or scheme file, bounded by the configuration-file limit.
 pub(crate) fn read_text(path: &std::path::Path) -> Result<String, ThemeError> {
     rot_sys::fsutil::read_capped(path, rot_sys::fsutil::READ_OPT_MAX).map_err(|e| ThemeError::Io {
         path: path.to_owned(),

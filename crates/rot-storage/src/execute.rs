@@ -1,13 +1,3 @@
-//! Revalidation and execution of a reviewed plan, and the generic step
-//! runner later installation phases use.
-//!
-//! [`execute`] refuses unless it runs as root, the confirmed digest equals the
-//! plan's digest, and a fresh snapshot still yields exactly the same plan
-//! (with every PARTUUID the plan uses still unique). It then hands the steps
-//! to [`run_steps`], which resolves every program and secret before running
-//! anything, verifies each step's devices immediately before it runs, writes
-//! one JSON object per line to the log, and stops at the first failure.
-
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -24,9 +14,6 @@ use crate::refusal::Refusal;
 use crate::steps::{Step, StepInput, steps};
 use crate::verify::{DeviceCheck, DeviceProbe, verify_device};
 
-/// Compare a reviewed plan with a fresh snapshot: disk identities, partition
-/// tables, mount state, uniqueness of every PARTUUID the plan uses, and the
-/// digest of the plan recomputed from the stored request.
 pub fn revalidate(reviewed: &Plan, fresh: &Snapshot) -> Result<(), Refusal> {
     for id in &reviewed.disks {
         let Some(disk) = fresh.storage.disk(&id.path) else {
@@ -44,7 +31,7 @@ pub fn revalidate(reviewed: &Plan, fresh: &Snapshot) -> Result<(), Refusal> {
             });
         }
     }
-    // A clone attached since review is not on the disks above: look everywhere.
+
     for u in reviewed.referenced_partuuids() {
         let devices = fresh.storage.partuuid_devices(&u);
         if devices.len() != 1 {
@@ -126,15 +113,13 @@ fn in_use_text(p: &crate::plan::PartIdentity) -> String {
     }
 }
 
-/// Outcome of one command.
 #[derive(Clone, Debug)]
 pub struct Outcome {
     pub success: bool,
-    /// Failure description (exit status, last stderr lines).
+
     pub detail: String,
 }
 
-/// Runs commands. [`SystemRunner`] spawns them; tests substitute a recorder.
 pub trait Runner {
     fn run(
         &self,
@@ -145,7 +130,6 @@ pub trait Runner {
     ) -> anyhow::Result<Outcome>;
 }
 
-/// Spawns commands with [`Cmd::stream`].
 pub struct SystemRunner;
 
 impl Runner for SystemRunner {
@@ -164,28 +148,23 @@ impl Runner for SystemRunner {
     }
 }
 
-/// Reads a device for [`verify_device`].
 pub type Probe<'a> = &'a dyn Fn(&DeviceCheck, &CancelToken) -> anyhow::Result<DeviceProbe>;
 
-/// Everything execution needs from its environment. Commands run as the
-/// current user, which must be root (no sudo or other elevation is used).
 pub struct Executor<'a> {
-    /// Log commands only; run nothing (revalidation still happens).
     pub dry_run: bool,
-    /// Secrets steps read on stdin, by name ([`crate::steps::LUKS_SECRET`]
-    /// for the encryption passphrase). Never logged or put in argv.
+
     pub secrets: BTreeMap<String, Secret>,
     pub cancel: CancelToken,
-    /// Produces a fresh snapshot for revalidation; required by [`execute`].
+
     pub rediscover: Option<&'a dyn Fn() -> anyhow::Result<Snapshot>>,
     pub runner: &'a dyn Runner,
-    /// Program name -> absolute path (default: [`rot_sys::tools::find`]).
+
     pub resolve: &'a dyn Fn(&str) -> Option<PathBuf>,
-    /// Device probe for per-step verification (default: [`crate::verify::probe_device`]).
+
     pub probe: Probe<'a>,
-    /// Whether the process runs as root (default: [`rot_sys::tools::is_root`]).
+
     pub is_root: &'a dyn Fn() -> bool,
-    /// JSON-lines log.
+
     pub log: RefCell<&'a mut dyn Write>,
 }
 
@@ -204,7 +183,6 @@ impl<'a> Executor<'a> {
         }
     }
 
-    /// Set the secret `name` (e.g. [`crate::steps::LUKS_SECRET`]).
     pub fn secret(&mut self, name: &str, value: Secret) {
         self.secrets.insert(name.to_string(), value);
     }
@@ -251,15 +229,12 @@ pub enum ExecError {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Report {
     pub phase: String,
-    /// The plan digest (storage phase only).
+
     pub digest: Option<String>,
     pub steps: usize,
     pub dry_run: bool,
 }
 
-/// Execute a reviewed storage plan: digest check, root check, revalidation on
-/// a fresh snapshot, then [`run_steps`] (`"storage"`) with each step's device
-/// verification.
 pub fn execute(p: &Plan, confirmed_digest: &str, ex: &Executor) -> Result<Report, ExecError> {
     let digest = p.digest();
     if confirmed_digest != digest {
@@ -299,11 +274,6 @@ fn checks_desc(s: &Step) -> serde_json::Value {
     )
 }
 
-/// Run `steps` in order as one phase (`"storage"`, `"pacstrap"`, ...):
-/// resolve every program and secret first, then for each step verify its
-/// devices, run it, and stop at the first failure (or cancellation) with that
-/// step's recovery note. Every event is one JSON line in the log; secrets
-/// appear only as `<secret:name>`.
 pub fn run_steps(phase: &str, list: &[Step], ex: &Executor) -> Result<Report, ExecError> {
     ex.require_root()?;
     ex.emit(json!({
@@ -334,7 +304,6 @@ pub fn run_steps(phase: &str, list: &[Step], ex: &Executor) -> Result<Report, Ex
         });
     }
 
-    // Resolve every program and secret before the first command.
     let mut cmds = Vec::with_capacity(list.len());
     for s in list {
         let c = s

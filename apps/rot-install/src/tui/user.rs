@@ -1,5 +1,3 @@
-//! The first user, passwords (masked, with confirmation) and the host name.
-
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Margin, Rect};

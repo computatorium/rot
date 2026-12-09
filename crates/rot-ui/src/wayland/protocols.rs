@@ -1,5 +1,3 @@
-//! Protocol objects dispatched here: fractional scale and viewporter.
-
 use sctk::dispatch2::Dispatch2;
 use sctk::reexports::client::{Connection, Proxy, QueueHandle};
 use sctk::reexports::protocols::wp::fractional_scale::v1::client::{
@@ -17,13 +15,9 @@ use smithay_client_toolkit as sctk;
 use super::State;
 use super::win::WinId;
 
-/// User data for protocol objects this module dispatches itself.
 pub(crate) struct Proto;
 
-/// User data of a surface's fractional-scale object: which window.
 pub(crate) struct ScaleData(pub(super) WinId);
-
-// ── protocols dispatched here ───────────────────────────────────────────
 
 impl Dispatch2<WpFractionalScaleManagerV1, State> for Proto {
     fn event(

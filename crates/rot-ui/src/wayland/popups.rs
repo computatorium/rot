@@ -1,5 +1,3 @@
-//! xdg_popup surfaces: menus, combo lists and tooltips.
-
 use sctk::reexports::client::{Connection, Proxy, QueueHandle};
 use sctk::reexports::protocols::xdg::shell::client::xdg_positioner;
 use sctk::shell::xdg::XdgPositioner;
@@ -14,26 +12,23 @@ use super::State;
 use super::win::{Kind, Surf, Win, WinId};
 
 pub(super) struct PopupInfo {
-    /// The widget (in the parent's Ui) that asked for it.
     pub(super) owner: WidgetId,
     pub(super) parent: WinId,
     pub(super) content: Box<dyn PopupContent>,
     pub(super) tooltip: bool,
     pub(super) grab: bool,
-    /// Anchor, gravity and constraints from the request.
+
     pub(super) place: Place,
-    /// Geometry last sent to the compositor.
+
     pub(super) geom: PopupGeom,
-    /// The owner widget's bounds when `geom` was computed.
+
     pub(super) owner_at: Option<Bounds>,
-    /// Where the compositor put the popup (parent-relative, logical), from
-    /// the last configure.
+
     pub(super) rect: Option<IRect>,
-    /// Token of the last `xdg_popup.reposition`.
+
     pub(super) token: u32,
 }
 
-/// How a popup sits at its anchor (the fixed part of a [`PopupSpec`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Place {
     pub(super) anchor: Side,
@@ -43,24 +38,20 @@ pub(super) struct Place {
     pub(super) min_width: f32,
 }
 
-/// The changing part of a popup's placement.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct PopupGeom {
-    /// Anchor rectangle in the parent's logical coordinates.
     pub(super) anchor: Bounds,
-    /// Popup size in logical pixels.
+
     pub(super) size: (i32, i32),
-    /// The parent's logical size.
+
     pub(super) parent: (u32, u32),
 }
 
-/// The same rectangle to the whole logical pixel (layout noise is no move).
 fn same_px(a: Bounds, b: Bounds) -> bool {
     let r = |b: Bounds| [b.x0, b.y0, b.x1, b.y1].map(|v| crate::geom::px(v, 1.0));
     r(a) == r(b)
 }
 
-/// A popup's size for content preferring `pref`, at least `min_width` wide.
 pub(super) fn popup_size(pref: (f32, f32), min_width: f32) -> (i32, i32) {
     (
         (pref.0.max(min_width).ceil() as i32).max(1),
@@ -69,11 +60,6 @@ pub(super) fn popup_size(pref: (f32, f32), min_width: f32) -> (i32, i32) {
 }
 
 impl PopupGeom {
-    /// The geometry after the owner widget went from `was` to `now`, the
-    /// content asks for `size` and the parent is `parent` large; `None`
-    /// when the compositor need not hear about it. An anchor that was the
-    /// owner's bounds stays them; any other anchor (a point in the owner)
-    /// moves with the owner.
     pub(super) fn update(
         &self,
         was: Option<Bounds>,
@@ -96,11 +82,6 @@ impl PopupGeom {
 }
 
 impl State {
-    // ── popups ──────────────────────────────────────────────────────────
-
-    /// An `xdg_positioner` for a popup. With xdg_wm_base v3 it is
-    /// reactive (the compositor re-places the popup when the parent moves)
-    /// and knows the parent's size.
     fn positioner(&self, place: &Place, geom: &PopupGeom) -> Option<XdgPositioner> {
         let pos = XdgPositioner::new(self.xdg.as_ref()?).ok()?;
         let r = IRect::around(geom.anchor);
@@ -120,11 +101,6 @@ impl State {
         Some(pos)
     }
 
-    /// Keep open popups in step with their parents and content: when the
-    /// owner widget moved, the parent changed size or the content wants
-    /// another size, send `xdg_popup.reposition` with a new positioner
-    /// (xdg_wm_base v3+; older compositors only get the new size). The
-    /// popup's Ui takes the size of the configure that follows.
     pub(super) fn track_popups(&mut self) {
         let ids: Vec<WinId> = self
             .wins
@@ -145,7 +121,7 @@ impl State {
             let now = parent_win.ui.bounds(owner);
             let parent_size = parent_win.logical;
             let Some(w) = self.win_mut(i) else { continue };
-            // The content's size only changes when something in it did.
+
             let content_changed = w.ui.has_damage();
             let pref = content_changed.then(|| w.ui.preferred_size(None));
             let Kind::Popup(p) = &mut w.kind else {
@@ -171,8 +147,6 @@ impl State {
                     popup.reposition(&pos, p.token);
                 }
             } else {
-                // No reposition before v3: the popup keeps its place, but
-                // its surface still takes the content's new size.
                 let new = (geom.size.0 as u32, geom.size.1 as u32);
                 if let Some(w) = self.win_mut(i)
                     && w.logical != new
@@ -184,8 +158,6 @@ impl State {
         }
     }
 
-    /// A popup (menu, combo list, tooltip) of window `from`, owned by widget
-    /// `owner` of that window's Ui.
     pub(super) fn open_popup(
         &mut self,
         qh: &QueueHandle<State>,
@@ -200,7 +172,6 @@ impl State {
         }
         let tooltip = !spec.grab;
         if spec.grab {
-            // A new menu replaces the open ones of the same window.
             self.hide_tooltip();
             self.close_children(from);
         }
@@ -293,7 +264,6 @@ impl State {
         });
     }
 
-    /// Close every popup opened from `parent` (and what they opened).
     pub(super) fn close_children(&mut self, parent: WinId) {
         let kids: Vec<WinId> = self
             .wins
@@ -306,7 +276,6 @@ impl State {
         }
     }
 
-    /// The widget `owner` of window `parent` is gone: close its popups.
     pub(super) fn close_popups_of(&mut self, parent: WinId, owner: WidgetId) {
         let kids: Vec<WinId> = self
             .wins
@@ -319,7 +288,6 @@ impl State {
         }
     }
 
-    /// The popup ended: close it and what it opened, and tell its owner.
     pub(super) fn finish_popup(&mut self, id: WinId, r: PopupResult) {
         let Some(i) = self.idx(id) else { return };
         let Some(Kind::Popup(p)) = self.win(i).map(|w| &w.kind) else {
@@ -341,13 +309,6 @@ impl State {
             .any(|w| matches!(&w.kind, Kind::Popup(p) if p.grab))
     }
 
-    // ── tooltips ────────────────────────────────────────────────────────
-    //
-    // The delay and the popup request belong to each window's `Ui`
-    // (`Ui::sync_tooltip`); the platform only says where the pointer is.
-
-    /// Arm, keep or drop each window's tooltip for what the pointer rests
-    /// on.
     pub(super) fn update_tooltip(&mut self) {
         let grabbed = self.has_grab_popup();
         let at = self.ptr_focus;
@@ -356,14 +317,12 @@ impl State {
         }
     }
 
-    /// Hide every tooltip now (a press, a key, a menu opening).
     pub(super) fn hide_tooltip(&mut self) {
         for w in &mut self.wins {
             w.ui.dismiss_tooltip();
         }
     }
 
-    /// Close the tooltip popups of window `parent`.
     pub(super) fn close_tooltips(&mut self, parent: WinId) {
         let tips: Vec<WinId> = self
             .wins
@@ -394,8 +353,7 @@ impl PopupHandler for State {
         }
         w.configured = true;
         w.apply_size();
-        // The final geometry (initial, reactive or after a reposition):
-        // stored, and handed to the content with the resized Ui.
+
         let rect = IRect::new(
             c.position.0,
             c.position.1,
@@ -411,7 +369,6 @@ impl PopupHandler for State {
         self.draw_win(i, qh);
     }
 
-    /// The compositor dismissed the popup (outside click, focus lost).
     fn done(&mut self, _: &Connection, _: &QueueHandle<Self>, popup: &Popup) {
         if let Some(id) = self
             .win_at(popup.wl_surface())
@@ -470,4 +427,3 @@ pub(super) fn map_adjust(a: Adjust) -> xdg_positioner::ConstraintAdjustment {
     }
     c
 }
-

@@ -1,7 +1,3 @@
-//! System resources: CPU, memory, network, disks, GPU, temperatures.
-//! Parsers are pure functions over file text; [`ResSampler`] reads the
-//! files and keeps the previous counters for rates.
-
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -13,8 +9,6 @@ pub struct CpuTimes {
     pub idle: u64,
 }
 
-/// `cpu` and `cpuN` lines of /proc/stat: (name, times). Idle includes
-/// iowait.
 pub fn parse_proc_stat(text: &str) -> Vec<(String, CpuTimes)> {
     let mut out = Vec::new();
     for line in text.lines() {
@@ -27,8 +21,7 @@ pub fn parse_proc_stat(text: &str) -> Vec<(String, CpuTimes)> {
         if v.len() < 4 {
             continue;
         }
-        // user nice system idle iowait irq softirq steal (guest is already
-        // inside user/nice).
+
         let total: u64 = v.iter().take(8).sum();
         let idle = v.get(3).copied().unwrap_or(0) + v.get(4).copied().unwrap_or(0);
         out.push((name.to_string(), CpuTimes { total, idle }));
@@ -36,7 +29,6 @@ pub fn parse_proc_stat(text: &str) -> Vec<(String, CpuTimes)> {
     out
 }
 
-/// Busy percentage between two readings.
 pub fn cpu_busy(prev: CpuTimes, cur: CpuTimes) -> f32 {
     let dt = cur.total.saturating_sub(prev.total);
     if dt == 0 {
@@ -94,7 +86,6 @@ pub fn parse_loadavg(text: &str) -> [f32; 3] {
     ]
 }
 
-/// /proc/net/dev: (interface, rx bytes, tx bytes), loopback skipped.
 pub fn parse_net_dev(text: &str) -> Vec<(String, u64, u64)> {
     let mut out = Vec::new();
     for line in text.lines().skip(2) {
@@ -116,8 +107,6 @@ pub fn parse_net_dev(text: &str) -> Vec<(String, u64, u64)> {
     out
 }
 
-/// /proc/diskstats: (device, bytes read, bytes written) for the devices
-/// `is_disk` accepts. Sectors are 512 bytes whatever the device says.
 pub fn parse_diskstats(
     text: &str,
     is_disk: &mut dyn FnMut(&str) -> bool,
@@ -138,8 +127,6 @@ pub fn parse_diskstats(
     out
 }
 
-/// Bytes per second between two counter readings (a counter that went
-/// backwards, wrapped or was reset, gives 0).
 pub fn counter_rate(prev: u64, cur: u64, dt: f64) -> f64 {
     if dt <= 0.0 || cur < prev {
         0.0
@@ -148,7 +135,6 @@ pub fn counter_rate(prev: u64, cur: u64, dt: f64) -> f64 {
     }
 }
 
-/// hwmon `tempN_input` (millidegrees) to degrees Celsius.
 pub fn parse_milli(text: &str) -> Option<f32> {
     text.trim().parse::<i64>().ok().map(|v| v as f32 / 1000.0)
 }
@@ -166,9 +152,9 @@ pub struct Resources {
     pub cores: Vec<f32>,
     pub nets: Vec<(String, f64, f64)>,
     pub disks: Vec<(String, f64, f64)>,
-    /// (label, busy percent)
+
     pub gpus: Vec<(String, f32)>,
-    /// (label, degrees Celsius)
+
     pub temps: Vec<(String, f32)>,
 }
 
@@ -180,8 +166,6 @@ fn read(path: &Path, buf: &mut String) -> bool {
         .is_ok()
 }
 
-/// Reads the resource files under `proc` and `sys` (the real `/proc` and
-/// `/sys`, or fixture directories).
 pub struct ResSampler {
     proc_root: PathBuf,
     sys_root: PathBuf,
@@ -211,7 +195,6 @@ impl ResSampler {
         ResSampler::new("/proc".into(), "/sys".into())
     }
 
-    /// Forget the counters: the next sample reports zero rates.
     pub fn reset(&mut self) {
         self.cpu_prev.clear();
         self.net_prev.clear();
@@ -219,7 +202,6 @@ impl ResSampler {
         self.last = None;
     }
 
-    /// CPU, memory and load only (what the status bar needs).
     pub fn summary(&mut self) -> Summary {
         let mut s = Summary::default();
         if read(&self.proc_root.join("stat"), &mut self.buf) {
@@ -239,13 +221,12 @@ impl ResSampler {
         s
     }
 
-    /// Everything, with rates since the previous call.
     pub fn sample(&mut self) -> Resources {
         let now = Instant::now();
         let dt = self.last.map_or(0.0, |t| (now - t).as_secs_f64());
         self.last = Some(now);
         let mut r = Resources::default();
-        // CPU: the summary reads the total line; per-core lines here.
+
         if read(&self.proc_root.join("stat"), &mut self.buf) {
             for (name, t) in parse_proc_stat(&self.buf) {
                 let busy = self.cpu_prev.get(&name).map_or(0.0, |p| cpu_busy(*p, t));
@@ -301,9 +282,6 @@ impl ResSampler {
         r
     }
 
-    /// amdgpu exposes `gpu_busy_percent`. ROT-GAP(monitor-gpu-fdinfo):
-    /// i915/xe/nouveau/NVIDIA expose no such file; their busy time would
-    /// have to come from DRM fdinfo of every client.
     fn gpus(&mut self) -> Vec<(String, f32)> {
         let mut out = Vec::new();
         let Ok(dir) = fs::read_dir(self.sys_root.join("class/drm")) else {
@@ -383,13 +361,8 @@ impl ResSampler {
     }
 }
 
-// ── what the Resources tab shows ─────────────────────────────────────────
-
-/// One line of the Resources tab: a section head, or a name with an
-/// optional meter fill and a value text.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RRow {
-    /// Identity: the tab keeps its widgets while the keys stay the same.
     pub key: String,
     pub head: bool,
     pub name: String,
@@ -417,14 +390,10 @@ fn line(key: String, name: &str, frac: Option<f32>, value: String) -> RRow {
     }
 }
 
-/// Forget devices that are not in the current sample (unplugged, torn down),
-/// so the per-device maps stay as small as the device list.
 fn retain_names<V>(map: &mut HashMap<String, V>, current: &[(String, f64, f64)]) {
     map.retain(|k, _| current.iter().any(|(n, ..)| n == k));
 }
 
-/// Rates are drawn against the largest value seen for that device (never
-/// below 1 MiB/s), which decays slowly.
 const MIN_PEAK: f64 = 1024.0 * 1024.0;
 
 fn scaled(peaks: &mut HashMap<String, f64>, key: &str, now: f64) -> f32 {
@@ -435,7 +404,7 @@ fn scaled(peaks: &mut HashMap<String, f64>, key: &str, now: f64) -> f32 {
 
 pub fn resource_rows(r: &Resources, peaks: &mut HashMap<String, f64>) -> Vec<RRow> {
     use rot_core::fmt::{kib, rate};
-    // Peaks of devices that left the sample are dropped.
+
     peaks.retain(|k, _| {
         k.strip_prefix("net:")
             .map(|n| r.nets.iter().any(|(m, ..)| m == n))
@@ -537,7 +506,6 @@ pub fn resource_rows(r: &Resources, peaks: &mut HashMap<String, f64>) -> Vec<RRo
     v
 }
 
-/// The status bar text.
 pub fn status_text(s: &Summary, processes: Option<usize>) -> String {
     use rot_core::fmt::kib;
     let m = &s.mem;
@@ -556,4 +524,3 @@ pub fn status_text(s: &Summary, processes: Option<usize>) -> String {
     }
     t
 }
-

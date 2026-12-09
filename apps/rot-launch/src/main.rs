@@ -1,6 +1,3 @@
-//! rot-launch: application launcher on a layer-shell overlay, and a
-//! dmenu-compatible chooser (`--dmenu`).
-
 mod config;
 mod fuzzy;
 mod history;
@@ -87,9 +84,6 @@ fn main() {
     }
 }
 
-// ROT-GAP(launch-actions): no desktop actions (`[Desktop Action …]`
-// groups) are offered.
-/// One choice: shown text, secondary text, what to do when chosen.
 struct Item {
     name: String,
     detail: Option<String>,
@@ -113,7 +107,6 @@ struct Launcher {
 }
 
 impl Launcher {
-    /// How often candidate `i` was launched.
     fn uses_of(&self, i: usize) -> u32 {
         self.uses.get(i).copied().unwrap_or(0)
     }
@@ -126,7 +119,6 @@ impl Launcher {
         self.shown = if q.trim().is_empty() {
             let mut v: Vec<usize> = (0..self.cands.len()).collect();
             if !self.dmenu {
-                // Most used first; entries are already sorted by name.
                 v.sort_by_key(|i| std::cmp::Reverse(self.uses_of(*i)));
             }
             v
@@ -157,7 +149,6 @@ impl Launcher {
             *self.outcome.borrow_mut() = Outcome::Chosen(*i);
             ui.quit();
         } else if self.dmenu {
-            // dmenu: Enter with no match returns the typed text.
             ui.quit();
         }
     }
@@ -186,7 +177,6 @@ impl App for Launcher {
             let n = l.len() as isize;
             let before = l.value();
             if n > 0 && k.key == Key::Tab {
-                // Tab wraps around; arrows stop at the ends.
                 let cur = before.unwrap_or(0) as isize;
                 l.set_value(Some(((cur + delta).rem_euclid(n)) as usize));
             } else {
@@ -210,8 +200,7 @@ impl App for Launcher {
 
 fn run(args: Args) -> Result<i32> {
     let t0 = Instant::now();
-    // An invalid launch.toml: start with the defaults and say why (the
-    // launcher has no status bar, so as a notification).
+
     let (cfg, problem) = rot_ui::load_config(config::load, None);
     if let Some(p) = problem {
         rot_desktop::notify::problem(
@@ -224,7 +213,6 @@ fn run(args: Args) -> Result<i32> {
     let hist_path = history::path().ok();
     let t_cfg = t0.elapsed();
 
-    // Desktop entries are read on a second thread while fonts load here.
     let dmenu = args.dmenu;
     let scan_hist = hist_path.clone();
     let scan = std::thread::spawn(move || {
@@ -418,7 +406,6 @@ fn run(args: Args) -> Result<i32> {
     Ok(0)
 }
 
-/// Remembers the typed text for dmenu's "Enter without a match".
 struct TrackText {
     inner: Launcher,
     typed: Rc<RefCell<String>>,
@@ -435,7 +422,7 @@ impl App for TrackText {
                 .map(|t| t.value().to_string())
                 .unwrap_or_default();
         }
-        // Enter on an empty match list: the dmenu caller gets the text.
+
         if self.inner.dmenu && matches!(e, Event::Cancel | Event::CloseRequested) {
             self.typed.borrow_mut().clear();
         }
@@ -443,7 +430,6 @@ impl App for TrackText {
     }
 }
 
-/// `--bench`: everything up to the first frame, painted off-screen.
 fn bench(
     ui: &mut Ui,
     items: &[Item],

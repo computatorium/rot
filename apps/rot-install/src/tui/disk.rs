@@ -1,6 +1,3 @@
-//! Where to install: every mode rot-storage offers on this machine, each
-//! already planned with the defaults so refusals show inline.
-
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -18,7 +15,7 @@ use crate::engine::plan_choice;
 struct Opt {
     label: String,
     heading: bool,
-    /// The plan summary, or why this option is refused.
+
     detail: Vec<String>,
     choice: Option<StorageChoice>,
 }

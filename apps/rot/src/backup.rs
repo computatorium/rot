@@ -1,5 +1,3 @@
-//! `rot backup`: restic backups configured in `rot.toml [backup]`.
-
 use std::path::PathBuf;
 
 use anyhow::Result;
@@ -17,34 +15,31 @@ use crate::ui;
 
 #[derive(Subcommand)]
 pub enum BackupCmd {
-    /// Configuration, timer and last backup (default).
     Status,
-    /// Create the repository and its password file.
+
     Init,
-    /// Back up now, then apply the retention policy.
+
     Now {
-        /// Run from the timer: quiet when no repository is reachable.
         #[arg(long, hide = true)]
         scheduled: bool,
     },
-    /// List backups.
+
     List,
-    /// Restore a backup into a new directory (never over your files).
+
     Restore {
-        /// Snapshot id from `rot backup list`, or `latest`.
         snapshot: String,
-        /// Where to restore (default: ~/rot-restore-<snapshot>).
+
         #[arg(long, value_hint = clap::ValueHint::DirPath)]
         target: Option<PathBuf>,
-        /// Only these paths from the backup.
+
         #[arg(long = "include", value_name = "PATH")]
         include: Vec<String>,
     },
-    /// Verify the repository's integrity.
+
     Check,
-    /// Back up daily with a systemd user timer.
+
     Enable,
-    /// Stop the daily backup.
+
     Disable,
 }
 
@@ -140,8 +135,7 @@ pub fn run(json: bool, yes: bool, cmd: Option<BackupCmd>) -> Result<()> {
             need_restic()?;
             let (_, r) = setup()?;
             let pw = r.password_file().to_path_buf();
-            // Idempotent: an existing repository that opens with this
-            // password is already set up.
+
             if pw.exists() && r.snapshots().capture().is_ok() {
                 eprintln!("The repository is already initialised.");
                 return Ok(());
@@ -177,7 +171,6 @@ pub fn run(json: bool, yes: bool, cmd: Option<BackupCmd>) -> Result<()> {
             let mut steps = vec![r.backup(&cfg)];
             steps.extend(r.forget(&cfg));
             if scheduled {
-                // Unattended: nothing to confirm, the timer is the consent.
                 for s in &steps {
                     eprintln!("Running: {}", s.display(false));
                     s.run(false)?;
@@ -252,7 +245,6 @@ pub fn run(json: bool, yes: bool, cmd: Option<BackupCmd>) -> Result<()> {
     }
 }
 
-/// `systemctl --user enable|disable --now rot-backup.timer`.
 fn timer(enable: bool, yes: bool) -> Result<()> {
     if enable {
         let (_, r) = setup()?;

@@ -1,8 +1,3 @@
-//! `rot-shell`: the Rot bar and notification daemon in one process.
-//!
-//! `rot-shell` runs the shell; `rot-shell msg dnd on|off|toggle|status`
-//! talks to a running one.
-
 mod app;
 mod bar;
 mod bus;
@@ -23,30 +18,29 @@ use std::process::ExitCode;
 
 use serde_json::json;
 
-/// What the workers, the D-Bus server and the control socket tell the loop.
 pub enum Msg {
     Battery(Option<sys::Battery>),
     Network(sys::NetState),
     Volume(Option<sys::Vol>),
     Notify(Box<notify::Incoming>),
     CloseNotification(u32),
-    /// The do-not-disturb flag changed.
+
     Dnd,
-    /// Tags and titles from the protocol thread.
+
     Protos(Box<proto::Protos>),
-    /// The notification expiry for this deadline (ms) is due.
+
     Expiry(u64),
-    /// The session-bus connection came or went (the UI calls through it).
+
     Session(Option<zbus::Connection>),
-    /// A tray item appeared or changed.
+
     TrayItem(Box<tray::Item>),
-    /// A tray item left.
+
     TrayGone(String),
-    /// The watcher changed hands: every item is gone until it re-registers.
+
     TrayClear,
-    /// A tray item's menu was reread.
+
     TrayMenu(String, Option<rot_ui::Menu>),
-    /// The clock boundary passed.
+
     Tick,
 }
 

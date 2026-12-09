@@ -1,17 +1,3 @@
-//! A byte-bounded least-recently-used map.
-//!
-//! Layout: a slab of entries linked into a doubly-linked recency list by
-//! `u32` indices, plus a `HashMap<K, u32>` from key to slab index. `get`,
-//! `peek`, `insert` and `remove` are O(1) (amortised for the map); `get`
-//! touches recency without allocating.
-//!
-//! Invariants (checked by the tests after every operation):
-//! - `bytes` is the sum of the `cost` of the live entries;
-//! - after `insert` returns, `bytes <= budget`;
-//! - `head` is the most recently used entry, `tail` the least, and walking
-//!   `next` from `head` visits every live entry exactly once;
-//! - `map.len()` equals the number of live slab entries.
-
 use std::collections::HashMap;
 use std::hash::Hash;
 
@@ -21,13 +7,12 @@ struct Entry<K, V> {
     key: K,
     value: V,
     cost: usize,
-    /// Towards the most recently used.
+
     prev: u32,
-    /// Towards the least recently used.
+
     next: u32,
 }
 
-/// Counters for diagnostics and tests.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LruStats {
     pub entries: usize,
@@ -38,8 +23,6 @@ pub struct LruStats {
     pub evictions: u64,
 }
 
-/// A map that evicts its least recently used entries to stay within a byte
-/// budget. The caller states each entry's cost on insert.
 pub struct Lru<K: Copy + Hash + Eq, V> {
     slab: Vec<Option<Entry<K, V>>>,
     free: Vec<u32>,
@@ -100,7 +83,6 @@ impl<K: Copy + Hash + Eq, V> Lru<K, V> {
         self.map.contains_key(k)
     }
 
-    /// Look up and mark most recently used. Counts a hit or a miss.
     pub fn get(&mut self, k: &K) -> Option<&V> {
         let Some(&i) = self.map.get(k) else {
             self.misses += 1;
@@ -111,7 +93,6 @@ impl<K: Copy + Hash + Eq, V> Lru<K, V> {
         self.entry(i).map(|e| &e.value)
     }
 
-    /// Like [`Lru::get`] but mutable.
     pub fn get_mut(&mut self, k: &K) -> Option<&mut V> {
         let Some(&i) = self.map.get(k) else {
             self.misses += 1;
@@ -122,16 +103,11 @@ impl<K: Copy + Hash + Eq, V> Lru<K, V> {
         self.entry_mut(i).map(|e| &mut e.value)
     }
 
-    /// Look up without touching recency or the counters.
     pub fn peek(&self, k: &K) -> Option<&V> {
         let &i = self.map.get(k)?;
         self.entry(i).map(|e| &e.value)
     }
 
-    /// Store `v` under `k`, charged `cost` bytes, replacing any old value,
-    /// then evict least recently used entries until the budget holds.
-    /// Returns `false` (and stores nothing) when `cost` alone exceeds the
-    /// budget; the old value of `k`, if any, is dropped either way.
     pub fn insert(&mut self, k: K, v: V, cost: usize) -> bool {
         self.remove(&k);
         if cost > self.budget {
@@ -162,7 +138,6 @@ impl<K: Copy + Hash + Eq, V> Lru<K, V> {
         true
     }
 
-    /// Remove `k` and return its value.
     pub fn remove(&mut self, k: &K) -> Option<V> {
         let i = self.map.remove(k)?;
         self.unlink(i);
@@ -172,7 +147,6 @@ impl<K: Copy + Hash + Eq, V> Lru<K, V> {
         Some(e.value)
     }
 
-    /// Drop every entry. Counters are kept.
     pub fn clear(&mut self) {
         self.slab.clear();
         self.free.clear();
@@ -182,7 +156,6 @@ impl<K: Copy + Hash + Eq, V> Lru<K, V> {
         self.bytes = 0;
     }
 
-    /// Entries from most to least recently used (for tests and diagnostics).
     pub fn keys_by_recency(&self) -> Vec<K> {
         let mut out = Vec::with_capacity(self.map.len());
         let mut i = self.head;
@@ -201,8 +174,6 @@ impl<K: Copy + Hash + Eq, V> Lru<K, V> {
         self.slab.get_mut(i as usize)?.as_mut()
     }
 
-    /// A free slab index, growing the slab when none is free. `None` only
-    /// when the slab would exceed `u32` indices.
     fn alloc_slot(&mut self) -> Option<u32> {
         if let Some(i) = self.free.pop() {
             return Some(i);
@@ -259,4 +230,3 @@ impl<K: Copy + Hash + Eq, V> Lru<K, V> {
         self.head = i;
     }
 }
-

@@ -1,6 +1,3 @@
-//! Updates: what the background check recorded, the timer that runs it,
-//! and Arch news. Installing updates stays with `rot update` / Software.
-
 use rot_core::fmt;
 use rot_core::pacman::Recorded;
 use serde::Deserialize;
@@ -11,9 +8,6 @@ use crate::sys::{TIMER, TimerState};
 
 pub const ID: &str = "updates";
 
-/// The check `rot update --check --record` left in `/var/lib/rot/updates.json`
-/// (the same record `rot status` and Software read); the error says what to
-/// do when there is none.
 pub fn load_pending(path: &std::path::Path) -> Result<Recorded, String> {
     match Recorded::load(path) {
         Ok(Some(r)) => Ok(r),
@@ -25,7 +19,6 @@ pub fn load_pending(path: &std::path::Path) -> Result<Recorded, String> {
     }
 }
 
-/// One entry of `rot news --json`.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct NewsItem {
     pub title: String,
@@ -185,4 +178,3 @@ pub fn page(data: &Data) -> Page {
         ],
     }
 }
-

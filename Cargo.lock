@@ -3256,9 +3256,6 @@ dependencies = [
 [[package]]
 name = "rot-base"
 version = "0.1.0"
-dependencies = [
- "rot-base",
-]
 
 [[package]]
 name = "rot-clock"
@@ -3418,7 +3415,6 @@ dependencies = [
  "async-io",
  "futures-lite",
  "jiff",
- "rot-base",
  "rot-core",
  "rot-desktop",
  "rot-sys",
@@ -3473,7 +3469,6 @@ dependencies = [
  "anyhow",
  "parley",
  "rot-base",
- "rot-sys",
  "rot-theme",
  "swash",
  "unicode-segmentation",
@@ -3504,7 +3499,6 @@ dependencies = [
  "ropey",
  "rot-base",
  "rot-core",
- "rot-layout",
  "rot-sys",
  "rot-text",
  "rot-theme",

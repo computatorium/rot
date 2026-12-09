@@ -1,11 +1,8 @@
-//! Hazard checks shared by every planning mode. Pure.
-
 use crate::discover::Snapshot;
 use crate::inspect::FsState;
 use crate::lsblk::{BlockDev, Disk};
 use crate::refusal::Refusal;
 
-/// Multi-device or encrypted-container signatures Rot never writes into.
 pub fn member_kind(fstype: Option<&str>) -> Option<&'static str> {
     Some(match fstype? {
         "crypto_LUKS" => "LUKS",
@@ -27,7 +24,6 @@ pub fn member_kind(fstype: Option<&str>) -> Option<&'static str> {
     })
 }
 
-/// Members that may span several disks: erasing one disk breaks the others.
 pub fn spans_disks(fstype: Option<&str>) -> bool {
     matches!(
         member_kind(fstype),
@@ -39,7 +35,6 @@ fn is_boot_disk(snap: &Snapshot, disk: &Disk) -> bool {
     snap.boot_disk.as_deref() == Some(disk.dev.kname.as_str())
 }
 
-/// A disk whose partition table Rot will change.
 pub fn check_table_disk(snap: &Snapshot, disk: &Disk) -> Result<(), Refusal> {
     let path = &disk.dev.path;
     if is_boot_disk(snap, disk) {
@@ -66,8 +61,6 @@ pub fn check_table_disk(snap: &Snapshot, disk: &Disk) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// A whole disk that will be erased: nothing on it may be in use, held, part of
-/// a multi-disk set, or Apple's.
 pub fn check_erase_disk(snap: &Snapshot, disk: &Disk) -> Result<(), Refusal> {
     check_table_disk(snap, disk)?;
     if let Some(reason) = disk.busy.first() {
@@ -102,10 +95,6 @@ pub fn check_erase_disk(snap: &Snapshot, disk: &Disk) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// A disk Rot writes to (partition table, shrink, ESP files) must not hold an
-/// NTFS file system of a hibernated Windows or with Fast Startup, or a dirty
-/// one, other than partitions the plan erases (`erased`, device paths).
-/// Returns warnings for NTFS file systems that were not inspected.
 pub fn check_ntfs_on_disk(
     snap: &Snapshot,
     disk: &Disk,
@@ -113,8 +102,6 @@ pub fn check_ntfs_on_disk(
 ) -> Result<Vec<String>, Refusal> {
     let mut warnings = Vec::new();
     for p in &disk.parts {
-        // Recovery and other system partitions are not inspected and never
-        // hold a hibernated Windows.
         if p.fstype.as_deref() != Some("ntfs")
             || erased.contains(&p.path.as_str())
             || crate::inspect::system_partition(p)
@@ -143,7 +130,6 @@ pub fn check_ntfs_on_disk(
     Ok(warnings)
 }
 
-/// A partition that will be mounted (and possibly formatted or shrunk).
 pub fn check_partition(snap: &Snapshot, disk: &Disk, p: &BlockDev) -> Result<(), Refusal> {
     if is_boot_disk(snap, disk) {
         return Err(Refusal::BootDevice {

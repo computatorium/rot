@@ -1,9 +1,3 @@
-//! Users: the human accounts, the current user's name and password, and
-//! adding, removing and promoting accounts. Changes go to AccountsService
-//! (polkit asks for authorization); without it every control is replaced by
-//! the exact command to run in a terminal. Passwords are changed by
-//! `passwd` in a terminal window (see `backends::users`).
-
 use crate::backends::users::{self, Account, UsersState};
 use crate::live::{Feed, Op};
 use crate::model::{Group, Item, Kind, Page};
@@ -144,7 +138,6 @@ pub fn page(state: &Feed<UsersState>, service: Option<bool>) -> Page {
             vec![line("users.down", "Accounts", e.clone())],
         )),
         Feed::Up(st) => {
-            // Unknown counts as missing: commands are always correct.
             let service = service == Some(true);
             if !service {
                 groups.push(Group::new(
@@ -206,4 +199,3 @@ pub fn page(state: &Feed<UsersState>, service: Option<bool>) -> Page {
         groups,
     }
 }
-

@@ -1,10 +1,3 @@
-//! pacman integration through its stable command-line interface.
-//!
-//! Queries are unprivileged. Transactions always run through pacman itself
-//! (elevated with sudo) so its locking, hooks and prompts stay authoritative.
-//! Rot never runs `pacman -Sy` without `-u`: Arch does not support partial
-//! upgrades.
-
 use std::collections::BTreeSet;
 
 use anyhow::{Result, bail};
@@ -33,7 +26,7 @@ pub fn query(args: &[&str]) -> Result<String> {
         .args(args)
         .env("LC_ALL", "C")
         .capture(&CancelToken::new())?;
-    // pacman -Q exits 1 when nothing matches; treat as empty.
+
     if !f.success() && !f.stderr.is_empty() {
         bail!(f.describe_failure("pacman"));
     }
@@ -47,29 +40,22 @@ fn names(out: &str) -> BTreeSet<String> {
         .collect()
 }
 
-/// All installed package names.
 pub fn installed() -> Result<BTreeSet<String>> {
     Ok(names(&query(&["-Qq"])?))
 }
 
-/// Explicitly installed package names.
 pub fn explicit() -> Result<BTreeSet<String>> {
     Ok(names(&query(&["-Qqe"])?))
 }
 
-/// Orphans: installed as dependencies, no longer required.
 pub fn orphans() -> Result<BTreeSet<String>> {
     Ok(names(&query(&["-Qqdt"])?))
 }
 
-/// Foreign packages (AUR or locally built).
 pub fn foreign() -> Result<BTreeSet<String>> {
     Ok(names(&query(&["-Qqm"])?))
 }
 
-/// Which of `deps` no installed package satisfies (`pacman -T`: package
-/// names and their provides, so `mesa` satisfies `libva-mesa-driver`).
-/// Invalid names are returned as unsatisfied.
 pub fn unsatisfied(deps: &[String]) -> Result<Vec<String>> {
     let (valid, mut bad): (Vec<&String>, Vec<&String>) = deps
         .iter()
@@ -84,13 +70,11 @@ pub fn unsatisfied(deps: &[String]) -> Result<Vec<String>> {
     Ok(out)
 }
 
-/// Members of a pacman group (e.g. `xfce4`); empty if it is not a group.
 pub fn group_members(group: &str) -> Result<BTreeSet<String>> {
     let out = query(&["-Sgq", "--", group])?;
     Ok(names(&out))
 }
 
-/// Parse `pacman -Ss` output.
 pub fn parse_search(out: &str) -> Vec<Package> {
     let mut v: Vec<Package> = Vec::new();
     for line in out.lines() {
@@ -124,7 +108,6 @@ pub fn search(terms: &[String]) -> Result<Vec<Package>> {
     Ok(parse_search(&query(&args)?))
 }
 
-/// `pacman -Si`/`-Qi` raw information for display.
 pub fn info(name: &str) -> Result<String> {
     if !crate::catalog::valid_package_name(name) {
         bail!("invalid package name {name:?}");
@@ -140,29 +123,22 @@ pub fn info(name: &str) -> Result<String> {
     Ok(out)
 }
 
-/// `pacman -Qei` (explicitly installed) or `-Qdti` (orphans) as raw
-/// information blocks, read-only.
 pub fn installed_info(orphans: bool) -> Result<String> {
     query(&[if orphans { "-Qdti" } else { "-Qei" }])
 }
 
-/// Whether `[multilib]` is enabled in pacman.conf.
 pub fn multilib_enabled() -> bool {
     rot_sys::fsutil::read_capped(std::path::Path::new("/etc/pacman.conf"), 1 << 20)
         .map(|t| t.lines().any(|l| l.trim() == "[multilib]"))
         .unwrap_or(false)
 }
 
-/// pacman's database lock.
 pub const DB_LOCK: &str = "/var/lib/pacman/db.lck";
 
-/// Another package manager (or a crashed one) holds the database lock.
 pub fn is_locked() -> bool {
     std::path::Path::new(DB_LOCK).exists()
 }
 
-/// Programs that take pacman's database lock (directly or through
-/// libalpm), matched against `/proc/<pid>/comm` (15 characters at most).
 const LOCK_TAKERS: &[&str] = &[
     "pacman",
     "paru",
@@ -177,8 +153,6 @@ const LOCK_TAKERS: &[&str] = &[
     "checkupdates",
 ];
 
-/// The first running program that may hold the database lock, as
-/// `name (pid N)`. Reads `/proc` only.
 pub fn package_manager_running() -> Option<String> {
     let rd = std::fs::read_dir("/proc").ok()?;
     for e in rd.flatten() {
@@ -198,19 +172,15 @@ pub fn package_manager_running() -> Option<String> {
     None
 }
 
-/// State of pacman's database lock.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LockState {
     Free,
-    /// Held by a running package manager.
+
     Held(String),
-    /// The lock file exists but nothing that could own it runs: left by a
-    /// crashed or killed transaction.
+
     Stale,
 }
 
-/// Minimum age of a lock file before it may be called stale: a package
-/// manager that just started may not be visible yet.
 pub const STALE_AFTER_SECS: u64 = 10;
 
 pub fn lock_state() -> LockState {
@@ -232,12 +202,10 @@ pub fn lock_state() -> LockState {
     }
 }
 
-/// Whether pacman's error output says the database lock is held.
 pub fn lock_error(text: &str) -> bool {
     text.contains("unable to lock database") || text.contains("db.lck")
 }
 
-/// Parse `checkupdates` output (`name old -> new`).
 pub fn parse_updates(out: &str) -> Vec<Update> {
     out.lines()
         .filter_map(|l| {
@@ -254,13 +222,11 @@ pub fn parse_updates(out: &str) -> Vec<Update> {
         .collect()
 }
 
-/// Pending updates without touching the system sync database
-/// (`checkupdates` from pacman-contrib syncs into a private copy).
 pub fn pending_updates() -> Result<Vec<Update>> {
     let f = Cmd::tool("checkupdates")?
         .env("LC_ALL", "C")
         .capture(&CancelToken::new())?;
-    // exit 2 = no updates
+
     match f.status.code() {
         Some(0) => Ok(parse_updates(&f.stdout_str())),
         Some(2) => Ok(Vec::new()),
@@ -268,20 +234,15 @@ pub fn pending_updates() -> Result<Vec<Update>> {
     }
 }
 
-/// Where `rot update --check --record` (rot-update-check.timer) keeps the
-/// pending updates it found; read by `rot status`, Settings and Software.
 pub const UPDATES_STATE: &str = "/var/lib/rot/updates.json";
 
-/// The recorded result of a background update check.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct Recorded {
-    /// Unix seconds.
     pub checked: u64,
     pub updates: Vec<Update>,
 }
 
 impl Recorded {
-    /// Read a record (`None` if there is none yet); bounded, never panics.
     pub fn load(path: &std::path::Path) -> Result<Option<Recorded>> {
         let Some(text) = rot_sys::fsutil::read_opt(path)? else {
             return Ok(None);
@@ -291,7 +252,6 @@ impl Recorded {
         })?))
     }
 
-    /// Check now and write the record atomically into `dir/updates.json`.
     pub fn record(dir: &std::path::Path) -> Result<Recorded> {
         let r = Recorded {
             checked: crate::fmt::now().max(0) as u64,
@@ -302,20 +262,16 @@ impl Recorded {
     }
 }
 
-/// `--print-format` of previews: name, version, repository, size in bytes.
 pub const PRINT_FORMAT: &str = "%n %v %r %s";
 
-/// A pacman transaction; built here so every entry point uses the same
-/// safe argument vectors.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Transaction {
-    /// `pacman -Syu [pkgs]`: a full upgrade, optionally installing packages.
     Upgrade { install: Vec<String> },
-    /// `pacman -S --needed pkgs` against the current sync database.
+
     Install(Vec<String>),
-    /// `pacman -Rs pkgs` (with dependencies no longer needed).
+
     Remove(Vec<String>),
-    /// `paccache -rk N` then removal of uninstalled-package caches.
+
     CleanCache { keep: u32 },
 }
 
@@ -328,8 +284,6 @@ impl Transaction {
         }
     }
 
-    /// Check every package name, so nothing user- or file-supplied can be
-    /// read as a pacman option.
     pub fn validate(&self) -> Result<()> {
         if let Some(p) = self
             .packages()
@@ -344,12 +298,10 @@ impl Transaction {
         Ok(())
     }
 
-    /// The argument vector. Options come first; package names follow `--`.
     pub fn argv(&self, no_confirm: bool) -> Vec<String> {
         self.argv_with(no_confirm, &[])
     }
 
-    /// Like [`Transaction::argv`] with more options (before the `--`).
     pub fn argv_with(&self, no_confirm: bool, extra: &[&str]) -> Vec<String> {
         let (program, opts): (&str, &[&str]) = match self {
             Transaction::Upgrade { .. } => ("pacman", &["-Syu"]),
@@ -375,10 +327,6 @@ impl Transaction {
         a
     }
 
-    /// Read-only preview (`--print`, no root): one `name version repo size`
-    /// line per package the transaction would install, upgrade or remove,
-    /// dependencies included. `Upgrade` previews against the current sync
-    /// database (`-Su`): a refresh needs root.
     pub fn preview_argv(&self) -> Result<Vec<String>> {
         self.validate()?;
         let (opts, pkgs): (&[&str], &[String]) = match self {
@@ -401,7 +349,6 @@ impl Transaction {
         Ok(a)
     }
 
-    /// Run [`Transaction::preview_argv`] and return pacman's output.
     pub fn preview(&self) -> Result<String> {
         let argv = self.preview_argv()?;
         let (program, args) = argv
@@ -417,19 +364,14 @@ impl Transaction {
         Ok(f.stdout_str())
     }
 
-    /// The transaction as a [`crate::step::Step`] (repairs, previews).
     pub fn step(&self, what: &str) -> Result<crate::step::Step> {
         self.validate()?;
         Ok(match self {
-            // paccache asks nothing.
             Transaction::CleanCache { .. } => crate::step::Step::new(what, self.argv(false)).root(),
             _ => crate::step::Step::pacman(what, self.argv(false)),
         })
     }
 
-    /// Run interactively on the terminal: pacman shows its own preview and
-    /// confirmation unless `no_confirm`. The exact command is printed to
-    /// stderr first.
     pub fn run(&self, no_confirm: bool) -> Result<()> {
         self.validate()?;
         let argv = self.argv(no_confirm);
@@ -453,4 +395,3 @@ impl Transaction {
         Ok(())
     }
 }
-

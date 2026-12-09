@@ -1,6 +1,3 @@
-//! Font enumeration and loading: what the system offers, plus files added
-//! at run time (to preview a font before installing it).
-
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -9,23 +6,18 @@ use parley::fontique::{FontInfo, FontStyle, SourceKind};
 
 use crate::TextSystem;
 
-/// One face of a family: a file (and the face's index inside a collection
-/// file) at one weight and slope.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Face {
-    /// Typographic style name derived from weight, width and slope
-    /// ("Regular", "Bold Italic", "Condensed Light").
     pub style: String,
-    /// CSS weight, 1..=1000.
+
     pub weight: u16,
-    /// Italic or oblique.
+
     pub italic: bool,
     pub path: PathBuf,
-    /// Face index inside a `.ttc`/`.otc` collection; 0 otherwise.
+
     pub index: u32,
 }
 
-/// A font family and its faces, upright first, lightest first.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Family {
     pub name: String,
@@ -33,9 +25,6 @@ pub struct Family {
 }
 
 impl TextSystem {
-    /// Every family the system (Fontconfig) and [`TextSystem::add_font_file`]
-    /// offer, by name (case-insensitive). Faces that are not files on disk
-    /// are left out.
     pub fn families(&mut self) -> Vec<Family> {
         let names: Vec<String> = self
             .fcx
@@ -61,9 +50,6 @@ impl TextSystem {
         out
     }
 
-    /// Make the fonts of a file available to layouts without installing
-    /// them; returns the families it provides. Adding a file twice is a
-    /// no-op. Not a font file: an error, nothing changes.
     pub fn add_font_file(&mut self, p: &Path) -> Result<Vec<String>> {
         let path = p
             .canonicalize()
@@ -86,8 +72,6 @@ impl TextSystem {
         Ok(names)
     }
 
-    /// Read the system's fonts again (after `fc-cache`); files added with
-    /// [`TextSystem::add_font_file`] that still exist stay.
     pub fn reload_fonts(&mut self) {
         self.added.retain(|p| p.is_file());
         self.fcx = FontContext::new();
@@ -111,8 +95,6 @@ fn face_of(f: &FontInfo) -> Option<Face> {
     })
 }
 
-/// "Condensed Bold Italic" from the numbers (the file's own style name is
-/// not kept by the font collection).
 fn style_name(weight: u16, width: f32, italic: bool) -> String {
     const NAMES: [(u16, &str); 9] = [
         (100, "Thin"),
@@ -135,7 +117,7 @@ fn style_name(weight: u16, width: f32, italic: bool) -> String {
     } else if width > 1.1 {
         parts.push("Expanded");
     }
-    // "Regular Italic" is just "Italic".
+
     if !(italic && w == "Regular") {
         parts.push(w);
     }
@@ -144,4 +126,3 @@ fn style_name(weight: u16, width: f32, italic: bool) -> String {
     }
     parts.join(" ")
 }
-

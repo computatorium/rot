@@ -1,13 +1,3 @@
-//! Taskbars and window switchers: `ext-foreign-toplevel-list-v1` (list
-//! only, Smithay) and `wlr-foreign-toplevel-management-unstable-v1` v3
-//! (list + activate/close/fullscreen; implemented here).
-//!
-//! Change detection runs in [`refresh`], called from `Rot::apply`'s
-//! change emission: per window it compares title, app id, output,
-//! activated and fullscreen with what was last sent and sends only the
-//! differences followed by `done`. No per-frame work. Minimize and
-//! maximize do not exist in a tiling layout; those requests are ignored.
-
 use std::collections::HashMap;
 
 use rot_layout::{Tags, WindowId};
@@ -28,7 +18,6 @@ use crate::state::Rot;
 
 const WLR_VERSION: u32 = 3;
 
-/// What a taskbar was last told about a window.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Sent {
     title: String,
@@ -68,7 +57,6 @@ impl Toplevels {
         self.entries.entry(id).or_default();
     }
 
-    /// The window behind an ext-foreign-toplevel handle.
     pub fn window_of(&self, h: &ForeignToplevelHandle) -> Option<WindowId> {
         h.user_data().get::<WindowId>().copied()
     }
@@ -111,7 +99,6 @@ fn send_output(h: &ZwlrForeignToplevelHandleV1, o: &Output, enter: bool) {
     }
 }
 
-/// Send `now` to a wlr handle, as a diff against `old` (None = all).
 fn send_wlr(h: &ZwlrForeignToplevelHandleV1, old: Option<&Sent>, now: &Sent) {
     if old.is_none_or(|o| o.title != now.title) {
         h.title(now.title.clone());
@@ -151,7 +138,6 @@ fn new_wlr_handle(
     Some(h)
 }
 
-/// Bring every taskbar up to date (cheap when nothing changed).
 pub fn refresh(rot: &mut Rot) {
     rot.toplevel_handles_for_new();
     let st = &rot.c.wm.state;
@@ -215,15 +201,11 @@ pub fn refresh(rot: &mut Rot) {
     }
 }
 
-// ---- ext-foreign-toplevel-list ------------------------------------------------
-
 impl ForeignToplevelListHandler for Rot {
     fn foreign_toplevel_list_state(&mut self) -> &mut ForeignToplevelListState {
         &mut self.c.toplevels.ext
     }
 }
-
-// ---- wlr-foreign-toplevel-management -------------------------------------
 
 impl GlobalDispatch<ZwlrForeignToplevelManagerV1, ()> for Rot {
     fn bind(
@@ -254,7 +236,6 @@ impl GlobalDispatch<ZwlrForeignToplevelManagerV1, ()> for Rot {
             }
         }
         rot.c.toplevels.managers.push(manager);
-        // Windows that appear later get handles in `refresh`.
     }
 
     fn can_view(client: Client, _data: &()) -> bool {
@@ -321,8 +302,7 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, WindowId> for Rot {
                 rot.c.wm.state.set_fullscreen(id, false);
                 rot.apply();
             }
-            // No minimize/maximize in a tiling layout; rectangles are
-            // only a minimize-animation hint.
+
             _ => {}
         }
     }
@@ -339,7 +319,6 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, WindowId> for Rot {
     }
 }
 
-/// Show and focus a window (its tags become visible on its output).
 pub fn activate(rot: &mut Rot, id: WindowId) {
     let st = &mut rot.c.wm.state;
     if !st.is_visible(id)
@@ -354,7 +333,6 @@ pub fn activate(rot: &mut Rot, id: WindowId) {
 }
 
 impl Rot {
-    /// Give new windows handles on every bound wlr manager.
     fn toplevel_handles_for_new(&mut self) {
         let managers = self.c.toplevels.managers.clone();
         let ids: Vec<WindowId> = self

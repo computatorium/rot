@@ -1,11 +1,3 @@
-//! Ranking: prefix > word start > substring, name before secondary fields;
-//! ties broken by launch count, then shorter names, then alphabetically.
-//!
-//! Matching is case-insensitive on simple lower-casing; every
-//! whitespace-separated query word must match somewhere (the weakest word
-//! decides the tier).
-
-/// Lower is better. `None` = no match.
 pub type Tier = u8;
 
 fn tier_in(hay: &str, needle: &str) -> Option<Tier> {
@@ -29,8 +21,6 @@ fn tier_in(hay: &str, needle: &str) -> Option<Tier> {
     best
 }
 
-/// Tier of one query word against a candidate: name fields 0–2, secondary
-/// fields (generic name, keywords, program) 3–5.
 fn word_tier(word: &str, name: &str, secondary: &[&str]) -> Option<Tier> {
     if let Some(t) = tier_in(name, word) {
         return Some(t);
@@ -42,7 +32,6 @@ fn word_tier(word: &str, name: &str, secondary: &[&str]) -> Option<Tier> {
         .map(|t| t + 3)
 }
 
-/// A candidate prepared for matching (lower-cased once).
 #[derive(Clone, Debug)]
 pub struct Candidate {
     pub name: String,
@@ -58,7 +47,6 @@ impl Candidate {
     }
 }
 
-/// Score `query` against a candidate.
 pub fn score(query: &str, c: &Candidate) -> Option<Tier> {
     let sec: Vec<&str> = c.secondary.iter().map(String::as_str).collect();
     let mut worst = 0;
@@ -69,8 +57,6 @@ pub fn score(query: &str, c: &Candidate) -> Option<Tier> {
     Some(worst)
 }
 
-/// Indices of matching candidates, best first. `uses(i)` is the launch
-/// count used to break ties.
 pub fn rank(query: &str, cands: &[Candidate], uses: impl Fn(usize) -> u32) -> Vec<usize> {
     let mut hits: Vec<(Tier, std::cmp::Reverse<u32>, usize, usize)> = cands
         .iter()
@@ -89,4 +75,3 @@ pub fn rank(query: &str, cands: &[Candidate], uses: impl Fn(usize) -> u32) -> Ve
     });
     hits.into_iter().map(|h| h.3).collect()
 }
-

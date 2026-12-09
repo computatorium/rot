@@ -1,13 +1,3 @@
-//! Removing the Rot layer from an installed system, which stays a working,
-//! conventional Arch Linux (Principle 2): Rot's packages are removed with
-//! pacman, Rot's repository leaves `/etc/pacman.conf`, a greetd login that
-//! starts a program of a removed package falls back to tuigreet's session
-//! menu, Rot's units are disabled and Rot's signing key leaves pacman's
-//! keyring. Home directories, `~/.config/rot`, `/etc/rot` and the receipt
-//! are kept. Every changed file is backed up first under a unique name.
-//!
-//! [`Facts::read`] reads the system; [`plan`] is pure.
-
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -19,30 +9,26 @@ use rot_sys::process::Cmd;
 
 pub const KEYRING: &str = "rot-keyring";
 
-/// Units Rot's packages ship that the installer may have enabled.
 pub const ROT_UNITS: &[(&str, &str)] = &[("rot-update-check.timer", "timers.target.wants")];
 
 pub const PACMAN_CONF: &str = "/etc/pacman.conf";
 pub const GREETD_CONF: &str = "/etc/greetd/config.toml";
 pub const ROT_TRUSTED: &str = "/usr/share/pacman/keyrings/rot-trusted";
 
-/// What the plan needs from the system.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Facts {
-    /// Every package the catalog says Rot builds.
     pub rot_packages: BTreeSet<String>,
     pub installed: BTreeSet<String>,
     pub pacman_conf: String,
     pub greetd_conf: Option<String>,
-    /// The package owning the program greetd's default session starts with `--cmd`.
+
     pub greetd_cmd_owner: Option<String>,
-    /// Rot units that are enabled.
+
     pub enabled_units: Vec<String>,
-    /// Fingerprints of Rot's keys present in pacman's keyring.
+
     pub keys: Vec<String>,
 }
 
-/// The program after tuigreet's `--cmd` in greetd's default session.
 pub fn greetd_cmd(conf: &str) -> Option<String> {
     let v: toml::Value = toml::from_str(conf).ok()?;
     let cmd = v.get("default_session")?.get("command")?.as_str()?;
@@ -51,8 +37,6 @@ pub fn greetd_cmd(conf: &str) -> Option<String> {
     words.next().map(str::to_string)
 }
 
-/// greetd's configuration without `--cmd <program> [args]` in the default
-/// session (tuigreet then offers the installed sessions). Only that line changes.
 pub fn greetd_without_cmd(conf: &str) -> String {
     let mut out = String::new();
     let mut in_default = false;
@@ -68,7 +52,6 @@ pub fn greetd_without_cmd(conf: &str) -> String {
             let mut it = value.split_whitespace().peekable();
             while let Some(w) = it.next() {
                 if w == "--cmd" {
-                    // the program and its arguments up to the next option
                     while it.peek().is_some_and(|n| !n.starts_with("--")) {
                         it.next();
                     }
@@ -85,8 +68,6 @@ pub fn greetd_without_cmd(conf: &str) -> String {
     out
 }
 
-/// `/etc/pacman.conf` without the `[rot]` repository (and the `# … (Rot)`
-/// comment the installer puts above it).
 pub fn pacman_conf_without_rot(conf: &str) -> String {
     let lines: Vec<&str> = conf.lines().collect();
     let mut out: Vec<&str> = Vec::new();
@@ -124,7 +105,6 @@ pub fn pacman_conf_without_rot(conf: &str) -> String {
 }
 
 impl Facts {
-    /// Read the running system (root needed for the keyring check).
     pub fn read() -> Result<Facts> {
         let cancel = CancelToken::new();
         let rot_packages = catalog::rot_packages(&Catalog::system()?)
@@ -178,7 +158,6 @@ impl Facts {
     }
 }
 
-/// A reviewed layer removal.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LayerPlan {
     pub packages: Vec<String>,
@@ -198,7 +177,6 @@ fn backup(path: &str, stamp: &str) -> Step {
     )
 }
 
-/// Plan the removal. `stamp` (UTC `YYYYMMDDTHHMMSS`) names the backups.
 pub fn plan(f: &Facts, stamp: &str) -> Result<LayerPlan> {
     let packages: Vec<String> = f
         .rot_packages
@@ -280,4 +258,3 @@ pub fn plan(f: &Facts, stamp: &str) -> Result<LayerPlan> {
         steps,
     })
 }
-

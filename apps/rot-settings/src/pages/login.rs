@@ -1,8 +1,3 @@
-//! Login: the greetd + tuigreet configuration the installer wrote
-//! (`/etc/greetd/config.toml`). Changes are validated and installed with
-//! `pkexec install` (see `backends::login`). Automatic login is not
-//! offered on purpose.
-
 use crate::backends::login::{CONFIG, Flag, LoginState};
 use crate::live::{Feed, Op};
 use crate::model::{Group, Item, Kind, Page};
@@ -166,4 +161,3 @@ pub fn page(state: &Feed<LoginState>) -> Page {
         groups,
     }
 }
-

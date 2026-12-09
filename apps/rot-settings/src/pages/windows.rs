@@ -1,8 +1,3 @@
-//! Windows: the `[general]` keys of `wm.toml` that exist today. rot-wm
-//! re-reads the file on the IPC `reload` action.
-//!
-//! There is no focus-follows-mouse key in `wm.toml`, so none is offered.
-
 use crate::model::{Choice, Control, Group, Item, Kind, Page, Setting};
 use crate::store::Target;
 
@@ -26,7 +21,6 @@ fn px(min: f64, max: f64) -> Control {
     }
 }
 
-/// Layout names as rot-wm accepts them, with a label.
 pub const LAYOUTS: [(&str, &str); 13] = [
     ("tile", "Tile (master left)"),
     ("tile_right", "Tile (master right)"),
@@ -108,4 +102,3 @@ pub fn page() -> Page {
         ],
     }
 }
-

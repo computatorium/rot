@@ -1,7 +1,3 @@
-//! What the shell knows: the configuration, the notification queue and the
-//! readings the bar shows. Plain data; the widgets that show it are in
-//! `bar` and `notes`.
-
 use crate::config::{Config, Module};
 use crate::notify::{Queue, QueueConfig};
 use crate::sys::{Battery, NetState, Vol};
@@ -40,7 +36,6 @@ impl Model {
         }
     }
 
-    /// A new or changed item (keeps its place in the row).
     pub fn tray_upsert(&mut self, item: Item) {
         match self.tray.iter_mut().find(|t| t.id == item.id) {
             Some(t) => *t = item,

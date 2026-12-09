@@ -1,8 +1,3 @@
-//! The window: menu bar, search field, the categories as pages of a sidebar
-//! stack (built once, updated in place) plus one page for search results,
-//! and the status bar. Everything shown comes from [`crate::model`]; this
-//! file only turns items into widgets and widget events into writes.
-
 use std::time::Duration;
 
 use anyhow::{Result, anyhow};
@@ -41,15 +36,15 @@ enum Ctl {
     Switch(Id<Switch>),
     Text(Id<TextInput>),
     Button(Id<Button>),
-    /// A button and an optional second one.
+
     Do(Id<Button>, Option<Id<Button>>),
     Rows {
         filter: Option<Id<TextInput>>,
         list: Option<Id<List>>,
     },
-    /// Read-only text.
+
     Value(Id<Label>),
-    /// Nothing to operate (an empty list, a setting without a control).
+
     Static,
 }
 
@@ -68,7 +63,6 @@ impl Ctl {
         }
     }
 
-    /// Every focusable widget of the control, in tab order.
     fn focusable(&self) -> Vec<WidgetId> {
         match self {
             Ctl::Combo(i) => vec![i.id()],
@@ -90,7 +84,6 @@ impl Ctl {
     }
 }
 
-/// An item on screen and the widgets that edit it.
 struct Shown {
     item: Item,
     ctl: Ctl,
@@ -98,7 +91,6 @@ struct Shown {
 }
 
 impl Shown {
-    /// The control's focusable widgets, then its Reset button.
     fn focusable(&self) -> Vec<WidgetId> {
         let mut w = self.ctl.focusable();
         w.extend(self.reset.map(|r| r.id()));
@@ -106,15 +98,12 @@ impl Shown {
     }
 }
 
-/// One page of the stack: the container its sections live in, what is
-/// built in it and the shape of that (see [`Settings::refresh_view`]).
 struct View {
     content: Id<Container>,
     shown: Vec<Shown>,
     shape: Vec<String>,
 }
 
-/// What runs after a successful write, so tests can leave the system alone.
 type AfterWrite = fn(&Env, Target) -> Result<(), String>;
 
 fn after_write(env: &Env, target: Target) -> Result<(), String> {
@@ -127,17 +116,15 @@ fn after_write(env: &Env, target: Target) -> Result<(), String> {
     }
 }
 
-/// What runs a live control's action, so tests can leave the system alone.
 type Act = fn(&Op, Option<&Secret>) -> Result<(), String>;
 
-/// Run one action on whoever owns it.
 fn act(op: &Op, secret: Option<&Secret>) -> Result<(), String> {
     match op {
         Op::AudioDefault { .. } | Op::AudioVolume { .. } | Op::AudioMute { .. } => audio::act(op),
         Op::MimeDefault { .. } => mime::act(op),
         Op::UserPassword => users::change_password(),
         Op::LoginSession { .. } | Op::LoginFlag { .. } => login::act(op),
-        // D-Bus actions go to the worker (`Settings::act_async`).
+
         _ => {
             let _ = secret;
             Err("The D-Bus worker is not running.".into())
@@ -145,7 +132,6 @@ fn act(op: &Op, secret: Option<&Secret>) -> Result<(), String> {
     }
 }
 
-/// What a dialog of the Users page is for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum FormKind {
     FullName { user: String },
@@ -153,37 +139,27 @@ enum FormKind {
     RemoveUser { user: String, uid: u32 },
 }
 
-/// What an open dialog is about: the tag it is opened with and taken back
-/// from when it closes.
 enum Ask {
-    /// The Wi-Fi password for this connect.
     Wifi(Op),
-    /// A Bluetooth pairing question (the agent's request id).
-    Bluetooth {
-        id: u64,
-        kind: AskKind,
-    },
+
+    Bluetooth { id: u64, kind: AskKind },
     Form(FormKind),
-    /// "Keep these display settings?" for the apply with this token.
+
     Keep(u64),
 }
 
-/// Backends started by opening their page, and the way back to them.
 #[derive(Default)]
 struct Started {
     audio: Option<rot_desktop::audio::Reader>,
-    /// The one D-Bus worker (network, power, Bluetooth).
+
     bus: Option<bus::Handle>,
     mime: bool,
     users: bool,
     login: bool,
-    /// Sends a command to the output-management client; false when it is
-    /// not available.
+
     outputs: Option<Box<dyn Fn(OutCmd) -> bool>>,
 }
 
-/// A slow thing that runs on a worker thread; the control that started it
-/// shows a busy state until its result message arrives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Job {
     Updates,
@@ -193,9 +169,7 @@ enum Job {
     Open,
 }
 
-/// What worker threads and timers send back to the UI thread.
 enum Msg {
-    /// The quiet time of a continuous control ended (see [`Debounce`]).
     Debounce {
         key: String,
         seq: u64,
@@ -205,18 +179,16 @@ enum Msg {
         label: String,
         result: Result<(), String>,
     },
-    /// A setting was written (or reset) on a worker; `layers` is the files
-    /// as they are afterwards when something changed.
+
     Written {
         target: Target,
         label: String,
         result: Result<bool, String>,
         layers: Option<(Result<Layers, String>, Result<Layers, String>)>,
-        /// Show the stored values again when the write failed / changed
-        /// nothing (the control may hold what was refused).
+
         refresh_on_err: bool,
         refresh_on_same: bool,
-        /// Said when the write changed nothing.
+
         same_note: Option<&'static str>,
     },
     Updates {
@@ -231,9 +203,9 @@ enum Msg {
         state: Result<TimerState, String>,
     },
     Opened(Result<(), String>),
-    /// From a backend thread of a live page.
+
     Live(Update),
-    /// The time to keep new display settings ran out.
+
     KeepTimeout {
         token: u64,
     },
@@ -265,31 +237,29 @@ pub struct Settings {
     stack: Id<SidebarStack>,
     search: Id<SearchField>,
     status: Id<StatusBar>,
-    /// One view per page, then the search results.
+
     views: Vec<View>,
     query: String,
-    /// Who wrote the status line; a result clears only its own message.
+
     status_owner: Option<&'static str>,
     after_write: AfterWrite,
-    /// Set by `App::start`; before that (tests) jobs run inline.
+
     waker: Option<Waker>,
     debounce: Debounce<State>,
     jobs: Vec<Job>,
-    /// Targets whose `after_write` is running, and those that changed again
-    /// meanwhile (one more run follows; runs never overlap).
+
     applying: Vec<Target>,
     reapply: Vec<Target>,
-    /// Quit was requested while work was in flight.
+
     quitting: bool,
     act: Act,
     started: Started,
     reverter: Reverter,
-    /// The "Keep these settings?" dialog and the apply it belongs to (its
-    /// tag says the same; this one lets a timeout close it).
+
     keep: Option<(DialogId, u64)>,
-    /// Open Bluetooth questions by agent request id (BlueZ may cancel one).
+
     bt_open: Vec<(u64, DialogId)>,
-    /// A Login change is waiting for polkit or the installer.
+
     login_busy: bool,
     config: Config,
 }
@@ -403,7 +373,7 @@ impl Settings {
         }
         ui.update(stack, |w| w.set_value(current));
         s.bind_keys(ui);
-        // Page data loads in `App::start`, once there is a loop to deliver it.
+
         if let Some(p) = config_problem.or(layers_problem) {
             s.say(ui, &p, true);
         }
@@ -411,7 +381,6 @@ impl Settings {
         Ok(s)
     }
 
-    /// Bind the standard and Settings' own commands with the user's `[keys]`.
     fn bind_keys(&mut self, ui: &mut Ui) {
         let errors = rot_ui::bind_keys(ui, &self.config.keys, config::KEYS);
         if !errors.is_empty() {
@@ -420,7 +389,6 @@ impl Settings {
         }
     }
 
-    /// Re-read both config files; returns a problem to show.
     fn reload_layers(&mut self) -> Option<String> {
         let mut problem = None;
         match Layers::load(&self.env, Target::Rot) {
@@ -441,8 +409,6 @@ impl Settings {
         }
     }
 
-    /// The view that is on screen: the search results while there is a
-    /// query, else the current page.
     fn active(&self) -> usize {
         if self.query.trim().is_empty() {
             self.current
@@ -461,7 +427,6 @@ impl Settings {
         self.shown().get(idx)
     }
 
-    /// Show `msg` on behalf of `owner` (None: the user's own action).
     fn say_as(&mut self, ui: &mut Ui, owner: Option<&'static str>, msg: &str, error: bool) {
         self.status_owner = owner;
         let text = one_line(msg);
@@ -475,7 +440,6 @@ impl Settings {
         });
     }
 
-    /// Clear the status line only if `owner` wrote what it shows.
     fn clear_as(&mut self, ui: &mut Ui, owner: &'static str) {
         if self.status_owner == Some(owner) {
             self.say_as(ui, None, "", false);
@@ -486,14 +450,9 @@ impl Settings {
         self.say_as(ui, None, msg, error);
     }
 
-    // -- pages -----------------------------------------------------------
-
     fn open_page(&mut self, ui: &mut Ui, i: usize) {
         self.flush_pending(ui);
-        // Focus that was inside the old page would be lost with it and Tab
-        // would start at the menu bar. Focus stays where the user navigated
-        // (sidebar, search field); from anywhere else it goes to the
-        // sidebar, so the next Tab enters the new page.
+
         let inside = ui
             .focused()
             .is_some_and(|f| self.shown().iter().any(|s| s.focusable().contains(&f)));
@@ -510,7 +469,6 @@ impl Settings {
         self.ensure_data(ui);
     }
 
-    /// Start loading what the current page shows and does not have yet.
     fn ensure_data(&mut self, ui: &mut Ui) {
         let Some(id) = self.pages.get(self.current).map(|p| p.id) else {
             return;
@@ -522,8 +480,6 @@ impl Settings {
         }
     }
 
-    /// Start the backend of a live page the first time it is shown. Without
-    /// a loop (tests) nothing starts.
     fn start_backend(&mut self, page: &str) {
         let Some(w) = self.waker.clone() else { return };
         match page {
@@ -552,9 +508,6 @@ impl Settings {
         }
     }
 
-    /// Run `f` on a worker thread and deliver its result to `message`. A
-    /// panic reaches the app as `JobFailed`. Without a loop (tests) nothing
-    /// starts.
     fn work<T: Send + 'static>(&self, name: &str, f: impl FnOnce() -> T + Send + 'static) {
         if let Some(w) = &self.waker
             && let Err(e) = w.spawn_job(name, f)
@@ -563,7 +516,6 @@ impl Settings {
         }
     }
 
-    /// Read the accounts again, off the UI thread.
     fn reload_users(&self) {
         self.work("users-read", || Update::Users(users::read_state()));
     }
@@ -582,8 +534,6 @@ impl Settings {
         });
     }
 
-    /// Start `svc`'s feed on the D-Bus worker (which starts with the
-    /// first one); asking again does nothing.
     fn start_feed(&mut self, w: Waker, svc: Svc) {
         if self.started.bus.is_none() {
             self.started.bus = bus::Handle::spawn(w);
@@ -593,8 +543,6 @@ impl Settings {
         }
     }
 
-    // -- jobs ------------------------------------------------------------
-
     fn busy(&self, job: Job) -> bool {
         self.jobs.contains(&job)
     }
@@ -603,8 +551,6 @@ impl Settings {
         self.jobs.is_empty() && self.applying.is_empty() && !self.reverter.busy()
     }
 
-    /// Run `work` on a worker thread and deliver its message to `handle`.
-    /// Without a loop (tests) it runs inline.
     fn spawn(&mut self, ui: &mut Ui, work: impl FnOnce() -> Msg + Send + 'static) {
         match &self.waker {
             Some(_) => self.work("settings-job", work),
@@ -612,7 +558,6 @@ impl Settings {
         }
     }
 
-    /// Mark `job` busy and run it, then show the busy state.
     fn start(&mut self, ui: &mut Ui, job: Job, work: impl FnOnce() -> Msg + Send + 'static) {
         if self.busy(job) {
             return;
@@ -651,7 +596,6 @@ impl Settings {
         });
     }
 
-    /// A worker's or timer's message, on the UI thread.
     fn handle(&mut self, ui: &mut Ui, msg: Msg) {
         match msg {
             Msg::Debounce { key, seq } => {
@@ -750,18 +694,15 @@ impl Settings {
         }
     }
 
-    /// Write what the continuous controls are still holding back, now.
     fn flush_pending(&mut self, ui: &mut Ui) {
         for (key, state) in self.debounce.take_all() {
             self.commit_key(ui, &key, state, true);
         }
     }
 
-    /// Quit once nothing is in flight; a second request quits at once.
     fn request_quit(&mut self, ui: &mut Ui) {
         self.flush_pending(ui);
         if let Some((_, token)) = self.keep {
-            // Unconfirmed display settings do not outlive the window.
             self.revert_displays(ui, token);
         }
         if self.quitting || self.idle() {
@@ -776,14 +717,12 @@ impl Settings {
         }
     }
 
-    /// Rebuild the page model from current files and data, then show it.
     fn rebuild(&mut self, ui: &mut Ui) {
         self.pages = pages::build_all(&self.env, &self.data);
         let v = self.active();
         self.refresh_view(ui, v);
     }
 
-    /// (heading, items) for view `v`: a page's groups, or the search hits.
     fn sections(&self, v: usize) -> Vec<(String, Vec<Item>)> {
         if let Some(page) = self.pages.get(v) {
             return page
@@ -819,8 +758,6 @@ impl Settings {
         out.into_iter().map(|(_, t, v)| (t, v)).collect()
     }
 
-    /// What an item's widgets are made of; values and enabled states are
-    /// not part of it (they change in place).
     fn shape_of(item: &Item) -> String {
         let kind = match &item.kind {
             Kind::Setting(s) => format!("setting {:?} {:?}", s.target, s.control),
@@ -849,12 +786,6 @@ impl Settings {
         format!("{}|{}|{}|{kind}", item.id, item.label, item.description)
     }
 
-    /// Bring view `v` up to date with the model. The widgets stay: when the
-    /// view holds the same items in the same shape only their values and
-    /// enabled states change (focus, caret and scroll position survive a
-    /// backend update). A different shape (a device appeared, a search
-    /// started) rebuilds the view's sections, and the focused control of an
-    /// item that is still shown gets the focus back.
     fn refresh_view(&mut self, ui: &mut Ui, v: usize) {
         let sections = self.sections(v);
         let mut shape = Vec::new();
@@ -933,7 +864,6 @@ impl Settings {
     }
 
     fn add_item(&self, ui: &mut Ui, grp: WidgetId, item: Item) -> Shown {
-        // Lists get a column of their own: heading, filter, rows.
         if let Kind::Rows {
             rows,
             filter,
@@ -1152,9 +1082,6 @@ impl Settings {
         Shown { item, ctl, reset }
     }
 
-    /// Put `item`'s current values into the widgets built for the same
-    /// shape of item, and replace the stored item (its ops are the fresh
-    /// ones).
     fn update_item(&self, ui: &mut Ui, sh: &mut Shown, item: Item) {
         let busy = job_of(&item.kind).is_some_and(|j| self.busy(j));
         match (&sh.ctl, &item.kind) {
@@ -1167,7 +1094,7 @@ impl Settings {
             (Ctl::Radio(r), Kind::Pick { selected, .. }) => {
                 ui.update(*r, |w| w.set_value(selected.unwrap_or(0)));
             }
-            // A field the user is typing in keeps its text.
+
             (Ctl::Spin(s), Kind::Level { value, .. }) if ui.focused() != Some(s.id()) => {
                 ui.update(*s, |w| w.set_value(*value));
             }
@@ -1207,8 +1134,6 @@ impl Settings {
         self.sync_setting(ui, sh);
     }
 
-    /// Put a setting's value from the files into its widgets and update
-    /// Reset.
     fn sync_setting(&self, ui: &mut Ui, sh: &Shown) {
         let Kind::Setting(s) = &sh.item.kind else {
             return;
@@ -1238,18 +1163,12 @@ impl Settings {
         }
     }
 
-    /// Put the files' values back into the widgets and update Reset.
     fn refresh_values(&mut self, ui: &mut Ui) {
         for sh in self.shown() {
             self.sync_setting(ui, sh);
         }
     }
 
-    // -- writes ----------------------------------------------------------
-
-    /// Validate and write one setting, then apply it. `keep_input`: the
-    /// value came from typing or stepping, so a refusal leaves the field as
-    /// it is (it only says why).
     fn commit(&mut self, ui: &mut Ui, idx: usize, state: State, keep_input: bool) {
         let Some(sh) = self.shown_at(idx) else {
             return;
@@ -1298,8 +1217,6 @@ impl Settings {
         }
     }
 
-    /// Hold a continuous control's value until it has been quiet for
-    /// [`debounce::DELAY`].
     fn schedule(&mut self, idx: usize, state: State) {
         let Some(key) = self.shown_at(idx).map(|s| s.item.id.clone()) else {
             return;
@@ -1336,8 +1253,6 @@ impl Settings {
         });
     }
 
-    /// A write changed the files: take the layers the worker read, show
-    /// the values and apply the change.
     fn written(
         &mut self,
         ui: &mut Ui,
@@ -1363,7 +1278,6 @@ impl Settings {
         }
     }
 
-    /// `after_write` finished.
     fn applied(&mut self, ui: &mut Ui, target: Target, label: &str, result: Result<(), String>) {
         match result {
             Err(e) => self.say(
@@ -1379,8 +1293,6 @@ impl Settings {
             Ok(()) => self.say(ui, &format!("{label} saved."), false),
         }
     }
-
-    // -- actions ---------------------------------------------------------
 
     fn action(&mut self, ui: &mut Ui, a: Action) {
         match a {
@@ -1436,9 +1348,6 @@ impl Settings {
         }
     }
 
-    // -- live pages ------------------------------------------------------
-
-    /// A backend thread reported.
     fn live(&mut self, ui: &mut Ui, u: Update) {
         let page = match u {
             Update::Audio(r) => {
@@ -1510,7 +1419,6 @@ impl Settings {
         }
     }
 
-    /// The name of a Bluetooth device (its address, else the path).
     fn bt_name(&self, path: &str) -> String {
         match &self.data.bt {
             Feed::Up(st) => st.devices.iter().find(|d| d.path == path).map_or_else(
@@ -1521,7 +1429,6 @@ impl Settings {
         }
     }
 
-    /// The pairing agent wants something from the user.
     fn bt_agent(&mut self, ui: &mut Ui, e: AgentEvent) {
         match e {
             AgentEvent::Ask { id, device, kind } => {
@@ -1558,7 +1465,6 @@ impl Settings {
         }
     }
 
-    /// The user closed a pairing question.
     fn bt_answered(&mut self, ui: &mut Ui, id: u64, kind: AskKind, mut r: DialogResult) {
         self.bt_open.retain(|(i, _)| *i != id);
         let typed = r.take_text(dialogs::CODE).unwrap_or_default();
@@ -1581,10 +1487,7 @@ impl Settings {
         }
     }
 
-    /// An action of a live control finished.
     fn done(&mut self, ui: &mut Ui, op: &Op, result: Result<(), String>) {
-        // The services announce their own changes; `pactl` and `mimeapps.list`
-        // need a nudge.
         match op {
             Op::AudioDefault { .. } | Op::AudioVolume { .. } | Op::AudioMute { .. } => {
                 if let Some(k) = &self.started.audio {
@@ -1627,7 +1530,6 @@ impl Settings {
         }
     }
 
-    /// Run `op` on a worker thread and report through [`Update::Done`].
     fn act_async(&mut self, ui: &mut Ui, op: Op, secret: Option<Secret>) {
         if op.is_bus()
             && let Some(h) = &self.started.bus
@@ -1642,7 +1544,6 @@ impl Settings {
         });
     }
 
-    /// What a live control does.
     fn run_op(&mut self, ui: &mut Ui, op: Op) {
         match op {
             Op::OutEnabled { .. }
@@ -1692,7 +1593,6 @@ impl Settings {
         }
     }
 
-    /// Open the dialog of a Users action.
     fn ask(&mut self, ui: &mut Ui, kind: FormKind) {
         let spec = match &kind {
             FormKind::FullName { user } => dialogs::form(
@@ -1787,8 +1687,6 @@ impl Settings {
         }
     }
 
-    // -- displays --------------------------------------------------------
-
     fn displays_changed(&mut self, ui: &mut Ui) {
         self.data.displays_busy = self.reverter.busy();
         self.rebuild(ui);
@@ -1813,8 +1711,6 @@ impl Settings {
         }
     }
 
-    /// Typing in a position or scale field must not rebuild the page under
-    /// the cursor: only the Apply and Save buttons follow the draft.
     fn sync_apply_buttons(&mut self, ui: &mut Ui) {
         self.pages = pages::build_all(&self.env, &self.data);
         let Feed::Up(st) = &self.data.displays else {
@@ -1901,13 +1797,11 @@ impl Settings {
         }
     }
 
-    /// Put the previous settings back (the timer ran out, the user chose
-    /// Revert, or Settings is quitting). Does nothing when they were kept.
     fn revert_displays(&mut self, ui: &mut Ui, token: u64) {
         let Some((rt, cfg)) = self.reverter.expired(token) else {
             return;
         };
-        // The question is moot now: take the dialog down (no result comes).
+
         if let Some((dialog, t)) = self.keep
             && t == token
         {
@@ -1956,8 +1850,6 @@ impl Settings {
         });
     }
 
-    // -- events ----------------------------------------------------------
-
     fn position(&self, w: WidgetId) -> Option<usize> {
         self.shown().iter().position(|s| s.ctl.is(w))
     }
@@ -1968,8 +1860,6 @@ impl Settings {
             .position(|s| s.reset.is_some_and(|b| b.id() == w))
     }
 
-    /// The query changed: show the matches, or the current page again when
-    /// it is empty.
     fn on_search(&mut self, ui: &mut Ui) {
         let q = ui
             .get(self.search)
@@ -2050,7 +1940,6 @@ impl Settings {
     }
 }
 
-/// The text of a job's button.
 fn action_label(button: &str, busy: bool) -> String {
     if busy {
         "Working\u{2026}".into()
@@ -2068,7 +1957,6 @@ fn row_widgets(rows: &[(String, String)], only: Option<&[usize]>) -> Vec<ListRow
 }
 
 impl Settings {
-    /// Apply held text of fields the focus has left.
     fn commit_unfocused_text(&mut self, ui: &mut Ui) {
         let focus = ui.focused();
         let left: Vec<String> = self
@@ -2121,8 +2009,7 @@ impl Settings {
                     match sh.ctl {
                         Ctl::Spin(id) => {
                             let v = ui.get(id).map_or(0.0, SpinBox::value);
-                            // Edits of the display draft change nothing
-                            // outside Settings: no need to wait.
+
                             let draft = match &sh.item.kind {
                                 Kind::Level { op, .. } if op.is_draft_edit() => {
                                     Some(op.with_level(v))
@@ -2135,9 +2022,6 @@ impl Settings {
                             }
                         }
                         Ctl::Text(id) => {
-                            // Text fields apply on Enter or when the focus
-                            // leaves them, never while typing: hold the
-                            // text without a timer.
                             let t = ui
                                 .get(id)
                                 .map(|t| t.value().to_string())
@@ -2226,7 +2110,6 @@ impl App for Settings {
             Err(other) => other,
         };
         if let Ok(f) = msg.downcast::<JobFailed>() {
-            // Whatever the worker was doing is over; nothing waits for it.
             self.jobs.clear();
             self.applying.clear();
             self.login_busy = false;
@@ -2246,4 +2129,3 @@ impl App for Settings {
         self.commit_unfocused_text(ui);
     }
 }
-

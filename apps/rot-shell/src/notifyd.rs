@@ -1,8 +1,3 @@
-//! `org.freedesktop.Notifications` on the shared session-bus connection.
-//! D-Bus calls are answered on the bus worker thread; everything else
-//! goes to the loop through the waker. Signals are emitted by tasks on
-//! the same worker.
-
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -22,7 +17,6 @@ struct Server {
     tx: Waker,
 }
 
-/// Ids stay unique across reconnects.
 static NEXT_ID: AtomicU32 = AtomicU32::new(1);
 
 impl Server {
@@ -60,7 +54,6 @@ fn hint_str(h: &HashMap<String, OwnedValue>, k: &str) -> String {
 #[zbus::interface(name = "org.freedesktop.Notifications")]
 impl Server {
     fn get_capabilities(&self) -> Vec<&'static str> {
-        // No "persistence": notifications live only in memory.
         vec!["body", "actions", "body-markup"]
     }
 
@@ -122,8 +115,6 @@ impl Server {
     ) -> zbus::Result<()>;
 }
 
-/// Serve the interface on a new session-bus connection (the name is
-/// claimed by [`serve`] once the connection runs).
 pub fn setup(
     b: zbus::connection::Builder<'static>,
     tx: Waker,
@@ -131,9 +122,6 @@ pub fn setup(
     b.serve_at(PATH, Server { tx })
 }
 
-/// Own the name for as long as the connection lives; if another daemon
-/// has it, say so once and take over when it leaves. `Err` when the
-/// connection is gone.
 pub async fn serve(conn: &Connection) -> Result<(), String> {
     let e = |e: zbus::Error| format!("{NAME}: {e}");
     let dbus = zbus::fdo::DBusProxy::new(conn).await.map_err(e)?;
@@ -161,8 +149,7 @@ pub async fn serve(conn: &Connection) -> Result<(), String> {
             }
             Err(err) => return Err(e(err)),
         }
-        // Wait for the name to change hands (a stream that ends is a lost
-        // connection).
+
         loop {
             match events.next().await {
                 Some(Ev::Owner(false)) if disabled => break,
@@ -173,7 +160,6 @@ pub async fn serve(conn: &Connection) -> Result<(), String> {
     }
 }
 
-/// Emit a signal without blocking the caller (runs on the bus thread).
 fn emit<B>(conn: &Connection, name: &'static str, body: B)
 where
     B: serde::Serialize + zbus::zvariant::DynamicType + Send + Sync + 'static,

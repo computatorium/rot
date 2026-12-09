@@ -1,5 +1,3 @@
-//! Palettes: named colour roles for a dark and a light variant.
-
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -9,23 +7,21 @@ use crate::error::ThemeError;
 use crate::scheme::Scheme;
 use crate::tokens::Mode;
 
-/// Current palette file schema.
 pub const PALETTE_SCHEMA: u32 = 1;
 
 macro_rules! roles {
     ($($field:ident => $camel:literal),* $(,)?) => {
-        /// Every colour role of one palette variant. In palette files the
-        /// field names are the keys; templates use the camelCase names.
+
         #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
         #[serde(deny_unknown_fields)]
         pub struct Roles {
             $(pub $field: Rgba,)*
-            /// The 16 terminal colours in ANSI order (0-7 normal, 8-15 bright).
+
             pub ansi: [Rgba; 16],
         }
 
         impl Roles {
-            /// `(camelCase template name, colour)` for every role except `ansi`.
+
             pub fn named(&self) -> Vec<(&'static str, Rgba)> {
                 vec![$(($camel, self.$field)),*]
             }
@@ -66,14 +62,13 @@ pub struct Variants {
     pub light: Option<Roles>,
 }
 
-/// A named palette with an optional dark and light variant.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Palette {
     pub schema: u32,
     pub id: String,
     pub name: String,
-    /// Linux console colours (VGA order); defaults to the variant's `ansi`.
+
     #[serde(default)]
     pub console: Option<[Rgba; 16]>,
     #[serde(default)]
@@ -81,7 +76,6 @@ pub struct Palette {
 }
 
 impl Palette {
-    /// Parse and validate palette TOML.
     pub fn from_toml(text: &str) -> Result<Palette, ThemeError> {
         let p: Palette = toml::from_str(text)?;
         if p.schema != PALETTE_SCHEMA {
@@ -113,13 +107,11 @@ impl Palette {
         toml::to_string_pretty(self).map_err(|e| ThemeError::Invalid(e.to_string()))
     }
 
-    /// Read one palette file.
     pub fn load(path: &Path) -> Result<Palette, ThemeError> {
         let text = crate::error::read_text(path)?;
         Palette::from_toml(&text)
     }
 
-    /// Read every `*.toml` palette in a directory, sorted by id.
     pub fn load_dir(dir: &Path) -> Result<Vec<Palette>, ThemeError> {
         let io = |source| ThemeError::Io {
             path: dir.to_owned(),
@@ -143,20 +135,6 @@ impl Palette {
         }
     }
 
-    /// Derive a palette from a Base16/Base24 scheme. Deterministic. The
-    /// scheme's own variant (dark/light) is the only variant produced.
-    ///
-    /// Mapping: background=base00, surface=base01 (replaced when it is not a
-    /// subtle step from the background), text=base05, muted=base04,
-    /// separator=base02, unfocused=base03, accent/focused=base0D,
-    /// urgent=base08, warning=base0A, success=base0B, info=base0C; selection
-    /// is the monochrome inversion (text on background). ANSI follows the
-    /// Base16 terminal mapping, with Base24's bright slots when present.
-    ///
-    /// Contrast correction (colours are moved toward black or white only as
-    /// far as needed): text and muted at least 4.5:1 on background and
-    /// surface; unfocused and focused at least 3:1 on background; separator
-    /// at least 1.2:1; every `*_text` at least 4.5:1 on its state colour.
     pub fn from_base16(scheme: &Scheme) -> Result<Palette, ThemeError> {
         let c = |slot: &str| {
             scheme
@@ -165,10 +143,7 @@ impl Palette {
         };
         let dark = scheme.mode == Mode::Dark;
         let bg = c("base00")?;
-        // base01 is a subtle lift over base00 in every sane scheme; a few
-        // schemes use it for something else (e.g. a saturated colour), so a
-        // base01 that contrasts more than 2:1 with the background is replaced
-        // by a 6% step from the background toward the opposite extreme.
+
         let surface = {
             let s = c("base01")?;
             if s.contrast(&bg) <= 2.0 {

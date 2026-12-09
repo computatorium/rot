@@ -1,7 +1,3 @@
-//! Drawing: frame, gutter, the visible lines (band, marks, selection, text,
-//! whitespace, annotations, preedit, caret) and the scrollbars. Only lines
-//! on screen are shaped, and each is shaped once until it changes.
-
 use rot_text::{Rect, TextSystem};
 
 use super::{Mark, TextArea};
@@ -35,7 +31,6 @@ impl TextArea {
         let text_px = PxRect::new(g.px(g.clip_x0), vt, g.px(g.clip_x1), vb).intersect(&clip0);
         let gutter_px = PxRect::new(g.px(g.inner.x0), vt, g.px(g.clip_x0), vb).intersect(&clip0);
 
-        // Gutter background and its edge.
         if g.gutter > 0.0 {
             cx.painter.set_clip(gutter_px);
             cx.painter.fill(gutter_px, bg.mix(&look.fg, 0.05));
@@ -70,8 +65,6 @@ impl TextArea {
         self.evict();
     }
 
-    /// Shape the lines the view shows and settle whether the horizontal
-    /// bar is needed (it takes height from the view).
     fn shape_visible(&mut self, ts: &mut TextSystem) {
         let n = self.line_count();
         let lh = self.lh();
@@ -99,8 +92,6 @@ impl TextArea {
         }
     }
 
-    /// The lazily built layouts a line may need: the colourless copy for the
-    /// inverted selection and the annotation.
     fn ensure_extras(&mut self, ts: &mut TextSystem, line: usize) {
         let Some(m) = &self.m else { return };
         let sel = self.selection();
@@ -188,7 +179,7 @@ impl TextArea {
         let xr = |lx: f32| px(ox + lx, s);
         let rows_h = px(e.rows as f32 * lh, s);
         let row_px = PxRect::new(text_px.x0, y, text_px.x1, y + rows_h).intersect(&text_px);
-        // Display offset of a byte inside this line, past the composition.
+
         let pre = self
             .preedit
             .as_ref()
@@ -205,7 +196,6 @@ impl TextArea {
             |r: &Rect| PxRect::new(xr(r.x), y + px(r.y, s), xr(r.x + r.w), y + px(r.y + r.h, s));
         let sel = self.selection();
 
-        // Current-line band, margin rule, marks.
         let multi_sel = sel.start < ls || sel.end > next.min(le + 1);
         if self.opts.highlight_line && line == caret_line && !multi_sel {
             cx.painter.fill(row_px, bg.mix(&look.fg, 0.07));
@@ -247,7 +237,6 @@ impl TextArea {
             }
         }
 
-        // Text, then the selection as an inverted band.
         let (oxp, oyp) = (crate::geom::px(ox * s, 1.0) as f32, y as f32);
         cx.painter.text(cx.text, &e.layout, oxp, oyp, look.fg);
         if sel.start < next && sel.end > ls && pre.is_none() {
@@ -280,7 +269,6 @@ impl TextArea {
             self.paint_whitespace(cx.painter, look, bg, e, y, ox, s, cw, lh);
         }
 
-        // Annotation at the right edge, after the text.
         if let (Some(note), Some(n)) = (
             &e.note,
             self.notes
@@ -300,7 +288,6 @@ impl TextArea {
             );
         }
 
-        // Caret (the composition's underline is part of the line's text).
         let caret_rel = self.caret.saturating_sub(ls);
         let caret_disp = match pre {
             Some((at, len, c)) => e.tabs.to_disp(at + c.map_or(len, |c| c.1.min(len))),
@@ -349,7 +336,6 @@ impl TextArea {
             if let Some(&&(start, width)) = next_tab.peek()
                 && start == i
             {
-                // A tab: an arrow shaft across its cells.
                 skip_to = start + width;
                 let w = px(width as f32 * cw, s);
                 painter.fill(
@@ -378,7 +364,7 @@ impl TextArea {
         let bw = cx.line(cx.theme.metrics.bevel);
         let min = px(cx.theme.metrics.control_h / 2.0, s);
         let _ = look;
-        // Vertical.
+
         let strip = PxRect::new(
             g.px(g.clip_x1),
             g.px(g.view_top),
@@ -409,7 +395,7 @@ impl TextArea {
                 }
             }
         }
-        // Horizontal.
+
         self.hbar = None;
         if g.hbar {
             let strip = PxRect::new(

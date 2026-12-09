@@ -1,10 +1,3 @@
-//! History plots for system data: [`Sparkline`] (one compact line) and
-//! [`LineChart`] (several series over grid lines). No axes, no legends:
-//! the app labels them with ordinary labels. Data lives in fixed-capacity
-//! ring buffers; the newest sample is at the right edge. Lines are 1 px
-//! (whole physical pixels at every scale) through pixel centres, so flat
-//! runs are crisp; slopes are anti-aliased by tiny-skia.
-
 use crate::widget::{Constraint, MeasureCx, Measured};
 use std::collections::VecDeque;
 use std::fmt::Write as _;
@@ -17,7 +10,6 @@ use crate::widget::{Access, PaintCx, Role, Widget};
 
 use super::{text_origin, trough, within};
 
-/// A ring buffer of samples with a fixed capacity.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct History {
     cap: usize,
@@ -50,7 +42,6 @@ impl History {
     }
 }
 
-/// The plotted range: fixed, or the data's own with a flat line centred.
 fn resolve_range(fixed: Option<(f32, f32)>, data: Option<(f32, f32)>) -> (f32, f32) {
     let (lo, hi) = fixed.or(data).unwrap_or((0.0, 1.0));
     if hi - lo > f32::EPSILON * hi.abs().max(1.0) {
@@ -60,8 +51,6 @@ fn resolve_range(fixed: Option<(f32, f32)>, data: Option<(f32, f32)>) -> (f32, f
     }
 }
 
-/// Physical pixel (column, row) of every sample of `data` inside `inner`
-/// (top-left of the `lw`-wide line), newest at the right.
 pub(crate) fn plot_points(
     data: &VecDeque<f32>,
     cap: usize,
@@ -84,9 +73,6 @@ pub(crate) fn plot_points(
     })
 }
 
-/// Draw the history `data` as a polyline of `lw` px in `c`, clipped to
-/// `inner`. One sample is a dot; more are rasterized into `line` once and
-/// blitted until the data or the box changes.
 fn polyline(
     cx: &mut PaintCx<'_, '_>,
     line: &mut super::Glyph,
@@ -116,8 +102,6 @@ fn polyline(
     }
 }
 
-/// A compact history line in a trough (CPU, network). `push` a sample per
-/// update; the range is the data's own unless fixed with [`Sparkline::range`].
 pub struct Sparkline {
     hist: History,
     range: Option<(f32, f32)>,
@@ -127,7 +111,6 @@ pub struct Sparkline {
 }
 
 impl Sparkline {
-    /// Keeps the last `capacity` samples (at least 2).
     pub fn new(capacity: usize) -> Sparkline {
         Sparkline {
             hist: History::new(capacity),
@@ -137,19 +120,19 @@ impl Sparkline {
             line: super::Glyph::default(),
         }
     }
-    /// Fixed range (`0.0, 1.0` for fractions); values outside are clamped.
+
     pub fn range(mut self, min: f32, max: f32) -> Sparkline {
         self.range = Some((min, max));
         self
     }
-    /// `None` = auto (the data's min and max).
+
     pub fn set_range(&mut self, r: Option<(f32, f32)>) -> bool {
         let changed = r != self.range;
         self.range = r;
         self.line.clear();
         changed
     }
-    /// Line colour.
+
     pub fn tone(mut self, t: Tone) -> Sparkline {
         self.tone = t;
         self
@@ -159,13 +142,12 @@ impl Sparkline {
         self.tone = t;
         changed
     }
-    /// Accessible name.
+
     pub fn name(mut self, n: impl Into<String>) -> Sparkline {
         self.name = n.into();
         self
     }
-    /// Append a sample (dropping the oldest when full); non-finite samples
-    /// are ignored (false).
+
     pub fn push(&mut self, v: f32) -> bool {
         self.line.clear();
         self.hist.push(v)
@@ -211,7 +193,6 @@ impl Widget for Sparkline {
     }
 }
 
-/// One line of a [`LineChart`].
 struct Series {
     label: String,
     tone: Tone,
@@ -219,9 +200,6 @@ struct Series {
     line: super::Glyph,
 }
 
-/// Several history lines over horizontal grid lines, sharing one range
-/// (Monitor's Resources). No axes or legend; optional range labels (the
-/// top and bottom values) in the corners.
 pub struct LineChart {
     cap: usize,
     series: Vec<Series>,
@@ -231,13 +209,12 @@ pub struct LineChart {
     unit: String,
     decimals: usize,
     name: String,
-    /// The range labels, formatted into buffers kept between paints.
+
     hi_text: String,
     lo_text: String,
 }
 
 impl LineChart {
-    /// Every series keeps the last `capacity` samples (at least 2).
     pub fn new(capacity: usize) -> LineChart {
         LineChart {
             cap: capacity.max(2),
@@ -252,12 +229,12 @@ impl LineChart {
             lo_text: String::new(),
         }
     }
-    /// Add a series (builder).
+
     pub fn series(mut self, label: impl Into<String>, tone: Tone) -> LineChart {
         self.add_series(label, tone);
         self
     }
-    /// Add a series; returns its index.
+
     pub fn add_series(&mut self, label: impl Into<String>, tone: Tone) -> usize {
         self.series.push(Series {
             label: label.into(),
@@ -270,50 +247,49 @@ impl LineChart {
     pub fn series_count(&self) -> usize {
         self.series.len()
     }
-    /// Fixed range; values outside are clamped.
+
     pub fn range(mut self, min: f32, max: f32) -> LineChart {
         self.range = Some((min, max));
         self
     }
-    /// `None` = auto (min and max over all series).
+
     pub fn set_range(&mut self, r: Option<(f32, f32)>) -> bool {
         let changed = r != self.range;
         self.range = r;
         self.clear_lines();
         changed
     }
-    /// The plot is divided into `n` bands by `n - 1` grid lines (default 4;
-    /// 0 or 1 = none).
+
     pub fn grid(mut self, n: u32) -> LineChart {
         self.grid = n;
         self
     }
-    /// Show the top and bottom of the range in the left corners.
+
     pub fn labels(mut self, on: bool) -> LineChart {
         self.labels = on;
         self
     }
-    /// Text after range labels (`"%"`).
+
     pub fn unit(mut self, u: impl Into<String>) -> LineChart {
         self.unit = u.into();
         self
     }
-    /// Digits after the point in range labels.
+
     pub fn decimals(mut self, d: usize) -> LineChart {
         self.decimals = d;
         self
     }
-    /// Accessible name.
+
     pub fn name(mut self, n: impl Into<String>) -> LineChart {
         self.name = n.into();
         self
     }
-    /// Append a sample to one series; false if the index or value is bad.
+
     pub fn push(&mut self, series: usize, v: f32) -> bool {
         self.clear_lines();
         self.series.get_mut(series).is_some_and(|s| s.hist.push(v))
     }
-    /// Append one sample per series, in order; true if any was taken.
+
     pub fn push_all(&mut self, vs: &[f32]) -> bool {
         self.clear_lines();
         let mut any = false;
@@ -338,7 +314,6 @@ impl LineChart {
             .flat_map(|s| s.hist.data.iter().copied())
     }
 
-    /// Every line shares the range, so any data change redraws them all.
     fn clear_lines(&mut self) {
         for s in &mut self.series {
             s.line.clear();
@@ -352,10 +327,9 @@ impl LineChart {
             .reduce(|(a, b), (c, d)| (a.min(c), b.max(d)))
     }
 
-    /// `v` with the unit, written over `buf`.
     fn fmt_into(&self, buf: &mut String, v: f32) {
         buf.clear();
-        // Writing to a `String` cannot fail.
+
         let _ = write!(buf, "{v:.*}{}", self.decimals, self.unit);
     }
 }
@@ -422,4 +396,3 @@ impl Widget for LineChart {
         }
     }
 }
-

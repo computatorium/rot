@@ -1,17 +1,3 @@
-//! Client side of the compositor's tag and window protocols:
-//! ext-workspace-v1 (tags per output) and wlr-foreign-toplevel-management
-//! (window titles and the activated state).
-//!
-//! These run on rot-ui's own Wayland connection and event loop
-//! ([`rot_ui::Wire`]): the `Dispatch2` handlers below update a [`Live`]
-//! state shared with the app, which publishes a [`Protos`] snapshot (keyed
-//! by output name) to the UI through rot-ui's `Waker` on every `done`.
-//!
-//! ROT-GAP(shell-ext-toplevel-list): window titles come from wlr-foreign-
-//! toplevel-management only. ext-foreign-toplevel-list-v1 carries no
-//! activated state and its handles cannot be matched to wlr handles, so it
-//! adds nothing for a focused-title module.
-
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -67,7 +53,7 @@ pub struct Live {
     pub workspaces: Vec<WsEntry>,
     pub top_mgr: Option<ZwlrForeignToplevelManagerV1>,
     pub tops: Vec<Top>,
-    /// The compositor's outputs with their keys, as of the last event.
+
     pub keys: Vec<(WlOutput, String)>,
     tx: Option<Waker>,
 }
@@ -77,7 +63,6 @@ const URGENT: u32 = 2;
 const HIDDEN: u32 = 4;
 
 impl Live {
-    /// The workspaces of `output`'s group in tag order, with their handles.
     pub fn output_workspaces(&self, output: &WlOutput) -> (Vec<ExtWorkspaceHandleV1>, Vec<Ws>) {
         let Some(g) = self.groups.iter().find(|g| g.outputs.contains(output)) else {
             return (vec![], vec![]);
@@ -101,7 +86,6 @@ impl Live {
         )
     }
 
-    /// Title of the activated window on `output`.
     pub fn focused_title(&self, output: &WlOutput) -> Option<String> {
         self.tops
             .iter()
@@ -130,7 +114,6 @@ impl Live {
         Protos { outputs }
     }
 
-    /// Send the current picture to the UI.
     fn publish(&self) {
         if let Some(tx) = &self.tx {
             tx.send(Msg::Protos(Box::new(self.snapshot())));
@@ -138,12 +121,9 @@ impl Live {
     }
 }
 
-/// The protocol state shared between rot-ui's handlers and the app.
 pub struct Tracker(RefCell<Live>);
 
 impl Tracker {
-    /// Bind the wanted managers on rot-ui's connection; `None` when none is
-    /// available (each missing one logs a line and its module hides).
     pub fn bind(
         wire: &mut Wire<'_>,
         waker: Waker,
@@ -177,14 +157,12 @@ impl Tracker {
         Some(me)
     }
 
-    /// The outputs changed (added, renamed, removed): refresh the bars.
     pub fn outputs_changed(&self, keys: Vec<(WlOutput, String)>) {
         let mut l = self.0.borrow_mut();
         l.keys = keys;
         l.publish();
     }
 
-    /// Switch `output` to its `index`th tag.
     pub fn activate(&self, output: &str, index: usize) {
         let l = self.0.borrow();
         let found = l.keys.iter().find(|(_, k)| k == output).map(|(o, _)| o);
@@ -195,8 +173,6 @@ impl Tracker {
         }
     }
 }
-
-// ── ext-workspace-v1 ────────────────────────────────────────────────────
 
 impl Dispatch2<ExtWorkspaceManagerV1, WlState> for WsMgrData {
     fn event(
@@ -323,8 +299,6 @@ impl Dispatch2<ExtWorkspaceHandleV1, WlState> for WsData {
     }
 }
 
-// ── wlr-foreign-toplevel-management ─────────────────────────────────────
-
 impl Dispatch2<ZwlrForeignToplevelManagerV1, WlState> for TopMgrData {
     fn event(
         &self,
@@ -401,16 +375,12 @@ impl Dispatch2<ZwlrForeignToplevelHandleV1, WlState> for TopData {
     }
 }
 
-// ── snapshot for the UI thread ──────────────────────────────────────────
-
-/// What one output's bar shows from these protocols.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct OutputView {
     pub tags: Vec<Ws>,
     pub title: Option<String>,
 }
 
-/// The tags and the focused title of every output, by output key.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Protos {
     pub outputs: HashMap<String, OutputView>,

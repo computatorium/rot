@@ -1,20 +1,3 @@
-//! An image viewer on the [`Canvas`]: fit modes and zoom, drag to pan,
-//! Ctrl+wheel zoom at the pointer, a transparency checkerboard, an
-//! optional crop selection, and a mip chain so shrunken images stay clean.
-//!
-//! Zoom 1.0 is one image pixel per logical pixel, like everything in the
-//! toolkit: a [`Fit::Actual`] image at scale 1.5 covers 1.5 physical pixels
-//! per image pixel, so a picture keeps its size on screen at any density.
-//!
-//! Zoomed out (below 1) the image is drawn from the level of a box-filtered
-//! mip chain that is at most 2x away from the target size (bilinear only
-//! within that range); levels are built on demand and kept per image.
-//!
-//! Events: [`Event::Changed`] after the user changed the zoom (Ctrl+wheel)
-//! or finished a crop drag; [`Event::Activated`]`(id, 0)` on a double
-//! click. Fit modes that follow the window size change the zoom silently;
-//! read [`ImageView::zoom`] when needed.
-
 use crate::geom::{Bounds, PxRect, px};
 use crate::image::Image;
 use crate::popup::IRect;
@@ -25,27 +8,22 @@ use crate::widget::{Constraint, MeasureCx, Measured};
 
 use super::canvas::{Canvas, CanvasDelegate};
 
-/// Zoom limits (image pixels per logical pixel).
 pub const MIN_ZOOM: f32 = 1.0 / 64.0;
 pub const MAX_ZOOM: f32 = 64.0;
-/// One wheel detent multiplies the zoom by this.
+
 const ZOOM_STEP: f32 = 1.25;
 
-/// How the image is sized in the view.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Fit {
-    /// Whole image visible; never enlarged beyond its size.
     Window,
-    /// Image width equals the view width (taller images scroll).
+
     Width,
-    /// One image pixel per logical pixel.
+
     Actual,
-    /// A fixed zoom.
+
     Zoom(f32),
 }
 
-/// The mip level for a zoom: the one whose size is within 2x of the target
-/// (0 at and above 1.0).
 pub fn mip_level(zoom: f32) -> usize {
     if zoom >= 1.0 || zoom <= 0.0 {
         return 0;
@@ -53,8 +31,6 @@ pub fn mip_level(zoom: f32) -> usize {
     (-zoom.log2()).floor().max(0.0) as usize
 }
 
-/// The next mip level: 2x2 box average of premultiplied pixels (odd edges
-/// average what exists).
 pub fn box_half(img: &Image) -> Option<Image> {
     let (w, h) = (img.width() as usize, img.height() as usize);
     let (nw, nh) = (w.div_ceil(2).max(1), h.div_ceil(2).max(1));
@@ -81,9 +57,6 @@ pub fn box_half(img: &Image) -> Option<Image> {
     Image::from_premultiplied(nw as u32, nh as u32, out)
 }
 
-// ── crop maths (image pixels) ───────────────────────────────────────────
-
-/// Edges a crop handle moves.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Handle {
     pub left: bool,
@@ -98,8 +71,6 @@ impl Handle {
     }
 }
 
-/// The rectangle spanned by dragging from `anchor` to `to`, kept inside
-/// `bounds` and (when given) to the aspect ratio `w:h` by shrinking.
 pub fn crop_from_drag(
     anchor: (i32, i32),
     to: (i32, i32),
@@ -130,9 +101,6 @@ pub fn crop_from_drag(
     IRect::new(x, y, w, h)
 }
 
-/// `start` with the edges of `handle` dragged to `to`. With a ratio, a
-/// corner pivots on the opposite corner and an edge keeps the other
-/// dimension centred; a move that would leave the image is refused.
 pub fn crop_resize(
     start: IRect,
     handle: Handle,
@@ -179,7 +147,6 @@ pub fn crop_resize(
     IRect::new(l, t, r - l, b - t)
 }
 
-/// Which edges of `rect` the image-pixel point `p` grips (within `tol`).
 pub fn crop_handle_at(rect: IRect, p: (f32, f32), tol: f32) -> Handle {
     let (l, t, r, b) = (
         rect.x as f32,
@@ -189,7 +156,7 @@ pub fn crop_handle_at(rect: IRect, p: (f32, f32), tol: f32) -> Handle {
     );
     let in_x = p.0 >= l - tol && p.0 <= r + tol;
     let in_y = p.1 >= t - tol && p.1 <= b + tol;
-    // The tolerance never swallows the whole rectangle.
+
     let tol_x = tol.min(rect.w as f32 / 3.0);
     let tol_y = tol.min(rect.h as f32 / 3.0);
     Handle {
@@ -218,12 +185,12 @@ struct Crop {
 
 struct ImageDelegate {
     image: Option<Image>,
-    /// Level 0 is the image itself.
+
     mips: Vec<Image>,
     fit: Fit,
     zoom: f32,
     checker: bool,
-    /// Viewport of the last measure or paint (logical).
+
     view: (f32, f32),
     drag: Option<Drag>,
     pending: Option<(Point, Point)>,
@@ -256,7 +223,6 @@ impl ImageDelegate {
         }
     }
 
-    /// Centring space on each axis when the image is smaller than the view.
     fn shift(&self, z: f32) -> (f32, f32) {
         let (iw, ih) = self.size();
         (
@@ -300,8 +266,6 @@ impl ImageDelegate {
             .map_or((0, 0), |i| (i.width() as i32, i.height() as i32))
     }
 
-    /// A fresh selection: the largest centred rectangle of the ratio (the
-    /// whole image without one).
     fn init_crop(&mut self) {
         let bounds = self.image_bounds();
         let Some(c) = &mut self.crop else { return };
@@ -412,7 +376,6 @@ impl CanvasDelegate for ImageDelegate {
             let vis = dest.intersect(&cx.painter.clip());
             cx.painter.fill(vis, c.surface);
             if !vis.is_empty() {
-                // Cells are anchored to the image so they do not swim.
                 let (c0, r0) = ((vis.x0 - dest.x0) / cell, (vis.y0 - dest.y0) / cell);
                 let mut ry = r0;
                 while dest.y0 + ry * cell < vis.y1 {
@@ -433,8 +396,6 @@ impl CanvasDelegate for ImageDelegate {
         }
         let level = self.ensure_level(mip_level(z));
         if let Some(m) = self.mips.get(level) {
-            // One cached resample per zoom size; a destination too large to
-            // cache is stretched by nearest pixel instead.
             match cx.scaled(m, dw as u32, dh as u32) {
                 Some(fitted) => cx.painter.image(&fitted, dest, None),
                 None => cx.painter.image_nearest(m, dest, None),
@@ -562,7 +523,6 @@ impl CanvasDelegate for ImageDelegate {
     }
 }
 
-/// Dim everything outside the selection, frame it and draw its handles.
 fn paint_crop(cx: &mut PaintCx<'_, '_>, dest: PxRect, img: (f32, f32), r: IRect) {
     let c = &cx.theme.tokens.colors;
     let (kx, ky) = (dest.w() as f32 / img.0, dest.h() as f32 / img.1);
@@ -582,7 +542,7 @@ fn paint_crop(cx: &mut PaintCx<'_, '_>, dest: PxRect, img: (f32, f32), r: IRect)
     p.fill(PxRect::new(dest.x0, sel.y0, sel.x0, sel.y1), dim);
     p.fill(PxRect::new(sel.x1, sel.y0, dest.x1, sel.y1), dim);
     p.frame(sel, w, c.focused);
-    // Handles: corners and edge middles.
+
     let (mx, my) = ((sel.x0 + sel.x1) / 2, (sel.y0 + sel.y1) / 2);
     for (x, y) in [
         (sel.x0, sel.y0),
@@ -600,7 +560,6 @@ fn paint_crop(cx: &mut PaintCx<'_, '_>, dest: PxRect, img: (f32, f32), r: IRect)
     }
 }
 
-/// See the module notes.
 pub struct ImageView {
     canvas: Canvas<ImageDelegate>,
 }
@@ -630,7 +589,6 @@ impl ImageView {
         }
     }
 
-    /// Draw a checkerboard behind the image (transparent pictures).
     pub fn checker(mut self, on: bool) -> ImageView {
         self.canvas.update(|d| d.checker = on);
         self
@@ -659,14 +617,10 @@ impl ImageView {
         self.canvas.delegate().fit
     }
 
-    /// The zoom now in effect (image pixels per logical pixel; exact after
-    /// the first layout for the fit modes that follow the window).
     pub fn zoom(&self) -> f32 {
         self.canvas.delegate().zoom
     }
 
-    /// Multiply the zoom by `factor` keeping the point `around` (logical,
-    /// relative to the view's top-left; the centre when `None`) in place.
     pub fn zoom_by(&mut self, factor: f32, around: Option<Point>) {
         let vp = self.canvas.viewport();
         let off = self.canvas.offset();
@@ -675,8 +629,6 @@ impl ImageView {
         self.canvas.update(|d| d.zoom_about(factor, at));
     }
 
-    /// Show a crop selection (drag to make, move or resize it); `ratio`
-    /// fixes the aspect (`(16, 9)`, `(1, 1)`). Off hides it.
     pub fn set_crop(&mut self, on: bool, ratio: Option<(u32, u32)>) {
         self.canvas.update(|d| {
             if !on {
@@ -688,7 +640,6 @@ impl ImageView {
             d.crop = Some(Crop { rect: None, ratio });
             let bounds = d.image_bounds();
             if let (Some(r), true) = (keep, bounds.0 > 0) {
-                // Conform the old selection to the new ratio.
                 let fixed = crop_from_drag((r.x, r.y), (r.x1(), r.y + r.h), ratio, bounds);
                 if let Some(c) = &mut d.crop {
                     c.rect = Some(fixed).filter(|f| f.w > 0 && f.h > 0);
@@ -698,7 +649,6 @@ impl ImageView {
         });
     }
 
-    /// The selection in image pixels while cropping.
     pub fn crop(&self) -> Option<IRect> {
         self.canvas
             .delegate()
@@ -708,11 +658,9 @@ impl ImageView {
             .filter(|r| r.w > 0 && r.h > 0)
     }
 
-    /// The window box of the picture area (logical).
     pub fn viewport(&self) -> Bounds {
         self.canvas.viewport()
     }
-
 }
 
 impl Widget for ImageView {
@@ -738,4 +686,3 @@ impl Widget for ImageView {
         self.canvas.access()
     }
 }
-

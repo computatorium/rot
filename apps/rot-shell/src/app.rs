@@ -1,12 +1,3 @@
-//! The shell as a rot-ui `MultiApp`: one layer surface per output for the
-//! bar, one overlay surface for the notification stack, workers feeding it
-//! through rot-ui's `Waker`.
-//!
-//! Nothing here wakes up by itself: the loop blocks in epoll on the
-//! compositor socket, the waker channel and the theme watcher; the only
-//! timers are the next clock boundary and the next notification expiry
-//! (both delivered as delayed waker messages).
-
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -32,11 +23,10 @@ use crate::target::Target;
 use crate::tray;
 use crate::{Msg, bus, ipc, notifyd};
 
-/// The bar on one output.
 struct OutBar {
     surface: SurfaceId,
     output: OutputId,
-    /// The output's key, to pick its tags and title.
+
     key: Option<String>,
     bar: Bar,
 }
@@ -46,11 +36,10 @@ struct NotesSurface {
     notes: Notes,
 }
 
-/// A tray menu that waits for the item's `AboutToShow` answer.
 struct PendingMenu {
     item: String,
     surface: SurfaceId,
-    /// The tray cell the menu opens below.
+
     area: WidgetId,
 }
 
@@ -66,13 +55,13 @@ struct Shell {
     bars_dirty: bool,
     scroll_acc: f64,
     hover: Option<u32>,
-    /// Deadline (ms since start) the pending expiry message is for.
+
     expiry: Option<u64>,
     started: Instant,
-    /// The session-bus connection while there is one.
+
     dbus: Option<zbus::Connection>,
     pending_menu: Option<PendingMenu>,
-    /// The tray item whose menu is open.
+
     open_menu: Option<String>,
     dnd: Arc<AtomicBool>,
     volume: Option<rot_desktop::audio::Reader>,
@@ -109,9 +98,7 @@ pub fn run(cfg: Config) -> Result<()> {
     rot_ui::run_multi("Rot Shell", "org.rot.Shell", &tokens, shell)
 }
 
-/// Scroll notches of a scroll event (wheel clicks, or touchpad pixels).
 fn notches(dy: f32, steps120: i32) -> f64 {
-    /// Touchpad pixels that count as one wheel click.
     const PIXELS_PER_NOTCH: f64 = 15.0;
     if steps120 != 0 {
         f64::from(steps120) / 120.0
@@ -128,8 +115,6 @@ impl Shell {
     fn metrics(&self) -> Metrics {
         Metrics::from_tokens(&self.tokens)
     }
-
-    // ── layers ──────────────────────────────────────────────────────────
 
     fn bar_spec(&self) -> LayerSpec {
         let height = bar::height(&self.metrics());
@@ -199,7 +184,6 @@ impl Shell {
         }
     }
 
-    /// Create, resize or drop the notification stack to match the queue.
     fn sync_notes(&mut self, host: &mut Host<'_>) {
         if !std::mem::take(&mut self.notes_dirty) {
             return;
@@ -235,8 +219,6 @@ impl Shell {
         }
     }
 
-    /// The configured output for notifications (`None` = the compositor's
-    /// focused output).
     fn notes_output(&self, host: &Host<'_>) -> Option<OutputId> {
         let want = &self.model.cfg.notifications.output;
         if want == "focused" {
@@ -284,9 +266,6 @@ impl Shell {
         self.sync_bars(host);
     }
 
-    // ── notifications ───────────────────────────────────────────────────
-
-    /// Remove a notification and tell the client why.
     fn dismiss(&mut self, id: u32, reason: u32) {
         let now = self.now_ms();
         if self.model.queue.close(id, now) {
@@ -315,8 +294,6 @@ impl Shell {
         self.arm_expiry();
     }
 
-    /// One delayed message for the earliest expiry; a stale one is ignored
-    /// when it arrives.
     fn arm_expiry(&mut self) {
         let want = self.model.queue.next_deadline();
         if self.expiry == want {
@@ -330,7 +307,6 @@ impl Shell {
         w.send_after(delay, Msg::Expiry(deadline));
     }
 
-    /// Pause the countdown of the notification under the pointer.
     fn set_hover(&mut self, under: Option<u32>) {
         if under == self.hover {
             return;
@@ -346,8 +322,6 @@ impl Shell {
         self.arm_expiry();
     }
 
-    /// A click on a card: the default action on a left click, and every
-    /// click but a hover dismisses it.
     fn card_clicked(&mut self, id: u32, button: u32) {
         let has_default = self.model.queue.get(id).is_some_and(|n| n.default_action());
         if button == BUTTON_LEFT
@@ -360,8 +334,6 @@ impl Shell {
             self.dismiss(id, REASON_DISMISSED);
         }
     }
-
-    // ── messages ────────────────────────────────────────────────────────
 
     fn on_msg(&mut self, host: &mut Host<'_>, m: Msg) {
         let now = self.now_ms();
@@ -435,8 +407,6 @@ impl Shell {
         }
     }
 
-    // ── pointer ─────────────────────────────────────────────────────────
-
     fn pointer(&mut self, host: &mut Host<'_>, surface: SurfaceId, tag: u64, ev: PointerEvent) {
         let Some(target) = Target::of(tag) else {
             return;
@@ -467,7 +437,6 @@ impl Shell {
         self.bars.iter().find(|b| b.surface == surface)
     }
 
-    /// The bounds of the pointer area for `t` on the bar of `surface`.
     fn area_bounds(
         &self,
         host: &mut Host<'_>,
@@ -503,7 +472,6 @@ impl Shell {
         };
         let Some(c) = self.dbus.clone() else { return };
         if button == BUTTON_RIGHT || (button == BUTTON_LEFT && item.is_menu) {
-            // The menu opens when the item has answered `AboutToShow`.
             if !item.menu_path.is_empty()
                 && let Some(w) = &self.waker
             {
@@ -524,8 +492,6 @@ impl Shell {
         }
     }
 
-    /// Open the menu a tray item answered with, below its cell, if the
-    /// user asked for it.
     fn show_tray_menu(&mut self, host: &mut Host<'_>, item: &str, menu: Option<rot_ui::Menu>) {
         let Some(p) = self.pending_menu.take_if(|p| p.item == item) else {
             return;
@@ -538,7 +504,6 @@ impl Shell {
         self.open_menu = Some(p.item);
     }
 
-    /// A tray menu entry was chosen: tell the item.
     fn menu_chosen(&mut self, command: &str) {
         let Some(item) = self.open_menu.take() else {
             return;
@@ -591,7 +556,6 @@ impl Shell {
         sys::run_wpctl(args, self.volume.clone());
     }
 
-    /// A button of a widget was clicked.
     fn clicked(&mut self, surface: SurfaceId, w: WidgetId) {
         if let Some(n) = self.notes.as_ref().filter(|n| n.surface == surface) {
             let Some((id, key)) = n.notes.action_of(w).map(|(id, k)| (id, k.to_string())) else {
@@ -612,9 +576,6 @@ impl Shell {
 
 impl MultiApp for Shell {
     fn start(&mut self, host: &mut Host<'_>, waker: Waker) {
-        // One worker thread for every D-Bus backend and pactl: each hides
-        // its module and logs one line when absent, and comes back by
-        // itself when it appears.
         let uses = bus::Uses {
             battery: self.model.uses(Module::Battery),
             network: self.model.uses(Module::Network),
@@ -653,7 +614,7 @@ impl MultiApp for Shell {
                 self.bars.retain(|b| b.output != id);
             }
         }
-        // Tags and titles are keyed by output name.
+
         if let Some(p) = &self.proto {
             p.outputs_changed(host.wire().output_keys());
         }
@@ -678,7 +639,6 @@ impl MultiApp for Shell {
     }
 
     fn surface_closed(&mut self, host: &mut Host<'_>, surface: SurfaceId) {
-        // The compositor took the surface away (its output went).
         self.bars.retain(|b| b.surface != surface);
         if self.notes.as_ref().is_some_and(|n| n.surface == surface) {
             self.notes = None;
@@ -704,8 +664,6 @@ impl MultiApp for Shell {
     }
 
     fn scale_changed(&mut self, host: &mut Host<'_>, surface: SurfaceId, _scale: f32) {
-        // Text metrics differ per scale: the stack's height may change, and
-        // tray pixmaps are picked for the pixel size.
         if self.notes.as_ref().is_some_and(|n| n.surface == surface) {
             self.notes_dirty = true;
         } else {

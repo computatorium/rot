@@ -10,7 +10,6 @@ publish.workspace = true
 
 [features]
 default = ["accessibility"]
-# AccessKit tree exported over AT-SPI (accesskit_unix).
 accessibility = ["dep:accesskit", "dep:accesskit_unix"]
 
 [dependencies]
@@ -28,21 +27,13 @@ png = "0.18"
 regex = "1"
 resvg = { version = "0.48", default-features = false }
 smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop", "xkbcommon"] }
-# libwayland-client (not the pure-Rust backend): libmpv and EGL share the
-# process's wl_display (see VideoSurface).
 wayland-backend = { version = "0.3", features = ["client_system"] }
 accesskit = { version = "0.25", optional = true }
 accesskit_unix = { version = "0.24", optional = true }
 
 [package.metadata.cargo-machete]
-# Linked only to turn on `client_system` (see above).
 ignored = ["wayland-backend"]
 
 [lints]
 workspace = true
 
-[dev-dependencies]
-rot-sys.workspace = true
-rot-layout.workspace = true
-# `CountingAlloc` for the allocation tests in `tests/`.
-rot-base = { workspace = true, features = ["count-alloc"] }

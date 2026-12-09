@@ -1,5 +1,3 @@
-//! status, hardware, logs and config.
-
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
@@ -42,7 +40,7 @@ struct Status {
     orphans: usize,
     failed_units: Vec<String>,
     pending_updates: Option<usize>,
-    /// Unix seconds of the recorded background check, if any.
+
     updates_checked: Option<u64>,
 }
 
@@ -305,14 +303,13 @@ pub fn hardware(json: bool) -> Result<()> {
     })
 }
 
-/// A `rot logs` query; becomes a journalctl argument vector.
 pub struct LogQuery {
     pub json: bool,
     pub unit: Option<String>,
     pub priority: crate::Priority,
     pub since: Option<String>,
     pub until: Option<String>,
-    /// `None`: all boots.
+
     pub boot: Option<i32>,
     pub kernel: bool,
     pub user: bool,
@@ -322,8 +319,6 @@ pub struct LogQuery {
 }
 
 impl LogQuery {
-    /// journalctl arguments; values travel in `--opt=value` form so none
-    /// can be read as an option.
     pub fn argv(&self) -> Result<Vec<String>> {
         let p = match self.priority {
             crate::Priority::Emerg => "emerg",
@@ -392,33 +387,33 @@ pub fn logs(q: &LogQuery) -> Result<()> {
         .run_attached(&CancelToken::new())?;
     match status.code() {
         Some(0) => Ok(()),
-        // journalctl exits 1 for bad --since/--boot values and its message
-        // is already on stderr.
+
         _ => usage!("journalctl failed ({status}); check the --since/--until/--boot values"),
     }
 }
 
 #[derive(Subcommand)]
 pub enum ConfigCmd {
-    /// Print the user and machine configuration file paths.
     Path,
-    /// Print the effective value of a key (or the whole configuration).
-    Get { key: Option<String> },
-    /// Set a key in the user file (validated before it is written).
+
+    Get {
+        key: Option<String>,
+    },
+
     Set {
         key: String,
         value: String,
-        /// Write the machine file (/etc/rot/rot.toml) instead; needs root.
+
         #[arg(long)]
         system: bool,
     },
-    /// Remove a key from the user file, restoring the default.
+
     Reset {
         key: String,
         #[arg(long)]
         system: bool,
     },
-    /// Validate both configuration layers.
+
     Check,
 }
 
@@ -469,9 +464,7 @@ pub fn config(json: bool, cmd: ConfigCmd) -> Result<()> {
         }
         ConfigCmd::Reset { key, system } => {
             let f = target(system)?;
-            // Removing a key cannot make the file invalid, and a file that
-            // is already broken elsewhere must stay repairable key by key:
-            // only require that the result still parses as TOML.
+
             let parses = |text: &str| {
                 toml::from_str::<toml::Table>(text)
                     .map(|_| ())

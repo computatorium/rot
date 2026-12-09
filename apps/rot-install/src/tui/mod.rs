@@ -1,7 +1,3 @@
-//! The terminal installer: one [`App`] state machine, one module per
-//! screen, shared widgets. The UI thread never blocks: installation runs on
-//! a worker thread and reports through a channel.
-
 mod disk;
 mod intro;
 mod locale;
@@ -60,7 +56,7 @@ pub struct App {
     pub env: Arc<Env>,
     pub snap: Option<Snapshot>,
     pub snap_error: Option<String>,
-    /// Identifiers for everything Rot creates, fixed for this session.
+
     pub ids: Ids,
     pub cfg: InstallConfig,
     pub choice: Option<StorageChoice>,
@@ -149,7 +145,6 @@ impl App {
         }
     }
 
-    /// Go to the next (`+1`) or previous (`-1`) screen.
     pub fn go(&mut self, delta: i32) {
         let o = self.order();
         let i = o.iter().position(|s| *s == self.screen).unwrap_or(0) as i32 + delta;
@@ -269,4 +264,3 @@ pub fn run(env: Env) -> Result<()> {
     }
     r
 }
-

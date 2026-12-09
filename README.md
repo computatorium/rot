@@ -1,58 +1,39 @@
 # rot
 
-An Arch Linux derivative: Arch, pacman and the Arch Wiki stay authoritative;
-Rot adds a curated package catalog, hardware-aware installation, a coherent
-look, safe system management and (in progress) a native Rust desktop.
+Rot is an Arch Linux derivative. Arch, pacman and the Arch Wiki stay
+authoritative. Rot adds a native Rust desktop and the tools to install,
+update, roll back and remove it safely. Removing Rot leaves plain Arch.
 
-Rot is **under construction**. What exists today is real and tested at the
-level stated in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#status); nothing
-here is release-ready yet.
+## Goals
 
-## What works now
+- **One coherent system.** The compositor (`rot-wm`), shell, toolkit
+  (`rot-ui`) and every app share one design, one configuration model and one
+  set of keyboard conventions.
+- **Fast and light.** Zero idle CPU, no allocations on steady frames,
+  pixel-exact layout at any scale.
+- **Minimal defaults, deep customization.** Every component is configured
+  through layered TOML with a schema, live reload and a Settings page.
+- **Complete applications.** File manager, settings, monitor, software,
+  launcher, clock, editor, image viewer, document reader, media player,
+  calculator, calendar, passwords, fonts and colour, each at parity with the
+  best of GNOME, KDE and XFCE.
+- **Safe to live on.** Storage changes are planned, checked and recorded
+  before they run. Snapshots and rollback are built in.
+- **Hardware.** x86_64 (including NVIDIA hybrid) and ARM64, plus Apple
+  Silicon through Asahi.
 
-- `rot` — system management on any Arch install: `status`, `doctor`,
-  `hardware`, `news`, `update` (shows Arch news first, never partial
-  upgrades), `search/add/remove/list/info/clean/orphans`, catalog `group`s
-  and `desktop`s, layered `config`, portable `profile`s, `theme`s.
-- A package catalog for x86_64, generic ARM64 and Apple Silicon (Asahi),
-  verified weekly against the Arch, Arch Linux ARM, asahi-alarm and AUR
-  databases.
-- Hardware rules as data: NVIDIA generations, hybrid graphics, Apple SoC
-  support status.
-- Palettes and themes for foot, fuzzel, sway, i3, niri, hyprland, mako and
-  more, from one token model; 300+ Base16/Base24 schemes importable.
-- A sandboxed, opt-in update-discovery timer.
-
-In progress: the storage engine and installer, the `rot-wm` compositor, the
-native UI toolkit and application suite, the Rot package repository.
+Status: alpha, under construction.
 
 ## Build
 
 ```sh
-cargo build --release -p rot          # the CLI
-ci/rot-dev.py packages                # Arch packages from HEAD (unprivileged)
-sudo ci/rot-dev.py iso                 # live ISO (needs archiso; builds as root)
-ci/rot-dev.py vm up && ci/rot-dev.py vm install   # disposable test VM
+cargo build --release --workspace
+ci/rot-dev.py packages                          # Arch packages from HEAD
+sudo ci/rot-dev.py iso                          # live ISO (archiso)
+ci/rot-dev.py vm up && ci/rot-dev.py vm install # disposable test VM
 ```
 
-Checks run by CI: `cargo fmt --check`, `cargo clippy -D warnings`,
-`cargo test`, `mypy --strict ci/*.py`, `actionlint`, and
-`ci/rot-dev.py check-catalog` against the live repositories and
-`ci/rot-dev.py check-gaps`.
-
-## Try the CLI on Arch
-
-```sh
-ci/rot-dev.py packages && sudo pacman -U target/pkg/rot/rot-{cli,data,branding}-*.pkg.tar.zst
-rot status && rot doctor && rot hardware
-```
-
-Removing the packages (`sudo pacman -R rot-cli rot-data rot-branding`)
-leaves a plain Arch system.
-
-## Use the Rot repository on an existing Arch system
-
-Once published (GitHub Releases), trust the key once, then install as usual:
+## Use the Rot repository on Arch
 
 ```sh
 curl -fsSLO https://github.com/computatorium/rot/releases/download/repo-x86_64/rot.asc
@@ -64,5 +45,4 @@ sudo pacman -Syu rot-keyring rot-cli
 
 ## License
 
-Code GPL-3.0-or-later; branding CC-BY-SA-4.0; Base16/Base24 schemes MIT
-(tinted-theming).
+Code GPL-3.0-or-later. Branding CC-BY-SA-4.0. Base16/Base24 schemes MIT.

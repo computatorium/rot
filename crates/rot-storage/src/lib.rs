@@ -1,11 +1,3 @@
-//! Storage discovery, pure planning, plan digests, revalidation, command
-//! generation, execution and installation receipts. See docs/ARCHITECTURE.md,
-//! "Storage safety".
-//!
-//! Flow: [`discover::discover`] -> [`plan::plan`] -> show [`plan::Plan::describe`]
-//! and confirm [`plan::Plan::digest`] -> [`execute::execute`] (which calls
-//! [`execute::revalidate`] on a fresh snapshot) -> [`receipt::Receipt`].
-
 pub mod alongside;
 pub mod discover;
 pub mod execute;

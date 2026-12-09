@@ -1,21 +1,3 @@
-# Maintainer: Rot <https://github.com/computatorium/rot>
-#
-# Split packages built from one source tree:
-#   rot-cli       the `rot` command (no GUI dependencies)
-#   rot-data      package catalog, palettes and theme templates
-#   rot-branding  logos and artwork
-#   rot-wm        the Rot Wayland compositor and its session
-#   rot-install   the installer (live medium; Apple Silicon first boot)
-#   rot-launch    application launcher (rot-ui), dmenu mode
-#   rot-settings  system-wide settings (rot-ui)
-#   rot-monitor   processes, resources, services, logs (rot-ui)
-#   rot-software  install, remove and update packages (rot-ui)
-#   rot-explorer  file manager (rot-ui)
-#   rot-clock     world clocks, alarms, timers, stopwatch (rot-ui)
-#   rot-shell     bar and notification daemon
-#   rot-keyring   package signing key
-#   rot-defaults  session defaults (mimeapps, foot)
-# Local builds: ci/rot-dev.py packages (uses `git archive`, same PKGBUILD).
 
 pkgbase=rot
 pkgname=(rot-keyring rot-cli rot-data rot-branding rot-defaults rot-wm rot-install rot-launch rot-settings rot-monitor rot-software rot-explorer rot-clock rot-shell)
@@ -77,10 +59,8 @@ package_rot-cli() {
   install -Dm644 completions/rot.bash "$pkgdir/usr/share/bash-completion/completions/rot"
   install -Dm644 completions/rot.zsh "$pkgdir/usr/share/zsh/site-functions/_rot"
   install -Dm644 completions/rot.fish "$pkgdir/usr/share/fish/vendor_completions.d/rot.fish"
-  # Opt-in: systemctl enable --now rot-update-check.timer (the installer asks).
   install -Dm644 arch/systemd/rot-update-check.{service,timer} -t "$pkgdir/usr/lib/systemd/system"
   install -Dm644 arch/systemd/rot.sysusers "$pkgdir/usr/lib/sysusers.d/rot.conf"
-  # Opt-in per user: rot backup enable.
   install -Dm644 arch/systemd/rot-backup.{service,timer} -t "$pkgdir/usr/lib/systemd/user"
 }
 
@@ -136,11 +116,6 @@ package_rot-wm() {
 
 package_rot-install() {
   pkgdesc='Rot installer (terminal UI, unattended and first-boot modes)'
-  # Storage: sfdisk/wipefs/lsblk/blkid (util-linux), mkfs.* and fsck tools,
-  # cryptsetup; system: pacstrap/arch-chroot; boot: bootctl/udevadm
-  # (systemd), efibootmgr for shared EFI system partitions.
-  # NTFS: ntfs-3g.probe (hibernation/dirty checks), ntfsresize (ntfsprogs,
-  # split from ntfs-3g in Arch 2026.11) to shrink Windows.
   depends=(gcc-libs glibc arch-install-scripts rot-data rot-cli dosfstools e2fsprogs
            btrfs-progs xfsprogs cryptsetup util-linux efibootmgr systemd ntfs-3g ntfsprogs)
   cd "$pkgbase-$pkgver"
@@ -150,8 +125,6 @@ package_rot-install() {
 
 package_rot-launch() {
   pkgdesc='Rot application launcher (layer-shell overlay; dmenu-compatible chooser)'
-  # rot-data: palettes for rot.toml [appearance]; Inter is the default UI
-  # face (Fontconfig falls back to any sans-serif without it).
   depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data inter-font)
   optdepends=('foot: terminal for Terminal=true applications (launch.toml terminal)'
               'orca: screen reader (rot-launch exports AT-SPI via AccessKit)')
@@ -161,8 +134,6 @@ package_rot-launch() {
 
 package_rot-settings() {
   pkgdesc='Rot Settings: system-wide settings (appearance, displays, sound, network, power, windows, keyboard, default applications, users, login, updates, about)'
-  # rot-cli: `rot theme apply`, `rot status`, `rot hardware`, `rot news`;
-  # rot-data: palettes; Inter is the default UI face.
   depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data rot-cli inter-font dbus)
   optdepends=('polkit: enable or disable the update check timer, write the Login page configuration (pkexec)'
               'accountsservice: Users page (add, remove, rename, administrator)'
@@ -195,8 +166,6 @@ package_rot-monitor() {
 
 package_rot-software() {
   pkgdesc='Rot Software: install, remove and update packages (pacman, AUR through paru)'
-  # pacman-contrib: checkupdates; polkit: pkexec runs the confirmed pacman
-  # transaction; curl: Arch news (also a pacman dependency).
   depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data inter-font rot-cli pacman pacman-contrib polkit curl)
   optdepends=('foot: terminal for AUR installs (paru)'
               'paru: install AUR packages with PKGBUILD review'
@@ -217,9 +186,6 @@ package_rot-explorer() {
 
 package_rot-clock() {
   pkgdesc='Rot Clock: world clocks, alarms, timers and a stopwatch (alarms are systemd user timers)'
-  # systemd: alarms and timers are user units (systemctl, systemd-run);
-  # pipewire: pw-play rings; sound-theme-freedesktop: the default ring sound;
-  # tzdata: the zone list.
   depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data inter-font dbus systemd pipewire sound-theme-freedesktop tzdata)
   optdepends=('orca: screen reader (rot-clock exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
@@ -229,7 +195,6 @@ package_rot-clock() {
 
 package_rot-shell() {
   pkgdesc='Rot shell: per-output bar (tags, title, clock, battery, volume, network) and notification daemon'
-  # rot-data: palettes; Inter is the default UI face.
   depends=(gcc-libs glibc fontconfig wayland rot-data inter-font dbus)
   optdepends=('rot-wm: tags and window titles (ext-workspace, wlr-foreign-toplevel)'
               'upower: battery module'

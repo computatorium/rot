@@ -1,8 +1,3 @@
-//! The terminal side of a [`crate::run_steps`] log: every JSON line is
-//! appended to the log file (if any) and shown as one human line, so the
-//! unattended installer, `rot-install --uninstall/--remove-layer` and
-//! `rot snapshot rollback` report progress identically.
-
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
@@ -10,7 +5,6 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 
-/// The human line for one log event, if it has one.
 pub fn event_line(v: &serde_json::Value) -> Option<String> {
     let s = |k: &str| v[k].as_str().unwrap_or_default().to_string();
     Some(match v["event"].as_str()? {
@@ -28,16 +22,12 @@ pub fn event_line(v: &serde_json::Value) -> Option<String> {
     })
 }
 
-/// A `Write` for [`crate::Executor::new`]: JSON lines to `file`, human
-/// lines to standard error. Writes may arrive in pieces; lines are
-/// reassembled before they are parsed.
 pub struct TextLog {
     file: Option<File>,
     buf: Vec<u8>,
 }
 
 impl TextLog {
-    /// Append to `path` (mode 0600, parents created); `None`: terminal only.
     pub fn open(path: Option<&Path>) -> Result<TextLog> {
         let file = match path {
             Some(p) => {

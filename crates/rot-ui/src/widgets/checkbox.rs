@@ -4,8 +4,6 @@ use rot_text::TextLayout;
 use crate::geom::PxRect;
 use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Input, Key, PaintCx, Role, Widget};
 
-/// Check box with a label: click or Space toggles and emits
-/// [`Event::Toggled`].
 pub struct Checkbox {
     label: String,
     checked: bool,
@@ -25,7 +23,7 @@ impl Checkbox {
     pub fn value(&self) -> bool {
         self.checked
     }
-    /// True if it changed.
+
     pub fn set_value(&mut self, c: bool) -> bool {
         let changed = self.checked != c;
         self.checked = c;
@@ -81,8 +79,7 @@ impl Widget for Checkbox {
         };
         let pad = bs + crate::geom::px(look.pad_x, cx.scale);
         let (x, y) = super::text_origin(cx.bounds, cx.px, pad, l, cx.scale);
-        // The focus ring is drawn around the box (control_frame), the
-        // label stays plain.
+
         cx.painter.text(cx.text, l, x, y, look.fg);
     }
 

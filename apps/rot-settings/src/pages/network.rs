@@ -1,6 +1,3 @@
-//! Network: devices and their state, Wi-Fi networks (scan, connect,
-//! disconnect, forget) and airplane mode, through NetworkManager.
-
 use crate::backends::nm::{Ap, DevKind, DevState, Device, NetState};
 use crate::live::{Feed, Op};
 use crate::model::{Group, Item, Kind, Page};
@@ -183,4 +180,3 @@ fn up(n: &NetState) -> Vec<Group> {
     }
     groups
 }
-

@@ -1,7 +1,3 @@
-//! Notification model: urgency and timeout rules, the visible stack,
-//! replacement, expiry order, hover pause, do-not-disturb and a bounded
-//! history. Pure: time is a `now` in milliseconds passed in by the caller.
-
 use std::collections::VecDeque;
 use std::rc::Rc;
 
@@ -15,8 +11,6 @@ pub enum Urgency {
 }
 
 impl Urgency {
-    /// The `urgency` hint byte (0 low, 1 normal, 2 critical); anything else
-    /// is normal.
     pub fn from_hint(b: Option<u8>) -> Urgency {
         match b {
             Some(0) => Urgency::Low,
@@ -26,18 +20,12 @@ impl Urgency {
     }
 }
 
-/// Closing reasons of the `NotificationClosed` signal.
 pub const REASON_EXPIRED: u32 = 1;
 pub const REASON_DISMISSED: u32 = 2;
 pub const REASON_CLOSED: u32 = 3;
 
-/// Most notifications held at once (shown and waiting). A new one beyond
-/// this drops the oldest, which is reported closed as expired
-/// (`REASON_EXPIRED`): the spec has no reason for "dropped by the server"
-/// and the client only needs to know it will not be shown.
 pub const MAX_ACTIVE: usize = 64;
-/// Longest summary and action label (characters), body (characters) and
-/// most actions accepted; the rest is cut at intake.
+
 pub const MAX_SUMMARY: usize = 256;
 pub const MAX_BODY: usize = 4096;
 pub const MAX_ACTIONS: usize = 16;
@@ -48,26 +36,24 @@ fn truncate_chars(s: &mut String, max: usize) {
     }
 }
 
-/// A notification as `Notify` delivers it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Incoming {
     pub id: u32,
     pub app: String,
     pub summary: String,
     pub body: String,
-    /// `[key, label, key, label, …]` as on the wire.
+
     pub actions: Vec<String>,
     pub urgency: Option<u8>,
     pub transient: bool,
     pub category: String,
-    /// -1 default, 0 never, otherwise milliseconds.
+
     pub expire_timeout: i32,
-    /// When the client sent it.
+
     pub at: Timestamp,
 }
 
 impl Incoming {
-    /// Bound every client-controlled string and list.
     pub fn clamp(&mut self) {
         truncate_chars(&mut self.app, MAX_SUMMARY);
         truncate_chars(&mut self.summary, MAX_SUMMARY);
@@ -91,16 +77,16 @@ pub struct Notification {
     pub id: u32,
     pub app: String,
     pub summary: String,
-    /// Body text with markup removed.
+
     pub body: String,
     pub spans: Vec<StyleSpan>,
     pub actions: Vec<Action>,
     pub urgency: Urgency,
     pub transient: bool,
     pub category: String,
-    /// Resolved display time; `None` = until dismissed.
+
     pub timeout_ms: Option<u64>,
-    /// When the client sent it.
+
     pub sent: Timestamp,
 }
 
@@ -109,7 +95,6 @@ impl Notification {
         self.actions.iter().any(|a| a.key == "default")
     }
 
-    /// Buttons: every action except the default one.
     pub fn buttons(&self) -> impl Iterator<Item = &Action> {
         self.actions.iter().filter(|a| a.key != "default")
     }
@@ -126,9 +111,9 @@ pub struct QueueConfig {
 #[derive(Clone, Debug)]
 pub struct Entry {
     pub n: Rc<Notification>,
-    /// Display time still to run while not counting down (hidden or paused).
+
     budget: Option<u64>,
-    /// Absolute time of expiry while counting down.
+
     deadline: Option<u64>,
     paused: bool,
 }
@@ -137,17 +122,17 @@ pub struct Entry {
 pub enum Pushed {
     Shown,
     Replaced,
-    /// Held back by do-not-disturb (kept in the history).
+
     Suppressed,
 }
 
 pub struct Queue {
     cfg: QueueConfig,
-    /// Newest first; the first `max_visible` are on screen.
+
     active: Vec<Entry>,
     history: VecDeque<Rc<Notification>>,
     dnd: bool,
-    /// Ids dropped because the queue was full, not yet reported.
+
     overflow: Vec<u32>,
 }
 
@@ -162,8 +147,6 @@ impl Queue {
         }
     }
 
-    /// Ids of notifications dropped to keep the queue bounded since the
-    /// last call (the caller reports them closed).
     pub fn take_overflow(&mut self) -> Vec<u32> {
         std::mem::take(&mut self.overflow)
     }
@@ -172,21 +155,17 @@ impl Queue {
         self.dnd = on;
     }
 
-    // ROT-GAP(shell-notification-center): the history is kept (bounded, in
-    // memory) but no panel shows it yet.
     #[allow(dead_code)]
     pub fn history(&self) -> &VecDeque<Rc<Notification>> {
         &self.history
     }
 
-    /// On-screen notifications, newest first.
     pub fn visible(&self) -> &[Entry] {
         self.active
             .get(..self.cfg.max_visible)
             .unwrap_or(&self.active)
     }
 
-    /// Notifications waiting for room.
     pub fn waiting(&self) -> usize {
         self.active.len().saturating_sub(self.cfg.max_visible)
     }
@@ -198,7 +177,6 @@ impl Queue {
     pub fn resolve(&self, inc: Incoming) -> Notification {
         let urgency = Urgency::from_hint(inc.urgency);
         let timeout_ms = match (urgency, inc.expire_timeout) {
-            // Critical notifications stay until dismissed.
             (Urgency::Critical, _) | (_, 0) => None,
             (_, t) if t > 0 => Some(t as u64),
             (Urgency::Low, _) => Some(self.cfg.timeout_low_ms),
@@ -278,7 +256,6 @@ impl Queue {
         r
     }
 
-    /// Remove a notification (dismissed, closed by the application).
     pub fn close(&mut self, id: u32, now: u64) -> bool {
         let Some(i) = self.active.iter().position(|e| e.n.id == id) else {
             return false;
@@ -288,7 +265,6 @@ impl Queue {
         true
     }
 
-    /// Remove everything that has expired by `now`, earliest deadline first.
     pub fn expire(&mut self, now: u64) -> Vec<u32> {
         let mut due: Vec<(u64, u32)> = self
             .active
@@ -302,12 +278,10 @@ impl Queue {
         due.into_iter().map(|(_, id)| id).collect()
     }
 
-    /// The earliest moment something expires (for the one timer).
     pub fn next_deadline(&self) -> Option<u64> {
         self.active.iter().filter_map(|e| e.deadline).min()
     }
 
-    /// Hover pause: the countdown stops and resumes with its remaining time.
     pub fn set_paused(&mut self, id: u32, paused: bool, now: u64) {
         if let Some(e) = self.active.iter_mut().find(|e| e.n.id == id) {
             e.paused = paused;
@@ -315,7 +289,6 @@ impl Queue {
         self.refresh(now);
     }
 
-    /// Start countdowns of newly visible entries; stop those that are not.
     fn refresh(&mut self, now: u64) {
         let max = self.cfg.max_visible;
         for (i, e) in self.active.iter_mut().enumerate() {
@@ -331,9 +304,6 @@ impl Queue {
     }
 }
 
-// ── markup ──────────────────────────────────────────────────────────────
-
-/// A run of the body in bold and/or italic.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StyleSpan {
     pub start: usize,
@@ -342,10 +312,6 @@ pub struct StyleSpan {
     pub italic: bool,
 }
 
-/// Reduce a notification body to plain text plus bold/italic spans. The
-/// notification spec's subset is understood (`<b> <i> <u> <a> <img> <br>`
-/// and the XML entities); `<u>` and links keep their text unstyled, images
-/// become their alt text, any other tag is removed.
 pub fn parse_markup(src: &str) -> (String, Vec<StyleSpan>) {
     let mut out = String::new();
     let mut spans: Vec<StyleSpan> = Vec::new();
@@ -365,7 +331,6 @@ pub fn parse_markup(src: &str) -> (String, Vec<StyleSpan>) {
         );
         let tail = &rest[lt..];
         let Some(gt) = tail.find('>') else {
-            // Not a tag: a stray `<`.
             push_text(&mut out, &mut spans, &decode(tail), bold > 0, italic > 0);
             break;
         };
@@ -415,7 +380,6 @@ fn push_text(out: &mut String, spans: &mut Vec<StyleSpan>, s: &str, bold: bool, 
     }
 }
 
-/// `name="value"` or `name='value'` inside a tag.
 fn attr(tag: &str, name: &str) -> Option<String> {
     let pos = tag.find(&format!("{name}="))?;
     let v = &tag[pos + name.len() + 1..];
@@ -459,4 +423,3 @@ fn decode(s: &str) -> String {
     out.push_str(rest);
     out
 }
-

@@ -11,14 +11,13 @@ use crate::widget::{
 
 use super::{control_frame, text_origin};
 
-/// The numeric rules of a spin box, without any UI.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SpinModel {
     pub value: f64,
     pub min: f64,
     pub max: f64,
     pub step: f64,
-    /// Digits after the point (0 = integers).
+
     pub decimals: usize,
 }
 
@@ -32,18 +31,15 @@ impl SpinModel {
             step: 1.0,
             decimals: 0,
         };
-        // Only clamped: the decimals are set after construction (builder
-        // order), and rounding to the default of 0 here would lose 1.5.
+
         m.value = value.clamp(m.min, m.max);
         m
     }
 
-    /// `v` rounded to the decimals and clamped to the range.
     pub fn fit(&self, v: f64) -> f64 {
         round_step(v, 10f64.powi(-(self.decimals as i32))).clamp(self.min, self.max)
     }
 
-    /// Set the value; true if it changed.
     pub fn set(&mut self, v: f64) -> bool {
         let v = self.fit(v);
         let changed = v != self.value;
@@ -51,7 +47,6 @@ impl SpinModel {
         changed
     }
 
-    /// Move by `n` steps (negative = down); true if it changed.
     pub fn step_by(&mut self, n: f64) -> bool {
         self.set(self.value + n * self.step)
     }
@@ -60,7 +55,6 @@ impl SpinModel {
         format!("{:.*}", self.decimals, self.value)
     }
 
-    /// May `c` be typed into `existing`?
     pub fn accepts(&self, c: char, existing: &str) -> bool {
         match c {
             '0'..='9' => true,
@@ -70,7 +64,6 @@ impl SpinModel {
         }
     }
 
-    /// Value of typed text (`None` for empty or malformed text).
     pub fn parse(&self, text: &str) -> Option<f64> {
         let t = text.trim();
         if t.is_empty() || t == "-" || t == "." || t == "-." {
@@ -79,8 +72,6 @@ impl SpinModel {
         t.parse::<f64>().ok().filter(|v| v.is_finite())
     }
 
-    /// Take typed text as the new value, clamped to the range. Unparseable
-    /// text leaves the value alone. True if the value changed.
     pub fn commit(&mut self, text: &str) -> bool {
         match self.parse(text) {
             Some(v) => self.set(v),
@@ -89,24 +80,19 @@ impl SpinModel {
     }
 }
 
-/// Number field with ▲/▼ buttons: type a value (digits, point, minus where
-/// allowed), Up/Down/PageUp/PageDown/wheel step it, everything is clamped
-/// to `[min, max]`. Emits [`Event::Changed`] when the value changes and
-/// [`Event::Submitted`] on Enter.
 pub struct SpinBox {
     model: SpinModel,
     edit: TextEdit,
     editing: bool,
     layout: Option<Rc<TextLayout>>,
-    /// Text origin of the last paint (logical).
+
     origin: f32,
     suffix: String,
-    /// The value and suffix as shown when not editing.
+
     display: String,
     arrows: [super::Glyph; 2],
 }
 
-/// Page step in steps.
 const PAGE_STEPS: f64 = 10.0;
 
 impl SpinBox {
@@ -135,7 +121,7 @@ impl SpinBox {
         self.sync_text();
         self
     }
-    /// Unit shown after the number when not editing (`" px"`).
+
     pub fn suffix(mut self, s: impl Into<String>) -> SpinBox {
         self.suffix = s.into();
         self.sync_text();
@@ -144,7 +130,7 @@ impl SpinBox {
     pub fn value(&self) -> f64 {
         self.model.value
     }
-    /// True if it changed.
+
     pub fn set_value(&mut self, v: f64) -> bool {
         let changed = self.model.set(v);
         if changed && !self.editing {
@@ -156,7 +142,6 @@ impl SpinBox {
         &self.model
     }
 
-    /// Load the model's text into the editor and rebuild `display`.
     fn sync_text(&mut self) {
         let text = self.model.text();
         self.display.clear();
@@ -175,7 +160,6 @@ impl SpinBox {
     }
 
     fn bump(&mut self, cx: &mut Cx<'_>, n: f64) {
-        // Typed text counts before stepping.
         let t = self.edit.text().to_string();
         let mut changed = self.model.commit(&t);
         changed |= self.model.step_by(n);
@@ -189,7 +173,6 @@ impl SpinBox {
         cx.repaint();
     }
 
-    /// (up button, down button) physical rectangles of a box.
     fn buttons(b: Bounds, s: f32, control_h: f32, bevel_px: i32) -> (PxRect, PxRect) {
         let r = snap(b, s).inset(bevel_px);
         let w = px(control_h * 0.7, s);
@@ -219,7 +202,7 @@ impl Widget for SpinBox {
         }
         let inner = control_frame(cx, &look, cx.px, false);
         let bevel = cx.line(m.bevel);
-        // Buttons live inside the bevel (not the focus ring).
+
         let (up, down) = SpinBox::buttons(cx.bounds, s, m.control_h, bevel);
         for (r, is_up) in [(up, true), (down, false)] {
             if let Some(bg) = btn.bg {
@@ -246,7 +229,7 @@ impl Widget for SpinBox {
                 });
             }
         }
-        // Text.
+
         let text = if self.editing {
             self.edit.text()
         } else {
@@ -329,7 +312,6 @@ impl Widget for SpinBox {
                 ..
             } => true,
             Input::Scroll { dy, steps120_y, .. } => {
-                // Wheel up (negative) increases.
                 let n = if *steps120_y != 0 {
                     -f64::from(*steps120_y) / 120.0
                 } else if *dy != 0.0 {
@@ -404,7 +386,6 @@ impl Widget for SpinBox {
                         let Some(t) = &k.text else { return false };
                         let mut any = false;
                         for c in t.chars() {
-                            // The selection is replaced, so judge the rest.
                             let rest: String = {
                                 let r = self.edit.selection();
                                 let full = self.edit.text();
@@ -416,8 +397,6 @@ impl Widget for SpinBox {
                             }
                         }
                         if !any {
-                            // Typing something else is still "used": no
-                            // shortcuts leak into a number field.
                             return !t.chars().any(char::is_control);
                         }
                         cx.repaint();
@@ -453,4 +432,3 @@ impl Widget for SpinBox {
         Some(crate::dialog::Value::Number(self.model.value))
     }
 }
-

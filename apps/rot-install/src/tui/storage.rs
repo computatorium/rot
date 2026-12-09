@@ -1,6 +1,3 @@
-//! File system, encryption, swap and size for the chosen place; the plan is
-//! recomputed on every change so refusals show at once.
-
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Constraint, Layout, Margin, Rect};

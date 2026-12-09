@@ -1,6 +1,3 @@
-//! Review: the plan's consequences, boot loader, packages and the digest.
-//! Typing the confirmation word binds the confirmation to that digest.
-
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Constraint, Layout, Margin, Rect};

@@ -1,7 +1,3 @@
-//! Backends: DRM/KMS on a VT ([`udev`], default) and a nested window for
-//! development ([`winit`], `--nested`). Both render with one
-//! `GlesRenderer`, so render elements are shared.
-
 pub mod udev;
 pub mod winit;
 
@@ -25,15 +21,12 @@ use smithay::wayland::dmabuf::DmabufFeedback;
 use crate::config::{OutputTransform, VrrMode};
 use crate::state::{Core, Rot};
 
-/// dmabuf feedback of one output: the plain render tranche and one that
-/// prefers formats the output's planes can scan out directly.
 #[derive(Clone, Debug)]
 pub struct SurfaceFeedback {
     pub render: DmabufFeedback,
     pub scanout: DmabufFeedback,
 }
 
-/// Whether an output should run with adaptive sync this frame.
 pub fn want_vrr(mode: VrrMode, fullscreen_shown: bool) -> bool {
     match mode {
         VrrMode::Off => false,
@@ -42,15 +35,10 @@ pub fn want_vrr(mode: VrrMode, fullscreen_shown: bool) -> bool {
     }
 }
 
-/// Whether a frame may tear: the config allows it, a fullscreen window is
-/// on top of the output and that window asked for async presentation
-/// (wp-tearing-control-v1).
 pub fn tearing_allowed(allow: bool, fullscreen_shown: bool, hint_async: bool) -> bool {
     allow && fullscreen_shown && hint_async
 }
 
-/// When to start the next frame after a vblank at `t0`: `render_delay`
-/// before the following vblank, never in the past (0 = immediately).
 pub fn render_at(refresh: Duration, render_delay: Duration) -> Duration {
     if render_delay.is_zero() || render_delay >= refresh {
         Duration::ZERO
@@ -78,7 +66,6 @@ impl Backend {
         }
     }
 
-    /// Test-import a client dmabuf with the renderer.
     pub fn import_dmabuf(&mut self, dmabuf: &Dmabuf) -> bool {
         match self {
             Backend::Udev(u) => u.import_dmabuf(dmabuf),
@@ -86,7 +73,6 @@ impl Backend {
         }
     }
 
-    /// Run `f` with the GLES renderer of the primary GPU.
     pub fn with_renderer<T>(
         &mut self,
         f: impl FnOnce(&mut smithay::backend::renderer::gles::GlesRenderer) -> T,
@@ -97,7 +83,6 @@ impl Backend {
         }
     }
 
-    /// Import a committed buffer onto other GPUs early (multi-GPU only).
     pub fn early_import(&mut self, surface: &WlSurface) {
         if let Backend::Udev(u) = self {
             u.early_import(surface);
@@ -118,7 +103,6 @@ pub fn transform(t: OutputTransform) -> Transform {
     }
 }
 
-/// Render one output with whichever backend is active.
 pub fn render(rot: &mut Rot, output: &Output) {
     if rot.c.dpms_off {
         return;
@@ -129,21 +113,16 @@ pub fn render(rot: &mut Rot, output: &Output) {
     }
 }
 
-/// A connected display that is switched off (`[[output]] enable = false`
-/// or by an output-management client): still listed as a disabled head so
-/// it can be switched on again.
 #[derive(Clone, Debug, PartialEq)]
 pub struct OffHead {
     pub name: String,
     pub description: String,
-    /// Physical size in mm.
+
     pub physical: (i32, i32),
     pub modes: Vec<crate::outman::ModeInfo>,
     pub preferred: Option<crate::outman::ModeInfo>,
 }
 
-/// Everything Rot sets on an output: from `[[output]]`, or a runtime
-/// change by an output-management client (until the next reload).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OutputSettings {
     pub enabled: bool,
@@ -155,7 +134,6 @@ pub struct OutputSettings {
 }
 
 impl Core {
-    /// Effective settings of the output named `name`.
     pub fn output_settings(&self, name: &str) -> OutputSettings {
         if let Some(s) = self.output_runtime.get(name) {
             return *s;
@@ -175,7 +153,6 @@ impl Core {
     }
 }
 
-/// Apply the effective settings (config or runtime) to an output.
 pub fn apply_output_config(rot: &mut Rot, output: &Output) {
     let s = rot.c.output_settings(&output.name());
     if let Err(e) = apply_output_settings(rot, output, &s) {
@@ -183,8 +160,6 @@ pub fn apply_output_config(rot: &mut Rot, output: &Output) {
     }
 }
 
-/// Apply settings: mode first (DRM only), then scale, transform and
-/// position. Fails only if the mode could not be set.
 pub fn apply_output_settings(
     rot: &mut Rot,
     output: &Output,
@@ -203,7 +178,7 @@ pub fn apply_output_settings(
         .space
         .output_geometry(output)
         .map(|g| (g.loc.x, g.loc.y));
-    // The nested window's transform is fixed by the host.
+
     let t = if matches!(rot.backend, Backend::Winit(_)) {
         output.current_transform()
     } else {
@@ -224,7 +199,6 @@ pub fn apply_output_settings(
     Ok(())
 }
 
-/// Entries per channel of `output`'s gamma ramp (0 = not supported).
 pub fn gamma_size(rot: &Rot, output: &Output) -> u32 {
     match rot.backend {
         Backend::Udev(_) => udev::gamma_size(rot, output),
@@ -232,7 +206,6 @@ pub fn gamma_size(rot: &Rot, output: &Output) -> u32 {
     }
 }
 
-/// Set or (`None`) reset `output`'s gamma ramp.
 pub fn set_gamma(rot: &mut Rot, output: &Output, ramp: Option<Vec<u16>>) -> Result<(), String> {
     match rot.backend {
         Backend::Udev(_) => udev::set_gamma(rot, output, ramp),
@@ -240,21 +213,18 @@ pub fn set_gamma(rot: &mut Rot, output: &Output, ramp: Option<Vec<u16>>) -> Resu
     }
 }
 
-/// Switch outputs on or off to match their settings.
 pub fn sync_enabled(rot: &mut Rot) {
     if let Backend::Udev(_) = rot.backend {
         udev::sync_enabled(rot);
     }
 }
 
-/// Keyboard LEDs (caps/num/scroll lock) on every physical keyboard.
 pub fn set_leds(rot: &mut Rot, leds: smithay::input::keyboard::LedState) {
     if let Backend::Udev(u) = &mut rot.backend {
         u.set_leds(leds);
     }
 }
 
-/// DPMS: power outputs off (blank, CRTC inactive) or back on.
 pub fn set_power(rot: &mut Rot, on: bool) {
     if let Backend::Udev(_) = rot.backend {
         udev::set_power(rot, on);
@@ -268,7 +238,6 @@ pub fn apply_pointer_config(rot: &mut Rot) {
     }
 }
 
-/// Presentation feedback for everything visible on `output`.
 pub fn take_feedback(
     c: &Core,
     output: &Output,
@@ -291,7 +260,6 @@ pub fn take_feedback(
     fb
 }
 
-/// Refresh interval of an output (60 Hz if unknown).
 pub fn refresh_interval(output: &Output) -> Duration {
     output
         .current_mode()
@@ -300,8 +268,6 @@ pub fn refresh_interval(output: &Output) -> Duration {
         .unwrap_or(Duration::from_micros(16_667))
 }
 
-/// Mark a frame in flight and finish it after `after` (estimated vblank
-/// for empty frames, the nested backend, and retries after errors).
 pub fn finish_after(rot: &mut Rot, output: &Output, after: Duration) {
     let o = output.clone();
     let token = rot
@@ -321,10 +287,8 @@ pub fn finish_after(rot: &mut Rot, output: &Output, after: Duration) {
 }
 
 impl Rot {
-    /// A frame left the screen (vblank) or its estimate elapsed.
     pub fn frame_finished(&mut self, output: &Output) {
         self.send_frames(output);
         self.frame_done(output);
     }
 }
-

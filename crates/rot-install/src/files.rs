@@ -1,22 +1,12 @@
-//! Exact contents of every file the installer writes. Pure functions:
-//! the confirmation screen can show them and tests can pin them.
-//!
-//! Rot follows Arch conventions: drop-ins where the tool supports them
-//! (`/etc/mkinitcpio.conf.d/`, `/etc/sudoers.d/`), the systemd mkinitcpio
-//! hooks, systemd-boot on UEFI PCs, and `/etc/kernel/cmdline` as the one
-//! place the kernel command line lives.
-
 use rot_core::catalog::Repository;
 
-/// One `/etc/fstab` line.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FsEntry {
-    /// `UUID=…`, `PARTUUID=…` or a device path.
     pub spec: String,
     pub target: String,
     pub fstype: String,
     pub options: String,
-    /// fsck pass: 1 for root (ext4/xfs), 2 for others, 0 for btrfs/swap/vfat-less.
+
     pub pass: u8,
 }
 
@@ -33,19 +23,16 @@ pub fn fstab(entries: &[FsEntry]) -> String {
     out
 }
 
-/// How the root file system is found at boot.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RootSpec {
-    /// File system UUID of root (inside LUKS when encrypted).
     pub fs_uuid: String,
     pub fstype: String,
-    /// LUKS container UUID, when encrypted.
+
     pub luks_uuid: Option<String>,
-    /// Btrfs subvolume mounted as `/`.
+
     pub subvol: Option<String>,
 }
 
-/// The kernel command line (`/etc/kernel/cmdline` and boot entries).
 pub fn kernel_cmdline(root: &RootSpec, extra: &[&str]) -> String {
     let mut v = Vec::new();
     match &root.luks_uuid {
@@ -63,8 +50,6 @@ pub fn kernel_cmdline(root: &RootSpec, extra: &[&str]) -> String {
     v.join(" ")
 }
 
-/// `/etc/mkinitcpio.conf.d/rot.conf`: systemd-based initramfs. The `kms`
-/// hook is left out with the NVIDIA driver so nouveau is never loaded early.
 pub fn mkinitcpio_dropin(encrypted: bool, nvidia: bool) -> String {
     let mut hooks = vec!["base", "systemd", "autodetect", "microcode", "modconf"];
     if !nvidia {
@@ -81,34 +66,26 @@ pub fn mkinitcpio_dropin(encrypted: bool, nvidia: bool) -> String {
     )
 }
 
-/// `/boot/loader/loader.conf` for systemd-boot. The editor is disabled:
-/// editing the command line at boot would bypass the lock screen's purpose.
 pub fn loader_conf(default_entry: &str) -> String {
     format!("default {default_entry}\ntimeout 3\nconsole-mode keep\neditor no\n")
 }
 
-/// An installed kernel package and the file names its mkinitcpio preset
-/// produces in `/boot`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Kernel {
-    /// Package name (`linux`, `linux-lts`, `linux-aarch64`, …).
     pub package: String,
-    /// Kernel image, relative to `/boot` (`vmlinuz-linux`, `Image`).
+
     pub image: String,
-    /// Initramfs base name without `.img` (`initramfs-linux`).
+
     pub initramfs: String,
 }
 
 impl Kernel {
-    /// The file names Arch and Arch Linux ARM use for a kernel package;
-    /// `None` for a package that is not a kernel Rot knows.
     pub fn for_package(package: &str) -> Option<Kernel> {
         let (image, initramfs) = match package {
             "linux" | "linux-lts" | "linux-zen" | "linux-hardened" | "linux-asahi" => {
                 (format!("vmlinuz-{package}"), format!("initramfs-{package}"))
             }
-            // ALARM's generic kernel keeps the upstream image name and the
-            // `linux` preset.
+
             "linux-aarch64" => ("Image".to_string(), "initramfs-linux".to_string()),
             _ => return None,
         };
@@ -119,14 +96,12 @@ impl Kernel {
         })
     }
 
-    /// The mkinitcpio preset name: `/etc/mkinitcpio.d/<name>.preset`.
     pub fn preset(&self) -> &str {
         self.initramfs
             .strip_prefix("initramfs-")
             .unwrap_or(&self.initramfs)
     }
 
-    /// The systemd-boot entry file name, e.g. `rot-linux-lts-fallback.conf`.
     pub fn entry_name(&self, fallback: bool) -> String {
         format!(
             "rot-{}{}.conf",
@@ -136,8 +111,6 @@ impl Kernel {
     }
 }
 
-/// A systemd-boot entry for one installed kernel. Microcode is in the
-/// initramfs (`microcode` hook).
 pub fn loader_entry(kernel: &Kernel, cmdline: &str, fallback: bool) -> String {
     let (suffix, label) = if fallback {
         ("-fallback", " (fallback initramfs)")
@@ -150,8 +123,6 @@ pub fn loader_entry(kernel: &Kernel, cmdline: &str, fallback: bool) -> String {
     )
 }
 
-/// `GRUB_CMDLINE_LINUX` for a kernel command line: grub-mkconfig adds
-/// `root=`, `rootflags=` and `rw` itself from the probed root file system.
 pub fn grub_cmdline(cmdline: &str) -> String {
     cmdline
         .split_whitespace()
@@ -160,14 +131,10 @@ pub fn grub_cmdline(cmdline: &str) -> String {
         .join(" ")
 }
 
-/// `/etc/systemd/zram-generator.conf`: one zstd-compressed zram swap device
-/// of half the memory, at most 8 GiB.
 pub fn zram_generator() -> &'static str {
     "# Compressed swap in RAM (Rot installer).\n[zram0]\nzram-size = min(ram / 2, 8192)\ncompression-algorithm = zstd\n"
 }
 
-/// The command of a `.desktop` session file's `Exec=` key, with field codes
-/// (`%U`, …) removed.
 pub fn desktop_exec(desktop_file: &str) -> Option<String> {
     let mut in_entry = false;
     for line in desktop_file.lines() {
@@ -185,9 +152,6 @@ pub fn desktop_exec(desktop_file: &str) -> Option<String> {
     None
 }
 
-/// `/etc/locale.gen`; each entry is `(locale, charset)` from the matching
-/// `SUPPORTED` line (`de_DE@euro` is `ISO-8859-15`, which its name does
-/// not say).
 pub fn locale_gen(locales: &[(&str, &str)]) -> String {
     let mut out =
         String::from("# Locales generated by locale-gen (written by the Rot installer).\n");
@@ -197,15 +161,10 @@ pub fn locale_gen(locales: &[(&str, &str)]) -> String {
     out
 }
 
-/// The charset of `locale` when `SUPPORTED` does not list it: the part
-/// after the dot, else UTF-8.
 pub fn guess_charset(locale: &str) -> &str {
     locale.rsplit_once('.').map_or("UTF-8", |(_, c)| c)
 }
 
-/// The images a kernel's mkinitcpio preset builds: the names in its
-/// `PRESETS=(...)` array (bash syntax: quotes, comments, line breaks); the
-/// last assignment wins. Empty when there is none.
 pub fn preset_names(preset: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut inside = false;
@@ -250,7 +209,6 @@ pub fn locale_conf(locale: &str) -> String {
     format!("LANG={locale}\n")
 }
 
-/// `/etc/vconsole.conf`; Terminus when installed (Rot's console face).
 pub fn vconsole(keymap: &str, terminus: bool) -> String {
     let mut s = format!("KEYMAP={keymap}\n");
     if terminus {
@@ -259,8 +217,6 @@ pub fn vconsole(keymap: &str, terminus: bool) -> String {
     s
 }
 
-/// `/etc/greetd/config.toml`: tuigreet on the first VT, remembering the
-/// last user and session; `session` is the catalog desktop's command.
 pub fn greetd_config(session: &str) -> String {
     format!(
         "# greetd (Rot installer). The greeter runs as the unprivileged `greeter` user.\n\
@@ -271,9 +227,6 @@ pub fn greetd_config(session: &str) -> String {
     )
 }
 
-/// Set `KEY="value"` assignments in a shell-style config such as snapper's
-/// `/usr/share/snapper/config-templates/default`, keeping comments and
-/// every other line; missing keys are appended.
 pub fn set_shell_vars(template: &str, vars: &[(&str, &str)]) -> String {
     let mut done = std::collections::BTreeSet::new();
     let mut out = String::new();
@@ -298,8 +251,6 @@ pub fn set_shell_vars(template: &str, vars: &[(&str, &str)]) -> String {
     out
 }
 
-/// Rot's snapper policy for `/`: pre/post pairs from snap-pac around every
-/// pacman transaction, no hourly timeline, bounded count and space.
 pub const SNAPPER_ROOT: &[(&str, &str)] = &[
     ("SUBVOLUME", "/"),
     ("FSTYPE", "btrfs"),
@@ -317,15 +268,10 @@ pub fn hostname(h: &str) -> String {
     format!("{h}\n")
 }
 
-/// `/etc/sudoers.d/10-rot-wheel`, mode 0440, checked with `visudo -cf`.
 pub fn sudoers_wheel() -> &'static str {
     "# Members of wheel may use sudo (Rot installer).\n%wheel ALL=(ALL:ALL) ALL\n"
 }
 
-/// The target's `/etc/pacman.conf`, derived from the stock file: enables
-/// `[multilib]` when asked, inserts platform repositories marked `first`
-/// before `[core]` and appends the others. Everything else is untouched,
-/// so the file still diffs cleanly against pacman's `.pacnew`.
 pub fn pacman_conf(stock: &str, repos: &[&Repository], multilib: bool) -> String {
     let render = |r: &Repository| format!("# {} (Rot)\n{}", r.name, r.pacman_conf());
     let first: String = repos
@@ -368,4 +314,3 @@ pub fn pacman_conf(stock: &str, repos: &[&Repository], multilib: bool) -> String
     }
     out
 }
-

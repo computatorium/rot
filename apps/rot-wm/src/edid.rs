@@ -1,9 +1,3 @@
-//! Monitor identity from EDID (base block only): manufacturer PNP id,
-//! monitor name and serial descriptors. Pure; used to name outputs in
-//! `wl_output`/wlr-output-management ("Dell Inc. U2720Q" instead of the
-//! connector) without a C dependency.
-
-/// Make, model and serial as far as the EDID tells them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Identity {
     pub make: String,
@@ -13,7 +7,6 @@ pub struct Identity {
 
 const HEADER: [u8; 8] = [0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00];
 
-/// Parse the 128-byte base block; `None` if it is not an EDID.
 pub fn parse(edid: &[u8]) -> Option<Identity> {
     let b: &[u8; 128] = edid.first_chunk()?;
     if b[..8] != HEADER {
@@ -32,7 +25,7 @@ pub fn parse(edid: &[u8]) -> Option<Identity> {
         make: vendor_name(&pnp).map_or(pnp, str::to_string),
         ..Identity::default()
     };
-    // Four 18-byte descriptors; display descriptors start with 0 0 0 tag.
+
     for d in b[54..126].as_chunks::<18>().0 {
         if d[..3] != [0, 0, 0] {
             continue;
@@ -57,7 +50,6 @@ pub fn parse(edid: &[u8]) -> Option<Identity> {
     Some(out)
 }
 
-/// Full names of common display vendors (others keep their PNP id).
 fn vendor_name(pnp: &str) -> Option<&'static str> {
     Some(match pnp {
         "ACR" => "Acer",
@@ -86,4 +78,3 @@ fn vendor_name(pnp: &str) -> Option<&'static str> {
         _ => return None,
     })
 }
-

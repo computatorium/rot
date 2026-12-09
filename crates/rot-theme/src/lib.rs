@@ -1,9 +1,3 @@
-//! Rot design tokens: palettes, Base16/Base24 import and outward theme
-//! rendering.
-//!
-//! Pure: no filesystem access except the explicit `load*` functions, no GUI
-//! dependencies. See `docs/ARCHITECTURE.md` ("Theme tokens").
-
 mod color;
 mod error;
 mod palette;

@@ -1,7 +1,3 @@
-//! Orchestration shared by the TUI and the unattended mode: load the
-//! environment, plan, run the phases on a worker thread and report
-//! progress from the JSON-lines log.
-
 use std::cell::RefCell;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -25,10 +21,8 @@ use rot_storage::{
 use rot_sys::cancel::CancelToken;
 use rot_sys::secret::Secret;
 
-/// The Rot repository copy on the live medium (`ci/rot-dev.py iso`).
 pub const LIVE_REPO: &str = "/opt/rot/repo";
 
-/// Everything read once from the live system.
 pub struct Env {
     pub catalog: Catalog,
     pub rules: Rules,
@@ -37,7 +31,7 @@ pub struct Env {
     pub dry_run: bool,
     pub firstboot: bool,
     pub log_path: PathBuf,
-    /// Rot repository server for pacstrap (`--rot-repo`, or the live copy).
+
     pub rot_repo: Option<String>,
 }
 
@@ -74,7 +68,6 @@ impl Env {
         rot_sys::tools::is_root()
     }
 
-    /// Hardware facts for the recommendation rules.
     pub fn detected(&self) -> Detected {
         let m = rot_sys::hw::system::machine_info();
         Detected {
@@ -88,8 +81,6 @@ impl Env {
         }
     }
 
-    /// Discovery options: the inspections need root; a dry run as a normal
-    /// user plans without them (modes that need them are refused).
     pub fn discover_options(&self) -> DiscoverOptions {
         DiscoverOptions {
             inspect: self.is_root(),
@@ -112,12 +103,10 @@ impl Env {
     }
 }
 
-/// Plan a storage choice; the error is the planner's refusal message.
 pub fn plan_choice(choice: &StorageChoice, ids: &Ids, snap: &Snapshot) -> Result<Plan, String> {
     rot_storage::plan(&choice.request(ids.clone()), snap).map_err(|r| r.to_string())
 }
 
-/// A reviewed installation: configuration, storage plan and packages.
 #[derive(Clone)]
 pub struct Prepared {
     pub cfg: InstallConfig,
@@ -147,7 +136,6 @@ impl Prepared {
         }
     }
 
-    /// The word the user types to confirm.
     pub fn confirm_word(&self) -> &'static str {
         match &self.plan {
             Some(p)
@@ -160,7 +148,6 @@ impl Prepared {
         }
     }
 
-    /// Review lines: the storage plan, boot loader, packages and digest.
     pub fn review(&self, env: &Env) -> Result<Vec<String>> {
         let mut v = Vec::new();
         if let Some(p) = &self.plan {
@@ -223,7 +210,6 @@ impl Prepared {
     }
 }
 
-/// Validate the configuration, plan storage and resolve packages.
 pub fn prepare(env: &Env, cfg: &InstallConfig, snap: Option<&Snapshot>) -> Result<Prepared> {
     let problems = cfg.validate(&env.catalog, &env.facts);
     if !problems.is_empty() {
@@ -265,12 +251,11 @@ pub fn prepare(env: &Env, cfg: &InstallConfig, snap: Option<&Snapshot>) -> Resul
         sel,
         created: now_utc(),
     };
-    // Refuse unsupported boot combinations and missing kernels before review.
+
     p.install(env)?;
     Ok(p)
 }
 
-/// Passwords and the passphrase, kept only in memory.
 #[derive(Default)]
 pub struct Secrets {
     pub user: Secret,
@@ -278,21 +263,17 @@ pub struct Secrets {
     pub luks: Option<Secret>,
 }
 
-/// Progress for the UI, parsed from the log.
 pub enum Progress {
     Event(serde_json::Value),
     Finished(Result<String, String>),
 }
 
-/// Writes the JSON-lines log to a file and forwards every complete line.
 struct SinkInner {
     file: Option<File>,
     tx: Sender<Progress>,
     buf: Vec<u8>,
 }
 
-/// Shared handle: the executor and the engine's own `planned` lines write
-/// to the same log.
 #[derive(Clone)]
 struct Sink(Rc<RefCell<SinkInner>>);
 
@@ -306,9 +287,6 @@ impl Write for Sink {
     }
 }
 
-/// Log every step of `phase` before it runs (`planned` lines: label, argv,
-/// text on standard input; secrets only as `<secret:name>`), so recovery
-/// notes can point at the log for the steps after a failure.
 fn log_planned(sink: &mut Sink, phase: &str, steps: &[Step]) -> std::io::Result<()> {
     for (i, s) in steps.iter().enumerate() {
         let stdin = match &s.input {
@@ -354,8 +332,6 @@ impl Write for SinkInner {
     }
 }
 
-/// Run every phase; blocks (call it on a worker thread). Sends
-/// [`Progress::Finished`] at the end.
 pub fn run(
     env: &Env,
     p: &Prepared,
@@ -452,8 +428,7 @@ fn run_inner(
 
     let plan = p.plan.as_ref().ok_or_else(|| anyhow!("no storage plan"))?;
     let install = p.install(env)?.ok_or_else(|| anyhow!("no storage plan"))?;
-    // Everything known now goes to the log first (the system phase's
-    // target-dependent files are templates until pacstrap has run).
+
     log_planned(&mut sink, "storage", &rot_storage::steps(plan))?;
     log_planned(&mut sink, "pacstrap", &install.pacstrap_steps())?;
     log_planned(
@@ -484,11 +459,10 @@ fn run_inner(
     ))
 }
 
-/// UTC timestamp (RFC 3339, seconds) for the receipt.
 pub fn now_utc() -> String {
     let secs = rot_core::fmt::now();
     let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
-    // Civil-from-days (Howard Hinnant).
+
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;
@@ -505,4 +479,3 @@ pub fn now_utc() -> String {
         rem % 60
     )
 }
-

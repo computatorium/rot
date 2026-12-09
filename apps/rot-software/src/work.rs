@@ -1,6 +1,3 @@
-//! Background work. Every command runs on a short-lived worker thread and
-//! reports through rot-ui's `Waker`; the UI thread never blocks.
-
 use std::collections::BTreeSet;
 
 use rot_core::catalog::Catalog;
@@ -16,10 +13,7 @@ pub const LOCK_TEXT: &str = "The package database is locked (/var/lib/pacman/db.
 package manager is running. Wait for it to finish; if none is running, remove the stale lock \
 with `sudo rm /var/lib/pacman/db.lck`.";
 
-/// Results of workers, delivered as app messages.
 pub enum Msg {
-    /// What the window needs before it can show groups: the catalog, the
-    /// recorded update check and the platform id.
     Startup {
         catalog: Result<Catalog, String>,
         pending: Result<Option<Recorded>, String>,
@@ -38,8 +32,6 @@ pub enum Msg {
     Terminal(String, Result<(), String>),
 }
 
-/// Run `f` on a named worker thread; a panic reaches the app as
-/// `JobFailed` (the status bar says so) instead of a silent hang.
 fn go(w: &Waker, f: impl FnOnce() -> Msg + Send + 'static) {
     if let Err(e) = w.spawn_job("software-job", f) {
         eprintln!("rot-software: cannot start a worker thread: {e}");
@@ -50,7 +42,6 @@ fn text<T>(r: anyhow::Result<T>) -> Result<T, String> {
     r.map_err(|e| format!("{e:#}"))
 }
 
-/// The recorded update check.
 fn pending() -> Result<Option<Recorded>, String> {
     text(Recorded::load(std::path::Path::new(pacman::UPDATES_STATE)))
 }
@@ -111,7 +102,6 @@ pub fn details(w: &Waker, name: String) {
     });
 }
 
-/// The unprivileged preview of `t`.
 pub fn preview(w: &Waker, id: u64, t: Transaction, installed: BTreeSet<String>) {
     go(w, move || {
         let r = (|| -> Result<Vec<Change>, String> {
@@ -125,7 +115,6 @@ pub fn preview(w: &Waker, id: u64, t: Transaction, installed: BTreeSet<String>) 
             })?;
             let rows = model::parse_preview(&out, matches!(t, Transaction::Remove(_)), &installed);
             if matches!(t, Transaction::Upgrade { .. }) {
-                // A fresh private sync copy: what -Syu will really fetch.
                 let fresh = pacman::pending_updates().map_err(|e| format!("{e:#}"))?;
                 return Ok(model::merge_upgrades(rows, &fresh));
             }
@@ -135,8 +124,6 @@ pub fn preview(w: &Waker, id: u64, t: Transaction, installed: BTreeSet<String>) 
     });
 }
 
-/// The confirmed transaction through pkexec; pacman's output streams into
-/// the log pane line by line.
 pub fn run_transaction(w: &Waker, t: Transaction) {
     let wl = w.clone();
     go(w, move || {
@@ -167,7 +154,6 @@ pub fn run_transaction(w: &Waker, t: Transaction) {
     });
 }
 
-/// A command in its own terminal window (`<terminal> -e paru -S ...`).
 pub fn terminal(w: &Waker, what: String, argv: Vec<String>) {
     go(w, move || {
         let r = (|| -> Result<(), String> {
@@ -187,8 +173,6 @@ pub fn terminal(w: &Waker, what: String, argv: Vec<String>) {
     });
 }
 
-/// Open a news link in the default browser (detached: the browser
-/// outlives this window and is not waited for).
 pub fn open_url(link: String) {
     if link.starts_with("https://")
         && let Err(e) = rot_sys::process::Cmd::tool("xdg-open").and_then(|c| c.arg(&link).detach())

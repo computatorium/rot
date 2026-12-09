@@ -1,24 +1,3 @@
-//! Removing an installation from the live medium, driven by its receipt:
-//! `plan_removal(&Receipt, &Snapshot, &[EfiEntry]) -> Result<Removal, Refusal>`.
-//!
-//! Only what the receipt names *and* rediscovery confirms
-//! ([`crate::ownership_check`]) is touched:
-//!
-//! * partitions Rot created: signatures wiped, then deleted from the table;
-//! * partitions Rot formatted but did not create (manual mode's root): signatures wiped, the
-//!   partition entry stays;
-//! * an EFI system partition Rot did not create: only the receipt's paths (`EFI/rot/…`) are
-//!   deleted, and `EFI/rot` itself when it is then empty;
-//! * firmware boot entries whose loader lies on a deleted partition or under `\EFI\rot\` of the
-//!   shared ESP (efibootmgr also drops them from `BootOrder`);
-//! * legacy BIOS: GRUB's boot code in the first 440 bytes of the disk Rot erased.
-//!
-//! Everything else the receipt names but the machine does not confirm is
-//! listed and left alone. Like installation, the plan has a digest that the
-//! confirmation binds; [`revalidate_removal`] recomputes it from a fresh
-//! snapshot immediately before the steps run. Freed space stays unallocated
-//! (a shrunk Windows partition is not grown back).
-
 use rot_sys::cancel::CancelToken;
 use rot_sys::process::{Cmd, Elevation};
 use rot_sys::secret::Secret;
@@ -35,22 +14,19 @@ use crate::verify::{DeviceCheck, DiskCheck, PartCheck};
 use rot_core::fmt;
 
 pub const REMOVAL_SCHEMA: u32 = 1;
-/// Where the steps mount a shared ESP to delete Rot's files.
+
 pub const ESP_MOUNT: &str = "/run/rot-remove/esp";
 
-/// A firmware boot entry (`efibootmgr` output).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EfiEntry {
-    /// `0003` in `Boot0003`.
     pub number: String,
     pub label: String,
-    /// PARTUUID of the `HD(…,GPT,<partuuid>,…)` device path, lower case.
+
     pub partuuid: Option<String>,
-    /// The loader path (`\EFI\rot\grubx64.efi`).
+
     pub path: Option<String>,
 }
 
-/// Parse `efibootmgr` (or `efibootmgr -v`) output.
 pub fn parse_efibootmgr(text: &str) -> Vec<EfiEntry> {
     text.lines()
         .filter_map(|l| {
@@ -108,7 +84,7 @@ pub struct PartRemoval {
     pub path: String,
     pub size: u64,
     pub fstype: Option<String>,
-    /// Deleted from the table (Rot created it), else only wiped.
+
     pub delete: bool,
     pub check: PartCheck,
 }
@@ -116,11 +92,10 @@ pub struct PartRemoval {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EspFiles {
     pub check: PartCheck,
-    /// Relative to the ESP root, each accepted by [`crate::receipt::esp_path_ok`].
+
     pub paths: Vec<String>,
 }
 
-/// A reviewed, digest-bound removal.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Removal {
     pub schema: u32,
@@ -130,14 +105,14 @@ pub struct Removal {
     pub partitions: Vec<PartRemoval>,
     pub esp_files: Option<EspFiles>,
     pub efi_entries: Vec<EfiEntry>,
-    /// Legacy BIOS: the disk whose boot code GRUB wrote.
+
     pub bios_boot_code: Option<DiskCheck>,
-    /// What the receipt names but this machine does not confirm (left alone).
+
     pub unconfirmed: Vec<String>,
 }
 
 impl Removal {
-    #[allow(clippy::expect_used)] // plain data: strings, integers, Vecs; serde_json cannot fail
+    #[allow(clippy::expect_used)]
     pub fn digest(&self) -> String {
         let bytes = serde_json::to_vec(self).expect("a removal plan always serializes");
         Sha256::digest(bytes)
@@ -199,7 +174,6 @@ impl Removal {
         v
     }
 
-    /// The ordered steps.
     pub fn steps(&self) -> Vec<Step> {
         let mut v = Vec::new();
         for e in &self.efi_entries {
@@ -325,7 +299,7 @@ impl Removal {
                     ],
                     "Rot's partitions are gone; the disk may still start GRUB's boot code, which stops with an error. Retry this step.",
                 )
-                // The table changed in the previous steps (same disk, same id).
+
                 .check(DeviceCheck::Disk(d.clone().without_ptuuid())),
             );
         }
@@ -337,7 +311,6 @@ fn disk_of<'a>(snap: &'a Snapshot, partuuid: &str) -> Option<&'a Disk> {
     snap.storage.by_partuuid(partuuid).map(|(d, _)| d)
 }
 
-/// Plan the removal of the installation the receipt describes.
 pub fn plan_removal(
     receipt: &Receipt,
     snap: &Snapshot,
@@ -402,7 +375,7 @@ pub fn plan_removal(
         if !disks.iter().any(|d| d.path == disk.dev.path) {
             disks.push(DiskIdentity::of(disk, snap));
         }
-        // An ESP (or boot partition) Rot did not create is shared: only Rot's files go.
+
         if !created_by_rot && *role != Role::Root {
             continue;
         }
@@ -457,8 +430,6 @@ pub fn plan_removal(
         })
         .collect();
 
-    // Firmware entries that start a loader on a deleted partition, or Rot's
-    // directory on the shared ESP.
     let deleted: Vec<String> = partitions
         .iter()
         .filter(|p| p.delete)
@@ -504,8 +475,6 @@ pub fn plan_removal(
     })
 }
 
-/// Recompute the removal from a fresh snapshot and firmware entries; it must
-/// be exactly the reviewed one.
 pub fn revalidate_removal(
     reviewed: &Removal,
     confirmed_digest: &str,
@@ -529,9 +498,6 @@ pub fn revalidate_removal(
     Ok(())
 }
 
-/// Partitions that can hold a Rot root (the receipt is inside): the name
-/// or file-system label Rot gives its root partition. Manual-mode roots keep
-/// their own name; give their receipt explicitly.
 pub fn root_candidates(snap: &Snapshot) -> Vec<&crate::lsblk::BlockDev> {
     snap.storage
         .disks
@@ -544,7 +510,6 @@ pub fn root_candidates(snap: &Snapshot) -> Vec<&crate::lsblk::BlockDev> {
         .collect()
 }
 
-/// Mount options that never write (no journal replay).
 fn ro_options(fstype: &str) -> &'static str {
     match fstype {
         "btrfs" => "subvol=/@",
@@ -568,9 +533,6 @@ fn read_receipt_from(device: &str, fstype: &str, cancel: &CancelToken) -> anyhow
     )
 }
 
-/// Read the receipt from Rot's root partition `part` without writing to it:
-/// an encrypted one is opened read-only with `passphrase` and closed again.
-/// Needs root.
 pub fn read_receipt(
     part: &crate::lsblk::BlockDev,
     passphrase: Option<&Secret>,
@@ -612,4 +574,3 @@ pub fn read_receipt(
         .run_checked(&CancelToken::new(), &format!("closing {mapper}"))?;
     result
 }
-

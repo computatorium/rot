@@ -1,25 +1,3 @@
-//! A scrolling canvas: the one place custom-drawn content (document pages,
-//! calendar grids, glyph grids, images) gets scrolling, scrollbars and
-//! keyboard paging, so each of those writes only its drawing.
-//!
-//! The app (or a widget built on it, such as [`super::ImageView`]) supplies
-//! a [`CanvasDelegate`]: how big the content is for a given viewport, how
-//! to paint the visible part, and optionally how to react to input in
-//! content coordinates. The canvas owns the offset, two thin scrollbars
-//! (as [`super::List`]'s), wheel, arrow, Page and Home/End scrolling, and
-//! the clip. Content that is smaller than the viewport is the delegate's to
-//! place (centre it from `cx.bounds`).
-//!
-//! The delegate paints with `cx.bounds` / `cx.px` narrowed to the viewport
-//! (the area without scrollbars) and the painter clipped to it; content
-//! point `(x, y)` is at window `(cx.bounds.x0 + x - offset.0, cx.bounds.y0 +
-//! y - offset.1)`.
-//!
-//! Damage: [`Ui::get_mut`](crate::Ui::get_mut) / [`Canvas::update`] repaint
-//! the whole viewport; for partial changes use
-//! [`Ui::get_mut_quiet`](crate::Ui::get_mut_quiet) and hand
-//! [`Canvas::damage_content`] to [`Ui::damage_bounds`](crate::Ui::damage_bounds).
-
 use crate::geom::{Bounds, PxRect, px};
 use crate::scrollbar::{self, Part, Thumb};
 use crate::widget::{
@@ -27,37 +5,17 @@ use crate::widget::{
 };
 use crate::widget::{Constraint, MeasureCx, Measured};
 
-/// Wheel detents scroll this many lines.
 const LINES_PER_DETENT: f32 = 3.0;
 
-/// What a canvas shows and how it reacts. `'static` so the canvas can sit
-/// in the widget tree.
 pub trait CanvasDelegate: 'static {
-    /// The content's size (logical px) for a viewport of this size (the
-    /// area without scrollbars). Content that wraps to the width answers
-    /// for it; the canvas asks again when the viewport, the scale or the
-    /// content ([`Canvas::update`], consumed input) changed, never per
-    /// frame.
     fn content_size(&mut self, viewport: (f32, f32)) -> (f32, f32);
 
-    /// Paint the content scrolled by `offset`; see the module notes for the
-    /// coordinates.
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>, offset: (f32, f32));
 
-    /// Input before the canvas's own scrolling. Pointer events carry the
-    /// point in content coordinates (`Some`, also outside the content);
-    /// keys, focus and `PointerLeave` carry `None`. Return true to consume.
-    /// Ctrl+wheel always arrives here (zoom), never scrolls.
     fn input(&mut self, _cx: &mut Cx<'_>, _ev: &Input, _at: Option<Point>) -> bool {
         false
     }
 
-    /// Scroll so a point of the content stays put on screen across a change
-    /// of content size or position (zoom around the pointer, drag to pan):
-    /// `(before, after)`, the point in content coordinates before the
-    /// change and where the same spot is in the new content. The canvas
-    /// scrolls by `after - before`. Asked after every consumed input and
-    /// [`Canvas::update`]; take it once.
     fn anchor(&mut self) -> Option<(Point, Point)> {
         None
     }
@@ -71,9 +29,6 @@ pub trait CanvasDelegate: 'static {
     }
 }
 
-/// Which scrollbars a content size needs inside a box, and the viewport
-/// that leaves. Pure; the viewport shrinks by the bar thickness `bar` for
-/// each bar shown (0 for overlay bars).
 pub fn viewport_for(size: (f32, f32), content: (f32, f32), bar: f32) -> ((f32, f32), bool, bool) {
     let (mut v, mut h) = (false, false);
     for _ in 0..3 {
@@ -96,8 +51,6 @@ pub fn viewport_for(size: (f32, f32), content: (f32, f32), bar: f32) -> ((f32, f
     )
 }
 
-/// The offset that shows `b` (content coordinates) with the least movement
-/// along one axis.
 pub fn reveal(offset: f32, viewport: f32, a: f32, b: f32) -> f32 {
     if a < offset || b - a > viewport {
         a
@@ -119,16 +72,16 @@ pub struct Canvas<D: CanvasDelegate> {
     focusable: bool,
     offset: (f32, f32),
     content: (f32, f32),
-    /// Viewport (window coordinates, logical) of the last sync.
+
     view: Bounds,
-    /// Size and scale `content` was computed for.
+
     synced: Option<((f32, f32), f32)>,
     dirty: bool,
     pending: Option<(Point, Point)>,
     bars: (bool, bool),
-    /// Vertical and horizontal bars of the last paint (physical).
+
     geom: (Option<BarGeom>, Option<BarGeom>),
-    /// (vertical bar?, distance of the grab from the thumb start).
+
     grab: Option<(bool, i32)>,
     hover: Option<Point>,
     line: f32,
@@ -153,7 +106,6 @@ impl<D: CanvasDelegate> Canvas<D> {
         }
     }
 
-    /// Takes part in the Tab chain and the keyboard scrolls it.
     pub fn focusable(mut self, f: bool) -> Canvas<D> {
         self.focusable = f;
         self
@@ -163,9 +115,6 @@ impl<D: CanvasDelegate> Canvas<D> {
         &self.d
     }
 
-    /// Change the delegate; the content is measured again and everything
-    /// repainted (the offset is then clamped and any
-    /// [`CanvasDelegate::anchor`] applied).
     pub fn update<R>(&mut self, f: impl FnOnce(&mut D) -> R) -> R {
         let r = f(&mut self.d);
         self.dirty = true;
@@ -182,18 +131,14 @@ impl<D: CanvasDelegate> Canvas<D> {
         self.clamp();
     }
 
-    /// The viewport (window coordinates, logical) of the last layout; empty
-    /// before the first paint.
     pub fn viewport(&self) -> Bounds {
         self.view
     }
 
-    /// The content size of the last layout.
     pub fn content(&self) -> (f32, f32) {
         self.content
     }
 
-    /// Scroll the least that shows `b` (content coordinates).
     pub fn scroll_into_view(&mut self, b: Bounds) {
         let (vw, vh) = (self.view.w(), self.view.h());
         self.offset = (
@@ -203,8 +148,6 @@ impl<D: CanvasDelegate> Canvas<D> {
         self.clamp();
     }
 
-    /// A content box as window bounds, clipped to the viewport: for
-    /// [`crate::Ui::damage_bounds`] after a partial change.
     pub fn damage_content(&self, b: Bounds) -> Bounds {
         let t = b.translate(self.view.x0 - self.offset.0, self.view.y0 - self.offset.1);
         Bounds::new(
@@ -227,8 +170,6 @@ impl<D: CanvasDelegate> Canvas<D> {
         self.offset = (self.offset.0.clamp(0.0, m.0), self.offset.1.clamp(0.0, m.1));
     }
 
-    /// Recompute content size and viewport for `bounds` when anything they
-    /// depend on changed.
     fn sync(&mut self, bounds: Bounds, bar: f32, scale: f32) {
         let key = ((bounds.w(), bounds.h()), scale);
         if !self.dirty && self.synced == Some(key) {
@@ -244,7 +185,6 @@ impl<D: CanvasDelegate> Canvas<D> {
         let mut c = self.d.content_size(size);
         let (mut vp, mut v, mut h) = viewport_for(size, c, bar);
         if vp != size {
-            // Content that wraps to the width may now be taller.
             c = self.d.content_size(vp);
             (vp, v, h) = viewport_for(size, c, bar);
         }
@@ -300,7 +240,7 @@ impl<D: CanvasDelegate> Canvas<D> {
             Key::End => (f32::MAX / 4.0, f32::MAX / 4.0),
             _ => return false,
         };
-        // Nothing to scroll along an axis: do not swallow the key.
+
         let m = self.max_offset();
         let movable = (dx != 0.0 && m.0 > 0.0) || (dy != 0.0 && m.1 > 0.0);
         if !movable {
@@ -383,7 +323,7 @@ impl<D: CanvasDelegate> Widget for Canvas<D> {
         self.sync(cx.bounds, bar, cx.scale);
         let clip = cx.painter.clip();
         let all = clip.intersect(&cx.px);
-        // The box behind the content.
+
         cx.painter.set_clip(all);
         if let Some(bg) = list.bg {
             cx.painter.fill(cx.px, bg);
@@ -402,7 +342,7 @@ impl<D: CanvasDelegate> Widget for Canvas<D> {
             let w = cx.line(cx.theme.metrics.border);
             cx.painter.frame(vpx, w, cx.theme.tokens.colors.focused);
         }
-        // Scrollbars.
+
         self.geom = (None, None);
         let tw = px(cx.theme.metrics.scrollbar, cx.scale);
         let min = px(cx.theme.metrics.control_h / 2.0, cx.scale);
@@ -557,4 +497,3 @@ impl<D: CanvasDelegate> Widget for Canvas<D> {
         a
     }
 }
-

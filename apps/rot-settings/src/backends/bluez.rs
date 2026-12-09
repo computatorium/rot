@@ -1,17 +1,3 @@
-//! Bluetooth: BlueZ over the system bus, on the one D-Bus worker
-//! ([`super::bus`]).
-//!
-//! The state is the whole `org.freedesktop.DBus.ObjectManager` tree of
-//! `org.bluez`, read again (one call, bursts coalesced) when objects come
-//! and go or any property below `/org/bluez` changes, and mapped to
-//! [`BtState`] by [`build`]. Pairing needs an agent: Settings serves a
-//! minimal `org.bluez.Agent1` on the system bus (capability
-//! `KeyboardDisplay`) while the Bluetooth page is in use. Confirmations and
-//! PIN or passkey entry go to the UI as [`AgentEvent`]s and come back as
-//! [`Answer`]s; everything else (service authorization, unsolicited
-//! authorization) is refused. The request bookkeeping is [`AgentState`], a
-//! plain state machine.
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -33,8 +19,6 @@ const I_MANAGER: &str = "org.freedesktop.DBus.ObjectManager";
 const I_AGENT_MANAGER: &str = "org.bluez.AgentManager1";
 const CAPABILITY: &str = "KeyboardDisplay";
 
-// -- model ----------------------------------------------------------------
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Adapter {
     pub path: String,
@@ -48,19 +32,18 @@ pub struct Adapter {
 pub struct BtDevice {
     pub path: String,
     pub address: String,
-    /// The alias (what the user sees), else the name, else the address.
+
     pub name: String,
-    /// BlueZ's icon name ("audio-headset", "input-keyboard", …).
+
     pub icon: Option<String>,
     pub paired: bool,
     pub connected: bool,
     pub trusted: bool,
-    /// `org.bluez.Battery1`, when the device reports one.
+
     pub battery: Option<u8>,
 }
 
 impl BtDevice {
-    /// The category as text.
     pub fn category(&self) -> &'static str {
         match self.icon.as_deref().unwrap_or("") {
             "audio-headset" => "Headset",
@@ -81,7 +64,6 @@ impl BtDevice {
     }
 }
 
-/// The first adapter and the devices that belong to it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BtState {
     pub adapter: Option<Adapter>,
@@ -89,7 +71,7 @@ pub struct BtState {
 }
 
 type Props = HashMap<String, OwnedValue>;
-/// What `GetManagedObjects` returns.
+
 pub type Tree = HashMap<OwnedObjectPath, HashMap<String, Props>>;
 
 fn get<T: TryFrom<OwnedValue>>(p: &Props, k: &str) -> Option<T> {
@@ -100,8 +82,6 @@ fn flag(p: &Props, k: &str) -> bool {
     get(p, k).unwrap_or(false)
 }
 
-/// The object tree as the page's state. Devices: connected first, then
-/// paired, then the rest, each by name.
 pub fn build(tree: &Tree) -> BtState {
     let mut paths: Vec<&OwnedObjectPath> = tree.keys().collect();
     paths.sort_by(|a, b| a.as_str().cmp(b.as_str()));
@@ -167,20 +147,15 @@ pub async fn read(conn: &Connection) -> Result<BtState, String> {
     Ok(build(&tree))
 }
 
-// -- the agent ------------------------------------------------------------
-
-/// What a pairing request wants from the user.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AskKind {
-    /// Does this passkey match the one on the device?
     Confirm { passkey: u32 },
-    /// The device's PIN code (text).
+
     Pin,
-    /// A passkey of up to six digits.
+
     Passkey,
 }
 
-/// The user's answer to an [`AskKind`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Answer {
     Yes,
@@ -189,28 +164,28 @@ pub enum Answer {
     Passkey(u32),
 }
 
-/// From the agent to the UI.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AgentEvent {
-    /// Ask the user; answer with the same `id`.
     Ask {
         id: u64,
         device: String,
         kind: AskKind,
     },
-    /// Show a PIN code to type on the device.
-    ShowPin { device: String, pin: String },
-    /// Show a passkey to type on the device (`entered` digits so far).
+
+    ShowPin {
+        device: String,
+        pin: String,
+    },
+
     ShowPasskey {
         device: String,
         passkey: u32,
         entered: u16,
     },
-    /// BlueZ cancelled these requests: take their dialogs down.
+
     Cancelled(Vec<u64>),
 }
 
-/// The open requests of the agent.
 #[derive(Default)]
 pub struct AgentState {
     next: u64,
@@ -218,8 +193,6 @@ pub struct AgentState {
 }
 
 impl AgentState {
-    /// A new request; the answer arrives on the receiver, which closes
-    /// without one when the request is cancelled.
     pub fn ask(&mut self, kind: AskKind) -> (u64, Receiver<Answer>) {
         self.next += 1;
         let (tx, rx) = async_channel::bounded(1);
@@ -227,8 +200,6 @@ impl AgentState {
         (self.next, rx)
     }
 
-    /// Deliver the user's answer. False when the request is gone (BlueZ
-    /// cancelled it) or the answer does not fit it (it stays open).
     pub fn answer(&mut self, id: u64, a: Answer) -> bool {
         let fits = match (self.open.get(&id).map(|o| &o.0), &a) {
             (None, _) => return false,
@@ -247,20 +218,15 @@ impl AgentState {
         true
     }
 
-    /// BlueZ cancels everything in flight; returns the ids that were open.
     pub fn cancel(&mut self) -> Vec<u64> {
         let mut ids: Vec<u64> = self.open.drain().map(|(id, _)| id).collect();
         ids.sort_unstable();
         ids
     }
-
 }
 
-/// How the agent tells the UI; false once nobody listens.
 pub type Notify = Box<dyn Fn(AgentEvent) -> bool + Send + Sync>;
 
-/// The agent's state and its way to the UI, shared by the D-Bus object and
-/// the worker that relays the UI's answers.
 pub struct Shared {
     state: Mutex<AgentState>,
     notify: Notify,
@@ -278,7 +244,6 @@ impl Shared {
         self.state.lock().is_ok_and(|mut s| s.answer(id, a))
     }
 
-    /// Open a request, tell the UI and wait for the answer.
     async fn ask(&self, device: &ObjectPath<'_>, kind: AskKind) -> Result<Answer, AgentError> {
         let (id, rx) = self
             .state
@@ -318,7 +283,6 @@ pub enum AgentError {
     Canceled(String),
 }
 
-/// The `org.bluez.Agent1` object.
 pub struct Agent(pub Arc<Shared>);
 
 #[zbus::interface(name = "org.bluez.Agent1")]
@@ -365,12 +329,10 @@ impl Agent {
         Ok(())
     }
 
-    /// Unsolicited authorization of a pairing: refused.
     fn request_authorization(&self, _device: ObjectPath<'_>) -> Result<(), AgentError> {
         Err(AgentError::Rejected("not supported".into()))
     }
 
-    /// Service authorization: refused.
     fn authorize_service(&self, _device: ObjectPath<'_>, _uuid: String) -> Result<(), AgentError> {
         Err(AgentError::Rejected("not supported".into()))
     }
@@ -393,7 +355,6 @@ async fn register(conn: &Connection) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-/// Register the agent whenever BlueZ appears on the bus.
 async fn registrar(conn: &Connection) -> Result<(), String> {
     let e = |e: zbus::Error| format!("{BLUEZ}: {e}");
     let dbus = zbus::fdo::DBusProxy::new(conn).await.map_err(e)?;
@@ -401,7 +362,6 @@ async fn registrar(conn: &Connection) -> Result<(), String> {
     let mut want = owned;
     loop {
         if want {
-            // The name can show up a moment before the manager object.
             let mut last = String::new();
             for _ in 0..4 {
                 match register(conn).await {
@@ -425,9 +385,6 @@ async fn registrar(conn: &Connection) -> Result<(), String> {
     }
 }
 
-// -- the page's feed ------------------------------------------------------
-
-/// The Bluetooth page's feed and agent on the shared system-bus connection.
 pub async fn service(conn: &Connection, waker: &rot_ui::Waker) -> Result<(), String> {
     let rules = vec![
         zbus::MatchRule::builder()
@@ -466,10 +423,7 @@ pub async fn service(conn: &Connection, waker: &rot_ui::Waker) -> Result<(), Str
         .map(|_| ())
 }
 
-// -- actions --------------------------------------------------------------
-
 fn failed(e: zbus::Error) -> String {
-    // BlueZ's errors carry a readable message ("Authentication Failed").
     match e {
         zbus::Error::MethodError(name, Some(msg), _) if !msg.is_empty() => {
             format!("Bluetooth: {msg} ({name})")
@@ -516,4 +470,3 @@ pub async fn act(conn: &Connection, op: &Op) -> Result<(), String> {
         _ => Ok(()),
     }
 }
-

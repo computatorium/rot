@@ -1,14 +1,3 @@
-//! Menus: the model ([`Menu`], [`MenuItem`]), the keyboard state machine
-//! ([`MenuNav`]), the popup panel, the menu bar and context menus.
-//!
-//! Menus open as popups (see [`crate::popup`]): the bar (or a context
-//! area) asks for a popup holding a [`MenuPanel`]; the panel opens submenus
-//! as popups of its own and reports the outcome as a [`PopupResult`]. Items
-//! carry command ids; a chosen item updates its check/radio state in the
-//! owner's model and emits [`Event::Command`], the same event a shortcut
-//! bound to that command produces. Accelerator text comes from the window's
-//! shortcut registry unless an item sets its own.
-
 use crate::widget::{Constraint, MeasureCx, Measured};
 use std::time::{Duration, Instant};
 
@@ -23,15 +12,12 @@ use crate::widget::{
 
 use super::{text_origin, within};
 
-// ── model ───────────────────────────────────────────────────────────────
-
 #[derive(Clone, Debug, PartialEq)]
 pub enum ItemKind {
     Action,
-    /// Toggles; shows a check mark.
+
     Check,
-    /// One of a group (items of the same menu with the same group number);
-    /// choosing it unchecks the others.
+
     Radio(u16),
     Separator,
     Submenu(Menu),
@@ -39,13 +25,10 @@ pub enum ItemKind {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct MenuItem {
-    /// Text with an optional `&` before the mnemonic letter (`&&` is a
-    /// literal ampersand).
     pub label: String,
-    /// Command id emitted when chosen.
+
     pub command: String,
-    /// Accelerator text; `None` looks the command up in the shortcut
-    /// registry.
+
     pub accel: Option<String>,
     pub kind: ItemKind,
     pub checked: bool,
@@ -108,7 +91,6 @@ impl Menu {
         Menu { items }
     }
 
-    /// The item at an index path.
     pub fn item(&self, path: &[usize]) -> Option<&MenuItem> {
         let (first, rest) = path.split_first()?;
         let it = self.items.get(*first)?;
@@ -121,8 +103,6 @@ impl Menu {
         }
     }
 
-    /// Apply the effect of choosing the item at `path` (toggle a check,
-    /// select a radio) and return its command id.
     pub fn activate(&mut self, path: &[usize]) -> Option<String> {
         let (first, rest) = path.split_first()?;
         if !rest.is_empty() {
@@ -162,8 +142,6 @@ impl Menu {
         }
     }
 
-    /// Set the checked state of every item with this command; true if one
-    /// changed.
     pub fn set_checked(&mut self, command: &str, checked: bool) -> bool {
         let mut changed = false;
         self.each_mut(&mut |it| {
@@ -200,7 +178,6 @@ impl Menu {
         None
     }
 
-    /// A copy with accelerator text filled in from the registry.
     pub fn with_accels(&self, s: &Shortcuts) -> Menu {
         let mut m = self.clone();
         m.each_mut(&mut |it| {
@@ -212,8 +189,6 @@ impl Menu {
     }
 }
 
-/// Split `"&Open"` into the display text and the mnemonic character with its
-/// byte index in the display text.
 pub fn split_mnemonic(label: &str) -> (String, Option<(usize, char)>) {
     let mut out = String::new();
     let mut mnemonic = None;
@@ -243,8 +218,6 @@ fn lower(c: char) -> char {
     c.to_lowercase().next().unwrap_or(c)
 }
 
-// ── keyboard state machine ──────────────────────────────────────────────
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NavKey {
     Up,
@@ -258,17 +231,16 @@ pub enum NavKey {
     Char(char),
 }
 
-/// What a key did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NavOut {
     None,
-    /// The highlight moved.
+
     Moved,
     OpenSub(usize),
     Activate(usize),
-    /// Close this level (Esc, Left in a submenu).
+
     Close,
-    /// Left/Right at the top level of a bar menu.
+
     Navigate(i8),
 }
 
@@ -279,13 +251,12 @@ struct NavRow {
     initial: Option<char>,
 }
 
-/// Highlight and key handling of one menu level, without any drawing.
 pub struct MenuNav {
     rows: Vec<NavRow>,
     pub sel: Option<usize>,
-    /// A submenu level: Left closes it.
+
     nested: bool,
-    /// Opened from a menu bar: Left/Right move to the neighbouring menu.
+
     bar: bool,
 }
 
@@ -392,7 +363,7 @@ impl MenuNav {
                 if cands.is_empty() {
                     return NavOut::None;
                 }
-                // The next candidate after the current one, wrapping.
+
                 let cur = self.sel.unwrap_or(usize::MAX);
                 let next = cands
                     .iter()
@@ -428,9 +399,6 @@ fn nav_key(k: &KeyPress) -> Option<NavKey> {
     })
 }
 
-// ── popup panel ─────────────────────────────────────────────────────────
-
-/// Logical height of a separator row.
 fn separator_h(sm: f32) -> f32 {
     sm
 }
@@ -443,7 +411,6 @@ struct RowGeom {
 
 type RowText = (TextLayout, Option<TextLayout>);
 
-/// One menu level inside a popup.
 pub struct MenuPanel {
     menu: Menu,
     nav: MenuNav,
@@ -451,14 +418,13 @@ pub struct MenuPanel {
     text: Vec<RowText>,
     text_scale: f32,
     mnemonics: Vec<Option<(usize, char)>>,
-    /// Row whose submenu popup is open.
+
     child: Option<usize>,
     check: super::Glyph,
     arrow: super::Glyph,
 }
 
 impl MenuPanel {
-    /// `nested`: a submenu level; `bar`: opened from a menu bar.
     pub fn new(menu: Menu, nested: bool, bar: bool) -> MenuPanel {
         let nav = MenuNav::new(&menu, nested, bar);
         let mnemonics = menu
@@ -479,7 +445,6 @@ impl MenuPanel {
         }
     }
 
-    /// Highlight the first item (menus opened with the keyboard).
     pub fn select_first(mut self) -> MenuPanel {
         self.nav.select_first();
         self
@@ -526,12 +491,10 @@ impl MenuPanel {
         Bounds::new(b.x0, b.y0 + r.y0, b.x1, b.y0 + r.y0 + r.h)
     }
 
-    /// Is row `i` a selectable item?
     fn selectable(&self, i: usize) -> bool {
         self.menu.items.get(i).is_some_and(MenuItem::selectable)
     }
 
-    /// Is row `i` a submenu?
     fn is_submenu(&self, i: usize) -> bool {
         self.menu
             .items
@@ -674,7 +637,7 @@ impl Widget for MenuPanel {
             if selected {
                 cx.painter.fill(rp, look.selection);
             }
-            // Indicator column.
+
             let ibox = PxRect::new(
                 rp.x0 + pad,
                 rp.y0 + (rp.h() - ind) / 2,
@@ -696,7 +659,7 @@ impl Widget for MenuPanel {
                 }
                 _ => {}
             }
-            // Label with mnemonic underline.
+
             let (lt, at) = text;
             let lx = rp.x0 + pad + ind + gap;
             let (tx, ty) = text_origin(within(rp, s), rp, lx - rp.x0, lt, s);
@@ -709,7 +672,7 @@ impl Widget for MenuPanel {
                 cx.painter
                     .fill(PxRect::new(x0, uy, x1.max(x0 + 1), uy + cx.line(1.0)), fg);
             }
-            // Accelerator, right-aligned; submenu arrow.
+
             let right = if matches!(it.kind, ItemKind::Submenu(_)) {
                 rp.x1 - pad - arrow_w - px(m.sm, s)
             } else {
@@ -749,7 +712,7 @@ impl Widget for MenuPanel {
                     let out = self.nav.key(nk);
                     self.apply(cx, out);
                 }
-                // A menu is modal: it uses every key.
+
                 true
             }
             Input::PointerMove { y, .. } => {
@@ -855,15 +818,8 @@ impl Widget for MenuPanel {
     }
 }
 
-// ── menu bar ────────────────────────────────────────────────────────────
-
-/// A click on the bar title within this time after its menu was dismissed
-/// by the compositor is the same click: it closes the menu instead of
-/// reopening it.
 const REOPEN_GUARD: Duration = Duration::from_millis(250);
 
-/// The row of menu titles. Opens menus on click, F10 and Alt+mnemonic;
-/// moves between menus with Left/Right and by hovering while one is open.
 pub struct MenuBar {
     menus: Vec<(String, Menu)>,
     hover: Option<usize>,
@@ -871,7 +827,7 @@ pub struct MenuBar {
     dismissed: Option<(usize, Instant)>,
     text: Vec<TextLayout>,
     text_scale: f32,
-    /// Title x extents, logical, relative to the bar.
+
     spans: Vec<(f32, f32)>,
 }
 
@@ -892,13 +848,10 @@ impl MenuBar {
         self.menus.get_mut(i).map(|m| &mut m.1)
     }
 
-    /// Menu titles (with their `&` mnemonics).
     pub fn titles(&self) -> impl Iterator<Item = &str> {
         self.menus.iter().map(|(t, _)| t.as_str())
     }
 
-    /// Set the checked state of the items with this command; true if one
-    /// changed.
     pub fn set_checked(&mut self, command: &str, checked: bool) -> bool {
         let mut changed = false;
         for (_, m) in &mut self.menus {
@@ -917,7 +870,6 @@ impl MenuBar {
         }
     }
 
-    /// Index of the menu open now.
     pub fn open_menu(&self) -> Option<usize> {
         self.open
     }
@@ -1140,11 +1092,6 @@ impl Widget for MenuBar {
     }
 }
 
-// ── context menu ────────────────────────────────────────────────────────
-
-/// A transparent container that opens a menu on right click, the Menu key
-/// or Shift+F10 anywhere inside it. Children are laid out as in a plain
-/// container (`Layout` of its node).
 pub struct ContextMenu {
     menu: Menu,
     pointer: Option<(f32, f32)>,
@@ -1216,4 +1163,3 @@ impl Widget for ContextMenu {
         }
     }
 }
-

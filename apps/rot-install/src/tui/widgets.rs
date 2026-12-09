@@ -1,6 +1,3 @@
-//! Shared widgets: a searchable picker, text and secret fields, styles.
-//! Monochrome: the selection is inverted; the pink accent marks focus only.
-
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::Rect;
@@ -9,11 +6,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, List, ListItem, ListState, Paragraph, Wrap};
 use rot_sys::secret::Secret;
 
-/// Rot's accent (muted cherry blossom) in the 256-colour palette.
 const ACCENT: Color = Color::Indexed(175);
 
-/// The style of the focused frame: the accent under a graphical terminal,
-/// bold on the Linux console (whose palette is a grey ramp, no indexed colour).
 pub fn focus() -> Style {
     if std::env::var("TERM").is_ok_and(|t| t == "linux") {
         Style::new().add_modifier(Modifier::BOLD)
@@ -39,12 +33,10 @@ pub fn block(title: &str, focused: bool) -> Block<'static> {
     if focused { b.border_style(focus()) } else { b }
 }
 
-/// Wrapped plain text.
 pub fn text(f: &mut Frame, area: Rect, lines: Vec<Line<'static>>) {
     f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), area);
 }
 
-/// A list of rows with a cursor. `disabled` rows are shown dim and skipped.
 pub struct Menu {
     pub cursor: usize,
 }
@@ -54,7 +46,6 @@ impl Menu {
         Menu { cursor: 0 }
     }
 
-    /// Move by `delta` over rows where `ok(i)` holds.
     pub fn step(&mut self, len: usize, delta: i32, ok: impl Fn(usize) -> bool) {
         let mut c = self.cursor as i64;
         for _ in 0..len {
@@ -69,7 +60,6 @@ impl Menu {
         }
     }
 
-    /// Up/Down/PageUp/PageDown/Home/End; true if handled.
     pub fn key(&mut self, k: &KeyEvent, len: usize, ok: impl Fn(usize) -> bool + Copy) -> bool {
         match k.code {
             KeyCode::Up => self.step(len, -1, ok),
@@ -86,7 +76,6 @@ impl Menu {
         true
     }
 
-    /// First selectable row at or after the cursor.
     pub fn settle(&mut self, len: usize, ok: impl Fn(usize) -> bool) {
         if len == 0 {
             self.cursor = 0;
@@ -118,7 +107,6 @@ impl Menu {
     }
 }
 
-/// A list filtered by typing.
 pub struct Picker {
     pub items: Vec<String>,
     pub filter: String,
@@ -191,7 +179,6 @@ impl Picker {
     }
 }
 
-/// A one-line text field.
 pub struct Field {
     pub label: &'static str,
     pub value: String,
@@ -217,7 +204,6 @@ impl Field {
     }
 }
 
-/// A masked field; the value lives in a [`Secret`].
 pub struct SecretField {
     pub label: &'static str,
     pub value: Secret,
@@ -243,7 +229,6 @@ impl SecretField {
     }
 }
 
-/// `label: value` with the value inverted when focused.
 pub fn field_line(label: &str, value: String, focused: bool) -> Line<'static> {
     let v = if focused {
         Span::styled(format!(" {value}▏"), selected())

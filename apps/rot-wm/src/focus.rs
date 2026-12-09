@@ -1,9 +1,3 @@
-//! Keyboard focus target: a Wayland surface, or an X11 window (which must
-//! also be told through X11 — `SetInputFocus`/`WM_TAKE_FOCUS` — that it
-//! has focus, so it cannot be represented by its wl_surface alone).
-//! Pointer and touch focus stay plain `WlSurface`s: Smithay's X11 pointer
-//! target only forwards to the window's wl_surface.
-
 use std::borrow::Cow;
 
 use smithay::backend::input::{InputTime, KeyState};
@@ -20,20 +14,17 @@ use crate::state::Rot;
 #[derive(Clone, Debug, PartialEq)]
 pub enum KbTarget {
     Surface(WlSurface),
-    /// An X11 window and its (already associated) wl_surface.
+
     X11(Box<X11Surface>, WlSurface),
 }
 
 impl KbTarget {
-    /// The Wayland surface that receives wl_keyboard events.
     pub fn surface(&self) -> &WlSurface {
         match self {
             KbTarget::Surface(s) | KbTarget::X11(_, s) => s,
         }
     }
 
-    /// Focus target for an X11 window (None until XWayland associated its
-    /// wl_surface).
     pub fn x11(x: &X11Surface) -> Option<KbTarget> {
         x.wl_surface()
             .map(|s| KbTarget::X11(Box::new(x.clone()), s))

@@ -5,13 +5,8 @@ use crate::widget::{Constraint, MeasureCx, Measured};
 
 use super::{clamp01, fill_px, text_origin, trough, within};
 
-/// Changes smaller than this do not repaint (sampled data jitters).
 const NOISE: f32 = 0.002;
 
-/// A read-only horizontal level (0..=1): sunken trough and a bar in the
-/// normal fill colour that turns [`Tone::Warning`] and [`Tone::Urgent`] at
-/// configurable levels (0.75 and 0.9 by default). Optional label text on
-/// the left and value text on the right (percent unless set).
 pub struct LevelMeter {
     value: f32,
     name: String,
@@ -20,13 +15,11 @@ pub struct LevelMeter {
     show_label: bool,
     show_value: bool,
     value_text: String,
-    /// What the value column shows: `value_text`, or the percentage.
-    /// Rebuilt when either changes, so painting formats nothing.
+
     shown: String,
 }
 
 impl LevelMeter {
-    /// `name` is the accessible name (and the label text when shown).
     pub fn new(name: impl Into<String>) -> LevelMeter {
         LevelMeter {
             value: 0.0,
@@ -48,7 +41,7 @@ impl LevelMeter {
             self.shown.push_str(&self.value_text);
         }
     }
-    /// Levels at which the bar turns warning and urgent (`> 1` = never).
+
     pub fn levels(mut self, warning: f32, urgent: f32) -> LevelMeter {
         self.set_levels(warning, urgent);
         self
@@ -58,12 +51,12 @@ impl LevelMeter {
         (self.warning, self.urgent) = (warning, urgent);
         changed
     }
-    /// Draw the name left of the bar.
+
     pub fn show_label(mut self, on: bool) -> LevelMeter {
         self.show_label = on;
         self
     }
-    /// Draw the value right of the bar (percent, or [`Self::set_value_text`]).
+
     pub fn show_value(mut self, on: bool) -> LevelMeter {
         self.show_value = on;
         self
@@ -71,8 +64,7 @@ impl LevelMeter {
     pub fn value(&self) -> f32 {
         self.value
     }
-    /// 0..=1 (non-finite = 0). True if the picture changes: changes below
-    /// 0.2 % are ignored.
+
     pub fn set_value(&mut self, v: f32) -> bool {
         let v = clamp01(v);
         let changed = (v - self.value).abs() > NOISE || (v != self.value && (v == 0.0 || v == 1.0));
@@ -91,7 +83,7 @@ impl LevelMeter {
         self.name = n;
         changed
     }
-    /// Value text instead of the percentage ("3.1 / 8 GiB"); empty = percent.
+
     pub fn set_value_text(&mut self, t: impl Into<String>) -> bool {
         let t = t.into();
         let changed = t != self.value_text;
@@ -99,7 +91,7 @@ impl LevelMeter {
         self.refresh_shown();
         changed
     }
-    /// The tone of the bar at the current value.
+
     pub fn tone(&self) -> Tone {
         if self.value >= self.urgent {
             Tone::Urgent
@@ -109,7 +101,7 @@ impl LevelMeter {
             Tone::Normal
         }
     }
-    /// Widths (logical) of the label and value columns.
+
     fn columns(
         &self,
         ts: &mut rot_text::TextSystem,

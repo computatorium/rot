@@ -6,13 +6,11 @@ use crate::geom::{Bounds, PxRect, px, snap};
 use crate::scrollbar::{self, Part, Thumb};
 use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Input, Key, PaintCx, Role, Widget};
 
-/// One row: primary text and optional secondary text (right-aligned,
-/// muted).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ListRow {
     pub text: String,
     pub detail: Option<String>,
-    /// Icon name (or absolute path) before the text.
+
     pub icon: Option<String>,
 }
 
@@ -34,11 +32,6 @@ impl ListRow {
     }
 }
 
-/// Virtualized single-selection list. Only rows inside the viewport are
-/// shaped and painted, through the shared text cache
-/// ([`rot_text::TextSystem::layout_cached`]), so work per frame is bounded
-/// by the viewport, not the row count, and scrolling shapes only the rows
-/// that just appeared. Owns its scroll offset (rows are fixed height).
 pub struct List {
     rows: Vec<ListRow>,
     selected: Option<usize>,
@@ -51,15 +44,14 @@ pub struct List {
     row_h: f32,
     view_h: f32,
     top: f32,
-    /// The row face with start alignment, for details.
+
     detail_face: Faces<1>,
-    /// Scrollbar strip and thumb of the last paint (physical).
+
     bar: Option<(PxRect, Thumb)>,
-    /// Grab offset inside the thumb while dragging it.
+
     bar_grab: Option<i32>,
 }
 
-/// Wheel scroll in rows per detent.
 const ROWS_PER_DETENT: f32 = 3.0;
 
 impl List {
@@ -82,20 +74,16 @@ impl List {
         }
     }
 
-    /// Rows the list asks for in its intrinsic height.
     pub fn visible_rows(mut self, n: usize) -> List {
         self.visible_rows = n.max(1);
         self
     }
 
-    /// A single click activates (launchers, pickers); default is double
-    /// click.
     pub fn activate_on_click(mut self, yes: bool) -> List {
         self.activate_on_click = yes;
         self
     }
 
-    /// Leave the list out of the Tab chain (driven from a search field).
     pub fn focusable(mut self, yes: bool) -> List {
         self.focusable = yes;
         self
@@ -113,8 +101,6 @@ impl List {
         self.rows.get(i)
     }
 
-    /// Replace all rows; selection resets to the first row, scroll to top.
-    /// True if the rows differ.
     pub fn set_rows(&mut self, rows: Vec<ListRow>) -> bool {
         if rows == self.rows {
             return false;
@@ -130,7 +116,6 @@ impl List {
         self.selected
     }
 
-    /// Select a row and scroll it into view; true if it changed.
     pub fn set_value(&mut self, i: Option<usize>) -> bool {
         let i = i.filter(|i| *i < self.rows.len());
         let changed = i != self.selected;
@@ -141,7 +126,6 @@ impl List {
         changed
     }
 
-    /// Move the selection by `delta` rows, clamped to the ends.
     pub fn move_selection(&mut self, delta: isize) {
         if self.rows.is_empty() {
             return;

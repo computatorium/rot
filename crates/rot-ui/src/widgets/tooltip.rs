@@ -7,11 +7,6 @@ use crate::widget::{Access, PaintCx, Role, Widget};
 
 use super::{text_origin, within};
 
-/// The popup content of a tooltip: a framed text panel. Tooltips are set
-/// per widget with [`crate::Ui::set_tooltip`]; the tree shows one (a timer
-/// of [`crate::Ui::sync_tooltip`]) after the pointer rested on the widget
-/// for [`crate::theme::tooltip_delay_ms`] and hides it on movement, press
-/// or key.
 pub struct TooltipPanel {
     text: String,
     cache: Option<TextLayout>,
@@ -28,7 +23,7 @@ impl TooltipPanel {
     fn layout(&mut self, cx_text: &mut rot_text::TextSystem, theme: &crate::Theme, scale: f32) {
         if self.cache.as_ref().is_none_or(|l| l.scale() != scale) {
             let st = theme.text_style(&theme.tooltip);
-            // One line unless the text is long.
+
             let max = theme.metrics.control_h * 12.0;
             self.cache = Some(cx_text.layout(&self.text, st, Some(max), scale));
         }
@@ -83,7 +78,6 @@ impl Widget for TooltipPanel {
     }
 }
 
-/// Popup request for a tooltip under `anchor` (logical, surface coords).
 pub(crate) fn tooltip_popup(text: &str, anchor: crate::Bounds) -> PopupSpec {
     let content: Box<dyn PopupContent> = WidgetPopup::boxed(TooltipPanel::new(text));
     PopupSpec {

@@ -1,5 +1,3 @@
-//! Resolved design tokens.
-
 use std::fmt;
 use std::str::FromStr;
 
@@ -9,7 +7,6 @@ use crate::color::Rgba;
 use crate::error::ThemeError;
 use crate::palette::{Palette, Roles};
 
-/// `v` rounded to a whole number of logical pixels.
 pub(crate) fn whole(v: f32) -> f32 {
     rot_base::round_step(f64::from(v), 1.0) as f32
 }
@@ -43,7 +40,6 @@ impl fmt::Display for Mode {
     }
 }
 
-/// `[appearance] mode`: `dark`, `light` or `auto`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ModeSetting {
@@ -62,10 +58,8 @@ pub enum Density {
     Comfortable,
 }
 
-/// Spacing scale in logical pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Spacing {
-    /// Base unit; every step below is a multiple.
     pub unit: u16,
     pub xs: u16,
     pub sm: u16,
@@ -73,10 +67,9 @@ pub struct Spacing {
     pub lg: u16,
     pub xl: u16,
     pub xxl: u16,
-    /// Height of a standard control (button, entry, list row).
+
     pub control_height: u16,
-    /// Corner radius: 0. Rot's look is rectangular (docs/DESIGN.md
-    /// "Shape"); kept as a token so outward templates render `@radius@`.
+
     pub radius: u16,
 }
 
@@ -111,8 +104,6 @@ pub enum Easing {
 }
 
 impl Easing {
-    /// The eased fraction for a linear one: `t` is clamped to 0..=1 (a
-    /// non-finite `t` is 0), and 0 and 1 map to themselves.
     pub fn apply(self, t: f32) -> f32 {
         let t = if t.is_finite() {
             t.clamp(0.0, 1.0)
@@ -131,10 +122,10 @@ impl Easing {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Motion {
     pub enabled: bool,
-    /// The ceiling for any transition (`appearance.motion_ms`).
+
     pub duration_ms: u16,
     pub easing: Easing,
-    /// One sweep of an indeterminate progress bar (`appearance.sweep_ms`).
+
     pub sweep_ms: u16,
 }
 
@@ -150,13 +141,10 @@ impl Default for Motion {
 }
 
 impl Motion {
-    /// Duration to animate with: 0 when motion is disabled.
     pub fn effective_duration_ms(&self) -> u16 {
         if self.enabled { self.duration_ms } else { 0 }
     }
 
-    /// Whether anything may animate: false when motion is disabled, and
-    /// then animations jump to their end and ask for no frames.
     pub fn animates(&self) -> bool {
         self.effective_duration_ms() > 0
     }
@@ -183,34 +171,27 @@ impl Default for Typography {
     }
 }
 
-/// A step of the type scale (docs/DESIGN.md "Type"). Sizes derive from
-/// [`Typography::ui_size_px`] (and `mono_size_px`), so `appearance.size`
-/// scales the whole scale; callers never write a font size or weight.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum TextRole {
-    /// Secondary detail: status-bar fields, hints under controls, counts.
     Caption,
-    /// Everything else: labels, controls, rows, paragraphs.
+
     #[default]
     Body,
-    /// Body size, semibold: emphasis inside rows, cards and dialogs.
+
     Strong,
-    /// Section titles inside a page, card titles.
+
     Title,
-    /// Page titles and empty-state headlines; at most one per view.
+
     Heading,
-    /// Paths, commands, logs, values a user may copy.
+
     Mono,
 }
 
-/// The regular weight.
 pub const WEIGHT_REGULAR: f32 = 400.0;
-/// The emphasis weight; Rot uses no other weights.
+
 pub const WEIGHT_STRONG: f32 = 600.0;
 
 impl Typography {
-    /// Font size of `role` in logical px (whole px; base 14 gives
-    /// 12 / 14 / 14 / 16 / 20, mono 13).
     pub fn size(&self, role: TextRole) -> f32 {
         let b = self.ui_size_px;
         match role {
@@ -222,7 +203,6 @@ impl Typography {
         }
     }
 
-    /// Font weight of `role`.
     pub fn weight(role: TextRole) -> f32 {
         match role {
             TextRole::Strong | TextRole::Title | TextRole::Heading => WEIGHT_STRONG,
@@ -231,7 +211,6 @@ impl Typography {
     }
 }
 
-/// `[appearance] accent`: `"palette"` or `"#rrggbb"`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AccentSetting {
     #[default]
@@ -266,33 +245,28 @@ impl<'de> Deserialize<'de> for AccentSetting {
     }
 }
 
-/// The `[appearance]` table of `rot.toml`. Every field is optional; an
-/// unset field leaves the palette's (or default) value alone.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Overrides {
-    /// Palette id; consumed by whoever picks the [`Palette`] to resolve.
     pub palette: Option<String>,
     pub mode: Option<ModeSetting>,
     pub accent: Option<AccentSetting>,
-    /// UI font family.
+
     pub font: Option<String>,
     pub mono_font: Option<String>,
-    /// UI font size in logical pixels; the mono size scales with it.
+
     pub size: Option<f32>,
     pub density: Option<Density>,
-    /// `false` disables animation.
+
     pub motion: Option<bool>,
-    /// Ceiling for any transition, in milliseconds (1..=500, default 90).
+
     pub motion_ms: Option<u16>,
-    /// Easing curve of transitions: `linear`, `ease-out`, `ease-in-out`.
+
     pub easing: Option<Easing>,
-    /// One sweep of an indeterminate progress bar, in milliseconds
-    /// (200..=10000, default 1600).
+
     pub sweep_ms: Option<u16>,
     pub ligatures: Option<bool>,
-    /// freedesktop icon theme name (`Adwaita`, `Papirus`): a plain
-    /// directory name under an icons directory, never a path.
+
     #[serde(default, deserialize_with = "icon_theme_name")]
     pub icon_theme: Option<String>,
 }
@@ -308,8 +282,6 @@ fn icon_theme_name<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D:
 }
 
 impl Overrides {
-    /// The mode to resolve: explicit setting, or `prefers_dark` for `auto`
-    /// and for no setting.
     pub fn mode_for(&self, prefers_dark: bool) -> Mode {
         match self.mode.unwrap_or_default() {
             ModeSetting::Dark => Mode::Dark,
@@ -320,17 +292,15 @@ impl Overrides {
     }
 }
 
-/// Everything a consumer reads: resolved colours, typography, density and
-/// motion for one palette in one mode.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tokens {
     pub palette_id: String,
     pub palette_name: String,
     pub mode: Mode,
     pub colors: Roles,
-    /// The accent made legible as text on `background` (at least 4.5:1).
+
     pub accent_fg: Rgba,
-    /// Linux console colours (palette `console`, else the ANSI colours).
+
     pub console: [Rgba; 16],
     pub typography: Typography,
     pub density: Density,
@@ -339,10 +309,6 @@ pub struct Tokens {
 }
 
 impl Tokens {
-    /// Resolve `palette` in `mode`, applying `overrides`. Override
-    /// precedence: an explicit override beats the palette, which beats the
-    /// built-in defaults. An explicit accent colour is used as given (also
-    /// as `focused`); only `accent_text` and `accent_fg` are derived.
     pub fn resolve(
         palette: &Palette,
         mode: Mode,
@@ -429,9 +395,6 @@ impl Tokens {
         })
     }
 
-    /// Resolve with the mode taken from `overrides.mode` (`auto` follows
-    /// `prefers_dark`). If the palette lacks that variant, the other one is
-    /// used (imported schemes carry only their own variant).
     pub fn resolve_auto(
         palette: &Palette,
         prefers_dark: bool,
@@ -447,4 +410,3 @@ impl Tokens {
         Tokens::resolve(palette, mode, overrides)
     }
 }
-

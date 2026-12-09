@@ -1,5 +1,3 @@
-//! Welcome and network status.
-
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::Rect;
@@ -49,7 +47,6 @@ pub fn draw_welcome(app: &App, f: &mut Frame, area: Rect) {
     text(f, area, l);
 }
 
-/// Interfaces that are up, and whether a default route exists.
 fn network() -> (Vec<String>, bool) {
     let mut up = Vec::new();
     if let Ok(rd) = std::fs::read_dir("/sys/class/net") {

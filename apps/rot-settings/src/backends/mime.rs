@@ -1,10 +1,3 @@
-//! Default applications: per role the default and the candidates for its
-//! first type from rot-desktop (`mimeapps.list` per the XDG specification,
-//! desktop entries declaring the type or a parent of it); setting one
-//! writes the user's `mimeapps.list` for every type of the role. The
-//! Terminal role has no MIME type: it is `rot.toml [desktop] terminal`,
-//! offered among the entries in the `TerminalEmulator` category.
-
 use rot_desktop::Entry;
 use rot_desktop::mime::{self, Associations, MimeDb};
 
@@ -14,14 +7,12 @@ use crate::store::{self, Env, Target};
 pub struct Role {
     pub id: &'static str,
     pub label: &'static str,
-    /// The first type picks the candidates and reads the current default;
-    /// setting the default sets every type. Empty for the Terminal role.
+
     pub mimes: &'static [&'static str],
 }
 
-/// The role that is `rot.toml [desktop] terminal`.
 pub const TERMINAL: &str = "terminal";
-/// Its key in `rot.toml`.
+
 pub const TERMINAL_KEY: &str = "desktop.terminal";
 
 pub const ROLES: &[Role] = &[
@@ -84,15 +75,12 @@ pub const ROLES: &[Role] = &[
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RoleView {
-    /// Index into [`ROLES`].
     pub role: usize,
-    /// Desktop file id of the current default (for the Terminal role the
-    /// setting, which may also be a command).
+
     pub current: Option<String>,
-    /// (desktop file id, name), best first.
+
     pub candidates: Vec<(String, String)>,
-    /// Why this role's default could not be read; the other roles are
-    /// unaffected.
+
     pub error: Option<String>,
 }
 
@@ -101,9 +89,6 @@ pub struct MimeState {
     pub roles: Vec<RoleView>,
 }
 
-/// The options of a role's combo box and the selected one. A current
-/// default that no entry lists (uninstalled, hidden, or a command) is
-/// still shown, so the combo never claims something else is the default.
 pub fn choices(view: &RoleView) -> (Vec<(String, String)>, Option<usize>) {
     let mut opts = view.candidates.clone();
     let sel = match &view.current {
@@ -125,8 +110,6 @@ fn pairs<'a>(es: impl IntoIterator<Item = &'a Entry>) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The Terminal role: entries in the `TerminalEmulator` category by name;
-/// the setting, else `foot.desktop` when installed, else `foot`.
 fn terminal_view(role: usize, apps: &[Entry], setting: Result<Option<String>, String>) -> RoleView {
     let candidates = pairs(
         apps.iter()
@@ -209,4 +192,3 @@ pub fn act(op: &Op) -> Result<(), String> {
     }
     mime::set_default(id, r.mimes).map_err(|e| format!("{e:#}"))
 }
-

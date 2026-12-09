@@ -1,8 +1,3 @@
-//! PipeWire through `wpctl`: the one volume reader ([`get_volume`]), the
-//! one `pactl subscribe` follower ([`subscribe`]) that says "something
-//! about the sound changed", and [`Reader`], the thread that re-reads on
-//! such a kick (rot-shell's volume module, Settings' Sound page).
-
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -14,7 +9,6 @@ use rot_sys::process::Cmd;
 
 use crate::backend::{Backoff, Reporter};
 
-/// `wpctl`'s name for the default output.
 pub const DEFAULT_SINK: &str = "@DEFAULT_AUDIO_SINK@";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -23,7 +17,6 @@ pub struct Vol {
     pub muted: bool,
 }
 
-/// `wpctl get-volume` output: `Volume: 0.45` or `Volume: 0.45 [MUTED]`.
 pub fn parse_wpctl(out: &str) -> Option<Vol> {
     let rest = out.trim().strip_prefix("Volume:")?.trim();
     let mut it = rest.split_whitespace();
@@ -37,7 +30,6 @@ pub fn parse_wpctl(out: &str) -> Option<Vol> {
     })
 }
 
-/// The volume of a `wpctl` target (`@DEFAULT_AUDIO_SINK@` or a node id).
 pub fn get_volume(target: &str) -> Option<Vol> {
     let out = Cmd::tool("wpctl")
         .ok()?
@@ -47,30 +39,21 @@ pub fn get_volume(target: &str) -> Option<Vol> {
     out.success().then(|| parse_wpctl(&out.stdout_str()))?
 }
 
-/// The object kind of a `pactl subscribe` line (`Event 'change' on
-/// sink-input #5` is `sink-input`).
 pub fn event_kind(line: &str) -> Option<&str> {
     let rest = line.split_once(" on ")?.1;
     rest.split([' ', '#']).next().filter(|k| !k.is_empty())
 }
 
-/// Does a `pactl subscribe` line concern the default output's volume?
 pub fn sink_event(line: &str) -> bool {
     matches!(event_kind(line), Some("sink" | "server"))
 }
 
-/// Re-reads something slow (`wpctl`, `pw-dump`) off the caller's thread
-/// whenever kicked; a burst of kicks is one read, and `send` hears only
-/// changes (it returns false once nobody listens, which ends the thread,
-/// as does dropping every handle). Cheap to clone.
 #[derive(Clone)]
 pub struct Reader {
     kick: mpsc::Sender<()>,
 }
 
 impl Reader {
-    /// Start the reader thread. Nothing is read before the first
-    /// [`Reader::refresh`].
     pub fn spawn<T: PartialEq + Send + 'static>(
         name: &str,
         read: impl Fn() -> T + Send + 'static,
@@ -97,18 +80,11 @@ impl Reader {
         Reader { kick }
     }
 
-    /// Ask for a read; never blocks. False once the reader is gone.
     pub fn refresh(&self) -> bool {
         self.kick.send(()).is_ok()
     }
 }
 
-/// Follow `pactl subscribe` and call `kick` at every (re)start and end and
-/// for every event line `relevant` accepts, so a reader shows the sound
-/// server going away and coming back. Retried with [`Backoff`], one log
-/// line per state change; returns once `kick` returns false. Async (no
-/// thread of its own): the shell runs it on its D-Bus worker, Settings in
-/// `async_io::block_on` on a thread.
 pub async fn subscribe(
     program: &'static str,
     label: &'static str,
@@ -134,7 +110,6 @@ pub async fn subscribe(
     }
 }
 
-/// One `pactl subscribe` run, until it ends; returns why.
 async fn follow(
     rep: &mut Reporter,
     kick: &impl Fn() -> bool,
@@ -147,8 +122,7 @@ async fn follow(
         Ok(l) => l,
         Err(e) => return format!("pactl subscribe failed ({e:#}); package libpulse provides it"),
     };
-    // Only standard output proves the sound server answered; `lines` ends
-    // and reaps the child when it goes out of scope.
+
     let out = match lines
         .stdout_fd()
         .try_clone_to_owned()
@@ -170,4 +144,3 @@ async fn follow(
     }
     "pactl subscribe ended".into()
 }
-

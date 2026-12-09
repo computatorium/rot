@@ -1,17 +1,10 @@
-//! Input.
-
 use super::*;
 
 impl Ui {
-    // ── focus ───────────────────────────────────────────────────────────
-
     pub fn focused(&self) -> Option<WidgetId> {
         self.focus
     }
 
-    /// Focusable nodes in tree order. Controls scrolled out of view stay in
-    /// the chain (focusing one scrolls it into view); only widgets without
-    /// any area (hidden) are skipped.
     pub(super) fn focus_chain(&self) -> Vec<WidgetId> {
         let mut out = Vec::new();
         let mut stack = vec![self.root];
@@ -49,10 +42,6 @@ impl Ui {
         self.access.focus = true;
     }
 
-    /// F6: focus moves to the next (or, backwards, previous) pane of the
-    /// nearest split pane around the focus: its first focusable widget.
-    /// False when the focus is in none or the other pane has nothing to
-    /// focus.
     pub(super) fn cycle_panes(&mut self, forward: bool) -> bool {
         let Some(f) = self.focus else { return false };
         let mut child = f;
@@ -93,7 +82,6 @@ impl Ui {
         false
     }
 
-    /// `id` is `ancestor` or below it.
     pub(super) fn is_within(&self, id: WidgetId, ancestor: WidgetId) -> bool {
         let mut at = Some(id);
         while let Some(i) = at {
@@ -105,8 +93,6 @@ impl Ui {
         false
     }
 
-    /// Move focus along the chain (`forward` = Tab). Returns false when the
-    /// chain is empty.
     pub fn focus_next(&mut self, forward: bool) -> bool {
         self.layout();
         let chain = self.focus_chain();
@@ -154,8 +140,6 @@ impl Ui {
         }
     }
 
-    /// The surface gained or lost keyboard focus (focus rings follow).
-    /// Keyboard modifiers now held, for pointer gestures (Ctrl/Shift click).
     pub fn set_modifiers(&mut self, m: crate::widget::Mods) {
         self.mods = m;
     }
@@ -176,22 +160,16 @@ impl Ui {
         }
     }
 
-    // ── input ───────────────────────────────────────────────────────────
-
-    /// Deliver input to one widget and apply what it asked for.
     pub(super) fn deliver(&mut self, id: WidgetId, ev: &Input) -> bool {
         if !matches!(ev, Input::FocusOut | Input::PointerLeave) && self.is_disabled(id) {
             return false;
         }
-        // Hovering cannot change what a widget tells assistive technology
-        // (only a drag, which has the pointer captured, can).
+
         let hover_only = matches!(ev, Input::PointerEnter | Input::PointerLeave)
             || (matches!(ev, Input::PointerMove { .. }) && self.capture.is_none());
         self.call_with(id, !hover_only, |w, cx| w.input(cx, ev))
     }
 
-    /// Run `f` on a widget with its context, then apply what it asked for
-    /// (repaint, relayout, focus).
     pub(super) fn call(
         &mut self,
         id: WidgetId,
@@ -200,8 +178,6 @@ impl Ui {
         self.call_with(id, true, f)
     }
 
-    /// [`Ui::call`]; `access`: a repaint it asks for may have changed what
-    /// the widget exports for accessibility.
     pub(super) fn call_with(
         &mut self,
         id: WidgetId,
@@ -278,7 +254,6 @@ impl Ui {
         }
     }
 
-    /// Cursor shape for the hovered widget.
     pub fn cursor(&self) -> CursorShape {
         self.hover
             .and_then(|h| self.node(h))
@@ -315,10 +290,6 @@ impl Ui {
         }
     }
 
-    /// The pointer went from the subtree of `old` to the one of `new`:
-    /// every widget it left gets `PointerLeave` and every widget it
-    /// entered `PointerEnter`, innermost first. The hit nodes themselves
-    /// repaint (hover looks); their ancestors only hear about it.
     fn move_hover(&mut self, old: Option<WidgetId>, new: Option<WidgetId>) {
         let mut cur = old;
         while let Some(id) = cur {
@@ -344,8 +315,6 @@ impl Ui {
         }
     }
 
-    /// Where a press of `button` on `hit` goes first: the outermost
-    /// ancestor that claims it, else `hit` itself.
     fn press_target(&self, hit: WidgetId, button: u32) -> WidgetId {
         let mut target = hit;
         let mut cur = Some(hit);
@@ -359,8 +328,6 @@ impl Ui {
         target
     }
 
-    /// Button press/release at the last pointer position. `time_ms` is the
-    /// event timestamp (for double clicks).
     pub fn pointer_button(&mut self, button: u32, pressed: bool, time_ms: u32) {
         self.layout();
         let Some((x, y)) = self.pointer else { return };
@@ -398,9 +365,7 @@ impl Ui {
                 y,
                 count,
             };
-            // A press nobody uses goes up to the ancestors until one does:
-            // a context-menu container sees right clicks on its children,
-            // a pointer area every press on its content.
+
             let mut target = t;
             if !self.deliver(t, &ev) {
                 let mut up = self.node(t).and_then(|n| n.parent);
@@ -434,13 +399,11 @@ impl Ui {
                     inside,
                 },
             );
-            // Hover may have changed while captured.
+
             self.pointer_move(x, y);
         }
     }
 
-    /// Scroll at the pointer. Bubbles from the hovered widget to the first
-    /// ancestor that consumes it; scroll areas consume vertical scrolling.
     pub fn scroll(&mut self, dx: f32, dy: f32, steps120_x: i32, steps120_y: i32) {
         self.layout();
         let Some((x, y)) = self.pointer else { return };
@@ -471,12 +434,6 @@ impl Ui {
         }
     }
 
-    /// Keyboard input after the application's own key handling: the
-    /// focused widget first, then Tab/Shift+Tab focus movement, then Escape
-    /// as [`Event::Cancel`]; anything left becomes [`Event::Key`].
-    /// Route one key press: global shortcuts, widgets that listen to every
-    /// key (menu bar), the focused widget and its ancestors, focus-scoped
-    /// shortcuts, then Tab and Escape.
     pub fn key(&mut self, k: KeyPress) {
         self.layout();
         if let Some(cmd) = self.shortcuts.lookup(&k, Scope::Global) {
@@ -492,8 +449,7 @@ impl Ui {
                 return;
             }
         }
-        // The focused widget first, then up through its ancestors (a context
-        // menu container sees the Menu key pressed in a child).
+
         let mut at = self.focus;
         while let Some(id) = at {
             if self.deliver(id, &Input::Key(k.clone())) {
@@ -520,8 +476,6 @@ impl Ui {
         self.deliver(target, &Input::Paste(text));
     }
 
-    /// Clipboard data for `target`: the widget's if it takes it, the app's
-    /// ([`Event::Pasted`]) otherwise.
     pub fn paste_data(&mut self, target: WidgetId, mime: String, data: Vec<u8>) {
         let ev = Input::PasteData { mime, data };
         if !self.deliver(target, &ev)
@@ -531,27 +485,22 @@ impl Ui {
         }
     }
 
-    /// A paste into `target` could not be delivered (too large); the app
-    /// gets [`Event::PasteFailed`] instead of truncated data.
     pub fn paste_failed(&mut self, target: WidgetId, message: String) {
         self.events.push_back(Event::PasteFailed(target, message));
     }
 
-    /// Input-method input for the focused widget.
     pub fn ime_input(&mut self, ev: Input) {
         if let Some(f) = self.focus {
             self.deliver(f, &ev);
         }
     }
 
-    /// IME state of the focused widget (caret rect in window coordinates).
     pub fn ime(&self) -> Option<ImeState> {
         self.focus
             .and_then(|f| self.node(f))
             .and_then(|n| n.widget.ime())
     }
 
-    /// Tell the application the surface was closed.
     pub fn close_requested(&mut self) {
         self.events.push_back(Event::CloseRequested);
     }

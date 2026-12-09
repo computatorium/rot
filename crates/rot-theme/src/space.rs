@@ -1,18 +1,5 @@
-//! Colour spaces and CSS colour syntax for [`Rgba`]: HSV, HSL, Oklab,
-//! Oklch and CIE L*a*b* (D65), CSS parsing (hex 3/4/6/8, `rgb[a]()`,
-//! `hsl[a]()`, `hsv()`, `oklab()`, `oklch()`, `lab()`, names) and CSS
-//! formatting. One implementation for the toolkit's pickers, the Color
-//! application and the theme's own contrast maths (the sRGB transfer
-//! functions live here and `color.rs` uses them).
-//!
-//! Conversions go through linear sRGB in `f64` and round to 8 bits at the
-//! end; colours outside the sRGB gamut are clamped per channel. Hue angles
-//! are degrees in `0..360`; saturation, value, lightness and chroma-free
-//! components are `0..1` unless noted.
-
 use crate::color::{ColorError, Rgba};
 
-/// sRGB transfer function, encoded `0..1` to linear light.
 pub(crate) fn srgb_to_linear(c: f64) -> f64 {
     if c <= 0.04045 {
         c / 12.92
@@ -21,7 +8,6 @@ pub(crate) fn srgb_to_linear(c: f64) -> f64 {
     }
 }
 
-/// Inverse of [`srgb_to_linear`].
 pub(crate) fn linear_to_srgb(c: f64) -> f64 {
     if c <= 0.003_130_8 {
         c * 12.92
@@ -38,16 +24,13 @@ fn unit(v: u8) -> f64 {
     f64::from(v) / 255.0
 }
 
-/// Hue, saturation, value.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Hsv {
-    /// Degrees, `0..360`.
     pub h: f64,
     pub s: f64,
     pub v: f64,
 }
 
-/// Hue, saturation, lightness.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Hsl {
     pub h: f64,
@@ -55,7 +38,6 @@ pub struct Hsl {
     pub l: f64,
 }
 
-/// Oklab (Ottosson): `l` 0..1, `a`/`b` about ±0.4.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Oklab {
     pub l: f64,
@@ -63,7 +45,6 @@ pub struct Oklab {
     pub b: f64,
 }
 
-/// Oklch: Oklab in polar form. `h` in degrees, `c` about 0..0.4.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Oklch {
     pub l: f64,
@@ -71,7 +52,6 @@ pub struct Oklch {
     pub h: f64,
 }
 
-/// CIE L*a*b* relative to the D65 white point: `l` 0..100.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Lab {
     pub l: f64,
@@ -79,22 +59,20 @@ pub struct Lab {
     pub b: f64,
 }
 
-/// Output syntax of [`Rgba::to_css`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CssFormat {
-    /// `#rrggbb` / `#rrggbbaa`.
     Hex,
-    /// `rgb(216 160 180)`.
+
     Rgb,
-    /// `hsl(340 35% 74%)`.
+
     Hsl,
-    /// `hsv(340 24% 85%)` (not CSS; read back by [`Rgba::parse_css`]).
+
     Hsv,
-    /// `oklch(77.5% 0.0701 4.1)`.
+
     Oklch,
-    /// `oklab(77.5% 0.07 0.005)`.
+
     Oklab,
-    /// `lab(70.1 17.3 -2.3)` (D65 white point).
+
     Lab,
 }
 
@@ -112,7 +90,6 @@ fn hue_of(r: f64, g: f64, b: f64, max: f64, d: f64) -> f64 {
     (h * 60.0).rem_euclid(360.0)
 }
 
-/// Channels (0..1) from hue and the chroma/offset pair of HSV/HSL.
 fn from_hue(h: f64, c: f64, m: f64) -> Rgba {
     let h = if h.is_finite() {
         h.rem_euclid(360.0)
@@ -152,7 +129,6 @@ impl Rgba {
         )
     }
 
-    /// The same colour with another alpha.
     pub const fn with_alpha(self, a: u8) -> Rgba {
         Rgba { a, ..self }
     }
@@ -168,7 +144,6 @@ impl Rgba {
         }
     }
 
-    /// Opaque colour from HSV (inputs are clamped).
     pub fn from_hsv(c: Hsv) -> Rgba {
         let (s, v) = (c.s.clamp(0.0, 1.0), c.v.clamp(0.0, 1.0));
         from_hue(c.h, v * s, v - v * s)
@@ -191,7 +166,6 @@ impl Rgba {
         }
     }
 
-    /// Opaque colour from HSL (inputs are clamped).
     pub fn from_hsl(c: Hsl) -> Rgba {
         let (s, l) = (c.s.clamp(0.0, 1.0), c.l.clamp(0.0, 1.0));
         let chroma = (1.0 - (2.0 * l - 1.0).abs()) * s;
@@ -210,7 +184,6 @@ impl Rgba {
         }
     }
 
-    /// Opaque colour from Oklab; out-of-gamut values are clamped.
     pub fn from_oklab(c: Oklab) -> Rgba {
         let l = (c.l + 0.396_337_777_4 * c.a + 0.215_803_757_3 * c.b).powi(3);
         let m = (c.l - 0.105_561_345_8 * c.a - 0.063_854_172_8 * c.b).powi(3);
@@ -225,7 +198,7 @@ impl Rgba {
     pub fn to_oklch(&self) -> Oklch {
         let o = self.to_oklab();
         let c = o.a.hypot(o.b);
-        // Greys have no hue; keep it 0 instead of rounding noise.
+
         let h = if c < 1e-4 {
             0.0
         } else {
@@ -263,7 +236,6 @@ impl Rgba {
         }
     }
 
-    /// Opaque colour from L*a*b* (D65); out-of-gamut values are clamped.
     pub fn from_lab(c: Lab) -> Rgba {
         let fy = (c.l + 16.0) / 116.0;
         let (fx, fz) = (fy + c.a / 500.0, fy - c.b / 200.0);
@@ -288,11 +260,6 @@ impl Rgba {
         )
     }
 
-    /// Parse a CSS colour: `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`,
-    /// `rgb()`/`rgba()`, `hsl()`/`hsla()`, `hsv()`, `oklab()`, `oklch()`,
-    /// `lab()` (comma or space separated, optional `/ alpha`, percentages,
-    /// hue units `deg`, `rad`, `grad`, `turn`) and the CSS colour names
-    /// ([`CSS_NAMES`], `transparent`). Case-insensitive.
     pub fn parse_css(s: &str) -> Result<Rgba, ColorError> {
         let err = || ColorError(s.to_owned());
         let t = s.trim().to_ascii_lowercase();
@@ -313,7 +280,6 @@ impl Rgba {
             .ok_or_else(err)
     }
 
-    /// The colour in CSS syntax (alpha as `/ 0.5` when not opaque).
     pub fn to_css(&self, f: CssFormat) -> String {
         let alpha = if self.a == 255 {
             String::new()
@@ -371,8 +337,6 @@ impl Rgba {
         }
     }
 
-    /// The CSS name of exactly this opaque colour (the first of
-    /// [`CSS_NAMES`], so `aqua` rather than `cyan`).
     pub fn css_name(&self) -> Option<&'static str> {
         if self.a != 255 {
             return None;
@@ -383,8 +347,6 @@ impl Rgba {
             .map(|(n, _)| *n)
     }
 
-    /// The CSS named colour closest in Oklab (alpha ignored), with its
-    /// value.
     pub fn nearest_css_name(&self) -> (&'static str, Rgba) {
         let me = self.to_oklab();
         let dist = |c: &[u8; 3]| {
@@ -400,7 +362,6 @@ impl Rgba {
     }
 }
 
-/// `v` with at most `decimals` decimals, no trailing zeros, no `-0`.
 fn trim_num(v: f64, decimals: usize) -> String {
     let s = format!("{v:.decimals$}");
     let s = if s.contains('.') {
@@ -434,7 +395,6 @@ fn number(tok: &str) -> Option<f64> {
     tok.parse::<f64>().ok().filter(|v| v.is_finite())
 }
 
-/// A number with an optional `%`: percentages are `pct_full` at 100 %.
 fn component(tok: &str, pct_full: f64) -> Option<f64> {
     if tok == "none" {
         return Some(0.0);
@@ -445,7 +405,6 @@ fn component(tok: &str, pct_full: f64) -> Option<f64> {
     }
 }
 
-/// A saturation/lightness/value: `50%` or `50` mean 0.5.
 fn percent(tok: &str) -> Option<f64> {
     let v = component(tok.strip_suffix('%').unwrap_or(tok), 1.0)?;
     Some((v / 100.0).clamp(0.0, 1.0))
@@ -515,8 +474,6 @@ fn parse_function(name: &str, args: &str) -> Option<Rgba> {
     Some(c.with_alpha(alpha))
 }
 
-/// The CSS colour names with their sRGB values, alphabetical (both
-/// spellings of gray/grey and the other aliases included).
 pub const CSS_NAMES: &[(&str, [u8; 3])] = &[
     ("aliceblue", [240, 248, 255]),
     ("antiquewhite", [250, 235, 215]),
@@ -667,4 +624,3 @@ pub const CSS_NAMES: &[(&str, [u8; 3])] = &[
     ("yellow", [255, 255, 0]),
     ("yellowgreen", [154, 205, 50]),
 ];
-

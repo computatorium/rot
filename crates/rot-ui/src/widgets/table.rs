@@ -1,21 +1,3 @@
-//! Virtualized table (and, through [`super::tree`], tree table).
-//!
-//! The application owns the data behind a [`TableModel`]: row count, a
-//! stable `u64` key per row, cell text. Nothing is created per row: only the
-//! rows inside the viewport are asked for, shaped, painted and exported to
-//! assistive technology, so memory and paint time follow the viewport, not
-//! the row count. Cell text goes through the shared shaped-text cache
-//! ([`TextSystem::layout_elided`]): a repaint shapes nothing and a scroll
-//! shapes only the cells of the rows that just appeared. Vertical offsets are
-//! `f64` so tens of millions of rows stay pixel exact.
-//!
-//! Behaviour (selection by key, sort requests, column resize, keyboard)
-//! lives in the pure helpers at the top and in [`Table`]'s input handling;
-//! appearance only reads the `Look`s (`Theme::list` for the body,
-//! `Theme::header` for headers; per-instance overrides through
-//! `Ui::set_look` and [`Table::header_look`]; `Look::stripe` shades every
-//! second row when wanted).
-
 use super::{text_origin, within};
 use crate::widget::{Constraint, MeasureCx, Measured};
 use std::borrow::Cow;
@@ -38,11 +20,6 @@ use crate::widget::{
 };
 use crate::widgets::menu::{Menu, MenuPanel};
 
-// ---------------------------------------------------------------------
-// Pure helpers
-// ---------------------------------------------------------------------
-
-/// Sort direction of a column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SortDir {
     Asc,
@@ -58,8 +35,6 @@ impl SortDir {
     }
 }
 
-/// What a header click asks for: the clicked column again flips its
-/// direction, another column starts ascending.
 pub fn next_sort(current: Option<(usize, SortDir)>, column: usize) -> (usize, SortDir) {
     match current {
         Some((c, d)) if c == column => (c, d.toggled()),
@@ -67,13 +42,10 @@ pub fn next_sort(current: Option<(usize, SortDir)>, column: usize) -> (usize, So
     }
 }
 
-/// Width of a column dragged by `delta` from the width `start` it had when
-/// the drag began, within `[min, max]`.
 pub fn resize_width(start: f32, delta: f32, min: f32, max: f32) -> f32 {
     (start + delta).clamp(min, max.max(min))
 }
 
-/// Rows that touch the viewport `[offset, offset + view_h)` (logical px).
 pub fn visible_rows(offset: f64, view_h: f32, row_h: f32, n: usize) -> Range<usize> {
     if n == 0 || row_h <= 0.0 || view_h <= 0.0 {
         return 0..0;
@@ -85,12 +57,10 @@ pub fn visible_rows(offset: f64, view_h: f32, row_h: f32, n: usize) -> Range<usi
     first..last.max(first + 1)
 }
 
-/// Largest scroll offset for `n` rows.
 pub fn max_row_offset(n: usize, row_h: f32, view_h: f32) -> f64 {
     (n as f64 * f64::from(row_h) - f64::from(view_h)).max(0.0)
 }
 
-/// The smallest change of `offset` that brings `row` fully into view.
 pub fn offset_for_row(offset: f64, row: usize, row_h: f32, view_h: f32, n: usize) -> f64 {
     let y0 = row as f64 * f64::from(row_h);
     let y1 = y0 + f64::from(row_h);
@@ -104,18 +74,15 @@ pub fn offset_for_row(offset: f64, row: usize, row_h: f32, view_h: f32, n: usize
     o.clamp(0.0, max_row_offset(n, row_h, view_h))
 }
 
-/// The pieces of a table's box.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Geo {
     pub header: Bounds,
-    /// The viewport of the rows (without classic scrollbar strips).
+
     pub body: Bounds,
     pub vstrip: Option<Bounds>,
     pub hstrip: Option<Bounds>,
 }
 
-/// Split `bounds` into header, body and scrollbar strips. A classic bar
-/// takes `bar` px from the body; an overlay bar takes nothing.
 pub(crate) fn geometry(
     bounds: Bounds,
     header_h: f32,
@@ -160,12 +127,8 @@ pub(crate) fn geometry(
     }
 }
 
-/// Row selection by stable key. Ranges and the anchor are resolved by the
-/// caller from row indices, so the set survives sorting and model updates.
 #[derive(Clone, Debug, Default)]
 pub struct Selection {
-    // ROT-GAP(ui-selection-all): Ctrl+A stores every key; select-all on
-    // huge tables should be "all except" (inverted set) instead.
     keys: HashSet<u64>,
     anchor: Option<u64>,
     cursor: Option<u64>,
@@ -196,14 +159,14 @@ impl Selection {
     pub fn clear(&mut self) {
         self.keys.clear();
     }
-    /// Plain click: only this row, which becomes anchor and cursor.
+
     pub fn set_single(&mut self, key: u64) {
         self.keys.clear();
         self.keys.insert(key);
         self.anchor = Some(key);
         self.cursor = Some(key);
     }
-    /// Ctrl+click: flip one row; it becomes anchor and cursor.
+
     pub fn toggle(&mut self, key: u64) {
         if !self.keys.remove(&key) {
             self.keys.insert(key);
@@ -211,13 +174,11 @@ impl Selection {
         self.anchor = Some(key);
         self.cursor = Some(key);
     }
-    /// Move the cursor without changing what is selected.
+
     pub fn set_cursor(&mut self, key: u64) {
         self.cursor = Some(key);
     }
-    /// Shift+click / Shift+arrows: rows `a..=b` (either order), replacing
-    /// the selection unless `additive`; the anchor stays, the cursor moves
-    /// to `b`.
+
     pub fn select_range(
         &mut self,
         key_of: &dyn Fn(usize) -> u64,
@@ -235,7 +196,7 @@ impl Selection {
             self.anchor = Some(key_of(a));
         }
     }
-    /// Ctrl+A.
+
     pub fn select_all(&mut self, n: usize, key_of: &dyn Fn(usize) -> u64) {
         self.keys = (0..n).map(key_of).collect();
         if n > 0 {
@@ -243,7 +204,7 @@ impl Selection {
             self.cursor.get_or_insert_with(|| key_of(0));
         }
     }
-    /// Keep only keys for which `f` holds (model updates).
+
     pub fn retain(&mut self, mut f: impl FnMut(u64) -> bool) {
         self.keys.retain(|k| f(*k));
         if self.anchor.is_some_and(|k| !f(k)) {
@@ -256,18 +217,10 @@ impl Selection {
     }
 }
 
-// ---------------------------------------------------------------------
-// Model and columns
-// ---------------------------------------------------------------------
-
-/// One cell: text and an optional style. The text is borrowed from the
-/// model when it can be (`Cell::text(&self.names[row])`), so painting a
-/// cell allocates nothing; a model that computes its text hands over a
-/// `String`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Cell<'a> {
     pub text: Cow<'a, str>,
-    /// Semantic colour, resolved when painting (selected rows invert).
+
     pub tone: Tone,
     pub bold: bool,
 }
@@ -279,8 +232,7 @@ impl<'a> Cell<'a> {
             ..Cell::default()
         }
     }
-    /// A number (use with a numeric [`Column`]: right aligned, tabular
-    /// numerals).
+
     pub fn number(n: impl Display) -> Cell<'static> {
         Cell::text(n.to_string())
     }
@@ -288,7 +240,7 @@ impl<'a> Cell<'a> {
         self.tone = t;
         self
     }
-    /// Shorthand for `tone(Tone::Muted)`.
+
     pub fn muted(self) -> Cell<'a> {
         self.tone(Tone::Muted)
     }
@@ -298,43 +250,35 @@ impl<'a> Cell<'a> {
     }
 }
 
-/// What a tree model did on an expand/collapse request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Expand {
     Unchanged,
-    /// The visible rows changed.
+
     Changed,
-    /// Expanded, but the children must be supplied by the app
-    /// ([`Event::TreeExpandRequested`]).
+
     NeedsChildren,
 }
 
-/// The data of a table, owned by the application (inside the widget, read
-/// through [`Table::model`] / [`Table::model_mut`]). Rows are addressed by
-/// index for painting and by a stable `u64` key for everything that must
-/// survive sorting and updates (selection, cursor).
 pub trait TableModel: 'static {
     fn len(&self) -> usize;
     fn is_empty(&self) -> bool {
         self.len() == 0
     }
-    /// Stable key of a row (unique in the model).
+
     fn key(&self, row: usize) -> u64;
     fn cell(&self, row: usize, column: usize) -> Cell<'_>;
-    /// Row of a key. The default scans; models over millions of rows keep
-    /// an index.
+
     fn row_of_key(&self, key: u64) -> Option<usize> {
         (0..self.len()).find(|r| self.key(*r) == key)
     }
-    /// A tree: the first column is indented and carries disclosure
-    /// triangles; Left/Right collapse and expand.
+
     fn is_tree(&self) -> bool {
         false
     }
     fn depth(&self, _row: usize) -> usize {
         0
     }
-    /// `Some(expanded)` for rows that have children.
+
     fn expanded(&self, _row: usize) -> Option<bool> {
         None
     }
@@ -344,65 +288,50 @@ pub trait TableModel: 'static {
     fn parent_row(&self, _row: usize) -> Option<usize> {
         None
     }
-    /// Icon name (or absolute path) of a row: drawn before the first
-    /// column's text and in the icon grid view of the same model. Borrow it
-    /// from the model when you can; resolving it is the image loader's job
-    /// (never stat or read here, this runs while painting).
+
     fn icon(&self, _row: usize) -> Option<Cow<'_, str>> {
         None
     }
-    /// A decoded preview of a row, drawn instead of [`TableModel::icon`]
-    /// (aspect kept, centred): at row height in the table, at icon size
-    /// in the icon grid. Cheap to return (images are shared); the app
-    /// decodes off the UI thread and calls `rows_changed` (or `update`)
-    /// when one arrives.
+
     fn thumbnail(&self, _row: usize) -> Option<crate::Image> {
         None
     }
 }
 
-/// How a column gets its width. All variants follow the body font and the
-/// density, so a table keeps its proportions when either changes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ColumnWidth {
-    /// This many average characters of the body text.
     Chars(f32),
-    /// A share of the width the other columns leave, by weight.
+
     Fr(f32),
-    /// The widest of the title and the first rows' cells.
+
     Auto,
 }
 
-/// Rows that [`ColumnWidth::Auto`] looks at.
 const AUTO_ROWS: usize = 64;
-/// Text whose mean advance is the width of one "character".
+
 const ADVANCE_SAMPLE: &str = "etaoinshrdlucmfwypvbgkjqxz0123456789 ";
 
-/// A column: title, alignment, width and behaviour. `width` is the
-/// resolved logical px (from `spec`, or what the user dragged it to);
-/// `min_w` is the resolved minimum.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Column {
     pub title: String,
     pub align: Align,
-    /// `None`: `Metrics::column_w`.
+
     pub spec: Option<ColumnWidth>,
-    /// Minimum in characters; `None`: `Metrics::column_min_w`.
+
     pub min_chars: Option<f32>,
     pub width: f32,
     pub min_w: f32,
     pub max_w: f32,
-    /// The user (or restored state) set `width`; `spec` no longer applies.
+
     pub user_sized: bool,
     pub resizable: bool,
     pub sortable: bool,
-    /// Tabular numerals (and right alignment by default).
+
     pub numeric: bool,
     pub visible: bool,
-    /// Cells can be edited in place (F2, [`Table::begin_edit`]).
+
     pub editable: bool,
-    /// Editing starts with the text before the last `.` selected (file
-    /// names); the whole text otherwise.
+
     pub edit_stem: bool,
 }
 
@@ -429,11 +358,11 @@ impl Column {
         self.spec = Some(w);
         self
     }
-    /// The width in average body characters.
+
     pub fn chars(self, n: f32) -> Column {
         self.width(ColumnWidth::Chars(n))
     }
-    /// The minimum width in average body characters.
+
     pub fn min_chars(mut self, n: f32) -> Column {
         self.min_chars = Some(n);
         self
@@ -442,7 +371,7 @@ impl Column {
         self.align = a;
         self
     }
-    /// Tabular numerals, right aligned.
+
     pub fn numeric(mut self, n: bool) -> Column {
         self.numeric = n;
         self.align = if n { Align::End } else { Align::Start };
@@ -460,8 +389,7 @@ impl Column {
         self.visible = v;
         self
     }
-    /// Editable in place; `stem`: start with the name before the last `.`
-    /// selected (file names).
+
     pub fn editable(mut self, e: bool, stem: bool) -> Column {
         self.editable = e;
         self.edit_stem = stem;
@@ -469,13 +397,6 @@ impl Column {
     }
 }
 
-// ---------------------------------------------------------------------
-// Drawing helpers
-// ---------------------------------------------------------------------
-
-/// The visible `columns` laid out from `x`: index, column, left and right
-/// edge. A function of the columns alone so painting can iterate them while
-/// it changes other fields of the table.
 fn spans(columns: &[Column], mut x: f32) -> impl Iterator<Item = (usize, &Column, f32, f32)> + '_ {
     columns
         .iter()
@@ -503,19 +424,14 @@ enum Tri {
     Right,
 }
 
-/// Anti-aliased triangles (sort indicator, disclosure), their paths kept
-/// per direction and size so painting one builds nothing.
 #[derive(Default)]
 struct Triangles {
     paths: Vec<(Tri, i32, i32, tiny_skia::Path)>,
 }
 
 impl Triangles {
-    /// Distinct sizes kept before the list starts over (a scale change).
     const KEEP: usize = 8;
 
-    /// A filled triangle in `c` filling `area`, a rectangle of whole
-    /// physical pixels.
     fn draw(&mut self, p: &mut crate::Painter<'_>, area: PxRect, dir: Tri, c: Rgba) {
         let (w, h) = (area.w(), area.h());
         let at = match self
@@ -573,23 +489,16 @@ fn edge_frame(p: &mut crate::Painter<'_>, look: &crate::Look, r: PxRect, bw: i32
     }
 }
 
-/// Which of the table's body faces a cell uses.
 fn face_index(numeric: bool, bold: bool) -> usize {
     usize::from(numeric) | usize::from(bold) << 1
 }
 
-/// Edge of the indicator triangle: odd, ~30 % of the row height.
 fn tri_px(row_h: f32, scale: f32) -> i32 {
     px(row_h * 0.3, scale).max(3) | 1
 }
 
-// ---------------------------------------------------------------------
-// The widget
-// ---------------------------------------------------------------------
-
-/// Wheel scroll in rows per detent.
 const ROWS_PER_DETENT: f32 = 3.0;
-/// Pointer slack around a column edge that grabs it (logical px).
+
 const EDGE_SLOP: f32 = 3.0;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -605,7 +514,6 @@ enum Grab {
     },
 }
 
-/// A virtualized, sortable, resizable table over a [`TableModel`].
 pub struct Table<M: TableModel> {
     model: M,
     columns: Vec<Column>,
@@ -626,12 +534,11 @@ pub struct Table<M: TableModel> {
     cursor_hint: usize,
     row_h: f32,
     geo: Geo,
-    /// Mean character advance of the body text: style key and logical px.
+
     advance: Option<(u64, f32)>,
-    /// What [`ColumnWidth::Auto`] columns were last sized for: style key
-    /// and row count.
+
     auto_key: Option<(u64, usize)>,
-    /// Body text as regular/bold, proportional/tabular (see [`face_index`]).
+
     faces: Faces<4>,
     triangles: Triangles,
     vbar: Option<(PxRect, Thumb)>,
@@ -640,15 +547,13 @@ pub struct Table<M: TableModel> {
     editing: Option<CellEdit>,
 }
 
-/// An in-place edit of one cell (rename): the editing model, the text it
-/// started from and the shaped text while visible.
 struct CellEdit {
     key: u64,
     col: usize,
     edit: crate::edit::TextEdit,
     original: String,
     layout: Option<TextLayout>,
-    /// Text origin of the last paint (logical), for clicks.
+
     origin: (f32, f32),
 }
 
@@ -685,15 +590,11 @@ impl<M: TableModel> Table<M> {
         }
     }
 
-    /// A menu the table opens itself at a row context request (right click,
-    /// Menu key, Shift+F10), after the row is selected; the chosen item
-    /// arrives as `Event::Command`. `Event::RowContext` is still emitted.
     pub fn with_context_menu(mut self, menu: Menu) -> Table<M> {
         self.context = Some(menu);
         self
     }
 
-    /// The context menu, to enable or disable items for the selection.
     pub fn context_menu_mut(&mut self) -> Option<&mut Menu> {
         self.context.as_mut()
     }
@@ -707,33 +608,26 @@ impl<M: TableModel> Table<M> {
         cx.open_popup(PopupSpec::at_point(x, y, WidgetPopup::boxed(panel)));
     }
 
-    /// Ctrl/Shift click, Shift+arrows and Ctrl+A select several rows.
     pub fn multi(mut self, yes: bool) -> Table<M> {
         self.multi = yes;
         self
     }
 
-    /// A plain click on a row activates it (a double click does nothing
-    /// more); Ctrl/Shift clicks only select, and Enter always activates.
     pub fn single_click(mut self, yes: bool) -> Table<M> {
         self.single_click = yes;
         self
     }
 
-    /// Rows the table asks for in its intrinsic height.
     pub fn visible_rows(mut self, n: usize) -> Table<M> {
         self.visible_rows = n.max(1);
         self
     }
 
-    /// Appearance of this table's headers only (the body follows
-    /// `Ui::set_look`).
     pub fn header_look(mut self, o: LookOverride) -> Table<M> {
         self.header_override = Some(o);
         self
     }
 
-    /// Initial sort indicator (the app has already sorted the data).
     pub fn with_sort(mut self, column: usize, dir: SortDir) -> Table<M> {
         self.sort = Some((column, dir));
         self
@@ -743,23 +637,16 @@ impl<M: TableModel> Table<M> {
         &self.model
     }
 
-    /// Change the data; call [`Table::refresh`] (or [`Table::rows_changed`])
-    /// afterwards. With `Ui::get_mut_quiet` only the rows you name are
-    /// repainted.
     pub fn model_mut(&mut self) -> &mut M {
         &mut self.model
     }
 
-    /// Run `f` on the model, then reconcile selection, cursor and scroll.
     pub fn update<R>(&mut self, f: impl FnOnce(&mut M) -> R) -> R {
         let r = f(&mut self.model);
         self.refresh();
         r
     }
 
-    /// The model changed (rows added, removed, re-sorted): drop selected
-    /// keys that no longer exist, keep the cursor on its key (or at its row
-    /// index when the key is gone) and clamp the scroll position. Returns whether the selection lost rows.
     pub fn refresh(&mut self) -> bool {
         self.reconcile(None)
     }
@@ -793,9 +680,6 @@ impl<M: TableModel> Table<M> {
         self.sel.len() != before
     }
 
-    /// Rows `range` changed in place (same keys): the part of the table to
-    /// repaint, for `Ui::damage_bounds`. Their text is looked up again by
-    /// content, so nothing needs forgetting.
     pub fn rows_changed(&self, range: Range<usize>) -> Option<Bounds> {
         let vis = self.window();
         let (a, b) = (range.start.max(vis.start), range.end.min(vis.end));
@@ -805,8 +689,6 @@ impl<M: TableModel> Table<M> {
         let (r0, r1) = (self.row_bounds(a)?, self.row_bounds(b - 1)?);
         Some(Bounds::new(r0.x0, r0.y0, r0.x1, r1.y1))
     }
-
-    // Columns -----------------------------------------------------------
 
     pub fn columns(&self) -> &[Column] {
         &self.columns
@@ -819,8 +701,6 @@ impl<M: TableModel> Table<M> {
         }
     }
 
-    /// Show or hide a column (at least one stays visible); true if it
-    /// changed.
     pub fn set_column_visible(&mut self, column: usize, visible: bool) -> bool {
         let others = self
             .columns
@@ -838,26 +718,20 @@ impl<M: TableModel> Table<M> {
         false
     }
 
-    // Sort --------------------------------------------------------------
-
     pub fn sort(&self) -> Option<(usize, SortDir)> {
         self.sort
     }
 
-    /// Set the sort indicator; true if it changed.
     pub fn set_sort(&mut self, s: Option<(usize, SortDir)>) -> bool {
         let changed = self.sort != s;
         self.sort = s;
         changed
     }
 
-    // Selection ---------------------------------------------------------
-
     pub fn selection(&self) -> &Selection {
         &self.sel
     }
 
-    /// Selected keys in row order of the current model.
     pub fn selected_keys(&self) -> Vec<u64> {
         let mut v: Vec<(usize, u64)> = self
             .sel
@@ -872,12 +746,10 @@ impl<M: TableModel> Table<M> {
         self.sel.cursor()
     }
 
-    /// Row of the cursor, if any.
     pub fn cursor_row(&self) -> Option<usize> {
         self.sel.cursor().and_then(|k| self.model.row_of_key(k))
     }
 
-    /// Select exactly these keys (unknown keys are ignored).
     pub fn select_keys(&mut self, keys: &[u64]) {
         self.sel.clear();
         for k in keys {
@@ -892,7 +764,6 @@ impl<M: TableModel> Table<M> {
         }
     }
 
-    /// Select one row and scroll it into view.
     pub fn select_row(&mut self, row: usize) {
         if row < self.model.len() {
             self.sel.set_single(self.model.key(row));
@@ -909,7 +780,6 @@ impl<M: TableModel> Table<M> {
         self.ensure_visible(row.min(self.model.len().saturating_sub(1)));
     }
 
-    /// Vertical scroll offset in logical px.
     pub fn scroll_y(&self) -> f64 {
         self.offset_y
     }
@@ -918,12 +788,9 @@ impl<M: TableModel> Table<M> {
         self.offset_y = y.clamp(0.0, self.max_y().max(0.0));
     }
 
-    /// First and last+1 visible row (as of the last layout).
     pub fn visible_window(&self) -> Range<usize> {
         self.window()
     }
-
-    // Geometry ----------------------------------------------------------
 
     fn content_w(&self) -> f32 {
         self.columns
@@ -970,7 +837,6 @@ impl<M: TableModel> Table<M> {
         self.offset_x = self.offset_x.clamp(0.0, self.max_x());
     }
 
-    /// Mean advance of one body character, measured from the font.
     fn char_advance(&mut self, cx: &mut MeasureCx<'_>, style: &TextStyle) -> f32 {
         let key = style.key();
         if let Some((k, a)) = self.advance
@@ -988,8 +854,6 @@ impl<M: TableModel> Table<M> {
         a
     }
 
-    /// Resolve the widths of columns the user has not sized: `Chars`,
-    /// `Auto` and the default from the font and density, and the minimums.
     fn resolve_widths(&mut self, cx: &mut MeasureCx<'_>, look: &crate::Look, avail: f32) {
         let m = cx.theme.metrics;
         let style = cx.theme.text_style(look).clone();
@@ -1019,7 +883,6 @@ impl<M: TableModel> Table<M> {
         self.share_remaining(avail);
     }
 
-    /// Width of column `col` for its title and its first rows' cells.
     fn auto_content(&self, cx: &mut MeasureCx<'_>, style: &TextStyle, col: usize, pad: f32) -> f32 {
         let title = self.columns.get(col).map_or("", |c| c.title.as_str());
         let mut w = cx.text.layout(title, style, None, cx.scale).width();
@@ -1030,8 +893,6 @@ impl<M: TableModel> Table<M> {
         w + pad
     }
 
-    /// Give the `Fr` columns the width the others leave in `avail`, by
-    /// weight, but never less than their minimum.
     fn share_remaining(&mut self, avail: f32) {
         let fr = |c: &Column| match c.spec {
             Some(ColumnWidth::Fr(w)) if !c.user_sized && c.visible => Some(w.max(0.0)),
@@ -1059,15 +920,12 @@ impl<M: TableModel> Table<M> {
         visible_rows(self.offset_y, self.view_h(), self.row_h, self.model.len())
     }
 
-    /// Logical y of the top edge of `row` (`row + 1` is its bottom edge, so
-    /// neighbours share the very same `f32` and snap onto one pixel line).
     fn row_edge(&self, row: usize) -> f32 {
         let first = (self.offset_y / f64::from(self.row_h)).floor().max(0.0) as usize;
         let frac = (self.offset_y - first as f64 * f64::from(self.row_h)) as f32;
         self.geo.body.y0 - frac + (row as f32 - first as f32) * self.row_h
     }
 
-    /// Logical box of a visible row, clipped to the viewport.
     fn row_bounds(&self, row: usize) -> Option<Bounds> {
         let w = self.window();
         if row < w.start || row >= w.end {
@@ -1099,8 +957,6 @@ impl<M: TableModel> Table<M> {
         }
     }
 
-    /// Visible columns with their left and right edge in window
-    /// coordinates (scrolled).
     fn col_spans(&self) -> impl Iterator<Item = (usize, &Column, f32, f32)> + '_ {
         spans(&self.columns, self.geo.body.x0 - self.offset_x)
     }
@@ -1118,7 +974,6 @@ impl<M: TableModel> Table<M> {
         y >= self.geo.header.y0 && y < self.geo.header.y1
     }
 
-    /// The resizable column whose right edge is under `x`.
     fn edge_at(&self, x: f32, y: f32) -> Option<usize> {
         if !self.in_header(y) || x < self.geo.header.x0 || x >= self.geo.body.x1 + EDGE_SLOP {
             return None;
@@ -1141,12 +996,9 @@ impl<M: TableModel> Table<M> {
         self.columns.iter().position(|c| c.visible)
     }
 
-    /// Indent step (and disclosure width) of a tree level.
     fn indent(&self) -> f32 {
         self.row_h * 0.75
     }
-
-    // Selection actions (shared by pointer and keyboard) ----------------
 
     fn anchor_row(&self) -> usize {
         self.sel
@@ -1164,10 +1016,6 @@ impl<M: TableModel> Table<M> {
         }
     }
 
-    /// Apply a selection gesture on `row`: plain = only it, Ctrl = toggle
-    /// (or with `move_only` just move the cursor), Shift = range from the
-    /// anchor (Ctrl+Shift adds). Local changes repaint only the rows
-    /// involved.
     fn pick(&mut self, cx: &mut Cx<'_>, row: usize, ctrl: bool, shift: bool, move_only: bool) {
         let n = self.model.len();
         if n == 0 {
@@ -1235,8 +1083,6 @@ impl<M: TableModel> Table<M> {
         self.open_context(cx, x, y, false);
     }
 
-    /// Row matching the typed prefix in the sort column (or the first
-    /// visible one), searching from the cursor and wrapping.
     fn type_ahead(&mut self, text: &str) -> Option<usize> {
         let n = self.model.len();
         if n == 0 {
@@ -1245,8 +1091,7 @@ impl<M: TableModel> Table<M> {
         self.typed.push_str(&text.to_lowercase());
         let col = self.type_column();
         let cur = self.cursor_row().unwrap_or(0);
-        // A first letter moves on from the current row; more letters
-        // refine from it.
+
         let start = if self.typed.chars().count() == 1 {
             cur + 1
         } else {
@@ -1268,9 +1113,6 @@ impl<M: TableModel> Table<M> {
         (ox, oy) != (self.offset_x, self.offset_y)
     }
 
-    /// Start editing cell `(key, column)` in place (Rename). False if the
-    /// row or a visible editable column is missing. Enter or focus-out
-    /// commits ([`Event::CellEdited`] when the text changed), Esc cancels.
     pub fn begin_edit(&mut self, key: u64, column: usize) -> bool {
         let Some(row) = self.model.row_of_key(key) else {
             return false;
@@ -1296,13 +1138,10 @@ impl<M: TableModel> Table<M> {
         true
     }
 
-    /// The cell being edited, if any.
     pub fn editing(&self) -> Option<(u64, usize)> {
         self.editing.as_ref().map(|e| (e.key, e.col))
     }
 
-    /// End an edit: `commit` reports a changed text as
-    /// [`Event::CellEdited`].
     fn end_edit(&mut self, cx: &mut Cx<'_>, commit: bool) {
         let Some(e) = self.editing.take() else { return };
         if commit && e.edit.text() != e.original {
@@ -1402,7 +1241,7 @@ impl<M: TableModel> Table<M> {
                     cx.repaint();
                     return Some(true);
                 }
-                // A click elsewhere commits, then acts as usual.
+
                 self.end_edit(cx, true);
                 None
             }
@@ -1420,7 +1259,6 @@ impl<M: TableModel> Table<M> {
         }
     }
 
-    /// Logical bounds of a visible cell.
     fn cell_bounds(&self, row: usize, col: usize) -> Option<Bounds> {
         let (_, _, x0, x1) = self.col_spans().find(|(c, ..)| *c == col)?;
         let (top, bot) = (self.row_edge(row), self.row_edge(row + 1));
@@ -1433,8 +1271,6 @@ impl<M: TableModel> Table<M> {
         .filter(|b| b.w() > 0.0 && b.h() > 0.0)
     }
 
-    /// Draw the edit box over its cell: the input look, the text, the
-    /// selection inverted and the caret.
     fn paint_edit(&mut self, cx: &mut PaintCx<'_, '_>) {
         let Some(row) = self
             .editing
@@ -1624,7 +1460,6 @@ impl<M: TableModel> Table<M> {
                     self.pick(cx, r, false, false, false);
                     self.typed = buf;
                 } else {
-                    // No match: keep the old prefix.
                     self.typed = typed;
                 }
                 true
@@ -1786,7 +1621,7 @@ impl<M: TableModel> Widget for Table<M> {
                     0.0
                 };
                 cx.painter.set_clip(cell_clip);
-                // The row's icon leads the first visible column.
+
                 if Some(ci) == first_col {
                     let thumb = self.model.thumbnail(i);
                     let name = self.model.icon(i);
@@ -1836,7 +1671,7 @@ impl<M: TableModel> Widget for Table<M> {
                     .frame(rp, cx.line(cx.theme.metrics.border), look.focus);
             }
         }
-        // Header, over the rows' strip.
+
         let head_px = snap(self.geo.header, s);
         let hvis = head_px.intersect(&area);
         if !hvis.is_empty() {
@@ -1900,7 +1735,7 @@ impl<M: TableModel> Widget for Table<M> {
         }
         cx.painter.set_clip(clip);
         self.paint_edit(cx);
-        // Scrollbars.
+
         self.vbar = None;
         self.hbar = None;
         let min = px(cx.theme.metrics.control_h / 2.0, s);
@@ -1990,7 +1825,7 @@ impl<M: TableModel> Widget for Table<M> {
                 } else {
                     *dx
                 };
-                // Without vertical overflow the wheel scrolls sideways.
+
                 let (h, v) = if self.max_y() <= 0.0 && h == 0.0 {
                     (v, 0.0)
                 } else {
@@ -2110,7 +1945,7 @@ impl<M: TableModel> Widget for Table<M> {
                 if *button != BUTTON_LEFT {
                     return false;
                 }
-                // Disclosure triangle of a tree row.
+
                 let lead = self
                     .col_spans()
                     .find(|(i, ..)| Some(*i) == self.first_visible_col())

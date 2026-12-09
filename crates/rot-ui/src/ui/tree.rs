@@ -1,24 +1,17 @@
-//! Nodes and the arena.
-
 use taffy::Cache;
 
 use super::*;
 
-/// What is stale on a node. Invariant: any bit set on a node sets
-/// [`Dirty::BELOW`] on every ancestor, so a pass from the root reaches
-/// exactly the dirty nodes; [`Dirty::LAYOUT`] also means the constraint
-/// caches of the node and all its ancestors are cleared.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Dirty(u8);
 
 impl Dirty {
-    /// The style (or chrome) must be rebuilt from the layout description.
     pub(super) const STYLE: Dirty = Dirty(1);
-    /// The intrinsic size may have changed: caches are cleared.
+
     pub(super) const LAYOUT: Dirty = Dirty(2);
-    /// Position or scroll only: boxes are placed again, nothing is measured.
+
     pub(super) const PLACE: Dirty = Dirty(4);
-    /// Some descendant carries a bit.
+
     pub(super) const BELOW: Dirty = Dirty(8);
 
     pub(super) fn has(self, d: Dirty) -> bool {
@@ -43,49 +36,41 @@ pub(super) struct Node {
     pub(super) widget: Box<dyn Widget>,
     pub(super) bounds: Bounds,
     pub(super) px: PxRect,
-    /// Effective clip from scrolling ancestors (physical).
+
     pub(super) clip: PxRect,
-    /// The engine's description of this node ([`crate::layout::style_of`]),
-    /// rebuilt when [`Dirty::STYLE`] is set.
+
     pub(super) style: taffy::Style,
-    /// Space and minimum the widget keeps for its own drawing.
+
     pub(super) chrome: Chrome,
-    /// Constraint cache: answers per (available space, known size).
+
     pub(super) cache: Cache,
-    /// Unrounded box relative to the parent, as the engine last set it.
+
     pub(super) local: taffy::Layout,
-    /// Padding above the content (layout padding plus chrome): where a
-    /// leaf's baseline starts below its box top.
+
     pub(super) pad_top: f32,
     pub(super) dirty: Dirty,
-    /// Takes part in layout: not hidden and on the shown page of its
-    /// parent. (Its ancestors' own flags are combined when placing, so a
-    /// page switch needs to restyle only the page roots.)
+
     pub(super) shown: bool,
-    /// Vertical scroll offset (`Arrange::Scroll`), as set by wheel, bar,
-    /// focus or the app; clamped to the content when placed.
+
     pub(super) scroll: f32,
-    /// The scroll offset the children were last placed with.
+
     pub(super) placed_scroll: f32,
-    /// Scrollable content height: viewport plus the reachable range.
+
     pub(super) content_h: f32,
     pub(super) tooltip: Option<String>,
-    /// Takes no input and paints muted (with its subtree).
+
     pub(super) disabled: bool,
-    /// Form field name ([`Ui::set_name`], dialog results).
+
     pub(super) name: Option<String>,
-    /// Takes no space and is not painted, hit, focused or exported.
+
     pub(super) hidden: bool,
-    /// MIME types dropped data may have, most wanted first
-    /// ([`Ui::accept_drops`]).
+
     pub(super) drops: Vec<String>,
-    /// Queued for the next incremental accessibility update
-    /// ([`Ui::mark_access`]).
+
     pub(super) access_dirty: bool,
-    /// Whether the last placement showed it: a change of this (a page
-    /// switch, hide, show) changes its parent's child list.
+
     pub(super) access_shown: bool,
-    /// Queued for [`Widget::changed`] ([`Ui::touch`]).
+
     pub(super) touched: bool,
 }
 
@@ -95,8 +80,6 @@ pub(super) struct Slot {
 }
 
 impl Ui {
-    // ── tree ────────────────────────────────────────────────────────────
-
     pub(super) fn insert_node(
         &mut self,
         parent: Option<WidgetId>,
@@ -171,8 +154,7 @@ impl Ui {
         if let Some(p) = parent {
             self.mark_access(p);
         }
-        // The new node needs a style, and its parent's cache, chrome and
-        // child rules (indexes shifted) are stale.
+
         self.mark(id, Dirty::STYLE);
         self.invalidate(id);
         if let Some(p) = parent {
@@ -201,13 +183,10 @@ impl Ui {
         self.root
     }
 
-    /// Add `w` as the last child of `parent`.
     pub fn add<W: Widget>(&mut self, parent: impl Into<WidgetId>, w: W, layout: Layout) -> Id<W> {
         Id::new(self.insert_node(Some(parent.into()), None, Box::new(w), layout))
     }
 
-    /// Add `w` as child number `index` of `parent` (the end when `index` is
-    /// past it): a page inserted at the position of its new tab.
     pub fn insert<W: Widget>(
         &mut self,
         parent: impl Into<WidgetId>,
@@ -218,7 +197,6 @@ impl Ui {
         Id::new(self.insert_node(Some(parent.into()), Some(index), Box::new(w), layout))
     }
 
-    /// Remove a node and its subtree.
     pub fn remove(&mut self, id: impl Into<WidgetId>) {
         let id = id.into();
         if id == self.root {
@@ -226,8 +204,7 @@ impl Ui {
         }
         let Some(n) = self.node(id) else { return };
         let (parent, px) = (n.parent, n.px);
-        // Focus inside the removed subtree moves to the nearest focusable
-        // neighbour (after it, else before it) instead of nowhere.
+
         let heir = self.focus.and_then(|f| {
             let mut sub = vec![id];
             let mut k = 0;
@@ -306,10 +283,6 @@ impl Ui {
         any.downcast_ref()
     }
 
-    /// Change a widget through `f`, which says what changed: `bool` for
-    /// widget setters (true: size and looks may have changed), or a
-    /// [`Change`] to repaint without re-measuring. Only a change costs
-    /// anything: periodic updates with equal values are free.
     pub fn update<W: Widget, C: Into<Change>>(
         &mut self,
         id: Id<W>,
@@ -333,8 +306,6 @@ impl Ui {
         true
     }
 
-    /// Mutable access; the node is always re-measured and repainted (use
-    /// [`Ui::update`] when the change may be a no-op).
     pub fn get_mut<W: Widget>(&mut self, id: Id<W>) -> Option<&mut W> {
         self.mark_access(id.id);
         self.touch(id.id);
@@ -347,8 +318,6 @@ impl Ui {
         any.downcast_mut()
     }
 
-    /// Mutable access that damages nothing and does not re-layout: for
-    /// partial updates followed by [`Ui::damage_bounds`].
     pub fn get_mut_quiet<W: Widget>(&mut self, id: Id<W>) -> Option<&mut W> {
         self.mark_access(id.id);
         self.touch(id.id);
@@ -370,7 +339,6 @@ impl Ui {
         }
     }
 
-    /// Per-instance appearance change (behaviour untouched).
     pub fn set_look(&mut self, id: impl Into<WidgetId>, o: LookOverride) {
         let id = id.into();
         if let Some(n) = self.node_mut(id) {
@@ -380,8 +348,6 @@ impl Ui {
         }
     }
 
-    /// Disable or enable a widget and its subtree: no input, out of the
-    /// focus chain, painted muted.
     pub fn set_disabled(&mut self, id: impl Into<WidgetId>, disabled: bool) {
         let id = id.into();
         let Some(n) = self.node_mut(id) else { return };
@@ -389,7 +355,7 @@ impl Ui {
             return;
         }
         n.disabled = disabled;
-        // Disabled is inherited: the whole subtree's export changes.
+
         self.mark_access_subtree(id);
         self.order_stale = true;
         self.damage_node(id);
@@ -401,8 +367,6 @@ impl Ui {
         }
     }
 
-    /// Hide or show a widget and its subtree: a hidden node takes no space
-    /// and is not painted, hit, focused or exported; its state is kept.
     pub fn set_hidden(&mut self, id: impl Into<WidgetId>, hidden: bool) {
         let id = id.into();
         if let Some(n) = self.node_mut(id)
@@ -413,13 +377,10 @@ impl Ui {
         }
     }
 
-    /// Takes part in layout: not hidden and on its parent's shown page
-    /// (the walk from the root decides about ancestors).
     pub(super) fn is_shown(&self, id: WidgetId) -> bool {
         self.node(id).is_some_and(|n| n.shown)
     }
 
-    /// Disabled itself or through an ancestor.
     pub fn is_disabled(&self, id: impl Into<WidgetId>) -> bool {
         let mut at = Some(id.into());
         while let Some(i) = at {
@@ -432,15 +393,12 @@ impl Ui {
         false
     }
 
-    /// Name a form widget: its [`Widget::form_value`] is reported under
-    /// `name` by [`Ui::form_values`] (and in dialog results).
     pub fn set_name(&mut self, id: impl Into<WidgetId>, name: impl Into<String>) {
         if let Some(n) = self.node_mut(id.into()) {
             n.name = Some(name.into());
         }
     }
 
-    /// The widget named `name`, if any.
     pub fn named(&self, name: &str) -> Option<WidgetId> {
         self.slots.iter().enumerate().find_map(|(i, s)| {
             let n = s.node.as_ref()?;
@@ -451,7 +409,6 @@ impl Ui {
         })
     }
 
-    /// Values of all named widgets, in tree order.
     pub fn form_values(&self) -> Vec<(String, crate::dialog::Value)> {
         let mut out = Vec::new();
         let mut stack = vec![self.root];
@@ -466,7 +423,6 @@ impl Ui {
         out
     }
 
-    /// Logical bounds of a node from the last layout.
     pub fn bounds(&self, id: impl Into<WidgetId>) -> Option<Bounds> {
         self.node(id.into()).map(|n| n.bounds)
     }

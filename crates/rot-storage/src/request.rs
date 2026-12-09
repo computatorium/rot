@@ -1,34 +1,30 @@
-//! What the user asked for: plain data, no references into a snapshot except
-//! stable identifiers (disk ids from [`crate::lsblk::Disk::stable_id`],
-//! PARTUUIDs, sector positions).
-
 use std::fs::File;
 use std::io::Read;
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-/// Default mount point of the target system.
 pub const DEFAULT_TARGET: &str = "/mnt";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum Mode {
-    /// New GPT on the whole disk.
-    Erase { disk: String },
-    /// Next to existing systems: in free space, or in space taken from the end
-    /// of an NTFS/ext4 partition that is shrunk first.
+    Erase {
+        disk: String,
+    },
+
     Alongside {
         disk: String,
         target: AlongsideTarget,
     },
-    /// Partitions prepared beforehand: the root partition (by PARTUUID) is
-    /// formatted; the ESP is chosen with [`EspChoice`].
-    Manual { root: String },
-    /// Apple Silicon: free space the Asahi installer left; APFS is never touched.
-    /// `region_start` is the first logical sector of the chosen free region
-    /// (as reported by [`crate::plan::apple_regions`]); `None` takes the largest.
-    AppleFree { region_start: Option<u64> },
+
+    Manual {
+        root: String,
+    },
+
+    AppleFree {
+        region_start: Option<u64>,
+    },
 }
 
 impl Mode {
@@ -45,17 +41,14 @@ impl Mode {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum AlongsideTarget {
-    /// The free region whose first aligned sector is `start` (as reported by
-    /// [`crate::alongside::spaces`]).
     Free { start: u64 },
-    /// Shrink this partition from its end.
+
     Shrink { partuuid: String },
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Filesystem {
-    /// With subvolumes @, @home, @log, @pkg, @snapshots.
     #[default]
     Btrfs,
     Ext4,
@@ -76,10 +69,10 @@ impl Filesystem {
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum Swap {
     None,
-    /// Compressed RAM swap; nothing on disk.
+
     #[default]
     Zram,
-    /// A swap file of this many bytes (a multiple of 1 MiB) on the root file system.
+
     File {
         bytes: u64,
     },
@@ -88,18 +81,18 @@ pub enum Swap {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum EspChoice {
-    /// Erase: create one. Alongside: the disk's only ESP. AppleFree: the ESP the
-    /// Asahi boot chain names. Manual: refused (choose explicitly).
     #[default]
     Auto,
-    /// Use this existing ESP without formatting it.
-    Reuse { partuuid: String },
-    /// Format this existing ESP (Manual mode only).
-    Format { partuuid: String },
+
+    Reuse {
+        partuuid: String,
+    },
+
+    Format {
+        partuuid: String,
+    },
 }
 
-/// Identifiers for everything Rot creates, chosen before planning so the plan
-/// is deterministic. Unused ones are ignored.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ids {
     pub disk_guid: String,
@@ -109,15 +102,14 @@ pub struct Ids {
     pub root_partuuid: String,
     pub luks_uuid: String,
     pub root_fs_uuid: String,
-    /// ext4 UUID of the separate /boot on legacy BIOS.
+
     pub boot_fs_uuid: String,
-    /// FAT volume ids, 8 hex digits (`mkfs.vfat -i`).
+
     pub esp_volid: String,
     pub boot_volid: String,
 }
 
 impl Ids {
-    /// Fresh random identifiers (reads /dev/urandom).
     pub fn generate() -> Result<Ids> {
         Ok(Ids {
             disk_guid: uuid_v4()?,
@@ -133,7 +125,6 @@ impl Ids {
         })
     }
 
-    /// Why these ids are unusable: malformed or not distinct.
     pub fn problem(&self) -> Option<String> {
         let uuids = [
             ("disk GUID", &self.disk_guid),
@@ -200,13 +191,11 @@ pub fn uuid_v4() -> Result<String> {
     ))
 }
 
-/// `mkfs.vfat -i` value, e.g. "1A2B3C4D".
 pub fn fat_volume_id() -> Result<String> {
     let b: [u8; 4] = random_bytes()?;
     Ok(b.iter().map(|x| format!("{x:02X}")).collect())
 }
 
-/// The UUID blkid shows for a FAT volume id: "1A2B3C4D" -> "1A2B-3C4D".
 pub fn fat_uuid(volid: &str) -> String {
     if volid.len() == 8 {
         format!("{}-{}", &volid[0..4], &volid[4..8])
@@ -224,26 +213,21 @@ pub fn is_uuid(s: &str) -> bool {
             .all(|(n, p)| p.len() == *n && p.chars().all(|c| c.is_ascii_hexdigit()))
 }
 
-/// Everything the user chose. Serialized into the plan so revalidation can
-/// recompute it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Request {
     pub mode: Mode,
-    /// Bytes Rot may use (Alongside: boot + root; AppleFree: root), a multiple
-    /// of 1 MiB. `None` takes the default for the chosen space. Must be `None`
-    /// for Erase and Manual.
+
     pub size: Option<u64>,
     pub filesystem: Filesystem,
     pub encrypt: bool,
     pub swap: Swap,
     pub esp: EspChoice,
-    /// Where the target system is mounted, default `/mnt`.
+
     pub target: String,
     pub ids: Ids,
 }
 
 impl Request {
-    /// A request with defaults: btrfs, no encryption, zram, automatic ESP, `/mnt`.
     pub fn new(mode: Mode, ids: Ids) -> Request {
         Request {
             mode,

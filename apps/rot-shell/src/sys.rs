@@ -1,10 +1,3 @@
-//! Backends of the bar modules, all shared with Rot Settings through
-//! rot-desktop: UPower and NetworkManager over D-Bus (signal-driven, on the
-//! shared system-bus connection, see `bus`) and PipeWire volume through
-//! `pactl subscribe` + `wpctl`. Everything waits on its event source and
-//! reports through rot-ui's `Waker`; a module hides while its backend is
-//! down and comes back by itself (recovery and logging in rot-desktop).
-
 use std::thread;
 
 pub use rot_desktop::audio::Vol;
@@ -21,7 +14,6 @@ use crate::tray::Tx;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NetState {
-    /// No NetworkManager: the module hides.
     Unavailable,
     Offline,
     Wired,
@@ -43,7 +35,6 @@ impl From<Option<nm::Primary>> for NetState {
 
 pub const PROGRAM: &str = "rot-shell";
 
-/// The battery module on the shared system-bus connection.
 pub async fn battery(conn: &Connection, tx: &Tx) -> Result<(), String> {
     upower::watch_battery(conn, PROGRAM, "battery module", |b| {
         tx.send(Msg::Battery(b))
@@ -51,7 +42,6 @@ pub async fn battery(conn: &Connection, tx: &Tx) -> Result<(), String> {
     .await
 }
 
-/// The network module on the shared system-bus connection.
 pub async fn network(conn: &Connection, tx: &Tx) -> Result<(), String> {
     nm::watch_primary(conn, PROGRAM, "network module", |p| {
         tx.send(Msg::Network(p.into()))
@@ -59,8 +49,6 @@ pub async fn network(conn: &Connection, tx: &Tx) -> Result<(), String> {
     .await
 }
 
-/// The default sink's volume, read off the UI thread; the module hides
-/// while it cannot be read and returns by itself.
 pub fn volume_reader(tx: Waker) -> Reader {
     let mut shown: Option<bool> = None;
     Reader::spawn(
@@ -82,7 +70,6 @@ pub fn volume_reader(tx: Waker) -> Reader {
     )
 }
 
-/// Keep `pactl subscribe` running; every relevant event re-reads.
 pub async fn pactl(vol: Reader) {
     audio::subscribe(
         PROGRAM,
@@ -93,7 +80,6 @@ pub async fn pactl(vol: Reader) {
     .await;
 }
 
-/// What a volume click or scroll runs (`wpctl` arguments).
 pub fn volume_args(action: VolumeAction, step: u8, max: u16) -> Vec<String> {
     match action {
         VolumeAction::ToggleMute => vec!["set-mute".into(), SINK.into(), "toggle".into()],
@@ -115,7 +101,6 @@ pub enum VolumeAction {
     Down,
 }
 
-/// Run `wpctl` with `args` off the UI thread, then re-read the volume.
 pub fn run_wpctl(args: Vec<String>, vol: Option<Reader>) {
     thread::spawn(move || {
         let Ok(cmd) = Cmd::tool("wpctl") else { return };
@@ -131,4 +116,3 @@ pub fn run_wpctl(args: Vec<String>, vol: Option<Reader>) {
         }
     });
 }
-

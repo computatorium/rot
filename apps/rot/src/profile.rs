@@ -1,5 +1,3 @@
-//! `rot profile`: capture, export, compare and apply portable profiles.
-
 use std::path::PathBuf;
 
 use anyhow::{Result, bail};
@@ -14,20 +12,23 @@ use crate::ui::transact;
 
 #[derive(Subcommand)]
 pub enum ProfileCmd {
-    /// Export this system's selections and Rot configuration to a directory.
     Export {
         dir: PathBuf,
-        /// Profile name.
+
         #[arg(long, default_value = "my-rot")]
         name: String,
-        /// Additional ~/.config subdirectories to include (e.g. foot, nvim).
+
         #[arg(long = "include", value_name = "DIR")]
         include: Vec<String>,
     },
-    /// Validate a profile and show what applying it would change.
-    Diff { dir: PathBuf },
-    /// Install what the profile selects (never removes packages) and copy its configuration.
-    Apply { dir: PathBuf },
+
+    Diff {
+        dir: PathBuf,
+    },
+
+    Apply {
+        dir: PathBuf,
+    },
 }
 
 fn current_desktop() -> Option<String> {
@@ -84,7 +85,7 @@ pub fn run(json: bool, yes: bool, cmd: ProfileCmd) -> Result<()> {
             let p = load_valid(&dir, &catalog)?;
             let d = diff(&p, &catalog)?;
             print_diff(&d);
-            // Check every file before anything is installed or written.
+
             let files = profile::config_files(&p, &dir)?;
             let home = rot_sys::fsutil::xdg_config_home()?;
             let src_root = dir.join("config");
@@ -183,8 +184,6 @@ fn print_diff(d: &profile::Diff) {
     }
 }
 
-/// Write `contents` to `dst`, first moving any existing file or link to the
-/// first unused `*.rot-bak[.N]` name.
 fn write_with_backup(contents: &[u8], dst: &std::path::Path) -> Result<()> {
     if std::fs::symlink_metadata(dst).is_ok() {
         let bak = (0..10_000u32)

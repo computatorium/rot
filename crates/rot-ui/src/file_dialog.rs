@@ -1,28 +1,3 @@
-//! The file dialog: open one or several files, save under a name, or pick a
-//! folder, in a window of the app's own toolkit (no portal).
-//!
-//! ```ignore
-//! let id = ui.open_file_dialog(
-//!     FileDialog::open().multiple(true).title("Add pictures")
-//!         .start(pictures).filter("Images", &["*.png", "*.jpg"]),
-//! );
-//! // Event::DialogClosed(id, r): r.is(OK) then r.paths()
-//! ```
-//!
-//! The window is a [`SplitPane`] of *places* (Home, the XDG user folders
-//! from `~/.config/user-dirs.dirs`, `/`, and mounted removable media under
-//! `/run/media` and `/media`) and the folder's [`Table`] (name, size,
-//! modified; folders first, sortable, type-ahead), with [`Breadcrumbs`] on
-//! top. Ctrl+L (or typing `/` or `~`) turns the breadcrumbs into a path
-//! field with Tab completion; Ctrl+H shows hidden files; Alt+Up goes to the
-//! parent folder and F5 reads the folder again. Saving asks before it
-//! replaces a file (the primary button turns into "Replace"); a name without
-//! an extension gets the one of a filter that has exactly one.
-//!
-//! The pure parts (places, listing, sorting, completion, path resolution,
-//! the decision on what the primary button does) are functions below and
-//! tested without a window.
-
 use crate::widget::{Constraint, MeasureCx, Measured};
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -44,15 +19,10 @@ use crate::widgets::{
     SplitPane, Table, TableModel, TextInput,
 };
 
-/// Button ids of the dialog's result (`r.is(FILE_OK)`).
 pub const FILE_CANCEL: u32 = 0;
 pub const FILE_OK: u32 = 1;
 
-/// Entries read from one folder, at most (a folder with more shows the
-/// first ones and says so).
 const MAX_ENTRIES: usize = 100_000;
-
-// ── the public spec ─────────────────────────────────────────────────────
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Mode {
@@ -61,8 +31,6 @@ pub(crate) enum Mode {
     Folder,
 }
 
-/// A named set of file name patterns (`*.png`, `*.tar.*`; case-insensitive,
-/// `*` and `?`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Filter {
     pub name: String,
@@ -76,12 +44,11 @@ impl Filter {
             patterns: patterns.iter().map(|p| (*p).to_string()).collect(),
         }
     }
-    /// Whether `name` is shown under this filter (no patterns: everything).
+
     pub fn matches(&self, name: &str) -> bool {
         self.patterns.is_empty() || self.patterns.iter().any(|p| glob_match(p, name))
     }
-    /// The extension to add to a name without one: the filter's single
-    /// `*.ext` pattern.
+
     pub fn default_extension(&self) -> Option<&str> {
         match self.patterns.as_slice() {
             [p] => p
@@ -99,7 +66,6 @@ impl Filter {
     }
 }
 
-/// `*` (any run) and `?` (any one character), case-insensitive.
 pub fn glob_match(pattern: &str, name: &str) -> bool {
     fn go(p: &[char], n: &[char]) -> bool {
         match p.split_first() {
@@ -114,7 +80,6 @@ pub fn glob_match(pattern: &str, name: &str) -> bool {
     go(&p, &n)
 }
 
-/// What to ask the user for; open it with [`Ui::open_file_dialog`].
 #[derive(Clone, Debug)]
 pub struct FileDialog {
     mode: Mode,
@@ -125,15 +90,14 @@ pub struct FileDialog {
 }
 
 impl FileDialog {
-    /// Choose an existing file.
     pub fn open() -> FileDialog {
         FileDialog::new(Mode::Open { multiple: false }, String::new())
     }
-    /// Choose where to save, starting from `suggested_name`.
+
     pub fn save(suggested_name: impl Into<String>) -> FileDialog {
         FileDialog::new(Mode::Save, suggested_name.into())
     }
-    /// Choose a folder.
+
     pub fn folder() -> FileDialog {
         FileDialog::new(Mode::Folder, String::new())
     }
@@ -146,7 +110,7 @@ impl FileDialog {
             filters: Vec::new(),
         }
     }
-    /// Allow several files (open mode only).
+
     pub fn multiple(mut self, yes: bool) -> FileDialog {
         if let Mode::Open { multiple } = &mut self.mode {
             *multiple = yes;
@@ -157,20 +121,17 @@ impl FileDialog {
         self.title = Some(t.into());
         self
     }
-    /// The folder to start in (default: the process's working directory,
-    /// else the home folder).
+
     pub fn start(mut self, dir: impl Into<PathBuf>) -> FileDialog {
         self.start = Some(dir.into());
         self
     }
-    /// Add a filter; the first one is active at the start. Without any, all
-    /// files show.
+
     pub fn filter(mut self, name: impl Into<String>, patterns: &[&str]) -> FileDialog {
         self.filters.push(Filter::new(name, patterns));
         self
     }
 
-    /// The dialog window description.
     fn into_spec(self) -> DialogSpec {
         let (title, ok) = match self.mode {
             Mode::Open { multiple: false } => ("Open File", "Open"),
@@ -188,16 +149,11 @@ impl FileDialog {
 }
 
 impl Ui {
-    /// Open a file dialog; the answer is [`Event::DialogClosed`] with
-    /// [`FILE_OK`] and `r.paths()`, or [`FILE_CANCEL`].
     pub fn open_file_dialog(&mut self, spec: FileDialog) -> DialogId {
         self.open_dialog(spec.into_spec())
     }
 }
 
-// ── places ──────────────────────────────────────────────────────────────
-
-/// A shortcut in the dialog's sidebar.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Place {
     pub name: String,
@@ -205,8 +161,6 @@ pub struct Place {
     pub path: PathBuf,
 }
 
-/// `XDG_*_DIR="$HOME/x"` lines of `user-dirs.dirs`: (key without the
-/// `XDG_` / `_DIR`, absolute path).
 pub fn parse_user_dirs(text: &str, home: &Path) -> Vec<(String, PathBuf)> {
     text.lines()
         .filter_map(|l| {
@@ -225,8 +179,6 @@ pub fn parse_user_dirs(text: &str, home: &Path) -> Vec<(String, PathBuf)> {
         .collect()
 }
 
-/// The sidebar: Home, the user folders that exist, the file system and
-/// each mounted medium in `media`.
 pub fn places(home: &Path, user_dirs: &[(String, PathBuf)], media: &[PathBuf]) -> Vec<Place> {
     let mut v = vec![Place {
         name: "Home".into(),
@@ -271,8 +223,6 @@ pub fn places(home: &Path, user_dirs: &[(String, PathBuf)], media: &[PathBuf]) -
     v
 }
 
-/// Mounted removable media: the folders under `/run/media/$USER` and
-/// `/media/$USER`.
 fn media_mounts() -> Vec<PathBuf> {
     let Some(user) = std::env::var_os("USER").or_else(|| std::env::var_os("LOGNAME")) else {
         return Vec::new();
@@ -304,31 +254,25 @@ fn system_places(home: &Path) -> Vec<Place> {
     places(home, &parse_user_dirs(&text, home), &media_mounts())
 }
 
-// ── listing ─────────────────────────────────────────────────────────────
-
-/// One row of the folder table.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileEntry {
-    /// Stable for the life of one listing.
     pub id: u64,
     pub name: String,
     pub dir: bool,
     pub size: u64,
-    /// Seconds since the epoch (0 when unknown).
+
     pub modified: i64,
 }
 
-/// What a listing shows.
 #[derive(Clone, Copy)]
 pub struct ListOpts<'a> {
     pub hidden: bool,
-    /// Files are shown only if they match (folders always are).
+
     pub filter: Option<&'a Filter>,
-    /// Folder mode: no files at all.
+
     pub dirs_only: bool,
 }
 
-/// The entries of `dir` per `opts`, plus whether more were left out.
 pub fn read_entries(dir: &Path, opts: ListOpts<'_>) -> std::io::Result<(Vec<FileEntry>, bool)> {
     let mut out = Vec::new();
     let mut truncated = false;
@@ -342,7 +286,7 @@ pub fn read_entries(dir: &Path, opts: ListOpts<'_>) -> std::io::Result<(Vec<File
         if !opts.hidden && name.starts_with('.') {
             continue;
         }
-        // Follow links; a broken link is listed as a file.
+
         let md = e
             .metadata()
             .or_else(|_| std::fs::symlink_metadata(e.path()));
@@ -373,8 +317,6 @@ pub fn read_entries(dir: &Path, opts: ListOpts<'_>) -> std::io::Result<(Vec<File
     Ok((out, truncated))
 }
 
-/// Folders first, then by `column` (0 name, 1 size, 2 modified), ties by
-/// name; `dir` flips the order within each group.
 pub fn sort_entries(v: &mut [FileEntry], column: usize, dir: SortDir) {
     let by_name = |a: &FileEntry, b: &FileEntry| {
         a.name
@@ -394,11 +336,9 @@ pub fn sort_entries(v: &mut [FileEntry], column: usize, dir: SortDir) {
     });
 }
 
-/// The folder table's data. The size and date texts are formatted when the
-/// listing arrives, so painting a row borrows them and allocates nothing.
 pub struct FileModel {
     entries: Vec<FileEntry>,
-    /// Size and modified-time text of `entries`, same order.
+
     texts: Vec<(String, String)>,
     index: HashMap<u64, usize>,
 }
@@ -415,7 +355,7 @@ impl FileModel {
         self.entries = entries;
         self.reindex();
     }
-    /// Rebuild the key index and the cell texts after `entries` changed.
+
     fn reindex(&mut self) {
         self.index = self
             .entries
@@ -472,9 +412,6 @@ impl TableModel for FileModel {
     }
 }
 
-// ── paths ───────────────────────────────────────────────────────────────
-
-/// `path` without `.` and `..` components (looked at, not followed).
 pub fn normalize(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for c in path.components() {
@@ -494,8 +431,6 @@ pub fn normalize(path: &Path) -> PathBuf {
     out
 }
 
-/// What the user typed in the path field: `~`, `~/x`, absolute or relative
-/// to `cwd`.
 pub fn resolve(text: &str, cwd: &Path, home: &Path) -> PathBuf {
     let t = text.trim();
     let p = if t == "~" {
@@ -510,7 +445,6 @@ pub fn resolve(text: &str, cwd: &Path, home: &Path) -> PathBuf {
     normalize(&p)
 }
 
-/// Breadcrumb labels of an absolute path: `/` then each component.
 pub fn segments(path: &Path) -> Vec<String> {
     let mut v = vec!["/".to_string()];
     v.extend(path.components().filter_map(|c| match c {
@@ -520,7 +454,6 @@ pub fn segments(path: &Path) -> Vec<String> {
     v
 }
 
-/// The folder shown by segment `i` of [`segments`] of `path`.
 pub fn path_of_segment(path: &Path, i: usize) -> PathBuf {
     let mut p = PathBuf::from("/");
     p.extend(
@@ -534,17 +467,13 @@ pub fn path_of_segment(path: &Path, i: usize) -> PathBuf {
     p
 }
 
-/// The result of completing the path field.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Completion {
-    /// The text to show now.
     pub text: String,
-    /// Every name that matched the typed prefix (folders end in `/`).
+
     pub candidates: Vec<String>,
 }
 
-/// Complete the last component of `text`: the longest prefix shared by every
-/// entry that starts with it (a single folder gets its `/`).
 pub fn complete(text: &str, cwd: &Path, home: &Path, dirs_only: bool) -> Completion {
     let (head, prefix) = match text.rfind('/') {
         Some(i) => (&text[..=i], &text[i + 1..]),
@@ -596,24 +525,17 @@ pub fn complete(text: &str, cwd: &Path, home: &Path, dirs_only: bool) -> Complet
     }
 }
 
-// ── what the primary button does ────────────────────────────────────────
-
-/// How a dialog ends when the primary button is pressed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Verdict {
-    /// Done with these paths.
     Accept(Vec<PathBuf>),
-    /// Show this folder instead.
+
     Enter(PathBuf),
-    /// The file exists: ask before replacing it (the path to replace).
+
     Confirm(PathBuf),
-    /// Cannot be used: say why.
+
     Refuse(String),
 }
 
-/// What pressing the primary button means for the selection (`picked`:
-/// names and folder-ness of the selected rows) and, when saving, the name
-/// field. `confirmed` is the file the user already agreed to replace.
 pub(crate) fn decide(
     mode: Mode,
     cwd: &Path,
@@ -676,11 +598,8 @@ pub(crate) fn decide(
     }
 }
 
-// ── the path field ──────────────────────────────────────────────────────
-
 const CMD_COMPLETE: &str = "file_dialog.complete";
 
-/// A [`TextInput`] that also takes Tab, to complete the path.
 struct PathField(TextInput);
 
 impl Widget for PathField {
@@ -723,8 +642,6 @@ impl Widget for PathField {
         a
     }
 }
-
-// ── the dialog's logic ──────────────────────────────────────────────────
 
 struct Ids {
     crumbs: Id<Breadcrumbs>,
@@ -783,7 +700,6 @@ impl FileLogic {
         self.filters.get(self.filter)
     }
 
-    /// Read `dir` into the table and make it the current folder.
     fn go(&mut self, ui: &mut Ui, dir: PathBuf) {
         let opts = ListOpts {
             hidden: self.show_hidden,
@@ -867,7 +783,6 @@ impl FileLogic {
         )
     }
 
-    /// Button label and whether it may be pressed.
     fn refresh(&mut self, ui: &mut Ui) {
         let Some(p) = self.primary else { return };
         let (label, enabled) = match self.mode {
@@ -923,7 +838,6 @@ impl FileLogic {
         }
         match (self.mode, p.exists(), p.parent()) {
             (Mode::Open { .. }, true, Some(dir)) => {
-                // Show the folder with the file selected; Enter again opens.
                 let name = p.file_name().map(|n| n.to_string_lossy().into_owned());
                 self.go(ui, dir.to_path_buf());
                 if let (Some(n), Some(ids)) = (name, &self.ids) {
@@ -1177,8 +1091,6 @@ impl DialogLogic for FileLogic {
                         LogicOut::Handled
                     }
                     Some(e) if self.mode != Mode::Folder => {
-                        // The activated row is the selection the primary
-                        // button then acts on.
                         if let Some(ids) = &self.ids
                             && let Some(t) = ui.get_mut_quiet(ids.table)
                             && let Some(r) = t.model().row_of_key(*key)
@@ -1236,8 +1148,7 @@ impl DialogLogic for FileLogic {
                 LogicOut::Handled
             }
             Event::Key(k) => self.key(ui, k),
-            // Enter on the table acts as the primary button; the standard
-            // handling does that for a Key event it is offered.
+
             _ => LogicOut::Pass,
         }
     }
@@ -1276,4 +1187,3 @@ impl DialogLogic for FileLogic {
 fn ids_name(l: &FileLogic) -> Option<Id<TextInput>> {
     l.ids.as_ref().and_then(|i| i.name)
 }
-

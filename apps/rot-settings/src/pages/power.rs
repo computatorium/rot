@@ -1,7 +1,3 @@
-//! Power: power profile (power-profiles-daemon), battery summary (UPower)
-//! and rot-wm's idle handling (`idle.*` of wm.toml, validated by rot-wm:
-//! the screen may not go off before the lock).
-
 use crate::backends::power::{Battery, Profiles, battery_text, profile_label};
 use crate::live::{Feed, Op};
 use crate::model::{Control, Group, Item, Kind, Page, Setting};
@@ -90,4 +86,3 @@ pub fn page(profiles: &Feed<Profiles>, battery: &Option<Battery>) -> Page {
         ],
     }
 }
-

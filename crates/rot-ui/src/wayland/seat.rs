@@ -1,5 +1,3 @@
-//! Seat: keyboard, pointer, cursor shape and key mapping.
-
 use std::time::Instant;
 
 use sctk::reexports::client::protocol::{wl_keyboard, wl_pointer, wl_seat, wl_surface};
@@ -19,8 +17,6 @@ use super::protocols::Proto;
 use super::win::Kind;
 
 impl State {
-    /// Window that gets keys: the topmost grabbing popup, else the one with
-    /// keyboard focus, else the main window.
     pub(super) fn key_target(&self) -> Option<usize> {
         self.wins
             .iter()
@@ -81,7 +77,6 @@ impl State {
         };
         match &mut w.kind {
             Kind::Surface(_) => {
-                // A modal dialog owns the keyboard.
                 if modal {
                     return;
                 }
@@ -335,7 +330,7 @@ impl PointerHandler for State {
             else {
                 continue;
             };
-            // A modal dialog blocks the window under it.
+
             let blocked = surface_kind && self.modal_open();
             let (x, y) = (e.position.0 as f32, e.position.1 as f32);
             let Some(win) = self.wins.get_mut(i) else {

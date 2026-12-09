@@ -1,10 +1,7 @@
-//! The time zones a place can be: every IANA zone in
-//! `/usr/share/zoneinfo/tzdata.zi`, with city names from `zone1970.tab`.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 const ZONEINFO: &str = "/usr/share/zoneinfo";
-/// The areas of the tz database that name places (the rest is legacy).
+
 const AREAS: [&str; 10] = [
     "Africa",
     "America",
@@ -20,15 +17,14 @@ const AREAS: [&str; 10] = [
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Zone {
-    /// `America/Argentina/Buenos_Aires`
     pub name: String,
-    /// `Buenos Aires`
+
     pub city: String,
-    /// `America/Argentina`
+
     pub area: String,
-    /// What `zone1970.tab` says about it (`Mountain (most areas)`), or "".
+
     pub note: String,
-    /// Lowercase text a search matches against.
+
     haystack: String,
 }
 
@@ -46,7 +42,6 @@ impl Zone {
         }
     }
 
-    /// Every word of `needle` occurs in the name, city or note.
     pub fn matches(&self, needle: &str) -> bool {
         needle
             .to_lowercase()
@@ -55,8 +50,6 @@ impl Zone {
     }
 }
 
-/// The zone names of a `tzdata.zi` (`Z name …` zones and `L target name`
-/// links) that name a place, plus `UTC`.
 fn names(zi: &str) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     out.insert("UTC".to_owned());
@@ -77,7 +70,6 @@ fn names(zi: &str) -> BTreeSet<String> {
     out
 }
 
-/// Zone name → comment of `zone1970.tab` (`CC<TAB>coordinates<TAB>TZ<TAB>comment`).
 fn notes(tab: &str) -> BTreeMap<String, String> {
     tab.lines()
         .filter(|l| !l.starts_with('#'))
@@ -89,7 +81,6 @@ fn notes(tab: &str) -> BTreeMap<String, String> {
         .collect()
 }
 
-/// The zones of the two files' texts, sorted by name.
 pub fn parse(zi: &str, tab: &str) -> Vec<Zone> {
     let notes = notes(tab);
     names(zi)
@@ -98,7 +89,6 @@ pub fn parse(zi: &str, tab: &str) -> Vec<Zone> {
         .collect()
 }
 
-/// The zones of this system (empty without tzdata).
 pub fn load() -> Vec<Zone> {
     let read = |f: &str| {
         rot_sys::fsutil::read_capped(std::path::Path::new(&format!("{ZONEINFO}/{f}")), 1 << 20)
@@ -107,7 +97,6 @@ pub fn load() -> Vec<Zone> {
     parse(&read("tzdata.zi"), &read("zone1970.tab"))
 }
 
-/// Indices into `zones` matching `needle` (all of them for an empty one).
 pub fn filter(zones: &[Zone], needle: &str) -> Vec<usize> {
     zones
         .iter()
@@ -117,8 +106,6 @@ pub fn filter(zones: &[Zone], needle: &str) -> Vec<usize> {
         .collect()
 }
 
-/// The place name for a zone not in the list (a hand-edited state file).
 pub fn city_of(name: &str) -> String {
     Zone::new(name, "").city
 }
-

@@ -1,29 +1,21 @@
-//! Floating-window placement, clamping and edge snapping.
-
 use crate::geom::{Point, Rect};
 
-/// Cascade step, logical px.
 const CASCADE_STEP: f64 = 32.0;
 
-/// Where a new floating window goes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Position {
-    /// Centred in the area.
     #[default]
     Center,
-    /// Centred on the pointer, kept inside the area.
+
     UnderPointer,
-    /// Offset diagonally from the top-left by the number of existing windows.
+
     Cascade,
-    /// First spot (reading order) overlapping no existing window, else cascade.
+
     Smart,
 }
 
-/// Place a `size` window in `area` given the `existing` floating windows
-/// there. `pointer` is used by [`Position::UnderPointer`] (centre if `None`).
-/// The size is clamped to the area.
 pub fn place(
     pos: Position,
     size: (f64, f64),
@@ -74,8 +66,6 @@ pub fn place(
     }
 }
 
-/// Move `r` so at least `min_visible` logical px of it (or all of it, if
-/// smaller) overlap `area` on each axis. Size is unchanged.
 pub fn clamp_visible(r: Rect, area: Rect, min_visible: f64) -> Rect {
     let axis = |pos: f64, len: f64, lo: f64, hi: f64| {
         let keep = min_visible.min(len).min(hi - lo).max(0.0);
@@ -89,10 +79,6 @@ pub fn clamp_visible(r: Rect, area: Rect, min_visible: f64) -> Rect {
     )
 }
 
-/// Snap a moving floating rect to nearby edges: on each axis independently,
-/// the rect's near or far edge jumps to the closest edge of any `targets`
-/// rect (pass the output area and other windows) within `threshold`.
-/// Moves only; never resizes.
 pub fn snap_floating(r: Rect, targets: &[Rect], threshold: f64) -> Rect {
     let best = |lo: f64, hi: f64, edges: &mut dyn Iterator<Item = f64>| {
         let mut d: Option<f64> = None;

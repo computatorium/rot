@@ -1,5 +1,3 @@
-//! Behaviour: keyboard, pointer, wheel, clipboard and IME.
-
 use rot_text::{Motion, TextSystem};
 
 use super::{Drag, Reveal, TextArea};
@@ -8,9 +6,8 @@ use crate::widget::{
     BUTTON_LEFT, BUTTON_MIDDLE, Cx, EditCmd, Event, ImeState, Input, Key, KeyPress, Request,
 };
 
-/// Wheel scroll in rows per detent.
 const ROWS_PER_DETENT: f32 = 3.0;
-/// The largest selection offered as the primary selection.
+
 const PRIMARY_LIMIT: usize = 4 << 20;
 
 impl TextArea {
@@ -26,7 +23,6 @@ impl TextArea {
         used
     }
 
-    /// Tell the application and the platform what an input did.
     fn settle(&mut self, cx: &mut Cx<'_>, changed: bool) {
         self.sync();
         if changed {
@@ -149,8 +145,6 @@ impl TextArea {
         self.cache.remove(&line);
     }
 
-    // ── keyboard ────────────────────────────────────────────────────────
-
     fn command(&mut self, cx: &mut Cx<'_>, c: EditCmd) -> bool {
         match c {
             EditCmd::Copy => {
@@ -256,7 +250,6 @@ impl TextArea {
         true
     }
 
-    /// Put the caret at `b`; keep the anchor when `extend`.
     pub(crate) fn move_to(&mut self, b: usize, extend: bool) {
         self.caret = self.doc.borrow().core.buf.floor(b);
         if !extend {
@@ -267,14 +260,12 @@ impl TextArea {
         self.reveal = Some(Reveal::Caret);
     }
 
-    /// Move `delta` visual rows, keeping the horizontal position.
     fn vertical(&mut self, ts: &mut TextSystem, delta: isize, extend: bool) {
         let (to, goal) = self.vertical_target(ts, delta);
         self.move_to(to, extend);
         self.goal_x = Some(goal);
     }
 
-    /// The offset `delta` rows from the caret and the x it aims for.
     fn vertical_target(&mut self, ts: &mut TextSystem, delta: isize) -> (usize, f32) {
         let lh = self.lh();
         let (mut line, rel) = self.line_rel(self.caret);
@@ -316,15 +307,12 @@ impl TextArea {
         (ls + e.tabs.to_src(disp).min(le - ls), goal)
     }
 
-    /// `(line, offset inside the line)` of byte `b`.
     fn line_rel(&self, b: usize) -> (usize, usize) {
         let d = self.doc.borrow();
         let l = d.core.buf.line_of(b);
         (l, b.saturating_sub(d.core.buf.line_start(l)))
     }
 
-    /// Home/End target: the edge of the visual row; Home on the first row
-    /// toggles between the first non-blank and the line start.
     fn row_edge(&mut self, ts: &mut TextSystem, home: bool) -> usize {
         let (line, rel) = self.line_rel(self.caret);
         self.ensure(ts, line);
@@ -361,9 +349,6 @@ impl TextArea {
         }
     }
 
-    // ── pointer ─────────────────────────────────────────────────────────
-
-    /// Byte offset under a window point (clamped to the view).
     pub(crate) fn hit(&mut self, ts: &mut TextSystem, x: f32, y: f32) -> usize {
         let lh = self.lh();
         let n = self.line_count();
@@ -486,7 +471,6 @@ impl TextArea {
                 true
             }
             Drag::Text => {
-                // Dragging past an edge scrolls toward it.
                 let lh = self.lh();
                 let (top, bottom) = (self.g.view_top, self.g.view_top + self.g.view_h);
                 if y < top {
@@ -521,7 +505,6 @@ impl TextArea {
         (self.max_w_seen - self.g.view_w).max(0.0)
     }
 
-    /// Surrounding text for the input method: the caret's line.
     pub(crate) fn ime_state(&self) -> Option<ImeState> {
         if self.opts.read_only {
             return None;

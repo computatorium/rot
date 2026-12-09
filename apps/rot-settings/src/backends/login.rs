@@ -1,22 +1,3 @@
-//! Login: greetd with tuigreet, as the installer writes
-//! `/etc/greetd/config.toml`:
-//!
-//! ```toml
-//! [terminal]
-//! vt = 1
-//! [default_session]
-//! command = "tuigreet --time --remember --remember-user-session --asterisks --cmd sway"
-//! user = "greeter"
-//! ```
-//!
-//! The command line is parsed into a small model (default session and four
-//! switches; every other option is kept as it was), changed, rendered and
-//! validated. Writing needs root: the candidate goes to a private temporary
-//! directory and `pkexec install -m 644` copies it over (argument vector,
-//! no shell). Without `pkexec` the page shows the exact command and the
-//! candidate stays on disk. Automatic login (`[initial_session]`) is never
-//! offered or added.
-
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
@@ -33,16 +14,14 @@ pub const SESSION_DIRS: [&str; 2] = ["/usr/share/wayland-sessions", "/usr/share/
 const HEADER: &str = "# greetd. Written by Rot Settings (Login). The greeter runs as the \
 unprivileged `greeter` user.\n";
 
-/// The switches of the greeter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Flag {
-    /// `--time`
     Time,
-    /// `--remember`: the last user name.
+
     Remember,
-    /// `--remember-user-session`: each user's last session.
+
     RememberSession,
-    /// `--asterisks`
+
     Asterisks,
 }
 
@@ -63,16 +42,15 @@ impl Flag {
     ];
 }
 
-/// The tuigreet command line.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Greeter {
     pub time: bool,
     pub remember: bool,
     pub remember_session: bool,
     pub asterisks: bool,
-    /// `--cmd`: what runs after login.
+
     pub cmd: Option<String>,
-    /// Every other argument, in order.
+
     pub rest: Vec<String>,
 }
 
@@ -94,7 +72,6 @@ impl Greeter {
         }
     }
 
-    /// `tuigreet …` → the model; an error when it is another greeter.
     pub fn parse(command: &str) -> Result<Greeter, String> {
         let words = split_words(command)?;
         let program = words.first().map_or("", |w| {
@@ -129,7 +106,6 @@ impl Greeter {
         Ok(g)
     }
 
-    /// The command line for greetd.
     pub fn render(&self) -> String {
         let mut w = vec!["tuigreet".to_string()];
         for f in Flag::ALL {
@@ -146,9 +122,6 @@ impl Greeter {
     }
 }
 
-/// Split like a POSIX shell without expansions: whitespace separates,
-/// single quotes keep everything, double quotes keep everything but `\"`
-/// and `\\`, a backslash escapes the next character.
 pub fn split_words(s: &str) -> Result<Vec<String>, String> {
     let (mut out, mut cur, mut have) = (Vec::new(), String::new(), false);
     let mut cs = s.chars();
@@ -207,17 +180,14 @@ pub fn split_words(s: &str) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// A session of the display manager lists.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Session {
     pub name: String,
-    /// What `--cmd` takes: the `Exec` line; X11 sessions run through
-    /// tuigreet's own default wrapper.
+
     pub command: String,
     pub x11: bool,
 }
 
-/// Name and Exec of a `.desktop` session file; none when hidden.
 pub fn parse_session(text: &str, x11: bool) -> Option<Session> {
     let (mut name, mut exec, mut hidden, mut inside) = (None, None, false, false);
     for l in text.lines().map(str::trim) {
@@ -248,7 +218,6 @@ pub fn parse_session(text: &str, x11: bool) -> Option<Session> {
     })
 }
 
-/// The sessions of every directory (Wayland first), by name.
 pub fn read_sessions(dirs: &[PathBuf]) -> Vec<Session> {
     let mut out = Vec::new();
     for dir in dirs {
@@ -277,8 +246,7 @@ pub fn read_sessions(dirs: &[PathBuf]) -> Vec<Session> {
 pub struct LoginState {
     pub greeter: Greeter,
     pub sessions: Vec<Session>,
-    /// The file has an `[initial_session]` (automatic login), which
-    /// Settings neither offers nor touches.
+
     pub autologin: bool,
 }
 
@@ -300,7 +268,6 @@ pub fn parse_state(text: &str, sessions: Vec<Session>) -> Result<LoginState, Str
     })
 }
 
-/// Reads the file (blocks briefly; worker thread).
 pub fn read_state(path: &Path, dirs: &[PathBuf]) -> Result<LoginState, String> {
     let text = rot_sys::fsutil::read_opt(path)
         .map_err(|e| format!("{}: {e:#}", path.display()))?
@@ -313,9 +280,6 @@ pub fn read_state(path: &Path, dirs: &[PathBuf]) -> Result<LoginState, String> {
     parse_state(&text, read_sessions(dirs))
 }
 
-/// The checks a candidate passes before it may replace the file: TOML, the
-/// keys greetd needs, a tuigreet command, and no automatic login that the
-/// old file did not have.
 pub fn validate(text: &str, old: Option<&str>) -> Result<(), String> {
     let t: Table = toml::from_str(text).map_err(|e| format!("not valid TOML: {}", e.message()))?;
     let ds = t
@@ -358,7 +322,6 @@ pub fn validate(text: &str, old: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
-/// The file after `op`: the old text with the greeter command changed.
 pub fn apply(text: &str, op: &Op) -> Result<String, String> {
     let mut t: Table = toml::from_str(text).map_err(|e| format!("{CONFIG}: {}", e.message()))?;
     let mut g = Greeter::parse(command_of(&t).ok_or("no default_session command")?)?;
@@ -382,15 +345,11 @@ pub fn apply(text: &str, op: &Op) -> Result<String, String> {
     Ok(out)
 }
 
-/// Why installing failed; `keep` leaves the candidate on disk for the
-/// command the message shows.
 pub struct Fail {
     pub keep: bool,
     pub msg: String,
 }
 
-/// A private directory (mode 0700, created exclusively) with the candidate
-/// in it (mode 0600).
 fn stage(text: &str) -> Result<(PathBuf, PathBuf), String> {
     use std::sync::atomic::{AtomicU32, Ordering};
     static N: AtomicU32 = AtomicU32::new(0);
@@ -420,7 +379,6 @@ fn stage(text: &str) -> Result<(PathBuf, PathBuf), String> {
     }
 }
 
-/// `pkexec install -m 644 <candidate> <dest>`.
 pub fn pkexec_install(candidate: &Path, dest: &Path) -> Result<(), Fail> {
     let by_hand = format!(
         "sudo install -m 644 {} {}",
@@ -452,7 +410,6 @@ pub fn pkexec_install(candidate: &Path, dest: &Path) -> Result<(), Fail> {
     }
 }
 
-/// Change `dest` by `op`: read, modify, validate, stage, install.
 pub fn change(
     dest: &Path,
     op: &Op,
@@ -462,7 +419,7 @@ pub fn change(
         .map_err(|e| format!("{}: {e:#}", dest.display()))?
         .ok_or_else(|| format!("{} does not exist.", dest.display()))?;
     let new = apply(&old, op)?;
-    // The same settings: nothing to install (and no password prompt).
+
     if toml::from_str::<Table>(&new).ok() == toml::from_str::<Table>(&old).ok() {
         return Ok(());
     }
@@ -482,9 +439,6 @@ pub fn change(
     }
 }
 
-/// The action of the Login page's controls (on a worker thread; polkit may
-/// wait for a password).
 pub fn act(op: &Op) -> Result<(), String> {
     change(Path::new(CONFIG), op, &pkexec_install)
 }
-

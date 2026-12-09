@@ -19,9 +19,6 @@ required-features = ["compositor"]
 
 [features]
 default = ["compositor"]
-# The compositor binary and its native stack (DRM, libinput, seat, Wayland).
-# The library (wm.toml parsing and validation) needs none of it:
-# `default-features = false` gives Rot Settings just that.
 compositor = [
     "dep:async-channel",
     "dep:async-io",

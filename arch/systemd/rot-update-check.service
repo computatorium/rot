@@ -6,8 +6,6 @@ After=network-online.target
 
 [Service]
 Type=oneshot
-# checkupdates syncs a private copy of the databases; the system database
-# and installed packages are never touched.
 ExecStart=/usr/bin/rot update --check --record
 Environment=CHECKUPDATES_DB=%C/rot-update-check
 User=rot-update

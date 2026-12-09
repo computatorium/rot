@@ -8,18 +8,16 @@ use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Input, PaintCx, Role, Widget
 use super::progress::{Sweep, paint_bar};
 use super::{control_frame_ring, text_origin, within};
 
-/// Work in progress shown in a [`StatusBar`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProgressState {
     pub label: String,
-    /// Done fraction; `None` = indeterminate.
+
     pub fraction: Option<f32>,
-    /// Show a Cancel button.
+
     pub cancellable: bool,
 }
 
 impl ProgressState {
-    /// Cancellable progress.
     pub fn new(label: impl Into<String>, fraction: Option<f32>) -> ProgressState {
         ProgressState {
             label: label.into(),
@@ -35,19 +33,12 @@ impl ProgressState {
 
 const CANCEL: &str = "Cancel";
 
-/// The bottom bar of a window: a transient message on the left (with a
-/// [`Tone`]), permanent fields on the right (in the order first set,
-/// separated by lines) and, left of them, a progress slot (label, bar and
-/// a Cancel button). Clicking Cancel emits [`Event::Clicked`] with the
-/// status bar's id — the only event it emits. One widget paints all parts.
-/// Indeterminate progress animates itself on the frame clock while the
-/// surface is visible (the shared `Sweep` of the progress bar).
 pub struct StatusBar {
     message: Option<(String, Tone)>,
     fields: Vec<(String, String)>,
     progress: Option<ProgressState>,
     sweep: Sweep,
-    /// The Cancel button from the last paint (physical px).
+
     cancel: Option<PxRect>,
     cancel_b: Option<Bounds>,
     cancel_hover: bool,
@@ -76,7 +67,7 @@ impl StatusBar {
     pub fn message(&self) -> Option<(&str, Tone)> {
         self.message.as_ref().map(|(t, tone)| (t.as_str(), *tone))
     }
-    /// Show a message; true if it changed.
+
     pub fn set_message(&mut self, text: impl Into<String>, tone: Tone) -> bool {
         let m = Some((text.into(), tone));
         let changed = m != self.message;
@@ -86,8 +77,7 @@ impl StatusBar {
     pub fn clear_message(&mut self) -> bool {
         self.message.take().is_some()
     }
-    /// Clear the message only if it is still `text` (a timeout for a
-    /// message that a newer one may have replaced).
+
     pub fn clear_message_if(&mut self, text: &str) -> bool {
         if self.message.as_ref().is_some_and(|(t, _)| t == text) {
             self.message = None;
@@ -101,8 +91,7 @@ impl StatusBar {
             .find(|(k, _)| k == key)
             .map(|(_, t)| t.as_str())
     }
-    /// Set a permanent field (new keys go to the right end); empty text
-    /// removes it. True if anything changed.
+
     pub fn set_field(&mut self, key: &str, text: impl Into<String>) -> bool {
         let text = text.into();
         let at = self.fields.iter().position(|(k, _)| k == key);
@@ -128,7 +117,7 @@ impl StatusBar {
     pub fn progress(&self) -> Option<&ProgressState> {
         self.progress.as_ref()
     }
-    /// Show (or with `None` hide) the progress slot; true if it changed.
+
     pub fn set_progress(&mut self, p: Option<ProgressState>) -> bool {
         let p = p.map(|mut p| {
             p.fraction = p.fraction.map(super::clamp01);
@@ -183,7 +172,7 @@ impl Widget for StatusBar {
         let row = PxRect::new(p.x0, p.y0 + lw, p.x1, p.y1);
         let pad = px(look.pad_x, s);
         let (sm, xs) = (px(m.sm, s), px(m.xs, s));
-        // Right to left: fields (last set at the right end), then progress.
+
         let mut x = row.x1 - pad;
         for (_, text) in self.fields.iter().rev() {
             let l = cx
@@ -316,7 +305,7 @@ impl Widget for StatusBar {
             });
         }
         parts.extend(self.fields.iter().map(|(_, t)| t.clone()));
-        // The Cancel button (bounds from the last paint, logical).
+
         let items = self
             .cancel_b
             .map(|b| vec![(CANCEL.to_string(), false, b)])

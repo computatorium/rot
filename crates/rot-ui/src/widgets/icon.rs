@@ -1,9 +1,3 @@
-//! A named icon or an image at a logical size, centred in its box. Named
-//! icons resolve through [`crate::set_icon_resolver`] on the image loader
-//! thread at the physical size (SVGs are rasterized for it, so they stay
-//! crisp at any scale); until one arrives the widget paints nothing. A tone
-//! tints symbolic icons like text.
-
 use crate::geom::{PxRect, px};
 use crate::image::Image;
 use crate::theme::Tone;
@@ -23,7 +17,6 @@ pub struct Icon {
 }
 
 impl Icon {
-    /// A themed icon by name (`"folder"`, `"text-x-generic"`).
     pub fn named(name: impl Into<String>, size: f32) -> Icon {
         let name = name.into();
         Icon {
@@ -34,7 +27,6 @@ impl Icon {
         }
     }
 
-    /// An image (scaled to `size`).
     pub fn image(img: Image, size: f32) -> Icon {
         Icon {
             source: Source::Image(img),
@@ -44,19 +36,16 @@ impl Icon {
         }
     }
 
-    /// Tint with a semantic tone (symbolic icons).
     pub fn tone(mut self, t: Option<Tone>) -> Icon {
         self.tone = t;
         self
     }
 
-    /// Accessible name.
     pub fn label(mut self, l: impl Into<String>) -> Icon {
         self.label = l.into();
         self
     }
 
-    /// Show another named icon; true if it changed.
     pub fn set_name(&mut self, name: &str) -> bool {
         if matches!(&self.source, Source::Named(n) if n == name) {
             return false;
@@ -65,7 +54,6 @@ impl Icon {
         true
     }
 
-    /// Show an image; true if it changed.
     pub fn set_image(&mut self, img: Image) -> bool {
         if matches!(&self.source, Source::Image(i) if *i == img) {
             return false;
@@ -75,12 +63,6 @@ impl Icon {
     }
 }
 
-/// Paint `img` (or the named icon) at `size` logical px centred in `area`.
-///
-/// A named icon that is still loading paints nothing; the widget is damaged
-/// and paints it when it arrives ([`PaintCx::icon`]). An image of another
-/// size is resampled once per size ([`PaintCx::scaled`]), never per paint.
-/// Returns whether something was painted.
 pub(crate) fn paint_icon(
     cx: &mut PaintCx<'_, '_>,
     name: Option<&str>,
@@ -102,7 +84,7 @@ pub(crate) fn paint_icon(
         },
         (None, None) => return false,
     };
-    // Keep the aspect ratio inside the square.
+
     let (iw, ih) = (img.width() as f32, img.height() as f32);
     let k = p as f32 / iw.max(ih).max(1.0);
     let (w, h) = (px(iw, k).max(1), px(ih, k).max(1));

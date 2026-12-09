@@ -1,20 +1,3 @@
-//! Screen capture, one implementation for both protocols:
-//! `ext-image-copy-capture-v1` with `ext-image-capture-source-v1`
-//! (outputs and single windows; Smithay speaks the protocol) and
-//! `wlr-screencopy-unstable-v1` (`screencopy.rs`, outputs only).
-//!
-//! A request becomes a [`Pending`] capture of a [`Target`] into the
-//! client's buffer. It is served by the next render pass of the target's
-//! output — at once, or (`copy_with_damage`, every ext frame after the
-//! first) after the next pass that changed something. The capture renders
-//! the target's elements once more: straight into a dmabuf, or offscreen
-//! with one GPU→CPU readback into shm. Nothing blocks the event loop: the
-//! reply (and the readback) waits for the GPU's fence as a loop source.
-//! Output captures are in scan-out orientation (the output transform is
-//! reported); window captures are the window at its output's scale. While
-//! the session is locked output captures show the lock screen and window
-//! captures wait. Sandboxed clients cannot bind any capture global.
-
 use std::os::fd::OwnedFd;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -48,14 +31,12 @@ use tracing::debug;
 
 use crate::state::{Core, Rot};
 
-/// What a capture shows.
 #[derive(Clone, Debug, PartialEq)]
 pub enum What {
     Output(Output),
     Window(WindowId),
 }
 
-/// A capture: what, the area (buffer pixels) and the whole image size.
 #[derive(Clone, Debug)]
 pub struct Target {
     pub what: What,
@@ -64,7 +45,6 @@ pub struct Target {
     pub cursor: bool,
 }
 
-/// How the client is answered.
 pub enum Reply {
     Wlr {
         frame: ZwlrScreencopyFrameV1,
@@ -77,7 +57,7 @@ pub struct Pending {
     pub reply: Reply,
     pub buffer: WlBuffer,
     pub target: Target,
-    /// Serve only after a render pass that changed something.
+
     pub wait_damage: bool,
 }
 
@@ -87,12 +67,10 @@ pub struct Capture {
     ext: ImageCopyCaptureState,
     output_sources: OutputCaptureSourceState,
     toplevel_sources: ToplevelCaptureSourceState,
-    /// dmabuf capture constraints of the primary renderer (set by the
-    /// backend; shm only without).
+
     pub dma: Option<DmabufConstraints>,
 }
 
-/// Set on an ext session once its first frame was served.
 struct Served(AtomicBool);
 
 impl Capture {
@@ -112,13 +90,11 @@ impl Capture {
         self.pending.push(p);
     }
 
-    /// A wlr frame object went away.
     pub fn forget_wlr(&mut self, frame: &ZwlrScreencopyFrameV1) {
         self.pending
             .retain(|p| !matches!(&p.reply, Reply::Wlr { frame: f, .. } if f == frame));
     }
 
-    /// The output went away: its pending captures fail.
     pub fn output_removed(&mut self, output: &Output) {
         let (gone, keep) = std::mem::take(&mut self.pending)
             .into_iter()
@@ -130,7 +106,6 @@ impl Capture {
     }
 }
 
-/// dmabuf constraints for captures from the renderer's formats.
 pub fn dma_constraints(
     node: smithay::backend::drm::DrmNode,
     formats: &smithay::backend::allocator::format::FormatSet,
@@ -180,14 +155,11 @@ fn succeed(reply: Reply, target: &Target, now: Duration) {
     }
 }
 
-/// Output size in buffer pixels (mode size; the transform is applied by
-/// rendering).
 pub fn output_size(o: &Output) -> Option<Size<i32, BufferCoord>> {
     let m = o.current_mode()?;
     Some(Size::from((m.size.w, m.size.h)))
 }
 
-/// A window's capture size: its geometry at its output's scale.
 fn window_size(c: &Core, id: WindowId) -> Option<Size<i32, BufferCoord>> {
     let w = c.windows.get(&id)?;
     let scale = window_scale(c, id);
@@ -209,7 +181,6 @@ fn window_output(c: &Core, id: WindowId) -> Option<Output> {
     c.output_by_id(o).cloned()
 }
 
-/// The output whose render pass serves `t`.
 fn serving_output(c: &Core, t: &Target) -> Option<Output> {
     match &t.what {
         What::Output(o) => Some(o.clone()),
@@ -217,8 +188,6 @@ fn serving_output(c: &Core, t: &Target) -> Option<Output> {
     }
 }
 
-/// Serve the captures waiting for `output`'s render pass (`damaged` =
-/// the pass changed something). Called by the backends after each pass.
 pub fn serve(c: &mut Core, r: &mut GlesRenderer, output: &Output, damaged: bool) {
     if c.capture.pending.is_empty() {
         return;
@@ -247,11 +216,9 @@ pub fn serve(c: &mut Core, r: &mut GlesRenderer, output: &Output, damaged: bool)
     }
 }
 
-/// A rendered capture waiting for the GPU.
 enum Rendered {
-    /// Rendered straight into the client's dmabuf.
     Dma(SyncPoint),
-    /// Rendered offscreen; read back into shm when done.
+
     Shm(GlesRenderbuffer, SyncPoint),
 }
 
@@ -302,8 +269,6 @@ fn render(
     res
 }
 
-/// Answer once the GPU is done: a fence becomes a one-shot loop source;
-/// without an exportable fence (rare drivers) the wait happens here.
 fn finish_later(c: &mut Core, p: Pending, rendered: Rendered) {
     let sync = match &rendered {
         Rendered::Dma(s) | Rendered::Shm(_, s) => s.clone(),
@@ -374,8 +339,7 @@ fn read_back(
             if dst + w * 4 > len || src + w * 4 > pixels.len() {
                 break;
             }
-            // SAFETY: bounds checked against the pool length above; the
-            // pool mapping is valid for the duration of the closure.
+
             #[expect(unsafe_code, reason = "copy into the client's shm pool, a raw mapping")]
             unsafe {
                 std::ptr::copy_nonoverlapping(pixels.as_ptr().add(src), ptr.add(dst), w * 4);
@@ -384,8 +348,6 @@ fn read_back(
     })
     .map_err(|e| format!("shm access: {e:?}"))
 }
-
-// ---- ext-image-copy-capture ----------------------------------------------------
 
 fn source_target(c: &Core, source: &ImageCaptureSource, cursor: bool) -> Option<Target> {
     let what = if let Some(o) = source.user_data().get::<WeakOutput>() {
@@ -415,11 +377,9 @@ fn constraints(c: &Core, size: Size<i32, BufferCoord>) -> BufferConstraints {
     }
 }
 
-/// Keep ext sessions in step with their sources: new sizes are sent as
-/// constraints, sessions of vanished outputs/windows are stopped.
 pub fn refresh(rot: &mut Rot) {
     let c = &mut rot.c;
-    // Window captures of closed windows fail.
+
     if c.capture
         .pending
         .iter()
@@ -441,7 +401,7 @@ pub fn refresh(rot: &mut Rot) {
     let mut sessions = std::mem::take(&mut c.capture.sessions);
     sessions.retain_mut(|(s, size)| {
         let Some(t) = source_target(c, &s.source(), false) else {
-            return false; // dropping the Session stops it
+            return false;
         };
         if t.full != *size {
             *size = t.full;
@@ -492,7 +452,7 @@ impl ImageCopyCaptureHandler for Rot {
 
     fn new_session(&mut self, session: Session) {
         let Some(t) = source_target(&self.c, &session.source(), false) else {
-            return; // dropped: stopped
+            return;
         };
         session
             .user_data()

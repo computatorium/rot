@@ -30,7 +30,6 @@ impl Gpu {
         )
     }
 
-    /// The marketing name lspci puts in brackets, else the device name.
     pub fn short_name(&self) -> String {
         match self.device_name.as_deref() {
             Some(d) => d
@@ -74,7 +73,7 @@ pub struct DisplayOut {
     pub connected: bool,
     pub internal: bool,
     pub preferred_mode: Option<String>,
-    /// Physical image size from EDID in millimetres (a hint only).
+
     pub size_mm: Option<(u32, u32)>,
 }
 
@@ -112,7 +111,6 @@ fn sorted_dir(dir: &str) -> Vec<PathBuf> {
     v
 }
 
-/// Parse `lspci -mm -D` lines into slot -> (vendor, device) names.
 fn lspci_names(cancel: &CancelToken) -> BTreeMap<String, (String, String)> {
     let mut map = BTreeMap::new();
     let Ok(cmd) = Cmd::tool("lspci") else {
@@ -168,7 +166,7 @@ pub fn gpus(cancel: &CancelToken) -> Vec<Gpu> {
     let mut gpus = Vec::new();
     for dev in sorted_dir("/sys/bus/pci/devices") {
         let class = read_attr(dev.join("class")).unwrap_or_default();
-        // PCI base class 0x03: display controllers.
+
         if !class.trim_start_matches("0x").starts_with("03") {
             continue;
         }
@@ -293,7 +291,6 @@ pub fn inputs() -> Vec<InputDev> {
     out
 }
 
-/// System batteries, not those of peripherals such as mice.
 pub fn batteries() -> Vec<String> {
     sorted_dir("/sys/class/power_supply")
         .into_iter()
@@ -351,7 +348,6 @@ pub fn displays() -> Vec<DisplayOut> {
     out
 }
 
-/// Maximum image size from an EDID base block (bytes 21 and 22, in cm).
 fn edid_size_mm(edid: &[u8]) -> Option<(u32, u32)> {
     if edid.len() < 128 || edid.get(0..8)? != [0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00] {
         return None;
@@ -360,7 +356,6 @@ fn edid_size_mm(edid: &[u8]) -> Option<(u32, u32)> {
     (w > 0 && h > 0).then_some((w * 10, h * 10))
 }
 
-/// USB printers (interface class 07) and still-imaging devices (class 06).
 pub fn usb_imaging() -> UsbImaging {
     let mut out = UsbImaging::default();
     for iface in sorted_dir("/sys/bus/usb/devices") {
@@ -371,7 +366,6 @@ pub fn usb_imaging() -> UsbImaging {
         let dev = if dev.join("idVendor").exists() {
             dev
         } else {
-            // Interfaces are links into their USB device's directory.
             fs::canonicalize(&iface)
                 .ok()
                 .and_then(|p| p.parent().map(Path::to_path_buf))
@@ -396,7 +390,6 @@ pub fn usb_imaging() -> UsbImaging {
                 }
             }
             _ => {
-                // Multifunction devices expose scanning on a vendor interface; only the name hints at it.
                 let l = product.to_ascii_lowercase();
                 if (l.contains("scan") || l.contains("mfp")) && !out.scanners.contains(&product) {
                     out.scanners.push(product);

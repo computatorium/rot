@@ -1,23 +1,11 @@
-//! Tree table: the table core over a hierarchy.
-//!
-//! [`TreeData`] keeps the nodes (key, parent, children, expanded flag) and
-//! flattens the expanded part into the rows a [`super::Table`] shows. The
-//! first column is indented with a disclosure triangle; Left/Right
-//! collapse/expand, Left on a collapsed node goes to its parent. Children
-//! are lazy: a node created with `has_children` and no children loaded
-//! asks the app for them when first expanded
-//! ([`crate::Event::TreeExpandRequested`]); the app answers with
-//! [`TreeData::set_children`] (through `Table::update`).
-
 use std::collections::HashMap;
 
 use super::table::{Cell, Expand, Table, TableModel};
 
-/// A node the app hands to the tree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TreeNode {
     pub key: u64,
-    /// Shows a disclosure triangle even before the children are loaded.
+
     pub has_children: bool,
 }
 
@@ -36,21 +24,18 @@ impl TreeNode {
     }
 }
 
-/// The cell text of nodes, owned by the app.
 pub trait TreeCells: 'static {
     fn cell(&self, key: u64, column: usize) -> Cell<'_>;
 }
 
 struct Node {
     parent: Option<u64>,
-    /// `None` until the app supplied them.
+
     children: Option<Vec<u64>>,
     has_children: bool,
     expanded: bool,
 }
 
-/// Hierarchy plus its flattened visible rows; the [`TableModel`] of a
-/// [`Tree`].
 pub struct TreeData<C: TreeCells> {
     cells: C,
     nodes: HashMap<u64, Node>,
@@ -59,7 +44,6 @@ pub struct TreeData<C: TreeCells> {
     index: HashMap<u64, usize>,
 }
 
-/// A tree table: [`Table`] over [`TreeData`].
 pub type Tree<C> = Table<TreeData<C>>;
 
 impl<C: TreeCells> TreeData<C> {
@@ -81,7 +65,6 @@ impl<C: TreeCells> TreeData<C> {
         &mut self.cells
     }
 
-    /// Replace the whole hierarchy by these top-level nodes.
     pub fn set_roots(&mut self, roots: &[TreeNode]) {
         self.nodes.clear();
         self.roots = roots.iter().map(|n| n.key).collect();
@@ -99,8 +82,6 @@ impl<C: TreeCells> TreeData<C> {
         self.rebuild();
     }
 
-    /// Supply (or replace) the children of `parent`. Nodes that stay keep
-    /// their expanded state and subtree; removed ones are forgotten.
     pub fn set_children(&mut self, parent: u64, children: &[TreeNode]) {
         if !self.nodes.contains_key(&parent) {
             return;
@@ -159,13 +140,10 @@ impl<C: TreeCells> TreeData<C> {
         self.nodes.get(&key).is_some_and(|n| n.expanded)
     }
 
-    /// Visible rows as `(key, depth)`.
     pub fn flat(&self) -> &[(u64, usize)] {
         &self.flat
     }
 
-    /// Expand or collapse by key (programmatic; call `Table::refresh`
-    /// after).
     pub fn set_expanded_key(&mut self, key: u64, expanded: bool) -> Expand {
         let Some(n) = self.nodes.get_mut(&key) else {
             return Expand::Unchanged;
@@ -183,7 +161,6 @@ impl<C: TreeCells> TreeData<C> {
         }
     }
 
-    /// Recompute the visible rows from the expanded flags.
     pub fn rebuild(&mut self) {
         self.flat.clear();
         let mut stack: Vec<(u64, usize)> = self.roots.iter().rev().map(|k| (*k, 0)).collect();

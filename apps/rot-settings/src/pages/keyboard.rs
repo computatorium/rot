@@ -1,6 +1,3 @@
-//! Keyboard and shortcuts: the `[input.keyboard]` keys of `wm.toml`, and
-//! the compositor's key bindings (read-only here, edited in the file).
-
 use toml::Value;
 
 use crate::model::{Action, Control, Group, Item, Kind, Page, Setting};
@@ -16,7 +13,6 @@ fn setting(key: &'static str, control: Control) -> Kind {
     })
 }
 
-/// xkb names: letters, digits and `_ , : + ( ) . -` (`us,de`, `grp:alt_shift_toggle`).
 fn xkb_chars(s: &str) -> Result<String, String> {
     let t = s.trim();
     if t.len() > 120 {
@@ -49,8 +45,6 @@ pub fn parse_options(s: &str) -> Result<Value, String> {
     xkb_chars(s).map(Value::String)
 }
 
-/// The effective `[bindings]` (defaults, machine, user; `none` removes one)
-/// as (chord, action) rows.
 pub fn bindings(layers: &Layers) -> Vec<(String, String)> {
     let merged = layers.merged();
     let Some(t) = merged.get("bindings").and_then(Value::as_table) else {
@@ -170,9 +164,7 @@ pub fn page(env: &Env) -> Page {
                     .keywords(["typematic", "wait"]),
                 ],
             ),
-            // ROT-GAP(settings-binding-editor): bindings are listed here and
-            // edited in wm.toml; capturing a key combination needs rot-ui's
-            // key-binding capture widget (ui-inputs).
+
             Group::new(
                 "Shortcuts",
                 vec![
@@ -194,4 +186,3 @@ pub fn page(env: &Env) -> Page {
         ],
     }
 }
-

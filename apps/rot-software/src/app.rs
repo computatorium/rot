@@ -1,7 +1,3 @@
-//! The window: menu bar, the views as pages of a sidebar stack (built once,
-//! updated in place), the transaction page that takes over while a change
-//! is previewed and run, and the status bar.
-
 use std::collections::BTreeSet;
 use std::hash::{Hash, Hasher};
 
@@ -22,7 +18,7 @@ use crate::work::{self, Msg};
 
 pub const VIEWS: [&str; 4] = ["groups", "search", "installed", "updates"];
 const TITLES: [&str; 5] = ["Groups", "Search", "Installed", "Updates", "Changes"];
-/// The transaction page: a page of the stack without a sidebar entry.
+
 const TXN_PAGE: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,8 +36,6 @@ impl View {
         ALL.iter().position(|v| *v == self).unwrap_or(0)
     }
 }
-
-// ── table rows ──────────────────────────────────────────────────────────
 
 fn key_of(s: &str) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -114,7 +108,6 @@ fn set_rows(ui: &mut Ui, id: Id<Tbl>, rows: Vec<Row>) {
     }
 }
 
-/// The package names (row keys) selected in a table.
 fn selected(ui: &Ui, id: Id<Tbl>) -> Vec<String> {
     let Some(t) = ui.get(id) else {
         return Vec::new();
@@ -128,7 +121,6 @@ fn selected(ui: &Ui, id: Id<Tbl>) -> Vec<String> {
         .collect()
 }
 
-/// The row key under the cursor.
 fn cursor_name(ui: &Ui, id: Id<Tbl>) -> Option<String> {
     let t = ui.get(id)?;
     let k = t.cursor_key()?;
@@ -167,8 +159,6 @@ fn page(ui: &mut Ui, stack: Id<SidebarStack>) -> Id<Container> {
             .grow(1.0),
     )
 }
-
-// ── pages ───────────────────────────────────────────────────────────────
 
 struct GroupsPage {
     list_box: Id<Container>,
@@ -215,7 +205,7 @@ struct UpdatesPage {
 struct TxnPage {
     title: Id<Label>,
     note: Id<Label>,
-    /// Sweeps while the preview or the transaction runs.
+
     busy: Id<Progress>,
     changes: Id<Tbl>,
     log: Id<Tbl>,
@@ -224,8 +214,6 @@ struct TxnPage {
     cancel: Id<Button>,
     close: Id<Button>,
 }
-
-// ── state ───────────────────────────────────────────────────────────────
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Stage {
@@ -240,12 +228,11 @@ struct Txn {
     stage: Stage,
     gen_id: u64,
     changes: Vec<Change>,
-    /// Packages for "install without updating", offered next to the
-    /// default "update and install" while updates are pending.
+
     alt: Option<Vec<String>>,
     note: String,
     log: Vec<String>,
-    /// AUR packages to hand to paru once the pacman part succeeded.
+
     after_aur: Vec<String>,
 }
 
@@ -259,7 +246,7 @@ pub struct Software {
     inst_page: InstalledPage,
     updates: UpdatesPage,
     txn_page: TxnPage,
-    // data
+
     catalog: Option<Catalog>,
     platform: &'static str,
     installed: BTreeSet<String>,
@@ -584,14 +571,11 @@ impl Software {
         }
     }
 
-    // ── helpers ─────────────────────────────────────────────────────────
-
     fn say(&mut self, ui: &mut Ui, t: impl Into<String>) {
         let t = t.into().split_whitespace().collect::<Vec<_>>().join(" ");
         ui.update(self.status, |s| s.set_message(t, Tone::Normal));
     }
 
-    /// A failure: the status bar shows it until the next message.
     fn problem(&mut self, ui: &mut Ui, t: impl Into<String>) {
         let t = t.into();
         ui.update(self.status, |s| s.set_message(t, Tone::Urgent));
@@ -609,7 +593,6 @@ impl Software {
         self.pending.as_ref().is_some_and(|p| !p.updates.is_empty())
     }
 
-    /// The table, field and details of the shown view.
     fn main_table(&self) -> Option<Id<Tbl>> {
         match self.view {
             View::Groups if self.open_group.is_some() => Some(self.groups.pkgs),
@@ -628,8 +611,6 @@ impl Software {
             _ => None,
         }
     }
-
-    // ── views ───────────────────────────────────────────────────────────
 
     fn show(&mut self, ui: &mut Ui, v: View) {
         self.view = v;
@@ -700,8 +681,6 @@ impl Software {
             .as_ref()
             .is_some_and(|c| c.groups.iter().any(|g| g.aur.iter().any(|a| a == name)))
     }
-
-    // Groups
 
     fn group_rows(&self) -> Vec<Row> {
         let Some(c) = &self.catalog else {
@@ -774,7 +753,6 @@ impl Software {
             .collect()
     }
 
-    /// Show the group list or the open group, with current data.
     fn refresh_groups(&mut self, ui: &mut Ui) {
         let open = self
             .open_group
@@ -807,8 +785,6 @@ impl Software {
         self.show(ui, View::Groups);
     }
 
-    // Search
-
     fn search_rows(&self) -> Vec<Row> {
         self.results
             .iter()
@@ -827,9 +803,6 @@ impl Software {
             .collect()
     }
 
-    // Installed
-
-    /// The installed (or orphan) listing once it has arrived.
     fn installed_loaded(&self, orphans: bool) -> Option<&[Fields]> {
         self.inst.get(usize::from(orphans))?.as_deref()
     }
@@ -872,8 +845,6 @@ impl Software {
             self.say(ui, rot_core::fmt::count(n, "package", "packages"));
         }
     }
-
-    // Updates
 
     fn update_info(&self) -> String {
         match &self.pending {
@@ -950,8 +921,6 @@ impl Software {
         set_rows(ui, self.updates.list, rows);
     }
 
-    // ── transactions ────────────────────────────────────────────────────
-
     fn begin(
         &mut self,
         ui: &mut Ui,
@@ -980,8 +949,6 @@ impl Software {
         self.show(ui, self.view);
     }
 
-    /// Install `names` (pacman and AUR): with updates pending the default
-    /// is "update and install".
     fn install(&mut self, ui: &mut Ui, names: Vec<String>, aur: Vec<String>) {
         if names.is_empty() {
             if aur.is_empty() {
@@ -1131,7 +1098,6 @@ pacman checks again and asks nothing more.",
         }
     }
 
-    /// Show the transaction page for the current stage.
     fn refresh_txn(&mut self, ui: &mut Ui) {
         let Some(x) = &self.txn else { return };
         let (stage, note, alt) = (x.stage, x.note.clone(), x.alt.is_some());
@@ -1234,10 +1200,6 @@ pacman checks again and asks nothing more.",
         self.show(ui, self.view);
     }
 
-    // ── messages ────────────────────────────────────────────────────────
-
-    /// The recorded update check arrived (none recorded keeps what is
-    /// shown).
     fn recorded(&mut self, ui: &mut Ui, r: Result<Option<Recorded>, String>) {
         match r {
             Ok(Some(p)) => self.pending = Some(p),
@@ -1356,8 +1318,6 @@ pacman checks again and asks nothing more.",
         }
     }
 
-    // ── events ──────────────────────────────────────────────────────────
-
     fn clicked(&mut self, ui: &mut Ui, w: WidgetId) {
         let (g, s, i, u, t) = (
             &self.groups,
@@ -1463,7 +1423,6 @@ pacman checks again and asks nothing more.",
             .unwrap_or_default()
     }
 
-    /// Checked packages of the open group, split into repository and AUR.
     fn group_checked<C: FromIterator<String>>(&self) -> (C, C) {
         let Some(g) = self
             .open_group

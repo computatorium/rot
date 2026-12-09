@@ -1,5 +1,3 @@
-//! Package commands: thin, honest wrappers over pacman and the catalog.
-
 use std::collections::BTreeSet;
 
 use anyhow::Result;
@@ -143,19 +141,22 @@ pub fn orphans(json: bool, yes: bool, remove: bool) -> Result<()> {
 
 #[derive(Subcommand)]
 pub enum GroupCmd {
-    /// List catalog groups and whether they are installed.
     List,
-    /// Show a group's packages with their source and state.
-    Show { id: String },
-    /// Install a group's repository packages; AUR packages are listed, not installed.
+
+    Show {
+        id: String,
+    },
+
     Add {
         id: String,
-        /// Leave out these packages.
+
         #[arg(long = "without", value_name = "PACKAGE")]
         without: Vec<String>,
     },
-    /// Remove a group's packages that are installed.
-    Remove { id: String },
+
+    Remove {
+        id: String,
+    },
 }
 
 #[derive(Serialize)]
@@ -167,7 +168,6 @@ struct GroupState<'a> {
     total: usize,
 }
 
-/// This machine's catalog platform id (`pc` when unknown).
 pub fn platform() -> &'static str {
     rot_sys::hw::system::current_platform().map_or("pc", |p| p.id())
 }
@@ -290,9 +290,8 @@ pub fn group(json: bool, yes: bool, cmd: GroupCmd) -> Result<()> {
 
 #[derive(Subcommand)]
 pub enum DesktopCmd {
-    /// List desktop sessions from the catalog.
     List,
-    /// Install a desktop session alongside the existing ones.
+
     Add { id: String },
 }
 
@@ -346,29 +345,30 @@ pub fn desktop(json: bool, yes: bool, cmd: DesktopCmd) -> Result<()> {
 
 #[derive(Subcommand)]
 pub enum CatalogCmd {
-    /// Validate a catalog file (default: the installed catalog).
-    Check { file: Option<std::path::PathBuf> },
-    /// List installation profiles.
+    Check {
+        file: Option<std::path::PathBuf>,
+    },
+
     Profiles,
-    /// Print the repository packages a profile installs, one per line.
+
     Resolve {
         profile: String,
-        /// Target platform (pc, arm64, apple-silicon); default: this machine.
+
         #[arg(long)]
         platform: Option<String>,
-        /// Include groups that need the multilib repository.
+
         #[arg(long)]
         multilib: bool,
-        /// Desktop session instead of the profile's default.
+
         #[arg(long)]
         desktop: Option<String>,
-        /// Additional groups.
+
         #[arg(long = "with", value_name = "GROUP")]
         with: Vec<String>,
-        /// Packages to leave out.
+
         #[arg(long = "without", value_name = "PACKAGE")]
         without: Vec<String>,
-        /// Catalog file to use instead of the installed one.
+
         #[arg(long)]
         catalog: Option<std::path::PathBuf>,
     },
@@ -431,9 +431,6 @@ pub fn catalog(json: bool, cmd: CatalogCmd) -> Result<()> {
     }
 }
 
-/// Removing Rot's layer is the installer's job (`rot_install::layer`: it
-/// backs up what it changes, previews pacman's removal and keeps user data);
-/// this only hands over the terminal.
 pub fn uninstall(yes: bool, dry_run: bool) -> Result<()> {
     let Some(bin) = rot_sys::tools::find("rot-install") else {
         usage!("rot-install is not installed: `sudo pacman -S rot-install`");

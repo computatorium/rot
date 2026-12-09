@@ -1,18 +1,3 @@
-//! Render elements for one output, front to back.
-//!
-//! Unlocked: cursor, drag icon, X11 override-redirect windows (menus,
-//! tooltips), overlay layers, then either (fullscreen window shown)
-//! windows above the top layer, or the top layer above windows; then
-//! bottom and background layers and the solid `background` token. Each
-//! window is its surface tree and popups followed by its border; tab/stack
-//! headers of tree layouts are drawn as compact bars. Locked: cursor, the
-//! output's lock surface, solid black — never anything from the session.
-//!
-//! Every element keeps a stable id across frames (windows by surface,
-//! borders and headers by window, piece and colour state, the background
-//! by output), so the damage tracker redraws only what changed. Elements
-//! go into `Core::elements`, a Vec reused across frames.
-
 use smithay::backend::renderer::element::memory::MemoryRenderBufferRenderElement;
 use smithay::backend::renderer::element::solid::SolidColorRenderElement;
 use smithay::backend::renderer::element::surface::{
@@ -44,8 +29,6 @@ render_elements! {
     Memory=MemoryRenderBufferRenderElement<R>,
 }
 
-/// What the render helpers need from a renderer (GLES on the primary GPU,
-/// the multi-GPU renderer for outputs of other GPUs).
 pub trait RotRenderer: Renderer + ImportAll + ImportMem<TextureId = Self::Tex> {
     type Tex: Texture + Clone + Send + 'static;
 }
@@ -69,8 +52,6 @@ impl<R: Renderer> std::fmt::Debug for RotElement<R> {
     }
 }
 
-/// Stable ids for a window's border (or header) pieces, one set per
-/// colour state so a state change replaces (and so damages) exactly them.
 pub struct BorderIds {
     focused: [Id; 8],
     unfocused: [Id; 8],
@@ -89,7 +70,6 @@ impl Default for BorderIds {
     }
 }
 
-/// Ids that live as long as an output.
 #[derive(Clone)]
 pub struct OutputIds {
     pub background: Id,
@@ -124,13 +104,8 @@ fn rect(x: i32, y: i32, w: i32, h: i32) -> Rectangle<i32, Physical> {
     Rectangle::new((x, y).into(), (w.max(0), h.max(0)).into())
 }
 
-/// Border pieces: (piece index, rectangle, colour); `n` of 8 are used.
 pub type Pieces = ([(usize, Rectangle<i32, Physical>, Color); 8], usize);
 
-/// The pieces of a border of width `b` around `r` (outer rectangle).
-/// From 3 px on: a 1 px raised bevel (light top/left, dark bottom/right)
-/// outside a `b - 1` ring of the state colour. Up to 2 px the whole width
-/// is the state colour, so focus stays obvious on thin borders.
 pub fn border_pieces(
     r: Rectangle<i32, Physical>,
     b: i32,
@@ -184,7 +159,7 @@ fn window_elements<R: RotRenderer>(
         return;
     };
     let Some(surface) = w.wl_surface() else {
-        return; // X11 window not yet associated
+        return;
     };
     if !surface_has_buffer(&surface) {
         return;
@@ -202,8 +177,6 @@ fn window_elements<R: RotRenderer>(
     if f.border > 0
         && let Some(ids) = c.border_ids.get(&f.id)
     {
-        // Hug the client's actual size (it may lag a resize), but never
-        // exceed the cell.
         let size: smithay::utils::Size<i32, Physical> = geo.size.to_physical_precise_round(scale);
         let (cw, ch) = (
             size.w.min(f.content.w).max(1),
@@ -228,10 +201,6 @@ fn window_elements<R: RotRenderer>(
     }
 }
 
-/// Tab/stack headers of tree layouts on `output`: a flat bar per entry
-/// with the window's title, accent for the focused window's tab,
-/// `unfocused` for the other active tab, `raised` with a 1 px bevel for
-/// inactive ones.
 fn header_elements<R: RotRenderer>(
     c: &mut Core,
     renderer: &mut R,
@@ -284,7 +253,7 @@ fn header_elements<R: RotRenderer>(
             out.push(RotElement::Memory(e));
         }
         let (pieces, n) = border_pieces(r, 3, fill, c.colors.bevel_light, c.colors.bevel_dark);
-        // Pieces 0..4 are the bevel; the fill is the fifth id of the set.
+
         for (i, pr, col) in pieces.iter().take(n).filter(|p| p.0 < 4) {
             if let Some(id) = set.get(*i) {
                 out.push(solid(id, *pr, c.theme_commit, *col));
@@ -319,8 +288,6 @@ fn layer_elements<R: RotRenderer>(
     }
 }
 
-/// X11 override-redirect windows (menus, tooltips) on this output, topmost
-/// first.
 fn x11_or_elements<R: RotRenderer>(
     c: &mut Core,
     renderer: &mut R,
@@ -351,7 +318,6 @@ fn x11_or_elements<R: RotRenderer>(
     }
 }
 
-/// Cursor (and drag icon) elements at the pointer, if it is on `output`.
 fn cursor_elements<R: RotRenderer>(
     c: &mut Core,
     renderer: &mut R,
@@ -431,8 +397,6 @@ fn cursor_elements<R: RotRenderer>(
     }
 }
 
-/// A window alone (surface tree and popups) at the origin, for window
-/// captures.
 pub fn window_capture_elements<R: RotRenderer>(
     c: &Core,
     renderer: &mut R,
@@ -455,9 +419,6 @@ pub fn window_capture_elements<R: RotRenderer>(
     );
 }
 
-/// Fill `c.elements` with everything on `output`, front to back, and
-/// return the clear colour. `cursor` = include the pointer (screencopy may
-/// leave it out).
 pub fn output_elements<R: RotRenderer>(
     c: &mut Core,
     renderer: &mut R,
@@ -507,7 +468,7 @@ pub fn output_elements<R: RotRenderer>(
     let Some(oid) = c.output_id(output) else {
         return c.colors.background;
     };
-    // Frames are bottom-most first; draw from the top.
+
     let top = c.frames.iter().rev().find(|f| f.output == oid);
     let fullscreen = top.is_some_and(|f| f.fullscreen);
     if !fullscreen {
@@ -533,4 +494,3 @@ pub fn output_elements<R: RotRenderer>(
     ));
     c.colors.background
 }
-

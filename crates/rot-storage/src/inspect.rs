@@ -1,12 +1,3 @@
-//! Read-only inspection of what installing next to another system may use:
-//! how far NTFS and ext4 file systems can shrink (and whether they are safe to
-//! touch at all), what is on the EFI system partitions, and which devices a
-//! running system holds.
-//!
-//! The data types and parsers are pure; [`run`] performs the probes. Probes
-//! that need root go through [`Elevation`]; when it is unavailable they are
-//! skipped and the planner refuses whatever depends on them.
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
@@ -19,7 +10,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::lsblk::{BlockDev, Disk, Storage, gpt};
 
-/// A file system Rot knows how to shrink.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ShrinkFs {
@@ -44,24 +34,21 @@ impl ShrinkFs {
     }
 }
 
-/// What inspecting a shrinkable file system found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FsState {
-    /// Healthy; the smallest size in bytes it can be shrunk to.
     Shrinkable { min: u64 },
-    /// NTFS with a hibernation or Fast Startup image.
+
     Hibernated,
-    /// Not cleanly unmounted, marked for a check, or inconsistent.
+
     Dirty(String),
-    /// Could not be inspected or the tool refused it.
+
     Refused(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Loader {
-    /// Directory under EFI/, as stored on the partition.
     pub dir: String,
-    /// Path of the boot program relative to the partition root, e.g. /EFI/ubuntu/shimx64.efi.
+
     pub efi: String,
     pub title: String,
 }
@@ -71,22 +58,19 @@ pub struct EspInfo {
     pub free: u64,
     pub windows: bool,
     pub systemd_boot: bool,
-    /// `EFI/rot` exists: another Rot installation boots from this partition.
+
     pub rot: bool,
-    /// `EFI/arch` or Arch loader entries exist.
+
     pub arch: bool,
-    /// Other systems' loaders, for messages and chainloading.
+
     pub loaders: Vec<Loader>,
-    /// Every directory under `EFI/`, as stored.
+
     pub efi_dirs: Vec<String>,
-    /// `loader/entries` holds entries that are not Rot's.
+
     pub foreign_entries: bool,
 }
 
 impl EspInfo {
-    /// Anything of another system on it: loaders, `EFI/*` directories other
-    /// than Rot's (the removable-media fallback `EFI/BOOT` counts only when
-    /// `count_fallback`), or boot-loader entries that are not Rot's.
     pub fn foreign(&self, count_fallback: bool) -> bool {
         self.windows
             || self.arch
@@ -99,24 +83,18 @@ impl EspInfo {
             })
     }
 
-    /// Shared with another system: kernels must never be put on it.
     pub fn shared(&self) -> bool {
         self.foreign(true)
     }
 }
 
-/// Everything learned beyond lsblk. Keys are device paths as lsblk reported them
-/// in the same snapshot.
 #[derive(Clone, Debug, Default)]
 pub struct Inspection {
-    /// Devices a running system holds (exclusive open refused, or sysfs holders),
-    /// with the reason; found even when mounts are not visible here.
     pub held: BTreeMap<String, String>,
     pub fs: BTreeMap<String, FsState>,
     pub esps: BTreeMap<String, Result<EspInfo, String>>,
 }
 
-/// Partitions never offered for shrinking.
 pub fn system_partition(p: &BlockDev) -> bool {
     [
         gpt::ESP,
@@ -131,7 +109,6 @@ pub fn system_partition(p: &BlockDev) -> bool {
         || matches!(p.fstype.as_deref(), None | Some("swap"))
 }
 
-/// Exit codes of `ntfs-3g.probe` (NTFS_VOLUME_* in ntfs-3g's volume.h).
 pub fn ntfs_probe_state(code: Option<i32>) -> Option<FsState> {
     Some(match code? {
         0 => return None,
@@ -148,7 +125,6 @@ pub fn ntfs_probe_state(code: Option<i32>) -> Option<FsState> {
     })
 }
 
-/// "You might resize at N bytes ..." from `ntfsresize --info`.
 pub fn parse_ntfsresize_info(out: &str) -> Option<u64> {
     out.lines().find_map(|l| {
         l.trim()
@@ -160,7 +136,6 @@ pub fn parse_ntfsresize_info(out: &str) -> Option<u64> {
     })
 }
 
-/// State from `ntfsresize --info` output and exit status.
 pub fn ntfsresize_state(text: &str, success: bool) -> FsState {
     if text.contains("hibernat") || text.contains("Windows is hibernated") {
         return FsState::Hibernated;
@@ -179,7 +154,6 @@ pub fn ntfsresize_state(text: &str, success: bool) -> FsState {
     }
 }
 
-/// ("Estimated minimum size of the filesystem: N" in blocks, "Block size: B") -> bytes.
 pub fn parse_ext4_min(resize2fs_p: &str, dumpe2fs_h: &str) -> Option<u64> {
     let blocks: u64 = resize2fs_p.lines().find_map(|l| {
         l.trim()
@@ -194,7 +168,6 @@ pub fn parse_ext4_min(resize2fs_p: &str, dumpe2fs_h: &str) -> Option<u64> {
     blocks.checked_mul(block)
 }
 
-/// `Filesystem state:` from `dumpe2fs -h`; anything but "clean" is dirty.
 pub fn ext4_dirty(dumpe2fs_h: &str) -> Option<String> {
     let state = dumpe2fs_h
         .lines()
@@ -213,7 +186,6 @@ fn first_line(s: &str) -> String {
         .to_string()
 }
 
-/// Directories under `EFI/` that are not other systems' loaders.
 const NOT_OTHER_SYSTEMS: [&str; 7] = [
     "boot",
     "microsoft",
@@ -235,7 +207,6 @@ fn entries(dir: &Path) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Case-insensitive child lookup, as FAT names are.
 fn child(dir: &Path, name: &str) -> Option<String> {
     entries(dir)
         .into_iter()
@@ -261,7 +232,6 @@ fn title(dir: &str) -> String {
     }
 }
 
-/// Read what is on a mounted ESP (directory listing only). `free` is filled by the caller.
 pub fn read_esp(root: &Path) -> Result<EspInfo> {
     if fs::read_dir(root).is_err() {
         bail!("{} cannot be read", root.display());
@@ -309,16 +279,12 @@ pub fn read_esp(root: &Path) -> Result<EspInfo> {
     })
 }
 
-/// A private, freshly created directory (mkdtemp semantics: random name,
-/// creation fails if it exists, mode 0700). Dropping it removes the directory
-/// if it is empty and not a mount point; it is never removed recursively.
 #[derive(Debug)]
 pub struct PrivateDir {
     path: PathBuf,
 }
 
 impl PrivateDir {
-    /// Create `<parent>/<prefix>XXXXXXXXXXXXXXXX`.
     pub fn new_in(parent: &Path, prefix: &str) -> Result<PrivateDir> {
         let mut last = None;
         for _ in 0..16 {
@@ -353,32 +319,23 @@ impl PrivateDir {
 
 impl Drop for PrivateDir {
     fn drop(&mut self) {
-        // Fails harmlessly (EBUSY/ENOTEMPTY) if something is still mounted on it.
         let _ = fs::remove_dir(&self.path);
     }
 }
 
-/// Whether the kernel refuses exclusive access to a block device because
-/// something holds it (a mount in any namespace, device mapper, RAID). Needs
-/// root; reports `false` otherwise.
 pub fn held_exclusive(dev: &str) -> bool {
     rot_sys::fsutil::open_exclusive(Path::new(dev))
         .is_err_and(|e| e.kind() == std::io::ErrorKind::ResourceBusy)
 }
 
-/// Holders listed in sysfs (readable unprivileged).
 pub fn sysfs_holders(kname: &str) -> Vec<String> {
     let mut v = entries(&Path::new("/sys/class/block").join(kname).join("holders"));
     v.sort();
     v
 }
 
-/// Options for [`run`].
 #[derive(Clone, Copy, Debug)]
 pub struct InspectOptions {
-    /// How privileged read-only probes (ntfsresize --info, resize2fs -P,
-    /// mounting an ESP read-only) gain root. `Elevation::None` when not root
-    /// skips them.
     pub elevation: Elevation,
 }
 
@@ -386,7 +343,6 @@ fn can_elevate(e: Elevation) -> bool {
     rot_sys::tools::is_root() || matches!(e, Elevation::Sudo { .. })
 }
 
-/// Run the read-only inspections for every disk.
 pub fn run(storage: &Storage, opts: InspectOptions, cancel: &CancelToken) -> Inspection {
     let mut out = Inspection::default();
     let root = rot_sys::tools::is_root();
@@ -509,10 +465,6 @@ fn esp_info(esp: &BlockDev, e: Elevation, cancel: &CancelToken) -> Result<EspInf
     })
 }
 
-/// Mount `device` read-only (`ro,<options>`) on a private temporary
-/// directory, call `f` with it, and unmount. The unmount runs even when `f`
-/// fails or the token is cancelled; if it fails, the directory is kept and
-/// the error says where the device is still mounted.
 pub fn with_mounted_ro<T>(
     device: &str,
     fstype: &str,
@@ -521,8 +473,6 @@ pub fn with_mounted_ro<T>(
     cancel: &CancelToken,
     f: impl FnOnce(&Path) -> Result<T>,
 ) -> Result<T> {
-    // Resolve both tools before creating or mounting anything, so that every
-    // path after a successful mount reaches the unmount.
     let mount = Cmd::tool("mount")?;
     let umount = Cmd::tool("umount")?;
     let tmp = PrivateDir::new_in(&std::env::temp_dir(), "rot-ro-")?;
@@ -538,16 +488,14 @@ pub fn with_mounted_ro<T>(
         .elevate(e)
         .run_checked(cancel, &format!("mounting {device} read-only"))?;
     let result = f(&dir);
-    // A fresh token: cleanup runs even when the caller was cancelled.
+
     let unmounted = umount
         .arg(&dir)
         .elevate(e)
         .run_checked(&CancelToken::new(), &format!("unmounting {device}"));
     if let Err(err) = unmounted {
-        // Keep the directory (dropping `tmp` cannot remove a mount point).
         return Err(err.context(format!("{device} is still mounted at {}", dir.display())));
     }
     drop(tmp);
     result
 }
-

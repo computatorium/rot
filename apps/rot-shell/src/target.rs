@@ -1,20 +1,14 @@
-//! What a pointer area of the shell stands for. The area's tag carries it,
-//! so the app tells areas apart without keeping widget ids.
-
-/// The meaning of one [`rot_ui::PointerArea`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
-    /// All tag buttons of a bar (scrolling switches tags).
     Tags,
     Clock,
     Volume,
-    /// Tray item `index` of the model.
+
     Tray(usize),
-    /// The notification card with this id.
+
     Card(u32),
 }
 
-/// Bits the kind takes at the top of a tag; the value fills the rest.
 const KIND_SHIFT: u32 = 32;
 const VALUE_MASK: u64 = (1 << KIND_SHIFT) - 1;
 
@@ -42,4 +36,3 @@ impl Target {
         }
     }
 }
-

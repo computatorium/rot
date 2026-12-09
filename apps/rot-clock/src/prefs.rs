@@ -1,6 +1,3 @@
-//! Preferences: a modeless dialog whose widgets write `clock.toml`. The
-//! file watch then reloads them like any external edit: one path, not two.
-
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -13,7 +10,6 @@ use crate::config::{Config, FORMATS};
 
 pub const CLOSE: u32 = 0;
 
-/// The widgets of the open dialog.
 #[derive(Default)]
 pub struct Ids {
     seconds: Option<Id<Switch>>,
@@ -30,25 +26,21 @@ pub fn shared() -> Shared {
     Rc::new(RefCell::new(Ids::default()))
 }
 
-/// What a widget event asks the app to do.
 #[derive(Debug)]
 pub enum Change {
-    /// Write this key (TOML value syntax).
     Set(&'static str, String),
-    /// Read a spin box on the dialog's Ui, then write it.
+
     Spin(&'static str, Id<SpinBox>),
-    /// Read a text field on the dialog's Ui, then write it.
+
     Text(&'static str, Id<TextInput>),
-    /// Wake alarms: turning it on is tried before it is written.
+
     Wake(bool),
 }
 
-/// `"text"` as a TOML string.
 pub fn toml_string(s: &str) -> String {
     toml::Value::String(s.to_owned()).to_string()
 }
 
-/// What a dialog event changes, if anything.
 pub fn change(ids: &Ids, e: &Event) -> Option<Change> {
     match e {
         Event::Toggled(w, on) if ids.seconds.is_some_and(|i| *w == i) => {
@@ -75,7 +67,6 @@ pub fn change(ids: &Ids, e: &Event) -> Option<Change> {
     }
 }
 
-/// The wake switch, to put it back when the user manager refuses.
 pub fn wake_switch(ids: &Ids) -> Option<Id<Switch>> {
     ids.wake
 }
@@ -152,4 +143,3 @@ pub fn dialog(cfg: &Config, ids: &Shared) -> DialogSpec {
     .modal(false)
     .button(DialogButton::new(CLOSE, "Close", ButtonRole::Cancel))
 }
-

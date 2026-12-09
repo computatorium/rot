@@ -1,12 +1,3 @@
-//! The text of a [`super::TextArea`]: a rope addressed by byte offsets,
-//! with the mapping between offsets and lines/columns.
-//!
-//! Lines end at LF, CRLF or a lone CR; a final terminator opens one more
-//! (empty) line, as in every editor. A line's *content* excludes its
-//! terminator. Columns count `char`s from the line start. Every offset a
-//! method returns is on a `char` boundary; offsets passed in are clamped to
-//! the text and floored to a boundary.
-
 use std::ops::Range;
 
 use ropey::Rope;
@@ -32,12 +23,10 @@ impl Buffer {
         self.rope.len_bytes()
     }
 
-    /// Number of lines (at least 1).
     pub(crate) fn line_count(&self) -> usize {
         self.rope.len_lines()
     }
 
-    /// The offset floored to a `char` boundary and clamped to the text.
     pub(crate) fn floor(&self, b: usize) -> usize {
         let b = b.min(self.len());
         self.rope.char_to_byte(self.rope.byte_to_char(b))
@@ -62,9 +51,6 @@ impl Buffer {
         }
     }
 
-    // ── lines ───────────────────────────────────────────────────────────
-
-    /// The line holding byte `b` (the end of the text is on the last line).
     pub(crate) fn line_of(&self, b: usize) -> usize {
         self.rope.byte_to_line(b.min(self.len()))
     }
@@ -73,7 +59,6 @@ impl Buffer {
         self.rope.line_to_byte(line.min(self.line_count()))
     }
 
-    /// End of the line's content (before its terminator).
     pub(crate) fn line_end(&self, line: usize) -> usize {
         let line = line.min(self.line_count() - 1);
         if line + 1 >= self.line_count() {
@@ -92,7 +77,6 @@ impl Buffer {
         e
     }
 
-    /// Start of the next line, or the end of the text on the last line.
     pub(crate) fn line_next(&self, line: usize) -> usize {
         self.line_start(line + 1)
     }
@@ -105,7 +89,6 @@ impl Buffer {
         self.slice(self.line_range(line))
     }
 
-    /// `(line, column)` of byte `b`; the column counts chars.
     pub(crate) fn line_col(&self, b: usize) -> (usize, usize) {
         let b = self.floor(b);
         let line = self.line_of(b);
@@ -114,7 +97,6 @@ impl Buffer {
         (line, col)
     }
 
-    /// Byte offset of `(line, col)`, clamped to the line's content.
     pub(crate) fn byte_at(&self, line: usize, col: usize) -> usize {
         let line = line.min(self.line_count() - 1);
         let ls = self.rope.byte_to_char(self.line_start(line));
@@ -132,7 +114,6 @@ impl Buffer {
         (c > 0).then(|| self.rope.char(c - 1))
     }
 
-    /// The whitespace (spaces and tabs) a line starts with.
     pub(crate) fn indent_range(&self, line: usize) -> Range<usize> {
         let s = self.line_start(line);
         let end = self.line_end(line);
@@ -143,10 +124,6 @@ impl Buffer {
         s..e
     }
 
-    // ── logical steps ───────────────────────────────────────────────────
-
-    /// Previous grapheme boundary; at a line start, the end of the previous
-    /// line (a CRLF is one step).
     pub(crate) fn prev_grapheme(&self, b: usize) -> usize {
         let b = self.floor(b);
         let line = self.line_of(b);
@@ -162,7 +139,6 @@ impl Buffer {
         ls + prev_grapheme(&t, b - ls)
     }
 
-    /// Next grapheme boundary; at a line end, the start of the next line.
     pub(crate) fn next_grapheme(&self, b: usize) -> usize {
         let b = self.floor(b);
         let line = self.line_of(b);
@@ -196,7 +172,6 @@ impl Buffer {
         ls + next_word(&t, b - ls)
     }
 
-    /// The word around `b` (double click); `None` on blanks and symbols.
     pub(crate) fn word_at(&self, b: usize) -> Option<Range<usize>> {
         let b = self.floor(b);
         let line = self.line_of(b);
@@ -208,14 +183,13 @@ impl Buffer {
             let start = prev_word(&t, end);
             (start <= rel && rel <= end && start < end).then(|| ls + start..ls + end)
         };
-        // A click on the right half of a word's last letter lands after it.
+
         around(rel).or_else(|| (rel > 0).then(|| around(prev_grapheme(&t, rel))).flatten())
     }
 
-    /// The full lines covering `r`, including the terminator of the last.
     pub(crate) fn lines_covering(&self, r: Range<usize>) -> Range<usize> {
         let first = self.line_of(r.start);
-        // A selection ending at a line start does not include that line.
+
         let end = if r.end > r.start && r.end == self.line_start(self.line_of(r.end)) {
             r.end - 1
         } else {
@@ -225,4 +199,3 @@ impl Buffer {
         self.line_start(first)..self.line_next(last)
     }
 }
-

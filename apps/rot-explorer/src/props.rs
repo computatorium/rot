@@ -1,5 +1,3 @@
-//! The rows of the Properties dialog.
-
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
@@ -7,7 +5,6 @@ use crate::mime::MimeDb;
 use crate::ops::Totals;
 use rot_core::fmt;
 
-/// `rwxr-xr-x`, with setuid/setgid/sticky as `s`/`S`/`t`/`T`.
 pub fn mode_string(mode: u32) -> String {
     let bit = |m: u32, c: char| if mode & m != 0 { c } else { '-' };
     let special = |m: u32, x: u32, lower: char, upper: char| match (mode & m != 0, mode & x != 0) {
@@ -40,7 +37,6 @@ pub fn group_name(gid: u32) -> String {
 }
 
 fn count_line(t: &Totals) -> String {
-    // The folder itself is not counted among its folders.
     let mut s = format!(
         "{}, {}",
         fmt::count(t.files as usize, "file", "files"),
@@ -60,8 +56,6 @@ fn size_line(bytes: u64) -> String {
     }
 }
 
-/// One item. `totals` is the recursive size for a folder (`None` while it
-/// is being computed).
 pub fn rows(path: &Path, db: &MimeDb, totals: Option<&Totals>) -> Vec<(String, String)> {
     let mut r = Vec::new();
     let name = path.file_name().map_or_else(
@@ -110,7 +104,6 @@ pub fn rows(path: &Path, db: &MimeDb, totals: Option<&Totals>) -> Vec<(String, S
     r
 }
 
-/// Several items: how many and their combined size.
 pub fn rows_many(paths: &[PathBuf], totals: Option<&Totals>) -> Vec<(String, String)> {
     let mut r = vec![(
         "Selected".to_string(),
@@ -128,4 +121,3 @@ pub fn rows_many(paths: &[PathBuf], totals: Option<&Totals>) -> Vec<(String, Str
     }
     r
 }
-

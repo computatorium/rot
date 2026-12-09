@@ -1,15 +1,3 @@
-//! Portable Rot profiles.
-//!
-//! A profile is a directory with `profile.toml` (selected catalog groups,
-//! extra packages, desktop) and `config/`, a copy of chosen trees under
-//! `~/.config` (always `rot/`, plus anything the user adds). Machine state
-//! — hostnames, disk and hardware ids, secrets — is never exported; files
-//! that look like credentials are refused.
-//!
-//! Import is read → validate → [`diff`] → preview → apply on confirmation.
-//! Rot remains mutable Arch: a profile describes a desired selection, it
-//! does not pin versions or make the system immutable.
-
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -28,24 +16,23 @@ pub struct Profile {
     pub name: String,
     #[serde(default)]
     pub desktop: Option<String>,
-    /// Catalog groups.
+
     #[serde(default)]
     pub groups: BTreeSet<String>,
-    /// Packages deselected from those groups.
+
     #[serde(default)]
     pub excluded: BTreeSet<String>,
-    /// Explicitly installed repository packages outside any selected group.
+
     #[serde(default)]
     pub packages: BTreeSet<String>,
-    /// AUR packages (installed only through paru, after confirmation).
+
     #[serde(default)]
     pub aur: BTreeSet<String>,
-    /// Configuration trees relative to `~/.config`, copied under `config/`.
+
     #[serde(default)]
     pub config: BTreeSet<String>,
 }
 
-/// File names never exported, whatever directory they appear in.
 const SECRET_PATTERNS: &[&str] = &[
     "id_rsa",
     "id_ed25519",
@@ -112,8 +99,6 @@ impl Profile {
         toml::from_str(&text).with_context(|| format!("parsing {}", f.display()))
     }
 
-    /// Capture the running system: groups fully installed, explicit packages
-    /// not covered by them, foreign packages as AUR.
     pub fn capture(
         name: &str,
         catalog: &Catalog,
@@ -142,8 +127,7 @@ impl Profile {
                 .filter(|p| !covered.contains(*p) && !foreign.contains(*p))
                 .cloned()
                 .collect(),
-            // Locally built packages that the catalog says come from Rot's
-            // repository are not AUR packages.
+
             aur: foreign
                 .iter()
                 .filter(|p| {
@@ -155,8 +139,6 @@ impl Profile {
         }
     }
 
-    /// Write `profile.toml` and copy config trees from `config_home`.
-    /// Returns files skipped because they look like secrets.
     pub fn export(&self, dir: &Path, config_home: &Path) -> Result<Vec<PathBuf>> {
         if dir.exists() && std::fs::read_dir(dir)?.next().is_some() {
             bail!("{} exists and is not empty", dir.display());
@@ -178,9 +160,6 @@ impl Profile {
     }
 }
 
-/// Every regular file the profile would copy, relative to its `config/`
-/// directory. Refuses symlinks and special files anywhere in the tree, so
-/// nothing outside the profile can be read and nothing can hang.
 pub fn config_files(profile: &Profile, dir: &Path) -> Result<Vec<PathBuf>> {
     fn walk(root: &Path, rel: &Path, out: &mut Vec<PathBuf>, depth: u32) -> Result<()> {
         let p = root.join(rel);
@@ -230,7 +209,6 @@ fn contains_private_key(path: &Path) -> bool {
 fn copy_tree(src: &Path, dst: &Path, skipped: &mut Vec<PathBuf>) -> Result<()> {
     let meta = std::fs::symlink_metadata(src)?;
     if meta.file_type().is_symlink() {
-        // Symlinks usually point into machine-specific places; skip them.
         skipped.push(src.to_path_buf());
     } else if meta.is_dir() {
         std::fs::create_dir_all(dst)?;
@@ -246,8 +224,6 @@ fn copy_tree(src: &Path, dst: &Path, skipped: &mut Vec<PathBuf>) -> Result<()> {
     Ok(())
 }
 
-/// What applying a profile would change. Nothing is removed implicitly:
-/// packages the profile lacks are reported, not uninstalled.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Diff {
     pub install: BTreeSet<String>,
@@ -289,4 +265,3 @@ pub fn diff(
             .then(|| (current_desktop.map(String::from), profile.desktop.clone())),
     })
 }
-

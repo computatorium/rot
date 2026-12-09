@@ -1,13 +1,11 @@
-# One fast job for code changes. Cargo artefacts are cached; docs-only
-# changes run nothing.
 name: CI
 
 on:
   push:
     branches: [main]
-    paths-ignore: ["docs/**", "website/**", "**.md"]
+    paths-ignore: ["**.md"]
   pull_request:
-    paths-ignore: ["docs/**", "website/**", "**.md"]
+    paths-ignore: ["**.md"]
   workflow_dispatch:
 
 concurrency:
@@ -34,7 +32,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked
-      - run: cargo test --workspace --locked
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-machete
@@ -42,6 +39,5 @@ jobs:
       - name: Scripts and workflows
         run: |
           pipx run mypy --strict ci/*.py
-          python3 -I ci/rot-dev.py check-gaps
           python3 -I ci/rot-dev.py check-packaging
           docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:latest -color

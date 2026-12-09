@@ -1,14 +1,3 @@
-//! logind on the system bus, on one small worker thread (rot-desktop's
-//! `abus`: one connection, no executor threads): a `sleep` delay inhibitor
-//! held while `lock_before_sleep` is on, `PrepareForSleep` and the
-//! session's `Lock` signal. The worker only forwards; sequencing lives in
-//! [`crate::idle::SleepLock`] on the compositor thread, which answers with
-//! [`Cmd::Release`].
-//!
-//! The inhibitor is retaken after resume (`PrepareForSleep(false)`) and
-//! after a reconnect. Nothing here runs unless the session is a real DRM
-//! session (never nested, never in tests).
-
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -23,21 +12,17 @@ const MANAGER_PATH: &str = "/org/freedesktop/login1";
 const MANAGER: &str = "org.freedesktop.login1.Manager";
 const SESSION: &str = "org.freedesktop.login1.Session";
 
-/// Worker to compositor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Msg {
-    /// `PrepareForSleep(start)`.
     Sleep(bool),
-    /// `loginctl lock-session` (or lock-sessions).
+
     Lock,
 }
 
-/// Compositor to worker.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cmd {
-    /// The lock is in place (or gave up): let the system sleep.
     Release,
-    /// `lock_before_sleep` changed (the flag is already stored).
+
     Reconfigure,
 }
 
@@ -47,7 +32,6 @@ pub struct Logind {
 }
 
 impl Logind {
-    /// Start the worker. `hold`: take the delay inhibitor.
     pub fn start(out: Sender<Msg>, hold: bool) -> Option<Logind> {
         let (tx, rx) = async_channel::bounded(8);
         let hold = Arc::new(AtomicBool::new(hold));
@@ -115,7 +99,7 @@ async fn run(
         .await
         .map_err(e)?;
     let mut sleep = mgr.receive_signal("PrepareForSleep").await.map_err(e)?;
-    // This process's own session; `Lock` is emitted on its object.
+
     let path: zbus::zvariant::OwnedObjectPath = mgr
         .call("GetSessionByPID", &(std::process::id(),))
         .await
@@ -128,7 +112,6 @@ async fn run(
     let mut fd: Option<OwnedFd> = None;
     let mut sleeping = false;
     loop {
-        // Held exactly while wanted and the system is not going to sleep.
         if hold.load(Ordering::Relaxed) && fd.is_none() && !sleeping {
             fd = take_inhibitor(&mgr).await;
         } else if !hold.load(Ordering::Relaxed) {

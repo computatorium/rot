@@ -1,12 +1,3 @@
-//! Desktop notifications (`org.freedesktop.Notifications`) for programs
-//! with or without a window: problem reports (`file: key: message`) and
-//! notifications with actions (Clock alarms and timers, Calendar
-//! reminders) whose answer the sender waits for.
-//!
-//! Every call blocks until the server answered (it is local) on a session
-//! bus connection of its own, so call from a worker thread, never from
-//! `event`/`message` of a UI.
-
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -18,13 +9,12 @@ use zbus::{Connection, MatchRule, MessageStream};
 const NAME: &str = "org.freedesktop.Notifications";
 const PATH: &str = "/org/freedesktop/Notifications";
 
-/// The `urgency` hint.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Urgency {
     Low,
     #[default]
     Normal,
-    /// Stays until dismissed (alarms).
+
     Critical,
 }
 
@@ -38,23 +28,19 @@ impl Urgency {
     }
 }
 
-/// A notification to show.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Notification {
-    /// Application name (`Rot Clock`).
     pub app: String,
     pub summary: String,
     pub body: String,
-    /// Icon name or file path; empty for none.
+
     pub icon: String,
-    /// `(key, label)` buttons; the key is what [`wait_action`] returns.
-    /// A key `default` is what a click on the notification itself invokes.
+
     pub actions: Vec<(String, String)>,
     pub urgency: Urgency,
-    /// Keep the notification after an action was invoked (the `resident`
-    /// hint); the sender closes it with [`close`].
+
     pub resident: bool,
-    /// Milliseconds; 0 = never expire, -1 = the server's default.
+
     pub timeout_ms: i32,
 }
 
@@ -102,7 +88,6 @@ impl Notification {
         self
     }
 
-    /// The flat `[key, label, key, label, …]` list of the `Notify` call.
     fn flat_actions(&self) -> Vec<&str> {
         self.actions
             .iter()
@@ -120,7 +105,6 @@ impl Notification {
     }
 }
 
-/// What the server says about a notification.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Signal {
     Action(u32, String),
@@ -168,7 +152,6 @@ async fn close_on(conn: &Connection, id: u32) -> Result<()> {
     Ok(())
 }
 
-/// The `ActionInvoked` and `NotificationClosed` signals, subscribed now.
 async fn signals(conn: &Connection) -> Result<Signals> {
     let rule = |member: &'static str| -> Result<MatchRule<'static>> {
         Ok(MatchRule::builder()
@@ -196,8 +179,6 @@ async fn signals(conn: &Connection) -> Result<Signals> {
     Ok(Box::pin(actions.race(closed)))
 }
 
-/// The key of the first action invoked on `id`; `None` when it was closed
-/// first or `timeout` passed.
 async fn wait_for(mut sigs: Signals, id: u32, timeout: Duration) -> Result<Option<String>> {
     let events = async {
         while let Some(s) = sigs.next().await {
@@ -216,20 +197,14 @@ async fn wait_for(mut sigs: Signals, id: u32, timeout: Duration) -> Result<Optio
     Ok(future::or(events, timer).await)
 }
 
-/// Show a notification and return its id.
 pub fn show(n: &Notification) -> Result<u32> {
     async_io::block_on(async { notify(&session().await?, n).await })
 }
 
-/// Close a notification (no error if it is already gone).
 pub fn close(id: u32) -> Result<()> {
     async_io::block_on(async { close_on(&session().await?, id).await })
 }
 
-/// Wait up to `timeout` for the user to invoke an action on notification
-/// `id`: `Some(key)`, or `None` when the notification was dismissed or
-/// expired first, or the time ran out. Signals sent before this call are
-/// missed; to catch a quick answer use [`show_and_wait`].
 pub fn wait_action(id: u32, timeout: Duration) -> Result<Option<String>> {
     async_io::block_on(async {
         let conn = session().await?;
@@ -238,8 +213,6 @@ pub fn wait_action(id: u32, timeout: Duration) -> Result<Option<String>> {
     })
 }
 
-/// [`show`] then [`wait_action`] on one connection that listens before
-/// the notification appears, so no answer is missed. Returns the id too.
 pub fn show_and_wait(n: &Notification, timeout: Duration) -> Result<(u32, Option<String>)> {
     async_io::block_on(async {
         let conn = session().await?;
@@ -249,17 +222,12 @@ pub fn show_and_wait(n: &Notification, timeout: Duration) -> Result<(u32, Option
     })
 }
 
-/// Show a plain notification (summary and body); blocks until the server
-/// answered. Returns the notification id.
 pub fn send(app: &str, summary: &str, body: &str) -> Result<u32> {
     show(&Notification::new(app, summary).body(body))
 }
 
-/// Report a problem as a notification, or on stderr when no notification
-/// server is reachable (one line either way).
 pub fn problem(app: &str, summary: &str, body: &str) {
     if let Err(e) = send(app, summary, body) {
         eprintln!("{app}: {summary}: {body} ({e:#})");
     }
 }
-

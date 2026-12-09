@@ -4,9 +4,6 @@ use rot_text::TextLayout;
 use crate::geom::{PxRect, px};
 use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Input, Key, PaintCx, Role, Widget};
 
-/// On/off switch with a label: a sunken track with a raised square thumb;
-/// "on" fills the track in the selection colour (inversion) and puts the
-/// thumb right. Click or Space toggles and emits [`Event::Toggled`].
 pub struct Switch {
     label: String,
     on: bool,
@@ -24,7 +21,7 @@ impl Switch {
     pub fn value(&self) -> bool {
         self.on
     }
-    /// True if it changed.
+
     pub fn set_value(&mut self, on: bool) -> bool {
         let changed = self.on != on;
         self.on = on;
@@ -45,7 +42,6 @@ impl Switch {
     }
 }
 
-/// Track size in logical px: twice as wide as high.
 fn track_size(mark: f32) -> (f32, f32) {
     (mark * 2.0, mark)
 }
@@ -86,7 +82,7 @@ impl Widget for Switch {
         if let Some(c) = fill {
             cx.painter.fill(inner, c);
         }
-        // Square thumb as high as the inside of the track.
+
         let t = inner.h();
         let tx = if self.on { inner.x1 - t } else { inner.x0 };
         let thumb = PxRect::new(tx, inner.y0, tx + t, inner.y1);

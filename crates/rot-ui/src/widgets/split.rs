@@ -1,33 +1,9 @@
-//! [`SplitPane`]: two children side by side (or stacked) with a divider the
-//! user drags.
-//!
-//! The first child is `position` logical px long along the split axis, the
-//! second takes the rest; the divider between them is a grab zone of the
-//! theme's small step (`Metrics::sm`) with a 1 px separator line in its
-//! middle. Behaviour (drag, F6, collapse), geometry ([`split_rects`], pure)
-//! and drawing are apart; the node's layout only decides the pane's own
-//! size, so give it no padding. The app stores the position it wants to
-//! keep when [`Event::Changed`] arrives at the end of a drag.
-//!
-//! ```no_run
-//! # use rot_ui::*;
-//! # let mut ui = Ui::new(&theme::builtin_tokens());
-//! let split = ui.add(ui.root(), SplitPane::new(Direction::Row).position(220.0).min(120.0, 200.0),
-//!                    Layout::column().grow(1.0));
-//! let side = ui.add(split, Container::new(), Layout::column());
-//! let main = ui.add(split, Container::new(), Layout::column().grow(1.0));
-//! ```
-
 use crate::geom::{Bounds, PxRect, snap};
 use crate::layout::{Align, Arrange, Direction, Layout, Size, Space};
 use crate::widget::{
     Access, BUTTON_LEFT, Chrome, CursorShape, Cx, Event, Input, MeasureCx, PaintCx, Role, Widget,
 };
 
-/// The three boxes of a split inside `b`: first pane, divider, second pane.
-/// `position` (the first pane's length) is clamped so neither pane drops
-/// below its minimum while that is possible; `rtl` puts the first pane on
-/// the right of a row. Collapsed: the second pane takes everything.
 pub fn split_rects(
     b: Bounds,
     dir: Direction,
@@ -65,31 +41,25 @@ pub fn split_rects(
     }
 }
 
-/// `position` kept inside what `total` leaves after the divider and the
-/// minimum of the second pane, and at least the first pane's minimum (that
-/// wins when both cannot be met).
 pub fn clamp_position(position: f32, total: f32, min: (f32, f32), grab: f32) -> f32 {
     let p = if position.is_finite() { position } else { 0.0 };
     let hi = (total - grab - min.1).max(min.0);
     p.clamp(min.0, hi).max(0.0)
 }
 
-/// Two panes and a divider.
 pub struct SplitPane {
     dir: Direction,
     position: f32,
     min: (f32, f32),
     collapsed: bool,
-    /// Divider thickness of the last measure (logical px).
+
     grab: f32,
-    /// While dragging: the pointer's distance from the divider's start edge.
+
     drag: Option<f32>,
     hover: bool,
 }
 
 impl SplitPane {
-    /// `Row`: the first pane on the left (right in right-to-left), `Column`:
-    /// on top.
     pub fn new(dir: Direction) -> SplitPane {
         SplitPane {
             dir,
@@ -101,12 +71,12 @@ impl SplitPane {
             hover: false,
         }
     }
-    /// The first pane's length (logical px).
+
     pub fn position(mut self, p: f32) -> SplitPane {
         self.position = p.max(0.0);
         self
     }
-    /// Smallest lengths of the first and second pane.
+
     pub fn min(mut self, first: f32, second: f32) -> SplitPane {
         self.min = (first.max(0.0), second.max(0.0));
         self
@@ -116,11 +86,10 @@ impl SplitPane {
         self
     }
 
-    /// The first pane's length as set or last dragged.
     pub fn get_position(&self) -> f32 {
         self.position
     }
-    /// Move the divider; true if it changed.
+
     pub fn set_position(&mut self, p: f32) -> bool {
         let p = if p.is_finite() {
             p.max(0.0)
@@ -134,8 +103,7 @@ impl SplitPane {
     pub fn is_collapsed(&self) -> bool {
         self.collapsed
     }
-    /// Hide (true) or show the first pane and the divider; true if it
-    /// changed.
+
     pub fn set_collapsed(&mut self, c: bool) -> bool {
         let changed = c != self.collapsed;
         self.collapsed = c;
@@ -158,8 +126,6 @@ impl SplitPane {
         )
     }
 
-    /// Distance of a pointer position from the start edge of the pane
-    /// (left, right in right-to-left rows, or top).
     fn along(&self, b: Bounds, rtl: bool, x: f32, y: f32) -> f32 {
         match self.dir {
             Direction::Row if rtl => b.x1 - x,
@@ -193,7 +159,6 @@ impl Widget for SplitPane {
         }
     }
 
-    /// Two panes in a line with the divider's grab zone as the gap.
     fn arrange(&self, own: &mut Layout) {
         own.arrange = Arrange::Flex;
         own.direction = self.dir;
@@ -202,9 +167,6 @@ impl Widget for SplitPane {
         own.gap = Space::Px(if self.collapsed { 0.0 } else { self.grab });
     }
 
-    /// The first pane is `position` long and gives way down to its minimum;
-    /// the second starts at nothing, takes what is left and keeps its
-    /// minimum: the same clamp as [`clamp_position`], done by flexbox.
     fn child_layout(&self, index: usize, child: &mut Layout) {
         let (len, min) = match index {
             0 => (Size::Px(self.position), self.min.0),
@@ -341,4 +303,3 @@ impl Widget for SplitPane {
         }
     }
 }
-

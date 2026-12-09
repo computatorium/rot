@@ -1,6 +1,3 @@
-//! Discovery: one function runs every read-only probe into a [`Snapshot`];
-//! everything else in this crate takes `&Snapshot`.
-
 use anyhow::{Context, Result, bail};
 use rot_sys::cancel::CancelToken;
 use rot_sys::hw::system::{self, Platform};
@@ -10,12 +7,11 @@ use serde::{Deserialize, Serialize};
 use crate::inspect::{self, InspectOptions, Inspection};
 use crate::lsblk::{self, LSBLK_COLUMNS, Storage};
 
-/// How the running system was started.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Firmware {
     Uefi,
-    /// Legacy BIOS (or a CSM), PC only.
+
     Bios,
 }
 
@@ -28,22 +24,19 @@ impl Firmware {
     }
 }
 
-/// Everything planning needs to know about the machine's storage, captured at
-/// one moment.
 #[derive(Clone, Debug)]
 pub struct Snapshot {
     pub storage: Storage,
     pub inspection: Inspection,
     pub platform: Platform,
     pub firmware: Firmware,
-    /// Kernel name of the disk the live system was started from, if known.
+
     pub boot_disk: Option<String>,
-    /// PARTUUID of the ESP the Asahi boot chain reports (Apple Silicon only).
+
     pub asahi_esp: Option<String>,
 }
 
 impl Snapshot {
-    /// A snapshot from lsblk JSON alone (no inspections), for tests and tools.
     pub fn from_lsblk_json(json: &str, platform: Platform, firmware: Firmware) -> Result<Self> {
         Ok(Snapshot {
             storage: lsblk::assemble(lsblk::parse_lsblk(json)?),
@@ -56,12 +49,10 @@ impl Snapshot {
     }
 }
 
-/// Options for [`discover`].
 #[derive(Clone, Copy, Debug)]
 pub struct DiscoverOptions {
-    /// Run the file-system and ESP inspections (some need root).
     pub inspect: bool,
-    /// How privileged, read-only inspections gain root.
+
     pub elevation: Elevation,
 }
 
@@ -74,7 +65,6 @@ impl Default for DiscoverOptions {
     }
 }
 
-/// Run `lsblk` and the read-only inspections. Never writes to any device.
 pub fn discover(opts: DiscoverOptions, cancel: &CancelToken) -> Result<Snapshot> {
     let (sys, known) = system::system_string();
     let machine = system::machine_info();
@@ -90,7 +80,7 @@ pub fn discover(opts: DiscoverOptions, cancel: &CancelToken) -> Result<Snapshot>
         .args(["--json", "--bytes", "--list", "--output", LSBLK_COLUMNS])
         .run_checked(cancel, "lsblk")?;
     let storage = lsblk::assemble(lsblk::parse_lsblk(&out.stdout_str())?);
-    // Apple Silicon too: reusing the Asahi ESP needs its contents inspected.
+
     let inspection = if opts.inspect {
         inspect::run(
             &storage,
@@ -125,9 +115,6 @@ pub fn discover(opts: DiscoverOptions, cancel: &CancelToken) -> Result<Snapshot>
     })
 }
 
-/// The disk the live system booted from: the archiso medium named on the
-/// kernel command line (`archisodevice=`, `archisolabel=`,
-/// `archisosearchuuid=`), or the disk holding the archiso boot mount, or `/`.
 pub fn boot_disk(cmdline: &str, storage: &Storage) -> Option<String> {
     let arg = |key: &str| {
         cmdline

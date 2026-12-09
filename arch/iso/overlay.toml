@@ -1,17 +1,9 @@
-# Rot live ISO: an overlay on archiso's own `releng` profile, which
-# `ci/rot-dev.py iso` copies from the installed archiso package at build time,
-# so boot configuration follows upstream archiso.
 
 iso_name = "rot"
 iso_label = "ROT_%Y%m"
 iso_publisher = "Rot <https://github.com/computatorium/rot>"
 iso_application = "Rot live and installation medium"
 
-# Catalog profile whose packages the live system carries (plus releng's
-# own list, which has the installation and rescue tools).
 profile = "console"
 extra_groups = ["storage-tools", "rot-cli"]
-# Rot packages outside the catalog groups.
 extra_packages = ["rot-install"]
-# The live system also carries Rot's package repository in /opt/rot/repo,
-# which rot-install uses for pacstrap until the Rot repository is published.

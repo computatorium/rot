@@ -1,13 +1,3 @@
-//! `wlr-screencopy-unstable-v1` v3: screenshots (grim) and screen sharing
-//! (xdg-desktop-portal-wlr). This module is only the protocol front end:
-//! frames become [`capture::Pending`] captures, rendered and answered by
-//! `capture.rs` (shared with ext-image-copy-capture). Buffers are in the
-//! output's scan-out orientation (mode size) — clients apply
-//! `wl_output.transform`, as on wlroots. `copy` is served at the next
-//! render pass, `copy_with_damage` after the next frame that changed
-//! something (full-frame damage is reported). Sandboxed clients cannot
-//! bind the global.
-
 use std::sync::Mutex;
 
 use smithay::backend::allocator::{Buffer as _, Fourcc};
@@ -28,7 +18,6 @@ use crate::state::Rot;
 const VERSION: u32 = 3;
 
 pub struct FrameData {
-    /// What the frame captures, fixed when it is created.
     info: Option<Target>,
     used: Mutex<bool>,
 }
@@ -37,7 +26,6 @@ pub fn create_global(dh: &DisplayHandle) {
     dh.create_global::<Rot, ZwlrScreencopyManagerV1, ()>(VERSION, ());
 }
 
-/// Logical output-local rectangle → buffer pixels.
 fn region_to_buffer(
     o: &Output,
     r: Rectangle<i32, smithay::utils::Logical>,
@@ -92,7 +80,6 @@ fn init_frame(
     let (w, h) = (info.region.size.w as u32, info.region.size.h as u32);
     frame.buffer(wl_shm::Format::Xrgb8888, w, h, w * 4);
     if frame.version() >= 3 {
-        // Whole-output captures can be rendered straight into a dmabuf.
         if info.region.size == info.full {
             frame.linux_dmabuf(Fourcc::Xrgb8888 as u32, w, h);
         }
@@ -202,8 +189,7 @@ impl Dispatch<ZwlrScreencopyFrameV1, FrameData> for Rot {
             target: info,
             wait_damage: with_damage,
         });
-        // Make sure a render pass happens soon even if nothing changes
-        // (plain `copy` must not wait for damage).
+
         if let Some(e) = rot.c.outputs.iter_mut().find(|e| e.output == output) {
             e.redraw.needed = true;
         }

@@ -5,18 +5,14 @@ use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Input, Key, PaintCx, Role, W
 
 use super::{control_frame, text_origin};
 
-/// How a [`Button`] looks and sizes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ButtonStyle {
-    /// A raised control at least twice as wide as it is tall.
     #[default]
     Standard,
-    /// The toolbar look (flat until hovered, sunken while pressed) at the
-    /// width of its label: bars and toolbars.
+
     Compact,
 }
 
-/// Push button: click, Space or Enter emits [`Event::Clicked`].
 pub struct Button {
     label: String,
     style: ButtonStyle,
@@ -35,7 +31,7 @@ impl Button {
         self.style = style;
         self
     }
-    /// The theme family this button draws from.
+
     fn family<'a>(&self, theme: &'a crate::Theme) -> &'a crate::Look {
         match self.style {
             ButtonStyle::Standard => &theme.button,
@@ -45,7 +41,7 @@ impl Button {
     pub fn label(&self) -> &str {
         &self.label
     }
-    /// Change the label; true if it changed.
+
     pub fn set_label(&mut self, l: impl Into<String>) -> bool {
         let l = l.into();
         if l == self.label {

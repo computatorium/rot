@@ -1,13 +1,10 @@
-//! `shell.toml` (see `data/shell.toml` for the documented defaults).
-
 use anyhow::{Result, bail};
 use serde::Deserialize;
 
 pub const COMPONENT: rot_core::config::Component<'static> = rot_core::config::Component {
     name: "shell",
     schema: 2,
-    // 0 → 1: files without a `schema` key. 1 → 2: `tray.icon_theme`
-    // became `rot.toml [appearance] icon_theme`, shared by every program.
+
     migrations: &[
         |_| {},
         |t| {
@@ -21,7 +18,6 @@ pub const COMPONENT: rot_core::config::Component<'static> = rot_core::config::Co
     ],
 };
 
-/// A bar module.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Module {
@@ -31,7 +27,7 @@ pub enum Module {
     Battery,
     Volume,
     Network,
-    /// StatusNotifierItem icons.
+
     Tray,
 }
 
@@ -72,11 +68,10 @@ impl Default for Bar {
 #[serde(deny_unknown_fields, default)]
 pub struct Clock {
     pub format: String,
-    /// First column of the calendar popup (a click on the clock).
+
     pub week_start: WeekStart,
 }
 
-/// First day of the week in the calendar.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum WeekStart {
@@ -225,11 +220,8 @@ impl Config {
     }
 }
 
-/// Load `/etc/rot/shell.toml` and `~/.config/rot/shell.toml` over the
-/// built-in defaults.
 pub fn load() -> Result<Config> {
     let c: Config = rot_core::config::load_component(&COMPONENT)?;
     c.validate()?;
     Ok(c)
 }
-

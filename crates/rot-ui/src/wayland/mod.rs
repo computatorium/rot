@@ -1,29 +1,3 @@
-//! Platform layer: every Wayland surface of the app driven by one calloop
-//! loop.
-//!
-//! - xdg-toplevel (server-side decorations requested; Rot's compositor is
-//!   chromeless) or wlr layer-shell surface, chosen by [`WindowSpec`];
-//! - wl_shm buffers from a per-window SCTK `SlotPool` (sized for that
-//!   window, recreated smaller when it needs under a quarter of it and no
-//!   buffer is on screen): a buffer is reused once the
-//!   compositor released it; each buffer remembers the damage it has not
-//!   seen yet, so only damaged regions are repainted into it (no full
-//!   copies), and `wl_surface.damage_buffer` carries only the new damage;
-//! - a frame callback gates every commit; nothing is drawn without damage;
-//! - wp_fractional_scale_v1 + wp_viewporter: buffers at physical size for
-//!   exact fractional scaling; integer `wl_surface` scale otherwise;
-//! - keyboard through xkbcommon with compositor-driven repeat (SCTK),
-//!   pointer with high-resolution wheel (value120), cursor-shape-v1;
-//! - clipboard (wl_data_device) and primary selection, any MIME types;
-//! - text-input-v3 for input methods; AccessKit over AT-SPI.
-//!
-//! The loop blocks in `epoll` between events. Its only timer is [`sched`]'s
-//! one deadline timer for the earliest `Ui` timer (tooltip delays, widget
-//! timers); animation runs on frame callbacks, which are requested only
-//! while a widget asked for a frame; with neither, the process sleeps. After
-//! a batch of events, app events and requests settle for at
-//! most 8 rounds; anything still pending continues from an idle callback.
-
 use std::any::Any;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -81,8 +55,6 @@ use self::sched::{Armed, TimerArm};
 use self::surface::output_id;
 use self::win::{Kind, Win, WinId};
 
-/// Rounds of event/request settling per dispatch before the rest is left
-/// to an idle callback.
 const PUMP_ROUNDS: usize = 8;
 
 mod app;
@@ -101,13 +73,9 @@ mod win;
 pub use app::{App, Host, MultiApp, Wire};
 pub use spec::{Anchor, Extent, KeyboardMode, LayerSpec, SurfaceKind, WindowSpec};
 
-/// The loop's Wayland state. Opaque: apps implement
-/// `sctk::dispatch2::Dispatch2<Proxy, WlState>` for the user data of the
-/// protocol objects they bind through [`Wire`], and reach their own state
-/// from those handlers with [`State::extra`].
 pub struct State {
     globals: GlobalList,
-    /// The app's state for protocols it bound itself ([`Wire::set_extra`]).
+
     extra: Option<Rc<dyn Any>>,
     registry: RegistryState,
     seat_state: SeatState,
@@ -120,20 +88,20 @@ pub struct State {
     frac_mgr: Option<WpFractionalScaleManagerV1>,
     viewporter: Option<WpViewporter>,
     subcompositor: Option<sctk::subcompositor::SubcompositorState>,
-    /// Native surfaces of video widgets.
+
     videos: Vec<video::VideoSub>,
     app_id: String,
     layer_shell: Option<LayerShell>,
     reg: Registry,
     qh: QueueHandle<State>,
     app: Option<Box<dyn MultiApp>>,
-    /// `MultiApp::start` ran: output changes are reported.
+
     started: bool,
     handle: LoopHandle<'static, State>,
     seat: Option<wl_seat::WlSeat>,
     keyboard: Option<wl_keyboard::WlKeyboard>,
     pointer: Option<wl_pointer::WlPointer>,
-    /// Window with keyboard focus / under the pointer.
+
     kbd_focus: Option<WinId>,
     ptr_focus: Option<WinId>,
     cursor_mgr: Option<CursorShapeManager>,
@@ -153,33 +121,28 @@ pub struct State {
     ti_mgr: Option<ZwpTextInputManagerV3>,
     text_input: Option<ZwpTextInputV3>,
     ti_enabled: bool,
-    /// text-input `enter` received for our surface (enable only then).
+
     ti_entered: bool,
     ti_state: Option<(String, usize, usize, [i32; 4])>,
     ime: ImePending,
-    /// The one deadline timer (see [`sched`]).
+
     timer: TimerArm,
-    /// `zwp_idle_inhibit_manager_v1`, when offered, and the inhibitors held
-    /// (window id, inhibitor); `idle_logged`: the "not offered" line was
-    /// printed.
+
     idle_mgr: Option<ZwpIdleInhibitManagerV1>,
     inhibitors: Vec<(WinId, ZwpIdleInhibitorV1)>,
     idle_logged: bool,
-    /// A drag over one of our surfaces.
+
     drag: Option<data::Drag>,
     watch: Option<(Watcher, ThemeWatch)>,
     #[cfg(feature = "accessibility")]
     a11y: Option<crate::a11y::A11y>,
-    /// An idle callback continues pumping (see `schedule_pump`).
+
     idle_pump: bool,
     exit: bool,
-    /// When the input event the next commit answers arrived, for the
-    /// input-to-commit budget.
+
     input_at: Option<Instant>,
 }
 
-/// Open one surface and run until [`Ui::quit`] or the compositor closes it:
-/// the single-window convenience over [`run_multi`].
 pub fn run(spec: WindowSpec, ui: Ui, app: impl App + 'static) -> Result<()> {
     let (title, app_id) = (spec.title.clone(), spec.app_id.clone());
     let tokens = ui.theme().tokens.clone();
@@ -191,11 +154,6 @@ pub fn run(spec: WindowSpec, ui: Ui, app: impl App + 'static) -> Result<()> {
     run_multi(&title, &app_id, &tokens, app)
 }
 
-/// Connect to the compositor and run `app` until [`Ui::quit`] on any of its
-/// surfaces or [`Host::quit`]. The app opens its surfaces itself (from
-/// `start` and from output events). `title` names the application for
-/// accessibility, `app_id` is the id of its dialogs; `tokens` are the theme
-/// the app currently uses (changes of `rot.toml` are reported against it).
 pub fn run_multi(
     title: &str,
     app_id: &str,
@@ -280,7 +238,7 @@ pub fn run_multi(
         input_at: None,
         globals,
     };
-    // Output sizes are needed to place a layer surface.
+
     queue.roundtrip(&mut state).context("Wayland roundtrip")?;
     queue.roundtrip(&mut state).context("Wayland roundtrip")?;
 
@@ -318,13 +276,12 @@ pub fn run_multi(
     })
     .map_err(|e| anyhow::anyhow!(e))?;
     state.with_app(|app, h| app.start(h, waker));
-    // Outputs known before the app existed are announced now.
+
     state.started = true;
     for info in state.reg.outputs().to_vec() {
         state.with_app(|app, h| app.output(h, OutputEvent::Added(info)));
     }
 
-    // Live appearance: the inotify descriptor wakes the loop on changes.
     if let Some((w, _)) = &state.watch {
         match w.fd().try_clone_to_owned() {
             Ok(fd) => {
@@ -343,16 +300,12 @@ pub fn run_multi(
         }
     }
 
-    // The image loader thread wakes this loop when an icon is ready; the
-    // loop then runs `after_dispatch`, whose layout notices the arrival and
-    // damages the widgets that waited for it.
     let (wake_tx, wake_rx) = sctk::reexports::calloop::channel::channel::<()>();
     event_loop
         .handle()
         .insert_source(wake_rx, |_, _, _: &mut State| {})
         .map_err(|e| anyhow::anyhow!("image loader channel: {e}"))?;
     crate::env::set_wake(move || {
-        // The loop is gone at shutdown; nothing to wake then.
         let _ = wake_tx.send(());
     });
 
@@ -360,14 +313,13 @@ pub fn run_multi(
         .insert(event_loop.handle())
         .map_err(|e| anyhow::anyhow!("adding the Wayland source: {e}"))?;
     while !state.exit {
-        // Pending idle work (see `schedule_pump`) must not wait for an event.
         let timeout = state.armed_sources().idle.then_some(Duration::ZERO);
         event_loop
             .dispatch(timeout, &mut state)
             .context("event loop")?;
         rot_base::stats::count(rot_base::stats::Stat::Wakeups);
         state.after_dispatch(&qh);
-        // Flush requests made outside Wayland callbacks.
+
         conn.flush().context("flushing to the compositor")?;
     }
     crate::report::summary();
@@ -385,7 +337,6 @@ impl State {
         self.wins.iter().position(|w| w.id == id)
     }
 
-    /// The window at index `i` (as `idx` and `win_at` return them).
     fn win(&self, i: usize) -> Option<&Win> {
         self.wins.get(i)
     }
@@ -398,8 +349,6 @@ impl State {
         self.wins.iter().position(|w| w.surf.wl() == s)
     }
 
-    /// Fractional-scale and viewport objects for a new surface (both or
-    /// neither; integer buffer scale otherwise).
     fn scale_objects(
         &self,
         wl: &wl_surface::WlSurface,
@@ -415,8 +364,6 @@ impl State {
         }
     }
 
-    /// Run `f` with the app (taken out of the state for the call) and a
-    /// host over this state.
     fn with_app<R>(&mut self, f: impl FnOnce(&mut dyn MultiApp, &mut Host<'_>) -> R) -> Option<R> {
         let mut app = self.app.take()?;
         let r = f(app.as_mut(), &mut Host { st: self });
@@ -424,7 +371,6 @@ impl State {
         Some(r)
     }
 
-    /// First top-level surface (the one accessibility exports).
     fn main_idx(&self) -> Option<usize> {
         self.wins
             .iter()
@@ -446,14 +392,7 @@ impl State {
         })
     }
 
-    /// Everything that happens after a batch of events: app events,
-    /// popup/dialog plumbing, platform requests, cursor, IME,
-    /// accessibility, drawing.
     fn after_dispatch(&mut self, qh: &QueueHandle<State>) {
-        // Events can cause requests that cause events (a chosen menu item
-        // reaches the app through its owner widget): settle, bounded. What
-        // is still pending after that continues from an idle callback, not
-        // at the next wakeup.
         let settled = (0..PUMP_ROUNDS).any(|_| !self.pump(qh));
         if self
             .wins
@@ -481,8 +420,6 @@ impl State {
         }
     }
 
-    /// Continue [`Self::after_dispatch`] from an idle callback (the loop
-    /// does not block while one is pending).
     fn schedule_pump(&mut self) {
         if self.idle_pump {
             return;
@@ -495,13 +432,11 @@ impl State {
         });
     }
 
-    /// Re-arm the one timer for the earliest deadline of any window.
     fn arm_timer(&mut self) {
         let want = self.wins.iter().filter_map(|w| w.ui.next_deadline()).min();
         self.timer.sync(&self.handle, want, State::timer_fired);
     }
 
-    /// The deadline timer expired: every window delivers what is due.
     fn timer_fired(&mut self) {
         self.timer.fired();
         let now = std::time::Instant::now();
@@ -510,7 +445,6 @@ impl State {
         }
     }
 
-    /// What keeps the process awake right now (core plan I7).
     fn armed_sources(&self) -> Armed {
         Armed {
             timer: self.timer.is_armed(),
@@ -519,8 +453,6 @@ impl State {
         }
     }
 
-    /// Hand every window's pending events, requests and surface requests
-    /// on. True if anything was pending.
     fn pump(&mut self, qh: &QueueHandle<State>) -> bool {
         let mut progressed = false;
         let ids: Vec<WinId> = self.wins.iter().map(|w| w.id).collect();
@@ -571,7 +503,6 @@ impl State {
         progressed
     }
 
-    /// The top-level surface a popup or dialog window belongs to.
     fn root_of(&self, mut id: WinId) -> WinId {
         while let Some(i) = self.idx(id) {
             match self.win(i).map(|w| &w.kind) {
@@ -583,8 +514,6 @@ impl State {
         id
     }
 
-    /// One event of a window's Ui: the app's (surface), the popup content's
-    /// or the dialog's.
     fn on_event(&mut self, id: WinId, e: Event) {
         let Some(w) = self.idx(id).and_then(|i| self.wins.get_mut(i)) else {
             return;
@@ -620,11 +549,9 @@ impl State {
         }
     }
 
-    /// Remove a window and every popup opened from it, topmost first
-    /// (xdg_popup must be destroyed in stacking order).
     fn remove_tree(&mut self, id: WinId) {
         let mut tree = vec![id];
-        // Creation order, so children come after their parents.
+
         for w in &self.wins {
             let parent = match &w.kind {
                 Kind::Popup(p) => Some(p.parent),
@@ -637,7 +564,7 @@ impl State {
                 tree.push(w.id);
             }
         }
-        // Creation order = stacking order; remove the newest first.
+
         let mut order: Vec<usize> = tree.iter().filter_map(|t| self.idx(*t)).collect();
         order.sort_unstable_by(|a, b| b.cmp(a));
         for i in order {
@@ -674,9 +601,6 @@ impl State {
         }
     }
 
-    // ── theme ───────────────────────────────────────────────────────────
-
-    /// rot.toml or a palette changed on disk.
     fn theme_changed(&mut self) {
         let Some((w, _)) = &mut self.watch else {
             return;
@@ -685,9 +609,7 @@ impl State {
         if changed.is_empty() {
             return;
         }
-        // Component files (`monitor.toml`, …) go to the app; any change may
-        // be the appearance (rot.toml, palettes), and an equal result is a
-        // no-op.
+
         for name in changed.iter().filter(|n| n.as_str() != "rot.toml") {
             self.with_app(|app, h| app.config_changed(h, name));
         }
@@ -708,8 +630,7 @@ impl State {
                         self.remove_tree(p);
                     }
                 }
-                // One shared environment: every surface restyles at its next
-                // layout.
+
                 if let Some(w) = self.main_idx().and_then(|m| self.wins.get_mut(m)) {
                     w.ui.set_tokens(&t);
                 }
@@ -731,7 +652,6 @@ impl ProvidesRegistryState for State {
 sctk::delegate_registry!(State);
 sctk::delegate_dispatch2!(State);
 
-/// Fail early with a clear message when there is no compositor at all.
 pub fn check_display() -> Result<()> {
     if std::env::var_os("WAYLAND_DISPLAY").is_none() && std::env::var_os("WAYLAND_SOCKET").is_none()
     {

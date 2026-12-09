@@ -1,13 +1,3 @@
-//! The one worker thread of rot-shell's D-Bus and `pactl` work.
-//!
-//! One system-bus connection (UPower, NetworkManager) and one session-bus
-//! connection (the Notifications server, the tray watcher and host) are
-//! built without executor threads and driven from here, together with the
-//! `pactl subscribe` reader, by a single `async_io::block_on`. Each
-//! backend keeps its own recovery (backoff, `NameOwnerChanged`, one log
-//! line per change); a lost bus connection is rebuilt with backoff and
-//! every service on it starts again.
-
 use std::future::Future;
 use std::thread;
 
@@ -20,7 +10,6 @@ use crate::sys::{self, PROGRAM};
 use crate::tray::Tx;
 use crate::{Msg, notifyd, tray};
 
-/// Which backends the configured bar needs.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Uses {
     pub battery: bool,
@@ -31,14 +20,10 @@ pub struct Uses {
 
 type Svc = Result<(), String>;
 
-/// Run `f` when `on`, otherwise stay out of the way (never finishes, so a
-/// `try_zip` with it keeps the other side).
 async fn when(on: bool, f: impl Future<Output = Svc>) -> Svc {
     if on { f.await } else { future::pending().await }
 }
 
-/// Start the worker. Returns the volume reader (to refresh after the UI
-/// changed the volume itself) when the volume module is in use.
 pub fn start(waker: Waker, uses: Uses) -> Option<Reader> {
     let vol = uses.volume.then(|| sys::volume_reader(waker.clone()));
     let v = vol.clone();
@@ -79,8 +64,6 @@ async fn system_bus(waker: &Waker, uses: Uses) {
         |conn| {
             let w = w.clone();
             async move {
-                // Both modules end only when the connection or the UI is
-                // gone; either ending the other with it is right.
                 future::try_zip(
                     when(uses.battery, sys::battery(&conn, &w)),
                     when(uses.network, sys::network(&conn, &w)),

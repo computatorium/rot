@@ -1,5 +1,3 @@
-//! `@name@` template substitution.
-
 use std::collections::BTreeMap;
 
 use crate::tokens::{Tokens, whole};
@@ -10,8 +8,6 @@ pub enum RenderError {
     UnknownPlaceholder { name: String, line: usize },
 }
 
-/// Values that are not design tokens: toolkit theme names and free-form
-/// extra variables (which also override any token variable of the same name).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Extra {
     pub icon_theme: String,
@@ -34,9 +30,6 @@ impl Default for Extra {
 }
 
 impl Extra {
-    /// Add every variable of both modes with a `dark`/`light` prefix
-    /// (`@darkHexBackground@`, `@lightText@`) for applications that switch
-    /// mode at runtime. A palette with one variant fills both from it.
     pub fn with_both_modes(
         mut self,
         palette: &crate::Palette,
@@ -70,12 +63,6 @@ fn capitalize(s: &str) -> String {
 }
 
 impl Tokens {
-    /// All template variables: every colour role as `name` (`#rrggbb`) and
-    /// `hexName` (no `#`), `ansi0`..`ansi15`, `console0`..`console15`,
-    /// typography (`font`, `monoFont`, `fontSize`/`monoFontSize` in points,
-    /// `fontSizePx`/`monoFontSizePx`, `ligatures`), `mode`, `palette`,
-    /// `paletteName`, `theme` (`<palette>-<mode>`), `density`, `spacing*`,
-    /// `motionMs`, and the [`Extra`] fields.
     pub fn variables(&self, extra: &Extra) -> BTreeMap<String, String> {
         let mut v = BTreeMap::new();
         let mut color = |name: &str, c: crate::color::Rgba| {
@@ -136,12 +123,6 @@ impl Tokens {
     }
 }
 
-/// Substitute `@name@` placeholders in `template`.
-///
-/// Only `@[A-Za-z][A-Za-z0-9]*@` is a placeholder; every other `@` (emails,
-/// `@media`, `@theme "default"`) is copied verbatim. A placeholder with no
-/// value is an error naming it, so a typo in a template cannot silently
-/// produce a broken config.
 pub fn render(template: &str, tokens: &Tokens, extra: &Extra) -> Result<String, RenderError> {
     let vars = tokens.variables(extra);
     let bytes = template.as_bytes();
@@ -153,7 +134,6 @@ pub fn render(template: &str, tokens: &Tokens, extra: &Extra) -> Result<String, 
         match byte {
             b'\n' => line += 1,
             b'@' => {
-                // Placeholder names are ASCII, so the slice is on char boundaries.
                 if let Some(len) = bytes.get(i + 1..).and_then(placeholder_len)
                     && let Some(name) = template.get(i + 1..i + 1 + len)
                 {
@@ -178,7 +158,6 @@ pub fn render(template: &str, tokens: &Tokens, extra: &Extra) -> Result<String, 
     Ok(out)
 }
 
-/// Length of `[A-Za-z][A-Za-z0-9]*` at the start of `rest` if followed by `@`.
 fn placeholder_len(rest: &[u8]) -> Option<usize> {
     if !rest.first()?.is_ascii_alphabetic() {
         return None;
@@ -189,4 +168,3 @@ fn placeholder_len(rest: &[u8]) -> Option<usize> {
         .count();
     (rest.get(n) == Some(&b'@')).then_some(n)
 }
-

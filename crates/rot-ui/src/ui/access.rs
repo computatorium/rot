@@ -1,29 +1,14 @@
-//! Accessibility export: the full tree for the initial request, and
-//! incremental deltas afterwards.
-//!
-//! A node is queued ([`Ui::mark_access`]) when what it exports changes:
-//! its widget changed ([`Ui::update`], input that repainted it), it was
-//! added, it was placed somewhere else, or its disabled state changed.
-//! Its parent is queued when its child list changed (a child added,
-//! removed, hidden or shown). Hover and plain repaints queue nothing.
-//! [`Ui::take_access`] turns the queue into a delta of exactly those
-//! nodes plus the focus.
-
 use super::*;
 
-/// What changed since the last export.
 #[derive(Default)]
 pub(super) struct AccessQueue {
-    /// Nodes whose export changed (each flagged `Node::access_dirty`).
     nodes: Vec<WidgetId>,
-    /// Everything changed (theme, scale, direction): send the whole tree.
+
     pub(super) all: bool,
-    /// The focus moved.
+
     pub(super) focus: bool,
 }
 
-/// An incremental accessibility update: the changed nodes and the focused
-/// widget.
 #[derive(Clone, Debug)]
 pub struct AccessDelta {
     pub nodes: Vec<AccessNode>,
@@ -31,9 +16,6 @@ pub struct AccessDelta {
 }
 
 impl Ui {
-    // ── accessibility ───────────────────────────────────────────────────
-
-    /// Queue node `id` for the next [`Ui::take_access`].
     pub(super) fn mark_access(&mut self, id: WidgetId) {
         let Some(n) = self.node_mut(id) else { return };
         if !n.access_dirty {
@@ -42,7 +24,6 @@ impl Ui {
         }
     }
 
-    /// Queue `id` and everything below it.
     pub(super) fn mark_access_subtree(&mut self, id: WidgetId) {
         let mut stack = vec![id];
         while let Some(i) = stack.pop() {
@@ -53,12 +34,10 @@ impl Ui {
         }
     }
 
-    /// Something awaits export.
     pub fn access_pending(&self) -> bool {
         self.access.all || self.access.focus || !self.access.nodes.is_empty()
     }
 
-    /// Forget everything queued (after the full tree was sent).
     pub fn reset_access(&mut self) {
         self.access.all = false;
         self.access.focus = false;
@@ -70,13 +49,11 @@ impl Ui {
         }
     }
 
-    /// The changes since the last export, or `None` if there are none.
-    /// The whole tree when everything changed.
     pub fn take_access(&mut self) -> Option<AccessDelta> {
         if !self.access_pending() {
             return None;
         }
-        // Placement queues the nodes that moved.
+
         self.layout();
         let focus_moved = std::mem::take(&mut self.access.focus);
         let nodes = if self.access.all {
@@ -107,7 +84,6 @@ impl Ui {
         })
     }
 
-    /// Shown, and every ancestor shown: part of the exported tree.
     fn reachable(&self, id: WidgetId) -> bool {
         let mut at = Some(id);
         while let Some(i) = at {
@@ -119,7 +95,6 @@ impl Ui {
         true
     }
 
-    /// One node as exported.
     fn access_node(&self, id: WidgetId) -> Option<AccessNode> {
         let n = self.node(id)?;
         let mut access = n.widget.access();
@@ -138,8 +113,6 @@ impl Ui {
         })
     }
 
-    /// Export the whole tree (pre-order, root first): the initial tree and
-    /// the tests' view.
     pub fn access_tree(&mut self) -> Vec<AccessNode> {
         self.layout();
         let mut out = Vec::new();
@@ -153,8 +126,6 @@ impl Ui {
         out
     }
 
-    /// Assistive technology asked to activate a widget: it gets the
-    /// keyboard activation (Space), the one path every control implements.
     pub fn activate(&mut self, id: WidgetId) {
         if self.node(id).is_some() {
             self.deliver(id, &Input::Key(KeyPress::new(Key::Space)));

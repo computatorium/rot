@@ -1,7 +1,3 @@
-//! Nested backend (`--nested`): one output in a window on the host
-//! session, for development. Damage-tracked with `OutputDamageTracker`;
-//! vblank is estimated from the 60 Hz nominal refresh.
-
 use anyhow::{Context, Result, anyhow};
 use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::backend::renderer::gles::GlesRenderer;
@@ -36,8 +32,6 @@ pub fn create() -> Result<(Backend, winit::WinitEventLoop)> {
     ))
 }
 
-/// Create the output and globals that need the renderer; route window
-/// events.
 pub fn init(
     rot: &mut Rot,
     event_loop: &EventLoop<'static, Rot>,
@@ -62,7 +56,7 @@ pub fn init(
         },
     );
     output.create_global::<Rot>(&rot.c.dh);
-    // winit's GL surface is y-flipped.
+
     output.change_current_state(Some(mode), Some(Transform::Flipped180), None, None);
     output.set_preferred(mode);
     w.damage = Some(OutputDamageTracker::from_output(&output));

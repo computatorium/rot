@@ -1,10 +1,3 @@
-//! Handles and bookkeeping for the surfaces an app opens and the outputs
-//! the compositor offers. Pure data: the platform layer feeds it and the
-//! app reads it through [`crate::Host`].
-
-/// A top-level surface (window or layer surface) opened through
-/// [`crate::Host::open`]. Popups and dialogs have no handle: they belong to
-/// the surface that opened them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SurfaceId(u32);
 
@@ -18,7 +11,6 @@ impl SurfaceId {
     }
 }
 
-/// A compositor output (`wl_output`). Stable while the output exists.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct OutputId(u32);
 
@@ -28,28 +20,24 @@ impl OutputId {
     }
 }
 
-/// What the app knows about an output.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OutputInfo {
     pub id: OutputId,
-    /// `DP-1`, `eDP-1`, … when the compositor reports it.
+
     pub name: Option<String>,
     pub description: Option<String>,
-    /// The integer scale factor.
+
     pub scale: i32,
-    /// Logical size, when known.
+
     pub logical_size: Option<(i32, i32)>,
 }
 
 impl OutputInfo {
-    /// A name the app can use to match this output against other sources
-    /// (the name, else the description).
     pub fn key(&self) -> Option<&str> {
         self.name.as_deref().or(self.description.as_deref())
     }
 }
 
-/// An output appeared, changed or went away.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OutputEvent {
     Added(OutputInfo),
@@ -57,7 +45,6 @@ pub enum OutputEvent {
     Removed(OutputId),
 }
 
-/// Which surfaces are open and on which output, and which outputs exist.
 #[derive(Default)]
 pub(crate) struct Registry {
     surfaces: Vec<(SurfaceId, Option<OutputId>)>,
@@ -69,7 +56,6 @@ impl Registry {
         self.surfaces.push((id, output));
     }
 
-    /// True if the surface was registered.
     pub fn remove_surface(&mut self, id: SurfaceId) -> bool {
         let n = self.surfaces.len();
         self.surfaces.retain(|(s, _)| *s != id);
@@ -88,7 +74,6 @@ impl Registry {
         self.surfaces.iter().find(|(s, _)| *s == id)?.1
     }
 
-    /// The surfaces opened on `output`.
     pub fn on_output(&self, output: OutputId) -> Vec<SurfaceId> {
         self.surfaces
             .iter()
@@ -105,7 +90,6 @@ impl Registry {
         self.outputs.iter().find(|o| o.id == id)
     }
 
-    /// Record an output; true if it is new.
     pub fn upsert_output(&mut self, info: OutputInfo) -> bool {
         match self.outputs.iter_mut().find(|o| o.id == info.id) {
             Some(o) => {
@@ -119,8 +103,6 @@ impl Registry {
         }
     }
 
-    /// Forget an output; its surfaces lose the association and are
-    /// returned (the compositor closes them, the app is told then).
     pub fn remove_output(&mut self, id: OutputId) -> Vec<SurfaceId> {
         self.outputs.retain(|o| o.id != id);
         let mut orphaned = Vec::new();
@@ -133,4 +115,3 @@ impl Registry {
         orphaned
     }
 }
-

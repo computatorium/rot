@@ -1,15 +1,5 @@
-# Rot hardware rules: how detected hardware maps to catalog groups.
-#
-# Data, not code: when Arch changes drivers (e.g. NVIDIA moving older
-# generations to the AUR) only this file changes. Used by the installer to
-# preselect groups and by `rot doctor` / `rot hardware` to report missing
-# drivers. Installed as /usr/share/rot/hardware.toml by rot-data.
 
 schema = 1
-
-# ── GPUs ────────────────────────────────────────────────────────────────────
-# Matched by PCI vendor and device-id range (inclusive, hex). First match
-# wins. `groups` are preselected; `aur` packages are only recommended.
 
 [[gpu]]
 name = "NVIDIA Turing or newer"
@@ -27,8 +17,6 @@ groups = ["graphics-mesa"]
 aur = ["nvidia-580xx-dkms", "nvidia-580xx-utils"]
 note = "The current NVIDIA driver no longer supports this GPU. Nouveau (Mesa) works out of the box; the 580xx legacy driver is available from the AUR."
 
-# Kepler device ids interleave with Fermi's (GF119 104x, GF110 108x,
-# GF114/GF116 120x-125x): only the Kepler blocks are listed.
 [[gpu]]
 name = "NVIDIA Kepler"
 vendor = "10de"
@@ -37,8 +25,6 @@ groups = ["graphics-mesa"]
 aur = ["nvidia-470xx-dkms", "nvidia-470xx-utils"]
 note = "Nouveau (Mesa) works out of the box; the 470xx legacy driver is available from the AUR."
 
-# Fermi, Tesla and older: Nouveau only (the 390xx and older drivers do
-# not build against current kernels without patches).
 [[gpu]]
 name = "NVIDIA (Fermi or older)"
 vendor = "10de"
@@ -83,11 +69,6 @@ name = "Virtual GPU (QEMU/virtio, VMware, VirtualBox)"
 vendor = "80ee"
 ranges = [["0000", "ffff"]]
 groups = ["graphics-mesa", "virt-guest"]
-
-# ── Apple Silicon ───────────────────────────────────────────────────────────
-# Matched by DeviceTree `compatible`. `supported` follows Asahi Linux's
-# support status; the installer refuses unsupported SoCs, and any other
-# `apple,t*` SoC is treated as unsupported until it is listed here.
 
 [[soc]]
 compatible = "apple,t8103"
@@ -149,11 +130,7 @@ compatible = "apple,t8132"
 name = "Apple M4"
 supported = false
 
-# ── Machine traits ──────────────────────────────────────────────────────────
-
 [traits]
-# Portable chassis (SMBIOS chassis types) get the laptop group.
 portable_chassis = [8, 9, 10, 11, 14, 30, 31, 32]
 portable_groups = ["laptop"]
-# A detected NVIDIA GPU next to an integrated Intel/AMD GPU (hybrid laptop).
 hybrid_nvidia_groups = ["nvidia-hybrid"]

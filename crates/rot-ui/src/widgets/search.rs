@@ -6,12 +6,6 @@ use crate::widget::{Constraint, MeasureCx, Measured};
 
 use super::TextInput;
 
-/// A [`TextInput`] for filtering and searching: "Search" placeholder, a
-/// clear button (×) while it holds text, Esc clears (and, when already
-/// empty, is not consumed, so it reaches the app as [`Event::Cancel`]).
-/// Emits [`Event::Changed`] (typing and clearing) and
-/// [`Event::Submitted`] (Enter). Up/Down are not consumed: they reach the
-/// app as [`Event::Key`] to move into the results.
 pub struct SearchField {
     input: TextInput,
     over_clear: bool,
@@ -39,11 +33,11 @@ impl SearchField {
     pub fn value(&self) -> &str {
         self.input.value()
     }
-    /// Replace the text; true if it changed.
+
     pub fn set_value(&mut self, t: impl Into<String>) -> bool {
         self.input.set_value(t)
     }
-    /// The field inside (caret, selection).
+
     pub fn input(&self) -> &TextInput {
         &self.input
     }
@@ -51,7 +45,6 @@ impl SearchField {
         &mut self.input
     }
 
-    /// The clear button: a square at the right end (logical).
     fn clear_box(b: Bounds) -> Bounds {
         Bounds::new((b.x1 - b.h()).max(b.x0), b.y0, b.x1, b.y1)
     }
@@ -65,7 +58,6 @@ impl SearchField {
     }
 }
 
-/// The × in a `side` square: two diagonals `lw` wide, inset by half of it.
 pub(super) fn cross(side: f32, lw: f32) -> Option<tiny_skia::Path> {
     let mut pb = tiny_skia::PathBuilder::new();
     let (a, z) = (lw / 2.0, side - lw / 2.0);
@@ -91,7 +83,7 @@ impl Widget for SearchField {
         let look = cx.look(&cx.theme.input);
         let r = snap(Self::clear_box(cx.bounds), cx.scale);
         let lw = cx.line(1.0);
-        // The × : two diagonals in a centred square of ~30 % of the height.
+
         let side = (crate::geom::px(r.h() as f32 * 0.3, 1.0)).max(3);
         let x0 = r.x0 + (r.w() - side) / 2;
         let y0 = r.y0 + (r.h() - side) / 2;

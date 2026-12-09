@@ -1,22 +1,3 @@
-//! The frame clock: timers, animation frames and the tooltip delay.
-//!
-//! One mechanism serves every widget and the tree itself.
-//!
-//! - **Frames.** A widget asks for the next frame with
-//!   [`Cx::request_frame`]; the platform draws it when the compositor's
-//!   `wl_surface.frame` callback arrives and calls [`Ui::frame`], which runs
-//!   [`Widget::frame`] for the widgets that asked (they ask again to
-//!   continue). A hidden surface ([`Ui::set_visible`]) wants no frames.
-//! - **Timers.** [`Cx::set_timer`] queues a deadline; the platform arms one
-//!   timer for [`Ui::next_deadline`] over all trees and calls
-//!   [`Ui::fire_timers`] when it expires.
-//! - **Idle.** With no frame requested and no timer queued, nothing is
-//!   armed and the process sleeps (core plan I7).
-//!
-//! [`Widget::changed`] runs after the app changed a widget
-//! ([`Ui::add`], [`Ui::update`], [`Ui::get_mut`]) and after a theme change,
-//! so a widget starts or stops animating from its own state.
-
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::time::{Duration, Instant};
@@ -25,19 +6,15 @@ use super::*;
 use crate::popup::PopupSpec;
 use crate::theme::tooltip_delay_ms;
 
-/// A timer set with [`Cx::set_timer`]; delivered to [`Widget::timer`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TimerId(pub(crate) u64);
 
-/// When a frame happens: its time and the time since the previous frame of
-/// the same run of frames (zero for the first).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FrameTime {
     pub now: Instant,
     pub dt: Duration,
 }
 
-/// Who a timer belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Owner {
     Widget(WidgetId),
@@ -63,7 +40,6 @@ impl PartialOrd for Entry {
     }
 }
 
-/// The deadlines of one tree, earliest first.
 #[derive(Default)]
 pub(crate) struct Timers {
     heap: BinaryHeap<Reverse<Entry>>,
@@ -78,7 +54,6 @@ impl Timers {
         id
     }
 
-    /// A timer for widget `id` after `delay`.
     pub(crate) fn set(&mut self, id: WidgetId, delay: Duration) -> TimerId {
         self.add(Owner::Widget(id), Instant::now() + delay)
     }
@@ -95,8 +70,6 @@ impl Timers {
         self.heap.peek().map(|e| e.0.at)
     }
 
-    /// The earliest timer due at `now` that was set before `horizon` (so a
-    /// timer a handler sets for "now" waits for the next call).
     fn pop_due(&mut self, now: Instant, horizon: u64) -> Option<Entry> {
         let e = self.heap.peek()?.0;
         if e.at > now || e.id.0 > horizon {
@@ -106,7 +79,6 @@ impl Timers {
     }
 }
 
-/// The tooltip being waited for or shown on this tree.
 pub(super) struct Tip {
     widget: WidgetId,
     text: String,
@@ -116,18 +88,11 @@ pub(super) struct Tip {
 }
 
 impl Ui {
-    // ── frames ──────────────────────────────────────────────────────────
-
-    /// Some widget asked for another frame and the surface is visible: the
-    /// platform requests a frame callback even without damage.
     pub fn wants_frame(&mut self) -> bool {
         self.flush_changed();
         self.visible && !self.animating.is_empty()
     }
 
-    /// Run one frame at `now`: every widget that asked for it gets
-    /// [`Widget::frame`]. A hidden surface runs none; its widgets keep
-    /// asking from where they were when it shows again.
     pub fn frame(&mut self, now: Instant) {
         self.flush_changed();
         if !self.visible || self.animating.is_empty() {
@@ -150,14 +115,12 @@ impl Ui {
         }
     }
 
-    /// Register `id` for the next frame (once).
     pub(super) fn note_animating(&mut self, id: WidgetId) {
         if !self.animating.contains(&id) {
             self.animating.push(id);
         }
     }
 
-    /// Queue `id` for [`Widget::changed`].
     pub(super) fn touch(&mut self, id: WidgetId) {
         if let Some(n) = self.node_mut(id)
             && !n.touched
@@ -167,8 +130,6 @@ impl Ui {
         }
     }
 
-    /// Queue every widget (after a theme change: a switch of motion starts
-    /// or stops animations).
     pub(super) fn touch_all(&mut self) {
         for i in 0..self.slots.len() {
             let id = self.slots.get(i).and_then(|s| {
@@ -183,7 +144,6 @@ impl Ui {
         }
     }
 
-    /// Run [`Widget::changed`] for the widgets queued by [`Ui::touch`].
     pub(super) fn flush_changed(&mut self) {
         if self.touched.is_empty() {
             return;
@@ -199,16 +159,10 @@ impl Ui {
         }
     }
 
-    // ── timers ──────────────────────────────────────────────────────────
-
-    /// When the earliest timer of this tree expires; `None` when none is
-    /// queued.
     pub fn next_deadline(&self) -> Option<Instant> {
         self.timers.next_deadline()
     }
 
-    /// Deliver every timer due at `now`: widget timers reach
-    /// [`Widget::timer`], the tooltip delay opens the tooltip.
     pub fn fire_timers(&mut self, now: Instant) {
         let horizon = self.timers.next;
         while let Some(e) = self.timers.pop_due(now, horizon) {
@@ -224,7 +178,6 @@ impl Ui {
         }
     }
 
-    /// Cancel everything queued for a removed widget.
     pub(super) fn forget_widget(&mut self, id: WidgetId) {
         self.timers.cancel_owner(id);
         self.animating.retain(|a| *a != id);
@@ -233,12 +186,6 @@ impl Ui {
         }
     }
 
-    // ── tooltips ────────────────────────────────────────────────────────
-
-    /// Arm, keep or drop the tooltip for what the pointer rests on. The
-    /// platform calls it after every batch of input; `active` is false
-    /// while the pointer is elsewhere or a menu holds the grab. The delay
-    /// is a timer of this tree; when it fires, the popup is requested.
     pub fn sync_tooltip(&mut self, active: bool) {
         let want = if active { self.tooltip_target() } else { None };
         match (&self.tip, &want) {
@@ -261,8 +208,6 @@ impl Ui {
         });
     }
 
-    /// Hide the tooltip now (a press, a key, a menu opening). The next
-    /// [`Ui::sync_tooltip`] may arm it again.
     pub fn dismiss_tooltip(&mut self) {
         let Some(t) = self.tip.take() else { return };
         if let Some(id) = t.timer {
@@ -285,11 +230,6 @@ impl Ui {
             .push(SurfaceRequest::OpenPopup { owner, spec });
     }
 
-    // ── popups from the app ─────────────────────────────────────────────
-
-    /// Open a popup owned by `owner` from the app (`App::event` or
-    /// `App::message`); the outcome reaches the owner as [`Input::Popup`],
-    /// like a popup the widget opened itself.
     pub fn open_popup(&mut self, owner: impl Into<WidgetId>, spec: PopupSpec) {
         let owner = owner.into();
         if self.node(owner).is_none() {

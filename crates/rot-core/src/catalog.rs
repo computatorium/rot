@@ -1,9 +1,3 @@
-//! The package catalog (`arch/catalog.toml`, installed as
-//! `/usr/share/rot/catalog.toml`).
-//!
-//! One catalog drives installer selections, profile manifests, `rot group`
-//! and Software recommendations. Loading always validates.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::Path;
@@ -13,10 +7,9 @@ use serde::{Deserialize, Serialize};
 
 pub const SCHEMA: u32 = 1;
 pub const SYSTEM_PATH: &str = "/usr/share/rot/catalog.toml";
-/// The catalog this binary was built with; used when no system copy exists.
+
 pub const BUILTIN: &str = include_str!("../../../arch/catalog.toml");
 
-/// Hardware platform identifiers used by `platforms`.
 pub const PLATFORMS: [&str; 3] = ["pc", "arm64", "apple-silicon"];
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -35,26 +28,23 @@ pub struct Catalog {
     pub profiles: Vec<Profile>,
 }
 
-/// A pacman repository beyond Arch's own, for some platforms.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Repository {
     pub id: String,
     pub name: String,
     pub platforms: Vec<String>,
-    /// `Server =` lines; may use pacman's `$arch` and `$repo`.
+
     pub servers: Vec<String>,
-    /// Package holding the repository's signing keys.
+
     pub keyring: String,
-    /// Listed before Arch's repositories so its packages take precedence.
+
     #[serde(default)]
     pub first: bool,
-    /// Whether the repository is live. Unpublished repositories are never
-    /// written to an installed system's pacman.conf.
+
     #[serde(default = "published_default")]
     pub published: bool,
-    /// Repository names served from these servers instead of Arch's mirrors
-    /// on these platforms (Arch Linux ARM's core/extra).
+
     #[serde(default)]
     pub replaces_arch: Vec<String>,
 }
@@ -64,7 +54,6 @@ fn published_default() -> bool {
 }
 
 impl Repository {
-    /// The pacman.conf sections for this repository.
     pub fn pacman_conf(&self) -> String {
         let names: Vec<&str> = if self.replaces_arch.is_empty() {
             vec![self.id.as_str()]
@@ -97,30 +86,29 @@ pub struct Group {
     pub name: String,
     pub category: String,
     pub description: String,
-    /// Always installed; cannot be deselected.
+
     #[serde(default)]
     pub required: bool,
-    /// Arch repository packages (core/extra/multilib) or pacman groups.
+
     #[serde(default)]
     pub packages: Vec<String>,
-    /// Packages built by Rot (arch/pkgbuilds) and served by the Rot repository.
+
     #[serde(default)]
     pub rot: Vec<String>,
-    /// Packages from a platform repository (Arch Linux ARM, Asahi ALARM).
+
     #[serde(default)]
     pub external: Vec<String>,
-    /// AUR packages: offered, never installed implicitly.
+
     #[serde(default)]
     pub aur: Vec<String>,
     #[serde(default)]
     pub platforms: Vec<String>,
-    /// Kernel headers belonging to this (kernel) group, added when any
-    /// selected group `needs_headers` (DKMS modules).
+
     #[serde(default)]
     pub headers: Vec<String>,
     #[serde(default)]
     pub needs_headers: bool,
-    /// Per-package platform restrictions within the group.
+
     #[serde(default)]
     pub only: BTreeMap<String, Vec<String>>,
     #[serde(default)]
@@ -137,7 +125,7 @@ pub struct Desktop {
     pub login: String,
     #[serde(default)]
     pub packages: Vec<String>,
-    /// Packages built by Rot (arch/pkgbuilds), e.g. the Rot session itself.
+
     #[serde(default)]
     pub rot: Vec<String>,
     #[serde(default)]
@@ -165,8 +153,6 @@ pub struct Profile {
     pub groups: Vec<String>,
 }
 
-/// Where a package comes from. Shown wherever packages are listed so users
-/// always know who maintains what they install.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Source {
@@ -192,14 +178,12 @@ impl Group {
         self.platforms.is_empty() || self.platforms.iter().any(|p| p == platform)
     }
 
-    /// Whether one of this group's packages is built for `platform`.
     pub fn package_on(&self, package: &str, platform: &str) -> bool {
         self.only
             .get(package)
             .is_none_or(|ps| ps.iter().any(|p| p == platform))
     }
 
-    /// Every package with its source, in catalog order.
     pub fn all_packages(&self) -> impl Iterator<Item = (&str, Source)> {
         fn tag(v: &[String], s: Source) -> impl Iterator<Item = (&str, Source)> {
             v.iter().map(move |p| (p.as_str(), s))
@@ -210,7 +194,6 @@ impl Group {
             .chain(tag(&self.aur, Source::Aur))
     }
 
-    /// Packages pacman can install for this group (everything except AUR).
     pub fn repo_packages(&self) -> impl Iterator<Item = &str> {
         self.all_packages()
             .filter(|(_, s)| *s != Source::Aur)
@@ -224,7 +207,6 @@ impl Desktop {
     }
 }
 
-/// A validation problem, with the location it refers to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Problem {
     pub at: String,
@@ -247,8 +229,6 @@ pub fn rot_packages(catalog: &Catalog) -> Vec<String> {
     set.into_iter().cloned().collect()
 }
 
-/// makepkg's package-name rule: ASCII alphanumerics and `@._+-`, not
-/// starting with `-` or `.`.
 pub fn valid_package_name(name: &str) -> bool {
     !name.is_empty()
         && !name.starts_with(['-', '.'])
@@ -281,7 +261,6 @@ impl Catalog {
         Catalog::parse(&text).with_context(|| format!("in {}", path.display()))
     }
 
-    /// The installed system catalog, or the built-in copy.
     pub fn system() -> Result<Catalog> {
         let p = Path::new(SYSTEM_PATH);
         if p.exists() {
@@ -291,8 +270,6 @@ impl Catalog {
         }
     }
 
-    /// Repositories to configure on a platform, in pacman.conf order
-    /// relative to Arch's (`first` ones go before).
     pub fn repositories_for(&self, platform: &str) -> Vec<&Repository> {
         let mut v: Vec<&Repository> = self
             .repositories
@@ -315,7 +292,6 @@ impl Catalog {
         self.profiles.iter().find(|p| p.id == id)
     }
 
-    /// Which groups mention a package.
     pub fn groups_with(&self, package: &str) -> Vec<&Group> {
         self.groups
             .iter()
@@ -481,19 +457,15 @@ impl Catalog {
     }
 }
 
-/// A resolved selection: what the installer or `rot profile apply` will
-/// install, grouped by source. Pure; platform and multilib are inputs.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Selection {
     pub repo: BTreeSet<String>,
     pub aur: BTreeSet<String>,
-    /// Groups skipped, with the reason.
+
     pub skipped: BTreeMap<String, String>,
 }
 
 impl Catalog {
-    /// Resolve chosen groups and desktop into package sets.
-    /// `excluded` removes individual packages the user deselected.
     pub fn resolve(
         &self,
         groups: &[String],
@@ -558,4 +530,3 @@ impl Catalog {
         Ok(sel)
     }
 }
-

@@ -1,5 +1,3 @@
-//! One Wayland surface (`Win`): its Ui, scale, buffers and drawing.
-
 use sctk::compositor::{CompositorHandler, FrameCallbackData};
 use sctk::reexports::client::protocol::{wl_output, wl_shm, wl_surface};
 use sctk::reexports::client::{Connection, QueueHandle};
@@ -30,35 +28,24 @@ use super::spec::WindowSpec;
 pub(super) struct Buf {
     pub(super) buffer: Buffer,
     pub(super) size: (u32, u32),
-    /// Damage this buffer has not been repainted for yet.
+
     pub(super) stale: Damage,
 }
 
-/// Maximum buffers in flight (two normally; a third only if the
-/// compositor holds both).
 pub(super) const MAX_BUFFERS: usize = 3;
 
-/// Smallest pool a window gets (a small tooltip still fits two buffers).
 const MIN_POOL: usize = 64 * 64 * 4 * 2;
 
-/// A new pool for a window whose buffers are `size` physical pixels: room
-/// for two buffers (it grows by itself when a third is needed).
 pub(super) fn pool_size_for(size: (u32, u32)) -> usize {
     (size.0 as usize * size.1 as usize * 4 * 2).max(MIN_POOL)
 }
 
-/// Recreate a window's pool smaller: it is more than four times what the
-/// current buffer size needs and the compositor holds none of its buffers.
 pub(super) fn pool_should_shrink(pool_len: usize, size: (u32, u32), in_flight: bool) -> bool {
     !in_flight && pool_len > 4 * pool_size_for(size)
 }
 
 pub(super) type WinId = u32;
 
-/// How glyphs are rasterized on a surface: LCD RGB or BGR
-/// only where it is correct, which is an unrotated panel with a known
-/// horizontal stripe order at scale 1. Rotated, scaled or unknown outputs
-/// get grayscale.
 pub(super) fn render_config(
     subpixel: wl_output::Subpixel,
     transform: wl_output::Transform,
@@ -93,8 +80,6 @@ impl Surf {
         }
     }
 
-    /// The `xdg_surface` popups attach to (layer surfaces use
-    /// `get_popup` instead).
     pub(super) fn xdg_surface(&self) -> Option<xdg_surface::XdgSurface> {
         match self {
             Surf::Window(w) => Some(XdgSurfaceExt::xdg_surface(w).clone()),
@@ -105,16 +90,12 @@ impl Surf {
     }
 }
 
-/// What a surface is for.
 pub(super) enum Kind {
-    /// A top-level surface of the app (window or layer surface).
     Surface(Box<WindowSpec>),
     Popup(PopupInfo),
     Dialog(DialogInfo),
 }
 
-/// One Wayland surface with its Ui, scale and buffers: the main window, a
-/// popup or a dialog.
 pub(super) struct Win {
     pub(super) id: WinId,
     pub(super) kind: Kind,
@@ -125,16 +106,13 @@ pub(super) struct Win {
     pub(super) int_scale: i32,
     pub(super) frac_scale: Option<f32>,
     pub(super) logical: (u32, u32),
-    /// The output the compositor last said this surface is on; its
-    /// subpixel layout and transform pick the glyph rendering
-    /// ([`render_config`]). `None` until the first `enter`.
+
     pub(super) output: Option<wl_output::WlOutput>,
     pub(super) configured: bool,
     pub(super) frame_pending: bool,
     pub(super) buffers: Vec<Buf>,
     pub(super) pending: Damage,
-    /// This window's shm memory, created at the first draw and sized for
-    /// it (see [`pool_size_for`], [`pool_should_shrink`]).
+
     pub(super) pool: Option<SlotPool>,
 }
 
@@ -148,8 +126,6 @@ impl Win {
         let s = self.scale();
         self.ui.resize(w as f32, h as f32, s);
         if let (Some(vp), true) = (&self.viewport, self.frac_scale.is_some()) {
-            // A zero destination is a protocol error; (-1, -1) unsets it
-            // until the surface has a real size.
             if w > 0 && h > 0 {
                 vp.set_destination(w as i32, h as i32);
             } else {
@@ -160,23 +136,18 @@ impl Win {
 }
 
 impl State {
-    // ── drawing ─────────────────────────────────────────────────────────
-
     pub(super) fn draw_all(&mut self, qh: &QueueHandle<State>) {
         for i in 0..self.wins.len() {
             self.draw_win(i, qh);
         }
     }
 
-    /// Draw window `i` if it has damage, and keep the frame clock going:
-    /// a window whose widgets want another frame asks for a frame callback
-    /// even when nothing was drawn.
     pub(super) fn draw_win(&mut self, i: usize, qh: &QueueHandle<State>) {
         self.commit_damage(i, qh);
         let Some(win) = self.wins.get_mut(i) else {
             return;
         };
-        // A surface that never showed a buffer gets no callback.
+
         if win.configured && !win.frame_pending && !win.buffers.is_empty() && win.ui.wants_frame() {
             let wl = win.surf.wl().clone();
             wl.frame(qh, FrameCallbackData(wl.clone()));
@@ -208,13 +179,10 @@ impl State {
         }
         let (w, h) = win.ui.buffer_size();
         if w == 0 || h == 0 {
-            // Nothing to show (e.g. an empty notification overlay): never
-            // attach a zero-sized buffer.
             return;
         }
         win.buffers.retain(|b| b.size == (w, h));
-        // Shrink a pool left large by a bigger size once nothing of it is
-        // on screen (the new buffers are repainted in full).
+
         let in_flight = win
             .buffers
             .iter()
@@ -259,7 +227,7 @@ impl State {
                 });
                 win.buffers.len() - 1
             }
-            // All buffers held: retry on the next frame callback.
+
             None => return,
         };
         let mut frame = Damage::default();
@@ -299,8 +267,6 @@ impl State {
     }
 }
 
-// ── SCTK handlers ───────────────────────────────────────────────────────
-
 impl CompositorHandler for State {
     fn scale_factor_changed(
         &mut self,
@@ -313,7 +279,7 @@ impl CompositorHandler for State {
             return;
         };
         let Some(w) = self.win_mut(i) else { return };
-        // With fractional scaling the viewport does the scaling.
+
         if w.fractional.is_some() || w.int_scale == factor {
             return;
         }
@@ -357,11 +323,10 @@ impl CompositorHandler for State {
     ) {
         if let Some(w) = self.win_at(surface).and_then(|i| self.win_mut(i)) {
             w.output = Some(output.clone());
-            // Glyph rendering depends on the output: draw again.
+
             w.ui.damage_all();
         }
-        // A layer surface sized for a guessed output is re-placed for the
-        // one it actually landed on.
+
         if let Some(i) = self.win_at(surface)
             && let Some(w) = self.win(i)
             && matches!(w.surf, Surf::Layer(_))
@@ -398,4 +363,3 @@ impl ShmHandler for State {
         &mut self.shm
     }
 }
-

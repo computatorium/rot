@@ -1,7 +1,3 @@
-//! Editing: following the shared text, and the commands that change it
-//! (typing, auto-close, newline with indentation, indent/unindent,
-//! deletion). Everything here works on offsets; nothing needs a layout.
-
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -9,7 +5,6 @@ use super::doc::{EditRec, map_pos};
 use super::{Reveal, TextArea};
 use crate::edit::EditKind;
 
-/// Pairs completed while typing: opener, closer.
 const PAIRS: [(char, char); 6] = [
     ('(', ')'),
     ('[', ']'),
@@ -23,16 +18,11 @@ fn is_quote(c: char) -> bool {
     matches!(c, '"' | '\'' | '`')
 }
 
-/// Normalize line breaks of inserted text to LF.
 fn normalize(s: &str) -> String {
     s.replace("\r\n", "\n").replace('\r', "\n")
 }
 
 impl TextArea {
-    // ── following the shared text ───────────────────────────────────────
-
-    /// Catch up with edits made through any view of the text: positions,
-    /// shaped lines, scroll and highlight checks follow them.
     pub(crate) fn sync(&mut self) {
         let doc = Rc::clone(&self.doc);
         let d = doc.borrow();
@@ -83,9 +73,6 @@ impl TextArea {
         self.recheck_from = Some(self.recheck_from.map_or(l0, |f| f.min(l0)));
     }
 
-    /// Replace `r` by `s` as one recorded change of `kind`. `after` is the
-    /// `(caret, anchor)` to leave; `None` keeps them where the text moved
-    /// them.
     pub(crate) fn change(
         &mut self,
         r: Range<usize>,
@@ -123,7 +110,6 @@ impl TextArea {
         self.doc.borrow().core.buf.char_at(self.caret)
     }
 
-    /// One level of indentation.
     pub(crate) fn indent_unit(&self) -> String {
         if self.opts.insert_spaces {
             " ".repeat(usize::from(self.opts.tab_width))
@@ -132,10 +118,6 @@ impl TextArea {
         }
     }
 
-    // ── typing ──────────────────────────────────────────────────────────
-
-    /// Type `s` over the selection. A single bracket or quote may complete
-    /// itself, step over its closer or wrap the selection.
     pub(crate) fn type_text(&mut self, s: &str) -> bool {
         if self.opts.read_only || s.is_empty() {
             return false;
@@ -159,12 +141,10 @@ impl TextArea {
         true
     }
 
-    /// Bracket and quote handling for typed `c`; `None` = not special.
     fn complete_pair(&mut self, c: char) -> Option<bool> {
         let r = self.selection();
         let closes = PAIRS.iter().any(|(_, close)| *close == c);
         if r.is_empty() && closes && self.char_at_caret() == Some(c) {
-            // Typing the closer that is already there steps over it.
             self.caret += c.len_utf8();
             self.anchor = self.caret;
             self.seal();
@@ -197,7 +177,6 @@ impl TextArea {
         Some(true)
     }
 
-    /// Insert pasted, dropped or IME-committed text as its own step.
     pub(crate) fn insert_text(&mut self, s: &str) -> bool {
         if self.opts.read_only || s.is_empty() {
             return false;
@@ -209,8 +188,6 @@ impl TextArea {
         true
     }
 
-    /// Enter: break the line, keeping its indentation; one level deeper
-    /// after an opening bracket (and the closer on its own line).
     pub(crate) fn newline(&mut self) -> bool {
         if self.opts.read_only {
             return false;
@@ -249,9 +226,6 @@ impl TextArea {
         self.doc.borrow().core.buf.char_at(r.end)
     }
 
-    /// Backspace: the selection, else the pair around the caret, else
-    /// spaces back to the previous tab stop in leading indentation, else
-    /// one grapheme (or word).
     pub(crate) fn backspace(&mut self, word: bool) -> bool {
         if self.opts.read_only {
             return false;
@@ -303,7 +277,6 @@ impl TextArea {
         true
     }
 
-    /// Delete: the selection, else the next grapheme (or word).
     pub(crate) fn delete(&mut self, word: bool) -> bool {
         if self.opts.read_only {
             return false;
@@ -329,7 +302,6 @@ impl TextArea {
         true
     }
 
-    /// Delete `before` bytes before and `after` after the caret (IME).
     pub(crate) fn delete_around(&mut self, before: usize, after: usize) -> bool {
         if self.opts.read_only {
             return false;
@@ -348,7 +320,6 @@ impl TextArea {
         true
     }
 
-    /// Cut: the selected text, removed; `None` if nothing is selected.
     pub(crate) fn cut(&mut self) -> Option<String> {
         if self.opts.read_only || !self.has_selection() {
             return None;
@@ -359,11 +330,6 @@ impl TextArea {
         Some(t)
     }
 
-    // ── indentation ─────────────────────────────────────────────────────
-
-    /// Tab: indent the selected lines; with no selection insert to the next
-    /// tab stop (or a tab). Shift+Tab unindents the lines the caret or
-    /// selection touches.
     pub(crate) fn tab(&mut self, shift: bool) -> bool {
         if self.opts.read_only {
             return false;
@@ -403,7 +369,6 @@ impl TextArea {
         true
     }
 
-    /// Indent or unindent every line the selection touches, as one step.
     fn shift_lines(&mut self, outdent: bool) -> bool {
         let (first, last) = {
             let d = self.doc.borrow();
@@ -442,7 +407,6 @@ impl TextArea {
             return false;
         }
         self.group(|a| {
-            // Bottom up keeps the offsets of the lines above valid.
             for (r, s) in edits.into_iter().rev() {
                 a.change(r, &s, EditKind::Other, None);
             }

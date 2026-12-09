@@ -1,5 +1,3 @@
-//! The tinted-theming Base16/Base24 scheme collection (`themes/schemes.json`).
-
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -25,7 +23,6 @@ impl SchemeKind {
     }
 }
 
-/// One Base16 or Base24 scheme.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Scheme {
     pub id: String,
@@ -36,17 +33,15 @@ pub struct Scheme {
     pub kind: SchemeKind,
     #[serde(rename = "variant")]
     pub mode: Mode,
-    /// `base00`..`base0F` (and `base10`..`base17` for Base24).
+
     pub colors: BTreeMap<String, Rgba>,
 }
 
 impl Scheme {
-    /// A colour by slot name (`"base0A"`), `None` if absent.
     pub fn color(&self, slot: &str) -> Option<Rgba> {
         self.colors.get(slot).copied()
     }
 
-    /// Whether the Base24 bright slots `base10`..`base17` are all present.
     pub fn has_base24(&self) -> bool {
         (0x10..=0x17).all(|i| self.colors.contains_key(&format!("base{i:02X}")))
     }
@@ -65,7 +60,6 @@ struct Raw {
     palettes: Vec<Scheme>,
 }
 
-/// The loaded collection.
 #[derive(Debug, Clone)]
 pub struct Schemes {
     pub source: SchemeSource,
@@ -93,7 +87,6 @@ impl Schemes {
         })
     }
 
-    /// Read and parse `themes/schemes.json` (or any file of that shape).
     pub fn load(path: &Path) -> Result<Schemes, ThemeError> {
         let text = crate::error::read_text(path)?;
         Schemes::from_json(&text)
@@ -111,8 +104,6 @@ impl Schemes {
         self.schemes.is_empty()
     }
 
-    /// Look up by id. An id can exist in both Base16 and Base24; the Base24
-    /// scheme wins unless qualified as `base16/<id>` or `base24/<id>`.
     pub fn get(&self, id: &str) -> Option<&Scheme> {
         if let Some((kind, rest)) = id.split_once('/') {
             return self
@@ -131,10 +122,6 @@ impl Schemes {
 }
 
 impl Schemes {
-    /// One palette for `id` with every variant the collection has: tinted
-    /// schemes ship dark and light versions under the same id, so `mode =
-    /// "auto"` works for them too. Qualify as `base16/<id>` or
-    /// `base24/<id>` to pick a family; otherwise Base24 wins per variant.
     pub fn palette(&self, id: &str) -> Result<Option<crate::Palette>, crate::ThemeError> {
         let (kind, bare) = match id.split_once('/') {
             Some((k, rest)) => (Some(k), rest),
@@ -167,4 +154,3 @@ impl Schemes {
         Ok(merged)
     }
 }
-

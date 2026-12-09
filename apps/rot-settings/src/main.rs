@@ -1,8 +1,3 @@
-//! Rot Settings: system-wide settings, organized by category with search.
-//!
-//! Application preferences live in each application (Ctrl+,); everything
-//! system-wide lives here (see "Settings placement" in docs/ARCHITECTURE.md).
-
 mod app;
 mod backends;
 mod config;

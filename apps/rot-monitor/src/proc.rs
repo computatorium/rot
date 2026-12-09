@@ -1,6 +1,3 @@
-//! Processes: /proc parsers, the sampler with CPU % from tick deltas, the
-//! parent/child forest, sorting and the signal permission rule.
-
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -11,20 +8,17 @@ use std::time::Instant;
 
 use rot_sys::signal::{Pidfd, Signal};
 
-/// Fields of /proc/PID/stat that Monitor uses. `comm` borrows the text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Stat<'a> {
     pub comm: &'a str,
     pub state: char,
     pub ppid: u32,
-    /// utime + stime in clock ticks.
+
     pub ticks: u64,
     pub threads: u32,
     pub start: u64,
 }
 
-/// `pid (comm) S ppid ...`: comm may contain spaces and parentheses, so
-/// the fields start after the *last* `)`.
 pub fn parse_stat(text: &str) -> Option<Stat<'_>> {
     let open = text.find('(')?;
     let close = text.rfind(')')?;
@@ -72,7 +66,7 @@ pub fn parse_stat(text: &str) -> Option<Stat<'_>> {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Status {
     pub name: String,
-    /// Real uid.
+
     pub uid: u32,
     pub rss_kb: Option<u64>,
 }
@@ -100,12 +94,10 @@ pub fn parse_status(text: &str) -> Status {
     s
 }
 
-/// Resident pages (second field of /proc/PID/statm).
 pub fn parse_statm(text: &str) -> Option<u64> {
     text.split_whitespace().nth(1)?.parse().ok()
 }
 
-/// The `Pss:` line of /proc/PID/smaps_rollup in kB.
 pub fn parse_smaps_rollup(text: &str) -> Option<u64> {
     text.lines()
         .find_map(|l| l.strip_prefix("Pss:"))?
@@ -115,7 +107,6 @@ pub fn parse_smaps_rollup(text: &str) -> Option<u64> {
         .ok()
 }
 
-/// /etc/passwd: uid to user name (first entry wins).
 pub fn parse_passwd(text: &str) -> HashMap<u32, Arc<str>> {
     let mut m = HashMap::new();
     for line in text.lines() {
@@ -129,13 +120,11 @@ pub fn parse_passwd(text: &str) -> HashMap<u32, Arc<str>> {
     m
 }
 
-/// /proc/PID/cmdline (NUL separated) as one line.
 pub fn cmdline_text(raw: &[u8]) -> String {
     let s = String::from_utf8_lossy(raw);
     s.trim_end_matches('\0').replace('\0', " ")
 }
 
-/// CPU use of one process since the last sample: 100 = one full core.
 pub fn cpu_percent(prev_ticks: u64, ticks: u64, dt_secs: f64, clk_tck: f64) -> f32 {
     if dt_secs <= 0.0 || clk_tck <= 0.0 {
         return 0.0;
@@ -146,8 +135,7 @@ pub fn cpu_percent(prev_ticks: u64, ticks: u64, dt_secs: f64, clk_tck: f64) -> f
 #[derive(Clone, Debug, PartialEq)]
 pub struct Proc {
     pub pid: u32,
-    /// Start time in clock ticks since boot: with `pid` it identifies the
-    /// process for good, since a pid can be reused.
+
     pub start: u64,
     pub ppid: u32,
     pub name: Arc<str>,
@@ -156,7 +144,7 @@ pub struct Proc {
     pub state: char,
     pub cpu: f32,
     pub mem_kb: u64,
-    /// `mem_kb` is the proportional set size.
+
     pub pss: bool,
     pub threads: u32,
     pub cmdline: Arc<str>,
@@ -171,7 +159,6 @@ struct Known {
     cmdline: Arc<str>,
 }
 
-/// Reads processes from a /proc directory.
 pub struct ProcSampler {
     root: PathBuf,
     clk_tck: f64,
@@ -222,7 +209,6 @@ impl ProcSampler {
         }
     }
 
-    /// Forget the tick history: the next sample reports 0 % everywhere.
     pub fn reset(&mut self) {
         self.last = None;
         for k in self.known.values_mut() {
@@ -230,7 +216,6 @@ impl ProcSampler {
         }
     }
 
-    /// All processes. PSS is read (smaps_rollup) only for `pss_for`.
     pub fn sample(&mut self, pss_for: &HashSet<u32>, my_uid: u32) -> Vec<Proc> {
         let now = Instant::now();
         let dt = self.last.map_or(0.0, |t| (now - t).as_secs_f64());
@@ -265,7 +250,6 @@ impl ProcSampler {
             );
             let fresh = !matches!(self.known.get(&pid), Some(k) if k.start == start);
             if fresh {
-                // New process (or a reused pid): read the static facts once.
                 path.push("status");
                 let status = read_into(&path, &mut self.buf).then(|| parse_status(text(&self.buf)));
                 path.pop();
@@ -290,7 +274,6 @@ impl ProcSampler {
                     Arc::from(st.name)
                 };
                 let cmdline: Arc<str> = if cmd.is_empty() {
-                    // Kernel threads have no command line.
                     Arc::from(format!("[{name}]"))
                 } else {
                     Arc::from(cmd)
@@ -317,7 +300,7 @@ impl ProcSampler {
                 cpu_percent(k.ticks, ticks, dt, self.clk_tck)
             };
             k.ticks = ticks;
-            // Memory: PSS where asked for and readable, else resident set.
+
             let mut mem_kb = 0;
             let mut pss = false;
             if pss_for.contains(&pid) && (my_uid == 0 || k.uid == my_uid) {
@@ -362,13 +345,10 @@ impl ProcSampler {
     }
 }
 
-// ── sorting and the forest ─────────────────────────────────────────────
-
 pub const COLUMNS: [&str; 8] = [
     "Name", "PID", "User", "State", "CPU %", "Memory", "Threads", "Command",
 ];
 
-/// Order two processes by a column of [`COLUMNS`]; ties by pid.
 pub fn compare(column: usize, a: &Proc, b: &Proc) -> Ordering {
     let o = match column {
         0 => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
@@ -383,8 +363,6 @@ pub fn compare(column: usize, a: &Proc, b: &Proc) -> Ordering {
     o.then(a.pid.cmp(&b.pid))
 }
 
-/// Processes by parent. `roots` have no parent among the sampled
-/// processes. Siblings follow `cmp`.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Forest {
     pub roots: Vec<u32>,
@@ -403,8 +381,7 @@ pub fn build_forest(procs: &[Proc], cmp: &dyn Fn(&Proc, &Proc) -> Ordering) -> F
             f.roots.push(p.pid);
         }
     }
-    // A cycle (pid reuse between two reads) leaves its members unreachable:
-    // promote one member per cycle so no process disappears.
+
     let mut reach = HashSet::new();
     let mark = |root: u32, reach: &mut HashSet<u32>, f: &Forest| {
         let mut stack = vec![root];
@@ -439,8 +416,6 @@ pub fn matches_filter(p: &Proc, needle_lower: &str) -> bool {
         || p.pid.to_string().contains(needle_lower)
 }
 
-// ── signals ─────────────────────────────────────────────────────────────
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sig {
     Term,
@@ -468,19 +443,13 @@ impl Sig {
     }
 }
 
-/// What to do with a set of target processes.
 #[derive(Debug, PartialEq, Eq)]
 pub struct SignalPlan {
-    /// Signal these ourselves (same user, or we are root).
     pub send: Vec<u32>,
-    /// For the rest: the exact command to run with privileges.
+
     pub sudo: Option<String>,
 }
 
-/// The permission rule: only processes of the current user are signalled
-/// without privilege (root may signal anything); for the others Monitor
-/// shows `sudo kill -SIG pid...` and never asks for a password itself.
-/// `targets` are `(pid, uid)`.
 pub fn plan_signal(targets: &[(u32, u32)], my_uid: u32, sig: Sig) -> SignalPlan {
     let mut send = Vec::new();
     let mut other = Vec::new();
@@ -499,17 +468,10 @@ pub fn plan_signal(targets: &[(u32, u32)], my_uid: u32, sig: Sig) -> SignalPlan 
     SignalPlan { send, sudo }
 }
 
-/// Does this /proc/PID/stat text belong to the process that started at
-/// `start` ticks? A recycled pid has a different start time.
 pub fn same_process(stat_text: &str, start: u64) -> bool {
     parse_stat(stat_text).is_some_and(|s| s.start == start)
 }
 
-/// Signal the process `(pid, start)`. A pidfd is opened first and the start
-/// time is read afterwards, so the check and the delivery name the same
-/// process even when the pid is recycled meanwhile; the signal goes through
-/// the pidfd, never through the number. Refuses pid 0 and pids that would be
-/// read as a process group by the kernel.
 pub fn send_signal(pid: u32, start: u64, sig: Sig) -> Result<(), String> {
     if pid == 0 || pid > i32::MAX as u32 {
         return Err(format!("{pid} is not a process id"));
@@ -523,4 +485,3 @@ pub fn send_signal(pid: u32, start: u64, sig: Sig) -> Result<(), String> {
     }
     fd.send(sig.signal()).map_err(|e| e.to_string())
 }
-

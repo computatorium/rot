@@ -5,9 +5,6 @@ use crate::widget::{Constraint, MeasureCx, Measured};
 
 use super::{Menu, MenuItem, MenuPanel, text_origin, within};
 
-/// Paint a flat tool button: nothing until hovered (raised bevel on
-/// `bg_hover`), recessed on `bg_pressed` while pressed or checked.
-/// Returns the inside.
 pub(crate) fn flat_button(
     cx: &mut PaintCx<'_, '_>,
     look: &crate::Look,
@@ -32,24 +29,18 @@ pub(crate) fn flat_button(
     r.inset(bw)
 }
 
-/// Text for menus built from labels: `&` is literal there.
 pub(crate) fn menu_label(s: &str) -> String {
     s.replace('&', "&&")
 }
 
-/// One toolbar entry. The app builds the list (usually from its config)
-/// and gets [`Event::Command`] with `command` when it is clicked.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ToolItem {
     pub command: String,
     pub label: String,
-    /// Icon name. Icons are drawn once an icon resolver is set on the
-    /// toolkit; until then (and when the name does not resolve) the label
-    /// is the defined fallback.
+
     pub icon: Option<String>,
     pub tooltip: Option<String>,
-    /// A toggle: clicking flips `checked` (drawn recessed) before the
-    /// command is emitted.
+
     pub toggle: bool,
     pub checked: bool,
     pub enabled: bool,
@@ -83,7 +74,7 @@ impl ToolItem {
         self.tooltip = Some(t.into());
         self
     }
-    /// Make it a toggle with this initial state.
+
     pub fn toggle(mut self, checked: bool) -> ToolItem {
         self.toggle = true;
         self.checked = checked;
@@ -108,20 +99,15 @@ enum Part {
     More,
 }
 
-/// A row of tool buttons and separators. Items that do not fit go into a
-/// "»" menu at the end (a [`MenuPanel`] popup). Clicking an item (or
-/// choosing it from that menu) emits [`Event::Command`] with its command
-/// id; toggles flip their checked state first. Per-item tooltips come from
-/// [`ToolItem::tooltip`]. Not in the Tab chain (commands have shortcuts).
 pub struct Toolbar {
     items: Vec<ToolItem>,
-    /// Logical x spans (relative to the left edge) of the visible items.
+
     spans: Vec<Option<(f32, f32)>>,
     more: Option<(f32, f32)>,
     bounds: Bounds,
     hover: Option<Part>,
     pressed: Option<Part>,
-    /// Item index of each entry of the open overflow menu.
+
     menu_map: Vec<usize>,
 }
 
@@ -144,7 +130,7 @@ impl Toolbar {
     pub fn items(&self) -> &[ToolItem] {
         &self.items
     }
-    /// Replace the items (configuration reload); true if they changed.
+
     pub fn set_items(&mut self, items: Vec<ToolItem>) -> bool {
         if items == self.items {
             return false;
@@ -160,7 +146,7 @@ impl Toolbar {
             .iter_mut()
             .find(|i| !i.separator && i.command == cmd)
     }
-    /// Check or uncheck the toggle with this command; true if it changed.
+
     pub fn set_checked(&mut self, cmd: &str, on: bool) -> bool {
         match self.find(cmd) {
             Some(i) if i.checked != on => {
@@ -176,7 +162,7 @@ impl Toolbar {
             .find(|i| !i.separator && i.command == cmd)
             .map(|i| i.checked)
     }
-    /// Enable or disable the item with this command; true if it changed.
+
     pub fn set_enabled(&mut self, cmd: &str, on: bool) -> bool {
         match self.find(cmd) {
             Some(i) if i.enabled != on => {
@@ -186,8 +172,7 @@ impl Toolbar {
             _ => false,
         }
     }
-    /// How many items (separators included) are in the overflow menu after
-    /// the last layout.
+
     pub fn overflowed(&self) -> usize {
         if self.more.is_none() {
             return 0;
@@ -195,8 +180,6 @@ impl Toolbar {
         self.spans.iter().filter(|s| s.is_none()).count()
     }
 
-    /// Width (logical) of item `it`: text + padding (at least square for
-    /// height `h`), separators `sm`.
     fn item_width(
         it: &ToolItem,
         ts: &mut rot_text::TextSystem,
@@ -215,7 +198,6 @@ impl Toolbar {
         (tw + 2.0 * look.pad_x).max(h)
     }
 
-    /// Total width (logical) of all items.
     fn total_width(
         &self,
         ts: &mut rot_text::TextSystem,
@@ -230,8 +212,6 @@ impl Toolbar {
             .sum()
     }
 
-    /// Lay the items out in `b` (logical): what fits, then the overflow
-    /// button. Reuses `spans`, so a repaint allocates nothing.
     fn arrange(
         &mut self,
         ts: &mut rot_text::TextSystem,
@@ -259,7 +239,6 @@ impl Toolbar {
             x += w;
         }
         if total > b.w() {
-            // No separator right before the overflow button.
             if let Some(i) = last_visible
                 && self.items.get(i).is_some_and(|it| it.separator)
                 && let Some(span) = self.spans.get_mut(i)

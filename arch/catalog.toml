@@ -1,24 +1,5 @@
-# Rot package catalog: the single source for installer selections, profile
-# manifests, package groups and Software recommendations.
-#
-# Packages are Arch package names from core/extra/multilib unless listed under
-# `rot` (built from arch/pkgbuilds, served by the Rot repository) or `aur`
-# (never installed implicitly; offered through paru with an explicit prompt).
-# `platforms` restricts a group or desktop: pc, arm64, apple-silicon. Absent =
-# all. `only` restricts single packages within a group (e.g. not built for
-# ARM): `only = { blender = ["pc"] }`. Every group is individually selectable and every package inside a
-# group individually deselectable in the installer and `rot group`.
-#
-# Validated by rot-core (ids, references, names) and by
-# `ci/rot-dev.py check-catalog` against the Arch, ALARM, asahi-alarm and AUR databases.
 
 schema = 1
-
-# ── Repositories ────────────────────────────────────────────────────────────
-#
-# Repositories beyond Arch's own, per platform. The installer writes them to
-# pacman.conf; `rot doctor` checks them. Arch's core/extra/multilib are
-# assumed on pc. Servers use pacman's $arch/$repo variables.
 
 [[repository]]
 id = "rot"
@@ -26,7 +7,6 @@ name = "Rot"
 platforms = ["pc", "arm64", "apple-silicon"]
 servers = ["https://github.com/computatorium/rot/releases/download/repo-$arch"]
 keyring = "rot-keyring"
-# Not yet live: installed systems get Rot's packages from the medium only.
 published = false
 
 [[repository]]
@@ -44,8 +24,6 @@ platforms = ["arm64", "apple-silicon"]
 servers = ["http://mirror.archlinuxarm.org/$arch/$repo"]
 keyring = "archlinuxarm-keyring"
 replaces_arch = ["core", "extra", "alarm"]
-
-# ── Categories (display order) ───────────────────────────────────────────────
 
 [[category]]
 id = "system"
@@ -78,8 +56,6 @@ name = "Hardware and platforms"
 [[category]]
 id = "fonts"
 name = "Fonts"
-
-# ── System ──────────────────────────────────────────────────────────────────
 
 [[group]]
 id = "base"
@@ -220,8 +196,6 @@ category = "system"
 description = "FUSE 2 runtime so AppImages run directly."
 packages = ["fuse2"]
 
-# ── Desktop foundation ──────────────────────────────────────────────────────
-
 [[group]]
 id = "audio"
 name = "Audio"
@@ -264,8 +238,6 @@ category = "applications"
 description = "Rot's default terminal: a fast, lightweight Wayland terminal."
 packages = ["foot", "foot-terminfo"]
 
-# ── Applications ────────────────────────────────────────────────────────────
-
 [[group]]
 id = "browsers"
 name = "Other browsers"
@@ -298,8 +270,6 @@ description = "Email, chat and video calls."
 packages = ["thunderbird", "signal-desktop", "telegram-desktop", "element-desktop", "halloy", "discord"]
 aur = ["zoom", "slack-desktop"]
 only = { element-desktop = ["pc"], discord = ["pc"] }
-
-# ── Development ─────────────────────────────────────────────────────────────
 
 [[group]]
 id = "devel-base"
@@ -384,8 +354,6 @@ category = "development"
 description = "Diagnostics, capture and VPN clients."
 packages = ["wireshark-qt", "nmap", "tcpdump", "mtr", "bind", "iperf3", "wireguard-tools", "openvpn", "networkmanager-openvpn"]
 
-# ── Creative and media ──────────────────────────────────────────────────────
-
 [[group]]
 id = "multimedia"
 name = "Media playback"
@@ -408,8 +376,6 @@ description = "Video editing, 3D, recording and audio production."
 packages = ["blender", "kdenlive", "obs-studio", "audacity", "ardour", "carla"]
 only = { blender = ["pc"], obs-studio = ["pc"] }
 
-# ── Games ───────────────────────────────────────────────────────────────────
-
 [[group]]
 id = "gaming"
 name = "Gaming"
@@ -426,8 +392,6 @@ category = "leisure"
 description = "Controller support and remapping."
 packages = ["antimicrox"]
 aur = ["game-devices-udev"]
-
-# ── Hardware and platforms ──────────────────────────────────────────────────
 
 [[group]]
 id = "graphics-mesa"
@@ -541,8 +505,6 @@ description = "Boot tools for DeviceTree/U-Boot ARM64 boards."
 platforms = ["arm64"]
 external = ["uboot-tools"]
 
-# ── Fonts ───────────────────────────────────────────────────────────────────
-
 [[group]]
 id = "fonts-international"
 name = "International fonts"
@@ -563,12 +525,6 @@ name = "Document fonts"
 category = "fonts"
 description = "Metric-compatible and classic text families for documents and the web."
 packages = ["ttf-liberation", "ttf-dejavu", "ttf-croscore", "adobe-source-serif-fonts", "adobe-source-sans-fonts", "tex-gyre-fonts", "ttf-linux-libertine"]
-
-# ── Desktops ────────────────────────────────────────────────────────────────
-#
-# Independently installable sessions. Rot's own desktop is added here once
-# rot-wm and rot-shell are packaged; until then the Standard profile uses
-# the Sway session with Rot theming (see docs/ARCHITECTURE.md, Status).
 
 [[desktop]]
 id = "rot"
@@ -692,8 +648,6 @@ display = "wayland"
 session = "lxqt-wayland"
 login = "sddm"
 packages = ["lxqt", "lxqt-wayland-session", "labwc", "breeze-icons", "sddm"]
-
-# ── Profiles ────────────────────────────────────────────────────────────────
 
 [[profile]]
 id = "bare"

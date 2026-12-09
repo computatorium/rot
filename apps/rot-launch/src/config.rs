@@ -1,14 +1,10 @@
-//! `launch.toml` (see `data/launch.toml` for the documented defaults).
-
 use anyhow::{Result, bail};
 use serde::Deserialize;
 
 pub const COMPONENT: rot_core::config::Component<'static> = rot_core::config::Component {
     name: "launch",
     schema: 2,
-    // 0 → 1: files without a `schema` key. 1 → 2: `launcher.terminal`
-    // became the Default-applications "Terminal" role (`rot.toml
-    // [desktop] terminal`).
+
     migrations: &[
         |_| {},
         |t| {
@@ -66,11 +62,8 @@ impl Config {
     }
 }
 
-/// Load `/etc/rot/launch.toml` and `~/.config/rot/launch.toml` over the
-/// built-in defaults.
 pub fn load() -> Result<Config> {
     let c: Config = rot_core::config::load_component(&COMPONENT)?;
     c.validate()?;
     Ok(c)
 }
-

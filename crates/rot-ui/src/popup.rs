@@ -1,25 +1,7 @@
-//! Popups: what a widget (or the app) asks for, and the positioner maths.
-//!
-//! A popup is a child surface (`xdg_popup`) with its own small [`Ui`],
-//! owned by the surface that requested it (a window, a layer surface or
-//! another popup). The requester describes it with a [`PopupSpec`]; the
-//! platform layer creates the surface, grabs the seat for menus and combos,
-//! routes keys and pointer to it, and hands the outcome back to the opening
-//! widget as [`crate::Input::Popup`]. Popups are dismissed by the compositor
-//! on an outside click (`popup_done`), and by their content on Esc or a
-//! choice; closing one closes everything opened from it.
-//!
-//! [`Positioner`] mirrors `xdg_positioner` (anchor, gravity, constraint
-//! adjustment: flip, slide) so the expected geometry can be computed and
-//! tested without a compositor; the platform layer sends the very same
-//! parameters to the compositor, which does the real placement.
-
 use crate::geom::Bounds;
 use crate::ui::Ui;
 use crate::widget::{Event, KeyPress, Widget};
 
-/// Edge or corner of the anchor rectangle / direction popup grows in
-/// (`xdg_positioner.anchor` and `.gravity`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Side {
     #[default]
@@ -36,7 +18,6 @@ pub enum Side {
 
 impl Side {
     fn parts(self) -> (i8, i8) {
-        // (x, y): -1 left/top, 0 centre, 1 right/bottom.
         match self {
             Side::None => (0, 0),
             Side::Top => (0, -1),
@@ -75,9 +56,6 @@ impl Side {
     }
 }
 
-/// What the compositor may do when the popup does not fit
-/// (`xdg_positioner.constraint_adjustment`; resize is not offered: menus
-/// and lists size themselves).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Adjust {
     pub flip_x: bool,
@@ -95,7 +73,6 @@ impl Adjust {
     };
 }
 
-/// Integer rectangle (x, y, w, h) in the parent surface's coordinates.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct IRect {
     pub x: i32,
@@ -114,7 +91,7 @@ impl IRect {
     pub fn y1(&self) -> i32 {
         self.y + self.h
     }
-    /// Smallest integer rectangle covering logical bounds.
+
     pub fn around(b: Bounds) -> IRect {
         let (x0, y0) = (b.x0.floor() as i32, b.y0.floor() as i32);
         IRect::new(
@@ -126,7 +103,6 @@ impl IRect {
     }
 }
 
-/// Parameters of `xdg_positioner`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Positioner {
     pub anchor_rect: IRect,
@@ -134,11 +110,10 @@ pub struct Positioner {
     pub gravity: Side,
     pub adjust: Adjust,
     pub offset: (i32, i32),
-    /// Popup size (logical px).
+
     pub size: (i32, i32),
 }
 
-/// Result of [`Positioner::place`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Placement {
     pub rect: IRect,
@@ -146,8 +121,6 @@ pub struct Placement {
     pub flipped_y: bool,
 }
 
-/// Position of one axis: anchor coordinate on the anchor rect, gravity
-/// direction, popup length.
 fn axis(a0: i32, alen: i32, anchor: i8, gravity: i8, off: i32, len: i32) -> i32 {
     let p = match anchor {
         -1 => a0,
@@ -175,11 +148,6 @@ impl Positioner {
         )
     }
 
-    /// Place the popup inside `bounds` (the area it may use, in the same
-    /// coordinates as the anchor rectangle) the way `xdg_positioner` does:
-    /// first flip an axis when it is constrained and the flipped placement
-    /// is not, then slide into view (left/top edge wins when it cannot all
-    /// fit).
     pub fn place(&self, bounds: IRect) -> Placement {
         let mut anchor = self.anchor;
         let mut gravity = self.gravity;
@@ -227,55 +195,40 @@ impl Positioner {
     }
 }
 
-/// How a popup ended (delivered to the opening widget as
-/// [`crate::Input::Popup`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PopupResult {
-    /// A menu item was chosen: the index path from the opened menu down
-    /// through submenus.
     Chosen(Vec<usize>),
-    /// An entry of a list was chosen.
+
     Index(usize),
-    /// Left (-1) / Right (+1) at the edge of a menu: move to the
-    /// neighbouring menu of the bar.
+
     Navigate(i8),
-    /// Closed without a choice (Esc, outside click).
+
     Dismissed,
 }
 
-/// The inside of a popup: a small app of its own. It populates the popup's
-/// [`Ui`] and may turn that Ui's events into a result. Widgets that talk to
-/// the platform themselves (menu panels) need nothing but `build`.
 pub trait PopupContent {
-    /// Add the widgets under `ui.root()`.
     fn build(&mut self, ui: &mut Ui);
-    /// An event of the popup's Ui. Return a result to close the popup.
+
     fn event(&mut self, _ui: &mut Ui, _e: Event) -> Option<PopupResult> {
         None
     }
-    /// Every key press first (list navigation from a search field…).
-    /// Return a result to close the popup, `Some(None)`-style consumption
-    /// is expressed through [`KeyAction`].
+
     fn key(&mut self, _ui: &mut Ui, _k: &KeyPress) -> KeyAction {
         KeyAction::Pass
     }
-    /// The compositor placed (or re-placed) the popup at `rect`, relative
-    /// to the parent surface; `ui` already has the new size.
+
     fn placed(&mut self, _ui: &mut Ui, _rect: IRect) {}
 }
 
-/// What a popup's content did with a key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum KeyAction {
-    /// Let the popup's Ui handle it.
     Pass,
-    /// Consumed.
+
     Used,
-    /// Consumed and the popup is done.
+
     Close(PopupResult),
 }
 
-/// A popup whose content is one widget.
 pub struct WidgetPopup<W: Widget>(Option<W>);
 
 impl<W: Widget> WidgetPopup<W> {
@@ -300,25 +253,20 @@ impl<W: Widget> PopupContent for WidgetPopup<W> {
     }
 }
 
-/// A request to open a popup.
 pub struct PopupSpec {
-    /// In the requesting surface's logical coordinates.
     pub anchor_rect: Bounds,
     pub anchor: Side,
     pub gravity: Side,
     pub adjust: Adjust,
     pub offset: (i32, i32),
-    /// The popup is at least this wide (combo boxes: as wide as the box).
+
     pub min_width: f32,
-    /// Grab the seat: keyboard goes to the popup and an outside click
-    /// dismisses it (menus, combos). Tooltips do not grab.
+
     pub grab: bool,
     pub content: Box<dyn PopupContent>,
 }
 
 impl PopupSpec {
-    /// Below the anchor, left edges aligned, flipping up and sliding when
-    /// it does not fit (menu bar titles, combo boxes).
     pub fn below(anchor_rect: Bounds, content: Box<dyn PopupContent>) -> PopupSpec {
         PopupSpec {
             anchor_rect,
@@ -337,7 +285,6 @@ impl PopupSpec {
         }
     }
 
-    /// At a point, growing right and down (context menus).
     pub fn at_point(x: f32, y: f32, content: Box<dyn PopupContent>) -> PopupSpec {
         PopupSpec {
             anchor_rect: Bounds::new(x, y, x + 1.0, y + 1.0),
@@ -351,8 +298,6 @@ impl PopupSpec {
         }
     }
 
-    /// Beside the anchor on its right, top edges aligned, flipping to the
-    /// left when needed (submenus).
     pub fn beside(anchor_rect: Bounds, content: Box<dyn PopupContent>) -> PopupSpec {
         PopupSpec {
             anchor_rect,
@@ -371,4 +316,3 @@ impl PopupSpec {
         }
     }
 }
-

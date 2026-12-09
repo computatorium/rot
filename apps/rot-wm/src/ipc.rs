@@ -1,21 +1,3 @@
-//! IPC: newline-delimited JSON over a Unix socket.
-//!
-//! Socket: `$XDG_RUNTIME_DIR/rot-wm-$WAYLAND_DISPLAY.sock` (exported to
-//! children as `ROT_WM_SOCK`), mode 0600, and every peer's uid must equal
-//! ours (`SO_PEERCRED`). One JSON object per line, at most
-//! [`MAX_MESSAGE`] bytes. Every message carries `"v": 1`.
-//!
-//! Requests: `{"v":1,"request":"version"}`, `outputs`, `windows`, `tags`,
-//! `{"v":1,"request":"action","action":"view 2"}` and
-//! `{"v":1,"request":"subscribe","events":["focus","window","tags","outputs"]}`.
-//! Replies: `{"v":1,"ok":true,"data":…}` or `{"v":1,"ok":false,"error":"…"}`.
-//! Events: `{"v":1,"event":"focus","data":…}`.
-//!
-//! The server runs on the compositor's event loop (no threads): sockets
-//! are non-blocking, each client has a bounded outgoing queue, and a
-//! client that stops reading is disconnected rather than ever blocking the
-//! compositor.
-
 use std::collections::{HashMap, VecDeque};
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
@@ -25,14 +7,12 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-/// Protocol version.
 pub const VERSION: u64 = 1;
-/// Maximum size of one message (either direction), bytes, excluding `\n`.
+
 pub const MAX_MESSAGE: usize = 64 * 1024;
-/// Outgoing bytes a client may have queued before it is dropped.
+
 pub const MAX_QUEUED: usize = 1024 * 1024;
 
-/// A request after the version check.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(tag = "request", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
@@ -44,17 +24,15 @@ pub enum Request {
     Subscribe { events: Vec<EventKind> },
 }
 
-/// Subscribable event classes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EventKind {
-    /// Keyboard focus moved to another window (or none).
     Focus,
-    /// A window opened, closed or changed its title.
+
     Window,
-    /// Visible tags or layouts changed.
+
     Tags,
-    /// Outputs were added, removed or reconfigured.
+
     Outputs,
 }
 
@@ -69,7 +47,6 @@ impl EventKind {
     }
 }
 
-/// Why a line was not a valid request.
 #[derive(Debug, PartialEq)]
 pub enum ParseError {
     Json(String),
@@ -90,7 +67,6 @@ impl std::fmt::Display for ParseError {
     }
 }
 
-/// Parse one line into a request, checking the version first.
 pub fn parse_request(line: &str) -> Result<Request, ParseError> {
     let mut v: Value = serde_json::from_str(line).map_err(|e| ParseError::Json(e.to_string()))?;
     let obj = v
@@ -115,7 +91,6 @@ pub fn event(kind: EventKind, data: Value) -> String {
     json!({"v": VERSION, "event": kind, "data": data}).to_string()
 }
 
-/// Incremental line framing with a size limit.
 #[derive(Default)]
 pub struct Framer {
     buf: Vec<u8>,
@@ -128,9 +103,6 @@ pub enum FrameError {
 }
 
 impl Framer {
-    /// Feed bytes; returns complete lines. A line (or the unterminated
-    /// rest) longer than [`MAX_MESSAGE`] is an error and the connection
-    /// should be closed.
     pub fn push(&mut self, data: &[u8]) -> Result<Vec<String>, FrameError> {
         self.buf.extend_from_slice(data);
         let mut lines = Vec::new();
@@ -156,17 +128,15 @@ impl Framer {
     }
 }
 
-/// Bounded outgoing queue.
 #[derive(Default)]
 pub struct OutQueue {
     q: VecDeque<Vec<u8>>,
-    /// Bytes of the front message already written.
+
     front_done: usize,
     bytes: usize,
 }
 
 impl OutQueue {
-    /// Queue a message; false if the client exceeded its budget.
     pub fn push(&mut self, msg: &str) -> bool {
         let mut m = Vec::with_capacity(msg.len() + 1);
         m.extend_from_slice(msg.as_bytes());
@@ -176,7 +146,6 @@ impl OutQueue {
         self.bytes <= MAX_QUEUED
     }
 
-    /// Write as much as the socket takes. Err on a real I/O error.
     pub fn flush(&mut self, w: &mut impl Write) -> std::io::Result<()> {
         while let Some(front) = self.q.front() {
             match w.write(front.get(self.front_done..).unwrap_or_default()) {
@@ -198,13 +167,10 @@ impl OutQueue {
     }
 }
 
-/// The socket path for a Wayland display name.
 pub fn socket_path(runtime_dir: &Path, wayland_display: &str) -> PathBuf {
     runtime_dir.join(format!("rot-wm-{wayland_display}.sock"))
 }
 
-/// Bind the listening socket, replacing a stale one (a socket file nobody
-/// answers on) but never another live instance or a non-socket file.
 pub fn bind(path: &Path) -> std::io::Result<UnixListener> {
     if let Ok(meta) = std::fs::symlink_metadata(path) {
         if !meta.file_type().is_socket() {
@@ -227,7 +193,6 @@ pub fn bind(path: &Path) -> std::io::Result<UnixListener> {
     Ok(l)
 }
 
-/// One connected client.
 pub struct Client {
     pub stream: UnixStream,
     pub framer: Framer,
@@ -257,8 +222,6 @@ impl Client {
         self.subscriptions & k.bit() != 0
     }
 
-    /// Read what is available; returns complete lines, or Err to drop the
-    /// client (EOF, I/O error, oversized or non-UTF-8 message).
     pub fn read_lines(&mut self) -> Result<Vec<String>, String> {
         let mut lines = Vec::new();
         let mut buf = [0u8; 8192];
@@ -285,7 +248,6 @@ impl Client {
         }
     }
 
-    /// Queue and try to send. Err means the client must be dropped.
     pub fn send(&mut self, msg: &str) -> Result<(), String> {
         if !self.out.push(msg) {
             return Err(format!(
@@ -296,15 +258,12 @@ impl Client {
     }
 }
 
-/// All clients, keyed by a connection number.
 #[derive(Default)]
 pub struct Clients {
     pub map: HashMap<u64, Client>,
     pub next: u64,
 }
 
-/// `rot-wm msg …`: send one request and print the reply (or stream
-/// events for `subscribe`).
 pub fn run_client(args: &[String]) -> anyhow::Result<()> {
     use anyhow::{Context, bail};
     use std::io::BufRead;
@@ -384,4 +343,3 @@ pub fn run_client(args: &[String]) -> anyhow::Result<()> {
     }
     Ok(())
 }
-

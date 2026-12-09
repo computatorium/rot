@@ -1,12 +1,3 @@
-//! The system tray: a StatusNotifierItem host on the shared session-bus
-//! connection. `org.kde.StatusNotifierWatcher` is owned here when nobody
-//! owns it (and taken over when its owner leaves); otherwise this is a
-//! host registered with the existing watcher. One task per item reads its
-//! properties and dbusmenu layout, follows its signals and sends complete
-//! snapshots to the UI; clicks and menu choices come back as calls made by
-//! short tasks on the same connection. Everything runs on the bus worker
-//! thread.
-
 use std::collections::HashMap;
 use std::path::Path;
 use std::pin::Pin;
@@ -27,18 +18,16 @@ const WATCHER_PATH: &str = "/StatusNotifierWatcher";
 const ITEM_IFACE: &str = "org.kde.StatusNotifierItem";
 const MENU_IFACE: &str = "com.canonical.dbusmenu";
 const DEFAULT_PATH: &str = "/StatusNotifierItem";
-/// Most tray items registered at once; further registrations are refused.
+
 const MAX_ITEMS: usize = 64;
-/// Pixmaps kept per icon, and the largest accepted side (pixels).
+
 const MAX_PIXMAPS: usize = 8;
 const MAX_PIXMAP_SIDE: u32 = 256;
 
-/// Where the tray's messages go: the UI's waker, or a test's channel.
 #[derive(Clone)]
 pub struct Tx(Arc<dyn Fn(Msg) -> bool + Send + Sync>);
 
 impl Tx {
-
     pub fn send(&self, m: Msg) -> bool {
         (self.0)(m)
     }
@@ -51,11 +40,8 @@ impl From<&Waker> for Tx {
     }
 }
 
-// ── items ───────────────────────────────────────────────────────────────
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Status {
-    /// Hidden.
     Passive,
     #[default]
     Active,
@@ -72,8 +58,6 @@ impl Status {
     }
 }
 
-/// One pixmap as an item sends it: ARGB32 in network byte order
-/// (`A R G B` per pixel, not premultiplied).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pixmap {
     pub w: u32,
@@ -82,8 +66,6 @@ pub struct Pixmap {
 }
 
 impl Pixmap {
-    /// The pixels as straight RGBA, the order [`rot_ui::Image::from_rgba`]
-    /// takes.
     pub fn image(&self) -> Option<rot_ui::Image> {
         let mut rgba = Vec::with_capacity(self.argb.len());
         for px in self.argb.as_chunks::<4>().0 {
@@ -94,9 +76,6 @@ impl Pixmap {
     }
 }
 
-/// The pixmap closest to `target` pixels (by its larger side); a tie goes
-/// to the larger one, which scales down better. Broken pixmaps (wrong
-/// byte count, zero size) are skipped.
 pub fn pick_pixmap(pixmaps: &[Pixmap], target: u32) -> Option<&Pixmap> {
     pixmaps
         .iter()
@@ -109,13 +88,8 @@ pub fn pick_pixmap(pixmaps: &[Pixmap], target: u32) -> Option<&Pixmap> {
         })
 }
 
-/// The size an item's own icon directory is searched at; the image is
-/// scaled from the file found.
 const OWN_ICON_SIZE: u32 = 48;
 
-/// The icon names to show for `name`: the file in the item's own icon
-/// directory `dir` when there is one (an absolute path), then the theme's
-/// `name`. Reads the file system, so only for worker threads.
 fn icon_chain(name: &str, dir: &str) -> String {
     let own = Some(Path::new(dir)).filter(|p| p.is_absolute());
     match own.and_then(|d| rot_desktop::icons::system().lookup(name, OWN_ICON_SIZE, 1, Some(d))) {
@@ -124,28 +98,23 @@ fn icon_chain(name: &str, dir: &str) -> String {
     }
 }
 
-/// What the bar needs to know about one item.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Item {
-    /// `service/path`, the registration string.
     pub id: String,
     pub title: String,
     pub tooltip: String,
     pub status: Status,
-    /// Icon names for the image store (see [`rot_ui::Icon::named`]).
+
     pub icon_name: String,
     pub pixmaps: Vec<Pixmap>,
     pub attention_name: String,
     pub attention_pixmaps: Vec<Pixmap>,
-    /// Left click should open the menu (the item has no `Activate`).
+
     pub is_menu: bool,
     pub menu_path: String,
     pub menu: Option<Menu>,
 }
 
-/// The registration string of an item: `arg` is what the item passed to
-/// `RegisterStatusNotifierItem` (a bus name, or a path on the caller's
-/// connection, or both joined) and `sender` its connection.
 pub fn item_id(sender: &str, arg: &str) -> String {
     if arg.starts_with('/') {
         format!("{sender}{arg}")
@@ -156,7 +125,6 @@ pub fn item_id(sender: &str, arg: &str) -> String {
     }
 }
 
-/// Bus name and object path of a registration string.
 pub fn split_id(id: &str) -> (&str, &str) {
     match id.find('/') {
         Some(i) => (&id[..i], &id[i..]),
@@ -164,7 +132,6 @@ pub fn split_id(id: &str) -> (&str, &str) {
     }
 }
 
-/// Item text is plain: drop markup and decode the common entities.
 fn plain(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut tag = false;
@@ -184,10 +151,6 @@ fn plain(s: &str) -> String {
         .to_string()
 }
 
-// ── watcher bookkeeping ─────────────────────────────────────────────────
-
-/// What the watcher knows: registered items and hosts. Pure, so the
-/// registration rules are testable without a bus.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WatcherState {
     items: Vec<String>,
@@ -195,8 +158,6 @@ pub struct WatcherState {
 }
 
 impl WatcherState {
-    /// Register an item; false when it was already known or the limit
-    /// (`MAX_ITEMS`) is reached.
     pub fn register_item(&mut self, id: &str) -> bool {
         if self.items.iter().any(|i| i == id) || self.items.len() >= MAX_ITEMS {
             return false;
@@ -221,8 +182,6 @@ impl WatcherState {
         !self.hosts.is_empty()
     }
 
-    /// A bus name lost its owner: the items it served and whether a host
-    /// went with it.
     pub fn owner_lost(&mut self, name: &str) -> (Vec<String>, bool) {
         let gone: Vec<String> = self
             .items
@@ -313,8 +272,6 @@ impl Watcher {
     async fn status_notifier_host_registered(em: &SignalEmitter<'_>) -> zbus::Result<()>;
 }
 
-// ── the host ────────────────────────────────────────────────────────────
-
 type Tasks = HashMap<String, zbus::Task<()>>;
 
 fn spawn_item(conn: &Connection, tasks: &mut Tasks, id: &str, tx: &Tx) {
@@ -328,7 +285,7 @@ fn spawn_item(conn: &Connection, tasks: &mut Tasks, id: &str, tx: &Tx) {
         },
         "tray item",
     );
-    // A re-registration replaces (and so cancels) the old task.
+
     tasks.insert(id.to_string(), task);
 }
 
@@ -338,7 +295,6 @@ fn drop_item(tasks: &mut Tasks, id: &str, tx: &Tx) {
     }
 }
 
-/// Run the host until the connection is gone. `Err` only for that.
 pub async fn run(conn: &Connection, tx: &Tx) -> Result<(), String> {
     let e = |e: zbus::Error| format!("tray: {e}");
     let dbus = zbus::fdo::DBusProxy::new(conn).await.map_err(e)?;
@@ -387,7 +343,7 @@ pub async fn run(conn: &Connection, tx: &Tx) -> Result<(), String> {
         } else {
             other(conn, &dbus, &host, &mut tasks, tx).await?;
         }
-        // The watcher changed hands: items re-register with the new one.
+
         tasks.clear();
         tx.send(Msg::TrayClear);
     }
@@ -398,7 +354,6 @@ enum Own {
     Lost(String),
 }
 
-/// We are the watcher: items register with us.
 async fn own(
     conn: &Connection,
     dbus: &zbus::fdo::DBusProxy<'_>,
@@ -445,7 +400,6 @@ enum Other {
     Owner(bool),
 }
 
-/// Somebody else is the watcher: register as a host and follow it.
 async fn other(
     conn: &Connection,
     dbus: &zbus::fdo::DBusProxy<'_>,
@@ -460,7 +414,7 @@ async fn other(
         .and_then(|b| b.path(WATCHER_PATH))
         .map_err(|e| e.to_string())?
         .build();
-    // Subscribed before the list is read: nothing falls in between.
+
     let sigs = zbus::MessageStream::for_match_rule(rule, conn, None)
         .await
         .map_err(e)?
@@ -510,8 +464,6 @@ async fn other(
     }
     Err("D-Bus connection closed".into())
 }
-
-// ── one item ────────────────────────────────────────────────────────────
 
 enum W {
     Props,
@@ -588,11 +540,10 @@ async fn read_item(p: &zbus::Proxy<'_>, id: &str) -> Result<Item, String> {
     })
 }
 
-/// `AboutToShow(0)`, then the whole layout as a menu.
 async fn fetch_menu(conn: &Connection, svc: &str, path: &str) -> Result<Option<Menu>, String> {
     let e = |e: zbus::Error| e.to_string();
     let p = uncached(conn, svc, path, MENU_IFACE).await.map_err(e)?;
-    // The answer says whether the layout changed; the layout is read anyway.
+
     let _ = p.call_method("AboutToShow", &(0i32,)).await;
     let reply = p
         .call_method("GetLayout", &(0i32, -1i32, Vec::<String>::new()))
@@ -622,7 +573,7 @@ async fn item_run(conn: &Connection, id: &str, tx: &Tx) -> Result<(), String> {
         };
         Ok(b.build().into())
     };
-    // Subscribed before the first read: nothing falls in between.
+
     let props = zbus::MessageStream::for_match_rule(sig(ITEM_IFACE, Some(path))?, conn, None)
         .await
         .map_err(e)?
@@ -663,7 +614,7 @@ async fn item_run(conn: &Connection, id: &str, tx: &Tx) -> Result<(), String> {
             last = Some(item);
         }
         let mut next = ev.next().await;
-        // A burst (animated icons) is one read.
+
         loop {
             match next {
                 Some(W::Props) => {}
@@ -678,8 +629,6 @@ async fn item_run(conn: &Connection, id: &str, tx: &Tx) -> Result<(), String> {
         }
     }
 }
-
-// ── what the UI asks for ────────────────────────────────────────────────
 
 fn spawn<F>(conn: &Connection, name: &'static str, f: F)
 where
@@ -697,8 +646,6 @@ where
         .detach();
 }
 
-/// Call a method of the item: `Activate` (left click) or
-/// `SecondaryActivate` (middle), with the screen position of the click.
 pub fn activate(conn: &Connection, id: &str, method: &'static str, x: i32, y: i32) {
     let (c, id) = (conn.clone(), id.to_string());
     spawn(conn, method, async move {
@@ -713,7 +660,6 @@ pub fn activate(conn: &Connection, id: &str, method: &'static str, x: i32, y: i3
     });
 }
 
-/// `Event(id, "clicked")` for a chosen menu item.
 pub fn menu_clicked(conn: &Connection, svc_path: (&str, &str), item: i32) {
     let (c, svc, path) = (conn.clone(), svc_path.0.to_string(), svc_path.1.to_string());
     spawn(conn, "menu click", async move {
@@ -729,9 +675,6 @@ pub fn menu_clicked(conn: &Connection, svc_path: (&str, &str), item: i32) {
     });
 }
 
-/// The menu is about to open: `AboutToShow(0)`, then reread the layout and
-/// send it (the item's own signals would do too, but not every item sends
-/// them).
 pub fn about_to_show(conn: &Connection, id: &str, menu_path: &str, tx: &Tx) {
     let (c, id, mp, tx) = (
         conn.clone(),
@@ -746,4 +689,3 @@ pub fn about_to_show(conn: &Connection, id: &str, menu_path: &str, tx: &Tx) {
         Ok(())
     });
 }
-

@@ -1,10 +1,3 @@
-//! Argument-vector process spawning.
-//!
-//! Every external program runs through [`Cmd`]: resolved by absolute path
-//! ([`crate::tools`]), never via a shell, with secrets only on stdin.
-//! [`Cmd::display`] is safe to log: arguments never carry secrets by
-//! construction, and environment values are not shown.
-
 #![allow(unsafe_code, reason = "libc calls behind this module's safe API")]
 #![expect(
     clippy::disallowed_methods,
@@ -28,24 +21,19 @@ use crate::cancel::CancelToken;
 use crate::secret::Secret;
 use crate::tools;
 
-/// How a command gains root privileges, if it needs them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Elevation {
-    /// Run as the current user.
     None,
-    /// Run through `sudo`; `interactive` allows a password prompt on the
-    /// terminal (CLI), otherwise `sudo -n` fails instead of prompting (TUI).
+
     Sudo { interactive: bool },
 }
 
-/// Which stream a captured output line came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stream {
     Stdout,
     Stderr,
 }
 
-/// Outcome of a finished command.
 #[derive(Debug)]
 pub struct Finished {
     pub status: ExitStatus,
@@ -67,7 +55,6 @@ impl Finished {
         String::from_utf8_lossy(&self.stderr).into_owned()
     }
 
-    /// Human description of a failure, including the last stderr lines.
     pub fn describe_failure(&self, what: &str) -> String {
         let tail: Vec<&str> = std::str::from_utf8(&self.stderr)
             .unwrap_or("")
@@ -100,7 +87,6 @@ pub fn describe_status(status: ExitStatus) -> String {
     }
 }
 
-/// A command to run.
 #[derive(Clone, Debug)]
 pub struct Cmd {
     program: PathBuf,
@@ -115,12 +101,10 @@ pub struct Cmd {
 }
 
 impl Cmd {
-    /// A command for a packaged tool, resolved with [`tools::require`].
     pub fn tool(name: &str) -> Result<Self> {
         Ok(Self::path(tools::require(name)?))
     }
 
-    /// A command for an explicit executable path.
     pub fn path(program: impl Into<PathBuf>) -> Self {
         Cmd {
             program: program.into(),
@@ -161,14 +145,11 @@ impl Cmd {
         self
     }
 
-    /// Feed a secret on stdin (followed by nothing else). The secret is
-    /// never placed in arguments or the environment.
     pub fn stdin_secret(mut self, s: Secret) -> Self {
         self.stdin = Some(s);
         self
     }
 
-    /// Feed non-secret bytes on stdin.
     pub fn stdin_bytes(mut self, b: impl Into<Vec<u8>>) -> Self {
         self.stdin_plain = Some(b.into());
         self
@@ -179,15 +160,11 @@ impl Cmd {
         self
     }
 
-    /// Run in a new process group so cancellation can signal the whole
-    /// tree. Use for children that never need the controlling terminal.
     pub fn own_process_group(mut self) -> Self {
         self.own_group = true;
         self
     }
 
-    /// Let the child use this process's terminal directly (editors,
-    /// interactive sudo, nmtui, a shell).
     pub fn interactive(mut self) -> Self {
         self.inherit_stdio = true;
         self
@@ -197,8 +174,6 @@ impl Cmd {
         &self.program
     }
 
-    /// Loggable rendering of the argument vector. Environment values and
-    /// stdin are never shown.
     pub fn display(&self) -> String {
         let mut parts: Vec<String> = Vec::new();
         if let Elevation::Sudo { .. } = self.elevation
@@ -226,8 +201,7 @@ impl Cmd {
                 c.arg("-n");
             }
             c.arg("--");
-            // sudo resets the environment; explicit variables travel as
-            // `env VAR=value program ...` in the argument vector.
+
             if !self.env.is_empty() {
                 let env_prog = tools::find("env").unwrap_or_else(|| PathBuf::from("/usr/bin/env"));
                 c.arg(env_prog);
@@ -258,8 +232,6 @@ impl Cmd {
         c
     }
 
-    /// Run with the terminal attached; used for editors, interactive
-    /// shells and commands whose own output is the progress display.
     pub fn run_attached(&self, cancel: &CancelToken) -> Result<ExitStatus> {
         let mut c = self.build();
         if self.stdin.is_some() || self.stdin_plain.is_some() {
@@ -280,13 +252,10 @@ impl Cmd {
         Ok(status?)
     }
 
-    /// Run and capture all output. Suitable for short queries.
     pub fn capture(&self, cancel: &CancelToken) -> Result<Finished> {
         self.stream(cancel, |_, _| {})
     }
 
-    /// Run, calling `on_line` for each output line as it arrives (stdout
-    /// and stderr interleaved by arrival), and also capture both streams.
     pub fn stream<F>(&self, cancel: &CancelToken, mut on_line: F) -> Result<Finished>
     where
         F: FnMut(Stream, &str),
@@ -354,7 +323,7 @@ impl Cmd {
 
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
-        // Blocks until both pipes close; no polling.
+
         for (kind, chunk) in rx {
             let line = String::from_utf8_lossy(&chunk);
             on_line(kind, line.trim_end_matches(['\n', '\r']));
@@ -378,7 +347,6 @@ impl Cmd {
         })
     }
 
-    /// Run, capture, and turn a non-zero exit into an error.
     pub fn run_checked(&self, cancel: &CancelToken, what: &str) -> Result<Finished> {
         let f = self.capture(cancel)?;
         if !f.success() {
@@ -387,11 +355,6 @@ impl Cmd {
         Ok(f)
     }
 
-    /// Start the command and read its standard output line by line. The
-    /// child runs in its own process group registered with `cancel`, so
-    /// cancelling ends it and [`Lines::next_line`] then returns `None`.
-    /// Standard error goes to `/dev/null`; standard input is the secret or
-    /// bytes given, else `/dev/null`.
     pub fn spawn_lines(&self, cancel: &CancelToken) -> Result<Lines> {
         if cancel.is_cancelled() {
             bail!("cancelled before starting {}", self.display());
@@ -417,7 +380,7 @@ impl Cmd {
             cancel.unregister_group(pgid);
             bail!("{} has no output", self.display());
         };
-        // On an error `lines` is dropped, which ends the child.
+
         let lines = Lines {
             out: BufReader::new(out),
             child: Some(child),
@@ -428,24 +391,13 @@ impl Cmd {
         Ok(lines)
     }
 
-    /// Start a program that outlives the caller (an application the user
-    /// launched): argument vector only, standard streams on `/dev/null`,
-    /// in its own session with an empty signal mask and every signal at
-    /// its default disposition, with this command's environment and
-    /// directory. Returns its pid once it has `exec`ed; a failed `exec` is
-    /// an error.
-    ///
-    /// Double fork: the direct child forks the program and exits at once;
-    /// it is reaped here before returning, and the program is re-parented
-    /// to the session's subreaper or init. No zombie is left and no reaper
-    /// thread exists.
     pub fn detach(&self) -> Result<u32> {
         let mut fds = [0; 2];
-        // SAFETY: `fds` is a valid two-element array.
+
         if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
             return Err(std::io::Error::last_os_error()).context("cannot start a program: pipe2");
         }
-        // SAFETY: both descriptors are fresh and owned by nobody else.
+
         let (rd, wr) = unsafe {
             use std::os::fd::FromRawFd;
             (
@@ -459,16 +411,13 @@ impl Cmd {
         c.stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        // SAFETY: runs in the forked child before exec and uses only
-        // async-signal-safe calls (fork, write, _exit, setsid, sigaction,
-        // sigprocmask) on its own stack.
+
         unsafe {
             c.pre_exec(move || {
                 match libc::fork() {
                     -1 => return Err(std::io::Error::last_os_error()),
                     0 => {}
                     pid => {
-                        // The intermediate child: report the program's pid, go.
                         let b = pid.to_ne_bytes();
                         libc::write(wr_fd, b.as_ptr().cast(), b.len());
                         libc::_exit(0);
@@ -488,9 +437,7 @@ impl Cmd {
                 Ok(())
             });
         }
-        // `spawn` returns once the program has exec'ed, or with the reason
-        // it could not: the standard library's error pipe is inherited by
-        // the grandchild and closes on its exec.
+
         let spawned = c.spawn();
         drop(wr);
         let mut child =
@@ -515,19 +462,14 @@ impl Cmd {
         if let (Some(mut data), Some(mut stdin)) = (data, child.stdin.take()) {
             let r = stdin.write_all(&data);
             for b in data.iter_mut() {
-                // SAFETY: plain byte overwrite of an owned buffer.
                 unsafe { std::ptr::write_volatile(b, 0) };
             }
             r.context("writing to child stdin")?;
-            // stdin dropped here, closing the pipe.
         }
         Ok(())
     }
 }
 
-/// The standard output of a running command, read line by line. Dropping
-/// it ends the child: SIGTERM to its group, a bounded wait, then SIGKILL,
-/// and the child is reaped.
 pub struct Lines {
     out: BufReader<ChildStdout>,
     child: Option<Child>,
@@ -535,13 +477,9 @@ pub struct Lines {
     pgid: i32,
 }
 
-/// How long a dropped [`Lines`] waits for the child to obey SIGTERM.
 const TERM_GRACE: Duration = Duration::from_secs(2);
 
 impl Lines {
-    /// The next line without its line ending, blocking until one arrives;
-    /// `None` once the child closed its output (it exited or was
-    /// cancelled).
     pub fn next_line(&mut self) -> Option<String> {
         let mut buf = Vec::new();
         match self.out.read_until(b'\n', &mut buf) {
@@ -554,15 +492,10 @@ impl Lines {
         }
     }
 
-    /// The output pipe, for async callers: duplicate it
-    /// (`try_clone_to_owned`) and wrap the duplicate in
-    /// `async_io::Async`. Lines read that way bypass [`Lines::next_line`].
     pub fn stdout_fd(&self) -> BorrowedFd<'_> {
         self.out.get_ref().as_fd()
     }
 
-    /// Wait for the child to end and return how; call after
-    /// [`Lines::next_line`] returned `None`.
     pub fn finish(mut self) -> Option<ExitStatus> {
         self.child.take()?.wait().ok()
     }
@@ -574,12 +507,11 @@ impl Drop for Lines {
         let Some(mut child) = self.child.take() else {
             return;
         };
-        // SAFETY: kill(2) on the process group this value created.
+
         unsafe { libc::kill(-self.pgid, libc::SIGTERM) };
         let deadline = Instant::now() + TERM_GRACE;
         while !matches!(child.try_wait(), Ok(Some(_))) {
             if Instant::now() >= deadline {
-                // SAFETY: as above.
                 unsafe { libc::kill(-self.pgid, libc::SIGKILL) };
                 let _ = child.wait();
                 return;
@@ -589,7 +521,6 @@ impl Drop for Lines {
     }
 }
 
-/// Quote an argument for display only (never executed).
 pub fn shell_quote(s: &str) -> String {
     if !s.is_empty()
         && s.chars()
@@ -601,14 +532,11 @@ pub fn shell_quote(s: &str) -> String {
     }
 }
 
-/// Reap every exited child of this process without blocking and return
-/// their pids. A process that owns its children (a compositor or session
-/// manager) calls this on SIGCHLD.
 pub fn reap_exited() -> Vec<u32> {
     let mut out = Vec::new();
     loop {
         let mut status = 0;
-        // SAFETY: waitpid with WNOHANG and a valid, live status pointer.
+
         let pid = unsafe { libc::waitpid(-1, &mut status, libc::WNOHANG) };
         let Ok(pid) = u32::try_from(pid) else { break };
         if pid == 0 {
@@ -618,4 +546,3 @@ pub fn reap_exited() -> Vec<u32> {
     }
     out
 }
-

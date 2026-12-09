@@ -1,17 +1,3 @@
-//! Session start-up and power: environment export, `rot theme apply`,
-//! `[autostart]`, and idle handling (`[idle]`: lock and DPMS timers, lock
-//! before sleep, logind `Lock`; outputs come back on with any input).
-//!
-//! Start-up order, once the Wayland socket and IPC socket exist and the
-//! backend has outputs:
-//! 1. the session environment ([`crate::spawn::session_env`]) is exported
-//!    to the systemd user manager and D-Bus activation (DRM sessions);
-//! 2. XWayland starts (if enabled) and `rot theme apply` runs (if `rot`
-//!    is installed) — in parallel;
-//! 3. when both have finished (or after 5 s, whichever is first) the
-//!    `[autostart]` commands run, so they see DISPLAY and fresh theme
-//!    files. The environment is exported again once DISPLAY exists.
-
 use std::time::{Duration, Instant};
 
 use smithay::reexports::calloop::RegistrationToken;
@@ -23,7 +9,6 @@ use crate::logind::{self, Logind};
 use crate::spawn::{self, EnvInputs};
 use crate::state::Rot;
 
-/// Longest the session waits for theme apply / XWayland before autostart.
 const SETTLE_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
@@ -32,7 +17,7 @@ pub struct Startup {
     theme_done: bool,
     xwayland_done: bool,
     autostarted: bool,
-    /// Set when the session started (the environment may be exported).
+
     pub started: bool,
     idle: Idle,
     idle_timer: Option<RegistrationToken>,
@@ -42,7 +27,6 @@ pub struct Startup {
 }
 
 impl Rot {
-    /// Recompute the children's environment; export it on a real session.
     pub fn update_child_env(&mut self) {
         let cur = &self.c.config.raw.input.cursor;
         let own = rot_sys::fsutil::xdg_config_dirs_raw();
@@ -62,11 +46,10 @@ impl Rot {
         }
     }
 
-    /// Everything after the backend is up (see the module docs).
     pub fn session_start(&mut self) {
         self.c.startup.started = true;
         self.start_logind();
-        // Force one export of the complete environment.
+
         self.c.child_env.clear();
         self.update_child_env();
         if self.c.config.raw.xwayland.enable {
@@ -97,7 +80,6 @@ impl Rot {
         self.reset_idle_timer();
     }
 
-    /// XWayland is ready or failed for good.
     pub fn xwayland_settled(&mut self) {
         if !self.c.startup.xwayland_done {
             self.c.startup.xwayland_done = true;
@@ -105,12 +87,11 @@ impl Rot {
         }
     }
 
-    /// A child was reaped.
     pub fn child_exited(&mut self, pid: u32) {
         if self.c.startup.theme_pid == Some(pid) {
             self.c.startup.theme_pid = None;
             self.c.startup.theme_done = true;
-            // `rot theme apply` may have written new appearance settings.
+
             if let Ok(look) = crate::theme::load() {
                 self.set_look(look);
             }
@@ -133,10 +114,6 @@ impl Rot {
         }
     }
 
-    // ---- idle ----------------------------------------------------------
-
-    /// Input happened: remember it (O(1); the timer re-arms itself) and
-    /// wake the outputs if they were off.
     pub fn activity(&mut self) {
         self.c.startup.idle.activity(Instant::now());
         if self.c.dpms_off {
@@ -144,7 +121,6 @@ impl Rot {
         }
     }
 
-    /// (Re)arm the one idle timer from the configuration.
     pub fn reset_idle_timer(&mut self) {
         if let Some(t) = self.c.startup.idle_timer.take() {
             self.c.handle.remove(t);
@@ -157,7 +133,7 @@ impl Rot {
         if !self.c.startup.idle.enabled() {
             return;
         }
-        // Fires once now to compute the first deadline, then re-arms itself.
+
         let token = self
             .c
             .handle
@@ -180,7 +156,6 @@ impl Rot {
         self.c.startup.idle_timer = token.ok();
     }
 
-    /// Run `idle.lock_command` (unless the session is already locked).
     pub fn spawn_lock(&mut self) {
         if !self.c.lock.may_spawn_locker() {
             return;
@@ -192,8 +167,6 @@ impl Rot {
         }
         spawn::spawn(&self.c.config.lock_command, &self.c.child_env);
     }
-
-    // ---- logind --------------------------------------------------------
 
     fn start_logind(&mut self) {
         if self.c.nested {
@@ -209,8 +182,7 @@ impl Rot {
         if src.is_ok() {
             self.c.startup.logind = Logind::start(tx, hold);
         }
-        // The lock confirmation (every output showed a locked frame) ends
-        // the wait of a suspend.
+
         let (ping, source) = match smithay::reexports::calloop::ping::make_ping() {
             Ok(p) => p,
             Err(_) => return,
@@ -273,7 +245,6 @@ impl Rot {
         }
     }
 
-    /// Power every output on or off (`dpms on|off` action, idle timeout).
     pub fn set_dpms(&mut self, on: bool) {
         if self.c.dpms_off == !on {
             return;
@@ -281,7 +252,6 @@ impl Rot {
         self.c.dpms_off = !on;
         info!(on, "output power");
         if !on {
-            // Dark outputs show nothing: a pending lock is safe to confirm.
             let outs: Vec<_> = self.c.outputs.iter().map(|e| e.output.clone()).collect();
             for o in outs {
                 self.c.lock.rendered(&o);

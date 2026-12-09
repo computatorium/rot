@@ -1,18 +1,3 @@
-//! Input: key bindings, pointer focus rules, interactive move/resize,
-//! touchpad gestures, touch and tablets.
-//!
-//! Keyboard focus always follows `State::focused()` (see
-//! [`crate::state::Core::focus_target`]). The pointer focuses floating
-//! windows on hover and anything on click; Super+left-drag moves and
-//! Super+right-drag resizes floating windows. A client holding a
-//! keyboard-shortcuts inhibitor (VMs, remote desktops) gets every key —
-//! except VT switching and Super+Escape, which toggles the inhibitor off
-//! and on so the compositor's bindings are always reachable. With
-//! `[[input.keyboard_device]]` the keymap follows the device a key came
-//! from. A horizontal touchpad swipe with `tag_swipe_fingers` (and Super,
-//! unless disabled) switches to the previous/next tag; other gestures go
-//! to the client (pointer-gestures-v1).
-
 use rot_layout::{Rect, WindowId};
 use smithay::backend::input::{
     AbsolutePositionEvent, Axis, AxisSource, ButtonState, Device as _, DeviceCapability, Event,
@@ -50,21 +35,19 @@ use crate::state::Rot;
 
 const BTN_LEFT: u32 = 0x110;
 const BTN_RIGHT: u32 = 0x111;
-/// Smallest floating size an interactive resize produces, logical px.
+
 const MIN_SIZE: f64 = 48.0;
 
-/// Logical px of horizontal travel that make a tag swipe.
 const SWIPE_DISTANCE: f64 = 120.0;
 
 enum KeyAction {
     Run(Action),
     SwitchVt(i32),
     ToggleInhibit,
-    /// A key while locked without a live locker: start a new one.
+
     Relock,
 }
 
-/// A touchpad swipe the compositor took for tag switching.
 pub struct Swipe {
     dx: f64,
 }
@@ -231,11 +214,7 @@ impl Rot {
         }
     }
 
-    /// Switch the keymap to the one configured for `device` (only with
-    /// `[[input.keyboard_device]]` entries; no-op when unchanged).
     fn keymap_for_device(&mut self, device: &str) {
-        // Nothing to do while the configured keymap is active and no
-        // per-device keymaps exist (`None` = the configured keymap).
         if self.c.config.raw.input.keyboard_device.is_empty() && self.c.kb_device.is_none() {
             return;
         }
@@ -260,7 +239,6 @@ impl Rot {
         }
     }
 
-    /// Focus what is under `pos` (touch/tablet tip).
     fn click_focus(&mut self, pos: Point<f64, Logical>) {
         if self.c.lock.is_locked() {
             return;
@@ -321,8 +299,6 @@ impl Rot {
         let cancelled = GestureEndEvent::cancelled(&event);
         if let Some(s) = self.c.swipe.take() {
             if !cancelled && s.dx.abs() >= SWIPE_DISTANCE {
-                // Fingers moving left reveal the next tag (content follows
-                // the fingers), as on other touchpad desktops.
                 let step = if s.dx < 0.0 { 1 } else { -1 };
                 if let Err(e) = self.run(Action::ViewRelative(step)) {
                     warn!("tag swipe: {e}");
@@ -341,8 +317,6 @@ impl Rot {
         );
     }
 
-    /// Absolute device position on the focused output (touch screens and
-    /// tablets map to one output).
     fn absolute_on_output<I: InputBackend, E: AbsolutePositionEvent<I>>(
         &self,
         event: &E,
@@ -482,12 +456,9 @@ impl Rot {
         self.key_input::<I>(event, KeyboardSource::MAIN, false);
     }
 
-    /// Activate a virtual keyboard's own keymap (its keycodes mean nothing
-    /// under another one); the next physical key restores the configured
-    /// keymap through [`Self::keymap_for_device`].
     pub fn activate_virtual_keymap(&mut self, device: &VirtualKeyboardDevice) {
         let Some(keymap) = device.keymap() else {
-            return; // the client uses the seat's keymap
+            return;
         };
         let key = format!("virtual:{}", device.id());
         if self.c.kb_device.as_deref() == Some(key.as_str()) {
@@ -502,8 +473,6 @@ impl Rot {
         }
     }
 
-    /// A key from a virtual keyboard (wtype, remote desktop): bindings
-    /// apply as for real keys, VT switching does not.
     pub fn virtual_key(&mut self, event: VirtualKeyboardKeyEvent) {
         let dev = event.device();
         self.activate_virtual_keymap(&dev);
@@ -523,8 +492,7 @@ impl Rot {
         let state = event.state();
         let serial = SERIAL_COUNTER.next_serial();
         let time = event.time();
-        // Shortcut inhibition of the focused surface (looked up before
-        // `input`, which holds the keyboard lock while filtering).
+
         let inhibitor = kb.current_focus().and_then(|f| {
             self.c
                 .seat
@@ -541,7 +509,6 @@ impl Rot {
             time,
             |rot, mods, handle| {
                 if state == KeyState::Released {
-                    // Swallow the release of a key whose press was a binding.
                     if rot.c_suppressed_remove(code.raw()) {
                         return FilterResult::Intercept(None);
                     }
@@ -561,7 +528,7 @@ impl Rot {
                     }
                     return FilterResult::Forward;
                 }
-                // Super+Escape always reaches the compositor.
+
                 if has_inhibitor && mods.logo && handle.modified_sym() == Keysym::Escape {
                     rot.c_suppressed_add(code.raw());
                     return FilterResult::Intercept(Some(KeyAction::ToggleInhibit));
@@ -634,7 +601,6 @@ impl Rot {
         before != self.c.suppressed.len()
     }
 
-    /// Clamp a point into the union of outputs.
     fn clamp(&self, p: Point<f64, Logical>) -> Point<f64, Logical> {
         clamp_to_outputs(
             p,
@@ -702,7 +668,7 @@ impl Rot {
             }
         }
         self.pointer_moved(pos, new_under, event.time());
-        // Activate a constraint the pointer just entered.
+
         if let Some((surface, loc)) = self.surface_under(pos) {
             with_pointer_constraint(&surface, &pointer, |c| {
                 if let Some(c) = c
@@ -717,8 +683,6 @@ impl Rot {
     }
 
     fn on_motion_absolute<I: InputBackend>(&mut self, event: I::PointerMotionAbsoluteEvent) {
-        // Absolute devices (tablets, VM pointers, the nested window) map
-        // onto the bounding box of all outputs.
         let bbox = self
             .c
             .space
@@ -749,7 +713,7 @@ impl Rot {
             },
         );
         pointer.frame(self);
-        // Focus follows the mouse for floating windows only.
+
         if !pointer.is_grabbed()
             && let Some(id) = self.window_under(pos)
             && self
@@ -768,15 +732,12 @@ impl Rot {
         self.queue_redraw_cursor(old, pos);
     }
 
-    /// True if the topmost surface at `pos` belongs to a window (not a
-    /// layer surface drawn above it).
     fn hit_is_window(&self, pos: Point<f64, Logical>) -> bool {
         self.surface_under(pos)
             .map(|(s, _)| self.root_surface(&s))
             .is_some_and(|r| self.c.window_id(&r).is_some())
     }
 
-    /// Toplevel/layer surface owning `s` (through subsurfaces and popups).
     fn root_surface(&self, s: &WlSurface) -> WlSurface {
         let mut root = s.clone();
         loop {
@@ -824,10 +785,9 @@ impl Rot {
                         location: pos,
                     };
                     self.start_float_grab(id, start, serial, button == BTN_RIGHT);
-                    return; // the click belongs to the compositor
+                    return;
                 }
             } else if let Some(root) = hit {
-                // A layer surface that wants the keyboard on demand.
                 let wants = self.c.outputs.iter().any(|e| {
                     layer_map_for_output(&e.output)
                         .layer_for_surface(&root, WindowSurfaceType::TOPLEVEL)
@@ -857,8 +817,6 @@ impl Rot {
         pointer.frame(self);
     }
 
-    /// Re-evaluate pointer focus without movement (lock/unlock changed
-    /// what is under the pointer).
     pub fn refresh_pointer_focus(&mut self) {
         let pointer = self.c.pointer.clone();
         if pointer.is_grabbed() {
@@ -950,12 +908,10 @@ impl Rot {
     }
 }
 
-/// A client asked to be moved (CSD title bar drag): floating only.
 pub fn start_client_move(rot: &mut Rot, id: WindowId, serial: Serial) {
     start_client_grab(rot, id, serial, false);
 }
 
-/// A client asked to be resized (CSD edge drag): floating only.
 pub fn start_client_resize(rot: &mut Rot, id: WindowId, serial: Serial) {
     start_client_grab(rot, id, serial, true);
 }
@@ -980,8 +936,6 @@ fn start_client_grab(rot: &mut Rot, id: WindowId, serial: Serial, resize: bool) 
     rot.start_float_grab(id, start, serial, resize);
 }
 
-/// An X11 window asked to be moved/resized (_NET_WM_MOVERESIZE): floating
-/// only, and only while a button is held (the implicit grab).
 pub fn start_x11_grab(rot: &mut Rot, id: WindowId, serial: Serial, resize: bool) {
     let floating = rot
         .c
@@ -998,14 +952,11 @@ pub fn start_x11_grab(rot: &mut Rot, id: WindowId, serial: Serial, resize: bool)
     rot.start_float_grab(id, start, serial, resize);
 }
 
-/// Interactive move (or corner resize) of a floating window. Geometry goes
-/// through `State::move_floating`, so clamping and stacking stay in
-/// rot-layout.
 pub struct FloatGrab {
     start: GrabStartData<Rot>,
     id: WindowId,
     initial: Rect,
-    /// Resizing from (left, top) edges; `None` = move.
+
     resize: Option<(bool, bool)>,
 }
 
@@ -1158,8 +1109,6 @@ impl PointerGrab<Rot> for FloatGrab {
     fn unset(&mut self, _data: &mut Rot) {}
 }
 
-/// `p` if it is on an output, else the nearest point on one (no outputs:
-/// `p`). Allocation-free: runs for every pointer motion.
 fn clamp_to_outputs(
     p: Point<f64, Logical>,
     outputs: impl Iterator<Item = smithay::utils::Rectangle<i32, Logical>>,
@@ -1180,7 +1129,6 @@ fn clamp_to_outputs(
     best.map_or(p, |(_, q)| q)
 }
 
-/// The tablet axes that changed in this event.
 fn axis_frame<I: InputBackend, E: TabletToolEvent<I>>(e: &E) -> tablet::tool::AxisFrame {
     tablet::tool::AxisFrame {
         pressure: e.pressure_has_changed().then(|| e.pressure()),
@@ -1193,4 +1141,3 @@ fn axis_frame<I: InputBackend, E: TabletToolEvent<I>>(e: &E) -> tablet::tool::Ax
             .then(|| (e.wheel_delta(), e.wheel_delta_discrete())),
     }
 }
-

@@ -1,8 +1,4 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Rot lockup: mark and wordmark on one baseline. Original artwork,
-     CC-BY-SA-4.0 (see LICENSE). Same geometry as rot-mark.svg and
-     rot-wordmark.svg; the wordmark sits 5 units right of the mark and
-     shares its bottom edge. -->
 <svg xmlns="http://www.w3.org/2000/svg" width="49" height="16" viewBox="0 0 49 16" xmlns:c2pa="http://c2pa.org/manifest">
   <title>Rot</title>
   <g fill="#000000" fill-rule="evenodd">

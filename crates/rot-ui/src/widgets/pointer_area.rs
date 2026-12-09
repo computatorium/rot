@@ -1,20 +1,5 @@
-//! A container that reports the pointer to the application: presses and
-//! releases of any button, clicks, scrolling and the pointer entering or
-//! leaving its content.
-//!
-//! Pointer input reaches the widget under the pointer first and bubbles up
-//! through its ancestors until one uses it (`Ui::pointer_button`,
-//! `Ui::scroll`). A pointer area uses what reaches it, so it sees the
-//! presses its content ignores (labels, icons, right and middle buttons)
-//! and all scrolling. With [`PointerArea::claim_left`] it takes left
-//! presses before its content does, which makes the whole area one target.
-//! Entering and leaving describe the area's subtree: moving between two
-//! widgets inside it is neither.
-
 use crate::widget::{BUTTON_LEFT, Cx, Event, Input, PaintCx, Widget};
 
-/// One thing the pointer did to a [`PointerArea`]; positions are logical
-/// window coordinates.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PointerEvent {
     Press {
@@ -22,19 +7,19 @@ pub enum PointerEvent {
         x: f32,
         y: f32,
     },
-    /// The button went up, over the area or not.
+
     Release {
         button: u32,
         x: f32,
         y: f32,
     },
-    /// A press and its release both inside the area.
+
     Click {
         button: u32,
         x: f32,
         y: f32,
     },
-    /// Scroll in logical px, and wheel detents × 120 (0 for touchpads).
+
     Scroll {
         dx: f32,
         dy: f32,
@@ -45,16 +30,12 @@ pub enum PointerEvent {
     Leave,
 }
 
-/// See the module notes. Its events are
-/// [`Event::Pointer`]`(id, tag, event)`.
 pub struct PointerArea {
     tag: u64,
     claim_left: bool,
 }
 
 impl PointerArea {
-    /// An area whose events carry `tag` (what the app needs to tell areas
-    /// apart without keeping ids: a tray item's index, a notification id).
     pub fn new(tag: u64) -> PointerArea {
         PointerArea {
             tag,
@@ -62,7 +43,6 @@ impl PointerArea {
         }
     }
 
-    /// Take left presses before the content (the area is one button).
     pub fn claim_left(mut self, claim: bool) -> PointerArea {
         self.claim_left = claim;
         self
@@ -72,7 +52,6 @@ impl PointerArea {
         self.tag
     }
 
-    /// Change the tag; true if it changed.
     pub fn set_tag(&mut self, tag: u64) -> bool {
         let changed = self.tag != tag;
         self.tag = tag;

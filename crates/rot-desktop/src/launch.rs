@@ -1,14 +1,3 @@
-//! Starting applications and opening files.
-//!
-//! Inside a Rot session (`ROT_WM_SOCK` set) the compositor starts the
-//! program (`spawn` action, [`crate::wm::spawn`]), so the session
-//! environment and rot-wm's argument rules apply and it is not our child.
-//! Otherwise, when rot-wm cannot be reached, or when the program needs a
-//! working directory, it is started here with
-//! [`rot_sys::process::Cmd::detach`]. `Terminal=true` applications run
-//! in the Default-applications "Terminal" role (`rot.toml [desktop]
-//! terminal`, `foot` when unset) as `<terminal> -e <program> <args>`.
-
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -17,17 +6,12 @@ use crate::entry::{Entry, load_id, split_exec};
 use crate::mime::{Associations, MimeDb, default_app};
 use crate::wm;
 
-/// The terminal used when `rot.toml` names none.
 pub const DEFAULT_TERMINAL: &str = "foot";
 
-/// `rot.toml [desktop] terminal` as written (machine and user layers).
 pub fn terminal_setting() -> Option<String> {
     rot_core::config::load(None).ok()?.desktop.terminal
 }
 
-/// The terminal's argument vector for a setting: a desktop file id
-/// (`foot.desktop`: its `Exec` without field codes) or a command line
-/// split per the Desktop Entry `Exec` rules.
 pub fn terminal_argv(setting: Option<&str>) -> Vec<String> {
     let from = |s: &str| -> Option<Vec<String>> {
         let argv = if s.ends_with(".desktop") {
@@ -42,12 +26,10 @@ pub fn terminal_argv(setting: Option<&str>) -> Vec<String> {
         .unwrap_or_else(|| vec![DEFAULT_TERMINAL.to_string()])
 }
 
-/// The configured terminal ([`terminal_setting`], [`terminal_argv`]).
 pub fn terminal() -> Vec<String> {
     terminal_argv(terminal_setting().as_deref())
 }
 
-/// `argv` run inside `terminal` (`<terminal> -e <argv>`).
 pub fn in_terminal(terminal: &[String], argv: &[String]) -> Vec<String> {
     let mut v = terminal.to_vec();
     v.push("-e".into());
@@ -55,8 +37,6 @@ pub fn in_terminal(terminal: &[String], argv: &[String]) -> Vec<String> {
     v
 }
 
-/// Start `argv` detached: through rot-wm when in a session and no `cwd`
-/// is needed, else (or when rot-wm cannot be reached) here.
 pub fn launch(argv: &[String], cwd: Option<&Path>) -> Result<()> {
     let Some(program) = argv.first() else {
         bail!("nothing to run: the command is empty");
@@ -64,7 +44,7 @@ pub fn launch(argv: &[String], cwd: Option<&Path>) -> Result<()> {
     if cwd.is_none() && wm::socket().is_some() {
         match wm::spawn(argv) {
             Ok(()) => return Ok(()),
-            // Socket unusable: start it here.
+
             Err(wm::Error::Unreachable(_)) => {}
             Err(wm::Error::Refused(why)) => bail!("rot-wm could not start {program}: {why}"),
         }
@@ -80,8 +60,6 @@ pub fn launch(argv: &[String], cwd: Option<&Path>) -> Result<()> {
     cmd.detach().map(|_| ())
 }
 
-/// The commands that run `e` on `files` (none: just start it), wrapped in
-/// `terminal` for `Terminal=true` entries.
 pub fn entry_commands(e: &Entry, files: &[PathBuf], terminal: &[String]) -> Vec<Vec<String>> {
     e.command(files)
         .into_iter()
@@ -95,9 +73,6 @@ pub fn entry_commands(e: &Entry, files: &[PathBuf], terminal: &[String]) -> Vec<
         .collect()
 }
 
-/// Start desktop entry `e` on `files` (field codes expanded per the spec,
-/// one instance per file for `%f`/`%u`), in its `Path=` directory if it
-/// names one.
 pub fn launch_entry(e: &Entry, files: &[PathBuf]) -> Result<()> {
     let cwd = e.path.as_deref().map(Path::new).filter(|p| p.is_dir());
     let term = if e.terminal { terminal() } else { Vec::new() };
@@ -107,10 +82,6 @@ pub fn launch_entry(e: &Entry, files: &[PathBuf]) -> Result<()> {
     Ok(())
 }
 
-/// Open each `(file, type)` with the default application for its type
-/// ([`crate::mime::default_app`]); files that share one go to a single
-/// launch. `xdg-open` for files whose type has no application. Returns
-/// one message per failure.
 pub fn open_files(
     db: &MimeDb,
     assoc: &Associations,
@@ -153,8 +124,6 @@ pub fn open_files(
     errors
 }
 
-/// Open one file with its default application (reads the MIME database,
-/// the associations and the application list; for occasional use).
 pub fn open_path(path: &Path) -> Result<()> {
     let db = MimeDb::load_system();
     let mime = db.type_of_path(path, path.is_dir()).to_string();
@@ -170,9 +139,6 @@ pub fn open_path(path: &Path) -> Result<()> {
     }
 }
 
-/// The commands that open `uri` with its scheme's handler: the default
-/// application for `x-scheme-handler/<scheme>` (`mimeapps.list`), else
-/// `xdg-open`. `None` when `uri` has no scheme.
 pub fn uri_commands(
     db: &MimeDb,
     assoc: &Associations,
@@ -198,8 +164,6 @@ pub fn uri_commands(
     })
 }
 
-/// Open a link: `file:` URIs like [`open_path`], every other scheme with
-/// the default handler for `x-scheme-handler/<scheme>` or `xdg-open`.
 pub fn open_uri(uri: &str) -> Result<()> {
     if let Some(path) = rot_core::uri::file_uri_path(uri) {
         return open_path(&path);
@@ -219,8 +183,6 @@ pub fn open_uri(uri: &str) -> Result<()> {
     Ok(())
 }
 
-/// Start the configured terminal in `dir`.
 pub fn terminal_in(dir: &Path) -> Result<()> {
     launch(&terminal(), Some(dir))
 }
-

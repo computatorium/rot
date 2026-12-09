@@ -1,15 +1,3 @@
-//! `rot-shell msg …`: a tiny control socket, newline-delimited JSON with
-//! `{"v":1,…}` like rot-wm's.
-//!
-//! Socket `$XDG_RUNTIME_DIR/rot-shell.sock` (mode 0600, peer uid checked,
-//! 64 KiB messages). Requests: `{"v":1,"request":"status"}` and
-//! `{"v":1,"request":"dnd","mode":"on"|"off"|"toggle"}`. Replies:
-//! `{"v":1,"ok":true,"data":{"dnd":false}}` or `{"v":1,"ok":false,"error":"…"}`.
-//!
-//! One thread blocks in `accept` and hands each connection to a short-lived
-//! handler thread (at most 8 at once); do-not-disturb lives in an atomic the
-//! loop reads after a [`Msg::Dnd`](crate::Msg::Dnd) wake-up.
-
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -31,7 +19,6 @@ pub fn socket_path() -> Result<PathBuf> {
     Ok(dir.join("rot-shell.sock"))
 }
 
-/// Answer one request line. Returns the reply and whether DND changed.
 pub fn handle(line: &str, dnd: &AtomicBool) -> (Value, bool) {
     let err = |m: &str| (json!({"v":1,"ok":false,"error":m}), false);
     let Ok(v) = serde_json::from_str::<Value>(line) else {
@@ -60,7 +47,6 @@ pub fn handle(line: &str, dnd: &AtomicBool) -> (Value, bool) {
     }
 }
 
-/// Bind the socket (replacing a stale one) and serve it on a thread.
 pub fn serve(dnd: Arc<AtomicBool>, tx: Waker) -> Result<PathBuf> {
     let path = socket_path()?;
     if path.exists() {
@@ -77,11 +63,8 @@ pub fn serve(dnd: Arc<AtomicBool>, tx: Waker) -> Result<PathBuf> {
     Ok(path)
 }
 
-/// Most connections served at once; further ones are closed unanswered.
 const MAX_CLIENTS: usize = 8;
 
-/// Accept on a thread; every connection gets its own short-lived handler
-/// (2 s read timeout), so an idle client cannot stall the others.
 fn accept_loop(
     listener: UnixListener,
     dnd: Arc<AtomicBool>,
@@ -128,7 +111,6 @@ fn same_user(s: &UnixStream) -> bool {
     rot_sys::ipc::peer_uid(s).is_ok_and(|uid| uid == rot_sys::user::euid())
 }
 
-/// The `rot-shell msg …` client: one request, print the reply.
 pub fn client(request: &Value) -> Result<Value> {
     let path = socket_path()?;
     let mut s = UnixStream::connect(&path)
@@ -139,4 +121,3 @@ pub fn client(request: &Value) -> Result<Value> {
     BufReader::new(&s).read_line(&mut line)?;
     serde_json::from_str(&line).context("reading the reply")
 }
-

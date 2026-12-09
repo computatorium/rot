@@ -1,7 +1,4 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Rot logo mark. Original artwork, CC-BY-SA-4.0 (see LICENSE).
-     16 x 16 unit grid so every edge lands on a pixel at 16 px:
-     a 2-unit square frame around a square turned by 45 degrees. -->
 <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" xmlns:c2pa="http://c2pa.org/manifest">
   <title>Rot</title>
   <path fill="#000000" fill-rule="evenodd" d="M0 0H16V16H0Z M2 2V14H14V2Z M8 4L12 8L8 12L4 8Z"/>

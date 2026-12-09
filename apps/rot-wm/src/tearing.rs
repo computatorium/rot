@@ -1,11 +1,3 @@
-//! `wp-tearing-control-v1`: records each surface's presentation hint
-//! (vsync or async). The policy is [`crate::backend::tearing_allowed`]:
-//! only with `general.allow_tearing = true`, only for the fullscreen
-//! window on top. Presenting with async page flips is blocked on Smithay
-//! (see the `wm-tearing-async` gap in the DRM backend), so for now the
-//! hint is recorded and reported but frames stay vsynced — which the
-//! protocol permits (the hint is advisory).
-
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use smithay::reexports::wayland_protocols::wp::tearing_control::v1::server::{
@@ -21,11 +13,9 @@ use smithay::wayland::compositor::with_states;
 
 use crate::state::Rot;
 
-/// A surface's presentation hint (true = async/tearing wanted).
 #[derive(Default)]
 struct TearingHint(AtomicBool);
 
-/// Whether `surface` asked for async (tearing) presentation.
 pub fn wants_tearing(surface: &WlSurface) -> bool {
     with_states(surface, |st| {
         st.data_map

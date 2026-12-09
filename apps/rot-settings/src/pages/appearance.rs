@@ -1,7 +1,3 @@
-//! Appearance: `~/.config/rot/rot.toml [appearance]`, validated by
-//! rot-theme's `Overrides` and applied by `rot theme apply`; rot-ui
-//! applications follow live through their theme watch.
-
 use rot_theme::{AccentSetting, Palette, Schemes};
 use toml::Value;
 
@@ -11,7 +7,6 @@ use crate::store::{Env, Layers, Target};
 
 pub const ID: &str = "appearance";
 
-/// Accents offered besides "Palette default"; any `#rrggbb` can be typed.
 const ACCENTS: [(&str, &str); 7] = [
     ("#e6a1b4", "Cherry blossom"),
     ("#5b8dd9", "Blue"),
@@ -30,7 +25,6 @@ fn setting(key: &'static str, control: Control) -> Kind {
     })
 }
 
-/// The built-in palette, the packaged ones and every imported scheme.
 pub fn palette_choices(env: &Env) -> Vec<Choice> {
     let mut out = vec![Choice::new("rot", "Rot")];
     let themes = env.data_dir.join("themes");
@@ -65,7 +59,6 @@ pub fn parse_font(s: &str) -> Result<Value, String> {
     Ok(Value::String(t.to_string()))
 }
 
-/// `palette` or `#rrggbb`, normalised.
 pub fn parse_accent(s: &str) -> Result<Value, String> {
     match s.trim().parse::<AccentSetting>() {
         Ok(AccentSetting::Palette) => Ok("palette".into()),
@@ -240,4 +233,3 @@ pub fn page(env: &Env, data: &Data) -> Page {
         ],
     }
 }
-

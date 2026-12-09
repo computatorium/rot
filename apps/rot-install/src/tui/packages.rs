@@ -1,7 +1,3 @@
-//! Profile, desktop and groups by category. Hardware-recommended groups
-//! are preselected with the reason; each package of a group can be
-//! deselected in its detail view; AUR packages are only listed.
-
 use std::collections::BTreeSet;
 
 use ratatui::Frame;
@@ -28,7 +24,7 @@ enum Row {
 pub struct State {
     profiles: Vec<String>,
     profile: usize,
-    /// `none` first, then the desktops available here.
+
     desktops: Vec<String>,
     desktop: usize,
     multilib: bool,
@@ -37,7 +33,7 @@ pub struct State {
     recommended: BTreeSet<String>,
     notes: Vec<String>,
     menu: Menu,
-    /// Group whose packages are shown, with its cursor.
+
     detail: Option<(String, Menu)>,
 }
 
@@ -79,7 +75,6 @@ impl State {
         s
     }
 
-    /// Defaults of the current profile plus the hardware recommendation.
     fn reset(&mut self, env: &Env) {
         let Some(p) = self.profile_id().and_then(|id| env.catalog.profile(id)) else {
             return;
@@ -123,7 +118,6 @@ impl State {
         v
     }
 
-    /// Write the choices into the configuration.
     pub fn apply(&self, env: &Env, cfg: &mut InstallConfig) {
         if let Some(profile) = self.profile_id() {
             cfg.profile = profile.clone();
@@ -236,7 +230,6 @@ pub fn draw(app: &App, f: &mut Frame, area: Rect) {
             )),
             Row::Category(n) => Line::styled(n.clone(), bold()),
             Row::Group(id) => {
-                // Rows are built from the catalog's groups; a missing one shows its id.
                 let Some(g) = env.catalog.group(id) else {
                     return Line::raw(id.clone());
                 };

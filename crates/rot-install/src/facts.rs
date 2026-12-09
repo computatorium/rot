@@ -1,7 +1,3 @@
-//! [`Facts`] from the live system: supported locales, time zones, console
-//! keymaps and the platform. Read-only; never fails on a missing source
-//! (the set is then empty and validation says so).
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -15,7 +11,6 @@ pub const SUPPORTED_LOCALES: &str = "/usr/share/i18n/SUPPORTED";
 pub const ZONEINFO: &str = "/usr/share/zoneinfo";
 pub const KEYMAPS: &str = "/usr/share/kbd/keymaps";
 
-/// Gather everything from the running system.
 pub fn gather() -> Facts {
     let (_, known) = system::system_string();
     let platform = system::platform(known, &system::machine_info())
@@ -32,7 +27,6 @@ pub fn gather() -> Facts {
     }
 }
 
-/// Locale names from glibc's `SUPPORTED` (`en_US.UTF-8 UTF-8` per line).
 pub fn parse_supported(text: &str) -> BTreeSet<String> {
     text.lines()
         .filter(|l| !l.starts_with('#'))
@@ -42,7 +36,6 @@ pub fn parse_supported(text: &str) -> BTreeSet<String> {
         .collect()
 }
 
-/// Locale name to charset from `SUPPORTED` (`de_DE@euro ISO-8859-15`).
 pub fn parse_charsets(text: &str) -> BTreeMap<String, String> {
     text.lines()
         .filter(|l| !l.starts_with('#'))
@@ -53,8 +46,6 @@ pub fn parse_charsets(text: &str) -> BTreeMap<String, String> {
         .collect()
 }
 
-/// IANA zone names: regular files under `dir` that are TZif data, without
-/// the `posix/` and `right/` copies.
 pub fn zones(dir: &Path) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     let mut stack = vec![dir.to_path_buf()];
@@ -91,8 +82,6 @@ fn is_tzif(p: &Path) -> bool {
         && &b == b"TZif"
 }
 
-/// Console keymaps: `localectl list-keymaps`, else the `.map.gz` files under
-/// /usr/share/kbd/keymaps.
 pub fn keymaps() -> BTreeSet<String> {
     let listed = Cmd::tool("localectl")
         .and_then(|c| {
@@ -130,4 +119,3 @@ pub fn keymaps() -> BTreeSet<String> {
     }
     out
 }
-

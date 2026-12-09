@@ -1,11 +1,3 @@
-//! `rot`: headless management for Rot systems.
-//!
-//! Every command wraps the canonical implementation in rot-core / rot-sys /
-//! rot-theme; Settings, Software and the installer use the same libraries.
-//! No GUI dependencies. `--json` gives structured output; exit status 0 is
-//! success, 1 failure, 2 a usage error or a diagnosed problem; nothing
-//! prompts without a terminal (`--yes` answers in advance).
-
 mod backup;
 mod boot;
 mod doctor;
@@ -29,17 +21,15 @@ use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
     propagate_version = true
 )]
 struct Cli {
-    /// Structured JSON output.
     #[arg(long, global = true)]
     json: bool,
-    /// Answer confirmations with yes (needed without a terminal).
+
     #[arg(short = 'y', long, global = true)]
     yes: bool,
     #[command(subcommand)]
     cmd: Cmd,
 }
 
-/// journald priorities, most severe first.
 #[derive(Clone, Copy, ValueEnum)]
 pub enum Priority {
     Emerg,
@@ -54,174 +44,170 @@ pub enum Priority {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// System overview: release, kernel, platform, packages, services.
     Status {
-        /// Also check for pending updates (contacts mirrors).
         #[arg(long)]
         updates: bool,
     },
-    /// Diagnose problems and print the remedy for each (read-only).
+
     Doctor {
-        /// Skip checks that use the network.
         #[arg(long)]
         offline: bool,
     },
-    /// Fix what `rot doctor` found, where a safe fix exists (previewed, confirmed).
+
     Repair {
-        /// Only these checks (ids as `rot doctor` shows them).
         #[arg(value_name = "CHECK")]
         checks: Vec<String>,
-        /// Show what would run, change nothing.
+
         #[arg(long)]
         dry_run: bool,
-        /// Skip checks that use the network.
+
         #[arg(long)]
         offline: bool,
     },
-    /// Detected hardware and the driver groups it needs.
+
     Hardware,
-    /// Journal messages (current boot, warnings and worse by default).
+
     Logs {
-        /// Only this systemd unit.
         #[arg(short, long)]
         unit: Option<String>,
-        /// Lowest priority shown.
+
         #[arg(short, long, value_enum, default_value = "warning")]
         priority: Priority,
-        /// Since a time: "2026-12-01 10:00", "yesterday", "-1h".
+
         #[arg(short = 'S', long, allow_hyphen_values = true)]
         since: Option<String>,
-        /// Until a time (same forms as --since).
+
         #[arg(short = 'U', long, allow_hyphen_values = true)]
         until: Option<String>,
-        /// Boot: 0 this one, -1 the previous, …
+
         #[arg(short, long, default_value = "0", allow_hyphen_values = true)]
         boot: i32,
-        /// All boots instead of one.
+
         #[arg(long, conflicts_with = "boot")]
         all_boots: bool,
-        /// Kernel messages only.
+
         #[arg(short, long)]
         kernel: bool,
-        /// The user's own services instead of the system's.
+
         #[arg(long)]
         user: bool,
-        /// Only messages matching this pattern (PCRE, case-insensitive).
+
         #[arg(short, long)]
         grep: Option<String>,
-        /// At most this many of the newest messages.
+
         #[arg(short = 'n', long)]
         lines: Option<u32>,
-        /// Follow new messages.
+
         #[arg(short, long)]
         follow: bool,
     },
-    /// Boot loader, entries, kernels and EFI partition; set default and timeout.
+
     Boot {
         #[command(subcommand)]
         cmd: Option<boot::BootCmd>,
     },
-    /// Search the repositories.
-    Search { terms: Vec<String> },
-    /// Install packages (pacman -S --needed; pacman previews and asks).
+
+    Search {
+        terms: Vec<String>,
+    },
+
     Add {
         #[arg(required = true)]
         packages: Vec<String>,
     },
-    /// Remove packages and dependencies nothing else needs (pacman -Rs).
+
     Remove {
         #[arg(required = true)]
         packages: Vec<String>,
     },
-    /// List installed packages.
+
     List {
-        /// Only explicitly installed packages.
         #[arg(short, long)]
         explicit: bool,
-        /// Only foreign (AUR/local) packages.
+
         #[arg(short, long)]
         foreign: bool,
     },
-    /// Package details.
-    Info { package: String },
-    /// Full system upgrade (pacman -Syu) after showing unread Arch news.
+
+    Info {
+        package: String,
+    },
+
     Update {
-        /// List pending updates without installing them.
         #[arg(long)]
         check: bool,
-        /// With --check: save the result for `rot status` (used by
-        /// rot-update-check.timer).
+
         #[arg(long, requires = "check")]
         record: bool,
-        /// Do not fetch Arch news first.
+
         #[arg(long)]
         no_news: bool,
     },
-    /// Arch Linux news published since the last full upgrade.
+
     News {
-        /// Show all recent news, not only unread items.
         #[arg(long)]
         all: bool,
     },
-    /// Remove old package cache entries, keeping the newest N versions.
+
     Clean {
         #[arg(short, long, default_value_t = 2)]
         keep: u32,
     },
-    /// List orphaned packages, or remove them with --remove.
+
     Orphans {
         #[arg(long)]
         remove: bool,
     },
-    /// btrfs snapshots (snapper): list, create, delete, compare.
+
     Snapshot {
         #[command(subcommand)]
         cmd: Option<snapshot::SnapshotCmd>,
     },
-    /// Back up your files with restic (rot.toml [backup]).
+
     Backup {
         #[command(subcommand)]
         cmd: Option<backup::BackupCmd>,
     },
-    /// Package groups from the Rot catalog.
+
     Group {
         #[command(subcommand)]
         cmd: pkg::GroupCmd,
     },
-    /// Inspect the package catalog and resolve profiles to package lists.
+
     Catalog {
         #[command(subcommand)]
         cmd: pkg::CatalogCmd,
     },
-    /// Desktop sessions from the Rot catalog.
+
     Desktop {
         #[command(subcommand)]
         cmd: pkg::DesktopCmd,
     },
-    /// Read and change rot.toml.
+
     Config {
         #[command(subcommand)]
         cmd: sys::ConfigCmd,
     },
-    /// Portable profiles: capture, export, compare and apply.
+
     Profile {
         #[command(subcommand)]
         cmd: profile::ProfileCmd,
     },
-    /// Palettes, appearance and generated application themes.
+
     Theme {
         #[command(subcommand)]
         cmd: theme::ThemeCmd,
     },
-    /// Return this system to plain Arch Linux (runs `rot-install --remove-layer`).
+
     Uninstall {
-        /// Show what would change; change nothing.
         #[arg(long)]
         dry_run: bool,
     },
-    /// Print shell completions.
-    Completions { shell: clap_complete::Shell },
-    /// Print the rot(1) manual page (roff).
+
+    Completions {
+        shell: clap_complete::Shell,
+    },
+
     #[command(hide = true)]
     Manpage,
 }
@@ -297,8 +283,6 @@ fn run(cli: Cli) -> Result<()> {
 }
 
 fn main() -> ExitCode {
-    // Behave like other Unix tools when output is piped into `head`.
     rot_sys::signal::default_sigpipe();
     rot_core::cli::finish("rot", run(Cli::parse()))
 }
-

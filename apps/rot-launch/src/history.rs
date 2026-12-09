@@ -1,7 +1,3 @@
-//! Launch counts in `$XDG_STATE_HOME/rot/launch-history`: one
-//! `count<TAB>id` per line, at most `limit` lines (lowest counts dropped),
-//! written atomically.
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -43,7 +39,6 @@ impl History {
         *c = c.saturating_add(1);
     }
 
-    /// Serialize, keeping the `limit` most used entries.
     pub fn render(&self, limit: usize) -> String {
         let mut v: Vec<(&String, &u32)> = self.counts.iter().collect();
         v.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
@@ -58,4 +53,3 @@ impl History {
         rot_sys::fsutil::atomic_write(p, self.render(limit).as_bytes(), 0o600)
     }
 }
-

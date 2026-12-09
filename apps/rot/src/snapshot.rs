@@ -1,8 +1,3 @@
-//! `rot snapshot`: list and roll back through `rot_storage::snapshot` (it
-//! reads the snapshot directory and knows Rot's btrfs layout, also from the
-//! live medium with `--device`); create, delete and compare through snapper
-//! (`rot_core::snapshot`).
-
 use anyhow::Result;
 use clap::Subcommand;
 use rot_core::snapshot::{self as snapper, DEFAULT_CONFIG};
@@ -17,45 +12,39 @@ use rot_core::usage;
 
 use crate::ui;
 
-/// JSON-lines log of every rollback.
 pub const LOG: &str = "/var/log/rot-rollback.log";
 
 #[derive(Subcommand)]
 pub enum SnapshotCmd {
-    /// List snapshots (default). snap-pac makes a pre/post pair per pacman transaction.
     List {
-        /// A btrfs device with Rot's layout instead of the running system
-        /// (from the live medium; open an encrypted root with
-        /// `cryptsetup open` first).
         #[arg(long)]
         device: Option<String>,
     },
-    /// Take a snapshot now.
+
     Create {
-        /// What the snapshot is for.
         #[arg(short, long, default_value = "manual snapshot (rot)")]
         description: String,
     },
-    /// Delete snapshots by number.
+
     Delete {
         #[arg(required = true)]
         numbers: Vec<u32>,
     },
-    /// Files changed between two snapshots (0 = the running system).
+
     Diff {
         from: u32,
         #[arg(default_value_t = 0)]
         to: u32,
-        /// Show the line differences of this file.
+
         #[arg(long)]
         path: Option<String>,
     },
-    /// Make snapshot NUMBER the root file system (the current one is kept).
+
     Rollback {
         number: u32,
         #[arg(long)]
         device: Option<String>,
-        /// Show the steps; change nothing.
+
         #[arg(long)]
         dry_run: bool,
     },
@@ -68,8 +57,6 @@ fn need_snapper() -> Result<()> {
     Ok(())
 }
 
-/// What the snapshot directory and layout say, of the running system or of
-/// `device`.
 fn facts(device: Option<&str>) -> Result<Facts> {
     if !rot_sys::tools::is_root() {
         usage!("reading the snapshots needs root (sudo rot snapshot ...)");
@@ -80,7 +67,6 @@ fn facts(device: Option<&str>) -> Result<Facts> {
     }
 }
 
-/// UTC `YYYYMMDDTHHMMSS`.
 fn stamp() -> Result<String> {
     let out = rot_sys::process::Cmd::tool("date")?
         .args(["-u", "+%Y%m%dT%H%M%S"])

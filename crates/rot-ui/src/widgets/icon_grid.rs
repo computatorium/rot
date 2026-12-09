@@ -1,14 +1,3 @@
-//! A virtualized icon view over the same [`TableModel`] a [`super::Table`]
-//! shows (Explorer switches views without a second model): each item is
-//! the row's thumbnail ([`TableModel::thumbnail`]) or icon ([`TableModel::icon`]) over the first column's text,
-//! wrapped to two lines. Only visible items are shaped and painted.
-//!
-//! Selection is a set of keys ([`Selection`]) with the table's gestures:
-//! click, Ctrl+click, Shift+click, rubber-band dragging on empty space
-//! (Ctrl adds), arrows in two dimensions, Home/End, PageUp/PageDown,
-//! Ctrl+A, Ctrl+Space, type-ahead. Events are the table's, keyed:
-//! [`Event::RowSelected`], [`Event::RowActivated`], [`Event::RowContext`].
-
 use crate::widget::{Constraint, MeasureCx, Measured};
 use rot_text::Align;
 
@@ -23,11 +12,8 @@ use super::faces::Faces;
 use super::paint_icon;
 use super::table::{Selection, TableModel};
 
-/// Wheel detents scroll this many item rows.
 const ROWS_PER_DETENT: f32 = 1.0;
 
-/// Rubber band: start and current point (content coordinates) and the
-/// keys selected before it began.
 type Band = ((f32, f32), (f32, f32), Vec<u64>);
 
 pub struct IconGrid<M: TableModel> {
@@ -36,15 +22,14 @@ pub struct IconGrid<M: TableModel> {
     multi: bool,
     icon_size: f32,
     offset: f32,
-    /// Geometry from the last layout (logical): item box and columns.
+
     cell: (f32, f32),
     cols: usize,
     view: Bounds,
     hover: Option<usize>,
-    /// The list face centred, for the wrapped labels.
+
     label_face: Faces<1>,
-    /// Rubber band: start (content coordinates), current point, keys
-    /// selected before it began (Ctrl adds to them).
+
     band: Option<Band>,
     bar: Option<(PxRect, Thumb)>,
     bar_grab: Option<i32>,
@@ -71,13 +56,11 @@ impl<M: TableModel> IconGrid<M> {
         }
     }
 
-    /// Several items can be selected (default on).
     pub fn multi(mut self, m: bool) -> IconGrid<M> {
         self.multi = m;
         self
     }
 
-    /// Icon edge in logical px (default 48).
     pub fn icon_size(mut self, s: f32) -> IconGrid<M> {
         self.icon_size = s;
         self
@@ -87,8 +70,6 @@ impl<M: TableModel> IconGrid<M> {
         &self.model
     }
 
-    /// Change the data, then reconcile selection and scroll (keys that
-    /// vanished are dropped).
     pub fn update<R>(&mut self, f: impl FnOnce(&mut M) -> R) -> R {
         let r = f(&mut self.model);
         let model = &self.model;
@@ -109,7 +90,6 @@ impl<M: TableModel> IconGrid<M> {
         &self.sel
     }
 
-    /// Selected keys in model order.
     pub fn selected_keys(&self) -> Vec<u64> {
         let mut v: Vec<(usize, u64)> = self
             .sel
@@ -120,7 +100,6 @@ impl<M: TableModel> IconGrid<M> {
         v.into_iter().map(|(_, k)| k).collect()
     }
 
-    /// Select exactly these keys (unknown ones are ignored).
     pub fn select_keys(&mut self, keys: &[u64]) {
         self.sel.clear();
         for k in keys {
@@ -146,7 +125,6 @@ impl<M: TableModel> IconGrid<M> {
         (self.rows() as f32 * self.cell.1 - self.view.h()).max(0.0)
     }
 
-    /// Item box (logical, window coordinates).
     fn item_bounds(&self, i: usize) -> Bounds {
         let (c, r) = (i % self.cols.max(1), i / self.cols.max(1));
         let x = self.view.x0 + c as f32 * self.cell.0;
@@ -381,7 +359,7 @@ impl<M: TableModel> Widget for IconGrid<M> {
             } else {
                 (look.fg, None)
             };
-            // Selection = inversion of the label's own extent.
+
             let used_w = (l.width().min(tw) * s).ceil() as i32;
             let used_h = ((l.height().min(2.0 * line_h)) * s).ceil() as i32;
             let tx0 = lp.x0 + (lp.w() - used_w) / 2;
@@ -400,14 +378,14 @@ impl<M: TableModel> Widget for IconGrid<M> {
                 cx.painter.frame(snap(b, s), fw, look.focus);
             }
         }
-        // Rubber band: a 1 px frame in the focus colour.
+
         if let Some(((x0, y0), (x1, y1), _)) = &self.band {
             cx.painter.set_clip(view_px);
             let r = Bounds::new(x0.min(*x1), y0.min(*y1), x0.max(*x1), y0.max(*y1))
                 .translate(0.0, -self.offset);
             cx.painter.frame(snap(r, s), cx.line(1.0), look.focus);
         }
-        // Scrollbar.
+
         self.bar = None;
         let strip = snap(
             Bounds::new(self.view.x1, cx.bounds.y0, cx.bounds.x1, cx.bounds.y1),
@@ -592,14 +570,13 @@ impl<M: TableModel> Widget for IconGrid<M> {
 }
 
 impl<M: TableModel> IconGrid<M> {
-    /// Item size and columns for the box `b`: labels get two lines.
     fn layout(&mut self, b: Bounds, bar: f32, pad: f32, theme: &crate::Theme) {
         let line_h = theme.tokens.typography.ui_size_px * 1.4;
         let cw = (self.icon_size * 2.0).max(self.icon_size + 4.0 * pad);
         let ch = self.icon_size + 3.0 * pad + 2.0 * line_h;
         self.view = Bounds::new(b.x0, b.y0, (b.x1 - bar).max(b.x0), b.y1);
         self.cols = ((self.view.w() / cw).floor() as usize).max(1);
-        // Spread the columns over the width (no ragged right edge).
+
         self.cell = (self.view.w() / self.cols as f32, ch);
         self.offset = self.offset.clamp(0.0, self.max_offset());
     }

@@ -1,5 +1,3 @@
-//! Top-level surfaces (xdg-toplevel, layer surfaces) and outputs.
-
 use anyhow::{Context, Result};
 use sctk::output::{OutputHandler, OutputState};
 use sctk::reexports::client::protocol::{wl_output, wl_surface};
@@ -115,7 +113,6 @@ impl State {
         }
     }
 
-    /// The window's title (main toplevels only).
     pub(super) fn set_title(&mut self, id: WinId, title: String) {
         let Some(i) = self.idx(id) else { return };
         let Some(win) = self.win_mut(i) else { return };
@@ -140,8 +137,6 @@ impl State {
         }
     }
 
-    /// Hold or release an idle inhibitor for a main window. Without the
-    /// protocol one log line says so and the request is ignored.
     pub(super) fn inhibit_idle(&mut self, id: WinId, on: bool) {
         let Some(i) = self.idx(id) else { return };
         let Some(win) = self.win(i) else { return };
@@ -168,7 +163,6 @@ impl State {
         }
     }
 
-    /// Tell the app that top-level surface `i` has a new scale.
     pub(super) fn scale_notify(&mut self, i: usize) {
         if let Some(w) = self.win(i)
             && matches!(w.kind, Kind::Surface(_))
@@ -190,7 +184,6 @@ impl State {
         info.and_then(|i| i.logical_size).unwrap_or((1280, 800))
     }
 
-    /// Size and place layer surface `i` for an output, then commit.
     pub(super) fn place_layer(&mut self, i: usize, out: (i32, i32)) {
         let Some(win) = self.wins.get_mut(i) else {
             return;
@@ -217,7 +210,7 @@ impl State {
         let top = ls.margin_top.resolve(out.1) as i32;
         l.set_size(w, h);
         l.set_margin(top, ls.margin_right, ls.margin_bottom, ls.margin_left);
-        // 0 means "as the anchors say": the configure event has the size.
+
         if w > 0 {
             win.logical.0 = w;
         }
@@ -248,7 +241,6 @@ impl OutputHandler for State {
 }
 
 impl State {
-    /// An output appeared or its properties changed.
     pub(super) fn output_changed(&mut self, o: &wl_output::WlOutput) {
         let Some(info) = self.output_info(o) else {
             return;
@@ -267,7 +259,6 @@ impl State {
 
 impl LayerShellHandler for State {
     fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
-        // The compositor took the surface away (its output went).
         let Some(i) = self.win_at(layer.wl_surface()) else {
             return;
         };
@@ -304,7 +295,6 @@ impl LayerShellHandler for State {
 }
 
 impl State {
-    /// A toplevel (the main window or a dialog) was configured.
     pub(super) fn toplevel_configured(
         &mut self,
         qh: &QueueHandle<State>,

@@ -1,8 +1,3 @@
-//! The planner: `plan(&Request, &Snapshot) -> Result<Plan, Refusal>`.
-//!
-//! Pure and deterministic: no I/O, no clock, no randomness. Every identifier
-//! for something new comes from [`Request::ids`].
-
 use rot_sys::hw::system::Platform;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -28,14 +23,13 @@ pub const ESP_LABEL: &str = "ESP";
 pub const BOOT_LABEL: &str = "ROTBOOT";
 pub const BIOS_BOOT_FS_LABEL: &str = "rotboot";
 
-/// What a partition is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Role {
     Esp,
-    /// XBOOTLDR next to a shared ESP, or the separate /boot on legacy BIOS.
+
     Boot,
-    /// GRUB's BIOS boot partition (no file system).
+
     BiosBoot,
     Root,
 }
@@ -51,8 +45,6 @@ impl Role {
     }
 }
 
-/// Every identity field of a disk the plan touches, plus the partitions it
-/// has. Included in the digest; compared again before execution.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiskIdentity {
     pub id: String,
@@ -80,7 +72,7 @@ pub struct PartIdentity {
     pub fstype: Option<String>,
     pub start512: Option<u64>,
     pub size: u64,
-    /// Mounts, swap and stacked devices (see [`lsblk::Storage::partition_busy`]).
+
     pub in_use: Vec<String>,
     pub held: bool,
 }
@@ -135,44 +127,38 @@ impl DiskIdentity {
     }
 }
 
-/// How the partition table of `disk` changes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TableChange {
     pub disk: String,
-    /// `Some(guid)`: a new GPT replaces everything. `None`: partitions are appended.
+
     pub new_label: Option<String>,
-    /// Verified immediately before the table is changed.
+
     pub check: DiskCheck,
 }
 
-/// Where the kernels and initramfs images live.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum BootLocation {
-    /// An ESP that belongs to this installation only (created by Rot, or the
-    /// Asahi ESP made for this OS and free of other loaders), mounted at /boot.
     Esp,
-    /// Rot's XBOOTLDR partition at /boot; the shared ESP at /efi.
+
     Xbootldr,
-    /// Rot's ext4 /boot partition (legacy BIOS).
+
     BootPartition,
-    /// A directory on the root file system; the ESP Rot does not own is at
-    /// /efi. The boot loader must be able to read the root file system.
+
     RootFs,
 }
 
-/// A partition shrunk from its end; its start, type, PARTUUID, name and attributes stay.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShrinkOp {
     pub disk: String,
-    /// Kernel device path; every step on it is preceded by verifying `check`.
+
     pub path: String,
     pub check: PartCheck,
     pub partn: u32,
     pub partuuid: String,
     pub fs: ShrinkFs,
     pub label: String,
-    /// Logical sectors.
+
     pub start: u64,
     pub old_sectors: u64,
     pub new_sectors: u64,
@@ -183,7 +169,7 @@ pub struct ShrinkOp {
 pub struct NewPartition {
     pub role: Role,
     pub disk: String,
-    /// Logical sectors.
+
     pub start: u64,
     pub sectors: u64,
     pub type_guid: String,
@@ -191,40 +177,34 @@ pub struct NewPartition {
     pub name: String,
 }
 
-/// A file system to create.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Format {
-    /// `vfat`, `ext4`, `btrfs` or `xfs`.
     pub fstype: String,
-    /// The UUID blkid will report (for vfat, the `ABCD-EF01` form).
+
     pub uuid: String,
     pub label: String,
 }
 
-/// A partition Rot uses.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Volume {
     pub role: Role,
     pub partuuid: String,
-    /// A partition Rot creates: `/dev/disk/by-partuuid/<new PARTUUID>` (the
-    /// PARTUUID is checked to be new). An existing partition: its kernel
-    /// device path, verified with `check` before every step that uses it.
+
     pub device: String,
-    /// The partition's signature after installation (`crypto_LUKS` for an encrypted root).
+
     pub fstype: Option<String>,
-    /// The id lsblk reports for that signature after installation: file
-    /// system UUID, LUKS UUID or FAT volume id (`ABCD-EF01`).
+
     pub fs_id: Option<String>,
-    /// `None`: kept as it is.
+
     pub format: Option<Format>,
     pub created: bool,
-    /// Start on the disk, bytes.
+
     pub start: u64,
     pub bytes: u64,
-    /// [`Disk::stable_id`] and partition-table UUID of its disk after installation.
+
     pub disk_id: String,
     pub disk_ptuuid: Option<String>,
-    /// Identity of an existing partition (`None` for one Rot creates).
+
     pub check: Option<PartCheck>,
 }
 
@@ -239,14 +219,14 @@ pub struct LuksSpec {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Subvolume {
     pub name: String,
-    /// Mount point inside the target system.
+
     pub mountpoint: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MountSpec {
     pub source: String,
-    /// Absolute path on the live system (under the request's target).
+
     pub target: String,
     pub fstype: String,
     pub options: Vec<String>,
@@ -254,12 +234,10 @@ pub struct MountSpec {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SwapFile {
-    /// Path inside the target system.
     pub path: String,
     pub bytes: u64,
 }
 
-/// A reviewed, digest-bound description of every change.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Plan {
     pub schema: u32,
@@ -273,7 +251,7 @@ pub struct Plan {
     pub volumes: Vec<Volume>,
     pub boot: BootLocation,
     pub luks: Option<LuksSpec>,
-    /// The device the root file system is created on (the LUKS mapping if encrypted).
+
     pub root_device: String,
     pub root_format: Format,
     pub subvolumes: Vec<Subvolume>,
@@ -285,15 +263,11 @@ pub struct Plan {
 }
 
 impl Plan {
-    /// Canonical serialization: serde_json of the plan. Field order is the
-    /// declaration order, every collection is a `Vec` built in a fixed order,
-    /// and no maps are serialized, so the bytes are deterministic.
-    #[allow(clippy::expect_used)] // plain data: strings, integers, Vecs; serde_json cannot fail
+    #[allow(clippy::expect_used)]
     pub fn canonical_bytes(&self) -> Vec<u8> {
         serde_json::to_vec(self).expect("a plan always serializes")
     }
 
-    /// Lower-case hex SHA-256 of [`Plan::canonical_bytes`].
     pub fn digest(&self) -> String {
         let hash = Sha256::digest(self.canonical_bytes());
         hash.iter().map(|b| format!("{b:02x}")).collect()
@@ -303,8 +277,6 @@ impl Plan {
         self.volumes.iter().find(|v| v.role == role)
     }
 
-    /// PARTUUIDs of existing partitions the plan uses (reused, formatted or
-    /// shrunk), sorted, without repeats.
     pub fn referenced_partuuids(&self) -> Vec<String> {
         let set: std::collections::BTreeSet<String> = self
             .volumes
@@ -316,7 +288,6 @@ impl Plan {
         set.into_iter().collect()
     }
 
-    /// The identity check of an existing partition the plan uses by `device`.
     pub fn check_for_device(&self, device: &str) -> Option<&PartCheck> {
         self.volumes
             .iter()
@@ -325,7 +296,6 @@ impl Plan {
             .find(|c| c.path == device)
     }
 
-    /// Human summary of the consequences: what is erased, created, changed and kept.
     pub fn describe(&self) -> Vec<String> {
         let mut v = Vec::new();
         v.push(format!(
@@ -476,19 +446,18 @@ fn root_type(platform: Platform) -> &'static str {
     }
 }
 
-/// Where Rot's root goes before the common part of planning.
 struct Layout {
     disks: Vec<DiskIdentity>,
     table: Option<TableChange>,
     shrink: Option<ShrinkOp>,
     new_partitions: Vec<NewPartition>,
-    /// ESP, boot and BIOS boot volumes.
+
     volumes: Vec<Volume>,
-    /// The root partition; `fstype` and `fs_id` are filled in by [`plan`].
+
     root: Volume,
     boot: BootLocation,
     erased: Vec<String>,
-    /// Device paths of existing partitions whose contents are destroyed.
+
     erased_paths: Vec<String>,
     kept: Vec<String>,
     warnings: Vec<String>,
@@ -502,7 +471,6 @@ fn find_disk<'a>(snap: &'a Snapshot, id: &str) -> Result<&'a Disk, Refusal> {
     }
 }
 
-/// Refuse a PARTUUID carried by more than one device anywhere in the snapshot.
 fn unique_partuuid(snap: &Snapshot, partuuid: &str) -> Result<(), Refusal> {
     let devices = snap.storage.partuuid_devices(partuuid);
     if devices.len() > 1 {
@@ -526,7 +494,6 @@ fn find_partition<'a>(
         })
 }
 
-/// Every identifier Rot would create must be new on this machine.
 fn check_new_ids(ids: &Ids, snap: &Snapshot) -> Result<(), Refusal> {
     let new = [
         ("disk GUID", ids.disk_guid.clone()),
@@ -553,7 +520,6 @@ fn check_new_ids(ids: &Ids, snap: &Snapshot) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// PARTUUIDs of existing partitions the request names.
 fn request_partuuids(req: &Request, snap: &Snapshot) -> Vec<String> {
     let mut v = Vec::new();
     match &req.mode {
@@ -572,7 +538,6 @@ fn request_partuuids(req: &Request, snap: &Snapshot) -> Vec<String> {
     v
 }
 
-/// [`Disk::stable_id`] and partition-table UUID once `new_label` (if any) is written.
 fn disk_after(disk: &Disk, new_label: Option<&str>) -> (String, Option<String>) {
     let pt = new_label
         .map(str::to_ascii_lowercase)
@@ -1049,7 +1014,7 @@ fn plan_manual(req: &Request, snap: &Snapshot, root_partuuid: &str) -> Result<La
         alongside::esp_problem(&esp.path, snap.inspection.esps.get(&esp.path))?;
         !matches!(snap.inspection.esps.get(&esp.path), Some(Ok(i)) if !i.shared())
     };
-    // Rot did not create this ESP, so kernels never go on it.
+
     warnings.push(rootfs_boot_warning(&esp.path, shared, req));
     let mut disks = vec![DiskIdentity::of(root_disk, snap)];
     if esp_disk.dev.path != root_disk.dev.path {
@@ -1080,7 +1045,6 @@ fn plan_manual(req: &Request, snap: &Snapshot, root_partuuid: &str) -> Result<La
     })
 }
 
-/// The warning for [`BootLocation::RootFs`].
 fn rootfs_boot_warning(esp: &str, shared: bool, req: &Request) -> String {
     let mut s = format!(
         "{esp} {}, so Rot mounts it at /efi and keeps its kernels in /boot on the root file system. The boot loader must be able to read {}",
@@ -1102,8 +1066,6 @@ fn rootfs_boot_warning(esp: &str, shared: bool, req: &Request) -> String {
     s
 }
 
-/// Free regions after the macOS container and before the final
-/// RecoveryOSContainer, aligned to 1 MiB.
 pub fn apple_regions(disk: &Disk) -> Result<Vec<FreeRegion>, Refusal> {
     let unsupported = |detail: String| Refusal::UnsupportedLayout {
         disk: disk.dev.path.clone(),
@@ -1243,9 +1205,7 @@ fn plan_apple(
     );
     let root_bytes = root.sectors * ls;
     let mut warnings: Vec<String> = root_size_warning(root_bytes).into_iter().collect();
-    // The Asahi convention: the ESP the Asahi installer made for this OS (named
-    // by the device tree) is dedicated to it and holds its kernels at /boot,
-    // unless another system's loaders are already on it.
+
     alongside::esp_problem(&esp.path, snap.inspection.esps.get(&esp.path))?;
     let info = match snap.inspection.esps.get(&esp.path) {
         Some(Ok(i)) => i,
@@ -1290,7 +1250,6 @@ fn plan_apple(
     })
 }
 
-/// Free space recommended on an ESP that holds kernels (Asahi).
 pub const ASAHI_ESP_FREE: u64 = 256 * MIB;
 
 fn validate_target(target: &str) -> Result<(), Refusal> {
@@ -1340,8 +1299,6 @@ fn under(target: &str, mp: &str) -> String {
     }
 }
 
-/// Every new partition must lie inside the disk's usable area, be aligned, and
-/// overlap neither another new partition nor any kept existing partition.
 fn verify_geometry(snap: &Snapshot, lay: &Layout) -> Result<(), Refusal> {
     if let Some(t) = &lay.table {
         let disk = snap
@@ -1403,7 +1360,6 @@ fn verify_geometry(snap: &Snapshot, lay: &Layout) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// Plan the storage changes for a request. Pure: no I/O, no randomness.
 pub fn plan(req: &Request, snap: &Snapshot) -> Result<Plan, Refusal> {
     if let Some(p) = req.ids.problem() {
         return Err(Refusal::InvalidRequest(format!(
@@ -1444,15 +1400,14 @@ pub fn plan(req: &Request, snap: &Snapshot) -> Result<Plan, Refusal> {
         Mode::AppleFree { region_start } => plan_apple(req, snap, *region_start)?,
     };
     verify_geometry(snap, &lay)?;
-    // Every existing partition the plan addresses must be unique on the machine.
+
     for v in lay.volumes.iter().chain([&lay.root]).filter(|v| !v.created) {
         unique_partuuid(snap, &v.partuuid)?;
     }
     if let Some(s) = &lay.shrink {
         unique_partuuid(snap, &s.partuuid)?;
     }
-    // A disk that keeps data must not hold a hibernated or dirty Windows file
-    // system (erasing a whole disk destroys it, so it does not matter there).
+
     if !matches!(req.mode, Mode::Erase { .. }) {
         let erased: Vec<&str> = lay.erased_paths.iter().map(String::as_str).collect();
         for d in &lay.disks {
@@ -1503,8 +1458,7 @@ pub fn plan(req: &Request, snap: &Snapshot) -> Result<Plan, Refusal> {
         uuid: ids.root_fs_uuid.clone(),
         label: ROOT_LABEL.into(),
     };
-    // The partition itself is formatted as LUKS or directly with the file
-    // system; `format` stays `None`.
+
     let mut root = lay.root;
     root.format = None;
     (root.fstype, root.fs_id) = if req.encrypt {
@@ -1547,7 +1501,7 @@ pub fn plan(req: &Request, snap: &Snapshot) -> Result<Plan, Refusal> {
         let (mp, options) = match v.role {
             Role::BiosBoot | Role::Root => continue,
             Role::Boot => ("/boot", v.fstype.as_deref() == Some("vfat")),
-            // Kernels go on an ESP only when it belongs to this installation.
+
             Role::Esp if lay.boot == BootLocation::Esp => ("/boot", true),
             Role::Esp => ("/efi", true),
         };
@@ -1562,7 +1516,7 @@ pub fn plan(req: &Request, snap: &Snapshot) -> Result<Plan, Refusal> {
             },
         });
     }
-    // Parents before children; stable within a depth.
+
     mounts.sort_by_key(|m| m.target.matches('/').count());
 
     Ok(Plan {

@@ -1,8 +1,3 @@
-//! The window: menu bar, the tabs as pages of a sidebar stack (built once,
-//! kept while hidden, updated in place) and the status bar. Only the shown
-//! tab samples: telemetry, the D-Bus worker and the journal follow what is
-//! on screen.
-
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
@@ -40,7 +35,6 @@ impl Tab {
     }
 }
 
-/// What a confirmation dialog is about (its tag).
 enum Pending {
     Kill {
         own: Vec<(u32, u64)>,
@@ -54,16 +48,10 @@ enum Pending {
     },
 }
 
-/// Whether the D-Bus worker must run: on a shown Services tab, or while a
-/// unit action is still waiting for its answer (dropping the worker would
-/// cancel a polkit prompt in flight). Actions older than two minutes are
-/// given up on, so a lost answer cannot keep the worker alive for ever.
 fn keep_bus(shown: bool, pending: &mut Vec<Instant>, now: Instant) -> bool {
     pending.retain(|t| now.saturating_duration_since(*t) < Duration::from_secs(120));
     shown || !pending.is_empty()
 }
-
-// ── the tabs' models ────────────────────────────────────────────────────
 
 fn key_of(name: &str) -> u64 {
     use std::hash::{Hash, Hasher};
@@ -149,8 +137,6 @@ type ProcTable = Tree<ProcCells>;
 type UnitTable = Table<UnitModel>;
 type LogTable = Table<LogModel>;
 
-// ── pages ───────────────────────────────────────────────────────────────
-
 struct ProcPage {
     table: Id<ProcTable>,
     filter: Id<SearchField>,
@@ -162,15 +148,12 @@ struct ProcPage {
     shape: Vec<(u32, u32)>,
 }
 
-/// One line of the Resources page: a meter with its history, or a text
-/// value; heads are separators.
 struct ResLine {
     meter: Option<Id<LevelMeter>>,
     spark: Option<Id<Sparkline>>,
     value: Option<Id<Label>>,
 }
 
-/// Samples kept per resource line for the sparklines.
 const HISTORY: usize = 60;
 
 struct ResPage {
@@ -178,7 +161,7 @@ struct ResPage {
     keys: Vec<String>,
     lines: Vec<ResLine>,
     peaks: HashMap<String, f64>,
-    /// Recent levels per line key (only lines still present are kept).
+
     history: HashMap<String, VecDeque<f32>>,
 }
 
@@ -188,8 +171,7 @@ struct SvcPage {
     kind: Id<ComboBox>,
     manager: Id<ComboBox>,
     note: Id<Label>,
-    /// Per manager (system, user): `None` nothing heard yet, `Some(None)`
-    /// the manager is not there.
+
     units: [Option<Option<Vec<Unit>>>; 2],
     user: bool,
     kind_i: usize,
@@ -238,7 +220,7 @@ pub struct Monitor {
     ss: SvcPage,
     ls: LogPage,
     bus: Option<units::Handle>,
-    /// When each unit action still waiting for systemd (or polkit) was sent.
+
     acts_pending: Vec<Instant>,
 }
 
@@ -543,8 +525,6 @@ impl Monitor {
         }
     }
 
-    // ── chrome ──────────────────────────────────────────────────────────
-
     fn bind_keys(&mut self, ui: &mut Ui) {
         let errors = rot_ui::bind_keys(ui, &self.cfg.keys, config::KEYS);
         if !errors.is_empty() {
@@ -563,7 +543,6 @@ impl Monitor {
         ui.update(self.status, |s| s.set_message(t, Tone::Urgent));
     }
 
-    /// The permanent summary field of the status bar.
     fn update_summary(&mut self, ui: &mut Ui) {
         let t = match &self.summary {
             Some(s) => res::status_text(
@@ -590,12 +569,6 @@ impl Monitor {
         self.sync_runtime(ui);
     }
 
-    // ── runtime gating ──────────────────────────────────────────────────
-
-    /// Start or stop everything that runs in the background to match what
-    /// is on screen: samples only while the window is visible and the
-    /// tab needs them; the D-Bus worker only on a shown Services tab; the
-    /// journal wakes the UI only on a shown Logs tab.
     fn sync_runtime(&mut self, ui: &mut Ui) {
         let mode = match (self.visible, self.tab) {
             (true, Tab::Processes) => Mode::Processes,
@@ -630,8 +603,6 @@ impl Monitor {
                 self.bus = units::Handle::spawn(w.clone());
             }
         } else {
-            // Dropping the handle ends the worker thread; not while a
-            // polkit prompt or a systemd job answer is still expected.
             self.bus = None;
         }
         let logs_on = self.visible && self.tab == Tab::Logs;
@@ -655,10 +626,6 @@ impl Monitor {
         }
     }
 
-    // ── Processes ───────────────────────────────────────────────────────
-
-    /// Bring the table in line with the latest samples: in place when the
-    /// rows are the same and in the same order, else rebuilt.
     fn refresh_procs(&mut self, ui: &mut Ui) {
         let table = self.ps.table;
         let needle = field_text(ui, self.ps.filter).trim().to_lowercase();
@@ -695,7 +662,6 @@ impl Monitor {
         self.report_visible(ui);
     }
 
-    /// Tell the sampler which rows are on screen (their PSS is read).
     fn report_visible(&mut self, ui: &Ui) {
         let Some(t) = &mut self.telemetry else { return };
         if !self.cfg.processes.pss {
@@ -818,13 +784,10 @@ impl Monitor {
         self.refresh_procs(ui);
     }
 
-    // ── Resources ───────────────────────────────────────────────────────
-
     fn show_resources(&mut self, ui: &mut Ui, r: &Resources) {
         let rows = res::resource_rows(r, &mut self.rs.peaks);
         let keys: Vec<String> = rows.iter().map(|x| x.key.clone()).collect();
-        // History: one sample per line, bounded; lines that left are
-        // forgotten.
+
         self.rs.history.retain(|k, _| keys.contains(k));
         for row in &rows {
             if let Some(f) = row.frac {
@@ -836,8 +799,6 @@ impl Monitor {
             }
         }
         if keys != self.rs.keys {
-            // The set of cores, interfaces or disks changed: rebuild the
-            // lines (their history comes back from the map).
             let holder = self.rs.holder;
             for c in ui.children(holder).to_vec() {
                 ui.remove(c);
@@ -924,8 +885,6 @@ impl Monitor {
             }
         }
     }
-
-    // ── Services ────────────────────────────────────────────────────────
 
     fn visible_units(&self, ui: &Ui) -> Vec<Unit> {
         let s = &self.ss;
@@ -1073,8 +1032,6 @@ impl Monitor {
         }
     }
 
-    // ── Logs ────────────────────────────────────────────────────────────
-
     fn scroll_logs_to_end(&self, ui: &mut Ui) {
         let n = self.ls.store.borrow().len();
         if let Some(t) = ui.get_mut(self.ls.table) {
@@ -1085,7 +1042,6 @@ impl Monitor {
         }
     }
 
-    /// Move what the reader queued into the log (or hold it while paused).
     fn drain_journal(&mut self, ui: &mut Ui) {
         let Some(f) = &self.ls.feed else { return };
         let new = f.drain();
@@ -1158,8 +1114,6 @@ impl Monitor {
         self.scroll_logs_to_end(ui);
     }
 
-    // ── copy ────────────────────────────────────────────────────────────
-
     fn copy_selection(&mut self, ui: &mut Ui) {
         let text = match self.tab {
             Tab::Logs => {
@@ -1224,8 +1178,6 @@ impl Monitor {
             _ => {}
         }
     }
-
-    // ── messages and events ─────────────────────────────────────────────
 
     fn tick(&mut self, ui: &mut Ui, t: Tick) {
         if self.mode == Mode::Off {
@@ -1525,4 +1477,3 @@ impl App for Monitor {
         }
     }
 }
-

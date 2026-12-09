@@ -1,25 +1,3 @@
-//! Layout description and its translation to taffy styles.
-//!
-//! [`Layout`] is what apps write: a small builder (`Layout::row().gap(..)`).
-//! [`style_of`] is the one function that turns it, plus what the node's
-//! widget and parent contribute, into the [`taffy::Style`] the engine in
-//! `ui/layout.rs` runs flexbox and grid on. Everything is logical pixels.
-//!
-//! | `Layout`                    | `taffy::Style`                                   |
-//! |-----------------------------|--------------------------------------------------|
-//! | `Arrange::Flex` + direction | `Display::Flex`, `flex_direction`                |
-//! | `Arrange::Grid { columns }` | `Display::Grid`, `repeat(n, minmax(0, 1fr))`     |
-//! | `grid_cols(&[Track])`       | explicit column tracks                           |
-//! | `Arrange::Overlay`          | one-cell grid, every child in cell (1, 1)        |
-//! | `Arrange::Scroll`           | flex column, `overflow.y = Scroll`, stable gutter |
-//! | `gap`, `pad`                | `gap`, `padding` (+ the widget's chrome inset)   |
-//! | `align`, `justify`          | `align_items`, `justify_content`                 |
-//! | `grow`, `shrink`, `width`…  | `flex_grow`, `flex_shrink`, `size`, `min_size`, `max_size` |
-//!
-//! Deliberate differences from CSS: `min_size` is always explicit (0 unless
-//! set), so items may shrink below their content, as Rot's flex always did,
-//! and a scroll area's classic scrollbar gutter is always reserved.
-
 use taffy::prelude::{
     AlignItems, AlignSelf, Dimension, Display, FlexDirection, FlexWrap, GridPlacement,
     GridTemplateComponent, JustifyContent, LengthPercentage, LengthPercentageAuto, Line,
@@ -32,8 +10,6 @@ use taffy::{Point, RepetitionCount};
 use crate::theme::Metrics;
 use crate::widget::Chrome;
 
-/// A spacing value: a step of the theme's density scale, or explicit
-/// logical pixels. Steps follow `appearance.density` live.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Space {
     #[default]
@@ -69,7 +45,6 @@ pub enum Direction {
     Column,
 }
 
-/// Cross-axis alignment of children.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Align {
     Start,
@@ -77,12 +52,10 @@ pub enum Align {
     End,
     #[default]
     Stretch,
-    /// Align the first text baselines of the children (a row of labels
-    /// and controls). Items without a baseline use their bottom edge.
+
     Baseline,
 }
 
-/// Main-axis distribution of leftover space (when nothing grows).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Justify {
     #[default]
@@ -92,57 +65,44 @@ pub enum Justify {
     SpaceBetween,
 }
 
-/// A preferred size along one axis.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Size {
-    /// The content's intrinsic size.
     #[default]
     Auto,
-    /// Fixed logical pixels.
+
     Px(f32),
 }
 
-/// One grid column ([`Layout::grid_cols`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Track {
-    /// As wide as the widest cell needs.
     #[default]
     Auto,
-    /// Fixed logical pixels.
+
     Px(f32),
-    /// A share of the free width.
+
     Fr(f32),
-    /// At least `min` logical px, at most `fr` shares of the free width.
+
     MinMax(f32, f32),
 }
 
-/// Most explicit columns a [`Layout`] can name (the description stays
-/// `Copy`; further tracks are ignored).
 pub const MAX_TRACKS: usize = 8;
 
-/// How a node arranges its children.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Arrange {
-    /// Flexbox line in one direction.
     #[default]
     Flex,
-    /// Columns (equal unless [`Layout::grid_cols`] names them); rows as
-    /// tall as their tallest cell.
-    Grid { columns: u16 },
-    /// Like `Flex` (column), with a vertical scroll offset and clipping.
+
+    Grid {
+        columns: u16,
+    },
+
     Scroll,
-    /// Every child gets the inner bounds, placed at its measured size by
-    /// its own [`Layout::anchor`] (`Stretch` fills that axis). Later
-    /// children paint above earlier ones and are hit first: controls over
-    /// a video, badges over an image.
+
     Overlay,
 }
 
-/// Where a child sits inside an overlay: horizontal, vertical.
 pub type OverlayAnchor = (Align, Align);
 
-/// Per-node layout properties. Builder methods keep call sites short:
-/// `Layout::column().gap(Space::Sm).pad(Space::Md)`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Layout {
     pub arrange: Arrange,
@@ -151,10 +111,9 @@ pub struct Layout {
     pub pad_x: Space,
     pub pad_y: Space,
     pub align: Align,
-    /// Overrides the parent's `align` for this node.
+
     pub align_self: Option<Align>,
-    /// Where this node sits inside an [`Arrange::Overlay`] parent
-    /// (horizontal, vertical).
+
     pub anchor: OverlayAnchor,
     pub justify: Justify,
     pub grow: f32,
@@ -165,9 +124,9 @@ pub struct Layout {
     pub max_w: f32,
     pub min_h: f32,
     pub max_h: f32,
-    /// Flex children wrap onto further lines when they do not fit.
+
     pub wrap: bool,
-    /// Columns a grid cell spans.
+
     pub span: u16,
     tracks: [Track; MAX_TRACKS],
     track_count: u8,
@@ -212,7 +171,7 @@ impl Layout {
     pub fn column() -> Layout {
         Layout::default()
     }
-    /// `columns` equal columns.
+
     pub fn grid(columns: u16) -> Layout {
         Layout {
             arrange: Arrange::Grid {
@@ -221,9 +180,7 @@ impl Layout {
             ..Layout::default()
         }
     }
-    /// Explicit columns, e.g. `[Track::Px(200.0), Track::Fr(1.0)]` for a
-    /// form: a 200 px label column and controls filling the rest. Takes at
-    /// most [`MAX_TRACKS`] tracks.
+
     pub fn grid_cols(tracks: &[Track]) -> Layout {
         let mut l = Layout::grid(u16::try_from(tracks.len().min(MAX_TRACKS)).unwrap_or(1));
         for (slot, t) in l.tracks.iter_mut().zip(tracks) {
@@ -232,23 +189,21 @@ impl Layout {
         l.track_count = u8::try_from(tracks.len().min(MAX_TRACKS)).unwrap_or(0);
         l
     }
-    /// Children stacked on top of each other (see [`Arrange::Overlay`]).
+
     pub fn overlay() -> Layout {
         Layout {
             arrange: Arrange::Overlay,
             ..Layout::default()
         }
     }
-    /// A child of an overlay, placed at its measured size by this
-    /// child-side anchor (`Stretch` fills that axis). Rows mirror `Start`
-    /// and `End` horizontally for right-to-left.
+
     pub fn anchor(x: Align, y: Align) -> Layout {
         Layout {
             anchor: (x, y),
             ..Layout::default()
         }
     }
-    /// Vertical scroll area.
+
     pub fn scroll() -> Layout {
         Layout {
             arrange: Arrange::Scroll,
@@ -314,17 +269,17 @@ impl Layout {
         self.max_h = h;
         self
     }
-    /// Let flex children wrap onto further lines (rows of chips, tags).
+
     pub fn wrap(mut self) -> Layout {
         self.wrap = true;
         self
     }
-    /// A grid cell spanning `n` columns.
+
     pub fn span(mut self, n: u16) -> Layout {
         self.span = n.max(1);
         self
     }
-    /// The explicit grid columns, if [`Layout::grid_cols`] named any.
+
     pub fn tracks(&self) -> &[Track] {
         self.tracks
             .get(..usize::from(self.track_count))
@@ -332,22 +287,20 @@ impl Layout {
     }
 }
 
-/// What a node's style depends on besides its own [`Layout`].
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct StyleCx<'a> {
     pub metrics: &'a Metrics,
-    /// The surface mirrors rows (`direction: rtl` on every node).
+
     pub rtl: bool,
-    /// Width reserved for a scroll area's classic scrollbar (0 for overlay
-    /// bars).
+
     pub scrollbar: f32,
-    /// The widget's own drawing space and minimum size.
+
     pub chrome: Chrome,
-    /// Takes no space: hidden, or not the shown page of its parent.
+
     pub none: bool,
-    /// How the parent arranges this node.
+
     pub parent: Option<Arrange>,
-    /// The node is the root: it fills the surface.
+
     pub fill: Option<(f32, f32)>,
 }
 
@@ -363,10 +316,6 @@ fn lp(v: f32) -> LengthPercentage {
     length(v)
 }
 
-/// A maximum size: the layout's own, else (for a child, when `bounded`) the
-/// parent's size on that axis as far as the parent has a definite one, so a
-/// box never outgrows its parent: wide content is clipped, not overflowed,
-/// exactly as Rot's flex always clamped it.
 fn max_limit(v: f32, bounded: bool) -> LengthPercentageAuto {
     if v.is_finite() {
         length(v)
@@ -422,8 +371,6 @@ fn track(t: Track) -> GridTemplateComponent<String> {
     })
 }
 
-/// The taffy style of a node. Pure: the same inputs give an equal style,
-/// which is how the engine knows a restyle changed nothing.
 pub(crate) fn style_of(l: &Layout, cx: &StyleCx<'_>) -> Style {
     let m = cx.metrics;
     let [il, it, ir, ib] = cx.chrome.inset;
@@ -458,7 +405,7 @@ pub(crate) fn style_of(l: &Layout, cx: &StyleCx<'_>) -> Style {
         },
         max_size: TSize {
             width: max_limit(l.max_w, cx.parent.is_some()),
-            // A scroll area's content is as tall as it wants.
+
             height: max_limit(l.max_h, cx.parent.is_some() && !in_scroll),
         },
         padding: Rect {
@@ -523,7 +470,7 @@ pub(crate) fn style_of(l: &Layout, cx: &StyleCx<'_>) -> Style {
             s.grid_template_rows = s.grid_template_columns.clone();
         }
     }
-    // What the parent's arrangement asks of this node.
+
     match cx.parent {
         Some(Arrange::Overlay) => {
             let cell = Line {
@@ -545,4 +492,3 @@ pub(crate) fn style_of(l: &Layout, cx: &StyleCx<'_>) -> Style {
     }
     s
 }
-

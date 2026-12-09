@@ -1,25 +1,15 @@
-//! Actions and key combinations.
-//!
-//! Bindings (`[bindings]` in `wm.toml`) and the IPC `action` request share
-//! one vocabulary: an action string such as `view 3` or `spawn foot -e htop`
-//! parses into a typed [`Action`]. Parsing is strict; errors name the
-//! offending word so a broken config points at its own mistake.
-
 use std::fmt;
 use std::str::FromStr;
 
 use rot_layout::{ContainerKind, Dir, Layout, LayoutMode, Orient, Side};
 use xkbcommon::xkb::{self, Keysym};
 
-/// Highest tag number accepted in actions (rot-layout supports 32 tags).
 pub const MAX_TAGS: u8 = 32;
 
-/// A layout as named in configuration and actions.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LayoutName(pub LayoutMode);
 
 impl LayoutName {
-    /// Every accepted name, for error messages and docs.
     pub const NAMES: &'static [&'static str] = &[
         "tile",
         "tile_right",
@@ -36,7 +26,6 @@ impl LayoutName {
         "tree",
     ];
 
-    /// The canonical name.
     pub fn name(self) -> &'static str {
         match self.0 {
             LayoutMode::Tree => "tree",
@@ -92,7 +81,6 @@ impl<'de> serde::Deserialize<'de> for LayoutName {
     }
 }
 
-/// Which output an output-directed action means.
 #[derive(Clone, Debug, PartialEq)]
 pub enum OutputTarget {
     Next,
@@ -100,74 +88,68 @@ pub enum OutputTarget {
     Named(String),
 }
 
-/// Something the compositor can do.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
-    /// Run a program (argument vector; never a shell).
     Spawn(Vec<String>),
-    /// Ask the focused window to close.
+
     Close,
-    /// Show exactly this tag (0-based) on the focused output.
+
     View(u8),
-    /// Toggle a tag's visibility on the focused output.
+
     ToggleView(u8),
-    /// Go back to the previously shown tags.
+
     ViewPrevious,
-    /// Show the tag `n` steps after (negative: before) the primary one,
-    /// wrapping around.
+
     ViewRelative(i8),
-    /// Output power: Some(on) or None = toggle.
+
     Dpms(Option<bool>),
-    /// Move the focused window to exactly this tag.
+
     MoveToTag(u8),
-    /// Toggle a tag on the focused window.
+
     ToggleTag(u8),
-    /// Focus the next/previous window in tiling order.
+
     FocusNext,
     FocusPrev,
-    /// Focus the nearest window in a direction.
+
     FocusDir(Dir),
-    /// Move the focused tiled window in a direction.
+
     MoveDir(Dir),
-    /// dwm zoom: swap the focused window with the master.
+
     SwapMaster,
-    /// Add to the master ratio (negative shrinks).
+
     MasterRatio(f64),
-    /// Add to the master count (negative removes).
+
     IncMaster(i32),
-    /// Next layout from `general.cycle_layouts`.
+
     CycleLayout,
-    /// Set the primary tag's layout.
+
     SetLayout(LayoutName),
-    /// Tree layout: the next window opens beside (h) or below (v) the
-    /// focused one (i3 `split`).
+
     Split(Orient),
-    /// Tree layout: the focused window's container becomes a split,
-    /// tabbed or stacked container (i3 `layout`).
+
     Container(ContainerKind),
     ToggleFloating,
     ToggleFullscreen,
     ToggleSticky,
-    /// Show/hide the named scratchpad.
+
     ScratchpadToggle(String),
-    /// Make the focused window the named scratchpad.
+
     ScratchpadMove(String),
-    /// Mark the focused window.
+
     Mark(String),
-    /// Focus a marked window.
+
     FocusMark(String),
     FocusOutput(OutputTarget),
     MoveToOutput(OutputTarget),
-    /// Re-read wm.toml and the appearance settings.
+
     Reload,
-    /// Leave the session.
+
     Exit,
-    /// Do nothing (unbinds a default binding).
+
     None,
 }
 
 impl Action {
-    /// Every verb, for error messages.
     pub const VERBS: &'static [&'static str] = &[
         "spawn",
         "close",
@@ -237,10 +219,6 @@ fn name_arg(verb: &str, arg: Option<&str>) -> Result<String, String> {
         .ok_or_else(|| format!("{verb}: missing name"))
 }
 
-/// Split an argument string like a minimal POSIX shell word splitter:
-/// whitespace separates words, `'…'` and `"…"` group (no escapes inside
-/// single quotes; `\"` and `\\` inside double quotes; `\x` outside).
-/// No expansion of any kind — this is not a shell.
 pub fn split_words(s: &str) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
     let mut cur = String::new();
@@ -414,7 +392,6 @@ impl FromStr for Action {
     }
 }
 
-/// Modifier set of a key combination.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Mods {
     pub logo: bool,
@@ -423,8 +400,6 @@ pub struct Mods {
     pub shift: bool,
 }
 
-/// A key combination: modifiers plus one keysym (stored lower-cased, as
-/// bindings match the unshifted symbol).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct KeyCombo {
     pub mods: Mods,
@@ -448,7 +423,6 @@ impl fmt::Display for KeyCombo {
     }
 }
 
-/// Lower-case a keysym the way bindings compare them.
 pub fn normalize(sym: Keysym) -> Keysym {
     match sym.key_char() {
         Some(c) if c.is_uppercase() => {
@@ -470,7 +444,7 @@ impl FromStr for KeyCombo {
         let Some((key, mods)) = parts.split_last() else {
             return Err("empty key combination".into());
         };
-        // `Super++` style: a literal plus is spelled `plus`.
+
         if key.is_empty() {
             return Err(format!(
                 "{s:?}: missing key after the last '+' (write `plus` for the + key)"
@@ -506,4 +480,3 @@ impl FromStr for KeyCombo {
         })
     }
 }
-

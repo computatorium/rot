@@ -1,15 +1,3 @@
-//! The painter: exact, clipped primitives on a premultiplied 8-bit target.
-//!
-//! Rot's look is rectangles, 1 px lines and text, so rectangles are filled
-//! directly (exact pixel coverage, no anti-aliasing, cheap clipping).
-//! Anything with curves or diagonals (check marks, future icons and
-//! canvases) goes through `tiny-skia` into a scratch pixmap that is then
-//! composited with the same clip. Targets are tiny-skia-compatible RGBA or
-//! `wl_shm` BGRA; colours are swizzled here, never by callers.
-//!
-//! A GPU painter would implement the same methods (see the "Native
-//! platform" section of docs/ARCHITECTURE.md).
-
 use rot_text::{Canvas, PixelOrder, TextLayout, TextSystem};
 use rot_theme::Rgba;
 
@@ -27,7 +15,6 @@ fn mul255(a: u32, b: u32) -> u32 {
 }
 
 impl<'a> Painter<'a> {
-    /// Paint into `data` (`width * height * 4` bytes, premultiplied).
     pub fn new(data: &'a mut [u8], width: u32, height: u32, order: PixelOrder) -> Painter<'a> {
         Painter {
             canvas: Canvas::new(data, width, height, order),
@@ -48,7 +35,6 @@ impl<'a> Painter<'a> {
         PxRect::new(c.0, c.1, c.2, c.3)
     }
 
-    /// Replace the clip (intersected with the target).
     pub fn set_clip(&mut self, r: PxRect) {
         let r = r.intersect(&PxRect::new(
             0,
@@ -72,8 +58,6 @@ impl<'a> Painter<'a> {
         }
     }
 
-    /// The pixels of canvas row-span `r` (already clipped), one slice per
-    /// row.
     fn rows(&mut self, r: PxRect) -> impl Iterator<Item = &mut [u8]> {
         let stride = self.canvas.width as usize * 4;
         let (x0, x1) = (r.x0.max(0) as usize * 4, r.x1.max(0) as usize * 4);
@@ -85,7 +69,6 @@ impl<'a> Painter<'a> {
             .filter_map(move |row| row.get_mut(x0..x1))
     }
 
-    /// Fill a rectangle (source-over; opaque colours overwrite).
     pub fn fill(&mut self, r: PxRect, c: Rgba) {
         let r = r.intersect(&self.clip());
         if r.is_empty() || c.a == 0 {
@@ -111,8 +94,6 @@ impl<'a> Painter<'a> {
         }
     }
 
-    /// Make a rectangle fully transparent (for surfaces that show what is
-    /// behind them between their widgets).
     pub fn clear(&mut self, r: PxRect) {
         let r = r.intersect(&self.clip());
         if r.is_empty() {
@@ -123,7 +104,6 @@ impl<'a> Painter<'a> {
         }
     }
 
-    /// A `w`-pixel frame just inside `r`.
     pub fn frame(&mut self, r: PxRect, w: i32, c: Rgba) {
         if r.is_empty() || w <= 0 {
             return;
@@ -135,10 +115,6 @@ impl<'a> Painter<'a> {
         self.fill(PxRect::new(r.x1 - w, r.y0 + w, r.x1, r.y1 - w), c);
     }
 
-    /// Precision bevel of `w` pixels inside `r`: light top/left and dark
-    /// bottom/right when raised, swapped when recessed. The corners belong
-    /// to the top/left edge on the top-left and to the bottom/right edge on
-    /// the bottom-right.
     pub fn bevel(&mut self, r: PxRect, w: i32, raised: bool, light: Rgba, dark: Rgba) {
         if r.is_empty() || w <= 0 {
             return;
@@ -150,13 +126,10 @@ impl<'a> Painter<'a> {
         self.fill(PxRect::new(r.x1 - w, r.y0, r.x1, r.y1 - w), br);
     }
 
-    /// Draw a text layout with its top-left at `(x, y)` physical px.
     pub fn text(&mut self, ts: &mut TextSystem, l: &TextLayout, x: f32, y: f32, c: Rgba) {
         ts.draw(l, &mut self.canvas, (x, y), c);
     }
 
-    /// Fill a tiny-skia path (anti-aliased) in `c`. `area` is the path's
-    /// physical bounding box; the path is in coordinates relative to it.
     pub fn path(&mut self, area: PxRect, path: &tiny_skia::Path, c: Rgba, stroke: Option<f32>) {
         let vis = area.intersect(&self.clip());
         if vis.is_empty() {
@@ -172,7 +145,7 @@ impl<'a> Painter<'a> {
         };
         raster(sp, path, c, stroke);
         let sw = sp.width() as usize;
-        // Take the scratch out for the borrow of the canvas.
+
         let Some(sp) = self.scratch.take() else {
             return;
         };
@@ -180,15 +153,6 @@ impl<'a> Painter<'a> {
         self.scratch = Some(sp);
     }
 
-    /// Draw `img` into `dest` (physical px), clipped. `tint`: paint the
-    /// image's coverage in this colour (symbolic icons follow the text
-    /// colour).
-    ///
-    /// The painter never resamples: `dest` must be exactly the image's size
-    /// (get that size from [`crate::PaintCx::scaled`], which resamples once
-    /// and caches). A mismatch is a bug in the caller: a debug assertion,
-    /// and in release builds the same nearest-pixel blit as
-    /// [`Painter::image_nearest`].
     pub fn image(&mut self, img: &crate::Image, dest: PxRect, tint: Option<Rgba>) {
         debug_assert!(
             (dest.w(), dest.h()) == (img.width() as i32, img.height() as i32),
@@ -197,9 +161,6 @@ impl<'a> Painter<'a> {
         self.image_nearest(img, dest, tint);
     }
 
-    /// Draw `img` stretched into `dest` by picking the nearest source pixel
-    /// (no filtering, no allocation), clipped. For images too large to
-    /// cache a resampled copy of, such as a zoomed picture.
     pub fn image_nearest(&mut self, img: &crate::Image, dest: PxRect, tint: Option<Rgba>) {
         let vis = dest.intersect(&self.clip());
         let (iw, ih) = (i64::from(img.width()), i64::from(img.height()));
@@ -209,8 +170,6 @@ impl<'a> Painter<'a> {
         }
         let src = img.data();
         for y in vis.y0..vis.y1 {
-            // Sample at the pixel's centre; for equal sizes this is the
-            // identity.
             let sy = ((i64::from(y - dest.y0) * 2 + 1) * ih / (2 * dh)).min(ih - 1);
             for x in vis.x0..vis.x1 {
                 let sx = ((i64::from(x - dest.x0) * 2 + 1) * iw / (2 * dw)).min(iw - 1);
@@ -225,8 +184,6 @@ impl<'a> Painter<'a> {
         }
     }
 
-    /// Source-over a premultiplied RGBA source (`sw` px per row, origin at
-    /// `area`'s top-left) into the visible part `vis`.
     fn composite(&mut self, area: PxRect, vis: PxRect, src: &[u8], sw: usize, tint: Option<Rgba>) {
         for y in vis.y0..vis.y1 {
             for x in vis.x0..vis.x1 {
@@ -241,8 +198,6 @@ impl<'a> Painter<'a> {
         }
     }
 
-    /// Source-over one premultiplied RGBA pixel at canvas `(x, y)`, which
-    /// the caller has clipped to the canvas.
     fn put(&mut self, x: i32, y: i32, s: [u8; 4], tint: Option<Rgba>) {
         let a = u32::from(s[3]);
         if a == 0 {
@@ -275,13 +230,11 @@ impl<'a> Painter<'a> {
         }
     }
 
-    /// Read one pixel back as straight RGBA (tests, diagnostics).
     pub fn pixel(&self, x: u32, y: u32) -> Rgba {
         read_pixel(self.canvas.data, self.canvas.width, self.canvas.order, x, y)
     }
 }
 
-/// Draw `path` in `c` into the (cleared) pixmap, anti-aliased.
 fn raster(sp: &mut tiny_skia::Pixmap, path: &tiny_skia::Path, c: Rgba, stroke: Option<f32>) {
     sp.fill(tiny_skia::Color::TRANSPARENT);
     let mut paint = tiny_skia::Paint::default();
@@ -307,10 +260,6 @@ fn raster(sp: &mut tiny_skia::Pixmap, path: &tiny_skia::Path, c: Rgba, stroke: O
     }
 }
 
-/// Rasterize `path` (coordinates relative to its `w` x `h` box) once into
-/// an image of exactly that size, for shapes that are drawn every frame:
-/// the image blits without allocating ([`Painter::image`]), the path does
-/// not, so a widget keeps the image until its size or colour changes.
 pub fn render_path(
     w: u32,
     h: u32,
@@ -323,7 +272,6 @@ pub fn render_path(
     crate::Image::from_premultiplied(w, h, sp.take())
 }
 
-/// Read one pixel of a premultiplied buffer as straight (unpremultiplied) RGBA.
 pub fn read_pixel(data: &[u8], width: u32, order: PixelOrder, x: u32, y: u32) -> Rgba {
     let i = (y as usize * width as usize + x as usize) * 4;
     let Some(&[c0, c1, c2, a]) = data
@@ -355,4 +303,3 @@ pub fn read_pixel(data: &[u8], width: u32, order: PixelOrder, x: u32, y: u32) ->
         a,
     }
 }
-

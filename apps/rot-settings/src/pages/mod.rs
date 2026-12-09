@@ -1,13 +1,3 @@
-//! The pages, in sidebar order. Each page is one module that turns the
-//! current state into a [`Page`] of plain data; the window and the search
-//! only ever see that data.
-//!
-//! Categories the settings plan names but that have no backend yet are not
-//! listed in the sidebar (no placeholder pages); each has a gap row.
-//!
-//! ROT-GAP(settings-storage): Storage (disks, mounts, usage) needs the
-//! rot-storage views, which wait for the Explorer's table widgets.
-
 pub mod about;
 pub mod appearance;
 pub mod bluetooth;
@@ -33,18 +23,15 @@ use crate::live::Feed;
 use crate::model::{Choice, Page};
 use crate::store::Env;
 
-/// Data that costs a process or a file read to get; loaded when a page
-/// opens and kept until it is refreshed.
 #[derive(Default)]
 pub struct Data {
-    /// Palettes and imported schemes (read once at start).
     pub palettes: Vec<Choice>,
     pub updates: Option<Result<rot_core::pacman::Recorded, String>>,
     pub timer: Option<Result<crate::sys::TimerState, String>>,
     pub news: Option<Result<Vec<updates::NewsItem>, String>>,
     pub about: Option<Result<about::About, String>>,
     pub displays: Feed<displays::DisplayState>,
-    /// An apply is in flight (or waiting for confirmation).
+
     pub displays_busy: bool,
     pub audio: Feed<AudioState>,
     pub net: Feed<NetState>,
@@ -53,12 +40,11 @@ pub struct Data {
     pub battery: Option<Battery>,
     pub mime: Feed<MimeState>,
     pub users: Feed<UsersState>,
-    /// Whether AccountsService is there; unknown until the bus answers.
+
     pub accounts: Option<bool>,
     pub login: Feed<LoginState>,
 }
 
-/// Every page, in sidebar order, from the current files and data.
 pub fn build_all(env: &Env, data: &Data) -> Vec<Page> {
     vec![
         appearance::page(env, data),

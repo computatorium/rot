@@ -1,8 +1,5 @@
-//! Why a plan was not made (or a reviewed plan may no longer run).
-
 use rot_core::fmt;
 
-/// Every refusal carries a message meant for the person installing.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Refusal {
     #[error("{0}")]

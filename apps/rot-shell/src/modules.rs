@@ -1,7 +1,3 @@
-//! Pure bar logic: which tags show and how, how a battery level reads,
-//! clock text and timing. No Wayland, no D-Bus, no clock reads: everything
-//! is testable.
-
 use std::time::Duration;
 
 use jiff::Zoned;
@@ -10,7 +6,6 @@ use rot_core::locale;
 use crate::config;
 use crate::sys::{Battery, BatteryState};
 
-/// A workspace as the bar sees it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ws {
     pub name: String,
@@ -19,16 +14,14 @@ pub struct Ws {
     pub hidden: bool,
 }
 
-/// How a tag button reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TagState {
     Normal,
-    /// The shown workspace: monochrome inversion.
+
     Active,
     Urgent,
 }
 
-/// One tag button: `index` is the position in the output's workspace list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tag {
     pub index: usize,
@@ -36,8 +29,6 @@ pub struct Tag {
     pub state: TagState,
 }
 
-/// The tags to show: active and occupied workspaces (hidden ones are
-/// skipped unless active or urgent), unnamed ones by their position.
 pub fn tags(ws: &[Ws]) -> Vec<Tag> {
     ws.iter()
         .enumerate()
@@ -60,9 +51,6 @@ pub fn tags(ws: &[Ws]) -> Vec<Tag> {
         .collect()
 }
 
-/// The workspace a scroll step moves to: the next (`+1`) or previous (`-1`)
-/// shown tag, wrapping, starting from the active one. `None` when there is
-/// nothing to move to.
 pub fn scroll_target(ws: &[Ws], dir: i32) -> Option<usize> {
     let shown: Vec<(usize, &Ws)> = ws
         .iter()
@@ -78,7 +66,6 @@ pub fn scroll_target(ws: &[Ws], dir: i32) -> Option<usize> {
     shown.get(usize::try_from(next).ok()?).map(|(i, _)| *i)
 }
 
-/// How urgently a battery reading wants attention.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Level {
     Normal,
@@ -86,7 +73,6 @@ pub enum Level {
     Critical,
 }
 
-/// A charging or full battery is fine at any percentage.
 pub fn battery_level(b: &Battery, cfg: &config::Battery) -> Level {
     if matches!(b.state, BatteryState::Charging | BatteryState::Full) {
         Level::Normal
@@ -99,16 +85,13 @@ pub fn battery_level(b: &Battery, cfg: &config::Battery) -> Level {
     }
 }
 
-// ── clock ───────────────────────────────────────────────────────────────
-
-/// Does a strftime format show seconds (so the clock needs a 1 s tick)?
 pub fn format_has_seconds(fmt: &str) -> bool {
     let mut it = fmt.chars();
     while let Some(c) = it.next() {
         if c != '%' {
             continue;
         }
-        // Skip flags and width (`%-S`, `%_3S`, `%E`/`%O` modifiers).
+
         let spec = it.by_ref().find(|c| !"-_0^#EO123456789".contains(*c));
         if matches!(spec, Some('S' | 'T' | 's' | 'X' | 'r' | 'c' | '+')) {
             return true;
@@ -117,8 +100,6 @@ pub fn format_has_seconds(fmt: &str) -> bool {
     false
 }
 
-/// Time until the clock text can next change: the next minute boundary, or
-/// the next second when the format shows seconds. `secs` is Unix time.
 pub fn next_wake(secs: u64, nanos: u32, seconds: bool) -> Duration {
     let into = if seconds { 0 } else { secs % 60 };
     let elapsed = Duration::new(into, nanos);
@@ -126,9 +107,6 @@ pub fn next_wake(secs: u64, nanos: u32, seconds: bool) -> Duration {
     period - elapsed
 }
 
-/// The clock text for an instant: the user's locale names over jiff's zone
-/// rules.
 pub fn clock_text(fmt: &str, at: &Zoned) -> String {
     locale::strftime(at, fmt)
 }
-

@@ -1,42 +1,30 @@
-//! Desktop Entry files: discovery, parsing of the spec subset a launcher
-//! needs, Exec field codes and visibility.
-//!
-//! Spec: <https://specifications.freedesktop.org/desktop-entry-spec/latest/>
-
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use rot_core::uri::file_uri;
 
-/// A launchable application.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Entry {
-    /// Desktop file id (`org.gnome.Foo.desktop`, subdirs joined with `-`).
     pub id: String,
     pub name: String,
     pub generic_name: Option<String>,
     pub keywords: Vec<String>,
-    /// `MimeType=`: the types the application says it opens.
+
     pub mime_types: Vec<String>,
-    /// `Categories=` (`TerminalEmulator` marks a terminal).
+
     pub categories: Vec<String>,
-    /// `Exec=` split into arguments, field codes unexpanded; see
-    /// [`Entry::command`].
+
     pub exec: Vec<String>,
-    /// `Icon=` (for `%i`).
+
     pub icon: Option<String>,
-    /// The desktop file's path (for `%k`).
+
     pub file: String,
     pub terminal: bool,
-    /// Working directory (`Path=`).
+
     pub path: Option<String>,
 }
 
-/// Locale preference list for `Key[locale]` lookup, best first, per the
-/// spec's matching rules (`lang_COUNTRY@MOD`, `lang_COUNTRY`, `lang@MOD`,
-/// `lang`).
 pub fn locale_keys(locale: &str) -> Vec<String> {
-    // lang_COUNTRY.ENCODING@MODIFIER; the encoding is ignored.
     let (l, modifier) = match locale.split_once('@') {
         Some((b, m)) => (b, Some(m)),
         None => (locale, None),
@@ -63,7 +51,6 @@ pub fn locale_keys(locale: &str) -> Vec<String> {
     v
 }
 
-/// The message locale from the environment.
 pub fn env_locale() -> String {
     for k in ["LC_ALL", "LC_MESSAGES", "LANG"] {
         if let Ok(v) = std::env::var(k)
@@ -75,12 +62,10 @@ pub fn env_locale() -> String {
     String::new()
 }
 
-/// Current desktops (`XDG_CURRENT_DESKTOP`, colon-separated).
 pub fn current_desktops() -> Vec<String> {
     rot_sys::fsutil::xdg_current_desktops()
 }
 
-/// Unescape a string value (`\s \n \t \r \\`).
 fn unescape(v: &str) -> String {
     let mut out = String::with_capacity(v.len());
     let mut it = v.chars();
@@ -105,7 +90,6 @@ fn unescape(v: &str) -> String {
     out
 }
 
-/// Split a list value (`a;b\;c;`).
 fn list(v: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
@@ -130,9 +114,6 @@ fn list(v: &str) -> Vec<String> {
     out.into_iter().filter(|s| !s.is_empty()).collect()
 }
 
-/// Tokenize an `Exec` value (after string unescaping) per the spec's
-/// quoting rules: double quotes group; inside them `\"`, `` \` ``, `\$`
-/// and `\\` are escapes.
 pub fn split_exec(exec: &str) -> Option<Vec<String>> {
     let mut args = Vec::new();
     let mut cur = String::new();
@@ -175,14 +156,6 @@ pub fn split_exec(exec: &str) -> Option<Vec<String>> {
 }
 
 impl Entry {
-    /// The commands that open `files` (none: just start the application).
-    /// Field codes per the spec: `%F`/`%U` take all files in one command;
-    /// with only `%f`/`%u` there is one command per file; `%i` becomes
-    /// `--icon <Icon>` (nothing without an icon), `%c` the name, `%k` the
-    /// desktop file, `%%` a `%`; deprecated and unknown codes are removed
-    /// (an argument that was only such a code disappears). Inside a longer
-    /// argument `%F`/`%U` stand for the files joined by spaces. Terminal
-    /// wrapping is up to the caller.
     pub fn command(&self, files: &[PathBuf]) -> Vec<Vec<String>> {
         let targets: Vec<(String, String)> = files
             .iter()
@@ -191,14 +164,11 @@ impl Entry {
         self.commands(&targets)
     }
 
-    /// As [`Entry::command`] for targets that are URIs (`https:`, `mailto:`):
-    /// `%u`/`%U` give the URI, `%f`/`%F` the same text.
     pub fn command_uris(&self, uris: &[String]) -> Vec<Vec<String>> {
         let targets: Vec<(String, String)> = uris.iter().map(|u| (u.clone(), u.clone())).collect();
         self.commands(&targets)
     }
 
-    /// `targets` are `(argument for %f, URI for %u)` pairs.
     fn commands(&self, targets: &[(String, String)]) -> Vec<Vec<String>> {
         let has = |codes: &[char]| {
             self.exec.iter().any(|a| {
@@ -220,7 +190,6 @@ impl Entry {
         groups.into_iter().map(|g| self.expand(g)).collect()
     }
 
-    /// The program (first argument), without a directory.
     pub fn program(&self) -> &str {
         let p = self.exec.first().map_or("", String::as_str);
         p.rsplit('/').next().unwrap_or(p)
@@ -267,7 +236,7 @@ impl Entry {
                     Some('u') => s.extend(uris().next()),
                     Some('F') => s.push_str(&files.iter().map(path).collect::<Vec<_>>().join(" ")),
                     Some('U') => s.push_str(&uris().collect::<Vec<_>>().join(" ")),
-                    // Deprecated and unknown codes expand to nothing.
+
                     Some(_) | None => {}
                 }
             }
@@ -277,9 +246,6 @@ impl Entry {
     }
 }
 
-/// Parse one desktop file. Returns `None` for anything not to be shown:
-/// not `Type=Application`, `Hidden`, `NoDisplay`, desktop restrictions,
-/// missing `TryExec`, unparsable `Exec`.
 pub fn parse(
     id: &str,
     file: &str,
@@ -291,8 +257,6 @@ pub fn parse(
     parse_with(id, file, text, locales, desktops, exists, false)
 }
 
-/// [`parse`]; `menu_hidden` also accepts `NoDisplay` entries (still
-/// launchable, e.g. as a MIME handler).
 fn parse_with(
     id: &str,
     file: &str,
@@ -312,7 +276,7 @@ fn parse_with(
     let mut kind = None;
     let (mut terminal, mut hidden) = (false, false);
     let (mut only, mut not) = (None::<Vec<String>>, Vec::new());
-    // Rank of a key's locale: 0..n for locales, n for the plain key.
+
     let rank = |loc: Option<&str>| -> Option<usize> {
         match loc {
             None => Some(locales.len()),
@@ -403,16 +367,12 @@ fn parse_with(
     })
 }
 
-/// XDG data directories in precedence order: `$XDG_DATA_HOME` (default
-/// `~/.local/share`), then `$XDG_DATA_DIRS` (default
-/// `/usr/local/share:/usr/share`).
 pub fn data_dirs() -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = rot_sys::fsutil::xdg_data_home().ok().into_iter().collect();
     v.extend(rot_sys::fsutil::xdg_data_dirs());
     v
 }
 
-/// Application directories: `applications/` of each [`data_dirs`] entry.
 pub fn app_dirs() -> Vec<PathBuf> {
     data_dirs()
         .into_iter()
@@ -420,7 +380,6 @@ pub fn app_dirs() -> Vec<PathBuf> {
         .collect()
 }
 
-/// All `(id, path)` pairs, earlier directories shadowing later ones by id.
 pub fn find_files(dirs: &[PathBuf]) -> Vec<(String, PathBuf)> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
@@ -451,7 +410,6 @@ pub fn find_files(dirs: &[PathBuf]) -> Vec<(String, PathBuf)> {
     out
 }
 
-/// Whether a `TryExec` program exists.
 fn installed(p: &str) -> bool {
     if p.starts_with('/') {
         Path::new(p).exists()
@@ -460,11 +418,7 @@ fn installed(p: &str) -> bool {
     }
 }
 
-/// The entry with desktop file id `id` from the application directories,
-/// `NoDisplay` ones included (a MIME handler or terminal need not be in
-/// menus).
 pub fn load_id(id: &str) -> Option<Entry> {
-    // The id names `a-b.desktop` as `a/b.desktop` or `a-b.desktop`.
     if id.contains('/') || !id.ends_with(".desktop") {
         return None;
     }
@@ -489,7 +443,6 @@ pub fn load_id(id: &str) -> Option<Entry> {
     )
 }
 
-/// Every launchable application, by name (`load_all` over [`app_dirs`]).
 pub fn load_apps() -> Vec<Entry> {
     load_all(
         find_files(&app_dirs()),
@@ -498,8 +451,6 @@ pub fn load_apps() -> Vec<Entry> {
     )
 }
 
-/// Read and parse every entry, using up to 4 threads. Unreadable or hidden
-/// files are skipped. Sorted by name.
 pub fn load_all(
     files: Vec<(String, PathBuf)>,
     locales: &[String],
@@ -531,4 +482,3 @@ pub fn load_all(
     out.sort_by_cached_key(|e| e.name.to_lowercase());
     out
 }
-

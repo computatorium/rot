@@ -1,10 +1,3 @@
-//! Rot Clock: world clocks, alarms, timers and a stopwatch.
-//!
-//! Alarms and timers fire with the window closed, through systemd user
-//! units (`rot-clock --ring`, see `units.rs` and `ring.rs`); there is no
-//! resident daemon. Preferences live in `clock.toml`; places, alarms and
-//! timers are state in `~/.local/state/rot/clock/state.toml`.
-
 mod app;
 mod config;
 mod moment;
@@ -38,7 +31,6 @@ reorder places, Ctrl+, preferences, Ctrl+Q quit (rebindable in clock.toml
 Alarms are user timers: ~/.config/systemd/user/rot-alarm-*. Clock owns and
 removes them when an alarm is deleted.";
 
-/// What the command line asks for.
 #[derive(Debug, PartialEq, Eq)]
 enum Request {
     Window(Option<String>),
@@ -79,8 +71,6 @@ fn main() {
 }
 
 fn run(page: Option<String>) -> Result<()> {
-    // An invalid clock.toml: start with the defaults and say why in the
-    // status bar.
     let (mut cfg, problem) = rot_ui::load_config(config::load, None);
     if let Some(p) = page {
         cfg.clock.page = p;
@@ -97,4 +87,3 @@ fn run(page: Option<String>) -> Result<()> {
     )?;
     Ok(())
 }
-

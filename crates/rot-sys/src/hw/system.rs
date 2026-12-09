@@ -4,11 +4,10 @@ use crate::fsutil::read_attr;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Platform {
-    /// x86_64 PC, UEFI or legacy BIOS.
     Pc,
-    /// Generic ARM64: UEFI or DeviceTree/U-Boot boards (Arch Linux ARM).
+
     Arm64,
-    /// Apple Silicon Mac through the Asahi boot chain (m1n1, U-Boot).
+
     AppleSilicon,
 }
 
@@ -62,7 +61,6 @@ impl MachineInfo {
         }
     }
 
-    /// DMI chassis types that are portable computers (SMBIOS 3.x table 17).
     pub fn chassis_is_portable(&self) -> bool {
         matches!(self.chassis_type, Some(8 | 9 | 10 | 11 | 14 | 30 | 31 | 32))
     }
@@ -166,7 +164,6 @@ pub fn platform(known_system: Option<&str>, machine: &MachineInfo) -> Option<Pla
     }
 }
 
-/// This machine's platform (`None` on an unsupported architecture).
 pub fn current_platform() -> Option<Platform> {
     platform(system_string().1, &machine_info())
 }
@@ -209,7 +206,6 @@ pub fn kvm_available() -> bool {
     Path::new("/dev/kvm").exists()
 }
 
-/// PARTUUID of this installation's ESP, published by the Asahi boot chain in the device tree.
 pub fn asahi_esp_partuuid() -> Option<String> {
     read_attr("/proc/device-tree/chosen/asahi,efi-system-partition")
         .map(|s| s.to_ascii_lowercase())

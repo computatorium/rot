@@ -1,7 +1,3 @@
-//! What the user chose. Serializable so unattended installs can be driven
-//! from a TOML file (`rot-install --config install.toml`) and so the
-//! confirmation screen and the log show exactly what will be done.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use rot_core::catalog::Catalog;
@@ -13,41 +9,38 @@ use serde::{Deserialize, Serialize};
 pub struct InstallConfig {
     pub hostname: String,
     pub user: User,
-    /// Primary locale, e.g. `en_US.UTF-8`.
+
     pub locale: String,
-    /// Additional locales to generate.
+
     #[serde(default)]
     pub extra_locales: Vec<String>,
-    /// Console keymap (`us`, `de-latin1`, …); the graphical layout is set
-    /// in the desktop's own configuration.
+
     pub keymap: String,
-    /// IANA zone, e.g. `Europe/Berlin`.
+
     pub timezone: String,
-    /// Catalog profile id.
+
     pub profile: String,
-    /// Groups added to / removed from the profile's defaults.
+
     #[serde(default)]
     pub add_groups: BTreeSet<String>,
     #[serde(default)]
     pub remove_groups: BTreeSet<String>,
-    /// Individual packages deselected.
+
     #[serde(default)]
     pub exclude_packages: BTreeSet<String>,
-    /// Desktop session (catalog id); `None` uses the profile's default.
+
     #[serde(default)]
     pub desktop: Option<String>,
-    /// Enable [multilib] (x86_64 only; needed for Steam and 32-bit drivers).
+
     #[serde(default)]
     pub multilib: bool,
-    /// Enable the background update check timer.
+
     #[serde(default = "yes")]
     pub update_check: bool,
-    /// Server for the Rot repository during pacstrap only (for example
-    /// `file:///opt/rot/repo`, the copy on the live medium); the installed
-    /// system's pacman.conf always names the catalog's servers.
+
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rot_repo: Option<String>,
-    /// Where to install (unattended installs; the TUI fills it in).
+
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub storage: Option<StorageChoice>,
 }
@@ -56,15 +49,11 @@ fn yes() -> bool {
     true
 }
 
-/// The storage part of a request, without the identifiers (those are
-/// generated fresh for every plan).
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct StorageChoice {
-    /// `{ kind = "erase", disk = "<stable id>" }`, `{ kind = "alongside", … }`,
-    /// `{ kind = "manual", root = "<PARTUUID>" }` or `{ kind = "apple-free" }`.
     pub mode: Mode,
-    /// Bytes for Rot (Alongside, AppleFree); absent = the default.
+
     #[serde(default)]
     pub size: Option<u64>,
     #[serde(default)]
@@ -89,7 +78,6 @@ impl StorageChoice {
         }
     }
 
-    /// The planner request with these choices and `ids`.
     pub fn request(&self, ids: Ids) -> Request {
         let mut r = Request::new(self.mode.clone(), ids);
         r.size = self.size;
@@ -107,24 +95,21 @@ pub struct User {
     pub name: String,
     #[serde(default)]
     pub full_name: String,
-    /// Member of `wheel` with sudo rights.
+
     #[serde(default = "yes")]
     pub admin: bool,
 }
 
-/// Facts about the target the validator needs; gathered from the live
-/// system (`/usr/share/i18n/SUPPORTED`, `/usr/share/zoneinfo`, keymaps).
 #[derive(Clone, Debug, Default)]
 pub struct Facts {
     pub platform: String,
     pub locales: BTreeSet<String>,
-    /// Charset of each locale, from the same `SUPPORTED` lines.
+
     pub charsets: BTreeMap<String, String>,
     pub timezones: BTreeSet<String>,
     pub keymaps: BTreeSet<String>,
 }
 
-/// Names that must not be used for the first user.
 const RESERVED_USERS: &[&str] = &[
     "root",
     "bin",
@@ -178,8 +163,6 @@ const RESERVED_USERS: &[&str] = &[
     "gnome-remote-desktop",
 ];
 
-/// Lowercase letters, digits, `_` and `-`, starting with a letter or `_`,
-/// at most 32 characters (useradd's default NAME_REGEX on Arch).
 pub fn valid_username(n: &str) -> bool {
     let mut b = n.bytes();
     matches!(b.next(), Some(c) if c.is_ascii_lowercase() || c == b'_')
@@ -187,7 +170,6 @@ pub fn valid_username(n: &str) -> bool {
         && b.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_' || c == b'-')
 }
 
-/// RFC 1123 host name label(s), at most 64 characters (Linux limit).
 pub fn valid_hostname(h: &str) -> bool {
     !h.is_empty()
         && h.len() <= 64
@@ -201,7 +183,6 @@ pub fn valid_hostname(h: &str) -> bool {
 }
 
 impl InstallConfig {
-    /// Every problem, with the field it concerns.
     pub fn validate(&self, catalog: &Catalog, facts: &Facts) -> Vec<(String, String)> {
         let mut out = Vec::new();
         let mut bad = |k: &str, m: String| out.push((k.to_string(), m));
@@ -314,7 +295,6 @@ impl InstallConfig {
         out
     }
 
-    /// The final group list: profile defaults + additions − removals.
     pub fn groups(&self, catalog: &Catalog) -> Vec<String> {
         let Some(p) = catalog.profile(&self.profile) else {
             return Vec::new();
@@ -333,8 +313,6 @@ impl InstallConfig {
         v
     }
 
-    /// The desktop session: explicit choice (`"none"` for none), else the
-    /// profile's.
     pub fn desktop<'a>(&'a self, catalog: &'a Catalog) -> Option<&'a str> {
         match self.desktop.as_deref() {
             Some(NO_DESKTOP) => None,
@@ -344,6 +322,4 @@ impl InstallConfig {
     }
 }
 
-/// `desktop = "none"`: no graphical session even if the profile has one.
 pub const NO_DESKTOP: &str = "none";
-

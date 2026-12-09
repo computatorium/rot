@@ -1,6 +1,3 @@
-# Verify the package catalog against the live Arch, Arch Linux ARM,
-# asahi-alarm and AUR databases: when the catalog changes, and weekly to
-# catch upstream renames and removals early.
 name: Catalog
 
 on:

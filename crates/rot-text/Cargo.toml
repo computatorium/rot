@@ -9,19 +9,12 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-# `complex-scripts`: dictionary word/line breaking for Thai, Lao, Khmer,
-# Myanmar and CJK, compiled into the binary.
 parley = { version = "0.14", features = ["complex-scripts"] }
 swash = "0.2.10"
 unicode-segmentation = "1.12"
 anyhow.workspace = true
 rot-base.workspace = true
 rot-theme.workspace = true
-
-[dev-dependencies]
-# `CountingAlloc` for the allocation-free cache-hit test.
-rot-base = { workspace = true, features = ["count-alloc"] }
-rot-sys.workspace = true
 
 [lints]
 workspace = true

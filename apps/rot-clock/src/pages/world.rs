@@ -1,5 +1,3 @@
-//! World clocks: the local time big at the top, then a table of places.
-
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -126,7 +124,6 @@ impl WorldPage {
         }
     }
 
-    /// The zone name of the row under the cursor.
     pub fn selected(&self, ui: &Ui) -> Option<String> {
         let t = ui.get(self.table)?;
         let key = t.cursor_key()?;
@@ -137,7 +134,6 @@ impl WorldPage {
             .map(|r| r.zone.clone())
     }
 
-    /// Put the cursor on a zone (after a move).
     pub fn select(&self, ui: &mut Ui, zone: &str) {
         if let Some(t) = ui.get_mut(self.table) {
             t.select_keys(&[key_of(zone)]);
@@ -145,7 +141,6 @@ impl WorldPage {
     }
 }
 
-/// `Paris, Europe`.
 fn place_name(zone: &str) -> String {
     let city = zones::city_of(zone);
     match zone.split_once('/') {
@@ -153,8 +148,6 @@ fn place_name(zone: &str) -> String {
         None => city,
     }
 }
-
-// ── the zone chooser ───────────────────────────────────────────────────────
 
 pub struct ZoneModel {
     zones: Rc<Vec<Zone>>,
@@ -186,7 +179,6 @@ impl ZoneModel {
     }
 }
 
-/// The open "Add a place" dialog: its widgets and the zone under the cursor.
 pub struct Chooser {
     zones: Rc<Vec<Zone>>,
     search: Option<Id<SearchField>>,
@@ -218,14 +210,12 @@ impl Chooser {
         self.selected.as_deref()
     }
 
-    /// The cursor moved to the zone with this table key.
     pub fn select_key(&mut self, key: Option<u64>) {
         self.selected = key
             .and_then(|k| self.zone_of_key(k))
             .map(|z| z.name.clone());
     }
 
-    /// The zone name of a row key (an activated row).
     pub fn name_of_key(&self, key: u64) -> Option<String> {
         self.zone_of_key(key).map(|z| z.name.clone())
     }
@@ -234,14 +224,13 @@ impl Chooser {
         self.zones.iter().find(|z| key_of(&z.name) == key)
     }
 
-    /// Narrow the table to the search text; runs on the dialog's own Ui.
     pub fn apply_filter(&mut self, dui: &mut Ui) {
         let (Some(s), Some(t)) = (self.search, self.table) else {
             return;
         };
         let needle = dui.get(s).map(|s| s.value().to_owned()).unwrap_or_default();
         let shown = zones::filter(&self.zones, &needle);
-        // The first match is under the cursor, so Add place takes it.
+
         self.selected = shown
             .first()
             .and_then(|i| self.zones.get(*i))
@@ -295,4 +284,3 @@ pub fn chooser_dialog(shared: &SharedChooser) -> DialogSpec {
     .button(DialogButton::new(CANCEL, "Cancel", ButtonRole::Cancel))
     .button(DialogButton::new(ADD, "Add place", ButtonRole::Primary))
 }
-

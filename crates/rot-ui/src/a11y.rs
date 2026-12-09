@@ -1,12 +1,3 @@
-//! AccessKit export over AT-SPI (accesskit_unix).
-//!
-//! The adapter's handlers run on its own thread; they only post messages
-//! into the calloop loop, which owns the [`Ui`]. While no assistive
-//! technology is listening the adapter stays inactive and no tree is built.
-//! When one asks for the tree it gets the whole of it once; after that
-//! every update carries only the nodes whose export changed
-//! ([`Ui::take_access`]) and the focus.
-
 use accesskit::{
     Action, ActionRequest, ActivationHandler, DeactivationHandler, Node, NodeId, Rect,
     Role as AkRole, Toggled, TreeId, TreeInfo, TreeUpdate,
@@ -17,7 +8,6 @@ use crate::ui::{AccessDelta, AccessNode, Ui};
 use crate::widget::{Role, WidgetId};
 use crate::widgets::SortDir;
 
-/// Messages from the adapter thread.
 pub(crate) enum Msg {
     Activate,
     Action(ActionRequest),
@@ -46,16 +36,12 @@ impl DeactivationHandler for Deactivate {
 pub(crate) struct A11y {
     adapter: accesskit_unix::Adapter,
     title: String,
-    /// The whole tree went out since the AT last asked for it: only then
-    /// may updates carry just what changed.
+
     synced: bool,
 }
 
-/// Window node id; widget ids are offset by one.
 const WINDOW: NodeId = NodeId(0);
-/// Nodes that are not widgets (list rows, table cells) have the top bit
-/// set, then their widget's index and their number within it, so a widget's
-/// sub-nodes keep their ids from one update to the next.
+
 const SUB_BASE: u64 = 1 << 63;
 
 fn node_id(w: WidgetId) -> NodeId {
@@ -79,14 +65,12 @@ impl A11y {
         self.adapter.update_window_focus_state(focused);
     }
 
-    /// An AT asked for the tree: send all of it.
     pub fn activate(&mut self, ui: &mut Ui) {
         let title = self.title.clone();
         self.synced = true;
         self.adapter.update_if_active(|| full(ui, &title));
     }
 
-    /// Send what changed since the last update if an AT is listening.
     pub fn update(&mut self, ui: &mut Ui) {
         if !ui.access_pending() {
             return;
@@ -98,7 +82,6 @@ impl A11y {
         }
     }
 
-    /// Apply an action request. Returns true if the UI may have changed.
     pub fn action(ui: &mut Ui, r: &ActionRequest) -> bool {
         let tree = ui.access_tree();
         let Some(n) = tree.iter().find(|n| node_id(n.id) == r.target_node) else {
@@ -113,16 +96,6 @@ impl A11y {
     }
 }
 
-// ROT-GAP(ui-a11y-delta): `update` sends deltas; that an AT-SPI client
-// receives them and not the full tree is checked by unit tests only.
-// ROT-GAP(ui-accessibility): text fields export their value only (no
-// caret/selection or text runs for the AT-SPI Text interface), list rows
-// and table rows/cells only while visible (counts and real row/column
-// indices are exported; no select/expand/sort/scroll actions on tables), no
-// announcements (live regions); only the main window is exported (not
-// popups, tooltips or dialogs).
-
-/// The whole tree, with the window node and the tree description.
 fn full(ui: &mut Ui, title: &str) -> TreeUpdate {
     let scale = f64::from(ui.scale());
     let tree = ui.access_tree();
@@ -149,7 +122,6 @@ fn full(ui: &mut Ui, title: &str) -> TreeUpdate {
     }
 }
 
-/// The nodes that changed since the last update, and the focus.
 fn delta(ui: &mut Ui) -> TreeUpdate {
     let scale = f64::from(ui.scale());
     let d = ui.take_access().unwrap_or(AccessDelta {
@@ -168,7 +140,6 @@ fn delta(ui: &mut Ui) -> TreeUpdate {
     }
 }
 
-/// Append node `n` and the sub-nodes its widget describes to `nodes`.
 fn export(n: &AccessNode, scale: f64, nodes: &mut Vec<(NodeId, Node)>) {
     let mut sub = 0u32;
     let mut next = || {
@@ -242,8 +213,7 @@ fn export(n: &AccessNode, scale: f64, nodes: &mut Vec<(NodeId, Node)>) {
         }
         for (label, selected, rb) in &a.items {
             let id = next();
-            // Toolbar, breadcrumb and status bar items are buttons with their own
-            // horizontal extent; list rows span the list.
+
             let buttons = matches!(a.role, Role::Toolbar | Role::Navigation | Role::Status);
             let mut item = Node::new(if buttons {
                 AkRole::Button
@@ -281,9 +251,7 @@ fn export(n: &AccessNode, scale: f64, nodes: &mut Vec<(NodeId, Node)>) {
                 x1: f64::from(b.x1) * scale,
                 y1: f64::from(b.y1) * scale,
             };
-            // Header row, then the visible body rows; row and column
-            // indices are the real ones so an AT sees the window onto
-            // the whole table.
+
             let hid = next();
             let mut hrow = Node::new(AkRole::Row);
             hrow.set_row_index(0);

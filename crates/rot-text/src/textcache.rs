@@ -1,14 +1,3 @@
-//! The shared shaped-text cache and elision.
-//!
-//! One bounded [`Lru`] maps `(hash(text), style key, wrap width, scale,
-//! font epoch, mode)` to a shared [`TextLayout`]. The text itself is stored
-//! next to the layout and compared on every hit, so a 64-bit hash collision
-//! is a miss, never a wrong layout. A hit allocates nothing: the key is
-//! `Copy`, the text is hashed in place and the result is an `Rc` clone.
-//!
-//! Invalidation is by epoch (font set or locale changed): the epoch is part
-//! of the key, stale entries are never found again and age out of the LRU.
-
 use std::borrow::Cow;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -19,28 +8,22 @@ use rot_base::{Lru, LruStats};
 use crate::shape::{WidthKey, sane_scale};
 use crate::{TextLayout, TextStyle, TextSystem};
 
-/// Default budget of the shaped-text cache.
 pub const DEFAULT_TEXT_CACHE_BYTES: usize = 2 << 20;
 
-/// Bytes charged per entry before the text, and per text byte: a shaped
-/// layout costs roughly this much (runs, clusters, glyphs, line data).
 const ENTRY_BASE: usize = 512;
 const PER_BYTE: usize = 48;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Mode {
-    /// Shaped and wrapped at the quantised width in `width`.
     Plain,
-    /// Elided to the available width, quantised like `Plain`, in `width`.
+
     Elided(Elide),
 }
 
-/// Which part of a line an ellipsis replaces when the line does not fit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Elide {
-    /// Keep the start: `long tit…`.
     End,
-    /// Keep both ends: `long…itle`.
+
     Middle,
 }
 
@@ -55,12 +38,10 @@ pub(crate) struct TextKey {
 }
 
 struct Entry {
-    /// The text the layout was made from (the caller's, before cleaning).
     text: Box<str>,
     layout: Rc<TextLayout>,
 }
 
-/// The cache proper; owned by [`TextSystem`].
 pub(crate) struct TextCache {
     lru: Lru<TextKey, Entry>,
 }
@@ -118,15 +99,10 @@ impl TextSystem {
         }
     }
 
-    /// Shaped-text cache counters (entries, bytes, hits, misses).
     pub fn text_cache_stats(&self) -> LruStats {
         self.texts.stats()
     }
 
-    /// Lay out plain text through the shared cache. `width` (logical px)
-    /// wraps, quantised down to 1/64 px; `None` keeps one line per
-    /// paragraph. A hit shapes nothing and allocates nothing; equal calls
-    /// share one layout.
     pub fn layout_cached(
         &mut self,
         text: &str,
@@ -145,18 +121,6 @@ impl TextSystem {
         layout
     }
 
-    /// Lay out one line of `text` so it fits `avail` logical px, cut at
-    /// grapheme boundaries with an ellipsis (`how` says where) when it does
-    /// not fit.
-    /// Line breaks and tabs become spaces. The result is at most `avail`
-    /// wide unless even the ellipsis alone is wider (it is never empty).
-    ///
-    /// Cost: none on a hit. On a miss, one shape of the full text (itself
-    /// cached) and, only if it does not fit, one shape of `prefix + "…"`;
-    /// the ellipsis width comes from a per-style cached shape of `"…"`
-    /// alone. The cut point is found by walking the first line's clusters,
-    /// not by shaping trial strings; a second prefix is shaped only in the
-    /// rare case that kerning against the ellipsis made the first too wide.
     pub fn layout_elided(
         &mut self,
         text: &str,
@@ -166,8 +130,7 @@ impl TextSystem {
         how: Elide,
     ) -> Rc<TextLayout> {
         let scale = sane_scale(scale);
-        // Keyed (and fitted) at the quantised width, rounded down: two
-        // widths in the same 1/64 px step share one entry and both fit.
+
         let wk = WidthKey::new(Some(if avail.is_finite() { avail } else { 0.0 }));
         let key = self.text_key(text, style, wk.bits(), scale, Mode::Elided(how));
         if let Some(l) = self.texts.get(&key, text) {
@@ -201,14 +164,13 @@ impl TextSystem {
         if how == Elide::Middle {
             return self.elide_middle(&clean, style, avail, &full, &cuts, &ellipsis);
         }
-        // Largest cut whose prefix leaves room for the ellipsis; the
-        // advances grow with the cut, so this is a partition point.
+
         let mut n = cuts.partition_point(|&(_, adv)| adv <= room);
         while n > 0 {
             n -= 1;
             let Some(&(end, _)) = cuts.get(n) else { break };
             let candidate = format!("{}…", clean.get(..end).unwrap_or_default());
-            // Trial candidates are shaped, not cached: only the result is.
+
             let l = self.build_layout(&candidate, style, &[], WidthKey::NONE, scale);
             if l.width() <= avail {
                 return Rc::new(l);
@@ -217,9 +179,6 @@ impl TextSystem {
         ellipsis
     }
 
-    /// `head…tail`: the head takes up to half of the room left by the
-    /// ellipsis and the tail what the head leaves; the tail shrinks if
-    /// kerning against the ellipsis made the first candidate too wide.
     fn elide_middle(
         &mut self,
         clean: &str,
@@ -255,4 +214,3 @@ impl TextSystem {
         Rc::clone(ellipsis)
     }
 }
-

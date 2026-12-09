@@ -1,5 +1,3 @@
-# Build the Arch packages in a clean Arch container. Runs for release tags
-# and on demand only, to save CI minutes.
 name: Packages
 
 on:

@@ -1,7 +1,4 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Rot application icon: the mark in white on a black tile, legible on
-     light and dark panels alike. Original artwork, CC-BY-SA-4.0 (see
-     LICENSE). 16 x 16 unit grid with 1-unit lines for a crisp 16 px icon. -->
 <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" xmlns:c2pa="http://c2pa.org/manifest">
   <title>Rot</title>
   <rect x="0" y="0" width="16" height="16" rx="2.5" fill="#000000"/>

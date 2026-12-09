@@ -1,6 +1,3 @@
-//! Bluetooth: adapter power and visibility, scanning, and the devices
-//! (pair, connect, disconnect, trust, remove), through BlueZ.
-
 use crate::backends::bluez::{Adapter, AgentEvent, AskKind, BtDevice, BtState};
 use crate::live::{Feed, Op};
 use crate::model::{Group, Item, Kind, Page};
@@ -118,7 +115,6 @@ fn up(a: &Adapter, devices: &[BtDevice]) -> Vec<Group> {
     groups
 }
 
-/// "Headset, paired, connected, battery 80%".
 pub fn device_text(d: &BtDevice) -> String {
     let mut parts = vec![d.category().to_string()];
     parts.push(if d.paired { "paired" } else { "not paired" }.into());
@@ -191,8 +187,6 @@ fn device_group(a: &Adapter, d: &BtDevice) -> Group {
     Group::new(d.name.clone(), items)
 }
 
-/// What a pairing agent event says to the user (`name` is the device's
-/// name; the address of the device when unknown).
 pub fn event_text(name: &str, e: &AgentEvent) -> Option<String> {
     match e {
         AgentEvent::ShowPasskey {
@@ -205,7 +199,6 @@ pub fn event_text(name: &str, e: &AgentEvent) -> Option<String> {
     }
 }
 
-/// The question of a request.
 pub fn ask_text(name: &str, kind: &AskKind) -> (&'static str, String) {
     match kind {
         AskKind::Confirm { passkey } => (
@@ -222,4 +215,3 @@ pub fn ask_text(name: &str, kind: &AskKind) -> (&'static str, String) {
         ),
     }
 }
-

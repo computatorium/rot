@@ -1,19 +1,10 @@
-//! The configuration files Settings reads and writes: `rot.toml`
-//! (`[appearance]`) and `wm.toml`, each as defaults < machine < user layers.
-//!
-//! Reads give the effective value, the value without the user layer (what
-//! "Reset" returns to) and the user's own entry. Writes touch only the user
-//! file, only when the value changes, and validate before replacing it.
-
 use std::path::{Path, PathBuf};
 
 use rot_core::config::{Diagnostic, Invalid};
 use toml::{Table, Value};
 
-/// `rot-wm`'s documented defaults, the lowest `wm.toml` layer.
 pub const WM_DEFAULTS: &str = include_str!("../../rot-wm/data/wm.toml");
 
-/// Where everything lives; tests point it at a temporary directory.
 #[derive(Clone, Debug)]
 pub struct Env {
     pub config_home: PathBuf,
@@ -21,9 +12,9 @@ pub struct Env {
     pub data_dir: PathBuf,
     pub updates_json: PathBuf,
     pub wm_sock: Option<PathBuf>,
-    /// greetd's configuration (Login page).
+
     pub greetd_config: PathBuf,
-    /// Where the display manager sessions are listed.
+
     pub session_dirs: Vec<PathBuf>,
 }
 
@@ -47,9 +38,8 @@ impl Env {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
-    /// `rot.toml`, keys start with `appearance.`.
     Rot,
-    /// `wm.toml`, read by the compositor.
+
     Wm,
 }
 
@@ -68,7 +58,6 @@ impl Target {
     }
 }
 
-/// `[appearance]` defaults as the toolkit resolves them when nothing is set.
 fn appearance_defaults() -> Table {
     let t = rot_theme::Typography::default();
     let mut a = Table::new();
@@ -98,7 +87,6 @@ fn lookup<'a>(t: &'a Table, key: &str) -> Option<&'a Value> {
     Some(cur)
 }
 
-/// Numbers compare by value whether written as integers or floats.
 pub fn same(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Integer(x), Value::Float(y)) | (Value::Float(y), Value::Integer(x)) => {
@@ -116,7 +104,6 @@ fn read_table(path: &Path) -> Result<Table, String> {
     toml::from_str(&text).map_err(|e| format!("{}: {}", path.display(), e.message()))
 }
 
-/// The three layers of one file.
 #[derive(Clone, Debug, Default)]
 pub struct Layers {
     defaults: Table,
@@ -139,7 +126,6 @@ impl Layers {
         })
     }
 
-    /// The value in force: user, then machine, then defaults.
     pub fn effective(&self, key: &str) -> Option<Value> {
         lookup(&self.user, key)
             .or_else(|| self.base_ref(key))
@@ -150,7 +136,6 @@ impl Layers {
         lookup(&self.machine, key).or_else(|| lookup(&self.defaults, key))
     }
 
-    /// The value without the user layer: what Reset returns to.
     pub fn base(&self, key: &str) -> Option<Value> {
         self.base_ref(key).cloned()
     }
@@ -159,7 +144,6 @@ impl Layers {
         lookup(&self.user, key).cloned()
     }
 
-    /// True when the user file sets `key` to something other than the base.
     pub fn differs(&self, key: &str) -> bool {
         match (self.user(key), self.base(key)) {
             (Some(u), Some(b)) => !same(&u, &b),
@@ -168,7 +152,6 @@ impl Layers {
         }
     }
 
-    /// Defaults < machine < user merged into one table.
     pub fn merged(&self) -> Table {
         let mut t = self.defaults.clone();
         rot_core::config::merge(&mut t, self.machine.clone());
@@ -177,10 +160,6 @@ impl Layers {
     }
 }
 
-/// The check a whole file must pass before it replaces the user's file:
-/// rot.toml's schema with rot-theme's `[appearance]` check, or rot-wm's own
-/// validation (semantics and xkb keymaps) of `wm.toml` over its defaults and
-/// the machine layer.
 type Check = Box<dyn Fn(&str) -> Result<(), Invalid>>;
 
 fn validator(env: &Env, target: Target) -> Check {
@@ -214,11 +193,8 @@ fn invalid(message: String) -> Invalid {
     Invalid(vec![diagnostic(message)])
 }
 
-/// Held while a job reads or rewrites the config files, so that workers of
-/// different settings never interleave their read-modify-write.
 pub static FILES: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// Both config files' layers, as they are now.
 pub fn load_both(env: &Env) -> (Result<Layers, String>, Result<Layers, String>) {
     (
         Layers::load(env, Target::Rot),
@@ -226,8 +202,6 @@ pub fn load_both(env: &Env) -> (Result<Layers, String>, Result<Layers, String>) 
     )
 }
 
-/// Write `key = value` in the user's file. Returns false (and writes
-/// nothing) when the effective value already equals `value`.
 pub fn write(env: &Env, target: Target, key: &str, value: &Value) -> Result<bool, String> {
     let layers = Layers::load(env, target)?;
     if layers.effective(key).is_some_and(|c| same(&c, value)) {
@@ -235,7 +209,7 @@ pub fn write(env: &Env, target: Target, key: &str, value: &Value) -> Result<bool
     }
     let file = target.user_path(env);
     let check = validator(env, target);
-    // Going back to what the lower layers say removes the override.
+
     if layers.base(key).is_some_and(|b| same(&b, value)) {
         return rot_core::config::unset_key(&file, key, &check).map_err(|e| format!("{e:#}"));
     }
@@ -244,9 +218,7 @@ pub fn write(env: &Env, target: Target, key: &str, value: &Value) -> Result<bool
     Ok(true)
 }
 
-/// Remove the user's entry for `key`.
 pub fn reset(env: &Env, target: Target, key: &str) -> Result<bool, String> {
     rot_core::config::unset_key(&target.user_path(env), key, &validator(env, target))
         .map_err(|e| format!("{e:#}"))
 }
-

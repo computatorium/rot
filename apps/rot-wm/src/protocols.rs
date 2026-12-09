@@ -1,13 +1,3 @@
-//! Protocols Smithay implements for us; this module only wires them in and
-//! decides policy (who may bind privileged globals, IME popups, shortcut
-//! inhibition, sandboxed clients).
-//!
-//! Privileged globals — data control (clipboard managers), input method,
-//! virtual keyboard, foreign-toplevel management, screencopy, output
-//! management, session lock, layer shell's overlay power — are hidden from
-//! clients that connected through a `wp_security_context_v1` socket
-//! (Flatpak and other sandboxes): see [`unrestricted`].
-
 use std::sync::Arc;
 
 use smithay::backend::input::InputEvent;
@@ -38,8 +28,6 @@ use tracing::{info, warn};
 
 use crate::state::{ClientState, Rot};
 
-/// True for clients that may use privileged protocols: everything except
-/// clients connected through a security-context (sandbox) socket.
 pub fn unrestricted(client: &Client) -> bool {
     if client.get_data::<XWaylandClientData>().is_some() {
         return true;
@@ -49,7 +37,6 @@ pub fn unrestricted(client: &Client) -> bool {
         .is_none_or(|s| s.security_context.is_none())
 }
 
-/// xdg-dialog-v1 modal hint of a toplevel.
 pub fn is_modal(t: &ToplevelSurface) -> bool {
     smithay::wayland::compositor::with_states(t.wl_surface(), |st| {
         st.data_map
@@ -63,8 +50,6 @@ pub fn is_modal(t: &ToplevelSurface) -> bool {
     })
 }
 
-// ---- clipboard managers ---------------------------------------------------
-
 impl wlr_data_control::DataControlHandler for Rot {
     fn data_control_state(&mut self) -> &mut wlr_data_control::DataControlState {
         &mut self.c.wlr_data_control
@@ -76,8 +61,6 @@ impl ext_data_control::DataControlHandler for Rot {
         &mut self.c.ext_data_control
     }
 }
-
-// ---- input methods ----------------------------------------------------------
 
 impl InputMethodHandler for Rot {
     fn new_popup(&mut self, surface: PopupSurface) {
@@ -103,16 +86,12 @@ impl InputMethodHandler for Rot {
     }
 }
 
-// ---- keyboard shortcut inhibition -----------------------------------------
-
 impl KeyboardShortcutsInhibitHandler for Rot {
     fn keyboard_shortcuts_inhibit_state(&mut self) -> &mut KeyboardShortcutsInhibitState {
         &mut self.c.kb_inhibit_state
     }
 
     fn new_inhibitor(&mut self, inhibitor: KeyboardShortcutsInhibitor) {
-        // Granted (VMs, remote desktops); Super+Escape always takes the
-        // shortcuts back for the compositor (see input.rs).
         info!("keyboard shortcuts inhibited by a client (Super+Escape restores them)");
         inhibitor.activate();
     }
@@ -125,7 +104,6 @@ impl VirtualKeyboardHandler for Rot {
         match event {
             InputEvent::DeviceAdded { device }
             | InputEvent::Special(VirtualKeyboardSpecialEvent::KeymapChanged { device }) => {
-                // Validated (compiled) now, activated with its first key.
                 if device.keymap().is_some() {
                     self.c.kb_device = None;
                     self.activate_virtual_keymap(&device);
@@ -144,7 +122,6 @@ impl VirtualKeyboardHandler for Rot {
                 mods_locked,
                 group,
             }) => {
-                // The masks are relative to the device's keymap.
                 self.activate_virtual_keymap(&device);
                 if let Some(kb) = self.c.seat.get_keyboard() {
                     kb.with_xkb_state(self, |mut ctx| {
@@ -157,8 +134,6 @@ impl VirtualKeyboardHandler for Rot {
     }
 }
 
-// ---- pointer extras, tablets ---------------------------------------------------
-
 impl TabletSeatHandler for Rot {
     type ToolFocus = WlSurface;
 
@@ -167,8 +142,6 @@ impl TabletSeatHandler for Rot {
         self.queue_redraw_all();
     }
 }
-
-// ---- small surface extensions ----------------------------------------------
 
 impl XdgForeignHandler for Rot {
     fn xdg_foreign_state(&mut self) -> &mut XdgForeignState {
@@ -179,8 +152,7 @@ impl XdgForeignHandler for Rot {
 impl XdgDialogHandler for Rot {
     fn dialog_hint_changed(&mut self, toplevel: ToplevelSurface, hint: ToplevelDialogHint) {
         let is_modal = hint == ToplevelDialogHint::Modal;
-        // Modal dialogs float centred over their parent; the kind is read
-        // when the window is managed, and a late change re-floats it.
+
         if let Some(id) = self.c.window_id(toplevel.wl_surface())
             && is_modal
         {
@@ -191,8 +163,6 @@ impl XdgDialogHandler for Rot {
 }
 
 impl XdgToplevelIconHandler for Rot {}
-
-// ---- sandboxes ----------------------------------------------------------------
 
 impl SecurityContextHandler for Rot {
     fn context_created(&mut self, source: SecurityContextListenerSource, ctx: SecurityContext) {

@@ -1,14 +1,5 @@
-//! The sidebar's sources: well-known folders (`xdg-user-dirs`), mounted
-//! filesystems (`/proc/self/mountinfo`) and GTK bookmarks, so bookmarks
-//! are shared with GTK applications.
-
 use std::path::{Path, PathBuf};
 
-// ── user directories ────────────────────────────────────────────────────
-
-/// `(label, path)` of Desktop, Documents, Downloads, Music, Pictures,
-/// Videos as set in `user-dirs.dirs`, keeping only those that exist and are
-/// not the home folder itself.
 pub fn user_dirs(home: &Path, config_home: &Path) -> Vec<(&'static str, PathBuf)> {
     let text = rot_sys::fsutil::read_capped(&config_home.join("user-dirs.dirs"), 1 << 20)
         .unwrap_or_default();
@@ -18,7 +9,6 @@ pub fn user_dirs(home: &Path, config_home: &Path) -> Vec<(&'static str, PathBuf)
         .collect()
 }
 
-/// `user-dirs.dirs` keys (`XDG_<key>_DIR`) and the label of each folder.
 pub const USER_DIRS: [(&str, &str); 6] = [
     ("DESKTOP", "Desktop"),
     ("DOCUMENTS", "Documents"),
@@ -53,15 +43,13 @@ pub fn parse_user_dirs(text: &str, home: &Path) -> Vec<(&'static str, PathBuf)> 
     out
 }
 
-// ── mounted filesystems ─────────────────────────────────────────────────
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Mount {
     pub mountpoint: PathBuf,
     pub source: String,
     pub fstype: String,
     pub label: String,
-    /// Under the usual removable-media mount directories.
+
     pub removable: bool,
 }
 
@@ -72,7 +60,6 @@ const REAL_FS: &[&str] = &[
 
 const NETWORK_FS: &[&str] = &["nfs", "nfs4", "cifs", "smb3", "sshfs", "fuse.sshfs", "9p"];
 
-/// Mount points that belong to the system, not to the user's files.
 const SYSTEM_PREFIXES: &[&str] = &[
     "/boot",
     "/efi",
@@ -111,11 +98,6 @@ fn unescape_octal(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// The mounts worth showing: real block devices and network filesystems
-/// at user-visible places plus anything under the removable-media
-/// directories; system mounts, loop devices, pseudo filesystems and bind
-/// mounts of the same device tree are left out. The root filesystem comes
-/// first as "File System".
 pub fn parse_mountinfo(text: &str, home: &Path) -> Vec<Mount> {
     let mut out: Vec<Mount> = Vec::new();
     let mut seen: Vec<(String, String)> = Vec::new();
@@ -157,8 +139,7 @@ pub fn parse_mountinfo(text: &str, home: &Path) -> Vec<Mount> {
         {
             continue;
         }
-        // Several mounts of one device tree (btrfs subvolumes, bind
-        // mounts): the first mount point listed stands for it.
+
         let id = (dev.to_string(), root);
         if seen.contains(&id) {
             continue;
@@ -189,8 +170,6 @@ pub fn read_mounts(home: &Path) -> Vec<Mount> {
         .unwrap_or_default()
 }
 
-// ── bookmarks ───────────────────────────────────────────────────────────
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Bookmark {
     pub path: PathBuf,
@@ -199,9 +178,6 @@ pub struct Bookmark {
 
 pub use rot_desktop::percent_decode_path;
 
-/// `~/.config/gtk-3.0/bookmarks`: one `file:///path [label]` per line.
-/// Other URI schemes (sftp, smb…) are not handled by Explorer and are
-/// skipped.
 pub fn parse_bookmarks(text: &str) -> Vec<Bookmark> {
     let mut out = Vec::new();
     for line in text.lines() {
@@ -242,8 +218,6 @@ pub fn read_bookmarks(config_home: &Path) -> Vec<Bookmark> {
         .unwrap_or_default()
 }
 
-/// The file's text with `path` added (or removed), keeping every other
-/// line (labels, foreign URIs, comments) as it was.
 pub fn edit_bookmarks(text: &str, path: &Path, add: bool) -> String {
     let uri = rot_desktop::file_uri(path);
     let mut lines: Vec<&str> = text.lines().collect();
@@ -277,4 +251,3 @@ fn label_of(p: &Path) -> String {
 pub fn write_bookmarks(config_home: &Path, text: &str) -> anyhow::Result<()> {
     rot_sys::fsutil::atomic_write(&bookmarks_path(config_home), text.as_bytes(), 0o644)
 }
-

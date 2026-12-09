@@ -1,9 +1,3 @@
-//! After installation: `--remove-layer` (an installed system back to plain
-//! Arch) and `--uninstall` (remove an installation from the live medium by
-//! its receipt). Both show exactly what changes, ask for a typed
-//! confirmation and run their steps through `rot_storage::run_steps` with a
-//! JSON-lines log, like the installation itself.
-
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow, bail};
@@ -18,20 +12,16 @@ use rot_sys::cancel::CancelToken;
 use rot_sys::process::Cmd;
 use rot_sys::secret::Secret;
 
-/// What every maintenance command shares.
 pub struct Opts {
     pub dry_run: bool,
     pub yes: bool,
     pub log: PathBuf,
 }
 
-/// UTC time stamp for backup and subvolume names: `20261209T101112`.
 pub fn stamp() -> String {
     crate::engine::now_utc().replace(['-', ':', 'Z'], "")
 }
 
-/// Ask for the typed `word` unless `yes`; false (after saying that nothing
-/// changed) when it did not match.
 pub fn confirm(word: &str, yes: bool) -> Result<bool> {
     eprintln!();
     let ok = cli::confirm_word(word, yes)?;
@@ -41,8 +31,6 @@ pub fn confirm(word: &str, yes: bool) -> Result<bool> {
     Ok(ok)
 }
 
-/// Print one phase: its title, each step as `[n/N] what` with its command,
-/// and the contents of the files it writes.
 pub fn show_phase(phase: &str, steps: &[Step]) {
     eprintln!("\n{phase}");
     for (i, s) in steps.iter().enumerate() {
@@ -58,7 +46,6 @@ pub fn show_phase(phase: &str, steps: &[Step]) {
     }
 }
 
-/// Run one phase; a dry run prints the steps instead.
 fn run_phase(o: &Opts, phase: &str, steps: &[Step]) -> Result<()> {
     if o.dry_run {
         show_phase(phase, steps);
@@ -74,8 +61,6 @@ fn run_phase(o: &Opts, phase: &str, steps: &[Step]) -> Result<()> {
     Ok(())
 }
 
-// ── layer removal ───────────────────────────────────────────────────────────
-
 pub fn remove_layer(o: &Opts) -> Result<()> {
     if !o.dry_run && !rot_sys::tools::is_root() {
         rot_core::usage!(
@@ -87,7 +72,7 @@ pub fn remove_layer(o: &Opts) -> Result<()> {
     for l in &plan.lines {
         eprintln!("{l}");
     }
-    // pacman's own answer: exactly what -Rs removes, or why it cannot.
+
     let mut args = vec!["-Rs", "--print", "--print-format", "%n %v", "--"];
     args.extend(plan.packages.iter().map(String::as_str));
     let preview = Cmd::tool("pacman")?
@@ -116,8 +101,6 @@ pub fn remove_layer(o: &Opts) -> Result<()> {
     Ok(())
 }
 
-// ── full removal from the live medium ───────────────────────────────────────
-
 fn snapshot() -> Result<Snapshot> {
     rot_storage::discover(
         DiscoverOptions {
@@ -144,7 +127,6 @@ fn passphrase(device: &str) -> Result<Secret> {
     crate::prompt_hidden(&format!("Passphrase of {device}: "))
 }
 
-/// The receipt: the given file, or the one on Rot's root partition.
 fn find_receipt(snap: &Snapshot, given: Option<&Path>) -> Result<Receipt> {
     if let Some(p) = given {
         return Receipt::load(p);
@@ -205,7 +187,7 @@ pub fn uninstall(o: &Opts, receipt: Option<&Path>) -> Result<()> {
         if !confirm("remove", o.yes)? {
             return Ok(());
         }
-        // Immediately before the first step: the same plan on a fresh view.
+
         let fresh = snapshot()?;
         remove::revalidate_removal(&removal, &digest, &fresh, &efi_entries(&fresh)?)
             .map_err(|r| anyhow!("{r}"))?;

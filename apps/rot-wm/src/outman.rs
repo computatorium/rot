@@ -1,18 +1,3 @@
-//! `wlr-output-management-unstable-v1` v4: wdisplays, kanshi, wlr-randr.
-//!
-//! Heads are Rot's outputs; each manager gets the full state on bind and
-//! a new serial (with only the changed events) whenever an output is
-//! added, removed or reconfigured ([`refresh`], called from
-//! `Rot::outputs_changed`). A configuration is checked as a whole by
-//! [`validate`] (pure, unit-tested) before anything is touched; `test`
-//! stops there, `apply` then sets every head and on any failure restores
-//! the previous settings of the heads it already changed. Applied
-//! settings live until the next config reload (`wm.toml` stays the
-//! persistent source). Heads can be disabled and enabled again (the
-//! backend keeps switched-off displays as disabled heads); a
-//! configuration that disables every head fails. Sandboxed clients
-//! cannot bind it.
-
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -38,7 +23,6 @@ use crate::state::Rot;
 
 const VERSION: u32 = 4;
 
-/// A mode as advertised: size in px, refresh in mHz.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ModeInfo {
     pub w: i32,
@@ -56,7 +40,6 @@ impl From<WlMode> for ModeInfo {
     }
 }
 
-/// One head's requested configuration (from a configuration object).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct HeadRequest {
     pub enabled: bool,
@@ -68,17 +51,13 @@ pub struct HeadRequest {
     pub adaptive_sync: Option<bool>,
 }
 
-/// Why a configuration cannot be applied.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Invalid {
-    /// The client did not configure every head (protocol error).
     Unconfigured(String),
-    /// Valid protocol, but not something Rot can do: `failed`.
+
     Failed(String),
 }
 
-/// Check a whole configuration against the current heads (name → modes).
-/// Returns the settings each head gets.
 pub fn validate(
     heads: &[(String, Vec<ModeInfo>, OutputSettings)],
     req: &HashMap<String, HeadRequest>,
@@ -95,8 +74,6 @@ pub fn validate(
             continue;
         }
         if let Some(m) = r.mode.or(r.custom_mode) {
-            // Custom modes must match an advertised mode (±1 Hz):
-            // Rot does not generate CVT timings.
             let ok = modes
                 .iter()
                 .any(|x| x.w == m.w && x.h == m.h && (m.mhz == 0 || (x.mhz - m.mhz).abs() <= 1000));
@@ -144,7 +121,6 @@ pub fn validate(
     Ok(out)
 }
 
-/// What a manager was last told about one head.
 #[derive(Clone, Debug, PartialEq)]
 struct HeadState {
     enabled: bool,
@@ -169,7 +145,7 @@ struct Head {
 struct Manager {
     handle: ZwlrOutputManagerV1,
     heads: Vec<Head>,
-    /// Has received its initial state (with the current serial).
+
     initialized: bool,
 }
 
@@ -252,7 +228,6 @@ fn from_wl_transform(t: WlTransform) -> Option<Transform> {
     })
 }
 
-/// Send `now` for one head (everything if `old` is None).
 fn send_head(
     dh: &DisplayHandle,
     client: &Client,
@@ -295,10 +270,9 @@ fn send_head(
         }
     }
     if !now.enabled {
-        // A disabled head has no current mode, position or scale.
         return;
     }
-    // Everything is new to a client that saw the head disabled.
+
     let old = old.filter(|o| o.enabled);
     let modes_resent = old.is_none_or(|o| o.modes != now.modes || o.preferred != now.preferred);
     if (modes_resent || old.is_none_or(|o| o.current != now.current))
@@ -325,8 +299,6 @@ fn send_head(
     }
 }
 
-/// Bring every manager up to date with the outputs; new serial + done
-/// when anything changed.
 pub fn refresh(rot: &mut Rot) {
     if rot.c.outman.managers.is_empty() {
         return;
@@ -394,8 +366,6 @@ pub fn refresh(rot: &mut Rot) {
             }
         }
         if !m.initialized {
-            // First state for a new client: the current serial, so other
-            // clients' pending configurations stay valid.
             m.initialized = true;
             m.handle.done(om.serial);
         } else if changed {
@@ -413,8 +383,6 @@ pub fn refresh(rot: &mut Rot) {
     }
 }
 
-// ---- configuration objects ----------------------------------------------
-
 pub struct ConfigData {
     serial: u32,
     state: Mutex<ConfigState>,
@@ -426,7 +394,6 @@ struct ConfigState {
     heads: HashMap<String, HeadRequest>,
 }
 
-/// User data of a configuration head: its configuration's state + name.
 pub struct ConfigHeadData {
     name: String,
     req: Mutex<HeadRequest>,
@@ -511,8 +478,7 @@ fn run_config(rot: &mut Rot, cfg: &ZwlrOutputConfigurationV1, data: &ConfigData,
     }
     let previous: Vec<(String, OutputSettings)> =
         heads.iter().map(|(n, _, s)| (n.clone(), *s)).collect();
-    // Switch heads on and off first (outputs come and go), then set the
-    // remaining settings of enabled ones.
+
     for (name, s) in &plan {
         rot.c.output_runtime.insert(name.clone(), *s);
     }
@@ -623,7 +589,6 @@ impl Dispatch<ZwlrOutputHeadV1, ()> for Rot {
         _dh: &DisplayHandle,
         _init: &mut DataInit<'_, Rot>,
     ) {
-        // release: the destructor handles it.
     }
 
     fn destroyed(rot: &mut Rot, _client: ClientId, head: &ZwlrOutputHeadV1, _data: &()) {
@@ -812,7 +777,7 @@ impl Dispatch<ZwlrOutputConfigurationHeadV1, ConfigHeadData> for Rot {
             }
             _ => return,
         }
-        // Mirror into the configuration's view of this head.
+
         if let Some(cd) = data.config.data::<ConfigData>()
             && let Ok(mut st) = cd.state.lock()
         {
@@ -820,4 +785,3 @@ impl Dispatch<ZwlrOutputConfigurationHeadV1, ConfigHeadData> for Rot {
         }
     }
 }
-

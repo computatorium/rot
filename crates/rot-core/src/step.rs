@@ -1,8 +1,3 @@
-//! A command Rot proposes to run on the user's behalf: shown exactly as it
-//! will run, confirmed, then executed on the terminal. Repairs, boot
-//! settings, snapshots and backups are lists of these, so every front end
-//! (CLI, Settings) previews the same argument vectors.
-
 use anyhow::{Result, bail};
 use rot_sys::cancel::CancelToken;
 use rot_sys::process::{Cmd, Elevation, shell_quote};
@@ -10,16 +5,14 @@ use serde::Serialize;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Step {
-    /// What it does, in a few words ("Remove the stale lock").
     pub what: String,
-    /// Program name (resolved through `rot_sys::tools`) and arguments.
+
     pub argv: Vec<String>,
-    /// Runs as root (through sudo unless already root).
+
     pub root: bool,
-    /// Talks to the user on the terminal (pacdiff, pacman's own prompt).
+
     pub interactive: bool,
-    /// Option that answers the program's own prompt, added after the
-    /// program name when the user already confirmed (`--noconfirm`).
+
     #[serde(skip)]
     pub yes_flag: Option<&'static str>,
 }
@@ -35,19 +28,16 @@ impl Step {
         }
     }
 
-    /// Needs root.
     pub fn root(mut self) -> Step {
         self.root = true;
         self
     }
 
-    /// Needs the terminal.
     pub fn interactive(mut self) -> Step {
         self.interactive = true;
         self
     }
 
-    /// A pacman transaction: interactive unless confirmed (`--noconfirm`).
     pub fn pacman(what: &str, argv: Vec<String>) -> Step {
         Step {
             yes_flag: Some("--noconfirm"),
@@ -55,8 +45,6 @@ impl Step {
         }
     }
 
-    /// Whether running it needs a terminal: interactive programs do,
-    /// unless confirmed in advance and able to take that answer.
     pub fn needs_terminal(&self, yes: bool) -> bool {
         self.interactive && !(yes && self.yes_flag.is_some())
     }
@@ -71,7 +59,6 @@ impl Step {
         a
     }
 
-    /// Exactly what will run, as a shell would show it.
     pub fn display(&self, yes: bool) -> String {
         let mut parts = Vec::new();
         if self.root && !rot_sys::tools::is_root() {
@@ -81,7 +68,6 @@ impl Step {
         parts.join(" ")
     }
 
-    /// Run with the terminal attached. `yes`: the user confirmed already.
     pub fn run(&self, yes: bool) -> Result<()> {
         let argv = self.argv_for(yes);
         let Some((prog, args)) = argv.split_first() else {
@@ -102,8 +88,6 @@ impl Step {
         Ok(())
     }
 
-    /// Run without a terminal and capture the output (non-interactive
-    /// steps only; sudo must not need a password).
     pub fn capture(&self) -> Result<String> {
         let Some((prog, args)) = self.argv.split_first() else {
             bail!("empty command");
@@ -119,4 +103,3 @@ impl Step {
         Ok(f.stdout_str())
     }
 }
-

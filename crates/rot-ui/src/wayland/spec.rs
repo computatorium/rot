@@ -1,9 +1,6 @@
-//! What to open: toplevel or layer-shell placement.
-
 use sctk::shell::wlr_layer::{self, KeyboardInteractivity, LayerSurface};
 use smithay_client_toolkit as sctk;
 
-/// Which edges a layer surface is anchored to.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Anchor {
     pub top: bool,
@@ -12,30 +9,22 @@ pub struct Anchor {
     pub right: bool,
 }
 
-/// Keyboard interactivity of a layer surface.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum KeyboardMode {
     None,
-    /// Takes the keyboard while mapped (launchers, lock-like overlays).
+
     #[default]
     Exclusive,
     OnDemand,
 }
 
-/// A size relative to the output, resolved when the output is known.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Extent {
     Px(u32),
-    /// `fraction` of the output's logical size, clamped.
-    Output {
-        fraction: f32,
-        min: u32,
-        max: u32,
-    },
-    /// The UI's preferred size at the resolved width (height only).
-    Content {
-        max: u32,
-    },
+
+    Output { fraction: f32, min: u32, max: u32 },
+
+    Content { max: u32 },
 }
 
 impl Extent {
@@ -51,7 +40,6 @@ impl Extent {
     }
 }
 
-/// Layer-shell placement.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LayerSpec {
     pub namespace: String,
@@ -59,9 +47,9 @@ pub struct LayerSpec {
     pub anchor: Anchor,
     pub width: Extent,
     pub height: Extent,
-    /// Distance from the top output edge (with `anchor.top`).
+
     pub margin_top: Extent,
-    /// Distances from the other edges (with the matching anchors).
+
     pub margin_right: i32,
     pub margin_bottom: i32,
     pub margin_left: i32,
@@ -75,7 +63,6 @@ pub enum SurfaceKind {
     Layer(LayerSpec),
 }
 
-/// What to open.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WindowSpec {
     pub title: String,
@@ -101,8 +88,6 @@ impl WindowSpec {
     }
 }
 
-/// Everything of a layer spec the compositor is told besides size and
-/// margins.
 pub(super) fn apply_layer(l: &LayerSurface, ls: &LayerSpec) {
     let mut a = wlr_layer::Anchor::empty();
     if ls.anchor.top {

@@ -1,8 +1,3 @@
-//! Default applications: which program opens web links, mail, folders,
-//! text, images, video, music and PDFs (`mimeapps.list` through
-//! rot-desktop), and which terminal runs terminal programs (`rot.toml
-//! [desktop] terminal`).
-
 use crate::backends::mime::{MimeState, ROLES, TERMINAL, choices};
 use crate::live::{Feed, Op};
 use crate::model::{Group, Item, Kind, Page};
@@ -76,4 +71,3 @@ pub fn page(feed: &Feed<MimeState>) -> Page {
         groups: vec![Group::new("Open with", items)],
     }
 }
-

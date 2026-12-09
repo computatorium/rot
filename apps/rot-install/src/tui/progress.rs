@@ -1,6 +1,3 @@
-//! Execution: a worker thread runs the phases; the JSON-lines log feeds
-//! this progress list through a channel. Cancel stops the running command.
-
 use std::collections::VecDeque;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
@@ -209,7 +206,6 @@ pub fn key(app: &mut App, k: KeyEvent, ctrl_c: bool) {
     }
 }
 
-/// Printed after the terminal is restored.
 pub fn final_message(app: &App) -> Option<String> {
     match &app.progress.done {
         Some(Ok(m)) => Some(m.clone()),
@@ -220,4 +216,3 @@ pub fn final_message(app: &App) -> Option<String> {
         None => None,
     }
 }
-

@@ -1,13 +1,3 @@
-//! Colour choosers: [`ColorPicker`] (saturation/value square, hue strip,
-//! alpha strip, hex field and R G B (A) number fields) and [`ColorButton`]
-//! (a swatch that opens a picker).
-//!
-//! The pure part is [`ColorModel`] (hue is kept apart from the RGB value,
-//! so dragging through grey does not lose it) and [`PickerGeometry`]
-//! (where the parts are). Everything but the sampled colours of the
-//! picture itself comes from the theme; colour spaces are
-//! `rot_theme::Rgba`'s (S8).
-
 use crate::widget::{Constraint, MeasureCx, Measured};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -27,12 +17,6 @@ use crate::widget::{
 
 use super::{SpinBox, TextInput, control_frame};
 
-// ---------------------------------------------------------------------
-// Model
-// ---------------------------------------------------------------------
-
-/// The colour being edited: hue, saturation and value as the user dragged
-/// them (so a grey keeps its hue), and alpha.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ColorModel {
     hsv: Hsv,
@@ -67,9 +51,6 @@ impl ColorModel {
         self.alpha
     }
 
-    /// Take a colour from outside (a number field, the hex text): the hue
-    /// is kept where the colour has none (grey, black). True if the colour
-    /// changed.
     pub fn set_rgba(&mut self, c: Rgba) -> bool {
         if c == self.rgba() {
             return false;
@@ -89,7 +70,6 @@ impl ColorModel {
         true
     }
 
-    /// Saturation and value from the square (each 0..1).
     pub fn set_sv(&mut self, s: f64, v: f64) -> bool {
         let n = Hsv {
             h: self.hsv.h,
@@ -101,7 +81,6 @@ impl ColorModel {
         changed
     }
 
-    /// Hue in degrees (wrapped into 0..360).
     pub fn set_hue(&mut self, h: f64) -> bool {
         let h = if h.is_finite() {
             h.rem_euclid(360.0)
@@ -120,7 +99,6 @@ impl ColorModel {
     }
 }
 
-/// A position along `[from, to]` as 0..1 (clamped); 0 for an empty range.
 pub fn fraction_at(p: f32, from: f32, to: f32) -> f64 {
     if to <= from {
         return 0.0;
@@ -128,11 +106,6 @@ pub fn fraction_at(p: f32, from: f32, to: f32) -> f64 {
     f64::from(((p - from) / (to - from)).clamp(0.0, 1.0))
 }
 
-// ---------------------------------------------------------------------
-// Geometry
-// ---------------------------------------------------------------------
-
-/// A part of the picker.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
     Plane,
@@ -164,12 +137,11 @@ impl Part {
     }
 }
 
-/// Where the parts are, logical window coordinates.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PickerGeometry {
     pub plane: Bounds,
     pub hue: Bounds,
-    /// Zero-sized without alpha.
+
     pub alpha: Bounds,
     pub hex: Bounds,
     pub swatch: Bounds,
@@ -179,7 +151,6 @@ pub struct PickerGeometry {
 }
 
 impl PickerGeometry {
-    /// Lay the picker out from the top-left of `at`.
     pub fn new(at: Bounds, m: &crate::theme::Metrics, with_alpha: bool) -> PickerGeometry {
         let (h, gap) = (m.control_h, m.sm);
         let side = h * 8.0;
@@ -254,12 +225,6 @@ impl PickerGeometry {
     }
 }
 
-// ---------------------------------------------------------------------
-// Pictures
-// ---------------------------------------------------------------------
-
-/// Checkerboard under translucent colours: squares of `cell` physical px
-/// in the two sunken/raised surface colours of the theme.
 pub(crate) fn paint_checker(cx: &mut PaintCx<'_, '_>, r: PxRect, cell: i32) {
     let c = &cx.theme.tokens.colors;
     let (a, b) = (c.sunken, c.raised);
@@ -283,7 +248,6 @@ pub(crate) fn paint_checker(cx: &mut PaintCx<'_, '_>, r: PxRect, cell: i32) {
     cx.painter.set_clip(clip);
 }
 
-/// A colour (translucent ones over the checkerboard) in a framed box.
 pub(crate) fn paint_swatch(cx: &mut PaintCx<'_, '_>, r: PxRect, c: Rgba) {
     let look = cx.look(&cx.theme.input);
     let lw = cx.line(1.0);
@@ -296,8 +260,6 @@ pub(crate) fn paint_swatch(cx: &mut PaintCx<'_, '_>, r: PxRect, c: Rgba) {
     cx.painter.frame(r, lw, look.border);
 }
 
-/// Cached pictures of the three gradients, rebuilt only when their size or
-/// source colour changes.
 #[derive(Default)]
 struct Pictures {
     plane: Option<((i32, i32, u32), Image)>,
@@ -305,8 +267,6 @@ struct Pictures {
     alpha: Option<((i32, i32, u32), Image)>,
 }
 
-/// The saturation/value square for `hue`: saturation grows to the right,
-/// value to the top.
 pub fn plane_pixels(w: i32, h: i32, hue: f64) -> Vec<u8> {
     let (w, h) = (w.max(1) as usize, h.max(1) as usize);
     let mut out = Vec::with_capacity(w * h * 4);
@@ -321,7 +281,6 @@ pub fn plane_pixels(w: i32, h: i32, hue: f64) -> Vec<u8> {
     out
 }
 
-/// The hue strip: 0° at the top to 360° at the bottom.
 pub fn hue_pixels(w: i32, h: i32) -> Vec<u8> {
     let (w, h) = (w.max(1) as usize, h.max(1) as usize);
     let mut out = Vec::with_capacity(w * h * 4);
@@ -338,7 +297,6 @@ pub fn hue_pixels(w: i32, h: i32) -> Vec<u8> {
     out
 }
 
-/// The alpha strip: `c` from transparent at the left to opaque at the right.
 pub fn alpha_pixels(w: i32, h: i32, c: Rgba) -> Vec<u8> {
     let (w, h) = (w.max(1) as usize, h.max(1) as usize);
     let mut out = Vec::with_capacity(w * h * 4);
@@ -385,10 +343,6 @@ impl Pictures {
     }
 }
 
-// ---------------------------------------------------------------------
-// ColorPicker
-// ---------------------------------------------------------------------
-
 const PARTS: [Part; 8] = [
     Part::Plane,
     Part::Hue,
@@ -400,13 +354,6 @@ const PARTS: [Part; 8] = [
     Part::Opacity,
 ];
 
-/// A full colour chooser. Drag in the square (saturation across, value up)
-/// and along the hue and alpha strips, or type in the hex field (hex, or
-/// anything `Rgba::parse_css` reads) and the R G B (A) fields. On the
-/// square and strips the arrow keys move by 1 % (hue: 1°), with Shift by
-/// 10 %; Tab moves between the parts. Emits [`Event::Changed`] while the
-/// colour changes (also while dragging) and [`Event::Submitted`] when a
-/// drag ends, a key adjusted a part or Enter ended a field.
 pub struct ColorPicker {
     model: ColorModel,
     with_alpha: bool,
@@ -451,8 +398,6 @@ impl ColorPicker {
         p
     }
 
-    /// Edit the alpha too (a strip and an A field); off, the colour is
-    /// always opaque.
     pub fn alpha(mut self, on: bool) -> ColorPicker {
         self.with_alpha = on;
         self
@@ -471,7 +416,6 @@ impl ColorPicker {
         &self.model
     }
 
-    /// True if the colour changed.
     pub fn set_value(&mut self, c: Rgba) -> bool {
         let c = if self.with_alpha {
             c
@@ -486,8 +430,6 @@ impl ColorPicker {
         changed
     }
 
-    /// Bring the text fields in line with the colour (the one being typed
-    /// into keeps its text).
     fn sync_fields(&mut self) {
         let c = self.value();
         if !self.hex_typing {
@@ -510,7 +452,6 @@ impl ColorPicker {
         PickerGeometry::new(b, cx_metrics, self.with_alpha)
     }
 
-    /// Hand the focus to `p`: the old text part is told it lost it.
     fn focus_part(&mut self, cx: &mut Cx<'_>, g: &PickerGeometry, p: Part) {
         if self.focus == p {
             return;
@@ -522,7 +463,6 @@ impl ColorPicker {
         cx.repaint();
     }
 
-    /// Give input to a text part and act on what it reports.
     fn send(&mut self, cx: &mut Cx<'_>, g: &PickerGeometry, p: Part, ev: &Input) -> bool {
         if !p.is_text() {
             return false;
@@ -549,7 +489,6 @@ impl ColorPicker {
             (Part::Hex, Event::Changed(_)) => {
                 let typed = self.hex.value().trim().to_owned();
                 if let Ok(mut c) = Rgba::parse_css(&typed) {
-                    // `#rrggbb` leaves the opacity alone.
                     let bare = typed.starts_with('#') && matches!(typed.len(), 4 | 7);
                     if bare || !self.with_alpha {
                         c.a = if self.with_alpha {
@@ -596,7 +535,6 @@ impl ColorPicker {
         }
     }
 
-    /// Apply a pointer position to the part being dragged.
     fn drag_to(&mut self, cx: &mut Cx<'_>, g: &PickerGeometry, p: Part, x: f32, y: f32) {
         let changed = match p {
             Part::Plane => {
@@ -605,7 +543,6 @@ impl ColorPicker {
                 self.model.set_sv(s, v)
             }
             Part::Hue => {
-                // 360° would be 0° again: the strip ends just short of it.
                 let h = fraction_at(y, g.hue.y0, g.hue.y1) * 360.0;
                 self.model.set_hue(if h >= 360.0 { 359.999 } else { h })
             }
@@ -627,7 +564,6 @@ impl ColorPicker {
         }
     }
 
-    /// Arrow keys on the square and the strips.
     fn adjust(&mut self, cx: &mut Cx<'_>, k: &KeyPress) -> bool {
         let step = if k.mods.shift { 0.10 } else { 0.01 };
         let sign = |neg: Key, pos: Key| {
@@ -673,7 +609,7 @@ impl ColorPicker {
             _ => return false,
         };
         self.changed(cx, changed);
-        // A key press is a whole adjustment.
+
         cx.emit(Event::Submitted(cx.id));
         true
     }
@@ -714,7 +650,6 @@ impl Widget for ColorPicker {
             }
         };
 
-        // Saturation/value square.
         let pr = snap(g.plane, s);
         let inner = pr.inset(lw);
         if let Some(img) = self.pictures.plane(inner.w(), inner.h(), self.model.hue()) {
@@ -738,7 +673,6 @@ impl Widget for ColorPicker {
         cx.painter.frame(cross, lw, mark);
         cx.painter.set_clip(clip);
 
-        // Hue strip.
         let hr = snap(g.hue, s);
         let hi = hr.inset(lw);
         if let Some(img) = self.pictures.hue(hi.w(), hi.h()) {
@@ -752,7 +686,6 @@ impl Widget for ColorPicker {
         cx.painter.frame(bar.inset(lw), lw, colors.background);
         cx.painter.set_clip(clip);
 
-        // Alpha strip over the checkerboard.
         if self.with_alpha {
             let ar = snap(g.alpha, s);
             let ai = ar.inset(lw);
@@ -770,7 +703,6 @@ impl Widget for ColorPicker {
             cx.painter.set_clip(clip);
         }
 
-        // Fields and the preview swatch.
         let f = cx.focused && self.focus == Part::Hex;
         cx.part(g.hex, f, false, |p| self.hex.paint(p));
         paint_swatch(cx, snap(g.swatch, s), c);
@@ -933,11 +865,6 @@ impl Widget for ColorPicker {
     }
 }
 
-// ---------------------------------------------------------------------
-// ColorButton
-// ---------------------------------------------------------------------
-
-/// What the pop-up of a [`ColorButton`] reports back.
 #[derive(Clone, Copy)]
 struct Chosen {
     color: Rgba,
@@ -987,9 +914,6 @@ impl PopupContent for ColorPopup {
     }
 }
 
-/// A button showing a colour; it opens a [`ColorPicker`]. The new colour
-/// applies when the pop-up closes (an outside click or Enter keeps it,
-/// Esc restores the old one). Emits [`Event::Changed`].
 pub struct ColorButton {
     value: Rgba,
     with_alpha: bool,
@@ -997,7 +921,6 @@ pub struct ColorButton {
     dismissed: Option<Instant>,
 }
 
-/// A click right after the pop-up went away is the click that dismissed it.
 const REOPEN_GUARD: Duration = Duration::from_millis(250);
 
 impl ColorButton {
@@ -1022,7 +945,6 @@ impl ColorButton {
         self.value
     }
 
-    /// True if it changed.
     pub fn set_value(&mut self, c: Rgba) -> bool {
         let c = if self.with_alpha {
             c
@@ -1142,4 +1064,3 @@ impl Widget for ColorButton {
         Some(crate::dialog::Value::Text(self.value.hex()))
     }
 }
-

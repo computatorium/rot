@@ -1,24 +1,3 @@
-//! Live configuration: watch `~/.config/rot`, `/etc/rot` and the palette
-//! directories. A change reloads the tokens (`rot.toml`, palettes) and
-//! tells the app which `<component>.toml` changed
-//! ([`crate::App::config_changed`]), so every component reloads its own
-//! file through the same mechanism.
-//!
-//! The inotify mechanism is `rot_core::watch`; this module is the
-//! appearance policy on top of it: which directories, which names matter,
-//! and how a directory that does not exist yet is covered. The platform
-//! layer registers [`Watcher::fd`] on its calloop loop. When it becomes
-//! readable, [`Watcher::drain`] says whether a relevant file changed; the
-//! tokens are then reloaded with [`crate::theme::load_tokens`] and fed
-//! through [`ThemeWatch::apply`]: a valid, different result repaints every
-//! window ([`crate::Ui::set_tokens`]); an invalid one keeps the last good
-//! theme and is reported once on stderr as a single line.
-//!
-//! Editors and `rot theme apply` replace files by rename, so directories are
-//! watched (close-after-write, moved-in, deleted), not files. A directory
-//! that does not exist yet is covered by watching its nearest existing
-//! ancestor until it appears.
-
 use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::io;
@@ -28,13 +7,11 @@ use std::path::{Path, PathBuf};
 use rot_core::watch::{self, Drained};
 use rot_theme::Tokens;
 
-/// Is a change to this file name a possible appearance change?
 pub fn relevant_name(name: &OsStr) -> bool {
     let n = name.to_string_lossy();
     n.ends_with(".toml") || n == "schemes.json"
 }
 
-/// Directories whose files make up the appearance.
 pub fn appearance_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     if let Ok(user) = rot_core::config::user_path()
@@ -51,7 +28,6 @@ pub fn appearance_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-/// The appearance directories on a [`rot_core::watch::Watcher`].
 pub struct Watcher {
     inner: watch::Watcher,
     wanted: Vec<PathBuf>,
@@ -73,9 +49,6 @@ impl Watcher {
         self.inner.fd()
     }
 
-    /// Watch every wanted directory that exists now; for the ones that do
-    /// not, watch the nearest existing ancestor. True if a wanted directory
-    /// became watched just now.
     fn arm(&mut self) -> bool {
         let mut new = false;
         for d in self.wanted.clone() {
@@ -88,17 +61,12 @@ impl Watcher {
                     new = true;
                 }
             } else if let Some(a) = d.ancestors().skip(1).find(|a| a.is_dir()) {
-                // A failure leaves the directory unwatched, as before.
                 let _ = self.inner.add(a, watch::CONFIG);
             }
         }
         new
     }
 
-    /// Read all pending events: the names of the `.toml` (and scheme) files
-    /// that changed, without duplicates. A directory that just appeared
-    /// reports `rot.toml` (everything in it may be new); so does a lost
-    /// event queue.
     pub fn drain(&mut self) -> Vec<String> {
         let Drained { events, overflow } = self.inner.drain();
         let mut changed: Vec<String> = Vec::new();
@@ -112,8 +80,7 @@ impl Watcher {
                 note(name.to_string_lossy().into_owned());
             }
         }
-        // Something appeared in an ancestor: a missing directory may
-        // exist now.
+
         if self.arm() || overflow {
             note("rot.toml".into());
         }
@@ -121,19 +88,15 @@ impl Watcher {
     }
 }
 
-/// What a reload attempt came to.
 #[derive(Debug, PartialEq)]
 pub enum Reload {
-    /// A valid, different theme: apply it.
     Changed(Box<Tokens>),
-    /// Valid but identical, or the same error as last time.
+
     Unchanged,
-    /// The files are invalid (first time this message): keep the last good
-    /// theme and log this one line.
+
     Invalid(String),
 }
 
-/// Remembers the last good tokens and the last reported error.
 pub struct ThemeWatch {
     last: Tokens,
     last_error: Option<String>,
@@ -172,4 +135,3 @@ impl ThemeWatch {
         }
     }
 }
-

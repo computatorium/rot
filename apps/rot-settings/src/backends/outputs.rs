@@ -1,10 +1,3 @@
-//! Displays: a wlr-output-management-v1 client (rot-wm serves it).
-//!
-//! The protocol runs on rot-ui's own Wayland connection and event loop
-//! ([`rot_ui::Wire`]): its events reach [`Outputs`] through the `Dispatch2`
-//! handlers below, the heads go to the UI as [`Update`]s through rot-ui's
-//! `Waker`, and the app calls [`Outputs::command`] directly.
-
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -23,7 +16,6 @@ use smithay_client_toolkit as sctk;
 
 use crate::live::Update;
 
-/// A mode as advertised: size in px, refresh in mHz.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Mode {
     pub w: i32,
@@ -33,13 +25,11 @@ pub struct Mode {
 }
 
 impl Mode {
-    /// "2560x1440 @ 143.97 Hz".
     pub fn label(&self) -> String {
         let hz = f64::from(self.mhz) / 1000.0;
         format!("{}x{} @ {:.2} Hz", self.w, self.h, hz)
     }
 
-    /// The `mode = "WxH@Hz"` string of wm.toml.
     pub fn config_string(&self) -> String {
         let hz = format!("{:.3}", f64::from(self.mhz) / 1000.0);
         let hz = hz.trim_end_matches('0').trim_end_matches('.');
@@ -60,7 +50,6 @@ pub enum Transform {
 }
 
 impl Transform {
-    /// The four the page offers.
     pub const ROTATIONS: [Transform; 4] = [
         Transform::Normal,
         Transform::R90,
@@ -68,7 +57,6 @@ impl Transform {
         Transform::R270,
     ];
 
-    /// The name wm.toml uses.
     pub fn name(self) -> &'static str {
         match self {
             Transform::Normal => "normal",
@@ -122,7 +110,6 @@ impl Transform {
     }
 }
 
-/// One output (a "head" of the protocol).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Head {
     pub name: String,
@@ -131,7 +118,7 @@ pub struct Head {
     pub description: String,
     pub enabled: bool,
     pub modes: Vec<Mode>,
-    /// Index into `modes`.
+
     pub current: Option<usize>,
     pub scale: f64,
     pub x: i32,
@@ -139,7 +126,6 @@ pub struct Head {
     pub transform: Transform,
 }
 
-/// What one head should look like.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HeadCfg {
     pub name: String,
@@ -152,7 +138,6 @@ pub struct HeadCfg {
 }
 
 impl HeadCfg {
-    /// The configuration a head has now.
     pub fn of(h: &Head) -> HeadCfg {
         HeadCfg {
             name: h.name.clone(),
@@ -166,19 +151,13 @@ impl HeadCfg {
     }
 }
 
-/// What the UI thread asks of the protocol thread.
 pub enum Cmd {
-    /// Check `cfg` with `test`, then (`test_first`) apply it; a revert
-    /// skips the test. The outcome comes back as
-    /// [`Update::OutputsApplied`] with `token`.
     Apply {
         token: u64,
         cfg: Vec<HeadCfg>,
         test_first: bool,
     },
 }
-
-// -- protocol state -------------------------------------------------------
 
 struct ManagerUd;
 struct HeadUd;
@@ -233,13 +212,9 @@ struct Inner {
     qh: QueueHandle<WlState>,
 }
 
-/// The output-management client, shared between rot-ui's protocol handlers
-/// and the app (which sends [`Cmd`]s).
 pub struct Outputs(RefCell<Inner>);
 
 impl Outputs {
-    /// Bind the manager on rot-ui's connection. Without the protocol the UI
-    /// gets an error update and `None`.
     pub fn bind(wire: &mut Wire<'_>, waker: Waker) -> Option<Rc<Outputs>> {
         let qh = wire.queue();
         let manager = match wire.globals().bind(&qh, 1..=4, ManagerUd) {
@@ -264,7 +239,6 @@ impl Outputs {
         Some(me)
     }
 
-    /// Run a command; false if the compositor went away.
     pub fn command(&self, c: Cmd) -> bool {
         let mut st = self.0.borrow_mut();
         if st.manager.is_none() {
@@ -291,7 +265,6 @@ impl Inner {
         self.tx.send(Update::OutputsApplied { token, result });
     }
 
-    /// Build a configuration object for `cfg` against the current serial.
     fn configure(
         &self,
         qh: &QueueHandle<WlState>,
@@ -303,7 +276,6 @@ impl Inner {
         let c = mgr.create_configuration(self.serial, qh, ConfigUd { token, stage });
         for h in &self.heads {
             let Some(want) = cfg.iter().find(|w| w.name == h.head.name) else {
-                // Every head must be configured; leave it as it is.
                 let now = HeadCfg::of(&h.view());
                 Self::set_head(&c, h, &now, qh)?;
                 continue;
@@ -576,4 +548,3 @@ impl Dispatch2<ZwlrOutputConfigurationHeadV1, WlState> for ConfigHeadUd {
     ) {
     }
 }
-

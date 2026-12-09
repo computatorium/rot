@@ -1,5 +1,3 @@
-//! `monitor.toml` (see `data/monitor.toml` for the documented defaults).
-
 use anyhow::{Result, bail};
 use rot_ui::{KeyDef, KeyMap};
 use serde::Deserialize;
@@ -7,7 +5,7 @@ use serde::Deserialize;
 pub const COMPONENT: rot_core::config::Component<'static> = rot_core::config::Component {
     name: "monitor",
     schema: 1,
-    // 0 → 1: files without a `schema` key.
+
     migrations: &[|_| {}],
 };
 
@@ -17,7 +15,7 @@ pub struct Config {
     pub monitor: Monitor,
     pub processes: Processes,
     pub logs: Logs,
-    /// Command → chord; the standard commands plus [`KEYS`].
+
     pub keys: KeyMap,
 }
 
@@ -69,7 +67,6 @@ impl Default for Logs {
     }
 }
 
-/// Monitor's own commands next to the standard ones (`rot_ui::STANDARD_KEYS`).
 pub const KEYS: &[KeyDef] = &[
     KeyDef::global("tab.processes", "Ctrl+1"),
     KeyDef::global("tab.resources", "Ctrl+2"),
@@ -77,7 +74,6 @@ pub const KEYS: &[KeyDef] = &[
     KeyDef::global("tab.logs", "Ctrl+4"),
 ];
 
-/// The file name the configuration watch reports.
 pub const FILE: &str = "monitor.toml";
 
 pub const TABS: [&str; 4] = ["processes", "resources", "services", "logs"];
@@ -108,11 +104,8 @@ impl Config {
     }
 }
 
-/// Load `/etc/rot/monitor.toml` and `~/.config/rot/monitor.toml` over the
-/// built-in defaults.
 pub fn load() -> Result<Config> {
     let c: Config = rot_core::config::load_component(&COMPONENT)?;
     c.validate()?;
     Ok(c)
 }
-

@@ -9,7 +9,6 @@ publish.workspace = true
 
 [features]
 default = []
-# Serialize/deserialize the config- and IPC-facing types (layouts, params, rules).
 serde = ["dep:serde"]
 
 [dependencies]

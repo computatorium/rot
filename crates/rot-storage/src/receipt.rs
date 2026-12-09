@@ -1,7 +1,3 @@
-//! The installation receipt (`/var/lib/rot/receipt.toml`): what Rot created or
-//! used, so that removal touches only resources the receipt names *and*
-//! rediscovery confirms. Contains no secrets.
-
 use std::path::{Component, Path};
 
 use anyhow::{Context, Result, bail};
@@ -18,7 +14,7 @@ pub const RECEIPT_PATH: &str = "/var/lib/rot/receipt.toml";
 pub struct Receipt {
     pub schema: u32,
     pub rot_version: String,
-    /// Timestamp supplied by the caller (this crate reads no clock).
+
     pub created: String,
     pub platform: String,
     pub firmware: Firmware,
@@ -36,26 +32,23 @@ pub struct Receipt {
     pub packages: Vec<String>,
 }
 
-/// A partition Rot created or used. Every field must match the running
-/// system before the partition counts as Rot's.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReceiptPartition {
     pub partuuid: String,
     pub role: Role,
-    /// Signature lsblk reports on the partition (`crypto_LUKS` for an
-    /// encrypted root); absent for a BIOS boot partition.
+
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fstype: Option<String>,
-    /// File system UUID, LUKS UUID or FAT volume id (`ABCD-EF01`) of that signature.
+
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fs_id: Option<String>,
-    /// [`crate::lsblk::Disk::stable_id`] of the disk.
+
     pub disk_id: String,
-    /// Partition-table UUID of the disk.
+
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ptuuid: Option<String>,
-    /// Start and size in bytes.
+
     pub start: u64,
     pub size: u64,
     pub created_by_rot: bool,
@@ -73,14 +66,11 @@ pub struct ReceiptLuks {
 #[serde(deny_unknown_fields)]
 pub struct ReceiptEsp {
     pub partuuid: String,
-    /// Paths relative to the ESP root that Rot wrote (filled by the
-    /// bootloader setup); each must pass [`esp_path_ok`].
+
     #[serde(default)]
     pub paths_written: Vec<String>,
 }
 
-/// A path Rot may record as written on an ESP: relative, plain components
-/// only, and under `EFI/rot/` or a `loader/entries/rot*` entry.
 pub fn esp_path_ok(path: &str) -> bool {
     if path.is_empty() || path.contains(['\\', '\0']) {
         return false;
@@ -95,8 +85,7 @@ pub fn esp_path_ok(path: &str) -> bool {
             _ => return false,
         }
     }
-    // `Path::components` drops `.` and repeated or trailing slashes; require
-    // the text to be exactly the normal components joined.
+
     if parts.join("/") != path {
         return false;
     }
@@ -108,8 +97,6 @@ pub fn esp_path_ok(path: &str) -> bool {
 }
 
 impl Receipt {
-    /// The storage part of a receipt for an executed plan. Boot entries, ESP
-    /// paths and packages are added by later installation stages.
     pub fn from_plan(plan: &Plan, rot_version: &str, created: &str) -> Receipt {
         Receipt {
             schema: RECEIPT_SCHEMA,
@@ -147,7 +134,6 @@ impl Receipt {
         }
     }
 
-    /// Schema and recorded ESP paths are valid.
     pub fn validate(&self) -> Result<()> {
         if self.schema != RECEIPT_SCHEMA {
             bail!(
@@ -181,24 +167,22 @@ impl Receipt {
         Self::from_toml(&text).with_context(|| format!("in {}", path.display()))
     }
 
-    /// Atomic write, mode 0644.
     pub fn save(&self, path: &Path) -> Result<()> {
         rot_sys::fsutil::atomic_write(path, self.to_toml()?.as_bytes(), 0o644)
     }
 }
 
-/// A resource the receipt names and the current system confirms.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OwnedResource {
     Partition {
         partuuid: String,
-        /// Current kernel path.
+
         path: String,
         role: Role,
         fstype: Option<String>,
         created_by_rot: bool,
     },
-    /// Files Rot wrote on a confirmed ESP.
+
     EspPaths {
         partuuid: String,
         paths: Vec<String>,
@@ -213,12 +197,6 @@ fn ieq(a: Option<&str>, b: Option<&str>) -> bool {
     }
 }
 
-/// Only resources the receipt names AND rediscovery confirms: a partition
-/// counts when exactly one device carries its PARTUUID and that partition
-/// matches every recorded field (disk identity and partition-table UUID,
-/// start, size, signature and its UUID). ESP paths count only if their ESP is
-/// confirmed and each path is valid. Subvolumes, boot entries and packages
-/// are not confirmable from a snapshot and are never returned.
 pub fn ownership_check(receipt: &Receipt, snap: &Snapshot) -> Vec<OwnedResource> {
     let mut out = Vec::new();
     for rp in &receipt.partitions {

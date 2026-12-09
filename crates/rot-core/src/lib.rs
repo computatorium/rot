@@ -1,7 +1,3 @@
-//! Rot's headless core: configuration, the package catalog, portable
-//! profiles, pacman integration, system health, boot, snapshots and
-//! backups. See docs/ARCHITECTURE.md.
-
 pub mod appearance;
 pub mod backup;
 pub mod boot;

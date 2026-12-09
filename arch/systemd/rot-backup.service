@@ -1,8 +1,6 @@
 [Unit]
 Description=Back up your files (rot backup)
 Documentation=man:rot(1) man:restic(1)
-# A repository on a USB disk may be absent: the run fails and the timer
-# tries again at the next interval (Persistent= catches up after downtime).
 
 [Service]
 Type=oneshot

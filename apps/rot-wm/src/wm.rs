@@ -1,13 +1,3 @@
-//! The glue between the compositor and `rot-layout`.
-//!
-//! [`Wm`] owns the [`rot_layout::State`] plus what the configuration adds
-//! to it (rules, tag names and layouts, border width) and turns
-//! [`State::arrange`] into [`Frame`]s: physical rectangles for the border
-//! and the client content of every visible window. It knows nothing about
-//! Wayland, so the map → state → arrange path is unit-tested without a
-//! display. The compositor only ever: allocates an id, calls a `State`
-//! method, then applies `frames()`.
-
 use std::collections::HashSet;
 
 use rot_layout::{
@@ -16,17 +6,15 @@ use rot_layout::{
 
 use crate::config::Validated;
 
-/// Geometry of one visible window this frame, physical px relative to its
-/// output's top-left.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Frame {
     pub id: WindowId,
     pub output: OutputId,
-    /// Cell including the border.
+
     pub outer: PxRect,
-    /// Client area (outer inset by `border`).
+
     pub content: PxRect,
-    /// Border width in physical px (0 for fullscreen).
+
     pub border: i32,
     pub z: u64,
     pub floating: bool,
@@ -45,11 +33,6 @@ pub struct Wm {
     next_output: u32,
 }
 
-/// The windows a user can see: every frame (bottom-most first) except those
-/// under a fullscreen window on the same output; none while `dark` (session
-/// locked or outputs powered off). Everything else is suspended
-/// (xdg_toplevel `suspended`): hidden tags and inactive tabs have no frame
-/// at all, so the caller suspends whatever is not in this set.
 pub fn visible_windows(frames: &[Frame], dark: bool) -> HashSet<WindowId> {
     let mut seen = HashSet::with_capacity(frames.len());
     if dark {
@@ -68,7 +51,6 @@ pub fn visible_windows(frames: &[Frame], dark: bool) -> HashSet<WindowId> {
     seen
 }
 
-/// Border width in whole physical pixels: never 0 unless configured 0.
 pub fn border_px(logical: f64, scale: f64) -> i32 {
     if logical <= 0.0 {
         0
@@ -97,11 +79,6 @@ impl Wm {
         wm
     }
 
-    /// Apply a (re)loaded configuration. Tag names, gaps and border always
-    /// follow the config; a tag's layout and master parameters are reset
-    /// only where the configured value changed, so runtime adjustments
-    /// survive an unrelated reload. Returns a note if something needs a
-    /// restart (the tag count is fixed per session).
     pub fn set_config(&mut self, cfg: &Validated, initial: bool) -> Option<String> {
         let mut rules = default_rules();
         rules.extend(cfg.raw.rule.iter().cloned());
@@ -152,7 +129,6 @@ impl Wm {
         let p = if params {
             self.params
         } else {
-            // Gaps always follow the config; master settings stay as adjusted.
             rot_layout::LayoutParams {
                 gaps_inner: self.params.gaps_inner,
                 gaps_outer: self.params.gaps_outer,
@@ -167,7 +143,6 @@ impl Wm {
         self.border_width
     }
 
-    /// Register an output and configure its tags.
     pub fn add_output(&mut self, name: &str, geometry: Rect, area: Rect, scale: f64) -> OutputId {
         let id = OutputId(self.next_output);
         self.next_output += 1;
@@ -178,26 +153,22 @@ impl Wm {
         id
     }
 
-    /// A fresh window id (never reused).
     pub fn next_window_id(&mut self) -> WindowId {
         let id = WindowId(self.next_window);
         self.next_window += 1;
         id
     }
 
-    /// Manage a window with the configured rules.
     pub fn map(&mut self, id: WindowId, props: WindowProps) -> bool {
         self.state.add_window(id, props, &self.rules)
     }
 
-    /// The output an action without an explicit target applies to.
     pub fn current_output(&self) -> Option<OutputId> {
         self.state
             .focused_output()
             .or_else(|| self.state.outputs().first().map(|o| o.id))
     }
 
-    /// Every visible window's frame, bottom-most first.
     pub fn frames(&self) -> Vec<Frame> {
         let focused = self.state.focused();
         let mut out: Vec<Frame> = self
@@ -230,9 +201,7 @@ impl Wm {
         out
     }
 
-    /// Visible tags of an output as a 1-based list (for IPC).
     pub fn tag_list(tags: Tags) -> Vec<u8> {
         tags.iter().map(|t| t + 1).collect()
     }
 }
-

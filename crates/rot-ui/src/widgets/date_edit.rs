@@ -1,7 +1,3 @@
-//! Date and time entry: [`DateEdit`] (text in the locale's short format
-//! plus a pop-up month) and [`TimeEdit`] (hour, minute, second and AM/PM
-//! segments).
-
 use crate::widget::{Constraint, MeasureCx, Measured};
 use std::ops::Range;
 use std::rc::Rc;
@@ -20,12 +16,6 @@ use crate::widget::{
 
 use super::{DateGrid, TextInput, control_frame, text_origin};
 
-// ---------------------------------------------------------------------
-// DateEdit
-// ---------------------------------------------------------------------
-
-/// The pop-up of a [`DateEdit`]: a compact month; a click or Enter on a
-/// day chooses it.
 struct DatePopup {
     value: CivilDate,
     today: CivilDate,
@@ -61,16 +51,8 @@ impl PopupContent for DatePopup {
     }
 }
 
-/// A click right after the pop-up went away is the click that dismissed it.
 const REOPEN_GUARD: Duration = Duration::from_millis(250);
 
-/// A date field: type a date in the locale's order (`12/09/2026`,
-/// `09.12.2026`; ISO also works), Up/Down change the day, PageUp/PageDown
-/// the month, and the ▾ button (or Alt+Down, F4) opens a month to pick
-/// from. Typed text applies on Enter or when the field loses focus (an
-/// unreadable date goes back to the last good one). Emits
-/// [`Event::Changed`] when the date changes and [`Event::Submitted`] on
-/// Enter.
 pub struct DateEdit {
     value: CivilDate,
     input: TextInput,
@@ -100,7 +82,6 @@ impl DateEdit {
         self.value
     }
 
-    /// True if it changed.
     pub fn set_value(&mut self, d: CivilDate) -> bool {
         let changed = d != self.value;
         self.value = d;
@@ -108,7 +89,6 @@ impl DateEdit {
         changed
     }
 
-    /// The ▾ button: a square at the right end (logical).
     fn button(b: Bounds) -> Bounds {
         Bounds::new((b.x1 - b.h()).max(b.x0), b.y0, b.x1, b.y1)
     }
@@ -117,7 +97,6 @@ impl DateEdit {
         self.input.value() == Self::text_of(self.value)
     }
 
-    /// Take the typed text as the value (or restore the last good one).
     fn commit(&mut self, cx: &mut Cx<'_>) {
         if !self.typed_is_current() {
             match locale::locale().parse_date(self.input.value()) {
@@ -166,7 +145,7 @@ impl Widget for DateEdit {
     fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
         let look = cx.look(&cx.theme.input);
         let st = cx.theme.text_style(&look);
-        // The widest short date of a year: 28 December of a late year.
+
         let sample = Self::text_of(CivilDate::new(2088, 12, 28).unwrap_or(self.value));
         let w = cx
             .text
@@ -181,7 +160,7 @@ impl Widget for DateEdit {
         let (b, focused, hovered) = (cx.bounds, cx.focused, cx.hovered);
         self.input.reserve_right = b.h();
         cx.part(b, focused, hovered, |p| self.input.paint(p));
-        // The ▾ button inside the field's frame.
+
         let btn = cx.look(&cx.theme.button);
         let bevel = cx.line(cx.theme.metrics.bevel);
         let r = snap(Self::button(b), cx.scale).inset(bevel);
@@ -333,8 +312,6 @@ impl Widget for DateEdit {
 }
 
 impl DateEdit {
-    /// Give the embedded text field the input; its own events are only
-    /// typing, which the date editor applies on Enter or focus loss.
     fn forward(&mut self, cx: &mut Cx<'_>, ev: &Input) -> bool {
         let (focused, hovered, b) = (cx.focused, cx.hovered, cx.bounds);
         let (used, _typing) = cx.part(b, focused, hovered, |p| self.input.input(p, ev));
@@ -342,14 +319,8 @@ impl DateEdit {
     }
 }
 
-// ---------------------------------------------------------------------
-// TimeEdit
-// ---------------------------------------------------------------------
-
-/// 12- or 24-hour display of a [`TimeEdit`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Clock {
-    /// As the locale writes times.
     #[default]
     Locale,
     H24,
@@ -366,18 +337,15 @@ impl Clock {
     }
 }
 
-/// A field of the time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Segment {
     Hour,
     Minute,
     Second,
-    /// AM/PM (12-hour display only).
+
     Period,
 }
 
-/// The rules of a time field without any UI: stepping, typing digits,
-/// and the text with the byte range of every segment.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TimeModel {
     pub h: u8,
@@ -388,7 +356,6 @@ pub struct TimeModel {
 }
 
 impl TimeModel {
-    /// The text and where each segment is in it.
     pub fn layout(&self) -> (String, Vec<(Segment, Range<usize>)>) {
         let text = locale::locale().format_time_in(
             self.h,
@@ -425,8 +392,6 @@ impl TimeModel {
         (text, segs)
     }
 
-    /// Step a segment by `delta` (wrapping; the hour wraps within the
-    /// day, the period toggles). True if the value changed.
     pub fn step(&mut self, seg: Segment, delta: i32) -> bool {
         let wrap = |v: u8, n: i32, modulus: i32| (i32::from(v) + n).rem_euclid(modulus) as u8;
         let old = (self.h, self.m, self.s);
@@ -451,10 +416,6 @@ impl TimeModel {
         true
     }
 
-    /// Type a digit into a segment. `pending` holds the first digit of a
-    /// two-digit entry. Returns (changed, move on to the next segment): a
-    /// second digit, or a first digit that cannot start a valid two-digit
-    /// number (a 3 for the hour of a 24-hour clock), completes the entry.
     pub fn type_digit(&mut self, seg: Segment, pending: &mut Option<u8>, d: u8) -> (bool, bool) {
         if d > 9 || seg == Segment::Period {
             return (false, false);
@@ -489,7 +450,6 @@ impl TimeModel {
         (old != (self.h, self.m, self.s), done)
     }
 
-    /// The segments in order for this display.
     pub fn segments(&self) -> Vec<Segment> {
         let mut v = vec![Segment::Hour, Segment::Minute];
         if self.seconds {
@@ -502,23 +462,17 @@ impl TimeModel {
     }
 }
 
-/// A time field with segments (hour, minute, optional seconds, AM/PM on a
-/// 12-hour clock): Up/Down (or the wheel) change the segment, digits type
-/// it (a full entry moves to the next segment), `:` or Right/Left move
-/// between segments, `a`/`p` set AM/PM. Emits [`Event::Changed`].
 pub struct TimeEdit {
     model: TimeModel,
     clock: Clock,
     segment: Segment,
     pending: Option<u8>,
-    /// The shaped text and its segments, rebuilt when the value, the clock
-    /// or the scale change.
+
     layout: Option<Rc<ShownTime>>,
-    /// Text origin of the last paint (logical).
+
     origin: f32,
 }
 
-/// A time as shown: its layout at `scale` and where each segment is in it.
 struct ShownTime {
     scale: f32,
     layout: Rc<TextLayout>,
@@ -555,12 +509,10 @@ impl TimeEdit {
         self
     }
 
-    /// (hour 0..=23, minute, second).
     pub fn value(&self) -> (u8, u8, u8) {
         (self.model.h, self.model.m, self.model.s)
     }
 
-    /// True if it changed.
     pub fn set_value(&mut self, h: u8, m: u8, s: u8) -> bool {
         let new = (h.min(23), m.min(59), s.min(59));
         let changed = new != self.value();
@@ -678,7 +630,7 @@ impl Widget for TimeEdit {
                 let look = cx.look(&cx.theme.input);
                 let shown = self.ensure_layout(cx.text, cx.theme, &look, cx.scale);
                 let i = shown.layout.hit(*x - self.origin, 0.0);
-                // The segment under the click, else the nearest.
+
                 let nearest = shown.segs.iter().min_by_key(|(_, r)| {
                     if i < r.start {
                         r.start - i
@@ -815,4 +767,3 @@ impl Widget for TimeEdit {
         Some(crate::dialog::Value::Text(format!("{h:02}:{m:02}:{s:02}")))
     }
 }
-

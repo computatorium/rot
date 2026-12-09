@@ -1,8 +1,3 @@
-//! Sampling on the shared worker model. A sample is a `Waker::spawn_job`
-//! that owns the samplers for its duration and hands them back with the
-//! result; the next deadline is a `Waker::send_after` message. While the
-//! mode is [`Mode::Off`] nothing is scheduled and nothing wakes the loop.
-
 use std::collections::HashSet;
 use std::time::Duration;
 
@@ -13,24 +8,20 @@ use crate::res::{ResSampler, Resources, Summary};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
-    /// Nothing is read.
     Off,
-    /// Processes plus the status bar summary.
+
     Processes,
-    /// CPU per core, memory, network, disks, GPU, temperatures.
+
     Resources,
 }
 
-/// One sample, delivered to the UI thread.
 pub enum Tick {
     Processes { procs: Vec<Proc>, summary: Summary },
     Resources(Box<Resources>),
 }
 
-/// The thread name of a sampling job, as a failed job reports it.
 pub const JOB: &str = "rot-monitor sampler";
 
-/// The samplers; they carry the history that rates are computed from.
 struct Samplers {
     procs: ProcSampler,
     res: ResSampler,
@@ -50,40 +41,33 @@ impl Samplers {
     }
 }
 
-/// A sampling job's result: the samplers come back with the sample.
 pub struct Sampled {
     samplers: Samplers,
     epoch: u64,
     tick: Tick,
 }
 
-/// A deadline of the generation it carries has come.
 pub struct Due(u64);
 
-/// The first sample after a mode starts has no history; a second one comes
-/// this soon after, so CPU percentages appear without waiting a full
-/// interval.
 const PRIME: Duration = Duration::from_millis(400);
 
-/// What is sampled and when. It lives on the UI thread and never reads
-/// anything itself.
 pub struct Telemetry {
     waker: Waker,
     pss: bool,
     interval: Duration,
     mode: Mode,
-    /// Rows on screen: the only ones whose PSS is read.
+
     visible: HashSet<u32>,
-    /// Idle samplers; `None` before the first job and while one runs.
+
     samplers: Option<Samplers>,
     in_flight: bool,
-    /// The samplers' history is stale (the mode changed).
+
     reset: bool,
-    /// A sample was asked for while one was running.
+
     again: bool,
-    /// Counts mode changes; a result of an older one is dropped.
+
     epoch: u64,
-    /// Counts armed deadlines; only the newest one fires.
+
     timer: u64,
     primed: bool,
 }
@@ -116,7 +100,6 @@ impl Telemetry {
         self.reset = true;
         self.primed = false;
         if m != Mode::Off {
-            // Prime now; the second sample follows shortly.
             self.sample();
         }
     }
@@ -132,22 +115,18 @@ impl Telemetry {
         self.visible = pids.into_iter().collect();
     }
 
-    /// Sample now.
     pub fn now(&mut self) {
         if self.mode != Mode::Off {
             self.sample();
         }
     }
 
-    /// A deadline message arrived.
     pub fn due(&mut self, d: Due) {
         if d.0 == self.timer && self.mode != Mode::Off {
             self.sample();
         }
     }
 
-    /// A sampling job finished: take its samplers back, schedule the next
-    /// sample and return the sample if it is still wanted.
     pub fn sampled(&mut self, s: Sampled) -> Option<Tick> {
         self.in_flight = false;
         self.samplers = Some(s.samplers);
@@ -169,7 +148,6 @@ impl Telemetry {
         current.then_some(s.tick)
     }
 
-    /// A sampling job panicked: its samplers are gone; start afresh.
     pub fn failed(&mut self) {
         self.in_flight = false;
         self.samplers = None;
@@ -192,7 +170,7 @@ impl Telemetry {
         }
         self.again = false;
         self.in_flight = true;
-        // A pending deadline is superseded by this sample.
+
         self.timer += 1;
         let mut samplers = self.samplers.take();
         let reset = std::mem::take(&mut self.reset);

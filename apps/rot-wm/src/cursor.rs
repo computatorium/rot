@@ -1,8 +1,3 @@
-//! Themed cursor images for named cursors (cursor-shape-v1 and the
-//! default pointer). The XCursor theme and size come from
-//! `[input.cursor]` (the same values are exported to clients as
-//! `XCURSOR_THEME`/`XCURSOR_SIZE`); a drawn arrow if no theme is installed.
-
 use std::collections::HashMap;
 
 use smithay::backend::allocator::Fourcc;
@@ -12,19 +7,17 @@ use smithay::utils::{Logical, Point, Transform};
 use tracing::warn;
 use xcursor::parser::{Image, parse_xcursor};
 
-/// RGBA pixels, size, hotspot.
 pub type CursorImage = (Vec<u8>, (u16, u16), (u16, u16));
 
 pub struct Cursors {
     theme: xcursor::CursorTheme,
     pub theme_name: String,
     pub size: u32,
-    /// (icon, integer scale) → buffer and hotspot (logical).
+
     cache: HashMap<(CursorIcon, u32), (MemoryRenderBuffer, Point<i32, Logical>)>,
     warned: bool,
 }
 
-/// Alternative names for icons older themes spell differently.
 fn fallbacks(icon: CursorIcon) -> &'static [&'static str] {
     match icon {
         CursorIcon::Default => &["left_ptr", "arrow"],
@@ -61,13 +54,10 @@ impl Cursors {
         }
     }
 
-    /// The configured theme or size changed.
     pub fn is(&self, theme: &str, size: u32) -> bool {
         self.theme_name == theme && self.size == size
     }
 
-    /// The default cursor image at scale 1 (XWayland's root cursor):
-    /// RGBA pixels, size, hotspot.
     pub fn default_image(&self) -> Option<CursorImage> {
         let imgs = self.images(CursorIcon::Default)?;
         let img = imgs
@@ -91,7 +81,6 @@ impl Cursors {
             .filter(|v| !v.is_empty())
     }
 
-    /// Buffer and hotspot for `icon` at an output scale.
     pub fn get(
         &mut self,
         icon: CursorIcon,
@@ -140,12 +129,11 @@ impl Cursors {
     }
 }
 
-/// A plain arrow (black fill, white outline), `px` tall.
 fn fallback_arrow(px: u32, scale: u32) -> (MemoryRenderBuffer, Point<i32, Logical>) {
     let h = px.max(8) as i32;
     let w = (h * 2 / 3).max(6);
     let mut data = vec![0u8; (w * h * 4) as usize];
-    // Inside the arrow: x <= y * 0.6 for the upper 3/4, then a stem.
+
     let inside = |x: i32, y: i32| -> bool {
         if y < 0 || x < 0 || y >= h || x >= w {
             return false;
@@ -163,7 +151,7 @@ fn fallback_arrow(px: u32, scale: u32) -> (MemoryRenderBuffer, Point<i32, Logica
         if inside(x, y) {
             let edge =
                 !inside(x - 1, y) || !inside(x + 1, y) || !inside(x, y - 1) || !inside(x, y + 1);
-            // Argb8888 little-endian byte order: B, G, R, A.
+
             let v = if edge { 255 } else { 0 };
             *px = [v, v, v, 255];
         }

@@ -1,5 +1,3 @@
-//! `rot doctor` and `rot repair`: the front end of `rot_core::health`.
-
 use anyhow::Result;
 use rot_core::fmt;
 use rot_core::health::{self, Context, Finding, Severity};
@@ -28,8 +26,6 @@ fn severity_name(s: Severity) -> &'static str {
     }
 }
 
-/// `error    pacman-lock   problem`, with the consequence and the remedy
-/// indented underneath (DESIGN section 15).
 fn print_findings(findings: &[Finding]) {
     let colour = fmt::colour_enabled(fmt::Stream::Stdout);
     let width = findings
@@ -63,7 +59,7 @@ pub fn doctor(json: bool, offline: bool) -> Result<()> {
 #[derive(Serialize)]
 struct Outcome<'a> {
     check: &'a str,
-    /// planned, declined, resolved, fixed, still-failing, failed
+
     result: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
@@ -120,8 +116,7 @@ pub fn repair(json: bool, yes: bool, only: &[String], dry_run: bool, offline: bo
             outcomes.push(out);
             continue;
         }
-        // The system may have changed since the scan (or an earlier repair
-        // fixed this too): check again right before acting.
+
         let fresh = health::run_one(f.check, &cx);
         if fresh.as_ref().is_none_or(|n| n.severity == Severity::Ok) {
             if !json {

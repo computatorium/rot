@@ -1,6 +1,3 @@
-//! About: `rot status --json` and `rot hardware --json` as compact
-//! key/value groups, plus memory from `/proc/meminfo`.
-
 use serde_json::Value;
 
 use super::Data;
@@ -8,14 +5,12 @@ use crate::model::{Action, Group, Item, Kind, Page};
 
 pub const ID: &str = "about";
 
-/// Groups of (label, value), in display order.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct About {
     pub groups: Vec<(String, Vec<(String, String)>)>,
 }
 
 impl About {
-    /// Plain text for the clipboard, one `Label: value` per line.
     pub fn text(&self) -> String {
         let mut out = String::new();
         for (title, rows) in &self.groups {
@@ -170,7 +165,6 @@ impl About {
     }
 }
 
-/// "15.6 GiB" from the `MemTotal` line of `/proc/meminfo`.
 pub fn memory(meminfo: &str) -> Option<String> {
     let kb: u64 = meminfo
         .lines()
@@ -244,4 +238,3 @@ pub fn page(data: &Data) -> Page {
         groups,
     }
 }
-

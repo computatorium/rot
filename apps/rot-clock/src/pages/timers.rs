@@ -1,5 +1,3 @@
-//! Timers: presets and a custom time on top, one row per timer below.
-
 use rot_ui::{
     Align, Button, Container, Id, Label, Layout, Progress, SidebarStack, Space, SpinBox, TextInput,
     TextRole, Tone, Ui, WidgetId,
@@ -9,13 +7,10 @@ use super::{Ctx, bar, page, role};
 use crate::moment::hms;
 use crate::state::{Phase, State};
 
-/// Minutes of the preset buttons.
 pub const PRESETS: [u64; 6] = [1, 3, 5, 10, 15, 30];
 
-/// What a timer row's button does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
-    /// Start, pause, resume or restart, by phase.
     Toggle,
     Reset,
     Remove,
@@ -47,7 +42,6 @@ pub struct TimersPage {
     shape: Option<Shape>,
 }
 
-/// The text of a row's start button.
 pub fn toggle_label(p: Phase) -> &'static str {
     match p {
         Phase::Idle => "Start",
@@ -115,7 +109,6 @@ impl TimersPage {
         }
     }
 
-    /// Which timer button, if any, `w` is.
     pub fn action_of(&self, w: WidgetId) -> Option<(String, Action)> {
         self.rows.iter().find_map(|r| {
             let a = if w == r.toggle {
@@ -131,7 +124,6 @@ impl TimersPage {
         })
     }
 
-    /// The seconds of the preset button `w`.
     pub fn preset_of(&self, w: WidgetId) -> Option<u64> {
         self.presets.iter().find(|(b, _)| w == *b).map(|(_, s)| *s)
     }
@@ -144,12 +136,10 @@ impl TimersPage {
         w == self.label
     }
 
-    /// Focus the time fields (Ctrl+N).
     pub fn focus_new(&self, ui: &mut Ui) {
         ui.set_focus(Some(self.minutes.id()));
     }
 
-    /// The time and label typed in the custom row.
     pub fn custom(&self, ui: &Ui) -> (u64, String) {
         let n = |id: Id<SpinBox>| ui.get(id).map_or(0.0, SpinBox::value).max(0.0) as u64;
         let secs = n(self.hours) * 3600 + n(self.minutes) * 60 + n(self.seconds);
@@ -164,8 +154,6 @@ impl TimersPage {
         ui.update(self.label, |l| l.set_value(""));
     }
 
-    /// The timer the user is working with: the one whose button has the
-    /// focus, else the only one.
     pub fn current(&self, ui: &Ui) -> Option<String> {
         if let Some(f) = ui.focused()
             && let Some((id, _)) = self.action_of(f)
@@ -271,7 +259,6 @@ impl TimersPage {
     }
 }
 
-/// `2 timers running`.
 pub fn summary(state: &State, now: i64) -> String {
     let running = state
         .timers
@@ -283,4 +270,3 @@ pub fn summary(state: &State, now: i64) -> String {
         n => format!("{} running", rot_core::fmt::count(n, "timer", "timers")),
     }
 }
-

@@ -1,8 +1,3 @@
-//! Shaping: text + style + spans → a parley layout. The single place that
-//! talks to parley's builder, so every layout path (one-off, cached,
-//! retained paragraph) shapes identically and is counted in
-//! [`rot_base::stats::Stat::Shape`].
-
 use std::ops::Range;
 
 use parley::{
@@ -14,7 +9,6 @@ use rot_base::stats::{self, Stat};
 use crate::style::Ink;
 use crate::{Span, TextLayout, TextStyle, TextSystem};
 
-/// A usable display scale: finite and positive, else 1.
 pub(crate) fn sane_scale(scale: f32) -> f32 {
     if scale.is_finite() && scale > 0.0 {
         scale
@@ -23,10 +17,6 @@ pub(crate) fn sane_scale(scale: f32) -> f32 {
     }
 }
 
-/// A wrap width quantised *down* to 1/64 logical px, or "no wrap". Layouts
-/// are broken at the quantised width, so a layout built for `w` never
-/// exceeds `w`, and widths that differ by less than a bucket share one
-/// cache entry and one line break.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct WidthKey(u32);
 
@@ -43,7 +33,6 @@ impl WidthKey {
         }
     }
 
-    /// The quantised width in logical px.
     pub fn px(self) -> Option<f32> {
         (self != WidthKey::NONE).then(|| self.0 as f32 / 64.0)
     }
@@ -53,8 +42,6 @@ impl WidthKey {
     }
 }
 
-/// Parse a POSIX locale name (`ja_JP.UTF-8@euro`) or BCP 47 tag (`zh-CN`).
-/// `C`, `POSIX` and the empty string mean "no locale".
 pub(crate) fn parse_locale(name: &str) -> Option<Language> {
     let base = name.split(['.', '@']).next().unwrap_or("");
     if base.is_empty() || base == "C" || base == "POSIX" {
@@ -63,7 +50,6 @@ pub(crate) fn parse_locale(name: &str) -> Option<Language> {
     Language::parse(&base.replace('_', "-")).ok()
 }
 
-/// The locale the environment asks for, by the usual POSIX precedence.
 pub(crate) fn env_locale() -> Option<Language> {
     ["LC_ALL", "LC_MESSAGES", "LANG"]
         .into_iter()
@@ -72,7 +58,6 @@ pub(crate) fn env_locale() -> Option<Language> {
         .and_then(|v| parse_locale(&v))
 }
 
-/// Clamp a range to the text and to char boundaries.
 pub(crate) fn clamp_range(text: &str, r: &Range<usize>) -> Range<usize> {
     let fix = |i: usize| {
         let mut i = i.min(text.len());
@@ -85,9 +70,6 @@ pub(crate) fn clamp_range(text: &str, r: &Range<usize>) -> Range<usize> {
     s..e.max(s)
 }
 
-/// Split the brush-carrying spans into non-overlapping ranges with merged
-/// foreground and background (the last span that sets each wins), joining
-/// neighbours that end up equal. Returns only ranges with some ink.
 fn ink_segments(text: &str, spans: &[Span]) -> Vec<(Range<usize>, Ink)> {
     let inked: Vec<(Range<usize>, &Span)> = spans
         .iter()
@@ -117,9 +99,6 @@ fn ink_segments(text: &str, spans: &[Span]) -> Vec<(Range<usize>, Ink)> {
     out
 }
 
-/// The family chain of a style: its own families, then the generic
-/// sans-serif or monospace family, then emoji last (Fontconfig fallback
-/// per script follows from fontique).
 fn family_chain<'a>(first: Option<&'a str>, style: &'a TextStyle) -> FontFamily<'a> {
     let mut names: Vec<FontFamilyName<'a>> = first
         .into_iter()
@@ -135,7 +114,6 @@ fn family_chain<'a>(first: Option<&'a str>, style: &'a TextStyle) -> FontFamily<
     FontFamily::List(names.into())
 }
 
-/// The OpenType features a style implies, with explicit ones winning.
 fn features_of(style: &TextStyle) -> Vec<FontFeature> {
     let lig = u16::from(style.ligatures);
     let mut features: Vec<FontFeature> = [
@@ -158,8 +136,6 @@ fn features_of(style: &TextStyle) -> Vec<FontFeature> {
 }
 
 impl TextSystem {
-    /// Shape `text` and break it at `width`. `scale` must be
-    /// [`sane_scale`]d.
     pub(crate) fn build_layout(
         &mut self,
         text: &str,
@@ -223,4 +199,3 @@ impl TextSystem {
         TextLayout::new(inner, scale, text.len(), style.align, width)
     }
 }
-

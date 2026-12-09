@@ -1,5 +1,3 @@
-//! The IPC server on the compositor's event loop (protocol in [`crate::ipc`]).
-
 use std::io::ErrorKind;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
@@ -89,7 +87,6 @@ fn ready(rot: &mut Rot, id: u64, r: Readiness) {
     let lines = match c.read_lines() {
         Ok(l) => l,
         Err(e) => {
-            // Best effort: tell the client why before closing.
             let _ = c.send(&ipc::reply_err(&e));
             debug!(client = id, reason = %e, "IPC client closed");
             rot.c.drop_ipc_client(id);

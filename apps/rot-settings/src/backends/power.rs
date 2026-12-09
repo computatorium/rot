@@ -1,6 +1,3 @@
-//! Power: power-profiles-daemon (profiles) and UPower (battery) over the
-//! system bus, on the one D-Bus worker ([`super::bus`]).
-
 use std::collections::HashMap;
 
 use futures_lite::future;
@@ -14,21 +11,17 @@ use zbus::zvariant::OwnedValue;
 
 use crate::live::{Op, Update};
 
-// The `net.hadess` name is served by every power-profiles-daemon release;
-// newer ones also answer on org.freedesktop.UPower.PowerProfiles.
 const PPD: &str = "net.hadess.PowerProfiles";
 const PPD_PATH: &str = "/net/hadess/PowerProfiles";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Profiles {
-    /// In the daemon's order, e.g. `power-saver`, `balanced`, `performance`.
     pub available: Vec<String>,
     pub active: String,
-    /// Why performance is throttled, when it is ("lap-detected", …).
+
     pub degraded: Option<String>,
 }
 
-/// "Charging", "Discharging, 2 h 5 min left", …
 pub fn battery_text(b: &Battery) -> String {
     let when = |s: u64, what: &str| {
         let (h, m) = (s / 3600, (s % 3600) / 60);
@@ -52,7 +45,6 @@ pub fn battery_text(b: &Battery) -> String {
     format!("{}%, {state}{extra}", b.percent)
 }
 
-/// A profile's label.
 pub fn profile_label(p: &str) -> String {
     match p {
         "performance" => "Performance".into(),
@@ -62,7 +54,6 @@ pub fn profile_label(p: &str) -> String {
     }
 }
 
-/// `Profiles` property → names, in order.
 pub fn profile_names(list: &[HashMap<String, OwnedValue>]) -> Vec<String> {
     list.iter()
         .filter_map(|m| String::try_from(m.get("Profile")?.try_clone().ok()?).ok())
@@ -95,7 +86,6 @@ fn rule(sender: &'static str) -> Result<zbus::MatchRule<'static>, String> {
         .build())
 }
 
-/// The Power page's two feeds on the shared system-bus connection.
 pub async fn service(conn: &Connection, waker: &Waker) -> Result<(), String> {
     let profiles = async {
         let mut rep = Reporter::new("rot-settings", "power profiles");
@@ -133,4 +123,3 @@ pub async fn act(conn: &Connection, op: &Op) -> Result<(), String> {
         .await
         .map_err(|e| format!("power-profiles-daemon: {e}"))
 }
-

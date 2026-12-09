@@ -1,8 +1,3 @@
-//! The journal: `journalctl -o json --follow` read on a worker thread into
-//! a bounded queue; the UI thread drains it only while the Logs tab is
-//! shown and the window visible (the worker never wakes the loop
-//! otherwise).
-
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -15,9 +10,8 @@ use serde_json::Value;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
-    /// Microseconds since the epoch.
     pub ts_us: u64,
-    /// 0 (emerg) to 7 (debug).
+
     pub prio: u8,
     pub unit: String,
     pub message: String,
@@ -27,7 +21,6 @@ const PRIORITY_NAMES: [&str; 8] = [
     "emerg", "alert", "crit", "err", "warning", "notice", "info", "debug",
 ];
 
-/// Name of a journal priority; anything above 7 is `debug`.
 pub fn priority_name(prio: u8) -> &'static str {
     PRIORITY_NAMES
         .get(usize::from(prio))
@@ -56,7 +49,6 @@ struct Raw {
     message: Option<Value>,
 }
 
-/// Journal field values are strings, numbers, or (binary/repeated) arrays.
 fn text(v: &Option<Value>) -> Option<String> {
     match v.as_ref()? {
         Value::String(s) => Some(s.clone()),
@@ -75,7 +67,6 @@ fn text(v: &Option<Value>) -> Option<String> {
     }
 }
 
-/// One line of `journalctl -o json`.
 pub fn parse_entry(line: &str) -> Option<Entry> {
     let r: Raw = serde_json::from_str(line).ok()?;
     let ts_us = text(&r.ts)?.parse().ok()?;
@@ -96,10 +87,8 @@ pub fn parse_entry(line: &str) -> Option<Entry> {
     })
 }
 
-/// What the filter row asks for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Filter {
-    /// Show entries at this priority or more urgent (7 = everything).
     pub max_prio: u8,
     pub unit: String,
     pub text: String,
@@ -115,14 +104,12 @@ impl Default for Filter {
     }
 }
 
-/// ASCII case-insensitive substring test; `needle` is already lower case.
 pub fn contains_ci(hay: &str, needle: &str) -> bool {
     let (h, n) = (hay.as_bytes(), needle.as_bytes());
     n.is_empty() || h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n))
 }
 
 impl Filter {
-    /// `unit` and `text` are lower case (see [`Filter::new`]).
     pub fn matches(&self, e: &Entry) -> bool {
         e.prio <= self.max_prio
             && contains_ci(&e.unit, &self.unit)
@@ -140,12 +127,10 @@ impl Filter {
     }
 }
 
-/// The entries kept in memory, numbered by a sequence that never repeats
-/// (table row keys), and the sequence numbers the filter lets through.
 #[derive(Default)]
 pub struct Store {
     entries: VecDeque<Entry>,
-    /// Sequence number of `entries[0]`.
+
     base: u64,
     shown: VecDeque<u64>,
     cap: usize,
@@ -200,7 +185,6 @@ impl Store {
         self.shown.clear();
     }
 
-    /// Sequence number (row key) of shown row `row`; `u64::MAX` past the end.
     pub fn key(&self, row: usize) -> u64 {
         self.shown.get(row).copied().unwrap_or(u64::MAX)
     }
@@ -218,28 +202,24 @@ impl Store {
     }
 }
 
-/// Arrival of new entries (sent to the UI thread).
 pub struct Wake;
 
-/// The journal reader failed or ended.
 pub struct Ended(pub String);
 
 struct Shared {
     queue: Mutex<VecDeque<Entry>>,
-    /// The UI wants to be woken for new entries.
+
     active: AtomicBool,
     cap: usize,
 }
 
-/// The running `journalctl` and the queue it fills.
 pub struct Feed {
     shared: Arc<Shared>,
-    /// Cancelling ends `journalctl`, which ends the reader thread.
+
     cancel: CancelToken,
 }
 
 impl Feed {
-    /// Start following the journal; `lines` is the history read first.
     pub fn start(waker: Waker, lines: usize, cap: usize) -> Result<Feed, String> {
         let cancel = CancelToken::new();
         let mut journal = Cmd::tool("journalctl")
@@ -268,8 +248,7 @@ impl Feed {
                             q.pop_front();
                         }
                     }
-                    // One wake stays pending until the UI takes it, however
-                    // fast entries arrive.
+
                     if s.active.load(Ordering::Acquire) && !waker.send_latest("journal", Wake) {
                         return;
                     }
@@ -285,13 +264,10 @@ impl Feed {
         Ok(Feed { shared, cancel })
     }
 
-    /// Wake the UI for new entries (the Logs tab is shown and visible), or
-    /// not.
     pub fn set_active(&self, on: bool) {
         self.shared.active.store(on, Ordering::Release);
     }
 
-    /// Take everything queued; entries arriving later wake the UI again.
     pub fn drain(&self) -> Vec<Entry> {
         let mut q = self.shared.queue.lock().unwrap_or_else(|p| p.into_inner());
         q.drain(..).collect()
@@ -303,4 +279,3 @@ impl Drop for Feed {
         self.cancel.cancel();
     }
 }
-

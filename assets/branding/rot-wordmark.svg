@@ -1,7 +1,4 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Rot wordmark "rot". Original artwork, CC-BY-SA-4.0 (see LICENSE).
-     Letters are drawn as paths on a 2-unit stroke grid (x-height 10,
-     ascender 3), so the wordmark needs no font. -->
 <svg xmlns="http://www.w3.org/2000/svg" width="28" height="13" viewBox="0 0 28 13" xmlns:c2pa="http://c2pa.org/manifest">
   <title>Rot</title>
   <g fill="#000000" fill-rule="evenodd">

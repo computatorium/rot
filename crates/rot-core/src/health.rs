@@ -1,14 +1,3 @@
-//! System health: the checks behind `rot doctor` and the repairs behind
-//! `rot repair` (and Settings' About page later), in one place.
-//!
-//! A check is read-only and unprivileged; it returns one [`Finding`] that
-//! says what is wrong, what it causes and how to fix it. Where a fix is
-//! safe, small and idempotent the finding carries it as [`Step`]s the front
-//! end previews, confirms and runs; before running, the front end runs the
-//! same check again ([`run_one`]) so a problem that went away is never
-//! "repaired". Destructive or judgement-dependent remedies (removing
-//! orphans, flashing firmware, editing pacman.conf) stay text.
-
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -33,7 +22,6 @@ pub enum Severity {
     Error,
 }
 
-/// A repair: what it does and the commands, in order.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Fix {
     pub summary: String,
@@ -89,16 +77,12 @@ impl Finding {
     }
 }
 
-/// What the caller knows that this crate cannot check itself.
 pub struct Context {
-    /// Result of validating every rot.toml layer (the appearance schema
-    /// belongs to rot-theme, which rot-core does not link).
     pub config: Result<(), String>,
-    /// Contact the network (repository reachability).
+
     pub online: bool,
 }
 
-/// Facts several checks share, gathered once.
 struct Facts<'a> {
     cx: &'a Context,
     installed: BTreeSet<String>,
@@ -118,8 +102,6 @@ impl Facts<'_> {
 
 type Check = fn(&Facts) -> Finding;
 
-/// Every check, in the order findings are shown (and repairs run: the
-/// database lock first, so later package repairs can work).
 const CHECKS: &[(&str, Check)] = &[
     ("pacman-lock", check_db_lock),
     ("disk-space", check_disk_space),
@@ -145,7 +127,6 @@ const CHECKS: &[(&str, Check)] = &[
     ("config", check_config),
 ];
 
-/// The ids of every check.
 pub fn check_ids() -> impl Iterator<Item = &'static str> {
     CHECKS.iter().map(|(id, _)| *id)
 }
@@ -168,7 +149,6 @@ fn gather(cx: &Context) -> Facts<'_> {
     }
 }
 
-/// Run every check (concurrently; the slowest one bounds the time).
 pub fn run(cx: &Context) -> Vec<Finding> {
     let f = gather(cx);
     std::thread::scope(|s| {
@@ -186,13 +166,11 @@ pub fn run(cx: &Context) -> Vec<Finding> {
     })
 }
 
-/// Run one check again (before and after a repair). `None`: unknown id.
 pub fn run_one(id: &str, cx: &Context) -> Option<Finding> {
     let (_, c) = CHECKS.iter().find(|(i, _)| *i == id)?;
     Some(c(&gather(cx)))
 }
 
-/// The most severe finding.
 pub fn worst(findings: &[Finding]) -> Severity {
     findings
         .iter()
@@ -200,8 +178,6 @@ pub fn worst(findings: &[Finding]) -> Severity {
         .max()
         .unwrap_or(Severity::Ok)
 }
-
-// ── packages ───────────────────────────────────────────────────────────────
 
 fn check_db_lock(_: &Facts) -> Finding {
     let id = "pacman-lock";
@@ -273,8 +249,7 @@ fn check_orphans(_: &Facts) -> Finding {
 
 fn check_pacnew(_: &Facts) -> Finding {
     let id = "pacnew";
-    // pacdiff's own list (files pacman's database knows as backup files),
-    // so the check and the merge agree on what needs merging.
+
     let Some(out) = Cmd::tool("pacdiff").ok().and_then(|c| {
         c.arg("--output")
             .env("LC_ALL", "C")
@@ -402,7 +377,7 @@ fn check_keyring(_: &Facts) -> Finding {
         )
         .with_fix("Initialise and populate the keyring", vec![init, populate]);
     }
-    // Trusted fingerprints from every installed keyring package.
+
     let mut trusted: Vec<(String, String)> = Vec::new();
     if let Ok(rd) = std::fs::read_dir("/usr/share/pacman/keyrings") {
         for e in rd.flatten() {
@@ -503,7 +478,6 @@ struct GpgKey {
     expires: Option<i64>,
 }
 
-/// Primary keys from `gpg --with-colons --list-keys`.
 fn parse_gpg_keys(out: &str) -> Vec<GpgKey> {
     let mut keys: Vec<GpgKey> = Vec::new();
     let mut pending: Option<(char, Option<i64>)> = None;
@@ -530,8 +504,6 @@ fn parse_gpg_keys(out: &str) -> Vec<GpgKey> {
     }
     keys
 }
-
-// ── storage and boot ───────────────────────────────────────────────────────
 
 fn check_disk_space(_: &Facts) -> Finding {
     let id = "disk-space";
@@ -652,8 +624,7 @@ fn check_initramfs(f: &Facts) -> Finding {
         }
         stale.extend(k.stale.iter().cloned());
     }
-    // A missing kernel image is copied by the kernel package's install
-    // hook, not by mkinitcpio: that needs a reinstall, not a rebuild.
+
     let images_only = missing.iter().all(|m| !m.contains("vmlinuz"));
     if !missing.is_empty() {
         let f = bad(
@@ -791,8 +762,6 @@ fn check_disks(_: &Facts) -> Finding {
     }
 }
 
-// ── hardware ───────────────────────────────────────────────────────────────
-
 fn check_microcode(f: &Facts) -> Finding {
     let id = "microcode";
     let cpu = fsutil::read_capped(Path::new("/proc/cpuinfo"), 1 << 20).unwrap_or_default();
@@ -811,8 +780,7 @@ fn check_microcode(f: &Facts) -> Finding {
             if let Ok(s) = Transaction::Install(vec![p.to_string()]).step("Install the microcode") {
                 steps.push(s);
             }
-            // mkinitcpio's microcode hook puts it into the initramfs;
-            // GRUB adds its own initrd line when the menu is regenerated.
+
             steps.push(mkinitcpio_step());
             if f.boot.loader == Loader::Grub {
                 steps.push(
@@ -872,7 +840,7 @@ fn check_graphics(f: &Facts) -> Finding {
     if gpus.is_empty() {
         return ok(id, "no PCI graphics device (Apple Silicon or headless)");
     }
-    // Only the GPU rules: laptop and hybrid groups are suggestions.
+
     let gpu_groups: BTreeSet<&String> = gpus
         .iter()
         .filter_map(|g| rules.gpu_rule(g.vendor_id, g.device_id))
@@ -909,9 +877,6 @@ fn check_graphics(f: &Facts) -> Finding {
         .map(|g| g.label())
         .collect();
     if !missing.is_empty() {
-        // With a kernel driver bound to every GPU the display works; the
-        // packages are what Rot recommends (another kernel variant of the
-        // driver may be installed instead).
         let severity = if unbound.is_empty() {
             Severity::Notice
         } else {
@@ -928,7 +893,7 @@ fn check_graphics(f: &Facts) -> Finding {
             format!("rot add {}", missing.join(" ")),
         );
         let mut steps = Vec::new();
-        // Kernel modules (NVIDIA) go into the initramfs (kms hook).
+
         let modules = missing.iter().any(|p| p.starts_with("nvidia"));
         if let Ok(s) = Transaction::Install(missing).step("Install the graphics packages") {
             steps.push(s);
@@ -961,8 +926,6 @@ fn check_graphics(f: &Facts) -> Finding {
             .join(", "),
     )
 }
-
-// ── services ───────────────────────────────────────────────────────────────
 
 fn check_failed_units(_: &Facts) -> Finding {
     let id = "services";
@@ -1199,7 +1162,6 @@ fn check_fwupd(_: &Facts) -> Finding {
     }
 }
 
-/// Device names with releases in `fwupdmgr get-updates --json`.
 fn parse_fwupd_updates(json: &str) -> Vec<String> {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(json) else {
         return Vec::new();
@@ -1232,4 +1194,3 @@ fn check_config(f: &Facts) -> Finding {
         ),
     }
 }
-

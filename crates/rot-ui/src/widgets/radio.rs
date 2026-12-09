@@ -6,9 +6,6 @@ use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Input, Key, PaintCx, Role, W
 
 use super::{control_frame_ring, text_origin};
 
-/// A group of mutually exclusive options drawn as a column (or row) of
-/// sunken boxes, the chosen one filled. One tab stop: arrows move the
-/// choice, Space chooses; emits [`Event::SelectionChanged`].
 pub struct RadioGroup {
     options: Vec<String>,
     selected: usize,
@@ -16,7 +13,7 @@ pub struct RadioGroup {
     hover: Option<usize>,
     text: Vec<TextLayout>,
     text_scale: f32,
-    /// Option rectangles, logical, relative to the widget.
+
     rects: Vec<Bounds>,
 }
 
@@ -44,7 +41,6 @@ impl RadioGroup {
         self.selected
     }
 
-    /// True if it changed.
     pub fn set_value(&mut self, i: usize) -> bool {
         let i = i.min(self.options.len().saturating_sub(1));
         let changed = self.selected != i;

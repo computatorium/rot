@@ -5,16 +5,13 @@ use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Input, Key, PaintCx, Role, W
 
 use super::{text_origin, within};
 
-/// `v` clamped to `[min, max]` and rounded to the nearest `step` from `min`
-/// (the last step may fall short of `max`; `max` itself is always
-/// reachable).
 pub fn snap_to_step(v: f64, min: f64, max: f64, step: f64) -> f64 {
     let v = v.clamp(min, max);
     if step <= 0.0 {
         return v;
     }
     let s = (min + round_step(v - min, step)).clamp(min, max);
-    // `max` is always reachable even when the grid does not hit it.
+
     if (max - v).abs() < (s - v).abs() {
         max
     } else {
@@ -22,13 +19,11 @@ pub fn snap_to_step(v: f64, min: f64, max: f64, step: f64) -> f64 {
     }
 }
 
-/// Thumb start (physical px from the track start) for a value fraction.
 pub fn thumb_pos(frac: f64, track: i32, thumb: i32) -> i32 {
     let free = (track - thumb).max(0);
     px(frac.clamp(0.0, 1.0) * f64::from(free), 1.0)
 }
 
-/// Value fraction for a thumb *centre* at `x` px from the track start.
 pub fn frac_at(x: i32, track: i32, thumb: i32) -> f64 {
     let free = (track - thumb).max(0);
     if free == 0 {
@@ -37,8 +32,6 @@ pub fn frac_at(x: i32, track: i32, thumb: i32) -> f64 {
     (f64::from(x - thumb / 2) / f64::from(free)).clamp(0.0, 1.0)
 }
 
-/// Marks made valid for a slider over `[min, max]`: finite, inside the
-/// range, ascending, without repeats.
 fn clean_marks(mut m: Vec<f64>, min: f64, max: f64) -> Vec<f64> {
     m.retain(|v| v.is_finite() && (min..=max).contains(v));
     m.sort_by(f64::total_cmp);
@@ -46,11 +39,6 @@ fn clean_marks(mut m: Vec<f64>, min: f64, max: f64) -> Vec<f64> {
     m
 }
 
-/// Horizontal slider with keyboard steps, page steps and a value label.
-/// Emits [`Event::Changed`] on every change and [`Event::Submitted`] when a
-/// drag or a key or wheel adjustment ends (seek bars act on that, not on
-/// every step of a drag). Optional marks (chapters) show as ticks on the
-/// track.
 pub struct Slider {
     min: f64,
     max: f64,
@@ -61,12 +49,11 @@ pub struct Slider {
     unit: String,
     show_value: bool,
     marks: Vec<f64>,
-    /// Distance from the thumb centre to the grab point while dragging.
+
     drag: Option<i32>,
-    /// Width reserved for the value label (logical px).
+
     label_w: f32,
-    /// The label texts: the value, and the two ends that size the column.
-    /// Rebuilt when the value, `decimals` or `unit` change.
+
     texts: [String; 3],
 }
 
@@ -96,35 +83,34 @@ impl Slider {
         self.refresh_texts();
         self
     }
-    /// Step of PageUp/PageDown.
+
     pub fn page(mut self, page: f64) -> Slider {
         self.page = page.max(self.step);
         self
     }
-    /// Digits after the point in the value label.
+
     pub fn decimals(mut self, d: usize) -> Slider {
         self.decimals = d;
         self.refresh_texts();
         self
     }
-    /// Text after the value (`"%"`, `" px"`).
+
     pub fn unit(mut self, u: impl Into<String>) -> Slider {
         self.unit = u.into();
         self.refresh_texts();
         self
     }
-    /// Show the value next to the track (default on).
+
     pub fn show_value(mut self, show: bool) -> Slider {
         self.show_value = show;
         self
     }
-    /// Ticks on the track at these values (chapters); values outside the
-    /// range are dropped.
+
     pub fn marks(mut self, m: Vec<f64>) -> Slider {
         self.marks = clean_marks(m, self.min, self.max);
         self
     }
-    /// Replace the marks; true if they changed.
+
     pub fn set_marks(&mut self, m: Vec<f64>) -> bool {
         let m = clean_marks(m, self.min, self.max);
         let changed = m != self.marks;
@@ -134,7 +120,7 @@ impl Slider {
     pub fn value(&self) -> f64 {
         self.value
     }
-    /// True if it changed.
+
     pub fn set_value(&mut self, v: f64) -> bool {
         let v = snap_to_step(v, self.min, self.max, self.step);
         let changed = v != self.value;
@@ -168,7 +154,6 @@ impl Slider {
         }
     }
 
-    /// Track strip and thumb size in physical px for a widget box.
     fn geometry(&self, b: crate::Bounds, s: f32, m: &crate::Metrics) -> (PxRect, i32, i32) {
         let r = snap(b, s);
         let reserve = if self.show_value {
@@ -189,7 +174,6 @@ impl Slider {
         self.change(cx, self.min + f * (self.max - self.min));
     }
 
-    /// Move to `v`; true if the value changed.
     fn change(&mut self, cx: &mut Cx<'_>, v: f64) -> bool {
         let v = snap_to_step(v, self.min, self.max, self.step);
         let changed = v != self.value;
@@ -202,7 +186,6 @@ impl Slider {
         changed
     }
 
-    /// A one-shot adjustment (key, wheel): changed and finished at once.
     fn adjust(&mut self, cx: &mut Cx<'_>, v: f64) {
         if self.change(cx, v) {
             cx.emit(Event::Submitted(cx.id));
@@ -238,7 +221,7 @@ impl Widget for Slider {
         let m = cx.theme.metrics;
         let (track, tw, th) = self.geometry(cx.bounds, s, &m);
         let bw = cx.line(m.bevel);
-        // The groove.
+
         let gh = px(m.xs, s).max(2 * bw + 1);
         let gy = track.y0 + (track.h() - gh) / 2;
         let groove = PxRect::new(track.x0, gy, track.x1, gy + gh);
@@ -247,7 +230,7 @@ impl Widget for Slider {
         }
         cx.painter
             .bevel(groove, bw, false, look.bevel_light, look.bevel_dark);
-        // Marks: a tick through the groove at each value.
+
         if !self.marks.is_empty() {
             let (tick, reach) = (cx.line(m.border), px(m.xs, s));
             let span = self.max - self.min;
@@ -264,7 +247,7 @@ impl Widget for Slider {
                 );
             }
         }
-        // The thumb.
+
         let tx = track.x0 + thumb_pos(self.frac(), track.w(), tw);
         let ty = track.y0 + (track.h() - th) / 2;
         let thumb = PxRect::new(tx, ty, tx + tw, ty + th);
@@ -316,8 +299,7 @@ impl Widget for Slider {
                 let (track, tw, _) = self.geometry(cx.bounds, cx.scale, &cx.theme.metrics);
                 let px_x = px(*x, cx.scale);
                 let tx = track.x0 + thumb_pos(self.frac(), track.w(), tw);
-                // Grabbing the thumb keeps the value until it moves; a click
-                // on the groove jumps there.
+
                 let on_thumb = px_x >= tx && px_x < tx + tw;
                 let grab = if on_thumb { px_x - (tx + tw / 2) } else { 0 };
                 self.drag = Some(grab);
@@ -392,4 +374,3 @@ impl Widget for Slider {
         Some(crate::dialog::Value::Number(self.value))
     }
 }
-

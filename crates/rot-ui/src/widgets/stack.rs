@@ -1,22 +1,3 @@
-//! Page stacks: [`Tabs`] (a strip of titles on top) and [`SidebarStack`]
-//! (a list of categories on the left). Both are containers whose children
-//! are the pages, one per title, in order: all pages exist all the time
-//! (their widgets keep ids and state), only the selected one is laid out,
-//! painted, hit, focused and exported ([`Widget::stack_page`]). Switching
-//! is a relayout, never a rebuild.
-//!
-//! ```no_run
-//! # use rot_ui::*;
-//! # let mut ui = Ui::new(&theme::builtin_tokens());
-//! let tabs = ui.add(ui.root(), Tabs::new(["General", "Advanced"]), Layout::column().grow(1.0));
-//! let general = ui.add(tabs, Container::new(), Layout::column());
-//! let advanced = ui.add(tabs, Container::new(), Layout::column());
-//! ```
-//!
-//! Selection: click, arrows / Home / End on the focused strip, and
-//! Ctrl+PageUp / Ctrl+PageDown (Ctrl+Tab / Ctrl+Shift+Tab) from anywhere
-//! inside; [`Event::SelectionChanged`] tells the app.
-
 use crate::widget::{Chrome, MeasureCx};
 use rot_text::TextLayout;
 
@@ -25,18 +6,15 @@ use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Input, Key, KeyPress, PaintC
 
 use super::{text_origin, within};
 
-/// What both stacks share: titles, the selection, the shown subset and
-/// per-title text and boxes.
 pub(super) struct Entries {
     pub(super) titles: Vec<String>,
     pub(super) selected: usize,
-    /// Titles shown (all when `None`): a sidebar search.
+
     filter: Option<Vec<usize>>,
     pub(super) hover: Option<usize>,
     pub(super) text: Vec<TextLayout>,
     pub(super) text_scale: f32,
-    /// Title boxes, logical, relative to the widget; `None` when filtered
-    /// out.
+
     pub(super) rects: Vec<Option<Bounds>>,
 }
 
@@ -101,8 +79,6 @@ impl Entries {
         cx.repaint();
     }
 
-    /// The visible entry `step` places from the selection (wrapping when
-    /// `wrap`).
     pub(super) fn step(&self, step: isize, wrap: bool) -> Option<usize> {
         let v = self.visible();
         if v.is_empty() {
@@ -118,9 +94,6 @@ impl Entries {
         v.get(t as usize).copied()
     }
 
-    /// Keys every stack handles: arrows (`prev`/`next` per orientation)
-    /// and Home/End when the strip is focused; Ctrl+PageUp/PageDown and
-    /// Ctrl+(Shift+)Tab from anywhere inside.
     pub(super) fn key(&mut self, cx: &mut Cx<'_>, k: &KeyPress, prev: Key, next: Key) -> bool {
         let m = k.mods;
         let t = match k.key {
@@ -183,8 +156,6 @@ impl Entries {
         matches!(ev, Input::Release { x, y, .. } if self.at(*x, *y, cx.bounds).is_some())
     }
 
-    /// Paint entry `i` in `rp`: the selected one inverted, the hovered one
-    /// in the hover shade; `pad` physical px before the text.
     pub(super) fn paint_entry(
         &self,
         cx: &mut PaintCx<'_, '_>,
@@ -230,11 +201,9 @@ impl Entries {
     }
 }
 
-/// Category pages: a list of titles on the left, one child page per
-/// title (Rot Settings, Rot Monitor). Entries can be filtered (search).
 pub struct SidebarStack {
     e: Entries,
-    /// Use `Metrics::sidebar_w` instead of the widest title.
+
     fixed: bool,
     side_w: f32,
 }
@@ -247,7 +216,7 @@ impl SidebarStack {
             side_w: 0.0,
         }
     }
-    /// Sidebar of `Metrics::sidebar_w`; the widest title otherwise.
+
     pub fn fixed_width(mut self) -> SidebarStack {
         self.fixed = true;
         self
@@ -255,15 +224,14 @@ impl SidebarStack {
     pub fn value(&self) -> usize {
         self.e.selected
     }
-    /// Show page `i`; true if it changed.
+
     pub fn set_value(&mut self, i: usize) -> bool {
         self.e.set(i)
     }
     pub fn titles(&self) -> &[String] {
         &self.e.titles
     }
-    /// Show only these entries (`None`: all). The selected page stays
-    /// shown even when its entry is filtered out. True if it changed.
+
     pub fn set_filter(&mut self, f: Option<Vec<usize>>) -> bool {
         if f == self.e.filter {
             return false;

@@ -1,9 +1,3 @@
-//! Cooperative cancellation shared by the CLI and the installer worker.
-//!
-//! A [`CancelToken`] is a flag plus the process groups of running children.
-//! Cancelling sets the flag and sends SIGTERM to every registered group, so a
-//! long `pacstrap` or `mkinitcpio` run stops promptly without polling.
-
 #![allow(unsafe_code, reason = "libc calls behind this module's safe API")]
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,9 +14,9 @@ pub struct CancelToken {
 struct Inner {
     cancelled: AtomicBool,
     groups: Mutex<Vec<i32>>,
-    /// Signalled when a group unregisters, so the SIGKILL watchdog ends early.
+
     groups_changed: Condvar,
-    /// Signalled by `cancel`, so `wait_timeout` ends early.
+
     cancel_signal: (Mutex<()>, Condvar),
 }
 
@@ -35,8 +29,6 @@ impl CancelToken {
         self.inner.cancelled.load(Ordering::SeqCst)
     }
 
-    /// Request cancellation: SIGTERM to registered child process groups,
-    /// followed by SIGKILL after a grace period if they are still alive.
     pub fn cancel(&self) {
         if self.inner.cancelled.swap(true, Ordering::SeqCst) {
             return;
@@ -53,7 +45,6 @@ impl CancelToken {
         }
     }
 
-    /// Wait up to `timeout` for cancellation; true if the token is cancelled.
     pub fn wait_timeout(&self, timeout: Duration) -> bool {
         let (lock, cv) = &self.inner.cancel_signal;
         let Ok(guard) = lock.lock() else {
@@ -63,8 +54,6 @@ impl CancelToken {
         self.is_cancelled()
     }
 
-    /// Clear the flag so the next operation can run (e.g. after the user
-    /// chose "retry" in the installer).
     pub fn reset(&self) {
         self.inner.cancelled.store(false, Ordering::SeqCst);
     }
@@ -85,8 +74,6 @@ impl CancelToken {
         self.inner.groups_changed.notify_all();
     }
 
-    /// Wait until every registered group has exited or `grace` has passed,
-    /// then SIGKILL whatever is left.
     fn kill_after(&self, grace: Duration) {
         let Ok(guard) = self.inner.groups.lock() else {
             return;
@@ -111,8 +98,6 @@ impl CancelToken {
             .unwrap_or_default()
     }
 
-    /// Install SIGINT/SIGTERM/SIGHUP handling that cancels this token.
-    /// Used by the CLI; the TUI receives Ctrl-C as a key event instead.
     pub fn install_signal_handler(&self) -> anyhow::Result<()> {
         use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
         let mut signals = signal_hook::iterator::Signals::new([SIGINT, SIGTERM, SIGHUP])?;
@@ -130,8 +115,6 @@ impl CancelToken {
 
 fn signal_group(pgid: i32, sig: i32) {
     if pgid > 1 {
-        // SAFETY: kill(2) with a negative pid targets a process group; errors
-        // (group already gone) are harmless and ignored.
         unsafe {
             libc::kill(-pgid, sig);
         }

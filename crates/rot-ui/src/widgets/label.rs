@@ -3,17 +3,6 @@ use rot_text::{Align, Elide, Paragraph, Span, TextStyle, TextSystem};
 use crate::theme::{Look, Theme, Tone};
 use crate::widget::{Access, Avail, Constraint, MeasureCx, Measured, PaintCx, Role, Widget};
 
-/// Static text. Single line unless `wrap`.
-///
-/// The reference leaf of the layout engine: it answers min-content (the
-/// widest unbreakable fragment), max-content (the whole text on one line),
-/// a height at any width, and its first baseline, from one retained
-/// [`Paragraph`]: a width change re-breaks, never reshapes.
-///
-/// Text can carry [`Span`] runs (weight, slope, colour). A label that
-/// elides ends in an ellipsis where its box is too narrow
-/// ([`TextSystem::layout_elided`]); it shows one unstyled line, so spans and
-/// wrapping do not apply to it.
 pub struct Label {
     text: String,
     spans: Vec<Span>,
@@ -23,8 +12,7 @@ pub struct Label {
     tone: Tone,
     align: Align,
     para: Option<Paragraph>,
-    /// The theme style with this label's alignment, kept while the theme
-    /// style it came from (by [`TextStyle::key`]) is the same.
+
     aligned: Option<(u64, TextStyle)>,
 }
 
@@ -42,28 +30,27 @@ impl Label {
             aligned: None,
         }
     }
-    /// Wrap at the available width.
+
     pub fn wrap(mut self, wrap: bool) -> Label {
         self.wrap = wrap;
         self
     }
-    /// Replace the text with an ellipsis (at the end or the middle) when it
-    /// does not fit the box.
+
     pub fn elide(mut self, how: Elide) -> Label {
         self.elide = Some(how);
         self
     }
-    /// Show at most `n` lines of wrapped text; the rest is clipped.
+
     pub fn max_lines(mut self, n: usize) -> Label {
         self.max_lines = Some(n);
         self
     }
-    /// Styled runs over the text (byte ranges).
+
     pub fn spans(mut self, spans: Vec<Span>) -> Label {
         self.spans = spans;
         self
     }
-    /// Change the runs; true if they changed.
+
     pub fn set_spans(&mut self, spans: &[Span]) -> bool {
         if self.spans == spans {
             return false;
@@ -72,12 +59,12 @@ impl Label {
         self.spans.extend_from_slice(spans);
         true
     }
-    /// Semantic colour (`Tone::Muted` for secondary text).
+
     pub fn tone(mut self, t: Tone) -> Label {
         self.tone = t;
         self
     }
-    /// Change the tone; true if it changed.
+
     pub fn set_tone(&mut self, t: Tone) -> bool {
         let changed = self.tone != t;
         self.tone = t;
@@ -90,7 +77,7 @@ impl Label {
     pub fn text(&self) -> &str {
         &self.text
     }
-    /// Change the text; true if it changed.
+
     pub fn set_text(&mut self, t: impl Into<String>) -> bool {
         let t = t.into();
         if t == self.text {
@@ -100,8 +87,6 @@ impl Label {
         true
     }
 
-    /// The style to shape with: the theme's for `look`, with this label's
-    /// alignment (cloned only when the alignment differs, and then once).
     fn style<'a>(
         aligned: &'a mut Option<(u64, TextStyle)>,
         align: Align,
@@ -119,7 +104,6 @@ impl Label {
         aligned.as_ref().map_or(src, |(_, s)| s)
     }
 
-    /// The paragraph, brought up to date with the text and the style.
     fn paragraph(&mut self, theme: &Theme, look: &Look) -> &mut Paragraph {
         let style = Label::style(&mut self.aligned, self.align, theme, look);
         let p = self
@@ -131,7 +115,6 @@ impl Label {
         p
     }
 
-    /// The width text is wrapped at, if it wraps or aligns inside its box.
     fn wraps_at(&self, w: Option<f32>) -> Option<f32> {
         if self.wrap || self.align != Align::Start {
             w

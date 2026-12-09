@@ -1,5 +1,3 @@
-//! Alarms: a table sorted by the next ring, and the edit dialog.
-
 use jiff::Zoned;
 use rot_ui::{
     Align, ButtonRole, Cell, Checkbox, Column, Container, DialogBody, DialogButton, DialogResult,
@@ -52,9 +50,6 @@ impl TableModel for AlarmModel {
     }
 }
 
-/// The rows of the table in the order shown: alarms that will ring, soonest
-/// first; then the ones that cannot (missed); then the ones turned off, by
-/// time of day.
 pub fn rows(alarms: &[Alarm], now: &Zoned, fmt: TimeFormat) -> Vec<AlarmRow> {
     let mut out: Vec<AlarmRow> = alarms
         .iter()
@@ -147,7 +142,6 @@ impl AlarmsPage {
         });
     }
 
-    /// The id of the alarm under the cursor.
     pub fn selected(&self, ui: &Ui) -> Option<String> {
         let t = ui.get(self.table)?;
         let key = t.cursor_key()?;
@@ -158,7 +152,6 @@ impl AlarmsPage {
             .map(|r| r.id.clone())
     }
 
-    /// The id of the alarm with this table key.
     pub fn id_of_key(&self, ui: &Ui, key: u64) -> Option<String> {
         ui.get(self.table)?
             .model()
@@ -169,7 +162,6 @@ impl AlarmsPage {
     }
 }
 
-/// The next ring as the status bar says it: `Gym in 7 h 12 min`.
 pub fn next_summary(state: &State, now: &Zoned) -> String {
     state
         .alarms
@@ -189,8 +181,6 @@ pub fn next_summary(state: &State, now: &Zoned) -> String {
         )
 }
 
-/// The alarm after the on/off switch was pressed. A one-shot alarm turned
-/// on again rings at the next such time.
 pub fn toggled(a: &Alarm, now: &Zoned) -> Alarm {
     let mut t = a.clone();
     t.enabled = !a.enabled;
@@ -199,8 +189,6 @@ pub fn toggled(a: &Alarm, now: &Zoned) -> Alarm {
     }
     t
 }
-
-// ── the edit dialog ─────────────────────────────────────────────────────────
 
 pub const SAVE: u32 = 1;
 pub const CANCEL: u32 = 0;
@@ -287,7 +275,6 @@ pub fn edit_dialog(a: &Alarm, fmt: TimeFormat, adding: bool) -> DialogSpec {
     ))
 }
 
-/// The alarm the dialog describes, built on `base` (its id stays).
 pub fn alarm_from(r: &DialogResult, base: &Alarm, now: &Zoned) -> Result<Alarm, String> {
     let (h, m) = r
         .text(TIME)
@@ -322,4 +309,3 @@ pub fn alarm_from(r: &DialogResult, base: &Alarm, now: &Zoned) -> Result<Alarm, 
     }
     Ok(a)
 }
-

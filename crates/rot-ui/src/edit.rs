@@ -1,12 +1,3 @@
-//! Text editing model: text, caret and selection, independent of layout,
-//! drawing and input devices, and the undo [`History`] shared by every text
-//! widget (the single-line [`TextEdit`] and the rope-backed `TextArea`).
-//!
-//! Indices are byte offsets on grapheme boundaries. Logical steps
-//! (backspace, delete, Ctrl+Left/Right) use Unicode segmentation; visual
-//! steps (Left/Right in bidi text) come from the layout via
-//! [`TextEdit::set_caret`].
-
 use std::ops::Range;
 
 use rot_text::{next_grapheme, next_word, prev_grapheme, prev_word};
@@ -14,30 +5,26 @@ use rot_text::{next_grapheme, next_word, prev_grapheme, prev_word};
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TextEdit {
     text: String,
-    /// Moving end of the selection (the caret).
+
     caret: usize,
-    /// Fixed end; equal to `caret` when nothing is selected.
+
     anchor: usize,
-    /// Maximum length in bytes (`None` = unlimited).
+
     pub max_len: Option<usize>,
     history: History,
-    /// Secrets keep no history (nothing to undo into memory).
+
     secret: bool,
 }
 
-/// What kind of change an edit is, for grouping undo steps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditKind {
-    /// Typed text: consecutive typing within a word is one undo step.
     Typing,
-    /// Deleting single characters backwards/forwards: grouped like typing.
+
     Erase,
-    /// Paste, cut, drop, IME commit, replace: always its own step.
+
     Other,
 }
 
-/// One reversible change: at byte `at`, `removed` was replaced by
-/// `inserted`; caret/anchor before and after.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Change {
     pub(crate) at: usize,
@@ -48,24 +35,19 @@ pub(crate) struct Change {
     pub(crate) kind: EditKind,
 }
 
-/// Undo/redo history of a text: bounded, grouping typing into words, with
-/// explicit groups (many changes, one step) and a saved marker for
-/// "modified" state. The text it replays on is anything implementing
-/// [`Replace`]. Shared by [`TextEdit`] and the multi-line `TextArea`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct History {
     undo: Vec<Vec<Change>>,
     redo: Vec<Vec<Change>>,
-    /// Bytes held by all steps (bounded by [`History::MAX_BYTES`]).
+
     bytes: usize,
-    /// The next change starts a new step.
+
     sealed: bool,
-    /// Nesting depth of [`History::begin_group`].
+
     group_depth: u32,
-    /// The open group already has its first change.
+
     group_open: bool,
-    /// The state at the last save as `(steps, changes in the last step)`;
-    /// `None` once it can no longer be reached by undo/redo.
+
     saved: Option<(usize, usize)>,
 }
 
@@ -87,13 +69,11 @@ impl History {
     const MAX_STEPS: usize = 1000;
     const MAX_BYTES: usize = 16 << 20;
 
-    /// Where the text is now: steps and the size of the last one.
     fn position(&self) -> (usize, usize) {
         (self.undo.len(), self.undo.last().map_or(0, Vec::len))
     }
 
     pub(crate) fn record(&mut self, c: Change) {
-        // A saved state that only redo could reach is gone with it.
         if self.saved.is_some_and(|(n, _)| n > self.undo.len()) {
             self.saved = None;
         }
@@ -129,30 +109,24 @@ impl History {
         }
     }
 
-    /// Whether `c` continues the last step (typing within a word, erasing
-    /// in one direction).
     fn joins_last(&self, c: &Change) -> bool {
         !self.sealed
             && c.kind != EditKind::Other
             && self.undo.last().and_then(|g| g.last()).is_some_and(|p| {
                 p.kind == c.kind
                     && match c.kind {
-                        // Typing continues where the last insert ended and
-                        // a word ends at whitespace.
                         EditKind::Typing => {
                             p.at + p.inserted.len() == c.at
                                 && !(p.inserted.ends_with(char::is_whitespace)
                                     && !c.inserted.starts_with(char::is_whitespace))
                         }
-                        // Backspace ends where it began; Delete stays put.
+
                         EditKind::Erase => c.at + c.removed.len() == p.at || c.at == p.at,
                         EditKind::Other => false,
                     }
             })
     }
 
-    /// End the current step (caret moved, focus changed): the next change
-    /// starts a new one.
     pub fn seal(&mut self) {
         self.sealed = true;
     }
@@ -169,8 +143,6 @@ impl History {
         *self = History::default();
     }
 
-    /// Start a group: every change until the matching [`History::end_group`]
-    /// is one undo step. Groups nest.
     pub(crate) fn begin_group(&mut self) {
         self.group_depth += 1;
     }
@@ -183,19 +155,15 @@ impl History {
         }
     }
 
-    /// The text as it is now is the saved one.
     pub fn mark_saved(&mut self) {
         self.saved = Some(self.position());
     }
 
-    /// Whether the text is as it was at the last [`History::mark_saved`]
-    /// (or creation).
     pub fn is_saved(&self) -> bool {
         self.saved == Some(self.position())
     }
 }
 
-/// A text the history can replay on.
 pub(crate) trait Replace {
     fn replace(&mut self, r: Range<usize>, s: &str);
     fn set_selection(&mut self, caret: usize, anchor: usize);
@@ -245,7 +213,6 @@ impl Replace for Raw<'_> {
     }
 }
 
-/// Overwrite a string's bytes with zeros before it is freed.
 pub fn wipe(s: String) {
     let mut b = s.into_bytes();
     b.fill(0);
@@ -258,7 +225,6 @@ impl Drop for TextEdit {
     }
 }
 
-/// Logical caret motions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
     PrevGrapheme,
@@ -283,14 +249,12 @@ impl TextEdit {
         }
     }
 
-    /// A secret: no undo history is kept.
     pub fn secret(mut self) -> TextEdit {
         self.secret = true;
         self.history.clear();
         self
     }
 
-    /// Undo the last step; false if there is none.
     pub fn undo(&mut self) -> bool {
         let mut raw = Raw {
             text: &mut self.text,
@@ -300,7 +264,6 @@ impl TextEdit {
         self.history.undo_on(&mut raw)
     }
 
-    /// Redo the last undone step; false if there is none.
     pub fn redo(&mut self) -> bool {
         let mut raw = Raw {
             text: &mut self.text,
@@ -314,7 +277,6 @@ impl TextEdit {
         &self.history
     }
 
-    /// Replace `r` by `s` as one recorded change of `kind`; caret after it.
     fn change(&mut self, r: Range<usize>, s: &str, kind: EditKind) {
         let before = (self.caret, self.anchor);
         let removed = self.text[r.clone()].to_string();
@@ -347,7 +309,6 @@ impl TextEdit {
         self.anchor
     }
 
-    /// Selected byte range (ordered).
     pub fn selection(&self) -> Range<usize> {
         self.caret.min(self.anchor)..self.caret.max(self.anchor)
     }
@@ -360,8 +321,6 @@ impl TextEdit {
         &self.text[self.selection()]
     }
 
-    /// Replace the whole text; caret at the end; the history is cleared.
-    /// The old text is overwritten (it may have been a secret).
     pub fn set_text(&mut self, t: impl Into<String>) {
         wipe(std::mem::replace(&mut self.text, t.into()));
         self.caret = self.text.len();
@@ -377,7 +336,6 @@ impl TextEdit {
         i
     }
 
-    /// Put the caret at `i`; keep the anchor when `extend`.
     pub fn set_caret(&mut self, i: usize, extend: bool) {
         self.history.seal();
         self.caret = self.fix(i);
@@ -397,7 +355,6 @@ impl TextEdit {
         self.caret = self.text.len();
     }
 
-    /// Select the word around byte `i` (double click).
     pub fn select_word_at(&mut self, i: usize) {
         let i = self.fix(i);
         let end = next_word(&self.text, i);
@@ -409,8 +366,6 @@ impl TextEdit {
         }
     }
 
-    /// Move by a logical step. Without `extend`, a selection collapses to
-    /// its start/end edge first (like every common toolkit).
     pub fn step(&mut self, s: Step, extend: bool) {
         if !extend && self.has_selection() {
             let r = self.selection();
@@ -432,14 +387,10 @@ impl TextEdit {
         self.set_caret(i, extend);
     }
 
-    /// Type `s` over the selection (grouped into words for undo). Returns
-    /// false if nothing changed (e.g. length limit).
     pub fn insert(&mut self, s: &str) -> bool {
         self.insert_as(s, EditKind::Typing)
     }
 
-    /// Paste (or drop, or IME-commit) `s` over the selection: its own
-    /// undo step.
     pub fn paste(&mut self, s: &str) -> bool {
         self.insert_as(s, EditKind::Other)
     }
@@ -460,13 +411,12 @@ impl TextEdit {
         if s.is_empty() && r.is_empty() {
             return false;
         }
-        // Typing over a selection is a step of its own.
+
         let kind = if r.is_empty() { kind } else { EditKind::Other };
         self.change(r, s, kind);
         true
     }
 
-    /// Delete the selection, or the grapheme (word with `word`) before the caret.
     pub fn backspace(&mut self, word: bool) -> bool {
         let kind = if self.has_selection() || word {
             EditKind::Other
@@ -484,7 +434,6 @@ impl TextEdit {
         self.delete_selection(kind)
     }
 
-    /// Delete the selection, or the grapheme (word with `word`) after the caret.
     pub fn delete(&mut self, word: bool) -> bool {
         let kind = if self.has_selection() || word {
             EditKind::Other
@@ -502,7 +451,6 @@ impl TextEdit {
         self.delete_selection(kind)
     }
 
-    /// Delete the selection (cut) as its own undo step.
     pub fn cut(&mut self) -> bool {
         self.delete_selection(EditKind::Other)
     }
@@ -516,8 +464,6 @@ impl TextEdit {
         true
     }
 
-    /// Delete `before` bytes before and `after` bytes after the caret
-    /// (text-input-v3 `delete_surrounding_text`), clamped to boundaries.
     pub fn delete_surrounding(&mut self, before: usize, after: usize) -> bool {
         let s = self.fix(self.caret.saturating_sub(before));
         let e = self.fix(self.caret + after);
@@ -526,4 +472,3 @@ impl TextEdit {
         self.delete_selection(EditKind::Other)
     }
 }
-

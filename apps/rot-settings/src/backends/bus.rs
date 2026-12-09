@@ -1,14 +1,3 @@
-//! The one worker thread of Settings' D-Bus work.
-//!
-//! One system-bus connection (NetworkManager, power-profiles-daemon,
-//! UPower, BlueZ and the Bluetooth pairing agent) is built without an
-//! executor thread and driven from here by a single `async_io::block_on`.
-//! The thread starts when the first page that needs it opens; each page's
-//! feed starts when that page is first shown ([`Handle::start`]); actions
-//! run as tasks on the connection's executor and report through the
-//! `Waker`. A lost connection is rebuilt with backoff and every started
-//! feed begins again (`abus::supervise_bus`).
-
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -25,13 +14,12 @@ use super::bluez::{self, Agent, Answer, Shared};
 use super::{nm, power, users};
 use crate::live::{Op, Update};
 
-/// A feed that runs while its page is in use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Svc {
     Net,
     Power,
     Bluetooth,
-    /// Whether AccountsService is there.
+
     Users,
 }
 
@@ -41,14 +29,12 @@ enum Cmd {
     Answer { id: u64, answer: Answer },
 }
 
-/// The way to the worker; cheap to clone.
 #[derive(Clone)]
 pub struct Handle {
     tx: Sender<Cmd>,
 }
 
 impl Handle {
-    /// Start the worker. `None` when the thread cannot be created.
     pub fn spawn(waker: Waker) -> Option<Handle> {
         let (tx, rx) = async_channel::unbounded();
         let w = waker.clone();
@@ -65,23 +51,19 @@ impl Handle {
         }
     }
 
-    /// Run `svc`'s feed (and keep it running).
     pub fn start(&self, svc: Svc) {
         let _ = self.tx.try_send(Cmd::Start(svc));
     }
 
-    /// Run an action; its result arrives as [`Update::Done`].
     pub fn act(&self, op: Op, secret: Option<Secret>) {
         let _ = self.tx.try_send(Cmd::Act { op, secret });
     }
 
-    /// The user's answer to a pairing request.
     pub fn answer(&self, id: u64, answer: Answer) {
         let _ = self.tx.try_send(Cmd::Answer { id, answer });
     }
 }
 
-/// Opens once, then stays open (also across reconnects).
 struct Gate {
     open: Cell<bool>,
     tx: Sender<()>,
@@ -161,7 +143,7 @@ async fn run(rx: Receiver<Cmd>, waker: Waker, agent: Arc<Shared>) {
                     .await
                     .map(|_| ())
                 };
-                // The command loop ends with the UI; so does the worker.
+
                 future::or(commands(&conn, &rx, &waker, &agent, &gates), feeds).await
             }
         },

@@ -1,8 +1,3 @@
-//! systemd units over D-Bus (org.freedesktop.systemd1) for the system and
-//! the user manager, on the one worker thread of this program. The lists
-//! follow signals (`Subscribe`, `UnitNew`, `UnitRemoved`, `PropertiesChanged`,
-//! `UnitFilesChanged`); nothing polls.
-
 use std::collections::HashMap;
 
 use async_channel::{Receiver, Sender};
@@ -25,11 +20,10 @@ pub struct Unit {
     pub load: String,
     pub active: String,
     pub sub: String,
-    /// `enabled`, `disabled`, `static`, `masked`, ... or empty.
+
     pub enabled: String,
 }
 
-/// How a unit is doing, for colour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Level {
     Failed,
@@ -39,7 +33,6 @@ pub enum Level {
     Missing,
 }
 
-/// Map the three state strings of systemd to a level.
 pub fn level(load: &str, active: &str, sub: &str) -> Level {
     match (load, active, sub) {
         ("not-found" | "error" | "bad-setting", ..) => Level::Missing,
@@ -50,8 +43,6 @@ pub fn level(load: &str, active: &str, sub: &str) -> Level {
     }
 }
 
-/// The unit file state to show for a unit name: the file's own state, a
-/// template instance follows its template, generated units have none.
 pub fn enabled_state(name: &str, files: &HashMap<String, String>) -> String {
     if let Some(s) = files.get(name) {
         return s.clone();
@@ -65,7 +56,6 @@ pub fn enabled_state(name: &str, files: &HashMap<String, String>) -> String {
     String::new()
 }
 
-/// (path, state) pairs of ListUnitFiles to name → state.
 pub fn unit_file_states(files: &[(String, String)]) -> HashMap<String, String> {
     files
         .iter()
@@ -76,12 +66,8 @@ pub fn unit_file_states(files: &[(String, String)]) -> HashMap<String, String> {
         .collect()
 }
 
-/// One row of ListUnits (the fields Monitor shows).
 pub type Listed = (String, String, String, String, String);
 
-/// Merge the loaded units with the installed unit files that are not
-/// loaded (they are inactive, which is what starting them is for); the
-/// result is sorted by name. Template files (`foo@.service`) are not units.
 pub fn merge_units(listed: &[Listed], files: &HashMap<String, String>) -> Vec<Unit> {
     let mut out: Vec<Unit> = listed
         .iter()
@@ -112,7 +98,6 @@ pub fn merge_units(listed: &[Listed], files: &HashMap<String, String>) -> Vec<Un
     out
 }
 
-/// Unit types the Type filter offers (`None`: all).
 pub const TYPES: [(&str, Option<&str>); 6] = [
     ("Services", Some(".service")),
     ("Sockets", Some(".socket")),
@@ -121,8 +106,6 @@ pub const TYPES: [(&str, Option<&str>); 6] = [
     ("Targets", Some(".target")),
     ("All", None),
 ];
-
-// ── the worker ──────────────────────────────────────────────────────────
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -145,9 +128,7 @@ impl Action {
     }
 }
 
-/// From the worker to the UI thread.
 pub enum Update {
-    /// The unit list of one manager; `None`: that manager is not there.
     Units {
         user: bool,
         units: Option<Vec<Unit>>,
@@ -155,7 +136,7 @@ pub enum Update {
     Done {
         name: String,
         action: Action,
-        /// On success: a one-line summary of what systemd changed.
+
         result: Result<String, String>,
     },
 }
@@ -165,7 +146,6 @@ struct Act {
     action: Action,
 }
 
-/// The way to the worker thread; cheap to clone.
 #[derive(Clone)]
 pub struct Handle {
     system: Sender<Act>,
@@ -205,8 +185,6 @@ impl Handle {
     }
 }
 
-/// The signals that change the unit list. The names are constants, so a
-/// builder error is a programming error reported once, not a crash.
 fn rules() -> Vec<MatchRule<'static>> {
     let sig =
         |iface: &'static str, member: &'static str, ns: bool| -> zbus::Result<MatchRule<'static>> {
@@ -305,8 +283,7 @@ type Row = (
 
 async fn read_units(conn: &Connection) -> Result<Vec<Unit>, String> {
     let m = manager(conn).await?;
-    // Subscribe makes systemd send the unit signals to this connection; it
-    // answers an error when already subscribed, which is fine.
+
     let _: Result<(), _> = m.call("Subscribe", &()).await;
     let rows: Vec<Row> = m.call("ListUnits", &()).await.map_err(|e| e.to_string())?;
     let files: Vec<(String, String)> = m
@@ -320,8 +297,6 @@ async fn read_units(conn: &Connection) -> Result<Vec<Unit>, String> {
     Ok(merge_units(&listed, &unit_file_states(&files)))
 }
 
-/// Calls ask systemd to allow interactive authorization: polkit shows its
-/// own prompt and the call waits for the answer.
 async fn act(conn: &Connection, a: &Act) -> Result<String, String> {
     let m = manager(conn).await?;
     let flags = MethodFlags::AllowInteractiveAuth.into();
@@ -344,8 +319,7 @@ async fn act(conn: &Connection, a: &Act) -> Result<String, String> {
         }
         Action::Enable | Action::Disable => {
             let names = vec![a.name.as_str()];
-            // force = false: systemd refuses to replace existing links and
-            // reports the conflict instead of overwriting it.
+
             if a.action == Action::Enable {
                 let changes = m
                     .call_with_flags::<_, _, (bool, Vec<(String, String, String)>)>(
@@ -378,8 +352,6 @@ async fn act(conn: &Connection, a: &Act) -> Result<String, String> {
     Ok(summary)
 }
 
-/// The `(type, file, destination)` changes systemd reports for enabling or
-/// disabling, as one line.
 pub fn describe_changes(changes: &[(String, String, String)]) -> String {
     const SHOWN: usize = 4;
     let mut parts: Vec<String> = changes
@@ -404,4 +376,3 @@ fn friendly(raw: &str) -> String {
         raw.to_string()
     }
 }
-

@@ -1,7 +1,3 @@
-//! Pure parts of Rot Software: parsing pacman's output, previews, argument
-//! vectors and the install state of catalog groups. Nothing here runs a
-//! command, so all of it is tested on fixtures.
-
 use std::collections::BTreeSet;
 
 use anyhow::{Result, bail};
@@ -9,10 +5,7 @@ use rot_core::catalog::{Group, Source};
 use rot_core::pacman::{Transaction, Update};
 use rot_sys::process::shell_quote;
 
-/// Shown wherever an AUR package is listed or offered.
 pub const AUR_MARK: &str = "AUR \u{2014} user-maintained, unreviewed";
-
-// ── previews ────────────────────────────────────────────────────────────
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -37,12 +30,10 @@ pub struct Change {
     pub name: String,
     pub version: String,
     pub repo: String,
-    /// Download size for installs and upgrades, installed size for removals.
+
     pub size: u64,
 }
 
-/// Parse `pacman ... --print --print-format '%n %v %r %s'`. `installed`
-/// tells upgrades from new installs; `remove` marks a removal preview.
 pub fn parse_preview(out: &str, remove: bool, installed: &BTreeSet<String>) -> Vec<Change> {
     out.lines()
         .filter_map(|l| {
@@ -69,8 +60,6 @@ pub fn parse_preview(out: &str, remove: bool, installed: &BTreeSet<String>) -> V
         .collect()
 }
 
-/// Upgrades from `checkupdates` (a fresh private sync copy) win over the
-/// preview, which reads the system's possibly older sync database.
 pub fn merge_upgrades(mut rows: Vec<Change>, fresh: &[Update]) -> Vec<Change> {
     for u in fresh {
         match rows.iter_mut().find(|c| c.name == u.name) {
@@ -122,10 +111,6 @@ pub fn summary(rows: &[Change]) -> String {
     s
 }
 
-// ── argument vectors ────────────────────────────────────────────────────
-
-/// Install through pacman or, when updates are pending, together with a
-/// full upgrade: Arch does not support installing against a stale database.
 pub fn install_transaction(names: Vec<String>, updates_pending: bool) -> Transaction {
     if updates_pending {
         Transaction::Upgrade { install: names }
@@ -134,8 +119,6 @@ pub fn install_transaction(names: Vec<String>, updates_pending: bool) -> Transac
     }
 }
 
-/// The privileged command: pkexec, pacman, non-interactive and without
-/// progress bars (the log pane is not a terminal).
 pub fn privileged_argv(t: &Transaction) -> Result<Vec<String>> {
     t.validate()?;
     let mut a = vec!["pkexec".to_string()];
@@ -143,7 +126,6 @@ pub fn privileged_argv(t: &Transaction) -> Result<Vec<String>> {
     Ok(a)
 }
 
-/// What to run by hand when pkexec is missing.
 pub fn manual_command(t: &Transaction) -> Result<String> {
     t.validate()?;
     let a = t.argv(false);
@@ -156,8 +138,6 @@ pub fn manual_command(t: &Transaction) -> Result<String> {
     ))
 }
 
-/// `paru -S -- names` (run in the user's terminal): paru shows each
-/// PKGBUILD for review.
 pub fn paru_argv(names: &[String]) -> Result<Vec<String>> {
     if names.is_empty() {
         bail!("no packages given");
@@ -173,12 +153,8 @@ pub fn paru_argv(names: &[String]) -> Result<Vec<String>> {
     Ok(a)
 }
 
-// ── package information ─────────────────────────────────────────────────
-
 pub type Fields = Vec<(String, String)>;
 
-/// Parse `pacman -Si`/`-Qi` output (several blocks separated by blank
-/// lines; continuation lines are indented).
 pub fn parse_info(text: &str) -> Vec<Fields> {
     let mut blocks: Vec<Fields> = Vec::new();
     let mut cur: Fields = Vec::new();
@@ -208,7 +184,6 @@ pub fn field<'a>(f: &'a Fields, key: &str) -> &'a str {
         .map_or("", |(_, v)| v.as_str())
 }
 
-/// The fields the details pane shows, with their display labels.
 pub fn detail_rows(f: &Fields) -> Fields {
     const SHOWN: [(&str, &str); 14] = [
         ("Name", "Name"),
@@ -236,7 +211,6 @@ pub fn detail_rows(f: &Fields) -> Fields {
         .collect()
 }
 
-/// Package names of parsed info blocks.
 pub fn names_of(blocks: &[Fields]) -> Vec<String> {
     blocks
         .iter()
@@ -245,15 +219,12 @@ pub fn names_of(blocks: &[Fields]) -> Vec<String> {
         .collect()
 }
 
-// ── groups ──────────────────────────────────────────────────────────────
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GroupPkg {
     pub name: String,
     pub source: Source,
 }
 
-/// The packages of `g` built for `platform`, in catalog order.
 pub fn group_packages(g: &Group, platform: &str) -> Vec<GroupPkg> {
     g.all_packages()
         .filter(|(p, _)| g.package_on(p, platform))
@@ -281,7 +252,6 @@ impl State {
     }
 }
 
-/// Installed and total package counts of a group on this platform.
 pub fn group_state(
     g: &Group,
     platform: &str,
@@ -296,4 +266,3 @@ pub fn group_state(
     };
     (n, pk.len(), st)
 }
-

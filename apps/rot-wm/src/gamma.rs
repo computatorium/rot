@@ -1,11 +1,3 @@
-//! `wlr-gamma-control-unstable-v1`: colour temperature tools (gammastep,
-//! wlsunset). One control per output at a time; its ramp goes to the CRTC
-//! (DRM gamma) and is re-applied after modesets, DPMS and resume. A
-//! destroyed control restores the linear ramp; a removed output fails its
-//! control. The ramp is read from the client's file without ever blocking
-//! the compositor (non-regular files and short files fail the control).
-//! Sandboxed clients cannot bind the global.
-
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::FileExt;
 
@@ -24,7 +16,6 @@ use crate::state::Rot;
 
 const VERSION: u32 = 1;
 
-/// Active controls, one per output.
 #[derive(Default)]
 pub struct Gamma {
     controls: Vec<(Output, ZwlrGammaControlV1)>,
@@ -36,7 +27,6 @@ impl Gamma {
         Gamma::default()
     }
 
-    /// The output went away: its control fails.
     pub fn output_removed(&mut self, output: &Output) {
         self.controls.retain(|(o, c)| {
             if o == output {
@@ -47,8 +37,6 @@ impl Gamma {
     }
 }
 
-/// The identity ramp for `n` entries per channel (red, green, blue
-/// concatenated).
 pub fn linear_ramp(n: usize) -> Vec<u16> {
     let one: Vec<u16> = (0..n)
         .map(|i| {
@@ -62,7 +50,6 @@ pub fn linear_ramp(n: usize) -> Vec<u16> {
     one.repeat(3)
 }
 
-/// Decode a ramp of exactly `3 * size` native-endian u16 values.
 pub fn decode_ramp(bytes: &[u8], size: usize) -> Option<Vec<u16>> {
     (bytes.len() == 6 * size).then(|| {
         bytes
@@ -74,8 +61,6 @@ pub fn decode_ramp(bytes: &[u8], size: usize) -> Option<Vec<u16>> {
     })
 }
 
-/// Read the ramp file without blocking: only regular files (memfd, tmp
-/// files) of the exact size are accepted.
 fn read_ramp(fd: OwnedFd, size: usize) -> Result<Vec<u16>, String> {
     let f = std::fs::File::from(fd);
     let meta = f.metadata().map_err(|e| e.to_string())?;
@@ -154,7 +139,7 @@ impl Dispatch<ZwlrGammaControlV1, Option<Output>> for Rot {
             .find(|(_, c)| c == control)
             .map(|(o, _)| o.clone())
         else {
-            return; // already failed
+            return;
         };
         let size = crate::backend::gamma_size(rot, &output) as usize;
         let res = read_ramp(fd, size)
@@ -183,4 +168,3 @@ impl Dispatch<ZwlrGammaControlV1, Option<Output>> for Rot {
         let _ = crate::backend::set_gamma(rot, &output, None);
     }
 }
-

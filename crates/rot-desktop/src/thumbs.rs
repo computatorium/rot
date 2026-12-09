@@ -1,16 +1,3 @@
-//! The freedesktop.org Thumbnail Managing Standard: where a file's cached
-//! thumbnail lives, whether it is still valid, and writing one.
-//!
-//! A thumbnail is `$XDG_CACHE_HOME/thumbnails/<size>/<md5 of the file URI>.png`
-//! carrying the text chunks `Thumb::URI` and `Thumb::MTime` of the file it
-//! shows; it is stale when either differs. Failures are remembered as empty
-//! images under `fail/rot/` so a broken file is not decoded again until it
-//! changes. Files are written atomically with mode 0600 in 0700 directories.
-//!
-//! This module never decodes or scales images: callers (Explorer, Image,
-//! Media) render the thumbnail and hand over straight (not premultiplied)
-//! RGBA pixels; `lookup` returns the path to load.
-
 use std::fs::File;
 use std::io::{self, BufWriter};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -18,14 +5,12 @@ use std::path::{Path, PathBuf};
 
 use rot_core::uri::file_uri;
 
-/// Thumbnail edge classes of the specification.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Size {
-    /// 128 px.
     Normal,
-    /// 256 px.
+
     Large,
-    /// 512 px.
+
     XLarge,
 }
 
@@ -37,7 +22,7 @@ impl Size {
             Size::XLarge => "x-large",
         }
     }
-    /// Longest edge in pixels.
+
     pub fn px(self) -> u32 {
         match self {
             Size::Normal => 128,
@@ -45,7 +30,7 @@ impl Size {
             Size::XLarge => 512,
         }
     }
-    /// The smallest class holding `px`.
+
     pub fn for_px(px: u32) -> Size {
         match px {
             0..=128 => Size::Normal,
@@ -55,14 +40,12 @@ impl Size {
     }
 }
 
-/// Name of the application directory under `fail/`.
 const FAIL_APP: &str = "rot";
 
 fn cache_home() -> Option<PathBuf> {
     rot_sys::fsutil::xdg_cache_home().ok()
 }
 
-/// `<cache>/thumbnails`.
 pub fn root() -> Option<PathBuf> {
     cache_home().map(|c| c.join("thumbnails"))
 }
@@ -77,7 +60,6 @@ fn mtime_secs(path: &Path) -> Option<u64> {
         .map(|d| d.as_secs())
 }
 
-/// The thumbnail's file name: lowercase hex md5 of the URI.
 pub fn name_for(uri: &str) -> String {
     let d = md5(uri.as_bytes());
     let mut s = String::with_capacity(36);
@@ -88,30 +70,23 @@ pub fn name_for(uri: &str) -> String {
     s
 }
 
-/// Path where `path`'s thumbnail of class `size` lives under `root`.
 pub fn thumb_path(root: &Path, path: &Path, size: Size) -> PathBuf {
     root.join(size.dir()).join(name_for(&file_uri(path)))
 }
 
-/// The valid cached thumbnail of `path`, if any.
 pub fn lookup(path: &Path, size: Size) -> Option<PathBuf> {
     lookup_in(&root()?, path, size)
 }
 
-/// The failure marker of `path`, if it is still valid (the file has not
-/// changed since decoding failed).
 pub fn failed(path: &Path) -> bool {
     root().is_some_and(|r| failed_in(&r, path))
 }
 
-/// Write `path`'s thumbnail: `width`×`height` straight RGBA pixels, at most
-/// `size.px()` on the long edge.
 pub fn store(path: &Path, size: Size, width: u32, height: u32, rgba: &[u8]) -> io::Result<PathBuf> {
     let root = root().ok_or_else(|| io::Error::other("no cache directory"))?;
     store_in(&root, path, size, width, height, rgba)
 }
 
-/// Remember that `path` cannot be thumbnailed.
 pub fn fail(path: &Path) -> io::Result<()> {
     let root = root().ok_or_else(|| io::Error::other("no cache directory"))?;
     fail_in(&root, path)
@@ -136,7 +111,6 @@ fn failed_in(root: &Path, path: &Path) -> bool {
     )
 }
 
-/// Whether the PNG at `p` carries this URI and modification time.
 fn valid(p: &Path, uri: &str, mtime: u64) -> bool {
     let Ok(f) = File::open(p) else {
         return false;
@@ -242,8 +216,6 @@ fn fail_in(root: &Path, path: &Path) -> io::Result<()> {
     .map(|_| ())
 }
 
-/// RFC 1321 MD5 (the specification names thumbnails by it; not used for
-/// anything security relevant).
 fn md5(data: &[u8]) -> [u8; 16] {
     const S: [u32; 64] = [
         7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5,
@@ -300,4 +272,3 @@ fn md5(data: &[u8]) -> [u8; 16] {
     }
     out
 }
-

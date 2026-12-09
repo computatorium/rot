@@ -1,17 +1,4 @@
 #!/usr/bin/env python3
-"""rot-dev: Rot's repository tooling (packages, ISO, VM, catalog and gap checks).
-
-One typed program instead of shell scripts. Rules it enforces:
-
-* External programs run as argument vectors, never through a shell.
-* Every failure stops the command with a clear message; nothing continues
-  after an error.
-* Files are deleted only inside ``target/`` (``remove_tree`` refuses
-  anything else, symlinks included).
-* It refuses to run as root, except ``iso`` which needs mkarchiso.
-
-Usage: ci/rot-dev.py <command> [options]   (``--help`` for details)
-"""
 
 from __future__ import annotations
 
@@ -38,28 +25,20 @@ from typing import Any, NoReturn
 ROOT = Path(__file__).resolve().parent.parent
 TARGET = ROOT / "target"
 
-
 class Failure(Exception):
-    """An expected failure: reported as one message, exit status 1."""
-
+    ...
 
 def die(msg: str) -> NoReturn:
     raise Failure(msg)
 
-
 def note(msg: str) -> None:
-    """Progress and status: stderr. Results (fingerprints, paths) go to stdout."""
     print(msg, file=sys.stderr)
 
-
 def warn(msg: str) -> None:
-    """A warning that does not stop the command."""
     print(f"rot-dev: warning: {msg}", file=sys.stderr)
-
 
 def run(argv: Sequence[str | Path], *, cwd: Path | None = None, capture: bool = False,
         input_text: str | None = None, env: dict[str, str] | None = None) -> str:
-    """Run a program; raise Failure with its output if it fails."""
     args = [str(a) for a in argv]
     if shutil.which(args[0]) is None and not Path(args[0]).is_file():
         die(f"required program not found: {args[0]}")
@@ -76,9 +55,7 @@ def run(argv: Sequence[str | Path], *, cwd: Path | None = None, capture: bool = 
             ("\n" + "\n".join(detail) if detail else ""))
     return r.stdout or ""
 
-
 def remove_tree(path: Path) -> None:
-    """Delete ``path`` recursively, only if it lies strictly inside target/."""
     target = TARGET.resolve()
     if path.is_symlink():
         die(f"refusing to delete symlink {path}")
@@ -88,10 +65,8 @@ def remove_tree(path: Path) -> None:
     if resolved.exists():
         shutil.rmtree(resolved)
 
-
 @contextlib.contextmanager
 def exclusive(name: str) -> Any:
-    """Hold an exclusive lock so two runs never build into the same target/."""
     TARGET.mkdir(exist_ok=True)
     with open(TARGET / f".{name}.lock", "w") as f:
         try:
@@ -100,13 +75,9 @@ def exclusive(name: str) -> Any:
             die(f"another `rot-dev {name}` is running; wait for it to finish")
         yield
 
-
 def require_unprivileged() -> None:
     if os.geteuid() == 0:
         die("do not run this as root; it builds and tests as your user")
-
-
-# ── packages ────────────────────────────────────────────────────────────────
 
 def pkgbuild_var(pkgbuild: Path, name: str) -> str:
     m = re.search(rf"^{name}=(.+)$", pkgbuild.read_text(), re.M)
@@ -114,13 +85,10 @@ def pkgbuild_var(pkgbuild: Path, name: str) -> str:
         die(f"{pkgbuild}: no {name}=")
     return m.group(1).strip().strip("'\"")
 
-
 def cmd_packages(args: argparse.Namespace) -> None:
-    """Build every arch/pkgbuilds/* from `git archive HEAD` with makepkg."""
     require_unprivileged()
     with exclusive("packages"):
         build_packages(args)
-
 
 def build_packages(args: argparse.Namespace) -> None:
     if run(["git", "-C", ROOT, "status", "--porcelain"], capture=True).strip() and not args.allow_dirty:
@@ -139,7 +107,7 @@ def build_packages(args: argparse.Namespace) -> None:
         digest = hashlib.sha256(tarball.read_bytes()).hexdigest()
         text = re.sub(r"^sha256sums=.*$", f"sha256sums=('{digest}')", pkgbuild.read_text(), flags=re.M)
         (work / "PKGBUILD").write_text(text)
-        # install scriptlets and other local files next to the PKGBUILD
+
         for extra in pkgdir.iterdir():
             if extra.is_file() and extra.name != "PKGBUILD":
                 shutil.copy2(extra, work / extra.name)
@@ -149,18 +117,12 @@ def build_packages(args: argparse.Namespace) -> None:
         built = sorted(p.name for p in work.glob("*.pkg.tar.zst"))
         print(f"{pkgdir.name}: {' '.join(built)}")
 
-
-# ── signing key ─────────────────────────────────────────────────────────────
-
 KEY_HOME = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "rot-dev" / "gnupg"
 KEYRING_DIR = ROOT / "arch" / "keyring"
 KEY_UID = "Rot Package Signing <packages@rot.invalid>"
 
-
 def gpg(*a: str | Path, capture: bool = True, input_text: str | None = None) -> str:
-    """gpg against Rot's dedicated keyring only (never the user's own)."""
     return run(["gpg", "--homedir", KEY_HOME, "--batch", *a], capture=capture, input_text=input_text)
-
 
 def managed_fingerprint() -> str:
     out = gpg("--list-secret-keys", "--with-colons", KEY_UID) if KEY_HOME.is_dir() else ""
@@ -169,7 +131,6 @@ def managed_fingerprint() -> str:
         die("no Rot signing key yet: run `ci/rot-dev.py key init`")
     return fprs[0]
 
-
 def cmd_key(args: argparse.Namespace) -> None:
     require_unprivileged()
     if args.action == "init":
@@ -177,11 +138,10 @@ def cmd_key(args: argparse.Namespace) -> None:
             die(f"{KEY_HOME} already holds a keyring; refusing to replace the signing key")
         KEY_HOME.mkdir(parents=True, exist_ok=True)
         KEY_HOME.chmod(0o700)
-        # Unattended signing: no passphrase; the key is protected by the
-        # 0700 keyring directory, the user account and disk encryption.
+
         gpg("--passphrase", "", "--quick-generate-key", KEY_UID, "ed25519", "sign", "2y")
         fpr = managed_fingerprint()
-        # GnuPG writes a revocation certificate at key creation.
+
         rev = KEY_HOME / "openpgp-revocs.d" / f"{fpr}.rev"
         if not rev.is_file():
             die(f"gpg did not write a revocation certificate ({rev})")
@@ -204,13 +164,7 @@ def cmd_key(args: argparse.Namespace) -> None:
         gpg("--passphrase", "", "--quick-set-expire", fpr, "2y")
         note(f"{fpr} now expires in 2 years; run `key export` and rebuild rot-keyring")
 
-
-# ── signed repository ───────────────────────────────────────────────────────
-
 def cmd_repo(args: argparse.Namespace) -> None:
-    """Sign the built packages and a repository database with Rot's managed
-    key (`key init`). Output: target/repo/<arch>/ ready to upload, plus the
-    public key (`rot.asc`)."""
     require_unprivileged()
     key = managed_fingerprint()
     pkgs = sorted((TARGET / "pkg").glob("*/*.pkg.tar.zst"))
@@ -223,7 +177,7 @@ def cmd_repo(args: argparse.Namespace) -> None:
             by_arch.setdefault(arch, []).append(p)
         repo_root = TARGET / "repo"
         remove_tree(repo_root)
-        # `any` packages belong in every architecture's repository.
+
         arches = [a for a in by_arch if a != "any"] or ["x86_64"]
         for arch in arches:
             out = repo_root / arch
@@ -239,18 +193,7 @@ def cmd_repo(args: argparse.Namespace) -> None:
         print(f"signed repository in {repo_root} for {', '.join(arches)}; public key {repo_root / 'rot.asc'}")
         note(f"clients: pacman-key --add rot.asc && pacman-key --lsign-key {key}")
 
-
-# ── publish (GitHub Releases) ───────────────────────────────────────────────
-
 def cmd_publish(args: argparse.Namespace) -> None:
-    """Upload target/repo/<arch>/ to the GitHub release `repo-<arch>`.
-
-    pacman reads `Server = …/releases/download/repo-$arch`; GitHub serves
-    assets through redirects pacman follows. Release assets cannot be
-    symlinks, so the repo-add links (rot.db -> rot.db.tar.gz, …) are
-    uploaded as real files under the link names. This publishes: run it
-    only when you mean to.
-    """
     require_unprivileged()
     repo_root = TARGET / "repo"
     arches = sorted(d.name for d in repo_root.iterdir() if d.is_dir()) if repo_root.is_dir() else []
@@ -267,7 +210,7 @@ def cmd_publish(args: argparse.Namespace) -> None:
         for f in sorted(d.iterdir()):
             if ":" in f.name:
                 die(f"{f.name}: GitHub release assets cannot contain ':' (package epoch)")
-            shutil.copyfile(f.resolve(), staging / f.name)  # resolves repo-add symlinks
+            shutil.copyfile(f.resolve(), staging / f.name)
         exists = subprocess.run(["gh", "release", "view", tag], cwd=ROOT, capture_output=True).returncode == 0
         if not exists:
             run(["gh", "release", "create", tag, "--title", f"Rot repository ({arch})",
@@ -277,11 +220,7 @@ def cmd_publish(args: argparse.Namespace) -> None:
         print(f"published {tag}: {len(list(staging.iterdir()))} files")
     note("then set `published = true` for the rot repository in arch/catalog.toml")
 
-
-# ── ISO ─────────────────────────────────────────────────────────────────────
-
 def cmd_iso(args: argparse.Namespace) -> None:
-    """Build the live ISO: archiso releng + arch/iso overlay + local Rot repo."""
     if os.geteuid() != 0:
         die("mkarchiso needs root: run `sudo ci/rot-dev.py iso` (or build inside a VM)")
     releng = Path("/usr/share/archiso/configs/releng")
@@ -303,7 +242,7 @@ def cmd_iso(args: argparse.Namespace) -> None:
     run(["repo-add", "-q", repo / "rot.db.tar.gz", *sorted(repo.glob("*.pkg.tar.zst"))])
     with open(profile / "pacman.conf", "a") as f:
         f.write(f"\n[rot]\nSigLevel = Optional TrustAll\nServer = file://{repo}\n")
-    # The same repository on the live medium, for rot-install's pacstrap.
+
     shutil.copytree(repo, profile / "airootfs" / "opt" / "rot" / "repo")
     profiledef = profile / "profiledef.sh"
     text = profiledef.read_text()
@@ -326,21 +265,15 @@ def cmd_iso(args: argparse.Namespace) -> None:
     out = Path(args.out).resolve() if args.out else iso / "out"
     run(["mkarchiso", "-v", "-w", work, "-o", out, profile])
 
-
-# ── VM ──────────────────────────────────────────────────────────────────────
-
 VM = TARGET / "vm"
 BASE_IMAGE = VM / "base.qcow2"
 VM_KEY = VM / "id"
 OVMF_CODE = Path("/usr/share/edk2/x64/OVMF_CODE.4m.fd")
 OVMF_VARS = Path("/usr/share/edk2/x64/OVMF_VARS.4m.fd")
 IMAGE = "https://geo.mirror.pkgbuild.com/images/latest/Arch-Linux-x86_64-cloudimg.qcow2"
-# Installed systems: a login prompt on the serial console (systemd-getty-generator
-# credential) and the kernel's messages there too (systemd-boot appends this
-# SMBIOS string to the command line; GRUB ignores it).
+
 SERIAL_CREDENTIALS = ["-smbios", "type=11,value=io.systemd.credential:getty.ttys.serial=ttyS0",
                       "-smbios", "type=11,value=io.systemd.boot.kernel-cmdline-extra=console=tty0 console=ttyS0,,115200"]
-
 
 def download_verified(url: str, dest: Path) -> None:
     sums = urllib.request.urlopen(url + ".SHA256", timeout=60).read().decode().split()
@@ -356,8 +289,6 @@ def download_verified(url: str, dest: Path) -> None:
         die(f"checksum mismatch for {url}")
     part.rename(dest)
 
-
-# QEMU `sendkey` names for the characters `vm keys` types.
 KEY_NAMES = {" ": "spc", "\n": "ret", "\t": "tab", "-": "minus", "=": "equal", ".": "dot",
              ",": "comma", "/": "slash", ";": "semicolon", "'": "apostrophe", "[": "bracket_left",
              "]": "bracket_right", "\\": "backslash", "`": "grave_accent"}
@@ -365,10 +296,7 @@ SHIFTED = {"_": "minus", "+": "equal", ">": "dot", "<": "comma", "?": "slash", "
            '"': "apostrophe", "{": "bracket_left", "}": "bracket_right", "|": "backslash", "~": "grave_accent",
            "!": "1", "@": "2", "#": "3", "$": "4", "%": "5", "^": "6", "&": "7", "*": "8", "(": "9", ")": "0"}
 
-
 def sendkey_names(text: str) -> list[str]:
-    """`vm keys` text -> QEMU key names. `<name>` sends a key by its QEMU
-    name (`<ret>`, `<esc>`, `<ctrl-c>`, `<down>`)."""
     out: list[str] = []
     i = 0
     while i < len(text):
@@ -391,15 +319,7 @@ def sendkey_names(text: str) -> list[str]:
         i += 1
     return out
 
-
 class Vm:
-    """A disposable QEMU machine in target/vm (the default) or target/vm/<name>.
-
-    The Arch cloud image and the SSH key in target/vm are shared. Disks are
-    the directory's qcow2 files: `disk.qcow2` (the test system, cloud image
-    overlay) and any other `<serial>.qcow2`, attached with that serial
-    (`extra.qcow2` keeps its historical serial `rotextra`).
-    """
 
     def __init__(self, name: str, port: int, seed_port: int) -> None:
         if name and not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name):
@@ -455,7 +375,6 @@ class Vm:
         return out
 
     def firmware(self, bios: bool, vars_name: str, fresh: bool) -> list[str]:
-        """UEFI (edk2-ovmf, per-VM variable store) unless `bios` (SeaBIOS)."""
         if bios:
             return []
         if not OVMF_CODE.is_file():
@@ -467,7 +386,6 @@ class Vm:
                 "-drive", f"if=pflash,format=raw,file={vars_file}"]
 
     def seed(self) -> list[str]:
-        """cloud-init NoCloud seed served over HTTP (cloud image and archiso)."""
         seed = self.path("seed")
         seed.mkdir(parents=True, exist_ok=True)
         key = (VM / "id.pub").read_text().strip()
@@ -492,8 +410,6 @@ class Vm:
             seed_pid.unlink()
 
     def start(self, args: list[str], *, ssh: bool, memory: str = "4096") -> None:
-        """Start QEMU in the background: monitor socket, serial console on a
-        socket (`vm console`) logged to serial.log, user networking."""
         if self.running():
             die(f"the VM {self.name or 'test'} is already running (`vm down` first)")
         fwd = f",hostfwd=tcp:127.0.0.1:{self.port}-:22" if ssh else ""
@@ -532,16 +448,13 @@ class Vm:
         if self.running():
             note("VM already running")
             return
-        # The test system always boots first, even when an extra disk holds a
-        # bootable installation from an earlier installer test.
+
         drives = ["-drive", f"file={self.path('disk.qcow2')},if=none,id=sys",
                   "-device", "virtio-blk-pci,drive=sys,bootindex=0", *self.disk_args(self.disks(), 1)]
         self.start([*self.firmware(bios, "vars.fd", False), *self.seed(), *drives], ssh=True)
         self.wait_ssh()
 
     def boot_iso(self, iso: Path, bios: bool) -> None:
-        """Boot the live ISO (first) with the directory's disks; cloud-init
-        on the medium gives SSH access as `arch`."""
         require_unprivileged()
         if not iso.is_file():
             die(f"{iso} does not exist (build it with `ci/rot-dev.py iso-vm`)")
@@ -555,8 +468,6 @@ class Vm:
         self.wait_ssh()
 
     def boot_disk(self, disk: Path, bios: bool) -> None:
-        """Boot only `disk` as a fresh machine (installed-system test); the
-        serial console gets a login prompt."""
         if not disk.is_file():
             die(f"{disk} does not exist")
         vars_name = f"vars-{disk.stem}.fd"
@@ -600,8 +511,6 @@ class Vm:
             time.sleep(delay)
 
     def console(self, user: str, password: str, command: str, timeout: float) -> int:
-        """Log in on the serial console, run `command` with a shell, print its
-        output, log out; returns the command's exit status."""
         with socket.socket(socket.AF_UNIX) as s:
             s.connect(str(self.path("serial.sock")))
             buf = b""
@@ -631,7 +540,7 @@ class Vm:
                     buf += chunk
 
             s.sendall(b"\n")
-            # A shell left logged in by an interrupted run: log it out first.
+
             if not expect([b"login: ", b"$ ", b"# "], timeout, poke=True).endswith(b"login: "):
                 s.sendall(b"exit\n")
                 expect([b"login: "], 30)
@@ -643,7 +552,7 @@ class Vm:
             s.sendall(b"export TERM=dumb PS1='rot$ '; unset PROMPT_COMMAND; bind 'set enable-bracketed-paste off' 2>/dev/null; stty -echo cols 200\n")
             expect([b"rot$ "], 30)
             buf = b""
-            # The markers are split in the command so its echo never matches.
+
             s.sendall(f"printf '%s\\n' '__ROT_''BEGIN__'; {command}; printf '\\n%s %s\\n' '__ROT_''END__' $?\n".encode())
             expect([b"__ROT_BEGIN__\r\n", b"__ROT_BEGIN__\n"], 30)
             out = expect([b"__ROT_END__ "], timeout)
@@ -655,12 +564,7 @@ class Vm:
             except ValueError:
                 return 1
 
-
 def vm_trailing_options(args: argparse.Namespace) -> None:
-    """`vm up --port 2232` puts the options after the action into `rest`
-    (REMAINDER), where they were ignored and the default ports (possibly
-    another VM's) were used. Take the known options out of `rest`, except
-    for `ssh` and `console` after `--`, whose remainder is the remote command."""
     rest, i = [], 0
     flags = {"--bios"}
     valued = {"--port", "--seed-port", "--name", "--user", "--timeout", "--disk"}
@@ -687,7 +591,6 @@ def vm_trailing_options(args: argparse.Namespace) -> None:
         i += 1
     args.rest = rest
 
-
 def cmd_vm(args: argparse.Namespace) -> None:
     vm_trailing_options(args)
     vm = Vm(args.name, args.port, args.seed_port)
@@ -710,7 +613,7 @@ def cmd_vm(args: argparse.Namespace) -> None:
             vm.copy_in(pkgs)
             vm.ssh("sudo", "pacman", "-U", "--noconfirm", *[f"/tmp/{p.name}" for p in pkgs])
         case "disk":
-            # vm disk [SIZE [NAME]]: a blank disk NAME.qcow2 (serial NAME), attached at the next start.
+
             size = args.rest[0] if args.rest else "20G"
             name = args.rest[1] if len(args.rest) > 1 else "extra"
             if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name) or name in ("disk", "base"):
@@ -737,7 +640,7 @@ def cmd_vm(args: argparse.Namespace) -> None:
         case "keys":
             vm.keys(" ".join(args.rest), 0.05)
         case "serial":
-            # A line on the serial console (a passphrase prompt, a login).
+
             with socket.socket(socket.AF_UNIX) as s:
                 s.connect(str(vm.path("serial.sock")))
                 s.sendall(" ".join(args.rest).encode() + b"\n")
@@ -746,7 +649,7 @@ def cmd_vm(args: argparse.Namespace) -> None:
                 die("vm console [--user NAME] -- <command>  (password in ROT_VM_PASSWORD)")
             sys.exit(vm.console(args.user, os.environ.get("ROT_VM_PASSWORD", ""), " ".join(args.rest), args.timeout))
         case "wait-login":
-            # Wait until the serial console shows a login prompt (a booted installed system).
+
             end = time.monotonic() + args.timeout
             while time.monotonic() < end:
                 log = vm.path("serial.log")
@@ -766,19 +669,13 @@ def cmd_vm(args: argparse.Namespace) -> None:
         case _:
             die(f"unknown vm action {args.action}")
 
-
 def latest_iso() -> Path:
     isos = sorted((TARGET / "iso" / "out").glob("*.iso"), key=lambda p: p.stat().st_mtime)
     if not isos:
         die("no ISO in target/iso/out: run `ci/rot-dev.py iso-vm` first")
     return isos[-1]
 
-
 def cmd_iso_vm(args: argparse.Namespace) -> None:
-    """Build the live ISO inside a disposable Arch VM (mkarchiso needs root,
-    which rot-dev never takes on the host): copy `git archive HEAD`, the
-    built packages and target/release/rot in, run `rot-dev iso` there as
-    root, copy the ISO back to target/iso/out, delete the VM."""
     require_unprivileged()
     pkgs = sorted((TARGET / "pkg").glob("*/*.pkg.tar.zst"))
     if not pkgs:
@@ -820,12 +717,8 @@ def cmd_iso_vm(args: argparse.Namespace) -> None:
             vm.down()
             remove_tree(vm.dir)
 
-
 def shlex_quote(s: str) -> str:
     return "'" + s.replace("'", "'\"'\"'") + "'"
-
-
-# ── catalog check ───────────────────────────────────────────────────────────
 
 ARCH_DB = "https://geo.mirror.pkgbuild.com/{0}/os/x86_64/{0}.db"
 ALARM_DB = "http://mirror.archlinuxarm.org/aarch64/{0}/{0}.db"
@@ -835,7 +728,6 @@ PLATFORM_DBS: dict[str, list[str]] = {
     "arm64": [ALARM_DB.format(r) for r in ("core", "extra", "alarm")],
 }
 PLATFORM_DBS["apple-silicon"] = PLATFORM_DBS["arm64"] + [ASAHI_DB]
-
 
 def repo_names(url: str, cache: Path) -> set[str]:
     path = cache / urllib.parse.quote(url, safe="")
@@ -859,7 +751,6 @@ def repo_names(url: str, cache: Path) -> set[str]:
                     out.add(line.split("=")[0])
     return out
 
-
 def rot_package_names() -> set[str]:
     out: set[str] = set()
     for pkgbuild in (ROOT / "arch" / "pkgbuilds").glob("*/PKGBUILD"):
@@ -867,7 +758,6 @@ def rot_package_names() -> set[str]:
         if m:
             out |= set(m.group(1).split())
     return out
-
 
 def catalog_problems(catalog: dict[str, Any], avail: dict[str, set[str]], ours: set[str]) -> tuple[list[str], set[str]]:
     errors: list[str] = []
@@ -888,7 +778,6 @@ def catalog_problems(catalog: dict[str, Any], avail: dict[str, set[str]], ours: 
             aur |= set(item.get("aur", []))
     return errors, aur
 
-
 def cmd_check_catalog(args: argparse.Namespace) -> None:
     cache = Path(args.cache).resolve() if args.cache else TARGET / "repo-cache"
     cache.mkdir(parents=True, exist_ok=True)
@@ -900,7 +789,7 @@ def cmd_check_catalog(args: argparse.Namespace) -> None:
             names |= repo_names(u, cache)
         avail[plat] = names
     errors, aur = catalog_problems(catalog, avail, rot_package_names())
-    # Hardware rules recommend AUR drivers (legacy NVIDIA) too.
+
     hardware = tomllib.loads((ROOT / "arch" / "hardware.toml").read_text())
     for rule in hardware.get("gpu", []):
         aur |= set(rule.get("aur", []))
@@ -916,16 +805,12 @@ def cmd_check_catalog(args: argparse.Namespace) -> None:
         die(f"{len(errors)} catalog problem(s)")
     print("catalog: 0 problems")
 
-
-# ── packaging check ─────────────────────────────────────────────────────────
-
 def catalog_rot_packages(catalog: dict[str, Any]) -> set[str]:
     out: set[str] = set()
     for kind in ("group", "desktop"):
         for item in catalog.get(kind, []):
             out |= set(item.get("rot", []))
     return out
-
 
 def packaging_problems(pkgbuild: str, catalog: dict[str, Any], ui_apps: set[str]) -> list[str]:
     problems: list[str] = []
@@ -942,7 +827,6 @@ def packaging_problems(pkgbuild: str, catalog: dict[str, Any], ui_apps: set[str]
             problems.append(f"package_{name}() does not call _rot_ui_app {name} <Name>")
     return problems
 
-
 def cmd_check_packaging(_: argparse.Namespace) -> None:
     pkgbuild = (ROOT / "arch" / "pkgbuilds" / "rot" / "PKGBUILD").read_text()
     catalog = tomllib.loads((ROOT / "arch" / "catalog.toml").read_text())
@@ -956,47 +840,6 @@ def cmd_check_packaging(_: argparse.Namespace) -> None:
     print(f"packaging: PKGBUILD and catalog agree, {len(ui_apps)} rot-ui apps use _rot_ui_app")
 
 
-# ── gap check ───────────────────────────────────────────────────────────────
-
-GAP_MARK = re.compile(r"ROT-GAP\(([a-z0-9][a-z0-9-]*)\)")
-GAP_ROW = re.compile(r"^\| ([a-z0-9][a-z0-9-]*) \|", re.M)
-SOURCE_SUFFIXES = {".rs", ".py", ".toml", ".sh", ".lua", ".in"}
-
-
-def gap_markers() -> dict[str, list[str]]:
-    found: dict[str, list[str]] = {}
-    skip = {"target", ".git", ".claude"}
-    for path in ROOT.rglob("*"):
-        if any(part in skip for part in path.relative_to(ROOT).parts) or path.suffix not in SOURCE_SUFFIXES:
-            continue
-        if not path.is_file():
-            continue
-        for n, line in enumerate(path.read_text(errors="replace").splitlines(), 1):
-            for gid in GAP_MARK.findall(line):
-                found.setdefault(gid, []).append(f"{path.relative_to(ROOT)}:{n}")
-    return found
-
-
-def gap_rows() -> set[str]:
-    doc = (ROOT / "docs" / "ARCHITECTURE.md").read_text()
-    head, sep, table = doc.partition("### Gaps")
-    if not sep:
-        die("docs/ARCHITECTURE.md has no '### Gaps' section")
-    return {m for m in GAP_ROW.findall(table) if m not in ("id",)}
-
-
-def cmd_check_gaps(_: argparse.Namespace) -> None:
-    markers, rows = gap_markers(), gap_rows()
-    problems = [f"ROT-GAP({g}) at {', '.join(markers[g])} has no row in the Gaps table" for g in sorted(set(markers) - rows)]
-    problems += [f"Gaps table row {g!r} has no ROT-GAP marker in the code" for g in sorted(rows - set(markers))]
-    for p in problems:
-        print(p)
-    if problems:
-        die(f"{len(problems)} gap inconsistency(ies)")
-    print(f"gaps: {len(rows)} recorded, all marked in code")
-
-
-# ── main ────────────────────────────────────────────────────────────────────
 
 def main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="rot-dev", description=__doc__.split("\n\n")[0] if __doc__ else None)
@@ -1040,8 +883,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.set_defaults(fn=cmd_check_catalog)
     p = sub.add_parser("check-packaging", help="PKGBUILD packages match the catalog; rot-ui apps use _rot_ui_app")
     p.set_defaults(fn=cmd_check_packaging)
-    p = sub.add_parser("check-gaps", help="ROT-GAP markers and the Gaps table agree")
-    p.set_defaults(fn=cmd_check_gaps)
     args = ap.parse_args(argv)
     try:
         args.fn(args)
@@ -1055,7 +896,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"rot-dev: {e.strerror or e}: {e.filename or ''}".rstrip(": "), file=sys.stderr)
         return 1
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

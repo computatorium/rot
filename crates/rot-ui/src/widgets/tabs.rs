@@ -1,17 +1,3 @@
-//! [`Tabs`]: a strip of titles on top and one child page per title (see
-//! the page-stack notes in `stack.rs`: pages keep their state, only the
-//! selected one is laid out).
-//!
-//! Titles can be inserted and removed at runtime (the app adds or removes
-//! the matching page with [`crate::Ui::insert`] / [`crate::Ui::remove`]),
-//! be closable (× button or middle click: [`Event::TabCloseRequested`], the
-//! app decides), carry a tooltip (the full path of a document) and overflow:
-//! when the titles do not fit, the strip scrolls (arrows, wheel, selecting a
-//! tab reveals it) and a "»" button opens a menu of all titles.
-//!
-//! Strip geometry ([`strip_layout`]) is pure and tested; the widget keeps
-//! behaviour (selection, close, scroll), the layout cache and drawing apart.
-
 use crate::widget::{Chrome, MeasureCx};
 use rot_text::TextLayout;
 
@@ -25,28 +11,21 @@ use super::stack::Entries;
 use super::toolbar::menu_label;
 use super::{Menu, MenuItem, MenuPanel, text_origin, within};
 
-/// One laid-out strip: where each title sits along the strip (content
-/// coordinates, before scrolling) and how much of it is visible.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct StripLayout {
-    /// `(start, end)` of every title.
     pub tabs: Vec<(f32, f32)>,
-    /// Sum of the title widths.
+
     pub total: f32,
-    /// Width of the tab viewport: the widget width, less the three
-    /// overflow buttons when the titles do not fit.
+
     pub viewport: f32,
     pub overflow: bool,
 }
 
 impl StripLayout {
-    /// Largest scroll offset.
     pub fn max_scroll(&self) -> f32 {
         (self.total - self.viewport).max(0.0)
     }
 
-    /// The scroll offset closest to `scroll` that shows title `i` whole
-    /// (as much of it as fits).
     pub fn reveal(&self, scroll: f32, i: usize) -> f32 {
         let Some(&(a, b)) = self.tabs.get(i) else {
             return scroll.clamp(0.0, self.max_scroll());
@@ -66,8 +45,6 @@ impl StripLayout {
     }
 }
 
-/// Lay the titles (`widths`) out in a strip `width` wide; `button` is the
-/// side of each of the three overflow buttons (left, right, "»").
 pub fn strip_layout(widths: &[f32], width: f32, button: f32) -> StripLayout {
     let mut x = 0.0;
     let tabs: Vec<(f32, f32)> = widths
@@ -92,7 +69,6 @@ pub fn strip_layout(widths: &[f32], width: f32, button: f32) -> StripLayout {
     }
 }
 
-/// What the pointer can be over.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Part {
     Tab(usize),
@@ -102,26 +78,24 @@ enum Part {
     More,
 }
 
-/// Glyphs of the close and overflow buttons.
 const MARKS: [&str; 4] = ["\u{d7}", "\u{2039}", "\u{203a}", "\u{bb}"];
 
-/// Tabbed pages: a strip of titles on top, one child page per title.
 pub struct Tabs {
     e: Entries,
     strip_h: f32,
     closable: bool,
     tips: Vec<Option<String>>,
     strip: StripLayout,
-    /// Scroll offset of the strip (logical px).
+
     scroll: f32,
-    /// Bring the selected title into view at the next layout.
+
     reveal: bool,
-    /// What `strip` was laid out for (width, scale); `None`: stale.
+
     strip_key: Option<(f32, f32)>,
     hot: Option<Part>,
-    /// Press that may become a click: the part and the button.
+
     pressed: Option<(Part, u32)>,
-    /// The widget's box at the last paint or input (for tooltips).
+
     at: Bounds,
     marks: Vec<TextLayout>,
     marks_scale: f32,
@@ -147,17 +121,17 @@ impl Tabs {
             marks_scale: 0.0,
         }
     }
-    /// Show a × button on every title ([`Event::TabCloseRequested`]).
+
     pub fn closable(mut self, c: bool) -> Tabs {
         self.closable = c;
         self.strip_key = None;
         self
     }
-    /// The selected page.
+
     pub fn value(&self) -> usize {
         self.e.selected
     }
-    /// Show page `i`; true if it changed.
+
     pub fn set_value(&mut self, i: usize) -> bool {
         let changed = self.e.set(i);
         self.reveal |= changed;
@@ -166,7 +140,7 @@ impl Tabs {
     pub fn titles(&self) -> &[String] {
         &self.e.titles
     }
-    /// Rename tab `i`; true if it changed.
+
     pub fn set_title(&mut self, i: usize, t: impl Into<String>) -> bool {
         let t = t.into();
         match self.e.titles.get_mut(i) {
@@ -179,9 +153,7 @@ impl Tabs {
             _ => false,
         }
     }
-    /// Add a title at `i` (the end when past it). The selection stays on
-    /// the page it was on; select the new one with [`Tabs::set_value`]. Add
-    /// the page with [`crate::Ui::insert`] at the same index.
+
     pub fn insert(&mut self, i: usize, title: impl Into<String>) {
         let i = i.min(self.e.titles.len());
         let was_empty = self.e.titles.is_empty();
@@ -192,10 +164,7 @@ impl Tabs {
         }
         self.after_edit();
     }
-    /// Remove title `i` (nothing when out of range). The selection follows
-    /// its page; removing the selected title selects the next one (the
-    /// previous one for the last). Remove the page with
-    /// [`crate::Ui::remove`].
+
     pub fn remove(&mut self, i: usize) {
         if i >= self.e.titles.len() {
             return;
@@ -209,8 +178,7 @@ impl Tabs {
         self.e.selected = self.e.selected.min(last);
         self.after_edit();
     }
-    /// Text shown while the pointer rests on title `i` (a document's full
-    /// path); true if it changed.
+
     pub fn set_tooltip(&mut self, i: usize, t: Option<String>) -> bool {
         match self.tips.get_mut(i) {
             Some(old) if *old != t => {
@@ -242,7 +210,6 @@ impl Tabs {
         self.marks_scale = s;
     }
 
-    /// Width of title `i`'s box: text, padding and the close button.
     fn title_widths(&self, theme: &crate::Theme, look: &crate::Look) -> impl Iterator<Item = f32> {
         let m = &theme.metrics;
         let pad = look.pad_x.max(m.md);
@@ -257,8 +224,6 @@ impl Tabs {
             .map(move |t| t.width().ceil() + 2.0 * pad + close)
     }
 
-    /// Lay the strip out for `width` (only when that, the scale or the
-    /// titles changed) and keep the scroll offset valid.
     fn relayout(&mut self, theme: &crate::Theme, look: &crate::Look, width: f32) {
         let key = (width, self.e.text_scale);
         if self.strip_key != Some(key) {
@@ -277,8 +242,6 @@ impl Tabs {
         h * 0.6
     }
 
-    /// A part's box in window coordinates, clipped to the viewport for
-    /// titles; `None` when it is scrolled out of sight or not there.
     fn part_bounds(&self, p: Part, b: Bounds, h: f32, xs: f32) -> Option<Bounds> {
         let top = b.y0;
         let view = (b.x0, b.x0 + self.strip.viewport);
@@ -378,8 +341,7 @@ impl Widget for Tabs {
         self.e.ensure_text(cx.text, cx.theme, cx.scale);
         let h = cx.theme.metrics.control_h;
         self.strip_h = h;
-        // Titles that do not fit scroll under arrows, so they ask for no
-        // width: the strip's height is the inset.
+
         Chrome {
             inset: [0.0, h, 0.0, 0.0],
             min: (0.0, 0.0),
@@ -401,7 +363,7 @@ impl Widget for Tabs {
         let m = cx.theme.metrics;
         let (h, xs) = (self.strip_h, m.xs);
         let strip = snap(Bounds::new(b.x0, b.y0, b.x1, b.y0 + h), s);
-        // The strip's empty part and the line under it.
+
         let win = cx.look(&cx.theme.window);
         if let Some(bg) = win.bg {
             cx.painter.fill(strip, bg);
@@ -420,8 +382,6 @@ impl Widget for Tabs {
         );
         cx.painter.set_clip(outer.intersect(&viewport));
         for i in 0..self.e.titles.len() {
-            // The unclipped box: a scrolled title keeps its full width, the
-            // viewport clip cuts it.
             let Some(&(a, z)) = self.strip.tabs.get(i) else {
                 continue;
             };
@@ -627,8 +587,6 @@ impl Widget for Tabs {
     }
 }
 
-/// A glyph centred in `r`; hot: framed (the close button under the
-/// pointer).
 fn paint_mark(
     cx: &mut PaintCx<'_, '_>,
     l: &TextLayout,
@@ -650,4 +608,3 @@ fn paint_mark(
     );
     cx.painter.text(cx.text, l, x, y, fg);
 }
-

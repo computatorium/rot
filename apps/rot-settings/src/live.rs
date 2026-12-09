@@ -1,8 +1,3 @@
-//! What the live pages (Displays, Sound, Network, Power, Bluetooth, Default
-//! applications) send around: [`Update`]s from backend threads to the UI
-//! thread and [`Op`]s from controls to whoever acts on them. Both are plain
-//! data, so pages and tests never touch a bus, a socket or a process.
-
 use crate::backends::audio::AudioState;
 use crate::backends::bluez::{AgentEvent, BtState};
 use crate::backends::login::{Flag, LoginState};
@@ -12,10 +7,8 @@ use crate::backends::outputs::Head;
 use crate::backends::power::{Battery, Profiles};
 use crate::backends::users::UsersState;
 
-/// What a live control does.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {
-    // Sound
     AudioDefault {
         id: u32,
     },
@@ -27,7 +20,7 @@ pub enum Op {
         id: u32,
         on: bool,
     },
-    // Network
+
     Airplane {
         on: bool,
     },
@@ -44,9 +37,9 @@ pub enum Op {
     WifiForget {
         ssid: String,
     },
-    // Power
+
     Profile(String),
-    // Bluetooth (object paths of the adapter and the device)
+
     BtPower {
         adapter: String,
         on: bool,
@@ -76,13 +69,12 @@ pub enum Op {
         adapter: String,
         device: String,
     },
-    // Default applications
+
     MimeDefault {
         role: usize,
         id: String,
     },
-    // Users: the Ask ops only open a dialog; the others go to
-    // AccountsService (`UserPassword` opens a terminal running `passwd`)
+
     AskFullName {
         user: String,
     },
@@ -108,7 +100,7 @@ pub enum Op {
         on: bool,
     },
     UserPassword,
-    // Login (greetd/tuigreet in /etc/greetd/config.toml)
+
     LoginSession {
         command: String,
     },
@@ -116,8 +108,7 @@ pub enum Op {
         flag: Flag,
         on: bool,
     },
-    // Displays (edits of the draft; the compositor is only touched by
-    // Apply)
+
     OutEnabled {
         head: String,
         on: bool,
@@ -152,7 +143,6 @@ pub enum Op {
 }
 
 impl Op {
-    /// The op a slider or spin box sends for `v`.
     pub fn with_level(&self, v: f64) -> Op {
         match self.clone() {
             Op::AudioVolume { id, .. } => Op::AudioVolume { id, percent: v },
@@ -163,7 +153,6 @@ impl Op {
         }
     }
 
-    /// The op a switch sends for `on`.
     pub fn with_on(&self, on: bool) -> Op {
         match self.clone() {
             Op::AudioMute { id, .. } => Op::AudioMute { id, on },
@@ -178,8 +167,6 @@ impl Op {
         }
     }
 
-    /// Runs on the D-Bus worker (NetworkManager, power-profiles-daemon,
-    /// BlueZ).
     pub fn is_bus(&self) -> bool {
         matches!(
             self,
@@ -193,7 +180,6 @@ impl Op {
             || self.is_accounts()
     }
 
-    /// AccountsService calls.
     pub fn is_accounts(&self) -> bool {
         matches!(
             self,
@@ -222,8 +208,6 @@ impl Op {
         )
     }
 
-    /// Edits of the Displays draft change no widgets that need rebuilding
-    /// while the user is typing in them.
     pub fn is_draft_edit(&self) -> bool {
         matches!(
             self,
@@ -232,12 +216,11 @@ impl Op {
     }
 }
 
-/// A backend's last word.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Feed<T> {
     #[default]
     Loading,
-    /// Not available: the reason, one line.
+
     Down(String),
     Up(T),
 }
@@ -251,27 +234,26 @@ impl<T> Feed<T> {
     }
 }
 
-/// From backend threads to the UI thread.
 pub enum Update {
     Audio(Result<AudioState, String>),
     Net(Result<NetState, String>),
     Profiles(Result<Profiles, String>),
-    /// `None`: no battery.
+
     Battery(Option<Battery>),
     Mime(Result<MimeState, String>),
     Bt(Result<BtState, String>),
     Users(Result<UsersState, String>),
-    /// Whether AccountsService is installed (running or activatable).
+
     Accounts(bool),
     Login(Result<LoginState, String>),
-    /// The Bluetooth pairing agent has something for the user.
+
     BtAgent(AgentEvent),
     Outputs(Result<Vec<Head>, String>),
     OutputsApplied {
         token: u64,
         result: Result<(), String>,
     },
-    /// An action finished; the page's own feed shows the new state.
+
     Done {
         op: Op,
         result: Result<(), String>,

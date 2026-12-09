@@ -1,5 +1,3 @@
-//! Language, console keyboard and time zone: three searchable lists.
-
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Constraint, Layout, Rect};

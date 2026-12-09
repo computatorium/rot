@@ -8,31 +8,22 @@ use crate::widget::{
     KeyPress, PaintCx, Request, Role, Widget,
 };
 
-/// What a masked field shows for each grapheme; the font stack falls back
-/// to another face when the primary one lacks it.
 const MASK: char = '\u{2022}';
 
-/// Single-line text field: caret, selection, visual (bidi) and word
-/// movement, clipboard and primary selection, IME preedit.
-///
-/// [`TextInput::password`] makes a masked field: one bullet per grapheme, no
-/// copy, cut or primary selection, no IME, no value in the accessibility
-/// tree, and the old text is overwritten when it is replaced or dropped.
 pub struct TextInput {
     edit: TextEdit,
     masked: bool,
     placeholder: String,
     preedit: Option<(String, Option<(usize, usize)>)>,
-    /// Horizontal scroll of the text inside the field (logical px).
+
     scroll_x: f32,
     dragging: bool,
     layout: Option<TextLayout>,
     ph_layout: Option<TextLayout>,
-    /// Text origin from the last paint (logical, window coordinates).
+
     origin: (f32, f32),
     caret_rect: Rect,
-    /// Logical px at the right kept free of text (a search field's clear
-    /// button).
+
     pub(crate) reserve_right: f32,
 }
 
@@ -53,7 +44,6 @@ impl TextInput {
         }
     }
 
-    /// A masked field for secrets.
     pub fn password() -> TextInput {
         TextInput {
             masked: true,
@@ -80,8 +70,6 @@ impl TextInput {
         self.edit.text()
     }
 
-    /// Replace the text (caret at the end); true if it changed. Typing
-    /// in progress is not disturbed by an equal value.
     pub fn set_value(&mut self, t: impl Into<String>) -> bool {
         let t = t.into();
         if t == self.edit.text() {
@@ -92,13 +80,11 @@ impl TextInput {
         true
     }
 
-    /// Select this byte range of the text.
     pub fn select(&mut self, r: std::ops::Range<usize>) {
         self.edit.select(r);
         self.layout = None;
     }
 
-    /// The editing model (caret, selection).
     pub fn edit(&self) -> &TextEdit {
         &self.edit
     }
@@ -108,7 +94,6 @@ impl TextInput {
         &mut self.edit
     }
 
-    /// Byte offset in the masked display of real offset `i`.
     fn disp_offset(&self, i: usize) -> usize {
         if !self.masked {
             return i;
@@ -122,7 +107,6 @@ impl TextInput {
         n * MASK.len_utf8()
     }
 
-    /// Real byte offset of masked display offset `j`.
     fn real_offset(&self, j: usize) -> usize {
         if !self.masked {
             return j;
@@ -140,7 +124,6 @@ impl TextInput {
         self.disp_offset(r.start)..self.disp_offset(r.end)
     }
 
-    /// Text as displayed: the preedit string sits at the caret.
     fn display(&self) -> String {
         if self.masked {
             let n = self.disp_offset(self.edit.text().len()) / MASK.len_utf8();
@@ -188,9 +171,7 @@ impl TextInput {
         cx.repaint();
     }
 
-    /// Insert typed (`typed`) or pasted text.
     fn insert(&mut self, cx: &mut Cx<'_>, s: &str, typed: bool) {
-        // Single line: line breaks and tabs become spaces.
         let clean: String = s
             .chars()
             .map(|c| if c.is_control() { ' ' } else { c })
@@ -205,8 +186,6 @@ impl TextInput {
         }
     }
 
-    /// Clipboard, select-all and undo commands. A masked field never puts
-    /// its text on the clipboard.
     fn command(&mut self, cx: &mut Cx<'_>, c: EditCmd) {
         match c {
             EditCmd::Copy | EditCmd::Cut if self.masked => {}
@@ -266,7 +245,6 @@ impl TextInput {
         let rtl = self.layout.as_ref().is_some_and(TextLayout::is_rtl);
         match k.key {
             Key::Left | Key::Right if m.ctrl => {
-                // A masked field does not reveal word boundaries.
                 if self.masked {
                     let to = if (k.key == Key::Left) != rtl {
                         Step::Start
@@ -362,7 +340,7 @@ impl Widget for TextInput {
         let Some(l) = self.layout.as_ref() else {
             return;
         };
-        // Keep the caret visible.
+
         let disp_caret = self.edit.caret()
             + self
                 .preedit
@@ -395,8 +373,7 @@ impl Widget for TextInput {
             }
         } else {
             cx.painter.text(cx.text, l, pxo, pyo, look.fg);
-            // Selection: monochrome inversion — fill, then the same text in
-            // selection_text clipped to the highlight.
+
             if self.edit.has_selection() && self.preedit.is_none() {
                 l.selection_rects_with(self.disp_range(self.edit.selection()), |r| {
                     let rp = snap(
@@ -418,7 +395,7 @@ impl Widget for TextInput {
                 });
                 cx.painter.set_clip(text_clip);
             }
-            // Preedit: underline the composed text.
+
             if let Some((p, _)) = &self.preedit
                 && !p.is_empty()
             {
@@ -573,7 +550,6 @@ impl Widget for TextInput {
     }
 
     fn ime(&self) -> Option<ImeState> {
-        // No input method sees a secret: text-input stays disabled.
         if self.masked {
             return None;
         }

@@ -1,8 +1,3 @@
-//! `rot-clock --ring alarm|timer <id>`: what a systemd unit runs when an alarm
-//! or timer is due. No window and no toolkit: a notification with Stop and
-//! Snooze, `pw-play` in a loop until the user answers or `ring_minutes`
-//! pass.
-
 use std::path::PathBuf;
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -44,19 +39,16 @@ impl Kind {
     }
 }
 
-/// What is ringing.
 #[derive(Debug, PartialEq, Eq)]
 struct Ringing {
     summary: String,
     body: String,
     snooze_minutes: u32,
     ring_minutes: u32,
-    /// A one-shot alarm: its timer is turned off.
+
     once: bool,
 }
 
-/// Mark the alarm or timer as having rung, and say what rings. `None` when
-/// no such alarm or timer exists (a stale unit).
 fn take(s: &mut State, kind: Kind, id: &str, cfg: &Config) -> Option<Ringing> {
     match kind {
         Kind::Alarm => {
@@ -87,12 +79,10 @@ fn take(s: &mut State, kind: Kind, id: &str, cfg: &Config) -> Option<Ringing> {
     }
 }
 
-/// The sound player, if installed.
 pub fn player() -> Option<PathBuf> {
     rot_sys::tools::find("pw-play")
 }
 
-/// `pw-play <file>` in a loop on a thread until stopped.
 struct Sound {
     cancel: CancelToken,
     thread: Option<JoinHandle<()>>,
@@ -186,7 +176,6 @@ pub fn run(kind: Kind, id: &str) -> Result<()> {
             answer
         }
         Err(e) => {
-            // No notification server: only the sound tells the user.
             eprintln!("rot-clock: cannot show the notification: {e:#}");
             let _ = rot_sys::cancel::CancelToken::new().wait_timeout(limit);
             if let Some(s) = sound {
@@ -201,4 +190,3 @@ pub fn run(kind: Kind, id: &str) -> Result<()> {
     }
     Ok(())
 }
-

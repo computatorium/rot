@@ -1,12 +1,3 @@
-//! Boot configuration as it is: loader, entries, default, timeout, installed
-//! kernels against their images and entries, EFI system partition space.
-//!
-//! Read-only and unprivileged where the system allows: systemd-boot's EFI
-//! variables (readable by everyone) give the entries of the current boot
-//! when the ESP itself is not readable; `bootctl list` adds titles and
-//! kernel paths when it is. Changes are [`Step`]s (`bootctl set-default`,
-//! `bootctl set-timeout`, `grub-set-default`) the caller previews and runs.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -18,7 +9,6 @@ use serde::Serialize;
 
 use crate::step::Step;
 
-/// systemd's loader interface vendor GUID (`LoaderInfo`, `LoaderEntries`, …).
 pub const LOADER_GUID: &str = "4a67b082-0a4c-41cf-b6c7-440b29bb8c4f";
 const EFIVARS: &str = "/sys/firmware/efi/efivars";
 
@@ -42,14 +32,12 @@ impl Loader {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Entry {
-    /// What `set-default` takes: the entry id (systemd-boot) or the menu
-    /// path `Submenu>Title` (GRUB).
     pub id: String,
     pub title: Option<String>,
-    /// Kernel image the entry boots, if known.
+
     pub linux: Option<String>,
     pub default: bool,
-    /// The entry this boot was started from.
+
     pub selected: bool,
 }
 
@@ -62,15 +50,13 @@ pub struct Space {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Kernel {
-    /// Package (`linux`, `linux-lts`).
     pub pkgbase: String,
     pub version: String,
-    /// Boot images the mkinitcpio preset builds (kernel, initramfs or UKI)
-    /// that are missing; `None` when they could not be checked.
+
     pub missing: Option<Vec<String>>,
-    /// An initramfs older than the kernel image next to it.
+
     pub stale: Vec<String>,
-    /// Whether a boot entry starts this kernel (`None`: unknown).
+
     pub in_entries: Option<bool>,
 }
 
@@ -78,13 +64,13 @@ pub struct Kernel {
 pub struct BootInfo {
     pub uefi: bool,
     pub loader: Loader,
-    /// e.g. `systemd-boot 258.1`, from the loader itself.
+
     pub loader_version: Option<String>,
     pub esp: Option<Space>,
-    /// A separate /boot (XBOOTLDR or ext4) when it is not the ESP.
+
     pub boot: Option<Space>,
     pub entries: Vec<Entry>,
-    /// False when only entry ids are known (ESP not readable).
+
     pub entries_detailed: bool,
     pub default: Option<String>,
     pub timeout: Option<String>,
@@ -92,9 +78,6 @@ pub struct BootInfo {
     pub notes: Vec<String>,
 }
 
-// ── EFI variables ──────────────────────────────────────────────────────────
-
-/// Decode an efivarfs file: 4 attribute bytes, then UTF-16LE text.
 pub fn decode_efivar(raw: &[u8]) -> Option<String> {
     let data = raw.get(4..)?;
     let units: Vec<u16> = data
@@ -119,9 +102,6 @@ fn loader_var(name: &str) -> Option<String> {
     decode_efivar(&raw).filter(|s| !s.is_empty())
 }
 
-// ── systemd-boot ───────────────────────────────────────────────────────────
-
-/// Parse `bootctl list --json=short`.
 pub fn parse_bootctl_list(json: &str) -> Result<Vec<Entry>> {
     let v: serde_json::Value = serde_json::from_str(json)?;
     let arr = v.as_array().map(Vec::as_slice).unwrap_or_default();
@@ -141,7 +121,6 @@ pub fn parse_bootctl_list(json: &str) -> Result<Vec<Entry>> {
         .collect())
 }
 
-/// `key value` lines of `loader.conf` (comments and blanks skipped).
 pub fn parse_loader_conf(text: &str) -> BTreeMap<String, String> {
     text.lines()
         .map(str::trim)
@@ -153,9 +132,6 @@ pub fn parse_loader_conf(text: &str) -> BTreeMap<String, String> {
         .collect()
 }
 
-// ── GRUB ───────────────────────────────────────────────────────────────────
-
-/// First quoted or bare word after a keyword (`menuentry 'Arch Linux' …`).
 fn first_word(s: &str) -> Option<String> {
     let s = s.trim_start();
     let q = s.chars().next()?;
@@ -168,8 +144,6 @@ fn first_word(s: &str) -> Option<String> {
     }
 }
 
-/// Menu entries of a `grub.cfg`: id is the `>`-joined menu path
-/// (`grub-set-default` accepts it), linux is the first `linux` line.
 pub fn parse_grub_cfg(text: &str) -> (Vec<Entry>, Option<String>) {
     let mut entries: Vec<Entry> = Vec::new();
     let mut stack: Vec<(Option<String>, i32)> = Vec::new();
@@ -226,8 +200,6 @@ pub fn parse_grub_cfg(text: &str) -> (Vec<Entry>, Option<String>) {
     (entries, timeout)
 }
 
-/// `KEY=value` assignments of a shell-style file (`/etc/default/grub`,
-/// grubenv, mkinitcpio presets); quotes stripped, arrays kept raw.
 pub fn parse_assignments(text: &str) -> BTreeMap<String, String> {
     text.lines()
         .map(str::trim)
@@ -246,10 +218,6 @@ pub fn parse_assignments(text: &str) -> BTreeMap<String, String> {
         .collect()
 }
 
-// ── kernels ────────────────────────────────────────────────────────────────
-
-/// Images a mkinitcpio preset builds: `ALL_kver` and, per preset in
-/// `PRESETS`, its UKI or initramfs. Returns (kernel image, built images).
 pub fn preset_images(text: &str) -> (Option<String>, Vec<String>) {
     let a = parse_assignments(text);
     let presets: Vec<String> = a
@@ -272,7 +240,6 @@ pub fn preset_images(text: &str) -> (Option<String>, Vec<String>) {
     (a.get("ALL_kver").cloned(), images)
 }
 
-/// Whether an entry starts the kernel `pkgbase`.
 pub fn entry_boots(e: &Entry, pkgbase: &str) -> bool {
     let image = format!("vmlinuz-{pkgbase}");
     if let Some(l) = &e.linux {
@@ -354,7 +321,6 @@ fn kernels(entries: &[Entry], entries_known: bool, detailed: bool) -> Vec<Kernel
         } else if found || detailed {
             Some(found)
         } else {
-            // Only ids known: a non-matching id may still boot it.
             None
         };
         out.push(Kernel {
@@ -368,15 +334,8 @@ fn kernels(entries: &[Entry], entries_known: bool, detailed: bool) -> Vec<Kernel
     out
 }
 
-// ── assembly ───────────────────────────────────────────────────────────────
-
-/// ESP candidates where an automount (systemd-gpt-auto, `x-systemd.automount`)
-/// has not fired yet.
 const ESP_POINTS: [&str; 3] = ["/efi", "/boot", "/boot/efi"];
 
-/// The mount table after touching automounted ESP candidates, so an ESP
-/// mounted on demand is seen (opening the directory triggers the mount even
-/// when listing it is not permitted).
 fn mounts_with_esp() -> Vec<Mount> {
     let mounts = fsutil::mounts();
     let pending = ESP_POINTS.iter().any(|p| {
@@ -396,7 +355,6 @@ fn mounts_with_esp() -> Vec<Mount> {
     fsutil::mounts()
 }
 
-/// The mounted EFI system partition, if any (`/efi`, `/boot`, `/boot/efi`).
 pub fn esp_mount(mounts: &[Mount]) -> Option<PathBuf> {
     ESP_POINTS
         .iter()
@@ -430,7 +388,6 @@ fn bootctl_list() -> Option<Vec<Entry>> {
     parse_bootctl_list(&f.stdout_str()).ok()
 }
 
-/// Inspect the boot configuration (read-only, unprivileged).
 pub fn inspect() -> BootInfo {
     let uefi = Path::new("/sys/firmware/efi").is_dir();
     let mounts = mounts_with_esp();
@@ -507,8 +464,7 @@ pub fn inspect() -> BootInfo {
                 .and_then(|e| fsutil::read_capped(&e.join("loader/loader.conf"), 64 << 10).ok())
                 .map(|t| parse_loader_conf(&t))
                 .unwrap_or_default();
-            // An EFI variable set with `bootctl set-default` wins over
-            // loader.conf.
+
             info.default = loader_var("LoaderEntryDefault")
                 .or_else(|| {
                     info.entries
@@ -572,15 +528,10 @@ pub fn inspect() -> BootInfo {
     info
 }
 
-// ── changes ────────────────────────────────────────────────────────────────
-
-/// Whether `s` is safe as one argument for a boot tool (no option syntax,
-/// no control characters).
 fn plain_arg(s: &str) -> bool {
     !s.is_empty() && !s.starts_with('-') && !s.chars().any(char::is_control)
 }
 
-/// The step that makes `entry` the default.
 pub fn set_default(info: &BootInfo, entry: &str) -> Result<Step> {
     if !plain_arg(entry) {
         bail!("invalid boot entry {entry:?}");
@@ -628,7 +579,6 @@ pub fn set_default(info: &BootInfo, entry: &str) -> Result<Step> {
     }
 }
 
-/// The step that sets the menu timeout in seconds.
 pub fn set_timeout(info: &BootInfo, timeout: &str) -> Result<Step> {
     let valid = timeout.parse::<u32>().is_ok()
         || matches!(timeout, "menu-force" | "menu-hidden" | "menu-disabled");
@@ -648,4 +598,3 @@ pub fn set_timeout(info: &BootInfo, timeout: &str) -> Result<Step> {
         Loader::Unknown => bail!("no supported boot loader found (systemd-boot or GRUB)"),
     }
 }
-

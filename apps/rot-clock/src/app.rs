@@ -1,10 +1,3 @@
-//! The window: menu bar, toolbar, the four pages as a sidebar stack (built
-//! once, kept while hidden, updated in place) and the status bar.
-//!
-//! The app owns the data (`State`, the stopwatch). Alarms and timers are
-//! systemd units: this window only edits and shows them, and reconciles the
-//! unit files with the state at start and after every change.
-
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -56,37 +49,27 @@ impl Page {
     }
 }
 
-// ── messages from workers and timers ────────────────────────────────────────
-
-/// The page tick `0` is the newest; older ones are ignored.
 struct Tick(u64);
 
-/// The state file's directory changed.
 struct StateChanged;
 
-/// A unit sync finished.
 struct Synced {
     available: bool,
     notes: Vec<String>,
     errors: Vec<String>,
 }
 
-/// A systemd call for a timer finished.
 struct TimerJob {
     what: String,
     error: Option<String>,
 }
 
-/// A preference to write, read from the dialog.
 struct PrefSet {
     key: &'static str,
     value: String,
 }
 
-/// Whether wake alarms may be set.
 struct WakeProbed(Result<(), String>);
-
-// ── what an open dialog is about ────────────────────────────────────────────
 
 enum Target {
     Place(String),
@@ -110,7 +93,7 @@ pub struct Clock {
     local: TimeZone,
     page: Page,
     visible: bool,
-    /// A systemd user manager answers (until a sync says otherwise).
+
     systemd: bool,
     waker: Option<Waker>,
     generation: u64,
@@ -189,8 +172,6 @@ impl Clock {
         c
     }
 
-    // ── chrome ──────────────────────────────────────────────────────────
-
     fn bind_keys(&mut self, ui: &mut Ui) {
         let errors = rot_ui::bind_keys(ui, &self.cfg.keys, config::KEYS);
         if !errors.is_empty() {
@@ -219,7 +200,6 @@ impl Clock {
             .clone()
     }
 
-    /// Toolbar and the status bar's summary for the shown page.
     fn update_chrome(&mut self, ui: &mut Ui) {
         let sw = &self.stopwatch;
         let items = match self.page {
@@ -295,16 +275,10 @@ impl Clock {
         }
     }
 
-    /// When `a` rings, as the user's time format writes it.
     fn alarm_time(&self, a: &Alarm) -> String {
         clock_text(a.hour, a.minute, 0, self.cfg.time_format(), false)
     }
 
-    // ── ticking ─────────────────────────────────────────────────────────
-
-    /// How long until the shown page next changes: whole minutes for the
-    /// clock and the alarm list, whole seconds for seconds and running
-    /// timers, 10 ms for a running stopwatch; nothing while hidden.
     fn next_delay(&self) -> Option<Duration> {
         if !self.visible {
             return None;
@@ -328,13 +302,12 @@ impl Clock {
         }
     }
 
-    /// (Re)start the one tick: an older one still in flight is ignored.
     fn schedule(&mut self) {
         self.generation += 1;
         let (Some(w), Some(d)) = (&self.waker, self.next_delay()) else {
             return;
         };
-        // A few ms past the boundary, so the clock reads the new second.
+
         w.send_after(d + Duration::from_millis(5), Tick(self.generation));
     }
 
@@ -349,8 +322,6 @@ impl Clock {
         self.schedule();
     }
 
-    /// Pick up what ring mode wrote (a one-shot alarm turned off, a timer
-    /// that finished).
     fn reload_if_changed(&mut self, ui: &mut Ui) {
         let Some(store) = &mut self.store else { return };
         if !store.changed() {
@@ -362,10 +333,6 @@ impl Clock {
         }
     }
 
-    // ── state ───────────────────────────────────────────────────────────
-
-    /// Change the state under the lock; `None` (and a message) when it
-    /// cannot be saved.
     fn change<R>(&mut self, ui: &mut Ui, f: impl FnOnce(&mut State) -> R) -> Option<R> {
         let Some(store) = &mut self.store else {
             self.problem(
@@ -386,8 +353,6 @@ impl Clock {
         }
     }
 
-    /// At start: one-shot alarms that were missed while the computer was
-    /// off, and timers that ran out meanwhile, are settled.
     fn settle(&mut self, ui: &mut Ui) {
         let now = self.now();
         let unix = now.timestamp().as_second();
@@ -426,8 +391,6 @@ impl Clock {
         }
     }
 
-    /// Bring the alarm units in line with the state (and, at start, restore
-    /// the countdowns of timers that were running).
     fn sync(&mut self, startup: bool) {
         let Some(w) = &self.waker else { return };
         let alarms = self.state.alarms.clone();
@@ -504,8 +467,6 @@ impl Clock {
             what,
         });
     }
-
-    // ── commands ────────────────────────────────────────────────────────
 
     fn command(&mut self, ui: &mut Ui, c: &str) {
         match c {
@@ -738,8 +699,6 @@ impl Clock {
         self.say(ui, format!("Copied {n}."));
     }
 
-    // ── places ──────────────────────────────────────────────────────────
-
     fn add_place(&mut self, ui: &mut Ui, zone: &str) {
         let name = zone.to_owned();
         let added = self.change(ui, |s| {
@@ -787,8 +746,6 @@ impl Clock {
         }
     }
 
-    // ── timers ──────────────────────────────────────────────────────────
-
     fn add_timer(&mut self, ui: &mut Ui, secs: u64, label: &str) {
         if secs == 0 {
             self.say(ui, "Set a time first: a timer needs at least one second.");
@@ -805,7 +762,6 @@ impl Clock {
         }
     }
 
-    /// Start the systemd countdown for a running timer.
     fn countdown(&mut self, id: &str, secs: u64, title: &str) {
         let (id, title) = (id.to_owned(), title.to_owned());
         self.timer_job("start the timer", move || {
@@ -881,8 +837,6 @@ impl Clock {
         self.update_chrome(ui);
         self.schedule();
     }
-
-    // ── dialogs ─────────────────────────────────────────────────────────
 
     fn preferences(&mut self, ui: &mut Ui) {
         if self.prefs_dialog.is_some() {
@@ -967,7 +921,6 @@ impl Clock {
         }
     }
 
-    /// An event of a widget inside an open dialog.
     fn dialog_event(&mut self, ui: &mut Ui, did: DialogId, e: Event) {
         enum Which {
             Chooser(SharedChooser),
@@ -1252,10 +1205,8 @@ impl App for Clock {
 }
 
 impl Clock {
-    /// The stopwatch's Start/Stop button works whichever page has the keys.
     fn start_stop_watch(&mut self, ui: &mut Ui) {
         self.stopwatch.toggle(Instant::now());
         self.stopwatch_changed(ui);
     }
 }
-

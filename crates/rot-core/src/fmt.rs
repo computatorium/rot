@@ -1,19 +1,9 @@
-//! The one formatter for sizes, rates, counts, dates and durations shown to
-//! people. Every Rot program uses these so the same quantity reads the same
-//! everywhere (CLI, Settings, Software, Monitor, Explorer).
-//!
-//! Sizes are binary (KiB, MiB, …) as pacman, df -h and the kernel print
-//! them; [`bytes_decimal`] is for numbers printed on device labels. Dates are
-//! jiff's: UTC or a fixed offset, or local time from the system tz database.
-
 use jiff::Timestamp;
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 
 use crate::locale::{self, CivilDate};
 
-/// `0 B`, `1023 B`, `1.5 KiB`, `12.3 MiB`, `476 GiB`: one decimal below 100,
-/// none from 100 up.
 pub fn bytes(n: u64) -> String {
     const UNITS: [&str; 6] = ["KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
     if n < 1024 {
@@ -25,12 +15,12 @@ pub fn bytes(n: u64) -> String {
         v /= 1024.0;
         u += 1;
     }
-    // 1023.96 KiB would print as "1024.0 KiB": carry into the next unit.
+
     if v >= 1023.95 && u + 1 < UNITS.len() {
         v /= 1024.0;
         u += 1;
     }
-    // `u` never passes the last unit (both loops above stop there).
+
     let unit = UNITS.get(u).copied().unwrap_or_default();
     if v >= 99.95 {
         format!("{v:.0} {unit}")
@@ -39,12 +29,10 @@ pub fn bytes(n: u64) -> String {
     }
 }
 
-/// Like [`bytes`] for a value in KiB (`/proc/meminfo`, `statm` pages × 4).
 pub fn kib(n: u64) -> String {
     bytes(n.saturating_mul(1024))
 }
 
-/// Decimal units as printed on drives: `512.1 GB`, `2.0 TB`.
 pub fn bytes_decimal(n: u64) -> String {
     const UNITS: [&str; 6] = ["kB", "MB", "GB", "TB", "PB", "EB"];
     if n < 1000 {
@@ -56,11 +44,10 @@ pub fn bytes_decimal(n: u64) -> String {
         v /= 1000.0;
         u += 1;
     }
-    // `u` never passes the last unit (the loop above stops there).
+
     format!("{v:.1} {}", UNITS.get(u).copied().unwrap_or_default())
 }
 
-/// Bytes per second: `0 B/s`, `1.5 MiB/s`. Negative and NaN read as 0.
 pub fn rate(bytes_per_sec: f64) -> String {
     let b = if bytes_per_sec.is_finite() && bytes_per_sec > 0.0 {
         bytes_per_sec as u64
@@ -70,13 +57,10 @@ pub fn rate(bytes_per_sec: f64) -> String {
     format!("{}/s", bytes(b))
 }
 
-/// `1 package` / `3 packages`.
 pub fn count(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
-/// A duration in seconds, largest two units: `45 s`, `3 min`, `2 h 5 min`,
-/// `4 d 3 h`, `2 y 10 d`.
 pub fn duration(secs: u64) -> String {
     const MIN: u64 = 60;
     const HOUR: u64 = 60 * MIN;
@@ -98,9 +82,6 @@ pub fn duration(secs: u64) -> String {
     }
 }
 
-/// How long ago `then` was, seen from `now` (both Unix seconds):
-/// `just now`, `5 min ago`, `3 d 2 h ago`; a time in the future reads
-/// `in 2 h`.
 pub fn ago(then: i64, now: i64) -> String {
     let d = now.saturating_sub(then);
     if d.unsigned_abs() < 5 {
@@ -112,13 +93,10 @@ pub fn ago(then: i64, now: i64) -> String {
     }
 }
 
-/// Current Unix time in seconds (0 if the clock is before 1970).
 pub fn now() -> i64 {
     jiff::Timestamp::now().as_second()
 }
 
-/// The civil reading of `unix_secs` in `tz`; seconds outside the calendar
-/// saturate at its ends.
 fn civil(unix_secs: i64, tz: &TimeZone) -> DateTime {
     let ts = Timestamp::from_second(
         unix_secs.clamp(Timestamp::MIN.as_second(), Timestamp::MAX.as_second()),
@@ -127,8 +105,6 @@ fn civil(unix_secs: i64, tz: &TimeZone) -> DateTime {
     ts.to_zoned(tz.clone()).datetime()
 }
 
-/// The civil reading in the system time zone (`TZ`, the system tz
-/// database), daylight saving included.
 fn local(unix_secs: i64) -> DateTime {
     civil(unix_secs, &locale::system_zone())
 }
@@ -159,24 +135,19 @@ fn stamp(t: DateTime) -> String {
     )
 }
 
-/// `2026-12-09 14:03` in local time.
 pub fn datetime(unix_secs: i64) -> String {
     ymd_hm(local(unix_secs))
 }
 
-/// `2026-12-09 14:03` at a fixed offset from UTC (tests, UTC display).
 pub fn datetime_at(unix_secs: i64, offset: i64) -> String {
     ymd_hm(at_offset(unix_secs, offset))
 }
 
-/// `2026-12-09` in local time.
 pub fn date(unix_secs: i64) -> String {
     let t = local(unix_secs);
     format!("{:04}-{:02}-{:02}", t.year(), t.month(), t.day())
 }
 
-/// `2026-12-09T14:03:07` local time without a zone (freedesktop.org trash
-/// `DeletionDate`).
 pub fn iso_local(unix_secs: i64) -> String {
     let t = local(unix_secs);
     format!(
@@ -190,19 +161,14 @@ pub fn iso_local(unix_secs: i64) -> String {
     )
 }
 
-/// `MM-DD HH:MM:SS` at a fixed offset (journal and process tables).
 pub fn stamp_at(unix_secs: i64, offset: i64) -> String {
     stamp(at_offset(unix_secs, offset))
 }
 
-/// `MM-DD HH:MM:SS` in local time.
 pub fn stamp_local(unix_secs: i64) -> String {
     stamp(local(unix_secs))
 }
 
-/// RFC 3339 / ISO 8601 timestamp (`2026-12-09T14:03:07Z`,
-/// `2026-12-09T14:03:07.5+01:00`; fractions and offsets as restic, snapper
-/// and journald print them) to Unix seconds.
 pub fn parse_rfc3339(s: &str) -> Option<i64> {
     let s = s.trim();
     if !s.is_ascii() || s.len() < 19 {
@@ -243,9 +209,6 @@ pub fn parse_rfc3339(s: &str) -> Option<i64> {
     Some(day.days() * 86_400 + h * 3600 + mi * 60 + se - off)
 }
 
-// ── terminal text: widths, tables, key/value blocks, colour ────────────────
-
-/// Which standard stream a decision about colour or width is about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stream {
     Stdout,
@@ -253,7 +216,6 @@ pub enum Stream {
 }
 
 impl Stream {
-    /// Whether the stream is a terminal.
     pub fn is_tty(self) -> bool {
         match self {
             Stream::Stdout => rot_sys::term::is_tty(&std::io::stdout()),
@@ -262,8 +224,6 @@ impl Stream {
     }
 }
 
-/// Colour is optional: only on a terminal, with `NO_COLOR` unset and
-/// `TERM` not `dumb`.
 pub fn colour_enabled(stream: Stream) -> bool {
     colour_allowed(
         stream.is_tty(),
@@ -276,8 +236,6 @@ fn colour_allowed(tty: bool, no_color: bool, term: Option<&str>) -> bool {
     tty && !no_color && term != Some("dumb")
 }
 
-/// Columns of the terminal behind `stream`, or `None` when it is not one
-/// (so piped output is never elided).
 pub fn terminal_width(stream: Stream) -> Option<usize> {
     if !stream.is_tty() {
         return None;
@@ -288,8 +246,6 @@ pub fn terminal_width(stream: Stream) -> Option<usize> {
     }
 }
 
-/// Columns `s` occupies on a terminal: combining marks and joiners take
-/// none, East Asian wide characters and emoji take two.
 pub fn display_width(s: &str) -> usize {
     s.chars().map(char_width).sum()
 }
@@ -311,7 +267,6 @@ fn char_width(c: char) -> usize {
     }
 }
 
-/// Cut `s` to at most `width` columns, ending in `…` when it was cut.
 fn elide(s: &str, width: usize) -> String {
     if display_width(s) <= width {
         return s.to_string();
@@ -330,13 +285,8 @@ fn elide(s: &str, width: usize) -> String {
     out
 }
 
-/// Narrowest the last column is squeezed to; below this it is left whole.
 const MIN_LAST_COLUMN: usize = 8;
 
-/// A plain-text table: widths come from the content, columns are separated
-/// by two spaces, numeric columns are right-aligned, and only the last
-/// column is elided (with `…`) to fit a terminal. A header row is printed
-/// when there are three or more columns.
 #[derive(Clone, Debug)]
 pub struct Table {
     headers: Vec<String>,
@@ -353,7 +303,6 @@ impl Table {
         }
     }
 
-    /// Right-align column `col`.
     #[must_use]
     pub fn numeric(mut self, col: usize) -> Table {
         if let Some(n) = self.numeric.get_mut(col) {
@@ -362,7 +311,6 @@ impl Table {
         self
     }
 
-    /// Add a row; missing cells are empty, extra cells are dropped.
     pub fn row<S: Into<String>>(&mut self, cells: impl IntoIterator<Item = S>) {
         let mut r: Vec<String> = cells.into_iter().map(Into::into).collect();
         r.resize(self.headers.len(), String::new());
@@ -373,8 +321,6 @@ impl Table {
         self.rows.is_empty()
     }
 
-    /// Write the table; `tty_width` is the terminal width when stdout is
-    /// one, `None` when piped.
     pub fn print(
         &self,
         out: &mut impl std::io::Write,
@@ -392,7 +338,7 @@ impl Table {
                 *w = (*w).max(display_width(c));
             }
         }
-        // The last column is never padded; it may be cut to fit.
+
         let fixed: usize = widths.iter().take(cols - 1).map(|w| w + 2).sum();
         let last_max = tty_width
             .map(|t| t.saturating_sub(fixed))
@@ -434,7 +380,6 @@ impl Table {
         Ok(())
     }
 
-    /// Print to stdout, sized to the terminal when it is one.
     pub fn print_stdout(&self) -> std::io::Result<()> {
         self.print(
             &mut std::io::stdout().lock(),
@@ -443,7 +388,6 @@ impl Table {
     }
 }
 
-/// An aligned key/value block: keys padded to the widest, plus two spaces.
 pub fn kv<K: AsRef<str>, V: AsRef<str>>(pairs: &[(K, V)]) -> String {
     let w = pairs
         .iter()
@@ -461,12 +405,8 @@ pub fn kv<K: AsRef<str>, V: AsRef<str>>(pairs: &[(K, V)]) -> String {
     s
 }
 
-/// Width of a severity tag: the longest is `warning`.
 pub const SEVERITY_WIDTH: usize = 7;
 
-/// A lowercase, fixed-width severity tag (`error  `, `warning`, `notice `,
-/// `ok     `). Only `error` (red), `warning` (yellow) and `ok` (green) are
-/// coloured, with the terminal's own ANSI palette.
 pub fn severity_tag(severity: &str, colour: bool) -> String {
     let pad = " ".repeat(SEVERITY_WIDTH.saturating_sub(severity.len()));
     let code = match severity {
@@ -482,7 +422,6 @@ pub fn severity_tag(severity: &str, colour: bool) -> String {
     }
 }
 
-/// Bold, for headers only.
 pub fn bold(s: &str, colour: bool) -> String {
     if colour {
         format!("\x1b[1m{s}\x1b[0m")
@@ -490,4 +429,3 @@ pub fn bold(s: &str, colour: bool) -> String {
         s.to_string()
     }
 }
-

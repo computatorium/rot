@@ -1,28 +1,3 @@
-//! Snapshots and rollback of Rot's btrfs root.
-//!
-//! Layout (from the installer): the btrfs top level holds `@` (mounted as
-//! `/` by name: `rootflags=subvol=@`, fstab `subvol=/@`), `@snapshots`
-//! (mounted at `/.snapshots`, snapper's config `root`) and `@home`, `@log`,
-//! `@pkg`. snap-pac makes a pre/post pair around every pacman transaction.
-//!
-//! **Rollback** replaces `@` by a writable copy of a snapshot, keeping the
-//! current root as `@rot-before-rollback-<stamp>`: snapshot `N` →
-//! `@rot-rollback-<stamp>`, rename `@` away, rename the copy to `@`. Boot
-//! entries name `subvol=@`, so nothing else changes — except the kernels:
-//! with `/boot` on its own partition (systemd-boot on the ESP or XBOOTLDR,
-//! GRUB's BIOS /boot) the images there belong to the current root, so the
-//! rolled-back root's kernels are installed again with Arch's own pacman
-//! hook script (`/usr/share/libalpm/scripts/mkinitcpio install`, which copies
-//! `vmlinuz` and builds the initramfs) inside `systemd-nspawn`. The same
-//! steps run on the running system (effective at the next boot) and from
-//! the live medium (`--device`), where nothing is mounted beforehand.
-//!
-//! Why not boot snapshots directly: systemd-boot cannot read btrfs, and
-//! grub-btrfs needs GRUB with the kernels inside the snapshots; limine's
-//! snapshot integration is AUR-only. Rolling back with one previewed command
-//! (from the installed system or the live medium) works with every boot
-//! loader Rot installs.
-
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -32,28 +7,26 @@ use serde::{Deserialize, Serialize};
 
 use crate::steps::Step;
 
-/// Where the steps mount the btrfs top level (and `/boot` when needed).
 pub const WORK_DIR: &str = "/run/rot-rollback";
-/// The root subvolume of Rot's layout.
+
 pub const ROOT_SUBVOL: &str = "@";
-/// The snapper subvolume (mounted at `/.snapshots`).
+
 pub const SNAPSHOTS_SUBVOL: &str = "@snapshots";
-/// Prefix of the subvolume that keeps the root replaced by a rollback.
+
 pub const BEFORE_PREFIX: &str = "@rot-before-rollback-";
 
-/// One snapper snapshot (`<n>/info.xml`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
     pub number: u32,
-    /// `single`, `pre` or `post`.
+
     pub kind: String,
-    /// The `pre` snapshot of a `post` one.
+
     pub pre_number: Option<u32>,
-    /// UTC, as snapper writes it (`2026-12-09 10:11:12`).
+
     pub date: String,
     pub description: String,
     pub cleanup: String,
-    /// snap-pac's `userdata` (`important=yes` for kernel updates), `key=value` pairs.
+
     pub userdata: Vec<(String, String)>,
 }
 
@@ -73,7 +46,6 @@ fn unescape(s: &str) -> String {
         .replace("&amp;", "&")
 }
 
-/// Parse snapper's `info.xml`. `None` when it is not one.
 pub fn parse_info(xml: &str) -> Option<Entry> {
     let body = tag(xml, "snapshot")?;
     let number: u32 = tag(body, "num")?.trim().parse().ok()?;
@@ -106,9 +78,6 @@ pub fn parse_info(xml: &str) -> Option<Entry> {
     })
 }
 
-/// The snapshots in a snapper directory (`/.snapshots`, or `@snapshots` on a
-/// mounted top level), by number. Entries without a readable `info.xml` or
-/// without a `snapshot` subvolume are skipped.
 pub fn list(dir: &Path) -> Result<Vec<Entry>> {
     let rd = std::fs::read_dir(dir).with_context(|| format!("reading {}", dir.display()))?;
     let mut out = Vec::new();
@@ -133,15 +102,12 @@ pub fn list(dir: &Path) -> Result<Vec<Entry>> {
     Ok(out)
 }
 
-/// A kernel installed in a root tree: `usr/lib/modules/<version>/` with a
-/// `pkgbase` file (every Arch kernel package ships one) and `vmlinuz`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstalledKernel {
     pub version: String,
     pub pkgbase: String,
 }
 
-/// The kernels of the root tree at `root`.
 pub fn kernels(root: &Path) -> Vec<InstalledKernel> {
     let dir = root.join("usr/lib/modules");
     let mut out: Vec<InstalledKernel> = std::fs::read_dir(&dir)
@@ -163,10 +129,8 @@ pub fn kernels(root: &Path) -> Vec<InstalledKernel> {
     out
 }
 
-/// One line of `/proc/self/mountinfo`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MountInfo {
-    /// The mounted directory of the file system (`/@` for a btrfs subvolume).
     pub fs_root: String,
     pub mount_point: String,
     pub fstype: String,
@@ -194,38 +158,30 @@ pub fn parse_mountinfo(text: &str) -> Vec<MountInfo> {
         .collect()
 }
 
-/// The last mount at `path` (the visible one).
 pub fn mount_at<'a>(mounts: &'a [MountInfo], path: &str) -> Option<&'a MountInfo> {
     mounts.iter().rev().find(|m| m.mount_point == path)
 }
 
-/// The partition holding `/boot` when it is not on the root file system.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BootMount {
-    /// Block device (`/dev/vda1`).
     pub device: String,
     pub fstype: String,
-    /// Where it is mounted now (`/boot` on the running system); `None`: the
-    /// steps mount it under [`WORK_DIR`] and unmount it afterwards.
+
     pub mounted_at: Option<String>,
 }
 
-/// What a rollback needs to know, read from the running system
-/// ([`Facts::running`]) or a btrfs device ([`Facts::from_top_level`]).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Facts {
-    /// The btrfs device (`/dev/mapper/cryptroot`, `/dev/vda2`).
     pub device: String,
-    /// Whether the steps run on the system whose root they replace.
+
     pub running: bool,
     pub snapshots: Vec<Entry>,
-    /// `/boot` on its own partition, if so.
+
     pub boot: Option<BootMount>,
-    /// Kernels of every snapshot, by number.
+
     pub kernels: BTreeMap<u32, Vec<InstalledKernel>>,
 }
 
-/// The root mount, or why a rollback is not possible here.
 fn check_layout<'a>(
     root: Option<&'a MountInfo>,
     snaps: Option<&MountInfo>,
@@ -255,7 +211,6 @@ fn check_layout<'a>(
     }
 }
 
-/// `/dev/disk/by-uuid/<uuid>` (or the given device) for an fstab source.
 fn fstab_device(spec: &str) -> String {
     match spec.split_once('=') {
         Some(("UUID", u)) => format!("/dev/disk/by-uuid/{u}"),
@@ -265,7 +220,6 @@ fn fstab_device(spec: &str) -> String {
     }
 }
 
-/// The `/boot` entry of an fstab, if `/boot` is its own file system.
 pub fn fstab_boot(fstab: &str) -> Option<(String, String)> {
     fstab.lines().find_map(|l| {
         let f: Vec<&str> = l.split_whitespace().collect();
@@ -279,9 +233,6 @@ pub fn fstab_boot(fstab: &str) -> Option<(String, String)> {
 }
 
 impl Facts {
-    /// The running system: `/` must be subvolume `@`, `/.snapshots` the
-    /// `@snapshots` subvolume of the same file system. Needs root (snapper's
-    /// directory is not world-readable).
     pub fn running() -> Result<Facts> {
         let text =
             rot_sys::fsutil::read_capped(std::path::Path::new("/proc/self/mountinfo"), 8 << 20)
@@ -313,9 +264,6 @@ impl Facts {
         })
     }
 
-    /// A btrfs file system mounted (read-only is enough) at `top` with
-    /// `subvolid=5`, from the live medium: snapshots in `@snapshots`, the
-    /// `/boot` partition from `@/etc/fstab`.
     pub fn from_top_level(device: &str, top: &Path) -> Result<Facts> {
         if !top.join(ROOT_SUBVOL).is_dir() || !top.join(SNAPSHOTS_SUBVOL).is_dir() {
             bail!(
@@ -350,9 +298,6 @@ impl Facts {
     }
 }
 
-/// [`Facts::from_top_level`] for an unmounted btrfs device (from the live
-/// medium; open an encrypted root with `cryptsetup open` first): the top
-/// level is mounted read-only on a private directory while it is read.
 pub fn read_device(device: &str, cancel: &rot_sys::cancel::CancelToken) -> Result<Facts> {
     crate::inspect::with_mounted_ro(
         device,
@@ -364,12 +309,11 @@ pub fn read_device(device: &str, cancel: &rot_sys::cancel::CancelToken) -> Resul
     )
 }
 
-/// A reviewed rollback.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rollback {
     pub snapshot: Entry,
     pub device: String,
-    /// Name the current root keeps.
+
     pub before: String,
     pub kernels: Vec<InstalledKernel>,
     pub boot: Option<BootMount>,
@@ -417,8 +361,6 @@ impl Rollback {
     }
 }
 
-/// Plan a rollback to snapshot `number`. `stamp` (UTC, `YYYYMMDDTHHMMSS`)
-/// names the kept root and the new subvolume. Pure.
 pub fn plan_rollback(facts: &Facts, number: u32, stamp: &str) -> Result<Rollback> {
     if stamp.is_empty() || !stamp.chars().all(|c| c.is_ascii_alphanumeric()) {
         bail!("invalid time stamp {stamp:?}");
@@ -574,4 +516,3 @@ pub fn plan_rollback(facts: &Facts, number: u32, stamp: &str) -> Result<Rollback
         steps: v,
     })
 }
-

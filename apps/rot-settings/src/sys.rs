@@ -1,7 +1,3 @@
-//! Everything Settings asks of the rest of the system: the `rot` command,
-//! systemd, polkit, the compositor's IPC socket. Programs are started by
-//! absolute path with an argument vector, never through a shell.
-
 use std::path::Path;
 
 use rot_sys::cancel::CancelToken;
@@ -9,9 +5,6 @@ use rot_sys::process::Cmd;
 
 pub const TIMER: &str = "rot-update-check.timer";
 
-// These calls block (`rot news` fetches, polkit waits for a password): the
-// window runs them on worker threads (see `Job` in app.rs), never on the UI
-// thread.
 fn capture(cmd: Cmd, what: &str) -> Result<String, String> {
     let f = cmd
         .capture(&CancelToken::new())
@@ -23,7 +16,6 @@ fn capture(cmd: Cmd, what: &str) -> Result<String, String> {
     }
 }
 
-/// `rot <args> --json` parsed.
 pub fn rot_json(args: &[&str]) -> Result<serde_json::Value, String> {
     let cmd = Cmd::tool("rot")
         .map_err(|e| format!("the rot command is not installed: {e:#}"))?
@@ -34,7 +26,6 @@ pub fn rot_json(args: &[&str]) -> Result<serde_json::Value, String> {
     serde_json::from_str(&out).map_err(|e| format!("{what}: unreadable output: {e}"))
 }
 
-/// Re-render terminal, bar and notification themes after a change.
 pub fn theme_apply() -> Result<(), String> {
     let cmd = Cmd::tool("rot")
         .map_err(|e| format!("the rot command is not installed: {e:#}"))?
@@ -50,7 +41,6 @@ pub enum TimerState {
     Other(String),
 }
 
-/// Parse the output of `systemctl is-enabled`.
 pub fn parse_timer_state(stdout: &str, stderr: &str) -> TimerState {
     match stdout.trim() {
         "enabled" | "enabled-runtime" => TimerState::Enabled,
@@ -72,7 +62,6 @@ pub fn timer_state() -> Result<TimerState, String> {
     Ok(parse_timer_state(&f.stdout_str(), &f.stderr_str()))
 }
 
-/// The command a user can run themselves.
 pub fn timer_command(enable: bool) -> String {
     let verb = if enable {
         "enable --now"
@@ -82,8 +71,6 @@ pub fn timer_command(enable: bool) -> String {
     format!("sudo systemctl {verb} {TIMER}")
 }
 
-/// Enable or disable the update timer through polkit. Without `pkexec` the
-/// error names the exact command to run; Settings never runs sudo.
 pub fn set_timer(enable: bool) -> Result<(), String> {
     let Ok(pkexec) = Cmd::tool("pkexec") else {
         return Err(format!(
@@ -97,13 +84,10 @@ pub fn set_timer(enable: bool) -> Result<(), String> {
     capture(cmd, &format!("systemctl {verb} {TIMER}")).map(|_| ())
 }
 
-/// Open a file with its default application (Default applications)
-/// without waiting for it.
 pub fn open_file(path: &Path) -> Result<(), String> {
     rot_desktop::launch::open_path(path).map_err(|e| format!("{e:#}"))
 }
 
-/// Ask the running compositor to re-read `wm.toml`.
 pub fn wm_reload(sock: &Path) -> Result<(), String> {
     use rot_desktop::wm;
     match wm::request_at(
@@ -115,4 +99,3 @@ pub fn wm_reload(sock: &Path) -> Result<(), String> {
         Err(e) => Err(e.to_string()),
     }
 }
-

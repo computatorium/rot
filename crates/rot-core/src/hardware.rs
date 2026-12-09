@@ -1,8 +1,3 @@
-//! Hardware rules (`arch/hardware.toml`): detected hardware → catalog groups.
-//!
-//! Detection lives in `rot_sys::hw`; this module only classifies, from
-//! data, so driver changes in Arch are data updates.
-
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -30,9 +25,9 @@ pub struct Rules {
 #[serde(deny_unknown_fields)]
 pub struct GpuRule {
     pub name: String,
-    /// PCI vendor id, hex.
+
     pub vendor: String,
-    /// Inclusive device-id ranges, hex.
+
     pub ranges: Vec<[String; 2]>,
     #[serde(default)]
     pub groups: Vec<String>,
@@ -60,10 +55,8 @@ pub struct Traits {
     pub hybrid_nvidia_groups: Vec<String>,
 }
 
-/// What detection found, in plain values (filled from `rot_sys::hw`).
 #[derive(Clone, Debug, Default)]
 pub struct Detected {
-    /// (vendor id, device id) per GPU.
     pub gpus: Vec<(u16, u16)>,
     pub dt_compatible: Vec<String>,
     pub chassis_type: Option<u32>,
@@ -74,7 +67,7 @@ pub struct Detected {
 pub struct Recommendation {
     pub groups: BTreeSet<String>,
     pub aur: BTreeSet<String>,
-    /// One line per matched device, with its note.
+
     pub notes: Vec<String>,
     pub soc: Option<Soc>,
 }
@@ -114,7 +107,6 @@ impl Rules {
         }
     }
 
-    /// Every group named here must exist in the catalog.
     pub fn check_against(&self, catalog: &Catalog) -> Vec<String> {
         let names = self
             .gpus
@@ -137,8 +129,6 @@ impl Rules {
         })
     }
 
-    /// The Apple SoC named by DeviceTree `compatible`; an Apple SoC (`apple,t…`)
-    /// missing from the rules is reported as unsupported, never guessed.
     pub fn soc(&self, compatible: &[String]) -> Option<Soc> {
         if let Some(s) = self
             .socs
@@ -194,4 +184,3 @@ impl Rules {
         r
     }
 }
-

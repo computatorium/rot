@@ -1,14 +1,3 @@
-//! One output's bar: a row of three groups (left, centre, right) built from
-//! rot-ui widgets once and brought up to date by [`Bar::sync`], which
-//! touches only what differs from what is shown.
-//!
-//! The three groups are the columns of a grid whose outer columns share the
-//! space left by the centre, so the centre stays centred and a side that
-//! outgrows its share is clipped or elided inside its own box. Tags are
-//! compact buttons, the title and readings are labels, the tray is icons;
-//! pointer areas carry what a click or scroll on them means
-//! ([`crate::target::Target`]).
-
 use rot_text::Elide;
 use rot_theme::Roles;
 use rot_ui::{
@@ -24,33 +13,27 @@ use crate::sys::{BatteryState, NetState};
 use crate::target::Target;
 use crate::tray::{self, Item, Status};
 
-/// What a bar shows besides its own widgets.
 pub struct BarData<'a> {
     pub model: &'a Model,
     pub protos: &'a Protos,
-    /// The output's key, to pick its tags and title.
+
     pub output: Option<&'a str>,
 }
 
-/// Bar height in logical pixels: a control row and the line under it.
 pub fn height(m: &Metrics) -> u32 {
     (m.control_h + m.border).ceil() as u32
 }
 
-/// A text cell: a label on a (possibly filled) background.
 struct Text {
-    /// What to hide and show: the cell, or the pointer area around it.
     outer: WidgetId,
     area: Option<Id<PointerArea>>,
     cell: Id<Container>,
     label: Id<Label>,
-    /// The background and text colours of the fill the cell has now.
+
     fill: Option<(Rgba, Rgba)>,
 }
 
 impl Text {
-    /// An empty cell, inside a pointer area when it has a `target`;
-    /// `elastic` text is elided to the room it gets.
     fn build(ui: &mut Ui, parent: WidgetId, target: Option<Target>, elastic: bool) -> Text {
         let area = target.map(|t| ui.add(parent, PointerArea::new(t.tag()), stretched()));
         let layout = Layout::row()
@@ -72,8 +55,6 @@ impl Text {
         }
     }
 
-    /// Show `text` (`None` hides the cell) in `tone`, on the fill `level`
-    /// asks for.
     fn set(&mut self, ui: &mut Ui, colors: &Roles, text: Option<&str>, tone: Tone, level: Level) {
         ui.set_hidden(self.outer, text.is_none());
         let Some(text) = text else { return };
@@ -112,7 +93,6 @@ struct TagButton {
     look: LookOverride,
 }
 
-/// The tag buttons of a bar.
 struct Tags {
     area: Id<PointerArea>,
     buttons: Vec<TagButton>,
@@ -158,7 +138,6 @@ impl Tags {
     }
 }
 
-/// A row whose children are as tall as it is.
 fn stretched() -> Layout {
     Layout::row().align(Align::Stretch)
 }
@@ -171,22 +150,20 @@ fn fill(bg: Rgba, fg: Rgba) -> LookOverride {
     }
 }
 
-/// What a tray cell shows.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Face {
     Named(String),
     Pixmap(Image),
-    /// Nothing else is known: the item's first letter.
+
     Letter(char),
 }
 
-/// Everything a tray cell is built from; a change rebuilds the row.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct TraySpec {
     index: usize,
     id: String,
     tooltip: String,
-    /// The urgent frame of an item that needs attention.
+
     frame: Option<Rgba>,
     pub(crate) face: Face,
 }
@@ -218,7 +195,7 @@ pub(crate) fn tray_spec(index: usize, item: &Item, colors: &Roles, px: u32) -> T
 struct Tray {
     row: Id<Container>,
     specs: Vec<TraySpec>,
-    /// The pointer area of each cell, in `specs` order.
+
     areas: Vec<Id<PointerArea>>,
 }
 
@@ -282,7 +259,6 @@ impl Tray {
     }
 }
 
-/// One output's bar widgets.
 pub struct Bar {
     tags: Option<Tags>,
     title: Option<Text>,
@@ -294,7 +270,6 @@ pub struct Bar {
 }
 
 impl Bar {
-    /// The widgets for the modules `cfg` lists, in its order.
     pub fn build(ui: &mut Ui, cfg: &config::Bar) -> Bar {
         let root = ui.root();
         ui.set_layout(root, Layout::column());
@@ -360,7 +335,6 @@ impl Bar {
         }
     }
 
-    /// Bring every widget up to date with `d`.
     pub fn sync(&mut self, ui: &mut Ui, d: &BarData<'_>) {
         let colors = ui.theme().tokens.colors.clone();
         let m = d.model;
@@ -420,7 +394,6 @@ impl Bar {
         }
     }
 
-    /// The workspace index of the tag button `w`.
     pub fn tag_of(&self, w: WidgetId) -> Option<usize> {
         self.tags
             .as_ref()?
@@ -430,7 +403,6 @@ impl Bar {
             .map(|b| b.index)
     }
 
-    /// The pointer area for `t`, to anchor popups and clicks on.
     pub fn area(&self, t: Target) -> Option<WidgetId> {
         match t {
             Target::Tags => self.tags.as_ref().map(|t| t.area.id()),

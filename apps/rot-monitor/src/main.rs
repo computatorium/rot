@@ -1,10 +1,3 @@
-//! Rot Monitor: processes, resources, systemd services and the journal.
-//!
-//! Application preferences live in `monitor.toml` (see "Settings
-//! placement" in docs/ARCHITECTURE.md); nothing here changes the system
-//! except what the user asks for: signals to their own processes and
-//! systemd unit actions (polkit decides).
-
 mod app;
 mod config;
 mod journal;
@@ -49,11 +42,7 @@ fn main() {
     }
 }
 
-// ROT-GAP(core-rss-figure): the idle RssAnon of Monitor and Settings is not
-// recorded yet.
 fn run(tab: Option<String>) -> Result<()> {
-    // An invalid monitor.toml: start with the defaults and say why in the
-    // status bar.
     let (mut cfg, problem) = rot_ui::load_config(config::load, None);
     if let Some(t) = tab {
         cfg.monitor.tab = t;

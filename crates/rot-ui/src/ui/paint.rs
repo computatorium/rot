@@ -1,37 +1,22 @@
-//! Painting: one pass over the flattened paint order.
-//!
-//! [`Ui::layout`] keeps `order`, the tree in paint order (a node, then its
-//! subtree, then its scroll bar) with each entry's effective disabled
-//! state and clip, so painting never walks ancestors or clones child lists.
-//! [`Ui::paint`] visits every entry once and paints it for each damage
-//! rect it meets; entries outside every rect cost one rect test. Nothing
-//! in the pass allocates.
-
 use super::*;
 
-/// What a [`PaintEntry`] draws.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum EntryKind {
-    /// The node's widget.
     Node,
-    /// The scroll bar of a scroll area (drawn after its children).
+
     ScrollBar,
 }
 
-/// One step of the paint order.
 #[derive(Clone, Copy)]
 pub(super) struct PaintEntry {
     id: WidgetId,
     kind: EntryKind,
-    /// The node's effective clip (physical).
+
     clip: PxRect,
-    /// Disabled itself or through an ancestor.
+
     disabled: bool,
 }
 
-/// Append node `id` and its subtree to `out` in paint order. Nodes
-/// without a box (hidden, or on a page that is not shown) are skipped with
-/// their subtree.
 fn collect(slots: &[Slot], id: WidgetId, parent_disabled: bool, out: &mut Vec<PaintEntry>) {
     let Some(n) = slots
         .get(id.index as usize)
@@ -64,9 +49,6 @@ fn collect(slots: &[Slot], id: WidgetId, parent_disabled: bool, out: &mut Vec<Pa
 }
 
 impl Ui {
-    // ── painting ────────────────────────────────────────────────────────
-
-    /// Rebuild the paint order from the placed tree (reusing its storage).
     pub(super) fn rebuild_order(&mut self) {
         let mut order = std::mem::take(&mut self.order);
         order.clear();
@@ -74,8 +56,6 @@ impl Ui {
         self.order = order;
     }
 
-    /// Repaint `region` (physical rects) into `painter`. Call
-    /// [`Ui::take_damage`] first to know what changed.
     pub fn paint(&mut self, painter: &mut Painter<'_>, region: &[PxRect]) {
         self.layout();
         if region.is_empty() {
@@ -97,7 +77,6 @@ impl Ui {
         stats::add(Stat::PaintUs, started.elapsed().as_micros() as u64);
     }
 
-    /// Paint one node for every damage rect it meets.
     fn paint_entry(
         &mut self,
         painter: &mut Painter<'_>,
@@ -145,7 +124,6 @@ impl Ui {
         }
     }
 
-    /// Paint a scroll area's bar for every damage rect it meets.
     fn paint_bar(
         &self,
         painter: &mut Painter<'_>,
@@ -169,9 +147,6 @@ impl Ui {
         }
     }
 
-    // ── scroll area scrollbars ──────────────────────────────────────────
-
-    /// Geometry of a scroll area's bar, if it overflows.
     pub(super) fn scroll_bar(&self, id: WidgetId) -> Option<Bar> {
         let n = self.node(id)?;
         if n.layout.arrange != Arrange::Scroll {
@@ -205,14 +180,13 @@ impl Ui {
         })
     }
 
-    /// The scroll area whose bar is under a logical point.
     pub(super) fn scrollbar_at(&self, x: f32, y: f32) -> Option<WidgetId> {
         let (px_x, px_y) = (
             crate::geom::hit_px(x, self.scale),
             crate::geom::hit_px(y, self.scale),
         );
         let mut found = None;
-        // The paint order lists every shown scroll area's bar, last on top.
+
         for e in self.order.iter().filter(|e| e.kind == EntryKind::ScrollBar) {
             if let Some(b) = self.scroll_bar(e.id) {
                 let r = b.strip.intersect(&b.clip);
@@ -232,7 +206,6 @@ impl Ui {
         }
     }
 
-    /// Left press: handle it if it landed on a scroll-area bar.
     pub(super) fn press_scrollbar(&mut self, x: f32, y: f32) -> bool {
         let Some(id) = self.scrollbar_at(x, y) else {
             return false;

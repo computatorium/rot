@@ -1,39 +1,27 @@
-//! Shortcut registry: one per window ([`crate::Ui`]).
-//!
-//! A shortcut binds a chord (`"Ctrl+Shift+S"`) to a command id. Apps (and
-//! menus, which show the chord next to their items) refer to commands by
-//! id only, so every binding is rebindable from configuration: call
-//! [`Shortcuts::bind`] with the strings from the app's `<app>.toml`.
-//! [`Scope::Global`] chords are dispatched before the focused widget sees
-//! the key, [`Scope::Focused`] chords only when the focused widget (and its
-//! ancestors) did not use it. A chord triggers one command; binding a taken
-//! chord is reported and refused.
-
 use std::fmt;
 
 use crate::widget::{Key, KeyPress, Mods};
 
-/// A key plus exact modifiers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Chord {
     pub mods: Mods,
     pub key: Key,
 }
 
-/// When a binding is dispatched.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scope {
-    /// Before the focused widget (Ctrl+Q, F1…).
     Global,
-    /// After the focused widget declined the key.
+
     Focused,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ShortcutError {
-    /// The text is not a chord; the message says what is wrong.
-    Parse { spec: String, why: String },
-    /// The chord already triggers another command.
+    Parse {
+        spec: String,
+        why: String,
+    },
+
     Conflict {
         chord: String,
         existing: String,
@@ -116,16 +104,13 @@ fn parse_key(t: &str) -> Option<Key> {
 }
 
 impl Chord {
-    /// Parse `"Ctrl+Shift+S"`, `"Alt+F4"`, `"Ctrl++"`, `"F2"`. Modifier and
-    /// key names are case-insensitive; `Super`/`Logo`/`Meta` are the logo
-    /// key.
     pub fn parse(spec: &str) -> Result<Chord, ShortcutError> {
         let err = |why: &str| ShortcutError::Parse {
             spec: spec.to_string(),
             why: why.to_string(),
         };
         let s = spec.trim();
-        // "Ctrl++" ends in the key '+'.
+
         let (mods_part, key_part) = if let Some(head) = s.strip_suffix("++") {
             (head.to_string(), "+".to_string())
         } else if s == "+" {
@@ -157,14 +142,12 @@ impl Chord {
         Ok(Chord { mods, key })
     }
 
-    /// Does this key press trigger the chord? Modifiers must match exactly.
     pub fn matches(&self, k: &KeyPress) -> bool {
         self.key == k.key && self.mods == k.mods
     }
 }
 
 impl fmt::Display for Chord {
-    /// Canonical text (`Ctrl+Alt+Shift+Super+Key`), shown in menus.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.mods.ctrl {
             f.write_str("Ctrl+")?;
@@ -189,17 +172,12 @@ struct Binding {
     scope: Scope,
 }
 
-/// The per-window table.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Shortcuts {
     bindings: Vec<Binding>,
 }
 
 impl Shortcuts {
-    /// Bind `spec` to `command`. A command can have several chords; a chord
-    /// only one command. Re-binding the same pair is a no-op. Errors are
-    /// returned to report (log, or show in the shortcut settings) — nothing
-    /// is registered then.
     pub fn bind(&mut self, command: &str, spec: &str, scope: Scope) -> Result<(), ShortcutError> {
         let chord = Chord::parse(spec)?;
         if let Some(b) = self.bindings.iter().find(|b| b.chord == chord) {
@@ -220,13 +198,10 @@ impl Shortcuts {
         Ok(())
     }
 
-    /// Remove every chord of a command (before rebinding it).
     pub fn unbind(&mut self, command: &str) {
         self.bindings.retain(|b| b.command != command);
     }
 
-    /// Bind many `(command, chord)` pairs, e.g. from a config table; every
-    /// failure is collected so all problems are reported at once.
     pub fn bind_all<'a>(
         &mut self,
         pairs: impl IntoIterator<Item = (&'a str, &'a str)>,
@@ -238,7 +213,6 @@ impl Shortcuts {
             .collect()
     }
 
-    /// The command a key press triggers in `scope`.
     pub fn lookup(&self, k: &KeyPress, scope: Scope) -> Option<&str> {
         self.bindings
             .iter()
@@ -246,19 +220,16 @@ impl Shortcuts {
             .map(|b| b.command.as_str())
     }
 
-    /// Whether `command` has any chord.
     pub fn is_bound(&self, command: &str) -> bool {
         self.bindings.iter().any(|b| b.command == command)
     }
 
-    /// Whether `k` is one of `command`'s chords (any scope).
     pub fn triggers(&self, command: &str, k: &KeyPress) -> bool {
         self.bindings
             .iter()
             .any(|b| b.command == command && b.chord.matches(k))
     }
 
-    /// Chord text of a command, for menus (`"Ctrl+S"`).
     pub fn chord_for(&self, command: &str) -> Option<String> {
         self.bindings
             .iter()
@@ -266,4 +237,3 @@ impl Shortcuts {
             .map(|b| b.chord.to_string())
     }
 }
-

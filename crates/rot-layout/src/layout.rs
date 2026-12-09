@@ -1,34 +1,20 @@
-//! Automatic tiling layouts.
-//!
-//! Every layout first *partitions* the usable area (after the outer gap)
-//! into cells whose shared edges are bit-identical `f64` values, then
-//! insets each cell by half the inner gap on every side that faces another
-//! cell. In physical pixels the inner gap is rounded once and split
-//! `ceil`/`floor` between the two neighbours, so every gap between tiles is
-//! exactly `round(gaps_inner * scale)` pixels and tiles + gaps fill the
-//! area with no holes or overlaps.
-
 use crate::geom::{Edges, Orient, PxRect, Rect};
 use rot_base::px;
 
-/// Which side of the area the master region sits on.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Side {
-    /// Master on the left, stack on the right.
     #[default]
     Left,
-    /// Master on the right, stack on the left.
+
     Right,
-    /// Master on top, stack below.
+
     Top,
-    /// Master at the bottom, stack above.
+
     Bottom,
 }
 
-/// An automatic tiling layout. Window order is tiling order: the first
-/// `master_count` windows are masters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
@@ -36,29 +22,22 @@ pub enum Side {
     serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)
 )]
 pub enum Layout {
-    /// dwm `tile`: masters share `master_ratio` of the area on `side`,
-    /// the rest share the remainder.
-    MasterStack {
-        /// Side the master region is on.
-        side: Side,
-    },
-    /// Masters in a centred column; the stack alternates right/left.
+    MasterStack { side: Side },
+
     CenteredMaster,
-    /// Near-square grid; the last row's cells widen to fill it.
+
     Grid,
-    /// Equal-width columns.
+
     Columns,
-    /// Equal-height rows.
+
     Rows,
-    /// Every window covers the whole area; one is visible.
+
     Monocle,
-    /// Each window takes the left/top part of the remainder, alternating
-    /// split axis. The first split uses `master_ratio`, later ones halve.
+
     Dwindle,
-    /// Like `Dwindle`, but the taken part rotates left, top, right, bottom.
+
     Spiral,
-    /// Masters as in `MasterStack { Left }`; all stack windows share one
-    /// cell, one visible at a time.
+
     Deck,
 }
 
@@ -69,26 +48,23 @@ impl Default for Layout {
 }
 
 impl Layout {
-    /// True if windows may share a cell (only one of them is visible).
     pub fn overlapping(self) -> bool {
         matches!(self, Layout::Monocle | Layout::Deck)
     }
 }
 
-/// Parameters shared by all automatic layouts.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default, deny_unknown_fields))]
 pub struct LayoutParams {
-    /// Number of master windows (0 = everything is stack).
     pub master_count: u32,
-    /// Fraction of the area given to the master region; see [`Self::ratio`].
+
     pub master_ratio: f64,
-    /// Gap between neighbouring windows, logical px.
+
     pub gaps_inner: f64,
-    /// Gap between windows and the area edge, logical px.
+
     pub gaps_outer: f64,
-    /// No gaps at all when only one window is shown.
+
     pub smart_gaps: bool,
 }
 
@@ -105,7 +81,6 @@ impl Default for LayoutParams {
 }
 
 impl LayoutParams {
-    /// `master_ratio` clamped to `0.05..=0.95` (NaN → 0.55).
     pub fn ratio(&self) -> f64 {
         if self.master_ratio.is_nan() {
             0.55
@@ -114,7 +89,6 @@ impl LayoutParams {
         }
     }
 
-    /// Effective (outer, inner) gaps for `shown` simultaneously visible windows.
     pub(crate) fn gaps(&self, shown: usize) -> (f64, f64) {
         if self.smart_gaps && shown <= 1 {
             (0.0, 0.0)
@@ -124,8 +98,6 @@ impl LayoutParams {
     }
 }
 
-/// Arrange `n` windows in `area`; one logical rectangle per window, in
-/// tiling order.
 pub fn arrange(layout: Layout, params: &LayoutParams, area: Rect, n: usize) -> Vec<Rect> {
     let frame = Frame::for_layout(layout, params, area, n);
     let mut out = Vec::with_capacity(n);
@@ -135,8 +107,6 @@ pub fn arrange(layout: Layout, params: &LayoutParams, area: Rect, n: usize) -> V
     out
 }
 
-/// Like [`arrange`], snapped to physical pixels at `scale`. Shared edges
-/// land on the same pixel and every inner gap is `round(gaps_inner*scale)`.
 pub fn arrange_px(
     layout: Layout,
     params: &LayoutParams,
@@ -157,8 +127,6 @@ pub(crate) const NOGAP_BOTTOM: u8 = 2;
 pub(crate) const NOGAP_LEFT: u8 = 4;
 pub(crate) const NOGAP_RIGHT: u8 = 8;
 
-/// The partitioned area (after the outer gap) and the inner gap; turns
-/// cells into final rectangles.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Frame {
     pub inner: Edges,
@@ -190,7 +158,6 @@ impl Frame {
         Self::new(area, o, i)
     }
 
-    /// Per-side "is this an inner edge" flags: (left, top, right, bottom).
     fn inner_sides(&self, c: Edges, nogap: u8) -> [bool; 4] {
         [
             nogap & NOGAP_LEFT == 0 && c.x0 != self.inner.x0,
@@ -213,8 +180,7 @@ impl Frame {
     pub fn px(&self, c: Edges, nogap: u8, scale: f64) -> PxRect {
         let s = self.inner_sides(c, nogap);
         let gi = px(self.gi, scale).max(0);
-        // The cell after a boundary takes ceil(gap/2), the one before floor,
-        // so each gap is exactly `gi` pixels.
+
         let lead = |b: bool| if b { (gi + 1) / 2 } else { 0 };
         let trail = |b: bool| if b { gi / 2 } else { 0 };
         let x0 = px(c.x0, scale) + lead(s[0]);
@@ -225,7 +191,6 @@ impl Frame {
     }
 }
 
-/// Emit `n` cells partitioning `a`, in tiling order.
 pub(crate) fn cells(
     layout: Layout,
     params: &LayoutParams,

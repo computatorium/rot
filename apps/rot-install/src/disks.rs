@@ -1,13 +1,3 @@
-//! `rot-install --list-disks`: the disks with their stable ids and every
-//! place Rot could go, as text or (`--json`) one array of disks.
-//!
-//! JSON, one object per disk (adding fields is compatible):
-//! `stable_id`, `path`, `model`?, `serial`?, `size_bytes`, `boot_medium`,
-//! `parts` (`path`, `size_bytes`, `partuuid`?, `fstype`?, `label`?,
-//! `description`) and `targets`: each has `mode`, the exact value for
-//! `[storage] mode` in the installer configuration, plus `max_bytes`? and
-//! `note`?. Reasons a place cannot be used are in the text output only.
-
 use rot_core::fmt;
 use rot_storage::{Mode, Snapshot, alongside};
 use rot_sys::hw::system::Platform;
@@ -51,7 +41,6 @@ pub struct Disk {
     pub identity: String,
 }
 
-/// What the text output adds: places that cannot be used, and the platform.
 pub struct Report {
     pub disks: Vec<Disk>,
     pub unusable: Vec<(String, String)>,
@@ -131,12 +120,10 @@ pub fn report(snap: &Snapshot) -> Report {
     }
 }
 
-/// `{ kind = "erase", disk = "…" }`, the form used in the configuration file.
 fn inline(mode: &Mode) -> String {
     toml::Value::try_from(mode).map_or_else(|_| String::new(), |v| v.to_string())
 }
 
-/// The text output.
 pub fn print(r: &Report, root: bool) {
     println!(
         "Platform {}, firmware {}{}.",
@@ -187,4 +174,3 @@ pub fn print(r: &Report, root: bool) {
         println!("\nNot usable: {what}: {why}");
     }
 }
-

@@ -1,15 +1,3 @@
-//! Compositor state and the window-management data flow.
-//!
-//! [`Rot`] = [`Backend`] (DRM/KMS or nested winit) + [`Core`] (protocol
-//! state, windows, outputs, config). Split so the backend can borrow its
-//! renderer while render code reads the core.
-//!
-//! Data flow: a protocol event (map, unmap, commit, request) or an action
-//! calls a `rot_layout::State` method through [`Core::wm`], then
-//! [`Rot::apply`] turns `State::arrange()` into configures (sizes and
-//! states), positions in the [`Space`] (for hit-testing and output
-//! enter/leave), keyboard focus, IPC events and a redraw request.
-
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
@@ -52,11 +40,10 @@ use crate::theme::Colors;
 use crate::wm::{Frame, Wm};
 use smithay::wayland::seat::WaylandFocus;
 
-/// Per-client data for wayland-server.
 #[derive(Default)]
 pub struct ClientState {
     pub compositor_state: CompositorClientState,
-    /// Set for clients of a sandbox socket (wp_security_context_v1).
+
     pub security_context: Option<smithay::wayland::security_context::SecurityContext>,
 }
 
@@ -65,15 +52,12 @@ impl ClientData for ClientState {
     fn disconnected(&self, _client_id: ClientId, _reason: DisconnectReason) {}
 }
 
-/// Redraw bookkeeping of one output.
 #[derive(Default)]
 pub struct Redraw {
-    /// Something changed since the last frame.
     pub needed: bool,
-    /// A frame is queued (waiting for vblank) or an empty frame's
-    /// estimated vblank timer is running; render again only after it.
+
     pub in_flight: bool,
-    /// An idle render callback is already scheduled.
+
     pub scheduled: bool,
     pub timer: Option<RegistrationToken>,
 }
@@ -83,22 +67,19 @@ pub struct OutputEntry {
     pub output: Output,
     pub redraw: Redraw,
     pub ids: OutputIds,
-    /// Adaptive sync policy (from the effective output settings).
+
     pub vrr: crate::config::VrrMode,
 }
 
-/// ext-session-lock-v1 state. Once locked, only an explicit unlock from
-/// the lock's own client unlocks; if the locker dies the session stays
-/// locked (blank) and a new locker may take over.
 #[derive(Default)]
 pub struct Lock {
     phase: LockPhase,
-    /// The lock object of the current locker.
+
     lock_obj: Option<ExtSessionLockV1>,
     surfaces: Vec<(Output, LockSurface)>,
-    /// Pinged when the lock becomes confirmed (kept across unlocks).
+
     ping: Option<smithay::reexports::calloop::ping::Ping>,
-    /// When a lock command was last started (rate limit while it connects).
+
     last_spawn: Option<std::time::Instant>,
 }
 
@@ -106,7 +87,7 @@ pub struct Lock {
 enum LockPhase {
     #[default]
     Unlocked,
-    /// Waiting until every output has shown a locked frame.
+
     Pending {
         locker: SessionLocker,
         remaining: Vec<Output>,
@@ -119,21 +100,15 @@ impl Lock {
         !matches!(self.phase, LockPhase::Unlocked)
     }
 
-    /// Whether `obj` is the lock object of the current locker.
     pub fn is_current(&self, obj: &ExtSessionLockV1) -> bool {
         self.lock_obj.as_ref() == Some(obj)
     }
 
-    /// A locker client is connected (or locking). A locked session whose
-    /// locker died has none: it stays blank and a new locker must be able
-    /// to take over, or the user could never unlock.
     pub fn has_live_locker(&self) -> bool {
         matches!(self.phase, LockPhase::Pending { .. })
             || self.lock_obj.as_ref().is_some_and(|o| o.is_alive())
     }
 
-    /// Whether a lock command may be started now: no live locker, and none
-    /// started in the last 2 s (it may still be connecting).
     pub fn may_spawn_locker(&mut self) -> bool {
         if self.has_live_locker() {
             return false;
@@ -149,7 +124,6 @@ impl Lock {
         true
     }
 
-    /// Every output showed a locked frame.
     pub fn is_confirmed(&self) -> bool {
         matches!(self.phase, LockPhase::Locked)
     }
@@ -158,7 +132,6 @@ impl Lock {
         self.ping = Some(p);
     }
 
-    /// Back to unlocked; the ping stays.
     fn reset(&mut self) {
         *self = Lock {
             ping: self.ping.take(),
@@ -174,7 +147,6 @@ impl Lock {
             .map(|(_, s)| s)
     }
 
-    /// An output showed a locked frame; confirm the lock once all have.
     pub fn rendered(&mut self, o: &Output) {
         if let LockPhase::Pending { remaining, .. } = &mut self.phase {
             remaining.retain(|r| r != o);
@@ -227,7 +199,7 @@ pub struct Core {
     pub layer_shell_state: WlrLayerShellState,
     pub shm_state: ShmState,
     pub dmabuf: DmabufState,
-    /// Created by the backend once the renderer's formats are known.
+
     pub dmabuf_global: Option<DmabufGlobal>,
     pub _output_manager_state: OutputManagerState,
     pub seat_state: SeatState<Rot>,
@@ -254,70 +226,67 @@ pub struct Core {
 
     pub wm: Wm,
     pub windows: HashMap<WindowId, Window>,
-    /// Toplevels not yet managed: (window, needs a fresh configure).
+
     pub pending: Vec<(Window, bool)>,
-    /// Windows that have shown a buffer (to notice null-buffer unmaps).
+
     pub mapped: HashSet<WindowId>,
     pub frames: Vec<Frame>,
-    /// Tab/stack headers of tree layouts (physical, output-local).
+
     pub headers: Vec<(OutputId, rot_layout::Header<rot_layout::PxRect>)>,
     pub outputs: Vec<OutputEntry>,
     pub border_ids: HashMap<WindowId, BorderIds>,
-    /// Output settings changed at runtime (wlr-output-management) by
-    /// output name; cleared by a reload.
+
     pub output_runtime: HashMap<String, crate::backend::OutputSettings>,
     pub outman: crate::outman::OutputManagement,
-    /// Connected displays that are switched off (kept by the backend).
+
     pub heads_off: Vec<crate::backend::OffHead>,
     pub gamma: crate::gamma::Gamma,
-    /// Header ids per (window, active) for tree tab/stack headers.
+
     pub header_ids: HashMap<WindowId, BorderIds>,
-    /// Render elements, reused every frame (no per-frame reallocation).
+
     pub elements: Vec<crate::render::RotElement<smithay::backend::renderer::gles::GlesRenderer>>,
 
-    // XWayland
     pub xwm: Option<smithay::xwayland::X11Wm>,
     pub x_display: Option<u32>,
     pub xwayland_running: bool,
     pub xwm_retired: Vec<smithay::xwayland::X11Wm>,
-    /// Event source of the running XWayland server.
+
     pub x_source: Option<smithay::reexports::calloop::RegistrationToken>,
-    /// Consecutive failed XWayland starts (see `xwayland.rs`).
+
     pub xwayland_failed: u32,
     pub xwayland_started: Option<std::time::Instant>,
-    /// The X11 display sockets (bound once per session).
+
     pub xsockets: Option<crate::xwayland::XSockets>,
-    /// Sources watching them while XWayland is not running.
+
     pub x_listen: Vec<smithay::reexports::calloop::RegistrationToken>,
-    /// Mapped override-redirect X11 windows, bottom first.
+
     pub x11_or: Vec<smithay::xwayland::X11Surface>,
-    /// Last state sent to each X11 window (rect, fullscreen, activated).
+
     pub x11_conf: HashMap<WindowId, (smithay::utils::Rectangle<i32, Logical>, bool, bool)>,
 
-    /// Outputs powered off by DPMS (idle) — any input powers them on.
     pub dpms_off: bool,
     pub startup: crate::session::Startup,
     pub exiting: bool,
-    /// Keyboard device whose keymap is active (per-device keymaps).
+
     pub kb_device: Option<String>,
     pub swipe: Option<crate::input::Swipe>,
 
     pub config: Validated,
     pub config_paths: Paths,
     pub colors: Colors,
-    /// UI typography (tab/stack titles).
+
     pub typography: rot_theme::Typography,
-    /// Header title inset, logical px.
+
     pub title_inset: f32,
     pub titles: crate::titles::Titles,
     pub theme_commit: smithay::backend::renderer::utils::CommitCounter,
     pub lock: Lock,
-    /// A layer surface given focus by a click (on-demand interactivity).
+
     pub layer_focus: Option<WlSurface>,
     pub cursor_status: CursorImageStatus,
     pub cursors: Cursors,
     pub dnd_icon: Option<WlSurface>,
-    /// Keycodes whose press triggered a binding (their release is swallowed).
+
     pub suppressed: Vec<u32>,
 
     pub ipc: ipc::Clients,
@@ -367,7 +336,6 @@ impl Core {
             .or_else(|| self.outputs.first().map(|e| e.output.clone()))
     }
 
-    /// Exact logical geometry (fractional sizes kept) of an output.
     pub fn output_rect(&self, o: &Output) -> Option<Rect> {
         let loc = self.space.output_geometry(o)?.loc;
         let mode = o.current_mode()?;
@@ -381,8 +349,6 @@ impl Core {
         ))
     }
 
-    /// The surface keyboard focus should be on, in priority order: lock
-    /// surface, exclusive top/overlay layer, clicked layer, focused window.
     pub fn focus_target(&self) -> Option<KbTarget> {
         let focused = self.focused_output();
         let mut outputs: Vec<Output> = focused.iter().cloned().collect();
@@ -512,7 +478,6 @@ impl Core {
         )
     }
 
-    /// Send an event to every subscriber of `kind`; drop slow or dead ones.
     pub fn broadcast(&mut self, kind: EventKind, data: Value) {
         if !self.ipc.map.values().any(|c| c.subscribed(kind)) {
             return;
@@ -542,9 +507,6 @@ impl Core {
 }
 
 impl Core {
-    /// Call `f` for every surface tree root that may be shown on `output`
-    /// (windows on it, layers, X11 override-redirect windows, cursor, drag
-    /// icon, lock surface).
     pub fn for_each_root(&self, output: &Output, mut f: impl FnMut(&WlSurface)) {
         if self.lock.is_locked() {
             if let Some(ls) = self.lock.surface_for(output) {
@@ -580,11 +542,6 @@ impl Core {
         }
     }
 
-    /// After a frame was rendered: which output each surface is primarily
-    /// shown on (presentation feedback, frame-callback throttling,
-    /// fractional scale when a window moved between outputs) and the
-    /// dmabuf feedback (scan-out tranche for surfaces that could be
-    /// scanned out directly).
     pub fn after_render(
         &self,
         output: &Output,
@@ -698,7 +655,7 @@ impl Rot {
             XdgDialogState::new::<Rot>(&dh);
             XdgToplevelIconManager::new::<Rot>(&dh);
             XWaylandKeyboardGrabState::new::<Rot>(&dh);
-            // Sandboxed clients may not nest security contexts.
+
             SecurityContextState::new::<Rot, _>(&dh, unrestricted);
         }
         let wlr_data_control =
@@ -741,8 +698,6 @@ impl Rot {
             warn!(error = ?e, "keymap from config failed; using the default keymap");
             if let Err(e) = seat.add_keyboard(XkbConfig::default(), kb.repeat_delay, kb.repeat_rate)
             {
-                // No xkeyboard-config at all: run without a keyboard rather
-                // than not at all (the pointer still works).
                 tracing::error!(error = ?e, "no usable keymap; keyboard disabled");
             }
         }
@@ -844,16 +799,12 @@ impl Rot {
         }
     }
 
-    // ---- outputs -------------------------------------------------------
-
-    /// Place, configure and manage a new output (already has a mode).
     pub fn add_output(&mut self, output: Output) {
         let name = output.name();
         let settings = self.c.output_settings(&name);
         let scale = settings.scale;
         let transform = settings.transform;
         let pos = settings.position.unwrap_or_else(|| {
-            // Right of the rightmost output.
             let x = self
                 .c
                 .space
@@ -886,7 +837,6 @@ impl Rot {
         self.outputs_changed();
     }
 
-    /// Output set or state changed: IPC subscribers and output managers.
     pub fn outputs_changed(&mut self) {
         let v = self.c.outputs_json();
         self.c.broadcast(EventKind::Outputs, v);
@@ -901,7 +851,7 @@ impl Rot {
         if let Some(t) = e.redraw.timer {
             self.c.handle.remove(t);
         }
-        // Layer surfaces belong to their output: ask them to go.
+
         let layers: Vec<_> = layer_map_for_output(output).layers().cloned().collect();
         for l in layers {
             l.layer_surface().send_close();
@@ -917,7 +867,6 @@ impl Rot {
         self.outputs_changed();
     }
 
-    /// Output geometry or scale changed (mode switch, resize, reload).
     pub fn output_changed(&mut self, output: &Output) {
         let Some(id) = self.c.output_id(output) else {
             return;
@@ -940,8 +889,6 @@ impl Rot {
         self.outputs_changed();
     }
 
-    /// Re-arrange layer surfaces and give rot-layout each output's usable
-    /// area (geometry minus exclusive zones). Returns true if any changed.
     pub fn update_work_areas(&mut self) -> bool {
         let mut changed = false;
         let entries: Vec<(OutputId, Output)> = self
@@ -980,9 +927,6 @@ impl Rot {
         changed
     }
 
-    // ---- windows -------------------------------------------------------
-
-    /// Start managing an xdg toplevel at its initial commit.
     pub fn manage(&mut self, w: Window, force_configure: bool) {
         let Some(toplevel) = w.toplevel().cloned() else {
             return;
@@ -1034,7 +978,6 @@ impl Rot {
         }
     }
 
-    /// Common bookkeeping once a window (Wayland or X11) entered `State`.
     pub fn window_added(&mut self, id: WindowId) {
         self.c.border_ids.insert(id, BorderIds::default());
         self.c.toplevels.window_added(id);
@@ -1043,12 +986,10 @@ impl Rot {
         self.c.broadcast(EventKind::Window, v);
     }
 
-    /// Title or app id changed (taskbars are told on the next apply).
     pub fn window_changed(&mut self, _id: WindowId) {
         self.emit_changes();
     }
 
-    /// Stop managing a window (destroyed or unmapped).
     pub fn unmanage(&mut self, id: WindowId) -> Option<Window> {
         let w = self.c.windows.remove(&id)?;
         let json = self.c.window_json(id);
@@ -1068,7 +1009,6 @@ impl Rot {
         Some(w)
     }
 
-    /// Close a window politely (xdg close / WM_DELETE_WINDOW).
     pub fn close_window(&mut self, id: WindowId) {
         let Some(w) = self.c.windows.get(&id) else {
             return;
@@ -1082,7 +1022,6 @@ impl Rot {
         }
     }
 
-    /// Apply `State::arrange()`: configure, position, focus, notify.
     pub fn apply(&mut self) {
         let c = &mut self.c;
         c.frames = c.wm.frames();
@@ -1149,8 +1088,6 @@ impl Rot {
                     toplevel.send_pending_configure();
                 }
             } else if let Some(x) = w.x11_surface() {
-                // X11: root-relative logical rectangle (scaled by XWayland's
-                // client scale inside Smithay). Sent only when it changes.
                 let rect = smithay::utils::Rectangle::new(origin, size);
                 let want = (rect, f.fullscreen, f.focused);
                 if c.x11_conf.get(&f.id) != Some(&want) {
@@ -1171,8 +1108,7 @@ impl Rot {
                     }
                 }
             }
-            // Logical position for hit-testing and wl_surface.enter/leave;
-            // rendering uses the exact physical frame.
+
             let loc = origin - w.geometry().loc;
             if c.space.element_location(w) != Some(loc) {
                 c.space.map_element(w.clone(), loc, false);
@@ -1213,9 +1149,6 @@ impl Rot {
         self.queue_redraw_all();
     }
 
-    /// Visibility changed without a layout change (session lock, outputs
-    /// powered on or off): update every toplevel's `suspended` state. A
-    /// configure goes out only where the state changed.
     pub fn sync_suspended(&mut self) {
         let c = &self.c;
         let visible = crate::wm::visible_windows(&c.frames, c.dpms_off || c.lock.is_locked());
@@ -1230,8 +1163,6 @@ impl Rot {
         }
     }
 
-    /// Point keyboard focus at [`Core::focus_target`] (unless a popup grab
-    /// owns the keyboard).
     pub fn update_focus(&mut self) {
         let Some(kb) = self.c.seat.get_keyboard() else {
             return;
@@ -1262,8 +1193,6 @@ impl Rot {
         crate::capture::refresh(self);
     }
 
-    // ---- redraw --------------------------------------------------------
-
     pub fn queue_redraw_all(&mut self) {
         for i in 0..self.c.outputs.len() {
             let Some(o) = self.c.outputs.get(i).map(|e| e.output.clone()) else {
@@ -1273,8 +1202,6 @@ impl Rot {
         }
     }
 
-    /// The cursor moved from `old` to `new`: redraw only the outputs it
-    /// left or entered (not every output on every motion event).
     pub fn queue_redraw_cursor(&mut self, old: Point<f64, Logical>, new: Point<f64, Logical>) {
         for i in 0..self.c.outputs.len() {
             let Some(o) = self.c.outputs.get(i).map(|e| e.output.clone()) else {
@@ -1290,8 +1217,6 @@ impl Rot {
         }
     }
 
-    /// Ask for a frame on `output`; coalesced, and deferred while one is
-    /// in flight.
     pub fn queue_redraw(&mut self, output: &Output) {
         let Some(e) = self.c.outputs.iter_mut().find(|e| &e.output == output) else {
             return;
@@ -1310,7 +1235,6 @@ impl Rot {
         });
     }
 
-    /// Render `output` now if a redraw is needed and nothing is in flight.
     pub fn render(&mut self, output: &Output) {
         let Some(e) = self.c.outputs.iter_mut().find(|e| &e.output == output) else {
             return;
@@ -1322,8 +1246,6 @@ impl Rot {
         crate::backend::render(self, output);
     }
 
-    /// A frame was submitted (or estimated) for `output`: frame callbacks
-    /// and, if something changed meanwhile, the next frame.
     pub fn frame_done(&mut self, output: &Output) {
         let again = match self.c.outputs.iter_mut().find(|e| &e.output == output) {
             Some(e) => {
@@ -1336,9 +1258,7 @@ impl Rot {
         if !again {
             return;
         }
-        // `general.render_delay_ms`: wait until shortly before the next
-        // vblank so client commits made in reply to this frame's
-        // callbacks make it into the next frame (lower latency).
+
         let delay =
             std::time::Duration::from_millis(u64::from(self.c.config.raw.general.render_delay_ms));
         let wait = crate::backend::render_at(crate::backend::refresh_interval(output), delay);
@@ -1364,7 +1284,6 @@ impl Rot {
             .ok();
         let ok = token.is_some();
         if let Some(e) = self.c.outputs.iter_mut().find(|e| &e.output == output) {
-            // Hold further redraw requests until the timer fires.
             e.redraw.in_flight = ok;
             e.redraw.timer = token;
         }
@@ -1373,8 +1292,6 @@ impl Rot {
         }
     }
 
-    /// The frame left the screen: frame callbacks and FIFO barriers for
-    /// everything primarily shown on `output`.
     pub fn send_frames(&mut self, output: &Output) {
         use smithay::desktop::utils::{
             send_frames_surface_tree, surface_primary_scanout_output, with_surfaces_surface_tree,
@@ -1411,22 +1328,19 @@ impl Rot {
         }
     }
 
-    // ---- lock ----------------------------------------------------------
-
     pub fn lock(&mut self, locker: SessionLocker) {
         let alive = self.c.lock.lock_obj.as_ref().is_some_and(|l| l.is_alive());
         if self.c.lock.is_locked() && alive {
             warn!("refusing a second session lock while the current locker is alive");
-            return; // dropping `locker` sends `finished`
+            return;
         }
         self.c.lock.lock_obj = Some(locker.ext_session_lock().clone());
         if matches!(self.c.lock.phase, LockPhase::Locked) {
-            // The previous locker died; the screen is already blank.
             locker.lock();
             info!("new locker took over the session lock");
             return;
         }
-        // Outputs powered off by DPMS show nothing: already "locked".
+
         let remaining: Vec<Output> = if self.c.dpms_off {
             Vec::new()
         } else {
@@ -1435,7 +1349,7 @@ impl Rot {
         self.c.lock.phase = LockPhase::Pending { locker, remaining };
         self.c.lock.surfaces.clear();
         self.c.lock.confirm_if_done();
-        // Drop all grabs so no client keeps input.
+
         if let Some(p) = self.c.seat.get_pointer() {
             p.unset_grab(
                 self,
@@ -1452,15 +1366,12 @@ impl Rot {
         self.queue_redraw_all();
     }
 
-    /// `unlock_and_destroy` from some lock object. Honoured only if it was
-    /// the current locker's: its object is destroyed right after the
-    /// request, which a deferred check observes.
     pub fn unlock_requested(&mut self) {
         let Some(obj) = self.c.lock.lock_obj.clone() else {
             return;
         };
         if !obj.is_alive() {
-            return; // the current locker is already gone; stay locked
+            return;
         }
         self.c.handle.insert_idle(move |rot| {
             if obj.is_alive() || rot.c.lock.lock_obj.as_ref() != Some(&obj) {
@@ -1489,10 +1400,6 @@ impl Rot {
         self.queue_redraw_all();
     }
 
-    // ---- config --------------------------------------------------------
-
-    /// Re-read wm.toml and appearance; keep the last good config on error.
-    /// Use new appearance settings (only changes cause redraws).
     pub fn set_look(&mut self, look: crate::theme::Look) {
         let metrics = (look.header_height, look.title_inset);
         if metrics != (self.c.wm.state.header_height, self.c.title_inset) {
@@ -1578,8 +1485,6 @@ impl Rot {
         crate::backend::apply_pointer_config(self);
     }
 
-    // ---- actions -------------------------------------------------------
-
     fn target_output(&self, t: &OutputTarget) -> Option<OutputId> {
         let ids: Vec<OutputId> = self.c.outputs.iter().map(|e| e.id).collect();
         let cur = self.c.wm.current_output();
@@ -1600,7 +1505,6 @@ impl Rot {
         }
     }
 
-    /// Run an action (from a binding or IPC).
     pub fn run(&mut self, action: Action) -> Result<(), String> {
         if self.c.lock.is_locked() {
             return Err("session is locked".into());
@@ -1691,7 +1595,7 @@ impl Rot {
                 let to = self.target_output(&t).ok_or("no such output")?;
                 let st = &mut self.c.wm.state;
                 st.focus_output(to);
-                // Warp the pointer to the output's centre.
+
                 if let Some(r) = st.output(to).map(|o| o.geometry) {
                     let p = Point::from((r.x + r.w / 2.0, r.y + r.h / 2.0));
                     self.c.pointer.set_location(p);
@@ -1707,7 +1611,6 @@ impl Rot {
         Ok(())
     }
 
-    /// Refresh periodic state after each event-loop dispatch.
     pub fn refresh(&mut self) {
         self.c.space.refresh();
         self.c.popups.cleanup();
@@ -1728,8 +1631,6 @@ impl Rot {
         }
     }
 
-    /// The toplevel or layer surface (and its global position) under a
-    /// point, respecting the lock and stacking.
     pub fn surface_under(
         &self,
         pos: Point<f64, Logical>,
@@ -1755,7 +1656,7 @@ impl Rot {
             .rev()
             .find(|f| Some(f.output) == c.output_id(&output))
             .is_some_and(|f| f.fullscreen);
-        // X11 override-redirect windows (menus, tooltips) are on top.
+
         for x in c.x11_or.iter().rev() {
             let g = x.geometry();
             if g.to_f64().contains(pos)

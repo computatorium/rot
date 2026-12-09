@@ -1,15 +1,3 @@
-//! Alarms and timers as systemd user units, so they fire with the window
-//! closed: no resident daemon.
-//!
-//! * An enabled alarm is `~/.config/systemd/user/rot-alarm-<id>.timer`,
-//!   owned by the user and by this app. Its `Unit=` is an instance of the
-//!   packaged `rot-alarm@.service`, so removing the package leaves inert
-//!   timers and no service that runs a missing program.
-//! * A running timer (and a snooze) is a transient unit made with
-//!   `systemd-run --user`; pausing stops it.
-//!
-//! Everything that decides what the files say is a pure function ([`timer_text`], [`plan`]); the `systemctl` calls are at the end.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -22,11 +10,8 @@ use crate::state::{Alarm, Day, valid_id};
 pub const ALARM_PREFIX: &str = "rot-alarm-";
 const HEADER: &str = "# Managed by Rot Clock: changes made here are overwritten.\n";
 
-/// The installed binary the units run.
 pub const EXE: &str = "/usr/bin/rot-clock";
 
-/// The program the units run: the packaged one, else this one (a build that
-/// is not installed).
 pub fn exe() -> String {
     if Path::new(EXE).exists() {
         return EXE.to_owned();
@@ -53,9 +38,6 @@ pub fn snooze_unit(id: &str) -> String {
     format!("rot-snooze-{id}")
 }
 
-/// The `OnCalendar=` of an alarm: `Mon,Tue *-*-* 07:30:00`, every day
-/// `*-*-* 07:30:00`, or the date of a one-shot alarm. `None` for a one-shot
-/// alarm without a date.
 pub fn on_calendar(a: &Alarm) -> Option<String> {
     let time = format!("{:02}:{:02}:00", a.hour, a.minute);
     let mut days = a.days.clone();
@@ -71,13 +53,10 @@ pub fn on_calendar(a: &Alarm) -> Option<String> {
     }
 }
 
-/// `%` starts a specifier in unit files.
 fn escape_specifiers(s: &str) -> String {
     s.replace('%', "%%")
 }
 
-/// The text of `rot-alarm-<id>.timer`; `None` when the alarm has no time to
-/// ring at.
 pub fn timer_text(a: &Alarm, wake_system: bool) -> Option<String> {
     Some(format!(
         "{HEADER}[Unit]\nDescription=Rot Clock alarm: {}\n\n[Timer]\nUnit={}\nOnCalendar={}\nPersistent=false\nAccuracySec=1s\nWakeSystem={}\n\n[Install]\nWantedBy=timers.target\n",
@@ -88,37 +67,29 @@ pub fn timer_text(a: &Alarm, wake_system: bool) -> Option<String> {
     ))
 }
 
-/// What the user unit directory holds that belongs to alarms.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Existing {
-    /// File name → text, for `rot-alarm-*.timer` and `.service`.
     pub files: BTreeMap<String, String>,
-    /// Ids whose timer is enabled (linked in `timers.target.wants`).
+
     pub enabled: BTreeSet<String>,
 }
 
-/// One step of bringing the unit files in line with the alarms.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Op {
-    /// `systemctl --user disable --now` (before the files go).
     Disable(String),
     Remove(String),
-    Write {
-        file: String,
-        text: String,
-    },
-    /// `systemctl --user enable --now` (after the reload).
+    Write { file: String, text: String },
+
     Enable(String),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Plan {
     pub ops: Vec<Op>,
-    /// One line per alarm that was added, changed or removed.
+
     pub notes: Vec<String>,
 }
 
-/// The id of an alarm unit file name (`rot-alarm-<id>.timer`).
 fn file_id(file: &str) -> Option<&str> {
     let id = file
         .strip_prefix(ALARM_PREFIX)?
@@ -127,9 +98,6 @@ fn file_id(file: &str) -> Option<&str> {
     valid_id(id).then_some(id)
 }
 
-/// What to do so that exactly the enabled alarms have unit files, with the
-/// text they should have, and are enabled. Files of alarms that are off or
-/// gone, and per-alarm service files, are removed.
 pub fn plan(alarms: &[Alarm], wake_system: bool, existing: &Existing) -> Plan {
     let wanted: Vec<(&Alarm, String)> = alarms
         .iter()
@@ -194,11 +162,6 @@ pub fn plan(alarms: &[Alarm], wake_system: bool, existing: &Existing) -> Plan {
     Plan { ops, notes }
 }
 
-// ── systemctl and systemd-run ───────────────────────────────────────────────
-
-/// `systemd-run` arguments for a countdown that runs `rot-clock --ring
-/// timer <id>` after `secs` seconds. `AccuracySec=1s`: a transient timer
-/// would otherwise be allowed to fire a minute late.
 pub fn countdown_argv(
     kind: &str,
     unit: &str,
@@ -251,12 +214,10 @@ fn systemctl(args: &[&str]) -> Vec<String> {
         .collect()
 }
 
-/// Whether a systemd user manager answers.
 pub fn available() -> bool {
     run("systemctl", &systemctl(&["show-environment"])).is_ok_and(|f| f.success())
 }
 
-/// A transient timer unit that rings a timer after `secs` seconds.
 pub fn start_countdown(id: &str, secs: u64, title: &str) -> Result<()> {
     stop_countdown(id);
     run_checked(
@@ -265,7 +226,6 @@ pub fn start_countdown(id: &str, secs: u64, title: &str) -> Result<()> {
     )
 }
 
-/// A snooze: the same ring again after `minutes`.
 pub fn start_snooze(kind: &str, id: &str, minutes: u32, title: &str) -> Result<()> {
     let unit = snooze_unit(id);
     let _ = run("systemctl", &systemctl(&["stop", &format!("{unit}.timer")]));
@@ -275,7 +235,6 @@ pub fn start_snooze(kind: &str, id: &str, minutes: u32, title: &str) -> Result<(
     )
 }
 
-/// Stop the countdown and any snooze of timer `id` (nothing to stop is fine).
 pub fn stop_countdown(id: &str) {
     let _ = run(
         "systemctl",
@@ -287,7 +246,6 @@ pub fn stop_countdown(id: &str) {
     );
 }
 
-/// Whether the countdown of timer `id` is still scheduled.
 pub fn countdown_active(id: &str) -> bool {
     run(
         "systemctl",
@@ -296,8 +254,6 @@ pub fn countdown_active(id: &str) -> bool {
     .is_ok_and(|f| f.success())
 }
 
-/// Whether this user manager may set wake alarms: a throwaway timer with
-/// `WakeSystem=true` that is started and stopped again.
 pub fn probe_wake_system() -> Result<()> {
     const UNIT: &str = "rot-clock-wake-probe";
     let _ = run("systemctl", &systemctl(&["stop", &format!("{UNIT}.timer")]));
@@ -318,12 +274,10 @@ pub fn probe_wake_system() -> Result<()> {
     started
 }
 
-/// `~/.config/systemd/user`.
 pub fn user_dir() -> Result<PathBuf> {
     Ok(rot_sys::fsutil::xdg_config_home()?.join("systemd/user"))
 }
 
-/// Read what alarms already have in `dir`.
 pub fn scan(dir: &Path) -> Result<Existing> {
     let mut out = Existing::default();
     let list = |d: &Path| -> Vec<String> {
@@ -350,8 +304,6 @@ pub fn scan(dir: &Path) -> Result<Existing> {
     Ok(out)
 }
 
-/// Carry out `ops` in `dir`; returns what failed, one line each. The
-/// manager is told once about the changed files.
 pub fn apply(dir: &Path, ops: &[Op]) -> Vec<String> {
     let mut errors = Vec::new();
     let mut fail = |what: &str, e: anyhow::Error| errors.push(format!("{what}: {e:#}"));
@@ -402,12 +354,9 @@ pub fn apply(dir: &Path, ops: &[Op]) -> Vec<String> {
     errors
 }
 
-/// Bring the unit files in line with `alarms`: what changed, and what
-/// failed.
 pub fn reconcile(alarms: &[Alarm], wake_system: bool) -> Result<(Vec<String>, Vec<String>)> {
     let dir = user_dir()?;
     let plan = plan(alarms, wake_system, &scan(&dir)?);
     let errors = apply(&dir, &plan.ops);
     Ok((plan.notes, errors))
 }
-

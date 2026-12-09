@@ -3,19 +3,16 @@ use crate::scrollbar::{self, Part, Thumb};
 use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Input, PaintCx, Role, Widget};
 use crate::widget::{Constraint, MeasureCx, Measured};
 
-/// Standalone scrollbar for custom views: set the content and viewport
-/// length (any unit) and read [`ScrollBar::offset`]; the user drags the
-/// thumb or clicks the track to page. Emits [`Event::Changed`].
 pub struct ScrollBar {
     vertical: bool,
     content: f32,
     viewport: f32,
     offset: f32,
-    /// Line length for click-to-page overlap.
+
     line: f32,
-    /// Distance from the thumb start to the grab point while dragging.
+
     grab: Option<i32>,
-    /// Track/thumb geometry from the last paint (physical, window coords).
+
     geom: Option<(PxRect, Thumb)>,
 }
 

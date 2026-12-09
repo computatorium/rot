@@ -1,11 +1,3 @@
-//! Network: NetworkManager over the system bus, on the one D-Bus worker
-//! ([`super::bus`]), signal-driven through `abus::watch`; names, proxies
-//! and the signal rule are rot-desktop's (shared with the shell).
-//!
-//! Wi-Fi secrets go to NetworkManager in the one call that creates the
-//! connection (`AddAndActivateConnection`) and nowhere else: not logged, not
-//! stored by Settings, not part of any model type.
-
 use std::collections::HashMap;
 
 use rot_desktop::abus::watch;
@@ -37,8 +29,6 @@ pub enum DevKind {
 }
 
 impl DevKind {
-    /// `NMDeviceType`; kinds Settings has no row for (loopback, bridges,
-    /// veth, …) are `None`.
     pub fn from_nm(t: u32) -> Option<DevKind> {
         match t {
             1 => Some(DevKind::Ethernet),
@@ -75,7 +65,6 @@ pub enum DevState {
 }
 
 impl DevState {
-    /// `NMDeviceState`.
     pub fn from_nm(s: u32) -> DevState {
         match s {
             10 => DevState::Unmanaged,
@@ -109,11 +98,11 @@ impl DevState {
 pub enum Security {
     Open,
     Wep,
-    /// WPA or WPA2 with a pre-shared key.
+
     WpaPsk,
-    /// WPA3 personal.
+
     Sae,
-    /// Opportunistic wireless encryption (no password).
+
     Owe,
     Enterprise,
 }
@@ -125,7 +114,6 @@ impl Security {
     const KEY_MGMT_SAE: u32 = 0x400;
     const KEY_MGMT_OWE: u32 = 0x800;
 
-    /// From an access point's `Flags`, `WpaFlags` and `RsnFlags`.
     pub fn from_flags(flags: u32, wpa: u32, rsn: u32) -> Security {
         let all = wpa | rsn;
         if all & Security::KEY_MGMT_8021X != 0 {
@@ -154,7 +142,6 @@ impl Security {
         }
     }
 
-    /// Settings can create a connection of this kind.
     pub fn supported(self) -> bool {
         !matches!(self, Security::Wep | Security::Enterprise)
     }
@@ -180,7 +167,7 @@ pub struct Device {
     pub kind: DevKind,
     pub state: DevState,
     pub ip4: Option<String>,
-    /// Name of the active connection (the SSID for Wi-Fi).
+
     pub connection: Option<String>,
 }
 
@@ -192,7 +179,7 @@ pub struct Ap {
     pub strength: u8,
     pub security: Security,
     pub active: bool,
-    /// A saved connection exists.
+
     pub known: bool,
 }
 
@@ -205,13 +192,11 @@ pub struct NetState {
 }
 
 impl NetState {
-    /// Airplane mode: every radio NetworkManager controls is off.
     pub fn airplane(&self) -> bool {
         !self.wifi_enabled && !self.wwan_enabled
     }
 }
 
-/// An access point as NetworkManager reports it.
 pub struct RawAp {
     pub path: String,
     pub ssid: Vec<u8>,
@@ -221,8 +206,6 @@ pub struct RawAp {
     pub rsn: u32,
 }
 
-/// The list the page shows: hidden networks (no SSID) dropped, one row per
-/// SSID (the active or strongest access point), strongest first.
 pub fn build_aps(device: &str, raw: Vec<RawAp>, active: Option<&str>, known: &[String]) -> Vec<Ap> {
     let mut out: Vec<Ap> = Vec::new();
     for r in raw {
@@ -236,7 +219,7 @@ pub fn build_aps(device: &str, raw: Vec<RawAp>, active: Option<&str>, known: &[S
             path: r.path,
             device: device.to_string(),
             security: Security::from_flags(r.flags, r.wpa, r.rsn),
-            // Steps of five: a flickering signal is not a change.
+
             strength: (r.strength.min(100) / 5) * 5,
             ssid,
         };
@@ -255,9 +238,6 @@ pub fn build_aps(device: &str, raw: Vec<RawAp>, active: Option<&str>, known: &[S
     out
 }
 
-// -- reading ------------------------------------------------------------
-
-/// SSIDs of saved Wi-Fi connections with the connection's object path.
 async fn saved_wifi(conn: &Connection) -> zbus::Result<Vec<(String, String)>> {
     let settings = proxy(conn, SETTINGS_PATH, I_SETTINGS).await?;
     let list: Vec<OwnedObjectPath> = settings.call("ListConnections", &()).await?;
@@ -343,7 +323,7 @@ pub async fn read(conn: &Connection) -> zbus::Result<NetState> {
             let mut raw = Vec::new();
             for a in aps {
                 let ap = proxy(conn, a.as_str(), I_AP).await?;
-                // An access point can vanish between the list and the read.
+
                 let (Ok(ssid), Ok(strength)) = (
                     ap.get_property("Ssid").await,
                     ap.get_property("Strength").await,
@@ -379,10 +359,7 @@ pub async fn read(conn: &Connection) -> zbus::Result<NetState> {
     Ok(st)
 }
 
-/// The Network page's feed on the shared system-bus connection.
 pub async fn service(conn: &Connection, waker: &Waker) -> Result<(), String> {
-    // Everything below NetworkManager's path: device and connection state,
-    // access points appearing and going.
     let rule = rot_desktop::nm::rule(false)?;
     let mut rep = Reporter::new("rot-settings", "network");
     watch(
@@ -401,10 +378,7 @@ pub async fn service(conn: &Connection, waker: &Waker) -> Result<(), String> {
     .await
 }
 
-// -- actions ------------------------------------------------------------
-
 fn failed(what: &str, e: zbus::Error) -> String {
-    // zbus errors name the D-Bus error and NetworkManager's message.
     format!("{what}: {e}")
 }
 
@@ -412,8 +386,6 @@ fn path(s: &str) -> Result<OwnedObjectPath, String> {
     OwnedObjectPath::try_from(s).map_err(|e| format!("bad object path {s:?}: {e}"))
 }
 
-/// Connection settings for a new Wi-Fi connection. The secret is placed in
-/// the dictionary that goes to NetworkManager and nowhere else.
 fn new_connection<'a>(
     ssid: &'a str,
     security: Security,
@@ -444,7 +416,6 @@ fn new_connection<'a>(
     s
 }
 
-/// Run one action. `secret` is the password typed for a new connection.
 pub async fn act(conn: &Connection, op: &Op, secret: Option<&Secret>) -> Result<(), String> {
     let nm = |e| failed("NetworkManager", e);
     match op {
@@ -453,7 +424,7 @@ pub async fn act(conn: &Connection, op: &Op, secret: Option<&Secret>) -> Result<
             p.set_property("WirelessEnabled", !on)
                 .await
                 .map_err(|e| format!("NetworkManager: {e}"))?;
-            // Not every machine has a WWAN radio.
+
             let _ = p.set_property("WwanEnabled", !on).await;
             Ok(())
         }
@@ -467,8 +438,7 @@ pub async fn act(conn: &Connection, op: &Op, secret: Option<&Secret>) -> Result<
                 }
                 let w = proxy(conn, d.as_str(), I_WIRELESS).await.map_err(nm)?;
                 let none: HashMap<&str, Value<'_>> = HashMap::new();
-                // NetworkManager refuses scans that come too often; that
-                // is not worth an error line.
+
                 let _ = w.call::<_, _, ()>("RequestScan", &(none,)).await;
             }
             Ok(())
@@ -528,4 +498,3 @@ pub async fn act(conn: &Connection, op: &Op, secret: Option<&Secret>) -> Result<
         _ => Ok(()),
     }
 }
-

@@ -1,10 +1,3 @@
-//! Ordered commands that carry out a plan. Pure: generating steps runs nothing.
-//!
-//! Order: check and shrink a file system before its partition; partition;
-//! wait for udev; format; encrypt; create the root file system; create
-//! subvolumes; mount; create the swap file. Every step has a recovery note for
-//! the case where it fails.
-
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -19,39 +12,33 @@ use crate::request::Filesystem;
 use crate::units::MIB;
 use crate::verify::DeviceCheck;
 
-/// The secret holding the LUKS passphrase.
 pub const LUKS_SECRET: &str = "luks";
 
-/// What a step reads on stdin.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "text", rename_all = "kebab-case")]
 pub enum StepInput {
     None,
-    /// Non-secret text (an sfdisk script, a confirmation answer, file
-    /// contents). It is written to the log in full.
+
     Text(String),
-    /// The secret with this name from [`crate::execute::Executor::secrets`];
-    /// only ever written to stdin, logged as `<secret:name>`.
+
     Secret(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Step {
     pub label: String,
-    /// Program name, resolved to an absolute path at execution.
+
     pub program: String,
     pub args: Vec<String>,
     pub input: StepInput,
-    /// What state the system is in if this step fails, and what to do.
+
     pub recovery: String,
-    /// Devices verified immediately before the step runs.
+
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checks: Vec<DeviceCheck>,
 }
 
 impl Step {
-    /// A step running `program` (a name, resolved to an absolute path at
-    /// execution) with `args`, no standard input and no device checks.
     pub fn new<I, S>(
         label: impl Into<String>,
         program: impl Into<String>,
@@ -77,23 +64,19 @@ impl Step {
         self
     }
 
-    /// Non-secret text on standard input.
     pub fn text(self, t: impl Into<String>) -> Step {
         self.input(StepInput::Text(t.into()))
     }
 
-    /// The named secret on standard input.
     pub fn secret(self, name: impl Into<String>) -> Step {
         self.input(StepInput::Secret(name.into()))
     }
 
-    /// Verify `check` immediately before running.
     pub fn check(mut self, check: DeviceCheck) -> Step {
         self.checks.push(check);
         self
     }
 
-    /// Loggable command line (never contains a secret).
     pub fn display(&self) -> String {
         let mut s = std::iter::once(self.program.clone())
             .chain(self.args.iter().map(|a| shell_quote(a)))
@@ -107,8 +90,6 @@ impl Step {
         s
     }
 
-    /// The command to run. `resolve` maps a program name to its absolute
-    /// path; a [`StepInput::Secret`] is looked up in `secrets`.
     pub fn to_cmd(
         &self,
         resolve: &dyn Fn(&str) -> Option<PathBuf>,
@@ -132,9 +113,6 @@ impl Step {
     }
 }
 
-/// Write `contents` to the absolute `path` with `mode`, creating parent
-/// directories: `install -D -m <mode> /dev/stdin <path>`, contents on
-/// standard input (argv only, no shell). The contents are logged.
 pub fn write_file_step(path: &str, contents: &str, mode: u32) -> Step {
     Step::new(
         format!("Write {path}"),
@@ -145,8 +123,6 @@ pub fn write_file_step(path: &str, contents: &str, mode: u32) -> Step {
     .text(contents)
 }
 
-/// Add the identity check of the existing partition `device` (if the plan
-/// uses one by that path).
 fn on_device(s: Step, plan: &Plan, device: &str) -> Step {
     match plan.check_for_device(device) {
         Some(c) => s.check(DeviceCheck::Partition(c.clone())),
@@ -201,7 +177,6 @@ fn mkfs(f: &Format, device: &str, recovery: &str) -> Step {
     }
 }
 
-/// The ordered steps for a plan.
 pub fn steps(plan: &Plan) -> Vec<Step> {
     let mut v = Vec::new();
     let target = plan.request.target.as_str();
@@ -262,8 +237,7 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
             )
             .input(StepInput::Text(format!("start={}, size={}\n", s.start, s.new_sectors))),
         );
-        // Every shrink step addresses the partition by its kernel path: verify
-        // it (and its disk) before each one.
+
         for st in v.iter_mut().skip(first) {
             st.checks.push(DeviceCheck::Partition(s.check.clone()));
         }
@@ -308,7 +282,6 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
                         ),
                     )
                     .input(StepInput::Text(script))
-                    // The old table UUID is gone after wipefs.
                     .check(DeviceCheck::Disk(t.check.clone().without_ptuuid())),
                 );
             }
@@ -376,8 +349,7 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
     }
     if let Some(l) = &plan.luks {
         let mut args = vec!["luksFormat", "--batch-mode", "--type", "luks2"];
-        // With kernels on the encrypted root, GRUB must unlock it at boot, and
-        // GRUB reads LUKS2 key slots only with PBKDF2 (not the argon2id default).
+
         if plan.boot == crate::plan::BootLocation::RootFs {
             args.extend(["--pbkdf", "pbkdf2"]);
         }

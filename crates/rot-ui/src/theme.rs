@@ -1,12 +1,3 @@
-//! Appearance: theme tokens → resolved looks per widget family.
-//!
-//! Every visual value comes from `rot_theme::Tokens`. A [`Theme`] holds one
-//! [`Look`] per widget family plus density [`Metrics`]; widgets read their
-//! family's look and the node's [`LookOverride`] (per instance). Apps
-//! restyle globally with [`crate::Ui::set_app_style`], which runs after
-//! every token change. Behaviour never reads colours, so restyling never
-//! touches it.
-
 use crate::geom::px;
 use std::sync::Arc;
 
@@ -15,12 +6,10 @@ use rot_theme::{Rgba, TextRole, Tokens, Typography};
 
 pub use rot_core::appearance::{builtin_tokens, load_tokens, load_tokens_or_builtin};
 
-/// Share of the text colour mixed into a background on hover.
 pub const HOVER_MIX: f64 = 0.06;
-/// Share of the text colour mixed into a background while pressed.
+
 pub const PRESS_MIX: f64 = 0.12;
 
-/// Spacing and sizes in logical pixels, from the density preset.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Metrics {
     pub xs: f32,
@@ -28,49 +17,47 @@ pub struct Metrics {
     pub md: f32,
     pub lg: f32,
     pub xl: f32,
-    /// Empty-state blocks and first-run pages.
+
     pub xxl: f32,
-    /// Height of buttons, entries and list rows.
+
     pub control_h: f32,
-    /// Border and focus ring width (snapped to whole physical px, ≥ 1).
+
     pub border: f32,
-    /// Bevel width (1 px precision bevel).
+
     pub bevel: f32,
-    /// Width of the scroll indicator.
+
     pub scrollbar: f32,
-    /// Thickness of progress bars, meters, sliders and chart strips.
+
     pub bar_h: f32,
-    /// Side of check and radio indicators.
+
     pub mark: f32,
-    /// Heights in the date grid: weekday names (compact), day numbers and
-    /// day chips; width of a colour swatch.
+
     pub names_h: f32,
     pub number_h: f32,
     pub chip_h: f32,
     pub swatch_w: f32,
-    /// Height of tab and stack headers.
+
     pub header_h: f32,
-    /// Height of a toolbar strip.
+
     pub toolbar_h: f32,
-    /// Width of a sidebar.
+
     pub sidebar_w: f32,
-    /// Width of the label column of a form row.
+
     pub form_label_w: f32,
-    /// Width of the control column of a form row.
+
     pub form_control_w: f32,
-    /// Width of a search field in a toolbar and of a short value label.
+
     pub search_w: f32,
     pub value_w: f32,
-    /// Dialog widths: a prompt, a form, a preview or a table.
+
     pub dialog_narrow: f32,
     pub dialog_normal: f32,
     pub dialog_wide: f32,
-    /// Default width and minimum width of a table column that sets none,
-    /// and the widest a table asks for by itself.
+
     pub column_w: f32,
     pub column_min_w: f32,
     pub table_w: f32,
-    /// Icon sizes: icon themes ship these, so they do not follow density.
+
     pub icon_sm: f32,
     pub icon_md: f32,
     pub icon_lg: f32,
@@ -120,8 +107,6 @@ impl Metrics {
         }
     }
 
-    /// Icon size for list, table and menu rows: 16 px, or 24 px when rows
-    /// are tall enough (comfortable density).
     pub fn row_icon(&self) -> f32 {
         if self.control_h < 32.0 {
             self.icon_sm
@@ -131,39 +116,32 @@ impl Metrics {
     }
 }
 
-/// Edge treatment of a control.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Edge {
-    /// Flat: no bevel, no border.
     #[default]
     Flat,
-    /// 1 px border in `border` colour.
+
     Border,
-    /// Raised precision bevel (recessed while pressed).
+
     Raised,
-    /// Recessed bevel (entries, check boxes).
+
     Sunken,
 }
 
-/// A semantic colour role for text and marks (table cells, status bar
-/// messages, meters). Resolved against the current theme when painting, so
-/// a live theme change never leaves stale colours behind.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Tone {
-    /// The look's own foreground.
     #[default]
     Normal,
-    /// Secondary text.
+
     Muted,
     Accent,
     Success,
     Warning,
-    /// Errors and failures.
+
     Urgent,
     Info,
 }
 
-/// Resolved appearance of one widget family.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Look {
     pub bg: Option<Rgba>,
@@ -175,27 +153,22 @@ pub struct Look {
     pub edge: Edge,
     pub bevel_light: Rgba,
     pub bevel_dark: Rgba,
-    /// Focus ring (the accent marks focus only).
+
     pub focus: Rgba,
     pub selection: Rgba,
     pub selection_text: Rgba,
     pub pad_x: f32,
     pub pad_y: f32,
-    /// Type scale step: size, weight and family come from the tokens.
+
     pub text: TextRole,
-    /// A complete face for this instance ([`LookOverride::font`]): replaces
-    /// the role's family, size, weight, slope and features. Shared, so
-    /// cloning a `Look` never allocates.
+
     pub face: Option<Arc<TextStyle>>,
-    /// Scrollbars: draw only the thumb, over the content, instead of a
-    /// track in a strip of its own.
+
     pub overlay: bool,
-    /// Tables: shading of every second row (`None` = off; selection is
-    /// the inversion cue, so stripes are opt-in).
+
     pub stripe: Option<Rgba>,
 }
 
-/// Per-instance changes to a [`Look`]; unset fields keep the theme value.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LookOverride {
     pub bg: Option<Option<Rgba>>,
@@ -205,16 +178,13 @@ pub struct LookOverride {
     pub pad_x: Option<f32>,
     pub pad_y: Option<f32>,
     pub text: Option<TextRole>,
-    /// See [`Look::face`].
+
     pub face: Option<Arc<TextStyle>>,
     pub overlay: Option<bool>,
     pub stripe: Option<Option<Rgba>>,
 }
 
 impl LookOverride {
-    /// This instance draws its text in `face` (family, weight, slope,
-    /// features, size): the one way to show a
-    /// specific font, for applications whose subject is fonts.
     pub fn font(face: TextStyle) -> LookOverride {
         LookOverride {
             face: Some(Arc::new(face)),
@@ -258,51 +228,38 @@ impl LookOverride {
     }
 }
 
-/// Everything the widgets read to draw.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Theme {
     pub tokens: Tokens,
     pub metrics: Metrics,
-    /// Window / container background.
+
     pub window: Look,
     pub label: Look,
     pub button: Look,
     pub input: Look,
     pub checkbox: Look,
     pub list: Look,
-    /// Table and tree column headers (raised cells; `bg` fills them).
+
     pub header: Look,
     pub separator: Look,
-    /// Popup menus: `bg` panel, `border` frame, `selection` highlight.
+
     pub menu: Look,
-    /// Scrollbars: `bg` track, `bg_hover` thumb, `bg_pressed` thumb while
-    /// dragged, `edge` the thumb's bevel.
+
     pub scrollbar: Look,
-    /// Tooltips: a framed panel.
+
     pub tooltip: Look,
-    /// Progress bars, level meters, sparklines and charts: `bg` trough,
-    /// `border` frame and grid lines, `selection` the normal fill (text
-    /// over a fill is `selection_text`: inversion).
+
     pub meter: Look,
-    /// Toolbar and breadcrumb buttons: flat until hovered (`bg_hover`),
-    /// `bg_pressed` + a sunken bevel while pressed or checked.
+
     pub toolbar: Look,
-    /// Status bar: `bg` strip, `border` the line above it and between
-    /// fields.
+
     pub status: Look,
-    /// Multi-line editor ([`crate::TextArea`]): like `input`, in the
-    /// monospace face; the gutter, current-line band and match marks are
-    /// derived from `bg`, `fg` and the tone colours.
+
     pub editor: Look,
-    /// One resolved [`TextStyle`] per [`TextRole`]. Invariant: always
-    /// derived from `tokens.typography` (built by [`Theme::from_tokens`],
-    /// rebuilt by [`Theme::refresh_text_styles`] after anyone edits the
-    /// tokens).
+
     role_styles: RoleStyles,
 }
 
-/// What a highlighted range of source text is, independent of the
-/// language; colours come from [`Theme::syntax`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SynRole {
     #[default]
@@ -323,8 +280,6 @@ pub enum SynRole {
     Error,
 }
 
-/// The resolved [`TextStyle`] of every [`TextRole`] (a struct, not an
-/// indexed array, so a lookup is total).
 #[derive(Clone, Debug, PartialEq)]
 struct RoleStyles {
     caption: TextStyle,
@@ -505,7 +460,6 @@ impl Theme {
         }
     }
 
-    /// The colour of `tone` as text or a mark on `look`'s background.
     pub fn tone(&self, look: &Look, tone: Tone) -> Rgba {
         let c = &self.tokens.colors;
         match tone {
@@ -519,9 +473,6 @@ impl Theme {
         }
     }
 
-    /// Colour, bold and italic of a syntax role: the palette's ANSI colours,
-    /// `muted` for comments and punctuation, `urgent` for errors. Every
-    /// colour is a token, so a palette change restyles code too.
     pub fn syntax(&self, role: SynRole) -> (Rgba, bool, bool) {
         let c = &self.tokens.colors;
         let a = &c.ansi;
@@ -542,8 +493,6 @@ impl Theme {
         }
     }
 
-    /// Text style for a look: its face override, else the precomputed size,
-    /// weight and family of its role. A borrow: `.clone()` it to change it.
     pub fn text_style<'a>(&'a self, l: &'a Look) -> &'a TextStyle {
         match &l.face {
             Some(face) => face,
@@ -551,31 +500,21 @@ impl Theme {
         }
     }
 
-    /// The text style of a type-scale step.
     pub fn role_style(&self, role: TextRole) -> &TextStyle {
         self.role_styles.get(role)
     }
 
-    /// Rebuild the per-role styles after `tokens.typography` was edited
-    /// (an app-style hook may do that).
     pub fn refresh_text_styles(&mut self) {
         self.role_styles = RoleStyles::new(&self.tokens.typography);
     }
 
-    /// The built-in `rot` palette, dark, default settings.
     pub fn builtin() -> Theme {
         Theme::from_tokens(&builtin_tokens())
     }
 }
 
-/// Steps of the motion duration a pointer must rest before a tooltip shows
-/// (90 ms tokens give about half a second).
 const TOOLTIP_DELAY_STEPS: u32 = 6;
 
-/// How long the pointer rests on a widget before its tooltip appears. Comes
-/// from the motion token (not zeroed when animation is switched off:
-/// tooltips are not animation, only waiting).
 pub fn tooltip_delay_ms(t: &Tokens) -> u32 {
     u32::from(t.motion.duration_ms).max(1) * TOOLTIP_DELAY_STEPS
 }
-

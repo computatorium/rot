@@ -1,9 +1,3 @@
-//! rot-wm: Rot's Wayland compositor.
-//!
-//! A thin Smithay shell around `rot-layout`: Smithay speaks the protocols
-//! and drives the hardware, `rot-layout` decides where every window goes.
-//! See `docs/ARCHITECTURE.md` ("Compositor").
-
 mod backend;
 mod capture;
 mod cursor;
@@ -51,10 +45,9 @@ use crate::state::Rot;
 #[derive(Parser)]
 #[command(name = "rot-wm", version, about = "Rot's Wayland compositor")]
 struct Cli {
-    /// Run in a window on the current Wayland/X11 session (development).
     #[arg(long)]
     nested: bool,
-    /// Use this file instead of ~/.config/rot/wm.toml as the user layer.
+
     #[arg(long, value_name = "FILE")]
     config: Option<PathBuf>,
     #[command(subcommand)]
@@ -63,16 +56,13 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Talk to the running compositor: an action (`view 2`), a query
-    /// (`windows`, `tags`, `outputs`, `version`), `subscribe [events…]`,
-    /// or a raw JSON request.
     Msg {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true)]
         args: Vec<String>,
     },
-    /// Validate the configuration layers and exit.
+
     CheckConfig,
-    /// Print the built-in defaults (the lowest configuration layer).
+
     PrintDefaults,
 }
 
@@ -81,7 +71,7 @@ fn init_logging() {
     let filter = EnvFilter::try_from_env("ROT_WM_LOG")
         .or_else(|_| EnvFilter::try_from_default_env())
         .unwrap_or_else(|_| EnvFilter::new("info,smithay=warn"));
-    // stderr goes to the journal in a session; it adds timestamps itself.
+
     tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_writer(std::io::stderr)
@@ -169,7 +159,6 @@ fn run(nested: bool, user_config: Option<PathBuf>) -> Result<()> {
         .insert_source(
             Generic::new(display, Interest::READ, Mode::Level),
             |_, display, rot| {
-                // SAFETY: the display is never dropped while the source exists.
                 #[expect(
                     unsafe_code,
                     reason = "calloop requires an unsafe borrow of the Wayland display source"

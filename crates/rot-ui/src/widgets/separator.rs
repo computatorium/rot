@@ -2,8 +2,6 @@ use crate::geom::PxRect;
 use crate::widget::{Access, PaintCx, Role, Widget};
 use crate::widget::{Constraint, MeasureCx, Measured};
 
-/// A 1 px rule in the `separator` colour, centred in its box. Horizontal
-/// rules stretch across a column, vertical ones across a row.
 pub struct Separator {
     vertical: bool,
 }

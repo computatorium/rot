@@ -1,16 +1,3 @@
-//! `ext-workspace-v1`: Rot's tags as workspaces, so standards-based bars
-//! (waybar `ext/workspaces`, …) show and switch them.
-//!
-//! One workspace group per output; one workspace per tag of that output:
-//! name = tag name, coordinates = [tag index], id = `<output>:<index>`,
-//! state active (visible) / urgent / hidden (empty and not visible).
-//! Capabilities: activate (→ view that tag only) and deactivate (→ hide
-//! it, only while another tag stays visible). Creating, removing and
-//! assigning workspaces are not offered (tags are fixed per session).
-//!
-//! [`refresh`] runs from `Rot::apply`'s change emission and sends only
-//! differences, then one `done` per manager; nothing runs per frame.
-
 use std::collections::HashMap;
 
 use rot_layout::{OutputId, State, Tags};
@@ -28,7 +15,6 @@ use crate::state::Rot;
 
 const VERSION: u32 = 1;
 
-/// One tag as a workspace (pure; see [`tag_workspaces`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct WsInfo {
     pub index: u8,
@@ -54,7 +40,6 @@ impl WsInfo {
     }
 }
 
-/// The workspaces of one output, in tag order.
 pub fn tag_workspaces(st: &State, output: OutputId) -> Vec<WsInfo> {
     let Some(o) = st.output(output) else {
         return Vec::new();
@@ -78,7 +63,6 @@ pub fn tag_workspaces(st: &State, output: OutputId) -> Vec<WsInfo> {
         .collect()
 }
 
-/// What deactivating `tag` does: hide it if another tag stays visible.
 pub fn deactivate(visible: Tags, tag: u8) -> Option<Tags> {
     let left = Tags(visible.0 & !Tags::single(tag).0);
     (visible.contains(tag) && !left.is_empty()).then_some(Tags::single(tag))
@@ -116,7 +100,6 @@ impl Workspaces {
     }
 }
 
-/// Bring every bound manager up to date.
 pub fn refresh(rot: &mut Rot) {
     if rot.c.workspaces.managers.is_empty() {
         return;
@@ -139,7 +122,7 @@ pub fn refresh(rot: &mut Rot) {
             continue;
         };
         let mut changed = false;
-        // Removed outputs.
+
         m.groups.retain(|g| {
             let keep = outputs.iter().any(|(id, ..)| *id == g.output);
             if !keep {
@@ -309,7 +292,6 @@ impl Dispatch<ExtWorkspaceGroupHandleV1, OutputId> for Rot {
         _dh: &DisplayHandle,
         _init: &mut DataInit<'_, Rot>,
     ) {
-        // create_workspace is not advertised; destroy needs no action.
     }
 
     fn destroyed(
@@ -338,7 +320,7 @@ impl Dispatch<ExtWorkspaceHandleV1, (OutputId, u8)> for Rot {
         let op = match request {
             ext_workspace_handle_v1::Request::Activate => Op::Activate(o, t),
             ext_workspace_handle_v1::Request::Deactivate => Op::Deactivate(o, t),
-            // assign/remove are not advertised; destroy needs no action.
+
             _ => return,
         };
         rot.c.workspaces.pending.push((client.id(), op));
@@ -357,4 +339,3 @@ impl Dispatch<ExtWorkspaceHandleV1, (OutputId, u8)> for Rot {
         }
     }
 }
-

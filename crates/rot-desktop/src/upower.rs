@@ -1,7 +1,3 @@
-//! UPower's display device (the combined battery) on a shared system-bus
-//! connection, signal-driven through [`crate::abus::watch`] (rot-shell's
-//! battery module, Settings' Power page).
-
 use zbus::Connection;
 
 use crate::abus::{uncached, watch};
@@ -15,8 +11,7 @@ const I_DEVICE: &str = "org.freedesktop.UPower.Device";
 pub struct Battery {
     pub percent: u8,
     pub state: BatteryState,
-    /// Seconds until empty (discharging) or full (charging), when UPower
-    /// knows.
+
     pub seconds: Option<u64>,
 }
 
@@ -25,12 +20,11 @@ pub enum BatteryState {
     Charging,
     Discharging,
     Full,
-    /// On AC power and not charging.
+
     Idle,
 }
 
 impl BatteryState {
-    /// `UPowerDeviceState`.
     pub fn from_upower(s: u32) -> BatteryState {
         match s {
             1 | 5 => BatteryState::Charging,
@@ -40,13 +34,11 @@ impl BatteryState {
         }
     }
 
-    /// Running on battery power.
     pub fn on_battery(self) -> bool {
         self == BatteryState::Discharging
     }
 }
 
-/// The display device; `None` when the machine has no battery.
 pub async fn read(conn: &Connection) -> zbus::Result<Option<Battery>> {
     let d = uncached(conn, UPOWER, DISPLAY_DEVICE, I_DEVICE).await?;
     if !d.get_property::<bool>("IsPresent").await? {
@@ -71,9 +63,6 @@ pub async fn read(conn: &Connection) -> zbus::Result<Option<Battery>> {
     }))
 }
 
-/// Watch the battery: `send` gets every change (`None`: no battery, or
-/// UPower is not running); returns `Err` when the connection is gone,
-/// `Ok` once `send` returns false.
 pub async fn watch_battery(
     conn: &Connection,
     program: &'static str,
@@ -99,4 +88,3 @@ pub async fn watch_battery(
     )
     .await
 }
-

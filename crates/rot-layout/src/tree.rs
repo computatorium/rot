@@ -1,32 +1,20 @@
-//! Manual i3/sway-style layout trees.
-//!
-//! A [`Tree`] is a root [`Node`]; leaves are windows, containers are
-//! weighted splits, tabs or stacks. Operations act relative to the tree's
-//! focused leaf. Invariant after [`Tree::remove`]: no container on the
-//! affected path is left with fewer than two children (single-child
-//! containers created explicitly by [`Tree::split`] are kept until then).
-
 use crate::WindowId;
 use crate::geom::{Dir, Edges, Orient, PxRect, Rect};
 use crate::layout::{Frame, NOGAP_BOTTOM, NOGAP_LEFT, NOGAP_RIGHT, NOGAP_TOP};
 
-/// Minimum weight share a child keeps when resizing.
 const MIN_SHARE: f64 = 0.05;
 
-/// What a container does with its children.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ContainerKind {
-    /// Children share the area along the orientation, by weight.
     Split(Orient),
-    /// One child visible; a strip of tab headers side by side on top.
+
     Tabbed,
-    /// One child visible; one header row per child on top.
+
     Stacked,
 }
 
 impl ContainerKind {
-    /// The axis along which directional moves walk this container's children.
     fn axis(self) -> Orient {
         match self {
             ContainerKind::Split(o) => o,
@@ -36,23 +24,19 @@ impl ContainerKind {
     }
 }
 
-/// A tree node.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Node {
-    /// A window.
     Leaf(WindowId),
-    /// A container of at least one child.
+
     Container {
-        /// Layout of the children.
         kind: ContainerKind,
-        /// Children with their relative weights (splits only).
+
         children: Vec<(Node, f64)>,
-        /// Index of the active child (shown in tabbed/stacked containers).
+
         active: usize,
     },
 }
 
-/// The first `depth` steps of `path` (all of it if `depth` is larger).
 fn prefix(path: &[usize], depth: usize) -> &[usize] {
     path.get(..depth).unwrap_or(path)
 }
@@ -66,7 +50,6 @@ impl Node {
         }
     }
 
-    /// The leaf a header for this node names: the active descendant.
     fn active_leaf(&self) -> Option<WindowId> {
         match self {
             Node::Leaf(id) => Some(*id),
@@ -99,7 +82,6 @@ impl Node {
         }
     }
 
-    /// The node at `path`; `None` if the path leaves the tree.
     fn at_mut(&mut self, path: &[usize]) -> Option<&mut Node> {
         match (path.split_first(), self) {
             (None, n) => Some(n),
@@ -119,18 +101,16 @@ impl Node {
     }
 }
 
-/// Geometry parameters for arranging a tree.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default, deny_unknown_fields))]
 pub struct TreeParams {
-    /// Gap between neighbouring cells, logical px.
     pub gaps_inner: f64,
-    /// Gap at the area edge, logical px.
+
     pub gaps_outer: f64,
-    /// No gaps when the tree has a single window.
+
     pub smart_gaps: bool,
-    /// Height of a tab/stack header row, logical px.
+
     pub header_height: f64,
 }
 
@@ -145,40 +125,33 @@ impl Default for TreeParams {
     }
 }
 
-/// One window's cell in an arranged tree.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TreeWindow<R> {
-    /// The window.
     pub id: WindowId,
-    /// Its content rectangle (below any header strip).
+
     pub rect: R,
-    /// False for inactive tabs/stack entries.
+
     pub visible: bool,
 }
 
-/// A tab or stack header to draw.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Header<R> {
-    /// Header rectangle.
     pub rect: R,
-    /// The window whose title the header shows (active leaf of that child).
+
     pub window: WindowId,
-    /// True for the active tab/entry.
+
     pub active: bool,
-    /// False when the header's container itself is hidden.
+
     pub visible: bool,
 }
 
-/// Result of [`Tree::arrange`]: windows in leaf order, then headers.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TreeLayout<R> {
-    /// One entry per leaf, in tree order.
     pub windows: Vec<TreeWindow<R>>,
-    /// Headers of tabbed and stacked containers.
+
     pub headers: Vec<Header<R>>,
 }
 
-/// An i3/sway-style manual layout tree.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Tree {
     root: Option<Node>,
@@ -186,23 +159,18 @@ pub struct Tree {
 }
 
 impl Tree {
-    /// An empty tree.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// The root node, if any.
     pub fn root(&self) -> Option<&Node> {
         self.root.as_ref()
     }
 
-    /// The focused leaf (insertion and container operations act on it).
     pub fn focus(&self) -> Option<WindowId> {
         self.focus
     }
 
-    /// Focus a leaf and make it the active child along its path.
-    /// Returns false if `id` is not in the tree.
     pub fn set_focus(&mut self, id: WindowId) -> bool {
         let Some(path) = self.path(id) else {
             return false;
@@ -212,7 +180,6 @@ impl Tree {
         true
     }
 
-    /// All leaves in tree order.
     pub fn leaves(&self) -> Vec<WindowId> {
         let mut out = Vec::new();
         if let Some(r) = &self.root {
@@ -221,7 +188,6 @@ impl Tree {
         out
     }
 
-    /// True if `id` is a leaf of this tree.
     pub fn contains(&self, id: WindowId) -> bool {
         self.path(id).is_some()
     }
@@ -242,9 +208,6 @@ impl Tree {
         }
     }
 
-    /// Insert `id` after the focused leaf, in the same container, and focus
-    /// it. An empty tree gets a leaf root; a lone leaf root becomes a
-    /// horizontal split. No-op if already present.
     pub fn insert(&mut self, id: WindowId) {
         if self.contains(id) {
             return;
@@ -275,8 +238,6 @@ impl Tree {
         self.set_focus(id);
     }
 
-    /// Remove `id`, collapsing containers left with one child (and dropping
-    /// empty ones). Focus moves to the nearest sibling. Returns false if absent.
     pub fn remove(&mut self, id: WindowId) -> bool {
         let Some(path) = self.path(id) else {
             return false;
@@ -285,8 +246,6 @@ impl Tree {
         if self.focus == Some(id) {
             self.focus = None;
             if let Some(root) = &self.root {
-                // Nearest surviving node at the old position: the previous
-                // sibling, else the next one.
                 let mut node = root;
                 for (d, &i) in path.iter().enumerate() {
                     let Node::Container { children, .. } = node else {
@@ -310,7 +269,6 @@ impl Tree {
         true
     }
 
-    /// Remove the node at `path`, collapsing upwards.
     fn detach(&mut self, path: &[usize]) -> Option<(Node, f64)> {
         if path.is_empty() {
             return self.root.take().map(|n| (n, 1.0));
@@ -350,7 +308,7 @@ impl Tree {
                 }
                 break;
             }
-            // Empty container: remove it from its parent too.
+
             if parent.is_empty() {
                 self.root = None;
                 break;
@@ -367,10 +325,6 @@ impl Tree {
         Some(removed)
     }
 
-    /// Move the focused leaf one step in `dir`: swap with its sibling if its
-    /// container runs along that axis, otherwise move it out into the
-    /// nearest ancestor that does, or wrap the root in a new split.
-    /// Returns false when nothing changed.
     pub fn move_dir(&mut self, dir: Dir) -> bool {
         let Some(id) = self.focus else {
             return false;
@@ -400,13 +354,13 @@ impl Tree {
                 }
                 continue;
             }
-            // Leaf is nested under child `idx`: lift it out next to that child.
+
             let anc = prefix(&path, depth).to_vec();
             let before = len;
             let Some((leaf, _)) = self.detach(&path) else {
                 return false;
             };
-            // The ancestor survives the detach (it has another child).
+
             let Some(root) = self.root.as_mut() else {
                 self.root = Some(leaf);
                 self.set_focus(id);
@@ -421,20 +375,19 @@ impl Tree {
             self.set_focus(id);
             return true;
         }
-        // No ancestor runs along the axis: wrap the root.
+
         if path.is_empty() {
             return false;
         }
         if let Some(Node::Container { kind, .. }) = &self.root
             && kind.axis() == axis
         {
-            return false; // already at the edge of a matching root
+            return false;
         }
         let Some((leaf, _)) = self.detach(&path) else {
             return false;
         };
         let Some(old) = self.root.take() else {
-            // It was the only window: nothing to wrap.
             self.root = Some(leaf);
             return false;
         };
@@ -448,16 +401,10 @@ impl Tree {
         true
     }
 
-    /// Prepare the focused leaf for a split along `orient`: if it is the
-    /// only child of its container the container's orientation changes,
-    /// otherwise the leaf is wrapped in a new single-child split so the next
-    /// insert lands beside it.
     pub fn split(&mut self, orient: Orient) {
         self.change_parent(ContainerKind::Split(orient), true);
     }
 
-    /// Change the kind (split orientation, tabbed, stacked) of the focused
-    /// leaf's container.
     pub fn set_kind(&mut self, kind: ContainerKind) {
         self.change_parent(kind, false);
     }
@@ -483,10 +430,6 @@ impl Tree {
         *node = Node::container(new_kind, vec![(leaf, 1.0)]);
     }
 
-    /// Grow (positive `delta`) or shrink the focused leaf's nearest ancestor
-    /// along `orient` by `delta` of that container's size, taking the space
-    /// from the next sibling (the previous one for the last child). Each
-    /// child keeps at least 5%. Returns false if no such container exists.
     pub fn resize(&mut self, orient: Orient, delta: f64) -> bool {
         let Some(path) = self.focus.and_then(|f| self.path(f)) else {
             return false;
@@ -524,13 +467,11 @@ impl Tree {
         false
     }
 
-    /// Arrange in logical coordinates.
     pub fn arrange(&self, area: Rect, params: &TreeParams) -> TreeLayout<Rect> {
         let frame = self.frame(area, params);
         self.walk_all(params, frame, |e, ng| frame.logical(e, ng))
     }
 
-    /// Arrange in physical pixels at `scale` (see [`crate::arrange_px`]).
     pub fn arrange_px(&self, area: Rect, params: &TreeParams, scale: f64) -> TreeLayout<PxRect> {
         let frame = self.frame(area, params);
         self.walk_all(params, frame, |e, ng| frame.px(e, ng, scale))
@@ -587,8 +528,6 @@ pub(crate) enum Item {
     Header(WindowId, Edges, u8, bool, bool),
 }
 
-/// Emit cells for `node` within `e`. `attach` is a y edge that abuts a
-/// header above (no gap there).
 fn walk(
     node: &Node,
     e: Edges,
@@ -666,17 +605,14 @@ fn walk(
 }
 
 impl Tree {
-    /// Number of leaves.
     pub fn len(&self) -> usize {
         self.leaves().len()
     }
 
-    /// True if the tree has no leaves.
     pub fn is_empty(&self) -> bool {
         self.root.is_none()
     }
 
-    /// The node at a path of child indices (for inspection and tests).
     pub fn node(&self, path: &[usize]) -> Option<&Node> {
         self.root.as_ref()?.at(path)
     }

@@ -1,8 +1,3 @@
-//! Displays: one group per output with enabled, mode, scale, position and
-//! transform, edited as a draft; Apply tests then applies it through
-//! rot-wm's output management and asks for confirmation (reverting by
-//! itself), Save writes the running configuration into `wm.toml`.
-
 use toml::{Table, Value};
 
 use crate::backends::outputs::{Head, HeadCfg, Mode, Transform};
@@ -12,7 +7,6 @@ use crate::store::{self, Env, Layers, Target};
 
 pub const ID: &str = "displays";
 
-/// Seconds the confirmation dialog waits before the old settings return.
 pub const KEEP_SECONDS: u64 = 15;
 
 pub const SCALE_PRESETS: [f64; 5] = [1.0, 1.25, 1.5, 1.75, 2.0];
@@ -20,7 +14,6 @@ pub const SCALE_MIN: f64 = 0.25;
 pub const SCALE_MAX: f64 = 8.0;
 const POS_LIMIT: f64 = 32_768.0;
 
-/// The outputs as the compositor reports them and the edits on top.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DisplayState {
     pub heads: Vec<Head>,
@@ -33,9 +26,6 @@ impl DisplayState {
         DisplayState { heads, draft }
     }
 
-    /// The compositor reported new state: the draft follows it unless the
-    /// user is in the middle of editing (`keep_draft`), in which case only
-    /// heads that appeared or went are reconciled.
     pub fn update(&mut self, heads: Vec<Head>, keep_draft: bool) {
         if !keep_draft || !self.dirty() {
             *self = DisplayState::new(heads);
@@ -74,7 +64,6 @@ impl DisplayState {
             .ok_or_else(|| format!("{head} is no longer connected"))
     }
 
-    /// Apply one edit to the draft. Nothing outside the draft changes.
     pub fn edit(&mut self, op: &Op) -> Result<(), String> {
         match op {
             Op::OutEnabled { head, on } => self.draft_mut(head)?.enabled = *on,
@@ -107,7 +96,6 @@ impl DisplayState {
         Ok(())
     }
 
-    /// The whole draft is a configuration rot-wm can run.
     pub fn validate(&self) -> Result<(), String> {
         if !self.draft.iter().any(|d| d.enabled) {
             return Err("At least one display must stay enabled.".into());
@@ -122,7 +110,6 @@ impl DisplayState {
     }
 }
 
-/// Scale as rot-wm accepts it.
 pub fn check_scale(s: f64) -> Result<f64, String> {
     if s.is_finite() && (SCALE_MIN..=SCALE_MAX).contains(&s) {
         Ok(s)
@@ -139,12 +126,10 @@ pub fn check_position(v: f64) -> Result<i32, String> {
     }
 }
 
-/// Index of the preset equal to `s`, if any.
 pub fn preset_of(s: f64) -> Option<usize> {
     SCALE_PRESETS.iter().position(|p| (p - s).abs() < 1e-6)
 }
 
-/// Mode indices in display order: larger first, then faster.
 pub fn mode_order(modes: &[Mode]) -> Vec<usize> {
     let mut ix: Vec<(usize, &Mode)> = modes.iter().enumerate().collect();
     ix.sort_by_key(|(_, m)| {
@@ -156,41 +141,24 @@ pub fn mode_order(modes: &[Mode]) -> Vec<usize> {
     ix.into_iter().map(|(i, _)| i).collect()
 }
 
-// -- apply and revert -----------------------------------------------------
-
 #[derive(Clone, Debug, PartialEq)]
 enum Phase {
     Idle,
-    /// A test and apply are in flight; `previous` is what to return to.
-    Applying {
-        token: u64,
-        previous: Vec<HeadCfg>,
-    },
-    /// Applied; waiting for the user.
-    Confirming {
-        token: u64,
-        previous: Vec<HeadCfg>,
-    },
-    Reverting {
-        token: u64,
-    },
+
+    Applying { token: u64, previous: Vec<HeadCfg> },
+
+    Confirming { token: u64, previous: Vec<HeadCfg> },
+    Reverting { token: u64 },
 }
 
-/// What the UI does after an apply result.
 #[derive(Debug, PartialEq)]
 pub enum Applied {
-    /// Show "Keep these settings?" and start the countdown.
-    AskToKeep {
-        token: u64,
-    },
+    AskToKeep { token: u64 },
     Failed(String),
     Reverted,
     Stale,
 }
 
-/// The apply, confirm and automatic revert sequence. No clock inside:
-/// the UI starts a timer when told to ask and calls [`Reverter::expired`]
-/// when it fires.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Reverter {
     phase: Phase,
@@ -211,7 +179,6 @@ impl Reverter {
         self.phase != Phase::Idle
     }
 
-    /// Begin applying; `previous` is the running configuration.
     pub fn start(&mut self, previous: Vec<HeadCfg>) -> Option<u64> {
         if self.busy() {
             return None;
@@ -243,7 +210,6 @@ impl Reverter {
         }
     }
 
-    /// The user kept the settings. False when they were already reverted.
     pub fn keep(&mut self, token: u64) -> bool {
         match self.phase {
             Phase::Confirming { token: t, .. } if t == token => {
@@ -254,8 +220,6 @@ impl Reverter {
         }
     }
 
-    /// The timer ran out or the user declined: what to apply to go back,
-    /// with its token. `None` when nothing is waiting for confirmation.
     pub fn expired(&mut self, token: u64) -> Option<(u64, Vec<HeadCfg>)> {
         let Phase::Confirming { token: t, previous } = &self.phase else {
             return None;
@@ -270,8 +234,6 @@ impl Reverter {
         Some((rt, previous))
     }
 }
-
-// -- wm.toml ----------------------------------------------------------------
 
 fn output_entry(c: &HeadCfg) -> Table {
     let mut t = Table::new();
@@ -288,9 +250,6 @@ fn output_entry(c: &HeadCfg) -> Table {
     t
 }
 
-/// The `[[output]]` list after saving `cfgs`: existing entries keep their
-/// other keys (vrr) and order, outputs not listed there are appended, and
-/// disabled outputs are not written (wm.toml has no way to say so).
 pub fn merge_outputs(existing: &[Value], cfgs: &[HeadCfg]) -> Vec<Value> {
     let mut out: Vec<Value> = existing.to_vec();
     for c in cfgs.iter().filter(|c| c.enabled) {
@@ -310,8 +269,6 @@ pub fn merge_outputs(existing: &[Value], cfgs: &[HeadCfg]) -> Vec<Value> {
     out
 }
 
-/// Write the running configuration into the user's `wm.toml`, validated.
-/// Returns whether the file changed.
 pub fn save(env: &Env, running: &[HeadCfg]) -> Result<bool, String> {
     let layers = Layers::load(env, Target::Wm)?;
     let existing = match layers.effective("output") {
@@ -321,8 +278,6 @@ pub fn save(env: &Env, running: &[HeadCfg]) -> Result<bool, String> {
     let merged = merge_outputs(&existing, running);
     store::write(env, Target::Wm, "output", &Value::Array(merged))
 }
-
-// -- the page -----------------------------------------------------------------
 
 fn id(head: &str, what: &str) -> String {
     format!("displays.{head}.{what}")
@@ -560,4 +515,3 @@ fn groups(st: &DisplayState, busy: bool) -> Vec<Group> {
     ));
     groups
 }
-

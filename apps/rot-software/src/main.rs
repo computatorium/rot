@@ -1,14 +1,3 @@
-//! Rot Software: install, remove and update packages.
-//!
-//! pacman stays authoritative: queries and previews run unprivileged,
-//! every change shows its exact preview first and then runs through
-//! pkexec (polkit) as one pacman transaction. Updates are always a full
-//! `-Syu`; AUR packages go through paru in a terminal for PKGBUILD review.
-
-// ROT-GAP(software-flatpak): no Flatpak views; pacman and AUR only.
-// ROT-GAP(software-aur-search): AUR packages are reachable through catalog
-// groups only, not by search.
-// ROT-GAP(software-ratings): no screenshots, ratings or AppStream data.
 mod app;
 mod config;
 mod model;

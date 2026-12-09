@@ -1,7 +1,3 @@
-//! What the Processes table shows: the order of the rows (flat or by
-//! parent), their cells, and the in-place update that touches only the
-//! rows whose values changed.
-
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
@@ -9,14 +5,12 @@ use crate::proc::{self, Forest, Proc, build_forest, matches_filter};
 use rot_core::fmt::kib;
 use rot_ui::{Cell, SortDir, TableModel, Tone, TreeCells, TreeData, TreeNode};
 
-/// Rows of the table, in display order.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Order {
     Flat(Vec<u32>),
     Tree(Forest),
 }
 
-/// Filter, sort and (when `tree` and no filter) arrange by parent.
 pub fn order(procs: &[Proc], needle_lower: &str, sort: (usize, SortDir), tree: bool) -> Order {
     let cmp = |a: &Proc, b: &Proc| {
         let o = proc::compare(sort.0, a, b);
@@ -37,9 +31,6 @@ pub fn order(procs: &[Proc], needle_lower: &str, sort: (usize, SortDir), tree: b
     Order::Flat(v.into_iter().map(|p| p.pid).collect())
 }
 
-/// `(pid, parent in the view)` for every row in display order including
-/// the children of collapsed nodes: equal shapes mean the same rows in
-/// the same places.
 pub fn shape(o: &Order) -> Vec<(u32, u32)> {
     match o {
         Order::Flat(v) => v.iter().map(|p| (*p, 0)).collect(),
@@ -57,7 +48,6 @@ pub fn shape(o: &Order) -> Vec<(u32, u32)> {
     }
 }
 
-/// The cell text of the Processes table.
 #[derive(Default)]
 pub struct ProcCells {
     pub map: HashMap<u64, Proc>,
@@ -88,8 +78,6 @@ impl TreeCells for ProcCells {
 
 pub type Data = TreeData<ProcCells>;
 
-/// Remember which branches the user collapsed (everything else is
-/// expanded, new branches included).
 pub fn learn_collapsed(td: &Data, collapsed: &mut HashSet<u64>) {
     for row in 0..td.len() {
         if let Some(open) = td.expanded(row) {
@@ -103,7 +91,6 @@ pub fn learn_collapsed(td: &Data, collapsed: &mut HashSet<u64>) {
     }
 }
 
-/// Replace the hierarchy and the data.
 pub fn fill(td: &mut Data, o: &Order, collapsed: &HashSet<u64>, map: HashMap<u64, Proc>) {
     td.cells_mut().map = map;
     match o {
@@ -142,8 +129,6 @@ pub fn fill(td: &mut Data, o: &Order, collapsed: &HashSet<u64>, map: HashMap<u64
     }
 }
 
-/// Visible rows whose values differ between the data now in the table and
-/// `new`, as ranges.
 pub fn changed_rows(td: &Data, new: &HashMap<u64, Proc>) -> Vec<Range<usize>> {
     let old = &td.cells().map;
     let mut out: Vec<Range<usize>> = Vec::new();
@@ -158,4 +143,3 @@ pub fn changed_rows(td: &Data, new: &HashMap<u64, Proc>) -> Vec<Range<usize>> {
     }
     out
 }
-

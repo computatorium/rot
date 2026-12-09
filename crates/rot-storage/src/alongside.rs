@@ -1,10 +1,3 @@
-//! Where Rot can go next to the systems already on a disk: free space, or
-//! space taken from the end of an unmounted, healthy NTFS or ext4 partition.
-//! Pure: reads only the snapshot.
-//!
-//! Rot's own boot partition (XBOOTLDR, 1 GiB) and root partition are created;
-//! the existing EFI system partition is shared and never formatted.
-
 use crate::discover::{Firmware, Snapshot};
 use crate::inspect::{EspInfo, FsState, ShrinkFs, system_partition};
 use crate::lsblk::{self, BlockDev, Disk, FreeRegion, gpt};
@@ -16,13 +9,13 @@ use rot_core::fmt;
 
 pub const MIN_ROOT: u64 = 16 * GIB;
 pub const RECOMMENDED_ROOT: u64 = 40 * GIB;
-/// Rot's XBOOTLDR partition when it shares another system's ESP.
+
 pub const BOOT_SIZE: u64 = GIB;
 pub const MIN_TOTAL: u64 = BOOT_SIZE + MIN_ROOT;
 pub const RECOMMENDED_TOTAL: u64 = BOOT_SIZE + RECOMMENDED_ROOT;
-/// systemd-boot, loader.conf and a few small entries go on a shared ESP.
+
 pub const ESP_FREE_NEEDED: u64 = 4 * MIB;
-/// Room a shrunk system keeps beyond its file system's minimum: the larger of these.
+
 pub const KEEP_MARGIN: u64 = 10 * GIB;
 pub const KEEP_MARGIN_PERCENT: u64 = 10;
 
@@ -32,27 +25,26 @@ pub struct Shrink {
     pub partuuid: String,
     pub partn: u32,
     pub fs: ShrinkFs,
-    /// Logical sectors, inclusive.
+
     pub start: u64,
     pub end: u64,
     pub size: u64,
     pub fs_min: u64,
-    /// The smallest size the partition may be given.
+
     pub min_keep: u64,
     pub label: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Space {
-    /// How a request selects this space.
     pub target: AlongsideTarget,
     pub disk_id: String,
     pub disk: String,
     pub esp: String,
     pub esp_partuuid: String,
-    /// The first sector Rot may use when it takes all it can.
+
     pub start: u64,
-    /// The last sector Rot may use.
+
     pub end: u64,
     pub log_sec: u64,
     pub shrink: Option<Shrink>,
@@ -73,7 +65,6 @@ pub struct Spaces {
     pub unusable: Vec<Unusable>,
 }
 
-/// Rot's two partitions for a chosen size, and the shrunk partition's new last sector.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Layout {
     pub boot: (u64, u64),
@@ -94,7 +85,6 @@ impl Space {
         self.shrink.is_some()
     }
 
-    /// Partitions for `size` bytes (a multiple of 1 MiB between MIN_TOTAL and max).
     pub fn layout(&self, size: u64) -> Option<Layout> {
         if size < MIN_TOTAL || size > self.max || !size.is_multiple_of(MIB) {
             return None;
@@ -121,7 +111,6 @@ impl Space {
         })
     }
 
-    /// Size the shrunk partition keeps for a chosen Rot size.
     pub fn kept(&self, size: u64) -> Option<u64> {
         let s = self.shrink.as_ref()?;
         let l = self.layout(size)?;
@@ -132,7 +121,6 @@ impl Space {
     }
 }
 
-/// Whether a disk can take Rot next to what is on it at all.
 pub fn check_disk(snap: &Snapshot, disk: &Disk) -> Result<(), Refusal> {
     if snap.firmware != Firmware::Uefi {
         return Err(Refusal::Firmware(
@@ -174,7 +162,6 @@ pub fn check_disk(snap: &Snapshot, disk: &Disk) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// The ESP Rot shares on this disk, checked for use.
 pub fn disk_esp<'a>(
     snap: &Snapshot,
     disk: &'a Disk,
@@ -236,7 +223,6 @@ pub fn disk_esp<'a>(
     Ok(esp)
 }
 
-/// Why an inspected ESP cannot be shared.
 pub fn esp_problem(device: &str, info: Option<&Result<EspInfo, String>>) -> Result<(), Refusal> {
     let err = |detail: String| {
         Err(Refusal::Esp {
@@ -287,7 +273,6 @@ fn gap_space(snap_disk: &Disk, esp: &BlockDev, r: FreeRegion) -> Option<Space> {
     })
 }
 
-/// The space after `p` that Rot can take: its own end plus any free region right after it.
 pub fn shrink_space(
     disk: &Disk,
     esp: &BlockDev,
@@ -376,7 +361,6 @@ pub fn shrink_space(
     Ok(space)
 }
 
-/// A partition offered for shrinking, with every hazard checked.
 pub fn shrink_candidate(
     snap: &Snapshot,
     disk: &Disk,
@@ -420,7 +404,6 @@ pub fn shrink_candidate(
     }
 }
 
-/// The space a request names on a disk.
 pub fn space_for(
     snap: &Snapshot,
     disk: &Disk,
@@ -451,7 +434,6 @@ pub fn space_for(
     }
 }
 
-/// Every place Rot could go next to existing systems, and why others cannot be used.
 pub fn spaces(snap: &Snapshot) -> Spaces {
     let mut out = Spaces::default();
     for disk in &snap.storage.disks {
@@ -491,13 +473,10 @@ pub fn spaces(snap: &Snapshot) -> Spaces {
     out
 }
 
-/// Partitions worth explaining when they cannot be used (BitLocker, LUKS, ...).
 fn is_hazard(p: &BlockDev) -> bool {
     p.fstype.as_deref() == Some("BitLocker") || safety::member_kind(p.fstype.as_deref()).is_some()
 }
 
-/// The space Rot suggests: plenty of free space first, then the partition that
-/// can give the most, then any free space that is large enough.
 pub fn suggest(spaces: &[Space]) -> Option<(&Space, &'static str)> {
     let gaps = || spaces.iter().filter(|s| !s.shrinks());
     if let Some(g) = gaps()
@@ -513,4 +492,3 @@ pub fn suggest(spaces: &[Space]) -> Option<(&Space, &'static str)> {
         .max_by_key(|s| s.max)
         .map(|g| (g, "the largest free space; nothing else changes"))
 }
-

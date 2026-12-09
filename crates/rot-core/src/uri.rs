@@ -1,23 +1,15 @@
-//! `file://` URIs and percent-encoding: the one implementation every
-//! Rot component uses (desktop entries, drag and drop, the clipboard, the
-//! trash, opening links).
-
 use std::ffi::OsString;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
-/// `file://` URI of an absolute path (RFC 3986: unreserved characters and
-/// `/` stay, the rest is percent-encoded byte by byte).
 pub fn file_uri(p: &Path) -> String {
     format!("file://{}", percent_encode_bytes(p.as_os_str().as_bytes()))
 }
 
-/// Encode a path for a `file://` URI.
 pub fn percent_encode(p: &str) -> String {
     percent_encode_bytes(p.as_bytes())
 }
 
-/// Byte-wise [`percent_encode`]: a path that is not UTF-8 survives.
 pub fn percent_encode_bytes(p: &[u8]) -> String {
     let mut out = String::with_capacity(p.len());
     for &b in p {
@@ -30,8 +22,6 @@ pub fn percent_encode_bytes(p: &[u8]) -> String {
     out
 }
 
-/// Decode `%XX` escapes to the bytes they stand for (malformed escapes stay
-/// as they are).
 pub fn percent_decode_bytes(s: &str) -> Vec<u8> {
     let mut rest = s.as_bytes();
     let mut out = Vec::with_capacity(rest.len());
@@ -51,13 +41,10 @@ pub fn percent_decode_bytes(s: &str) -> Vec<u8> {
     out
 }
 
-/// The path a `file://` URI's escaped part names (bytes, not necessarily UTF-8).
 pub fn percent_decode_path(s: &str) -> PathBuf {
     PathBuf::from(OsString::from_vec(percent_decode_bytes(s)))
 }
 
-/// The scheme of `uri` in lower case (`https`, `mailto`, `file`), if it has
-/// one (RFC 3986: a letter, then letters, digits, `+`, `-`, `.`).
 pub fn scheme(uri: &str) -> Option<String> {
     let (s, _) = uri.split_once(':')?;
     let mut c = s.chars();
@@ -65,9 +52,6 @@ pub fn scheme(uri: &str) -> Option<String> {
         .then(|| s.to_ascii_lowercase())
 }
 
-/// The local path a `file:` URI names: `file:///a%20b`, `file://localhost/a`
-/// and `file:/a` do; a URI for another host or without an absolute path
-/// does not.
 pub fn file_uri_path(uri: &str) -> Option<PathBuf> {
     if scheme(uri)? != "file" {
         return None;
@@ -87,8 +71,6 @@ pub fn file_uri_path(uri: &str) -> Option<PathBuf> {
     path.starts_with('/').then(|| percent_decode_path(path))
 }
 
-/// The local files of a `text/uri-list` (RFC 2483: one URI per line, `#`
-/// comments, CRLF); other schemes and remote hosts are skipped.
 pub fn uri_list_paths(bytes: &[u8]) -> Vec<PathBuf> {
     String::from_utf8_lossy(bytes)
         .lines()
@@ -97,4 +79,3 @@ pub fn uri_list_paths(bytes: &[u8]) -> Vec<PathBuf> {
         .filter_map(file_uri_path)
         .collect()
 }
-

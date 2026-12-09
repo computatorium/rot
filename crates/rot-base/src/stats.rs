@@ -1,45 +1,31 @@
-//! Thread-local counters for budgets and tests.
-//!
-//! Always compiled in: a [`count`] is one non-atomic add on a thread-local,
-//! so hot paths (shaping, measuring, painting) can count unconditionally.
-//! Counters are per thread because every Rot UI runs on one thread; tests
-//! on separate threads therefore never see each other's counts.
-//!
-//! The set of counters is closed ([`Stat`]), so there is nothing to look up
-//! by name at run time and nothing to allocate.
-
 use std::cell::Cell;
 
-/// One named counter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Stat {
-    /// A text run was shaped.
     Shape,
-    /// A leaf widget was measured.
+
     Measure,
-    /// A node was laid out (not answered from the constraint cache).
+
     LayoutNode,
-    /// A node was painted.
+
     NodePaint,
-    /// The event loop woke up.
+
     Wakeups,
-    /// A top-level UI call found the shared environment already borrowed.
+
     EnvReentry,
-    /// A `TextSystem` was created.
+
     TextSystems,
-    /// Microseconds from an input event to the commit it caused (summed).
+
     InputToCommitUs,
-    /// An image was resampled to a new size (one per image and size, then
-    /// cached).
+
     ImageScale,
-    /// Microseconds spent in layout (summed).
+
     LayoutUs,
-    /// Microseconds spent in paint (summed).
+
     PaintUs,
 }
 
 impl Stat {
-    /// Every counter, in declaration order.
     pub const ALL: [Stat; 11] = [
         Stat::Shape,
         Stat::Measure,
@@ -54,7 +40,6 @@ impl Stat {
         Stat::PaintUs,
     ];
 
-    /// The counter's name as printed in reports.
     pub const fn name(self) -> &'static str {
         match self {
             Stat::Shape => "shape",
@@ -82,12 +67,10 @@ thread_local! {
     static COUNTERS: [Cell<u64>; N] = const { [const { Cell::new(0) }; N] };
 }
 
-/// Add one to `s` on this thread.
 pub fn count(s: Stat) {
     add(s, 1);
 }
 
-/// Add `n` to `s` on this thread (wrapping, so a counter never panics).
 pub fn add(s: Stat, n: u64) {
     COUNTERS.with(|c| {
         if let Some(cell) = c.get(s.index()) {
@@ -96,12 +79,10 @@ pub fn add(s: Stat, n: u64) {
     });
 }
 
-/// This thread's current value of `s`.
 pub fn get(s: Stat) -> u64 {
     COUNTERS.with(|c| c.get(s.index()).map_or(0, Cell::get))
 }
 
-/// A copy of every counter on this thread.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Snapshot {
     values: [u64; N],
@@ -112,8 +93,6 @@ impl Snapshot {
         self.values.get(s.index()).copied().unwrap_or(0)
     }
 
-    /// Counts since `earlier` (counters only grow, so this saturates at 0
-    /// only after a [`reset`] in between).
     pub fn since(&self, earlier: &Snapshot) -> Snapshot {
         let mut values = [0; N];
         for ((v, a), b) in values.iter_mut().zip(&self.values).zip(&earlier.values) {
@@ -122,7 +101,6 @@ impl Snapshot {
         Snapshot { values }
     }
 
-    /// `name=value` for every non-zero counter, space separated.
     pub fn report(&self) -> String {
         let mut out = String::new();
         for s in Stat::ALL {
@@ -138,7 +116,6 @@ impl Snapshot {
     }
 }
 
-/// Copy every counter of this thread.
 pub fn snapshot() -> Snapshot {
     let mut values = [0; N];
     COUNTERS.with(|c| {
@@ -149,8 +126,6 @@ pub fn snapshot() -> Snapshot {
     Snapshot { values }
 }
 
-/// Zero every counter of this thread.
 pub fn reset() {
     COUNTERS.with(|c| c.iter().for_each(|cell| cell.set(0)));
 }
-

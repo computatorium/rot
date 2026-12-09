@@ -1,22 +1,3 @@
-//! Dialogs: modal windows with a standard button row.
-//!
-//! A dialog is a separate `xdg_toplevel` (parent set to the app window,
-//! modal through `xdg-dialog-v1` where the compositor offers it; the toolkit
-//! also stops delivering input to the parent while a modal dialog is open,
-//! so the hint is a courtesy, not the mechanism). Its content is a small
-//! [`Ui`]: the body the app supplies plus the button row built here.
-//!
-//! Button row convention: secondary actions on the left, then Cancel and
-//! the primary action on the right (`[Secondary…] ·· [Cancel] [Primary]`).
-//! Enter triggers the primary button (unless a button or text field has
-//! focus and uses it itself), Esc and the window's close button trigger
-//! Cancel. The app opens a dialog with [`Ui::open_dialog`] (or
-//! [`Ui::open_dialog_tagged`] to get its own context back with the answer)
-//! and gets [`Event::DialogClosed`] with a [`DialogResult`]: the button and
-//! the values of every named field ([`DialogSpec::text_field`] and friends,
-//! or [`Ui::set_name`] on widgets of a custom body). Events of widgets in a
-//! custom body arrive as [`Event::Dialog`].
-
 use std::path::PathBuf;
 
 use crate::layout::{Align, Layout, Space};
@@ -24,21 +5,17 @@ use crate::ui::Ui;
 use crate::widget::{Container, Event, Id, Key, WidgetId};
 use crate::widgets::{Button, Checkbox, Label, TextInput};
 
-/// The value of a form widget ([`crate::Widget::form_value`]).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
     Text(String),
     Bool(bool),
-    /// Selected entry (combo box, radio group).
+
     Index(Option<usize>),
     Number(f64),
-    /// Chosen files or folders (the file dialog).
+
     Paths(Vec<PathBuf>),
 }
 
-/// How a dialog ended: the button (`None` if closed without one) and the
-/// values of its named fields. Text values are overwritten when the result
-/// is dropped (passwords); take them with [`DialogResult::take_text`].
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DialogResult {
     pub button: Option<u32>,
@@ -52,7 +29,7 @@ impl DialogResult {
             values: Vec::new(),
         }
     }
-    /// Ended with button `id`.
+
     pub fn is(&self, id: u32) -> bool {
         self.button == Some(id)
     }
@@ -65,7 +42,7 @@ impl DialogResult {
             _ => None,
         }
     }
-    /// Move a text value out (secrets: the caller wipes it after use).
+
     pub fn take_text(&mut self, key: &str) -> Option<String> {
         self.values.iter_mut().find_map(|(k, v)| match v {
             Value::Text(t) if k == key => Some(std::mem::take(t)),
@@ -90,8 +67,7 @@ impl DialogResult {
             _ => None,
         }
     }
-    /// The files or folders a file dialog ended with (empty when it was
-    /// cancelled).
+
     pub fn paths(&self) -> Vec<PathBuf> {
         match self.get(PATHS_KEY) {
             Some(Value::Paths(p)) => p.clone(),
@@ -100,36 +76,25 @@ impl DialogResult {
     }
 }
 
-/// The key of a file dialog's [`Value::Paths`] in its result.
 pub const PATHS_KEY: &str = "paths";
 
-/// What a dialog's logic did with an event ([`DialogLogic::event`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LogicOut {
-    /// Not the logic's: the standard handling (buttons, Enter, Esc).
     Pass,
-    /// Taken; nothing else happens.
+
     Handled,
-    /// Act as if the primary button was pressed (Enter on a file).
+
     Accept,
 }
 
-/// What a dialog's logic decided when a button other than Cancel was pressed
-/// ([`DialogLogic::finish`]).
 #[derive(Debug, PartialEq)]
 pub enum Finish {
-    /// Close with these values (in addition to the named fields').
     Close(Vec<(String, Value)>),
-    /// Keep the dialog open (it asked a question or showed a problem).
+
     Stay,
 }
 
-/// The behaviour of a dialog whose body is more than a form: it builds the
-/// body, sees every event of the dialog's Ui before the standard handling,
-/// and decides whether the primary button may close it.
 pub trait DialogLogic: 'static {
-    /// Fill `body`; `primary` is the primary button (to enable, disable or
-    /// relabel it).
     fn build(&mut self, ui: &mut Ui, body: WidgetId, primary: Option<Id<Button>>);
     fn event(&mut self, ui: &mut Ui, e: &Event) -> LogicOut;
     fn finish(&mut self, ui: &mut Ui, button: u32) -> Finish;
@@ -145,7 +110,6 @@ impl Drop for DialogResult {
     }
 }
 
-/// A field of a form dialog (see [`DialogSpec::text_field`]).
 enum FormField {
     Text {
         key: String,
@@ -161,24 +125,20 @@ enum FormField {
     },
 }
 
-/// Identifies one open dialog (returned by [`Ui::open_dialog`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct DialogId(pub(crate) u32);
 
-/// What a button means; decides its place in the row and the keys.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ButtonRole {
-    /// Right-most; Enter.
     Primary,
-    /// Left of the primary; Esc and the close button.
+
     Cancel,
-    /// Left side of the row.
+
     Secondary,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DialogButton {
-    /// Returned in [`Event::DialogClosed`].
     pub id: u32,
     pub label: String,
     pub role: ButtonRole,
@@ -194,20 +154,14 @@ impl DialogButton {
     }
 }
 
-// ROT-GAP(ui-dialogs): no colour/font pickers (`FileDialog` is built).
-/// Fills the body container of a dialog.
 pub type BodyBuilder = Box<dyn FnOnce(&mut Ui, WidgetId)>;
 
 pub enum DialogBody {
-    /// Wrapped plain text.
     Text(String),
-    /// App-built widgets under the given container; focus set here wins
-    /// over the default (the primary button).
+
     Custom(BodyBuilder),
 }
 
-/// A dialog's width as a design token: [`Metrics::dialog_narrow`] for a
-/// prompt, `dialog_normal` for a form, `dialog_wide` for a list or table.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DialogWidth {
     Narrow,
@@ -217,7 +171,6 @@ pub enum DialogWidth {
 }
 
 impl DialogWidth {
-    /// The logical width of this token under `metrics`.
     pub fn resolve(self, metrics: &crate::theme::Metrics) -> f32 {
         match self {
             DialogWidth::Narrow => metrics.dialog_narrow,
@@ -233,10 +186,9 @@ pub struct DialogSpec {
     fields: Vec<FormField>,
     logic: Option<Box<dyn DialogLogic>>,
     pub buttons: Vec<DialogButton>,
-    /// Width token; the height follows the content
-    /// ([`DialogSpec::width_in`]).
+
     pub width: DialogWidth,
-    /// Block the parent while open (xdg-dialog modal hint + input gate).
+
     pub modal: bool,
 }
 
@@ -252,7 +204,7 @@ impl DialogSpec {
             modal: true,
         }
     }
-    /// A dialog driven by `logic` (its body is built by the logic).
+
     pub fn with_logic(title: impl Into<String>, logic: Box<dyn DialogLogic>) -> DialogSpec {
         let mut s = DialogSpec::new(title, DialogBody::Custom(Box::new(|_, _| {})));
         s.logic = Some(logic);
@@ -266,7 +218,7 @@ impl DialogSpec {
         self.width = w;
         self
     }
-    /// The width this dialog opens at under `metrics`.
+
     pub fn width_in(&self, metrics: &crate::theme::Metrics) -> f32 {
         self.width.resolve(metrics)
     }
@@ -274,8 +226,7 @@ impl DialogSpec {
         self.modal = modal;
         self
     }
-    /// A labelled text field under the body; its text is the value `key`
-    /// of the [`DialogResult`]. The first field gets the focus.
+
     pub fn text_field(
         mut self,
         key: impl Into<String>,
@@ -291,8 +242,7 @@ impl DialogSpec {
         });
         self
     }
-    /// [`DialogSpec::text_field`] with this byte range of the text selected
-    /// (a file name without its extension).
+
     pub fn text_field_selected(
         mut self,
         key: impl Into<String>,
@@ -309,7 +259,7 @@ impl DialogSpec {
         });
         self
     }
-    /// A masked field (see [`TextInput::password`]).
+
     pub fn password_field(
         mut self,
         key: impl Into<String>,
@@ -339,13 +289,9 @@ impl DialogSpec {
     }
 }
 
-/// Button ids used by [`MessageDialog`].
 pub const MESSAGE_CONFIRM: u32 = 1;
 pub const MESSAGE_CANCEL: u32 = 0;
 
-/// A confirmation that names exactly what changes: a summary sentence, one
-/// line per change, and a primary button labelled with the action itself
-/// ("Delete 3 files", never "OK").
 pub struct MessageDialog {
     title: String,
     summary: String,
@@ -368,7 +314,7 @@ impl MessageDialog {
             cancel: "Cancel".into(),
         }
     }
-    /// One concrete effect ("Delete /home/me/old.iso (4.2 GiB)").
+
     pub fn change(mut self, line: impl Into<String>) -> MessageDialog {
         self.changes.push(line.into());
         self
@@ -377,7 +323,7 @@ impl MessageDialog {
         self.cancel = l.into();
         self
     }
-    /// Result ids: [`MESSAGE_CONFIRM`] or [`MESSAGE_CANCEL`].
+
     pub fn spec(self) -> DialogSpec {
         let (summary, changes) = (self.summary, self.changes);
         let body: BodyBuilder = Box::new(move |ui, body| {
@@ -404,24 +350,19 @@ impl MessageDialog {
     }
 }
 
-/// What the platform layer does after feeding a dialog's event through
-/// [`DialogState::event`].
 #[derive(Debug, PartialEq)]
 pub enum DialogOut {
-    /// Close the dialog: the button that ended it and the field values.
     Close(DialogResult),
-    /// Pass an event of the custom body on to the app.
+
     Forward(Event),
 }
 
-/// Behaviour of one open dialog's Ui.
 pub struct DialogState {
     buttons: Vec<(Id<Button>, DialogButton)>,
     logic: Option<Box<dyn DialogLogic>>,
 }
 
 impl DialogState {
-    /// Populate `ui` (a fresh Ui) with body and button row.
     pub fn build(spec: DialogSpec, ui: &mut Ui) -> DialogState {
         let root = ui.root();
         ui.set_layout(
@@ -509,8 +450,6 @@ impl DialogState {
         DialogState { buttons, logic }
     }
 
-    /// The button with this id (tests of dialogs with logic).
-
     fn id_of(&self, role: ButtonRole) -> Option<u32> {
         self.buttons
             .iter()
@@ -518,8 +457,6 @@ impl DialogState {
             .map(|(_, b)| b.id)
     }
 
-    /// The dialog closing with `button`: the field values (none on Cancel)
-    /// plus what the logic adds, unless the logic keeps it open.
     fn close(&mut self, ui: &mut Ui, button: Option<u32>) -> Option<DialogOut> {
         let cancel = button.is_some() && button == self.id_of(ButtonRole::Cancel);
         let mut values = if cancel { Vec::new() } else { ui.form_values() };
@@ -532,8 +469,6 @@ impl DialogState {
         Some(DialogOut::Close(DialogResult { button, values }))
     }
 
-    /// Translate one event of the dialog's Ui (`ui`: to read the fields and
-    /// for the logic to change).
     pub fn event(&mut self, ui: &mut Ui, e: Event) -> Option<DialogOut> {
         if let Some(l) = self.logic.as_mut() {
             match l.event(ui, &e) {
@@ -570,4 +505,3 @@ impl DialogState {
         }
     }
 }
-

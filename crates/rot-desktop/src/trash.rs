@@ -1,14 +1,3 @@
-//! The freedesktop.org Trash specification: `files/` and `info/` under
-//! `$XDG_DATA_HOME/Trash`, or on other filesystems `$topdir/.Trash/$uid`
-//! (when the administrator made `.Trash` a sticky, non-link directory) or
-//! `$topdir/.Trash-$uid`. Paths in a `.trashinfo` are percent-encoded and,
-//! for a trash at a top directory, relative to it.
-//!
-//! This module only knows the layout and the file format; moving files is
-//! the caller's (Explorer's `ops`). Shared by every application that trashes
-//! files (Explorer, Image, Calculate, Fonts). The `directorysizes` cache of
-//! the specification is not written.
-
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -17,8 +6,6 @@ use std::path::{Path, PathBuf};
 
 use rot_core::uri::{percent_decode_path, percent_encode_bytes};
 
-/// A trash directory and the top directory its paths are relative to
-/// (`None` for the home trash: absolute paths).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TrashDir {
     pub root: PathBuf,
@@ -49,7 +36,6 @@ fn make_private_dir(p: &Path) -> io::Result<()> {
     }
 }
 
-/// Create `files/` and `info/` (and the trash directory) if needed.
 pub fn ensure(t: &TrashDir) -> io::Result<()> {
     if let Some(parent) = t.root.parent() {
         std::fs::create_dir_all(parent)?;
@@ -59,8 +45,6 @@ pub fn ensure(t: &TrashDir) -> io::Result<()> {
     make_private_dir(&t.info())
 }
 
-/// The mount's top directory for `path`: the highest ancestor on the same
-/// device.
 pub fn topdir_of(path: &Path) -> io::Result<PathBuf> {
     let dev = std::fs::symlink_metadata(path)?.dev();
     let parent = path.parent().unwrap_or(Path::new("/"));
@@ -74,7 +58,6 @@ pub fn topdir_of(path: &Path) -> io::Result<PathBuf> {
     Ok(top)
 }
 
-/// `$topdir/.Trash/$uid` if `.Trash` qualifies, else `$topdir/.Trash-$uid`.
 pub fn topdir_trash(topdir: &Path, uid: u32) -> TrashDir {
     let shared = topdir.join(".Trash");
     let usable = rot_sys::fsutil::is_sticky_dir(&shared);
@@ -89,10 +72,6 @@ pub fn topdir_trash(topdir: &Path, uid: u32) -> TrashDir {
     }
 }
 
-/// Where `path` goes: the home trash when it is on the home trash's
-/// filesystem, else the trash at its top directory. The directory is
-/// created. `Err` when no trash can be made there (read-only medium…): the
-/// caller falls back to the home trash with a copy.
 pub fn trash_for(path: &Path, home: &TrashDir, uid: u32) -> io::Result<TrashDir> {
     ensure(home)?;
     let dev = std::fs::symlink_metadata(path)?.dev();
@@ -104,7 +83,6 @@ pub fn trash_for(path: &Path, home: &TrashDir, uid: u32) -> io::Result<TrashDir>
     Ok(t)
 }
 
-/// Every trash that exists: home plus those at the given mount points.
 pub fn roots(home: &TrashDir, mounts: &[PathBuf], uid: u32) -> Vec<TrashDir> {
     let mut out = vec![home.clone()];
     for m in mounts {
@@ -116,8 +94,6 @@ pub fn roots(home: &TrashDir, mounts: &[PathBuf], uid: u32) -> Vec<TrashDir> {
     out
 }
 
-// ── .trashinfo ──────────────────────────────────────────────────────────
-
 pub fn encode_info(path_value: &Path, deletion_date: &str) -> String {
     format!(
         "[Trash Info]\nPath={}\nDeletionDate={deletion_date}\n",
@@ -125,8 +101,6 @@ pub fn encode_info(path_value: &Path, deletion_date: &str) -> String {
     )
 }
 
-/// `(Path, DeletionDate)` of a `.trashinfo`, `Path` decoded and not yet
-/// made absolute.
 pub fn parse_info(text: &str) -> Option<(PathBuf, String)> {
     let mut in_group = false;
     let (mut path, mut date) = (None, String::new());
@@ -143,7 +117,6 @@ pub fn parse_info(text: &str) -> Option<(PathBuf, String)> {
     path.map(|p| (p, date))
 }
 
-/// The original location recorded in `.trashinfo` text.
 pub fn original_of(t: &TrashDir, info_text: &str) -> Option<(PathBuf, String)> {
     let (p, date) = parse_info(info_text)?;
     let abs = match (&t.topdir, p.is_absolute()) {
@@ -154,15 +127,12 @@ pub fn original_of(t: &TrashDir, info_text: &str) -> Option<(PathBuf, String)> {
     Some((abs, date))
 }
 
-/// A claimed name in a trash: the `.trashinfo` exists (created
-/// exclusively), the file goes to `file`.
 #[derive(Debug)]
 pub struct Reservation {
     pub file: PathBuf,
     pub info: PathBuf,
 }
 
-/// `report.pdf`, `report.2.pdf`, `report.3.pdf`…
 pub fn candidate(base: &OsStr, n: u32) -> OsString {
     if n <= 1 {
         return base.to_os_string();
@@ -178,7 +148,6 @@ pub fn candidate(base: &OsStr, n: u32) -> OsString {
     OsString::from_vec(out)
 }
 
-/// Claim a free name for `original` in `t` and write its `.trashinfo`.
 pub fn reserve(t: &TrashDir, original: &Path, now_iso: &str) -> io::Result<Reservation> {
     let base = original
         .file_name()
@@ -217,23 +186,19 @@ pub fn reserve(t: &TrashDir, original: &Path, now_iso: &str) -> io::Result<Reser
     Err(io::Error::other("no free name in the trash"))
 }
 
-/// One trashed file as the trash directories record it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
-    /// The name it had before it was trashed.
     pub name: String,
-    /// Where the data is now (`files/<stored name>`).
+
     pub file: PathBuf,
-    /// Where it was before it was trashed.
+
     pub original: PathBuf,
-    /// `DeletionDate` as written in the `.trashinfo`.
+
     pub deleted: String,
-    /// The `.trashinfo` file.
+
     pub info: PathBuf,
 }
 
-/// The entries of the given trashes (unordered); records without a usable
-/// `.trashinfo` or without their data file are skipped.
 pub fn entries(dirs: &[TrashDir]) -> Vec<Entry> {
     let mut out = Vec::new();
     for t in dirs {
@@ -275,10 +240,6 @@ pub fn entries(dirs: &[TrashDir]) -> Vec<Entry> {
     out
 }
 
-/// Move `path` into the trash that fits it (the home trash on its
-/// filesystem, else the trash at its top directory) and record where it
-/// came from. `now_iso` is `YYYY-MM-DDThh:mm:ss`, local time. A rename
-/// that crosses filesystems is an error: the caller decides about copying.
 pub fn trash_path(path: &Path, home: &TrashDir, uid: u32, now_iso: &str) -> io::Result<Entry> {
     let abs = std::fs::canonicalize(path.parent().unwrap_or(Path::new("/")))?.join(
         path.file_name()
@@ -304,4 +265,3 @@ pub fn trash_path(path: &Path, home: &TrashDir, uid: u32, now_iso: &str) -> io::
         info: r.info,
     })
 }
-

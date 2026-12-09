@@ -1,14 +1,9 @@
-//! Sound: output and input devices (choose the default, volume, mute) and
-//! the volume of every application stream. State comes from `pw-dump` and
-//! `wpctl`, live through `pactl subscribe` (see backends/audio.rs).
-
 use crate::backends::audio::{AudioState, Device};
 use crate::live::{Feed, Op};
 use crate::model::{Group, Item, Kind, Page};
 
 pub const ID: &str = "sound";
 
-/// Highest volume the sliders offer (`wpctl` is limited to 150 % too).
 pub const MAX_PERCENT: f64 = 150.0;
 
 fn level(id: String, label: &str, percent: u16, op: Op) -> Item {
@@ -170,4 +165,3 @@ pub fn page(feed: &Feed<AudioState>) -> Page {
         groups,
     }
 }
-

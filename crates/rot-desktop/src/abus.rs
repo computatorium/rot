@@ -1,17 +1,3 @@
-//! Async D-Bus plumbing for a program with several D-Bus backends: one
-//! connection per bus, no thread per connection.
-//!
-//! A zbus connection normally runs its own executor thread. Here the
-//! connections are built with `internal_executor(false)` and their
-//! executors are run by the caller's thread inside [`supervise_bus`], so a
-//! whole program's D-Bus work (any number of services on a bus, plus
-//! anything it spawns on `conn.executor()`) costs the one thread that
-//! calls `async_io::block_on`.
-//!
-//! The recovery semantics: capped
-//! exponential [`Backoff`], one log line per state change, services waited
-//! for through `NameOwnerChanged`.
-
 use std::future::Future;
 use std::pin::Pin;
 use std::time::{Duration, Instant};
@@ -25,13 +11,10 @@ use rot_sys::process::Cmd;
 
 use crate::backend::{Backoff, Reporter};
 
-/// Sleep without a thread (the async-io reactor wakes the task).
 pub async fn sleep(d: Duration) {
     async_io::Timer::after(d).await;
 }
 
-/// A connection to the system or session bus with no executor thread: its
-/// executor runs only while somebody awaits `conn.executor().run(..)`.
 pub async fn connect(
     system: bool,
     setup: impl FnOnce(Builder<'static>) -> zbus::Result<Builder<'static>>,
@@ -44,15 +27,8 @@ pub async fn connect(
     setup(b.internal_executor(false))?.build().await
 }
 
-/// How long a connection must have lived for the next failure to start
-/// again from the shortest backoff delay.
 const STABLE: Duration = Duration::from_secs(3);
 
-/// Keep one connection to a bus alive. `setup` prepares each new
-/// connection (objects to serve); `on_conn` is told about every
-/// connection and every loss (`false`: nobody listens, stop); `body` runs
-/// the services on a connection, with the connection's executor driven
-/// meanwhile, and returns `Err` when the connection is gone (`Ok`: stop).
 pub async fn supervise_bus<Fut>(
     program: &'static str,
     label: &'static str,
@@ -92,26 +68,21 @@ pub async fn supervise_bus<Fut>(
     }
 }
 
-/// Run the connection's executor (its message reader and everything
-/// spawned on it); never returns. Sleeps while there is nothing to run.
 pub async fn drive(conn: &Connection) -> Result<(), String> {
     loop {
         conn.executor().tick().await;
     }
 }
 
-/// What the watchers of a service tell its loop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ev {
-    /// A watched signal arrived.
     Changed,
-    /// The service gained or lost its owner on the bus.
+
     Owner(bool),
 }
 
 pub type EvStream<'a> = Pin<Box<dyn Stream<Item = Ev> + 'a>>;
 
-/// The current owner state of `name`, then every change of it.
 pub async fn owner_events<'a>(
     dbus: &'a zbus::fdo::DBusProxy<'a>,
     name: &'static str,
@@ -119,7 +90,7 @@ pub async fn owner_events<'a>(
     let it = dbus
         .receive_name_owner_changed_with_args(&[(0, name)])
         .await?;
-    // Subscribed first, so no change falls between the read and the stream.
+
     let owned = dbus
         .name_has_owner(zbus::names::BusName::try_from(name)?)
         .await?;
@@ -127,7 +98,6 @@ pub async fn owner_events<'a>(
     Ok((owned, Box::pin(s)))
 }
 
-/// Signals matching `rule`, as [`Ev::Changed`].
 pub async fn rule_events(
     conn: &Connection,
     rule: zbus::MatchRule<'static>,
@@ -136,12 +106,6 @@ pub async fn rule_events(
     Ok(Box::pin(s.map(|_| Ev::Changed)))
 }
 
-/// A D-Bus backend loop for one service on a shared connection: reads the
-/// state with `read` when the service is on the bus and whenever one of
-/// `rules` matches (a burst is one read), tells `send` about every change
-/// (`None`: the service is absent or unusable, hide the module; `send`
-/// returns false once nobody listens). Returns `Err` when the connection
-/// is gone.
 pub async fn watch<T: Clone + PartialEq>(
     conn: &Connection,
     rep: &mut Reporter,
@@ -189,14 +153,13 @@ pub async fn watch<T: Clone + PartialEq>(
             Some(ev) => apply(ev),
             None => return Err("D-Bus connection closed".into()),
         }
-        // A burst of signals (strength changes, scans) is one read.
+
         while let Some(Some(ev)) = future::poll_once(events.next()).await {
             apply(ev);
         }
     }
 }
 
-/// A proxy that reads every property from the bus (no cache).
 pub async fn uncached<'a>(
     conn: &Connection,
     dest: &'a str,
@@ -212,16 +175,12 @@ pub async fn uncached<'a>(
         .await
 }
 
-/// A private session bus for tests (never the real session or system
-/// bus): a `dbus-daemon` that is ended and reaped on drop.
 pub struct PrivateBus {
     address: String,
     _daemon: rot_sys::process::Lines,
 }
 
 impl PrivateBus {
-    /// Start a bus; `None` when `dbus-daemon` is not installed or does not
-    /// report an address.
     pub fn start() -> Option<PrivateBus> {
         let mut daemon = Cmd::tool("dbus-daemon")
             .ok()?
@@ -235,9 +194,7 @@ impl PrivateBus {
         })
     }
 
-    /// The bus address, for `zbus::connection::Builder::address`.
     pub fn address(&self) -> &str {
         &self.address
     }
 }
-

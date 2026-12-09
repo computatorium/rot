@@ -1,5 +1,3 @@
-//! `rot boot`: the boot configuration from `rot_core::boot`.
-
 use anyhow::Result;
 use clap::Subcommand;
 use rot_core::boot::{self, BootInfo};
@@ -12,11 +10,10 @@ use crate::ui;
 
 #[derive(Subcommand)]
 pub enum BootCmd {
-    /// Loader, entries, default, timeout, kernels and free space (default).
     Show,
-    /// Make an entry the default (systemd-boot: entry id; GRUB: menu title or index).
+
     SetDefault { entry: String },
-    /// Set the boot menu timeout in seconds (systemd-boot).
+
     SetTimeout { seconds: String },
 }
 

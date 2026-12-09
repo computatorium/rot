@@ -1,10 +1,3 @@
-//! `~/.local/state/rot/clock/state.toml`: places, alarms and timers.
-//!
-//! The app is the only writer, except that ring mode (`rot-clock --ring`)
-//! marks a one-shot alarm or a finished timer. Every change is a
-//! read-modify-write under a lock (`Store::update`), so the two never lose
-//! each other's edits.
-
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
@@ -15,7 +8,6 @@ pub const SCHEMA: u32 = 1;
 const MAX_PLACES: usize = 64;
 const MAX_LABEL: usize = 80;
 
-/// A weekday an alarm repeats on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Day {
@@ -39,12 +31,10 @@ impl Day {
         Day::Sun,
     ];
 
-    /// 0 = Monday.
     pub fn index(self) -> usize {
         Day::ALL.iter().position(|d| *d == self).unwrap_or(0)
     }
 
-    /// The three-letter name `OnCalendar=` takes.
     pub fn systemd(self) -> &'static str {
         match self {
             Day::Mon => "Mon",
@@ -70,7 +60,6 @@ impl Day {
     }
 }
 
-/// One alarm. Without `days` it rings once, on `date`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Alarm {
@@ -78,7 +67,7 @@ pub struct Alarm {
     pub hour: u8,
     pub minute: u8,
     pub days: Vec<Day>,
-    /// The day a one-shot alarm rings, `YYYY-MM-DD`.
+
     #[serde(skip_serializing_if = "Option::is_none")]
     pub date: Option<String>,
     pub label: String,
@@ -108,7 +97,6 @@ impl Alarm {
         self.date.as_deref().and_then(|d| d.parse().ok())
     }
 
-    /// The label, or "Alarm".
     pub fn title(&self) -> &str {
         if self.label.is_empty() {
             "Alarm"
@@ -118,18 +106,14 @@ impl Alarm {
     }
 }
 
-/// Where a timer is in its life.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
-    /// Not started: the whole time remains.
     Idle,
     Running,
     Paused,
     Finished,
 }
 
-/// A countdown. `deadline` (Unix seconds) is the authority while it runs;
-/// `remaining_secs` while it does not.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Timer {
@@ -187,7 +171,6 @@ impl Timer {
         }
     }
 
-    /// 1.0 = the whole time remains.
     pub fn fraction(&self, now: i64) -> f32 {
         if self.total_secs == 0 {
             return 0.0;
@@ -195,7 +178,6 @@ impl Timer {
         (self.remaining(now) as f64 / self.total_secs as f64).clamp(0.0, 1.0) as f32
     }
 
-    /// Start or resume; a finished timer starts again from the top.
     pub fn start(&mut self, now: i64) {
         if self.phase(now) == Phase::Finished {
             self.running = false;
@@ -217,7 +199,6 @@ impl Timer {
         self.remaining_secs = self.total_secs;
     }
 
-    /// The deadline passed (ring mode, or a restart after a power off).
     pub fn finish(&mut self) {
         self.running = false;
         self.remaining_secs = 0;
@@ -236,7 +217,7 @@ impl Timer {
 #[serde(deny_unknown_fields, default)]
 pub struct State {
     pub schema: u32,
-    /// IANA zone names, in the order shown.
+
     pub places: Vec<String>,
     pub alarms: Vec<Alarm>,
     pub timers: Vec<Timer>,
@@ -253,7 +234,6 @@ impl Default for State {
     }
 }
 
-/// Ids are random u64 hex and the only thing a unit name contains.
 pub fn new_id() -> String {
     let mut b = [0u8; 8];
     if getrandom::fill(&mut b).is_err() {
@@ -264,12 +244,10 @@ pub fn new_id() -> String {
     format!("{:016x}", u64::from_le_bytes(b))
 }
 
-/// Whether `s` can be an id (what a unit name and argv may carry).
 pub fn valid_id(s: &str) -> bool {
     !s.is_empty() && s.len() <= 16 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// Single-line label of bounded length.
 pub fn clean_label(s: &str) -> String {
     s.split_whitespace()
         .collect::<Vec<_>>()
@@ -280,8 +258,6 @@ pub fn clean_label(s: &str) -> String {
 }
 
 impl State {
-    /// Drop what cannot be used (a hand-edited file): bad ids, times out of
-    /// range, duplicate places. Alarms keep their order, days are sorted.
     pub fn sanitize(&mut self) {
         self.places.retain(|p| !p.is_empty() && p.len() <= 64);
         let mut seen = std::collections::HashSet::new();
@@ -328,14 +304,12 @@ impl State {
     }
 }
 
-/// The state file with its lock.
 pub struct Store {
     dir: PathBuf,
     seen: Option<SystemTime>,
 }
 
 impl Store {
-    /// `~/.local/state/rot/clock`.
     pub fn open() -> Result<Store> {
         Ok(Store::in_dir(
             rot_sys::fsutil::xdg_state_home()?.join("rot/clock"),
@@ -356,16 +330,10 @@ impl Store {
             .ok()
     }
 
-    /// Whether someone else (ring mode) wrote the file since we last read
-    /// or wrote it.
     pub fn changed(&self) -> bool {
-        // ui-thread-io: local state file
         self.mtime() != self.seen
     }
 
-    /// Call `notify` on a watch thread whenever something in the state
-    /// directory changes; the thread ends when `notify` returns false (the
-    /// window is gone) or the directory cannot be watched.
     pub fn watch(&self, notify: impl Fn() -> bool + Send + 'static) -> Result<()> {
         use rot_core::watch::{CONFIG, Watcher};
 
@@ -407,9 +375,6 @@ impl Store {
         rot_sys::lock::Lock::acquire_timeout(&path, Duration::from_secs(2))
     }
 
-    /// Read, change and write the state under the lock; returns the new
-    /// state and what `f` returned. A file that cannot be read is never
-    /// overwritten.
     pub fn update<R>(&mut self, f: impl FnOnce(&mut State) -> R) -> Result<(State, R)> {
         let _lock = self.lock()?;
         let mut s = self.read()?;
@@ -421,4 +386,3 @@ impl Store {
         Ok((s, r))
     }
 }
-

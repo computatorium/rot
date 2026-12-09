@@ -1,11 +1,8 @@
-//! Colour type with WCAG helpers.
-
 use std::fmt;
 use std::str::FromStr;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-/// A non-premultiplied sRGB colour with 8 bits per channel.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Rgba {
     pub r: u8,
@@ -14,8 +11,6 @@ pub struct Rgba {
     pub a: u8,
 }
 
-/// A colour string that is not `#rrggbb` or `#rrggbbaa` (or, for
-/// [`Rgba::parse_css`], a CSS colour).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("invalid colour {0:?}: expected #rrggbb, #rrggbbaa or a CSS colour")]
 pub struct ColorError(pub String);
@@ -28,7 +23,6 @@ impl Rgba {
         Rgba { r, g, b, a: 255 }
     }
 
-    /// Parse `#rrggbb` or `#rrggbbaa` (case-insensitive, `#` required).
     pub fn parse(s: &str) -> Result<Self, ColorError> {
         let err = || ColorError(s.to_owned());
         let digits = s.strip_prefix('#').ok_or_else(err)?;
@@ -44,7 +38,6 @@ impl Rgba {
         })
     }
 
-    /// `#rrggbb`, or `#rrggbbaa` when not opaque.
     pub fn hex(&self) -> String {
         if self.a == 255 {
             format!("#{:02x}{:02x}{:02x}", self.r, self.g, self.b)
@@ -53,14 +46,10 @@ impl Rgba {
         }
     }
 
-    /// Like [`Rgba::hex`] without the leading `#`.
     pub fn hex_bare(&self) -> String {
         self.hex()[1..].to_owned()
     }
 
-    /// One 8-bit channel from a value on the 0 to 255 scale: rounded to the
-    /// nearest integer, clamped, and 0 when not finite. The only place
-    /// colour channels are rounded.
     #[expect(clippy::disallowed_methods, reason = "8-bit colour quantization")]
     pub fn quantize(v: f64) -> u8 {
         if v.is_finite() {
@@ -70,20 +59,17 @@ impl Rgba {
         }
     }
 
-    /// WCAG 2 relative luminance (alpha ignored), 0.0 to 1.0.
     pub fn luminance(&self) -> f64 {
         let lin = |v: u8| crate::space::srgb_to_linear(f64::from(v) / 255.0);
         0.2126 * lin(self.r) + 0.7152 * lin(self.g) + 0.0722 * lin(self.b)
     }
 
-    /// WCAG 2 contrast ratio, 1.0 to 21.0 (alpha ignored).
     pub fn contrast(&self, other: &Rgba) -> f64 {
         let (a, b) = (self.luminance(), other.luminance());
         let (hi, lo) = if a >= b { (a, b) } else { (b, a) };
         (hi + 0.05) / (lo + 0.05)
     }
 
-    /// Linear interpolation in sRGB: `t = 0` is `self`, `t = 1` is `other`.
     pub fn mix(&self, other: &Rgba, t: f64) -> Rgba {
         let t = t.clamp(0.0, 1.0);
         let m = |a: u8, b: u8| Rgba::quantize(f64::from(a) + (f64::from(b) - f64::from(a)) * t);
@@ -95,7 +81,6 @@ impl Rgba {
         }
     }
 
-    /// Black or white, whichever contrasts more with `self`.
     pub fn extreme_against(&self) -> Rgba {
         if Rgba::WHITE.contrast(self) >= Rgba::BLACK.contrast(self) {
             Rgba::WHITE
@@ -104,10 +89,6 @@ impl Rgba {
         }
     }
 
-    /// Move `self` toward black or white (whichever contrasts more with `bg`)
-    /// in 1/64 steps until the contrast with `bg` is at least `min`. Returns
-    /// `self` unchanged when it already passes. A `min` up to 4.5 is always
-    /// reachable.
     pub fn ensure_contrast(&self, bg: &Rgba, min: f64) -> Rgba {
         if self.contrast(bg) >= min {
             return *self;
@@ -119,8 +100,6 @@ impl Rgba {
             .unwrap_or(extreme)
     }
 
-    /// The first of `preferred` with at least `min` contrast on `bg`, else
-    /// black or white, whichever is higher (always at least 4.58:1).
     pub fn text_on(bg: &Rgba, preferred: &[Rgba], min: f64) -> Rgba {
         preferred
             .iter()
@@ -155,4 +134,3 @@ impl<'de> Deserialize<'de> for Rgba {
         Rgba::parse(&s).map_err(serde::de::Error::custom)
     }
 }
-

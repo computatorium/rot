@@ -1,26 +1,19 @@
-//! The stopwatch: in-app only (like GNOME Clocks), timed with the monotonic
-//! clock; nothing here reads the clock itself, so it is testable.
-
 use std::time::{Duration, Instant};
 
 #[derive(Debug, Default)]
 pub struct Stopwatch {
-    /// Time counted before the current run.
     base: Duration,
     started: Option<Instant>,
-    /// Elapsed time at each lap press.
+
     marks: Vec<Duration>,
 }
 
-/// One row of the laps table.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Lap {
-    /// 1-based.
     pub n: usize,
     pub time: Duration,
     pub total: Duration,
-    /// Milliseconds slower than the best lap (0 for the best lap), once
-    /// there is more than one lap.
+
     pub vs_best_ms: Option<i64>,
 }
 
@@ -58,7 +51,6 @@ impl Stopwatch {
         }
     }
 
-    /// Record a lap; only while running. False when it did nothing.
     pub fn lap(&mut self, now: Instant) -> bool {
         if !self.running() {
             return false;
@@ -76,7 +68,6 @@ impl Stopwatch {
         self.marks.len()
     }
 
-    /// Laps in the order pressed.
     pub fn laps(&self) -> Vec<Lap> {
         let mut prev = Duration::ZERO;
         let times: Vec<(Duration, Duration)> = self
@@ -108,7 +99,6 @@ fn ms(d: Duration) -> i64 {
     i64::try_from(d.as_millis()).unwrap_or(i64::MAX)
 }
 
-/// `12:34.56`, or `1:02:03.45` from one hour on.
 pub fn text(d: Duration) -> String {
     let cs = d.as_millis() / 10;
     let (s, cs) = (cs / 100, cs % 100);
@@ -120,7 +110,6 @@ pub fn text(d: Duration) -> String {
     }
 }
 
-/// `+1.25 s`, or `best` for the fastest lap.
 pub fn vs_best_text(vs_best_ms: i64) -> String {
     if vs_best_ms == 0 {
         "best".to_owned()
@@ -129,7 +118,6 @@ pub fn vs_best_text(vs_best_ms: i64) -> String {
     }
 }
 
-/// The laps as tab-separated text for a spreadsheet or a message.
 pub fn laps_text(laps: &[Lap]) -> String {
     let mut out = String::from("Lap\tLap time\tTotal\tvs best\n");
     for l in laps {
@@ -143,4 +131,3 @@ pub fn laps_text(laps: &[Lap]) -> String {
     }
     out
 }
-

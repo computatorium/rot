@@ -1,5 +1,3 @@
-//! Input methods through text-input-v3.
-
 use sctk::dispatch2::Dispatch2;
 use sctk::reexports::client::{Connection, Proxy, QueueHandle};
 use sctk::reexports::protocols::wp::text_input::zv3::client::{
@@ -21,8 +19,6 @@ pub(super) struct ImePending {
 }
 
 impl State {
-    /// Keep text-input-v3 in step with the focused widget of the window
-    /// that has the keyboard.
     pub(super) fn update_ime(&mut self) {
         let Some(ti) = &self.text_input else { return };
         if !self.ti_entered {
@@ -43,7 +39,6 @@ impl State {
                     self.ti_state = None;
                 }
                 if self.ti_state.as_ref() != Some(&new) {
-                    // The protocol limits surrounding text to 4000 bytes.
                     if new.0.len() < 4000 {
                         ti.set_surrounding_text(new.0.clone(), new.1 as i32, new.2 as i32);
                     }
@@ -114,7 +109,6 @@ impl Dispatch2<ZwpTextInputV3, State> for Proto {
                 st.ime.delete = Some((before_length, after_length));
             }
             E::Done { .. } => {
-                // Order per protocol: delete, commit, then preedit.
                 let p = std::mem::take(&mut st.ime);
                 let Some(wi) = st.key_target() else { return };
                 let Some(w) = st.win_mut(wi) else { return };

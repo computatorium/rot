@@ -1,28 +1,3 @@
-//! The layout engine: taffy's flexbox, grid and caching over this arena.
-//!
-//! One tree, no copy: taffy runs on [`LayoutTree`], a borrowed view of the
-//! node slots, through its low-level traits. A leaf's size comes from
-//! [`Widget::measure`]; everything else is taffy.
-//!
-//! The passes, in order, each skipped when nothing is
-//! dirty for it:
-//!
-//! 1. **Sync** rebuilds the style (and chrome) of nodes marked
-//!    [`Dirty::STYLE`]; a style that came out equal changes nothing.
-//! 2. **Invalidate** happens at the moment of a change: [`Ui::invalidate`]
-//!    clears the constraint cache of the node and every ancestor and sets
-//!    [`Dirty::LAYOUT`] on them.
-//! 3. **Compute** runs taffy from the root only if [`Dirty::LAYOUT`] is set
-//!    there; clean subtrees answer from their caches.
-//! 4. **Place** walks only nodes carrying [`Dirty::PLACE`] (the engine moved
-//!    them, or a scroll offset changed) and their descendants when a box
-//!    moved: absolute edges, pixel snapping, clips, damage. Scrolling runs
-//!    this pass alone.
-//!
-//! Edges stay shared: a child's far edge is `origin + (x + w)`, which is
-//! exactly the next sibling's `origin + x` when taffy placed them
-//! back to back, so both snap to one physical pixel at every scale.
-
 use taffy::Size as TSize;
 use taffy::{
     AvailableSpace, CacheTree, Display, LayoutFlexboxContainer, LayoutGridContainer, LayoutInput,
@@ -36,16 +11,13 @@ use super::*;
 use crate::layout::{StyleCx, style_of};
 use crate::widget::{Avail, Chrome, Constraint, MeasureCx};
 
-/// Taffy's view of a [`Ui`]: the node slots plus what measuring needs.
-/// Built per pass from disjoint fields of the `Ui`, so widgets measured
-/// here can never reach the `Ui` itself.
 pub(super) struct LayoutTree<'a> {
     slots: &'a mut [Slot],
     theme: &'a Theme,
     text: &'a mut TextSystem,
     scale: f32,
     rtl: bool,
-    /// Style of a node that is gone (never reached through live children).
+
     fallback: Style,
 }
 
@@ -57,7 +29,6 @@ fn slot_node_mut(slots: &mut [Slot], id: usize) -> Option<&mut Node> {
     slots.get_mut(id)?.node.as_mut()
 }
 
-/// Set `bits` on node `id` and [`Dirty::BELOW`] on its ancestors.
 fn mark_slots(slots: &mut [Slot], id: usize, bits: Dirty) {
     let mut at = match slot_node_mut(slots, id) {
         Some(n) => {
@@ -78,10 +49,6 @@ fn mark_slots(slots: &mut [Slot], id: usize, bits: Dirty) {
     }
 }
 
-/// Clear the caches of node `id` and all its ancestors and flag them
-/// [`Dirty::LAYOUT`] (the ancestors also [`Dirty::BELOW`]). Always walks to
-/// the root: a cache refilled by an intrinsic query since the last change
-/// must not survive.
 fn invalidate_slots(slots: &mut [Slot], id: usize) {
     let mut at = Some(id);
     let mut below = false;
@@ -137,10 +104,6 @@ impl<'a> LayoutTree<'a> {
         self.node(id).map_or(&self.fallback, |n| &n.style)
     }
 
-    // ── pass 1: sync ────────────────────────────────────────────────────
-
-    /// Rebuild the styles of every node marked [`Dirty::STYLE`] under `root`
-    /// (the root fills `size`).
     pub(super) fn sync(&mut self, root: WidgetId, size: (f32, f32)) {
         let id = root.index as usize;
         let Some(n) = slot_node(self.slots, id) else {
@@ -155,11 +118,7 @@ impl<'a> LayoutTree<'a> {
         }
     }
 
-    /// Restyle the children of `id` that need it: all of them when `id`
-    /// itself was restyled (its arrangement or widget may have changed what
-    /// it asks of them), else the ones marked. Then descend.
     fn sync_children(&mut self, id: usize, restyled: bool) {
-        // Indexed, not cloned: restyling never changes a child list.
         for i in 0.. {
             let Some(c) = slot_node(self.slots, id).and_then(|n| n.children.get(i).copied()) else {
                 break;
@@ -179,10 +138,6 @@ impl<'a> LayoutTree<'a> {
         }
     }
 
-    /// Recompute node `id`'s style from its layout, its widget's say, its
-    /// parent's arrangement and `child_index` there. `chrome`: ask the
-    /// widget for its chrome again (it only changes when the node itself
-    /// was marked).
     fn restyle(
         &mut self,
         id: usize,
@@ -190,7 +145,6 @@ impl<'a> LayoutTree<'a> {
         fill: Option<(f32, f32)>,
         chrome: bool,
     ) {
-        // The widget's chrome first: its arrangement may read what it set.
         if chrome {
             let has_children = slot_node(self.slots, id).is_some_and(|n| !n.children.is_empty());
             let c = if has_children {
@@ -265,7 +219,6 @@ impl<'a> LayoutTree<'a> {
         n.widget.chrome(&mut cx)
     }
 
-    /// Width a scroll area's classic scrollbar reserves (0 for overlay bars).
     fn scrollbar_gutter(&self, id: usize) -> f32 {
         let mut look = self.theme.scrollbar.clone();
         if let Some(o) = slot_node(self.slots, id).and_then(|n| n.look.as_ref()) {
@@ -278,16 +231,10 @@ impl<'a> LayoutTree<'a> {
         }
     }
 
-    // ── pass 3: compute ─────────────────────────────────────────────────
-
-    /// Some node under `root` needs measuring again (its caches were
-    /// cleared since the last layout).
     pub(super) fn stale(&self, root: WidgetId) -> bool {
         slot_node(self.slots, root.index as usize).is_some_and(|n| n.dirty.has(Dirty::LAYOUT))
     }
 
-    /// Lay the tree out in a `size` surface: taffy from the root, whose
-    /// box is the surface.
     pub(super) fn layout_root(&mut self, root: WidgetId, size: (f32, f32)) {
         let id = NodeId::from(root.index as usize);
         let (w, h) = size;
@@ -320,8 +267,6 @@ impl<'a> LayoutTree<'a> {
         self.set_unrounded_layout(id, &layout);
     }
 
-    /// The root's intrinsic size under `width` (no fixed size), computed
-    /// through the same caches.
     pub(super) fn intrinsic(&mut self, root: WidgetId, width: AvailableSpace) -> TSize<f32> {
         let id = NodeId::from(root.index as usize);
         let inputs = LayoutInput {
@@ -346,7 +291,6 @@ impl<'a> LayoutTree<'a> {
         self.compute_child_layout(id, inputs).size
     }
 
-    /// A leaf: ask its widget, under the constraint taffy derived.
     fn measure_leaf(&mut self, id: NodeId, inputs: LayoutInput) -> LayoutOutput {
         let (theme, scale, rtl) = (self.theme, self.scale, self.rtl);
         let text = &mut *self.text;
@@ -391,7 +335,6 @@ impl<'a> LayoutTree<'a> {
     }
 }
 
-/// One axis of taffy's question as the widget sees it.
 fn axis(known: Option<f32>, avail: AvailableSpace) -> Avail {
     match (known, avail) {
         (Some(v), _) => Avail::Exact(v),
@@ -436,8 +379,6 @@ impl LayoutPartialTree for LayoutTree<'_> {
         self.style(id)
     }
 
-    /// The engine's answer for a node. A changed box marks the node for the
-    /// place pass; an equal one costs nothing downstream.
     fn set_unrounded_layout(&mut self, id: NodeId, layout: &taffy::Layout) {
         let i = usize::from(id);
         let Some(n) = slot_node_mut(self.slots, i) else {
@@ -525,24 +466,16 @@ impl LayoutGridContainer for LayoutTree<'_> {
 }
 
 impl Ui {
-    // ── dirty marking ───────────────────────────────────────────────────
-
-    /// Flag node `id` (and the path to the root) for the next layout.
     pub(super) fn mark(&mut self, id: WidgetId, bits: Dirty) {
         mark_slots(&mut self.slots, id.index as usize, bits);
         self.pending = true;
     }
 
-    /// The node's intrinsic size may have changed: clear the caches of the
-    /// node and its ancestors (the next layout measures again).
     pub(super) fn invalidate(&mut self, id: WidgetId) {
         invalidate_slots(&mut self.slots, id.index as usize);
         self.pending = true;
     }
 
-    /// A widget change that can alter its size or its children's rule
-    /// ([`Change::Layout`]): its chrome and style are rebuilt, its
-    /// children's styles are reconsidered, caches along the path cleared.
     pub(super) fn relayout(&mut self, id: WidgetId) {
         if self.node(id).is_none() {
             return;
@@ -557,8 +490,6 @@ impl Ui {
         }
     }
 
-    /// Everything is stale: the theme, scale, locale direction or fonts
-    /// changed.
     pub(super) fn invalidate_all(&mut self) {
         for s in &mut self.slots {
             if let Some(n) = &mut s.node {
@@ -575,21 +506,12 @@ impl Ui {
         self.damage_all();
     }
 
-    /// Invariant I3 for tests: no node carries a dirty bit.
-
-    // ── sizing queries ──────────────────────────────────────────────────
-
-    /// Intrinsic size of the whole tree when at most `max_w` wide (for
-    /// surfaces that size to content, like the launcher). Answered through
-    /// the constraint caches; the last layout is not disturbed.
     pub fn preferred_size(&mut self, max_w: Option<f32>) -> (f32, f32) {
         let width = max_w.map_or(AvailableSpace::MaxContent, AvailableSpace::Definite);
         let s = self.intrinsic(width);
         (s.width, s.height)
     }
 
-    /// The narrowest the tree can be without overflowing: the widest
-    /// unbreakable fragment of text plus fixed sizes.
     pub fn min_content_width(&mut self) -> f32 {
         self.intrinsic(AvailableSpace::MinContent).width
     }
@@ -606,10 +528,6 @@ impl Ui {
         tree.intrinsic(root, width)
     }
 
-    // ── layout ──────────────────────────────────────────────────────────
-
-    /// Run layout if anything changed. Nodes whose snapped box moved are
-    /// damaged at their old and new position.
     pub fn layout(&mut self) {
         self.flush_changed();
         self.sync_env();
@@ -621,7 +539,6 @@ impl Ui {
         }
         let env = Rc::clone(&self.env);
         let Some(mut g) = Guards::take(&env) else {
-            // Skipped, not lost: the next layout call retries.
             return;
         };
         let started = std::time::Instant::now();
@@ -651,11 +568,6 @@ impl Ui {
         stats::add(Stat::LayoutUs, started.elapsed().as_micros() as u64);
     }
 
-    /// Pass 4. Give node `id` (and the descendants that need it) absolute
-    /// edges from the engine's local boxes: `origin` is the parent's
-    /// content origin (scroll applied). `force`: the parent moved, so every
-    /// descendant is placed again. `quiet`: an ancestor scroll area already
-    /// damaged the whole viewport.
     fn place(&mut self, id: WidgetId, parent: Frame, metrics: &Metrics) {
         let Frame {
             origin,
@@ -714,15 +626,11 @@ impl Ui {
             child_origin.1 -= offset;
             child_clip = clip.intersect(&snap(inner, scale));
             if scrolled && !quiet {
-                // The viewport and its bar repaint once; what moves inside
-                // it needs no damage of its own.
                 damage = Some((new, new));
             }
         }
         let lost = !shown && (old != new || moved);
         if toggled && let Some(p) = parent_id {
-            // Its parent's child list changed; a node that comes back
-            // brings its whole subtree, which the AT dropped meanwhile.
             self.mark_access(p);
         }
         if appeared {
@@ -744,7 +652,7 @@ impl Ui {
                 self.hover = None;
             }
         }
-        // Indexed, not cloned: placing never changes a child list.
+
         for i in 0.. {
             let Some(c) = self.node(id).and_then(|n| n.children.get(i).copied()) else {
                 break;
@@ -763,9 +671,6 @@ impl Ui {
         }
     }
 
-    /// Ask the platform layer to move the native surface of every video
-    /// widget whose whole-pixel box or scale changed. A hidden widget (no
-    /// box) keeps its last place: the window background covers it.
     fn place_native_surfaces(&mut self) {
         let scale = self.scale;
         for k in 0..self.native.len() {
@@ -784,15 +689,12 @@ impl Ui {
         }
     }
 
-    /// The platform layer made the native surface of video widget `id`.
     pub(crate) fn native_ready(&mut self, id: WidgetId, surface: crate::video::NativeSurface) {
         if self.node(id).is_some() {
             self.events.push_back(Event::SurfaceReady(id, surface));
         }
     }
 
-    /// The native surface of video widget `id` now needs `px` pixels at
-    /// `scale`.
     pub(crate) fn native_resized(&mut self, id: WidgetId, px: (u32, u32), scale: f32) {
         if self.node(id).is_some() {
             self.events.push_back(Event::SurfaceResized(id, px, scale));
@@ -837,17 +739,15 @@ impl Ui {
     }
 }
 
-/// What the place pass hands down from a parent to a child.
 #[derive(Clone, Copy)]
 struct Frame {
-    /// The parent's content origin (scroll applied).
     origin: (f32, f32),
-    /// The parent is shown.
+
     shown: bool,
-    /// The parent's clip, physical px.
+
     clip: PxRect,
-    /// The parent moved: place every descendant again.
+
     force: bool,
-    /// An ancestor scroll area already damaged the whole viewport.
+
     quiet: bool,
 }

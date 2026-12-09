@@ -1,8 +1,3 @@
-//! `rot-install`: the Rot installer. A terminal UI by default; unattended
-//! with `--config install.toml`; `--dry-run` plans and prints every step
-//! without running anything (no root needed); `--firstboot` configures an
-//! installed system (Apple Silicon).
-
 mod disks;
 mod engine;
 mod maintain;
@@ -27,40 +22,36 @@ use crate::engine::{Env, Prepared, Progress, Secrets};
 #[derive(Parser)]
 #[command(name = "rot-install", version, about = "Install Rot")]
 struct Args {
-    /// Unattended installation from this file (see arch/install.example.toml).
     #[arg(long)]
     config: Option<PathBuf>,
-    /// Plan and print every step; run nothing (works without root).
+
     #[arg(long)]
     dry_run: bool,
-    /// Configure this installed system instead (Apple Silicon first boot).
+
     #[arg(long)]
     firstboot: bool,
-    /// Unattended: skip typing the confirmation word.
+
     #[arg(short = 'y', long)]
     yes: bool,
-    /// Print the disks with their stable ids and where Rot could go.
+
     #[arg(long)]
     list_disks: bool,
-    /// With --list-disks: one JSON array of disks.
+
     #[arg(long, requires = "list_disks")]
     json: bool,
-    /// Return this installed system to plain Arch Linux: remove Rot's
-    /// packages, repository, login session and key (user data is kept).
+
     #[arg(long, conflicts_with_all = ["config", "firstboot", "uninstall", "list_disks"])]
     remove_layer: bool,
-    /// From the live medium: remove an installation, deleting only what its
-    /// receipt names and the disks confirm.
+
     #[arg(long, conflicts_with_all = ["config", "firstboot", "list_disks"])]
     uninstall: bool,
-    /// The receipt for --uninstall (default: read from Rot's root partition).
+
     #[arg(long, value_name = "FILE", requires = "uninstall")]
     receipt: Option<PathBuf>,
-    /// Rot repository server for pacstrap (default: the live medium's copy
-    /// in /opt/rot/repo when present, else the catalog's).
+
     #[arg(long, value_name = "URL")]
     rot_repo: Option<String>,
-    /// JSON-lines log.
+
     #[arg(long, default_value = LOG_PATH)]
     log: PathBuf,
 }
@@ -145,7 +136,6 @@ fn unattended(env: Env, path: &std::path::Path, yes: bool) -> Result<()> {
     result
 }
 
-/// Every step of every phase, with file contents.
 fn print_steps(env: &Env, p: &Prepared) -> Result<()> {
     match (&p.plan, p.install(env)?) {
         (Some(plan), Some(install)) => {
@@ -165,9 +155,6 @@ fn print_steps(env: &Env, p: &Prepared) -> Result<()> {
     Ok(())
 }
 
-/// Secrets from the environment (`ROT_INSTALL_PASSWORD`,
-/// `ROT_INSTALL_ROOT_PASSWORD`, `ROT_INSTALL_LUKS_PASSPHRASE`), else asked
-/// on the terminal without echo.
 fn secrets(p: &Prepared) -> Result<Secrets> {
     let get = |var: &str, what: &str| -> Result<Secret> {
         if let Some(v) = rot_sys::secret::take_env(var) {

@@ -1,7 +1,3 @@
-//! Block devices from `lsblk --json --bytes --list`: parsing, the disk/partition
-//! tree, and free-region arithmetic. Pure; the probe that runs `lsblk` lives in
-//! [`crate::discover`].
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context, Result, bail};
@@ -9,13 +5,10 @@ use serde_json::Value;
 
 use rot_core::fmt;
 
-/// Columns requested from lsblk. `START` is in 512-byte units regardless of
-/// the logical sector size.
 pub const LSBLK_COLUMNS: &str = "NAME,KNAME,PATH,TYPE,SIZE,MODEL,SERIAL,WWN,TRAN,RM,RO,HOTPLUG,\
 PTTYPE,PTUUID,PARTUUID,PARTTYPE,PARTTYPENAME,PARTLABEL,PARTFLAGS,PARTN,FSTYPE,UUID,LABEL,MOUNTPOINTS,\
 START,PKNAME,LOG-SEC,PHY-SEC";
 
-/// GPT partition type GUIDs (lower case, as normalised by the parser).
 pub mod gpt {
     pub const ESP: &str = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b";
     pub const XBOOTLDR: &str = "bc13c2ff-59e6-4262-a352-b275fd6f7172";
@@ -31,7 +24,6 @@ pub mod gpt {
     pub const APPLE_RECOVERY: &str = "52637672-7900-11aa-aa11-00306543ecac";
 }
 
-/// One row of lsblk output.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BlockDev {
     pub name: String,
@@ -52,14 +44,14 @@ pub struct BlockDev {
     pub parttype: Option<String>,
     pub parttypename: Option<String>,
     pub partlabel: Option<String>,
-    /// GPT attribute bits as lsblk shows them, e.g. 0x8000000000000001.
+
     pub partflags: Option<String>,
     pub partn: Option<u32>,
     pub fstype: Option<String>,
     pub uuid: Option<String>,
     pub label: Option<String>,
     pub mountpoints: Vec<String>,
-    /// Start in 512-byte units (partitions only).
+
     pub start512: Option<u64>,
     pub pkname: Option<String>,
     pub log_sec: u64,
@@ -87,7 +79,6 @@ impl BlockDev {
         !self.mountpoints.is_empty()
     }
 
-    /// Start and end (inclusive) in logical sectors of the parent disk.
     pub fn sector_range(&self, log_sec: u64) -> Option<(u64, u64)> {
         let start = self.start512? * 512;
         if log_sec == 0
@@ -101,7 +92,6 @@ impl BlockDev {
         Some((s, s + self.size / log_sec - 1))
     }
 
-    /// Human label: file system label, partition name, or path.
     pub fn display_label(&self) -> String {
         self.label
             .clone()
@@ -127,9 +117,9 @@ impl BlockDev {
 #[derive(Clone, Debug, Default)]
 pub struct Disk {
     pub dev: BlockDev,
-    /// Partitions sorted by start.
+
     pub parts: Vec<BlockDev>,
-    /// Reasons the disk is busy (mounted file systems, swap, holders anywhere below it).
+
     pub busy: Vec<String>,
 }
 
@@ -154,20 +144,14 @@ impl Disk {
         self.dev.size / self.log_sec()
     }
 
-    /// Sectors per MiB, the alignment unit for every partition Rot creates.
     pub fn align(&self) -> u64 {
         (crate::units::MIB / self.log_sec()).max(1)
     }
 
-    /// A key that names this disk independently of enumeration order:
-    /// WWN, then serial, then partition-table UUID, then kernel name plus size
-    /// (weakest; revalidation still compares every identity field).
     pub fn stable_id(&self) -> String {
         self.stable_id_with_ptuuid(self.dev.ptuuid.as_deref())
     }
 
-    /// [`Disk::stable_id`] as it reads once the partition table UUID is
-    /// `ptuuid` (after Rot writes a new partition table).
     pub fn stable_id_with_ptuuid(&self, ptuuid: Option<&str>) -> String {
         let d = &self.dev;
         if let Some(w) = &d.wwn {
@@ -209,7 +193,6 @@ impl Disk {
         })
     }
 
-    /// Every partition's sector range, or `None` if any is unknown.
     pub fn ranges(&self) -> Option<Vec<(u64, u64)>> {
         let ls = self.log_sec();
         self.parts.iter().map(|p| p.sector_range(ls)).collect()
@@ -237,8 +220,6 @@ impl Storage {
             .find_map(|d| d.parts.iter().find(|p| p.path == path).map(|p| (d, p)))
     }
 
-    /// The partition with this PARTUUID, only when exactly one device anywhere
-    /// in the snapshot carries it (cloned disks share PARTUUIDs).
     pub fn by_partuuid(&self, partuuid: &str) -> Option<(&Disk, &BlockDev)> {
         if self.partuuid_devices(partuuid).len() != 1 {
             return None;
@@ -248,8 +229,6 @@ impl Storage {
             .find_map(|d| d.part_by_partuuid(partuuid).map(|p| (d, p)))
     }
 
-    /// Paths of every device (partition of any disk, loop or other device)
-    /// carrying this PARTUUID, sorted and without repeats.
     pub fn partuuid_devices(&self, partuuid: &str) -> Vec<String> {
         let has = |d: &&BlockDev| {
             d.partuuid
@@ -266,8 +245,6 @@ impl Storage {
         set.into_iter().collect()
     }
 
-    /// A device whose PARTUUID, partition-table UUID or file-system/LUKS UUID
-    /// equals `id` (case-insensitive), with which of them matched.
     pub fn id_in_use(&self, id: &str) -> Option<(&BlockDev, &'static str)> {
         let eq = |v: &Option<String>| v.as_deref().is_some_and(|u| u.eq_ignore_ascii_case(id));
         self.all
@@ -290,8 +267,6 @@ impl Storage {
             })
     }
 
-    /// Why a partition (or anything stacked on it) is in use: mounts, swap,
-    /// device-mapper/RAID holders.
     pub fn partition_busy(&self, part: &BlockDev) -> Vec<String> {
         let mut out = Vec::new();
         for m in &part.mountpoints {
@@ -321,14 +296,12 @@ impl Storage {
         out
     }
 
-    /// Every mount point of every device.
     pub fn mountpoints(&self) -> impl Iterator<Item = (&BlockDev, &str)> {
         self.all
             .iter()
             .flat_map(|d| d.mountpoints.iter().map(move |m| (d, m.as_str())))
     }
 
-    /// The top-level disk a device belongs to.
     pub fn top_disk_of(&self, kname: &str) -> Option<&Disk> {
         let mut cur = kname.to_string();
         for _ in 0..16 {
@@ -447,7 +420,6 @@ fn parse_one(item: &Value) -> BlockDev {
     }
 }
 
-/// Build the disk/partition tree. Zram, RAM and loop devices are not disks.
 pub fn assemble(all: Vec<BlockDev>) -> Storage {
     let mut children: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     for (i, d) in all.iter().enumerate() {
@@ -510,7 +482,6 @@ pub fn assemble(all: Vec<BlockDev>) -> Storage {
     Storage { all, disks }
 }
 
-/// Free region in logical sectors, inclusive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FreeRegion {
     pub start: u64,
@@ -523,7 +494,6 @@ impl FreeRegion {
     }
 }
 
-/// Free regions strictly between partitions (not before the first or after the last).
 pub fn gaps_between(disk: &Disk) -> Vec<FreeRegion> {
     let ls = disk.log_sec();
     let mut ranges: Vec<(u64, u64)> = disk
@@ -547,7 +517,6 @@ pub fn gaps_between(disk: &Disk) -> Vec<FreeRegion> {
     out
 }
 
-/// First and last usable logical sectors with the standard 128-entry GPT.
 pub fn usable_range(disk: &Disk) -> Option<(u64, u64)> {
     let ls = disk.log_sec();
     let table = (128 * 128u64).div_ceil(ls);
@@ -556,7 +525,6 @@ pub fn usable_range(disk: &Disk) -> Option<(u64, u64)> {
     (first <= last).then_some((first, last))
 }
 
-/// Every unpartitioned region of a GPT disk, including before the first and after the last partition.
 pub fn free_regions(disk: &Disk) -> Vec<FreeRegion> {
     let Some((first, last)) = usable_range(disk) else {
         return Vec::new();
@@ -572,7 +540,6 @@ pub fn free_regions(disk: &Disk) -> Vec<FreeRegion> {
     )
 }
 
-/// Regions of `first..=last` that no range covers.
 pub fn free_between(first: u64, last: u64, mut ranges: Vec<(u64, u64)>) -> Vec<FreeRegion> {
     ranges.sort();
     let mut out = Vec::new();
@@ -595,4 +562,3 @@ pub fn free_between(first: u64, last: u64, mut ranges: Vec<(u64, u64)>) -> Vec<F
     out.retain(|r| r.start <= r.end);
     out
 }
-

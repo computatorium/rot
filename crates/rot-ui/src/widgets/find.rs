@@ -1,21 +1,3 @@
-//! Find and replace: the [`FindBar`] strip and the [`Matcher`] that does
-//! the matching, shared by every text-showing app (Editor, Reader).
-//!
-//! The bar owns only the question: the query, the replacement and four
-//! options. It does not search; the app asks a [`Matcher`] for the
-//! matches in its text, reports their number with [`FindBar::set_count`]
-//! and reacts to the events:
-//!
-//! * [`Event::Changed`]: the query or an option changed (search again).
-//! * [`Event::Command`] `find_next` (Enter), `find_previous` (Shift+Enter),
-//!   `replace` (Enter in the replacement), `replace_all` (Ctrl+Enter) and
-//!   `find_close` (Esc).
-//!
-//! Keys while the bar has the focus: Tab and Shift+Tab move between the two
-//! fields, Alt+C, Alt+W, Alt+R and Alt+S toggle case, whole word, regular
-//! expression and selection-only. The app binds Ctrl+F (open),
-//! F3 and Shift+F3 itself.
-
 use crate::widget::{Constraint, MeasureCx, Measured};
 use std::fmt::Write as _;
 use std::ops::Range;
@@ -32,30 +14,23 @@ use crate::widget::{
 use super::toolbar::flat_button;
 use super::{TextInput, text_origin, within};
 
-/// What a search matches.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FindOpts {
-    /// Match case (off: case-insensitive).
     pub case: bool,
-    /// Whole words only.
+
     pub word: bool,
-    /// The query is a regular expression (off: literal text).
+
     pub regex: bool,
-    /// Search only the selection (the app restricts the text it searches;
-    /// the matcher itself does not know about selections).
+
     pub in_selection: bool,
 }
 
-/// A compiled query. Matches are never empty (a pattern such as `x*` finds
-/// only the `x` runs), and `^` / `$` match at line boundaries.
 pub struct Matcher {
     re: Option<Regex>,
     regex: bool,
 }
 
 impl Matcher {
-    /// Compile `query`; an empty query matches nothing. Errors are one-line
-    /// messages for the user.
     pub fn new(query: &str, opts: FindOpts) -> Result<Matcher, String> {
         if query.is_empty() {
             return Ok(Matcher {
@@ -84,12 +59,10 @@ impl Matcher {
         })
     }
 
-    /// No query: nothing matches.
     pub fn is_empty(&self) -> bool {
         self.re.is_none()
     }
 
-    /// Byte ranges of the matches in `hay`, in order, not overlapping.
     pub fn find_iter<'a>(&'a self, hay: &'a str) -> impl Iterator<Item = Range<usize>> + 'a {
         self.re
             .iter()
@@ -98,9 +71,6 @@ impl Matcher {
             .map(|m| m.range())
     }
 
-    /// The replacement for the match `m` of `hay`: `$1` and `${name}` expand
-    /// to capture groups of a regular expression; literal queries insert
-    /// `replacement` as typed.
     pub fn expand(&self, hay: &str, m: Range<usize>, replacement: &str) -> String {
         if !self.regex {
             return replacement.to_string();
@@ -120,7 +90,6 @@ impl Matcher {
     }
 }
 
-/// The last line of a regex error (the one that says what is wrong).
 fn one_line(e: &str) -> String {
     let line = e
         .lines()
@@ -129,8 +98,6 @@ fn one_line(e: &str) -> String {
         .unwrap_or("invalid pattern");
     line.strip_prefix("error: ").unwrap_or(line).to_string()
 }
-
-// ── the bar ─────────────────────────────────────────────────────────────
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Part {
@@ -179,7 +146,6 @@ impl Part {
     }
 }
 
-/// Widths of the parts that depend on text (logical px).
 #[derive(Clone, Copy, Debug, Default)]
 struct Widths {
     case: f32,
@@ -191,8 +157,6 @@ struct Widths {
     all: f32,
 }
 
-/// Where each part sits in a bar `w` wide (rows `h` high, `gap` apart, `pad`
-/// around). Pure.
 fn find_rects(
     w: f32,
     h: f32,
@@ -241,7 +205,6 @@ enum Field {
     Replacement,
 }
 
-/// See the module notes.
 pub struct FindBar {
     query: TextInput,
     replacement: TextInput,
@@ -250,17 +213,17 @@ pub struct FindBar {
     count: Option<(usize, usize)>,
     error: Option<String>,
     active: Field,
-    /// The field that got the press and gets the drag.
+
     grab: Option<Field>,
     hover: Option<Part>,
     pressed: Option<Part>,
-    /// The match count as shown, rewritten in place on every paint.
+
     count_buf: String,
     rects: Vec<(Part, Bounds)>,
-    /// Box and scale `rects` were computed for.
+
     arranged: Option<(Bounds, f32, bool)>,
     widths: Widths,
-    /// Masks of the previous, next and close buttons.
+
     glyphs: [super::Glyph; 3],
 }
 
@@ -291,7 +254,6 @@ impl FindBar {
         }
     }
 
-    /// Show the replacement row.
     pub fn replace(mut self, on: bool) -> FindBar {
         self.replace = on;
         self
@@ -318,7 +280,6 @@ impl FindBar {
         self.replace
     }
 
-    /// Show or hide the replacement row (Ctrl+H); true if it changed.
     pub fn set_replace(&mut self, on: bool) -> bool {
         if self.replace == on {
             return false;
@@ -331,22 +292,18 @@ impl FindBar {
         true
     }
 
-    /// Replace the query (the selected word when the bar opens); true if it
-    /// changed. The text is selected, ready to be typed over.
     pub fn set_query(&mut self, q: impl Into<String>) -> bool {
         let changed = self.query.set_value(q);
         self.focus_query();
         changed
     }
 
-    /// Make the query the field that takes keys, with its text selected.
     pub fn focus_query(&mut self) {
         self.active = Field::Query;
         let n = self.query.value().len();
         self.query.select(0..n);
     }
 
-    /// Make the replacement the field that takes keys (when shown).
     pub fn focus_replacement(&mut self) {
         if self.replace {
             self.active = Field::Replacement;
@@ -355,9 +312,6 @@ impl FindBar {
         }
     }
 
-    /// The number of matches: `Some((current, total))` reads "3 of 17";
-    /// `Some((0, 0))` reads "No matches" in the urgent tone; `None` shows
-    /// nothing (empty query). True if it changed.
     pub fn set_count(&mut self, c: Option<(usize, usize)>) -> bool {
         if self.count == c {
             return false;
@@ -366,8 +320,6 @@ impl FindBar {
         true
     }
 
-    /// An invalid query ([`Matcher::new`] failed): shown instead of the
-    /// count, the message as its tooltip. `None` clears it.
     pub fn set_error(&mut self, e: Option<String>) -> bool {
         if self.error == e {
             return false;
@@ -383,10 +335,9 @@ impl FindBar {
         }
     }
 
-    /// The count text (empty when there is none) written over `buf`.
     fn write_count(&self, buf: &mut String) {
         buf.clear();
-        // Writing to a `String` cannot fail.
+
         let _ = match self.count {
             _ if self.error.is_some() => write!(buf, "Invalid pattern"),
             Some((0, 0)) => write!(buf, "No matches"),
@@ -414,7 +365,7 @@ impl FindBar {
         let pad_x = look.pad_x;
         let face = theme.text_style(look);
         let mut text_w = |s: &str| ts.layout_cached(s, face, None, scale).width();
-        // The widest the count can read, so the query does not jump.
+
         let count_w = text_w("No matches").max(text_w("9999 of 9999"));
         let mut button_w = |p: Part| (text_w(p.label()) + 2.0 * pad_x).max(m.control_h);
         let widths = Widths {
@@ -459,7 +410,6 @@ impl FindBar {
         }
     }
 
-    /// Run a button's action.
     fn activate(&mut self, cx: &mut Cx<'_>, p: Part) {
         let cmd = match p {
             Part::Case => return self.toggle(cx, p),
@@ -488,7 +438,6 @@ impl FindBar {
         cx.repaint();
     }
 
-    /// Run `f` on the field with the context narrowed to its box.
     fn with_field<R>(
         &mut self,
         cx: &mut Cx<'_>,
@@ -508,7 +457,6 @@ impl FindBar {
         let before = cx.events.len();
         let r = run(self.field(f), cx);
         if f == Field::Replacement {
-            // Typing a replacement does not change the search.
             let kept: Vec<Event> = cx
                 .events
                 .drain(before..)
@@ -577,8 +525,6 @@ impl FindBar {
     }
 }
 
-/// The arrow or cross of a find-bar button, in a square of ~32 % of the
-/// button's height centred in `r`; `cache` holds its mask.
 fn glyph(
     cx: &mut PaintCx<'_, '_>,
     cache: &mut super::Glyph,
@@ -877,4 +823,3 @@ impl Widget for FindBar {
         }
     }
 }
-

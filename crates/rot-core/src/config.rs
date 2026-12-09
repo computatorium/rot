@@ -1,10 +1,3 @@
-//! `rot.toml`: versioned, layered, validated configuration.
-//!
-//! Machine defaults live in `/etc/rot/rot.toml`, user settings in
-//! `~/.config/rot/rot.toml`. Loading is parse → migrate → validate; the
-//! user layer overrides the machine layer key by key. A failed reload keeps
-//! the last known good value ([`Live`]). Unknown keys are errors.
-
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -15,31 +8,25 @@ use toml::{Table, Value};
 pub const SCHEMA: i64 = 1;
 pub const MACHINE_PATH: &str = "/etc/rot/rot.toml";
 
-/// The effective configuration.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Config {
     pub schema: i64,
-    /// Appearance overrides; the schema is owned by `rot-theme`, which
-    /// validates this table.
+
     pub appearance: Table,
     pub desktop: DesktopConfig,
-    /// User data backups (`rot backup`).
+
     pub backup: crate::backup::BackupConfig,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct DesktopConfig {
-    /// Session started by the login manager; a catalog desktop id.
     pub session: Option<String>,
-    /// Default-applications "Terminal" role: a desktop file id
-    /// (`foot.desktop`) or a command (`foot`, `alacritty --class x`) that
-    /// takes `-e program args…`. Unset: `foot`.
+
     pub terminal: Option<String>,
 }
 
-/// A located configuration problem.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Diagnostic {
     pub file: Option<PathBuf>,
@@ -77,15 +64,9 @@ impl fmt::Display for Invalid {
 
 impl std::error::Error for Invalid {}
 
-/// Migrations from schema N to N+1, indexed by N. Each rewrites the raw
-/// table so old files keep loading after a schema change.
 type Migration = fn(&mut Table);
-const MIGRATIONS: &[Migration] = &[
-    // 0 → 1: files written before versioning had no `schema` key.
-    |_| {},
-];
+const MIGRATIONS: &[Migration] = &[|_| {}];
 
-/// Bring a raw layer to the current schema.
 pub fn migrate(table: &mut Table) -> Result<(), Diagnostic> {
     let mut v = match table.get("schema") {
         None => 0,
@@ -127,7 +108,6 @@ pub fn migrate(table: &mut Table) -> Result<(), Diagnostic> {
     Ok(())
 }
 
-/// Deep-merge `over` into `base`: tables merge recursively, other values replace.
 pub fn merge(base: &mut Table, over: Table) {
     for (k, v) in over {
         match (base.get_mut(&k), v) {
@@ -152,11 +132,8 @@ fn parse_layer(text: &str, file: Option<&Path>) -> Result<Table, Diagnostic> {
     Ok(t)
 }
 
-/// Validator for sections owned by other crates (e.g. appearance by
-/// rot-theme). Returns diagnostics with keys relative to the section.
 pub type SectionCheck<'a> = &'a dyn Fn(&Table) -> Vec<(String, String)>;
 
-/// Parse, migrate, merge and validate layers (lowest priority first).
 pub fn from_layers(
     layers: &[(Option<&Path>, &str)],
     appearance: Option<SectionCheck<'_>>,
@@ -221,21 +198,14 @@ pub fn from_layers(
     }
 }
 
-/// Schema metadata a component passes to [`load_component`].
 pub struct Component<'a> {
-    /// File stem: `wm` → `/etc/rot/wm.toml`, `~/.config/rot/wm.toml`.
     pub name: &'a str,
-    /// Current schema version written into new files.
+
     pub schema: i64,
-    /// Migrations from version N to N+1, indexed by N (index 0 upgrades
-    /// files without a `schema` key).
+
     pub migrations: &'a [fn(&mut Table)],
 }
 
-/// Parse, migrate and merge layers (lowest priority first) into a
-/// component's own schema type. Unknown keys are rejected by `T`'s
-/// `deny_unknown_fields`; semantic checks belong to the caller, who keeps
-/// the previous value on error (see [`Live`] for the pattern).
 pub fn component_from_layers<T: serde::de::DeserializeOwned>(
     c: &Component<'_>,
     layers: &[(Option<&Path>, &str)],
@@ -291,7 +261,6 @@ pub fn component_from_layers<T: serde::de::DeserializeOwned>(
     })
 }
 
-/// Load a component's machine and user layers from disk.
 pub fn load_component<T: serde::de::DeserializeOwned>(c: &Component<'_>) -> Result<T> {
     let machine = PathBuf::from(format!("/etc/rot/{}.toml", c.name));
     let user = rot_sys::fsutil::xdg_config_home()?.join(format!("rot/{}.toml", c.name));
@@ -301,12 +270,10 @@ pub fn load_component<T: serde::de::DeserializeOwned>(c: &Component<'_>) -> Resu
         .map_err(anyhow::Error::from)
 }
 
-/// Default user configuration path (`$XDG_CONFIG_HOME/rot/rot.toml`).
 pub fn user_path() -> Result<PathBuf> {
     Ok(rot_sys::fsutil::xdg_config_home()?.join("rot/rot.toml"))
 }
 
-/// Load machine and user layers from disk. Missing files are empty layers.
 pub fn load(appearance: Option<SectionCheck<'_>>) -> Result<Config> {
     let user = user_path()?;
     let machine = PathBuf::from(MACHINE_PATH);
@@ -317,7 +284,6 @@ pub fn load(appearance: Option<SectionCheck<'_>>) -> Result<Config> {
         .map_err(anyhow::Error::from)
 }
 
-/// Holds the last known good configuration across reloads.
 #[derive(Debug, Default)]
 pub struct Live {
     current: Config,
@@ -332,8 +298,6 @@ impl Live {
         &self.current
     }
 
-    /// Replace the configuration only if the candidate validates; on error
-    /// the previous value stays active and the diagnostics are returned.
     pub fn reload(&mut self, candidate: Result<Config, Invalid>) -> Result<bool, Invalid> {
         let c = candidate?;
         let changed = c != self.current;
@@ -342,20 +306,14 @@ impl Live {
     }
 }
 
-/// Validates the complete text of a configuration file before it replaces
-/// the old one. Each component supplies its own (the schema lives with the
-/// component); [`rot_toml_validator`] is the one for `rot.toml`.
 pub type Validator<'a> = &'a dyn Fn(&str) -> Result<(), Invalid>;
 
-/// The validator for `rot.toml`: the full schema plus the `[appearance]`
-/// check owned by rot-theme.
 pub fn rot_toml_validator<'a>(
     appearance: Option<SectionCheck<'a>>,
 ) -> impl Fn(&str) -> Result<(), Invalid> + 'a {
     move |text| from_layers(&[(None, text)], appearance).map(|_| ())
 }
 
-/// Split a dotted key into its parent tables and the final key.
 fn dotted(path: &str) -> Result<(Vec<&str>, &str)> {
     let keys: Vec<&str> = path.split('.').collect();
     if keys.iter().any(|k| k.is_empty()) {
@@ -367,10 +325,6 @@ fn dotted(path: &str) -> Result<(Vec<&str>, &str)> {
     Ok((parents.to_vec(), last))
 }
 
-/// Read-modify-write of one key in a TOML file, validated before the atomic
-/// replace: `validate` sees the whole resulting text and a refusal leaves
-/// the file untouched. `path` is dotted (`desktop.session`); `value` is TOML
-/// syntax (`true`, `"dark"`, `10`); bare words are taken as strings.
 pub fn set_key(file: &Path, path: &str, value: &str, validate: Validator<'_>) -> Result<()> {
     let text = rot_sys::fsutil::read_opt(file)?.unwrap_or_default();
     let mut table: Table =
@@ -391,7 +345,7 @@ pub fn set_key(file: &Path, path: &str, value: &str, validate: Validator<'_>) ->
         table.insert("schema".into(), Value::Integer(SCHEMA));
     }
     let out = toml::to_string(&table)?;
-    // Name the key being set when the schema's message does not.
+
     validate(&out).map_err(|Invalid(mut d)| {
         for x in &mut d {
             if x.key.is_empty() {
@@ -403,8 +357,6 @@ pub fn set_key(file: &Path, path: &str, value: &str, validate: Validator<'_>) ->
     rot_sys::fsutil::atomic_write(file, out.as_bytes(), 0o644)
 }
 
-/// Remove a key from a TOML file (reset to default), validated like
-/// [`set_key`]. Returns whether it existed.
 pub fn unset_key(file: &Path, path: &str, validate: Validator<'_>) -> Result<bool> {
     let Some(text) = rot_sys::fsutil::read_opt(file)? else {
         return Ok(false);
@@ -428,7 +380,6 @@ pub fn unset_key(file: &Path, path: &str, validate: Validator<'_>) -> Result<boo
     Ok(removed)
 }
 
-/// Look up a dotted key in the effective configuration.
 pub fn get_key(cfg: &Config, path: &str) -> Result<Option<Value>> {
     let v = Value::try_from(cfg)?;
     let mut cur = &v;
@@ -450,4 +401,3 @@ fn parse_value(s: &str) -> Value {
         .map(|w| w.v)
         .unwrap_or_else(|_| Value::String(s.to_string()))
 }
-

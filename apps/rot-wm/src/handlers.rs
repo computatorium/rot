@@ -1,7 +1,3 @@
-//! Wayland protocol handlers. Each handler only translates the protocol
-//! event into a `rot-layout` call (through [`Rot`]) or a small piece of
-//! surface bookkeeping; geometry decisions are never made here.
-
 use std::os::fd::OwnedFd;
 
 use smithay::backend::renderer::utils::{on_commit_buffer_handler, with_renderer_surface_state};
@@ -74,8 +70,6 @@ fn root_of(surface: &WlSurface) -> WlSurface {
     root
 }
 
-// ---- compositor ---------------------------------------------------------
-
 impl CompositorHandler for Rot {
     fn compositor_state(&mut self) -> &mut CompositorState {
         &mut self.c.compositor_state
@@ -87,8 +81,7 @@ impl CompositorHandler for Rot {
         }
         match client.get_data::<ClientState>() {
             Some(s) => &s.compositor_state,
-            // Every client is inserted with ClientState; this is unreachable
-            // in practice, but must not panic on a foreign client.
+
             None => {
                 static FALLBACK: std::sync::OnceLock<CompositorClientState> =
                     std::sync::OnceLock::new();
@@ -98,9 +91,6 @@ impl CompositorHandler for Rot {
     }
 
     fn new_surface(&mut self, surface: &WlSurface) {
-        // Do not let a client's not-yet-finished GPU work stall our
-        // renderer: wait for its explicit-sync acquire point, or for the
-        // implicit fence of its dmabuf, before the commit is applied.
         smithay::wayland::compositor::add_pre_commit_hook::<Self, _>(
             surface,
             |rot, _dh, surface| {
@@ -203,8 +193,6 @@ impl CompositorHandler for Rot {
                     if has_buffer(surface) {
                         self.c.mapped.insert(id);
                     } else if self.c.mapped.contains(&id) {
-                        // Null buffer: the client unmapped; it must
-                        // re-initialize before it is shown again.
                         debug!(window = id.0, "unmapped by client");
                         if let Some(w) = self.unmanage(id) {
                             self.c.pending.push((w, true));
@@ -222,7 +210,6 @@ impl CompositorHandler for Rot {
             warn!(error = ?e, "initial popup configure");
         }
 
-        // Layer surfaces: initial configure, then re-arrange work areas.
         let layer_output = self.c.outputs.iter().find_map(|e| {
             layer_map_for_output(&e.output)
                 .layer_for_surface(surface, WindowSurfaceType::TOPLEVEL)
@@ -252,7 +239,6 @@ impl CompositorHandler for Rot {
             }
         }
 
-        // Cursor surface hotspot follows buffer offsets.
         if matches!(&self.c.cursor_status, CursorImageStatus::Surface(s) if s == surface) {
             with_states(surface, |st| {
                 let delta = st
@@ -269,7 +255,6 @@ impl CompositorHandler for Rot {
             });
         }
 
-        // Damage tracking decides what actually gets redrawn.
         self.queue_redraw_all();
     }
 }
@@ -303,15 +288,13 @@ impl DmabufHandler for Rot {
     }
 }
 
-// ---- xdg-shell ----------------------------------------------------------
-
 impl Rot {
     fn unconstrain_popup(&self, popup: &PopupSurface) {
         let Ok(root) = find_popup_root_surface(&PopupKind::Xdg(popup.clone())) else {
             return;
         };
         let popup_offset = get_popup_toplevel_coords(&PopupKind::Xdg(popup.clone()));
-        // Target: the whole output, relative to the root's geometry origin.
+
         let target = if let Some(id) = self.c.window_id(&root) {
             let Some(w) = self.c.windows.get(&id) else {
                 return;
@@ -353,7 +336,6 @@ impl XdgShellHandler for Rot {
     }
 
     fn new_toplevel(&mut self, surface: ToplevelSurface) {
-        // Chromeless: Rot draws only borders.
         surface.with_pending_state(|st| st.decoration_mode = Some(DecorationMode::ServerSide));
         self.c
             .pending
@@ -448,7 +430,7 @@ impl XdgShellHandler for Rot {
                 self.c.wm.state.set_fullscreen(id, true);
                 self.apply();
             }
-            // Before management starts: answered by the initial configure.
+
             None => {
                 if surface.is_initial_configure_sent() {
                     surface.send_configure();
@@ -465,7 +447,6 @@ impl XdgShellHandler for Rot {
     }
 
     fn maximize_request(&mut self, surface: ToplevelSurface) {
-        // Tiling decides sizes; the protocol still requires a configure.
         if surface.is_initial_configure_sent() {
             surface.send_configure();
         }
@@ -511,7 +492,6 @@ impl XdgDecorationHandler for Rot {
     }
 
     fn request_mode(&mut self, toplevel: ToplevelSurface, _mode: DecorationMode) {
-        // Always server side: Rot is chromeless and draws the border.
         toplevel.with_pending_state(|st| st.decoration_mode = Some(DecorationMode::ServerSide));
         if toplevel.is_initial_configure_sent() {
             toplevel.send_pending_configure();
@@ -522,12 +502,8 @@ impl XdgDecorationHandler for Rot {
         self.request_mode(toplevel, DecorationMode::ServerSide);
     }
 
-    fn decoration_destroyed(&mut self, _toplevel: ToplevelSurface) {
-        // Rot draws no client-visible decorations: nothing changes.
-    }
+    fn decoration_destroyed(&mut self, _toplevel: ToplevelSurface) {}
 }
-
-// ---- layer shell --------------------------------------------------------
 
 impl WlrLayerShellHandler for Rot {
     fn shell_state(&mut self) -> &mut WlrLayerShellState {
@@ -547,7 +523,6 @@ impl WlrLayerShellHandler for Rot {
             .filter(|o| self.c.output_id(o).is_some())
             .or_else(|| self.c.focused_output());
         let Some(output) = output else {
-            // No output to put it on.
             surface.send_close();
             return;
         };
@@ -588,8 +563,6 @@ impl WlrLayerShellHandler for Rot {
     }
 }
 
-// ---- seat, selection ----------------------------------------------------
-
 impl SeatHandler for Rot {
     type KeyboardFocus = KbTarget;
     type PointerFocus = WlSurface;
@@ -624,7 +597,6 @@ impl SelectionHandler for Rot {
         source: Option<smithay::wayland::selection::SelectionSource>,
         _seat: Seat<Self>,
     ) {
-        // Wayland → X11.
         if let Some(xwm) = self.c.xwm.as_mut()
             && let Err(e) = xwm.new_selection(ty, source.map(|s| s.mime_types()))
         {
@@ -640,7 +612,6 @@ impl SelectionHandler for Rot {
         _seat: Seat<Self>,
         _user_data: &(),
     ) {
-        // X11 → Wayland.
         if let Some(xwm) = self.c.xwm.as_mut()
             && let Err(e) = xwm.send_selection(ty, mime_type, fd)
         {
@@ -706,8 +677,6 @@ impl PrimarySelectionHandler for Rot {
     }
 }
 
-// ---- outputs and scaling ------------------------------------------------
-
 impl OutputHandler for Rot {}
 
 impl FractionalScaleHandler for Rot {
@@ -729,16 +698,12 @@ impl FractionalScaleHandler for Rot {
     }
 }
 
-// ---- activation ---------------------------------------------------------
-
 impl XdgActivationHandler for Rot {
     fn activation_state(&mut self) -> &mut XdgActivationState {
         &mut self.c.xdg_activation_state
     }
 
     fn token_created(&mut self, _token: XdgActivationToken, data: XdgActivationTokenData) -> bool {
-        // Only a client that has keyboard focus (recent serial) may hand out
-        // activation tokens.
         let Some((serial, seat)) = data.serial else {
             return false;
         };
@@ -761,15 +726,12 @@ impl XdgActivationHandler for Rot {
             self.c.wm.state.focus(id);
             self.apply();
         } else if let Some(id) = self.c.window_id(&surface) {
-            // Stale token: mark urgent instead of stealing focus.
             self.c.wm.state.set_urgent(id, true);
             self.apply();
         }
         self.c.xdg_activation_state.remove_token(&token);
     }
 }
-
-// ---- session lock -------------------------------------------------------
 
 impl SessionLockHandler for Rot {
     fn lock_state(&mut self) -> &mut SessionLockManagerState {
@@ -785,8 +747,6 @@ impl SessionLockHandler for Rot {
     }
 
     fn new_surface(&mut self, surface: LockSurface, output: WlOutput) {
-        // Only the current locker draws the lock screen (a refused second
-        // locker keeps its object and could otherwise replace surfaces).
         if !self.c.lock.is_current(surface.ext_session_lock()) {
             return;
         }
@@ -795,8 +755,6 @@ impl SessionLockHandler for Rot {
         }
     }
 }
-
-// ---- idle ---------------------------------------------------------------
 
 impl IdleInhibitHandler for Rot {
     fn inhibit(&mut self, surface: WlSurface) {
@@ -814,11 +772,8 @@ impl IdleNotifierHandler for Rot {
     }
 }
 
-// ---- pointer ------------------------------------------------------------
-
 impl PointerConstraintsHandler for Rot {
     fn new_constraint(&mut self, surface: &WlSurface, pointer: &PointerHandle<Self>) {
-        // Only the focused window's surface may confine/lock the pointer.
         if pointer.current_focus().as_ref() == Some(surface) {
             with_pointer_constraint(surface, pointer, |c| {
                 if let Some(c) = c {
@@ -859,7 +814,6 @@ impl smithay::wayland::drm_syncobj::DrmSyncobjHandler for Rot {
     }
 }
 
-/// Keep `WaylandFocus` in use for trait method resolution on WlSurface.
 #[allow(dead_code)]
 fn _focus_is_surface(s: &WlSurface) -> bool {
     s.wl_surface().is_some()

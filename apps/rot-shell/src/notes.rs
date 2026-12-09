@@ -1,9 +1,3 @@
-//! The notification stack: a column of cards built from rot-ui widgets.
-//! A card is a pointer area around a framed container holding the summary,
-//! the application and time, the body and the action buttons; the stack
-//! ends with an "N more" row when notifications wait. [`Notes::sync`]
-//! rebuilds only from the first card that differs from what is shown.
-
 use std::rc::Rc;
 
 use rot_core::locale;
@@ -18,10 +12,9 @@ use crate::config;
 use crate::notify::{Notification, Queue, Urgency};
 use crate::target::Target;
 
-/// One thing in the stack.
 enum Shown {
     Card(Rc<Notification>),
-    /// The "N more" row for this many waiting notifications.
+
     More(usize),
 }
 
@@ -38,17 +31,15 @@ impl Shown {
 struct Entry {
     what: Shown,
     root: WidgetId,
-    /// The action buttons of a card with the action key each sends.
+
     actions: Vec<(WidgetId, String)>,
 }
 
-/// The cards on one notification surface.
 #[derive(Default)]
 pub struct Notes {
     entries: Vec<Entry>,
 }
 
-/// Style the stack's root: the gaps between cards are `surface`.
 pub fn style_root(ui: &mut Ui) {
     let colors = ui.theme().tokens.colors.clone();
     let root = ui.root();
@@ -63,14 +54,12 @@ pub fn style_root(ui: &mut Ui) {
 }
 
 impl Notes {
-    /// Drop every card (the theme changed: their frames carry colours).
     pub fn reset(&mut self, ui: &mut Ui) {
         for e in self.entries.drain(..) {
             ui.remove(e.root);
         }
     }
 
-    /// Make the stack show the queue's visible notifications.
     pub fn sync(&mut self, ui: &mut Ui, queue: &Queue, cfg: &config::Notifications) {
         let mut want: Vec<Shown> = queue
             .visible()
@@ -99,9 +88,6 @@ impl Notes {
         }
     }
 
-    /// The root widget of the card for notification `id`.
-
-    /// The notification and action key of the button `w`.
     pub fn action_of(&self, w: WidgetId) -> Option<(u32, &str)> {
         self.entries.iter().find_map(|e| {
             let Shown::Card(n) = &e.what else { return None };
@@ -113,7 +99,6 @@ impl Notes {
     }
 }
 
-/// A container with `surface` fill and a 1 px frame in `border`.
 fn framed(ui: &mut Ui, parent: WidgetId, border: rot_ui::Rgba, layout: Layout) -> Id<Container> {
     let colors = ui.theme().tokens.colors.clone();
     let frame = ui.add(parent, Container::new(), layout);
@@ -149,7 +134,6 @@ fn more(ui: &mut Ui, colors: &Roles, waiting: usize) -> Entry {
     }
 }
 
-/// Text in the role `role`.
 fn role(ui: &mut Ui, id: impl Into<WidgetId>, role: TextRole) {
     ui.set_look(
         id,
@@ -160,7 +144,6 @@ fn role(ui: &mut Ui, id: impl Into<WidgetId>, role: TextRole) {
     );
 }
 
-/// The body's bold and italic runs as text spans.
 fn spans(n: &Notification) -> Vec<Span> {
     n.spans
         .iter()
@@ -196,7 +179,7 @@ fn card(ui: &mut Ui, colors: &Roles, n: &Rc<Notification>, cfg: &config::Notific
     } else {
         Tone::Normal
     };
-    // The summary, or the application when there is none.
+
     let title = if n.summary.is_empty() {
         &n.app
     } else {
@@ -253,7 +236,6 @@ fn card(ui: &mut Ui, colors: &Roles, n: &Rc<Notification>, cfg: &config::Notific
     }
 }
 
-/// When the notification was sent, in the user's zone and clock style.
 fn time_of(n: &Notification) -> String {
     let at = n.sent.to_zoned(locale::system_zone());
     let part = |v: i8| u8::try_from(v).unwrap_or(0);

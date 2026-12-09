@@ -1,39 +1,31 @@
-//! Border and background colours from Rot's design tokens.
-//!
-//! Appearance comes from `rot_core::appearance`, the one loader shared by
-//! every Rot component; this module only converts the tokens to the
-//! renderer's colour format.
-
 use anyhow::Result;
 use rot_core::appearance;
 use rot_theme::{Rgba, Tokens};
 
-/// Linear-alpha RGBA in 0..=1, as the renderer wants it.
 pub type Color = [f32; 4];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Colors {
     pub background: Color,
-    /// Inactive tab/stack headers.
+
     pub raised: Color,
     pub focused: Color,
     pub unfocused: Color,
     pub urgent: Color,
     pub bevel_light: Color,
     pub bevel_dark: Color,
-    /// Header title text on `raised`/`unfocused`, and on `focused`.
+
     pub text: Color,
     pub text_on_focused: Color,
 }
 
-/// Colours and the UI typography (tab/stack titles).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Look {
     pub colors: Colors,
     pub typography: rot_theme::Typography,
-    /// Tab/stack header height, logical px: a control less one step.
+
     pub header_height: f64,
-    /// Logical px between the header edge and its title.
+
     pub title_inset: f32,
 }
 
@@ -73,15 +65,11 @@ impl Look {
         }
     }
 
-    /// The built-in palette, dark.
     pub fn builtin() -> Look {
         Look::from_tokens(&appearance::builtin_tokens())
     }
 }
 
-/// Resolve the user's appearance settings. The caller keeps the previous
-/// look on error.
 pub fn load() -> Result<Look> {
     Ok(Look::from_tokens(&appearance::load_tokens()?))
 }
-

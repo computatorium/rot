@@ -1,9 +1,3 @@
-//! Sound: `pw-dump` JSON for discovery (devices, streams, defaults),
-//! `wpctl` for volume and for every action. `wpctl status` is a text table
-//! meant for people and changes between versions, so it is never parsed.
-//! Live updates come from the `pactl subscribe` supervisor shared with the
-//! shell's volume module.
-
 use std::thread;
 
 use rot_desktop::audio::{Reader, event_kind, get_volume};
@@ -14,18 +8,16 @@ use serde_json::Value;
 
 use crate::live::Update;
 
-/// A sink or source.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Device {
     pub id: u32,
     pub name: String,
     pub label: String,
-    /// Percent as `wpctl` shows it (100 = 0 dB).
+
     pub percent: u16,
     pub muted: bool,
 }
 
-/// An application's playback or recording stream.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Stream {
     pub id: u32,
@@ -45,12 +37,11 @@ pub struct AudioState {
     pub default_source: Option<u32>,
 }
 
-/// What `pw-dump` says, before volumes are read.
 #[derive(Debug, Default, PartialEq)]
 pub struct Dump {
     pub sinks: Vec<(u32, String, String)>,
     pub sources: Vec<(u32, String, String)>,
-    /// (id, application, title, capture)
+
     pub streams: Vec<(u32, String, String, bool)>,
     pub default_sink: Option<String>,
     pub default_source: Option<String>,
@@ -63,13 +54,12 @@ fn prop<'a>(node: &'a Value, key: &str) -> Option<&'a str> {
         .filter(|s| !s.is_empty())
 }
 
-/// The node name a `default` metadata entry points at.
 fn default_name(entries: &[Value], key: &str) -> Option<String> {
     let value = entries
         .iter()
         .find(|e| e.get("key").and_then(Value::as_str) == Some(key))?
         .get("value")?;
-    // Normally an object; some versions store the JSON as a string.
+
     match value {
         Value::Object(o) => o.get("name")?.as_str().map(str::to_string),
         Value::String(s) => serde_json::from_str::<Value>(s)
@@ -135,7 +125,6 @@ pub fn parse_dump(json: &str) -> Result<Dump, String> {
     Ok(d)
 }
 
-/// Combine a dump with volumes (`read` returns percent and mute of a node).
 pub fn assemble(d: Dump, read: impl Fn(u32) -> Option<(u16, bool)>) -> AudioState {
     let vol = |id| read(id).unwrap_or((0, false));
     let dev = |(id, name, label): (u32, String, String)| {
@@ -198,7 +187,6 @@ pub fn read_state() -> Result<AudioState, String> {
     }))
 }
 
-/// Volume in `wpctl`'s terms: 1.0 is 100 %, at most 150 %.
 pub fn volume_arg(percent: f64) -> String {
     format!("{:.2}", (percent / 100.0).clamp(0.0, 1.5))
 }
@@ -227,7 +215,6 @@ pub fn act(op: &crate::live::Op) -> Result<(), String> {
     }
 }
 
-/// Does a `pactl subscribe` line change what the page shows?
 pub fn relevant(line: &str) -> bool {
     matches!(
         event_kind(line),
@@ -235,9 +222,6 @@ pub fn relevant(line: &str) -> bool {
     )
 }
 
-/// Start the reader and the shared `pactl subscribe` follower (on a
-/// thread of its own). The returned reader re-reads on request (after an
-/// action).
 pub fn spawn(waker: Waker) -> Reader {
     let reader = Reader::spawn("rot-settings sound", read_state, move |st| {
         waker.send_latest("audio", Update::Audio(st.clone()))
@@ -253,4 +237,3 @@ pub fn spawn(waker: Waker) -> Reader {
     });
     reader
 }
-

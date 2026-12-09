@@ -1,5 +1,3 @@
-//! Glyph rasterization (swash) and compositing into a pixmap.
-
 use std::hash::{Hash, Hasher};
 
 use parley::PositionedLayoutItem;
@@ -11,11 +9,8 @@ use swash::zeno::{Format, Vector};
 use crate::cache::{GlyphKey, GlyphMask, MaskKind};
 use crate::{Antialias, Rgba, TextLayout, TextSystem};
 
-/// Horizontal subpixel positions per pixel (glyph x is quantized to 1/4 px).
 const SUBPIXEL_BUCKETS: u8 = 4;
 
-/// Byte order of the target pixels. tiny-skia pixmaps are premultiplied
-/// RGBA; `wl_shm` ARGB8888 is premultiplied BGRA in memory.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PixelOrder {
     #[default]
@@ -23,19 +18,16 @@ pub enum PixelOrder {
     Bgra,
 }
 
-/// A premultiplied 8-bit target with a clip rectangle (physical px).
 pub struct Canvas<'a> {
     pub data: &'a mut [u8],
     pub width: u32,
     pub height: u32,
     pub order: PixelOrder,
-    /// Clip as `(x0, y0, x1, y1)`, exclusive end.
+
     pub clip: (i32, i32, i32, i32),
 }
 
 impl<'a> Canvas<'a> {
-    /// Whole-pixmap canvas. `data` should hold `width * height * 4` bytes;
-    /// a shorter buffer is drawn into as far as it goes, never past it.
     pub fn new(data: &'a mut [u8], width: u32, height: u32, order: PixelOrder) -> Canvas<'a> {
         debug_assert_eq!(data.len(), width as usize * height as usize * 4);
         let clip = (0, 0, width as i32, height as i32);
@@ -48,7 +40,6 @@ impl<'a> Canvas<'a> {
         }
     }
 
-    /// Intersect the clip with `(x0, y0, x1, y1)`.
     pub fn with_clip(mut self, c: (i32, i32, i32, i32)) -> Canvas<'a> {
         self.clip = (
             self.clip.0.max(c.0),
@@ -67,8 +58,6 @@ fn mul255(a: u32, b: u32) -> u32 {
 }
 
 impl TextSystem {
-    /// Draw `layout` with its top-left at `origin` (physical px). Spans
-    /// without their own colour use `color`.
     pub fn draw(
         &mut self,
         layout: &TextLayout,
@@ -80,7 +69,7 @@ impl TextSystem {
         if cx0 >= cx1 || cy0 >= cy1 {
             return;
         }
-        // Backgrounds first, so no glyph of a neighbouring run is painted over.
+
         for line in layout.inner.lines() {
             let m = line.metrics();
             let (top, bottom) = (origin.1 + m.block_min_coord, origin.1 + m.block_max_coord);
@@ -129,7 +118,7 @@ impl TextSystem {
                     continue;
                 };
                 let baseline_y = rot_base::px(origin.1 + run.baseline(), 1.0);
-                // Pass 1: place glyphs, collect cache misses.
+
                 self.placed.clear();
                 let mut misses = 0;
                 for g in run.positioned_glyphs() {
@@ -157,7 +146,7 @@ impl TextSystem {
                     }
                     self.placed.push((key, px as i32, gy));
                 }
-                // Pass 2: rasterize misses with one scaler for the run.
+
                 if misses > 0 {
                     let mut scaler = self
                         .scx
@@ -180,14 +169,13 @@ impl TextSystem {
                         }
                     }
                 }
-                // Pass 3: composite.
+
                 for (key, x, y) in &self.placed {
                     if let Some(m) = self.cache.peek(key) {
                         blit(canvas, m, *x, *y, col);
                     }
                 }
-                // Decorations over the glyphs, from the font's own metrics
-                // unless the span overrode them.
+
                 let fm = r.font_metrics();
                 let x = origin.0 + run.offset();
                 let xs = span_px(x, run.advance());
@@ -210,16 +198,12 @@ impl TextSystem {
     }
 }
 
-/// A `[start, end)` pixel span for a float start and length: both edges
-/// rounded, at least one pixel thick.
 fn span_px(start: f32, len: f32) -> (i32, i32) {
     let a = rot_base::px(start, 1.0);
     let b = rot_base::px(start + len, 1.0);
     (a, b.max(a.saturating_add(1)))
 }
 
-/// Source-over blend of `(r, g, b)` at alpha `a` into one pixel (already in
-/// the canvas byte order).
 #[inline]
 fn blend_px(d: &mut [u8; 4], r: u32, g: u32, b: u32, a: u32) {
     let inv = 255 - a;
@@ -229,8 +213,6 @@ fn blend_px(d: &mut [u8; 4], r: u32, g: u32, b: u32, a: u32) {
     d[3] = (a + mul255(u32::from(d[3]), inv)) as u8;
 }
 
-/// Fill the pixel columns `xs` and rows `ys` (each `[start, end)`), clipped
-/// to the canvas clip, with `color` source-over.
 fn fill_rect(c: &mut Canvas<'_>, xs: (i32, i32), ys: (i32, i32), color: Rgba) {
     let w = c.width as usize;
     let bounds = |lo: i32, hi: i32, (a, b): (i32, i32), max: usize| {
@@ -305,7 +287,6 @@ fn rasterize(
     };
     let mut data = img.data;
     if kind == MaskKind::Color {
-        // swash yields straight alpha; blend expects premultiplied.
         for p in data.as_chunks_mut::<4>().0 {
             let a = u32::from(p[3]);
             for c in &mut p[..3] {
@@ -323,7 +304,6 @@ fn rasterize(
     }
 }
 
-/// Composite one glyph mask with source-over at pen position (`x`, baseline `y`).
 fn blit(c: &mut Canvas<'_>, m: &GlyphMask, x: i32, y: i32, color: Rgba) {
     if m.width == 0 || m.height == 0 {
         return;
@@ -349,7 +329,7 @@ fn blit(c: &mut Canvas<'_>, m: &GlyphMask, x: i32, y: i32, color: Rgba) {
         let row = (y0 + sy) as usize * stride;
         for sx in sx0..sx1 {
             let di = row + (x0 + sx) as usize * 4;
-            // The canvas and mask are sized by their callers; a short buffer skips the pixel.
+
             let Some(d) = c
                 .data
                 .get_mut(di..di + 4)

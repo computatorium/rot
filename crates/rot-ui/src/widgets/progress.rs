@@ -6,11 +6,6 @@ use crate::widget::{Access, Constraint, Cx, MeasureCx, Measured, PaintCx, Role, 
 
 use super::{bar_with_text, clamp01, fill_px, trough};
 
-/// The indeterminate sweep, shared by [`Progress`] and the status bar: a
-/// phase in 0..1 that advances with the frame clock, one sweep per
-/// `appearance.sweep_ms`. It asks for frames only while it moves: the
-/// surface is visible (the tree runs no frames otherwise), the progress is
-/// indeterminate and motion is on.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Sweep {
     phase: f32,
@@ -25,14 +20,12 @@ impl Sweep {
         indeterminate && cx.theme.tokens.motion.animates()
     }
 
-    /// The widget changed: start asking for frames if it needs them.
     pub(crate) fn changed(&self, indeterminate: bool, cx: &mut Cx<'_>) {
         if Sweep::moving(indeterminate, cx) {
             cx.request_frame();
         }
     }
 
-    /// One frame: move by the time since the last and ask for the next.
     pub(crate) fn frame(&mut self, indeterminate: bool, cx: &mut Cx<'_>, t: FrameTime) {
         if !Sweep::moving(indeterminate, cx) {
             return;
@@ -44,12 +37,6 @@ impl Sweep {
     }
 }
 
-/// A progress bar: determinate (`set_value(0..=1)`) or indeterminate (a
-/// block sweeping across the bar). An indeterminate bar animates itself on
-/// the frame clock while its surface is visible ([`Sweep`]); with
-/// `appearance.motion = false` it is static stripes and asks for no frames.
-/// Optional label text centred over the bar, inverted where the bar covers
-/// it.
 pub struct Progress {
     value: f32,
     indeterminate: bool,
@@ -72,12 +59,12 @@ impl Progress {
             label: String::new(),
         }
     }
-    /// Indeterminate: work of unknown length.
+
     pub fn indeterminate(mut self, on: bool) -> Progress {
         self.indeterminate = on;
         self
     }
-    /// Text over the bar ("Copying 3 of 10").
+
     pub fn label(mut self, text: impl Into<String>) -> Progress {
         self.label = text.into();
         self
@@ -85,8 +72,7 @@ impl Progress {
     pub fn value(&self) -> f32 {
         self.value
     }
-    /// The done fraction, clamped to 0..=1 (non-finite = 0); true if it
-    /// changed.
+
     pub fn set_value(&mut self, v: f32) -> bool {
         let v = clamp01(v);
         let changed = v != self.value;
@@ -104,21 +90,19 @@ impl Progress {
     pub fn text(&self) -> &str {
         &self.label
     }
-    /// Change the label (empty = none); true if it changed.
+
     pub fn set_label(&mut self, text: impl Into<String>) -> bool {
         let t = text.into();
         let changed = t != self.label;
         self.label = t;
         changed
     }
-    /// Position of the indeterminate sweep, 0..1.
+
     pub fn phase(&self) -> f32 {
         self.sweep.phase()
     }
 }
 
-/// Paint a progress bar into `px` (shared with the status bar):
-/// `value: None` = indeterminate at `phase`.
 pub(crate) fn paint_bar(
     cx: &mut PaintCx<'_, '_>,
     look: &crate::Look,
@@ -147,7 +131,6 @@ pub(crate) fn paint_bar(
             bar_with_text(cx, inner, bar, fill, text, fg, on);
         }
         None => {
-            // Motion off: static stripes, one stripe width apart.
             let sw = px(cx.theme.metrics.sm, cx.scale).max(1);
             let mut x = inner.x0;
             while x < inner.x1 {
