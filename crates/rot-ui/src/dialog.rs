@@ -52,9 +52,8 @@ impl DialogButton {
     }
 }
 
-// ROT-GAP(ui-dialogs): the body is built once; the app gets its widgets'
-// events (`Event::Dialog`) but cannot change them afterwards. Dialogs have a
-// fixed size and no portal-backed pickers.
+// ROT-GAP(ui-dialogs): dialogs have a fixed size (the height is taken from
+// the body when it opens) and no portal-backed pickers.
 /// Fills the body container of a dialog.
 pub type BodyBuilder = Box<dyn FnOnce(&mut Ui, WidgetId)>;
 
@@ -366,6 +365,46 @@ mod tests {
         let e = ui.next_event().unwrap();
         assert_eq!(e, Event::Submitted(f));
         assert_eq!(st.event(e), Some(DialogOut::Close(Some(2))));
+    }
+
+    #[test]
+    fn dialog_updates_are_requests_applied_to_the_dialogs_own_ui() {
+        let mut app = Ui::new(&theme::builtin_tokens());
+        let slot = std::rc::Rc::new(std::cell::Cell::new(None));
+        let s = slot.clone();
+        let body: BodyBuilder = Box::new(move |ui, body| {
+            s.set(Some(ui.add(
+                body,
+                Label::new("Calculating"),
+                Layout::default(),
+            )));
+        });
+        let d = app.open_dialog(DialogSpec::new("P", DialogBody::Custom(body)));
+        let other = app.open_dialog(DialogSpec::new("Q", DialogBody::Text("x".into())));
+        let label = slot.clone();
+        app.update_dialog(d, move |ui| {
+            let id = label.get().unwrap();
+            ui.get_mut(id).unwrap().set_text("42 bytes");
+        });
+        let mut reqs = app.take_surface_requests();
+        assert_eq!(reqs.len(), 3, "open, open, update: in order");
+        let Some(crate::SurfaceRequest::UpdateDialog { id, update }) = reqs.pop() else {
+            panic!("an update request");
+        };
+        assert_eq!(id, d);
+        assert_ne!(id, other);
+        // The platform builds the dialog's Ui from the open request, then
+        // runs the update on it.
+        let Some(crate::SurfaceRequest::OpenDialog { spec, .. }) = reqs.into_iter().next() else {
+            panic!("the open request");
+        };
+        let mut dui = app.new_like(Default::default());
+        let _st = DialogState::build(*spec, &mut dui);
+        dui.resize(420.0, 300.0, 1.0);
+        let id = slot.get().unwrap();
+        assert_eq!(dui.get(id).unwrap().text(), "Calculating");
+        update(&mut dui);
+        assert_eq!(dui.get(id).unwrap().text(), "42 bytes");
     }
 
     #[test]

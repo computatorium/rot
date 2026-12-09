@@ -195,6 +195,11 @@ pub enum Input {
     FocusOut,
     /// Text arriving from a clipboard read requested by this widget.
     Paste(String),
+    /// Data of the type chosen for a [`Request::PasteAs`].
+    PasteData {
+        mime: String,
+        data: Vec<u8>,
+    },
     /// IME composition (text-input-v3). Empty text ends it. The cursor is a
     /// byte range inside the preedit text.
     Preedit {
@@ -264,13 +269,20 @@ pub enum Event {
 /// Something only the platform layer can do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
-    SetClipboard(String),
-    SetPrimary(String),
+    /// Offer this on the clipboard (`ClipData::text` or a `String` for text).
+    SetClipboard(crate::ClipData),
+    /// Offer this as the primary selection.
+    SetPrimary(crate::ClipData),
     /// Read the clipboard (or primary selection) and deliver
     /// [`Input::Paste`] to `target`.
-    Paste {
+    Paste { target: WidgetId, primary: bool },
+    /// Read the best of `mimes` (most wanted first) the clipboard (or
+    /// primary selection) offers and deliver [`Input::PasteData`] to
+    /// `target`; nothing arrives if none is offered.
+    PasteAs {
         target: WidgetId,
         primary: bool,
+        mimes: Vec<String>,
     },
 }
 
@@ -290,6 +302,12 @@ pub enum SurfaceRequest {
     OpenDialog { id: DialogId, spec: Box<DialogSpec> },
     /// The app closed a dialog it opened; no [`Event::DialogClosed`].
     CloseDialog(DialogId),
+    /// Run this on the open dialog's own `Ui` (change its widgets); ignored
+    /// if the dialog is gone.
+    UpdateDialog {
+        id: DialogId,
+        update: Box<dyn FnOnce(&mut crate::Ui)>,
+    },
 }
 
 /// Pointer cursor a widget wants while hovered.

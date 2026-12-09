@@ -50,7 +50,7 @@ impl Widget for ClipSink {
         if let Input::Key(k) = ev
             && k.key == Key::Space
         {
-            cx.request(Request::SetClipboard(self.text.clone()));
+            cx.request(Request::SetClipboard(self.text.clone().into()));
             return true;
         }
         false

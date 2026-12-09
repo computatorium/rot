@@ -214,19 +214,6 @@ fn hex(c: u8) -> Option<u8> {
     (c as char).to_digit(16).map(|d| d as u8)
 }
 
-/// Encode a path for a `file://` URI: unreserved characters and `/` stay.
-pub fn percent_encode(p: &str) -> String {
-    let mut out = String::with_capacity(p.len());
-    for b in p.bytes() {
-        if b.is_ascii_alphanumeric() || b"-._~/".contains(&b) {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
-}
-
 /// `~/.config/gtk-3.0/bookmarks`: one `file:///path [label]` per line.
 /// Other URI schemes (sftp, smb…) are not handled by Explorer and are
 /// skipped.
@@ -273,7 +260,7 @@ pub fn read_bookmarks(config_home: &Path) -> Vec<Bookmark> {
 /// The file's text with `path` added (or removed), keeping every other
 /// line (labels, foreign URIs, comments) as it was.
 pub fn edit_bookmarks(text: &str, path: &Path, add: bool) -> String {
-    let uri = format!("file://{}", percent_encode(&path.to_string_lossy()));
+    let uri = rot_desktop::file_uri(path);
     let mut lines: Vec<&str> = text.lines().collect();
     let is_it = |l: &&str| l.split(' ').next() == Some(uri.as_str());
     if add {
@@ -424,7 +411,7 @@ file:///srv
     #[test]
     fn percent_round_trip() {
         let s = "/tmp/a b/ü#%";
-        assert_eq!(percent_decode(&percent_encode(s)), s);
-        assert_eq!(percent_encode("/a b"), "/a%20b");
+        assert_eq!(percent_decode(&rot_desktop::percent_encode(s)), s);
+        assert_eq!(rot_desktop::percent_encode("/a b"), "/a%20b");
     }
 }

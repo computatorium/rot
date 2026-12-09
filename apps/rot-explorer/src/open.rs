@@ -48,19 +48,22 @@ pub fn default_id(mime: &str) -> Option<String> {
     (f.success() && !id.is_empty()).then_some(id)
 }
 
-/// ROT-GAP(explorer-open-codes): the command line that opens `files` with `e`. rot-desktop removes the
-/// field codes from `Exec`; the files go last, which is where `%f %F %u
-/// %U` stand in practically every entry. `Terminal=true` entries run in
-/// `terminal`.
-pub fn argv_for(e: &Entry, files: &[PathBuf], terminal: &str) -> Vec<String> {
-    let mut v = Vec::new();
-    if e.terminal {
-        v.push(terminal.to_string());
-        v.push("-e".to_string());
-    }
-    v.extend(e.argv.iter().cloned());
-    v.extend(files.iter().map(|f| f.to_string_lossy().into_owned()));
-    v
+/// The commands that open `files` with `e` (field codes expanded by
+/// rot-desktop). `Terminal=true` entries run in `terminal`.
+pub fn commands_for(e: &Entry, files: &[PathBuf], terminal: &str) -> Vec<Vec<String>> {
+    e.command(files)
+        .into_iter()
+        .map(|argv| {
+            if e.terminal {
+                [terminal.to_string(), "-e".to_string()]
+                    .into_iter()
+                    .chain(argv)
+                    .collect()
+            } else {
+                argv
+            }
+        })
+        .collect()
 }
 
 /// Start `argv` in its own session with standard streams closed and signal
@@ -102,9 +105,11 @@ pub fn spawn_detached(argv: &[String], cwd: Option<&Path>) -> Result<()> {
 
 /// Open `files` (all of one type) with `entry`.
 pub fn open_with(entry: &Entry, files: &[PathBuf], terminal: &str) -> Result<()> {
-    let argv = argv_for(entry, files, terminal);
     let cwd = entry.path.as_deref().map(Path::new).filter(|p| p.is_dir());
-    spawn_detached(&argv, cwd).with_context(|| format!("opening with {}", entry.name))
+    for argv in commands_for(entry, files, terminal) {
+        spawn_detached(&argv, cwd).with_context(|| format!("opening with {}", entry.name))?;
+    }
+    Ok(())
 }
 
 /// Open each file with its default application; files that share one are
@@ -168,7 +173,9 @@ mod tests {
             generic_name: None,
             keywords: vec![],
             mime_types: mimes.iter().map(|s| s.to_string()).collect(),
-            argv: vec!["viewer".into(), "--new-window".into()],
+            exec: vec!["viewer".into(), "--new-window".into(), "%F".into()],
+            icon: None,
+            file: String::new(),
             terminal,
             path: None,
         }
@@ -194,16 +201,23 @@ mod tests {
     }
 
     #[test]
-    fn files_are_appended_and_terminal_entries_get_a_terminal() {
+    fn field_codes_expand_and_terminal_entries_get_a_terminal() {
         let e = entry("v.desktop", "Viewer", &[], false);
         assert_eq!(
-            argv_for(&e, &[PathBuf::from("/a b"), PathBuf::from("/c")], "foot"),
-            ["viewer", "--new-window", "/a b", "/c"]
+            commands_for(&e, &[PathBuf::from("/a b"), PathBuf::from("/c")], "foot"),
+            [["viewer", "--new-window", "/a b", "/c"]]
+        );
+        let mut single = entry("s.desktop", "Single", &[], false);
+        single.exec = vec!["one".into(), "%f".into()];
+        assert_eq!(
+            commands_for(&single, &[PathBuf::from("/a"), PathBuf::from("/b")], "foot").len(),
+            2,
+            "%f opens one file per invocation"
         );
         let t = entry("t.desktop", "Tui", &[], true);
         assert_eq!(
-            argv_for(&t, &[PathBuf::from("/x")], "foot"),
-            ["foot", "-e", "viewer", "--new-window", "/x"]
+            commands_for(&t, &[PathBuf::from("/x")], "foot"),
+            [["foot", "-e", "viewer", "--new-window", "/x"]]
         );
     }
 }

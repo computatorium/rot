@@ -287,6 +287,7 @@ enum Pending {
         token: u64,
         paths: Vec<PathBuf>,
         cancel: Arc<AtomicBool>,
+        values: dialogs::Values,
     },
     Info,
 }
@@ -408,7 +409,6 @@ pub struct Explorer {
     note: Option<String>,
     space_text: String,
     // clipboard and open
-    clip: Option<(ClipOp, String)>,
     paste_into: Option<PathBuf>,
     apps: Option<Arc<Vec<AppEntry>>>,
     ctx_apps: Vec<AppEntry>,
@@ -569,6 +569,7 @@ impl Explorer {
                 },
             )
             .multi(true)
+            .single_click(cfg.explorer.single_click)
             .with_sort(
                 sort.column,
                 if sort.desc {
@@ -668,7 +669,6 @@ impl Explorer {
             select_after,
             note: None,
             space_text: String::new(),
-            clip: None,
             paste_into: None,
             apps: None,
             ctx_apps: Vec::new(),
@@ -971,6 +971,7 @@ impl Explorer {
                 },
             )
             .multi(true)
+            .single_click(self.cfg.explorer.single_click)
             .with_sort(
                 sort.column,
                 if sort.desc {
@@ -1268,10 +1269,8 @@ impl Explorer {
         if paths.is_empty() {
             return;
         }
-        let text = clipboard::to_uri_list(&paths);
-        self.clip = Some((op, text.clone()));
         let what = fmt::count(paths.len(), "item", "items");
-        self.hs.borrow_mut().job = Some(Job::Clip(text));
+        self.hs.borrow_mut().job = Some(Job::Clip(clipboard::offer(op, &paths)));
         ui.activate(self.host.id());
         self.say(
             ui,
@@ -1298,10 +1297,9 @@ impl Explorer {
         let Some(text) = self.hs.borrow_mut().inbox.take() else {
             return;
         };
-        let (op, paths) = match (&self.clip, clipboard::parse(&text)) {
-            (Some((op, t)), Some((_, p))) if *t == text => (*op, p),
-            (_, Some((op, p))) => (op.unwrap_or(ClipOp::Copy), p),
-            (_, None) => {
+        let (op, paths) = match clipboard::parse(&text) {
+            Some((op, p)) => (op.unwrap_or(ClipOp::Copy), p),
+            None => {
                 self.say(ui, "The clipboard holds no files.");
                 return;
             }
@@ -1336,7 +1334,6 @@ impl Explorer {
                 },
             ),
             ClipOp::Cut => {
-                self.clip = None;
                 self.enqueue(
                     ui,
                     Task::Move {
@@ -1647,13 +1644,15 @@ impl Explorer {
         self.next_id += 1;
         let token = self.next_id;
         let (title, rows) = self.props_rows(&paths, None);
-        let id = ui.open_dialog(dialogs::properties(&title, rows));
+        let values = dialogs::Values::default();
+        let id = ui.open_dialog(dialogs::properties(&title, rows, &values));
         self.dialogs.push((
             id,
             Pending::Props {
                 token,
                 paths: paths.clone(),
                 cancel: cancel.clone(),
+                values,
             },
         ));
         if needs_totals && let Some(w) = self.waker.clone() {
@@ -2032,21 +2031,11 @@ impl Explorer {
         else {
             return;
         };
-        let (old, p) = self.dialogs.remove(i);
-        let Pending::Props { paths, cancel, .. } = p else {
+        let (id, Pending::Props { paths, values, .. }) = &self.dialogs[i] else {
             return;
         };
-        ui.close_dialog(old);
-        let (title, rows) = self.props_rows(&paths, Some(&totals));
-        let id = ui.open_dialog(dialogs::properties(&title, rows));
-        self.dialogs.push((
-            id,
-            Pending::Props {
-                token,
-                paths,
-                cancel,
-            },
-        ));
+        let (_, rows) = self.props_rows(paths, Some(&totals));
+        dialogs::update_properties(ui, *id, values, rows);
     }
 
     // ── table events ────────────────────────────────────────────────────

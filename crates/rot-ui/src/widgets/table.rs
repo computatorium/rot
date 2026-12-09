@@ -536,6 +536,7 @@ pub struct Table<M: TableModel> {
     columns: Vec<Column>,
     sel: Selection,
     multi: bool,
+    single_click: bool,
     sort: Option<(usize, SortDir)>,
     offset_y: f64,
     offset_x: f32,
@@ -565,6 +566,7 @@ impl<M: TableModel> Table<M> {
             columns,
             sel: Selection::new(),
             multi: false,
+            single_click: false,
             sort: None,
             offset_y: 0.0,
             offset_x: 0.0,
@@ -613,6 +615,13 @@ impl<M: TableModel> Table<M> {
     /// Ctrl/Shift click, Shift+arrows and Ctrl+A select several rows.
     pub fn multi(mut self, yes: bool) -> Table<M> {
         self.multi = yes;
+        self
+    }
+
+    /// A plain click on a row activates it (a double click does nothing
+    /// more); Ctrl/Shift clicks only select, and Enter always activates.
+    pub fn single_click(mut self, yes: bool) -> Table<M> {
+        self.single_click = yes;
         self
     }
 
@@ -1260,7 +1269,12 @@ impl<M: TableModel> Table<M> {
     fn click(&mut self, cx: &mut Cx<'_>, row: usize, count: u8) {
         let (ctrl, shift) = (cx.mods.ctrl, cx.mods.shift);
         self.pick(cx, row, ctrl, shift, false);
-        if count == 2 {
+        let activate = if self.single_click {
+            count == 1 && !ctrl && !shift
+        } else {
+            count == 2
+        };
+        if activate {
             cx.emit(Event::Activated(cx.id, row));
         }
     }

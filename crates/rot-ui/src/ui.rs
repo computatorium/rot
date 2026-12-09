@@ -484,6 +484,17 @@ impl Ui {
         self.surfaces.push(SurfaceRequest::CloseDialog(id));
     }
 
+    /// Change the body of dialog `id` while it is open: `update` runs on the
+    /// dialog's own `Ui` (keep the ids of the widgets the body builder added
+    /// to find them again). Requests are handled in order, so it may follow
+    /// [`Ui::open_dialog`] at once; it does nothing once the dialog ended.
+    pub fn update_dialog(&mut self, id: DialogId, update: impl FnOnce(&mut Ui) + 'static) {
+        self.surfaces.push(SurfaceRequest::UpdateDialog {
+            id,
+            update: Box::new(update),
+        });
+    }
+
     /// A Ui for a popup or dialog of this one: same look (including app
     /// styling), its own tree. The text system is lent (see
     /// [`Ui::into_text_system`]) so fonts and glyphs are not rebuilt.
@@ -1338,6 +1349,10 @@ impl Ui {
 
     pub fn paste(&mut self, target: WidgetId, text: String) {
         self.deliver(target, &Input::Paste(text));
+    }
+
+    pub fn paste_data(&mut self, target: WidgetId, mime: String, data: Vec<u8>) {
+        self.deliver(target, &Input::PasteData { mime, data });
     }
 
     /// Input-method input for the focused widget.

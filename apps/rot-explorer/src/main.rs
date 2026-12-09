@@ -60,12 +60,6 @@ fn main() {
 
 fn run(start: Option<String>) -> Result<()> {
     let cfg = config::load()?;
-    // ROT-GAP(ui-table-click): the table cannot activate on one click.
-    if cfg.explorer.single_click {
-        eprintln!(
-            "rot-explorer: explorer.single_click is not available yet (rot-ui's Table cannot activate on one click); two clicks open items"
-        );
-    }
     let tokens = rot_ui::theme::load_tokens_or_builtin();
     let mut ui = Ui::new(&tokens);
     let app = app::Explorer::build(&mut ui, cfg, start.as_deref());

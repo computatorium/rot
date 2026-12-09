@@ -162,7 +162,9 @@ impl TextInput {
 
     fn moved(&mut self, cx: &mut Cx<'_>) {
         if self.edit.has_selection() && !self.masked {
-            cx.request(Request::SetPrimary(self.edit.selected_text().to_string()));
+            cx.request(Request::SetPrimary(
+                self.edit.selected_text().to_string().into(),
+            ));
         }
         cx.repaint();
     }
@@ -249,7 +251,9 @@ impl TextInput {
             Key::Insert if m.ctrl && !m.shift && self.masked => {}
             Key::Delete if m.shift && !m.ctrl => {
                 if self.edit.has_selection() {
-                    cx.request(Request::SetClipboard(self.edit.selected_text().to_string()));
+                    cx.request(Request::SetClipboard(
+                        self.edit.selected_text().to_string().into(),
+                    ));
                     self.edit.backspace(false);
                     self.changed(cx);
                 }
@@ -266,12 +270,16 @@ impl TextInput {
             }
             Key::Char('c') if m.ctrl && !m.alt => {
                 if self.edit.has_selection() {
-                    cx.request(Request::SetClipboard(self.edit.selected_text().to_string()));
+                    cx.request(Request::SetClipboard(
+                        self.edit.selected_text().to_string().into(),
+                    ));
                 }
             }
             Key::Char('x') if m.ctrl && !m.alt => {
                 if self.edit.has_selection() {
-                    cx.request(Request::SetClipboard(self.edit.selected_text().to_string()));
+                    cx.request(Request::SetClipboard(
+                        self.edit.selected_text().to_string().into(),
+                    ));
                     self.edit.backspace(false);
                     self.changed(cx);
                 }
@@ -290,7 +298,9 @@ impl TextInput {
             }
             Key::Insert if m.ctrl && !m.shift => {
                 if self.edit.has_selection() {
-                    cx.request(Request::SetClipboard(self.edit.selected_text().to_string()));
+                    cx.request(Request::SetClipboard(
+                        self.edit.selected_text().to_string().into(),
+                    ));
                 }
             }
             _ => {

@@ -40,6 +40,7 @@
 
 #[cfg(feature = "accessibility")]
 mod a11y;
+mod clipboard;
 mod dialog;
 mod edit;
 pub mod geom;
@@ -57,6 +58,7 @@ mod wayland;
 mod widget;
 mod widgets;
 
+pub use clipboard::{ClipData, TEXT_MIMES, pick_mime};
 pub use dialog::{
     BodyBuilder, ButtonRole, DialogBody, DialogButton, DialogId, DialogOut, DialogSpec,
     DialogState, MESSAGE_CANCEL, MESSAGE_CONFIRM, MessageDialog,

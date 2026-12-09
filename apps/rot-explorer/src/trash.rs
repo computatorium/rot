@@ -13,7 +13,8 @@ use std::path::{Path, PathBuf};
 
 use crate::mime::MimeDb;
 use crate::model::{Item, Trashed};
-use crate::places::{percent_decode, percent_encode};
+use crate::places::percent_decode;
+use rot_desktop::percent_encode;
 
 /// A trash directory and the top directory its paths are relative to
 /// (`None` for the home trash: absolute paths).

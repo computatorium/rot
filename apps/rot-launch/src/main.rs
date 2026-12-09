@@ -310,11 +310,7 @@ fn run(args: Args) -> Result<i32> {
                     .iter()
                     .cloned()
                     .chain(e.keywords.iter().cloned())
-                    .chain(
-                        e.argv
-                            .first()
-                            .map(|p| p.rsplit('/').next().unwrap_or(p).to_string()),
-                    ),
+                    .chain(Some(e.program().to_string())),
             ),
             None => Candidate::new(&it.name, []),
         })

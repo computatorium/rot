@@ -11,7 +11,7 @@
 //!   exact fractional scaling; integer `wl_surface` scale otherwise;
 //! - keyboard through xkbcommon with compositor-driven repeat (SCTK),
 //!   pointer with high-resolution wheel (value120), cursor-shape-v1;
-//! - clipboard (wl_data_device) and primary selection, text only;
+//! - clipboard (wl_data_device) and primary selection, any MIME types;
 //! - text-input-v3 for input methods; AccessKit over AT-SPI.
 //!
 //! The loop blocks in `epoll` between events: no timers run unless a key
@@ -82,6 +82,7 @@ use smithay_client_toolkit as sctk;
 
 use rot_text::TextSystem;
 
+use crate::clipboard::{ClipData, pick_mime};
 use crate::dialog::{DialogId, DialogOut, DialogSpec, DialogState};
 use crate::geom::{Bounds, Damage, PxRect};
 use crate::paint::Painter;
@@ -434,14 +435,6 @@ struct Buf {
 /// compositor holds both).
 const MAX_BUFFERS: usize = 3;
 
-const TEXT_MIMES: [&str; 5] = [
-    "text/plain;charset=utf-8",
-    "UTF8_STRING",
-    "text/plain",
-    "STRING",
-    "TEXT",
-];
-
 type WinId = u32;
 
 enum Surf {
@@ -601,11 +594,11 @@ pub struct State {
     ddm: Option<DataDeviceManagerState>,
     data_device: Option<DataDevice>,
     copy_source: Option<CopyPasteSource>,
-    clipboard: String,
+    clipboard: ClipData,
     psm: Option<PrimarySelectionManagerState>,
     primary_device: Option<PrimarySelectionDevice>,
     primary_source: Option<PrimarySelectionSource>,
-    primary: String,
+    primary: ClipData,
     ti_mgr: Option<ZwpTextInputManagerV3>,
     text_input: Option<ZwpTextInputV3>,
     ti_enabled: bool,
@@ -699,11 +692,11 @@ pub fn run_multi(
         ddm: DataDeviceManagerState::bind(&globals, &qh).ok(),
         data_device: None,
         copy_source: None,
-        clipboard: String::new(),
+        clipboard: ClipData::new(),
         psm: PrimarySelectionManagerState::bind(&globals, &qh).ok(),
         primary_device: None,
         primary_source: None,
-        primary: String::new(),
+        primary: ClipData::new(),
         ti_mgr: globals.bind(&qh, 1..=1, Proto).ok(),
         text_input: None,
         ti_enabled: false,
@@ -1070,6 +1063,11 @@ impl State {
                         self.open_dialog(qh, id, did, *spec);
                     }
                     SurfaceRequest::CloseDialog(did) => self.close_dialog_of(id, did),
+                    SurfaceRequest::UpdateDialog { id: did, update } => {
+                        if let Some(w) = self.dialog_win(id, did) {
+                            update(&mut self.wins[w].ui);
+                        }
+                    }
                 }
             }
         }
@@ -1079,14 +1077,19 @@ impl State {
     /// Close dialog `did` opened from window `from` (or from a window of
     /// the same top-level surface). No event: the app asked for it.
     fn close_dialog_of(&mut self, from: WinId, did: DialogId) {
-        let root = self.root_of(from);
-        let found = self.wins.iter().find_map(|w| match &w.kind {
-            Kind::Dialog(d) if d.id == did && self.root_of(d.parent) == root => Some(w.id),
-            _ => None,
-        });
-        if let Some(id) = found {
+        if let Some(i) = self.dialog_win(from, did) {
+            let id = self.wins[i].id;
             self.remove_tree(id);
         }
+    }
+
+    /// Index of the window of dialog `did` that a window of the same
+    /// top-level surface as `from` opened.
+    fn dialog_win(&self, from: WinId, did: DialogId) -> Option<usize> {
+        let root = self.root_of(from);
+        self.wins.iter().position(
+            |w| matches!(&w.kind, Kind::Dialog(d) if d.id == did && self.root_of(d.parent) == root),
+        )
     }
 
     /// The top-level surface a popup or dialog window belongs to.
@@ -1624,85 +1627,114 @@ impl State {
     /// Clipboard and selection requests of window `id`.
     fn request(&mut self, qh: &QueueHandle<State>, id: WinId, r: Request) {
         match r {
-            Request::SetClipboard(t) => {
+            Request::SetClipboard(d) => {
                 let (Some(ddm), Some(dev)) = (&self.ddm, &self.data_device) else {
                     return;
                 };
-                let src = ddm.create_copy_paste_source(qh, TEXT_MIMES);
+                let src = ddm.create_copy_paste_source(qh, d.mimes());
                 src.set_selection(dev, self.serial);
                 self.copy_source = Some(src);
-                self.clipboard = t;
+                self.clipboard = d;
             }
-            Request::SetPrimary(t) => {
+            Request::SetPrimary(d) => {
                 let (Some(psm), Some(dev)) = (&self.psm, &self.primary_device) else {
                     return;
                 };
-                let src = psm.create_selection_source(qh, TEXT_MIMES);
+                let src = psm.create_selection_source(qh, d.mimes());
                 src.set_selection(dev, self.serial);
                 self.primary_source = Some(src);
-                self.primary = t;
+                self.primary = d;
             }
             Request::Paste { target, primary } => {
-                // Our own selection: no pipe round trip (and no deadlock).
-                if primary && self.primary_source.is_some() {
-                    let t = self.primary.clone();
-                    self.paste_to(id, target, t);
-                    return;
-                }
-                if !primary && self.copy_source.is_some() {
-                    let t = self.clipboard.clone();
-                    self.paste_to(id, target, t);
-                    return;
-                }
-                let pipe = if primary {
-                    self.primary_device
-                        .as_ref()
-                        .and_then(|d| d.data().selection_offer())
-                        .and_then(|o| {
-                            let m = o.with_mime_types(pick_mime)?;
-                            o.receive(m).ok()
-                        })
-                } else {
-                    self.data_device
-                        .as_ref()
-                        .and_then(|d| d.data().selection_offer())
-                        .and_then(|o| {
-                            let m = o.with_mime_types(pick_mime)?;
-                            o.receive(m).ok()
-                        })
-                };
-                let Some(pipe) = pipe else { return };
-                let mut buf = Vec::new();
-                let res = self
-                    .handle
-                    .insert_source(pipe, move |_, file, st: &mut State| {
-                        let mut chunk = [0u8; 16384];
-                        let f: &std::fs::File = file;
-                        match (&*f).read(&mut chunk) {
-                            Ok(0) | Err(_) => {
-                                let text = String::from_utf8_lossy(&buf).into_owned();
-                                st.paste_to(id, target, text);
-                                PostAction::Remove
-                            }
-                            Ok(n) => {
-                                // Bounded: 4 MiB is plenty for a text field.
-                                if buf.len() + n <= 4 << 20 {
-                                    buf.extend_from_slice(&chunk[..n]);
-                                }
-                                PostAction::Continue
-                            }
-                        }
-                    });
-                if let Err(e) = res {
-                    eprintln!("rot-ui: reading the clipboard: {e}");
-                }
+                self.paste(id, target, primary, crate::clipboard::text_mimes(), true);
             }
+            Request::PasteAs {
+                target,
+                primary,
+                mimes,
+            } => self.paste(id, target, primary, mimes, false),
         }
     }
 
-    fn paste_to(&mut self, id: WinId, target: WidgetId, text: String) {
-        if let Some(i) = self.idx(id) {
-            self.wins[i].ui.paste(target, text);
+    /// Read the best of `wanted` from the selection and deliver it to
+    /// `target`: as text (`as_text`) or as typed data. The pipe is read as
+    /// it becomes readable, so a slow source never blocks the UI.
+    fn paste(
+        &mut self,
+        id: WinId,
+        target: WidgetId,
+        primary: bool,
+        wanted: Vec<String>,
+        as_text: bool,
+    ) {
+        // Our own selection: no pipe round trip (and no deadlock).
+        let own = if primary {
+            self.primary_source.is_some().then_some(&self.primary)
+        } else {
+            self.copy_source.is_some().then_some(&self.clipboard)
+        };
+        if let Some(own) = own {
+            let offered: Vec<String> = own.mimes().map(str::to_string).collect();
+            if let Some(m) = pick_mime(&wanted, &offered)
+                && let Some(data) = own.produce(m)
+            {
+                let m = m.to_string();
+                self.pasted(id, target, m, data, as_text);
+            }
+            return;
+        }
+        let pick = |offered: &[String]| pick_mime(&wanted, offered).map(str::to_string);
+        let got = if primary {
+            self.primary_device
+                .as_ref()
+                .and_then(|d| d.data().selection_offer())
+                .and_then(|o| {
+                    let m = o.with_mime_types(pick)?;
+                    o.receive(m.clone()).ok().map(|p| (m, p))
+                })
+        } else {
+            self.data_device
+                .as_ref()
+                .and_then(|d| d.data().selection_offer())
+                .and_then(|o| {
+                    let m = o.with_mime_types(pick)?;
+                    o.receive(m.clone()).ok().map(|p| (m, p))
+                })
+        };
+        let Some((mime, pipe)) = got else { return };
+        let mut buf = Vec::new();
+        let res = self
+            .handle
+            .insert_source(pipe, move |_, file, st: &mut State| {
+                let mut chunk = [0u8; 16384];
+                let f: &std::fs::File = file;
+                match (&*f).read(&mut chunk) {
+                    Ok(0) | Err(_) => {
+                        st.pasted(id, target, mime.clone(), std::mem::take(&mut buf), as_text);
+                        PostAction::Remove
+                    }
+                    Ok(n) => {
+                        // Bounded: 64 MiB is plenty for a file list or text.
+                        if buf.len() + n <= 64 << 20 {
+                            buf.extend_from_slice(&chunk[..n]);
+                        }
+                        PostAction::Continue
+                    }
+                }
+            });
+        if let Err(e) = res {
+            eprintln!("rot-ui: reading the clipboard: {e}");
+        }
+    }
+
+    fn pasted(&mut self, id: WinId, target: WidgetId, mime: String, data: Vec<u8>, as_text: bool) {
+        let Some(i) = self.idx(id) else { return };
+        if as_text {
+            self.wins[i]
+                .ui
+                .paste(target, String::from_utf8_lossy(&data).into_owned());
+        } else {
+            self.wins[i].ui.paste_data(target, mime, data);
         }
     }
 
@@ -1822,13 +1854,6 @@ impl State {
             Kind::Dialog(_) => w.ui.key(kp),
         }
     }
-}
-
-fn pick_mime(offered: &[String]) -> Option<String> {
-    TEXT_MIMES
-        .iter()
-        .find(|m| offered.iter().any(|o| o == *m))
-        .map(|m| (*m).to_string())
 }
 
 fn map_key(k: Keysym) -> Key {
@@ -2435,9 +2460,14 @@ impl DataOfferHandler for State {
     }
 }
 
-fn write_all(mut pipe: WritePipe, text: &str) {
-    // Small texts; a broken pipe (reader gone) is not an error for us.
-    let _ = pipe.write_all(text.as_bytes());
+/// Produce `mime` and write it to the reader on a worker thread: the
+/// producer may be slow and the reader may not read until it is ready.
+fn send(data: &ClipData, mime: &str, mut pipe: WritePipe) {
+    let Some(f) = data.producer(mime) else { return };
+    std::thread::spawn(move || {
+        // A broken pipe (reader gone) is not an error for us.
+        let _ = pipe.write_all(&f());
+    });
 }
 
 impl DataSourceHandler for State {
@@ -2454,10 +2484,10 @@ impl DataSourceHandler for State {
         _: &Connection,
         _: &QueueHandle<Self>,
         _: &wl_data_source::WlDataSource,
-        _: String,
+        mime: String,
         fd: WritePipe,
     ) {
-        write_all(fd, &self.clipboard);
+        send(&self.clipboard, &mime, fd);
     }
     fn cancelled(
         &mut self,
@@ -2509,10 +2539,10 @@ impl PrimarySelectionSourceHandler for State {
         _: &Connection,
         _: &QueueHandle<Self>,
         _: &ZwpPrimarySelectionSourceV1,
-        _: String,
+        mime: String,
         fd: WritePipe,
     ) {
-        write_all(fd, &self.primary);
+        send(&self.primary, &mime, fd);
     }
     fn cancelled(
         &mut self,

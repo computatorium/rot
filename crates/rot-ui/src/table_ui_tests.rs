@@ -292,6 +292,52 @@ fn multi_selection_with_ctrl_shift_keys_and_activation() {
 }
 
 #[test]
+fn single_click_activates_but_modified_clicks_only_select() {
+    let (mut ui, t) = table_ui(
+        1.0,
+        Table::new(cols(), names(20)).multi(true).single_click(true),
+    );
+    let mut f = Frame::new(&ui);
+    f.paint(&mut ui);
+    let ch = ui.theme().metrics.control_h;
+    let b = ui.bounds(t).unwrap();
+    let x = b.x0 + 20.0;
+    let mut time = 0;
+    click(&mut ui, x, row_y(b, ch, 3), BUTTON_LEFT, &mut time);
+    let ev = events(&mut ui);
+    assert!(ev.contains(&Event::SelectionChanged(t.id(), 3)), "{ev:?}");
+    assert!(ev.contains(&Event::Activated(t.id(), 3)), "{ev:?}");
+    assert_eq!(ui.get(t).unwrap().selected_keys(), vec![1003]);
+    // Ctrl and Shift clicks select without opening anything.
+    ui.set_modifiers(ctrl());
+    click(&mut ui, x, row_y(b, ch, 5), BUTTON_LEFT, &mut time);
+    ui.set_modifiers(shift());
+    click(&mut ui, x, row_y(b, ch, 7), BUTTON_LEFT, &mut time);
+    ui.set_modifiers(Mods::default());
+    let ev = events(&mut ui);
+    assert!(
+        !ev.iter().any(|e| matches!(e, Event::Activated(..))),
+        "{ev:?}"
+    );
+    assert_eq!(ui.get(t).unwrap().selected_keys(), vec![1005, 1006, 1007]);
+    // A double click is two single clicks: one activation per click, never
+    // an extra one for the second.
+    ui.pointer_move(x, row_y(b, ch, 1));
+    for (down, up) in [(90_000, 90_010), (90_100, 90_110)] {
+        ui.pointer_button(BUTTON_LEFT, true, down);
+        ui.pointer_button(BUTTON_LEFT, false, up);
+    }
+    let n = events(&mut ui)
+        .iter()
+        .filter(|e| matches!(e, Event::Activated(..)))
+        .count();
+    assert_eq!(n, 1);
+    // Enter still activates.
+    ui.key(KeyPress::new(Key::Enter));
+    assert!(events(&mut ui).contains(&Event::Activated(t.id(), 1)));
+}
+
+#[test]
 fn selection_follows_keys_across_model_updates() {
     let (mut ui, t) = table_ui(1.0, Table::new(cols(), names(10)).multi(true));
     ui.get_mut(t).unwrap().select_keys(&[1003, 1004]);

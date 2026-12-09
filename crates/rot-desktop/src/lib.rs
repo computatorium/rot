@@ -13,6 +13,6 @@ pub mod backend;
 pub mod entry;
 
 pub use entry::{
-    Entry, app_dirs, current_desktops, env_locale, expand_field_codes, find_files, load_all,
-    locale_keys, parse, split_exec,
+    Entry, app_dirs, current_desktops, env_locale, file_uri, find_files, load_all, locale_keys,
+    parse, percent_encode, split_exec,
 };

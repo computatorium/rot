@@ -16,8 +16,13 @@ pub struct Entry {
     pub keywords: Vec<String>,
     /// `MimeType=`: the types the application says it opens.
     pub mime_types: Vec<String>,
-    /// Program and arguments with field codes expanded/removed.
-    pub argv: Vec<String>,
+    /// `Exec=` split into arguments, field codes unexpanded; see
+    /// [`Entry::command`].
+    pub exec: Vec<String>,
+    /// `Icon=` (for `%i`).
+    pub icon: Option<String>,
+    /// The desktop file's path (for `%k`).
+    pub file: String,
     pub terminal: bool,
     /// Working directory (`Path=`).
     pub path: Option<String>,
@@ -170,51 +175,107 @@ pub fn split_exec(exec: &str) -> Option<Vec<String>> {
     Some(args)
 }
 
-/// Expand field codes for a launch without files or URLs: `%f %F %u %U`
-/// (and the deprecated `%d %D %n %N %v %m`) are removed; `%i` becomes
-/// `--icon <Icon>` (or nothing); `%c` the translated name; `%k` the file
-/// location; `%%` a literal `%`. An argument that consisted only of a
-/// removed code disappears.
-pub fn expand_field_codes(
-    args: &[String],
-    icon: Option<&str>,
-    name: &str,
-    file: &str,
-) -> Vec<String> {
-    let mut out = Vec::new();
-    for a in args {
-        match a.as_str() {
-            "%f" | "%F" | "%u" | "%U" | "%d" | "%D" | "%n" | "%N" | "%v" | "%m" => continue,
-            "%i" => {
-                if let Some(i) = icon.filter(|i| !i.is_empty()) {
-                    out.push("--icon".into());
-                    out.push(i.into());
-                }
-                continue;
-            }
-            _ => {}
-        }
-        let mut s = String::with_capacity(a.len());
-        let mut it = a.chars();
-        while let Some(c) = it.next() {
-            if c != '%' {
-                s.push(c);
-                continue;
-            }
-            match it.next() {
-                Some('%') => s.push('%'),
-                Some('c') => s.push_str(name),
-                Some('k') => s.push_str(file),
-                Some('i') => {
-                    if let Some(i) = icon {
-                        s.push_str(i);
+impl Entry {
+    /// The commands that open `files` (none: just start the application).
+    /// Field codes per the spec: `%F`/`%U` take all files in one command;
+    /// with only `%f`/`%u` there is one command per file; `%i` becomes
+    /// `--icon <Icon>` (nothing without an icon), `%c` the name, `%k` the
+    /// desktop file, `%%` a `%`; deprecated and unknown codes are removed
+    /// (an argument that was only such a code disappears). Inside a longer
+    /// argument `%F`/`%U` stand for the files joined by spaces. Terminal
+    /// wrapping is up to the caller.
+    pub fn command(&self, files: &[PathBuf]) -> Vec<Vec<String>> {
+        let has = |codes: &[char]| {
+            self.exec.iter().any(|a| {
+                let mut it = a.chars();
+                while let Some(c) = it.next() {
+                    if c == '%' && it.next().is_some_and(|n| codes.contains(&n)) {
+                        return true;
                     }
                 }
-                // Other codes (files, URLs, deprecated) expand to nothing.
-                Some(_) | None => {}
+                false
+            })
+        };
+        let groups: Vec<&[PathBuf]> = if has(&['F', 'U']) || files.is_empty() || !has(&['f', 'u']) {
+            vec![files]
+        } else {
+            files.chunks(1).collect()
+        };
+        groups.into_iter().map(|g| self.expand(g)).collect()
+    }
+
+    /// The program (first argument), without a directory.
+    pub fn program(&self) -> &str {
+        let p = self.exec.first().map_or("", String::as_str);
+        p.rsplit('/').next().unwrap_or(p)
+    }
+
+    fn expand(&self, files: &[PathBuf]) -> Vec<String> {
+        let path = |f: &PathBuf| f.to_string_lossy().into_owned();
+        let uris = || files.iter().map(|f| file_uri(f));
+        let mut out = Vec::new();
+        for a in &self.exec {
+            match a.as_str() {
+                "%F" => {
+                    out.extend(files.iter().map(path));
+                    continue;
+                }
+                "%U" => {
+                    out.extend(uris());
+                    continue;
+                }
+                "%f" | "%u" if files.is_empty() => continue,
+                "%i" => {
+                    if let Some(i) = self.icon.as_deref().filter(|i| !i.is_empty()) {
+                        out.push("--icon".into());
+                        out.push(i.into());
+                    }
+                    continue;
+                }
+                "%d" | "%D" | "%n" | "%N" | "%v" | "%m" => continue,
+                _ => {}
             }
+            let mut s = String::with_capacity(a.len());
+            let mut it = a.chars();
+            while let Some(c) = it.next() {
+                if c != '%' {
+                    s.push(c);
+                    continue;
+                }
+                match it.next() {
+                    Some('%') => s.push('%'),
+                    Some('c') => s.push_str(&self.name),
+                    Some('k') => s.push_str(&self.file),
+                    Some('i') => s.push_str(self.icon.as_deref().unwrap_or("")),
+                    Some('f') => s.extend(files.first().map(path)),
+                    Some('u') => s.extend(uris().next()),
+                    Some('F') => s.push_str(&files.iter().map(path).collect::<Vec<_>>().join(" ")),
+                    Some('U') => s.push_str(&uris().collect::<Vec<_>>().join(" ")),
+                    // Deprecated and unknown codes expand to nothing.
+                    Some(_) | None => {}
+                }
+            }
+            out.push(s);
         }
-        out.push(s);
+        out
+    }
+}
+
+/// `file://` URI of an absolute path (RFC 3986: unreserved characters and
+/// `/` stay, the rest is percent-encoded byte by byte).
+pub fn file_uri(p: &Path) -> String {
+    format!("file://{}", percent_encode(&p.to_string_lossy()))
+}
+
+/// Encode a path for a `file://` URI.
+pub fn percent_encode(p: &str) -> String {
+    let mut out = String::with_capacity(p.len());
+    for b in p.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~/".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
     }
     out
 }
@@ -306,9 +367,11 @@ pub fn parse(
         return None;
     }
     let name = name.0.filter(|n| !n.is_empty())?;
-    let args = split_exec(&exec?)?;
-    let argv = expand_field_codes(&args, icon.as_deref(), &name, file);
-    if argv.first().is_none_or(|p| p.is_empty()) {
+    let exec = split_exec(&exec?)?;
+    if exec
+        .first()
+        .is_none_or(|p| p.is_empty() || p.starts_with('%'))
+    {
         return None;
     }
     Some(Entry {
@@ -317,7 +380,9 @@ pub fn parse(
         generic_name: generic.0.filter(|g| !g.is_empty()),
         keywords: keywords.0,
         mime_types,
-        argv,
+        exec,
+        icon: icon.filter(|i| !i.is_empty()),
+        file: file.to_string(),
         terminal,
         path,
     })
@@ -436,20 +501,22 @@ mod tests {
 
     const BASE: &str = "[Desktop Entry]\nType=Application\nName=Files\n";
 
+    fn cmds(exec: &str, files: &[&str]) -> Vec<Vec<String>> {
+        let files: Vec<PathBuf> = files.iter().map(PathBuf::from).collect();
+        p(&format!("{BASE}Icon=folder\nExec={exec}\n"))
+            .unwrap()
+            .command(&files)
+    }
+
     #[test]
-    fn field_codes_are_stripped_or_expanded() {
-        let e = p(&format!(
-            "{BASE}Icon=folder\nExec=nautilus --new-window %U\n"
-        ))
-        .unwrap();
-        assert_eq!(e.argv, ["nautilus", "--new-window"]);
-        let e = p(&format!(
-            "{BASE}Icon=folder\nExec=app %i --name=%c --file=%f %F %u %k 100%%\n"
-        ))
-        .unwrap();
+    fn field_codes_without_files() {
         assert_eq!(
-            e.argv,
-            [
+            cmds("nautilus --new-window %U", &[]),
+            [["nautilus", "--new-window"]]
+        );
+        assert_eq!(
+            cmds("app %i --name=%c --file=%f %F %u %k 100%% %d %m", &[]),
+            [[
                 "app",
                 "--icon",
                 "folder",
@@ -457,10 +524,44 @@ mod tests {
                 "--file=",
                 "/usr/share/applications/a.desktop",
                 "100%"
-            ]
+            ]]
         );
         let e = p(&format!("{BASE}Exec=app %i\n")).unwrap();
-        assert_eq!(e.argv, ["app"], "%i without Icon vanishes");
+        assert_eq!(e.command(&[]), [["app"]], "%i without Icon vanishes");
+        assert_eq!(e.program(), "app");
+    }
+
+    #[test]
+    fn list_codes_take_every_file_in_one_command() {
+        assert_eq!(
+            cmds("viewer %F", &["/a b", "/c"]),
+            [["viewer", "/a b", "/c"]]
+        );
+        assert_eq!(
+            cmds("browser --new-window %U", &["/tmp/a b", "/tmp/\u{fc}"]),
+            [[
+                "browser",
+                "--new-window",
+                "file:///tmp/a%20b",
+                "file:///tmp/%C3%BC"
+            ]]
+        );
+        // A list code wins over a single one.
+        assert_eq!(cmds("x %f %F", &["/a", "/b"]), [["x", "/a", "/a", "/b"]]);
+    }
+
+    #[test]
+    fn single_codes_make_one_command_per_file() {
+        assert_eq!(
+            cmds("view --open=%f", &["/a", "/b c"]),
+            [["view", "--open=/a"], ["view", "--open=/b c"]]
+        );
+        assert_eq!(
+            cmds("player %u", &["/m/a.ogg", "/m/b.ogg"]),
+            [["player", "file:///m/a.ogg"], ["player", "file:///m/b.ogg"]]
+        );
+        // No file code: one command, the files are not passed.
+        assert_eq!(cmds("clock", &["/a", "/b"]), [["clock"]]);
     }
 
     #[test]
@@ -469,9 +570,15 @@ mod tests {
             "{BASE}Exec=\"/opt/My App/run\" --title \"say \\\\\"hi\\\\\"\"\n"
         ))
         .unwrap();
-        assert_eq!(e.argv, ["/opt/My App/run", "--title", "say \"hi\""]);
+        assert_eq!(e.exec, ["/opt/My App/run", "--title", "say \"hi\""]);
         assert!(p(&format!("{BASE}Exec=\"unterminated\n")).is_none());
         assert!(p(&format!("{BASE}Exec=%U\n")).is_none(), "no program");
+        // Quoted arguments with spaces survive expansion untouched.
+        let e = p(&format!("{BASE}Exec=\"/opt/My App/run\" \"%f\" %%\n")).unwrap();
+        assert_eq!(
+            e.command(&[PathBuf::from("/x y")]),
+            [["/opt/My App/run", "/x y", "%"]]
+        );
     }
 
     #[test]
@@ -506,7 +613,7 @@ mod tests {
             "{BASE}Exec=x\n[Desktop Action new]\nName=New\nExec=y\n"
         ))
         .unwrap();
-        assert_eq!((e.name.as_str(), e.argv[0].as_str()), ("Files", "x"));
+        assert_eq!((e.name.as_str(), e.exec[0].as_str()), ("Files", "x"));
         let e = p(&format!("{BASE}Exec=x\nTerminal=true\nPath=/tmp\n")).unwrap();
         assert!(e.terminal);
         assert_eq!(e.path.as_deref(), Some("/tmp"));

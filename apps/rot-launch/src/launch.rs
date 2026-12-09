@@ -19,13 +19,14 @@ use rot_desktop::Entry;
 
 /// The argument vector to run, with the terminal wrapper if needed.
 pub fn command(e: &Entry, terminal: &[String]) -> Vec<String> {
+    let argv = e.command(&[]).swap_remove(0);
     if e.terminal {
         let mut v = terminal.to_vec();
         v.push("-e".into());
-        v.extend(e.argv.iter().cloned());
+        v.extend(argv);
         v
     } else {
-        e.argv.clone()
+        argv
     }
 }
 
@@ -124,7 +125,9 @@ mod tests {
             generic_name: None,
             keywords: vec![],
             mime_types: vec![],
-            argv: vec!["htop".into(), "-d".into(), "5".into()],
+            exec: vec!["htop".into(), "-d".into(), "5".into()],
+            icon: None,
+            file: String::new(),
             terminal: true,
             path: None,
         };

@@ -1,7 +1,11 @@
-//! Dialog specifications (ROT-GAP(ui-dialogs): bodies are built once, so
-//! anything that changes later is a new dialog).
+//! Dialog specifications.
 
-use rot_ui::{Align, ButtonRole, DialogBody, DialogButton, DialogSpec, Label, Layout, Space};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use rot_ui::{
+    Align, ButtonRole, DialogBody, DialogButton, DialogId, DialogSpec, Id, Label, Layout, Space, Ui,
+};
 
 use crate::fmt;
 use crate::ops::{Conflict, Resolution, Side};
@@ -134,8 +138,12 @@ pub fn notice(title: &str, lines: Vec<String>) -> DialogSpec {
     .button(DialogButton::new(OK, "Close", ButtonRole::Primary))
 }
 
-/// Name / value rows (Properties).
-pub fn properties(title: &str, rows: Vec<(String, String)>) -> DialogSpec {
+/// The value labels of a Properties dialog, filled when its body is built.
+pub type Values = Rc<RefCell<Vec<Id<Label>>>>;
+
+/// Name / value rows (Properties); the value labels are put in `values`.
+pub fn properties(title: &str, rows: Vec<(String, String)>, values: &Values) -> DialogSpec {
+    let values = values.clone();
     DialogSpec::new(
         title,
         DialogBody::Custom(Box::new(move |ui, body| {
@@ -146,12 +154,25 @@ pub fn properties(title: &str, rows: Vec<(String, String)>) -> DialogSpec {
             );
             for (k, v) in rows {
                 ui.add(grid, Label::new(k).muted(), Layout::default());
-                ui.add(grid, Label::new(v).wrap(), Layout::default().max_w(420.0));
+                let l = ui.add(grid, Label::new(v).wrap(), Layout::default().max_w(420.0));
+                values.borrow_mut().push(l);
             }
         })),
     )
     .width(620.0)
     .button(DialogButton::new(OK, "Close", ButtonRole::Primary))
+}
+
+/// Replace the values of an open Properties dialog (same rows, new text).
+pub fn update_properties(ui: &mut Ui, id: DialogId, values: &Values, rows: Vec<(String, String)>) {
+    let values = values.clone();
+    ui.update_dialog(id, move |dui| {
+        for (l, (_, v)) in values.borrow().iter().zip(rows) {
+            if let Some(l) = dui.get_mut(*l) {
+                l.set_text(v);
+            }
+        }
+    });
 }
 
 #[cfg(test)]

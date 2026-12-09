@@ -1125,7 +1125,7 @@ mod tests {
         assert!(info.starts_with("[Trash Info]\nPath="));
         assert!(info.contains(&format!(
             "Path={}",
-            crate::places::percent_encode(&f1.to_string_lossy())
+            rot_desktop::percent_encode(&f1.to_string_lossy())
         )));
         // Restore both: the second finds the first's place taken.
         let db = crate::mime::MimeDb::from_globs("");

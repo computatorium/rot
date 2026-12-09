@@ -11,14 +11,15 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use rot_ui::{
-    Access, CursorShape, Cx, Event, ImeState, Input, Key, KeyPress, Menu, MenuPanel, PaintCx,
-    PopupResult, PopupSpec, Request, TextInput, Widget, WidgetPopup,
+    Access, ClipData, CursorShape, Cx, Event, ImeState, Input, Key, KeyPress, Menu, MenuPanel,
+    PaintCx, PopupResult, PopupSpec, Request, TextInput, Widget, WidgetPopup,
 };
 
 pub enum Job {
-    /// Put this text on the clipboard.
-    Clip(String),
-    /// Read the clipboard; the text arrives as `Command("paste.text")`.
+    /// Put this on the clipboard.
+    Clip(ClipData),
+    /// Read the clipboard (file lists first); the text arrives as
+    /// `Command("paste.text")`.
     Paste,
     /// Open this menu at a window position; the chosen item arrives as a
     /// command.
@@ -45,9 +46,10 @@ impl Widget for Host {
                 let job = self.0.borrow_mut().job.take();
                 match job {
                     Some(Job::Clip(t)) => cx.request(Request::SetClipboard(t)),
-                    Some(Job::Paste) => cx.request(Request::Paste {
+                    Some(Job::Paste) => cx.request(Request::PasteAs {
                         target: cx.id,
                         primary: false,
+                        mimes: crate::clipboard::paste_mimes(),
                     }),
                     Some(Job::Menu(m, x, y)) => {
                         let panel = MenuPanel::new(m.with_accels(cx.shortcuts), false, false);
@@ -58,8 +60,8 @@ impl Widget for Host {
                 }
                 true
             }
-            Input::Paste(t) => {
-                self.0.borrow_mut().inbox = Some(t.clone());
+            Input::PasteData { data, .. } => {
+                self.0.borrow_mut().inbox = Some(String::from_utf8_lossy(data).into_owned());
                 cx.emit(Event::Command("paste.text".into()));
                 true
             }

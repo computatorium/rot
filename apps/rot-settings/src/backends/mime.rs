@@ -172,7 +172,9 @@ mod tests {
             generic_name: None,
             keywords: vec![],
             mime_types: mimes.iter().map(|s| s.to_string()).collect(),
-            argv: vec![id.into()],
+            exec: vec![id.into()],
+            icon: None,
+            file: String::new(),
             terminal: false,
             path: None,
         }

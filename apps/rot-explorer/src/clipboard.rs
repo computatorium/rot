@@ -2,13 +2,15 @@
 //!
 //! File managers exchange `text/uri-list` (RFC 2483: `file://` URIs, CRLF)
 //! and GNOME's `x-special/gnome-copied-files` (`copy` or `cut`, then one URI
-//! per line, LF, no trailing newline). rot-ui's clipboard carries text only
-//! (ROT-GAP(ui-clipboard-mime)), so Explorer offers the URI list as the text
-//! and accepts either format, or plain absolute paths, as text.
+//! per line, LF, no trailing newline), which also carries cut versus copy.
+//! Explorer offers both, plus the paths as text, and accepts any of them (or
+//! plain absolute paths).
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use crate::places::{percent_decode, percent_encode};
+use rot_ui::{ClipData, TEXT_MIMES};
+
+use crate::places::percent_decode;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClipOp {
@@ -16,18 +18,15 @@ pub enum ClipOp {
     Cut,
 }
 
-pub fn uri_of(p: &Path) -> String {
-    format!("file://{}", percent_encode(&p.to_string_lossy()))
-}
-
 /// `text/uri-list`.
 pub fn to_uri_list(paths: &[PathBuf]) -> String {
-    paths.iter().map(|p| format!("{}\r\n", uri_of(p))).collect()
+    paths
+        .iter()
+        .map(|p| format!("{}\r\n", rot_desktop::file_uri(p)))
+        .collect()
 }
 
-/// `x-special/gnome-copied-files`; offered once the clipboard can carry
-/// several formats.
-#[cfg_attr(not(test), allow(dead_code))]
+/// `x-special/gnome-copied-files`.
 pub fn to_gnome(op: ClipOp, paths: &[PathBuf]) -> String {
     let mut s = match op {
         ClipOp::Copy => "copy".to_string(),
@@ -35,9 +34,42 @@ pub fn to_gnome(op: ClipOp, paths: &[PathBuf]) -> String {
     };
     for p in paths {
         s.push('\n');
-        s.push_str(&uri_of(p));
+        s.push_str(&rot_desktop::file_uri(p));
     }
     s
+}
+
+pub const URI_LIST: &str = "text/uri-list";
+pub const GNOME: &str = "x-special/gnome-copied-files";
+
+/// What copy or cut offers: every format, each built when read.
+pub fn offer(op: ClipOp, paths: &[PathBuf]) -> ClipData {
+    let (a, b, c) = (paths.to_vec(), paths.to_vec(), paths.to_vec());
+    let mut d = ClipData::new()
+        .with(URI_LIST, move || to_uri_list(&a).into_bytes())
+        .with(GNOME, move || to_gnome(op, &b).into_bytes());
+    for m in TEXT_MIMES {
+        let c = c.clone();
+        d = d.with(m, move || to_paths(&c).into_bytes());
+    }
+    d
+}
+
+/// What paste asks for, best first: the format that says cut or copy.
+pub fn paste_mimes() -> Vec<String> {
+    [GNOME, URI_LIST]
+        .into_iter()
+        .chain(TEXT_MIMES)
+        .map(str::to_string)
+        .collect()
+}
+
+fn to_paths(paths: &[PathBuf]) -> String {
+    paths
+        .iter()
+        .map(|p| p.to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// The files named by clipboard text and the operation if the text said
@@ -91,6 +123,30 @@ mod tests {
             "cut\nfile:///a\nfile:///b%20c"
         );
         assert_eq!(to_gnome(ClipOp::Copy, &[p("/a")]), "copy\nfile:///a");
+    }
+
+    #[test]
+    fn offer_has_every_format_and_pasting_it_back_keeps_the_operation() {
+        let files = vec![p("/home/me/a b.txt"), p("/tmp/ü")];
+        let d = offer(ClipOp::Cut, &files);
+        let mimes: Vec<&str> = d.mimes().collect();
+        assert_eq!(&mimes[..2], [URI_LIST, GNOME]);
+        assert!(mimes.contains(&"text/plain;charset=utf-8"));
+        let text = |m| String::from_utf8(d.produce(m).unwrap()).unwrap();
+        assert_eq!(text(URI_LIST), to_uri_list(&files));
+        assert_eq!(
+            text(GNOME),
+            "cut\nfile:///home/me/a%20b.txt\nfile:///tmp/%C3%BC"
+        );
+        assert_eq!(text("text/plain"), "/home/me/a b.txt\n/tmp/ü");
+        for m in [URI_LIST, GNOME, "text/plain"] {
+            let (op, got) = parse(&text(m)).unwrap();
+            assert_eq!(got, files);
+            assert_eq!(op.is_some(), m == GNOME);
+        }
+        // Reader preference: gnome first, then the URI list, then text.
+        let offered: Vec<String> = mimes.iter().map(|m| m.to_string()).collect();
+        assert_eq!(rot_ui::pick_mime(&paste_mimes(), &offered), Some(GNOME));
     }
 
     #[test]
