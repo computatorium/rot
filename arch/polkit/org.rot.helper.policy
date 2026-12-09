@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN" "http://www.freedesktop.org/standards/PolicyKit/1.0/policyconfig.dtd">
+<policyconfig>
+  <vendor>Rot</vendor>
+  <vendor_url>https://github.com/computatorium/rot</vendor_url>
+  <action id="org.rot.helper.greeter-config">
+    <description>Change the rot login screen configuration (/etc/greetd/config.toml)</description>
+    <message>Authentication is required to change the Rot login screen configuration (/etc/greetd/config.toml)</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/rot/rot-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">greeter-config</annotate>
+  </action>
+  <action id="org.rot.helper.update-timer">
+    <description>Turn the rot update check on or off</description>
+    <message>Authentication is required to turn the Rot update check on or off</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/rot/rot-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">update-timer</annotate>
+  </action>
+  <action id="org.rot.helper.pacman">
+    <description>Install, update or remove software with rot</description>
+    <message>Authentication is required to install, update or remove software with Rot</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/rot/rot-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">pacman</annotate>
+  </action>
+  <action id="org.rot.helper.printer-discover">
+    <description>Search the network for printers</description>
+    <message>Authentication is required to search the network for printers</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/rot/rot-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">printer-discover</annotate>
+  </action>
+  <action id="org.rot.helper.printer-add">
+    <description>Add a printer</description>
+    <message>Authentication is required to add a printer</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/rot/rot-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">printer-add</annotate>
+  </action>
+  <action id="org.rot.helper.printer-remove">
+    <description>Remove a printer</description>
+    <message>Authentication is required to remove a printer</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/rot/rot-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">printer-remove</annotate>
+  </action>
+</policyconfig>

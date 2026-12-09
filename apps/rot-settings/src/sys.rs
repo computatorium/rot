@@ -3,7 +3,7 @@ use std::path::Path;
 use rot_sys::cancel::CancelToken;
 use rot_sys::process::Cmd;
 
-pub const TIMER: &str = "rot-update-check.timer";
+pub const TIMER: &str = rot_core::helper::UPDATE_TIMER;
 
 fn capture(cmd: Cmd, what: &str) -> Result<String, String> {
     let f = cmd
@@ -62,26 +62,9 @@ pub fn timer_state() -> Result<TimerState, String> {
     Ok(parse_timer_state(&f.stdout_str(), &f.stderr_str()))
 }
 
-pub fn timer_command(enable: bool) -> String {
-    let verb = if enable {
-        "enable --now"
-    } else {
-        "disable --now"
-    };
-    format!("sudo systemctl {verb} {TIMER}")
-}
-
 pub fn set_timer(enable: bool) -> Result<(), String> {
-    let Ok(pkexec) = Cmd::tool("pkexec") else {
-        return Err(format!(
-            "pkexec (polkit) is not installed. Run this in a terminal: {}",
-            timer_command(enable)
-        ));
-    };
-    let systemctl = Cmd::tool("systemctl").map_err(|e| format!("systemctl: {e:#}"))?;
     let verb = if enable { "enable" } else { "disable" };
-    let cmd = pkexec.arg(systemctl.program()).args([verb, "--now", TIMER]);
-    capture(cmd, &format!("systemctl {verb} {TIMER}")).map(|_| ())
+    rot_core::helper::run(&["update-timer", verb], None).map(|_| ())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

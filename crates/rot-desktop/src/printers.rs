@@ -1,4 +1,5 @@
-use rot_sys::process::{run_elevated, run_tool};
+use rot_core::helper;
+use rot_sys::process::run_tool;
 
 pub const TEST_PAGE: &str = "/usr/share/cups/data/testprint";
 
@@ -114,9 +115,7 @@ pub fn parse_found(lpinfo_v: &str, known: &[Printer]) -> Vec<Found> {
         .lines()
         .filter_map(|l| {
             let uri = l.strip_prefix("network ")?.trim();
-            let rest = ["dnssd://", "ipp://", "ipps://"]
-                .iter()
-                .find_map(|p| uri.strip_prefix(p))?;
+            let rest = SCHEMES.iter().find_map(|p| uri.strip_prefix(p))?;
             if known.iter().any(|k| k.uri == uri) {
                 return None;
             }
@@ -131,26 +130,48 @@ pub fn parse_found(lpinfo_v: &str, known: &[Printer]) -> Vec<Found> {
         .collect()
 }
 
+const SCHEMES: [&str; 3] = ["dnssd://", "ipp://", "ipps://"];
+
 pub fn discover(known: &[Printer]) -> Result<Vec<Found>, String> {
-    let out = run_elevated("lpinfo", &["--include-schemes", "dnssd,ipp,ipps", "-v"])?;
+    let out = helper::run(&["printer-discover"], None)?;
     Ok(parse_found(&out, known))
+}
+
+pub fn scan() -> Result<String, String> {
+    run_tool("lpinfo", &["--include-schemes", "dnssd,ipp,ipps", "-v"])
 }
 
 pub fn add(label: &str, uri: &str) -> Result<(), String> {
     let name = queue_name(label);
-    if name.is_empty() || uri.starts_with('-') {
+    if name.is_empty() {
         return Err(format!("{label:?} cannot be used as a printer name"));
     }
-    run_elevated(
+    helper::run(&["printer-add", &name, uri], None).map(|_| ())
+}
+
+pub fn install_queue(name: &str, uri: &str) -> Result<(), String> {
+    safe(name)?;
+    if queue_name(name) != name {
+        return Err(format!("{name:?} is not a queue name"));
+    }
+    if !SCHEMES.iter().any(|s| uri.starts_with(s)) || uri.chars().any(char::is_control) {
+        return Err(format!("{uri:?} is not a network printer address"));
+    }
+    run_tool(
         "lpadmin",
-        &["-p", &name, "-E", "-v", uri, "-m", "everywhere"],
+        &["-p", name, "-E", "-v", uri, "-m", "everywhere"],
     )
     .map(|_| ())
 }
 
 pub fn remove(name: &str) -> Result<(), String> {
     safe(name)?;
-    run_elevated("lpadmin", &["-x", name]).map(|_| ())
+    helper::run(&["printer-remove", name], None).map(|_| ())
+}
+
+pub fn drop_queue(name: &str) -> Result<(), String> {
+    safe(name)?;
+    run_tool("lpadmin", &["-x", name]).map(|_| ())
 }
 
 pub fn set_default(name: &str) -> Result<(), String> {

@@ -1,182 +1,15 @@
 use std::path::{Path, PathBuf};
 
-use rot_sys::cancel::CancelToken;
-use rot_sys::process::{Cmd, shell_quote};
+use rot_core::greeter::{CONFIG, Greeter, command_of, validate};
+use rot_core::helper;
 use toml::{Table, Value};
 
 use crate::live::Op;
 
-pub const CONFIG: &str = "/etc/greetd/config.toml";
 pub const SESSION_DIRS: [&str; 2] = ["/usr/share/wayland-sessions", "/usr/share/xsessions"];
 
 const HEADER: &str = "# greetd. Written by Rot Settings (Login). The greeter runs as the \
 unprivileged `greeter` user.\n";
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Flag {
-    Time,
-
-    Remember,
-
-    RememberSession,
-
-    Asterisks,
-}
-
-impl Flag {
-    fn option(self) -> &'static str {
-        match self {
-            Flag::Time => "--time",
-            Flag::Remember => "--remember",
-            Flag::RememberSession => "--remember-user-session",
-            Flag::Asterisks => "--asterisks",
-        }
-    }
-    const ALL: [Flag; 4] = [
-        Flag::Time,
-        Flag::Remember,
-        Flag::RememberSession,
-        Flag::Asterisks,
-    ];
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Greeter {
-    pub time: bool,
-    pub remember: bool,
-    pub remember_session: bool,
-    pub asterisks: bool,
-
-    pub cmd: Option<String>,
-
-    pub rest: Vec<String>,
-}
-
-impl Greeter {
-    pub fn get(&self, f: Flag) -> bool {
-        match f {
-            Flag::Time => self.time,
-            Flag::Remember => self.remember,
-            Flag::RememberSession => self.remember_session,
-            Flag::Asterisks => self.asterisks,
-        }
-    }
-    pub fn set(&mut self, f: Flag, on: bool) {
-        match f {
-            Flag::Time => self.time = on,
-            Flag::Remember => self.remember = on,
-            Flag::RememberSession => self.remember_session = on,
-            Flag::Asterisks => self.asterisks = on,
-        }
-    }
-
-    pub fn parse(command: &str) -> Result<Greeter, String> {
-        let words = split_words(command)?;
-        let program = words.first().map_or("", |w| {
-            Path::new(w)
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("")
-        });
-        if program != "tuigreet" {
-            return Err(format!(
-                "The greeter is {program:?}, not tuigreet. Edit {CONFIG} by hand."
-            ));
-        }
-        let mut g = Greeter::default();
-        let mut it = words.into_iter().skip(1);
-        while let Some(w) = it.next() {
-            match w.as_str() {
-                "--time" | "-t" => g.time = true,
-                "--remember" | "-r" => g.remember = true,
-                "--remember-user-session" => g.remember_session = true,
-                "--asterisks" => g.asterisks = true,
-                "--cmd" | "-c" => match it.next() {
-                    Some(v) => g.cmd = Some(v),
-                    None => return Err("--cmd needs a command".into()),
-                },
-                other => match other.strip_prefix("--cmd=") {
-                    Some(v) => g.cmd = Some(v.to_string()),
-                    None => g.rest.push(w),
-                },
-            }
-        }
-        Ok(g)
-    }
-
-    pub fn render(&self) -> String {
-        let mut w = vec!["tuigreet".to_string()];
-        for f in Flag::ALL {
-            if self.get(f) {
-                w.push(f.option().into());
-            }
-        }
-        w.extend(self.rest.iter().map(|a| shell_quote(a)));
-        if let Some(c) = &self.cmd {
-            w.push("--cmd".into());
-            w.push(shell_quote(c));
-        }
-        w.join(" ")
-    }
-}
-
-pub fn split_words(s: &str) -> Result<Vec<String>, String> {
-    let (mut out, mut cur, mut have) = (Vec::new(), String::new(), false);
-    let mut cs = s.chars();
-    while let Some(c) = cs.next() {
-        match c {
-            c if c.is_whitespace() => {
-                if have {
-                    out.push(std::mem::take(&mut cur));
-                    have = false;
-                }
-            }
-            '\'' => {
-                have = true;
-                loop {
-                    match cs.next() {
-                        Some('\'') => break,
-                        Some(c) => cur.push(c),
-                        None => return Err("unterminated quote in the greeter command".into()),
-                    }
-                }
-            }
-            '"' => {
-                have = true;
-                loop {
-                    match cs.next() {
-                        Some('"') => break,
-                        Some('\\') => match cs.next() {
-                            Some(c @ ('"' | '\\')) => cur.push(c),
-                            Some(c) => {
-                                cur.push('\\');
-                                cur.push(c);
-                            }
-                            None => return Err("unterminated quote in the greeter command".into()),
-                        },
-                        Some(c) => cur.push(c),
-                        None => return Err("unterminated quote in the greeter command".into()),
-                    }
-                }
-            }
-            '\\' => {
-                have = true;
-                match cs.next() {
-                    Some(c) => cur.push(c),
-                    None => return Err("trailing backslash in the greeter command".into()),
-                }
-            }
-            c => {
-                have = true;
-                cur.push(c);
-            }
-        }
-    }
-    if have {
-        out.push(cur);
-    }
-    Ok(out)
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Session {
@@ -248,13 +81,6 @@ pub struct LoginState {
     pub autologin: bool,
 }
 
-fn command_of(t: &Table) -> Option<&str> {
-    t.get("default_session")?
-        .as_table()?
-        .get("command")?
-        .as_str()
-}
-
 pub fn parse_state(text: &str, sessions: Vec<Session>) -> Result<LoginState, String> {
     let t: Table = toml::from_str(text).map_err(|e| format!("{CONFIG}: {}", e.message()))?;
     let command =
@@ -276,48 +102,6 @@ pub fn read_state(path: &Path, dirs: &[PathBuf]) -> Result<LoginState, String> {
             )
         })?;
     parse_state(&text, read_sessions(dirs))
-}
-
-pub fn validate(text: &str, old: Option<&str>) -> Result<(), String> {
-    let t: Table = toml::from_str(text).map_err(|e| format!("not valid TOML: {}", e.message()))?;
-    let ds = t
-        .get("default_session")
-        .and_then(Value::as_table)
-        .ok_or("greetd needs a [default_session] table")?;
-    let command = ds
-        .get("command")
-        .and_then(Value::as_str)
-        .filter(|c| !c.trim().is_empty())
-        .ok_or("[default_session] needs a command")?;
-    ds.get("user")
-        .and_then(Value::as_str)
-        .filter(|u| !u.is_empty())
-        .ok_or("[default_session] needs a user")?;
-    let g = Greeter::parse(command)?;
-    if g.cmd.as_deref().is_some_and(|c| c.trim().is_empty()) {
-        return Err("--cmd is empty".into());
-    }
-    if let Some(vt) = t
-        .get("terminal")
-        .and_then(Value::as_table)
-        .and_then(|t| t.get("vt"))
-    {
-        let ok = match vt {
-            Value::Integer(n) => *n >= 1,
-            Value::String(s) => ["current", "next", "none"].contains(&s.as_str()),
-            _ => false,
-        };
-        if !ok {
-            return Err("[terminal] vt is a number, \"current\", \"next\" or \"none\"".into());
-        }
-    }
-    let had = old
-        .and_then(|o| toml::from_str::<Table>(o).ok())
-        .is_some_and(|o| o.contains_key("initial_session"));
-    if t.contains_key("initial_session") && !had {
-        return Err("automatic login is not offered".into());
-    }
-    Ok(())
 }
 
 pub fn apply(text: &str, op: &Op) -> Result<String, String> {
@@ -343,33 +127,7 @@ pub fn apply(text: &str, op: &Op) -> Result<String, String> {
     Ok(out)
 }
 
-pub fn pkexec_install(content: &str, dest: &Path) -> Result<(), String> {
-    let (Ok(pkexec), Ok(install)) = (Cmd::tool("pkexec"), Cmd::tool("install")) else {
-        return Err(format!(
-            "pkexec (polkit) is not installed. Edit {} as an administrator instead.",
-            dest.display()
-        ));
-    };
-    let cmd = pkexec
-        .arg(install.program())
-        .args(["-m", "644", "/dev/stdin"])
-        .arg(dest)
-        .stdin_bytes(content.as_bytes().to_vec());
-    let f = cmd
-        .capture(&CancelToken::new())
-        .map_err(|e| format!("pkexec install: {e:#}"))?;
-    if f.success() {
-        Ok(())
-    } else {
-        Err(f.describe_failure("pkexec install"))
-    }
-}
-
-pub fn change(
-    dest: &Path,
-    op: &Op,
-    install: &dyn Fn(&str, &Path) -> Result<(), String>,
-) -> Result<(), String> {
+pub fn change(dest: &Path, op: &Op) -> Result<(), String> {
     let old = rot_sys::fsutil::read_opt(dest)
         .map_err(|e| format!("{}: {e:#}", dest.display()))?
         .ok_or_else(|| format!("{} does not exist.", dest.display()))?;
@@ -378,9 +136,9 @@ pub fn change(
     if toml::from_str::<Table>(&new).ok() == toml::from_str::<Table>(&old).ok() {
         return Ok(());
     }
-    install(&new, dest)
+    helper::run(&["greeter-config"], Some(new.as_bytes())).map(|_| ())
 }
 
 pub fn act(op: &Op) -> Result<(), String> {
-    change(Path::new(CONFIG), op, &pkexec_install)
+    change(Path::new(CONFIG), op)
 }

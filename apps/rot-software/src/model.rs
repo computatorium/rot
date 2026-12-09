@@ -114,9 +114,10 @@ pub fn summary(rows: &[Change]) -> String {
 
 pub fn privileged_argv(t: &Transaction) -> Result<Vec<String>> {
     t.validate()?;
-    let mut a = vec!["pkexec".to_string()];
-    a.extend(t.argv_with(true, &["--noprogressbar"]));
-    Ok(a)
+    let args = t.helper_args();
+    let mut a = vec!["pacman"];
+    a.extend(args.iter().map(String::as_str));
+    rot_core::helper::argv(&a).map_err(|e| anyhow::anyhow!(e))
 }
 
 pub fn manual_command(t: &Transaction) -> Result<String> {

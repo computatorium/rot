@@ -1,6 +1,7 @@
-use crate::backends::login::{CONFIG, Flag, LoginState};
+use crate::backends::login::LoginState;
 use crate::live::{Feed, Op};
 use crate::model::{Group, Item, Kind, Page};
+use rot_core::greeter::{CONFIG, Flag};
 
 pub const ID: &str = "login";
 

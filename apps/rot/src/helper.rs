@@ -1,0 +1,137 @@
+use std::io::Read;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::process::ExitCode;
+
+use clap::{Parser, Subcommand, ValueEnum};
+use rot_core::greeter;
+use rot_core::helper::{MAX_INPUT, UPDATE_TIMER};
+use rot_core::pacman::Transaction;
+use rot_desktop::printers;
+use rot_sys::cancel::CancelToken;
+use rot_sys::process::{Cmd, Stream};
+
+#[derive(Parser)]
+#[command(
+    name = "rot-helper",
+    version,
+    about = "Privileged actions of Rot, run through pkexec",
+    propagate_version = true
+)]
+struct Cli {
+    #[command(subcommand)]
+    cmd: Action,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Switch {
+    Enable,
+    Disable,
+}
+
+#[derive(Subcommand)]
+enum Action {
+    GreeterConfig,
+    UpdateTimer {
+        #[arg(value_enum)]
+        state: Switch,
+    },
+    Pacman {
+        #[arg(num_args = 1.., required = true)]
+        transaction: Vec<String>,
+    },
+    PrinterDiscover,
+    PrinterAdd {
+        name: String,
+        uri: String,
+    },
+    PrinterRemove {
+        name: String,
+    },
+}
+
+fn greeter_config() -> Result<(), String> {
+    let mut buf = Vec::new();
+    std::io::stdin()
+        .lock()
+        .take(MAX_INPUT + 1)
+        .read_to_end(&mut buf)
+        .map_err(|e| format!("reading the configuration: {e}"))?;
+    if buf.len() as u64 > MAX_INPUT {
+        return Err(format!(
+            "the configuration is larger than {MAX_INPUT} bytes"
+        ));
+    }
+    let text = String::from_utf8(buf).map_err(|_| "the configuration is not UTF-8".to_string())?;
+    let dest = Path::new(greeter::CONFIG);
+    let old = rot_sys::fsutil::read_opt(dest).map_err(|e| format!("{}: {e:#}", dest.display()))?;
+    greeter::validate(&text, old.as_deref())?;
+    rot_sys::fsutil::atomic_write(dest, text.as_bytes(), 0o644)
+        .map_err(|e| format!("{}: {e:#}", dest.display()))?;
+    std::fs::set_permissions(dest, std::fs::Permissions::from_mode(0o644))
+        .map_err(|e| format!("{}: {e}", dest.display()))
+}
+
+fn update_timer(state: Switch) -> Result<(), String> {
+    let verb = match state {
+        Switch::Enable => "enable",
+        Switch::Disable => "disable",
+    };
+    let cmd = Cmd::tool("systemctl")
+        .map_err(|e| format!("systemctl: {e:#}"))?
+        .args([verb, "--now", UPDATE_TIMER]);
+    let f = cmd
+        .capture(&CancelToken::new())
+        .map_err(|e| format!("systemctl: {e:#}"))?;
+    if f.success() {
+        Ok(())
+    } else {
+        Err(f.describe_failure(&format!("systemctl {verb} {UPDATE_TIMER}")))
+    }
+}
+
+fn pacman(args: &[String]) -> Result<ExitCode, String> {
+    let t = Transaction::from_helper_args(args).map_err(|e| format!("{e:#}"))?;
+    let argv = t.argv_with(true, &["--noprogressbar"]);
+    let (program, rest) = argv.split_first().ok_or("empty command")?;
+    let f = Cmd::tool(program)
+        .map_err(|e| format!("{program}: {e:#}"))?
+        .args(rest)
+        .env("LC_ALL", "C")
+        .stream(&CancelToken::new(), |kind, line| match kind {
+            Stream::Stdout => println!("{line}"),
+            Stream::Stderr => eprintln!("{line}"),
+        })
+        .map_err(|e| format!("{program}: {e:#}"))?;
+    if f.success() {
+        return Ok(ExitCode::SUCCESS);
+    }
+    let code = f
+        .status
+        .code()
+        .filter(|c| !matches!(c, 126 | 127))
+        .and_then(|c| u8::try_from(c).ok());
+    Ok(ExitCode::from(code.unwrap_or(1)))
+}
+
+fn run(cli: Cli) -> Result<ExitCode, String> {
+    match cli.cmd {
+        Action::GreeterConfig => greeter_config()?,
+        Action::UpdateTimer { state } => update_timer(state)?,
+        Action::Pacman { transaction } => return pacman(&transaction),
+        Action::PrinterDiscover => print!("{}", printers::scan()?),
+        Action::PrinterAdd { name, uri } => printers::install_queue(&name, &uri)?,
+        Action::PrinterRemove { name } => printers::drop_queue(&name)?,
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn main() -> ExitCode {
+    match run(Cli::parse()) {
+        Ok(code) => code,
+        Err(e) => {
+            eprintln!("rot-helper: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}

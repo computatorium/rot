@@ -47,13 +47,16 @@ _rot_ui_app() {
 package_rot-cli() {
   pkgdesc='Rot system management command'
   depends=(gcc-libs glibc pacman pacman-contrib fakeroot sudo curl rot-data)
-  optdepends=('paru: AUR packages in groups and profiles'
+  optdepends=('polkit: rot-helper, the administrator actions of Rot Settings and Software (pkexec)'
+              'paru: AUR packages in groups and profiles'
               'snapper: rot snapshot'
               'restic: rot backup'
               'smartmontools: disk health in rot doctor (as root)'
               'fwupd: firmware updates in rot doctor')
   cd "$pkgbase-$pkgver"
   install -Dm755 target/release/rot -t "$pkgdir/usr/bin"
+  install -Dm755 target/release/rot-helper -t "$pkgdir/usr/lib/rot"
+  install -Dm644 arch/polkit/org.rot.helper.policy -t "$pkgdir/usr/share/polkit-1/actions"
   install -Dm644 rot.1 -t "$pkgdir/usr/share/man/man1"
   install -Dm644 completions/rot.bash "$pkgdir/usr/share/bash-completion/completions/rot"
   install -Dm644 completions/rot.zsh "$pkgdir/usr/share/zsh/site-functions/_rot"
@@ -137,7 +140,7 @@ package_rot-launch() {
 package_rot-settings() {
   pkgdesc='Rot Settings: system-wide settings (appearance, displays, sound, network, power, windows, keyboard, default applications, users, login, updates, about)'
   depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data rot-cli inter-font dbus lcms2 libheif)
-  optdepends=('polkit: enable or disable the update check timer, write the Login page configuration (pkexec)'
+  optdepends=('polkit: update check timer, Login page configuration and printers (rot-helper via pkexec)'
               'accountsservice: Users page (add, remove, rename, administrator)'
               'foot: Users page, change the password (passwd in a terminal)'
               'greetd: Login page (/etc/greetd/config.toml)'

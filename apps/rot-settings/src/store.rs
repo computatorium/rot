@@ -26,7 +26,7 @@ impl Env {
                 .map_or_else(|| PathBuf::from("/usr/share/rot"), PathBuf::from),
             updates_json: PathBuf::from("/var/lib/rot/updates.json"),
             wm_sock: rot_desktop::wm::socket(),
-            greetd_config: PathBuf::from(crate::backends::login::CONFIG),
+            greetd_config: PathBuf::from(rot_core::greeter::CONFIG),
             session_dirs: crate::backends::login::SESSION_DIRS
                 .iter()
                 .map(PathBuf::from)
