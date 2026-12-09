@@ -1302,7 +1302,7 @@ impl<M: TableModel> Table<M> {
             return;
         };
         if e.layout.as_ref().is_none_or(|l| l.scale() != s) {
-            e.layout = Some(cx.text.layout(e.edit.text(), &st, None, s));
+            e.layout = Some(cx.text.layout(e.edit.text(), st, None, s));
         }
         let Some(l) = e.layout.as_ref() else { return };
         let pad = look.pad_x.max(1.0);
@@ -1716,7 +1716,7 @@ impl<M: TableModel> Widget for Table<M> {
                 let ly = self
                     .head_cache
                     .entry(ci)
-                    .or_insert_with(|| elided_layout(cx.text, &col.title, &hst, avail, s));
+                    .or_insert_with(|| elided_layout(cx.text, &col.title, hst, avail, s));
                 let wpx = (ly.width() * s).ceil() as i32;
                 let text_box = PxRect::new(cb.x0, cb.y0, cb.x1 - reserve, cb.y1);
                 let x = aligned_x(text_box, hpad, wpx, col.align);

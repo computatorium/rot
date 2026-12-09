@@ -50,3 +50,5 @@ unimplemented = "deny"
 
 [dev-dependencies]
 rot-layout.workspace = true
+# `CountingAlloc` for the allocation tests in `tests/`.
+rot-base = { workspace = true, features = ["count-alloc"] }

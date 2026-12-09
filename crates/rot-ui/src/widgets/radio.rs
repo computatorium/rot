@@ -60,7 +60,7 @@ impl RadioGroup {
         self.text = self
             .options
             .iter()
-            .map(|o| ts.layout(o, &st, None, scale))
+            .map(|o| ts.layout(o, st, None, scale))
             .collect();
         self.text_scale = scale;
     }

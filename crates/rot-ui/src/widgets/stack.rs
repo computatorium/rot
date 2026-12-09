@@ -73,7 +73,7 @@ impl Entries {
         self.text = self
             .titles
             .iter()
-            .map(|t| cx_text.layout(t, &st, None, s))
+            .map(|t| cx_text.layout(t, st, None, s))
             .collect();
         self.text_scale = s;
     }

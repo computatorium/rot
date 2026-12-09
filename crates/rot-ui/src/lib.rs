@@ -43,6 +43,7 @@ mod a11y;
 mod clipboard;
 mod dialog;
 mod edit;
+pub mod env;
 pub mod geom;
 mod image;
 pub mod layout;
@@ -68,16 +69,17 @@ pub use dialog::{
     DialogSpec, DialogState, MESSAGE_CANCEL, MESSAGE_CONFIRM, MessageDialog, Value,
 };
 pub use edit::{EditKind, History, Step, TextEdit, wipe};
+pub use env::Env;
 pub use geom::{Bounds, PxRect};
-pub use image::{Image, icon, set_icon_resolver};
+pub use image::{Image, ImageStore, icon, set_icon_resolver};
 pub use layout::{Align, Arrange, Direction, Justify, Layout, Size, Space};
 pub use paint::{Painter, read_pixel};
 pub use popup::{
     Adjust, IRect, KeyAction, Placement, PopupContent, PopupResult, PopupSpec, Positioner, Side,
     WidgetPopup,
 };
-pub use rot_core::uri::uri_list_paths;
 pub use ropey;
+pub use rot_core::uri::uri_list_paths;
 pub use rot_text::{PixelOrder, TextSystem};
 pub use rot_theme::TextRole;
 pub use rot_theme::{Rgba, Tokens};
@@ -133,9 +135,11 @@ mod container_tests;
 #[cfg(test)]
 mod core_tests;
 #[cfg(test)]
-mod gap_tests;
-#[cfg(test)]
 mod date_color_tests;
+#[cfg(test)]
+mod env_tests;
+#[cfg(test)]
+mod gap_tests;
 #[cfg(test)]
 mod table_ui_tests;
 #[cfg(test)]

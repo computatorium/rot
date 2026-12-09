@@ -39,7 +39,7 @@ impl Button {
         scale: f32,
     ) {
         if self.cache.as_ref().is_none_or(|l| l.scale() != scale) {
-            self.cache = Some(ts.layout(&self.label, &theme.text_style(look), None, scale));
+            self.cache = Some(ts.layout(&self.label, theme.text_style(look), None, scale));
         }
     }
 }

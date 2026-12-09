@@ -146,8 +146,8 @@ struct Grid {
 impl Grid {
     fn cell(&self, cx_text: &mut rot_text::TextSystem, theme: &Theme, scale: f32) -> (f32, f32) {
         let style = theme.text_style(&theme.label);
-        let w = cx_text.layout("00", &style, None, scale).width();
-        let h = cx_text.layout("Ag", &style, None, scale).height();
+        let w = cx_text.layout("00", style, None, scale).width();
+        let h = cx_text.layout("Ag", style, None, scale).height();
         let m = &theme.metrics;
         (w.ceil() + 2.0 * m.sm, h.ceil() + 2.0 * m.xs)
     }
@@ -177,7 +177,7 @@ impl Widget for Grid {
             if let Some(bg) = bg {
                 cx.painter.fill(snap(cell, scale), bg);
             }
-            let lay = cx.text.layout(s, &style, None, scale);
+            let lay = cx.text.layout(s, style, None, scale);
             let x = cell.x0 + (cw - lay.width()) / 2.0;
             let y = cell.y0 + (ch - lay.height()) / 2.0;
             cx.painter

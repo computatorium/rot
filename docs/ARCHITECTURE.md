@@ -356,6 +356,24 @@ and `CountingAlloc`. rot-ui's `geom` re-exports them, rot-layout rounds through
 model, counted zero-allocation `get`/`peek`/`Damage`, and a 10k-edge snapping
 parity test between rot-ui and rot-layout at seven scales.
 
+**rot-ui Env (core-plan C3).** One `Env` per thread (`Env::current()`, held weakly by a
+thread-local, strongly by every `Ui`) owns the `TextSystem`, the resolved `Theme`, an
+epoch counter, the app-style hook and the `ImageStore`. Popups, dialogs and shell bars
+are `Ui::new_like()` trees over the same `Env`, so a process has one font collection and
+one glyph cache (`stats::TextSystems`), and the `text_pool`/lending code is gone.
+`set_tokens`/`set_app_style` write the `Env` and bump the epoch; every other `Ui`
+invalidates and repaints at its next layout. `Theme` precomputes one `TextStyle` per
+`TextRole`; `text_style(&Look)` borrows, and `Look.face` is an `Arc`, so cloning a `Look`
+never allocates. `ImageStore` (16 MiB decoded, 8 MiB scaled, both `Lru`) interns icon names,
+answers `PaintCx::icon(name, px)` at once and loads misses on the `rot-ui-images` thread
+(resolver and decode off the UI thread); a result wakes the loop through a calloop channel
+installed by the platform layer and damages the widgets that painted a fallback.
+`PaintCx::scaled` resamples once per image and size; `Painter::image` only blits exact
+sizes (`image_nearest` for the rest). Each `Win` records its output and picks
+LCD anti-aliasing only for an unrotated scale-1 horizontal-RGB/BGR output
+(`text-subpixel-config` is closed). Tests: shared text system, off-thread resolution, one
+scale per size, cross-`Ui` restyle, zero-allocation `Look` clone, render-config policy.
+
 **rot-text.** `TextSystem` owns the parley `FontContext` (fontique with
 the system Fontconfig backend, linked, not dlopened) and `LayoutContext`,
 a swash `ScaleContext` and the glyph cache. `TextStyle::ui/mono(&Typography)`
@@ -1022,7 +1040,6 @@ at least one marker (checked by `ci/rot-dev.py check-gaps`).
 | ui-rich-text | rot-ui | rich text view (`TextArea` is the multi-line and code editor; `Canvas`, `ImageView`, `FindBar` and `Matcher` are built) |
 | ui-dnd | rot-ui | drag and drop as a source (widgets cannot start a drag; drop targets are built: `Ui::accept_drops`, `Event::Dropped`) |
 | ui-accessibility | rot-ui | text fields export value only (no AT-SPI Text caret/selection), list rows and table rows/cells only while visible (counts and real indices are exported; no select/expand/sort/scroll actions on tables), no announcements, full-tree updates; only the main window is exported (not popups, tooltips or dialogs) |
-| text-subpixel-config | rot-text / rot-ui | subpixel rendering exists but no per-output setting enables it (always grayscale) |
 | text-dictionary-breaks | rot-text | no dictionary line/word breaking for Thai, Lao, Khmer, Myanmar, CJK words (parley `complex-scripts` not compiled in) |
 | launch-icons-actions | rot-launch | no application icons, no desktop actions |
 | settings-storage | rot-settings | Storage page: disks, mounts, usage (needs rot-storage views and the Explorer table widgets) |

@@ -265,7 +265,7 @@ impl Widget for List {
             let row = &self.rows[i];
             let e = self.cache.entry(i).or_insert_with(|| {
                 (
-                    cx.text.layout(&row.text, &st, None, s),
+                    cx.text.layout(&row.text, st, None, s),
                     row.detail
                         .as_ref()
                         .map(|d| cx.text.layout(d, &st_detail, None, s)),

@@ -7,6 +7,8 @@
 //! every token change. Behaviour never reads colours, so restyling never
 //! touches it.
 
+use std::sync::Arc;
+
 use rot_text::TextStyle;
 use rot_theme::{Rgba, TextRole, Tokens, Typography};
 
@@ -157,8 +159,9 @@ pub struct Look {
     /// Type scale step: size, weight and family come from the tokens.
     pub text: TextRole,
     /// A complete face for this instance ([`LookOverride::font`]): replaces
-    /// the role's family, size, weight, slope and features.
-    pub face: Option<TextStyle>,
+    /// the role's family, size, weight, slope and features. Shared, so
+    /// cloning a `Look` never allocates.
+    pub face: Option<Arc<TextStyle>>,
     /// Scrollbars: draw only the thumb, over the content, instead of a
     /// track in a strip of its own.
     pub overlay: bool,
@@ -178,7 +181,7 @@ pub struct LookOverride {
     pub pad_y: Option<f32>,
     pub text: Option<TextRole>,
     /// See [`Look::face`].
-    pub face: Option<TextStyle>,
+    pub face: Option<Arc<TextStyle>>,
     pub overlay: Option<bool>,
     pub stripe: Option<Option<Rgba>>,
 }
@@ -189,7 +192,7 @@ impl LookOverride {
     /// specific font, for applications whose subject is fonts.
     pub fn font(face: TextStyle) -> LookOverride {
         LookOverride {
-            face: Some(face),
+            face: Some(Arc::new(face)),
             ..LookOverride::default()
         }
     }
@@ -219,7 +222,7 @@ impl LookOverride {
             l.text = v;
         }
         if let Some(v) = &self.face {
-            l.face = Some(v.clone());
+            l.face = Some(Arc::clone(v));
         }
         if let Some(v) = self.overlay {
             l.overlay = v;
@@ -266,6 +269,11 @@ pub struct Theme {
     /// monospace face; the gutter, current-line band and match marks are
     /// derived from `bg`, `fg` and the tone colours.
     pub editor: Look,
+    /// One resolved [`TextStyle`] per [`TextRole`]. Invariant: always
+    /// derived from `tokens.typography` (built by [`Theme::from_tokens`],
+    /// rebuilt by [`Theme::refresh_text_styles`] after anyone edits the
+    /// tokens).
+    role_styles: RoleStyles,
 }
 
 /// What a highlighted range of source text is, independent of the
@@ -288,6 +296,51 @@ pub enum SynRole {
     Tag,
     Escape,
     Error,
+}
+
+/// The resolved [`TextStyle`] of every [`TextRole`] (a struct, not an
+/// indexed array, so a lookup is total).
+#[derive(Clone, Debug, PartialEq)]
+struct RoleStyles {
+    caption: TextStyle,
+    body: TextStyle,
+    strong: TextStyle,
+    title: TextStyle,
+    heading: TextStyle,
+    mono: TextStyle,
+}
+
+impl RoleStyles {
+    fn new(ty: &Typography) -> RoleStyles {
+        let of = |role: TextRole| {
+            let mut s = match role {
+                TextRole::Mono => TextStyle::mono(ty),
+                _ => TextStyle::ui(ty),
+            };
+            s.size = ty.size(role);
+            s.weight = Typography::weight(role);
+            s
+        };
+        RoleStyles {
+            caption: of(TextRole::Caption),
+            body: of(TextRole::Body),
+            strong: of(TextRole::Strong),
+            title: of(TextRole::Title),
+            heading: of(TextRole::Heading),
+            mono: of(TextRole::Mono),
+        }
+    }
+
+    fn get(&self, role: TextRole) -> &TextStyle {
+        match role {
+            TextRole::Caption => &self.caption,
+            TextRole::Body => &self.body,
+            TextRole::Strong => &self.strong,
+            TextRole::Title => &self.title,
+            TextRole::Heading => &self.heading,
+            TextRole::Mono => &self.mono,
+        }
+    }
 }
 
 impl Theme {
@@ -422,6 +475,7 @@ impl Theme {
                 ..base
             },
             metrics: m,
+            role_styles: RoleStyles::new(&t.typography),
             tokens: t.clone(),
         }
     }
@@ -463,19 +517,24 @@ impl Theme {
         }
     }
 
-    /// Text style for a look: the size, weight and family of its role.
-    pub fn text_style(&self, l: &Look) -> TextStyle {
-        let ty: &Typography = &self.tokens.typography;
-        if let Some(face) = &l.face {
-            return face.clone();
+    /// Text style for a look: its face override, else the precomputed size,
+    /// weight and family of its role. A borrow: `.clone()` it to change it.
+    pub fn text_style<'a>(&'a self, l: &'a Look) -> &'a TextStyle {
+        match &l.face {
+            Some(face) => face,
+            None => self.role_style(l.text),
         }
-        let mut s = match l.text {
-            TextRole::Mono => TextStyle::mono(ty),
-            _ => TextStyle::ui(ty),
-        };
-        s.size = ty.size(l.text);
-        s.weight = Typography::weight(l.text);
-        s
+    }
+
+    /// The text style of a type-scale step.
+    pub fn role_style(&self, role: TextRole) -> &TextStyle {
+        self.role_styles.get(role)
+    }
+
+    /// Rebuild the per-role styles after `tokens.typography` was edited
+    /// (an app-style hook may do that).
+    pub fn refresh_text_styles(&mut self) {
+        self.role_styles = RoleStyles::new(&self.tokens.typography);
     }
 
     /// The built-in `rot` palette, dark, default settings.
@@ -569,7 +628,7 @@ mod tests {
         let style = |role| {
             let mut l = th.label.clone();
             l.text = role;
-            th.text_style(&l)
+            th.text_style(&l).clone()
         };
         assert_eq!(
             (style(TextRole::Body).size, style(TextRole::Body).weight),

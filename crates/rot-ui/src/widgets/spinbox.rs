@@ -237,7 +237,7 @@ impl Widget for SpinBox {
         let text = self.shown();
         let st = cx.theme.text_style(&look);
         let l = super::keyed_layout(&mut self.layout, &text, s, || {
-            cx.text.layout(&text, &st, None, s)
+            cx.text.layout(&text, st, None, s)
         });
         let area = PxRect::new(inner.x0, inner.y0, up.x0, inner.y1);
         let pad = px(look.pad_x, s);

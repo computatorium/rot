@@ -357,7 +357,7 @@ impl DateGrid {
             if bold {
                 l.text = rot_theme::TextRole::Strong;
             }
-            ts.layout(text, &theme.text_style(&l), None, scale)
+            ts.layout(text, theme.text_style(&l), None, scale)
         })
     }
 

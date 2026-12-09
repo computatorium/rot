@@ -63,8 +63,6 @@ use sctk::shell::xdg::XdgShell;
 use sctk::shm::Shm;
 use smithay_client_toolkit as sctk;
 
-use rot_text::TextSystem;
-
 use crate::clipboard::ClipData;
 use crate::dialog::DialogOut;
 use crate::popup::PopupResult;
@@ -155,8 +153,6 @@ pub struct State {
     ti_entered: bool,
     ti_state: Option<(String, usize, usize, [i32; 4])>,
     ime: ImePending,
-    /// Text systems of closed popups, reused by the next ones.
-    text_pool: Vec<TextSystem>,
     tip: Option<Tip>,
     /// `zwp_idle_inhibit_manager_v1`, when offered, and the inhibitors held
     /// (window id, inhibitor); `idle_logged`: the "not offered" line was
@@ -263,7 +259,6 @@ pub fn run_multi(
         ti_entered: false,
         ti_state: None,
         ime: ImePending::default(),
-        text_pool: Vec::new(),
         tip: None,
         idle_mgr: globals.bind(&qh, 1..=1, Proto).ok(),
         inhibitors: Vec::new(),
@@ -338,6 +333,19 @@ pub fn run_multi(
             Err(e) => eprintln!("rot-ui: not watching rot.toml for changes: {e}"),
         }
     }
+
+    // The image loader thread wakes this loop when an icon is ready; the
+    // loop then runs `after_dispatch`, whose layout notices the arrival and
+    // damages the widgets that waited for it.
+    let (wake_tx, wake_rx) = sctk::reexports::calloop::channel::channel::<()>();
+    event_loop
+        .handle()
+        .insert_source(wake_rx, |_, _, _: &mut State| {})
+        .map_err(|e| anyhow::anyhow!("image loader channel: {e}"))?;
+    crate::env::set_wake(move || {
+        // The loop is gone at shutdown; nothing to wake then.
+        let _ = wake_tx.send(());
+    });
 
     WaylandSource::new(conn.clone(), queue)
         .insert(event_loop.handle())
@@ -417,11 +425,6 @@ impl State {
             logical_size: i.logical_size,
         })
     }
-
-    // ROT-GAP(text-subpixel-config): glyphs are always grayscale; rot-text
-    // supports RGB/BGR subpixel per output, but there is no per-output
-    // setting (rot.toml / wl_output subpixel + transform + scale policy) to
-    // turn it on here.
 
     /// Everything that happens after a batch of events: app events,
     /// popup/dialog plumbing, platform requests, cursor, IME,
@@ -615,7 +618,6 @@ impl State {
         let Win {
             viewport,
             fractional,
-            ui,
             ..
         } = w;
         if let Some(v) = viewport {
@@ -624,7 +626,6 @@ impl State {
         if let Some(f) = fractional {
             f.destroy();
         }
-        self.text_pool.push(ui.into_text_system());
     }
 
     // ── theme ───────────────────────────────────────────────────────────
@@ -661,14 +662,10 @@ impl State {
                         self.remove_tree(p);
                     }
                 }
+                // One shared environment: every surface restyles at its next
+                // layout.
                 if let Some(m) = self.main_idx() {
                     self.wins[m].ui.set_tokens(&t);
-                    let theme = self.wins[m].ui.theme().clone();
-                    for (i, w) in self.wins.iter_mut().enumerate() {
-                        if i != m {
-                            w.ui.adopt_theme(&theme);
-                        }
-                    }
                 }
                 self.with_app(|app, h| app.theme_changed(h, &t));
             }

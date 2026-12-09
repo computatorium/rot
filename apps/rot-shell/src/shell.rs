@@ -239,7 +239,7 @@ impl Model {
     /// control's height.
     pub fn bar_height(&mut self) -> u32 {
         let style = self.theme.text_style(&self.theme.label);
-        let line = self.text.layout("Ag", &style, None, 1.0).height();
+        let line = self.text.layout("Ag", style, None, 1.0).height();
         let m = &self.theme.metrics;
         ((line + 2.0 * m.xs + 1.0).max(m.control_h)).ceil() as u32
     }
@@ -374,7 +374,7 @@ impl Model {
             if s == ICON_CELL {
                 icon_l
             } else {
-                ts.borrow_mut().layout(s, &style, None, scale).width()
+                ts.borrow_mut().layout(s, style, None, scale).width()
             }
         };
         let pad = theme.metrics.sm;
@@ -403,7 +403,7 @@ impl Model {
                         let letter: String = item.title.chars().next().into_iter().collect();
                         let lay = ts.borrow_mut().layout(
                             if letter.is_empty() { "?" } else { &letter },
-                            &style,
+                            style,
                             None,
                             scale,
                         );
@@ -427,7 +427,7 @@ impl Model {
             if let Some(bg) = bg {
                 p.fill(PxRect::new(r.x0, 0, r.x1, ph - sep), bg);
             }
-            let lay = ts.borrow_mut().layout(&c.text, &style, None, scale);
+            let lay = ts.borrow_mut().layout(&c.text, style, None, scale);
             let y = ((content_h - lay.height() * scale) / 2.0).round();
             let x = (c.x + pad) * scale;
             p.set_clip(PxRect::new(r.x0, 0, r.x1, ph).intersect(&base));
@@ -489,7 +489,7 @@ impl Model {
 
     fn more_height(&mut self, scale: f32) -> f32 {
         let style = self.theme.text_style(&self.theme.label);
-        let line = self.text.layout("Ag", &style, None, scale).height();
+        let line = self.text.layout("Ag", style, None, scale).height();
         line + 2.0 * self.theme.metrics.xs + 2.0
     }
 
@@ -499,14 +499,7 @@ impl Model {
         }
         let inner = self.inner_width();
         let style = self.theme.text_style(&self.theme.label);
-        let lay = body_layout(
-            &mut self.body_cache,
-            &mut self.text,
-            &style,
-            n,
-            inner,
-            scale,
-        );
+        let lay = body_layout(&mut self.body_cache, &mut self.text, style, n, inner, scale);
         let max = self.cfg.notifications.body_lines;
         lay.lines()
             .take(max)
@@ -522,7 +515,7 @@ impl Model {
     fn card_height(&mut self, n: &Notification, scale: f32) -> f32 {
         let m = self.theme.metrics;
         let style = self.theme.text_style(&self.theme.label);
-        let line = self.text.layout("Ag", &style, None, scale).height();
+        let line = self.text.layout("Ag", style, None, scale).height();
         let mut h = 1.0 + m.sm + line;
         let body = self.body_height(n, scale);
         if body > 0.0 {
@@ -564,7 +557,7 @@ impl Model {
                 p.fill(r, t.colors.surface);
                 p.frame(r, line_w, t.colors.separator);
                 let s = format!("{waiting} more");
-                let lay = text.layout(&s, &style, None, scale);
+                let lay = text.layout(&s, style, None, scale);
                 let y = card.b.y0 + (card.b.h() - lay.height()) / 2.0;
                 p.text(
                     text,
@@ -607,7 +600,7 @@ impl Model {
             y += lay.height();
             if !n.body.is_empty() {
                 y += m.xs;
-                let lay = body_layout(body_cache, text, &style, n, inner_w, scale);
+                let lay = body_layout(body_cache, text, style, n, inner_w, scale);
                 let h = lay
                     .lines()
                     .take(max_lines)
@@ -624,7 +617,7 @@ impl Model {
                 y += m.sm;
                 let mut bx = x;
                 for a in n.buttons() {
-                    let lay = text.layout(&a.label, &style, None, scale);
+                    let lay = text.layout(&a.label, style, None, scale);
                     let w = lay.width() + 2.0 * m.md;
                     if bx + w > x + inner_w {
                         break;

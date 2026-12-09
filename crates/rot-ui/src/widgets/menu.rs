@@ -486,10 +486,8 @@ impl MenuPanel {
             .map(|i| {
                 let (t, _) = split_mnemonic(&i.label);
                 (
-                    cx_text.layout(&t, &st, None, scale),
-                    i.accel
-                        .as_ref()
-                        .map(|a| cx_text.layout(a, &st, None, scale)),
+                    cx_text.layout(&t, st, None, scale),
+                    i.accel.as_ref().map(|a| cx_text.layout(a, st, None, scale)),
                 )
             })
             .collect();
@@ -899,7 +897,7 @@ impl MenuBar {
         self.text = self
             .menus
             .iter()
-            .map(|(t, _)| ts.layout(&split_mnemonic(t).0, &st, None, scale))
+            .map(|(t, _)| ts.layout(&split_mnemonic(t).0, st, None, scale))
             .collect();
         self.text_scale = scale;
     }

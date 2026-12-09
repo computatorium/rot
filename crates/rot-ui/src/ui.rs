@@ -4,13 +4,18 @@
 //! headless.
 
 use std::any::Any;
+use std::cell::{Ref, RefMut};
 use std::collections::VecDeque;
+use std::rc::Rc;
 
+use rot_base::stats::{self, Stat};
 use rot_text::TextSystem;
 use rot_theme::Tokens;
 
 use crate::dialog::{DialogId, DialogSpec};
+use crate::env::Env;
 use crate::geom::{Bounds, Damage, PxRect, px, snap};
+use crate::image::IconKey;
 use crate::layout::{
     Align, Arrange, Direction, FlexItem, Layout, flex, flex_content, grid, overlay as overlay_rects,
 };
@@ -18,15 +23,12 @@ use crate::paint::Painter;
 use crate::popup::PopupResult;
 use crate::scrollbar::{self, Part, Thumb};
 use crate::shortcut::{Scope, ShortcutError, Shortcuts};
-use crate::theme::{Look, LookOverride, Theme};
+use crate::theme::{Look, LookOverride, Metrics, Theme};
 use crate::video::VideoPlace;
 use crate::widget::{
     Access, BUTTON_LEFT, Container, CursorShape, Cx, Event, Id, ImeState, Input, Key, KeyPress,
     PaintCx, Request, SurfaceRequest, Widget, WidgetId,
 };
-
-/// App-wide restyling hook.
-type AppStyle = Box<dyn Fn(&mut Theme)>;
 
 struct Node {
     parent: Option<WidgetId>,
@@ -54,6 +56,30 @@ struct Node {
     /// MIME types dropped data may have, most wanted first
     /// ([`Ui::accept_drops`]).
     drops: Vec<String>,
+}
+
+/// The environment borrows one top-level pass (layout, paint, one input
+/// call) holds while widgets run.
+///
+/// Invariant (core plan I1): taken once per pass by a top-level `Ui`
+/// method, never nested and never held across an `App` callback. If the
+/// environment is already borrowed the pass is skipped and
+/// [`Stat::EnvReentry`] counted.
+struct Guards<'e> {
+    theme: Ref<'e, Theme>,
+    text: RefMut<'e, TextSystem>,
+}
+
+impl<'e> Guards<'e> {
+    fn take(env: &'e Env) -> Option<Guards<'e>> {
+        match (env.text.try_borrow_mut(), env.theme_cell().try_borrow()) {
+            (Ok(text), Ok(theme)) => Some(Guards { theme, text }),
+            _ => {
+                stats::count(Stat::EnvReentry);
+                None
+            }
+        }
+    }
 }
 
 struct Slot {
@@ -90,9 +116,15 @@ pub struct Ui {
     slots: Vec<Slot>,
     free: Vec<u32>,
     root: WidgetId,
-    theme: Theme,
-    app_style: Option<AppStyle>,
-    text: TextSystem,
+    /// The thread's shared environment (text system, theme, images).
+    env: Rc<Env>,
+    /// The [`Env::epoch`] this tree was last laid out under.
+    seen_epoch: u64,
+    /// The [`crate::image::ImageStore::generation`] already acted on.
+    seen_images: u64,
+    /// Widgets that painted a fallback for an icon still loading; damaged
+    /// when it arrives.
+    waiting: Vec<(WidgetId, IconKey)>,
     scale: f32,
     size: (f32, f32),
     rtl: bool,
@@ -134,10 +166,13 @@ pub struct Ui {
 impl Ui {
     /// A tree with a background-painting column as root.
     pub fn new(tokens: &Tokens) -> Ui {
-        Ui::with_text_system(tokens, TextSystem::new())
+        Ui::with_env(Env::for_tokens(tokens))
     }
 
-    pub fn with_text_system(tokens: &Tokens, text: TextSystem) -> Ui {
+    /// A tree over an existing environment.
+    fn with_env(env: Rc<Env>) -> Ui {
+        let seen_epoch = env.epoch();
+        let seen_images = env.images.try_borrow().map_or(0, |i| i.generation());
         let mut ui = Ui {
             slots: Vec::new(),
             free: Vec::new(),
@@ -145,9 +180,10 @@ impl Ui {
                 index: 0,
                 generation: 0,
             },
-            theme: Theme::from_tokens(tokens),
-            app_style: None,
-            text,
+            env,
+            seen_epoch,
+            seen_images,
+            waiting: Vec::new(),
             scale: 1.0,
             size: (0.0, 0.0),
             rtl: false,
@@ -551,35 +587,90 @@ impl Ui {
 
     // ── theme, scale, size ──────────────────────────────────────────────
 
-    pub fn theme(&self) -> &Theme {
-        &self.theme
+    /// The environment this tree shares with every other `Ui` of the thread.
+    pub fn env(&self) -> &Rc<Env> {
+        &self.env
     }
 
-    pub fn text_system(&mut self) -> &mut TextSystem {
-        &mut self.text
+    /// The thread's resolved theme. Do not hold the borrow across
+    /// [`Ui::set_tokens`] or [`Ui::set_app_style`] (they skip and count
+    /// [`Stat::EnvReentry`]).
+    pub fn theme(&self) -> Ref<'_, Theme> {
+        self.env.theme()
     }
 
-    /// Live theme change: everything is re-measured and repainted.
+    /// The density metrics of the current theme.
+    fn metrics(&self) -> Metrics {
+        self.env.theme().metrics
+    }
+
+    /// Live theme change for **every** `Ui` of the thread: the shared theme
+    /// is rebuilt (app style re-applied) and the epoch bumped; this tree is
+    /// re-measured and repainted now, the others at their next layout.
     pub fn set_tokens(&mut self, t: &Tokens) {
-        self.theme = Theme::from_tokens(t);
-        if let Some(f) = &self.app_style {
-            f(&mut self.theme);
+        if self.env.set_tokens(t) {
+            self.sync_epoch();
         }
-        self.invalidate_all();
     }
 
-    /// App-wide restyling, re-applied after every token change.
-    /// Take over another Ui's finished theme (popups and dialogs follow the
-    /// main window, app styling included).
-    pub(crate) fn adopt_theme(&mut self, t: &Theme) {
-        self.theme = t.clone();
-        self.invalidate_all();
-    }
-
+    /// App-wide restyling, re-applied after every token change (shared by
+    /// every `Ui` of the thread).
     pub fn set_app_style(&mut self, f: impl Fn(&mut Theme) + 'static) {
-        f(&mut self.theme);
-        self.app_style = Some(Box::new(f));
-        self.invalidate_all();
+        self.env.set_app_style(f);
+        self.sync_epoch();
+    }
+
+    /// Set the glyph rasterization policy of the output this surface is
+    /// drawn on next (see [`rot_text::RenderConfig`]).
+    pub fn set_render_config(&self, c: rot_text::RenderConfig) {
+        match self.env.text.try_borrow_mut() {
+            Ok(mut t) => t.set_render_config(c),
+            Err(_) => stats::count(Stat::EnvReentry),
+        }
+    }
+
+    /// Catch up with the environment: a changed epoch re-measures and
+    /// repaints everything, finished icon loads damage the widgets that
+    /// waited for them. Runs at the start of every layout; cheap when
+    /// nothing changed.
+    fn sync_env(&mut self) {
+        self.env.sync();
+        self.sync_epoch();
+        let generation = match self.env.images.try_borrow() {
+            Ok(images) => images.generation(),
+            Err(_) => {
+                stats::count(Stat::EnvReentry);
+                return;
+            }
+        };
+        if generation == self.seen_images {
+            return;
+        }
+        self.seen_images = generation;
+        let epoch = self.env.epoch();
+        let waiting = std::mem::take(&mut self.waiting);
+        let Ok(images) = self.env.images.try_borrow() else {
+            self.waiting = waiting;
+            return;
+        };
+        for (id, key) in waiting {
+            if images.is_loading(key, epoch) {
+                self.waiting.push((id, key));
+            } else if let Some(n) = self.node(id) {
+                let r = n.px.intersect(&n.clip);
+                self.damage.add(r);
+            }
+        }
+    }
+
+    /// Invalidate everything if the environment's epoch moved.
+    fn sync_epoch(&mut self) {
+        let epoch = self.env.epoch();
+        if epoch != self.seen_epoch {
+            self.seen_epoch = epoch;
+            self.waiting.clear();
+            self.invalidate_all();
+        }
     }
 
     /// Mirror rows for right-to-left locales.
@@ -893,18 +984,12 @@ impl Ui {
         });
     }
 
-    /// A Ui for a popup or dialog of this one: same look (including app
-    /// styling), its own tree. The text system is lent (see
-    /// [`Ui::into_text_system`]) so fonts and glyphs are not rebuilt.
-    pub fn new_like(&self, text: TextSystem) -> Ui {
-        let mut ui = Ui::with_text_system(&self.theme.tokens, text);
-        ui.theme = self.theme.clone();
+    /// A Ui for a popup or dialog of this one: its own tree over the same
+    /// environment (look including app styling, fonts, glyphs, images).
+    pub fn new_like(&self) -> Ui {
+        let mut ui = Ui::with_env(Rc::clone(&self.env));
         ui.rtl = self.rtl;
         ui
-    }
-
-    pub fn into_text_system(self) -> TextSystem {
-        self.text
     }
 
     // ── shortcuts and tooltips ──────────────────────────────────────────
@@ -957,19 +1042,30 @@ impl Ui {
     /// size to content, like the launcher).
     pub fn preferred_size(&mut self, max_w: Option<f32>) -> (f32, f32) {
         let root = self.root;
-        self.measure(root, max_w)
+        let env = Rc::clone(&self.env);
+        let Some(mut g) = Guards::take(&env) else {
+            return (0.0, 0.0);
+        };
+        self.measure(root, max_w, &mut g)
     }
 
     /// Run layout if anything changed. Nodes whose snapped box moved are
     /// damaged at their old and new position.
     pub fn layout(&mut self) {
+        self.sync_env();
         if !self.needs_layout {
             return;
         }
+        let env = Rc::clone(&self.env);
+        let Some(mut g) = Guards::take(&env) else {
+            // Skipped, not lost: the next layout call retries.
+            return;
+        };
         self.needs_layout = false;
         let root = self.root;
         let (w, h) = self.size;
-        self.measure(root, Some(w));
+        self.measure(root, Some(w), &mut g);
+        drop(g);
         let clip = self.full_px();
         self.arrange(root, Bounds::from_size(w, h), clip);
         self.place_native_surfaces();
@@ -1008,7 +1104,11 @@ impl Ui {
         }
     }
 
-    fn cx_parts(&mut self, id: WidgetId) -> Option<(&mut Box<dyn Widget>, Cx<'_>)> {
+    fn cx_parts<'a>(
+        &'a mut self,
+        id: WidgetId,
+        g: &'a mut Guards<'_>,
+    ) -> Option<(&'a mut Box<dyn Widget>, Cx<'a>)> {
         let focused = self.focus == Some(id);
         let hovered = self.hover == Some(id);
         let s = self.slots.get_mut(id.index as usize)?;
@@ -1017,8 +1117,8 @@ impl Ui {
         }
         let n = s.node.as_mut()?;
         let cx = Cx {
-            theme: &self.theme,
-            text: &mut self.text,
+            theme: &g.theme,
+            text: &mut g.text,
             scale: self.scale,
             bounds: n.bounds,
             id,
@@ -1039,13 +1139,14 @@ impl Ui {
         Some((&mut n.widget, cx))
     }
 
-    fn measure(&mut self, id: WidgetId, max_w: Option<f32>) -> (f32, f32) {
+    fn measure(&mut self, id: WidgetId, max_w: Option<f32>, g: &mut Guards<'_>) -> (f32, f32) {
         let Some(n) = self.node(id) else {
             return (0.0, 0.0);
         };
         let l = n.layout;
         let children = self.shown_children(id);
-        let m = &self.theme.metrics;
+        let metrics = g.theme.metrics;
+        let m = &metrics;
         let (px_, py) = (l.pad_x.resolve(m), l.pad_y.resolve(m));
         let gap = l.gap.resolve(m);
         let fixed_w = match l.width {
@@ -1055,7 +1156,7 @@ impl Ui {
         let avail = fixed_w
             .or(max_w)
             .map(|w| (w.min(l.max_w) - 2.0 * px_).max(0.0));
-        let own = match self.cx_parts(id) {
+        let own = match self.cx_parts(id, g) {
             Some((w, mut cx)) => w.measure(&mut cx, avail),
             None => (0.0, 0.0),
         };
@@ -1064,7 +1165,10 @@ impl Ui {
         } else {
             match l.arrange {
                 Arrange::Overlay => {
-                    let sizes: Vec<_> = children.iter().map(|c| self.measure(*c, avail)).collect();
+                    let sizes: Vec<_> = children
+                        .iter()
+                        .map(|c| self.measure(*c, avail, g))
+                        .collect();
                     let custom = self.node(id).and_then(|n| n.widget.content_size(&sizes));
                     custom.unwrap_or_else(|| {
                         sizes
@@ -1083,15 +1187,17 @@ impl Ui {
                     } else {
                         None
                     };
-                    let sizes: Vec<_> =
-                        children.iter().map(|c| self.measure(*c, child_w)).collect();
+                    let sizes: Vec<_> = children
+                        .iter()
+                        .map(|c| self.measure(*c, child_w, g))
+                        .collect();
                     let custom = self.node(id).and_then(|n| n.widget.content_size(&sizes));
                     custom.unwrap_or_else(|| flex_content(dir, &sizes, gap))
                 }
                 Arrange::Grid { columns } => {
                     let cols = usize::from(columns.max(1));
                     let cw = avail.map(|a| ((a - gap * (cols - 1) as f32) / cols as f32).max(0.0));
-                    let sizes: Vec<_> = children.iter().map(|c| self.measure(*c, cw)).collect();
+                    let sizes: Vec<_> = children.iter().map(|c| self.measure(*c, cw, g)).collect();
                     let col_w = sizes.iter().map(|s| s.0).fold(0.0, f32::max);
                     let rows: f32 = sizes
                         .chunks(cols)
@@ -1118,8 +1224,8 @@ impl Ui {
     fn arrange(&mut self, id: WidgetId, b: Bounds, clip: PxRect) {
         let scale = self.scale;
         let rtl = self.rtl;
-        let m = self.theme.metrics;
-        let sb_look = self.theme.scrollbar.clone();
+        let m = self.metrics();
+        let sb_look = self.env.theme().scrollbar.clone();
         let Some(n) = self.node_mut(id) else { return };
         let overlay = {
             let mut l = sb_look;
@@ -1288,9 +1394,13 @@ impl Ui {
     /// [`Ui::take_damage`] first to know what changed.
     pub fn paint(&mut self, painter: &mut Painter<'_>, region: &[PxRect]) {
         self.layout();
+        let env = Rc::clone(&self.env);
+        let Some(mut g) = Guards::take(&env) else {
+            return;
+        };
         for r in region {
             let root = self.root;
-            self.paint_node(painter, root, *r, false);
+            self.paint_node(painter, root, *r, false, &env, &mut g);
         }
     }
 
@@ -1300,6 +1410,8 @@ impl Ui {
         id: WidgetId,
         region: PxRect,
         parent_disabled: bool,
+        env: &Env,
+        g: &mut Guards<'_>,
     ) {
         let focused = self.focus == Some(id);
         let hovered = self.hover == Some(id);
@@ -1319,8 +1431,11 @@ impl Ui {
         painter.set_clip(clip);
         let mut cx = PaintCx {
             painter,
-            theme: &self.theme,
-            text: &mut self.text,
+            theme: &g.theme,
+            text: &mut g.text,
+            env,
+            id,
+            waiting: &mut self.waiting,
             scale,
             bounds: n.bounds,
             px: n.px,
@@ -1335,7 +1450,7 @@ impl Ui {
         n.widget.paint(&mut cx);
         let children = n.children.clone();
         for c in children {
-            self.paint_node(painter, c, region, disabled);
+            self.paint_node(painter, c, region, disabled, env, g);
         }
         if let Some(bar) = self.scroll_bar(id) {
             let clip = bar.clip.intersect(&region).intersect(&bar.strip);
@@ -1345,7 +1460,7 @@ impl Ui {
                 scrollbar::paint(
                     painter,
                     &bar.look,
-                    crate::geom::line_px(self.theme.metrics.bevel, scale),
+                    crate::geom::line_px(g.theme.metrics.bevel, scale),
                     bar.strip,
                     scrollbar::vertical_rects(bar.strip, bar.thumb),
                     dragging,
@@ -1362,8 +1477,9 @@ impl Ui {
         if n.layout.arrange != Arrange::Scroll {
             return None;
         }
-        let m = &self.theme.metrics;
-        let mut look = self.theme.scrollbar.clone();
+        let theme = self.env.theme();
+        let m = &theme.metrics;
+        let mut look = theme.scrollbar.clone();
         if let Some(o) = &n.look {
             o.apply(&mut look);
         }
@@ -1438,7 +1554,7 @@ impl Ui {
             }
             p => {
                 let cur = self.node(id).map_or(0.0, |n| n.scroll);
-                let line = self.theme.metrics.control_h;
+                let line = self.metrics().control_h;
                 let o = scrollbar::page_to(cur, bar.viewport, line, bar.max_offset, p);
                 self.set_scroll(id, o);
             }
@@ -1575,7 +1691,7 @@ impl Ui {
             return;
         };
         let mut p = self.node(id).and_then(|n| n.parent);
-        let m = self.theme.metrics;
+        let m = self.metrics();
         while let Some(pid) = p {
             let Some(pn) = self.node(pid) else { return };
             if pn.layout.arrange == Arrange::Scroll {
@@ -1636,12 +1752,17 @@ impl Ui {
     /// (repaint, relayout, focus).
     fn call(&mut self, id: WidgetId, f: impl FnOnce(&mut dyn Widget, &mut Cx<'_>) -> bool) -> bool {
         let before = self.surfaces.len();
-        let Some((w, mut cx)) = self.cx_parts(id) else {
+        let env = Rc::clone(&self.env);
+        let Some(mut g) = Guards::take(&env) else {
+            return false;
+        };
+        let Some((w, mut cx)) = self.cx_parts(id, &mut g) else {
             return false;
         };
         let used = f(&mut **w, &mut cx);
         let (repaint, relayout, focus_me) = (cx.repaint, cx.relayout, cx.focus_me);
         let rects = std::mem::take(&mut cx.repaint_rects);
+        drop(g);
         if self.surfaces[before..]
             .iter()
             .any(|s| matches!(s, SurfaceRequest::OpenPopup { owner, .. } if *owner == id))
@@ -1830,7 +1951,7 @@ impl Ui {
             steps120_x,
             steps120_y,
         };
-        let step = self.theme.metrics.control_h * 3.0;
+        let step = self.metrics().control_h * 3.0;
         while let Some(id) = cur {
             if self.deliver(id, &ev) {
                 return;

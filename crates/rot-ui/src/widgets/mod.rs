@@ -253,7 +253,7 @@ impl TextCache {
             Some(c) if c.0 == text && c.1.scale() == scale => c,
             _ => (
                 text.to_string(),
-                ts.layout(text, &theme.text_style(look), None, scale),
+                ts.layout(text, theme.text_style(look), None, scale),
             ),
         };
         &self.0.insert(fresh).1

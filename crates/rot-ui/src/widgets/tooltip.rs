@@ -29,7 +29,7 @@ impl TooltipPanel {
             let st = theme.text_style(&theme.tooltip);
             // One line unless the text is long.
             let max = theme.metrics.control_h * 12.0;
-            self.cache = Some(cx_text.layout(&self.text, &st, Some(max), scale));
+            self.cache = Some(cx_text.layout(&self.text, st, Some(max), scale));
         }
     }
 }
