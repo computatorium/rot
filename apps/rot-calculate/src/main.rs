@@ -1,4 +1,5 @@
 mod app;
+mod browser;
 mod config;
 mod engine;
 mod finance;

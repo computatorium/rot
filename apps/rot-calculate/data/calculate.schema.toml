@@ -193,6 +193,13 @@ label = "Clear the history"
 menu = "View"
 
 [[command]]
+name = "units"
+chord = "Ctrl+U"
+scope = "global"
+label = "Browse the units"
+menu = "Tools"
+
+[[command]]
 name = "update_rates"
 chord = "Ctrl+Shift+R"
 scope = "global"
