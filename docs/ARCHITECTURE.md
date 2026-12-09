@@ -1032,6 +1032,7 @@ at least one marker (checked by `ci/rot-dev.py check-gaps`).
 
 Paused branches are merged. In flight, as Sonnet builders working from Opus plans:
 - rot-ui gap checkpoints A–D (`docs/plans/rot-ui-gaps.md`);
+- the core (`docs/plans/core.md`): rot-base, the rot-text engine, `Env`, the taffy layout engine, the paint pipeline, the frame clock and the shell rebuilt on toolkit widgets. It runs first and supersedes ux-cohesion WP2 and WP10;
 - UX work packages (`docs/plans/ux-cohesion.md`, with `docs/DESIGN.md` as the contract);
 - the new apps, in the batches `docs/plans/README.md` implies.
 

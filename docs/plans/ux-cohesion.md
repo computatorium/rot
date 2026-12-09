@@ -7,6 +7,9 @@ deleted duplicate code. A per-site patch is not a fix.
 
 ## How to run this plan
 
+> **Order with `docs/plans/core.md`:** core C1–C9, then Batch 2, then core
+> C10–C12, then Batch 3 and the rest of WP11. WP2 and WP10 are superseded.
+
 - **Four batches, run in order.** The packages inside a batch touch
   disjoint files and run in parallel, with at most 3 builders. Merge the
   whole batch before starting the next one: apps inherit the token and
@@ -25,10 +28,10 @@ deleted duplicate code. A per-site patch is not a fix.
 
 | Batch | Parallel packages | Theme |
 |---|---|---|
-| 1 | WP1 tokens and metrics · WP2 render-path performance · WP3 CLI conventions | foundations |
+| 1 | WP1 tokens and metrics · ~~WP2~~ (superseded by `core.md`) · WP3 CLI conventions | foundations |
 | 2 | WP4 controls adopt metrics · WP5 data views, dialogs · WP6 new feedback/form widgets | toolkit |
 | 3 | WP7 Settings · WP8 Explorer · WP9 Monitor + Software + Launcher | apps |
-| 4 | WP10 shell · WP11 compositor + `rot theme` loader | session |
+| 4 | ~~WP10~~ (superseded by `core.md` C10) · WP11 compositor + `rot theme` loader | session |
 
 ---
 
@@ -57,7 +60,7 @@ each one.
 | `crates/rot-ui/src/widgets/search.rs:81` | The size of the × glyph is `0.3 × h`, a separate fraction. | WP4 |
 | `crates/rot-ui/src/widgets/list.rs:276`, `table.rs:1612` | Row icon size is `row_h - 4.0`. | WP5 |
 | `crates/rot-ui/src/widgets/icon_grid.rs:60,338,600` | `icon_size: 48.0` and a guessed line height `ui_size_px * 1.4`. | WP5 |
-| `crates/rot-ui/src/widgets/table.rs:1640`, `apps/rot-shell/src/shell.rs:98,554`, `apps/rot-settings/src/app.rs:827` | Bold is weight 700 (three places). DESIGN says `TextRole::Strong`, 600. | WP5, WP10, WP7 |
+| `crates/rot-ui/src/widgets/table.rs:1640`, `apps/rot-shell/src/shell.rs:98,554`, `apps/rot-settings/src/app.rs:827` | Bold is weight 700 (three places). DESIGN says `TextRole::Strong`, 600. | WP5, core C10, WP7 |
 | `crates/rot-ui/src/widgets/stack.rs:276,380` | `SidebarStack` and `Tabs` inset text by `max(pad_x, md)` (12), but `List` and `Table` rows use `pad_x = sm` (8). Sidebars in different apps therefore have different left edges. | WP5 |
 | `crates/rot-ui/src/dialog.rs:180`, `standard.rs:140`, `apps/rot-explorer/src/dialogs.rs:78,137,162` | Dialog widths are 420, 560, 560, 680 and 620, all literals. | WP5, WP8 |
 | `crates/rot-ui/src/dialog.rs:343-380` | The primary button is not distinguished. There is no destructive role, so focus starts on the primary even for "Delete permanently". | WP5 |
@@ -68,16 +71,16 @@ each one.
 
 | Where | Finding | WP |
 |---|---|---|
-| `crates/rot-ui/src/ui.rs:1159` | `n.children.clone()` allocates a `Vec` for **every node on every paint**. | WP2 |
-| `crates/rot-ui/src/image.rs:197-213`, `widgets/icon.rs:89` | The first paint of each icon resolves the theme path and decodes PNG/SVG **synchronously inside `paint`** (blocking I/O on the UI thread: launcher, Explorer places, toolbar). | WP2 |
-| `crates/rot-ui/src/image.rs:170-178` | The icon cache allocates `name.to_string()` per lookup, and eviction is `order.remove(0)`, which is O(n) on a 512-entry `Vec`. | WP2 |
-| `crates/rot-ui/src/paint.rs:206-243` | Images whose size differs from the destination are bilinear-resampled again **on every paint** (PNG icons, the 48 px grid). | WP2 |
-| `crates/rot-ui/src/ui.rs:330-352` | Every `update`/`get_mut` sets `needs_layout` and re-measures the **whole tree**. Apps that use `get_mut` (Settings 25 sites, Explorer 27, shell 7) relayout even when nothing changed. | WP2 (relayout scope), WP7, WP8, WP10 (`update`) |
+| `crates/rot-ui/src/ui.rs:1159` | `n.children.clone()` allocates a `Vec` for **every node on every paint**. | core C6 |
+| `crates/rot-ui/src/image.rs:197-213`, `widgets/icon.rs:89` | The first paint of each icon resolves the theme path and decodes PNG/SVG **synchronously inside `paint`** (blocking I/O on the UI thread: launcher, Explorer places, toolbar). | core C3 |
+| `crates/rot-ui/src/image.rs:170-178` | The icon cache allocates `name.to_string()` per lookup, and eviction is `order.remove(0)`, which is O(n) on a 512-entry `Vec`. | core C1, C3 |
+| `crates/rot-ui/src/paint.rs:206-243` | Images whose size differs from the destination are bilinear-resampled again **on every paint** (PNG icons, the 48 px grid). | core C3 |
+| `crates/rot-ui/src/ui.rs:330-352` | Every `update`/`get_mut` sets `needs_layout` and re-measures the **whole tree**. Apps that use `get_mut` (Settings 25 sites, Explorer 27, shell 7) relayout even when nothing changed. | core C4 (relayout scope), C10–C12 (`update`) |
 | `crates/rot-ui/src/widgets/combo.rs:248`, `slider.rs:230`, `spinbox.rs:238` | A `String` is allocated per paint to compare against the cached layout. | WP4 |
-| `apps/rot-shell/src/shell.rs:341-456` | `paint_bar` reshapes **every segment twice per paint** (the `measure` closure at 372-378 and the layout at 430), with no cache. A clock tick reshapes the whole bar on every output. It also clears and fills the full bar (361-362) and allocates `hits`. | WP10 |
-| `apps/rot-shell/src/shell.rs:154-177` | Tray icons are drawn pixel by pixel through `Painter::fill` (one call per pixel, each with a clip intersection). | WP10 |
-| `apps/rot-shell/src/shell.rs:463,541` | Every layout and paint of the notifications clones all visible `Notification`s (summaries, bodies, actions). | WP10 |
-| `apps/rot-shell/src/calendar.rs:147-185` | `Grid::cell` shapes "00" and "Ag" on every measure and paint, and the paint shapes about 49 strings each time. | WP10 |
+| `apps/rot-shell/src/shell.rs:341-456` | `paint_bar` reshapes **every segment twice per paint** (the `measure` closure at 372-378 and the layout at 430), with no cache. A clock tick reshapes the whole bar on every output. It also clears and fills the full bar (361-362) and allocates `hits`. | core C10 |
+| `apps/rot-shell/src/shell.rs:154-177` | Tray icons are drawn pixel by pixel through `Painter::fill` (one call per pixel, each with a clip intersection). | core C10 |
+| `apps/rot-shell/src/shell.rs:463,541` | Every layout and paint of the notifications clones all visible `Notification`s (summaries, bodies, actions). | core C10 |
+| `apps/rot-shell/src/calendar.rs:147-185` | `Grid::cell` shapes "00" and "Ag" on every measure and paint, and the paint shapes about 49 strings each time. | core C10 |
 | `apps/rot-explorer/src/app.rs:1685` | `std::fs::metadata` on the selected path runs on the UI thread. A stale network mount freezes the window. | WP8 |
 
 ### C. Ad-hoc widgets and duplicated chrome
@@ -95,17 +98,17 @@ each one.
 | `apps/rot-monitor/src/app.rs:249-267`, `apps/rot-software/src/app.rs:149-166` | `bar()` and `page()` helpers are copied between apps. | WP6 → WP9 |
 | `apps/rot-software/src/app.rs:97-107`, `apps/rot-explorer/src/dialogs.rs:150-160`, `apps/rot-settings/src/app.rs:886-897` | Key/value facts are shown three ways: a 2-column `Table`, a grid of labels and fixed-width label rows. | WP6 → WP7–WP9 |
 | `apps/rot-settings/src/app.rs:808-818`, `apps/rot-monitor/src/app.rs:427`, `apps/rot-software/src/app.rs:390` | Empty, loading and hint states are bare muted labels. | WP6 → WP7, WP9 |
-| `apps/rot-shell/src/icons.rs:23-140`, `shell.rs:154-177` | The shell has its own `Image`, PNG loader, `fit` and `blit`, duplicating `rot_ui::Image`, `Image::load`, `Painter::image` and `rot_ui::image::icon`. | WP10 |
-| `apps/rot-shell/src/modules.rs:8-16`, `shell.rs:140-150` | The shell has its own `Tone` enum parallel to `rot_ui::Tone` (`Critical` ≡ `Urgent`; `Inverted` is the selection). | WP10 |
-| `apps/rot-shell/src/shell.rs:600-660` | Notification action buttons are painted by hand (fill, frame, centred text) instead of reusing the button look and `control_frame`. | WP10 |
-| `apps/rot-shell/src/calendar.rs:140-210` | The month grid is an app-local date widget. It is the seed of `ROT-GAP(ui-inputs)` date picker. Keep it local but cached (WP10), and record it as the reference for the gap. | WP10 |
+| `apps/rot-shell/src/icons.rs:23-140`, `shell.rs:154-177` | The shell has its own `Image`, PNG loader, `fit` and `blit`, duplicating `rot_ui::Image`, `Image::load`, `Painter::image` and `rot_ui::image::icon`. | core C10 |
+| `apps/rot-shell/src/modules.rs:8-16`, `shell.rs:140-150` | The shell has its own `Tone` enum parallel to `rot_ui::Tone` (`Critical` ≡ `Urgent`; `Inverted` is the selection). | core C10 |
+| `apps/rot-shell/src/shell.rs:600-660` | Notification action buttons are painted by hand (fill, frame, centred text) instead of reusing the button look and `control_frame`. | core C10 |
+| `apps/rot-shell/src/calendar.rs:140-210` | The month grid is an app-local date widget. It is the seed of `ROT-GAP(ui-inputs)` date picker. Keep it local but cached (WP10), and record it as the reference for the gap. | core C10 |
 | `apps/rot-wm/src/theme.rs:117-160`, `crates/rot-ui/src/theme.rs:386-428`, `apps/rot/src/theme.rs:43-71`, `apps/rot/src/sys.rs:16`, `apps/rot-settings/src/store.rs:189` | The appearance loader (`data_dir`, `appearance_check`, `find_palette`, `resolve_auto(.., true, ..)`) exists **four times**. This breaks ARCHITECTURE principle 5. | WP1 (one implementation) → WP7, WP11 |
 
 ### D. Colour-role violations
 
 | Where | Finding | WP |
 |---|---|---|
-| `apps/rot-shell/src/shell.rs:576-582` | Every notification card has an **accent** border, but the accent marks focus only. Normal cards should use `separator`; critical ones keep `urgent`. | WP10 |
+| `apps/rot-shell/src/shell.rs:576-582` | Every notification card has an **accent** border, but the accent marks focus only. Normal cards should use `separator`; critical ones keep `urgent`. | core C10 |
 | `apps/rot-wm/src/theme.rs:62-69` | The wm recomputes `text_on_focused` instead of using the `accent_text` token, which rot-theme derives with a 4.5:1 guarantee. | WP11 |
 | `apps/rot-explorer/src/app.rs:172,201-203` (`DirModel { muted, urgent }`) | Table cells store resolved `Rgba`s, which go stale on a live theme change. Use `Cell::tone(Tone::Muted/Urgent)`. | WP8 |
 | `apps/rot-settings/src/pages/appearance.rs:16` | The "Cherry blossom" accent preset is `#e6a1b4`. The palette accent is `#d8a0b4`, so the default and the preset with its name differ. | WP7 |
@@ -121,7 +124,7 @@ each one.
 | `apps/rot-settings/src/app.rs:34-36` | `CONTROL_W = 300` and `KEY_W = 200` are app constants that should be metrics. | WP1 → WP7 |
 | `apps/rot-settings/src/app.rs:886-930` | In form rows the label is top-aligned at text height while the control is `control_h`, so the baselines are misaligned. | WP6 → WP7 |
 | `apps/rot-monitor/src/app.rs:506,899,910`, `apps/rot-explorer/src/dialogs.rs:157` | Fixed widths 180, 160, 170 and 420 are layout widths, not content measures. | WP8, WP9 |
-| `apps/rot-shell/src/shell.rs:244,493,519,526,534,590-591` | Literal `1.0` / `2.0` stand for the 1 px border in logical units, which is wrong at fractional scales. Use `metrics.border` / `line_px`. | WP10 |
+| `apps/rot-shell/src/shell.rs:244,493,519,526,534,590-591` | Literal `1.0` / `2.0` stand for the 1 px border in logical units, which is wrong at fractional scales. Use `metrics.border` / `line_px`. | core C10 |
 | `apps/rot-wm/data/wm.toml:15-16` | `gaps_inner = 3`, `gaps_outer = 3` are off the 4 px grid. | WP11 |
 | `apps/rot-wm/src/titles.rs:21` | Title inset `PAD = 6.0` is off-grid and not a token. | WP11 |
 | `crates/rot-layout/src/tree.rs:135` | The tab/stack `header_height` is a fixed 20 and does not follow density. | WP11 |
@@ -148,7 +151,7 @@ each one.
 | `apps/rot/src/doctor.rs:18-35` | The severity tags are `[ ok ]`, `[ warn ]`, `[ERROR ]`: mixed case and bracketed padding. | WP3 |
 | `apps/rot/src/boot.rs:36,89`, `theme.rs:148,164`, `snapshot.rs:97,106`, `pkg.rs:199,226,322,391`, `sys.rs:118-120,271`, `ui.rs:74` | Eleven hand-padded tables with fixed widths (10, 12, 22, 24, 32, 36, 44 …). Long values break alignment, there are no headers except in snapshots, and there is no TTY elision. | WP3 |
 | `apps/rot-wm/src/main.rs:107-110` | `rot-wm check-config` on an invalid file exits 1. It should exit 2 (diagnosed), like `rot` does for `config::Invalid`. | WP3 |
-| `apps/rot-monitor/src/main.rs:41`, `rot-software/src/main.rs:42`, `rot-explorer/src/main.rs:49`, `rot-settings/src/main.rs:42`, `rot-shell/src/main.rs:79`, `rot-launch/src/main.rs:76` | Six hand-rolled argument loops, each of which dumps the whole usage text on error. | WP7–WP10 (one shared helper from WP6) |
+| `apps/rot-monitor/src/main.rs:41`, `rot-software/src/main.rs:42`, `rot-explorer/src/main.rs:49`, `rot-settings/src/main.rs:42`, `rot-shell/src/main.rs:79`, `rot-launch/src/main.rs:76` | Six hand-rolled argument loops, each of which dumps the whole usage text on error. | WP7–WP9, core C10 (one shared helper from WP6) |
 | `ci/rot-dev.py:504,515,522` (and other progress `print`s) | Progress goes to stdout. DESIGN puts results on stdout and progress on stderr. | WP3 |
 
 ---
@@ -208,6 +211,9 @@ re-exports only), `crates/rot-ui/src/tests.rs` (theme/metrics tests only),
 - `cargo test -p rot-theme -p rot-core -p rot-ui` passes.
 
 ### WP2: rot-ui render and input path
+
+> **Superseded** by `docs/plans/core.md` (C1, C3, C4, C6). Do not build
+> this package; it is kept for the audit trail.
 
 **Files (exclusive):** `crates/rot-ui/src/{ui.rs,image.rs,paint.rs}`,
 `crates/rot-ui/src/widgets/icon.rs`, `crates/rot-ui/src/core_tests.rs`.
@@ -535,6 +541,10 @@ re-exports only), `crates/rot-ui/src/tests.rs` (theme/metrics tests only),
 ## Batch 4: session (2 builders in parallel; needs Batch 3 merged)
 
 ### WP10: rot-shell (bar, notifications, calendar)
+
+> **Superseded** by `docs/plans/core.md` C10, which rebuilds the shell on
+> toolkit widgets instead of caching its private painter. Do not build
+> this package; it is kept for the audit trail.
 
 **Files (exclusive):** `apps/rot-shell/**`, plus one public helper in
 `crates/rot-ui/src/widgets/button.rs` (see 4). No other Batch 4 package
