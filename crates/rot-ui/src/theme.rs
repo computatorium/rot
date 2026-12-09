@@ -200,6 +200,16 @@ pub struct Theme {
     pub scrollbar: Look,
     /// Tooltips: a framed panel.
     pub tooltip: Look,
+    /// Progress bars, level meters, sparklines and charts: `bg` trough,
+    /// `border` frame and grid lines, `selection` the normal fill (text
+    /// over a fill is `selection_text`: inversion).
+    pub meter: Look,
+    /// Toolbar and breadcrumb buttons: flat until hovered (`bg_hover`),
+    /// `bg_pressed` + a sunken bevel while pressed or checked.
+    pub toolbar: Look,
+    /// Status bar: `bg` strip, `border` the line above it and between
+    /// fields.
+    pub status: Look,
 }
 
 impl Theme {
@@ -296,6 +306,29 @@ impl Theme {
                 edge: Edge::Border,
                 pad_x: m.sm,
                 pad_y: m.xs,
+                ..base.clone()
+            },
+            meter: Look {
+                bg: Some(c.sunken),
+                bg_hover: Some(c.sunken),
+                bg_pressed: Some(c.sunken),
+                edge: Edge::Border,
+                pad_x: m.xs,
+                ..base.clone()
+            },
+            toolbar: Look {
+                bg: None,
+                bg_hover: Some(c.background.mix(&c.text, 0.08)),
+                bg_pressed: Some(c.sunken),
+                edge: Edge::Sunken,
+                pad_x: m.sm,
+                ..base.clone()
+            },
+            status: Look {
+                bg: Some(c.background),
+                bg_hover: Some(c.background),
+                bg_pressed: Some(c.background),
+                pad_x: m.sm,
                 ..base.clone()
             },
             separator: Look {

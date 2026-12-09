@@ -1,7 +1,7 @@
 //! A read-only level meter drawn with the painter: sunken trough, a bar
 //! that turns warning and urgent colour with the level.
-//! ROT-GAP(monitor-history): no sparklines or charts until rot-ui has them
-//! (`ui-feedback`); the meters show the current value only.
+//! ROT-GAP(monitor-history): no history yet; rot-ui's `LevelMeter`
+//! (same features as this widget), `Sparkline` and `LineChart` replace it.
 
 use rot_ui::geom::PxRect;
 use rot_ui::{Access, Cx, PaintCx, Role, Widget};
