@@ -170,6 +170,7 @@ mod tests {
     fn p(pid: u32, ppid: u32, name: &str, cpu: f32) -> Proc {
         Proc {
             pid,
+            start: 1,
             ppid,
             name: Arc::from(name),
             user: Arc::from("u"),

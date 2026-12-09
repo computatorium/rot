@@ -100,3 +100,31 @@ fn the_stack_shows_max_visible_cards_with_buttons_winning_over_bodies() {
     );
     assert_eq!(hits.len(), 4 * 2);
 }
+
+#[test]
+fn bodies_are_shaped_once_and_the_cache_follows_the_visible_cards() {
+    let mut m = model();
+    for id in 1..=2 {
+        m.queue.push(
+            Incoming {
+                id,
+                app: "a".into(),
+                summary: "s".into(),
+                body: "<b>body</b> text".into(),
+                actions: vec![],
+                urgency: None,
+                transient: false,
+                category: String::new(),
+                expire_timeout: -1,
+            },
+            0,
+        );
+    }
+    m.layout_notes(1.0);
+    assert_eq!(m.body_cache_len(), 2);
+    m.layout_notes(1.0);
+    assert_eq!(m.body_cache_len(), 2);
+    m.queue.close(1, 0);
+    m.layout_notes(1.0);
+    assert_eq!(m.body_cache_len(), 1);
+}

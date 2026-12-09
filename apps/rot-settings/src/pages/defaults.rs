@@ -28,7 +28,9 @@ pub fn page(feed: &Feed<MimeState>) -> Page {
                 let mut item = Item::new(
                     format!("defaults.{}", role.id),
                     role.label,
-                    if opts.is_empty() {
+                    if let Some(e) = &v.error {
+                        Kind::Value(format!("Could not read the default: {e}"))
+                    } else if opts.is_empty() {
                         Kind::Value("No installed application offers this".into())
                     } else {
                         Kind::Pick {
@@ -77,11 +79,13 @@ mod tests {
                         ("chromium.desktop".into(), "Chromium".into()),
                         ("ff.desktop".into(), "Firefox".into()),
                     ],
+                    error: None,
                 },
                 RoleView {
                     role: 1,
                     current: None,
                     candidates: vec![],
+                    error: None,
                 },
             ],
         };

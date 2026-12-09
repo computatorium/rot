@@ -78,6 +78,9 @@ pub struct RoleView {
     pub current: Option<String>,
     /// (desktop file id, name), by name.
     pub candidates: Vec<(String, String)>,
+    /// Why this role's default could not be read; the other roles are
+    /// unaffected.
+    pub error: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -140,15 +143,31 @@ pub fn read_state() -> Result<MimeState, String> {
         &rot_desktop::locale_keys(&rot_desktop::env_locale()),
         &rot_desktop::current_desktops(),
     );
-    let mut roles = Vec::new();
-    for (i, r) in ROLES.iter().enumerate() {
-        roles.push(RoleView {
-            role: i,
-            current: query_default(r.mimes[0])?,
-            candidates: candidates_for(&entries, r.mimes[0]),
-        });
-    }
-    Ok(MimeState { roles })
+    Ok(state_with(&entries, query_default))
+}
+
+/// One result per role: a failed query marks that role only.
+fn state_with(
+    entries: &[Entry],
+    query: impl Fn(&str) -> Result<Option<String>, String>,
+) -> MimeState {
+    let roles = ROLES
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let (current, error) = match query(r.mimes[0]) {
+                Ok(c) => (c, None),
+                Err(e) => (None, Some(e)),
+            };
+            RoleView {
+                role: i,
+                current,
+                candidates: candidates_for(entries, r.mimes[0]),
+                error,
+            }
+        })
+        .collect();
+    MimeState { roles }
 }
 
 pub fn act(op: &Op) -> Result<(), String> {
@@ -178,6 +197,21 @@ mod tests {
             terminal: false,
             path: None,
         }
+    }
+
+    #[test]
+    fn one_failing_role_does_not_hide_the_others() {
+        let st = state_with(&[], |m| {
+            if m == ROLES[1].mimes[0] {
+                Err("boom".into())
+            } else {
+                Ok(Some("a.desktop".into()))
+            }
+        });
+        assert_eq!(st.roles.len(), ROLES.len());
+        assert_eq!(st.roles[1].error.as_deref(), Some("boom"));
+        assert_eq!(st.roles[0].current.as_deref(), Some("a.desktop"));
+        assert!(st.roles[0].error.is_none() && st.roles[2].error.is_none());
     }
 
     #[test]
@@ -211,6 +245,7 @@ mod tests {
                 ("a.desktop".into(), "A".into()),
                 ("b.desktop".into(), "B".into()),
             ],
+            error: None,
         }
     }
 

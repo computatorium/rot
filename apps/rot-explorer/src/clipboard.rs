@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 use rot_ui::{ClipData, TEXT_MIMES};
 
-use crate::places::percent_decode;
+use crate::places::percent_decode_path;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClipOp {
@@ -89,7 +89,7 @@ pub fn parse(text: &str) -> Option<(Option<ClipOp>, Vec<PathBuf>)> {
         } else if let Some(rest) = line.strip_prefix("file://") {
             let rest = rest.strip_prefix("localhost").unwrap_or(rest);
             if rest.starts_with('/') {
-                paths.push(PathBuf::from(percent_decode(rest)));
+                paths.push(percent_decode_path(rest));
             } else {
                 return None;
             }

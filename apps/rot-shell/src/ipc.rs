@@ -6,7 +6,8 @@
 //! `{"v":1,"request":"dnd","mode":"on"|"off"|"toggle"}`. Replies:
 //! `{"v":1,"ok":true,"data":{"dnd":false}}` or `{"v":1,"ok":false,"error":"…"}`.
 //!
-//! One thread blocks in `accept`; do-not-disturb lives in an atomic the
+//! One thread blocks in `accept` and hands each connection to a short-lived
+//! handler thread (at most 8 at once); do-not-disturb lives in an atomic the
 //! loop reads after a [`Msg::Dnd`](crate::Msg::Dnd) wake-up.
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -15,7 +16,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
@@ -73,29 +74,55 @@ pub fn serve(dnd: Arc<AtomicBool>, tx: Waker) -> Result<PathBuf> {
         UnixListener::bind(&path).with_context(|| format!("binding {}", path.display()))?;
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
         .with_context(|| format!("chmod {}", path.display()))?;
+    accept_loop(listener, dnd, Arc::new(move || tx.send(Msg::Dnd)));
+    Ok(path)
+}
+
+/// Most connections served at once; further ones are closed unanswered.
+const MAX_CLIENTS: usize = 8;
+
+/// Accept on a thread; every connection gets its own short-lived handler
+/// (2 s read timeout), so an idle client cannot stall the others.
+fn accept_loop(
+    listener: UnixListener,
+    dnd: Arc<AtomicBool>,
+    changed: Arc<dyn Fn() -> bool + Send + Sync>,
+) {
+    let active = Arc::new(AtomicUsize::new(0));
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             if !same_user(&stream) {
                 continue;
             }
-            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-            let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
-            let mut line = String::new();
-            let mut r = BufReader::new((&stream).take(MAX_MESSAGE + 1));
-            let (reply, changed) = match r.read_line(&mut line) {
-                Ok(n) if n as u64 > MAX_MESSAGE => {
-                    (json!({"v":1,"ok":false,"error":"message too large"}), false)
-                }
-                Ok(_) => handle(&line, &dnd),
-                Err(_) => continue,
-            };
-            if changed && !tx.send(Msg::Dnd) {
-                return;
+            if active.fetch_add(1, Ordering::SeqCst) >= MAX_CLIENTS {
+                active.fetch_sub(1, Ordering::SeqCst);
+                continue;
             }
-            let _ = writeln!(&stream, "{reply}");
+            let (dnd, changed, active) = (dnd.clone(), changed.clone(), active.clone());
+            std::thread::spawn(move || {
+                serve_one(&stream, &dnd, &*changed);
+                active.fetch_sub(1, Ordering::SeqCst);
+            });
         }
     });
-    Ok(path)
+}
+
+fn serve_one(mut stream: &UnixStream, dnd: &AtomicBool, changed_cb: &dyn Fn() -> bool) {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+    let mut line = String::new();
+    let mut r = BufReader::new(stream.take(MAX_MESSAGE + 1));
+    let (reply, changed) = match r.read_line(&mut line) {
+        Ok(n) if n as u64 > MAX_MESSAGE => {
+            (json!({"v":1,"ok":false,"error":"message too large"}), false)
+        }
+        Ok(_) => handle(&line, dnd),
+        Err(_) => return,
+    };
+    if changed {
+        changed_cb();
+    }
+    let _ = writeln!(stream, "{reply}");
 }
 
 fn same_user(s: &UnixStream) -> bool {
@@ -166,5 +193,25 @@ mod tests {
             assert!(!changed);
         }
         assert!(!dnd.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn an_idle_client_does_not_stall_others() {
+        let dir = std::env::temp_dir().join(format!("rot-ipc-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("s.sock");
+        let _ = std::fs::remove_file(&path);
+        let l = UnixListener::bind(&path).unwrap();
+        accept_loop(l, Arc::new(AtomicBool::new(false)), Arc::new(|| true));
+        let _idle = UnixStream::connect(&path).unwrap();
+        let t = std::time::Instant::now();
+        let mut s = UnixStream::connect(&path).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+        writeln!(s, r#"{{"v":1,"request":"status"}}"#).unwrap();
+        let mut line = String::new();
+        BufReader::new(&s).read_line(&mut line).unwrap();
+        assert!(line.contains(r#""ok":true"#), "{line}");
+        assert!(t.elapsed() < Duration::from_millis(1500));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

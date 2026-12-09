@@ -264,13 +264,21 @@ impl Entry {
 /// `file://` URI of an absolute path (RFC 3986: unreserved characters and
 /// `/` stay, the rest is percent-encoded byte by byte).
 pub fn file_uri(p: &Path) -> String {
-    format!("file://{}", percent_encode(&p.to_string_lossy()))
+    format!(
+        "file://{}",
+        percent_encode_bytes(std::os::unix::ffi::OsStrExt::as_bytes(p.as_os_str()))
+    )
 }
 
 /// Encode a path for a `file://` URI.
 pub fn percent_encode(p: &str) -> String {
+    percent_encode_bytes(p.as_bytes())
+}
+
+/// Byte-wise [`percent_encode`]: a path that is not UTF-8 survives.
+pub fn percent_encode_bytes(p: &[u8]) -> String {
     let mut out = String::with_capacity(p.len());
-    for b in p.bytes() {
+    for &b in p {
         if b.is_ascii_alphanumeric() || b"-._~/".contains(&b) {
             out.push(b as char);
         } else {
@@ -278,6 +286,35 @@ pub fn percent_encode(p: &str) -> String {
         }
     }
     out
+}
+
+/// Decode `%XX` escapes to the bytes they stand for (malformed escapes stay
+/// as they are).
+pub fn percent_decode_bytes(s: &str) -> Vec<u8> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
+        if b[i] == b'%'
+            && i + 2 < b.len()
+            && let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2]))
+        {
+            out.push(h * 16 + l);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
+/// The path a `file://` URI's escaped part names (bytes, not necessarily UTF-8).
+pub fn percent_decode_path(s: &str) -> PathBuf {
+    PathBuf::from(
+        <std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(percent_decode_bytes(s)),
+    )
 }
 
 /// Parse one desktop file. Returns `None` for anything not to be shown:
@@ -487,6 +524,17 @@ pub fn load_all(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn non_utf8_paths_round_trip_through_file_uris() {
+        use std::os::unix::ffi::OsStringExt;
+        let p = PathBuf::from(std::ffi::OsString::from_vec(
+            b"/tmp/caf\xe9 \xff.txt".to_vec(),
+        ));
+        let uri = file_uri(&p);
+        assert_eq!(uri, "file:///tmp/caf%E9%20%FF.txt");
+        assert_eq!(percent_decode_path(uri.strip_prefix("file://").unwrap()), p);
+    }
 
     fn p(text: &str) -> Option<Entry> {
         parse(

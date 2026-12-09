@@ -229,6 +229,12 @@ pub enum Event {
     SelectionChanged(WidgetId, usize),
     /// Row activated (Enter, double click, or click when configured).
     Activated(WidgetId, usize),
+    /// A paste was refused (for example more than 64 MiB): say so, do not
+    /// insert anything.
+    PasteFailed {
+        target: WidgetId,
+        message: String,
+    },
     /// Escape not consumed by a widget.
     Cancel,
     /// A key press no widget or the focus chain consumed.
@@ -295,6 +301,9 @@ pub enum SurfaceRequest {
     OpenPopup { owner: WidgetId, spec: PopupSpec },
     /// Close popups opened from the requesting surface (submenus).
     CloseChildren,
+    /// The widget that owned popups was removed: close those popups (and
+    /// what they opened) without delivering a result.
+    ClosePopupsOf(WidgetId),
     /// From inside a popup: it is done; close it (and what it opened) and
     /// tell its owner.
     PopupResult(PopupResult),

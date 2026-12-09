@@ -48,6 +48,12 @@ impl<V> Debounce<V> {
         self.pending.retain(|(k, ..)| k != key);
     }
 
+    /// Take the pending value of `key` now, if any.
+    pub fn take(&mut self, key: &str) -> Option<V> {
+        let i = self.pending.iter().position(|(k, ..)| k == key)?;
+        Some(self.pending.remove(i).2)
+    }
+
     /// Everything still waiting, oldest first (page change, quit).
     pub fn take_all(&mut self) -> Vec<(String, V)> {
         self.pending.drain(..).map(|(k, _, v)| (k, v)).collect()

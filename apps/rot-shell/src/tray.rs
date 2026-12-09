@@ -27,6 +27,11 @@ const WATCHER_PATH: &str = "/StatusNotifierWatcher";
 const ITEM_IFACE: &str = "org.kde.StatusNotifierItem";
 const MENU_IFACE: &str = "com.canonical.dbusmenu";
 const DEFAULT_PATH: &str = "/StatusNotifierItem";
+/// Most tray items registered at once; further registrations are refused.
+const MAX_ITEMS: usize = 64;
+/// Pixmaps kept per icon, and the largest accepted side (pixels).
+const MAX_PIXMAPS: usize = 8;
+const MAX_PIXMAP_SIDE: u32 = 256;
 
 /// Where the tray's messages go: the UI's waker, or a test's channel.
 #[derive(Clone)]
@@ -142,9 +147,10 @@ pub struct WatcherState {
 }
 
 impl WatcherState {
-    /// Register an item; false when it was already known.
+    /// Register an item; false when it was already known or the limit
+    /// (`MAX_ITEMS`) is reached.
     pub fn register_item(&mut self, id: &str) -> bool {
-        if self.items.iter().any(|i| i == id) {
+        if self.items.iter().any(|i| i == id) || self.items.len() >= MAX_ITEMS {
             return false;
         }
         self.items.push(id.to_string());
@@ -471,12 +477,14 @@ fn pixmaps(v: Option<TypedPixmaps>) -> Vec<Pixmap> {
     v.unwrap_or_default()
         .into_iter()
         .filter_map(|(w, h, argb)| {
-            Some(Pixmap {
-                w: u32::try_from(w).ok()?,
-                h: u32::try_from(h).ok()?,
+            let (w, h) = (u32::try_from(w).ok()?, u32::try_from(h).ok()?);
+            (w > 0 && h > 0 && w <= MAX_PIXMAP_SIDE && h <= MAX_PIXMAP_SIDE).then_some(Pixmap {
+                w,
+                h,
                 argb,
             })
         })
+        .take(MAX_PIXMAPS)
         .collect()
 }
 
@@ -734,6 +742,25 @@ mod tests {
         assert!(gone.is_empty() && host);
         assert!(!w.host_registered());
         assert_eq!(w.owner_lost(":1.99"), (vec![], false));
+    }
+
+    #[test]
+    fn items_and_pixmaps_are_bounded() {
+        let mut w = WatcherState::default();
+        for i in 0..MAX_ITEMS {
+            assert!(w.register_item(&format!(":1.{i}/X")));
+        }
+        assert!(!w.register_item(":1.999/X"));
+        assert_eq!(w.items().len(), MAX_ITEMS);
+
+        let mut v: TypedPixmaps = vec![(257, 16, vec![0; 4]), (16, 257, vec![0; 4])];
+        v.push((256, 256, vec![0; 4]));
+        v.push((-1, 4, vec![]));
+        v.extend((0..20).map(|_| (16, 16, vec![0; 4])));
+        let kept = pixmaps(Some(v));
+        assert_eq!(kept.len(), MAX_PIXMAPS);
+        assert!(kept.iter().all(|p| p.w <= 256 && p.h <= 256));
+        assert_eq!(kept[0].w, 256);
     }
 
     #[test]

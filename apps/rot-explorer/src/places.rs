@@ -191,28 +191,7 @@ pub struct Bookmark {
     pub label: String,
 }
 
-pub fn percent_decode(s: &str) -> String {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%'
-            && i + 2 < b.len()
-            && let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2]))
-        {
-            out.push(h * 16 + l);
-            i += 3;
-        } else {
-            out.push(b[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-fn hex(c: u8) -> Option<u8> {
-    (c as char).to_digit(16).map(|d| d as u8)
-}
+pub use rot_desktop::percent_decode_path;
 
 /// `~/.config/gtk-3.0/bookmarks`: one `file:///path [label]` per line.
 /// Other URI schemes (sftp, smb…) are not handled by Explorer and are
@@ -231,7 +210,7 @@ pub fn parse_bookmarks(text: &str) -> Vec<Bookmark> {
         let Some(rest) = uri.strip_prefix("file://") else {
             continue;
         };
-        let path = PathBuf::from(percent_decode(rest));
+        let path = percent_decode_path(rest);
         if !path.is_absolute() {
             continue;
         }
@@ -411,7 +390,10 @@ file:///srv
     #[test]
     fn percent_round_trip() {
         let s = "/tmp/a b/ü#%";
-        assert_eq!(percent_decode(&rot_desktop::percent_encode(s)), s);
+        assert_eq!(
+            percent_decode_path(&rot_desktop::percent_encode(s)),
+            PathBuf::from(s)
+        );
         assert_eq!(rot_desktop::percent_encode("/a b"), "/a%20b");
     }
 }

@@ -14,5 +14,6 @@ pub mod entry;
 
 pub use entry::{
     Entry, app_dirs, current_desktops, env_locale, file_uri, find_files, load_all, locale_keys,
-    parse, percent_encode, split_exec,
+    parse, percent_decode_bytes, percent_decode_path, percent_encode, percent_encode_bytes,
+    split_exec,
 };

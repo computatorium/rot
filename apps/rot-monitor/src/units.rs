@@ -155,7 +155,8 @@ pub enum Update {
     Done {
         name: String,
         action: Action,
-        result: Result<(), String>,
+        /// On success: a one-line summary of what systemd changed.
+        result: Result<String, String>,
     },
 }
 
@@ -317,10 +318,11 @@ async fn read_units(conn: &Connection) -> Result<Vec<Unit>, String> {
 
 /// Calls ask systemd to allow interactive authorization: polkit shows its
 /// own prompt and the call waits for the answer.
-async fn act(conn: &Connection, a: &Act) -> Result<(), String> {
+async fn act(conn: &Connection, a: &Act) -> Result<String, String> {
     let m = manager(conn).await?;
     let flags = MethodFlags::AllowInteractiveAuth.into();
     let e = |e: zbus::Error| friendly(&e.to_string());
+    let mut summary = String::new();
     match a.action {
         Action::Start | Action::Stop | Action::Restart => {
             let method = match a.action {
@@ -338,29 +340,57 @@ async fn act(conn: &Connection, a: &Act) -> Result<(), String> {
         }
         Action::Enable | Action::Disable => {
             let names = vec![a.name.as_str()];
+            // force = false: systemd refuses to replace existing links and
+            // reports the conflict instead of overwriting it.
             if a.action == Action::Enable {
-                m.call_with_flags::<_, _, (bool, Vec<(String, String, String)>)>(
-                    "EnableUnitFiles",
-                    flags,
-                    &(names, false, true),
-                )
-                .await
-                .map_err(e)?;
+                let changes = m
+                    .call_with_flags::<_, _, (bool, Vec<(String, String, String)>)>(
+                        "EnableUnitFiles",
+                        flags,
+                        &(names, false, false),
+                    )
+                    .await
+                    .map_err(e)?
+                    .map(|(_, c)| c)
+                    .unwrap_or_default();
+                summary = describe_changes(&changes);
             } else {
-                m.call_with_flags::<_, _, Vec<(String, String, String)>>(
-                    "DisableUnitFiles",
-                    flags,
-                    &(names, false),
-                )
-                .await
-                .map_err(e)?;
+                let changes = m
+                    .call_with_flags::<_, _, Vec<(String, String, String)>>(
+                        "DisableUnitFiles",
+                        flags,
+                        &(names, false),
+                    )
+                    .await
+                    .map_err(e)?
+                    .unwrap_or_default();
+                summary = describe_changes(&changes);
             }
             m.call_with_flags::<_, _, ()>("Reload", flags, &())
                 .await
                 .map_err(e)?;
         }
     }
-    Ok(())
+    Ok(summary)
+}
+
+/// The `(type, file, destination)` changes systemd reports for enabling or
+/// disabling, as one line.
+pub fn describe_changes(changes: &[(String, String, String)]) -> String {
+    const SHOWN: usize = 4;
+    let mut parts: Vec<String> = changes
+        .iter()
+        .take(SHOWN)
+        .map(|(kind, file, dest)| match kind.as_str() {
+            "symlink" => format!("linked {file} -> {dest}"),
+            "unlink" => format!("removed {file}"),
+            other => format!("{other} {file}"),
+        })
+        .collect();
+    if changes.len() > SHOWN {
+        parts.push(format!("and {} more", changes.len() - SHOWN));
+    }
+    parts.join("; ")
 }
 
 fn friendly(raw: &str) -> String {
@@ -395,6 +425,18 @@ mod tests {
                 "static".into(),
             ),
         ])
+    }
+
+    #[test]
+    fn changes_are_described_and_bounded() {
+        let c = |k: &str, f: &str, d: &str| (k.to_string(), f.to_string(), d.to_string());
+        assert_eq!(describe_changes(&[]), "");
+        assert_eq!(
+            describe_changes(&[c("symlink", "/etc/a", "/usr/b"), c("unlink", "/etc/c", "")]),
+            "linked /etc/a -> /usr/b; removed /etc/c"
+        );
+        let many: Vec<_> = (0..6).map(|i| c("unlink", &format!("/f{i}"), "")).collect();
+        assert!(describe_changes(&many).ends_with("and 2 more"));
     }
 
     #[test]

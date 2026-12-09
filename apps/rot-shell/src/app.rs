@@ -348,6 +348,11 @@ impl Shell {
             }
             Msg::Notify(inc) => {
                 let pushed = self.model().queue.push(*inc, now);
+                for id in self.model().queue.take_overflow() {
+                    if let Some(c) = &self.dbus {
+                        notifyd::closed(c, id, REASON_EXPIRED);
+                    }
+                }
                 if pushed != Pushed::Suppressed || self.notes.is_some() {
                     self.notes_dirty = true;
                 }

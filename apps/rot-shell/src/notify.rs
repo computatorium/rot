@@ -28,6 +28,23 @@ pub const REASON_EXPIRED: u32 = 1;
 pub const REASON_DISMISSED: u32 = 2;
 pub const REASON_CLOSED: u32 = 3;
 
+/// Most notifications held at once (shown and waiting). A new one beyond
+/// this drops the oldest, which is reported closed as expired
+/// (`REASON_EXPIRED`): the spec has no reason for "dropped by the server"
+/// and the client only needs to know it will not be shown.
+pub const MAX_ACTIVE: usize = 64;
+/// Longest summary and action label (characters), body (characters) and
+/// most actions accepted; the rest is cut at intake.
+pub const MAX_SUMMARY: usize = 256;
+pub const MAX_BODY: usize = 4096;
+pub const MAX_ACTIONS: usize = 16;
+
+fn truncate_chars(s: &mut String, max: usize) {
+    if let Some((i, _)) = s.char_indices().nth(max) {
+        s.truncate(i);
+    }
+}
+
 /// A notification as `Notify` delivers it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Incoming {
@@ -42,6 +59,20 @@ pub struct Incoming {
     pub category: String,
     /// -1 default, 0 never, otherwise milliseconds.
     pub expire_timeout: i32,
+}
+
+impl Incoming {
+    /// Bound every client-controlled string and list.
+    pub fn clamp(&mut self) {
+        truncate_chars(&mut self.app, MAX_SUMMARY);
+        truncate_chars(&mut self.summary, MAX_SUMMARY);
+        truncate_chars(&mut self.body, MAX_BODY);
+        truncate_chars(&mut self.category, MAX_SUMMARY);
+        self.actions.truncate(MAX_ACTIONS * 2);
+        for a in &mut self.actions {
+            truncate_chars(a, MAX_SUMMARY);
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -109,6 +140,8 @@ pub struct Queue {
     active: Vec<Entry>,
     history: VecDeque<Notification>,
     dnd: bool,
+    /// Ids dropped because the queue was full, not yet reported.
+    overflow: Vec<u32>,
 }
 
 impl Queue {
@@ -118,7 +151,14 @@ impl Queue {
             active: Vec::new(),
             history: VecDeque::new(),
             dnd: false,
+            overflow: Vec::new(),
         }
+    }
+
+    /// Ids of notifications dropped to keep the queue bounded since the
+    /// last call (the caller reports them closed).
+    pub fn take_overflow(&mut self) -> Vec<u32> {
+        std::mem::take(&mut self.overflow)
     }
 
     pub fn set_dnd(&mut self, on: bool) {
@@ -177,7 +217,8 @@ impl Queue {
         }
     }
 
-    pub fn push(&mut self, inc: Incoming, now: u64) -> Pushed {
+    pub fn push(&mut self, mut inc: Incoming, now: u64) -> Pushed {
+        inc.clamp();
         let n = self.resolve(inc);
         if !n.transient {
             match self.history.iter_mut().find(|h| h.id == n.id) {
@@ -211,6 +252,11 @@ impl Queue {
             }
             None => {
                 self.active.insert(0, entry);
+                while self.active.len() > MAX_ACTIVE {
+                    if let Some(old) = self.active.pop() {
+                        self.overflow.push(old.n.id);
+                    }
+                }
                 Pushed::Shown
             }
         };
@@ -649,5 +695,31 @@ mod tests {
         // Unknown tags vanish, their text stays.
         assert_eq!(parse_markup("<span color='red'>hi</span>").0, "hi");
         assert_eq!(parse_markup("</b>x").0, "x");
+    }
+
+    #[test]
+    fn the_queue_is_bounded_and_oldest_are_reported() {
+        let mut q = Queue::new(cfg());
+        for id in 1..=(MAX_ACTIVE as u32 + 6) {
+            q.push(inc(id), 0);
+        }
+        assert_eq!(q.visible().len() + q.waiting(), MAX_ACTIVE);
+        assert_eq!(q.take_overflow(), vec![1, 2, 3, 4, 5, 6]);
+        assert!(q.take_overflow().is_empty());
+        assert!(q.get(7).is_some() && q.get(6).is_none());
+    }
+
+    #[test]
+    fn intake_truncates_text_and_actions() {
+        let mut q = Queue::new(cfg());
+        let mut i = inc(1);
+        i.summary = "é".repeat(MAX_SUMMARY + 50);
+        i.body = "x".repeat(MAX_BODY + 50);
+        i.actions = (0..100).map(|n| format!("k{n}")).collect();
+        q.push(i, 0);
+        let n = q.get(1).unwrap();
+        assert_eq!(n.summary.chars().count(), MAX_SUMMARY);
+        assert_eq!(n.body.chars().count(), MAX_BODY);
+        assert_eq!(n.actions.len(), MAX_ACTIONS);
     }
 }

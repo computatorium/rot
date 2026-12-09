@@ -14,6 +14,7 @@
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -60,11 +61,12 @@ pub fn parse_location(text: &str, cwd: &Path, home: &Path) -> Option<Loc> {
     if t == "trash:" || t == "trash:///" || t == "trash://" {
         return Some(Loc::Trash);
     }
-    let raw = if let Some(rest) = t.strip_prefix("file://") {
-        places::percent_decode(rest)
-    } else {
-        t.to_string()
-    };
+    if let Some(rest) = t.strip_prefix("file://") {
+        return Some(Loc::Dir(normalize(
+            &cwd.join(places::percent_decode_path(rest)),
+        )));
+    }
+    let raw = t.to_string();
     let p = if raw == "~" {
         home.to_path_buf()
     } else if let Some(rest) = raw.strip_prefix("~/") {
@@ -73,6 +75,34 @@ pub fn parse_location(text: &str, cwd: &Path, home: &Path) -> Option<Loc> {
         cwd.join(&raw)
     };
     Some(Loc::Dir(normalize(&p)))
+}
+
+fn props_title(paths: &[PathBuf]) -> String {
+    match paths {
+        [one] => format!(
+            "Properties: {}",
+            one.file_name().map_or_else(
+                || one.display().to_string(),
+                |n| n.to_string_lossy().into_owned()
+            )
+        ),
+        _ => "Properties".to_string(),
+    }
+}
+
+fn props_rows(paths: &[PathBuf], db: &MimeDb, totals: Option<&Totals>) -> Vec<(String, String)> {
+    match paths {
+        [one] => props::rows(one, db, totals),
+        many => props::rows_many(many, totals),
+    }
+}
+
+/// Where a rename to the typed `name` goes; `None` when the name is the one
+/// shown (a name that is not UTF-8 is shown lossily, and typing that back
+/// must not rename the file to the lossy spelling).
+fn rename_target(from: &Path, name: &str) -> Option<PathBuf> {
+    let shown = from.file_name()?.to_string_lossy();
+    (shown != name).then(|| from.with_file_name(name))
 }
 
 /// Remove `.` and resolve `..` textually (symlinks are left alone).
@@ -229,9 +259,11 @@ enum Msg {
         verb: &'static str,
         out: Outcome,
     },
-    Totals {
+    /// The Properties rows, built off the UI thread (they open files and
+    /// walk folders).
+    Props {
         token: u64,
-        totals: Totals,
+        rows: Vec<(String, String)>,
     },
     Note(String),
 }
@@ -283,9 +315,9 @@ enum Pending {
     },
     Delete(Vec<PathBuf>),
     EmptyTrash,
+    Quit,
     Props {
         token: u64,
-        paths: Vec<PathBuf>,
         cancel: Arc<AtomicBool>,
         values: dialogs::Values,
     },
@@ -416,21 +448,29 @@ pub struct Explorer {
     // operations
     running: Option<Running>,
     queue: VecDeque<Task>,
+    /// The user confirmed quitting: leave as soon as the cancelled
+    /// operation has removed its unfinished files.
+    quitting: bool,
     next_id: u64,
     dialogs: Vec<(DialogId, Pending)>,
 }
 
 impl Explorer {
-    pub fn build(ui: &mut Ui, cfg: Config, start: Option<&str>) -> Explorer {
+    pub fn build(ui: &mut Ui, cfg: Config, start: Option<&OsStr>) -> Explorer {
         let db = MimeDb::load(&crate::mime::data_dirs());
         Explorer::build_in(ui, cfg, start, Env::detect(), db)
     }
 
-    fn build_in(ui: &mut Ui, cfg: Config, start: Option<&str>, env: Env, db: MimeDb) -> Explorer {
+    fn build_in(ui: &mut Ui, cfg: Config, start: Option<&OsStr>, env: Env, db: MimeDb) -> Explorer {
         let colors = ui.theme().tokens.colors.clone();
         let cwd = std::env::current_dir().unwrap_or_else(|_| env.home.clone());
         let mut select_after = Vec::new();
-        let loc = match start.and_then(|s| parse_location(s, &cwd, &env.home)) {
+        let located = start.and_then(|s| match s.to_str() {
+            Some(t) => parse_location(t, &cwd, &env.home),
+            // Not UTF-8: it can only be a path.
+            None => Some(Loc::Dir(normalize(&cwd.join(s)))),
+        });
+        let loc = match located {
             Some(Loc::Dir(p)) if p.is_file() || (p.exists() && !p.is_dir()) => {
                 let parent = p
                     .parent()
@@ -675,6 +715,7 @@ impl Explorer {
             ctx_target: None,
             running: None,
             queue: VecDeque::new(),
+            quitting: false,
             next_id: 0,
             dialogs: Vec::new(),
         };
@@ -1132,8 +1173,15 @@ impl Explorer {
     // ── commands ────────────────────────────────────────────────────────
 
     fn command(&mut self, ui: &mut Ui, cmd: &str) {
+        // These act on the table's selection: not while the sidebar has the
+        // focus (its highlighted place is not a selection of files).
+        if matches!(cmd, "copy" | "cut" | "trash" | "delete" | "rename")
+            && ui.focused() == Some(self.sidebar.id())
+        {
+            return;
+        }
         match cmd {
-            "quit" => ui.quit(),
+            "quit" => self.request_quit(ui),
             "back" => {
                 if self.hpos > 0 {
                     self.go_history(ui, self.hpos - 1);
@@ -1643,20 +1691,31 @@ impl Explorer {
         let cancel = Arc::new(AtomicBool::new(false));
         self.next_id += 1;
         let token = self.next_id;
-        let (title, rows) = self.props_rows(&paths, None);
+        let title = props_title(&paths);
         let values = dialogs::Values::default();
-        let id = ui.open_dialog(dialogs::properties(&title, rows, &values));
+        let first = match self.waker {
+            Some(_) => vec![("Status".to_string(), "Reading…".to_string())],
+            None => props_rows(&paths, &self.db, None),
+        };
+        let id = ui.open_dialog(dialogs::properties(&title, first, &values));
         self.dialogs.push((
             id,
             Pending::Props {
                 token,
-                paths: paths.clone(),
                 cancel: cancel.clone(),
                 values,
             },
         ));
-        if needs_totals && let Some(w) = self.waker.clone() {
+        if let Some(w) = self.waker.clone() {
+            let db = self.db.clone();
             std::thread::spawn(move || {
+                let rows = props_rows(&paths, &db, None);
+                if cancel.load(Ordering::Relaxed) || !w.send(Msg::Props { token, rows }) {
+                    return;
+                }
+                if !needs_totals {
+                    return;
+                }
                 let mut t = Totals::default();
                 for p in &paths {
                     let one = crate::ops::totals(p, &|| cancel.load(Ordering::Relaxed));
@@ -1666,29 +1725,10 @@ impl Explorer {
                     t.unreadable += one.unreadable;
                 }
                 if !cancel.load(Ordering::Relaxed) {
-                    w.send(Msg::Totals { token, totals: t });
+                    let rows = props_rows(&paths, &db, Some(&t));
+                    w.send(Msg::Props { token, rows });
                 }
             });
-        }
-    }
-
-    fn props_rows(
-        &self,
-        paths: &[PathBuf],
-        totals: Option<&Totals>,
-    ) -> (String, Vec<(String, String)>) {
-        match paths {
-            [one] => (
-                format!(
-                    "Properties: {}",
-                    one.file_name().map_or_else(
-                        || one.display().to_string(),
-                        |n| n.to_string_lossy().into_owned()
-                    )
-                ),
-                props::rows(one, &self.db, totals),
-            ),
-            many => ("Properties".to_string(), props::rows_many(many, totals)),
         }
     }
 
@@ -1954,6 +1994,48 @@ impl Explorer {
         }
         if let Some(next) = self.queue.pop_front() {
             self.spawn_task(ui, next);
+        } else if self.quitting {
+            ui.quit();
+        }
+    }
+
+    /// Quit, after asking when operations are running or queued: leaving
+    /// would otherwise kill a copy half way and leave its temporary files.
+    fn request_quit(&mut self, ui: &mut Ui) {
+        let n = self.queue.len() + usize::from(self.running.is_some());
+        if n == 0 {
+            ui.quit();
+            return;
+        }
+        if self.dialogs.iter().any(|(_, p)| matches!(p, Pending::Quit)) {
+            return;
+        }
+        self.confirm(
+            ui,
+            "Quit",
+            format!(
+                "{} running. Quit anyway?",
+                fmt::count(n, "operation is", "operations are")
+            ),
+            "Quit".into(),
+            vec!["Cancel the running operations and remove their unfinished files".into()],
+            Pending::Quit,
+        );
+    }
+
+    /// Cancel everything, answer a waiting conflict question, and leave once
+    /// the worker has cleaned up.
+    fn quit_now(&mut self, ui: &mut Ui) {
+        self.quitting = true;
+        self.cancel_ops(ui);
+        if let Some(r) = &self.running {
+            let _ = r.reply.send(Answer {
+                res: Resolution::Cancel,
+                all: true,
+            });
+        }
+        if self.running.is_none() {
+            ui.quit();
         }
     }
 
@@ -1989,10 +2071,9 @@ impl Explorer {
                     self.say(ui, format!("Not renamed: {why} Choose another name."));
                     return;
                 }
-                let to = from.with_file_name(&name);
-                if to == from {
+                let Some(to) = rename_target(&from, &name) else {
                     return;
-                }
+                };
                 self.enqueue(ui, Task::Rename { from, to });
             }
             Pending::NewFolder { dir, text } => {
@@ -2014,6 +2095,11 @@ impl Explorer {
                     self.enqueue(ui, Task::Delete(paths));
                 }
             }
+            Pending::Quit => {
+                if button == Some(MESSAGE_CONFIRM) {
+                    self.quit_now(ui);
+                }
+            }
             Pending::EmptyTrash => {
                 if button == Some(MESSAGE_CONFIRM) {
                     self.enqueue(ui, Task::EmptyTrash);
@@ -2023,7 +2109,7 @@ impl Explorer {
         }
     }
 
-    fn totals_arrived(&mut self, ui: &mut Ui, token: u64, totals: Totals) {
+    fn props_arrived(&mut self, ui: &mut Ui, token: u64, rows: Vec<(String, String)>) {
         let Some(i) = self
             .dialogs
             .iter()
@@ -2031,10 +2117,9 @@ impl Explorer {
         else {
             return;
         };
-        let (id, Pending::Props { paths, values, .. }) = &self.dialogs[i] else {
+        let (id, Pending::Props { values, .. }) = &self.dialogs[i] else {
             return;
         };
-        let (_, rows) = self.props_rows(paths, Some(&totals));
         dialogs::update_properties(ui, *id, values, rows);
     }
 
@@ -2130,14 +2215,14 @@ impl App for Explorer {
                 }
             }
             Msg::Done { id, verb, out } => self.done(ui, id, verb, out),
-            Msg::Totals { token, totals } => self.totals_arrived(ui, token, totals),
+            Msg::Props { token, rows } => self.props_arrived(ui, token, rows),
             Msg::Note(n) => self.say(ui, n),
         }
     }
 
     fn event(&mut self, ui: &mut Ui, e: Event) {
         match e {
-            Event::CloseRequested => ui.quit(),
+            Event::CloseRequested => self.request_quit(ui),
             Event::Cancel => {
                 if self.loc_edit.is_some() {
                     self.end_location_edit(ui);
@@ -2272,7 +2357,7 @@ mod tests {
         let e = Explorer::build_in(
             &mut ui,
             Config::default(),
-            Some(&home.to_string_lossy()),
+            Some(home.as_os_str()),
             env,
             MimeDb::from_globs("50:text/plain:*.txt\n"),
         );
@@ -2458,5 +2543,58 @@ mod tests {
         e.command(&mut ui, "go.trash");
         assert!(e.in_trash());
         assert!(e.table_trash);
+    }
+    #[test]
+    fn renaming_to_the_shown_lossy_name_changes_nothing() {
+        use std::os::unix::ffi::OsStringExt;
+        let from = PathBuf::from(std::ffi::OsString::from_vec(b"/d/a\xffb".to_vec()));
+        assert_eq!(rename_target(&from, "a\u{fffd}b"), None);
+        assert_eq!(rename_target(&from, "c"), Some(PathBuf::from("/d/c")));
+    }
+    #[test]
+    fn quitting_during_an_operation_asks_and_cancels_it() {
+        let t = Tmp::new();
+        let (mut ui, mut e) = app(&t);
+        feed(&mut ui, &mut e);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (tx, rx) = mpsc::channel();
+        e.running = Some(Running {
+            id: 7,
+            cancel: cancel.clone(),
+            reply: tx,
+        });
+        e.command(&mut ui, "quit");
+        assert!(matches!(e.dialogs.last(), Some((_, Pending::Quit))));
+        assert!(
+            !cancel.load(Ordering::Relaxed),
+            "nothing is cancelled before the answer"
+        );
+        // Declining keeps everything running.
+        let id = e.dialogs[0].0;
+        e.dialog_closed(&mut ui, id, Some(dialogs::CANCEL));
+        assert!(!cancel.load(Ordering::Relaxed) && !e.quitting);
+        e.event(&mut ui, Event::CloseRequested);
+        let id = e.dialogs[0].0;
+        e.dialog_closed(&mut ui, id, Some(MESSAGE_CONFIRM));
+        assert!(cancel.load(Ordering::Relaxed) && e.quitting);
+        assert_eq!(rx.try_recv().unwrap().res, Resolution::Cancel);
+    }
+
+    #[test]
+    fn selection_commands_ignore_the_sidebar_focus() {
+        let t = Tmp::new();
+        let (mut ui, mut e) = app(&t);
+        t.file("home/a.txt", "1");
+        feed(&mut ui, &mut e);
+        ui.get_mut(e.table).unwrap().select_row(0);
+        ui.set_focus(Some(e.sidebar.id()));
+        e.command(&mut ui, "delete");
+        assert!(
+            e.dialogs.is_empty(),
+            "no confirmation for the table's selection"
+        );
+        ui.set_focus(Some(e.table.id()));
+        e.command(&mut ui, "delete");
+        assert_eq!(e.dialogs.len(), 1);
     }
 }

@@ -14,9 +14,7 @@ sort = "name"
 sort_desc = false
 # Folders before files whatever the sort column.
 folders_first = true
-# Open items with one click instead of two. Not available yet (needs
-# activate-on-click in rot-ui's Table): true is accepted and ignored, with a
-# note on standard error.
+# Open items with one click instead of two.
 single_click = false
 # Terminal started by "Open terminal here" as
 # `<terminal> --working-directory <folder>`.
