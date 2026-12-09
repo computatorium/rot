@@ -69,6 +69,18 @@ system. New code follows these; deviations need a recorded reason.
   usage/diagnosed error; no prompts without a terminal.
 - **Performance.** Event-driven; no polling or redraw without damage;
   bounded caches; work off the input/render thread.
+- **Settings placement.** An application's own preferences live inside
+  that application (Edit › Preferences or Ctrl+,) and in `<app>.toml`.
+  System-wide settings (appearance, displays, input, network, sound,
+  power, users, storage, updates, login, default applications, keyboard
+  shortcuts of the compositor) live only in Rot Settings, organized by
+  category with search. No setting has two homes; cross-links open the
+  owning place.
+- **Pixel exactness by construction.** Layout runs in logical units and
+  snaps shared edges (never sizes) to physical pixels; text is shaped and
+  rasterized at physical size; borders and bevels are whole physical
+  pixels. Correctness is enforced by layout and render tests that check
+  exact pixel values in code, not by screenshots.
 - **Unfinished work** is never a silent stub. Code that knowingly lacks
   something carries `ROT-GAP(<id>)` in a comment at the exact place, and
   the id is listed in the Gaps table under Status. `ci/rot-dev.py check-gaps`
@@ -262,6 +274,52 @@ Decided stack — one implementation per concern, no overlapping stacks:
 | 2D painting | `tiny-skia` into shared-memory buffers | no GPU requirement, small memory, damage-limited repaint |
 | Windows, input, layer surfaces | `smithay-client-toolkit` + `calloop` | Wayland-native, same event model as the compositor |
 | Accessibility | AccessKit → AT-SPI | standard Linux screen readers (Orca) |
+
+### Component library scope (`rot-ui`)
+
+Complete enough that every planned application is built from it without
+local widget forks; each component separates behaviour, layout, style and
+drawing so apps customize appearance per instance or per app without
+reimplementing behaviour:
+
+- Structure: window, layer surface, dialog (modal/modeless), popover,
+  tooltip, split pane, tabs, stack/pages, scroll area, docking/splitting,
+  grid and flex layout, group box, expander, separator.
+- Commands: menu bar, menus and submenus with accelerators, context
+  menus, searchable command palette, toolbar (configurable), status bar,
+  button, toggle/icon/split/menu buttons, keyboard shortcut registry.
+- Input: single- and multi-line text (undo/redo, selection, IME,
+  clipboard, find/replace), search field, number spin box, slider, range,
+  checkbox, radio, switch, combo/dropdown with search, date/time, colour,
+  font and file pickers (portal-aware), key-binding capture.
+- Data: virtualized list, tree, table (sortable, resizable, editable
+  columns), icon grid, breadcrumbs, progress (determinate/indeterminate),
+  level meters, sparklines and charts for system data, rich text view,
+  code editor (syntax highlighting, LSP-ready), image view with zoom/pan,
+  canvas for custom drawing.
+- Feedback: notifications, inline banners, empty/error states,
+  confirmation dialogs that name exactly what changes.
+- Cross-cutting: focus and keyboard navigation everywhere, drag and drop,
+  accessibility (AT-SPI), density presets, theme and per-app style
+  overrides, animation off-switch, right-to-left layout.
+
+### Application suite parity targets
+
+| App | Parity with |
+|---|---|
+| Rot Settings | GNOME Settings + KDE System Settings (scope), Xfce Settings Manager (speed) |
+| Rot Explorer | Dolphin / Thunar / Nautilus (+ archives, disk usage, partitions via rot-storage) |
+| Rot Software | GNOME Software / Discover / Pamac, on pacman + paru + Flatpak |
+| Rot Monitor | KSysGuard / GNOME System Monitor / Mission Center (+ journal, services) |
+| Rot Editor | Kate / Geany / gedit; Sticky shares its text engine |
+| Rot Image | gThumb / Gwenview / nomacs viewing + Pinta/KolourPaint editing + scriptable CLI |
+| Rot Reader | Okular / Evince / Papers (MuPDF backend) |
+| Rot Media | Celluloid / Haruna / Elisa (mpv backend) |
+| Rot Calculate | Qalculate! / Numbat-class scratchpad |
+| Clock, Calendar, Secrets, Fonts, Color | GNOME Clocks, Calendar/Merkuro, Secrets/KeePassXC + Secret Service, Font Manager + Character Map, Color Picker |
+
+Firefox and Foot are the browser and terminal; Rot configures them, it
+does not replace them.
 
 `rot-text` owns fonts, shaping, layout, glyph cache (bounded, atlas per
 scale) and rasterization. `rot-ui` owns the widget tree, layout, input,
