@@ -239,7 +239,7 @@ pub struct Core {
     pub syncobj: Option<smithay::wayland::drm_syncobj::DrmSyncobjState>,
     pub toplevels: crate::toplevels::Toplevels,
     pub workspaces: crate::workspaces::Workspaces,
-    pub screencopy: crate::screencopy::Screencopy,
+    pub capture: crate::capture::Capture,
     pub popups: PopupManager,
     pub seat: Seat<Rot>,
     pub pointer: PointerHandle<Rot>,
@@ -707,10 +707,8 @@ impl Rot {
         crate::tearing::create_global(&dh);
         let toplevels = crate::toplevels::Toplevels::new(&dh);
         let workspaces = crate::workspaces::Workspaces::new(&dh);
-        // ROT-GAP(wm-image-copy-capture): ext-image-copy-capture-v1 /
-        // ext-image-capture-source-v1 are not offered; grim and
-        // xdg-desktop-portal-wlr use wlr-screencopy below.
-        let screencopy = crate::screencopy::Screencopy::new(&dh);
+        crate::screencopy::create_global(&dh);
+        let capture = crate::capture::Capture::new(&dh);
         let outman = crate::outman::OutputManagement::new(&dh);
         let gamma = crate::gamma::Gamma::new(&dh);
 
@@ -772,7 +770,7 @@ impl Rot {
                 syncobj: None,
                 toplevels,
                 workspaces,
-                screencopy,
+                capture,
                 popups: PopupManager::default(),
                 seat,
                 pointer,
@@ -888,7 +886,7 @@ impl Rot {
             layer_map_for_output(output).unmap_layer(&l);
         }
         self.c.lock.output_removed(output);
-        self.c.screencopy.output_removed(output);
+        self.c.capture.output_removed(output);
         self.c.gamma.output_removed(output);
         self.c.space.unmap_output(output);
         self.c.wm.state.remove_output(e.id);
@@ -1238,6 +1236,7 @@ impl Rot {
         }
         crate::toplevels::refresh(self);
         crate::workspaces::refresh(self);
+        crate::capture::refresh(self);
     }
 
     // ---- redraw --------------------------------------------------------

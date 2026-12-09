@@ -5,6 +5,7 @@
 //! See `docs/ARCHITECTURE.md` ("Compositor").
 
 mod backend;
+mod capture;
 mod cursor;
 mod edid;
 mod focus;

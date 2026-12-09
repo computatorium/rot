@@ -477,11 +477,16 @@ fn device_added(rot: &mut Rot, dev: libc::dev_t, path: &Path) -> Result<()> {
     if render_node == Some(u.primary) {
         // Client buffer formats, the dmabuf global and explicit sync
         // come from the primary GPU.
-        let r = u
+        let mut r = u
             .gpus
             .single_renderer(&u.primary)
             .map_err(|e| anyhow!("renderer: {e}"))?;
         c.shm_state.update_formats(r.shm_formats());
+        let gles: &mut GlesRenderer = r.as_mut();
+        c.capture.dma = Some(crate::capture::dma_constraints(
+            u.primary,
+            gles.egl_context().dmabuf_render_formats(),
+        ));
         if c.dmabuf.is_none() {
             let fb = DmabufFeedbackBuilder::new(u.primary.dev_id(), r.dmabuf_formats())
                 .build()
@@ -1048,7 +1053,7 @@ pub fn render(rot: &mut Rot, output: &Output) {
                 let mut els = std::mem::take(&mut c.elements);
                 let pass = draw(c, s, gles, &mut els, output);
                 c.elements = els;
-                crate::screencopy::serve(c, gles, output, !matches!(pass, Pass::Empty));
+                crate::capture::serve(c, gles, output, !matches!(pass, Pass::Empty));
                 pass
             }
             Err(e) => Pass::Failed(format!("renderer: {e}")),
@@ -1064,7 +1069,7 @@ pub fn render(rot: &mut Rot, output: &Output) {
         };
         // Captures render on the primary GPU (offscreen).
         if let Ok(mut mr) = gpus.single_renderer(&primary) {
-            crate::screencopy::serve(c, mr.as_mut(), output, !matches!(pass, Pass::Empty));
+            crate::capture::serve(c, mr.as_mut(), output, !matches!(pass, Pass::Empty));
         }
         pass
     };

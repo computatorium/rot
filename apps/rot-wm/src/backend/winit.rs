@@ -76,6 +76,9 @@ pub fn init(
             .ok()
             .and_then(|d| d.try_get_render_node().ok().flatten());
     rot.c.shm_state.update_formats(shm);
+    rot.c.capture.dma = node.map(|n| {
+        crate::capture::dma_constraints(n, renderer.egl_context().dmabuf_render_formats())
+    });
     let mut dmabuf_state = DmabufState::new();
     let global = match node.and_then(|n| {
         DmabufFeedbackBuilder::new(n.dev_id(), formats.clone())
@@ -140,7 +143,7 @@ pub fn render(rot: &mut Rot, output: &Output) {
     match result {
         Ok((dmg, states)) => {
             c.after_render(output, &states, None);
-            crate::screencopy::serve(c, w.backend.renderer(), output, dmg.is_some());
+            crate::capture::serve(c, w.backend.renderer(), output, dmg.is_some());
 
             if let Some(dmg) = dmg {
                 if let Err(e) = w.backend.submit(Some(&dmg)) {

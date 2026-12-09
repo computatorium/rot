@@ -393,6 +393,30 @@ fn cursor_elements<R: RotRenderer>(
     }
 }
 
+/// A window alone (surface tree and popups) at the origin, for window
+/// captures.
+pub fn window_capture_elements<R: RotRenderer>(
+    c: &Core,
+    renderer: &mut R,
+    id: rot_layout::WindowId,
+    scale: f64,
+    out: &mut Vec<RotElement<R>>,
+) {
+    let Some(w) = c.windows.get(&id) else {
+        return;
+    };
+    let scale = Scale::from(scale);
+    let loc = (Point::<i32, smithay::utils::Logical>::default() - w.geometry().loc)
+        .to_physical_precise_round(scale);
+    out.extend(
+        AsRenderElements::<R>::render_elements::<WaylandSurfaceRenderElement<R>>(
+            w, renderer, loc, scale, 1.0,
+        )
+        .into_iter()
+        .map(RotElement::Surface),
+    );
+}
+
 /// Fill `c.elements` with everything on `output`, front to back, and
 /// return the clear colour. `cursor` = include the pointer (screencopy may
 /// leave it out).

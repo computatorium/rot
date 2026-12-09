@@ -86,6 +86,17 @@ impl Backend {
         }
     }
 
+    /// Run `f` with the GLES renderer of the primary GPU.
+    pub fn with_renderer<T>(
+        &mut self,
+        f: impl FnOnce(&mut smithay::backend::renderer::gles::GlesRenderer) -> T,
+    ) -> Option<T> {
+        match self {
+            Backend::Udev(u) => u.with_renderer(f),
+            Backend::Winit(w) => Some(f(w.backend.renderer())),
+        }
+    }
+
     /// Import a committed buffer onto other GPUs early (multi-GPU only).
     pub fn early_import(&mut self, surface: &WlSurface) {
         if let Backend::Udev(u) = self {

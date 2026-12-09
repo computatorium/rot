@@ -593,9 +593,16 @@ Wayland and X11 windows alike. The compositor never computes layout itself.
   wlr-data-control + ext-data-control (clipboard managers),
   ext-foreign-toplevel-list + wlr-foreign-toplevel-management v3
   (taskbars: activate, close, fullscreen), ext-workspace-v1 (tags as
-  workspaces: one group per output, activate/deactivate), wlr-screencopy
-  v3 (shm and dmabuf, `copy` and `copy_with_damage`; grim,
-  xdg-desktop-portal-wlr), wlr-output-management v4 (mode, position,
+  workspaces: one group per output, activate/deactivate), screen capture
+  (`capture.rs`, one render path for both protocols):
+  ext-image-copy-capture-v1 with ext-image-capture-source-v1 for outputs
+  and single windows (ext-foreign-toplevel handles), and wlr-screencopy v3
+  (`screencopy.rs`, outputs; `copy` and `copy_with_damage`) — shm and
+  dmabuf, served by the next render pass of the source's output (after
+  damage for repeated frames), answered when the GPU fence signals (a
+  loop source; the shm readback happens then), never blocking the loop;
+  window captures wait while the session is locked; grim,
+  xdg-desktop-portal-wlr. wlr-output-management v4 (mode, position,
   transform, scale, adaptive sync, enable/disable — a configuration
   disabling every head fails; `test` validates without effect, `apply`
   is all-or-restore; runtime changes last until the next reload),
@@ -716,7 +723,6 @@ at least one marker (checked by `ci/rot-dev.py check-gaps`).
 | install-shared-esp-loader | rot-install | With a shared ESP (XBOOTLDR layout) Rot writes no `loader.conf` (systemd-boot reads it only from the ESP): the default entry and the boot-menu editor setting follow the existing one; only the menu timeout is set (EFI variable) |
 | wm-tearing-async | rot-wm | `wp-tearing-control` hints and `general.allow_tearing` are recorded but frames stay vsynced: Smithay's `DrmCompositor` (0.7 and git master 2026-12-08) has no async page flips; upstream PRs #1335, #1948, #2276 are unmerged |
 | wm-header-titles | rot-wm | tab/stack headers show focus state only; window titles need rot-text |
-| wm-image-copy-capture | rot-wm | ext-image-copy-capture-v1 / ext-image-capture-source-v1 are not offered (wlr-screencopy is) |
 | ui-menus | rot-ui | searchable command palette, menu/split buttons (menu bar, menus, submenus, context menus are built) |
 | ui-toolbars | rot-ui | configurable toolbar, status bar, toggle/icon buttons (needs icon loading) |
 | ui-containers | rot-ui | tabs, stack/pages, split pane, docking, group box, expander |
