@@ -255,6 +255,10 @@ pub enum Event {
     /// Tree: the node with this key was expanded but its children are not
     /// loaded; the app supplies them (`TreeData::set_children`).
     TreeExpandRequested(WidgetId, u64),
+    /// The compositor says the window is (not) visible to the user
+    /// (xdg-toplevel `suspended`: minimized, on another workspace,
+    /// occluded). Applications stop background work while it is false.
+    Visible(bool),
 }
 
 /// Something only the platform layer can do.

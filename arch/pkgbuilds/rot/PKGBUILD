@@ -8,11 +8,12 @@
 #   rot-install   the installer (live medium; Apple Silicon first boot)
 #   rot-launch    application launcher (rot-ui), dmenu mode
 #   rot-settings  system-wide settings (rot-ui)
+#   rot-monitor   processes, resources, services, logs (rot-ui)
 #   rot-shell     bar and notification daemon (replaces waybar + mako)
 # Local builds: ci/rot-dev.py packages (uses `git archive`, same PKGBUILD).
 
 pkgbase=rot
-pkgname=(rot-cli rot-data rot-branding rot-defaults rot-wm rot-install rot-launch rot-settings rot-shell)
+pkgname=(rot-cli rot-data rot-branding rot-defaults rot-wm rot-install rot-launch rot-settings rot-monitor rot-shell)
 pkgver=0.1.0
 pkgrel=1
 pkgdesc='Rot, an Arch Linux derivative'
@@ -33,7 +34,7 @@ prepare() {
 build() {
   cd "$pkgbase-$pkgver"
   export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
-  cargo build --frozen --release -p rot -p rot-wm -p rot-install-app -p rot-launch -p rot-settings -p rot-shell
+  cargo build --frozen --release -p rot -p rot-wm -p rot-install-app -p rot-launch -p rot-settings -p rot-monitor -p rot-shell
   mkdir -p completions
   for sh in bash zsh fish; do
     target/release/rot completions "$sh" > "completions/rot.$sh"
@@ -45,7 +46,7 @@ check() {
   cd "$pkgbase-$pkgver"
   export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
   cargo test --frozen --release -p rot-core -p rot-theme -p rot-wm -p rot-layout -p rot-storage -p rot-install \
-    -p rot-text -p rot-ui -p rot-desktop -p rot-launch -p rot-settings -p rot-shell
+    -p rot-text -p rot-ui -p rot-desktop -p rot-launch -p rot-settings -p rot-monitor -p rot-shell
   ROT_DATA_DIR="$PWD/target/checkdata" target/release/rot catalog check arch/catalog.toml
 }
 
@@ -163,6 +164,16 @@ package_rot-settings() {
               'orca: screen reader (rot-settings exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
   install -Dm755 target/release/rot-settings -t "$pkgdir/usr/bin"
+}
+
+package_rot-monitor() {
+  pkgdesc='Rot Monitor: processes, resources, systemd services and the journal'
+  depends=(gcc-libs glibc fontconfig libxkbcommon rot-data inter-font dbus systemd)
+  optdepends=('polkit: start, stop and enable system services'
+              'orca: screen reader (rot-monitor exports AT-SPI via AccessKit)')
+  cd "$pkgbase-$pkgver"
+  install -Dm755 target/release/rot-monitor -t "$pkgdir/usr/bin"
+  install -Dm644 apps/rot-monitor/data/monitor.toml -t "$pkgdir/usr/share/rot"
 }
 
 package_rot-shell() {

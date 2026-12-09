@@ -1,0 +1,34 @@
+[package]
+name = "rot-monitor"
+description = "Rot Monitor: processes, resources, systemd services and the journal"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "rot-monitor"
+path = "src/main.rs"
+
+[features]
+default = ["accessibility"]
+# AT-SPI export (screen readers) through rot-ui/AccessKit.
+accessibility = ["rot-ui/accessibility"]
+
+[dependencies]
+anyhow.workspace = true
+async-channel = "2"
+async-io = "2"
+futures-lite = "2"
+libc.workspace = true
+rot-core.workspace = true
+rot-desktop = { path = "../../crates/rot-desktop" }
+rot-ui = { path = "../../crates/rot-ui", default-features = false }
+serde.workspace = true
+serde_json.workspace = true
+zbus = { version = "5", default-features = false, features = ["async-io"] }
+
+[lints]
+workspace = true

@@ -91,6 +91,7 @@ pub struct Ui {
     last_click: Option<(WidgetId, u32, f32, f32, u8)>,
     last_click_time: Option<u32>,
     window_focused: bool,
+    visible: bool,
     mods: crate::widget::Mods,
     events: VecDeque<Event>,
     requests: Vec<Request>,
@@ -132,6 +133,7 @@ impl Ui {
             last_click: None,
             last_click_time: None,
             window_focused: true,
+            visible: true,
             mods: crate::widget::Mods::default(),
             events: VecDeque::new(),
             requests: Vec::new(),
@@ -1048,6 +1050,13 @@ impl Ui {
     /// Keyboard modifiers now held, for pointer gestures (Ctrl/Shift click).
     pub fn set_modifiers(&mut self, m: crate::widget::Mods) {
         self.mods = m;
+    }
+
+    pub fn set_visible(&mut self, v: bool) {
+        if self.visible != v {
+            self.visible = v;
+            self.events.push_back(Event::Visible(v));
+        }
     }
 
     pub fn set_window_focused(&mut self, f: bool) {

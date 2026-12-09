@@ -2028,6 +2028,10 @@ impl State {
             w.logical.1 = nh.get();
         }
         w.ui.set_window_focused(c.is_activated());
+        w.ui.set_visible(
+            !c.state
+                .contains(sctk::reexports::csd_frame::WindowState::SUSPENDED),
+        );
         w.configured = true;
         w.apply_size();
         self.draw_win(i, qh);

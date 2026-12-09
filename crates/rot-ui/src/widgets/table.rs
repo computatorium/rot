@@ -22,12 +22,14 @@ use rot_text::{Align, TextLayout, TextStyle, TextSystem};
 use rot_theme::Rgba;
 
 use crate::geom::{Bounds, PxRect, px, snap};
+use crate::popup::{PopupResult, PopupSpec, WidgetPopup};
 use crate::scrollbar::{self, Part, Thumb};
 use crate::theme::{Edge, LookOverride};
 use crate::widget::{
     Access, BUTTON_LEFT, BUTTON_RIGHT, CellAccess, CursorShape, Cx, Event, HeaderAccess, Input,
     Key, KeyPress, PaintCx, Role, RowAccess, TableAccess, Widget,
 };
+use crate::widgets::menu::{Menu, MenuPanel};
 
 // ---------------------------------------------------------------------
 // Pure helpers
@@ -553,6 +555,7 @@ pub struct Table<M: TableModel> {
     cache_scale: f32,
     vbar: Option<(PxRect, Thumb)>,
     hbar: Option<(PxRect, Thumb)>,
+    context: Option<Menu>,
 }
 
 impl<M: TableModel> Table<M> {
@@ -581,7 +584,30 @@ impl<M: TableModel> Table<M> {
             cache_scale: 0.0,
             vbar: None,
             hbar: None,
+            context: None,
         }
+    }
+
+    /// A menu the table opens itself at a row context request (right click,
+    /// Menu key, Shift+F10), after the row is selected; the chosen item
+    /// arrives as `Event::Command`. `Event::RowContext` is still emitted.
+    pub fn with_context_menu(mut self, menu: Menu) -> Table<M> {
+        self.context = Some(menu);
+        self
+    }
+
+    /// The context menu, to enable or disable items for the selection.
+    pub fn context_menu_mut(&mut self) -> Option<&mut Menu> {
+        self.context.as_mut()
+    }
+
+    fn open_context(&mut self, cx: &mut Cx<'_>, x: f32, y: f32, keyboard: bool) {
+        let Some(menu) = &self.context else { return };
+        let mut panel = MenuPanel::new(menu.with_accels(cx.shortcuts), false, false);
+        if keyboard {
+            panel = panel.select_first();
+        }
+        cx.open_popup(PopupSpec::at_point(x, y, WidgetPopup::boxed(panel)));
     }
 
     /// Ctrl/Shift click, Shift+arrows and Ctrl+A select several rows.
@@ -1027,6 +1053,7 @@ impl<M: TableModel> Table<M> {
             x,
             y,
         });
+        self.open_context(cx, x, y, false);
     }
 
     /// Row matching the typed prefix in the sort column (or the first
@@ -1501,6 +1528,13 @@ impl<M: TableModel> Widget for Table<M> {
         let overlay = cx.look(&cx.theme.scrollbar).overlay;
         self.sync(cx.bounds, cx.theme, overlay);
         match ev {
+            Input::Popup(PopupResult::Chosen(path)) => {
+                if let Some(cmd) = self.context.as_mut().and_then(|m| m.activate(path)) {
+                    cx.emit(Event::Command(cmd));
+                }
+                true
+            }
+            Input::Popup(_) => true,
             Input::Key(k) => self.key_input(cx, k),
             Input::Scroll {
                 dx,

@@ -1039,6 +1039,9 @@ impl Rot {
                     } else {
                         st.states.unset(S::Fullscreen);
                     }
+                    // ROT-GAP(wm-xdg-suspended): the `suspended` state is never
+                    // sent, so clients (Rot Monitor) cannot tell that a window
+                    // on a hidden tag or workspace is not visible.
                     if f.focused {
                         st.states.set(S::Activated);
                     } else {

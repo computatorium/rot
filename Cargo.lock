@@ -3186,6 +3186,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "rot-monitor"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-channel",
+ "async-io",
+ "futures-lite",
+ "libc",
+ "rot-core",
+ "rot-desktop",
+ "rot-ui",
+ "serde",
+ "serde_json",
+ "zbus",
+]
+
+[[package]]
 name = "rot-settings"
 version = "0.1.0"
 dependencies = [

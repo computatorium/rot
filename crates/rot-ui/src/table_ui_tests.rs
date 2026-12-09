@@ -651,3 +651,49 @@ fn context_requests_type_ahead_columns_stripes_and_scrolling() {
     assert!(strip.contains(&c3.sunken), "track");
     assert!(strip.iter().any(|p| *p != c3.sunken), "thumb");
 }
+
+#[test]
+fn context_menu_opens_after_the_row_is_selected_and_the_choice_is_a_command() {
+    let menu = Menu::new(vec![MenuItem::new("Stop", "row.stop")]);
+    let (mut ui, t) = table_ui(1.0, Table::new(cols(), names(5)).with_context_menu(menu));
+    let ch = ui.theme().metrics.control_h;
+    let b = ui.bounds(t).unwrap();
+    let mut time = 0;
+    click(
+        &mut ui,
+        b.x0 + 20.0,
+        row_y(b, ch, 2),
+        BUTTON_RIGHT,
+        &mut time,
+    );
+    let ev = events(&mut ui);
+    assert!(ev.contains(&Event::SelectionChanged(t.id(), 2)));
+    let reqs = ui.take_surface_requests();
+    assert!(
+        matches!(reqs.as_slice(), [SurfaceRequest::OpenPopup { owner, .. }] if *owner == t.id()),
+        "one popup owned by the table"
+    );
+    ui.popup_result(t.id(), PopupResult::Chosen(vec![0]));
+    assert!(events(&mut ui).contains(&Event::Command("row.stop".into())));
+    // Without a menu nothing opens.
+    let (mut ui, t) = table_ui(1.0, Table::new(cols(), names(5)));
+    let b = ui.bounds(t).unwrap();
+    click(
+        &mut ui,
+        b.x0 + 20.0,
+        row_y(b, ch, 2),
+        BUTTON_RIGHT,
+        &mut time,
+    );
+    assert!(ui.take_surface_requests().is_empty());
+}
+
+#[test]
+fn visibility_changes_are_events_once() {
+    let (mut ui, _) = table_ui(1.0, Table::new(cols(), names(1)));
+    ui.set_visible(true);
+    assert!(events(&mut ui).is_empty());
+    ui.set_visible(false);
+    ui.set_visible(false);
+    assert_eq!(events(&mut ui), vec![Event::Visible(false)]);
+}

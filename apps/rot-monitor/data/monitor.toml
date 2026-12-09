@@ -1,0 +1,38 @@
+# rot-monitor defaults.
+#
+# Installed as /usr/share/rot/monitor.toml for reference; the same values
+# are compiled in. Put overrides in /etc/rot/monitor.toml (machine) or
+# ~/.config/rot/monitor.toml (user); a file only needs the keys it changes.
+# Appearance (colours, fonts, density) comes from rot.toml [appearance].
+schema = 1
+
+[monitor]
+# Tab shown at start: processes, resources, services, logs.
+tab = "processes"
+# Seconds between samples of Processes and Resources (1..=60). View >
+# Refresh interval changes it for the session. Nothing is sampled while the
+# window is hidden or another tab is shown.
+refresh_secs = 2
+
+[processes]
+# Start with the process tree (by parent) instead of the flat list.
+tree = false
+# Read proportional set size (smaps_rollup) for the rows on screen that the
+# user owns; the others (and everything when false) show resident memory.
+pss = true
+
+[logs]
+# Entries kept in memory (oldest dropped).
+buffer = 20000
+# Lines read from the journal when the log starts.
+initial_lines = 500
+
+[keys]
+quit = "Ctrl+Q"
+find = "Ctrl+F"
+refresh = "F5"
+copy = "Ctrl+C"
+processes = "Ctrl+1"
+resources = "Ctrl+2"
+services = "Ctrl+3"
+logs = "Ctrl+4"
