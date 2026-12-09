@@ -4,6 +4,39 @@ use rot_core::step::Step;
 use rot_core::usage;
 
 pub fn transact(t: &rot_core::pacman::Transaction, yes: bool) -> Result<()> {
+    transact_news(t, yes, true)
+}
+
+pub fn print_news(items: &[rot_core::news::Item]) {
+    for i in items {
+        println!("• {}\n  {}", i.title, i.link);
+    }
+}
+
+fn news_accepted(yes: bool) -> Result<bool> {
+    match rot_core::news::unread() {
+        Ok(items) if !items.is_empty() => {
+            print_news(&items);
+            confirm(
+                "Arch news was published since your last upgrade. Continue with the upgrade?",
+                yes,
+            )
+        }
+        Ok(_) => Ok(true),
+        Err(e) => {
+            eprintln!("rot: could not read Arch news: {e:#}");
+            confirm(
+                "Arch news could not be checked. Continue with the upgrade anyway?",
+                yes,
+            )
+        }
+    }
+}
+
+pub fn transact_news(t: &rot_core::pacman::Transaction, yes: bool, news: bool) -> Result<()> {
+    if news && matches!(t, rot_core::pacman::Transaction::Upgrade { .. }) && !news_accepted(yes)? {
+        return Ok(());
+    }
     if !yes && !terminal() {
         usage!("package changes need a terminal to confirm; pass --yes to proceed without one");
     }

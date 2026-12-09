@@ -112,14 +112,6 @@ pub fn summary(rows: &[Change]) -> String {
     s
 }
 
-pub fn install_transaction(names: Vec<String>, updates_pending: bool) -> Transaction {
-    if updates_pending {
-        Transaction::Upgrade { install: names }
-    } else {
-        Transaction::Install(names)
-    }
-}
-
 pub fn privileged_argv(t: &Transaction) -> Result<Vec<String>> {
     t.validate()?;
     let mut a = vec!["pkexec".to_string()];

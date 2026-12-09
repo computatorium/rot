@@ -777,7 +777,7 @@ fn check_microcode(f: &Facts) -> Finding {
     match want {
         Some(p) if !f.has(p) => {
             let mut steps = Vec::new();
-            if let Ok(s) = Transaction::Install(vec![p.to_string()]).step("Install the microcode") {
+            if let Ok(s) = Transaction::install(vec![p.to_string()]).step("Install the microcode") {
                 steps.push(s);
             }
 
@@ -817,7 +817,7 @@ fn check_firmware(f: &Facts) -> Finding {
     if any {
         return ok(id, "linux-firmware installed");
     }
-    let step = Transaction::Install(vec!["linux-firmware".into()]).step("Install linux-firmware");
+    let step = Transaction::install(vec!["linux-firmware".into()]).step("Install linux-firmware");
     let finding = bad(
         id,
         Severity::Warning,
@@ -895,7 +895,7 @@ fn check_graphics(f: &Facts) -> Finding {
         let mut steps = Vec::new();
 
         let modules = missing.iter().any(|p| p.starts_with("nvidia"));
-        if let Ok(s) = Transaction::Install(missing).step("Install the graphics packages") {
+        if let Ok(s) = Transaction::install(missing).step("Install the graphics packages") {
             steps.push(s);
             if modules {
                 steps.push(mkinitcpio_step());
@@ -1049,7 +1049,7 @@ fn check_audio(f: &Facts) -> Finding {
             "no audio devices are set up; sound does not work",
             "rot add wireplumber",
         );
-        return match Transaction::Install(vec!["wireplumber".into()]).step("Install WirePlumber") {
+        return match Transaction::install(vec!["wireplumber".into()]).step("Install WirePlumber") {
             Ok(s) => finding.with_fix("Install WirePlumber", vec![s]),
             Err(_) => finding,
         };
@@ -1096,7 +1096,7 @@ fn check_bluetooth(f: &Facts) -> Finding {
             "Bluetooth devices cannot be used",
             "rot group add bluetooth",
         );
-        return match Transaction::Install(vec!["bluez".into(), "bluez-utils".into()])
+        return match Transaction::install(vec!["bluez".into(), "bluez-utils".into()])
             .step("Install BlueZ")
         {
             Ok(s) => finding.with_fix(
