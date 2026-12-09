@@ -56,12 +56,8 @@ pub fn offer(op: ClipOp, paths: &[PathBuf]) -> ClipData {
 }
 
 /// What paste asks for, best first: the format that says cut or copy.
-pub fn paste_mimes() -> Vec<String> {
-    [GNOME, URI_LIST]
-        .into_iter()
-        .chain(TEXT_MIMES)
-        .map(str::to_string)
-        .collect()
+pub fn paste_mimes() -> Vec<&'static str> {
+    [GNOME, URI_LIST].into_iter().chain(TEXT_MIMES).collect()
 }
 
 fn to_paths(paths: &[PathBuf]) -> String {
@@ -146,7 +142,8 @@ mod tests {
         }
         // Reader preference: gnome first, then the URI list, then text.
         let offered: Vec<String> = mimes.iter().map(|m| m.to_string()).collect();
-        assert_eq!(rot_ui::pick_mime(&paste_mimes(), &offered), Some(GNOME));
+        let wanted: Vec<String> = paste_mimes().iter().map(|m| m.to_string()).collect();
+        assert_eq!(rot_ui::pick_mime(&wanted, &offered), Some(GNOME));
     }
 
     #[test]

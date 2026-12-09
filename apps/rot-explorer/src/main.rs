@@ -9,7 +9,6 @@ mod app;
 mod clipboard;
 mod config;
 mod dialogs;
-mod fmt;
 use rot_desktop::mime;
 mod model;
 mod ops;
@@ -17,7 +16,6 @@ mod places;
 mod props;
 mod trash;
 mod watch;
-mod widgets;
 
 use anyhow::Result;
 use rot_ui::{Ui, WindowSpec};
@@ -31,10 +29,12 @@ Browse, open, copy, move, trash and delete files.
   trash:          Open the Trash.
   -h, --help      Show this help.
 
-Keys: Ctrl+L location, Ctrl+H hidden files, Ctrl+C/X/V copy/cut/paste,
-F2 rename, Delete to Trash, Shift+Delete delete, Ctrl+Shift+N new folder,
-F5 refresh, Alt+Left/Right/Up history and parent, Ctrl+Q quit
-(rebindable in explorer.toml).";
+Keys: Ctrl+L location, Ctrl+F filter by name, Ctrl+H hidden files,
+Ctrl+1/2 details or icon view, Ctrl+C/X/V copy/cut/paste, F2 rename,
+Delete to Trash, Shift+Delete delete, Ctrl+Shift+N new folder, F5 refresh,
+Alt+Left/Right/Up history and parent, F1 help, Ctrl+Q quit.
+Every key is rebindable in the [keys] table of ~/.config/rot/explorer.toml
+and applies while Explorer runs.";
 
 fn main() {
     let mut start = None;
@@ -60,6 +60,7 @@ fn main() {
 fn run(start: Option<std::ffi::OsString>) -> Result<()> {
     let cfg = config::load()?;
     let tokens = rot_ui::theme::load_tokens_or_builtin();
+    rot_ui::set_icon_resolver(|name, px| rot_desktop::icons::lookup(name, px, 1));
     let mut ui = Ui::new(&tokens);
     let app = app::Explorer::build(&mut ui, cfg, start.as_deref());
     rot_ui::check_display()?;

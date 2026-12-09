@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::time::{Duration, Instant};
 
-use crate::fmt;
+use rot_core::fmt;
 use crate::trash::{self, TrashDir};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -759,7 +759,7 @@ impl<'a> Engine<'a> {
         } else {
             std::env::current_dir().unwrap_or_default().join(p)
         };
-        let now = fmt::iso_local(now_secs());
+        let now = fmt::iso_local(fmt::now());
         let (dir, direct) = match trash::trash_for(&abs, home, uid) {
             Ok(d) => (d, true),
             Err(_) => match trash::ensure(home) {
@@ -869,12 +869,6 @@ pub struct Restore {
     pub stored: PathBuf,
     pub info: PathBuf,
     pub original: PathBuf,
-}
-
-pub fn now_secs() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64)
 }
 
 /// Folder size, item counts and the time it took, for the Properties

@@ -4,7 +4,7 @@ use std::ffi::CStr;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-use crate::fmt;
+use rot_core::fmt;
 use crate::mime::MimeDb;
 use crate::ops::Totals;
 
@@ -72,7 +72,7 @@ fn size_line(bytes: u64) -> String {
     if bytes < 1024 {
         format!("{bytes} bytes")
     } else {
-        format!("{} ({bytes} bytes)", fmt::size(bytes))
+        format!("{} ({bytes} bytes)", fmt::bytes(bytes))
     }
 }
 
@@ -114,8 +114,8 @@ pub fn rows(path: &Path, db: &MimeDb, totals: Option<&Totals>) -> Vec<(String, S
     } else {
         r.push(("Size".into(), size_line(m.len())));
     }
-    r.push(("Modified".into(), fmt::stamp(m.mtime())));
-    r.push(("Accessed".into(), fmt::stamp(m.atime())));
+    r.push(("Modified".into(), fmt::datetime(m.mtime())));
+    r.push(("Accessed".into(), fmt::datetime(m.atime())));
     let mode = m.permissions().mode();
     r.push((
         "Permissions".into(),

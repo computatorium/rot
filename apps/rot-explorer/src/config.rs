@@ -1,6 +1,7 @@
 //! `explorer.toml` (see `data/explorer.toml` for the documented defaults).
 
 use anyhow::{Result, bail};
+use rot_ui::{KeyDef, KeyMap};
 use serde::Deserialize;
 
 pub const COMPONENT: rot_core::config::Component<'static> = rot_core::config::Component {
@@ -19,11 +20,15 @@ pub const COMPONENT: rot_core::config::Component<'static> = rot_core::config::Co
     ],
 };
 
+/// The file name the configuration watch reports.
+pub const FILE: &str = "explorer.toml";
+
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Config {
     pub explorer: Explorer,
-    pub keys: Keys,
+    /// Command → chord; the standard commands plus [`KEYS`].
+    pub keys: KeyMap,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -34,6 +39,8 @@ pub struct Explorer {
     pub sort_desc: bool,
     pub folders_first: bool,
     pub single_click: bool,
+    /// `list` (details table) or `icons` (icon grid).
+    pub view: String,
 }
 
 impl Default for Explorer {
@@ -44,60 +51,33 @@ impl Default for Explorer {
             sort_desc: false,
             folders_first: true,
             single_click: false,
+            view: "list".into(),
         }
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields, default)]
-pub struct Keys {
-    pub quit: String,
-    pub back: String,
-    pub forward: String,
-    pub up: String,
-    pub home: String,
-    pub location: String,
-    pub hidden: String,
-    pub refresh: String,
-    pub copy: String,
-    pub cut: String,
-    pub paste: String,
-    pub rename: String,
-    pub new_folder: String,
-    pub trash: String,
-    pub delete: String,
-    pub properties: String,
-    pub terminal: String,
-    pub bookmark: String,
-}
-
-impl Default for Keys {
-    fn default() -> Self {
-        let s = |x: &str| x.to_string();
-        Keys {
-            quit: s("Ctrl+Q"),
-            back: s("Alt+Left"),
-            forward: s("Alt+Right"),
-            up: s("Alt+Up"),
-            home: s("Alt+Home"),
-            location: s("Ctrl+L"),
-            hidden: s("Ctrl+H"),
-            refresh: s("F5"),
-            copy: s("Ctrl+C"),
-            cut: s("Ctrl+X"),
-            paste: s("Ctrl+V"),
-            rename: s("F2"),
-            new_folder: s("Ctrl+Shift+N"),
-            trash: s("Delete"),
-            delete: s("Shift+Delete"),
-            properties: s("Alt+Return"),
-            terminal: s("F4"),
-            bookmark: s("Ctrl+D"),
-        }
-    }
-}
+/// Explorer's own commands next to the standard ones. The commands that
+/// act on the selection are focus-scoped so a text field keeps its own
+/// Delete.
+pub const KEYS: &[KeyDef] = &[
+    KeyDef::global("back", "Alt+Left"),
+    KeyDef::global("forward", "Alt+Right"),
+    KeyDef::global("up", "Alt+Up"),
+    KeyDef::global("home", "Alt+Home"),
+    KeyDef::global("location", "Ctrl+L"),
+    KeyDef::global("hidden", "Ctrl+H"),
+    KeyDef::global("new_folder", "Ctrl+Shift+N"),
+    KeyDef::global("properties", "Alt+Return"),
+    KeyDef::global("terminal", "F4"),
+    KeyDef::global("bookmark", "Ctrl+D"),
+    KeyDef::global("view.list", "Ctrl+1"),
+    KeyDef::global("view.icons", "Ctrl+2"),
+    KeyDef::focused("trash", "Delete"),
+    KeyDef::focused("delete", "Shift+Delete"),
+];
 
 pub const SORTS: [&str; 4] = ["name", "size", "modified", "type"];
+pub const VIEWS: [&str; 2] = ["list", "icons"];
 
 impl Config {
     pub fn validate(&self) -> Result<()> {
@@ -109,7 +89,19 @@ impl Config {
                 SORTS.join(", ")
             );
         }
+        if !VIEWS.contains(&e.view.as_str()) {
+            bail!(
+                "explorer.view: {:?} is not one of {}",
+                e.view,
+                VIEWS.join(", ")
+            );
+        }
         Ok(())
+    }
+
+    /// The icon grid is the configured view.
+    pub fn icons(&self) -> bool {
+        self.explorer.view == "icons"
     }
 
     /// Index of the configured sort column (Name, Size, Modified, Type).
@@ -134,7 +126,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn shipped_defaults_equal_compiled_defaults() {
+    fn shipped_defaults_equal_compiled_defaults_and_bind_cleanly() {
         let c: Config = rot_core::config::component_from_layers(
             &COMPONENT,
             &[(None, include_str!("../data/explorer.toml"))],
@@ -142,6 +134,8 @@ mod tests {
         .unwrap();
         assert_eq!(c, Config::default());
         c.validate().unwrap();
+        let (_, errors) = c.keys.bindings(KEYS);
+        assert!(errors.is_empty(), "{errors:?}");
     }
 
     #[test]
@@ -151,12 +145,14 @@ mod tests {
             &[(None, "[explorer]\nhidden = true\n")],
         );
         assert!(r.is_err());
-        let c: Config = rot_core::config::component_from_layers(
-            &COMPONENT,
-            &[(None, "[explorer]\nsort = \"colour\"\n")],
-        )
-        .unwrap();
-        assert!(c.validate().is_err());
+        for bad in ["sort = \"colour\"", "view = \"tree\""] {
+            let c: Config = rot_core::config::component_from_layers(
+                &COMPONENT,
+                &[(None, &format!("[explorer]\n{bad}\n"))],
+            )
+            .unwrap();
+            assert!(c.validate().is_err(), "{bad}");
+        }
     }
 
     #[test]
@@ -167,5 +163,18 @@ mod tests {
         )
         .unwrap();
         assert_eq!(c, Config::default());
+    }
+
+    #[test]
+    fn rebinding_keeps_old_key_names_working() {
+        let c: Config = rot_core::config::component_from_layers(
+            &COMPONENT,
+            &[(None, "[keys]\nhidden = \"Ctrl+Shift+H\"\nrename = \"\"\n")],
+        )
+        .unwrap();
+        let (b, errors) = c.keys.bindings(KEYS);
+        assert!(errors.is_empty());
+        assert!(b.iter().any(|(n, k, _)| n == "hidden" && k == "Ctrl+Shift+H"));
+        assert!(!b.iter().any(|(n, _, _)| n == "rename"));
     }
 }

@@ -4,12 +4,12 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use rot_ui::{
-    Align, ButtonRole, DialogBody, DialogButton, DialogId, DialogSpec, Id, Label, Layout, Space, Ui,
+    Align, ButtonRole, DialogBody, DialogButton, DialogId, DialogSpec, Id, Label, Layout, Space,
+    Tone, Ui,
 };
 
-use crate::fmt;
+use rot_core::fmt;
 use crate::ops::{Conflict, Resolution, Side};
-use crate::widgets::{Mirror, Text};
 
 pub const CANCEL: u32 = 0;
 pub const OK: u32 = 1;
@@ -38,14 +38,14 @@ fn describe(s: &Side) -> String {
         format!(
             "{} (folder), modified {}",
             s.path.display(),
-            fmt::stamp(s.mtime)
+            fmt::datetime(s.mtime)
         )
     } else {
         format!(
             "{} ({}), modified {}",
             s.path.display(),
-            fmt::size(s.size),
-            fmt::stamp(s.mtime)
+            fmt::bytes(s.size),
+            fmt::datetime(s.mtime)
         )
     }
 }
@@ -61,81 +61,63 @@ pub fn conflict(c: &Conflict) -> DialogSpec {
         .path
         .parent()
         .map_or_else(String::new, |p| p.display().to_string());
-    let lines = [
+    let text = [
         format!("\"{name}\" already exists in {place}."),
         format!("Existing: {}", describe(&c.existing)),
         format!("Incoming: {}", describe(&c.incoming)),
         "Replace deletes the existing item; Keep both gives the new one another name.".to_string(),
-    ];
-    DialogSpec::new(
-        "Name conflict",
-        DialogBody::Custom(Box::new(move |ui, body| {
-            for l in lines {
-                ui.add(body, Label::new(l).wrap(), Layout::default());
-            }
-        })),
-    )
-    .width(680.0)
-    .button(DialogButton::new(
-        CANCEL,
-        "Cancel operation",
-        ButtonRole::Cancel,
-    ))
-    .button(DialogButton::new(REPLACE, "Replace", ButtonRole::Secondary))
-    .button(DialogButton::new(
-        REPLACE_ALL,
-        "Replace all",
-        ButtonRole::Secondary,
-    ))
-    .button(DialogButton::new(SKIP, "Skip", ButtonRole::Secondary))
-    .button(DialogButton::new(
-        SKIP_ALL,
-        "Skip all",
-        ButtonRole::Secondary,
-    ))
-    .button(DialogButton::new(
-        KEEP_BOTH,
-        "Keep both",
-        ButtonRole::Primary,
-    ))
+    ]
+    .join("\n");
+    DialogSpec::new("Name conflict", DialogBody::Text(text))
+        .width(680.0)
+        .button(DialogButton::new(
+            CANCEL,
+            "Cancel operation",
+            ButtonRole::Cancel,
+        ))
+        .button(DialogButton::new(REPLACE, "Replace", ButtonRole::Secondary))
+        .button(DialogButton::new(
+            REPLACE_ALL,
+            "Replace all",
+            ButtonRole::Secondary,
+        ))
+        .button(DialogButton::new(SKIP, "Skip", ButtonRole::Secondary))
+        .button(DialogButton::new(
+            SKIP_ALL,
+            "Skip all",
+            ButtonRole::Secondary,
+        ))
+        .button(DialogButton::new(
+            KEEP_BOTH,
+            "Keep both",
+            ButtonRole::Primary,
+        ))
 }
 
-/// A one-line text question (rename, new folder).
-pub fn ask_text(
+/// The key of the name field in [`ask_name`] dialogs.
+pub const NAME: &str = "name";
+
+/// A one-line name question (rename, new folder): the typed name comes back
+/// as `DialogResult::text(NAME)`. `select` is the part of `initial` that
+/// starts selected (a file name without its extension).
+pub fn ask_name(
     title: &str,
     prompt: String,
     initial: &str,
-    shared: Text,
+    select: std::ops::Range<usize>,
     action: &str,
 ) -> DialogSpec {
-    if let Ok(mut s) = shared.lock() {
-        *s = initial.to_string();
-    }
-    let initial = initial.to_string();
-    DialogSpec::new(
-        title,
-        DialogBody::Custom(Box::new(move |ui, body| {
-            ui.add(body, Label::new(prompt).wrap(), Layout::default());
-            let f = ui.add(body, Mirror::new(shared, &initial), Layout::default());
-            ui.set_focus(Some(f.id()));
-        })),
-    )
-    .button(DialogButton::new(CANCEL, "Cancel", ButtonRole::Cancel))
-    .button(DialogButton::new(OK, action, ButtonRole::Primary))
+    DialogSpec::new(title, DialogBody::Text(prompt))
+        .text_field_selected(NAME, "Name", initial, select)
+        .button(DialogButton::new(CANCEL, "Cancel", ButtonRole::Cancel))
+        .button(DialogButton::new(OK, action, ButtonRole::Primary))
 }
 
 /// Plain information with a Close button.
-pub fn notice(title: &str, lines: Vec<String>) -> DialogSpec {
-    DialogSpec::new(
-        title,
-        DialogBody::Custom(Box::new(move |ui, body| {
-            for l in lines {
-                ui.add(body, Label::new(l).wrap(), Layout::default());
-            }
-        })),
-    )
-    .width(560.0)
-    .button(DialogButton::new(OK, "Close", ButtonRole::Primary))
+pub fn notice(title: &str, lines: &[String]) -> DialogSpec {
+    DialogSpec::new(title, DialogBody::Text(lines.join("\n")))
+        .width(560.0)
+        .button(DialogButton::new(OK, "Close", ButtonRole::Primary))
 }
 
 /// The value labels of a Properties dialog, filled when its body is built.
@@ -153,8 +135,8 @@ pub fn properties(title: &str, rows: Vec<(String, String)>, values: &Values) -> 
                 Layout::grid(2).gap(Space::Sm).align(Align::Start),
             );
             for (k, v) in rows {
-                ui.add(grid, Label::new(k).muted(), Layout::default());
-                let l = ui.add(grid, Label::new(v).wrap(), Layout::default().max_w(420.0));
+                ui.add(grid, Label::new(k).tone(Tone::Muted), Layout::default());
+                let l = ui.add(grid, Label::new(v).wrap(true), Layout::default().max_w(420.0));
                 values.borrow_mut().push(l);
             }
         })),

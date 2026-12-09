@@ -1,13 +1,17 @@
-//! The window: menu bar, toolbar with breadcrumbs, sidebar, the folder as a
-//! table, status line. Listing, live updates and file operations run on
-//! worker threads and reach the UI as messages (`Msg`) through the Waker.
+//! The window: standard menu bar, toolbar with breadcrumbs and a name
+//! filter, places sidebar, the folder as a details table or an icon grid
+//! over one shared model, and a status bar. Listing, live updates and file
+//! operations run on worker jobs and reach the UI as messages (`Msg`)
+//! through the Waker.
 //!
-//! ROT-GAP(explorer-views): icon and grid views and thumbnails (need rot-ui's
-//! icon grid and image loading); the folder is shown as a details table.
+//! ROT-GAP(explorer-views): thumbnails of images and documents (icons come
+//! from the theme by file type; rot-ui has image loading but no thumbnail
+//! cache).
 //! ROT-GAP(explorer-archives): browsing and extracting/creating archives.
 //! ROT-GAP(explorer-storage): disk usage view and partitions (rot-storage).
 //! ROT-GAP(explorer-panes): tabs and split or dual pane (rot-ui containers).
-//! ROT-GAP(explorer-search): search in the folder tree and by content.
+//! ROT-GAP(explorer-search): search in the folder tree and by content (the
+//! name filter narrows the folder shown).
 //! ROT-GAP(explorer-mounting): mounting, unmounting and ejecting unmounted
 //! devices (udisks2); only mounted filesystems are listed.
 //! ROT-GAP(ui-dnd): dragging items to folders or other windows.
@@ -18,20 +22,21 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
+use rot_core::fmt;
 use rot_desktop::Entry as AppEntry;
 use rot_ui::{
-    Align, App, Button, Cell, Column, Container, DialogId, Event, Id, Label, Layout, List, ListRow,
-    MESSAGE_CONFIRM, Menu, MenuBar, MenuItem, Message, MessageDialog, Rgba, Scope, Separator,
-    SortDir, Space, Table, TableModel, TextInput, Ui, Waker,
+    Align, App, Breadcrumbs, Cell, Column, Container, DialogId, DialogResult, Event, IconGrid,
+    Id, Key, KeyPress, Layout, List, ListRow, MESSAGE_CONFIRM, Menu, MenuBar, MenuItem, MenuSpec,
+    Message, MessageDialog, ProgressState, SearchField, Separator, SortDir, Space, StatusBar,
+    Table, TableModel, TextInput, Tone, ToolItem, Toolbar, Ui, Waker,
 };
 
 use crate::clipboard::{self, ClipOp};
-use crate::config::Config;
+use crate::config::{self, Config};
 use crate::dialogs;
-use crate::fmt;
 use crate::mime::MimeDb;
 use crate::model::{Item, Rows, SortSpec, key_of, valid_name};
 use crate::ops::{Answer, Conflict, Engine, Outcome, Progress, Resolution, Restore, Totals};
@@ -39,7 +44,6 @@ use crate::places::{self, Bookmark, Mount};
 use crate::props;
 use crate::trash::{self, TrashDir};
 use crate::watch::{self, Watcher};
-use crate::widgets::{Host, HostState, Job, Shared, Text};
 
 // ── locations ───────────────────────────────────────────────────────────
 
@@ -123,59 +127,69 @@ pub fn normalize(p: &Path) -> PathBuf {
     }
 }
 
-/// Breadcrumb buttons for `p`: at most `max`, the leading ones folded into
-/// one "…" that goes to the first hidden folder's parent.
-pub fn crumbs(p: &Path, max: usize) -> Vec<(String, PathBuf)> {
-    let mut all: Vec<(String, PathBuf)> = vec![("/".into(), PathBuf::from("/"))];
+/// The breadcrumb segments of `p`: "/" and each folder, with the path each
+/// one leads to.
+fn crumbs(p: &Path) -> (Vec<String>, Vec<PathBuf>) {
+    let mut labels = vec!["/".to_string()];
     let mut acc = PathBuf::from("/");
+    let mut paths = vec![acc.clone()];
     for c in p.components() {
         if let std::path::Component::Normal(n) = c {
             acc.push(n);
-            all.push((n.to_string_lossy().into_owned(), acc.clone()));
+            labels.push(n.to_string_lossy().into_owned());
+            paths.push(acc.clone());
         }
     }
-    if all.len() > max && max >= 2 {
-        let cut = all.len() - (max - 1);
-        let target = all[cut - 1].1.clone();
-        let mut v = vec![("…".to_string(), target)];
-        v.extend(all.split_off(cut));
-        return v;
-    }
-    all
+    (labels, paths)
 }
 
-// ── the table's data ────────────────────────────────────────────────────
+/// The sidebar icon of a well-known folder.
+fn place_icon(label: &str) -> &'static str {
+    match label {
+        "Desktop" => "user-desktop",
+        "Documents" => "folder-documents",
+        "Downloads" => "folder-download",
+        "Music" => "folder-music",
+        "Pictures" => "folder-pictures",
+        "Videos" => "folder-videos",
+        _ => "folder",
+    }
+}
 
+// ── the folder's data, shared by both views ─────────────────────────────
+
+/// What the details table and the icon grid show: the one `Rows`.
+#[derive(Clone)]
 pub struct DirModel {
-    rows: Rows,
-    muted: Rgba,
-    urgent: Rgba,
+    rows: Rc<RefCell<Rows>>,
 }
 
 impl TableModel for DirModel {
     fn len(&self) -> usize {
-        self.rows.len()
+        self.rows.borrow().len()
     }
     fn key(&self, row: usize) -> u64 {
-        self.rows.get(row).map_or(0, Item::key)
+        self.rows.borrow().get(row).map_or(0, Item::key)
     }
     fn row_of_key(&self, key: u64) -> Option<usize> {
-        self.rows.row_of(key)
+        self.rows.borrow().row_of(key)
+    }
+    fn icon(&self, row: usize) -> Option<String> {
+        let rows = self.rows.borrow();
+        rows.get(row).and_then(|it| rows.icon(it))
     }
     fn cell(&self, row: usize, column: usize) -> Cell {
-        let Some(it) = self.rows.get(row) else {
+        let rows = self.rows.borrow();
+        let Some(it) = rows.get(row) else {
             return Cell::text("");
         };
         let c = match column {
-            0 => {
-                let c = Cell::text(format!("{}{}", it.name, it.marker()));
-                if it.is_dir { c.bold() } else { c }
-            }
+            0 => Cell::text(it.name.clone()).bold(it.is_dir),
             1 => {
                 if it.is_dir {
                     Cell::text("")
                 } else {
-                    Cell::number(fmt::size(it.size))
+                    Cell::number(fmt::bytes(it.size))
                 }
             }
             2 => match &it.trashed {
@@ -186,7 +200,7 @@ impl TableModel for DirModel {
                         .take(16)
                         .collect::<String>(),
                 ),
-                None => Cell::text(fmt::stamp(it.mtime)),
+                None => Cell::text(fmt::datetime(it.mtime)),
             },
             _ => match &it.trashed {
                 Some(t) => Cell::text(
@@ -194,13 +208,13 @@ impl TableModel for DirModel {
                         .parent()
                         .map_or_else(String::new, |p| p.display().to_string()),
                 ),
-                None => Cell::text(&*it.kind),
+                None => Cell::text(it.type_text()),
             },
         };
         if it.broken {
-            c.fg(self.urgent)
+            c.tone(Tone::Urgent)
         } else if it.hidden() {
-            c.fg(self.muted)
+            c.muted()
         } else {
             c
         }
@@ -208,18 +222,30 @@ impl TableModel for DirModel {
 }
 
 type DirTable = Table<DirModel>;
+type DirGrid = IconGrid<DirModel>;
 
 fn columns(trash: bool) -> Vec<Column> {
     vec![
-        Column::new("Name").width(340.0).sortable(),
-        Column::new("Size").width(90.0).numeric().sortable(),
+        Column::new("Name")
+            .width(340.0)
+            .sortable(true)
+            .editable(!trash, true),
+        Column::new("Size").width(90.0).numeric(true).sortable(true),
         Column::new(if trash { "Deleted" } else { "Modified" })
             .width(140.0)
-            .sortable(),
+            .sortable(true),
         Column::new(if trash { "Original location" } else { "Type" })
             .width(280.0)
-            .sortable(),
+            .sortable(true),
     ]
+}
+
+fn sort_dir(sort: SortSpec) -> SortDir {
+    if sort.desc {
+        SortDir::Desc
+    } else {
+        SortDir::Asc
+    }
 }
 
 // ── messages from workers ───────────────────────────────────────────────
@@ -264,7 +290,8 @@ enum Msg {
         token: u64,
         rows: Vec<(String, String)>,
     },
-    Note(String),
+    /// Opening files finished; what went wrong, if anything.
+    Opened(Vec<String>),
 }
 
 /// What a worker does with files.
@@ -300,27 +327,24 @@ struct Running {
     reply: mpsc::Sender<Answer>,
 }
 
-enum Pending {
-    Conflict {
-        op: u64,
-    },
-    Rename {
-        from: PathBuf,
-        text: Text,
-    },
-    NewFolder {
-        dir: PathBuf,
-        text: Text,
-    },
+/// What an open dialog is about (its tag; see `Ui::open_dialog_tagged`).
+enum Tag {
+    Conflict { op: u64 },
+    Rename { from: PathBuf },
+    NewFolder { dir: PathBuf },
     Delete(Vec<PathBuf>),
     EmptyTrash,
     Quit,
-    Props {
-        token: u64,
-        cancel: Arc<AtomicBool>,
-        values: dialogs::Values,
-    },
+    Props,
     Info,
+}
+
+/// The Properties dialog being filled by a worker.
+struct PropsOpen {
+    dialog: DialogId,
+    token: u64,
+    cancel: Arc<AtomicBool>,
+    values: dialogs::Values,
 }
 
 struct Place {
@@ -366,32 +390,31 @@ fn space_of(dir: &Path) -> Option<(u64, u64)> {
     }
 }
 
-/// Send a message when the mount table changes (poll on mountinfo
-/// signals changes with POLLERR | POLLPRI).
-fn watch_mounts(waker: Waker) {
-    std::thread::spawn(move || {
-        use std::os::fd::AsRawFd;
-        let Ok(f) = std::fs::File::open("/proc/self/mountinfo") else {
-            return;
+/// Block until the mount table changes (poll on mountinfo signals changes
+/// with POLLERR | POLLPRI), tell the UI each time, and end when the loop
+/// does.
+fn watch_mounts(waker: &Waker) -> Msg {
+    use std::os::fd::AsRawFd;
+    let Ok(f) = std::fs::File::open("/proc/self/mountinfo") else {
+        return Msg::Mounts;
+    };
+    loop {
+        let mut p = libc::pollfd {
+            fd: f.as_raw_fd(),
+            events: libc::POLLPRI,
+            revents: 0,
         };
-        loop {
-            let mut p = libc::pollfd {
-                fd: f.as_raw_fd(),
-                events: libc::POLLPRI,
-                revents: 0,
-            };
-            // SAFETY: one valid pollfd.
-            let r = unsafe { libc::poll(&mut p, 1, -1) };
-            if r < 0 && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
-                return;
-            }
-            if r > 0 && !waker.send(Msg::Mounts) {
-                return;
-            }
-            // Debounce a burst of mount events.
-            std::thread::sleep(Duration::from_millis(300));
+        // SAFETY: one valid pollfd.
+        let r = unsafe { libc::poll(&mut p, 1, -1) };
+        if r < 0 && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+            return Msg::Mounts;
         }
-    });
+        if r > 0 && !waker.send(Msg::Mounts) {
+            return Msg::Mounts;
+        }
+        // Debounce a burst of mount events.
+        std::thread::sleep(Duration::from_millis(300));
+    }
 }
 
 const SHORT_LIST: usize = 8;
@@ -403,24 +426,22 @@ pub struct Explorer {
     waker: Option<Waker>,
     // widgets
     menu: Id<MenuBar>,
-    back: Id<Button>,
-    fwd: Id<Button>,
-    up: Id<Button>,
-    loc_holder: Id<Container>,
-    crumb_btns: Vec<(Id<Button>, PathBuf)>,
-    loc_edit: Option<Id<TextInput>>,
+    tools: Id<Toolbar>,
+    crumbs: Id<Breadcrumbs>,
+    crumb_paths: Vec<PathBuf>,
+    loc_edit: Id<TextInput>,
+    editing_loc: bool,
+    search: Id<SearchField>,
     sidebar: Id<List>,
     places: Vec<Place>,
-    table_holder: Id<Container>,
+    view_holder: Id<Container>,
     table: Id<DirTable>,
+    grid: Id<DirGrid>,
+    icons_view: bool,
     table_trash: bool,
-    status: Id<Label>,
-    ops_holder: Id<Container>,
-    op_label: Option<Id<Label>>,
-    cancel_btn: Option<Id<Button>>,
-    space: Id<Label>,
-    host: Id<Host>,
-    hs: Shared,
+    status: Id<StatusBar>,
+    // the folder shown
+    rows: Rc<RefCell<Rows>>,
     // navigation
     loc: Loc,
     history: Vec<Loc>,
@@ -436,8 +457,6 @@ pub struct Explorer {
     restore_keys: Vec<u64>,
     restore_scroll: f64,
     select_after: Vec<PathBuf>,
-    // state shown
-    note: Option<String>,
     space_text: String,
     // clipboard and open
     paste_into: Option<PathBuf>,
@@ -451,7 +470,10 @@ pub struct Explorer {
     /// operation has removed its unfinished files.
     quitting: bool,
     next_id: u64,
-    dialogs: Vec<(DialogId, Pending)>,
+    // dialogs the app has to find again
+    conflict_dialog: Option<(DialogId, u64)>,
+    quit_dialog: Option<DialogId>,
+    props: Option<PropsOpen>,
 }
 
 impl Explorer {
@@ -461,7 +483,6 @@ impl Explorer {
     }
 
     fn build_in(ui: &mut Ui, cfg: Config, start: Option<&OsStr>, env: Env, db: MimeDb) -> Explorer {
-        let colors = ui.theme().tokens.colors.clone();
         let cwd = std::env::current_dir().unwrap_or_else(|_| env.home.clone());
         let mut select_after = Vec::new();
         let located = start.and_then(|s| match s.to_str() {
@@ -486,6 +507,9 @@ impl Explorer {
             folders_first: cfg.explorer.folders_first,
         };
         let show_hidden = cfg.explorer.show_hidden;
+        let icons_view = cfg.icons();
+        let rows = Rc::new(RefCell::new(Rows::new(show_hidden, "")));
+        let model = DirModel { rows: rows.clone() };
         let root = ui.root();
         ui.set_layout(root, Layout::column().align(Align::Stretch));
 
@@ -496,51 +520,43 @@ impl Explorer {
             .collect();
         let menu = ui.add(
             root,
-            MenuBar::new(vec![
-                (
-                    "&File".into(),
-                    Menu::new(vec![
-                        MenuItem::new("New &Folder", "new_folder"),
-                        MenuItem::new("&Open", "open"),
-                        MenuItem::new("Open &Terminal Here", "terminal"),
-                        MenuItem::separator(),
-                        MenuItem::new("&Properties", "properties"),
-                        MenuItem::separator(),
-                        MenuItem::new("&Quit", "quit"),
-                    ]),
-                ),
-                (
-                    "&Edit".into(),
-                    Menu::new(vec![
-                        MenuItem::new("Cu&t", "cut"),
-                        MenuItem::new("&Copy", "copy"),
-                        MenuItem::new("&Paste", "paste"),
-                        MenuItem::separator(),
-                        MenuItem::new("&Rename…", "rename"),
-                        MenuItem::new("Move to &Trash", "trash"),
-                        MenuItem::new("&Delete Permanently…", "delete"),
-                        MenuItem::new("Res&tore from Trash", "restore"),
-                        MenuItem::new("&Empty Trash…", "empty_trash"),
-                        MenuItem::separator(),
-                        MenuItem::new("Select &All", "select_all"),
-                    ]),
-                ),
-                (
-                    "&View".into(),
-                    Menu::new(vec![
-                        MenuItem::new("Show &hidden files", "hidden").checkable(show_hidden),
-                        MenuItem::new("&Folders first", "folders_first")
-                            .checkable(sort.folders_first),
-                        MenuItem::submenu("&Sort by", Menu::new(sort_items)),
-                        MenuItem::new("&Ascending", "sort.asc").radio(2, !sort.desc),
-                        MenuItem::new("&Descending", "sort.desc").radio(2, sort.desc),
-                        MenuItem::separator(),
-                        MenuItem::new("&Refresh", "refresh"),
-                    ]),
-                ),
-                (
+            rot_ui::standard_menu_bar(MenuSpec {
+                file: vec![
+                    MenuItem::new("New &Folder", "new_folder"),
+                    MenuItem::new("&Open", "open"),
+                    MenuItem::new("Open &Terminal Here", "terminal"),
+                    MenuItem::separator(),
+                    MenuItem::new("&Properties", "properties"),
+                ],
+                edit: vec![
+                    MenuItem::new("Cu&t", "cut"),
+                    MenuItem::new("&Copy", "copy"),
+                    MenuItem::new("&Paste", "paste"),
+                    MenuItem::separator(),
+                    MenuItem::new("&Rename…", "rename"),
+                    MenuItem::new("Move to &Trash", "trash"),
+                    MenuItem::new("&Delete Permanently…", "delete"),
+                    MenuItem::new("Res&tore from Trash", "restore"),
+                    MenuItem::new("&Empty Trash…", "empty_trash"),
+                    MenuItem::separator(),
+                    MenuItem::new("Select &All", "select_all"),
+                    MenuItem::new("&Filter by name", "find"),
+                ],
+                view: vec![
+                    MenuItem::new("&Details", "view.list").radio(3, !icons_view),
+                    MenuItem::new("&Icons", "view.icons").radio(3, icons_view),
+                    MenuItem::separator(),
+                    MenuItem::new("Show &hidden files", "hidden").checkable(show_hidden),
+                    MenuItem::new("&Folders first", "folders_first").checkable(sort.folders_first),
+                    MenuItem::submenu("&Sort by", Menu::new(sort_items)),
+                    MenuItem::new("&Ascending", "sort.asc").radio(2, !sort.desc),
+                    MenuItem::new("&Descending", "sort.desc").radio(2, sort.desc),
+                    MenuItem::separator(),
+                    MenuItem::new("&Refresh", "refresh"),
+                ],
+                menus: vec![(
                     "&Go".into(),
-                    Menu::new(vec![
+                    vec![
                         MenuItem::new("&Back", "back"),
                         MenuItem::new("&Forward", "forward"),
                         MenuItem::new("&Up", "up"),
@@ -549,13 +565,11 @@ impl Explorer {
                         MenuItem::new("&Location…", "location"),
                         MenuItem::separator(),
                         MenuItem::new("Add or remove &bookmark", "bookmark"),
-                    ]),
-                ),
-                (
-                    "&Help".into(),
-                    Menu::new(vec![MenuItem::new("&About", "about")]),
-                ),
-            ]),
+                    ],
+                )],
+                no_preferences: true,
+                ..MenuSpec::default()
+            }),
             Layout::default(),
         );
 
@@ -567,13 +581,49 @@ impl Explorer {
                 .pad(Space::Sm)
                 .align(Align::Center),
         );
-        let back = ui.add(bar, Button::new("Back"), Layout::default());
-        let fwd = ui.add(bar, Button::new("Forward"), Layout::default());
-        let up = ui.add(bar, Button::new("Up"), Layout::default());
-        let loc_holder = ui.add(
+        let tools = ui.add(
             bar,
-            Container::new(),
-            Layout::row().gap(Space::Xs).align(Align::Center).grow(1.0),
+            Toolbar::new(vec![
+                ToolItem::new("back", "Back")
+                    .icon("go-previous")
+                    .tooltip("Back"),
+                ToolItem::new("forward", "Forward")
+                    .icon("go-next")
+                    .tooltip("Forward"),
+                ToolItem::new("up", "Up").icon("go-up").tooltip("Parent folder"),
+                ToolItem::new("home", "Home")
+                    .icon("go-home")
+                    .tooltip("Home folder"),
+                ToolItem::separator(),
+                ToolItem::new("new_folder", "New folder")
+                    .icon("folder-new")
+                    .tooltip("New folder"),
+                ToolItem::new("refresh", "Refresh")
+                    .icon("view-refresh")
+                    .tooltip("Refresh"),
+                ToolItem::separator(),
+                ToolItem::new("view.list", "Details")
+                    .icon("view-list-symbolic")
+                    .tooltip("Details view")
+                    .toggle(!icons_view),
+                ToolItem::new("view.icons", "Icons")
+                    .icon("view-grid-symbolic")
+                    .tooltip("Icon view")
+                    .toggle(icons_view),
+            ]),
+            Layout::default(),
+        );
+        let crumbs_w = ui.add(
+            bar,
+            Breadcrumbs::new(Vec::new()),
+            Layout::default().grow(1.0),
+        );
+        let loc_edit = ui.add(bar, TextInput::new(), Layout::default().grow(1.0));
+        ui.set_hidden(loc_edit.id(), true);
+        let search = ui.add(
+            bar,
+            SearchField::new().placeholder("Filter this folder"),
+            Layout::default().width(200.0),
         );
         ui.add(root, Separator::horizontal(), Layout::default());
 
@@ -592,82 +642,23 @@ impl Explorer {
         );
         let sidebar = ui.add(side, List::new(Vec::new()), Layout::default().grow(1.0));
         ui.add(body, Separator::vertical(), Layout::default());
-        let table_holder = ui.add(
+        let view_holder = ui.add(
             body,
             Container::new(),
             Layout::column().align(Align::Stretch).grow(1.0),
         );
         let table = ui.add(
-            table_holder,
-            Table::new(
-                columns(false),
-                DirModel {
-                    rows: Rows::new(show_hidden),
-                    muted: colors.muted,
-                    urgent: colors.urgent,
-                },
-            )
-            .multi(true)
-            .single_click(cfg.explorer.single_click)
-            .with_sort(
-                sort.column,
-                if sort.desc {
-                    SortDir::Desc
-                } else {
-                    SortDir::Asc
-                },
-            ),
+            view_holder,
+            Self::new_table(&cfg, model.clone(), sort, false),
             Layout::default().grow(1.0),
         );
-        ui.add(root, Separator::horizontal(), Layout::default());
-        let sbar = ui.add(
-            root,
-            Container::new(),
-            Layout::row()
-                .gap(Space::Md)
-                .pad(Space::Sm)
-                .align(Align::Center),
+        let grid = ui.add(
+            view_holder,
+            IconGrid::new(model),
+            Layout::default().grow(1.0),
         );
-        let status = ui.add(sbar, Label::new("Loading…"), Layout::default().grow(1.0));
-        let ops_holder = ui.add(
-            sbar,
-            Container::new(),
-            Layout::row().gap(Space::Sm).align(Align::Center),
-        );
-        let space = ui.add(sbar, Label::new("").muted(), Layout::default());
-        let hs: Shared = Rc::new(RefCell::new(HostState::default()));
-        let host = ui.add(
-            root,
-            Host(hs.clone()),
-            Layout::default().width(0.0).height(0.0),
-        );
-
-        let k = &cfg.keys;
-        for (cmd, chord, scope) in [
-            ("quit", &k.quit, Scope::Global),
-            ("back", &k.back, Scope::Global),
-            ("forward", &k.forward, Scope::Global),
-            ("up", &k.up, Scope::Global),
-            ("home", &k.home, Scope::Global),
-            ("location", &k.location, Scope::Global),
-            ("hidden", &k.hidden, Scope::Global),
-            ("refresh", &k.refresh, Scope::Global),
-            ("new_folder", &k.new_folder, Scope::Global),
-            ("properties", &k.properties, Scope::Global),
-            ("terminal", &k.terminal, Scope::Global),
-            ("bookmark", &k.bookmark, Scope::Global),
-            ("copy", &k.copy, Scope::Focused),
-            ("cut", &k.cut, Scope::Focused),
-            ("paste", &k.paste, Scope::Focused),
-            ("rename", &k.rename, Scope::Focused),
-            ("trash", &k.trash, Scope::Focused),
-            ("delete", &k.delete, Scope::Focused),
-        ] {
-            if let Err(e) = ui.bind_shortcut(cmd, chord, scope) {
-                eprintln!("rot-explorer: {e}");
-            }
-        }
-        ui.set_focus(Some(table.id()));
+        ui.set_hidden(if icons_view { table.id() } else { grid.id() }, true);
+        let status = ui.add(root, StatusBar::new(), Layout::default());
 
         let mut e = Explorer {
             cfg,
@@ -675,24 +666,21 @@ impl Explorer {
             db: Arc::new(db),
             waker: None,
             menu,
-            back,
-            fwd,
-            up,
-            loc_holder,
-            crumb_btns: Vec::new(),
-            loc_edit: None,
+            tools,
+            crumbs: crumbs_w,
+            crumb_paths: Vec::new(),
+            loc_edit,
+            editing_loc: false,
+            search,
             sidebar,
             places: Vec::new(),
-            table_holder,
+            view_holder,
             table,
+            grid,
+            icons_view,
             table_trash: false,
             status,
-            ops_holder,
-            op_label: None,
-            cancel_btn: None,
-            space,
-            host,
-            hs,
+            rows,
             history: vec![loc.clone()],
             loc,
             hpos: 0,
@@ -706,7 +694,6 @@ impl Explorer {
             restore_keys: Vec::new(),
             restore_scroll: 0.0,
             select_after,
-            note: None,
             space_text: String::new(),
             paste_into: None,
             apps: None,
@@ -716,18 +703,44 @@ impl Explorer {
             queue: VecDeque::new(),
             quitting: false,
             next_id: 0,
-            dialogs: Vec::new(),
+            conflict_dialog: None,
+            quit_dialog: None,
+            props: None,
         };
+        e.bind_keys(ui);
+        ui.set_focus(Some(e.view_id()));
         e.rebuild_places(ui);
         e.refresh_chrome(ui);
         e
     }
 
+    fn new_table(cfg: &Config, model: DirModel, sort: SortSpec, trash: bool) -> DirTable {
+        Table::new(columns(trash), model)
+            .multi(true)
+            .single_click(cfg.explorer.single_click)
+            .with_sort(sort.column, sort_dir(sort))
+    }
+
+    fn bind_keys(&mut self, ui: &mut Ui) {
+        let errors = rot_ui::bind_keys(ui, &self.cfg.keys, config::KEYS);
+        if !errors.is_empty() {
+            let msg = format!("{}: {}", config::FILE, errors.join("; "));
+            self.problem(ui, msg);
+        }
+    }
+
     // ── small helpers ───────────────────────────────────────────────────
 
+    /// A message in the status bar until the next one.
     fn say(&mut self, ui: &mut Ui, text: impl Into<String>) {
-        self.note = Some(text.into());
-        self.update_status(ui);
+        let t = text.into();
+        ui.update(self.status, |s| s.set_message(t, Tone::Normal));
+    }
+
+    /// A failure: shown in the status bar's urgent tone.
+    fn problem(&mut self, ui: &mut Ui, text: impl Into<String>) {
+        let t = text.into();
+        ui.update(self.status, |s| s.set_message(t, Tone::Urgent));
     }
 
     fn trash_dir(&self) -> TrashDir {
@@ -745,13 +758,64 @@ impl Explorer {
         self.loc == Loc::Trash
     }
 
-    fn selected(&self, ui: &Ui) -> Vec<Item> {
-        let Some(t) = ui.get(self.table) else {
-            return Vec::new();
+    /// The view that shows the folder now.
+    fn view_id(&self) -> rot_ui::WidgetId {
+        if self.icons_view {
+            self.grid.id()
+        } else {
+            self.table.id()
+        }
+    }
+
+    fn is_view(&self, w: rot_ui::WidgetId) -> bool {
+        w == self.table.id() || w == self.grid.id()
+    }
+
+    /// Run `job` on a worker thread; its message arrives through
+    /// `App::message`. False when no worker could be started.
+    fn spawn<F>(&mut self, ui: &mut Ui, name: &str, job: F) -> bool
+    where
+        F: FnOnce(Waker) -> Msg + Send + 'static,
+    {
+        let Some(w) = self.waker.clone() else {
+            return false;
         };
-        t.selected_keys()
+        let w2 = w.clone();
+        match w.spawn_job(name, move || job(w2)) {
+            Ok(()) => true,
+            Err(e) => {
+                self.problem(
+                    ui,
+                    format!("Cannot start the {name} worker: {e}. Close other programs and try again."),
+                );
+                false
+            }
+        }
+    }
+
+    fn selected_keys(&self, ui: &Ui) -> Vec<u64> {
+        if self.icons_view {
+            ui.get(self.grid).map(DirGrid::selected_keys)
+        } else {
+            ui.get(self.table).map(DirTable::selected_keys)
+        }
+        .unwrap_or_default()
+    }
+
+    fn select_keys(&self, ui: &mut Ui, keys: &[u64]) {
+        if let Some(t) = ui.get_mut(self.table) {
+            t.select_keys(keys);
+        }
+        if let Some(g) = ui.get_mut(self.grid) {
+            g.select_keys(keys);
+        }
+    }
+
+    fn selected(&self, ui: &Ui) -> Vec<Item> {
+        let rows = self.rows.borrow();
+        self.selected_keys(ui)
             .into_iter()
-            .filter_map(|k| t.model().rows.item_of(k).cloned())
+            .filter_map(|k| rows.item_of(k).cloned())
             .collect()
     }
 
@@ -759,81 +823,81 @@ impl Explorer {
         self.selected(ui).into_iter().map(|i| i.path).collect()
     }
 
+    /// Change the rows, then let both views reconcile selection and scroll.
+    fn edit_rows(&mut self, ui: &mut Ui, f: impl FnOnce(&mut Rows)) {
+        f(&mut self.rows.borrow_mut());
+        self.sync_views(ui);
+    }
+
+    fn sync_views(&self, ui: &mut Ui) {
+        if let Some(t) = ui.get_mut(self.table) {
+            t.update(|_| ());
+        }
+        if let Some(g) = ui.get_mut(self.grid) {
+            g.update(|_| ());
+        }
+    }
+
     // ── sidebar ─────────────────────────────────────────────────────────
 
     fn rebuild_places(&mut self, ui: &mut Ui) {
         let mut rows = Vec::new();
         let mut places = Vec::new();
-        let mut add = |label: String, detail: Option<String>, loc: Loc| {
-            let r = ListRow::new(label);
+        let mut add = |label: String, detail: Option<String>, icon: &str, loc: Loc| {
+            let r = ListRow::new(label).icon(icon);
             rows.push(match detail {
                 Some(d) => r.detail(d),
                 None => r,
             });
             places.push(Place { loc });
         };
-        add("Home".into(), None, Loc::Dir(self.env.home.clone()));
+        add("Home".into(), None, "user-home", Loc::Dir(self.env.home.clone()));
         for (label, p) in places::user_dirs(&self.env.home, &self.env.config_home) {
-            add(label.into(), None, Loc::Dir(p));
+            add(label.into(), None, place_icon(label), Loc::Dir(p));
         }
-        add("Trash".into(), None, Loc::Trash);
+        add("Trash".into(), None, "user-trash", Loc::Trash);
         let mounts: Vec<Mount> = places::read_mounts(&self.env.home);
         for m in mounts {
             let dev = m.source.rsplit('/').next().unwrap_or("").to_string();
-            add(m.label, Some(dev), Loc::Dir(m.mountpoint));
+            let icon = if m.removable {
+                "drive-removable-media"
+            } else {
+                "drive-harddisk"
+            };
+            add(m.label, Some(dev), icon, Loc::Dir(m.mountpoint));
         }
         let marks: Vec<Bookmark> = places::read_bookmarks(&self.env.config_home);
         for b in marks {
-            add(b.label, None, Loc::Dir(b.path));
+            add(b.label, None, "folder-bookmark", Loc::Dir(b.path));
         }
         self.places = places;
-        if let Some(l) = ui.get_mut(self.sidebar) {
-            l.set_rows(rows);
-        }
+        ui.update(self.sidebar, |l| l.set_rows(rows));
         self.sync_sidebar(ui);
     }
 
     fn sync_sidebar(&mut self, ui: &mut Ui) {
         let idx = self.places.iter().position(|p| p.loc == self.loc);
-        if let Some(l) = ui.get_mut(self.sidebar) {
-            l.select(idx);
-        }
+        ui.update(self.sidebar, |l| l.set_value(idx));
     }
 
-    // ── chrome: breadcrumbs, history buttons, menu state ────────────────
+    // ── chrome: breadcrumbs, toolbar and menu state ─────────────────────
 
     fn refresh_chrome(&mut self, ui: &mut Ui) {
-        self.loc_edit = None;
-        for c in ui.children(self.loc_holder).to_vec() {
-            ui.remove(c);
-        }
-        self.crumb_btns.clear();
-        match self.loc.clone() {
-            Loc::Trash => {
-                ui.add(self.loc_holder, Label::new("Trash"), Layout::default());
-            }
-            Loc::Dir(p) => {
-                let parts = crumbs(&p, 6);
-                let n = parts.len();
-                for (i, (label, path)) in parts.into_iter().enumerate() {
-                    let b = ui.add(self.loc_holder, Button::new(label), Layout::default());
-                    self.crumb_btns.push((b, path));
-                    if i + 1 < n && i > 0 {
-                        ui.add(self.loc_holder, Label::new("/").muted(), Layout::default());
-                    }
-                }
-            }
-        }
-        if let Some(b) = ui.get_mut(self.back) {
-            b.set_disabled(self.hpos == 0);
-        }
-        if let Some(b) = ui.get_mut(self.fwd) {
-            b.set_disabled(self.hpos + 1 >= self.history.len());
-        }
+        self.end_location_edit(ui, false);
+        let (labels, paths) = match &self.loc {
+            Loc::Trash => (vec!["Trash".to_string()], Vec::new()),
+            Loc::Dir(p) => crumbs(p),
+        };
+        self.crumb_paths = paths;
+        ui.update(self.crumbs, |b| b.set_value(labels));
+        let (can_back, can_fwd) = (self.hpos > 0, self.hpos + 1 < self.history.len());
         let can_up = self.cur_dir().is_some_and(|p| p.parent().is_some());
-        if let Some(b) = ui.get_mut(self.up) {
-            b.set_disabled(!can_up);
-        }
+        ui.update(self.tools, |t| {
+            let a = t.set_enabled("back", can_back);
+            let b = t.set_enabled("forward", can_fwd);
+            let c = t.set_enabled("up", can_up);
+            a | b | c
+        });
         let hidden = self.show_hidden;
         if let Some(m) = ui.get_mut(self.menu) {
             m.set_checked("hidden", hidden);
@@ -841,31 +905,58 @@ impl Explorer {
     }
 
     fn edit_location(&mut self, ui: &mut Ui) {
-        if self.loc_edit.is_some() {
+        if self.editing_loc {
             return;
         }
-        for c in ui.children(self.loc_holder).to_vec() {
-            ui.remove(c);
-        }
-        self.crumb_btns.clear();
         let text = match &self.loc {
             Loc::Dir(p) => p.display().to_string(),
             Loc::Trash => "trash:".to_string(),
         };
-        let e = ui.add(
-            self.loc_holder,
-            TextInput::new().with_text(text),
-            Layout::default().grow(1.0),
-        );
-        ui.set_focus(Some(e.id()));
-        self.loc_edit = Some(e);
+        self.editing_loc = true;
+        ui.update(self.loc_edit, |t| t.set_value(text));
+        ui.set_hidden(self.crumbs.id(), true);
+        ui.set_hidden(self.loc_edit.id(), false);
+        if let Some(t) = ui.get_mut(self.loc_edit) {
+            t.edit_mut().select_all();
+        }
+        ui.set_focus(Some(self.loc_edit.id()));
     }
 
-    fn end_location_edit(&mut self, ui: &mut Ui) {
-        if self.loc_edit.is_some() {
-            self.refresh_chrome(ui);
-            ui.set_focus(Some(self.table.id()));
+    /// Back to the breadcrumbs; `refocus` returns the focus to the folder
+    /// (not when the field lost it to somewhere else).
+    fn end_location_edit(&mut self, ui: &mut Ui, refocus: bool) {
+        if !self.editing_loc {
+            return;
         }
+        self.editing_loc = false;
+        ui.set_hidden(self.loc_edit.id(), true);
+        ui.set_hidden(self.crumbs.id(), false);
+        if refocus {
+            ui.set_focus(Some(self.view_id()));
+        }
+    }
+
+    /// Show the details table or the icon grid; the selection goes along.
+    fn set_view(&mut self, ui: &mut Ui, icons: bool) {
+        let keys = self.selected_keys(ui);
+        self.icons_view = icons;
+        let (shown, hidden) = if icons {
+            (self.grid.id(), self.table.id())
+        } else {
+            (self.table.id(), self.grid.id())
+        };
+        ui.set_hidden(hidden, true);
+        ui.set_hidden(shown, false);
+        self.select_keys(ui, &keys);
+        ui.update(self.tools, |t| {
+            let a = t.set_checked("view.list", !icons);
+            let b = t.set_checked("view.icons", icons);
+            a | b
+        });
+        if let Some(m) = ui.get_mut(self.menu) {
+            m.set_checked(if icons { "view.icons" } else { "view.list" }, true);
+        }
+        ui.set_focus(Some(shown));
     }
 
     // ── navigation ──────────────────────────────────────────────────────
@@ -882,11 +973,13 @@ impl Explorer {
         self.select_after.clear();
         self.restore_keys.clear();
         self.restore_scroll = 0.0;
-        self.note = None;
+        ui.update(self.status, |s| s.clear_message());
+        ui.update(self.search, |s| s.set_value(""));
+        self.rows.borrow_mut().set_filter("");
         self.refresh_chrome(ui);
         self.sync_sidebar(ui);
         self.load(ui);
-        ui.set_focus(Some(self.table.id()));
+        ui.set_focus(Some(self.view_id()));
     }
 
     fn go_history(&mut self, ui: &mut Ui, pos: usize) {
@@ -897,10 +990,8 @@ impl Explorer {
     }
 
     fn reload(&mut self, ui: &mut Ui) {
-        if let Some(t) = ui.get(self.table) {
-            self.restore_keys = t.selected_keys();
-            self.restore_scroll = t.scroll_y();
-        }
+        self.restore_keys = self.selected_keys(ui);
+        self.restore_scroll = ui.get(self.table).map_or(0.0, DirTable::scroll_y);
         self.load(ui);
     }
 
@@ -917,16 +1008,14 @@ impl Explorer {
         if trash_mode != self.table_trash {
             self.rebuild_table(ui, trash_mode);
         }
-        let sort = self.sort;
-        let show = self.show_hidden;
-        if let Some(t) = ui.get_mut(self.table) {
-            t.update(|m| {
-                m.rows = Rows::new(show);
-                m.rows.resort(sort);
-            });
-        }
+        let (sort, show) = (self.sort, self.show_hidden);
+        let filter = self.rows.borrow().filter().to_string();
+        self.edit_rows(ui, |r| {
+            *r = Rows::new(show, &filter);
+            r.resort(sort);
+        });
         self.space_text.clear();
-        self.update_space(ui);
+        self.update_status(ui);
         let Some(waker) = self.waker.clone() else {
             return;
         };
@@ -954,25 +1043,24 @@ impl Explorer {
                     })
                 })
                 .ok();
-                std::thread::spawn(move || {
-                    let r =
-                        crate::model::list_dir(&dir, &db, &|| stop.load(Ordering::Relaxed), |c| {
-                            waker.send(Msg::Chunk { rev, items: c });
-                        });
-                    waker.send(Msg::Listed {
+                self.spawn(ui, "list", move |w| {
+                    let r = crate::model::list_dir(&dir, &db, &|| stop.load(Ordering::Relaxed), |c| {
+                        w.send(Msg::Chunk { rev, items: c });
+                    });
+                    Msg::Listed {
                         rev,
                         error: r.err().map(|e| (e.kind(), e.to_string())),
                         space: space_of(&dir),
-                    });
+                    }
                 });
             }
             Loc::Trash => {
                 let home = self.trash_dir();
                 let (uid, hm) = (self.env.uid, self.env.home.clone());
                 let _ = trash::ensure(&home);
-                let w = waker.clone();
+                let w = waker;
                 self.watcher = watch::watch(home.info(), move |_| w.send(Msg::Relist { rev })).ok();
-                std::thread::spawn(move || {
+                self.spawn(ui, "list", move |w| {
                     let mounts: Vec<PathBuf> = places::read_mounts(&hm)
                         .into_iter()
                         .map(|m| m.mountpoint)
@@ -980,99 +1068,75 @@ impl Explorer {
                     let dirs = trash::roots(&home, &mounts, uid);
                     let items = trash::list(&dirs, &db);
                     for c in items.chunks(crate::model::CHUNK) {
-                        waker.send(Msg::Chunk {
+                        w.send(Msg::Chunk {
                             rev,
                             items: c.to_vec(),
                         });
                     }
-                    waker.send(Msg::Listed {
+                    Msg::Listed {
                         rev,
                         error: None,
                         space: space_of(&home.root),
-                    });
+                    }
                 });
             }
         }
-        self.update_status(ui);
     }
 
+    /// The Trash shows other columns: a new table replaces the old one.
     fn rebuild_table(&mut self, ui: &mut Ui, trash_mode: bool) {
         ui.remove(self.table);
-        let colors = ui.theme().tokens.colors.clone();
-        let sort = self.sort;
+        let model = DirModel {
+            rows: self.rows.clone(),
+        };
         self.table = ui.add(
-            self.table_holder,
-            Table::new(
-                columns(trash_mode),
-                DirModel {
-                    rows: Rows::new(self.show_hidden),
-                    muted: colors.muted,
-                    urgent: colors.urgent,
-                },
-            )
-            .multi(true)
-            .single_click(self.cfg.explorer.single_click)
-            .with_sort(
-                sort.column,
-                if sort.desc {
-                    SortDir::Desc
-                } else {
-                    SortDir::Asc
-                },
-            ),
+            self.view_holder,
+            Self::new_table(&self.cfg, model, self.sort, trash_mode),
             Layout::default().grow(1.0),
         );
+        ui.set_hidden(self.table.id(), self.icons_view);
         self.table_trash = trash_mode;
-        ui.set_focus(Some(self.table.id()));
+        ui.set_focus(Some(self.view_id()));
     }
 
-    // ── status line ─────────────────────────────────────────────────────
-
-    fn update_space(&mut self, ui: &mut Ui) {
-        let text = self.space_text.clone();
-        if let Some(l) = ui.get_mut(self.space) {
-            l.set_text(text);
-        }
-    }
+    // ── status bar ──────────────────────────────────────────────────────
 
     fn update_status(&mut self, ui: &mut Ui) {
-        let text = match &self.note {
-            Some(n) => n.clone(),
-            None => self.count_text(ui),
-        };
-        if let Some(l) = ui.get_mut(self.status) {
-            l.set_text(text);
-        }
+        let text = self.count_text(ui);
+        let space = self.space_text.clone();
+        ui.update(self.status, |s| {
+            let a = s.set_field("items", text);
+            let b = s.set_field("space", space);
+            a | b
+        });
     }
 
     fn count_text(&self, ui: &Ui) -> String {
-        let Some(t) = ui.get(self.table) else {
-            return String::new();
-        };
+        let rows = self.rows.borrow();
         if !self.loaded {
-            return format!(
-                "Loading… {}",
-                fmt::count(t.model().rows.all.len(), "item", "items")
-            );
+            return format!("Loading… {}", fmt::count(rows.all.len(), "item", "items"));
         }
-        let m = t.model();
-        let n = t.selection().len();
-        if n > 0 {
-            let size = m.rows.total_size(t.selection().keys());
-            let folders = t
-                .selection()
-                .keys()
-                .filter_map(|k| m.rows.item_of(k))
+        let keys = self.selected_keys(ui);
+        if !keys.is_empty() {
+            let n = keys.len();
+            let size = rows.total_size(keys.iter().copied());
+            let folders = keys
+                .iter()
+                .filter_map(|k| rows.item_of(*k))
                 .filter(|i| i.is_dir)
                 .count();
             let mut s = format!("{n} selected");
             if n > folders {
-                s.push_str(&format!(" ({})", fmt::size(size)));
+                s.push_str(&format!(" ({})", fmt::bytes(size)));
             }
             return s;
         }
-        let mut s = fmt::count(m.rows.len(), "item", "items");
-        let h = m.rows.hidden_count();
+        if !rows.filter().is_empty() {
+            let total = rows.all.len() - rows.hidden_count();
+            return format!("{} of {total} match", rows.len());
+        }
+        let mut s = fmt::count(rows.len(), "item", "items");
+        let h = rows.hidden_count();
         if h > 0 {
             s.push_str(&format!(", {h} hidden"));
         }
@@ -1081,18 +1145,16 @@ impl Explorer {
 
     fn set_space(&mut self, ui: &mut Ui, space: Option<(u64, u64)>) {
         self.space_text = space.map_or_else(String::new, |(free, total)| {
-            format!("{} free of {}", fmt::size(free), fmt::size(total))
+            format!("{} free of {}", fmt::bytes(free), fmt::bytes(total))
         });
-        self.update_space(ui);
+        self.update_status(ui);
     }
 
     // ── applying listing results ────────────────────────────────────────
 
     fn apply_changes(&mut self, ui: &mut Ui, removed: &[PathBuf], upserts: Vec<Item>) {
         let sort = self.sort;
-        if let Some(t) = ui.get_mut(self.table) {
-            t.update(|m| m.rows.apply(removed, upserts, sort));
-        }
+        self.edit_rows(ui, |r| r.apply(removed, upserts, sort));
         self.try_select_after(ui);
         self.update_status(ui);
     }
@@ -1102,20 +1164,23 @@ impl Explorer {
             return;
         }
         let keys: Vec<u64> = self.select_after.iter().map(|p| key_of(p)).collect();
-        let Some(t) = ui.get_mut(self.table) else {
-            return;
+        let (found, first) = {
+            let rows = self.rows.borrow();
+            let found: Vec<u64> = keys
+                .iter()
+                .copied()
+                .filter(|k| rows.row_of(*k).is_some())
+                .collect();
+            let first = found.iter().filter_map(|k| rows.row_of(*k)).min();
+            (found, first)
         };
-        let found: Vec<u64> = keys
-            .iter()
-            .copied()
-            .filter(|k| t.model().rows.row_of(*k).is_some())
-            .collect();
         if found.is_empty() {
             return;
         }
-        let first = found.iter().filter_map(|k| t.model().rows.row_of(*k)).min();
-        t.select_keys(&found);
-        if let Some(r) = first {
+        self.select_keys(ui, &found);
+        if let Some(r) = first
+            && let Some(t) = ui.get_mut(self.table)
+        {
             t.scroll_to_row(r);
         }
         if found.len() == keys.len() {
@@ -1128,15 +1193,15 @@ impl Explorer {
         let sort = self.sort;
         let pending = std::mem::take(&mut self.pending);
         let (keys, scroll) = (std::mem::take(&mut self.restore_keys), self.restore_scroll);
-        if let Some(t) = ui.get_mut(self.table) {
-            t.update(|m| {
-                m.rows.resort(sort);
-                for (removed, upserts) in pending {
-                    m.rows.apply(&removed, upserts, sort);
-                }
-            });
-            if !keys.is_empty() {
-                t.select_keys(&keys);
+        self.edit_rows(ui, |r| {
+            r.resort(sort);
+            for (removed, upserts) in pending {
+                r.apply(&removed, upserts, sort);
+            }
+        });
+        if !keys.is_empty() {
+            self.select_keys(ui, &keys);
+            if let Some(t) = ui.get_mut(self.table) {
                 t.set_scroll_y(scroll);
             }
         }
@@ -1157,30 +1222,35 @@ impl Explorer {
                 );
                 return;
             }
-            self.say(
+            self.problem(
                 ui,
                 format!(
                     "Cannot read {}: {why}. Choose another folder or check its permissions.",
                     dir.display()
                 ),
             );
-            return;
         }
         self.update_status(ui);
     }
 
     // ── commands ────────────────────────────────────────────────────────
 
+    /// The folder (not a text field or the sidebar) has the focus, so
+    /// commands about "the selection" mean the files.
+    fn files_focused(&self, ui: &Ui) -> bool {
+        let f = ui.focused();
+        f != Some(self.sidebar.id())
+            && f != Some(self.search.id())
+            && f != Some(self.loc_edit.id())
+    }
+
     fn command(&mut self, ui: &mut Ui, cmd: &str) {
-        // These act on the table's selection: not while the sidebar has the
-        // focus (its highlighted place is not a selection of files).
-        if matches!(cmd, "copy" | "cut" | "trash" | "delete" | "rename")
-            && ui.focused() == Some(self.sidebar.id())
+        if matches!(cmd, "copy" | "cut" | "trash" | "delete" | "rename") && !self.files_focused(ui)
         {
             return;
         }
         match cmd {
-            "quit" => self.request_quit(ui),
+            "quit" | "close" => self.request_quit(ui),
             "back" => {
                 if self.hpos > 0 {
                     self.go_history(ui, self.hpos - 1);
@@ -1198,22 +1268,21 @@ impl Explorer {
             "home" => self.go(ui, Loc::Dir(self.env.home.clone()), true),
             "go.trash" => self.go(ui, Loc::Trash, true),
             "location" => self.edit_location(ui),
+            "find" => ui.set_focus(Some(self.search.id())),
             "hidden" => self.set_hidden(ui, !self.show_hidden),
             "folders_first" => {
                 self.sort.folders_first = !self.sort.folders_first;
                 self.resort(ui);
             }
+            "view.list" => self.set_view(ui, false),
+            "view.icons" => self.set_view(ui, true),
             "refresh" => {
                 self.rebuild_places(ui);
                 self.reload(ui);
             }
             "select_all" => {
-                if let Some(t) = ui.get_mut(self.table) {
-                    let keys: Vec<u64> = (0..t.model().rows.len())
-                        .filter_map(|r| t.model().rows.get(r).map(Item::key))
-                        .collect();
-                    t.select_keys(&keys);
-                }
+                let keys = self.rows.borrow().keys();
+                self.select_keys(ui, &keys);
                 self.update_status(ui);
             }
             "copy" => self.clip_selection(ui, ClipOp::Copy),
@@ -1226,7 +1295,6 @@ impl Explorer {
                 self.paste_into = self.ctx_target.clone();
                 self.start_paste(ui);
             }
-            "paste.text" => self.pasted(ui),
             "new_folder" => self.new_folder(ui),
             "rename" => self.rename(ui),
             "trash" => self.trash_selection(ui),
@@ -1241,15 +1309,15 @@ impl Explorer {
             }
             "properties" => self.properties(ui),
             "bookmark" => self.toggle_bookmark(ui),
+            "help" => {
+                ui.open_dialog(rot_ui::standard::help_dialog("Explorer", crate::USAGE));
+            }
             "about" => {
-                let id = ui.open_dialog(dialogs::notice(
-                    "About Rot Explorer",
-                    vec![
-                        "Rot Explorer: the file manager of Rot.".into(),
-                        "Files you delete go to the Trash (freedesktop.org Trash specification) unless you choose Delete Permanently.".into(),
-                    ],
+                ui.open_dialog(rot_ui::standard::about_dialog(
+                    "Rot Explorer",
+                    env!("CARGO_PKG_VERSION"),
+                    "The file manager. Deleted files go to the Trash unless you choose Delete Permanently.",
                 ));
-                self.dialogs.push((id, Pending::Info));
             }
             "sort.asc" | "sort.desc" => {
                 self.sort.desc = cmd == "sort.desc";
@@ -1272,12 +1340,10 @@ impl Explorer {
 
     fn set_hidden(&mut self, ui: &mut Ui, on: bool) {
         self.show_hidden = on;
-        if let Some(t) = ui.get_mut(self.table) {
-            t.update(|m| {
-                m.rows.show_hidden = on;
-                m.rows.reindex();
-            });
-        }
+        self.edit_rows(ui, |r| {
+            r.show_hidden = on;
+            r.reindex();
+        });
         if let Some(m) = ui.get_mut(self.menu) {
             m.set_checked("hidden", on);
         }
@@ -1286,20 +1352,23 @@ impl Explorer {
 
     fn resort(&mut self, ui: &mut Ui) {
         let sort = self.sort;
-        let dir = if sort.desc {
-            SortDir::Desc
-        } else {
-            SortDir::Asc
-        };
-        if let Some(t) = ui.get_mut(self.table) {
-            t.set_sort(Some((sort.column, dir)));
-            t.update(|m| m.rows.resort(sort));
-        }
+        ui.update(self.table, |t| {
+            t.set_sort(Some((sort.column, sort_dir(sort))));
+            true
+        });
+        self.edit_rows(ui, |r| r.resort(sort));
         if let Some(m) = ui.get_mut(self.menu) {
             m.set_checked(&format!("sort.{}", sort.column), true);
             m.set_checked(if sort.desc { "sort.desc" } else { "sort.asc" }, true);
             m.set_checked("folders_first", sort.folders_first);
         }
+    }
+
+    fn filter_changed(&mut self, ui: &mut Ui) {
+        let text = ui.get(self.search).map(|s| s.value().to_string());
+        let Some(text) = text else { return };
+        self.edit_rows(ui, |r| r.set_filter(&text));
+        self.update_status(ui);
     }
 
     // ── clipboard ───────────────────────────────────────────────────────
@@ -1317,8 +1386,7 @@ impl Explorer {
             return;
         }
         let what = fmt::count(paths.len(), "item", "items");
-        self.hs.borrow_mut().job = Some(Job::Clip(clipboard::offer(op, &paths)));
-        ui.activate(self.host.id());
+        ui.set_clipboard(clipboard::offer(op, &paths));
         self.say(
             ui,
             match op {
@@ -1336,14 +1404,11 @@ impl Explorer {
             );
             return;
         }
-        self.hs.borrow_mut().job = Some(Job::Paste);
-        ui.activate(self.host.id());
+        ui.paste_as(self.view_id(), &clipboard::paste_mimes());
     }
 
-    fn pasted(&mut self, ui: &mut Ui) {
-        let Some(text) = self.hs.borrow_mut().inbox.take() else {
-            return;
-        };
+    fn pasted(&mut self, ui: &mut Ui, data: &[u8]) {
+        let text = String::from_utf8_lossy(data);
         let (op, paths) = match clipboard::parse(&text) {
             Some((op, p)) => (op.unwrap_or(ClipOp::Copy), p),
             None => {
@@ -1360,7 +1425,7 @@ impl Explorer {
             .into_iter()
             .partition(|p| p.symlink_metadata().is_ok());
         if present.is_empty() {
-            self.say(
+            self.problem(
                 ui,
                 format!(
                     "{} no longer exist{}.",
@@ -1372,24 +1437,17 @@ impl Explorer {
             );
             return;
         }
-        match op {
-            ClipOp::Copy => self.enqueue(
-                ui,
-                Task::Copy {
-                    srcs: present,
-                    dest,
-                },
-            ),
-            ClipOp::Cut => {
-                self.enqueue(
-                    ui,
-                    Task::Move {
-                        srcs: present,
-                        dest,
-                    },
-                );
-            }
-        }
+        let task = match op {
+            ClipOp::Copy => Task::Copy {
+                srcs: present,
+                dest,
+            },
+            ClipOp::Cut => Task::Move {
+                srcs: present,
+                dest,
+            },
+        };
+        self.enqueue(ui, task);
     }
 
     // ── file commands ───────────────────────────────────────────────────
@@ -1405,17 +1463,18 @@ impl Explorer {
             name = format!("New Folder {n}");
             n += 1;
         }
-        let text: Text = Arc::new(Mutex::new(String::new()));
-        let id = ui.open_dialog(dialogs::ask_text(
+        let spec = dialogs::ask_name(
             "New folder",
             format!("Create a folder in {}.", dir.display()),
             &name,
-            text.clone(),
+            0..name.len(),
             "Create",
-        ));
-        self.dialogs.push((id, Pending::NewFolder { dir, text }));
+        );
+        ui.open_dialog_tagged(spec, Tag::NewFolder { dir });
     }
 
+    /// Rename the selected item: in place in the details table (F2), in a
+    /// dialog in the icon view.
     fn rename(&mut self, ui: &mut Ui) {
         if self.in_trash() {
             self.say(ui, "Restore an item before renaming it.");
@@ -1426,21 +1485,43 @@ impl Explorer {
             self.say(ui, "Select one item to rename.");
             return;
         };
-        let text: Text = Arc::new(Mutex::new(String::new()));
-        let id = ui.open_dialog(dialogs::ask_text(
+        if !self.icons_view {
+            let key = it.key();
+            let started = ui.get_mut(self.table).is_some_and(|t| t.begin_edit(key, 0));
+            if started {
+                ui.set_focus(Some(self.table.id()));
+                return;
+            }
+        }
+        let end = it
+            .name
+            .rfind('.')
+            .filter(|i| *i > 0)
+            .unwrap_or(it.name.len());
+        let spec = dialogs::ask_name(
             "Rename",
             format!("New name for {}:", it.path.display()),
             &it.name,
-            text.clone(),
+            0..end,
             "Rename",
-        ));
-        self.dialogs.push((
-            id,
-            Pending::Rename {
+        );
+        ui.open_dialog_tagged(
+            spec,
+            Tag::Rename {
                 from: it.path.clone(),
-                text,
             },
-        ));
+        );
+    }
+
+    /// A new name for `from` (typed in the table cell or a dialog).
+    fn renamed(&mut self, ui: &mut Ui, from: PathBuf, name: &str) {
+        if let Err(why) = valid_name(name) {
+            self.problem(ui, format!("Not renamed: {why} Choose another name."));
+            return;
+        }
+        if let Some(to) = rename_target(&from, name) {
+            self.enqueue(ui, Task::Rename { from, to });
+        }
     }
 
     fn trash_selection(&mut self, ui: &mut Ui) {
@@ -1470,7 +1551,7 @@ impl Explorer {
                 if i.is_dir && !i.is_link {
                     format!("Delete {} and everything in it", shown.display())
                 } else {
-                    format!("Delete {} ({})", shown.display(), fmt::size(i.size))
+                    format!("Delete {} ({})", shown.display(), fmt::bytes(i.size))
                 }
             })
             .collect();
@@ -1491,7 +1572,7 @@ impl Explorer {
             ),
             format!("Delete {}", fmt::count(n, "item", "items")),
             lines,
-            Pending::Delete(paths),
+            Tag::Delete(paths),
         );
     }
 
@@ -1502,8 +1583,8 @@ impl Explorer {
         summary: String,
         action: String,
         lines: Vec<String>,
-        p: Pending,
-    ) {
+        tag: Tag,
+    ) -> DialogId {
         let mut d = MessageDialog::confirm(title, summary, action);
         let more = lines.len().saturating_sub(SHORT_LIST);
         for l in lines.into_iter().take(SHORT_LIST) {
@@ -1512,8 +1593,7 @@ impl Explorer {
         if more > 0 {
             d = d.change(format!("and {more} more"));
         }
-        let id = ui.open_dialog(d.spec());
-        self.dialogs.push((id, p));
+        ui.open_dialog_tagged(d.spec(), tag)
     }
 
     fn ask_empty_trash(&mut self, ui: &mut Ui) {
@@ -1521,7 +1601,7 @@ impl Explorer {
             self.command(ui, "go.trash");
             return;
         }
-        let n = ui.get(self.table).map_or(0, |t| t.model().rows.all.len());
+        let n = self.rows.borrow().all.len();
         if n == 0 {
             self.say(ui, "The Trash is already empty.");
             return;
@@ -1538,7 +1618,7 @@ impl Explorer {
                 "Delete {} and their records",
                 fmt::count(n, "trashed item", "trashed items")
             )],
-            Pending::EmptyTrash,
+            Tag::EmptyTrash,
         );
     }
 
@@ -1590,9 +1670,8 @@ impl Explorer {
         if files.is_empty() {
             return;
         }
-        let Some(w) = self.waker.clone() else { return };
         let (apps, db) = (self.apps.clone(), self.db.clone());
-        std::thread::spawn(move || {
+        self.spawn(ui, "open", move |_| {
             let apps = apps.unwrap_or_else(|| Arc::new(rot_desktop::load_apps()));
             let files: Vec<(PathBuf, String)> = files
                 .into_iter()
@@ -1606,10 +1685,7 @@ impl Explorer {
                 })
                 .collect();
             let assoc = rot_desktop::mime::Associations::load();
-            let errors = rot_desktop::launch::open_files(&db, &assoc, &apps, &files);
-            if !errors.is_empty() {
-                w.send(Msg::Note(errors.join("; ")));
-            }
+            Msg::Opened(rot_desktop::launch::open_files(&db, &assoc, &apps, &files))
         });
     }
 
@@ -1621,9 +1697,8 @@ impl Explorer {
         if paths.is_empty() {
             return;
         }
-        match rot_desktop::launch::launch_entry(&entry, &paths) {
-            Ok(()) => {}
-            Err(e) => self.say(ui, format!("{e:#}")),
+        if let Err(e) = rot_desktop::launch::launch_entry(&entry, &paths) {
+            self.problem(ui, format!("{e:#}"));
         }
     }
 
@@ -1636,7 +1711,7 @@ impl Explorer {
             return;
         };
         if let Err(e) = rot_desktop::launch::terminal_in(&dir) {
-            self.say(ui, format!("{e:#}"));
+            self.problem(ui, format!("{e:#}"));
         }
     }
 
@@ -1662,7 +1737,7 @@ impl Explorer {
                     },
                 );
             }
-            Err(e) => self.say(ui, format!("Cannot write the bookmarks file: {e:#}")),
+            Err(e) => self.problem(ui, format!("Cannot write the bookmarks file: {e:#}")),
         }
     }
 
@@ -1679,6 +1754,11 @@ impl Explorer {
                 None => return,
             }
         }
+        // A newer Properties window replaces the one still being filled.
+        if let Some(old) = self.props.take() {
+            old.cancel.store(true, Ordering::Relaxed);
+            ui.close_dialog(old.dialog);
+        }
         let needs_totals = paths.len() > 1
             || paths
                 .first()
@@ -1692,38 +1772,46 @@ impl Explorer {
             Some(_) => vec![("Status".to_string(), "Reading…".to_string())],
             None => props_rows(&paths, &self.db, None),
         };
-        let id = ui.open_dialog(dialogs::properties(&title, first, &values));
-        self.dialogs.push((
-            id,
-            Pending::Props {
+        let dialog = ui.open_dialog_tagged(dialogs::properties(&title, first, &values), Tag::Props);
+        self.props = Some(PropsOpen {
+            dialog,
+            token,
+            cancel: cancel.clone(),
+            values,
+        });
+        let db = self.db.clone();
+        self.spawn(ui, "properties", move |w| {
+            let rows = props_rows(&paths, &db, None);
+            if !needs_totals {
+                return Msg::Props { token, rows };
+            }
+            if cancel.load(Ordering::Relaxed) || !w.send(Msg::Props { token, rows }) {
+                return Msg::Props {
+                    token,
+                    rows: Vec::new(),
+                };
+            }
+            let mut t = Totals::default();
+            for p in &paths {
+                let one = crate::ops::totals(p, &|| cancel.load(Ordering::Relaxed));
+                t.files += one.files;
+                t.folders += one.folders;
+                t.bytes += one.bytes;
+                t.unreadable += one.unreadable;
+            }
+            Msg::Props {
                 token,
-                cancel: cancel.clone(),
-                values,
-            },
-        ));
-        if let Some(w) = self.waker.clone() {
-            let db = self.db.clone();
-            std::thread::spawn(move || {
-                let rows = props_rows(&paths, &db, None);
-                if cancel.load(Ordering::Relaxed) || !w.send(Msg::Props { token, rows }) {
-                    return;
-                }
-                if !needs_totals {
-                    return;
-                }
-                let mut t = Totals::default();
-                for p in &paths {
-                    let one = crate::ops::totals(p, &|| cancel.load(Ordering::Relaxed));
-                    t.files += one.files;
-                    t.folders += one.folders;
-                    t.bytes += one.bytes;
-                    t.unreadable += one.unreadable;
-                }
-                if !cancel.load(Ordering::Relaxed) {
-                    let rows = props_rows(&paths, &db, Some(&t));
-                    w.send(Msg::Props { token, rows });
-                }
-            });
+                rows: props_rows(&paths, &db, Some(&t)),
+            }
+        });
+    }
+
+    fn props_arrived(&mut self, ui: &mut Ui, token: u64, rows: Vec<(String, String)>) {
+        if rows.is_empty() {
+            return;
+        }
+        if let Some(p) = self.props.as_ref().filter(|p| p.token == token) {
+            dialogs::update_properties(ui, p.dialog, &p.values, rows);
         }
     }
 
@@ -1823,7 +1911,6 @@ impl Explorer {
     }
 
     fn spawn_task(&mut self, ui: &mut Ui, task: Task) {
-        let Some(w) = self.waker.clone() else { return };
         self.next_id += 1;
         let id = self.next_id;
         let cancel = Arc::new(AtomicBool::new(false));
@@ -1833,16 +1920,16 @@ impl Explorer {
             cancel: cancel.clone(),
             reply: tx,
         });
-        self.show_op(ui, task.verb());
+        self.set_progress(ui, format!("{}…", task.verb()), Some(0.0));
         let home = self.trash_dir();
         let (uid, hm) = (self.env.uid, self.env.home.clone());
-        std::thread::spawn(move || {
+        let started = self.spawn(ui, "operation", move |w| {
             let verb = task.verb();
             let c1 = cancel.clone();
             let cancelled = move || c1.load(Ordering::Relaxed);
             let w1 = w.clone();
             let mut progress = move |p: &Progress| {
-                w1.send(Msg::Progress { id, p: p.clone() });
+                w1.send_latest("progress", Msg::Progress { id, p: p.clone() });
             };
             let (w2, c2) = (w.clone(), cancel.clone());
             let mut ask = move |c: &Conflict| -> Answer {
@@ -1880,32 +1967,22 @@ impl Explorer {
                 Task::Rename { from, to } => e.rename(&from, &to),
                 Task::Mkdir(p) => e.make_dir(&p),
             };
-            w.send(Msg::Done { id, verb, out });
+            Msg::Done { id, verb, out }
+        });
+        if !started && self.waker.is_some() {
+            self.running = None;
+            self.clear_progress(ui);
+        }
+    }
+
+    fn set_progress(&mut self, ui: &mut Ui, label: String, fraction: Option<f32>) {
+        ui.update(self.status, |s| {
+            s.set_progress(Some(ProgressState::new(label, fraction)))
         });
     }
 
-    fn show_op(&mut self, ui: &mut Ui, text: &str) {
-        self.clear_op(ui);
-        self.op_label = Some(ui.add(
-            self.ops_holder,
-            Label::new(format!("{text}…")),
-            Layout::default(),
-        ));
-        self.cancel_btn = Some(ui.add(self.ops_holder, Button::new("Cancel"), Layout::default()));
-    }
-
-    fn clear_op(&mut self, ui: &mut Ui) {
-        for c in ui.children(self.ops_holder).to_vec() {
-            ui.remove(c);
-        }
-        self.op_label = None;
-        self.cancel_btn = None;
-    }
-
-    fn set_op_text(&mut self, ui: &mut Ui, text: String) {
-        if let Some(l) = self.op_label.and_then(|l| ui.get_mut(l)) {
-            l.set_text(text);
-        }
+    fn clear_progress(&mut self, ui: &mut Ui) {
+        ui.update(self.status, |s| s.set_progress(None));
     }
 
     fn progress_text(p: &Progress) -> String {
@@ -1918,8 +1995,8 @@ impl Explorer {
         if p.total_bytes > 0 && matches!(p.verb, "Copying" | "Moving" | "Moving to Trash") {
             s.push_str(&format!(
                 " ({} of {})",
-                fmt::size(p.done_bytes.min(p.total_bytes)),
-                fmt::size(p.total_bytes)
+                fmt::bytes(p.done_bytes.min(p.total_bytes)),
+                fmt::bytes(p.total_bytes)
             ));
         }
         if !p.current.is_empty() {
@@ -1928,23 +2005,27 @@ impl Explorer {
         s
     }
 
+    fn progress_fraction(p: &Progress) -> Option<f32> {
+        let (done, total) = if p.total_bytes > 0
+            && matches!(p.verb, "Copying" | "Moving" | "Moving to Trash")
+        {
+            (p.done_bytes, p.total_bytes)
+        } else {
+            (p.done_items, p.total_items)
+        };
+        (total > 0).then(|| (done.min(total) as f64 / total as f64) as f32)
+    }
+
     fn done(&mut self, ui: &mut Ui, id: u64, verb: &'static str, out: Outcome) {
         if self.running.as_ref().is_none_or(|r| r.id != id) {
             return;
         }
         self.running = None;
         // A conflict dialog still open for this operation is moot.
-        let stale: Vec<DialogId> = self
-            .dialogs
-            .iter()
-            .filter(|(_, p)| matches!(p, Pending::Conflict { op } if *op == id))
-            .map(|(d, _)| *d)
-            .collect();
-        for d in stale {
+        if let Some((d, _)) = self.conflict_dialog.take_if(|(_, op)| *op == id) {
             ui.close_dialog(d);
-            self.dialogs.retain(|(x, _)| *x != d);
         }
-        self.clear_op(ui);
+        self.clear_progress(ui);
         let past = match verb {
             "Copying" => "Copied",
             "Moving" => "Moved",
@@ -1980,8 +2061,10 @@ impl Explorer {
                 self.try_select_after(ui);
             }
         }
-        self.say(ui, msg);
-        if !out.errors.is_empty() {
+        if out.errors.is_empty() {
+            self.say(ui, msg);
+        } else {
+            self.problem(ui, msg);
             let mut lines = vec![format!(
                 "{} could not be completed:",
                 fmt::count(out.errors.len(), "item", "items")
@@ -1990,8 +2073,7 @@ impl Explorer {
             if out.errors.len() > SHORT_LIST {
                 lines.push(format!("and {} more", out.errors.len() - SHORT_LIST));
             }
-            let d = ui.open_dialog(dialogs::notice(&format!("{verb} failed"), lines));
-            self.dialogs.push((d, Pending::Info));
+            ui.open_dialog_tagged(dialogs::notice(&format!("{verb} failed"), &lines), Tag::Info);
         }
         if let Some(next) = self.queue.pop_front() {
             self.spawn_task(ui, next);
@@ -2008,10 +2090,10 @@ impl Explorer {
             ui.quit();
             return;
         }
-        if self.dialogs.iter().any(|(_, p)| matches!(p, Pending::Quit)) {
+        if self.quit_dialog.is_some() {
             return;
         }
-        self.confirm(
+        let d = self.confirm(
             ui,
             "Quit",
             format!(
@@ -2020,8 +2102,9 @@ impl Explorer {
             ),
             "Quit".into(),
             vec!["Cancel the running operations and remove their unfinished files".into()],
-            Pending::Quit,
+            Tag::Quit,
         );
+        self.quit_dialog = Some(d);
     }
 
     /// Cancel everything, answer a waiting conflict question, and leave once
@@ -2050,40 +2133,32 @@ impl Explorer {
 
     // ── dialogs ─────────────────────────────────────────────────────────
 
-    fn dialog_closed(&mut self, ui: &mut Ui, id: DialogId, button: Option<u32>) {
-        let Some(i) = self.dialogs.iter().position(|(d, _)| *d == id) else {
+    fn dialog_closed(&mut self, ui: &mut Ui, id: DialogId, result: DialogResult) {
+        let Some(tag) = ui.take_dialog_tag::<Tag>(id) else {
             return;
         };
-        let (_, p) = self.dialogs.remove(i);
-        match p {
-            Pending::Info => {}
-            Pending::Conflict { op } => {
-                let (res, all) = dialogs::answer(button);
+        match tag {
+            Tag::Info => {}
+            Tag::Conflict { op } => {
+                self.conflict_dialog = None;
+                let (res, all) = dialogs::answer(result.button);
                 if let Some(r) = self.running.as_ref().filter(|r| r.id == op) {
                     let _ = r.reply.send(Answer { res, all });
                 }
             }
-            Pending::Rename { from, text } => {
-                if button != Some(dialogs::OK) {
-                    return;
+            Tag::Rename { from } => {
+                if result.is(dialogs::OK) {
+                    let name = result.text(dialogs::NAME).unwrap_or_default().to_string();
+                    self.renamed(ui, from, &name);
                 }
-                let name = text.lock().map(|s| s.clone()).unwrap_or_default();
-                if let Err(why) = valid_name(&name) {
-                    self.say(ui, format!("Not renamed: {why} Choose another name."));
-                    return;
-                }
-                let Some(to) = rename_target(&from, &name) else {
-                    return;
-                };
-                self.enqueue(ui, Task::Rename { from, to });
             }
-            Pending::NewFolder { dir, text } => {
-                if button != Some(dialogs::OK) {
+            Tag::NewFolder { dir } => {
+                if !result.is(dialogs::OK) {
                     return;
                 }
-                let name = text.lock().map(|s| s.clone()).unwrap_or_default();
+                let name = result.text(dialogs::NAME).unwrap_or_default().to_string();
                 if let Err(why) = valid_name(&name) {
-                    self.say(
+                    self.problem(
                         ui,
                         format!("Folder not created: {why} Choose another name."),
                     );
@@ -2091,44 +2166,34 @@ impl Explorer {
                 }
                 self.enqueue(ui, Task::Mkdir(dir.join(name)));
             }
-            Pending::Delete(paths) => {
-                if button == Some(MESSAGE_CONFIRM) {
+            Tag::Delete(paths) => {
+                if result.is(MESSAGE_CONFIRM) {
                     self.enqueue(ui, Task::Delete(paths));
                 }
             }
-            Pending::Quit => {
-                if button == Some(MESSAGE_CONFIRM) {
+            Tag::Quit => {
+                self.quit_dialog = None;
+                if result.is(MESSAGE_CONFIRM) {
                     self.quit_now(ui);
                 }
             }
-            Pending::EmptyTrash => {
-                if button == Some(MESSAGE_CONFIRM) {
+            Tag::EmptyTrash => {
+                if result.is(MESSAGE_CONFIRM) {
                     self.enqueue(ui, Task::EmptyTrash);
                 }
             }
-            Pending::Props { cancel, .. } => cancel.store(true, Ordering::Relaxed),
+            Tag::Props => {
+                if let Some(p) = self.props.take() {
+                    p.cancel.store(true, Ordering::Relaxed);
+                }
+            }
         }
     }
 
-    fn props_arrived(&mut self, ui: &mut Ui, token: u64, rows: Vec<(String, String)>) {
-        let Some(i) = self
-            .dialogs
-            .iter()
-            .position(|(_, p)| matches!(p, Pending::Props { token: t, .. } if *t == token))
-        else {
-            return;
-        };
-        let (id, Pending::Props { values, .. }) = &self.dialogs[i] else {
-            return;
-        };
-        dialogs::update_properties(ui, *id, values, rows);
-    }
+    // ── view events ─────────────────────────────────────────────────────
 
-    // ── table events ────────────────────────────────────────────────────
-
-    fn activated(&mut self, ui: &mut Ui, row: usize) {
-        let Some(t) = ui.get(self.table) else { return };
-        let Some(it) = t.model().rows.get(row).cloned() else {
+    fn activated(&mut self, ui: &mut Ui, key: u64) {
+        let Some(it) = self.rows.borrow().item_of(key).cloned() else {
             return;
         };
         let sel = self.selected(ui);
@@ -2144,34 +2209,89 @@ impl Explorer {
         self.sort.desc = dir == SortDir::Desc;
         self.resort(ui);
     }
+
+    /// The location field was submitted: go there, or to the folder of a
+    /// file with the file selected.
+    fn location_submitted(&mut self, ui: &mut Ui) {
+        let text = ui
+            .get(self.loc_edit)
+            .map(|t| t.value().to_string())
+            .unwrap_or_default();
+        let cwd = self
+            .cur_dir()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| self.env.home.clone());
+        self.end_location_edit(ui, true);
+        match parse_location(&text, &cwd, &self.env.home) {
+            Some(Loc::Dir(p)) if !p.is_dir() => {
+                if p.exists() {
+                    let parent = p
+                        .parent()
+                        .map_or_else(|| PathBuf::from("/"), Path::to_path_buf);
+                    self.go(ui, Loc::Dir(parent), true);
+                    self.select_after.push(p);
+                } else {
+                    self.problem(
+                        ui,
+                        format!(
+                            "{} does not exist. Check the spelling or choose a folder in the sidebar.",
+                            p.display()
+                        ),
+                    );
+                }
+            }
+            Some(loc) if loc != self.loc => self.go(ui, loc, true),
+            _ => {}
+        }
+    }
+
+    fn config_reloaded(&mut self, ui: &mut Ui) {
+        let (cfg, problem) = rot_ui::load_config(config::load, Some(self.cfg.clone()));
+        let single_click = cfg.explorer.single_click != self.cfg.explorer.single_click;
+        self.cfg = cfg;
+        self.bind_keys(ui);
+        if single_click {
+            let keys = self.selected_keys(ui);
+            self.rebuild_table(ui, self.table_trash);
+            self.select_keys(ui, &keys);
+            self.sync_views(ui);
+        }
+        match problem {
+            Some(p) => self.problem(ui, p),
+            None => self.say(ui, format!("{} reloaded.", config::FILE)),
+        }
+    }
 }
 
 impl App for Explorer {
     fn start(&mut self, ui: &mut Ui, waker: Waker) {
-        watch_mounts(waker.clone());
-        let w = waker.clone();
-        std::thread::spawn(move || {
-            w.send(Msg::Apps(Arc::new(rot_desktop::load_apps())));
-        });
         self.waker = Some(waker);
+        self.spawn(ui, "mounts", |w| watch_mounts(&w));
+        self.spawn(ui, "apps", |_| {
+            Msg::Apps(Arc::new(rot_desktop::load_apps()))
+        });
         self.load(ui);
     }
 
     fn message(&mut self, ui: &mut Ui, msg: Message) {
-        let Ok(msg) = msg.downcast::<Msg>() else {
-            return;
+        let msg = match msg.downcast::<Msg>() {
+            Ok(m) => *m,
+            Err(other) => {
+                if let Ok(f) = other.downcast::<rot_ui::JobFailed>() {
+                    self.problem(ui, f.to_string());
+                }
+                return;
+            }
         };
-        match *msg {
+        match msg {
             Msg::Chunk { rev, items } => {
                 if rev != self.rev {
                     return;
                 }
-                if let Some(t) = ui.get_mut(self.table) {
-                    t.update(|m| {
-                        m.rows.all.extend(items);
-                        m.rows.reindex();
-                    });
-                }
+                self.edit_rows(ui, |r| {
+                    r.all.extend(items);
+                    r.reindex();
+                });
                 self.update_status(ui);
             }
             Msg::Listed { rev, error, space } => {
@@ -2206,105 +2326,92 @@ impl App for Explorer {
             Msg::Mounts => self.rebuild_places(ui),
             Msg::Progress { id, p } => {
                 if self.running.as_ref().is_some_and(|r| r.id == id) {
-                    self.set_op_text(ui, Self::progress_text(&p));
+                    self.set_progress(ui, Self::progress_text(&p), Self::progress_fraction(&p));
                 }
             }
             Msg::Conflict { id, c } => {
                 if self.running.as_ref().is_some_and(|r| r.id == id) {
-                    let d = ui.open_dialog(dialogs::conflict(&c));
-                    self.dialogs.push((d, Pending::Conflict { op: id }));
+                    let d = ui.open_dialog_tagged(dialogs::conflict(&c), Tag::Conflict { op: id });
+                    self.conflict_dialog = Some((d, id));
                 }
             }
             Msg::Done { id, verb, out } => self.done(ui, id, verb, out),
             Msg::Props { token, rows } => self.props_arrived(ui, token, rows),
-            Msg::Note(n) => self.say(ui, n),
+            Msg::Opened(errors) => {
+                if !errors.is_empty() {
+                    self.problem(ui, errors.join("; "));
+                }
+            }
         }
+    }
+
+    fn config_changed(&mut self, ui: &mut Ui, name: &str) {
+        if name == config::FILE {
+            self.config_reloaded(ui);
+        }
+    }
+
+    fn key(&mut self, ui: &mut Ui, k: &KeyPress) -> bool {
+        // Down in the filter field moves to the files, as in a search box.
+        if ui.focused() == Some(self.search.id()) && k.key == Key::Down {
+            ui.set_focus(Some(self.view_id()));
+            return true;
+        }
+        false
     }
 
     fn event(&mut self, ui: &mut Ui, e: Event) {
         match e {
             Event::CloseRequested => self.request_quit(ui),
             Event::Cancel => {
-                if self.loc_edit.is_some() {
-                    self.end_location_edit(ui);
+                if self.editing_loc {
+                    self.end_location_edit(ui, true);
+                } else if ui.focused() == Some(self.search.id()) {
+                    ui.set_focus(Some(self.view_id()));
                 }
             }
             Event::Command(c) => self.command(ui, &c),
-            Event::DialogClosed(id, b) => self.dialog_closed(ui, id, b),
-            Event::Activated(w, row) if w == self.table.id() => self.activated(ui, row),
+            Event::DialogClosed(id, r) => self.dialog_closed(ui, id, r),
+            Event::RowActivated(w, key) if self.is_view(w) => self.activated(ui, key),
+            Event::RowSelected(w, _) if self.is_view(w) => {
+                ui.update(self.status, |s| s.clear_message());
+                self.update_status(ui);
+            }
             Event::SelectionChanged(w, i) => {
-                if w == self.table.id() {
-                    self.note = None;
-                    self.update_status(ui);
-                } else if w == self.sidebar.id()
-                    && let Some(p) = self.places.get(i)
-                {
-                    let loc = p.loc.clone();
-                    if loc != self.loc {
-                        self.go(ui, loc, true);
-                    }
-                }
-            }
-            Event::SortRequested(w, c, d) if w == self.table.id() => self.sort_requested(ui, c, d),
-            Event::RowContext { table, key, x, y } if table == self.table.id() => {
-                if key.is_none()
-                    && let Some(t) = ui.get_mut(self.table)
-                {
-                    t.clear_selection();
-                }
-                let menu = self.context_menu(ui, key);
-                self.hs.borrow_mut().job = Some(Job::Menu(menu, x, y));
-                ui.activate(self.host.id());
-            }
-            Event::Clicked(w) => {
-                if w == self.back.id() {
-                    self.command(ui, "back");
-                } else if w == self.fwd.id() {
-                    self.command(ui, "forward");
-                } else if w == self.up.id() {
-                    self.command(ui, "up");
-                } else if self.cancel_btn.is_some_and(|b| b.id() == w) {
-                    self.cancel_ops(ui);
-                } else if let Some((_, p)) = self.crumb_btns.iter().find(|(b, _)| b.id() == w) {
-                    let p = p.clone();
-                    self.go(ui, Loc::Dir(p), true);
-                }
-            }
-            Event::Submitted(w) if self.loc_edit.is_some_and(|l| l.id() == w) => {
-                let text = self
-                    .loc_edit
-                    .and_then(|l| ui.get(l))
-                    .map(|t| t.text().to_string())
-                    .unwrap_or_default();
-                let cwd = self
-                    .cur_dir()
-                    .map(Path::to_path_buf)
-                    .unwrap_or_else(|| self.env.home.clone());
-                match parse_location(&text, &cwd, &self.env.home) {
-                    Some(Loc::Dir(p)) if !p.is_dir() => {
-                        self.end_location_edit(ui);
-                        if p.exists() {
-                            let parent = p
-                                .parent()
-                                .map_or_else(|| PathBuf::from("/"), Path::to_path_buf);
-                            self.go(ui, Loc::Dir(parent), true);
-                            self.select_after.push(p);
-                        } else {
-                            self.say(
-                                ui,
-                                format!("{} does not exist. Check the spelling or choose a folder in the sidebar.", p.display()),
-                            );
-                        }
-                    }
-                    Some(loc) => {
-                        self.end_location_edit(ui);
+                if w == self.sidebar.id() {
+                    if let Some(p) = self.places.get(i) {
+                        let loc = p.loc.clone();
                         if loc != self.loc {
                             self.go(ui, loc, true);
                         }
                     }
-                    None => self.end_location_edit(ui),
+                } else if w == self.crumbs.id()
+                    && let Some(p) = self.crumb_paths.get(i).cloned()
+                {
+                    self.go(ui, Loc::Dir(p), true);
                 }
             }
+            Event::SortRequested(w, c, d) if w == self.table.id() => self.sort_requested(ui, c, d),
+            Event::CellEdited(w, key, _, text) if w == self.table.id() => {
+                let from = self.rows.borrow().item_of(key).map(|i| i.path.clone());
+                if let Some(from) = from {
+                    self.renamed(ui, from, &text);
+                }
+            }
+            Event::RowContext(w, key, at) if self.is_view(w) => {
+                if key.is_none() {
+                    self.select_keys(ui, &[]);
+                }
+                let menu = self.context_menu(ui, key);
+                ui.open_menu_at(at, menu, false);
+            }
+            Event::Pasted(_, _, data) => self.pasted(ui, &data),
+            Event::PasteFailed(_, why) => self.problem(ui, why),
+            Event::Clicked(w) if w == self.status.id() => self.cancel_ops(ui),
+            Event::Changed(w) if w == self.search.id() => self.filter_changed(ui),
+            Event::Submitted(w) if w == self.search.id() => ui.set_focus(Some(self.view_id())),
+            Event::Submitted(w) if w == self.loc_edit.id() => self.location_submitted(ui),
+            Event::FocusLost(w) if w == self.loc_edit.id() => self.end_location_edit(ui, false),
             _ => {}
         }
     }
@@ -2331,20 +2438,17 @@ mod tests {
     }
 
     #[test]
-    fn breadcrumbs_fold_long_paths() {
-        let c = crumbs(Path::new("/home/me/src"), 6);
-        let labels: Vec<_> = c.iter().map(|(l, _)| l.as_str()).collect();
+    fn breadcrumbs_lead_to_their_folders() {
+        let (labels, paths) = crumbs(Path::new("/home/me/src"));
         assert_eq!(labels, ["/", "home", "me", "src"]);
-        assert_eq!(c[3].1, Path::new("/home/me/src"));
-        let long = crumbs(Path::new("/a/b/c/d/e/f/g"), 4);
-        let labels: Vec<_> = long.iter().map(|(l, _)| l.as_str()).collect();
-        assert_eq!(labels, ["…", "e", "f", "g"]);
-        assert_eq!(long[0].1, Path::new("/a/b/c/d"));
-        assert_eq!(crumbs(Path::new("/"), 6).len(), 1);
+        assert_eq!(paths[0], Path::new("/"));
+        assert_eq!(paths[3], Path::new("/home/me/src"));
+        assert_eq!(crumbs(Path::new("/")).0.len(), 1);
     }
 
     use crate::model::testutil::Tmp;
     use rot_ui::theme::builtin_tokens;
+    use rot_ui::{DialogId, SurfaceRequest};
 
     fn app(t: &Tmp) -> (Ui, Explorer) {
         let home = t.dir("home");
@@ -2382,19 +2486,45 @@ mod tests {
         );
     }
 
-    fn rows(ui: &Ui, e: &Explorer) -> Vec<String> {
-        let t = ui.get(e.table).unwrap();
-        (0..t.model().rows.len())
-            .map(|i| t.model().rows.get(i).unwrap().name.clone())
+    fn rows(e: &Explorer) -> Vec<String> {
+        let r = e.rows.borrow();
+        (0..r.len())
+            .map(|i| r.get(i).unwrap().name.clone())
             .collect()
     }
 
-    fn label(ui: &Ui, id: Id<Label>) -> String {
-        ui.get(id).unwrap().text().to_string()
+    fn field(ui: &Ui, e: &Explorer, key: &str) -> String {
+        ui.get(e.status)
+            .unwrap()
+            .field(key)
+            .unwrap_or_default()
+            .to_string()
+    }
+
+    fn message(ui: &Ui, e: &Explorer) -> Option<(String, Tone)> {
+        ui.get(e.status)
+            .unwrap()
+            .message()
+            .map(|(t, tone)| (t.to_string(), tone))
+    }
+
+    /// The dialogs opened since the last call.
+    fn opened(ui: &mut Ui) -> Vec<DialogId> {
+        ui.take_surface_requests()
+            .into_iter()
+            .filter_map(|r| match r {
+                SurfaceRequest::OpenDialog { id, .. } => Some(id),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn closed(button: u32) -> DialogResult {
+        DialogResult::new(Some(button))
     }
 
     #[test]
-    fn a_listing_fills_the_table_and_the_status_line() {
+    fn a_listing_fills_the_views_and_the_status_bar() {
         let t = Tmp::new();
         let (mut ui, mut e) = app(&t);
         t.file("home/b.txt", "12345");
@@ -2402,12 +2532,14 @@ mod tests {
         t.file("home/.hidden", "");
         t.dir("home/zdir");
         feed(&mut ui, &mut e);
-        assert_eq!(rows(&ui, &e), ["zdir", "a.txt", "b.txt"]);
-        assert_eq!(label(&ui, e.status), "3 items, 3 hidden");
-        assert_eq!(label(&ui, e.space), "1.0 GiB free of 4.0 GiB");
+        assert_eq!(rows(&e), ["zdir", "a.txt", "b.txt"]);
+        assert_eq!(field(&ui, &e, "items"), "3 items, 3 hidden");
+        assert_eq!(field(&ui, &e, "space"), "1.0 GiB free of 4.0 GiB");
+        assert_eq!(ui.get(e.table).unwrap().model().len(), 3);
+        assert_eq!(ui.get(e.grid).unwrap().model().len(), 3);
         e.command(&mut ui, "hidden");
         assert_eq!(
-            rows(&ui, &e),
+            rows(&e),
             [".config", ".local", "zdir", ".hidden", "a.txt", "b.txt"]
         );
         // Selecting two files shows their combined size.
@@ -2415,9 +2547,9 @@ mod tests {
             .iter()
             .map(|n| key_of(&t.path().join("home").join(n)))
             .collect();
-        ui.get_mut(e.table).unwrap().select_keys(&keys);
+        e.select_keys(&mut ui, &keys);
         e.update_status(&mut ui);
-        assert_eq!(label(&ui, e.status), "2 selected (6 B)");
+        assert_eq!(field(&ui, &e, "items"), "2 selected (6 B)");
     }
 
     #[test]
@@ -2434,7 +2566,7 @@ mod tests {
                 items: Vec::new(),
             }),
         );
-        assert!(rows(&ui, &e).is_empty());
+        assert!(rows(&e).is_empty());
         // A change that arrives while still listing is applied after it.
         let extra = t.file("home/new.txt", "x");
         let it = Item::stat(&extra, &e.db).unwrap();
@@ -2448,9 +2580,9 @@ mod tests {
                 space: None,
             }),
         );
-        assert!(rows(&ui, &e).is_empty());
+        assert!(rows(&e).is_empty());
         feed(&mut ui, &mut e);
-        assert_eq!(rows(&ui, &e), ["a.txt", "new.txt"]);
+        assert_eq!(rows(&e), ["a.txt", "new.txt"]);
         // A removal batch.
         e.message(
             &mut ui,
@@ -2461,7 +2593,7 @@ mod tests {
                 space: None,
             }),
         );
-        assert_eq!(rows(&ui, &e), ["new.txt"]);
+        assert_eq!(rows(&e), ["new.txt"]);
     }
 
     #[test]
@@ -2473,14 +2605,14 @@ mod tests {
         feed(&mut ui, &mut e);
         ui.get_mut(e.table).unwrap().select_row(0);
         e.command(&mut ui, "delete");
-        assert_eq!(e.dialogs.len(), 1);
-        let Pending::Delete(p) = &e.dialogs[0].1 else {
+        let ids = opened(&mut ui);
+        assert_eq!(ids.len(), 1);
+        let Some(Tag::Delete(p)) = ui.dialog_tag::<Tag>(ids[0]) else {
             panic!("a confirmation was expected");
         };
         assert_eq!(p, &vec![t.path().join("home/d")]);
         // Cancelling leaves nothing queued.
-        let id = e.dialogs[0].0;
-        e.dialog_closed(&mut ui, id, Some(dialogs::CANCEL));
+        e.dialog_closed(&mut ui, ids[0], closed(dialogs::CANCEL));
         assert!(e.queue.is_empty() && e.running.is_none());
         assert!(t.path().join("home/d").exists());
     }
@@ -2497,11 +2629,29 @@ mod tests {
             &mut ui,
             Event::SortRequested(e.table.id(), 1, SortDir::Desc),
         );
-        assert_eq!(rows(&ui, &e), ["d", "big", "small"]);
+        assert_eq!(rows(&e), ["d", "big", "small"]);
     }
 
     #[test]
-    fn the_context_menu_follows_the_selection() {
+    fn the_filter_field_narrows_both_views_and_navigation_clears_it() {
+        let t = Tmp::new();
+        let (mut ui, mut e) = app(&t);
+        t.file("home/report.txt", "1");
+        t.file("home/notes.txt", "1");
+        let sub = t.dir("home/sub");
+        feed(&mut ui, &mut e);
+        ui.update(e.search, |s| s.set_value("REP"));
+        e.event(&mut ui, Event::Changed(e.search.id()));
+        assert_eq!(rows(&e), ["report.txt"]);
+        assert_eq!(ui.get(e.grid).unwrap().model().len(), 1);
+        assert_eq!(field(&ui, &e, "items"), "1 of 3 match");
+        e.go(&mut ui, Loc::Dir(sub), true);
+        assert_eq!(ui.get(e.search).unwrap().value(), "");
+        assert_eq!(e.rows.borrow().filter(), "");
+    }
+
+    #[test]
+    fn the_icon_view_keeps_the_selection_and_the_context_menu_follows_it() {
         let t = Tmp::new();
         let (mut ui, mut e) = app(&t);
         t.file("home/a.txt", "1");
@@ -2519,14 +2669,22 @@ mod tests {
         let empty = e.context_menu(&mut ui, None);
         assert!(commands(&empty).contains(&"new_folder".to_string()));
         ui.get_mut(e.table).unwrap().select_row(0);
-        let folder = e.context_menu(&mut ui, Some(0));
+        e.command(&mut ui, "view.icons");
+        assert!(e.icons_view);
+        assert_eq!(e.selected_paths(&ui), [t.path().join("home/d")]);
+        let first = e.rows.borrow().keys()[0];
+        let folder = e.context_menu(&mut ui, Some(first));
         let c = commands(&folder);
         assert!(c.contains(&"paste.into".to_string()));
         assert!(c.contains(&"terminal.item".to_string()));
         assert_eq!(e.ctx_target, Some(t.path().join("home/d")));
-        ui.get_mut(e.table).unwrap().select_row(1);
-        let file = e.context_menu(&mut ui, Some(1));
+        let k = e.rows.borrow().keys()[1];
+        e.select_keys(&mut ui, &[k]);
+        let file = e.context_menu(&mut ui, Some(k));
         assert!(!commands(&file).contains(&"paste.into".to_string()));
+        e.command(&mut ui, "view.list");
+        assert!(!e.icons_view);
+        assert_eq!(e.selected_keys(&ui), [k]);
     }
 
     #[test]
@@ -2535,16 +2693,36 @@ mod tests {
         let (mut ui, mut e) = app(&t);
         let sub = t.dir("home/sub");
         e.go(&mut ui, Loc::Dir(sub.clone()), true);
-        assert_eq!(e.loc, Loc::Dir(sub));
+        assert_eq!(e.loc, Loc::Dir(sub.clone()));
+        assert_eq!(
+            ui.get(e.crumbs).unwrap().value().last().map(String::as_str),
+            Some("sub")
+        );
         e.command(&mut ui, "up");
         assert_eq!(e.loc, Loc::Dir(t.path().join("home")));
         e.command(&mut ui, "back");
         assert_eq!(e.hpos, 1);
         assert!(matches!(&e.loc, Loc::Dir(p) if p.ends_with("sub")));
+        // A breadcrumb leads to its folder.
+        let home_idx = e.crumb_paths.iter().position(|p| *p == t.path().join("home"));
+        e.event(
+            &mut ui,
+            Event::SelectionChanged(e.crumbs.id(), home_idx.unwrap()),
+        );
+        assert_eq!(e.loc, Loc::Dir(t.path().join("home")));
+        // The location field replaces the breadcrumbs until it is left.
+        e.command(&mut ui, "location");
+        assert!(e.editing_loc);
+        ui.update(e.loc_edit, |t| t.set_value("sub"));
+        e.event(&mut ui, Event::Submitted(e.loc_edit.id()));
+        assert!(!e.editing_loc);
+        assert_eq!(e.loc, Loc::Dir(sub));
         e.command(&mut ui, "go.trash");
         assert!(e.in_trash());
         assert!(e.table_trash);
+        assert_eq!(ui.get(e.table).unwrap().columns()[2].title, "Deleted");
     }
+
     #[test]
     fn renaming_to_the_shown_lossy_name_changes_nothing() {
         use std::os::unix::ffi::OsStringExt;
@@ -2552,6 +2730,29 @@ mod tests {
         assert_eq!(rename_target(&from, "a\u{fffd}b"), None);
         assert_eq!(rename_target(&from, "c"), Some(PathBuf::from("/d/c")));
     }
+
+    #[test]
+    fn rename_edits_in_place_and_an_edited_cell_queues_the_rename() {
+        let t = Tmp::new();
+        let (mut ui, mut e) = app(&t);
+        let a = t.file("home/a.txt", "1");
+        feed(&mut ui, &mut e);
+        let key = key_of(&a);
+        e.select_keys(&mut ui, &[key]);
+        e.command(&mut ui, "rename");
+        assert_eq!(ui.get(e.table).unwrap().editing(), Some((key, 0)));
+        assert!(opened(&mut ui).is_empty(), "no dialog in the table view");
+        // A name that is not a name is refused with a message.
+        e.event(&mut ui, Event::CellEdited(e.table.id(), key, 0, "x/y".into()));
+        assert!(matches!(message(&ui, &e), Some((_, Tone::Urgent))));
+        assert!(e.running.is_none() && e.queue.is_empty());
+        // The icon view asks in a dialog.
+        e.command(&mut ui, "view.icons");
+        e.command(&mut ui, "rename");
+        let ids = opened(&mut ui);
+        assert!(matches!(ui.dialog_tag::<Tag>(ids[0]), Some(Tag::Rename { .. })));
+    }
+
     #[test]
     fn quitting_during_an_operation_asks_and_cancels_it() {
         let t = Tmp::new();
@@ -2565,24 +2766,24 @@ mod tests {
             reply: tx,
         });
         e.command(&mut ui, "quit");
-        assert!(matches!(e.dialogs.last(), Some((_, Pending::Quit))));
+        let ids = opened(&mut ui);
+        assert!(matches!(ui.dialog_tag::<Tag>(ids[0]), Some(Tag::Quit)));
         assert!(
             !cancel.load(Ordering::Relaxed),
             "nothing is cancelled before the answer"
         );
         // Declining keeps everything running.
-        let id = e.dialogs[0].0;
-        e.dialog_closed(&mut ui, id, Some(dialogs::CANCEL));
+        e.dialog_closed(&mut ui, ids[0], closed(dialogs::CANCEL));
         assert!(!cancel.load(Ordering::Relaxed) && !e.quitting);
         e.event(&mut ui, Event::CloseRequested);
-        let id = e.dialogs[0].0;
-        e.dialog_closed(&mut ui, id, Some(MESSAGE_CONFIRM));
+        let ids = opened(&mut ui);
+        e.dialog_closed(&mut ui, ids[0], closed(MESSAGE_CONFIRM));
         assert!(cancel.load(Ordering::Relaxed) && e.quitting);
         assert_eq!(rx.try_recv().unwrap().res, Resolution::Cancel);
     }
 
     #[test]
-    fn selection_commands_ignore_the_sidebar_focus() {
+    fn selection_commands_ignore_the_sidebar_and_text_field_focus() {
         let t = Tmp::new();
         let (mut ui, mut e) = app(&t);
         t.file("home/a.txt", "1");
@@ -2590,12 +2791,28 @@ mod tests {
         ui.get_mut(e.table).unwrap().select_row(0);
         ui.set_focus(Some(e.sidebar.id()));
         e.command(&mut ui, "delete");
-        assert!(
-            e.dialogs.is_empty(),
-            "no confirmation for the table's selection"
-        );
+        assert!(opened(&mut ui).is_empty(), "no confirmation for the sidebar");
+        ui.set_focus(Some(e.search.id()));
+        e.command(&mut ui, "delete");
+        assert!(opened(&mut ui).is_empty(), "nor for the filter field");
         ui.set_focus(Some(e.table.id()));
         e.command(&mut ui, "delete");
-        assert_eq!(e.dialogs.len(), 1);
+        assert_eq!(opened(&mut ui).len(), 1);
+    }
+
+    #[test]
+    fn keys_bind_from_the_config_and_a_reload_problem_keeps_the_last_good_value() {
+        let t = Tmp::new();
+        let (mut ui, mut e) = app(&t);
+        assert_eq!(
+            ui.shortcuts().chord_for("view.icons").as_deref(),
+            Some("Ctrl+2")
+        );
+        assert_eq!(ui.shortcuts().chord_for("rename").as_deref(), Some("F2"));
+        e.cfg.keys.0.insert("frobnicate".into(), "Ctrl+K".into());
+        e.bind_keys(&mut ui);
+        let (m, tone) = message(&ui, &e).unwrap();
+        assert!(m.starts_with("explorer.toml: keys.frobnicate"), "{m}");
+        assert_eq!(tone, Tone::Urgent);
     }
 }
