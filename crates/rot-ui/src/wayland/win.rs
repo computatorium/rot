@@ -149,8 +149,7 @@ impl State {
             return;
         }
         let wl = win.surf.wl().clone();
-        let new = win.ui.take_damage();
-        win.pending.extend(&new);
+        win.ui.take_damage().take_into(&mut win.pending);
         if win.pending.is_empty() {
             return;
         }
@@ -207,16 +206,18 @@ impl State {
             // All buffers held: retry on the next frame callback.
             None => return,
         };
-        let frame = win.pending.take();
+        let mut frame = Damage::default();
+        win.pending.take_into(&mut frame);
         for b in &mut win.buffers {
-            b.stale.extend(&frame);
+            b.stale.merge(&frame);
         }
-        let region = win.buffers[idx].stale.take();
+        let mut region = Damage::default();
+        win.buffers[idx].stale.take_into(&mut region);
         let Some(canvas) = win.buffers[idx].buffer.canvas(pool) else {
             return;
         };
         let mut painter = Painter::new(canvas, w, h, rot_text::PixelOrder::Bgra);
-        win.ui.paint(&mut painter, &region);
+        win.ui.paint(&mut painter, region.rects());
         for r in &frame {
             wl.damage_buffer(r.x0, r.y0, r.w(), r.h());
         }

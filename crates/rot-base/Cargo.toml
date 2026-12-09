@@ -1,0 +1,25 @@
+[package]
+name = "rot-base"
+description = "Rot's shared vocabulary: pixel units, damage, a byte-bounded LRU and cheap counters"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+# `CountingAlloc`, a global-allocator wrapper that counts allocations per
+# thread (install it in a test binary to assert "zero allocations").
+count-alloc = []
+
+[dependencies]
+
+[dev-dependencies]
+# Lets the integration tests turn `count-alloc` on without making it a
+# default: `cargo test -p rot-base` runs the allocation tests.
+rot-base = { path = ".", features = ["count-alloc"] }
+
+[lints]
+workspace = true

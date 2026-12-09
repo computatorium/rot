@@ -11,6 +11,7 @@ repository = "https://github.com/computatorium/rot"
 publish = false
 
 [workspace.dependencies]
+rot-base = { path = "crates/rot-base" }
 rot-core = { path = "crates/rot-core" }
 rot-sys = { path = "crates/rot-sys" }
 rot-storage = { path = "crates/rot-storage" }

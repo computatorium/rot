@@ -141,22 +141,22 @@ pub enum Orient {
     V,
 }
 
-/// Map one logical coordinate to a physical pixel edge.
-pub(crate) fn px(v: f64, scale: f64) -> i32 {
-    (v * scale).round() as i32
-}
-
 /// Snap a logical rectangle to physical pixels at `scale`.
+///
+/// Compositor geometry keeps `f64` origin + size (`Rect`, `PxRect`) because
+/// window rectangles are stored and compared that way, but every edge is
+/// rounded by the one shared rule, [`rot_base::px`], so a window edge and a
+/// toolkit edge at the same logical coordinate land on the same pixel.
 ///
 /// The four *edges* are rounded independently and the size derived from
 /// them, so two rectangles whose logical edges are the same `f64` (e.g.
 /// `a.x + a.w == b.x`) land on the same physical pixel and never leave a
 /// gap or overlap, at any fractional scale.
 pub fn snap(r: Rect, scale: f64) -> PxRect {
-    let x0 = px(r.x, scale);
-    let y0 = px(r.y, scale);
-    let x1 = px(r.x + r.w, scale);
-    let y1 = px(r.y + r.h, scale);
+    let x0 = rot_base::px(r.x, scale);
+    let y0 = rot_base::px(r.y, scale);
+    let x1 = rot_base::px(r.x + r.w, scale);
+    let y1 = rot_base::px(r.y + r.h, scale);
     PxRect::new(x0, y0, (x1 - x0).max(0), (y1 - y0).max(0))
 }
 

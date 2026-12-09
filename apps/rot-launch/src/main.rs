@@ -453,7 +453,7 @@ fn bench(
     let mut buf = vec![0u8; (bw * bh * 4) as usize];
     let damage = ui.take_damage();
     let mut p = rot_ui::Painter::new(&mut buf, bw, bh, rot_ui::PixelOrder::Bgra);
-    ui.paint(&mut p, &damage);
+    ui.paint(&mut p, damage.rects());
     let total = t0.elapsed();
     let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0;
     println!("entries        {}", items.len());

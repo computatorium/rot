@@ -668,11 +668,11 @@ impl Ui {
     }
 
     /// Take the accumulated damage (physical, clipped to the surface).
-    pub fn take_damage(&mut self) -> Vec<PxRect> {
+    pub fn take_damage(&mut self) -> Damage {
         self.layout();
         let full = self.full_px();
         self.damage.clip_to(full);
-        self.damage.take()
+        std::mem::take(&mut self.damage)
     }
 
     pub fn quit(&mut self) {

@@ -13,6 +13,7 @@ default = []
 serde = ["dep:serde"]
 
 [dependencies]
+rot-base.workspace = true
 serde = { workspace = true, optional = true }
 
 [lints]

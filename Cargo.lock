@@ -3255,6 +3255,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rot-base"
+version = "0.1.0"
+dependencies = [
+ "rot-base",
+]
+
+[[package]]
 name = "rot-clock"
 version = "0.1.0"
 dependencies = [
@@ -3360,6 +3367,7 @@ dependencies = [
 name = "rot-layout"
 version = "0.1.0"
 dependencies = [
+ "rot-base",
  "serde",
 ]
 
@@ -3465,6 +3473,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "parley",
+ "rot-base",
  "rot-theme",
  "swash",
  "unicode-segmentation",
@@ -3492,7 +3501,9 @@ dependencies = [
  "regex",
  "resvg",
  "ropey",
+ "rot-base",
  "rot-core",
+ "rot-layout",
  "rot-text",
  "rot-theme",
  "serde",

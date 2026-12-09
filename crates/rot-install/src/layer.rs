@@ -30,6 +30,7 @@ pub const ROT_PACKAGES: &[&str] = &[
     "rot-monitor",
     "rot-software",
     "rot-explorer",
+    "rot-clock",
     "rot-shell",
 ];
 

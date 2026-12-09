@@ -104,17 +104,18 @@ subcommand requires it, and fails loudly on every error.
 
 | Path | Kind | Owns | May depend on |
 |---|---|---|---|
+| `crates/rot-base` | lib | the shared vocabulary (`docs/plans/core.md` §2): logical `Bounds` and physical `PxRect` edges, the one rounding rule `px`/`snap`/`line_px`, heap-free `Damage`, the byte-bounded O(1) `Lru`, thread-local `stats` counters, `CountingAlloc` (feature `count-alloc`) | std only |
 | `crates/rot-sys` | lib | process spawning (argv only, never a shell; `process::spawn_detached` for programs that outlive the caller: double fork so nothing is reaped, own session, default signal dispositions and empty mask, stdio on /dev/null), cancellation, atomic writes, locks, secrets, hardware discovery (`hw`), inotify watches folded into batches (`watch`: several folders, bounded depth) | std, libc, signal-hook |
 | `crates/rot-core` | lib | config schema + migrations, package/profile catalog, portable profiles, pacman queries, system health checks + repairs, boot inspection, snapper and restic argv, the one human formatter (`fmt`), `file://` URIs and percent-encoding (`uri`), calendar dates and locale (`locale`), previewable command `Step`s, the one appearance loader (`appearance`: data dir, palette lookup, `[appearance]` check, `load_tokens`) | rot-sys, rot-theme, serde, serde_json, toml, libc |
 | `crates/rot-storage` | lib | storage discovery, **pure** planning, plan digests, revalidation, command generation, installation receipts, privileged executor | rot-core, rot-sys, libc, serde, serde_json, toml, sha2, thiserror |
 | `crates/rot-theme` | lib | semantic design tokens, palettes, Base16/24 import, outward theme rendering | serde, toml |
-| `crates/rot-layout` | lib | pure window-management core: geometry, layouts, trees, tags/workspaces, focus, rules, floating | std (serde optional) |
+| `crates/rot-layout` | lib | pure window-management core: geometry, layouts, trees, tags/workspaces, focus, rules, floating | rot-base (pixel rounding), serde (optional) |
 | `crates/rot-install` | lib | installer configuration + validation, generated system files, ordered post-storage steps (pacstrap, configuration, boot loader, services, receipt), live-system facts | rot-core, rot-storage, rot-sys, serde, toml |
 | `apps/rot` | bin | `rot` CLI | rot-core, rot-sys, rot-storage, rot-theme |
 | `apps/rot-wm` | bin + lib | Wayland compositor (`rot-wm`, `rot-wm msg`); the lib (`wm.toml` parsing, validation, xkb keymap check; feature `compositor` off) is what Rot Settings validates against | rot-core, rot-sys, rot-theme, rot-layout, xkbcommon; compositor: smithay (git, pinned), rot-text, rot-desktop, calloop, tracing |
 | `apps/rot-install` | bin | `rot-install`: ratatui TUI, `--config` unattended, `--dry-run`, `--firstboot`, `--list-disks` | rot-install, rot-storage, rot-core, rot-sys, ratatui |
-| `crates/rot-text` | lib | fonts (fontique/Fontconfig), shaping + bidi + line breaking (parley), glyph rasterization (swash), bounded glyph cache, compositing into 8-bit RGBA/BGRA | rot-theme, parley, swash, unicode-segmentation, anyhow |
-| `crates/rot-ui` | lib | native toolkit: widget tree, layout, painter (tiny-skia), theme looks, input/focus, Wayland surfaces (SCTK + calloop), clipboard, IME, AccessKit | rot-text, rot-theme, rot-core, smithay-client-toolkit, wayland-backend (`client_system`: libwayland-client), tiny-skia, accesskit_unix (feature `accessibility`) |
+| `crates/rot-text` | lib | fonts (fontique/Fontconfig), shaping + bidi + line breaking (parley), glyph rasterization (swash), bounded glyph cache, compositing into 8-bit RGBA/BGRA | rot-base, rot-theme, parley, swash, unicode-segmentation, anyhow |
+| `crates/rot-ui` | lib | native toolkit: widget tree, layout, painter (tiny-skia), theme looks, input/focus, Wayland surfaces (SCTK + calloop), clipboard, IME, AccessKit | rot-base, rot-text, rot-theme, rot-core, smithay-client-toolkit, wayland-backend (`client_system`: libwayland-client), tiny-skia, accesskit_unix (feature `accessibility`) |
 | `crates/rot-desktop` | lib | the desktop services every app shares, one implementation each: Desktop Entries (`entry`), launching (`launch`: through rot-wm IPC in a session, else `spawn_detached`; the Default-applications Terminal role `rot.toml [desktop] terminal`, default `foot`; opening files by type and links by `x-scheme-handler/*`), the freedesktop Trash (`trash`), the freedesktop thumbnail cache (`thumbs`: MD5-named PNGs with `Thumb::URI`/`Thumb::MTime`, atomic 0600 writes, `fail/rot` markers), file types and default applications (`mime`: shared-mime-info globs/subclasses/aliases, `mimeapps.list` read and written per the XDG spec, no `xdg-mime`), icon theme lookup (`icons`: `index.theme` cache, Inherits, hicolor, pixmaps, PNG before SVG; theme from `rot.toml [appearance] icon_theme`), the rot-wm IPC client (`wm`), async D-Bus with executor-less connections (`abus`: backoff, `NameOwnerChanged` waits, one log line per state change) and its UPower and NetworkManager readers (`upower`, `nm`), desktop notifications with actions (`notify`), the Secret Service client (`secrets`), the `wpctl` volume reader, coalescing re-read thread and the one async `pactl subscribe` follower (`audio`; exception to the `Cmd` rule: `Cmd` has no async line stream). Users: launcher, Explorer, shell, Settings | rot-sys, rot-core, rot-theme, zbus (async), async-io, futures-lite, serde, serde_json, toml, libc |
 | `apps/rot-launch` | bin | `rot-launch`: application launcher (layer shell), `--dmenu` chooser | rot-ui, rot-desktop, rot-core, rot-sys |
 | `apps/rot-settings` | bin | `rot-settings`: system-wide settings (sidebar categories, search, forms; live pages for displays, sound, network, power, default applications) | rot-ui, rot-desktop, rot-core, rot-sys, rot-theme, rot-wm (lib), smithay-client-toolkit (wlr-output-management on rot-ui's connection), zbus (async, `rot_desktop::abus`, one worker thread) |
@@ -130,7 +131,7 @@ subcommand requires it, and fails loudly on every error.
 Hard rules:
 
 - Headless crates (`rot-sys`, `rot-core`, `rot-storage`, `rot-theme`,
-  `rot-layout`) never depend on graphics, Wayland, Smithay or a TUI library.
+  `rot-layout`, `rot-base`) never depend on graphics, Wayland, Smithay or a TUI library.
 - `rot-layout` has no I/O, no clock, no randomness, no global state.
 - Every external program runs through `rot_sys::process::Cmd`: absolute path,
   argument vector, secrets only on stdin.
@@ -342,6 +343,19 @@ does not replace them.
 
 ### As built (first slice)
 
+**rot-base.** The core-plan C1 package (`docs/plans/core.md`). One home for the
+units (`Bounds`, `PxRect`, `px` computed in f64 and rounded half away from
+zero, `snap`, `line_px`), `Damage` (`Copy`, `[PxRect; 8]` + length, `take_into`
+merges into another `Damage`; overflow collapses to the bounding box), `Lru<K, V>`
+(slab with `u32` links + `HashMap`; `get`/`peek`/`insert`/`remove` O(1), `get`
+makes no allocation, a value costing more than the budget is refused),
+`stats` (a closed `Stat` set of thread-local counters, `snapshot`/`since`/`reset`)
+and `CountingAlloc`. rot-ui's `geom` re-exports them, rot-layout rounds through
+`rot_base::px`, and the rot-text `GlyphCache` is a thin wrapper over `Lru`
+(the sort-all eviction is gone). Tests: Lru 100k random operations against a
+model, counted zero-allocation `get`/`peek`/`Damage`, and a 10k-edge snapping
+parity test between rot-ui and rot-layout at seven scales.
+
 **rot-text.** `TextSystem` owns the parley `FontContext` (fontique with
 the system Fontconfig backend, linked, not dlopened) and `LayoutContext`,
 a swash `ScaleContext` and the glyph cache. `TextStyle::ui/mono(&Typography)`
@@ -361,12 +375,13 @@ pixels, x is quantized to ¼ px — and composites straight into the
 premultiplied target (RGBA, or BGRA for `wl_shm`), clipped. Colour glyphs
 (COLR, CBDT) blend as images. Cache: one mask per (font blob, index, glyph,
 size in 1/64 px, x bucket, mode, hinting, variation/synthesis hash), LRU by
-bytes (4 MiB default; eviction sweeps to ¾ of the budget). No atlas: on the
+bytes (4 MiB default) on `rot_base::Lru`, which evicts the least recently used entry one at a time in O(1). No atlas: on the
 CPU a per-glyph mask blits as fast as an atlas slot and needs no packing.
 
 **rot-ui.** Layers, each usable alone and testable without Wayland:
-`geom` (logical `Bounds` stored as edges; `snap` rounds edges, never sizes;
-`line_px` gives whole-pixel lines ≥ 1; bounded `Damage`), `layout`
+`geom` (re-exports `rot-base`: logical `Bounds` stored as edges; `snap` rounds edges, never sizes;
+`line_px` gives whole-pixel lines ≥ 1; `Damage` is a fixed `[PxRect; 8]` with no heap, `Ui::take_damage` returns it by value;
+`rot_layout::snap` rounds through the same `rot_base::px`, tested edge for edge), `layout`
 (one-pass measure/arrange: flex row/column with gap, padding, align,
 justify, grow/shrink, fixed/min/max; equal-column grid; vertical scroll
 area; rows mirror for RTL; `Space` steps follow the density token),

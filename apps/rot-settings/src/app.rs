@@ -2547,7 +2547,7 @@ mod tests {
                 let mut buf = vec![0u8; (w * h * 4) as usize];
                 let damage = ui.take_damage();
                 let mut p = rot_ui::Painter::new(&mut buf, w, h, rot_ui::PixelOrder::Bgra);
-                ui.paint(&mut p, &damage);
+                ui.paint(&mut p, damage.rects());
                 assert!(buf.iter().any(|b| *b != 0), "{page} {q:?} painted nothing");
             }
         }

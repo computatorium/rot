@@ -23,8 +23,8 @@ impl Frame {
     pub(crate) fn paint(&mut self, ui: &mut Ui) -> Vec<PxRect> {
         let d = ui.take_damage();
         let mut p = Painter::new(&mut self.buf, self.w, self.h, PixelOrder::Rgba);
-        ui.paint(&mut p, &d);
-        d
+        ui.paint(&mut p, d.rects());
+        d.rects().to_vec()
     }
     pub(crate) fn px(&self, x: i32, y: i32) -> Rgba {
         read_pixel(&self.buf, self.w, PixelOrder::Rgba, x as u32, y as u32)

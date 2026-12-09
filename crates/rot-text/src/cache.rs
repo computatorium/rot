@@ -5,10 +5,9 @@
 //! the CPU, so an atlas texture buys nothing: a glyph is blitted straight
 //! from its own mask into the target pixmap. Entries are charged by their
 //! byte size plus a fixed overhead; when the budget is exceeded the least
-//! recently used entries are evicted down to 3/4 of the budget in one
-//! sweep (amortized O(1) per insert, no per-access list maintenance).
+//! recently used entries are evicted one at a time ([`rot_base::Lru`], O(1)).
 
-use std::collections::HashMap;
+use rot_base::Lru;
 
 /// Bookkeeping overhead charged per entry (key, header, map slot).
 const ENTRY_OVERHEAD: usize = 64;
@@ -62,31 +61,13 @@ impl GlyphMask {
     }
 }
 
-struct Entry {
-    mask: GlyphMask,
-    last_used: u64,
-}
-
 /// Cache counters, for diagnostics and tests.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct CacheStats {
-    pub entries: usize,
-    pub bytes: usize,
-    pub budget: usize,
-    pub hits: u64,
-    pub misses: u64,
-    pub evictions: u64,
-}
+pub type CacheStats = rot_base::LruStats;
 
-/// LRU-by-bytes glyph mask cache.
+/// Byte-bounded glyph mask cache on [`rot_base::Lru`]. A mask larger than
+/// the whole budget is never stored (the caller simply does not draw it).
 pub struct GlyphCache {
-    map: HashMap<GlyphKey, Entry>,
-    bytes: usize,
-    budget: usize,
-    tick: u64,
-    hits: u64,
-    misses: u64,
-    evictions: u64,
+    lru: Lru<GlyphKey, GlyphMask>,
 }
 
 fn cost(m: &GlyphMask) -> usize {
@@ -96,85 +77,32 @@ fn cost(m: &GlyphMask) -> usize {
 impl GlyphCache {
     pub fn new(budget: usize) -> GlyphCache {
         GlyphCache {
-            map: HashMap::new(),
-            bytes: 0,
-            budget,
-            tick: 0,
-            hits: 0,
-            misses: 0,
-            evictions: 0,
+            lru: Lru::new(budget),
         }
     }
 
     pub fn stats(&self) -> CacheStats {
-        CacheStats {
-            entries: self.map.len(),
-            bytes: self.bytes,
-            budget: self.budget,
-            hits: self.hits,
-            misses: self.misses,
-            evictions: self.evictions,
-        }
+        self.lru.stats()
     }
 
     pub fn clear(&mut self) {
-        self.map.clear();
-        self.bytes = 0;
+        self.lru.clear();
     }
 
+    /// Look up and mark most recently used (counts a hit or a miss).
     pub(crate) fn get(&mut self, k: &GlyphKey) -> Option<&GlyphMask> {
-        self.tick += 1;
-        let t = self.tick;
-        match self.map.get_mut(k) {
-            Some(e) => {
-                self.hits += 1;
-                e.last_used = t;
-                Some(&e.mask)
-            }
-            None => {
-                self.misses += 1;
-                None
-            }
-        }
+        self.lru.get(k)
     }
 
     /// Look up without touching recency or counters.
     pub(crate) fn peek(&self, k: &GlyphKey) -> Option<&GlyphMask> {
-        self.map.get(k).map(|e| &e.mask)
+        self.lru.peek(k)
     }
 
-    pub(crate) fn insert(&mut self, k: GlyphKey, mut mask: GlyphMask) -> &GlyphMask {
+    pub(crate) fn insert(&mut self, k: GlyphKey, mut mask: GlyphMask) {
         mask.data.shrink_to_fit();
-        self.tick += 1;
         let c = cost(&mask);
-        if let Some(old) = self.map.remove(&k) {
-            self.bytes -= cost(&old.mask);
-        }
-        if self.bytes + c > self.budget {
-            self.evict((self.budget / 4 * 3).saturating_sub(c));
-        }
-        self.bytes += c;
-        let e = self.map.entry(k).or_insert(Entry {
-            mask,
-            last_used: self.tick,
-        });
-        &e.mask
-    }
-
-    /// Evict least recently used entries until at most `target` bytes remain.
-    fn evict(&mut self, target: usize) {
-        let mut order: Vec<(u64, GlyphKey)> =
-            self.map.iter().map(|(k, e)| (e.last_used, *k)).collect();
-        order.sort_unstable_by_key(|(t, _)| *t);
-        for (_, k) in order {
-            if self.bytes <= target {
-                break;
-            }
-            if let Some(e) = self.map.remove(&k) {
-                self.bytes -= cost(&e.mask);
-                self.evictions += 1;
-            }
-        }
+        self.lru.insert(k, mask, c);
     }
 }
 

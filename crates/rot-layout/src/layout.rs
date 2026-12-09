@@ -8,7 +8,8 @@
 //! exactly `round(gaps_inner * scale)` pixels and tiles + gaps fill the
 //! area with no holes or overlaps.
 
-use crate::geom::{Edges, Orient, PxRect, Rect, px};
+use crate::geom::{Edges, Orient, PxRect, Rect};
+use rot_base::px;
 
 /// Which side of the area the master region sits on.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
