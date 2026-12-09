@@ -70,8 +70,12 @@ pub fn current_tokens() -> Result<Tokens> {
 }
 
 /// Render every `*.in` template under `templates` into `out/<app>/<name>`.
-pub fn render_all(templates: &Path, out: &Path, tokens: &Tokens) -> Result<Vec<PathBuf>> {
-    let extra = Extra::default();
+pub fn render_all(
+    templates: &Path,
+    out: &Path,
+    tokens: &Tokens,
+    extra: &Extra,
+) -> Result<Vec<PathBuf>> {
     let mut written = Vec::new();
     let mut apps: Vec<_> = std::fs::read_dir(templates)
         .with_context(|| format!("reading {}", templates.display()))?
@@ -90,7 +94,7 @@ pub fn render_all(templates: &Path, out: &Path, tokens: &Tokens) -> Result<Vec<P
                 continue;
             };
             let text = std::fs::read_to_string(&p)?;
-            let rendered = render(&text, tokens, &extra)
+            let rendered = render(&text, tokens, extra)
                 .with_context(|| format!("rendering {}", p.display()))?;
             let dst = out.join(app.file_name()).join(name);
             std::fs::create_dir_all(dst.parent().expect("has parent"))?;
@@ -175,6 +179,7 @@ pub fn run(json: bool, cmd: ThemeCmd) -> Result<()> {
                 let o = overrides()?;
                 let p = find_palette(o.palette.as_deref().unwrap_or("rot"))?;
                 let mut all = Vec::new();
+                let extra = Extra::default().with_both_modes(&p, &o)?;
                 for mode in [Mode::Dark, Mode::Light] {
                     if p.variant(mode).is_some() {
                         let t = Tokens::resolve(&p, mode, &o)?;
@@ -182,13 +187,21 @@ pub fn run(json: bool, cmd: ThemeCmd) -> Result<()> {
                             &templates,
                             &Path::new("/etc/rot/theme").join(mode.as_str()),
                             &t,
+                            &extra,
                         )?);
                     }
                 }
                 all
             } else {
                 let out = rot_sys::fsutil::xdg_state_home()?.join("rot/theme");
-                render_all(&templates, &out, &current_tokens()?)?
+                let o = overrides()?;
+                let p = find_palette(o.palette.as_deref().unwrap_or("rot"))?;
+                render_all(
+                    &templates,
+                    &out,
+                    &Tokens::resolve_auto(&p, prefers_dark(), &o)?,
+                    &Extra::default().with_both_modes(&p, &o)?,
+                )?
             };
             emit(json, &written, |w| {
                 eprintln!("Wrote {} theme files.", w.len())

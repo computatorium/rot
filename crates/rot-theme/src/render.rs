@@ -33,6 +33,32 @@ impl Default for Extra {
     }
 }
 
+impl Extra {
+    /// Add every variable of both modes with a `dark`/`light` prefix
+    /// (`@darkHexBackground@`, `@lightText@`) for applications that switch
+    /// mode at runtime. A palette with one variant fills both from it.
+    pub fn with_both_modes(
+        mut self,
+        palette: &crate::Palette,
+        overrides: &crate::Overrides,
+    ) -> Result<Extra, crate::ThemeError> {
+        use crate::Mode;
+        for mode in [Mode::Dark, Mode::Light] {
+            let m = if palette.variant(mode).is_some() {
+                mode
+            } else {
+                mode.opposite()
+            };
+            let t = Tokens::resolve(palette, m, overrides)?;
+            for (k, v) in t.variables(&Extra::default()) {
+                self.vars
+                    .insert(format!("{}{}", mode.as_str(), capitalize(&k)), v);
+            }
+        }
+        Ok(self)
+    }
+}
+
 fn capitalize(s: &str) -> String {
     let mut c = s.chars();
     c.next()

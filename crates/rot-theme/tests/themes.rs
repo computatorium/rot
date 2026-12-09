@@ -313,13 +313,16 @@ fn every_template_renders_with_every_palette() {
     let schemes = schemes();
     palettes.push(Palette::from_base16(schemes.list().first().unwrap()).unwrap());
     for p in &palettes {
+        let extra = Extra::default()
+            .with_both_modes(p, &Overrides::default())
+            .unwrap();
         for mode in [Mode::Dark, Mode::Light] {
             let Ok(tokens) = Tokens::resolve(p, mode, &Overrides::default()) else {
                 continue;
             };
             for path in &templates {
                 let text = fs::read_to_string(path).unwrap();
-                let out = render(&text, &tokens, &Extra::default())
+                let out = render(&text, &tokens, &extra)
                     .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
                 assert!(!out.is_empty());
             }

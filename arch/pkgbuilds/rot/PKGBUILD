@@ -7,7 +7,7 @@
 # Local builds: ci/build-packages.sh (uses `git archive`, same PKGBUILD).
 
 pkgbase=rot
-pkgname=(rot-cli rot-data rot-branding)
+pkgname=(rot-cli rot-data rot-branding rot-defaults)
 pkgver=0.1.0
 pkgrel=1
 pkgdesc='Rot, an Arch Linux derivative'
@@ -78,4 +78,14 @@ package_rot-branding() {
   install -Dm644 assets/branding/*.svg -t "$pkgdir/usr/share/rot/branding"
   install -Dm644 assets/branding/rot-mark.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/rot.svg"
   install -Dm644 assets/branding/LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
+
+package_rot-defaults() {
+  pkgdesc='Rot default application settings for the Rot session (foot, fuzzel)'
+  arch=(any)
+  depends=(rot-cli)
+  optdepends=('foot: default terminal' 'fuzzel: launcher' 'ttf-ibm-plex: default monospace font')
+  cd "$pkgbase-$pkgver"
+  install -d "$pkgdir/usr/share/rot/xdg"
+  cp -r --no-preserve=ownership arch/defaults/xdg/. "$pkgdir/usr/share/rot/xdg/"
 }
