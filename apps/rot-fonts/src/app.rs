@@ -430,7 +430,11 @@ impl Fonts {
         if self.owner.is_none() {
             return self.problem(ui, "This font is not installed by a package.");
         }
-        let argv = ["rot-software".to_owned(), "search".to_owned()];
+        let argv = [
+            "rot-software".to_owned(),
+            "--search".to_owned(),
+            self.owner.clone().unwrap_or_default(),
+        ];
         if let Err(e) = rot_desktop::launch::launch(&argv, None) {
             self.problem(ui, format!("cannot open Software: {e:#}"));
         }
