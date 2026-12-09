@@ -1,0 +1,31 @@
+[package]
+name = "rot-settings"
+description = "Rot Settings: system-wide settings (appearance, windows, keyboard, updates, about)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "rot-settings"
+path = "src/main.rs"
+
+[features]
+default = ["accessibility"]
+# AT-SPI export (screen readers) through rot-ui/AccessKit.
+accessibility = ["rot-ui/accessibility"]
+
+[dependencies]
+anyhow.workspace = true
+rot-core.workspace = true
+rot-sys.workspace = true
+rot-theme.workspace = true
+rot-ui = { path = "../../crates/rot-ui", default-features = false }
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,58 @@
+//! Rot Settings: system-wide settings, organized by category with search.
+//!
+//! Application preferences live in each application (Ctrl+,); everything
+//! system-wide lives here (see "Settings placement" in docs/ARCHITECTURE.md).
+
+mod app;
+mod model;
+mod pages;
+mod store;
+mod sys;
+
+use anyhow::Result;
+use rot_ui::{Ui, WindowSpec};
+
+const USAGE: &str = "\
+Usage: rot-settings [PAGE]
+
+System-wide settings: appearance, windows, keyboard, updates, about.
+
+  PAGE            Open this page: appearance, windows, keyboard, updates, about.
+  -h, --help      Show this help.
+
+Keys: Ctrl+F search, Alt+Up/Down previous/next category, Ctrl+Q quit.";
+
+fn main() {
+    let mut page = None;
+    for a in std::env::args().skip(1) {
+        match a.as_str() {
+            "-h" | "--help" => {
+                println!("{USAGE}");
+                return;
+            }
+            p if !p.starts_with('-') && page.is_none() => page = Some(p.to_string()),
+            o => {
+                eprintln!("rot-settings: unknown argument {o:?}\n\n{USAGE}");
+                std::process::exit(2);
+            }
+        }
+    }
+    if let Err(e) = run(page.as_deref()) {
+        eprintln!("rot-settings: {e:#}");
+        std::process::exit(1);
+    }
+}
+
+fn run(page: Option<&str>) -> Result<()> {
+    let env = store::Env::system()?;
+    let tokens = rot_ui::theme::load_tokens_or_builtin();
+    let mut ui = Ui::new(&tokens);
+    let app = app::Settings::build(&mut ui, env, page)?;
+    rot_ui::check_display()?;
+    rot_ui::run(
+        WindowSpec::toplevel("Settings", "org.rot.Settings", 960, 640),
+        ui,
+        app,
+    )?;
+    Ok(())
+}

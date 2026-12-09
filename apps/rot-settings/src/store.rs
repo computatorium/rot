@@ -1,0 +1,403 @@
+//! The configuration files Settings reads and writes: `rot.toml`
+//! (`[appearance]`) and `wm.toml`, each as defaults < machine < user layers.
+//!
+//! Reads give the effective value, the value without the user layer (what
+//! "Reset" returns to) and the user's own entry. Writes touch only the user
+//! file, only when the value changes, and validate before replacing it.
+
+use std::path::{Path, PathBuf};
+
+use rot_theme::Overrides;
+use serde::Deserialize;
+use toml::{Table, Value};
+
+/// `rot-wm`'s documented defaults, the lowest `wm.toml` layer.
+pub const WM_DEFAULTS: &str = include_str!("../../rot-wm/data/wm.toml");
+
+/// Where everything lives; tests point it at a temporary directory.
+#[derive(Clone, Debug)]
+pub struct Env {
+    pub config_home: PathBuf,
+    pub etc: PathBuf,
+    pub data_dir: PathBuf,
+    pub updates_json: PathBuf,
+    pub wm_sock: Option<PathBuf>,
+}
+
+impl Env {
+    pub fn system() -> anyhow::Result<Env> {
+        Ok(Env {
+            config_home: rot_sys::fsutil::xdg_config_home()?,
+            etc: PathBuf::from("/etc/rot"),
+            data_dir: std::env::var_os("ROT_DATA_DIR")
+                .map_or_else(|| PathBuf::from("/usr/share/rot"), PathBuf::from),
+            updates_json: PathBuf::from("/var/lib/rot/updates.json"),
+            wm_sock: std::env::var_os("ROT_WM_SOCK")
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from),
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    /// `rot.toml`, keys start with `appearance.`.
+    Rot,
+    /// `wm.toml`, read by the compositor.
+    Wm,
+}
+
+impl Target {
+    pub fn file_name(self) -> &'static str {
+        match self {
+            Target::Rot => "rot.toml",
+            Target::Wm => "wm.toml",
+        }
+    }
+    pub fn user_path(self, env: &Env) -> PathBuf {
+        env.config_home.join("rot").join(self.file_name())
+    }
+    pub fn machine_path(self, env: &Env) -> PathBuf {
+        env.etc.join(self.file_name())
+    }
+}
+
+/// `[appearance]` defaults as the toolkit resolves them when nothing is set.
+fn appearance_defaults() -> Table {
+    let t = rot_theme::Typography::default();
+    let mut a = Table::new();
+    a.insert("palette".into(), "rot".into());
+    a.insert("mode".into(), "auto".into());
+    a.insert("accent".into(), "palette".into());
+    a.insert("font".into(), t.ui_family.into());
+    a.insert("mono_font".into(), t.mono_family.into());
+    a.insert("size".into(), Value::Float(f64::from(t.ui_size_px)));
+    a.insert("density".into(), "normal".into());
+    a.insert("motion".into(), true.into());
+    let mut top = Table::new();
+    top.insert("appearance".into(), Value::Table(a));
+    top
+}
+
+fn lookup<'a>(t: &'a Table, key: &str) -> Option<&'a Value> {
+    let mut parts = key.split('.');
+    let mut cur = t.get(parts.next()?)?;
+    for p in parts {
+        cur = cur.as_table()?.get(p)?;
+    }
+    Some(cur)
+}
+
+/// Numbers compare by value whether written as integers or floats.
+pub fn same(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Integer(x), Value::Float(y)) | (Value::Float(y), Value::Integer(x)) => {
+            (*x as f64 - y).abs() < 1e-9
+        }
+        (Value::Float(x), Value::Float(y)) => (x - y).abs() < 1e-9,
+        _ => a == b,
+    }
+}
+
+fn read_table(path: &Path) -> Result<Table, String> {
+    let text = rot_sys::fsutil::read_opt(path)
+        .map_err(|e| format!("{}: {e:#}", path.display()))?
+        .unwrap_or_default();
+    toml::from_str(&text).map_err(|e| format!("{}: {}", path.display(), e.message()))
+}
+
+/// The three layers of one file.
+#[derive(Clone, Debug, Default)]
+pub struct Layers {
+    defaults: Table,
+    machine: Table,
+    user: Table,
+}
+
+impl Layers {
+    pub fn load(env: &Env, target: Target) -> Result<Layers, String> {
+        let defaults = match target {
+            Target::Rot => appearance_defaults(),
+            Target::Wm => {
+                toml::from_str(WM_DEFAULTS).map_err(|e| format!("wm.toml defaults: {e}"))?
+            }
+        };
+        Ok(Layers {
+            defaults,
+            machine: read_table(&target.machine_path(env))?,
+            user: read_table(&target.user_path(env))?,
+        })
+    }
+
+    #[cfg(test)]
+    pub fn from_texts(defaults: &str, machine: &str, user: &str) -> Layers {
+        let p = |s: &str| toml::from_str(s).expect("test toml");
+        Layers {
+            defaults: p(defaults),
+            machine: p(machine),
+            user: p(user),
+        }
+    }
+
+    /// The value in force: user, then machine, then defaults.
+    pub fn effective(&self, key: &str) -> Option<Value> {
+        lookup(&self.user, key)
+            .or_else(|| self.base_ref(key))
+            .cloned()
+    }
+
+    fn base_ref(&self, key: &str) -> Option<&Value> {
+        lookup(&self.machine, key).or_else(|| lookup(&self.defaults, key))
+    }
+
+    /// The value without the user layer: what Reset returns to.
+    pub fn base(&self, key: &str) -> Option<Value> {
+        self.base_ref(key).cloned()
+    }
+
+    pub fn user(&self, key: &str) -> Option<Value> {
+        lookup(&self.user, key).cloned()
+    }
+
+    /// True when the user file sets `key` to something other than the base.
+    pub fn differs(&self, key: &str) -> bool {
+        match (self.user(key), self.base(key)) {
+            (Some(u), Some(b)) => !same(&u, &b),
+            (Some(_), None) => true,
+            _ => false,
+        }
+    }
+
+    /// Defaults < machine < user merged into one table.
+    pub fn merged(&self) -> Table {
+        let mut t = self.defaults.clone();
+        rot_core::config::merge(&mut t, self.machine.clone());
+        rot_core::config::merge(&mut t, self.user.clone());
+        t
+    }
+}
+
+/// rot-theme's check of `[appearance]`, as `rot` and rot-ui run it.
+pub fn appearance_check(t: &Table) -> Vec<(String, String)> {
+    match Overrides::deserialize(Value::Table(t.clone())) {
+        Ok(_) => vec![],
+        Err(e) => vec![("*".to_string(), e.message().to_string())],
+    }
+}
+
+/// Write `key = value` in the user's file. Returns false (and writes
+/// nothing) when the effective value already equals `value`.
+pub fn write(env: &Env, target: Target, key: &str, value: &Value) -> Result<bool, String> {
+    let layers = Layers::load(env, target)?;
+    if layers.effective(key).is_some_and(|c| same(&c, value)) {
+        return Ok(false);
+    }
+    let file = target.user_path(env);
+    // Going back to what the lower layers say removes the override.
+    if layers.base(key).is_some_and(|b| same(&b, value)) {
+        return rot_core::config::unset_key(&file, key).map_err(|e| format!("{e:#}"));
+    }
+    match target {
+        Target::Rot => {
+            rot_core::config::set_key(&file, key, &value.to_string(), Some(&appearance_check))
+                .map_err(|e| format!("{e:#}"))?;
+        }
+        Target::Wm => set_wm_key(&file, key, value).map_err(|e| format!("{e:#}"))?,
+    }
+    Ok(true)
+}
+
+/// Remove the user's entry for `key`.
+pub fn reset(env: &Env, target: Target, key: &str) -> Result<bool, String> {
+    rot_core::config::unset_key(&target.user_path(env), key).map_err(|e| format!("{e:#}"))
+}
+
+// ROT-GAP(settings-wm-write): `rot_core::config::set_key` validates the file
+// against the rot.toml schema, which rejects every wm.toml table, so wm.toml
+// is edited here (same read-modify-write, atomic replace). It needs a
+// schema-parameterised `set_key` and rot-wm's validation as a library.
+fn set_wm_key(file: &Path, key: &str, value: &Value) -> anyhow::Result<()> {
+    use anyhow::Context;
+    let text = rot_sys::fsutil::read_opt(file)?.unwrap_or_default();
+    let mut table: Table =
+        toml::from_str(&text).with_context(|| format!("parsing {}", file.display()))?;
+    let keys: Vec<&str> = key.split('.').collect();
+    let mut t = &mut table;
+    for k in &keys[..keys.len() - 1] {
+        t = t
+            .entry((*k).to_string())
+            .or_insert_with(|| Value::Table(Table::new()))
+            .as_table_mut()
+            .with_context(|| format!("{k} is not a table in {}", file.display()))?;
+    }
+    t.insert(keys[keys.len() - 1].to_string(), value.clone());
+    table.entry("schema").or_insert_with(|| Value::Integer(1));
+    rot_sys::fsutil::atomic_write(file, toml::to_string(&table)?.as_bytes(), 0o644)
+}
+
+#[cfg(test)]
+pub mod testenv {
+    use super::Env;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    /// A fresh directory standing in for `~/.config` and `/etc/rot`;
+    /// removed on drop.
+    pub struct Tmp(pub PathBuf);
+
+    impl Tmp {
+        pub fn new() -> Tmp {
+            static N: AtomicU32 = AtomicU32::new(0);
+            let d = std::env::temp_dir().join(format!(
+                "rot-settings-test-{}-{}",
+                std::process::id(),
+                N.fetch_add(1, Ordering::Relaxed)
+            ));
+            std::fs::create_dir_all(&d).expect("temp dir");
+            Tmp(d)
+        }
+        pub fn env(&self) -> Env {
+            Env {
+                config_home: self.0.join("config"),
+                etc: self.0.join("etc"),
+                data_dir: self.0.join("data"),
+                updates_json: self.0.join("updates.json"),
+                wm_sock: None,
+            }
+        }
+    }
+
+    impl Drop for Tmp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::testenv::Tmp;
+    use super::*;
+
+    #[test]
+    fn layers_resolve_user_over_machine_over_defaults() {
+        let l = Layers::from_texts(
+            "[a]\nx = 1\ny = 2\nz = 3\n",
+            "[a]\ny = 20\nz = 30\n",
+            "[a]\nz = 300\n",
+        );
+        assert_eq!(l.effective("a.x"), Some(Value::Integer(1)));
+        assert_eq!(l.effective("a.y"), Some(Value::Integer(20)));
+        assert_eq!(l.effective("a.z"), Some(Value::Integer(300)));
+        assert_eq!(l.base("a.z"), Some(Value::Integer(30)));
+        assert!(l.differs("a.z"));
+        assert!(!l.differs("a.y"));
+        assert_eq!(l.effective("a.nope"), None);
+    }
+
+    #[test]
+    fn same_value_in_user_file_is_not_a_difference() {
+        let l = Layers::from_texts("[a]\nx = 1\n", "", "[a]\nx = 1.0\n");
+        assert!(!l.differs("a.x"));
+    }
+
+    #[test]
+    fn appearance_roundtrip_and_no_unchanged_writes() {
+        let tmp = Tmp::new();
+        let env = tmp.env();
+        // Equal to the default: nothing is written.
+        let unchanged = write(&env, Target::Rot, "appearance.mode", &"auto".into());
+        assert_eq!(unchanged, Ok(false));
+        assert!(!Target::Rot.user_path(&env).exists());
+
+        assert_eq!(
+            write(&env, Target::Rot, "appearance.mode", &"light".into()),
+            Ok(true)
+        );
+        assert_eq!(
+            write(&env, Target::Rot, "appearance.size", &Value::Float(16.0)),
+            Ok(true)
+        );
+        let l = Layers::load(&env, Target::Rot).unwrap();
+        assert_eq!(l.effective("appearance.mode"), Some("light".into()));
+        assert!(l.differs("appearance.mode"));
+        // Same value again: no second write.
+        assert_eq!(
+            write(&env, Target::Rot, "appearance.mode", &"light".into()),
+            Ok(false)
+        );
+
+        assert_eq!(reset(&env, Target::Rot, "appearance.mode"), Ok(true));
+        let l = Layers::load(&env, Target::Rot).unwrap();
+        assert_eq!(l.effective("appearance.mode"), Some("auto".into()));
+        assert_eq!(l.effective("appearance.size"), Some(Value::Float(16.0)));
+    }
+
+    #[test]
+    fn invalid_appearance_is_refused_and_leaves_the_file_alone() {
+        let tmp = Tmp::new();
+        let env = tmp.env();
+        write(&env, Target::Rot, "appearance.mode", &"dark".into()).unwrap();
+        let before = std::fs::read_to_string(Target::Rot.user_path(&env)).unwrap();
+        let e = write(&env, Target::Rot, "appearance.density", &"huge".into()).unwrap_err();
+        assert!(e.contains("density") || e.contains("huge"), "{e}");
+        let after = std::fs::read_to_string(Target::Rot.user_path(&env)).unwrap();
+        assert_eq!(before, after);
+    }
+
+    #[test]
+    fn wm_roundtrip_keeps_other_keys() {
+        let tmp = Tmp::new();
+        let env = tmp.env();
+        let f = Target::Wm.user_path(&env);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(&f, "schema = 1\n[bindings]\n\"Super+d\" = \"none\"\n").unwrap();
+        assert_eq!(
+            write(&env, Target::Wm, "general.gaps_inner", &Value::Integer(8)),
+            Ok(true)
+        );
+        let l = Layers::load(&env, Target::Wm).unwrap();
+        assert_eq!(l.effective("general.gaps_inner"), Some(Value::Integer(8)));
+        assert_eq!(l.effective("general.gaps_outer"), Some(Value::Integer(3)));
+        assert!(l.user("bindings").is_some());
+        // Choosing the default again drops the override instead of pinning it.
+        assert_eq!(
+            write(&env, Target::Wm, "general.gaps_inner", &Value::Integer(3)),
+            Ok(true)
+        );
+        let l = Layers::load(&env, Target::Wm).unwrap();
+        assert_eq!(l.user("general.gaps_inner"), None);
+        assert_eq!(l.effective("general.gaps_inner"), Some(Value::Integer(3)));
+        assert_eq!(reset(&env, Target::Wm, "general.gaps_inner"), Ok(false));
+    }
+
+    #[test]
+    fn broken_user_file_is_reported_with_its_path() {
+        let tmp = Tmp::new();
+        let env = tmp.env();
+        let f = Target::Wm.user_path(&env);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(&f, "this is not toml").unwrap();
+        let e = Layers::load(&env, Target::Wm).unwrap_err();
+        assert!(e.contains("wm.toml"), "{e}");
+    }
+
+    #[test]
+    fn wm_defaults_parse_and_have_the_keys_settings_use() {
+        let l = Layers::load(&Tmp::new().env(), Target::Wm).unwrap();
+        for k in [
+            "general.gaps_inner",
+            "general.gaps_outer",
+            "general.border_width",
+            "general.layout",
+            "general.smart_gaps",
+            "input.keyboard.layout",
+            "input.keyboard.variant",
+            "input.keyboard.options",
+            "input.keyboard.repeat_rate",
+            "input.keyboard.repeat_delay",
+        ] {
+            assert!(l.effective(k).is_some(), "wm.toml has no {k}");
+        }
+    }
+}

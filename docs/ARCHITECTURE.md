@@ -110,6 +110,7 @@ subcommand requires it, and fails loudly on every error.
 | `crates/rot-text` | lib | fonts (fontique/Fontconfig), shaping + bidi + line breaking (parley), glyph rasterization (swash), bounded glyph cache, compositing into 8-bit RGBA/BGRA | rot-theme, parley, swash, unicode-segmentation |
 | `crates/rot-ui` | lib | native toolkit: widget tree, layout, painter (tiny-skia), theme looks, input/focus, Wayland surfaces (SCTK + calloop), clipboard, IME, AccessKit | rot-text, rot-theme, rot-core, smithay-client-toolkit, tiny-skia, accesskit_unix (feature `accessibility`) |
 | `apps/rot-launch` | bin | `rot-launch`: application launcher (layer shell), `--dmenu` chooser | rot-ui, rot-core, rot-sys |
+| `apps/rot-settings` | bin | `rot-settings`: system-wide settings (sidebar categories, search, forms) | rot-ui, rot-core, rot-sys, rot-theme |
 | `arch/` | data | catalog, PKGBUILDs, profiles, archiso, pacman config | — |
 | `themes/` | data | outward theme templates (`*.in`), Base16/24 scheme collection | — |
 | `assets/` | data | branding, artwork | — |
@@ -575,6 +576,7 @@ Split Arch packages from one `PKGBUILD` in `arch/pkgbuilds/rot`:
 | `rot-defaults` | Rot-session application defaults (`/usr/share/rot/xdg`) | rot-cli |
 | `rot-wm` | compositor, reference `wm.toml`, the `rot` Wayland session | libinput, seatd, mesa, libxkbcommon, systemd-libs, libdrm, rot-data |
 | `rot-launch` | launcher and `--dmenu`, reference `launch.toml` | fontconfig, libxkbcommon, inter-font, rot-data |
+| `rot-settings` | system-wide settings (Appearance, Windows, Keyboard & shortcuts, Updates, About) | fontconfig, libxkbcommon, inter-font, rot-data, rot-cli |
 | `rot-install` | installer (TUI, unattended, first boot) | arch-install-scripts, filesystem tools, cryptsetup, efibootmgr, systemd, rot-cli |
 
 Profiles are not metapackages: `rot catalog resolve <profile>` produces
@@ -609,6 +611,7 @@ hardware-verified → release-ready. Only claim what is recorded here.
 | rot-text | unit-tested | 2026-12-08: caret motion visits every grapheme boundary (Latin, CJK, combining marks, emoji ZWJ/modifiers) at scales 1/1.25/2; hit-test round trips; RTL Arabic visual movement and hit-testing; mixed-direction selection geometry; wrapping and metrics; drawing clipped, BGRA order, cache hits on redraw; glyph cache stays within its byte budget (LRU). Layout tests skip on machines without any font |
 | rot-ui | unit-tested (headless) | 2026-12-08: snapping (shared edges, whole-pixel lines), flex/grid math incl. RTL, damage merging, TextEdit, exact render tests (button bevel/fill/background at 1–2×, focus ring = accent, pressed recess, separator line widths, checkbox, gapless flex rows at 6 fractional scales, list selection inversion and scrolling, text selection), damage = exactly the hovered widget, focus chain, live token change. Wayland layer (`run`), clipboard, IME and AccessKit compiled only — not yet run on a compositor. 2026-12-08 (second slice, static + headless only): popups (positioner maths with flip/slide, menu panels with keyboard state machine, menu bar F10/Alt, context menus, combo with search), shortcut registry (parse, scopes, conflicts), scrollbars (thumb maths + exact pixels, click-to-page, drag, overlay look), switch/slider/radio/spin box (exact pixels, snapping, clamping, typing), dialogs (button row order, Enter/Esc), tooltips, inotify theme watch (real inotify test, invalid keeps last good). xdg_popup/xdg-dialog/inotify wiring in `run` is compiled only |
 | rot-launch | unit-tested, packaged (PKGBUILD only) | 2026-12-08: desktop-entry parsing (field codes, quoting, locales, visibility, ids/shadowing), ranking, history bound, IPC quoting, config. `--bench` (no window): ~18–28 ms to the first painted frame with 60 entries on an x86_64 desktop, dominated by Fontconfig font enumeration (~20 ms); not yet shown on a compositor. VM-tested 2026-12-09 under rot-wm: starts as a layer-shell overlay via Super+d/IPC, cold start 28 ms to first frame (off-screen bench, guest), PSS 11 MB |
+| rot-settings | unit-tested (headless), packaged (PKGBUILD only) | 2026-12-09, first slice, static + headless only (not yet run on a compositor): data-driven pages (Appearance → `rot.toml [appearance]` via `set_key`/`unset_key` + `rot theme apply`; Windows and Keyboard → `wm.toml` user layer + IPC `reload`; Updates → `updates.json`, update timer via pkexec, `rot news`; About → `rot status`/`rot hardware`/meminfo with Copy), cross-page search (label, keywords, description, page), writes only changed values (choosing the default removes the override), per-setting Reset, validation before writing. Tests: search/filter model, value conversions and TOML → control → TOML round trips in a temp config dir for Appearance, Windows and Keyboard, `updates.json`/news/About parsing, event-level app tests (write, reset, refuse invalid, search, Alt+Up/Down) and an off-screen layout + paint of three pages. Unlisted until implemented: Displays, Sound, Network, Bluetooth, Power, Users, Default applications, Login, Storage (gap rows) |
 
 ### Gaps
 
@@ -641,3 +644,15 @@ at least one marker (checked by `ci/rot-dev.py check-gaps`).
 | text-subpixel-config | rot-text / rot-ui | subpixel rendering exists but no per-output setting enables it (always grayscale) |
 | text-dictionary-breaks | rot-text | no dictionary line/word breaking for Thai, Lao, Khmer, Myanmar, CJK words (parley `complex-scripts` not compiled in) |
 | launch-icons-actions | rot-launch | no application icons, no desktop actions |
+| settings-displays | rot-settings | Displays page: outputs, mode, scale, transform, position, VRR (needs `[[output]]` editing and an output list over rot-wm IPC) |
+| settings-sound | rot-settings | Sound page: devices, volume, streams (needs a PipeWire/WirePlumber client) |
+| settings-network | rot-settings | Network page: Wi-Fi, wired, VPN (needs a NetworkManager D-Bus client) |
+| settings-bluetooth | rot-settings | Bluetooth page (needs a BlueZ D-Bus client) |
+| settings-power | rot-settings | Power page: profiles, idle/lock timeouts, lid, battery (needs power-profiles-daemon/logind clients and swayidle configuration) |
+| settings-users | rot-settings | Users page: accounts, passwords, groups (needs a privileged helper behind polkit) |
+| settings-default-applications | rot-settings | Default applications page (needs `mimeapps.list` editing) |
+| settings-login | rot-settings | Login page: greetd session, autologin (needs a privileged, validated writer for /etc/greetd) |
+| settings-storage | rot-settings | Storage page: disks, mounts, usage (needs rot-storage views and the Explorer table widgets) |
+| settings-wm-write | rot-core / rot-wm | `rot_core::config::set_key` validates the file against the rot.toml schema and so rejects every wm.toml table; Settings edits wm.toml with its own read-modify-write and range checks, and rot-wm's validation (including the xkb keymap check) is only seen when the compositor reloads. Needs a schema-parameterised `set_key` and rot-wm's config as a library. Also: wm.toml has no focus-follows-mouse key, so none is offered |
+| settings-blocking-tasks | rot-settings / rot-ui | `rot status`, `rot hardware`, `rot news`, `rot theme apply` and pkexec run on the UI thread; rot-ui has no handle to wake its loop from a worker thread, so the window does not repaint while they run. Stepping a spin box writes (and applies) on every step |
+| settings-binding-editor | rot-settings / rot-ui | compositor shortcuts are listed and edited in wm.toml ("Edit in wm.toml"); in-app rebinding needs rot-ui's key-binding capture (ui-inputs) |
