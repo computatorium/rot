@@ -17,6 +17,7 @@
 //! F3 and Shift+F3 itself.
 
 use crate::widget::{Constraint, MeasureCx, Measured};
+use std::fmt::Write as _;
 use std::ops::Range;
 
 use regex::{Regex, RegexBuilder};
@@ -29,7 +30,7 @@ use crate::widget::{
 };
 
 use super::toolbar::flat_button;
-use super::{TextCache, TextInput, text_origin};
+use super::{TextInput, text_origin};
 
 /// What a search matches.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -253,9 +254,8 @@ pub struct FindBar {
     grab: Option<Field>,
     hover: Option<Part>,
     pressed: Option<Part>,
-    labels: [TextCache; 6],
-    count_text: TextCache,
-    count_width: TextCache,
+    /// The match count as shown, rewritten in place on every paint.
+    count_buf: String,
     rects: Vec<(Part, Bounds)>,
     /// Box and scale `rects` were computed for.
     arranged: Option<(Bounds, f32, bool)>,
@@ -281,9 +281,7 @@ impl FindBar {
             grab: None,
             hover: None,
             pressed: None,
-            labels: Default::default(),
-            count_text: TextCache::default(),
-            count_width: TextCache::default(),
+            count_buf: String::new(),
             rects: Vec::new(),
             arranged: None,
             widths: Widths::default(),
@@ -382,15 +380,22 @@ impl FindBar {
         }
     }
 
+    /// The count text (empty when there is none) written over `buf`.
+    fn write_count(&self, buf: &mut String) {
+        buf.clear();
+        // Writing to a `String` cannot fail.
+        let _ = match self.count {
+            _ if self.error.is_some() => write!(buf, "Invalid pattern"),
+            Some((0, 0)) => write!(buf, "No matches"),
+            Some((i, n)) => write!(buf, "{i} of {n}"),
+            None => Ok(()),
+        };
+    }
+
     fn count_str(&self) -> String {
-        if self.error.is_some() {
-            return "Invalid pattern".to_string();
-        }
-        match self.count {
-            Some((0, 0)) => "No matches".to_string(),
-            Some((i, n)) => format!("{i} of {n}"),
-            None => String::new(),
-        }
+        let mut s = String::new();
+        self.write_count(&mut s);
+        s
     }
 
     fn arrange(
@@ -404,36 +409,18 @@ impl FindBar {
         let key = (b, scale, self.replace);
         let m = theme.metrics;
         let pad_x = look.pad_x;
-        let text_w = |t: &mut TextCache, ts: &mut rot_text::TextSystem, s: &str| {
-            t.get(ts, theme, look, s, scale).width()
-        };
+        let face = theme.text_style(look);
+        let mut text_w = |s: &str| ts.layout_cached(s, face, None, scale).width();
         // The widest the count can read, so the query does not jump.
-        let count_w = text_w(&mut self.count_width, ts, "No matches").max(text_w(
-            &mut self.count_text,
-            ts,
-            "9999 of 9999",
-        ));
-        let mut w = [0.0f32; 6];
-        for (i, p) in [
-            Part::Case,
-            Part::Word,
-            Part::Regex,
-            Part::Selection,
-            Part::Replace,
-            Part::ReplaceAll,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            w[i] = (text_w(&mut self.labels[i], ts, p.label()) + 2.0 * pad_x).max(m.control_h);
-        }
+        let count_w = text_w("No matches").max(text_w("9999 of 9999"));
+        let mut button_w = |p: Part| (text_w(p.label()) + 2.0 * pad_x).max(m.control_h);
         let widths = Widths {
-            case: w[0],
-            word: w[1],
-            regex: w[2],
-            sel: w[3],
-            replace: w[4],
-            all: w[5],
+            case: button_w(Part::Case),
+            word: button_w(Part::Word),
+            regex: button_w(Part::Regex),
+            sel: button_w(Part::Selection),
+            replace: button_w(Part::Replace),
+            all: button_w(Part::ReplaceAll),
             count: count_w + m.sm,
         };
         if self.arranged == Some(key) && self.widths.count == widths.count {
@@ -655,8 +642,10 @@ impl Widget for FindBar {
                     cx.focused = outer_focus;
                 }
                 Part::Count => {
-                    let text = self.count_str();
+                    let mut text = std::mem::take(&mut self.count_buf);
+                    self.write_count(&mut text);
                     if text.is_empty() {
+                        self.count_buf = text;
                         continue;
                     }
                     let urgent = self.error.is_some() || self.count == Some((0, 0));
@@ -665,10 +654,13 @@ impl Widget for FindBar {
                     } else {
                         look.muted
                     };
-                    let l = self.count_text.get(cx.text, cx.theme, &look, &text, s);
+                    let l = cx
+                        .text
+                        .layout_cached(&text, cx.theme.text_style(&look), None, s);
+                    self.count_buf = text;
                     let tw = (l.width() * s).round() as i32;
-                    let (x, y) = text_origin(r, (r.w() - tw).max(0), l, s);
-                    cx.painter.text(cx.text, l, x, y, c);
+                    let (x, y) = text_origin(r, (r.w() - tw).max(0), &l, s);
+                    cx.painter.text(cx.text, &l, x, y, c);
                 }
                 btn => {
                     let on = self.toggled(*btn);
@@ -678,21 +670,18 @@ impl Widget for FindBar {
                     match btn {
                         Part::Prev | Part::Next | Part::Close => glyph(cx, r, *btn, look.fg),
                         _ => {
-                            let i = match btn {
-                                Part::Case => 0,
-                                Part::Word => 1,
-                                Part::Regex => 2,
-                                Part::Selection => 3,
-                                Part::Replace => 4,
-                                _ => 5,
-                            };
-                            let l = self.labels[i].get(cx.text, cx.theme, &look, btn.label(), s);
+                            let l = cx.text.layout_cached(
+                                btn.label(),
+                                cx.theme.text_style(&look),
+                                None,
+                                s,
+                            );
                             let tw = (l.width() * s).round() as i32;
-                            let (x, mut y) = text_origin(r, ((r.w() - tw) / 2).max(0), l, s);
+                            let (x, mut y) = text_origin(r, ((r.w() - tw) / 2).max(0), &l, s);
                             if down {
                                 y += lw as f32;
                             }
-                            cx.painter.text(cx.text, l, x, y, look.fg);
+                            cx.painter.text(cx.text, &l, x, y, look.fg);
                         }
                     }
                 }
@@ -813,11 +802,6 @@ impl Widget for FindBar {
     }
 
     fn invalidate(&mut self) {
-        for l in &mut self.labels {
-            l.clear();
-        }
-        self.count_text.clear();
-        self.count_width.clear();
         self.query.invalidate();
         self.replacement.invalidate();
         self.arranged = None;

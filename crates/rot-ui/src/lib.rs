@@ -114,9 +114,9 @@ pub use widgets::{
     MenuPanel, NavKey, NavOut, PROGRESS_CYCLE, Progress, ProgressState, RadioGroup,
     SEARCH_THRESHOLD, ScrollBar, SearchField, Selection, Separator, SidebarStack, Slider, SortDir,
     Sparkline, SpinBox, SpinModel, SplitPane, StatusBar, Switch, Table, TableModel, Tabs,
-    TextInput, ToolItem, Toolbar, TooltipPanel, Tree, TreeCells, TreeData, TreeNode, elided_layout,
-    fill_px, filter_items, frac_at, max_row_offset, next_sort, offset_for_row, resize_width,
-    snap_to_step, split_mnemonic, thumb_pos, visible_rows,
+    TextInput, ToolItem, Toolbar, TooltipPanel, Tree, TreeCells, TreeData, TreeNode, fill_px,
+    filter_items, frac_at, max_row_offset, next_sort, offset_for_row, resize_width, snap_to_step,
+    split_mnemonic, thumb_pos, visible_rows,
 };
 // Dates and colours.
 pub use widgets::{

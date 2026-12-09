@@ -174,11 +174,13 @@ impl TableModel for DirModel {
     fn row_of_key(&self, key: u64) -> Option<usize> {
         self.rows.borrow().row_of(key)
     }
-    fn icon(&self, row: usize) -> Option<String> {
+    fn icon(&self, row: usize) -> Option<std::borrow::Cow<'_, str>> {
         let rows = self.rows.borrow();
-        rows.get(row).and_then(|it| rows.icon(it))
+        rows.get(row)
+            .and_then(|it| rows.icon(it))
+            .map(std::borrow::Cow::Owned)
     }
-    fn cell(&self, row: usize, column: usize) -> Cell {
+    fn cell(&self, row: usize, column: usize) -> Cell<'_> {
         let rows = self.rows.borrow();
         let Some(it) = rows.get(row) else {
             return Cell::text("");

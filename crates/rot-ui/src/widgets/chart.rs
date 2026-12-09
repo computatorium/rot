@@ -7,6 +7,7 @@
 
 use crate::widget::{Constraint, MeasureCx, Measured};
 use std::collections::VecDeque;
+use std::fmt::Write as _;
 
 use rot_theme::Rgba;
 
@@ -14,7 +15,7 @@ use crate::geom::{PxRect, px};
 use crate::theme::Tone;
 use crate::widget::{Access, PaintCx, Role, Widget};
 
-use super::{TextCache, text_origin, trough};
+use super::{text_origin, trough};
 
 /// A ring buffer of samples with a fixed capacity.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -219,8 +220,9 @@ pub struct LineChart {
     unit: String,
     decimals: usize,
     name: String,
-    hi_l: TextCache,
-    lo_l: TextCache,
+    /// The range labels, formatted into buffers kept between paints.
+    hi_text: String,
+    lo_text: String,
 }
 
 impl LineChart {
@@ -235,8 +237,8 @@ impl LineChart {
             unit: String::new(),
             decimals: 0,
             name: String::new(),
-            hi_l: TextCache::default(),
-            lo_l: TextCache::default(),
+            hi_text: String::new(),
+            lo_text: String::new(),
         }
     }
     /// Add a series (builder).
@@ -327,8 +329,11 @@ impl LineChart {
             .reduce(|(a, b), (c, d)| (a.min(c), b.max(d)))
     }
 
-    fn fmt(&self, v: f32) -> String {
-        format!("{v:.*}{}", self.decimals, self.unit)
+    /// `v` with the unit, written over `buf`.
+    fn fmt_into(&self, buf: &mut String, v: f32) {
+        buf.clear();
+        // Writing to a `String` cannot fail.
+        let _ = write!(buf, "{v:.*}{}", self.decimals, self.unit);
     }
 }
 
@@ -354,32 +359,36 @@ impl Widget for LineChart {
             let s = cx.scale;
             let pad = px(look.pad_x, s);
             let c = look.muted;
-            let (hi, lo) = (self.fmt(r.1), self.fmt(r.0));
-            let l = self.hi_l.get(cx.text, cx.theme, &look, &hi, s);
-            let (x, _) = text_origin(inner, pad, l, s);
-            cx.painter.text(cx.text, l, x, inner.y0 as f32, c);
-            let l = self.lo_l.get(cx.text, cx.theme, &look, &lo, s);
+            let (mut hi, mut lo) = (
+                std::mem::take(&mut self.hi_text),
+                std::mem::take(&mut self.lo_text),
+            );
+            self.fmt_into(&mut hi, r.1);
+            self.fmt_into(&mut lo, r.0);
+            let face = cx.theme.text_style(&look);
+            let l = cx.text.layout_cached(&hi, face, None, s);
+            let (x, _) = text_origin(inner, pad, &l, s);
+            cx.painter.text(cx.text, &l, x, inner.y0 as f32, c);
+            let l = cx.text.layout_cached(&lo, face, None, s);
             let y = inner.y1 as f32 - (l.height() * s).round();
-            cx.painter.text(cx.text, l, x, y, c);
+            cx.painter.text(cx.text, &l, x, y, c);
+            (self.hi_text, self.lo_text) = (hi, lo);
         }
-        for i in 0..self.series.len() {
-            let s = &self.series[i];
+        for s in &self.series {
             let pts = plot_points(&s.hist.data, self.cap, r, inner, lw);
             let c = cx.tone(&look, s.tone);
             polyline(cx, inner, &pts, lw, c);
         }
     }
 
-    fn invalidate(&mut self) {
-        self.hi_l.clear();
-        self.lo_l.clear();
-    }
-
     fn access(&self) -> Access {
         let value = self
             .series
             .iter()
-            .filter_map(|s| Some(format!("{} {}", s.label, self.fmt(*s.hist.data.back()?))))
+            .filter_map(|s| {
+                let v = *s.hist.data.back()?;
+                Some(format!("{} {v:.*}{}", s.label, self.decimals, self.unit))
+            })
             .collect::<Vec<_>>()
             .join(", ");
         Access {

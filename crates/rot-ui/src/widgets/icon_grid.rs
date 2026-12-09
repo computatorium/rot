@@ -10,9 +10,7 @@
 //! [`Event::RowSelected`], [`Event::RowActivated`], [`Event::RowContext`].
 
 use crate::widget::{Constraint, MeasureCx, Measured};
-use std::collections::HashMap;
-
-use rot_text::{Align, TextLayout};
+use rot_text::Align;
 
 use crate::geom::{Bounds, PxRect, px, snap};
 use crate::scrollbar::{self, Thumb};
@@ -21,6 +19,7 @@ use crate::widget::{
     Widget,
 };
 
+use super::faces::Faces;
 use super::paint_icon;
 use super::table::{Selection, TableModel};
 
@@ -42,8 +41,8 @@ pub struct IconGrid<M: TableModel> {
     cols: usize,
     view: Bounds,
     hover: Option<usize>,
-    labels: HashMap<usize, TextLayout>,
-    label_scale: f32,
+    /// The list face centred, for the wrapped labels.
+    label_face: Faces<1>,
     /// Rubber band: start (content coordinates), current point, keys
     /// selected before it began (Ctrl adds to them).
     band: Option<Band>,
@@ -64,8 +63,7 @@ impl<M: TableModel> IconGrid<M> {
             cols: 1,
             view: Bounds::default(),
             hover: None,
-            labels: HashMap::new(),
-            label_scale: 0.0,
+            label_face: Faces::default(),
             band: None,
             bar: None,
             bar_grab: None,
@@ -102,7 +100,6 @@ impl<M: TableModel> IconGrid<M> {
         {
             self.sel.forget_cursor();
         }
-        self.labels.clear();
         self.hover = None;
         self.offset = self.offset.clamp(0.0, self.max_offset());
         r
@@ -327,22 +324,19 @@ impl<M: TableModel> Widget for IconGrid<M> {
         let s = cx.scale;
         let look = cx.look(&cx.theme.list);
         let m = cx.theme.metrics;
-        if self.label_scale != s {
-            self.labels.clear();
-            self.label_scale = s;
-        }
         self.layout(cx.bounds, m.scrollbar, m.sm, cx.theme);
         if let Some(bg) = look.bg {
             cx.painter.fill(cx.px, bg);
         }
         let face = cx.theme.text_style(&look);
+        self.label_face
+            .sync(face, |b, _| b.clone().with_align(Align::Center));
+        let label_face = self.label_face.get(face, 0);
         let line_h = cx.theme.tokens.typography.ui_size_px * 1.4;
         let pad = m.sm;
         let clip = cx.painter.clip();
         let view_px = snap(self.view, s).intersect(&clip);
         let vis = self.visible();
-        // Labels of rows no longer visible are dropped.
-        self.labels.retain(|i, _| vis.contains(i));
         let focused = cx.focused && cx.window_focused;
         let cursor = self.cursor();
         for i in vis {
@@ -375,13 +369,9 @@ impl<M: TableModel> Widget for IconGrid<M> {
                 None,
             );
             let tw = b.w() - 2.0 * pad;
-            let text = &mut *cx.text;
-            let model = &self.model;
-            let l = self.labels.entry(i).or_insert_with(|| {
-                // Cloned for the centring on a miss only.
-                let st = face.clone().with_align(Align::Center);
-                text.layout(&model.cell(i, 0).text, &st, Some(tw), s)
-            });
+            let l = cx
+                .text
+                .layout_cached(&self.model.cell(i, 0).text, label_face, Some(tw), s);
             let ty = b.y0 + 2.0 * pad + self.icon_size;
             let lb = Bounds::new(b.x0 + pad, ty, b.x1 - pad, (ty + 2.0 * line_h).min(b.y1));
             let lp = snap(lb, s);
@@ -402,7 +392,7 @@ impl<M: TableModel> Widget for IconGrid<M> {
             }
             cx.painter.set_clip(tclip);
             let x = ((b.x0 + pad) * s).round();
-            cx.painter.text(cx.text, l, x, (ty * s).round(), fg);
+            cx.painter.text(cx.text, &l, x, (ty * s).round(), fg);
             if focused && cursor == Some(i) {
                 cx.painter.set_clip(view_px);
                 let fw = cx.line(m.border);
@@ -582,10 +572,6 @@ impl<M: TableModel> Widget for IconGrid<M> {
         false
     }
 
-    fn invalidate(&mut self) {
-        self.labels.clear();
-    }
-
     fn access(&self) -> Access {
         Access {
             role: Role::List,
@@ -593,7 +579,7 @@ impl<M: TableModel> Widget for IconGrid<M> {
                 .visible()
                 .map(|i| {
                     (
-                        self.model.cell(i, 0).text,
+                        self.model.cell(i, 0).text.into_owned(),
                         self.sel.contains(self.model.key(i)),
                         self.item_bounds(i),
                     )

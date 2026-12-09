@@ -59,7 +59,7 @@ pub fn box_half(img: &Image) -> Option<Image> {
     let (w, h) = (img.width() as usize, img.height() as usize);
     let (nw, nh) = (w.div_ceil(2).max(1), h.div_ceil(2).max(1));
     let src = img.data();
-    let mut out = vec![0u8; nw * nh * 4];
+    let mut out = Vec::with_capacity(nw * nh * 4);
     for y in 0..nh {
         for x in 0..nw {
             let mut sum = [0u32; 4];
@@ -68,16 +68,14 @@ pub fn box_half(img: &Image) -> Option<Image> {
                 let (sx, sy) = (x * 2 + dx, y * 2 + dy);
                 if sx < w && sy < h {
                     let i = (sy * w + sx) * 4;
-                    for c in 0..4 {
-                        sum[c] += u32::from(src[i + c]);
+                    let px = src.get(i..i + 4).unwrap_or_default();
+                    for (acc, v) in sum.iter_mut().zip(px) {
+                        *acc += u32::from(*v);
                     }
                     n += 1;
                 }
             }
-            let o = (y * nw + x) * 4;
-            for c in 0..4 {
-                out[o + c] = ((sum[c] + n / 2) / n.max(1)) as u8;
-            }
+            out.extend(sum.iter().map(|v| ((v + n / 2) / n.max(1)) as u8));
         }
     }
     Image::from_premultiplied(nw as u32, nh as u32, out)

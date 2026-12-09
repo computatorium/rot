@@ -72,6 +72,24 @@ pub const STANDARD_KEYS: &[KeyDef] = &[
 #[serde(transparent)]
 pub struct KeyMap(pub BTreeMap<String, String>);
 
+/// The chords of [`STANDARD_KEYS`] entry `name`, parsed once for the
+/// process: text widgets ask on every key press.
+pub(crate) fn default_chords(name: &str) -> impl Iterator<Item = crate::shortcut::Chord> + '_ {
+    static PARSED: std::sync::OnceLock<Vec<(&'static str, crate::shortcut::Chord)>> =
+        std::sync::OnceLock::new();
+    PARSED
+        .get_or_init(|| {
+            STANDARD_KEYS
+                .iter()
+                .flat_map(|d| d.chord.split('|').map(move |c| (d.name, c)))
+                .filter_map(|(n, c)| Some((n, crate::shortcut::Chord::parse(c).ok()?)))
+                .collect()
+        })
+        .iter()
+        .filter(move |(n, _)| *n == name)
+        .map(|(_, c)| *c)
+}
+
 impl KeyMap {
     /// The effective `(command, chord, scope)` list: [`STANDARD_KEYS`], then
     /// `app` (an app entry with a standard name replaces it), with the
