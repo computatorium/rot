@@ -1,13 +1,13 @@
 
 pkgbase=rot
-pkgname=(rot-keyring rot-cli rot-data rot-branding rot-defaults rot-wm rot-install rot-launch rot-settings rot-monitor rot-software rot-explorer rot-clock rot-editor rot-image rot-shell rot-media)
+pkgname=(rot-keyring rot-cli rot-data rot-branding rot-defaults rot-wm rot-install rot-launch rot-settings rot-monitor rot-software rot-explorer rot-clock rot-editor rot-image rot-shell rot-media rot-reader)
 pkgver=0.1.0
 pkgrel=1
 pkgdesc='Rot, an Arch Linux derivative'
 arch=(x86_64 aarch64)
 url='https://github.com/computatorium/rot'
 license=(GPL-3.0-or-later)
-makedepends=(cargo libinput seatd mesa libxkbcommon systemd-libs libdrm fontconfig wayland libheif dav1d lcms2 clang pkgconf mpv libglvnd)
+makedepends=(cargo python libinput seatd mesa libxkbcommon systemd-libs libdrm fontconfig wayland libheif dav1d lcms2 clang pkgconf mpv libglvnd)
 options=(!lto !debug)
 source=("$pkgbase-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('SKIP')
@@ -208,6 +208,17 @@ package_rot-image() {
               'orca: screen reader (rot-image exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
   _rot_ui_app rot-image Image
+}
+
+package_rot-reader() {
+  pkgdesc='Rot Reader: PDF, EPUB, XPS, FB2 and comic book reader with search, annotations and presentation mode'
+  license=(AGPL-3.0-or-later)
+  depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data inter-font xdg-utils shared-mime-info)
+  optdepends=('cups: printing (lp)'
+              'rot-explorer: Show in Explorer'
+              'orca: screen reader (rot-reader exports AT-SPI via AccessKit)')
+  cd "$pkgbase-$pkgver"
+  _rot_ui_app rot-reader Reader
 }
 
 package_rot-shell() {

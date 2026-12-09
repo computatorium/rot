@@ -5,14 +5,16 @@ use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 
 use mupdf::pdf::{PdfAnnotationType, PdfDocument, PdfWriteOptions, WidgetType};
 use mupdf::{
-    Colorspace, Device, Document, IRect, Matrix, MetadataName, Pixmap, Quad, Rect, TextBlockContent,
-    TextPageFlags,
+    Colorspace, Device, Document, IRect, Matrix, MetadataName, Pixmap, Quad, Rect,
+    TextBlockContent, TextPageFlags,
 };
+use rot_base::round_step;
 use rot_ui::{Image, Waker};
 
 pub const TILE: i32 = 512;
 pub const REFLOW_PAGE: (f32, f32) = (480.0, 640.0);
 pub const NOTE_SIZE: f32 = 20.0;
+const BUCKETS_PER_OCTAVE: f64 = 64.0;
 const SIZE_CHUNK: usize = 64;
 const SEARCH_HITS: u32 = 512;
 const SAVE_SUFFIX: &str = ".rot-reader.tmp";
@@ -35,15 +37,15 @@ pub fn bucket_for(scale: f32) -> i16 {
     } else {
         1.0
     };
-    (s.log2() * 4.0).ceil().clamp(-40.0, 60.0) as i16
+    round_step(f64::from(s).log2() * BUCKETS_PER_OCTAVE, 1.0).clamp(-512.0, 640.0) as i16
 }
 
 pub fn bucket_scale(bucket: i16) -> f32 {
-    2f32.powf(f32::from(bucket) / 4.0)
+    2f32.powf(f32::from(bucket) / BUCKETS_PER_OCTAVE as f32)
 }
 
 pub fn device_size(size: (f32, f32), rot: u8, scale: f32) -> (i32, i32) {
-    let (w, h) = if rot % 2 == 0 {
+    let (w, h) = if rot.is_multiple_of(2) {
         size
     } else {
         (size.1, size.0)
@@ -137,16 +139,41 @@ pub struct PageData {
 
 pub enum Request {
     Authenticate(String),
-    Render { key: TileKey, epoch: u64 },
+    Render {
+        key: TileKey,
+        epoch: u64,
+    },
     Page(usize),
-    Thumb { page: usize, edge: f32 },
-    Search { id: u64, needle: String },
+    Thumb {
+        page: usize,
+        edge: f32,
+    },
+    Search {
+        id: u64,
+        needle: String,
+    },
     CancelSearch,
-    Reflow { em: f32 },
-    Highlight { page: usize, rects: Vec<Rc4> },
-    Note { page: usize, at: (f32, f32), text: String },
-    DeleteMark { page: usize, index: usize },
-    SetField { page: usize, xref: i32, value: String },
+    Reflow {
+        em: f32,
+    },
+    Highlight {
+        page: usize,
+        rects: Vec<Rc4>,
+    },
+    Note {
+        page: usize,
+        at: (f32, f32),
+        text: String,
+    },
+    DeleteMark {
+        page: usize,
+        index: usize,
+    },
+    SetField {
+        page: usize,
+        xref: i32,
+        value: String,
+    },
     Save,
 }
 
@@ -159,12 +186,19 @@ pub enum Body {
     Locked,
     Failed(String),
     Opened(Box<Info>),
-    Sizes { start: usize, sizes: Vec<(f32, f32)> },
+    Sizes {
+        start: usize,
+        sizes: Vec<(f32, f32)>,
+    },
     Tile(TileKey, Image),
-    TileFailed(TileKey, String),
+    TileFailed(TileKey),
     Page(Arc<PageData>),
     Thumb(usize, Image),
-    Hits { id: u64, page: usize, rects: Vec<Rc4> },
+    Hits {
+        id: u64,
+        page: usize,
+        rects: Vec<Rc4>,
+    },
     SearchDone(u64),
     Edited(Result<usize, String>),
     Saved(Result<(), String>),
@@ -257,15 +291,30 @@ fn quad_rect(q: &Quad) -> Rc4 {
 }
 
 fn rel(r: &Rect, origin: (f32, f32)) -> Rc4 {
-    [r.x0 - origin.0, r.y0 - origin.1, r.x1 - origin.0, r.y1 - origin.1]
+    [
+        r.x0 - origin.0,
+        r.y0 - origin.1,
+        r.x1 - origin.0,
+        r.y1 - origin.1,
+    ]
 }
 
 fn rel4(r: Rc4, origin: (f32, f32)) -> Rc4 {
-    [r[0] - origin.0, r[1] - origin.1, r[2] - origin.0, r[3] - origin.1]
+    [
+        r[0] - origin.0,
+        r[1] - origin.1,
+        r[2] - origin.0,
+        r[3] - origin.1,
+    ]
 }
 
 fn absolute(r: Rc4, origin: (f32, f32)) -> Rect {
-    Rect::new(r[0] + origin.0, r[1] + origin.1, r[2] + origin.0, r[3] + origin.1)
+    Rect::new(
+        r[0] + origin.0,
+        r[1] + origin.1,
+        r[2] + origin.0,
+        r[3] + origin.1,
+    )
 }
 
 fn outline_items(o: &[mupdf::Outline]) -> Vec<OutlineItem> {
@@ -365,7 +414,7 @@ fn run(id: u64, path: &Path, rx: &Receiver<Request>, waker: &Waker, epoch: &Atom
             if ep >= epoch.load(Ordering::Relaxed) {
                 let body = match eng.tile(key) {
                     Ok(img) => Body::Tile(key, img),
-                    Err(e) => Body::TileFailed(key, e),
+                    Err(_) => Body::TileFailed(key),
                 };
                 if !send(body) {
                     return;
@@ -436,10 +485,7 @@ impl Engine {
                 meta.push((label, v));
             }
         }
-        let outline = d
-            .outlines()
-            .map(|o| outline_items(&o))
-            .unwrap_or_default();
+        let outline = d.outlines().map(|o| outline_items(&o)).unwrap_or_default();
         let info = Info {
             pages,
             reflowable: d.is_reflowable().unwrap_or(false),
@@ -480,7 +526,9 @@ impl Engine {
                 if *ready {
                     return true;
                 }
-                match self.doc.d_mut().authenticate(&pw) {
+                let verdict = self.doc.d_mut().authenticate(&pw);
+                rot_ui::wipe(pw);
+                match verdict {
                     Ok(true) => *ready = self.announce(sizing),
                     Ok(false) => {
                         return self.send(Body::Locked);
@@ -567,8 +615,7 @@ impl Engine {
         if rect.x1 <= rect.x0 || rect.y1 <= rect.y0 {
             return Err("tile outside the page".into());
         }
-        let mut pix =
-            Pixmap::new_with_rect(&Colorspace::device_rgb(), rect, false).map_err(err)?;
+        let mut pix = Pixmap::new_with_rect(&Colorspace::device_rgb(), rect, false).map_err(err)?;
         pix.clear_with(255).map_err(err)?;
         {
             let dev = Device::from_pixmap_with_clip(&pix, rect).map_err(err)?;

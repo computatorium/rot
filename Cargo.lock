@@ -4397,7 +4397,7 @@ dependencies = [
  "rot-sys",
  "rot-ui",
  "serde",
- "sha2 0.10.9",
+ "toml 0.9.12+spec-1.1.0",
 ]
 
 [[package]]
