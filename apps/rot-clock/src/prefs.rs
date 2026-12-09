@@ -80,7 +80,7 @@ pub fn wake_switch(ids: &Ids) -> Option<Id<Switch>> {
     ids.wake
 }
 
-pub fn dialog(cfg: &Config, ids: &Shared, width: f32) -> DialogSpec {
+pub fn dialog(cfg: &Config, ids: &Shared) -> DialogSpec {
     let (c, ids) = (cfg.clone(), ids.clone());
     DialogSpec::new(
         "Clock preferences",
@@ -149,7 +149,6 @@ pub fn dialog(cfg: &Config, ids: &Shared, width: f32) -> DialogSpec {
             ));
         })),
     )
-    .width(width)
     .modal(false)
     .button(DialogButton::new(CLOSE, "Close", ButtonRole::Cancel))
 }

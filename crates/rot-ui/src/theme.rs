@@ -51,6 +51,9 @@ pub struct Metrics {
     pub form_label_w: f32,
     /// Width of the control column of a form row.
     pub form_control_w: f32,
+    /// Width of a search field in a toolbar and of a short value label.
+    pub search_w: f32,
+    pub value_w: f32,
     /// Dialog widths: a prompt, a form, a preview or a table.
     pub dialog_narrow: f32,
     pub dialog_normal: f32,
@@ -90,9 +93,11 @@ impl Metrics {
             sidebar_w: 48.0 * u,
             form_label_w: 50.0 * u,
             form_control_w: 75.0 * u,
+            search_w: 50.0 * u,
+            value_w: 30.0 * u,
             dialog_narrow: 100.0 * u,
             dialog_normal: 140.0 * u,
-            dialog_wide: 180.0 * u,
+            dialog_wide: 195.0 * u,
             column_w: 40.0 * u,
             column_min_w: control_h * 1.5,
             table_w: 210.0 * u,
@@ -588,7 +593,7 @@ mod tests {
         );
         assert_eq!(
             (n.dialog_narrow, n.dialog_normal, n.dialog_wide),
-            (400.0, 560.0, 720.0)
+            (400.0, 560.0, 780.0)
         );
         assert_eq!(
             (n.icon_sm, n.icon_md, n.icon_lg, n.icon_xl),
@@ -608,7 +613,7 @@ mod tests {
         );
         assert_eq!(
             (c.dialog_narrow, c.dialog_normal, c.dialog_wide),
-            (300.0, 420.0, 540.0)
+            (300.0, 420.0, 585.0)
         );
         assert_eq!(c.row_icon(), 16.0);
 
@@ -624,7 +629,7 @@ mod tests {
         );
         assert_eq!(
             (w.dialog_narrow, w.dialog_normal, w.dialog_wide),
-            (500.0, 700.0, 900.0)
+            (500.0, 700.0, 975.0)
         );
         assert_eq!((w.icon_sm, w.icon_xl), (16.0, 64.0));
         assert_eq!(w.row_icon(), 24.0);

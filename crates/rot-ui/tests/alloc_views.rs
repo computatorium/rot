@@ -8,6 +8,15 @@ use std::thread::{self, ThreadId};
 
 use rot_base::CountingAlloc;
 use rot_base::stats::{self, Stat};
+
+/// A column the user has dragged to `w` logical px.
+fn sized(title: &str, w: f32) -> Column {
+    Column {
+        width: w,
+        user_sized: true,
+        ..Column::new(title)
+    }
+}
 use rot_ui::{
     Align, Cell, Column, IconGrid, Key, KeyPress, Layout, Painter, PixelOrder, Table, TableModel,
     TextArea, Ui, theme,
@@ -113,10 +122,7 @@ fn frame_overhead() -> u64 {
 }
 
 fn columns() -> Vec<Column> {
-    vec![
-        Column::new("Name").width(300.0),
-        Column::new("Size").width(120.0).numeric(true),
-    ]
+    vec![sized("Name", 300.0), sized("Size", 120.0).numeric(true)]
 }
 
 #[test]

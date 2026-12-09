@@ -34,11 +34,6 @@ use crate::store::{self, Env, Layers, Target};
 use crate::sys::{self, TimerState};
 use rot_core::pacman::Recorded;
 
-/// Width of the control column.
-const CONTROL_W: f32 = 300.0;
-/// Width of the label column of read-only values.
-const KEY_W: f32 = 200.0;
-
 enum Ctl {
     Combo(Id<ComboBox>),
     Radio(Id<RadioGroup>),
@@ -339,7 +334,7 @@ impl Settings {
             .collect();
         let stack = ui.add(
             root,
-            SidebarStack::new(titles).sidebar_width(200.0),
+            SidebarStack::new(titles).fixed_width(),
             Layout::row().align(Align::Stretch).grow(1.0),
         );
         let views = (0..=pages.len())
@@ -928,10 +923,11 @@ impl Settings {
 
         let row = ui.add(grp, Container::new(), Layout::row().gap(Space::Md));
         if let Kind::Value(v) = &item.kind {
+            let m = ui.theme().metrics;
             ui.add(
                 row,
                 Label::new(item.label.clone()),
-                Layout::default().width(KEY_W).shrink(0.0),
+                Layout::default().width(m.form_label_w).shrink(0.0),
             );
             let value = ui.add(
                 row,
@@ -959,10 +955,14 @@ impl Settings {
                 Layout::default(),
             );
         }
+        let m = ui.theme().metrics;
         let cell = ui.add(
             row,
             Container::new(),
-            Layout::row().gap(Space::Sm).width(CONTROL_W).shrink(0.0),
+            Layout::row()
+                .gap(Space::Sm)
+                .width(m.form_control_w)
+                .shrink(0.0),
         );
         let grow = Layout::default().grow(1.0);
         let busy = job_of(&item.kind).is_some_and(|j| self.busy(j));

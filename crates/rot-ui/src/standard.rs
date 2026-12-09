@@ -155,7 +155,6 @@ pub fn load_config<C: Default>(
 /// dialog with one Close button.
 pub fn help_dialog(app: &str, text: &str) -> DialogSpec {
     DialogSpec::new(format!("{app} help"), DialogBody::Text(text.to_string()))
-        .width(560.0)
         .modal(false)
         .button(DialogButton::new(0, "Close", ButtonRole::Cancel))
 }

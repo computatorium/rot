@@ -29,7 +29,8 @@ use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 
 use crate::dialog::{
-    ButtonRole, DialogButton, DialogId, DialogLogic, DialogSpec, Finish, LogicOut, PATHS_KEY, Value,
+    ButtonRole, DialogButton, DialogId, DialogLogic, DialogSpec, DialogWidth, Finish, LogicOut,
+    PATHS_KEY, Value,
 };
 use crate::layout::{Direction, Layout, Space};
 use crate::theme::Tone;
@@ -39,8 +40,8 @@ use crate::widget::{
     WidgetId,
 };
 use crate::widgets::{
-    Breadcrumbs, Button, Cell, Column, ComboBox, Label, List, ListRow, SortDir, SplitPane, Table,
-    TableModel, TextInput,
+    Breadcrumbs, Button, Cell, Column, ColumnWidth, ComboBox, Label, List, ListRow, SortDir,
+    SplitPane, Table, TableModel, TextInput,
 };
 
 /// Button ids of the dialog's result (`r.is(FILE_OK)`).
@@ -180,7 +181,7 @@ impl FileDialog {
         let title = self.title.clone().unwrap_or_else(|| title.to_string());
         let logic = FileLogic::new(self, ok);
         DialogSpec::with_logic(title, Box::new(logic))
-            .width(780.0)
+            .width(DialogWidth::Wide)
             .button(DialogButton::new(FILE_CANCEL, "Cancel", ButtonRole::Cancel))
             .button(DialogButton::new(FILE_OK, ok, ButtonRole::Primary))
     }
@@ -1060,14 +1061,12 @@ impl DialogLogic for FileLogic {
         );
         let main = ui.add(split, Container::new(), Layout::column().gap(Space::Sm));
         let columns = vec![
-            Column::new("Name").width(m.control_h * 11.0).sortable(true),
-            Column::new("Size")
-                .width(m.control_h * 3.5)
-                .numeric(true)
+            Column::new("Name")
+                .width(ColumnWidth::Fr(1.0))
+                .min_chars(16.0)
                 .sortable(true),
-            Column::new("Modified")
-                .width(m.control_h * 6.0)
-                .sortable(true),
+            Column::new("Size").chars(12.0).numeric(true).sortable(true),
+            Column::new("Modified").chars(20.0).sortable(true),
         ];
         let multiple = matches!(self.mode, Mode::Open { multiple: true });
         let table = ui.add(
@@ -1106,7 +1105,7 @@ impl DialogLogic for FileLogic {
             ui.add(
                 bottom,
                 ComboBox::new(items, Some(0)),
-                Layout::default().min_w(m.control_h * 8.0),
+                Layout::default().min_w(m.dialog_narrow / 2.0),
             )
         });
         self.ids = Some(Ids {

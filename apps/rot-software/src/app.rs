@@ -9,9 +9,9 @@ use rot_core::catalog::{Catalog, Source};
 use rot_core::news;
 use rot_core::pacman::{self, Package, Recorded, Transaction};
 use rot_ui::{
-    Align, App, Button, Checkbox, Column, Container, Event, Id, JobFailed, Label, Layout, MenuItem,
-    MenuSpec, Message, SearchField, SidebarStack, Space, StatusBar, Table, TableModel, Tone, Ui,
-    Waker, WidgetId,
+    Align, App, Button, Checkbox, Column, ColumnWidth, Container, Event, Id, JobFailed, Label,
+    Layout, MenuItem, MenuSpec, Message, SearchField, SidebarStack, Space, StatusBar, Table,
+    TableModel, Tone, Ui, Waker, WidgetId,
 };
 
 use crate::config::{self, Config};
@@ -82,7 +82,7 @@ impl TableModel for Rows {
 
 type Tbl = Table<Rows>;
 
-fn table(ui: &mut Ui, parent: Id<Container>, spec: &[(&str, f32)], multi: bool) -> Id<Tbl> {
+fn table(ui: &mut Ui, parent: Id<Container>, spec: &[(&str, ColumnWidth)], multi: bool) -> Id<Tbl> {
     let cols = spec
         .iter()
         .map(|(t, w)| Column::new(*t).width(*w))
@@ -96,8 +96,8 @@ fn table(ui: &mut Ui, parent: Id<Container>, spec: &[(&str, f32)], multi: bool) 
 
 fn details_table(ui: &mut Ui, parent: Id<Container>) -> Id<Tbl> {
     let cols = vec![
-        Column::new("Details").width(130.0),
-        Column::new("").width(800.0),
+        Column::new("Details").chars(16.0),
+        Column::new("").width(ColumnWidth::Fr(1.0)),
     ];
     ui.add(
         parent,
@@ -311,7 +311,7 @@ impl Software {
         );
         let stack = ui.add(
             root,
-            SidebarStack::new(TITLES).sidebar_width(130.0),
+            SidebarStack::new(TITLES).fixed_width(),
             Layout::row().align(Align::Stretch).grow(1.0),
         );
         let groups = Self::build_groups(ui, stack);
@@ -394,11 +394,11 @@ impl Software {
             ui,
             list_box,
             &[
-                ("Group", 190.0),
-                ("Category", 130.0),
-                ("State", 120.0),
-                ("Installed", 70.0),
-                ("Description", 600.0),
+                ("Group", ColumnWidth::Chars(24.0)),
+                ("Category", ColumnWidth::Chars(16.0)),
+                ("State", ColumnWidth::Chars(15.0)),
+                ("Installed", ColumnWidth::Chars(9.0)),
+                ("Description", ColumnWidth::Fr(1.0)),
             ],
             false,
         );
@@ -421,11 +421,11 @@ impl Software {
             ui,
             group_box,
             &[
-                ("", 36.0),
-                ("Package", 220.0),
-                ("Source", 80.0),
-                ("State", 110.0),
-                ("Note", 500.0),
+                ("", ColumnWidth::Chars(4.0)),
+                ("Package", ColumnWidth::Chars(28.0)),
+                ("Source", ColumnWidth::Chars(10.0)),
+                ("State", ColumnWidth::Chars(14.0)),
+                ("Note", ColumnWidth::Fr(1.0)),
             ],
             false,
         );
@@ -462,11 +462,11 @@ impl Software {
             ui,
             p,
             &[
-                ("Name", 200.0),
-                ("Repository", 90.0),
-                ("Version", 130.0),
-                ("Installed", 70.0),
-                ("Description", 500.0),
+                ("Name", ColumnWidth::Chars(25.0)),
+                ("Repository", ColumnWidth::Chars(11.0)),
+                ("Version", ColumnWidth::Chars(16.0)),
+                ("Installed", ColumnWidth::Chars(9.0)),
+                ("Description", ColumnWidth::Fr(1.0)),
             ],
             true,
         );
@@ -497,10 +497,10 @@ impl Software {
             ui,
             p,
             &[
-                ("Name", 200.0),
-                ("Version", 130.0),
-                ("Size", 90.0),
-                ("Description", 500.0),
+                ("Name", ColumnWidth::Chars(25.0)),
+                ("Version", ColumnWidth::Chars(16.0)),
+                ("Size", ColumnWidth::Chars(11.0)),
+                ("Description", ColumnWidth::Fr(1.0)),
             ],
             true,
         );
@@ -522,9 +522,9 @@ impl Software {
             p,
             Table::new(
                 vec![
-                    Column::new("Arch news").width(560.0),
-                    Column::new("Published").width(100.0),
-                    Column::new("Link").width(400.0),
+                    Column::new("Arch news").chars(70.0),
+                    Column::new("Published").chars(12.0),
+                    Column::new("Link").width(ColumnWidth::Fr(1.0)),
                 ],
                 Rows::default(),
             )
@@ -539,9 +539,9 @@ impl Software {
             ui,
             p,
             &[
-                ("Package", 260.0),
-                ("Installed", 180.0),
-                ("Available", 180.0),
+                ("Package", ColumnWidth::Chars(32.0)),
+                ("Installed", ColumnWidth::Chars(22.0)),
+                ("Available", ColumnWidth::Chars(22.0)),
             ],
             false,
         );
@@ -563,15 +563,15 @@ impl Software {
             ui,
             p,
             &[
-                ("Action", 90.0),
-                ("Package", 240.0),
-                ("Version", 160.0),
-                ("Repository", 100.0),
-                ("Size", 100.0),
+                ("Action", ColumnWidth::Chars(11.0)),
+                ("Package", ColumnWidth::Chars(30.0)),
+                ("Version", ColumnWidth::Chars(20.0)),
+                ("Repository", ColumnWidth::Chars(12.0)),
+                ("Size", ColumnWidth::Chars(12.0)),
             ],
             false,
         );
-        let log = table(ui, p, &[("pacman output", 1200.0)], false);
+        let log = table(ui, p, &[("pacman output", ColumnWidth::Fr(1.0))], false);
         let b = bar(ui, p);
         let confirm = ui.add(b, Button::new("Confirm"), Layout::default());
         let install_only = ui.add(

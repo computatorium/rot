@@ -9,10 +9,10 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use rot_ui::{
-    Align, App, Button, Checkbox, Column, ComboBox, Container, DialogId, DialogResult, Event, Id,
-    JobFailed, Label, Layout, LevelMeter, MESSAGE_CONFIRM, Menu, MenuBar, MenuItem, MenuSpec,
-    Message, MessageDialog, SearchField, Separator, SidebarStack, SortDir, Space, Sparkline,
-    StatusBar, Table, TableModel, Tone, Tree, Ui, Waker, WidgetId,
+    Align, App, Button, Checkbox, Column, ColumnWidth, ComboBox, Container, DialogId, DialogResult,
+    Event, Id, JobFailed, Label, Layout, LevelMeter, MESSAGE_CONFIRM, Menu, MenuBar, MenuItem,
+    MenuSpec, Message, MessageDialog, SearchField, Separator, SidebarStack, SortDir, Space,
+    Sparkline, StatusBar, Table, TableModel, Tone, Tree, Ui, Waker, WidgetId,
 };
 
 use crate::config::{self, Config, TABS};
@@ -323,7 +323,7 @@ impl Monitor {
         }
         let stack = ui.add(
             root,
-            SidebarStack::new(TITLES).sidebar_width(130.0),
+            SidebarStack::new(TITLES).fixed_width(),
             Layout::row().align(Align::Stretch).grow(1.0),
         );
         let ps = Self::build_processes(ui, stack, &cfg);
@@ -375,16 +375,16 @@ impl Monitor {
             Checkbox::new("Tree", cfg.processes.tree),
             Layout::default(),
         );
-        const WIDTHS: [f32; 8] = [180.0, 60.0, 90.0, 50.0, 70.0, 90.0, 70.0, 420.0];
+        const CHARS: [f32; 8] = [22.0, 8.0, 11.0, 7.0, 9.0, 11.0, 9.0, 52.0];
         let cols: Vec<Column> = COLUMNS
             .iter()
             .enumerate()
             .map(|(i, t)| {
                 Column::new(*t)
-                    .width(WIDTHS[i])
+                    .chars(CHARS[i])
                     .sortable(true)
                     .numeric(matches!(i, 1 | 4 | 5 | 6))
-                    .min_width(if i == 7 { 120.0 } else { 40.0 })
+                    .min_chars(if i == 7 { 15.0 } else { 5.0 })
             })
             .collect();
         let menu = Menu::new(vec![
@@ -456,12 +456,12 @@ impl Monitor {
         );
         let note = ui.add(p, Label::new("").tone(Tone::Muted), Layout::default());
         let cols = vec![
-            Column::new("Unit").width(260.0).sortable(true),
-            Column::new("Description").width(320.0).sortable(true),
-            Column::new("Load").width(80.0).sortable(true),
-            Column::new("Active").width(80.0).sortable(true),
-            Column::new("Sub").width(90.0).sortable(true),
-            Column::new("Enabled").width(100.0).sortable(true),
+            Column::new("Unit").chars(32.0).sortable(true),
+            Column::new("Description").chars(40.0).sortable(true),
+            Column::new("Load").chars(10.0).sortable(true),
+            Column::new("Active").chars(10.0).sortable(true),
+            Column::new("Sub").chars(11.0).sortable(true),
+            Column::new("Enabled").chars(12.0).sortable(true),
         ];
         let menu = Menu::new(vec![
             MenuItem::new("&Start", "unit.start"),
@@ -500,10 +500,11 @@ impl Monitor {
             ComboBox::new(PRIORITY_CHOICES.iter().map(|p| p.0), Some(0)),
             Layout::default(),
         );
+        let m = ui.theme().metrics;
         let unit = ui.add(
             b,
             SearchField::new().placeholder("Unit"),
-            Layout::default().width(180.0),
+            Layout::default().width(m.search_w),
         );
         let text = ui.add(
             b,
@@ -514,10 +515,10 @@ impl Monitor {
         let clear = ui.add(b, Button::new("Clear"), Layout::default());
         let store = Rc::new(RefCell::new(Store::new(cfg.logs.buffer)));
         let cols = vec![
-            Column::new("Time").width(140.0),
-            Column::new("Priority").width(80.0),
-            Column::new("Unit").width(170.0),
-            Column::new("Message").width(700.0),
+            Column::new("Time").chars(18.0),
+            Column::new("Priority").chars(10.0),
+            Column::new("Unit").chars(21.0),
+            Column::new("Message").width(ColumnWidth::Fr(1.0)),
         ];
         let table = ui.add(
             p,
@@ -896,7 +897,8 @@ impl Monitor {
                 for v in history.into_iter().flatten() {
                     sp.push(*v);
                 }
-                let spark = ui.add(line, sp, Layout::default().width(160.0));
+                let m = ui.theme().metrics;
+                let spark = ui.add(line, sp, Layout::default().width(m.form_label_w));
                 ResLine {
                     meter: Some(meter),
                     spark: Some(spark),
@@ -904,10 +906,11 @@ impl Monitor {
                 }
             }
             None => {
+                let m = ui.theme().metrics;
                 ui.add(
                     line,
                     Label::new(row.name.clone()),
-                    Layout::default().width(170.0),
+                    Layout::default().width(m.form_label_w),
                 );
                 let value = ui.add(
                     line,
