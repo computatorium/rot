@@ -11,7 +11,8 @@ mod thumbs;
 mod watch;
 
 use anyhow::Result;
-use rot_ui::{Ui, WindowSpec};
+use rot_ui::WindowSpec;
+use rot_ui::standard;
 
 const USAGE: &str = "\
 Usage: rot-explorer [FOLDER | FILE | trash:]
@@ -26,12 +27,13 @@ Keys: Ctrl+L location, Ctrl+F filter by name, Ctrl+H hidden files,
 Ctrl+1/2 details or icon view, Ctrl+C/X/V copy/cut/paste, F2 rename,
 Delete to Trash, Shift+Delete delete, Ctrl+Shift+N new folder, F5 refresh,
 Alt+Left/Right/Up history and parent, F1 help, Ctrl+Q quit.
-Every key is rebindable in the [keys] table of ~/.config/rot/explorer.toml
+Every key is rebindable in Preferences (Ctrl+,) or the [keys] table of ~/.config/rot/explorer.toml
 and applies while Explorer runs.";
 
 fn main() {
     let mut start = None;
-    for a in std::env::args_os().skip(1) {
+    let argv = standard::argv(std::env::args_os().skip(1));
+    for a in argv.rest {
         match a.to_str() {
             Some("-h" | "--help") => {
                 println!("{USAGE}");
@@ -44,23 +46,21 @@ fn main() {
             }
         }
     }
-    if let Err(e) = run(start) {
+    if let Err(e) = run(start, argv.preferences) {
         eprintln!("rot-explorer: {e:#}");
         std::process::exit(1);
     }
 }
 
-fn run(start: Option<std::ffi::OsString>) -> Result<()> {
-    let cfg = config::load()?;
-    let tokens = rot_ui::theme::load_tokens_or_builtin();
+fn run(start: Option<std::ffi::OsString>, preferences: Option<Option<String>>) -> Result<()> {
+    let read = standard::Config::<config::Config>::start(config::SCHEMA, config::MIGRATIONS)?;
     rot_ui::set_icon_resolver(|name, px| rot_desktop::icons::lookup(name, px, 1));
-    let mut ui = Ui::new(&tokens);
-    let app = app::Explorer::build(&mut ui, cfg, start.as_deref());
     rot_ui::check_display()?;
-    rot_ui::run(
-        WindowSpec::toplevel("Explorer", "org.rot.Explorer", 1000, 640),
-        ui,
-        app,
-    )?;
+    rot_ui::run(read, |ui, loaded, component| {
+        (
+            WindowSpec::toplevel("Explorer", "org.rot.Explorer", 1000, 640),
+            app::Explorer::build(ui, loaded, component, start.as_deref(), preferences),
+        )
+    })?;
     Ok(())
 }

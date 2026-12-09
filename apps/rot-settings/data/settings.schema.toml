@@ -1,0 +1,31 @@
+component = "settings"
+schema = 1
+title = "Settings"
+app = "rot-settings"
+include = ["standard"]
+
+[[group]]
+id = "general"
+title = "General"
+
+[[key]]
+path = "settings.page"
+group = "general"
+type = "string"
+default = ""
+label = "Start page"
+help = "The page that opens first, by its name (for example appearance or displays). Empty opens the first page."
+
+[[command]]
+name = "prev-category"
+chord = "Alt+Up"
+scope = "global"
+label = "Previous category"
+menu = "View"
+
+[[command]]
+name = "next-category"
+chord = "Alt+Down"
+scope = "global"
+label = "Next category"
+menu = "View"

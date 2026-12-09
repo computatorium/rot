@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use anyhow::{Result, anyhow};
+use anyhow::Result;
 use rot_sys::secret::Secret;
 use rot_ui::{
     Align, App, Button, ComboBox, Container, DialogId, DialogResult, Event, Id, JobFailed, Label,
@@ -13,7 +13,9 @@ use crate::backends::bluez::{AgentEvent, Answer, AskKind};
 use crate::backends::bus::{self, Svc};
 use crate::backends::outputs::Cmd as OutCmd;
 use crate::backends::{audio, login, mime, outputs, users};
-use crate::config::{self, Config};
+use crate::config::Config;
+use rot_core::config::{LayerTexts, Loaded};
+use rot_ui::standard::{Component, problem_line};
 use crate::debounce::{self, Debounce};
 use crate::dialogs;
 use crate::live::{Feed, Op, Update};
@@ -262,6 +264,8 @@ pub struct Settings {
 
     login_busy: bool,
     config: Config,
+    component: Component,
+    preferences: Option<Option<String>>,
 }
 
 fn one_line(s: &str) -> String {
@@ -269,20 +273,34 @@ fn one_line(s: &str) -> String {
 }
 
 impl Settings {
-    pub fn build(ui: &mut Ui, env: Env, open: Option<&str>) -> Result<Settings> {
+    pub fn build(
+        ui: &mut Ui,
+        loaded: Loaded<Config>,
+        component: Component,
+        env: Env,
+        open: Option<String>,
+        preferences: Option<Option<String>>,
+    ) -> Settings {
+        let config_problem = problem_line(&loaded.problems);
+        let config = loaded.value;
         let data = Data {
             palettes: appearance::palette_choices(&env),
             ..Data::default()
         };
         let pages = pages::build_all(&env, &data);
-        let current = match open {
-            None => 0,
-            Some(p) => pages.iter().position(|x| x.id == p).ok_or_else(|| {
-                anyhow!(
-                    "no page named {p:?} (pages: {})",
-                    pages.iter().map(|x| x.id).collect::<Vec<_>>().join(", ")
-                )
-            })?,
+        let wanted = open.or(Some(config.settings.page.clone()).filter(|p| !p.is_empty()));
+        let (current, page_problem) = match wanted {
+            None => (0, None),
+            Some(p) => match pages.iter().position(|x| x.id == p) {
+                Some(i) => (i, None),
+                None => (
+                    0,
+                    Some(format!(
+                        "no page named {p:?} (pages: {})",
+                        pages.iter().map(|x| x.id).collect::<Vec<_>>().join(", ")
+                    )),
+                ),
+            },
         };
 
         let root = ui.root();
@@ -296,7 +314,6 @@ impl Settings {
                     MenuItem::new("&Previous category", "prev-category"),
                     MenuItem::new("&Next category", "next-category"),
                 ],
-                no_preferences: true,
                 ..MenuSpec::default()
             }),
             Layout::default(),
@@ -338,8 +355,9 @@ impl Settings {
         ui.update(stack, |s| s.set_filter(Some((0..pages.len()).collect())));
         let status = ui.add(root, StatusBar::new(), Layout::default());
 
-        let (config, config_problem) = rot_ui::load_config(config::load, None);
         let mut s = Settings {
+            component,
+            preferences,
             env,
             data,
             pages,
@@ -374,18 +392,22 @@ impl Settings {
         ui.update(stack, |w| w.set_value(current));
         s.bind_keys(ui);
 
-        if let Some(p) = config_problem.or(layers_problem) {
+        if let Some(p) = config_problem.or(page_problem).or(layers_problem) {
             s.say(ui, &p, true);
         }
         ui.set_focus(Some(stack.id()));
-        Ok(s)
+        s
     }
 
     fn bind_keys(&mut self, ui: &mut Ui) {
-        let errors = rot_ui::bind_keys(ui, &self.config.keys, config::KEYS);
-        if !errors.is_empty() {
-            let msg = format!("{}: {}", config::FILE, errors.join("; "));
+        if let Some(msg) = problem_line(&self.component.bind(ui, &self.config.keys)) {
             self.say(ui, &msg, true);
+        }
+    }
+
+    fn preferences(&mut self, ui: &mut Ui, focus: Option<&str>) {
+        if let Some(e) = self.component.open_preferences(ui, focus) {
+            self.say(ui, &e, true);
         }
     }
 
@@ -1917,6 +1939,7 @@ impl Settings {
             "help" => {
                 ui.open_dialog(rot_ui::standard::help_dialog("Settings", crate::USAGE));
             }
+            "preferences" => self.preferences(ui, None),
             "about" => {
                 ui.open_dialog(rot_ui::standard::about_dialog(
                     "Rot Settings",
@@ -1929,12 +1952,12 @@ impl Settings {
         }
     }
 
-    fn config_reloaded(&mut self, ui: &mut Ui) {
-        let (cfg, problem) = rot_ui::load_config(config::load, Some(self.config.clone()));
-        self.config = cfg;
-        match problem {
+    fn config_reloaded(&mut self, ui: &mut Ui, texts: &LayerTexts) {
+        let loaded = self.component.reload::<Config>(texts);
+        self.config = loaded.value;
+        match problem_line(&loaded.problems) {
             Some(p) => self.say(ui, &p, true),
-            None => self.say(ui, &format!("{} reloaded.", config::FILE), false),
+            None => self.say(ui, "Preferences reloaded.", false),
         }
         self.bind_keys(ui);
     }
@@ -2097,6 +2120,9 @@ impl App for Settings {
 
     fn start(&mut self, ui: &mut Ui, waker: Waker) {
         self.waker = Some(waker);
+        if let Some(focus) = self.preferences.take() {
+            self.preferences(ui, focus.as_deref());
+        }
         self.ensure_data(ui);
     }
 
@@ -2118,9 +2144,9 @@ impl App for Settings {
         }
     }
 
-    fn config_changed(&mut self, ui: &mut Ui, name: &str) {
-        if name == config::FILE {
-            self.config_reloaded(ui);
+    fn config_changed(&mut self, ui: &mut Ui, texts: LayerTexts) {
+        if self.component.owns(&texts) {
+            self.config_reloaded(ui, &texts);
         }
     }
 

@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 
 use rot_core::config::{self, Diagnostic, LayerTexts, Loaded, Migrations};
 use rot_core::schema::{self, Schema};
@@ -9,114 +10,31 @@ use crate::shortcut::Scope;
 use crate::ui::Ui;
 use crate::widgets::{Menu, MenuBar, MenuItem};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct KeyDef {
-    pub name: &'static str,
-    pub chord: &'static str,
-    pub scope: Scope,
-}
-
-impl KeyDef {
-    pub const fn global(name: &'static str, chord: &'static str) -> KeyDef {
-        KeyDef {
-            name,
-            chord,
-            scope: Scope::Global,
-        }
-    }
-
-    pub const fn focused(name: &'static str, chord: &'static str) -> KeyDef {
-        KeyDef {
-            name,
-            chord,
-            scope: Scope::Focused,
-        }
-    }
-}
-
-pub const STANDARD_KEYS: &[KeyDef] = &[
-    KeyDef::global("quit", "Ctrl+Q"),
-    KeyDef::global("close", "Ctrl+W"),
-    KeyDef::global("preferences", "Ctrl+,"),
-    KeyDef::global("help", "F1"),
-    KeyDef::global("find", "Ctrl+F"),
-    KeyDef::global("refresh", "F5"),
-    KeyDef::focused("rename", "F2"),
-    KeyDef::focused("copy", "Ctrl+C"),
-    KeyDef::focused("cut", "Ctrl+X"),
-    KeyDef::focused("paste", "Ctrl+V"),
-    KeyDef::focused("undo", "Ctrl+Z"),
-    KeyDef::focused("redo", "Ctrl+Shift+Z|Ctrl+Y"),
-    KeyDef::focused("select_all", "Ctrl+A"),
-];
-
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(transparent)]
 pub struct KeyMap(pub BTreeMap<String, String>);
 
 pub(crate) fn default_chords(name: &str) -> impl Iterator<Item = crate::shortcut::Chord> + '_ {
-    static PARSED: std::sync::OnceLock<Vec<(&'static str, crate::shortcut::Chord)>> =
+    static PARSED: std::sync::OnceLock<Vec<(String, crate::shortcut::Chord)>> =
         std::sync::OnceLock::new();
     PARSED
         .get_or_init(|| {
-            STANDARD_KEYS
-                .iter()
-                .flat_map(|d| d.chord.split('|').map(move |c| (d.name, c)))
-                .filter_map(|(n, c)| Some((n, crate::shortcut::Chord::parse(c).ok()?)))
-                .collect()
+            schema::builtin("standard")
+                .map(|s| {
+                    s.commands()
+                        .iter()
+                        .flat_map(|d| {
+                            d.chord.split('|').filter_map(|c| {
+                                Some((d.name.clone(), crate::shortcut::Chord::parse(c).ok()?))
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
         })
         .iter()
-        .filter(move |(n, _)| *n == name)
+        .filter(move |(n, _)| n == name)
         .map(|(_, c)| *c)
-}
-
-impl KeyMap {
-    pub fn bindings(&self, app: &[KeyDef]) -> (Vec<(String, String, Scope)>, Vec<String>) {
-        let mut defs: Vec<KeyDef> = STANDARD_KEYS
-            .iter()
-            .filter(|s| !app.iter().any(|a| a.name == s.name))
-            .copied()
-            .collect();
-        defs.extend_from_slice(app);
-        let mut errors = Vec::new();
-        for name in self.0.keys() {
-            if !defs.iter().any(|d| d.name == name) {
-                errors.push(format!("keys.{name}: unknown command"));
-            }
-        }
-        let mut out = Vec::new();
-        for d in defs {
-            let chords = self.0.get(d.name).map_or(d.chord, String::as_str);
-            for c in chords.split('|').map(str::trim).filter(|c| !c.is_empty()) {
-                out.push((d.name.to_string(), c.to_string(), d.scope));
-            }
-        }
-        (out, errors)
-    }
-}
-
-pub fn bind_keys(ui: &mut Ui, map: &KeyMap, app: &[KeyDef]) -> Vec<String> {
-    let (bindings, mut errors) = map.bindings(app);
-    let sc = ui.shortcuts_mut();
-    for (name, _, _) in &bindings {
-        sc.unbind(name);
-    }
-    for (name, chord, scope) in &bindings {
-        if let Err(e) = sc.bind(name, chord, *scope) {
-            errors.push(format!("keys.{name}: {e}"));
-        }
-    }
-    errors
-}
-
-pub fn load_config<C: Default>(
-    load: impl FnOnce() -> anyhow::Result<C>,
-    last: Option<C>,
-) -> (C, Option<String>) {
-    match load() {
-        Ok(c) => (c, None),
-        Err(e) => (last.unwrap_or_default(), Some(format!("{e:#}"))),
-    }
 }
 
 pub(crate) fn scope_of(s: schema::Scope) -> Scope {
@@ -160,16 +78,27 @@ pub fn bind_commands(ui: &mut Ui, schema: &Schema, keys: &KeyMap) -> Vec<Diagnos
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Argv {
     pub preferences: Option<Option<String>>,
-    pub rest: Vec<String>,
+    pub rest: Vec<OsString>,
 }
 
-pub fn argv(args: impl IntoIterator<Item = String>) -> Argv {
+impl Argv {
+    pub fn text(&self) -> Vec<String> {
+        self.rest
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect()
+    }
+}
+
+pub fn argv(args: impl IntoIterator<Item = OsString>) -> Argv {
     let mut out = Argv::default();
     let mut it = args.into_iter().peekable();
     while let Some(a) = it.next() {
-        if a == "--preferences" {
-            out.preferences = Some(it.next_if(|n| !n.starts_with('-')));
-        } else if let Some(k) = a.strip_prefix("--preferences=") {
+        let text = a.to_str();
+        if text == Some("--preferences") {
+            let key = it.next_if(|n| n.to_str().is_some_and(|n| !n.starts_with('-')));
+            out.preferences = Some(key.and_then(|k| k.into_string().ok()));
+        } else if let Some(k) = text.and_then(|t| t.strip_prefix("--preferences=")) {
             out.preferences = Some(Some(k.to_string()));
         } else {
             out.rest.push(a);
@@ -186,17 +115,18 @@ pub struct Config<T> {
 }
 
 impl<T: serde::de::DeserializeOwned + Default> Config<T> {
-    pub fn start(schema: Schema, migrations: Migrations<'static>) -> Config<T> {
+    pub fn start(source: &str, migrations: Migrations<'static>) -> anyhow::Result<Config<T>> {
+        let schema = Schema::parse(source).map_err(anyhow::Error::from)?;
         let component = schema.component().to_string();
-        Config {
+        Ok(Config {
             schema,
             migrations,
             read: std::thread::spawn(move || config::read_layers(&component)),
             value: std::marker::PhantomData,
-        }
+        })
     }
 
-    pub fn wait(self) -> (Loaded<T>, Schema) {
+    pub fn wait(self) -> (Loaded<T>, Component) {
         let texts = self.read.join().unwrap_or_else(|_| LayerTexts {
             component: self.schema.component().to_string(),
             layers: Vec::new(),
@@ -206,8 +136,75 @@ impl<T: serde::de::DeserializeOwned + Default> Config<T> {
                 message: "the configuration reader failed".into(),
             }],
         });
-        (texts.parse(&self.schema, self.migrations), self.schema)
+        let component = Component {
+            schema: self.schema,
+            migrations: self.migrations,
+        };
+        (component.reload(&texts), component)
     }
+}
+
+pub fn load_blocking<T: serde::de::DeserializeOwned + Default>(
+    source: &str,
+    migrations: Migrations<'static>,
+) -> anyhow::Result<Loaded<T>> {
+    let schema = Schema::parse(source).map_err(anyhow::Error::from)?;
+    Ok(config::load_component(&schema, migrations))
+}
+
+#[derive(Clone)]
+pub struct Component {
+    schema: Schema,
+    migrations: Migrations<'static>,
+}
+
+impl Component {
+    pub fn schema(&self) -> &Schema {
+        &self.schema
+    }
+
+    pub fn owns(&self, texts: &LayerTexts) -> bool {
+        texts.component == self.schema.component()
+    }
+
+    pub fn reload<T: serde::de::DeserializeOwned + Default>(
+        &self,
+        texts: &LayerTexts,
+    ) -> Loaded<T> {
+        texts.parse(&self.schema, self.migrations)
+    }
+
+    pub fn bind(&self, ui: &mut Ui, keys: &KeyMap) -> Vec<Diagnostic> {
+        bind_commands(ui, &self.schema, keys)
+    }
+
+    pub fn open_preferences(&self, ui: &mut Ui, focus: Option<&str>) -> Option<String> {
+        match config::user_file(self.schema.component()) {
+            Ok(file) => {
+                ui.open_dialog(crate::prefs::preferences_dialog(
+                    &self.schema,
+                    &file,
+                    self.migrations,
+                    focus,
+                ));
+                None
+            }
+            Err(e) => Some(format!("{e:#}")),
+        }
+    }
+}
+
+pub fn problem_line(problems: &[Diagnostic]) -> Option<String> {
+    if problems.is_empty() {
+        return None;
+    }
+    Some(
+        problems
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("; "),
+    )
 }
 
 pub fn help_dialog(app: &str, text: &str) -> DialogSpec {

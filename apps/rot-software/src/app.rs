@@ -10,7 +10,9 @@ use rot_ui::{
     Table, TableModel, Tone, Ui, Waker, WidgetId,
 };
 
-use crate::config::{self, Config};
+use crate::config::Config;
+use rot_core::config::{LayerTexts, Loaded};
+use rot_ui::standard::{Component, problem_line};
 use crate::model::{
     self, AUR_MARK, Change, Fields, Kind, State, field, group_packages, group_state,
 };
@@ -264,10 +266,18 @@ pub struct Software {
     txn: Option<Txn>,
     gen_counter: u64,
     config: Config,
+    component: Component,
+    preferences: Option<Option<String>>,
 }
 
 impl Software {
-    pub fn build(ui: &mut Ui, view: Option<&str>) -> Software {
+    pub fn build(
+        ui: &mut Ui,
+        loaded: Loaded<Config>,
+        component: Component,
+        view: Option<String>,
+        preferences: Option<Option<String>>,
+    ) -> Software {
         let root = ui.root();
         ui.set_layout(root, Layout::column().align(Align::Stretch));
         ui.add(
@@ -286,7 +296,6 @@ impl Software {
                     MenuItem::new("Search or &filter", "find"),
                     MenuItem::new("&Refresh", "refresh"),
                 ],
-                no_preferences: true,
                 ..MenuSpec::default()
             }),
             Layout::default(),
@@ -304,11 +313,14 @@ impl Software {
         ui.update(stack, |s| s.set_filter(Some(vec![0, 1, 2, 3])));
         let status = ui.add(root, StatusBar::new(), Layout::default());
 
-        let (cfg, problem) = rot_ui::load_config(config::load, None);
+        let problem = problem_line(&loaded.problems);
+        let cfg = loaded.value;
         ui.update(groups.catalog_note, |l| {
             l.set_text("Reading the package catalog...")
         });
         let v = view
+            .as_deref()
+            .or(Some(cfg.software.view.as_str()))
             .and_then(|v| VIEWS.iter().position(|x| *x == v))
             .and_then(|i| ALL.get(i).copied())
             .unwrap_or(View::Groups);
@@ -339,6 +351,8 @@ impl Software {
             txn: None,
             gen_counter: 0,
             config: cfg,
+            component,
+            preferences,
         };
         s.bind_keys(ui);
         if let Some(p) = problem {
@@ -582,10 +596,14 @@ impl Software {
     }
 
     fn bind_keys(&mut self, ui: &mut Ui) {
-        let errors = rot_ui::bind_keys(ui, &self.config.keys, config::KEYS);
-        if !errors.is_empty() {
-            let msg = format!("{}: {}", config::FILE, errors.join("; "));
+        if let Some(msg) = problem_line(&self.component.bind(ui, &self.config.keys)) {
             self.problem(ui, msg);
+        }
+    }
+
+    fn preferences(&mut self, ui: &mut Ui, focus: Option<&str>) {
+        if let Some(e) = self.component.open_preferences(ui, focus) {
+            self.problem(ui, e);
         }
     }
 
@@ -1532,6 +1550,7 @@ pacman checks again and asks nothing more.",
                     });
                 }
             }
+            "preferences" => self.preferences(ui, None),
             "help" => {
                 ui.open_dialog(rot_ui::standard::help_dialog("Software", crate::USAGE));
             }
@@ -1581,7 +1600,10 @@ pacman checks again and asks nothing more.",
 }
 
 impl App for Software {
-    fn start(&mut self, _ui: &mut Ui, waker: Waker) {
+    fn start(&mut self, ui: &mut Ui, waker: Waker) {
+        if let Some(focus) = self.preferences.take() {
+            self.preferences(ui, focus.as_deref());
+        }
         work::startup(&waker);
         work::inventory(&waker);
         if self.view == View::Installed {
@@ -1602,15 +1624,15 @@ impl App for Software {
         }
     }
 
-    fn config_changed(&mut self, ui: &mut Ui, name: &str) {
-        if name != config::FILE {
+    fn config_changed(&mut self, ui: &mut Ui, texts: LayerTexts) {
+        if !self.component.owns(&texts) {
             return;
         }
-        let (cfg, problem) = rot_ui::load_config(config::load, Some(self.config.clone()));
-        self.config = cfg;
-        match problem {
+        let loaded = self.component.reload::<Config>(&texts);
+        self.config = loaded.value;
+        match problem_line(&loaded.problems) {
             Some(p) => self.problem(ui, p),
-            None => self.say(ui, format!("{} reloaded.", config::FILE)),
+            None => self.say(ui, "Preferences reloaded."),
         }
         self.bind_keys(ui);
     }

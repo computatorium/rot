@@ -1,19 +1,9 @@
-use anyhow::{Result, bail};
-use rot_ui::{KeyDef, KeyMap};
+use rot_ui::KeyMap;
 use serde::Deserialize;
 
-pub const COMPONENT: rot_core::config::LegacyComponent<'static> =
-    rot_core::config::LegacyComponent {
-        name: "clock",
-        schema: 1,
-
-        migrations: &[|_| {}],
-    };
-
-pub const FILE: &str = "clock.toml";
+pub const SCHEMA: &str = include_str!("../data/clock.schema.toml");
 
 pub const PAGES: [&str; 4] = ["world", "alarms", "timers", "stopwatch"];
-pub const FORMATS: [&str; 3] = ["locale", "24h", "12h"];
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -23,7 +13,7 @@ pub struct Config {
     pub keys: KeyMap,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Clock {
     pub page: String,
@@ -34,35 +24,6 @@ pub struct Clock {
     pub snooze_minutes: u32,
     pub wake_system: bool,
 }
-
-impl Default for Clock {
-    fn default() -> Self {
-        Clock {
-            page: "world".into(),
-            seconds: false,
-            format: "locale".into(),
-            sound: "/usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga".into(),
-            ring_minutes: 5,
-            snooze_minutes: 10,
-            wake_system: false,
-        }
-    }
-}
-
-pub const KEYS: &[KeyDef] = &[
-    KeyDef::global("page.world", "Ctrl+1"),
-    KeyDef::global("page.alarms", "Ctrl+2"),
-    KeyDef::global("page.timers", "Ctrl+3"),
-    KeyDef::global("page.stopwatch", "Ctrl+4"),
-    KeyDef::global("new", "Ctrl+N"),
-    KeyDef::global("toggle", "Ctrl+E"),
-    KeyDef::global("reset", "Ctrl+R"),
-    KeyDef::focused("delete", "Delete"),
-    KeyDef::focused("start_stop", "Space"),
-    KeyDef::focused("lap", "l"),
-    KeyDef::focused("move_up", "Alt+Up"),
-    KeyDef::focused("move_down", "Alt+Down"),
-];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TimeFormat {
@@ -91,33 +52,6 @@ impl TimeFormat {
 }
 
 impl Config {
-    pub fn validate(&self) -> Result<()> {
-        let c = &self.clock;
-        if !PAGES.contains(&c.page.as_str()) {
-            bail!(
-                "clock.page: {:?} is not one of {}",
-                c.page,
-                PAGES.join(", ")
-            );
-        }
-        if !FORMATS.contains(&c.format.as_str()) {
-            bail!(
-                "clock.format: {:?} is not one of {}",
-                c.format,
-                FORMATS.join(", ")
-            );
-        }
-        for (key, v) in [
-            ("ring_minutes", c.ring_minutes),
-            ("snooze_minutes", c.snooze_minutes),
-        ] {
-            if !(1..=60).contains(&v) {
-                bail!("clock.{key}: {v} is outside 1..=60");
-            }
-        }
-        Ok(())
-    }
-
     pub fn time_format(&self) -> TimeFormat {
         match self.clock.format.as_str() {
             "24h" => TimeFormat::H24,
@@ -125,32 +59,4 @@ impl Config {
             _ => TimeFormat::Locale,
         }
     }
-}
-
-pub fn check(text: &str) -> Result<(), rot_core::config::Invalid> {
-    let c: Config = rot_core::config::legacy_component_from_layers(&COMPONENT, &[(None, text)])?;
-    c.validate().map_err(|e| {
-        rot_core::config::Invalid(vec![rot_core::config::Diagnostic {
-            file: None,
-            key: String::new(),
-            message: format!("{e:#}"),
-        }])
-    })
-}
-
-pub fn load() -> Result<Config> {
-    let c: Config = rot_core::config::load_legacy_component(&COMPONENT)?;
-    c.validate()?;
-    Ok(c)
-}
-
-pub fn set(key: &str, value: &str) -> Result<()> {
-    let file = rot_sys::fsutil::xdg_config_home()?.join("rot/clock.toml");
-    rot_core::config::set_key(
-        &file,
-        &format!("clock.{key}"),
-        rot_core::config::parse_value(value),
-        COMPONENT.schema,
-        &check,
-    )
 }

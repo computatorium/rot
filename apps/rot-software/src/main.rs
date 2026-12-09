@@ -4,7 +4,8 @@ mod model;
 mod work;
 
 use anyhow::Result;
-use rot_ui::{Ui, WindowSpec};
+use rot_ui::WindowSpec;
+use rot_ui::standard;
 
 pub const USAGE: &str = "\
 Usage: rot-software [VIEW]
@@ -20,7 +21,8 @@ Configuration: ~/.config/rot/software.toml [keys] (see
 
 fn main() {
     let mut view = None;
-    for a in std::env::args().skip(1) {
+    let argv = standard::argv(std::env::args_os().skip(1));
+    for a in argv.text() {
         match a.as_str() {
             "-h" | "--help" => {
                 println!("{USAGE}");
@@ -33,21 +35,20 @@ fn main() {
             }
         }
     }
-    if let Err(e) = run(view) {
+    if let Err(e) = run(view, argv.preferences) {
         eprintln!("rot-software: {e:#}");
         std::process::exit(1);
     }
 }
 
-fn run(view: Option<String>) -> Result<()> {
-    let tokens = rot_ui::theme::load_tokens_or_builtin();
-    let mut ui = Ui::new(&tokens);
-    let app = app::Software::build(&mut ui, view.as_deref());
+fn run(view: Option<String>, preferences: Option<Option<String>>) -> Result<()> {
+    let read = standard::Config::<config::Config>::start(config::SCHEMA, &[])?;
     rot_ui::check_display()?;
-    rot_ui::run(
-        WindowSpec::toplevel("Software", "org.rot.Software", 1000, 680),
-        ui,
-        app,
-    )?;
+    rot_ui::run(read, |ui, loaded, component| {
+        (
+            WindowSpec::toplevel("Software", "org.rot.Software", 1000, 680),
+            app::Software::build(ui, loaded, component, view, preferences),
+        )
+    })?;
     Ok(())
 }

@@ -8,7 +8,8 @@ mod telemetry;
 mod units;
 
 use anyhow::Result;
-use rot_ui::{Ui, WindowSpec};
+use rot_ui::WindowSpec;
+use rot_ui::standard;
 
 pub const USAGE: &str = "\
 Usage: rot-monitor [TAB]
@@ -23,7 +24,8 @@ Keys: Ctrl+1..4 tabs, Ctrl+F filter, Ctrl+C copy, F5 refresh, Ctrl+Q quit
 
 fn main() {
     let mut tab = None;
-    for a in std::env::args().skip(1) {
+    let argv = standard::argv(std::env::args_os().skip(1));
+    for a in argv.text() {
         match a.as_str() {
             "-h" | "--help" => {
                 println!("{USAGE}");
@@ -36,25 +38,20 @@ fn main() {
             }
         }
     }
-    if let Err(e) = run(tab) {
+    if let Err(e) = run(tab, argv.preferences) {
         eprintln!("rot-monitor: {e:#}");
         std::process::exit(1);
     }
 }
 
-fn run(tab: Option<String>) -> Result<()> {
-    let (mut cfg, problem) = rot_ui::load_config(config::load, None);
-    if let Some(t) = tab {
-        cfg.monitor.tab = t;
-    }
-    let tokens = rot_ui::theme::load_tokens_or_builtin();
-    let mut ui = Ui::new(&tokens);
-    let app = app::Monitor::build(&mut ui, cfg, problem);
+fn run(tab: Option<String>, preferences: Option<Option<String>>) -> Result<()> {
+    let read = standard::Config::<config::Config>::start(config::SCHEMA, &[])?;
     rot_ui::check_display()?;
-    rot_ui::run(
-        WindowSpec::toplevel("Monitor", "org.rot.Monitor", 1000, 640),
-        ui,
-        app,
-    )?;
+    rot_ui::run(read, |ui, loaded, component| {
+        (
+            WindowSpec::toplevel("Monitor", "org.rot.Monitor", 1000, 640),
+            app::Monitor::build(ui, loaded, component, tab, preferences),
+        )
+    })?;
     Ok(())
 }

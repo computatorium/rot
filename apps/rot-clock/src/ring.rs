@@ -133,10 +133,18 @@ pub fn run(kind: Kind, id: &str) -> Result<()> {
     if !valid_id(id) {
         bail!("{id:?} is not an alarm or timer id");
     }
-    let cfg = config::load().unwrap_or_else(|e| {
-        eprintln!("rot-clock: {e:#}: using the defaults");
-        Config::default()
-    });
+    let cfg = match rot_ui::standard::load_blocking::<Config>(config::SCHEMA, &[]) {
+        Ok(l) => {
+            for p in &l.problems {
+                eprintln!("rot-clock: {p}");
+            }
+            l.value
+        }
+        Err(e) => {
+            eprintln!("rot-clock: {e:#}: using the defaults");
+            Config::default()
+        }
+    };
     let mut store = Store::open()?;
     let (_, ringing) = store
         .update(|s| take(s, kind, id, &cfg))

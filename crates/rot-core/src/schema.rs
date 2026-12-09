@@ -1023,6 +1023,13 @@ pub fn load_registry() -> (Vec<Schema>, Vec<Diagnostic>) {
     (found.into_values().collect(), diags)
 }
 
+pub fn builtin(name: &str) -> Option<Schema> {
+    COMPILED
+        .iter()
+        .find(|(n, _)| *n == name)
+        .and_then(|(_, src)| Schema::parse(src).ok())
+}
+
 pub fn registry() -> Vec<Schema> {
     load_registry().0
 }

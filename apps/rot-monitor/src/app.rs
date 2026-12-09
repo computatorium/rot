@@ -10,7 +10,9 @@ use rot_ui::{
     Sparkline, StatusBar, Table, TableModel, Tone, Tree, Ui, Waker, WidgetId,
 };
 
-use crate::config::{self, Config, TABS};
+use crate::config::{Config, TABS};
+use rot_core::config::{LayerTexts, Loaded};
+use rot_ui::standard::{Component, problem_line};
 use crate::journal::{self, Entry, Feed, Filter, Store, priority_name};
 use crate::proc::{self, COLUMNS, Proc, Sig};
 use crate::procview::{self, Data, ProcCells};
@@ -204,6 +206,8 @@ const PRIORITY_CHOICES: [(&str, u8); 6] = [
 
 pub struct Monitor {
     cfg: Config,
+    component: Component,
+    preferences: Option<Option<String>>,
     tab: Tab,
     visible: bool,
     interval: u64,
@@ -258,7 +262,18 @@ fn field_text(ui: &Ui, id: Id<SearchField>) -> String {
 }
 
 impl Monitor {
-    pub fn build(ui: &mut Ui, cfg: Config, problem: Option<String>) -> Monitor {
+    pub fn build(
+        ui: &mut Ui,
+        loaded: Loaded<Config>,
+        component: Component,
+        tab: Option<String>,
+        preferences: Option<Option<String>>,
+    ) -> Monitor {
+        let problem = problem_line(&loaded.problems);
+        let mut cfg = loaded.value;
+        if let Some(t) = tab {
+            cfg.monitor.tab = t;
+        }
         let root = ui.root();
         ui.set_layout(root, Layout::column().align(Align::Stretch));
         let interval_items = [1u64, 2, 5]
@@ -296,7 +311,6 @@ impl Monitor {
                     MenuItem::new("&Filter", "find"),
                     MenuItem::new("Refresh &now", "refresh"),
                 ],
-                no_preferences: true,
                 ..MenuSpec::default()
             }),
             Layout::default(),
@@ -318,6 +332,8 @@ impl Monitor {
         let mut m = Monitor {
             interval: cfg.monitor.refresh_secs,
             cfg,
+            component,
+            preferences,
             tab,
             visible: true,
             waker: None,
@@ -526,10 +542,14 @@ impl Monitor {
     }
 
     fn bind_keys(&mut self, ui: &mut Ui) {
-        let errors = rot_ui::bind_keys(ui, &self.cfg.keys, config::KEYS);
-        if !errors.is_empty() {
-            let msg = format!("{}: {}", config::FILE, errors.join("; "));
+        if let Some(msg) = problem_line(&self.component.bind(ui, &self.cfg.keys)) {
             self.problem(ui, msg);
+        }
+    }
+
+    fn preferences(&mut self, ui: &mut Ui, focus: Option<&str>) {
+        if let Some(e) = self.component.open_preferences(ui, focus) {
+            self.problem(ui, e);
         }
     }
 
@@ -620,7 +640,7 @@ impl Monitor {
     fn start_journal(&mut self) {
         let Some(w) = &self.waker else { return };
         let l = &self.cfg.logs;
-        match Feed::start(w.clone(), l.initial_lines, l.buffer) {
+        match Feed::start(w.clone(), l.initial_lines.min(l.buffer), l.buffer) {
             Ok(f) => self.ls.feed = Some(f),
             Err(e) => self.ls.ended = Some(e),
         }
@@ -1266,6 +1286,7 @@ impl Monitor {
             }
             "copy" => self.copy_selection(ui),
             "select_all" => self.select_all(ui),
+            "preferences" => self.preferences(ui, None),
             "help" => {
                 ui.open_dialog(rot_ui::standard::help_dialog("Monitor", crate::USAGE));
             }
@@ -1345,13 +1366,13 @@ impl Monitor {
         }
     }
 
-    fn reload_config(&mut self, ui: &mut Ui) {
-        let (cfg, problem) = rot_ui::load_config(config::load, Some(self.cfg.clone()));
-        let interval = cfg.monitor.refresh_secs;
-        self.cfg = cfg;
-        match problem {
+    fn reload_config(&mut self, ui: &mut Ui, texts: &LayerTexts) {
+        let loaded = self.component.reload::<Config>(texts);
+        let interval = loaded.value.monitor.refresh_secs;
+        self.cfg = loaded.value;
+        match problem_line(&loaded.problems) {
             Some(p) => self.problem(ui, p),
-            None => self.say(ui, format!("{} reloaded.", config::FILE)),
+            None => self.say(ui, "Preferences reloaded."),
         }
         self.bind_keys(ui);
         self.set_interval(ui, interval);
@@ -1361,6 +1382,9 @@ impl Monitor {
 impl App for Monitor {
     fn start(&mut self, ui: &mut Ui, waker: Waker) {
         self.waker = Some(waker);
+        if let Some(focus) = self.preferences.take() {
+            self.preferences(ui, focus.as_deref());
+        }
         self.sync_runtime(ui);
     }
 
@@ -1420,9 +1444,9 @@ impl App for Monitor {
         }
     }
 
-    fn config_changed(&mut self, ui: &mut Ui, name: &str) {
-        if name == config::FILE {
-            self.reload_config(ui);
+    fn config_changed(&mut self, ui: &mut Ui, texts: LayerTexts) {
+        if self.component.owns(&texts) {
+            self.reload_config(ui, &texts);
         }
     }
 
