@@ -75,6 +75,8 @@ pub struct Engine<'a> {
     p: Progress,
     out: Outcome,
     last: Option<Instant>,
+    home: &'a TrashDir,
+    uid: u32,
 }
 
 const BUF: usize = 1 << 20;
@@ -164,42 +166,6 @@ pub fn discard(p: &Path) {
     }
 }
 
-fn install(new: &Path, dst: &Path) -> io::Result<Option<PathBuf>> {
-    install_via(new, dst, true)
-}
-
-fn install_via(new: &Path, dst: &Path, use_exchange: bool) -> io::Result<Option<PathBuf>> {
-    let new_dir = lstat(new).is_some_and(|m| m.is_dir());
-    match lstat(dst) {
-        None => {
-            fs::rename(new, dst)?;
-            Ok(None)
-        }
-
-        Some(d) if !d.is_dir() && !new_dir => {
-            fs::rename(new, dst)?;
-            Ok(None)
-        }
-        Some(_) => {
-            if use_exchange {
-                match rot_sys::fsutil::exchange(new, dst) {
-                    Ok(()) => return Ok(Some(new.to_path_buf())),
-                    Err(e) if e.kind() == io::ErrorKind::Unsupported => {}
-                    Err(e) => return Err(e),
-                }
-            }
-
-            let aside = temp_sibling(dst);
-            fs::rename(dst, &aside)?;
-            if let Err(e) = fs::rename(new, dst) {
-                let _ = fs::rename(&aside, dst);
-                return Err(e);
-            }
-            Ok(Some(aside))
-        }
-    }
-}
-
 pub fn into_itself(src: &Path, dest: &Path) -> bool {
     if !lstat(src).is_some_and(|m| m.is_dir()) {
         return false;
@@ -234,6 +200,8 @@ impl<'a> Engine<'a> {
         cancel: &'a dyn Fn() -> bool,
         progress: &'a mut dyn FnMut(&Progress),
         ask: &'a mut dyn FnMut(&Conflict) -> Answer,
+        home: &'a TrashDir,
+        uid: u32,
     ) -> Engine<'a> {
         Engine {
             cancel,
@@ -246,6 +214,8 @@ impl<'a> Engine<'a> {
             },
             out: Outcome::default(),
             last: None,
+            home,
+            uid,
         }
     }
 
@@ -394,7 +364,7 @@ impl<'a> Engine<'a> {
         })();
         drop(out);
         match result {
-            Ok(()) => match fs::rename(&tmp, dst) {
+            Ok(()) => match rot_sys::fsutil::rename_noreplace(&tmp, dst) {
                 Ok(()) => Ok(()),
                 Err(e) => {
                     let _ = fs::remove_file(&tmp);
@@ -413,6 +383,15 @@ impl<'a> Engine<'a> {
         }
     }
 
+    fn displace(&mut self, dst: &Path) -> Flow {
+        if lstat(dst).is_none() {
+            return Ok(());
+        }
+        let home = self.home;
+        self.trash_one(dst, home, self.uid, false)?;
+        Ok(())
+    }
+
     fn replace_copy(&mut self, src: &Path, dst: &Path, top: bool) -> Flow {
         let stage = temp_sibling(dst);
         let (errs, skipped) = (self.out.errors.len(), self.out.skipped);
@@ -421,11 +400,14 @@ impl<'a> Engine<'a> {
             discard(&stage);
             return r;
         }
-        match install(&stage, dst) {
-            Ok(old) => {
-                if let Some(o) = old {
-                    discard(&o);
-                }
+        let before = self.out.errors.len();
+        let r = self.displace(dst);
+        if r.is_err() || self.out.errors.len() != before {
+            discard(&stage);
+            return r;
+        }
+        match rot_sys::fsutil::rename_noreplace(&stage, dst) {
+            Ok(()) => {
                 if top {
                     self.out.created.push(dst.to_path_buf());
                 }
@@ -439,11 +421,13 @@ impl<'a> Engine<'a> {
     }
 
     fn replace_move(&mut self, src: &Path, dst: &Path, top: bool) -> Flow {
-        match install(src, dst) {
-            Ok(old) => {
-                if let Some(o) = old {
-                    discard(&o);
-                }
+        let before = self.out.errors.len();
+        self.displace(dst)?;
+        if self.out.errors.len() != before {
+            return Ok(());
+        }
+        match rot_sys::fsutil::rename_noreplace(src, dst) {
+            Ok(()) => {
                 if top {
                     self.out.created.push(dst.to_path_buf());
                 }
@@ -609,7 +593,7 @@ impl<'a> Engine<'a> {
                 Resolution::Replace => return self.replace_move(src, &dst, top),
             }
         }
-        match fs::rename(src, &dst) {
+        match rot_sys::fsutil::rename_noreplace(src, &dst) {
             Ok(()) => {
                 if top {
                     self.out.created.push(dst.clone());
@@ -652,7 +636,7 @@ impl<'a> Engine<'a> {
         if lstat(to).is_some() {
             self.fail(to, &"a file or folder with this name already exists");
         } else {
-            match fs::rename(from, to) {
+            match rot_sys::fsutil::rename_noreplace(from, to) {
                 Ok(()) => {
                     self.out.created.push(to.to_path_buf());
                     self.out.done += 1;
@@ -672,7 +656,7 @@ impl<'a> Engine<'a> {
                     self.fail(to, &"a file or folder with this name already exists");
                     continue;
                 }
-                match fs::rename(from, to) {
+                match rot_sys::fsutil::rename_noreplace(from, to) {
                     Ok(()) => {
                         self.out.created.push(to.clone());
                         self.item_done(to);
@@ -759,19 +743,20 @@ impl<'a> Engine<'a> {
         self.finish(Ok(()))
     }
 
-    pub fn trash(mut self, paths: &[PathBuf], home: &TrashDir, uid: u32) -> Outcome {
+    pub fn trash(mut self, paths: &[PathBuf]) -> Outcome {
         let r = (|| {
             self.p.total_items = paths.len() as u64;
             for p in paths {
                 self.check()?;
-                self.trash_one(p, home, uid)?;
+                let home = self.home;
+                self.trash_one(p, home, self.uid, true)?;
             }
             Ok(())
         })();
         self.finish(r)
     }
 
-    fn trash_one(&mut self, p: &Path, home: &TrashDir, uid: u32) -> Flow {
+    fn trash_one(&mut self, p: &Path, home: &TrashDir, uid: u32, count: bool) -> Flow {
         if lstat(p).is_none() {
             self.fail(p, &"it no longer exists");
             return Ok(());
@@ -800,9 +785,11 @@ impl<'a> Engine<'a> {
             }
         };
         if direct {
-            match fs::rename(&abs, &res.file) {
+            match rot_sys::fsutil::rename_noreplace(&abs, &res.file) {
                 Ok(()) => {
-                    self.item_done(p);
+                    if count {
+                        self.item_done(p);
+                    }
                     return Ok(());
                 }
                 Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {}

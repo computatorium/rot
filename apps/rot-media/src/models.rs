@@ -1,5 +1,9 @@
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
+
+use rot_base::Lru;
 
 use rot_ui::{Cell, Image, SortDir, TableModel};
 
@@ -121,11 +125,20 @@ pub struct Group {
     pub secs: u32,
 }
 
-#[derive(Default)]
 pub struct GroupModel {
     pub groups: Vec<Group>,
-    pub covers: HashMap<String, Image>,
+    pub covers: Rc<RefCell<Lru<u64, Image>>>,
     pub albums: bool,
+}
+
+impl Default for GroupModel {
+    fn default() -> GroupModel {
+        GroupModel {
+            groups: Vec::new(),
+            covers: Rc::new(RefCell::new(Lru::new(0))),
+            albums: false,
+        }
+    }
 }
 
 impl TableModel for GroupModel {
@@ -157,7 +170,10 @@ impl TableModel for GroupModel {
 
     fn thumbnail(&self, row: usize) -> Option<Image> {
         let g = self.groups.get(row)?;
-        self.covers.get(&album_key(&g.artist, &g.name)).cloned()
+        self.covers
+            .borrow_mut()
+            .get(&album_key(&g.artist, &g.name))
+            .cloned()
     }
 }
 

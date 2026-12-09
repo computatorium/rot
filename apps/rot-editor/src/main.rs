@@ -22,7 +22,7 @@ use rot_ui::WindowSpec;
 use rot_ui::standard;
 
 pub const USAGE: &str = "\
-Usage: rot-editor [FILE[:LINE[:COL]] | +LINE FILE]...
+Usage: rot-editor [--preferences [KEY]] [FILE[:LINE[:COL]] | +LINE FILE]...
 
 A text and code editor with tabs, split views, find and replace with regular
 expressions, syntax colours, encodings and line endings, and sessions.
@@ -30,6 +30,8 @@ expressions, syntax colours, encodings and line endings, and sessions.
   FILE            Open this file (created on first save if it does not exist).
   FILE:LINE:COL   Open the file and put the caret there.
   +LINE FILE      Open the file at that line.
+  --preferences [KEY]  Open Preferences, at KEY if given.
+  --version       Show the version.
   -h, --help      Show this help.
 
 Keys: Ctrl+N new, Ctrl+O open, Ctrl+S save, Ctrl+W close tab, Ctrl+F find,
@@ -91,6 +93,10 @@ fn parse(args: &[String]) -> Result<Vec<app::Target>, String> {
 
 fn main() {
     let argv = standard::argv(std::env::args_os().skip(1));
+    if argv.version {
+        println!("rot-editor {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     let args = argv.text();
     if args.iter().any(|a| a == "-h" || a == "--help") {
         println!("{USAGE}");

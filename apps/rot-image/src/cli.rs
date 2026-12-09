@@ -20,6 +20,8 @@ open as one set; a folder opens its pictures.
 Options:
   -f, --fullscreen    Start fullscreen.
   -s, --slideshow     Start a slideshow.
+  --preferences [KEY] Open Preferences, at KEY if given.
+  --version           Show the version.
   -h, --help          Show this help.
 
 Subcommands run without a window:

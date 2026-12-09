@@ -4400,6 +4400,7 @@ dependencies = [
  "khronos-egl",
  "libmpv2",
  "lofty",
+ "rot-base",
  "rot-codec",
  "rot-core",
  "rot-desktop",

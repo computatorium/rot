@@ -1,9 +1,12 @@
+use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, HashMap};
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use lofty::file::{AudioFile, TaggedFileExt};
 use lofty::tag::Accessor;
+use rot_base::Lru;
 use rot_ui::Image;
 use serde::{Deserialize, Serialize};
 use walkdir::WalkDir;
@@ -16,6 +19,7 @@ pub const AUDIO: [&str; 14] = [
 const COVER_NAMES: [&str; 6] = ["cover", "folder", "front", "album", "albumart", "art"];
 const COVER_EXTS: [&str; 3] = ["jpg", "jpeg", "png"];
 const COVER_PX: u32 = 192;
+const COVER_CACHE_BYTES: usize = 64 << 20;
 const INDEX_MAX: u64 = 256 << 20;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -36,18 +40,20 @@ pub struct Index {
     pub songs: Vec<Song>,
 }
 
-pub struct Cover {
-    pub image: Image,
-    pub path: PathBuf,
+pub struct Covers {
+    pub images: Lru<u64, Image>,
+    pub paths: HashMap<u64, PathBuf>,
 }
 
 pub struct Scanned {
     pub index: Index,
-    pub covers: HashMap<String, Cover>,
+    pub covers: Covers,
 }
 
-pub fn album_key(artist: &str, album: &str) -> String {
-    format!("{artist}\u{1}{album}")
+pub fn album_key(artist: &str, album: &str) -> u64 {
+    let mut h = DefaultHasher::new();
+    (artist, album).hash(&mut h);
+    h.finish()
 }
 
 fn cache_path() -> Option<PathBuf> {
@@ -154,20 +160,31 @@ fn cover_file(dir: &Path) -> Option<PathBuf> {
     })
 }
 
-fn covers(index: &Index) -> HashMap<String, Cover> {
-    let mut dirs: BTreeMap<String, PathBuf> = BTreeMap::new();
+fn covers(index: &Index) -> Covers {
+    let mut dirs: BTreeMap<u64, PathBuf> = BTreeMap::new();
     for s in &index.songs {
         if let Some(dir) = Path::new(&s.path).parent() {
             dirs.entry(album_key(&s.artist, &s.album))
                 .or_insert_with(|| dir.to_path_buf());
         }
     }
-    dirs.into_iter()
-        .filter_map(|(key, dir)| {
-            let file = cover_file(&dir)?;
-            let f = rot_codec::thumbnail(&file, COVER_PX).ok()?;
-            let image = Image::from_rgba(f.w, f.h, f.rgba).ok()?;
-            Some((key, Cover { image, path: file }))
-        })
-        .collect()
+    let mut out = Covers {
+        images: Lru::new(COVER_CACHE_BYTES),
+        paths: HashMap::new(),
+    };
+    for (key, dir) in dirs {
+        let Some(file) = cover_file(&dir) else {
+            continue;
+        };
+        let Ok(f) = rot_codec::thumbnail(&file, COVER_PX) else {
+            continue;
+        };
+        let Ok(image) = Image::from_rgba(f.w, f.h, f.rgba) else {
+            continue;
+        };
+        out.images
+            .insert(key, image, f.w as usize * f.h as usize * 4);
+        out.paths.insert(key, file);
+    }
+    out
 }

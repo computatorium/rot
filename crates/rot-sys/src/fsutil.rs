@@ -192,18 +192,17 @@ fn xdg_dir(var: &str, fallback: &str) -> Result<PathBuf> {
     Ok(home()?.join(fallback))
 }
 
-pub fn exchange(a: &Path, b: &Path) -> io::Result<()> {
+pub fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
     let c = |p: &Path| CString::new(p.as_os_str().as_bytes()).map_err(io::Error::other);
-    let (ca, cb) = (c(a)?, c(b)?);
-
+    let (cf, ct) = (c(from)?, c(to)?);
     let r = unsafe {
         libc::syscall(
             libc::SYS_renameat2,
             libc::AT_FDCWD,
-            ca.as_ptr(),
+            cf.as_ptr(),
             libc::AT_FDCWD,
-            cb.as_ptr(),
-            libc::RENAME_EXCHANGE,
+            ct.as_ptr(),
+            libc::RENAME_NOREPLACE,
         )
     };
     if r == 0 {
@@ -212,7 +211,14 @@ pub fn exchange(a: &Path, b: &Path) -> io::Result<()> {
     let e = io::Error::last_os_error();
     match e.raw_os_error() {
         Some(libc::ENOSYS | libc::EINVAL | libc::ENOTSUP) => {
-            Err(io::Error::new(io::ErrorKind::Unsupported, e))
+            if fs::symlink_metadata(from)?.is_dir() {
+                if fs::symlink_metadata(to).is_ok() {
+                    return Err(io::Error::from(io::ErrorKind::AlreadyExists));
+                }
+                return fs::rename(from, to);
+            }
+            fs::hard_link(from, to)?;
+            fs::remove_file(from)
         }
         _ => Err(e),
     }
