@@ -1,6 +1,7 @@
 use std::ffi::c_void;
 
 use crate::geom::{Bounds, px};
+use crate::widgets::PointerEvent;
 use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Input, PaintCx, Role, Widget};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,6 +43,14 @@ impl Widget for VideoSurface {
                     cx.emit(Event::Activated(cx.id, 0));
                 }
                 true
+            }
+            Input::PointerMove { x, y } => {
+                cx.emit(Event::Pointer(
+                    cx.id,
+                    0,
+                    PointerEvent::Move { x: *x, y: *y },
+                ));
+                false
             }
             _ => false,
         }

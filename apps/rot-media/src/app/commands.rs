@@ -651,6 +651,9 @@ impl Media {
             Event::SortRequested(w, column, dir) if w == self.ids.tracks => {
                 self.sort_tracks(ui, column, dir);
             }
+            Event::Pointer(w, _, rot_ui::PointerEvent::Move { .. }) if w == self.ids.video.id() => {
+                self.reveal(ui);
+            }
             Event::Activated(w, _) if w == self.ids.video => {
                 ui.set_fullscreen(!self.fullscreen);
             }

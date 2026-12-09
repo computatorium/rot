@@ -173,9 +173,9 @@ impl SpinBox {
         cx.repaint();
     }
 
-    fn buttons(b: Bounds, s: f32, control_h: f32, bevel_px: i32) -> (PxRect, PxRect) {
+    fn buttons(b: Bounds, s: f32, spin_w: f32, bevel_px: i32) -> (PxRect, PxRect) {
         let r = snap(b, s).inset(bevel_px);
-        let w = px(control_h * 0.7, s);
+        let w = px(spin_w, s);
         let x0 = r.x1 - w;
         let mid = r.y0 + r.h() / 2;
         (
@@ -203,7 +203,7 @@ impl Widget for SpinBox {
         let inner = control_frame(cx, &look, cx.px, false);
         let bevel = cx.line(m.bevel);
 
-        let (up, down) = SpinBox::buttons(cx.bounds, s, m.control_h, bevel);
+        let (up, down) = SpinBox::buttons(cx.bounds, s, m.spin_w, bevel);
         for (r, is_up) in [(up, true), (down, false)] {
             if let Some(bg) = btn.bg {
                 cx.painter.fill(r, bg);
@@ -291,7 +291,7 @@ impl Widget for SpinBox {
             } => {
                 let bevel = px(cx.theme.metrics.bevel, cx.scale).max(1);
                 let (up, down) =
-                    SpinBox::buttons(cx.bounds, cx.scale, cx.theme.metrics.control_h, bevel);
+                    SpinBox::buttons(cx.bounds, cx.scale, cx.theme.metrics.spin_w, bevel);
                 let (ix, iy) = (px(*x, cx.scale), px(*y, cx.scale));
                 let hit = |r: PxRect| ix >= r.x0 && ix < r.x1 && iy >= r.y0 && iy < r.y1;
                 if hit(up) {
