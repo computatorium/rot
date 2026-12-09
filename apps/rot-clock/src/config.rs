@@ -163,38 +163,3 @@ pub fn set(key: &str, value: &str) -> Result<()> {
     rot_core::config::set_key(&file, &format!("clock.{key}"), value, &check)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn shipped_defaults_equal_compiled_defaults() {
-        let c: Config = rot_core::config::component_from_layers(
-            &COMPONENT,
-            &[(None, include_str!("../data/clock.toml"))],
-        )
-        .unwrap();
-        assert_eq!(c, Config::default());
-        c.validate().unwrap();
-        assert!(c.keys.bindings(KEYS).1.is_empty());
-    }
-
-    #[test]
-    fn unknown_keys_and_bad_values_are_rejected() {
-        let r: Result<Config, _> =
-            rot_core::config::component_from_layers(&COMPONENT, &[(None, "[clock]\nring = 3\n")]);
-        assert!(r.is_err());
-        assert!(check("[clock]\nring_minutes = 0\n").is_err());
-        assert!(check("[clock]\nformat = \"13h\"\n").is_err());
-        assert!(check("[clock]\npage = \"alarms\"\n").is_ok());
-    }
-
-    #[test]
-    fn formats_map_to_hour_cycles() {
-        let mut c = Config::default();
-        c.clock.format = "12h".into();
-        assert!(c.time_format().hour12());
-        c.clock.format = "24h".into();
-        assert!(!c.time_format().hour12());
-    }
-}

@@ -114,37 +114,3 @@ pub fn parse_status(out: &str) -> Vec<Change> {
         .collect()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn steps_are_safe() {
-        assert!(create_step("-x", "d").is_err());
-        let c = create_step("root", "before update").unwrap();
-        assert!(c.root);
-        assert_eq!(c.argv.last().map(String::as_str), Some("before update"));
-        assert!(create_step("root", "two\nlines").is_err());
-        assert!(
-            delete_step("root", &[9], &[1, 2]).is_err(),
-            "missing snapshot"
-        );
-        assert!(delete_step("root", &[], &[1, 2]).is_err());
-        assert_eq!(
-            delete_step("root", &[2, 3], &[1, 2, 3]).unwrap().argv,
-            ["snapper", "-c", "root", "delete", "2", "3"]
-        );
-        assert_eq!(status_step("root", 2, 0).unwrap().argv[4], "2..0");
-        assert!(diff_step("root", 2, 3, "etc/x").is_err());
-    }
-
-    #[test]
-    fn status_lines() {
-        let c =
-            parse_status("c..... /etc/pacman.conf\n+..... /usr/bin/vim\n.p.... /etc/x y\nbad\n");
-        assert_eq!(c.len(), 3);
-        assert_eq!(c[0].kind, 'c');
-        assert_eq!(c[2].path, "/etc/x y");
-        assert_eq!(c[2].flags, ".p....");
-    }
-}

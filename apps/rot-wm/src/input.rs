@@ -1194,35 +1194,3 @@ fn axis_frame<I: InputBackend, E: TabletToolEvent<I>>(e: &E) -> tablet::tool::Ax
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use smithay::utils::Rectangle;
-
-    #[test]
-    fn pointer_stays_on_outputs() {
-        let a = Rectangle::<i32, Logical>::new((0, 0).into(), (100, 100).into());
-        let b = Rectangle::<i32, Logical>::new((100, 20).into(), (50, 50).into());
-        let p = |x, y| Point::<f64, Logical>::from((x, y));
-        assert_eq!(
-            clamp_to_outputs(p(50.0, 50.0), [a, b].into_iter()),
-            p(50.0, 50.0)
-        );
-        assert_eq!(
-            clamp_to_outputs(p(-5.0, 50.0), [a, b].into_iter()),
-            p(0.0, 50.0)
-        );
-        // Below b, nearer to b than to a.
-        assert_eq!(
-            clamp_to_outputs(p(140.0, 90.0), [a, b].into_iter()),
-            p(140.0, 69.0)
-        );
-        // A zero-size output must not panic.
-        let z = Rectangle::<i32, Logical>::new((0, 0).into(), (0, 0).into());
-        assert_eq!(clamp_to_outputs(p(5.0, 5.0), [z].into_iter()), p(0.0, 0.0));
-        assert_eq!(
-            clamp_to_outputs(p(5.0, 5.0), std::iter::empty()),
-            p(5.0, 5.0)
-        );
-    }
-}

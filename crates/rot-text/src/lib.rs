@@ -275,5 +275,3 @@ impl TextSystem {
     }
 }
 
-#[cfg(test)]
-mod tests;

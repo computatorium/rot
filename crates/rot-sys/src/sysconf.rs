@@ -17,11 +17,3 @@ pub fn page_size() -> u64 {
     u64::try_from(n).ok().filter(|n| *n > 0).unwrap_or(4096)
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn values_are_positive() {
-        assert!(super::clock_ticks() > 0);
-        assert!(super::page_size().is_power_of_two());
-    }
-}

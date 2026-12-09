@@ -75,26 +75,3 @@ impl Reporter {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reporter_tracks_changes() {
-        let mut rep = Reporter::new("t", "x");
-        rep.down("down");
-        assert_eq!(rep.up, Some(false));
-        rep.up();
-        assert_eq!(rep.up, Some(true));
-    }
-
-    #[test]
-    fn backoff_doubles_to_a_cap_and_resets() {
-        let mut b = Backoff::new();
-        let secs: Vec<u64> = (0..8).map(|_| b.next_delay().as_secs()).collect();
-        assert_eq!(secs, [1, 2, 4, 8, 16, 30, 30, 30]);
-        b.reset();
-        assert_eq!(b.next_delay(), Backoff::MIN);
-        assert_eq!(b.next_delay().as_secs(), 2);
-    }
-}

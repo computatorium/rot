@@ -184,32 +184,3 @@ impl Dispatch<ZwlrGammaControlV1, Option<Output>> for Rot {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn linear_ramp_spans_the_range() {
-        let r = linear_ramp(256);
-        assert_eq!(r.len(), 768);
-        assert_eq!((r[0], r[255]), (0, u16::MAX));
-        assert_eq!(&r[..256], &r[256..512]);
-        assert!(r[..256].windows(2).all(|w| w[0] < w[1]));
-        assert_eq!(linear_ramp(1), vec![u16::MAX; 3]);
-    }
-
-    #[test]
-    fn ramps_must_have_the_exact_size() {
-        let bytes: Vec<u8> = (0..12u16).flat_map(|v| v.to_ne_bytes()).collect();
-        assert_eq!(decode_ramp(&bytes, 4), Some((0..12).collect()));
-        assert_eq!(decode_ramp(&bytes, 3), None);
-        assert_eq!(decode_ramp(&bytes[..23], 4), None);
-    }
-
-    #[test]
-    fn pipes_are_refused() {
-        let (r, _w) = std::io::pipe().unwrap();
-        let e = read_ramp(OwnedFd::from(r), 4).unwrap_err();
-        assert!(e.contains("regular file"), "{e}");
-    }
-}

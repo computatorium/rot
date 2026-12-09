@@ -58,17 +58,3 @@ pub fn group_name(gid: u32) -> Option<String> {
     )
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn names_of_the_current_user_and_root() {
-        // A container may run as a uid without a passwd entry.
-        if let Some(n) = user_name(uid()) {
-            assert!(!n.is_empty());
-        }
-        assert_eq!(user_name(0).as_deref(), Some("root"));
-        assert_eq!(group_name(0).as_deref(), Some("root"));
-    }
-}

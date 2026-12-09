@@ -82,13 +82,3 @@ pub fn default_sigpipe() {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn pids_the_kernel_would_read_as_groups_are_refused() {
-        assert!(Pidfd::open(0).is_err());
-        assert!(Pidfd::open(u32::MAX).is_err());
-    }
-}

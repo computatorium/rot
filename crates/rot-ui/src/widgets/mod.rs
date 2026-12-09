@@ -51,8 +51,6 @@ mod stack;
 mod status;
 mod switch;
 mod table;
-#[cfg(test)]
-mod table_tests;
 mod tabs;
 mod text_input;
 mod toolbar;

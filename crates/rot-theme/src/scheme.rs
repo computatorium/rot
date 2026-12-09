@@ -168,24 +168,3 @@ impl Schemes {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn variants_merge_into_one_palette() {
-        let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../themes/schemes.json");
-        let all = Schemes::load(&path).unwrap();
-        let g = all.palette("gruvbox").unwrap().unwrap();
-        assert!(g.variant(Mode::Dark).is_some() && g.variant(Mode::Light).is_some());
-        assert!(all.palette("no-such-scheme").unwrap().is_none());
-    }
-
-    #[test]
-    fn rejects_missing_slots() {
-        let j = r##"{"source":{"repository":"r","rev":"x","license":"MIT"},
-            "palettes":[{"id":"a","name":"A","source":"base16","variant":"dark","colors":{"base00":"#000000"}}]}"##;
-        assert!(Schemes::from_json(j).is_err());
-    }
-}

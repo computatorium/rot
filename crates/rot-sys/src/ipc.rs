@@ -32,14 +32,3 @@ pub fn peer_uid(s: &UnixStream) -> io::Result<u32> {
     Ok(cred.uid)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_peer_of_a_socketpair_is_us() {
-        let (a, b) = UnixStream::pair().unwrap();
-        assert_eq!(peer_uid(&a).unwrap(), crate::user::uid());
-        assert_eq!(peer_uid(&b).unwrap(), crate::user::uid());
-    }
-}

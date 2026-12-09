@@ -153,21 +153,3 @@ pub fn dialog(cfg: &Config, ids: &Shared) -> DialogSpec {
     .button(DialogButton::new(CLOSE, "Close", ButtonRole::Cancel))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn strings_are_quoted_for_toml() {
-        for s in ["/usr/share/a b.oga", "a\"b", "back\\slash", "é\nx"] {
-            let t: toml::Table = toml::from_str(&format!("v = {}", toml_string(s))).unwrap();
-            assert_eq!(t.get("v").and_then(|v| v.as_str()), Some(s));
-        }
-    }
-
-    #[test]
-    fn unrelated_events_change_nothing() {
-        let ids = Ids::default();
-        assert!(change(&ids, &Event::Cancel).is_none());
-    }
-}

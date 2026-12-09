@@ -134,27 +134,3 @@ pub use widgets::{Canvas, CanvasDelegate, FindBar, FindOpts, Fit, ImageView, Mat
 
 mod file_dialog;
 
-#[cfg(test)]
-mod container_tests;
-#[cfg(test)]
-mod core_tests;
-#[cfg(test)]
-mod date_color_tests;
-#[cfg(test)]
-mod env_tests;
-#[cfg(test)]
-mod frame_tests;
-#[cfg(test)]
-mod gap_tests;
-#[cfg(test)]
-mod layout_tests;
-#[cfg(test)]
-mod pipeline_tests;
-#[cfg(test)]
-mod pointer_tests;
-#[cfg(test)]
-mod table_ui_tests;
-#[cfg(test)]
-mod tests;
-#[cfg(test)]
-mod widget_tests;

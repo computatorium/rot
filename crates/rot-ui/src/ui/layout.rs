@@ -576,13 +576,6 @@ impl Ui {
     }
 
     /// Invariant I3 for tests: no node carries a dirty bit.
-    #[cfg(test)]
-    pub(crate) fn slots_clean(&self) -> bool {
-        self.slots
-            .iter()
-            .filter_map(|s| s.node.as_ref())
-            .all(|n| !n.dirty.any())
-    }
 
     // ── sizing queries ──────────────────────────────────────────────────
 

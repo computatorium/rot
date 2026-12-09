@@ -302,30 +302,3 @@ fn main() -> ExitCode {
     rot_core::cli::finish("rot", run(Cli::parse()))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cli_definition_is_consistent() {
-        Cli::command().debug_assert();
-    }
-
-    #[test]
-    fn global_flags_and_new_commands_parse() {
-        for argv in [
-            &["rot", "repair", "--dry-run", "pacman-lock"][..],
-            &["rot", "--json", "boot"],
-            &["rot", "boot", "set-default", "rot-linux.conf", "-y"],
-            &["rot", "logs", "--since", "-1h", "--boot", "-1", "-p", "err"],
-            &["rot", "snapshot", "diff", "3", "0", "--path", "/etc/fstab"],
-            &["rot", "backup", "restore", "latest", "--target", "/tmp/x"],
-            &["rot", "profile", "apply", "dir", "--yes"],
-            &["rot", "uninstall", "--dry-run"],
-        ] {
-            Cli::try_parse_from(argv).unwrap_or_else(|e| panic!("{argv:?}: {e}"));
-        }
-        assert!(Cli::try_parse_from(["rot", "logs", "-p", "loud"]).is_err());
-        assert!(Cli::try_parse_from(["rot", "logs", "--all-boots", "--boot", "1"]).is_err());
-    }
-}

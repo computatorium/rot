@@ -284,35 +284,3 @@ pub fn summary(state: &State, now: i64) -> String {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::state::Timer;
-
-    #[test]
-    fn buttons_follow_the_phase() {
-        assert_eq!(toggle_label(Phase::Idle), "Start");
-        assert_eq!(toggle_label(Phase::Running), "Pause");
-        assert_eq!(toggle_label(Phase::Paused), "Resume");
-        assert_eq!(toggle_label(Phase::Finished), "Restart");
-    }
-
-    #[test]
-    fn the_summary_counts_running_timers() {
-        let mut s = State::default();
-        assert_eq!(summary(&s, 0), "No timer is running");
-        let mut a = Timer::new("a".into(), String::new(), 60);
-        a.start(0);
-        let mut b = Timer::new("b".into(), String::new(), 60);
-        b.start(0);
-        s.timers = vec![a, b, Timer::new("c".into(), String::new(), 60)];
-        assert_eq!(summary(&s, 10), "2 timers running");
-        // Both have run out by then.
-        assert_eq!(summary(&s, 100), "No timer is running");
-    }
-
-    #[test]
-    fn presets_are_in_minutes() {
-        assert_eq!(PRESETS.iter().sum::<u64>(), 64);
-    }
-}

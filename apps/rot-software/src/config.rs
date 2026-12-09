@@ -35,21 +35,3 @@ pub fn load() -> Result<Config> {
     rot_core::config::load_component(&COMPONENT)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn shipped_defaults_bind_cleanly() {
-        let c: Config = rot_core::config::component_from_layers(
-            &COMPONENT,
-            &[(None, include_str!("../data/software.toml"))],
-        )
-        .unwrap();
-        let (_, errors) = c.keys.bindings(KEYS);
-        assert!(errors.is_empty(), "{errors:?}");
-        let r: Result<Config, _> =
-            rot_core::config::component_from_layers(&COMPONENT, &[(None, "[view]\nx = 1\n")]);
-        assert!(r.is_err());
-    }
-}

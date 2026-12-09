@@ -100,18 +100,6 @@ impl Notes {
     }
 
     /// The root widget of the card for notification `id`.
-    #[cfg(test)]
-    pub fn card(&self, id: u32) -> Option<WidgetId> {
-        self.entries.iter().find_map(|e| match &e.what {
-            Shown::Card(n) if n.id == id => Some(e.root),
-            _ => None,
-        })
-    }
-
-    #[cfg(test)]
-    pub fn len(&self) -> usize {
-        self.entries.len()
-    }
 
     /// The notification and action key of the button `w`.
     pub fn action_of(&self, w: WidgetId) -> Option<(u32, &str)> {

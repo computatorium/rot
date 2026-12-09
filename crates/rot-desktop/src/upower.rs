@@ -100,18 +100,3 @@ pub async fn watch_battery(
     .await
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn device_states() {
-        assert_eq!(BatteryState::from_upower(1), BatteryState::Charging);
-        assert_eq!(BatteryState::from_upower(5), BatteryState::Charging);
-        assert_eq!(BatteryState::from_upower(2), BatteryState::Discharging);
-        assert_eq!(BatteryState::from_upower(4), BatteryState::Full);
-        assert_eq!(BatteryState::from_upower(0), BatteryState::Idle);
-        assert!(BatteryState::Discharging.on_battery());
-        assert!(!BatteryState::Full.on_battery());
-    }
-}

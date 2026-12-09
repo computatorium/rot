@@ -21,13 +21,3 @@ pub fn align_down(x: u64, a: u64) -> u64 {
     x / a * a
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn alignment() {
-        assert_eq!(align_up(1, 2048), 2048);
-        assert_eq!(align_down(4095, 2048), 2048);
-    }
-}

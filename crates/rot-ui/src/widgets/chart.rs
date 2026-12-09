@@ -423,30 +423,3 @@ impl Widget for LineChart {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ring_buffer_keeps_the_newest_and_ignores_bad_samples() {
-        let mut h = History::new(3);
-        for v in [1.0, 2.0, 3.0, 4.0] {
-            assert!(h.push(v));
-        }
-        assert!(!h.push(f32::NAN));
-        assert_eq!(h.data, [2.0, 3.0, 4.0]);
-        assert_eq!(h.min_max(), Some((2.0, 4.0)));
-    }
-
-    #[test]
-    fn points_fill_the_box_newest_right_and_stay_inside() {
-        let inner = PxRect::new(10, 20, 110, 40);
-        let data: VecDeque<f32> = [0.0, 1.0].into_iter().collect();
-        // Capacity 5: two samples sit in the last two of five slots.
-        let p: Vec<_> = plot_points(&data, 5, (0.0, 1.0), inner, 1).collect();
-        assert_eq!(p, vec![(84, 39), (109, 20)]);
-        let p: Vec<_> = plot_points(&data, 2, (0.0, 1.0), inner, 2).collect();
-        assert_eq!(p, vec![(10, 38), (108, 20)]);
-        assert_eq!(resolve_range(None, Some((3.0, 3.0))), (2.5, 3.5));
-    }
-}

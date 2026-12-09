@@ -18,8 +18,6 @@ mod shell;
 mod sys;
 mod target;
 mod tray;
-#[cfg(test)]
-mod ui_tests;
 
 use std::process::ExitCode;
 

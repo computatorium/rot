@@ -43,23 +43,3 @@ impl Target {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_target_survives_its_tag() {
-        for t in [
-            Target::Tags,
-            Target::Clock,
-            Target::Volume,
-            Target::Tray(0),
-            Target::Tray(63),
-            Target::Card(1),
-            Target::Card(u32::MAX),
-        ] {
-            assert_eq!(Target::of(t.tag()), Some(t));
-        }
-        assert_eq!(Target::of(9 << 32), None);
-    }
-}

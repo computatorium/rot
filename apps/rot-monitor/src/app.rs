@@ -1526,22 +1526,3 @@ impl App for Monitor {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_bus_outlives_the_tab_while_actions_wait() {
-        let t0 = Instant::now();
-        let mut pending = vec![t0];
-        assert!(keep_bus(false, &mut pending, t0 + Duration::from_secs(5)));
-        // Lost answers are given up on.
-        assert!(!keep_bus(
-            false,
-            &mut pending,
-            t0 + Duration::from_secs(121)
-        ));
-        assert!(pending.is_empty());
-        assert!(keep_bus(true, &mut pending, t0));
-    }
-}

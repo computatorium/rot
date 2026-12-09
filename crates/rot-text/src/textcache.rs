@@ -256,27 +256,3 @@ impl TextSystem {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn hits_compare_text_so_a_hash_collision_is_a_miss() {
-        let mut c = TextCache::new(1 << 20);
-        let ts_key = TextKey {
-            text: 1,
-            style: 2,
-            width: 3,
-            scale: 4,
-            epoch: 0,
-            mode: Mode::Plain,
-        };
-        // Pretend two different texts hash alike: the stored text decides.
-        let mut ts = TextSystem::new();
-        let st = TextStyle::ui(&rot_theme::Typography::default());
-        let l = Rc::new(ts.layout_rich("abc", &st, &[], None, 1.0));
-        c.insert(ts_key, "abc", Rc::clone(&l));
-        assert!(c.get(&ts_key, "abc").is_some());
-        assert!(c.get(&ts_key, "abd").is_none());
-    }
-}

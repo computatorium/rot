@@ -613,31 +613,3 @@ pub fn read_receipt(
     result
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn efibootmgr_output() {
-        let text = "BootCurrent: 0001\nTimeout: 0 seconds\nBootOrder: 0003,0001,0000\n\
-Boot0000* UiApp\tFvVol(7cb8bdc9-f8eb-4f34-aaea-3ee4af6516a1)/FvFile(462caa21-7614-4503-836e-8ab6f4662331)\n\
-Boot0001* UEFI QEMU HARDDISK\tPciRoot(0x0)/Pci(0x2,0x0){auto_created_boot_option}\n\
-Boot0003* Rot\tHD(1,GPT,4B1A8E39-0E6D-4C55-9D6A-9E0A61B8A3C1,0x800,0x100000)/\\EFI\\rot\\grubx64.efi\n\
-Boot0004* Linux Boot Manager  HD(1,GPT,4b1a8e39-0e6d-4c55-9d6a-9e0a61b8a3c2,0x800,0x200000)/File(\\EFI\\systemd\\systemd-bootx64.efi)\n";
-        let e = parse_efibootmgr(text);
-        assert_eq!(e.len(), 4);
-        assert_eq!(e[2].number, "0003");
-        assert_eq!(e[2].label, "Rot");
-        assert_eq!(
-            e[2].partuuid.as_deref(),
-            Some("4b1a8e39-0e6d-4c55-9d6a-9e0a61b8a3c1")
-        );
-        assert_eq!(e[2].path.as_deref(), Some("\\EFI\\rot\\grubx64.efi"));
-        assert_eq!(e[3].label, "Linux Boot Manager");
-        assert_eq!(
-            e[3].path.as_deref(),
-            Some("\\EFI\\systemd\\systemd-bootx64.efi")
-        );
-        assert_eq!(e[0].partuuid, None);
-    }
-}

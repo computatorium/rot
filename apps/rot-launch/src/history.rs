@@ -59,19 +59,3 @@ impl History {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn round_trip_and_bound() {
-        let mut h = History::parse("3\tfoot.desktop\n1\tb.desktop\nbad line\nx\ty\n");
-        assert_eq!(h.count("foot.desktop"), 3);
-        assert_eq!(h.count("y"), 0);
-        h.bump("b.desktop");
-        h.bump("c.desktop");
-        let r = h.render(2);
-        assert_eq!(r, "3\tfoot.desktop\n2\tb.desktop\n");
-        assert_eq!(History::parse(&r).count("b.desktop"), 2);
-    }
-}

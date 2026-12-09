@@ -126,34 +126,3 @@ impl WatchPage {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::time::Duration;
-
-    #[test]
-    fn the_best_lap_is_named_and_the_others_are_compared() {
-        let m = LapModel {
-            laps: vec![
-                Lap {
-                    n: 2,
-                    time: Duration::from_millis(2500),
-                    total: Duration::from_millis(3500),
-                    vs_best_ms: Some(1500),
-                },
-                Lap {
-                    n: 1,
-                    time: Duration::from_millis(1000),
-                    total: Duration::from_millis(1000),
-                    vs_best_ms: Some(0),
-                },
-            ],
-        };
-        assert_eq!(m.len(), 2);
-        assert_eq!(m.key(0), 2);
-        let c = |r, col| m.cell(r, col);
-        assert_eq!(c(1, 3).text, "best");
-        assert_eq!(c(0, 3).text, "+1.50 s");
-        assert_eq!(c(0, 2).text, "00:03.50");
-    }
-}

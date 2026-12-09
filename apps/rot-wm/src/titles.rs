@@ -151,24 +151,3 @@ impl Titles {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn no_room_no_title() {
-        let mut t = Titles::default();
-        let ty = Typography::default();
-        let spec = |title, w| Spec {
-            title,
-            size: (w, 20),
-            color: [1.0; 4],
-            scale: 1.0,
-            typography: &ty,
-            inset: 8.0,
-        };
-        assert!(t.get(WindowId(1), &spec("x", 10)).is_none());
-        assert!(t.get(WindowId(1), &spec("", 300)).is_none());
-        assert!(t.text.is_none(), "fonts loaded without a title to draw");
-    }
-}

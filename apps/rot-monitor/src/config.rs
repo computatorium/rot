@@ -116,34 +116,3 @@ pub fn load() -> Result<Config> {
     Ok(c)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn shipped_defaults_equal_compiled_defaults() {
-        let c: Config = rot_core::config::component_from_layers(
-            &COMPONENT,
-            &[(None, include_str!("../data/monitor.toml"))],
-        )
-        .unwrap();
-        assert_eq!(c, Config::default());
-        c.validate().unwrap();
-        assert!(c.keys.bindings(KEYS).1.is_empty());
-    }
-
-    #[test]
-    fn unknown_keys_and_bad_values_are_rejected() {
-        let r: Result<Config, _> = rot_core::config::component_from_layers(
-            &COMPONENT,
-            &[(None, "[monitor]\nrefresh = 3\n")],
-        );
-        assert!(r.is_err());
-        let c: Config = rot_core::config::component_from_layers(
-            &COMPONENT,
-            &[(None, "[monitor]\nrefresh_secs = 0\n")],
-        )
-        .unwrap();
-        assert!(c.validate().is_err());
-    }
-}

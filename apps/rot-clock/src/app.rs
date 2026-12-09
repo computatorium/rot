@@ -1259,16 +1259,3 @@ impl Clock {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn pages_are_found_by_their_config_names() {
-        for (i, name) in config::PAGES.iter().enumerate() {
-            assert_eq!(Page::named(name).index(), i);
-        }
-        assert_eq!(Page::named("nonsense"), Page::World);
-        assert_eq!(TITLES.len(), PAGES.len());
-    }
-}

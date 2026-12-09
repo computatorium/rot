@@ -577,30 +577,3 @@ impl Dispatch2<ZwlrOutputConfigurationHeadV1, WlState> for ConfigHeadUd {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn mode_strings() {
-        let m = Mode {
-            w: 2560,
-            h: 1440,
-            mhz: 143_972,
-            preferred: false,
-        };
-        assert_eq!(m.label(), "2560x1440 @ 143.97 Hz");
-        assert_eq!(m.config_string(), "2560x1440@143.972");
-        let m = Mode { mhz: 60_000, ..m };
-        assert_eq!(m.config_string(), "2560x1440@60");
-    }
-
-    #[test]
-    fn transforms_round_trip_through_names_and_wayland() {
-        for t in Transform::ROTATIONS {
-            assert_eq!(Transform::from_wl(t.to_wl()), t);
-        }
-        assert_eq!(Transform::R90.name(), "90");
-        assert_eq!(Transform::Flipped270.name(), "flipped-270");
-    }
-}

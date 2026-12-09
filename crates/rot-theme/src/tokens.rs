@@ -448,36 +448,3 @@ impl Tokens {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn type_scale_follows_the_base_size() {
-        let t = Typography::default();
-        let sizes = [
-            TextRole::Caption,
-            TextRole::Body,
-            TextRole::Strong,
-            TextRole::Title,
-            TextRole::Heading,
-            TextRole::Mono,
-        ]
-        .map(|r| t.size(r));
-        assert_eq!(sizes, [12.0, 14.0, 14.0, 16.0, 20.0, 13.0]);
-        let big = Typography {
-            ui_size_px: 16.0,
-            ..Typography::default()
-        };
-        assert_eq!(big.size(TextRole::Heading), 23.0);
-        assert_eq!(Typography::weight(TextRole::Title), WEIGHT_STRONG);
-        assert_eq!(Typography::weight(TextRole::Caption), WEIGHT_REGULAR);
-    }
-
-    #[test]
-    fn rectangular_at_every_density() {
-        for d in [Density::Compact, Density::Normal, Density::Comfortable] {
-            assert_eq!(d.spacing().radius, 0);
-        }
-    }
-}

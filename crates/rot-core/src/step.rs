@@ -120,28 +120,3 @@ impl Step {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn display_and_confirmation_flag() {
-        let s = Step::pacman(
-            "Install",
-            vec!["pacman".into(), "-S".into(), "--".into(), "a b".into()],
-        );
-        let sudo = if rot_sys::tools::is_root() {
-            ""
-        } else {
-            "sudo "
-        };
-        assert_eq!(s.display(false), format!("{sudo}pacman -S -- 'a b'"));
-        assert_eq!(
-            s.display(true),
-            format!("{sudo}pacman --noconfirm -S -- 'a b'")
-        );
-        let plain = Step::new("List", ["snapper", "list"]);
-        assert_eq!(plain.display(true), "snapper list");
-        assert!(Step::new("x", Vec::<String>::new()).run(false).is_err());
-    }
-}

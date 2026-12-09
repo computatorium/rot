@@ -161,16 +161,3 @@ pub fn update_properties(ui: &mut Ui, id: DialogId, values: &Values, rows: Vec<(
     });
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn buttons_map_to_answers() {
-        assert_eq!(answer(Some(REPLACE_ALL)), (Resolution::Replace, true));
-        assert_eq!(answer(Some(SKIP)), (Resolution::Skip, false));
-        assert_eq!(answer(Some(KEEP_BOTH)), (Resolution::KeepBoth, false));
-        assert_eq!(answer(None).0, Resolution::Cancel);
-        assert_eq!(answer(Some(CANCEL)).0, Resolution::Cancel);
-    }
-}

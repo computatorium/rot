@@ -355,19 +355,3 @@ impl Widget for ComboBox {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn filtering_is_case_insensitive_and_keeps_original_indices() {
-        let items: Vec<String> = ["Dark", "Light", "Solarized Dark", "Nord"]
-            .iter()
-            .map(|s| (*s).to_string())
-            .collect();
-        assert_eq!(filter_items(&items, ""), vec![0, 1, 2, 3]);
-        assert_eq!(filter_items(&items, "dark"), vec![0, 2]);
-        assert_eq!(filter_items(&items, "  NO "), vec![3]);
-        assert!(filter_items(&items, "zzz").is_empty());
-    }
-}

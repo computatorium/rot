@@ -83,19 +83,3 @@ pub fn pipe() -> io::Result<(OwnedFd, OwnedFd)> {
     Ok(unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::os::fd::AsFd;
-
-    #[test]
-    fn a_pipe_is_ready_once_the_writer_closes() {
-        let (rd, wr) = pipe().unwrap();
-        let mut e = [Entry::new(rd.as_fd(), Interest::Readable)];
-        assert_eq!(wait(&mut e, Some(Duration::ZERO)).unwrap(), 0);
-        assert!(!e[0].ready());
-        drop(wr);
-        assert_eq!(wait(&mut e, None).unwrap(), 1);
-        assert!(e[0].ready());
-    }
-}

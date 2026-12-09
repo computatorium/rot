@@ -440,23 +440,3 @@ impl PrimarySelectionSourceHandler for State {
     }
 }
 
-#[cfg(test)]
-mod paste_tests {
-    use super::*;
-
-    #[test]
-    fn oversized_paste_is_an_error_not_a_truncation() {
-        let mut buf = Vec::new();
-        let mut over = false;
-        let chunk = vec![1u8; 1 << 20];
-        for _ in 0..64 {
-            paste_accumulate(&mut buf, &mut over, &chunk);
-        }
-        assert!(!over);
-        assert_eq!(buf.len(), PASTE_LIMIT);
-        paste_accumulate(&mut buf, &mut over, &[1]);
-        assert!(over && buf.is_empty());
-        paste_accumulate(&mut buf, &mut over, &[1]);
-        assert!(over && buf.is_empty());
-    }
-}

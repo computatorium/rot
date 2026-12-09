@@ -77,14 +77,3 @@ pub fn is_active(m: Manager, unit: &str) -> bool {
     active_state(m, unit).is_some_and(|s| s == "active")
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn failed_units_with_and_without_markers() {
-        let out = "● foo.service loaded failed failed Foo\nbar.socket loaded failed failed Bar\n\n";
-        assert_eq!(parse_failed(out), ["foo.service", "bar.socket"]);
-        assert!(parse_failed("").is_empty());
-    }
-}

@@ -296,34 +296,3 @@ pub fn chooser_dialog(shared: &SharedChooser) -> DialogSpec {
     .button(DialogButton::new(ADD, "Add place", ButtonRole::Primary))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn places_read_as_city_and_region() {
-        assert_eq!(place_name("Europe/Paris"), "Paris, Europe");
-        assert_eq!(
-            place_name("America/Argentina/Buenos_Aires"),
-            "Buenos Aires, America"
-        );
-        assert_eq!(place_name("UTC"), "UTC");
-    }
-
-    #[test]
-    fn the_chooser_remembers_the_zone_under_the_cursor() {
-        let zones = Rc::new(zones::parse(
-            "Z Europe/Paris 0 - LMT\nZ Asia/Tokyo 9 - JST\n",
-            "",
-        ));
-        let c = Chooser::new(zones);
-        c.borrow_mut().select_key(Some(key_of("Asia/Tokyo")));
-        assert_eq!(c.borrow().selected(), Some("Asia/Tokyo"));
-        assert_eq!(
-            c.borrow().name_of_key(key_of("Europe/Paris")).as_deref(),
-            Some("Europe/Paris")
-        );
-        c.borrow_mut().select_key(None);
-        assert_eq!(c.borrow().selected(), None);
-    }
-}

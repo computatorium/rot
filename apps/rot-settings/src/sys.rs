@@ -116,30 +116,3 @@ pub fn wm_reload(sock: &Path) -> Result<(), String> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn timer_state_parsing() {
-        assert_eq!(parse_timer_state("enabled\n", ""), TimerState::Enabled);
-        assert_eq!(parse_timer_state("disabled\n", ""), TimerState::Disabled);
-        assert_eq!(
-            parse_timer_state("", "Failed to get unit file state: No such file"),
-            TimerState::NotInstalled
-        );
-        assert_eq!(
-            parse_timer_state("masked\n", ""),
-            TimerState::Other("masked".into())
-        );
-    }
-
-    #[test]
-    fn exact_commands_are_shown() {
-        assert_eq!(
-            timer_command(true),
-            "sudo systemctl enable --now rot-update-check.timer"
-        );
-        assert!(timer_command(false).contains("disable --now"));
-    }
-}

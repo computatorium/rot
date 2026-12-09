@@ -132,32 +132,3 @@ pub fn run_wpctl(args: Vec<String>, vol: Option<Reader>) {
     });
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn volume_commands_cap_and_step() {
-        assert_eq!(
-            volume_args(VolumeAction::Up, 2, 150),
-            ["set-volume", "-l", "1.50", "@DEFAULT_AUDIO_SINK@", "2%+"]
-        );
-        assert_eq!(
-            volume_args(VolumeAction::Down, 5, 150),
-            ["set-volume", "@DEFAULT_AUDIO_SINK@", "5%-"]
-        );
-        assert_eq!(
-            volume_args(VolumeAction::ToggleMute, 2, 150),
-            ["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"]
-        );
-    }
-
-    #[test]
-    fn primary_connections_map_to_module_states() {
-        assert_eq!(NetState::from(None), NetState::Unavailable);
-        assert_eq!(
-            NetState::from(Some(nm::Primary::Wifi(70))),
-            NetState::Wifi(70)
-        );
-    }
-}

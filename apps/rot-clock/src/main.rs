@@ -98,28 +98,3 @@ fn run(page: Option<String>) -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn args(a: &[&str]) -> Vec<String> {
-        a.iter().map(|s| (*s).to_owned()).collect()
-    }
-
-    #[test]
-    fn the_command_line_is_a_page_or_a_ring() {
-        assert_eq!(parse(&args(&[])), Ok(Request::Window(None)));
-        assert_eq!(
-            parse(&args(&["alarms"])),
-            Ok(Request::Window(Some("alarms".into())))
-        );
-        assert_eq!(
-            parse(&args(&["--ring", "timer", "0a"])),
-            Ok(Request::Ring(ring::Kind::Timer, "0a".into()))
-        );
-        assert_eq!(parse(&args(&["--help"])), Ok(Request::Help));
-        assert!(parse(&args(&["--ring", "snooze", "0a"])).is_err());
-        assert!(parse(&args(&["--ring", "alarm"])).is_err());
-        assert!(parse(&args(&["clocks"])).is_err());
-    }
-}

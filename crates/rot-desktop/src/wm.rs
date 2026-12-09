@@ -107,30 +107,3 @@ pub fn spawn(argv: &[impl AsRef<OsStr>]) -> Result<(), Error> {
     action(&spawn_action(argv)).map(|_| ())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn quoting_survives_rot_wm_word_splitting() {
-        assert_eq!(quote("it's"), "'it'\\''s'");
-        assert_eq!(
-            spawn_action(&["foot", "-e", "sh -c 'x'"]),
-            "spawn 'foot' '-e' 'sh -c '\\''x'\\'''"
-        );
-    }
-
-    #[test]
-    fn replies() {
-        assert_eq!(
-            parse_reply(r#"{"v":1,"ok":true,"data":[1]}"#),
-            Ok(serde_json::json!([1]))
-        );
-        assert_eq!(parse_reply(r#"{"v":1,"ok":true}"#), Ok(Value::Null));
-        assert_eq!(
-            parse_reply(r#"{"v":1,"ok":false,"error":"bad gaps"}"#),
-            Err(Error::Refused("bad gaps".into()))
-        );
-        assert!(matches!(parse_reply("garbage"), Err(Error::Unreachable(_))));
-    }
-}

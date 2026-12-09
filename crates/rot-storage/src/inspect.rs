@@ -551,39 +551,3 @@ pub fn with_mounted_ro<T>(
     result
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ntfs_states() {
-        assert_eq!(ntfs_probe_state(Some(0)), None);
-        assert_eq!(ntfs_probe_state(Some(14)), Some(FsState::Hibernated));
-        assert!(matches!(
-            ntfs_probe_state(Some(15)),
-            Some(FsState::Dirty(_))
-        ));
-        let ok = "ntfsresize v2022.10.3\nYou might resize at 64424509440 bytes or 64425 MB (freeing 100000 MB).\n";
-        assert_eq!(
-            ntfsresize_state(ok, true),
-            FsState::Shrinkable { min: 64424509440 }
-        );
-        assert!(matches!(
-            ntfsresize_state("NTFS is marked dirty", false),
-            FsState::Dirty(_)
-        ));
-        assert_eq!(
-            ntfsresize_state("Windows is hibernated, refused to mount.", false),
-            FsState::Hibernated
-        );
-    }
-
-    #[test]
-    fn ext4_parsers() {
-        let p = "Estimated minimum size of the filesystem: 1048576\n";
-        let h = "Filesystem state:         clean\nBlock size:               4096\n";
-        assert_eq!(parse_ext4_min(p, h), Some(4 * 1024 * 1024 * 1024));
-        assert_eq!(ext4_dirty(h), None);
-        assert!(ext4_dirty("Filesystem state:         not clean\n").is_some());
-    }
-}

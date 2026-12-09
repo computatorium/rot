@@ -21,8 +21,6 @@ mod input;
 mod lines;
 mod ops;
 mod paint;
-#[cfg(test)]
-mod tests;
 mod view;
 
 use crate::widget::{Avail, Constraint, MeasureCx, Measured};

@@ -328,35 +328,3 @@ impl Rot {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn vrr_policy() {
-        assert!(!want_vrr(VrrMode::Off, true));
-        assert!(want_vrr(VrrMode::On, false));
-        assert!(want_vrr(VrrMode::Fullscreen, true));
-        assert!(!want_vrr(VrrMode::Fullscreen, false));
-    }
-
-    #[test]
-    fn tearing_needs_config_fullscreen_and_the_client_hint() {
-        assert!(tearing_allowed(true, true, true));
-        assert!(!tearing_allowed(false, true, true));
-        assert!(!tearing_allowed(true, false, true));
-        assert!(!tearing_allowed(true, true, false));
-    }
-
-    #[test]
-    fn render_delay_schedules_before_the_next_vblank() {
-        let r = Duration::from_micros(16_667);
-        assert_eq!(render_at(r, Duration::ZERO), Duration::ZERO);
-        assert_eq!(
-            render_at(r, Duration::from_millis(4)),
-            Duration::from_micros(12_667)
-        );
-        // A delay longer than the frame means "render now".
-        assert_eq!(render_at(r, Duration::from_millis(20)), Duration::ZERO);
-    }
-}

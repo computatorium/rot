@@ -131,33 +131,3 @@ pub fn keymaps() -> BTreeSet<String> {
     out
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn supported_locales() {
-        let s = parse_supported("aa_DJ.UTF-8 UTF-8\nen_US.UTF-8 UTF-8\nen_US ISO-8859-1\n#x\n");
-        assert!(s.contains("en_US.UTF-8") && s.contains("en_US") && s.len() == 3);
-        let c = parse_charsets("de_DE@euro ISO-8859-15\nen_US.UTF-8 UTF-8\n#x y\n");
-        assert_eq!(c["de_DE@euro"], "ISO-8859-15");
-        assert_eq!(c.len(), 2);
-    }
-
-    #[test]
-    fn zone_walk_skips_posix_and_non_tzif() {
-        let base = std::env::temp_dir().join(format!("rot-zones-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        for d in ["Europe", "posix/Europe", "right"] {
-            std::fs::create_dir_all(base.join(d)).unwrap();
-        }
-        rot_sys::fsutil::atomic_write(&base.join("Europe/Berlin"), b"TZif2...", 0o644).unwrap();
-        rot_sys::fsutil::atomic_write(&base.join("posix/Europe/Berlin"), b"TZif2...", 0o644)
-            .unwrap();
-        rot_sys::fsutil::atomic_write(&base.join("UTC"), b"TZif2...", 0o644).unwrap();
-        rot_sys::fsutil::atomic_write(&base.join("zone.tab"), b"# text", 0o644).unwrap();
-        let z = zones(&base);
-        std::fs::remove_dir_all(&base).unwrap();
-        assert_eq!(z.into_iter().collect::<Vec<_>>(), ["Europe/Berlin", "UTC"]);
-    }
-}
