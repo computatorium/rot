@@ -87,6 +87,27 @@ impl Ctl {
             Ctl::Static => false,
         }
     }
+
+    /// Every focusable widget of the control, in tab order.
+    fn focusable(&self) -> Vec<WidgetId> {
+        match self {
+            Ctl::Combo(i) => vec![i.id()],
+            Ctl::Radio(i) => vec![i.id()],
+            Ctl::Spin(i) => vec![i.id()],
+            Ctl::Switch(i) => vec![i.id()],
+            Ctl::Text(i) => vec![i.id()],
+            Ctl::Button(i) => vec![i.id()],
+            Ctl::Do(a, b) => [Some(a.id()), b.map(|b| b.id())]
+                .into_iter()
+                .flatten()
+                .collect(),
+            Ctl::Rows { filter, list } => [filter.map(|f| f.id()), list.map(|l| l.id())]
+                .into_iter()
+                .flatten()
+                .collect(),
+            Ctl::Static => Vec::new(),
+        }
+    }
 }
 
 /// An item on screen and the widgets that edit it.
@@ -94,6 +115,15 @@ struct Shown {
     item: Item,
     ctl: Ctl,
     reset: Option<Id<Button>>,
+}
+
+impl Shown {
+    /// The control's focusable widgets, then its Reset button.
+    fn focusable(&self) -> Vec<WidgetId> {
+        let mut w = self.ctl.focusable();
+        w.extend(self.reset.map(|r| r.id()));
+        w
+    }
 }
 
 /// What runs after a successful write, so tests can leave the system alone.
@@ -663,7 +693,30 @@ impl Settings {
         out.into_iter().map(|(_, t, v)| (t, v)).collect()
     }
 
+    /// Show the sections again. The widgets are replaced, so the focused
+    /// control of an item that is still shown gets the focus back: a page
+    /// that rebuilds while the keyboard is in use (a draft changed, a service
+    /// answered) must not drop it.
     fn render(&mut self, ui: &mut Ui) {
+        let focused = ui.focused().and_then(|f| {
+            self.shown.iter().find_map(|s| {
+                let at = s.focusable().iter().position(|w| *w == f)?;
+                Some((s.item.id.clone(), at))
+            })
+        });
+        self.populate(ui);
+        if let Some((id, at)) = focused
+            && let Some(w) = self
+                .shown
+                .iter()
+                .find(|s| s.item.id == id)
+                .and_then(|s| s.focusable().get(at).copied())
+        {
+            ui.set_focus(Some(w));
+        }
+    }
+
+    fn populate(&mut self, ui: &mut Ui) {
         let parent = self.content.id();
         for k in ui.children(parent).to_vec() {
             ui.remove(k);
@@ -1772,6 +1825,27 @@ mod tests {
 
     fn shown_idx(s: &Settings, id: &str) -> usize {
         s.shown.iter().position(|x| x.item.id == id).unwrap()
+    }
+
+    #[test]
+    fn a_rebuild_keeps_the_focused_control() {
+        let tmp = Tmp::new();
+        let (mut ui, mut s) = app(&tmp, "windows");
+        let i = shown_idx(&s, "windows.gaps_inner");
+        let Ctl::Spin(old) = s.shown[i].ctl else {
+            panic!("a spin box")
+        };
+        ui.set_focus(Some(old.id()));
+        s.rebuild(&mut ui);
+        let Ctl::Spin(new) = s.shown[shown_idx(&s, "windows.gaps_inner")].ctl else {
+            panic!("a spin box")
+        };
+        assert_ne!(old.id(), new.id(), "the widgets were replaced");
+        assert_eq!(ui.focused(), Some(new.id()));
+        // Focus outside the page content (the search field) is left alone.
+        ui.set_focus(Some(s.search.id()));
+        s.rebuild(&mut ui);
+        assert_eq!(ui.focused(), Some(s.search.id()));
     }
 
     #[test]
