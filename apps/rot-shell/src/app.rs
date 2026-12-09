@@ -197,6 +197,11 @@ impl Shell {
             height
         };
         let bottom = self.model.cfg.bar.position == Position::Bottom;
+        let gap = if self.model.cfg.bar.floating {
+            m.sm as u32
+        } else {
+            0
+        };
         LayerSpec {
             namespace: "rot-shell-bar".into(),
             layer: Layer::Top,
@@ -208,15 +213,15 @@ impl Shell {
             },
             width: Extent::Px(0),
             height: Extent::Px(shown),
-            margin_top: Extent::Px(0),
-            margin_right: 0,
-            margin_bottom: 0,
-            margin_left: 0,
+            margin_top: Extent::Px(if bottom { 0 } else { gap }),
+            margin_right: gap as i32,
+            margin_bottom: if bottom { gap as i32 } else { 0 },
+            margin_left: gap as i32,
             keyboard: KeyboardMode::None,
             exclusive_zone: if autohide {
                 0
             } else {
-                i32::try_from(height).unwrap_or(i32::MAX)
+                i32::try_from(height + gap).unwrap_or(i32::MAX)
             },
             opaque: true,
         }
@@ -559,11 +564,13 @@ impl Shell {
             return;
         };
         if self.history.as_ref().is_some_and(|h| h.surface == surface) {
-            if let (Target::Card(id), PointerEvent::Click { .. }) = (target, ev)
-                && self.model.queue.remove_history(id)
-            {
-                self.history_dirty = true;
-                self.bars_dirty = true;
+            if let (Target::Card(id), PointerEvent::Click { button, .. }) = (target, ev) {
+                if button == BUTTON_RIGHT {
+                    self.toggle_mute(id);
+                } else if self.model.queue.remove_history(id) {
+                    self.history_dirty = true;
+                    self.bars_dirty = true;
+                }
             }
             return;
         }
@@ -1089,6 +1096,32 @@ impl Shell {
         let Some(h) = &mut self.history else { return };
         if let Some(ui) = host.ui(h.surface) {
             h.ids = overlay::build_history(ui, &self.model.queue, &self.model.cfg.notifications);
+        }
+    }
+
+    fn toggle_mute(&mut self, id: u32) {
+        let Some(app) = self
+            .model
+            .queue
+            .history()
+            .iter()
+            .find(|n| n.id == id)
+            .map(|n| n.app.clone())
+        else {
+            return;
+        };
+        let mut muted = self.model.cfg.notifications.muted.clone();
+        if muted.contains(&app) {
+            muted.retain(|m| *m != app);
+        } else {
+            muted.push(app);
+        }
+        let list = muted.into_iter().map(toml::Value::String).collect();
+        if let Err(e) = self
+            .component
+            .set_value("notifications.muted", toml::Value::Array(list))
+        {
+            eprintln!("rot-shell: muted apps not saved: {e:#}");
         }
     }
 

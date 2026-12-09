@@ -1,5 +1,7 @@
 use std::path::{Path, PathBuf};
 
+use rot_sys::process::run_tool as run;
+
 pub fn user_dirs(home: &Path, config_home: &Path) -> Vec<(&'static str, PathBuf)> {
     let text = rot_sys::fsutil::read_capped(&config_home.join("user-dirs.dirs"), 1 << 20)
         .unwrap_or_default();
@@ -58,7 +60,16 @@ const REAL_FS: &[&str] = &[
     "iso9660", "udf", "zfs", "bcachefs", "reiserfs", "jfs", "hfsplus",
 ];
 
-const NETWORK_FS: &[&str] = &["nfs", "nfs4", "cifs", "smb3", "sshfs", "fuse.sshfs", "9p"];
+const NETWORK_FS: &[&str] = &[
+    "nfs",
+    "nfs4",
+    "cifs",
+    "smb3",
+    "sshfs",
+    "fuse.sshfs",
+    "fuse.rclone",
+    "9p",
+];
 
 const SYSTEM_PREFIXES: &[&str] = &[
     "/boot",
@@ -327,20 +338,6 @@ pub fn parse_devices(text: &str) -> Vec<Device> {
     out
 }
 
-fn run(program: &str, args: &[&str]) -> Result<String, String> {
-    let cmd = rot_sys::process::Cmd::tool(program)
-        .map_err(|e| format!("{e:#}"))?
-        .args(args);
-    let f = cmd
-        .capture(&rot_sys::cancel::CancelToken::new())
-        .map_err(|e| format!("{e:#}"))?;
-    if f.success() {
-        Ok(f.stdout_str())
-    } else {
-        Err(f.describe_failure(program))
-    }
-}
-
 pub fn list_devices() -> Vec<Device> {
     run(
         "lsblk",
@@ -364,6 +361,10 @@ pub fn mount_device(path: &str) -> Result<PathBuf, String> {
 }
 
 pub fn unmount(m: &Mount) -> Result<String, String> {
+    if m.fstype == "gvfs" || m.fstype.starts_with("fuse.") || m.fstype == "cifs" {
+        crate::connect::disconnect(m)?;
+        return Ok(format!("{} was disconnected.", m.label));
+    }
     let mountpoint = m.mountpoint.to_string_lossy();
     run("udisksctl", &["unmount", "-b", &m.source])
         .or_else(|first| run("umount", &[&mountpoint]).map_err(|_| first))?;

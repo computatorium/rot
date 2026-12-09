@@ -125,6 +125,8 @@ pub enum Action {
 
     KeyboardLayout(LayoutStep),
 
+    Osk(Option<bool>),
+
     Close,
 
     View(u8),
@@ -205,6 +207,7 @@ impl Action {
         "grab",
         "pip",
         "keyboard_layout",
+        "osk",
         "close",
         "view",
         "toggle_view",
@@ -430,6 +433,12 @@ impl FromStr for Action {
                     .map(|i| Action::KeyboardLayout(LayoutStep::Index(i)))
                     .map_err(|_| "keyboard_layout: expected next, prev or an index".into()),
                 None => Err("keyboard_layout: expected next, prev or an index".into()),
+            }),
+            "osk" => one_arg(match arg {
+                None | Some("toggle") => Ok(Action::Osk(None)),
+                Some("on") => Ok(Action::Osk(Some(true))),
+                Some("off") => Ok(Action::Osk(Some(false))),
+                _ => Err("osk: expected on, off or toggle".into()),
             }),
             "close" => no_args(Action::Close),
             "view" => one_arg(parse_tag(verb, arg).map(Action::View)),

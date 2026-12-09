@@ -4298,6 +4298,7 @@ name = "rot-explorer"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-io",
  "rot-base",
  "rot-codec",
  "rot-core",
@@ -4502,6 +4503,7 @@ dependencies = [
  "serde",
  "serde_json",
  "smithay-client-toolkit",
+ "toml 0.9.12+spec-1.1.0",
  "zbus",
 ]
 

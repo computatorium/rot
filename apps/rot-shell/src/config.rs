@@ -98,6 +98,7 @@ pub struct Bar {
     pub position: Position,
     pub autohide: bool,
     pub autohide_delay: u32,
+    pub floating: bool,
     pub outputs: Vec<String>,
     pub left: Vec<Module>,
     pub center: Vec<Module>,

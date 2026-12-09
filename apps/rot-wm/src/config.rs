@@ -80,10 +80,33 @@ pub struct NightLight {
     pub transition: u32,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OnScreenKeyboard {
+    #[default]
+    Off,
+    Wvkbd,
+    Squeekboard,
+}
+
+impl OnScreenKeyboard {
+    pub fn program(self) -> Option<&'static str> {
+        match self {
+            OnScreenKeyboard::Off => None,
+            OnScreenKeyboard::Wvkbd => Some("wvkbd-mobintl"),
+            OnScreenKeyboard::Squeekboard => Some("squeekboard"),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Accessibility {
     pub screen_reader: bool,
+    pub sticky_keys: bool,
+    pub slow_keys_ms: u32,
+    pub bounce_keys_ms: u32,
+    pub on_screen_keyboard: OnScreenKeyboard,
     pub magnifier_step: f64,
     pub magnifier_max: f64,
 }

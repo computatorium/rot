@@ -70,6 +70,7 @@ The Rot bar, notifications, tray and on-screen displays.
   msg brightness up|down|set PERCENT
   msg media play-pause|next|previous
   msg notifications toggle|clear
+  msg osk on|off|toggle
   --version       Show the version.
   -h, --help      Show this help.
 
@@ -111,6 +112,15 @@ fn main() -> ExitCode {
         ] => send(json!({"v":1,"request":"media","action":action})),
         ["msg", "notifications", action @ ("toggle" | "clear")] => {
             send(json!({"v":1,"request":"notifications","action":action}))
+        }
+        ["msg", "osk", mode @ ("on" | "off" | "toggle")] => {
+            match rot_desktop::wm::action(&format!("osk {mode}")) {
+                Ok(_) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("rot-shell: {e}");
+                    ExitCode::FAILURE
+                }
+            }
         }
         ["msg", "dnd", "status"] | ["msg", "status"] => send(json!({"v":1,"request":"status"})),
         _ => {

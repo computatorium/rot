@@ -13,7 +13,7 @@ use smithay::wayland::keyboard_shortcuts_inhibit::KeyboardShortcutsInhibitorSeat
 
 use smithay::desktop::WindowSurfaceType;
 use smithay::desktop::{PopupKind, find_popup_root_surface, layer_map_for_output};
-use smithay::input::keyboard::{FilterResult, KeyboardSource, Keysym};
+use smithay::input::keyboard::{FilterResult, KeyboardSource, Keycode, Keysym};
 use smithay::input::pointer::{
     AxisFrame, ButtonEvent, Focus, GestureHoldBeginEvent, GestureHoldEndEvent,
     GesturePinchBeginEvent, GesturePinchEndEvent, GesturePinchUpdateEvent, GestureSwipeBeginEvent,
@@ -483,13 +483,26 @@ impl Rot {
         source: KeyboardSource,
         from_virtual: bool,
     ) {
+        let (code, state, time) = (event.key_code(), event.state(), event.time());
+        if from_virtual {
+            self.key_core(code, state, time, source, true);
+        } else {
+            self.access_key(code, state, time.millis());
+        }
+    }
+
+    pub(crate) fn key_core(
+        &mut self,
+        code: Keycode,
+        state: KeyState,
+        time: InputTime,
+        source: KeyboardSource,
+        from_virtual: bool,
+    ) {
         let Some(kb) = self.c.seat.get_keyboard() else {
             return;
         };
-        let code = event.key_code();
-        let state = event.state();
         let serial = SERIAL_COUNTER.next_serial();
-        let time = event.time();
 
         let inhibitor = kb.current_focus().and_then(|f| {
             self.c

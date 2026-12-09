@@ -17,6 +17,11 @@ id = "files"
 title = "Files and archives"
 
 [[group]]
+id = "servers"
+title = "Servers"
+help = "Servers shown in Places. Connect with Go > Connect to Server. Addresses start with sftp:// (needs sshfs), smb:// (needs gvfs or cifs-utils) or webdav:// and webdavs:// (needs rclone). Passwords are kept in the keyring, never in this file."
+
+[[group]]
 id = "actions"
 title = "Custom actions"
 help = "Commands that appear in the context menu. In the command, %f is the selected file, %F every selected file, %d the folder shown, %n the file name and %u the file as a URI."
@@ -145,6 +150,18 @@ fields = [
   { path = "terminal", type = "bool", default = false, label = "Run in a terminal" },
 ]
 
+[[key]]
+path = "servers"
+group = "servers"
+type = "records"
+default = []
+label = "Saved servers"
+help = "Each server appears in Places and connects when clicked."
+fields = [
+  { path = "name", type = "string", label = "Name" },
+  { path = "url", type = "string", label = "Address, such as sftp://user@host/path" },
+]
+
 [[command]]
 name = "back"
 chord = "Alt+Left"
@@ -171,6 +188,13 @@ name = "home"
 chord = "Alt+Home"
 scope = "global"
 label = "Home"
+menu = "Go"
+
+[[command]]
+name = "connect"
+chord = "Ctrl+K"
+scope = "global"
+label = "Connect to server"
 menu = "Go"
 
 [[command]]

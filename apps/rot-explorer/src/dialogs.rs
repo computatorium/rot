@@ -119,6 +119,26 @@ pub const OWNER: &str = "owner";
 pub const GROUP: &str = "group";
 pub const CHOWN: u32 = 21;
 pub const CONTENT: &str = "content";
+pub const ADDRESS: &str = "address";
+pub const USER: &str = "user";
+pub const PASSWORD: &str = "password";
+pub const REMEMBER: &str = "remember";
+
+pub fn connect(url: &str) -> DialogSpec {
+    DialogSpec::new(
+        "Connect to server",
+        DialogBody::Text(
+            "Enter an address such as sftp://host/folder, smb://host/share or webdav://host/path. Leave the password empty to use the saved one or a key.".into(),
+        ),
+    )
+    .width(DialogWidth::Wide)
+    .text_field_selected(ADDRESS, "Address", url, url.len()..url.len())
+    .text_field(USER, "User name", "")
+    .password_field(PASSWORD, "Password")
+    .check_field(REMEMBER, "Remember this server and password", true)
+    .button(DialogButton::new(CANCEL, "Cancel", ButtonRole::Cancel))
+    .button(DialogButton::new(OK, "Connect", ButtonRole::Primary))
+}
 
 pub fn pattern() -> DialogSpec {
     DialogSpec::new(

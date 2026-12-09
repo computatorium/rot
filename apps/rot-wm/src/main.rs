@@ -1,3 +1,4 @@
+mod access;
 mod backend;
 mod capture;
 mod cursor;

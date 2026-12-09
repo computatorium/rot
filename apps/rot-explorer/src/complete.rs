@@ -65,7 +65,7 @@ pub fn complete(text: &str, cwd: &Path, home: &Path) -> Completion {
             let lcp = common_prefix(many);
             Completion {
                 text: format!("{head}{lcp}"),
-                matches: names,
+                matches: names.iter().map(|n| format!("{head}{n}/")).collect(),
             }
         }
     }

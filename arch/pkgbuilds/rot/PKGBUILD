@@ -106,7 +106,9 @@ package_rot-wm() {
               'xorg-xwayland: X11 programs and games ([xwayland] enable)'
               'adwaita-cursors: default cursor theme ([input.cursor] theme = "Adwaita")'
               'rot-cli: rot theme apply at session start'
-              'grim: screenshots (wlr-screencopy)')
+              'grim: screenshots (wlr-screencopy)'
+              'wvkbd: on-screen keyboard (accessibility.on_screen_keyboard, virtual-keyboard and input-method protocols)'
+              'squeekboard: alternative on-screen keyboard')
   cd "$pkgbase-$pkgver"
   install -Dm755 target/release/rot-wm -t "$pkgdir/usr/bin"
   install -Dm644 apps/rot-wm/data/wm.schema.toml -t "$pkgdir/usr/share/rot/schema"
@@ -179,6 +181,12 @@ package_rot-explorer() {
   pkgdesc='Rot Explorer: the file manager'
   depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data inter-font xdg-utils shared-mime-info libheif lcms2)
   optdepends=('foot: Open terminal here'
+              'sshfs: connect to sftp:// servers'
+              'gvfs-smb: connect to smb:// shares without administrator rights'
+              'cifs-utils: connect to smb:// shares when gvfs is absent (mount.cifs via pkexec)'
+              'rclone: connect to webdav:// servers'
+              'fuse3: unmount sftp and webdav servers (fusermount3)'
+              'polkit: mount smb:// shares with mount.cifs (pkexec)'
               'orca: screen reader (rot-explorer exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
   _rot_ui_app rot-explorer Explorer

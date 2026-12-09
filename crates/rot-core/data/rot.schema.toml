@@ -127,6 +127,17 @@ label = "Progress sweep"
 help = "How long an indeterminate progress bar takes for one sweep."
 
 [[key]]
+path = "appearance.spring_ms"
+group = "appearance"
+type = "int"
+min = 100
+max = 5000
+unit = "ms"
+default = 700
+label = "Spring-loaded delay"
+help = "How long a dragged item hovers over a folder before the folder opens."
+
+[[key]]
 path = "appearance.ligatures"
 group = "appearance"
 type = "bool"
