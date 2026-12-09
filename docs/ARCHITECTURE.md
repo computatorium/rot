@@ -799,16 +799,19 @@ at least one marker (checked by `ci/rot-dev.py check-gaps`).
 | software-aur-search | rot-software | AUR packages appear only through catalog groups (install = `foot -e paru -S`); searching the AUR and showing AUR details needs an RPC client, not paru screen-scraping |
 | software-ratings | rot-software | No screenshots, ratings or AppStream metadata: Arch repositories carry none, and pacman descriptions are all there is |
 
-### Next (checkpoint 2026-12-09, morning)
+### Next (checkpoint 2026-12-09, paused at 82% of the 5-hour budget)
 
-1. Interactive VM pass, remaining: Settings Sound, Network password dialog
-   and Bluetooth (need devices), rot-shell calendar and tag clicks (pointer).
-   Done 2026-12-09: rot-launch, Settings keyboard pass, shell notifications,
-   DND, tray, PipeWire restart, XWayland xterm, swaylock.
-2. rot-shell: notification center (`shell-notification-center`); VM pass of
-   the tray (see the rot-shell Status row).
-3. Settings: Storage page.
-4. Applications in parity order: Explorer, Monitor, Software, Editor.
-5. Rot repository + signing key (owner decision), ISO build and an install
-   from the ISO; BIOS/alongside/manual/Apple paths; rot-wm memory on real
-   GPU hardware.
+Owner-area agents were stopped mid-work; their branches hold unreviewed,
+unmerged commits (worktrees under `.claude/worktrees/`). Resume each by
+giving a new Opus owner its branch, then review and merge:
+
+| Branch | Area | State |
+|---|---|---|
+| worktree-agent-a2216c651cffba78e | rot-ui platform v2, shared services, app adoption | 23 commits; was porting Monitor; integrate its sub-agent branches a06968fd82df2fbba (wayland split, 6), a7757179c204634ea (rot-desktop services, 4), a8c06e9cac33c8c57 (feedback/chrome widgets, 2), a574c6d7ee5016737 and ae49b101ba5751120 (1 each) |
+| worktree-agent-ad4597632bf2bf939 | rot-wm gaps + hardening | 6 commits |
+| worktree-agent-af1ad7c72cb345d14 | install lifecycle: ISO in VM, all storage modes, snapshots/rollback, uninstall | 3 commits + 2 uncommitted files |
+
+Then: enforce clippy unwrap/expect/panic in non-test code, full audits of
+never-reviewed components (Audit ledger), app owners (Explorer, shell,
+Settings, Monitor/launcher/Software) and new apps (Media, Editor, Image,
+Reader, utilities). Every brief: refactor over patch, no sub-agents.
