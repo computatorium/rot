@@ -431,7 +431,7 @@ fn scaled(peaks: &mut HashMap<String, f64>, key: &str, now: f64) -> f32 {
 }
 
 pub fn resource_rows(r: &Resources, peaks: &mut HashMap<String, f64>) -> Vec<RRow> {
-    use crate::fmt::{kib, rate};
+    use rot_core::fmt::{kib, rate};
     // Peaks of devices that left the sample are dropped.
     peaks.retain(|k, _| {
         k.strip_prefix("net:")
@@ -536,7 +536,7 @@ pub fn resource_rows(r: &Resources, peaks: &mut HashMap<String, f64>) -> Vec<RRo
 
 /// The status bar text.
 pub fn status_text(s: &Summary, processes: Option<usize>) -> String {
-    use crate::fmt::kib;
+    use rot_core::fmt::kib;
     let m = &s.mem;
     let pct = (100 * m.used_kb()).checked_div(m.total_kb).unwrap_or(0);
     let mut t = format!(
@@ -707,7 +707,7 @@ eth0: 123456 100 0 0 0 0 0 0 654321 90 0 0 0 0 0 0\n";
         };
         let t = status_text(&s, Some(7));
         assert!(
-            t.starts_with("CPU 12 %   Memory 1.00 MiB of 2.00 MiB (50 %)"),
+            t.starts_with("CPU 12 %   Memory 1.0 MiB of 2.0 MiB (50 %)"),
             "{t}"
         );
         assert!(

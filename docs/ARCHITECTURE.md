@@ -826,7 +826,6 @@ at least one marker (checked by `ci/rot-dev.py check-gaps`).
 | explorer-panes | rot-explorer / rot-ui | Tabs and split or dual pane (rot-ui has `Tabs`; split pane is `ui-containers`) |
 | explorer-search | rot-explorer | Search by name and content in the folder tree, filter as you type |
 | explorer-mounting | rot-explorer | Mount, unmount and eject of unmounted or removable devices (udisks2); only filesystems that are already mounted are listed |
-| monitor-history | rot-monitor | Resources shows current values in its own level meters only: it keeps no history and does not use rot-ui's `LevelMeter`, `Sparkline` and `LineChart` yet |
 | monitor-gpu-fdinfo | rot-monitor | GPU busy % only where the kernel exposes `gpu_busy_percent` (amdgpu); i915, xe, nouveau and NVIDIA need DRM fdinfo of every client |
 | ui-selection-all | rot-ui | Table select-all stores one key per row; represent it as an inverted set for very large models |
 | software-flatpak | rot-software | Flatpak applications (list, install, update through the `flatpak` CLI and portals) are not offered; pacman and AUR only |

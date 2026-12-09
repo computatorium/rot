@@ -3,7 +3,9 @@
 # Installed as /usr/share/rot/monitor.toml for reference; the same values
 # are compiled in. Put overrides in /etc/rot/monitor.toml (machine) or
 # ~/.config/rot/monitor.toml (user); a file only needs the keys it changes.
-# Appearance (colours, fonts, density) comes from rot.toml [appearance].
+# Changes apply while Monitor runs (an invalid file keeps the last good
+# values and says why in the status bar). Appearance (colours, fonts,
+# density) comes from rot.toml [appearance].
 schema = 1
 
 [monitor]
@@ -28,11 +30,17 @@ buffer = 20000
 initial_lines = 500
 
 [keys]
-quit = "Ctrl+Q"
-find = "Ctrl+F"
-refresh = "F5"
-copy = "Ctrl+C"
-processes = "Ctrl+1"
-resources = "Ctrl+2"
-services = "Ctrl+3"
-logs = "Ctrl+4"
+# Command = chord ("Ctrl+Shift+K", several separated by "|", "" unbinds).
+# Standard commands every Rot application shares:
+# quit = "Ctrl+Q"
+# close = "Ctrl+W"
+# help = "F1"
+# find = "Ctrl+F"
+# refresh = "F5"
+# copy = "Ctrl+C"
+# select_all = "Ctrl+A"
+# Monitor's tabs:
+# "tab.processes" = "Ctrl+1"
+# "tab.resources" = "Ctrl+2"
+# "tab.services" = "Ctrl+3"
+# "tab.logs" = "Ctrl+4"
