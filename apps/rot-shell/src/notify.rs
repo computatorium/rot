@@ -100,12 +100,13 @@ impl Notification {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct QueueConfig {
     pub max_visible: usize,
     pub timeout_low_ms: u64,
     pub timeout_normal_ms: u64,
     pub history: usize,
+    pub muted: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -159,7 +160,20 @@ impl Queue {
         self.dnd = on;
     }
 
-    #[allow(dead_code)]
+    pub fn dnd(&self) -> bool {
+        self.dnd
+    }
+
+    pub fn remove_history(&mut self, id: u32) -> bool {
+        let n = self.history.len();
+        self.history.retain(|h| h.id != id);
+        self.history.len() != n
+    }
+
+    pub fn clear_history(&mut self) -> bool {
+        !std::mem::take(&mut self.history).is_empty()
+    }
+
     pub fn history(&self) -> &VecDeque<Rc<Notification>> {
         &self.history
     }
@@ -224,7 +238,8 @@ impl Queue {
             }
         }
         let existing = self.active.iter().position(|e| e.n.id == n.id);
-        if self.dnd && n.urgency != Urgency::Critical {
+        let muted = self.cfg.muted.iter().any(|m| *m == n.app);
+        if (self.dnd || muted) && n.urgency != Urgency::Critical {
             if let Some(i) = existing {
                 self.active.remove(i);
                 self.refresh(now);

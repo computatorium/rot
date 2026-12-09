@@ -25,7 +25,7 @@ Video and music player on libmpv.
   -h, --help       Show this help.
 
 Keys: Space play or pause, Left and Right seek, Up and Down seek by a minute,
-Ctrl+Left and Ctrl+Right previous and next, F11 fullscreen, M mute,
+Ctrl+Left and Ctrl+Right previous and next, F11 fullscreen, Ctrl+P picture in picture, M mute,
 . and , step a frame, [ and ] speed, L A-B loop, S screenshot, J and Shift+J
 cycle subtitles and audio, Ctrl+O open, Ctrl+U open a URL, Ctrl+1..6 pages
 (rebindable in media.toml [keys]; see /usr/share/rot/media.toml).";

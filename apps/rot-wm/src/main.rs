@@ -16,6 +16,7 @@ mod render;
 mod screencopy;
 mod server;
 mod session;
+mod shellui;
 mod spawn;
 mod state;
 mod tearing;

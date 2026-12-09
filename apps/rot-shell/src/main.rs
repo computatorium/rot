@@ -1,6 +1,7 @@
 mod app;
 mod bar;
 mod bus;
+mod command;
 mod config;
 mod dbusmenu;
 mod ipc;
@@ -8,11 +9,13 @@ mod modules;
 mod notes;
 mod notify;
 mod notifyd;
+mod overlay;
 mod proto;
 mod shell;
 mod sys;
 mod target;
 mod tray;
+mod wmlink;
 
 use std::process::ExitCode;
 
@@ -25,7 +28,7 @@ pub enum Msg {
     Notify(Box<notify::Incoming>),
     CloseNotification(u32),
 
-    Dnd,
+    Command(command::Command),
 
     Protos(Box<proto::Protos>),
 
@@ -42,9 +45,21 @@ pub enum Msg {
     TrayMenu(String, Option<rot_ui::Menu>),
 
     Tick,
+
+    Wm(Box<wmlink::WmEvent>),
+
+    System(Option<zbus::Connection>),
+
+    Brightness(Option<sys::Backlight>),
+
+    Media(Option<sys::Track>),
+
+    OsdHide(u64),
+
+    Autohide(u64),
 }
 
-const USAGE: &str = "usage: rot-shell [--version]\n       rot-shell msg dnd on|off|toggle|status";
+const USAGE: &str = "usage: rot-shell [--version]\n       rot-shell msg dnd on|off|toggle|status\n       rot-shell msg volume up|down|mute\n       rot-shell msg brightness up|down|set PERCENT\n       rot-shell msg media play-pause|next|previous\n       rot-shell msg notifications toggle|clear";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -65,6 +80,25 @@ fn main() -> ExitCode {
         }
         ["msg", "dnd", mode @ ("on" | "off" | "toggle")] => {
             send(json!({"v":1,"request":"dnd","mode":mode}))
+        }
+        ["msg", "volume", action @ ("up" | "down" | "mute")] => {
+            send(json!({"v":1,"request":"volume","action":action}))
+        }
+        ["msg", "brightness", action @ ("up" | "down")] => {
+            send(json!({"v":1,"request":"brightness","action":action}))
+        }
+        ["msg", "brightness", "set", percent] => match percent.parse::<u8>() {
+            Ok(p) => send(json!({"v":1,"request":"brightness","action":"set","percent":p})),
+            Err(_) => {
+                eprintln!("rot-shell: brightness: {percent:?} is not a percent\n{USAGE}");
+                ExitCode::from(2)
+            }
+        },
+        ["msg", "media", action @ ("play-pause" | "next" | "previous")] => {
+            send(json!({"v":1,"request":"media","action":action}))
+        }
+        ["msg", "notifications", action @ ("toggle" | "clear")] => {
+            send(json!({"v":1,"request":"notifications","action":action}))
         }
         ["msg", "dnd", "status"] | ["msg", "status"] => send(json!({"v":1,"request":"status"})),
         _ => {

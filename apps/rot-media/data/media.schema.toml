@@ -172,6 +172,13 @@ label = "Full screen"
 menu = "View"
 
 [[command]]
+name = "pip"
+chord = "Ctrl+P"
+scope = "global"
+label = "Picture in picture"
+menu = "View"
+
+[[command]]
 name = "mute"
 chord = "m"
 scope = "focused"

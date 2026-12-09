@@ -28,7 +28,7 @@ impl Shown {
     }
 }
 
-struct Entry {
+pub(crate) struct Entry {
     what: Shown,
     root: WidgetId,
 
@@ -81,7 +81,10 @@ impl Notes {
         let colors = ui.theme().tokens.colors.clone();
         for what in want.into_iter().skip(keep) {
             let entry = match what {
-                Shown::Card(n) => card(ui, &colors, &n, cfg),
+                Shown::Card(n) => {
+                    let root = ui.root();
+                    card(ui, &colors, &n, cfg, root, true)
+                }
                 Shown::More(n) => more(ui, &colors, n),
             };
             self.entries.push(entry);
@@ -156,10 +159,16 @@ fn spans(n: &Notification) -> Vec<Span> {
         .collect()
 }
 
-fn card(ui: &mut Ui, colors: &Roles, n: &Rc<Notification>, cfg: &config::Notifications) -> Entry {
-    let root = ui.root();
+pub(crate) fn card(
+    ui: &mut Ui,
+    colors: &Roles,
+    n: &Rc<Notification>,
+    cfg: &config::Notifications,
+    parent: WidgetId,
+    with_actions: bool,
+) -> Entry {
     let area = ui.add(
-        root,
+        parent,
         PointerArea::new(Target::Card(n.id).tag()),
         Layout::column(),
     );
@@ -222,7 +231,7 @@ fn card(ui: &mut Ui, colors: &Roles, n: &Rc<Notification>, cfg: &config::Notific
         );
     }
     let mut actions = Vec::new();
-    if n.buttons().next().is_some() {
+    if with_actions && n.buttons().next().is_some() {
         let row = ui.add(frame, Container::new(), Layout::row().gap(Space::Xs).wrap());
         for a in n.buttons() {
             let b = ui.add(row, Button::new(a.label.clone()), Layout::default());

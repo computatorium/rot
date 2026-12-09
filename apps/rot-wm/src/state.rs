@@ -269,6 +269,7 @@ pub struct Core {
     pub exiting: bool,
 
     pub kb_device: Option<String>,
+    pub shell: crate::shellui::ShellUi,
     pub swipe: Option<crate::input::Swipe>,
 
     pub config: Validated,
@@ -780,6 +781,7 @@ impl Rot {
                 startup: Default::default(),
                 exiting: false,
                 kb_device: None,
+                shell: Default::default(),
                 swipe: None,
                 config,
                 config_paths,
@@ -1193,6 +1195,7 @@ impl Rot {
             self.c.last_tags = tags.clone();
             self.c.broadcast(EventKind::Tags, tags);
         }
+        self.emit_keyboard();
         crate::toplevels::refresh(self);
         crate::workspaces::refresh(self);
         crate::capture::refresh(self);
@@ -1514,10 +1517,52 @@ impl Rot {
         if self.c.lock.is_locked() {
             return Err("session is locked".into());
         }
+        if let Action::Window(id, inner) = action {
+            if !self.c.wm.state.focus(id) {
+                return Err("no such window".into());
+            }
+            self.apply();
+            return self.run(*inner);
+        }
         let o = self.c.wm.current_output();
         let f = self.c.wm.state.focused();
         let st = &mut self.c.wm.state;
         match action {
+            Action::Window(..) => return Ok(()),
+            Action::WindowMenu => {
+                if let Some(id) = f {
+                    self.window_menu(id, None);
+                }
+                return Ok(());
+            }
+            Action::Switcher(next) => {
+                self.switcher_step(next);
+                self.apply();
+                return Ok(());
+            }
+            Action::Grab(resize) => {
+                self.grab_focused(resize);
+                return Ok(());
+            }
+            Action::KeyboardLayout(step) => {
+                self.step_layout(step)?;
+                self.emit_keyboard();
+                return Ok(());
+            }
+            Action::Pip(on) => f.map(|id| {
+                let now = st
+                    .window(id)
+                    .is_some_and(|w| w.above && w.sticky && w.floating);
+                if on.unwrap_or(!now) {
+                    st.snap(id, rot_layout::Snap::BottomRight);
+                    st.set_above(id, true);
+                    st.set_sticky(id, true)
+                } else {
+                    st.set_sticky(id, false);
+                    st.set_above(id, false);
+                    st.set_floating(id, false)
+                }
+            }),
             Action::Spawn(argv) => {
                 crate::spawn::spawn(&argv, &self.c.child_env);
                 return Ok(());

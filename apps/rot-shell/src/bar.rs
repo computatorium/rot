@@ -142,7 +142,7 @@ fn stretched() -> Layout {
     Layout::row().align(Align::Stretch)
 }
 
-fn fill(bg: Rgba, fg: Rgba) -> LookOverride {
+pub(crate) fn fill(bg: Rgba, fg: Rgba) -> LookOverride {
     LookOverride {
         bg: Some(Some(bg)),
         fg: Some(fg),
@@ -315,19 +315,29 @@ pub struct Bar {
     battery: Option<Text>,
     volume: Option<Text>,
     network: Option<Text>,
+    brightness: Option<Text>,
+    media: Option<Text>,
+    keyboard: Option<Text>,
+    bell: Option<Text>,
     tray: Option<Tray>,
+    frame: Id<PointerArea>,
 }
 
 impl Bar {
     pub fn build(ui: &mut Ui, cfg: &config::Bar) -> Bar {
         let root = ui.root();
         ui.set_layout(root, Layout::column());
+        let frame = ui.add(
+            root,
+            PointerArea::new(Target::Bar.tag()),
+            Layout::column().grow(1.0),
+        );
         let bottom = cfg.position == config::Position::Bottom;
         if bottom {
-            ui.add(root, Separator::horizontal(), Layout::default());
+            ui.add(frame, Separator::horizontal(), Layout::default());
         }
         let row = ui.add(
-            root,
+            frame,
             Container::new(),
             Layout::grid_cols(&[
                 Track::MinMax(0.0, 1.0),
@@ -337,7 +347,7 @@ impl Bar {
             .grow(1.0),
         );
         if !bottom {
-            ui.add(root, Separator::horizontal(), Layout::default());
+            ui.add(frame, Separator::horizontal(), Layout::default());
         }
         let mut bar = Bar {
             tasks: None,
@@ -349,7 +359,12 @@ impl Bar {
             battery: None,
             volume: None,
             network: None,
+            brightness: None,
+            media: None,
+            keyboard: None,
+            bell: None,
             tray: None,
+            frame,
         };
         for (list, justify) in [
             (&cfg.left, Justify::Start),
@@ -403,6 +418,18 @@ impl Bar {
                 self.volume = Some(Text::build(ui, group, Some(Target::Volume), false));
             }
             Module::Network => self.network = Some(Text::build(ui, group, None, false)),
+            Module::Brightness => {
+                self.brightness = Some(Text::build(ui, group, Some(Target::Brightness), false));
+            }
+            Module::Media => {
+                self.media = Some(Text::build(ui, group, Some(Target::Media), true));
+            }
+            Module::Keyboard => {
+                self.keyboard = Some(Text::build(ui, group, Some(Target::Keyboard), false));
+            }
+            Module::Notifications => {
+                self.bell = Some(Text::build(ui, group, Some(Target::Bell), false));
+            }
             Module::Tray => {
                 let row = ui.add(group, Container::new(), stretched().gap(Space::Xs));
                 self.tray = Some(Tray {
@@ -472,9 +499,62 @@ impl Bar {
             };
             t.set(ui, &colors, text.as_deref(), tone, Level::Normal);
         }
+        if let Some(t) = &mut self.brightness {
+            let text = m.brightness.as_ref().map(|b| format!("bright {}%", b.percent()));
+            t.set(ui, &colors, text.as_deref(), Tone::Normal, Level::Normal);
+        }
+        if let Some(t) = &mut self.media {
+            let track = m.media.as_ref().map(|tr| {
+                let what = match (tr.artist.is_empty(), tr.title.is_empty()) {
+                    (_, true) => tr.bus.trim_start_matches(rot_desktop::mpris::PREFIX).to_string(),
+                    (true, false) => tr.title.clone(),
+                    (false, false) => format!("{} - {}", tr.artist, tr.title),
+                };
+                let state = if tr.playing { "play" } else { "pause" };
+                (format!("{state} {what}"), tr.playing)
+            });
+            let tone = if track.as_ref().is_some_and(|(_, playing)| *playing) {
+                Tone::Normal
+            } else {
+                Tone::Muted
+            };
+            t.set(
+                ui,
+                &colors,
+                track.as_ref().map(|(s, _)| s.as_str()),
+                tone,
+                Level::Normal,
+            );
+        }
+        if let Some(t) = &mut self.keyboard {
+            let code = m
+                .keyboard
+                .as_ref()
+                .and_then(|k| k.layouts.get(k.active))
+                .map(String::as_str);
+            t.set(ui, &colors, code, Tone::Normal, Level::Normal);
+        }
+        if let Some(t) = &mut self.bell {
+            let held = m.queue.history().len();
+            let (text, tone) = if m.queue.dnd() {
+                ("dnd".to_string(), Tone::Muted)
+            } else if held > 0 {
+                (format!("bell {held}"), Tone::Normal)
+            } else {
+                ("bell".to_string(), Tone::Muted)
+            };
+            t.set(ui, &colors, Some(&text), tone, Level::Normal);
+        }
         if let Some(t) = &mut self.tray {
             t.sync(ui, &colors, &m.tray);
         }
+    }
+
+    pub fn task_at(&self, ui: &Ui, x: f32, y: f32) -> Option<usize> {
+        self.tasks.as_ref()?.buttons.iter().position(|b| {
+            ui.bounds(b.id)
+                .is_some_and(|r| x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1)
+        })
     }
 
     pub fn tag_of(&self, w: WidgetId) -> Option<usize> {
@@ -513,6 +593,11 @@ impl Bar {
                 let k = tray.specs.iter().position(|s| s.index == i)?;
                 tray.areas.get(k).map(|a| a.id())
             }
+            Target::Brightness => self.brightness.as_ref()?.area.map(|a| a.id()),
+            Target::Media => self.media.as_ref()?.area.map(|a| a.id()),
+            Target::Keyboard => self.keyboard.as_ref()?.area.map(|a| a.id()),
+            Target::Bell => self.bell.as_ref()?.area.map(|a| a.id()),
+            Target::Bar => Some(self.frame.id()),
             Target::Card(_) => None,
         }
     }

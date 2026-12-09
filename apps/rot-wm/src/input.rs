@@ -34,7 +34,7 @@ use crate::action::{Action, Mods, normalize};
 use crate::config::FocusPolicy;
 use crate::state::Rot;
 
-const BTN_LEFT: u32 = 0x110;
+pub const BTN_LEFT: u32 = 0x110;
 const BTN_RIGHT: u32 = 0x111;
 
 const MIN_SIZE: f64 = 48.0;
@@ -45,6 +45,7 @@ enum KeyAction {
     Run(Action),
     SwitchVt(i32),
     ToggleInhibit,
+    SwitcherCancel,
 
     Relock,
 }
@@ -510,6 +511,7 @@ impl Rot {
             time,
             |rot, mods, handle| {
                 if state == KeyState::Released {
+                    rot.c.shell.note_modifiers(mods);
                     if rot.c_suppressed_remove(code.raw()) {
                         return FilterResult::Intercept(None);
                     }
@@ -536,6 +538,10 @@ impl Rot {
                 }
                 if inhibited {
                     return FilterResult::Forward;
+                }
+                if rot.c.shell.switching() && handle.modified_sym() == Keysym::Escape {
+                    rot.c_suppressed_add(code.raw());
+                    return FilterResult::Intercept(Some(KeyAction::SwitcherCancel));
                 }
                 let m = Mods {
                     logo: mods.logo,
@@ -573,6 +579,7 @@ impl Rot {
             Some(KeyAction::SwitchVt(vt)) if !from_virtual => self.backend.change_vt(vt),
             Some(KeyAction::SwitchVt(_)) => {}
             Some(KeyAction::Relock) => self.spawn_lock(),
+            Some(KeyAction::SwitcherCancel) => self.switcher_cancel(),
             Some(KeyAction::ToggleInhibit) => {
                 if let Some(i) = inhibitor {
                     if i.is_active() {
@@ -588,6 +595,10 @@ impl Rot {
             }
             None => {}
         }
+        if self.c.shell.take_release() {
+            self.switcher_commit();
+        }
+        self.emit_keyboard();
     }
 
     fn c_suppressed_add(&mut self, code: u32) {
@@ -773,6 +784,9 @@ impl Rot {
                 .is_some_and(|k| k.modifier_state().logo);
             let hit = self.surface_under(pos).map(|(s, _)| self.root_surface(&s));
             let win = hit.as_ref().and_then(|r| self.c.window_id(r));
+            if self.popup_open() && !hit.as_ref().is_some_and(|r| self.is_menu_surface(r)) {
+                self.close_menu();
+            }
             if let Some(id) = win {
                 let floating = self
                     .c
@@ -804,6 +818,13 @@ impl Rot {
                     self.c.layer_focus = Some(root);
                     self.update_focus();
                 }
+            } else if button == BTN_RIGHT
+                && let Some(id) = self.frame_at(pos)
+            {
+                self.c.layer_focus = None;
+                self.c.wm.state.focus(id);
+                self.apply();
+                self.window_menu(id, Some(pos));
             } else if let Some(oid) = self.output_id_at(pos) {
                 self.c.layer_focus = None;
                 self.c.wm.state.focus_output(oid);
@@ -897,7 +918,7 @@ impl Rot {
         pointer.frame(self);
     }
 
-    fn start_float_grab(
+    pub fn start_float_grab(
         &mut self,
         id: WindowId,
         start: GrabStartData<Rot>,

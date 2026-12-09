@@ -191,6 +191,16 @@ impl Tracker {
         }
     }
 
+    pub fn close_window(&self, output: &str, index: usize) {
+        let l = self.0.borrow();
+        let Some(o) = l.keys.iter().find(|(_, k)| k == output).map(|(o, _)| o) else {
+            return;
+        };
+        if let Some(t) = l.output_tops(o).into_iter().nth(index) {
+            t.handle.close();
+        }
+    }
+
     pub fn outputs_changed(&self, keys: Vec<(WlOutput, String)>) {
         let mut l = self.0.borrow_mut();
         l.keys = keys;

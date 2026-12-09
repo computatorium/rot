@@ -1,9 +1,11 @@
 use std::thread;
 
 pub use rot_desktop::audio::Vol;
+pub use rot_desktop::brightness::Backlight;
+pub use rot_desktop::mpris::{Control, Track};
 use rot_desktop::audio::{self, DEFAULT_SINK as SINK, Reader};
 pub use rot_desktop::upower::{Battery, BatteryState};
-use rot_desktop::{nm, upower};
+use rot_desktop::{brightness, mpris, nm, upower};
 use rot_sys::cancel::CancelToken;
 use rot_sys::process::Cmd;
 use rot_ui::Waker;
@@ -47,6 +49,28 @@ pub async fn network(conn: &Connection, tx: &Tx) -> Result<(), String> {
         tx.send(Msg::Network(p.into()))
     })
     .await
+}
+
+pub async fn media(conn: &Connection, tx: &Tx) -> Result<(), String> {
+    mpris::watch(conn, |t| tx.send(Msg::Media(t))).await
+}
+
+pub fn brightness_reader(tx: Waker) -> Reader {
+    let reader = Reader::spawn(
+        "rot-shell brightness",
+        brightness::read,
+        move |cur: &Option<Backlight>| tx.send(Msg::Brightness(cur.clone())),
+    );
+    reader.refresh();
+    reader
+}
+
+pub fn set_brightness(conn: &Connection, b: &Backlight, value: u32, reader: Option<Reader>) {
+    brightness::set(conn, PROGRAM, b.name.clone(), value, move || {
+        if let Some(r) = reader {
+            r.refresh();
+        }
+    });
 }
 
 pub fn volume_reader(tx: Waker) -> Reader {

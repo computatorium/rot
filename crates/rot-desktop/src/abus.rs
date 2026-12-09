@@ -171,3 +171,19 @@ pub async fn uncached<'a>(
         .build()
         .await
 }
+
+pub fn detach<F>(conn: &Connection, program: &'static str, name: &'static str, f: F)
+where
+    F: Future<Output = Result<(), String>> + Send + 'static,
+{
+    conn.executor()
+        .spawn(
+            async move {
+                if let Err(e) = f.await {
+                    eprintln!("{program}: {name}: {e}");
+                }
+            },
+            name,
+        )
+        .detach();
+}

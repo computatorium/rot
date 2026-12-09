@@ -8,6 +8,11 @@ pub enum Target {
     Tray(usize),
 
     Card(u32),
+    Bar,
+    Brightness,
+    Media,
+    Keyboard,
+    Bell,
 }
 
 const KIND_SHIFT: u32 = 32;
@@ -22,6 +27,11 @@ impl Target {
             Target::Tray(i) => (3, i as u64 & VALUE_MASK),
             Target::Card(id) => (4, u64::from(id)),
             Target::Tasks => (5, 0),
+            Target::Bar => (6, 0),
+            Target::Brightness => (7, 0),
+            Target::Media => (8, 0),
+            Target::Keyboard => (9, 0),
+            Target::Bell => (10, 0),
         };
         kind << KIND_SHIFT | value
     }
@@ -35,6 +45,11 @@ impl Target {
             3 => usize::try_from(value).ok().map(Target::Tray),
             4 => u32::try_from(value).ok().map(Target::Card),
             5 => Some(Target::Tasks),
+            6 => Some(Target::Bar),
+            7 => Some(Target::Brightness),
+            8 => Some(Target::Media),
+            9 => Some(Target::Keyboard),
+            10 => Some(Target::Bell),
             _ => None,
         }
     }

@@ -18,24 +18,26 @@ pub struct Uses {
     pub tray: bool,
 }
 
+pub struct Readers {
+    pub volume: Option<Reader>,
+    pub brightness: Reader,
+}
+
 type Svc = Result<(), String>;
 
 async fn when(on: bool, f: impl Future<Output = Svc>) -> Svc {
     if on { f.await } else { future::pending().await }
 }
 
-pub fn start(waker: Waker, uses: Uses) -> Option<Reader> {
+pub fn start(waker: Waker, uses: Uses) -> Readers {
     let vol = uses.volume.then(|| sys::volume_reader(waker.clone()));
+    let brightness = sys::brightness_reader(waker.clone());
     let v = vol.clone();
     let spawned = thread::Builder::new()
         .name("rot-shell bus".into())
         .spawn(move || {
             async_io::block_on(async {
-                let system = async {
-                    if uses.battery || uses.network {
-                        system_bus(&waker, uses).await;
-                    }
-                };
+                let system = system_bus(&waker, uses);
                 let session = async {
                     session_bus(&waker, uses).await;
                 };
@@ -50,17 +52,21 @@ pub fn start(waker: Waker, uses: Uses) -> Option<Reader> {
     if let Err(e) = spawned {
         eprintln!("rot-shell: cannot start the D-Bus worker: {e}");
     }
-    vol
+    Readers {
+        volume: vol,
+        brightness,
+    }
 }
 
 async fn system_bus(waker: &Waker, uses: Uses) {
     let w = Tx::from(waker);
+    let on = waker.clone();
     supervise_bus(
         PROGRAM,
         "system bus",
         true,
         Ok,
-        |_| true,
+        move |conn| on.send(Msg::System(conn.cloned())),
         |conn| {
             let w = w.clone();
             async move {
@@ -89,9 +95,12 @@ async fn session_bus(waker: &Waker, uses: Uses) {
         move |conn| {
             let w = w3.clone();
             async move {
-                future::try_zip(notifyd::serve(&conn), when(uses.tray, tray::run(&conn, &w)))
-                    .await
-                    .map(|_| ())
+                future::try_zip(
+                    future::try_zip(notifyd::serve(&conn), when(uses.tray, tray::run(&conn, &w))),
+                    sys::media(&conn, &w),
+                )
+                .await
+                .map(|_| ())
             }
         },
     )

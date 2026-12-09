@@ -28,6 +28,18 @@ id = "volume"
 title = "Volume"
 
 [[group]]
+id = "brightness"
+title = "Brightness"
+
+[[group]]
+id = "osd"
+title = "On-screen display"
+
+[[group]]
+id = "switcher"
+title = "Window switcher"
+
+[[group]]
 id = "notifications"
 title = "Notifications"
 
@@ -39,6 +51,25 @@ choices = [["top", "Top"], ["bottom", "Bottom"]]
 default = "top"
 label = "Panel edge"
 help = "The screen edge the panel sits on."
+
+[[key]]
+path = "bar.autohide"
+group = "bar"
+type = "bool"
+default = false
+label = "Hide the panel"
+help = "Hide the panel until the pointer touches its screen edge."
+
+[[key]]
+path = "bar.autohide_delay"
+group = "bar"
+type = "int"
+min = 0
+max = 10000
+unit = "ms"
+default = 600
+label = "Hide after"
+help = "How long the pointer stays off the panel before it hides."
 
 [[key]]
 path = "bar.outputs"
@@ -53,7 +84,7 @@ help = "Connector names such as DP-1 that get a panel. Leave empty for every scr
 path = "bar.left"
 group = "bar"
 type = "list"
-item = { type = "choice", choices = [["tags", "Workspaces"], ["title", "Window title"], ["clock", "Clock"], ["battery", "Battery"], ["volume", "Volume"], ["network", "Network"], ["tray", "Tray"], ["taskbar", "Window list"], ["launcher", "Launcher button"], ["power", "Power menu"]] }
+item = { type = "choice", choices = [["tags", "Workspaces"], ["title", "Window title"], ["clock", "Clock"], ["battery", "Battery"], ["volume", "Volume"], ["network", "Network"], ["tray", "Tray"], ["taskbar", "Window list"], ["launcher", "Launcher button"], ["power", "Power menu"], ["brightness", "Brightness"], ["media", "Media player"], ["keyboard", "Keyboard layout"], ["notifications", "Notification centre"]] }
 default = ["tags", "title"]
 label = "Left of the panel"
 help = "The modules at the left edge, in order. A module can appear once in the whole panel."
@@ -62,7 +93,7 @@ help = "The modules at the left edge, in order. A module can appear once in the 
 path = "bar.center"
 group = "bar"
 type = "list"
-item = { type = "choice", choices = [["tags", "Workspaces"], ["title", "Window title"], ["clock", "Clock"], ["battery", "Battery"], ["volume", "Volume"], ["network", "Network"], ["tray", "Tray"], ["taskbar", "Window list"], ["launcher", "Launcher button"], ["power", "Power menu"]] }
+item = { type = "choice", choices = [["tags", "Workspaces"], ["title", "Window title"], ["clock", "Clock"], ["battery", "Battery"], ["volume", "Volume"], ["network", "Network"], ["tray", "Tray"], ["taskbar", "Window list"], ["launcher", "Launcher button"], ["power", "Power menu"], ["brightness", "Brightness"], ["media", "Media player"], ["keyboard", "Keyboard layout"], ["notifications", "Notification centre"]] }
 default = ["clock"]
 label = "Middle of the panel"
 help = "The modules in the middle, in order."
@@ -71,7 +102,7 @@ help = "The modules in the middle, in order."
 path = "bar.right"
 group = "bar"
 type = "list"
-item = { type = "choice", choices = [["tags", "Workspaces"], ["title", "Window title"], ["clock", "Clock"], ["battery", "Battery"], ["volume", "Volume"], ["network", "Network"], ["tray", "Tray"], ["taskbar", "Window list"], ["launcher", "Launcher button"], ["power", "Power menu"]] }
+item = { type = "choice", choices = [["tags", "Workspaces"], ["title", "Window title"], ["clock", "Clock"], ["battery", "Battery"], ["volume", "Volume"], ["network", "Network"], ["tray", "Tray"], ["taskbar", "Window list"], ["launcher", "Launcher button"], ["power", "Power menu"], ["brightness", "Brightness"], ["media", "Media player"], ["keyboard", "Keyboard layout"], ["notifications", "Notification centre"]] }
 default = ["tray", "volume", "network", "battery"]
 label = "Right of the panel"
 help = "The modules at the right edge, in order."
@@ -249,3 +280,56 @@ type = "string"
 default = "systemctl poweroff"
 label = "Shut down command"
 help = "Run by the Shut down entry of the power menu."
+
+[[key]]
+path = "notifications.muted"
+group = "notifications"
+type = "list"
+item = { type = "string" }
+default = []
+label = "Muted apps"
+help = "Application names whose notifications go straight to the history without appearing. Critical ones still appear."
+
+[[key]]
+path = "brightness.step"
+group = "brightness"
+type = "int"
+min = 1
+max = 50
+unit = "%"
+default = 5
+label = "Step"
+help = "How much one scroll notch or brightness key changes the screen brightness."
+
+[[key]]
+path = "brightness.floor"
+group = "brightness"
+type = "int"
+min = 0
+max = 50
+unit = "%"
+default = 1
+label = "Lowest brightness"
+help = "The panel never dims the screen below this level, so it cannot go black."
+
+[[key]]
+path = "osd.timeout"
+group = "osd"
+type = "int"
+min = 100
+max = 10000
+unit = "ms"
+default = 1500
+label = "Shown for"
+help = "How long the volume and brightness display stays on screen."
+
+[[key]]
+path = "switcher.width"
+group = "switcher"
+type = "int"
+min = 20
+max = 100
+unit = "%"
+default = 60
+label = "Width"
+help = "The width of the Alt+Tab window list as a share of the screen."

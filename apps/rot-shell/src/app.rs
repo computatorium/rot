@@ -13,15 +13,18 @@ use rot_ui::{
 };
 
 use crate::bar::{self, Bar, BarData};
+use crate::command::{Command, Dim, History};
 use crate::config::{Config, Module, Position};
 use crate::modules::{clock_text, format_has_seconds, next_wake, scroll_target};
 use crate::notes::{self, Notes};
 use crate::notify::{Pushed, REASON_CLOSED, REASON_DISMISSED, REASON_EXPIRED};
+use crate::overlay::{self, HistoryIds, IconNames, MenuSpot, OsdIds};
 use crate::proto::{Protos, Tracker};
 use crate::shell::Model;
 use crate::sys::{self, VolumeAction};
 use crate::target::Target;
 use crate::tray;
+use crate::wmlink::{self, MenuOpen, Switch, WmEvent};
 use crate::{Msg, bus, ipc, notifyd};
 
 struct OutBar {
@@ -35,6 +38,22 @@ struct OutBar {
 struct NotesSurface {
     surface: SurfaceId,
     notes: Notes,
+}
+
+struct MenuSurface {
+    surface: SurfaceId,
+    window: u64,
+    items: Vec<(WidgetId, String)>,
+}
+
+struct HistorySurface {
+    surface: SurfaceId,
+    ids: HistoryIds,
+}
+
+struct OsdSurface {
+    surface: SurfaceId,
+    ids: OsdIds,
 }
 
 struct PendingMenu {
@@ -67,6 +86,19 @@ struct Shell {
     open_menu: Option<String>,
     dnd: Arc<AtomicBool>,
     volume: Option<rot_desktop::audio::Reader>,
+    brightness: Option<rot_desktop::audio::Reader>,
+    system: Option<zbus::Connection>,
+    menu: Option<MenuSurface>,
+    history: Option<HistorySurface>,
+    history_dirty: bool,
+    switcher: Option<SurfaceId>,
+    icons: IconNames,
+    osd: Option<OsdSurface>,
+    osd_gen: u64,
+    bar_shown: bool,
+    bar_hover: bool,
+    popup_hold: bool,
+    autohide_gen: u64,
     socket: Option<std::path::PathBuf>,
 }
 
@@ -83,6 +115,7 @@ pub fn run(read: rot_ui::standard::Config<Config>) -> Result<()> {
             let mut notes: Vec<String> = loaded.problems.iter().map(ToString::to_string).collect();
             notes.extend(cfg.reconcile());
             report(&notes);
+            let bar_shown = !cfg.bar.autohide;
             let mut model = Model::new(cfg);
             if model.uses(Module::Clock) {
                 model.clock_text = clock_text(&model.cfg.clock.format, &Zoned::now());
@@ -107,6 +140,19 @@ pub fn run(read: rot_ui::standard::Config<Config>) -> Result<()> {
                 open_menu: None,
                 dnd: Arc::new(AtomicBool::new(false)),
                 volume: None,
+                brightness: None,
+                system: None,
+                menu: None,
+                history: None,
+                history_dirty: false,
+                switcher: None,
+                icons: IconNames::default(),
+                osd: None,
+                osd_gen: 0,
+                bar_shown,
+                bar_hover: false,
+                popup_hold: false,
+                autohide_gen: 0,
                 socket: None,
             }
         },
@@ -138,7 +184,14 @@ impl Shell {
     }
 
     fn bar_spec(&self) -> LayerSpec {
-        let height = bar::height(&self.metrics());
+        let m = self.metrics();
+        let height = bar::height(&m);
+        let autohide = self.model.cfg.bar.autohide;
+        let shown = if autohide && !self.bar_shown {
+            m.border as u32
+        } else {
+            height
+        };
         let bottom = self.model.cfg.bar.position == Position::Bottom;
         LayerSpec {
             namespace: "rot-shell-bar".into(),
@@ -150,13 +203,17 @@ impl Shell {
                 bottom,
             },
             width: Extent::Px(0),
-            height: Extent::Px(height),
+            height: Extent::Px(shown),
             margin_top: Extent::Px(0),
             margin_right: 0,
             margin_bottom: 0,
             margin_left: 0,
             keyboard: KeyboardMode::None,
-            exclusive_zone: i32::try_from(height).unwrap_or(i32::MAX),
+            exclusive_zone: if autohide {
+                0
+            } else {
+                i32::try_from(height).unwrap_or(i32::MAX)
+            },
             opaque: true,
         }
     }
@@ -292,6 +349,7 @@ impl Shell {
     fn settle(&mut self, host: &mut Host<'_>) {
         self.sync_notes(host);
         self.sync_bars(host);
+        self.sync_history(host);
     }
 
     fn dismiss(&mut self, id: u32, reason: u32) {
@@ -375,8 +433,56 @@ impl Shell {
                 self.bars_dirty = true;
             }
             Msg::Volume(v) => {
+                let changed = match (&self.model.volume, &v) {
+                    (Some(old), Some(new)) if old != new => Some(new.clone()),
+                    _ => None,
+                };
                 self.model.volume = v;
                 self.bars_dirty = true;
+                if let Some(v) = changed {
+                    let text = if v.muted {
+                        "Volume muted".to_string()
+                    } else {
+                        format!("Volume {}%", v.percent)
+                    };
+                    self.show_osd(host, &text, f32::from(v.percent.min(100)) / 100.0, v.muted);
+                }
+            }
+            Msg::Brightness(b) => {
+                let changed = match (&self.model.brightness, &b) {
+                    (Some(old), Some(new)) if old != new => Some(new.percent()),
+                    _ => None,
+                };
+                self.model.brightness = b;
+                self.bars_dirty = true;
+                if let Some(p) = changed {
+                    self.show_osd(host, &format!("Brightness {p}%"), f32::from(p) / 100.0, false);
+                }
+            }
+            Msg::Media(t) => {
+                self.model.media = t;
+                self.bars_dirty = true;
+            }
+            Msg::System(c) => self.system = c,
+            Msg::Wm(ev) => self.wm_event(host, *ev),
+            Msg::OsdHide(g) => {
+                if g == self.osd_gen
+                    && let Some(o) = self.osd.take()
+                {
+                    host.close(o.surface);
+                }
+            }
+            Msg::Autohide(g) => {
+                let cfg = &self.model.cfg.bar;
+                if g == self.autohide_gen
+                    && cfg.autohide
+                    && self.bar_shown
+                    && !self.bar_hover
+                    && !self.popup_hold
+                {
+                    self.bar_shown = false;
+                    self.apply_bar_spec(host);
+                }
             }
             Msg::Protos(p) => {
                 self.protos = *p;
@@ -392,13 +498,12 @@ impl Shell {
                 if pushed != Pushed::Suppressed || self.notes.is_some() {
                     self.notes_dirty = true;
                 }
+                self.history_dirty = true;
+                self.bars_dirty = true;
                 self.arm_expiry();
             }
             Msg::CloseNotification(id) => self.dismiss(id, REASON_CLOSED),
-            Msg::Dnd => {
-                let on = self.dnd.load(Ordering::SeqCst);
-                self.model.queue.set_dnd(on);
-            }
+            Msg::Command(c) => self.command(host, c),
             Msg::Expiry(deadline) => {
                 if self.expiry == Some(deadline) {
                     self.expiry = None;
@@ -439,12 +544,33 @@ impl Shell {
         let Some(target) = Target::of(tag) else {
             return;
         };
+        if self.history.as_ref().is_some_and(|h| h.surface == surface) {
+            if let (Target::Card(id), PointerEvent::Click { .. }) = (target, ev)
+                && self.model.queue.remove_history(id)
+            {
+                self.history_dirty = true;
+                self.bars_dirty = true;
+            }
+            return;
+        }
         match (target, ev) {
+            (Target::Bar, PointerEvent::Enter) => self.bar_entered(host),
+            (Target::Bar, PointerEvent::Leave) => self.bar_left(),
+            (Target::Media, PointerEvent::Click { button, .. }) => self.media_click(button),
+            (Target::Keyboard, PointerEvent::Click { button, .. }) => self.keyboard_click(button),
+            (Target::Bell, PointerEvent::Click { button, .. }) => {
+                self.bell_click(host, surface, button);
+            }
+            (Target::Tasks, PointerEvent::Click { button, x, y })
+                if button == BUTTON_MIDDLE =>
+            {
+                self.close_task(host, surface, x, y);
+            }
             (Target::Card(_), PointerEvent::Leave) => self.set_hover(None),
             (Target::Card(id), PointerEvent::Enter) => self.set_hover(Some(id)),
             (Target::Card(id), PointerEvent::Click { button, .. }) => self.card_clicked(id, button),
             (_, PointerEvent::Scroll { dy, steps120_y, .. }) => {
-                self.scroll(surface, target, notches(dy, steps120_y))
+                self.scroll(host, surface, target, notches(dy, steps120_y))
             }
             (Target::Volume, PointerEvent::Click { button, .. })
                 if button == BUTTON_LEFT || button == BUTTON_MIDDLE =>
@@ -477,6 +603,7 @@ impl Shell {
     }
 
     fn open_calendar(&mut self, host: &mut Host<'_>, surface: SurfaceId) {
+        self.popup_hold = true;
         let Some((area, b)) = self.area_bounds(host, surface, Target::Clock) else {
             return;
         };
@@ -492,6 +619,7 @@ impl Shell {
     }
 
     fn tray_click(&mut self, host: &mut Host<'_>, surface: SurfaceId, i: usize, button: u32) {
+        self.popup_hold = true;
         let Some(item) = self.model.tray.get(i).cloned() else {
             return;
         };
@@ -544,6 +672,7 @@ impl Shell {
     }
 
     fn open_power_menu(&mut self, host: &mut Host<'_>, surface: SurfaceId, button: WidgetId) {
+        self.popup_hold = true;
         let Some(ui) = host.ui(surface) else { return };
         let Some(b) = ui.bounds(button) else { return };
         let menu = Menu::new(vec![
@@ -592,7 +721,7 @@ impl Shell {
         }
     }
 
-    fn scroll(&mut self, surface: SurfaceId, target: Target, notches: f64) {
+    fn scroll(&mut self, host: &mut Host<'_>, surface: SurfaceId, target: Target, notches: f64) {
         self.scroll_acc += notches;
         let steps = self.scroll_acc.trunc();
         if steps == 0.0 {
@@ -618,6 +747,10 @@ impl Shell {
                 } else {
                     VolumeAction::Up
                 }),
+                Target::Brightness => self.command(
+                    host,
+                    Command::Brightness(if dir > 0 { Dim::Down } else { Dim::Up }),
+                ),
                 _ => return,
             }
         }
@@ -630,7 +763,11 @@ impl Shell {
     }
 
     fn clicked(&mut self, host: &mut Host<'_>, surface: SurfaceId, w: WidgetId) {
-        if let Some(n) = self.notes.as_ref().filter(|n| n.surface == surface) {
+        if self.menu.as_ref().is_some_and(|m| m.surface == surface) {
+            self.menu_clicked(host, w);
+        } else if self.history.as_ref().is_some_and(|h| h.surface == surface) {
+            self.history_clicked(host, w);
+        } else if let Some(n) = self.notes.as_ref().filter(|n| n.surface == surface) {
             let Some((id, key)) = n.notes.action_of(w).map(|(id, k)| (id, k.to_string())) else {
                 return;
             };
@@ -657,6 +794,296 @@ impl Shell {
     }
 }
 
+impl Shell {
+    fn command(&mut self, host: &mut Host<'_>, c: Command) {
+        match c {
+            Command::Dnd => {
+                let on = self.dnd.load(Ordering::SeqCst);
+                self.model.queue.set_dnd(on);
+                self.bars_dirty = true;
+                self.history_dirty = true;
+            }
+            Command::Volume(a) => self.volume(a),
+            Command::Brightness(d) => self.dim(d),
+            Command::Media(c) => self.media(c),
+            Command::History(History::Toggle) => self.toggle_history(host, None),
+            Command::History(History::Clear) => self.clear_history(),
+        }
+    }
+
+    fn dim(&mut self, d: Dim) {
+        let (Some(b), Some(c)) = (self.model.brightness.clone(), self.system.clone()) else {
+            return;
+        };
+        let cfg = &self.model.cfg.brightness;
+        let step = i32::from(cfg.step);
+        let value = match d {
+            Dim::Up => b.target(step, cfg.floor),
+            Dim::Down => b.target(-step, cfg.floor),
+            Dim::Set(p) => b.value_at(p.max(cfg.floor)).max(1),
+        };
+        sys::set_brightness(&c, &b, value, self.brightness.clone());
+    }
+
+    fn media(&self, what: sys::Control) {
+        if let (Some(t), Some(c)) = (&self.model.media, &self.dbus) {
+            rot_desktop::mpris::control(c, sys::PROGRAM, &t.bus, what);
+        }
+    }
+
+    fn media_click(&self, button: u32) {
+        match button {
+            BUTTON_LEFT => self.media(sys::Control::PlayPause),
+            BUTTON_MIDDLE => self.media(sys::Control::Next),
+            BUTTON_RIGHT => self.media(sys::Control::Previous),
+            _ => {}
+        }
+    }
+
+    fn keyboard_click(&self, button: u32) {
+        let step = match button {
+            BUTTON_LEFT => "next",
+            BUTTON_RIGHT => "prev",
+            _ => return,
+        };
+        if let Err(e) = rot_desktop::wm::action(&format!("keyboard_layout {step}")) {
+            eprintln!("rot-shell: keyboard layout: {e}");
+        }
+    }
+
+    fn toggle_dnd(&mut self, host: &mut Host<'_>) {
+        let now = !self.dnd.load(Ordering::SeqCst);
+        self.dnd.store(now, Ordering::SeqCst);
+        self.command(host, Command::Dnd);
+    }
+
+    fn clear_history(&mut self) {
+        if self.model.queue.clear_history() {
+            self.history_dirty = true;
+            self.bars_dirty = true;
+        }
+    }
+
+    fn bell_click(&mut self, host: &mut Host<'_>, surface: SurfaceId, button: u32) {
+        match button {
+            BUTTON_LEFT => {
+                self.popup_hold = true;
+                let output = host.output_of(surface);
+                self.toggle_history(host, output);
+            }
+            BUTTON_MIDDLE => self.toggle_dnd(host),
+            _ => {}
+        }
+    }
+
+    fn close_task(&mut self, host: &mut Host<'_>, surface: SurfaceId, x: f32, y: f32) {
+        let Some(key) = self.bar_of(surface).and_then(|b| b.key.clone()) else {
+            return;
+        };
+        let Some(ui) = host.ui(surface) else { return };
+        let index = self.bar_of(surface).and_then(|b| b.bar.task_at(ui, x, y));
+        if let (Some(i), Some(p)) = (index, &self.proto) {
+            p.close_window(&key, i);
+        }
+    }
+
+    fn apply_bar_spec(&mut self, host: &mut Host<'_>) {
+        let spec = self.bar_spec();
+        for b in &self.bars {
+            host.set_layer(b.surface, spec.clone());
+        }
+    }
+
+    fn bar_entered(&mut self, host: &mut Host<'_>) {
+        self.bar_hover = true;
+        self.popup_hold = false;
+        self.autohide_gen += 1;
+        if self.model.cfg.bar.autohide && !self.bar_shown {
+            self.bar_shown = true;
+            self.apply_bar_spec(host);
+        }
+    }
+
+    fn bar_left(&mut self) {
+        self.bar_hover = false;
+        let cfg = &self.model.cfg.bar;
+        if !cfg.autohide || !self.bar_shown || self.popup_hold {
+            return;
+        }
+        self.autohide_gen += 1;
+        if let Some(w) = &self.waker {
+            let delay = Duration::from_millis(u64::from(cfg.autohide_delay));
+            w.send_after(delay, Msg::Autohide(self.autohide_gen));
+        }
+    }
+
+    fn wm_event(&mut self, host: &mut Host<'_>, ev: WmEvent) {
+        match ev {
+            WmEvent::Menu(Some(m)) => self.open_menu(host, &m),
+            WmEvent::Menu(None) => self.close_popups(host),
+            WmEvent::Switcher(Some(s)) => self.show_switcher(host, &s),
+            WmEvent::Switcher(None) => self.close_switcher(host),
+            WmEvent::Keyboard(k) => {
+                self.model.keyboard = k;
+                self.bars_dirty = true;
+            }
+        }
+    }
+
+    fn close_popups(&mut self, host: &mut Host<'_>) {
+        if let Some(m) = self.menu.take() {
+            host.close(m.surface);
+        }
+        if let Some(h) = self.history.take() {
+            host.close(h.surface);
+        }
+    }
+
+    fn output_named(host: &Host<'_>, name: &str) -> Option<OutputInfo> {
+        host.outputs()
+            .iter()
+            .find(|o| o.name.as_deref() == Some(name))
+            .cloned()
+    }
+
+    fn open_menu(&mut self, host: &mut Host<'_>, m: &MenuOpen) {
+        self.close_popups(host);
+        let mt = self.metrics();
+        let info = Self::output_named(host, &m.output);
+        let mut ui = Ui::new(&self.tokens);
+        let items = overlay::build_menu(&mut ui, m);
+        let (_, height) = ui.preferred_size(Some(mt.search_w));
+        let (ow, oh) = info
+            .as_ref()
+            .and_then(|o| o.logical_size)
+            .unwrap_or((i32::MAX, i32::MAX));
+        let spot = MenuSpot {
+            x: (m.x as i32).clamp(0, (ow - mt.search_w as i32).max(0)),
+            y: (m.y as i32).clamp(0, (oh - height.ceil() as i32).max(0)),
+        };
+        let spec = WindowSpec::layer("Rot window menu", overlay::menu_spec(&mt, &spot));
+        match host.open(spec, info.map(|o| o.id), ui) {
+            Ok(surface) => {
+                self.menu = Some(MenuSurface {
+                    surface,
+                    window: m.window.id,
+                    items,
+                });
+            }
+            Err(e) => eprintln!("rot-shell: cannot show the window menu: {e:#}"),
+        }
+    }
+
+    fn menu_clicked(&mut self, host: &mut Host<'_>, w: WidgetId) {
+        let Some(m) = self.menu.take_if(|m| m.items.iter().any(|(i, _)| *i == w)) else {
+            return;
+        };
+        host.close(m.surface);
+        let Some((_, action)) = m.items.iter().find(|(i, _)| *i == w) else {
+            return;
+        };
+        if let Err(e) = rot_desktop::wm::action(&format!("window {} {action}", m.window)) {
+            eprintln!("rot-shell: window menu: {e}");
+        }
+    }
+
+    fn show_switcher(&mut self, host: &mut Host<'_>, s: &Switch) {
+        if let Some(surface) = self.switcher {
+            if let Some(ui) = host.ui(surface) {
+                overlay::build_switcher(ui, s, &mut self.icons);
+            }
+            return;
+        }
+        let output = s
+            .output
+            .as_deref()
+            .and_then(|n| Self::output_named(host, n))
+            .map(|o| o.id);
+        let mut ui = Ui::new(&self.tokens);
+        overlay::build_switcher(&mut ui, s, &mut self.icons);
+        let spec = WindowSpec::layer(
+            "Rot window switcher",
+            overlay::switcher_spec(&self.metrics(), &self.model.cfg.switcher),
+        );
+        match host.open(spec, output, ui) {
+            Ok(surface) => self.switcher = Some(surface),
+            Err(e) => eprintln!("rot-shell: cannot show the window switcher: {e:#}"),
+        }
+    }
+
+    fn close_switcher(&mut self, host: &mut Host<'_>) {
+        if let Some(surface) = self.switcher.take() {
+            host.close(surface);
+        }
+    }
+
+    fn show_osd(&mut self, host: &mut Host<'_>, text: &str, fraction: f32, muted: bool) {
+        if let Some(o) = &self.osd {
+            if let Some(ui) = host.ui(o.surface) {
+                overlay::set_osd(ui, &o.ids, text, fraction, muted);
+            }
+        } else {
+            let mut ui = Ui::new(&self.tokens);
+            let ids = overlay::build_osd(&mut ui);
+            overlay::set_osd(&mut ui, &ids, text, fraction, muted);
+            let spec = WindowSpec::layer("Rot OSD", overlay::osd_spec(&self.metrics()));
+            match host.open(spec, None, ui) {
+                Ok(surface) => self.osd = Some(OsdSurface { surface, ids }),
+                Err(e) => {
+                    eprintln!("rot-shell: cannot show the on-screen display: {e:#}");
+                    return;
+                }
+            }
+        }
+        self.osd_gen += 1;
+        if let Some(w) = &self.waker {
+            let delay = Duration::from_millis(u64::from(self.model.cfg.osd.timeout));
+            w.send_after(delay, Msg::OsdHide(self.osd_gen));
+        }
+    }
+
+    fn toggle_history(&mut self, host: &mut Host<'_>, output: Option<OutputId>) {
+        let open = self.history.is_some();
+        self.close_popups(host);
+        if open {
+            return;
+        }
+        let mut ui = Ui::new(&self.tokens);
+        let cfg = &self.model.cfg;
+        let ids = overlay::build_history(&mut ui, &self.model.queue, &cfg.notifications);
+        let m = self.metrics();
+        let spec = overlay::history_spec(
+            &m,
+            &cfg.notifications,
+            bar::height(&m),
+            cfg.bar.position == Position::Bottom,
+        );
+        match host.open(WindowSpec::layer("Rot notification centre", spec), output, ui) {
+            Ok(surface) => self.history = Some(HistorySurface { surface, ids }),
+            Err(e) => eprintln!("rot-shell: cannot show the notification centre: {e:#}"),
+        }
+    }
+
+    fn sync_history(&mut self, host: &mut Host<'_>) {
+        if !std::mem::take(&mut self.history_dirty) {
+            return;
+        }
+        let Some(h) = &mut self.history else { return };
+        if let Some(ui) = host.ui(h.surface) {
+            h.ids = overlay::build_history(ui, &self.model.queue, &self.model.cfg.notifications);
+        }
+    }
+
+    fn history_clicked(&mut self, host: &mut Host<'_>, w: WidgetId) {
+        let Some(h) = &self.history else { return };
+        if w == h.ids.dnd {
+            self.toggle_dnd(host);
+        } else if w == h.ids.clear {
+            self.clear_history();
+        }
+    }
+}
+
 impl MultiApp for Shell {
     fn start(&mut self, host: &mut Host<'_>, waker: Waker) {
         let uses = bus::Uses {
@@ -665,7 +1092,10 @@ impl MultiApp for Shell {
             volume: self.model.uses(Module::Volume),
             tray: self.model.uses(Module::Tray),
         };
-        self.volume = bus::start(waker.clone(), uses);
+        let readers = bus::start(waker.clone(), uses);
+        self.volume = readers.volume;
+        self.brightness = Some(readers.brightness);
+        wmlink::start(waker.clone());
         let (tags, title) = (
             self.model.uses(Module::Tags),
             self.model.uses(Module::Title) || self.model.uses(Module::Taskbar),
@@ -709,6 +1139,7 @@ impl MultiApp for Shell {
             Event::Clicked(w) => self.clicked(host, surface, w),
             Event::Pointer(_, tag, ev) => self.pointer(host, surface, tag, ev),
             Event::Command(c) => self.menu_chosen(&c),
+            Event::Cancel => self.close_popups(host),
             _ => {}
         }
         self.settle(host);
@@ -731,6 +1162,9 @@ impl MultiApp for Shell {
         notes.extend(cfg.reconcile());
         report(&notes);
         let relayout = cfg.bar != self.model.cfg.bar;
+        if cfg.bar.autohide != self.model.cfg.bar.autohide {
+            self.bar_shown = !cfg.bar.autohide;
+        }
         self.model.apply(cfg);
         if self.model.uses(Module::Clock) {
             self.tick_clock();
@@ -751,6 +1185,18 @@ impl MultiApp for Shell {
 
     fn surface_closed(&mut self, host: &mut Host<'_>, surface: SurfaceId) {
         self.bars.retain(|b| b.surface != surface);
+        if self.menu.as_ref().is_some_and(|m| m.surface == surface) {
+            self.menu = None;
+        }
+        if self.history.as_ref().is_some_and(|h| h.surface == surface) {
+            self.history = None;
+        }
+        if self.switcher == Some(surface) {
+            self.switcher = None;
+        }
+        if self.osd.as_ref().is_some_and(|o| o.surface == surface) {
+            self.osd = None;
+        }
         if self.notes.as_ref().is_some_and(|n| n.surface == surface) {
             self.notes = None;
             self.notes_dirty = true;
