@@ -16,6 +16,7 @@ pub struct DayItem {
     pub key: u64,
     pub text: String,
     pub tone: Tone,
+    pub color: Option<crate::Rgba>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -469,6 +470,8 @@ impl Widget for DateGrid {
                     let cr = PxRect::new(cr.x0 + lw, cr.y0, cr.x1 - lw * 2, cr.y1.min(r.y1));
                     let tone = if selected {
                         look.selection_text
+                    } else if let Some(c) = it.color {
+                        c
                     } else {
                         cx.tone(&look, it.tone)
                     };

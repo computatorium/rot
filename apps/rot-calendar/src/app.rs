@@ -6,6 +6,7 @@ use jiff::civil::{Date, DateTime};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use rot_core::config::{LayerTexts, Loaded as ConfigLoaded};
+use rot_core::watch;
 use rot_core::locale::{self, CivilDate, DateStyle, Weekday};
 use rot_ui::standard::{Component, problem_line};
 use rot_ui::{
@@ -52,6 +53,11 @@ impl View {
 
 struct Tick;
 struct StoreChanged;
+
+struct StoreLoaded {
+    generation: u64,
+    result: Result<store::Loaded, String>,
+}
 
 #[derive(Clone, Debug)]
 enum Target {
@@ -162,6 +168,9 @@ pub struct Calendar {
     agenda: Id<Table<AgendaModel>>,
     status: Id<StatusBar>,
     problems: usize,
+    load_gen: u64,
+    watcher: Option<watch::Guard>,
+    watched: Vec<PathBuf>,
 }
 
 fn cd(d: Date) -> CivilDate {
@@ -405,12 +414,16 @@ impl Calendar {
             agenda,
             status,
             problems: 0,
+            load_gen: 0,
+            watcher: None,
+            watched: Vec::new(),
         };
         app.bind_keys(ui);
         if let Some(p) = problem {
             app.problem(ui, p);
         }
-        app.reload(ui);
+        app.build_sidebar(ui);
+        app.refresh(ui);
         app
     }
 
@@ -435,7 +448,24 @@ impl Calendar {
     }
 
     fn reload(&mut self, ui: &mut Ui) {
-        match store::load(&self.tokens) {
+        let Some(w) = &self.waker else { return };
+        self.load_gen += 1;
+        let generation = self.load_gen;
+        let tokens = self.tokens.clone();
+        let started = w.spawn_job("calendar-load", move || StoreLoaded {
+            generation,
+            result: store::load(&tokens).map_err(|e| format!("{e:#}")),
+        });
+        if let Err(e) = started {
+            self.problem(ui, format!("Cannot start a worker thread: {e}"));
+        }
+    }
+
+    fn loaded(&mut self, ui: &mut Ui, l: StoreLoaded) {
+        if l.generation != self.load_gen {
+            return;
+        }
+        match l.result {
             Ok(l) => {
                 self.problems = l.problems.len();
                 if let Some(p) = l.problems.first() {
@@ -452,10 +482,29 @@ impl Calendar {
                     self.active = 0;
                 }
             }
-            Err(e) => self.problem(ui, format!("Cannot read the calendars: {e:#}")),
+            Err(e) => self.problem(ui, format!("Cannot read the calendars: {e}")),
         }
+        self.arm_watch(ui);
         self.build_sidebar(ui);
         self.refresh(ui);
+        self.open_start(ui);
+    }
+
+    fn arm_watch(&mut self, ui: &mut Ui) {
+        let Some(w) = self.waker.clone() else { return };
+        let Ok(root) = store::root() else { return };
+        let mut dirs = vec![root];
+        dirs.extend(self.cals.iter().map(|c| c.dir.clone()));
+        if dirs == self.watched {
+            return;
+        }
+        match watch::watch_batched("rot-calendar-store", &dirs, move |_| w.send(StoreChanged)) {
+            Ok(g) => {
+                self.watcher = Some(g);
+                self.watched = dirs;
+            }
+            Err(e) => self.problem(ui, format!("Cannot watch the calendars for changes: {e:#}")),
+        }
     }
 
     fn build_sidebar(&mut self, ui: &mut Ui) {
@@ -549,6 +598,10 @@ impl Calendar {
         v
     }
 
+    fn chip_color(&self, o: &Occ) -> Option<Rgba> {
+        (o.status == Status::Confirmed).then(|| self.color_of(o.cal))
+    }
+
     fn color_of(&self, cal: usize) -> Rgba {
         self.cals
             .get(cal)
@@ -635,6 +688,7 @@ impl Calendar {
                         format!("{} {}", time_text(o.start), o.summary)
                     },
                     tone: tone_of(o, o.cal),
+                    color: self.chip_color(o),
                 });
                 d = plus_days(d, 1);
             }
@@ -666,6 +720,7 @@ impl Calendar {
                         key: i as u64,
                         text: o.summary.clone(),
                         tone: tone_of(o, o.cal),
+                        color: self.chip_color(o),
                     });
                 }
                 d = plus_days(d, 1);
@@ -1552,18 +1607,12 @@ fn rebase(item: &Item, edited: &Form, rid: DateTime, local: &TimeZone) -> Form {
 impl App for Calendar {
     fn start(&mut self, ui: &mut Ui, waker: Waker) {
         if let Ok(root) = store::root() {
-            let w = waker.clone();
             let _ = std::fs::create_dir_all(&root);
-            let mut dirs = vec![root];
-            dirs.extend(self.cals.iter().map(|c| c.dir.clone()));
-            if let Err(e) = watch(dirs, move || w.send(StoreChanged)) {
-                self.problem(ui, format!("Cannot watch the calendars for changes: {e:#}"));
-            }
         }
         self.waker = Some(waker);
         self.schedule();
         ui.set_focus(Some(self.month.id()));
-        self.open_start(ui);
+        self.reload(ui);
     }
 
     fn message(&mut self, ui: &mut Ui, msg: Message) {
@@ -1573,6 +1622,10 @@ impl App for Calendar {
                 self.schedule();
                 return;
             }
+            Err(m) => m,
+        };
+        let msg = match msg.downcast::<StoreLoaded>() {
+            Ok(l) => return self.loaded(ui, *l),
             Err(m) => m,
         };
         let msg = match msg.downcast::<StoreChanged>() {
@@ -1697,30 +1750,4 @@ impl App for Calendar {
             _ => {}
         }
     }
-}
-
-struct DirWatch;
-
-fn watch(
-    dirs: Vec<PathBuf>,
-    notify: impl Fn() -> bool + Send + 'static,
-) -> anyhow::Result<DirWatch> {
-    use rot_core::watch::{CONFIG, Watcher};
-    let mut watcher = Watcher::new()?;
-    for d in &dirs {
-        watcher.add(d, CONFIG)?;
-    }
-    std::thread::Builder::new()
-        .name("rot-calendar-store".into())
-        .spawn(move || {
-            loop {
-                if watcher.wait(None).is_err() {
-                    return;
-                }
-                if !watcher.drain().events.is_empty() && !notify() {
-                    return;
-                }
-            }
-        })?;
-    Ok(DirWatch)
 }
