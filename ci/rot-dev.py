@@ -240,10 +240,13 @@ def vm_up(port: int, seed_port: int) -> None:
     server = subprocess.Popen([sys.executable, "-I", "-m", "http.server", str(seed_port), "--bind", "127.0.0.1"],
                               cwd=seed, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     (VM / "seed.pid").write_text(str(server.pid))
-    drives = ["-drive", f"file={VM / 'disk.qcow2'},if=virtio"]
+    # The test system always boots first, even when the extra disk holds a
+    # bootable installation from an earlier installer test.
+    drives = ["-drive", f"file={VM / 'disk.qcow2'},if=none,id=sys",
+              "-device", "virtio-blk-pci,drive=sys,bootindex=0"]
     if (VM / "extra.qcow2").is_file():
         drives += ["-drive", f"file={VM / 'extra.qcow2'},if=none,id=extra",
-                   "-device", "virtio-blk-pci,drive=extra,serial=rotextra"]
+                   "-device", "virtio-blk-pci,drive=extra,serial=rotextra,bootindex=1"]
     try:
         run(["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-smp", "4", "-m", "4096",
              *uefi_args("vars.fd"), *drives,
