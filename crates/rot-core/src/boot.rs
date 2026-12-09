@@ -370,9 +370,35 @@ fn kernels(entries: &[Entry], entries_known: bool, detailed: bool) -> Vec<Kernel
 
 // ── assembly ───────────────────────────────────────────────────────────────
 
+/// ESP candidates where an automount (systemd-gpt-auto, `x-systemd.automount`)
+/// has not fired yet.
+const ESP_POINTS: [&str; 3] = ["/efi", "/boot", "/boot/efi"];
+
+/// The mount table after touching automounted ESP candidates, so an ESP
+/// mounted on demand is seen (opening the directory triggers the mount even
+/// when listing it is not permitted).
+fn mounts_with_esp() -> Vec<Mount> {
+    let mounts = fsutil::mounts();
+    let pending = ESP_POINTS.iter().any(|p| {
+        let at = |t: &str| {
+            mounts
+                .iter()
+                .any(|m| m.target == Path::new(p) && m.fstype == t)
+        };
+        at("autofs") && !at("vfat")
+    });
+    if !pending {
+        return mounts;
+    }
+    for p in ESP_POINTS {
+        let _ = std::fs::read_dir(p);
+    }
+    fsutil::mounts()
+}
+
 /// The mounted EFI system partition, if any (`/efi`, `/boot`, `/boot/efi`).
 pub fn esp_mount(mounts: &[Mount]) -> Option<PathBuf> {
-    ["/efi", "/boot", "/boot/efi"]
+    ESP_POINTS
         .iter()
         .find(|p| {
             mounts
@@ -407,7 +433,7 @@ fn bootctl_list() -> Option<Vec<Entry>> {
 /// Inspect the boot configuration (read-only, unprivileged).
 pub fn inspect() -> BootInfo {
     let uefi = Path::new("/sys/firmware/efi").is_dir();
-    let mounts = fsutil::mounts();
+    let mounts = mounts_with_esp();
     let esp = esp_mount(&mounts);
     let boot_mounted = mounts.iter().any(|m| m.target == Path::new("/boot"));
     let mut notes = Vec::new();

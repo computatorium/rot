@@ -414,11 +414,11 @@ impl Transaction {
     /// The transaction as a [`crate::step::Step`] (repairs, previews).
     pub fn step(&self, what: &str) -> Result<crate::step::Step> {
         self.validate()?;
-        let mut s = crate::step::Step::pacman(what, self.argv(false));
-        if let Transaction::CleanCache { .. } = self {
-            s.yes_flag = None;
-        }
-        Ok(s)
+        Ok(match self {
+            // paccache asks nothing.
+            Transaction::CleanCache { .. } => crate::step::Step::new(what, self.argv(false)).root(),
+            _ => crate::step::Step::pacman(what, self.argv(false)),
+        })
     }
 
     /// Run interactively on the terminal: pacman shows its own preview and

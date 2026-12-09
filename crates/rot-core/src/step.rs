@@ -55,6 +55,12 @@ impl Step {
         }
     }
 
+    /// Whether running it needs a terminal: interactive programs do,
+    /// unless confirmed in advance and able to take that answer.
+    pub fn needs_terminal(&self, yes: bool) -> bool {
+        self.interactive && !(yes && self.yes_flag.is_some())
+    }
+
     fn argv_for(&self, yes: bool) -> Vec<String> {
         let mut a = self.argv.clone();
         if let (true, Some(f)) = (yes, self.yes_flag)

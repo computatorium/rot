@@ -271,29 +271,24 @@ fn check_orphans(_: &Facts) -> Finding {
     }
 }
 
-/// `.pacnew`/`.pacsave` files under `dir` (bounded depth, no symlinks).
-fn pacnew_files(dir: &Path, out: &mut Vec<String>, depth: u8) {
-    let Ok(rd) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for e in rd.flatten() {
-        let p = e.path();
-        let Ok(ft) = e.file_type() else { continue };
-        if ft.is_dir() && depth < 8 {
-            pacnew_files(&p, out, depth + 1);
-        } else if ft.is_file()
-            && p.extension()
-                .is_some_and(|x| x == "pacnew" || x == "pacsave")
-        {
-            out.push(p.display().to_string());
-        }
-    }
-}
-
 fn check_pacnew(_: &Facts) -> Finding {
     let id = "pacnew";
-    let mut v = Vec::new();
-    pacnew_files(Path::new("/etc"), &mut v, 0);
+    // pacdiff's own list (files pacman's database knows as backup files),
+    // so the check and the merge agree on what needs merging.
+    let Some(out) = Cmd::tool("pacdiff").ok().and_then(|c| {
+        c.arg("--output")
+            .env("LC_ALL", "C")
+            .capture(&CancelToken::new())
+            .ok()
+    }) else {
+        return ok(id, "pacdiff not installed (pacman-contrib); not checked");
+    };
+    let mut v: Vec<String> = out
+        .stdout_str()
+        .lines()
+        .filter(|l| l.starts_with('/'))
+        .map(String::from)
+        .collect();
     if v.is_empty() {
         return ok(id, "no unmerged .pacnew/.pacsave files");
     }
@@ -933,9 +928,13 @@ fn check_graphics(f: &Facts) -> Finding {
             format!("rot add {}", missing.join(" ")),
         );
         let mut steps = Vec::new();
+        // Kernel modules (NVIDIA) go into the initramfs (kms hook).
+        let modules = missing.iter().any(|p| p.starts_with("nvidia"));
         if let Ok(s) = Transaction::Install(missing).step("Install the graphics packages") {
             steps.push(s);
-            steps.push(mkinitcpio_step());
+            if modules {
+                steps.push(mkinitcpio_step());
+            }
         }
         return finding.with_fix("Install the recommended graphics packages", steps);
     }

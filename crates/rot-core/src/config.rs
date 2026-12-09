@@ -364,7 +364,15 @@ pub fn set_key(file: &Path, path: &str, value: &str, validate: Validator<'_>) ->
         table.insert("schema".into(), Value::Integer(SCHEMA));
     }
     let out = toml::to_string(&table)?;
-    validate(&out)?;
+    // Name the key being set when the schema's message does not.
+    validate(&out).map_err(|Invalid(mut d)| {
+        for x in &mut d {
+            if x.key.is_empty() {
+                x.key = path.to_string();
+            }
+        }
+        Invalid(d)
+    })?;
     rot_sys::fsutil::atomic_write(file, out.as_bytes(), 0o644)
 }
 

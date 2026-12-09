@@ -83,7 +83,7 @@ pub fn run_steps(question: &str, steps: &[Step], yes: bool, dry_run: bool) -> Re
         eprintln!("(dry run: nothing was changed)");
         return Ok(false);
     }
-    if steps.iter().any(|s| s.interactive) && !terminal() {
+    if steps.iter().any(|s| s.needs_terminal(yes)) && !terminal() {
         usage!("this needs a terminal (it asks questions while it runs)");
     }
     if !confirm(question, yes)? {

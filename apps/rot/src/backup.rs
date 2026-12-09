@@ -144,6 +144,12 @@ pub fn run(json: bool, yes: bool, cmd: Option<BackupCmd>) -> Result<()> {
             need_restic()?;
             let (_, r) = setup()?;
             let pw = r.password_file().to_path_buf();
+            // Idempotent: an existing repository that opens with this
+            // password is already set up.
+            if pw.exists() && r.snapshots().capture().is_ok() {
+                eprintln!("The repository is already initialised.");
+                return Ok(());
+            }
             let mut created = false;
             if !pw.exists() {
                 if !ui::confirm(

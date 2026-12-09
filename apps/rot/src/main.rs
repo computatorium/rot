@@ -310,7 +310,9 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("rot: {e:#}");
-            if e.downcast_ref::<ui::Usage>().is_some() {
+            if e.downcast_ref::<ui::Usage>().is_some()
+                || e.downcast_ref::<rot_core::config::Invalid>().is_some()
+            {
                 ExitCode::from(2)
             } else {
                 ExitCode::FAILURE

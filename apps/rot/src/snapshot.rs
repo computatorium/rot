@@ -52,7 +52,20 @@ fn need_snapper() -> Result<()> {
 }
 
 fn list(config: &str) -> Result<Vec<snapshot::Snapshot>> {
-    let out = ui::query(&snapshot::list_step(config)?)?;
+    let out = match ui::query(&snapshot::list_step(config)?) {
+        Ok(o) => o,
+        Err(e)
+            if ["does not exist", "Unknown config"]
+                .iter()
+                .any(|m| format!("{e:#}").contains(m)) =>
+        {
+            usage!(
+                "snapper has no configuration {config:?}; on a btrfs root create it with \
+             `sudo snapper -c {config} create-config /` (the Rot installer does this)"
+            )
+        }
+        Err(e) => return Err(e),
+    };
     snapshot::parse_list(&out, config)
 }
 

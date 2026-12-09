@@ -44,6 +44,9 @@ pub fn list(json: bool, explicit: bool, foreign: bool) -> Result<()> {
 }
 
 pub fn info(package: &str) -> Result<()> {
+    if !rot_core::catalog::valid_package_name(package) {
+        usage!("invalid package name {package:?}");
+    }
     print!("{}", pacman::info(package)?);
     let c = Catalog::system()?;
     let groups = c.groups_with(package);
