@@ -1,6 +1,6 @@
 //! Text editing model: text, caret and selection, independent of layout,
-//! drawing and input devices. Shared by every text widget (single-line
-//! now; the multi-line editor reuses it with layout-driven line motions).
+//! drawing and input devices, and the undo [`History`] shared by every text
+//! widget (the single-line [`TextEdit`] and the rope-backed `TextArea`).
 //!
 //! Indices are byte offsets on grapheme boundaries. Logical steps
 //! (backspace, delete, Ctrl+Left/Right) use Unicode segmentation; visual
@@ -39,18 +39,20 @@ pub enum EditKind {
 /// One reversible change: at byte `at`, `removed` was replaced by
 /// `inserted`; caret/anchor before and after.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Change {
-    at: usize,
-    removed: String,
-    inserted: String,
-    sel_before: (usize, usize),
-    sel_after: (usize, usize),
-    kind: EditKind,
+pub(crate) struct Change {
+    pub(crate) at: usize,
+    pub(crate) removed: String,
+    pub(crate) inserted: String,
+    pub(crate) sel_before: (usize, usize),
+    pub(crate) sel_after: (usize, usize),
+    pub(crate) kind: EditKind,
 }
 
-/// Undo/redo history of a text: bounded, grouping typing into words.
-/// Shared by [`TextEdit`] and the multi-line editor.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// Undo/redo history of a text: bounded, grouping typing into words, with
+/// explicit groups (many changes, one step) and a saved marker for
+/// "modified" state. The text it replays on is anything implementing
+/// [`Replace`]. Shared by [`TextEdit`] and the multi-line `TextArea`.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct History {
     undo: Vec<Vec<Change>>,
     redo: Vec<Vec<Change>>,
@@ -58,16 +60,79 @@ pub struct History {
     bytes: usize,
     /// The next change starts a new step.
     sealed: bool,
+    /// Nesting depth of [`History::begin_group`].
+    group_depth: u32,
+    /// The open group already has its first change.
+    group_open: bool,
+    /// The state at the last save as `(steps, changes in the last step)`;
+    /// `None` once it can no longer be reached by undo/redo.
+    saved: Option<(usize, usize)>,
+}
+
+impl Default for History {
+    fn default() -> History {
+        History {
+            undo: Vec::new(),
+            redo: Vec::new(),
+            bytes: 0,
+            sealed: false,
+            group_depth: 0,
+            group_open: false,
+            saved: Some((0, 0)),
+        }
+    }
 }
 
 impl History {
     const MAX_STEPS: usize = 1000;
     const MAX_BYTES: usize = 16 << 20;
 
-    fn record(&mut self, c: Change) {
+    /// Where the text is now: steps and the size of the last one.
+    fn position(&self) -> (usize, usize) {
+        (self.undo.len(), self.undo.last().map_or(0, Vec::len))
+    }
+
+    pub(crate) fn record(&mut self, c: Change) {
+        // A saved state that only redo could reach is gone with it.
+        if self.saved.is_some_and(|(n, _)| n > self.undo.len()) {
+            self.saved = None;
+        }
         self.redo.clear();
         let size = c.removed.len() + c.inserted.len();
-        let joins = !self.sealed
+        let grouped = self.group_depth > 0;
+        let joins = if grouped {
+            self.group_open && !self.undo.is_empty()
+        } else {
+            self.joins_last(&c)
+        };
+        if joins && let Some(g) = self.undo.last_mut() {
+            g.push(c);
+        } else {
+            self.undo.push(vec![c]);
+        }
+        self.group_open = grouped;
+        self.sealed = false;
+        self.bytes += size;
+        while (self.undo.len() > Self::MAX_STEPS || self.bytes > Self::MAX_BYTES)
+            && self.undo.len() > 1
+        {
+            let g = self.undo.remove(0);
+            self.bytes -= g
+                .iter()
+                .map(|c| c.removed.len() + c.inserted.len())
+                .sum::<usize>();
+            self.saved = match self.saved {
+                Some((n, k)) if n > 1 => Some((n - 1, k)),
+                Some((1, _)) => Some((0, 0)),
+                _ => None,
+            };
+        }
+    }
+
+    /// Whether `c` continues the last step (typing within a word, erasing
+    /// in one direction).
+    fn joins_last(&self, c: &Change) -> bool {
+        !self.sealed
             && c.kind != EditKind::Other
             && self.undo.last().and_then(|g| g.last()).is_some_and(|p| {
                 p.kind == c.kind
@@ -83,24 +148,7 @@ impl History {
                         EditKind::Erase => c.at + c.removed.len() == p.at || c.at == p.at,
                         EditKind::Other => false,
                     }
-            });
-        if joins && let Some(g) = self.undo.last_mut() {
-            g.push(c);
-        } else {
-            self.undo.push(vec![c]);
-        }
-        self.sealed = false;
-        self.bytes += size;
-        while self.undo.len() > Self::MAX_STEPS || self.bytes > Self::MAX_BYTES {
-            if self.undo.is_empty() {
-                break;
-            }
-            let g = self.undo.remove(0);
-            self.bytes -= g
-                .iter()
-                .map(|c| c.removed.len() + c.inserted.len())
-                .sum::<usize>();
-        }
+            })
     }
 
     /// End the current step (caret moved, focus changed): the next change
@@ -120,16 +168,41 @@ impl History {
     pub fn clear(&mut self) {
         *self = History::default();
     }
+
+    /// Start a group: every change until the matching [`History::end_group`]
+    /// is one undo step. Groups nest.
+    pub(crate) fn begin_group(&mut self) {
+        self.group_depth += 1;
+    }
+
+    pub(crate) fn end_group(&mut self) {
+        self.group_depth = self.group_depth.saturating_sub(1);
+        if self.group_depth == 0 {
+            self.group_open = false;
+            self.sealed = true;
+        }
+    }
+
+    /// The text as it is now is the saved one.
+    pub fn mark_saved(&mut self) {
+        self.saved = Some(self.position());
+    }
+
+    /// Whether the text is as it was at the last [`History::mark_saved`]
+    /// (or creation).
+    pub fn is_saved(&self) -> bool {
+        self.saved == Some(self.position())
+    }
 }
 
-/// A text buffer the history can replay on.
-trait Replace {
+/// A text the history can replay on.
+pub(crate) trait Replace {
     fn replace(&mut self, r: Range<usize>, s: &str);
     fn set_selection(&mut self, caret: usize, anchor: usize);
 }
 
 impl History {
-    fn undo_on(&mut self, t: &mut impl Replace) -> bool {
+    pub(crate) fn undo_on(&mut self, t: &mut impl Replace) -> bool {
         let Some(g) = self.undo.pop() else {
             return false;
         };
@@ -142,7 +215,7 @@ impl History {
         true
     }
 
-    fn redo_on(&mut self, t: &mut impl Replace) -> bool {
+    pub(crate) fn redo_on(&mut self, t: &mut impl Replace) -> bool {
         let Some(g) = self.redo.pop() else {
             return false;
         };

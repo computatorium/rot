@@ -210,6 +210,32 @@ pub struct Theme {
     /// Status bar: `bg` strip, `border` the line above it and between
     /// fields.
     pub status: Look,
+    /// Multi-line editor ([`crate::TextArea`]): like `input`, in the
+    /// monospace face; the gutter, current-line band and match marks are
+    /// derived from `bg`, `fg` and the tone colours.
+    pub editor: Look,
+}
+
+/// What a highlighted range of source text is, independent of the
+/// language; colours come from [`Theme::syntax`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SynRole {
+    #[default]
+    Plain,
+    Keyword,
+    Type,
+    Function,
+    String,
+    Number,
+    Constant,
+    Comment,
+    Operator,
+    Punctuation,
+    Variable,
+    Attribute,
+    Tag,
+    Escape,
+    Error,
 }
 
 impl Theme {
@@ -331,6 +357,15 @@ impl Theme {
                 pad_x: m.sm,
                 ..base.clone()
             },
+            editor: Look {
+                bg: Some(c.sunken),
+                bg_hover: Some(c.sunken),
+                bg_pressed: Some(c.sunken),
+                edge: Edge::Sunken,
+                pad_x: m.sm,
+                font: FontRole::Mono,
+                ..base.clone()
+            },
             separator: Look {
                 bg: Some(c.separator),
                 ..base
@@ -351,6 +386,29 @@ impl Theme {
             Tone::Warning => c.warning,
             Tone::Urgent => c.urgent,
             Tone::Info => c.info,
+        }
+    }
+
+    /// Colour, bold and italic of a syntax role: the palette's ANSI colours,
+    /// `muted` for comments and punctuation, `urgent` for errors. Every
+    /// colour is a token, so a palette change restyles code too.
+    pub fn syntax(&self, role: SynRole) -> (Rgba, bool, bool) {
+        let c = &self.tokens.colors;
+        let a = &c.ansi;
+        match role {
+            SynRole::Plain | SynRole::Variable | SynRole::Operator => (c.text, false, false),
+            SynRole::Keyword => (a[5], false, false),
+            SynRole::Type => (a[3], false, false),
+            SynRole::Function => (a[4], false, false),
+            SynRole::String => (a[2], false, false),
+            SynRole::Number => (a[9], false, false),
+            SynRole::Constant => (a[6], false, false),
+            SynRole::Comment => (c.muted, false, true),
+            SynRole::Punctuation => (c.muted, false, false),
+            SynRole::Attribute => (a[13], false, false),
+            SynRole::Tag => (a[1], false, false),
+            SynRole::Escape => (a[14], false, false),
+            SynRole::Error => (c.urgent, true, false),
         }
     }
 
@@ -456,5 +514,39 @@ mod tests {
     fn builtin_palette_resolves() {
         let t = super::builtin_tokens();
         assert_eq!(t.palette_id, "rot");
+    }
+
+    #[test]
+    fn syntax_roles_come_from_tokens_and_stay_legible() {
+        use super::{SynRole::*, Theme};
+        let th = Theme::builtin();
+        let bg = th.editor.bg.unwrap_or(th.tokens.colors.background);
+        let roles = [
+            Plain,
+            Keyword,
+            Type,
+            Function,
+            String,
+            Number,
+            Constant,
+            Comment,
+            Operator,
+            Punctuation,
+            Variable,
+            Attribute,
+            Tag,
+            Escape,
+            Error,
+        ];
+        for r in roles {
+            let (c, _, _) = th.syntax(r);
+            assert!(c.contrast(&bg) >= 3.0, "{r:?} {c:?} on {bg:?}");
+        }
+        assert_eq!(th.syntax(Plain).0, th.tokens.colors.text);
+        assert_eq!(th.syntax(Error).0, th.tokens.colors.urgent);
+        let (cc, bold, italic) = th.syntax(Comment);
+        assert_eq!(cc, th.tokens.colors.muted);
+        assert!(italic && !bold);
+        assert_ne!(th.syntax(Keyword).0, th.syntax(String).0);
     }
 }

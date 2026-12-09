@@ -20,6 +20,7 @@ rot-core.workspace = true
 rot-text = { path = "../rot-text" }
 rot-theme.workspace = true
 serde.workspace = true
+ropey = { version = "1.6", default-features = false, features = ["cr_lines"] }
 tiny-skia = "0.12"
 png = "0.18"
 resvg = { version = "0.48", default-features = false }
