@@ -8,7 +8,7 @@ use rot_core::catalog::Catalog;
 use rot_core::pacman::{self, Transaction};
 use rot_core::profile::{self, Profile};
 
-use crate::{confirm, emit};
+use crate::ui::{confirm, emit, transact};
 
 #[derive(Subcommand)]
 pub enum ProfileCmd {
@@ -25,17 +25,7 @@ pub enum ProfileCmd {
     /// Validate a profile and show what applying it would change.
     Diff { dir: PathBuf },
     /// Install what the profile selects (never removes packages) and copy its configuration.
-    Apply {
-        dir: PathBuf,
-        /// Do not ask for confirmation.
-        #[arg(long)]
-        yes: bool,
-    },
-}
-
-fn platform() -> &'static str {
-    use rot_sys::hw::system::{machine_info, platform, system_string};
-    platform(system_string().1, &machine_info()).map_or("pc", |p| p.id())
+    Apply { dir: PathBuf },
 }
 
 fn current_desktop() -> Option<String> {
@@ -53,7 +43,7 @@ fn load_valid(dir: &std::path::Path, catalog: &Catalog) -> Result<Profile> {
     Ok(p)
 }
 
-pub fn run(json: bool, cmd: ProfileCmd) -> Result<()> {
+pub fn run(json: bool, yes: bool, cmd: ProfileCmd) -> Result<()> {
     let catalog = Catalog::system()?;
     match cmd {
         ProfileCmd::Export { dir, name, include } => {
@@ -88,7 +78,7 @@ pub fn run(json: bool, cmd: ProfileCmd) -> Result<()> {
             let d = diff(&p, &catalog)?;
             emit(json, &d, print_diff)
         }
-        ProfileCmd::Apply { dir, yes } => {
+        ProfileCmd::Apply { dir } => {
             let p = load_valid(&dir, &catalog)?;
             let d = diff(&p, &catalog)?;
             print_diff(&d);
@@ -115,11 +105,14 @@ pub fn run(json: bool, cmd: ProfileCmd) -> Result<()> {
                     println!("  {}", f.display());
                 }
             }
-            if !yes && !confirm("Apply this profile?")? {
+            if !confirm("Apply this profile?", yes)? {
                 return Ok(());
             }
             if !d.install.is_empty() {
-                Transaction::Install(d.install.iter().cloned().collect()).run(yes)?;
+                transact(
+                    &Transaction::Install(d.install.iter().cloned().collect()),
+                    yes,
+                )?;
             }
             for f in changed {
                 write_with_backup(&std::fs::read(src_root.join(f))?, &home.join(f))?;
@@ -142,8 +135,8 @@ fn diff(p: &Profile, catalog: &Catalog) -> Result<profile::Diff> {
         &pacman::installed()?,
         &pacman::explicit()?,
         current_desktop().as_deref(),
-        platform(),
-        crate::pkg::multilib_enabled(),
+        crate::pkg::platform(),
+        pacman::multilib_enabled(),
     )
 }
 
@@ -188,7 +181,7 @@ fn print_diff(d: &profile::Diff) {
 /// first unused `*.rot-bak[.N]` name.
 fn write_with_backup(contents: &[u8], dst: &std::path::Path) -> Result<()> {
     if std::fs::symlink_metadata(dst).is_ok() {
-        let bak = (0..)
+        let bak = (0..10_000u32)
             .map(|i| {
                 let mut b = dst.as_os_str().to_owned();
                 b.push(if i == 0 {
@@ -199,7 +192,12 @@ fn write_with_backup(contents: &[u8], dst: &std::path::Path) -> Result<()> {
                 std::path::PathBuf::from(b)
             })
             .find(|b| std::fs::symlink_metadata(b).is_err())
-            .expect("an unused backup name exists");
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "{} has 10000 backups already; remove old *.rot-bak.* files",
+                    dst.display()
+                )
+            })?;
         std::fs::rename(dst, &bak)?;
     }
     rot_sys::fsutil::atomic_write(dst, contents, 0o644)

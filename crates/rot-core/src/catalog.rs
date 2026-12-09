@@ -314,6 +314,25 @@ impl Catalog {
             .collect()
     }
 
+    /// Every package Rot builds (the Rot layer), sorted, from groups,
+    /// desktops and repository keyrings.
+    pub fn rot_packages(&self) -> Vec<String> {
+        let set: std::collections::BTreeSet<String> = self
+            .groups
+            .iter()
+            .flat_map(|g| &g.rot)
+            .chain(self.desktops.iter().flat_map(|d| &d.rot))
+            .cloned()
+            .chain(
+                self.repositories
+                    .iter()
+                    .filter(|r| r.id == "rot")
+                    .map(|r| r.keyring.clone()),
+            )
+            .collect();
+        set.into_iter().collect()
+    }
+
     pub fn validate(&self) -> Vec<Problem> {
         let mut out = Vec::new();
         let mut bad = |at: String, message: String| out.push(Problem { at, message });

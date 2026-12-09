@@ -167,6 +167,11 @@ pub fn platform(known_system: Option<&str>, machine: &MachineInfo) -> Option<Pla
     }
 }
 
+/// This machine's platform (`None` on an unsupported architecture).
+pub fn current_platform() -> Option<Platform> {
+    platform(system_string().1, &machine_info())
+}
+
 pub fn cpu_info(machine: &MachineInfo) -> CpuInfo {
     let text = fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
     let mut model = None;

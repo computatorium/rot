@@ -10,7 +10,7 @@ use rot_sys::hw::{devices, system};
 use rot_sys::process::Cmd;
 use serde::Serialize;
 
-use crate::emit;
+use crate::ui::{emit, usage};
 
 /// Validates `[appearance]` with rot-theme's schema.
 pub fn appearance_check(t: &toml::Table) -> Vec<(String, String)> {
@@ -40,11 +40,6 @@ fn os_release() -> (String, String) {
     )
 }
 
-fn capture(cmd: Result<Cmd>) -> Option<String> {
-    let f = cmd.ok()?.capture(&CancelToken::new()).ok()?;
-    Some(f.stdout_str())
-}
-
 #[derive(Serialize)]
 struct Status {
     os: String,
@@ -61,17 +56,6 @@ struct Status {
     pending_updates: Option<usize>,
     /// Unix seconds of the recorded background check, if any.
     updates_checked: Option<u64>,
-}
-
-pub fn failed_units() -> Vec<String> {
-    capture(
-        Cmd::tool("systemctl")
-            .map(|c| c.args(["--failed", "--plain", "--no-legend", "--no-pager"])),
-    )
-    .unwrap_or_default()
-    .lines()
-    .filter_map(|l| l.split_whitespace().next().map(String::from))
-    .collect()
 }
 
 pub fn status(json: bool, updates: bool) -> Result<()> {
@@ -97,14 +81,13 @@ pub fn status(json: bool, updates: bool) -> Result<()> {
         explicit: pacman::explicit()?.len(),
         foreign: pacman::foreign()?.len(),
         orphans: pacman::orphans()?.len(),
-        failed_units: failed_units(),
+        failed_units: rot_core::service::failed(rot_core::service::Manager::System),
         pending_updates: None,
         updates_checked: None,
     };
     if updates {
         s.pending_updates = Some(pacman::pending_updates()?.len());
-    } else if let Ok(text) = std::fs::read(crate::pkg::UPDATES_STATE)
-        && let Ok(r) = serde_json::from_slice::<crate::pkg::Recorded>(&text)
+    } else if let Ok(Some(r)) = pacman::Recorded::load(std::path::Path::new(pacman::UPDATES_STATE))
     {
         s.pending_updates = Some(r.updates.len());
         s.updates_checked = Some(r.checked);
@@ -124,10 +107,10 @@ pub fn status(json: bool, updates: bool) -> Result<()> {
         );
         if let Some(n) = s.pending_updates {
             let when = s.updates_checked.map(|t| {
-                let age = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_or(0, |d| d.as_secs().saturating_sub(t));
-                format!(" (checked {} min ago)", age / 60)
+                format!(
+                    " (checked {})",
+                    rot_core::fmt::ago(t as i64, rot_core::fmt::now())
+                )
             });
             println!("Updates   {n} pending{}", when.unwrap_or_default());
         }
@@ -193,7 +176,7 @@ pub fn hardware(json: bool) -> Result<()> {
             class: None,
         });
     }
-    let rec = rules.recommend(&detected, crate::pkg::multilib_enabled());
+    let rec = rules.recommend(&detected, rot_core::pacman::multilib_enabled());
     let h = Hardware {
         machine: m.description(),
         chassis: m.chassis_name(),
@@ -307,16 +290,97 @@ pub fn hardware(json: bool) -> Result<()> {
     })
 }
 
-pub fn logs(unit: Option<String>, priority: &str, follow: bool) -> Result<()> {
-    let mut c = Cmd::tool("journalctl")?.args(["-b", "-p", priority, "--no-hostname"]);
-    if let Some(u) = unit {
-        c = c.args(["-u", &u]);
+/// A `rot logs` query; becomes a journalctl argument vector.
+pub struct LogQuery {
+    pub json: bool,
+    pub unit: Option<String>,
+    pub priority: crate::Priority,
+    pub since: Option<String>,
+    pub until: Option<String>,
+    /// `None`: all boots.
+    pub boot: Option<i32>,
+    pub kernel: bool,
+    pub user: bool,
+    pub grep: Option<String>,
+    pub lines: Option<u32>,
+    pub follow: bool,
+}
+
+impl LogQuery {
+    /// journalctl arguments; values travel in `--opt=value` form so none
+    /// can be read as an option.
+    pub fn argv(&self) -> Result<Vec<String>> {
+        let p = match self.priority {
+            crate::Priority::Emerg => "emerg",
+            crate::Priority::Alert => "alert",
+            crate::Priority::Crit => "crit",
+            crate::Priority::Err => "err",
+            crate::Priority::Warning => "warning",
+            crate::Priority::Notice => "notice",
+            crate::Priority::Info => "info",
+            crate::Priority::Debug => "debug",
+        };
+        let mut a = vec![
+            "--no-hostname".to_string(),
+            "--no-pager".into(),
+            format!("--priority={p}"),
+        ];
+        if let Some(b) = self.boot {
+            a.push(format!("--boot={b}"));
+        }
+        if self.user {
+            a.push("--user".into());
+        }
+        if self.kernel {
+            a.push("--dmesg".into());
+        }
+        for (opt, v) in [
+            ("unit", &self.unit),
+            ("since", &self.since),
+            ("until", &self.until),
+            ("grep", &self.grep),
+        ] {
+            if let Some(v) = v {
+                if v.is_empty() || v.chars().any(char::is_control) {
+                    usage!("--{opt} needs a one-line value");
+                }
+                if opt == "unit" {
+                    a.push(format!(
+                        "--{}={v}",
+                        if self.user { "user-unit" } else { "unit" }
+                    ));
+                } else {
+                    a.push(format!("--{opt}={v}"));
+                }
+            }
+        }
+        if self.grep.is_some() {
+            a.push("--case-sensitive=false".into());
+        }
+        if let Some(n) = self.lines {
+            a.push(format!("--lines={n}"));
+        }
+        if self.follow {
+            a.push("--follow".into());
+        }
+        if self.json {
+            a.push("--output=json".into());
+        }
+        Ok(a)
     }
-    if follow {
-        c = c.arg("-f");
+}
+
+pub fn logs(q: &LogQuery) -> Result<()> {
+    let status = Cmd::tool("journalctl")?
+        .args(q.argv()?)
+        .interactive()
+        .run_attached(&CancelToken::new())?;
+    match status.code() {
+        Some(0) => Ok(()),
+        // journalctl exits 1 for bad --since/--boot values and its message
+        // is already on stderr.
+        _ => usage!("journalctl failed ({status}); check the --since/--until/--boot values"),
     }
-    c.interactive().run_attached(&CancelToken::new())?;
-    Ok(())
 }
 
 #[derive(Subcommand)]
