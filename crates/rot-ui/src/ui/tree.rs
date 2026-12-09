@@ -79,6 +79,12 @@ pub(super) struct Node {
     /// MIME types dropped data may have, most wanted first
     /// ([`Ui::accept_drops`]).
     pub(super) drops: Vec<String>,
+    /// Queued for the next incremental accessibility update
+    /// ([`Ui::mark_access`]).
+    pub(super) access_dirty: bool,
+    /// Whether the last placement showed it: a change of this (a page
+    /// switch, hide, show) changes its parent's child list.
+    pub(super) access_shown: bool,
 }
 
 pub(super) struct Slot {
@@ -122,6 +128,8 @@ impl Ui {
             name: None,
             hidden: false,
             drops: Vec::new(),
+            access_dirty: false,
+            access_shown: false,
         };
         let id = if let Some(i) = self.free.pop() {
             let s = &mut self.slots[i as usize];
@@ -153,7 +161,10 @@ impl Ui {
         if native {
             self.native.push((id, None));
         }
-        self.a11y_dirty = true;
+        self.mark_access(id);
+        if let Some(p) = parent {
+            self.mark_access(p);
+        }
         // The new node needs a style, and its parent's cache, chrome and
         // child rules (indexes shifted) are stale.
         self.mark(id, Dirty::STYLE);
@@ -268,8 +279,9 @@ impl Ui {
         }
         if let Some(p) = parent {
             self.relayout(p);
+            self.mark_access(p);
         }
-        self.a11y_dirty = true;
+        self.order_stale = true;
     }
 
     pub fn children(&self, id: impl Into<WidgetId>) -> &[WidgetId] {
@@ -302,7 +314,7 @@ impl Ui {
             Change::Paint => {}
             Change::Layout => self.relayout(id.id),
         }
-        self.a11y_dirty = true;
+        self.mark_access(id.id);
         self.damage_node(id.id);
         true
     }
@@ -310,7 +322,7 @@ impl Ui {
     /// Mutable access; the node is always re-measured and repainted (use
     /// [`Ui::update`] when the change may be a no-op).
     pub fn get_mut<W: Widget>(&mut self, id: Id<W>) -> Option<&mut W> {
-        self.a11y_dirty = true;
+        self.mark_access(id.id);
         let n = self.node_mut(id.id)?;
         let (px, clip) = (n.px, n.clip);
         self.damage.add(px.intersect(&clip));
@@ -323,7 +335,7 @@ impl Ui {
     /// Mutable access that damages nothing and does not re-layout: for
     /// partial updates followed by [`Ui::damage_bounds`].
     pub fn get_mut_quiet<W: Widget>(&mut self, id: Id<W>) -> Option<&mut W> {
-        self.a11y_dirty = true;
+        self.mark_access(id.id);
         let any: &mut dyn Any = self.node_mut(id.id)?.widget.as_mut();
         any.downcast_mut()
     }
@@ -361,7 +373,9 @@ impl Ui {
             return;
         }
         n.disabled = disabled;
-        self.a11y_dirty = true;
+        // Disabled is inherited: the whole subtree's export changes.
+        self.mark_access_subtree(id);
+        self.order_stale = true;
         self.damage_node(id);
         if disabled
             && let Some(f) = self.focus
@@ -380,7 +394,6 @@ impl Ui {
         {
             n.hidden = hidden;
             self.mark(id, Dirty::STYLE);
-            self.a11y_dirty = true;
         }
     }
 

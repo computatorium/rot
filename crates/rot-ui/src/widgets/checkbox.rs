@@ -4,14 +4,14 @@ use rot_text::TextLayout;
 use crate::geom::PxRect;
 use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Input, Key, PaintCx, Role, Widget};
 
-use super::text_origin;
-
 /// Check box with a label: click or Space toggles and emits
 /// [`Event::Toggled`].
 pub struct Checkbox {
     label: String,
     checked: bool,
     cache: Option<TextLayout>,
+    /// The check mark rasterized for the current box size and colour.
+    mark: Option<(PxRect, rot_theme::Rgba, f32, crate::Image)>,
 }
 
 impl Checkbox {
@@ -20,6 +20,7 @@ impl Checkbox {
             label: label.into(),
             checked,
             cache: None,
+            mark: None,
         }
     }
     pub fn value(&self) -> bool {
@@ -58,7 +59,7 @@ impl Widget for Checkbox {
         let tw = self.cache.as_ref().map_or(0.0, |l| l.width().ceil());
         let m = &cx.theme.metrics;
         let b = match self.cache.as_ref() {
-            Some(l) => super::centred_baseline(m.control_h, l, cx.scale),
+            Some(l) => super::centred_baseline(m.control_h, l),
             None => 0.0,
         };
         Measured::from((box_size(m.control_h) + look.pad_x + tw, m.control_h)).with_baseline(b)
@@ -76,15 +77,31 @@ impl Widget for Checkbox {
         }
         let inner = super::control_frame(cx, &look, bx, false);
         if self.checked {
-            let w = inner.w() as f32;
-            let h = inner.h() as f32;
-            let mut pb = tiny_skia::PathBuilder::new();
-            pb.move_to(w * 0.2, h * 0.52);
-            pb.line_to(w * 0.42, h * 0.74);
-            pb.line_to(w * 0.8, h * 0.28);
-            if let Some(path) = pb.finish() {
-                let sw = (cx.scale * 1.6).max(1.5);
-                cx.painter.path(inner, &path, look.fg, Some(sw));
+            let sw = (cx.scale * 1.6).max(1.5);
+            let size = PxRect::new(0, 0, inner.w(), inner.h());
+            let fresh = matches!(&self.mark, Some((s, c, w, _))
+                if *s == size && *c == look.fg && *w == sw);
+            if !fresh {
+                let (w, h) = (inner.w() as f32, inner.h() as f32);
+                let mut pb = tiny_skia::PathBuilder::new();
+                pb.move_to(w * 0.2, h * 0.52);
+                pb.line_to(w * 0.42, h * 0.74);
+                pb.line_to(w * 0.8, h * 0.28);
+                self.mark = pb
+                    .finish()
+                    .and_then(|path| {
+                        crate::render_path(
+                            inner.w() as u32,
+                            inner.h() as u32,
+                            &path,
+                            look.fg,
+                            Some(sw),
+                        )
+                    })
+                    .map(|img| (size, look.fg, sw, img));
+            }
+            if let Some((_, _, _, img)) = &self.mark {
+                cx.painter.image(img, inner, None);
             }
         }
         self.text(cx.text, cx.theme, cx.scale);
@@ -92,7 +109,7 @@ impl Widget for Checkbox {
             return;
         };
         let pad = bs + crate::geom::px(look.pad_x, cx.scale);
-        let (x, y) = text_origin(cx.px, pad, l, cx.scale);
+        let (x, y) = super::baseline_origin(cx.bounds, cx.px, pad, l, cx.scale);
         // The focus ring is drawn around the box (control_frame), the
         // label stays plain.
         cx.painter.text(cx.text, l, x, y, look.fg);

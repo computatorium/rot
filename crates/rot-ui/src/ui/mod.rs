@@ -36,6 +36,8 @@ mod tree;
 
 use tree::{Dirty, Node, Slot};
 
+pub use access::AccessDelta;
+
 /// The environment borrows one top-level pass (layout, paint, one input
 /// call) holds while widgets run.
 ///
@@ -134,7 +136,13 @@ pub struct Ui {
     /// Some node carries a [`Dirty`] bit: the next [`Ui::layout`] has work.
     pending: bool,
     quit: bool,
-    a11y_dirty: bool,
+    /// Paint order with effective disabled state and clips; rebuilt by
+    /// [`Ui::layout`] when `order_stale` or anything was placed.
+    order: Vec<paint::PaintEntry>,
+    order_stale: bool,
+    /// Reused by [`Cx::repaint_rect`] so input handling does not allocate.
+    scratch_rects: Vec<Bounds>,
+    access: access::AccessQueue,
 }
 
 impl Ui {
@@ -185,7 +193,10 @@ impl Ui {
             damage: Damage::default(),
             pending: true,
             quit: false,
-            a11y_dirty: true,
+            order: Vec::new(),
+            order_stale: true,
+            scratch_rects: Vec::new(),
+            access: access::AccessQueue::default(),
         };
         ui.root = ui.insert_node(
             None,
@@ -344,7 +355,6 @@ impl Ui {
             let r = snap(b, scale).intersect(&n.px).intersect(&n.clip);
             self.damage.add(r);
         }
-        self.a11y_dirty = true;
     }
 
     fn damage_node(&mut self, id: WidgetId) {

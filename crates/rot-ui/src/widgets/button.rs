@@ -3,7 +3,7 @@ use rot_text::TextLayout;
 
 use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Input, Key, PaintCx, Role, Widget};
 
-use super::{control_frame, text_origin};
+use super::{baseline_origin, control_frame};
 
 /// Push button: click, Space or Enter emits [`Event::Clicked`].
 pub struct Button {
@@ -53,7 +53,7 @@ impl Widget for Button {
         let h = cx.theme.metrics.control_h;
         let m = Measured::from(((tw + 2.0 * look.pad_x).max(h * 2.0), h));
         match self.cache.as_ref() {
-            Some(l) => m.with_baseline(super::centred_baseline(h, l, cx.scale)),
+            Some(l) => m.with_baseline(super::centred_baseline(h, l)),
             None => m,
         }
     }
@@ -78,7 +78,7 @@ impl Widget for Button {
         };
         let tw = (l.width() * cx.scale).round() as i32;
         let pad = ((cx.px.w() - tw) / 2).max(0);
-        let (x, mut y) = text_origin(cx.px, pad, l, cx.scale);
+        let (x, mut y) = baseline_origin(cx.bounds, cx.px, pad, l, cx.scale);
         if pressed {
             y += cx.line(1.0) as f32;
         }

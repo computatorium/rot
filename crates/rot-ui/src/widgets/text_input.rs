@@ -380,9 +380,10 @@ impl Widget for TextInput {
             self.scroll_x = 0.0;
         }
         let ox = cx.bounds.x0 + pad - self.scroll_x;
-        let oy = cx.bounds.y0 + ((cx.bounds.h() - l.height()) / 2.0 * s).round() / s;
+        let (_, pyo) = super::baseline_origin(cx.bounds, cx.px, 0, l, s);
+        let oy = pyo / s;
         self.origin = (ox, oy);
-        let (pxo, pyo) = ((ox * s).round(), (oy * s).round());
+        let pxo = (ox * s).round();
         let clip = cx.painter.clip();
         let mut text_px = inner_px;
         text_px.x1 -= crate::geom::px(self.reserve_right, s);

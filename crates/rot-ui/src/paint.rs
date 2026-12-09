@@ -72,36 +72,39 @@ impl<'a> Painter<'a> {
         }
     }
 
+    /// The pixels of canvas row-span `r` (already clipped), one slice per
+    /// row.
+    fn rows(&mut self, r: PxRect) -> impl Iterator<Item = &mut [u8]> {
+        let stride = self.canvas.width as usize * 4;
+        let (x0, x1) = (r.x0.max(0) as usize * 4, r.x1.max(0) as usize * 4);
+        self.canvas
+            .data
+            .chunks_exact_mut(stride.max(4))
+            .skip(r.y0.max(0) as usize)
+            .take(r.h().max(0) as usize)
+            .filter_map(move |row| row.get_mut(x0..x1))
+    }
+
     /// Fill a rectangle (source-over; opaque colours overwrite).
     pub fn fill(&mut self, r: PxRect, c: Rgba) {
         let r = r.intersect(&self.clip());
         if r.is_empty() || c.a == 0 {
             return;
         }
-        let s = self.swz(c);
-        let stride = self.canvas.width as usize * 4;
-        let data = &mut *self.canvas.data;
+        let s = self.swz(c).map(|v| v as u8);
         if c.a == 255 {
-            let px = [s[0] as u8, s[1] as u8, s[2] as u8, 255];
-            for y in r.y0..r.y1 {
-                let row = y as usize * stride;
-                for p in data[row + r.x0 as usize * 4..row + r.x1 as usize * 4]
-                    .as_chunks_mut::<4>()
-                    .0
-                {
-                    p.copy_from_slice(&px);
+            let px = [s[0], s[1], s[2], 255];
+            for row in self.rows(r) {
+                for p in row.as_chunks_mut::<4>().0 {
+                    *p = px;
                 }
             }
         } else {
-            let inv = 255 - s[3];
-            for y in r.y0..r.y1 {
-                let row = y as usize * stride;
-                for p in data[row + r.x0 as usize * 4..row + r.x1 as usize * 4]
-                    .as_chunks_mut::<4>()
-                    .0
-                {
-                    for i in 0..4 {
-                        p[i] = (s[i] + mul255(u32::from(p[i]), inv)) as u8;
+            let inv = 255 - u32::from(s[3]);
+            for row in self.rows(r) {
+                for p in row.as_chunks_mut::<4>().0 {
+                    for (d, src) in p.iter_mut().zip(s) {
+                        *d = (u32::from(src) + mul255(u32::from(*d), inv)) as u8;
                     }
                 }
             }
@@ -115,10 +118,8 @@ impl<'a> Painter<'a> {
         if r.is_empty() {
             return;
         }
-        let stride = self.canvas.width as usize * 4;
-        for y in r.y0..r.y1 {
-            let row = y as usize * stride;
-            self.canvas.data[row + r.x0 as usize * 4..row + r.x1 as usize * 4].fill(0);
+        for row in self.rows(r) {
+            row.fill(0);
         }
     }
 
@@ -169,28 +170,7 @@ impl<'a> Painter<'a> {
         let Some(sp) = self.scratch.as_mut() else {
             return;
         };
-        sp.fill(tiny_skia::Color::TRANSPARENT);
-        let mut paint = tiny_skia::Paint::default();
-        paint.set_color_rgba8(c.r, c.g, c.b, c.a);
-        paint.anti_alias = true;
-        match stroke {
-            Some(sw) => {
-                let st = tiny_skia::Stroke {
-                    width: sw,
-                    ..Default::default()
-                };
-                sp.stroke_path(path, &paint, &st, tiny_skia::Transform::identity(), None);
-            }
-            None => {
-                sp.fill_path(
-                    path,
-                    &paint,
-                    tiny_skia::FillRule::Winding,
-                    tiny_skia::Transform::identity(),
-                    None,
-                );
-            }
-        }
+        raster(sp, path, c, stroke);
         let sw = sp.width() as usize;
         // Take the scratch out for the borrow of the canvas.
         let Some(sp) = self.scratch.take() else {
@@ -301,15 +281,66 @@ impl<'a> Painter<'a> {
     }
 }
 
+/// Draw `path` in `c` into the (cleared) pixmap, anti-aliased.
+fn raster(sp: &mut tiny_skia::Pixmap, path: &tiny_skia::Path, c: Rgba, stroke: Option<f32>) {
+    sp.fill(tiny_skia::Color::TRANSPARENT);
+    let mut paint = tiny_skia::Paint::default();
+    paint.set_color_rgba8(c.r, c.g, c.b, c.a);
+    paint.anti_alias = true;
+    match stroke {
+        Some(sw) => {
+            let st = tiny_skia::Stroke {
+                width: sw,
+                ..Default::default()
+            };
+            sp.stroke_path(path, &paint, &st, tiny_skia::Transform::identity(), None);
+        }
+        None => {
+            sp.fill_path(
+                path,
+                &paint,
+                tiny_skia::FillRule::Winding,
+                tiny_skia::Transform::identity(),
+                None,
+            );
+        }
+    }
+}
+
+/// Rasterize `path` (coordinates relative to its `w` x `h` box) once into
+/// an image of exactly that size, for shapes that are drawn every frame:
+/// the image blits without allocating ([`Painter::image`]), the path does
+/// not, so a widget keeps the image until its size or colour changes.
+pub fn render_path(
+    w: u32,
+    h: u32,
+    path: &tiny_skia::Path,
+    c: Rgba,
+    stroke: Option<f32>,
+) -> Option<crate::Image> {
+    let mut sp = tiny_skia::Pixmap::new(w, h)?;
+    raster(&mut sp, path, c, stroke);
+    crate::Image::from_premultiplied(w, h, sp.take())
+}
+
 /// Read one pixel of a premultiplied buffer as straight (unpremultiplied) RGBA.
 pub fn read_pixel(data: &[u8], width: u32, order: PixelOrder, x: u32, y: u32) -> Rgba {
     let i = (y as usize * width as usize + x as usize) * 4;
-    let p = &data[i..i + 4];
-    let (r, g, b) = match order {
-        PixelOrder::Rgba => (p[0], p[1], p[2]),
-        PixelOrder::Bgra => (p[2], p[1], p[0]),
+    let Some(&[c0, c1, c2, a]) = data
+        .get(i..i + 4)
+        .and_then(|p| <&[u8; 4]>::try_from(p).ok())
+    else {
+        return Rgba {
+            r: 0,
+            g: 0,
+            b: 0,
+            a: 0,
+        };
     };
-    let a = p[3];
+    let (r, g, b) = match order {
+        PixelOrder::Rgba => (c0, c1, c2),
+        PixelOrder::Bgra => (c2, c1, c0),
+    };
     let un = |c: u8| {
         if a == 0 {
             0

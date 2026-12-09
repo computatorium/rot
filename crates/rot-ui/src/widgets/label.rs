@@ -3,8 +3,6 @@ use rot_text::{Align, Paragraph, TextStyle, TextSystem};
 use crate::theme::{Look, Theme, Tone};
 use crate::widget::{Access, Avail, Constraint, MeasureCx, Measured, PaintCx, Role, Widget};
 
-use super::text_origin;
-
 /// Static text. Single line unless `wrap`.
 ///
 /// The reference leaf of the layout engine: it answers min-content (the
@@ -116,9 +114,10 @@ impl Label {
         let at = self.wraps_at(width);
         let p = self.paragraph(theme, look);
         let l = p.layout(ts, at, scale);
-        let m = Measured::new(l.width().ceil(), l.height().ceil());
+        let (lw, lh) = (l.width(), l.height());
+        let m = Measured::new(lw.ceil(), lh.ceil());
         match p.first_baseline() {
-            Some(b) => m.with_baseline(b),
+            Some(b) => m.with_baseline(b + (m.h - lh) / 2.0),
             None => m,
         }
     }
@@ -147,7 +146,7 @@ impl Widget for Label {
         let at = self.wraps_at(Some(cx.bounds.w()));
         let scale = cx.scale;
         let l = self.paragraph(cx.theme, &look).layout(cx.text, at, scale);
-        let (x, y) = text_origin(cx.px, 0, l, scale);
+        let (x, y) = super::baseline_origin(cx.bounds, cx.px, 0, l, scale);
         cx.painter.text(cx.text, l, x, y, c);
     }
 

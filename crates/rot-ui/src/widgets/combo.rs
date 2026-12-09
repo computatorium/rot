@@ -10,7 +10,7 @@ use crate::widget::{
     Access, BUTTON_LEFT, Cx, Event, Id, Input, Key, KeyPress, PaintCx, Role, Widget,
 };
 
-use super::{List, ListRow, TextInput, control_frame, text_origin};
+use super::{List, ListRow, TextInput, control_frame};
 
 /// Lists longer than this get a search field.
 pub const SEARCH_THRESHOLD: usize = 8;
@@ -253,7 +253,8 @@ impl Widget for ComboBox {
             cx.text.layout(&text, st, None, s)
         });
         let arrow_w = crate::geom::px(cx.theme.metrics.control_h * 0.5, s);
-        let (tx, ty) = text_origin(inner, crate::geom::px(look.pad_x, s), l, s);
+        let (tx, ty) =
+            super::baseline_origin(cx.bounds, inner, crate::geom::px(look.pad_x, s), l, s);
         let clip = cx.painter.clip();
         let mut text_clip = clip.intersect(&inner);
         text_clip.x1 = text_clip.x1.min(inner.x1 - arrow_w);

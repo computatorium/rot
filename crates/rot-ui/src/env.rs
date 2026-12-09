@@ -83,8 +83,13 @@ pub struct Env {
 impl Env {
     fn new(tokens: &Tokens) -> Env {
         // TextSystem::new counts Stat::TextSystems itself.
+        let mut text = TextSystem::new();
+        // Script fallback follows the user's language (Han unification).
+        if let Some(tag) = rot_core::locale::language_tag() {
+            text.set_locale(&tag);
+        }
         Env {
-            text: RefCell::new(TextSystem::new()),
+            text: RefCell::new(text),
             theme: RefCell::new(Theme::from_tokens(tokens)),
             epoch: Cell::new(1),
             app_style: RefCell::new(None),

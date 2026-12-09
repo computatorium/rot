@@ -168,6 +168,9 @@ pub struct State {
     /// An idle callback continues pumping (see `schedule_pump`).
     idle_pump: bool,
     exit: bool,
+    /// Timestamp of the input event the next commit answers (ms,
+    /// compositor clock), for the input-to-commit budget.
+    input_ms: Option<u32>,
 }
 
 /// Open one surface and run until [`Ui::quit`] or the compositor closes it:
@@ -269,6 +272,7 @@ pub fn run_multi(
         a11y: None,
         idle_pump: false,
         exit: false,
+        input_ms: None,
         globals,
     };
     // Output sizes are needed to place a layer surface.
@@ -287,11 +291,10 @@ pub fn run_multi(
                 };
                 match m {
                     crate::a11y::Msg::Activate => {
-                        if let Some(i) = st.main_idx() {
-                            st.wins[i].ui.take_access_dirty();
-                            if let Some(a) = &mut st.a11y {
-                                a.update(&mut st.wins[i].ui);
-                            }
+                        if let Some(i) = st.main_idx()
+                            && let Some(a) = &mut st.a11y
+                        {
+                            a.activate(&mut st.wins[i].ui);
                         }
                     }
                     crate::a11y::Msg::Action(r) => {
@@ -360,6 +363,7 @@ pub fn run_multi(
         // Flush requests made outside Wayland callbacks.
         conn.flush().context("flushing to the compositor")?;
     }
+    crate::report::summary();
     Ok(())
 }
 
@@ -450,7 +454,6 @@ impl State {
         self.draw_all(qh);
         #[cfg(feature = "accessibility")]
         if let Some(i) = self.main_idx()
-            && self.wins[i].ui.take_access_dirty()
             && let Some(a) = &mut self.a11y
         {
             a.update(&mut self.wins[i].ui);

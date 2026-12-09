@@ -566,7 +566,8 @@ impl Ui {
             }
         }
         self.pending = true;
-        self.a11y_dirty = true;
+        self.access.all = true;
+        self.order_stale = true;
         self.damage_all();
     }
 
@@ -615,6 +616,9 @@ impl Ui {
     pub fn layout(&mut self) {
         self.sync_env();
         if !self.pending {
+            if std::mem::take(&mut self.order_stale) {
+                self.rebuild_order();
+            }
             return;
         }
         let env = Rc::clone(&self.env);
@@ -622,6 +626,7 @@ impl Ui {
             // Skipped, not lost: the next layout call retries.
             return;
         };
+        let started = std::time::Instant::now();
         self.pending = false;
         let (root, size) = (self.root, self.size);
         {
@@ -643,7 +648,9 @@ impl Ui {
         };
         self.place(root, top, &metrics);
         self.place_native_surfaces();
-        self.a11y_dirty = true;
+        self.rebuild_order();
+        self.order_stale = false;
+        stats::add(Stat::LayoutUs, started.elapsed().as_micros() as u64);
     }
 
     /// Pass 4. Give node `id` (and the descendants that need it) absolute
@@ -678,6 +685,10 @@ impl Ui {
             Bounds::default()
         };
         let moved = bounds != n.bounds || clip != n.clip;
+        let parent_id = n.parent;
+        let appeared = shown && !n.access_shown;
+        let toggled = shown != n.access_shown;
+        n.access_shown = shown;
         n.bounds = bounds;
         n.px = if shown {
             snap(bounds, scale)
@@ -712,6 +723,16 @@ impl Ui {
         }
         let children = n.children.clone();
         let lost = !shown && (old != new || moved);
+        if toggled && let Some(p) = parent_id {
+            // Its parent's child list changed; a node that comes back
+            // brings its whole subtree, which the AT dropped meanwhile.
+            self.mark_access(p);
+        }
+        if appeared {
+            self.mark_access_subtree(id);
+        } else if moved {
+            self.mark_access(id);
+        }
         let quiet_below = quiet || scrolled;
         if let Some((a, b)) = damage {
             self.damage.add(a);
@@ -720,7 +741,7 @@ impl Ui {
         if lost {
             if self.focus == Some(id) {
                 self.focus = None;
-                self.a11y_dirty = true;
+                self.access.focus = true;
             }
             if self.hover == Some(id) {
                 self.hover = None;
@@ -801,7 +822,7 @@ impl Ui {
             mods: self.mods,
             rtl: self.rtl,
             repaint: false,
-            repaint_rects: Vec::new(),
+            repaint_rects: std::mem::take(&mut self.scratch_rects),
             relayout: false,
             focus_me: false,
         };

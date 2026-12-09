@@ -3,9 +3,9 @@
 //! The adapter's handlers run on its own thread; they only post messages
 //! into the calloop loop, which owns the [`Ui`]. While no assistive
 //! technology is listening the adapter stays inactive and no tree is built.
-//! When active, every change that marks the tree dirty sends a full update
-//! (trees of this slice are small; incremental updates come with large
-//! virtualized views).
+//! When one asks for the tree it gets the whole of it once; after that
+//! every update carries only the nodes whose export changed
+//! ([`Ui::take_access`]) and the focus.
 
 use accesskit::{
     Action, ActionRequest, ActivationHandler, DeactivationHandler, Node, NodeId, Rect,
@@ -13,7 +13,7 @@ use accesskit::{
 };
 use smithay_client_toolkit::reexports::calloop::channel::Sender;
 
-use crate::ui::Ui;
+use crate::ui::{AccessDelta, AccessNode, Ui};
 use crate::widget::{Role, WidgetId};
 use crate::widgets::SortDir;
 
@@ -46,14 +46,24 @@ impl DeactivationHandler for Deactivate {
 pub(crate) struct A11y {
     adapter: accesskit_unix::Adapter,
     title: String,
+    /// The whole tree went out since the AT last asked for it: only then
+    /// may updates carry just what changed.
+    synced: bool,
 }
 
-/// Window node id; widget ids are offset by one, list rows live above 2^48.
+/// Window node id; widget ids are offset by one.
 const WINDOW: NodeId = NodeId(0);
-const ROW_BASE: u64 = 1 << 48;
+/// Nodes that are not widgets (list rows, table cells) have the top bit
+/// set, then their widget's index and their number within it, so a widget's
+/// sub-nodes keep their ids from one update to the next.
+const SUB_BASE: u64 = 1 << 63;
 
 fn node_id(w: WidgetId) -> NodeId {
     NodeId(w.raw() + 1)
+}
+
+fn sub_id(owner: WidgetId, k: u32) -> NodeId {
+    NodeId(SUB_BASE | (u64::from(owner.index) << 24) | u64::from(k & 0xFF_FFFF))
 }
 
 impl A11y {
@@ -61,6 +71,7 @@ impl A11y {
         A11y {
             adapter: accesskit_unix::Adapter::new(Activate(tx.clone()), Act(tx), Deactivate),
             title: title.to_string(),
+            synced: false,
         }
     }
 
@@ -68,10 +79,23 @@ impl A11y {
         self.adapter.update_window_focus_state(focused);
     }
 
-    /// Send the current tree if an AT is listening.
-    pub fn update(&mut self, ui: &mut Ui) {
+    /// An AT asked for the tree: send all of it.
+    pub fn activate(&mut self, ui: &mut Ui) {
         let title = self.title.clone();
-        self.adapter.update_if_active(|| build(ui, &title));
+        self.synced = true;
+        self.adapter.update_if_active(|| full(ui, &title));
+    }
+
+    /// Send what changed since the last update if an AT is listening.
+    pub fn update(&mut self, ui: &mut Ui) {
+        if !ui.access_pending() {
+            return;
+        }
+        if self.synced {
+            self.adapter.update_if_active(|| delta(ui));
+        } else {
+            self.activate(ui);
+        }
     }
 
     /// Apply an action request. Returns true if the UI may have changed.
@@ -92,22 +116,64 @@ impl A11y {
 // ROT-GAP(ui-accessibility): text fields export their value only (no
 // caret/selection or text runs for the AT-SPI Text interface), list rows
 // and table rows/cells only while visible (counts and real row/column
-// indices are exported; no select/expand/sort/scroll actions on tables), no announcements (live regions); full trees are sent
-// on every change instead of incremental updates; only the main window is
-// exported (not popups, tooltips or dialogs).
-fn build(ui: &mut Ui, title: &str) -> TreeUpdate {
+// indices are exported; no select/expand/sort/scroll actions on tables), no
+// announcements (live regions); only the main window is exported (not
+// popups, tooltips or dialogs).
+
+/// The whole tree, with the window node and the tree description.
+fn full(ui: &mut Ui, title: &str) -> TreeUpdate {
     let scale = f64::from(ui.scale());
     let tree = ui.access_tree();
-    let focus = ui.focused().map_or(WINDOW, node_id);
-    let mut nodes = Vec::with_capacity(tree.len() + 1);
+    ui.reset_access();
     let mut window = Node::new(AkRole::Window);
     window.set_label(title.to_string());
     if let Some(root) = tree.first() {
         window.push_child(node_id(root.id));
     }
+    let mut nodes = Vec::with_capacity(tree.len() + 1);
     nodes.push((WINDOW, window));
-    let mut row = ROW_BASE;
     for n in &tree {
+        export(n, scale, &mut nodes);
+    }
+    TreeUpdate {
+        nodes,
+        tree: Some(TreeInfo {
+            root: WINDOW,
+            toolkit_name: Some("rot-ui".into()),
+            toolkit_version: Some(env!("CARGO_PKG_VERSION").into()),
+        }),
+        tree_id: TreeId::ROOT,
+        focus: ui.focused().map_or(WINDOW, node_id),
+    }
+}
+
+/// The nodes that changed since the last update, and the focus.
+fn delta(ui: &mut Ui) -> TreeUpdate {
+    let scale = f64::from(ui.scale());
+    let d = ui.take_access().unwrap_or(AccessDelta {
+        nodes: Vec::new(),
+        focus: ui.focused(),
+    });
+    let mut nodes = Vec::with_capacity(d.nodes.len());
+    for n in &d.nodes {
+        export(n, scale, &mut nodes);
+    }
+    TreeUpdate {
+        nodes,
+        tree: None,
+        tree_id: TreeId::ROOT,
+        focus: d.focus.map_or(WINDOW, node_id),
+    }
+}
+
+/// Append node `n` and the sub-nodes its widget describes to `nodes`.
+fn export(n: &AccessNode, scale: f64, nodes: &mut Vec<(NodeId, Node)>) {
+    let mut sub = 0u32;
+    let mut next = || {
+        sub += 1;
+        sub_id(n.id, sub)
+    };
+    {
         let a = &n.access;
         let role = match a.role {
             Role::Group => AkRole::GenericContainer,
@@ -173,8 +239,7 @@ fn build(ui: &mut Ui, title: &str) -> TreeUpdate {
             node.push_child(node_id(*c));
         }
         for (label, selected, rb) in &a.items {
-            let id = NodeId(row);
-            row += 1;
+            let id = next();
             // Toolbar, breadcrumb and status bar items are buttons with their own
             // horizontal extent; list rows span the list.
             let buttons = matches!(a.role, Role::Toolbar | Role::Navigation | Role::Status);
@@ -217,13 +282,11 @@ fn build(ui: &mut Ui, title: &str) -> TreeUpdate {
             // Header row, then the visible body rows; row and column
             // indices are the real ones so an AT sees the window onto
             // the whole table.
-            let hid = NodeId(row);
-            row += 1;
+            let hid = next();
             let mut hrow = Node::new(AkRole::Row);
             hrow.set_row_index(0);
             for h in &t.header {
-                let id = NodeId(row);
-                row += 1;
+                let id = next();
                 let mut c = Node::new(AkRole::ColumnHeader);
                 c.set_label(h.title.clone());
                 c.set_column_index(h.column);
@@ -241,8 +304,7 @@ fn build(ui: &mut Ui, title: &str) -> TreeUpdate {
             node.push_child(hid);
             nodes.push((hid, hrow));
             for r in &t.body {
-                let rid = NodeId(row);
-                row += 1;
+                let rid = next();
                 let mut rn = Node::new(AkRole::Row);
                 rn.set_row_index(r.index + 1);
                 rn.set_selected(r.selected);
@@ -254,8 +316,7 @@ fn build(ui: &mut Ui, title: &str) -> TreeUpdate {
                 }
                 rn.set_bounds(rect(&r.bounds));
                 for c in &r.cells {
-                    let cid = NodeId(row);
-                    row += 1;
+                    let cid = next();
                     let mut cn = Node::new(AkRole::Cell);
                     cn.set_label(c.text.clone());
                     cn.set_row_index(r.index + 1);
@@ -269,15 +330,5 @@ fn build(ui: &mut Ui, title: &str) -> TreeUpdate {
             }
         }
         nodes.push((node_id(n.id), node));
-    }
-    TreeUpdate {
-        nodes,
-        tree: Some(TreeInfo {
-            root: WINDOW,
-            toolkit_name: Some("rot-ui".into()),
-            toolkit_version: Some(env!("CARGO_PKG_VERSION").into()),
-        }),
-        tree_id: TreeId::ROOT,
-        focus,
     }
 }

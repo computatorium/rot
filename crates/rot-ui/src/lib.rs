@@ -49,6 +49,7 @@ mod image;
 pub mod layout;
 mod paint;
 mod popup;
+mod report;
 mod scrollbar;
 mod shortcut;
 pub mod standard;
@@ -73,7 +74,7 @@ pub use env::Env;
 pub use geom::{Bounds, PxRect};
 pub use image::{Image, ImageStore, icon, set_icon_resolver};
 pub use layout::{Align, Arrange, Direction, Justify, Layout, MAX_TRACKS, Size, Space, Track};
-pub use paint::{Painter, read_pixel};
+pub use paint::{Painter, read_pixel, render_path};
 pub use popup::{
     Adjust, IRect, KeyAction, Placement, PopupContent, PopupResult, PopupSpec, Positioner, Side,
     WidgetPopup,
@@ -94,7 +95,7 @@ pub use surfaces::{OutputEvent, OutputId, OutputInfo, SurfaceId};
 pub use textarea::{Highlighter, Mark, TextArea, TextAreaOptions};
 pub use theme::SynRole;
 pub use theme::{Edge, Look, LookOverride, Metrics, Theme, Tone};
-pub use ui::{AccessNode, Ui};
+pub use ui::{AccessDelta, AccessNode, Ui};
 pub use video::{NativeSurface, VideoSurface};
 pub use waker::{JobFailed, Message, Waker};
 pub use wayland::{
@@ -143,6 +144,8 @@ mod env_tests;
 mod gap_tests;
 #[cfg(test)]
 mod layout_tests;
+#[cfg(test)]
+mod pipeline_tests;
 #[cfg(test)]
 mod table_ui_tests;
 #[cfg(test)]

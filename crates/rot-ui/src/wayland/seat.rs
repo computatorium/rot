@@ -53,6 +53,7 @@ impl State {
     }
 
     pub(super) fn on_key(&mut self, ev: KeyEvent, repeat: bool) {
+        self.input_ms = Some(ev.time);
         let m = Mods {
             ctrl: self.mods.ctrl,
             alt: self.mods.alt,
@@ -337,7 +338,10 @@ impl PointerHandler for State {
                     }
                     ui.pointer_leave();
                 }
-                PointerEventKind::Motion { .. } if !blocked => ui.pointer_move(x, y),
+                PointerEventKind::Motion { time } if !blocked => {
+                    ui.pointer_move(x, y);
+                    self.input_ms = Some(time);
+                }
                 PointerEventKind::Press {
                     button,
                     serial,
@@ -345,6 +349,7 @@ impl PointerHandler for State {
                 } => {
                     self.serial = serial;
                     if !blocked {
+                        self.input_ms = Some(time);
                         ui.pointer_move(x, y);
                         ui.pointer_button(button, true, time);
                         self.hide_tooltip();
@@ -357,6 +362,7 @@ impl PointerHandler for State {
                 } => {
                     self.serial = serial;
                     if !blocked {
+                        self.input_ms = Some(time);
                         ui.pointer_move(x, y);
                         ui.pointer_button(button, false, time);
                     }

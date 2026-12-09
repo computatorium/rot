@@ -520,13 +520,8 @@ fn a_label_and_a_text_input_share_a_baseline_at_every_scale() {
             frame + 1,
         )
         .expect("input glyphs");
-        // Each paints its text at its own physical rounding, so at a
-        // fractional scale two baselines may differ by one pixel.
-        let tol = if scale.fract() == 0.0 { 0 } else { 1 };
-        assert!(
-            (lb - tb).abs() <= tol,
-            "scale {scale}: {lb} vs {tb}; label {lp:?} input {tp:?}"
-        );
+        // The row's baseline is snapped once, so the rows are equal.
+        assert_eq!(lb, tb, "scale {scale}: label {lp:?} input {tp:?}");
     }
 }
 

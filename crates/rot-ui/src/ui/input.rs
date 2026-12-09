@@ -46,7 +46,7 @@ impl Ui {
             self.damage_node(new);
             self.scroll_into_view(new);
         }
-        self.a11y_dirty = true;
+        self.access.focus = true;
     }
 
     /// F6: focus moves to the next (or, backwards, previous) pane of the
@@ -181,7 +181,11 @@ impl Ui {
         if !matches!(ev, Input::FocusOut | Input::PointerLeave) && self.is_disabled(id) {
             return false;
         }
-        self.call(id, |w, cx| w.input(cx, ev))
+        // Hovering cannot change what a widget tells assistive technology
+        // (only a drag, which has the pointer captured, can).
+        let hover_only = matches!(ev, Input::PointerEnter | Input::PointerLeave)
+            || (matches!(ev, Input::PointerMove { .. }) && self.capture.is_none());
+        self.call_with(id, !hover_only, |w, cx| w.input(cx, ev))
     }
 
     /// Run `f` on a widget with its context, then apply what it asked for
@@ -189,6 +193,17 @@ impl Ui {
     pub(super) fn call(
         &mut self,
         id: WidgetId,
+        f: impl FnOnce(&mut dyn Widget, &mut Cx<'_>) -> bool,
+    ) -> bool {
+        self.call_with(id, true, f)
+    }
+
+    /// [`Ui::call`]; `access`: a repaint it asks for may have changed what
+    /// the widget exports for accessibility.
+    fn call_with(
+        &mut self,
+        id: WidgetId,
+        access: bool,
         f: impl FnOnce(&mut dyn Widget, &mut Cx<'_>) -> bool,
     ) -> bool {
         let before = self.surfaces.len();
@@ -201,7 +216,7 @@ impl Ui {
         };
         let used = f(&mut **w, &mut cx);
         let (repaint, relayout, focus_me) = (cx.repaint, cx.relayout, cx.focus_me);
-        let rects = std::mem::take(&mut cx.repaint_rects);
+        let mut rects = std::mem::take(&mut cx.repaint_rects);
         drop(g);
         if self.surfaces[before..]
             .iter()
@@ -212,17 +227,17 @@ impl Ui {
         }
         if relayout {
             self.relayout(id);
-            self.a11y_dirty = true;
         }
         if repaint || relayout {
             self.damage_node(id);
-            self.a11y_dirty = true;
         }
-        if !rects.is_empty() {
-            for b in rects {
-                self.damage_bounds(id, b);
-            }
-            self.a11y_dirty = true;
+        let partial = !rects.is_empty();
+        for b in rects.drain(..) {
+            self.damage_bounds(id, b);
+        }
+        self.scratch_rects = rects;
+        if access && (repaint || relayout || partial) {
+            self.mark_access(id);
         }
         if focus_me {
             self.set_focus(Some(id));

@@ -121,11 +121,37 @@ pub(crate) fn text_origin(px: PxRect, pad_px: i32, l: &TextLayout, scale: f32) -
     ((px.x0 + pad_px) as f32, y)
 }
 
-/// Baseline (from the top, logical px) of a one-line text `l` centred
-/// vertically in a box `h` tall, rounded to a physical pixel the way
-/// painting places it: what a control reports for `Align::Baseline`.
-pub(crate) fn centred_baseline(h: f32, l: &TextLayout, scale: f32) -> f32 {
-    ((h - l.height()) / 2.0 * scale).round() / scale + l.first_baseline()
+/// Baseline (from the top, logical px) of a text `l` centred vertically in
+/// a box `h` tall: what a control reports for `Align::Baseline`. Unrounded:
+/// rounding happens once, in [`baseline_origin`].
+pub(crate) fn centred_baseline(h: f32, l: &TextLayout) -> f32 {
+    (h - l.height()) / 2.0 + l.first_baseline()
+}
+
+/// The physical pixel row of a logical baseline `y`. Every text that sits
+/// on a shared baseline snaps through here, so two widgets whose
+/// baselines agree (within a thousandth of a px, the layout's own
+/// tolerance) land on the same row at every scale.
+pub(crate) fn snap_baseline(y: f32, scale: f32) -> i32 {
+    crate::geom::px((f64::from(y) * 1000.0).round() / 1000.0, scale)
+}
+
+/// Physical top-left for text `l` centred vertically in `bounds`, starting
+/// `pad_px` from the left of `px` (its snapped box): the vertical origin
+/// places the first baseline on the row [`snap_baseline`] picks for the
+/// box's baseline, the one rule for every widget that reports a baseline.
+pub(crate) fn baseline_origin(
+    bounds: crate::geom::Bounds,
+    px: PxRect,
+    pad_px: i32,
+    l: &TextLayout,
+    scale: f32,
+) -> (f32, f32) {
+    let row = snap_baseline(bounds.y0 + centred_baseline(bounds.h(), l), scale);
+    (
+        (px.x0 + pad_px) as f32,
+        row as f32 - l.first_baseline() * scale,
+    )
 }
 
 /// [`centred_baseline`] for the text of `look` in a control `h` tall, for
@@ -134,7 +160,7 @@ pub(crate) fn control_baseline(cx: &mut crate::MeasureCx<'_>, look: &crate::Look
     let l = cx
         .text
         .layout_cached("Ag", cx.theme.text_style(look), None, cx.scale);
-    centred_baseline(h, &l, cx.scale)
+    centred_baseline(h, &l)
 }
 
 /// Bevel/border width and focus ring drawn the same way by every control.

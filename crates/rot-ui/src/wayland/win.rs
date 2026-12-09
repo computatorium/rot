@@ -184,6 +184,7 @@ impl State {
             .map_or_else(RenderConfig::default, |i| {
                 render_config(i.subpixel, i.transform, scale)
             });
+        let started = rot_base::stats::snapshot();
         win.ui.take_damage().take_into(&mut win.pending);
         if win.pending.is_empty() {
             return;
@@ -264,6 +265,14 @@ impl State {
         }
         win.frame_pending = true;
         wl.commit();
+        let full = frame
+            .rects()
+            .iter()
+            .any(|r| (r.w(), r.h()) == (w as i32, h as i32));
+        crate::report::frame(&started, full);
+        if let Some(t) = self.input_ms.take() {
+            crate::report::input_to_commit(t);
+        }
     }
 }
 

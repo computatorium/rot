@@ -1,86 +1,171 @@
-//! Painting.
+//! Painting: one pass over the flattened paint order.
+//!
+//! [`Ui::layout`] keeps `order`, the tree in paint order (a node, then its
+//! subtree, then its scroll bar) with each entry's effective disabled
+//! state and clip, so painting never walks ancestors or clones child lists.
+//! [`Ui::paint`] visits every entry once and paints it for each damage
+//! rect it meets; entries outside every rect cost one rect test. Nothing
+//! in the pass allocates (core plan I5).
 
 use super::*;
 
+/// What a [`PaintEntry`] draws.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum EntryKind {
+    /// The node's widget.
+    Node,
+    /// The scroll bar of a scroll area (drawn after its children).
+    ScrollBar,
+}
+
+/// One step of the paint order.
+#[derive(Clone, Copy)]
+pub(super) struct PaintEntry {
+    id: WidgetId,
+    kind: EntryKind,
+    /// The node's effective clip (physical).
+    clip: PxRect,
+    /// Disabled itself or through an ancestor.
+    disabled: bool,
+}
+
+/// Append node `id` and its subtree to `out` in paint order. Nodes
+/// without a box (hidden, or on a page that is not shown) are skipped with
+/// their subtree.
+fn collect(slots: &[Slot], id: WidgetId, parent_disabled: bool, out: &mut Vec<PaintEntry>) {
+    let Some(n) = slots
+        .get(id.index as usize)
+        .filter(|s| s.generation == id.generation)
+        .and_then(|s| s.node.as_ref())
+    else {
+        return;
+    };
+    if n.px.is_empty() {
+        return;
+    }
+    let disabled = parent_disabled || n.disabled;
+    out.push(PaintEntry {
+        id,
+        kind: EntryKind::Node,
+        clip: n.clip,
+        disabled,
+    });
+    for c in &n.children {
+        collect(slots, *c, disabled, out);
+    }
+    if n.layout.arrange == Arrange::Scroll {
+        out.push(PaintEntry {
+            id,
+            kind: EntryKind::ScrollBar,
+            clip: n.clip,
+            disabled,
+        });
+    }
+}
+
 impl Ui {
     // ── painting ────────────────────────────────────────────────────────
+
+    /// Rebuild the paint order from the placed tree (reusing its storage).
+    pub(super) fn rebuild_order(&mut self) {
+        let mut order = std::mem::take(&mut self.order);
+        order.clear();
+        collect(&self.slots, self.root, false, &mut order);
+        self.order = order;
+    }
 
     /// Repaint `region` (physical rects) into `painter`. Call
     /// [`Ui::take_damage`] first to know what changed.
     pub fn paint(&mut self, painter: &mut Painter<'_>, region: &[PxRect]) {
         self.layout();
+        if region.is_empty() {
+            return;
+        }
+        let started = std::time::Instant::now();
         let env = Rc::clone(&self.env);
         let Some(mut g) = Guards::take(&env) else {
             return;
         };
-        for r in region {
-            let root = self.root;
-            self.paint_node(painter, root, *r, false, &env, &mut g);
+        let order = std::mem::take(&mut self.order);
+        for e in &order {
+            match e.kind {
+                EntryKind::Node => self.paint_entry(painter, e, region, &env, &mut g),
+                EntryKind::ScrollBar => self.paint_bar(painter, e, region, &g),
+            }
         }
+        self.order = order;
+        stats::add(Stat::PaintUs, started.elapsed().as_micros() as u64);
     }
 
-    pub(super) fn paint_node(
+    /// Paint one node for every damage rect it meets.
+    fn paint_entry(
         &mut self,
         painter: &mut Painter<'_>,
-        id: WidgetId,
-        region: PxRect,
-        parent_disabled: bool,
+        e: &PaintEntry,
+        region: &[PxRect],
         env: &Env,
         g: &mut Guards<'_>,
     ) {
-        let focused = self.focus == Some(id);
-        let hovered = self.hover == Some(id);
-        let pressed = self.capture.is_some_and(|(c, _)| c == id);
-        let window_focused = self.window_focused;
-        let scale = self.scale;
-        let Some(s) = self.slots.get_mut(id.index as usize) else {
+        let pressed = self.capture.is_some_and(|(c, _)| c == e.id);
+        let (focused, hovered) = (self.focus == Some(e.id), self.hover == Some(e.id));
+        let Some(n) = self
+            .slots
+            .get_mut(e.id.index as usize)
+            .filter(|s| s.generation == e.id.generation)
+            .and_then(|s| s.node.as_mut())
+        else {
             return;
         };
-        let Some(n) = s.node.as_mut() else { return };
-        let disabled = parent_disabled || n.disabled;
-        let hovered = hovered && !disabled;
-        let clip = n.clip.intersect(&region);
-        if clip.is_empty() || !n.px.intersects(&clip) {
-            return;
-        }
-        painter.set_clip(clip);
-        let mut cx = PaintCx {
-            painter,
-            theme: &g.theme,
-            text: &mut g.text,
-            env,
-            id,
-            waiting: &mut self.waiting,
-            scale,
-            bounds: n.bounds,
-            px: n.px,
-            focused,
-            hovered,
-            pressed: pressed && !disabled,
-            window_focused,
-            rtl: self.rtl,
-            disabled,
-            look: n.look.as_ref(),
-        };
-        n.widget.paint(&mut cx);
-        let children = n.children.clone();
-        for c in children {
-            self.paint_node(painter, c, region, disabled, env, g);
-        }
-        if let Some(bar) = self.scroll_bar(id) {
-            let clip = bar.clip.intersect(&region).intersect(&bar.strip);
-            if !clip.is_empty() {
-                painter.set_clip(clip);
-                let dragging = self.sb_drag.is_some_and(|(d, _)| d == id);
-                scrollbar::paint(
-                    painter,
-                    &bar.look,
-                    crate::geom::line_px(g.theme.metrics.bevel, scale),
-                    bar.strip,
-                    scrollbar::vertical_rects(bar.strip, bar.thumb),
-                    dragging,
-                );
+        for r in region {
+            let clip = e.clip.intersect(r);
+            if clip.is_empty() || !n.px.intersects(&clip) {
+                continue;
             }
+            painter.set_clip(clip);
+            stats::count(Stat::NodePaint);
+            let mut cx = PaintCx {
+                painter,
+                theme: &g.theme,
+                text: &mut g.text,
+                env,
+                id: e.id,
+                waiting: &mut self.waiting,
+                scale: self.scale,
+                bounds: n.bounds,
+                px: n.px,
+                focused,
+                hovered: hovered && !e.disabled,
+                pressed: pressed && !e.disabled,
+                window_focused: self.window_focused,
+                rtl: self.rtl,
+                disabled: e.disabled,
+                look: n.look.as_ref(),
+            };
+            n.widget.paint(&mut cx);
+        }
+    }
+
+    /// Paint a scroll area's bar for every damage rect it meets.
+    fn paint_bar(
+        &self,
+        painter: &mut Painter<'_>,
+        e: &PaintEntry,
+        region: &[PxRect],
+        g: &Guards<'_>,
+    ) {
+        let Some(bar) = self.scroll_bar(e.id) else {
+            return;
+        };
+        let dragging = self.sb_drag.is_some_and(|(d, _)| d == e.id);
+        let line = crate::geom::line_px(g.theme.metrics.bevel, self.scale);
+        let rects = scrollbar::vertical_rects(bar.strip, bar.thumb);
+        for r in region {
+            let clip = bar.clip.intersect(r).intersect(&bar.strip);
+            if clip.is_empty() {
+                continue;
+            }
+            painter.set_clip(clip);
+            scrollbar::paint(painter, &bar.look, line, bar.strip, rects, dragging);
         }
     }
 

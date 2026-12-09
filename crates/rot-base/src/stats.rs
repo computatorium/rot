@@ -32,11 +32,15 @@ pub enum Stat {
     /// An image was resampled to a new size (one per image and size, then
     /// cached).
     ImageScale,
+    /// Microseconds spent in layout (summed).
+    LayoutUs,
+    /// Microseconds spent in paint (summed).
+    PaintUs,
 }
 
 impl Stat {
     /// Every counter, in declaration order.
-    pub const ALL: [Stat; 9] = [
+    pub const ALL: [Stat; 11] = [
         Stat::Shape,
         Stat::Measure,
         Stat::LayoutNode,
@@ -46,6 +50,8 @@ impl Stat {
         Stat::TextSystems,
         Stat::InputToCommitUs,
         Stat::ImageScale,
+        Stat::LayoutUs,
+        Stat::PaintUs,
     ];
 
     /// The counter's name as printed in reports.
@@ -60,6 +66,8 @@ impl Stat {
             Stat::TextSystems => "text_systems",
             Stat::InputToCommitUs => "input_to_commit_us",
             Stat::ImageScale => "image_scale",
+            Stat::LayoutUs => "layout_us",
+            Stat::PaintUs => "paint_us",
         }
     }
 
