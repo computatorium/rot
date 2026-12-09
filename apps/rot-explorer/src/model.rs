@@ -55,7 +55,6 @@ pub struct Item {
     pub kind: Arc<str>,
     pub mode: u32,
     pub uid: u32,
-    pub gid: u32,
     pub trashed: Option<Trashed>,
 }
 
@@ -163,7 +162,6 @@ impl Item {
             exec: !is_dir && m.permissions().mode() & 0o111 != 0,
             mode: m.permissions().mode(),
             uid: m.uid(),
-            gid: m.gid(),
             size: if is_dir { 0 } else { m.len() },
             mtime: m.mtime(),
             mime,

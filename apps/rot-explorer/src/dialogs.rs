@@ -115,24 +115,10 @@ pub const PATTERN: &str = "pattern";
 pub const MODE: &str = "mode";
 pub const RECURSIVE: &str = "recursive";
 pub const QUERY: &str = "query";
+pub const OWNER: &str = "owner";
+pub const GROUP: &str = "group";
+pub const CHOWN: u32 = 21;
 pub const CONTENT: &str = "content";
-
-pub fn batch_rename(count: usize) -> DialogSpec {
-    DialogSpec::new(
-        "Rename several",
-        DialogBody::Text(format!(
-            "Rename {count} items. Use # in the replacement for a number, and ### for 001. Leave Find empty to name every item from the replacement."
-        )),
-    )
-    .text_field(FIND, "Find", "")
-    .text_field(REPLACE_WITH, "Replace with", "")
-    .text_field(START, "Number from", "1")
-    .check_field(LOWER, "Lower case", false)
-    .check_field(UPPER, "Upper case", false)
-    .check_field(EXT, "Include the extension", false)
-    .button(DialogButton::new(CANCEL, "Cancel", ButtonRole::Cancel))
-    .button(DialogButton::new(OK, "Rename", ButtonRole::Primary))
-}
 
 pub fn pattern() -> DialogSpec {
     DialogSpec::new(
@@ -150,6 +136,18 @@ pub fn permissions(mode: &str) -> DialogSpec {
         DialogBody::Text("Set the owner, group and other access as three octal digits, for example 644 for a file or 755 for a program or folder.".into()),
     )
     .text_field(MODE, "Mode", mode)
+    .check_field(RECURSIVE, "Apply to everything inside folders", false)
+    .button(DialogButton::new(CANCEL, "Cancel", ButtonRole::Cancel))
+    .button(DialogButton::new(OK, "Change", ButtonRole::Primary))
+}
+
+pub fn chown(owner: &str, group: &str) -> DialogSpec {
+    DialogSpec::new(
+        "Change owner",
+        DialogBody::Text("Set the owner and group by name or number. Leave one empty to keep it. Changing the owner needs administrator rights, so you will be asked to authenticate.".into()),
+    )
+    .text_field(OWNER, "Owner", owner)
+    .text_field(GROUP, "Group", group)
     .check_field(RECURSIVE, "Apply to everything inside folders", false)
     .button(DialogButton::new(CANCEL, "Cancel", ButtonRole::Cancel))
     .button(DialogButton::new(OK, "Change", ButtonRole::Primary))
@@ -176,9 +174,14 @@ pub fn notice(title: &str, lines: &[String]) -> DialogSpec {
 
 pub type Values = Rc<RefCell<Vec<Id<Label>>>>;
 
-pub fn properties(title: &str, rows: Vec<(String, String)>, values: &Values) -> DialogSpec {
+pub fn properties(
+    title: &str,
+    rows: Vec<(String, String)>,
+    values: &Values,
+    can_chown: bool,
+) -> DialogSpec {
     let values = values.clone();
-    DialogSpec::new(
+    let spec = DialogSpec::new(
         title,
         DialogBody::Custom(Box::new(move |ui, body| {
             let narrow = ui.theme().metrics.dialog_narrow;
@@ -197,8 +200,13 @@ pub fn properties(title: &str, rows: Vec<(String, String)>, values: &Values) -> 
                 values.borrow_mut().push(l);
             }
         })),
-    )
-    .button(DialogButton::new(OK, "Close", ButtonRole::Primary))
+    );
+    let spec = if can_chown {
+        spec.button(DialogButton::new(CHOWN, "Change owner…", ButtonRole::Secondary))
+    } else {
+        spec
+    };
+    spec.button(DialogButton::new(OK, "Close", ButtonRole::Primary))
 }
 
 pub fn update_properties(ui: &mut Ui, id: DialogId, values: &Values, rows: Vec<(String, String)>) {

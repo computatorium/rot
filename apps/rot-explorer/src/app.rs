@@ -1,4 +1,3 @@
-use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -34,7 +33,7 @@ use crate::props;
 use crate::rename;
 use crate::search;
 use crate::views::{Entry, Views};
-use crate::watch::{self, Watcher};
+use crate::watch;
 use rot_desktop::trash::{self, TrashDir};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -67,6 +66,9 @@ pub fn parse_location(text: &str, cwd: &Path, home: &Path) -> Option<Loc> {
     };
     Some(Loc::Dir(normalize(&p)))
 }
+
+mod dnd;
+mod tabs;
 
 pub fn loc_title(loc: &Loc) -> String {
     match loc {
@@ -250,6 +252,7 @@ enum Task {
     MakeFile(PathBuf),
     Link { targets: Vec<PathBuf>, dir: PathBuf },
     Chmod { paths: Vec<PathBuf>, set: u32, clear: u32, recursive: bool },
+    Chown { paths: Vec<PathBuf>, spec: String, recursive: bool },
     Extract(Vec<PathBuf>),
     Compress { srcs: Vec<PathBuf>, archive: PathBuf },
 }
@@ -317,6 +320,7 @@ impl Task {
             Task::MakeFile(_) => "Creating file",
             Task::Link { .. } => "Linking",
             Task::Chmod { .. } => "Changing permissions",
+            Task::Chown { .. } => "Changing owner",
             Task::Extract(_) => "Extracting",
             Task::Compress { .. } => "Compressing",
         }
@@ -340,6 +344,7 @@ enum Tag {
     Batch { paths: Vec<PathBuf> },
     Pattern,
     Chmod { paths: Vec<PathBuf> },
+    Chown { paths: Vec<PathBuf> },
     Delete(Vec<PathBuf>),
     EmptyTrash,
     Quit,
@@ -348,6 +353,7 @@ enum Tag {
 }
 
 struct PropsOpen {
+    paths: Vec<PathBuf>,
     dialog: DialogId,
     token: u64,
     cancel: Arc<AtomicBool>,
@@ -422,7 +428,6 @@ pub struct Explorer {
     closed: Vec<Vec<Loc>>,
     foreign: bool,
     next_rev: u64,
-    dragging: Option<Vec<PathBuf>>,
     drop_ask: Option<(Vec<PathBuf>, PathBuf)>,
 
     paste_into: Option<PathBuf>,
@@ -447,7 +452,7 @@ pub struct Explorer {
     props: Option<PropsOpen>,
 }
 
-struct Tab {
+pub(super) struct Tab {
     body: Id<Container>,
     sep: Option<Id<Separator>>,
     slots: Vec<Option<Pane>>,
@@ -574,7 +579,7 @@ impl Explorer {
                     MenuItem::new("&Details", "view.list").radio(3, view == View::List),
                     MenuItem::new("&Icons", "view.icons").radio(3, view == View::Icons),
                     MenuItem::new("&Compact", "view.compact").radio(3, view == View::Compact),
-                    MenuItem::new("Split &View", "pane.toggle"),
+                    MenuItem::new("Split &View", "pane.toggle").checkable(false),
                     MenuItem::new("S&witch Pane", "pane.switch"),
                     MenuItem::separator(),
                     MenuItem::new("Show &hidden files", "hidden").checkable(show_hidden),
@@ -749,7 +754,6 @@ impl Explorer {
             closed: Vec::new(),
             foreign: false,
             next_rev: 0,
-            dragging: None,
             drop_ask: None,
             paste_into: None,
             apps: None,
@@ -1047,6 +1051,9 @@ impl Explorer {
     }
 
     fn sync_sidebar(&mut self, ui: &mut Ui) {
+        if self.foreign {
+            return;
+        }
         let idx = self
             .places
             .iter()
@@ -1055,6 +1062,9 @@ impl Explorer {
     }
 
     fn refresh_chrome(&mut self, ui: &mut Ui) {
+        if self.foreign {
+            return;
+        }
         self.end_location_edit(ui, false);
         let (labels, paths) = match &self.cur.loc {
             Loc::Trash => (vec!["Trash".to_string()], Vec::new()),
@@ -1077,6 +1087,8 @@ impl Explorer {
         });
         let hidden = self.cur.show_hidden;
         ui.update(self.menu, |m| m.set_checked("hidden", hidden));
+        let (at, title) = (self.tab, loc_title(&self.cur.loc));
+        ui.update(self.tabs_bar, |t| t.set_title(at, title));
     }
 
     fn edit_location(&mut self, ui: &mut Ui) {
@@ -1219,13 +1231,17 @@ impl Explorer {
         self.cur.select_after.clear();
         self.cur.restore_keys.clear();
         self.cur.restore_scroll = 0.0;
-        ui.update(self.status, |s| s.clear_message());
-        ui.update(self.search, |s| s.set_value(""));
+        if !self.foreign {
+            ui.update(self.status, |s| s.clear_message());
+            ui.update(self.search, |s| s.set_value(""));
+        }
         self.cur.rows.borrow_mut().set_filter("");
         self.refresh_chrome(ui);
         self.sync_sidebar(ui);
         self.load(ui);
-        ui.set_focus(Some(self.view_id()));
+        if !self.foreign {
+            ui.set_focus(Some(self.view_id()));
+        }
     }
 
     fn go_history(&mut self, ui: &mut Ui, pos: usize) {
@@ -1359,6 +1375,9 @@ impl Explorer {
     }
 
     fn update_status(&mut self, ui: &mut Ui) {
+        if self.foreign {
+            return;
+        }
         let text = self.count_text(ui);
         let space = self.cur.space_text.clone();
         ui.update(self.status, |s| {
@@ -1506,12 +1525,41 @@ impl Explorer {
                 | "extract"
                 | "compress"
                 | "permissions"
+                | "pane.copy"
+                | "pane.move"
         ) && !self.files_focused(ui)
         {
             return;
         }
         match cmd {
-            "quit" | "close" => self.request_quit(ui),
+            "quit" => self.request_quit(ui),
+            "close" => {
+                if self.tabs.len() > 1 {
+                    self.close_tab(ui, self.tab);
+                } else {
+                    self.request_quit(ui);
+                }
+            }
+            "tab.new" => self.open_tab(ui),
+            "tab.restore" => self.restore_tab(ui),
+            "tab.next" => self.step_tab(ui, true),
+            "tab.prev" => self.step_tab(ui, false),
+            "pane.toggle" => self.toggle_split(ui),
+            "pane.switch" => self.switch_pane(ui),
+            "pane.copy" => self.send_to_other_pane(ui, false),
+            "pane.move" => self.send_to_other_pane(ui, true),
+            "drop.copy" => self.drop_chosen(ui, false),
+            "drop.move" => self.drop_chosen(ui, true),
+            c if c.starts_with("group.") => {
+                self.cur.sort.group = Group::parse(&c[6..]);
+                self.resort(ui);
+                self.remember();
+            }
+            c if c.starts_with("col.") => {
+                if let Ok(i) = c[4..].parse::<u8>() {
+                    self.toggle_column(ui, i);
+                }
+            }
             "back" => {
                 if self.cur.hpos > 0 {
                     self.go_history(ui, self.cur.hpos - 1);
@@ -1629,7 +1677,8 @@ impl Explorer {
             }
             c if c.starts_with("sort.") => {
                 if let Ok(i) = c[5..].parse::<usize>() {
-                    self.cur.sort.column = i.min(3);
+                    let last = if self.in_trash() { 3 } else { COLUMN_TITLES.len() - 1 };
+                    self.cur.sort.column = i.min(last);
                     self.resort(ui);
                     self.remember();
                 }
@@ -2100,8 +2149,13 @@ impl Explorer {
             Some(_) => vec![("Status".to_string(), "Reading…".to_string())],
             None => props_rows(&paths, &self.db, None),
         };
-        let dialog = ui.open_dialog_tagged(dialogs::properties(&title, first, &values), Tag::Props);
+        let can_chown = !self.in_trash();
+        let dialog = ui.open_dialog_tagged(
+            dialogs::properties(&title, first, &values, can_chown),
+            Tag::Props,
+        );
         self.props = Some(PropsOpen {
+            paths: paths.clone(),
             dialog,
             token,
             cancel: cancel.clone(),
@@ -2410,21 +2464,11 @@ impl Explorer {
             self.say(ui, "Select the items to rename.");
             return;
         }
-        ui.open_dialog_tagged(dialogs::batch_rename(paths.len()), Tag::Batch { paths });
+        ui.open_dialog_tagged(crate::batch::dialog(paths.clone()), Tag::Batch { paths });
     }
 
     fn batch_renamed(&mut self, ui: &mut Ui, paths: Vec<PathBuf>, r: &DialogResult) {
-        let plan = rename::Plan {
-            find: r.text(dialogs::FIND).unwrap_or_default().to_string(),
-            replace: r.text(dialogs::REPLACE_WITH).unwrap_or_default().to_string(),
-            start: r
-                .text(dialogs::START)
-                .and_then(|t| t.trim().parse().ok())
-                .unwrap_or(1),
-            lower: r.bool(dialogs::LOWER).unwrap_or(false),
-            upper: r.bool(dialogs::UPPER).unwrap_or(false),
-            extension: r.bool(dialogs::EXT).unwrap_or(false),
-        };
+        let plan = crate::batch::plan(&r.values);
         match rename::pairs(&plan, &paths) {
             Ok(p) if p.is_empty() => self.say(ui, "No names would change."),
             Ok(p) => self.enqueue(ui, Task::Renames(rename::ordered(p))),
@@ -2465,6 +2509,39 @@ impl Explorer {
                 paths,
                 set: mode,
                 clear: 0o777,
+                recursive: r.bool(dialogs::RECURSIVE).unwrap_or(false),
+            },
+        );
+    }
+
+    fn ask_owner(&mut self, ui: &mut Ui, paths: Vec<PathBuf>) {
+        let Some(first) = paths.first() else { return };
+        let (owner, group) = std::fs::metadata(first)
+            .map(|m| {
+                (
+                    props::user_name(std::os::unix::fs::MetadataExt::uid(&m)),
+                    props::group_name(std::os::unix::fs::MetadataExt::gid(&m)),
+                )
+            })
+            .unwrap_or_default();
+        ui.open_dialog_tagged(dialogs::chown(&owner, &group), Tag::Chown { paths });
+    }
+
+    fn owner_set(&mut self, ui: &mut Ui, paths: Vec<PathBuf>, r: &DialogResult) {
+        let owner = r.text(dialogs::OWNER).unwrap_or_default().trim().to_string();
+        let group = r.text(dialogs::GROUP).unwrap_or_default().trim().to_string();
+        let Some(spec) = crate::chown::spec(&owner, &group) else {
+            self.problem(
+                ui,
+                "Owner not changed: give an owner, a group or both, without spaces or colons.",
+            );
+            return;
+        };
+        self.enqueue(
+            ui,
+            Task::Chown {
+                paths,
+                spec,
                 recursive: r.bool(dialogs::RECURSIVE).unwrap_or(false),
             },
         );
@@ -2623,7 +2700,10 @@ impl Explorer {
             cancel: cancel.clone(),
             reply: tx,
         });
-        let indefinite = matches!(task, Task::Extract(_) | Task::Compress { .. });
+        let indefinite = matches!(
+            task,
+            Task::Extract(_) | Task::Compress { .. } | Task::Chown { .. }
+        );
         self.set_progress(
             ui,
             format!("{}…", task.verb()),
@@ -2704,6 +2784,11 @@ impl Explorer {
                     clear,
                     recursive,
                 } => e.chmod(&paths, set, clear, recursive),
+                Task::Chown {
+                    paths,
+                    spec,
+                    recursive,
+                } => crate::chown::run(&paths, &spec, recursive, &stop),
                 Task::Extract(a) => archive::extract(&a, &stop),
                 Task::Compress { srcs, archive } => archive::compress(&srcs, &archive, &stop),
             };
@@ -2983,6 +3068,14 @@ impl Explorer {
             Tag::Props => {
                 if let Some(p) = self.props.take() {
                     p.cancel.store(true, Ordering::Relaxed);
+                    if result.is(dialogs::CHOWN) {
+                        self.ask_owner(ui, p.paths);
+                    }
+                }
+            }
+            Tag::Chown { paths } => {
+                if result.is(dialogs::OK) {
+                    self.owner_set(ui, paths, &result);
                 }
             }
         }
@@ -3024,6 +3117,32 @@ impl Explorer {
             }),
             Some(loc) if loc != self.cur.loc => self.go(ui, loc, true),
             _ => {}
+        }
+    }
+
+    fn complete_location(&mut self, ui: &mut Ui) {
+        let text = ui
+            .get(self.loc_edit)
+            .map(|t| t.value().to_string())
+            .unwrap_or_default();
+        let cwd = self
+            .base_dir()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| self.env.home.clone());
+        let done = crate::complete::complete(&text, &cwd, &self.env.home);
+        let end = done.text.len();
+        ui.update(self.loc_edit, |t| {
+            t.set_value(done.text);
+            t.select(end..end)
+        });
+        if !done.matches.is_empty() {
+            let shown: Vec<&str> = done.matches.iter().take(SHORT_LIST * 2).map(String::as_str).collect();
+            let more = done.matches.len().saturating_sub(shown.len());
+            let mut line = format!("Folders: {}", shown.join(", "));
+            if more > 0 {
+                line.push_str(&format!(" and {more} more"));
+            }
+            self.say(ui, line);
         }
     }
 
@@ -3110,21 +3229,19 @@ impl App for Explorer {
         };
         match msg {
             Msg::Chunk { rev, items } => {
-                if rev != self.cur.rev {
-                    return;
-                }
-                self.edit_rows(ui, |r| {
-                    r.all.extend(items);
-                    r.reindex();
+                self.on_pane(ui, rev, |e, ui| {
+                    e.edit_rows(ui, |r| {
+                        r.all.extend(items);
+                        r.reindex();
+                    });
+                    e.update_status(ui);
                 });
-                self.update_status(ui);
             }
             Msg::Listed { rev, error, space } => {
-                if rev != self.cur.rev {
-                    return;
-                }
-                self.set_space(ui, space);
-                self.listed(ui, error);
+                self.on_pane(ui, rev, |e, ui| {
+                    e.set_space(ui, space);
+                    e.listed(ui, error);
+                });
             }
             Msg::Changes {
                 rev,
@@ -3132,20 +3249,17 @@ impl App for Explorer {
                 upserts,
                 space,
             } => {
-                if rev != self.cur.rev {
-                    return;
-                }
-                self.set_space(ui, space);
-                if self.cur.loaded {
-                    self.apply_changes(ui, &removed, upserts);
-                } else {
-                    self.cur.pending.push((removed, upserts));
-                }
+                self.on_pane(ui, rev, |e, ui| {
+                    e.set_space(ui, space);
+                    if e.cur.loaded {
+                        e.apply_changes(ui, &removed, upserts);
+                    } else {
+                        e.cur.pending.push((removed, upserts));
+                    }
+                });
             }
             Msg::Relist { rev } => {
-                if rev == self.cur.rev {
-                    self.reload(ui);
-                }
+                self.on_pane(ui, rev, |e, ui| e.reload(ui));
             }
             Msg::Apps(a) => self.apps = Some(a),
             Msg::Mounts => {
@@ -3204,6 +3318,10 @@ impl App for Explorer {
     }
 
     fn key(&mut self, ui: &mut Ui, k: &KeyPress) -> bool {
+        if ui.focused() == Some(self.loc_edit.id()) && k.key == Key::Tab && k.mods == Default::default() {
+            self.complete_location(ui);
+            return true;
+        }
         if ui.focused() == Some(self.search.id()) && k.key == Key::Down {
             ui.set_focus(Some(self.view_id()));
             return true;
@@ -3212,7 +3330,39 @@ impl App for Explorer {
     }
 
     fn event(&mut self, ui: &mut Ui, e: Event) {
+        let owner = match &e {
+            Event::RowActivated(w, _)
+            | Event::RowSelected(w, _)
+            | Event::RowContext(w, ..)
+            | Event::SortRequested(w, ..)
+            | Event::HeaderContext(w, _)
+            | Event::ColumnsChanged(w)
+            | Event::CellEdited(w, ..)
+            | Event::DragStarted(w, _)
+            | Event::Dropped(w, ..) => Some(*w),
+            _ => None,
+        };
+        if let Some(w) = owner {
+            self.adopt(ui, w);
+        }
         match e {
+            Event::DragStarted(w, _) if self.is_view(w) => self.drag_started(ui),
+            Event::Dropped(w, data, info) => self.dropped(ui, w, &data, info),
+            Event::DragOver(w, at, _) => self.drag_over(ui, w, at),
+            Event::DragLeave(_) => self.drag_left(ui),
+            Event::HeaderContext(w, at) if w == self.cur.table.id() => {
+                if self.cur.mode == TableMode::Details {
+                    let menu = self.column_menu();
+                    ui.open_menu_at(at, menu, false);
+                }
+            }
+            Event::ColumnsChanged(w) if w == self.cur.table.id() => {
+                self.read_columns(ui);
+                self.sync_menus(ui);
+                self.remember();
+            }
+            Event::TabCloseRequested(w, i) if w == self.tabs_bar.id() => self.close_tab(ui, i),
+            Event::TabMoved(w, from, to) if w == self.tabs_bar.id() => self.tab_moved(from, to),
             Event::CloseRequested => self.request_quit(ui),
             Event::Cancel => {
                 if self.editing_loc {
@@ -3229,6 +3379,10 @@ impl App for Explorer {
             Event::RowSelected(w, _) if self.is_view(w) => {
                 ui.update(self.status, |s| s.clear_message());
                 self.update_status(ui);
+            }
+            Event::SelectionChanged(w, i) if w == self.tabs_bar.id() => {
+                let slot = self.tabs.get(i).map_or(0, |t| t.active);
+                self.activate(ui, i, slot);
             }
             Event::SelectionChanged(w, i) => {
                 if w == self.sidebar.id() {
