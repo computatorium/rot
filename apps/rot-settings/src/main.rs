@@ -38,10 +38,6 @@ fn main() {
     let argv = standard::argv(std::env::args_os().skip(1));
     for a in argv.text() {
         match a.as_str() {
-            "-V" | "--version" => {
-                println!("rot-settings {}", env!("CARGO_PKG_VERSION"));
-                return;
-            }
             "-h" | "--help" => {
                 println!("{USAGE}");
                 return;

@@ -75,10 +75,6 @@ fn parse_args() -> Result<Args, String> {
                 }
                 a.rows = Some(n);
             }
-            "-V" | "--version" => {
-                println!("rot-launch {}", env!("CARGO_PKG_VERSION"));
-                std::process::exit(0);
-            }
             "-h" | "--help" => {
                 println!("{USAGE}");
                 std::process::exit(0);
