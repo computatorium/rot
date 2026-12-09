@@ -7,7 +7,8 @@
 //! Passwords: AccountsService `SetPassword` needs a crypt(3) hash and
 //! administrator rights, and `passwd` through a pty is fragile (PAM
 //! prompts, locale, echo handling). The robust choice is to open
-//! `foot -e passwd` for the current user: PAM asks for the current and the
+//! `passwd` in the Default-applications terminal (`<terminal> -e passwd`)
+//! for the current user: PAM asks for the current and the
 //! new password in a terminal, and Settings never sees a secret.
 
 use rot_sys::cancel::CancelToken;
@@ -287,11 +288,12 @@ pub async fn service(conn: &Connection, waker: &Waker) -> Result<(), String> {
     Ok(())
 }
 
-/// Open `passwd` in a terminal (see the module comment).
+/// Open `passwd` in the terminal of Default applications (see the module
+/// comment).
 pub fn change_password() -> Result<(), String> {
-    let foot = rot_sys::tools::find("foot")
-        .ok_or("foot is not installed. Run this in a terminal: passwd")?;
-    crate::sys::spawn(&foot, &["-e", "passwd"])
+    use rot_desktop::launch;
+    let argv = launch::in_terminal(&launch::terminal(), &["passwd".to_string()]);
+    launch::launch(&argv, None).map_err(|e| format!("{e:#}. Run this in a terminal: passwd"))
 }
 
 #[cfg(test)]

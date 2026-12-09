@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 /// A launchable application.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Entry {
     /// Desktop file id (`org.gnome.Foo.desktop`, subdirs joined with `-`).
     pub id: String,
@@ -16,6 +16,8 @@ pub struct Entry {
     pub keywords: Vec<String>,
     /// `MimeType=`: the types the application says it opens.
     pub mime_types: Vec<String>,
+    /// `Categories=` (`TerminalEmulator` marks a terminal).
+    pub categories: Vec<String>,
     /// `Exec=` split into arguments, field codes unexpanded; see
     /// [`Entry::command`].
     pub exec: Vec<String>,
@@ -328,11 +330,26 @@ pub fn parse(
     desktops: &[String],
     exists: &dyn Fn(&str) -> bool,
 ) -> Option<Entry> {
+    parse_with(id, file, text, locales, desktops, exists, false)
+}
+
+/// [`parse`]; `menu_hidden` also accepts `NoDisplay` entries (still
+/// launchable, e.g. as a MIME handler).
+fn parse_with(
+    id: &str,
+    file: &str,
+    text: &str,
+    locales: &[String],
+    desktops: &[String],
+    exists: &dyn Fn(&str) -> bool,
+    menu_hidden: bool,
+) -> Option<Entry> {
     let mut in_main = false;
     let mut name: (Option<String>, usize) = (None, usize::MAX);
     let mut generic: (Option<String>, usize) = (None, usize::MAX);
     let mut keywords: (Vec<String>, usize) = (Vec::new(), usize::MAX);
     let mut mime_types = Vec::new();
+    let mut categories = Vec::new();
     let (mut exec, mut try_exec, mut icon, mut path) = (None, None, None, None);
     let mut kind = None;
     let (mut terminal, mut hidden) = (false, false);
@@ -378,11 +395,13 @@ pub fn parse(
             "Type" => kind = Some(v.to_string()),
             "Exec" => exec = Some(unescape(v)),
             "MimeType" => mime_types = list(v),
+            "Categories" => categories = list(v),
             "TryExec" => try_exec = Some(unescape(v)),
             "Icon" => icon = Some(unescape(v)),
             "Path" => path = Some(unescape(v)).filter(|p| !p.is_empty()),
             "Terminal" => terminal = v == "true",
-            "NoDisplay" | "Hidden" => hidden |= v == "true",
+            "Hidden" => hidden |= v == "true",
+            "NoDisplay" => hidden |= v == "true" && !menu_hidden,
             "OnlyShowIn" => only = Some(list(v)),
             "NotShowIn" => not = list(v),
             _ => {}
@@ -417,6 +436,7 @@ pub fn parse(
         generic_name: generic.0.filter(|g| !g.is_empty()),
         keywords: keywords.0,
         mime_types,
+        categories,
         exec,
         icon: icon.filter(|i| !i.is_empty()),
         file: file.to_string(),
@@ -425,10 +445,10 @@ pub fn parse(
     })
 }
 
-/// Application directories in precedence order: `$XDG_DATA_HOME`
-/// (default `~/.local/share`), then `$XDG_DATA_DIRS` (default
-/// `/usr/local/share:/usr/share`), each with `/applications`.
-pub fn app_dirs() -> Vec<PathBuf> {
+/// XDG data directories in precedence order: `$XDG_DATA_HOME` (default
+/// `~/.local/share`), then `$XDG_DATA_DIRS` (default
+/// `/usr/local/share:/usr/share`).
+pub fn data_dirs() -> Vec<PathBuf> {
     let mut v = Vec::new();
     match std::env::var_os("XDG_DATA_HOME").filter(|s| !s.is_empty()) {
         Some(d) => v.push(PathBuf::from(d)),
@@ -447,7 +467,15 @@ pub fn app_dirs() -> Vec<PathBuf> {
             .filter(|d| d.starts_with('/'))
             .map(PathBuf::from),
     );
-    v.into_iter().map(|d| d.join("applications")).collect()
+    v
+}
+
+/// Application directories: `applications/` of each [`data_dirs`] entry.
+pub fn app_dirs() -> Vec<PathBuf> {
+    data_dirs()
+        .into_iter()
+        .map(|d| d.join("applications"))
+        .collect()
 }
 
 /// All `(id, path)` pairs, earlier directories shadowing later ones by id.
@@ -481,6 +509,53 @@ pub fn find_files(dirs: &[PathBuf]) -> Vec<(String, PathBuf)> {
     out
 }
 
+/// Whether a `TryExec` program exists.
+fn installed(p: &str) -> bool {
+    if p.starts_with('/') {
+        Path::new(p).exists()
+    } else {
+        rot_sys::tools::find(p).is_some()
+    }
+}
+
+/// The entry with desktop file id `id` from the application directories,
+/// `NoDisplay` ones included (a MIME handler or terminal need not be in
+/// menus).
+pub fn load_id(id: &str) -> Option<Entry> {
+    // The id names `a-b.desktop` as `a/b.desktop` or `a-b.desktop`.
+    if id.contains('/') || !id.ends_with(".desktop") {
+        return None;
+    }
+    let path = app_dirs().into_iter().find_map(|d| {
+        let flat = d.join(id);
+        if flat.is_file() {
+            return Some(flat);
+        }
+        find_files(std::slice::from_ref(&d))
+            .into_iter()
+            .find_map(|(i, p)| (i == id).then_some(p))
+    })?;
+    let text = std::fs::read_to_string(&path).ok()?;
+    parse_with(
+        id,
+        &path.to_string_lossy(),
+        &text,
+        &locale_keys(&env_locale()),
+        &current_desktops(),
+        &installed,
+        true,
+    )
+}
+
+/// Every launchable application, by name (`load_all` over [`app_dirs`]).
+pub fn load_apps() -> Vec<Entry> {
+    load_all(
+        find_files(&app_dirs()),
+        &locale_keys(&env_locale()),
+        &current_desktops(),
+    )
+}
+
 /// Read and parse every entry, using up to 4 threads. Unreadable or hidden
 /// files are skipped. Sorted by name.
 pub fn load_all(
@@ -488,13 +563,7 @@ pub fn load_all(
     locales: &[String],
     desktops: &[String],
 ) -> Vec<Entry> {
-    let exists = |p: &str| {
-        if p.starts_with('/') {
-            Path::new(p).exists()
-        } else {
-            rot_sys::tools::find(p).is_some()
-        }
-    };
+    let exists = installed;
     let n = std::thread::available_parallelism()
         .map_or(1, |n| n.get())
         .min(4);

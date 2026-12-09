@@ -62,7 +62,7 @@ struct Shell {
     /// What a bar tooltip should become (applied when the UI settles).
     tooltip: Option<Option<String>>,
     dnd: Arc<AtomicBool>,
-    volume: Option<sys::Volume>,
+    volume: Option<rot_desktop::audio::Reader>,
     socket: Option<std::path::PathBuf>,
 }
 

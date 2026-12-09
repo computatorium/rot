@@ -235,6 +235,18 @@ fn override_precedence() {
     // Bad input is an error, not silently ignored.
     assert!(toml::from_str::<Overrides>("accent = \"red\"").is_err());
     assert!(toml::from_str::<Overrides>("colour = \"x\"").is_err());
+    let ov: Overrides = toml::from_str("icon_theme = \"Papirus\"").unwrap();
+    assert_eq!(ov.icon_theme.as_deref(), Some("Papirus"));
+    assert_eq!(
+        Extra::default()
+            .with_both_modes(&p, &ov)
+            .unwrap()
+            .icon_theme,
+        "Papirus"
+    );
+    for bad in ["\"../x\"", "\"a/b\"", "\"\"", "\"..\""] {
+        assert!(toml::from_str::<Overrides>(&format!("icon_theme = {bad}")).is_err());
+    }
     let ov = Overrides {
         size: Some(2.0),
         ..Overrides::default()

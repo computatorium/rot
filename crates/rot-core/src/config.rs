@@ -31,6 +31,10 @@ pub struct Config {
 pub struct DesktopConfig {
     /// Session started by the login manager; a catalog desktop id.
     pub session: Option<String>,
+    /// Default-applications "Terminal" role: a desktop file id
+    /// (`foot.desktop`) or a command (`foot`, `alacritty --class x`) that
+    /// takes `-e program args…`. Unset: `foot`.
+    pub terminal: Option<String>,
 }
 
 /// A located configuration problem.
@@ -167,6 +171,17 @@ pub fn from_layers(
         }])
     })?;
     let mut diags = Vec::new();
+    if let Some(t) = &cfg.desktop.terminal
+        && (t.trim().is_empty() || t.contains(['\0', '\n']))
+    {
+        diags.push(Diagnostic {
+            file: None,
+            key: "desktop.terminal".into(),
+            message:
+                "must be a desktop file id such as \"foot.desktop\" or a command such as \"foot\""
+                    .into(),
+        });
+    }
     if let Some(check) = appearance {
         for (k, m) in check(&cfg.appearance) {
             diags.push(Diagnostic {
@@ -439,6 +454,14 @@ mod tests {
         assert!(load(&["bogus = 1"]).is_err());
         let e = load(&["schema = 99"]).unwrap_err();
         assert!(e.to_string().contains("newer Rot"));
+    }
+
+    #[test]
+    fn terminal_role_is_a_non_empty_single_line() {
+        let c = load(&["[desktop]\nterminal = \"foot.desktop\""]).unwrap();
+        assert_eq!(c.desktop.terminal.as_deref(), Some("foot.desktop"));
+        assert!(load(&["[desktop]\nterminal = \" \""]).is_err());
+        assert!(load(&["[desktop]\nterminal = \"a\\nb\""]).is_err());
     }
 
     #[test]

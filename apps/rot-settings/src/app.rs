@@ -2,7 +2,6 @@
 //! Everything shown comes from [`crate::model`]; this file only turns items
 //! into widgets and widget events into writes.
 
-use std::sync::mpsc;
 use std::time::Duration;
 
 use anyhow::{Result, anyhow};
@@ -191,7 +190,7 @@ struct FormAsk {
 /// Backends started by opening their page, and the way back to them.
 #[derive(Default)]
 struct Started {
-    audio: Option<mpsc::Sender<()>>,
+    audio: Option<rot_desktop::audio::Reader>,
     /// The one D-Bus worker (network, power, Bluetooth).
     bus: Option<bus::Handle>,
     mime: bool,
@@ -1408,12 +1407,12 @@ impl Settings {
 
     /// An action of a live control finished.
     fn done(&mut self, ui: &mut Ui, op: &Op, result: Result<(), String>) {
-        // The services announce their own changes; `pactl` and `xdg-mime`
+        // The services announce their own changes; `pactl` and `mimeapps.list`
         // need a nudge.
         match op {
             Op::AudioDefault { .. } | Op::AudioVolume { .. } | Op::AudioMute { .. } => {
                 if let Some(k) = &self.started.audio {
-                    let _ = k.send(());
+                    k.refresh();
                 }
             }
             Op::MimeDefault { .. } => {
@@ -2849,7 +2848,7 @@ mod tests {
     }
 
     #[test]
-    fn mime_default_choice_runs_xdg_mime_op() {
+    fn mime_default_choice_runs_the_mime_op() {
         use crate::backends::mime::{MimeState, RoleView};
         let tmp = Tmp::new();
         let (mut ui, mut s) = live_app(&tmp, "default-applications");

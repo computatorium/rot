@@ -1,5 +1,6 @@
 //! Network: NetworkManager over the system bus, on the one D-Bus worker
-//! ([`super::bus`]), signal-driven through `abus::watch`.
+//! ([`super::bus`]), signal-driven through `abus::watch`; names, proxies
+//! and the signal rule are rot-desktop's (shared with the shell).
 //!
 //! Wi-Fi secrets go to NetworkManager in the one call that creates the
 //! connection (`AddAndActivateConnection`) and nowhere else: not logged, not
@@ -7,8 +8,11 @@
 
 use std::collections::HashMap;
 
-use rot_desktop::abus::{uncached, watch};
+use rot_desktop::abus::watch;
 use rot_desktop::backend::Reporter;
+use rot_desktop::nm::{
+    I_ACTIVE, I_AP, I_DEVICE, I_NM, I_WIRELESS, NM, NM_PATH, object as none_if_root, proxy,
+};
 use rot_sys::secret::Secret;
 use rot_ui::Waker;
 use zbus::Connection;
@@ -18,15 +22,8 @@ use crate::live::{Op, Update};
 
 type Proxy<'a> = zbus::Proxy<'a>;
 
-const NM: &str = "org.freedesktop.NetworkManager";
-const NM_PATH: &str = "/org/freedesktop/NetworkManager";
 const SETTINGS_PATH: &str = "/org/freedesktop/NetworkManager/Settings";
-const I_NM: &str = "org.freedesktop.NetworkManager";
-const I_DEVICE: &str = "org.freedesktop.NetworkManager.Device";
-const I_WIRELESS: &str = "org.freedesktop.NetworkManager.Device.Wireless";
-const I_AP: &str = "org.freedesktop.NetworkManager.AccessPoint";
 const I_IP4: &str = "org.freedesktop.NetworkManager.IP4Config";
-const I_ACTIVE: &str = "org.freedesktop.NetworkManager.Connection.Active";
 const I_SETTINGS: &str = "org.freedesktop.NetworkManager.Settings";
 const I_CONNECTION: &str = "org.freedesktop.NetworkManager.Settings.Connection";
 
@@ -260,14 +257,6 @@ pub fn build_aps(device: &str, raw: Vec<RawAp>, active: Option<&str>, known: &[S
 
 // -- reading ------------------------------------------------------------
 
-async fn proxy<'a>(conn: &Connection, path: &'a str, iface: &'a str) -> zbus::Result<Proxy<'a>> {
-    uncached(conn, NM, path, iface).await
-}
-
-fn none_if_root(p: OwnedObjectPath) -> Option<String> {
-    (p.as_str() != "/").then(|| p.to_string())
-}
-
 /// SSIDs of saved Wi-Fi connections with the connection's object path.
 async fn saved_wifi(conn: &Connection) -> zbus::Result<Vec<(String, String)>> {
     let settings = proxy(conn, SETTINGS_PATH, I_SETTINGS).await?;
@@ -394,11 +383,7 @@ pub async fn read(conn: &Connection) -> zbus::Result<NetState> {
 pub async fn service(conn: &Connection, waker: &Waker) -> Result<(), String> {
     // Everything below NetworkManager's path: device and connection state,
     // access points appearing and going.
-    let rule = zbus::MatchRule::builder()
-        .msg_type(zbus::message::Type::Signal)
-        .path_namespace(NM_PATH)
-        .map_err(|e| e.to_string())?
-        .build();
+    let rule = rot_desktop::nm::rule(false)?;
     let mut rep = Reporter::new("rot-settings", "network");
     watch(
         conn,

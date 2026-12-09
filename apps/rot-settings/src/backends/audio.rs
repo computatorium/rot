@@ -4,11 +4,9 @@
 //! Live updates come from the `pactl subscribe` supervisor shared with the
 //! shell's volume module.
 
-use std::sync::mpsc;
 use std::thread;
 
-use rot_desktop::audio::{event_kind, get_volume};
-use rot_desktop::backend::supervise_pactl;
+use rot_desktop::audio::{Reader, event_kind, get_volume};
 use rot_sys::cancel::CancelToken;
 use rot_sys::process::Cmd;
 use rot_ui::Waker;
@@ -237,38 +235,23 @@ pub fn relevant(line: &str) -> bool {
     )
 }
 
-/// Start the reader and the `pactl subscribe` supervisor. The returned
-/// sender asks for a re-read (after an action).
-pub fn spawn(waker: Waker) -> mpsc::Sender<()> {
-    let (kick, kicked) = mpsc::channel::<()>();
-    let tx = waker.clone();
-    thread::spawn(move || {
-        let mut last: Option<Result<AudioState, String>> = None;
-        loop {
-            let cur = read_state();
-            if last.as_ref() != Some(&cur) {
-                if !tx.send(Update::Audio(cur.clone())) {
-                    return;
-                }
-                last = Some(cur);
-            }
-            if kicked.recv().is_err() {
-                return;
-            }
-            // A burst of events is one read.
-            while kicked.try_recv().is_ok() {}
-        }
+/// Start the reader and the shared `pactl subscribe` follower (on a
+/// thread of its own). The returned reader re-reads on request (after an
+/// action).
+pub fn spawn(waker: Waker) -> Reader {
+    let reader = Reader::spawn("rot-settings sound", read_state, move |st| {
+        waker.send(Update::Audio(st.clone()))
     });
-    let reader = kick.clone();
+    let r = reader.clone();
     thread::spawn(move || {
-        supervise_pactl(
+        async_io::block_on(rot_desktop::audio::subscribe(
             "rot-settings",
             "sound live updates",
-            move || reader.send(()).is_ok(),
+            || r.refresh(),
             relevant,
-        );
+        ));
     });
-    kick
+    reader
 }
 
 #[cfg(test)]

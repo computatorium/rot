@@ -4,7 +4,6 @@
 mod config;
 mod fuzzy;
 mod history;
-mod launch;
 
 use std::cell::RefCell;
 use std::io::{BufRead, Write};
@@ -393,8 +392,7 @@ fn run(args: Args) -> Result<i32> {
     let Some(e) = &items[i].entry else {
         return Ok(0);
     };
-    let argv = launch::command(e, &l.terminal);
-    launch::launch(&argv, e.path.as_deref())?;
+    rot_desktop::launch::launch_entry(e, &[])?;
     if let Some(p) = &hist_path {
         let mut h = hist;
         h.bump(&e.id);

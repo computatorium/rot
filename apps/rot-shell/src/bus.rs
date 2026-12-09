@@ -13,9 +13,10 @@ use std::thread;
 
 use futures_lite::future;
 use rot_desktop::abus::supervise_bus;
+use rot_desktop::audio::Reader;
 use rot_ui::Waker;
 
-use crate::sys::{self, PROGRAM, Volume};
+use crate::sys::{self, PROGRAM};
 use crate::tray::Tx;
 use crate::{Msg, notifyd, tray};
 
@@ -38,8 +39,8 @@ async fn when(on: bool, f: impl Future<Output = Svc>) -> Svc {
 
 /// Start the worker. Returns the volume reader (to refresh after the UI
 /// changed the volume itself) when the volume module is in use.
-pub fn start(waker: Waker, uses: Uses) -> Option<Volume> {
-    let vol = uses.volume.then(|| Volume::new(waker.clone()));
+pub fn start(waker: Waker, uses: Uses) -> Option<Reader> {
+    let vol = uses.volume.then(|| sys::volume_reader(waker.clone()));
     let v = vol.clone();
     let spawned = thread::Builder::new()
         .name("rot-shell bus".into())
