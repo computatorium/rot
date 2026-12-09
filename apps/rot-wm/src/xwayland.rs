@@ -332,13 +332,29 @@ fn spawn(rot: &mut Rot) {
             XWaylandEvent::Error => {
                 warn!("XWayland exited during startup");
                 rot.c.xwayland_running = false;
-                start_failed(rot);
+                // Not from inside this source's own callback.
+                rot.c.handle.insert_idle(|rot| {
+                    forget_server(rot);
+                    start_failed(rot);
+                });
             }
         });
-    if let Err(e) = res {
-        error!(error = %e, "XWayland event source");
-        rot.c.xwayland_running = false;
-        start_failed(rot);
+    match res {
+        // Kept until the server exits: it owns XWayland's own display lock.
+        Ok(t) => rot.c.x_source = Some(t),
+        Err(e) => {
+            error!(error = %e, "XWayland event source");
+            rot.c.xwayland_running = false;
+            start_failed(rot);
+        }
+    }
+}
+
+/// Drop the event source of an exited server (and with it its display
+/// lock and sockets).
+fn forget_server(rot: &mut Rot) {
+    if let Some(t) = rot.c.x_source.take() {
+        rot.c.handle.remove(t);
     }
 }
 
@@ -439,7 +455,8 @@ impl Rot {
             }
             self.c.xwm_retired.push(old);
         }
-        self.c.x_display = None;
+        // `DISPLAY` stays: the sockets are Rot's and outlive the server.
+        forget_server(self);
         self.c.xwayland_running = false;
         self.c.x11_or.clear();
         let ids: Vec<WindowId> = self

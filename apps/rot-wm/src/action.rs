@@ -8,7 +8,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use rot_layout::{Dir, Layout, LayoutMode, Side};
+use rot_layout::{ContainerKind, Dir, Layout, LayoutMode, Orient, Side};
 use xkbcommon::xkb::{self, Keysym};
 
 /// Highest tag number accepted in actions (rot-layout supports 32 tags).
@@ -139,6 +139,12 @@ pub enum Action {
     CycleLayout,
     /// Set the primary tag's layout.
     SetLayout(LayoutName),
+    /// Tree layout: the next window opens beside (h) or below (v) the
+    /// focused one (i3 `split`).
+    Split(Orient),
+    /// Tree layout: the focused window's container becomes a split,
+    /// tabbed or stacked container (i3 `layout`).
+    Container(ContainerKind),
     ToggleFloating,
     ToggleFullscreen,
     ToggleSticky,
@@ -179,6 +185,8 @@ impl Action {
         "inc_master",
         "cycle_layout",
         "layout",
+        "split",
+        "container",
         "toggle_floating",
         "toggle_fullscreen",
         "toggle_sticky",
@@ -366,6 +374,18 @@ impl FromStr for Action {
                 )),
             }),
             "cycle_layout" => no_args(Action::CycleLayout),
+            "split" => one_arg(match arg {
+                Some("h" | "horizontal") => Ok(Action::Split(Orient::H)),
+                Some("v" | "vertical") => Ok(Action::Split(Orient::V)),
+                _ => Err("split: expected h or v".into()),
+            }),
+            "container" => one_arg(match arg {
+                Some("split_h") => Ok(Action::Container(ContainerKind::Split(Orient::H))),
+                Some("split_v") => Ok(Action::Container(ContainerKind::Split(Orient::V))),
+                Some("tabbed") => Ok(Action::Container(ContainerKind::Tabbed)),
+                Some("stacked") => Ok(Action::Container(ContainerKind::Stacked)),
+                _ => Err("container: expected split_h, split_v, tabbed or stacked".into()),
+            }),
             "layout" => one_arg(match arg {
                 Some(a) => a
                     .parse::<LayoutName>()
@@ -493,6 +513,12 @@ mod tests {
 
     #[test]
     fn actions_parse() {
+        assert_eq!("split v".parse(), Ok(Action::Split(Orient::V)));
+        assert_eq!(
+            "container tabbed".parse(),
+            Ok(Action::Container(ContainerKind::Tabbed))
+        );
+        assert!("container grid".parse::<Action>().is_err());
         assert_eq!("view_relative +1".parse(), Ok(Action::ViewRelative(1)));
         assert_eq!("view_relative -1".parse(), Ok(Action::ViewRelative(-1)));
         assert!("view_relative 0".parse::<Action>().is_err());

@@ -280,6 +280,8 @@ pub struct Core {
     pub x_display: Option<u32>,
     pub xwayland_running: bool,
     pub xwm_retired: Vec<smithay::xwayland::X11Wm>,
+    /// Event source of the running XWayland server.
+    pub x_source: Option<smithay::reexports::calloop::RegistrationToken>,
     /// Consecutive failed XWayland starts (see `xwayland.rs`).
     pub xwayland_failed: u32,
     pub xwayland_started: Option<std::time::Instant>,
@@ -805,6 +807,7 @@ impl Rot {
                 x_display: None,
                 xwayland_running: false,
                 xwm_retired: Vec::new(),
+                x_source: None,
                 xwayland_failed: 0,
                 xwayland_started: None,
                 xsockets: None,
@@ -1631,6 +1634,8 @@ impl Rot {
             Action::FocusDir(d) => Some(st.focus_dir(d)),
             Action::MoveDir(d) => Some(st.move_dir(d)),
             Action::SwapMaster => Some(st.swap_master()),
+            Action::Split(orient) => Some(st.tree_split(orient)),
+            Action::Container(kind) => Some(st.tree_set_kind(kind)),
             Action::MasterRatio(d) => o.map(|o| {
                 let r = st
                     .output(o)

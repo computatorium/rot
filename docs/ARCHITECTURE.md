@@ -630,7 +630,9 @@ Wayland and X11 windows alike. The compositor never computes layout itself.
   `[[input.keyboard_device]]`, `[input.pointer]`, `[input.cursor]`,
   `[input.gestures]`, `[[output]]` (`enable`, mode, scale, position,
   transform, `vrr`), `[[rule]]` (rot-layout `Rule`), `[bindings]` (combo → action
-  string; `"none"` unbinds), `[autostart] commands`, `[xwayland]
+  string; `"none"` unbinds; tree layouts: `split h|v` and `container
+  split_h|split_v|tabbed|stacked`, defaults Super+b/v and Super+w/s/e as
+  in i3/sway), `[autostart] commands`, `[xwayland]
   enable/scale`. Actions are one typed enum shared by bindings and IPC.
   Reload on the `reload` action or SIGHUP; an invalid file keeps the last
   good config and logs every problem with its key; outputs, keymaps and

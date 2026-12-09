@@ -418,7 +418,13 @@ fn device_added(rot: &mut Rot, dev: libc::dev_t, path: &Path) -> Result<()> {
         if egl.is_software() && !is_primary {
             return None;
         }
-        let rn = egl.try_get_render_node().ok().flatten().unwrap_or(node);
+        // Software EGL (llvmpipe) names no render node: use the device's.
+        let rn = egl
+            .try_get_render_node()
+            .ok()
+            .flatten()
+            .or_else(|| node.node_with_type(NodeType::Render).and_then(Result::ok))
+            .unwrap_or(node);
         u.gpus.as_mut().add_node(rn, gbm.clone()).ok()?;
         Some(rn)
     })();
