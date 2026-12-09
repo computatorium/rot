@@ -297,6 +297,10 @@ pub trait TableModel: 'static {
         None
     }
 
+    fn group(&self, _row: usize) -> Option<Cow<'_, str>> {
+        None
+    }
+
     fn icon(&self, _row: usize) -> Option<Cow<'_, str>> {
         None
     }
@@ -405,16 +409,33 @@ impl Column {
     }
 }
 
-fn spans(columns: &[Column], mut x: f32) -> impl Iterator<Item = (usize, &Column, f32, f32)> + '_ {
-    columns
+fn spans<'a>(
+    columns: &'a [Column],
+    order: &'a [usize],
+    mut x: f32,
+) -> impl Iterator<Item = (usize, &'a Column, f32, f32)> + 'a {
+    order
         .iter()
-        .enumerate()
+        .filter_map(|i| columns.get(*i).map(|c| (*i, c)))
         .filter(|(_, c)| c.visible)
         .map(move |(i, c)| {
             let x0 = x;
             x += c.width;
             (i, c, x0, x)
         })
+}
+
+#[derive(Clone, Copy)]
+enum Slot {
+    Head(usize),
+    Row(usize),
+}
+
+struct RowPress {
+    row: usize,
+    at: Point,
+    count: u8,
+    picked: bool,
 }
 
 fn aligned_x(rect: PxRect, pad: i32, width_px: i32, align: Align) -> i32 {
@@ -520,11 +541,24 @@ enum Grab {
         start_x: f32,
         start_w: f32,
     },
+    Move {
+        col: usize,
+        at: f32,
+    },
 }
 
 pub struct Table<M: TableModel> {
     model: M,
     columns: Vec<Column>,
+    order: Vec<usize>,
+    grouped: bool,
+    heads: Vec<(usize, String)>,
+    head_disp: Vec<usize>,
+    reorderable: bool,
+    drag_source: bool,
+    press: Option<RowPress>,
+    head_press_x: f32,
+    drop_key: Option<u64>,
     sel: Selection,
     multi: bool,
     single_click: bool,
@@ -569,7 +603,16 @@ impl<M: TableModel> Table<M> {
     pub fn new(columns: Vec<Column>, model: M) -> Table<M> {
         Table {
             model,
+            order: (0..columns.len()).collect(),
             columns,
+            grouped: false,
+            heads: Vec::new(),
+            head_disp: Vec::new(),
+            reorderable: false,
+            drag_source: false,
+            press: None,
+            head_press_x: 0.0,
+            drop_key: None,
             sel: Selection::new(),
             multi: false,
             single_click: false,
@@ -621,6 +664,116 @@ impl<M: TableModel> Table<M> {
         self
     }
 
+    pub fn reorderable(mut self, yes: bool) -> Table<M> {
+        self.reorderable = yes;
+        self
+    }
+
+    pub fn drag_source(mut self, yes: bool) -> Table<M> {
+        self.drag_source = yes;
+        self
+    }
+
+    pub fn set_grouped(&mut self, on: bool) -> bool {
+        let changed = self.grouped != on;
+        self.grouped = on;
+        self.rebuild_heads();
+        changed
+    }
+
+    pub fn set_drop_key(&mut self, key: Option<u64>) -> bool {
+        std::mem::replace(&mut self.drop_key, key) != key
+    }
+
+    pub fn key_at(&self, x: f32, y: f32) -> Option<u64> {
+        self.row_at(x, y).map(|r| self.model.key(r))
+    }
+
+    pub fn column_order(&self) -> &[usize] {
+        &self.order
+    }
+
+    pub fn set_column_order(&mut self, wanted: &[usize]) -> bool {
+        let n = self.columns.len();
+        let mut order: Vec<usize> = Vec::with_capacity(n);
+        for c in wanted {
+            if *c < n && !order.contains(c) {
+                order.push(*c);
+            }
+        }
+        for c in 0..n {
+            if !order.contains(&c) {
+                order.push(c);
+            }
+        }
+        std::mem::replace(&mut self.order, order) != self.order
+    }
+
+    fn move_column(&mut self, col: usize, x: f32) -> bool {
+        let target = self
+            .col_spans()
+            .find(|(i, _, a, b)| *i != col && x < (a + b) / 2.0)
+            .map(|(i, ..)| i);
+        let Some(from) = self.order.iter().position(|c| *c == col) else {
+            return false;
+        };
+        let before = self.order.clone();
+        self.order.remove(from);
+        let at = match target {
+            Some(t) => self.order.iter().position(|c| *c == t).unwrap_or(self.order.len()),
+            None => self
+                .order
+                .iter()
+                .rposition(|c| self.columns.get(*c).is_some_and(|c| c.visible))
+                .map_or(self.order.len(), |p| p + 1),
+        };
+        self.order.insert(at, col);
+        before != self.order
+    }
+
+    fn drop_x(&self, col: usize, x: f32) -> f32 {
+        let mut end = self.geo.body.x0 - self.offset_x;
+        for (i, _, a, b) in self.col_spans() {
+            end = b;
+            if i != col && x < (a + b) / 2.0 {
+                return a;
+            }
+        }
+        end
+    }
+
+    fn rebuild_heads(&mut self) {
+        self.heads.clear();
+        self.head_disp.clear();
+        if !self.grouped {
+            return;
+        }
+        let mut last: Option<String> = None;
+        for r in 0..self.model.len() {
+            let g = self.model.group(r).map(Cow::into_owned);
+            if g.is_some() && g != last {
+                self.head_disp.push(r + self.heads.len());
+                self.heads.push((r, g.clone().unwrap_or_default()));
+            }
+            last = g;
+        }
+    }
+
+    fn dlen(&self) -> usize {
+        self.model.len() + self.heads.len()
+    }
+
+    fn disp_of(&self, row: usize) -> usize {
+        row + self.heads.partition_point(|h| h.0 <= row)
+    }
+
+    fn slot(&self, d: usize) -> Slot {
+        match self.head_disp.binary_search(&d) {
+            Ok(k) => Slot::Head(k),
+            Err(k) => Slot::Row(d - k),
+        }
+    }
+
     pub fn single_click(mut self, yes: bool) -> Table<M> {
         self.single_click = yes;
         self
@@ -660,6 +813,7 @@ impl<M: TableModel> Table<M> {
     }
 
     fn reconcile(&mut self, fallback: Option<u64>) -> bool {
+        self.rebuild_heads();
         let before = self.sel.len();
         let model = &self.model;
         self.sel.retain(|k| model.row_of_key(k).is_some());
@@ -690,11 +844,17 @@ impl<M: TableModel> Table<M> {
 
     pub fn rows_changed(&self, range: Range<usize>) -> Option<Bounds> {
         let vis = self.window();
-        let (a, b) = (range.start.max(vis.start), range.end.min(vis.end));
+        if range.is_empty() {
+            return None;
+        }
+        let (a, b) = (
+            self.disp_of(range.start).max(vis.start),
+            (self.disp_of(range.end - 1) + 1).min(vis.end),
+        );
         if a >= b {
             return None;
         }
-        let (r0, r1) = (self.row_bounds(a)?, self.row_bounds(b - 1)?);
+        let (r0, r1) = (self.disp_bounds(a)?, self.disp_bounds(b - 1)?);
         Some(Bounds::new(r0.x0, r0.y0, r0.x1, r1.y1))
     }
 
@@ -805,7 +965,15 @@ impl<M: TableModel> Table<M> {
     }
 
     pub fn visible_window(&self) -> Range<usize> {
-        self.window()
+        let w = self.window();
+        let rows = |d: usize| match self.slot(d) {
+            Slot::Row(r) => r,
+            Slot::Head(k) => self.heads.get(k).map_or(0, |h| h.0),
+        };
+        if w.is_empty() {
+            return 0..0;
+        }
+        rows(w.start)..(rows(w.end - 1) + 1).min(self.model.len())
     }
 
     fn content_w(&self) -> f32 {
@@ -817,7 +985,7 @@ impl<M: TableModel> Table<M> {
     }
 
     fn content_h(&self) -> f64 {
-        self.model.len() as f64 * f64::from(self.row_h)
+        self.dlen() as f64 * f64::from(self.row_h)
     }
 
     fn view_h(&self) -> f32 {
@@ -825,7 +993,7 @@ impl<M: TableModel> Table<M> {
     }
 
     fn max_y(&self) -> f64 {
-        max_row_offset(self.model.len(), self.row_h, self.view_h())
+        max_row_offset(self.dlen(), self.row_h, self.view_h())
     }
 
     fn max_x(&self) -> f32 {
@@ -933,7 +1101,7 @@ impl<M: TableModel> Table<M> {
     }
 
     fn window(&self) -> Range<usize> {
-        visible_rows(self.offset_y, self.view_h(), self.row_h, self.model.len())
+        visible_rows(self.offset_y, self.view_h(), self.row_h, self.dlen())
     }
 
     fn row_edge(&self, row: usize) -> f32 {
@@ -943,6 +1111,10 @@ impl<M: TableModel> Table<M> {
     }
 
     fn row_bounds(&self, row: usize) -> Option<Bounds> {
+        self.disp_bounds(self.disp_of(row))
+    }
+
+    fn disp_bounds(&self, row: usize) -> Option<Bounds> {
         let w = self.window();
         if row < w.start || row >= w.end {
             return None;
@@ -958,7 +1130,13 @@ impl<M: TableModel> Table<M> {
             return None;
         }
         let r = ((f64::from(y - b.y0) + self.offset_y) / f64::from(self.row_h)).floor();
-        (r >= 0.0 && (r as usize) < self.model.len()).then_some(r as usize)
+        if r < 0.0 || (r as usize) >= self.dlen() {
+            return None;
+        }
+        match self.slot(r as usize) {
+            Slot::Row(row) => Some(row),
+            Slot::Head(_) => None,
+        }
     }
 
     fn ensure_visible(&mut self, row: usize) -> bool {
@@ -967,16 +1145,16 @@ impl<M: TableModel> Table<M> {
         }
         let y = offset_for_row(
             self.offset_y,
-            row,
+            self.disp_of(row),
             self.row_h,
             self.view_h(),
-            self.model.len(),
+            self.dlen(),
         );
         std::mem::replace(&mut self.offset_y, y) != y
     }
 
     fn col_spans(&self) -> impl Iterator<Item = (usize, &Column, f32, f32)> + '_ {
-        spans(&self.columns, self.geo.body.x0 - self.offset_x)
+        spans(&self.columns, &self.order, self.geo.body.x0 - self.offset_x)
     }
 
     fn col_at(&self, x: f32) -> Option<usize> {
@@ -1011,7 +1189,10 @@ impl<M: TableModel> Table<M> {
     }
 
     fn first_visible_col(&self) -> Option<usize> {
-        self.columns.iter().position(|c| c.visible)
+        self.order
+            .iter()
+            .copied()
+            .find(|i| self.columns.get(*i).is_some_and(|c| c.visible))
     }
 
     fn indent(&self) -> f32 {
@@ -1279,7 +1460,8 @@ impl<M: TableModel> Table<M> {
 
     fn cell_bounds(&self, row: usize, col: usize) -> Option<Bounds> {
         let (_, _, x0, x1) = self.col_spans().find(|(c, ..)| *c == col)?;
-        let (top, bot) = (self.row_edge(row), self.row_edge(row + 1));
+        let d = self.disp_of(row);
+        let (top, bot) = (self.row_edge(d), self.row_edge(d + 1));
         Some(Bounds::new(
             x0.max(self.geo.body.x0),
             top.max(self.geo.body.y0),
@@ -1600,14 +1782,35 @@ impl<M: TableModel> Widget for Table<M> {
         let ring = cx.focused && cx.window_focused;
         let cursor = self.cursor_row();
         let step = self.indent();
-        for i in win {
-            let (top, bot) = (self.row_edge(i), self.row_edge(i + 1));
+        let gst = cx.theme.text_style(&hlook);
+        for d in win {
+            let (top, bot) = (self.row_edge(d), self.row_edge(d + 1));
             let rp = snap(Bounds::new(self.geo.body.x0, top, self.geo.body.x1, bot), s);
             let vis = rp.intersect(&body_px);
             if vis.is_empty() {
                 continue;
             }
             cx.painter.set_clip(vis);
+            let i = match self.slot(d) {
+                Slot::Row(r) => r,
+                Slot::Head(k) => {
+                    if let Some(bg) = hlook.bg {
+                        cx.painter.fill(rp, bg);
+                    }
+                    let label = self.heads.get(k).map_or("", |h| h.1.as_str());
+                    let ly = cx.text.layout_elided(
+                        label,
+                        gst,
+                        self.geo.body.w() - 2.0 * hlook.pad_x,
+                        s,
+                        rot_text::Elide::End,
+                    );
+                    let (_, y) = text_origin(within(rp, s), rp, 0, &ly, s);
+                    cx.painter
+                        .text(cx.text, &ly, (rp.x0 + px(hlook.pad_x, s)) as f32, y, hlook.fg);
+                    continue;
+                }
+            };
             let selected = self.sel.contains(self.model.key(i));
             let (bg, fg, muted) = if selected {
                 (
@@ -1625,7 +1828,7 @@ impl<M: TableModel> Widget for Table<M> {
             if let Some(bg) = bg {
                 cx.painter.fill(rp, bg);
             }
-            for (ci, col, x0, x1) in spans(&self.columns, body_x0 - self.offset_x) {
+            for (ci, col, x0, x1) in spans(&self.columns, &self.order, body_x0 - self.offset_x) {
                 let cb = snap(Bounds::new(x0, top, x1, bot), s);
                 let cell_px = PxRect::new(cb.x0, rp.y0, cb.x1, rp.y1);
                 let cell_clip = vis.intersect(&cell_px);
@@ -1684,6 +1887,9 @@ impl<M: TableModel> Widget for Table<M> {
                 cx.painter.text(cx.text, &layout, x as f32, y, c);
             }
             cx.painter.set_clip(vis);
+            if self.drop_key == Some(self.model.key(i)) {
+                cx.painter.frame(rp, bw * 2, look.focus);
+            }
             if ring && cursor == Some(i) {
                 cx.painter
                     .frame(rp, cx.line(cx.theme.metrics.border), look.focus);
@@ -1701,7 +1907,7 @@ impl<M: TableModel> Widget for Table<M> {
             let max_x = snap(self.geo.body, s).x1;
             let tri = tri_px(self.row_h, s);
             let hpad = px(hlook.pad_x, s);
-            for (ci, col, x0, x1) in spans(&self.columns, body_x0 - self.offset_x) {
+            for (ci, col, x0, x1) in spans(&self.columns, &self.order, body_x0 - self.offset_x) {
                 let cb = snap(
                     Bounds::new(x0, self.geo.header.y0, x1, self.geo.header.y1),
                     s,
@@ -1750,6 +1956,18 @@ impl<M: TableModel> Widget for Table<M> {
                     );
                 }
             }
+        }
+        if let Some(Grab::Move { col, at }) = self.grab
+            && !hvis.is_empty()
+        {
+            let x = self.drop_x(col, at);
+            let w = bw * 2;
+            let px_x = snap(Bounds::new(x, self.geo.header.y0, x, self.geo.header.y1), s).x0;
+            cx.painter.set_clip(hvis);
+            cx.painter.fill(
+                PxRect::new(px_x - w / 2, head_px.y0, px_x - w / 2 + w, head_px.y1),
+                look.focus,
+            );
         }
         cx.painter.set_clip(clip);
         self.paint_edit(cx);
@@ -1856,7 +2074,32 @@ impl<M: TableModel> Widget for Table<M> {
                 moved
             }
             Input::PointerMove { x, y } => {
+                let slop = cx.theme.metrics.md;
+                if self.reorderable
+                    && self.grab.is_none()
+                    && let Some(c) = self.press_head
+                    && (*x - self.head_press_x).abs() > slop
+                {
+                    self.press_head = None;
+                    self.grab = Some(Grab::Move { col: c, at: *x });
+                    cx.repaint_rect(self.geo.header);
+                    return true;
+                }
+                if self.grab.is_none()
+                    && let Some(p) = &self.press
+                    && ((*x - p.at.x).abs() > slop || (*y - p.at.y).abs() > slop)
+                {
+                    let key = self.model.key(p.row);
+                    self.press = None;
+                    cx.emit(Event::DragStarted(cx.id, Some(key)));
+                    return true;
+                }
                 match self.grab {
+                    Some(Grab::Move { col, .. }) => {
+                        self.grab = Some(Grab::Move { col, at: *x });
+                        cx.repaint_rect(self.geo.header);
+                        return true;
+                    }
                     Some(Grab::Resize {
                         col,
                         start_x,
@@ -1943,9 +2186,12 @@ impl<M: TableModel> Widget for Table<M> {
                         });
                         return true;
                     }
-                    self.press_head = self
-                        .col_at(*x)
-                        .filter(|c| self.columns.get(*c).is_some_and(|c| c.sortable));
+                    self.head_press_x = *x;
+                    self.press_head = self.col_at(*x).filter(|c| {
+                        self.columns
+                            .get(*c)
+                            .is_some_and(|c| c.sortable || self.reorderable)
+                    });
                     cx.repaint_rect(self.geo.header);
                     return true;
                 }
@@ -1980,6 +2226,21 @@ impl<M: TableModel> Widget for Table<M> {
                         return true;
                     }
                 }
+                if self.drag_source {
+                    let key = self.model.key(row);
+                    let plain = !cx.mods.ctrl && !cx.mods.shift;
+                    let picked = !(plain && self.sel.contains(key));
+                    if picked {
+                        self.click(cx, row, *count);
+                    }
+                    self.press = Some(RowPress {
+                        row,
+                        at: Point::new(*x, *y),
+                        count: *count,
+                        picked,
+                    });
+                    return true;
+                }
                 self.click(cx, row, *count);
                 true
             }
@@ -1989,7 +2250,19 @@ impl<M: TableModel> Widget for Table<M> {
                 y,
                 ..
             } => {
+                if let Some(p) = self.press.take()
+                    && !p.picked
+                {
+                    self.click(cx, p.row, p.count);
+                }
                 match self.grab.take() {
+                    Some(Grab::Move { col, at }) => {
+                        if self.move_column(col, at) {
+                            cx.emit(Event::ColumnsChanged(cx.id));
+                        }
+                        cx.repaint();
+                        return true;
+                    }
                     Some(Grab::Resize { .. }) => {
                         cx.emit(Event::ColumnsChanged(cx.id));
                         cx.repaint();
@@ -2003,7 +2276,10 @@ impl<M: TableModel> Widget for Table<M> {
                 }
                 if let Some(c) = self.press_head.take() {
                     cx.repaint_rect(self.geo.header);
-                    if self.in_header(*y) && self.col_at(*x) == Some(c) {
+                    if self.in_header(*y)
+                        && self.col_at(*x) == Some(c)
+                        && self.columns.get(c).is_some_and(|c| c.sortable)
+                    {
                         let (col, dir) = next_sort(self.sort, c);
                         self.sort = Some((col, dir));
                         cx.emit(Event::SortRequested(cx.id, col, dir));
@@ -2052,8 +2328,12 @@ impl<M: TableModel> Widget for Table<M> {
         let tree = self.model.is_tree();
         let body = if self.row_h > 0.0 {
             self.window()
-                .map(|i| {
-                    let (top, bot) = (self.row_edge(i), self.row_edge(i + 1));
+                .filter_map(|d| match self.slot(d) {
+                    Slot::Row(i) => Some((d, i)),
+                    Slot::Head(_) => None,
+                })
+                .map(|(d, i)| {
+                    let (top, bot) = (self.row_edge(d), self.row_edge(d + 1));
                     RowAccess {
                         index: i,
                         selected: self.sel.contains(self.model.key(i)),

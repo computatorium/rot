@@ -135,6 +135,7 @@ pub struct State {
     idle_logged: bool,
 
     drag: Option<data::Drag>,
+    drag_out: Option<data::DragOut>,
     watch: Option<(Watcher, ThemeWatch)>,
     config_tx: sctk::reexports::calloop::channel::Sender<rot_core::config::LayerTexts>,
     #[cfg(feature = "accessibility")]
@@ -265,6 +266,7 @@ where
         inhibitors: Vec::new(),
         idle_logged: false,
         drag: None,
+        drag_out: None,
         watch,
         config_tx,
         #[cfg(feature = "accessibility")]

@@ -20,8 +20,9 @@ use crate::theme::{Look, LookOverride, Metrics, Theme};
 use crate::video::VideoPlace;
 use crate::widget::{
     Access, BUTTON_LEFT, Change, Chrome, Container, CursorShape, Cx, Event, Id, ImeState, Input,
-    Key, KeyPress, PaintCx, Request, SurfaceRequest, Widget, WidgetId,
+    Key, KeyPress, PaintCx, Point, Request, SurfaceRequest, Widget, WidgetId,
 };
+use crate::widget::{DragAction, DragActions, DragIcon, DropInfo};
 
 mod access;
 pub(crate) mod frame;
@@ -60,6 +61,14 @@ struct Bar {
     look: Look,
     viewport: f32,
     max_offset: f32,
+}
+
+#[derive(Clone, Debug)]
+pub struct DropTarget {
+    pub id: WidgetId,
+    pub mime: String,
+    pub actions: DragActions,
+    pub preferred: DragAction,
 }
 
 #[derive(Clone, Debug)]
@@ -118,6 +127,7 @@ pub struct Ui {
     app_menu: Option<crate::widgets::Menu>,
 
     sb_drag: Option<(WidgetId, i32)>,
+    drop_hover: Option<WidgetId>,
     damage: Damage,
 
     pending: bool,
@@ -184,6 +194,7 @@ impl Ui {
             dialog_tags: Vec::new(),
             app_menu: None,
             sb_drag: None,
+            drop_hover: None,
             damage: Damage::default(),
             pending: true,
             quit: false,
@@ -398,12 +409,18 @@ impl Ui {
         }
     }
 
-    pub fn drop_target(
+    pub fn accept_drop_actions(
         &mut self,
-        x: f32,
-        y: f32,
-        offered: &[String],
-    ) -> Option<(WidgetId, String)> {
+        id: impl Into<WidgetId>,
+        actions: DragActions,
+        preferred: DragAction,
+    ) {
+        if let Some(n) = self.node_mut(id.into()) {
+            n.drop_actions = (actions, preferred);
+        }
+    }
+
+    pub fn drop_target(&mut self, x: f32, y: f32, offered: &[String]) -> Option<DropTarget> {
         self.layout();
         let mut at = self.hit(x, y);
         while let Some(id) = at {
@@ -411,16 +428,61 @@ impl Ui {
             if !self.is_disabled(id)
                 && let Some(m) = n.drops.iter().find(|m| offered.contains(m))
             {
-                return Some((id, m.clone()));
+                return Some(DropTarget {
+                    id,
+                    mime: m.clone(),
+                    actions: n.drop_actions.0,
+                    preferred: n.drop_actions.1,
+                });
             }
             at = n.parent;
         }
         None
     }
 
-    pub fn dropped(&mut self, target: WidgetId, data: crate::ClipData) {
+    pub fn drag_hover(&mut self, over: Option<(WidgetId, Point, DragAction)>) {
+        let now = over.map(|o| o.0);
+        if self.drop_hover != now {
+            if let Some(old) = self.drop_hover {
+                self.events.push_back(Event::DragLeave(old));
+                self.damage_node(old);
+            }
+            self.drop_hover = now;
+            if let Some(id) = now {
+                self.damage_node(id);
+            }
+        }
+        if let Some((id, at, action)) = over {
+            self.events.push_back(Event::DragOver(id, at, action));
+        }
+    }
+
+    pub fn dropped(&mut self, target: WidgetId, data: crate::ClipData, info: DropInfo) {
+        self.drag_hover(None);
         if self.node(target).is_some() {
-            self.events.push_back(Event::Dropped(target, data));
+            self.events.push_back(Event::Dropped(target, data, info));
+        }
+    }
+
+    pub fn start_drag(
+        &mut self,
+        source: impl Into<WidgetId>,
+        data: crate::ClipData,
+        actions: DragActions,
+        icon: DragIcon,
+    ) {
+        self.capture = None;
+        self.requests.push(Request::StartDrag {
+            source: source.into(),
+            data,
+            actions,
+            icon,
+        });
+    }
+
+    pub fn drag_ended(&mut self, source: WidgetId, action: Option<DragAction>) {
+        if self.node(source).is_some() {
+            self.events.push_back(Event::DragEnded(source, action));
         }
     }
 

@@ -34,6 +34,9 @@ pub struct IconGrid<M: TableModel> {
     bar: Option<(PxRect, Thumb)>,
     bar_grab: Option<i32>,
     typed: String,
+    drag_source: bool,
+    press: Option<(usize, Point, u8, bool)>,
+    drop_key: Option<u64>,
 }
 
 impl<M: TableModel> IconGrid<M> {
@@ -53,7 +56,23 @@ impl<M: TableModel> IconGrid<M> {
             bar: None,
             bar_grab: None,
             typed: String::new(),
+            drag_source: false,
+            press: None,
+            drop_key: None,
         }
+    }
+
+    pub fn drag_source(mut self, yes: bool) -> IconGrid<M> {
+        self.drag_source = yes;
+        self
+    }
+
+    pub fn set_drop_key(&mut self, key: Option<u64>) -> bool {
+        std::mem::replace(&mut self.drop_key, key) != key
+    }
+
+    pub fn key_at(&self, x: f32, y: f32) -> Option<u64> {
+        self.at(x, y).map(|i| self.model.key(i))
     }
 
     pub fn multi(mut self, m: bool) -> IconGrid<M> {
@@ -377,6 +396,10 @@ impl<M: TableModel> Widget for IconGrid<M> {
             let x = crate::geom::px((b.x0 + pad) * s, 1.0) as f32;
             cx.painter
                 .text(cx.text, &l, x, crate::geom::px(ty * s, 1.0) as f32, fg);
+            if self.drop_key == Some(self.model.key(i)) {
+                cx.painter.set_clip(view_px);
+                cx.painter.frame(snap(b, s), cx.line(m.border) * 2, look.focus);
+            }
             if focused && cursor == Some(i) {
                 cx.painter.set_clip(view_px);
                 let fw = cx.line(m.border);
@@ -438,6 +461,14 @@ impl<M: TableModel> Widget for IconGrid<M> {
                 true
             }
             Input::PointerMove { x, y } => {
+                let slop = cx.theme.metrics.md;
+                if let Some((i, at, ..)) = self.press
+                    && ((*x - at.x).abs() > slop || (*y - at.y).abs() > slop)
+                {
+                    self.press = None;
+                    cx.emit(Event::DragStarted(cx.id, Some(self.model.key(i))));
+                    return true;
+                }
                 if let Some(grab) = self.bar_grab
                     && let Some((strip, t)) = self.bar
                 {
@@ -497,9 +528,18 @@ impl<M: TableModel> Widget for IconGrid<M> {
                 let (ctrl, shift) = (cx.mods.ctrl, cx.mods.shift);
                 match (self.at(*x, *y), *button) {
                     (Some(i), BUTTON_LEFT) => {
-                        self.pick(cx, i, ctrl, shift, false);
-                        if *count == 2 {
-                            cx.emit(Event::RowActivated(cx.id, self.model.key(i)));
+                        let deferred = self.drag_source
+                            && !ctrl
+                            && !shift
+                            && self.sel.contains(self.model.key(i));
+                        if self.drag_source {
+                            self.press = Some((i, Point::new(*x, *y), *count, deferred));
+                        }
+                        if !deferred {
+                            self.pick(cx, i, ctrl, shift, false);
+                            if *count == 2 {
+                                cx.emit(Event::RowActivated(cx.id, self.model.key(i)));
+                            }
                         }
                     }
                     (Some(i), BUTTON_RIGHT) => {
@@ -532,6 +572,12 @@ impl<M: TableModel> Widget for IconGrid<M> {
                 true
             }
             Input::Release { .. } => {
+                if let Some((i, _, count, true)) = self.press.take() {
+                    self.pick(cx, i, false, false, false);
+                    if count == 2 {
+                        cx.emit(Event::RowActivated(cx.id, self.model.key(i)));
+                    }
+                }
                 self.bar_grab = None;
                 if self.band.take().is_some() {
                     cx.emit(Event::RowSelected(cx.id, self.sel.cursor()));

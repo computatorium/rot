@@ -59,7 +59,7 @@ pub use textarea::{Case, Highlighter, Mark, SortOpts, TextArea, TextAreaOptions}
 pub use theme::SynRole;
 pub use theme::{Edge, Look, LookOverride, Metrics, Theme, Tone};
 pub use thumbs::{Ready as ThumbReady, Thumbs};
-pub use ui::{AccessDelta, AccessNode, FrameTime, TimerId, Ui};
+pub use ui::{AccessDelta, AccessNode, DropTarget, FrameTime, TimerId, Ui};
 pub use video::{NativeSurface, VideoSurface};
 pub use waker::{JobFailed, Message, Waker};
 pub use wayland::{
@@ -68,7 +68,8 @@ pub use wayland::{
 };
 pub use widget::{
     Access, Avail, BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT, CellAccess, Change, Chrome,
-    Constraint, Container, CursorShape, Cx, EditCmd, Event, HeaderAccess, Id, ImeState, Input, Key,
+    Constraint, Container, CursorShape, Cx, DragAction, DragActions, DragIcon, DropInfo, EditCmd,
+    Event, HeaderAccess, Id, ImeState, Input, Key,
     KeyPress, MeasureCx, Measured, Mods, PaintCx, Point, Request, Role, RowAccess, SurfaceRequest,
     TableAccess, Widget, WidgetId,
 };

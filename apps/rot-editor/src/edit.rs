@@ -98,7 +98,7 @@ impl Editor {
                 }
             }
             Event::TreeExpandRequested(w, key) if w == self.files => self.expand_folder(ui, key),
-            Event::Dropped(_, data) => {
+            Event::Dropped(_, data, _) => {
                 let paths = data
                     .produce("text/uri-list")
                     .map(|b| rot_ui::uri_list_paths(&b))

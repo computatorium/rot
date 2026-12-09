@@ -262,7 +262,17 @@ pub enum Event {
 
     WindowState { fullscreen: bool, maximized: bool },
 
-    Dropped(WidgetId, crate::ClipData),
+    Dropped(WidgetId, crate::ClipData, DropInfo),
+
+    DragOver(WidgetId, Point, DragAction),
+
+    DragLeave(WidgetId),
+
+    DragStarted(WidgetId, Option<u64>),
+
+    DragEnded(WidgetId, Option<DragAction>),
+
+    TabMoved(WidgetId, usize, usize),
 
     TabCloseRequested(WidgetId, usize),
 
@@ -271,8 +281,63 @@ pub enum Event {
     SurfaceResized(WidgetId, (u32, u32), f32),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DragAction {
+    Copy,
+    Move,
+    Ask,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DragActions {
+    pub copy: bool,
+    pub move_: bool,
+    pub ask: bool,
+}
+
+impl DragActions {
+    pub const COPY: DragActions = DragActions {
+        copy: true,
+        move_: false,
+        ask: false,
+    };
+
+    pub const ALL: DragActions = DragActions {
+        copy: true,
+        move_: true,
+        ask: true,
+    };
+
+    pub fn allows(self, a: DragAction) -> bool {
+        match a {
+            DragAction::Copy => self.copy,
+            DragAction::Move => self.move_,
+            DragAction::Ask => self.ask,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DropInfo {
+    pub at: Point,
+    pub action: DragAction,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DragIcon {
+    pub label: String,
+    pub image: Option<crate::Image>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
+    StartDrag {
+        source: WidgetId,
+        data: crate::ClipData,
+        actions: DragActions,
+        icon: DragIcon,
+    },
+
     SetClipboard(crate::ClipData),
 
     SetPrimary(crate::ClipData),

@@ -666,7 +666,7 @@ impl Media {
                     None => self.try_video(ui),
                 }
             }
-            Event::Dropped(_, data) => {
+            Event::Dropped(_, data, _) => {
                 let bytes = data.produce("text/uri-list").unwrap_or_default();
                 let paths: Vec<String> = rot_ui::uri_list_paths(&bytes)
                     .iter()
