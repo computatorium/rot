@@ -10,12 +10,15 @@ Type=oneshot
 # and installed packages are never touched.
 ExecStart=/usr/bin/rot update --check --record
 Environment=CHECKUPDATES_DB=%C/rot-update-check
-DynamicUser=yes
+User=rot-update
+Group=rot-update
 StateDirectory=rot
 StateDirectoryMode=0755
 CacheDirectory=rot-update-check
 ProtectSystem=strict
 ProtectHome=yes
+PrivateTmp=yes
+RemoveIPC=yes
 PrivateDevices=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes

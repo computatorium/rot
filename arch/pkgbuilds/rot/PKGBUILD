@@ -44,7 +44,7 @@ check() {
 
 package_rot-cli() {
   pkgdesc='Rot system management command'
-  depends=(gcc-libs glibc pacman pacman-contrib sudo curl rot-data)
+  depends=(gcc-libs glibc pacman pacman-contrib fakeroot sudo curl rot-data)
   optdepends=('paru: AUR packages in groups and profiles')
   cd "$pkgbase-$pkgver"
   install -Dm755 target/release/rot -t "$pkgdir/usr/bin"
@@ -53,6 +53,7 @@ package_rot-cli() {
   install -Dm644 completions/rot.fish "$pkgdir/usr/share/fish/vendor_completions.d/rot.fish"
   # Opt-in: systemctl enable --now rot-update-check.timer (the installer asks).
   install -Dm644 arch/systemd/rot-update-check.{service,timer} -t "$pkgdir/usr/lib/systemd/system"
+  install -Dm644 arch/systemd/rot.sysusers "$pkgdir/usr/lib/sysusers.d/rot.conf"
 }
 
 package_rot-data() {
