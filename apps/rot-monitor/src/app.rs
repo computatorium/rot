@@ -1034,12 +1034,11 @@ impl Monitor {
 
     fn scroll_logs_to_end(&self, ui: &mut Ui) {
         let n = self.ls.store.borrow().len();
-        if let Some(t) = ui.get_mut(self.ls.table) {
-            t.refresh();
-            if n > 0 {
-                t.scroll_to_row(n - 1);
-            }
-        }
+        ui.update(self.ls.table, |t| {
+            let a = t.refresh();
+            let b = n > 0 && t.scroll_to_row(n - 1);
+            a | b
+        });
     }
 
     fn drain_journal(&mut self, ui: &mut Ui) {
@@ -1071,12 +1070,11 @@ impl Monitor {
             }
         }
         let n = self.ls.store.borrow().len();
-        if let Some(t) = ui.get_mut(self.ls.table) {
-            t.refresh();
-            if follow && n > 0 {
-                t.scroll_to_row(n - 1);
-            }
-        }
+        ui.update(self.ls.table, |t| {
+            let a = t.refresh();
+            let b = follow && n > 0 && t.scroll_to_row(n - 1);
+            a | b
+        });
     }
 
     fn apply_log_filter(&mut self, ui: &mut Ui) {
@@ -1162,18 +1160,18 @@ impl Monitor {
         let all = |n: usize, key: &dyn Fn(usize) -> u64| (0..n).map(key).collect::<Vec<u64>>();
         match self.tab {
             Tab::Processes => {
-                if let Some(t) = ui.get_mut(self.ps.table) {
+                ui.update(self.ps.table, |t| {
                     let m = t.model();
                     let keys = all(m.len(), &|r| m.key(r));
-                    t.select_keys(&keys);
-                }
+                    t.select_keys(&keys)
+                });
             }
             Tab::Logs => {
-                if let Some(t) = ui.get_mut(self.ls.table) {
+                ui.update(self.ls.table, |t| {
                     let m = t.model();
                     let keys = all(m.len(), &|r| m.key(r));
-                    t.select_keys(&keys);
-                }
+                    t.select_keys(&keys)
+                });
             }
             _ => {}
         }

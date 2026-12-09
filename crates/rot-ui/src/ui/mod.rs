@@ -78,6 +78,7 @@ pub struct Ui {
     slots: Vec<Slot>,
     free: Vec<u32>,
     root: WidgetId,
+    transparent: bool,
 
     env: Rc<Env>,
 
@@ -154,6 +155,7 @@ impl Ui {
                 index: 0,
                 generation: 0,
             },
+            transparent: false,
             env,
             seen_epoch,
             seen_images,
@@ -202,6 +204,23 @@ impl Ui {
             Layout::column(),
         );
         ui
+    }
+
+    pub fn set_transparent(&mut self, on: bool) -> bool {
+        if self.transparent == on {
+            return false;
+        }
+        self.transparent = on;
+        let root = self.root;
+        if let Some(n) = self.node_mut(root) {
+            n.widget = if on {
+                Box::new(Container::new())
+            } else {
+                Box::new(Container::with_background())
+            };
+        }
+        self.damage_all();
+        true
     }
 
     pub fn env(&self) -> &Rc<Env> {

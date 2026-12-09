@@ -156,16 +156,6 @@ impl<K: Copy + Hash + Eq, V> Lru<K, V> {
         self.bytes = 0;
     }
 
-    pub fn keys_by_recency(&self) -> Vec<K> {
-        let mut out = Vec::with_capacity(self.map.len());
-        let mut i = self.head;
-        while let Some(e) = self.entry(i) {
-            out.push(e.key);
-            i = e.next;
-        }
-        out
-    }
-
     fn entry(&self, i: u32) -> Option<&Entry<K, V>> {
         self.slab.get(i as usize)?.as_ref()
     }

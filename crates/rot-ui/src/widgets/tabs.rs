@@ -154,7 +154,7 @@ impl Tabs {
         }
     }
 
-    pub fn insert(&mut self, i: usize, title: impl Into<String>) {
+    pub fn insert(&mut self, i: usize, title: impl Into<String>) -> bool {
         let i = i.min(self.e.titles.len());
         let was_empty = self.e.titles.is_empty();
         self.e.titles.insert(i, title.into());
@@ -163,11 +163,12 @@ impl Tabs {
             self.e.selected += 1;
         }
         self.after_edit();
+        true
     }
 
-    pub fn remove(&mut self, i: usize) {
+    pub fn remove(&mut self, i: usize) -> bool {
         if i >= self.e.titles.len() {
-            return;
+            return false;
         }
         self.e.titles.remove(i);
         self.tips.remove(i);
@@ -177,6 +178,7 @@ impl Tabs {
         }
         self.e.selected = self.e.selected.min(last);
         self.after_edit();
+        true
     }
 
     pub fn set_tooltip(&mut self, i: usize, t: Option<String>) -> bool {

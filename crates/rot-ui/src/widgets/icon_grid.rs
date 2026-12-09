@@ -100,13 +100,18 @@ impl<M: TableModel> IconGrid<M> {
         v.into_iter().map(|(_, k)| k).collect()
     }
 
-    pub fn select_keys(&mut self, keys: &[u64]) {
+    pub fn select_keys(&mut self, keys: &[u64]) -> bool {
+        let mut before = (self.sel.keys().collect::<Vec<_>>(), self.sel.cursor());
         self.sel.clear();
         for k in keys {
             if self.model.row_of_key(*k).is_some() {
                 self.sel.toggle(*k);
             }
         }
+        let mut after = (self.sel.keys().collect::<Vec<_>>(), self.sel.cursor());
+        before.0.sort_unstable();
+        after.0.sort_unstable();
+        before != after
     }
 
     pub fn cursor_key(&self) -> Option<u64> {

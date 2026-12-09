@@ -78,7 +78,7 @@ impl Default for TextAreaOptions {
 
 const ZOOM_RANGE: (i8, i8) = (-8, 24);
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Reveal {
     Caret,
     At { byte: usize, center: bool },
@@ -259,7 +259,17 @@ impl TextArea {
         self.doc.borrow().core.buf.rope().clone()
     }
 
-    pub fn set_text(&mut self, s: &str) {
+    pub fn set_text(&mut self, s: &str) -> bool {
+        let fresh = self.caret == 0
+            && self.anchor == 0
+            && self.top == 0
+            && self.top_sub == 0.0
+            && self.scroll_x == 0.0
+            && self.preedit.is_none()
+            && !self.is_modified();
+        if fresh && self.doc.borrow().core.buf.rope() == s {
+            return false;
+        }
         self.doc.borrow_mut().reset(s);
         self.sync();
         self.caret = 0;
@@ -271,6 +281,7 @@ impl TextArea {
         self.preedit = None;
         self.cache.clear();
         self.recheck_from = None;
+        true
     }
 
     pub fn edit(&mut self, r: Range<usize>, s: &str) {
@@ -339,8 +350,9 @@ impl TextArea {
         self.doc.borrow().core.buf.slice(self.selection())
     }
 
-    pub fn select(&mut self, r: Range<usize>) {
+    pub fn select(&mut self, r: Range<usize>) -> bool {
         self.sync();
+        let before = (self.anchor, self.caret, self.reveal);
         let (a, b) = {
             let d = self.doc.borrow();
             (d.core.buf.floor(r.start), d.core.buf.floor(r.end))
@@ -350,10 +362,12 @@ impl TextArea {
         self.goal_x = None;
         self.doc.borrow_mut().history.seal();
         self.reveal = Some(Reveal::Caret);
+        before != (self.anchor, self.caret, self.reveal)
     }
 
-    pub fn scroll_to(&mut self, byte: usize, center: bool) {
-        self.reveal = Some(Reveal::At { byte, center });
+    pub fn scroll_to(&mut self, byte: usize, center: bool) -> bool {
+        let r = Some(Reveal::At { byte, center });
+        std::mem::replace(&mut self.reveal, r) != r
     }
 
     pub fn is_modified(&self) -> bool {
@@ -397,24 +411,36 @@ impl TextArea {
         true
     }
 
-    pub fn set_highlighter(&mut self, h: Option<Box<dyn Highlighter>>) {
+    pub fn set_highlighter(&mut self, h: Option<Box<dyn Highlighter>>) -> bool {
         let mut d = self.doc.borrow_mut();
+        if d.core.hl.is_none() && h.is_none() {
+            return false;
+        }
         d.core.hl = h;
         d.core.touch(0);
+        true
     }
 
-    pub fn set_marks(&mut self, mut m: Vec<(Range<usize>, Mark)>) {
+    pub fn set_marks(&mut self, mut m: Vec<(Range<usize>, Mark)>) -> bool {
         m.sort_by_key(|(r, _)| (r.start, r.end));
+        if self.marks == m {
+            return false;
+        }
         self.marks = m;
+        true
     }
 
-    pub fn set_annotations(&mut self, mut a: Vec<(usize, String, Tone)>) {
+    pub fn set_annotations(&mut self, mut a: Vec<(usize, String, Tone)>) -> bool {
         a.sort_by_key(|(l, _, _)| *l);
         a.dedup_by_key(|(l, _, _)| *l);
+        if self.notes == a {
+            return false;
+        }
         self.notes = a;
         for l in self.cache.values_mut() {
             l.note = None;
         }
+        true
     }
 
     pub fn zoom(&mut self, steps: i8) {

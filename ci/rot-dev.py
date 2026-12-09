@@ -839,8 +839,6 @@ def cmd_check_packaging(_: argparse.Namespace) -> None:
         die(f"{len(problems)} packaging problem(s)")
     print(f"packaging: PKGBUILD and catalog agree, {len(ui_apps)} rot-ui apps use _rot_ui_app")
 
-
-
 def main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="rot-dev", description=__doc__.split("\n\n")[0] if __doc__ else None)
     sub = ap.add_subparsers(dest="command", required=True)

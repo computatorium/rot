@@ -14,8 +14,8 @@ pub mod upower;
 pub mod wm;
 
 pub use entry::{
-    Entry, app_dirs, current_desktops, data_dirs, env_locale, find_files, load_all, load_apps,
-    load_id, locale_keys, parse, split_exec,
+    Action, Entry, app_dirs, current_desktops, data_dirs, env_locale, find_files, load_all,
+    load_apps, load_id, locale_keys, parse, split_exec,
 };
 pub use rot_core::uri::{
     file_uri, file_uri_path, percent_decode_bytes, percent_decode_path, percent_encode,

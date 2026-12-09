@@ -34,19 +34,23 @@ impl ScrollBar {
             geom: None,
         }
     }
-    pub fn set_range(&mut self, content: f32, viewport: f32) {
+    pub fn set_range(&mut self, content: f32, viewport: f32) -> bool {
+        let before = (self.content, self.viewport, self.offset);
         self.content = content.max(0.0);
         self.viewport = viewport.max(0.0);
         self.offset = self.offset.clamp(0.0, self.max_offset());
+        before != (self.content, self.viewport, self.offset)
     }
-    pub fn set_line(&mut self, line: f32) {
-        self.line = line.max(1.0);
+    pub fn set_line(&mut self, line: f32) -> bool {
+        let line = line.max(1.0);
+        std::mem::replace(&mut self.line, line) != line
     }
     pub fn offset(&self) -> f32 {
         self.offset
     }
-    pub fn set_offset(&mut self, o: f32) {
-        self.offset = o.clamp(0.0, self.max_offset());
+    pub fn set_offset(&mut self, o: f32) -> bool {
+        let o = o.clamp(0.0, self.max_offset());
+        std::mem::replace(&mut self.offset, o) != o
     }
     fn max_offset(&self) -> f32 {
         (self.content - self.viewport).max(0.0)

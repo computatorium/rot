@@ -156,12 +156,15 @@ impl Menu {
         changed
     }
 
-    pub fn set_enabled(&mut self, command: &str, enabled: bool) {
+    pub fn set_enabled(&mut self, command: &str, enabled: bool) -> bool {
+        let mut changed = false;
         self.each_mut(&mut |it| {
-            if it.command == command {
+            if it.command == command && it.enabled != enabled {
                 it.enabled = enabled;
+                changed = true;
             }
         });
+        changed
     }
 
     pub fn is_checked(&self, command: &str) -> Option<bool> {
@@ -283,8 +286,9 @@ impl MenuNav {
         }
     }
 
-    pub fn select_first(&mut self) {
-        self.sel = self.rows.iter().position(|r| r.selectable);
+    pub fn select_first(&mut self) -> bool {
+        let first = self.rows.iter().position(|r| r.selectable);
+        std::mem::replace(&mut self.sel, first) != first
     }
 
     fn step(&self, forward: bool) -> Option<usize> {
@@ -864,10 +868,12 @@ impl MenuBar {
         self.menus.iter().find_map(|(_, m)| m.is_checked(command))
     }
 
-    pub fn set_enabled(&mut self, command: &str, enabled: bool) {
+    pub fn set_enabled(&mut self, command: &str, enabled: bool) -> bool {
+        let mut changed = false;
         for (_, m) in &mut self.menus {
-            m.set_enabled(command, enabled);
+            changed |= m.set_enabled(command, enabled);
         }
+        changed
     }
 
     pub fn open_menu(&self) -> Option<usize> {

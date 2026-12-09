@@ -80,9 +80,11 @@ impl TextInput {
         true
     }
 
-    pub fn select(&mut self, r: std::ops::Range<usize>) {
+    pub fn select(&mut self, r: std::ops::Range<usize>) -> bool {
+        let before = (self.edit.selection(), self.edit.caret());
         self.edit.select(r);
         self.layout = None;
+        before != (self.edit.selection(), self.edit.caret())
     }
 
     pub fn edit(&self) -> &TextEdit {

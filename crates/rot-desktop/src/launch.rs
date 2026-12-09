@@ -82,6 +82,23 @@ pub fn launch_entry(e: &Entry, files: &[PathBuf]) -> Result<()> {
     Ok(())
 }
 
+pub fn launch_action(e: &Entry, id: &str, files: &[PathBuf]) -> Result<()> {
+    let argvs = e
+        .action_command(id, files)
+        .with_context(|| format!("{} has no action {id}", e.name))?;
+    let cwd = e.path.as_deref().map(Path::new).filter(|p| p.is_dir());
+    let term = if e.terminal { terminal() } else { Vec::new() };
+    for argv in argvs {
+        let argv = if e.terminal {
+            in_terminal(&term, &argv)
+        } else {
+            argv
+        };
+        launch(&argv, cwd).with_context(|| format!("cannot start {}", e.name))?;
+    }
+    Ok(())
+}
+
 pub fn open_files(
     db: &MimeDb,
     assoc: &Associations,

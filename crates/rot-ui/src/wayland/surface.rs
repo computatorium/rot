@@ -195,6 +195,7 @@ impl State {
             return;
         };
         let ls = ls.clone();
+        win.ui.set_transparent(!ls.opaque);
         let Surf::Layer(l) = &win.surf else {
             return;
         };

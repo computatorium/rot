@@ -1153,10 +1153,8 @@ pacman checks again and asks nothing more.",
         set_rows(ui, tp.changes, changes);
         let n = log.len();
         set_rows(ui, tp.log, log);
-        if n > 0
-            && let Some(t) = ui.get_mut(tp.log)
-        {
-            t.scroll_to_row(n - 1);
+        if n > 0 {
+            ui.update(tp.log, |t| t.scroll_to_row(n - 1));
         }
         ui.set_hidden(
             tp.busy,
@@ -1526,11 +1524,12 @@ pacman checks again and asks nothing more.",
                 }
             }
             "select_all" => {
-                if let Some(t) = self.main_table()
-                    && let Some(tb) = ui.get_mut(t)
-                {
-                    let keys: Vec<u64> = (0..tb.model().len()).map(|r| tb.model().key(r)).collect();
-                    tb.select_keys(&keys);
+                if let Some(t) = self.main_table() {
+                    ui.update(t, |tb| {
+                        let keys: Vec<u64> =
+                            (0..tb.model().len()).map(|r| tb.model().key(r)).collect();
+                        tb.select_keys(&keys)
+                    });
                 }
             }
             "help" => {

@@ -163,7 +163,7 @@ impl Slider {
         };
         let track = PxRect::new(r.x0, r.y0, (r.x1 - reserve).max(r.x0), r.y1);
         let tw = px(m.sm, s).max(2 * px(m.bevel, s).max(1) + 2);
-        let th = px(m.control_h * 0.6, s);
+        let th = px(m.bar_h, s);
         (track, tw, th)
     }
 

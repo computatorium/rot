@@ -65,7 +65,17 @@ impl<C: TreeCells> TreeData<C> {
         &mut self.cells
     }
 
-    pub fn set_roots(&mut self, roots: &[TreeNode]) {
+    pub fn set_roots(&mut self, roots: &[TreeNode]) -> bool {
+        let same = self.nodes.len() == roots.len()
+            && self.roots.iter().eq(roots.iter().map(|n| &n.key))
+            && roots.iter().all(|n| {
+                self.nodes.get(&n.key).is_some_and(|x| {
+                    x.has_children == n.has_children && x.children.is_none() && !x.expanded
+                })
+            });
+        if same {
+            return false;
+        }
         self.nodes.clear();
         self.roots = roots.iter().map(|n| n.key).collect();
         for n in roots {
@@ -80,11 +90,26 @@ impl<C: TreeCells> TreeData<C> {
             );
         }
         self.rebuild();
+        true
     }
 
-    pub fn set_children(&mut self, parent: u64, children: &[TreeNode]) {
+    pub fn set_children(&mut self, parent: u64, children: &[TreeNode]) -> bool {
         if !self.nodes.contains_key(&parent) {
-            return;
+            return false;
+        }
+        let same = self.nodes.get(&parent).is_some_and(|p| {
+            p.has_children == !children.is_empty()
+                && p.children
+                    .as_ref()
+                    .is_some_and(|c| c.iter().eq(children.iter().map(|n| &n.key)))
+        }) && children.iter().all(|c| {
+            self.nodes.get(&c.key).is_some_and(|n| {
+                n.has_children == c.has_children
+                    || n.children.as_ref().is_some_and(|k| !k.is_empty())
+            })
+        });
+        if same {
+            return false;
         }
         let old = self
             .nodes
@@ -125,6 +150,7 @@ impl<C: TreeCells> TreeData<C> {
             }
         }
         self.rebuild();
+        true
     }
 
     fn forget(&mut self, key: u64) {

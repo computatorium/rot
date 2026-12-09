@@ -135,6 +135,7 @@ impl Shell {
             margin_left: 0,
             keyboard: KeyboardMode::None,
             exclusive_zone: i32::try_from(height).unwrap_or(i32::MAX),
+            opaque: true,
         }
     }
 
@@ -157,6 +158,7 @@ impl Shell {
             margin_left: 0,
             keyboard: KeyboardMode::None,
             exclusive_zone: 0,
+            opaque: false,
         }
     }
 
