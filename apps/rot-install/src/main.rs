@@ -158,8 +158,8 @@ fn print_steps(env: &Env, p: &Prepared) -> Result<()> {
 fn secrets(p: &Prepared) -> Result<Secrets> {
     let get = |var: &str, what: &str| -> Result<Secret> {
         if let Some(v) = rot_sys::secret::take_env(var) {
-            if v.is_empty() {
-                bail!("{var} is empty");
+            if v.is_empty() || v.expose().contains(['\n', '\r']) {
+                bail!("{var} is empty or contains a line break");
             }
             return Ok(v);
         }
