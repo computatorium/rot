@@ -23,7 +23,7 @@ impl TableModel for LapModel {
     fn key(&self, row: usize) -> u64 {
         self.laps.get(row).map_or(0, |l| l.n as u64)
     }
-    fn cell(&self, row: usize, column: usize) -> Cell {
+    fn cell(&self, row: usize, column: usize) -> Cell<'_> {
         let Some(l) = self.laps.get(row) else {
             return Cell::text("");
         };

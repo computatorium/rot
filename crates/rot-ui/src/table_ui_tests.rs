@@ -15,7 +15,7 @@ impl TableModel for Rows {
     fn key(&self, row: usize) -> u64 {
         self.0[row].0
     }
-    fn cell(&self, row: usize, column: usize) -> Cell {
+    fn cell(&self, row: usize, column: usize) -> Cell<'_> {
         match column {
             0 => Cell::text(self.0[row].1.clone()),
             _ => Cell::number(self.0[row].2),
@@ -384,7 +384,7 @@ impl TableModel for Big {
         let r = key as usize - 1;
         (r < self.0).then_some(r)
     }
-    fn cell(&self, row: usize, column: usize) -> Cell {
+    fn cell(&self, row: usize, column: usize) -> Cell<'_> {
         Cell::text(format!("{row}:{column}"))
     }
 }
@@ -477,7 +477,7 @@ fn hover_selection_and_row_updates_damage_only_rows() {
 
 struct Names;
 impl TreeCells for Names {
-    fn cell(&self, key: u64, _column: usize) -> Cell {
+    fn cell(&self, key: u64, _column: usize) -> Cell<'_> {
         Cell::text(format!("node {key}"))
     }
 }

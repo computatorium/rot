@@ -25,7 +25,7 @@ mod paint;
 mod tests;
 mod view;
 
-use crate::widget::{Constraint, MeasureCx, Measured};
+use crate::widget::{Avail, Constraint, MeasureCx, Measured};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -510,9 +510,17 @@ impl TextArea {
 }
 
 impl Widget for TextArea {
-    fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
+    fn measure(&mut self, cx: &mut MeasureCx<'_>, c: Constraint) -> Measured {
         let look = cx.look(&cx.theme.editor);
-        Measured::from(self.measure_size(cx.text, cx.theme, &look, cx.scale))
+        let (w, h) = self.measure_size(cx.text, cx.theme, &look, cx.scale);
+        // A wrapping editor can shrink to nothing: it breaks every line to
+        // fit, so its minimum content width is 0.
+        let w = if self.opts.wrap && c.width == Avail::MinContent {
+            0.0
+        } else {
+            w
+        };
+        Measured::from((w, h))
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {

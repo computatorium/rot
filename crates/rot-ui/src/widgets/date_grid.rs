@@ -7,16 +7,15 @@
 //! Names and the first day of the week come from `rot_core::locale`.
 
 use crate::widget::{Constraint, MeasureCx, Measured};
-use std::collections::{BTreeMap, HashMap};
-
-use rot_core::locale::{self, CivilDate, DateStyle, Weekday};
-use rot_text::TextLayout;
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 use crate::geom::{Bounds, PxRect, snap};
 use crate::theme::{Look, Tone};
 use crate::widget::{
     Access, BUTTON_LEFT, BUTTON_RIGHT, Cx, Event, Input, Key, PaintCx, Point, Role, Widget,
 };
+use rot_core::locale::{self, CivilDate, DateStyle, Weekday};
 
 /// Weeks shown for every month (the grid never changes height).
 pub const WEEKS: usize = 6;
@@ -205,10 +204,28 @@ pub struct DateGrid {
     items: BTreeMap<CivilDate, Vec<DayItem>>,
     hover: Option<(usize, usize)>,
     over_nav: Option<bool>,
-    layouts: HashMap<(String, bool), TextLayout>,
-    layouts_scale: f32,
+    /// The header's month and year text for the month it was made for.
+    title: Option<((i32, u8), String)>,
+    /// Reused for the rare formatted label ("+3 more").
+    scratch: String,
     /// Geometry of the last paint (assistive technology reads the cells).
     last: Option<GridGeometry>,
+}
+
+/// Day and ISO week numbers as text, so painting a grid formats nothing.
+const NUMBERS: [&str; 54] = [
+    "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16",
+    "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32",
+    "33", "34", "35", "36", "37", "38", "39", "40", "41", "42", "43", "44", "45", "46", "47", "48",
+    "49", "50", "51", "52", "53",
+];
+
+fn number_text(n: u32) -> &'static str {
+    usize::try_from(n)
+        .ok()
+        .and_then(|n| NUMBERS.get(n))
+        .copied()
+        .unwrap_or("")
 }
 
 impl DateGrid {
@@ -227,8 +244,8 @@ impl DateGrid {
             items: BTreeMap::new(),
             hover: None,
             over_nav: None,
-            layouts: HashMap::new(),
-            layouts_scale: 0.0,
+            title: None,
+            scratch: String::new(),
             last: None,
         }
     }
@@ -340,26 +357,13 @@ impl DateGrid {
         self.move_to(cx, d);
     }
 
-    /// A layout for `text`, cached until the scale or theme changes.
-    fn text<'a>(
-        layouts: &'a mut HashMap<(String, bool), TextLayout>,
-        ts: &mut rot_text::TextSystem,
-        theme: &crate::Theme,
-        look: &Look,
-        text: &str,
-        bold: bool,
-        scale: f32,
-    ) -> &'a TextLayout {
-        if layouts.len() > 512 {
-            layouts.clear();
+    /// The text style of a day grid: the list face, or the strong one.
+    fn face<'a>(theme: &'a crate::Theme, look: &'a Look, bold: bool) -> &'a rot_text::TextStyle {
+        if bold && look.face.is_none() {
+            theme.role_style(rot_theme::TextRole::Strong)
+        } else {
+            theme.text_style(look)
         }
-        layouts.entry((text.to_owned(), bold)).or_insert_with(|| {
-            let mut l = look.clone();
-            if bold {
-                l.text = rot_theme::TextRole::Strong;
-            }
-            ts.layout(text, theme.text_style(&l), None, scale)
-        })
     }
 
     fn cell_label(&self, d: CivilDate) -> String {
@@ -392,10 +396,6 @@ impl Widget for DateGrid {
         let look = cx.look(&cx.theme.list);
         let m = cx.theme.metrics;
         let s = cx.scale;
-        if self.layouts_scale != s {
-            self.layouts.clear();
-            self.layouts_scale = s;
-        }
         let g = self.geometry(cx.bounds, &m);
         self.last = Some(g);
         let lw = cx.line(1.0);
@@ -404,34 +404,39 @@ impl Widget for DateGrid {
             cx.painter.fill(cx.px, bg);
         }
         let clip = cx.painter.clip();
+        let mut scratch = std::mem::take(&mut self.scratch);
         let draw = |cx: &mut PaintCx<'_, '_>,
-                    layouts: &mut HashMap<(String, bool), TextLayout>,
                     area: PxRect,
                     text: &str,
                     bold: bool,
                     c: rot_theme::Rgba,
                     align: i8| {
-            let l = Self::text(layouts, cx.text, cx.theme, &look, text, bold, s);
+            let l = cx
+                .text
+                .layout_cached(text, Self::face(cx.theme, &look, bold), None, s);
             let tw = (l.width() * s).round() as i32;
             let x = match align {
                 -1 => area.x0 + pad,
                 1 => area.x1 - pad - tw,
                 _ => area.x0 + (area.w() - tw) / 2,
             };
-            let (_, y) = super::text_origin(area, 0, l, s);
+            let (_, y) = super::text_origin(area, 0, &l, s);
             cx.painter.set_clip(clip.intersect(&area));
-            cx.painter.text(cx.text, l, x as f32, y, c);
+            cx.painter.text(cx.text, &l, x as f32, y, c);
             cx.painter.set_clip(clip);
         };
 
         // Header: ‹ Month Year ›.
         if self.header {
             let (prev, next, title) = g.header();
-            let t = locale::format_date(
-                CivilDate::new(self.view.year, self.view.month, 1).unwrap_or(CivilDate::MIN),
-                DateStyle::MonthYear,
-            );
-            draw(cx, &mut self.layouts, snap(title, s), &t, true, look.fg, 0);
+            let month = (self.view.year, self.view.month);
+            if self.title.as_ref().is_none_or(|(m, _)| *m != month) {
+                let first = CivilDate::new(month.0, month.1, 1).unwrap_or(CivilDate::MIN);
+                self.title = Some((month, locale::format_date(first, DateStyle::MonthYear)));
+            }
+            if let Some((_, t)) = &self.title {
+                draw(cx, snap(title, s), t, true, look.fg, 0);
+            }
             for (b, glyph, which) in [(prev, "\u{2039}", false), (next, "\u{203a}", true)] {
                 let r = snap(b, s);
                 if self.over_nav == Some(which)
@@ -439,31 +444,21 @@ impl Widget for DateGrid {
                 {
                     cx.painter.fill(r, h);
                 }
-                draw(cx, &mut self.layouts, r, glyph, true, look.fg, 0);
+                draw(cx, r, glyph, true, look.fg, 0);
             }
         }
         // Weekday names and week numbers.
         for col in 0..7 {
             let w = self.first_weekday.plus(col as i64);
             let name = locale::weekday_name(w, true);
-            draw(
-                cx,
-                &mut self.layouts,
-                snap(g.name(col), s),
-                name,
-                false,
-                look.muted,
-                0,
-            );
+            draw(cx, snap(g.name(col), s), name, false, look.muted, 0);
         }
         if self.week_numbers {
             for row in 0..WEEKS {
-                let t = self.view.week_number(row).to_string();
                 draw(
                     cx,
-                    &mut self.layouts,
                     snap(g.week(row), s),
-                    &t,
+                    number_text(u32::from(self.view.week_number(row))),
                     false,
                     look.muted,
                     0,
@@ -512,10 +507,10 @@ impl Widget for DateGrid {
                 if today {
                     cx.painter.frame(r, lw, fg);
                 }
-                let number = d.day().to_string();
+                let number = number_text(u32::from(d.day()));
                 let items = self.items.get(&d).map(Vec::as_slice).unwrap_or(&[]);
                 if self.compact {
-                    draw(cx, &mut self.layouts, r, &number, today, fg, 0);
+                    draw(cx, r, number, today, fg, 0);
                     if !items.is_empty() {
                         // One dot (a small square) under the number.
                         let side = cx.line(m.xs * 0.75).max(2);
@@ -527,7 +522,7 @@ impl Widget for DateGrid {
                 }
                 let nb = Bounds::new(cb.x0, cb.y0, cb.x1, cb.y0 + g.number_h);
                 let nr = PxRect::new(r.x0, snap(nb, s).y0, r.x1, snap(nb, s).y1.min(r.y1));
-                draw(cx, &mut self.layouts, nr, &number, today, fg, 1);
+                draw(cx, nr, number, today, fg, 1);
                 let shown = g.visible_chips(cb, items.len());
                 for (i, it) in items.iter().take(shown).enumerate() {
                     let cr = snap(g.chip(cb, i), s);
@@ -543,22 +538,25 @@ impl Widget for DateGrid {
                         tone,
                     );
                     let text_area = PxRect::new(cr.x0 + bar, cr.y0, cr.x1, cr.y1);
-                    draw(cx, &mut self.layouts, text_area, &it.text, false, fg, -1);
+                    draw(cx, text_area, &it.text, false, fg, -1);
                 }
                 if shown < items.len() {
                     let cr = snap(g.chip(cb, shown), s);
                     let cr = PxRect::new(cr.x0 + lw, cr.y0, cr.x1 - lw * 2, cr.y1.min(r.y1));
-                    let more = format!("+{} more", items.len() - shown);
+                    scratch.clear();
+                    // Writing to a `String` cannot fail.
+                    let _ = write!(scratch, "+{} more", items.len() - shown);
                     let c = if selected {
                         look.selection_text
                     } else {
                         look.muted
                     };
-                    draw(cx, &mut self.layouts, cr, &more, false, c, -1);
+                    draw(cx, cr, &scratch, false, c, -1);
                 }
                 let _ = area;
             }
         }
+        self.scratch = scratch;
         if !self.compact {
             cx.painter.frame(grid, lw, look.border);
         }
@@ -683,7 +681,7 @@ impl Widget for DateGrid {
     }
 
     fn invalidate(&mut self) {
-        self.layouts.clear();
+        self.title = None;
     }
 
     fn access(&self) -> Access {

@@ -82,7 +82,7 @@ impl TableModel for UnitModel {
     fn key(&self, row: usize) -> u64 {
         key_of(&self.0[row].name)
     }
-    fn cell(&self, row: usize, column: usize) -> rot_ui::Cell {
+    fn cell(&self, row: usize, column: usize) -> rot_ui::Cell<'_> {
         let u = &self.0[row];
         let c = rot_ui::Cell::text(match column {
             0 => &u.name,
@@ -123,7 +123,7 @@ impl TableModel for LogModel {
     fn row_of_key(&self, key: u64) -> Option<usize> {
         self.0.borrow().row_of(key)
     }
-    fn cell(&self, row: usize, column: usize) -> rot_ui::Cell {
+    fn cell(&self, row: usize, column: usize) -> rot_ui::Cell<'_> {
         let s = self.0.borrow();
         let Some(e) = s.row(row) else {
             return rot_ui::Cell::text("");
@@ -131,8 +131,8 @@ impl TableModel for LogModel {
         let c = match column {
             0 => rot_ui::Cell::text(stamp(e)),
             1 => rot_ui::Cell::text(PRIORITY_NAMES[e.prio.min(7) as usize]),
-            2 => rot_ui::Cell::text(&e.unit),
-            _ => rot_ui::Cell::text(e.message.lines().next().unwrap_or("")),
+            2 => rot_ui::Cell::text(e.unit.clone()),
+            _ => rot_ui::Cell::text(e.message.lines().next().unwrap_or("").to_string()),
         };
         c.tone(match e.prio {
             0..=3 => Tone::Urgent,

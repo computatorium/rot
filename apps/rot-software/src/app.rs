@@ -74,7 +74,7 @@ impl TableModel for Rows {
     fn key(&self, r: usize) -> u64 {
         key_of(&self.0[r].key)
     }
-    fn cell(&self, r: usize, c: usize) -> rot_ui::Cell {
+    fn cell(&self, r: usize, c: usize) -> rot_ui::Cell<'_> {
         let row = &self.0[r];
         rot_ui::Cell::text(row.cells.get(c).map_or("", String::as_str)).tone(row.tone)
     }

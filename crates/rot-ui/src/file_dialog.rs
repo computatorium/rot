@@ -24,6 +24,7 @@
 //! tested without a window.
 
 use crate::widget::{Constraint, MeasureCx, Measured};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 
@@ -102,9 +103,9 @@ pub fn glob_match(pattern: &str, name: &str) -> bool {
     fn go(p: &[char], n: &[char]) -> bool {
         match p.split_first() {
             None => n.is_empty(),
-            Some(('*', rest)) => (0..=n.len()).any(|i| go(rest, &n[i..])),
-            Some(('?', rest)) => !n.is_empty() && go(rest, &n[1..]),
-            Some((c, rest)) => n.first().is_some_and(|x| x == c) && go(rest, &n[1..]),
+            Some(('*', rest)) => (0..=n.len()).any(|i| n.get(i..).is_some_and(|n| go(rest, n))),
+            Some(('?', rest)) => n.split_first().is_some_and(|(_, n)| go(rest, n)),
+            Some((c, rest)) => n.split_first().is_some_and(|(x, n)| x == c && go(rest, n)),
         }
     }
     let p: Vec<char> = pattern.to_lowercase().chars().collect();
@@ -395,9 +396,12 @@ pub fn sort_entries(v: &mut [FileEntry], column: usize, dir: SortDir) {
     });
 }
 
-/// The folder table's data.
+/// The folder table's data. The size and date texts are formatted when the
+/// listing arrives, so painting a row borrows them and allocates nothing.
 pub struct FileModel {
     entries: Vec<FileEntry>,
+    /// Size and modified-time text of `entries`, same order.
+    texts: Vec<(String, String)>,
     index: HashMap<u64, usize>,
 }
 
@@ -405,6 +409,7 @@ impl FileModel {
     fn new() -> FileModel {
         FileModel {
             entries: Vec::new(),
+            texts: Vec::new(),
             index: HashMap::new(),
         }
     }
@@ -412,6 +417,7 @@ impl FileModel {
         self.entries = entries;
         self.reindex();
     }
+    /// Rebuild the key index and the cell texts after `entries` changed.
     fn reindex(&mut self) {
         self.index = self
             .entries
@@ -419,9 +425,26 @@ impl FileModel {
             .enumerate()
             .map(|(i, e)| (e.id, i))
             .collect();
+        self.texts = self
+            .entries
+            .iter()
+            .map(|e| {
+                let size = if e.dir {
+                    String::new()
+                } else {
+                    rot_core::fmt::bytes(e.size)
+                };
+                let when = if e.modified == 0 {
+                    String::new()
+                } else {
+                    rot_core::fmt::datetime(e.modified)
+                };
+                (size, when)
+            })
+            .collect();
     }
     fn get(&self, key: u64) -> Option<&FileEntry> {
-        self.index.get(&key).map(|i| &self.entries[*i])
+        self.index.get(&key).and_then(|i| self.entries.get(*i))
     }
 }
 
@@ -430,30 +453,24 @@ impl TableModel for FileModel {
         self.entries.len()
     }
     fn key(&self, row: usize) -> u64 {
-        self.entries[row].id
+        self.entries.get(row).map_or(0, |e| e.id)
     }
     fn row_of_key(&self, key: u64) -> Option<usize> {
         self.index.get(&key).copied()
     }
-    fn cell(&self, row: usize, column: usize) -> Cell {
-        let e = &self.entries[row];
+    fn cell(&self, row: usize, column: usize) -> Cell<'_> {
+        let (Some(e), Some((size, when))) = (self.entries.get(row), self.texts.get(row)) else {
+            return Cell::default();
+        };
         match column {
-            0 => Cell::text(e.name.clone()),
-            1 if e.dir => Cell::text(""),
-            1 => Cell::text(rot_core::fmt::bytes(e.size)),
-            _ if e.modified == 0 => Cell::text(""),
-            _ => Cell::text(rot_core::fmt::datetime(e.modified)),
+            0 => Cell::text(e.name.as_str()),
+            1 => Cell::text(size.as_str()),
+            _ => Cell::text(when.as_str()),
         }
     }
-    fn icon(&self, row: usize) -> Option<String> {
-        Some(
-            if self.entries[row].dir {
-                "folder"
-            } else {
-                "text-x-generic"
-            }
-            .to_string(),
-        )
+    fn icon(&self, row: usize) -> Option<Cow<'_, str>> {
+        let dir = self.entries.get(row)?.dir;
+        Some(Cow::Borrowed(if dir { "folder" } else { "text-x-generic" }))
     }
 }
 

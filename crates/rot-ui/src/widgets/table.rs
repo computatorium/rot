@@ -2,9 +2,11 @@
 //!
 //! The application owns the data behind a [`TableModel`]: row count, a
 //! stable `u64` key per row, cell text. Nothing is created per row: only the
-//! rows inside the viewport are shaped (text layouts are cached while
-//! visible), painted and exported to assistive technology, so memory and
-//! paint time follow the viewport, not the row count. Vertical offsets are
+//! rows inside the viewport are asked for, shaped, painted and exported to
+//! assistive technology, so memory and paint time follow the viewport, not
+//! the row count. Cell text goes through the shared shaped-text cache
+//! ([`TextSystem::layout_elided`]): a repaint shapes nothing and a scroll
+//! shapes only the cells of the rows that just appeared. Vertical offsets are
 //! `f64` so tens of millions of rows stay pixel exact.
 //!
 //! Behaviour (selection by key, sort requests, column resize, keyboard)
@@ -15,13 +17,15 @@
 //! second row when wanted).
 
 use crate::widget::{Constraint, MeasureCx, Measured};
-use std::collections::{HashMap, HashSet};
+use std::borrow::Cow;
+use std::collections::HashSet;
 use std::fmt::Display;
 use std::ops::Range;
 
-use rot_text::{Align, TextLayout, TextStyle, TextSystem};
+use rot_text::{Align, TextLayout};
 use rot_theme::Rgba;
 
+use super::faces::Faces;
 use crate::edit::Step;
 use crate::geom::{Bounds, PxRect, px, snap};
 use crate::popup::{PopupResult, PopupSpec, WidgetPopup};
@@ -255,17 +259,20 @@ impl Selection {
 // Model and columns
 // ---------------------------------------------------------------------
 
-/// One cell: text and an optional style.
+/// One cell: text and an optional style. The text is borrowed from the
+/// model when it can be (`Cell::text(&self.names[row])`), so painting a
+/// cell allocates nothing; a model that computes its text hands over a
+/// `String`.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Cell {
-    pub text: String,
+pub struct Cell<'a> {
+    pub text: Cow<'a, str>,
     /// Semantic colour, resolved when painting (selected rows invert).
     pub tone: Tone,
     pub bold: bool,
 }
 
-impl Cell {
-    pub fn text(t: impl Into<String>) -> Cell {
+impl<'a> Cell<'a> {
+    pub fn text(t: impl Into<Cow<'a, str>>) -> Cell<'a> {
         Cell {
             text: t.into(),
             ..Cell::default()
@@ -273,18 +280,18 @@ impl Cell {
     }
     /// A number (use with a numeric [`Column`]: right aligned, tabular
     /// numerals).
-    pub fn number(n: impl Display) -> Cell {
+    pub fn number(n: impl Display) -> Cell<'static> {
         Cell::text(n.to_string())
     }
-    pub fn tone(mut self, t: Tone) -> Cell {
+    pub fn tone(mut self, t: Tone) -> Cell<'a> {
         self.tone = t;
         self
     }
     /// Shorthand for `tone(Tone::Muted)`.
-    pub fn muted(self) -> Cell {
+    pub fn muted(self) -> Cell<'a> {
         self.tone(Tone::Muted)
     }
-    pub fn bold(mut self, b: bool) -> Cell {
+    pub fn bold(mut self, b: bool) -> Cell<'a> {
         self.bold = b;
         self
     }
@@ -312,7 +319,7 @@ pub trait TableModel: 'static {
     }
     /// Stable key of a row (unique in the model).
     fn key(&self, row: usize) -> u64;
-    fn cell(&self, row: usize, column: usize) -> Cell;
+    fn cell(&self, row: usize, column: usize) -> Cell<'_>;
     /// Row of a key. The default scans; models over millions of rows keep
     /// an index.
     fn row_of_key(&self, key: u64) -> Option<usize> {
@@ -337,8 +344,10 @@ pub trait TableModel: 'static {
         None
     }
     /// Icon name (or absolute path) of a row: drawn before the first
-    /// column's text and in the icon grid view of the same model.
-    fn icon(&self, _row: usize) -> Option<String> {
+    /// column's text and in the icon grid view of the same model. Borrow it
+    /// from the model when you can; resolving it is the image loader's job
+    /// (never stat or read here, this runs while painting).
+    fn icon(&self, _row: usize) -> Option<Cow<'_, str>> {
         None
     }
     /// A decoded preview of a row, drawn instead of [`TableModel::icon`]
@@ -431,16 +440,19 @@ impl Column {
 // Drawing helpers
 // ---------------------------------------------------------------------
 
-/// Shape `text` so that it fits `avail` logical px, ending in an ellipsis
-/// when it had to be cut at a grapheme boundary.
-pub fn elided_layout(
-    ts: &mut TextSystem,
-    text: &str,
-    style: &TextStyle,
-    avail: f32,
-    scale: f32,
-) -> TextLayout {
-    ts.layout_elided(text, style, avail, scale)
+/// The visible `columns` laid out from `x`: index, column, left and right
+/// edge. A function of the columns alone so painting can iterate them while
+/// it changes other fields of the table.
+fn spans(columns: &[Column], mut x: f32) -> impl Iterator<Item = (usize, &Column, f32, f32)> + '_ {
+    columns
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| c.visible)
+        .map(move |(i, c)| {
+            let x0 = x;
+            x += c.width;
+            (i, c, x0, x)
+        })
 }
 
 fn aligned_x(rect: PxRect, pad: i32, width_px: i32, align: Align) -> i32 {
@@ -458,10 +470,45 @@ enum Tri {
     Right,
 }
 
-/// A small filled triangle (sort indicator, disclosure) filling `area`, a
-/// square of whole physical pixels.
-fn triangle(p: &mut crate::Painter<'_>, area: PxRect, dir: Tri, c: Rgba) {
-    let (w, h) = (area.w() as f32, area.h() as f32);
+/// Anti-aliased triangles (sort indicator, disclosure), their paths kept
+/// per direction and size so painting one builds nothing.
+#[derive(Default)]
+struct Triangles {
+    paths: Vec<(Tri, i32, i32, tiny_skia::Path)>,
+}
+
+impl Triangles {
+    /// Distinct sizes kept before the list starts over (a scale change).
+    const KEEP: usize = 8;
+
+    /// A filled triangle in `c` filling `area`, a rectangle of whole
+    /// physical pixels.
+    fn draw(&mut self, p: &mut crate::Painter<'_>, area: PxRect, dir: Tri, c: Rgba) {
+        let (w, h) = (area.w(), area.h());
+        let at = match self
+            .paths
+            .iter()
+            .position(|e| e.0 == dir && e.1 == w && e.2 == h)
+        {
+            Some(at) => at,
+            None => {
+                let Some(path) = triangle_path(dir, w as f32, h as f32) else {
+                    return;
+                };
+                if self.paths.len() >= Self::KEEP {
+                    self.paths.clear();
+                }
+                self.paths.push((dir, w, h, path));
+                self.paths.len() - 1
+            }
+        };
+        if let Some(e) = self.paths.get(at) {
+            p.path(area, &e.3, c, None);
+        }
+    }
+}
+
+fn triangle_path(dir: Tri, w: f32, h: f32) -> Option<tiny_skia::Path> {
     let mut pb = tiny_skia::PathBuilder::new();
     match dir {
         Tri::Up => {
@@ -481,9 +528,7 @@ fn triangle(p: &mut crate::Painter<'_>, area: PxRect, dir: Tri, c: Rgba) {
         }
     }
     pb.close();
-    if let Some(path) = pb.finish() {
-        p.path(area, &path, c, None);
-    }
+    pb.finish()
 }
 
 fn edge_frame(p: &mut crate::Painter<'_>, look: &crate::Look, r: PxRect, bw: i32, pressed: bool) {
@@ -493,6 +538,11 @@ fn edge_frame(p: &mut crate::Painter<'_>, look: &crate::Look, r: PxRect, bw: i32
         Edge::Raised => p.bevel(r, bw, !pressed, look.bevel_light, look.bevel_dark),
         Edge::Sunken => p.bevel(r, bw, false, look.bevel_light, look.bevel_dark),
     }
+}
+
+/// Which of the table's body faces a cell uses.
+fn face_index(numeric: bool, bold: bool) -> usize {
+    usize::from(numeric) | usize::from(bold) << 1
 }
 
 /// Edge of the indicator triangle: odd, ~30 % of the row height.
@@ -522,12 +572,6 @@ enum Grab {
     },
 }
 
-/// A shaped cell, kept while its row is visible.
-struct Shaped {
-    layout: TextLayout,
-    tone: Tone,
-}
-
 /// A virtualized, sortable, resizable table over a [`TableModel`].
 pub struct Table<M: TableModel> {
     model: M,
@@ -549,9 +593,9 @@ pub struct Table<M: TableModel> {
     cursor_hint: usize,
     row_h: f32,
     geo: Geo,
-    cache: HashMap<(usize, usize), Shaped>,
-    head_cache: HashMap<usize, TextLayout>,
-    cache_scale: f32,
+    /// Body text as regular/bold, proportional/tabular (see [`face_index`]).
+    faces: Faces<4>,
+    triangles: Triangles,
     vbar: Option<(PxRect, Thumb)>,
     hbar: Option<(PxRect, Thumb)>,
     context: Option<Menu>,
@@ -592,9 +636,8 @@ impl<M: TableModel> Table<M> {
             cursor_hint: 0,
             row_h: 0.0,
             geo: Geo::default(),
-            cache: HashMap::new(),
-            head_cache: HashMap::new(),
-            cache_scale: 0.0,
+            faces: Faces::default(),
+            triangles: Triangles::default(),
             vbar: None,
             hbar: None,
             context: None,
@@ -676,8 +719,7 @@ impl<M: TableModel> Table<M> {
 
     /// The model changed (rows added, removed, re-sorted): drop selected
     /// keys that no longer exist, keep the cursor on its key (or at its row
-    /// index when the key is gone), clamp the scroll position and forget
-    /// cached text. Returns whether the selection lost rows.
+    /// index when the key is gone) and clamp the scroll position. Returns whether the selection lost rows.
     pub fn refresh(&mut self) -> bool {
         self.reconcile(None)
     }
@@ -707,16 +749,14 @@ impl<M: TableModel> Table<M> {
             }
         }
         self.hover_row = None;
-        self.cache.clear();
-        self.head_cache.clear();
         self.offset_y = self.offset_y.clamp(0.0, self.max_y());
         self.sel.len() != before
     }
 
-    /// Rows `range` changed in place (same keys): forget their text and
-    /// return the part of the table to repaint, for `Ui::damage_bounds`.
-    pub fn rows_changed(&mut self, range: Range<usize>) -> Option<Bounds> {
-        self.cache.retain(|(r, _), _| !range.contains(r));
+    /// Rows `range` changed in place (same keys): the part of the table to
+    /// repaint, for `Ui::damage_bounds`. Their text is looked up again by
+    /// content, so nothing needs forgetting.
+    pub fn rows_changed(&self, range: Range<usize>) -> Option<Bounds> {
         let vis = self.window();
         let (a, b) = (range.start.max(vis.start), range.end.min(vis.end));
         if a >= b {
@@ -735,8 +775,6 @@ impl<M: TableModel> Table<M> {
     pub fn set_column_width(&mut self, column: usize, w: f32) {
         if let Some(c) = self.columns.get_mut(column) {
             c.width = w.clamp(c.min_w, c.max_w.max(c.min_w));
-            self.cache.clear();
-            self.head_cache.clear();
         }
     }
 
@@ -752,8 +790,6 @@ impl<M: TableModel> Table<M> {
             && (visible || others > 0)
         {
             c.visible = visible;
-            self.cache.clear();
-            self.head_cache.clear();
         }
     }
 
@@ -765,7 +801,6 @@ impl<M: TableModel> Table<M> {
 
     pub fn set_sort(&mut self, s: Option<(usize, SortDir)>) {
         self.sort = s;
-        self.head_cache.clear();
     }
 
     // Selection ---------------------------------------------------------
@@ -926,16 +961,8 @@ impl<M: TableModel> Table<M> {
 
     /// Visible columns with their left and right edge in window
     /// coordinates (scrolled).
-    fn col_spans(&self) -> Vec<(usize, f32, f32)> {
-        let mut x = self.geo.body.x0 - self.offset_x;
-        let mut v = Vec::new();
-        for (i, c) in self.columns.iter().enumerate() {
-            if c.visible {
-                v.push((i, x, x + c.width));
-                x += c.width;
-            }
-        }
-        v
+    fn col_spans(&self) -> impl Iterator<Item = (usize, &Column, f32, f32)> + '_ {
+        spans(&self.columns, self.geo.body.x0 - self.offset_x)
     }
 
     fn col_at(&self, x: f32) -> Option<usize> {
@@ -943,9 +970,8 @@ impl<M: TableModel> Table<M> {
             return None;
         }
         self.col_spans()
-            .into_iter()
-            .find(|(_, a, b)| x >= *a && x < *b)
-            .map(|(i, _, _)| i)
+            .find(|(_, _, a, b)| x >= *a && x < *b)
+            .map(|(i, ..)| i)
     }
 
     fn in_header(&self, y: f32) -> bool {
@@ -958,10 +984,9 @@ impl<M: TableModel> Table<M> {
             return None;
         }
         self.col_spans()
-            .into_iter()
-            .filter(|(i, _, _)| self.columns[*i].resizable)
-            .find(|(_, _, b)| (x - b).abs() <= EDGE_SLOP)
-            .map(|(i, _, _)| i)
+            .filter(|(_, c, ..)| c.resizable)
+            .find(|(.., b)| (x - b).abs() <= EDGE_SLOP)
+            .map(|(i, ..)| i)
     }
 
     fn type_column(&self) -> usize {
@@ -1113,7 +1138,7 @@ impl<M: TableModel> Table<M> {
         let Some(c) = self.columns.get(column).filter(|c| c.visible && c.editable) else {
             return false;
         };
-        let text = self.model.cell(row, column).text;
+        let text = self.model.cell(row, column).text.into_owned();
         let mut edit = crate::edit::TextEdit::new(text.clone());
         match text.rfind('.').filter(|i| c.edit_stem && *i > 0) {
             Some(i) => edit.select(0..i),
@@ -1257,7 +1282,7 @@ impl<M: TableModel> Table<M> {
 
     /// Logical bounds of a visible cell.
     fn cell_bounds(&self, row: usize, col: usize) -> Option<Bounds> {
-        let (_, x0, x1) = self.col_spans().into_iter().find(|(c, ..)| *c == col)?;
+        let (_, _, x0, x1) = self.col_spans().find(|(c, ..)| *c == col)?;
         let (top, bot) = (self.row_edge(row), self.row_edge(row + 1));
         Some(Bounds::new(
             x0.max(self.geo.body.x0),
@@ -1552,11 +1577,6 @@ impl<M: TableModel> Widget for Table<M> {
         }
         let s = cx.scale;
         self.sync(cx.bounds, cx.theme, sb.overlay);
-        if self.cache_scale != s {
-            self.cache.clear();
-            self.head_cache.clear();
-            self.cache_scale = s;
-        }
         if let Some(bg) = look.bg {
             cx.painter.fill(cx.px, bg);
         }
@@ -1566,9 +1586,16 @@ impl<M: TableModel> Widget for Table<M> {
         let pad = px(look.pad_x, s);
         let bw = cx.line(cx.theme.metrics.bevel);
         let win = self.window();
-        self.cache.retain(|(r, _), _| win.contains(r));
-        let spans = self.col_spans();
+        let body_x0 = self.geo.body.x0;
         let st = cx.theme.text_style(&look);
+        self.faces.sync(st, |b, i| {
+            let mut t = b.clone();
+            t.tabular_numerals = i & 1 != 0;
+            if i & 2 != 0 {
+                t.weight = 700.0;
+            }
+            t
+        });
         let tree = self.model.is_tree();
         let first_col = self.first_visible_col();
         let ring = cx.focused && cx.window_focused;
@@ -1599,8 +1626,7 @@ impl<M: TableModel> Widget for Table<M> {
             if let Some(bg) = bg {
                 cx.painter.fill(rp, bg);
             }
-            for &(ci, x0, x1) in &spans {
-                let col = &self.columns[ci];
+            for (ci, col, x0, x1) in spans(&self.columns, body_x0 - self.offset_x) {
                 let cb = snap(Bounds::new(x0, top, x1, bot), s);
                 let cell_px = PxRect::new(cb.x0, rp.y0, cb.x1, rp.y1);
                 let cell_clip = vis.intersect(&cell_px);
@@ -1620,8 +1646,8 @@ impl<M: TableModel> Widget for Table<M> {
                     let name = self.model.icon(i);
                     if thumb.is_some() || name.is_some() {
                         let sz = (self.row_h - 4.0).max(8.0).floor();
-                        let x0 = cell_px.x0 + pad + px(indent, s);
-                        let area = PxRect::new(x0, rp.y0, x0 + px(sz, s), rp.y1);
+                        let ix = cell_px.x0 + pad + px(indent, s);
+                        let area = PxRect::new(ix, rp.y0, ix + px(sz, s), rp.y1);
                         super::paint_icon(cx, name.as_deref(), thumb.as_ref(), sz, area, None);
                         indent += sz + look.pad_x;
                     }
@@ -1633,7 +1659,7 @@ impl<M: TableModel> Widget for Table<M> {
                         + px(self.model.depth(i) as f32 * step, s)
                         + (px(step, s) - sz) / 2;
                     let dy = rp.y0 + (rp.h() - sz) / 2;
-                    triangle(
+                    self.triangles.draw(
                         cx.painter,
                         PxRect::new(dx, dy, dx + sz, dy + sz),
                         if open { Tri::Down } else { Tri::Right },
@@ -1641,31 +1667,20 @@ impl<M: TableModel> Widget for Table<M> {
                     );
                 }
                 let avail = ((x1 - x0) - 2.0 * look.pad_x - indent).max(0.0);
-                let model = &self.model;
-                let text = &mut *cx.text;
-                let sh = self.cache.entry((i, ci)).or_insert_with(|| {
-                    let cell = model.cell(i, ci);
-                    let mut ts = st.clone();
-                    ts.tabular_numerals = col.numeric;
-                    if cell.bold {
-                        ts.weight = 700.0;
-                    }
-                    Shaped {
-                        layout: elided_layout(text, &cell.text, &ts, avail, s),
-                        tone: cell.tone,
-                    }
-                });
-                let wpx = (sh.layout.width() * s).ceil() as i32;
+                let cell = self.model.cell(i, ci);
+                let face = self.faces.get(st, face_index(col.numeric, cell.bold));
+                let layout = cx.text.layout_elided(&cell.text, face, avail, s);
+                let wpx = (layout.width() * s).ceil() as i32;
                 let mut inner = cell_px;
                 inner.x0 += px(indent, s);
                 let x = aligned_x(inner, pad, wpx, col.align);
-                let y = rp.y0 + ((rp.h() as f32 - sh.layout.height() * s) / 2.0).round() as i32;
-                let c = match (selected, sh.tone) {
+                let y = rp.y0 + ((rp.h() as f32 - layout.height() * s) / 2.0).round() as i32;
+                let c = match (selected, cell.tone) {
                     (true, _) | (false, Tone::Normal) => fg,
                     (false, Tone::Muted) => muted,
                     (false, t) => cx.theme.tone(&look, t),
                 };
-                cx.painter.text(cx.text, &sh.layout, x as f32, y as f32, c);
+                cx.painter.text(cx.text, &layout, x as f32, y as f32, c);
             }
             cx.painter.set_clip(vis);
             if ring && cursor == Some(i) {
@@ -1676,8 +1691,6 @@ impl<M: TableModel> Widget for Table<M> {
         // Header, over the rows' strip.
         let head_px = snap(self.geo.header, s);
         let hvis = head_px.intersect(&area);
-        self.head_cache
-            .retain(|c, _| self.columns.get(*c).is_some_and(|c| c.visible));
         if !hvis.is_empty() {
             cx.painter.set_clip(hvis);
             if let Some(bg) = hlook.bg {
@@ -1687,8 +1700,7 @@ impl<M: TableModel> Widget for Table<M> {
             let max_x = snap(self.geo.body, s).x1;
             let tri = tri_px(self.row_h, s);
             let hpad = px(hlook.pad_x, s);
-            for &(ci, x0, x1) in &spans {
-                let col = &self.columns[ci];
+            for (ci, col, x0, x1) in spans(&self.columns, body_x0 - self.offset_x) {
                 let cb = snap(
                     Bounds::new(x0, self.geo.header.y0, x1, self.geo.header.y1),
                     s,
@@ -1714,19 +1726,16 @@ impl<M: TableModel> Widget for Table<M> {
                 let sorted = self.sort.filter(|(c, _)| *c == ci).map(|(_, d)| d);
                 let reserve = if sorted.is_some() { tri + hpad } else { 0 };
                 let avail = (x1 - x0 - 2.0 * hlook.pad_x - reserve as f32 / s).max(0.0);
-                let ly = self
-                    .head_cache
-                    .entry(ci)
-                    .or_insert_with(|| elided_layout(cx.text, &col.title, hst, avail, s));
+                let ly = cx.text.layout_elided(&col.title, hst, avail, s);
                 let wpx = (ly.width() * s).ceil() as i32;
                 let text_box = PxRect::new(cb.x0, cb.y0, cb.x1 - reserve, cb.y1);
                 let x = aligned_x(text_box, hpad, wpx, col.align);
                 let y = cb.y0 + ((cb.h() as f32 - ly.height() * s) / 2.0).round() as i32;
-                cx.painter.text(cx.text, ly, x as f32, y as f32, hlook.fg);
+                cx.painter.text(cx.text, &ly, x as f32, y as f32, hlook.fg);
                 if let Some(d) = sorted {
                     let tx = cb.x1 - hpad - tri;
                     let ty = cb.y0 + (cb.h() - tri) / 2;
-                    triangle(
+                    self.triangles.draw(
                         cx.painter,
                         PxRect::new(tx, ty, tx + tri, ty + tri),
                         if d == SortDir::Asc {
@@ -1850,12 +1859,12 @@ impl<M: TableModel> Widget for Table<M> {
                         start_x,
                         start_w,
                     }) => {
-                        let c = &self.columns[col];
+                        let Some(c) = self.columns.get_mut(col) else {
+                            return true;
+                        };
                         let w = resize_width(start_w, *x - start_x, c.min_w, c.max_w);
                         if w != c.width {
-                            self.columns[col].width = w;
-                            self.cache.clear();
-                            self.head_cache.clear();
+                            c.width = w;
                             self.sync(cx.bounds, cx.theme, overlay);
                             cx.repaint();
                         }
@@ -1919,15 +1928,20 @@ impl<M: TableModel> Widget for Table<M> {
                     if *button != BUTTON_LEFT {
                         return false;
                     }
-                    if let Some(c) = self.edge_at(*x, *y) {
+                    if let Some((c, w)) = self
+                        .edge_at(*x, *y)
+                        .and_then(|c| Some((c, self.columns.get(c)?.width)))
+                    {
                         self.grab = Some(Grab::Resize {
                             col: c,
                             start_x: *x,
-                            start_w: self.columns[c].width,
+                            start_w: w,
                         });
                         return true;
                     }
-                    self.press_head = self.col_at(*x).filter(|c| self.columns[*c].sortable);
+                    self.press_head = self
+                        .col_at(*x)
+                        .filter(|c| self.columns.get(*c).is_some_and(|c| c.sortable));
                     cx.repaint_rect(self.geo.header);
                     return true;
                 }
@@ -1946,12 +1960,13 @@ impl<M: TableModel> Widget for Table<M> {
                     return false;
                 }
                 // Disclosure triangle of a tree row.
+                let lead = self
+                    .col_spans()
+                    .find(|(i, ..)| Some(*i) == self.first_visible_col())
+                    .map(|(_, _, x0, _)| x0);
                 if self.model.is_tree()
                     && self.model.expanded(row).is_some()
-                    && let Some((_, x0, _)) = self
-                        .col_spans()
-                        .into_iter()
-                        .find(|(i, _, _)| Some(*i) == self.first_visible_col())
+                    && let Some(x0) = lead
                 {
                     let left =
                         x0 + cx.theme.list.pad_x + self.model.depth(row) as f32 * self.indent();
@@ -1987,7 +2002,6 @@ impl<M: TableModel> Widget for Table<M> {
                     if self.in_header(*y) && self.col_at(*x) == Some(c) {
                         let (col, dir) = next_sort(self.sort, c);
                         self.sort = Some((col, dir));
-                        self.head_cache.clear();
                         cx.emit(Event::SortRequested(cx.id, col, dir));
                     }
                 }
@@ -2021,18 +2035,12 @@ impl<M: TableModel> Widget for Table<M> {
         }
     }
 
-    fn invalidate(&mut self) {
-        self.cache.clear();
-        self.head_cache.clear();
-    }
-
     fn access(&self) -> Access {
-        let spans = self.col_spans();
-        let header = spans
-            .iter()
-            .map(|&(ci, x0, x1)| HeaderAccess {
+        let header: Vec<HeaderAccess> = self
+            .col_spans()
+            .map(|(ci, col, x0, x1)| HeaderAccess {
                 column: ci,
-                title: self.columns[ci].title.clone(),
+                title: col.title.clone(),
                 sort: self.sort.filter(|(c, _)| *c == ci).map(|(_, d)| d),
                 bounds: Bounds::new(x0, self.geo.header.y0, x1, self.geo.header.y1),
             })
@@ -2048,11 +2056,11 @@ impl<M: TableModel> Widget for Table<M> {
                         level: tree.then(|| self.model.depth(i) + 1),
                         expanded: self.model.expanded(i),
                         bounds: Bounds::new(self.geo.body.x0, top, self.geo.body.x1, bot),
-                        cells: spans
-                            .iter()
-                            .map(|&(ci, x0, x1)| CellAccess {
+                        cells: self
+                            .col_spans()
+                            .map(|(ci, _, x0, x1)| CellAccess {
                                 column: ci,
-                                text: self.model.cell(i, ci).text,
+                                text: self.model.cell(i, ci).text.into_owned(),
                                 bounds: Bounds::new(x0, top, x1, bot),
                             })
                             .collect(),
@@ -2066,7 +2074,7 @@ impl<M: TableModel> Widget for Table<M> {
             role: Role::Table,
             table: Some(Box::new(TableAccess {
                 rows: self.model.len(),
-                columns: spans.len(),
+                columns: self.col_spans().count(),
                 header,
                 body,
             })),

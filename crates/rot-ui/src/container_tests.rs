@@ -138,10 +138,10 @@ impl TableModel for Files {
     fn key(&self, row: usize) -> u64 {
         self.0[row].0
     }
-    fn cell(&self, row: usize, _column: usize) -> Cell {
+    fn cell(&self, row: usize, _column: usize) -> Cell<'_> {
         Cell::text(self.0[row].1.clone())
     }
-    fn icon(&self, _row: usize) -> Option<String> {
+    fn icon(&self, _row: usize) -> Option<std::borrow::Cow<'_, str>> {
         Some("test-grid-missing".into())
     }
 }

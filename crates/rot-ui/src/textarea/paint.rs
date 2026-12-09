@@ -112,7 +112,8 @@ impl TextArea {
             .notes
             .binary_search_by_key(&line, |n| n.0)
             .ok()
-            .map(|i| self.notes[i].1.clone());
+            .and_then(|i| self.notes.get(i))
+            .map(|n| n.1.clone());
         let Some(e) = self.cache.get_mut(&line) else {
             return;
         };
@@ -224,13 +225,15 @@ impl TextArea {
         }
         let first = {
             let mut i = self.marks.partition_point(|(r, _)| r.start < ls);
-            while i > 0 && self.marks[i - 1].0.end > ls {
+            while i > 0 && self.marks.get(i - 1).is_some_and(|m| m.0.end > ls) {
                 i -= 1;
             }
             i
         };
-        for (r, kind) in self.marks[first..]
+        for (r, kind) in self
+            .marks
             .iter()
+            .skip(first)
             .take_while(|(r, _)| r.start <= le)
         {
             let (a, b) = (r.start.max(ls) - ls, r.end.min(le).saturating_sub(ls));
@@ -284,10 +287,16 @@ impl TextArea {
         }
 
         // Annotation at the right edge, after the text.
-        if let (Some(note), Ok(i)) = (&e.note, self.notes.binary_search_by_key(&line, |n| n.0)) {
+        if let (Some(note), Some(n)) = (
+            &e.note,
+            self.notes
+                .binary_search_by_key(&line, |n| n.0)
+                .ok()
+                .and_then(|i| self.notes.get(i)),
+        ) {
             let end = e.layout.caret(e.layout.text_len());
             let x = (g.clip_x1 - g.pad - note.width()).max(ox + end.x + 2.0 * cw);
-            let col = cx.tone(look, self.notes[i].2);
+            let col = cx.tone(look, n.2);
             cx.painter.text(
                 cx.text,
                 note,
@@ -297,19 +306,7 @@ impl TextArea {
             );
         }
 
-        // Composition underline and caret.
-        if let Some((at, len, cursor)) = pre {
-            let u = cx.line(1.0);
-            for rc in e
-                .layout
-                .selection_rects(e.tabs.to_disp(at)..e.tabs.to_disp(at + len))
-            {
-                let rp = rect_px(&rc);
-                cx.painter
-                    .fill(PxRect::new(rp.x0, rp.y1 - u, rp.x1, rp.y1), look.fg);
-            }
-            let _ = cursor;
-        }
+        // Caret (the composition's underline is part of the line's text).
         let caret_rel = self.caret.saturating_sub(ls);
         let caret_disp = match pre {
             Some((at, len, c)) => e.tabs.to_disp(at + c.map_or(len, |c| c.1.min(len))),

@@ -532,8 +532,10 @@ impl ColorPicker {
         let (used, events) = match p {
             Part::Hex => cx.part(b, focused, false, |c| self.hex.input(c, ev)),
             _ => {
-                let i = p_index(p);
-                cx.part(b, focused, false, |c| self.channels[i].input(c, ev))
+                let Some(channel) = self.channels.get_mut(p_index(p)) else {
+                    return false;
+                };
+                cx.part(b, focused, false, |c| channel.input(c, ev))
             }
         };
         for e in events {
@@ -571,7 +573,11 @@ impl ColorPicker {
                 cx.repaint();
             }
             (_, Event::Changed(_)) => {
-                let v = |i: usize| self.channels[i].value().round().clamp(0.0, 255.0) as u8;
+                let v = |i: usize| {
+                    self.channels
+                        .get(i)
+                        .map_or(0, |c| c.value().round().clamp(0.0, 255.0) as u8)
+                };
                 let c = Rgba {
                     r: v(0),
                     g: v(1),
@@ -761,18 +767,15 @@ impl Widget for ColorPicker {
         }
 
         // Fields and the preview swatch.
-        let focused = |p: Part, me: &ColorPicker, cx: &PaintCx<'_, '_>| cx.focused && me.focus == p;
-        let f = focused(Part::Hex, self, cx);
+        let f = cx.focused && self.focus == Part::Hex;
         cx.part(g.hex, f, false, |p| self.hex.paint(p));
         paint_swatch(cx, snap(g.swatch, s), c);
         let n = if self.with_alpha { 4 } else { 3 };
-        for (i, part) in [Part::Red, Part::Green, Part::Blue, Part::Opacity]
-            .into_iter()
-            .take(n)
-            .enumerate()
-        {
-            let f = focused(part, self, cx);
-            cx.part(g.channels[i], f, false, |p| self.channels[i].paint(p));
+        let parts = [Part::Red, Part::Green, Part::Blue, Part::Opacity];
+        let fields = parts.into_iter().zip(self.channels.iter_mut());
+        for ((part, channel), b) in fields.zip(g.channels).take(n) {
+            let f = cx.focused && self.focus == part;
+            cx.part(b, f, false, |p| channel.paint(p));
         }
     }
 

@@ -1,11 +1,9 @@
 //! Pure tests of the table core: column resize, sort toggling, selection,
-//! virtualization window, scrollbar geometry, elision, tree flattening.
-
-use rot_text::{TextStyle, TextSystem};
+//! virtualization window, scrollbar geometry, tree flattening.
 
 use super::table::{
-    Cell, Expand, Selection, SortDir, TableModel, elided_layout, geometry, max_row_offset,
-    next_sort, offset_for_row, resize_width, visible_rows,
+    Cell, Expand, Selection, SortDir, TableModel, geometry, max_row_offset, next_sort,
+    offset_for_row, resize_width, visible_rows,
 };
 use super::tree::{TreeCells, TreeData, TreeNode};
 use crate::geom::{Bounds, snap};
@@ -124,27 +122,9 @@ fn selection_ranges_toggles_and_stable_keys() {
     assert!(s.is_empty());
 }
 
-#[test]
-fn elision_cuts_at_graphemes_and_fits() {
-    let mut ts = TextSystem::new();
-    let st = TextStyle::ui(&crate::theme::builtin_tokens().typography);
-    let text = "A rather long file name that will not fit.txt";
-    let full = ts.layout(text, &st, None, 1.0).width();
-    let l = elided_layout(&mut ts, text, &st, 80.0, 1.0);
-    assert!(l.width() <= 80.0 && l.width() > 40.0, "{}", l.width());
-    assert!(l.width() < full);
-    let same = elided_layout(&mut ts, text, &st, full + 1.0, 1.0);
-    assert_eq!(same.width(), full);
-    let tiny = elided_layout(&mut ts, text, &st, 1.0, 1.0);
-    assert!(tiny.width() < 20.0);
-    let one = elided_layout(&mut ts, "a\nb", &st, 500.0, 1.0);
-    let single = ts.layout("ab", &st, None, 1.0);
-    assert_eq!(one.height(), single.height(), "a single line");
-}
-
 struct Names;
 impl TreeCells for Names {
-    fn cell(&self, key: u64, _column: usize) -> Cell {
+    fn cell(&self, key: u64, _column: usize) -> Cell<'_> {
         Cell::text(format!("node {key}"))
     }
 }

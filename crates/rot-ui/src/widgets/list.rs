@@ -1,8 +1,7 @@
 use crate::widget::{Constraint, MeasureCx, Measured};
-use std::collections::HashMap;
+use rot_text::Align;
 
-use rot_text::{Align, TextLayout};
-
+use super::faces::Faces;
 use crate::geom::{Bounds, PxRect, px, snap};
 use crate::scrollbar::{self, Part, Thumb};
 use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Input, Key, PaintCx, Role, Widget};
@@ -36,9 +35,10 @@ impl ListRow {
 }
 
 /// Virtualized single-selection list. Only rows inside the viewport are
-/// shaped and painted; their text layouts are cached while visible, so
-/// memory and paint time are bounded by the viewport, not the row count.
-/// Owns its scroll offset (rows are fixed height).
+/// shaped and painted, through the shared text cache
+/// ([`rot_text::TextSystem::layout_cached`]), so work per frame is bounded
+/// by the viewport, not the row count, and scrolling shapes only the rows
+/// that just appeared. Owns its scroll offset (rows are fixed height).
 pub struct List {
     rows: Vec<ListRow>,
     selected: Option<usize>,
@@ -51,8 +51,8 @@ pub struct List {
     row_h: f32,
     view_h: f32,
     top: f32,
-    cache: HashMap<usize, (TextLayout, Option<TextLayout>)>,
-    cache_scale: f32,
+    /// The row face with start alignment, for details.
+    detail_face: Faces<1>,
     /// Scrollbar strip and thumb of the last paint (physical).
     bar: Option<(PxRect, Thumb)>,
     /// Grab offset inside the thumb while dragging it.
@@ -76,8 +76,7 @@ impl List {
             row_h: 0.0,
             view_h: 0.0,
             top: 0.0,
-            cache: HashMap::new(),
-            cache_scale: 0.0,
+            detail_face: Faces::default(),
             bar: None,
             bar_grab: None,
         }
@@ -124,7 +123,6 @@ impl List {
         self.rows = rows;
         self.offset = 0.0;
         self.hover_row = None;
-        self.cache.clear();
         true
     }
 
@@ -148,9 +146,13 @@ impl List {
         if self.rows.is_empty() {
             return;
         }
-        let cur = self.selected.unwrap_or(0) as isize;
-        let n = (cur + delta).clamp(0, self.rows.len() as isize - 1);
-        self.set_value(Some(n as usize));
+        let last = self.rows.len().saturating_sub(1);
+        let n = self
+            .selected
+            .unwrap_or(0)
+            .saturating_add_signed(delta)
+            .min(last);
+        self.set_value(Some(n));
     }
 
     fn page(&self) -> isize {
@@ -212,10 +214,6 @@ impl Widget for List {
         self.view_h = cx.bounds.h();
         self.top = cx.bounds.y0;
         self.offset = self.offset.clamp(0.0, self.max_offset());
-        if self.cache_scale != s {
-            self.cache.clear();
-            self.cache_scale = s;
-        }
         if let Some(bg) = look.bg {
             cx.painter.fill(cx.px, bg);
         }
@@ -234,18 +232,13 @@ impl Widget for List {
         let first = (self.offset / self.row_h).floor() as usize;
         let last =
             (((self.offset + self.view_h) / self.row_h).ceil() as usize).min(self.rows.len());
-        self.cache.retain(|k, _| *k >= first && *k < last);
         let clip = cx.painter.clip();
         let list_clip = clip.intersect(&cx.px);
         let pad = crate::geom::px(look.pad_x, s);
         let st = cx.theme.text_style(&look);
-        let start;
-        let st_detail = if st.align == Align::Start {
-            st
-        } else {
-            start = st.clone().with_align(Align::Start);
-            &start
-        };
+        self.detail_face
+            .sync(st, |b, _| b.clone().with_align(Align::Start));
+        let st_detail = self.detail_face.get(st, 0);
         for i in first..last {
             let y0 = cx.bounds.y0 + i as f32 * self.row_h - self.offset;
             let rb = Bounds::new(cx.bounds.x0, y0, cx.bounds.x1 - bar_l, y0 + self.row_h);
@@ -269,15 +262,12 @@ impl Widget for List {
             if let Some(bg) = bg {
                 cx.painter.fill(rp, bg);
             }
-            let row = &self.rows[i];
-            let e = self.cache.entry(i).or_insert_with(|| {
-                (
-                    cx.text.layout(&row.text, st, None, s),
-                    row.detail
-                        .as_ref()
-                        .map(|d| cx.text.layout(d, st_detail, None, s)),
-                )
-            });
+            let Some(row) = self.rows.get(i) else { break };
+            let title = cx.text.layout_cached(&row.text, st, None, s);
+            let detail = row
+                .detail
+                .as_deref()
+                .map(|d| cx.text.layout_cached(d, st_detail, None, s));
             let mut lead = pad;
             if let Some(name) = &row.icon {
                 let sz = (self.row_h - 4.0).max(8.0).floor();
@@ -287,9 +277,9 @@ impl Widget for List {
                 super::paint_icon(cx, Some(name), None, sz, area, None);
                 lead += w + pad;
             }
-            let (tx, ty) = super::text_origin(rp, lead, &e.0, s);
+            let (tx, ty) = super::text_origin(rp, lead, &title, s);
             let mut text_clip = list_clip.intersect(&rp);
-            if let Some(d) = &e.1 {
+            if let Some(d) = &detail {
                 let dw = (d.width() * s).ceil() as i32;
                 let dx = rp.x1 - pad - dw;
                 let (_, dy) = super::text_origin(rp, 0, d, s);
@@ -297,7 +287,7 @@ impl Widget for List {
                 text_clip.x1 = text_clip.x1.min(dx - pad);
             }
             cx.painter.set_clip(text_clip);
-            cx.painter.text(cx.text, &e.0, tx, ty, fg);
+            cx.painter.text(cx.text, &title, tx, ty, fg);
         }
         cx.painter.set_clip(clip);
         if overflow {
@@ -344,7 +334,7 @@ impl Widget for List {
                 if self.rows.is_empty() {
                     return false;
                 }
-                self.set_selected(cx, target.min(self.rows.len() - 1));
+                self.set_selected(cx, target.min(self.rows.len().saturating_sub(1)));
                 true
             }
             Input::Scroll { dy, steps120_y, .. } => {
@@ -459,20 +449,16 @@ impl Widget for List {
         self.focusable
     }
 
-    fn invalidate(&mut self) {
-        self.cache.clear();
-    }
-
     fn access(&self) -> Access {
         let mut items = Vec::new();
         if self.row_h > 0.0 && !self.rows.is_empty() {
             let first = (self.offset / self.row_h).floor() as usize;
             let last =
                 (((self.offset + self.view_h) / self.row_h).ceil() as usize).min(self.rows.len());
-            for i in first..last {
+            for (i, row) in self.rows.iter().enumerate().take(last).skip(first) {
                 let y0 = self.top + i as f32 * self.row_h - self.offset;
                 items.push((
-                    self.rows[i].text.clone(),
+                    row.text.clone(),
                     self.selected == Some(i),
                     Bounds::new(0.0, y0, 0.0, y0 + self.row_h),
                 ));

@@ -64,7 +64,7 @@ pub struct ProcCells {
 }
 
 impl TreeCells for ProcCells {
-    fn cell(&self, key: u64, column: usize) -> Cell {
+    fn cell(&self, key: u64, column: usize) -> Cell<'_> {
         let Some(p) = self.map.get(&key) else {
             return Cell::text("");
         };

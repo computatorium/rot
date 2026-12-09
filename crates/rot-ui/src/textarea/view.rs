@@ -232,20 +232,26 @@ impl TextArea {
             _ => p,
         };
         let Some(syn) = self.syn else { return };
-        let styled: Vec<rot_text::Span> = spans
+        let mut styled: Vec<rot_text::Span> = spans
             .iter()
             .filter(|(_, r)| *r != crate::theme::SynRole::Plain)
-            .map(|(r, role)| {
-                let (color, bold, italic) = syn[*role as usize];
-                rot_text::Span {
+            .filter_map(|(r, role)| {
+                let (color, bold, italic) = *syn.get(*role as usize)?;
+                Some(rot_text::Span {
                     range: tabs.to_disp(shift(r.start))..tabs.to_disp(shift(r.end)),
                     weight: bold.then_some(700.0),
                     italic: italic.then_some(true),
                     color: Some(color),
                     ..rot_text::Span::default()
-                }
+                })
             })
             .collect();
+        // The composition is an underline over the text it will become.
+        if let Some((at, len)) = pre {
+            styled.push(rot_text::Span::preedit(
+                tabs.to_disp(at)..tabs.to_disp(at + len),
+            ));
+        }
         let layout = ts.layout_rich(&disp, &m.style, &styled, self.g.wrap_w, scale);
         self.shaped += 1;
         self.max_w_seen = self.max_w_seen.max(layout.width());

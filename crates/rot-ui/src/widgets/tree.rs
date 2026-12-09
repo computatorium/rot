@@ -38,7 +38,7 @@ impl TreeNode {
 
 /// The cell text of nodes, owned by the app.
 pub trait TreeCells: 'static {
-    fn cell(&self, key: u64, column: usize) -> Cell;
+    fn cell(&self, key: u64, column: usize) -> Cell<'_>;
 }
 
 struct Node {
@@ -210,10 +210,13 @@ impl<C: TreeCells> TableModel for TreeData<C> {
         self.flat.len()
     }
     fn key(&self, row: usize) -> u64 {
-        self.flat[row].0
+        self.flat.get(row).map_or(0, |f| f.0)
     }
-    fn cell(&self, row: usize, column: usize) -> Cell {
-        self.cells.cell(self.flat[row].0, column)
+    fn cell(&self, row: usize, column: usize) -> Cell<'_> {
+        match self.flat.get(row) {
+            Some(f) => self.cells.cell(f.0, column),
+            None => Cell::default(),
+        }
     }
     fn row_of_key(&self, key: u64) -> Option<usize> {
         self.index.get(&key).copied()
@@ -222,18 +225,20 @@ impl<C: TreeCells> TableModel for TreeData<C> {
         true
     }
     fn depth(&self, row: usize) -> usize {
-        self.flat[row].1
+        self.flat.get(row).map_or(0, |f| f.1)
     }
     fn expanded(&self, row: usize) -> Option<bool> {
-        let n = self.nodes.get(&self.flat[row].0)?;
+        let n = self.nodes.get(&self.flat.get(row)?.0)?;
         n.has_children.then_some(n.expanded)
     }
     fn set_expanded(&mut self, row: usize, expanded: bool) -> Expand {
-        let key = self.flat[row].0;
+        let Some(key) = self.flat.get(row).map(|f| f.0) else {
+            return Expand::Unchanged;
+        };
         self.set_expanded_key(key, expanded)
     }
     fn parent_row(&self, row: usize) -> Option<usize> {
-        let p = self.nodes.get(&self.flat[row].0)?.parent?;
+        let p = self.nodes.get(&self.flat.get(row)?.0)?.parent?;
         self.index.get(&p).copied()
     }
 }

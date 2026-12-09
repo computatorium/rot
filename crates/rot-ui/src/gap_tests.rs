@@ -219,7 +219,7 @@ impl TableModel for Pics {
     fn key(&self, row: usize) -> u64 {
         row as u64
     }
-    fn cell(&self, row: usize, _column: usize) -> Cell {
+    fn cell(&self, row: usize, _column: usize) -> Cell<'_> {
         Cell::text(format!("pic {row}"))
     }
     fn thumbnail(&self, row: usize) -> Option<Image> {

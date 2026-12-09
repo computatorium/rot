@@ -762,7 +762,6 @@ impl Cx<'_> {
     /// for those it did not bind. The classic aliases (Shift+Insert,
     /// Ctrl+Insert, Shift+Delete) always work too.
     pub fn edit_command(&self, k: &KeyPress) -> Option<EditCmd> {
-        use crate::standard::STANDARD_KEYS;
         const CMDS: [(&str, EditCmd); 6] = [
             ("copy", EditCmd::Copy),
             ("cut", EditCmd::Cut),
@@ -775,12 +774,7 @@ impl Cx<'_> {
             let hit = if self.shortcuts.is_bound(name) {
                 self.shortcuts.triggers(name, k)
             } else {
-                STANDARD_KEYS
-                    .iter()
-                    .filter(|d| d.name == name)
-                    .flat_map(|d| d.chord.split('|'))
-                    .filter_map(|c| crate::shortcut::Chord::parse(c).ok())
-                    .any(|c| c.matches(k))
+                crate::standard::default_chords(name).any(|c| c.matches(k))
             };
             if hit {
                 return Some(cmd);

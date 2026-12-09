@@ -36,7 +36,7 @@ impl TableModel for AlarmModel {
     fn key(&self, row: usize) -> u64 {
         self.rows.get(row).map_or(0, |r| r.key)
     }
-    fn cell(&self, row: usize, column: usize) -> Cell {
+    fn cell(&self, row: usize, column: usize) -> Cell<'_> {
         let Some(r) = self.rows.get(row) else {
             return Cell::text("");
         };
