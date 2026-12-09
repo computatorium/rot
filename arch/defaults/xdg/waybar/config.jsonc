@@ -6,7 +6,6 @@
 {
   "layer": "top",
   "position": "top",
-  "height": 24,
   "spacing": 0,
   "modules-left": ["ext/workspaces"],
   "modules-center": ["clock"],
