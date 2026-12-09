@@ -244,42 +244,6 @@ pub struct SortSpec {
     pub today: i64,
 }
 
-pub fn natural_cmp(a: &str, b: &str) -> Ordering {
-    let (mut a, mut b) = (a.chars().peekable(), b.chars().peekable());
-    loop {
-        match (a.peek().copied(), b.peek().copied()) {
-            (None, None) => return Ordering::Equal,
-            (None, Some(_)) => return Ordering::Less,
-            (Some(_), None) => return Ordering::Greater,
-            (Some(x), Some(y)) if x.is_ascii_digit() && y.is_ascii_digit() => {
-                let mut dx = String::new();
-                let mut dy = String::new();
-                while let Some(c) = a.peek().copied().filter(char::is_ascii_digit) {
-                    dx.push(c);
-                    a.next();
-                }
-                while let Some(c) = b.peek().copied().filter(char::is_ascii_digit) {
-                    dy.push(c);
-                    b.next();
-                }
-                let (tx, ty) = (dx.trim_start_matches('0'), dy.trim_start_matches('0'));
-                let o = tx.len().cmp(&ty.len()).then_with(|| tx.cmp(ty));
-                if o != Ordering::Equal {
-                    return o;
-                }
-            }
-            (Some(x), Some(y)) => {
-                let o = x.cmp(&y);
-                if o != Ordering::Equal {
-                    return o;
-                }
-                a.next();
-                b.next();
-            }
-        }
-    }
-}
-
 pub fn compare(a: &Item, b: &Item, s: SortSpec) -> Ordering {
     if s.group != Group::None {
         let key = |i: &Item| {
@@ -299,7 +263,7 @@ pub fn compare(a: &Item, b: &Item, s: SortSpec) -> Ordering {
         };
     }
     let by_name = || {
-        natural_cmp(&a.lname, &b.lname)
+        rot_base::natural_cmp(&a.lname, &b.lname)
             .then_with(|| a.name.cmp(&b.name))
             .then_with(|| a.path.cmp(&b.path))
     };

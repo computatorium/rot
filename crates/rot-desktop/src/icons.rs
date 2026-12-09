@@ -268,6 +268,9 @@ impl Icons {
                 })
             });
         if let Ok(mut m) = self.themes.lock() {
+            if m.len() >= CACHE_MAX {
+                m.clear();
+            }
             m.insert(key, t.clone());
         }
         t

@@ -7,6 +7,8 @@ use anyhow::{Context, Result};
 
 use crate::entry::{Entry, current_desktops, data_dirs, load_id};
 
+const DESCRIBED_MAX: usize = 2048;
+
 pub const DIRECTORY: &str = "inode/directory";
 pub const OCTET: &str = "application/octet-stream";
 pub const TEXT: &str = "text/plain";
@@ -174,6 +176,9 @@ impl MimeDb {
             .and_then(|t| comment(&t))
             .map_or_else(|| mime.clone(), |c| Arc::from(c.as_str()));
         if let Ok(mut c) = self.described.lock() {
+            if c.len() >= DESCRIBED_MAX {
+                c.clear();
+            }
             c.insert(mime.clone(), d.clone());
         }
         d
