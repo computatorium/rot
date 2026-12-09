@@ -220,8 +220,7 @@ impl State {
         let scale = self.wins[fi].scale();
         let (int_scale, frac_scale) = (self.wins[fi].int_scale, self.wins[fi].frac_scale);
         let pid = self.alloc_id();
-        let text = self.text_pool.pop().unwrap_or_default();
-        let mut ui = self.wins[fi].ui.new_like(text);
+        let mut ui = self.wins[fi].ui.new_like();
         let PopupSpec {
             anchor_rect,
             anchor,
@@ -294,6 +293,7 @@ impl State {
             int_scale,
             frac_scale,
             logical: (w as u32, h as u32),
+            output: None,
             configured: false,
             frame_pending: false,
             buffers: Vec::new(),

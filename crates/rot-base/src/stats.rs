@@ -29,11 +29,14 @@ pub enum Stat {
     TextSystems,
     /// Microseconds from an input event to the commit it caused (summed).
     InputToCommitUs,
+    /// An image was resampled to a new size (one per image and size, then
+    /// cached).
+    ImageScale,
 }
 
 impl Stat {
     /// Every counter, in declaration order.
-    pub const ALL: [Stat; 8] = [
+    pub const ALL: [Stat; 9] = [
         Stat::Shape,
         Stat::Measure,
         Stat::LayoutNode,
@@ -42,6 +45,7 @@ impl Stat {
         Stat::EnvReentry,
         Stat::TextSystems,
         Stat::InputToCommitUs,
+        Stat::ImageScale,
     ];
 
     /// The counter's name as printed in reports.
@@ -55,6 +59,7 @@ impl Stat {
             Stat::EnvReentry => "env_reentry",
             Stat::TextSystems => "text_systems",
             Stat::InputToCommitUs => "input_to_commit_us",
+            Stat::ImageScale => "image_scale",
         }
     }
 

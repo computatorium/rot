@@ -225,7 +225,7 @@ impl Widget for ComboBox {
         let widest = self
             .items
             .iter()
-            .map(|i| cx.text.layout(i, &st, None, cx.scale).width().ceil())
+            .map(|i| cx.text.layout(i, st, None, cx.scale).width().ceil())
             .fold(0.0, f32::max);
         let h = cx.theme.metrics.control_h;
         ((widest + 2.0 * look.pad_x + h).max(h * 4.0), h)
@@ -248,7 +248,7 @@ impl Widget for ComboBox {
         let text = self.value_text().unwrap_or("").to_string();
         let st = cx.theme.text_style(&look);
         let l = super::keyed_layout(&mut self.cache, &text, s, || {
-            cx.text.layout(&text, &st, None, s)
+            cx.text.layout(&text, st, None, s)
         });
         let arrow_w = crate::geom::px(cx.theme.metrics.control_h * 0.5, s);
         let (tx, ty) = text_origin(inner, crate::geom::px(look.pad_x, s), l, s);

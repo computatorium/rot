@@ -164,7 +164,7 @@ impl Widget for DateEdit {
         let st = cx.theme.text_style(&look);
         // The widest short date of a year: 28 December of a late year.
         let sample = Self::text_of(CivilDate::new(2088, 12, 28).unwrap_or(self.value));
-        let w = cx.text.layout(&sample, &st, None, cx.scale).width().ceil();
+        let w = cx.text.layout(&sample, st, None, cx.scale).width().ceil();
         let h = cx.theme.metrics.control_h;
         (w + 2.0 * look.pad_x + h + h * 0.5, h)
     }
@@ -589,7 +589,7 @@ impl TimeEdit {
         let (text, _) = self.model.layout();
         let stale = !matches!(&self.layout, Some((t, sc, _)) if *t == text && *sc == s);
         if stale {
-            let l = ts.layout(&text, &theme.text_style(look), None, s);
+            let l = ts.layout(&text, theme.text_style(look), None, s);
             self.layout = Some((text, s, l));
         }
     }
@@ -606,7 +606,7 @@ impl Widget for TimeEdit {
             ..self.model.clone()
         };
         let (text, _) = widest.layout();
-        let w = cx.text.layout(&text, &st, None, cx.scale).width().ceil();
+        let w = cx.text.layout(&text, st, None, cx.scale).width().ceil();
         let h = cx.theme.metrics.control_h;
         (w + 2.0 * look.pad_x + h * 0.3, h)
     }

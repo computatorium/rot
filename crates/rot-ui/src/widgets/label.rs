@@ -74,7 +74,7 @@ impl Label {
         let fresh = match self.cache.take() {
             Some(c) if c.1 == w && c.0.scale() == scale => c,
             _ => {
-                let st = theme.text_style(look).with_align(self.align);
+                let st = theme.text_style(look).clone().with_align(self.align);
                 (ts.layout(&self.text, &st, w, scale), w)
             }
         };

@@ -236,7 +236,7 @@ impl Tabs {
         let st = theme.text_style(&theme.label);
         self.marks = MARKS
             .iter()
-            .map(|m| cx_text.layout(m, &st, None, s))
+            .map(|m| cx_text.layout(m, st, None, s))
             .collect();
         self.marks_scale = s;
     }

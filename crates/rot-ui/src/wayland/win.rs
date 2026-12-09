@@ -16,6 +16,8 @@ use sctk::shm::slot::{Buffer, SlotPool};
 use sctk::shm::{Shm, ShmHandler};
 use smithay_client_toolkit as sctk;
 
+use rot_text::{Antialias, RenderConfig};
+
 use crate::geom::{Damage, PxRect};
 use crate::paint::Painter;
 use crate::ui::Ui;
@@ -52,6 +54,27 @@ pub(super) fn pool_should_shrink(pool_len: usize, size: (u32, u32), in_flight: b
 }
 
 pub(super) type WinId = u32;
+
+/// How glyphs are rasterized on a surface (core plan §3.5): LCD RGB or BGR
+/// only where it is correct, which is an unrotated panel with a known
+/// horizontal stripe order at scale 1. Rotated, scaled or unknown outputs
+/// get grayscale.
+pub(super) fn render_config(
+    subpixel: wl_output::Subpixel,
+    transform: wl_output::Transform,
+    scale: f32,
+) -> RenderConfig {
+    let upright = transform == wl_output::Transform::Normal && (scale - 1.0).abs() < 1e-3;
+    let antialias = match subpixel {
+        wl_output::Subpixel::HorizontalRgb if upright => Antialias::SubpixelRgb,
+        wl_output::Subpixel::HorizontalBgr if upright => Antialias::SubpixelBgr,
+        _ => Antialias::Grayscale,
+    };
+    RenderConfig {
+        antialias,
+        ..RenderConfig::default()
+    }
+}
 
 pub(super) enum Surf {
     Window(Window),
@@ -102,6 +125,10 @@ pub(super) struct Win {
     pub(super) int_scale: i32,
     pub(super) frac_scale: Option<f32>,
     pub(super) logical: (u32, u32),
+    /// The output the compositor last said this surface is on; its
+    /// subpixel layout and transform pick the glyph rendering
+    /// ([`render_config`]). `None` until the first `enter`.
+    pub(super) output: Option<wl_output::WlOutput>,
     pub(super) configured: bool,
     pub(super) frame_pending: bool,
     pub(super) buffers: Vec<Buf>,
@@ -149,6 +176,14 @@ impl State {
             return;
         }
         let wl = win.surf.wl().clone();
+        let scale = win.scale();
+        let config = win
+            .output
+            .as_ref()
+            .and_then(|o| self.output_state.info(o))
+            .map_or_else(RenderConfig::default, |i| {
+                render_config(i.subpixel, i.transform, scale)
+            });
         win.ui.take_damage().take_into(&mut win.pending);
         if win.pending.is_empty() {
             return;
@@ -217,6 +252,7 @@ impl State {
             return;
         };
         let mut painter = Painter::new(canvas, w, h, rot_text::PixelOrder::Bgra);
+        win.ui.set_render_config(config);
         win.ui.paint(&mut painter, region.rects());
         for r in &frame {
             wl.damage_buffer(r.x0, r.y0, r.w(), r.h());
@@ -284,6 +320,11 @@ impl CompositorHandler for State {
         surface: &wl_surface::WlSurface,
         output: &wl_output::WlOutput,
     ) {
+        if let Some(i) = self.win_at(surface) {
+            self.wins[i].output = Some(output.clone());
+            // Glyph rendering depends on the output: draw again.
+            self.wins[i].ui.damage_all();
+        }
         // A layer surface sized for a guessed output is re-placed for the
         // one it actually landed on.
         if let Some(i) = self.win_at(surface)
@@ -303,9 +344,14 @@ impl CompositorHandler for State {
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
-        _: &wl_surface::WlSurface,
-        _: &wl_output::WlOutput,
+        surface: &wl_surface::WlSurface,
+        output: &wl_output::WlOutput,
     ) {
+        if let Some(i) = self.win_at(surface)
+            && self.wins[i].output.as_ref() == Some(output)
+        {
+            self.wins[i].output = None;
+        }
     }
 }
 
@@ -336,5 +382,33 @@ mod pool_tests {
         assert!(!pool_should_shrink(big, (400, 300), true));
         // A tooltip pool never shrinks below the floor.
         assert!(!pool_should_shrink(MIN_POOL, (1, 1), false));
+    }
+
+    #[test]
+    fn lcd_text_only_on_upright_scale_one_horizontal_stripes() {
+        use wl_output::{Subpixel, Transform};
+        let aa = |sp, t, scale| render_config(sp, t, scale).antialias;
+        assert_eq!(
+            aa(Subpixel::HorizontalRgb, Transform::Normal, 1.0),
+            Antialias::SubpixelRgb
+        );
+        assert_eq!(
+            aa(Subpixel::HorizontalBgr, Transform::Normal, 1.0),
+            Antialias::SubpixelBgr
+        );
+        for (sp, t, scale) in [
+            (Subpixel::HorizontalRgb, Transform::Normal, 1.5),
+            (Subpixel::HorizontalRgb, Transform::Normal, 2.0),
+            (Subpixel::HorizontalRgb, Transform::_90, 1.0),
+            (Subpixel::VerticalRgb, Transform::Normal, 1.0),
+            (Subpixel::None, Transform::Normal, 1.0),
+            (Subpixel::Unknown, Transform::Normal, 1.0),
+        ] {
+            assert_eq!(
+                aa(sp, t, scale),
+                Antialias::Grayscale,
+                "{sp:?} {t:?} {scale}"
+            );
+        }
     }
 }

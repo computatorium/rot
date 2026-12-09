@@ -73,8 +73,7 @@ impl State {
         let (title, width, modal) = (spec.title.clone(), spec.width, spec.modal);
         let scale = self.wins[fi].scale();
         let (int_scale, frac_scale) = (self.wins[fi].int_scale, self.wins[fi].frac_scale);
-        let text = self.text_pool.pop().unwrap_or_default();
-        let mut ui = self.wins[fi].ui.new_like(text);
+        let mut ui = self.wins[fi].ui.new_like();
         let state = DialogState::build(spec, &mut ui);
         // Open at the spec width (wider if the content cannot be that
         // narrow) and the content's height there. That height is the
@@ -149,6 +148,7 @@ impl State {
             int_scale,
             frac_scale,
             logical: (w, h),
+            output: None,
             configured: false,
             frame_pending: false,
             buffers: Vec::new(),

@@ -200,87 +200,97 @@ impl<'a> Painter<'a> {
         self.scratch = Some(sp);
     }
 
-    /// Draw `img` scaled into `dest` (physical px; bilinear when the sizes
-    /// differ), clipped. `tint`: paint the image's coverage in this colour
-    /// (symbolic icons follow the text colour).
+    /// Draw `img` into `dest` (physical px), clipped. `tint`: paint the
+    /// image's coverage in this colour (symbolic icons follow the text
+    /// colour).
+    ///
+    /// The painter never resamples: `dest` must be exactly the image's size
+    /// (get that size from [`crate::PaintCx::scaled`], which resamples once
+    /// and caches). A mismatch is a bug in the caller: a debug assertion,
+    /// and in release builds the same nearest-pixel blit as
+    /// [`Painter::image_nearest`].
     pub fn image(&mut self, img: &crate::Image, dest: PxRect, tint: Option<Rgba>) {
+        debug_assert!(
+            (dest.w(), dest.h()) == (img.width() as i32, img.height() as i32),
+            "Painter::image needs an exact-size destination (use PaintCx::scaled)"
+        );
+        self.image_nearest(img, dest, tint);
+    }
+
+    /// Draw `img` stretched into `dest` by picking the nearest source pixel
+    /// (no filtering, no allocation), clipped. For images too large to
+    /// cache a resampled copy of, such as a zoomed picture.
+    pub fn image_nearest(&mut self, img: &crate::Image, dest: PxRect, tint: Option<Rgba>) {
         let vis = dest.intersect(&self.clip());
-        if vis.is_empty() || img.width() == 0 || img.height() == 0 {
+        let (iw, ih) = (i64::from(img.width()), i64::from(img.height()));
+        let (dw, dh) = (i64::from(dest.w()), i64::from(dest.h()));
+        if vis.is_empty() || iw == 0 || ih == 0 || dw <= 0 || dh <= 0 {
             return;
         }
-        let (w, h) = (dest.w() as u32, dest.h() as u32);
-        if (w, h) == (img.width(), img.height()) {
-            self.composite(dest, vis, img.data(), w as usize, tint);
-            return;
+        let src = img.data();
+        for y in vis.y0..vis.y1 {
+            // Sample at the pixel's centre; for equal sizes this is the
+            // identity.
+            let sy = ((i64::from(y - dest.y0) * 2 + 1) * ih / (2 * dh)).min(ih - 1);
+            for x in vis.x0..vis.x1 {
+                let sx = ((i64::from(x - dest.x0) * 2 + 1) * iw / (2 * dw)).min(iw - 1);
+                let si = ((sy * iw + sx) * 4) as usize;
+                if let Some(px) = src
+                    .get(si..si + 4)
+                    .and_then(|p| <[u8; 4]>::try_from(p).ok())
+                {
+                    self.put(x, y, px, tint);
+                }
+            }
         }
-        let Some(src) = tiny_skia::PixmapRef::from_bytes(img.data(), img.width(), img.height())
-        else {
-            return;
-        };
-        // Only the visible part is rendered: a zoomed image may be far
-        // larger than the surface.
-        let (vw, vh) = (vis.w() as u32, vis.h() as u32);
-        let reuse = matches!(&self.scratch, Some(p) if p.width() >= vw && p.height() >= vh);
-        if !reuse {
-            self.scratch = tiny_skia::Pixmap::new(vw.max(1), vh.max(1));
-        }
-        let Some(mut sp) = self.scratch.take() else {
-            return;
-        };
-        sp.fill(tiny_skia::Color::TRANSPARENT);
-        let paint = tiny_skia::PixmapPaint {
-            quality: tiny_skia::FilterQuality::Bilinear,
-            ..Default::default()
-        };
-        let t = tiny_skia::Transform::from_scale(
-            w as f32 / img.width() as f32,
-            h as f32 / img.height() as f32,
-        )
-        .post_translate((dest.x0 - vis.x0) as f32, (dest.y0 - vis.y0) as f32);
-        sp.draw_pixmap(0, 0, src, &paint, t, None);
-        let sw = sp.width() as usize;
-        self.composite(vis, vis, sp.data(), sw, tint);
-        self.scratch = Some(sp);
     }
 
     /// Source-over a premultiplied RGBA source (`sw` px per row, origin at
     /// `area`'s top-left) into the visible part `vis`.
     fn composite(&mut self, area: PxRect, vis: PxRect, src: &[u8], sw: usize, tint: Option<Rgba>) {
-        let stride = self.canvas.width as usize * 4;
-        let bgra = self.canvas.order == PixelOrder::Bgra;
         for y in vis.y0..vis.y1 {
             for x in vis.x0..vis.x1 {
                 let si = ((y - area.y0) as usize * sw + (x - area.x0) as usize) * 4;
-                let Some(s) = src.get(si..si + 4) else {
-                    continue;
-                };
-                let a = u32::from(s[3]);
-                if a == 0 {
-                    continue;
+                if let Some(px) = src
+                    .get(si..si + 4)
+                    .and_then(|p| <[u8; 4]>::try_from(p).ok())
+                {
+                    self.put(x, y, px, tint);
                 }
-                let px = match tint {
-                    Some(c) => {
-                        let ca = mul255(a, u32::from(c.a));
-                        [
-                            mul255(u32::from(c.r), ca) as u8,
-                            mul255(u32::from(c.g), ca) as u8,
-                            mul255(u32::from(c.b), ca) as u8,
-                            ca as u8,
-                        ]
-                    }
-                    None => [s[0], s[1], s[2], s[3]],
-                };
-                let a = u32::from(px[3]);
-                let di = y as usize * stride + x as usize * 4;
-                let d = &mut self.canvas.data[di..di + 4];
-                let sc = if bgra {
-                    [px[2], px[1], px[0], px[3]]
-                } else {
-                    px
-                };
-                for i in 0..4 {
-                    d[i] = (u32::from(sc[i]) + mul255(u32::from(d[i]), 255 - a)) as u8;
-                }
+            }
+        }
+    }
+
+    /// Source-over one premultiplied RGBA pixel at canvas `(x, y)`, which
+    /// the caller has clipped to the canvas.
+    fn put(&mut self, x: i32, y: i32, s: [u8; 4], tint: Option<Rgba>) {
+        let a = u32::from(s[3]);
+        if a == 0 {
+            return;
+        }
+        let px = match tint {
+            Some(c) => {
+                let ca = mul255(a, u32::from(c.a));
+                [
+                    mul255(u32::from(c.r), ca) as u8,
+                    mul255(u32::from(c.g), ca) as u8,
+                    mul255(u32::from(c.b), ca) as u8,
+                    ca as u8,
+                ]
+            }
+            None => s,
+        };
+        let a = u32::from(px[3]);
+        let stride = self.canvas.width as usize * 4;
+        let di = y as usize * stride + x as usize * 4;
+        let sc = if self.canvas.order == PixelOrder::Bgra {
+            [px[2], px[1], px[0], px[3]]
+        } else {
+            px
+        };
+        if let Some(d) = self.canvas.data.get_mut(di..di + 4) {
+            for (dst, src) in d.iter_mut().zip(sc) {
+                *dst = (u32::from(src) + mul255(u32::from(*dst), 255 - a)) as u8;
             }
         }
     }

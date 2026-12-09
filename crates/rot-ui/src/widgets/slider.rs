@@ -203,7 +203,7 @@ impl Widget for Slider {
                 .iter()
                 .map(|v| {
                     cx.text
-                        .layout(&self.fmt(*v), &st, None, cx.scale)
+                        .layout(&self.fmt(*v), st, None, cx.scale)
                         .width()
                         .ceil()
                 })
@@ -282,7 +282,7 @@ impl Widget for Slider {
             let text = self.fmt(self.value);
             let st = cx.theme.text_style(&look);
             let l = super::keyed_layout(&mut self.label, &text, s, || {
-                cx.text.layout(&text, &st, None, s)
+                cx.text.layout(&text, st, None, s)
             });
             let full = snap(cx.bounds, s);
             let w = (l.width() * s).round() as i32;

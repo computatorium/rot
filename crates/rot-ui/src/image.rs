@@ -1,28 +1,80 @@
-//! Images and icons: decoded premultiplied RGBA, PNG and SVG loaders, a
-//! bounded cache and the icon resolver an app installs.
+//! Images and icons: decoded premultiplied RGBA, PNG and SVG loaders, the
+//! per-thread [`ImageStore`] and the icon resolver an app installs.
 //!
 //! SVGs are rasterized at the physical size they are shown at (crisp at
-//! fractional scales); PNGs are decoded once and scaled when painted
-//! ([`crate::Painter::image`]). Named icons are looked up through the
-//! resolver the app sets with [`set_icon_resolver`] (Rot's apps pass
-//! `rot_desktop::icons::lookup`; rot-ui knows no icon themes itself).
+//! fractional scales); PNGs are decoded once and scaled **once per size**
+//! by [`ImageStore::scaled`], never while painting
+//! ([`crate::Painter::image`] only blits exact sizes). Named icons are
+//! looked up through the resolver the app sets with [`set_icon_resolver`]
+//! (Rot's apps pass `rot_desktop::icons::lookup`; rot-ui knows no icon
+//! themes itself).
+//!
+//! # The store
+//!
+//! The UI thread never resolves or decodes an icon (`docs/plans/core.md`
+//! §3.6). [`ImageStore::lookup`] answers from the cache or, on a miss,
+//! records a `Loading` entry and queues the name on a bounded queue (256)
+//! to **one** loader thread, `rot-ui-images`. The loader resolves the name
+//! (a `;`-separated chain is tried in order), decodes it, sends the result
+//! back on a channel and calls the platform's wake hook
+//! ([`crate::env::set_wake`]) so the event loop runs. The next
+//! [`ImageStore::poll`] stores the results; every [`crate::Ui`] that
+//! painted a fallback notices through [`ImageStore::generation`] and
+//! damages the widgets that asked.
+//!
+//! Every entry carries the environment epoch it was loaded under and is a
+//! miss once the epoch moves on (a theme or icon-theme change reloads
+//! icons lazily; nothing is cleared by hand). The store is bounded in
+//! bytes: [`IMAGE_BUDGET`] of decoded images, [`SCALED_BUDGET`] of scaled
+//! copies. Image ids are process-unique, so a scaled copy can never be
+//! confused with another image's.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, TrySendError, channel, sync_channel};
+use std::sync::{Arc, RwLock};
 
 use anyhow::{Context, Result, bail};
+use rot_base::Lru;
+use rot_base::stats::{self, Stat};
+
+/// Decoded images kept, in bytes.
+pub const IMAGE_BUDGET: usize = 16 << 20;
+/// Resampled copies kept, in bytes.
+pub const SCALED_BUDGET: usize = 8 << 20;
+/// Jobs waiting for the loader thread.
+const QUEUE_LEN: usize = 256;
+/// Distinct names remembered before the interner starts over.
+const MAX_NAMES: usize = 4096;
+/// Bookkeeping charged to every cache entry on top of its pixels.
+const ENTRY_OVERHEAD: usize = 64;
 
 /// A decoded image: premultiplied RGBA rows, cheap to clone and share
 /// across threads (decode on a worker, paint on the UI thread).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Image(Arc<ImageData>);
 
-#[derive(Debug, PartialEq, Eq)]
+/// Pixels plus a process-unique id (the key of scaled copies). Equality is
+/// by content: two equal images may have different ids.
+#[derive(Debug)]
 struct ImageData {
+    id: u64,
     width: u32,
     height: u32,
     rgba: Vec<u8>,
+}
+
+impl PartialEq for ImageData {
+    fn eq(&self, o: &ImageData) -> bool {
+        (self.width, self.height) == (o.width, o.height) && self.rgba == o.rgba
+    }
+}
+impl Eq for ImageData {}
+
+fn next_image_id() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 /// Largest edge accepted from a file (a hostile PNG must not allocate
@@ -42,6 +94,7 @@ impl Image {
             }
         }
         Ok(Image(Arc::new(ImageData {
+            id: next_image_id(),
             width,
             height,
             rgba,
@@ -52,6 +105,7 @@ impl Image {
     pub(crate) fn from_premultiplied(width: u32, height: u32, rgba: Vec<u8>) -> Option<Image> {
         (width > 0 && height > 0 && rgba.len() == width as usize * height as usize * 4).then(|| {
             Image(Arc::new(ImageData {
+                id: next_image_id(),
                 width,
                 height,
                 rgba,
@@ -72,6 +126,11 @@ impl Image {
             }
         }
         out
+    }
+
+    /// Process-unique id of these pixels (clones share it).
+    pub fn id(&self) -> u64 {
+        self.0.id
     }
 
     pub fn width(&self) -> u32 {
@@ -140,6 +199,7 @@ impl Image {
             &mut pm.as_mut(),
         );
         Ok(Image(Arc::new(ImageData {
+            id: next_image_id(),
             width: w,
             height: h,
             rgba: pm.take(),
@@ -164,80 +224,401 @@ impl Image {
 /// Maps an icon name and physical size to a file.
 pub type IconResolver = dyn Fn(&str, u32) -> Option<PathBuf> + Send + Sync;
 
-fn resolver() -> &'static Mutex<Option<Box<IconResolver>>> {
-    static R: OnceLock<Mutex<Option<Box<IconResolver>>>> = OnceLock::new();
-    R.get_or_init(|| Mutex::new(None))
-}
+static RESOLVER: RwLock<Option<Arc<IconResolver>>> = RwLock::new(None);
+/// Bumped by every [`set_icon_resolver`]; stores reload when it moves.
+static RESOLVER_GEN: AtomicU64 = AtomicU64::new(0);
 
 /// Install the process-wide icon lookup (named icons → files). Without
-/// one, named icons are absent and widgets show their text instead.
+/// one, named icons are absent and widgets show nothing in their place.
+/// The resolver runs on the image loader thread, never on the UI thread.
 pub fn set_icon_resolver(f: impl Fn(&str, u32) -> Option<PathBuf> + Send + Sync + 'static) {
-    if let Ok(mut r) = resolver().lock() {
-        *r = Some(Box::new(f));
+    if let Ok(mut r) = RESOLVER.write() {
+        *r = Some(Arc::new(f));
     }
-    if let Ok(mut c) = cache().lock() {
-        c.clear();
-    }
+    RESOLVER_GEN.fetch_add(1, Ordering::Release);
 }
 
-/// Bounded cache of loaded icons and images by (path or name, px).
-struct Cache {
-    map: HashMap<(String, u32), Option<Image>>,
-    order: Vec<(String, u32)>,
+fn global_resolver() -> Option<Arc<IconResolver>> {
+    RESOLVER.read().ok()?.clone()
 }
 
-const CACHE_ENTRIES: usize = 512;
-
-impl Cache {
-    fn clear(&mut self) {
-        self.map.clear();
-        self.order.clear();
-    }
-    fn get_or(&mut self, key: (String, u32), f: impl FnOnce() -> Option<Image>) -> Option<Image> {
-        if let Some(v) = self.map.get(&key) {
-            return v.clone();
-        }
-        let v = f();
-        if self.order.len() >= CACHE_ENTRIES {
-            let old = self.order.remove(0);
-            self.map.remove(&old);
-        }
-        self.order.push(key.clone());
-        self.map.insert(key, v.clone());
-        v
-    }
-}
-
-fn cache() -> &'static Mutex<Cache> {
-    static C: OnceLock<Mutex<Cache>> = OnceLock::new();
-    C.get_or_init(|| {
-        Mutex::new(Cache {
-            map: HashMap::new(),
-            order: Vec::new(),
-        })
-    })
-}
-
-/// The icon `name` at `px` physical pixels through the resolver, cached
-/// (misses too). A name that is a path (`/…`) is loaded directly.
+/// The icon `name` at `px` physical pixels, resolved and decoded on the
+/// calling thread. **For worker threads only** (thumbnailers, exporters):
+/// it blocks on file I/O. Widgets use [`crate::PaintCx::icon`], which never
+/// does. A name starting with `/` is a path; `a;b;c` is a fallback chain.
 pub fn icon(name: &str, px: u32) -> Option<Image> {
-    let Ok(mut c) = cache().lock() else {
-        return None;
-    };
-    c.get_or((name.to_string(), px), || {
-        let path = if name.starts_with('/') {
-            Some(PathBuf::from(name))
+    load_named(global_resolver().as_deref(), name, px)
+}
+
+/// Resolve and decode the first loadable part of a fallback chain.
+fn load_named(resolver: Option<&IconResolver>, name: &str, px: u32) -> Option<Image> {
+    for part in name.split(';').filter(|p| !p.is_empty()) {
+        let path = if part.starts_with('/') {
+            Some(PathBuf::from(part))
         } else {
-            resolver().lock().ok()?.as_ref()?(name, px)
-        }?;
+            resolver.and_then(|r| r(part, px))
+        };
+        let Some(path) = path else { continue };
         match Image::load(&path, px) {
-            Ok(i) => Some(i),
+            Ok(i) => return Some(i),
+            Err(e) => eprintln!("rot-ui: icon {part}: {e:#}"),
+        }
+    }
+    None
+}
+
+/// An interned icon name and a physical size: the key of a decoded icon.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct IconKey {
+    name: u32,
+    px: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct ScaleKey {
+    id: u64,
+    w: u32,
+    h: u32,
+}
+
+#[derive(Clone)]
+enum State {
+    Loading,
+    Ready(Image),
+    Missing,
+}
+
+struct Entry {
+    /// The environment epoch the request was made under.
+    epoch: u64,
+    state: State,
+}
+
+/// What [`ImageStore::lookup`] knows about an icon right now.
+pub(crate) enum Lookup {
+    Ready(Image),
+    /// Requested; the result will arrive (see [`ImageStore::generation`]).
+    Pending,
+    /// Resolved to nothing.
+    Missing,
+}
+
+struct Job {
+    key: IconKey,
+    epoch: u64,
+    name: Arc<str>,
+    px: u32,
+    resolver: Option<Arc<IconResolver>>,
+}
+
+struct Done {
+    key: IconKey,
+    epoch: u64,
+    image: Option<Image>,
+}
+
+struct Loader {
+    jobs: SyncSender<Job>,
+    done: Receiver<Done>,
+}
+
+impl Loader {
+    /// Start the `rot-ui-images` thread. It ends when the store (and with
+    /// it the job sender) is dropped.
+    fn spawn(wake: Option<crate::env::Wake>) -> Option<Loader> {
+        let (jobs, rx) = sync_channel::<Job>(QUEUE_LEN);
+        let (tx, done) = channel::<Done>();
+        let spawned = std::thread::Builder::new()
+            .name("rot-ui-images".into())
+            .spawn(move || {
+                for job in rx {
+                    let image = load_named(job.resolver.as_deref(), &job.name, job.px);
+                    let d = Done {
+                        key: job.key,
+                        epoch: job.epoch,
+                        image,
+                    };
+                    if tx.send(d).is_err() {
+                        break;
+                    }
+                    if let Some(w) = &wake {
+                        w();
+                    }
+                }
+            });
+        match spawned {
+            Ok(_) => Some(Loader { jobs, done }),
             Err(e) => {
-                eprintln!("rot-ui: icon {name}: {e:#}");
+                eprintln!("rot-ui: cannot start the image loader: {e}");
                 None
             }
         }
-    })
+    }
+}
+
+/// Decoded icons and scaled copies of one thread's [`crate::Env`].
+pub struct ImageStore {
+    /// Interned names; an id is never reused, so a late result of a
+    /// forgotten name cannot land on another one.
+    names: HashMap<Arc<str>, u32>,
+    next_name: u32,
+    icons: Lru<IconKey, Entry>,
+    scaled: Lru<ScaleKey, Image>,
+    /// Resolve on the calling thread (tests).
+    sync: bool,
+    /// This store's own resolver; the process-wide one when unset.
+    resolver: Option<Arc<IconResolver>>,
+    loader: Option<Loader>,
+    /// Changes whenever a result arrives or the store is cleared.
+    generation: u64,
+    /// [`RESOLVER_GEN`] as of the last [`ImageStore::resolver_changed`].
+    resolver_gen: u64,
+}
+
+impl Default for ImageStore {
+    fn default() -> ImageStore {
+        ImageStore::new()
+    }
+}
+
+impl ImageStore {
+    pub fn new() -> ImageStore {
+        ImageStore {
+            names: HashMap::new(),
+            next_name: 0,
+            icons: Lru::new(IMAGE_BUDGET),
+            scaled: Lru::new(SCALED_BUDGET),
+            sync: false,
+            resolver: None,
+            loader: None,
+            generation: 0,
+            resolver_gen: RESOLVER_GEN.load(Ordering::Acquire),
+        }
+    }
+
+    /// Make the whole path synchronous: a miss resolves and decodes on the
+    /// calling thread and is answered at once. For tests.
+    pub fn set_sync(&mut self, on: bool) {
+        self.sync = on;
+    }
+
+    /// Use `f` instead of the process-wide resolver for this store.
+    pub fn set_resolver(
+        &mut self,
+        f: impl Fn(&str, u32) -> Option<PathBuf> + Send + Sync + 'static,
+    ) {
+        self.resolver = Some(Arc::new(f));
+        self.clear();
+    }
+
+    /// Bytes held by decoded and scaled images.
+    pub fn bytes(&self) -> usize {
+        self.icons.bytes() + self.scaled.bytes()
+    }
+
+    /// Changes whenever a result arrives or the store is cleared: a widget
+    /// that painted a fallback asks again when it differs from the value it
+    /// saw.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Forget every icon and scaled copy; waiting widgets ask again.
+    pub fn clear(&mut self) {
+        self.icons.clear();
+        self.scaled.clear();
+        self.generation = self.generation.wrapping_add(1);
+    }
+
+    /// True once per [`set_icon_resolver`] since the last call.
+    pub(crate) fn resolver_changed(&mut self) -> bool {
+        let now = RESOLVER_GEN.load(Ordering::Acquire);
+        let changed = now != self.resolver_gen;
+        self.resolver_gen = now;
+        changed
+    }
+
+    fn active_resolver(&self) -> Option<Arc<IconResolver>> {
+        self.resolver.clone().or_else(global_resolver)
+    }
+
+    fn intern(&mut self, name: &str) -> (u32, Arc<str>) {
+        if let Some((a, &id)) = self.names.get_key_value(name) {
+            return (id, Arc::clone(a));
+        }
+        if self.names.len() >= MAX_NAMES {
+            // Entries of forgotten names would never be asked for again.
+            self.names.clear();
+            self.icons.clear();
+        }
+        let a: Arc<str> = Arc::from(name);
+        let id = self.next_name;
+        self.next_name = self.next_name.wrapping_add(1);
+        self.names.insert(Arc::clone(&a), id);
+        (id, a)
+    }
+
+    /// The icon `name` at `px` physical pixels under `epoch`. A miss is
+    /// queued for the loader (or resolved inline in sync mode) and answers
+    /// [`Lookup::Pending`]; the lookup itself never blocks and a hit never
+    /// allocates.
+    pub(crate) fn lookup(&mut self, name: &str, px: u32, epoch: u64) -> (IconKey, Lookup) {
+        let (id, shared) = self.intern(name);
+        let key = IconKey { name: id, px };
+        if let Some(e) = self.icons.get(&key)
+            && e.epoch == epoch
+        {
+            let found = match &e.state {
+                State::Loading => Lookup::Pending,
+                State::Ready(i) => Lookup::Ready(i.clone()),
+                State::Missing => Lookup::Missing,
+            };
+            return (key, found);
+        }
+        if self.sync {
+            let image = load_named(self.active_resolver().as_deref(), name, px);
+            return (key, self.store(key, epoch, image));
+        }
+        let job = Job {
+            key,
+            epoch,
+            name: shared,
+            px,
+            resolver: self.active_resolver(),
+        };
+        if self.loader.is_none() {
+            self.loader = Loader::spawn(crate::env::wake());
+        }
+        let Some(loader) = &self.loader else {
+            return (key, self.store(key, epoch, None));
+        };
+        match loader.jobs.try_send(job) {
+            Ok(()) => {
+                self.icons.insert(
+                    key,
+                    Entry {
+                        epoch,
+                        state: State::Loading,
+                    },
+                    ENTRY_OVERHEAD,
+                );
+                (key, Lookup::Pending)
+            }
+            // A full queue: leave no entry, so the next result (which wakes
+            // the waiting widgets) makes them ask again.
+            Err(TrySendError::Full(_)) => {
+                self.icons.remove(&key);
+                (key, Lookup::Pending)
+            }
+            Err(TrySendError::Disconnected(_)) => {
+                self.loader = None;
+                (key, self.store(key, epoch, None))
+            }
+        }
+    }
+
+    /// Is the icon still being loaded under `epoch`? (An absent entry is
+    /// not: the widget asks again.)
+    pub(crate) fn is_loading(&self, key: IconKey, epoch: u64) -> bool {
+        self.icons
+            .peek(&key)
+            .is_some_and(|e| e.epoch == epoch && matches!(e.state, State::Loading))
+    }
+
+    fn store(&mut self, key: IconKey, epoch: u64, image: Option<Image>) -> Lookup {
+        let (state, found) = match image {
+            Some(i) => (State::Ready(i.clone()), Lookup::Ready(i)),
+            None => (State::Missing, Lookup::Missing),
+        };
+        let cost = match &state {
+            State::Ready(i) => i.data().len() + ENTRY_OVERHEAD,
+            _ => ENTRY_OVERHEAD,
+        };
+        if self.icons.insert(key, Entry { epoch, state }, cost) {
+            return found;
+        }
+        // Larger than the whole budget: show it nowhere rather than decode
+        // it again at every paint.
+        eprintln!("rot-ui: an icon is larger than the {IMAGE_BUDGET}-byte image cache");
+        self.icons.insert(
+            key,
+            Entry {
+                epoch,
+                state: State::Missing,
+            },
+            ENTRY_OVERHEAD,
+        );
+        Lookup::Missing
+    }
+
+    /// Store the results the loader has finished. True if any arrived.
+    pub fn poll(&mut self) -> bool {
+        let mut got = Vec::new();
+        if let Some(l) = &self.loader {
+            loop {
+                match l.done.try_recv() {
+                    Ok(d) => got.push(d),
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        self.loader = None;
+                        break;
+                    }
+                }
+            }
+        }
+        let any = !got.is_empty();
+        for d in got {
+            self.store(d.key, d.epoch, d.image);
+        }
+        if any {
+            self.generation = self.generation.wrapping_add(1);
+        }
+        any
+    }
+
+    /// `img` resampled to exactly `w`×`h` (premultiplied, bilinear), once
+    /// per image and size: later calls clone the cached copy. `None` when
+    /// the size is empty or the copy would not fit the cache (the caller
+    /// then blits the original with [`crate::Painter::image_nearest`]).
+    pub fn scaled(&mut self, img: &Image, w: u32, h: u32) -> Option<Image> {
+        if w == 0 || h == 0 {
+            return None;
+        }
+        if (w, h) == (img.width(), img.height()) {
+            return Some(img.clone());
+        }
+        let key = ScaleKey { id: img.id(), w, h };
+        if let Some(i) = self.scaled.get(&key) {
+            return Some(i.clone());
+        }
+        let cost = (w as usize)
+            .saturating_mul(h as usize)
+            .saturating_mul(4)
+            .saturating_add(ENTRY_OVERHEAD);
+        if cost > self.scaled.budget() {
+            return None;
+        }
+        let out = resample(img, w, h)?;
+        stats::count(Stat::ImageScale);
+        self.scaled.insert(key, out.clone(), cost);
+        Some(out)
+    }
+}
+
+/// Bilinear resample of premultiplied pixels to `w`×`h`.
+fn resample(img: &Image, w: u32, h: u32) -> Option<Image> {
+    let src = tiny_skia::PixmapRef::from_bytes(img.data(), img.width(), img.height())?;
+    let mut dst = tiny_skia::Pixmap::new(w, h)?;
+    let paint = tiny_skia::PixmapPaint {
+        quality: tiny_skia::FilterQuality::Bilinear,
+        ..Default::default()
+    };
+    let t = tiny_skia::Transform::from_scale(
+        w as f32 / img.width() as f32,
+        h as f32 / img.height() as f32,
+    );
+    dst.draw_pixmap(0, 0, src, &paint, t, None);
+    Image::from_premultiplied(w, h, dst.take())
 }
 
 #[cfg(test)]
@@ -272,18 +653,122 @@ mod tests {
         assert!(Image::from_png(b"not a png").is_err());
     }
 
+    use std::path::PathBuf;
+    use std::sync::Mutex;
+    use std::sync::atomic::AtomicUsize;
+    use std::time::{Duration, Instant};
+
+    /// A temp dir holding `x.png`, removed on drop.
+    struct Dir(PathBuf);
+    impl Dir {
+        fn new(tag: &str) -> Dir {
+            let d = std::env::temp_dir().join(format!("rot-ui-img-{tag}-{}", std::process::id()));
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("x.png"), tiny_png()).unwrap();
+            Dir(d)
+        }
+    }
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn wait_ready(st: &mut ImageStore, name: &str, px: u32, epoch: u64) -> Image {
+        let end = Instant::now() + Duration::from_secs(5);
+        loop {
+            st.poll();
+            if let (_, Lookup::Ready(i)) = st.lookup(name, px, epoch) {
+                return i;
+            }
+            assert!(Instant::now() < end, "{name} never arrived");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
     #[test]
-    fn named_icons_go_through_the_resolver_and_are_cached() {
-        let dir = std::env::temp_dir().join(format!("rot-ui-icon-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let p = dir.join("x.png");
-        std::fs::write(&p, tiny_png()).unwrap();
-        let want = p.clone();
-        set_icon_resolver(move |name, _| (name == "test-x").then(|| want.clone()));
-        assert!(icon("test-x", 16).is_some());
-        assert!(icon("test-missing", 16).is_none());
-        std::fs::remove_file(&p).unwrap();
-        assert!(icon("test-x", 16).is_some(), "cached");
-        std::fs::remove_dir_all(&dir).unwrap();
+    fn a_miss_is_answered_at_once_and_resolved_on_the_loader_thread() {
+        let dir = Dir::new("async");
+        let ids = Arc::new(Mutex::new(Vec::new()));
+        let (rec, p) = (Arc::clone(&ids), dir.0.join("x.png"));
+        let mut st = ImageStore::new();
+        st.set_resolver(move |name, _| {
+            rec.lock().unwrap().push(std::thread::current().id());
+            (name == "x").then(|| p.clone())
+        });
+        let gen0 = st.generation();
+        assert!(matches!(st.lookup("x", 16, 1).1, Lookup::Pending));
+        let (key, _) = st.lookup("x", 16, 1);
+        assert!(st.is_loading(key, 1), "queued once, then loading");
+        let img = wait_ready(&mut st, "x", 16, 1);
+        assert_eq!((img.width(), img.height()), (2, 1));
+        assert_ne!(st.generation(), gen0, "waiters learn of the arrival");
+        let ids = ids.lock().unwrap();
+        assert_eq!(ids.len(), 1, "one job for any number of lookups");
+        assert_ne!(ids[0], std::thread::current().id());
+    }
+
+    #[test]
+    fn a_stale_epoch_is_a_miss_and_a_fallback_chain_takes_the_first_hit() {
+        let dir = Dir::new("chain");
+        let (calls, p) = (Arc::new(AtomicUsize::new(0)), dir.0.join("x.png"));
+        let n = Arc::clone(&calls);
+        let mut st = ImageStore::new();
+        st.set_sync(true);
+        st.set_resolver(move |name, _| {
+            n.fetch_add(1, Ordering::Relaxed);
+            (name == "x").then(|| p.clone())
+        });
+        assert!(matches!(st.lookup("nope;x", 16, 1).1, Lookup::Ready(_)));
+        let after_first = calls.load(Ordering::Relaxed);
+        assert_eq!(after_first, 2, "nope, then x");
+        assert!(matches!(st.lookup("nope;x", 16, 1).1, Lookup::Ready(_)));
+        assert_eq!(calls.load(Ordering::Relaxed), after_first, "cached");
+        assert!(matches!(st.lookup("nope;x", 16, 2).1, Lookup::Ready(_)));
+        assert!(calls.load(Ordering::Relaxed) > after_first, "new epoch");
+        assert!(matches!(st.lookup("nope", 16, 2).1, Lookup::Missing));
+    }
+
+    #[test]
+    fn scaling_happens_once_per_image_and_size() {
+        stats::reset();
+        let img = Image::from_png(&tiny_png()).unwrap();
+        let mut st = ImageStore::new();
+        let a = st.scaled(&img, 8, 4).unwrap();
+        assert_eq!((a.width(), a.height()), (8, 4));
+        assert_eq!(&a.data()[..4], &[255, 0, 0, 255], "red stays red");
+        let b = st.scaled(&img, 8, 4).unwrap();
+        assert_eq!(a.id(), b.id(), "the cached copy");
+        assert_eq!(stats::get(Stat::ImageScale), 1);
+        st.scaled(&img, 6, 3).unwrap();
+        assert_eq!(stats::get(Stat::ImageScale), 2);
+        assert_eq!(st.scaled(&img, 2, 1).unwrap().id(), img.id(), "exact size");
+        assert!(st.scaled(&img, 0, 4).is_none());
+        assert!(
+            st.scaled(&img, 1 << 15, 1 << 15).is_none(),
+            "too big to cache"
+        );
+    }
+
+    #[test]
+    fn the_caches_stay_inside_their_byte_budgets() {
+        let img = Image::from_png(&tiny_png()).unwrap();
+        let mut st = ImageStore::new();
+        // Ten 2 MiB copies are 20 MiB: the oldest must go.
+        for w in 1024..1034 {
+            st.scaled(&img, w, 512);
+        }
+        assert!(st.bytes() <= IMAGE_BUDGET + SCALED_BUDGET);
+        assert!(st.scaled.bytes() <= SCALED_BUDGET);
+        assert!(st.scaled.len() < 10);
+    }
+
+    #[test]
+    fn equal_pixels_compare_equal_with_distinct_ids() {
+        let a = Image::from_png(&tiny_png()).unwrap();
+        let b = Image::from_png(&tiny_png()).unwrap();
+        assert_eq!(a, b);
+        assert_ne!(a.id(), b.id());
+        assert_eq!(a.id(), a.clone().id());
     }
 }

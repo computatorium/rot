@@ -137,7 +137,7 @@ impl TextArea {
         if !self.opts.mono {
             look.text = rot_theme::TextRole::Body;
         }
-        let mut base = theme.text_style(&look);
+        let mut base = theme.text_style(&look).clone();
         base.size *= ZOOM_STEP.powi(i32::from(self.zoom));
         if self
             .m

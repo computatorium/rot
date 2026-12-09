@@ -1,10 +1,11 @@
 //! A named icon or an image at a logical size, centred in its box. Named
-//! icons resolve through [`crate::set_icon_resolver`] at the physical size
-//! (SVGs are rasterized for it, so they stay crisp at any scale); a tone
+//! icons resolve through [`crate::set_icon_resolver`] on the image loader
+//! thread at the physical size (SVGs are rasterized for it, so they stay
+//! crisp at any scale); until one arrives the widget paints nothing. A tone
 //! tints symbolic icons like text.
 
 use crate::geom::{PxRect, px};
-use crate::image::{Image, icon};
+use crate::image::Image;
 use crate::theme::Tone;
 use crate::widget::{Access, Cx, PaintCx, Role, Widget};
 
@@ -74,6 +75,11 @@ impl Icon {
 }
 
 /// Paint `img` (or the named icon) at `size` logical px centred in `area`.
+///
+/// A named icon that is still loading paints nothing; the widget is damaged
+/// and paints it when it arrives ([`PaintCx::icon`]). An image of another
+/// size is resampled once per size ([`PaintCx::scaled`]), never per paint.
+/// Returns whether something was painted.
 pub(crate) fn paint_icon(
     cx: &mut PaintCx<'_, '_>,
     name: Option<&str>,
@@ -86,7 +92,7 @@ pub(crate) fn paint_icon(
     let loaded;
     let img = match (img, name) {
         (Some(i), _) => i,
-        (None, Some(n)) => match icon(n, p as u32) {
+        (None, Some(n)) => match cx.icon(n, p as u32) {
             Some(i) => {
                 loaded = i;
                 &loaded
@@ -104,7 +110,11 @@ pub(crate) fn paint_icon(
     );
     let x = area.x0 + (area.w() - w) / 2;
     let y = area.y0 + (area.h() - h) / 2;
-    cx.painter.image(img, PxRect::new(x, y, x + w, y + h), tint);
+    let dest = PxRect::new(x, y, x + w, y + h);
+    match cx.scaled(img, w as u32, h as u32) {
+        Some(fitted) => cx.painter.image(&fitted, dest, tint),
+        None => cx.painter.image_nearest(img, dest, tint),
+    }
     true
 }
 

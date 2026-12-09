@@ -12,10 +12,13 @@
 use std::any::Any;
 use std::collections::VecDeque;
 
+use rot_base::stats::{self, Stat};
 use rot_text::{Rect, TextSystem};
 
 use crate::dialog::{DialogId, DialogResult, DialogSpec};
+use crate::env::Env;
 use crate::geom::{Bounds, PxRect};
+use crate::image::{IconKey, Image, Lookup};
 use crate::paint::Painter;
 use crate::popup::{PopupResult, PopupSpec};
 use crate::shortcut::Shortcuts;
@@ -677,6 +680,13 @@ pub struct PaintCx<'a, 'p> {
     pub painter: &'a mut Painter<'p>,
     pub theme: &'a Theme,
     pub text: &'a mut TextSystem,
+    /// The thread's shared environment (images; the theme and text system
+    /// above are borrowed from it for this paint pass).
+    pub(crate) env: &'a Env,
+    /// The node being painted, and the widgets of this `Ui` waiting for
+    /// icons ([`PaintCx::icon`]).
+    pub(crate) id: WidgetId,
+    pub(crate) waiting: &'a mut Vec<(WidgetId, IconKey)>,
     pub scale: f32,
     pub bounds: Bounds,
     /// `bounds` snapped to physical pixels.
@@ -722,6 +732,9 @@ impl PaintCx<'_, '_> {
             painter: &mut *self.painter,
             theme: self.theme,
             text: &mut *self.text,
+            env: self.env,
+            id: self.id,
+            waiting: &mut *self.waiting,
             scale: self.scale,
             bounds,
             px: crate::geom::snap(bounds, self.scale),
@@ -746,6 +759,45 @@ impl PaintCx<'_, '_> {
     /// Logical length as whole physical pixels (≥ 1).
     pub fn line(&self, logical: f32) -> i32 {
         crate::geom::line_px(logical, self.scale)
+    }
+
+    /// The icon `name` (a theme name, a `/path`, or a fallback chain
+    /// `"a;b;c"`) at `px` physical pixels, if it is loaded. Never resolves,
+    /// reads or decodes anything: on a miss the request goes to the loader
+    /// thread, the widget is remembered, and it is damaged (so it paints
+    /// again) when the image arrives. Paint a fallback meanwhile. A hit
+    /// clones an `Arc`.
+    pub fn icon(&mut self, name: &str, px: u32) -> Option<Image> {
+        let epoch = self.env.epoch();
+        let Ok(mut images) = self.env.images.try_borrow_mut() else {
+            stats::count(Stat::EnvReentry);
+            return None;
+        };
+        let (key, found) = images.lookup(name, px, epoch);
+        match found {
+            Lookup::Ready(i) => Some(i),
+            Lookup::Missing => None,
+            Lookup::Pending => {
+                if !self.waiting.contains(&(self.id, key)) {
+                    self.waiting.push((self.id, key));
+                }
+                None
+            }
+        }
+    }
+
+    /// `img` at exactly `w`×`h` physical pixels, resampled once per size and
+    /// cached ([`crate::image::ImageStore::scaled`]). `None` when the size
+    /// is empty or too big to cache; blit the original with
+    /// [`Painter::image_nearest`] then.
+    pub fn scaled(&mut self, img: &Image, w: u32, h: u32) -> Option<Image> {
+        match self.env.images.try_borrow_mut() {
+            Ok(mut images) => images.scaled(img, w, h),
+            Err(_) => {
+                stats::count(Stat::EnvReentry);
+                None
+            }
+        }
     }
 }
 

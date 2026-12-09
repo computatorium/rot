@@ -334,7 +334,7 @@ impl<M: TableModel> Widget for IconGrid<M> {
         if let Some(bg) = look.bg {
             cx.painter.fill(cx.px, bg);
         }
-        let st = cx.theme.text_style(&look).with_align(Align::Center);
+        let st = cx.theme.text_style(&look).clone().with_align(Align::Center);
         let line_h = cx.theme.tokens.typography.ui_size_px * 1.4;
         let pad = m.sm;
         let clip = cx.painter.clip();

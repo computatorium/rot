@@ -743,7 +743,7 @@ mod tests {
         let Some(crate::SurfaceRequest::OpenDialog { spec, .. }) = reqs.into_iter().next() else {
             panic!("the open request");
         };
-        let mut dui = app.new_like(Default::default());
+        let mut dui = app.new_like();
         let _st = DialogState::build(*spec, &mut dui);
         dui.resize(420.0, 300.0, 1.0);
         let id = slot.get().unwrap();

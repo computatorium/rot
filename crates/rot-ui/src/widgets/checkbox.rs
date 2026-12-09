@@ -34,7 +34,7 @@ impl Checkbox {
     fn text(&mut self, ts: &mut rot_text::TextSystem, theme: &crate::Theme, scale: f32) {
         if self.cache.as_ref().is_none_or(|l| l.scale() != scale) {
             let st = theme.text_style(&theme.label);
-            self.cache = Some(ts.layout(&self.label, &st, None, scale));
+            self.cache = Some(ts.layout(&self.label, st, None, scale));
         }
     }
 

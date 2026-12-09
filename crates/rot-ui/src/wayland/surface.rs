@@ -69,6 +69,7 @@ impl State {
             int_scale: 1,
             frac_scale: None,
             logical,
+            output: None,
             configured: false,
             frame_pending: false,
             buffers: Vec::new(),

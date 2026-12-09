@@ -434,7 +434,12 @@ impl CanvasDelegate for ImageDelegate {
         }
         let level = self.ensure_level(mip_level(z));
         if let Some(m) = self.mips.get(level) {
-            cx.painter.image(m, dest, None);
+            // One cached resample per zoom size; a destination too large to
+            // cache is stretched by nearest pixel instead.
+            match cx.scaled(m, dw as u32, dh as u32) {
+                Some(fitted) => cx.painter.image(&fitted, dest, None),
+                None => cx.painter.image_nearest(m, dest, None),
+            }
         }
         if let Some(rect) = self.crop.as_ref().and_then(|c| c.rect) {
             paint_crop(cx, dest, (iw, ih), rect);

@@ -164,11 +164,11 @@ impl TextInput {
     ) {
         if self.layout.as_ref().is_none_or(|l| l.scale() != scale) {
             let st = theme.text_style(look);
-            self.layout = Some(ts.layout(&self.display(), &st, None, scale));
+            self.layout = Some(ts.layout(&self.display(), st, None, scale));
         }
         if self.ph_layout.as_ref().is_none_or(|l| l.scale() != scale) {
             let st = theme.text_style(look);
-            self.ph_layout = Some(ts.layout(&self.placeholder, &st, None, scale));
+            self.ph_layout = Some(ts.layout(&self.placeholder, st, None, scale));
         }
     }
 
