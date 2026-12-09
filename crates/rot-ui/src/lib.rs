@@ -84,15 +84,20 @@ pub use wayland::{
     WindowSpec, Wire, check_display, run, run_multi,
 };
 pub use widget::{
-    Access, BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT, Container, CursorShape, Cx, Event, Id,
-    ImeState, Input, Key, KeyPress, Mods, PaintCx, Request, Role, SurfaceRequest, Widget, WidgetId,
+    Access, BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT, CellAccess, Container, CursorShape, Cx,
+    Event, HeaderAccess, Id, ImeState, Input, Key, KeyPress, Mods, PaintCx, Request, Role,
+    RowAccess, SurfaceRequest, TableAccess, Widget, WidgetId,
 };
 pub use widgets::{
-    Button, Checkbox, ComboBox, ContextMenu, ItemKind, Label, List, ListRow, Menu, MenuBar,
-    MenuItem, MenuNav, MenuPanel, NavKey, NavOut, RadioGroup, SEARCH_THRESHOLD, ScrollBar,
-    Separator, Slider, SpinBox, SpinModel, Switch, TextInput, TooltipPanel, filter_items, frac_at,
-    snap_to_step, split_mnemonic, thumb_pos,
+    Button, Cell, Checkbox, Column, ComboBox, ContextMenu, Expand, ItemKind, Label, List, ListRow,
+    Menu, MenuBar, MenuItem, MenuNav, MenuPanel, NavKey, NavOut, RadioGroup, SEARCH_THRESHOLD,
+    ScrollBar, Selection, Separator, Slider, SortDir, SpinBox, SpinModel, Switch, Table,
+    TableModel, TextInput, TooltipPanel, Tree, TreeCells, TreeData, TreeNode, elided_layout,
+    filter_items, frac_at, max_row_offset, next_sort, offset_for_row, resize_width, snap_to_step,
+    split_mnemonic, thumb_pos, visible_rows,
 };
 
+#[cfg(test)]
+mod table_ui_tests;
 #[cfg(test)]
 mod tests;

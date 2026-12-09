@@ -4,14 +4,14 @@
 use super::*;
 use crate::geom::{line_px, snap};
 
-struct Frame {
-    buf: Vec<u8>,
+pub(crate) struct Frame {
+    pub(crate) buf: Vec<u8>,
     w: u32,
     h: u32,
 }
 
 impl Frame {
-    fn new(ui: &Ui) -> Frame {
+    pub(crate) fn new(ui: &Ui) -> Frame {
         let (w, h) = ui.buffer_size();
         Frame {
             buf: vec![0; (w * h * 4) as usize],
@@ -20,18 +20,18 @@ impl Frame {
         }
     }
     /// Paint the pending damage; returns it.
-    fn paint(&mut self, ui: &mut Ui) -> Vec<PxRect> {
+    pub(crate) fn paint(&mut self, ui: &mut Ui) -> Vec<PxRect> {
         let d = ui.take_damage();
         let mut p = Painter::new(&mut self.buf, self.w, self.h, PixelOrder::Rgba);
         ui.paint(&mut p, &d);
         d
     }
-    fn px(&self, x: i32, y: i32) -> Rgba {
+    pub(crate) fn px(&self, x: i32, y: i32) -> Rgba {
         read_pixel(&self.buf, self.w, PixelOrder::Rgba, x as u32, y as u32)
     }
 }
 
-fn ui_with<F: FnOnce(&mut Ui)>(w: f32, h: f32, scale: f32, build: F) -> Ui {
+pub(crate) fn ui_with<F: FnOnce(&mut Ui)>(w: f32, h: f32, scale: f32, build: F) -> Ui {
     let mut ui = Ui::new(&theme::builtin_tokens());
     let root = ui.root();
     ui.set_layout(
@@ -46,7 +46,7 @@ fn ui_with<F: FnOnce(&mut Ui)>(w: f32, h: f32, scale: f32, build: F) -> Ui {
     ui
 }
 
-fn px_of(ui: &Ui, id: impl Into<WidgetId>) -> PxRect {
+pub(crate) fn px_of(ui: &Ui, id: impl Into<WidgetId>) -> PxRect {
     snap(ui.bounds(id).expect("laid out"), ui.scale())
 }
 

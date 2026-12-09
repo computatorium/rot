@@ -99,6 +99,9 @@ pub struct Look {
     /// Scrollbars: draw only the thumb, over the content, instead of a
     /// track in a strip of its own.
     pub overlay: bool,
+    /// Tables: shading of every second row (`None` = off; selection is
+    /// the inversion cue, so stripes are opt-in).
+    pub stripe: Option<Rgba>,
 }
 
 /// Per-instance changes to a [`Look`]; unset fields keep the theme value.
@@ -114,6 +117,7 @@ pub struct LookOverride {
     pub size: Option<f32>,
     pub weight: Option<f32>,
     pub overlay: Option<bool>,
+    pub stripe: Option<Option<Rgba>>,
 }
 
 impl LookOverride {
@@ -150,6 +154,9 @@ impl LookOverride {
         if let Some(v) = self.overlay {
             l.overlay = v;
         }
+        if let Some(v) = self.stripe {
+            l.stripe = v;
+        }
     }
 }
 
@@ -165,6 +172,8 @@ pub struct Theme {
     pub input: Look,
     pub checkbox: Look,
     pub list: Look,
+    /// Table and tree column headers (raised cells; `bg` fills them).
+    pub header: Look,
     pub separator: Look,
     /// Popup menus: `bg` panel, `border` frame, `selection` highlight.
     pub menu: Look,
@@ -198,6 +207,7 @@ impl Theme {
             size: None,
             weight: 400.0,
             overlay: false,
+            stripe: None,
         };
         Theme {
             window: Look {
@@ -235,6 +245,14 @@ impl Theme {
                 bg: Some(c.surface),
                 bg_hover: Some(c.surface.mix(&c.text, 0.06)),
                 bg_pressed: Some(c.surface),
+                pad_x: m.sm,
+                ..base.clone()
+            },
+            header: Look {
+                bg: Some(c.raised),
+                bg_hover: Some(c.raised.mix(&c.text, 0.06)),
+                bg_pressed: Some(c.sunken),
+                edge: Edge::Raised,
                 pad_x: m.sm,
                 ..base.clone()
             },

@@ -15,6 +15,7 @@ use smithay_client_toolkit::reexports::calloop::channel::Sender;
 
 use crate::ui::Ui;
 use crate::widget::{Role, WidgetId};
+use crate::widgets::SortDir;
 
 /// Messages from the adapter thread.
 pub(crate) enum Msg {
@@ -90,7 +91,8 @@ impl A11y {
 
 // ROT-GAP(ui-accessibility): text fields export their value only (no
 // caret/selection or text runs for the AT-SPI Text interface), list rows
-// only while visible, no announcements (live regions); full trees are sent
+// and table rows/cells only while visible (counts and real row/column
+// indices are exported; no select/expand/sort/scroll actions on tables), no announcements (live regions); full trees are sent
 // on every change instead of incremental updates; only the main window is
 // exported (not popups, tooltips or dialogs).
 fn build(ui: &mut Ui, title: &str) -> TreeUpdate {
@@ -129,6 +131,7 @@ fn build(ui: &mut Ui, title: &str) -> TreeUpdate {
             Role::ScrollBar => AkRole::ScrollBar,
             Role::Tooltip => AkRole::Tooltip,
             Role::Dialog => AkRole::Dialog,
+            Role::Table => AkRole::Table,
         };
         let mut node = Node::new(role);
         let b = n.bounds;
@@ -173,6 +176,69 @@ fn build(ui: &mut Ui, title: &str) -> TreeUpdate {
             });
             node.push_child(id);
             nodes.push((id, item));
+        }
+        if let Some(t) = &a.table {
+            node.set_row_count(t.rows);
+            node.set_column_count(t.columns);
+            let rect = |b: &crate::Bounds| Rect {
+                x0: f64::from(b.x0) * scale,
+                y0: f64::from(b.y0) * scale,
+                x1: f64::from(b.x1) * scale,
+                y1: f64::from(b.y1) * scale,
+            };
+            // Header row, then the visible body rows; row and column
+            // indices are the real ones so an AT sees the window onto
+            // the whole table.
+            let hid = NodeId(row);
+            row += 1;
+            let mut hrow = Node::new(AkRole::Row);
+            hrow.set_row_index(0);
+            for h in &t.header {
+                let id = NodeId(row);
+                row += 1;
+                let mut c = Node::new(AkRole::ColumnHeader);
+                c.set_label(h.title.clone());
+                c.set_column_index(h.column);
+                c.set_bounds(rect(&h.bounds));
+                match h.sort {
+                    Some(SortDir::Asc) => c.set_sort_direction(accesskit::SortDirection::Ascending),
+                    Some(SortDir::Desc) => {
+                        c.set_sort_direction(accesskit::SortDirection::Descending)
+                    }
+                    None => {}
+                }
+                hrow.push_child(id);
+                nodes.push((id, c));
+            }
+            node.push_child(hid);
+            nodes.push((hid, hrow));
+            for r in &t.body {
+                let rid = NodeId(row);
+                row += 1;
+                let mut rn = Node::new(AkRole::Row);
+                rn.set_row_index(r.index + 1);
+                rn.set_selected(r.selected);
+                if let Some(l) = r.level {
+                    rn.set_level(l);
+                }
+                if let Some(e) = r.expanded {
+                    rn.set_expanded(e);
+                }
+                rn.set_bounds(rect(&r.bounds));
+                for c in &r.cells {
+                    let cid = NodeId(row);
+                    row += 1;
+                    let mut cn = Node::new(AkRole::Cell);
+                    cn.set_label(c.text.clone());
+                    cn.set_row_index(r.index + 1);
+                    cn.set_column_index(c.column);
+                    cn.set_bounds(rect(&c.bounds));
+                    rn.push_child(cid);
+                    nodes.push((cid, cn));
+                }
+                node.push_child(rid);
+                nodes.push((rid, rn));
+            }
         }
         nodes.push((node_id(n.id), node));
     }

@@ -1734,6 +1734,7 @@ impl State {
                 CursorShape::Default => Shape::Default,
                 CursorShape::Text => Shape::Text,
                 CursorShape::Pointer => Shape::Pointer,
+                CursorShape::ResizeCol => Shape::ColResize,
             },
         );
         self.cursor = Some(want);
@@ -2273,6 +2274,15 @@ impl KeyboardHandler for State {
         _: u32,
     ) {
         self.mods = m;
+        let mods = Mods {
+            ctrl: m.ctrl,
+            alt: m.alt,
+            shift: m.shift,
+            logo: m.logo,
+        };
+        for w in &mut self.wins {
+            w.ui.set_modifiers(mods);
+        }
     }
 }
 

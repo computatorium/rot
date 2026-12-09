@@ -237,6 +237,24 @@ pub enum Event {
     DialogClosed(DialogId, Option<u32>),
     /// An event of a widget inside an app-built dialog body.
     Dialog(DialogId, Box<Event>),
+    /// Table: the user asked to sort by this column (model index) in this
+    /// direction; the app supplies the sorted data.
+    SortRequested(WidgetId, usize, crate::widgets::SortDir),
+    /// Table: context menu wanted (right click or the Menu key) for the
+    /// row with this key (`None` on empty space), at this window position.
+    RowContext {
+        table: WidgetId,
+        key: Option<u64>,
+        x: f32,
+        y: f32,
+    },
+    /// Table: context menu wanted on the column header (column visibility).
+    HeaderContext(WidgetId, f32, f32),
+    /// Table: column widths or visibility changed by the user.
+    ColumnsChanged(WidgetId),
+    /// Tree: the node with this key was expanded but its children are not
+    /// loaded; the app supplies them (`TreeData::set_children`).
+    TreeExpandRequested(WidgetId, u64),
 }
 
 /// Something only the platform layer can do.
@@ -277,6 +295,8 @@ pub enum CursorShape {
     Default,
     Text,
     Pointer,
+    /// Column edge: horizontal resize.
+    ResizeCol,
 }
 
 /// Accessibility role, mapped to AccessKit roles by the platform layer.
@@ -305,6 +325,7 @@ pub enum Role {
     ScrollBar,
     Tooltip,
     Dialog,
+    Table,
 }
 
 /// A widget's self-description for assistive technology.
@@ -318,6 +339,43 @@ pub struct Access {
     /// Accessible children that are not widgets (list rows): label,
     /// selected, bounds (logical, window coordinates).
     pub items: Vec<(String, bool, Bounds)>,
+    /// Tables and trees: counts, header and the visible rows.
+    pub table: Option<Box<TableAccess>>,
+}
+
+/// A table's self-description: totals and what is on screen.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TableAccess {
+    pub rows: usize,
+    pub columns: usize,
+    pub header: Vec<HeaderAccess>,
+    pub body: Vec<RowAccess>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct HeaderAccess {
+    pub column: usize,
+    pub title: String,
+    pub sort: Option<crate::widgets::SortDir>,
+    pub bounds: Bounds,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RowAccess {
+    pub index: usize,
+    pub selected: bool,
+    /// Tree depth (1 = top level); `None` in flat tables.
+    pub level: Option<usize>,
+    pub expanded: Option<bool>,
+    pub bounds: Bounds,
+    pub cells: Vec<CellAccess>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CellAccess {
+    pub column: usize,
+    pub text: String,
+    pub bounds: Bounds,
 }
 
 /// IME-relevant state of a focused text widget.
@@ -340,6 +398,8 @@ pub struct Cx<'a> {
     pub id: WidgetId,
     pub focused: bool,
     pub hovered: bool,
+    /// Modifiers held now (pointer gestures).
+    pub mods: Mods,
     /// The window's shortcut table (menus show chords from it).
     pub shortcuts: &'a Shortcuts,
     pub(crate) look: Option<&'a LookOverride>,
@@ -347,6 +407,7 @@ pub struct Cx<'a> {
     pub(crate) events: &'a mut VecDeque<Event>,
     pub(crate) requests: &'a mut Vec<Request>,
     pub(crate) repaint: bool,
+    pub(crate) repaint_rects: Vec<Bounds>,
     pub(crate) relayout: bool,
     pub(crate) focus_me: bool,
 }
@@ -369,6 +430,11 @@ impl Cx<'_> {
     /// Repaint this widget's box.
     pub fn repaint(&mut self) {
         self.repaint = true;
+    }
+    /// Repaint only this part of the widget's box (logical, window
+    /// coordinates): row-level damage.
+    pub fn repaint_rect(&mut self, b: Bounds) {
+        self.repaint_rects.push(b);
     }
     /// Size may have changed: re-run layout (implies repaint).
     pub fn relayout(&mut self) {
@@ -452,6 +518,13 @@ pub trait Widget: Any {
     /// Takes part in the Tab focus chain.
     fn focusable(&self) -> bool {
         false
+    }
+
+    /// Repaint the whole widget on press and release (pressed look).
+    /// Widgets that draw no pressed state and repaint rows themselves
+    /// return false.
+    fn press_feedback(&self) -> bool {
+        true
     }
 
     fn cursor(&self) -> CursorShape {

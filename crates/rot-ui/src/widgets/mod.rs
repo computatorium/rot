@@ -14,9 +14,8 @@
 //! containers do not.
 //! ROT-GAP(ui-inputs): search field, range (two-thumb slider), date/time,
 //! colour, font and file pickers (portal), key-binding capture.
-//! ROT-GAP(ui-data-views): virtualized tree and table (sortable, resizable,
-//! editable columns), icon grid, breadcrumbs — `List`'s row virtualization
-//! is the pattern to extend.
+//! ROT-GAP(ui-data-views): icon grid, breadcrumbs, editable table cells
+//! (the virtualized `Table` and `Tree` are built).
 //! ROT-GAP(ui-feedback): progress (determinate/indeterminate), level
 //! meters, sparklines/charts, notifications, inline banners, empty/error
 //! states.
@@ -36,8 +35,12 @@ mod separator;
 mod slider;
 mod spinbox;
 mod switch;
+mod table;
+#[cfg(test)]
+mod table_tests;
 mod text_input;
 mod tooltip;
+mod tree;
 
 pub use button::Button;
 pub use checkbox::Checkbox;
@@ -54,9 +57,14 @@ pub use separator::Separator;
 pub use slider::{Slider, frac_at, snap_to_step, thumb_pos};
 pub use spinbox::{SpinBox, SpinModel};
 pub use switch::Switch;
+pub use table::{
+    Cell, Column, Expand, Selection, SortDir, Table, TableModel, elided_layout, max_row_offset,
+    next_sort, offset_for_row, resize_width, visible_rows,
+};
 pub use text_input::TextInput;
 pub use tooltip::TooltipPanel;
 pub(crate) use tooltip::tooltip_popup;
+pub use tree::{Tree, TreeCells, TreeData, TreeNode};
 
 use rot_text::TextLayout;
 

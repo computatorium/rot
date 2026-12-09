@@ -380,7 +380,7 @@ Widgets of this slice: `Label`, `Button`, `Checkbox`, `TextInput` (visual
 bidi caret moves, Ctrl+Left/Right words, Home/End, selection by
 Shift/drag/double/triple click, inverted selection, clipboard, middle-click
 primary paste, IME preedit), `List` (virtualized: only visible rows are
-shaped, painted and exported; keyboard, wheel, click), `Separator`,
+shaped, painted and exported; keyboard, wheel, click), `Table` / `Tree` (see below), `Separator`,
 `Container` (+ `Layout::scroll()` areas), and the second slice:
 `RadioGroup`, `Switch`, `Slider`, `SpinBox`, `ComboBox` (popup list, search
 field above 8 entries), `ScrollBar` (scroll areas and lists have thin
@@ -389,7 +389,36 @@ variant is `LookOverride::overlay`), `MenuBar`/`MenuPanel`/`ContextMenu`
 (items with accelerators from the shortcut registry, check/radio items,
 submenus, `&` mnemonics, F10/Alt+letter, arrows, Enter, Esc closes one level,
 type-to-select), tooltips (`Ui::set_tooltip`, delay = 6 × the motion token),
-dialogs (`Ui::open_dialog`, `MessageDialog`). Each Wayland surface is a
+dialogs (`Ui::open_dialog`, `MessageDialog`). **Table and tree** (`widgets/table.rs`, `tree.rs`):
+`Table<M: TableModel>` is virtualized over an app-owned model (row count, a stable `u64` key per
+row, `cell(row, col) -> Cell` with optional colour/muted/bold, `row_of_key`); only rows in the
+viewport are shaped (layouts cached while visible, elided with an ellipsis at a grapheme),
+painted and exported, vertical offsets are `f64`, row edges are one `f32` shared by neighbours
+(gap-free at fractional scales). Columns (`Column`: title, alignment, default/min/max width,
+resizable, sortable, numeric = right aligned + tabular numerals, visibility) scroll horizontally
+with a fixed header; headers draw a raised bevel and a triangle for the sorted column; a click
+toggles asc/desc and emits `Event::SortRequested(table, column, dir)` (the app supplies sorted
+data and calls `Table::update`); dragging a header edge resizes (`resize_width`, absolute from the
+drag start, `ColumnsChanged` on release, `CursorShape::ResizeCol`); thin scrollbars as in `List`.
+Selection is a set of keys (`Selection`): click, Ctrl+click, Shift+click (range from the anchor),
+Ctrl+Shift+click, arrows/PageUp/PageDown/Home/End with Shift extending, Ctrl+arrows moving the
+cursor only, Ctrl+Space, Ctrl+A (multi tables), type-ahead on the sort column (first visible
+column otherwise); `Table::update`/`refresh` keep the selected keys that still exist and the
+cursor on its key (or row index). Enter/double click `Activated(table, row)`, right click/Menu
+key/Shift+F10 `RowContext { table, key, x, y }` (`key: None` on empty space), header right click
+`HeaderContext`. Row-level damage: hover, selection and cursor changes call `Cx::repaint_rect`
+for the rows involved only (press/release do not repaint the whole widget: `press_feedback`),
+and the app updates rows in place with `Ui::get_mut_quiet` + `Table::rows_changed` +
+`Ui::damage_bounds`. `Look::stripe` (off) shades every second row, `Table::header_look` overrides
+header appearance. `Tree<C> = Table<TreeData<C>>`: `TreeData` flattens the expanded nodes (depth,
+disclosure triangle, indent in the first column), Left/Right collapse/expand/move to parent/first
+child, lazy children (`Event::TreeExpandRequested(tree, key)` then `TreeData::set_children`), a
+collapse that hides the selection moves it to the collapsed node. Modifier keys reach pointer
+gestures through `Ui::set_modifiers` / `Cx::mods`. AccessKit: table with row/column counts, a
+header row of column headers (sort direction) and the visible rows/cells with real row and column
+indices, selected and (tree) level/expanded. Tests: exact pixels at scales 1 and 1.5 (header,
+sort indicator, selected-row inversion, elided cell, numeric alignment), resize/sort/selection/
+window maths, 5 million row table, row-level damage, tree flattening and keyboard. Each Wayland surface is a
 `Win` (own `Ui`, scale, buffers) of the one loop: the main window or layer
 surface, `xdg_popup`s (positioner with anchor/gravity/flip/slide; grab for
 menus and combos so the compositor dismisses on an outside click; a request
@@ -648,13 +677,13 @@ at least one marker (checked by `ci/rot-dev.py check-gaps`).
 | ui-containers | rot-ui | tabs, stack/pages, split pane, docking, group box, expander |
 | ui-dialogs | rot-ui | a dialog's body is built once (the app gets its widgets' events but cannot change them afterwards); dialogs are fixed size; no portal-backed file/colour/font pickers |
 | ui-inputs | rot-ui | stand-alone search field, range (two-thumb slider), date/time, colour, font and file pickers (portal), key-binding capture |
-| ui-data-views | rot-ui | virtualized tree and table (sortable, resizable, editable columns), icon grid, breadcrumbs |
+| ui-data-views | rot-ui | icon grid, breadcrumbs, editable table cells and drag-reordering of columns (the virtualized `Table` and `Tree` are built) |
 | ui-feedback | rot-ui | progress, level meters, sparklines/charts, notifications, banners, empty/error states |
 | ui-rich-text | rot-ui | multi-line editor, undo/redo (also missing in single-line fields), find/replace, rich text view, code editor, image view, custom canvas |
 | ui-popups | rot-ui | popups are placed once when opened: no `xdg_popup.reposition`/`set_reactive` when the parent moves or resizes, and they do not resize afterwards; the compositor's final position is not reported to widgets |
 | ui-dnd | rot-ui | drag and drop as source or target |
 | ui-shortcuts | rot-ui | the text field's editing keys (Ctrl+A/C/X/V, Shift+Insert, …) are fixed in code, not in the registry, so they cannot be rebound |
-| ui-accessibility | rot-ui | text fields export value only (no AT-SPI Text caret/selection), list rows only while visible, no announcements, full-tree updates; only the main window is exported (not popups, tooltips or dialogs) |
+| ui-accessibility | rot-ui | text fields export value only (no AT-SPI Text caret/selection), list rows and table rows/cells only while visible (counts and real indices are exported; no select/expand/sort/scroll actions on tables), no announcements, full-tree updates; only the main window is exported (not popups, tooltips or dialogs) |
 | text-subpixel-config | rot-text / rot-ui | subpixel rendering exists but no per-output setting enables it (always grayscale) |
 | text-dictionary-breaks | rot-text | no dictionary line/word breaking for Thai, Lao, Khmer, Myanmar, CJK words (parley `complex-scripts` not compiled in) |
 | launch-icons-actions | rot-launch | no application icons, no desktop actions |

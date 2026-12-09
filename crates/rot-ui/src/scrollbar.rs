@@ -119,6 +119,16 @@ pub fn vertical_rects(strip: PxRect, t: Thumb) -> PxRect {
     )
 }
 
+/// A horizontal strip's thumb rectangle.
+pub fn horizontal_rects(strip: PxRect, t: Thumb) -> PxRect {
+    PxRect::new(
+        strip.x0 + t.pos,
+        strip.y0,
+        strip.x0 + t.pos + t.len,
+        strip.y1,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -91,6 +91,7 @@ pub struct Ui {
     last_click: Option<(WidgetId, u32, f32, f32, u8)>,
     last_click_time: Option<u32>,
     window_focused: bool,
+    mods: crate::widget::Mods,
     events: VecDeque<Event>,
     requests: Vec<Request>,
     surfaces: Vec<SurfaceRequest>,
@@ -131,6 +132,7 @@ impl Ui {
             last_click: None,
             last_click_time: None,
             window_focused: true,
+            mods: crate::widget::Mods::default(),
             events: VecDeque::new(),
             requests: Vec::new(),
             surfaces: Vec::new(),
@@ -275,6 +277,14 @@ impl Ui {
         any.downcast_mut()
     }
 
+    /// Mutable access that damages nothing and does not re-layout: for
+    /// partial updates followed by [`Ui::damage_bounds`].
+    pub fn get_mut_quiet<W: Widget>(&mut self, id: Id<W>) -> Option<&mut W> {
+        self.a11y_dirty = true;
+        let any: &mut dyn Any = self.node_mut(id.id)?.widget.as_mut();
+        any.downcast_mut()
+    }
+
     pub fn layout_of(&self, id: impl Into<WidgetId>) -> Option<Layout> {
         self.node(id.into()).map(|n| n.layout)
     }
@@ -395,6 +405,17 @@ impl Ui {
     pub fn damage_all(&mut self) {
         let r = self.full_px();
         self.damage.add(r);
+    }
+
+    /// Damage only `b` (logical window coordinates) of a widget: row-level
+    /// repaint after the app changed a few rows (see the table widget).
+    pub fn damage_bounds(&mut self, id: impl Into<WidgetId>, b: Bounds) {
+        let scale = self.scale;
+        if let Some(n) = self.node(id.into()) {
+            let r = snap(b, scale).intersect(&n.px).intersect(&n.clip);
+            self.damage.add(r);
+        }
+        self.a11y_dirty = true;
     }
 
     fn damage_node(&mut self, id: WidgetId) {
@@ -560,7 +581,9 @@ impl Ui {
             surfaces: &mut self.surfaces,
             events: &mut self.events,
             requests: &mut self.requests,
+            mods: self.mods,
             repaint: false,
+            repaint_rects: Vec::new(),
             relayout: false,
             focus_me: false,
         };
@@ -1022,6 +1045,11 @@ impl Ui {
     }
 
     /// The surface gained or lost keyboard focus (focus rings follow).
+    /// Keyboard modifiers now held, for pointer gestures (Ctrl/Shift click).
+    pub fn set_modifiers(&mut self, m: crate::widget::Mods) {
+        self.mods = m;
+    }
+
     pub fn set_window_focused(&mut self, f: bool) {
         if self.window_focused != f {
             self.window_focused = f;
@@ -1046,12 +1074,19 @@ impl Ui {
         };
         let used = f(&mut **w, &mut cx);
         let (repaint, relayout, focus_me) = (cx.repaint, cx.relayout, cx.focus_me);
+        let rects = std::mem::take(&mut cx.repaint_rects);
         if relayout {
             self.needs_layout = true;
             self.a11y_dirty = true;
         }
         if repaint || relayout {
             self.damage_node(id);
+            self.a11y_dirty = true;
+        }
+        if !rects.is_empty() {
+            for b in rects {
+                self.damage_bounds(id, b);
+            }
             self.a11y_dirty = true;
         }
         if focus_me {
@@ -1159,7 +1194,9 @@ impl Ui {
             if self.node(t).is_some_and(|n| n.widget.focusable()) {
                 self.set_focus(Some(t));
             }
-            self.damage_node(t);
+            if self.node(t).is_none_or(|n| n.widget.press_feedback()) {
+                self.damage_node(t);
+            }
             let ev = Input::Press {
                 button,
                 x,
@@ -1190,7 +1227,9 @@ impl Ui {
         {
             self.capture = None;
             let inside = self.hit(x, y) == Some(c);
-            self.damage_node(c);
+            if self.node(c).is_none_or(|n| n.widget.press_feedback()) {
+                self.damage_node(c);
+            }
             self.deliver(
                 c,
                 &Input::Release {
