@@ -25,10 +25,12 @@ pub fn bytes(n: u64) -> String {
         v /= 1024.0;
         u += 1;
     }
+    // `u` never passes the last unit (both loops above stop there).
+    let unit = UNITS.get(u).copied().unwrap_or_default();
     if v >= 99.95 {
-        format!("{v:.0} {}", UNITS[u])
+        format!("{v:.0} {unit}")
     } else {
-        format!("{v:.1} {}", UNITS[u])
+        format!("{v:.1} {unit}")
     }
 }
 
@@ -49,7 +51,8 @@ pub fn bytes_decimal(n: u64) -> String {
         v /= 1000.0;
         u += 1;
     }
-    format!("{v:.1} {}", UNITS[u])
+    // `u` never passes the last unit (the loop above stops there).
+    format!("{v:.1} {}", UNITS.get(u).copied().unwrap_or_default())
 }
 
 /// Bytes per second: `0 B/s`, `1.5 MiB/s`. Negative and NaN read as 0.
@@ -199,7 +202,7 @@ pub fn parse_rfc3339(s: &str) -> Option<i64> {
     }
     let num = |r: std::ops::Range<usize>| s.get(r)?.parse::<i64>().ok();
     let (y, mo, d) = (num(0..4)?, num(5..7)?, num(8..10)?);
-    if !matches!(s.as_bytes()[10], b'T' | b't' | b' ') || !(1..=12).contains(&mo) {
+    if !matches!(s.as_bytes().get(10), Some(b'T' | b't' | b' ')) || !(1..=12).contains(&mo) {
         return None;
     }
     let (h, mi, se) = (num(11..13)?, num(14..16)?, num(17..19)?);
@@ -212,9 +215,9 @@ pub fn parse_rfc3339(s: &str) -> Option<i64> {
     let off = match rest {
         "" | "Z" | "z" => 0,
         _ => {
-            let sign = match rest.as_bytes()[0] {
-                b'+' => 1,
-                b'-' => -1,
+            let sign = match rest.as_bytes().first() {
+                Some(b'+') => 1,
+                Some(b'-') => -1,
                 _ => return None,
             };
             let hm = rest[1..].replace(':', "");

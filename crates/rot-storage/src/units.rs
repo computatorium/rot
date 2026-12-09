@@ -16,7 +16,7 @@ pub fn human_bytes(bytes: u64) -> String {
     if u == 0 {
         format!("{bytes} B")
     } else {
-        format!("{v:.1} {}", UNITS[u])
+        format!("{v:.1} {}", UNITS.get(u).copied().unwrap_or_default())
     }
 }
 
@@ -32,7 +32,7 @@ pub fn decimal_bytes(bytes: u64) -> String {
     if u == 0 {
         format!("{bytes} B")
     } else {
-        format!("{v:.1} {}", UNITS[u])
+        format!("{v:.1} {}", UNITS.get(u).copied().unwrap_or_default())
     }
 }
 

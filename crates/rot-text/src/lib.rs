@@ -362,7 +362,8 @@ impl TextSystem {
         let mut best: Option<TextLayout> = None;
         while lo < hi {
             let mid = (lo + hi) / 2;
-            let cand = format!("{}…", &text[..ends[mid]]);
+            let end = ends.get(mid).copied().unwrap_or(text.len());
+            let cand = format!("{}…", text.get(..end).unwrap_or(text));
             let l = self.layout(&cand, style, None, scale);
             if l.width() <= avail {
                 best = Some(l);

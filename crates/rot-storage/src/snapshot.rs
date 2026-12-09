@@ -27,6 +27,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
+use rot_sys::fsutil::unescape_octal;
 use serde::{Deserialize, Serialize};
 
 use crate::steps::Step;
@@ -172,38 +173,22 @@ pub struct MountInfo {
     pub super_options: String,
 }
 
-fn unoctal(s: &str) -> String {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'\\'
-            && i + 3 < b.len()
-            && b[i + 1..i + 4].iter().all(|c| (b'0'..=b'7').contains(c))
-        {
-            out.push((b[i + 1] - b'0') * 64 + (b[i + 2] - b'0') * 8 + (b[i + 3] - b'0'));
-            i += 4;
-        } else {
-            out.push(b[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
 pub fn parse_mountinfo(text: &str) -> Vec<MountInfo> {
     text.lines()
         .filter_map(|l| {
             let (left, right) = l.split_once(" - ")?;
             let f: Vec<&str> = left.split(' ').collect();
             let r: Vec<&str> = right.split(' ').collect();
-            (f.len() >= 6 && r.len() >= 3).then(|| MountInfo {
-                fs_root: unoctal(f[3]),
-                mount_point: unoctal(f[4]),
-                fstype: r[0].to_string(),
-                source: unoctal(r[1]),
-                super_options: r[2].to_string(),
-            })
+            match (f.as_slice(), r.as_slice()) {
+                ([_, _, _, root, mount, _, ..], [fstype, source, options, ..]) => Some(MountInfo {
+                    fs_root: unescape_octal(root),
+                    mount_point: unescape_octal(mount),
+                    fstype: (*fstype).to_string(),
+                    source: unescape_octal(source),
+                    super_options: (*options).to_string(),
+                }),
+                _ => None,
+            }
         })
         .collect()
 }
@@ -283,8 +268,12 @@ fn fstab_device(spec: &str) -> String {
 pub fn fstab_boot(fstab: &str) -> Option<(String, String)> {
     fstab.lines().find_map(|l| {
         let f: Vec<&str> = l.split_whitespace().collect();
-        (f.len() >= 3 && !f[0].starts_with('#') && f[1] == "/boot")
-            .then(|| (fstab_device(f[0]), f[2].to_string()))
+        match f.as_slice() {
+            [dev, "/boot", fstype, ..] if !dev.starts_with('#') => {
+                Some((fstab_device(dev), (*fstype).to_string()))
+            }
+            _ => None,
+        }
     })
 }
 

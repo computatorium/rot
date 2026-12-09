@@ -1039,7 +1039,7 @@ fn check_network(f: &Facts) -> Finding {
             "unless each is limited to its own interfaces, they fight over them and connections drop",
             format!(
                 "keep one: e.g. `sudo systemctl disable --now {}`",
-                managers[1..].join(" ")
+                managers.get(1..).unwrap_or_default().join(" ")
             ),
         );
     }

@@ -81,6 +81,8 @@ system. New code follows these; deviations need a recorded reason.
   rasterized at physical size; borders and bevels are whole physical
   pixels. Correctness is enforced by layout and render tests that check
   exact pixel values in code, not by screenshots.
+- **Panics.** Panicking calls (`unwrap`, `expect`, `panic!`, `todo!`,
+  `unimplemented!`, indexing/slicing) are denied outside tests (workspace lints).
 - **Unfinished work** is never a silent stub. Code that knowingly lacks
   something carries `ROT-GAP(<id>)` in a comment at the exact place, and
   the id is listed in the Gaps table under Status. `ci/rot-dev.py check-gaps`
@@ -834,6 +836,7 @@ at least one marker (checked by `ci/rot-dev.py check-gaps`).
 | alt-desktop-themes | rot-theme / rot-defaults | Packaged integration of the generated themes into alternative desktops (include snippets per desktop), GTK 3/4 and Qt themes, Openbox themerc |
 | install-shared-esp-loader | rot-install | With a shared ESP (XBOOTLDR layout) Rot writes no `loader.conf` (systemd-boot reads it only from the ESP): the default entry and the boot-menu editor setting follow the existing one; only the menu timeout is set (EFI variable) |
 | wm-tearing-async | rot-wm | `wp-tearing-control` hints and `general.allow_tearing` are recorded but frames stay vsynced: Smithay's `DrmCompositor` (0.7 and git master 2026-12-08) has no async page flips; upstream PRs #1335, #1948, #2276 are unmerged |
+| indexing-lint | rot-ui, rot-explorer, rot-install (app), rot-launch, rot-monitor, rot-settings, rot-shell, rot-software, rot-wm | `clippy::indexing_slicing` is denied workspace-wide but these crates still index/slice with `[]` in about 400 places (widgets, pixel and layout math, table code); they carry an explicit lint table without it until converted to `get()`/iterators |
 | ui-menus | rot-ui | searchable command palette, menu/split buttons (menu bar, menus, submenus, context menus are built) |
 | ui-toolbars | rot-ui | stand-alone toggle and icon buttons; keyboard navigation inside a toolbar (pointer-only; its commands have shortcuts). `Toolbar` and `StatusBar` are built |
 | ui-containers | rot-ui | split pane, docking, group box, expander (`Tabs` and `SidebarStack` page stacks are built) |
