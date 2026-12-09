@@ -531,6 +531,7 @@ at least one marker (checked by `ci/rot-dev.py check-gaps`).
 | Id | Component | Missing |
 |---|---|---|
 | alt-desktop-themes | rot-theme / rot-defaults | Packaged integration of the generated themes into alternative desktops (include snippets per desktop), GTK 3/4 and Qt themes, Openbox themerc |
+| install-shared-esp-loader | rot-install | With a shared ESP (XBOOTLDR layout) Rot writes no `loader.conf` (systemd-boot reads it only from the ESP): the default entry and the boot-menu editor setting follow the existing one; only the menu timeout is set (EFI variable) |
 | wm-xwayland-lazy | rot-wm | XWayland starts with the session, not on the first X11 connection (Smithay 0.7 binds the X11 sockets inside `XWayland::spawn`) |
 | wm-tearing-async | rot-wm | `wp-tearing-control` hints and `general.allow_tearing` are recorded but frames stay vsynced: Smithay 0.7's `DrmCompositor` has no async page flips |
 | wm-multi-gpu | rot-wm | outputs on secondary GPUs are not driven (needs GpuManager/MultiRenderer: render on the primary, copy to the secondary) |

@@ -70,7 +70,8 @@ fn cfg(profile: &str) -> InstallConfig {
 fn facts(platform: &str) -> Facts {
     Facts {
         platform: platform.into(),
-        locales: ["en_US.UTF-8".to_string()].into(),
+        locales: ["en_US.UTF-8".to_string(), "de_DE@euro".into()].into(),
+        charsets: [("de_DE@euro".to_string(), "ISO-8859-15".to_string())].into(),
         timezones: ["Europe/Berlin".to_string()].into(),
         keymaps: ["de-latin1".to_string()].into(),
     }
@@ -137,6 +138,15 @@ fn target_files() -> TargetFiles {
         grub_default: Some(
             "GRUB_DEFAULT=0\nGRUB_CMDLINE_LINUX=\"\"\n#GRUB_ENABLE_CRYPTODISK=y\n".into(),
         ),
+        presets: [(
+            "linux".to_string(),
+            "ALL_kver=\"/boot/vmlinuz-linux\"\nPRESETS=('default' 'fallback')\n".to_string(),
+        )]
+        .into(),
+        passwd: Some(
+            "root:x:0:0::/root:/bin/bash\nrtkit:x:133:133::/proc:/usr/bin/nologin\n".into(),
+        ),
+        installed: ["base".to_string()].into(),
     }
 }
 
@@ -656,4 +666,203 @@ fn firstboot_configures_in_place() {
             .iter()
             .any(|s| line(s).contains("mkinitcpio") || line(s).contains("grub"))
     );
+}
+
+#[test]
+fn fallback_entries_follow_the_preset() {
+    let c = uefi_erase_btrfs_luks();
+    let i = c.install();
+    // Stock Arch preset: only the default image exists.
+    let mut tf = target_files();
+    tf.presets.insert(
+        "linux".into(),
+        "# PRESETS=('default' 'fallback')\nPRESETS=('default')\n".into(),
+    );
+    let steps = i.configure_steps(&tf).unwrap();
+    assert!(
+        !steps
+            .iter()
+            .any(|s| s.args.last().is_some_and(|a| a.contains("-fallback.conf")))
+    );
+    assert!(steps.iter().any(|s| {
+        s.args
+            .last()
+            .is_some_and(|a| a == "/mnt/boot/loader/entries/rot-linux.conf")
+    }));
+    let receipt = Receipt::from_toml(writes(&steps, "/mnt/var/lib/rot/receipt.toml")).unwrap();
+    assert_eq!(
+        receipt.esp.unwrap().paths_written,
+        ["loader/entries/rot-linux.conf"]
+    );
+    assert_eq!(receipt.boot_entries, ["systemd-boot:rot-linux.conf"]);
+    // No preset file: counts as stock.
+    tf.presets.clear();
+    assert!(
+        !i.configure_steps(&tf)
+            .unwrap()
+            .iter()
+            .any(|s| s.label.contains("fallback"))
+    );
+    // The preview lists the fallback entry and says it depends on the preset.
+    let preview = i.configure_steps(&TargetFiles::preview()).unwrap();
+    assert!(preview.iter().any(|s| {
+        s.args.last().is_some_and(|a| a.ends_with("-fallback.conf"))
+            && s.label.contains("preset builds a fallback")
+    }));
+    assert!(i.notes("de-latin1").iter().any(|n| n.contains("preset")));
+}
+
+#[test]
+fn gpg_agent_is_stopped_for_both_spellings_and_noted() {
+    let c = uefi_erase_btrfs_luks();
+    let steps = c.install().pacstrap_steps();
+    let kills: Vec<String> = steps
+        .iter()
+        .filter(|s| s.program == "gpgconf")
+        .map(line)
+        .collect();
+    assert_eq!(
+        kills,
+        [
+            "gpgconf --homedir /mnt/etc/pacman.d/gnupg --kill all",
+            "gpgconf --homedir /mnt//etc/pacman.d/gnupg/ --kill all"
+        ]
+    );
+    let pacstrap = steps.iter().find(|s| s.program == "pacstrap").unwrap();
+    let r = &pacstrap.recovery;
+    assert!(r.find("gpgconf").unwrap() < r.find("umount -R").unwrap());
+    assert!(r.contains("//etc/pacman.d/gnupg/") && r.contains("`planned`"));
+}
+
+#[test]
+fn recovery_notes_point_at_logged_steps_and_useradd_is_precise() {
+    let c = uefi_erase_btrfs_luks();
+    let steps = c.install().configure_steps(&target_files()).unwrap();
+    let useradd = steps.iter().find(|s| line(s).contains("useradd")).unwrap();
+    assert!(useradd.recovery.contains("userdel -r ada"));
+    assert!(!useradd.recovery.contains("repeated safely"));
+    assert!(steps[0].recovery.contains("`planned`"));
+}
+
+#[test]
+fn user_name_taken_by_a_system_account_is_refused() {
+    let mut c = uefi_erase_btrfs_luks();
+    c.cfg.user.name = "rtkit".into();
+    let e = c
+        .install()
+        .configure_steps(&target_files())
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("taken by a system account"), "{e}");
+    assert!(
+        rot_install::system::check_user_free(&target_files(), "ada").is_ok()
+            && rot_install::system::check_user_free(&TargetFiles::preview(), "rtkit").is_ok()
+    );
+}
+
+#[test]
+fn locale_gen_uses_the_supported_charset() {
+    let mut c = uefi_erase_btrfs_luks();
+    c.cfg.extra_locales = vec!["de_DE@euro".into()];
+    let steps = c.install().configure_steps(&target_files()).unwrap();
+    let g = writes(&steps, "/mnt/etc/locale.gen");
+    assert!(g.contains("de_DE@euro ISO-8859-15\n") && g.contains("en_US.UTF-8 UTF-8\n"));
+}
+
+#[test]
+fn bios_btrfs_root_gets_the_ext4_tools_for_boot() {
+    let s = Snapshot::from_lsblk_json(fixture("nvme_empty"), Platform::Pc, Firmware::Bios).unwrap();
+    let disk = s.storage.disk("/dev/nvme0n1").unwrap().stable_id();
+    let mut choice = StorageChoice::new(Mode::Erase { disk });
+    choice.filesystem = Filesystem::Btrfs;
+    let plan = plan(&choice.request(ids()), &s).unwrap();
+    let c = Case::new(cfg("minimal"), "pc", plan);
+    let i = c.install();
+    assert!(i.packages.contains("btrfs-progs") && i.packages.contains("e2fsprogs"));
+}
+
+#[test]
+fn rot_packages_need_a_repository() {
+    let c = uefi_erase_btrfs_luks();
+    let mut cfg = c.cfg.clone();
+    assert!(
+        rot_install::system::rot_packages(&c.catalog, &cfg, &c.sel).contains("rot-cli"),
+        "standard profile has Rot packages"
+    );
+    assert!(rot_install::system::missing_rot_repo(&c.catalog, &cfg, &c.sel).is_none());
+    cfg.rot_repo = None;
+    let why = rot_install::system::missing_rot_repo(&c.catalog, &cfg, &c.sel).unwrap();
+    assert!(why.contains("--rot-repo") && why.contains("rot-cli"));
+}
+
+#[test]
+fn grub_unlocked_luks_warns_about_the_us_layout() {
+    let mut m =
+        Snapshot::from_lsblk_json(fixture("mounted"), Platform::Pc, Firmware::Uefi).unwrap();
+    for d in m.storage.all.iter_mut() {
+        d.mountpoints.clear();
+    }
+    m.storage = rot_storage::lsblk::assemble(m.storage.all.clone());
+    m.inspection.esps.insert(
+        "/dev/sda1".into(),
+        Ok(EspInfo {
+            free: 400 * MIB,
+            ..Default::default()
+        }),
+    );
+    let mut choice = StorageChoice::new(Mode::Manual {
+        root: "0b9a8c7d-0003-4000-8000-000000000003".into(),
+    });
+    choice.esp = EspChoice::Reuse {
+        partuuid: "0b9a8c7d-0001-4000-8000-000000000001".into(),
+    };
+    choice.encrypt = true;
+    let plan = plan(&choice.request(ids()), &m).unwrap();
+    assert!(rot_install::system::grub_luks_keymap_warning(&plan, "us").is_none());
+    let w = rot_install::system::grub_luks_keymap_warning(&plan, "de-latin1").unwrap();
+    assert!(w.contains("US keyboard layout") && w.contains("ASCII"));
+    // systemd-boot unlocks with the console keymap: no warning.
+    let c = uefi_erase_btrfs_luks();
+    assert!(rot_install::system::grub_luks_keymap_warning(&c.plan, "de-latin1").is_none());
+}
+
+#[test]
+fn shared_esp_review_says_loader_conf_is_not_rots() {
+    let s = Snapshot::from_lsblk_json(fixture("windows"), Platform::Pc, Firmware::Uefi).unwrap();
+    let _ = s;
+    let c = uefi_erase_btrfs_luks();
+    assert!(
+        !c.install()
+            .notes("us")
+            .iter()
+            .any(|n| n.contains("loader.conf"))
+    );
+    assert!(
+        Bootloader::SystemdBootShared
+            .describe()
+            .contains("Other systems")
+    );
+}
+
+#[test]
+fn firstboot_updates_and_skips_installed_and_unpublished_rot_packages() {
+    let c = uefi_erase_btrfs_luks();
+    let inputs = Inputs {
+        cfg: &c.cfg,
+        catalog: &c.catalog,
+        facts: &c.facts,
+        sel: &c.sel,
+        live_pacman_conf: STOCK,
+        rot_version: "0.1.0",
+        created: "now",
+    };
+    let steps = rot_install::system::firstboot_steps(&inputs, &target_files());
+    assert_eq!(
+        steps[0].args[..3],
+        ["-Syu", "--needed", "--noconfirm"].map(String::from)
+    );
+    assert!(!steps[0].args.iter().any(|a| a == "base" || a == "rot-cli"));
+    assert!(steps[0].args.iter().any(|a| a == "linux"));
+    let (_, left_out) = rot_install::system::firstboot_packages(&inputs, &target_files());
+    assert!(left_out.contains(&"rot-cli".to_string()));
 }

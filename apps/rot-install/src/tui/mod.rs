@@ -291,6 +291,7 @@ pub(crate) mod tests {
             facts: Facts {
                 platform: "pc".into(),
                 locales: ["en_US.UTF-8".to_string(), "de_DE.UTF-8".into()].into(),
+                charsets: Default::default(),
                 timezones: ["UTC".to_string(), "Europe/Berlin".into()].into(),
                 keymaps: ["us".to_string(), "de-latin1".into()].into(),
             },
@@ -298,7 +299,7 @@ pub(crate) mod tests {
             dry_run: true,
             firstboot: false,
             log_path: "/nonexistent/rot-install.log".into(),
-            rot_repo: None,
+            rot_repo: Some("file:///opt/rot/repo".into()),
         };
         let snap = Snapshot::from_lsblk_json(
             include_str!("../../../../crates/rot-storage/tests/fixtures/nvme_empty.json"),

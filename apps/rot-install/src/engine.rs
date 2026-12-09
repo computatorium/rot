@@ -2,10 +2,12 @@
 //! environment, plan, run the phases on a worker thread and report
 //! progress from the JSON-lines log.
 
+use std::cell::RefCell;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::mpsc::Sender;
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -13,11 +15,12 @@ use rot_core::catalog::{Catalog, Selection};
 use rot_core::hardware::{Detected, Rules};
 use rot_install::config::{Facts, InstallConfig, StorageChoice};
 use rot_install::system::{
-    Inputs, Install, LOG_PATH, ROOT_SECRET, TargetFiles, USER_SECRET, firstboot_steps,
+    Inputs, Install, LOG_PATH, ROOT_SECRET, TargetFiles, USER_SECRET, check_user_free,
+    firstboot_packages, firstboot_steps, missing_rot_repo,
 };
 use rot_storage::{
-    DiscoverOptions, Executor, Ids, LUKS_SECRET, Plan, Snapshot, SystemRunner, discover, execute,
-    run_steps,
+    DiscoverOptions, Executor, Ids, LUKS_SECRET, Plan, Snapshot, Step, StepInput, SystemRunner,
+    discover, execute, run_steps,
 };
 use rot_sys::cancel::CancelToken;
 use rot_sys::secret::Secret;
@@ -166,9 +169,20 @@ impl Prepared {
         let packages = match &install {
             Some(i) => {
                 v.push(i.boot.describe());
+                v.extend(i.notes(&self.cfg.keymap));
                 i.packages.len()
             }
-            None => self.sel.repo.len(),
+            None => {
+                let (install, left_out) =
+                    firstboot_packages(&self.inputs(env), &TargetFiles::preview());
+                if !left_out.is_empty() {
+                    v.push(format!(
+                        "Not installed now (Rot's repository is not published yet): {}.",
+                        left_out.join(", ")
+                    ));
+                }
+                install.len()
+            }
         };
         v.push(format!(
             "Packages: {packages} from the repositories{}.",
@@ -225,6 +239,11 @@ pub fn prepare(env: &Env, cfg: &InstallConfig, snap: Option<&Snapshot>) -> Resul
     }
     let cfg = &cfg;
     let sel = env.selection(cfg)?;
+    if !env.firstboot
+        && let Some(why) = missing_rot_repo(&env.catalog, cfg, &sel)
+    {
+        bail!("{why}");
+    }
     let plan = if env.firstboot {
         None
     } else {
@@ -263,13 +282,53 @@ pub enum Progress {
 }
 
 /// Writes the JSON-lines log to a file and forwards every complete line.
-struct Sink {
+struct SinkInner {
     file: Option<File>,
     tx: Sender<Progress>,
     buf: Vec<u8>,
 }
 
+/// Shared handle: the executor and the engine's own `planned` lines write
+/// to the same log.
+#[derive(Clone)]
+struct Sink(Rc<RefCell<SinkInner>>);
+
 impl Write for Sink {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.0.borrow_mut().write(b)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.borrow_mut().flush()
+    }
+}
+
+/// Log every step of `phase` before it runs (`planned` lines: label, argv,
+/// text on standard input; secrets only as `<secret:name>`), so recovery
+/// notes can point at the log for the steps after a failure.
+fn log_planned(sink: &mut Sink, phase: &str, steps: &[Step]) -> std::io::Result<()> {
+    for (i, s) in steps.iter().enumerate() {
+        let stdin = match &s.input {
+            StepInput::None => serde_json::Value::Null,
+            StepInput::Text(t) => serde_json::json!(t),
+            StepInput::Secret(n) => serde_json::json!(format!("<secret:{n}>")),
+        };
+        let argv: Vec<&str> = std::iter::once(s.program.as_str())
+            .chain(s.args.iter().map(String::as_str))
+            .collect();
+        writeln!(
+            sink,
+            "{}",
+            serde_json::json!({
+                "event": "planned", "phase": phase, "index": i,
+                "label": s.label, "argv": argv, "stdin": stdin,
+            })
+        )?;
+    }
+    sink.flush()
+}
+
+impl Write for SinkInner {
     fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
         if let Some(f) = &mut self.file {
             f.write_all(b)?;
@@ -329,15 +388,16 @@ fn run_inner(
                 .with_context(|| format!("opening {}", env.log_path.display()))?,
         )
     };
-    let mut sink = Sink {
+    let mut sink = Sink(Rc::new(RefCell::new(SinkInner {
         file,
         tx,
         buf: Vec::new(),
-    };
+    })));
+    let mut ex_sink = sink.clone();
     let opts = env.discover_options();
     let rediscover_cancel = cancel.clone();
     let rediscover = move || discover(opts, &rediscover_cancel);
-    let mut ex = Executor::new(&SystemRunner, &mut sink);
+    let mut ex = Executor::new(&SystemRunner, &mut ex_sink);
     ex.dry_run = env.dry_run;
     ex.cancel = cancel;
     ex.rediscover = Some(&rediscover);
@@ -367,9 +427,14 @@ fn run_inner(
 
     if env.firstboot {
         let inputs = p.inputs(env);
-        let all = firstboot_steps(&inputs, &TargetFiles::preview());
+        let before = read_target("/");
+        check_user_free(&before, user)?;
+        let all = firstboot_steps(&inputs, &before);
+        log_planned(&mut sink, "packages", &all[..1])?;
+        log_planned(&mut sink, "firstboot", &all[1..])?;
         run_steps("packages", &all[..1], &ex)?;
         let rest = firstboot_steps(&inputs, &read_target("/"));
+        log_planned(&mut sink, "firstboot", &rest[1..])?;
         run_steps("firstboot", &rest[1..], &ex)?;
         return Ok(
             "This system is configured. Log out, or reboot to start the login screen.".into(),
@@ -378,10 +443,20 @@ fn run_inner(
 
     let plan = p.plan.as_ref().ok_or_else(|| anyhow!("no storage plan"))?;
     let install = p.install(env)?.ok_or_else(|| anyhow!("no storage plan"))?;
+    // Everything known now goes to the log first (the system phase's
+    // target-dependent files are templates until pacstrap has run).
+    log_planned(&mut sink, "storage", &rot_storage::steps(plan))?;
+    log_planned(&mut sink, "pacstrap", &install.pacstrap_steps())?;
+    log_planned(
+        &mut sink,
+        "system",
+        &install.configure_steps(&TargetFiles::preview())?,
+    )?;
     execute(plan, confirmed, &ex)?;
     run_steps("pacstrap", &install.pacstrap_steps(), &ex)?;
     let target = plan.request.target.clone();
     let steps = install.configure_steps(&read_target(&target))?;
+    log_planned(&mut sink, "system", &steps)?;
     run_steps("system", &steps, &ex)?;
     drop(ex);
     if env.dry_run {
@@ -432,5 +507,38 @@ mod tests {
         let t = super::now_utc();
         assert_eq!(t.len(), 20);
         assert!(t.ends_with('Z') && t.as_bytes()[10] == b'T');
+    }
+}
+
+#[cfg(test)]
+mod planned_tests {
+    use super::*;
+
+    #[test]
+    fn planned_lines_show_text_and_hide_secrets() {
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let path = std::env::temp_dir().join(format!("rot-planned-{}", std::process::id()));
+        let mut sink = Sink(Rc::new(RefCell::new(SinkInner {
+            file: Some(File::create(&path).unwrap()),
+            tx,
+            buf: Vec::new(),
+        })));
+        let steps = [
+            Step::new("Write", "install", ["-D", "/mnt/etc/hostname"], "r")
+                .input(StepInput::Text("rotbox\n".into())),
+            Step::new("Password", "chpasswd", Vec::<&str>::new(), "r")
+                .secret(rot_install::system::USER_SECRET),
+        ];
+        log_planned(&mut sink, "system", &steps).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let lines: Vec<serde_json::Value> = text
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(lines[0]["event"], "planned");
+        assert_eq!(lines[0]["stdin"], "rotbox\n");
+        assert_eq!(lines[0]["argv"][0], "install");
+        assert_eq!(lines[1]["stdin"], "<secret:user>");
     }
 }

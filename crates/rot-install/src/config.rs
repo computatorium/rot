@@ -2,7 +2,7 @@
 //! from a TOML file (`rot-install --config install.toml`) and so the
 //! confirmation screen and the log show exactly what will be done.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rot_core::catalog::Catalog;
 use rot_storage::{EspChoice, Filesystem, Ids, Mode, Request, Swap};
@@ -118,6 +118,8 @@ pub struct User {
 pub struct Facts {
     pub platform: String,
     pub locales: BTreeSet<String>,
+    /// Charset of each locale, from the same `SUPPORTED` lines.
+    pub charsets: BTreeMap<String, String>,
     pub timezones: BTreeSet<String>,
     pub keymaps: BTreeSet<String>,
 }
@@ -137,10 +139,43 @@ const RESERVED_USERS: &[&str] = &[
     "systemd-resolve",
     "systemd-timesync",
     "systemd-coredump",
+    "systemd-oom",
     "uuidd",
     "alpm",
     "git",
     "rot-update",
+    "greeter",
+    "greetd",
+    "rtkit",
+    "avahi",
+    "colord",
+    "cups",
+    "geoclue",
+    "usbmux",
+    "flatpak",
+    "dnsmasq",
+    "ntp",
+    "nm-openconnect",
+    "nm-openvpn",
+    "nvidia-persistenced",
+    "saned",
+    "tss",
+    "sddm",
+    "gdm",
+    "lightdm",
+    "bluetooth",
+    "brltty",
+    "named",
+    "unbound",
+    "dhcpcd",
+    "sshd",
+    "snapper",
+    "lp",
+    "games",
+    "ollama",
+    "pipewire",
+    "pulse",
+    "gnome-remote-desktop",
 ];
 
 /// Lowercase letters, digits, `_` and `-`, starting with a letter or `_`,
@@ -230,6 +265,28 @@ impl InstallConfig {
                 }
             }
         }
+        let required: BTreeSet<&str> = catalog
+            .groups
+            .iter()
+            .filter(|g| g.required)
+            .flat_map(|g| g.all_packages())
+            .map(|(p, _)| p)
+            .collect();
+        for p in &self.exclude_packages {
+            if required.contains(p.as_str()) {
+                bad(
+                    "exclude_packages",
+                    format!("{p} belongs to a required group and cannot be left out"),
+                );
+            }
+        }
+        if self.user.admin && self.exclude_packages.contains("sudo") {
+            bad(
+                "exclude_packages",
+                "sudo cannot be left out while the first user is an administrator (root is locked)"
+                    .into(),
+            );
+        }
         if let Some(r) = &self.rot_repo
             && (!["https://", "http://", "file:///"]
                 .iter()
@@ -298,6 +355,7 @@ mod tests {
         Facts {
             platform: "pc".into(),
             locales: ["en_US.UTF-8", "de_DE.UTF-8"].map(String::from).into(),
+            charsets: BTreeMap::new(),
             timezones: ["Europe/Berlin", "UTC"].map(String::from).into(),
             keymaps: ["us", "de-latin1"].map(String::from).into(),
         }
@@ -353,12 +411,20 @@ mod tests {
         cfg.user.name = "root".into();
         cfg.timezone = "Mars/Olympus".into();
         cfg.remove_groups.insert("base".into());
+        cfg.exclude_packages.insert("base".into());
+        cfg.exclude_packages.insert("sudo".into());
         let keys: Vec<String> = cfg
             .validate(&c, &facts())
             .into_iter()
             .map(|(k, _)| k)
             .collect();
-        for k in ["hostname", "user.name", "timezone", "groups"] {
+        for k in [
+            "hostname",
+            "user.name",
+            "timezone",
+            "groups",
+            "exclude_packages",
+        ] {
             assert!(keys.contains(&k.to_string()), "{k} in {keys:?}");
         }
         let mut f = facts();
@@ -376,6 +442,16 @@ mod tests {
         assert!(valid_username("ada") && valid_username("_svc") && valid_username("a-1"));
         assert!(!valid_username("Ada") && !valid_username("1a") && !valid_username(""));
         assert!(valid_hostname("rot-box") && valid_hostname("a.b"));
+        for n in [
+            "greeter",
+            "rtkit",
+            "avahi",
+            "sddm",
+            "tss",
+            "nvidia-persistenced",
+        ] {
+            assert!(RESERVED_USERS.contains(&n), "{n}");
+        }
         assert!(!valid_hostname("a..b") && !valid_hostname("-x") && !valid_hostname("a_b"));
     }
 }
