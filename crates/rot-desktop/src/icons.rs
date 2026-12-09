@@ -192,7 +192,12 @@ impl Icons {
             return None;
         }
         let key = (name.to_string(), size, scale, extra.map(Path::to_path_buf));
-        if let Some(hit) = self.cache.lock().ok().and_then(|mut c| c.get(&key).cloned()) {
+        if let Some(hit) = self
+            .cache
+            .lock()
+            .ok()
+            .and_then(|mut c| c.get(&key).cloned())
+        {
             return hit;
         }
         let found = self.find(name, size.max(1) as i32, scale.max(1) as i32, extra);
@@ -246,7 +251,12 @@ impl Icons {
             return None;
         }
         let key = (name.to_string(), bases.to_vec());
-        if let Some(t) = self.themes.lock().ok().and_then(|mut m| m.get(&key).cloned()) {
+        if let Some(t) = self
+            .themes
+            .lock()
+            .ok()
+            .and_then(|mut m| m.get(&key).cloned())
+        {
             return t;
         }
         let roots: Vec<PathBuf> = bases

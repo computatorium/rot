@@ -241,19 +241,14 @@ impl TextArea {
         cx.painter.text(cx.text, &e.layout, oxp, oyp, look.fg);
         if sel.start < next && sel.end > ls && pre.is_none() {
             let (a, b) = (sel.start.max(ls) - ls, sel.end.min(le).saturating_sub(ls));
-            let mut rects: Vec<PxRect> = e
-                .layout
-                .selection_rects(disp(a.min(b))..disp(b))
-                .iter()
-                .map(&rect_px)
-                .collect();
-            if line + 1 < n && sel.end > le && sel.start <= le {
+            let sel_rects = e.layout.selection_rects(disp(a.min(b))..disp(b));
+            let tail = (line + 1 < n && sel.end > le && sel.start <= le).then(|| {
                 let end = e.layout.caret(e.layout.text_len());
-                rects.push(rect_px(&Rect::new(end.x, end.y, cw, end.h)));
-            }
+                rect_px(&Rect::new(end.x, end.y, cw, end.h))
+            });
             let src = e.plain.as_ref().unwrap_or(&e.layout);
             let clip = cx.painter.clip();
-            for r in rects {
+            for r in sel_rects.iter().map(&rect_px).chain(tail) {
                 let r = r.intersect(&clip);
                 if r.is_empty() {
                     continue;
@@ -321,8 +316,7 @@ impl TextArea {
     ) {
         let col = bg.mix(&look.muted, 0.7);
         let dot = px(lh / 9.0, s).max(1);
-        let tabs: Vec<(usize, usize)> = e.tabs.cells().collect();
-        let mut next_tab = tabs.iter().peekable();
+        let mut next_tab = e.tabs.cells().peekable();
         let mut skip_to = 0;
         for (i, c) in e.disp.char_indices() {
             if i < skip_to {
@@ -333,7 +327,7 @@ impl TextArea {
             }
             let at = e.layout.caret(i);
             let (cx0, cy) = (px(ox + at.x, s), y + px(at.y + at.h / 2.0, s));
-            if let Some(&&(start, width)) = next_tab.peek()
+            if let Some(&(start, width)) = next_tab.peek()
                 && start == i
             {
                 skip_to = start + width;

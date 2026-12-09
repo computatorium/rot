@@ -7,11 +7,11 @@ use crate::config::Config;
 use crate::library::album_key;
 use crate::menus;
 use crate::models::file_title;
-use rot_core::fmt::clock;
 use crate::mpris::Snapshot;
 use crate::player::{Lists, Props};
 use crate::video::Video;
 use rot_core::config::LayerTexts;
+use rot_core::fmt::clock;
 use rot_ui::standard::problem_line;
 
 impl Media {
