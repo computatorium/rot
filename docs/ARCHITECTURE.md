@@ -43,7 +43,7 @@ firmware extraction, FEX/muvm gaming).
 |---|---|---|---|
 | `crates/rot-sys` | lib | process spawning (argv only, never a shell), cancellation, atomic writes, locks, secrets, hardware discovery (`hw`) | std, libc, signal-hook |
 | `crates/rot-core` | lib | config schema + migrations, package/profile catalog, portable profiles, pacman queries, system actions | rot-sys, serde, toml |
-| `crates/rot-storage` | lib | storage discovery, **pure** planning, plan digests, revalidation, command generation, installation receipts, privileged executor | rot-sys, serde |
+| `crates/rot-storage` | lib | storage discovery, **pure** planning, plan digests, revalidation, command generation, installation receipts, privileged executor | rot-sys, libc, serde, serde_json, toml, sha2, thiserror |
 | `crates/rot-theme` | lib | semantic design tokens, palettes, Base16/24 import, outward theme rendering | serde, toml |
 | `crates/rot-layout` | lib | pure, deterministic window layout geometry | std only |
 | `apps/rot` | bin | `rot` CLI | rot-core, rot-sys, rot-storage, rot-theme |
@@ -182,3 +182,4 @@ hardware-verified → release-ready. Only claim what is recorded here.
 | Rot repository + rot-keyring | not started | needs a signing key decision; the catalog references it |
 | update timer, snapshots | not started | config keys removed until implemented |
 | rot-theme | unit-tested | Rgba/WCAG, palettes (`rot`, `rot-contrast`), Base16/24 import (all 386 schemes meet contrast minimums; 11 with a non-subtle base01 get a derived surface), template renderer, all `themes/templates/*.in` render |
+| rot-storage | unit-tested | planning, digests, revalidation, step generation, executor control flow and receipts tested against fixture lsblk JSON with a recording runner; `discover`/inspections and the generated commands have never run on real disks; executor not independently reviewed (not release-ready) |

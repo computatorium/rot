@@ -1,5 +1,6 @@
 [package]
 name = "rot-storage"
+description = "Rot storage: discovery, pure planning, plan digests, revalidation, command generation, execution and installation receipts"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,6 +10,16 @@ publish.workspace = true
 
 [lib]
 path = "src/lib.rs"
+
+[dependencies]
+rot-sys.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+sha2.workspace = true
+libc.workspace = true
 
 [lints]
 workspace = true

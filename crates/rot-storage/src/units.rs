@@ -1,3 +1,5 @@
+//! Byte units and alignment helpers.
+
 pub const KIB: u64 = 1024;
 pub const MIB: u64 = 1024 * KIB;
 pub const GIB: u64 = 1024 * MIB;
@@ -39,23 +41,24 @@ pub fn human_bytes_both(bytes: u64) -> String {
     format!("{} / {}", decimal_bytes(bytes), human_bytes(bytes))
 }
 
-/// `512.1 GB / 476.9 GiB (512110190592 bytes)`.
-pub fn exact_bytes(bytes: u64) -> String {
-    format!(
-        "{} ({} bytes)",
-        human_bytes_both(bytes),
-        group_digits(bytes)
-    )
+pub fn align_up(x: u64, a: u64) -> u64 {
+    x.div_ceil(a) * a
 }
 
-pub fn group_digits(n: u64) -> String {
-    let s = n.to_string();
-    let mut out = String::with_capacity(s.len() + s.len() / 3);
-    for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
+pub fn align_down(x: u64, a: u64) -> u64 {
+    x / a * a
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formatting() {
+        assert_eq!(human_bytes(512), "512 B");
+        assert_eq!(human_bytes(GIB + 512 * MIB), "1.5 GiB");
+        assert_eq!(decimal_bytes(512_110_190_592), "512.1 GB");
+        assert_eq!(align_up(1, 2048), 2048);
+        assert_eq!(align_down(4095, 2048), 2048);
     }
-    out
 }
