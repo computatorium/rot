@@ -108,8 +108,13 @@ tag_swipe_super = true
 [autostart]
 # Started once after the session is up (after `rot theme apply`), each an
 # argument string like `spawn`: no shell; `~/` and ${VAR} are expanded.
-# e.g. ["waybar", "mako"]
-commands = []
+# The Rot session: bar, notifications, and idle locking (10 min) — each
+# themed by `rot theme apply`. Replace or empty the list to change it.
+commands = [
+  "waybar -s ~/.local/state/rot/theme/waybar/waybar.css",
+  "mako --config ~/.local/state/rot/theme/mako/mako.conf",
+  "swayidle -w timeout 600 'swaylock -f -C ~/.local/state/rot/theme/swaylock/swaylock.conf' before-sleep 'swaylock -f -C ~/.local/state/rot/theme/swaylock/swaylock.conf'",
+]
 
 [xwayland]
 # Run X11 programs through XWayland (started with the session; DISPLAY
@@ -163,6 +168,7 @@ scale = 1.0
 "Super+Shift+7" = "move_to_tag 7"
 "Super+Shift+8" = "move_to_tag 8"
 "Super+Shift+9" = "move_to_tag 9"
+"Super+Ctrl+l" = "spawn swaylock -f -C ~/.local/state/rot/theme/swaylock/swaylock.conf"
 "Super+Ctrl+1" = "toggle_view 1"
 "Super+Ctrl+2" = "toggle_view 2"
 "Super+Ctrl+3" = "toggle_view 3"

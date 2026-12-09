@@ -137,6 +137,9 @@ pub struct Desktop {
     pub login: String,
     #[serde(default)]
     pub packages: Vec<String>,
+    /// Packages built by Rot (arch/pkgbuilds), e.g. the Rot session itself.
+    #[serde(default)]
+    pub rot: Vec<String>,
     #[serde(default)]
     pub aur: Vec<String>,
     #[serde(default)]
@@ -415,12 +418,12 @@ impl Catalog {
         }
         for d in &self.desktops {
             let at = format!("desktop {}", d.id);
-            for p in d.packages.iter().chain(&d.aur) {
+            for p in d.packages.iter().chain(&d.rot).chain(&d.aur) {
                 if !valid_package_name(p) {
                     bad(at.clone(), format!("invalid package name {p:?}"));
                 }
             }
-            if d.display != Display::None && d.packages.is_empty() {
+            if d.display != Display::None && d.packages.is_empty() && d.rot.is_empty() {
                 bad(at.clone(), "a graphical desktop needs packages".into());
             }
             check_platforms(&at, &d.platforms, &mut bad);
@@ -520,6 +523,7 @@ impl Catalog {
             sel.repo.extend(
                 d.packages
                     .iter()
+                    .chain(&d.rot)
                     .filter(|p| !excluded.contains(*p))
                     .cloned(),
             );

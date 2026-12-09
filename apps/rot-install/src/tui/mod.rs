@@ -368,14 +368,13 @@ pub(crate) mod tests {
             "{screen}"
         );
         assert!(a.packages_chosen().contains("nvidia-open"));
-        // Open the kernel group (the category heading is skipped) and leave
-        // out its second package.
-        for _ in 0..4 {
+        // Open the firmware group (the category heading is skipped) and
+        // leave out its only package.
+        for _ in 0..5 {
             press(&mut a, KeyCode::Down);
         }
         press(&mut a, KeyCode::Enter);
         assert!(render(&a).contains("linux-firmware"));
-        press(&mut a, KeyCode::Down);
         press(&mut a, KeyCode::Char(' '));
         press(&mut a, KeyCode::Esc);
         press(&mut a, KeyCode::Char('c'));

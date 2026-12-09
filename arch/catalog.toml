@@ -93,19 +93,27 @@ packages = ["base", "sudo", "pacman-contrib", "man-db", "man-pages", "less", "wh
 id = "kernel"
 name = "Linux kernel"
 category = "system"
-description = "The Arch Linux kernel and firmware."
+description = "The Arch Linux kernel."
 platforms = ["pc"]
-packages = ["linux", "linux-firmware"]
+packages = ["linux"]
 headers = ["linux-headers"]
 
 [[group]]
 id = "kernel-arm64"
 name = "Linux kernel (ARM64)"
 category = "system"
-description = "Arch Linux ARM generic kernel and firmware."
+description = "Arch Linux ARM generic kernel."
 platforms = ["arm64"]
-external = ["linux-aarch64", "linux-firmware"]
+external = ["linux-aarch64"]
 headers = ["linux-aarch64-headers"]
+
+[[group]]
+id = "firmware"
+name = "Device firmware"
+category = "system"
+description = "Firmware for Wi-Fi, Bluetooth, GPUs and other devices, whichever kernel is installed."
+platforms = ["pc", "arm64"]
+packages = ["linux-firmware"]
 
 [[group]]
 id = "kernel-lts"
@@ -549,6 +557,15 @@ packages = ["ttf-liberation", "ttf-dejavu", "ttf-croscore", "adobe-source-serif-
 # the Sway session with Rot theming (see docs/ARCHITECTURE.md, Status).
 
 [[desktop]]
+id = "rot"
+name = "Rot"
+display = "wayland"
+session = "rot"
+login = "greetd"
+rot = ["rot-wm", "rot-defaults"]
+packages = ["xorg-xwayland", "foot", "fuzzel", "waybar", "mako", "swaylock", "swayidle", "grim", "slurp", "wl-clipboard", "xdg-desktop-portal-wlr", "adwaita-cursors"]
+
+[[desktop]]
 id = "sway"
 name = "Sway"
 display = "wayland"
@@ -668,44 +685,44 @@ packages = ["lxqt", "lxqt-wayland-session", "labwc", "breeze-icons", "sddm"]
 id = "bare"
 name = "Bare"
 description = "Arch base system and the rot command. Nothing else."
-groups = ["base", "kernel", "kernel-arm64", "asahi", "rot-cli", "network"]
+groups = ["base", "kernel", "kernel-arm64", "firmware", "asahi", "rot-cli", "network"]
 
 [[profile]]
 id = "console"
 name = "Console"
 description = "A capable console system without a graphical session."
-groups = ["base", "kernel", "kernel-arm64", "asahi", "rot-cli", "network", "microcode", "console-tools", "storage-tools", "zram", "firmware-updates"]
+groups = ["base", "kernel", "kernel-arm64", "firmware", "asahi", "rot-cli", "network", "microcode", "console-tools", "storage-tools", "zram", "firmware-updates"]
 
 [[profile]]
 id = "minimal"
 name = "Rot Minimal"
 description = "A lean graphical desktop with Foot and Firefox."
-desktop = "sway"
-groups = ["base", "kernel", "kernel-arm64", "asahi", "rot-cli", "network", "microcode", "storage-tools", "zram", "audio", "bluetooth", "desktop-base", "graphics-mesa", "graphics-pc", "foot", "firefox"]
+desktop = "rot"
+groups = ["base", "kernel", "kernel-arm64", "firmware", "asahi", "rot-cli", "network", "microcode", "storage-tools", "zram", "audio", "bluetooth", "desktop-base", "graphics-mesa", "graphics-pc", "foot", "firefox"]
 
 [[profile]]
 id = "standard"
 name = "Rot Standard"
 description = "The complete desktop: applications, media, printing and snapshots."
-desktop = "sway"
-groups = ["base", "kernel", "kernel-arm64", "asahi", "rot-cli", "network", "microcode", "console-tools", "storage-tools", "snapshots", "zram", "audio", "bluetooth", "desktop-base", "graphics-mesa", "graphics-pc", "foot", "firefox", "multimedia", "printing", "firmware-updates", "aur-helper", "fonts-international", "accessibility"]
+desktop = "rot"
+groups = ["base", "kernel", "kernel-arm64", "firmware", "asahi", "rot-cli", "network", "microcode", "console-tools", "storage-tools", "snapshots", "zram", "audio", "bluetooth", "desktop-base", "graphics-mesa", "graphics-pc", "foot", "firefox", "multimedia", "printing", "firmware-updates", "aur-helper", "fonts-international", "accessibility"]
 
 [[profile]]
 id = "workstation"
 name = "Workstation"
 description = "Standard plus development, containers, virtualization and office."
-desktop = "sway"
-groups = ["base", "kernel", "kernel-arm64", "asahi", "rot-cli", "network", "microcode", "console-tools", "storage-tools", "snapshots", "zram", "audio", "bluetooth", "desktop-base", "graphics-mesa", "graphics-pc", "foot", "firefox", "multimedia", "printing", "firmware-updates", "aur-helper", "fonts-international", "fonts-programming", "accessibility", "devel-base", "devel-rust", "devel-python", "containers", "virtualization", "office", "networking-tools"]
+desktop = "rot"
+groups = ["base", "kernel", "kernel-arm64", "firmware", "asahi", "rot-cli", "network", "microcode", "console-tools", "storage-tools", "snapshots", "zram", "audio", "bluetooth", "desktop-base", "graphics-mesa", "graphics-pc", "foot", "firefox", "multimedia", "printing", "firmware-updates", "aur-helper", "fonts-international", "fonts-programming", "accessibility", "devel-base", "devel-rust", "devel-python", "containers", "virtualization", "office", "networking-tools"]
 
 [[profile]]
 id = "gaming"
 name = "Gaming"
 description = "Standard plus Steam, Proton, Lutris and 32-bit graphics."
-desktop = "sway"
-groups = ["base", "kernel", "kernel-arm64", "asahi", "rot-cli", "network", "microcode", "console-tools", "storage-tools", "snapshots", "zram", "audio", "bluetooth", "desktop-base", "graphics-mesa", "graphics-pc", "graphics-mesa-32", "foot", "firefox", "multimedia", "firmware-updates", "aur-helper", "gaming", "gaming-asahi", "game-controllers", "communication"]
+desktop = "rot"
+groups = ["base", "kernel", "kernel-arm64", "firmware", "asahi", "rot-cli", "network", "microcode", "console-tools", "storage-tools", "snapshots", "zram", "audio", "bluetooth", "desktop-base", "graphics-mesa", "graphics-pc", "graphics-mesa-32", "foot", "firefox", "multimedia", "firmware-updates", "aur-helper", "gaming", "gaming-asahi", "game-controllers", "communication"]
 
 [[profile]]
 id = "custom"
 name = "Custom"
 description = "Start from the base system and choose every group yourself."
-groups = ["base", "kernel", "kernel-arm64", "asahi", "rot-cli"]
+groups = ["base", "kernel", "kernel-arm64", "firmware", "asahi", "rot-cli"]

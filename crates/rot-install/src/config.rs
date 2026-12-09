@@ -340,7 +340,7 @@ mod tests {
         );
         let g = cfg.groups(&c);
         assert!(g.contains(&"gaming".into()) && !g.contains(&"printing".into()));
-        assert_eq!(cfg.desktop(&c), Some("sway"));
+        assert_eq!(cfg.desktop(&c), Some("rot"));
         let toml = toml::to_string(&cfg).unwrap();
         assert_eq!(toml::from_str::<InstallConfig>(&toml).unwrap(), cfg);
     }
