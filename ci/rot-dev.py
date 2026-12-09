@@ -328,7 +328,7 @@ IMAGE = "https://geo.mirror.pkgbuild.com/images/latest/Arch-Linux-x86_64-cloudim
 # credential) and the kernel's messages there too (systemd-boot appends this
 # SMBIOS string to the command line; GRUB ignores it).
 SERIAL_CREDENTIALS = ["-smbios", "type=11,value=io.systemd.credential:getty.ttys.serial=ttyS0",
-                      "-smbios", "type=11,value=io.systemd.boot.kernel-cmdline-extra=console=tty0 console=ttyS0,115200"]
+                      "-smbios", "type=11,value=io.systemd.boot.kernel-cmdline-extra=console=tty0 console=ttyS0,,115200"]
 
 
 def download_verified(url: str, dest: Path) -> None:
@@ -619,22 +619,26 @@ class Vm:
                         die("serial console closed")
                     buf += chunk
 
-            s.sendall(b"\r")
-            expect([b"login: "], timeout, poke=True)
+            s.sendall(b"\n")
+            # A shell left logged in by an interrupted run: log it out first.
+            if not expect([b"login: ", b"$ ", b"# "], timeout, poke=True).endswith(b"login: "):
+                s.sendall(b"exit\n")
+                expect([b"login: "], 30)
             s.sendall(user.encode() + b"\r")
             if password:
                 expect([b"assword: "], 30)
                 s.sendall(password.encode() + b"\r")
-            s.sendall(b"export TERM=dumb PS1='rot$ '; stty -echo cols 200\r")
+            expect([b"$ ", b"# "], 60)
+            s.sendall(b"export TERM=dumb PS1='rot$ '; unset PROMPT_COMMAND; bind 'set enable-bracketed-paste off' 2>/dev/null; stty -echo cols 200\n")
             expect([b"rot$ "], 30)
             buf = b""
             # The markers are split in the command so its echo never matches.
-            s.sendall(f"printf '%s\\n' '__ROT_''BEGIN__'; {command}; printf '\\n%s %s\\n' '__ROT_''END__' $?\r".encode())
+            s.sendall(f"printf '%s\\n' '__ROT_''BEGIN__'; {command}; printf '\\n%s %s\\n' '__ROT_''END__' $?\n".encode())
             expect([b"__ROT_BEGIN__\r\n", b"__ROT_BEGIN__\n"], 30)
             out = expect([b"__ROT_END__ "], timeout)
             status = expect([b"\n"], 30)
             sys.stdout.write(out[:-len(b"__ROT_END__ ")].decode(errors="replace").replace("\r\n", "\n"))
-            s.sendall(b"exit\r")
+            s.sendall(b"exit\n")
             try:
                 return int(status.strip())
             except ValueError:
@@ -721,6 +725,11 @@ def cmd_vm(args: argparse.Namespace) -> None:
             print(out)
         case "keys":
             vm.keys(" ".join(args.rest), 0.05)
+        case "serial":
+            # A line on the serial console (a passphrase prompt, a login).
+            with socket.socket(socket.AF_UNIX) as s:
+                s.connect(str(vm.path("serial.sock")))
+                s.sendall(" ".join(args.rest).encode() + b"\n")
         case "console":
             if not args.rest:
                 die("vm console [--user NAME] -- <command>  (password in ROT_VM_PASSWORD)")
@@ -958,9 +967,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--seed-port", type=int, default=int(os.environ.get("ROT_VM_SEED_PORT", "8642")))
     p.set_defaults(fn=cmd_iso_vm)
     p = sub.add_parser("vm", help="disposable VMs: up|ssh|copy|fetch|install|disk|boot-iso|boot-installed|"
-                       "console|wait-login|keys|shot|down|reset")
+                       "console|wait-login|keys|serial|shot|down|reset")
     p.add_argument("action", choices=["up", "ssh", "copy", "fetch", "install", "disk", "boot-iso", "boot-installed",
-                                      "console", "wait-login", "keys", "shot", "down", "reset"])
+                                      "console", "wait-login", "keys", "serial", "shot", "down", "reset"])
     p.add_argument("rest", nargs=argparse.REMAINDER,
                    help="command (ssh, console), size and name (disk), ISO (boot-iso), text (keys) or file (shot)")
     p.add_argument("--name", default="", help="VM directory target/vm/<name> (default target/vm)")

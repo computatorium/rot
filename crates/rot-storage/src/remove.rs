@@ -137,6 +137,7 @@ pub struct Removal {
 }
 
 impl Removal {
+    #[allow(clippy::expect_used)] // plain data: strings, integers, Vecs; serde_json cannot fail
     pub fn digest(&self) -> String {
         let bytes = serde_json::to_vec(self).expect("a removal plan always serializes");
         Sha256::digest(bytes)

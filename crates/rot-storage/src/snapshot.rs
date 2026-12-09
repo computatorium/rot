@@ -239,26 +239,31 @@ pub struct Facts {
     pub kernels: BTreeMap<u32, Vec<InstalledKernel>>,
 }
 
-/// Why a rollback is not possible here.
-fn layout_problem(root: Option<&MountInfo>, snaps: Option<&MountInfo>) -> Option<String> {
+/// The root mount, or why a rollback is not possible here.
+fn check_layout<'a>(
+    root: Option<&'a MountInfo>,
+    snaps: Option<&MountInfo>,
+) -> Result<&'a MountInfo, String> {
     let Some(root) = root else {
-        return Some("/ is not mounted?".into());
+        return Err("/ is not in the mount table".into());
     };
     if root.fstype != "btrfs" {
-        return Some(format!(
+        return Err(format!(
             "the root file system is {}; snapshots and rollback need Rot's btrfs layout",
             root.fstype
         ));
     }
     if root.fs_root != format!("/{ROOT_SUBVOL}") {
-        return Some(format!(
+        return Err(format!(
             "/ is the btrfs subvolume {:?}, not {ROOT_SUBVOL}: this system was not installed with Rot's layout, or it already runs from a snapshot (finish that rollback by rebooting first)",
             root.fs_root
         ));
     }
     match snaps {
-        Some(s) if s.fs_root == format!("/{SNAPSHOTS_SUBVOL}") && s.source == root.source => None,
-        _ => Some(format!(
+        Some(s) if s.fs_root == format!("/{SNAPSHOTS_SUBVOL}") && s.source == root.source => {
+            Ok(root)
+        }
+        _ => Err(format!(
             "/.snapshots is not the {SNAPSHOTS_SUBVOL} subvolume of the root file system (snapper is not set up as the installer does it)"
         )),
     }
@@ -291,11 +296,8 @@ impl Facts {
         let text = std::fs::read_to_string("/proc/self/mountinfo")
             .context("reading /proc/self/mountinfo")?;
         let mounts = parse_mountinfo(&text);
-        let root = mount_at(&mounts, "/");
-        if let Some(why) = layout_problem(root, mount_at(&mounts, "/.snapshots")) {
-            bail!("Rollback is not possible here: {why}.");
-        }
-        let root = root.expect("checked above");
+        let root = check_layout(mount_at(&mounts, "/"), mount_at(&mounts, "/.snapshots"))
+            .map_err(|why| anyhow::anyhow!("Rollback is not possible here: {why}."))?;
         let boot = mount_at(&mounts, "/boot")
             .filter(|b| b.source != root.source)
             .map(|b| BootMount {
@@ -535,6 +537,7 @@ pub fn plan_rollback(facts: &Facts, number: u32, stamp: &str) -> Result<Rollback
                 [
                     "--quiet",
                     "--register=no",
+                    "--machine=rot-rollback",
                     "--pipe",
                     "--directory",
                     &at(ROOT_SUBVOL),
@@ -544,7 +547,7 @@ pub fn plan_rollback(facts: &Facts, number: u32, stamp: &str) -> Result<Rollback
                     "install",
                 ],
                 format!(
-                    "The root is rolled back, but /boot may still hold kernels that do not match its modules. Repeat this step (`printf '{}' | systemd-nspawn --quiet --register=no --pipe --directory {} --bind={bind}:/boot -- /usr/share/libalpm/scripts/mkinitcpio install`), or undo the rollback: `mv -T {} {}-failed; mv -T {} {}`.",
+                    "The root is rolled back, but /boot may still hold kernels that do not match its modules. Repeat this step (`printf '{}' | systemd-nspawn --quiet --register=no --machine=rot-rollback --pipe --directory {} --bind={bind}:/boot -- /usr/share/libalpm/scripts/mkinitcpio install`), or undo the rollback: `mv -T {} {}-failed; mv -T {} {}`.",
                     targets.replace('\n', "\\n"),
                     at(ROOT_SUBVOL),
                     at(ROOT_SUBVOL),
@@ -620,18 +623,15 @@ mod tests {
         let m = parse_mountinfo(t);
         assert_eq!(m.len(), 4);
         assert_eq!(m[3].mount_point, "/mnt/with space");
-        assert_eq!(
-            layout_problem(mount_at(&m, "/"), mount_at(&m, "/.snapshots")),
-            None
-        );
+        assert!(check_layout(mount_at(&m, "/"), mount_at(&m, "/.snapshots")).is_ok());
         let mut other = m.clone();
         other[0].fs_root = "/@snapshots/3/snapshot".into();
         assert!(
-            layout_problem(mount_at(&other, "/"), mount_at(&other, "/.snapshots"))
-                .unwrap()
+            check_layout(mount_at(&other, "/"), mount_at(&other, "/.snapshots"))
+                .unwrap_err()
                 .contains("runs from a snapshot")
         );
-        assert!(layout_problem(mount_at(&m, "/"), None).is_some());
+        assert!(check_layout(mount_at(&m, "/"), None).is_err());
     }
 
     #[test]

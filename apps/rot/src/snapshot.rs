@@ -3,13 +3,10 @@
 //! system, or from the live medium with `--device <btrfs device>` (open an
 //! encrypted root with `cryptsetup open` first).
 
-use std::fs::OpenOptions;
-use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
-
 use anyhow::{Result, bail};
 use clap::Subcommand;
 use rot_storage::snapshot::{self, Facts};
+use rot_storage::textlog::TextLog;
 use rot_storage::{Executor, SystemRunner, run_steps};
 use rot_sys::cancel::CancelToken;
 
@@ -56,39 +53,6 @@ fn stamp() -> Result<String> {
     Ok(out.stdout_str().trim().to_string())
 }
 
-/// Prints step progress and appends every event to [`LOG`].
-struct Progress(Option<std::fs::File>);
-
-impl Write for Progress {
-    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
-        if let Some(f) = &mut self.0 {
-            f.write_all(b)?;
-        }
-        for line in b.split(|c| *c == b'\n') {
-            let Ok(v) = serde_json::from_slice::<serde_json::Value>(line) else {
-                continue;
-            };
-            let s = |k: &str| v[k].as_str().unwrap_or_default().to_string();
-            match v["event"].as_str() {
-                Some("step-start") => eprintln!("[{}] {}", v["index"], s("label")),
-                Some("output") => eprintln!("    {}", s("line")),
-                Some("step-failed") => eprintln!(
-                    "FAILED: {}\n  {}\n  Recovery: {}",
-                    s("label"),
-                    s("detail"),
-                    s("recovery")
-                ),
-                _ => {}
-            }
-        }
-        Ok(b.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        self.0.as_mut().map_or(Ok(()), std::fs::File::flush)
-    }
-}
-
 pub fn run(json: bool, cmd: SnapshotCmd) -> Result<()> {
     match cmd {
         SnapshotCmd::List { device } => {
@@ -132,13 +96,7 @@ pub fn run(json: bool, cmd: SnapshotCmd) -> Result<()> {
             if !yes && !crate::confirm(&format!("Roll back to snapshot {number}?"))? {
                 bail!("not confirmed; nothing was changed");
             }
-            let file = OpenOptions::new()
-                .create(true)
-                .append(true)
-                .mode(0o600)
-                .open(LOG)
-                .ok();
-            let mut log = Progress(file);
+            let mut log = TextLog::open(Some(std::path::Path::new(LOG)))?;
             let cancel = CancelToken::new();
             cancel.install_signal_handler()?;
             let mut ex = Executor::new(&SystemRunner, &mut log);

@@ -228,7 +228,10 @@ pub fn draw(app: &App, f: &mut Frame, area: Rect) {
             )),
             Row::Category(n) => Line::styled(n.clone(), bold()),
             Row::Group(id) => {
-                let g = env.catalog.group(id).expect("listed group");
+                // Rows are built from the catalog's groups; a missing one shows its id.
+                let Some(g) = env.catalog.group(id) else {
+                    return Line::raw(id.clone());
+                };
                 let mut t = format!(
                     "  {} {} — {}",
                     checkbox(s.chosen.contains(id) || g.required),

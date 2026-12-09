@@ -287,6 +287,7 @@ impl Plan {
     /// Canonical serialization: serde_json of the plan. Field order is the
     /// declaration order, every collection is a `Vec` built in a fixed order,
     /// and no maps are serialized, so the bytes are deterministic.
+    #[allow(clippy::expect_used)] // plain data: strings, integers, Vecs; serde_json cannot fail
     pub fn canonical_bytes(&self) -> Vec<u8> {
         serde_json::to_vec(self).expect("a plan always serializes")
     }

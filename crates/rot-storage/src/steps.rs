@@ -382,7 +382,7 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
             args.extend(["--pbkdf", "pbkdf2"]);
         }
         args.extend(["--uuid", &l.uuid, "--key-file=-", &l.device]);
-        v.push(
+        v.push(on_device(
             Step::new(
                 "Encrypt the root partition (LUKS2)",
                 "cryptsetup",
@@ -390,10 +390,10 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
                 after_table.clone(),
             )
             .secret(LUKS_SECRET),
-        );
-        let format_step = v.pop().expect("just pushed");
-        v.push(on_device(format_step, plan, &l.device));
-        v.push(
+            plan,
+            &l.device,
+        ));
+        v.push(on_device(
             Step::new(
                 "Open the encrypted root partition",
                 "cryptsetup",
@@ -408,9 +408,9 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
                 after_table.clone(),
             )
             .secret(LUKS_SECRET),
-        );
-        let open_step = v.pop().expect("just pushed");
-        v.push(on_device(open_step, plan, &l.device));
+            plan,
+            &l.device,
+        ));
     }
     v.push(on_device(
         mkfs(&plan.root_format, &plan.root_device, &after_table),

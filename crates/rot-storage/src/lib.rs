@@ -19,6 +19,7 @@ pub mod request;
 pub mod safety;
 pub mod snapshot;
 pub mod steps;
+pub mod textlog;
 pub mod units;
 pub mod verify;
 

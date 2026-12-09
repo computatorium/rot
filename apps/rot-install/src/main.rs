@@ -127,30 +127,17 @@ fn unattended(env: Env, path: &std::path::Path, yes: bool) -> Result<()> {
     let mut result = Ok(());
     for m in rx {
         match m {
-            Progress::Event(v) => print_event(&v),
+            Progress::Event(v) => {
+                if let Some(l) = rot_storage::textlog::event_line(&v) {
+                    println!("{l}");
+                }
+            }
             Progress::Finished(Ok(s)) => println!("\n{s}"),
             Progress::Finished(Err(e)) => result = Err(anyhow::anyhow!(e)),
         }
     }
     let _ = worker.join();
     result
-}
-
-fn print_event(v: &serde_json::Value) {
-    let s = |k: &str| v[k].as_str().unwrap_or_default().to_string();
-    match v["event"].as_str() {
-        Some("phase") => println!("== {} ({} steps)", s("phase"), v["steps"]),
-        Some("step-start") => println!("[{} {}] {}", s("phase"), v["index"], s("label")),
-        Some("output") => println!("    {}", s("line")),
-        Some("step-failed") => eprintln!(
-            "FAILED: {}\n  {}\n  Recovery: {}",
-            s("label"),
-            s("detail"),
-            s("recovery")
-        ),
-        Some("refused") => eprintln!("REFUSED: {}", s("reason")),
-        _ => {}
-    }
 }
 
 /// Every step of every phase, with file contents.

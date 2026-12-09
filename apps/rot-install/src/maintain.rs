@@ -4,14 +4,13 @@
 //! confirmation and run their steps through `rot_storage::run_steps` with a
 //! JSON-lines log, like the installation itself.
 
-use std::fs::{File, OpenOptions};
 use std::io::{BufRead, Write};
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Result, anyhow, bail};
 use rot_install::layer;
 use rot_storage::remove::{self, EfiEntry, Removal};
+use rot_storage::textlog::TextLog;
 use rot_storage::{DiscoverOptions, Executor, Receipt, Snapshot, Step, SystemRunner, run_steps};
 use rot_sys::cancel::CancelToken;
 use rot_sys::process::Cmd;
@@ -44,54 +43,6 @@ pub fn confirm(word: &str, yes: bool) -> Result<()> {
     Ok(())
 }
 
-/// The JSON-lines log: appended to the log file, events printed.
-struct Log {
-    file: Option<File>,
-    buf: Vec<u8>,
-}
-
-impl Write for Log {
-    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
-        if let Some(f) = &mut self.file {
-            f.write_all(b)?;
-        }
-        self.buf.extend_from_slice(b);
-        while let Some(n) = self.buf.iter().position(|&c| c == b'\n') {
-            let line: Vec<u8> = self.buf.drain(..=n).collect();
-            if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&line) {
-                crate::print_event(&v);
-            }
-        }
-        Ok(b.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        self.file.as_mut().map_or(Ok(()), File::flush)
-    }
-}
-
-fn open_log(o: &Opts) -> Result<Log> {
-    let file = if o.dry_run {
-        None
-    } else {
-        if let Some(d) = o.log.parent() {
-            std::fs::create_dir_all(d)?;
-        }
-        Some(
-            OpenOptions::new()
-                .create(true)
-                .append(true)
-                .mode(0o600)
-                .open(&o.log)
-                .with_context(|| format!("opening {}", o.log.display()))?,
-        )
-    };
-    Ok(Log {
-        file,
-        buf: Vec::new(),
-    })
-}
-
 /// Run one phase; a dry run prints the steps instead.
 fn run_phase(o: &Opts, phase: &str, steps: &[Step]) -> Result<()> {
     if o.dry_run {
@@ -102,7 +53,7 @@ fn run_phase(o: &Opts, phase: &str, steps: &[Step]) -> Result<()> {
         println!("\nDry run: nothing was changed.");
         return Ok(());
     }
-    let mut log = open_log(o)?;
+    let mut log = TextLog::open(Some(&o.log))?;
     let cancel = CancelToken::new();
     cancel.install_signal_handler()?;
     let mut ex = Executor::new(&SystemRunner, &mut log);
