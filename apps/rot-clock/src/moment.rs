@@ -9,19 +9,10 @@ use rot_core::locale::{CivilDate, DateStyle};
 
 use crate::config::TimeFormat;
 
-/// `07:30`, `07:30:05`, `7:30 PM` or `7:30:05 PM`.
+/// `07:30`, `07:30:05`, `7:30 PM` or `7:30:05 PM`, in the locale's
+/// separator and AM/PM names.
 pub fn clock_text(h: u8, m: u8, s: u8, fmt: TimeFormat, seconds: bool) -> String {
-    let sec = if seconds {
-        format!(":{s:02}")
-    } else {
-        String::new()
-    };
-    if fmt.hour12() {
-        let h12 = if h.is_multiple_of(12) { 12 } else { h % 12 };
-        format!("{h12}:{m:02}{sec} {}", if h < 12 { "AM" } else { "PM" })
-    } else {
-        format!("{h:02}:{m:02}{sec}")
-    }
+    rot_core::locale::locale().format_time_in(h, m, seconds.then_some(s), fmt.hour12())
 }
 
 /// `Tomorrow, +5 h`, `Today, -3 h 30 min`, `Today, same time`.
@@ -91,16 +82,8 @@ pub fn place_view(
 
 /// `Wednesday, 9 December 2026` in the user's locale.
 pub fn date_text(now: Timestamp, zone: &TimeZone) -> String {
-    let d = now.to_zoned(zone.clone()).date();
-    CivilDate::new(
-        i32::from(d.year()),
-        d.month().unsigned_abs(),
-        d.day().unsigned_abs(),
-    )
-    .map_or_else(
-        || d.to_string(),
-        |c| rot_core::locale::format_date(c, DateStyle::Long),
-    )
+    let date = CivilDate::from(now.to_zoned(zone.clone()).date());
+    rot_core::locale::format_date(date, DateStyle::Long)
 }
 
 /// `0:04:59`: timers count whole seconds.
@@ -156,6 +139,36 @@ mod tests {
         assert_eq!(v.time, "12:00:00");
         assert_eq!(v.offset, "Today, -8 h");
         assert!(!v.night);
+    }
+
+    #[test]
+    fn places_follow_each_zones_daylight_saving() {
+        let (Ok(berlin), Ok(ny)) = (
+            TimeZone::get("Europe/Berlin"),
+            TimeZone::get("America/New_York"),
+        ) else {
+            return; // no tz database in this environment
+        };
+        // Six hours apart on winter and on summer time; between the US
+        // change (March 8) and the EU one (March 29) only five.
+        let diff = |at: &str| {
+            let now: Timestamp = at.parse().unwrap();
+            place_view(now, &berlin, &ny, TimeFormat::H24, false).offset
+        };
+        assert_eq!(diff("2026-01-15T12:00:00Z"), "Today, -6 h");
+        assert_eq!(diff("2026-03-20T12:00:00Z"), "Today, -5 h");
+        assert_eq!(diff("2026-07-15T12:00:00Z"), "Today, -6 h");
+        // Midnight crossing: 23:30 UTC is already tomorrow in Berlin.
+        let now: Timestamp = "2026-03-28T23:30:00Z".parse().unwrap();
+        let v = place_view(now, &ny, &berlin, TimeFormat::H24, false);
+        assert_eq!(v.time, "00:30");
+        assert_eq!(v.offset, "Tomorrow, +5 h");
+        let day = rot_core::locale::weekday_name(rot_core::locale::Weekday::Sunday, false);
+        assert!(
+            date_text(now, &berlin).contains(day),
+            "{}",
+            date_text(now, &berlin)
+        );
     }
 
     #[test]

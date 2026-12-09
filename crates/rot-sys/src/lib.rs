@@ -10,4 +10,3 @@ pub mod lock;
 pub mod process;
 pub mod secret;
 pub mod tools;
-pub mod watch;

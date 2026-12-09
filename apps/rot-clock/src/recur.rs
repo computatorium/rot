@@ -194,6 +194,62 @@ mod tests {
     }
 
     #[test]
+    fn an_alarm_inside_the_spring_gap_rings_after_it_and_the_day_after_normally() {
+        let Ok(tz) = TimeZone::get("Europe/Berlin") else {
+            return; // no tz database in this environment
+        };
+        // 02:30 does not exist on 2026-03-29 in Berlin: jiff's compatible
+        // rule rings at 03:30; the next day it is 02:30 again.
+        let a = alarm(2, 30, &Day::ALL);
+        let now = date(2026, 3, 28)
+            .at(12, 0, 0, 0)
+            .to_zoned(tz.clone())
+            .unwrap();
+        let before = next_ring(&a, &now).unwrap();
+        assert_eq!(before.date(), date(2026, 3, 29));
+        assert_eq!((before.hour(), before.minute()), (3, 30));
+        assert_eq!(before.offset().seconds(), 7200);
+        let after = next_ring(&a, &before).unwrap();
+        assert_eq!(after.date(), date(2026, 3, 30));
+        assert_eq!((after.hour(), after.minute()), (2, 30));
+        // 03:30 to 02:30 the next day is 23 hours of real time.
+        assert_eq!(
+            after.timestamp().as_second() - before.timestamp().as_second(),
+            23 * 3600
+        );
+    }
+
+    #[test]
+    fn an_alarm_in_the_repeated_autumn_hour_rings_at_its_first_reading() {
+        let Ok(tz) = TimeZone::get("Europe/Berlin") else {
+            return;
+        };
+        // 02:30 happens twice on 2026-10-25; the first (summer) one rings.
+        let a = alarm(2, 30, &Day::ALL);
+        let now = date(2026, 10, 25).at(0, 0, 0, 0).to_zoned(tz).unwrap();
+        let ring = next_ring(&a, &now).unwrap();
+        assert_eq!((ring.hour(), ring.minute()), (2, 30));
+        assert_eq!(ring.offset().seconds(), 7200);
+        let next = next_ring(&a, &ring).unwrap();
+        assert_eq!(next.date(), date(2026, 10, 26));
+        assert_eq!(next.offset().seconds(), 3600);
+    }
+
+    #[test]
+    fn weekly_alarms_in_another_zone_use_that_zones_weekdays() {
+        let Ok(tokyo) = TimeZone::get("Asia/Tokyo") else {
+            return;
+        };
+        // 2026-12-09 20:00 UTC is already Thursday 05:00 in Tokyo.
+        let now = utc(2026, 12, 9, 20, 0).with_time_zone(tokyo);
+        assert_eq!(now.weekday(), jiff::civil::Weekday::Thursday);
+        let a = alarm(7, 30, &[Day::Wed, Day::Thu]);
+        let ring = next_ring(&a, &now).unwrap();
+        assert_eq!(ring.date(), date(2026, 12, 10));
+        assert_eq!((ring.hour(), ring.minute()), (7, 30));
+    }
+
+    #[test]
     fn repetition_reads_naturally() {
         assert_eq!(repeat_text(&[]), "Once");
         assert_eq!(repeat_text(&Day::ALL), "Every day");

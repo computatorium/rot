@@ -23,7 +23,17 @@ pub struct Item {
     pub published: i64,
 }
 
-use crate::fmt::days_from_civil;
+use crate::locale::CivilDate;
+
+/// Days since 1970-01-01 of a calendar date, `None` if it does not exist.
+fn epoch_day(y: i64, m: i64, d: i64) -> Option<i64> {
+    let date = CivilDate::new(
+        i32::try_from(y).ok()?,
+        u8::try_from(m).ok()?,
+        u8::try_from(d).ok()?,
+    )?;
+    Some(date.days())
+}
 
 fn offset_secs(tz: &str) -> Option<i64> {
     match tz {
@@ -63,7 +73,7 @@ pub fn parse_rfc2822(s: &str) -> Option<i64> {
     .iter()
     .position(|m| m == mon)? as i64
         + 1;
-    let days = days_from_civil(year.parse().ok()?, month, day.parse().ok()?);
+    let days = epoch_day(year.parse().ok()?, month, day.parse().ok()?)?;
     Some(days * 86_400 + hms(time)? - offset_secs(tz)?)
 }
 
@@ -74,7 +84,7 @@ pub fn parse_log_time(s: &str) -> Option<i64> {
     let (y, m, day) = (d.next()??, d.next()??, d.next()??);
     let tz_at = rest.find(['+', '-', 'Z'])?;
     let (time, tz) = rest.split_at(tz_at);
-    Some(days_from_civil(y, m, day) * 86_400 + hms(time)? - offset_secs(tz)?)
+    Some(epoch_day(y, m, day)? * 86_400 + hms(time)? - offset_secs(tz)?)
 }
 
 /// Time of the last `starting full system upgrade` in pacman's log text.

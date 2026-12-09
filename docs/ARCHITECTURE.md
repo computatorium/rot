@@ -105,8 +105,8 @@ subcommand requires it, and fails loudly on every error.
 | Path | Kind | Owns | May depend on |
 |---|---|---|---|
 | `crates/rot-base` | lib | the shared vocabulary (`docs/plans/core.md` §2): logical `Bounds` and physical `PxRect` edges, the one rounding rule `px`/`snap`/`line_px`, heap-free `Damage`, the byte-bounded O(1) `Lru`, thread-local `stats` counters, `CountingAlloc` (feature `count-alloc`) | std only |
-| `crates/rot-sys` | lib | process spawning (argv only, never a shell; `process::spawn_detached` for programs that outlive the caller: double fork so nothing is reaped, own session, default signal dispositions and empty mask, stdio on /dev/null), cancellation, atomic writes, locks, secrets, hardware discovery (`hw`), inotify watches folded into batches (`watch`: several folders, bounded depth) | std, libc, signal-hook |
-| `crates/rot-core` | lib | config schema + migrations, package/profile catalog, portable profiles, pacman queries, system health checks + repairs, boot inspection, snapper and restic argv, the one human formatter (`fmt`), `file://` URIs and percent-encoding (`uri`), calendar dates and locale (`locale`), previewable command `Step`s, the one appearance loader (`appearance`: data dir, palette lookup, `[appearance]` check, `load_tokens`) | rot-sys, rot-theme, serde, serde_json, toml, libc |
+| `crates/rot-sys` | lib | process spawning (argv only, never a shell; `process::spawn_detached` for programs that outlive the caller: double fork so nothing is reaped, own session, default signal dispositions and empty mask, stdio on /dev/null), cancellation, atomic writes, locks, secrets, hardware discovery (`hw`) | std, libc, signal-hook |
+| `crates/rot-core` | lib | config schema + migrations, package/profile catalog, portable profiles, pacman queries, system health checks + repairs, boot inspection, snapper and restic argv, the one human formatter (`fmt`), `file://` URIs and percent-encoding (`uri`), calendar dates and locale (`locale`: presentation over jiff), the one inotify watcher and batcher (`watch`), previewable command `Step`s, the one appearance loader (`appearance`: data dir, palette lookup, `[appearance]` check, `load_tokens`) | rot-sys, rot-theme, serde, serde_json, toml, libc |
 | `crates/rot-storage` | lib | storage discovery, **pure** planning, plan digests, revalidation, command generation, installation receipts, privileged executor | rot-core, rot-sys, libc, serde, serde_json, toml, sha2, thiserror |
 | `crates/rot-theme` | lib | semantic design tokens, palettes, Base16/24 import, outward theme rendering | serde, toml |
 | `crates/rot-layout` | lib | pure window-management core: geometry, layouts, trees, tags/workspaces, focus, rules, floating | rot-base (pixel rounding), serde (optional) |
@@ -121,7 +121,7 @@ subcommand requires it, and fails loudly on every error.
 | `apps/rot-settings` | bin | `rot-settings`: system-wide settings (sidebar categories, search, forms; live pages for displays, sound, network, power, default applications) | rot-ui, rot-desktop, rot-core, rot-sys, rot-theme, rot-wm (lib), smithay-client-toolkit (wlr-output-management on rot-ui's connection), zbus (async, `rot_desktop::abus`, one worker thread) |
 | `apps/rot-monitor` | bin | `rot-monitor`: Processes (flat/tree table, signals), Resources (meters), Services (systemd over D-Bus), Logs (journal) | rot-ui, rot-desktop, rot-core |
 | `apps/rot-software` | bin | `rot-software`: Groups (catalog), Search, Installed (+ orphans), Updates (+ Arch news); previews every change, runs it through pkexec + pacman | rot-ui, rot-core, rot-sys |
-| `apps/rot-explorer` | bin | `rot-explorer`: file manager (details table, sidebar, breadcrumbs, live inotify updates through `rot_sys::watch`, copy/move/Trash engine on a worker over `rot_desktop::trash`, Properties) | rot-ui, rot-desktop, rot-core, rot-sys |
+| `apps/rot-explorer` | bin | `rot-explorer`: file manager (details table, sidebar, breadcrumbs, live inotify updates through `rot_core::watch` (folder policy in `watch.rs`), copy/move/Trash engine on a worker over `rot_desktop::trash`, Properties) | rot-ui, rot-desktop, rot-core, rot-sys |
 | `apps/rot-clock` | bin | `rot-clock`: World (zone list from tzdata, minute-aligned ticks), Alarms (user-owned systemd timers `rot-alarm-<id>`), Timers (transient `systemd-run` units), Stopwatch (in-app); `rot-clock --ring alarm\|timer <id>` is what the units run (notification with Stop/Snooze, `pw-play` loop, no window) | rot-ui, rot-desktop, rot-core, rot-sys, jiff, getrandom |
 | `apps/rot-shell` | bin | `rot-shell`: per-output bar and notification daemon in one process; `rot-shell msg` controls it | rot-ui (multi-surface `run_multi`, Painter, theme), rot-desktop, rot-text, rot-core, rot-sys, smithay-client-toolkit (ext-workspace / foreign-toplevel on rot-ui's connection), zbus (async, one system and one session connection on one worker thread), png |
 | `arch/` | data | catalog, PKGBUILDs, profiles, archiso, pacman config | — |
@@ -374,6 +374,19 @@ LCD anti-aliasing only for an unrotated scale-1 horizontal-RGB/BGR output
 (`text-subpixel-config` is closed). Tests: shared text system, off-thread resolution, one
 scale per size, cross-`Ui` restyle, zero-allocation `Look` clone, render-config policy.
 
+**One clock, one watcher.** The core-plan C5 package. jiff 0.2 is the only
+calendar, zone and DST implementation (system tz database, `TZ`);
+`rot_core::locale::CivilDate` is a newtype over `jiff::civil::Date`
+(`year()/month()/day()` accessors, `From` both ways, `Weekday` converts to
+`jiff::civil::Weekday`), `local_to_unix`/`at_unix` take a `&TimeZone`, and
+`locale::strftime(&Zoned, pattern)` expands the glibc conversions with the
+locale's names (checked against `strftime_l` in tests). `fmt` formats through
+jiff; `localtime_r` and the civil-day arithmetic are gone from rot-core.
+`rot_core::watch` is the one inotify implementation (`Watcher`: `add`,
+`drain` to `Event`s plus an overflow flag; `Batcher`); rot-ui keeps only the
+appearance policy and Explorer only its folder policy. rot-shell's libc
+`strftime` remains until C10.
+
 **rot-text.** `TextSystem` owns the parley `FontContext` (fontique with
 the system Fontconfig backend, linked, not dlopened) and `LayoutContext`,
 a swash `ScaleContext` and the glyph cache. `TextStyle::ui/mono(&Typography)`
@@ -537,7 +550,7 @@ widgets embed `TextInput`/`SpinBox` through `Cx::part`/`PaintCx::part`.
 `rot_core::locale` (S2): `CivilDate`, `Weekday`, month/weekday names, first
 weekday, 12/24 h and date order from the glibc `LC_TIME` of `LC_ALL/LC_TIME/LANG`
 through `newlocale`/`nl_langinfo_l` (no process-global `setlocale`), `strftime`,
-`local_to_unix` with an explicit offset function (DST gaps and overlaps),
+`local_to_unix` with an explicit jiff `TimeZone` (DST gaps and overlaps, jiff's `compatible`),
 date math with month clamping (unit-tested: recurrence by month/year/week,
 time zones, DST days of 23 and 25 h). `rot_theme::Rgba` gains HSV, HSL,
 Oklab/Oklch, CIE Lab (D65), CSS Color parse/format and the 148 CSS names
@@ -636,7 +649,7 @@ paste and arrives as `Event::Dropped(id, ClipData)`; `uri_list_paths` (from
 `rot_core::uri`) turns `text/uri-list` into local paths. `Slider::marks`
 draws ticks and the slider emits `Event::Submitted` when a drag, key or
 wheel adjustment ends. Shared services moved out of Explorer:
-`rot_sys::watch` (batched inotify on several folders to a depth),
+`rot_core::watch` (the one inotify `Watcher` and `Batcher`; Explorer's folder policy to a depth lives in its `watch.rs`),
 `rot_desktop::trash` (layout, `.trashinfo`, `entries`, `trash_path`),
 `rot_desktop::launch::open_uri` (`file:` as paths, other schemes through
 `x-scheme-handler/<scheme>` or `xdg-open`) and `rot_core::uri` (the one

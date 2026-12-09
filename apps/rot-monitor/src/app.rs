@@ -105,7 +105,7 @@ struct LogModel(Rc<RefCell<Store>>);
 
 fn stamp(e: &Entry) -> String {
     let secs = (e.ts_us / 1_000_000) as i64;
-    rot_core::fmt::stamp_at(secs, rot_core::fmt::local_offset(secs))
+    rot_core::fmt::stamp_local(secs)
 }
 
 fn log_line(e: &Entry) -> String {

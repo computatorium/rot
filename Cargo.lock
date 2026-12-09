@@ -3281,6 +3281,7 @@ name = "rot-core"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "jiff",
  "libc",
  "rot-sys",
  "rot-theme",

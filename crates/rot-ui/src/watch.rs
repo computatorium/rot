@@ -1,16 +1,18 @@
 //! Live configuration: watch `~/.config/rot`, `/etc/rot` and the palette
-//! directories with inotify. A change reloads the tokens (`rot.toml`,
-//! palettes) and tells the app which `<component>.toml` changed
+//! directories. A change reloads the tokens (`rot.toml`, palettes) and
+//! tells the app which `<component>.toml` changed
 //! ([`crate::App::config_changed`]), so every component reloads its own
 //! file through the same mechanism.
 //!
-//! The platform layer registers [`Watcher::fd`] on its calloop loop. When
-//! it becomes readable, [`Watcher::drain`] says whether a relevant file
-//! changed; the tokens are then reloaded with
-//! [`crate::theme::load_tokens`] and fed through [`ThemeWatch::apply`]:
-//! a valid, different result repaints every window
-//! ([`crate::Ui::set_tokens`]); an invalid one keeps the last good theme and
-//! is reported once on stderr as a single line.
+//! The inotify mechanism is `rot_core::watch`; this module is the
+//! appearance policy on top of it: which directories, which names matter,
+//! and how a directory that does not exist yet is covered. The platform
+//! layer registers [`Watcher::fd`] on its calloop loop. When it becomes
+//! readable, [`Watcher::drain`] says whether a relevant file changed; the
+//! tokens are then reloaded with [`crate::theme::load_tokens`] and fed
+//! through [`ThemeWatch::apply`]: a valid, different result repaints every
+//! window ([`crate::Ui::set_tokens`]); an invalid one keeps the last good
+//! theme and is reported once on stderr as a single line.
 //!
 //! Editors and `rot theme apply` replace files by rename, so directories are
 //! watched (close-after-write, moved-in, deleted), not files. A directory
@@ -20,16 +22,11 @@
 use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::io;
-use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
+use std::os::fd::BorrowedFd;
 use std::path::{Path, PathBuf};
 
+use rot_core::watch::{self, Drained};
 use rot_theme::Tokens;
-
-const MASK: u32 = libc::IN_CLOSE_WRITE
-    | libc::IN_MOVED_TO
-    | libc::IN_MOVED_FROM
-    | libc::IN_DELETE
-    | libc::IN_CREATE;
 
 /// Is a change to this file name a possible appearance change?
 pub fn relevant_name(name: &OsStr) -> bool {
@@ -54,24 +51,17 @@ pub fn appearance_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-/// An inotify instance on a set of directories.
+/// The appearance directories on a [`rot_core::watch::Watcher`].
 pub struct Watcher {
-    fd: OwnedFd,
+    inner: watch::Watcher,
     wanted: Vec<PathBuf>,
     armed: HashSet<PathBuf>,
 }
 
 impl Watcher {
     pub fn new(dirs: Vec<PathBuf>) -> io::Result<Watcher> {
-        // SAFETY: plain syscall; the returned descriptor is owned below.
-        let raw = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
-        if raw < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: `raw` is a fresh, valid descriptor nobody else owns.
-        let fd = unsafe { OwnedFd::from_raw_fd(raw) };
         let mut w = Watcher {
-            fd,
+            inner: watch::Watcher::new()?,
             wanted: dirs,
             armed: HashSet::new(),
         };
@@ -80,16 +70,7 @@ impl Watcher {
     }
 
     pub fn fd(&self) -> BorrowedFd<'_> {
-        self.fd.as_fd()
-    }
-
-    fn add(&self, dir: &Path) -> bool {
-        use std::os::unix::ffi::OsStrExt;
-        let Ok(c) = std::ffi::CString::new(dir.as_os_str().as_bytes()) else {
-            return false;
-        };
-        // SAFETY: valid descriptor and NUL-terminated path.
-        unsafe { libc::inotify_add_watch(self.fd.as_raw_fd(), c.as_ptr(), MASK) >= 0 }
+        self.inner.fd()
     }
 
     /// Watch every wanted directory that exists now; for the ones that do
@@ -102,12 +83,13 @@ impl Watcher {
                 continue;
             }
             if d.is_dir() {
-                if self.add(&d) {
+                if self.inner.add(&d, watch::CONFIG).is_ok() {
                     self.armed.insert(d);
                     new = true;
                 }
             } else if let Some(a) = d.ancestors().skip(1).find(|a| a.is_dir()) {
-                self.add(a);
+                // A failure leaves the directory unwatched, as before.
+                let _ = self.inner.add(a, watch::CONFIG);
             }
         }
         new
@@ -115,58 +97,28 @@ impl Watcher {
 
     /// Read all pending events: the names of the `.toml` (and scheme) files
     /// that changed, without duplicates. A directory that just appeared
-    /// reports `rot.toml` (everything in it may be new).
+    /// reports `rot.toml` (everything in it may be new); so does a lost
+    /// event queue.
     pub fn drain(&mut self) -> Vec<String> {
+        let Drained { events, overflow } = self.inner.drain();
         let mut changed: Vec<String> = Vec::new();
         let mut note = |n: String| {
             if !changed.contains(&n) {
                 changed.push(n);
             }
         };
-        let mut buf = [0u8; 4096];
-        loop {
-            // SAFETY: reads into a local buffer of the stated length.
-            let n = unsafe {
-                libc::read(
-                    self.fd.as_raw_fd(),
-                    buf.as_mut_ptr().cast::<libc::c_void>(),
-                    buf.len(),
-                )
-            };
-            if n <= 0 {
-                break;
+        for name in events.iter().filter_map(|e| e.name.as_deref()) {
+            if relevant_name(name) {
+                note(name.to_string_lossy().into_owned());
             }
-            for name in parse_events(&buf[..n as usize]) {
-                if relevant_name(&name) {
-                    note(name.to_string_lossy().into_owned());
-                }
-            }
-            // Something appeared in an ancestor: a missing directory may
-            // exist now.
-            if self.arm() {
-                note("rot.toml".into());
-            }
+        }
+        // Something appeared in an ancestor: a missing directory may
+        // exist now.
+        if self.arm() || overflow {
+            note("rot.toml".into());
         }
         changed
     }
-}
-
-/// File names of the events in one `read` of an inotify descriptor.
-fn parse_events(mut b: &[u8]) -> Vec<std::ffi::OsString> {
-    use std::os::unix::ffi::OsStringExt;
-    const HEADER: usize = 16;
-    let mut out = Vec::new();
-    while b.len() >= HEADER {
-        let len = u32::from_ne_bytes([b[12], b[13], b[14], b[15]]) as usize;
-        if b.len() < HEADER + len {
-            break;
-        }
-        let raw = &b[HEADER..HEADER + len];
-        let end = raw.iter().position(|c| *c == 0).unwrap_or(raw.len());
-        out.push(std::ffi::OsString::from_vec(raw[..end].to_vec()));
-        b = &b[HEADER + len..];
-    }
-    out
 }
 
 /// What a reload attempt came to.
@@ -251,23 +203,10 @@ mod tests {
     }
 
     #[test]
-    fn event_names_are_parsed_and_filtered() {
-        let mut ev = Vec::new();
-        for name in ["rot.toml", ".rot.toml.swp", "dark.toml"] {
-            let mut padded = name.as_bytes().to_vec();
-            padded.push(0);
-            while padded.len() % 8 != 0 {
-                padded.push(0);
-            }
-            ev.extend_from_slice(&[0u8; 12]);
-            ev.extend_from_slice(&(padded.len() as u32).to_ne_bytes());
-            ev.extend_from_slice(&padded);
-        }
-        let names = parse_events(&ev);
-        assert_eq!(names.len(), 3);
-        assert!(relevant_name(&names[0]));
-        assert!(!relevant_name(&names[1]));
-        assert!(relevant_name(&names[2]));
+    fn only_config_and_scheme_files_are_relevant() {
+        assert!(relevant_name(OsStr::new("rot.toml")));
+        assert!(!relevant_name(OsStr::new(".rot.toml.swp")));
+        assert!(relevant_name(OsStr::new("dark.toml")));
         assert!(relevant_name(OsStr::new("schemes.json")));
         assert!(!relevant_name(OsStr::new("notes.txt")));
     }

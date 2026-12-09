@@ -42,8 +42,8 @@ use crate::model::{Item, Rows, SortSpec, key_of, valid_name};
 use crate::ops::{Answer, Conflict, Engine, Outcome, Progress, Resolution, Restore, Totals};
 use crate::places::{self, Bookmark, Mount};
 use crate::props;
+use crate::watch::{self, Watcher};
 use rot_desktop::trash::{self, TrashDir};
-use rot_sys::watch::{self, Watcher};
 
 // ── locations ───────────────────────────────────────────────────────────
 
