@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Reader
+GenericName=Document Reader
+Comment=Read PDF, EPUB, XPS, comic book and other documents
+Exec=rot-reader %F
+Icon=x-office-document
+Terminal=false
+Categories=Office;Viewer;
+MimeType=application/pdf;application/epub+zip;application/oxps;application/vnd.ms-xpsdocument;application/x-fictionbook+xml;application/x-zip-compressed-fb2;application/vnd.comicbook+zip;application/x-cbz;
+Keywords=pdf;epub;xps;cbz;fb2;ebook;document;reader;viewer;
+StartupNotify=false

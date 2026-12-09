@@ -1,0 +1,314 @@
+component = "reader"
+schema = 1
+title = "Reader"
+app = "rot-reader"
+include = ["standard"]
+
+[[group]]
+id = "view"
+title = "View"
+
+[[group]]
+id = "reading"
+title = "Reading"
+
+[[group]]
+id = "cache"
+title = "Memory"
+
+[[key]]
+path = "reader.layout"
+group = "view"
+type = "choice"
+choices = [["continuous", "Continuous scroll"], ["single", "One page at a time"]]
+default = "continuous"
+label = "Page layout"
+help = "How pages are arranged when a document opens."
+
+[[key]]
+path = "reader.zoom"
+group = "view"
+type = "choice"
+choices = [["fit-width", "Fit the width"], ["fit-page", "Fit the page"], ["100", "100%"], ["125", "125%"], ["150", "150%"], ["200", "200%"]]
+default = "fit-width"
+label = "Initial zoom"
+help = "How a document is scaled when it opens."
+
+[[key]]
+path = "reader.dual"
+group = "view"
+type = "bool"
+default = false
+label = "Two pages side by side"
+help = "Show facing pages."
+
+[[key]]
+path = "reader.dual_first_single"
+group = "view"
+type = "bool"
+default = true
+label = "First page alone"
+help = "Keep the first page on its own, as the cover of a book."
+
+[[key]]
+path = "reader.sidebar"
+group = "view"
+type = "bool"
+default = true
+label = "Show the sidebar"
+help = "Show the outline and thumbnails."
+
+[[key]]
+path = "reader.night"
+group = "view"
+type = "bool"
+default = false
+label = "Night mode"
+help = "Invert page colours for reading in the dark."
+
+[[key]]
+path = "reader.reflow_em"
+group = "reading"
+type = "float"
+min = 6.0
+max = 36.0
+unit = "pt"
+default = 11.0
+label = "Text size"
+help = "The font size of EPUB, FB2 and other reflowable books."
+
+[[key]]
+path = "reader.restore_position"
+group = "reading"
+type = "bool"
+default = true
+label = "Resume where you left off"
+help = "Reopen a document at the page and zoom you left it on."
+
+[[key]]
+path = "reader.cache_mb"
+group = "cache"
+type = "int"
+min = 1
+max = 65536
+unit = "MB"
+default = 256
+label = "Page cache"
+help = "Memory used to keep rendered pages ready."
+
+[[command]]
+name = "open"
+chord = "Ctrl+O"
+scope = "global"
+label = "Open"
+menu = "File"
+
+[[command]]
+name = "save"
+chord = "Ctrl+S"
+scope = "global"
+label = "Save annotations"
+menu = "File"
+
+[[command]]
+name = "print"
+chord = "Ctrl+P"
+scope = "global"
+label = "Print"
+menu = "File"
+
+[[command]]
+name = "reload"
+chord = "Ctrl+R"
+scope = "global"
+label = "Reload"
+menu = "File"
+
+[[command]]
+name = "properties"
+chord = "Alt+Return"
+scope = "global"
+label = "Properties"
+menu = "File"
+
+[[command]]
+name = "next_page"
+chord = "PageDown|Space"
+scope = "focused"
+label = "Next page"
+menu = "Go"
+
+[[command]]
+name = "previous_page"
+chord = "PageUp|Shift+Space"
+scope = "focused"
+label = "Previous page"
+menu = "Go"
+
+[[command]]
+name = "first_page"
+chord = "Home"
+scope = "focused"
+label = "First page"
+menu = "Go"
+
+[[command]]
+name = "last_page"
+chord = "End"
+scope = "focused"
+label = "Last page"
+menu = "Go"
+
+[[command]]
+name = "goto_page"
+chord = "Ctrl+L"
+scope = "global"
+label = "Go to page"
+menu = "Go"
+
+[[command]]
+name = "back"
+chord = "Alt+Left"
+scope = "global"
+label = "Back"
+menu = "Go"
+
+[[command]]
+name = "forward"
+chord = "Alt+Right"
+scope = "global"
+label = "Forward"
+menu = "Go"
+
+[[command]]
+name = "zoom_in"
+chord = "Ctrl+=|Ctrl++"
+scope = "global"
+label = "Zoom in"
+menu = "View"
+
+[[command]]
+name = "zoom_out"
+chord = "Ctrl+-"
+scope = "global"
+label = "Zoom out"
+menu = "View"
+
+[[command]]
+name = "zoom_actual"
+chord = "Ctrl+0"
+scope = "global"
+label = "Actual size"
+menu = "View"
+
+[[command]]
+name = "fit_width"
+chord = "w"
+scope = "focused"
+label = "Fit width"
+menu = "View"
+
+[[command]]
+name = "fit_page"
+chord = "z"
+scope = "focused"
+label = "Fit page"
+menu = "View"
+
+[[command]]
+name = "rotate_left"
+chord = "Ctrl+Left"
+scope = "global"
+label = "Rotate left"
+menu = "View"
+
+[[command]]
+name = "rotate_right"
+chord = "Ctrl+Right"
+scope = "global"
+label = "Rotate right"
+menu = "View"
+
+[[command]]
+name = "dual"
+chord = "d"
+scope = "focused"
+label = "Two pages"
+menu = "View"
+
+[[command]]
+name = "continuous"
+chord = "c"
+scope = "focused"
+label = "Continuous"
+menu = "View"
+
+[[command]]
+name = "sidebar"
+chord = "F9"
+scope = "global"
+label = "Sidebar"
+menu = "View"
+
+[[command]]
+name = "presentation"
+chord = "F5"
+scope = "global"
+label = "Presentation"
+menu = "View"
+
+[[command]]
+name = "fullscreen"
+chord = "F11"
+scope = "global"
+label = "Full screen"
+menu = "View"
+
+[[command]]
+name = "night"
+chord = "Ctrl+I"
+scope = "global"
+label = "Night mode"
+menu = "View"
+
+[[command]]
+name = "text_larger"
+chord = "Ctrl+Shift+="
+scope = "global"
+label = "Larger text"
+menu = "View"
+
+[[command]]
+name = "text_smaller"
+chord = "Ctrl+Shift+-"
+scope = "global"
+label = "Smaller text"
+menu = "View"
+
+[[command]]
+name = "bookmark"
+chord = "Ctrl+D"
+scope = "global"
+label = "Add bookmark"
+menu = "Go"
+
+[[command]]
+name = "find_next"
+chord = "F3|Ctrl+G"
+scope = "global"
+label = "Find next"
+menu = "Edit"
+
+[[command]]
+name = "find_previous"
+chord = "Shift+F3|Ctrl+Shift+G"
+scope = "global"
+label = "Find previous"
+menu = "Edit"
+
+[[command]]
+name = "refresh"
+chord = ""
+scope = "global"
+label = "Refresh"
+menu = "View"

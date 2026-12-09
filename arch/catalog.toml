@@ -222,7 +222,7 @@ id = "rot-apps"
 name = "Rot applications"
 category = "desktop"
 description = "Rot's editor, viewers, media player and desktop utilities."
-rot = ["rot-clock", "rot-editor", "rot-image", "rot-media", "rot-calculate"]
+rot = ["rot-clock", "rot-editor", "rot-image", "rot-media", "rot-calculate", "rot-reader"]
 
 [[group]]
 id = "firefox"
