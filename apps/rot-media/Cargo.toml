@@ -1,0 +1,37 @@
+[package]
+name = "rot-media"
+description = "Rot Media: video and music player on libmpv"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "rot-media"
+path = "src/main.rs"
+
+[features]
+default = ["accessibility"]
+accessibility = ["rot-ui/accessibility"]
+
+[dependencies]
+anyhow.workspace = true
+async-io = "2"
+khronos-egl = { version = "6", features = ["static"] }
+libmpv2 = "7"
+lofty = "0.22"
+rot-codec = { workspace = true, features = ["photo"] }
+rot-core.workspace = true
+rot-desktop = { path = "../../crates/rot-desktop" }
+rot-sys.workspace = true
+rot-ui = { path = "../../crates/rot-ui", default-features = false }
+serde.workspace = true
+serde_json.workspace = true
+walkdir = "2"
+wayland-egl = "0.32"
+zbus = { version = "5", default-features = false, features = ["async-io"] }
+
+[lints]
+workspace = true
