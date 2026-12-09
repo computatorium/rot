@@ -22,7 +22,7 @@ pkgdesc='Rot, an Arch Linux derivative'
 arch=(x86_64 aarch64)
 url='https://github.com/computatorium/rot'
 license=(GPL-3.0-or-later)
-makedepends=(cargo libinput seatd mesa libxkbcommon systemd-libs libdrm fontconfig)
+makedepends=(cargo libinput seatd mesa libxkbcommon systemd-libs libdrm fontconfig wayland)
 options=(!lto !debug)
 source=("$pkgbase-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('SKIP')
@@ -107,9 +107,8 @@ package_rot-defaults() {
 
 package_rot-wm() {
   pkgdesc='Rot tiling Wayland compositor'
-  depends=(gcc-libs glibc libinput seatd mesa libxkbcommon systemd-libs libdrm rot-data)
-  optdepends=('wayland: rot-wm --nested (development window on another session)'
-              'foot: terminal of the default Super+Return binding'
+  depends=(gcc-libs glibc libinput seatd mesa libxkbcommon systemd-libs libdrm wayland rot-data)
+  optdepends=('foot: terminal of the default Super+Return binding'
               'rot-launch: launcher of the default Super+d binding'
               'rot-shell: bar and notifications of the Rot session (autostart)'
               'swaylock: screen locking (ext-session-lock-v1)'
@@ -142,7 +141,7 @@ package_rot-launch() {
   pkgdesc='Rot application launcher (layer-shell overlay; dmenu-compatible chooser)'
   # rot-data: palettes for rot.toml [appearance]; Inter is the default UI
   # face (Fontconfig falls back to any sans-serif without it).
-  depends=(gcc-libs glibc fontconfig libxkbcommon rot-data inter-font)
+  depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data inter-font)
   optdepends=('foot: terminal for Terminal=true applications (launch.toml terminal)'
               'orca: screen reader (rot-launch exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
@@ -154,7 +153,7 @@ package_rot-settings() {
   pkgdesc='Rot Settings: system-wide settings (appearance, displays, sound, network, power, windows, keyboard, default applications, users, login, updates, about)'
   # rot-cli: `rot theme apply`, `rot status`, `rot hardware`, `rot news`;
   # rot-data: palettes; Inter is the default UI face.
-  depends=(gcc-libs glibc fontconfig libxkbcommon rot-data rot-cli inter-font dbus)
+  depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data rot-cli inter-font dbus)
   optdepends=('polkit: enable or disable the update check timer, write the Login page configuration (pkexec)'
               'accountsservice: Users page (add, remove, rename, administrator)'
               'foot: Users page, change the password (passwd in a terminal)'
@@ -178,7 +177,7 @@ package_rot-settings() {
 
 package_rot-monitor() {
   pkgdesc='Rot Monitor: processes, resources, systemd services and the journal'
-  depends=(gcc-libs glibc fontconfig libxkbcommon rot-data inter-font dbus systemd)
+  depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data inter-font dbus systemd)
   optdepends=('polkit: start, stop and enable system services'
               'orca: screen reader (rot-monitor exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
@@ -190,7 +189,7 @@ package_rot-software() {
   pkgdesc='Rot Software: install, remove and update packages (pacman, AUR through paru)'
   # pacman-contrib: checkupdates; polkit: pkexec runs the confirmed pacman
   # transaction; curl: Arch news (also a pacman dependency).
-  depends=(gcc-libs glibc fontconfig libxkbcommon rot-data inter-font rot-cli pacman pacman-contrib polkit curl)
+  depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data inter-font rot-cli pacman pacman-contrib polkit curl)
   optdepends=('foot: terminal for AUR installs (paru)'
               'paru: install AUR packages with PKGBUILD review'
               'xdg-utils: open Arch news in the browser'
@@ -203,7 +202,7 @@ package_rot-software() {
 
 package_rot-explorer() {
   pkgdesc='Rot Explorer: the file manager'
-  depends=(gcc-libs glibc fontconfig libxkbcommon rot-data inter-font xdg-utils shared-mime-info)
+  depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data inter-font xdg-utils shared-mime-info)
   optdepends=('foot: Open terminal here'
               'orca: screen reader (rot-explorer exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
@@ -216,7 +215,7 @@ package_rot-explorer() {
 package_rot-shell() {
   pkgdesc='Rot shell: per-output bar (tags, title, clock, battery, volume, network) and notification daemon'
   # rot-data: palettes; Inter is the default UI face.
-  depends=(gcc-libs glibc fontconfig rot-data inter-font dbus)
+  depends=(gcc-libs glibc fontconfig wayland rot-data inter-font dbus)
   optdepends=('rot-wm: tags and window titles (ext-workspace, wlr-foreign-toplevel)'
               'upower: battery module'
               'networkmanager: network module'

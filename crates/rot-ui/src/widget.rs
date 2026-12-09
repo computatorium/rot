@@ -293,6 +293,12 @@ pub enum Event {
     /// (xdg-toplevel `suspended`: minimized, on another workspace,
     /// occluded). Applications stop background work while it is false.
     Visible(bool),
+    /// A [`crate::VideoSurface`] has its native surface (once per widget);
+    /// `SurfaceResized` follows at once.
+    SurfaceReady(WidgetId, crate::video::NativeSurface),
+    /// A [`crate::VideoSurface`] changed size or scale: the buffer to
+    /// render in physical pixels, and the window scale.
+    SurfaceResized(WidgetId, (u32, u32), f32),
 }
 
 /// Something only the platform layer can do.
@@ -340,6 +346,14 @@ pub enum SurfaceRequest {
         id: DialogId,
         update: Box<dyn FnOnce(&mut crate::Ui)>,
     },
+    /// Put the native surface of a video widget at `place` (creating it
+    /// first); answered with [`Event::SurfaceReady`] / `SurfaceResized`.
+    PlaceVideo {
+        id: WidgetId,
+        place: crate::video::VideoPlace,
+    },
+    /// The video widget was removed: destroy its native surface.
+    RemoveVideo(WidgetId),
 }
 
 /// Pointer cursor a widget wants while hovered.
@@ -743,6 +757,13 @@ pub trait Widget: Any {
     /// `measure`.
     fn inset(&self) -> [f32; 4] {
         [0.0; 4]
+    }
+
+    /// The widget is a hole over a native Wayland surface
+    /// ([`crate::VideoSurface`]): the platform layer places a subsurface at
+    /// its box (asked once, when added).
+    fn native_surface(&self) -> bool {
+        false
     }
 
     /// Register for [`Widget::global_key`] (asked once, when added).

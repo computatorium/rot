@@ -156,6 +156,9 @@ pub struct Look {
     pub pad_y: f32,
     /// Type scale step: size, weight and family come from the tokens.
     pub text: TextRole,
+    /// A complete face for this instance ([`LookOverride::font`]): replaces
+    /// the role's family, size, weight, slope and features.
+    pub face: Option<TextStyle>,
     /// Scrollbars: draw only the thumb, over the content, instead of a
     /// track in a strip of its own.
     pub overlay: bool,
@@ -174,11 +177,23 @@ pub struct LookOverride {
     pub pad_x: Option<f32>,
     pub pad_y: Option<f32>,
     pub text: Option<TextRole>,
+    /// See [`Look::face`].
+    pub face: Option<TextStyle>,
     pub overlay: Option<bool>,
     pub stripe: Option<Option<Rgba>>,
 }
 
 impl LookOverride {
+    /// This instance draws its text in `face` (family, weight, slope,
+    /// features, size): the one way to show a
+    /// specific font, for applications whose subject is fonts.
+    pub fn font(face: TextStyle) -> LookOverride {
+        LookOverride {
+            face: Some(face),
+            ..LookOverride::default()
+        }
+    }
+
     pub fn apply(&self, l: &mut Look) {
         if let Some(v) = self.bg {
             l.bg = v;
@@ -202,6 +217,9 @@ impl LookOverride {
         }
         if let Some(v) = self.text {
             l.text = v;
+        }
+        if let Some(v) = &self.face {
+            l.face = Some(v.clone());
         }
         if let Some(v) = self.overlay {
             l.overlay = v;
@@ -292,6 +310,7 @@ impl Theme {
             pad_x: 0.0,
             pad_y: 0.0,
             text: TextRole::Body,
+            face: None,
             overlay: false,
             stripe: None,
         };
@@ -447,6 +466,9 @@ impl Theme {
     /// Text style for a look: the size, weight and family of its role.
     pub fn text_style(&self, l: &Look) -> TextStyle {
         let ty: &Typography = &self.tokens.typography;
+        if let Some(face) = &l.face {
+            return face.clone();
+        }
         let mut s = match l.text {
             TextRole::Mono => TextStyle::mono(ty),
             _ => TextStyle::ui(ty),
@@ -595,6 +617,21 @@ mod tests {
             th.scrollbar.bg_pressed,
             Some(c.raised.mix(&c.text, PRESS_MIX))
         );
+    }
+
+    #[test]
+    fn a_face_override_replaces_the_role_font() {
+        use super::{LookOverride, Theme};
+        let theme = Theme::builtin();
+        let face = rot_text::TextStyle::ui(&theme.tokens.typography)
+            .family("Some Family")
+            .weight(300)
+            .with_size(40.0);
+        let mut look = theme.button.clone();
+        LookOverride::font(face).apply(&mut look);
+        let st = theme.text_style(&look);
+        assert_eq!(st.families, ["Some Family"]);
+        assert_eq!((st.weight, st.size), (300.0, 40.0));
     }
 
     #[test]

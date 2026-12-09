@@ -55,6 +55,7 @@ mod surfaces;
 mod textarea;
 pub mod theme;
 mod ui;
+mod video;
 mod waker;
 pub mod watch;
 mod wayland;
@@ -91,6 +92,7 @@ pub use textarea::{Highlighter, Mark, TextArea, TextAreaOptions};
 pub use theme::SynRole;
 pub use theme::{Edge, Look, LookOverride, Metrics, Theme, Tone};
 pub use ui::{AccessNode, Ui};
+pub use video::{NativeSurface, VideoSurface};
 pub use waker::{JobFailed, Message, Waker};
 pub use wayland::{
     Anchor, App, Extent, Host, KeyboardMode, LayerSpec, MultiApp, State as WlState, SurfaceKind,

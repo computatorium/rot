@@ -26,6 +26,9 @@ png = "0.18"
 resvg = { version = "0.48", default-features = false }
 toml.workspace = true
 smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop", "xkbcommon"] }
+# libwayland-client (not the pure-Rust backend): libmpv and EGL share the
+# process's wl_display (see VideoSurface).
+wayland-backend = { version = "0.3", features = ["client_system"] }
 accesskit = { version = "0.25", optional = true }
 accesskit_unix = { version = "0.24", optional = true }
 
