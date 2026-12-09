@@ -48,6 +48,32 @@ impl Image {
         })))
     }
 
+    /// From premultiplied RGBA pixels (derived images: mips, crops).
+    pub(crate) fn from_premultiplied(width: u32, height: u32, rgba: Vec<u8>) -> Option<Image> {
+        (width > 0 && height > 0 && rgba.len() == width as usize * height as usize * 4).then(|| {
+            Image(Arc::new(ImageData {
+                width,
+                height,
+                rgba,
+            }))
+        })
+    }
+
+    /// Straight (not premultiplied) RGBA rows, as file formats store them
+    /// (thumbnails, saved copies).
+    pub fn to_straight_rgba(&self) -> Vec<u8> {
+        let mut out = self.0.rgba.clone();
+        for p in out.as_chunks_mut::<4>().0 {
+            let a = u32::from(p[3]);
+            if a != 0 && a != 255 {
+                for c in &mut p[..3] {
+                    *c = ((u32::from(*c) * 255 + a / 2) / a).min(255) as u8;
+                }
+            }
+        }
+        out
+    }
+
     pub fn width(&self) -> u32 {
         self.0.width
     }

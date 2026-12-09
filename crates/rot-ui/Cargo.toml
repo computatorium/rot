@@ -22,6 +22,7 @@ rot-theme.workspace = true
 serde.workspace = true
 tiny-skia = "0.12"
 png = "0.18"
+regex = "1"
 resvg = { version = "0.48", default-features = false }
 toml.workspace = true
 smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop", "xkbcommon"] }

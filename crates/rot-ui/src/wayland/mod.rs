@@ -540,7 +540,7 @@ impl State {
                     self.finish_popup(id, r);
                 }
             }
-            Kind::Dialog(d) => match d.state.event(&w.ui, e) {
+            Kind::Dialog(d) => match d.state.event(&mut w.ui, e) {
                 Some(DialogOut::Close(r)) => {
                     let (did, parent) = (d.id, d.parent);
                     self.remove_tree(id);

@@ -217,9 +217,12 @@ impl<'a> Painter<'a> {
         else {
             return;
         };
-        let reuse = matches!(&self.scratch, Some(p) if p.width() >= w && p.height() >= h);
+        // Only the visible part is rendered: a zoomed image may be far
+        // larger than the surface.
+        let (vw, vh) = (vis.w() as u32, vis.h() as u32);
+        let reuse = matches!(&self.scratch, Some(p) if p.width() >= vw && p.height() >= vh);
         if !reuse {
-            self.scratch = tiny_skia::Pixmap::new(w.max(1), h.max(1));
+            self.scratch = tiny_skia::Pixmap::new(vw.max(1), vh.max(1));
         }
         let Some(mut sp) = self.scratch.take() else {
             return;
@@ -232,10 +235,11 @@ impl<'a> Painter<'a> {
         let t = tiny_skia::Transform::from_scale(
             w as f32 / img.width() as f32,
             h as f32 / img.height() as f32,
-        );
+        )
+        .post_translate((dest.x0 - vis.x0) as f32, (dest.y0 - vis.y0) as f32);
         sp.draw_pixmap(0, 0, src, &paint, t, None);
         let sw = sp.width() as usize;
-        self.composite(dest, vis, sp.data(), sw, tint);
+        self.composite(vis, vis, sp.data(), sw, tint);
         self.scratch = Some(sp);
     }
 

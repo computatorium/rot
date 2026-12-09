@@ -1,6 +1,6 @@
 //! A virtualized icon view over the same [`TableModel`] a [`super::Table`]
 //! shows (Explorer switches views without a second model): each item is
-//! the row's icon ([`TableModel::icon`]) over the first column's text,
+//! the row's thumbnail ([`TableModel::thumbnail`]) or icon ([`TableModel::icon`]) over the first column's text,
 //! wrapped to two lines. Only visible items are shaped and painted.
 //!
 //! Selection is a set of keys ([`Selection`]) with the table's gestures:
@@ -364,7 +364,15 @@ impl<M: TableModel> Widget for IconGrid<M> {
                 cx.painter.fill(snap(b, s), h);
             }
             let name = self.model.icon(i);
-            paint_icon(cx, name.as_deref(), None, self.icon_size, ip, None);
+            let thumb = self.model.thumbnail(i);
+            paint_icon(
+                cx,
+                name.as_deref(),
+                thumb.as_ref(),
+                self.icon_size,
+                ip,
+                None,
+            );
             let tw = b.w() - 2.0 * pad;
             let text = &mut *cx.text;
             let model = &self.model;

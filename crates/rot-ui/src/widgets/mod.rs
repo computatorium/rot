@@ -12,23 +12,26 @@
 //! shortcuts). `Toolbar` and `StatusBar` are built.
 //! ROT-GAP(ui-containers): docking, group box, expander (`Tabs`,
 //! `SidebarStack` page stacks and `SplitPane` are built).
-//! ROT-GAP(ui-inputs): range (two-thumb slider), date/time, colour, font
-//! and file pickers (portal), key-binding capture (`SearchField` is built).
+//! ROT-GAP(ui-inputs): range (two-thumb slider), date/time, colour and font
+//! pickers, key-binding capture (`SearchField` and `FindBar` are built).
 //! ROT-GAP(ui-data-views): column drag-reordering (`Table`, `Tree`,
 //! `IconGrid` and `Breadcrumbs` are built, with in-place cell editing).
 //! ROT-GAP(ui-feedback): notifications, inline banners, empty/error states
 //! (`Progress`, `LevelMeter`, `Sparkline`, `LineChart` are built).
-//! ROT-GAP(ui-rich-text): multi-line editor (undo/redo, find/replace), rich
-//! text view, code editor, image view, custom canvas — `TextEdit` and
-//! rot-text's wrapping/line motions are the base.
+//! ROT-GAP(ui-rich-text): multi-line editor (undo/redo), rich text view,
+//! code editor (`Canvas`, `ImageView` and `FindBar` are built) — `TextEdit`
+//! and rot-text's wrapping/line motions are the base.
 
 mod breadcrumbs;
 mod button;
+mod canvas;
 mod chart;
 mod checkbox;
 mod combo;
+mod find;
 mod icon;
 mod icon_grid;
+mod image_view;
 mod label;
 mod list;
 mod menu;
@@ -55,12 +58,15 @@ mod tree;
 
 pub use breadcrumbs::Breadcrumbs;
 pub use button::Button;
+pub use canvas::{Canvas, CanvasDelegate};
 pub use chart::{LineChart, Sparkline};
 pub use checkbox::Checkbox;
 pub use combo::{ComboBox, SEARCH_THRESHOLD, filter_items};
+pub use find::{FindBar, FindOpts, Matcher};
 pub use icon::Icon;
 pub(crate) use icon::paint_icon;
 pub use icon_grid::IconGrid;
+pub use image_view::{Fit, ImageView};
 pub use label::Label;
 pub use list::{List, ListRow};
 pub use menu::{

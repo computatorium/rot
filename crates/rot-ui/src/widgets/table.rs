@@ -340,6 +340,14 @@ pub trait TableModel: 'static {
     fn icon(&self, _row: usize) -> Option<String> {
         None
     }
+    /// A decoded preview of a row, drawn instead of [`TableModel::icon`]
+    /// (aspect kept, centred): at row height in the table, at icon size
+    /// in the icon grid. Cheap to return (images are shared); the app
+    /// decodes off the UI thread and calls `rows_changed` (or `update`)
+    /// when one arrives.
+    fn thumbnail(&self, _row: usize) -> Option<crate::Image> {
+        None
+    }
 }
 
 /// A column: title, alignment, widths (logical px) and behaviour.
@@ -1606,14 +1614,16 @@ impl<M: TableModel> Widget for Table<M> {
                 };
                 cx.painter.set_clip(cell_clip);
                 // The row's icon leads the first visible column.
-                if Some(ci) == first_col
-                    && let Some(name) = self.model.icon(i)
-                {
-                    let sz = (self.row_h - 4.0).max(8.0).floor();
-                    let x0 = cell_px.x0 + pad + px(indent, s);
-                    let area = PxRect::new(x0, rp.y0, x0 + px(sz, s), rp.y1);
-                    super::paint_icon(cx, Some(&name), None, sz, area, None);
-                    indent += sz + look.pad_x;
+                if Some(ci) == first_col {
+                    let thumb = self.model.thumbnail(i);
+                    let name = self.model.icon(i);
+                    if thumb.is_some() || name.is_some() {
+                        let sz = (self.row_h - 4.0).max(8.0).floor();
+                        let x0 = cell_px.x0 + pad + px(indent, s);
+                        let area = PxRect::new(x0, rp.y0, x0 + px(sz, s), rp.y1);
+                        super::paint_icon(cx, name.as_deref(), thumb.as_ref(), sz, area, None);
+                        indent += sz + look.pad_x;
+                    }
                 }
                 if lead_col && let Some(open) = self.model.expanded(i) {
                     let sz = tri_px(self.row_h, s);

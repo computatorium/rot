@@ -108,6 +108,13 @@ pub use widgets::{
     snap_to_step, split_mnemonic, thumb_pos, visible_rows,
 };
 
+// Gap checkpoint B: canvas, image view, find bar, file dialog.
+pub use dialog::{DialogLogic, Finish, LogicOut, PATHS_KEY};
+pub use file_dialog::{FILE_CANCEL, FILE_OK, FileDialog, Filter, glob_match};
+pub use widgets::{Canvas, CanvasDelegate, FindBar, FindOpts, Fit, ImageView, Matcher};
+
+mod file_dialog;
+
 #[cfg(test)]
 mod container_tests;
 #[cfg(test)]

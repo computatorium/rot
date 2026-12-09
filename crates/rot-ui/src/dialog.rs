@@ -17,6 +17,8 @@
 //! or [`Ui::set_name`] on widgets of a custom body). Events of widgets in a
 //! custom body arrive as [`Event::Dialog`].
 
+use std::path::PathBuf;
+
 use crate::layout::{Align, Layout, Space};
 use crate::ui::Ui;
 use crate::widget::{Container, Event, Id, Key, WidgetId};
@@ -30,6 +32,8 @@ pub enum Value {
     /// Selected entry (combo box, radio group).
     Index(Option<usize>),
     Number(f64),
+    /// Chosen files or folders (the file dialog).
+    Paths(Vec<PathBuf>),
 }
 
 /// How a dialog ended: the button (`None` if closed without one) and the
@@ -86,6 +90,49 @@ impl DialogResult {
             _ => None,
         }
     }
+    /// The files or folders a file dialog ended with (empty when it was
+    /// cancelled).
+    pub fn paths(&self) -> Vec<PathBuf> {
+        match self.get(PATHS_KEY) {
+            Some(Value::Paths(p)) => p.clone(),
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// The key of a file dialog's [`Value::Paths`] in its result.
+pub const PATHS_KEY: &str = "paths";
+
+/// What a dialog's logic did with an event ([`DialogLogic::event`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LogicOut {
+    /// Not the logic's: the standard handling (buttons, Enter, Esc).
+    Pass,
+    /// Taken; nothing else happens.
+    Handled,
+    /// Act as if the primary button was pressed (Enter on a file).
+    Accept,
+}
+
+/// What a dialog's logic decided when a button other than Cancel was pressed
+/// ([`DialogLogic::finish`]).
+#[derive(Debug, PartialEq)]
+pub enum Finish {
+    /// Close with these values (in addition to the named fields').
+    Close(Vec<(String, Value)>),
+    /// Keep the dialog open (it asked a question or showed a problem).
+    Stay,
+}
+
+/// The behaviour of a dialog whose body is more than a form: it builds the
+/// body, sees every event of the dialog's Ui before the standard handling,
+/// and decides whether the primary button may close it.
+pub trait DialogLogic: 'static {
+    /// Fill `body`; `primary` is the primary button (to enable, disable or
+    /// relabel it).
+    fn build(&mut self, ui: &mut Ui, body: WidgetId, primary: Option<Id<Button>>);
+    fn event(&mut self, ui: &mut Ui, e: &Event) -> LogicOut;
+    fn finish(&mut self, ui: &mut Ui, button: u32) -> Finish;
 }
 
 impl Drop for DialogResult {
@@ -147,7 +194,7 @@ impl DialogButton {
     }
 }
 
-// ROT-GAP(ui-dialogs): no portal-backed file/colour/font pickers.
+// ROT-GAP(ui-dialogs): no colour/font pickers (`FileDialog` is built).
 /// Fills the body container of a dialog.
 pub type BodyBuilder = Box<dyn FnOnce(&mut Ui, WidgetId)>;
 
@@ -163,6 +210,7 @@ pub struct DialogSpec {
     pub title: String,
     pub body: DialogBody,
     fields: Vec<FormField>,
+    logic: Option<Box<dyn DialogLogic>>,
     pub buttons: Vec<DialogButton>,
     /// Logical width; the height follows the content.
     pub width: f32,
@@ -176,10 +224,17 @@ impl DialogSpec {
             title: title.into(),
             body,
             fields: Vec::new(),
+            logic: None,
             buttons: Vec::new(),
             width: 420.0,
             modal: true,
         }
+    }
+    /// A dialog driven by `logic` (its body is built by the logic).
+    pub fn with_logic(title: impl Into<String>, logic: Box<dyn DialogLogic>) -> DialogSpec {
+        let mut s = DialogSpec::new(title, DialogBody::Custom(Box::new(|_, _| {})));
+        s.logic = Some(logic);
+        s
     }
     pub fn button(mut self, b: DialogButton) -> DialogSpec {
         self.buttons.push(b);
@@ -336,6 +391,7 @@ pub enum DialogOut {
 /// Behaviour of one open dialog's Ui.
 pub struct DialogState {
     buttons: Vec<(Id<Button>, DialogButton)>,
+    logic: Option<Box<dyn DialogLogic>>,
 }
 
 impl DialogState {
@@ -380,11 +436,15 @@ impl DialogState {
         if let Some((id, _)) = primary {
             ui.set_focus(Some(id.id()));
         }
+        let mut logic = spec.logic;
         match spec.body {
             DialogBody::Text(t) => {
                 ui.add(body, Label::new(t).wrap(true), Layout::default());
             }
             DialogBody::Custom(f) => f(ui, body.id()),
+        }
+        if let Some(l) = logic.as_mut() {
+            l.build(ui, body.id(), primary.map(|(id, _)| *id));
         }
         let mut first = None;
         for f in spec.fields {
@@ -420,7 +480,16 @@ impl DialogState {
         if first.is_some() {
             ui.set_focus(first);
         }
-        DialogState { buttons }
+        DialogState { buttons, logic }
+    }
+
+    /// The button with this id (tests of dialogs with logic).
+    #[cfg(test)]
+    pub(crate) fn button_id(&self, id: u32) -> Option<Id<Button>> {
+        self.buttons
+            .iter()
+            .find(|(_, b)| b.id == id)
+            .map(|(w, _)| *w)
     }
 
     fn id_of(&self, role: ButtonRole) -> Option<u32> {
@@ -430,28 +499,53 @@ impl DialogState {
             .map(|(_, b)| b.id)
     }
 
-    /// Translate one event of the dialog's Ui (`ui`: to read the fields).
-    pub fn event(&self, ui: &Ui, e: Event) -> Option<DialogOut> {
-        let close = |b: Option<u32>| {
-            let values = if b.is_some() && b == self.id_of(ButtonRole::Cancel) {
-                Vec::new()
-            } else {
-                ui.form_values()
-            };
-            Some(DialogOut::Close(DialogResult { button: b, values }))
-        };
+    /// The dialog closing with `button`: the field values (none on Cancel)
+    /// plus what the logic adds, unless the logic keeps it open.
+    fn close(&mut self, ui: &mut Ui, button: Option<u32>) -> Option<DialogOut> {
+        let cancel = button.is_some() && button == self.id_of(ButtonRole::Cancel);
+        let mut values = if cancel { Vec::new() } else { ui.form_values() };
+        if let (Some(b), false, Some(l)) = (button, cancel, self.logic.as_mut()) {
+            match l.finish(ui, b) {
+                Finish::Stay => return None,
+                Finish::Close(more) => values.extend(more),
+            }
+        }
+        Some(DialogOut::Close(DialogResult { button, values }))
+    }
+
+    /// Translate one event of the dialog's Ui (`ui`: to read the fields and
+    /// for the logic to change).
+    pub fn event(&mut self, ui: &mut Ui, e: Event) -> Option<DialogOut> {
+        if let Some(l) = self.logic.as_mut() {
+            match l.event(ui, &e) {
+                LogicOut::Handled => return None,
+                LogicOut::Accept => {
+                    let p = self.id_of(ButtonRole::Primary);
+                    return p.and_then(|id| self.close(ui, Some(id)));
+                }
+                LogicOut::Pass => {}
+            }
+        }
         match e {
             Event::Clicked(w) => match self.buttons.iter().find(|(id, _)| w == *id) {
-                Some((_, b)) => close(Some(b.id)),
+                Some((_, b)) => {
+                    let id = b.id;
+                    self.close(ui, Some(id))
+                }
                 None => Some(DialogOut::Forward(Event::Clicked(w))),
             },
-            Event::Cancel | Event::CloseRequested => close(self.id_of(ButtonRole::Cancel)),
-            Event::Key(k) if k.key == Key::Enter && k.mods == Default::default() => self
-                .id_of(ButtonRole::Primary)
-                .and_then(|id| close(Some(id))),
-            Event::Submitted(_) => self
-                .id_of(ButtonRole::Primary)
-                .and_then(|id| close(Some(id))),
+            Event::Cancel | Event::CloseRequested => {
+                let c = self.id_of(ButtonRole::Cancel);
+                self.close(ui, c)
+            }
+            Event::Key(k) if k.key == Key::Enter && k.mods == Default::default() => {
+                let p = self.id_of(ButtonRole::Primary);
+                p.and_then(|id| self.close(ui, Some(id)))
+            }
+            Event::Submitted(_) => {
+                let p = self.id_of(ButtonRole::Primary);
+                p.and_then(|id| self.close(ui, Some(id)))
+            }
             Event::Key(_) => None,
             other => Some(DialogOut::Forward(other)),
         }
@@ -488,21 +582,21 @@ mod tests {
             .check_field("all", "Apply to all", true)
             .button(DialogButton::new(0, "Cancel", ButtonRole::Cancel))
             .button(DialogButton::new(1, "Rename", ButtonRole::Primary));
-        let (mut ui, st) = dialog(spec);
+        let (mut ui, mut st) = dialog(spec);
         let f = ui.focused().unwrap();
         assert_eq!(ui.named("name"), Some(f), "the first field has the focus");
         ui.key(KeyPress::text("x"));
         let _changed = next(&mut ui);
         ui.key(KeyPress::new(Key::Enter));
         let e = next(&mut ui);
-        let Some(DialogOut::Close(mut r)) = st.event(&ui, e) else {
+        let Some(DialogOut::Close(mut r)) = st.event(&mut ui, e) else {
             panic!("closes")
         };
         assert!(r.is(1));
         assert_eq!(r.text("name"), Some("x.jpg"));
         assert_eq!(r.bool("all"), Some(true));
         assert_eq!(r.take_text("name").as_deref(), Some("x.jpg"));
-        let Some(DialogOut::Close(r)) = st.event(&ui, Event::Cancel) else {
+        let Some(DialogOut::Close(r)) = st.event(&mut ui, Event::Cancel) else {
             panic!("closes")
         };
         assert!(r.is(0) && r.values.is_empty());
@@ -547,13 +641,13 @@ mod tests {
 
     #[test]
     fn enter_is_primary_escape_is_cancel() {
-        let (mut ui, st) = dialog(three());
+        let (mut ui, mut st) = dialog(three());
         // Focus the Reset button: Enter then clicks that button itself.
         ui.set_focus(Some(st.buttons[0].0.id()));
         ui.key(KeyPress::new(Key::Enter));
         let e = next(&mut ui);
         assert_eq!(
-            st.event(&ui, e),
+            st.event(&mut ui, e),
             Some(DialogOut::Close(DialogResult::new(Some(3))))
         );
         // Nothing focused: Enter falls through to the primary action.
@@ -561,17 +655,17 @@ mod tests {
         ui.key(KeyPress::new(Key::Enter));
         let e = next(&mut ui);
         assert_eq!(
-            st.event(&ui, e),
+            st.event(&mut ui, e),
             Some(DialogOut::Close(DialogResult::new(Some(2))))
         );
         ui.key(KeyPress::new(Key::Escape));
         let e = next(&mut ui);
         assert_eq!(
-            st.event(&ui, e),
+            st.event(&mut ui, e),
             Some(DialogOut::Close(DialogResult::new(Some(1))))
         );
         assert_eq!(
-            st.event(&ui, Event::CloseRequested),
+            st.event(&mut ui, Event::CloseRequested),
             Some(DialogOut::Close(DialogResult::new(Some(1))))
         );
         // Modifiers keep Enter for the app.
@@ -579,16 +673,16 @@ mod tests {
             ctrl: true,
             ..Mods::default()
         });
-        assert_eq!(st.event(&ui, Event::Key(k)), None);
+        assert_eq!(st.event(&mut ui, Event::Key(k)), None);
     }
 
     #[test]
     fn without_a_cancel_button_escape_closes_with_none() {
         let spec = DialogSpec::new("Done", DialogBody::Text("Finished".into()))
             .button(DialogButton::new(7, "Close", ButtonRole::Primary));
-        let (ui, st) = dialog(spec);
+        let (mut ui, mut st) = dialog(spec);
         assert_eq!(
-            st.event(&ui, Event::Cancel),
+            st.event(&mut ui, Event::Cancel),
             Some(DialogOut::Close(DialogResult::new(None)))
         );
     }
@@ -602,18 +696,18 @@ mod tests {
         let spec = DialogSpec::new("New", DialogBody::Custom(body))
             .button(DialogButton::new(1, "Cancel", ButtonRole::Cancel))
             .button(DialogButton::new(2, "Create", ButtonRole::Primary));
-        let (mut ui, st) = dialog(spec);
+        let (mut ui, mut st) = dialog(spec);
         let f = ui.focused().unwrap();
         assert!(!st.buttons.iter().any(|(id, _)| id.id() == f));
         ui.key(KeyPress::text("a"));
         let e = next(&mut ui);
         assert_eq!(e, Event::Changed(f));
-        assert_eq!(st.event(&ui, e.clone()), Some(DialogOut::Forward(e)));
+        assert_eq!(st.event(&mut ui, e.clone()), Some(DialogOut::Forward(e)));
         ui.key(KeyPress::new(Key::Enter));
         let e = next(&mut ui);
         assert_eq!(e, Event::Submitted(f));
         assert_eq!(
-            st.event(&ui, e),
+            st.event(&mut ui, e),
             Some(DialogOut::Close(DialogResult::new(Some(2))))
         );
     }

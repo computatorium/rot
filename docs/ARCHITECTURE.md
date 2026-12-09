@@ -109,7 +109,7 @@ subcommand requires it, and fails loudly on every error.
 | `apps/rot-install` | bin | `rot-install`: ratatui TUI, `--config` unattended, `--dry-run`, `--firstboot`, `--list-disks` | rot-install, rot-storage, rot-core, rot-sys, ratatui |
 | `crates/rot-text` | lib | fonts (fontique/Fontconfig), shaping + bidi + line breaking (parley), glyph rasterization (swash), bounded glyph cache, compositing into 8-bit RGBA/BGRA | rot-theme, parley, swash, unicode-segmentation |
 | `crates/rot-ui` | lib | native toolkit: widget tree, layout, painter (tiny-skia), theme looks, input/focus, Wayland surfaces (SCTK + calloop), clipboard, IME, AccessKit | rot-text, rot-theme, rot-core, smithay-client-toolkit, tiny-skia, accesskit_unix (feature `accessibility`) |
-| `crates/rot-desktop` | lib | the desktop services every app shares, one implementation each: Desktop Entries (`entry`), launching (`launch`: through rot-wm IPC in a session, else `spawn_detached`; the Default-applications Terminal role `rot.toml [desktop] terminal`, default `foot`; opening files by type and links by `x-scheme-handler/*`), the freedesktop Trash (`trash`: layout, `.trashinfo`, moving in, listing), file types and default applications (`mime`: shared-mime-info globs/subclasses/aliases, `mimeapps.list` read and written per the XDG spec, no `xdg-mime`), icon theme lookup (`icons`: `index.theme` cache, Inherits, hicolor, pixmaps, PNG before SVG; theme from `rot.toml [appearance] icon_theme`), the rot-wm IPC client (`wm`), async D-Bus with executor-less connections (`abus`: backoff, `NameOwnerChanged` waits, one log line per state change) and its UPower and NetworkManager readers (`upower`, `nm`), the `wpctl` volume reader, coalescing re-read thread and the one async `pactl subscribe` follower (`audio`; exception to the `Cmd` rule: `Cmd` has no async line stream). Users: launcher, Explorer, shell, Settings | rot-sys, rot-core, rot-theme, zbus (async), async-io, futures-lite, serde, serde_json, toml, libc |
+| `crates/rot-desktop` | lib | the desktop services every app shares, one implementation each: Desktop Entries (`entry`), launching (`launch`: through rot-wm IPC in a session, else `spawn_detached`; the Default-applications Terminal role `rot.toml [desktop] terminal`, default `foot`; opening files by type and links by `x-scheme-handler/*`), the freedesktop Trash (`trash`: layout, `.trashinfo`, moving in, listing), the freedesktop thumbnail cache (`thumbs`: MD5-named PNGs with `Thumb::URI`/`Thumb::MTime`, validity check, atomic 0600 writes, `fail/rot` markers), file types and default applications (`mime`: shared-mime-info globs/subclasses/aliases, `mimeapps.list` read and written per the XDG spec, no `xdg-mime`), icon theme lookup (`icons`: `index.theme` cache, Inherits, hicolor, pixmaps, PNG before SVG; theme from `rot.toml [appearance] icon_theme`), the rot-wm IPC client (`wm`), async D-Bus with executor-less connections (`abus`: backoff, `NameOwnerChanged` waits, one log line per state change) and its UPower and NetworkManager readers (`upower`, `nm`), the `wpctl` volume reader, coalescing re-read thread and the one async `pactl subscribe` follower (`audio`; exception to the `Cmd` rule: `Cmd` has no async line stream). Users: launcher, Explorer, shell, Settings | rot-sys, rot-core, rot-theme, zbus (async), async-io, futures-lite, serde, serde_json, toml, libc |
 | `apps/rot-launch` | bin | `rot-launch`: application launcher (layer shell), `--dmenu` chooser | rot-ui, rot-desktop, rot-core, rot-sys |
 | `apps/rot-settings` | bin | `rot-settings`: system-wide settings (sidebar categories, search, forms; live pages for displays, sound, network, power, default applications) | rot-ui, rot-desktop, rot-core, rot-sys, rot-theme, rot-wm (lib), smithay-client-toolkit (wlr-output-management on rot-ui's connection), zbus (async, `rot_desktop::abus`, one worker thread) |
 | `apps/rot-monitor` | bin | `rot-monitor`: Processes (flat/tree table, signals), Resources (meters), Services (systemd over D-Bus), Logs (journal) | rot-ui, rot-desktop, rot-core |
@@ -516,6 +516,38 @@ maths, split divider pixels at scales 1 and 1.5, tab close, overflow and
 menu, slider ticks, drop-target choice, watch batching on a real directory,
 trash round trips.
 
+**Checkpoint B of `docs/plans/rot-ui-gaps.md`.** `Canvas<D: CanvasDelegate>`
+is the one scrolling custom-drawn surface: the delegate gives the content
+size for a viewport (asked again only when the viewport, scale or content
+changed), paints the visible part with `cx.bounds` narrowed to the viewport
+(without the thin scrollbars) and sees input in content coordinates; the
+canvas scrolls by wheel, arrows, Page, Home/End and the bars, hands
+Ctrl+wheel to the delegate, keeps a content point steady across a size change
+(`CanvasDelegate::anchor`: zoom at the pointer, drag to pan) and offers
+`scroll_into_view` and `damage_content` for partial repaints. `ImageView` is
+a `Canvas` delegate: `Fit::{Window, Width, Actual, Zoom}`, Ctrl+wheel zoom
+at the pointer, drag to pan, a theme-coloured checkerboard behind
+transparency, a crop selection (`set_crop`, `crop`: drag, move, resize,
+fixed ratios), `Changed` on zoom or crop changes and `Activated(id, 0)` on
+double click; shrunk images are drawn from a lazily built, per-image
+box-filtered mip chain so bilinear scaling never spans more than 2x, and
+`Painter::image` now renders only the visible part of a scaled image.
+`TableModel::thumbnail(row)` makes `Table` (first column, row height) and
+`IconGrid` (in place of the icon) draw a decoded `Image`. `FindBar` is one
+focusable widget with two embedded fields and Alt+C/W/R/S option toggles;
+it emits `Changed` for the query and options and `Command`s
+`find_next`, `find_previous`, `replace`, `replace_all` and `find_close`;
+`Matcher` (the `regex` crate; literal queries escaped, whole word, case,
+multi-line anchors, `$1` expansion for regex replacements) does the
+matching for the app. `FileDialog` (`open`, `save`, `folder`; `Ui::open_file_dialog`;
+`DialogResult::paths`) is a dialog with a `DialogLogic` (the new hook for dialogs
+whose body is more than a form: it builds the body, sees every event first and
+vetoes or completes the primary button) over `SplitPane`, `List`
+places, `Breadcrumbs` or the Ctrl+L path field with Tab completion, `Table`
+and the filter `ComboBox`; overwriting asks in place (the primary button
+becomes "Replace"). `rot_desktop::thumbs` follows the freedesktop thumbnail
+specification.
+
 ## Compositor (`apps/rot-wm`)
 A thin Smithay shell around `rot-layout`: Smithay speaks the protocols and
 drives the hardware, `rot_layout::State` decides where every window goes —
@@ -869,11 +901,11 @@ at least one marker (checked by `ci/rot-dev.py check-gaps`).
 | ui-menus | rot-ui | searchable command palette, menu/split buttons (menu bar, menus, submenus, context menus are built) |
 | ui-toolbars | rot-ui | stand-alone toggle and icon buttons; keyboard navigation inside a toolbar (pointer-only; its commands have shortcuts). `Toolbar` and `StatusBar` are built |
 | ui-containers | rot-ui | docking, group box, expander (`Tabs`, `SidebarStack` page stacks and `SplitPane` are built) |
-| ui-dialogs | rot-ui | no portal-backed file/colour/font pickers |
-| ui-inputs | rot-ui | range (two-thumb slider), date/time, colour, font and file pickers (portal), key-binding capture (`SearchField` is built) |
+| ui-dialogs | rot-ui | no colour/font pickers (`FileDialog` is built) |
+| ui-inputs | rot-ui | range (two-thumb slider), date/time, colour and font pickers, key-binding capture (`SearchField` and `FindBar` are built; files are chosen with `FileDialog`) |
 | ui-data-views | rot-ui | drag-reordering of columns (`Table`, `Tree`, `IconGrid` and `Breadcrumbs` are built, with in-place cell editing) |
 | ui-feedback | rot-ui | notifications, banners, empty/error states (progress, level meters, sparklines and line charts are built) |
-| ui-rich-text | rot-ui | multi-line editor, find/replace, rich text view, code editor, image view, custom canvas |
+| ui-rich-text | rot-ui | multi-line editor, rich text view, code editor (`Canvas`, `ImageView`, and `FindBar` with `Matcher` are built) |
 | ui-dnd | rot-ui | drag and drop as a source (widgets cannot start a drag; drop targets are built: `Ui::accept_drops`, `Event::Dropped`) |
 | ui-accessibility | rot-ui | text fields export value only (no AT-SPI Text caret/selection), list rows and table rows/cells only while visible (counts and real indices are exported; no select/expand/sort/scroll actions on tables), no announcements, full-tree updates; only the main window is exported (not popups, tooltips or dialogs) |
 | text-subpixel-config | rot-text / rot-ui | subpixel rendering exists but no per-output setting enables it (always grayscale) |

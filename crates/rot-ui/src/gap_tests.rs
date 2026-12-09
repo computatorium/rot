@@ -1,8 +1,8 @@
-//! Window requests, overlay layout, drop targets, slider marks: the
-//! checkpoint-A additions that live in the tree rather than in one widget.
+//! Window requests, overlay layout, drop targets, slider marks, row thumbnails:
+//! the gap-checkpoint additions that live in the tree rather than in one widget.
 
 use super::*;
-use crate::geom::{line_px, snap};
+use crate::geom::{line_px, px, snap};
 use crate::tests::{Frame, px_of, ui_with};
 
 fn drain(ui: &mut Ui) -> Vec<Event> {
@@ -205,4 +205,91 @@ fn ui_insert_places_a_child_at_an_index() {
     let b = ui.insert(r, 1, Label::new("b"), Layout::default());
     let z = ui.insert(r, 99, Label::new("z"), Layout::default());
     assert_eq!(ui.children(r), [a.id(), b.id(), c.id(), z.id()]);
+}
+
+// ── G15: row thumbnails ─────────────────────────────────────────────────
+
+/// Three rows; row 1 has a thumbnail, a solid colour.
+struct Pics(Image);
+
+impl TableModel for Pics {
+    fn len(&self) -> usize {
+        3
+    }
+    fn key(&self, row: usize) -> u64 {
+        row as u64
+    }
+    fn cell(&self, row: usize, _column: usize) -> Cell {
+        Cell::text(format!("pic {row}"))
+    }
+    fn thumbnail(&self, row: usize) -> Option<Image> {
+        (row == 1).then(|| self.0.clone())
+    }
+}
+
+fn solid(w: u32, h: u32, c: [u8; 4]) -> Image {
+    Image::from_rgba(w, h, (0..w * h).flat_map(|_| c).collect()).expect("image")
+}
+
+#[test]
+fn table_rows_and_icon_grid_items_draw_their_thumbnail_at_both_scales() {
+    let tint = [20, 160, 40, 255];
+    let want = rot_theme::Rgba::rgb(20, 160, 40);
+    for scale in [1.0, 1.5] {
+        // The table: first column, row height, aspect kept (a wide picture
+        // is as wide as the square and centred vertically).
+        let mut id = None;
+        let mut ui = ui_with(360.0, 240.0, scale, |ui| {
+            let r = ui.root();
+            ui.set_layout(r, Layout::column().align(Align::Stretch));
+            let t = Table::new(
+                vec![Column::new("Name").width(200.0)],
+                Pics(solid(40, 20, tint)),
+            );
+            id = Some(ui.add(r, t, Layout::default().grow(1.0)));
+        });
+        let id = id.expect("table");
+        let mut f = Frame::new(&ui);
+        f.paint(&mut ui);
+        let b = snap(ui.bounds(id).expect("bounds"), scale);
+        let m = ui.theme().metrics;
+        let row_h = px(m.control_h, scale);
+        // Row 1 is the second body row: below the header and one row.
+        let header = px(m.control_h, scale);
+        let y = b.y0 + header + row_h + row_h / 2;
+        let found = (b.x0..b.x0 + px(m.control_h * 2.0, scale)).any(|x| f.px(x, y) == want);
+        assert!(found, "thumbnail pixels in row 1 at scale {scale}");
+        let row0 = (b.x0..b.x0 + px(m.control_h * 2.0, scale))
+            .any(|x| f.px(x, b.y0 + header + row_h / 2) == want);
+        assert!(!row0, "rows without a thumbnail show none");
+        // The icon grid draws it instead of the icon.
+        let mut gid = None;
+        let mut ui = ui_with(360.0, 240.0, scale, |ui| {
+            let r = ui.root();
+            ui.set_layout(r, Layout::column().align(Align::Stretch));
+            gid = Some(ui.add(
+                r,
+                IconGrid::new(Pics(solid(40, 20, tint))).icon_size(48.0),
+                Layout::default().grow(1.0),
+            ));
+        });
+        let gid = gid.expect("grid");
+        let mut f = Frame::new(&ui);
+        f.paint(&mut ui);
+        let gb = snap(ui.bounds(gid).expect("bounds"), scale);
+        let mut count = 0;
+        for y in gb.y0..gb.y1 {
+            for x in gb.x0..gb.x1 {
+                if f.px(x, y) == want {
+                    count += 1;
+                }
+            }
+        }
+        // 48 logical px wide, half as tall (aspect 2:1): about 48*24 px.
+        let expect = (48.0 * scale * 24.0 * scale) as i32;
+        assert!(
+            (count - expect).abs() < expect / 8,
+            "scale {scale}: {count} vs {expect}"
+        );
+    }
 }
