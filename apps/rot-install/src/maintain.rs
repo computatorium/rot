@@ -121,8 +121,8 @@ fn efi_entries(snap: &Snapshot) -> Result<Vec<EfiEntry>> {
 }
 
 fn passphrase(device: &str) -> Result<Secret> {
-    if let Ok(v) = std::env::var("ROT_INSTALL_LUKS_PASSPHRASE") {
-        return Ok(Secret::new(v));
+    if let Some(v) = rot_sys::secret::take_env("ROT_INSTALL_LUKS_PASSPHRASE") {
+        return Ok(v);
     }
     crate::prompt_hidden(&format!("Passphrase of {device}: "))
 }
@@ -182,7 +182,7 @@ pub fn uninstall(o: &Opts, receipt: Option<&Path>) -> Result<()> {
         eprintln!("{l}");
     }
     let digest = removal.digest();
-    eprintln!("Plan digest: {}", &digest[..12]);
+    eprintln!("Plan digest: {}", digest.get(..12).unwrap_or(&digest));
     if !o.dry_run {
         if !confirm("remove", o.yes)? {
             return Ok(());

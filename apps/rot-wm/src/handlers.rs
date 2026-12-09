@@ -27,7 +27,6 @@ use smithay::wayland::idle_inhibit::IdleInhibitHandler;
 use smithay::wayland::idle_notify::{IdleNotifierHandler, IdleNotifierState};
 use smithay::wayland::output::OutputHandler;
 use smithay::wayland::pointer_constraints::{PointerConstraintsHandler, with_pointer_constraint};
-use smithay::wayland::seat::WaylandFocus;
 use smithay::wayland::selection::SelectionHandler;
 use smithay::wayland::selection::data_device::{
     DataDeviceHandler, DataDeviceState, WaylandDndGrabHandler, set_data_device_focus,
@@ -829,9 +828,4 @@ impl smithay::wayland::drm_syncobj::DrmSyncobjHandler for Rot {
     fn drm_syncobj_state(&mut self) -> Option<&mut smithay::wayland::drm_syncobj::DrmSyncobjState> {
         self.c.syncobj.as_mut()
     }
-}
-
-#[allow(dead_code)]
-fn _focus_is_surface(s: &WlSurface) -> bool {
-    s.wl_surface().is_some()
 }
