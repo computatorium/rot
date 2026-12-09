@@ -387,13 +387,21 @@ impl Monitor {
                     .min_chars(if i == 7 { 15.0 } else { 5.0 })
             })
             .collect();
-        let menu = Menu::new(vec![
+        let mut items = vec![
             MenuItem::new("&Stop (SIGTERM)", "proc.term"),
             MenuItem::new("&Kill (SIGKILL)…", "proc.kill"),
             MenuItem::separator(),
             MenuItem::new("S&uspend (SIGSTOP)", "proc.stop"),
             MenuItem::new("&Continue (SIGCONT)", "proc.cont"),
-        ]);
+            MenuItem::separator(),
+        ];
+        items.extend(proc::NICE_LEVELS.iter().map(|(label, nice)| {
+            MenuItem::new(
+                format!("Priority: {}", label.to_lowercase()),
+                format!("proc.nice.{nice}"),
+            )
+        }));
+        let menu = Menu::new(items);
         let sort = (4, SortDir::Desc);
         let table: Id<ProcTable> = ui.add(
             p,
@@ -759,6 +767,33 @@ impl Monitor {
         self.deliver(ui, &own, sig);
         if plan.sudo.is_some() {
             self.explain_sudo(ui, plan.sudo);
+        }
+    }
+
+    fn renice(&mut self, ui: &mut Ui, nice: i32) {
+        let sel = self.selected_procs(ui);
+        if sel.is_empty() {
+            self.say(ui, "Select a process first.");
+            return;
+        }
+        let failed: Vec<String> = sel
+            .iter()
+            .filter_map(|(pid, _, _, start)| {
+                proc::set_priority(*pid, *start, nice)
+                    .err()
+                    .map(|e| format!("{pid}: {e}"))
+            })
+            .collect();
+        if failed.is_empty() {
+            self.say(
+                ui,
+                format!("Priority set to {nice} for {} process(es).", sel.len()),
+            );
+        } else {
+            self.problem(ui, format!("Priority failed: {}", failed.join("; ")));
+        }
+        if let Some(t) = &mut self.telemetry {
+            t.now();
         }
     }
 
@@ -1308,6 +1343,11 @@ impl Monitor {
             "proc.kill" => self.signal(ui, Sig::Kill),
             "proc.stop" => self.signal(ui, Sig::Stop),
             "proc.cont" => self.signal(ui, Sig::Cont),
+            _ if c.strip_prefix("proc.nice.").and_then(|n| n.parse::<i32>().ok()).is_some() => {
+                if let Some(n) = c.strip_prefix("proc.nice.").and_then(|n| n.parse().ok()) {
+                    self.renice(ui, n);
+                }
+            }
             "unit.start" => self.unit_action(ui, Action::Start),
             "unit.stop" => self.unit_action(ui, Action::Stop),
             "unit.restart" => self.unit_action(ui, Action::Restart),

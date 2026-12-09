@@ -146,6 +146,36 @@ pub struct Summary {
     pub load: [f32; 3],
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Filesystem {
+    pub mount: String,
+    pub fstype: String,
+    pub used: u64,
+    pub total: u64,
+}
+
+pub fn filesystems() -> Vec<Filesystem> {
+    let mut seen: Vec<String> = Vec::new();
+    let mut out = Vec::new();
+    for m in rot_sys::fsutil::mounts() {
+        if !m.source.starts_with("/dev/") || seen.contains(&m.source) {
+            continue;
+        }
+        seen.push(m.source.clone());
+        if let Ok((free, total)) = rot_sys::fsutil::space(&m.target)
+            && total > 0
+        {
+            out.push(Filesystem {
+                mount: m.target.display().to_string(),
+                fstype: m.fstype,
+                used: total.saturating_sub(free),
+                total,
+            });
+        }
+    }
+    out
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Resources {
     pub summary: Summary,
@@ -156,6 +186,8 @@ pub struct Resources {
     pub gpus: Vec<(String, f32)>,
 
     pub temps: Vec<(String, f32)>,
+
+    pub filesystems: Vec<Filesystem>,
 }
 
 fn read(path: &Path, buf: &mut String) -> bool {
@@ -279,6 +311,7 @@ impl ResSampler {
         }
         r.gpus = self.gpus();
         r.temps = self.temps();
+        r.filesystems = filesystems();
         r
     }
 
@@ -478,6 +511,22 @@ pub fn resource_rows(r: &Resources, peaks: &mut HashMap<String, f64>) -> Vec<RRo
                 n,
                 Some(f),
                 format!("read {}   write {}", rate(*rd), rate(*wr)),
+            ));
+        }
+    }
+    if !r.filesystems.is_empty() {
+        v.push(head("File systems"));
+        for f in &r.filesystems {
+            v.push(line(
+                format!("fs:{}", f.mount),
+                &f.mount,
+                Some(f.used as f32 / f.total as f32),
+                format!(
+                    "{} of {} ({})",
+                    rot_core::fmt::bytes(f.used),
+                    rot_core::fmt::bytes(f.total),
+                    f.fstype
+                ),
             ));
         }
     }

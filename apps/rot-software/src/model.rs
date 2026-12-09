@@ -5,6 +5,7 @@ use rot_core::catalog::{Group, Source};
 use rot_core::pacman::{Transaction, Update};
 use rot_sys::process::shell_quote;
 
+pub const AUR_REPO: &str = "aur";
 pub const AUR_MARK: &str = "AUR \u{2014} user-maintained, unreviewed";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

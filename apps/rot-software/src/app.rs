@@ -296,6 +296,10 @@ impl Software {
                     MenuItem::new("Search or &filter", "find"),
                     MenuItem::new("&Refresh", "refresh"),
                 ],
+                menus: vec![(
+                    "&Tools".into(),
+                    vec![MenuItem::new("Clean package &cache", "clean-cache")],
+                )],
                 ..MenuSpec::default()
             }),
             Layout::default(),
@@ -647,7 +651,7 @@ impl Software {
             let hint = match v {
                 View::Groups if self.open_group.is_some() => "Enter checks or unchecks a package.",
                 View::Groups => "",
-                View::Search => "AUR packages are not searched here; open a group or use paru.",
+                View::Search => "AUR packages are included when paru is installed; they are installed in a terminal.",
                 View::Installed if self.installed_loaded(self.orphans).is_none() => {
                     "Reading installed packages"
                 }
@@ -814,7 +818,11 @@ impl Software {
                         p.repo.clone(),
                         p.version.clone(),
                         if p.installed { "yes" } else { "no" }.into(),
-                        p.description.clone(),
+                        if p.repo == model::AUR_REPO {
+                            format!("{AUR_MARK}. {}", p.description)
+                        } else {
+                            p.description.clone()
+                        },
                     ],
                 )
             })
@@ -962,7 +970,24 @@ impl Software {
             log: Vec::new(),
             after_aur,
         });
-        work::preview(&w, self.gen_counter, t, self.installed.clone());
+        match &t {
+            Transaction::CleanCache { keep } => {
+                if let Some(x) = self.txn.as_mut() {
+                    x.stage = Stage::Review;
+                    x.note = format!(
+                        "Removes cached package files except the newest {keep} version(s) of each package."
+                    );
+                    x.changes = vec![Change {
+                        kind: Kind::Remove,
+                        name: "old cached package versions".into(),
+                        version: format!("keep {keep}"),
+                        repo: "cache".into(),
+                        size: 0,
+                    }];
+                }
+            }
+            _ => work::preview(&w, self.gen_counter, t, self.installed.clone()),
+        }
         self.refresh_txn(ui);
         self.show(ui, self.view);
     }
@@ -1371,11 +1396,15 @@ pacman checks again and asks nothing more.",
         } else if w == s.go {
             self.run_search(ui);
         } else if w == s.install {
-            let names = selected(ui, self.search.results)
+            let (aur, names): (Vec<String>, Vec<String>) = selected(ui, self.search.results)
                 .into_iter()
                 .filter(|n| !self.installed.contains(n))
-                .collect();
-            self.install(ui, names, Vec::new());
+                .partition(|n| {
+                    self.results
+                        .iter()
+                        .any(|p| p.name == *n && p.repo == model::AUR_REPO)
+                });
+            self.install(ui, names, aur);
         } else if w == s.remove || w == i.remove {
             let table = if w == s.remove { s.results } else { i.list };
             let names = selected(ui, table)
@@ -1509,6 +1538,12 @@ pacman checks again and asks nothing more.",
     fn command(&mut self, ui: &mut Ui, c: &str) {
         match c {
             "quit" | "close" => self.quit(ui),
+            "clean-cache" => {
+                if self.txn.is_none() {
+                    let keep = self.config.software.cache_keep;
+                    self.begin(ui, Transaction::CleanCache { keep }, None, Vec::new());
+                }
+            }
             "refresh" => {
                 if self.txn.is_some() {
                     return;
