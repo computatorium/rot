@@ -390,11 +390,21 @@ pub fn config(json: bool, cmd: ConfigCmd) -> Result<()> {
         }
         ConfigCmd::Reset { key, system } => {
             let f = target(system)?;
-            if config::unset_key(
-                &f,
-                &key,
-                &config::rot_toml_validator(Some(&appearance_check)),
-            )? {
+            // Removing a key cannot make the file invalid, and a file that
+            // is already broken elsewhere must stay repairable key by key:
+            // only require that the result still parses as TOML.
+            let parses = |text: &str| {
+                toml::from_str::<toml::Table>(text)
+                    .map(|_| ())
+                    .map_err(|e| {
+                        config::Invalid(vec![config::Diagnostic {
+                            file: Some(f.clone()),
+                            key: String::new(),
+                            message: e.message().to_string(),
+                        }])
+                    })
+            };
+            if config::unset_key(&f, &key, &parses)? {
                 eprintln!("{key} reset to its default");
             } else {
                 eprintln!("{key} was not set in {}", f.display());
