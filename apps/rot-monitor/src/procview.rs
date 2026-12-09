@@ -5,10 +5,9 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-use rot_ui::{Cell, Rgba, SortDir, TableModel, TreeCells, TreeData, TreeNode};
-
-use crate::fmt::kib;
 use crate::proc::{self, Forest, Proc, build_forest, matches_filter};
+use rot_core::fmt::kib;
+use rot_ui::{Cell, SortDir, TableModel, Tone, TreeCells, TreeData, TreeNode};
 
 /// Rows of the table, in display order.
 #[derive(Debug, PartialEq, Eq)]
@@ -59,10 +58,9 @@ pub fn shape(o: &Order) -> Vec<(u32, u32)> {
 }
 
 /// The cell text of the Processes table.
+#[derive(Default)]
 pub struct ProcCells {
     pub map: HashMap<u64, Proc>,
-    pub warning: Rgba,
-    pub urgent: Rgba,
 }
 
 impl TreeCells for ProcCells {
@@ -81,8 +79,8 @@ impl TreeCells for ProcCells {
             _ => Cell::text(&*p.cmdline),
         };
         match p.state {
-            'Z' | 'X' => c.fg(self.urgent),
-            'T' | 't' => c.fg(self.warning),
+            'Z' | 'X' => c.tone(Tone::Urgent),
+            'T' | 't' => c.tone(Tone::Warning),
             _ => c,
         }
     }
@@ -194,11 +192,7 @@ mod tests {
     }
 
     fn cells() -> ProcCells {
-        ProcCells {
-            map: HashMap::new(),
-            warning: Rgba::rgb(0, 0, 0),
-            urgent: Rgba::rgb(0, 0, 0),
-        }
+        ProcCells::default()
     }
 
     fn map(v: &[Proc]) -> HashMap<u64, Proc> {
@@ -278,20 +272,14 @@ mod tests {
     #[test]
     fn cells_show_the_values_and_colour_stopped_processes() {
         let mut c = cells();
-        c.warning = Rgba {
-            r: 1,
-            g: 2,
-            b: 3,
-            a: 255,
-        };
         let mut stopped = p(9, 1, "stopped", 12.34);
         stopped.state = 'T';
         stopped.mem_kb = 2048;
         c.map.insert(9, stopped);
         assert_eq!(c.cell(9, 0).text, "stopped");
         assert_eq!(c.cell(9, 4).text, "12.3");
-        assert_eq!(c.cell(9, 5).text, "2.00 MiB");
-        assert_eq!(c.cell(9, 3).fg, Some(c.warning));
+        assert_eq!(c.cell(9, 5).text, "2.0 MiB");
+        assert_eq!(c.cell(9, 3).tone, Tone::Warning);
         assert_eq!(c.cell(404, 0).text, "");
     }
 }

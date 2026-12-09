@@ -23,11 +23,14 @@ impl Switch {
             cache: None,
         }
     }
-    pub fn is_on(&self) -> bool {
+    pub fn value(&self) -> bool {
         self.on
     }
-    pub fn set_on(&mut self, on: bool) {
+    /// True if it changed.
+    pub fn set_value(&mut self, on: bool) -> bool {
+        let changed = self.on != on;
         self.on = on;
+        changed
     }
 
     fn text(&mut self, ts: &mut rot_text::TextSystem, theme: &crate::Theme, scale: f32) {
@@ -101,7 +104,9 @@ impl Widget for Switch {
                 .frame(track.inset(bw), cx.line(m.border), look.focus);
         }
         self.text(cx.text, cx.theme, s);
-        let l = self.cache.as_ref().expect("laid out");
+        let Some(l) = self.cache.as_ref() else {
+            return;
+        };
         let (x, y) = text_origin(cx.px, tw + px(look.pad_x, s), l, s);
         cx.painter.text(cx.text, l, x, y, look.fg);
     }
@@ -153,5 +158,9 @@ impl Widget for Switch {
             toggled: Some(self.on),
             ..Access::default()
         }
+    }
+
+    fn form_value(&self) -> Option<crate::dialog::Value> {
+        Some(crate::dialog::Value::Bool(self.on))
     }
 }

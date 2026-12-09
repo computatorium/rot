@@ -43,6 +43,9 @@ impl Extra {
         overrides: &crate::Overrides,
     ) -> Result<Extra, crate::ThemeError> {
         use crate::Mode;
+        if let Some(i) = &overrides.icon_theme {
+            self.icon_theme = i.clone();
+        }
         for mode in [Mode::Dark, Mode::Light] {
             let m = if palette.variant(mode).is_some() {
                 mode

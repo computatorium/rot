@@ -14,7 +14,7 @@ use std::collections::VecDeque;
 
 use rot_text::{Rect, TextSystem};
 
-use crate::dialog::{DialogId, DialogSpec};
+use crate::dialog::{DialogId, DialogResult, DialogSpec};
 use crate::geom::{Bounds, PxRect};
 use crate::paint::Painter;
 use crate::popup::{PopupResult, PopupSpec};
@@ -217,7 +217,22 @@ pub enum Input {
     Popup(PopupResult),
 }
 
-/// What a widget tells the application.
+/// A logical point in window coordinates.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Point {
+    pub x: f32,
+    pub y: f32,
+}
+
+impl Point {
+    pub fn new(x: f32, y: f32) -> Point {
+        Point { x, y }
+    }
+}
+
+/// What a widget tells the application. Widget events are
+/// `(WidgetId, payload)`; table and tree events carry row keys
+/// ([`crate::TableModel::key`]), never row indices.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     Clicked(WidgetId),
@@ -226,15 +241,18 @@ pub enum Event {
     Changed(WidgetId),
     /// Enter in a text field.
     Submitted(WidgetId),
+    /// The widget lost keyboard focus (fields that apply on focus-out).
+    FocusLost(WidgetId),
+    /// List, combo box, radio group: the selected index changed.
     SelectionChanged(WidgetId, usize),
-    /// Row activated (Enter, double click, or click when configured).
+    /// List row activated (Enter, double click, or click when configured).
     Activated(WidgetId, usize),
     /// A paste was refused (for example more than 64 MiB): say so, do not
     /// insert anything.
-    PasteFailed {
-        target: WidgetId,
-        message: String,
-    },
+    PasteFailed(WidgetId, String),
+    /// Clipboard data asked for with [`crate::Ui::paste_as`] (or a widget's
+    /// paste it did not take): the chosen MIME type and the bytes.
+    Pasted(WidgetId, String, Vec<u8>),
     /// Escape not consumed by a widget.
     Cancel,
     /// A key press no widget or the focus chain consumed.
@@ -243,26 +261,31 @@ pub enum Event {
     CloseRequested,
     /// A menu item or shortcut triggered this command id.
     Command(String),
-    /// A dialog closed: the id of the button that ended it (`Esc` and the
-    /// close button count as the Cancel button), `None` if it has none.
-    DialogClosed(DialogId, Option<u32>),
+    /// A dialog closed: the button that ended it and the values of its
+    /// fields (see [`crate::DialogResult`]). Tagged dialogs: take the tag
+    /// with [`crate::Ui::take_dialog_tag`].
+    DialogClosed(DialogId, DialogResult),
     /// An event of a widget inside an app-built dialog body.
     Dialog(DialogId, Box<Event>),
+    /// Table: the cursor row changed (its key; `None` when empty); the
+    /// selected set is `Table::selection`.
+    RowSelected(WidgetId, Option<u64>),
+    /// Table: Enter or double click (single click when configured) on the
+    /// row with this key.
+    RowActivated(WidgetId, u64),
     /// Table: the user asked to sort by this column (model index) in this
     /// direction; the app supplies the sorted data.
     SortRequested(WidgetId, usize, crate::widgets::SortDir),
     /// Table: context menu wanted (right click or the Menu key) for the
     /// row with this key (`None` on empty space), at this window position.
-    RowContext {
-        table: WidgetId,
-        key: Option<u64>,
-        x: f32,
-        y: f32,
-    },
+    RowContext(WidgetId, Option<u64>, Point),
     /// Table: context menu wanted on the column header (column visibility).
-    HeaderContext(WidgetId, f32, f32),
+    HeaderContext(WidgetId, Point),
     /// Table: column widths or visibility changed by the user.
     ColumnsChanged(WidgetId),
+    /// Table: an inline edit (rename) of the cell `(key, column)` was
+    /// committed with this text.
+    CellEdited(WidgetId, u64, usize, String),
     /// Tree: the node with this key was expanded but its children are not
     /// loaded; the app supplies them (`TreeData::set_children`).
     TreeExpandRequested(WidgetId, u64),
@@ -357,6 +380,22 @@ pub enum Role {
     Tooltip,
     Dialog,
     Table,
+    /// Tabs or a sidebar of pages (items = the titles).
+    TabList,
+    Image,
+    /// Determinate or indeterminate progress (value = percent text).
+    ProgressIndicator,
+    /// A level in a known range (level meters).
+    Meter,
+    /// A picture of data (sparklines, charts); value = a text summary.
+    Figure,
+    /// Status bar.
+    Status,
+    /// Toolbar; its `items` are its buttons.
+    Toolbar,
+    SearchInput,
+    /// Breadcrumbs; its `items` are the segment buttons.
+    Navigation,
 }
 
 /// A widget's self-description for assistive technology.
@@ -367,8 +406,9 @@ pub struct Access {
     pub value: Option<String>,
     pub toggled: Option<bool>,
     pub disabled: bool,
-    /// Accessible children that are not widgets (list rows): label,
-    /// selected, bounds (logical, window coordinates).
+    /// Accessible children that are not widgets (list rows; toolbar and
+    /// breadcrumb buttons): label, selected (checked for buttons), bounds
+    /// (logical, window coordinates).
     pub items: Vec<(String, bool, Bounds)>,
     /// Tables and trees: counts, header and the visible rows.
     pub table: Option<Box<TableAccess>>,
@@ -489,6 +529,57 @@ impl Cx<'_> {
     pub fn request_focus(&mut self) {
         self.focus_me = true;
     }
+
+    /// The editing command `k` means in a text widget: the chords of the
+    /// standard commands (`copy`, `cut`, `paste`, `select_all`, `undo`,
+    /// `redo`) as the app bound them from its `[keys]`, the Rot defaults
+    /// for those it did not bind. The classic aliases (Shift+Insert,
+    /// Ctrl+Insert, Shift+Delete) always work too.
+    pub fn edit_command(&self, k: &KeyPress) -> Option<EditCmd> {
+        use crate::standard::STANDARD_KEYS;
+        const CMDS: [(&str, EditCmd); 6] = [
+            ("copy", EditCmd::Copy),
+            ("cut", EditCmd::Cut),
+            ("paste", EditCmd::Paste),
+            ("select_all", EditCmd::SelectAll),
+            ("undo", EditCmd::Undo),
+            ("redo", EditCmd::Redo),
+        ];
+        for (name, cmd) in CMDS {
+            let hit = if self.shortcuts.is_bound(name) {
+                self.shortcuts.triggers(name, k)
+            } else {
+                STANDARD_KEYS
+                    .iter()
+                    .filter(|d| d.name == name)
+                    .flat_map(|d| d.chord.split('|'))
+                    .filter_map(|c| crate::shortcut::Chord::parse(c).ok())
+                    .any(|c| c.matches(k))
+            };
+            if hit {
+                return Some(cmd);
+            }
+        }
+        let m = k.mods;
+        match k.key {
+            Key::Insert if m.shift && !m.ctrl && !m.alt => Some(EditCmd::Paste),
+            Key::Insert if m.ctrl && !m.shift && !m.alt => Some(EditCmd::Copy),
+            Key::Delete if m.shift && !m.ctrl && !m.alt => Some(EditCmd::Cut),
+            _ => None,
+        }
+    }
+}
+
+/// Editing commands text widgets take from the keyboard
+/// ([`Cx::edit_command`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditCmd {
+    Copy,
+    Cut,
+    Paste,
+    SelectAll,
+    Undo,
+    Redo,
 }
 
 /// Context for painting one widget.
@@ -505,6 +596,9 @@ pub struct PaintCx<'a, 'p> {
     pub pressed: bool,
     /// The window has keyboard focus (focus rings only show then).
     pub window_focused: bool,
+    /// Disabled ([`crate::Ui::set_disabled`]): [`PaintCx::look`] already
+    /// returns muted text and no hover/pressed backgrounds.
+    pub disabled: bool,
     pub(crate) look: Option<&'a LookOverride>,
 }
 
@@ -514,7 +608,19 @@ impl PaintCx<'_, '_> {
         if let Some(o) = self.look {
             o.apply(&mut l);
         }
+        if self.disabled {
+            l.fg = l.muted;
+            l.bg_hover = l.bg;
+            l.bg_pressed = l.bg;
+        }
         l
+    }
+    /// The colour of a semantic tone on `look` (muted when disabled).
+    pub fn tone(&self, look: &Look, tone: crate::theme::Tone) -> rot_theme::Rgba {
+        if self.disabled {
+            return look.muted;
+        }
+        self.theme.tone(look, tone)
     }
     /// Logical length as whole physical pixels (≥ 1).
     pub fn line(&self, logical: f32) -> i32 {
@@ -541,9 +647,35 @@ pub trait Widget: Any {
     }
 
     /// Offered every key press before the focused widget (menu bar F10 and
-    /// Alt+letter). Return true to consume it.
+    /// Alt+letter) when [`Widget::wants_global_keys`]. Return true to
+    /// consume it.
     fn global_key(&mut self, _cx: &mut Cx<'_>, _k: &KeyPress) -> bool {
         false
+    }
+
+    /// Containers whose children are a stack of pages (tabs, sidebar
+    /// stacks): the index of the one child laid out and shown; the others
+    /// keep their state but take no space.
+    fn stack_page(&self) -> Option<usize> {
+        None
+    }
+
+    /// Space (left, top, right, bottom; logical px) the widget keeps for its
+    /// own drawing around its children (a tab strip, a sidebar). Read after
+    /// `measure`.
+    fn inset(&self) -> [f32; 4] {
+        [0.0; 4]
+    }
+
+    /// Register for [`Widget::global_key`] (asked once, when added).
+    fn wants_global_keys(&self) -> bool {
+        false
+    }
+
+    /// The value a form reports for this widget when it is named
+    /// ([`crate::Ui::set_name`]; dialog results).
+    fn form_value(&self) -> Option<crate::dialog::Value> {
+        None
     }
 
     /// Takes part in the Tab focus chain.
@@ -567,6 +699,13 @@ pub trait Widget: Any {
 
     fn access(&self) -> Access {
         Access::default()
+    }
+
+    /// The tooltip of the part under the pointer (toolbar buttons) and
+    /// that part's bounds (logical, window coordinates); used when the node
+    /// has no [`crate::Ui::set_tooltip`] text.
+    fn tooltip(&self) -> Option<(String, Bounds)> {
+        None
     }
 
     /// Text widgets: state for the input method.

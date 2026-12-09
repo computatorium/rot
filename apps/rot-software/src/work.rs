@@ -29,11 +29,12 @@ pub enum Msg {
     Terminal(String, Result<(), String>),
 }
 
+/// Run `f` on a named worker thread; a panic reaches the app as
+/// `JobFailed` (the status bar says so) instead of a silent hang.
 fn go(w: &Waker, f: impl FnOnce() -> Msg + Send + 'static) {
-    let w = w.clone();
-    std::thread::spawn(move || {
-        w.send(f());
-    });
+    if let Err(e) = w.spawn_job("software-job", f) {
+        eprintln!("rot-software: cannot start a worker thread: {e}");
+    }
 }
 
 fn text<T>(r: anyhow::Result<T>) -> Result<T, String> {
@@ -139,7 +140,7 @@ pub fn run_transaction(w: &Waker, t: Transaction) {
     });
 }
 
-/// A command in its own terminal window (`foot -e paru -S ...`).
+/// A command in its own terminal window (`<terminal> -e paru -S ...`).
 pub fn terminal(w: &Waker, what: String, argv: Vec<String>) {
     go(w, move || {
         let r = (|| -> Result<(), String> {
@@ -158,13 +159,12 @@ pub fn terminal(w: &Waker, what: String, argv: Vec<String>) {
     });
 }
 
-/// Open a news link in the default browser.
+/// Open a news link in the default browser (detached: the browser
+/// outlives this window and is not waited for).
 pub fn open_url(link: String) {
-    std::thread::spawn(move || {
-        if link.starts_with("https://")
-            && let Ok(c) = Cmd::tool("xdg-open")
-        {
-            let _ = c.arg(&link).capture(&CancelToken::new());
-        }
-    });
+    if link.starts_with("https://")
+        && let Err(e) = rot_sys::process::spawn_detached(&["xdg-open", &link], None)
+    {
+        eprintln!("rot-software: {e:#}");
+    }
 }

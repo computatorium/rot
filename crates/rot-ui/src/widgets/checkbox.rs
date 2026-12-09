@@ -21,11 +21,14 @@ impl Checkbox {
             cache: None,
         }
     }
-    pub fn checked(&self) -> bool {
+    pub fn value(&self) -> bool {
         self.checked
     }
-    pub fn set_checked(&mut self, c: bool) {
+    /// True if it changed.
+    pub fn set_value(&mut self, c: bool) -> bool {
+        let changed = self.checked != c;
         self.checked = c;
+        changed
     }
 
     fn text(&mut self, ts: &mut rot_text::TextSystem, theme: &crate::Theme, scale: f32) {
@@ -80,7 +83,9 @@ impl Widget for Checkbox {
             }
         }
         self.text(cx.text, cx.theme, cx.scale);
-        let l = self.cache.as_ref().expect("laid out");
+        let Some(l) = self.cache.as_ref() else {
+            return;
+        };
         let pad = bs + crate::geom::px(look.pad_x, cx.scale);
         let (x, y) = text_origin(cx.px, pad, l, cx.scale);
         // The focus ring is drawn around the box (control_frame), the
@@ -131,5 +136,9 @@ impl Widget for Checkbox {
             toggled: Some(self.checked),
             ..Access::default()
         }
+    }
+
+    fn form_value(&self) -> Option<crate::dialog::Value> {
+        Some(crate::dialog::Value::Bool(self.checked))
     }
 }

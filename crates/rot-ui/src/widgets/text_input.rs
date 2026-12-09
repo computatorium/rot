@@ -3,8 +3,8 @@ use rot_text::{Motion, Rect, TextLayout, next_grapheme};
 use crate::edit::{Step, TextEdit};
 use crate::geom::{PxRect, snap};
 use crate::widget::{
-    Access, BUTTON_LEFT, BUTTON_MIDDLE, CursorShape, Cx, Event, ImeState, Input, Key, KeyPress,
-    PaintCx, Request, Role, Widget,
+    Access, BUTTON_LEFT, BUTTON_MIDDLE, CursorShape, Cx, EditCmd, Event, ImeState, Input, Key,
+    KeyPress, PaintCx, Request, Role, Widget,
 };
 
 /// What a masked field shows for each grapheme; the font stack falls back
@@ -30,6 +30,9 @@ pub struct TextInput {
     /// Text origin from the last paint (logical, window coordinates).
     origin: (f32, f32),
     caret_rect: Rect,
+    /// Logical px at the right kept free of text (a search field's clear
+    /// button).
+    pub(crate) reserve_right: f32,
 }
 
 impl TextInput {
@@ -45,6 +48,7 @@ impl TextInput {
             ph_layout: None,
             origin: (0.0, 0.0),
             caret_rect: Rect::default(),
+            reserve_right: 0.0,
         }
     }
 
@@ -52,6 +56,7 @@ impl TextInput {
     pub fn password() -> TextInput {
         TextInput {
             masked: true,
+            edit: TextEdit::default().secret(),
             ..TextInput::new()
         }
     }
@@ -65,17 +70,30 @@ impl TextInput {
         self
     }
 
-    pub fn with_text(mut self, t: impl Into<String>) -> TextInput {
+    pub fn with_value(mut self, t: impl Into<String>) -> TextInput {
         self.edit.set_text(t);
         self
     }
 
-    pub fn text(&self) -> &str {
+    pub fn value(&self) -> &str {
         self.edit.text()
     }
 
-    pub fn set_text(&mut self, t: impl Into<String>) {
+    /// Replace the text (caret at the end); true if it changed. Typing
+    /// in progress is not disturbed by an equal value.
+    pub fn set_value(&mut self, t: impl Into<String>) -> bool {
+        let t = t.into();
+        if t == self.edit.text() {
+            return false;
+        }
         self.edit.set_text(t);
+        self.layout = None;
+        true
+    }
+
+    /// Select this byte range of the text.
+    pub fn select(&mut self, r: std::ops::Range<usize>) {
+        self.edit.select(r);
         self.layout = None;
     }
 
@@ -169,14 +187,62 @@ impl TextInput {
         cx.repaint();
     }
 
-    fn insert(&mut self, cx: &mut Cx<'_>, s: &str) {
+    /// Insert typed (`typed`) or pasted text.
+    fn insert(&mut self, cx: &mut Cx<'_>, s: &str, typed: bool) {
         // Single line: line breaks and tabs become spaces.
         let clean: String = s
             .chars()
             .map(|c| if c.is_control() { ' ' } else { c })
             .collect();
-        if self.edit.insert(&clean) {
+        let done = if typed {
+            self.edit.insert(&clean)
+        } else {
+            self.edit.paste(&clean)
+        };
+        if done {
             self.changed(cx);
+        }
+    }
+
+    /// Clipboard, select-all and undo commands. A masked field never puts
+    /// its text on the clipboard.
+    fn command(&mut self, cx: &mut Cx<'_>, c: EditCmd) {
+        match c {
+            EditCmd::Copy | EditCmd::Cut if self.masked => {}
+            EditCmd::Copy => {
+                if self.edit.has_selection() {
+                    cx.request(Request::SetClipboard(
+                        self.edit.selected_text().to_string().into(),
+                    ));
+                }
+            }
+            EditCmd::Cut => {
+                if self.edit.has_selection() {
+                    cx.request(Request::SetClipboard(
+                        self.edit.selected_text().to_string().into(),
+                    ));
+                    self.edit.cut();
+                    self.changed(cx);
+                }
+            }
+            EditCmd::Paste => cx.request(Request::Paste {
+                target: cx.id,
+                primary: false,
+            }),
+            EditCmd::SelectAll => {
+                self.edit.select_all();
+                self.moved(cx);
+            }
+            EditCmd::Undo => {
+                if self.edit.undo() {
+                    self.changed(cx);
+                }
+            }
+            EditCmd::Redo => {
+                if self.edit.redo() {
+                    self.changed(cx);
+                }
+            }
         }
     }
 
@@ -189,10 +255,11 @@ impl TextInput {
         }
     }
 
-    // ROT-GAP(ui-shortcuts): editing shortcuts (Ctrl+A/C/X/V, Shift/Ctrl+
-    // Insert, Shift+Delete) are fixed here, not looked up in the window's
-    // shortcut registry, so they cannot be rebound.
     fn key(&mut self, cx: &mut Cx<'_>, k: &KeyPress) -> bool {
+        if let Some(c) = cx.edit_command(k) {
+            self.command(cx, c);
+            return true;
+        }
         let m = k.mods;
         let ext = m.shift;
         let rtl = self.layout.as_ref().is_some_and(TextLayout::is_rtl);
@@ -245,64 +312,12 @@ impl TextInput {
                     self.changed(cx);
                 }
             }
-            // A masked field never puts its text on the clipboard.
-            Key::Delete if m.shift && !m.ctrl && self.masked => {}
-            Key::Char('c' | 'x') if m.ctrl && !m.alt && self.masked => {}
-            Key::Insert if m.ctrl && !m.shift && self.masked => {}
-            Key::Delete if m.shift && !m.ctrl => {
-                if self.edit.has_selection() {
-                    cx.request(Request::SetClipboard(
-                        self.edit.selected_text().to_string().into(),
-                    ));
-                    self.edit.backspace(false);
-                    self.changed(cx);
-                }
-            }
-            Key::Delete => {
+            Key::Delete if !m.shift => {
                 if self.edit.delete(m.ctrl) {
                     self.changed(cx);
                 }
             }
             Key::Enter => cx.emit(Event::Submitted(cx.id)),
-            Key::Char('a') if m.ctrl && !m.alt => {
-                self.edit.select_all();
-                self.moved(cx);
-            }
-            Key::Char('c') if m.ctrl && !m.alt => {
-                if self.edit.has_selection() {
-                    cx.request(Request::SetClipboard(
-                        self.edit.selected_text().to_string().into(),
-                    ));
-                }
-            }
-            Key::Char('x') if m.ctrl && !m.alt => {
-                if self.edit.has_selection() {
-                    cx.request(Request::SetClipboard(
-                        self.edit.selected_text().to_string().into(),
-                    ));
-                    self.edit.backspace(false);
-                    self.changed(cx);
-                }
-            }
-            Key::Char('v') if m.ctrl && !m.alt => {
-                cx.request(Request::Paste {
-                    target: cx.id,
-                    primary: false,
-                });
-            }
-            Key::Insert if m.shift && !m.ctrl => {
-                cx.request(Request::Paste {
-                    target: cx.id,
-                    primary: false,
-                });
-            }
-            Key::Insert if m.ctrl && !m.shift => {
-                if self.edit.has_selection() {
-                    cx.request(Request::SetClipboard(
-                        self.edit.selected_text().to_string().into(),
-                    ));
-                }
-            }
             _ => {
                 if m.ctrl || m.alt || m.logo {
                     return false;
@@ -310,7 +325,7 @@ impl TextInput {
                 match &k.text {
                     Some(t) if !t.is_empty() && !t.chars().any(char::is_control) => {
                         let t = t.clone();
-                        self.insert(cx, &t);
+                        self.insert(cx, &t, true);
                     }
                     _ => return false,
                 }
@@ -341,8 +356,10 @@ impl Widget for TextInput {
         self.ensure_layout(cx.text, cx.theme, &look, cx.scale);
         let s = cx.scale;
         let pad = look.pad_x;
-        let inner_w = (cx.bounds.w() - 2.0 * pad).max(0.0);
-        let l = self.layout.as_ref().expect("laid out");
+        let inner_w = (cx.bounds.w() - 2.0 * pad - self.reserve_right).max(0.0);
+        let Some(l) = self.layout.as_ref() else {
+            return;
+        };
         // Keep the caret visible.
         let disp_caret = self.edit.caret()
             + self
@@ -365,11 +382,14 @@ impl Widget for TextInput {
         self.origin = (ox, oy);
         let (pxo, pyo) = ((ox * s).round(), (oy * s).round());
         let clip = cx.painter.clip();
-        let text_clip = clip.intersect(&inner_px);
+        let mut text_px = inner_px;
+        text_px.x1 -= crate::geom::px(self.reserve_right, s);
+        let text_clip = clip.intersect(&text_px);
         cx.painter.set_clip(text_clip);
         if self.edit.text().is_empty() && self.preedit.is_none() {
-            let ph = self.ph_layout.as_ref().expect("laid out");
-            cx.painter.text(cx.text, ph, pxo, pyo, look.muted);
+            if let Some(ph) = self.ph_layout.as_ref() {
+                cx.painter.text(cx.text, ph, pxo, pyo, look.muted);
+            }
         } else {
             cx.painter.text(cx.text, l, pxo, pyo, look.fg);
             // Selection: monochrome inversion — fill, then the same text in
@@ -481,13 +501,13 @@ impl Widget for TextInput {
             }
             Input::Paste(t) => {
                 let t = t.clone();
-                self.insert(cx, &t);
+                self.insert(cx, &t, false);
                 true
             }
             Input::Commit(t) => {
                 self.preedit = None;
                 let t = t.clone();
-                self.insert(cx, &t);
+                self.insert(cx, &t, false);
                 true
             }
             Input::Preedit { .. } if self.masked => true,
@@ -560,5 +580,9 @@ impl Widget for TextInput {
             anchor: self.edit.anchor(),
             caret_rect: self.caret_rect,
         })
+    }
+
+    fn form_value(&self) -> Option<crate::dialog::Value> {
+        Some(crate::dialog::Value::Text(self.edit.text().to_string()))
     }
 }

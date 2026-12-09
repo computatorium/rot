@@ -4,7 +4,10 @@
 //! (crate::App::start). Worker threads (and the app itself) call
 //! [`Waker::send`]; the loop wakes, calls [`App::message`](crate::App::message)
 //! on the UI thread and repaints. [`Waker::send_after`] delivers after a
-//! delay with a calloop timer (debouncing, timeouts).
+//! delay with a calloop timer (debouncing, timeouts);
+//! [`Waker::send_latest`] coalesces bursts (only the newest message per
+//! key is delivered); [`Waker::spawn_job`] runs a closure on a named
+//! thread and delivers its result, or a [`JobFailed`] if it panicked.
 //!
 //! Messages are `Box<dyn Any + Send>`; the app downcasts to its own type:
 //!
@@ -35,6 +38,8 @@
 //! ```
 
 use std::any::Any;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use sctk::reexports::calloop::LoopHandle;
@@ -48,12 +53,32 @@ pub type Message = Box<dyn Any + Send>;
 enum Envelope {
     Now(Message),
     After(Duration, Message),
+    /// The newest message stored under this key is waiting.
+    Latest(&'static str),
 }
+
+/// Delivered instead of a job's result when the job panicked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JobFailed {
+    /// The job's (thread's) name.
+    pub job: String,
+    /// The panic message.
+    pub message: String,
+}
+
+impl std::fmt::Display for JobFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} failed unexpectedly: {}", self.job, self.message)
+    }
+}
+
+type Latest = Arc<Mutex<HashMap<&'static str, Message>>>;
 
 /// A handle to the run loop that any thread may use. Cheap to clone.
 #[derive(Clone)]
 pub struct Waker {
     tx: Sender<Envelope>,
+    latest: Latest,
 }
 
 impl Waker {
@@ -68,6 +93,49 @@ impl Waker {
     pub fn send_after<T: Any + Send>(&self, delay: Duration, msg: T) -> bool {
         self.tx.send(Envelope::After(delay, Box::new(msg))).is_ok()
     }
+
+    /// Deliver `msg`, replacing a message sent under the same `key` that
+    /// the loop has not delivered yet: a fast producer (samples, progress)
+    /// never queues more than one message per key.
+    pub fn send_latest<T: Any + Send>(&self, key: &'static str, msg: T) -> bool {
+        let fresh = match self.latest.lock() {
+            Ok(mut m) => m.insert(key, Box::new(msg)).is_none(),
+            Err(_) => return false,
+        };
+        // Only the first message of a burst needs a wakeup.
+        !fresh || self.tx.send(Envelope::Latest(key)).is_ok()
+    }
+
+    /// Run `job` on a new thread named `name` and deliver its result as a
+    /// message; if it panics, a [`JobFailed`] is delivered instead (the
+    /// app shows it, nothing hangs waiting for an answer).
+    pub fn spawn_job<T, F>(&self, name: &str, job: F) -> std::io::Result<()>
+    where
+        T: Any + Send,
+        F: FnOnce() -> T + Send + 'static,
+    {
+        let w = self.clone();
+        let label = name.to_string();
+        std::thread::Builder::new()
+            .name(name.chars().take(15).collect())
+            .spawn(move || {
+                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(job)) {
+                    Ok(v) => w.send(v),
+                    Err(p) => {
+                        let message = p
+                            .downcast_ref::<&str>()
+                            .map(|s| s.to_string())
+                            .or_else(|| p.downcast_ref::<String>().cloned())
+                            .unwrap_or_else(|| "panic".into());
+                        w.send(JobFailed {
+                            job: label,
+                            message,
+                        })
+                    }
+                };
+            })
+            .map(|_| ())
+    }
 }
 
 /// Register the waker's channel on `handle`; `deliver` runs on the loop
@@ -78,11 +146,19 @@ pub(crate) fn attach<D: 'static>(
 ) -> Result<Waker, String> {
     let (tx, rx) = channel::channel::<Envelope>();
     let h = handle.clone();
+    let latest: Latest = Arc::default();
+    let store = latest.clone();
     handle
         .insert_source(rx, move |ev, _, d| {
             let channel::Event::Msg(env) = ev else { return };
             match env {
                 Envelope::Now(m) => deliver(d, m),
+                Envelope::Latest(key) => {
+                    let m = store.lock().ok().and_then(|mut s| s.remove(key));
+                    if let Some(m) = m {
+                        deliver(d, m);
+                    }
+                }
                 Envelope::After(delay, m) => {
                     let deliver = deliver.clone();
                     let mut m = Some(m);
@@ -99,7 +175,7 @@ pub(crate) fn attach<D: 'static>(
             }
         })
         .map_err(|e| format!("waker channel: {e}"))?;
-    Ok(Waker { tx })
+    Ok(Waker { tx, latest })
 }
 
 #[cfg(test)]
@@ -129,5 +205,37 @@ mod tests {
             l.dispatch(Duration::from_millis(20), &mut got).unwrap();
         }
         assert_eq!(got, vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn latest_coalesces_and_jobs_report_panics() {
+        let mut l: EventLoop<'static, Vec<String>> = EventLoop::try_new().unwrap();
+        let w = attach(&l.handle(), |got: &mut Vec<String>, m| {
+            let s = match m.downcast::<i32>() {
+                Ok(n) => n.to_string(),
+                Err(m) => match m.downcast::<JobFailed>() {
+                    Ok(f) => format!("failed {} {}", f.job, f.message),
+                    Err(_) => "?".into(),
+                },
+            };
+            got.push(s);
+        })
+        .unwrap();
+        for i in 0..5 {
+            w.send_latest("n", i);
+        }
+        let mut got = Vec::new();
+        l.dispatch(Duration::from_millis(50), &mut got).unwrap();
+        assert_eq!(got, vec!["4"]);
+        got.clear();
+        w.spawn_job("ok-job", || 7_i32).unwrap();
+        w.spawn_job("bad-job", || -> i32 { panic!("boom") })
+            .unwrap();
+        let end = Instant::now() + Duration::from_secs(5);
+        while got.len() < 2 && Instant::now() < end {
+            l.dispatch(Duration::from_millis(20), &mut got).unwrap();
+        }
+        got.sort();
+        assert_eq!(got, vec!["7", "failed bad-job boom"]);
     }
 }

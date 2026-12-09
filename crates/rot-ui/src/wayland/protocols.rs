@@ -1,0 +1,87 @@
+//! Protocol objects dispatched here: fractional scale and viewporter.
+
+use sctk::dispatch2::Dispatch2;
+use sctk::reexports::client::{Connection, Proxy, QueueHandle};
+use sctk::reexports::protocols::wp::fractional_scale::v1::client::{
+    wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
+    wp_fractional_scale_v1::{self, WpFractionalScaleV1},
+};
+use sctk::reexports::protocols::wp::viewporter::client::{
+    wp_viewport::WpViewport, wp_viewporter::WpViewporter,
+};
+use smithay_client_toolkit as sctk;
+
+use super::State;
+use super::win::WinId;
+
+/// User data for protocol objects this module dispatches itself.
+pub(crate) struct Proto;
+
+/// User data of a surface's fractional-scale object: which window.
+pub(crate) struct ScaleData(pub(super) WinId);
+
+// ── protocols dispatched here ───────────────────────────────────────────
+
+impl Dispatch2<WpFractionalScaleManagerV1, State> for Proto {
+    fn event(
+        &self,
+        _: &mut State,
+        _: &WpFractionalScaleManagerV1,
+        _: <WpFractionalScaleManagerV1 as Proxy>::Event,
+        _: &Connection,
+        _: &QueueHandle<State>,
+    ) {
+    }
+}
+
+impl Dispatch2<WpFractionalScaleV1, State> for ScaleData {
+    fn event(
+        &self,
+        st: &mut State,
+        _: &WpFractionalScaleV1,
+        e: wp_fractional_scale_v1::Event,
+        _: &Connection,
+        qh: &QueueHandle<State>,
+    ) {
+        let wp_fractional_scale_v1::Event::PreferredScale { scale } = e else {
+            return;
+        };
+        let Some(i) = st.idx(self.0) else { return };
+        let s = scale as f32 / 120.0;
+        let w = &mut st.wins[i];
+        if w.frac_scale != Some(s) {
+            if w.int_scale != 1 {
+                w.surf.wl().set_buffer_scale(1);
+                w.int_scale = 1;
+            }
+            w.frac_scale = Some(s);
+            w.apply_size();
+            st.draw_win(i, qh);
+            st.scale_notify(i);
+        }
+    }
+}
+
+impl Dispatch2<WpViewporter, State> for Proto {
+    fn event(
+        &self,
+        _: &mut State,
+        _: &WpViewporter,
+        _: <WpViewporter as Proxy>::Event,
+        _: &Connection,
+        _: &QueueHandle<State>,
+    ) {
+    }
+}
+
+impl Dispatch2<WpViewport, State> for Proto {
+    fn event(
+        &self,
+        _: &mut State,
+        _: &WpViewport,
+        _: <WpViewport as Proxy>::Event,
+        _: &Connection,
+        _: &QueueHandle<State>,
+    ) {
+    }
+}

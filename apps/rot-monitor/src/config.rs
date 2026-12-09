@@ -1,6 +1,7 @@
 //! `monitor.toml` (see `data/monitor.toml` for the documented defaults).
 
 use anyhow::{Result, bail};
+use rot_ui::{KeyDef, KeyMap};
 use serde::Deserialize;
 
 pub const COMPONENT: rot_core::config::Component<'static> = rot_core::config::Component {
@@ -16,7 +17,8 @@ pub struct Config {
     pub monitor: Monitor,
     pub processes: Processes,
     pub logs: Logs,
-    pub keys: Keys,
+    /// Command → chord; the standard commands plus [`KEYS`].
+    pub keys: KeyMap,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -67,33 +69,16 @@ impl Default for Logs {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields, default)]
-pub struct Keys {
-    pub quit: String,
-    pub find: String,
-    pub refresh: String,
-    pub copy: String,
-    pub processes: String,
-    pub resources: String,
-    pub services: String,
-    pub logs: String,
-}
+/// Monitor's own commands next to the standard ones (`rot_ui::STANDARD_KEYS`).
+pub const KEYS: &[KeyDef] = &[
+    KeyDef::global("tab.processes", "Ctrl+1"),
+    KeyDef::global("tab.resources", "Ctrl+2"),
+    KeyDef::global("tab.services", "Ctrl+3"),
+    KeyDef::global("tab.logs", "Ctrl+4"),
+];
 
-impl Default for Keys {
-    fn default() -> Self {
-        Keys {
-            quit: "Ctrl+Q".into(),
-            find: "Ctrl+F".into(),
-            refresh: "F5".into(),
-            copy: "Ctrl+C".into(),
-            processes: "Ctrl+1".into(),
-            resources: "Ctrl+2".into(),
-            services: "Ctrl+3".into(),
-            logs: "Ctrl+4".into(),
-        }
-    }
-}
+/// The file name the configuration watch reports.
+pub const FILE: &str = "monitor.toml";
 
 pub const TABS: [&str; 4] = ["processes", "resources", "services", "logs"];
 
@@ -144,6 +129,7 @@ mod tests {
         .unwrap();
         assert_eq!(c, Config::default());
         c.validate().unwrap();
+        assert!(c.keys.bindings(KEYS).1.is_empty());
     }
 
     #[test]

@@ -11,8 +11,6 @@ use std::ops::Range;
 
 use rot_text::{next_grapheme, next_word, prev_grapheme, prev_word};
 
-// ROT-GAP(ui-rich-text): no undo/redo history yet (needed by the
-// multi-line editor and expected in single-line fields too).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TextEdit {
     text: String,
@@ -22,6 +20,156 @@ pub struct TextEdit {
     anchor: usize,
     /// Maximum length in bytes (`None` = unlimited).
     pub max_len: Option<usize>,
+    history: History,
+    /// Secrets keep no history (nothing to undo into memory).
+    secret: bool,
+}
+
+/// What kind of change an edit is, for grouping undo steps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditKind {
+    /// Typed text: consecutive typing within a word is one undo step.
+    Typing,
+    /// Deleting single characters backwards/forwards: grouped like typing.
+    Erase,
+    /// Paste, cut, drop, IME commit, replace: always its own step.
+    Other,
+}
+
+/// One reversible change: at byte `at`, `removed` was replaced by
+/// `inserted`; caret/anchor before and after.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Change {
+    at: usize,
+    removed: String,
+    inserted: String,
+    sel_before: (usize, usize),
+    sel_after: (usize, usize),
+    kind: EditKind,
+}
+
+/// Undo/redo history of a text: bounded, grouping typing into words.
+/// Shared by [`TextEdit`] and the multi-line editor.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct History {
+    undo: Vec<Vec<Change>>,
+    redo: Vec<Vec<Change>>,
+    /// Bytes held by all steps (bounded by [`History::MAX_BYTES`]).
+    bytes: usize,
+    /// The next change starts a new step.
+    sealed: bool,
+}
+
+impl History {
+    const MAX_STEPS: usize = 1000;
+    const MAX_BYTES: usize = 16 << 20;
+
+    fn record(&mut self, c: Change) {
+        self.redo.clear();
+        let size = c.removed.len() + c.inserted.len();
+        let joins = !self.sealed
+            && c.kind != EditKind::Other
+            && self.undo.last().and_then(|g| g.last()).is_some_and(|p| {
+                p.kind == c.kind
+                    && match c.kind {
+                        // Typing continues where the last insert ended and
+                        // a word ends at whitespace.
+                        EditKind::Typing => {
+                            p.at + p.inserted.len() == c.at
+                                && !(p.inserted.ends_with(char::is_whitespace)
+                                    && !c.inserted.starts_with(char::is_whitespace))
+                        }
+                        // Backspace ends where it began; Delete stays put.
+                        EditKind::Erase => c.at + c.removed.len() == p.at || c.at == p.at,
+                        EditKind::Other => false,
+                    }
+            });
+        if joins && let Some(g) = self.undo.last_mut() {
+            g.push(c);
+        } else {
+            self.undo.push(vec![c]);
+        }
+        self.sealed = false;
+        self.bytes += size;
+        while self.undo.len() > Self::MAX_STEPS || self.bytes > Self::MAX_BYTES {
+            if self.undo.is_empty() {
+                break;
+            }
+            let g = self.undo.remove(0);
+            self.bytes -= g
+                .iter()
+                .map(|c| c.removed.len() + c.inserted.len())
+                .sum::<usize>();
+        }
+    }
+
+    /// End the current step (caret moved, focus changed): the next change
+    /// starts a new one.
+    pub fn seal(&mut self) {
+        self.sealed = true;
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
+    pub fn clear(&mut self) {
+        *self = History::default();
+    }
+}
+
+/// A text buffer the history can replay on.
+trait Replace {
+    fn replace(&mut self, r: Range<usize>, s: &str);
+    fn set_selection(&mut self, caret: usize, anchor: usize);
+}
+
+impl History {
+    fn undo_on(&mut self, t: &mut impl Replace) -> bool {
+        let Some(g) = self.undo.pop() else {
+            return false;
+        };
+        for c in g.iter().rev() {
+            t.replace(c.at..c.at + c.inserted.len(), &c.removed);
+            t.set_selection(c.sel_before.0, c.sel_before.1);
+        }
+        self.redo.push(g);
+        self.sealed = true;
+        true
+    }
+
+    fn redo_on(&mut self, t: &mut impl Replace) -> bool {
+        let Some(g) = self.redo.pop() else {
+            return false;
+        };
+        for c in &g {
+            t.replace(c.at..c.at + c.removed.len(), &c.inserted);
+            t.set_selection(c.sel_after.0, c.sel_after.1);
+        }
+        self.undo.push(g);
+        self.sealed = true;
+        true
+    }
+}
+
+struct Raw<'a> {
+    text: &'a mut String,
+    caret: &'a mut usize,
+    anchor: &'a mut usize,
+}
+
+impl Replace for Raw<'_> {
+    fn replace(&mut self, r: Range<usize>, s: &str) {
+        self.text.replace_range(r, s);
+    }
+    fn set_selection(&mut self, caret: usize, anchor: usize) {
+        *self.caret = caret;
+        *self.anchor = anchor;
+    }
 }
 
 /// Overwrite a string's bytes with zeros before it is freed.
@@ -57,6 +205,60 @@ impl TextEdit {
             caret: n,
             anchor: n,
             max_len: None,
+            history: History::default(),
+            secret: false,
+        }
+    }
+
+    /// A secret: no undo history is kept.
+    pub fn secret(mut self) -> TextEdit {
+        self.secret = true;
+        self.history.clear();
+        self
+    }
+
+    /// Undo the last step; false if there is none.
+    pub fn undo(&mut self) -> bool {
+        let mut raw = Raw {
+            text: &mut self.text,
+            caret: &mut self.caret,
+            anchor: &mut self.anchor,
+        };
+        self.history.undo_on(&mut raw)
+    }
+
+    /// Redo the last undone step; false if there is none.
+    pub fn redo(&mut self) -> bool {
+        let mut raw = Raw {
+            text: &mut self.text,
+            caret: &mut self.caret,
+            anchor: &mut self.anchor,
+        };
+        self.history.redo_on(&mut raw)
+    }
+
+    pub fn history(&self) -> &History {
+        &self.history
+    }
+
+    /// Replace `r` by `s` as one recorded change of `kind`; caret after it.
+    fn change(&mut self, r: Range<usize>, s: &str, kind: EditKind) {
+        let before = (self.caret, self.anchor);
+        let removed = self.text[r.clone()].to_string();
+        self.text.replace_range(r.clone(), s);
+        self.caret = r.start + s.len();
+        self.anchor = self.caret;
+        if !self.secret {
+            self.history.record(Change {
+                at: r.start,
+                removed,
+                inserted: s.to_string(),
+                sel_before: before,
+                sel_after: (self.caret, self.anchor),
+                kind,
+            });
+        } else {
+            wipe(removed);
         }
     }
 
@@ -85,12 +287,13 @@ impl TextEdit {
         &self.text[self.selection()]
     }
 
-    /// Replace the whole text; caret at the end. The old text is
-    /// overwritten (it may have been a secret).
+    /// Replace the whole text; caret at the end; the history is cleared.
+    /// The old text is overwritten (it may have been a secret).
     pub fn set_text(&mut self, t: impl Into<String>) {
         wipe(std::mem::replace(&mut self.text, t.into()));
         self.caret = self.text.len();
         self.anchor = self.caret;
+        self.history.clear();
     }
 
     fn fix(&self, i: usize) -> usize {
@@ -103,6 +306,7 @@ impl TextEdit {
 
     /// Put the caret at `i`; keep the anchor when `extend`.
     pub fn set_caret(&mut self, i: usize, extend: bool) {
+        self.history.seal();
         self.caret = self.fix(i);
         if !extend {
             self.anchor = self.caret;
@@ -110,6 +314,7 @@ impl TextEdit {
     }
 
     pub fn select(&mut self, r: Range<usize>) {
+        self.history.seal();
         self.anchor = self.fix(r.start);
         self.caret = self.fix(r.end);
     }
@@ -154,9 +359,19 @@ impl TextEdit {
         self.set_caret(i, extend);
     }
 
-    /// Replace the selection with `s` (insert at the caret). Returns false
-    /// if nothing changed (e.g. length limit).
+    /// Type `s` over the selection (grouped into words for undo). Returns
+    /// false if nothing changed (e.g. length limit).
     pub fn insert(&mut self, s: &str) -> bool {
+        self.insert_as(s, EditKind::Typing)
+    }
+
+    /// Paste (or drop, or IME-commit) `s` over the selection: its own
+    /// undo step.
+    pub fn paste(&mut self, s: &str) -> bool {
+        self.insert_as(s, EditKind::Other)
+    }
+
+    fn insert_as(&mut self, s: &str, kind: EditKind) -> bool {
         let r = self.selection();
         let mut s = s;
         if let Some(max) = self.max_len {
@@ -172,14 +387,19 @@ impl TextEdit {
         if s.is_empty() && r.is_empty() {
             return false;
         }
-        self.text.replace_range(r.clone(), s);
-        self.caret = r.start + s.len();
-        self.anchor = self.caret;
+        // Typing over a selection is a step of its own.
+        let kind = if r.is_empty() { kind } else { EditKind::Other };
+        self.change(r, s, kind);
         true
     }
 
     /// Delete the selection, or the grapheme (word with `word`) before the caret.
     pub fn backspace(&mut self, word: bool) -> bool {
+        let kind = if self.has_selection() || word {
+            EditKind::Other
+        } else {
+            EditKind::Erase
+        };
         if !self.has_selection() {
             let p = if word {
                 prev_word(&self.text, self.caret)
@@ -188,11 +408,16 @@ impl TextEdit {
             };
             self.anchor = p;
         }
-        self.delete_selection()
+        self.delete_selection(kind)
     }
 
     /// Delete the selection, or the grapheme (word with `word`) after the caret.
     pub fn delete(&mut self, word: bool) -> bool {
+        let kind = if self.has_selection() || word {
+            EditKind::Other
+        } else {
+            EditKind::Erase
+        };
         if !self.has_selection() {
             let n = if word {
                 next_word(&self.text, self.caret)
@@ -201,17 +426,20 @@ impl TextEdit {
             };
             self.anchor = n;
         }
-        self.delete_selection()
+        self.delete_selection(kind)
     }
 
-    fn delete_selection(&mut self) -> bool {
+    /// Delete the selection (cut) as its own undo step.
+    pub fn cut(&mut self) -> bool {
+        self.delete_selection(EditKind::Other)
+    }
+
+    fn delete_selection(&mut self, kind: EditKind) -> bool {
         let r = self.selection();
         if r.is_empty() {
             return false;
         }
-        self.text.replace_range(r.clone(), "");
-        self.caret = r.start;
-        self.anchor = r.start;
+        self.change(r, "", kind);
         true
     }
 
@@ -220,8 +448,9 @@ impl TextEdit {
     pub fn delete_surrounding(&mut self, before: usize, after: usize) -> bool {
         let s = self.fix(self.caret.saturating_sub(before));
         let e = self.fix(self.caret + after);
-        self.select(s..e);
-        self.delete_selection()
+        self.anchor = s;
+        self.caret = e;
+        self.delete_selection(EditKind::Other)
     }
 }
 
@@ -289,6 +518,46 @@ mod tests {
         assert_eq!(e.text(), "ab");
         assert!(e.insert("c"));
         assert_eq!(e.text(), "abc");
+    }
+
+    #[test]
+    fn undo_groups_words_and_restores_the_caret() {
+        let mut e = TextEdit::new("");
+        for c in "hello world".chars() {
+            e.insert(&c.to_string());
+        }
+        e.backspace(false);
+        e.backspace(false);
+        assert_eq!(e.text(), "hello wor");
+        assert!(e.undo(), "the two backspaces");
+        assert_eq!(e.text(), "hello world");
+        assert!(e.undo(), "the second word");
+        assert_eq!(e.text(), "hello ");
+        assert_eq!(e.caret(), 6);
+        assert!(e.undo());
+        assert_eq!(e.text(), "");
+        assert!(!e.undo());
+        assert!(e.redo() && e.redo());
+        assert_eq!(e.text(), "hello world");
+        // A paste over a selection is one step; the selection comes back.
+        e.select(0..5);
+        e.paste("bye");
+        assert_eq!(e.text(), "bye world");
+        assert!(e.undo());
+        assert_eq!((e.text(), e.selection()), ("hello world", 0..5));
+        // Moving the caret ends a typing step; new edits drop the redo.
+        e.set_caret(11, false);
+        e.insert("!");
+        e.set_caret(0, false);
+        e.insert(">");
+        assert!(e.undo());
+        assert_eq!(e.text(), "hello world!");
+        e.insert("x");
+        assert!(!e.redo());
+        // Secrets keep nothing.
+        let mut s = TextEdit::new("").secret();
+        s.insert("pw");
+        assert!(!s.undo());
     }
 
     #[test]

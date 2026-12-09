@@ -7,9 +7,7 @@
 
 mod app;
 mod config;
-mod fmt;
 mod journal;
-mod meter;
 mod proc;
 mod procview;
 mod res;
@@ -19,7 +17,7 @@ mod units;
 use anyhow::Result;
 use rot_ui::{Ui, WindowSpec};
 
-const USAGE: &str = "\
+pub const USAGE: &str = "\
 Usage: rot-monitor [TAB]
 
 Processes, resources, systemd services and the journal.
@@ -28,7 +26,7 @@ Processes, resources, systemd services and the journal.
   -h, --help      Show this help.
 
 Keys: Ctrl+1..4 tabs, Ctrl+F filter, Ctrl+C copy, F5 refresh, Ctrl+Q quit
-(rebindable in monitor.toml).";
+(rebindable in monitor.toml [keys]; see /usr/share/rot/monitor.toml).";
 
 fn main() {
     let mut tab = None;
@@ -52,13 +50,15 @@ fn main() {
 }
 
 fn run(tab: Option<String>) -> Result<()> {
-    let mut cfg = config::load()?;
+    // An invalid monitor.toml: start with the defaults and say why in the
+    // status bar.
+    let (mut cfg, problem) = rot_ui::load_config(config::load, None);
     if let Some(t) = tab {
         cfg.monitor.tab = t;
     }
     let tokens = rot_ui::theme::load_tokens_or_builtin();
     let mut ui = Ui::new(&tokens);
-    let app = app::Monitor::build(&mut ui, cfg);
+    let app = app::Monitor::build(&mut ui, cfg, problem);
     rot_ui::check_display()?;
     rot_ui::run(
         WindowSpec::toplevel("Monitor", "org.rot.Monitor", 1000, 640),

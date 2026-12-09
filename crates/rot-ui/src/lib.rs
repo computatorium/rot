@@ -44,11 +44,13 @@ mod clipboard;
 mod dialog;
 mod edit;
 pub mod geom;
+mod image;
 pub mod layout;
 mod paint;
 mod popup;
 mod scrollbar;
 mod shortcut;
+pub mod standard;
 mod surfaces;
 pub mod theme;
 mod ui;
@@ -60,11 +62,12 @@ mod widgets;
 
 pub use clipboard::{ClipData, TEXT_MIMES, pick_mime};
 pub use dialog::{
-    BodyBuilder, ButtonRole, DialogBody, DialogButton, DialogId, DialogOut, DialogSpec,
-    DialogState, MESSAGE_CANCEL, MESSAGE_CONFIRM, MessageDialog,
+    BodyBuilder, ButtonRole, DialogBody, DialogButton, DialogId, DialogOut, DialogResult,
+    DialogSpec, DialogState, MESSAGE_CANCEL, MESSAGE_CONFIRM, MessageDialog, Value,
 };
-pub use edit::{Step, TextEdit, wipe};
+pub use edit::{EditKind, History, Step, TextEdit, wipe};
 pub use geom::{Bounds, PxRect};
+pub use image::{Image, icon, set_icon_resolver};
 pub use layout::{Align, Arrange, Direction, Justify, Layout, Size, Space};
 pub use paint::{Painter, read_pixel};
 pub use popup::{
@@ -77,29 +80,40 @@ pub use scrollbar::{Part as ScrollPart, Thumb as ScrollThumb};
 pub use shortcut::{Chord, Scope, ShortcutError, Shortcuts};
 /// Layer-shell layers.
 pub use smithay_client_toolkit::shell::wlr_layer::Layer;
+pub use standard::{
+    KeyDef, KeyMap, MenuSpec, STANDARD_KEYS, bind_keys, load_config, standard_menu_bar,
+};
 pub use surfaces::{OutputEvent, OutputId, OutputInfo, SurfaceId};
-pub use theme::{Edge, FontRole, Look, LookOverride, Metrics, Theme};
+pub use theme::{Edge, FontRole, Look, LookOverride, Metrics, Theme, Tone};
 pub use ui::{AccessNode, Ui};
-pub use waker::{Message, Waker};
+pub use waker::{JobFailed, Message, Waker};
 pub use wayland::{
     Anchor, App, Extent, Host, KeyboardMode, LayerSpec, MultiApp, State as WlState, SurfaceKind,
     WindowSpec, Wire, check_display, run, run_multi,
 };
 pub use widget::{
     Access, BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT, CellAccess, Container, CursorShape, Cx,
-    Event, HeaderAccess, Id, ImeState, Input, Key, KeyPress, Mods, PaintCx, Request, Role,
-    RowAccess, SurfaceRequest, TableAccess, Widget, WidgetId,
+    EditCmd, Event, HeaderAccess, Id, ImeState, Input, Key, KeyPress, Mods, PaintCx, Point,
+    Request, Role, RowAccess, SurfaceRequest, TableAccess, Widget, WidgetId,
 };
 pub use widgets::{
-    Button, Cell, Checkbox, Column, ComboBox, ContextMenu, Expand, ItemKind, Label, List, ListRow,
-    Menu, MenuBar, MenuItem, MenuNav, MenuPanel, NavKey, NavOut, RadioGroup, SEARCH_THRESHOLD,
-    ScrollBar, Selection, Separator, Slider, SortDir, SpinBox, SpinModel, Switch, Table,
-    TableModel, TextInput, TooltipPanel, Tree, TreeCells, TreeData, TreeNode, elided_layout,
+    Breadcrumbs, Button, Cell, Checkbox, Column, ComboBox, ContextMenu, Expand, Icon, IconGrid,
+    ItemKind, Label, LevelMeter, LineChart, List, ListRow, Menu, MenuBar, MenuItem, MenuNav,
+    MenuPanel, NavKey, NavOut, PROGRESS_CYCLE, Progress, ProgressState, RadioGroup,
+    SEARCH_THRESHOLD, ScrollBar, SearchField, Selection, Separator, SidebarStack, Slider, SortDir,
+    Sparkline, SpinBox, SpinModel, StatusBar, Switch, Table, TableModel, Tabs, TextInput, ToolItem,
+    Toolbar, TooltipPanel, Tree, TreeCells, TreeData, TreeNode, elided_layout, fill_px,
     filter_items, frac_at, max_row_offset, next_sort, offset_for_row, resize_width, snap_to_step,
     split_mnemonic, thumb_pos, visible_rows,
 };
 
 #[cfg(test)]
+mod container_tests;
+#[cfg(test)]
+mod core_tests;
+#[cfg(test)]
 mod table_ui_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod widget_tests;

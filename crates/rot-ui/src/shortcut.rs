@@ -246,6 +246,18 @@ impl Shortcuts {
             .map(|b| b.command.as_str())
     }
 
+    /// Whether `command` has any chord.
+    pub fn is_bound(&self, command: &str) -> bool {
+        self.bindings.iter().any(|b| b.command == command)
+    }
+
+    /// Whether `k` is one of `command`'s chords (any scope).
+    pub fn triggers(&self, command: &str, k: &KeyPress) -> bool {
+        self.bindings
+            .iter()
+            .any(|b| b.command == command && b.chord.matches(k))
+    }
+
     /// Chord text of a command, for menus (`"Ctrl+S"`).
     pub fn chord_for(&self, command: &str) -> Option<String> {
         self.bindings

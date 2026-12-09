@@ -37,9 +37,7 @@ impl Env {
             data_dir: std::env::var_os("ROT_DATA_DIR")
                 .map_or_else(|| PathBuf::from("/usr/share/rot"), PathBuf::from),
             updates_json: PathBuf::from("/var/lib/rot/updates.json"),
-            wm_sock: std::env::var_os("ROT_WM_SOCK")
-                .filter(|s| !s.is_empty())
-                .map(PathBuf::from),
+            wm_sock: rot_desktop::wm::socket(),
             greetd_config: PathBuf::from(crate::backends::login::CONFIG),
             session_dirs: crate::backends::login::SESSION_DIRS
                 .iter()

@@ -7,7 +7,6 @@ use super::{control_frame, text_origin};
 /// Push button: click, Space or Enter emits [`Event::Clicked`].
 pub struct Button {
     label: String,
-    disabled: bool,
     cache: Option<TextLayout>,
 }
 
@@ -15,19 +14,21 @@ impl Button {
     pub fn new(label: impl Into<String>) -> Button {
         Button {
             label: label.into(),
-            disabled: false,
             cache: None,
         }
     }
     pub fn label(&self) -> &str {
         &self.label
     }
-    pub fn set_label(&mut self, l: impl Into<String>) {
-        self.label = l.into();
+    /// Change the label; true if it changed.
+    pub fn set_label(&mut self, l: impl Into<String>) -> bool {
+        let l = l.into();
+        if l == self.label {
+            return false;
+        }
+        self.label = l;
         self.cache = None;
-    }
-    pub fn set_disabled(&mut self, d: bool) {
-        self.disabled = d;
+        true
     }
 
     fn text(
@@ -57,7 +58,7 @@ impl Widget for Button {
         let pressed = cx.pressed && cx.hovered;
         let bg = if pressed {
             look.bg_pressed
-        } else if cx.hovered && !self.disabled {
+        } else if cx.hovered {
             look.bg_hover
         } else {
             look.bg
@@ -67,21 +68,20 @@ impl Widget for Button {
         }
         control_frame(cx, &look, cx.px, pressed);
         self.text(cx.text, cx.theme, &look, cx.scale);
-        let l = self.cache.as_ref().expect("laid out");
+        let Some(l) = self.cache.as_ref() else {
+            return;
+        };
         let tw = (l.width() * cx.scale).round() as i32;
         let pad = ((cx.px.w() - tw) / 2).max(0);
         let (x, mut y) = text_origin(cx.px, pad, l, cx.scale);
         if pressed {
             y += cx.line(1.0) as f32;
         }
-        let fg = if self.disabled { look.muted } else { look.fg };
+        let fg = look.fg;
         cx.painter.text(cx.text, l, x, y, fg);
     }
 
     fn input(&mut self, cx: &mut Cx<'_>, ev: &Input) -> bool {
-        if self.disabled {
-            return false;
-        }
         match ev {
             Input::PointerEnter | Input::PointerLeave | Input::Press { .. } => {
                 cx.repaint();
@@ -115,7 +115,7 @@ impl Widget for Button {
     }
 
     fn focusable(&self) -> bool {
-        !self.disabled
+        true
     }
 
     fn invalidate(&mut self) {
@@ -126,7 +126,6 @@ impl Widget for Button {
         Access {
             role: Role::Button,
             label: Some(self.label.clone()),
-            disabled: self.disabled,
             ..Access::default()
         }
     }

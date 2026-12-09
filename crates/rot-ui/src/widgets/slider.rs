@@ -95,15 +95,20 @@ impl Slider {
         self.unit = u.into();
         self
     }
-    pub fn hide_value(mut self) -> Slider {
-        self.show_value = false;
+    /// Show the value next to the track (default on).
+    pub fn show_value(mut self, show: bool) -> Slider {
+        self.show_value = show;
         self
     }
     pub fn value(&self) -> f64 {
         self.value
     }
-    pub fn set_value(&mut self, v: f64) {
-        self.value = snap_to_step(v, self.min, self.max, self.step);
+    /// True if it changed.
+    pub fn set_value(&mut self, v: f64) -> bool {
+        let v = snap_to_step(v, self.min, self.max, self.step);
+        let changed = v != self.value;
+        self.value = v;
+        changed
     }
     pub fn range(&self) -> (f64, f64) {
         (self.min, self.max)
@@ -221,15 +226,10 @@ impl Widget for Slider {
         }
         if self.show_value {
             let text = self.fmt(self.value);
-            if self
-                .label
-                .as_ref()
-                .is_none_or(|(t, sc, _)| *t != text || *sc != s)
-            {
-                let st = cx.theme.text_style(&look);
-                self.label = Some((text.clone(), s, cx.text.layout(&text, &st, None, s)));
-            }
-            let l = &self.label.as_ref().expect("set above").2;
+            let st = cx.theme.text_style(&look);
+            let l = super::keyed_layout(&mut self.label, &text, s, || {
+                cx.text.layout(&text, &st, None, s)
+            });
             let full = snap(cx.bounds, s);
             let w = (l.width() * s).round() as i32;
             let (_, y) = text_origin(full, 0, l, s);
@@ -324,6 +324,10 @@ impl Widget for Slider {
             value: Some(self.fmt(self.value)),
             ..Access::default()
         }
+    }
+
+    fn form_value(&self) -> Option<crate::dialog::Value> {
+        Some(crate::dialog::Value::Number(self.value))
     }
 }
 

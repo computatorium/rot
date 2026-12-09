@@ -205,29 +205,33 @@ impl Handle {
     }
 }
 
+/// The signals that change the unit list. The names are constants, so a
+/// builder error is a programming error reported once, not a crash.
 fn rules() -> Vec<MatchRule<'static>> {
-    let sig = |iface: &'static str, member: &'static str, ns: bool| {
-        let mut b = MatchRule::builder()
-            .msg_type(zbus::message::Type::Signal)
-            .sender(NAME)
-            .expect("name")
-            .interface(iface)
-            .expect("interface")
-            .member(member)
-            .expect("member");
-        if ns {
-            b = b
-                .path_namespace("/org/freedesktop/systemd1/unit")
-                .expect("path");
-        }
-        b.build()
-    };
-    vec![
+    let sig =
+        |iface: &'static str, member: &'static str, ns: bool| -> zbus::Result<MatchRule<'static>> {
+            let mut b = MatchRule::builder()
+                .msg_type(zbus::message::Type::Signal)
+                .sender(NAME)?
+                .interface(iface)?
+                .member(member)?;
+            if ns {
+                b = b.path_namespace("/org/freedesktop/systemd1/unit")?;
+            }
+            Ok(b.build())
+        };
+    [
         sig(MANAGER, "UnitNew", false),
         sig(MANAGER, "UnitRemoved", false),
         sig(MANAGER, "UnitFilesChanged", false),
         sig("org.freedesktop.DBus.Properties", "PropertiesChanged", true),
     ]
+    .into_iter()
+    .filter_map(|r| {
+        r.map_err(|e| eprintln!("rot-monitor: systemd signal rule: {e}"))
+            .ok()
+    })
+    .collect()
 }
 
 async fn bus(system: bool, rx: Receiver<Act>, waker: Waker) {

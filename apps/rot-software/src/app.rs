@@ -1,27 +1,29 @@
-//! The window: menu bar, view sidebar, the view shown (or the transaction
-//! pane that replaces it while a change is previewed and run) and the
-//! status line. A view's widgets exist only while it is shown; its data
-//! lives here.
+//! The window: menu bar, the views as pages of a sidebar stack (built once,
+//! updated in place), the transaction page that takes over while a change
+//! is previewed and run, and the status bar.
 
 use std::collections::BTreeSet;
 use std::hash::{Hash, Hasher};
 
 use rot_core::catalog::{Catalog, Source};
 use rot_core::news;
-use rot_core::pacman::{self, Package, Transaction};
+use rot_core::pacman::{self, Package, Recorded, Transaction};
 use rot_ui::{
-    Align, App, Button, Checkbox, Column, Container, Event, Id, Label, Layout, List, ListRow, Menu,
-    MenuBar, MenuItem, Message, Rgba, Scope, Separator, Space, Table, TableModel, TextInput, Ui,
+    Align, App, Button, Checkbox, Column, Container, Event, Id, JobFailed, Label, Layout, MenuItem,
+    MenuSpec, Message, SearchField, SidebarStack, Space, StatusBar, Table, TableModel, Tone, Ui,
     Waker, WidgetId,
 };
 
+use crate::config::{self, Config};
 use crate::model::{
-    self, AUR_MARK, Change, Fields, Kind, Pending, State, field, group_packages, group_state,
+    self, AUR_MARK, Change, Fields, Kind, State, field, group_packages, group_state,
 };
 use crate::work::{self, Msg};
 
 pub const VIEWS: [&str; 4] = ["groups", "search", "installed", "updates"];
-const TITLES: [&str; 4] = ["Groups", "Search", "Installed", "Updates"];
+const TITLES: [&str; 5] = ["Groups", "Search", "Installed", "Updates", "Changes"];
+/// The transaction page: a page of the stack without a sidebar entry.
+const TXN_PAGE: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum View {
@@ -47,13 +49,6 @@ fn key_of(s: &str) -> u64 {
     h.finish()
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Tone {
-    Normal,
-    Muted,
-    Warn,
-}
-
 #[derive(Clone)]
 struct Row {
     key: String,
@@ -69,58 +64,164 @@ fn row(key: impl Into<String>, cells: Vec<String>) -> Row {
     }
 }
 
-struct Rows {
-    rows: Vec<Row>,
-    muted: Rgba,
-    warning: Rgba,
-}
+#[derive(Default)]
+struct Rows(Vec<Row>);
 
 impl TableModel for Rows {
     fn len(&self) -> usize {
-        self.rows.len()
+        self.0.len()
     }
     fn key(&self, r: usize) -> u64 {
-        key_of(&self.rows[r].key)
+        key_of(&self.0[r].key)
     }
     fn cell(&self, r: usize, c: usize) -> rot_ui::Cell {
-        let row = &self.rows[r];
-        let cell = rot_ui::Cell::text(row.cells.get(c).map_or("", String::as_str));
-        match row.tone {
-            Tone::Normal => cell,
-            Tone::Muted => cell.fg(self.muted),
-            Tone::Warn => cell.fg(self.warning),
-        }
+        let row = &self.0[r];
+        rot_ui::Cell::text(row.cells.get(c).map_or("", String::as_str)).tone(row.tone)
     }
 }
 
 type Tbl = Table<Rows>;
 
-fn cols(spec: &[(&str, f32)]) -> Vec<Column> {
-    spec.iter()
+fn table(ui: &mut Ui, parent: Id<Container>, spec: &[(&str, f32)], multi: bool) -> Id<Tbl> {
+    let cols = spec
+        .iter()
         .map(|(t, w)| Column::new(*t).width(*w))
+        .collect();
+    ui.add(
+        parent,
+        Table::new(cols, Rows::default()).multi(multi),
+        Layout::default().grow(1.0),
+    )
+}
+
+fn details_table(ui: &mut Ui, parent: Id<Container>) -> Id<Tbl> {
+    let cols = vec![
+        Column::new("Details").width(130.0),
+        Column::new("").width(800.0),
+    ];
+    ui.add(
+        parent,
+        Table::new(cols, Rows::default()).visible_rows(7),
+        Layout::default(),
+    )
+}
+
+fn set_rows(ui: &mut Ui, id: Id<Tbl>, rows: Vec<Row>) {
+    if let Some(t) = ui.get_mut(id) {
+        t.update(|m| m.0 = rows);
+    }
+}
+
+/// The package names (row keys) selected in a table.
+fn selected(ui: &Ui, id: Id<Tbl>) -> Vec<String> {
+    let Some(t) = ui.get(id) else {
+        return Vec::new();
+    };
+    let keys = t.selected_keys();
+    t.model()
+        .0
+        .iter()
+        .filter(|r| keys.contains(&key_of(&r.key)))
+        .map(|r| r.key.clone())
         .collect()
 }
 
-// ── state ───────────────────────────────────────────────────────────────
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Act {
-    Back,
-    SelAll,
-    SelNone,
-    GroupInstall,
-    GroupRemove,
-    Search,
-    InstallSel,
-    RemoveSel,
-    RemoveOrphans,
-    Check,
-    UpdateAll,
-    Confirm,
-    InstallOnly,
-    Cancel,
-    Close,
+/// The row key under the cursor.
+fn cursor_name(ui: &Ui, id: Id<Tbl>) -> Option<String> {
+    let t = ui.get(id)?;
+    let k = t.cursor_key()?;
+    t.model()
+        .0
+        .iter()
+        .find(|r| key_of(&r.key) == k)
+        .map(|r| r.key.clone())
 }
+
+fn name_of(ui: &Ui, id: Id<Tbl>, key: u64) -> Option<String> {
+    ui.get(id)?
+        .model()
+        .0
+        .iter()
+        .find(|r| key_of(&r.key) == key)
+        .map(|r| r.key.clone())
+}
+
+fn bar(ui: &mut Ui, parent: Id<Container>) -> Id<Container> {
+    ui.add(
+        parent,
+        Container::new(),
+        Layout::row().gap(Space::Sm).align(Align::Center),
+    )
+}
+
+fn page(ui: &mut Ui, stack: Id<SidebarStack>) -> Id<Container> {
+    ui.add(
+        stack,
+        Container::new(),
+        Layout::column()
+            .align(Align::Stretch)
+            .gap(Space::Sm)
+            .pad(Space::Sm)
+            .grow(1.0),
+    )
+}
+
+// ── pages ───────────────────────────────────────────────────────────────
+
+struct GroupsPage {
+    list_box: Id<Container>,
+    catalog_note: Id<Label>,
+    list: Id<Tbl>,
+    group_box: Id<Container>,
+    back: Id<Button>,
+    sel_all: Id<Button>,
+    sel_none: Id<Button>,
+    install: Id<Button>,
+    remove: Id<Button>,
+    title: Id<Label>,
+    pkgs: Id<Tbl>,
+    detail: Id<Tbl>,
+}
+
+struct SearchPage {
+    field: Id<SearchField>,
+    go: Id<Button>,
+    install: Id<Button>,
+    remove: Id<Button>,
+    results: Id<Tbl>,
+    detail: Id<Tbl>,
+}
+
+struct InstalledPage {
+    filter: Id<SearchField>,
+    orphans: Id<Checkbox>,
+    remove: Id<Button>,
+    remove_orphans: Id<Button>,
+    list: Id<Tbl>,
+    detail: Id<Tbl>,
+}
+
+struct UpdatesPage {
+    news_line: Id<Label>,
+    news: Id<Tbl>,
+    info: Id<Label>,
+    check: Id<Button>,
+    update: Id<Button>,
+    list: Id<Tbl>,
+}
+
+struct TxnPage {
+    title: Id<Label>,
+    note: Id<Label>,
+    changes: Id<Tbl>,
+    log: Id<Tbl>,
+    confirm: Id<Button>,
+    install_only: Id<Button>,
+    cancel: Id<Button>,
+    close: Id<Button>,
+}
+
+// ── state ───────────────────────────────────────────────────────────────
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Stage {
@@ -144,35 +245,22 @@ struct Txn {
     after_aur: Vec<String>,
 }
 
-#[derive(Default)]
-struct Vw {
-    root: Option<Id<Container>>,
-    main: Option<Id<Tbl>>,
-    detail: Option<Id<Tbl>>,
-    news: Option<Id<Tbl>>,
-    input: Option<Id<TextInput>>,
-    orphans: Option<Id<Checkbox>>,
-    info: Option<Id<Label>>,
-    log: Option<Id<Tbl>>,
-    btns: Vec<(WidgetId, Act)>,
-}
-
 pub struct Software {
     view: View,
     waker: Option<Waker>,
-    sidebar: Id<List>,
-    holder: Id<Container>,
-    status: Id<Label>,
-    muted: Rgba,
-    warning: Rgba,
-    vw: Vw,
+    stack: Id<SidebarStack>,
+    status: Id<StatusBar>,
+    groups: GroupsPage,
+    search: SearchPage,
+    inst_page: InstalledPage,
+    updates: UpdatesPage,
+    txn_page: TxnPage,
     // data
     catalog: Option<Catalog>,
-    catalog_error: String,
     platform: &'static str,
     installed: BTreeSet<String>,
     foreign: BTreeSet<String>,
-    pending: Option<Pending>,
+    pending: Option<Recorded>,
     news: Option<Result<Vec<news::Item>, String>>,
     checking: bool,
     open_group: Option<String>,
@@ -181,133 +269,88 @@ pub struct Software {
     results: Vec<Package>,
     inst: [Option<Vec<Fields>>; 2],
     orphans: bool,
-    filter: String,
     detail_for: String,
     txn: Option<Txn>,
     gen_counter: u64,
+    config: Config,
 }
 
-fn platform() -> &'static str {
-    use rot_sys::hw::system::{machine_info, platform, system_string};
-    let (_, known) = system_string();
-    platform(known, &machine_info()).map_or("pc", |p| p.id())
-}
-
-fn load_pending() -> Option<Pending> {
-    let t = std::fs::read_to_string("/var/lib/rot/updates.json").ok()?;
-    model::parse_pending(&t).ok()
-}
-
-fn now() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
-}
-
-fn act_button(
-    ui: &mut Ui,
-    vw: &mut Vw,
-    parent: Id<Container>,
-    label: &str,
-    act: Act,
-) -> Id<Button> {
-    let b = ui.add(parent, Button::new(label), Layout::default());
-    vw.btns.push((b.id(), act));
-    b
-}
-
-fn row_box(ui: &mut Ui, parent: Id<Container>) -> Id<Container> {
-    ui.add(
-        parent,
-        Container::new(),
-        Layout::row().gap(Space::Sm).align(Align::Center),
-    )
+/// The recorded update check (`None` if there is none or it is unreadable,
+/// with the reason for the status bar).
+fn load_pending() -> (Option<Recorded>, Option<String>) {
+    match Recorded::load(std::path::Path::new(pacman::UPDATES_STATE)) {
+        Ok(r) => (r, None),
+        Err(e) => (None, Some(format!("{e:#}"))),
+    }
 }
 
 impl Software {
     pub fn build(ui: &mut Ui, view: Option<&str>) -> Software {
-        let colors = ui.theme().tokens.colors.clone();
         let root = ui.root();
         ui.set_layout(root, Layout::column().align(Align::Stretch));
         ui.add(
             root,
-            MenuBar::new(vec![
-                (
-                    "&File".into(),
-                    Menu::new(vec![MenuItem::new("&Quit", "quit")]),
-                ),
-                (
-                    "&View".into(),
-                    Menu::new(vec![
-                        MenuItem::new("&Refresh", "refresh"),
-                        MenuItem::new("&Search or filter", "find"),
-                    ]),
-                ),
-            ]),
+            rot_ui::standard_menu_bar(MenuSpec {
+                edit: vec![
+                    MenuItem::new("&Copy names", "copy"),
+                    MenuItem::new("Select &all", "select_all"),
+                ],
+                view: vec![
+                    MenuItem::new("&Groups", "view.groups"),
+                    MenuItem::new("&Search", "view.search"),
+                    MenuItem::new("&Installed", "view.installed"),
+                    MenuItem::new("&Updates", "view.updates"),
+                    MenuItem::separator(),
+                    MenuItem::new("Search or &filter", "find"),
+                    MenuItem::new("&Refresh", "refresh"),
+                ],
+                no_preferences: true,
+                ..MenuSpec::default()
+            }),
             Layout::default(),
         );
-        let body = ui.add(
+        let stack = ui.add(
             root,
-            Container::new(),
+            SidebarStack::new(TITLES).sidebar_width(130.0),
             Layout::row().align(Align::Stretch).grow(1.0),
         );
-        let side = ui.add(
-            body,
-            Container::new(),
-            Layout::column().pad(Space::Sm).width(130.0),
-        );
-        let sidebar = ui.add(
-            side,
-            List::new(TITLES.iter().map(|t| ListRow::new(*t)).collect()).visible_rows(ALL.len()),
-            Layout::default(),
-        );
-        ui.add(body, Separator::vertical(), Layout::default());
-        let holder = ui.add(
-            body,
-            Container::new(),
-            Layout::column().align(Align::Stretch).grow(1.0),
-        );
-        ui.add(root, Separator::horizontal(), Layout::default());
-        let status = ui.add(
-            root,
-            Label::new("Loading"),
-            Layout::default().pad(Space::Sm),
-        );
-        for (cmd, chord) in [
-            ("quit", "Ctrl+Q"),
-            ("find", "Ctrl+F"),
-            ("refresh", "F5"),
-            ("view.0", "Ctrl+1"),
-            ("view.1", "Ctrl+2"),
-            ("view.2", "Ctrl+3"),
-            ("view.3", "Ctrl+4"),
-        ] {
-            if let Err(e) = ui.bind_shortcut(cmd, chord, Scope::Global) {
-                eprintln!("rot-software: {e}");
+        let groups = Self::build_groups(ui, stack);
+        let search = Self::build_search(ui, stack);
+        let inst_page = Self::build_installed(ui, stack);
+        let updates = Self::build_updates(ui, stack);
+        let txn_page = Self::build_txn(ui, stack);
+        ui.update(stack, |s| s.set_filter(Some(vec![0, 1, 2, 3])));
+        let status = ui.add(root, StatusBar::new(), Layout::default());
+
+        let (cfg, problem) = rot_ui::load_config(config::load, None);
+        let catalog = match Catalog::system() {
+            Ok(c) => Some(c),
+            Err(e) => {
+                ui.update(groups.catalog_note, |l| {
+                    l.set_text(format!("The package catalog is unreadable: {e:#}"))
+                });
+                None
             }
-        }
-        let (catalog, catalog_error) = match Catalog::system() {
-            Ok(c) => (Some(c), String::new()),
-            Err(e) => (None, format!("The package catalog is unreadable: {e:#}")),
         };
+        let (pending, pending_problem) = load_pending();
         let v = view
             .and_then(|v| VIEWS.iter().position(|x| *x == v))
             .map_or(View::Groups, |i| ALL[i]);
         let mut s = Software {
             view: v,
             waker: None,
-            sidebar,
-            holder,
+            stack,
             status,
-            muted: colors.muted,
-            warning: colors.warning,
-            vw: Vw::default(),
+            groups,
+            search,
+            inst_page,
+            updates,
+            txn_page,
             catalog,
-            catalog_error,
-            platform: platform(),
+            platform: rot_sys::hw::system::current_platform().map_or("pc", |p| p.id()),
             installed: BTreeSet::new(),
             foreign: BTreeSet::new(),
-            pending: load_pending(),
+            pending,
             news: None,
             checking: false,
             open_group: None,
@@ -316,83 +359,320 @@ impl Software {
             results: Vec::new(),
             inst: [None, None],
             orphans: false,
-            filter: String::new(),
             detail_for: String::new(),
             txn: None,
             gen_counter: 0,
+            config: cfg,
         };
+        s.bind_keys(ui);
+        if let Some(p) = problem.or(pending_problem) {
+            s.problem(ui, p);
+        }
+        s.refresh_groups(ui);
+        s.refresh_updates(ui);
         s.show(ui, v);
         s
+    }
+
+    fn build_groups(ui: &mut Ui, stack: Id<SidebarStack>) -> GroupsPage {
+        let p = page(ui, stack);
+        let list_box = ui.add(
+            p,
+            Container::new(),
+            Layout::column()
+                .align(Align::Stretch)
+                .gap(Space::Sm)
+                .grow(1.0),
+        );
+        let catalog_note = ui.add(list_box, Label::new("").wrap(true), Layout::default());
+        ui.add(
+            list_box,
+            Label::new("Enter opens a group.").tone(Tone::Muted),
+            Layout::default(),
+        );
+        let list = table(
+            ui,
+            list_box,
+            &[
+                ("Group", 190.0),
+                ("Category", 130.0),
+                ("State", 120.0),
+                ("Installed", 70.0),
+                ("Description", 600.0),
+            ],
+            false,
+        );
+        let group_box = ui.add(
+            p,
+            Container::new(),
+            Layout::column()
+                .align(Align::Stretch)
+                .gap(Space::Sm)
+                .grow(1.0),
+        );
+        let b = bar(ui, group_box);
+        let back = ui.add(b, Button::new("Back"), Layout::default());
+        let sel_all = ui.add(b, Button::new("Select missing"), Layout::default());
+        let sel_none = ui.add(b, Button::new("Select none"), Layout::default());
+        let install = ui.add(b, Button::new("Install selected"), Layout::default());
+        let remove = ui.add(b, Button::new("Remove group"), Layout::default());
+        let title = ui.add(group_box, Label::new("").wrap(true), Layout::default());
+        let pkgs = table(
+            ui,
+            group_box,
+            &[
+                ("", 36.0),
+                ("Package", 220.0),
+                ("Source", 80.0),
+                ("State", 110.0),
+                ("Note", 500.0),
+            ],
+            false,
+        );
+        let detail = details_table(ui, group_box);
+        ui.set_hidden(group_box, true);
+        GroupsPage {
+            list_box,
+            catalog_note,
+            list,
+            group_box,
+            back,
+            sel_all,
+            sel_none,
+            install,
+            remove,
+            title,
+            pkgs,
+            detail,
+        }
+    }
+
+    fn build_search(ui: &mut Ui, stack: Id<SidebarStack>) -> SearchPage {
+        let p = page(ui, stack);
+        let b = bar(ui, p);
+        let field = ui.add(
+            b,
+            SearchField::new().placeholder("Search the repositories (pacman -Ss)"),
+            Layout::default().grow(1.0),
+        );
+        let go = ui.add(b, Button::new("Search"), Layout::default());
+        let install = ui.add(b, Button::new("Install"), Layout::default());
+        let remove = ui.add(b, Button::new("Remove"), Layout::default());
+        let results = table(
+            ui,
+            p,
+            &[
+                ("Name", 200.0),
+                ("Repository", 90.0),
+                ("Version", 130.0),
+                ("Installed", 70.0),
+                ("Description", 500.0),
+            ],
+            true,
+        );
+        let detail = details_table(ui, p);
+        SearchPage {
+            field,
+            go,
+            install,
+            remove,
+            results,
+            detail,
+        }
+    }
+
+    fn build_installed(ui: &mut Ui, stack: Id<SidebarStack>) -> InstalledPage {
+        let p = page(ui, stack);
+        let b = bar(ui, p);
+        let filter = ui.add(
+            b,
+            SearchField::new().placeholder("Filter explicitly installed packages"),
+            Layout::default().grow(1.0),
+        );
+        let orphans = ui.add(b, Checkbox::new("Orphans", false), Layout::default());
+        let remove = ui.add(b, Button::new("Remove selected"), Layout::default());
+        let remove_orphans = ui.add(b, Button::new("Remove orphans"), Layout::default());
+        ui.set_hidden(remove_orphans, true);
+        let list = table(
+            ui,
+            p,
+            &[
+                ("Name", 200.0),
+                ("Version", 130.0),
+                ("Size", 90.0),
+                ("Description", 500.0),
+            ],
+            true,
+        );
+        let detail = details_table(ui, p);
+        InstalledPage {
+            filter,
+            orphans,
+            remove,
+            remove_orphans,
+            list,
+            detail,
+        }
+    }
+
+    fn build_updates(ui: &mut Ui, stack: Id<SidebarStack>) -> UpdatesPage {
+        let p = page(ui, stack);
+        let news_line = ui.add(p, Label::new("").wrap(true), Layout::default());
+        let news = ui.add(
+            p,
+            Table::new(
+                vec![
+                    Column::new("Arch news").width(560.0),
+                    Column::new("Published").width(100.0),
+                    Column::new("Link").width(400.0),
+                ],
+                Rows::default(),
+            )
+            .visible_rows(4),
+            Layout::default(),
+        );
+        let b = bar(ui, p);
+        let info = ui.add(b, Label::new(""), Layout::default().grow(1.0));
+        let check = ui.add(b, Button::new("Check now"), Layout::default());
+        let update = ui.add(b, Button::new("Update system"), Layout::default());
+        let list = table(
+            ui,
+            p,
+            &[
+                ("Package", 260.0),
+                ("Installed", 180.0),
+                ("Available", 180.0),
+            ],
+            false,
+        );
+        UpdatesPage {
+            news_line,
+            news,
+            info,
+            check,
+            update,
+            list,
+        }
+    }
+
+    fn build_txn(ui: &mut Ui, stack: Id<SidebarStack>) -> TxnPage {
+        let p = page(ui, stack);
+        let title = ui.add(p, Label::new("").wrap(true), Layout::default());
+        let note = ui.add(p, Label::new("").wrap(true), Layout::default());
+        let changes = table(
+            ui,
+            p,
+            &[
+                ("Action", 90.0),
+                ("Package", 240.0),
+                ("Version", 160.0),
+                ("Repository", 100.0),
+                ("Size", 100.0),
+            ],
+            false,
+        );
+        let log = table(ui, p, &[("pacman output", 1200.0)], false);
+        let b = bar(ui, p);
+        let confirm = ui.add(b, Button::new("Confirm"), Layout::default());
+        let install_only = ui.add(
+            b,
+            Button::new("Install without updating"),
+            Layout::default(),
+        );
+        let cancel = ui.add(b, Button::new("Cancel"), Layout::default());
+        let close = ui.add(b, Button::new("Close"), Layout::default());
+        TxnPage {
+            title,
+            note,
+            changes,
+            log,
+            confirm,
+            install_only,
+            cancel,
+            close,
+        }
     }
 
     // ── helpers ─────────────────────────────────────────────────────────
 
     fn say(&mut self, ui: &mut Ui, t: impl Into<String>) {
         let t = t.into().split_whitespace().collect::<Vec<_>>().join(" ");
-        if let Some(l) = ui.get_mut(self.status) {
-            l.set_text(t);
+        ui.update(self.status, |s| s.set_message(t, Tone::Normal));
+    }
+
+    /// A failure: the status bar shows it until the next message.
+    fn problem(&mut self, ui: &mut Ui, t: impl Into<String>) {
+        let t = t.into();
+        ui.update(self.status, |s| s.set_message(t, Tone::Urgent));
+    }
+
+    fn bind_keys(&mut self, ui: &mut Ui) {
+        let errors = rot_ui::bind_keys(ui, &self.config.keys, config::KEYS);
+        if !errors.is_empty() {
+            let msg = format!("{}: {}", config::FILE, errors.join("; "));
+            self.problem(ui, msg);
         }
     }
 
     fn updates_pending(&self) -> bool {
-        model::updates_pending(self.pending.as_ref())
+        self.pending.as_ref().is_some_and(|p| !p.updates.is_empty())
     }
 
-    fn model(&self, rows: Vec<Row>) -> Rows {
-        Rows {
-            rows,
-            muted: self.muted,
-            warning: self.warning,
+    /// The table, field and details of the shown view.
+    fn main_table(&self) -> Option<Id<Tbl>> {
+        match self.view {
+            View::Groups if self.open_group.is_some() => Some(self.groups.pkgs),
+            View::Groups => Some(self.groups.list),
+            View::Search => Some(self.search.results),
+            View::Installed => Some(self.inst_page.list),
+            View::Updates => Some(self.updates.list),
         }
     }
 
-    fn table(
-        &self,
-        ui: &mut Ui,
-        parent: Id<Container>,
-        c: &[(&str, f32)],
-        rows: Vec<Row>,
-        multi: bool,
-        grow: bool,
-    ) -> Id<Tbl> {
-        let t = Table::new(cols(c), self.model(rows)).multi(multi);
-        let l = if grow {
-            Layout::default().grow(1.0)
-        } else {
-            Layout::default()
-        };
-        ui.add(parent, t, l)
-    }
-
-    fn set_rows(ui: &mut Ui, id: Option<Id<Tbl>>, rows: Vec<Row>) {
-        if let Some(id) = id
-            && let Some(t) = ui.get_mut(id)
-        {
-            t.update(|m| m.rows = rows);
+    fn detail_table(&self) -> Option<Id<Tbl>> {
+        match self.view {
+            View::Groups if self.open_group.is_some() => Some(self.groups.detail),
+            View::Search => Some(self.search.detail),
+            View::Installed => Some(self.inst_page.detail),
+            _ => None,
         }
-    }
-
-    fn selected(&self, ui: &Ui, id: Option<Id<Tbl>>) -> Vec<String> {
-        let Some(t) = id.and_then(|i| ui.get(i)) else {
-            return Vec::new();
-        };
-        let keys = t.selected_keys();
-        t.model()
-            .rows
-            .iter()
-            .filter(|r| keys.contains(&key_of(&r.key)))
-            .map(|r| r.key.clone())
-            .collect()
     }
 
     // ── views ───────────────────────────────────────────────────────────
 
     fn show(&mut self, ui: &mut Ui, v: View) {
         self.view = v;
-        if let Some(l) = ui.get_mut(self.sidebar) {
-            l.select(Some(v.index()));
+        let page = if self.txn.is_some() {
+            TXN_PAGE
+        } else {
+            v.index()
+        };
+        ui.update(self.stack, |s| s.set_value(page));
+        if self.txn.is_none() {
+            let focus = match v {
+                View::Search => Some(self.search.field.id()),
+                _ => self.main_table().map(|t| t.id()),
+            };
+            ui.set_focus(focus);
+            let hint = match v {
+                View::Groups if self.open_group.is_some() => "Enter checks or unchecks a package.",
+                View::Groups => "",
+                View::Search => "AUR packages are not searched here; open a group or use paru.",
+                View::Installed if self.inst[self.orphans as usize].is_none() => {
+                    "Reading installed packages"
+                }
+                View::Installed if self.orphans => {
+                    "Orphans: installed as dependencies and no longer required."
+                }
+                View::Installed => {
+                    "Packages you installed explicitly; dependencies are not listed."
+                }
+                View::Updates => {
+                    "Update system runs a full pacman -Syu; partial upgrades are never done."
+                }
+            };
+            self.say(ui, hint);
         }
-        self.rebuild(ui);
         let Some(w) = self.waker.clone() else { return };
         match v {
             View::Installed if self.inst[self.orphans as usize].is_none() => {
@@ -403,47 +683,11 @@ impl Software {
         }
     }
 
-    fn rebuild(&mut self, ui: &mut Ui) {
-        if let Some(r) = self.vw.root.take() {
-            ui.remove(r);
-        }
-        self.vw = Vw::default();
-        let root = ui.add(
-            self.holder,
-            Container::new(),
-            Layout::column()
-                .align(Align::Stretch)
-                .gap(Space::Sm)
-                .pad(Space::Sm)
-                .grow(1.0),
-        );
-        self.vw.root = Some(root);
-        if self.txn.is_some() {
-            self.build_txn(ui, root);
-            return;
-        }
-        match self.view {
-            View::Groups if self.open_group.is_some() => self.build_group(ui, root),
-            View::Groups => self.build_groups(ui, root),
-            View::Search => self.build_search(ui, root),
-            View::Installed => self.build_installed(ui, root),
-            View::Updates => self.build_updates(ui, root),
-        }
-    }
-
-    fn detail_pane(&mut self, ui: &mut Ui, root: Id<Container>) {
-        let t = Table::new(
-            cols(&[("Details", 130.0), ("", 800.0)]),
-            self.model(Vec::new()),
-        )
-        .visible_rows(7);
-        let id = ui.add(root, t, Layout::default());
-        self.vw.detail = Some(id);
-        self.detail_for.clear();
-    }
-
     fn request_details(&mut self, ui: &mut Ui, name: &str) {
-        if self.vw.detail.is_none() || name == self.detail_for {
+        let Some(detail) = self.detail_table() else {
+            return;
+        };
+        if name == self.detail_for {
             return;
         }
         self.detail_for = name.to_string();
@@ -452,7 +696,7 @@ impl Software {
                 row("n", vec!["Name".into(), name.into()]),
                 row("a", vec!["Source".into(), AUR_MARK.into()]),
             ];
-            Self::set_rows(ui, self.vw.detail, rows);
+            set_rows(ui, detail, rows);
             return;
         }
         if let Some(w) = &self.waker {
@@ -499,35 +743,6 @@ impl Software {
         rows
     }
 
-    fn build_groups(&mut self, ui: &mut Ui, root: Id<Container>) {
-        if !self.catalog_error.is_empty() {
-            let msg = self.catalog_error.clone();
-            ui.add(root, Label::new(msg).wrap(), Layout::default());
-        }
-        ui.add(
-            root,
-            Label::new("Enter opens a group.").muted(),
-            Layout::default(),
-        );
-        let rows = self.group_rows();
-        let t = self.table(
-            ui,
-            root,
-            &[
-                ("Group", 190.0),
-                ("Category", 130.0),
-                ("State", 120.0),
-                ("Installed", 70.0),
-                ("Description", 600.0),
-            ],
-            rows,
-            false,
-            true,
-        );
-        self.vw.main = Some(t);
-        ui.set_focus(Some(t.id()));
-    }
-
     fn group_pkg_rows(&self) -> Vec<Row> {
         let Some(g) = self
             .open_group
@@ -559,7 +774,7 @@ impl Software {
                     ],
                 );
                 if p.source == Source::Aur {
-                    r.tone = Tone::Warn;
+                    r.tone = Tone::Warning;
                 } else if inst {
                     r.tone = Tone::Muted;
                 }
@@ -568,50 +783,37 @@ impl Software {
             .collect()
     }
 
-    fn build_group(&mut self, ui: &mut Ui, root: Id<Container>) {
-        let Some(g) = self
+    /// Show the group list or the open group, with current data.
+    fn refresh_groups(&mut self, ui: &mut Ui) {
+        let open = self
             .open_group
             .as_deref()
             .and_then(|id| self.catalog.as_ref()?.group(id))
-        else {
+            .map(|g| (g.name.clone(), g.description.clone(), g.required));
+        if self.open_group.is_some() && open.is_none() {
             self.open_group = None;
-            return self.build_groups(ui, root);
-        };
-        let (title, desc, required) = (g.name.clone(), g.description.clone(), g.required);
-        let bar = row_box(ui, root);
-        let mut vw = std::mem::take(&mut self.vw);
-        act_button(ui, &mut vw, bar, "Back", Act::Back);
-        act_button(ui, &mut vw, bar, "Select missing", Act::SelAll);
-        act_button(ui, &mut vw, bar, "Select none", Act::SelNone);
-        act_button(ui, &mut vw, bar, "Install selected", Act::GroupInstall);
-        if !required {
-            act_button(ui, &mut vw, bar, "Remove group", Act::GroupRemove);
         }
-        self.vw = vw;
-        ui.add(
-            root,
-            Label::new(format!("{title}: {desc}")).wrap(),
-            Layout::default(),
-        );
-        let rows = self.group_pkg_rows();
-        let t = self.table(
-            ui,
-            root,
-            &[
-                ("", 36.0),
-                ("Package", 220.0),
-                ("Source", 80.0),
-                ("State", 110.0),
-                ("Note", 500.0),
-            ],
-            rows,
-            false,
-            true,
-        );
-        self.vw.main = Some(t);
-        self.detail_pane(ui, root);
-        ui.set_focus(Some(t.id()));
-        self.say(ui, "Enter checks or unchecks a package.");
+        ui.set_hidden(self.groups.list_box, open.is_some());
+        ui.set_hidden(self.groups.group_box, open.is_none());
+        match open {
+            Some((title, desc, required)) => {
+                ui.update(self.groups.title, |l| {
+                    l.set_text(format!("{title}: {desc}"))
+                });
+                ui.set_hidden(self.groups.remove, required);
+                set_rows(ui, self.groups.pkgs, self.group_pkg_rows());
+            }
+            None => set_rows(ui, self.groups.list, self.group_rows()),
+        }
+    }
+
+    fn open_group(&mut self, ui: &mut Ui, id: Option<String>) {
+        self.open_group = id;
+        self.checks = self.group_missing();
+        self.detail_for.clear();
+        set_rows(ui, self.groups.detail, Vec::new());
+        self.refresh_groups(ui);
+        self.show(ui, View::Groups);
     }
 
     // Search
@@ -634,49 +836,13 @@ impl Software {
             .collect()
     }
 
-    fn build_search(&mut self, ui: &mut Ui, root: Id<Container>) {
-        let bar = row_box(ui, root);
-        let input = ui.add(
-            bar,
-            TextInput::new()
-                .placeholder("Search the repositories (pacman -Ss)")
-                .with_text(self.query.clone()),
-            Layout::default().grow(1.0),
-        );
-        let mut vw = std::mem::take(&mut self.vw);
-        act_button(ui, &mut vw, bar, "Search", Act::Search);
-        act_button(ui, &mut vw, bar, "Install", Act::InstallSel);
-        act_button(ui, &mut vw, bar, "Remove", Act::RemoveSel);
-        self.vw = vw;
-        self.vw.input = Some(input);
-        let rows = self.search_rows();
-        let t = self.table(
-            ui,
-            root,
-            &[
-                ("Name", 200.0),
-                ("Repository", 90.0),
-                ("Version", 130.0),
-                ("Installed", 70.0),
-                ("Description", 500.0),
-            ],
-            rows,
-            true,
-            true,
-        );
-        self.vw.main = Some(t);
-        self.detail_pane(ui, root);
-        ui.set_focus(Some(input.id()));
-        self.say(
-            ui,
-            "AUR packages are not searched here; open a group or use paru.",
-        );
-    }
-
     // Installed
 
-    fn installed_rows(&self) -> Vec<Row> {
-        let f = self.filter.trim().to_lowercase();
+    fn installed_rows(&self, ui: &Ui) -> Vec<Row> {
+        let f = ui
+            .get(self.inst_page.filter)
+            .map(|f| f.value().trim().to_lowercase())
+            .unwrap_or_default();
         let Some(blocks) = &self.inst[self.orphans as usize] else {
             return Vec::new();
         };
@@ -701,73 +867,17 @@ impl Software {
             .collect()
     }
 
-    fn build_installed(&mut self, ui: &mut Ui, root: Id<Container>) {
-        let bar = row_box(ui, root);
-        let input = ui.add(
-            bar,
-            TextInput::new()
-                .placeholder("Filter explicitly installed packages")
-                .with_text(self.filter.clone()),
-            Layout::default().grow(1.0),
-        );
-        let orph = ui.add(
-            bar,
-            Checkbox::new("Orphans", self.orphans),
-            Layout::default(),
-        );
-        let mut vw = std::mem::take(&mut self.vw);
-        act_button(ui, &mut vw, bar, "Remove selected", Act::RemoveSel);
-        if self.orphans {
-            act_button(ui, &mut vw, bar, "Remove orphans", Act::RemoveOrphans);
+    fn refresh_installed(&mut self, ui: &mut Ui) {
+        let rows = self.installed_rows(ui);
+        let n = rows.len();
+        set_rows(ui, self.inst_page.list, rows);
+        ui.set_hidden(self.inst_page.remove_orphans, !self.orphans);
+        if self.inst[self.orphans as usize].is_some() && self.view == View::Installed {
+            self.say(ui, rot_core::fmt::count(n, "package", "packages"));
         }
-        self.vw = vw;
-        self.vw.input = Some(input);
-        self.vw.orphans = Some(orph);
-        let rows = self.installed_rows();
-        let t = self.table(
-            ui,
-            root,
-            &[
-                ("Name", 200.0),
-                ("Version", 130.0),
-                ("Size", 90.0),
-                ("Description", 500.0),
-            ],
-            rows,
-            true,
-            true,
-        );
-        self.vw.main = Some(t);
-        self.detail_pane(ui, root);
-        ui.set_focus(Some(t.id()));
-        let msg = if self.inst[self.orphans as usize].is_none() {
-            "Reading installed packages"
-        } else if self.orphans {
-            "Orphans: installed as dependencies and no longer required."
-        } else {
-            "Packages you installed explicitly; dependencies are not listed."
-        };
-        self.say(ui, msg);
     }
 
     // Updates
-
-    fn update_rows(&self) -> Vec<Row> {
-        self.pending
-            .as_ref()
-            .map(|p| {
-                p.updates
-                    .iter()
-                    .map(|u| {
-                        row(
-                            u.name.clone(),
-                            vec![u.name.clone(), u.from.clone(), u.to.clone()],
-                        )
-                    })
-                    .collect()
-            })
-            .unwrap_or_default()
-    }
 
     fn update_info(&self) -> String {
         match &self.pending {
@@ -777,7 +887,7 @@ impl Software {
                 let when = if p.checked == 0 {
                     "unknown".to_string()
                 } else {
-                    model::date(p.checked as i64)
+                    rot_core::fmt::date(p.checked as i64)
                 };
                 if p.updates.is_empty() {
                     format!("The system is up to date (checked {when}).")
@@ -785,23 +895,6 @@ impl Software {
                     format!("{} updates are pending (checked {when}).", p.updates.len())
                 }
             }
-        }
-    }
-
-    fn news_rows(&self) -> Vec<Row> {
-        match &self.news {
-            Some(Ok(items)) => items
-                .iter()
-                .map(|i| {
-                    let mut r = row(
-                        i.link.clone(),
-                        vec![i.title.clone(), model::date(i.published), i.link.clone()],
-                    );
-                    r.tone = Tone::Warn;
-                    r
-                })
-                .collect(),
-            _ => Vec::new(),
         }
     }
 
@@ -817,53 +910,48 @@ impl Software {
         }
     }
 
-    fn build_updates(&mut self, ui: &mut Ui, root: Id<Container>) {
+    fn refresh_updates(&mut self, ui: &mut Ui) {
         let line = self.news_line();
-        ui.add(root, Label::new(line).wrap(), Layout::default());
-        let rows = self.news_rows();
-        if !rows.is_empty() {
-            let t = Table::new(
-                cols(&[("Arch news", 560.0), ("Published", 100.0), ("Link", 400.0)]),
-                self.model(rows),
-            )
-            .visible_rows(4);
-            self.vw.news = Some(ui.add(root, t, Layout::default()));
-        }
-        let bar = row_box(ui, root);
-        let info = ui.add(
-            bar,
-            Label::new(self.update_info()),
-            Layout::default().grow(1.0),
-        );
-        self.vw.info = Some(info);
-        let mut vw = std::mem::take(&mut self.vw);
-        let b = act_button(ui, &mut vw, bar, "Check now", Act::Check);
-        if self.checking
-            && let Some(b) = ui.get_mut(b)
-        {
-            b.set_disabled(true);
-        }
-        act_button(ui, &mut vw, bar, "Update system", Act::UpdateAll);
-        self.vw = vw;
-        let rows = self.update_rows();
-        let t = self.table(
-            ui,
-            root,
-            &[
-                ("Package", 260.0),
-                ("Installed", 180.0),
-                ("Available", 180.0),
-            ],
-            rows,
-            false,
-            true,
-        );
-        self.vw.main = Some(t);
-        ui.set_focus(Some(t.id()));
-        self.say(
-            ui,
-            "Update system runs a full pacman -Syu; partial upgrades are never done.",
-        );
+        ui.update(self.updates.news_line, |l| l.set_text(line));
+        let news: Vec<Row> = match &self.news {
+            Some(Ok(items)) => items
+                .iter()
+                .map(|i| {
+                    let mut r = row(
+                        i.link.clone(),
+                        vec![
+                            i.title.clone(),
+                            rot_core::fmt::date(i.published),
+                            i.link.clone(),
+                        ],
+                    );
+                    r.tone = Tone::Warning;
+                    r
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        ui.set_hidden(self.updates.news, news.is_empty());
+        set_rows(ui, self.updates.news, news);
+        let info = self.update_info();
+        ui.update(self.updates.info, |l| l.set_text(info));
+        ui.set_disabled(self.updates.check, self.checking);
+        let rows = self
+            .pending
+            .as_ref()
+            .map(|p| {
+                p.updates
+                    .iter()
+                    .map(|u| {
+                        row(
+                            u.name.clone(),
+                            vec![u.name.clone(), u.from.clone(), u.to.clone()],
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        set_rows(ui, self.updates.list, rows);
     }
 
     // ── transactions ────────────────────────────────────────────────────
@@ -876,7 +964,7 @@ impl Software {
         after_aur: Vec<String>,
     ) {
         if let Err(e) = t.validate() {
-            self.say(ui, format!("Refused: {e:#}"));
+            self.problem(ui, format!("Refused: {e:#}"));
             return;
         }
         let Some(w) = self.waker.clone() else { return };
@@ -892,7 +980,8 @@ impl Software {
             after_aur,
         });
         work::preview(&w, self.gen_counter, t, self.installed.clone());
-        self.rebuild(ui);
+        self.refresh_txn(ui);
+        self.show(ui, self.view);
     }
 
     /// Install `names` (pacman and AUR): with updates pending the default
@@ -914,6 +1003,8 @@ impl Software {
     fn run_paru(&mut self, ui: &mut Ui, names: Vec<String>) {
         match model::paru_argv(&names) {
             Ok(argv) => {
+                let argv =
+                    rot_desktop::launch::in_terminal(&rot_desktop::launch::terminal(), &argv);
                 if let Some(w) = &self.waker {
                     work::terminal(w, format!("paru ({})", names.join(" ")), argv);
                 }
@@ -925,7 +1016,7 @@ impl Software {
                     ),
                 );
             }
-            Err(e) => self.say(ui, format!("Refused: {e:#}")),
+            Err(e) => self.problem(ui, format!("Refused: {e:#}")),
         }
     }
 
@@ -964,7 +1055,7 @@ pacman checks again and asks nothing more.",
                 x.stage = Stage::Done(false);
             }
         }
-        self.rebuild(ui);
+        self.refresh_txn(ui);
     }
 
     fn confirm(&mut self, ui: &mut Ui) {
@@ -976,7 +1067,7 @@ pacman checks again and asks nothing more.",
         if pacman::is_locked() {
             x.note = work::LOCK_TEXT.into();
             x.stage = Stage::Done(false);
-            return self.rebuild(ui);
+            return self.refresh_txn(ui);
         }
         if rot_sys::tools::find("pkexec").is_none() {
             let cmd = model::manual_command(&t).unwrap_or_default();
@@ -986,13 +1077,13 @@ pacman checks again and asks nothing more.",
             ];
             x.note = "pkexec is missing; nothing was changed.".into();
             x.stage = Stage::Done(false);
-            return self.rebuild(ui);
+            return self.refresh_txn(ui);
         }
         let Some(w) = self.waker.clone() else { return };
         x.stage = Stage::Running;
         x.note = "Running pacman. Do not turn the computer off.".into();
         work::run_transaction(&w, t);
-        self.rebuild(ui);
+        self.refresh_txn(ui);
     }
 
     fn txn_done(&mut self, ui: &mut Ui, r: Result<(), String>) {
@@ -1002,8 +1093,8 @@ pacman checks again and asks nothing more.",
             Ok(()) => {
                 x.note = "Done.".into();
                 if matches!(x.t, Transaction::Upgrade { .. }) {
-                    self.pending = Some(Pending {
-                        checked: now(),
+                    self.pending = Some(Recorded {
+                        checked: rot_core::fmt::now().max(0) as u64,
                         updates: Vec::new(),
                     });
                     self.news = None;
@@ -1025,21 +1116,10 @@ pacman checks again and asks nothing more.",
         if let Some(w) = &self.waker {
             work::inventory(w);
         }
-        if let Some(v) = self.vw.log {
-            Self::scroll_end(ui, v);
-        }
-        self.rebuild(ui);
+        self.refresh_txn(ui);
+        self.refresh_updates(ui);
         if !aur.is_empty() {
             self.run_paru(ui, aur);
-        }
-    }
-
-    fn scroll_end(ui: &mut Ui, id: Id<Tbl>) {
-        if let Some(t) = ui.get_mut(id) {
-            let n = t.model().rows.len();
-            if n > 0 {
-                t.scroll_to_row(n - 1);
-            }
         }
     }
 
@@ -1047,18 +1127,19 @@ pacman checks again and asks nothing more.",
         let Some(x) = self.txn.as_mut() else { return };
         x.log.push(l.clone());
         let n = x.log.len();
-        if let Some(id) = self.vw.log
-            && let Some(t) = ui.get_mut(id)
-        {
-            t.update(|m| m.rows.push(row(format!("{n}"), vec![l])));
+        ui.set_hidden(self.txn_page.log, false);
+        ui.set_hidden(self.txn_page.changes, true);
+        if let Some(t) = ui.get_mut(self.txn_page.log) {
+            t.update(|m| m.0.push(row(format!("{n}"), vec![l])));
             t.scroll_to_row(n - 1);
         }
     }
 
-    fn build_txn(&mut self, ui: &mut Ui, root: Id<Container>) {
+    /// Show the transaction page for the current stage.
+    fn refresh_txn(&mut self, ui: &mut Ui) {
         let Some(x) = &self.txn else { return };
-        let (stage, note, alt, t) = (x.stage, x.note.clone(), x.alt.clone(), x.t.clone());
-        let title = match &t {
+        let (stage, note, alt) = (x.stage, x.note.clone(), x.alt.is_some());
+        let title = match &x.t {
             Transaction::Upgrade { install } if install.is_empty() => "Update system".to_string(),
             Transaction::Upgrade { install } => {
                 format!("Update system and install {}", install.join(" "))
@@ -1067,129 +1148,90 @@ pacman checks again and asks nothing more.",
             Transaction::Remove(p) => format!("Remove {}", p.join(" ")),
             Transaction::CleanCache { .. } => "Clean cache".into(),
         };
-        ui.add(root, Label::new(title).wrap(), Layout::default());
-        ui.add(root, Label::new(note).wrap(), Layout::default());
-        let showing_log = matches!(stage, Stage::Running | Stage::Done(_))
-            && self
-                .txn
-                .as_ref()
-                .is_some_and(|x| !x.log.is_empty() || stage == Stage::Running);
-        if showing_log {
-            let rows: Vec<Row> = self
-                .txn
-                .as_ref()
-                .map(|x| {
-                    x.log
-                        .iter()
-                        .enumerate()
-                        .map(|(i, l)| row(format!("{}", i + 1), vec![l.clone()]))
-                        .collect()
-                })
-                .unwrap_or_default();
-            let n = rows.len();
-            let id = self.table(ui, root, &[("pacman output", 1200.0)], rows, false, true);
-            self.vw.log = Some(id);
-            if n > 0 {
-                Self::scroll_end(ui, id);
-            }
-        } else if matches!(stage, Stage::Review)
-            || self.txn.as_ref().is_some_and(|x| !x.changes.is_empty())
+        let action = match &x.t {
+            Transaction::Upgrade { install } if install.is_empty() => "Update system",
+            Transaction::Upgrade { .. } => "Update system and install",
+            Transaction::Install(_) => "Install",
+            Transaction::Remove(_) => "Remove",
+            Transaction::CleanCache { .. } => "Clean",
+        };
+        let changes: Vec<Row> = x
+            .changes
+            .iter()
+            .map(|c| {
+                let mut r = row(
+                    format!("{}:{}", c.kind.label(), c.name),
+                    vec![
+                        c.kind.label().into(),
+                        c.name.clone(),
+                        c.version.clone(),
+                        c.repo.clone(),
+                        rot_core::fmt::bytes(c.size),
+                    ],
+                );
+                if c.kind == Kind::Remove {
+                    r.tone = Tone::Warning;
+                }
+                r
+            })
+            .collect();
+        let log: Vec<Row> = x
+            .log
+            .iter()
+            .enumerate()
+            .map(|(i, l)| row(format!("{}", i + 1), vec![l.clone()]))
+            .collect();
+        let has_changes = !changes.is_empty();
+        let show_log =
+            matches!(stage, Stage::Running) || (!log.is_empty() && matches!(stage, Stage::Done(_)));
+        let tp = &self.txn_page;
+        ui.update(tp.title, |l| l.set_text(title));
+        ui.update(tp.note, |l| l.set_text(note));
+        ui.update(tp.confirm, |b| b.set_label(action));
+        set_rows(ui, tp.changes, changes);
+        let n = log.len();
+        set_rows(ui, tp.log, log);
+        if n > 0
+            && let Some(t) = ui.get_mut(tp.log)
         {
-            let rows: Vec<Row> = self
-                .txn
-                .as_ref()
-                .map(|x| {
-                    x.changes
-                        .iter()
-                        .map(|c| {
-                            let mut r = row(
-                                format!("{}:{}", c.kind.label(), c.name),
-                                vec![
-                                    c.kind.label().into(),
-                                    c.name.clone(),
-                                    c.version.clone(),
-                                    c.repo.clone(),
-                                    model::size_text(c.size),
-                                ],
-                            );
-                            if c.kind == Kind::Remove {
-                                r.tone = Tone::Warn;
-                            }
-                            r
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            let id = self.table(
-                ui,
-                root,
-                &[
-                    ("Action", 90.0),
-                    ("Package", 240.0),
-                    ("Version", 160.0),
-                    ("Repository", 100.0),
-                    ("Size", 100.0),
-                ],
-                rows,
-                false,
-                true,
-            );
-            self.vw.main = Some(id);
-        } else {
-            ui.add(root, Container::new(), Layout::default().grow(1.0));
+            t.scroll_to_row(n - 1);
         }
-        let bar = row_box(ui, root);
-        let mut vw = std::mem::take(&mut self.vw);
+        ui.set_hidden(tp.log, !show_log);
+        ui.set_hidden(tp.changes, show_log || !has_changes);
+        let review = stage == Stage::Review;
+        ui.set_hidden(tp.confirm, !(review && has_changes));
+        ui.set_hidden(tp.install_only, !(review && alt));
+        ui.set_hidden(
+            tp.cancel,
+            !matches!(stage, Stage::Previewing | Stage::Review),
+        );
+        ui.set_hidden(tp.close, !matches!(stage, Stage::Done(_)));
+        let focus = match stage {
+            Stage::Review if has_changes => Some(tp.confirm.id()),
+            Stage::Done(_) => Some(tp.close.id()),
+            _ => None,
+        };
+        if focus.is_some() {
+            ui.set_focus(focus);
+        }
         match stage {
-            Stage::Previewing => {
-                act_button(ui, &mut vw, bar, "Cancel", Act::Cancel);
-            }
-            Stage::Review => {
-                let has = self.txn.as_ref().is_some_and(|x| !x.changes.is_empty());
-                if has {
-                    let label = match &t {
-                        Transaction::Upgrade { install } if install.is_empty() => {
-                            "Update system".to_string()
-                        }
-                        Transaction::Upgrade { .. } => "Update system and install".to_string(),
-                        Transaction::Install(_) => "Install".to_string(),
-                        Transaction::Remove(_) => "Remove".to_string(),
-                        Transaction::CleanCache { .. } => "Clean".to_string(),
-                    };
-                    let b = act_button(ui, &mut vw, bar, &label, Act::Confirm);
-                    ui.set_focus(Some(b.id()));
-                }
-                if alt.is_some() {
-                    act_button(
-                        ui,
-                        &mut vw,
-                        bar,
-                        "Install without updating",
-                        Act::InstallOnly,
-                    );
-                }
-                act_button(ui, &mut vw, bar, "Cancel", Act::Cancel);
-            }
-            Stage::Running => {}
-            Stage::Done(_) => {
-                let b = act_button(ui, &mut vw, bar, "Close", Act::Close);
-                ui.set_focus(Some(b.id()));
-            }
-        }
-        self.vw = vw;
-        if let Stage::Review = stage
-            && alt.is_some()
-        {
-            self.say(
+            Stage::Review if alt => self.problem(
                 ui,
                 "Updates are pending. Installing without updating risks a partial upgrade, which Arch does not support.",
-            );
-        } else if let Stage::Review = stage {
-            self.say(
+            ),
+            Stage::Review => self.say(
                 ui,
                 "Review the changes above. Nothing happens until you confirm.",
-            );
+            ),
+            _ => {}
         }
+    }
+
+    fn end_txn(&mut self, ui: &mut Ui) {
+        self.txn = None;
+        self.say(ui, "");
+        self.refresh_groups(ui);
+        self.show(ui, self.view);
     }
 
     // ── messages ────────────────────────────────────────────────────────
@@ -1200,25 +1242,15 @@ pacman checks again and asks nothing more.",
                 Ok((i, f)) => {
                     self.installed = i;
                     self.foreign = f;
-                    if self.txn.is_none() {
-                        match self.view {
-                            View::Groups => {
-                                if self.open_group.is_some() {
-                                    Self::set_rows(ui, self.vw.main, self.group_pkg_rows());
-                                } else {
-                                    Self::set_rows(ui, self.vw.main, self.group_rows());
-                                }
-                            }
-                            View::Installed if self.inst[self.orphans as usize].is_none() => {
-                                if let Some(w) = self.waker.clone() {
-                                    work::installed(&w, self.orphans);
-                                }
-                            }
-                            _ => {}
-                        }
+                    self.refresh_groups(ui);
+                    if self.view == View::Installed
+                        && self.inst[self.orphans as usize].is_none()
+                        && let Some(w) = self.waker.clone()
+                    {
+                        work::installed(&w, self.orphans);
                     }
                 }
-                Err(e) => self.say(ui, format!("Cannot read installed packages: {e}")),
+                Err(e) => self.problem(ui, format!("Cannot read installed packages: {e}")),
             },
             Msg::Search(q, r) => {
                 if q != self.query {
@@ -1228,50 +1260,39 @@ pacman checks again and asks nothing more.",
                     Ok(v) => {
                         let n = v.len();
                         self.results = v;
-                        Self::set_rows(ui, self.vw.main, self.search_rows());
+                        set_rows(ui, self.search.results, self.search_rows());
                         self.say(ui, format!("{n} package(s) match \"{q}\"."));
                     }
-                    Err(e) => self.say(ui, format!("Search failed: {e}")),
+                    Err(e) => self.problem(ui, format!("Search failed: {e}")),
                 }
             }
             Msg::Installed(orphans, r) => match r {
                 Ok(v) => {
                     self.inst[orphans as usize] = Some(v);
-                    if self.view == View::Installed && self.txn.is_none() && orphans == self.orphans
-                    {
-                        Self::set_rows(ui, self.vw.main, self.installed_rows());
-                        let n = self
-                            .vw
-                            .main
-                            .and_then(|m| ui.get(m))
-                            .map_or(0, |t| t.model().len());
-                        self.say(ui, format!("{n} package(s)."));
+                    if orphans == self.orphans {
+                        self.refresh_installed(ui);
                     }
                 }
-                Err(e) => self.say(ui, format!("Cannot list packages: {e}")),
+                Err(e) => self.problem(ui, format!("Cannot list packages: {e}")),
             },
             Msg::Updates(r) => {
                 self.checking = false;
                 match r {
                     Ok(u) => {
                         let n = u.len();
-                        self.pending = Some(Pending {
-                            checked: now(),
+                        self.pending = Some(Recorded {
+                            checked: rot_core::fmt::now().max(0) as u64,
                             updates: u,
                         });
                         self.say(ui, format!("Checked: {n} update(s) pending."));
                     }
-                    Err(e) => self.say(ui, format!("Update check failed: {e}")),
+                    Err(e) => self.problem(ui, format!("Update check failed: {e}")),
                 }
-                if self.view == View::Updates && self.txn.is_none() {
-                    self.rebuild(ui);
-                }
+                self.refresh_updates(ui);
             }
             Msg::News(r) => {
                 self.news = Some(r);
-                if self.view == View::Updates && self.txn.is_none() {
-                    self.rebuild(ui);
-                }
+                self.refresh_updates(ui);
             }
             Msg::Details(name, r) => {
                 if name != self.detail_for {
@@ -1284,7 +1305,9 @@ pacman checks again and asks nothing more.",
                         .collect(),
                     Err(e) => vec![row("e", vec!["Error".into(), e])],
                 };
-                Self::set_rows(ui, self.vw.detail, rows);
+                if let Some(d) = self.detail_table() {
+                    set_rows(ui, d, rows);
+                }
             }
             Msg::Preview(id, r) => self.preview_done(ui, id, r),
             Msg::Line(l) => self.log_line(ui, l),
@@ -1292,7 +1315,7 @@ pacman checks again and asks nothing more.",
             Msg::Terminal(what, r) => {
                 match r {
                     Ok(()) => self.say(ui, format!("{what} finished.")),
-                    Err(e) => self.say(ui, format!("{what}: {e}")),
+                    Err(e) => self.problem(ui, format!("{what}: {e}")),
                 }
                 self.inst = [None, None];
                 if let Some(w) = &self.waker {
@@ -1304,99 +1327,94 @@ pacman checks again and asks nothing more.",
 
     // ── events ──────────────────────────────────────────────────────────
 
-    fn act(&mut self, ui: &mut Ui, a: Act) {
-        match a {
-            Act::Back => {
-                self.open_group = None;
-                self.rebuild(ui);
+    fn clicked(&mut self, ui: &mut Ui, w: WidgetId) {
+        let (g, s, i, u, t) = (
+            &self.groups,
+            &self.search,
+            &self.inst_page,
+            &self.updates,
+            &self.txn_page,
+        );
+        if w == g.back {
+            self.open_group(ui, None);
+        } else if w == g.sel_all || w == g.sel_none {
+            self.checks = if w == g.sel_all {
+                self.group_missing()
+            } else {
+                BTreeSet::new()
+            };
+            set_rows(ui, self.groups.pkgs, self.group_pkg_rows());
+        } else if w == g.install {
+            let (repo, aur): (Vec<_>, Vec<_>) = self.group_checked();
+            self.install(ui, repo, aur);
+        } else if w == g.remove {
+            let names: Vec<String> = self
+                .open_group
+                .as_deref()
+                .and_then(|id| self.catalog.as_ref()?.group(id))
+                .map(|g| {
+                    group_packages(g, self.platform)
+                        .into_iter()
+                        .filter(|p| p.source != Source::Aur && self.installed.contains(&p.name))
+                        .map(|p| p.name)
+                        .collect()
+                })
+                .unwrap_or_default();
+            self.remove(ui, names);
+        } else if w == s.go {
+            self.run_search(ui);
+        } else if w == s.install {
+            let names = selected(ui, self.search.results)
+                .into_iter()
+                .filter(|n| !self.installed.contains(n))
+                .collect();
+            self.install(ui, names, Vec::new());
+        } else if w == s.remove || w == i.remove {
+            let table = if w == s.remove { s.results } else { i.list };
+            let names = selected(ui, table)
+                .into_iter()
+                .filter(|n| self.installed.contains(n))
+                .collect();
+            self.remove(ui, names);
+        } else if w == i.remove_orphans {
+            let names = self.inst[1]
+                .as_deref()
+                .map(model::names_of)
+                .unwrap_or_default();
+            self.remove(ui, names);
+        } else if w == u.check {
+            if let Some(w) = &self.waker {
+                self.checking = true;
+                work::check_updates(w);
+                work::fetch_news(w);
+                self.news = None;
+                self.refresh_updates(ui);
+                self.say(ui, "Checking for updates with checkupdates");
             }
-            Act::SelAll | Act::SelNone => {
-                self.checks = if a == Act::SelAll {
-                    self.group_missing()
-                } else {
-                    BTreeSet::new()
-                };
-                Self::set_rows(ui, self.vw.main, self.group_pkg_rows());
-            }
-            Act::GroupInstall => {
-                let (repo, aur): (Vec<_>, Vec<_>) = self.group_checked();
-                self.install(ui, repo, aur);
-            }
-            Act::GroupRemove => {
-                let names: Vec<String> = self
-                    .open_group
-                    .as_deref()
-                    .and_then(|id| self.catalog.as_ref()?.group(id))
-                    .map(|g| {
-                        group_packages(g, self.platform)
-                            .into_iter()
-                            .filter(|p| p.source != Source::Aur && self.installed.contains(&p.name))
-                            .map(|p| p.name)
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                self.remove(ui, names);
-            }
-            Act::Search => self.run_search(ui),
-            Act::InstallSel => {
-                let names = self.selected(ui, self.vw.main);
-                let names = names
-                    .into_iter()
-                    .filter(|n| !self.installed.contains(n))
-                    .collect();
-                self.install(ui, names, Vec::new());
-            }
-            Act::RemoveSel => {
-                let names = self.selected(ui, self.vw.main);
-                let names = names
-                    .into_iter()
-                    .filter(|n| self.installed.contains(n))
-                    .collect();
-                self.remove(ui, names);
-            }
-            Act::RemoveOrphans => {
-                let names = self.inst[1]
-                    .as_deref()
-                    .map(model::names_of)
-                    .unwrap_or_default();
-                self.remove(ui, names);
-            }
-            Act::Check => {
-                if let Some(w) = &self.waker {
-                    self.checking = true;
-                    work::check_updates(w);
-                    work::fetch_news(w);
-                    self.news = None;
-                    self.rebuild(ui);
-                    self.say(ui, "Checking for updates with checkupdates");
-                }
-            }
-            Act::UpdateAll => self.begin(
+        } else if w == u.update {
+            self.begin(
                 ui,
                 Transaction::Upgrade {
                     install: Vec::new(),
                 },
                 None,
                 Vec::new(),
-            ),
-            Act::Confirm => self.confirm(ui),
-            Act::InstallOnly => {
-                let alt = self.txn.as_ref().and_then(|x| x.alt.clone());
-                let aur = self
-                    .txn
-                    .as_mut()
-                    .map(|x| std::mem::take(&mut x.after_aur))
-                    .unwrap_or_default();
-                self.txn = None;
-                if let Some(n) = alt {
-                    self.begin(ui, Transaction::Install(n), None, aur);
-                }
+            );
+        } else if w == t.confirm {
+            self.confirm(ui);
+        } else if w == t.install_only {
+            let alt = self.txn.as_ref().and_then(|x| x.alt.clone());
+            let aur = self
+                .txn
+                .as_mut()
+                .map(|x| std::mem::take(&mut x.after_aur))
+                .unwrap_or_default();
+            self.txn = None;
+            if let Some(n) = alt {
+                self.begin(ui, Transaction::Install(n), None, aur);
             }
-            Act::Cancel | Act::Close => {
-                self.txn = None;
-                self.rebuild(ui);
-                self.say(ui, "");
-            }
+        } else if w == t.cancel || w == t.close {
+            self.end_txn(ui);
         }
     }
 
@@ -1440,11 +1458,9 @@ pacman checks again and asks nothing more.",
     }
 
     fn run_search(&mut self, ui: &mut Ui) {
-        let q = self
-            .vw
-            .input
-            .and_then(|i| ui.get(i))
-            .map(|t| t.text().trim().to_string())
+        let q = ui
+            .get(self.search.field)
+            .map(|t| t.value().trim().to_string())
             .unwrap_or_default();
         if q.is_empty() {
             return;
@@ -1456,53 +1472,37 @@ pacman checks again and asks nothing more.",
         self.say(ui, format!("Searching for \"{q}\""));
     }
 
-    fn activated(&mut self, ui: &mut Ui, w: WidgetId, r: usize) {
-        if self.vw.news.is_some_and(|n| n.id() == w) {
-            if let Some(l) = self
-                .vw
-                .news
-                .and_then(|n| ui.get(n))
-                .and_then(|t| t.model().rows.get(r).map(|x| x.key.clone()))
-            {
+    fn activated(&mut self, ui: &mut Ui, w: WidgetId, key: u64) {
+        if w == self.updates.news {
+            if let Some(l) = name_of(ui, self.updates.news, key) {
                 work::open_url(l);
             }
             return;
         }
-        if !self.vw.main.is_some_and(|m| m.id() == w) {
-            return;
-        }
-        let Some(key) = self
-            .vw
-            .main
-            .and_then(|m| ui.get(m))
-            .and_then(|t| t.model().rows.get(r).map(|x| x.key.clone()))
-        else {
-            return;
-        };
-        match self.view {
-            View::Groups if self.open_group.is_none() => {
-                self.open_group = Some(key);
-                self.checks = self.group_missing();
-                self.rebuild(ui);
+        if w == self.groups.list {
+            if let Some(id) = name_of(ui, self.groups.list, key) {
+                self.open_group(ui, Some(id));
             }
-            View::Groups => {
-                if !self.checks.remove(&key) {
-                    self.checks.insert(key.clone());
-                }
-                Self::set_rows(ui, self.vw.main, self.group_pkg_rows());
-                self.request_details(ui, &key);
+        } else if w == self.groups.pkgs {
+            let Some(name) = name_of(ui, self.groups.pkgs, key) else {
+                return;
+            };
+            if !self.checks.remove(&name) {
+                self.checks.insert(name.clone());
             }
-            View::Updates => {}
-            _ => {
-                self.detail_for.clear();
-                self.request_details(ui, &key);
-            }
+            set_rows(ui, self.groups.pkgs, self.group_pkg_rows());
+            self.request_details(ui, &name);
+        } else if (w == self.search.results || w == self.inst_page.list)
+            && let Some(name) = name_of(ui, self.main_table().unwrap_or(self.search.results), key)
+        {
+            self.detail_for.clear();
+            self.request_details(ui, &name);
         }
     }
 
     fn command(&mut self, ui: &mut Ui, c: &str) {
         match c {
-            "quit" => self.quit(ui),
+            "quit" | "close" => self.quit(ui),
             "refresh" => {
                 if self.txn.is_some() {
                     return;
@@ -1512,21 +1512,58 @@ pacman checks again and asks nothing more.",
                 if let Some(w) = self.waker.clone() {
                     work::inventory(&w);
                 }
-                self.pending = load_pending().or(self.pending.take());
+                let (p, problem) = load_pending();
+                if let Some(p) = p {
+                    self.pending = Some(p);
+                }
+                if let Some(e) = problem {
+                    self.problem(ui, e);
+                }
+                self.refresh_updates(ui);
                 self.show(ui, self.view);
             }
             "find" => {
-                if let Some(i) = self.vw.input {
-                    ui.set_focus(Some(i.id()));
+                let f = match self.view {
+                    View::Installed => self.inst_page.filter.id(),
+                    _ => {
+                        self.goto(ui, View::Search);
+                        self.search.field.id()
+                    }
+                };
+                ui.set_focus(Some(f));
+            }
+            "copy" => {
+                if let Some(t) = self.main_table() {
+                    let names = selected(ui, t);
+                    if !names.is_empty() {
+                        ui.set_clipboard(names.join("\n"));
+                    }
                 }
             }
-            _ => {
-                if let Some(n) = c
-                    .strip_prefix("view.")
-                    .and_then(|n| n.parse::<usize>().ok())
-                    && let Some(v) = ALL.get(n)
+            "select_all" => {
+                if let Some(t) = self.main_table()
+                    && let Some(tb) = ui.get_mut(t)
                 {
-                    self.goto(ui, *v);
+                    let keys: Vec<u64> = (0..tb.model().len()).map(|r| tb.model().key(r)).collect();
+                    tb.select_keys(&keys);
+                }
+            }
+            "help" => {
+                ui.open_dialog(rot_ui::standard::help_dialog("Software", crate::USAGE));
+            }
+            "about" => {
+                ui.open_dialog(rot_ui::standard::about_dialog(
+                    "Rot Software",
+                    env!("CARGO_PKG_VERSION"),
+                    "Install, remove and update packages with pacman; AUR through paru.",
+                ));
+            }
+            _ => {
+                if let Some(v) = c
+                    .strip_prefix("view.")
+                    .and_then(|n| VIEWS.iter().position(|x| *x == n))
+                {
+                    self.goto(ui, ALL[v]);
                 }
             }
         }
@@ -1534,22 +1571,21 @@ pacman checks again and asks nothing more.",
 
     fn goto(&mut self, ui: &mut Ui, v: View) {
         if self.txn.as_ref().is_some_and(|x| x.stage == Stage::Running) {
-            self.say(ui, "A transaction is running; wait for it to finish.");
-            if let Some(l) = ui.get_mut(self.sidebar) {
-                l.select(Some(self.view.index()));
-            }
+            self.problem(ui, "A transaction is running; wait for it to finish.");
+            ui.update(self.stack, |s| s.set_value(TXN_PAGE));
             return;
         }
         self.txn = None;
-        if v != self.view {
+        if v != self.view && self.open_group.is_some() {
             self.open_group = None;
+            self.refresh_groups(ui);
         }
         self.show(ui, v);
     }
 
     fn quit(&mut self, ui: &mut Ui) {
         if self.txn.as_ref().is_some_and(|x| x.stage == Stage::Running) {
-            self.say(
+            self.problem(
                 ui,
                 "A transaction is running; quit after it finishes so pacman is not interrupted.",
             );
@@ -1565,73 +1601,62 @@ impl App for Software {
         if self.view == View::Installed {
             work::installed(&waker, false);
         }
-        if self.view == View::Updates {
-            work::fetch_news(&waker);
-        }
+        work::fetch_news(&waker);
         self.waker = Some(waker);
     }
 
     fn message(&mut self, ui: &mut Ui, msg: Message) {
-        if let Ok(m) = msg.downcast::<Msg>() {
-            self.msg(ui, *m);
+        match msg.downcast::<Msg>() {
+            Ok(m) => self.msg(ui, *m),
+            Err(msg) => {
+                if let Ok(f) = msg.downcast::<JobFailed>() {
+                    self.problem(ui, f.to_string());
+                }
+            }
         }
+    }
+
+    fn config_changed(&mut self, ui: &mut Ui, name: &str) {
+        if name != config::FILE {
+            return;
+        }
+        let (cfg, problem) = rot_ui::load_config(config::load, Some(self.config.clone()));
+        self.config = cfg;
+        match problem {
+            Some(p) => self.problem(ui, p),
+            None => self.say(ui, format!("{} reloaded.", config::FILE)),
+        }
+        self.bind_keys(ui);
     }
 
     fn event(&mut self, ui: &mut Ui, e: Event) {
         match e {
             Event::CloseRequested => self.quit(ui),
             Event::Command(c) => self.command(ui, &c),
-            Event::Clicked(w) => {
-                if let Some((_, a)) = self.vw.btns.iter().find(|(b, _)| *b == w).copied() {
-                    self.act(ui, a);
+            Event::Clicked(w) => self.clicked(ui, w),
+            Event::SelectionChanged(w, i) if w == self.stack.id() => {
+                if let Some(v) = ALL.get(i) {
+                    self.goto(ui, *v);
                 }
             }
-            Event::SelectionChanged(w, i) => {
-                if w == self.sidebar.id() {
-                    if let Some(v) = ALL.get(i)
-                        && (*v != self.view || self.txn.is_some())
-                    {
-                        self.goto(ui, *v);
-                    }
-                } else if self.vw.main.is_some_and(|m| m.id() == w) {
-                    let key = self.vw.main.and_then(|m| ui.get(m)).and_then(|t| {
-                        t.cursor_key().and_then(|k| {
-                            t.model()
-                                .rows
-                                .iter()
-                                .find(|r| key_of(&r.key) == k)
-                                .map(|r| r.key.clone())
-                        })
-                    });
-                    let in_list = self.view != View::Updates
-                        && !(self.view == View::Groups && self.open_group.is_none());
-                    if let Some(k) = key
-                        && in_list
-                    {
-                        self.request_details(ui, &k);
-                    }
+            Event::RowSelected(w, Some(_)) => {
+                let in_list = [self.groups.pkgs, self.search.results, self.inst_page.list]
+                    .iter()
+                    .any(|t| w == *t);
+                if in_list
+                    && let Some(k) =
+                        cursor_name(ui, self.main_table().unwrap_or(self.search.results))
+                {
+                    self.request_details(ui, &k);
                 }
             }
-            Event::Activated(w, r) => self.activated(ui, w, r),
-            Event::Submitted(w) => {
-                if self.vw.input.is_some_and(|i| i.id() == w) && self.view == View::Search {
-                    self.run_search(ui);
-                }
-            }
-            Event::Changed(w) => {
-                if self.vw.input.is_some_and(|i| i.id() == w) && self.view == View::Installed {
-                    self.filter = self
-                        .vw
-                        .input
-                        .and_then(|i| ui.get(i))
-                        .map(|t| t.text().to_string())
-                        .unwrap_or_default();
-                    Self::set_rows(ui, self.vw.main, self.installed_rows());
-                }
-            }
-            Event::Toggled(w, on) if self.vw.orphans.is_some_and(|c| c.id() == w) => {
+            Event::RowActivated(w, key) => self.activated(ui, w, key),
+            Event::Submitted(w) if w == self.search.field.id() => self.run_search(ui),
+            Event::Changed(w) if w == self.inst_page.filter.id() => self.refresh_installed(ui),
+            Event::Toggled(w, on) if w == self.inst_page.orphans.id() => {
                 self.orphans = on;
-                self.filter.clear();
+                ui.update(self.inst_page.filter, |f| f.set_value(""));
+                self.refresh_installed(ui);
                 self.show(ui, View::Installed);
             }
             _ => {}

@@ -8,7 +8,6 @@ use anyhow::{Result, bail};
 use rot_core::catalog::{Group, Source};
 use rot_core::pacman::{Transaction, Update};
 use rot_sys::process::shell_quote;
-use serde::Deserialize;
 
 /// Shown wherever an AUR package is listed or offered.
 pub const AUR_MARK: &str = "AUR \u{2014} user-maintained, unreviewed";
@@ -94,20 +93,6 @@ pub fn count(rows: &[Change], k: Kind) -> usize {
     rows.iter().filter(|c| c.kind == k).count()
 }
 
-pub fn size_text(b: u64) -> String {
-    const U: [&str; 4] = ["KiB", "MiB", "GiB", "TiB"];
-    if b < 1024 {
-        return format!("{b} B");
-    }
-    let mut v = b as f64 / 1024.0;
-    let mut i = 0;
-    while v >= 1024.0 && i < U.len() - 1 {
-        v /= 1024.0;
-        i += 1;
-    }
-    format!("{v:.1} {}", U[i])
-}
-
 pub fn summary(rows: &[Change]) -> String {
     let dl: u64 = rows
         .iter()
@@ -128,10 +113,10 @@ pub fn summary(rows: &[Change]) -> String {
     }
     let mut s = parts.join(", ");
     if dl > 0 {
-        s.push_str(&format!("; download {}", size_text(dl)));
+        s.push_str(&format!("; download {}", rot_core::fmt::bytes(dl)));
     }
     if freed > 0 {
-        s.push_str(&format!("; frees {}", size_text(freed)));
+        s.push_str(&format!("; frees {}", rot_core::fmt::bytes(freed)));
     }
     s
 }
@@ -170,7 +155,8 @@ pub fn manual_command(t: &Transaction) -> Result<String> {
     ))
 }
 
-/// `foot -e paru -S -- names`: paru shows each PKGBUILD for review.
+/// `paru -S -- names` (run in the user's terminal): paru shows each
+/// PKGBUILD for review.
 pub fn paru_argv(names: &[String]) -> Result<Vec<String>> {
     if names.is_empty() {
         bail!("no packages given");
@@ -181,10 +167,7 @@ pub fn paru_argv(names: &[String]) -> Result<Vec<String>> {
     {
         bail!("invalid package name {n:?}");
     }
-    let mut a: Vec<String> = ["foot", "-e", "paru", "-S", "--"]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
+    let mut a: Vec<String> = ["paru", "-S", "--"].iter().map(|s| s.to_string()).collect();
     a.extend(names.iter().cloned());
     Ok(a)
 }
@@ -313,37 +296,6 @@ pub fn group_state(
     (n, pk.len(), st)
 }
 
-// ── updates ─────────────────────────────────────────────────────────────
-
-/// `/var/lib/rot/updates.json`, written by `rot update --check --record`.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-pub struct Pending {
-    pub checked: u64,
-    pub updates: Vec<Update>,
-}
-
-pub fn parse_pending(text: &str) -> Result<Pending> {
-    Ok(serde_json::from_str(text)?)
-}
-
-/// `YYYY-MM-DD` for Unix seconds.
-pub fn date(secs: i64) -> String {
-    let z = secs.div_euclid(86_400) + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + i64::from(m <= 2);
-    format!("{y:04}-{m:02}-{d:02}")
-}
-
-pub fn updates_pending(p: Option<&Pending>) -> bool {
-    p.is_some_and(|p| !p.updates.is_empty())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -448,7 +400,7 @@ mod tests {
     fn paru_is_refused_for_bad_names() {
         assert_eq!(
             paru_argv(&["yay-bin".into()]).unwrap(),
-            ["foot", "-e", "paru", "-S", "--", "yay-bin"]
+            ["paru", "-S", "--", "yay-bin"]
         );
         assert!(paru_argv(&["-Syu".into()]).is_err());
         assert!(paru_argv(&[]).is_err());
@@ -475,15 +427,7 @@ mod tests {
     }
 
     #[test]
-    fn updates_json_and_news() {
-        let p = parse_pending(
-            r#"{"checked":1760000000,"updates":[{"name":"linux","from":"6.1-1","to":"6.2-1"}]}"#,
-        )
-        .unwrap();
-        assert!(updates_pending(Some(&p)));
-        assert!(!updates_pending(None));
-        assert!(parse_pending("{").is_err());
-        assert_eq!(date(1_761_994_800), "2025-11-01");
+    fn unread_news() {
         let feed = "<rss><channel><item><title>Manual intervention</title><link>https://archlinux.org/news/x/</link><pubDate>Sat, 01 Nov 2025 12:00:00 +0000</pubDate></item></channel></rss>";
         let items = rot_core::news::parse_feed(feed);
         let log = "[2025-10-01T10:00:00+0000] [PACMAN] starting full system upgrade\n";

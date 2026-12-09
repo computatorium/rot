@@ -1,0 +1,24 @@
+# rot-software defaults.
+#
+# Installed as /usr/share/rot/software.toml for reference; the same values
+# are compiled in. Put overrides in /etc/rot/software.toml (machine) or
+# ~/.config/rot/software.toml (user); a file only needs the keys it changes.
+# Changes apply while Software runs. Appearance comes from rot.toml.
+schema = 1
+
+[keys]
+# Command = chord ("Ctrl+Shift+K", several separated by "|", "" unbinds).
+# Standard commands every Rot application shares:
+# quit = "Ctrl+Q"
+# close = "Ctrl+W"
+# preferences = "Ctrl+,"
+# help = "F1"
+# find = "Ctrl+F"
+# refresh = "F5"
+# copy = "Ctrl+C"
+# select_all = "Ctrl+A"
+# Software's views:
+# "view.groups" = "Ctrl+1"
+# "view.search" = "Ctrl+2"
+# "view.installed" = "Ctrl+3"
+# "view.updates" = "Ctrl+4"

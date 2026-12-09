@@ -134,11 +134,13 @@ impl SpinBox {
     pub fn value(&self) -> f64 {
         self.model.value
     }
-    pub fn set_value(&mut self, v: f64) {
-        self.model.set(v);
-        if !self.editing {
+    /// True if it changed.
+    pub fn set_value(&mut self, v: f64) -> bool {
+        let changed = self.model.set(v);
+        if changed && !self.editing {
             self.edit.set_text(self.model.text());
         }
+        changed
     }
     pub fn model(&self) -> &SpinModel {
         &self.model
@@ -233,15 +235,10 @@ impl Widget for SpinBox {
         }
         // Text.
         let text = self.shown();
-        if self
-            .layout
-            .as_ref()
-            .is_none_or(|(t, sc, _)| *t != text || *sc != s)
-        {
-            let st = cx.theme.text_style(&look);
-            self.layout = Some((text.clone(), s, cx.text.layout(&text, &st, None, s)));
-        }
-        let l = &self.layout.as_ref().expect("set above").2;
+        let st = cx.theme.text_style(&look);
+        let l = super::keyed_layout(&mut self.layout, &text, s, || {
+            cx.text.layout(&text, &st, None, s)
+        });
         let area = PxRect::new(inner.x0, inner.y0, up.x0, inner.y1);
         let pad = px(look.pad_x, s);
         let (tx, ty) = text_origin(area, pad, l, s);
@@ -437,6 +434,10 @@ impl Widget for SpinBox {
             value: Some(format!("{}{}", self.model.text(), self.suffix)),
             ..Access::default()
         }
+    }
+
+    fn form_value(&self) -> Option<crate::dialog::Value> {
+        Some(crate::dialog::Value::Number(self.model.value))
     }
 }
 

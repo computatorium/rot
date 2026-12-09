@@ -34,8 +34,8 @@ fn names(n: usize) -> Rows {
 
 fn cols() -> Vec<Column> {
     vec![
-        Column::new("Name").width(120.0).sortable(),
-        Column::new("Size").width(80.0).numeric(),
+        Column::new("Name").width(120.0).sortable(true),
+        Column::new("Size").width(80.0).numeric(true),
     ]
 }
 
@@ -224,7 +224,7 @@ fn multi_selection_with_ctrl_shift_keys_and_activation() {
     let mut time = 0;
     let x = b.x0 + 20.0;
     click(&mut ui, x, row_y(b, ch, 2), BUTTON_LEFT, &mut time);
-    assert!(events(&mut ui).contains(&Event::SelectionChanged(t.id(), 2)));
+    assert!(events(&mut ui).contains(&Event::RowSelected(t.id(), Some(1002))));
     assert_eq!(ui.get(t).unwrap().selected_keys(), vec![1002]);
     ui.set_modifiers(shift());
     click(&mut ui, x, row_y(b, ch, 5), BUTTON_LEFT, &mut time);
@@ -270,7 +270,10 @@ fn multi_selection_with_ctrl_shift_keys_and_activation() {
     assert!((10..19).contains(&page), "page {page}");
     let _ = events(&mut ui);
     ui.key(KeyPress::new(Key::Enter));
-    assert_eq!(events(&mut ui), vec![Event::Activated(t.id(), page)]);
+    assert_eq!(
+        events(&mut ui),
+        vec![Event::RowActivated(t.id(), 1000 + page as u64)]
+    );
     // Double click activates.
     ui.key(KeyPress::new(Key::Home));
     ui.pointer_move(x, row_y(b, ch, 1));
@@ -279,7 +282,7 @@ fn multi_selection_with_ctrl_shift_keys_and_activation() {
     ui.pointer_button(BUTTON_LEFT, true, 50_100);
     ui.pointer_button(BUTTON_LEFT, false, 50_110);
     let ev = events(&mut ui);
-    assert!(ev.contains(&Event::Activated(t.id(), 1)), "{ev:?}");
+    assert!(ev.contains(&Event::RowActivated(t.id(), 1001)), "{ev:?}");
     // A single-selection table ignores Ctrl and Shift.
     let (mut ui, t) = table_ui(1.0, Table::new(cols(), names(20)));
     let b = ui.bounds(t).unwrap();
@@ -305,8 +308,11 @@ fn single_click_activates_but_modified_clicks_only_select() {
     let mut time = 0;
     click(&mut ui, x, row_y(b, ch, 3), BUTTON_LEFT, &mut time);
     let ev = events(&mut ui);
-    assert!(ev.contains(&Event::SelectionChanged(t.id(), 3)), "{ev:?}");
-    assert!(ev.contains(&Event::Activated(t.id(), 3)), "{ev:?}");
+    assert!(
+        ev.contains(&Event::RowSelected(t.id(), Some(1003))),
+        "{ev:?}"
+    );
+    assert!(ev.contains(&Event::RowActivated(t.id(), 1003)), "{ev:?}");
     assert_eq!(ui.get(t).unwrap().selected_keys(), vec![1003]);
     // Ctrl and Shift clicks select without opening anything.
     ui.set_modifiers(ctrl());
@@ -316,7 +322,7 @@ fn single_click_activates_but_modified_clicks_only_select() {
     ui.set_modifiers(Mods::default());
     let ev = events(&mut ui);
     assert!(
-        !ev.iter().any(|e| matches!(e, Event::Activated(..))),
+        !ev.iter().any(|e| matches!(e, Event::RowActivated(..))),
         "{ev:?}"
     );
     assert_eq!(ui.get(t).unwrap().selected_keys(), vec![1005, 1006, 1007]);
@@ -329,12 +335,12 @@ fn single_click_activates_but_modified_clicks_only_select() {
     }
     let n = events(&mut ui)
         .iter()
-        .filter(|e| matches!(e, Event::Activated(..)))
+        .filter(|e| matches!(e, Event::RowActivated(..)))
         .count();
     assert_eq!(n, 1);
     // Enter still activates.
     ui.key(KeyPress::new(Key::Enter));
-    assert!(events(&mut ui).contains(&Event::Activated(t.id(), 1)));
+    assert!(events(&mut ui).contains(&Event::RowActivated(t.id(), 1001)));
 }
 
 #[test]
@@ -582,15 +588,15 @@ fn context_requests_type_ahead_columns_stripes_and_scrolling() {
     // Right click selects the row (if it is not selected) and asks for a menu.
     click(&mut ui, x, row_y(b, ch, 3), BUTTON_RIGHT, &mut time);
     let ev = events(&mut ui);
-    assert!(ev.contains(&Event::SelectionChanged(t.id(), 3)));
+    assert!(ev.contains(&Event::RowSelected(t.id(), Some(503))));
     assert!(
         ev.iter()
-            .any(|e| matches!(e, Event::RowContext { key: Some(503), .. }))
+            .any(|e| matches!(e, Event::RowContext(_, Some(503), _)))
     );
     // On the selected row: no change of selection.
     click(&mut ui, x, row_y(b, ch, 3), BUTTON_RIGHT, &mut time);
     let ev = events(&mut ui);
-    assert!(!ev.iter().any(|e| matches!(e, Event::SelectionChanged(..))));
+    assert!(!ev.iter().any(|e| matches!(e, Event::RowSelected(..))));
     // Empty space below the rows and the header have their own requests.
     let (mut ui2, t2) = table_ui(1.0, Table::new(cols(), names(2)));
     let b2 = ui2.bounds(t2).unwrap();
@@ -598,7 +604,7 @@ fn context_requests_type_ahead_columns_stripes_and_scrolling() {
     assert!(
         events(&mut ui2)
             .iter()
-            .any(|e| matches!(e, Event::RowContext { key: None, .. }))
+            .any(|e| matches!(e, Event::RowContext(_, None, _)))
     );
     click(&mut ui2, x, b2.y0 + 4.0, BUTTON_RIGHT, &mut time);
     let ev = events(&mut ui2);
@@ -613,7 +619,7 @@ fn context_requests_type_ahead_columns_stripes_and_scrolling() {
     assert!(
         events(&mut ui)
             .iter()
-            .any(|e| matches!(e, Event::RowContext { key: Some(503), .. }))
+            .any(|e| matches!(e, Event::RowContext(_, Some(503), _)))
     );
     // Type-ahead on the first column: "b" -> banana, "bl" -> blueberry.
     ui.key(KeyPress::new(Key::Home));
@@ -713,7 +719,7 @@ fn context_menu_opens_after_the_row_is_selected_and_the_choice_is_a_command() {
         &mut time,
     );
     let ev = events(&mut ui);
-    assert!(ev.contains(&Event::SelectionChanged(t.id(), 2)));
+    assert!(ev.contains(&Event::RowSelected(t.id(), Some(1002))));
     let reqs = ui.take_surface_requests();
     assert!(
         matches!(reqs.as_slice(), [SurfaceRequest::OpenPopup { owner, .. }] if *owner == t.id()),
@@ -742,4 +748,49 @@ fn visibility_changes_are_events_once() {
     ui.set_visible(false);
     ui.set_visible(false);
     assert_eq!(events(&mut ui), vec![Event::Visible(false)]);
+}
+
+#[test]
+fn inline_rename_commits_on_enter_and_cancels_on_escape() {
+    for scale in [1.0, 1.5] {
+        let columns = vec![
+            Column::new("Name").width(160.0).editable(true, true),
+            Column::new("Size").width(80.0).numeric(true),
+        ];
+        let rows = Rows(vec![(7, "photo.jpg".into(), 1), (9, "notes.txt".into(), 2)]);
+        let (mut ui, t) = table_ui(scale, Table::new(columns, rows));
+        ui.set_focus(Some(t.id()));
+        ui.key(KeyPress::new(Key::Down));
+        let _ = events(&mut ui);
+        // F2 edits the cursor row's editable column with the stem selected.
+        ui.key(KeyPress::new(Key::F(2)));
+        assert_eq!(ui.get(t).unwrap().editing(), Some((7, 0)));
+        let mut f = Frame::new(&ui);
+        f.paint(&mut ui);
+        // The edit box: focus frame on the cell's left edge, the stem
+        // inverted next to it.
+        let th = ui.theme().clone();
+        let b = ui.bounds(t).unwrap();
+        let ch = th.metrics.control_h;
+        let py = px(row_y(b, ch, 0), scale);
+        let fx = px(b.x0, scale);
+        assert_eq!(f.px(fx, py), th.input.focus, "scale {scale}");
+        let sel = (fx + 1..fx + px(40.0, scale)).any(|x| f.px(x, py) == th.input.selection);
+        assert!(sel, "stem selected at scale {scale}");
+        // Typing replaces the stem; Enter commits with the extension kept.
+        ui.key(KeyPress::text("cat"));
+        ui.key(KeyPress::new(Key::Enter));
+        assert_eq!(
+            events(&mut ui),
+            vec![Event::CellEdited(t.id(), 7, 0, "cat.jpg".into())]
+        );
+        assert_eq!(ui.get(t).unwrap().editing(), None);
+        // Esc cancels without an event.
+        assert!(ui.update(t, |w| w.begin_edit(9, 0)));
+        ui.key(KeyPress::text("x"));
+        ui.key(KeyPress::new(Key::Escape));
+        assert!(events(&mut ui).is_empty());
+        // Columns that are not editable refuse.
+        assert!(!ui.update(t, |w| w.begin_edit(9, 1)));
+    }
 }

@@ -35,17 +35,21 @@ impl RadioGroup {
         }
     }
 
-    pub fn horizontal(mut self) -> Self {
-        self.horizontal = true;
+    pub fn horizontal(mut self, h: bool) -> Self {
+        self.horizontal = h;
         self
     }
 
-    pub fn selected(&self) -> usize {
+    pub fn value(&self) -> usize {
         self.selected
     }
 
-    pub fn set_selected(&mut self, i: usize) {
-        self.selected = i.min(self.options.len().saturating_sub(1));
+    /// True if it changed.
+    pub fn set_value(&mut self, i: usize) -> bool {
+        let i = i.min(self.options.len().saturating_sub(1));
+        let changed = self.selected != i;
+        self.selected = i;
+        changed
     }
 
     fn ensure_text(&mut self, ts: &mut rot_text::TextSystem, theme: &crate::Theme, scale: f32) {
@@ -209,5 +213,9 @@ impl Widget for RadioGroup {
                 .collect(),
             ..Access::default()
         }
+    }
+
+    fn form_value(&self) -> Option<crate::dialog::Value> {
+        Some(crate::dialog::Value::Index(Some(self.selected)))
     }
 }

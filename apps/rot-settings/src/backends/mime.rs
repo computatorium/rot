@@ -1,22 +1,29 @@
-//! Default applications: `xdg-mime query default` / `xdg-mime default`
-//! (which own `mimeapps.list`), candidates from the desktop entries that
-//! declare the type (the launcher's parser, shared through rot-desktop).
+//! Default applications: per role the default and the candidates for its
+//! first type from rot-desktop (`mimeapps.list` per the XDG specification,
+//! desktop entries declaring the type or a parent of it); setting one
+//! writes the user's `mimeapps.list` for every type of the role. The
+//! Terminal role has no MIME type: it is `rot.toml [desktop] terminal`,
+//! offered among the entries in the `TerminalEmulator` category.
 
 use rot_desktop::Entry;
-use rot_sys::cancel::CancelToken;
-use rot_sys::process::Cmd;
+use rot_desktop::mime::{self, Associations, MimeDb};
 
 use crate::live::Op;
+use crate::store::{self, Env, Target};
 
 pub struct Role {
     pub id: &'static str,
     pub label: &'static str,
     /// The first type picks the candidates and reads the current default;
-    /// setting the default sets every type.
+    /// setting the default sets every type. Empty for the Terminal role.
     pub mimes: &'static [&'static str],
 }
 
-/// There is no standard MIME type for a terminal emulator, so it has no row.
+/// The role that is `rot.toml [desktop] terminal`.
+pub const TERMINAL: &str = "terminal";
+/// Its key in `rot.toml`.
+pub const TERMINAL_KEY: &str = "desktop.terminal";
+
 pub const ROLES: &[Role] = &[
     Role {
         id: "browser",
@@ -68,15 +75,21 @@ pub const ROLES: &[Role] = &[
         label: "PDF viewer",
         mimes: &["application/pdf"],
     },
+    Role {
+        id: TERMINAL,
+        label: "Terminal",
+        mimes: &[],
+    },
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RoleView {
     /// Index into [`ROLES`].
     pub role: usize,
-    /// Desktop file id of the current default.
+    /// Desktop file id of the current default (for the Terminal role the
+    /// setting, which may also be a command).
     pub current: Option<String>,
-    /// (desktop file id, name), by name.
+    /// (desktop file id, name), best first.
     pub candidates: Vec<(String, String)>,
     /// Why this role's default could not be read; the other roles are
     /// unaffected.
@@ -88,21 +101,9 @@ pub struct MimeState {
     pub roles: Vec<RoleView>,
 }
 
-/// Entries that say they open `mime`, as (id, name) by name.
-pub fn candidates_for(entries: &[Entry], mime: &str) -> Vec<(String, String)> {
-    let mut v: Vec<(String, String)> = entries
-        .iter()
-        .filter(|e| e.mime_types.iter().any(|m| m == mime))
-        .map(|e| (e.id.clone(), e.name.clone()))
-        .collect();
-    v.sort_by_cached_key(|(id, name)| (name.to_lowercase(), id.clone()));
-    v.dedup();
-    v
-}
-
 /// The options of a role's combo box and the selected one. A current
-/// default that no entry lists (uninstalled, or hidden) is still shown, so
-/// the combo never claims something else is the default.
+/// default that no entry lists (uninstalled, hidden, or a command) is
+/// still shown, so the combo never claims something else is the default.
 pub fn choices(view: &RoleView) -> (Vec<(String, String)>, Option<usize>) {
     let mut opts = view.candidates.clone();
     let sel = match &view.current {
@@ -118,56 +119,77 @@ pub fn choices(view: &RoleView) -> (Vec<(String, String)>, Option<usize>) {
     (opts, sel)
 }
 
-fn run(args: &[&str]) -> Result<String, String> {
-    let cmd = Cmd::tool("xdg-mime")
-        .map_err(|_| "xdg-mime is not installed (package xdg-utils)".to_string())?
-        .args(args);
-    let f = cmd
-        .capture(&CancelToken::new())
-        .map_err(|e| format!("xdg-mime: {e:#}"))?;
-    if f.success() {
-        Ok(f.stdout_str())
-    } else {
-        Err(f.describe_failure("xdg-mime"))
+fn pairs<'a>(es: impl IntoIterator<Item = &'a Entry>) -> Vec<(String, String)> {
+    es.into_iter()
+        .map(|e| (e.id.clone(), e.name.clone()))
+        .collect()
+}
+
+/// The Terminal role: entries in the `TerminalEmulator` category by name;
+/// the setting, else `foot.desktop` when installed, else `foot`.
+fn terminal_view(role: usize, apps: &[Entry], setting: Result<Option<String>, String>) -> RoleView {
+    let candidates = pairs(
+        apps.iter()
+            .filter(|e| e.categories.iter().any(|c| c == "TerminalEmulator")),
+    );
+    let (current, error) = match setting {
+        Ok(Some(s)) => (Some(s), None),
+        Ok(None) => {
+            let id = format!("{}.desktop", rot_desktop::launch::DEFAULT_TERMINAL);
+            let cur = if candidates.iter().any(|(i, _)| *i == id) {
+                id
+            } else {
+                rot_desktop::launch::DEFAULT_TERMINAL.to_string()
+            };
+            (Some(cur), None)
+        }
+        Err(e) => (None, Some(e)),
+    };
+    RoleView {
+        role,
+        current,
+        candidates,
+        error,
     }
 }
 
-pub fn query_default(mime: &str) -> Result<Option<String>, String> {
-    let out = run(&["query", "default", mime])?;
-    Ok(Some(out.trim().to_string()).filter(|s| !s.is_empty()))
-}
-
-pub fn read_state() -> Result<MimeState, String> {
-    let entries = rot_desktop::load_all(
-        rot_desktop::find_files(&rot_desktop::app_dirs()),
-        &rot_desktop::locale_keys(&rot_desktop::env_locale()),
-        &rot_desktop::current_desktops(),
-    );
-    Ok(state_with(&entries, query_default))
-}
-
-/// One result per role: a failed query marks that role only.
 fn state_with(
-    entries: &[Entry],
-    query: impl Fn(&str) -> Result<Option<String>, String>,
+    db: &MimeDb,
+    assoc: &Associations,
+    apps: &[Entry],
+    terminal: Result<Option<String>, String>,
 ) -> MimeState {
+    let mut terminal = Some(terminal);
     let roles = ROLES
         .iter()
         .enumerate()
-        .map(|(i, r)| {
-            let (current, error) = match query(r.mimes[0]) {
-                Ok(c) => (c, None),
-                Err(e) => (None, Some(e)),
-            };
-            RoleView {
+        .map(|(i, r)| match r.mimes.first() {
+            None => terminal_view(i, apps, terminal.take().unwrap_or(Ok(None))),
+            Some(m) => RoleView {
                 role: i,
-                current,
-                candidates: candidates_for(entries, r.mimes[0]),
-                error,
-            }
+                current: mime::default_app(db, assoc, apps, m).map(|e| e.id),
+                candidates: pairs(mime::candidates(db, assoc, apps, m)),
+                error: None,
+            },
         })
         .collect();
     MimeState { roles }
+}
+
+pub fn read_state() -> Result<MimeState, String> {
+    let terminal = Env::system()
+        .map_err(|e| format!("{e:#}"))
+        .and_then(|env| store::Layers::load(&env, Target::Rot))
+        .map(|l| {
+            l.effective(TERMINAL_KEY)
+                .and_then(|v| v.as_str().map(String::from))
+        });
+    Ok(state_with(
+        &MimeDb::load_system(),
+        &Associations::load(),
+        &rot_desktop::load_apps(),
+        terminal,
+    ))
 }
 
 pub fn act(op: &Op) -> Result<(), String> {
@@ -175,66 +197,76 @@ pub fn act(op: &Op) -> Result<(), String> {
         return Ok(());
     };
     let r = ROLES.get(*role).ok_or("no such role")?;
-    let mut args = vec!["default", id.as_str()];
-    args.extend(r.mimes);
-    run(&args).map(|_| ())
+    if r.id == TERMINAL {
+        let env = Env::system().map_err(|e| format!("{e:#}"))?;
+        return store::write(
+            &env,
+            Target::Rot,
+            TERMINAL_KEY,
+            &toml::Value::from(id.as_str()),
+        )
+        .map(|_| ());
+    }
+    mime::set_default(id, r.mimes).map_err(|e| format!("{e:#}"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn entry(id: &str, name: &str, mimes: &[&str]) -> Entry {
+    fn entry(id: &str, name: &str, mimes: &[&str], categories: &[&str]) -> Entry {
         Entry {
             id: id.into(),
             name: name.into(),
-            generic_name: None,
-            keywords: vec![],
             mime_types: mimes.iter().map(|s| s.to_string()).collect(),
+            categories: categories.iter().map(|s| s.to_string()).collect(),
             exec: vec![id.into()],
-            icon: None,
-            file: String::new(),
-            terminal: false,
-            path: None,
+            ..Entry::default()
         }
     }
 
-    #[test]
-    fn one_failing_role_does_not_hide_the_others() {
-        let st = state_with(&[], |m| {
-            if m == ROLES[1].mimes[0] {
-                Err("boom".into())
-            } else {
-                Ok(Some("a.desktop".into()))
-            }
-        });
-        assert_eq!(st.roles.len(), ROLES.len());
-        assert_eq!(st.roles[1].error.as_deref(), Some("boom"));
-        assert_eq!(st.roles[0].current.as_deref(), Some("a.desktop"));
-        assert!(st.roles[0].error.is_none() && st.roles[2].error.is_none());
-    }
-
-    #[test]
-    fn candidates_are_the_entries_declaring_the_type_by_name() {
-        let es = [
-            entry("zed.desktop", "Zed", &["text/plain"]),
-            entry("foot.desktop", "foot", &[]),
+    fn apps() -> Vec<Entry> {
+        vec![
+            entry("zed.desktop", "Zed", &["text/plain"], &[]),
+            entry("foot.desktop", "foot", &[], &["System", "TerminalEmulator"]),
             entry(
                 "ff.desktop",
                 "Firefox",
                 &["x-scheme-handler/http", "text/html"],
+                &[],
             ),
-            entry("edit.desktop", "Edit", &["text/plain", "text/x-c"]),
-        ];
+            entry("edit.desktop", "Edit", &["text/plain", "text/x-c"], &[]),
+        ]
+    }
+
+    fn role(id: &str) -> usize {
+        ROLES.iter().position(|r| r.id == id).unwrap()
+    }
+
+    #[test]
+    fn roles_read_defaults_and_candidates_and_the_terminal_its_setting() {
+        let db = MimeDb::from_globs("");
+        let assoc = Associations::from_texts(&["[Default Applications]\ntext/plain=zed.desktop\n"]);
+        let st = state_with(&db, &assoc, &apps(), Ok(None));
+        assert_eq!(st.roles.len(), ROLES.len());
+        let editor = &st.roles[role("editor")];
+        assert_eq!(editor.current.as_deref(), Some("zed.desktop"));
         assert_eq!(
-            candidates_for(&es, "text/plain"),
+            editor.candidates,
             [
                 ("edit.desktop".to_string(), "Edit".to_string()),
                 ("zed.desktop".to_string(), "Zed".to_string())
             ]
         );
-        assert_eq!(candidates_for(&es, "x-scheme-handler/http").len(), 1);
-        assert!(candidates_for(&es, "audio/flac").is_empty());
+        let browser = &st.roles[role("browser")];
+        assert_eq!(browser.current.as_deref(), Some("ff.desktop"));
+        let term = &st.roles[role(TERMINAL)];
+        assert_eq!(term.current.as_deref(), Some("foot.desktop"));
+        assert_eq!(term.candidates.len(), 1);
+        let st = state_with(&db, &assoc, &apps(), Err("rot.toml: bad".into()));
+        let term = &st.roles[role(TERMINAL)];
+        assert_eq!(term.error.as_deref(), Some("rot.toml: bad"));
+        assert!(st.roles[role("editor")].error.is_none());
     }
 
     fn view(current: Option<&str>) -> RoleView {
@@ -266,8 +298,11 @@ mod tests {
     }
 
     #[test]
-    fn every_role_has_a_type_and_no_terminal_row() {
-        assert!(ROLES.iter().all(|r| !r.mimes.is_empty()));
-        assert!(ROLES.iter().all(|r| r.id != "terminal"));
+    fn every_role_but_the_terminal_has_a_type() {
+        assert!(
+            ROLES
+                .iter()
+                .all(|r| r.mimes.is_empty() == (r.id == TERMINAL))
+        );
     }
 }

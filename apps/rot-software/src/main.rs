@@ -10,13 +10,14 @@
 // groups only, not by search.
 // ROT-GAP(software-ratings): no screenshots, ratings or AppStream data.
 mod app;
+mod config;
 mod model;
 mod work;
 
 use anyhow::Result;
 use rot_ui::{Ui, WindowSpec};
 
-const USAGE: &str = "\
+pub const USAGE: &str = "\
 Usage: rot-software [VIEW]
 
 Install, remove and update packages (pacman, AUR through paru).
@@ -24,7 +25,9 @@ Install, remove and update packages (pacman, AUR through paru).
   VIEW            Open this view: groups, search, installed, updates.
   -h, --help      Show this help.
 
-Keys: Ctrl+1..4 views, Ctrl+F search or filter, F5 refresh, Ctrl+Q quit.";
+Keys: Ctrl+1..4 views, Ctrl+F search or filter, F5 refresh, Ctrl+Q quit.
+Configuration: ~/.config/rot/software.toml [keys] (see
+/usr/share/rot/software.toml).";
 
 fn main() {
     let mut view = None;

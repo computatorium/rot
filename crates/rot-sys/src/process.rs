@@ -397,6 +397,98 @@ impl Cmd {
     }
 }
 
+/// Start a program that outlives the caller (an application the user
+/// launched): resolved to an absolute path with [`tools::find`], argument
+/// vector only (never a shell), standard streams on `/dev/null`, in its own
+/// session with an empty signal mask and every signal at its default
+/// disposition. Returns its pid once it has `exec`ed; a missing program or
+/// a failed `exec` is an error.
+///
+/// Double fork: the direct child forks the program and exits at once; it is
+/// reaped here before returning, and the program is re-parented to the
+/// session's subreaper or init. No zombie is left and no reaper thread
+/// exists. The one spawn that does not go through [`Cmd`], which always
+/// waits for its children.
+pub fn spawn_detached(argv: &[impl AsRef<OsStr>], cwd: Option<&Path>) -> Result<u32> {
+    let Some(first) = argv.first() else {
+        bail!("nothing to run: the command is empty");
+    };
+    let first = first.as_ref();
+    let name = first
+        .to_str()
+        .with_context(|| format!("cannot start {first:?}: the program name is not UTF-8"))?;
+    let program = tools::find(name).with_context(|| {
+        format!("cannot start {name}: it is not installed (not found in PATH); install it or choose another program")
+    })?;
+    let mut fds = [0; 2];
+    // SAFETY: `fds` is a valid two-element array.
+    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
+        return Err(std::io::Error::last_os_error()).context("cannot start a program: pipe2");
+    }
+    // SAFETY: both descriptors are fresh and owned by nobody else.
+    let (rd, wr) = unsafe {
+        use std::os::fd::FromRawFd;
+        (
+            std::fs::File::from_raw_fd(fds[0]),
+            std::os::fd::OwnedFd::from_raw_fd(fds[1]),
+        )
+    };
+    let wr_fd = std::os::fd::AsRawFd::as_raw_fd(&wr);
+    let sigrtmax = libc::SIGRTMAX();
+    let mut c = Command::new(&program);
+    c.args(&argv[1..])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if let Some(d) = cwd {
+        c.current_dir(d);
+    }
+    // SAFETY: runs in the forked child before exec and uses only
+    // async-signal-safe calls (fork, write, _exit, setsid, sigaction,
+    // sigprocmask) on its own stack.
+    unsafe {
+        c.pre_exec(move || {
+            match libc::fork() {
+                -1 => return Err(std::io::Error::last_os_error()),
+                0 => {}
+                pid => {
+                    // The intermediate child: report the program's pid, go.
+                    let b = pid.to_ne_bytes();
+                    libc::write(wr_fd, b.as_ptr().cast(), b.len());
+                    libc::_exit(0);
+                }
+            }
+            libc::setsid();
+            let mut dfl: libc::sigaction = std::mem::zeroed();
+            dfl.sa_sigaction = libc::SIG_DFL;
+            for sig in 1..=sigrtmax {
+                if sig != libc::SIGKILL && sig != libc::SIGSTOP {
+                    libc::sigaction(sig, &dfl, std::ptr::null_mut());
+                }
+            }
+            let mut set: libc::sigset_t = std::mem::zeroed();
+            libc::sigemptyset(&mut set);
+            libc::sigprocmask(libc::SIG_SETMASK, &set, std::ptr::null_mut());
+            Ok(())
+        });
+    }
+    // `spawn` returns once the program has exec'ed, or with the reason it
+    // could not: the standard library's error pipe is inherited by the
+    // grandchild and closes on its exec.
+    let spawned = c.spawn();
+    drop(wr);
+    let mut child = spawned.with_context(|| format!("cannot start {}", program.display()))?;
+    let _ = child.wait();
+    let mut b = [0u8; 4];
+    (&rd).read_exact(&mut b).with_context(|| {
+        format!(
+            "cannot start {}: the launch did not report a process id",
+            program.display()
+        )
+    })?;
+    Ok(i32::from_ne_bytes(b) as u32)
+}
+
 /// Quote an argument for display only (never executed).
 pub fn shell_quote(s: &str) -> String {
     if !s.is_empty()
@@ -406,5 +498,39 @@ pub fn shell_quote(s: &str) -> String {
         s.to_string()
     } else {
         format!("'{}'", s.replace('\'', r"'\''"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Field `n` (1-based, as in proc(5)) of `/proc/<pid>/stat`.
+    fn stat_field(pid: u32, n: usize) -> Option<i64> {
+        let s = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        let rest = &s[s.rfind(')')? + 2..];
+        rest.split(' ').nth(n - 3)?.parse().ok()
+    }
+
+    #[test]
+    fn detached_programs_get_their_own_session_and_need_no_reaping() {
+        let pid = spawn_detached(&["sleep", "5"], Some(Path::new("/"))).unwrap();
+        // Field 4 is the parent, 6 the session.
+        assert_ne!(stat_field(pid, 4), Some(i64::from(std::process::id())));
+        assert_eq!(stat_field(pid, 6), Some(i64::from(pid)));
+        assert_eq!(
+            std::fs::read_link(format!("/proc/{pid}/cwd")).unwrap(),
+            Path::new("/")
+        );
+        // Not our child: nothing to wait for, no zombie left behind.
+        // SAFETY: plain waitpid on a pid with WNOHANG.
+        let r = unsafe { libc::waitpid(pid as i32, std::ptr::null_mut(), libc::WNOHANG) };
+        assert_eq!(r, -1);
+        // SAFETY: signalling the program this test started.
+        unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+
+        let e = spawn_detached(&["rot-no-such-program"], None).unwrap_err();
+        assert!(format!("{e:#}").contains("not installed"), "{e:#}");
+        assert!(spawn_detached(&[] as &[&str], None).is_err());
     }
 }

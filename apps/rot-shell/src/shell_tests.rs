@@ -8,7 +8,7 @@ use crate::config::Config;
 use crate::notify::Incoming;
 use crate::proto::Protos;
 use crate::shell::{Act, Model};
-use crate::sys::Battery;
+use crate::sys::{Battery, BatteryState};
 
 fn model() -> Model {
     Model::new(Config::default(), &builtin_tokens())
@@ -25,8 +25,8 @@ fn the_bar_is_background_with_a_one_pixel_separator_and_tone_blocks() {
     m.clock_text = "12:00".into();
     m.battery = Some(Battery {
         percent: 5,
-        charging: false,
-        full: false,
+        state: BatteryState::Discharging,
+        seconds: None,
     });
     for scale in [1.0f32, 2.0] {
         let h = m.bar_height();

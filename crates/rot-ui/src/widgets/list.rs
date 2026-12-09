@@ -12,6 +12,8 @@ use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Input, Key, PaintCx, Role, W
 pub struct ListRow {
     pub text: String,
     pub detail: Option<String>,
+    /// Icon name (or absolute path) before the text.
+    pub icon: Option<String>,
 }
 
 impl ListRow {
@@ -19,7 +21,12 @@ impl ListRow {
         ListRow {
             text: text.into(),
             detail: None,
+            icon: None,
         }
+    }
+    pub fn icon(mut self, name: impl Into<String>) -> ListRow {
+        self.icon = Some(name.into());
+        self
     }
     pub fn detail(mut self, d: impl Into<String>) -> ListRow {
         self.detail = Some(d.into());
@@ -107,24 +114,32 @@ impl List {
     }
 
     /// Replace all rows; selection resets to the first row, scroll to top.
-    pub fn set_rows(&mut self, rows: Vec<ListRow>) {
+    /// True if the rows differ.
+    pub fn set_rows(&mut self, rows: Vec<ListRow>) -> bool {
+        if rows == self.rows {
+            return false;
+        }
         self.selected = if rows.is_empty() { None } else { Some(0) };
         self.rows = rows;
         self.offset = 0.0;
         self.hover_row = None;
         self.cache.clear();
+        true
     }
 
-    pub fn selected(&self) -> Option<usize> {
+    pub fn value(&self) -> Option<usize> {
         self.selected
     }
 
-    /// Select a row and scroll it into view.
-    pub fn select(&mut self, i: Option<usize>) {
-        self.selected = i.filter(|i| *i < self.rows.len());
+    /// Select a row and scroll it into view; true if it changed.
+    pub fn set_value(&mut self, i: Option<usize>) -> bool {
+        let i = i.filter(|i| *i < self.rows.len());
+        let changed = i != self.selected;
+        self.selected = i;
         if let Some(i) = self.selected {
             self.ensure_visible(i);
         }
+        changed
     }
 
     /// Move the selection by `delta` rows, clamped to the ends.
@@ -134,7 +149,7 @@ impl List {
         }
         let cur = self.selected.unwrap_or(0) as isize;
         let n = (cur + delta).clamp(0, self.rows.len() as isize - 1);
-        self.select(Some(n as usize));
+        self.set_value(Some(n as usize));
     }
 
     fn page(&self) -> isize {
@@ -173,7 +188,7 @@ impl List {
 
     fn set_selected(&mut self, cx: &mut Cx<'_>, i: usize) {
         if self.selected != Some(i) {
-            self.select(Some(i));
+            self.set_value(Some(i));
             cx.emit(Event::SelectionChanged(cx.id, i));
         }
         cx.repaint();
@@ -256,7 +271,16 @@ impl Widget for List {
                         .map(|d| cx.text.layout(d, &st_detail, None, s)),
                 )
             });
-            let (tx, ty) = super::text_origin(rp, pad, &e.0, s);
+            let mut lead = pad;
+            if let Some(name) = &row.icon {
+                let sz = (self.row_h - 4.0).max(8.0).floor();
+                let w = px(sz, s);
+                let area = PxRect::new(rp.x0 + pad, rp.y0, rp.x0 + pad + w, rp.y1);
+                cx.painter.set_clip(list_clip.intersect(&rp));
+                super::paint_icon(cx, Some(name), None, sz, area, None);
+                lead += w + pad;
+            }
+            let (tx, ty) = super::text_origin(rp, lead, &e.0, s);
             let mut text_clip = list_clip.intersect(&rp);
             if let Some(d) = &e.1 {
                 let dw = (d.width() * s).ceil() as i32;

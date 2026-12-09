@@ -42,6 +42,12 @@ struct Node {
     /// Scroll offset and content height the scrollbar was last damaged for.
     bar_state: (f32, f32),
     tooltip: Option<String>,
+    /// Takes no input and paints muted (with its subtree).
+    disabled: bool,
+    /// Form field name ([`Ui::set_name`], dialog results).
+    name: Option<String>,
+    /// Takes no space and is not painted, hit, focused or exported.
+    hidden: bool,
 }
 
 struct Slot {
@@ -99,7 +105,13 @@ pub struct Ui {
     /// Widgets that asked for popups (closed again when they are removed).
     popup_owners: Vec<WidgetId>,
     shortcuts: Shortcuts,
+    /// Widgets offered every key first ([`Widget::wants_global_keys`]).
+    global_keys: Vec<WidgetId>,
     next_dialog: u32,
+    /// App context of open dialogs ([`Ui::open_dialog_tagged`]).
+    dialog_tags: Vec<(DialogId, Box<dyn Any>)>,
+    /// The menu opened with [`Ui::open_menu_at`].
+    app_menu: Option<crate::widgets::Menu>,
     /// A scroll-area scrollbar thumb being dragged: node and grab offset.
     sb_drag: Option<(WidgetId, i32)>,
     damage: Damage,
@@ -142,7 +154,10 @@ impl Ui {
             surfaces: Vec::new(),
             popup_owners: Vec::new(),
             shortcuts: Shortcuts::default(),
+            global_keys: Vec::new(),
             next_dialog: 1,
+            dialog_tags: Vec::new(),
+            app_menu: None,
             sb_drag: None,
             damage: Damage::default(),
             needs_layout: true,
@@ -160,6 +175,7 @@ impl Ui {
     // ── tree ────────────────────────────────────────────────────────────
 
     fn insert(&mut self, parent: Option<WidgetId>, w: Box<dyn Widget>, layout: Layout) -> WidgetId {
+        let global = w.wants_global_keys();
         let node = Node {
             parent,
             children: Vec::new(),
@@ -174,6 +190,9 @@ impl Ui {
             content_h: 0.0,
             bar_state: (0.0, 0.0),
             tooltip: None,
+            disabled: false,
+            name: None,
+            hidden: false,
         };
         let id = if let Some(i) = self.free.pop() {
             let s = &mut self.slots[i as usize];
@@ -197,6 +216,9 @@ impl Ui {
             && let Some(pn) = self.node_mut(p)
         {
             pn.children.push(id);
+        }
+        if global {
+            self.global_keys.push(id);
         }
         self.needs_layout = true;
         self.a11y_dirty = true;
@@ -278,6 +300,7 @@ impl Ui {
             if self.capture.is_some_and(|(c, _)| c == i) {
                 self.capture = None;
             }
+            self.global_keys.retain(|g| *g != i);
             if self.popup_owners.contains(&i) {
                 self.popup_owners.retain(|o| *o != i);
                 self.surfaces.push(SurfaceRequest::ClosePopupsOf(i));
@@ -301,7 +324,28 @@ impl Ui {
         any.downcast_ref()
     }
 
-    /// Mutable access; the node is re-measured and repainted.
+    /// Change a widget through `f`, which returns whether anything changed
+    /// (widget setters return that). Only a change re-measures and repaints
+    /// the node: periodic updates with equal values cost nothing.
+    pub fn update<W: Widget>(&mut self, id: Id<W>, f: impl FnOnce(&mut W) -> bool) -> bool {
+        let Some(n) = self.node_mut(id.id) else {
+            return false;
+        };
+        let any: &mut dyn Any = n.widget.as_mut();
+        let Some(w) = any.downcast_mut::<W>() else {
+            return false;
+        };
+        if !f(w) {
+            return false;
+        }
+        self.needs_layout = true;
+        self.a11y_dirty = true;
+        self.damage_node(id.id);
+        true
+    }
+
+    /// Mutable access; the node is always re-measured and repainted (use
+    /// [`Ui::update`] when the change may be a no-op).
     pub fn get_mut<W: Widget>(&mut self, id: Id<W>) -> Option<&mut W> {
         self.needs_layout = true;
         self.a11y_dirty = true;
@@ -340,6 +384,125 @@ impl Ui {
             self.needs_layout = true;
             self.damage_node(id);
         }
+    }
+
+    /// Disable or enable a widget and its subtree: no input, out of the
+    /// focus chain, painted muted.
+    pub fn set_disabled(&mut self, id: impl Into<WidgetId>, disabled: bool) {
+        let id = id.into();
+        let Some(n) = self.node_mut(id) else { return };
+        if n.disabled == disabled {
+            return;
+        }
+        n.disabled = disabled;
+        self.a11y_dirty = true;
+        self.damage_node(id);
+        if disabled
+            && let Some(f) = self.focus
+            && self.is_disabled(f)
+        {
+            self.set_focus(None);
+        }
+    }
+
+    /// Hide or show a widget and its subtree: a hidden node takes no space
+    /// and is not painted, hit, focused or exported; its state is kept.
+    pub fn set_hidden(&mut self, id: impl Into<WidgetId>, hidden: bool) {
+        if let Some(n) = self.node_mut(id.into())
+            && n.hidden != hidden
+        {
+            n.hidden = hidden;
+            self.needs_layout = true;
+            self.a11y_dirty = true;
+        }
+    }
+
+    /// Children that take part in layout: not hidden, and only the shown
+    /// page of a stack ([`Widget::stack_page`]).
+    fn shown_children(&self, id: WidgetId) -> Vec<WidgetId> {
+        let Some(n) = self.node(id) else {
+            return Vec::new();
+        };
+        let page = n.widget.stack_page();
+        n.children
+            .iter()
+            .enumerate()
+            .filter(|(i, c)| {
+                page.is_none_or(|p| p == *i) && self.node(**c).is_some_and(|c| !c.hidden)
+            })
+            .map(|(_, c)| *c)
+            .collect()
+    }
+
+    /// Give a subtree that is no longer shown empty boxes (its old area is
+    /// repainted; focus inside it is dropped).
+    fn collapse(&mut self, id: WidgetId) {
+        let mut stack = vec![id];
+        while let Some(i) = stack.pop() {
+            let Some(n) = self.node_mut(i) else { continue };
+            let old = n.px.intersect(&n.clip);
+            if old.is_empty() && n.bounds == Bounds::default() {
+                continue;
+            }
+            n.bounds = Bounds::default();
+            n.px = PxRect::default();
+            stack.extend(n.children.iter().copied());
+            self.damage.add(old);
+            if self.focus == Some(i) {
+                self.focus = None;
+                self.a11y_dirty = true;
+            }
+            if self.hover == Some(i) {
+                self.hover = None;
+            }
+        }
+    }
+
+    /// Disabled itself or through an ancestor.
+    pub fn is_disabled(&self, id: impl Into<WidgetId>) -> bool {
+        let mut at = Some(id.into());
+        while let Some(i) = at {
+            let Some(n) = self.node(i) else { return false };
+            if n.disabled {
+                return true;
+            }
+            at = n.parent;
+        }
+        false
+    }
+
+    /// Name a form widget: its [`Widget::form_value`] is reported under
+    /// `name` by [`Ui::form_values`] (and in dialog results).
+    pub fn set_name(&mut self, id: impl Into<WidgetId>, name: impl Into<String>) {
+        if let Some(n) = self.node_mut(id.into()) {
+            n.name = Some(name.into());
+        }
+    }
+
+    /// The widget named `name`, if any.
+    pub fn named(&self, name: &str) -> Option<WidgetId> {
+        self.slots.iter().enumerate().find_map(|(i, s)| {
+            let n = s.node.as_ref()?;
+            (n.name.as_deref() == Some(name)).then_some(WidgetId {
+                index: i as u32,
+                generation: s.generation,
+            })
+        })
+    }
+
+    /// Values of all named widgets, in tree order.
+    pub fn form_values(&self) -> Vec<(String, crate::dialog::Value)> {
+        let mut out = Vec::new();
+        let mut stack = vec![self.root];
+        while let Some(id) = stack.pop() {
+            if let Some(n) = self.node(id) {
+                if let (Some(name), Some(v)) = (&n.name, n.widget.form_value()) {
+                    out.push((name.clone(), v));
+                }
+                stack.extend(n.children.iter().rev());
+            }
+        }
+        out
     }
 
     /// Logical bounds of a node from the last layout.
@@ -497,7 +660,66 @@ impl Ui {
 
     /// The outcome of a popup this surface's `owner` widget opened.
     pub fn popup_result(&mut self, owner: WidgetId, r: PopupResult) {
+        if owner == self.root
+            && let Some(mut m) = self.app_menu.take()
+        {
+            if let PopupResult::Chosen(path) = r
+                && let Some(cmd) = m.activate(&path)
+            {
+                self.events.push_back(Event::Command(cmd));
+            }
+            return;
+        }
         self.deliver(owner, &Input::Popup(r));
+    }
+
+    /// Open `menu` as a context menu at window position `at`; the chosen
+    /// item arrives as [`Event::Command`]. `keyboard`: opened from the
+    /// keyboard (the first item is selected).
+    pub fn open_menu_at(
+        &mut self,
+        at: crate::widget::Point,
+        menu: crate::widgets::Menu,
+        keyboard: bool,
+    ) {
+        let mut panel =
+            crate::widgets::MenuPanel::new(menu.with_accels(&self.shortcuts), false, false);
+        if keyboard {
+            panel = panel.select_first();
+        }
+        self.app_menu = Some(menu);
+        self.surfaces.push(SurfaceRequest::OpenPopup {
+            owner: self.root,
+            spec: crate::popup::PopupSpec::at_point(
+                at.x,
+                at.y,
+                crate::popup::WidgetPopup::boxed(panel),
+            ),
+        });
+    }
+
+    // ── clipboard ───────────────────────────────────────────────────────
+
+    /// Offer `data` on the clipboard.
+    pub fn set_clipboard(&mut self, data: impl Into<crate::ClipData>) {
+        self.requests.push(Request::SetClipboard(data.into()));
+    }
+
+    /// Offer `data` as the primary selection.
+    pub fn set_primary(&mut self, data: impl Into<crate::ClipData>) {
+        self.requests.push(Request::SetPrimary(data.into()));
+    }
+
+    /// Read the best of `mimes` (most wanted first) from the clipboard; the
+    /// data arrives as [`Event::Pasted`] for `target` (any widget id the
+    /// app uses to tell pastes apart; widgets that take pastes themselves
+    /// get them as input instead). Nothing arrives if no type is offered.
+    pub fn paste_as(&mut self, target: impl Into<WidgetId>, mimes: &[&str]) {
+        self.requests.push(Request::PasteAs {
+            target: target.into(),
+            primary: false,
+            mimes: mimes.iter().map(|m| m.to_string()).collect(),
+        });
     }
 
     /// Open a dialog window (modal unless the spec says otherwise); the app
@@ -512,9 +734,38 @@ impl Ui {
         id
     }
 
+    /// [`Ui::open_dialog`] remembering `tag` (what the question is about)
+    /// until the app takes it back with [`Ui::take_dialog_tag`] when the
+    /// dialog closes: no per-app registry of open dialogs.
+    pub fn open_dialog_tagged<T: 'static>(&mut self, spec: DialogSpec, tag: T) -> DialogId {
+        let id = self.open_dialog(spec);
+        self.dialog_tags.push((id, Box::new(tag)));
+        id
+    }
+
+    /// The tag of dialog `id` if it is a `T` (removed: call it once, on
+    /// [`Event::DialogClosed`]).
+    pub fn take_dialog_tag<T: 'static>(&mut self, id: DialogId) -> Option<T> {
+        let i = self
+            .dialog_tags
+            .iter()
+            .position(|(d, t)| *d == id && t.is::<T>())?;
+        let (_, t) = self.dialog_tags.swap_remove(i);
+        t.downcast().ok().map(|b| *b)
+    }
+
+    /// The tag of an open dialog (for [`Event::Dialog`] body events).
+    pub fn dialog_tag<T: 'static>(&self, id: DialogId) -> Option<&T> {
+        self.dialog_tags
+            .iter()
+            .find(|(d, _)| *d == id)
+            .and_then(|(_, t)| t.downcast_ref())
+    }
+
     /// Close a dialog this Ui opened (a no-op if it already ended). The
     /// app gets no [`Event::DialogClosed`] for it: it asked for the close.
     pub fn close_dialog(&mut self, id: DialogId) {
+        self.dialog_tags.retain(|(d, _)| *d != id);
         self.surfaces.push(SurfaceRequest::CloseDialog(id));
     }
 
@@ -576,7 +827,11 @@ impl Ui {
     pub fn tooltip_target(&self) -> Option<(WidgetId, String, Bounds)> {
         let h = self.hover?;
         let n = self.node(h)?;
-        Some((h, n.tooltip.clone()?, n.bounds))
+        if let Some(t) = &n.tooltip {
+            return Some((h, t.clone(), n.bounds));
+        }
+        let (t, b) = n.widget.tooltip()?;
+        Some((h, t, b))
     }
 
     pub fn hovered(&self) -> Option<WidgetId> {
@@ -642,7 +897,7 @@ impl Ui {
             return (0.0, 0.0);
         };
         let l = n.layout;
-        let children = n.children.clone();
+        let children = self.shown_children(id);
         let m = &self.theme.metrics;
         let (px_, py) = (l.pad_x.resolve(m), l.pad_y.resolve(m));
         let gap = l.gap.resolve(m);
@@ -693,8 +948,9 @@ impl Ui {
                 }
             }
         };
-        let w = own.0.max(content.0) + 2.0 * px_;
-        let h = own.1.max(content.1) + 2.0 * py;
+        let [il, it, ir, ib] = self.node(id).map_or([0.0; 4], |n| n.widget.inset());
+        let w = own.0.max(content.0 + il + ir) + 2.0 * px_;
+        let h = own.1.max(content.1 + it + ib) + 2.0 * py;
         let size = l.constrain(w, h);
         if let Some(n) = self.node_mut(id) {
             n.measured = size;
@@ -721,23 +977,34 @@ impl Ui {
         n.clip = clip;
         let new = n.px.intersect(&clip);
         let l = n.layout;
-        let children = n.children.clone();
+        let all = n.children.clone();
         let scroll = n.scroll;
+        let [il, it, ir, ib] = n.widget.inset();
         if old != new {
             self.damage.add(old);
             self.damage.add(new);
         }
+        let children = self.shown_children(id);
+        for c in all.iter().filter(|c| !children.contains(c)) {
+            self.collapse(*c);
+        }
         if children.is_empty() {
             return;
         }
-        let inner = b.inset(l.pad_x.resolve(&m), l.pad_y.resolve(&m));
+        let padded = b.inset(l.pad_x.resolve(&m), l.pad_y.resolve(&m));
+        let inner = Bounds::new(
+            padded.x0 + il,
+            padded.y0 + it,
+            (padded.x1 - ir).max(padded.x0 + il),
+            (padded.y1 - ib).max(padded.y0 + it),
+        );
         let gap = l.gap.resolve(&m);
         let items: Vec<(FlexItem, (f32, f32))> = children
             .iter()
             .map(|c| {
-                let cn = self.node(*c).expect("child exists");
-                let cl = cn.layout;
-                let (mw, mh) = cn.measured;
+                let (cl, (mw, mh)) = self.node(*c).map_or((Layout::default(), (0.0, 0.0)), |cn| {
+                    (cn.layout, cn.measured)
+                });
                 let dir = if l.arrange == Arrange::Scroll {
                     Direction::Column
                 } else {
@@ -847,11 +1114,17 @@ impl Ui {
         self.layout();
         for r in region {
             let root = self.root;
-            self.paint_node(painter, root, *r);
+            self.paint_node(painter, root, *r, false);
         }
     }
 
-    fn paint_node(&mut self, painter: &mut Painter<'_>, id: WidgetId, region: PxRect) {
+    fn paint_node(
+        &mut self,
+        painter: &mut Painter<'_>,
+        id: WidgetId,
+        region: PxRect,
+        parent_disabled: bool,
+    ) {
         let focused = self.focus == Some(id);
         let hovered = self.hover == Some(id);
         let pressed = self.capture.is_some_and(|(c, _)| c == id);
@@ -861,6 +1134,8 @@ impl Ui {
             return;
         };
         let Some(n) = s.node.as_mut() else { return };
+        let disabled = parent_disabled || n.disabled;
+        let hovered = hovered && !disabled;
         let clip = n.clip.intersect(&region);
         if clip.is_empty() || !n.px.intersects(&clip) {
             return;
@@ -875,14 +1150,15 @@ impl Ui {
             px: n.px,
             focused,
             hovered,
-            pressed,
+            pressed: pressed && !disabled,
             window_focused,
+            disabled,
             look: n.look.as_ref(),
         };
         n.widget.paint(&mut cx);
         let children = n.children.clone();
         for c in children {
-            self.paint_node(painter, c, region);
+            self.paint_node(painter, c, region, disabled);
         }
         if let Some(bar) = self.scroll_bar(id) {
             let clip = bar.clip.intersect(&region).intersect(&bar.strip);
@@ -1017,6 +1293,9 @@ impl Ui {
         let mut stack = vec![self.root];
         while let Some(id) = stack.pop() {
             if let Some(n) = self.node(id) {
+                if n.disabled {
+                    continue;
+                }
                 if n.widget.focusable() && !n.px.is_empty() {
                     out.push(id);
                 }
@@ -1033,6 +1312,9 @@ impl Ui {
         if let Some(old) = self.focus.take() {
             self.deliver(old, &Input::FocusOut);
             self.damage_node(old);
+            if self.node(old).is_some() {
+                self.events.push_back(Event::FocusLost(old));
+            }
         }
         self.focus = id;
         if let Some(new) = id {
@@ -1080,8 +1362,9 @@ impl Ui {
                 } else if b.y1 > inner.y1 {
                     s += b.y1 - inner.y1;
                 }
-                if s != pn.scroll {
-                    let pn = self.node_mut(pid).expect("exists");
+                if s != pn.scroll
+                    && let Some(pn) = self.node_mut(pid)
+                {
                     pn.scroll = s.max(0.0);
                     self.needs_layout = true;
                 }
@@ -1117,6 +1400,9 @@ impl Ui {
 
     /// Deliver input to one widget and apply what it asked for.
     fn deliver(&mut self, id: WidgetId, ev: &Input) -> bool {
+        if !matches!(ev, Input::FocusOut | Input::PointerLeave) && self.is_disabled(id) {
+            return false;
+        }
         self.call(id, |w, cx| w.input(cx, ev))
     }
 
@@ -1253,7 +1539,7 @@ impl Ui {
             self.last_click = Some((t, button, x, y, count));
             self.last_click_time = Some(time_ms);
             self.capture = Some((t, button));
-            if self.node(t).is_some_and(|n| n.widget.focusable()) {
+            if self.node(t).is_some_and(|n| n.widget.focusable()) && !self.is_disabled(t) {
                 self.set_focus(Some(t));
             }
             if self.node(t).is_none_or(|n| n.widget.press_feedback()) {
@@ -1351,18 +1637,8 @@ impl Ui {
             self.events.push_back(Event::Command(cmd));
             return;
         }
-        let ids: Vec<WidgetId> = self
-            .slots
-            .iter()
-            .enumerate()
-            .filter(|(_, s)| s.node.is_some())
-            .map(|(i, s)| WidgetId {
-                index: i as u32,
-                generation: s.generation,
-            })
-            .collect();
-        for id in ids {
-            if self.call(id, |w, cx| w.global_key(cx, &k)) {
+        for id in self.global_keys.clone() {
+            if !self.is_disabled(id) && self.call(id, |w, cx| w.global_key(cx, &k)) {
                 return;
             }
         }
@@ -1393,15 +1669,22 @@ impl Ui {
         self.deliver(target, &Input::Paste(text));
     }
 
+    /// Clipboard data for `target`: the widget's if it takes it, the app's
+    /// ([`Event::Pasted`]) otherwise.
     pub fn paste_data(&mut self, target: WidgetId, mime: String, data: Vec<u8>) {
-        self.deliver(target, &Input::PasteData { mime, data });
+        let ev = Input::PasteData { mime, data };
+        if !self.deliver(target, &ev) {
+            let Input::PasteData { mime, data } = ev else {
+                unreachable!()
+            };
+            self.events.push_back(Event::Pasted(target, mime, data));
+        }
     }
 
     /// A paste into `target` could not be delivered (too large); the app
     /// gets [`Event::PasteFailed`] instead of truncated data.
     pub fn paste_failed(&mut self, target: WidgetId, message: String) {
-        self.events
-            .push_back(Event::PasteFailed { target, message });
+        self.events.push_back(Event::PasteFailed(target, message));
     }
 
     /// Input-method input for the focused widget.
@@ -1437,14 +1720,17 @@ impl Ui {
         let mut stack = vec![self.root];
         while let Some(id) = stack.pop() {
             if let Some(n) = self.node(id) {
+                let mut access = n.widget.access();
+                access.disabled |= self.is_disabled(id);
+                let shown = self.shown_children(id);
                 out.push(AccessNode {
                     id,
-                    children: n.children.clone(),
-                    access: n.widget.access(),
+                    children: shown.clone(),
+                    access,
                     bounds: n.bounds,
                     focusable: n.widget.focusable(),
                 });
-                stack.extend(n.children.iter().rev());
+                stack.extend(shown.iter().rev());
             }
         }
         out

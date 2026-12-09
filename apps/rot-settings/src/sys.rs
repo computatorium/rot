@@ -2,10 +2,7 @@
 //! systemd, polkit, the compositor's IPC socket. Programs are started by
 //! absolute path with an argument vector, never through a shell.
 
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::time::Duration;
 
 use rot_sys::cancel::CancelToken;
 use rot_sys::process::Cmd;
@@ -100,58 +97,22 @@ pub fn set_timer(enable: bool) -> Result<(), String> {
     capture(cmd, &format!("systemctl {verb} {TIMER}")).map(|_| ())
 }
 
-/// Open a file with the desktop's handler without waiting for it.
+/// Open a file with its default application (Default applications)
+/// without waiting for it.
 pub fn open_file(path: &Path) -> Result<(), String> {
-    let xdg = rot_sys::tools::find("xdg-open")
-        .ok_or("xdg-open is not installed (package xdg-utils); open the file in an editor")?;
-    let path = path.to_string_lossy();
-    spawn(&xdg, &[&path])
-}
-
-/// Start a program without waiting for it (output discarded).
-pub fn spawn(program: &Path, args: &[&str]) -> Result<(), String> {
-    let mut child = std::process::Command::new(program)
-        .args(args)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map_err(|e| format!("{}: {e}", program.display()))?;
-    std::thread::spawn(move || {
-        let _ = child.wait();
-    });
-    Ok(())
+    rot_desktop::launch::open_path(path).map_err(|e| format!("{e:#}"))
 }
 
 /// Ask the running compositor to re-read `wm.toml`.
 pub fn wm_reload(sock: &Path) -> Result<(), String> {
-    let mut s =
-        UnixStream::connect(sock).map_err(|e| format!("rot-wm socket {}: {e}", sock.display()))?;
-    let t = Some(Duration::from_secs(2));
-    let _ = s.set_read_timeout(t);
-    let _ = s.set_write_timeout(t);
-    s.write_all(b"{\"v\":1,\"request\":\"action\",\"action\":\"reload\"}\n")
-        .map_err(|e| format!("rot-wm socket: {e}"))?;
-    let mut line = String::new();
-    BufReader::new(s)
-        .read_line(&mut line)
-        .map_err(|e| format!("rot-wm did not answer: {e}"))?;
-    reload_reply(&line)
-}
-
-/// Interpret rot-wm's `{"v":1,"ok":…}` reply.
-pub fn reload_reply(line: &str) -> Result<(), String> {
-    let v: serde_json::Value =
-        serde_json::from_str(line).map_err(|_| "rot-wm sent an unreadable reply".to_string())?;
-    if v.get("ok") == Some(&serde_json::Value::Bool(true)) {
-        Ok(())
-    } else {
-        Err(format!(
-            "rot-wm kept its old configuration: {}",
-            v.get("error")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or("reload failed")
-        ))
+    use rot_desktop::wm;
+    match wm::request_at(
+        sock,
+        serde_json::json!({"request": "action", "action": "reload"}),
+    ) {
+        Ok(_) => Ok(()),
+        Err(wm::Error::Refused(why)) => Err(format!("rot-wm kept its old configuration: {why}")),
+        Err(e) => Err(e.to_string()),
     }
 }
 
@@ -180,13 +141,5 @@ mod tests {
             "sudo systemctl enable --now rot-update-check.timer"
         );
         assert!(timer_command(false).contains("disable --now"));
-    }
-
-    #[test]
-    fn reload_replies() {
-        assert!(reload_reply(r#"{"v":1,"ok":true,"data":null}"#).is_ok());
-        let e = reload_reply(r#"{"v":1,"ok":false,"error":"bad gaps"}"#).unwrap_err();
-        assert!(e.contains("bad gaps"));
-        assert!(reload_reply("garbage").is_err());
     }
 }

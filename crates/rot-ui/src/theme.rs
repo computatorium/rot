@@ -74,6 +74,24 @@ pub enum Edge {
     Sunken,
 }
 
+/// A semantic colour role for text and marks (table cells, status bar
+/// messages, meters). Resolved against the current theme when painting, so
+/// a live theme change never leaves stale colours behind.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Tone {
+    /// The look's own foreground.
+    #[default]
+    Normal,
+    /// Secondary text.
+    Muted,
+    Accent,
+    Success,
+    Warning,
+    /// Errors and failures.
+    Urgent,
+    Info,
+}
+
 /// Resolved appearance of one widget family.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Look {
@@ -182,6 +200,16 @@ pub struct Theme {
     pub scrollbar: Look,
     /// Tooltips: a framed panel.
     pub tooltip: Look,
+    /// Progress bars, level meters, sparklines and charts: `bg` trough,
+    /// `border` frame and grid lines, `selection` the normal fill (text
+    /// over a fill is `selection_text`: inversion).
+    pub meter: Look,
+    /// Toolbar and breadcrumb buttons: flat until hovered (`bg_hover`),
+    /// `bg_pressed` + a sunken bevel while pressed or checked.
+    pub toolbar: Look,
+    /// Status bar: `bg` strip, `border` the line above it and between
+    /// fields.
+    pub status: Look,
 }
 
 impl Theme {
@@ -280,12 +308,49 @@ impl Theme {
                 pad_y: m.xs,
                 ..base.clone()
             },
+            meter: Look {
+                bg: Some(c.sunken),
+                bg_hover: Some(c.sunken),
+                bg_pressed: Some(c.sunken),
+                edge: Edge::Border,
+                pad_x: m.xs,
+                ..base.clone()
+            },
+            toolbar: Look {
+                bg: None,
+                bg_hover: Some(c.background.mix(&c.text, 0.08)),
+                bg_pressed: Some(c.sunken),
+                edge: Edge::Sunken,
+                pad_x: m.sm,
+                ..base.clone()
+            },
+            status: Look {
+                bg: Some(c.background),
+                bg_hover: Some(c.background),
+                bg_pressed: Some(c.background),
+                pad_x: m.sm,
+                ..base.clone()
+            },
             separator: Look {
                 bg: Some(c.separator),
                 ..base
             },
             metrics: m,
             tokens: t.clone(),
+        }
+    }
+
+    /// The colour of `tone` as text or a mark on `look`'s background.
+    pub fn tone(&self, look: &Look, tone: Tone) -> Rgba {
+        let c = &self.tokens.colors;
+        match tone {
+            Tone::Normal => look.fg,
+            Tone::Muted => look.muted,
+            Tone::Accent => self.tokens.accent_fg,
+            Tone::Success => c.success,
+            Tone::Warning => c.warning,
+            Tone::Urgent => c.urgent,
+            Tone::Info => c.info,
         }
     }
 
@@ -310,6 +375,9 @@ impl Theme {
 }
 
 /// Built-in tokens: the compiled-in `rot` palette in dark mode.
+// The palette is compiled in and covered by `builtin_palette_resolves`
+// below: a failure here is a build defect, not a runtime condition.
+#[allow(clippy::expect_used)]
 pub fn builtin_tokens() -> Tokens {
     let p = Palette::from_toml(BUILTIN_PALETTE).expect("built-in palette parses");
     Tokens::resolve_auto(&p, true, &Overrides::default()).expect("built-in palette resolves")
@@ -380,4 +448,13 @@ const TOOLTIP_DELAY_STEPS: u32 = 6;
 /// tooltips are not animation, only waiting).
 pub fn tooltip_delay_ms(t: &Tokens) -> u32 {
     u32::from(t.motion.duration_ms).max(1) * TOOLTIP_DELAY_STEPS
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn builtin_palette_resolves() {
+        let t = super::builtin_tokens();
+        assert_eq!(t.palette_id, "rot");
+    }
 }

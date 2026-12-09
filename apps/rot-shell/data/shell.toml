@@ -1,6 +1,7 @@
 # Rot shell: bar and notifications. Machine defaults are layered under
-# ~/.config/rot/shell.toml; appearance always comes from rot.toml.
-schema = 1
+# ~/.config/rot/shell.toml; appearance always comes from rot.toml (the
+# tray's named icons from rot.toml [appearance] icon_theme).
+schema = 2
 
 [bar]
 # Module order per region. Known modules: tags, title, clock, battery,
@@ -27,11 +28,6 @@ critical = 10
 # Percent per scroll step; output volume is capped at `max` percent.
 step = 2
 max = 150
-
-[tray]
-# Icon theme for tray items that give an icon name (PNG icons only);
-# hicolor is the fallback.
-icon_theme = "Adwaita"
 
 [notifications]
 # At most this many popups are shown; the rest wait their turn.

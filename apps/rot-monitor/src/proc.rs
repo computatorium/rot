@@ -288,10 +288,11 @@ impl ProcSampler {
                         cmdline,
                     },
                 );
-                let k = self.known.get_mut(&pid).expect("just inserted");
-                k.ticks = ticks;
             }
-            let k = self.known.get_mut(&pid).expect("known");
+            let Some(k) = self.known.get_mut(&pid) else {
+                path.pop();
+                continue;
+            };
             let cpu = if fresh || k.ticks == u64::MAX {
                 0.0
             } else {

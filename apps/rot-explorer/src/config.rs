@@ -5,9 +5,18 @@ use serde::Deserialize;
 
 pub const COMPONENT: rot_core::config::Component<'static> = rot_core::config::Component {
     name: "explorer",
-    schema: 1,
-    // 0 → 1: files without a `schema` key.
-    migrations: &[|_| {}],
+    schema: 2,
+    // 0 → 1: files without a `schema` key. 1 → 2: `explorer.terminal`
+    // became the Default-applications "Terminal" role (`rot.toml
+    // [desktop] terminal`).
+    migrations: &[
+        |_| {},
+        |t| {
+            if let Some(e) = t.get_mut("explorer").and_then(|e| e.as_table_mut()) {
+                e.remove("terminal");
+            }
+        },
+    ],
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -25,7 +34,6 @@ pub struct Explorer {
     pub sort_desc: bool,
     pub folders_first: bool,
     pub single_click: bool,
-    pub terminal: String,
 }
 
 impl Default for Explorer {
@@ -36,7 +44,6 @@ impl Default for Explorer {
             sort_desc: false,
             folders_first: true,
             single_click: false,
-            terminal: "foot".into(),
         }
     }
 }
@@ -102,9 +109,6 @@ impl Config {
                 SORTS.join(", ")
             );
         }
-        if e.terminal.trim().is_empty() || e.terminal.contains(char::is_whitespace) {
-            bail!("explorer.terminal: give one program name or path (Explorer adds the arguments)");
-        }
         Ok(())
     }
 
@@ -153,5 +157,15 @@ mod tests {
         )
         .unwrap();
         assert!(c.validate().is_err());
+    }
+
+    #[test]
+    fn the_old_terminal_key_is_dropped() {
+        let c: Config = rot_core::config::component_from_layers(
+            &COMPONENT,
+            &[(None, "schema = 1\n[explorer]\nterminal = \"xterm\"\n")],
+        )
+        .unwrap();
+        assert_eq!(c, Config::default());
     }
 }
