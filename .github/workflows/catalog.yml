@@ -1,0 +1,28 @@
+# Verify the package catalog against the live Arch, Arch Linux ARM,
+# asahi-alarm and AUR databases: when the catalog changes, and weekly to
+# catch upstream renames and removals early.
+name: Catalog
+
+on:
+  push:
+    branches: [main]
+    paths: ["arch/**", "ci/check-catalog.py"]
+  pull_request:
+    paths: ["arch/**", "ci/check-catalog.py"]
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  catalog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python3 -I ci/check-catalog.py

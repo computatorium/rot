@@ -1,0 +1,30 @@
+# Build the Arch packages in a clean Arch container. Runs for release tags
+# and on demand only, to save CI minutes.
+name: Packages
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  makepkg:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: archlinux:base-devel
+    steps:
+      - run: pacman -Syu --noconfirm --needed git cargo
+      - uses: actions/checkout@v4
+      - name: makepkg as an unprivileged user
+        run: |
+          useradd -m builder
+          git config --global --add safe.directory "$PWD"
+          chown -R builder "$PWD"
+          su builder -c "git config --global --add safe.directory '$PWD' && ci/build-packages.sh --noconfirm"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: target/pkg/*/*.pkg.tar.zst
