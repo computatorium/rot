@@ -92,39 +92,31 @@ wins: the app plans were revised against the real API for this wave.
   workspace tests and `cargo machete` all pass, and `cargo tree -d` shows
   no duplicates that the work could have unified.
 
-## Phase plan
+## Batch plan (supersedes the phase table)
 
-| Phase | Lane A | Lane B |
-|---|---|---|
-| 1 | **A1** process boundary | **A2** OS boundary |
-| 2 | **A3** lints, crates/** | **A4** lints, apps/** |
-| 3 | **A5** comment sweep, crates/** | **A6** comment sweep, apps/**, CI checks |
-| 4 | **A7** rot-ui widget API review | **A8** desktop actions, transparent layers, ARCHITECTURE core summary |
-| 5 | **C1** schema core + `rot config` | **D1** packaging, catalog, lifecycle |
-| 6 | **C2** rot-ui configuration front end | **P1** rot-codec |
-| 7 | **C3** apps on the schema | **C4** Settings, shell, wm, rot.toml on the schema |
-| 8 | **APP-Image** | **APP-Editor** |
-| 9 | **APP-Reader** | **APP-Calculate** |
-| 10 | **APP-Media** | **APP-Calendar** |
-| 11 | **APP-Secrets** | **APP-Fonts** |
-| 12 | **APP-Color** | — |
-| 13 | **Z1** final review and close-out (alone) | — |
-| later | **V1** VM session (§D, owner) | — |
+Up to four builders per batch. Packages in a batch may touch shared files;
+the orchestrator merges them. Testing covers invariants only: parsers,
+math, storage and safety rules, and layout math. Builders run clippy and the
+tests of the crates they touch. Skip acceptance demos and per-widget
+allocation suites. One review comes at the end (Z1).
 
-App order is chosen for reuse:
-- **Image before Reader.** Image pulls the zoom model out of `ImageView` into
-  `rot_ui::Zoom`, and builds `rot_base::Lru` image caches. Reader uses both
-  for its `Canvas` page view.
-- **Editor before Calculate.** Editor builds the line, comment, bracket and
-  completion commands into `TextArea` itself. Calculate uses the same
-  `TextArea`, with annotations and a highlighter.
-- **Media after P1.** Media gets cover art and thumbnails from rot-codec.
-- **Calendar after Clock.** Calendar builds `rot_core::recur`, and Clock's
-  alarm repeats move onto it.
-- **Secrets before Calendar's CalDAV passwords are needed.** Both use
-  `rot_desktop::secrets`.
+| Batch | Builders |
+|---|---|
+| 1 | **A7+A8** widget API, desktop actions, transparent layers · **C1+C2** schema core, `rot config`, rot-ui config front end · **D1** packaging, catalog, lifecycle · **P1** rot-codec |
+| 2 | **C3+C4** apps, Settings, shell, wm and rot.toml on the schema · **APP-Image** · **APP-Editor** · **APP-Media** |
+| 3 | **APP-Reader** · **APP-Calculate** · **APP-Calendar** · **PAR-Explorer** |
+| 4 | **APP-Secrets** · **APP-Fonts + APP-Color** · **PAR-System** (Settings, Monitor, Software, Launch) · **PAR-Desktop** (rot-wm, rot-shell) |
+| 5 | **Z1** comment sweep and CI checks (A5/A6), dependency audit (D0), final review |
 
----
+**Parity packages (PAR-\*).** Every app matches the best of XFCE, GNOME,
+KDE, MATE and Openbox for its role: Thunar, Nautilus and Dolphin for
+Explorer; GNOME Settings, KDE System Settings and xfce4-settings for
+Settings; and so on. The builder first writes the parity gap list into the
+app's plan file, ordered by daily use, then implements every item.
+PAR-Desktop covers window-manager parity with Openbox and KWin (rules,
+per-app settings, keyboard-driven everything, multi-monitor workflows) and
+panel parity with xfce4-panel and Plasma (plugins as built-in modules,
+per-output layout).
 
 ## A. Clean-code enforcement
 
