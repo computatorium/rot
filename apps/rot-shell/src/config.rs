@@ -173,7 +173,9 @@ impl Config {
                 if fresh {
                     seen.push(*m);
                 } else {
-                    notes.push(format!("bar.{region}: module {m:?} is listed twice; dropped"));
+                    notes.push(format!(
+                        "bar.{region}: module {m:?} is listed twice; dropped"
+                    ));
                 }
                 fresh
             });

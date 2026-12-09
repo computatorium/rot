@@ -271,7 +271,10 @@ impl RawOutput {
             vrr: Some(self.vrr),
             layout: match self.layout.as_str() {
                 "" | "inherit" => None,
-                l => Some(l.parse::<LayoutName>().map_err(|e| format!("layout: {e}"))?),
+                l => Some(
+                    l.parse::<LayoutName>()
+                        .map_err(|e| format!("layout: {e}"))?,
+                ),
             },
         })
     }
@@ -521,10 +524,7 @@ impl Config {
                 errs.push(format!("output[{i}].name: empty"));
             }
             if self.output.iter().take(i).any(|p| p.name == raw.name) {
-                errs.push(format!(
-                    "output[{i}].name: {:?} configured twice",
-                    raw.name
-                ));
+                errs.push(format!("output[{i}].name: {:?} configured twice", raw.name));
             }
             let o = match raw.typed() {
                 Ok(o) => o,

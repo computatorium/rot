@@ -127,6 +127,7 @@ package_rot-launch() {
   pkgdesc='Rot application launcher (layer-shell overlay; dmenu-compatible chooser)'
   depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data inter-font)
   optdepends=('foot: terminal for Terminal=true applications (launch.toml terminal)'
+              'wl-clipboard: copy a calculator answer'
               'orca: screen reader (rot-launch exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
   _rot_ui_app rot-launch Launch

@@ -69,9 +69,8 @@ pub use wayland::{
 pub use widget::{
     Access, Avail, BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT, CellAccess, Change, Chrome,
     Constraint, Container, CursorShape, Cx, DragAction, DragActions, DragIcon, DropInfo, EditCmd,
-    Event, HeaderAccess, Id, ImeState, Input, Key,
-    KeyPress, MeasureCx, Measured, Mods, PaintCx, Point, Request, Role, RowAccess, SurfaceRequest,
-    TableAccess, Widget, WidgetId,
+    Event, HeaderAccess, Id, ImeState, Input, Key, KeyPress, MeasureCx, Measured, Mods, PaintCx,
+    Point, Request, Role, RowAccess, SurfaceRequest, TableAccess, Widget, WidgetId,
 };
 pub use widgets::{
     Breadcrumbs, Button, ButtonStyle, Capture, Cell, Checkbox, Column, ColumnWidth, ComboBox,

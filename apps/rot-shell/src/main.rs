@@ -94,9 +94,11 @@ fn main() -> ExitCode {
                 ExitCode::from(2)
             }
         },
-        ["msg", "media", action @ ("play-pause" | "next" | "previous")] => {
-            send(json!({"v":1,"request":"media","action":action}))
-        }
+        [
+            "msg",
+            "media",
+            action @ ("play-pause" | "next" | "previous"),
+        ] => send(json!({"v":1,"request":"media","action":action})),
         ["msg", "notifications", action @ ("toggle" | "clear")] => {
             send(json!({"v":1,"request":"notifications","action":action}))
         }
@@ -131,16 +133,15 @@ fn send(req: serde_json::Value) -> ExitCode {
 }
 
 fn run() -> ExitCode {
-    let read = match rot_ui::standard::Config::<config::Config>::start(
-        config::SCHEMA,
-        config::MIGRATIONS,
-    ) {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("rot-shell: {e:#}");
-            return ExitCode::from(2);
-        }
-    };
+    let read =
+        match rot_ui::standard::Config::<config::Config>::start(config::SCHEMA, config::MIGRATIONS)
+        {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("rot-shell: {e:#}");
+                return ExitCode::from(2);
+            }
+        };
     match app::run(read) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

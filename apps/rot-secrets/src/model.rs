@@ -46,11 +46,7 @@ pub fn kind_name(schema: Option<&str>) -> String {
         Some("org.gnome.keyring.NetworkPassword") => "Network password".into(),
         Some("org.gnome.keyring.Note") => "Note".into(),
         Some(s) if s.starts_with("chrome_libsecret") => "Chrome safe storage".into(),
-        Some(other) => other
-            .rsplit('.')
-            .next()
-            .unwrap_or(other)
-            .replace('_', " "),
+        Some(other) => other.rsplit('.').next().unwrap_or(other).replace('_', " "),
     }
 }
 

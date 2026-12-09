@@ -114,14 +114,17 @@ fn characters(spec: &Spec) -> Result<Secret, String> {
 }
 
 fn words(spec: &Spec) -> Result<Secret, String> {
-    let text = rot_sys::fsutil::read_capped(&spec.wordlist, WORD_LIMIT)
-        .map_err(|e| format!("Cannot read the word list {}: {e:#}", spec.wordlist.display()))?;
+    let text = rot_sys::fsutil::read_capped(&spec.wordlist, WORD_LIMIT).map_err(|e| {
+        format!(
+            "Cannot read the word list {}: {e:#}",
+            spec.wordlist.display()
+        )
+    })?;
     let list: Vec<&str> = text
         .lines()
         .map(str::trim)
         .filter(|w| {
-            (WORD_MIN..=WORD_MAX).contains(&w.len())
-                && w.bytes().all(|b| b.is_ascii_lowercase())
+            (WORD_MIN..=WORD_MAX).contains(&w.len()) && w.bytes().all(|b| b.is_ascii_lowercase())
         })
         .collect();
     if list.len() < MIN_WORDS {

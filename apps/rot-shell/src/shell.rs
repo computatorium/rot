@@ -1,8 +1,8 @@
 use crate::config::{Config, Module};
 use crate::notify::{Queue, QueueConfig};
 use crate::sys::{Backlight, Battery, NetState, Track, Vol};
-use crate::wmlink::Layouts;
 use crate::tray::Item;
+use crate::wmlink::Layouts;
 
 pub struct Model {
     pub cfg: Config,

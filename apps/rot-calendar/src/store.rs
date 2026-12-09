@@ -64,7 +64,13 @@ pub fn default_color(index: usize, tokens: &rot_ui::Tokens) -> Rgba {
 fn slug(name: &str) -> String {
     let s: String = name
         .chars()
-        .map(|c| if c.is_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
+        .map(|c| {
+            if c.is_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
         .collect();
     let s = s.trim_matches('-').to_owned();
     if s.is_empty() { "calendar".into() } else { s }
@@ -102,8 +108,8 @@ fn read_calendar(
         .unwrap_or_default();
     files.sort();
     for path in files {
-        let parsed = fsutil::read_capped(&path, ITEM_CAP)
-            .and_then(|t| Item::from_text(path.clone(), &t));
+        let parsed =
+            fsutil::read_capped(&path, ITEM_CAP).and_then(|t| Item::from_text(path.clone(), &t));
         match parsed {
             Ok(item) => items.push(item),
             Err(e) => problems.push(format!("{}: {e:#}", path.display())),
@@ -178,7 +184,13 @@ pub fn remove(cal: &Calendar) -> Result<()> {
 fn file_name(uid: &str) -> String {
     let s: String = uid
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '@' | '.') { c } else { '_' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '@' | '.') {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect();
     let s = s.trim_start_matches('.').to_owned();
     format!("{}.ics", if s.is_empty() { new_uid() } else { s })

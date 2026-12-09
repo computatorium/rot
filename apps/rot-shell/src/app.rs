@@ -456,7 +456,12 @@ impl Shell {
                 self.model.brightness = b;
                 self.bars_dirty = true;
                 if let Some(p) = changed {
-                    self.show_osd(host, &format!("Brightness {p}%"), f32::from(p) / 100.0, false);
+                    self.show_osd(
+                        host,
+                        &format!("Brightness {p}%"),
+                        f32::from(p) / 100.0,
+                        false,
+                    );
                 }
             }
             Msg::Media(t) => {
@@ -561,9 +566,7 @@ impl Shell {
             (Target::Bell, PointerEvent::Click { button, .. }) => {
                 self.bell_click(host, surface, button);
             }
-            (Target::Tasks, PointerEvent::Click { button, x, y })
-                if button == BUTTON_MIDDLE =>
-            {
+            (Target::Tasks, PointerEvent::Click { button, x, y }) if button == BUTTON_MIDDLE => {
                 self.close_task(host, surface, x, y);
             }
             (Target::Card(_), PointerEvent::Leave) => self.set_hover(None),
@@ -1058,7 +1061,11 @@ impl Shell {
             bar::height(&m),
             cfg.bar.position == Position::Bottom,
         );
-        match host.open(WindowSpec::layer("Rot notification centre", spec), output, ui) {
+        match host.open(
+            WindowSpec::layer("Rot notification centre", spec),
+            output,
+            ui,
+        ) {
             Ok(surface) => self.history = Some(HistorySurface { surface, ids }),
             Err(e) => eprintln!("rot-shell: cannot show the notification centre: {e:#}"),
         }

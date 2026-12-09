@@ -495,7 +495,11 @@ impl Widget for Tabs {
                     && let Some((Part::Tab(i), BUTTON_LEFT)) = self.pressed
                 {
                     let at = *x - b.x0 + self.scroll;
-                    let over = self.strip.tabs.iter().position(|(a, z)| at >= *a && at < *z);
+                    let over = self
+                        .strip
+                        .tabs
+                        .iter()
+                        .position(|(a, z)| at >= *a && at < *z);
                     if let Some(j) = over
                         && j != i
                         && self.move_tab(i, j)

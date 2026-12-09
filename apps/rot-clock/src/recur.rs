@@ -16,11 +16,21 @@ pub fn next_ring(a: &Alarm, now: &Zoned) -> Option<Zoned> {
         return at(a, a.once_date()?, tz).filter(|z| z > now);
     }
     let rule = rot_core::recur::Rule::weekly(days_of(&a.days));
-    let start = now
-        .date()
-        .to_datetime(Time::new(i8::try_from(a.hour).ok()?, i8::try_from(a.minute).ok()?, 0, 0).ok()?);
+    let start = now.date().to_datetime(
+        Time::new(
+            i8::try_from(a.hour).ok()?,
+            i8::try_from(a.minute).ok()?,
+            0,
+            0,
+        )
+        .ok()?,
+    );
     let from = now.datetime();
-    let to = now.date().checked_add(Span::new().days(8)).ok()?.to_datetime(Time::midnight());
+    let to = now
+        .date()
+        .checked_add(Span::new().days(8))
+        .ok()?
+        .to_datetime(Time::midnight());
     rot_core::recur::expand(
         &rot_core::recur::Set {
             start,
@@ -38,8 +48,9 @@ pub fn next_ring(a: &Alarm, now: &Zoned) -> Option<Zoned> {
 }
 
 fn days_of(days: &[Day]) -> impl Iterator<Item = jiff::civil::Weekday> + '_ {
-    days.iter()
-        .map(|d| jiff::civil::Weekday::from(rot_core::locale::Weekday::from_index(d.index() as i64)))
+    days.iter().map(|d| {
+        jiff::civil::Weekday::from(rot_core::locale::Weekday::from_index(d.index() as i64))
+    })
 }
 
 pub fn missed(a: &Alarm, now: &Zoned) -> bool {

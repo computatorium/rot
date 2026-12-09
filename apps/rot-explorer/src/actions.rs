@@ -56,7 +56,9 @@ fn sub(arg: &str, files: &[PathBuf], dir: &Path) -> String {
             Some('f') => out.push_str(&first.map_or_else(String::new, |f| f.display().to_string())),
             Some('d') => out.push_str(&dir.display().to_string()),
             Some('n') => out.push_str(&name),
-            Some('u') => out.push_str(&first.map_or_else(String::new, |f| rot_desktop::file_uri(f))),
+            Some('u') => {
+                out.push_str(&first.map_or_else(String::new, |f| rot_desktop::file_uri(f)))
+            }
             Some('%') => out.push('%'),
             Some(o) => {
                 out.push('%');

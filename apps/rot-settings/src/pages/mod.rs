@@ -1,11 +1,15 @@
 pub mod about;
+pub mod accessibility;
 pub mod appearance;
 pub mod bluetooth;
+pub mod datetime;
 pub mod defaults;
 pub mod displays;
 pub mod keyboard;
 pub mod login;
+pub mod mouse;
 pub mod network;
+pub mod notifications;
 pub mod power;
 pub mod sound;
 pub mod updates;
@@ -30,6 +34,7 @@ pub struct Data {
     pub timer: Option<Result<crate::sys::TimerState, String>>,
     pub news: Option<Result<Vec<updates::NewsItem>, String>>,
     pub about: Option<Result<about::About, String>>,
+    pub time: Option<Result<crate::sys::TimeState, String>>,
     pub displays: Feed<displays::DisplayState>,
 
     pub displays_busy: bool,
@@ -46,7 +51,7 @@ pub struct Data {
 }
 
 pub fn build_all(env: &Env, data: &Data) -> Vec<Page> {
-    vec![
+    let mut pages = vec![
         appearance::page(env, data),
         displays::page(&data.displays, data.displays_busy),
         sound::page(&data.audio),
@@ -54,11 +59,19 @@ pub fn build_all(env: &Env, data: &Data) -> Vec<Page> {
         bluetooth::page(&data.bt),
         power::page(&data.profiles, &data.battery),
         windows::page(),
-        keyboard::page(env),
+        notifications::page(),
+        accessibility::page(),
+        keyboard::page(),
+        mouse::page(),
         defaults::page(&data.mime),
+        datetime::page(data),
         users::page(&data.users, data.accounts),
         login::page(&data.login),
         updates::page(data),
         about::page(data),
-    ]
+    ];
+    let covered = crate::schemas::covered(&pages);
+    pages.extend(crate::schemas::pages(&covered));
+    pages.retain(|p| p.groups.iter().any(|g| !g.items.is_empty()));
+    pages
 }

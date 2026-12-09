@@ -914,10 +914,9 @@ impl State {
         self.serial += 1;
         let serial = self.serial;
         let on_output = |w: &Window| w.output == Some(o) && w.scratchpad.is_none();
-        let any_shown = self
-            .windows
-            .iter()
-            .any(|w| on_output(w) && w.minimized.is_none() && (w.sticky || w.tags.intersects(visible)));
+        let any_shown = self.windows.iter().any(|w| {
+            on_output(w) && w.minimized.is_none() && (w.sticky || w.tags.intersects(visible))
+        });
         for w in self.windows.iter_mut().filter(|w| on_output(w)) {
             if any_shown {
                 if w.minimized.is_none() && (w.sticky || w.tags.intersects(visible)) {

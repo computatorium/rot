@@ -1,9 +1,9 @@
 use std::thread;
 
 pub use rot_desktop::audio::Vol;
+use rot_desktop::audio::{self, DEFAULT_SINK as SINK, Reader};
 pub use rot_desktop::brightness::Backlight;
 pub use rot_desktop::mpris::{Control, Track};
-use rot_desktop::audio::{self, DEFAULT_SINK as SINK, Reader};
 pub use rot_desktop::upower::{Battery, BatteryState};
 use rot_desktop::{brightness, mpris, nm, upower};
 use rot_sys::cancel::CancelToken;

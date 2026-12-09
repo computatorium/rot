@@ -273,7 +273,11 @@ struct Tasks {
 impl Tasks {
     fn sync(&mut self, ui: &mut Ui, colors: &Roles, wins: &[TaskWin]) {
         let same = self.buttons.len() == wins.len()
-            && self.buttons.iter().zip(wins).all(|(b, w)| b.title == w.title);
+            && self
+                .buttons
+                .iter()
+                .zip(wins)
+                .all(|(b, w)| b.title == w.title);
         if !same {
             for b in self.buttons.drain(..) {
                 ui.remove(b.id);
@@ -500,13 +504,19 @@ impl Bar {
             t.set(ui, &colors, text.as_deref(), tone, Level::Normal);
         }
         if let Some(t) = &mut self.brightness {
-            let text = m.brightness.as_ref().map(|b| format!("bright {}%", b.percent()));
+            let text = m
+                .brightness
+                .as_ref()
+                .map(|b| format!("bright {}%", b.percent()));
             t.set(ui, &colors, text.as_deref(), Tone::Normal, Level::Normal);
         }
         if let Some(t) = &mut self.media {
             let track = m.media.as_ref().map(|tr| {
                 let what = match (tr.artist.is_empty(), tr.title.is_empty()) {
-                    (_, true) => tr.bus.trim_start_matches(rot_desktop::mpris::PREFIX).to_string(),
+                    (_, true) => tr
+                        .bus
+                        .trim_start_matches(rot_desktop::mpris::PREFIX)
+                        .to_string(),
                     (true, false) => tr.title.clone(),
                     (false, false) => format!("{} - {}", tr.artist, tr.title),
                 };

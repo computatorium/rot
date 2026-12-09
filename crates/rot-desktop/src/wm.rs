@@ -103,7 +103,12 @@ pub fn subscribe(events: &[&str], mut on: impl FnMut(Value) -> bool) -> Result<(
     let mut first = true;
     loop {
         line.clear();
-        if r.by_ref().take(MAX_MESSAGE).read_line(&mut line).map_err(io)? == 0 {
+        if r.by_ref()
+            .take(MAX_MESSAGE)
+            .read_line(&mut line)
+            .map_err(io)?
+            == 0
+        {
             return Ok(());
         }
         if first {

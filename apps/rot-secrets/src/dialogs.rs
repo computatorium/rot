@@ -50,7 +50,13 @@ fn caption(ui: &mut Ui, grid: Id<Container>, text: &str) {
     ui.add(grid, Label::new(text), Layout::default().width(w));
 }
 
-fn text_row(ui: &mut Ui, grid: Id<Container>, name: &str, text: &str, input: TextInput) -> WidgetId {
+fn text_row(
+    ui: &mut Ui,
+    grid: Id<Container>,
+    name: &str,
+    text: &str,
+    input: TextInput,
+) -> WidgetId {
     caption(ui, grid, text);
     let id = ui.add(grid, input, Layout::default().grow(1.0));
     ui.set_name(id, name);
@@ -62,7 +68,12 @@ fn buttons(spec: DialogSpec, ok: &str) -> DialogSpec {
         .button(DialogButton::new(OK, ok, ButtonRole::Primary))
 }
 
-pub fn new_item(keyrings: Vec<String>, selected: usize, fields: bool, generator: bool) -> DialogSpec {
+pub fn new_item(
+    keyrings: Vec<String>,
+    selected: usize,
+    fields: bool,
+    generator: bool,
+) -> DialogSpec {
     let spec = DialogSpec::new(
         "New item",
         DialogBody::Custom(Box::new(move |ui, body| {
@@ -142,7 +153,9 @@ pub fn ssh_generate(cfg: &Config, comment: &str) -> DialogSpec {
             caption(ui, g, "Size (RSA, ECDSA)");
             let b = ui.add(
                 g,
-                SpinBox::new(256.0, 16384.0, bits).step(256.0).suffix(" bits"),
+                SpinBox::new(256.0, 16384.0, bits)
+                    .step(256.0)
+                    .suffix(" bits"),
                 Layout::default().align_self(Align::Start),
             );
             ui.set_name(b, BITS);
@@ -154,7 +167,13 @@ pub fn ssh_generate(cfg: &Config, comment: &str) -> DialogSpec {
                 TextInput::new().with_value(comment),
             );
             text_row(ui, g, SECRET, "Passphrase", TextInput::password());
-            text_row(ui, g, CONFIRM, "Repeat the passphrase", TextInput::password());
+            text_row(
+                ui,
+                g,
+                CONFIRM,
+                "Repeat the passphrase",
+                TextInput::password(),
+            );
             ui.add(g, Label::new(""), Layout::default());
             let a = ui.add(
                 g,
@@ -185,10 +204,7 @@ pub fn gpg_generate(cfg: &Config) -> DialogSpec {
             caption(ui, g, "Type");
             let k = ui.add(
                 g,
-                ComboBox::new(
-                    GPG_ALGORITHMS.iter().map(|(_, l)| *l),
-                    Some(algorithm),
-                ),
+                ComboBox::new(GPG_ALGORITHMS.iter().map(|(_, l)| *l), Some(algorithm)),
                 Layout::default().align_self(Align::Start),
             );
             ui.set_name(k, KIND);
@@ -200,7 +216,13 @@ pub fn gpg_generate(cfg: &Config) -> DialogSpec {
                 TextInput::new().with_value(expires),
             );
             text_row(ui, g, SECRET, "Passphrase", TextInput::password());
-            text_row(ui, g, CONFIRM, "Repeat the passphrase", TextInput::password());
+            text_row(
+                ui,
+                g,
+                CONFIRM,
+                "Repeat the passphrase",
+                TextInput::password(),
+            );
             ui.set_focus(Some(first));
         })),
     )

@@ -42,13 +42,13 @@ use smithay_client_toolkit as sctk;
 
 use crate::clipboard::ClipData;
 use crate::dialog::DialogOut;
-use crate::standard::Component;
-use rot_core::config::Loaded;
 use crate::popup::PopupResult;
+use crate::standard::Component;
 use crate::surfaces::{OutputEvent, OutputId, OutputInfo, Registry, SurfaceId};
 use crate::ui::Ui;
 use crate::watch::{Reload, ThemeWatch, Watcher, appearance_dirs};
 use crate::widget::{CursorShape, Event, SurfaceRequest};
+use rot_core::config::Loaded;
 
 use self::app::Single;
 use self::ime::ImePending;
@@ -183,7 +183,11 @@ where
     M: MultiApp + 'static,
 {
     serve(tokens, config, |loaded, component| {
-        (title.to_string(), app_id.to_string(), build(loaded, component))
+        (
+            title.to_string(),
+            app_id.to_string(),
+            build(loaded, component),
+        )
     })
 }
 

@@ -9,18 +9,20 @@ use rot_core::config::{LayerTexts, Loaded as ConfigLoaded};
 use rot_core::locale::{self, CivilDate, DateStyle, Weekday};
 use rot_ui::standard::{Component, problem_line};
 use rot_ui::{
-    Align, App, ButtonRole, Canvas, Cell, Checkbox, Column, ColorButton, ComboBox, Container,
+    Align, App, ButtonRole, Canvas, Cell, Checkbox, ColorButton, Column, ComboBox, Container,
     DateEdit, DateGrid, DayItem, DialogBody, DialogButton, DialogId, DialogResult, DialogSpec,
     Direction, Event, FILE_OK, FileDialog, Id, JobFailed, Label, Layout, MESSAGE_CONFIRM, MenuBar,
-    MenuItem, MenuSpec, Message, MessageDialog, Metrics, Rgba, SearchField, Separator,
-    SplitPane, Space, StatusBar, Table, TableModel, TextInput, ToolItem, Toolbar, Tone, Ui, Waker,
+    MenuItem, MenuSpec, Message, MessageDialog, Metrics, Rgba, SearchField, Separator, Space,
+    SplitPane, StatusBar, Table, TableModel, TextInput, Tone, ToolItem, Toolbar, Ui, Waker,
     WidgetId,
 };
 
 use crate::Start;
 use crate::config::Config;
 use crate::editor::{self, Out};
-use crate::model::{Form, Item, Occ, Status, item_occurrences, local_tzid, midnight, new_uid, plus_days};
+use crate::model::{
+    Form, Item, Occ, Status, item_occurrences, local_tzid, midnight, new_uid, plus_days,
+};
 use crate::store::{self, Calendar as Cal};
 use crate::timegrid::{self, ACT_DONE, Action, Data, Entry, TimeGrid, first_of_week};
 
@@ -77,8 +79,14 @@ const CAL_SAVE: u32 = 1;
 const CAL_DELETE: u32 = 2;
 
 enum Pending {
-    Edit { out: Out, target: Target },
-    Scope { target: Target, form: Option<Box<Form>> },
+    Edit {
+        out: Out,
+        target: Target,
+    },
+    Scope {
+        target: Target,
+        form: Option<Box<Form>>,
+    },
     Confirm(Target),
     Calendar(Option<usize>),
     DeleteCalendar(usize),
@@ -352,14 +360,16 @@ impl Calendar {
         );
         let mut years = Vec::new();
         for mo in 1..=12u8 {
-            years.push(ui.add(
-                year_box,
-                DateGrid::new(now.year().into(), mo)
-                    .compact(true)
-                    .header(true)
-                    .first_weekday(first),
-                Layout::default().grow(1.0),
-            ));
+            years.push(
+                ui.add(
+                    year_box,
+                    DateGrid::new(now.year().into(), mo)
+                        .compact(true)
+                        .header(true)
+                        .first_weekday(first),
+                    Layout::default().grow(1.0),
+                ),
+            );
         }
         let agenda = ui.add(
             views,
@@ -443,7 +453,10 @@ impl Calendar {
                     let t = if more == 0 {
                         format!("Skipped an unreadable file: {p}")
                     } else {
-                        format!("Skipped {} unreadable files: {p} and {more} more", l.problems.len())
+                        format!(
+                            "Skipped {} unreadable files: {p} and {more} more",
+                            l.problems.len()
+                        )
                     };
                     self.problem(ui, t);
                 }
@@ -471,10 +484,7 @@ impl Calendar {
             );
             let check = ui.add(
                 row,
-                Checkbox::new(
-                    format!("{} ({})", cal.name, cal.items.len()),
-                    cal.visible,
-                ),
+                Checkbox::new(format!("{} ({})", cal.name, cal.items.len()), cal.visible),
                 Layout::default().grow(1.0),
             );
             let color = ui.add(row, ColorButton::new(cal.color), Layout::default());
@@ -506,7 +516,10 @@ impl Calendar {
                 let a = Date::new(s.year(), 1, 1).unwrap_or(s);
                 (a, Date::new(s.year().saturating_add(1), 1, 1).unwrap_or(s))
             }
-            View::Agenda => (s, plus_days(s, i64::from(self.cfg.calendar.agenda_days.max(1)))),
+            View::Agenda => (
+                s,
+                plus_days(s, i64::from(self.cfg.calendar.agenda_days.max(1))),
+            ),
         }
     }
 
@@ -844,7 +857,14 @@ impl Calendar {
         self.open_editor(ui, "New event", form, Target::New, false);
     }
 
-    fn open_editor(&mut self, ui: &mut Ui, title: &str, form: Form, target: Target, deletable: bool) {
+    fn open_editor(
+        &mut self,
+        ui: &mut Ui,
+        title: &str,
+        form: Form,
+        target: Target,
+        deletable: bool,
+    ) {
         let out: Out = Out::default();
         let names: Vec<String> = self.cals.iter().map(|c| c.name.clone()).collect();
         let spec = editor::dialog(
@@ -864,7 +884,9 @@ impl Calendar {
     }
 
     fn edit_occ(&mut self, ui: &mut Ui, i: usize) {
-        let Some(o) = self.occ(i).cloned() else { return };
+        let Some(o) = self.occ(i).cloned() else {
+            return;
+        };
         let Some(item) = self.cals.get(o.cal).and_then(|c| c.items.get(o.item)) else {
             return;
         };
@@ -906,19 +928,33 @@ impl Calendar {
 
     fn scope_dialog(&mut self, ui: &mut Ui, target: Target, form: Option<Box<Form>>) {
         let (title, body) = if form.is_some() {
-            ("Edit a repeating event", "Which events should the change apply to?")
+            (
+                "Edit a repeating event",
+                "Which events should the change apply to?",
+            )
         } else {
-            ("Delete a repeating event", "Which events should be deleted?")
+            (
+                "Delete a repeating event",
+                "Which events should be deleted?",
+            )
         };
         let spec = DialogSpec::new(title, DialogBody::Text(body.into()))
             .button(DialogButton::new(0, "Cancel", ButtonRole::Cancel))
-            .button(DialogButton::new(SCOPE_THIS, "This event", ButtonRole::Secondary))
+            .button(DialogButton::new(
+                SCOPE_THIS,
+                "This event",
+                ButtonRole::Secondary,
+            ))
             .button(DialogButton::new(
                 SCOPE_FOLLOWING,
                 "This and following",
                 ButtonRole::Secondary,
             ))
-            .button(DialogButton::new(SCOPE_ALL, "All events", ButtonRole::Primary));
+            .button(DialogButton::new(
+                SCOPE_ALL,
+                "All events",
+                ButtonRole::Primary,
+            ));
         ui.open_dialog_tagged(spec, Pending::Scope { target, form });
     }
 
@@ -1055,7 +1091,9 @@ impl Calendar {
     }
 
     fn ask_delete(&mut self, ui: &mut Ui, i: usize) {
-        let Some(o) = self.occ(i).cloned() else { return };
+        let Some(o) = self.occ(i).cloned() else {
+            return;
+        };
         let target = Target::Event {
             cal: o.cal,
             item: o.item,
@@ -1075,7 +1113,9 @@ impl Calendar {
     }
 
     fn shift(&mut self, ui: &mut Ui, i: usize, minutes: i64, resize: bool) {
-        let Some(o) = self.occ(i).cloned() else { return };
+        let Some(o) = self.occ(i).cloned() else {
+            return;
+        };
         let Some(item) = self.cals.get(o.cal).and_then(|c| c.items.get(o.item)) else {
             return;
         };
@@ -1133,7 +1173,11 @@ impl Calendar {
                 Container::new(),
                 Layout::grid(2).gap(Space::Sm).align(Align::Center),
             );
-            ui.add(grid, Label::new("Name"), Layout::default().width(m.form_label_w));
+            ui.add(
+                grid,
+                Label::new("Name"),
+                Layout::default().width(m.form_label_w),
+            );
             let n = ui.add(
                 grid,
                 TextInput::new().with_value(name.clone()),
@@ -1149,10 +1193,17 @@ impl Calendar {
             ui.set_name(c, "color");
             ui.set_focus(Some(n.id()));
         });
-        let mut spec = DialogSpec::new(title, DialogBody::Custom(body))
-            .button(DialogButton::new(0, "Cancel", ButtonRole::Cancel));
+        let mut spec = DialogSpec::new(title, DialogBody::Custom(body)).button(DialogButton::new(
+            0,
+            "Cancel",
+            ButtonRole::Cancel,
+        ));
         if index.is_some() {
-            spec = spec.button(DialogButton::new(CAL_DELETE, "Delete", ButtonRole::Secondary));
+            spec = spec.button(DialogButton::new(
+                CAL_DELETE,
+                "Delete",
+                ButtonRole::Secondary,
+            ));
         }
         spec = spec.button(DialogButton::new(CAL_SAVE, "Save", ButtonRole::Primary));
         ui.open_dialog_tagged(spec, Pending::Calendar(index));
@@ -1207,8 +1258,8 @@ impl Calendar {
     }
 
     fn import_path(&mut self, ui: &mut Ui, path: &std::path::Path) {
-        let parsed = rot_sys::fsutil::read_capped(path, 64 << 20)
-            .and_then(|t| store::parse_import(&t));
+        let parsed =
+            rot_sys::fsutil::read_capped(path, 64 << 20).and_then(|t| store::parse_import(&t));
         match parsed {
             Ok(items) if items.is_empty() => {
                 self.problem(ui, format!("{} has no events.", path.display()));
@@ -1373,7 +1424,9 @@ impl Calendar {
     }
 
     fn ask_delete_calendar(&mut self, ui: &mut Ui, index: usize) {
-        let Some(c) = self.cals.get(index) else { return };
+        let Some(c) = self.cals.get(index) else {
+            return;
+        };
         if self.cals.len() <= 1 {
             self.problem(ui, "Keep at least one calendar.");
             return;
@@ -1494,7 +1547,11 @@ impl Calendar {
                     return false;
                 };
                 self.active = i;
-                let color = self.rows.get(i).and_then(|r| ui.get(r.color)).map(ColorButton::value);
+                let color = self
+                    .rows
+                    .get(i)
+                    .and_then(|r| ui.get(r.color))
+                    .map(ColorButton::value);
                 if let (Some(color), Some(c)) = (color, self.cals.get_mut(i)) {
                     c.color = color;
                     if let Err(e) = store::write_meta(c) {

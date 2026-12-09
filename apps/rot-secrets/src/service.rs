@@ -165,7 +165,12 @@ async fn snapshot(c: &Client) -> Result<Snapshot, SecretsError> {
 
 async fn run(c: &Client, req: &Req) -> Msg {
     let done = |op, r: Result<Done, SecretsError>| Msg::Done(op, r);
-    let nothing = |r: Result<(), SecretsError>| r.map(|()| Done { created: None, count: 0 });
+    let nothing = |r: Result<(), SecretsError>| {
+        r.map(|()| Done {
+            created: None,
+            count: 0,
+        })
+    };
     match req {
         Req::Refresh => Msg::Snapshot(snapshot(c).await),
         Req::Secret(p) => Msg::Secret(p.clone(), c.item_secret(p).await),
@@ -183,12 +188,18 @@ async fn run(c: &Client, req: &Req) -> Msg {
         Req::SetDefault(p) => done(Op::Default, nothing(c.set_default(p).await)),
         Req::Create(n) => done(
             Op::CreateItem,
-            c.create_item(&n.collection, &n.label, &pairs(&n.attributes), &n.secret, false)
-                .await
-                .map(|p| Done {
-                    created: Some(p),
-                    count: 1,
-                }),
+            c.create_item(
+                &n.collection,
+                &n.label,
+                &pairs(&n.attributes),
+                &n.secret,
+                false,
+            )
+            .await
+            .map(|p| Done {
+                created: Some(p),
+                count: 1,
+            }),
         ),
         Req::Update(p, u) => done(Op::Save, nothing(c.update_item(p, u).await)),
         Req::Delete(paths) => {
@@ -206,7 +217,13 @@ async fn run(c: &Client, req: &Req) -> Msg {
             let mut result = Ok(());
             for n in items {
                 result = c
-                    .create_item(&n.collection, &n.label, &pairs(&n.attributes), &n.secret, false)
+                    .create_item(
+                        &n.collection,
+                        &n.label,
+                        &pairs(&n.attributes),
+                        &n.secret,
+                        false,
+                    )
                     .await
                     .map(|_| ());
                 if result.is_err() {

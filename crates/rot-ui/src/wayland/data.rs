@@ -20,9 +20,7 @@ use sctk::reexports::protocols::wp::primary_selection::zv1::client::{
 use smithay_client_toolkit as sctk;
 
 use crate::clipboard::{ClipData, pick_mime};
-use crate::widget::{
-    DragAction, DragActions, DragIcon, DropInfo, Point, Request, WidgetId,
-};
+use crate::widget::{DragAction, DragActions, DragIcon, DropInfo, Point, Request, WidgetId};
 
 use super::State;
 use super::win::WinId;
@@ -104,23 +102,20 @@ impl State {
         if self.drag_out.is_some() {
             return;
         }
-        let Some((origin, pixels, scale)) = self.idx(id).and_then(|i| self.win_mut(i)).and_then(|w| {
-            let scale = w.scale().ceil().max(1.0);
-            let px = w.ui.render_drag_icon(&icon, scale)?;
-            Some((w.surf.wl().clone(), px, scale as i32))
-        }) else {
+        let Some((origin, pixels, scale)) =
+            self.idx(id).and_then(|i| self.win_mut(i)).and_then(|w| {
+                let scale = w.scale().ceil().max(1.0);
+                let px = w.ui.render_drag_icon(&icon, scale)?;
+                Some((w.surf.wl().clone(), px, scale as i32))
+            })
+        else {
             return;
         };
         let (w, h) = (pixels.width as i32, pixels.height as i32);
-        let Ok(mut pool) = sctk::shm::slot::SlotPool::new(
-            (w * h * 4) as usize,
-            &self.shm,
-        ) else {
+        let Ok(mut pool) = sctk::shm::slot::SlotPool::new((w * h * 4) as usize, &self.shm) else {
             return;
         };
-        let Ok((buffer, canvas)) =
-            pool.create_buffer(w, h, w * 4, wl_shm::Format::Argb8888)
-        else {
+        let Ok((buffer, canvas)) = pool.create_buffer(w, h, w * 4, wl_shm::Format::Argb8888) else {
             return;
         };
         let n = canvas.len().min(pixels.bgra.len());
@@ -528,7 +523,11 @@ impl DataSourceHandler for State {
         if self.copy_source.as_ref().is_some_and(|c| c.inner() == s) {
             self.copy_source = None;
         }
-        if self.drag_out.as_ref().is_some_and(|o| o.source.inner() == s) {
+        if self
+            .drag_out
+            .as_ref()
+            .is_some_and(|o| o.source.inner() == s)
+        {
             self.drag_finished(false);
         }
     }

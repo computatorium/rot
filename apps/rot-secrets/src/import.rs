@@ -47,9 +47,8 @@ fn column(header: &[String], names: &[&str]) -> Option<usize> {
 }
 
 pub fn read(path: &Path, collection: &str) -> Result<Vec<NewItem>, String> {
-    let text = Zeroizing::new(
-        rot_sys::fsutil::read_capped(path, LIMIT).map_err(|e| format!("{e:#}"))?,
-    );
+    let text =
+        Zeroizing::new(rot_sys::fsutil::read_capped(path, LIMIT).map_err(|e| format!("{e:#}"))?);
     let mut rows = records(&text).into_iter();
     let header = rows
         .next()

@@ -69,8 +69,27 @@ pub fn inventory(w: &Waker) {
 pub fn search(w: &Waker, q: String) {
     go(w, move || {
         let terms: Vec<String> = q.split_whitespace().map(String::from).collect();
-        Msg::Search(q, text(pacman::search(&terms)))
+        Msg::Search(q, text(search_all(&terms)))
     });
+}
+
+fn search_all(terms: &[String]) -> anyhow::Result<Vec<Package>> {
+    let mut found = pacman::search(terms)?;
+    if let Ok(paru) = Cmd::tool("paru") {
+        let f = paru
+            .args(["-Ssa", "--"])
+            .args(terms)
+            .env("LC_ALL", "C")
+            .capture(&CancelToken::new())?;
+        if f.success() {
+            found.extend(
+                pacman::parse_search(&f.stdout_str())
+                    .into_iter()
+                    .filter(|p| p.repo == model::AUR_REPO),
+            );
+        }
+    }
+    Ok(found)
 }
 
 pub fn installed(w: &Waker, orphans: bool) {

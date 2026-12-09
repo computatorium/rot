@@ -10,31 +10,32 @@ use rot_core::fmt;
 use rot_core::watch::MountWatch;
 use rot_desktop::Entry as AppEntry;
 use rot_ui::{
-    Align, App, Breadcrumbs, Container, DialogId, DragAction, DragActions, DialogResult, Event,
-    Id, Key, KeyPress, Layout, List, ListRow, MESSAGE_CONFIRM, Menu, MenuBar, MenuItem,
-    MenuSpec, Message, MessageDialog, ProgressState, SearchField, Separator, SortDir, Space,
-    StatusBar, Tabs, TextInput, ThumbReady, Thumbs, Tone, ToolItem, Toolbar, Ui,
-    Waker,
+    Align, App, Breadcrumbs, Container, DialogId, DialogResult, DragAction, DragActions, Event, Id,
+    Key, KeyPress, Layout, List, ListRow, MESSAGE_CONFIRM, Menu, MenuBar, MenuItem, MenuSpec,
+    Message, MessageDialog, ProgressState, SearchField, Separator, SortDir, Space, StatusBar, Tabs,
+    TextInput, ThumbReady, Thumbs, Tone, ToolItem, Toolbar, Ui, Waker,
 };
 
 use crate::actions::{self, Target as ActionTarget};
 use crate::archive;
 use crate::clipboard::{self, ClipOp};
 use crate::config::{COLUMN_TITLES, Config, View};
-use rot_core::config::{LayerTexts, Loaded};
-use rot_ui::standard::{Component, problem_line};
 use crate::dialogs;
 use crate::mime::MimeDb;
 use crate::model::{Group, Item, Rows, SortSpec, key_of, valid_name};
-use crate::pane::{DirGrid, DirModel, DirTable, Pane, Shared, Spec, TableMode, full_order, new_table, sort_dir};
 use crate::ops::{Answer, Conflict, Engine, Outcome, Progress, Resolution, Restore, Totals};
+use crate::pane::{
+    DirGrid, DirModel, DirTable, Pane, Shared, Spec, TableMode, full_order, new_table, sort_dir,
+};
 use crate::places::{self, Bookmark, Device, Mount};
 use crate::props;
 use crate::rename;
 use crate::search;
 use crate::views::{Entry, Views};
 use crate::watch;
+use rot_core::config::{LayerTexts, Loaded};
 use rot_desktop::trash::{self, TrashDir};
+use rot_ui::standard::{Component, problem_line};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Loc {
@@ -239,22 +240,46 @@ impl Kind {
 
 #[derive(Clone, Debug)]
 enum Task {
-    Copy { srcs: Vec<PathBuf>, dest: PathBuf },
-    Move { srcs: Vec<PathBuf>, dest: PathBuf },
+    Copy {
+        srcs: Vec<PathBuf>,
+        dest: PathBuf,
+    },
+    Move {
+        srcs: Vec<PathBuf>,
+        dest: PathBuf,
+    },
     Trash(Vec<PathBuf>),
     Delete(Vec<PathBuf>),
     Restore(Vec<Restore>),
     EmptyTrash,
-    Rename { from: PathBuf, to: PathBuf },
+    Rename {
+        from: PathBuf,
+        to: PathBuf,
+    },
     Renames(Vec<(PathBuf, PathBuf)>),
     Untrash(Vec<PathBuf>),
     Mkdir(PathBuf),
     MakeFile(PathBuf),
-    Link { targets: Vec<PathBuf>, dir: PathBuf },
-    Chmod { paths: Vec<PathBuf>, set: u32, clear: u32, recursive: bool },
-    Chown { paths: Vec<PathBuf>, spec: String, recursive: bool },
+    Link {
+        targets: Vec<PathBuf>,
+        dir: PathBuf,
+    },
+    Chmod {
+        paths: Vec<PathBuf>,
+        set: u32,
+        clear: u32,
+        recursive: bool,
+    },
+    Chown {
+        paths: Vec<PathBuf>,
+        spec: String,
+        recursive: bool,
+    },
     Extract(Vec<PathBuf>),
-    Compress { srcs: Vec<PathBuf>, archive: PathBuf },
+    Compress {
+        srcs: Vec<PathBuf>,
+        archive: PathBuf,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -529,7 +554,8 @@ impl Explorer {
             .iter()
             .enumerate()
             .map(|(i, n)| {
-                MenuItem::new(*n, format!("col.{i}")).checkable(u8::try_from(i).is_ok_and(|i| shown.contains(&i)))
+                MenuItem::new(*n, format!("col.{i}"))
+                    .checkable(u8::try_from(i).is_ok_and(|i| shown.contains(&i)))
             })
             .collect();
         let menu = ui.add(
@@ -880,7 +906,13 @@ impl Explorer {
             self.apply_columns(ui);
         }
         let want = (column, desc, group);
-        if want != (self.cur.sort.column, self.cur.sort.desc, self.cur.sort.group) {
+        if want
+            != (
+                self.cur.sort.column,
+                self.cur.sort.desc,
+                self.cur.sort.group,
+            )
+        {
             self.cur.sort.column = column;
             self.cur.sort.desc = desc;
             self.cur.sort.group = group;
@@ -973,15 +1005,18 @@ impl Explorer {
     fn rebuild_places(&mut self, ui: &mut Ui) {
         let mut rows = Vec::new();
         let mut places = Vec::new();
-        let mut add =
-            |label: String, detail: Option<String>, icon: &str, goto: Goto, mount: Option<Mount>| {
-                let r = ListRow::new(label).icon(icon);
-                rows.push(match detail {
-                    Some(d) => r.detail(d),
-                    None => r,
-                });
-                places.push(Place { goto, mount });
-            };
+        let mut add = |label: String,
+                       detail: Option<String>,
+                       icon: &str,
+                       goto: Goto,
+                       mount: Option<Mount>| {
+            let r = ListRow::new(label).icon(icon);
+            rows.push(match detail {
+                Some(d) => r.detail(d),
+                None => r,
+            });
+            places.push(Place { goto, mount });
+        };
         add(
             "Home".into(),
             None,
@@ -1077,8 +1112,13 @@ impl Explorer {
         };
         self.crumb_paths = paths;
         ui.update(self.crumbs, |b| b.set_value(labels));
-        let (can_back, can_fwd) = (self.cur.hpos > 0, self.cur.hpos + 1 < self.cur.history.len());
-        let can_up = self.base_dir().is_some_and(|p| p.parent().is_some() || self.cur_dir().is_none());
+        let (can_back, can_fwd) = (
+            self.cur.hpos > 0,
+            self.cur.hpos + 1 < self.cur.history.len(),
+        );
+        let can_up = self
+            .base_dir()
+            .is_some_and(|p| p.parent().is_some() || self.cur_dir().is_none());
         ui.update(self.tools, |t| {
             let a = t.set_enabled("back", can_back);
             let b = t.set_enabled("forward", can_fwd);
@@ -1134,7 +1174,9 @@ impl Explorer {
                 let b = t.set_checked("view.icons", view == View::Icons);
                 a | b
             });
-            ui.update(self.menu, |m| m.set_checked(&format!("view.{}", view.id()), true));
+            ui.update(self.menu, |m| {
+                m.set_checked(&format!("view.{}", view.id()), true)
+            });
             ui.set_focus(Some(self.cur.view_id()));
         }
     }
@@ -1464,7 +1506,10 @@ impl Explorer {
         self.cur.loaded = true;
         let sort = self.cur.sort;
         let pending = std::mem::take(&mut self.cur.pending);
-        let (keys, scroll) = (std::mem::take(&mut self.cur.restore_keys), self.cur.restore_scroll);
+        let (keys, scroll) = (
+            std::mem::take(&mut self.cur.restore_keys),
+            self.cur.restore_scroll,
+        );
         self.edit_rows(ui, |r| {
             r.resort(sort);
             for (removed, upserts) in pending {
@@ -1677,7 +1722,11 @@ impl Explorer {
             }
             c if c.starts_with("sort.") => {
                 if let Ok(i) = c[5..].parse::<usize>() {
-                    let last = if self.in_trash() { 3 } else { COLUMN_TITLES.len() - 1 };
+                    let last = if self.in_trash() {
+                        3
+                    } else {
+                        COLUMN_TITLES.len() - 1
+                    };
                     self.cur.sort.column = i.min(last);
                     self.resort(ui);
                     self.remember();
@@ -2332,7 +2381,10 @@ impl Explorer {
         v.push(MenuItem::new("Move to &Trash", "trash"));
         v.push(MenuItem::new("&Delete Permanently…", "delete"));
         v.push(MenuItem::separator());
-        if sel.iter().all(|i| !i.is_dir && archive::is_archive(&i.name)) {
+        if sel
+            .iter()
+            .all(|i| !i.is_dir && archive::is_archive(&i.name))
+        {
             v.push(MenuItem::new("E&xtract Here", "extract"));
         }
         v.push(MenuItem::new("Co&mpress", "compress"));
@@ -2400,7 +2452,13 @@ impl Explorer {
         };
         let paths = self.selected_paths(ui);
         if !paths.is_empty() {
-            self.enqueue(ui, Task::Copy { srcs: paths, dest: dir });
+            self.enqueue(
+                ui,
+                Task::Copy {
+                    srcs: paths,
+                    dest: dir,
+                },
+            );
         }
     }
 
@@ -2528,8 +2586,16 @@ impl Explorer {
     }
 
     fn owner_set(&mut self, ui: &mut Ui, paths: Vec<PathBuf>, r: &DialogResult) {
-        let owner = r.text(dialogs::OWNER).unwrap_or_default().trim().to_string();
-        let group = r.text(dialogs::GROUP).unwrap_or_default().trim().to_string();
+        let owner = r
+            .text(dialogs::OWNER)
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        let group = r
+            .text(dialogs::GROUP)
+            .unwrap_or_default()
+            .trim()
+            .to_string();
         let Some(spec) = crate::chown::spec(&owner, &group) else {
             self.problem(
                 ui,
@@ -2549,7 +2615,11 @@ impl Explorer {
 
     fn extract(&mut self, ui: &mut Ui) {
         let sel = self.selected(ui);
-        if sel.is_empty() || !sel.iter().all(|i| !i.is_dir && archive::is_archive(&i.name)) {
+        if sel.is_empty()
+            || !sel
+                .iter()
+                .all(|i| !i.is_dir && archive::is_archive(&i.name))
+        {
             self.say(ui, "Select one or more archives to extract.");
             return;
         }
@@ -2570,7 +2640,13 @@ impl Explorer {
             return;
         }
         match archive::archive_path(&paths, &self.cfg.explorer.archive_format) {
-            Some(archive) => self.enqueue(ui, Task::Compress { srcs: paths, archive }),
+            Some(archive) => self.enqueue(
+                ui,
+                Task::Compress {
+                    srcs: paths,
+                    archive,
+                },
+            ),
             None => self.say(ui, "Select items to compress."),
         }
     }
@@ -2587,7 +2663,11 @@ impl Explorer {
     }
 
     fn search_started(&mut self, ui: &mut Ui, root: PathBuf, r: &DialogResult) {
-        let text = r.text(dialogs::QUERY).unwrap_or_default().trim().to_string();
+        let text = r
+            .text(dialogs::QUERY)
+            .unwrap_or_default()
+            .trim()
+            .to_string();
         if text.is_empty() {
             return;
         }
@@ -2621,7 +2701,10 @@ impl Explorer {
             self.say(ui, "This folder is not on a drive that can be unmounted.");
             return;
         };
-        if self.base_dir().is_some_and(|d| d.starts_with(&m.mountpoint)) {
+        if self
+            .base_dir()
+            .is_some_and(|d| d.starts_with(&m.mountpoint))
+        {
             let home = self.env.home.clone();
             self.go(ui, Loc::Dir(home), true);
         }
@@ -3040,7 +3123,10 @@ impl Explorer {
             }
             Tag::Pattern => {
                 if result.is(dialogs::OK) {
-                    let p = result.text(dialogs::PATTERN).unwrap_or_default().to_string();
+                    let p = result
+                        .text(dialogs::PATTERN)
+                        .unwrap_or_default()
+                        .to_string();
                     self.selected_by_pattern(ui, &p);
                 }
             }
@@ -3136,7 +3222,12 @@ impl Explorer {
             t.select(end..end)
         });
         if !done.matches.is_empty() {
-            let shown: Vec<&str> = done.matches.iter().take(SHORT_LIST * 2).map(String::as_str).collect();
+            let shown: Vec<&str> = done
+                .matches
+                .iter()
+                .take(SHORT_LIST * 2)
+                .map(String::as_str)
+                .collect();
             let more = done.matches.len().saturating_sub(shown.len());
             let mut line = format!("Folders: {}", shown.join(", "));
             if more > 0 {
@@ -3318,7 +3409,10 @@ impl App for Explorer {
     }
 
     fn key(&mut self, ui: &mut Ui, k: &KeyPress) -> bool {
-        if ui.focused() == Some(self.loc_edit.id()) && k.key == Key::Tab && k.mods == Default::default() {
+        if ui.focused() == Some(self.loc_edit.id())
+            && k.key == Key::Tab
+            && k.mods == Default::default()
+        {
             self.complete_location(ui);
             return true;
         }
@@ -3406,7 +3500,9 @@ impl App for Explorer {
                     self.go(ui, Loc::Dir(p), true);
                 }
             }
-            Event::SortRequested(w, c, d) if w == self.cur.table.id() => self.sort_requested(ui, c, d),
+            Event::SortRequested(w, c, d) if w == self.cur.table.id() => {
+                self.sort_requested(ui, c, d)
+            }
             Event::CellEdited(w, key, _, text) if w == self.cur.table.id() => {
                 let from = self.cur.rows.borrow().item_of(key).map(|i| i.path.clone());
                 if let Some(from) = from {

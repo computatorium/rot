@@ -270,13 +270,13 @@ pub fn merge_outputs(existing: &[Value], cfgs: &[HeadCfg]) -> Vec<Value> {
 }
 
 pub fn save(env: &Env, running: &[HeadCfg]) -> Result<bool, String> {
-    let layers = Layers::load(env, Target::Wm)?;
+    let layers = Layers::load(env, Target::WM)?;
     let existing = match layers.effective("output") {
         Some(Value::Array(a)) => a,
         _ => Vec::new(),
     };
     let merged = merge_outputs(&existing, running);
-    store::write(env, Target::Wm, "output", &Value::Array(merged))
+    store::write(env, Target::WM, "output", &Value::Array(merged))
 }
 
 fn id(head: &str, what: &str) -> String {

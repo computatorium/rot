@@ -95,7 +95,11 @@ impl DialogLogic for Logic {
             let id = ui.add(body, Checkbox::new(label, false), Layout::default());
             ui.set_name(id, key);
         }
-        ui.add(body, Label::new("Preview").tone(Tone::Muted), Layout::default());
+        ui.add(
+            body,
+            Label::new("Preview").tone(Tone::Muted),
+            Layout::default(),
+        );
         let shown = preview(&Plan::default(), &self.paths);
         self.preview = Some(ui.add(body, Label::new(shown).wrap(true), Layout::default()));
     }

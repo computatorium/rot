@@ -123,7 +123,10 @@ pub const CONTENT: &str = "content";
 pub fn pattern() -> DialogSpec {
     DialogSpec::new(
         "Select by pattern",
-        DialogBody::Text("Select the items whose names match. Use * for any text and ? for one character.".into()),
+        DialogBody::Text(
+            "Select the items whose names match. Use * for any text and ? for one character."
+                .into(),
+        ),
     )
     .text_field_selected(PATTERN, "Pattern", "*", 0..1)
     .button(DialogButton::new(CANCEL, "Cancel", ButtonRole::Cancel))
@@ -202,7 +205,11 @@ pub fn properties(
         })),
     );
     let spec = if can_chown {
-        spec.button(DialogButton::new(CHOWN, "Change owner…", ButtonRole::Secondary))
+        spec.button(DialogButton::new(
+            CHOWN,
+            "Change owner…",
+            ButtonRole::Secondary,
+        ))
     } else {
         spec
     };

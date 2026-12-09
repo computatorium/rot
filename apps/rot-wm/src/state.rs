@@ -1653,6 +1653,7 @@ impl Rot {
                 st.set_opacity(id, cur + d)
             }),
             Action::FocusRecent => Some(st.focus_recent()),
+            Action::FocusWindow(id) => Some(st.focus(rot_layout::WindowId(id))),
             Action::MoveWorkspaceToOutput(t) => {
                 let to = self.target_output(&t).ok_or("no such output")?;
                 o.map(|from| self.c.wm.state.move_workspace(from, to))

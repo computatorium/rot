@@ -4,9 +4,9 @@ use std::rc::Rc;
 use jiff::civil::{Date, DateTime, Time, Weekday};
 use rot_core::locale::{self, CivilDate};
 use rot_ui::{
-    Align, ButtonRole, Checkbox, Clock, ComboBox, Container, DateEdit, DialogButton,
-    DialogLogic, DialogSpec, DialogWidth, Event, Finish, Id, Label, Layout, LogicOut, Space,
-    SpinBox, Switch, TextArea, TextInput, TimeEdit, Tone, Ui, WidgetId,
+    Align, ButtonRole, Checkbox, Clock, ComboBox, Container, DateEdit, DialogButton, DialogLogic,
+    DialogSpec, DialogWidth, Event, Finish, Id, Label, Layout, LogicOut, Space, SpinBox, Switch,
+    TextArea, TextInput, TimeEdit, Tone, Ui, WidgetId,
 };
 
 use crate::model::{Choice, Ends, Form, REMINDERS, Repeat, Status};
@@ -138,7 +138,11 @@ impl DialogLogic for Editor {
         );
         label(ui, "Starts");
         let srow = ui.add(grid, Container::new(), Layout::row().gap(Space::Sm));
-        let start_date = ui.add(srow, DateEdit::new(civil(f.start.date())), Layout::default());
+        let start_date = ui.add(
+            srow,
+            DateEdit::new(civil(f.start.date())),
+            Layout::default(),
+        );
         let start_time = ui.add(
             srow,
             TimeEdit::new(
@@ -342,7 +346,8 @@ impl Editor {
 
     fn read(&self, ui: &Ui) -> Result<Form, String> {
         let ids = self.ids.as_ref().ok_or("The editor is not ready.")?;
-        let date = |d: Option<&DateEdit>| d.map_or(Date::constant(1970, 1, 1), |d| Date::from(d.value()));
+        let date =
+            |d: Option<&DateEdit>| d.map_or(Date::constant(1970, 1, 1), |d| Date::from(d.value()));
         let time = |t: Option<&TimeEdit>| {
             t.map_or(Time::midnight(), |t| {
                 let (h, m, _) = t.value();
@@ -350,7 +355,8 @@ impl Editor {
             })
         };
         let all_day = ui.get(ids.all_day).is_some_and(Switch::value);
-        let start = DateTime::from_parts(date(ui.get(ids.start_date)), time(ui.get(ids.start_time)));
+        let start =
+            DateTime::from_parts(date(ui.get(ids.start_date)), time(ui.get(ids.start_time)));
         let end = DateTime::from_parts(date(ui.get(ids.end_date)), time(ui.get(ids.end_time)));
         let (start, end) = if all_day {
             (

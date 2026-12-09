@@ -97,7 +97,13 @@ impl Explorer {
             .map(Dest::Dir)
     }
 
-    pub(super) fn dropped(&mut self, ui: &mut Ui, w: rot_ui::WidgetId, data: &ClipData, info: DropInfo) {
+    pub(super) fn dropped(
+        &mut self,
+        ui: &mut Ui,
+        w: rot_ui::WidgetId,
+        data: &ClipData,
+        info: DropInfo,
+    ) {
         self.drag_left(ui);
         let paths = data
             .produce(crate::pane::URI_LIST)
@@ -117,10 +123,7 @@ impl Explorer {
             }
             Dest::Dir(d) => d,
         };
-        let srcs: Vec<PathBuf> = paths
-            .into_iter()
-            .filter(|p| !dir.starts_with(p))
-            .collect();
+        let srcs: Vec<PathBuf> = paths.into_iter().filter(|p| !dir.starts_with(p)).collect();
         if srcs.is_empty() {
             self.say(ui, "A folder cannot be dropped into itself.");
             return;

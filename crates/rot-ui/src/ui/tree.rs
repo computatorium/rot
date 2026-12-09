@@ -114,7 +114,10 @@ impl Ui {
             name: None,
             hidden: false,
             drops: Vec::new(),
-            drop_actions: (crate::widget::DragActions::COPY, crate::widget::DragAction::Copy),
+            drop_actions: (
+                crate::widget::DragActions::COPY,
+                crate::widget::DragAction::Copy,
+            ),
             access_dirty: false,
             access_shown: false,
             touched: false,

@@ -5,9 +5,28 @@ use rot_sys::process::Cmd;
 use crate::ops::{self, Outcome};
 
 const EXTENSIONS: [&str; 22] = [
-    ".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz", ".tar.zst", ".tzst",
-    ".tar.lz", ".tar.lzma", ".zip", ".7z", ".rar", ".cab", ".iso", ".cpio", ".jar", ".xpi",
-    ".deb", ".rpm", ".whl",
+    ".tar",
+    ".tar.gz",
+    ".tgz",
+    ".tar.bz2",
+    ".tbz2",
+    ".tar.xz",
+    ".txz",
+    ".tar.zst",
+    ".tzst",
+    ".tar.lz",
+    ".tar.lzma",
+    ".zip",
+    ".7z",
+    ".rar",
+    ".cab",
+    ".iso",
+    ".cpio",
+    ".jar",
+    ".xpi",
+    ".deb",
+    ".rpm",
+    ".whl",
 ];
 
 pub fn strip_extension(name: &str) -> Option<&str> {
@@ -28,14 +47,18 @@ pub fn archive_path(srcs: &[PathBuf], format: &str) -> Option<PathBuf> {
     let first = srcs.first()?;
     let dir = first.parent()?;
     let stem = match srcs {
-        [one] => one
-            .file_name()
-            .map_or_else(|| "Archive".to_string(), |n| n.to_string_lossy().into_owned()),
-        _ => dir
-            .file_name()
-            .map_or_else(|| "Archive".to_string(), |n| n.to_string_lossy().into_owned()),
+        [one] => one.file_name().map_or_else(
+            || "Archive".to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        ),
+        _ => dir.file_name().map_or_else(
+            || "Archive".to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        ),
     };
-    Some(ops::unique_sibling_named(&dir.join(format!("{stem}.{format}"))))
+    Some(ops::unique_sibling_named(
+        &dir.join(format!("{stem}.{format}")),
+    ))
 }
 
 fn tool(out: &mut Outcome, program: &str) -> Option<Cmd> {
@@ -61,7 +84,9 @@ pub fn extract(srcs: &[PathBuf], stop: &(dyn Fn() -> bool + Sync)) -> Outcome {
             break;
         }
         let Some(dir) = a.parent() else { continue };
-        let name = a.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let name = a
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         let stem = strip_extension(&name).unwrap_or(&name).to_string();
         let dest = ops::unique_sibling_named(&dir.join(stem));
         if let Err(e) = std::fs::create_dir(&dest) {
@@ -86,7 +111,8 @@ pub fn extract(srcs: &[PathBuf], stop: &(dyn Fn() -> bool + Sync)) -> Outcome {
                     out.cancelled = true;
                     break;
                 }
-                out.errors.push(f.describe_failure(&format!("extracting {}", a.display())));
+                out.errors
+                    .push(f.describe_failure(&format!("extracting {}", a.display())));
             }
             Err(e) => {
                 ops::discard(&dest);

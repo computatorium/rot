@@ -5,7 +5,8 @@ use rot_sys::process::Cmd;
 use crate::ops::Outcome;
 
 pub fn spec(owner: &str, group: &str) -> Option<String> {
-    let clean = |s: &str| !s.contains(char::is_whitespace) && !s.contains(':') && !s.starts_with('-');
+    let clean =
+        |s: &str| !s.contains(char::is_whitespace) && !s.contains(':') && !s.starts_with('-');
     if !clean(owner) || !clean(group) || (owner.is_empty() && group.is_empty()) {
         return None;
     }

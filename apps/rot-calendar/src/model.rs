@@ -279,7 +279,8 @@ pub fn plus_days(d: Date, n: i64) -> Date {
 }
 
 fn plus_secs(dt: DateTime, secs: i64) -> DateTime {
-    dt.checked_add(SignedDuration::from_secs(secs)).unwrap_or(dt)
+    dt.checked_add(SignedDuration::from_secs(secs))
+        .unwrap_or(dt)
 }
 
 fn secs_between(a: DateTime, b: DateTime) -> i64 {
@@ -352,7 +353,9 @@ impl Item {
     }
 
     fn rid_of(c: &Component) -> Option<DateTime> {
-        c.get("RECURRENCE-ID").and_then(When::parse).map(|w| w.civil())
+        c.get("RECURRENCE-ID")
+            .and_then(When::parse)
+            .map(|w| w.civil())
     }
 
     fn override_at(&self, rid: DateTime) -> Option<&Component> {
@@ -360,7 +363,8 @@ impl Item {
     }
 
     pub fn component_at(&self, rid: Option<DateTime>) -> Option<&Component> {
-        rid.and_then(|r| self.override_at(r)).or_else(|| self.master())
+        rid.and_then(|r| self.override_at(r))
+            .or_else(|| self.master())
     }
 
     pub fn is_override(&self, rid: DateTime) -> bool {
@@ -370,10 +374,9 @@ impl Item {
     pub fn form(&self, comp: &Component, inst: Option<DateTime>, local: &TimeZone) -> Form {
         let start_when = comp.get("DTSTART").and_then(When::parse);
         let all_day = start_when.as_ref().is_some_and(When::is_date);
-        let start = start_when.as_ref().map_or_else(
-            || midnight(Date::constant(1970, 1, 1)),
-            When::civil,
-        );
+        let start = start_when
+            .as_ref()
+            .map_or_else(|| midnight(Date::constant(1970, 1, 1)), When::civil);
         let dur = span_of(comp, start_when.as_ref(), &self.cal, local);
         let is_master = self.master().is_some_and(|m| std::ptr::eq(m, comp));
         let start = match inst {
@@ -538,7 +541,9 @@ impl Item {
                 m.props.push(Prop::new("RRULE", r.to_string()));
             }
         }
-        tail.cal.children.retain(|c| !(is_event(c) && c.get("RECURRENCE-ID").is_some()));
+        tail.cal
+            .children
+            .retain(|c| !(is_event(c) && c.get("RECURRENCE-ID").is_some()));
         Some(tail)
     }
 
@@ -569,11 +574,7 @@ impl Item {
             }
             let keep: Vec<Prop> = m
                 .all("EXDATE")
-                .filter(|p| {
-                    When::parse_all(p)
-                        .iter()
-                        .all(|w| w.civil() < rid)
-                })
+                .filter(|p| When::parse_all(p).iter().all(|w| w.civil() < rid))
                 .cloned()
                 .collect();
             m.remove("EXDATE");
@@ -727,7 +728,11 @@ pub fn span_of(c: &Component, start: Option<&When>, cal: &Component, local: &Tim
         .get("DURATION")
         .and_then(|p| ical::parse_duration(p.value.trim()))
     {
-        return if start.is_date() { d.max(DAY) } else { d.max(0) };
+        return if start.is_date() {
+            d.max(DAY)
+        } else {
+            d.max(0)
+        };
     }
     if start.is_date() { DAY } else { 0 }
 }
@@ -850,7 +855,9 @@ pub fn item_occurrences(
         .flat_map(When::parse_all)
         .map(|w| w.civil())
         .collect();
-    let lo = midnight(plus_days(from, -2)).checked_sub(SignedDuration::from_secs(dur)).unwrap_or(midnight(from));
+    let lo = midnight(plus_days(from, -2))
+        .checked_sub(SignedDuration::from_secs(dur))
+        .unwrap_or(midnight(from));
     let hi = midnight(plus_days(to, 2));
     let overridden: Vec<DateTime> = item.overrides().filter_map(Item::rid_of).collect();
     let recurring = !rules.is_empty() || !rdates.is_empty();

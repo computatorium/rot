@@ -31,13 +31,15 @@ pub enum Control {
         max: f64,
         step: f64,
         integer: bool,
-        suffix: &'static str,
+        suffix: String,
     },
     Switch,
 
     Text {
         parse: ParseText,
     },
+
+    Chord,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -61,7 +63,7 @@ impl Control {
                 _ => *min,
             }),
             Control::Switch => State::On(v.and_then(Value::as_bool).unwrap_or(false)),
-            Control::Text { .. } => {
+            Control::Text { .. } | Control::Chord => {
                 State::Text(v.and_then(Value::as_str).unwrap_or("").to_string())
             }
         }
@@ -91,6 +93,7 @@ impl Control {
             }
             (Control::Switch, State::On(b)) => Ok(Value::Boolean(*b)),
             (Control::Text { parse }, State::Text(t)) => parse(t),
+            (Control::Chord, State::Text(t)) => Ok(Value::String(t.clone())),
             _ => Err("the control does not match the setting".into()),
         }
     }
@@ -100,26 +103,40 @@ impl Control {
 pub struct Setting {
     pub target: Target,
 
-    pub key: &'static str,
+    pub key: String,
     pub control: Control,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Link {
+    pub app: &'static str,
+    pub title: &'static str,
+    pub key: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
-    EditWmToml,
+    EditBindings,
     ReloadUpdates,
     ShowNews,
     CopyAbout,
+    SetTimezone,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Toggle {
     UpdateTimer,
+    Ntp,
 }
 
 #[derive(Clone, Debug)]
 pub enum Kind {
     Setting(Setting),
+
+    Edit {
+        target: Target,
+        key: String,
+    },
     Action {
         action: Action,
         button: String,
@@ -173,6 +190,7 @@ pub struct Item {
     pub label: String,
     pub description: String,
     pub keywords: Vec<String>,
+    pub link: Option<Link>,
     pub kind: Kind,
 }
 
@@ -183,11 +201,16 @@ impl Item {
             label: label.into(),
             description: String::new(),
             keywords: Vec::new(),
+            link: None,
             kind,
         }
     }
     pub fn describe(mut self, d: impl Into<String>) -> Item {
         self.description = d.into();
+        self
+    }
+    pub fn link(mut self, l: Option<Link>) -> Item {
+        self.link = l;
         self
     }
     pub fn keywords<S: Into<String>>(mut self, k: impl IntoIterator<Item = S>) -> Item {

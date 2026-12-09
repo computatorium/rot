@@ -3,7 +3,6 @@ use rot_ui::{
     Label, Layout, SpinBox,
 };
 
-
 pub const CANCEL: u32 = 0;
 pub const OK: u32 = 1;
 pub const DISCARD: u32 = 2;

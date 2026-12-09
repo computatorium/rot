@@ -162,7 +162,7 @@ fn state_with(
 pub fn read_state() -> Result<MimeState, String> {
     let terminal = Env::system()
         .map_err(|e| format!("{e:#}"))
-        .and_then(|env| store::Layers::load(&env, Target::Rot))
+        .and_then(|env| store::Layers::load(&env, Target::ROT))
         .map(|l| {
             l.effective(TERMINAL_KEY)
                 .and_then(|v| v.as_str().map(String::from))
@@ -184,7 +184,7 @@ pub fn act(op: &Op) -> Result<(), String> {
         let env = Env::system().map_err(|e| format!("{e:#}"))?;
         return store::write(
             &env,
-            Target::Rot,
+            Target::ROT,
             TERMINAL_KEY,
             &toml::Value::from(id.as_str()),
         )

@@ -7,11 +7,11 @@ use rot_desktop::secrets::{CollectionInfo, ItemUpdate, SCHEMA_ATTRIBUTE, Secrets
 use rot_sys::secret::Secret;
 use rot_ui::standard::{Component, problem_line};
 use rot_ui::{
-    Align, App, Button, ClipData, Column, ColumnWidth, Container, Direction, DialogId,
-    DialogResult, Event, FileDialog, Id, JobFailed, Label, Layout, List, ListRow, MenuItem,
-    MenuSpec, MessageDialog, Message, SearchField, SidebarStack, SortDir, Space, SplitPane,
-    StatusBar, Switch, Table, TextArea, TextInput, ToolItem, Toolbar, Tone, Ui, Waker,
-    WidgetId, MESSAGE_CONFIRM,
+    Align, App, Button, ClipData, Column, ColumnWidth, Container, DialogId, DialogResult,
+    Direction, Event, FileDialog, Id, JobFailed, Label, Layout, List, ListRow, MESSAGE_CONFIRM,
+    MenuItem, MenuSpec, Message, MessageDialog, SearchField, SidebarStack, SortDir, Space,
+    SplitPane, StatusBar, Switch, Table, TextArea, TextInput, Tone, ToolItem, Toolbar, Ui, Waker,
+    WidgetId,
 };
 
 use crate::config::Config;
@@ -152,7 +152,10 @@ impl Secrets {
         let status = ui.add(root, StatusBar::new(), Layout::default());
         let problem = problem_line(&loaded.problems);
         let config = loaded.value;
-        let page = PAGES.iter().position(|p| *p == config.secrets.page).unwrap_or(0);
+        let page = PAGES
+            .iter()
+            .position(|p| *p == config.secrets.page)
+            .unwrap_or(0);
         let mut s = Secrets {
             waker: None,
             service: None,
@@ -250,10 +253,15 @@ impl Secrets {
             inner,
             Table::new(
                 vec![
-                    Column::new("Label").width(ColumnWidth::Fr(1.0)).sortable(true),
+                    Column::new("Label")
+                        .width(ColumnWidth::Fr(1.0))
+                        .sortable(true),
                     Column::new("Username").chars(16.0).sortable(true),
                     Column::new("Kind").chars(14.0).sortable(true),
-                    Column::new("Keyring").chars(12.0).sortable(true).visible(true),
+                    Column::new("Keyring")
+                        .chars(12.0)
+                        .sortable(true)
+                        .visible(true),
                     Column::new("Modified").chars(18.0).sortable(true),
                 ],
                 TextRows::default(),
@@ -276,11 +284,7 @@ impl Secrets {
     }
 
     fn build_detail(ui: &mut Ui, parent: Id<SplitPane>) -> Detail {
-        let root = ui.add(
-            parent,
-            Container::new(),
-            column_layout().pad(Space::Sm),
-        );
+        let root = ui.add(parent, Container::new(), column_layout().pad(Space::Sm));
         ui.add(root, Label::new("Label"), Layout::default());
         let label = ui.add(root, TextInput::new(), Layout::default());
         ui.add(root, Label::new("Secret"), Layout::default());
@@ -417,7 +421,11 @@ impl Secrets {
             }
         }
         self.entries = entries;
-        if self.ring.as_ref().is_some_and(|r| !self.collections.iter().any(|c| &c.path == r)) {
+        if self
+            .ring
+            .as_ref()
+            .is_some_and(|r| !self.collections.iter().any(|c| &c.path == r))
+        {
             self.ring = None;
         }
         self.rebuild_rings(ui);
@@ -556,7 +564,12 @@ impl Secrets {
                 ),
                 attr_rows(&c.rows),
             ),
-            None => (String::new(), String::new(), String::new(), TextRows::default()),
+            None => (
+                String::new(),
+                String::new(),
+                String::new(),
+                TextRows::default(),
+            ),
         };
         ui.update(d.label, |t| t.set_value(label));
         ui.update(d.notes, |t| t.set_text(&notes));
@@ -715,7 +728,10 @@ impl Secrets {
                 out.insert(SCHEMA_ATTRIBUTE.to_string(), s.clone());
             }
         }
-        let notes = ui.get(self.pw.detail.notes).map(TextArea::text).unwrap_or_default();
+        let notes = ui
+            .get(self.pw.detail.notes)
+            .map(TextArea::text)
+            .unwrap_or_default();
         if !notes.is_empty() {
             out.insert(NOTES.to_string(), notes);
         }
@@ -781,7 +797,10 @@ impl Secrets {
     }
 
     fn selected_entries(&self, ui: &Ui) -> Vec<Entry> {
-        let keys = ui.get(self.pw.items).map(Tbl::selected_keys).unwrap_or_default();
+        let keys = ui
+            .get(self.pw.items)
+            .map(Tbl::selected_keys)
+            .unwrap_or_default();
         self.shown
             .iter()
             .filter(|e| keys.contains(&key_of(&e.path)))
@@ -936,8 +955,12 @@ impl Secrets {
             }
             "rename_keyring" => match self.ring_info().cloned() {
                 Some(c) => {
-                    let spec =
-                        dialogs::prompt("Rename keyring", "Enter the new name.", &c.label, "Rename");
+                    let spec = dialogs::prompt(
+                        "Rename keyring",
+                        "Enter the new name.",
+                        &c.label,
+                        "Rename",
+                    );
                     self.open(ui, spec, Pending::Rename(c.path));
                 }
                 None => self.say(ui, "Select a keyring first."),
@@ -1014,7 +1037,10 @@ impl Secrets {
                 }
             }
             Err(SecretsError::NotText) => {
-                self.say(ui, "This secret is not text, so it cannot be shown or edited here.");
+                self.say(
+                    ui,
+                    "This secret is not text, so it cannot be shown or edited here.",
+                );
             }
             Err(SecretsError::Locked) => self.say(ui, "This keyring is locked."),
             Err(e) => self.error(ui, "Reading the secret", &e),
@@ -1101,7 +1127,11 @@ impl Secrets {
             }
             Pending::NewKeyring => {
                 if r.is(dialogs::OK) {
-                    let name = r.text(dialogs::VALUE).unwrap_or_default().trim().to_string();
+                    let name = r
+                        .text(dialogs::VALUE)
+                        .unwrap_or_default()
+                        .trim()
+                        .to_string();
                     if name.is_empty() {
                         self.problem(ui, "A keyring needs a name.");
                     } else {
@@ -1111,7 +1141,11 @@ impl Secrets {
             }
             Pending::Rename(path) => {
                 if r.is(dialogs::OK) {
-                    let name = r.text(dialogs::VALUE).unwrap_or_default().trim().to_string();
+                    let name = r
+                        .text(dialogs::VALUE)
+                        .unwrap_or_default()
+                        .trim()
+                        .to_string();
                     if !name.is_empty() {
                         self.send(ui, Req::Rename(path, name));
                     }
@@ -1154,7 +1188,11 @@ impl Secrets {
     }
 
     fn create_item(&mut self, ui: &mut Ui, paths: &[String], r: &mut DialogResult) {
-        let label = r.text(dialogs::LABEL).unwrap_or_default().trim().to_string();
+        let label = r
+            .text(dialogs::LABEL)
+            .unwrap_or_default()
+            .trim()
+            .to_string();
         if label.is_empty() {
             self.problem(ui, "An item needs a label.");
             return;
@@ -1236,7 +1274,9 @@ impl Secrets {
                 }
             }
             None => {
-                let multiple = ui.get(self.pw.items).is_some_and(|t| t.selected_keys().len() > 1);
+                let multiple = ui
+                    .get(self.pw.items)
+                    .is_some_and(|t| t.selected_keys().len() > 1);
                 if !multiple {
                     self.current = None;
                     self.show_current(ui);

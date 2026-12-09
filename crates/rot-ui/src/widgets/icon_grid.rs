@@ -398,7 +398,8 @@ impl<M: TableModel> Widget for IconGrid<M> {
                 .text(cx.text, &l, x, crate::geom::px(ty * s, 1.0) as f32, fg);
             if self.drop_key == Some(self.model.key(i)) {
                 cx.painter.set_clip(view_px);
-                cx.painter.frame(snap(b, s), cx.line(m.border) * 2, look.focus);
+                cx.painter
+                    .frame(snap(b, s), cx.line(m.border) * 2, look.focus);
             }
             if focused && cursor == Some(i) {
                 cx.painter.set_clip(view_px);

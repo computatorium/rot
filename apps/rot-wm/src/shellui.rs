@@ -263,7 +263,10 @@ impl Rot {
                 let Ok(x) = ctx.xkb().lock() else {
                     return None;
                 };
-                (u32::try_from(x.layouts().count()).ok()?, x.active_layout().0)
+                (
+                    u32::try_from(x.layouts().count()).ok()?,
+                    x.active_layout().0,
+                )
             };
             if n < 2 {
                 return None;

@@ -3,8 +3,8 @@ use std::ops::Range;
 use rot_ui::ropey::Rope;
 use rot_ui::{Highlighter, SynRole};
 
-use crate::engine::FUNCTIONS;
-use crate::syntax::{Tok, lex};
+use rot_calculate::engine::FUNCTIONS;
+use rot_calculate::syntax::{Tok, lex};
 
 const WORDS: [&str; 6] = ["to", "mod", "and", "or", "xor", "not"];
 const CONSTANTS: [&str; 8] = ["pi", "π", "e", "tau", "τ", "phi", "φ", "ans"];

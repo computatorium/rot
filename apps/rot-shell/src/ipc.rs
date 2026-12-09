@@ -58,10 +58,12 @@ pub fn handle(line: &str, dnd: &AtomicBool) -> (Value, Option<Command>) {
         Some("brightness") => match (word("action"), v.get("percent").and_then(Value::as_u64)) {
             (Some("up"), _) => ok(Command::Brightness(Dim::Up)),
             (Some("down"), _) => ok(Command::Brightness(Dim::Down)),
-            (Some("set"), Some(p)) if p <= 100 => {
-                ok(Command::Brightness(Dim::Set(u8::try_from(p).unwrap_or(100))))
-            }
-            _ => err("brightness: action must be \"up\", \"down\" or \"set\" with a percent of 0 to 100"),
+            (Some("set"), Some(p)) if p <= 100 => ok(Command::Brightness(Dim::Set(
+                u8::try_from(p).unwrap_or(100),
+            ))),
+            _ => err(
+                "brightness: action must be \"up\", \"down\" or \"set\" with a percent of 0 to 100",
+            ),
         },
         Some("media") => match word("action") {
             Some("play-pause") => ok(Command::Media(Control::PlayPause)),
@@ -127,10 +129,9 @@ fn serve_one(mut stream: &UnixStream, dnd: &AtomicBool, changed_cb: &dyn Fn(Comm
     let mut line = String::new();
     let mut r = BufReader::new(stream.take(MAX_MESSAGE + 1));
     let (reply, command) = match r.read_line(&mut line) {
-        Ok(n) if n as u64 > MAX_MESSAGE => (
-            json!({"v":1,"ok":false,"error":"message too large"}),
-            None,
-        ),
+        Ok(n) if n as u64 > MAX_MESSAGE => {
+            (json!({"v":1,"ok":false,"error":"message too large"}), None)
+        }
         Ok(_) => handle(&line, dnd),
         Err(_) => return,
     };

@@ -261,13 +261,19 @@ pub struct DragPixels {
 }
 
 impl Ui {
-    pub fn render_drag_icon(&mut self, icon: &crate::widget::DragIcon, scale: f32) -> Option<DragPixels> {
+    pub fn render_drag_icon(
+        &mut self,
+        icon: &crate::widget::DragIcon,
+        scale: f32,
+    ) -> Option<DragPixels> {
         let env = Rc::clone(&self.env);
         let mut g = Guards::take(&env)?;
         let m = g.theme.metrics;
         let look = g.theme.list.clone();
         let style = g.theme.text_style(&look).clone();
-        let layout = g.text.layout(&icon.label, &style, Some(m.dialog_narrow), scale);
+        let layout = g
+            .text
+            .layout(&icon.label, &style, Some(m.dialog_narrow), scale);
         let glyph = icon.image.as_ref().map(|_| m.icon_md);
         let lead = glyph.map_or(0.0, |g| g + m.sm);
         let w = (m.sm * 2.0 + lead + layout.width()).ceil();

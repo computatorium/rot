@@ -25,9 +25,22 @@ pub enum Action {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Drag {
-    Create { day: usize, anchor: i64, cur: i64 },
-    Move { occ: usize, grab: i64, from_day: usize, day: usize, cur: i64 },
-    Resize { occ: usize, cur: i64 },
+    Create {
+        day: usize,
+        anchor: i64,
+        cur: i64,
+    },
+    Move {
+        occ: usize,
+        grab: i64,
+        from_day: usize,
+        day: usize,
+        cur: i64,
+    },
+    Resize {
+        occ: usize,
+        cur: i64,
+    },
     Strip(usize),
 }
 
@@ -160,7 +173,9 @@ impl TimeGrid {
         let mut order: Vec<usize> = (0..self.entries.len()).collect();
         order.sort_by_key(|i| self.entries.get(*i).map(|e| (e.occ.start, e.occ.end)));
         for i in order {
-            let Some(e) = self.entries.get(i) else { continue };
+            let Some(e) = self.entries.get(i) else {
+                continue;
+            };
             let o = &e.occ;
             let (first, last) = (o.first_day(), o.last_day());
             let a = self.days.iter().position(|d| *d >= first);
@@ -189,7 +204,9 @@ impl TimeGrid {
                 continue;
             }
             for day in a..=b {
-                let Some(d) = self.days.get(day) else { continue };
+                let Some(d) = self.days.get(day) else {
+                    continue;
+                };
                 let d0 = midnight(*d);
                 let d1 = midnight(plus_days(*d, 1));
                 let s = o.start.max(d0);
@@ -315,12 +332,15 @@ impl TimeGrid {
                     self.action = Some(Action::Create { start: s, end: e });
                 }
             }
-            Drag::Move { occ, grab, from_day, day, cur } if moved => {
+            Drag::Move {
+                occ,
+                grab,
+                from_day,
+                day,
+                cur,
+            } if moved => {
                 let minutes = (cur - grab) + (day as i64 - from_day as i64) * 1440;
-                let start_min = self
-                    .entries
-                    .get(occ)
-                    .map_or(0, |e| minutes_of(e.occ.start));
+                let start_min = self.entries.get(occ).map_or(0, |e| minutes_of(e.occ.start));
                 let _ = start_min;
                 self.action = Some(Action::Shift {
                     occ,
@@ -354,7 +374,11 @@ impl TimeGrid {
 }
 
 fn pick_text(bg: Rgba, a: Rgba, b: Rgba) -> Rgba {
-    if bg.contrast(&a) >= bg.contrast(&b) { a } else { b }
+    if bg.contrast(&a) >= bg.contrast(&b) {
+        a
+    } else {
+        b
+    }
 }
 
 fn alpha(c: Rgba, a: u8) -> Rgba {
@@ -381,9 +405,7 @@ impl CanvasDelegate for TimeGrid {
         let origin = (cx.bounds.x0 - offset.0, cx.bounds.y0 - offset.1);
         let scale = cx.scale;
         let clip = cx.painter.clip();
-        let to_px = |b: Bounds| {
-            rot_base::snap(b.translate(origin.0, origin.1), scale)
-        };
+        let to_px = |b: Bounds| rot_base::snap(b.translate(origin.0, origin.1), scale);
         let line = rot_base::line_px(m.border, scale);
         let (cw, hh, top, gutter) = (self.col_w(), self.hour_h(), self.top(), self.gutter());
         let n = self.days.len();
@@ -427,8 +449,14 @@ impl CanvasDelegate for TimeGrid {
                 let label = locale::format_time(h, 0, None);
                 let style = cx.theme.role_style(TextRole::Caption).clone();
                 let l = cx.text.layout(&label, &style, None, scale);
-                let p = to_px(Bounds::new(m.xs, y + m.xs, m.xs + l.width(), y + m.xs + l.height()));
-                cx.painter.text(cx.text, &l, p.x0 as f32, p.y0 as f32, colors.muted);
+                let p = to_px(Bounds::new(
+                    m.xs,
+                    y + m.xs,
+                    m.xs + l.width(),
+                    y + m.xs + l.height(),
+                ));
+                cx.painter
+                    .text(cx.text, &l, p.x0 as f32, p.y0 as f32, colors.muted);
             }
         }
         let caption = cx.theme.role_style(TextRole::Caption).clone();
@@ -453,7 +481,9 @@ impl CanvasDelegate for TimeGrid {
             } else {
                 e.occ.summary.clone()
             };
-            let l = cx.text.layout(&text, if show_time { &body } else { &caption }, None, scale);
+            let l = cx
+                .text
+                .layout(&text, if show_time { &body } else { &caption }, None, scale);
             let p = to_px(Bounds::new(
                 b.x0 + m.xs,
                 b.y0 + m.xs / 2.0,
@@ -487,14 +517,18 @@ impl CanvasDelegate for TimeGrid {
                 let (a, b) = (anchor.min(cur), anchor.max(cur) + SNAP_MIN);
                 Some((day, a, b.min(1440)))
             }
-            Some(Drag::Move { occ, grab, from_day, day, cur }) if self.moved => {
-                self.segs.iter().find(|s| s.occ == occ).map(|s| {
-                    let span = s.y1 - s.y0;
-                    let start = (cur - grab + s.y0).clamp(0, 1440 - span.min(1440));
-                    let _ = from_day;
-                    (day, start, start + span)
-                })
-            }
+            Some(Drag::Move {
+                occ,
+                grab,
+                from_day,
+                day,
+                cur,
+            }) if self.moved => self.segs.iter().find(|s| s.occ == occ).map(|s| {
+                let span = s.y1 - s.y0;
+                let start = (cur - grab + s.y0).clamp(0, 1440 - span.min(1440));
+                let _ = from_day;
+                (day, start, start + span)
+            }),
             Some(Drag::Resize { occ, cur }) if self.moved => self
                 .segs
                 .iter()
@@ -535,11 +569,7 @@ impl CanvasDelegate for TimeGrid {
                 }
                 self.moved = false;
                 if let Some((occ, edge, strip)) = self.hit(at) {
-                    let start_day = self
-                        .segs
-                        .iter()
-                        .find(|s| s.occ == occ)
-                        .map_or(0, |s| s.day);
+                    let start_day = self.segs.iter().find(|s| s.occ == occ).map_or(0, |s| s.day);
                     let slot = self.slot_at(at);
                     self.drag = Some(if strip {
                         Drag::Strip(occ)
@@ -562,7 +592,9 @@ impl CanvasDelegate for TimeGrid {
                 if let Some((day, min)) = self.slot_at(at) {
                     if *count >= 2 {
                         let end_min = (min + self.default_min).min(1440);
-                        if let (Some(s), Some(e)) = (self.at_time(day, min), self.at_time(day, end_min)) {
+                        if let (Some(s), Some(e)) =
+                            (self.at_time(day, min), self.at_time(day, end_min))
+                        {
                             self.action = Some(Action::Create { start: s, end: e });
                             cx.emit(Event::Activated(cx.id, ACT_DONE));
                         }
@@ -590,7 +622,13 @@ impl CanvasDelegate for TimeGrid {
                                 cur: min,
                             })
                         }
-                        Some(Drag::Move { occ, grab, from_day, day: d, cur }) => {
+                        Some(Drag::Move {
+                            occ,
+                            grab,
+                            from_day,
+                            day: d,
+                            cur,
+                        }) => {
                             self.moved |= day != d || min != cur;
                             Some(Drag::Move {
                                 occ,
@@ -623,10 +661,16 @@ impl CanvasDelegate for TimeGrid {
 }
 
 pub fn tone_of(index: usize) -> Tone {
-    [Tone::Accent, Tone::Success, Tone::Warning, Tone::Info, Tone::Urgent]
-        .get(index % 5)
-        .copied()
-        .unwrap_or(Tone::Accent)
+    [
+        Tone::Accent,
+        Tone::Success,
+        Tone::Warning,
+        Tone::Info,
+        Tone::Urgent,
+    ]
+    .get(index % 5)
+    .copied()
+    .unwrap_or(Tone::Accent)
 }
 
 pub fn first_of_week(d: Date, first: Weekday) -> Date {

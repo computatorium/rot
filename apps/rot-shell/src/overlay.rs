@@ -200,7 +200,11 @@ pub fn build_switcher(ui: &mut Ui, sw: &Switch, icons: &mut IconNames) {
                 .pad(Space::Sm)
                 .width(tile_w),
         );
-        ui.add(tile, Icon::named(icons.of(&w.app_id), icon), Layout::default());
+        ui.add(
+            tile,
+            Icon::named(icons.of(&w.app_id), icon),
+            Layout::default(),
+        );
         let title = if w.title.is_empty() {
             w.app_id.clone()
         } else {
@@ -261,7 +265,12 @@ pub fn set_osd(ui: &mut Ui, ids: &OsdIds, text: &str, fraction: f32, muted: bool
     ui.update(ids.bar, |p| p.set_value(fraction));
 }
 
-pub fn history_spec(m: &Metrics, cfg: &config::Notifications, bar_h: u32, bottom: bool) -> LayerSpec {
+pub fn history_spec(
+    m: &Metrics,
+    cfg: &config::Notifications,
+    bar_h: u32,
+    bottom: bool,
+) -> LayerSpec {
     let gap = m.sm as i32;
     LayerSpec {
         margin_top: Extent::Px(if bottom { 0 } else { bar_h }),

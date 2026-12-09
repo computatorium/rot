@@ -344,7 +344,12 @@ fn run(program: &str, args: &[&str]) -> Result<String, String> {
 pub fn list_devices() -> Vec<Device> {
     run(
         "lsblk",
-        &["-P", "-n", "-o", "PATH,LABEL,FSTYPE,MOUNTPOINT,HOTPLUG,TYPE,SIZE"],
+        &[
+            "-P",
+            "-n",
+            "-o",
+            "PATH,LABEL,FSTYPE,MOUNTPOINT,HOTPLUG,TYPE,SIZE",
+        ],
     )
     .map(|t| parse_devices(&t))
     .unwrap_or_default()
@@ -366,7 +371,10 @@ pub fn unmount(m: &Mount) -> Result<String, String> {
         && let Ok(disk) = run("lsblk", &["-dnro", "PKNAME", &m.source])
         && !disk.trim().is_empty()
     {
-        let _ = run("udisksctl", &["power-off", "-b", &format!("/dev/{}", disk.trim())]);
+        let _ = run(
+            "udisksctl",
+            &["power-off", "-b", &format!("/dev/{}", disk.trim())],
+        );
     }
     Ok(format!("{} can be removed.", m.label))
 }

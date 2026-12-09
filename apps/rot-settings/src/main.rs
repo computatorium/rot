@@ -1,11 +1,13 @@
 mod app;
 mod backends;
+mod bindings;
 mod config;
 mod debounce;
 mod dialogs;
 mod live;
 mod model;
 mod pages;
+mod schemas;
 mod store;
 mod sys;
 
@@ -14,14 +16,16 @@ use rot_ui::WindowSpec;
 use rot_ui::standard;
 
 pub const USAGE: &str = "\
-Usage: rot-settings [PAGE]
+Usage: rot-settings [PAGE] [--preferences [KEY]]
 
 System-wide settings: appearance, displays, sound, network, bluetooth, power,
-windows, keyboard, default applications, users, login, updates, about.
+windows, keyboard, mouse, default applications, users, login, updates, about,
+and one page for every installed component's configuration (clock, launch, ...).
 
   PAGE            Open this page: appearance, displays, sound, network, bluetooth,
-                  power, windows, keyboard, default-applications, users, login, updates,
-                  about.
+                  power, windows, keyboard, mouse, default-applications, users,
+                  login, updates, about, or a component name such as clock.
+  --preferences [KEY]  Open Settings' own preferences, at KEY.
   -h, --help      Show this help.
 
 Keys: Ctrl+F search, Alt+Up/Down previous/next category, F1 help, Ctrl+Q quit.

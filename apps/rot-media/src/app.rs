@@ -14,8 +14,6 @@ mod library_ui;
 mod refresh;
 
 use crate::config::Config;
-use rot_core::config::{LayerTexts, Loaded};
-use rot_ui::standard::{Component, problem_line};
 use crate::library::{self, Cover, Index, Song};
 use crate::menus;
 use crate::models::{GroupModel, QueueModel, SongsModel};
@@ -23,6 +21,8 @@ use crate::mpris::{self, Snapshot};
 use crate::open;
 use crate::player::{Lists, Player, Props};
 use crate::video::Video;
+use rot_core::config::{LayerTexts, Loaded};
+use rot_ui::standard::{Component, problem_line};
 
 const SEEK_MAX: f64 = 10_000.0;
 const URL_OK: u32 = 1;

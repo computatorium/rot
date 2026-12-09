@@ -129,7 +129,10 @@ impl Rule {
 
     pub fn weekly(days: impl IntoIterator<Item = Weekday>) -> Rule {
         let mut r = Rule::new(Freq::Weekly);
-        r.by_day = days.into_iter().map(|day| DayRule { nth: 0, day }).collect();
+        r.by_day = days
+            .into_iter()
+            .map(|day| DayRule { nth: 0, day })
+            .collect();
         r
     }
 
@@ -336,7 +339,11 @@ fn date_matches(rule: &Rule, d: Date, scope: Scope) -> bool {
     let in_month = i64::from(d.days_in_month());
     let in_year = i64::from(d.days_in_year());
     let yday = i64::from(d.day_of_year());
-    if !rule.by_month.is_empty() && !rule.by_month.iter().any(|&m| i8::try_from(m) == Ok(d.month()))
+    if !rule.by_month.is_empty()
+        && !rule
+            .by_month
+            .iter()
+            .any(|&m| i8::try_from(m) == Ok(d.month()))
     {
         return false;
     }
@@ -401,10 +408,7 @@ fn effective(rule: &Rule, start: DateTime) -> (Rule, Scope) {
                 if r.by_month.is_empty() {
                     r.by_month = vec![start.month().unsigned_abs()];
                 }
-            } else if r.by_day.is_empty()
-                && r.by_month_day.is_empty()
-                && r.by_year_day.is_empty()
-            {
+            } else if r.by_day.is_empty() && r.by_month_day.is_empty() && r.by_year_day.is_empty() {
                 r.by_day = vec![DayRule {
                     nth: 0,
                     day: start.weekday(),

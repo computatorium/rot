@@ -195,7 +195,11 @@ impl Explorer {
             return;
         }
         if i == self.tab {
-            let j = if i + 1 < self.tabs.len() { i + 1 } else { i - 1 };
+            let j = if i + 1 < self.tabs.len() {
+                i + 1
+            } else {
+                i - 1
+            };
             let slot = self.tabs.get(j).map_or(0, |t| t.active);
             self.activate(ui, j, slot);
         }
@@ -329,11 +333,17 @@ impl Explorer {
         }
         let dest = self.other_dir();
         let (srcs, Some(dest)) = (self.selected_paths(ui), dest) else {
-            self.say(ui, "Split the view and select items to send to the other pane.");
+            self.say(
+                ui,
+                "Split the view and select items to send to the other pane.",
+            );
             return;
         };
         if !self.split() || srcs.is_empty() {
-            self.say(ui, "Split the view and select items to send to the other pane.");
+            self.say(
+                ui,
+                "Split the view and select items to send to the other pane.",
+            );
             return;
         }
         let task = if mv {

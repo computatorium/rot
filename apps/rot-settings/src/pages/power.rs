@@ -1,7 +1,6 @@
 use crate::backends::power::{Battery, Profiles, battery_text, profile_label};
 use crate::live::{Feed, Op};
-use crate::model::{Control, Group, Item, Kind, Page, Setting};
-use crate::store::Target;
+use crate::model::{Group, Item, Kind, Page};
 
 pub const ID: &str = "power";
 
@@ -38,43 +37,6 @@ pub fn page(profiles: &Feed<Profiles>, battery: &Option<Battery>) -> Page {
         }),
     )
     .keywords(["charge", "charging"]);
-    let number = |key: &'static str| {
-        Kind::Setting(Setting {
-            target: Target::Wm,
-            key,
-            control: Control::Number {
-                min: 0.0,
-                max: 86_400.0,
-                step: 30.0,
-                integer: true,
-                suffix: " s",
-            },
-        })
-    };
-    let lock = Item::new("power.idle-lock", "Lock after", number("idle.lock_after"))
-        .describe("Seconds without input; 0 = never, otherwise at least 10.")
-        .keywords(["lock", "swaylock", "idle", "screen lock"]);
-    let blank = Item::new(
-        "power.dpms",
-        "Turn the screen off after",
-        number("idle.dpms_after"),
-    )
-    .describe(
-        "Seconds without input; 0 = never. Not before the lock time. Videos and other idle \
-         inhibitors keep it on.",
-    )
-    .keywords(["blank", "dpms", "idle", "sleep", "display"]);
-    let sleep_lock = Item::new(
-        "power.lock-before-sleep",
-        "Lock before sleeping",
-        Kind::Setting(Setting {
-            target: Target::Wm,
-            key: "idle.lock_before_sleep",
-            control: Control::Switch,
-        }),
-    )
-    .describe("Lock the screen when the computer suspends.")
-    .keywords(["lock", "suspend", "sleep", "hibernate"]);
     Page {
         id: ID,
         title: "Power",
@@ -82,7 +44,22 @@ pub fn page(profiles: &Feed<Profiles>, battery: &Option<Battery>) -> Page {
         groups: vec![
             Group::new("Profile", vec![profile_item]),
             Group::new("Battery", vec![battery_item]),
-            Group::new("Screen", vec![lock, blank, sleep_lock]),
+            Group::new(
+                "Screen",
+                crate::schemas::find("wm")
+                    .map(|wm| {
+                        crate::schemas::items(
+                            wm,
+                            &[
+                                "idle.lock_after",
+                                "idle.dpms_after",
+                                "idle.lock_before_sleep",
+                                "idle.lock_command",
+                            ],
+                        )
+                    })
+                    .unwrap_or_default(),
+            ),
         ],
     }
 }

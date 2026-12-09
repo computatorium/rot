@@ -61,6 +61,19 @@ pub fn send(pid: u32, signal: Signal) -> io::Result<()> {
     Pidfd::open(pid)?.send(signal)
 }
 
+pub fn set_priority(pid: u32, nice: i32) -> io::Result<()> {
+    let id = libc::id_t::try_from(pid)
+        .ok()
+        .filter(|p| *p > 0)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "not a process id"))?;
+    let r = unsafe { libc::setpriority(libc::PRIO_PROCESS, id, nice) };
+    if r == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
 pub fn default_sigpipe() {
     unsafe {
         libc::signal(libc::SIGPIPE, libc::SIG_DFL);

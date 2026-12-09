@@ -8,11 +8,12 @@ use rot_ui::WindowSpec;
 use rot_ui::standard;
 
 pub const USAGE: &str = "\
-Usage: rot-software [VIEW]
+Usage: rot-software [VIEW] [--preferences [KEY]]
 
 Install, remove and update packages (pacman, AUR through paru).
 
   VIEW            Open this view: groups, search, installed, updates.
+  --preferences [KEY]  Open the preferences, at KEY.
   -h, --help      Show this help.
 
 Keys: Ctrl+1..4 views, Ctrl+F search or filter, F5 refresh, Ctrl+Q quit.

@@ -71,8 +71,8 @@ struct UserFn {
 pub struct Engine {
     pub(crate) ar: Arith,
     pub(crate) units: Units,
-    pub(crate) opts: Opts,
-    pub(crate) digits: usize,
+    pub opts: Opts,
+    pub digits: usize,
     vars: HashMap<String, Quantity>,
     funcs: HashMap<String, UserFn>,
     consts: HashMap<String, Quantity>,

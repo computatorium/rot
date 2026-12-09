@@ -15,4 +15,5 @@ pub struct Config {
 #[serde(deny_unknown_fields, default)]
 pub struct Software {
     pub view: String,
+    pub cache_keep: u32,
 }

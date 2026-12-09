@@ -466,13 +466,8 @@ fn check(json: bool, component: Option<String>) -> Result<()> {
     for s in all.iter().filter(|s| wanted(s.component())) {
         problems.extend(config::load_component::<toml::Table>(s, &[]).problems);
     }
-    let rot_has_schema = all.iter().any(|s| s.component() == DEFAULT_COMPONENT);
-    if !rot_has_schema && wanted(DEFAULT_COMPONENT) {
-        rot_core::appearance::load_config()?;
-    }
     if let Some(c) = &component
         && !all.iter().any(|s| s.component() == c)
-        && !(c == DEFAULT_COMPONENT && !rot_has_schema)
     {
         return Err(unknown_component(c));
     }
@@ -588,58 +583,6 @@ fn with_schema(json: bool, s: &schema::Schema, cmd: ConfigCmd) -> Result<()> {
     }
 }
 
-fn with_rot_toml(json: bool, cmd: ConfigCmd) -> Result<()> {
-    match cmd {
-        ConfigCmd::Path => {
-            println!("{}", config::user_path()?.display());
-            println!("{}", config::MACHINE_PATH);
-            Ok(())
-        }
-        ConfigCmd::Get { key } => {
-            let c = rot_core::appearance::load_config()?;
-            let v = match &key {
-                Some(k) => config::get_key(&c, k)?
-                    .with_context(|| format!("{k} is not set and has no default"))?,
-                None => toml::Value::try_from(&c)?,
-            };
-            print_value(json, &v)
-        }
-        ConfigCmd::Set { key, value, system } => {
-            let f = if system {
-                PathBuf::from(config::MACHINE_PATH)
-            } else {
-                config::user_path()?
-            };
-            config::set_key(
-                &f,
-                &key,
-                config::parse_value(&value),
-                config::SCHEMA,
-                &config::rot_toml_validator(Some(&rot_core::appearance::appearance_check)),
-            )?;
-            eprintln!("{key} set in {}", f.display());
-            if key.starts_with("appearance.") {
-                eprintln!("Run `rot theme apply` to regenerate application themes.");
-            }
-            Ok(())
-        }
-        ConfigCmd::Reset { key, system } => {
-            let f = if system {
-                PathBuf::from(config::MACHINE_PATH)
-            } else {
-                config::user_path()?
-            };
-            if config::unset_key(&f, &key, &config::parses_as_toml)? {
-                eprintln!("{key} reset in {}", f.display());
-            } else {
-                eprintln!("{key} was not set in {}", f.display());
-            }
-            Ok(())
-        }
-        ConfigCmd::Check | ConfigCmd::Defaults { .. } | ConfigCmd::List => Ok(()),
-    }
-}
-
 pub fn config(json: bool, component: Option<String>, cmd: ConfigCmd) -> Result<()> {
     match cmd {
         ConfigCmd::List => list(json),
@@ -649,7 +592,6 @@ pub fn config(json: bool, component: Option<String>, cmd: ConfigCmd) -> Result<(
             let name = component.as_deref().unwrap_or(DEFAULT_COMPONENT);
             match schema::find(name) {
                 Some(s) => with_schema(json, &s, cmd),
-                None if name == DEFAULT_COMPONENT => with_rot_toml(json, cmd),
                 None => Err(unknown_component(name)),
             }
         }

@@ -485,3 +485,26 @@ pub fn send_signal(pid: u32, start: u64, sig: Sig) -> Result<(), String> {
     }
     fd.send(sig.signal()).map_err(|e| e.to_string())
 }
+
+pub const NICE_LEVELS: [(&str, i32); 5] = [
+    ("Very low", 19),
+    ("Low", 10),
+    ("Normal", 0),
+    ("High", -5),
+    ("Very high", -10),
+];
+
+pub fn set_priority(pid: u32, start: u64, nice: i32) -> Result<(), String> {
+    let text =
+        rot_sys::fsutil::read_capped(std::path::Path::new(&format!("/proc/{pid}/stat")), 1 << 20)
+            .map_err(|e| format!("the process is gone ({e})"))?;
+    if !same_process(&text, start) {
+        return Err("the process ended and its pid was reused; nothing changed".into());
+    }
+    rot_sys::signal::set_priority(pid, nice).map_err(|e| match e.kind() {
+        std::io::ErrorKind::PermissionDenied => format!(
+            "not allowed ({e}); raising priority or changing another user's process needs privileges"
+        ),
+        _ => e.to_string(),
+    })
+}

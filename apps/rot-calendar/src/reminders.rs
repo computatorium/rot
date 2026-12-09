@@ -43,10 +43,7 @@ fn fire_time(t: &Trigger, occ: &Occ, local: &TimeZone) -> Option<Timestamp> {
 }
 
 fn describe(occ: &Occ) -> String {
-    let day = locale::format_date(
-        locale::CivilDate::from(occ.start.date()),
-        DateStyle::Long,
-    );
+    let day = locale::format_date(locale::CivilDate::from(occ.start.date()), DateStyle::Long);
     let mut text = if occ.all_day {
         day
     } else {
@@ -139,7 +136,11 @@ fn present(r: Reminder) {
                 };
                 match answer.as_deref() {
                     Some(OPEN) => {
-                        let argv = vec!["rot-calendar".to_owned(), "--date".to_owned(), r.date.clone()];
+                        let argv = vec![
+                            "rot-calendar".to_owned(),
+                            "--date".to_owned(),
+                            r.date.clone(),
+                        ];
                         if let Err(e) = rot_desktop::launch::launch(&argv, None) {
                             eprintln!("rot-calendar: {e:#}");
                         }

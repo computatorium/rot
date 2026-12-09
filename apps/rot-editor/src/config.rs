@@ -73,6 +73,8 @@ impl Language {
 impl Config {
     pub fn language(&self, name: &str) -> Option<&Language> {
         let name = name.to_lowercase();
-        self.languages.iter().find(|l| l.name.to_lowercase() == name)
+        self.languages
+            .iter()
+            .find(|l| l.name.to_lowercase() == name)
     }
 }

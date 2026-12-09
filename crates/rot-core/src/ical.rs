@@ -86,7 +86,9 @@ impl Component {
     }
 
     pub fn get(&self, name: &str) -> Option<&Prop> {
-        self.props.iter().find(|p| p.name.eq_ignore_ascii_case(name))
+        self.props
+            .iter()
+            .find(|p| p.name.eq_ignore_ascii_case(name))
     }
 
     pub fn all<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Prop> {
@@ -322,7 +324,12 @@ pub fn parse(text: &str) -> Result<Vec<Component>> {
                     bail!("line {}: END without BEGIN", n + 1);
                 };
                 if !c.name.eq_ignore_ascii_case(prop.value.trim()) {
-                    bail!("line {}: END:{} closes {}", n + 1, prop.value.trim(), c.name);
+                    bail!(
+                        "line {}: END:{} closes {}",
+                        n + 1,
+                        prop.value.trim(),
+                        c.name
+                    );
                 }
                 match stack.last_mut() {
                     Some(parent) => parent.children.push(c),
@@ -580,9 +587,10 @@ pub fn resolve_zone(tzid: &str, cal: Option<&Component>) -> Option<TimeZone> {
             return Some(tz);
         }
     }
-    let vtz = cal?
-        .children_named("VTIMEZONE")
-        .find(|c| c.text("TZID").is_some_and(|t| t.trim().trim_matches('"') == id))?;
+    let vtz = cal?.children_named("VTIMEZONE").find(|c| {
+        c.text("TZID")
+            .is_some_and(|t| t.trim().trim_matches('"') == id)
+    })?;
     if let Some(loc) = vtz.text("X-LIC-LOCATION")
         && let Ok(tz) = TimeZone::get(loc.trim())
     {
@@ -622,7 +630,8 @@ pub fn vtimezone(tzid: &str, tz: &TimeZone, year: i16) -> Option<Component> {
         let off = tz.to_offset(begin);
         let mut std = Component::new("STANDARD");
         std.props.push(Prop::new("DTSTART", "19700101T000000"));
-        std.props.push(Prop::new("TZOFFSETFROM", format_offset(off)));
+        std.props
+            .push(Prop::new("TZOFFSETFROM", format_offset(off)));
         std.props.push(Prop::new("TZOFFSETTO", format_offset(off)));
         vtz.children.push(std);
         return Some(vtz);
@@ -637,10 +646,17 @@ pub fn vtimezone(tzid: &str, tz: &TimeZone, year: i16) -> Option<Component> {
         } else {
             (d.day() - 1) / 7 + 1
         };
-        let mut c = Component::new(if t.dst().is_dst() { "DAYLIGHT" } else { "STANDARD" });
-        c.props.push(Prop::new("DTSTART", format_datetime(local, false)));
-        c.props.push(Prop::new("TZOFFSETFROM", format_offset(before)));
-        c.props.push(Prop::new("TZOFFSETTO", format_offset(t.offset())));
+        let mut c = Component::new(if t.dst().is_dst() {
+            "DAYLIGHT"
+        } else {
+            "STANDARD"
+        });
+        c.props
+            .push(Prop::new("DTSTART", format_datetime(local, false)));
+        c.props
+            .push(Prop::new("TZOFFSETFROM", format_offset(before)));
+        c.props
+            .push(Prop::new("TZOFFSETTO", format_offset(t.offset())));
         c.props.push(Prop::new(
             "RRULE",
             format!(
@@ -684,7 +700,11 @@ impl Trigger {
         match self {
             Trigger::Relative { secs, from_end } => {
                 let p = Prop::new("TRIGGER", format_duration(*secs));
-                if *from_end { p.with_param("RELATED", "END") } else { p }
+                if *from_end {
+                    p.with_param("RELATED", "END")
+                } else {
+                    p
+                }
             }
             Trigger::Absolute(ts) => Prop::new(
                 "TRIGGER",

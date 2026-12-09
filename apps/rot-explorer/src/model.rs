@@ -111,13 +111,11 @@ fn day_of(secs: i64) -> i64 {
     let mut it = text.split('-').map(str::parse::<i64>);
     let (y, m, d) = (it.next(), it.next(), it.next());
     match (y, m, d) {
-        (Some(Ok(y)), Some(Ok(m)), Some(Ok(d))) => {
-            u8::try_from(m)
-                .ok()
-                .zip(u8::try_from(d).ok())
-                .and_then(|(m, d)| rot_core::locale::CivilDate::new(y as i32, m, d))
-                .map_or(0, rot_core::locale::CivilDate::days)
-        }
+        (Some(Ok(y)), Some(Ok(m)), Some(Ok(d))) => u8::try_from(m)
+            .ok()
+            .zip(u8::try_from(d).ok())
+            .and_then(|(m, d)| rot_core::locale::CivilDate::new(y as i32, m, d))
+            .map_or(0, rot_core::locale::CivilDate::days),
         _ => 0,
     }
 }
@@ -192,7 +190,9 @@ impl Item {
                     let i = SIZE_STEPS.iter().position(|(max, _)| n < *max).unwrap_or(4);
                     (
                         i as u8 + 2,
-                        SIZE_STEPS.get(i).map_or_else(String::new, |(_, l)| (*l).to_string()),
+                        SIZE_STEPS
+                            .get(i)
+                            .map_or_else(String::new, |(_, l)| (*l).to_string()),
                     )
                 }
             }),
@@ -202,7 +202,9 @@ impl Item {
                 Some(match i {
                     Some(i) => (
                         i as u8,
-                        DATE_STEPS.get(i).map_or_else(String::new, |(_, l)| (*l).to_string()),
+                        DATE_STEPS
+                            .get(i)
+                            .map_or_else(String::new, |(_, l)| (*l).to_string()),
                     ),
                     None if age <= 365 => (4, "Earlier this year".to_string()),
                     None => (5, "Older".to_string()),
@@ -280,7 +282,10 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
 
 pub fn compare(a: &Item, b: &Item, s: SortSpec) -> Ordering {
     if s.group != Group::None {
-        let key = |i: &Item| i.bucket(s.group, s.today).map(|(n, l)| (n, l.to_lowercase()));
+        let key = |i: &Item| {
+            i.bucket(s.group, s.today)
+                .map(|(n, l)| (n, l.to_lowercase()))
+        };
         let o = key(a).cmp(&key(b));
         if o != Ordering::Equal {
             return o;

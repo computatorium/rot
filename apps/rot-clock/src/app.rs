@@ -10,8 +10,6 @@ use rot_ui::{
 };
 
 use crate::config::{self, Config};
-use rot_core::config::{LayerTexts, Loaded};
-use rot_ui::standard::{Component, problem_line};
 use crate::moment::{clock_text, until_boundary};
 use crate::pages::alarms::{self, AlarmsPage};
 use crate::pages::stopwatch::WatchPage;
@@ -24,6 +22,8 @@ use crate::state::{Alarm, Phase, State, Store, Timer, clean_label, new_id};
 use crate::stopwatch::{self, Stopwatch};
 use crate::units;
 use crate::zones::{self, Zone};
+use rot_core::config::{LayerTexts, Loaded};
+use rot_ui::standard::{Component, problem_line};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Page {

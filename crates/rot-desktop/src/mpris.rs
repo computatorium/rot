@@ -56,7 +56,10 @@ async fn read_player(conn: &Connection, bus: &str) -> zbus::Result<Track> {
     })
 }
 
-async fn current(conn: &Connection, dbus: &zbus::fdo::DBusProxy<'_>) -> zbus::Result<Option<Track>> {
+async fn current(
+    conn: &Connection,
+    dbus: &zbus::fdo::DBusProxy<'_>,
+) -> zbus::Result<Option<Track>> {
     let mut found = Vec::new();
     for name in dbus.list_names().await? {
         if name.starts_with(PREFIX)
@@ -69,10 +72,7 @@ async fn current(conn: &Connection, dbus: &zbus::fdo::DBusProxy<'_>) -> zbus::Re
     Ok(found.into_iter().next())
 }
 
-pub async fn watch(
-    conn: &Connection,
-    send: impl Fn(Option<Track>) -> bool,
-) -> Result<(), String> {
+pub async fn watch(conn: &Connection, send: impl Fn(Option<Track>) -> bool) -> Result<(), String> {
     let e = |e: zbus::Error| format!("mpris: {e}");
     let dbus = zbus::fdo::DBusProxy::new(conn).await.map_err(e)?;
     let owners = zbus::MatchRule::builder()

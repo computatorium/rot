@@ -12,8 +12,6 @@ use rot_ui::{
 
 use crate::chrome::{self, Toggles};
 use crate::config::Config;
-use rot_core::config::{LayerTexts, Loaded};
-use rot_ui::standard::{Component, problem_line};
 use crate::encoding::Charset;
 use crate::files::Entries;
 use crate::page::{Page, Split};
@@ -21,6 +19,8 @@ use crate::search::{self, Hits};
 use crate::session;
 use crate::syntax::{self, Sets};
 use crate::watch::DiskChanged;
+use rot_core::config::{LayerTexts, Loaded};
+use rot_ui::standard::{Component, problem_line};
 
 pub type FileTree = Tree<Entries>;
 pub type ResultTable = Table<Hits>;

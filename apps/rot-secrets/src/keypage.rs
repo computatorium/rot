@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use rot_sys::secret::Secret;
 use rot_ui::{
     Align, Column, ColumnWidth, Container, DialogResult, Event, FILE_OK, FileDialog, Id, Label,
-    Layout, MESSAGE_CONFIRM, MessageDialog, SidebarStack, Space, Table, Tabs, ToolItem, Toolbar,
-    Tone, Ui,
+    Layout, MESSAGE_CONFIRM, MessageDialog, SidebarStack, Space, Table, Tabs, Tone, ToolItem,
+    Toolbar, Ui,
 };
 
 use crate::app::{Pending, Secrets, Tbl};
@@ -84,9 +84,22 @@ impl KeysPage {
                 .grow(1.0),
         );
         let toolbar = ui.add(page, Toolbar::new(tab_tools(0)), Layout::default());
-        let tabs = ui.add(page, Tabs::new(["SSH keys", "OpenPGP keys"]), Layout::default());
-        let note = ui.add(page, Label::new("").tone(Tone::Muted).wrap(true), Layout::default());
-        let column = || Layout::column().gap(Space::Sm).align(Align::Stretch).grow(1.0);
+        let tabs = ui.add(
+            page,
+            Tabs::new(["SSH keys", "OpenPGP keys"]),
+            Layout::default(),
+        );
+        let note = ui.add(
+            page,
+            Label::new("").tone(Tone::Muted).wrap(true),
+            Layout::default(),
+        );
+        let column = || {
+            Layout::column()
+                .gap(Space::Sm)
+                .align(Align::Stretch)
+                .grow(1.0)
+        };
         let ssh_box = ui.add(page, Container::new(), column());
         let gpg_box = ui.add(page, Container::new(), column());
         let ssh = table(
@@ -114,7 +127,11 @@ impl KeysPage {
                 Column::new("Private key").chars(12.0),
             ],
         );
-        let info = ui.add(page, Label::new("").tone(Tone::Muted).wrap(true), Layout::default());
+        let info = ui.add(
+            page,
+            Label::new("").tone(Tone::Muted).wrap(true),
+            Layout::default(),
+        );
         ui.set_hidden(gpg_box, true);
         KeysPage {
             tabs,
@@ -151,10 +168,7 @@ fn expires(e: Option<i64>) -> String {
 
 impl Secrets {
     fn job(&mut self, ui: &mut Ui, f: impl FnOnce() -> Work + Send + 'static) {
-        let started = self
-            .waker
-            .as_ref()
-            .map(|w| w.spawn_job("secrets-keys", f));
+        let started = self.waker.as_ref().map(|w| w.spawn_job("secrets-keys", f));
         if let Some(Err(e)) = started {
             self.problem(ui, format!("Cannot start a worker thread: {e}"));
         }
@@ -178,7 +192,11 @@ impl Secrets {
         ui.set_hidden(self.keys.ssh_box, tab != 0);
         ui.set_hidden(self.keys.gpg_box, tab != 1);
         ui.update(self.keys.toolbar, |t| t.set_items(tab_tools(tab)));
-        let table = if tab == 0 { self.keys.ssh } else { self.keys.gpg };
+        let table = if tab == 0 {
+            self.keys.ssh
+        } else {
+            self.keys.gpg
+        };
         ui.set_focus(Some(table.id()));
         self.key_info(ui);
         if self.waker.is_none() || self.keys.loaded.get(tab).copied().unwrap_or(true) {
@@ -196,7 +214,11 @@ impl Secrets {
 
     fn selected_ssh(&self, ui: &Ui) -> Option<SshKey> {
         let k = ui.get(self.keys.ssh)?.cursor_key()?;
-        self.keys.ssh_keys.iter().find(|x| key_of(&x.name) == k).cloned()
+        self.keys
+            .ssh_keys
+            .iter()
+            .find(|x| key_of(&x.name) == k)
+            .cloned()
     }
 
     fn selected_gpg(&self, ui: &Ui) -> Option<GpgKey> {
@@ -312,9 +334,17 @@ impl Secrets {
             "key.generate" => {
                 if ssh {
                     let comment = String::new();
-                    self.open(ui, dialogs::ssh_generate(&self.config, &comment), Pending::SshGenerate);
+                    self.open(
+                        ui,
+                        dialogs::ssh_generate(&self.config, &comment),
+                        Pending::SshGenerate,
+                    );
                 } else {
-                    self.open(ui, dialogs::gpg_generate(&self.config), Pending::GpgGenerate);
+                    self.open(
+                        ui,
+                        dialogs::gpg_generate(&self.config),
+                        Pending::GpgGenerate,
+                    );
                 }
             }
             "key.import" => {
@@ -337,7 +367,8 @@ impl Secrets {
                 if ssh {
                     self.say(ui, "Use Copy public key for an SSH key.");
                 } else if let Some(k) = self.selected_gpg(ui) {
-                    let d = FileDialog::save(format!("{}.asc", k.key_id)).title("Export public key");
+                    let d =
+                        FileDialog::save(format!("{}.asc", k.key_id)).title("Export public key");
                     let id = ui.open_file_dialog(d);
                     self.tag(id, Pending::GpgExport(k.fingerprint));
                 } else {
@@ -346,12 +377,14 @@ impl Secrets {
             }
             "key.agent" => self.agent_add(ui),
             "key.agent_remove" => match self.selected_ssh(ui) {
-                Some(k) if k.has_private => self.job(ui, move || {
-                    match keys::agent_remove(&k.private) {
-                        Ok(()) => Work::Done(format!("Removed {} from the agent.", k.name), Reload::Ssh),
+                Some(k) if k.has_private => {
+                    self.job(ui, move || match keys::agent_remove(&k.private) {
+                        Ok(()) => {
+                            Work::Done(format!("Removed {} from the agent.", k.name), Reload::Ssh)
+                        }
                         Err(e) => Work::Failed(e),
-                    }
-                }),
+                    })
+                }
                 _ => self.say(ui, "Select an SSH key with a private key first."),
             },
             "key.delete" => self.delete_key(ui),
@@ -397,9 +430,11 @@ impl Secrets {
 
     fn add_to_agent(&mut self, ui: &mut Ui, private: PathBuf, passphrase: Secret) {
         let seconds = self.config.ssh.agent_seconds;
-        self.job(ui, move || match keys::agent_add(&private, &passphrase, seconds) {
-            Ok(()) => Work::Done("Added the key to the agent.".into(), Reload::Ssh),
-            Err(e) => Work::Failed(e),
+        self.job(ui, move || {
+            match keys::agent_add(&private, &passphrase, seconds) {
+                Ok(()) => Work::Done("Added the key to the agent.".into(), Reload::Ssh),
+                Err(e) => Work::Failed(e),
+            }
         });
     }
 
@@ -411,7 +446,10 @@ impl Secrets {
             };
             let m = MessageDialog::confirm(
                 "Delete SSH key",
-                format!("Delete the key {} and its public key? This cannot be undone.", k.name),
+                format!(
+                    "Delete the key {} and its public key? This cannot be undone.",
+                    k.name
+                ),
                 "Delete key",
             )
             .change(k.private.display().to_string());
@@ -462,14 +500,22 @@ impl Secrets {
                                 .map_err(|e| format!("{e:#}"))
                         });
                         match saved {
-                            Ok(()) => Work::Done(format!("Exported to {}.", file.display()), Reload::Gpg),
+                            Ok(()) => {
+                                Work::Done(format!("Exported to {}.", file.display()), Reload::Gpg)
+                            }
                             Err(e) => Work::Failed(e),
                         }
                     });
                 }
             }
             Pending::DeleteSsh(private) if r.is(MESSAGE_CONFIRM) => {
-                if let Some(k) = self.keys.ssh_keys.iter().find(|k| k.private == private).cloned() {
+                if let Some(k) = self
+                    .keys
+                    .ssh_keys
+                    .iter()
+                    .find(|k| k.private == private)
+                    .cloned()
+                {
                     self.job(ui, move || match keys::delete_ssh(&k) {
                         Ok(()) => Work::Done(format!("Deleted {}.", k.name), Reload::Ssh),
                         Err(e) => Work::Failed(e),
@@ -518,7 +564,11 @@ impl Secrets {
         let agent = r.bool(dialogs::AGENT) == Some(true);
         let params = SshParams {
             name: r.text(dialogs::NAME).unwrap_or_default().trim().to_string(),
-            comment: r.text(dialogs::COMMENT).unwrap_or_default().trim().to_string(),
+            comment: r
+                .text(dialogs::COMMENT)
+                .unwrap_or_default()
+                .trim()
+                .to_string(),
             kind,
             bits: r.number(dialogs::BITS).map_or(0, |b| b as u32),
             passphrase,

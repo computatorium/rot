@@ -4,14 +4,14 @@ use rot_ui::{Tone, ToolItem, Ui};
 
 use super::{HideControls, Media, PAGES, Page, SEEK_MAX, VideoFailed};
 use crate::config::Config;
-use rot_core::config::LayerTexts;
-use rot_ui::standard::problem_line;
 use crate::library::album_key;
 use crate::menus;
 use crate::models::{clock, file_title};
 use crate::mpris::Snapshot;
 use crate::player::{Lists, Props};
 use crate::video::Video;
+use rot_core::config::LayerTexts;
+use rot_ui::standard::problem_line;
 
 impl Media {
     pub(super) fn say(&mut self, ui: &mut Ui, note: impl Into<String>) {

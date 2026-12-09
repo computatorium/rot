@@ -17,12 +17,29 @@ default = "groups"
 label = "Start view"
 help = "The view that opens first."
 
+[[key]]
+path = "software.cache_keep"
+group = "general"
+type = "int"
+min = 0
+max = 20
+default = 3
+label = "Cached versions to keep"
+help = "How many versions of each package Clean package cache leaves in /var/cache/pacman/pkg."
+
 [[command]]
 name = "view.groups"
 chord = "Ctrl+1"
 scope = "global"
 label = "Groups"
 menu = "View"
+
+[[command]]
+name = "clean-cache"
+chord = ""
+scope = "global"
+label = "Clean package cache"
+menu = "Tools"
 
 [[command]]
 name = "view.search"

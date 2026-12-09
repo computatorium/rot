@@ -26,13 +26,13 @@ use rot_ui::{
 
 use crate::Start;
 use crate::config::Config;
-use rot_core::config::{LayerTexts, Loaded as ConfigLoaded};
-use rot_ui::standard::{Component, problem_line};
 use crate::edit::{self, Op, Session};
 use crate::folder::{Entry, Folder, Sort, Source, scan};
 use crate::load::{self, Loaded};
 use crate::strip::Strip;
 use crate::watch::{self, Watcher};
+use rot_core::config::{LayerTexts, Loaded as ConfigLoaded};
+use rot_ui::standard::{Component, problem_line};
 
 const MAX_INFLIGHT: usize = 3;
 const CANCEL: u32 = 0;

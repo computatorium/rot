@@ -720,7 +720,11 @@ impl<M: TableModel> Table<M> {
         let before = self.order.clone();
         self.order.remove(from);
         let at = match target {
-            Some(t) => self.order.iter().position(|c| *c == t).unwrap_or(self.order.len()),
+            Some(t) => self
+                .order
+                .iter()
+                .position(|c| *c == t)
+                .unwrap_or(self.order.len()),
             None => self
                 .order
                 .iter()
@@ -1806,8 +1810,13 @@ impl<M: TableModel> Widget for Table<M> {
                         rot_text::Elide::End,
                     );
                     let (_, y) = text_origin(within(rp, s), rp, 0, &ly, s);
-                    cx.painter
-                        .text(cx.text, &ly, (rp.x0 + px(hlook.pad_x, s)) as f32, y, hlook.fg);
+                    cx.painter.text(
+                        cx.text,
+                        &ly,
+                        (rp.x0 + px(hlook.pad_x, s)) as f32,
+                        y,
+                        hlook.fg,
+                    );
                     continue;
                 }
             };
