@@ -383,7 +383,10 @@ mod tests {
             ["image-png", "image-x-generic", "text-x-generic"]
         );
         assert_eq!(mime_icon_names("inode/directory"), ["folder"]);
-        assert_eq!(mime_icon_names("inode/symlink"), ["inode-symlink", "text-x-generic"]);
+        assert_eq!(
+            mime_icon_names("inode/symlink"),
+            ["inode-symlink", "text-x-generic"]
+        );
     }
 
     fn theme(root: &Path, name: &str, index: &str, files: &[&str]) {

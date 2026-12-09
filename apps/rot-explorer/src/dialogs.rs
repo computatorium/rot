@@ -8,8 +8,8 @@ use rot_ui::{
     Tone, Ui,
 };
 
-use rot_core::fmt;
 use crate::ops::{Conflict, Resolution, Side};
+use rot_core::fmt;
 
 pub const CANCEL: u32 = 0;
 pub const OK: u32 = 1;
@@ -136,7 +136,11 @@ pub fn properties(title: &str, rows: Vec<(String, String)>, values: &Values) -> 
             );
             for (k, v) in rows {
                 ui.add(grid, Label::new(k).tone(Tone::Muted), Layout::default());
-                let l = ui.add(grid, Label::new(v).wrap(true), Layout::default().max_w(420.0));
+                let l = ui.add(
+                    grid,
+                    Label::new(v).wrap(true),
+                    Layout::default().max_w(420.0),
+                );
                 values.borrow_mut().push(l);
             }
         })),

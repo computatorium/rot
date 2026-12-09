@@ -72,11 +72,7 @@ impl Node {
             Node::Leaf(id) => Some(*id),
             Node::Container {
                 children, active, ..
-            } => children
-                .get(*active)
-                .or(children.last())?
-                .0
-                .active_leaf(),
+            } => children.get(*active).or(children.last())?.0.active_leaf(),
         }
     }
 
@@ -515,9 +511,7 @@ impl Tree {
                 else {
                     continue;
                 };
-                let d = (delta * total)
-                    .min(other_share - min)
-                    .max(min - idx_share);
+                let d = (delta * total).min(other_share - min).max(min - idx_share);
                 if let Some(c) = children.get_mut(idx) {
                     c.1 += d;
                 }

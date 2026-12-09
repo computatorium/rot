@@ -1,17 +1,12 @@
 //! Border and background colours from Rot's design tokens.
 //!
-//! Appearance comes from `rot.toml [appearance]` (palette, mode, accent),
-//! resolved with `rot_theme::Tokens::resolve_auto`. Palettes are read from
-//! `$ROT_DATA_DIR/themes` (default `/usr/share/rot/themes`); the built-in
-//! `rot` palette is compiled in so the session always has colours.
+//! Appearance comes from `rot_core::appearance`, the one loader shared by
+//! every Rot component; this module only converts the tokens to the
+//! renderer's colour format.
 
-use std::path::PathBuf;
-
-use anyhow::{Context, Result};
-use rot_theme::{Overrides, Palette, Rgba, Schemes, Tokens};
-use serde::Deserialize;
-
-const BUILTIN_PALETTE: &str = include_str!("../../../themes/palettes/rot.toml");
+use anyhow::Result;
+use rot_core::appearance;
+use rot_theme::{Rgba, Tokens};
 
 /// Linear-alpha RGBA in 0..=1, as the renderer wants it.
 pub type Color = [f32; 4];
@@ -80,81 +75,14 @@ impl Look {
 
     /// The built-in palette, dark.
     pub fn builtin() -> Look {
-        // The compiled-in palette is checked by the tests below; the
-        // fallback is only for a broken build.
-        Palette::from_toml(BUILTIN_PALETTE)
-            .ok()
-            .and_then(|p| Tokens::resolve_auto(&p, true, &Overrides::default()).ok())
-            .map(|t| Look::from_tokens(&t))
-            .unwrap_or_else(|| Look {
-                colors: Colors::fallback(),
-                typography: rot_theme::Typography::default(),
-                header_height: 20.0,
-                title_inset: 8.0,
-            })
+        Look::from_tokens(&appearance::builtin_tokens())
     }
-}
-
-impl Colors {
-    /// Plain grey on black: only if the built-in palette fails to load.
-    fn fallback() -> Colors {
-        let g = [0.5, 0.5, 0.5, 1.0];
-        let w = [1.0, 1.0, 1.0, 1.0];
-        let k = [0.0, 0.0, 0.0, 1.0];
-        Colors {
-            background: k,
-            raised: g,
-            focused: w,
-            unfocused: g,
-            urgent: [1.0, 0.0, 0.0, 1.0],
-            bevel_light: w,
-            bevel_dark: k,
-            text: w,
-            text_on_focused: k,
-        }
-    }
-}
-
-fn data_dir() -> PathBuf {
-    std::env::var_os("ROT_DATA_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/usr/share/rot"))
-}
-
-fn appearance_check(t: &toml::Table) -> Vec<(String, String)> {
-    match Overrides::deserialize(toml::Value::Table(t.clone())) {
-        Ok(_) => vec![],
-        Err(e) => vec![("*".to_string(), e.message().to_string())],
-    }
-}
-
-fn find_palette(id: &str) -> Result<Palette> {
-    let themes = data_dir().join("themes");
-    if let Ok(own) = Palette::load_dir(&themes.join("palettes"))
-        && let Some(p) = own.into_iter().find(|p| p.id == id)
-    {
-        return Ok(p);
-    }
-    if id == "rot" {
-        return Ok(Palette::from_toml(BUILTIN_PALETTE)?);
-    }
-    let schemes = Schemes::load(&themes.join("schemes.json"))?;
-    let s = schemes
-        .get(id)
-        .with_context(|| format!("no palette or scheme named {id:?}"))?;
-    Ok(Palette::from_base16(s)?)
 }
 
 /// Resolve the user's appearance settings. The caller keeps the previous
 /// look on error.
 pub fn load() -> Result<Look> {
-    let cfg = rot_core::config::load(Some(&appearance_check))?;
-    let o = Overrides::deserialize(toml::Value::Table(cfg.appearance)).context("[appearance]")?;
-    let p = find_palette(o.palette.as_deref().unwrap_or("rot"))?;
-    // `auto` follows the desktop preference once one is published; until
-    // then Rot is dark (same rule as `rot theme`).
-    let t = Tokens::resolve_auto(&p, true, &o)?;
-    Ok(Look::from_tokens(&t))
+    Ok(Look::from_tokens(&appearance::load_tokens()?))
 }
 
 #[cfg(test)]
@@ -163,8 +91,6 @@ mod tests {
 
     #[test]
     fn builtin_palette_gives_opaque_distinct_border_colours() {
-        let p = Palette::from_toml(BUILTIN_PALETTE).unwrap();
-        Tokens::resolve_auto(&p, true, &Overrides::default()).unwrap();
         let c = Look::builtin().colors;
         assert_eq!(c.background[3], 1.0);
         assert_ne!(c.focused, c.unfocused);
@@ -191,8 +117,8 @@ mod tests {
 
     #[test]
     fn appearance_accent_override_reaches_the_focused_border() {
-        let p = Palette::from_toml(BUILTIN_PALETTE).unwrap();
-        let o: Overrides = toml::from_str("accent = \"#3366cc\"").unwrap();
+        let p = rot_theme::Palette::from_toml(appearance::BUILTIN_PALETTE).unwrap();
+        let o: rot_theme::Overrides = toml::from_str("accent = \"#3366cc\"").unwrap();
         let t = Tokens::resolve_auto(&p, true, &o).unwrap();
         let c = Colors::from_tokens(&t);
         assert_eq!(

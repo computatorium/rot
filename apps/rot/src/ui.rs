@@ -17,7 +17,10 @@ pub fn transact(t: &rot_core::pacman::Transaction, yes: bool) -> Result<()> {
 
 /// Print steps exactly as they will run (`[n/N] what`, then the command).
 pub fn show_steps(steps: &[Step], yes: bool) {
-    let rows: Vec<(&str, String)> = steps.iter().map(|s| (s.what.as_str(), s.display(yes))).collect();
+    let rows: Vec<(&str, String)> = steps
+        .iter()
+        .map(|s| (s.what.as_str(), s.display(yes)))
+        .collect();
     cli::preview(&rows);
 }
 

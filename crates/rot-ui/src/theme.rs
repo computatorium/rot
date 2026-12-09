@@ -7,15 +7,15 @@
 //! every token change. Behaviour never reads colours, so restyling never
 //! touches it.
 
-use std::path::PathBuf;
-
-use anyhow::{Context, Result};
 use rot_text::TextStyle;
-use rot_theme::Typography;
-use rot_theme::{Overrides, Palette, Rgba, Schemes, Tokens};
-use serde::Deserialize;
+use rot_theme::{Rgba, TextRole, Tokens, Typography};
 
-const BUILTIN_PALETTE: &str = include_str!("../../../themes/palettes/rot.toml");
+pub use rot_core::appearance::{builtin_tokens, load_tokens, load_tokens_or_builtin};
+
+/// Share of the text colour mixed into a background on hover.
+pub const HOVER_MIX: f64 = 0.06;
+/// Share of the text colour mixed into a background while pressed.
+pub const PRESS_MIX: f64 = 0.12;
 
 /// Spacing and sizes in logical pixels, from the density preset.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -25,6 +25,8 @@ pub struct Metrics {
     pub md: f32,
     pub lg: f32,
     pub xl: f32,
+    /// Empty-state blocks and first-run pages.
+    pub xxl: f32,
     /// Height of buttons, entries and list rows.
     pub control_h: f32,
     /// Border and focus ring width (snapped to whole physical px, ≥ 1).
@@ -33,31 +35,73 @@ pub struct Metrics {
     pub bevel: f32,
     /// Width of the scroll indicator.
     pub scrollbar: f32,
+    /// Thickness of progress bars, meters, sliders and chart strips.
+    pub bar_h: f32,
+    /// Side of check and radio indicators.
+    pub mark: f32,
+    /// Height of tab and stack headers.
+    pub header_h: f32,
+    /// Height of a toolbar strip.
+    pub toolbar_h: f32,
+    /// Width of a sidebar.
+    pub sidebar_w: f32,
+    /// Width of the label column of a form row.
+    pub form_label_w: f32,
+    /// Width of the control column of a form row.
+    pub form_control_w: f32,
+    /// Dialog widths: a prompt, a form, a preview or a table.
+    pub dialog_narrow: f32,
+    pub dialog_normal: f32,
+    pub dialog_wide: f32,
+    /// Icon sizes: icon themes ship these, so they do not follow density.
+    pub icon_sm: f32,
+    pub icon_md: f32,
+    pub icon_lg: f32,
+    pub icon_xl: f32,
 }
 
 impl Metrics {
     pub fn from_tokens(t: &Tokens) -> Metrics {
         let s = t.spacing;
+        let u = f32::from(s.unit);
+        let control_h = f32::from(s.control_height);
         Metrics {
             xs: f32::from(s.xs),
             sm: f32::from(s.sm),
             md: f32::from(s.md),
             lg: f32::from(s.lg),
             xl: f32::from(s.xl),
-            control_h: f32::from(s.control_height),
+            xxl: f32::from(s.xxl),
+            control_h,
             border: 1.0,
             bevel: 1.0,
             scrollbar: f32::from(s.sm),
+            bar_h: (control_h * 0.6).round(),
+            mark: (control_h * 0.55).round(),
+            header_h: f32::from(s.control_height.saturating_sub(s.sm)),
+            toolbar_h: f32::from(s.control_height + 2 * s.xs),
+            sidebar_w: 48.0 * u,
+            form_label_w: 50.0 * u,
+            form_control_w: 75.0 * u,
+            dialog_narrow: 100.0 * u,
+            dialog_normal: 140.0 * u,
+            dialog_wide: 180.0 * u,
+            icon_sm: 16.0,
+            icon_md: 24.0,
+            icon_lg: 48.0,
+            icon_xl: 64.0,
         }
     }
-}
 
-/// Which typography role a look uses.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum FontRole {
-    #[default]
-    Ui,
-    Mono,
+    /// Icon size for list, table and menu rows: 16 px, or 24 px when rows
+    /// are tall enough (comfortable density).
+    pub fn row_icon(&self) -> f32 {
+        if self.control_h < 32.0 {
+            self.icon_sm
+        } else {
+            self.icon_md
+        }
+    }
 }
 
 /// Edge treatment of a control.
@@ -110,10 +154,8 @@ pub struct Look {
     pub selection_text: Rgba,
     pub pad_x: f32,
     pub pad_y: f32,
-    pub font: FontRole,
-    /// Font size override (logical px); `None` = the role's size.
-    pub size: Option<f32>,
-    pub weight: f32,
+    /// Type scale step: size, weight and family come from the tokens.
+    pub text: TextRole,
     /// Scrollbars: draw only the thumb, over the content, instead of a
     /// track in a strip of its own.
     pub overlay: bool,
@@ -131,9 +173,7 @@ pub struct LookOverride {
     pub edge: Option<Edge>,
     pub pad_x: Option<f32>,
     pub pad_y: Option<f32>,
-    pub font: Option<FontRole>,
-    pub size: Option<f32>,
-    pub weight: Option<f32>,
+    pub text: Option<TextRole>,
     pub overlay: Option<bool>,
     pub stripe: Option<Option<Rgba>>,
 }
@@ -160,14 +200,8 @@ impl LookOverride {
         if let Some(v) = self.pad_y {
             l.pad_y = v;
         }
-        if let Some(v) = self.font {
-            l.font = v;
-        }
-        if let Some(v) = self.size {
-            l.size = Some(v);
-        }
-        if let Some(v) = self.weight {
-            l.weight = v;
+        if let Some(v) = self.text {
+            l.text = v;
         }
         if let Some(v) = self.overlay {
             l.overlay = v;
@@ -257,9 +291,7 @@ impl Theme {
             selection_text: c.selection_text,
             pad_x: 0.0,
             pad_y: 0.0,
-            font: FontRole::Ui,
-            size: None,
-            weight: 400.0,
+            text: TextRole::Body,
             overlay: false,
             stripe: None,
         };
@@ -273,7 +305,7 @@ impl Theme {
             label: base.clone(),
             button: Look {
                 bg: Some(c.raised),
-                bg_hover: Some(c.raised.mix(&c.text, 0.06)),
+                bg_hover: Some(c.raised.mix(&c.text, HOVER_MIX)),
                 bg_pressed: Some(c.sunken),
                 edge: Edge::Raised,
                 pad_x: m.md,
@@ -289,7 +321,7 @@ impl Theme {
             },
             checkbox: Look {
                 bg: Some(c.sunken),
-                bg_hover: Some(c.sunken.mix(&c.text, 0.06)),
+                bg_hover: Some(c.sunken.mix(&c.text, HOVER_MIX)),
                 bg_pressed: Some(c.sunken),
                 edge: Edge::Sunken,
                 pad_x: m.sm,
@@ -297,14 +329,14 @@ impl Theme {
             },
             list: Look {
                 bg: Some(c.surface),
-                bg_hover: Some(c.surface.mix(&c.text, 0.06)),
+                bg_hover: Some(c.surface.mix(&c.text, HOVER_MIX)),
                 bg_pressed: Some(c.surface),
                 pad_x: m.sm,
                 ..base.clone()
             },
             header: Look {
                 bg: Some(c.raised),
-                bg_hover: Some(c.raised.mix(&c.text, 0.06)),
+                bg_hover: Some(c.raised.mix(&c.text, HOVER_MIX)),
                 bg_pressed: Some(c.sunken),
                 edge: Edge::Raised,
                 pad_x: m.sm,
@@ -321,7 +353,7 @@ impl Theme {
             scrollbar: Look {
                 bg: Some(c.sunken),
                 bg_hover: Some(c.raised),
-                bg_pressed: Some(c.raised.mix(&c.text, 0.12)),
+                bg_pressed: Some(c.raised.mix(&c.text, PRESS_MIX)),
                 edge: Edge::Raised,
                 ..base.clone()
             },
@@ -344,7 +376,7 @@ impl Theme {
             },
             toolbar: Look {
                 bg: None,
-                bg_hover: Some(c.background.mix(&c.text, 0.08)),
+                bg_hover: Some(c.background.mix(&c.text, HOVER_MIX)),
                 bg_pressed: Some(c.sunken),
                 edge: Edge::Sunken,
                 pad_x: m.sm,
@@ -363,7 +395,7 @@ impl Theme {
                 bg_pressed: Some(c.sunken),
                 edge: Edge::Sunken,
                 pad_x: m.sm,
-                font: FontRole::Mono,
+                text: TextRole::Mono,
                 ..base.clone()
             },
             separator: Look {
@@ -412,88 +444,21 @@ impl Theme {
         }
     }
 
-    /// Text style for a look (size and weight applied).
+    /// Text style for a look: the size, weight and family of its role.
     pub fn text_style(&self, l: &Look) -> TextStyle {
         let ty: &Typography = &self.tokens.typography;
-        let mut s = match l.font {
-            FontRole::Ui => TextStyle::ui(ty),
-            FontRole::Mono => TextStyle::mono(ty),
+        let mut s = match l.text {
+            TextRole::Mono => TextStyle::mono(ty),
+            _ => TextStyle::ui(ty),
         };
-        if let Some(sz) = l.size {
-            s.size = sz;
-        }
-        s.weight = l.weight;
+        s.size = ty.size(l.text);
+        s.weight = Typography::weight(l.text);
         s
     }
 
     /// The built-in `rot` palette, dark, default settings.
     pub fn builtin() -> Theme {
         Theme::from_tokens(&builtin_tokens())
-    }
-}
-
-/// Built-in tokens: the compiled-in `rot` palette in dark mode.
-// The palette is compiled in and covered by `builtin_palette_resolves`
-// below: a failure here is a build defect, not a runtime condition.
-#[allow(clippy::expect_used)]
-pub fn builtin_tokens() -> Tokens {
-    let p = Palette::from_toml(BUILTIN_PALETTE).expect("built-in palette parses");
-    Tokens::resolve_auto(&p, true, &Overrides::default()).expect("built-in palette resolves")
-}
-
-pub(crate) fn data_dir() -> PathBuf {
-    std::env::var_os("ROT_DATA_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/usr/share/rot"))
-}
-
-fn appearance_check(t: &toml::Table) -> Vec<(String, String)> {
-    match Overrides::deserialize(toml::Value::Table(t.clone())) {
-        Ok(_) => vec![],
-        Err(e) => vec![("*".to_string(), e.message().to_string())],
-    }
-}
-
-fn find_palette(id: &str) -> Result<Palette> {
-    let themes = data_dir().join("themes");
-    if let Ok(own) = Palette::load_dir(&themes.join("palettes"))
-        && let Some(p) = own.into_iter().find(|p| p.id == id)
-    {
-        return Ok(p);
-    }
-    if id == "rot" {
-        return Ok(Palette::from_toml(BUILTIN_PALETTE)?);
-    }
-    let schemes = Schemes::load(&themes.join("schemes.json"))?;
-    let s = schemes
-        .get(id)
-        .with_context(|| format!("no palette or scheme named {id:?}"))?;
-    Ok(Palette::from_base16(s)?)
-}
-
-/// Resolve the user's appearance exactly as the `rot` CLI does:
-/// `rot.toml [appearance]` (machine + user layers) and palettes from
-/// `$ROT_DATA_DIR/themes` (default `/usr/share/rot/themes`), the built-in
-/// `rot` palette as fallback.
-/// Reloaded live by [`crate::watch`] while a window is open.
-pub fn load_tokens() -> Result<Tokens> {
-    let cfg = rot_core::config::load(Some(&appearance_check))?;
-    let o = Overrides::deserialize(toml::Value::Table(cfg.appearance)).context("[appearance]")?;
-    let p = find_palette(o.palette.as_deref().unwrap_or("rot"))?;
-    // `auto` follows the desktop preference once the session publishes
-    // one; until then Rot is dark (same rule as `rot theme` and rot-wm).
-    Ok(Tokens::resolve_auto(&p, true, &o)?)
-}
-
-/// [`load_tokens`], falling back to the built-in tokens with a one-line
-/// warning on stderr (an app must still start with a broken rot.toml).
-pub fn load_tokens_or_builtin() -> Tokens {
-    match load_tokens() {
-        Ok(t) => t,
-        Err(e) => {
-            eprintln!("rot-ui: appearance: {e:#}; using the built-in theme");
-            builtin_tokens()
-        }
     }
 }
 
@@ -510,6 +475,128 @@ pub fn tooltip_delay_ms(t: &Tokens) -> u32 {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use rot_theme::Density;
+
+    fn metrics(d: Density) -> Metrics {
+        let mut t = builtin_tokens();
+        t.spacing = d.spacing();
+        Metrics::from_tokens(&t)
+    }
+
+    #[test]
+    fn metrics_follow_design_section_2_for_every_density() {
+        let n = metrics(Density::Normal);
+        assert_eq!(
+            (n.xs, n.sm, n.md, n.lg, n.xl, n.xxl),
+            (4.0, 8.0, 12.0, 16.0, 24.0, 32.0)
+        );
+        assert_eq!((n.control_h, n.bar_h, n.mark), (28.0, 17.0, 15.0));
+        assert_eq!((n.header_h, n.toolbar_h), (20.0, 36.0));
+        assert_eq!(
+            (n.sidebar_w, n.form_label_w, n.form_control_w),
+            (192.0, 200.0, 300.0)
+        );
+        assert_eq!(
+            (n.dialog_narrow, n.dialog_normal, n.dialog_wide),
+            (400.0, 560.0, 720.0)
+        );
+        assert_eq!(
+            (n.icon_sm, n.icon_md, n.icon_lg, n.icon_xl),
+            (16.0, 24.0, 48.0, 64.0)
+        );
+        assert_eq!(n.row_icon(), 16.0);
+
+        let c = metrics(Density::Compact);
+        assert_eq!((c.xs, c.xxl, c.control_h), (3.0, 24.0, 24.0));
+        assert_eq!(
+            (c.bar_h, c.mark, c.header_h, c.toolbar_h),
+            (14.0, 13.0, 18.0, 30.0)
+        );
+        assert_eq!(
+            (c.sidebar_w, c.form_label_w, c.form_control_w),
+            (144.0, 150.0, 225.0)
+        );
+        assert_eq!(
+            (c.dialog_narrow, c.dialog_normal, c.dialog_wide),
+            (300.0, 420.0, 540.0)
+        );
+        assert_eq!(c.row_icon(), 16.0);
+
+        let w = metrics(Density::Comfortable);
+        assert_eq!((w.xs, w.xxl, w.control_h), (5.0, 40.0, 34.0));
+        assert_eq!(
+            (w.bar_h, w.mark, w.header_h, w.toolbar_h),
+            (20.0, 19.0, 24.0, 44.0)
+        );
+        assert_eq!(
+            (w.sidebar_w, w.form_label_w, w.form_control_w),
+            (240.0, 250.0, 375.0)
+        );
+        assert_eq!(
+            (w.dialog_narrow, w.dialog_normal, w.dialog_wide),
+            (500.0, 700.0, 900.0)
+        );
+        assert_eq!((w.icon_sm, w.icon_xl), (16.0, 64.0));
+        assert_eq!(w.row_icon(), 24.0);
+    }
+
+    #[test]
+    fn text_roles_drive_size_weight_and_family() {
+        let th = Theme::builtin();
+        let style = |role| {
+            let mut l = th.label.clone();
+            l.text = role;
+            th.text_style(&l)
+        };
+        assert_eq!(
+            (style(TextRole::Body).size, style(TextRole::Body).weight),
+            (14.0, 400.0)
+        );
+        assert_eq!(
+            (
+                style(TextRole::Caption).size,
+                style(TextRole::Caption).weight
+            ),
+            (12.0, 400.0)
+        );
+        assert_eq!(
+            (style(TextRole::Strong).size, style(TextRole::Strong).weight),
+            (14.0, 600.0)
+        );
+        assert_eq!(
+            (style(TextRole::Title).size, style(TextRole::Title).weight),
+            (16.0, 600.0)
+        );
+        assert_eq!(
+            (
+                style(TextRole::Heading).size,
+                style(TextRole::Heading).weight
+            ),
+            (20.0, 600.0)
+        );
+        let mono = style(TextRole::Mono);
+        assert!(mono.monospace);
+        assert_eq!(mono.size, th.tokens.typography.mono_size_px);
+        assert!(!style(TextRole::Body).monospace);
+        assert_eq!(th.editor.text, TextRole::Mono);
+    }
+
+    #[test]
+    fn hover_and_press_mixes_are_the_two_constants() {
+        let th = Theme::builtin();
+        let c = &th.tokens.colors;
+        assert_eq!(th.button.bg_hover, Some(c.raised.mix(&c.text, HOVER_MIX)));
+        assert_eq!(
+            th.toolbar.bg_hover,
+            Some(c.background.mix(&c.text, HOVER_MIX))
+        );
+        assert_eq!(
+            th.scrollbar.bg_pressed,
+            Some(c.raised.mix(&c.text, PRESS_MIX))
+        );
+    }
+
     #[test]
     fn builtin_palette_resolves() {
         let t = super::builtin_tokens();

@@ -14,21 +14,6 @@ use serde::Serialize;
 use rot_core::cli::emit;
 use rot_core::usage;
 
-/// Validates `[appearance]` with rot-theme's schema.
-pub fn appearance_check(t: &toml::Table) -> Vec<(String, String)> {
-    match rot_theme::Overrides::deserialize(toml::Value::Table(t.clone())) {
-        Ok(_) => vec![],
-        // serde reports the offending field in the message itself.
-        Err(e) => vec![("*".to_string(), e.message().to_string())],
-    }
-}
-
-use serde::Deserialize as _;
-
-pub fn load_config() -> Result<config::Config> {
-    config::load(Some(&appearance_check))
-}
-
 fn os_release() -> (String, String) {
     let text = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
     let get = |k: &str| {
@@ -122,7 +107,10 @@ pub fn status(json: bool, updates: bool) -> Result<()> {
                     rot_core::fmt::ago(t as i64, rot_core::fmt::now())
                 )
             });
-            facts.push(("Updates", format!("{n} pending{}", when.unwrap_or_default())));
+            facts.push((
+                "Updates",
+                format!("{n} pending{}", when.unwrap_or_default()),
+            ));
         }
         facts.push((
             "Services",
@@ -446,7 +434,7 @@ pub fn config(json: bool, cmd: ConfigCmd) -> Result<()> {
             Ok(())
         }
         ConfigCmd::Get { key } => {
-            let c = load_config()?;
+            let c = rot_core::appearance::load_config()?;
             let v = match &key {
                 Some(k) => config::get_key(&c, k)?
                     .with_context(|| format!("{k} is not set and has no default"))?,
@@ -467,7 +455,7 @@ pub fn config(json: bool, cmd: ConfigCmd) -> Result<()> {
                 &f,
                 &key,
                 &value,
-                &config::rot_toml_validator(Some(&appearance_check)),
+                &config::rot_toml_validator(Some(&rot_core::appearance::appearance_check)),
             )?;
             eprintln!("{key} set in {}", f.display());
             if key.starts_with("appearance.") {
@@ -499,7 +487,7 @@ pub fn config(json: bool, cmd: ConfigCmd) -> Result<()> {
             Ok(())
         }
         ConfigCmd::Check => {
-            load_config()?;
+            rot_core::appearance::load_config()?;
             println!("Configuration is valid.");
             Ok(())
         }

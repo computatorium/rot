@@ -2971,6 +2971,7 @@ dependencies = [
  "anyhow",
  "libc",
  "rot-sys",
+ "rot-theme",
  "serde",
  "serde_json",
  "toml",

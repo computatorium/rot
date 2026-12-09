@@ -1,8 +1,8 @@
 //! Directory entries: stat, listing in chunks, sorting, and applying
 //! batches of live changes.
 
-use std::cmp::Ordering;
 use std::cell::RefCell;
+use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::io;
@@ -527,7 +527,10 @@ mod tests {
         let dangling = rows.get(3).unwrap();
         assert!(dangling.broken && dangling.is_link);
         assert_eq!(dangling.type_text(), "Broken link");
-        assert_eq!(rows.get(6).unwrap().type_text(), "application/octet-stream (link)");
+        assert_eq!(
+            rows.get(6).unwrap().type_text(),
+            "application/octet-stream (link)"
+        );
         assert_eq!(&*rows.get(1).unwrap().kind, "text/plain");
         // Hidden files on: the dotfolder joins the folders.
         rows.show_hidden = true;

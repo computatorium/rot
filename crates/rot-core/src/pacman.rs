@@ -404,7 +404,9 @@ impl Transaction {
     /// Run [`Transaction::preview_argv`] and return pacman's output.
     pub fn preview(&self) -> Result<String> {
         let argv = self.preview_argv()?;
-        let (program, args) = argv.split_first().ok_or_else(|| anyhow::anyhow!("pacman preview: empty command"))?;
+        let (program, args) = argv
+            .split_first()
+            .ok_or_else(|| anyhow::anyhow!("pacman preview: empty command"))?;
         let f = Cmd::tool(program)?
             .args(args)
             .env("LC_ALL", "C")
@@ -437,7 +439,9 @@ impl Transaction {
                 .root()
                 .display(false)
         );
-        let (program, args) = argv.split_first().ok_or_else(|| anyhow::anyhow!("pacman: empty command"))?;
+        let (program, args) = argv
+            .split_first()
+            .ok_or_else(|| anyhow::anyhow!("pacman: empty command"))?;
         let status = Cmd::tool(program)?
             .args(args)
             .elevate(Elevation::Sudo { interactive: true })

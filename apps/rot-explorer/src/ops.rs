@@ -18,8 +18,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::time::{Duration, Instant};
 
-use rot_core::fmt;
 use crate::trash::{self, TrashDir};
+use rot_core::fmt;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Progress {

@@ -5,9 +5,9 @@ use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::Line;
+use rot_core::fmt;
 use rot_install::config::StorageChoice;
 use rot_storage::inspect::system_partition;
-use rot_core::fmt;
 use rot_storage::{EspChoice, Mode, alongside};
 use rot_sys::hw::system::Platform;
 

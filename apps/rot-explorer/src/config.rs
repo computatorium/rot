@@ -174,7 +174,10 @@ mod tests {
         .unwrap();
         let (b, errors) = c.keys.bindings(KEYS);
         assert!(errors.is_empty());
-        assert!(b.iter().any(|(n, k, _)| n == "hidden" && k == "Ctrl+Shift+H"));
+        assert!(
+            b.iter()
+                .any(|(n, k, _)| n == "hidden" && k == "Ctrl+Shift+H")
+        );
         assert!(!b.iter().any(|(n, _, _)| n == "rename"));
     }
 }

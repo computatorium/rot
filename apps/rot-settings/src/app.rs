@@ -851,7 +851,7 @@ impl Settings {
             ui.set_look(
                 h.id(),
                 LookOverride {
-                    weight: Some(700.0),
+                    text: Some(rot_ui::TextRole::Strong),
                     ..LookOverride::default()
                 },
             );

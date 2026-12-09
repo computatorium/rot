@@ -31,7 +31,7 @@ pub enum ProfileCmd {
 }
 
 fn current_desktop() -> Option<String> {
-    crate::sys::load_config()
+    rot_core::appearance::load_config()
         .ok()
         .and_then(|c| c.desktop.session)
 }

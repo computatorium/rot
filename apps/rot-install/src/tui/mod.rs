@@ -219,10 +219,7 @@ impl App {
         };
         let mut lines = vec![Line::styled(format!(" {keys}"), dim())];
         if let Some(e) = &self.error {
-            lines.insert(
-                0,
-                Line::styled(format!(" error: {e}"), widgets::bold()),
-            );
+            lines.insert(0, Line::styled(format!(" error: {e}"), widgets::bold()));
         }
         f.render_widget(ratatui::widgets::Paragraph::new(lines), foot);
     }

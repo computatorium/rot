@@ -16,17 +16,17 @@ window {
     background-color: @background@;
     border:           1px;
     border-color:     @focused@;
-    padding:          0.5em;
+    padding:          @spacingSm@px;
 }
 
 mainbox {
-    spacing:  0.5em;
+    spacing:  @spacingSm@px;
     children: [ inputbar, message, listview ];
 }
 
 inputbar {
-    spacing:          0.5em;
-    padding:          0.4em 0.5em;
+    spacing:          @spacingSm@px;
+    padding:          @spacingXs@px @spacingSm@px;
     background-color: @surface@;
     children:         [ prompt, entry ];
 }
@@ -40,7 +40,7 @@ entry {
 }
 
 message {
-    padding:          0.4em 0.5em;
+    padding:          @spacingXs@px @spacingSm@px;
     background-color: @surface@;
 }
 
@@ -56,8 +56,8 @@ listview {
 }
 
 element {
-    padding: 0.3em 0.5em;
-    spacing: 0.6em;
+    padding: @spacingXs@px @spacingSm@px;
+    spacing: @spacingSm@px;
 }
 
 element.normal.normal, element.alternate.normal {

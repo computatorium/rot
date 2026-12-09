@@ -55,8 +55,10 @@ type scales, window and dialog anatomy, CLI style) are `docs/DESIGN.md`.
   `/usr/share/rot/<name>.toml`, loaded with `rot_core::config::load_component`:
   schema version, migrations, unknown keys rejected, invalid reloads keep
   the last good value and report `file: key: message`. Appearance always
-  comes from `rot.toml [appearance]` via `rot-theme` tokens — no component
-  defines its own colours, fonts, spacing or motion.
+  comes from `rot.toml [appearance]` via `rot-theme` tokens, loaded only by
+  `rot_core::appearance`. No component defines its own colours, fonts,
+  spacing or motion; sizes come from `rot_ui::Metrics` and the `TextRole`
+  scale.
 - **IPC.** Unix socket in `$XDG_RUNTIME_DIR`, newline-delimited JSON,
   `{"v":1,…}` versioned, 64 KiB message limit, peer uid checked, bounded
   per-client queues, `request`/`event` vocabulary as in `rot-wm`.
@@ -103,7 +105,7 @@ subcommand requires it, and fails loudly on every error.
 | Path | Kind | Owns | May depend on |
 |---|---|---|---|
 | `crates/rot-sys` | lib | process spawning (argv only, never a shell; `process::spawn_detached` for programs that outlive the caller: double fork so nothing is reaped, own session, default signal dispositions and empty mask, stdio on /dev/null), cancellation, atomic writes, locks, secrets, hardware discovery (`hw`) | std, libc, signal-hook |
-| `crates/rot-core` | lib | config schema + migrations, package/profile catalog, portable profiles, pacman queries, system health checks + repairs, boot inspection, snapper and restic argv, the one human formatter (`fmt`), previewable command `Step`s | rot-sys, serde, serde_json, toml, libc |
+| `crates/rot-core` | lib | config schema + migrations, package/profile catalog, portable profiles, pacman queries, system health checks + repairs, boot inspection, snapper and restic argv, the one human formatter (`fmt`), previewable command `Step`s, the one appearance loader (`appearance`: data dir, palette lookup, `[appearance]` check, `load_tokens`) | rot-sys, rot-theme, serde, serde_json, toml, libc |
 | `crates/rot-storage` | lib | storage discovery, **pure** planning, plan digests, revalidation, command generation, installation receipts, privileged executor | rot-core, rot-sys, libc, serde, serde_json, toml, sha2, thiserror |
 | `crates/rot-theme` | lib | semantic design tokens, palettes, Base16/24 import, outward theme rendering | serde, toml |
 | `crates/rot-layout` | lib | pure window-management core: geometry, layouts, trees, tags/workspaces, focus, rules, floating | std (serde optional) |

@@ -12,7 +12,7 @@ use clap::Subcommand;
 use rot_theme::{Extra, Mode, Overrides, Palette, Schemes, Tokens, render};
 use serde::Serialize;
 
-use crate::data_dir;
+use rot_core::appearance::{self, themes_dir};
 use rot_core::cli::emit;
 use rot_core::fmt;
 
@@ -36,39 +36,11 @@ pub enum ThemeCmd {
     },
 }
 
-fn themes_dir() -> PathBuf {
-    data_dir().join("themes")
-}
-
-/// Find a palette by id: Rot's own first, then the scheme collection.
-pub fn find_palette(id: &str) -> Result<Palette> {
-    let own = Palette::load_dir(&themes_dir().join("palettes"))?;
-    if let Some(p) = own.into_iter().find(|p| p.id == id) {
-        return Ok(p);
-    }
-    let schemes = Schemes::load(&themes_dir().join("schemes.json"))?;
-    let s = schemes.get(id).with_context(|| {
-        format!("no palette or scheme named {id:?} (see `rot theme list --all`)")
-    })?;
-    Ok(Palette::from_base16(s)?)
-}
-
-fn overrides() -> Result<Overrides> {
-    let cfg = crate::sys::load_config()?;
-    use serde::Deserialize;
-    Ok(Overrides::deserialize(toml::Value::Table(cfg.appearance))?)
-}
-
-fn prefers_dark() -> bool {
-    // Rot defaults to dark; `auto` follows the desktop's current preference
-    // once the session publishes it. Until then auto means dark.
-    true
-}
-
-pub fn current_tokens() -> Result<Tokens> {
-    let o = overrides()?;
-    let p = find_palette(o.palette.as_deref().unwrap_or("rot"))?;
-    Ok(Tokens::resolve_auto(&p, prefers_dark(), &o)?)
+/// The user's `[appearance]` overrides and the palette they choose.
+fn selected() -> Result<(Overrides, Palette)> {
+    let o = appearance::overrides(&appearance::load_config()?)?;
+    let p = appearance::find_palette(o.palette.as_deref().unwrap_or("rot"))?;
+    Ok((o, p))
 }
 
 // ROT-GAP(alt-desktop-themes): templates render correct theme files for
@@ -153,7 +125,7 @@ pub fn run(json: bool, cmd: ThemeCmd) -> Result<()> {
             })
         }
         ThemeCmd::Show => {
-            let t = current_tokens()?;
+            let t = appearance::load_tokens()?;
             let vars = t.variables(&Extra::default());
             emit(json, &vars, |v| {
                 println!(
@@ -167,13 +139,13 @@ pub fn run(json: bool, cmd: ThemeCmd) -> Result<()> {
             })
         }
         ThemeCmd::Set { palette } => {
-            find_palette(&palette)?;
+            appearance::find_palette(&palette)?;
             let f = rot_core::config::user_path()?;
             rot_core::config::set_key(
                 &f,
                 "appearance.palette",
                 &format!("{palette:?}"),
-                &rot_core::config::rot_toml_validator(Some(&crate::sys::appearance_check)),
+                &rot_core::config::rot_toml_validator(Some(&appearance::appearance_check)),
             )?;
             run(json, ThemeCmd::Apply { system: false })
         }
@@ -183,8 +155,7 @@ pub fn run(json: bool, cmd: ThemeCmd) -> Result<()> {
                 if !rot_sys::tools::is_root() {
                     bail!("--system writes /etc/rot/theme and must run as root");
                 }
-                let o = overrides()?;
-                let p = find_palette(o.palette.as_deref().unwrap_or("rot"))?;
+                let (o, p) = selected()?;
                 let mut all = Vec::new();
                 let extra = Extra::default().with_both_modes(&p, &o)?;
                 for mode in [Mode::Dark, Mode::Light] {
@@ -201,12 +172,11 @@ pub fn run(json: bool, cmd: ThemeCmd) -> Result<()> {
                 all
             } else {
                 let out = rot_sys::fsutil::xdg_state_home()?.join("rot/theme");
-                let o = overrides()?;
-                let p = find_palette(o.palette.as_deref().unwrap_or("rot"))?;
+                let (o, p) = selected()?;
                 render_all(
                     &templates,
                     &out,
-                    &Tokens::resolve_auto(&p, prefers_dark(), &o)?,
+                    &appearance::resolve(&p, &o)?,
                     &Extra::default().with_both_modes(&p, &o)?,
                 )?
             };

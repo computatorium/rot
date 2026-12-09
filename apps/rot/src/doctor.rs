@@ -12,7 +12,7 @@ use crate::ui;
 
 fn context(offline: bool) -> Context {
     Context {
-        config: crate::sys::load_config()
+        config: rot_core::appearance::load_config()
             .map(|_| ())
             .map_err(|e| format!("{e:#}")),
         online: !offline,

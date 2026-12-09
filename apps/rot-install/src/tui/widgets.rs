@@ -36,11 +36,7 @@ pub fn bold() -> Style {
 
 pub fn block(title: &str, focused: bool) -> Block<'static> {
     let b = Block::bordered().title(format!(" {title} "));
-    if focused {
-        b.border_style(focus())
-    } else {
-        b
-    }
+    if focused { b.border_style(focus()) } else { b }
 }
 
 /// Wrapped plain text.

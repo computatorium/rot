@@ -184,7 +184,11 @@ fn rollback(json: bool, yes: bool, number: u32, device: Option<&str>, dry_run: b
     for l in r.describe() {
         eprintln!("{l}");
     }
-    let rows: Vec<(&str, String)> = r.steps.iter().map(|s| (s.label.as_str(), s.display())).collect();
+    let rows: Vec<(&str, String)> = r
+        .steps
+        .iter()
+        .map(|s| (s.label.as_str(), s.display()))
+        .collect();
     rot_core::cli::preview(&rows);
     if dry_run {
         rot_core::cli::dry_run_done();

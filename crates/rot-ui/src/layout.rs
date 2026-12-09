@@ -20,6 +20,7 @@ pub enum Space {
     Md,
     Lg,
     Xl,
+    Xxl,
     Px(f32),
 }
 
@@ -32,6 +33,7 @@ impl Space {
             Space::Md => m.md,
             Space::Lg => m.lg,
             Space::Xl => m.xl,
+            Space::Xxl => m.xxl,
             Space::Px(v) => v,
         }
     }

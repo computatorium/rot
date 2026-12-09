@@ -503,12 +503,7 @@ impl State {
                     let Some((i, _)) = it.next() else { return };
                     let Some(slot) = out.get_mut(i) else { return };
                     let visible = !layout.overlapping() || k < first_hidden || Some(k) == front;
-                    apply(
-                        slot,
-                        frame.logical(c, 0),
-                        frame.px(c, 0, o.scale),
-                        visible,
-                    );
+                    apply(slot, frame.logical(c, 0), frame.px(c, 0, o.scale), visible);
                     k += 1;
                 });
             }

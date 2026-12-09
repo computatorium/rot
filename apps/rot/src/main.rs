@@ -16,7 +16,6 @@ mod sys;
 mod theme;
 mod ui;
 
-use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::Result;
@@ -225,13 +224,6 @@ enum Cmd {
     /// Print the rot(1) manual page (roff).
     #[command(hide = true)]
     Manpage,
-}
-
-/// Root of Rot's installed data (catalog, palettes, templates).
-pub fn data_dir() -> PathBuf {
-    std::env::var_os("ROT_DATA_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/usr/share/rot"))
 }
 
 fn run(cli: Cli) -> Result<()> {

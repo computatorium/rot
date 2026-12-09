@@ -327,12 +327,7 @@ pub fn desktop(json: bool, yes: bool, cmd: DesktopCmd) -> Result<()> {
                 let mut t = fmt::Table::new(&["", "Id", "Display", "Name"]);
                 for r in rows {
                     let i = if r.installed { "*" } else { " " };
-                    t.row([
-                        i,
-                        r.id,
-                        &format!("{:?}", r.display).to_lowercase(),
-                        r.name,
-                    ]);
+                    t.row([i, r.id, &format!("{:?}", r.display).to_lowercase(), r.name]);
                 }
                 crate::ui::print_table(&t);
             })
@@ -435,7 +430,6 @@ pub fn catalog(json: bool, cmd: CatalogCmd) -> Result<()> {
         }
     }
 }
-
 
 /// Removing Rot's layer is the installer's job (`rot_install::layer`: it
 /// backs up what it changes, previews pacman's removal and keeps user data);

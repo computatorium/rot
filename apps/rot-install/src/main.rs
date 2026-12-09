@@ -16,9 +16,9 @@ use std::sync::mpsc::channel;
 
 use anyhow::{Context, Result, bail};
 use clap::Parser;
+use rot_core::{cli, diagnosed, usage};
 use rot_install::config::InstallConfig;
 use rot_install::system::{LOG_PATH, TargetFiles, firstboot_steps};
-use rot_core::{cli, diagnosed, usage};
 use rot_sys::cancel::CancelToken;
 use rot_sys::secret::Secret;
 
@@ -98,8 +98,8 @@ fn real_main(a: Args) -> Result<()> {
 }
 
 fn unattended(env: Env, path: &std::path::Path, yes: bool) -> Result<()> {
-    let text = std::fs::read_to_string(path)
-        .with_context(|| format!("cannot read {}", path.display()))?;
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
     let cfg: InstallConfig = match toml::from_str(&text) {
         Ok(c) => c,
         Err(e) => diagnosed!("{}: {e}", path.display()),
@@ -236,5 +236,7 @@ fn prompt_hidden(prompt: &str) -> Result<Secret> {
 
 fn list_disks(env: &Env, json: bool) -> Result<()> {
     let report = disks::report(&env.snapshot()?);
-    cli::emit(json, &report.disks, |_| disks::print(&report, env.is_root()))
+    cli::emit(json, &report.disks, |_| {
+        disks::print(&report, env.is_root())
+    })
 }

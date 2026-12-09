@@ -220,7 +220,9 @@ mod tests {
 
     #[test]
     fn modes_print_as_inline_config_tables() {
-        let s = inline(&Mode::Erase { disk: "wwn:1".into() });
+        let s = inline(&Mode::Erase {
+            disk: "wwn:1".into(),
+        });
         assert!(s.starts_with('{') && s.contains("kind = \"erase\""), "{s}");
         let s = inline(&Mode::Alongside {
             disk: "wwn:1".into(),

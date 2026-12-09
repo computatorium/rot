@@ -611,7 +611,9 @@ impl PaintCx<'_, '_> {
             o.apply(&mut l);
         }
         if self.disabled {
-            l.fg = l.muted;
+            // Disabled text is the `unfocused` token; `muted` stays the
+            // secondary-text colour.
+            l.fg = self.theme.tokens.colors.unfocused;
             l.bg_hover = l.bg;
             l.bg_pressed = l.bg;
         }

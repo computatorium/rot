@@ -77,6 +77,7 @@ pub use popup::{
 };
 pub use ropey;
 pub use rot_text::{PixelOrder, TextSystem};
+pub use rot_theme::TextRole;
 pub use rot_theme::{Rgba, Tokens};
 pub use scrollbar::{Part as ScrollPart, Thumb as ScrollThumb};
 pub use shortcut::{Chord, Scope, ShortcutError, Shortcuts};
@@ -88,7 +89,7 @@ pub use standard::{
 pub use surfaces::{OutputEvent, OutputId, OutputInfo, SurfaceId};
 pub use textarea::{Highlighter, Mark, TextArea, TextAreaOptions};
 pub use theme::SynRole;
-pub use theme::{Edge, FontRole, Look, LookOverride, Metrics, Theme, Tone};
+pub use theme::{Edge, Look, LookOverride, Metrics, Theme, Tone};
 pub use ui::{AccessNode, Ui};
 pub use waker::{JobFailed, Message, Waker};
 pub use wayland::{

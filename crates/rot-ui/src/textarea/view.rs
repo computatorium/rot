@@ -11,7 +11,7 @@ use rot_text::{TextStyle, TextSystem};
 use super::lines::{Line, ROLES, SynStyles, expand_tabs};
 use super::{Reveal, TextArea};
 use crate::geom::{Bounds, line_px};
-use crate::theme::{Edge, FontRole, Look, Theme};
+use crate::theme::{Edge, Look, Theme};
 
 /// Font metrics for the current size and scale.
 pub(crate) struct Metrics {
@@ -135,7 +135,7 @@ impl TextArea {
     fn ensure_metrics(&mut self, ts: &mut TextSystem, theme: &Theme, look: &Look, scale: f32) {
         let mut look = look.clone();
         if !self.opts.mono {
-            look.font = FontRole::Ui;
+            look.text = rot_theme::TextRole::Body;
         }
         let mut base = theme.text_style(&look);
         base.size *= ZOOM_STEP.powi(i32::from(self.zoom));

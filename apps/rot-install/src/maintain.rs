@@ -7,10 +7,10 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow, bail};
+use rot_core::cli;
 use rot_install::layer;
 use rot_storage::remove::{self, EfiEntry, Removal};
 use rot_storage::textlog::TextLog;
-use rot_core::cli;
 use rot_storage::{
     DiscoverOptions, Executor, Receipt, Snapshot, Step, StepInput, SystemRunner, run_steps,
 };

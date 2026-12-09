@@ -8,8 +8,6 @@
 use std::path::{Path, PathBuf};
 
 use rot_core::config::{Diagnostic, Invalid};
-use rot_theme::Overrides;
-use serde::Deserialize;
 use toml::{Table, Value};
 
 /// `rot-wm`'s documented defaults, the lowest `wm.toml` layer.
@@ -185,14 +183,6 @@ impl Layers {
     }
 }
 
-/// rot-theme's check of `[appearance]`, as `rot` and rot-ui run it.
-pub fn appearance_check(t: &Table) -> Vec<(String, String)> {
-    match Overrides::deserialize(Value::Table(t.clone())) {
-        Ok(_) => vec![],
-        Err(e) => vec![("*".to_string(), e.message().to_string())],
-    }
-}
-
 /// The check a whole file must pass before it replaces the user's file:
 /// rot.toml's schema with rot-theme's `[appearance]` check, or rot-wm's own
 /// validation (semantics and xkb keymaps) of `wm.toml` over its defaults and
@@ -202,7 +192,7 @@ type Check = Box<dyn Fn(&str) -> Result<(), Invalid>>;
 fn validator(env: &Env, target: Target) -> Check {
     match target {
         Target::Rot => Box::new(rot_core::config::rot_toml_validator(Some(
-            &appearance_check,
+            &rot_core::appearance::appearance_check,
         ))),
         Target::Wm => {
             let machine_path = target.machine_path(env);
