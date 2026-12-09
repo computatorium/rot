@@ -84,10 +84,6 @@ pub fn set_timer(enable: bool) -> Result<(), String> {
     capture(cmd, &format!("systemctl {verb} {TIMER}")).map(|_| ())
 }
 
-pub fn open_file(path: &Path) -> Result<(), String> {
-    rot_desktop::launch::open_path(path).map_err(|e| format!("{e:#}"))
-}
-
 pub fn wm_reload(sock: &Path) -> Result<(), String> {
     use rot_desktop::wm;
     match wm::request_at(

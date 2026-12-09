@@ -1,11 +1,12 @@
+use std::collections::HashMap;
 use std::time::Duration;
 
 use anyhow::Result;
 use rot_sys::secret::Secret;
 use rot_ui::{
-    Align, App, Button, ComboBox, Container, DialogId, DialogResult, Event, Id, JobFailed, Label,
+    Align, App, Button, ButtonStyle, ComboBox, Container, DialogId, DialogResult, Event, Id, JobFailed, Label,
     Layout, List, ListRow, LookOverride, MESSAGE_CONFIRM, MenuItem, MenuSpec, Message,
-    MessageDialog, RadioGroup, SearchField, Separator, SidebarStack, Space, SpinBox, StatusBar,
+    KeyCapture, MessageDialog, RadioGroup, SearchField, Separator, SidebarStack, Space, SpinBox, StatusBar,
     Switch, TextInput, Tone, Track, Ui, Waker, WidgetId, Wire,
 };
 
@@ -16,6 +17,7 @@ use crate::backends::{audio, login, mime, outputs, users};
 use crate::config::Config;
 use rot_core::config::{LayerTexts, Loaded};
 use rot_ui::standard::{Component, problem_line};
+use crate::bindings;
 use crate::debounce::{self, Debounce};
 use crate::dialogs;
 use crate::live::{Feed, Op, Update};
@@ -37,6 +39,7 @@ enum Ctl {
     Spin(Id<SpinBox>),
     Switch(Id<Switch>),
     Text(Id<TextInput>),
+    Chord(Id<KeyCapture>),
     Button(Id<Button>),
 
     Do(Id<Button>, Option<Id<Button>>),
@@ -58,6 +61,7 @@ impl Ctl {
             Ctl::Spin(i) => i.id() == w,
             Ctl::Switch(i) => i.id() == w,
             Ctl::Text(i) => i.id() == w,
+            Ctl::Chord(i) => i.id() == w,
             Ctl::Button(i) => i.id() == w,
             Ctl::Do(a, b) => a.id() == w || b.is_some_and(|b| b.id() == w),
             Ctl::Rows { filter, .. } => filter.is_some_and(|f| f.id() == w),
@@ -72,6 +76,7 @@ impl Ctl {
             Ctl::Spin(i) => vec![i.id()],
             Ctl::Switch(i) => vec![i.id()],
             Ctl::Text(i) => vec![i.id()],
+            Ctl::Chord(i) => vec![i.id()],
             Ctl::Button(i) => vec![i.id()],
             Ctl::Do(a, b) => [Some(a.id()), b.map(|b| b.id())]
                 .into_iter()
@@ -90,12 +95,14 @@ struct Shown {
     item: Item,
     ctl: Ctl,
     reset: Option<Id<Button>>,
+    open: Option<Id<Button>>,
 }
 
 impl Shown {
     fn focusable(&self) -> Vec<WidgetId> {
         let mut w = self.ctl.focusable();
         w.extend(self.reset.map(|r| r.id()));
+        w.extend(self.open.map(|r| r.id()));
         w
     }
 }
@@ -110,11 +117,12 @@ type AfterWrite = fn(&Env, Target) -> Result<(), String>;
 
 fn after_write(env: &Env, target: Target) -> Result<(), String> {
     match target {
-        Target::Rot => sys::theme_apply(),
-        Target::Wm => match &env.wm_sock {
+        Target::ROT => sys::theme_apply(),
+        Target::WM => match &env.wm_sock {
             Some(s) => sys::wm_reload(s),
             None => Ok(()),
         },
+        _ => Ok(()),
     }
 }
 
@@ -168,7 +176,6 @@ enum Job {
     News,
     About,
     Timer,
-    Open,
 }
 
 enum Msg {
@@ -186,7 +193,7 @@ enum Msg {
         target: Target,
         label: String,
         result: Result<bool, String>,
-        layers: Option<(Result<Layers, String>, Result<Layers, String>)>,
+        layers: Option<store::Loaded>,
 
         refresh_on_err: bool,
         refresh_on_same: bool,
@@ -204,7 +211,6 @@ enum Msg {
         set: Result<(), String>,
         state: Result<TimerState, String>,
     },
-    Opened(Result<(), String>),
 
     Live(Update),
 
@@ -216,7 +222,7 @@ enum Msg {
 fn job_of(kind: &Kind) -> Option<Job> {
     match kind {
         Kind::Action { action, .. } => match action {
-            Action::EditWmToml => Some(Job::Open),
+            Action::EditBindings => None,
             Action::ReloadUpdates => Some(Job::Updates),
             Action::ShowNews => Some(Job::News),
             Action::CopyAbout => None,
@@ -234,8 +240,8 @@ pub struct Settings {
     data: Data,
     pages: Vec<Page>,
     current: usize,
-    rot: Layers,
-    wm: Layers,
+    layers: HashMap<Target, Layers>,
+    none: Layers,
     stack: Id<SidebarStack>,
     search: Id<SearchField>,
     status: Id<StatusBar>,
@@ -362,8 +368,8 @@ impl Settings {
             data,
             pages,
             current,
-            rot: Layers::default(),
-            wm: Layers::default(),
+            layers: HashMap::new(),
+            none: Layers::default(),
             stack,
             search,
             status,
@@ -412,23 +418,24 @@ impl Settings {
     }
 
     fn reload_layers(&mut self) -> Option<String> {
+        self.take_layers(store::load_all(&self.env))
+    }
+
+    fn take_layers(&mut self, loaded: store::Loaded) -> Option<String> {
         let mut problem = None;
-        match Layers::load(&self.env, Target::Rot) {
-            Ok(l) => self.rot = l,
-            Err(e) => problem = Some(e),
-        }
-        match Layers::load(&self.env, Target::Wm) {
-            Ok(l) => self.wm = l,
-            Err(e) => problem = problem.or(Some(e)),
+        for (t, r) in loaded {
+            match r {
+                Ok(l) => {
+                    self.layers.insert(t, l);
+                }
+                Err(e) => problem = problem.or(Some(e)),
+            }
         }
         problem
     }
 
     fn layers(&self, t: Target) -> &Layers {
-        match t {
-            Target::Rot => &self.rot,
-            Target::Wm => &self.wm,
-        }
+        self.layers.get(&t).unwrap_or(&self.none)
     }
 
     fn active(&self) -> usize {
@@ -701,13 +708,6 @@ impl Settings {
                     Err(e) => self.say(ui, &e, true),
                 }
             }
-            Msg::Opened(r) => {
-                self.jobs.retain(|j| *j != Job::Open);
-                self.rebuild(ui);
-                if let Err(e) = r {
-                    self.say(ui, &e, true);
-                }
-            }
             Msg::Live(u) => self.live(ui, u),
             Msg::KeepTimeout { token } => self.revert_displays(ui, token),
         }
@@ -783,6 +783,7 @@ impl Settings {
     fn shape_of(item: &Item) -> String {
         let kind = match &item.kind {
             Kind::Setting(s) => format!("setting {:?} {:?}", s.target, s.control),
+            Kind::Edit { target, key } => format!("edit {target:?} {key}"),
             Kind::Action { button, .. } => format!("action {button}"),
             Kind::Switch { .. } => "switch".into(),
             Kind::Value(_) => "value".into(),
@@ -913,6 +914,7 @@ impl Settings {
                     item,
                     ctl: Ctl::Static,
                     reset: None,
+                    open: None,
                 };
             }
             let filter_id = filter.then(|| {
@@ -934,6 +936,7 @@ impl Settings {
                     list: Some(list),
                 },
                 reset: None,
+                open: None,
             };
         }
 
@@ -952,6 +955,7 @@ impl Settings {
                 item,
                 ctl: Ctl::Value(value),
                 reset: None,
+                open: None,
             };
         }
         let row = ui.add(
@@ -972,6 +976,13 @@ impl Settings {
                 Layout::default(),
             );
         }
+        let open = item.link.as_ref().map(|l| {
+            ui.add(
+                left,
+                Button::new(format!("Open in {}", l.title)).style(ButtonStyle::Compact),
+                Layout::default(),
+            )
+        });
         let cell = ui.add(row, Container::new(), Layout::row().gap(Space::Sm));
         let grow = Layout::default().grow(1.0);
         let busy = job_of(&item.kind).is_some_and(|j| self.busy(j));
@@ -979,7 +990,7 @@ impl Settings {
         let ctl = match &item.kind {
             Kind::Setting(s) => {
                 let layers = self.layers(s.target);
-                let st = s.control.state(layers.effective(s.key).as_ref());
+                let st = s.control.state(layers.effective(&s.key).as_ref());
                 let ctl = match (&s.control, st) {
                     (
                         Control::Choice {
@@ -1017,8 +1028,8 @@ impl Settings {
                             cell,
                             SpinBox::new(*min, *max, n)
                                 .step(*step)
-                                .decimals(if *integer { 0 } else { 1 })
-                                .suffix(*suffix),
+                                .decimals(if *integer { 0 } else { 2 })
+                                .suffix(suffix.clone()),
                             grow,
                         ),
                     ),
@@ -1028,10 +1039,13 @@ impl Settings {
                     (Control::Text { .. }, State::Text(t)) => {
                         Ctl::Text(ui.add(cell, TextInput::new().with_value(t), grow))
                     }
+                    (Control::Chord, State::Text(t)) => {
+                        Ctl::Chord(ui.add(cell, KeyCapture::new(t), grow))
+                    }
                     _ => Ctl::Static,
                 };
                 let b = ui.add(cell, Button::new("Reset"), Layout::default().shrink(0.0));
-                ui.set_disabled(b, !layers.differs(s.key));
+                ui.set_disabled(b, !layers.differs(&s.key));
                 reset = Some(b);
                 ctl
             }
@@ -1099,9 +1113,15 @@ impl Settings {
                 ui.set_disabled(sw, busy);
                 Ctl::Switch(sw)
             }
+            Kind::Edit { .. } => Ctl::Button(ui.add(cell, Button::new("Edit\u{2026}"), grow)),
             Kind::Value(_) | Kind::Rows { .. } => Ctl::Static,
         };
-        Shown { item, ctl, reset }
+        Shown {
+            item,
+            ctl,
+            reset,
+            open,
+        }
     }
 
     fn update_item(&self, ui: &mut Ui, sh: &mut Shown, item: Item) {
@@ -1161,7 +1181,7 @@ impl Settings {
             return;
         };
         let layers = self.layers(s.target);
-        let st = s.control.state(layers.effective(s.key).as_ref());
+        let st = s.control.state(layers.effective(&s.key).as_ref());
         match (&sh.ctl, st) {
             (Ctl::Combo(id), State::Choice(i)) => {
                 ui.update(*id, |w| w.set_value(i));
@@ -1178,10 +1198,13 @@ impl Settings {
             (Ctl::Text(id), State::Text(t)) => {
                 ui.update(*id, |w| w.set_value(t));
             }
+            (Ctl::Chord(id), State::Text(t)) => {
+                ui.update(*id, |w| w.set_value(t));
+            }
             _ => {}
         }
         if let Some(b) = sh.reset {
-            ui.set_disabled(b, !layers.differs(s.key));
+            ui.set_disabled(b, !layers.differs(&s.key));
         }
     }
 
@@ -1220,11 +1243,11 @@ impl Settings {
         let env = self.env.clone();
         self.spawn(ui, move || {
             let _files = store::FILES.lock();
-            let result = store::write(&env, s.target, s.key, &value);
+            let result = store::write(&env, s.target, &s.key, &value);
             Msg::Written {
                 target: s.target,
                 label,
-                layers: matches!(result, Ok(true)).then(|| store::load_both(&env)),
+                layers: matches!(result, Ok(true)).then(|| store::load_all(&env)),
                 result,
                 refresh_on_err: !keep_input || !text_ctl,
                 refresh_on_same: !keep_input,
@@ -1262,11 +1285,11 @@ impl Settings {
         let env = self.env.clone();
         self.spawn(ui, move || {
             let _files = store::FILES.lock();
-            let result = store::reset(&env, s.target, s.key);
+            let result = store::reset(&env, s.target, &s.key);
             Msg::Written {
                 target: s.target,
                 label,
-                layers: matches!(result, Ok(true)).then(|| store::load_both(&env)),
+                layers: matches!(result, Ok(true)).then(|| store::load_all(&env)),
                 result,
                 refresh_on_err: false,
                 refresh_on_same: true,
@@ -1280,19 +1303,9 @@ impl Settings {
         ui: &mut Ui,
         target: Target,
         label: &str,
-        layers: Option<(Result<Layers, String>, Result<Layers, String>)>,
+        layers: Option<store::Loaded>,
     ) {
-        let mut problem = None;
-        if let Some((rot, wm)) = layers {
-            match rot {
-                Ok(l) => self.rot = l,
-                Err(e) => problem = Some(e),
-            }
-            match wm {
-                Ok(l) => self.wm = l,
-                Err(e) => problem = problem.or(Some(e)),
-            }
-        }
+        let problem = layers.and_then(|l| self.take_layers(l));
         self.refresh_values(ui);
         match problem {
             Some(p) => self.say(ui, &p, true),
@@ -1307,7 +1320,7 @@ impl Settings {
                 &format!("{label} saved, but applying it failed: {e}"),
                 true,
             ),
-            Ok(()) if target == Target::Wm && self.env.wm_sock.is_none() => self.say(
+            Ok(()) if target == Target::WM && self.env.wm_sock.is_none() => self.say(
                 ui,
                 &format!("{label} saved. rot-wm is not running here; it reads the file at start."),
                 false,
@@ -1318,27 +1331,8 @@ impl Settings {
 
     fn action(&mut self, ui: &mut Ui, a: Action) {
         match a {
-            Action::EditWmToml => {
-                let f = Target::Wm.user_path(&self.env);
-                if !f.exists()
-                    && let Err(e) = rot_sys::fsutil::atomic_write(
-                        &f,
-                        b"schema = 1\n# Overrides of /usr/share/rot/wm.toml; list only the keys you change.\n",
-                        0o644,
-                    )
-                {
-                    self.say(ui, &format!("{}: {e:#}", f.display()), true);
-                    return;
-                }
-                self.say(
-                    ui,
-                    &format!(
-                        "Opening {}. If nothing opens, edit the file in your editor.",
-                        f.display()
-                    ),
-                    false,
-                );
-                self.start(ui, Job::Open, move || Msg::Opened(sys::open_file(&f)));
+            Action::EditBindings => {
+                ui.open_dialog(bindings::dialog(self.env.clone()));
             }
             Action::ReloadUpdates => {
                 self.start_updates(ui);
@@ -1675,6 +1669,8 @@ impl Settings {
 
     fn dialog_closed(&mut self, ui: &mut Ui, id: DialogId, mut r: DialogResult) {
         let Some(ask) = ui.take_dialog_tag::<Ask>(id) else {
+            self.reload_layers();
+            self.refresh_values(ui);
             return;
         };
         match ask {
@@ -1861,9 +1857,9 @@ impl Settings {
             let _files = store::FILES.lock();
             let result = displays::save(&env, &current);
             Msg::Written {
-                target: Target::Wm,
+                target: Target::WM,
                 label: "Display layout".into(),
-                layers: matches!(result, Ok(true)).then(|| store::load_both(&env)),
+                layers: matches!(result, Ok(true)).then(|| store::load_all(&env)),
                 result,
                 refresh_on_err: false,
                 refresh_on_same: false,
@@ -1874,6 +1870,40 @@ impl Settings {
 
     fn position(&self, w: WidgetId) -> Option<usize> {
         self.shown().iter().position(|s| s.ctl.is(w))
+    }
+
+    fn open_position(&self, w: WidgetId) -> Option<usize> {
+        self.shown()
+            .iter()
+            .position(|s| s.open.is_some_and(|b| b.id() == w))
+    }
+
+    fn open_in_app(&mut self, ui: &mut Ui, idx: usize) {
+        let Some(link) = self.shown_at(idx).and_then(|s| s.item.link.clone()) else {
+            return;
+        };
+        let argv = [
+            link.app.to_string(),
+            "--preferences".to_string(),
+            link.key.clone(),
+        ];
+        match rot_desktop::launch::launch(&argv, None) {
+            Ok(()) => self.say(ui, &format!("Opening {} preferences.", link.title), false),
+            Err(e) => self.say(ui, &format!("{}: {e:#}", link.app), true),
+        }
+    }
+
+    fn edit_key(&mut self, ui: &mut Ui, target: Target, key: &str) {
+        let Some(schema) = crate::schemas::find(target.component()) else {
+            return;
+        };
+        let spec = rot_ui::prefs::preferences_dialog(
+            schema,
+            &target.user_path(&self.env),
+            &[],
+            Some(key),
+        );
+        ui.open_dialog(spec);
     }
 
     fn reset_position(&self, w: WidgetId) -> Option<usize> {
@@ -2052,6 +2082,13 @@ impl Settings {
                             let key = sh.item.id.clone();
                             self.debounce.touch(&key, State::Text(t));
                         }
+                        Ctl::Chord(id) => {
+                            let t = ui
+                                .get(id)
+                                .map(|k| k.value().to_string())
+                                .unwrap_or_default();
+                            self.commit(ui, idx, State::Text(t), false);
+                        }
                         Ctl::Rows { .. } => self.filter_rows(ui, idx),
                         _ => {}
                     }
@@ -2086,11 +2123,14 @@ impl Settings {
             Event::Clicked(w) => {
                 if let Some(idx) = self.reset_position(w) {
                     self.reset(ui, idx);
+                } else if let Some(idx) = self.open_position(w) {
+                    self.open_in_app(ui, idx);
                 } else if let Some(idx) = self.position(w)
                     && let Some(sh) = self.shown_at(idx)
                 {
                     match (&sh.ctl, sh.item.kind.clone()) {
                         (_, Kind::Action { action, .. }) => self.action(ui, action),
+                        (_, Kind::Edit { target, key }) => self.edit_key(ui, target, &key),
                         (Ctl::Do(a, _), Kind::Do { op, extra, .. }) => {
                             let op = if a.id() == w {
                                 Some(op)

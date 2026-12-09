@@ -1,11 +1,13 @@
 mod app;
 mod backends;
+mod bindings;
 mod config;
 mod debounce;
 mod dialogs;
 mod live;
 mod model;
 mod pages;
+mod schemas;
 mod store;
 mod sys;
 
@@ -20,7 +22,7 @@ System-wide settings: appearance, displays, sound, network, bluetooth, power,
 windows, keyboard, default applications, users, login, updates, about.
 
   PAGE            Open this page: appearance, displays, sound, network, bluetooth,
-                  power, windows, keyboard, default-applications, users, login, updates,
+                  power, windows, keyboard, mouse, default-applications, users, login, updates,
                   about.
   -h, --help      Show this help.
 

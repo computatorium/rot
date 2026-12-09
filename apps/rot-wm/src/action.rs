@@ -1,6 +1,7 @@
 use std::fmt;
 use std::str::FromStr;
 
+use rot_core::chord::{Chord, ChordKey};
 use rot_layout::{ContainerKind, Dir, Layout, LayoutMode, Orient, Side, Snap};
 use xkbcommon::xkb::{self, Keysym};
 
@@ -485,6 +486,69 @@ impl fmt::Display for KeyCombo {
             }
         }
         write!(f, "{}", xkb::keysym_get_name(self.sym))
+    }
+}
+
+const NAMED_KEYS: &[(ChordKey, &str)] = &[
+    (ChordKey::Escape, "Escape"),
+    (ChordKey::Enter, "Return"),
+    (ChordKey::Tab, "Tab"),
+    (ChordKey::Backspace, "BackSpace"),
+    (ChordKey::Delete, "Delete"),
+    (ChordKey::Insert, "Insert"),
+    (ChordKey::Left, "Left"),
+    (ChordKey::Right, "Right"),
+    (ChordKey::Up, "Up"),
+    (ChordKey::Down, "Down"),
+    (ChordKey::Home, "Home"),
+    (ChordKey::End, "End"),
+    (ChordKey::PageUp, "Prior"),
+    (ChordKey::PageDown, "Next"),
+    (ChordKey::Space, "space"),
+    (ChordKey::Menu, "Menu"),
+];
+
+impl KeyCombo {
+    pub fn from_chord(c: &Chord) -> Option<KeyCombo> {
+        let sym = match c.key {
+            ChordKey::F(n) => xkb::keysym_from_name(&format!("F{n}"), xkb::KEYSYM_NO_FLAGS),
+            ChordKey::Char(ch) => Keysym::from_char(ch),
+            k => {
+                let name = NAMED_KEYS.iter().find(|(x, _)| *x == k)?.1;
+                xkb::keysym_from_name(name, xkb::KEYSYM_NO_FLAGS)
+            }
+        };
+        (sym.raw() != 0).then(|| KeyCombo {
+            mods: Mods {
+                logo: c.logo,
+                ctrl: c.ctrl,
+                alt: c.alt,
+                shift: c.shift,
+            },
+            sym: normalize(sym),
+        })
+    }
+
+    pub fn to_chord(&self) -> Option<Chord> {
+        let name = xkb::keysym_get_name(self.sym);
+        let key = NAMED_KEYS
+            .iter()
+            .find(|(_, n)| n.eq_ignore_ascii_case(&name))
+            .map(|(k, _)| *k)
+            .or_else(|| {
+                name.strip_prefix('F')
+                    .and_then(|n| n.parse::<u8>().ok())
+                    .filter(|n| (1..=24).contains(n))
+                    .map(ChordKey::F)
+            })
+            .or_else(|| self.sym.key_char().map(ChordKey::Char))?;
+        Some(Chord {
+            ctrl: self.mods.ctrl,
+            alt: self.mods.alt,
+            shift: self.mods.shift,
+            logo: self.mods.logo,
+            key,
+        })
     }
 }
 

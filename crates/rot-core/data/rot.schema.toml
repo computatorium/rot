@@ -1,0 +1,214 @@
+component = "rot"
+schema = 1
+title = "Rot"
+
+[[group]]
+id = "appearance"
+title = "Appearance"
+
+[[group]]
+id = "desktop"
+title = "Desktop"
+
+[[group]]
+id = "backup"
+title = "Backup"
+
+[[key]]
+path = "appearance.palette"
+group = "appearance"
+type = "string"
+default = "rot"
+label = "Palette"
+help = "The colour palette or imported scheme every Rot application, the bar and the terminal use."
+
+[[key]]
+path = "appearance.mode"
+group = "appearance"
+type = "choice"
+choices = [["dark", "Dark"], ["light", "Light"], ["auto", "Auto"]]
+default = "auto"
+label = "Mode"
+help = "Auto follows the desktop preference and is dark until one exists."
+
+[[key]]
+path = "appearance.accent"
+group = "appearance"
+type = "string"
+default = "palette"
+label = "Accent"
+help = "The colour that marks keyboard focus: #rrggbb, or palette for the palette's own accent."
+
+[[key]]
+path = "appearance.font"
+group = "appearance"
+type = "font"
+default = "Inter"
+label = "Interface font"
+help = "The font family of every control and label."
+
+[[key]]
+path = "appearance.mono_font"
+group = "appearance"
+type = "font"
+default = "IBM Plex Mono"
+label = "Monospace font"
+help = "The font family of terminals and code."
+
+[[key]]
+path = "appearance.document_font"
+group = "appearance"
+type = "font"
+default = "Inter"
+label = "Document font"
+help = "The font family for reading and writing."
+
+[[key]]
+path = "appearance.size"
+group = "appearance"
+type = "float"
+min = 10.0
+max = 24.0
+unit = "px"
+default = 14.0
+label = "Interface font size"
+help = "The size of body text. The monospace size follows it."
+
+[[key]]
+path = "appearance.density"
+group = "appearance"
+type = "choice"
+choices = [["compact", "Compact"], ["normal", "Normal"], ["comfortable", "Comfortable"]]
+default = "normal"
+label = "Density"
+help = "Spacing and control height."
+
+[[key]]
+path = "appearance.motion"
+group = "appearance"
+type = "bool"
+default = true
+label = "Animation"
+help = "Short transitions in menus and controls. Turn it off to reduce motion."
+
+[[key]]
+path = "appearance.motion_ms"
+group = "appearance"
+type = "int"
+min = 0
+max = 2000
+unit = "ms"
+default = 90
+label = "Transition length"
+help = "How long a control takes to change state."
+
+[[key]]
+path = "appearance.easing"
+group = "appearance"
+type = "choice"
+choices = [["linear", "Linear"], ["ease-out", "Ease out"], ["ease-in-out", "Ease in and out"]]
+default = "ease-out"
+label = "Easing"
+help = "The curve of every transition."
+
+[[key]]
+path = "appearance.sweep_ms"
+group = "appearance"
+type = "int"
+min = 0
+max = 10000
+unit = "ms"
+default = 1600
+label = "Progress sweep"
+help = "How long an indeterminate progress bar takes for one sweep."
+
+[[key]]
+path = "appearance.ligatures"
+group = "appearance"
+type = "bool"
+label = "Font ligatures"
+help = "Join character pairs such as -> in the interface font."
+
+[[key]]
+path = "appearance.icon_theme"
+group = "appearance"
+type = "string"
+label = "Icon theme"
+help = "The name of an installed icon theme such as Adwaita."
+
+[[key]]
+path = "desktop.session"
+group = "desktop"
+type = "string"
+label = "Session"
+help = "The session started after sign-in when the greeter does not ask."
+
+[[key]]
+path = "desktop.terminal"
+group = "desktop"
+type = "string"
+label = "Terminal"
+help = "A desktop file id such as foot.desktop, or a command such as foot, that opens terminal programs."
+
+[[key]]
+path = "backup.repository"
+group = "backup"
+type = "string"
+label = "Repository"
+help = "A path or restic repository URL that backups go to."
+
+[[key]]
+path = "backup.password_file"
+group = "backup"
+type = "string"
+default = "~/.config/rot/backup-password"
+label = "Password file"
+help = "The file that holds the repository password. Absolute, or starting with ~/."
+
+[[key]]
+path = "backup.paths"
+group = "backup"
+type = "list"
+item = { type = "string" }
+default = ["~"]
+label = "Back up"
+help = "The paths to back up. Absolute, or starting with ~/."
+
+[[key]]
+path = "backup.exclude"
+group = "backup"
+type = "list"
+item = { type = "string" }
+default = ["~/.cache", "~/.local/share/Trash", "~/.local/share/Steam", "~/.var/app/*/cache"]
+label = "Leave out"
+help = "Patterns that backups skip."
+
+[[key]]
+path = "backup.keep_daily"
+group = "backup"
+type = "int"
+min = 0
+max = 3650
+default = 7
+label = "Keep daily"
+help = "How many daily snapshots to keep."
+
+[[key]]
+path = "backup.keep_weekly"
+group = "backup"
+type = "int"
+min = 0
+max = 520
+default = 4
+label = "Keep weekly"
+help = "How many weekly snapshots to keep."
+
+[[key]]
+path = "backup.keep_monthly"
+group = "backup"
+type = "int"
+min = 0
+max = 120
+default = 12
+label = "Keep monthly"
+help = "How many monthly snapshots to keep."

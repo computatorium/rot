@@ -8,7 +8,10 @@ use toml::{Table, Value};
 use crate::chord::Chord;
 use crate::config::{Diagnostic, Invalid};
 
-const COMPILED: &[(&str, &str)] = &[("standard", include_str!("../data/standard.schema.toml"))];
+const COMPILED: &[(&str, &str)] = &[
+    ("standard", include_str!("../data/standard.schema.toml")),
+    ("rot", include_str!("../data/rot.schema.toml")),
+];
 
 const MAX_INCLUDE_DEPTH: usize = 4;
 
@@ -1032,6 +1035,16 @@ pub fn builtin(name: &str) -> Option<Schema> {
 
 pub fn registry() -> Vec<Schema> {
     load_registry().0
+}
+
+pub fn shared() -> &'static [Schema] {
+    static ALL: std::sync::OnceLock<Vec<Schema>> = std::sync::OnceLock::new();
+    ALL.get_or_init(registry)
+}
+
+pub fn rot() -> Option<&'static Schema> {
+    static ROT: std::sync::OnceLock<Option<Schema>> = std::sync::OnceLock::new();
+    ROT.get_or_init(|| builtin("rot")).as_ref()
 }
 
 pub fn find(component: &str) -> Option<Schema> {

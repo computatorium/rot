@@ -3,6 +3,7 @@ use toml::Value;
 
 use super::Data;
 use crate::model::{Choice, Control, Group, Item, Kind, Page, Setting};
+use crate::schemas;
 use crate::store::{Env, Layers, Target};
 
 pub const ID: &str = "appearance";
@@ -17,12 +18,16 @@ const ACCENTS: [(&str, &str); 7] = [
     ("#8e6bd1", "Violet"),
 ];
 
-fn setting(key: &'static str, control: Control) -> Kind {
+fn setting(key: &str, control: Control) -> Kind {
     Kind::Setting(Setting {
-        target: Target::Rot,
-        key,
+        target: Target::ROT,
+        key: key.to_string(),
         control,
     })
+}
+
+fn rot_item(path: &str) -> Item {
+    schemas::item_of("rot", path)
 }
 
 pub fn palette_choices(env: &Env) -> Vec<Choice> {
@@ -48,17 +53,6 @@ pub fn palette_choices(env: &Env) -> Vec<Choice> {
     out
 }
 
-pub fn parse_font(s: &str) -> Result<Value, String> {
-    let t = s.trim();
-    if t.is_empty() {
-        return Err("a font family name is needed".into());
-    }
-    if t.chars().count() > 100 || t.chars().any(char::is_control) {
-        return Err("that is not a font family name".into());
-    }
-    Ok(Value::String(t.to_string()))
-}
-
 pub fn parse_accent(s: &str) -> Result<Value, String> {
     match s.trim().parse::<AccentSetting>() {
         Ok(AccentSetting::Palette) => Ok("palette".into()),
@@ -72,7 +66,7 @@ pub fn parse_accent(s: &str) -> Result<Value, String> {
 
 pub fn page(env: &Env, data: &Data) -> Page {
     let mut palettes = data.palettes.clone();
-    if let Ok(l) = Layers::load(env, Target::Rot)
+    if let Ok(l) = Layers::load(env, Target::ROT)
         && let Some(cur) = l
             .effective("appearance.palette")
             .and_then(|v| v.as_str().map(String::from))
@@ -104,23 +98,8 @@ pub fn page(env: &Env, data: &Data) -> Page {
                     )
                     .describe("Colour scheme for every Rot application, bar and terminal.")
                     .keywords(["theme", "colour", "color", "scheme", "base16", "base24"]),
-                    Item::new(
-                        "appearance.mode",
-                        "Mode",
-                        setting(
-                            "appearance.mode",
-                            Control::Choice {
-                                options: vec![
-                                    Choice::new("dark", "Dark"),
-                                    Choice::new("light", "Light"),
-                                    Choice::new("auto", "Auto"),
-                                ],
-                                radio: true,
-                            },
-                        ),
-                    )
-                    .describe("Auto follows the desktop preference (dark until one exists).")
-                    .keywords(["dark mode", "light mode", "night", "theme"]),
+                    rot_item("appearance.mode")
+                        .keywords(["dark mode", "light mode", "night", "theme"]),
                     Item::new(
                         "appearance.accent",
                         "Accent",
@@ -150,95 +129,27 @@ pub fn page(env: &Env, data: &Data) -> Page {
             ),
             Group::new(
                 "Text",
-                vec![
-                    Item::new(
-                        "appearance.font",
-                        "Interface font",
-                        setting("appearance.font", Control::Text { parse: parse_font }),
-                    )
-                    .describe("Font family name. Press Enter to apply.")
-                    .keywords(["typeface", "text", "family"]),
-                    Item::new(
-                        "appearance.size",
-                        "Interface font size",
-                        setting(
-                            "appearance.size",
-                            Control::Number {
-                                min: 10.0,
-                                max: 24.0,
-                                step: 1.0,
-                                integer: false,
-                                suffix: " px",
-                            },
-                        ),
-                    )
-                    .describe("The monospace size follows it.")
-                    .keywords([
-                        "text size",
-                        "scale",
-                        "zoom",
-                        "dpi",
-                        "bigger",
-                        "smaller",
-                    ]),
-                    Item::new(
-                        "appearance.mono_font",
-                        "Monospace font",
-                        setting("appearance.mono_font", Control::Text { parse: parse_font }),
-                    )
-                    .describe("Terminals and code. Press Enter to apply.")
-                    .keywords(["terminal", "code", "typeface", "fixed width"]),
-                    Item::new(
-                        "appearance.document_font",
-                        "Document font",
-                        setting(
-                            "appearance.document_font",
-                            Control::Text { parse: parse_font },
-                        ),
-                    )
-                    .describe("Reading and writing. Press Enter to apply.")
-                    .keywords(["serif", "reading", "typeface", "text"]),
-                ],
+                [
+                    "appearance.font",
+                    "appearance.size",
+                    "appearance.mono_font",
+                    "appearance.document_font",
+                    "appearance.ligatures",
+                ]
+                .map(rot_item)
+                .into(),
             ),
             Group::new(
                 "Spacing and motion",
-                vec![
-                    Item::new(
-                        "appearance.density",
-                        "Density",
-                        setting(
-                            "appearance.density",
-                            Control::Choice {
-                                options: vec![
-                                    Choice::new("compact", "Compact"),
-                                    Choice::new("normal", "Normal"),
-                                    Choice::new("comfortable", "Comfortable"),
-                                ],
-                                radio: true,
-                            },
-                        ),
-                    )
-                    .describe("Spacing and control height.")
-                    .keywords([
-                        "spacing",
-                        "padding",
-                        "compact",
-                        "comfortable",
-                        "touch",
-                    ]),
-                    Item::new(
-                        "appearance.motion",
-                        "Animation",
-                        setting("appearance.motion", Control::Switch),
-                    )
-                    .describe("Short transitions in menus and controls.")
-                    .keywords([
-                        "motion",
-                        "reduce motion",
-                        "transitions",
-                        "accessibility",
-                    ]),
-                ],
+                [
+                    "appearance.density",
+                    "appearance.motion",
+                    "appearance.motion_ms",
+                    "appearance.easing",
+                    "appearance.icon_theme",
+                ]
+                .map(rot_item)
+                .into(),
             ),
         ],
     }

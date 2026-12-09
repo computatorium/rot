@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use rot_core::config::{Diagnostic, Invalid};
+use rot_core::schema::Schema;
 use toml::{Table, Value};
 
 #[derive(Clone, Debug)]
@@ -34,47 +35,39 @@ impl Env {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Target {
-    Rot,
-
-    Wm,
-}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Target(&'static str);
 
 impl Target {
-    pub fn file_name(self) -> &'static str {
-        match self {
-            Target::Rot => "rot.toml",
-            Target::Wm => "wm.toml",
-        }
+    pub const ROT: Target = Target("rot");
+    pub const WM: Target = Target("wm");
+
+    pub fn of(schema: &'static Schema) -> Target {
+        Target(schema.component())
     }
+
+    pub fn component(self) -> &'static str {
+        self.0
+    }
+
     pub fn user_path(self, env: &Env) -> PathBuf {
-        env.config_home.join("rot").join(self.file_name())
+        env.config_home.join("rot").join(format!("{}.toml", self.0))
     }
+
     pub fn machine_path(self, env: &Env) -> PathBuf {
-        env.etc.join(self.file_name())
+        env.etc.join(format!("{}.toml", self.0))
     }
 }
 
-fn appearance_defaults() -> Table {
-    let t = rot_theme::Typography::default();
-    let mut a = Table::new();
-    a.insert("palette".into(), "rot".into());
-    a.insert("mode".into(), "auto".into());
-    a.insert("accent".into(), "palette".into());
-    a.insert("font".into(), t.ui_family.into());
-    a.insert("mono_font".into(), t.mono_family.into());
-    a.insert("document_font".into(), t.document_family.into());
-    a.insert("size".into(), Value::Float(f64::from(t.ui_size_px)));
-    a.insert("density".into(), "normal".into());
-    let m = rot_theme::Motion::default();
-    a.insert("motion".into(), true.into());
-    a.insert("motion_ms".into(), i64::from(m.duration_ms).into());
-    a.insert("easing".into(), "ease-out".into());
-    a.insert("sweep_ms".into(), i64::from(m.sweep_ms).into());
-    let mut top = Table::new();
-    top.insert("appearance".into(), Value::Table(a));
-    top
+pub fn targets() -> Vec<Target> {
+    let mut v = vec![Target::ROT, Target::WM];
+    for s in crate::schemas::all() {
+        let t = Target::of(s);
+        if !v.contains(&t) {
+            v.push(t);
+        }
+    }
+    v
 }
 
 fn lookup<'a>(t: &'a Table, key: &str) -> Option<&'a Value> {
@@ -112,12 +105,9 @@ pub struct Layers {
 
 impl Layers {
     pub fn load(env: &Env, target: Target) -> Result<Layers, String> {
-        let defaults = match target {
-            Target::Rot => appearance_defaults(),
-            Target::Wm => {
-                let text = rot_wm::defaults_text().map_err(|e| format!("{e:#}"))?;
-                toml::from_str(&text).map_err(|e| format!("wm.toml defaults: {e}"))?
-            }
+        let defaults = match crate::schemas::find(target.component()) {
+            Some(s) => s.defaults(),
+            None => Table::new(),
         };
         Ok(Layers {
             defaults,
@@ -164,10 +154,10 @@ type Check = Box<dyn Fn(&str) -> Result<(), Invalid>>;
 
 fn validator(env: &Env, target: Target) -> Check {
     match target {
-        Target::Rot => Box::new(rot_core::config::rot_toml_validator(Some(
+        Target::ROT => Box::new(rot_core::config::rot_toml_validator(Some(
             &rot_core::appearance::appearance_check,
         ))),
-        Target::Wm => {
+        Target::WM => {
             let machine_path = target.machine_path(env);
             Box::new(move |text| {
                 let machine = rot_sys::fsutil::read_opt(&machine_path)
@@ -178,6 +168,10 @@ fn validator(env: &Env, target: Target) -> Check {
                     .map_err(|errs| Invalid(errs.into_iter().map(diagnostic).collect()))
             })
         }
+        other => match crate::schemas::find(other.component()) {
+            Some(s) => Box::new(rot_core::config::schema_validator(s, &[])),
+            None => Box::new(rot_core::config::parses_as_toml),
+        },
     }
 }
 
@@ -195,11 +189,13 @@ fn invalid(message: String) -> Invalid {
 
 pub static FILES: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-pub fn load_both(env: &Env) -> (Result<Layers, String>, Result<Layers, String>) {
-    (
-        Layers::load(env, Target::Rot),
-        Layers::load(env, Target::Wm),
-    )
+pub type Loaded = Vec<(Target, Result<Layers, String>)>;
+
+pub fn load_all(env: &Env) -> Loaded {
+    targets()
+        .into_iter()
+        .map(|t| (t, Layers::load(env, t)))
+        .collect()
 }
 
 pub fn write(env: &Env, target: Target, key: &str, value: &Value) -> Result<bool, String> {

@@ -5,6 +5,7 @@ pub mod defaults;
 pub mod displays;
 pub mod keyboard;
 pub mod login;
+pub mod mouse;
 pub mod network;
 pub mod power;
 pub mod sound;
@@ -46,7 +47,7 @@ pub struct Data {
 }
 
 pub fn build_all(env: &Env, data: &Data) -> Vec<Page> {
-    vec![
+    let mut pages = vec![
         appearance::page(env, data),
         displays::page(&data.displays, data.displays_busy),
         sound::page(&data.audio),
@@ -54,11 +55,15 @@ pub fn build_all(env: &Env, data: &Data) -> Vec<Page> {
         bluetooth::page(&data.bt),
         power::page(&data.profiles, &data.battery),
         windows::page(),
-        keyboard::page(env),
+        keyboard::page(),
+        mouse::page(),
         defaults::page(&data.mime),
         users::page(&data.users, data.accounts),
         login::page(&data.login),
         updates::page(data),
         about::page(data),
-    ]
+    ];
+    let covered = crate::schemas::covered(&pages);
+    pages.extend(crate::schemas::pages(&covered));
+    pages
 }

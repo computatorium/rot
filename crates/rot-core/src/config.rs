@@ -153,6 +153,9 @@ pub fn from_layers(
         return Err(Invalid(diags));
     }
     merged.insert("schema".into(), Value::Integer(SCHEMA));
+    let schema_problems = crate::schema::rot()
+        .map(|s| s.check_layer(&merged).1)
+        .unwrap_or_default();
     let cfg: Config = Config::deserialize(merged).map_err(|e| {
         Invalid(vec![Diagnostic {
             file: None,
@@ -160,7 +163,7 @@ pub fn from_layers(
             message: e.message().to_string(),
         }])
     })?;
-    let mut diags: Vec<Diagnostic> = cfg
+    let mut diags: Vec<Diagnostic> = schema_problems.into_iter().chain(cfg
         .backup
         .problems()
         .into_iter()
@@ -168,7 +171,7 @@ pub fn from_layers(
             file: None,
             key: format!("backup.{k}"),
             message: m,
-        })
+        }))
         .collect();
     if let Some(t) = &cfg.desktop.terminal
         && (t.trim().is_empty() || t.contains(['\0', '\n']))
