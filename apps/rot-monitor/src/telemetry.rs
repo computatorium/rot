@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::sync::Arc;
 use std::time::Duration;
 
 use rot_ui::Waker;
@@ -57,7 +58,7 @@ pub struct Telemetry {
     interval: Duration,
     mode: Mode,
 
-    visible: HashSet<u32>,
+    visible: Arc<HashSet<u32>>,
 
     samplers: Option<Samplers>,
     in_flight: bool,
@@ -79,7 +80,7 @@ impl Telemetry {
             pss,
             interval,
             mode: Mode::Off,
-            visible: HashSet::new(),
+            visible: Arc::default(),
             samplers: None,
             in_flight: false,
             reset: false,
@@ -112,7 +113,7 @@ impl Telemetry {
     }
 
     pub fn set_visible(&mut self, pids: Vec<u32>) {
-        self.visible = pids.into_iter().collect();
+        self.visible = Arc::new(pids.into_iter().collect());
     }
 
     pub fn now(&mut self) {
@@ -176,9 +177,9 @@ impl Telemetry {
         let reset = std::mem::take(&mut self.reset);
         let (mode, epoch, my_uid) = (self.mode, self.epoch, rot_sys::user::uid());
         let visible = if self.pss {
-            self.visible.clone()
+            Arc::clone(&self.visible)
         } else {
-            HashSet::new()
+            Arc::default()
         };
         let job = move || {
             let mut s = samplers.take().unwrap_or_else(Samplers::system);

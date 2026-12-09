@@ -15,6 +15,7 @@ Install, remove and update packages (pacman, AUR through paru).
 
   VIEW            Open this view: groups, search, installed, updates.
   --preferences [KEY]  Open the preferences, at KEY.
+  -V, --version   Show the version.
   -h, --help      Show this help.
 
 Keys: Ctrl+1..4 views, Ctrl+F search or filter, F5 refresh, Ctrl+Q quit.
@@ -26,6 +27,10 @@ fn main() {
     let argv = standard::argv(std::env::args_os().skip(1));
     for a in argv.text() {
         match a.as_str() {
+            "-V" | "--version" => {
+                println!("rot-software {}", env!("CARGO_PKG_VERSION"));
+                return;
+            }
             "-h" | "--help" => {
                 println!("{USAGE}");
                 return;
