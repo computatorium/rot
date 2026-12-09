@@ -13,6 +13,9 @@ right = ["volume", "network", "battery"]
 # strftime format; the clock wakes once a minute (once a second only if the
 # format shows seconds).
 format = "%a %d %b  %H:%M"
+# First column of the month calendar that opens when the clock is clicked:
+# "monday", "sunday" or "saturday".
+week_start = "monday"
 
 [battery]
 # Percent at or below which the battery shows in the warning / critical

@@ -48,6 +48,7 @@ mod paint;
 mod popup;
 mod scrollbar;
 mod shortcut;
+mod surfaces;
 pub mod theme;
 mod ui;
 mod waker;
@@ -74,11 +75,13 @@ pub use scrollbar::{Part as ScrollPart, Thumb as ScrollThumb};
 pub use shortcut::{Chord, Scope, ShortcutError, Shortcuts};
 /// Layer-shell layers.
 pub use smithay_client_toolkit::shell::wlr_layer::Layer;
+pub use surfaces::{OutputEvent, OutputId, OutputInfo, SurfaceId};
 pub use theme::{Edge, FontRole, Look, LookOverride, Metrics, Theme};
 pub use ui::{AccessNode, Ui};
 pub use waker::{Message, Waker};
 pub use wayland::{
-    Anchor, App, Extent, KeyboardMode, LayerSpec, SurfaceKind, WindowSpec, check_display, run,
+    Anchor, App, Extent, Host, KeyboardMode, LayerSpec, MultiApp, SurfaceKind, WindowSpec,
+    check_display, run, run_multi,
 };
 pub use widget::{
     Access, BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT, Container, CursorShape, Cx, Event, Id,

@@ -2,26 +2,43 @@
 //! ext-workspace-v1 (tags per output) and wlr-foreign-toplevel-management
 //! (window titles and the activated state).
 //!
+//! rot-ui owns the shell's Wayland connection and its surfaces and has no
+//! place for protocols it does not know. These two run on a second
+//! connection in their own thread, which publishes a [`Protos`] snapshot
+//! (keyed by output name) to the UI thread through rot-ui's `Waker` and
+//! takes [`Cmd`]s (activate a tag) back.
+//!
 //! ROT-GAP(shell-ext-toplevel-list): window titles come from wlr-foreign-
 //! toplevel-management only. ext-foreign-toplevel-list-v1 carries no
 //! activated state and its handles cannot be matched to wlr handles, so it
 //! adds nothing for a focused-title module.
 
-use smithay_client_toolkit::dispatch2::Dispatch2;
-use smithay_client_toolkit::reexports::client::protocol::wl_output::WlOutput;
-use smithay_client_toolkit::reexports::client::{Connection, QueueHandle, WEnum};
-use smithay_client_toolkit::reexports::protocols::ext::workspace::v1::client::{
+use std::collections::HashMap;
+
+use anyhow::{Context, Result};
+use rot_ui::Waker;
+use sctk::dispatch2::Dispatch2;
+use sctk::output::{OutputHandler, OutputState};
+use sctk::reexports::calloop::EventLoop;
+use sctk::reexports::calloop::channel::{self, Channel, Sender};
+use sctk::reexports::calloop_wayland_source::WaylandSource;
+use sctk::reexports::client::globals::registry_queue_init;
+use sctk::reexports::client::protocol::wl_output::WlOutput;
+use sctk::reexports::client::{Connection, QueueHandle, WEnum};
+use sctk::reexports::protocols::ext::workspace::v1::client::{
     ext_workspace_group_handle_v1::{self as group, ExtWorkspaceGroupHandleV1},
     ext_workspace_handle_v1::{self as workspace, ExtWorkspaceHandleV1},
     ext_workspace_manager_v1::{self as manager, ExtWorkspaceManagerV1},
 };
-use smithay_client_toolkit::reexports::protocols_wlr::foreign_toplevel::v1::client::{
+use sctk::reexports::protocols_wlr::foreign_toplevel::v1::client::{
     zwlr_foreign_toplevel_handle_v1::{self as top, ZwlrForeignToplevelHandleV1},
     zwlr_foreign_toplevel_manager_v1::{self as top_mgr, ZwlrForeignToplevelManagerV1},
 };
+use sctk::registry::{ProvidesRegistryState, RegistryState};
+use smithay_client_toolkit as sctk;
 
+use crate::Msg;
 use crate::modules::Ws;
-use crate::wl::State;
 
 pub struct WsMgrData;
 pub struct WsGroupData;
@@ -50,7 +67,7 @@ pub struct Top {
 }
 
 #[derive(Default)]
-pub struct Protos {
+pub struct Live {
     pub ws_mgr: Option<ExtWorkspaceManagerV1>,
     pub groups: Vec<Group>,
     pub workspaces: Vec<WsEntry>,
@@ -64,7 +81,7 @@ const ACTIVE: u32 = 1;
 const URGENT: u32 = 2;
 const HIDDEN: u32 = 4;
 
-impl Protos {
+impl Live {
     /// The workspaces of `output`'s group in tag order, with their handles.
     pub fn output_workspaces(&self, output: &WlOutput) -> (Vec<ExtWorkspaceHandleV1>, Vec<Ws>) {
         let Some(g) = self.groups.iter().find(|g| g.outputs.contains(output)) else {
@@ -279,4 +296,189 @@ impl Dispatch2<ZwlrForeignToplevelHandleV1, State> for TopData {
             _ => {}
         }
     }
+}
+
+// ── snapshot for the UI thread ──────────────────────────────────────────
+
+/// What one output's bar shows from these protocols.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OutputView {
+    pub tags: Vec<Ws>,
+    pub title: Option<String>,
+}
+
+/// The tags and the focused title of every output, by output key.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Protos {
+    pub outputs: HashMap<String, OutputView>,
+}
+
+impl Protos {
+    pub fn tags(&self, output: &str) -> &[Ws] {
+        self.outputs.get(output).map_or(&[], |o| o.tags.as_slice())
+    }
+
+    pub fn title(&self, output: &str) -> Option<String> {
+        self.outputs.get(output)?.title.clone()
+    }
+}
+
+/// What the UI thread asks of the protocol thread.
+pub enum Cmd {
+    /// Switch `output` to its `index`th tag.
+    Activate { output: String, index: usize },
+}
+
+pub struct State {
+    registry: RegistryState,
+    output_state: OutputState,
+    protos: Live,
+    tx: Waker,
+    exit: bool,
+}
+
+impl State {
+    fn key_of(&self, o: &WlOutput) -> Option<String> {
+        let i = self.output_state.info(o)?;
+        i.name.or(i.description)
+    }
+
+    fn snapshot(&self) -> Protos {
+        let mut outputs = HashMap::new();
+        for o in self.output_state.outputs() {
+            let Some(key) = self.key_of(&o) else { continue };
+            outputs.insert(
+                key,
+                OutputView {
+                    tags: self.protos.output_workspaces(&o).1,
+                    title: self.protos.focused_title(&o),
+                },
+            );
+        }
+        Protos { outputs }
+    }
+
+    fn publish(&mut self) {
+        if std::mem::take(&mut self.protos.dirty)
+            && !self.tx.send(Msg::Protos(Box::new(self.snapshot())))
+        {
+            self.exit = true;
+        }
+    }
+
+    fn command(&mut self, c: Cmd) {
+        let Cmd::Activate { output, index } = c;
+        let found = self
+            .output_state
+            .outputs()
+            .find(|o| self.key_of(o).as_deref() == Some(output.as_str()));
+        if let Some(o) = found
+            && let Some(h) = self.protos.output_workspaces(&o).0.get(index)
+        {
+            self.protos.activate_workspace(h);
+        }
+    }
+}
+
+impl OutputHandler for State {
+    fn output_state(&mut self) -> &mut OutputState {
+        &mut self.output_state
+    }
+    fn new_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlOutput) {
+        self.protos.dirty = true;
+    }
+    fn update_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlOutput) {
+        self.protos.dirty = true;
+    }
+    fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlOutput) {
+        self.protos.dirty = true;
+    }
+}
+
+impl ProvidesRegistryState for State {
+    fn registry(&mut self) -> &mut RegistryState {
+        &mut self.registry
+    }
+    sctk::registry_handlers![OutputState];
+}
+
+sctk::delegate_registry!(State);
+sctk::delegate_dispatch2!(State);
+
+/// Start the protocol thread. `None` when neither module is wanted.
+pub fn spawn(waker: Waker, want_tags: bool, want_title: bool) -> Option<Sender<Cmd>> {
+    if !want_tags && !want_title {
+        return None;
+    }
+    let (tx, rx) = channel::channel::<Cmd>();
+    let spawned = std::thread::Builder::new()
+        .name("rot-shell-protocols".into())
+        .spawn(move || {
+            if let Err(e) = client(waker, rx, want_tags, want_title) {
+                eprintln!("rot-shell: tags and titles unavailable: {e:#}");
+            }
+        });
+    match spawned {
+        Ok(_) => Some(tx),
+        Err(e) => {
+            eprintln!("rot-shell: cannot start the protocol thread: {e}");
+            None
+        }
+    }
+}
+
+fn client(waker: Waker, rx: Channel<Cmd>, want_tags: bool, want_title: bool) -> Result<()> {
+    let conn = Connection::connect_to_env().context("cannot connect to the compositor")?;
+    let (globals, mut queue) =
+        registry_queue_init::<State>(&conn).context("reading the Wayland registry")?;
+    let qh = queue.handle();
+    let mut event_loop: EventLoop<'static, State> =
+        EventLoop::try_new().context("creating the event loop")?;
+    let protos = Live {
+        ws_mgr: want_tags
+            .then(|| globals.bind(&qh, 1..=1, WsMgrData).ok())
+            .flatten(),
+        top_mgr: want_title
+            .then(|| globals.bind(&qh, 1..=3, TopMgrData).ok())
+            .flatten(),
+        ..Live::default()
+    };
+    if want_tags && protos.ws_mgr.is_none() {
+        eprintln!("rot-shell: tags module hidden: the compositor has no ext-workspace-v1");
+    }
+    if want_title && protos.top_mgr.is_none() {
+        eprintln!(
+            "rot-shell: title module hidden: the compositor has no wlr-foreign-toplevel-management"
+        );
+    }
+    if protos.ws_mgr.is_none() && protos.top_mgr.is_none() {
+        return Ok(());
+    }
+    let mut st = State {
+        registry: RegistryState::new(&globals),
+        output_state: OutputState::new(&globals, &qh),
+        protos,
+        tx: waker,
+        exit: false,
+    };
+    event_loop
+        .handle()
+        .insert_source(rx, |ev, _, st: &mut State| {
+            if let channel::Event::Msg(c) = ev {
+                st.command(c);
+            }
+        })
+        .map_err(|e| anyhow::anyhow!("command channel: {e}"))?;
+    queue.roundtrip(&mut st).context("Wayland roundtrip")?;
+    st.protos.dirty = true;
+    st.publish();
+    WaylandSource::new(conn.clone(), queue)
+        .insert(event_loop.handle())
+        .map_err(|e| anyhow::anyhow!("adding the Wayland source: {e}"))?;
+    while !st.exit {
+        event_loop.dispatch(None, &mut st).context("event loop")?;
+        st.publish();
+        conn.flush().context("flushing to the compositor")?;
+    }
+    Ok(())
 }

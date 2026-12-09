@@ -108,12 +108,7 @@ impl Model {
 
     // ── bar ─────────────────────────────────────────────────────────────
 
-    fn module_segs(
-        &self,
-        m: Module,
-        protos: &Protos,
-        output: Option<&crate::wl::Output>,
-    ) -> Vec<Seg> {
+    fn module_segs(&self, m: Module, protos: &Protos, output: Option<&str>) -> Vec<Seg> {
         let plain = |target, text: String, tone| {
             vec![Seg {
                 target,
@@ -124,10 +119,10 @@ impl Model {
         };
         match m {
             Module::Tags => output
-                .map(|o| modules::tag_segs(&protos.output_workspaces(o).1))
+                .map(|o| modules::tag_segs(protos.tags(o)))
                 .unwrap_or_default(),
             Module::Title => output
-                .and_then(|o| protos.focused_title(o))
+                .and_then(|o| protos.title(o))
                 .filter(|t| !t.is_empty())
                 .map(|t| {
                     vec![Seg {
@@ -181,12 +176,7 @@ impl Model {
         }
     }
 
-    fn region(
-        &self,
-        list: &[Module],
-        protos: &Protos,
-        output: Option<&crate::wl::Output>,
-    ) -> Vec<Seg> {
+    fn region(&self, list: &[Module], protos: &Protos, output: Option<&str>) -> Vec<Seg> {
         list.iter()
             .flat_map(|m| self.module_segs(*m, protos, output))
             .collect()
@@ -199,8 +189,9 @@ impl Model {
         logical: (u32, u32),
         scale: f32,
         protos: &Protos,
-        output: Option<&crate::wl::Output>,
+        output: Option<&str>,
     ) -> Vec<Hit> {
+        let base = p.clip();
         let left = self.region(&self.cfg.bar.left, protos, output);
         let center = self.region(&self.cfg.bar.center, protos, output);
         let right = self.region(&self.cfg.bar.right, protos, output);
@@ -227,9 +218,9 @@ impl Model {
             let lay = ts.borrow_mut().layout(&c.text, &style, None, scale);
             let y = ((content_h - lay.height() * scale) / 2.0).round();
             let x = (c.x + pad) * scale;
-            p.set_clip(PxRect::new(r.x0, 0, r.x1, ph));
+            p.set_clip(PxRect::new(r.x0, 0, r.x1, ph).intersect(&base));
             p.text(&mut ts.borrow_mut(), &lay, x, y, fg);
-            p.set_clip(PxRect::new(0, 0, pw, ph));
+            p.set_clip(base);
             let act = match c.target {
                 Target::Tag(i) => Act::Tag(i),
                 Target::Title => Act::Title,
@@ -243,6 +234,7 @@ impl Model {
                 act,
             });
         }
+        p.set_clip(base);
         hits
     }
 
@@ -331,8 +323,7 @@ impl Model {
         let line_w = line_px(1.0, scale);
         let mut hits = Vec::new();
         let mut bodies = Vec::new();
-        let (pw, ph) = (p.width() as i32, p.height() as i32);
-        p.set_clip(PxRect::new(0, 0, pw, ph));
+        let base = p.clip();
 
         for card in &cards {
             let r = snap(card.b, scale);
@@ -366,7 +357,7 @@ impl Model {
             };
             let x = card.b.x0 + 1.0 + m.md;
             let mut y = card.b.y0 + 1.0 + m.sm;
-            p.set_clip(r.inset(line_w));
+            p.set_clip(r.inset(line_w).intersect(&base));
             // Summary (or the application name when it is empty), elided.
             let title = if n.summary.is_empty() {
                 &n.app
@@ -402,9 +393,9 @@ impl Model {
                     .map(|l| l.y + l.height)
                     .unwrap_or(0.0);
                 let clip = snap(Bounds::new(x, y, x + inner_w, y + h), scale);
-                p.set_clip(clip.intersect(&r.inset(line_w)));
+                p.set_clip(clip.intersect(&r.inset(line_w)).intersect(&base));
                 p.text(text, &lay, x * scale, (y * scale).round(), fg);
-                p.set_clip(r.inset(line_w));
+                p.set_clip(r.inset(line_w).intersect(&base));
                 y += h;
             }
             if n.buttons().next().is_some() {
@@ -441,7 +432,7 @@ impl Model {
                     bx += w + m.xs;
                 }
             }
-            p.set_clip(PxRect::new(0, 0, pw, ph));
+            p.set_clip(base);
             bodies.push(Hit {
                 b: card.b,
                 act: Act::Body(n.id),

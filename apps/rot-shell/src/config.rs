@@ -55,12 +55,25 @@ impl Default for Bar {
 #[serde(deny_unknown_fields, default)]
 pub struct Clock {
     pub format: String,
+    /// First column of the calendar popup (a click on the clock).
+    pub week_start: WeekStart,
+}
+
+/// First day of the week in the calendar.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WeekStart {
+    #[default]
+    Monday,
+    Sunday,
+    Saturday,
 }
 
 impl Default for Clock {
     fn default() -> Self {
         Clock {
             format: "%a %d %b  %H:%M".into(),
+            week_start: WeekStart::Monday,
         }
     }
 }
