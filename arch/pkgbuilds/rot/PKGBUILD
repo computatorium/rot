@@ -4,10 +4,11 @@
 #   rot-cli       the `rot` command (no GUI dependencies)
 #   rot-data      package catalog, palettes and theme templates
 #   rot-branding  logos and artwork
+#   rot-install   the installer (live medium; Apple Silicon first boot)
 # Local builds: ci/build-packages.sh (uses `git archive`, same PKGBUILD).
 
 pkgbase=rot
-pkgname=(rot-cli rot-data rot-branding rot-defaults)
+pkgname=(rot-cli rot-data rot-branding rot-defaults rot-install)
 pkgver=0.1.0
 pkgrel=1
 pkgdesc='Rot, an Arch Linux derivative'
@@ -28,7 +29,7 @@ prepare() {
 build() {
   cd "$pkgbase-$pkgver"
   export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
-  cargo build --frozen --release -p rot
+  cargo build --frozen --release -p rot -p rot-install-app
   mkdir -p completions
   for sh in bash zsh fish; do
     target/release/rot completions "$sh" > "completions/rot.$sh"
@@ -39,7 +40,7 @@ build() {
 check() {
   cd "$pkgbase-$pkgver"
   export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
-  cargo test --frozen --release -p rot-core -p rot-theme
+  cargo test --frozen --release -p rot-core -p rot-theme -p rot-install
   ROT_DATA_DIR="$PWD/target/checkdata" target/release/rot catalog check arch/catalog.toml
 }
 
@@ -88,4 +89,17 @@ package_rot-defaults() {
   cd "$pkgbase-$pkgver"
   install -d "$pkgdir/usr/share/rot/xdg"
   cp -r --no-preserve=ownership arch/defaults/xdg/. "$pkgdir/usr/share/rot/xdg/"
+}
+
+package_rot-install() {
+  pkgdesc='Rot installer (terminal UI, unattended and first-boot modes)'
+  # Storage: sfdisk/wipefs/lsblk/blkid (util-linux), mkfs.* and fsck tools,
+  # cryptsetup; system: pacstrap/arch-chroot; boot: bootctl/udevadm
+  # (systemd), efibootmgr for shared EFI system partitions.
+  depends=(gcc-libs glibc arch-install-scripts rot-data rot-cli dosfstools e2fsprogs
+           btrfs-progs xfsprogs cryptsetup util-linux efibootmgr systemd)
+  optdepends=('ntfs-3g: shrink a Windows partition to install next to it')
+  cd "$pkgbase-$pkgver"
+  install -Dm755 target/release/rot-install -t "$pkgdir/usr/bin"
+  install -Dm644 arch/install.example.toml -t "$pkgdir/usr/share/doc/rot-install"
 }

@@ -1,0 +1,44 @@
+# Unattended Rot installation: rot-install --config install.toml
+#
+# Passwords are never stored here. They are read from ROT_INSTALL_PASSWORD,
+# ROT_INSTALL_ROOT_PASSWORD (only when user.admin = false) and
+# ROT_INSTALL_LUKS_PASSPHRASE (only with encrypt = true), or asked for on the
+# terminal. `rot-install --list-disks` prints every disk's stable id and the
+# ready-made `mode = …` lines; `--dry-run` prints every step without running it.
+
+hostname = "rotbox"
+locale = "en_US.UTF-8"
+# extra_locales = ["de_DE.UTF-8"]
+keymap = "us"
+timezone = "Europe/Berlin"
+# Catalog profile: bare, console, minimal, standard, workstation, gaming, custom.
+profile = "standard"
+# Groups added to or removed from the profile, packages left out.
+add_groups = []
+remove_groups = []
+exclude_packages = []
+# desktop = "sway"     # a catalog desktop id, or "none"; default: the profile's
+multilib = false
+update_check = true
+# Rot repository for pacstrap; default: /opt/rot/repo on the live medium.
+# rot_repo = "file:///opt/rot/repo"
+
+[user]
+name = "ada"
+full_name = "Ada Lovelace"
+admin = true            # wheel + sudo; root is locked
+
+[storage]
+# Erase a whole disk. The id is a WWN, serial, partition-table UUID or
+# "dev:<kernel name>:<bytes>" (QEMU: give the disk a serial, e.g.
+# -drive file=rot.qcow2,if=virtio,serial=rotdisk -> "serial:rotdisk").
+mode = { kind = "erase", disk = "serial:rotdisk" }
+# Other modes:
+#   mode = { kind = "alongside", disk = "<id>", target = { kind = "free", start = 123456 } }
+#   mode = { kind = "alongside", disk = "<id>", target = { kind = "shrink", partuuid = "<PARTUUID>" } }
+#   mode = { kind = "manual", root = "<PARTUUID>" }   # with esp = { kind = "reuse", partuuid = "<PARTUUID>" }
+#   mode = { kind = "apple-free" }
+filesystem = "btrfs"    # btrfs (subvolumes + snapshots), ext4, xfs
+encrypt = false
+swap = { kind = "zram" } # { kind = "none" } or { kind = "file", bytes = 8589934592 }
+# size = 68719476736    # bytes for Rot (alongside, apple-free); default: all of the space

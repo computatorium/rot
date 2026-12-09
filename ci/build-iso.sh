@@ -29,6 +29,9 @@ mkdir -p "$repo"
 cp "$root"/target/pkg/rot/*.pkg.tar.zst "$repo/"
 repo-add -q "$repo/rot.db.tar.gz" "$repo"/*.pkg.tar.zst
 printf '\n[rot]\nSigLevel = Optional TrustAll\nServer = file://%s\n' "$repo" >> "$profile/pacman.conf"
+# The same repository on the live medium, for rot-install's pacstrap.
+mkdir -p "$profile/airootfs/opt/rot"
+cp -R "$repo" "$profile/airootfs/opt/rot/repo"
 
 # Identity.
 sed -i \
@@ -47,6 +50,8 @@ for g in $groups; do with="$with --with $g"; done
 # shellcheck disable=SC2086
 "$rot" catalog resolve "$(get profile)" --platform pc --catalog "$root/arch/catalog.toml" $with \
   >> "$profile/packages.x86_64"
+sed -n 's/^extra_packages = \[\(.*\)\]$/\1/p' "$root/arch/iso/overlay.toml" | tr -d '",' \
+  | tr ' ' '\n' | sed '/^$/d' >> "$profile/packages.x86_64"
 sort -u -o "$profile/packages.x86_64" "$profile/packages.x86_64"
 
 mkarchiso -v -w "$work" -o "$out" "$profile"

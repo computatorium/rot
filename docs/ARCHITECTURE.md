@@ -46,7 +46,9 @@ firmware extraction, FEX/muvm gaming).
 | `crates/rot-storage` | lib | storage discovery, **pure** planning, plan digests, revalidation, command generation, installation receipts, privileged executor | rot-sys, libc, serde, serde_json, toml, sha2, thiserror |
 | `crates/rot-theme` | lib | semantic design tokens, palettes, Base16/24 import, outward theme rendering | serde, toml |
 | `crates/rot-layout` | lib | pure window-management core: geometry, layouts, trees, tags/workspaces, focus, rules, floating | std (serde optional) |
+| `crates/rot-install` | lib | installer configuration + validation, generated system files, ordered post-storage steps (pacstrap, configuration, boot loader, services, receipt), live-system facts | rot-core, rot-storage, rot-sys, serde, toml |
 | `apps/rot` | bin | `rot` CLI | rot-core, rot-sys, rot-storage, rot-theme |
+| `apps/rot-install` | bin | `rot-install`: ratatui TUI, `--config` unattended, `--dry-run`, `--firstboot`, `--list-disks` | rot-install, rot-storage, rot-core, rot-sys, ratatui |
 | `arch/` | data | catalog, PKGBUILDs, profiles, archiso, pacman config | — |
 | `themes/` | data | outward theme templates (`*.in`), Base16/24 scheme collection | — |
 | `assets/` | data | branding, artwork | — |
@@ -225,7 +227,9 @@ a measured workload needs it.
 
 Split Arch packages from one `PKGBUILD` in `arch/pkgbuilds/rot`:
 `rot-cli` (the `rot` binary; no GUI deps), `rot-data` (catalog, templates,
-palettes), `rot-branding` (logos, artwork). Profiles are not
+palettes), `rot-branding` (logos, artwork), `rot-install` (the installer;
+on the live ISO, which also carries the Rot packages as a local repository
+in `/opt/rot/repo` for pacstrap). Profiles are not
 metapackages: `rot catalog resolve <profile>` produces the package list
 for pacstrap/the installer, so every package stays individually removable.
 Installing themes never pulls the compositor; removing Rot packages
@@ -250,4 +254,5 @@ hardware-verified → release-ready. Only claim what is recorded here.
 | snapshots | not started | snapper/snap-pac groups exist; Rot configuration comes with the installer |
 | rot-theme | unit-tested | Rgba/WCAG, palettes (`rot`, `rot-contrast`), Base16/24 import (all 386 schemes meet contrast minimums; 11 with a non-subtle base01 get a derived surface), template renderer, all `themes/templates/*.in` render |
 | rot-storage | unit-tested | planning, digests, revalidation, step generation, executor control flow and receipts tested against fixture lsblk JSON with a recording runner; independent safety review findings fixed with a regression test each (duplicate PARTUUIDs / new-id collisions refused, kernel device paths verified per step, no kernels on a reused ESP, receipt ownership on all identity fields, hibernated NTFS on any written disk, private temp mount dir, root-only execution); `discover`/inspections, the device probe (sysfs, `blkid -p`) and the generated commands have never run on real disks (runtime-unverified, not release-ready) |
+| rot-install | unit-tested | step lists tested against rot-storage fixtures for UEFI erase btrfs+LUKS (systemd-boot), alongside Windows (XBOOTLDR; only `EFI/rot/` written on the shared ESP), BIOS erase ext4 (GRUB i386-pc), manual reused ESP + LUKS (GRUB EFI, cryptodisk, PBKDF2 key slot), Apple Silicon AppleFree (GRUB `--removable`, the asahi-alarm convention), first boot; ordering invariants and no secret in argv or log. TUI and unattended mode compiled; never run against real disks (runtime-unverified) |
 | rot-layout | unit-tested | geometry + snapping (all 12 layout variants × n 1..12 × scales 1–3 fill exactly), manual trees, tag/output/focus state, rules, floating placement; not yet driven by a compositor |
