@@ -3130,6 +3130,8 @@ dependencies = [
 name = "rot-desktop"
 version = "0.1.0"
 dependencies = [
+ "async-io",
+ "futures-lite",
  "rot-sys",
  "zbus",
 ]
@@ -3206,7 +3208,11 @@ name = "rot-shell"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-channel",
+ "async-io",
+ "futures-lite",
  "libc",
+ "png",
  "rot-core",
  "rot-desktop",
  "rot-sys",

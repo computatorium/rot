@@ -4,16 +4,20 @@
 //! the data and the scale.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
+use std::path::PathBuf;
 
 use rot_ui::geom::{Bounds, PxRect, line_px, snap};
 use rot_ui::theme::Theme;
 use rot_ui::{Painter, Rgba, TextSystem, Tokens};
 
 use crate::config::{Config, Module};
+use crate::icons::{self, Image};
 use crate::modules::{self, Seg, Target, Tone};
 use crate::notify::{Notification, Queue, QueueConfig, Urgency};
 use crate::proto::Protos;
 use crate::sys::{Battery, NetState, Vol};
+use crate::tray::{Item, Status};
 
 /// What a pointer press or scroll on a region means.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -24,6 +28,8 @@ pub enum Act {
     Volume,
     Battery,
     Network,
+    /// Tray item `index`.
+    Tray(usize),
     Body(u32),
     Button(u32, String),
 }
@@ -50,6 +56,32 @@ pub struct Model {
     pub volume: Option<Vol>,
     pub net: NetState,
     pub clock_text: String,
+    pub tray: Vec<Item>,
+    /// Scaled icons by item id and pixel size; `None` when nothing could
+    /// be found (the first letter is drawn instead).
+    icon_cache: HashMap<(String, u32), Option<Image>>,
+    icon_dirs: Vec<PathBuf>,
+}
+
+/// The cell text of a tray icon: measured as the icon's width, painted as
+/// the icon.
+pub const ICON_CELL: &str = "\u{FFFC}";
+
+/// The image for an item at `px` pixels: the named icon from the theme,
+/// else the pixmap closest in size.
+fn resolve_icon(item: &Item, px: u32, theme: &str, dirs: &[PathBuf]) -> Option<Image> {
+    let attention = item.status == Status::NeedsAttention
+        && !(item.attention_name.is_empty() && item.attention_pixmaps.is_empty());
+    let (name, maps) = if attention {
+        (&item.attention_name, &item.attention_pixmaps)
+    } else {
+        (&item.icon_name, &item.pixmaps)
+    };
+    let pixmaps = [PathBuf::from("/usr/share/pixmaps")];
+    icons::lookup(name, px, theme, &item.theme_path, dirs, &pixmaps)
+        .and_then(|p| icons::load_png(&p))
+        .map(|i| i.fit(px))
+        .or_else(|| icons::pick_pixmap(maps, px).map(|p| p.to_image().fit(px)))
 }
 
 pub fn queue_config(cfg: &Config) -> QueueConfig {
@@ -73,6 +105,29 @@ fn tone_colors(t: &Tokens, tone: Tone) -> (Option<Rgba>, Rgba) {
     }
 }
 
+/// Draw a premultiplied RGBA image with its top-left corner at `x`, `y`
+/// (pixels), pixel by pixel (the painter has no image primitive; icons are
+/// a few hundred pixels).
+fn blit(p: &mut Painter, img: &Image, x: i32, y: i32) {
+    for (i, px) in img.rgba.as_chunks::<4>().0.iter().enumerate() {
+        let a = px[3];
+        if a == 0 {
+            continue;
+        }
+        let un = |c: u8| ((u32::from(c) * 255 + u32::from(a) / 2) / u32::from(a)).min(255) as u8;
+        let (dx, dy) = ((i as u32 % img.w) as i32, (i as u32 / img.w) as i32);
+        p.fill(
+            PxRect::new(x + dx, y + dy, x + dx + 1, y + dy + 1),
+            Rgba {
+                r: un(px[0]),
+                g: un(px[1]),
+                b: un(px[2]),
+                a,
+            },
+        );
+    }
+}
+
 impl Model {
     pub fn new(cfg: Config, tokens: &Tokens) -> Model {
         Model {
@@ -84,11 +139,51 @@ impl Model {
             volume: None,
             net: NetState::Unavailable,
             clock_text: String::new(),
+            tray: Vec::new(),
+            icon_cache: HashMap::new(),
+            icon_dirs: icons::base_dirs(),
         }
     }
 
     pub fn set_tokens(&mut self, t: &Tokens) {
         self.theme = Theme::from_tokens(t);
+    }
+
+    // ── tray ────────────────────────────────────────────────────────────
+
+    fn forget_icons(&mut self, id: &str) {
+        self.icon_cache.retain(|(i, _), _| i != id);
+    }
+
+    /// A new or changed item (keeps its place in the row).
+    pub fn tray_upsert(&mut self, item: Item) {
+        self.forget_icons(&item.id);
+        match self.tray.iter_mut().find(|t| t.id == item.id) {
+            Some(t) => *t = item,
+            None => self.tray.push(item),
+        }
+    }
+
+    pub fn tray_gone(&mut self, id: &str) -> bool {
+        self.forget_icons(id);
+        let n = self.tray.len();
+        self.tray.retain(|t| t.id != id);
+        self.tray.len() != n
+    }
+
+    pub fn tray_clear(&mut self) -> bool {
+        self.icon_cache.clear();
+        !std::mem::take(&mut self.tray).is_empty()
+    }
+
+    pub fn tray_menu(&mut self, id: &str, menu: Option<rot_ui::Menu>) -> bool {
+        match self.tray.iter_mut().find(|t| t.id == id) {
+            Some(t) if t.menu != menu => {
+                t.menu = menu;
+                true
+            }
+            _ => false,
+        }
     }
 
     pub fn uses(&self, m: Module) -> bool {
@@ -166,6 +261,22 @@ impl Model {
                     }
                 })
                 .unwrap_or_default(),
+            Module::Tray => self
+                .tray
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| t.status != Status::Passive)
+                .map(|(i, t)| Seg {
+                    target: Target::Tray(i),
+                    text: ICON_CELL.into(),
+                    tone: if t.status == Status::NeedsAttention {
+                        Tone::Urgent
+                    } else {
+                        Tone::Normal
+                    },
+                    elastic: false,
+                })
+                .collect(),
             Module::Network => match &self.net {
                 NetState::Unavailable => vec![],
                 NetState::Offline => plain(Target::Network, "offline".into(), Tone::Muted),
@@ -195,7 +306,15 @@ impl Model {
         let left = self.region(&self.cfg.bar.left, protos, output);
         let center = self.region(&self.cfg.bar.center, protos, output);
         let right = self.region(&self.cfg.bar.right, protos, output);
-        let Model { theme, text, .. } = self;
+        let Model {
+            theme,
+            text,
+            cfg,
+            tray,
+            icon_cache,
+            icon_dirs,
+            ..
+        } = self;
         let t = &theme.tokens;
         let style = theme.text_style(&theme.label);
         let (pw, ph) = (p.width() as i32, p.height() as i32);
@@ -204,7 +323,18 @@ impl Model {
         p.fill(PxRect::new(0, ph - sep, pw, ph), t.colors.separator);
 
         let ts = RefCell::new(&mut *text);
-        let measure = |s: &str| ts.borrow_mut().layout(s, &style, None, scale).width();
+        // Tray icons fill the bar's height less a little air.
+        let icon_l = (((ph - sep) as f32 / scale) - 2.0 * theme.metrics.xs)
+            .floor()
+            .max(8.0);
+        let icon_px = (icon_l * scale).round() as u32;
+        let measure = |s: &str| {
+            if s == ICON_CELL {
+                icon_l
+            } else {
+                ts.borrow_mut().layout(s, &style, None, scale).width()
+            }
+        };
         let pad = theme.metrics.sm;
         let placed = modules::layout(logical.0 as f32, pad, &left, &center, &right, &measure);
         let content_h = (ph - sep) as f32;
@@ -212,6 +342,46 @@ impl Model {
         for c in placed {
             let r = snap(Bounds::new(c.x, 0.0, c.x + c.w, content_h / scale), scale);
             let (bg, fg) = tone_colors(t, c.tone);
+            if let Target::Tray(i) = c.target {
+                let item = &tray[i];
+                let key = (item.id.clone(), icon_px);
+                let img = icon_cache.entry(key).or_insert_with(|| {
+                    resolve_icon(item, icon_px, &cfg.tray.icon_theme, icon_dirs)
+                });
+                let x0 = ((c.x + pad) * scale).round() as i32;
+                let y0 = ((content_h - icon_px as f32) / 2.0).round() as i32;
+                match img {
+                    Some(img) => {
+                        p.set_clip(PxRect::new(r.x0, 0, r.x1, ph).intersect(&base));
+                        blit(p, img, x0, y0);
+                        p.set_clip(base);
+                    }
+                    None => {
+                        // No icon found: the item's first letter.
+                        let letter: String = item.title.chars().next().into_iter().collect();
+                        let lay = ts.borrow_mut().layout(
+                            if letter.is_empty() { "?" } else { &letter },
+                            &style,
+                            None,
+                            scale,
+                        );
+                        let ty = ((content_h - lay.height() * scale) / 2.0).round();
+                        p.text(&mut ts.borrow_mut(), &lay, x0 as f32, ty, t.colors.text);
+                    }
+                }
+                if c.tone == Tone::Urgent {
+                    p.frame(
+                        PxRect::new(r.x0, 0, r.x1, ph - sep),
+                        line_px(1.0, scale),
+                        t.colors.urgent,
+                    );
+                }
+                hits.push(Hit {
+                    b: Bounds::new(c.x, 0.0, c.x + c.w, logical.1 as f32),
+                    act: Act::Tray(i),
+                });
+                continue;
+            }
             if let Some(bg) = bg {
                 p.fill(PxRect::new(r.x0, 0, r.x1, ph - sep), bg);
             }
@@ -228,6 +398,7 @@ impl Model {
                 Target::Battery => Act::Battery,
                 Target::Volume => Act::Volume,
                 Target::Network => Act::Network,
+                Target::Tray(i) => Act::Tray(i),
             };
             hits.push(Hit {
                 b: Bounds::new(c.x, 0.0, c.x + c.w, logical.1 as f32),

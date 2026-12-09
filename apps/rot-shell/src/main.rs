@@ -4,8 +4,11 @@
 //! talks to a running one.
 
 mod app;
+mod bus;
 mod calendar;
 mod config;
+mod dbusmenu;
+mod icons;
 mod ipc;
 mod modules;
 mod notify;
@@ -15,6 +18,7 @@ mod shell;
 #[cfg(test)]
 mod shell_tests;
 mod sys;
+mod tray;
 mod view;
 
 use std::process::ExitCode;
@@ -34,6 +38,16 @@ pub enum Msg {
     Protos(Box<proto::Protos>),
     /// The notification expiry for this deadline (ms) is due.
     Expiry(u64),
+    /// The session-bus connection came or went (the UI calls through it).
+    Session(Option<zbus::Connection>),
+    /// A tray item appeared or changed.
+    TrayItem(Box<tray::Item>),
+    /// A tray item left.
+    TrayGone(String),
+    /// The watcher changed hands: every item is gone until it re-registers.
+    TrayClear,
+    /// A tray item's menu was reread.
+    TrayMenu(String, Option<rot_ui::Menu>),
     /// The clock boundary passed.
     Tick,
 }

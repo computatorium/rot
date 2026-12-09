@@ -24,8 +24,9 @@ use crate::notify::{Pushed, REASON_CLOSED, REASON_DISMISSED, REASON_EXPIRED};
 use crate::proto::Tracker;
 use crate::shell::{Act, Model};
 use crate::sys::{self, VolumeAction};
+use crate::tray;
 use crate::view::{BarView, NotesView, Origin, Shared, Touch};
-use crate::{Msg, ipc, notifyd};
+use crate::{Msg, bus, ipc, notifyd};
 
 const BTN_LEFT: u32 = 0x110;
 const BTN_RIGHT: u32 = 0x111;
@@ -56,9 +57,12 @@ struct Shell {
     /// Deadline (ms since start) the pending expiry message is for.
     expiry: Option<u64>,
     started: Instant,
-    dbus: Option<zbus::blocking::Connection>,
+    /// The session-bus connection while there is one.
+    dbus: Option<zbus::Connection>,
+    /// What a bar tooltip should become (applied when the UI settles).
+    tooltip: Option<Option<String>>,
     dnd: Arc<AtomicBool>,
-    volume_kick: Option<std::sync::mpsc::Sender<()>>,
+    volume: Option<sys::Volume>,
     socket: Option<std::path::PathBuf>,
 }
 
@@ -93,8 +97,9 @@ pub fn run(cfg: Config) -> Result<()> {
         expiry: None,
         started: Instant::now(),
         dbus: None,
+        tooltip: None,
         dnd: Arc::new(AtomicBool::new(false)),
-        volume_kick: None,
+        volume: None,
         socket: None,
     };
     rot_ui::run_multi("Rot Shell", "org.rot.Shell", &tokens, shell)
@@ -249,6 +254,13 @@ impl Shell {
     fn settle(&mut self, host: &mut Host<'_>) {
         self.sync_notes(host);
         self.repaint_bars(host);
+        if let Some(text) = self.tooltip.take() {
+            for b in &self.bars {
+                if let Some(ui) = host.ui(b.surface) {
+                    ui.set_tooltip(b.view, text.clone());
+                }
+            }
+        }
     }
 
     // ── notifications ───────────────────────────────────────────────────
@@ -353,6 +365,23 @@ impl Shell {
                 }
             }
             Msg::Tick => self.tick_clock(),
+            Msg::Session(c) => self.dbus = c,
+            Msg::TrayItem(i) => {
+                self.model().tray_upsert(*i);
+                self.bars_dirty = true;
+            }
+            Msg::TrayGone(id) => {
+                let changed = self.model().tray_gone(&id);
+                self.bars_dirty |= changed;
+            }
+            Msg::TrayClear => {
+                let changed = self.model().tray_clear();
+                self.bars_dirty |= changed;
+            }
+            Msg::TrayMenu(id, menu) => {
+                let changed = self.model().tray_menu(&id, menu);
+                self.bars_dirty |= changed;
+            }
         }
     }
 
@@ -378,7 +407,39 @@ impl Shell {
                 origin,
                 act,
                 button,
-            } => self.press(&origin, act, button),
+                at,
+            } => self.press(&origin, act, button, at),
+            Touch::TrayHover(i) => {
+                let text = i.and_then(|i| {
+                    let m = self.model();
+                    let t = m.tray.get(i)?;
+                    Some(t.tooltip.clone()).filter(|s| !s.is_empty())
+                });
+                self.tooltip = Some(text);
+            }
+            Touch::MenuAbout(id) => {
+                let path = self
+                    .model()
+                    .tray
+                    .iter()
+                    .find(|t| t.id == id)
+                    .map(|t| t.menu_path.clone())
+                    .filter(|p| !p.is_empty());
+                if let (Some(c), Some(p), Some(w)) = (&self.dbus, path, &self.waker) {
+                    tray::about_to_show(c, &id, &p, &tray::Tx::from(w));
+                }
+            }
+            Touch::MenuChosen { item, command } => {
+                let path = self
+                    .model()
+                    .tray
+                    .iter()
+                    .find(|t| t.id == item)
+                    .map(|t| t.menu_path.clone());
+                if let (Some(c), Some(p), Ok(n)) = (&self.dbus, path, command.parse::<i32>()) {
+                    tray::menu_clicked(c, (tray::split_id(&item).0, &p), n);
+                }
+            }
             Touch::Scroll {
                 origin,
                 act,
@@ -387,7 +448,7 @@ impl Shell {
         }
     }
 
-    fn press(&mut self, origin: &Origin, act: Act, button: u32) {
+    fn press(&mut self, origin: &Origin, act: Act, button: u32, at: (i32, i32)) {
         let left = button == BTN_LEFT;
         match act {
             Act::Tag(i) if left => {
@@ -396,6 +457,17 @@ impl Shell {
                 }
             }
             Act::Volume if left || button == BTN_MIDDLE => self.volume(VolumeAction::ToggleMute),
+            Act::Tray(i) if left || button == BTN_MIDDLE => {
+                let id = self.model().tray.get(i).map(|t| t.id.clone());
+                if let (Some(id), Some(c)) = (id, &self.dbus) {
+                    let method = if left {
+                        "Activate"
+                    } else {
+                        "SecondaryActivate"
+                    };
+                    tray::activate(c, &id, method, at.0, at.1);
+                }
+            }
             Act::Body(nid) => {
                 let has_default = self
                     .model()
@@ -458,37 +530,31 @@ impl Shell {
         let v = &m.cfg.volume;
         let args = sys::volume_args(a, v.step, v.max);
         drop(m);
-        sys::run_wpctl(args, self.volume_kick.clone());
+        sys::run_wpctl(args, self.volume.clone());
     }
 }
 
 impl MultiApp for Shell {
     fn start(&mut self, host: &mut Host<'_>, waker: Waker) {
-        // Backends: each hides its module and logs one line when absent,
-        // and comes back by itself when it appears.
-        if self.model().uses(Module::Battery) {
-            sys::spawn_battery(waker.clone());
-        }
-        if self.model().uses(Module::Network) {
-            sys::spawn_network(waker.clone());
-        }
-        if self.model().uses(Module::Volume) {
-            self.volume_kick = sys::spawn_volume(waker.clone());
-        }
+        // One worker thread for every D-Bus backend and pactl: each hides
+        // its module and logs one line when absent, and comes back by
+        // itself when it appears.
+        self.volume = {
+            let m = self.model();
+            let uses = bus::Uses {
+                battery: m.uses(Module::Battery),
+                network: m.uses(Module::Network),
+                volume: m.uses(Module::Volume),
+                tray: m.uses(Module::Tray),
+            };
+            drop(m);
+            bus::start(waker.clone(), uses)
+        };
         let (tags, title) = {
             let m = self.model();
             (m.uses(Module::Tags), m.uses(Module::Title))
         };
         self.proto = Tracker::bind(&mut host.wire(), waker.clone(), tags, title);
-        match notifyd::start(waker.clone()) {
-            Ok(Some(c)) => self.dbus = Some(c),
-            Ok(None) => eprintln!(
-                "rot-shell: notifications disabled: another daemon owns org.freedesktop.Notifications"
-            ),
-            Err(e) => {
-                eprintln!("rot-shell: notifications disabled: session bus unavailable ({e})");
-            }
-        }
         match ipc::serve(self.dnd.clone(), waker.clone()) {
             Ok(p) => self.socket = Some(p),
             Err(e) => eprintln!("rot-shell: control socket disabled: {e:#}"),

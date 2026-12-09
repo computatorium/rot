@@ -11,7 +11,6 @@ pub const COMPONENT: rot_core::config::Component<'static> = rot_core::config::Co
 };
 
 /// A bar module.
-// ROT-GAP(shell-tray): no StatusNotifierItem tray module yet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Module {
@@ -21,6 +20,8 @@ pub enum Module {
     Battery,
     Volume,
     Network,
+    /// StatusNotifierItem icons.
+    Tray,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -30,6 +31,7 @@ pub struct Config {
     pub clock: Clock,
     pub battery: Battery,
     pub volume: Volume,
+    pub tray: Tray,
     pub notifications: Notifications,
 }
 
@@ -46,7 +48,12 @@ impl Default for Bar {
         Bar {
             left: vec![Module::Tags, Module::Title],
             center: vec![Module::Clock],
-            right: vec![Module::Volume, Module::Network, Module::Battery],
+            right: vec![
+                Module::Tray,
+                Module::Volume,
+                Module::Network,
+                Module::Battery,
+            ],
         }
     }
 }
@@ -109,6 +116,22 @@ impl Default for Volume {
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
+pub struct Tray {
+    /// Icon theme for items that name their icon; `hicolor` is always the
+    /// fallback.
+    pub icon_theme: String,
+}
+
+impl Default for Tray {
+    fn default() -> Self {
+        Tray {
+            icon_theme: "Adwaita".into(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
 pub struct Notifications {
     pub max_visible: usize,
     pub width: u32,
@@ -162,6 +185,9 @@ impl Config {
         }
         if !(100..=200).contains(&v.max) {
             bail!("volume.max: {} is outside 100..=200", v.max);
+        }
+        if self.tray.icon_theme.is_empty() || self.tray.icon_theme.contains(['/', '\0']) {
+            bail!("tray.icon_theme: must be a theme name such as \"Adwaita\"");
         }
         let n = &self.notifications;
         if !(1..=10).contains(&n.max_visible) {

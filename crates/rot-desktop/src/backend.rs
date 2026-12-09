@@ -57,7 +57,7 @@ pub struct Reporter {
 }
 
 impl Reporter {
-    fn new(program: &'static str, label: &'static str) -> Reporter {
+    pub fn new(program: &'static str, label: &'static str) -> Reporter {
         Reporter {
             program,
             label,

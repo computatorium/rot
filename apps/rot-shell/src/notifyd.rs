@@ -1,13 +1,15 @@
-//! `org.freedesktop.Notifications` on the session bus. D-Bus calls are
-//! answered on zbus's executor thread; everything else goes to the loop
-//! through the channel. Signals are emitted from the loop's thread.
+//! `org.freedesktop.Notifications` on the shared session-bus connection.
+//! D-Bus calls are answered on the bus worker thread; everything else
+//! goes to the loop through the waker. Signals are emitted by tasks on
+//! the same worker.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use futures_lite::StreamExt;
+use rot_desktop::abus::{Ev, owner_events};
 use rot_ui::Waker;
-use zbus::blocking::Connection;
+use zbus::Connection;
 use zbus::zvariant::OwnedValue;
 
 use crate::Msg;
@@ -18,8 +20,10 @@ pub const PATH: &str = "/org/freedesktop/Notifications";
 
 struct Server {
     tx: Waker,
-    next_id: Arc<AtomicU32>,
 }
+
+/// Ids stay unique across reconnects.
+static NEXT_ID: AtomicU32 = AtomicU32::new(1);
 
 impl Server {
     fn allocate(&self, replaces: u32) -> u32 {
@@ -27,7 +31,7 @@ impl Server {
             return replaces;
         }
         loop {
-            let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+            let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
             if id != 0 {
                 return id;
             }
@@ -116,40 +120,79 @@ impl Server {
     ) -> zbus::Result<()>;
 }
 
-/// Claim the name. `Ok(None)` when another daemon owns it.
-pub fn start(tx: Waker) -> zbus::Result<Option<Connection>> {
-    let conn = Connection::session()?;
-    conn.object_server().at(
-        PATH,
-        Server {
-            tx,
-            next_id: Arc::new(AtomicU32::new(1)),
-        },
-    )?;
-    let flags = zbus::fdo::RequestNameFlags::DoNotQueue;
-    match conn.request_name_with_flags(NAME, flags.into()) {
-        Ok(
-            zbus::fdo::RequestNameReply::PrimaryOwner | zbus::fdo::RequestNameReply::AlreadyOwner,
-        ) => Ok(Some(conn)),
-        Ok(_) | Err(zbus::Error::NameTaken) => Ok(None),
-        Err(e) => Err(e),
+/// Serve the interface on a new session-bus connection (the name is
+/// claimed by [`serve`] once the connection runs).
+pub fn setup(
+    b: zbus::connection::Builder<'static>,
+    tx: Waker,
+) -> zbus::Result<zbus::connection::Builder<'static>> {
+    b.serve_at(PATH, Server { tx })
+}
+
+/// Own the name for as long as the connection lives; if another daemon
+/// has it, say so once and take over when it leaves. `Err` when the
+/// connection is gone.
+pub async fn serve(conn: &Connection) -> Result<(), String> {
+    let e = |e: zbus::Error| format!("{NAME}: {e}");
+    let dbus = zbus::fdo::DBusProxy::new(conn).await.map_err(e)?;
+    let (_, mut events) = owner_events(&dbus, NAME).await.map_err(e)?;
+    let mut disabled = false;
+    loop {
+        let flags = zbus::fdo::RequestNameFlags::DoNotQueue;
+        match conn.request_name_with_flags(NAME, flags.into()).await {
+            Ok(
+                zbus::fdo::RequestNameReply::PrimaryOwner
+                | zbus::fdo::RequestNameReply::AlreadyOwner,
+            ) => {
+                if disabled {
+                    eprintln!("rot-shell: notifications back: {NAME} is free");
+                }
+                disabled = false;
+            }
+            Ok(_) | Err(zbus::Error::NameTaken) => {
+                if !disabled {
+                    eprintln!(
+                        "rot-shell: notifications disabled: another daemon owns {NAME}; waiting for it"
+                    );
+                }
+                disabled = true;
+            }
+            Err(err) => return Err(e(err)),
+        }
+        // Wait for the name to change hands (a stream that ends is a lost
+        // connection).
+        loop {
+            match events.next().await {
+                Some(Ev::Owner(false)) if disabled => break,
+                Some(_) => {}
+                None => return Err("D-Bus connection closed".into()),
+            }
+        }
     }
+}
+
+/// Emit a signal without blocking the caller (runs on the bus thread).
+fn emit<B>(conn: &Connection, name: &'static str, body: B)
+where
+    B: serde::Serialize + zbus::zvariant::DynamicType + Send + Sync + 'static,
+{
+    let c = conn.clone();
+    conn.executor()
+        .spawn(
+            async move {
+                if let Err(e) = c.emit_signal(None::<&str>, PATH, NAME, name, &body).await {
+                    eprintln!("rot-shell: {name}: {e}");
+                }
+            },
+            name,
+        )
+        .detach();
 }
 
 pub fn closed(conn: &Connection, id: u32, reason: u32) {
-    if let Err(e) = conn.emit_signal(
-        None::<&str>,
-        PATH,
-        NAME,
-        "NotificationClosed",
-        &(id, reason),
-    ) {
-        eprintln!("rot-shell: NotificationClosed({id}): {e}");
-    }
+    emit(conn, "NotificationClosed", (id, reason));
 }
 
 pub fn action(conn: &Connection, id: u32, key: &str) {
-    if let Err(e) = conn.emit_signal(None::<&str>, PATH, NAME, "ActionInvoked", &(id, key)) {
-        eprintln!("rot-shell: ActionInvoked({id}, {key}): {e}");
-    }
+    emit(conn, "ActionInvoked", (id, key.to_string()));
 }

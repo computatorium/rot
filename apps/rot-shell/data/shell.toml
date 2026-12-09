@@ -4,10 +4,10 @@ schema = 1
 
 [bar]
 # Module order per region. Known modules: tags, title, clock, battery,
-# volume, network. A module whose backend is missing hides itself.
+# volume, network, tray. A module whose backend is missing hides itself.
 left = ["tags", "title"]
 center = ["clock"]
-right = ["volume", "network", "battery"]
+right = ["tray", "volume", "network", "battery"]
 
 [clock]
 # strftime format; the clock wakes once a minute (once a second only if the
@@ -27,6 +27,11 @@ critical = 10
 # Percent per scroll step; output volume is capped at `max` percent.
 step = 2
 max = 150
+
+[tray]
+# Icon theme for tray items that give an icon name (PNG icons only);
+# hicolor is the fallback.
+icon_theme = "Adwaita"
 
 [notifications]
 # At most this many popups are shown; the rest wait their turn.

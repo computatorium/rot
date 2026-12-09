@@ -25,6 +25,8 @@ pub enum Target {
     Battery,
     Volume,
     Network,
+    /// Tray item `index` (position in the model's item list).
+    Tray(usize),
 }
 
 /// One cell of the bar before layout.

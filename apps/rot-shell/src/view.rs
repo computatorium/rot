@@ -6,7 +6,10 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use rot_ui::{BUTTON_LEFT, Cx, Event, Input, PaintCx, PopupSpec, Widget};
+use rot_ui::{
+    BUTTON_LEFT, BUTTON_RIGHT, Cx, Event, Input, Menu, MenuPanel, PaintCx, PopupResult, PopupSpec,
+    Widget, WidgetPopup,
+};
 
 use crate::calendar::CalendarPopup;
 use crate::proto::Protos;
@@ -35,6 +38,9 @@ pub enum Touch {
         origin: Origin,
         act: Act,
         button: u32,
+        /// Where the press was, in the output's logical coordinates (the
+        /// left edge and bottom of the pressed cell).
+        at: (i32, i32),
     },
     Scroll {
         origin: Origin,
@@ -43,6 +49,12 @@ pub enum Touch {
     },
     /// The notification under the pointer changed.
     Hover(Option<u32>),
+    /// The tray item under the pointer in a bar changed.
+    TrayHover(Option<usize>),
+    /// A tray menu is about to open: the item's `AboutToShow`.
+    MenuAbout(String),
+    /// A tray menu item was chosen (the dbusmenu item id as text).
+    MenuChosen { item: String, command: String },
 }
 
 fn find(hits: &[Hit], x: f32, y: f32) -> Option<&Hit> {
@@ -65,6 +77,9 @@ pub struct BarView {
     pub output: Option<String>,
     hits: Vec<Hit>,
     ptr: (f32, f32),
+    tray_hover: Option<usize>,
+    /// The tray menu that is open: the item and a copy of the menu.
+    open_menu: Option<(String, Menu)>,
 }
 
 impl BarView {
@@ -74,6 +89,8 @@ impl BarView {
             output,
             hits: Vec::new(),
             ptr: (0.0, 0.0),
+            tray_hover: None,
+            open_menu: None,
         }
     }
 }
@@ -96,13 +113,70 @@ impl Widget for BarView {
         match ev {
             Input::PointerMove { x, y } => {
                 self.ptr = (*x, *y);
+                let under = match find(&self.hits, *x, *y).map(|h| &h.act) {
+                    Some(Act::Tray(i)) => Some(*i),
+                    _ => None,
+                };
+                if under != self.tray_hover {
+                    self.tray_hover = under;
+                    self.shared
+                        .touches
+                        .borrow_mut()
+                        .push(Touch::TrayHover(under));
+                    cx.emit(Event::Clicked(cx.id));
+                }
                 false
+            }
+            Input::PointerLeave if self.tray_hover.take().is_some() => {
+                self.shared
+                    .touches
+                    .borrow_mut()
+                    .push(Touch::TrayHover(None));
+                cx.emit(Event::Clicked(cx.id));
+                false
+            }
+            Input::Popup(PopupResult::Chosen(path)) => {
+                if let Some((item, mut menu)) = self.open_menu.take()
+                    && let Some(command) = menu.activate(path)
+                {
+                    self.shared
+                        .touches
+                        .borrow_mut()
+                        .push(Touch::MenuChosen { item, command });
+                    cx.emit(Event::Clicked(cx.id));
+                }
+                true
+            }
+            Input::Popup(_) => {
+                self.open_menu = None;
+                true
             }
             Input::Press { button, x, y, .. } => {
                 self.ptr = (*x, *y);
                 let Some(hit) = find(&self.hits, *x, *y).cloned() else {
                     return false;
                 };
+                if let Act::Tray(i) = hit.act {
+                    let item = self.shared.model.borrow().tray.get(i).cloned();
+                    if let Some(item) = item
+                        && (*button == BUTTON_RIGHT || (*button == BUTTON_LEFT && item.is_menu))
+                    {
+                        // ROT-GAP(shell-tray-menu-sync): the menu opens from what is cached; the item is
+                        // asked to update it meanwhile (a popup can only be
+                        // opened from here, not once the answer is in).
+                        self.shared
+                            .touches
+                            .borrow_mut()
+                            .push(Touch::MenuAbout(item.id.clone()));
+                        if let Some(menu) = item.menu {
+                            self.open_menu = Some((item.id, menu.clone()));
+                            let panel = MenuPanel::new(menu, false, false);
+                            cx.open_popup(PopupSpec::below(hit.b, WidgetPopup::boxed(panel)));
+                        }
+                        cx.emit(Event::Clicked(cx.id));
+                        return true;
+                    }
+                }
                 if hit.act == Act::Clock && *button == BUTTON_LEFT {
                     let start = self.shared.model.borrow().cfg.clock.week_start;
                     cx.open_popup(PopupSpec::below(hit.b, CalendarPopup::boxed(start)));
@@ -112,6 +186,7 @@ impl Widget for BarView {
                     origin: Origin::Bar(self.output.clone()),
                     act: hit.act,
                     button: *button,
+                    at: (hit.b.x0 as i32, hit.b.y1 as i32),
                 });
                 cx.emit(Event::Clicked(cx.id));
                 true
@@ -195,6 +270,7 @@ impl Widget for NotesView {
                         origin: Origin::Notes,
                         act: hit.act,
                         button: *button,
+                        at: (0, 0),
                     });
                     cx.emit(Event::Clicked(cx.id));
                     return true;
