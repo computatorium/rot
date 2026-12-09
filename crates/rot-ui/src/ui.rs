@@ -46,6 +46,8 @@ struct Node {
     disabled: bool,
     /// Form field name ([`Ui::set_name`], dialog results).
     name: Option<String>,
+    /// Takes no space and is not painted, hit, focused or exported.
+    hidden: bool,
 }
 
 struct Slot {
@@ -190,6 +192,7 @@ impl Ui {
             tooltip: None,
             disabled: false,
             name: None,
+            hidden: false,
         };
         let id = if let Some(i) = self.free.pop() {
             let s = &mut self.slots[i as usize];
@@ -399,6 +402,59 @@ impl Ui {
             && self.is_disabled(f)
         {
             self.set_focus(None);
+        }
+    }
+
+    /// Hide or show a widget and its subtree: a hidden node takes no space
+    /// and is not painted, hit, focused or exported; its state is kept.
+    pub fn set_hidden(&mut self, id: impl Into<WidgetId>, hidden: bool) {
+        if let Some(n) = self.node_mut(id.into())
+            && n.hidden != hidden
+        {
+            n.hidden = hidden;
+            self.needs_layout = true;
+            self.a11y_dirty = true;
+        }
+    }
+
+    /// Children that take part in layout: not hidden, and only the shown
+    /// page of a stack ([`Widget::stack_page`]).
+    fn shown_children(&self, id: WidgetId) -> Vec<WidgetId> {
+        let Some(n) = self.node(id) else {
+            return Vec::new();
+        };
+        let page = n.widget.stack_page();
+        n.children
+            .iter()
+            .enumerate()
+            .filter(|(i, c)| {
+                page.is_none_or(|p| p == *i) && self.node(**c).is_some_and(|c| !c.hidden)
+            })
+            .map(|(_, c)| *c)
+            .collect()
+    }
+
+    /// Give a subtree that is no longer shown empty boxes (its old area is
+    /// repainted; focus inside it is dropped).
+    fn collapse(&mut self, id: WidgetId) {
+        let mut stack = vec![id];
+        while let Some(i) = stack.pop() {
+            let Some(n) = self.node_mut(i) else { continue };
+            let old = n.px.intersect(&n.clip);
+            if old.is_empty() && n.bounds == Bounds::default() {
+                continue;
+            }
+            n.bounds = Bounds::default();
+            n.px = PxRect::default();
+            stack.extend(n.children.iter().copied());
+            self.damage.add(old);
+            if self.focus == Some(i) {
+                self.focus = None;
+                self.a11y_dirty = true;
+            }
+            if self.hover == Some(i) {
+                self.hover = None;
+            }
         }
     }
 
@@ -837,7 +893,7 @@ impl Ui {
             return (0.0, 0.0);
         };
         let l = n.layout;
-        let children = n.children.clone();
+        let children = self.shown_children(id);
         let m = &self.theme.metrics;
         let (px_, py) = (l.pad_x.resolve(m), l.pad_y.resolve(m));
         let gap = l.gap.resolve(m);
@@ -888,8 +944,9 @@ impl Ui {
                 }
             }
         };
-        let w = own.0.max(content.0) + 2.0 * px_;
-        let h = own.1.max(content.1) + 2.0 * py;
+        let [il, it, ir, ib] = self.node(id).map_or([0.0; 4], |n| n.widget.inset());
+        let w = own.0.max(content.0 + il + ir) + 2.0 * px_;
+        let h = own.1.max(content.1 + it + ib) + 2.0 * py;
         let size = l.constrain(w, h);
         if let Some(n) = self.node_mut(id) {
             n.measured = size;
@@ -916,23 +973,34 @@ impl Ui {
         n.clip = clip;
         let new = n.px.intersect(&clip);
         let l = n.layout;
-        let children = n.children.clone();
+        let all = n.children.clone();
         let scroll = n.scroll;
+        let [il, it, ir, ib] = n.widget.inset();
         if old != new {
             self.damage.add(old);
             self.damage.add(new);
         }
+        let children = self.shown_children(id);
+        for c in all.iter().filter(|c| !children.contains(c)) {
+            self.collapse(*c);
+        }
         if children.is_empty() {
             return;
         }
-        let inner = b.inset(l.pad_x.resolve(&m), l.pad_y.resolve(&m));
+        let padded = b.inset(l.pad_x.resolve(&m), l.pad_y.resolve(&m));
+        let inner = Bounds::new(
+            padded.x0 + il,
+            padded.y0 + it,
+            (padded.x1 - ir).max(padded.x0 + il),
+            (padded.y1 - ib).max(padded.y0 + it),
+        );
         let gap = l.gap.resolve(&m);
         let items: Vec<(FlexItem, (f32, f32))> = children
             .iter()
             .map(|c| {
-                let cn = self.node(*c).expect("child exists");
-                let cl = cn.layout;
-                let (mw, mh) = cn.measured;
+                let (cl, (mw, mh)) = self.node(*c).map_or((Layout::default(), (0.0, 0.0)), |cn| {
+                    (cn.layout, cn.measured)
+                });
                 let dir = if l.arrange == Arrange::Scroll {
                     Direction::Column
                 } else {
@@ -1649,14 +1717,15 @@ impl Ui {
             if let Some(n) = self.node(id) {
                 let mut access = n.widget.access();
                 access.disabled |= self.is_disabled(id);
+                let shown = self.shown_children(id);
                 out.push(AccessNode {
                     id,
-                    children: n.children.clone(),
+                    children: shown.clone(),
                     access,
                     bounds: n.bounds,
                     focusable: n.widget.focusable(),
                 });
-                stack.extend(n.children.iter().rev());
+                stack.extend(shown.iter().rev());
             }
         }
         out

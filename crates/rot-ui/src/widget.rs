@@ -380,6 +380,8 @@ pub enum Role {
     Tooltip,
     Dialog,
     Table,
+    /// Tabs or a sidebar of pages (items = the titles).
+    TabList,
 }
 
 /// A widget's self-description for assistive technology.
@@ -583,6 +585,20 @@ pub trait Widget: Any {
     /// consume it.
     fn global_key(&mut self, _cx: &mut Cx<'_>, _k: &KeyPress) -> bool {
         false
+    }
+
+    /// Containers whose children are a stack of pages (tabs, sidebar
+    /// stacks): the index of the one child laid out and shown; the others
+    /// keep their state but take no space.
+    fn stack_page(&self) -> Option<usize> {
+        None
+    }
+
+    /// Space (left, top, right, bottom; logical px) the widget keeps for its
+    /// own drawing around its children (a tab strip, a sidebar). Read after
+    /// `measure`.
+    fn inset(&self) -> [f32; 4] {
+        [0.0; 4]
     }
 
     /// Register for [`Widget::global_key`] (asked once, when added).

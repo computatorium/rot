@@ -132,6 +132,7 @@ fn build(ui: &mut Ui, title: &str) -> TreeUpdate {
             Role::Tooltip => AkRole::Tooltip,
             Role::Dialog => AkRole::Dialog,
             Role::Table => AkRole::Table,
+            Role::TabList => AkRole::TabList,
         };
         let mut node = Node::new(role);
         let b = n.bounds;

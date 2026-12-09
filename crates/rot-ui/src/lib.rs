@@ -95,12 +95,14 @@ pub use widget::{
 pub use widgets::{
     Button, Cell, Checkbox, Column, ComboBox, ContextMenu, Expand, ItemKind, Label, List, ListRow,
     Menu, MenuBar, MenuItem, MenuNav, MenuPanel, NavKey, NavOut, RadioGroup, SEARCH_THRESHOLD,
-    ScrollBar, Selection, Separator, Slider, SortDir, SpinBox, SpinModel, Switch, Table,
-    TableModel, TextInput, TooltipPanel, Tree, TreeCells, TreeData, TreeNode, elided_layout,
-    filter_items, frac_at, max_row_offset, next_sort, offset_for_row, resize_width, snap_to_step,
-    split_mnemonic, thumb_pos, visible_rows,
+    ScrollBar, Selection, Separator, SidebarStack, Slider, SortDir, SpinBox, SpinModel, Switch,
+    Table, TableModel, Tabs, TextInput, TooltipPanel, Tree, TreeCells, TreeData, TreeNode,
+    elided_layout, filter_items, frac_at, max_row_offset, next_sort, offset_for_row, resize_width,
+    snap_to_step, split_mnemonic, thumb_pos, visible_rows,
 };
 
+#[cfg(test)]
+mod container_tests;
 #[cfg(test)]
 mod core_tests;
 #[cfg(test)]

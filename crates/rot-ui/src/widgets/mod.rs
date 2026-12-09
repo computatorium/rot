@@ -34,6 +34,7 @@ mod scrollbar;
 mod separator;
 mod slider;
 mod spinbox;
+mod stack;
 mod switch;
 mod table;
 #[cfg(test)]
@@ -56,6 +57,7 @@ pub use scrollbar::ScrollBar;
 pub use separator::Separator;
 pub use slider::{Slider, frac_at, snap_to_step, thumb_pos};
 pub use spinbox::{SpinBox, SpinModel};
+pub use stack::{SidebarStack, Tabs};
 pub use switch::Switch;
 pub use table::{
     Cell, Column, Expand, Selection, SortDir, Table, TableModel, elided_layout, max_row_offset,
