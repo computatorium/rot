@@ -594,6 +594,24 @@ pub fn shell_quote(s: &str) -> String {
     }
 }
 
+/// Reap every exited child of this process without blocking and return
+/// their pids. A process that owns its children (a compositor or session
+/// manager) calls this on SIGCHLD.
+pub fn reap_exited() -> Vec<u32> {
+    let mut out = Vec::new();
+    loop {
+        let mut status = 0;
+        // SAFETY: waitpid with WNOHANG and a valid, live status pointer.
+        let pid = unsafe { libc::waitpid(-1, &mut status, libc::WNOHANG) };
+        let Ok(pid) = u32::try_from(pid) else { break };
+        if pid == 0 {
+            break;
+        }
+        out.push(pid);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

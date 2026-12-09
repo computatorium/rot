@@ -369,7 +369,6 @@ impl Store {
     /// window is gone) or the directory cannot be watched.
     pub fn watch(&self, notify: impl Fn() -> bool + Send + 'static) -> Result<()> {
         use rot_core::watch::{CONFIG, Watcher};
-        use std::os::fd::AsRawFd;
 
         std::fs::create_dir_all(&self.dir)
             .with_context(|| format!("creating {}", self.dir.display()))?;
@@ -379,16 +378,7 @@ impl Store {
             .name("rot-clock-state".into())
             .spawn(move || {
                 loop {
-                    let mut p = libc::pollfd {
-                        fd: watcher.fd().as_raw_fd(),
-                        events: libc::POLLIN,
-                        revents: 0,
-                    };
-                    // SAFETY: one valid pollfd.
-                    let r = unsafe { libc::poll(&mut p, 1, -1) };
-                    if r < 0
-                        && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted
-                    {
+                    if watcher.wait(None).is_err() {
                         return;
                     }
                     if !watcher.drain().events.is_empty() && !notify() {

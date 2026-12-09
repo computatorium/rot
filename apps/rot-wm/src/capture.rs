@@ -15,6 +15,9 @@
 //! the session is locked output captures show the lock screen and window
 //! captures wait. Sandboxed clients cannot bind any capture global.
 
+// DRM/EGL, shm and libwayland handles, and fork/exec hooks have no safe API.
+#![allow(unsafe_code)]
+
 use std::os::fd::OwnedFd;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;

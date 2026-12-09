@@ -45,7 +45,7 @@ impl Rot {
     /// Recompute the children's environment; export it on a real session.
     pub fn update_child_env(&mut self) {
         let cur = &self.c.config.raw.input.cursor;
-        let own = std::env::var("XDG_CONFIG_DIRS").ok();
+        let own = rot_sys::fsutil::xdg_config_dirs_raw();
         let env = spawn::session_env(&EnvInputs {
             wayland_display: &self.c.socket_name,
             ipc_sock: self.c.ipc_path.as_deref(),

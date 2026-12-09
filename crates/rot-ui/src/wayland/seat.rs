@@ -1,5 +1,7 @@
 //! Seat: keyboard, pointer, cursor shape and key mapping.
 
+use std::time::Instant;
+
 use sctk::reexports::client::protocol::{wl_keyboard, wl_pointer, wl_seat, wl_surface};
 use sctk::reexports::client::{Connection, QueueHandle};
 use sctk::reexports::protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::Shape;
@@ -54,7 +56,7 @@ impl State {
     }
 
     pub(super) fn on_key(&mut self, ev: KeyEvent, repeat: bool) {
-        self.input_ms = Some(ev.time);
+        self.input_at = Some(Instant::now());
         let m = Mods {
             ctrl: self.mods.ctrl,
             alt: self.mods.alt,
@@ -355,9 +357,9 @@ impl PointerHandler for State {
                     }
                     ui.pointer_leave();
                 }
-                PointerEventKind::Motion { time } if !blocked => {
+                PointerEventKind::Motion { .. } if !blocked => {
                     ui.pointer_move(x, y);
-                    self.input_ms = Some(time);
+                    self.input_at = Some(Instant::now());
                 }
                 PointerEventKind::Press {
                     button,
@@ -366,7 +368,7 @@ impl PointerHandler for State {
                 } => {
                     self.serial = serial;
                     if !blocked {
-                        self.input_ms = Some(time);
+                        self.input_at = Some(Instant::now());
                         ui.pointer_move(x, y);
                         ui.pointer_button(button, true, time);
                         self.hide_tooltip();
@@ -379,7 +381,7 @@ impl PointerHandler for State {
                 } => {
                     self.serial = serial;
                     if !blocked {
-                        self.input_ms = Some(time);
+                        self.input_at = Some(Instant::now());
                         ui.pointer_move(x, y);
                         ui.pointer_button(button, false, time);
                     }

@@ -162,29 +162,6 @@ pub fn discard(p: &Path) {
     }
 }
 
-/// Atomically exchange two paths (`renameat2(RENAME_EXCHANGE)`).
-fn exchange(a: &Path, b: &Path) -> io::Result<()> {
-    use std::ffi::CString;
-    let c = |p: &Path| CString::new(p.as_os_str().as_bytes()).map_err(io::Error::other);
-    let (ca, cb) = (c(a)?, c(b)?);
-    // SAFETY: two valid NUL-terminated paths; the syscall only reads them.
-    let r = unsafe {
-        libc::syscall(
-            libc::SYS_renameat2,
-            libc::AT_FDCWD,
-            ca.as_ptr(),
-            libc::AT_FDCWD,
-            cb.as_ptr(),
-            libc::RENAME_EXCHANGE,
-        )
-    };
-    if r == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
-    }
-}
-
 /// Put `new` at `dst`, replacing what is there, without a moment where `dst`
 /// is missing or partial. Returns where the old content now is (to delete).
 fn install(new: &Path, dst: &Path) -> io::Result<Option<PathBuf>> {
@@ -205,13 +182,9 @@ fn install_via(new: &Path, dst: &Path, use_exchange: bool) -> io::Result<Option<
         }
         Some(_) => {
             if use_exchange {
-                match exchange(new, dst) {
+                match rot_sys::fsutil::exchange(new, dst) {
                     Ok(()) => return Ok(Some(new.to_path_buf())),
-                    Err(e)
-                        if matches!(
-                            e.raw_os_error(),
-                            Some(libc::ENOSYS | libc::EINVAL | libc::ENOTSUP)
-                        ) => {}
+                    Err(e) if e.kind() == io::ErrorKind::Unsupported => {}
                     Err(e) => return Err(e),
                 }
             }
@@ -382,11 +355,7 @@ impl<'a> Engine<'a> {
     // ── copy ────────────────────────────────────────────────────────────
 
     fn copy_file(&mut self, src: &Path, dst: &Path, m: &fs::Metadata) -> Flow {
-        let mut input = match OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(src)
-        {
+        let mut input = match rot_sys::fsutil::open_nofollow(src) {
             Ok(f) => f,
             Err(e) => {
                 self.fail(src, &e);
@@ -494,7 +463,7 @@ impl<'a> Engine<'a> {
                 }
                 self.item_done(dst);
             }
-            Err(e) if e.raw_os_error() == Some(libc::EXDEV) => {
+            Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {
                 let (i, b) = scan(src, self.cancel);
                 self.p.total_items += i;
                 self.p.total_bytes += b;
@@ -671,7 +640,7 @@ impl<'a> Engine<'a> {
                 }
                 self.item_done(&dst);
             }
-            Err(e) if e.raw_os_error() == Some(libc::EXDEV) => {
+            Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {
                 let (i, b) = scan(src, self.cancel);
                 self.p.total_items += i;
                 self.p.total_bytes += b;
@@ -783,7 +752,7 @@ impl<'a> Engine<'a> {
                     self.item_done(p);
                     return Ok(());
                 }
-                Err(e) if e.raw_os_error() == Some(libc::EXDEV) => {}
+                Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {}
                 Err(e) => {
                     let _ = fs::remove_file(&res.info);
                     self.fail(p, &e);
@@ -1245,7 +1214,7 @@ mod tests {
     fn trash_then_restore_round_trip_with_collisions() {
         let t = Tmp::new();
         let home = home_trash(&t.dir("data"));
-        let uid = unsafe { libc::getuid() };
+        let uid = rot_sys::user::uid();
         let f1 = t.file("docs/a.txt", "first");
         let run = Run::new(&[]);
         let out = run.go(|e| e.trash(std::slice::from_ref(&f1), &home, uid));
@@ -1294,7 +1263,7 @@ mod tests {
     fn trashing_a_folder_with_a_link_and_emptying() {
         let t = Tmp::new();
         let home = home_trash(&t.dir("data"));
-        let uid = unsafe { libc::getuid() };
+        let uid = rot_sys::user::uid();
         let outside = t.file("outside/keep", "k");
         t.file("dir/x", "x");
         std::os::unix::fs::symlink(t.path().join("outside"), t.path().join("dir/l")).unwrap();
@@ -1449,7 +1418,7 @@ mod tests {
         assert_eq!(fs::read(both).unwrap(), b"odd");
 
         let home = home_trash(&t.dir("data"));
-        let uid = unsafe { libc::getuid() };
+        let uid = rot_sys::user::uid();
         let out = run.go(|e| e.trash(std::slice::from_ref(&src), &home, uid));
         assert!(out.ok(), "{:?}", out.errors);
         let items = crate::model::list_trash(

@@ -7,15 +7,15 @@
 
 use std::collections::HashMap;
 use std::io;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use rot_core::watch::{self, Batch, Batcher, Drained, Event};
+use rot_core::watch::{self, Batch, Batcher, Drained, Event, Guard, Woken};
+use rot_sys::poll::Interest;
 
 /// Keeps the watch thread alive; dropping it stops the thread.
 pub struct Watcher {
-    _stop: OwnedFd,
+    _guard: Guard,
 }
 
 /// A watched folder: how many levels may still be added below it, and
@@ -89,16 +89,6 @@ impl Folders {
     }
 }
 
-fn pipe() -> io::Result<(OwnedFd, OwnedFd)> {
-    let mut fds = [0 as RawFd; 2];
-    // SAFETY: `fds` has room for the two descriptors pipe2 writes.
-    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: pipe2 returned two fresh descriptors that nothing else owns.
-    Ok(unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) })
-}
-
 /// Watch `dirs` and the folders up to `recursive_depth` levels below them
 /// (0: just `dirs`); `sink` runs on the watch thread for every due batch
 /// and returns false to stop (the window is gone). Fails when none of
@@ -122,42 +112,21 @@ pub fn watch(
     if folders.notify.is_empty() {
         return Err(first_err.unwrap_or_else(|| io::Error::other("nothing to watch")));
     }
-    let (rd, wr) = pipe()?;
+    let (guard, stop) = watch::guard()?;
     std::thread::Builder::new()
         .name("rot-watch".into())
         .spawn(move || {
             let mut b = Batcher::new(Duration::from_millis(60), Duration::from_millis(300), 2000);
             loop {
                 let now = Instant::now();
-                let timeout = b.deadline().map_or(-1, |d| {
-                    i32::try_from(d.saturating_duration_since(now).as_millis().min(60_000))
-                        .unwrap_or(60_000)
-                        + 1
-                });
-                let mut fds = [
-                    libc::pollfd {
-                        fd: folders.notify.fd().as_raw_fd(),
-                        events: libc::POLLIN,
-                        revents: 0,
-                    },
-                    libc::pollfd {
-                        fd: rd.as_raw_fd(),
-                        events: libc::POLLIN,
-                        revents: 0,
-                    },
-                ];
-                // SAFETY: `fds` is a valid array of two pollfd.
-                let r = unsafe { libc::poll(fds.as_mut_ptr(), 2, timeout) };
-                if r < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
-                    return;
-                }
-                // The write end closed (or wrote): the Watcher is gone.
-                if fds.get(1).is_none_or(|p| p.revents != 0) {
-                    return;
-                }
-                if fds.first().is_some_and(|p| p.revents & libc::POLLIN != 0) {
-                    let drained = folders.notify.drain();
-                    folders.fold(drained, &mut b, Instant::now());
+                let timeout = b.deadline().map(|d| d.saturating_duration_since(now));
+                match stop.wait(folders.notify.fd(), Interest::Readable, timeout) {
+                    Ok(Woken::Stopped) | Err(_) => return,
+                    Ok(Woken::Ready) => {
+                        let drained = folders.notify.drain();
+                        folders.fold(drained, &mut b, Instant::now());
+                    }
+                    Ok(Woken::Timeout) => {}
                 }
                 if let Some(batch) = b.take_due(Instant::now())
                     && !sink(batch)
@@ -166,7 +135,7 @@ pub fn watch(
                 }
             }
         })?;
-    Ok(Watcher { _stop: wr })
+    Ok(Watcher { _guard: guard })
 }
 
 #[cfg(test)]
@@ -238,7 +207,7 @@ mod tests {
         assert!(b.take_due(t0 + ms(100)).unwrap().relist);
         let mut tree = root(0);
         fold_one(
-            &event("/d", libc::IN_DELETE_SELF, None),
+            &event("/d", rot_sys::inotify::DELETE_SELF, None),
             &mut tree,
             &mut b,
             t0,
@@ -258,7 +227,7 @@ mod tests {
                 root: false,
             },
         )]);
-        let e = event("/d/sub", libc::IN_DELETE_SELF, None);
+        let e = event("/d/sub", rot_sys::inotify::DELETE_SELF, None);
         assert!(fold_one(&e, &mut tree, &mut b, t0).is_none());
         assert!(b.take_due(t0 + ms(100)).is_none(), "no relist, no path");
     }
@@ -267,18 +236,22 @@ mod tests {
     fn a_new_folder_is_followed_only_within_the_depth() {
         let t0 = Instant::now();
         let mut b = batcher();
-        let made = event("/d", libc::IN_CREATE | libc::IN_ISDIR, Some("n"));
+        let made = event(
+            "/d",
+            rot_sys::inotify::CREATE | rot_sys::inotify::ISDIR,
+            Some("n"),
+        );
         assert_eq!(
             fold_one(&made, &mut root(2), &mut b, t0),
             Some((PathBuf::from("/d/n"), 1))
         );
         assert_eq!(fold_one(&made, &mut root(0), &mut b, t0), None);
-        let file = event("/d", libc::IN_CREATE, Some("f"));
+        let file = event("/d", rot_sys::inotify::CREATE, Some("f"));
         assert_eq!(fold_one(&file, &mut root(1), &mut b, t0), None);
         let batch = b.take_due(t0 + ms(100)).unwrap();
         assert!(batch.paths.contains(Path::new("/d/f")));
         // An event from a folder that is no longer watched is ignored.
-        let stray = event("/gone", libc::IN_CREATE, Some("x"));
+        let stray = event("/gone", rot_sys::inotify::CREATE, Some("x"));
         assert_eq!(fold_one(&stray, &mut root(1), &mut b, t0), None);
         assert!(b.take_due(t0 + ms(100)).is_none());
     }

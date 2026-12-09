@@ -21,7 +21,6 @@ accessibility = ["rot-ui/accessibility"]
 anyhow.workspace = true
 getrandom = "0.3"
 jiff.workspace = true
-libc.workspace = true
 rot-core.workspace = true
 rot-desktop = { path = "../../crates/rot-desktop" }
 rot-sys.workspace = true

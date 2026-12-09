@@ -7,7 +7,7 @@
 //! Each child gets its own session (`setsid`), an unblocked signal mask
 //! (the compositor blocks the signals it handles via signalfd, and masks
 //! are inherited), stdin from /dev/null and the session environment.
-//! Children are reaped on SIGCHLD ([`reap`]).
+//! Children are reaped on SIGCHLD (`rot_sys::process::reap_exited`).
 
 use rot_sys::process::Cmd;
 use tracing::{info, warn};
@@ -104,22 +104,6 @@ pub fn spawn(argv: &[String], env: &[(String, String)]) -> Option<u32> {
             None
         }
     }
-}
-
-/// Reap every exited child (called on SIGCHLD). Never blocks. Returns the
-/// pids reaped.
-pub fn reap() -> Vec<u32> {
-    let mut out = Vec::new();
-    loop {
-        let mut status = 0;
-        // SAFETY: waitpid with WNOHANG and a valid status pointer.
-        let pid = unsafe { libc::waitpid(-1, &mut status, libc::WNOHANG) };
-        if pid <= 0 {
-            break;
-        }
-        out.push(pid as u32);
-    }
-    out
 }
 
 /// Make the session environment visible to the systemd user manager and

@@ -15,7 +15,6 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
-libc.workspace = true
 ratatui = "0.30"
 rot-core.workspace = true
 rot-install.workspace = true

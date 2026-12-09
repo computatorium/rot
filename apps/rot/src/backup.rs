@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use clap::Subcommand;
 use rot_core::backup::{self, BackupConfig, Restic};
 use rot_core::fmt;
@@ -48,13 +48,6 @@ pub enum BackupCmd {
     Disable,
 }
 
-fn home() -> Result<PathBuf> {
-    std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .filter(|h| h.is_absolute())
-        .context("HOME is not set")
-}
-
 fn need_restic() -> Result<()> {
     if rot_sys::tools::find("restic").is_none() {
         usage!("restic is not installed: `rot add restic`");
@@ -64,7 +57,7 @@ fn need_restic() -> Result<()> {
 
 fn setup() -> Result<(BackupConfig, Restic)> {
     let cfg = rot_core::appearance::load_config()?.backup;
-    let r = match Restic::new(&cfg, &home()?) {
+    let r = match Restic::new(&cfg, &rot_sys::fsutil::home()?) {
         Ok(r) => r,
         Err(e) => usage!("{e:#}"),
     };
@@ -99,7 +92,7 @@ pub fn run(json: bool, yes: bool, cmd: Option<BackupCmd>) -> Result<()> {
     match cmd.unwrap_or(BackupCmd::Status) {
         BackupCmd::Status => {
             let cfg = rot_core::appearance::load_config()?.backup;
-            let last = Restic::new(&cfg, &home()?)
+            let last = Restic::new(&cfg, &rot_sys::fsutil::home()?)
                 .ok()
                 .filter(|r| r.password_file().exists() && rot_sys::tools::find("restic").is_some())
                 .and_then(|r| list(&r).ok())
@@ -233,7 +226,7 @@ pub fn run(json: bool, yes: bool, cmd: Option<BackupCmd>) -> Result<()> {
             let target = match target {
                 Some(t) if t.is_absolute() => t,
                 Some(t) => std::env::current_dir()?.join(t),
-                None => home()?.join(format!("rot-restore-{snapshot}")),
+                None => rot_sys::fsutil::home()?.join(format!("rot-restore-{snapshot}")),
             };
             let step = match r.restore(&snapshot, &target, &include) {
                 Ok(s) => s,

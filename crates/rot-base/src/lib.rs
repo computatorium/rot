@@ -13,6 +13,9 @@
 //!
 //! The crate has no dependencies and performs no I/O.
 
+// The allocator wrapper is the one unsafe code of the crate.
+#![allow(unsafe_code)]
+
 mod damage;
 mod lru;
 pub mod stats;

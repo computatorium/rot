@@ -51,6 +51,17 @@ impl Secret {
     }
 }
 
+/// The secret in environment variable `var`, which is removed from the
+/// environment so no child inherits it. `None` when unset or not UTF-8.
+/// Call before any thread starts.
+pub fn take_env(var: &str) -> Option<Secret> {
+    let v = std::env::var(var).ok()?;
+    // SAFETY: the caller runs before threads exist, so no other thread reads
+    // the environment concurrently.
+    unsafe { std::env::remove_var(var) };
+    Some(Secret::new(v))
+}
+
 impl PartialEq for Secret {
     fn eq(&self, other: &Self) -> bool {
         // Length-independent comparison is not needed here (local input),

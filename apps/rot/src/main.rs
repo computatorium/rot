@@ -298,10 +298,7 @@ fn run(cli: Cli) -> Result<()> {
 
 fn main() -> ExitCode {
     // Behave like other Unix tools when output is piped into `head`.
-    // SAFETY: called before any threads exist; SIG_DFL is always valid.
-    unsafe {
-        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
-    }
+    rot_sys::signal::default_sigpipe();
     rot_core::cli::finish("rot", run(Cli::parse()))
 }
 

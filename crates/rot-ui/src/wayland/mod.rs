@@ -26,7 +26,7 @@
 
 use std::any::Any;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use sctk::compositor::CompositorState;
@@ -173,9 +173,9 @@ pub struct State {
     /// An idle callback continues pumping (see `schedule_pump`).
     idle_pump: bool,
     exit: bool,
-    /// Timestamp of the input event the next commit answers (ms,
-    /// compositor clock), for the input-to-commit budget.
-    input_ms: Option<u32>,
+    /// When the input event the next commit answers arrived, for the
+    /// input-to-commit budget.
+    input_at: Option<Instant>,
 }
 
 /// Open one surface and run until [`Ui::quit`] or the compositor closes it:
@@ -277,7 +277,7 @@ pub fn run_multi(
         a11y: None,
         idle_pump: false,
         exit: false,
-        input_ms: None,
+        input_at: None,
         globals,
     };
     // Output sizes are needed to place a layer surface.

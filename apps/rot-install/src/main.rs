@@ -170,13 +170,11 @@ fn print_steps(env: &Env, p: &Prepared) -> Result<()> {
 /// on the terminal without echo.
 fn secrets(p: &Prepared) -> Result<Secrets> {
     let get = |var: &str, what: &str| -> Result<Secret> {
-        if let Ok(v) = std::env::var(var) {
-            // SAFETY: single-threaded at this point; the variable is not needed again.
-            unsafe { std::env::remove_var(var) };
+        if let Some(v) = rot_sys::secret::take_env(var) {
             if v.is_empty() {
                 bail!("{var} is empty");
             }
-            return Ok(Secret::new(v));
+            return Ok(v);
         }
         loop {
             let a = prompt_hidden(&format!("{what}: "))?;
@@ -212,21 +210,12 @@ fn secrets(p: &Prepared) -> Result<Secrets> {
 fn prompt_hidden(prompt: &str) -> Result<Secret> {
     eprint!("{prompt}");
     std::io::stderr().flush()?;
-    // SAFETY: plain termios calls on stdin with a zeroed struct filled by tcgetattr.
-    let saved = unsafe {
-        let mut t: libc::termios = std::mem::zeroed();
-        if libc::tcgetattr(0, &mut t) != 0 {
-            bail!("standard input is not a terminal; set the ROT_INSTALL_* variables instead");
-        }
-        let saved = t;
-        t.c_lflag &= !libc::ECHO;
-        libc::tcsetattr(0, libc::TCSANOW, &t);
-        saved
+    let Ok(echo) = rot_sys::term::NoEcho::new(&std::io::stdin()) else {
+        bail!("standard input is not a terminal; set the ROT_INSTALL_* variables instead");
     };
     let mut line = String::new();
     let r = std::io::stdin().lock().read_line(&mut line);
-    // SAFETY: restores the attributes read above.
-    unsafe { libc::tcsetattr(0, libc::TCSANOW, &saved) };
+    drop(echo);
     eprintln!();
     r?;
     let s = Secret::new(line.trim_end_matches(['\n', '\r']).to_string());

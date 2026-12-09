@@ -9,6 +9,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
+use rot_sys::signal::{Pidfd, Signal};
+
 /// Fields of /proc/PID/stat that Monitor uses. `comm` borrows the text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Stat<'a> {
@@ -205,17 +207,10 @@ impl ProcSampler {
     }
 
     pub fn system() -> ProcSampler {
-        // SAFETY: sysconf has no preconditions.
-        let (tck, page) = unsafe {
-            (
-                libc::sysconf(libc::_SC_CLK_TCK),
-                libc::sysconf(libc::_SC_PAGESIZE),
-            )
-        };
         let mut s = ProcSampler::new(
             "/proc".into(),
-            if tck > 0 { tck as f64 } else { 100.0 },
-            if page > 0 { page as u64 } else { 4096 },
+            rot_sys::sysconf::clock_ticks() as f64,
+            rot_sys::sysconf::page_size(),
         );
         s.load_users();
         s
@@ -455,12 +450,12 @@ pub enum Sig {
 }
 
 impl Sig {
-    pub fn number(self) -> i32 {
+    fn signal(self) -> Signal {
         match self {
-            Sig::Term => libc::SIGTERM,
-            Sig::Kill => libc::SIGKILL,
-            Sig::Stop => libc::SIGSTOP,
-            Sig::Cont => libc::SIGCONT,
+            Sig::Term => Signal::Term,
+            Sig::Kill => Signal::Kill,
+            Sig::Stop => Signal::Stop,
+            Sig::Cont => Signal::Cont,
         }
     }
     pub fn name(self) -> &'static str {
@@ -516,44 +511,16 @@ pub fn same_process(stat_text: &str, start: u64) -> bool {
 /// the pidfd, never through the number. Refuses pid 0 and pids that would be
 /// read as a process group by the kernel.
 pub fn send_signal(pid: u32, start: u64, sig: Sig) -> Result<(), String> {
-    use std::os::fd::{FromRawFd, OwnedFd};
     if pid == 0 || pid > i32::MAX as u32 {
         return Err(format!("{pid} is not a process id"));
     }
-    // SAFETY: pidfd_open takes a pid and flags and returns a new fd or -1.
-    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0) };
-    if fd < 0 {
-        return Err(std::io::Error::last_os_error().to_string());
-    }
-    // SAFETY: `fd` is a fresh descriptor that nothing else owns.
-    let fd = unsafe { OwnedFd::from_raw_fd(fd as i32) };
+    let fd = Pidfd::open(pid).map_err(|e| e.to_string())?;
     let text = std::fs::read_to_string(format!("/proc/{pid}/stat"))
         .map_err(|e| format!("the process is gone ({e})"))?;
     if !same_process(&text, start) {
         return Err("the process ended and its pid was reused; nothing sent".into());
     }
-    // SAFETY: pidfd_send_signal on an owned pidfd with a valid signal and no
-    // siginfo.
-    let r = unsafe {
-        libc::syscall(
-            libc::SYS_pidfd_send_signal,
-            std::os::fd::AsRawFd::as_raw_fd(&fd),
-            sig.number(),
-            std::ptr::null::<libc::siginfo_t>(),
-            0,
-        )
-    };
-    if r == 0 {
-        Ok(())
-    } else {
-        Err(std::io::Error::last_os_error().to_string())
-    }
-}
-
-/// The caller's real uid.
-pub fn my_uid() -> u32 {
-    // SAFETY: getuid cannot fail.
-    unsafe { libc::getuid() }
+    fd.send(sig.signal()).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

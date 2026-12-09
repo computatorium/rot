@@ -11,7 +11,6 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 jiff.workspace = true
-libc.workspace = true
 rot-sys.workspace = true
 rot-theme.workspace = true
 serde.workspace = true

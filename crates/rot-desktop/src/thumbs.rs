@@ -59,12 +59,7 @@ impl Size {
 const FAIL_APP: &str = "rot";
 
 fn cache_home() -> Option<PathBuf> {
-    match std::env::var_os("XDG_CACHE_HOME") {
-        Some(p) if !p.is_empty() && Path::new(&p).is_absolute() => Some(PathBuf::from(p)),
-        _ => std::env::var_os("HOME")
-            .filter(|h| !h.is_empty())
-            .map(|h| PathBuf::from(h).join(".cache")),
-    }
+    rot_sys::fsutil::xdg_cache_home().ok()
 }
 
 /// `<cache>/thumbnails`.

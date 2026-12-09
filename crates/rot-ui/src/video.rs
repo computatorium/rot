@@ -54,6 +54,10 @@ pub struct NativeSurface {
 // libwayland's proxy and display functions are thread-safe (EGL and the
 // application's render thread use them from their own thread, which is the
 // point of this type); the lifetime rule is the documented contract.
+#[allow(
+    unsafe_code,
+    reason = "the one Send impl of an opaque libwayland handle"
+)]
 unsafe impl Send for NativeSurface {}
 
 /// A transparent widget that marks where the video shows.

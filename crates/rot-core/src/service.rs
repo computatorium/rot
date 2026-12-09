@@ -14,7 +14,7 @@ fn systemctl(m: Manager, args: &[&str]) -> Option<(bool, String)> {
     let mut c = Cmd::tool("systemctl").ok()?.env("LC_ALL", "C");
     if m == Manager::User {
         // Without a user session bus there is no user manager to ask.
-        std::env::var_os("XDG_RUNTIME_DIR")?;
+        rot_sys::fsutil::xdg_runtime_dir()?;
         c = c.arg("--user");
     }
     let f = c

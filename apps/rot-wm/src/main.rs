@@ -123,6 +123,10 @@ fn check_config(user: Option<PathBuf>) -> Result<()> {
     }
 }
 
+#[allow(
+    unsafe_code,
+    reason = "calloop requires an unsafe borrow of the Wayland display source"
+)]
 fn run(nested: bool, user_config: Option<PathBuf>) -> Result<()> {
     let paths = Paths::standard(user_config);
     let config = paths.load().unwrap_or_else(|errs| {
@@ -189,8 +193,7 @@ fn run(nested: bool, user_config: Option<PathBuf>) -> Result<()> {
         nested,
     );
 
-    let ipc_path = std::env::var_os("XDG_RUNTIME_DIR")
-        .map(|d| ipc::socket_path(std::path::Path::new(&d), &socket_name));
+    let ipc_path = rot_sys::fsutil::xdg_runtime_dir().map(|d| ipc::socket_path(&d, &socket_name));
     match &ipc_path {
         Some(p) => {
             if let Err(e) = server::start(&mut rot, p) {
@@ -213,7 +216,7 @@ fn run(nested: bool, user_config: Option<PathBuf>) -> Result<()> {
         .handle()
         .insert_source(signals, |ev, _, rot| match ev.signal() {
             Signal::SIGCHLD => {
-                for pid in spawn::reap() {
+                for pid in rot_sys::process::reap_exited() {
                     rot.child_exited(pid);
                 }
             }

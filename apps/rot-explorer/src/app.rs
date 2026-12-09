@@ -26,6 +26,7 @@ use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use rot_core::fmt;
+use rot_core::watch::MountWatch;
 use rot_desktop::Entry as AppEntry;
 use rot_ui::{
     Align, App, Breadcrumbs, Cell, Column, ColumnWidth, Container, DialogId, DialogResult, Event,
@@ -400,61 +401,20 @@ struct Env {
 
 impl Env {
     fn detect() -> Env {
-        let home = std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from);
-        let dir = |var: &str, rel: &str| {
-            std::env::var_os(var)
-                .filter(|s| !s.is_empty())
-                .map_or_else(|| home.join(rel), PathBuf::from)
-        };
+        let home = rot_sys::fsutil::home().unwrap_or_else(|_| PathBuf::from("/"));
         Env {
-            config_home: dir("XDG_CONFIG_HOME", ".config"),
-            data_home: dir("XDG_DATA_HOME", ".local/share"),
-            // SAFETY: getuid cannot fail.
-            uid: unsafe { libc::getuid() },
+            config_home: rot_sys::fsutil::xdg_config_home()
+                .unwrap_or_else(|_| home.join(".config")),
+            data_home: rot_sys::fsutil::xdg_data_home()
+                .unwrap_or_else(|_| home.join(".local/share")),
+            uid: rot_sys::user::uid(),
             home,
         }
     }
 }
 
 fn space_of(dir: &Path) -> Option<(u64, u64)> {
-    use std::os::unix::ffi::OsStrExt;
-    let c = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
-    // SAFETY: statvfs fills the zeroed struct; `c` is a valid C string.
-    unsafe {
-        let mut s: libc::statvfs = std::mem::zeroed();
-        if libc::statvfs(c.as_ptr(), &mut s) != 0 {
-            return None;
-        }
-        let f = s.f_frsize as u64;
-        Some((s.f_bavail as u64 * f, s.f_blocks as u64 * f))
-    }
-}
-
-/// Block until the mount table changes (poll on mountinfo signals changes
-/// with POLLERR | POLLPRI), tell the UI each time, and end when the loop
-/// does.
-fn watch_mounts(waker: &Waker) -> Msg {
-    use std::os::fd::AsRawFd;
-    let Ok(f) = std::fs::File::open("/proc/self/mountinfo") else {
-        return Msg::Mounts;
-    };
-    loop {
-        let mut p = libc::pollfd {
-            fd: f.as_raw_fd(),
-            events: libc::POLLPRI,
-            revents: 0,
-        };
-        // SAFETY: one valid pollfd.
-        let r = unsafe { libc::poll(&mut p, 1, -1) };
-        if r < 0 && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
-            return Msg::Mounts;
-        }
-        if r > 0 && !waker.send(Msg::Mounts) {
-            return Msg::Mounts;
-        }
-        // Debounce a burst of mount events.
-        std::thread::sleep(Duration::from_millis(300));
-    }
+    rot_sys::fsutil::space(dir).ok()
 }
 
 const SHORT_LIST: usize = 8;
@@ -462,6 +422,8 @@ const SHORT_LIST: usize = 8;
 pub struct Explorer {
     cfg: Config,
     env: Env,
+    /// Reports changes to the mount table; stops with the window.
+    mounts: Option<MountWatch>,
     db: Arc<MimeDb>,
     waker: Option<Waker>,
     // widgets
@@ -708,6 +670,7 @@ impl Explorer {
         let mut e = Explorer {
             cfg,
             env,
+            mounts: None,
             db: Arc::new(db),
             waker: None,
             menu,
@@ -2371,8 +2334,9 @@ impl Explorer {
 
 impl App for Explorer {
     fn start(&mut self, ui: &mut Ui, waker: Waker) {
+        let mount_waker = waker.clone();
+        self.mounts = MountWatch::spawn(move || mount_waker.send(Msg::Mounts)).ok();
         self.waker = Some(waker);
-        self.spawn(ui, "mounts", |w| watch_mounts(&w));
         self.spawn(ui, "apps", |_| {
             Msg::Apps(Arc::new(rot_desktop::load_apps()))
         });

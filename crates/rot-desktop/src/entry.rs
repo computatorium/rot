@@ -77,12 +77,7 @@ pub fn env_locale() -> String {
 
 /// Current desktops (`XDG_CURRENT_DESKTOP`, colon-separated).
 pub fn current_desktops() -> Vec<String> {
-    std::env::var("XDG_CURRENT_DESKTOP")
-        .unwrap_or_default()
-        .split(':')
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .collect()
+    rot_sys::fsutil::xdg_current_desktops()
 }
 
 /// Unescape a string value (`\s \n \t \r \\`).
@@ -412,24 +407,8 @@ fn parse_with(
 /// `~/.local/share`), then `$XDG_DATA_DIRS` (default
 /// `/usr/local/share:/usr/share`).
 pub fn data_dirs() -> Vec<PathBuf> {
-    let mut v = Vec::new();
-    match std::env::var_os("XDG_DATA_HOME").filter(|s| !s.is_empty()) {
-        Some(d) => v.push(PathBuf::from(d)),
-        None => {
-            if let Some(h) = std::env::var_os("HOME") {
-                v.push(PathBuf::from(h).join(".local/share"));
-            }
-        }
-    }
-    let dirs = std::env::var("XDG_DATA_DIRS")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
-    v.extend(
-        dirs.split(':')
-            .filter(|d| d.starts_with('/'))
-            .map(PathBuf::from),
-    );
+    let mut v: Vec<PathBuf> = rot_sys::fsutil::xdg_data_home().ok().into_iter().collect();
+    v.extend(rot_sys::fsutil::xdg_data_dirs());
     v
 }
 

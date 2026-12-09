@@ -14,13 +14,13 @@
 //! instants through an explicit [`jiff::tz::TimeZone`] ([`local_to_unix`],
 //! [`CivilDate::at_unix`]) with jiff's `compatible` disambiguation.
 
-use std::ffi::CStr;
 use std::fmt;
 use std::sync::OnceLock;
 
 use jiff::civil::Date;
 use jiff::tz::{Offset, TimeZone};
 use jiff::{Span, Unit, Zoned};
+use rot_sys::locale::{Item, TimeLocale};
 
 /// Day of the week, Monday first (ISO 8601).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -378,11 +378,6 @@ pub struct Locale {
     first_weekday: Weekday,
 }
 
-/// glibc's `_NL_TIME_FIRST_WEEKDAY` and `_NL_TIME_WEEK_1STDAY` (not in the
-/// `libc` crate): item 104 and 102 of `LC_TIME`.
-const NL_TIME_FIRST_WEEKDAY: libc::nl_item = 0x2_0000 + 104;
-const NL_TIME_WEEK_1STDAY: libc::nl_item = 0x2_0000 + 102;
-
 impl Locale {
     /// The C/POSIX locale: English names, 24-hour time, Monday first
     /// (ISO), ISO dates.
@@ -436,28 +431,12 @@ impl Locale {
     /// A named locale (`de_DE.UTF-8`; "" is the environment's), or `None`
     /// when the system has no such locale.
     pub fn load(name: &str) -> Option<Locale> {
-        let c = std::ffi::CString::new(name).ok()?;
-        // SAFETY: `c` is a valid C string; the returned locale object is
-        // used only below and freed before returning.
-        let loc = unsafe { libc::newlocale(1 << libc::LC_TIME, c.as_ptr(), std::ptr::null_mut()) };
-        if loc.is_null() {
-            return None;
-        }
-        let item = |i: libc::nl_item| -> Option<String> {
-            // SAFETY: `loc` is a live locale object; nl_langinfo_l returns
-            // a NUL-terminated string owned by it (valid until freelocale)
-            // or a pointer to an empty string; it is copied at once.
-            let p = unsafe { libc::nl_langinfo_l(i, loc) };
-            if p.is_null() {
-                return None;
-            }
-            let s = unsafe { CStr::from_ptr(p) }.to_str().ok()?;
-            Some(s.to_owned())
-        };
+        let loc = TimeLocale::load(name)?;
+        let item = |i: Item| loc.langinfo(i);
         let base = Locale::posix();
-        let names = |first: libc::nl_item, n: usize, sunday_first: bool, fallback: &[String]| {
-            let mut v: Vec<String> = (0..n as libc::nl_item)
-                .map(|i| item(first + i).filter(|s| !s.is_empty()))
+        let names = |item_of: fn(u8) -> Item, n: u8, sunday_first: bool, fallback: &[String]| {
+            let mut v: Vec<String> = (0..n)
+                .map(|i| item(item_of(i)).filter(|s| !s.is_empty()))
                 .zip(fallback_cycle(fallback, sunday_first))
                 .map(|(got, fb)| got.unwrap_or(fb))
                 .collect();
@@ -467,50 +446,27 @@ impl Locale {
             }
             v
         };
-        let out = Locale {
-            months: to_array(names(libc::MON_1, 12, false, &base.months)),
-            months_short: to_array(names(libc::ABMON_1, 12, false, &base.months_short)),
-            days: to_array(names(libc::DAY_1, 7, true, &base.days)),
-            days_short: to_array(names(libc::ABDAY_1, 7, true, &base.days_short)),
-            date_fmt: item(libc::D_FMT)
+        let text = |i: Item, fallback: &String| {
+            item(i)
                 .filter(|s| !s.is_empty())
-                .unwrap_or(base.date_fmt.clone()),
-            time_fmt: item(libc::T_FMT)
-                .filter(|s| !s.is_empty())
-                .unwrap_or(base.time_fmt.clone()),
-            time12_fmt: item(libc::T_FMT_AMPM)
-                .filter(|s| !s.is_empty())
-                .unwrap_or(base.time12_fmt.clone()),
-            datetime_fmt: item(libc::D_T_FMT)
-                .filter(|s| !s.is_empty())
-                .unwrap_or(base.datetime_fmt.clone()),
-            am: item(libc::AM_STR).unwrap_or(base.am.clone()),
-            pm: item(libc::PM_STR).unwrap_or(base.pm.clone()),
+                .unwrap_or_else(|| fallback.clone())
+        };
+        Some(Locale {
+            months: to_array(names(Item::Month, 12, false, &base.months)),
+            months_short: to_array(names(Item::MonthShort, 12, false, &base.months_short)),
+            days: to_array(names(Item::Day, 7, true, &base.days)),
+            days_short: to_array(names(Item::DayShort, 7, true, &base.days_short)),
+            date_fmt: text(Item::DateFormat, &base.date_fmt),
+            time_fmt: text(Item::TimeFormat, &base.time_fmt),
+            time12_fmt: text(Item::Time12Format, &base.time12_fmt),
+            datetime_fmt: text(Item::DateTimeFormat, &base.datetime_fmt),
+            am: item(Item::Am).unwrap_or(base.am.clone()),
+            pm: item(Item::Pm).unwrap_or(base.pm.clone()),
             first_weekday: {
-                // SAFETY: as above. FIRST_WEEKDAY points at one byte
-                // (1 = Sunday); WEEK_1STDAY's "pointer" is the number
-                // itself (19971130 = a Sunday, 19971201 = a Monday).
-                let (fw, w1) = unsafe {
-                    (
-                        libc::nl_langinfo_l(NL_TIME_FIRST_WEEKDAY, loc),
-                        libc::nl_langinfo_l(NL_TIME_WEEK_1STDAY, loc),
-                    )
-                };
-                let fw = if fw.is_null() {
-                    0
-                } else {
-                    // SAFETY: non-null, points at a readable byte.
-                    i64::from(unsafe { *fw.cast::<u8>() })
-                };
-                // glibc builds the "pointer" from a 32-bit word: the upper
-                // half of a 64-bit pointer is whatever was in the register.
-                let w1 = i64::from(w1 as usize as u32);
+                let (fw, w1) = loc.week_info();
                 first_weekday_of(fw, w1).unwrap_or(base.first_weekday)
             },
-        };
-        // SAFETY: `loc` came from newlocale and is not used afterwards.
-        unsafe { libc::freelocale(loc) };
-        Some(out)
+        })
     }
 
     /// The first day of the week.
@@ -1199,37 +1155,22 @@ mod tests {
     /// glibc's own `strftime_l` for `pattern` at `z`, in the named locale;
     /// `None` when the system has no such locale.
     fn glibc_strftime(locale: &str, pattern: &str, z: &Zoned) -> Option<String> {
-        let name = std::ffi::CString::new(locale).ok()?;
-        let fmt = std::ffi::CString::new(pattern).ok()?;
-        let abbr =
-            std::ffi::CString::new(z.time_zone().to_offset_info(z.timestamp()).abbreviation())
-                .ok()?;
-        // SAFETY: `name` is a valid C string; the locale object is freed
-        // below and not used afterwards.
-        let loc =
-            unsafe { libc::newlocale(libc::LC_ALL_MASK, name.as_ptr(), std::ptr::null_mut()) };
-        if loc.is_null() {
-            return None;
-        }
-        // SAFETY: `tm` is plain data; every field glibc reads is set.
-        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-        tm.tm_year = i32::from(z.year()) - 1900;
-        tm.tm_mon = i32::from(z.month()) - 1;
-        tm.tm_mday = i32::from(z.day());
-        tm.tm_hour = i32::from(z.hour());
-        tm.tm_min = i32::from(z.minute());
-        tm.tm_sec = i32::from(z.second());
-        tm.tm_wday = i32::from(z.weekday().to_sunday_zero_offset());
-        tm.tm_yday = i32::from(z.day_of_year()) - 1;
-        tm.tm_zone = abbr.as_ptr();
-        let mut buf = [0u8; 512];
-        // SAFETY: `buf` is valid for its length, `fmt` and `abbr` are C
-        // strings that outlive the call, `loc` is a live locale object.
-        let n =
-            unsafe { libc::strftime_l(buf.as_mut_ptr().cast(), buf.len(), fmt.as_ptr(), &tm, loc) };
-        // SAFETY: `loc` came from newlocale.
-        unsafe { libc::freelocale(loc) };
-        String::from_utf8(buf.get(..n)?.to_vec()).ok()
+        let abbr = z.time_zone().to_offset_info(z.timestamp());
+        rot_sys::locale::strftime_l(
+            locale,
+            pattern,
+            &rot_sys::locale::Tm {
+                year: i32::from(z.year()),
+                month: i32::from(z.month()),
+                day: i32::from(z.day()),
+                hour: i32::from(z.hour()),
+                minute: i32::from(z.minute()),
+                second: i32::from(z.second()),
+                weekday: i32::from(z.weekday().to_sunday_zero_offset()),
+                day_of_year: i32::from(z.day_of_year()),
+                zone: abbr.abbreviation(),
+            },
+        )
     }
 
     /// The conversions compared with glibc; `%z` and `%s` need a

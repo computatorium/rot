@@ -1091,7 +1091,7 @@ fn check_audio(f: &Facts) -> Finding {
             Err(_) => finding,
         };
     }
-    if std::env::var_os("XDG_RUNTIME_DIR").is_none() {
+    if rot_sys::fsutil::xdg_runtime_dir().is_none() {
         return ok(id, "PipeWire installed (no user session to check)");
     }
     let units = ["pipewire.socket", "wireplumber.service"];

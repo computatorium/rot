@@ -17,6 +17,9 @@
 //! new one; three failed starts in a row stop that (clients are refused,
 //! not left hanging).
 
+// DRM/EGL, shm and libwayland handles, and fork/exec hooks have no safe API.
+#![allow(unsafe_code)]
+
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::process::Stdio;
 

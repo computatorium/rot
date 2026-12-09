@@ -15,9 +15,9 @@ accessibility = ["dep:accesskit", "dep:accesskit_unix"]
 
 [dependencies]
 anyhow.workspace = true
-libc.workspace = true
 rot-base.workspace = true
 rot-core.workspace = true
+rot-sys.workspace = true
 rot-text = { path = "../rot-text" }
 rot-theme.workspace = true
 serde.workspace = true
@@ -27,13 +27,16 @@ tiny-skia = "0.12"
 png = "0.18"
 regex = "1"
 resvg = { version = "0.48", default-features = false }
-toml.workspace = true
 smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop", "xkbcommon"] }
 # libwayland-client (not the pure-Rust backend): libmpv and EGL share the
 # process's wl_display (see VideoSurface).
 wayland-backend = { version = "0.3", features = ["client_system"] }
 accesskit = { version = "0.25", optional = true }
 accesskit_unix = { version = "0.24", optional = true }
+
+[package.metadata.cargo-machete]
+# Linked only to turn on `client_system` (see above).
+ignored = ["wayland-backend"]
 
 [lints]
 workspace = true

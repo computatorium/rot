@@ -1,7 +1,9 @@
 //! Small filesystem helpers.
 
+use std::ffi::CString;
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
+use std::io::{self, Write};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
@@ -133,6 +135,14 @@ pub fn read_attr(path: impl AsRef<Path>) -> Option<String> {
     })
 }
 
+/// `$HOME`.
+pub fn home() -> Result<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from)
+        .ok_or_else(|| anyhow::anyhow!("HOME is not set"))
+}
+
 /// `$XDG_CONFIG_HOME` or `~/.config`.
 pub fn xdg_config_home() -> Result<PathBuf> {
     xdg_dir("XDG_CONFIG_HOME", ".config")
@@ -143,6 +153,61 @@ pub fn xdg_state_home() -> Result<PathBuf> {
     xdg_dir("XDG_STATE_HOME", ".local/state")
 }
 
+/// `$XDG_DATA_HOME` or `~/.local/share`.
+pub fn xdg_data_home() -> Result<PathBuf> {
+    xdg_dir("XDG_DATA_HOME", ".local/share")
+}
+
+/// `$XDG_CACHE_HOME` or `~/.cache`.
+pub fn xdg_cache_home() -> Result<PathBuf> {
+    xdg_dir("XDG_CACHE_HOME", ".cache")
+}
+
+/// `$XDG_RUNTIME_DIR`; `None` outside a login session.
+pub fn xdg_runtime_dir() -> Option<PathBuf> {
+    std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+}
+
+/// `$XDG_CONFIG_DIRS` or `/etc/xdg`, most important first.
+pub fn xdg_config_dirs() -> Vec<PathBuf> {
+    xdg_list("XDG_CONFIG_DIRS", "/etc/xdg")
+}
+
+/// `$XDG_DATA_DIRS` or `/usr/local/share:/usr/share`, most important first.
+pub fn xdg_data_dirs() -> Vec<PathBuf> {
+    xdg_list("XDG_DATA_DIRS", "/usr/local/share:/usr/share")
+}
+
+/// The desktops named by `$XDG_CURRENT_DESKTOP` (colon separated).
+pub fn xdg_current_desktops() -> Vec<String> {
+    std::env::var("XDG_CURRENT_DESKTOP")
+        .map(|v| {
+            v.split(':')
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The raw `$XDG_CONFIG_DIRS` value, for composing a child's environment.
+pub fn xdg_config_dirs_raw() -> Option<String> {
+    std::env::var("XDG_CONFIG_DIRS").ok()
+}
+
+fn xdg_list(var: &str, fallback: &str) -> Vec<PathBuf> {
+    let v = std::env::var(var)
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| fallback.to_owned());
+    v.split(':')
+        .filter(|s| s.starts_with('/'))
+        .map(PathBuf::from)
+        .collect()
+}
+
 fn xdg_dir(var: &str, fallback: &str) -> Result<PathBuf> {
     if let Some(v) = std::env::var_os(var) {
         let p = PathBuf::from(v);
@@ -150,8 +215,85 @@ fn xdg_dir(var: &str, fallback: &str) -> Result<PathBuf> {
             return Ok(p);
         }
     }
-    let home = std::env::var_os("HOME").ok_or_else(|| anyhow::anyhow!("HOME is not set"))?;
-    Ok(PathBuf::from(home).join(fallback))
+    Ok(home()?.join(fallback))
+}
+
+/// Atomically exchange two paths (`renameat2(RENAME_EXCHANGE)`). Fails with
+/// `ErrorKind::Unsupported` where the kernel or filesystem cannot.
+pub fn exchange(a: &Path, b: &Path) -> io::Result<()> {
+    let c = |p: &Path| CString::new(p.as_os_str().as_bytes()).map_err(io::Error::other);
+    let (ca, cb) = (c(a)?, c(b)?);
+    // SAFETY: two valid NUL-terminated paths; the syscall only reads them.
+    let r = unsafe {
+        libc::syscall(
+            libc::SYS_renameat2,
+            libc::AT_FDCWD,
+            ca.as_ptr(),
+            libc::AT_FDCWD,
+            cb.as_ptr(),
+            libc::RENAME_EXCHANGE,
+        )
+    };
+    if r == 0 {
+        return Ok(());
+    }
+    let e = io::Error::last_os_error();
+    match e.raw_os_error() {
+        Some(libc::ENOSYS | libc::EINVAL | libc::ENOTSUP) => {
+            Err(io::Error::new(io::ErrorKind::Unsupported, e))
+        }
+        _ => Err(e),
+    }
+}
+
+/// Open `path` for reading without following a symbolic link in its last
+/// component.
+pub fn open_nofollow(path: &Path) -> io::Result<File> {
+    OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+}
+
+/// Open `path` for reading in a way that never blocks or has side effects
+/// on a special file: no link followed, no waiting on a FIFO, no controlling
+/// terminal. The caller checks the handle is what it expects.
+pub fn open_probe(path: &Path) -> io::Result<File> {
+    OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW | libc::O_NOCTTY)
+        .open(path)
+}
+
+/// Open a block device with `O_EXCL`: fails with `ErrorKind::ResourceBusy`
+/// when something holds it (a mount, device mapper, RAID).
+pub fn open_exclusive(path: &Path) -> io::Result<File> {
+    OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_EXCL)
+        .open(path)
+}
+
+/// Whether `path` is a real directory (not a link) with the sticky bit.
+pub fn is_sticky_dir(path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    fs::symlink_metadata(path).is_ok_and(|m| m.is_dir() && m.mode() & 0o1000 != 0)
+}
+
+/// `(major, minor)` of a device number (`st_rdev`).
+pub fn dev_numbers(rdev: u64) -> (u32, u32) {
+    (libc::major(rdev), libc::minor(rdev))
+}
+
+/// Create a FIFO at `path`.
+pub fn mkfifo(path: &Path, mode: u32) -> io::Result<()> {
+    let c = CString::new(path.as_os_str().as_bytes()).map_err(io::Error::other)?;
+    // SAFETY: `c` is a valid NUL-terminated path.
+    if unsafe { libc::mkfifo(c.as_ptr(), mode) } == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
 }
 
 /// Bytes available to unprivileged users on the filesystem holding `path`.
@@ -162,8 +304,7 @@ pub fn free_bytes(path: &Path) -> Result<u64> {
 /// (available to unprivileged users, total size) in bytes of the
 /// filesystem holding `path`.
 pub fn space(path: &Path) -> Result<(u64, u64)> {
-    use std::os::unix::ffi::OsStrExt;
-    let c = std::ffi::CString::new(path.as_os_str().as_bytes())
+    let c = CString::new(path.as_os_str().as_bytes())
         .with_context(|| format!("{} contains a NUL byte", path.display()))?;
     // SAFETY: zeroed statvfs is a valid out-parameter; `c` is NUL-terminated.
     let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
@@ -284,5 +425,46 @@ mod tests {
         assert_eq!(m[2].target, Path::new("/mnt/a b"));
         assert_eq!(unescape_octal("a\\0"), "a\\0");
         fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn exchange_swaps_two_paths_on_tmpfs() {
+        // /dev/shm is tmpfs, which supports RENAME_EXCHANGE.
+        let d = Path::new("/dev/shm").join(format!("rot-sys-ex-{}", std::process::id()));
+        if fs::create_dir_all(&d).is_err() {
+            return;
+        }
+        let (a, b) = (d.join("a"), d.join("b"));
+        fs::write(&a, "one").unwrap();
+        fs::create_dir(&b).unwrap();
+        match exchange(&a, &b) {
+            Ok(()) => {
+                assert!(a.is_dir());
+                assert_eq!(fs::read_to_string(&b).unwrap(), "one");
+            }
+            Err(e) => assert_eq!(e.kind(), io::ErrorKind::Unsupported),
+        }
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn sticky_directories_and_fifos() {
+        assert!(is_sticky_dir(Path::new("/tmp")));
+        assert!(!is_sticky_dir(Path::new("/usr")));
+        let d = std::env::temp_dir().join(format!("rot-sys-fifo-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        let f = d.join("pipe");
+        mkfifo(&f, 0o600).unwrap();
+        assert!(open_probe(&f).is_ok(), "a FIFO opens without blocking");
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn xdg_directories_come_from_the_environment_or_home() {
+        // Environment-dependent; only the shape is checked.
+        if let Ok(p) = xdg_data_home() {
+            assert!(p.is_absolute());
+        }
+        assert!(!xdg_data_dirs().is_empty());
     }
 }
