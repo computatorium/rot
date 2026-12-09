@@ -1,15 +1,46 @@
-//! Rot text: font discovery, shaping, layout, glyph cache and rasterization.
+//! Rot text: font discovery, shaping, layout, caches and rasterization.
 //!
 //! One implementation per concern (see `docs/ARCHITECTURE.md`, "Native
-//! platform"):
+//! platform"). The decisions, so they are made once:
 //!
-//! - fonts and fallback: `fontique` with its Fontconfig backend, so the
-//!   system's Fontconfig rules (aliases, substitutions) apply;
-//! - shaping, bidi, line breaking and layout: `parley`;
-//! - rasterization: `swash` (hinted at small sizes, grayscale by default,
-//!   horizontal RGB/BGR subpixel only when configured for an output);
-//! - compositing: straight into a `tiny-skia` pixmap (premultiplied RGBA,
-//!   or BGRA for `wl_shm` ARGB8888 buffers).
+//! - **Fonts and fallback:** `fontique` with its Fontconfig backend, so the
+//!   system's aliases and substitutions apply. The default *locale*
+//!   ([`TextSystem::set_locale`], initially from `LC_ALL`/`LC_MESSAGES`/
+//!   `LANG`) is passed to parley, so Han unification picks the regional
+//!   face where Fontconfig distinguishes them. The family chain is: the
+//!   style's families, a generic sans-serif or monospace family, then emoji.
+//! - **Shaping, bidi, segmentation, line breaking:** `parley`, with its
+//!   `complex-scripts` dictionaries compiled in, so Thai, Lao, Khmer,
+//!   Myanmar and CJK break at word boundaries.
+//! - **Rasterization:** `swash`. Hinting applies at or below 24 physical
+//!   px. Anti-aliasing is grayscale unless the output is an unrotated,
+//!   scale-1 horizontal RGB/BGR panel ([`RenderConfig`]).
+//! - **Glyphs are cached as per-glyph masks, with no atlas.** Rot
+//!   composites on the CPU into shared memory, so a texture atlas buys
+//!   nothing. Horizontal subpixel *positioning* uses 4 buckets; the
+//!   vertical position snaps to the baseline pixel. The cache is a
+//!   byte-bounded [`rot_base::Lru`] (4 MiB).
+//! - **Compositing:** straight into a premultiplied RGBA or BGRA buffer
+//!   ([`Canvas`]); backgrounds first, then glyphs, then underline and
+//!   strikethrough from the font's own decoration metrics.
+//! - **Rich text** is [`Span`]s: weight, italic, colour, size, family,
+//!   underline, strikethrough and background. IME preedit is an underline
+//!   span ([`Span::preedit`]).
+//! - **Editing geometry** (`hit`, `caret`, `selection_rects`, `move_caret`)
+//!   is parley's, with logical-order helpers in [`next_grapheme`] and
+//!   friends.
+//!
+//! # Three ways to get a layout
+//!
+//! | Use | API | Shapes when |
+//! |---|---|---|
+//! | one-off | [`TextSystem::layout`], [`TextSystem::layout_rich`] | every call |
+//! | repeated plain text (cells, labels, titles) | [`TextSystem::layout_cached`], [`TextSystem::layout_elided`] | first sight of `(text, style, width, scale)`; a hit allocates nothing |
+//! | one widget's own text | [`Paragraph`] | text, style, spans, scale or fonts change; a width change only re-breaks |
+//!
+//! The shaped-text cache is a 2 MiB [`rot_base::Lru`] keyed by `Copy`
+//! values, with the text stored to verify hits, and invalidated by an
+//! epoch that font and locale changes bump.
 //!
 //! Layouts are built at a *display scale*: all internal coordinates are
 //! physical pixels, so glyphs are shaped and rasterized at their real size
@@ -20,7 +51,7 @@
 //! use rot_text::{TextSystem, TextStyle};
 //! let mut ts = TextSystem::new();
 //! let style = TextStyle::ui(&rot_theme::Typography::default());
-//! let layout = ts.layout("Hello", &style, None, 1.5);
+//! let layout = ts.layout_cached("Hello", &style, None, 1.5);
 //! let caret = layout.caret(5);
 //! # let _ = caret;
 //! ```
@@ -28,24 +59,29 @@
 mod cache;
 mod fonts;
 mod layout;
+mod paragraph;
 mod raster;
+mod segment;
+mod shape;
+mod style;
+mod textcache;
 
-use std::ops::Range;
-
-use parley::{
-    FontContext, FontFamily, FontFamilyName, FontFeature, FontStyle, FontWeight, GenericFamily,
-    LayoutContext, LineHeight, StyleProperty,
-};
+use parley::{FontContext, Language, LayoutContext};
 pub use rot_theme::Rgba;
-use rot_theme::Typography;
 
 pub use cache::{CacheStats, GlyphCache};
 pub use fonts::{Face, Family};
 pub use layout::{LineInfo, Motion, TextLayout};
+pub use paragraph::Paragraph;
 pub use raster::{Canvas, PixelOrder};
+pub use rot_base::LruStats;
+pub use segment::{is_grapheme_boundary, next_grapheme, next_word, prev_grapheme, prev_word};
+pub use style::{Align, Span, TextStyle};
+pub use textcache::DEFAULT_TEXT_CACHE_BYTES;
 
-/// Text colour carried per span; `None` uses the colour passed to `draw`.
-pub(crate) type Brush = Option<Rgba>;
+use shape::{WidthKey, env_locale, parse_locale, sane_scale};
+use style::Ink;
+use textcache::TextCache;
 
 /// An axis-aligned rectangle in logical pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -101,126 +137,20 @@ impl Default for RenderConfig {
     }
 }
 
-/// Paragraph alignment within the layout width.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Align {
-    /// Left for left-to-right text, right for right-to-left.
-    #[default]
-    Start,
-    End,
-    Center,
-}
-
-/// Font selection and features for a run of text. Construct from theme
-/// typography ([`TextStyle::ui`], [`TextStyle::mono`]) — callers never
-/// hard-code family names or sizes.
-#[derive(Clone, Debug, PartialEq)]
-pub struct TextStyle {
-    /// Preferred families in order; a generic family (sans-serif or
-    /// monospace) and Fontconfig fallback follow automatically.
-    pub families: Vec<String>,
-    /// Size in logical pixels.
-    pub size: f32,
-    /// CSS weight, 100..=950.
-    pub weight: f32,
-    pub italic: bool,
-    pub monospace: bool,
-    /// `tnum`: equal-width digits (tables, counters, clocks).
-    pub tabular_numerals: bool,
-    /// Standard and contextual ligatures (`liga`, `clig`, `dlig`).
-    pub ligatures: bool,
-    /// Line height as a multiple of the font's own line height.
-    pub line_height: f32,
-    pub align: Align,
-    /// OpenType features switched on or off in addition to the ones the
-    /// fields above imply (a tag listed here wins over them).
-    pub features: Vec<([u8; 4], bool)>,
-}
-
-impl TextStyle {
-    /// The UI face from theme typography.
-    pub fn ui(t: &Typography) -> TextStyle {
-        TextStyle {
-            families: vec![t.ui_family.clone()],
-            size: t.ui_size_px,
-            weight: 400.0,
-            italic: false,
-            monospace: false,
-            tabular_numerals: false,
-            ligatures: t.ligatures,
-            line_height: 1.0,
-            align: Align::Start,
-            features: Vec::new(),
-        }
-    }
-
-    /// The monospace face from theme typography.
-    pub fn mono(t: &Typography) -> TextStyle {
-        TextStyle {
-            families: vec![t.mono_family.clone()],
-            size: t.mono_size_px,
-            monospace: true,
-            ..TextStyle::ui(t)
-        }
-    }
-
-    pub fn with_size(mut self, size: f32) -> TextStyle {
-        self.size = size;
-        self
-    }
-
-    /// Use exactly this family first (a generic family and Fontconfig
-    /// fallback still follow). Only an application whose subject is fonts
-    /// names families; everything else takes them from the theme.
-    pub fn family(mut self, name: &str) -> TextStyle {
-        self.families = vec![name.to_owned()];
-        self
-    }
-
-    /// CSS weight (400 regular, 700 bold).
-    pub fn weight(mut self, weight: u16) -> TextStyle {
-        self.weight = f32::from(weight);
-        self
-    }
-
-    pub fn italic(mut self, on: bool) -> TextStyle {
-        self.italic = on;
-        self
-    }
-
-    /// Switch OpenType features (`*b"smcp"`, `*b"ss01"`, ..) on or off.
-    pub fn features(mut self, f: &[([u8; 4], bool)]) -> TextStyle {
-        for &(tag, on) in f {
-            match self.features.iter_mut().find(|(t, _)| *t == tag) {
-                Some(e) => e.1 = on,
-                None => self.features.push((tag, on)),
-            }
-        }
-        self
-    }
-
-    pub fn with_align(mut self, align: Align) -> TextStyle {
-        self.align = align;
-        self
-    }
-}
-
-/// Style changes for a byte range of rich text.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Span {
-    pub range: Range<usize>,
-    pub weight: Option<f32>,
-    pub italic: Option<bool>,
-    pub color: Option<Rgba>,
-}
-
 /// Owns the font database, layout scratch space, the scaler and the glyph
 /// cache. One per thread (usually one per application).
 pub struct TextSystem {
     fcx: FontContext,
-    lcx: LayoutContext<Brush>,
+    lcx: LayoutContext<Ink>,
     pub(crate) scx: swash::scale::ScaleContext,
     pub(crate) cache: GlyphCache,
+    /// Shaped-text cache ([`TextSystem::layout_cached`]).
+    pub(crate) texts: TextCache,
+    /// Bumped when fonts or locale change; part of every text cache key and
+    /// of every retained [`Paragraph`].
+    pub(crate) epoch: u32,
+    /// Default locale for script-dependent font choice and line breaking.
+    pub(crate) locale: Option<Language>,
     pub(crate) config: RenderConfig,
     /// Scratch: placed glyphs of the run being drawn.
     pub(crate) placed: Vec<(cache::GlyphKey, i32, i32)>,
@@ -238,17 +168,29 @@ impl Default for TextSystem {
 pub const DEFAULT_CACHE_BYTES: usize = 4 << 20;
 
 impl TextSystem {
-    /// System fonts through Fontconfig; a 4 MiB glyph cache.
+    /// System fonts through Fontconfig, the locale of the environment, a
+    /// 4 MiB glyph cache and a 2 MiB shaped-text cache.
     pub fn new() -> TextSystem {
         TextSystem::with_cache_bytes(DEFAULT_CACHE_BYTES)
     }
 
+    /// Like [`TextSystem::new`] with a glyph cache of `bytes`.
     pub fn with_cache_bytes(bytes: usize) -> TextSystem {
+        TextSystem::with_budgets(bytes, DEFAULT_TEXT_CACHE_BYTES)
+    }
+
+    /// Like [`TextSystem::new`] with explicit byte budgets for the glyph
+    /// mask cache and the shaped-text cache.
+    pub fn with_budgets(glyph_bytes: usize, text_bytes: usize) -> TextSystem {
+        rot_base::stats::count(rot_base::stats::Stat::TextSystems);
         TextSystem {
             fcx: FontContext::new(),
             lcx: LayoutContext::new(),
             scx: swash::scale::ScaleContext::new(),
-            cache: GlyphCache::new(bytes),
+            cache: GlyphCache::new(glyph_bytes),
+            texts: TextCache::new(text_bytes),
+            epoch: 0,
+            locale: env_locale(),
             config: RenderConfig::default(),
             placed: Vec::new(),
             added: Vec::new(),
@@ -265,12 +207,45 @@ impl TextSystem {
         self.config = c;
     }
 
+    /// The default locale (BCP 47, `None` when unset).
+    pub fn locale(&self) -> Option<String> {
+        self.locale.as_ref().map(ToString::to_string)
+    }
+
+    /// Set the default locale: it picks the regional face for unified Han
+    /// (`ja` vs `zh-CN`), and steers fallback and line breaking. Accepts
+    /// BCP 47 (`zh-CN`) and POSIX (`ja_JP.UTF-8`) names; `C`, `POSIX`, the
+    /// empty string and anything unparsable clear it. Layouts made before
+    /// are not changed; cached ones and retained [`Paragraph`]s are rebuilt
+    /// on next use.
+    pub fn set_locale(&mut self, locale: &str) {
+        let new = parse_locale(locale);
+        if new != self.locale {
+            self.locale = new;
+            self.bump_epoch();
+        }
+    }
+
+    /// The font/locale generation (see [`TextSystem::bump_epoch`]).
+    pub(crate) fn epoch(&self) -> u32 {
+        self.epoch
+    }
+
+    /// Invalidate everything shaped so far: called when the font set or the
+    /// locale changes. Cache keys and paragraphs carry the epoch, so stale
+    /// layouts are never found again and age out of the LRU.
+    pub(crate) fn bump_epoch(&mut self) {
+        self.epoch = self.epoch.wrapping_add(1);
+    }
+
     pub fn cache_stats(&self) -> CacheStats {
         self.cache.stats()
     }
 
-    /// Lay out plain text. `max_width` (logical px) wraps; `None` keeps one
-    /// line per paragraph. `scale` is the output's display scale.
+    /// Lay out plain text once, uncached. `max_width` (logical px) wraps;
+    /// `None` keeps one line per paragraph. `scale` is the output's display
+    /// scale. Repeated text should use [`TextSystem::layout_cached`] or a
+    /// [`Paragraph`].
     pub fn layout(
         &mut self,
         text: &str,
@@ -281,7 +256,7 @@ impl TextSystem {
         self.layout_rich(text, style, &[], max_width, scale)
     }
 
-    /// Lay out text with per-range style changes.
+    /// Lay out text with per-range style changes, once, uncached.
     pub fn layout_rich(
         &mut self,
         text: &str,
@@ -290,192 +265,14 @@ impl TextSystem {
         max_width: Option<f32>,
         scale: f32,
     ) -> TextLayout {
-        let scale = if scale.is_finite() && scale > 0.0 {
-            scale
-        } else {
-            1.0
-        };
-        // ROT-GAP(text-dictionary-breaks): parley's `complex-scripts`
-        // dictionaries are not compiled in (binary size), so Thai, Lao,
-        // Khmer and Myanmar break per character and CJK without word
-        // segmentation; a data-file DictionaryProvider would fix this.
-        let mut b = self.lcx.ranged_builder(&mut self.fcx, text, scale, true);
-        let mut names: Vec<FontFamilyName<'_>> = style
-            .families
-            .iter()
-            .map(|f| FontFamilyName::named(f.as_str()))
-            .collect();
-        names.push(FontFamilyName::Generic(if style.monospace {
-            GenericFamily::Monospace
-        } else {
-            GenericFamily::SansSerif
-        }));
-        names.push(FontFamilyName::Generic(GenericFamily::Emoji));
-        b.push_default(StyleProperty::FontFamily(FontFamily::List(names.into())));
-        b.push_default(StyleProperty::FontSize(style.size));
-        b.push_default(StyleProperty::FontWeight(FontWeight::new(style.weight)));
-        if style.italic {
-            b.push_default(StyleProperty::FontStyle(FontStyle::Italic));
-        }
-        b.push_default(StyleProperty::LineHeight(LineHeight::MetricsRelative(
-            style.line_height,
-        )));
-        let lig = u16::from(style.ligatures);
-        let mut features: Vec<FontFeature> = [
-            (*b"liga", lig),
-            (*b"clig", lig),
-            (*b"dlig", lig),
-            (*b"tnum", u16::from(style.tabular_numerals)),
-        ]
-        .into_iter()
-        .map(|(t, v)| FontFeature::new(parley::setting::Tag::new(&t), v))
-        .collect();
-        for &(tag, on) in &style.features {
-            let f = FontFeature::new(parley::setting::Tag::new(&tag), u16::from(on));
-            match features.iter_mut().find(|e| e.tag == f.tag) {
-                Some(e) => *e = f,
-                None => features.push(f),
-            }
-        }
-        b.push_default(StyleProperty::FontFeatures((&features[..]).into()));
-        for s in spans {
-            let r = clamp_range(text, &s.range);
-            if r.is_empty() {
-                continue;
-            }
-            if let Some(w) = s.weight {
-                b.push(StyleProperty::FontWeight(FontWeight::new(w)), r.clone());
-            }
-            if let Some(i) = s.italic {
-                let st = if i {
-                    FontStyle::Italic
-                } else {
-                    FontStyle::Normal
-                };
-                b.push(StyleProperty::FontStyle(st), r.clone());
-            }
-            if s.color.is_some() {
-                b.push(StyleProperty::Brush(s.color), r);
-            }
-        }
-        let mut inner = b.build(text);
-        inner.break_all_lines(max_width.map(|w| w * scale));
-        let align = match style.align {
-            Align::Start => parley::Alignment::Start,
-            Align::End => parley::Alignment::End,
-            Align::Center => parley::Alignment::Center,
-        };
-        if style.align != Align::Start {
-            inner.set_alignment(align, parley::AlignmentOptions::default());
-        }
-        TextLayout::new(inner, scale, text.len())
+        self.build_layout(
+            text,
+            style,
+            spans,
+            WidthKey::new(max_width),
+            sane_scale(scale),
+        )
     }
-
-    /// Lay out one line of `text` so it fits `avail` logical px, cut at a
-    /// grapheme boundary and ending in an ellipsis when it does not fit.
-    /// Line breaks and tabs become spaces.
-    pub fn layout_elided(
-        &mut self,
-        text: &str,
-        style: &TextStyle,
-        avail: f32,
-        scale: f32,
-    ) -> TextLayout {
-        let clean;
-        let text = if text.contains(['\n', '\r', '\t']) {
-            clean = text.replace(['\n', '\r', '\t'], " ");
-            clean.as_str()
-        } else {
-            text
-        };
-        let full = self.layout(text, style, None, scale);
-        if full.width() <= avail {
-            return full;
-        }
-        let mut ends = Vec::new();
-        let mut i = 0;
-        while i < text.len() {
-            i = next_grapheme(text, i);
-            ends.push(i);
-        }
-        // Largest prefix whose text + "…" fits (width grows with the prefix).
-        let (mut lo, mut hi) = (0usize, ends.len());
-        let mut best: Option<TextLayout> = None;
-        while lo < hi {
-            let mid = (lo + hi) / 2;
-            let end = ends.get(mid).copied().unwrap_or(text.len());
-            let cand = format!("{}…", text.get(..end).unwrap_or(text));
-            let l = self.layout(&cand, style, None, scale);
-            if l.width() <= avail {
-                best = Some(l);
-                lo = mid + 1;
-            } else {
-                hi = mid;
-            }
-        }
-        best.unwrap_or_else(|| self.layout("…", style, None, scale))
-    }
-}
-
-/// Clamp a span to the text and to char boundaries.
-fn clamp_range(text: &str, r: &Range<usize>) -> Range<usize> {
-    let fix = |mut i: usize| {
-        i = i.min(text.len());
-        while !text.is_char_boundary(i) {
-            i -= 1;
-        }
-        i
-    };
-    let (s, e) = (fix(r.start), fix(r.end));
-    s..e.max(s)
-}
-
-/// Previous grapheme boundary before byte `i` (logical order).
-pub fn prev_grapheme(text: &str, i: usize) -> usize {
-    use unicode_segmentation::GraphemeCursor;
-    let i = i.min(text.len());
-    let mut c = GraphemeCursor::new(i, text.len(), true);
-    c.prev_boundary(text, 0).ok().flatten().unwrap_or(0)
-}
-
-/// Next grapheme boundary after byte `i` (logical order).
-pub fn next_grapheme(text: &str, i: usize) -> usize {
-    use unicode_segmentation::GraphemeCursor;
-    let i = i.min(text.len());
-    let mut c = GraphemeCursor::new(i, text.len(), true);
-    c.next_boundary(text, 0)
-        .ok()
-        .flatten()
-        .unwrap_or(text.len())
-}
-
-/// Start of the word before byte `i` (skipping separators first).
-pub fn prev_word(text: &str, i: usize) -> usize {
-    use unicode_segmentation::UnicodeSegmentation;
-    let i = i.min(text.len());
-    let mut last = 0;
-    for (start, w) in text.split_word_bound_indices() {
-        if start >= i {
-            break;
-        }
-        if w.chars().any(char::is_alphanumeric) {
-            last = start;
-        }
-    }
-    last
-}
-
-/// End of the word after byte `i` (skipping separators first).
-pub fn next_word(text: &str, i: usize) -> usize {
-    use unicode_segmentation::UnicodeSegmentation;
-    let i = i.min(text.len());
-    for (start, w) in text.split_word_bound_indices() {
-        let end = start + w.len();
-        if end > i && w.chars().any(char::is_alphanumeric) {
-            return end;
-        }
-    }
-    text.len()
 }
 
 #[cfg(test)]

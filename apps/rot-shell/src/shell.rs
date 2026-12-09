@@ -97,7 +97,7 @@ fn body_layout(
             range: s.start..s.end,
             weight: s.bold.then_some(700.0),
             italic: s.italic.then_some(true),
-            color: None,
+            ..rot_text::Span::default()
         })
         .collect();
     let lay = Rc::new(text.layout_rich(&n.body, style, &spans, Some(inner), scale));

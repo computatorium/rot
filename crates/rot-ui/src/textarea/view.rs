@@ -239,6 +239,7 @@ impl TextArea {
                     weight: bold.then_some(700.0),
                     italic: italic.then_some(true),
                     color: Some(color),
+                    ..rot_text::Span::default()
                 }
             })
             .collect();

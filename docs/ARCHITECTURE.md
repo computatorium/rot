@@ -1023,7 +1023,6 @@ at least one marker (checked by `ci/rot-dev.py check-gaps`).
 | ui-dnd | rot-ui | drag and drop as a source (widgets cannot start a drag; drop targets are built: `Ui::accept_drops`, `Event::Dropped`) |
 | ui-accessibility | rot-ui | text fields export value only (no AT-SPI Text caret/selection), list rows and table rows/cells only while visible (counts and real indices are exported; no select/expand/sort/scroll actions on tables), no announcements, full-tree updates; only the main window is exported (not popups, tooltips or dialogs) |
 | text-subpixel-config | rot-text / rot-ui | subpixel rendering exists but no per-output setting enables it (always grayscale) |
-| text-dictionary-breaks | rot-text | no dictionary line/word breaking for Thai, Lao, Khmer, Myanmar, CJK words (parley `complex-scripts` not compiled in) |
 | launch-icons-actions | rot-launch | no application icons, no desktop actions |
 | settings-storage | rot-settings | Storage page: disks, mounts, usage (needs rot-storage views and the Explorer table widgets) |
 | settings-binding-editor | rot-settings / rot-ui | compositor shortcuts are listed and edited in wm.toml ("Edit in wm.toml"); in-app rebinding needs rot-ui's key-binding capture (ui-inputs) |

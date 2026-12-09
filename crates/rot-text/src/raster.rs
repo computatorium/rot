@@ -34,9 +34,10 @@ pub struct Canvas<'a> {
 }
 
 impl<'a> Canvas<'a> {
-    /// Whole-pixmap canvas.
+    /// Whole-pixmap canvas. `data` should hold `width * height * 4` bytes;
+    /// a shorter buffer is drawn into as far as it goes, never past it.
     pub fn new(data: &'a mut [u8], width: u32, height: u32, order: PixelOrder) -> Canvas<'a> {
-        assert_eq!(data.len(), width as usize * height as usize * 4);
+        debug_assert_eq!(data.len(), width as usize * height as usize * 4);
         let clip = (0, 0, width as i32, height as i32);
         Canvas {
             data,
@@ -79,6 +80,25 @@ impl TextSystem {
         if cx0 >= cx1 || cy0 >= cy1 {
             return;
         }
+        // Backgrounds first, so no glyph of a neighbouring run is painted over.
+        for line in layout.inner.lines() {
+            let m = line.metrics();
+            let (top, bottom) = (origin.1 + m.block_min_coord, origin.1 + m.block_max_coord);
+            for item in line.items() {
+                let PositionedLayoutItem::GlyphRun(run) = item else {
+                    continue;
+                };
+                if let Some(bg) = run.style().brush.bg {
+                    let x = origin.0 + run.offset();
+                    fill_rect(
+                        canvas,
+                        span_px(x, run.advance()),
+                        span_px(top, bottom - top),
+                        bg,
+                    );
+                }
+            }
+        }
         let mode = self.config.antialias;
         let hint_max = self.config.hint_max_px;
         for line in layout.inner.lines() {
@@ -87,7 +107,7 @@ impl TextSystem {
                     continue;
                 };
                 let style = run.style();
-                let col = style.brush.unwrap_or(color);
+                let col = style.brush.fg.unwrap_or(color);
                 let r = run.run();
                 let font = r.font();
                 let size = r.font_size();
@@ -165,7 +185,76 @@ impl TextSystem {
                         blit(canvas, m, *x, *y, col);
                     }
                 }
+                // Decorations over the glyphs, from the font's own metrics
+                // unless the span overrode them.
+                let fm = r.font_metrics();
+                let x = origin.0 + run.offset();
+                let xs = span_px(x, run.advance());
+                let base = origin.1 + run.baseline();
+                for (deco, offset, size) in [
+                    (&style.underline, fm.underline_offset, fm.underline_size),
+                    (
+                        &style.strikethrough,
+                        fm.strikethrough_offset,
+                        fm.strikethrough_size,
+                    ),
+                ] {
+                    let Some(d) = deco else { continue };
+                    let thick = d.size.unwrap_or(size).max(1.0);
+                    let top = base - d.offset.unwrap_or(offset);
+                    fill_rect(canvas, xs, span_px(top, thick), d.brush.fg.unwrap_or(col));
+                }
             }
+        }
+    }
+}
+
+/// A `[start, end)` pixel span for a float start and length: both edges
+/// rounded, at least one pixel thick.
+fn span_px(start: f32, len: f32) -> (i32, i32) {
+    let a = start.round() as i32;
+    let b = (start + len).round() as i32;
+    (a, b.max(a.saturating_add(1)))
+}
+
+/// Source-over blend of `(r, g, b)` at alpha `a` into one pixel (already in
+/// the canvas byte order).
+#[inline]
+fn blend_px(d: &mut [u8; 4], r: u32, g: u32, b: u32, a: u32) {
+    let inv = 255 - a;
+    d[0] = (mul255(r, a) + mul255(u32::from(d[0]), inv)) as u8;
+    d[1] = (mul255(g, a) + mul255(u32::from(d[1]), inv)) as u8;
+    d[2] = (mul255(b, a) + mul255(u32::from(d[2]), inv)) as u8;
+    d[3] = (a + mul255(u32::from(d[3]), inv)) as u8;
+}
+
+/// Fill the pixel columns `xs` and rows `ys` (each `[start, end)`), clipped
+/// to the canvas clip, with `color` source-over.
+fn fill_rect(c: &mut Canvas<'_>, xs: (i32, i32), ys: (i32, i32), color: Rgba) {
+    let w = c.width as usize;
+    let bounds = |lo: i32, hi: i32, (a, b): (i32, i32), max: usize| {
+        let max = i32::try_from(max).unwrap_or(i32::MAX);
+        (a.max(lo).max(0), b.min(hi).min(max))
+    };
+    let (x0, x1) = bounds(c.clip.0, c.clip.2, xs, w);
+    let (y0, y1) = bounds(c.clip.1, c.clip.3, ys, c.height as usize);
+    if x0 >= x1 || y0 >= y1 || color.a == 0 {
+        return;
+    }
+    let (r, b) = match c.order {
+        PixelOrder::Rgba => (u32::from(color.r), u32::from(color.b)),
+        PixelOrder::Bgra => (u32::from(color.b), u32::from(color.r)),
+    };
+    let (g, a) = (u32::from(color.g), u32::from(color.a));
+    let rows = c
+        .data
+        .chunks_exact_mut(w * 4)
+        .skip(y0 as usize)
+        .take((y1 - y0) as usize);
+    for row in rows {
+        let px = row.as_chunks_mut::<4>().0;
+        for d in px.iter_mut().skip(x0 as usize).take((x1 - x0) as usize) {
+            blend_px(d, r, g, b, a);
         }
     }
 }
@@ -276,12 +365,7 @@ fn blit(c: &mut Canvas<'_>, m: &GlyphMask, x: i32, y: i32, color: Rgba) {
                     if cov == 0 {
                         continue;
                     }
-                    let a = mul255(cov, ca);
-                    let inv = 255 - a;
-                    d[0] = (mul255(r, a) + mul255(u32::from(d[0]), inv)) as u8;
-                    d[1] = (mul255(g, a) + mul255(u32::from(d[1]), inv)) as u8;
-                    d[2] = (mul255(b, a) + mul255(u32::from(d[2]), inv)) as u8;
-                    d[3] = (a + mul255(u32::from(d[3]), inv)) as u8;
+                    blend_px(d, r, g, b, mul255(cov, ca));
                 }
                 MaskKind::Subpixel => {
                     let si = (sy as usize * w + sx as usize) * 4;

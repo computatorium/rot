@@ -71,6 +71,7 @@ impl TextSystem {
         if !self.added.contains(&path) {
             self.fcx.collection.load_fonts_from_paths([&path]);
             self.added.push(path.clone());
+            self.bump_epoch();
         }
         let names: Vec<String> = self
             .families()
@@ -91,6 +92,7 @@ impl TextSystem {
         self.added.retain(|p| p.is_file());
         self.fcx = FontContext::new();
         self.fcx.collection.load_fonts_from_paths(&self.added);
+        self.bump_epoch();
     }
 }
 

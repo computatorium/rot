@@ -1,10 +1,14 @@
 //! Laid-out text: metrics, hit-testing, carets and selection geometry.
 
 use std::ops::Range;
+use std::rc::Rc;
 
 use parley::{Affinity, Cursor, Selection};
 
-use crate::{Brush, Rect};
+use crate::segment::is_grapheme_boundary;
+use crate::shape::WidthKey;
+use crate::style::Ink;
+use crate::{Align, Rect};
 
 /// One visual line, in logical pixels relative to the layout origin.
 #[derive(Clone, Debug, PartialEq)]
@@ -38,11 +42,24 @@ pub enum Motion {
     Down,
 }
 
-/// A shaped, line-broken paragraph. Built by [`crate::TextSystem::layout`].
+/// A shaped, line-broken paragraph. Built by [`crate::TextSystem::layout`],
+/// [`crate::TextSystem::layout_cached`] or a [`crate::Paragraph`].
+///
+/// Invariant: lines are always broken (the constructor breaks once), so
+/// every accessor sees a complete layout. All coordinates in and out are
+/// logical pixels relative to the layout's top-left corner; `inner` is in
+/// physical pixels (`scale` times larger).
+///
+/// Cloning is cheap (the shaped data is shared; a re-break copies it first),
+/// so a cached layout can be handed out by value.
+#[derive(Clone)]
 pub struct TextLayout {
-    pub(crate) inner: parley::Layout<Brush>,
+    pub(crate) inner: Rc<parley::Layout<Ink>>,
     pub(crate) scale: f32,
     text_len: usize,
+    align: Align,
+    /// The wrap width the lines were last broken at.
+    broken: WidthKey,
 }
 
 impl std::fmt::Debug for TextLayout {
@@ -57,12 +74,79 @@ impl std::fmt::Debug for TextLayout {
 }
 
 impl TextLayout {
-    pub(crate) fn new(inner: parley::Layout<Brush>, scale: f32, text_len: usize) -> TextLayout {
-        TextLayout {
-            inner,
+    /// Wrap a shaped layout and break it at `max_width` logical px.
+    pub(crate) fn new(
+        inner: parley::Layout<Ink>,
+        scale: f32,
+        text_len: usize,
+        align: Align,
+        width: WidthKey,
+    ) -> TextLayout {
+        let mut l = TextLayout {
+            inner: Rc::new(inner),
             scale,
             text_len,
+            align,
+            broken: width,
+        };
+        l.rebreak(width);
+        l
+    }
+
+    /// The wrap width the lines are broken at.
+    pub(crate) fn width_key(&self) -> WidthKey {
+        self.broken
+    }
+
+    /// Break the lines again at `width` (no wrap: one line per paragraph)
+    /// and align them, without reshaping. Alignment is set
+    /// *before* breaking because parley applies it as part of the break.
+    pub(crate) fn rebreak(&mut self, width: WidthKey) {
+        self.broken = width;
+        let align = match self.align {
+            Align::Start => parley::Alignment::Start,
+            Align::End => parley::Alignment::End,
+            Align::Center => parley::Alignment::Center,
+        };
+        let inner = Rc::make_mut(&mut self.inner);
+        inner.set_alignment(align, parley::AlignmentOptions::default());
+        inner.break_all_lines(width.px().map(|w| w * self.scale));
+    }
+
+    /// Minimum and maximum content widths (logical px): the widest
+    /// unbreakable fragment, and the width with no soft break taken.
+    /// Computed from the shaped runs, so it does not depend on the current
+    /// line breaks. Not meaningful for mixed-direction text (parley).
+    pub(crate) fn content_widths(&self) -> (f32, f32) {
+        let w = self.inner.calculate_content_widths();
+        (w.min / self.scale, w.max / self.scale)
+    }
+
+    /// For each grapheme boundary of the first line, in logical order, the
+    /// byte offset and the advance of the text before it (logical px).
+    /// `text` must be the laid-out text. Used to cut a line to a width.
+    pub(crate) fn prefix_advances(&self, text: &str) -> Vec<(usize, f32)> {
+        let Some(line) = self.inner.lines().next() else {
+            return Vec::new();
+        };
+        let mut clusters: Vec<(usize, usize, f32)> = line
+            .runs()
+            .flat_map(|r| r.clusters())
+            .map(|c| {
+                let r = c.text_range();
+                (r.start, r.end, c.advance() / self.scale)
+            })
+            .collect();
+        clusters.sort_unstable_by_key(|c| c.0);
+        let mut sum = 0.0;
+        let mut out = Vec::with_capacity(clusters.len());
+        for (_, end, adv) in clusters {
+            sum += adv;
+            if is_grapheme_boundary(text, end) {
+                out.push((end, sum));
+            }
         }
+        out
     }
 
     /// Display scale the layout was shaped for.
