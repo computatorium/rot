@@ -54,6 +54,8 @@ const PRIME: Duration = Duration::from_millis(400);
 
 pub struct Telemetry {
     waker: Waker,
+    spare_procs: Vec<Proc>,
+    spare_res: Option<Box<Resources>>,
     pss: bool,
     interval: Duration,
     mode: Mode,
@@ -80,6 +82,8 @@ impl Telemetry {
             pss,
             interval,
             mode: Mode::Off,
+            spare_procs: Vec::new(),
+            spare_res: None,
             visible: Arc::default(),
             samplers: None,
             in_flight: false,
@@ -110,6 +114,14 @@ impl Telemetry {
         if self.mode != Mode::Off && !self.in_flight {
             self.arm(d);
         }
+    }
+
+    pub fn recycle_procs(&mut self, old: Vec<Proc>) {
+        self.spare_procs = old;
+    }
+
+    pub fn recycle_resources(&mut self, old: Box<Resources>) {
+        self.spare_res = Some(old);
     }
 
     pub fn set_visible(&mut self, pids: Vec<u32>) {
@@ -181,17 +193,26 @@ impl Telemetry {
         } else {
             Arc::default()
         };
+        let mut procs = std::mem::take(&mut self.spare_procs);
+        let mut res = self.spare_res.take();
         let job = move || {
             let mut s = samplers.take().unwrap_or_else(Samplers::system);
             if reset {
                 s.reset();
             }
             let tick = match mode {
-                Mode::Resources => Tick::Resources(Box::new(s.res.sample())),
-                Mode::Processes | Mode::Off => Tick::Processes {
-                    procs: s.procs.sample(&visible, my_uid),
-                    summary: s.res.summary(),
-                },
+                Mode::Resources => {
+                    let mut r = res.take().unwrap_or_default();
+                    s.res.sample(&mut r);
+                    Tick::Resources(r)
+                }
+                Mode::Processes | Mode::Off => {
+                    s.procs.sample(&visible, my_uid, &mut procs);
+                    Tick::Processes {
+                        procs,
+                        summary: s.res.summary(),
+                    }
+                }
             };
             Sampled {
                 samplers: s,

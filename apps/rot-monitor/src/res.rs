@@ -129,6 +129,19 @@ pub fn parse_diskstats(
     }
 }
 
+fn put(rows: &mut Vec<(String, f64, f64)>, used: &mut usize, name: &str, a: f64, b: f64) {
+    match rows.get_mut(*used) {
+        Some(row) => {
+            row.0.clear();
+            row.0.push_str(name);
+            row.1 = a;
+            row.2 = b;
+        }
+        None => rows.push((name.to_string(), a, b)),
+    }
+    *used += 1;
+}
+
 fn swap_prev<V: Copy>(map: &mut HashMap<String, V>, name: &str, now: V) -> Option<V> {
     match map.get_mut(name) {
         Some(slot) => Some(std::mem::replace(slot, now)),
@@ -279,12 +292,13 @@ impl ResSampler {
         s
     }
 
-    pub fn sample(&mut self) -> Resources {
+    pub fn sample(&mut self, r: &mut Resources) {
         let now = Instant::now();
         let dt = self.last.map_or(0.0, |t| (now - t).as_secs_f64());
         self.last = Some(now);
-        let mut r = Resources::default();
-
+        r.summary = Summary::default();
+        r.cores.clear();
+        let (mut nets, mut disks) = (0, 0);
         if read(&self.paths.stat, &mut self.buf) {
             let prev = &mut self.cpu_prev;
             parse_proc_stat(&self.buf, |name, t| {
@@ -306,12 +320,15 @@ impl ResSampler {
             let prev = &mut self.net_prev;
             parse_net_dev(&self.buf, |name, rx, tx| {
                 let (prx, ptx) = swap_prev(prev, name, (rx, tx)).unwrap_or((rx, tx));
-                r.nets.push((
-                    name.to_string(),
+                put(
+                    &mut r.nets,
+                    &mut nets,
+                    name,
                     counter_rate(prx, rx, dt),
                     counter_rate(ptx, tx, dt),
-                ));
+                );
             });
+            r.nets.truncate(nets);
             retain_names(&mut self.net_prev, &r.nets);
         }
         if read(&self.paths.diskstats, &mut self.buf) {
@@ -329,19 +346,21 @@ impl ResSampler {
             let prev = &mut self.disk_prev;
             parse_diskstats(&self.buf, &mut is_disk, |name, rd, wr| {
                 let (prd, pwr) = swap_prev(prev, name, (rd, wr)).unwrap_or((rd, wr));
-                r.disks.push((
-                    name.to_string(),
+                put(
+                    &mut r.disks,
+                    &mut disks,
+                    name,
                     counter_rate(prd, rd, dt),
                     counter_rate(pwr, wr, dt),
-                ));
+                );
             });
+            r.disks.truncate(disks);
             retain_names(&mut self.disk_prev, &r.disks);
             retain_names(&mut self.disk_ok, &r.disks);
         }
         r.gpus = self.gpus();
         r.temps = self.temps();
         r.filesystems = filesystems();
-        r
     }
 
     fn gpus(&mut self) -> Vec<(String, f32)> {

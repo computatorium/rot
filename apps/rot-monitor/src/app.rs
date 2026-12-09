@@ -1240,7 +1240,10 @@ impl Monitor {
             Tick::Processes { procs, summary } => {
                 self.summary = Some(summary);
                 if self.mode == Mode::Processes {
-                    self.ps.procs = procs;
+                    let old = std::mem::replace(&mut self.ps.procs, procs);
+                    if let Some(t) = &mut self.telemetry {
+                        t.recycle_procs(old);
+                    }
                     self.refresh_procs(ui);
                 }
             }
@@ -1248,6 +1251,9 @@ impl Monitor {
                 if self.mode == Mode::Resources {
                     self.summary = Some(r.summary.clone());
                     self.show_resources(ui, &r);
+                    if let Some(t) = &mut self.telemetry {
+                        t.recycle_resources(r);
+                    }
                 }
             }
         }
