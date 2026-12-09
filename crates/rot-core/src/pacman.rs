@@ -28,7 +28,7 @@ pub struct Update {
     pub to: String,
 }
 
-fn query(args: &[&str]) -> Result<String> {
+pub fn query(args: &[&str]) -> Result<String> {
     let f = Cmd::tool("pacman")?
         .args(args)
         .env("LC_ALL", "C")
@@ -123,6 +123,25 @@ pub fn info(name: &str) -> Result<String> {
     Ok(out)
 }
 
+/// `pacman -Qei` (explicitly installed) or `-Qdti` (orphans) as raw
+/// information blocks, read-only.
+pub fn installed_info(orphans: bool) -> Result<String> {
+    query(&[if orphans { "-Qdti" } else { "-Qei" }])
+}
+
+/// pacman's database lock.
+pub const DB_LOCK: &str = "/var/lib/pacman/db.lck";
+
+/// Another package manager (or a crashed one) holds the database lock.
+pub fn is_locked() -> bool {
+    std::path::Path::new(DB_LOCK).exists()
+}
+
+/// Whether pacman's error output says the database lock is held.
+pub fn lock_error(text: &str) -> bool {
+    text.contains("unable to lock database") || text.contains("db.lck")
+}
+
 /// Parse `checkupdates` output (`name old -> new`).
 pub fn parse_updates(out: &str) -> Vec<Update> {
     out.lines()
@@ -150,6 +169,9 @@ pub fn pending_updates() -> Result<Vec<Update>> {
         _ => bail!(f.describe_failure("checkupdates")),
     }
 }
+
+/// `--print-format` of previews: name, version, repository, size in bytes.
+pub const PRINT_FORMAT: &str = "%n %v %r %s";
 
 /// A pacman transaction; built here so every entry point uses the same
 /// safe argument vectors.
@@ -192,6 +214,11 @@ impl Transaction {
 
     /// The argument vector. Options come first; package names follow `--`.
     pub fn argv(&self, no_confirm: bool) -> Vec<String> {
+        self.argv_with(no_confirm, &[])
+    }
+
+    /// Like [`Transaction::argv`] with more options (before the `--`).
+    pub fn argv_with(&self, no_confirm: bool, extra: &[&str]) -> Vec<String> {
         let (program, opts): (&str, &[&str]) = match self {
             Transaction::Upgrade { .. } => ("pacman", &["-Syu"]),
             Transaction::Install(_) => ("pacman", &["-S", "--needed"]),
@@ -207,12 +234,52 @@ impl Transaction {
         if no_confirm {
             a.push("--noconfirm".into());
         }
+        a.extend(extra.iter().map(|e| e.to_string()));
         let pkgs = self.packages();
         if !pkgs.is_empty() {
             a.push("--".into());
             a.extend(pkgs.iter().cloned());
         }
         a
+    }
+
+    /// Read-only preview (`--print`, no root): one `name version repo size`
+    /// line per package the transaction would install, upgrade or remove,
+    /// dependencies included. `Upgrade` previews against the current sync
+    /// database (`-Su`): a refresh needs root.
+    pub fn preview_argv(&self) -> Result<Vec<String>> {
+        self.validate()?;
+        let (opts, pkgs): (&[&str], &[String]) = match self {
+            Transaction::Upgrade { install } => (&["-Su"], install),
+            Transaction::Install(p) => (&["-S", "--needed"], p),
+            Transaction::Remove(p) => (&["-Rs"], p),
+            Transaction::CleanCache { .. } => bail!("nothing to preview"),
+        };
+        let mut a = vec!["pacman".to_string()];
+        a.extend(opts.iter().map(|s| s.to_string()));
+        a.extend([
+            "--print".into(),
+            "--print-format".into(),
+            PRINT_FORMAT.into(),
+        ]);
+        if !pkgs.is_empty() {
+            a.push("--".into());
+            a.extend(pkgs.iter().cloned());
+        }
+        Ok(a)
+    }
+
+    /// Run [`Transaction::preview_argv`] and return pacman's output.
+    pub fn preview(&self) -> Result<String> {
+        let argv = self.preview_argv()?;
+        let f = Cmd::tool(&argv[0])?
+            .args(&argv[1..])
+            .env("LC_ALL", "C")
+            .capture(&CancelToken::new())?;
+        if !f.success() {
+            bail!(f.describe_failure("pacman preview"));
+        }
+        Ok(f.stdout_str())
     }
 
     /// Run interactively on the terminal: pacman shows its own preview and
@@ -278,5 +345,61 @@ mod tests {
                 .is_err()
         );
         assert!(Transaction::Remove(vec![]).validate().is_err());
+    }
+
+    #[test]
+    fn preview_argv_is_read_only() {
+        let a = Transaction::Upgrade {
+            install: vec!["vim".into()],
+        }
+        .preview_argv()
+        .unwrap();
+        assert_eq!(
+            a,
+            [
+                "pacman",
+                "-Su",
+                "--print",
+                "--print-format",
+                "%n %v %r %s",
+                "--",
+                "vim"
+            ]
+        );
+        let r = Transaction::Remove(vec!["vim".into()])
+            .preview_argv()
+            .unwrap();
+        assert!(r.contains(&"-Rs".to_string()) && r.contains(&"--print".to_string()));
+        assert!(!r.iter().any(|s| s == "-Sy" || s == "--noconfirm"));
+        assert!(
+            Transaction::Install(vec!["-r".into()])
+                .preview_argv()
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn extra_options_come_before_names() {
+        let a = Transaction::Install(vec!["vim".into()]).argv_with(true, &["--noprogressbar"]);
+        assert_eq!(
+            a,
+            [
+                "pacman",
+                "-S",
+                "--needed",
+                "--noconfirm",
+                "--noprogressbar",
+                "--",
+                "vim"
+            ]
+        );
+    }
+
+    #[test]
+    fn lock_errors() {
+        assert!(lock_error(
+            "error: failed to init transaction (unable to lock database)"
+        ));
+        assert!(!lock_error("error: target not found: foo"));
     }
 }
