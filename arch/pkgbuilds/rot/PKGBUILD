@@ -12,7 +12,9 @@
 #   rot-software  install, remove and update packages (rot-ui)
 #   rot-explorer  file manager (rot-ui)
 #   rot-clock     world clocks, alarms, timers, stopwatch (rot-ui)
-#   rot-shell     bar and notification daemon (replaces waybar + mako)
+#   rot-shell     bar and notification daemon
+#   rot-keyring   package signing key
+#   rot-defaults  session defaults (mimeapps, foot)
 # Local builds: ci/rot-dev.py packages (uses `git archive`, same PKGBUILD).
 
 pkgbase=rot
@@ -37,7 +39,7 @@ prepare() {
 build() {
   cd "$pkgbase-$pkgver"
   export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
-  cargo build --frozen --release -p rot -p rot-wm -p rot-install-app -p rot-launch -p rot-settings -p rot-monitor -p rot-software -p rot-explorer -p rot-clock -p rot-shell
+  cargo build --frozen --release --workspace --bins
   mkdir -p completions
   for sh in bash zsh fish; do
     target/release/rot completions "$sh" > "completions/rot.$sh"
@@ -48,9 +50,17 @@ build() {
 check() {
   cd "$pkgbase-$pkgver"
   export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
-  cargo test --frozen --release -p rot-sys -p rot-core -p rot -p rot-theme -p rot-wm -p rot-layout -p rot-storage -p rot-install \
-    -p rot-text -p rot-ui -p rot-desktop -p rot-launch -p rot-settings -p rot-monitor -p rot-software -p rot-explorer -p rot-clock -p rot-shell
+  cargo test --frozen --release --workspace
   ROT_DATA_DIR="$PWD/target/checkdata" target/release/rot catalog check arch/catalog.toml
+}
+
+_rot_ui_app() {
+  local bin=$1 name=$2 lower=${2,,}
+  install -Dm755 "target/release/$bin" -t "$pkgdir/usr/bin"
+  install -Dm644 "apps/$bin/data/$lower.toml" -t "$pkgdir/usr/share/rot"
+  if [[ -f apps/$bin/data/org.rot.$name.desktop ]]; then
+    install -Dm644 "apps/$bin/data/org.rot.$name.desktop" -t "$pkgdir/usr/share/applications"
+  fi
 }
 
 package_rot-cli() {
@@ -97,10 +107,10 @@ package_rot-branding() {
 }
 
 package_rot-defaults() {
-  pkgdesc='Rot default application settings for the Rot session (foot, fuzzel)'
+  pkgdesc='Rot session defaults (mimeapps, foot)'
   arch=(any)
   depends=(rot-cli)
-  optdepends=('foot: default terminal' 'fuzzel: launcher' 'ttf-ibm-plex: default monospace font')
+  optdepends=('foot: default terminal' 'ttf-ibm-plex: default monospace font')
   cd "$pkgbase-$pkgver"
   install -d "$pkgdir/usr/share/rot/xdg"
   cp -r --no-preserve=ownership arch/defaults/xdg/. "$pkgdir/usr/share/rot/xdg/"
@@ -146,8 +156,7 @@ package_rot-launch() {
   optdepends=('foot: terminal for Terminal=true applications (launch.toml terminal)'
               'orca: screen reader (rot-launch exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
-  install -Dm755 target/release/rot-launch -t "$pkgdir/usr/bin"
-  install -Dm644 apps/rot-launch/data/launch.toml -t "$pkgdir/usr/share/rot"
+  _rot_ui_app rot-launch Launch
 }
 
 package_rot-settings() {
@@ -172,8 +181,7 @@ package_rot-settings() {
               'bluez-utils: Bluetooth tools, rfkill unblocking for the Bluetooth page'
               'orca: screen reader (rot-settings exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
-  install -Dm755 target/release/rot-settings -t "$pkgdir/usr/bin"
-  install -Dm644 apps/rot-settings/data/settings.toml -t "$pkgdir/usr/share/rot"
+  _rot_ui_app rot-settings Settings
 }
 
 package_rot-monitor() {
@@ -182,8 +190,7 @@ package_rot-monitor() {
   optdepends=('polkit: start, stop and enable system services'
               'orca: screen reader (rot-monitor exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
-  install -Dm755 target/release/rot-monitor -t "$pkgdir/usr/bin"
-  install -Dm644 apps/rot-monitor/data/monitor.toml -t "$pkgdir/usr/share/rot"
+  _rot_ui_app rot-monitor Monitor
 }
 
 package_rot-software() {
@@ -196,9 +203,7 @@ package_rot-software() {
               'xdg-utils: open Arch news in the browser'
               'orca: screen reader (rot-software exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
-  install -Dm755 target/release/rot-software -t "$pkgdir/usr/bin"
-  install -Dm644 apps/rot-software/data/org.rot.Software.desktop -t "$pkgdir/usr/share/applications"
-  install -Dm644 apps/rot-software/data/software.toml -t "$pkgdir/usr/share/rot"
+  _rot_ui_app rot-software Software
 }
 
 package_rot-explorer() {
@@ -207,10 +212,7 @@ package_rot-explorer() {
   optdepends=('foot: Open terminal here'
               'orca: screen reader (rot-explorer exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
-  install -Dm755 target/release/rot-explorer -t "$pkgdir/usr/bin"
-  install -Dm644 apps/rot-explorer/data/explorer.toml -t "$pkgdir/usr/share/rot"
-  # Registers Explorer for inode/directory (the default folder handler).
-  install -Dm644 apps/rot-explorer/data/org.rot.Explorer.desktop -t "$pkgdir/usr/share/applications"
+  _rot_ui_app rot-explorer Explorer
 }
 
 package_rot-clock() {
@@ -221,9 +223,8 @@ package_rot-clock() {
   depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data inter-font dbus systemd pipewire sound-theme-freedesktop tzdata)
   optdepends=('orca: screen reader (rot-clock exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
-  install -Dm755 target/release/rot-clock -t "$pkgdir/usr/bin"
-  install -Dm644 apps/rot-clock/data/clock.toml -t "$pkgdir/usr/share/rot"
-  install -Dm644 apps/rot-clock/data/org.rot.Clock.desktop -t "$pkgdir/usr/share/applications"
+  _rot_ui_app rot-clock Clock
+  install -Dm644 apps/rot-clock/data/rot-alarm@.service -t "$pkgdir/usr/lib/systemd/user"
 }
 
 package_rot-shell() {
@@ -236,8 +237,7 @@ package_rot-shell() {
               'wireplumber: volume module (wpctl)'
               'libpulse: live volume updates (pactl subscribe, via pipewire-pulse)')
   cd "$pkgbase-$pkgver"
-  install -Dm755 target/release/rot-shell -t "$pkgdir/usr/bin"
-  install -Dm644 apps/rot-shell/data/shell.toml -t "$pkgdir/usr/share/rot"
+  _rot_ui_app rot-shell Shell
 }
 
 package_rot-keyring() {

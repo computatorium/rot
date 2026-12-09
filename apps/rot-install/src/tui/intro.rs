@@ -55,7 +55,8 @@ fn network() -> (Vec<String>, bool) {
     if let Ok(rd) = std::fs::read_dir("/sys/class/net") {
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
-            let state = rot_sys::fsutil::read_capped(&e.path().join("operstate"), 1 << 20).unwrap_or_default();
+            let state = rot_sys::fsutil::read_capped(&e.path().join("operstate"), 1 << 20)
+                .unwrap_or_default();
             if name != "lo" && state.trim() == "up" {
                 up.push(name);
             }

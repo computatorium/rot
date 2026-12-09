@@ -12,27 +12,12 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
+use rot_core::catalog::{self, Catalog};
 use rot_storage::{Step, write_file_step};
 use rot_sys::cancel::CancelToken;
 use rot_sys::process::Cmd;
 
-/// Every package `arch/pkgbuilds/rot` builds (checked by a test).
-pub const ROT_PACKAGES: &[&str] = &[
-    "rot-keyring",
-    "rot-cli",
-    "rot-data",
-    "rot-branding",
-    "rot-defaults",
-    "rot-wm",
-    "rot-install",
-    "rot-launch",
-    "rot-settings",
-    "rot-monitor",
-    "rot-software",
-    "rot-explorer",
-    "rot-clock",
-    "rot-shell",
-];
+pub const KEYRING: &str = "rot-keyring";
 
 /// Units Rot's packages ship that the installer may have enabled.
 pub const ROT_UNITS: &[(&str, &str)] = &[("rot-update-check.timer", "timers.target.wants")];
@@ -44,6 +29,8 @@ pub const ROT_TRUSTED: &str = "/usr/share/pacman/keyrings/rot-trusted";
 /// What the plan needs from the system.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Facts {
+    /// Every package the catalog says Rot builds.
+    pub rot_packages: BTreeSet<String>,
     pub installed: BTreeSet<String>,
     pub pacman_conf: String,
     pub greetd_conf: Option<String>,
@@ -140,6 +127,9 @@ impl Facts {
     /// Read the running system (root needed for the keyring check).
     pub fn read() -> Result<Facts> {
         let cancel = CancelToken::new();
+        let rot_packages = catalog::rot_packages(&Catalog::system()?)
+            .into_iter()
+            .collect();
         let installed = rot_core::pacman::installed()?;
         let pacman_conf = rot_sys::fsutil::read_capped(std::path::Path::new(PACMAN_CONF), 1 << 20)
             .with_context(|| format!("reading {PACMAN_CONF}"))?;
@@ -177,6 +167,7 @@ impl Facts {
             .map(str::to_string)
             .collect();
         Ok(Facts {
+            rot_packages,
             installed,
             pacman_conf,
             greetd_conf,
@@ -209,10 +200,15 @@ fn backup(path: &str, stamp: &str) -> Step {
 
 /// Plan the removal. `stamp` (UTC `YYYYMMDDTHHMMSS`) names the backups.
 pub fn plan(f: &Facts, stamp: &str) -> Result<LayerPlan> {
-    let packages: Vec<String> = ROT_PACKAGES
+    let packages: Vec<String> = f
+        .rot_packages
         .iter()
-        .filter(|p| f.installed.contains(**p))
-        .map(|p| p.to_string())
+        .map(String::as_str)
+        .chain([KEYRING])
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .filter(|p| f.installed.contains(*p))
+        .map(str::to_string)
         .collect();
     if packages.is_empty() {
         bail!("No Rot package is installed; this system is already plain Arch Linux.");
@@ -290,25 +286,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn package_list_matches_the_pkgbuild() {
-        let pkgbuild = rot_sys::fsutil::read_capped(
-            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../arch/pkgbuilds/rot/PKGBUILD"),
-            1 << 20,
-        )
-        .unwrap();
-        let line = pkgbuild
-            .lines()
-            .find(|l| l.starts_with("pkgname=("))
-            .unwrap();
-        let names: Vec<&str> = line
-            .trim_start_matches("pkgname=(")
-            .trim_end_matches(')')
-            .split_whitespace()
-            .collect();
-        assert_eq!(names, ROT_PACKAGES);
-    }
-
-    #[test]
     fn pacman_conf_loses_only_rot() {
         let conf = "[options]\nHoldPkg = pacman\n\n[core]\nInclude = /etc/pacman.d/mirrorlist\n\n# Rot (Rot)\n[rot]\nServer = https://x/repo-$arch\n\n# Asahi (Rot)\n[asahi-alarm]\nServer = y\n";
         assert_eq!(
@@ -335,6 +312,7 @@ mod tests {
     #[test]
     fn plan_steps() {
         let f = Facts {
+            rot_packages: ["rot-cli", "rot-wm", "rot-clock"].map(String::from).into(),
             installed: ["rot-cli", "rot-wm", "linux", "rot-keyring"]
                 .map(String::from)
                 .into(),
@@ -345,7 +323,7 @@ mod tests {
             keys: vec!["A".repeat(40)],
         };
         let p = plan(&f, "20261209T000000").unwrap();
-        assert_eq!(p.packages, ["rot-keyring", "rot-cli", "rot-wm"]);
+        assert_eq!(p.packages, ["rot-cli", "rot-keyring", "rot-wm"]);
         let progs: Vec<&str> = p.steps.iter().map(|s| s.program.as_str()).collect();
         assert_eq!(
             progs,
@@ -360,8 +338,8 @@ mod tests {
             ]
         );
         assert!(p.steps[5].args.ends_with(&[
-            "rot-keyring".into(),
             "rot-cli".into(),
+            "rot-keyring".into(),
             "rot-wm".into()
         ]));
         let none = Facts {

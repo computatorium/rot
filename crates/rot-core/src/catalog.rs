@@ -237,6 +237,16 @@ impl fmt::Display for Problem {
     }
 }
 
+pub fn rot_packages(catalog: &Catalog) -> Vec<String> {
+    let set: BTreeSet<&String> = catalog
+        .groups
+        .iter()
+        .flat_map(|g| &g.rot)
+        .chain(catalog.desktops.iter().flat_map(|d| &d.rot))
+        .collect();
+    set.into_iter().cloned().collect()
+}
+
 /// makepkg's package-name rule: ASCII alphanumerics and `@._+-`, not
 /// starting with `-` or `.`.
 pub fn valid_package_name(name: &str) -> bool {
@@ -313,25 +323,6 @@ impl Catalog {
             .collect()
     }
 
-    /// Every package Rot builds (the Rot layer), sorted, from groups,
-    /// desktops and repository keyrings.
-    pub fn rot_packages(&self) -> Vec<String> {
-        let set: std::collections::BTreeSet<String> = self
-            .groups
-            .iter()
-            .flat_map(|g| &g.rot)
-            .chain(self.desktops.iter().flat_map(|d| &d.rot))
-            .cloned()
-            .chain(
-                self.repositories
-                    .iter()
-                    .filter(|r| r.id == "rot")
-                    .map(|r| r.keyring.clone()),
-            )
-            .collect();
-        set.into_iter().collect()
-    }
-
     pub fn validate(&self) -> Vec<Problem> {
         let mut out = Vec::new();
         let mut bad = |at: String, message: String| out.push(Problem { at, message });
@@ -359,6 +350,22 @@ impl Catalog {
             }
             if !seen.insert((kind, id.as_str())) {
                 bad(format!("{kind} {id}"), "duplicate id".into());
+            }
+        }
+        let mut homes: BTreeMap<&str, &str> = BTreeMap::new();
+        let rot_lists = self
+            .groups
+            .iter()
+            .map(|g| (g.id.as_str(), &g.rot))
+            .chain(self.desktops.iter().map(|d| (d.id.as_str(), &d.rot)));
+        for (id, rot) in rot_lists {
+            for p in rot {
+                if let Some(first) = homes.insert(p, id) {
+                    bad(
+                        format!("rot package {p}"),
+                        format!("listed in both {first} and {id}; a Rot package has one place"),
+                    );
+                }
             }
         }
         let categories: BTreeSet<&str> = self.categories.iter().map(|c| c.id.as_str()).collect();

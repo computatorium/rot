@@ -515,8 +515,9 @@ pub fn send_signal(pid: u32, start: u64, sig: Sig) -> Result<(), String> {
         return Err(format!("{pid} is not a process id"));
     }
     let fd = Pidfd::open(pid).map_err(|e| e.to_string())?;
-    let text = rot_sys::fsutil::read_capped(std::path::Path::new(&format!("/proc/{pid}/stat")), 1 << 20)
-        .map_err(|e| format!("the process is gone ({e})"))?;
+    let text =
+        rot_sys::fsutil::read_capped(std::path::Path::new(&format!("/proc/{pid}/stat")), 1 << 20)
+            .map_err(|e| format!("the process is gone ({e})"))?;
     if !same_process(&text, start) {
         return Err("the process ended and its pid was reused; nothing sent".into());
     }

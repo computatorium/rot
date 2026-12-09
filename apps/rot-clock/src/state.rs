@@ -545,7 +545,8 @@ mod tests {
     #[test]
     fn an_unreadable_file_is_never_overwritten() {
         let dir = tmp("corrupt");
-        rot_sys::fsutil::atomic_write(&dir.join("state.toml"), "alarms = 3 [".as_bytes(), 0o644).unwrap();
+        rot_sys::fsutil::atomic_write(&dir.join("state.toml"), "alarms = 3 [".as_bytes(), 0o644)
+            .unwrap();
         let mut s = Store::in_dir(dir.clone());
         assert!(s.update(|s| s.places.push("UTC".into())).is_err());
         assert_eq!(

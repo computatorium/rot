@@ -117,7 +117,8 @@ impl Titles {
         let mut px_data = vec![0u8; (w * h * 4) as usize];
         {
             let mut canvas = Canvas::new(&mut px_data, w as u32, h as u32, PixelOrder::Rgba);
-            let y = rot_base::round_step(f64::from((h as f32 - layout.height() * s) / 2.0), 1.0) as f32;
+            let y =
+                rot_base::round_step(f64::from((h as f32 - layout.height() * s) / 2.0), 1.0) as f32;
             let [r, g, b, a] = key.color;
             ts.draw(
                 &layout,

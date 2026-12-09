@@ -378,7 +378,12 @@ mod tests {
         let env = tmp.env();
         let f = Target::Wm.user_path(&env);
         std::fs::create_dir_all(f.parent().unwrap()).unwrap();
-        rot_sys::fsutil::atomic_write(&f, "schema = 1\n[bindings]\n\"Super+d\" = \"none\"\n".as_bytes(), 0o644).unwrap();
+        rot_sys::fsutil::atomic_write(
+            &f,
+            "schema = 1\n[bindings]\n\"Super+d\" = \"none\"\n".as_bytes(),
+            0o644,
+        )
+        .unwrap();
         assert_eq!(
             write(&env, Target::Wm, "general.gaps_inner", &Value::Integer(8)),
             Ok(true)

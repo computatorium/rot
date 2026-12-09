@@ -170,7 +170,10 @@ fn run(nested: bool, user_config: Option<PathBuf>) -> Result<()> {
             Generic::new(display, Interest::READ, Mode::Level),
             |_, display, rot| {
                 // SAFETY: the display is never dropped while the source exists.
-                #[expect(unsafe_code, reason = "calloop requires an unsafe borrow of the Wayland display source")]
+                #[expect(
+                    unsafe_code,
+                    reason = "calloop requires an unsafe borrow of the Wayland display source"
+                )]
                 let dispatched = unsafe { display.get_mut().dispatch_clients(rot) };
                 if let Err(e) = dispatched {
                     warn!(error = %e, "dispatching clients");

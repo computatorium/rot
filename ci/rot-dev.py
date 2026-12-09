@@ -917,6 +917,45 @@ def cmd_check_catalog(args: argparse.Namespace) -> None:
     print("catalog: 0 problems")
 
 
+# ── packaging check ─────────────────────────────────────────────────────────
+
+def catalog_rot_packages(catalog: dict[str, Any]) -> set[str]:
+    out: set[str] = set()
+    for kind in ("group", "desktop"):
+        for item in catalog.get(kind, []):
+            out |= set(item.get("rot", []))
+    return out
+
+
+def packaging_problems(pkgbuild: str, catalog: dict[str, Any], ui_apps: set[str]) -> list[str]:
+    problems: list[str] = []
+    m = re.search(r"^pkgname=\((.*?)\)", pkgbuild, re.M | re.S)
+    names = set(m.group(1).split()) if m else set()
+    wanted = catalog_rot_packages(catalog) | {"rot-keyring"}
+    problems += [f"{n} is in the catalog but not in the PKGBUILD pkgname" for n in sorted(wanted - names)]
+    problems += [f"{n} is in the PKGBUILD pkgname but in no catalog rot list" for n in sorted(names - wanted)]
+    for name in sorted(ui_apps):
+        body = re.search(rf"^package_{re.escape(name)}\(\) \{{(.*?)^\}}", pkgbuild, re.M | re.S)
+        if body is None:
+            problems.append(f"package_{name}() is missing from the PKGBUILD")
+        elif not re.search(rf"^\s*_rot_ui_app {re.escape(name)} ", body.group(1), re.M):
+            problems.append(f"package_{name}() does not call _rot_ui_app {name} <Name>")
+    return problems
+
+
+def cmd_check_packaging(_: argparse.Namespace) -> None:
+    pkgbuild = (ROOT / "arch" / "pkgbuilds" / "rot" / "PKGBUILD").read_text()
+    catalog = tomllib.loads((ROOT / "arch" / "catalog.toml").read_text())
+    ui_apps = {d.parent.name for d in (ROOT / "apps").glob("*/Cargo.toml")
+               if re.search(r"^rot-ui\b", d.read_text(), re.M)}
+    problems = packaging_problems(pkgbuild, catalog, ui_apps)
+    for p in problems:
+        print(p)
+    if problems:
+        die(f"{len(problems)} packaging problem(s)")
+    print(f"packaging: PKGBUILD and catalog agree, {len(ui_apps)} rot-ui apps use _rot_ui_app")
+
+
 # ── gap check ───────────────────────────────────────────────────────────────
 
 GAP_MARK = re.compile(r"ROT-GAP\(([a-z0-9][a-z0-9-]*)\)")
@@ -999,6 +1038,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--cache", help="repository database cache (default target/repo-cache)")
     p.add_argument("--no-aur", action="store_true")
     p.set_defaults(fn=cmd_check_catalog)
+    p = sub.add_parser("check-packaging", help="PKGBUILD packages match the catalog; rot-ui apps use _rot_ui_app")
+    p.set_defaults(fn=cmd_check_packaging)
     p = sub.add_parser("check-gaps", help="ROT-GAP markers and the Gaps table agree")
     p.set_defaults(fn=cmd_check_gaps)
     args = ap.parse_args(argv)

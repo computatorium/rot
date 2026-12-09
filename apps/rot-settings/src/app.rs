@@ -2436,7 +2436,11 @@ mod tests {
         );
         assert!(!file.exists(), "no timer applies it either");
         s.event(&mut ui, Event::Submitted(id.id()));
-        assert!(rot_sys::fsutil::read_capped(&file, 1 << 20).unwrap().contains("#123456"));
+        assert!(
+            rot_sys::fsutil::read_capped(&file, 1 << 20)
+                .unwrap()
+                .contains("#123456")
+        );
     }
 
     #[test]
@@ -2454,7 +2458,11 @@ mod tests {
         assert!(!file.exists());
         ui.set_focus(Some(s.stack.id()));
         s.event(&mut ui, Event::Cancel);
-        assert!(rot_sys::fsutil::read_capped(&file, 1 << 20).unwrap().contains("#abcdef"));
+        assert!(
+            rot_sys::fsutil::read_capped(&file, 1 << 20)
+                .unwrap()
+                .contains("#abcdef")
+        );
     }
 
     #[test]
@@ -3106,7 +3114,8 @@ mod tests {
         assert!(status(&ui, &s).contains("Apply or discard"));
         s.run_op(&mut ui, Op::OutReset);
         s.run_op(&mut ui, Op::OutSave);
-        let text = rot_sys::fsutil::read_capped(&Target::Wm.user_path(&tmp.env()), 1 << 20).unwrap();
+        let text =
+            rot_sys::fsutil::read_capped(&Target::Wm.user_path(&tmp.env()), 1 << 20).unwrap();
         assert!(text.contains("name = \"DP-1\""), "{text}");
         assert!(text.contains("mode = \"3840x2160@60\""), "{text}");
     }

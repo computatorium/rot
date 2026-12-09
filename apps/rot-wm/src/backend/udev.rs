@@ -242,7 +242,10 @@ pub fn create() -> Result<(Backend, LibSeatSessionNotifier)> {
         // of games competing for the GPU.
         let ctx = EGLContext::new_with_priority(display, ContextPriority::High)?;
         // SAFETY: the context is used only from the event-loop thread.
-        #[expect(unsafe_code, reason = "GlesRenderer::new takes ownership of a raw EGL context")]
+        #[expect(
+            unsafe_code,
+            reason = "GlesRenderer::new takes ownership of a raw EGL context"
+        )]
         let renderer = unsafe { GlesRenderer::new(ctx) }?;
         Ok(renderer)
     }))
@@ -415,7 +418,10 @@ fn device_added(rot: &mut Rot, dev: libc::dev_t, path: &Path) -> Result<()> {
     let render_node = (|| {
         // SAFETY: the GBM device outlives the display (both are dropped
         // with the device).
-        #[expect(unsafe_code, reason = "EGLDisplay::new borrows the GBM device by raw handle")]
+        #[expect(
+            unsafe_code,
+            reason = "EGLDisplay::new borrows the GBM device by raw handle"
+        )]
         let display = unsafe { EGLDisplay::new(gbm.clone()) }.ok()?;
         let egl = EGLDevice::device_for_display(&display).ok()?;
         if egl.is_software() && !is_primary {

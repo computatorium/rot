@@ -649,7 +649,10 @@ mod tests {
         assert!(!parse_state(&text, vec![]).unwrap().greeter.remember);
         assert!(!file.exists(), "the candidate is removed after installing");
         // The real file is only changed by the installer.
-        assert_eq!(rot_sys::fsutil::read_capped(&dest, 1 << 20).unwrap(), INSTALLED);
+        assert_eq!(
+            rot_sys::fsutil::read_capped(&dest, 1 << 20).unwrap(),
+            INSTALLED
+        );
 
         // No change, no install.
         seen.replace(None);

@@ -233,7 +233,10 @@ fn listen_for_clients(rot: &mut Rot) {
             if rot.c.xwayland_failed >= MAX_FAILED_STARTS || !rot.c.config.raw.xwayland.enable {
                 // Given up or disabled: refuse instead of leaving the client waiting.
                 // SAFETY: not used to close or replace the descriptor.
-                #[expect(unsafe_code, reason = "calloop hands out its source mutably only through unsafe get_mut")]
+                #[expect(
+                    unsafe_code,
+                    reason = "calloop hands out its source mutably only through unsafe get_mut"
+                )]
                 let fd = unsafe { fd.get_mut() };
                 while smithay::reexports::rustix::net::accept(&*fd).is_ok() {}
                 return Ok(PostAction::Continue);

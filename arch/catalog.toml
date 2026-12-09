@@ -150,6 +150,13 @@ required = true
 rot = ["rot-keyring", "rot-cli", "rot-data", "rot-branding"]
 
 [[group]]
+id = "rot-installer"
+name = "Rot installer"
+category = "system"
+description = "rot-install: reinstall, repair and remove the Rot layer (rot uninstall)."
+rot = ["rot-install"]
+
+[[group]]
 id = "network"
 name = "Networking"
 category = "system"

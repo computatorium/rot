@@ -1,13 +1,14 @@
 //! Alarms and timers as systemd user units, so they fire with the window
 //! closed: no resident daemon.
 //!
-//! * An enabled alarm is `~/.config/systemd/user/rot-alarm-<id>.timer` and
-//!   `.service`, owned by the user and by this app.
+//! * An enabled alarm is `~/.config/systemd/user/rot-alarm-<id>.timer`,
+//!   owned by the user and by this app. Its `Unit=` is an instance of the
+//!   packaged `rot-alarm@.service`, so removing the package leaves inert
+//!   timers and no service that runs a missing program.
 //! * A running timer (and a snooze) is a transient unit made with
 //!   `systemd-run --user`; pausing stops it.
 //!
-//! Everything that decides what the files say is a pure function ([`timer_text`],
-//! [`service_text`], [`plan`]); the `systemctl` calls are at the end.
+//! Everything that decides what the files say is a pure function ([`timer_text`], [`plan`]); the `systemctl` calls are at the end.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -38,6 +39,10 @@ pub fn exe() -> String {
 
 pub fn alarm_unit(id: &str) -> String {
     format!("{ALARM_PREFIX}{id}")
+}
+
+pub fn alarm_service(id: &str) -> String {
+    format!("rot-alarm@{id}.service")
 }
 
 pub fn timer_unit(id: &str) -> String {
@@ -71,36 +76,16 @@ fn escape_specifiers(s: &str) -> String {
     s.replace('%', "%%")
 }
 
-/// A program path as `ExecStart=` reads it.
-fn exec_word(s: &str) -> String {
-    let s = escape_specifiers(s);
-    if s.chars()
-        .any(|c| c.is_whitespace() || c == '"' || c == '\'' || c == '\\')
-    {
-        format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
-    } else {
-        s
-    }
-}
-
 /// The text of `rot-alarm-<id>.timer`; `None` when the alarm has no time to
 /// ring at.
 pub fn timer_text(a: &Alarm, wake_system: bool) -> Option<String> {
     Some(format!(
-        "{HEADER}[Unit]\nDescription=Rot Clock alarm: {}\n\n[Timer]\nOnCalendar={}\nPersistent=false\nAccuracySec=1s\nWakeSystem={}\n\n[Install]\nWantedBy=timers.target\n",
+        "{HEADER}[Unit]\nDescription=Rot Clock alarm: {}\n\n[Timer]\nUnit={}\nOnCalendar={}\nPersistent=false\nAccuracySec=1s\nWakeSystem={}\n\n[Install]\nWantedBy=timers.target\n",
         escape_specifiers(a.title()),
+        alarm_service(&a.id),
         on_calendar(a)?,
         if wake_system { "true" } else { "false" },
     ))
-}
-
-/// The text of `rot-alarm-<id>.service`.
-pub fn service_text(a: &Alarm, exe: &str) -> String {
-    format!(
-        "{HEADER}[Unit]\nDescription=Rot Clock alarm {id}\n\n[Service]\nType=oneshot\nExecStart={} --ring alarm {id}\n",
-        exec_word(exe),
-        id = a.id,
-    )
 }
 
 /// What the user unit directory holds that belongs to alarms.
@@ -144,8 +129,8 @@ fn file_id(file: &str) -> Option<&str> {
 
 /// What to do so that exactly the enabled alarms have unit files, with the
 /// text they should have, and are enabled. Files of alarms that are off or
-/// gone are removed; alarm units nobody owns are reported.
-pub fn plan(alarms: &[Alarm], wake_system: bool, exe: &str, existing: &Existing) -> Plan {
+/// gone, and per-alarm service files, are removed.
+pub fn plan(alarms: &[Alarm], wake_system: bool, existing: &Existing) -> Plan {
     let wanted: Vec<(&Alarm, String)> = alarms
         .iter()
         .filter(|a| a.enabled)
@@ -174,22 +159,23 @@ pub fn plan(alarms: &[Alarm], wake_system: bool, exe: &str, existing: &Existing)
         }
     }
     for (a, timer) in &wanted {
-        let want = [
-            (format!("{}.timer", alarm_unit(&a.id)), timer.clone()),
-            (
-                format!("{}.service", alarm_unit(&a.id)),
-                service_text(a, exe),
-            ),
-        ];
+        let file = format!("{}.timer", alarm_unit(&a.id));
+        let service = format!("{}.service", alarm_unit(&a.id));
+        if existing.files.contains_key(&service) {
+            remove.push(Op::Remove(service));
+        }
         let mut fresh = false;
         let mut changed = false;
-        for (file, text) in want {
-            match existing.files.get(&file) {
-                None => fresh = true,
-                Some(t) if *t == text => continue,
-                Some(_) => changed = true,
-            }
-            write.push(Op::Write { file, text });
+        match existing.files.get(&file) {
+            None => fresh = true,
+            Some(t) if t == timer => {}
+            Some(_) => changed = true,
+        }
+        if fresh || changed {
+            write.push(Op::Write {
+                file,
+                text: timer.clone(),
+            });
         }
         let when = format!("{:02}:{:02}", a.hour, a.minute);
         if fresh {
@@ -420,7 +406,7 @@ pub fn apply(dir: &Path, ops: &[Op]) -> Vec<String> {
 /// failed.
 pub fn reconcile(alarms: &[Alarm], wake_system: bool) -> Result<(Vec<String>, Vec<String>)> {
     let dir = user_dir()?;
-    let plan = plan(alarms, wake_system, &exe(), &scan(&dir)?);
+    let plan = plan(alarms, wake_system, &scan(&dir)?);
     let errors = apply(&dir, &plan.ops);
     Ok((plan.notes, errors))
 }
@@ -466,6 +452,7 @@ mod tests {
 Description=Rot Clock alarm: Gym 100%%\n\
 \n\
 [Timer]\n\
+Unit=rot-alarm@00ff.service\n\
 OnCalendar=Mon,Tue *-*-* 07:30:00\n\
 Persistent=false\n\
 AccuracySec=1s\n\
@@ -479,35 +466,12 @@ WantedBy=timers.target\n"
         assert_eq!(timer_text(&alarm("a", 7, 0, &[], ""), false), None);
     }
 
-    #[test]
-    fn the_service_unit_is_exact() {
-        let a = alarm("00ff", 7, 30, &[Day::Mon], "");
-        assert_eq!(
-            service_text(&a, "/usr/bin/rot-clock"),
-            "# Managed by Rot Clock: changes made here are overwritten.\n\
-[Unit]\n\
-Description=Rot Clock alarm 00ff\n\
-\n\
-[Service]\n\
-Type=oneshot\n\
-ExecStart=/usr/bin/rot-clock --ring alarm 00ff\n"
-        );
-        assert!(
-            service_text(&a, "/opt/my apps/rot-clock")
-                .contains("ExecStart=\"/opt/my apps/rot-clock\" --ring alarm 00ff\n")
-        );
-    }
-
     fn installed(alarms: &[Alarm], wake: bool) -> Existing {
         let mut e = Existing::default();
         for a in alarms.iter().filter(|a| a.enabled) {
             e.files.insert(
                 format!("{}.timer", alarm_unit(&a.id)),
                 timer_text(a, wake).unwrap(),
-            );
-            e.files.insert(
-                format!("{}.service", alarm_unit(&a.id)),
-                service_text(a, EXE),
             );
             e.enabled.insert(a.id.clone());
         }
@@ -517,18 +481,17 @@ ExecStart=/usr/bin/rot-clock --ring alarm 00ff\n"
     #[test]
     fn nothing_to_do_when_the_files_match() {
         let a = [alarm("01", 7, 0, &Day::ALL, "")];
-        assert_eq!(plan(&a, false, EXE, &installed(&a, false)), Plan::default());
+        assert_eq!(plan(&a, false, &installed(&a, false)), Plan::default());
     }
 
     #[test]
     fn a_new_alarm_is_written_then_enabled() {
         let a = [alarm("01", 7, 0, &Day::ALL, "Up")];
-        let p = plan(&a, false, EXE, &Existing::default());
+        let p = plan(&a, false, &Existing::default());
         assert_eq!(p.notes, ["Added the alarm Up (07:00)."]);
-        assert_eq!(p.ops.len(), 3);
+        assert_eq!(p.ops.len(), 2);
         assert!(matches!(&p.ops[0], Op::Write { file, .. } if file == "rot-alarm-01.timer"));
-        assert!(matches!(&p.ops[1], Op::Write { file, .. } if file == "rot-alarm-01.service"));
-        assert_eq!(p.ops[2], Op::Enable("01".into()));
+        assert_eq!(p.ops[1], Op::Enable("01".into()));
     }
 
     #[test]
@@ -536,13 +499,16 @@ ExecStart=/usr/bin/rot-clock --ring alarm 00ff\n"
         let a = [alarm("01", 7, 0, &Day::ALL, "Up")];
         let old = installed(&a, false);
         // WakeSystem changed: only the timer differs.
-        let p = plan(&a, true, EXE, &old);
+        let p = plan(&a, true, &old);
         assert_eq!(p.notes, ["Updated the alarm Up (07:00)."]);
         assert_eq!(p.ops.len(), 1);
         assert!(matches!(&p.ops[0], Op::Write { file, .. } if file.ends_with(".timer")));
-        // A new binary path: only the service.
-        let p = plan(&a, false, "/usr/local/bin/rot-clock", &old);
-        assert!(matches!(&p.ops[..], [Op::Write { file, .. }] if file.ends_with(".service")));
+        // A per-alarm service file left by an older version is removed.
+        let mut old = installed(&a, false);
+        old.files
+            .insert("rot-alarm-01.service".into(), String::new());
+        let p = plan(&a, false, &old);
+        assert_eq!(p.ops, [Op::Remove("rot-alarm-01.service".into())]);
     }
 
     #[test]
@@ -550,7 +516,7 @@ ExecStart=/usr/bin/rot-clock --ring alarm 00ff\n"
         let a = [alarm("01", 7, 0, &Day::ALL, "Up")];
         let mut old = installed(&a, false);
         old.enabled.clear();
-        let p = plan(&a, false, EXE, &old);
+        let p = plan(&a, false, &old);
         assert_eq!(p.ops, [Op::Enable("01".into())]);
         assert_eq!(p.notes, ["Enabled the alarm Up (07:00)."]);
     }
@@ -560,13 +526,12 @@ ExecStart=/usr/bin/rot-clock --ring alarm 00ff\n"
         let mut a = [alarm("01", 7, 0, &Day::ALL, "Up")];
         let old = installed(&a, false);
         a[0].enabled = false;
-        let p = plan(&a, false, EXE, &old);
+        let p = plan(&a, false, &old);
         assert_eq!(
             p.ops,
             [
                 Op::Disable("01".into()),
                 Op::Remove("rot-alarm-01.timer".into()),
-                Op::Remove("rot-alarm-01.service".into()),
             ]
         );
         assert!(p.notes.is_empty());
@@ -575,8 +540,10 @@ ExecStart=/usr/bin/rot-clock --ring alarm 00ff\n"
     #[test]
     fn stale_units_are_removed_and_reported() {
         let gone = [alarm("0a", 7, 0, &Day::ALL, "")];
-        let old = installed(&gone, false);
-        let p = plan(&[], false, EXE, &old);
+        let mut old = installed(&gone, false);
+        old.files
+            .insert("rot-alarm-0a.service".into(), String::new());
+        let p = plan(&[], false, &old);
         assert_eq!(p.ops.first(), Some(&Op::Disable("0a".into())));
         assert_eq!(p.ops.len(), 3);
         assert_eq!(p.notes, ["Removed the unit of a deleted alarm (0a)."]);
@@ -586,7 +553,7 @@ ExecStart=/usr/bin/rot-clock --ring alarm 00ff\n"
             .files
             .insert("rot-alarm-../x.timer".into(), String::new());
         other.files.insert("rot-alarm-.timer".into(), String::new());
-        assert_eq!(plan(&[], false, EXE, &other), Plan::default());
+        assert_eq!(plan(&[], false, &other), Plan::default());
     }
 
     #[test]
@@ -635,7 +602,7 @@ ExecStart=/usr/bin/rot-clock --ring alarm 00ff\n"
         let dir = std::env::temp_dir().join(format!("rot-clock-units-{}", crate::state::new_id()));
         std::fs::create_dir_all(&dir).unwrap();
         let a = alarm("01", 7, 0, &Day::ALL, "Up");
-        let first = plan(std::slice::from_ref(&a), false, EXE, &Existing::default());
+        let first = plan(std::slice::from_ref(&a), false, &Existing::default());
         // Only the file operations: no systemctl runs in tests.
         for op in &first.ops {
             if let Op::Write { file, text } = op {
@@ -643,10 +610,10 @@ ExecStart=/usr/bin/rot-clock --ring alarm 00ff\n"
             }
         }
         let mut found = scan(&dir).unwrap();
-        assert_eq!(found.files.len(), 2);
+        assert_eq!(found.files.len(), 1);
         assert!(found.enabled.is_empty());
         found.enabled.insert("01".into());
-        assert_eq!(plan(&[a], false, EXE, &found), Plan::default());
+        assert_eq!(plan(&[a], false, &found), Plan::default());
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
