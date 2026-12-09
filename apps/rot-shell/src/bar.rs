@@ -1,0 +1,447 @@
+//! One output's bar: a row of three groups (left, centre, right) built from
+//! rot-ui widgets once and brought up to date by [`Bar::sync`], which
+//! touches only what differs from what is shown.
+//!
+//! The three groups are the columns of a grid whose outer columns share the
+//! space left by the centre, so the centre stays centred and a side that
+//! outgrows its share is clipped or elided inside its own box. Tags are
+//! compact buttons, the title and readings are labels, the tray is icons;
+//! pointer areas carry what a click or scroll on them means
+//! ([`crate::target::Target`]).
+
+use rot_text::Elide;
+use rot_theme::Roles;
+use rot_ui::{
+    Align, Button, ButtonStyle, Container, Icon, Id, Image, Justify, Label, Layout, LookOverride,
+    Metrics, PointerArea, Rgba, Separator, Space, Tone, Track, Ui, WidgetId,
+};
+
+use crate::config::{self, Module};
+use crate::modules::{self, Level, TagState};
+use crate::proto::Protos;
+use crate::shell::Model;
+use crate::sys::{BatteryState, NetState};
+use crate::target::Target;
+use crate::tray::{self, Item, Status};
+
+/// What a bar shows besides its own widgets.
+pub struct BarData<'a> {
+    pub model: &'a Model,
+    pub protos: &'a Protos,
+    /// The output's key, to pick its tags and title.
+    pub output: Option<&'a str>,
+}
+
+/// Bar height in logical pixels: a control row and the line under it.
+pub fn height(m: &Metrics) -> u32 {
+    (m.control_h + m.border).ceil() as u32
+}
+
+/// A text cell: a label on a (possibly filled) background.
+struct Text {
+    /// What to hide and show: the cell, or the pointer area around it.
+    outer: WidgetId,
+    area: Option<Id<PointerArea>>,
+    cell: Id<Container>,
+    label: Id<Label>,
+    /// The background and text colours of the fill the cell has now.
+    fill: Option<(Rgba, Rgba)>,
+}
+
+impl Text {
+    /// An empty cell, inside a pointer area when it has a `target`;
+    /// `elastic` text is elided to the room it gets.
+    fn build(ui: &mut Ui, parent: WidgetId, target: Option<Target>, elastic: bool) -> Text {
+        let area = target.map(|t| ui.add(parent, PointerArea::new(t.tag()), stretched()));
+        let layout = Layout::row()
+            .pad_xy(Space::Sm, Space::None)
+            .align(Align::Center)
+            .shrink(if elastic { 1.0 } else { 0.0 });
+        let cell = ui.add(area.map_or(parent, |a| a.id()), Container::new(), layout);
+        let mut label = Label::new("");
+        if elastic {
+            label = label.elide(Elide::End);
+        }
+        let label = ui.add(cell, label, Layout::default().shrink(1.0));
+        Text {
+            outer: area.map_or(cell.id(), |a| a.id()),
+            area,
+            cell,
+            label,
+            fill: None,
+        }
+    }
+
+    /// Show `text` (`None` hides the cell) in `tone`, on the fill `level`
+    /// asks for.
+    fn set(&mut self, ui: &mut Ui, colors: &Roles, text: Option<&str>, tone: Tone, level: Level) {
+        ui.set_hidden(self.outer, text.is_none());
+        let Some(text) = text else { return };
+        ui.update(self.label, |l| l.set_text(text));
+        ui.update(self.label, |l| l.set_tone(tone));
+        let fill = match level {
+            Level::Normal => None,
+            Level::Warning => Some((colors.warning, colors.warning_text)),
+            Level::Critical => Some((colors.urgent, colors.urgent_text)),
+        };
+        if fill != self.fill {
+            let (bg, fg) = fill.unzip();
+            ui.set_look(
+                self.cell,
+                LookOverride {
+                    bg: bg.map(Some),
+                    ..LookOverride::default()
+                },
+            );
+            ui.set_look(
+                self.label,
+                LookOverride {
+                    fg,
+                    ..LookOverride::default()
+                },
+            );
+            self.fill = fill;
+        }
+    }
+}
+
+struct TagButton {
+    index: usize,
+    name: String,
+    id: Id<Button>,
+    look: LookOverride,
+}
+
+/// The tag buttons of a bar.
+struct Tags {
+    area: Id<PointerArea>,
+    buttons: Vec<TagButton>,
+}
+
+impl Tags {
+    fn sync(&mut self, ui: &mut Ui, colors: &Roles, tags: &[modules::Tag]) {
+        let same = self.buttons.len() == tags.len()
+            && self
+                .buttons
+                .iter()
+                .zip(tags)
+                .all(|(b, t)| b.index == t.index && b.name == t.name);
+        if !same {
+            for b in self.buttons.drain(..) {
+                ui.remove(b.id);
+            }
+            for t in tags {
+                let id = ui.add(
+                    self.area,
+                    Button::new(t.name.clone()).style(ButtonStyle::Compact),
+                    Layout::default().shrink(0.0),
+                );
+                self.buttons.push(TagButton {
+                    index: t.index,
+                    name: t.name.clone(),
+                    id,
+                    look: LookOverride::default(),
+                });
+            }
+        }
+        for (b, t) in self.buttons.iter_mut().zip(tags) {
+            let look = match t.state {
+                TagState::Normal => LookOverride::default(),
+                TagState::Active => fill(colors.selection, colors.selection_text),
+                TagState::Urgent => fill(colors.urgent, colors.urgent_text),
+            };
+            if look != b.look {
+                ui.set_look(b.id, look.clone());
+                b.look = look;
+            }
+        }
+    }
+}
+
+/// A row whose children are as tall as it is.
+fn stretched() -> Layout {
+    Layout::row().align(Align::Stretch)
+}
+
+fn fill(bg: Rgba, fg: Rgba) -> LookOverride {
+    LookOverride {
+        bg: Some(Some(bg)),
+        fg: Some(fg),
+        ..LookOverride::default()
+    }
+}
+
+/// What a tray cell shows.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Face {
+    Named(String),
+    Pixmap(Image),
+    /// Nothing else is known: the item's first letter.
+    Letter(char),
+}
+
+/// Everything a tray cell is built from; a change rebuilds the row.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct TraySpec {
+    index: usize,
+    id: String,
+    tooltip: String,
+    /// The urgent frame of an item that needs attention.
+    frame: Option<Rgba>,
+    pub(crate) face: Face,
+}
+
+pub(crate) fn tray_spec(index: usize, item: &Item, colors: &Roles, px: u32) -> TraySpec {
+    let attention = item.status == Status::NeedsAttention
+        && !(item.attention_name.is_empty() && item.attention_pixmaps.is_empty());
+    let (name, maps) = if attention {
+        (&item.attention_name, &item.attention_pixmaps)
+    } else {
+        (&item.icon_name, &item.pixmaps)
+    };
+    let face = if !name.is_empty() {
+        Face::Named(name.clone())
+    } else if let Some(img) = tray::pick_pixmap(maps, px).and_then(tray::Pixmap::image) {
+        Face::Pixmap(img)
+    } else {
+        Face::Letter(item.title.chars().next().unwrap_or('?'))
+    };
+    TraySpec {
+        index,
+        id: item.id.clone(),
+        tooltip: item.tooltip.clone(),
+        frame: (item.status == Status::NeedsAttention).then_some(colors.urgent),
+        face,
+    }
+}
+
+struct Tray {
+    row: Id<Container>,
+    specs: Vec<TraySpec>,
+    /// The pointer area of each cell, in `specs` order.
+    areas: Vec<Id<PointerArea>>,
+}
+
+impl Tray {
+    fn sync(&mut self, ui: &mut Ui, colors: &Roles, items: &[Item]) {
+        let (icon, scale) = (ui.theme().metrics.icon_md, ui.scale());
+        let px = u32::try_from(rot_ui::geom::px(icon, scale)).unwrap_or(0);
+        let specs: Vec<TraySpec> = items
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.status != Status::Passive)
+            .map(|(i, t)| tray_spec(i, t, colors, px))
+            .collect();
+        if specs == self.specs {
+            return;
+        }
+        for child in ui.children(self.row).to_vec() {
+            ui.remove(child);
+        }
+        self.areas.clear();
+        for spec in &specs {
+            let area = ui.add(
+                self.row,
+                PointerArea::new(Target::Tray(spec.index).tag()),
+                stretched(),
+            );
+            let cell = ui.add(
+                area,
+                Container::new(),
+                Layout::row()
+                    .pad_xy(Space::Xs, Space::None)
+                    .align(Align::Center),
+            );
+            if let Some(border) = spec.frame {
+                ui.set_look(
+                    cell,
+                    LookOverride {
+                        edge: Some(rot_ui::Edge::Border),
+                        border: Some(border),
+                        ..LookOverride::default()
+                    },
+                );
+            }
+            let content: WidgetId = match &spec.face {
+                Face::Named(n) => ui
+                    .add(cell, Icon::named(n.clone(), icon), Layout::default())
+                    .id(),
+                Face::Pixmap(img) => ui
+                    .add(cell, Icon::image(img.clone(), icon), Layout::default())
+                    .id(),
+                Face::Letter(c) => ui
+                    .add(cell, Label::new(c.to_string()), Layout::default())
+                    .id(),
+            };
+            if !spec.tooltip.is_empty() {
+                ui.set_tooltip(content, Some(spec.tooltip.clone()));
+            }
+            self.areas.push(area);
+        }
+        self.specs = specs;
+    }
+}
+
+/// One output's bar widgets.
+pub struct Bar {
+    tags: Option<Tags>,
+    title: Option<Text>,
+    clock: Option<Text>,
+    battery: Option<Text>,
+    volume: Option<Text>,
+    network: Option<Text>,
+    tray: Option<Tray>,
+}
+
+impl Bar {
+    /// The widgets for the modules `cfg` lists, in its order.
+    pub fn build(ui: &mut Ui, cfg: &config::Bar) -> Bar {
+        let root = ui.root();
+        ui.set_layout(root, Layout::column());
+        let row = ui.add(
+            root,
+            Container::new(),
+            Layout::grid_cols(&[
+                Track::MinMax(0.0, 1.0),
+                Track::Auto,
+                Track::MinMax(0.0, 1.0),
+            ])
+            .grow(1.0),
+        );
+        ui.add(root, Separator::horizontal(), Layout::default());
+        let mut bar = Bar {
+            tags: None,
+            title: None,
+            clock: None,
+            battery: None,
+            volume: None,
+            network: None,
+            tray: None,
+        };
+        for (list, justify) in [
+            (&cfg.left, Justify::Start),
+            (&cfg.center, Justify::Start),
+            (&cfg.right, Justify::End),
+        ] {
+            let group = ui.add(row, Container::new(), stretched().justify(justify));
+            for m in list {
+                bar.add_module(ui, group.id(), *m);
+            }
+        }
+        bar
+    }
+
+    fn add_module(&mut self, ui: &mut Ui, group: WidgetId, m: Module) {
+        match m {
+            Module::Tags => {
+                let area = ui.add(group, PointerArea::new(Target::Tags.tag()), stretched());
+                self.tags = Some(Tags {
+                    area,
+                    buttons: Vec::new(),
+                });
+            }
+            Module::Title => self.title = Some(Text::build(ui, group, None, true)),
+            Module::Clock => {
+                self.clock = Some(Text::build(ui, group, Some(Target::Clock), false));
+            }
+            Module::Battery => self.battery = Some(Text::build(ui, group, None, false)),
+            Module::Volume => {
+                self.volume = Some(Text::build(ui, group, Some(Target::Volume), false));
+            }
+            Module::Network => self.network = Some(Text::build(ui, group, None, false)),
+            Module::Tray => {
+                let row = ui.add(group, Container::new(), stretched().gap(Space::Xs));
+                self.tray = Some(Tray {
+                    row,
+                    specs: Vec::new(),
+                    areas: Vec::new(),
+                });
+            }
+        }
+    }
+
+    /// Bring every widget up to date with `d`.
+    pub fn sync(&mut self, ui: &mut Ui, d: &BarData<'_>) {
+        let colors = ui.theme().tokens.colors.clone();
+        let m = d.model;
+        if let Some(tags) = &mut self.tags {
+            let ws = d.output.map_or(&[][..], |o| d.protos.tags(o));
+            tags.sync(ui, &colors, &modules::tags(ws));
+        }
+        if let Some(t) = &mut self.title {
+            let title = d
+                .output
+                .and_then(|o| d.protos.title(o))
+                .filter(|t| !t.is_empty());
+            t.set(ui, &colors, title.as_deref(), Tone::Normal, Level::Normal);
+        }
+        if let Some(t) = &mut self.clock {
+            let text = Some(m.clock_text.as_str()).filter(|t| !t.is_empty());
+            t.set(ui, &colors, text, Tone::Normal, Level::Normal);
+        }
+        if let Some(t) = &mut self.battery {
+            let reading = m.battery.as_ref().map(|b| {
+                let plus = if b.state == BatteryState::Charging {
+                    "+"
+                } else {
+                    ""
+                };
+                (
+                    format!("bat {}%{plus}", b.percent),
+                    modules::battery_level(b, &m.cfg.battery),
+                )
+            });
+            let (text, level) = match &reading {
+                Some((t, l)) => (Some(t.as_str()), *l),
+                None => (None, Level::Normal),
+            };
+            t.set(ui, &colors, text, Tone::Normal, level);
+        }
+        if let Some(t) = &mut self.volume {
+            let (text, tone) = match &m.volume {
+                Some(v) if v.muted => (Some("vol mute".to_string()), Tone::Muted),
+                Some(v) => (Some(format!("vol {}%", v.percent)), Tone::Normal),
+                None => (None, Tone::Normal),
+            };
+            t.set(ui, &colors, text.as_deref(), tone, Level::Normal);
+        }
+        if let Some(t) = &mut self.network {
+            let (text, tone) = match &m.net {
+                NetState::Unavailable => (None, Tone::Normal),
+                NetState::Offline => (Some("offline".to_string()), Tone::Muted),
+                NetState::Wired => (Some("wired".to_string()), Tone::Normal),
+                NetState::Wifi(s) => (Some(format!("wifi {s}%")), Tone::Normal),
+                NetState::Other(n) => (Some(n.clone()), Tone::Normal),
+            };
+            t.set(ui, &colors, text.as_deref(), tone, Level::Normal);
+        }
+        if let Some(t) = &mut self.tray {
+            t.sync(ui, &colors, &m.tray);
+        }
+    }
+
+    /// The workspace index of the tag button `w`.
+    pub fn tag_of(&self, w: WidgetId) -> Option<usize> {
+        self.tags
+            .as_ref()?
+            .buttons
+            .iter()
+            .find(|b| b.id.id() == w)
+            .map(|b| b.index)
+    }
+
+    /// The pointer area for `t`, to anchor popups and clicks on.
+    pub fn area(&self, t: Target) -> Option<WidgetId> {
+        match t {
+            Target::Tags => self.tags.as_ref().map(|t| t.area.id()),
+            Target::Clock => self.clock.as_ref()?.area.map(|a| a.id()),
+            Target::Volume => self.volume.as_ref()?.area.map(|a| a.id()),
+            Target::Tray(i) => {
+                let tray = self.tray.as_ref()?;
+                let k = tray.specs.iter().position(|s| s.index == i)?;
+                tray.areas.get(k).map(|a| a.id())
+            }
+            Target::Card(_) => None,
+        }
+    }
+}

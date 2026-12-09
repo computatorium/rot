@@ -18,6 +18,7 @@ pub struct Label {
     text: String,
     spans: Vec<Span>,
     elide: Option<Elide>,
+    max_lines: Option<usize>,
     wrap: bool,
     tone: Tone,
     align: Align,
@@ -33,6 +34,7 @@ impl Label {
             text: text.into(),
             spans: Vec::new(),
             elide: None,
+            max_lines: None,
             wrap: false,
             tone: Tone::Normal,
             align: Align::Start,
@@ -49,6 +51,11 @@ impl Label {
     /// does not fit the box.
     pub fn elide(mut self, how: Elide) -> Label {
         self.elide = Some(how);
+        self
+    }
+    /// Show at most `n` lines of wrapped text; the rest is clipped.
+    pub fn max_lines(mut self, n: usize) -> Label {
+        self.max_lines = Some(n);
         self
     }
     /// Styled runs over the text (byte ranges).
@@ -142,9 +149,18 @@ impl Label {
         width: Option<f32>,
     ) -> Measured {
         let at = self.wraps_at(width);
+        let max_lines = self.max_lines;
         let p = self.paragraph(theme, look);
         let l = p.layout(ts, at, scale);
-        let (lw, lh) = (l.width(), l.height());
+        let lh = match max_lines {
+            Some(n) => l
+                .lines()
+                .take(n)
+                .last()
+                .map_or(l.height(), |line| line.y + line.height),
+            None => l.height(),
+        };
+        let lw = l.width();
         let m = Measured::new(lw.ceil(), lh.ceil());
         match p.first_baseline() {
             Some(b) => m.with_baseline(b + (m.h - lh) / 2.0),

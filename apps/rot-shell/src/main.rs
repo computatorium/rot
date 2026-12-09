@@ -4,22 +4,22 @@
 //! talks to a running one.
 
 mod app;
+mod bar;
 mod bus;
-mod calendar;
 mod config;
 mod dbusmenu;
-mod icons;
 mod ipc;
 mod modules;
+mod notes;
 mod notify;
 mod notifyd;
 mod proto;
 mod shell;
-#[cfg(test)]
-mod shell_tests;
 mod sys;
+mod target;
 mod tray;
-mod view;
+#[cfg(test)]
+mod ui_tests;
 
 use std::process::ExitCode;
 
@@ -84,14 +84,16 @@ fn main() -> ExitCode {
 
 fn send(req: serde_json::Value) -> ExitCode {
     match ipc::client(&req) {
-        Ok(r) if r["ok"] == true => {
-            println!("{}", r["data"]);
+        Ok(r) if r.get("ok") == Some(&serde_json::Value::Bool(true)) => {
+            println!("{}", r.get("data").unwrap_or(&serde_json::Value::Null));
             ExitCode::SUCCESS
         }
         Ok(r) => {
             eprintln!(
                 "rot-shell: {}",
-                r["error"].as_str().unwrap_or("request failed")
+                r.get("error")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("request failed")
             );
             ExitCode::FAILURE
         }
