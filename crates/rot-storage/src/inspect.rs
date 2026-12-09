@@ -499,43 +499,59 @@ fn esp_info(esp: &BlockDev, e: Elevation, cancel: &CancelToken) -> Result<EspInf
         info.free = rot_sys::fsutil::free_bytes(Path::new(m))?;
         return Ok(info);
     }
+    let meta = fs::metadata("/proc/self").context("reading /proc/self")?;
+    let options = format!(
+        "nodev,nosuid,noexec,uid={},gid={},umask=0077",
+        meta.uid(),
+        meta.gid()
+    );
+    with_mounted_ro(&esp.path, "vfat", &options, e, cancel, |dir| {
+        let mut i = read_esp(dir)?;
+        i.free = rot_sys::fsutil::free_bytes(dir)?;
+        Ok(i)
+    })
+}
+
+/// Mount `device` read-only (`ro,<options>`) on a private temporary
+/// directory, call `f` with it, and unmount. The unmount runs even when `f`
+/// fails or the token is cancelled; if it fails, the directory is kept and
+/// the error says where the device is still mounted.
+pub fn with_mounted_ro<T>(
+    device: &str,
+    fstype: &str,
+    options: &str,
+    e: Elevation,
+    cancel: &CancelToken,
+    f: impl FnOnce(&Path) -> Result<T>,
+) -> Result<T> {
     // Resolve both tools before creating or mounting anything, so that every
     // path after a successful mount reaches the unmount.
     let mount = Cmd::tool("mount")?;
     let umount = Cmd::tool("umount")?;
-    let tmp = PrivateDir::new_in(&std::env::temp_dir(), "rot-esp-inspect-")?;
+    let tmp = PrivateDir::new_in(&std::env::temp_dir(), "rot-ro-")?;
     let dir = tmp.path().to_path_buf();
-    let meta = fs::metadata("/proc/self").context("reading /proc/self")?;
+    let opts = if options.is_empty() {
+        "ro".to_string()
+    } else {
+        format!("ro,{options}")
+    };
     mount
-        .args(["-t", "vfat", "-o"])
-        .arg(format!(
-            "ro,nodev,nosuid,noexec,uid={},gid={},umask=0077",
-            meta.uid(),
-            meta.gid()
-        ))
-        .arg(&esp.path)
+        .args(["-t", fstype, "-o", opts.as_str(), device])
         .arg(&dir)
         .elevate(e)
-        .run_checked(cancel, "mounting the EFI system partition read-only")?;
-    let info = read_esp(&dir).and_then(|mut i| {
-        i.free = rot_sys::fsutil::free_bytes(&dir)?;
-        Ok(i)
-    });
-    // A fresh token: cleanup runs even when the inspection was cancelled.
+        .run_checked(cancel, &format!("mounting {device} read-only"))?;
+    let result = f(&dir);
+    // A fresh token: cleanup runs even when the caller was cancelled.
     let unmounted = umount
         .arg(&dir)
         .elevate(e)
-        .run_checked(&CancelToken::new(), "unmounting the EFI system partition");
+        .run_checked(&CancelToken::new(), &format!("unmounting {device}"));
     if let Err(err) = unmounted {
         // Keep the directory (dropping `tmp` cannot remove a mount point).
-        return Err(err.context(format!(
-            "{} is still mounted at {}",
-            esp.path,
-            dir.display()
-        )));
+        return Err(err.context(format!("{device} is still mounted at {}", dir.display())));
     }
     drop(tmp);
-    info
+    result
 }
 
 #[cfg(test)]

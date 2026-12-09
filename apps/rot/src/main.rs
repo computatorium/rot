@@ -7,6 +7,7 @@
 mod doctor;
 mod pkg;
 mod profile;
+mod snapshot;
 mod sys;
 mod theme;
 
@@ -138,6 +139,11 @@ enum Cmd {
         #[command(subcommand)]
         cmd: theme::ThemeCmd,
     },
+    /// Btrfs snapshots of the root file system and rollback.
+    Snapshot {
+        #[command(subcommand)]
+        cmd: snapshot::SnapshotCmd,
+    },
     /// Print shell completions.
     Completions { shell: clap_complete::Shell },
     /// Print the rot(1) manual page (roff).
@@ -207,6 +213,7 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Config { cmd } => sys::config(json, cmd),
         Cmd::Profile { cmd } => profile::run(json, cmd),
         Cmd::Theme { cmd } => theme::run(json, cmd),
+        Cmd::Snapshot { cmd } => snapshot::run(json, cmd),
         Cmd::Manpage => {
             clap_mangen::Man::new(Cli::command()).render(&mut std::io::stdout())?;
             Ok(())

@@ -789,7 +789,7 @@ def cmd_iso_vm(args: argparse.Namespace) -> None:
                 "ls ~/rot/target/iso/out/",
             ])
             names = vm.ssh("bash", "-c", shlex_quote(script), capture=True).split()
-            isos = [n for n in names if n.endswith(".iso")]
+            isos = sorted({Path(n).name for n in names if n.endswith(".iso")})
             if len(isos) != 1:
                 die(f"expected one ISO in the build VM, found {isos}")
             out = TARGET / "iso" / "out"
