@@ -31,6 +31,7 @@ Find and start applications (desktop entries) by typing part of their name.
   --rows N        Result rows shown at once (default from launch.toml).
   --preferences [KEY]  Open the preferences, at KEY.
   --bench         Measure start-up without opening a window, then exit.
+  -V, --version   Show the version.
   -h, --help      Show this help.
 
 Type to filter. A line with digits and operators shows its answer first, and Enter
@@ -73,6 +74,10 @@ fn parse_args() -> Result<Args, String> {
                     return Err(format!("--rows: {n} is outside 1..=50"));
                 }
                 a.rows = Some(n);
+            }
+            "-V" | "--version" => {
+                println!("rot-launch {}", env!("CARGO_PKG_VERSION"));
+                std::process::exit(0);
             }
             "-h" | "--help" => {
                 println!("{USAGE}");

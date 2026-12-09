@@ -9,24 +9,27 @@ pub struct CpuTimes {
     pub idle: u64,
 }
 
-pub fn parse_proc_stat(text: &str) -> Vec<(String, CpuTimes)> {
-    let mut out = Vec::new();
+pub fn parse_proc_stat(text: &str, mut each: impl FnMut(&str, CpuTimes)) {
     for line in text.lines() {
         let mut it = line.split_whitespace();
         let Some(name) = it.next() else { continue };
         if !name.starts_with("cpu") {
             break;
         }
-        let v: Vec<u64> = it.filter_map(|x| x.parse().ok()).collect();
-        if v.len() < 4 {
-            continue;
+        let (mut count, mut total, mut idle) = (0usize, 0u64, 0u64);
+        for v in it.filter_map(|x| x.parse::<u64>().ok()) {
+            if count < 8 {
+                total += v;
+            }
+            if count == 3 || count == 4 {
+                idle += v;
+            }
+            count += 1;
         }
-
-        let total: u64 = v.iter().take(8).sum();
-        let idle = v.get(3).copied().unwrap_or(0) + v.get(4).copied().unwrap_or(0);
-        out.push((name.to_string(), CpuTimes { total, idle }));
+        if count >= 4 {
+            each(name, CpuTimes { total, idle });
+        }
     }
-    out
 }
 
 pub fn cpu_busy(prev: CpuTimes, cur: CpuTimes) -> f32 {
@@ -86,8 +89,7 @@ pub fn parse_loadavg(text: &str) -> [f32; 3] {
     ]
 }
 
-pub fn parse_net_dev(text: &str) -> Vec<(String, u64, u64)> {
-    let mut out = Vec::new();
+pub fn parse_net_dev(text: &str, mut each: impl FnMut(&str, u64, u64)) {
     for line in text.lines().skip(2) {
         let Some((name, rest)) = line.split_once(':') else {
             continue;
@@ -96,25 +98,26 @@ pub fn parse_net_dev(text: &str) -> Vec<(String, u64, u64)> {
         if name == "lo" {
             continue;
         }
-        let v: Vec<u64> = rest
-            .split_whitespace()
-            .map(|x| x.parse().unwrap_or(0))
-            .collect();
-        if let (Some(&rx), Some(&tx)) = (v.first(), v.get(8)) {
-            out.push((name.to_string(), rx, tx));
+        let mut it = rest.split_whitespace().map(|x| x.parse().unwrap_or(0));
+        let rx = it.next();
+        let tx = it.nth(7);
+        if let (Some(rx), Some(tx)) = (rx, tx) {
+            each(name, rx, tx);
         }
     }
-    out
 }
 
 pub fn parse_diskstats(
     text: &str,
     is_disk: &mut dyn FnMut(&str) -> bool,
-) -> Vec<(String, u64, u64)> {
-    let mut out = Vec::new();
+    mut each: impl FnMut(&str, u64, u64),
+) {
     for line in text.lines() {
-        let f: Vec<&str> = line.split_whitespace().collect();
-        let &[_, _, name, _, _, rd, _, _, _, wr, ..] = f.as_slice() else {
+        let mut it = line.split_whitespace();
+        let (Some(name), Some(rd)) = (it.nth(2), it.nth(2)) else {
+            continue;
+        };
+        let Some(wr) = it.nth(3) else {
             continue;
         };
         if !is_disk(name) {
@@ -122,9 +125,18 @@ pub fn parse_diskstats(
         }
         let rd: u64 = rd.parse().unwrap_or(0);
         let wr: u64 = wr.parse().unwrap_or(0);
-        out.push((name.to_string(), rd * 512, wr * 512));
+        each(name, rd * 512, wr * 512);
     }
-    out
+}
+
+fn swap_prev<V: Copy>(map: &mut HashMap<String, V>, name: &str, now: V) -> Option<V> {
+    match map.get_mut(name) {
+        Some(slot) => Some(std::mem::replace(slot, now)),
+        None => {
+            map.insert(name.to_string(), now);
+            None
+        }
+    }
 }
 
 pub fn counter_rate(prev: u64, cur: u64, dt: f64) -> f64 {
@@ -198,9 +210,17 @@ fn read(path: &Path, buf: &mut String) -> bool {
         .is_ok()
 }
 
+struct ProcPaths {
+    stat: PathBuf,
+    meminfo: PathBuf,
+    loadavg: PathBuf,
+    net_dev: PathBuf,
+    diskstats: PathBuf,
+}
+
 pub struct ResSampler {
-    proc_root: PathBuf,
     sys_root: PathBuf,
+    paths: ProcPaths,
     cpu_prev: HashMap<String, CpuTimes>,
     net_prev: HashMap<String, (u64, u64)>,
     disk_prev: HashMap<String, (u64, u64)>,
@@ -212,7 +232,13 @@ pub struct ResSampler {
 impl ResSampler {
     pub fn new(proc_root: PathBuf, sys_root: PathBuf) -> ResSampler {
         ResSampler {
-            proc_root,
+            paths: ProcPaths {
+                stat: proc_root.join("stat"),
+                meminfo: proc_root.join("meminfo"),
+                loadavg: proc_root.join("loadavg"),
+                net_dev: proc_root.join("net/dev"),
+                diskstats: proc_root.join("diskstats"),
+            },
             sys_root,
             cpu_prev: HashMap::new(),
             net_prev: HashMap::new(),
@@ -236,18 +262,18 @@ impl ResSampler {
 
     pub fn summary(&mut self) -> Summary {
         let mut s = Summary::default();
-        if read(&self.proc_root.join("stat"), &mut self.buf) {
-            for (name, t) in parse_proc_stat(&self.buf) {
+        if read(&self.paths.stat, &mut self.buf) {
+            let prev = &mut self.cpu_prev;
+            parse_proc_stat(&self.buf, |name, t| {
                 if name == "cpu" {
-                    s.cpu = self.cpu_prev.get(&name).map_or(0.0, |p| cpu_busy(*p, t));
-                    self.cpu_prev.insert(name, t);
+                    s.cpu = swap_prev(prev, name, t).map_or(0.0, |p| cpu_busy(p, t));
                 }
-            }
+            });
         }
-        if read(&self.proc_root.join("meminfo"), &mut self.buf) {
+        if read(&self.paths.meminfo, &mut self.buf) {
             s.mem = parse_meminfo(&self.buf);
         }
-        if read(&self.proc_root.join("loadavg"), &mut self.buf) {
+        if read(&self.paths.loadavg, &mut self.buf) {
             s.load = parse_loadavg(&self.buf);
         }
         s
@@ -259,53 +285,56 @@ impl ResSampler {
         self.last = Some(now);
         let mut r = Resources::default();
 
-        if read(&self.proc_root.join("stat"), &mut self.buf) {
-            for (name, t) in parse_proc_stat(&self.buf) {
-                let busy = self.cpu_prev.get(&name).map_or(0.0, |p| cpu_busy(*p, t));
+        if read(&self.paths.stat, &mut self.buf) {
+            let prev = &mut self.cpu_prev;
+            parse_proc_stat(&self.buf, |name, t| {
+                let busy = swap_prev(prev, name, t).map_or(0.0, |p| cpu_busy(p, t));
                 if name == "cpu" {
                     r.summary.cpu = busy;
                 } else {
                     r.cores.push(busy);
                 }
-                self.cpu_prev.insert(name, t);
-            }
+            });
         }
-        if read(&self.proc_root.join("meminfo"), &mut self.buf) {
+        if read(&self.paths.meminfo, &mut self.buf) {
             r.summary.mem = parse_meminfo(&self.buf);
         }
-        if read(&self.proc_root.join("loadavg"), &mut self.buf) {
+        if read(&self.paths.loadavg, &mut self.buf) {
             r.summary.load = parse_loadavg(&self.buf);
         }
-        if read(&self.proc_root.join("net/dev"), &mut self.buf) {
-            for (name, rx, tx) in parse_net_dev(&self.buf) {
-                let (prx, ptx) = self.net_prev.get(&name).copied().unwrap_or((rx, tx));
+        if read(&self.paths.net_dev, &mut self.buf) {
+            let prev = &mut self.net_prev;
+            parse_net_dev(&self.buf, |name, rx, tx| {
+                let (prx, ptx) = swap_prev(prev, name, (rx, tx)).unwrap_or((rx, tx));
                 r.nets.push((
-                    name.clone(),
+                    name.to_string(),
                     counter_rate(prx, rx, dt),
                     counter_rate(ptx, tx, dt),
                 ));
-                self.net_prev.insert(name, (rx, tx));
-            }
+            });
             retain_names(&mut self.net_prev, &r.nets);
         }
-        if read(&self.proc_root.join("diskstats"), &mut self.buf) {
+        if read(&self.paths.diskstats, &mut self.buf) {
             let (sys, ok) = (&self.sys_root, &mut self.disk_ok);
             let mut is_disk = |n: &str| {
-                *ok.entry(n.to_string()).or_insert_with(|| {
-                    !n.starts_with("loop")
-                        && !n.starts_with("ram")
-                        && sys.join("block").join(n).exists()
-                })
+                if let Some(known) = ok.get(n) {
+                    return *known;
+                }
+                let found = !n.starts_with("loop")
+                    && !n.starts_with("ram")
+                    && sys.join("block").join(n).exists();
+                ok.insert(n.to_string(), found);
+                found
             };
-            for (name, rd, wr) in parse_diskstats(&self.buf, &mut is_disk) {
-                let (prd, pwr) = self.disk_prev.get(&name).copied().unwrap_or((rd, wr));
+            let prev = &mut self.disk_prev;
+            parse_diskstats(&self.buf, &mut is_disk, |name, rd, wr| {
+                let (prd, pwr) = swap_prev(prev, name, (rd, wr)).unwrap_or((rd, wr));
                 r.disks.push((
-                    name.clone(),
+                    name.to_string(),
                     counter_rate(prd, rd, dt),
                     counter_rate(pwr, wr, dt),
                 ));
-                self.disk_prev.insert(name, (rd, wr));
-            }
+            });
             retain_names(&mut self.disk_prev, &r.disks);
             retain_names(&mut self.disk_ok, &r.disks);
         }

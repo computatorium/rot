@@ -26,6 +26,7 @@ and one page for every installed component's configuration (clock, launch, ...).
                   power, windows, keyboard, mouse, default-applications, users,
                   login, updates, about, or a component name such as clock.
   --preferences [KEY]  Open Settings' own preferences, at KEY.
+  -V, --version   Show the version.
   -h, --help      Show this help.
 
 Keys: Ctrl+F search, Alt+Up/Down previous/next category, F1 help, Ctrl+Q quit.
@@ -37,6 +38,10 @@ fn main() {
     let argv = standard::argv(std::env::args_os().skip(1));
     for a in argv.text() {
         match a.as_str() {
+            "-V" | "--version" => {
+                println!("rot-settings {}", env!("CARGO_PKG_VERSION"));
+                return;
+            }
             "-h" | "--help" => {
                 println!("{USAGE}");
                 return;

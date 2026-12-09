@@ -18,6 +18,7 @@ Processes, resources, systemd services and the journal.
 
   TAB             Open this tab: processes, resources, services, logs.
   --preferences [KEY]  Open the preferences, at KEY.
+  -V, --version   Show the version.
   -h, --help      Show this help.
 
 Keys: Ctrl+1..4 tabs, Ctrl+F filter, Ctrl+C copy, F5 refresh, Ctrl+Q quit
@@ -28,6 +29,10 @@ fn main() {
     let argv = standard::argv(std::env::args_os().skip(1));
     for a in argv.text() {
         match a.as_str() {
+            "-V" | "--version" => {
+                println!("rot-monitor {}", env!("CARGO_PKG_VERSION"));
+                return;
+            }
             "-h" | "--help" => {
                 println!("{USAGE}");
                 return;

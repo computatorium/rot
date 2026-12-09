@@ -90,7 +90,15 @@ pub fn update(json: bool, yes: bool, check: bool, record: bool, no_news: bool) -
                 }
             }
             Ok(_) => {}
-            Err(e) => eprintln!("rot: could not read Arch news ({e:#}); continuing"),
+            Err(e) => {
+                eprintln!("rot: could not read Arch news: {e:#}");
+                if !rot_core::cli::confirm(
+                    "Arch news could not be checked. Continue with the upgrade anyway?",
+                    yes,
+                )? {
+                    return Ok(());
+                }
+            }
         }
     }
     transact(&Transaction::Upgrade { install: vec![] }, yes)?;
