@@ -4,7 +4,7 @@ use std::rc::Rc;
 use rot_ui::{Waker, Wire, WlState};
 use sctk::dispatch2::Dispatch2;
 use sctk::reexports::client::protocol::wl_output::Transform as WlTransform;
-use sctk::reexports::client::{Connection, QueueHandle, WEnum};
+use sctk::reexports::client::{Connection, Proxy, QueueHandle, WEnum};
 use sctk::reexports::protocols_wlr::output_management::v1::client::{
     zwlr_output_configuration_head_v1::ZwlrOutputConfigurationHeadV1,
     zwlr_output_configuration_v1::{self as config, ZwlrOutputConfigurationV1},
@@ -469,8 +469,16 @@ impl Dispatch2<ZwlrOutputHeadV1, WlState> for HeadUd {
             } => d.head.transform = Transform::from_wl(t),
             head::Event::Scale { scale } => d.head.scale = scale,
             head::Event::Finished => {
-                st.heads.retain(|d| &d.handle != h);
-                h.release();
+                if let Some(i) = st.heads.iter().position(|d| &d.handle == h) {
+                    for m in st.heads.remove(i).modes {
+                        if m.handle.version() >= 3 {
+                            m.handle.release();
+                        }
+                    }
+                }
+                if h.version() >= 3 {
+                    h.release();
+                }
             }
             _ => {}
         }
@@ -509,6 +517,17 @@ impl Dispatch2<ZwlrOutputModeV1, WlState> for ModeUd {
             }
             mode::Event::Refresh { refresh } => d.mode.mhz = refresh,
             mode::Event::Preferred => d.mode.preferred = true,
+            mode::Event::Finished => {
+                for h in &mut st.heads {
+                    h.modes.retain(|d| &d.handle != m);
+                    if h.current.as_ref() == Some(m) {
+                        h.current = None;
+                    }
+                }
+                if m.version() >= 3 {
+                    m.release();
+                }
+            }
             _ => {}
         }
     }

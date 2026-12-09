@@ -202,9 +202,13 @@ impl Reverter {
                 self.phase = Phase::Idle;
                 Applied::Failed(e)
             }
-            (Phase::Reverting { token: t }, _) if *t == token => {
+            (Phase::Reverting { token: t }, Ok(())) if *t == token => {
                 self.phase = Phase::Idle;
                 Applied::Reverted
+            }
+            (Phase::Reverting { token: t }, Err(e)) if *t == token => {
+                self.phase = Phase::Idle;
+                Applied::Failed(format!("the previous settings could not be restored: {e}"))
             }
             _ => Applied::Stale,
         }
@@ -238,21 +242,25 @@ impl Reverter {
 fn output_entry(c: &HeadCfg) -> Table {
     let mut t = Table::new();
     t.insert("name".into(), Value::String(c.name.clone()));
+    t.insert(
+        "enable".into(),
+        Value::String(if c.enabled { "yes" } else { "no" }.into()),
+    );
+    if !c.enabled {
+        return t;
+    }
     if let Some(m) = c.mode {
         t.insert("mode".into(), Value::String(m.config_string()));
     }
     t.insert("scale".into(), Value::Float(c.scale));
-    t.insert(
-        "position".into(),
-        Value::Array(vec![Value::Integer(c.x.into()), Value::Integer(c.y.into())]),
-    );
+    t.insert("position".into(), Value::String(format!("{},{}", c.x, c.y)));
     t.insert("transform".into(), Value::String(c.transform.name().into()));
     t
 }
 
 pub fn merge_outputs(existing: &[Value], cfgs: &[HeadCfg]) -> Vec<Value> {
     let mut out: Vec<Value> = existing.to_vec();
-    for c in cfgs.iter().filter(|c| c.enabled) {
+    for c in cfgs {
         let fresh = output_entry(c);
         let slot = out
             .iter_mut()

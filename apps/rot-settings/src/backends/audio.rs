@@ -94,11 +94,14 @@ pub fn parse_dump(json: &str) -> Result<Dump, String> {
         if !ty.ends_with("Interface:Node") {
             continue;
         }
-        let (Some(id), Some(class)) = (o.get("id").and_then(Value::as_u64), prop(o, "media.class"))
-        else {
+        let (Some(id), Some(class)) = (
+            o.get("id")
+                .and_then(Value::as_u64)
+                .and_then(|i| u32::try_from(i).ok()),
+            prop(o, "media.class"),
+        ) else {
             continue;
         };
-        let id = id as u32;
         let name = prop(o, "node.name").unwrap_or("").to_string();
         let label = prop(o, "node.description")
             .or_else(|| prop(o, "node.nick"))
