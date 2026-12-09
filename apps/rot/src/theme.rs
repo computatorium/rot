@@ -121,11 +121,16 @@ pub fn run(json: bool, cmd: ThemeCmd) -> Result<()> {
                 .collect();
             if all {
                 let s = Schemes::load(&themes_dir().join("schemes.json"))?;
-                rows.extend(s.list().iter().map(|s| Row {
-                    id: format!("{}/{}", s.kind.as_str(), s.id),
-                    name: s.name.clone(),
-                    kind: s.kind.as_str(),
-                }));
+                let mut seen = std::collections::BTreeSet::new();
+                for sc in s.list() {
+                    if seen.insert(sc.id.clone()) {
+                        rows.push(Row {
+                            id: sc.id.clone(),
+                            name: sc.name.clone(),
+                            kind: sc.kind.as_str(),
+                        });
+                    }
+                }
             }
             emit(json, &rows, |rows| {
                 for r in rows {

@@ -143,6 +143,15 @@ fn diff(p: &Profile, catalog: &Catalog) -> Result<profile::Diff> {
 }
 
 fn print_diff(d: &profile::Diff) {
+    if d.install.is_empty()
+        && d.install_aur.is_empty()
+        && d.not_in_profile.is_empty()
+        && d.skipped_groups.is_empty()
+        && d.desktop_change.is_none()
+    {
+        println!("This system already matches the profile's package selection.");
+        return;
+    }
     let list = |label: &str, s: &std::collections::BTreeSet<String>| {
         if !s.is_empty() {
             println!(

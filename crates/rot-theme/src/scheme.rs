@@ -133,9 +133,57 @@ impl Schemes {
     }
 }
 
+impl Schemes {
+    /// One palette for `id` with every variant the collection has: tinted
+    /// schemes ship dark and light versions under the same id, so `mode =
+    /// "auto"` works for them too. Qualify as `base16/<id>` or
+    /// `base24/<id>` to pick a family; otherwise Base24 wins per variant.
+    pub fn palette(&self, id: &str) -> Result<Option<crate::Palette>, crate::ThemeError> {
+        let (kind, bare) = match id.split_once('/') {
+            Some((k, rest)) => (Some(k), rest),
+            None => (None, id),
+        };
+        let mut merged: Option<crate::Palette> = None;
+        for mode in [Mode::Dark, Mode::Light] {
+            let mut candidates = self.schemes.iter().filter(|s| {
+                s.id == bare && s.mode == mode && kind.is_none_or(|k| s.kind.as_str() == k)
+            });
+            let Some(first) = candidates.next() else {
+                continue;
+            };
+            let best = candidates
+                .find(|s| s.kind == SchemeKind::Base24)
+                .unwrap_or(first);
+            let p = crate::Palette::from_base16(best)?;
+            match &mut merged {
+                None => merged = Some(p),
+                Some(m) => {
+                    if m.variant(mode).is_none() {
+                        match mode {
+                            Mode::Dark => m.variants.dark = p.variants.dark,
+                            Mode::Light => m.variants.light = p.variants.light,
+                        }
+                    }
+                }
+            }
+        }
+        Ok(merged)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn variants_merge_into_one_palette() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../themes/schemes.json");
+        let all = Schemes::load(&path).unwrap();
+        let g = all.palette("gruvbox").unwrap().unwrap();
+        assert!(g.variant(Mode::Dark).is_some() && g.variant(Mode::Light).is_some());
+        assert!(all.palette("no-such-scheme").unwrap().is_none());
+    }
 
     #[test]
     fn rejects_missing_slots() {

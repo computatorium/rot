@@ -181,7 +181,13 @@ fn check_disk_space() -> Finding {
 
 fn check_microcode(installed: &std::collections::BTreeSet<String>) -> Finding {
     let cpu = std::fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
-    let want = if cpu.contains("GenuineIntel") {
+    // Inside a virtual machine the host loads microcode.
+    let virtualized = cpu
+        .lines()
+        .any(|l| l.starts_with("flags") && l.split_whitespace().any(|f| f == "hypervisor"));
+    let want = if virtualized {
+        None
+    } else if cpu.contains("GenuineIntel") {
         Some("intel-ucode")
     } else if cpu.contains("AuthenticAMD") {
         Some("amd-ucode")
@@ -197,7 +203,10 @@ fn check_microcode(installed: &std::collections::BTreeSet<String>) -> Finding {
             format!("rot add {p}, then regenerate the boot configuration"),
         ),
         Some(p) => ok("microcode", format!("{p} installed")),
-        None => ok("microcode", "not applicable to this CPU"),
+        None => ok(
+            "microcode",
+            "not applicable (virtual machine or non-x86 CPU)",
+        ),
     }
 }
 

@@ -16,7 +16,8 @@ use crate::emit;
 pub fn appearance_check(t: &toml::Table) -> Vec<(String, String)> {
     match rot_theme::Overrides::deserialize(toml::Value::Table(t.clone())) {
         Ok(_) => vec![],
-        Err(e) => vec![(String::new(), e.message().to_string())],
+        // serde reports the offending field in the message itself.
+        Err(e) => vec![("*".to_string(), e.message().to_string())],
     }
 }
 

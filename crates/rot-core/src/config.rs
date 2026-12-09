@@ -171,7 +171,11 @@ pub fn from_layers(
         for (k, m) in check(&cfg.appearance) {
             diags.push(Diagnostic {
                 file: None,
-                key: format!("appearance.{k}"),
+                key: if k == "*" {
+                    "appearance".into()
+                } else {
+                    format!("appearance.{k}")
+                },
                 message: m,
             });
         }

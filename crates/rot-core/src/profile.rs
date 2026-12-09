@@ -142,7 +142,15 @@ impl Profile {
                 .filter(|p| !covered.contains(*p) && !foreign.contains(*p))
                 .cloned()
                 .collect(),
-            aur: foreign.clone(),
+            // Locally built packages that the catalog says come from Rot's
+            // repository are not AUR packages.
+            aur: foreign
+                .iter()
+                .filter(|p| {
+                    !covered.contains(*p) && catalog.groups.iter().all(|g| !g.rot.contains(*p))
+                })
+                .cloned()
+                .collect(),
             config: BTreeSet::from(["rot".to_string()]),
         }
     }
