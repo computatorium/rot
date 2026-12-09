@@ -204,7 +204,6 @@ fn decode_svg(bytes: &[u8], max_pixels: u64) -> Result<Decoded> {
     })
 }
 
-
 fn decode_raw(bytes: &[u8]) -> Result<Decoded> {
     raw::decode(bytes)
 }
