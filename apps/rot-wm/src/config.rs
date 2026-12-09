@@ -754,12 +754,12 @@ mod tests {
         assert_eq!(v.raw.input.gestures.tag_swipe_fingers, 3);
         assert!(v.raw.xwayland.enable);
         assert_eq!(v.raw.xwayland.scale, 1.0);
-        // The Rot session starts its bar, notifications and idle locker.
-        assert_eq!(v.autostart.len(), 3);
-        assert_eq!(v.autostart[0][0], "waybar");
+        // The Rot session starts its shell (bar + notifications) and idle locker.
+        assert_eq!(v.autostart.len(), 2);
+        assert_eq!(v.autostart[0], ["rot-shell"]);
         // Quoted arguments stay whole: swayidle gets its commands as single
         // arguments (it runs them through sh itself).
-        let idle = &v.autostart[2];
+        let idle = &v.autostart[1];
         assert_eq!(idle.len(), 7, "{idle:?}");
         assert!(idle[4].starts_with("swaylock -f -C ") && idle[6].starts_with("swaylock -f -C "));
     }

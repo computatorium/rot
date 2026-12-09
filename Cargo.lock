@@ -3190,6 +3190,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "rot-shell"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "libc",
+ "rot-core",
+ "rot-sys",
+ "rot-text",
+ "rot-ui",
+ "serde",
+ "serde_json",
+ "smithay-client-toolkit 0.21.1",
+ "zbus",
+]
+
+[[package]]
 name = "rot-storage"
 version = "0.1.0"
 dependencies = [

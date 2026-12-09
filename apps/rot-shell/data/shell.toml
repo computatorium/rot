@@ -1,0 +1,43 @@
+# Rot shell: bar and notifications. Machine defaults are layered under
+# ~/.config/rot/shell.toml; appearance always comes from rot.toml.
+schema = 1
+
+[bar]
+# Module order per region. Known modules: tags, title, clock, battery,
+# volume, network. A module whose backend is missing hides itself.
+left = ["tags", "title"]
+center = ["clock"]
+right = ["volume", "network", "battery"]
+
+[clock]
+# strftime format; the clock wakes once a minute (once a second only if the
+# format shows seconds).
+format = "%a %d %b  %H:%M"
+
+[battery]
+# Percent at or below which the battery shows in the warning / critical
+# colour (while discharging).
+warning = 20
+critical = 10
+
+[volume]
+# Percent per scroll step; output volume is capped at `max` percent.
+step = 2
+max = 150
+
+[notifications]
+# At most this many popups are shown; the rest wait their turn.
+max_visible = 4
+# Popup width in logical pixels.
+width = 360
+# "focused" lets the compositor choose (the focused output), or an output
+# name such as "DP-1".
+output = "focused"
+# Default timeouts in seconds when the application gives none. Critical
+# notifications never expire.
+timeout_low = 5
+timeout_normal = 8
+# Longest body shown, in lines.
+body_lines = 5
+# Notifications kept in the in-memory history.
+history = 100

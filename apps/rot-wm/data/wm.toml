@@ -108,13 +108,11 @@ tag_swipe_super = true
 [autostart]
 # Started once after the session is up (after `rot theme apply`), each an
 # argument string like `spawn`: no shell; `~/` and ${VAR} are expanded.
-# The Rot session: bar, notifications, and idle locking (10 min) — each
-# themed by `rot theme apply`. Replace or empty the list to change it.
+# The Rot session: the shell (bar and notifications, themed live from
+# rot.toml, configured in shell.toml) and idle locking (10 min, themed by
+# `rot theme apply`). Replace or empty the list to change it.
 commands = [
-  # waybar ignores XDG_CONFIG_DIRS, so Rot's layout is passed explicitly;
-  # point -c at your own config to customize the bar.
-  "waybar -c /usr/share/rot/xdg/waybar/config.jsonc -s ~/.local/state/rot/theme/waybar/waybar.css",
-  "mako --config ~/.local/state/rot/theme/mako/mako.conf",
+  "rot-shell",
   "swayidle -w timeout 600 'swaylock -f -C ~/.local/state/rot/theme/swaylock/swaylock.conf' before-sleep 'swaylock -f -C ~/.local/state/rot/theme/swaylock/swaylock.conf'",
 ]
 

@@ -8,10 +8,11 @@
 #   rot-install   the installer (live medium; Apple Silicon first boot)
 #   rot-launch    application launcher (rot-ui), dmenu mode
 #   rot-settings  system-wide settings (rot-ui)
+#   rot-shell     bar and notification daemon (replaces waybar + mako)
 # Local builds: ci/rot-dev.py packages (uses `git archive`, same PKGBUILD).
 
 pkgbase=rot
-pkgname=(rot-cli rot-data rot-branding rot-defaults rot-wm rot-install rot-launch rot-settings)
+pkgname=(rot-cli rot-data rot-branding rot-defaults rot-wm rot-install rot-launch rot-settings rot-shell)
 pkgver=0.1.0
 pkgrel=1
 pkgdesc='Rot, an Arch Linux derivative'
@@ -32,7 +33,7 @@ prepare() {
 build() {
   cd "$pkgbase-$pkgver"
   export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
-  cargo build --frozen --release -p rot -p rot-wm -p rot-install-app -p rot-launch -p rot-settings
+  cargo build --frozen --release -p rot -p rot-wm -p rot-install-app -p rot-launch -p rot-settings -p rot-shell
   mkdir -p completions
   for sh in bash zsh fish; do
     target/release/rot completions "$sh" > "completions/rot.$sh"
@@ -44,7 +45,7 @@ check() {
   cd "$pkgbase-$pkgver"
   export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
   cargo test --frozen --release -p rot-core -p rot-theme -p rot-wm -p rot-layout -p rot-storage -p rot-install \
-    -p rot-text -p rot-ui -p rot-launch -p rot-settings
+    -p rot-text -p rot-ui -p rot-launch -p rot-settings -p rot-shell
   ROT_DATA_DIR="$PWD/target/checkdata" target/release/rot catalog check arch/catalog.toml
 }
 
@@ -101,6 +102,7 @@ package_rot-wm() {
   optdepends=('wayland: rot-wm --nested (development window on another session)'
               'foot: terminal of the default Super+Return binding'
               'rot-launch: launcher of the default Super+d binding'
+              'rot-shell: bar and notifications of the Rot session (autostart)'
               'swaylock: screen locking (ext-session-lock-v1)'
               'xdg-desktop-portal-wlr: screenshots and screencasts for portal clients'
               'xorg-xwayland: X11 programs and games ([xwayland] enable)'
@@ -149,4 +151,18 @@ package_rot-settings() {
               'orca: screen reader (rot-settings exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
   install -Dm755 target/release/rot-settings -t "$pkgdir/usr/bin"
+}
+
+package_rot-shell() {
+  pkgdesc='Rot shell: per-output bar (tags, title, clock, battery, volume, network) and notification daemon'
+  # rot-data: palettes; Inter is the default UI face.
+  depends=(gcc-libs glibc fontconfig rot-data inter-font dbus)
+  optdepends=('rot-wm: tags and window titles (ext-workspace, wlr-foreign-toplevel)'
+              'upower: battery module'
+              'networkmanager: network module'
+              'wireplumber: volume module (wpctl)'
+              'libpulse: live volume updates (pactl subscribe, via pipewire-pulse)')
+  cd "$pkgbase-$pkgver"
+  install -Dm755 target/release/rot-shell -t "$pkgdir/usr/bin"
+  install -Dm644 apps/rot-shell/data/shell.toml -t "$pkgdir/usr/share/rot"
 }
