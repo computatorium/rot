@@ -1,0 +1,11 @@
+# Same pattern as archlinux-keyring: populate only once pacman's keyring
+# has been initialised (pacstrap -K / pacman-key --init).
+post_install() {
+  if usr/bin/pacman-key -l >/dev/null 2>&1; then
+    usr/bin/pacman-key --populate rot
+  fi
+}
+
+post_upgrade() {
+  post_install
+}

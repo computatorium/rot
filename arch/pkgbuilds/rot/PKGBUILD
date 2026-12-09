@@ -14,7 +14,7 @@
 # Local builds: ci/rot-dev.py packages (uses `git archive`, same PKGBUILD).
 
 pkgbase=rot
-pkgname=(rot-cli rot-data rot-branding rot-defaults rot-wm rot-install rot-launch rot-settings rot-monitor rot-explorer rot-shell)
+pkgname=(rot-keyring rot-cli rot-data rot-branding rot-defaults rot-wm rot-install rot-launch rot-settings rot-monitor rot-explorer rot-shell)
 pkgver=0.1.0
 pkgrel=1
 pkgdesc='Rot, an Arch Linux derivative'
@@ -201,4 +201,14 @@ package_rot-shell() {
   cd "$pkgbase-$pkgver"
   install -Dm755 target/release/rot-shell -t "$pkgdir/usr/bin"
   install -Dm644 apps/rot-shell/data/shell.toml -t "$pkgdir/usr/share/rot"
+}
+
+package_rot-keyring() {
+  pkgdesc='Rot package signing key for pacman'
+  arch=(any)
+  license=(GPL-3.0-or-later)
+  install=rot-keyring.install
+  cd "$pkgbase-$pkgver"
+  install -Dm644 arch/keyring/rot.gpg arch/keyring/rot-trusted arch/keyring/rot-revoked \
+    -t "$pkgdir/usr/share/pacman/keyrings"
 }

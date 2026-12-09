@@ -147,7 +147,7 @@ name = "Rot management"
 category = "system"
 description = "The rot command, the package catalog, palettes and Rot branding."
 required = true
-rot = ["rot-cli", "rot-data", "rot-branding"]
+rot = ["rot-keyring", "rot-cli", "rot-data", "rot-branding"]
 
 [[group]]
 id = "network"

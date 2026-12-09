@@ -129,28 +129,78 @@ def build_packages(args: argparse.Namespace) -> None:
         digest = hashlib.sha256(tarball.read_bytes()).hexdigest()
         text = re.sub(r"^sha256sums=.*$", f"sha256sums=('{digest}')", pkgbuild.read_text(), flags=re.M)
         (work / "PKGBUILD").write_text(text)
+        # install scriptlets and other local files next to the PKGBUILD
+        for extra in pkgdir.iterdir():
+            if extra.is_file() and extra.name != "PKGBUILD":
+                shutil.copy2(extra, work / extra.name)
         flags = ["--cleanbuild", "--force"] + (["--noconfirm"] if args.noconfirm else [])
         run(["makepkg", *flags], cwd=work)
         built = sorted(p.name for p in work.glob("*.pkg.tar.zst"))
         print(f"{pkgdir.name}: {' '.join(built)}")
 
 
+# ── signing key ─────────────────────────────────────────────────────────────
+
+KEY_HOME = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "rot-dev" / "gnupg"
+KEYRING_DIR = ROOT / "arch" / "keyring"
+KEY_UID = "Rot Package Signing <packages@rot.invalid>"
+
+
+def gpg(*a: str | Path, capture: bool = True, input_text: str | None = None) -> str:
+    """gpg against Rot's dedicated keyring only (never the user's own)."""
+    return run(["gpg", "--homedir", KEY_HOME, "--batch", *a], capture=capture, input_text=input_text)
+
+
+def managed_fingerprint() -> str:
+    out = gpg("--list-secret-keys", "--with-colons", KEY_UID) if KEY_HOME.is_dir() else ""
+    fprs = [l.split(":")[9] for l in out.splitlines() if l.startswith("fpr:")]
+    if not fprs:
+        die("no Rot signing key yet: run `ci/rot-dev.py key init`")
+    return fprs[0]
+
+
+def cmd_key(args: argparse.Namespace) -> None:
+    require_unprivileged()
+    if args.action == "init":
+        if KEY_HOME.is_dir() and any(KEY_HOME.iterdir()):
+            die(f"{KEY_HOME} already holds a keyring; refusing to replace the signing key")
+        KEY_HOME.mkdir(parents=True, exist_ok=True)
+        KEY_HOME.chmod(0o700)
+        # Unattended signing: no passphrase; the key is protected by the
+        # 0700 keyring directory, the user account and disk encryption.
+        gpg("--passphrase", "", "--quick-generate-key", KEY_UID, "ed25519", "sign", "2y")
+        fpr = managed_fingerprint()
+        # GnuPG writes a revocation certificate at key creation.
+        rev = KEY_HOME / "openpgp-revocs.d" / f"{fpr}.rev"
+        if not rev.is_file():
+            die(f"gpg did not write a revocation certificate ({rev})")
+        print(f"created signing key {fpr}\nkeyring: {KEY_HOME}\nrevocation certificate: {rev}")
+        print("back up the keyring directory somewhere offline; then run `ci/rot-dev.py key export`")
+    elif args.action == "export":
+        fpr = managed_fingerprint()
+        KEYRING_DIR.mkdir(parents=True, exist_ok=True)
+        (KEYRING_DIR / "rot.gpg").write_text(gpg("--armor", "--export", fpr))
+        (KEYRING_DIR / "rot-trusted").write_text(f"{fpr}:4:\n")
+        (KEYRING_DIR / "rot-revoked").write_text("")
+        print(f"exported public key {fpr} to {KEYRING_DIR} (commit it; rot-keyring packages it)")
+    elif args.action == "show":
+        fpr = managed_fingerprint()
+        print(gpg("--list-keys", fpr).strip())
+        print(f"keyring: {KEY_HOME}\nrevocation certificate: {KEY_HOME / 'openpgp-revocs.d' / (fpr + '.rev')}")
+    elif args.action == "extend":
+        fpr = managed_fingerprint()
+        gpg("--passphrase", "", "--quick-set-expire", fpr, "2y")
+        print(f"{fpr} now expires in 2 years; run `key export` and rebuild rot-keyring")
+
+
 # ── signed repository ───────────────────────────────────────────────────────
 
 def cmd_repo(args: argparse.Namespace) -> None:
-    """Sign the built packages and a repository database with a local key.
-
-    The key stays in the user's own GnuPG keyring; this only asks gpg to sign
-    (the agent may prompt for the passphrase). Output: target/repo/<arch>/
-    ready to upload, plus the public key for clients (`rot.asc`).
-    """
+    """Sign the built packages and a repository database with Rot's managed
+    key (`key init`). Output: target/repo/<arch>/ ready to upload, plus the
+    public key (`rot.asc`)."""
     require_unprivileged()
-    key = args.key
-    if not re.fullmatch(r"[0-9A-Fa-f]{16,40}", key):
-        die("--key must be the signing key's fingerprint (hex)")
-    listed = run(["gpg", "--batch", "--list-secret-keys", "--with-colons", key], capture=True)
-    if "sec:" not in listed:
-        die(f"no secret key {key} in your GnuPG keyring")
+    key = managed_fingerprint()
     pkgs = sorted((TARGET / "pkg").glob("*/*.pkg.tar.zst"))
     if not pkgs:
         die("no packages in target/pkg: run `ci/rot-dev.py packages` first")
@@ -169,10 +219,10 @@ def cmd_repo(args: argparse.Namespace) -> None:
             for p in by_arch.get(arch, []) + by_arch.get("any", []):
                 dst = out / p.name
                 shutil.copy2(p, dst)
-                run(["gpg", "--batch", "--yes", "--detach-sign", "--use-agent", "-u", key, "-o", f"{dst}.sig", dst])
+                gpg("--yes", "--detach-sign", "-u", key, "-o", f"{dst}.sig", dst)
             run(["repo-add", "-q", "--sign", "--key", key, "--verify", out / "rot.db.tar.gz",
-                 *sorted(out.glob("*.pkg.tar.zst"))])
-        pub = run(["gpg", "--batch", "--armor", "--export", key], capture=True)
+                 *sorted(out.glob("*.pkg.tar.zst"))], env={"GNUPGHOME": str(KEY_HOME)})
+        pub = gpg("--armor", "--export", key)
         (repo_root / "rot.asc").write_text(pub)
         print(f"signed repository in {repo_root} for {', '.join(arches)}; public key {repo_root / 'rot.asc'}")
         print(f"clients: pacman-key --add rot.asc && pacman-key --lsign-key {key}")
@@ -193,7 +243,7 @@ def cmd_publish(args: argparse.Namespace) -> None:
     repo_root = TARGET / "repo"
     arches = sorted(d.name for d in repo_root.iterdir() if d.is_dir()) if repo_root.is_dir() else []
     if not arches:
-        die("no signed repository: run `ci/rot-dev.py repo --key <fingerprint>` first")
+        die("no signed repository: run `ci/rot-dev.py repo` first")
     for arch in arches:
         d = repo_root / arch
         if not (d / "rot.db.tar.gz.sig").is_file():
@@ -609,8 +659,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--noconfirm", action="store_true", help="pass --noconfirm to makepkg")
     p.add_argument("--allow-dirty", action="store_true", help="do not mention uncommitted changes")
     p.set_defaults(fn=cmd_packages)
-    p = sub.add_parser("repo", help="sign built packages into target/repo with a local GnuPG key")
-    p.add_argument("--key", required=True, help="fingerprint of a secret key in your keyring")
+    p = sub.add_parser("key", help="Rot signing key: init | export | show | extend")
+    p.add_argument("action", choices=["init", "export", "show", "extend"])
+    p.set_defaults(fn=cmd_key)
+    p = sub.add_parser("repo", help="sign built packages into target/repo with the managed key")
     p.set_defaults(fn=cmd_repo)
     p = sub.add_parser("publish", help="upload target/repo to GitHub releases repo-<arch> (publishes!)")
     p.set_defaults(fn=cmd_publish)
