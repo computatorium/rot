@@ -17,12 +17,13 @@ pub fn read(
         .args(["export", "--format", "csv"])
         .arg(path)
         .stdin_secret(Secret::new(format!("{}\n", password.as_str())));
-    let out = cmd
+    let mut out = cmd
         .capture(&CancelToken::new())
         .map_err(|e| format!("{e:#}"))?;
     if !out.success() {
         return Err(out.describe_failure("keepassxc-cli export"));
     }
     let text = Zeroizing::new(out.stdout_str());
+    rot_sys::secret::wipe_bytes(&mut out.stdout);
     crate::import::parse(&text, collection)
 }

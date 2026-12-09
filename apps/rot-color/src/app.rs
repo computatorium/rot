@@ -457,18 +457,22 @@ impl ColorApp {
                 self.after_edit(ui, i);
                 self.say(ui, "Added to the palette.");
             }
-            None if self.user.is_empty() => {
-                self.name_dialog(ui, "New palette", "", Tag::NewPalette { add: true })
-            }
+            None if self.user.is_empty() => self.name_dialog(
+                ui,
+                "New palette",
+                "Create",
+                "",
+                Tag::NewPalette { add: true },
+            ),
             None => self.problem(ui, "Choose one of your palettes first."),
         }
     }
 
-    fn name_dialog(&mut self, ui: &mut Ui, title: &str, value: &str, tag: Tag) {
+    fn name_dialog(&mut self, ui: &mut Ui, title: &str, button: &str, value: &str, tag: Tag) {
         let spec = DialogSpec::new(title, DialogBody::Text("Name of the palette.".into()))
             .text_field(NAME, "Name", value)
             .button(DialogButton::new(CANCEL, "Cancel", ButtonRole::Cancel))
-            .button(DialogButton::new(OK, "OK", ButtonRole::Primary));
+            .button(DialogButton::new(OK, button, ButtonRole::Primary));
         ui.open_dialog_tagged(spec, tag);
     }
 
@@ -476,7 +480,7 @@ impl ColorApp {
         match self.user_index() {
             Some(i) => {
                 let name = self.user.get(i).map(|p| p.name.clone()).unwrap_or_default();
-                self.name_dialog(ui, "Rename palette", &name, Tag::Rename(i));
+                self.name_dialog(ui, "Rename palette", "Rename", &name, Tag::Rename(i));
             }
             None => self.problem(ui, "The Rot theme palette cannot be renamed."),
         }
@@ -740,9 +744,13 @@ impl ColorApp {
             "copy_color" | "copy" => self.copy_preferred(ui),
             "paste_color" | "paste" => ui.paste_as(self.picker.id(), &TEXT_MIMES),
             "add_to_palette" => self.add_to_palette(ui),
-            "new_palette" => {
-                self.name_dialog(ui, "New palette", "", Tag::NewPalette { add: false })
-            }
+            "new_palette" => self.name_dialog(
+                ui,
+                "New palette",
+                "Create",
+                "",
+                Tag::NewPalette { add: false },
+            ),
             "rename_palette" => self.rename_palette(ui),
             "delete_palette" => self.delete_palette(ui),
             "remove_swatch" => self.remove_swatch(ui),

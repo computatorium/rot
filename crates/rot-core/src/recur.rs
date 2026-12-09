@@ -192,7 +192,7 @@ fn signed_list<T: TryFrom<i32>>(value: &str, max: i32) -> Result<Vec<T>> {
     let mut out = Vec::new();
     for v in value.split(',') {
         let n: i32 = v.trim().parse()?;
-        if n == 0 || n.abs() > max {
+        if n == 0 || n.unsigned_abs() > max.unsigned_abs() {
             bail!("{n} is outside the allowed range");
         }
         out.push(T::try_from(n).map_err(|_| anyhow::anyhow!("{n} is out of range"))?);
@@ -210,7 +210,7 @@ fn day_list(value: &str) -> Result<Vec<DayRule>> {
         let (n, code) = v.split_at(v.len() - 2);
         let day = weekday_of_code(code).ok_or_else(|| anyhow::anyhow!("bad BYDAY {v:?}"))?;
         let nth: i8 = if n.is_empty() { 0 } else { n.parse()? };
-        if nth.abs() > 53 {
+        if nth.unsigned_abs() > 53 {
             bail!("bad BYDAY {v:?}");
         }
         out.push(DayRule { nth, day });

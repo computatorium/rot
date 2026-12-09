@@ -791,9 +791,13 @@ impl Engine {
             "min" | "max" | "sum" | "avg" | "mean" | "prod" => self.aggregate(name, a),
             "gcd" | "lcm" => {
                 self.arity(name, a, 2, usize::MAX)?;
-                let mut acc = self.whole(self.arg(a, 0)?)?.abs();
+                let too_large = || "the result is too large".to_string();
+                let mut acc = self
+                    .whole(self.arg(a, 0)?)?
+                    .checked_abs()
+                    .ok_or_else(too_large)?;
                 for q in a.iter().skip(1) {
-                    let y = self.whole(q)?.abs();
+                    let y = self.whole(q)?.checked_abs().ok_or_else(too_large)?;
                     let g = gcd(acc, y);
                     acc = if name == "gcd" {
                         g
@@ -874,7 +878,11 @@ impl Engine {
                 self.arity(name, a, 2, 2)?;
                 let (x, n) = (self.whole(self.arg(a, 0)?)?, self.whole(self.arg(a, 1)?)?);
                 let bits = self.opts.bits;
-                let mask: u128 = (1u128 << bits) - 1;
+                let mask: u128 = if bits >= 128 {
+                    u128::MAX
+                } else {
+                    (1u128 << bits) - 1
+                };
                 let u = (x as u128) & mask;
                 let n = (n.rem_euclid(i128::from(bits))) as u32;
                 let n = if name == "rol" { n } else { (bits - n) % bits };

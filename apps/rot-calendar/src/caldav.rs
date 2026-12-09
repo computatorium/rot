@@ -226,7 +226,11 @@ impl Http {
                 "--proto",
                 "=http,https",
                 "--proto-redir",
-                "=http,https",
+                if url.starts_with("https://") {
+                    "=https"
+                } else {
+                    "=http,https"
+                },
                 "--max-filesize",
                 "64M",
                 "-A",
@@ -675,6 +679,18 @@ fn local_files(dir: &Path) -> BTreeMap<String, (String, String)> {
     out
 }
 
+fn conflict_copy(text: &str) -> Option<(String, String)> {
+    let mut calendars = ical::parse(text).ok()?;
+    let uid = crate::model::new_uid();
+    for child in calendars.iter_mut().flat_map(|c| c.children.iter_mut()) {
+        if child.get("UID").is_some() {
+            child.set(ical::Prop::new("UID", uid.clone()));
+        }
+    }
+    let body: String = calendars.iter().map(ical::Component::write).collect();
+    Some((uid, body))
+}
+
 fn ok_status(s: u16) -> bool {
     matches!(s, 200 | 201 | 204)
 }
@@ -696,7 +712,6 @@ fn sync_collection(http: &Http, dir: &Path, url: &str, state: &mut State) -> Res
     let remote = list_remote(http, url)?;
     let mut local = local_files(dir);
     let mut to_fetch: Vec<String> = Vec::new();
-    let mut contested: HashSet<String> = HashSet::new();
     let mut to_send: Vec<(String, Option<String>)> = Vec::new();
 
     let names: Vec<String> = state.items.keys().cloned().collect();
@@ -743,10 +758,7 @@ fn sync_collection(http: &Http, dir: &Path, url: &str, state: &mut State) -> Res
                 (false, false) => {}
                 (true, false) => to_send.push((name.clone(), Some(t.etag.clone()))),
                 (false, true) => to_fetch.push(t.href.clone()),
-                (true, true) => {
-                    contested.insert(name.clone());
-                    to_fetch.push(t.href.clone());
-                }
+                (true, true) => to_fetch.push(t.href.clone()),
             },
         }
     }
@@ -755,18 +767,6 @@ fn sync_collection(http: &Http, dir: &Path, url: &str, state: &mut State) -> Res
     for href in remote.keys() {
         if tracked.contains(href) || to_fetch.contains(href) {
             continue;
-        }
-        let name = file_name_of(href);
-        if local.contains_key(&name) && !state.items.contains_key(&name) {
-            state.items.insert(
-                name.clone(),
-                Tracked {
-                    href: href.clone(),
-                    etag: String::new(),
-                    hash: String::new(),
-                },
-            );
-            contested.insert(name);
         }
         to_fetch.push(href.clone());
     }
@@ -777,17 +777,37 @@ fn sync_collection(http: &Http, dir: &Path, url: &str, state: &mut State) -> Res
             .iter()
             .find(|(_, t)| t.href == href)
             .map(|(n, _)| n.clone());
-        let name = existing.clone().unwrap_or_else(|| file_name_of(&href));
-        if contested.contains(&name) {
-            report.conflicts += 1;
-            let mine = local.get(&name).map(|(t, _)| t.clone()).unwrap_or_default();
-            if stamp(&mine) > stamp(&text) {
-                if let Some(t) = state.items.get_mut(&name) {
-                    t.etag = etag;
-                    t.href = href;
+        let name = existing.unwrap_or_else(|| file_name_of(&href));
+        let tracked_hash = state.items.get(&name).map(|t| t.hash.clone());
+        let disk = fsutil::read_capped(&dir.join(&name), ITEM_CAP).ok();
+        if let Some(mine) = disk {
+            let mine_hash = digest(&mine);
+            let dirty = mine_hash != digest(&text) && tracked_hash.as_deref() != Some(&mine_hash);
+            if dirty {
+                report.conflicts += 1;
+                if stamp(&mine) > stamp(&text) {
+                    local.insert(name.clone(), (mine, mine_hash));
+                    state.items.insert(
+                        name.clone(),
+                        Tracked {
+                            href,
+                            etag: etag.clone(),
+                            hash: tracked_hash.unwrap_or_default(),
+                        },
+                    );
+                    to_send.push((name, Some(etag)));
+                    continue;
                 }
-                to_send.push((name.clone(), state.items.get(&name).map(|t| t.etag.clone())));
-                continue;
+                let Some(copy) = conflict_copy(&mine) else {
+                    report
+                        .problems
+                        .push(format!("{name}: kept the local copy, it cannot be merged"));
+                    continue;
+                };
+                let copy_name = file_name_of(&copy.0);
+                fsutil::atomic_write(&dir.join(&copy_name), copy.1.as_bytes(), 0o644)?;
+                let hash = digest(&copy.1);
+                local.insert(copy_name, (copy.1, hash));
             }
         }
         if ical::parse(&text).is_err() {

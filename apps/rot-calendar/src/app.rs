@@ -286,7 +286,7 @@ fn menu_bar() -> MenuBar {
             MenuItem::new("&Delete event\u{2026}", "delete"),
             MenuItem::new("&Complete or reopen task", "toggle_task"),
             MenuItem::separator(),
-            MenuItem::new("&Search", "find"),
+            MenuItem::new("&Find", "find"),
         ],
         view: vec![
             MenuItem::new("&Day", "view.day"),
@@ -296,7 +296,7 @@ fn menu_bar() -> MenuBar {
             MenuItem::new("&Agenda", "view.agenda"),
             MenuItem::new("&Tasks", "view.tasks"),
             MenuItem::separator(),
-            MenuItem::new("&Reload", "refresh"),
+            MenuItem::new("&Refresh", "refresh"),
         ],
         menus: vec![
             (
