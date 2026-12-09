@@ -1661,9 +1661,7 @@ impl Viewer {
             dlg = dlg.start(d);
         }
         if kind == FileKind::Open {
-            let patterns: Vec<String> = rot_codec::extensions()
-                .map(|e| format!("*.{e}"))
-                .collect();
+            let patterns: Vec<String> = rot_codec::extensions().map(|e| format!("*.{e}")).collect();
             let refs: Vec<&str> = patterns.iter().map(String::as_str).collect();
             dlg = dlg.filter("Pictures", &refs).filter("All files", &[]);
         }

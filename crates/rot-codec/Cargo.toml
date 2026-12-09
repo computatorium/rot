@@ -8,27 +8,17 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
-[features]
-default = ["icons"]
-icons = ["dep:resvg"]
-photo = ["dep:image", "dep:lcms2", "dep:kamadak-exif"]
-heif = ["photo", "dep:libheif-rs"]
-avif = ["photo", "image/avif-native"]
-jxl = ["dep:jxl-oxide"]
-raw = ["dep:flashraw"]
-full = ["icons", "photo", "heif", "avif", "jxl", "raw"]
-
 [dependencies]
 anyhow.workspace = true
 png = "0.18"
 rot-sys.workspace = true
-resvg = { version = "0.48", default-features = false, optional = true }
-image = { version = "0.25", default-features = false, features = ["jpeg", "gif", "webp", "bmp", "tiff", "ico", "tga", "pnm", "qoi", "hdr", "exr", "png"], optional = true }
-lcms2 = { version = "6.3", optional = true }
-kamadak-exif = { version = "0.6", optional = true }
-libheif-rs = { version = "3.0", default-features = false, features = ["v1_17"], optional = true }
-jxl-oxide = { version = "0.12", default-features = false, optional = true }
-flashraw = { version = "0.7", default-features = false, optional = true }
+resvg = { version = "0.48", default-features = false }
+image = { version = "0.25", default-features = false, features = ["jpeg", "gif", "webp", "bmp", "tiff", "ico", "tga", "pnm", "qoi", "hdr", "exr", "png"] }
+lcms2 = { version = "6.3" }
+kamadak-exif = { version = "0.6" }
+libheif-rs = { version = "3.0", default-features = false, features = ["v1_17"] }
+jxl-oxide = { version = "0.12", default-features = false }
+flashraw = { version = "0.7", default-features = false }
 
 [lints]
 workspace = true

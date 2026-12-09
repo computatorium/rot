@@ -24,7 +24,7 @@ toml.workspace = true
 taffy.workspace = true
 ropey = { version = "1.6", default-features = false, features = ["cr_lines"] }
 tiny-skia = "0.12"
-rot-codec = { workspace = true, features = ["icons"] }
+rot-codec.workspace = true
 regex = "1"
 smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop", "xkbcommon"] }
 wayland-backend = { version = "0.3", features = ["client_system"] }

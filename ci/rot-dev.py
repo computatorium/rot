@@ -828,35 +828,35 @@ def packaging_problems(pkgbuild: str, catalog: dict[str, Any], ui_apps: set[str]
     problems += codec_link_problems(pkgbuild)
     return problems
 
-CODEC_LIBS = {"heif": {"libheif", "dav1d", "lcms2"}, "full": {"libheif", "dav1d", "lcms2"}, "photo": {"lcms2"}}
+CODEC_LIBS = {"libheif", "lcms2"}
+
+def codec_users() -> set[str]:
+    meta = json.loads(subprocess.run(["cargo", "metadata", "--format-version", "1", "--locked"],
+                                     cwd=ROOT, check=True, capture_output=True, text=True).stdout)
+    names = {p["id"]: p["name"] for p in meta["packages"]}
+    deps = {n["id"]: [d["pkg"] for d in n["deps"]] for n in meta["resolve"]["nodes"]}
+    memo: dict[str, bool] = {}
+    def links(pid: str) -> bool:
+        if pid not in memo:
+            memo[pid] = False
+            memo[pid] = names[pid] == "rot-codec" or any(links(d) for d in deps.get(pid, []))
+        return memo[pid]
+    return {names[m] for m in meta["workspace_members"] if links(m)}
 
 def codec_link_problems(pkgbuild: str) -> list[str]:
     problems: list[str] = []
-    build = re.search(r"^build\(\) \{(.*?)^\}", pkgbuild, re.M | re.S)
-    loop = re.search(r"for crate in ([^;]*);", build.group(1)) if build else None
-    looped = set(loop.group(1).split()) if loop else set()
+    users = codec_users()
     for manifest in sorted((ROOT / "apps").glob("*/Cargo.toml")):
-        text = manifest.read_text()
-        name = re.search(r'^name = "([^"]+)"', text, re.M)
-        if name is None:
-            continue
-        if name.group(1) not in looped:
-            problems.append(f"{name.group(1)} is not built by the per-package loop in build()")
-        codec = re.search(r"^rot-codec\s*=.*features\s*=\s*\[([^\]]*)\]", text, re.M)
-        wanted: set[str] = set()
-        if codec:
-            for feat in re.findall(r'"(\w+)"', codec.group(1)):
-                wanted |= CODEC_LIBS.get(feat, set())
+        name = re.search(r'^name = "([^"]+)"', manifest.read_text(), re.M)
         pkg = manifest.parent.name
         body = re.search(rf"^package_{re.escape(pkg)}\(\) \{{(.*?)^\}}", pkgbuild, re.M | re.S)
-        if body is None:
+        if name is None or body is None:
             continue
         deps = re.search(r"^\s*depends=\((.*?)\)", body.group(1), re.M | re.S)
         have = set(deps.group(1).split()) if deps else set()
-        for lib in sorted(wanted - have):
-            problems.append(f"package_{pkg}() links {lib} through rot-codec but does not depend on it")
-        for lib in sorted({"libheif", "dav1d", "lcms2"} & have - wanted):
-            problems.append(f"package_{pkg}() depends on {lib} but its binary does not link it")
+        wanted = CODEC_LIBS if name.group(1) in users else set()
+        problems += [f"package_{pkg}() links {lib} through rot-codec but does not depend on it" for lib in sorted(wanted - have)]
+        problems += [f"package_{pkg}() depends on {lib} but its binary does not link it" for lib in sorted(CODEC_LIBS & have - wanted)]
     return problems
 
 def cmd_check_packaging(_: argparse.Namespace) -> None:

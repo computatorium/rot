@@ -19,7 +19,7 @@ accessibility = ["rot-ui/accessibility"]
 [dependencies]
 anyhow.workspace = true
 rot-base.workspace = true
-rot-codec = { workspace = true, features = ["full"] }
+rot-codec.workspace = true
 rot-core.workspace = true
 rot-desktop = { path = "../../crates/rot-desktop" }
 rot-sys.workspace = true
