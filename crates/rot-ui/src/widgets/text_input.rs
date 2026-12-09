@@ -13,6 +13,7 @@ const MASK: char = '\u{2022}';
 pub struct TextInput {
     edit: TextEdit,
     masked: bool,
+    shown: bool,
     placeholder: String,
     preedit: Option<(String, Option<(usize, usize)>)>,
 
@@ -32,6 +33,7 @@ impl TextInput {
         TextInput {
             edit: TextEdit::default(),
             masked: false,
+            shown: false,
             placeholder: String::new(),
             preedit: None,
             scroll_x: 0.0,
@@ -54,6 +56,19 @@ impl TextInput {
 
     pub fn is_masked(&self) -> bool {
         self.masked
+    }
+
+    pub fn set_shown(&mut self, shown: bool) -> bool {
+        let changed = self.masked && self.shown != shown;
+        if changed {
+            self.shown = shown;
+            self.layout = None;
+        }
+        changed
+    }
+
+    fn hides(&self) -> bool {
+        self.masked && !self.shown
     }
 
     pub fn placeholder(mut self, p: impl Into<String>) -> TextInput {
@@ -97,7 +112,7 @@ impl TextInput {
     }
 
     fn disp_offset(&self, i: usize) -> usize {
-        if !self.masked {
+        if !self.hides() {
             return i;
         }
         let t = self.edit.text();
@@ -110,7 +125,7 @@ impl TextInput {
     }
 
     fn real_offset(&self, j: usize) -> usize {
-        if !self.masked {
+        if !self.hides() {
             return j;
         }
         let t = self.edit.text();
@@ -127,7 +142,7 @@ impl TextInput {
     }
 
     fn display(&self) -> String {
-        if self.masked {
+        if self.hides() {
             let n = self.disp_offset(self.edit.text().len()) / MASK.len_utf8();
             return MASK.to_string().repeat(n);
         }
