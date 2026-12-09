@@ -875,28 +875,11 @@ mod tests {
 
     // ── against a private bus ───────────────────────────────────────────
 
-    use std::io::{BufRead, BufReader};
-    use std::process::{Child, Command, Stdio};
     use std::sync::mpsc;
     use std::time::Duration;
 
     use rot_desktop::abus::{drive, sleep};
     use zbus::zvariant::{OwnedValue, StructureBuilder, Value};
-
-    /// A private bus (never the real one); `None` without `dbus-daemon`.
-    fn private_bus() -> Option<(Child, String)> {
-        let mut child = Command::new("dbus-daemon")
-            .args(["--session", "--nofork", "--print-address=1"])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .ok()?;
-        let mut addr = String::new();
-        BufReader::new(child.stdout.take()?)
-            .read_line(&mut addr)
-            .ok()?;
-        Some((child, addr.trim().to_string()))
-    }
 
     type TestTip = (String, Vec<(i32, i32, Vec<u8>)>, String, String);
 
@@ -986,9 +969,10 @@ mod tests {
     /// reaches the item.
     #[test]
     fn registered_items_reach_the_ui_and_menu_clicks_reach_the_item() {
-        let Some((mut daemon, addr)) = private_bus() else {
+        let Some(bus) = rot_desktop::abus::PrivateBus::start() else {
             return;
         };
+        let addr = bus.address().to_string();
         let clicked = Arc::new(Mutex::new(Vec::new()));
         let (mtx, mrx) = mpsc::channel::<Msg>();
         let mtx = Mutex::new(mtx);
@@ -1053,8 +1037,6 @@ mod tests {
             )
             .await
         });
-        let _ = daemon.kill();
-        let _ = daemon.wait();
         out.unwrap();
     }
 }

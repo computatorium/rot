@@ -5,7 +5,7 @@
 //! environment and rot-wm's argument rules apply and it is not our child.
 //! Otherwise, when rot-wm cannot be reached, or when the program needs a
 //! working directory, it is started here with
-//! [`rot_sys::process::spawn_detached`]. `Terminal=true` applications run
+//! [`rot_sys::process::Cmd::detach`]. `Terminal=true` applications run
 //! in the Default-applications "Terminal" role (`rot.toml [desktop]
 //! terminal`, `foot` when unset) as `<terminal> -e <program> <args>`.
 
@@ -69,7 +69,15 @@ pub fn launch(argv: &[String], cwd: Option<&Path>) -> Result<()> {
             Err(wm::Error::Refused(why)) => bail!("rot-wm could not start {program}: {why}"),
         }
     }
-    rot_sys::process::spawn_detached(argv, cwd).map(|_| ())
+    let name = program.as_str();
+    let path = rot_sys::tools::find(name).with_context(|| {
+        format!("cannot start {name}: it is not installed (not found in PATH); install it or choose another program")
+    })?;
+    let mut cmd = rot_sys::process::Cmd::path(path).args(argv.iter().skip(1));
+    if let Some(dir) = cwd {
+        cmd = cmd.cwd(dir);
+    }
+    cmd.detach().map(|_| ())
 }
 
 /// The commands that run `e` on `files` (none: just start it), wrapped in

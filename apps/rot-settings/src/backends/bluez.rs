@@ -523,8 +523,6 @@ pub async fn act(conn: &Connection, op: &Op) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use std::io::{BufRead, BufReader};
-    use std::process::{Child, Command, Stdio};
     use std::sync::Mutex as StdMutex;
 
     use futures_lite::future;
@@ -720,22 +718,6 @@ mod tests {
         assert!(s.cancel().is_empty());
     }
 
-    /// A private bus (never the real system bus); `None` without
-    /// `dbus-daemon`.
-    fn private_bus() -> Option<(Child, String)> {
-        let mut child = Command::new("dbus-daemon")
-            .args(["--session", "--nofork", "--print-address=1"])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .ok()?;
-        let mut addr = String::new();
-        BufReader::new(child.stdout.take()?)
-            .read_line(&mut addr)
-            .ok()?;
-        Some((child, addr.trim().to_string()))
-    }
-
     struct FakeManager(Tree);
 
     #[zbus::interface(name = "org.freedesktop.DBus.ObjectManager")]
@@ -776,9 +758,10 @@ mod tests {
     /// calls the agent like BlueZ does and the answers come back.
     #[test]
     fn over_a_private_bus_the_tree_is_read_and_the_agent_asks() {
-        let Some((mut daemon, addr)) = private_bus() else {
+        let Some(bus) = rot_desktop::abus::PrivateBus::start() else {
             return;
         };
+        let addr = bus.address().to_string();
         let events: Arc<StdMutex<Vec<AgentEvent>>> = Arc::default();
         let log = events.clone();
         let shared = Shared::new(Box::new(move |e| {
@@ -868,7 +851,5 @@ mod tests {
             .await
         });
         out.unwrap();
-        let _ = daemon.kill();
-        let _ = daemon.wait();
     }
 }

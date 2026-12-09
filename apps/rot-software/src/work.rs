@@ -191,7 +191,7 @@ pub fn terminal(w: &Waker, what: String, argv: Vec<String>) {
 /// outlives this window and is not waited for).
 pub fn open_url(link: String) {
     if link.starts_with("https://")
-        && let Err(e) = rot_sys::process::spawn_detached(&["xdg-open", &link], None)
+        && let Err(e) = rot_sys::process::Cmd::tool("xdg-open").and_then(|c| c.arg(&link).detach())
     {
         eprintln!("rot-software: {e:#}");
     }

@@ -39,6 +39,7 @@ accesskit_unix = { version = "0.24", optional = true }
 workspace = true
 
 [dev-dependencies]
+rot-sys.workspace = true
 rot-layout.workspace = true
 # `CountingAlloc` for the allocation tests in `tests/`.
 rot-base = { workspace = true, features = ["count-alloc"] }
