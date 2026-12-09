@@ -1,0 +1,70 @@
+# Rot Contrast: the Rot palette with stronger lines, secondary text and
+# state colours, for low-contrast panels, bright rooms and projectors.
+# Pure black/white backgrounds; unfocused, muted and separator are lifted.
+# Same identity: the accent marks focus only, selection is a monochrome
+# inversion. Text colours are at least 7:1 on the background (WCAG AAA).
+schema = 1
+id = "rot-contrast"
+name = "Rot Contrast"
+console = [
+  "#000000", "#a6a6a6", "#c6c6c6", "#e2e2e2", "#8c8c8c", "#b4b4b4", "#d4d4d4", "#ffffff",
+  "#777777", "#bdbdbd", "#d8d8d8", "#f0f0f0", "#a4a4a4", "#c8c8c8", "#e4e4e4", "#ffffff",
+]
+
+[variants.dark]
+background = "#000000"
+surface = "#121214"
+raised = "#1e1e22"
+sunken = "#000000"
+text = "#ffffff"
+muted = "#d0d0d5"
+separator = "#5a5a60"
+unfocused = "#a8a8ae"
+focused = "#f0b4ca"
+accent = "#f0b4ca"
+accent_text = "#000000"
+selection = "#ffffff"
+selection_text = "#000000"
+urgent = "#ff8a8a"
+urgent_text = "#000000"
+warning = "#f0cc6a"
+warning_text = "#000000"
+success = "#8ad890"
+success_text = "#000000"
+info = "#96b8ff"
+info_text = "#000000"
+bevel_light = "#5a5a60"
+bevel_dark = "#000000"
+ansi = [
+  "#1e1e22", "#ff8a8a", "#8ad890", "#f0cc6a", "#96b8ff", "#e0b0ff", "#90e0e0", "#e0e0e4",
+  "#a8a8ae", "#ffb0b0", "#b0f0b4", "#fce090", "#b8d0ff", "#f0d0ff", "#b4f4f4", "#ffffff",
+]
+
+[variants.light]
+background = "#ffffff"
+surface = "#f0f0f0"
+raised = "#ffffff"
+sunken = "#e0e0e0"
+text = "#000000"
+muted = "#333338"
+separator = "#7a7a80"
+unfocused = "#58585e"
+focused = "#8a2c4c"
+accent = "#8a2c4c"
+accent_text = "#ffffff"
+selection = "#000000"
+selection_text = "#ffffff"
+urgent = "#9a1010"
+urgent_text = "#ffffff"
+warning = "#6a4400"
+warning_text = "#ffffff"
+success = "#0e5a22"
+success_text = "#ffffff"
+info = "#144a9c"
+info_text = "#ffffff"
+bevel_light = "#ffffff"
+bevel_dark = "#8a8a90"
+ansi = [
+  "#ffffff", "#9a1010", "#0e5a22", "#6a4400", "#144a9c", "#661a86", "#065a5a", "#2a2a2e",
+  "#58585e", "#c02020", "#1a7a2a", "#7a5200", "#2058b8", "#7a24a0", "#0a6a6a", "#000000",
+]
