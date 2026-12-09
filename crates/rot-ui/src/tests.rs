@@ -503,6 +503,33 @@ fn scroll_area_clips_and_scrolls_children() {
     assert!(bl.y1 <= 100.0 + 1e-3 && bl.y0 >= 0.0, "{bl:?}");
 }
 
+#[test]
+fn tab_reaches_controls_scrolled_out_of_view() {
+    let mut area = None;
+    let mut ui = ui_with(200.0, 100.0, 1.0, |ui| {
+        let r = ui.root();
+        ui.set_layout(r, Layout::column().align(Align::Stretch));
+        let s = ui.add(r, Container::new(), Layout::scroll());
+        for i in 0..10 {
+            ui.add(s, Button::new(format!("b{i}")), Layout::default());
+        }
+        area = Some(s);
+    });
+    ui.layout();
+    let kids = ui.children(area.unwrap()).to_vec();
+    for _ in 0..kids.len() {
+        ui.key(KeyPress::new(Key::Tab));
+    }
+    let last = *kids.last().unwrap();
+    assert_eq!(ui.focused(), Some(last));
+    ui.layout();
+    let bl = ui.bounds(last).unwrap();
+    assert!(
+        bl.y1 <= 100.0 + 1e-3 && bl.y0 >= 0.0,
+        "scrolled into view: {bl:?}"
+    );
+}
+
 // ── popups, menus, shortcuts, scrollbars, inputs ────────────────────────
 
 fn take_popups(ui: &mut Ui) -> Vec<(WidgetId, PopupSpec)> {

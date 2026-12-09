@@ -939,13 +939,15 @@ impl Ui {
         self.focus
     }
 
-    /// Focusable nodes in tree order.
+    /// Focusable nodes in tree order. Controls scrolled out of view stay in
+    /// the chain (focusing one scrolls it into view); only widgets without
+    /// any area (hidden) are skipped.
     fn focus_chain(&self) -> Vec<WidgetId> {
         let mut out = Vec::new();
         let mut stack = vec![self.root];
         while let Some(id) = stack.pop() {
             if let Some(n) = self.node(id) {
-                if n.widget.focusable() && !n.px.intersect(&n.clip).is_empty() {
+                if n.widget.focusable() && !n.px.is_empty() {
                     out.push(id);
                 }
                 stack.extend(n.children.iter().rev());
