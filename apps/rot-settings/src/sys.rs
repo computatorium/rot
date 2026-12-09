@@ -84,6 +84,56 @@ pub fn set_timer(enable: bool) -> Result<(), String> {
     capture(cmd, &format!("systemctl {verb} {TIMER}")).map(|_| ())
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TimeState {
+    pub timezone: String,
+    pub local: String,
+    pub ntp: bool,
+    pub can_ntp: bool,
+    pub synchronized: bool,
+}
+
+pub fn parse_time_state(text: &str) -> TimeState {
+    let get = |k: &str| {
+        text.lines()
+            .find_map(|l| l.strip_prefix(k).and_then(|r| r.strip_prefix('=')))
+            .unwrap_or_default()
+            .trim()
+    };
+    let yes = |k: &str| get(k) == "yes";
+    TimeState {
+        timezone: get("Timezone").to_string(),
+        local: get("TimeUSec").to_string(),
+        ntp: yes("NTP"),
+        can_ntp: yes("CanNTP"),
+        synchronized: yes("NTPSynchronized"),
+    }
+}
+
+pub fn time_state() -> Result<TimeState, String> {
+    let cmd = Cmd::tool("timedatectl")
+        .map_err(|e| format!("timedatectl: {e:#}"))?
+        .arg("show");
+    capture(cmd, "timedatectl show").map(|t| parse_time_state(&t))
+}
+
+pub fn set_ntp(on: bool) -> Result<(), String> {
+    let cmd = Cmd::tool("timedatectl")
+        .map_err(|e| format!("timedatectl: {e:#}"))?
+        .args(["set-ntp", if on { "true" } else { "false" }]);
+    capture(cmd, "timedatectl set-ntp").map(|_| ())
+}
+
+pub fn set_timezone(zone: &str) -> Result<(), String> {
+    if zone.is_empty() || zone.starts_with('-') || zone.chars().any(char::is_control) {
+        return Err(format!("{zone:?} is not a time zone name"));
+    }
+    let cmd = Cmd::tool("timedatectl")
+        .map_err(|e| format!("timedatectl: {e:#}"))?
+        .args(["set-timezone", "--", zone]);
+    capture(cmd, "timedatectl set-timezone").map(|_| ())
+}
+
 pub fn wm_reload(sock: &Path) -> Result<(), String> {
     use rot_desktop::wm;
     match wm::request_at(

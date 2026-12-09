@@ -26,7 +26,7 @@ use crate::pages::about::About;
 use crate::pages::displays::{self, Applied, DisplayState, KEEP_SECONDS, Reverter};
 use crate::pages::updates::NewsItem;
 use crate::pages::{
-    self, Data, about, appearance, bluetooth, defaults, login as login_page, network,
+    self, Data, about, appearance, datetime, bluetooth, defaults, login as login_page, network,
     power as power_page, sound, updates, users as users_page,
 };
 use crate::store::{self, Env, Layers, Target};
@@ -147,6 +147,7 @@ enum FormKind {
     FullName { user: String },
     AddUser,
     RemoveUser { user: String, uid: u32 },
+    Timezone,
 }
 
 enum Ask {
@@ -176,6 +177,7 @@ enum Job {
     News,
     About,
     Timer,
+    Time,
 }
 
 enum Msg {
@@ -211,6 +213,11 @@ enum Msg {
         set: Result<(), String>,
         state: Result<TimerState, String>,
     },
+    Time {
+        what: &'static str,
+        set: Result<(), String>,
+        state: Result<sys::TimeState, String>,
+    },
 
     Live(Update),
 
@@ -226,11 +233,16 @@ fn job_of(kind: &Kind) -> Option<Job> {
             Action::ReloadUpdates => Some(Job::Updates),
             Action::ShowNews => Some(Job::News),
             Action::CopyAbout => None,
+            Action::SetTimezone => Some(Job::Time),
         },
         Kind::Switch {
             toggle: Toggle::UpdateTimer,
             ..
         } => Some(Job::Timer),
+        Kind::Switch {
+            toggle: Toggle::Ntp,
+            ..
+        } => Some(Job::Time),
         _ => None,
     }
 }
@@ -505,6 +517,7 @@ impl Settings {
         match id {
             updates::ID if self.data.updates.is_none() => self.start_updates(ui),
             about::ID if self.data.about.is_none() => self.start_about(ui),
+            datetime::ID if self.data.time.is_none() => self.start_time(ui),
             id => self.start_backend(id),
         }
     }
@@ -601,6 +614,16 @@ impl Settings {
         self.start(ui, Job::Updates, move || Msg::Updates {
             pending: updates::load_pending(&path),
             timer: sys::timer_state(),
+        });
+    }
+
+    fn start_time(&mut self, ui: &mut Ui) {
+        self.start(ui, Job::Time, || {
+            Msg::Time {
+                what: "",
+                set: Ok(()),
+                state: sys::time_state(),
+            }
         });
     }
 
@@ -705,6 +728,16 @@ impl Settings {
                         },
                         false,
                     ),
+                    Err(e) => self.say(ui, &e, true),
+                }
+            }
+            Msg::Time { what, set, state } => {
+                self.jobs.retain(|j| *j != Job::Time);
+                self.data.time = Some(state);
+                self.rebuild(ui);
+                match set {
+                    Ok(()) if what.is_empty() => {}
+                    Ok(()) => self.say(ui, &format!("{what} changed."), false),
                     Err(e) => self.say(ui, &e, true),
                 }
             }
@@ -1344,6 +1377,7 @@ impl Settings {
                 });
                 self.say(ui, "", false);
             }
+            Action::SetTimezone => self.ask(ui, FormKind::Timezone),
             Action::CopyAbout => match &self.data.about {
                 Some(Ok(a)) => {
                     ui.set_clipboard(a.text());
@@ -1356,6 +1390,11 @@ impl Settings {
 
     fn toggle(&mut self, ui: &mut Ui, t: Toggle, on: bool) {
         match t {
+            Toggle::Ntp => self.start(ui, Job::Time, move || Msg::Time {
+                what: "Automatic time",
+                set: sys::set_ntp(on),
+                state: sys::time_state(),
+            }),
             Toggle::UpdateTimer => self.start(ui, Job::Timer, move || Msg::Timer {
                 on,
                 set: sys::set_timer(on),
@@ -1623,6 +1662,12 @@ impl Settings {
                 &[("user", "User name (lowercase)"), ("full", "Full name")],
                 "Add user",
             ),
+            FormKind::Timezone => dialogs::form(
+                "Change time zone",
+                "A name from the tz database, for example Europe/Berlin. systemd checks it.".into(),
+                &[("zone", "Time zone")],
+                "Change",
+            ),
             FormKind::RemoveUser { user, .. } => MessageDialog::confirm(
                 format!("Remove {user}?"),
                 "The account can no longer log in.",
@@ -1656,6 +1701,18 @@ impl Settings {
                     return self.say(ui, &e, true);
                 }
                 Op::UserAdd { user, full }
+            }
+            FormKind::Timezone => {
+                if !r.is(dialogs::CONNECT) {
+                    return;
+                }
+                let zone = text("zone");
+                self.start(ui, Job::Time, move || Msg::Time {
+                    what: "Time zone",
+                    set: sys::set_timezone(&zone),
+                    state: sys::time_state(),
+                });
+                return;
             }
             FormKind::RemoveUser { user, uid } => {
                 if !r.is(MESSAGE_CONFIRM) {

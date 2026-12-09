@@ -120,11 +120,13 @@ pub enum Action {
     ReloadUpdates,
     ShowNews,
     CopyAbout,
+    SetTimezone,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Toggle {
     UpdateTimer,
+    Ntp,
 }
 
 #[derive(Clone, Debug)]
