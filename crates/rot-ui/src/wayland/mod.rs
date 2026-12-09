@@ -329,7 +329,9 @@ where
         .map_err(|e| anyhow::anyhow!("configuration channel: {e}"))?;
 
     let waker = crate::waker::attach(&event_loop.handle(), |st: &mut State, m| {
-        st.with_app(|app, h| app.message(h, m));
+        if let Some(m) = st.offer_to_dialogs(m) {
+            st.with_app(|app, h| app.message(h, m));
+        }
     })
     .map_err(|e| anyhow::anyhow!(e))?;
     state.with_app(|app, h| app.start(h, waker));
@@ -569,6 +571,15 @@ impl State {
             }
         }
         id
+    }
+
+    fn offer_to_dialogs(&mut self, mut m: crate::waker::Message) -> Option<crate::waker::Message> {
+        for w in &mut self.wins {
+            if let Kind::Dialog(d) = &mut w.kind {
+                m = d.state.message(&mut w.ui, m)?;
+            }
+        }
+        Some(m)
     }
 
     fn on_event(&mut self, id: WinId, e: Event) {

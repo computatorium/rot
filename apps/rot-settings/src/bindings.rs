@@ -4,8 +4,8 @@ use rot_core::chord::Chord;
 use rot_ui::{
     Button, ButtonRole, Cell, Column, ColumnWidth, ComboBox, Container, DialogButton, DialogId,
     DialogLogic, DialogResult, DialogSpec, DialogWidth, Event, Finish, Id, KeyCapture, Label,
-    Layout, LogicOut, Scope, SearchField, Shortcuts, Space, Table, TableModel, TextInput, Tone,
-    Track, Ui, Value, WidgetId,
+    Layout, LogicOut, Message, Scope, SearchField, Shortcuts, Space, Table, TableModel, TextInput,
+    Tone, Track, Ui, Value, Waker, WidgetId,
 };
 use rot_wm::action::{Action, KeyCombo};
 use toml::Value as Toml;
@@ -79,9 +79,10 @@ fn effective(layers: &Layers) -> Vec<Row> {
     rows
 }
 
-pub fn dialog(env: Env) -> DialogSpec {
+pub fn dialog(env: Env, waker: Option<Waker>) -> DialogSpec {
     let logic = Bindings {
         env,
+        waker,
         all: Vec::new(),
         table: None,
         filter: None,
@@ -102,8 +103,14 @@ struct Buttons {
     restore: Id<Button>,
 }
 
+struct Done {
+    note: Option<String>,
+    rows: Result<Vec<Row>, String>,
+}
+
 struct Bindings {
     env: Env,
+    waker: Option<Waker>,
     all: Vec<Row>,
     table: Option<Id<Table<Model>>>,
     filter: Option<Id<SearchField>>,
@@ -127,12 +134,8 @@ impl Bindings {
             .unwrap_or_default()
     }
 
-    fn reload(&mut self, ui: &mut Ui) {
-        match Layers::load(&self.env, Target::WM) {
-            Ok(l) => self.all = effective(&l),
-            Err(e) => self.say(ui, Some(e)),
-        }
-        self.show(ui);
+    fn reload(&self) {
+        self.work(true, |_| Ok(()));
     }
 
     fn show(&mut self, ui: &mut Ui) {
@@ -193,26 +196,29 @@ impl Bindings {
         self.editing = Some((ui.open_dialog(spec), row));
     }
 
-    fn apply(&mut self, ui: &mut Ui, run: impl FnOnce(&Env) -> Result<(), String>) {
-        let result = {
-            let _files = store::FILES.lock();
-            run(&self.env)
-        };
-        match result {
-            Ok(()) => {
-                self.say(ui, None);
-                if let Some(sock) = &self.env.wm_sock
-                    && let Err(e) = sys::wm_reload(sock)
-                {
-                    self.say(
-                        ui,
-                        Some(format!("Saved, but the compositor did not reload: {e}")),
-                    );
-                }
+    fn work(&self, quiet: bool, run: impl FnOnce(&Env) -> Result<(), String> + Send + 'static) {
+        let Some(w) = &self.waker else { return };
+        let env = self.env.clone();
+        let spawned = w.spawn_job("shortcuts", move || {
+            let result = {
+                let _files = store::FILES.lock();
+                run(&env)
+            };
+            let note = match (&result, &env.wm_sock) {
+                (Ok(()), Some(sock)) if !quiet => sys::wm_reload(sock)
+                    .err()
+                    .map(|e| format!("Saved, but the compositor did not reload: {e}")),
+                (Err(e), _) => Some(e.clone()),
+                _ => None,
+            };
+            Done {
+                note,
+                rows: Layers::load(&env, Target::WM).map(|l| effective(&l)),
             }
-            Err(e) => self.say(ui, Some(e)),
+        });
+        if let Err(e) = spawned {
+            eprintln!("rot-settings: cannot start a worker thread: {e}");
         }
-        self.reload(ui);
     }
 
     fn remove_row(env: &Env, row: &Row) -> Result<(), String> {
@@ -225,12 +231,12 @@ impl Bindings {
         }
     }
 
-    fn saved(&mut self, ui: &mut Ui, old: Option<Row>, r: &DialogResult) {
+    fn saved(&mut self, old: Option<Row>, r: &DialogResult) {
         let (Some(chord), Some(action)) = (r.text(CHORD), r.text(ACTION)) else {
             return;
         };
         let (chord, action) = (chord.to_string(), action.to_string());
-        self.apply(ui, move |env| {
+        self.work(false, move |env| {
             if let Some(old) = &old
                 && old.chord != chord
             {
@@ -285,7 +291,7 @@ impl DialogLogic for Bindings {
             restore,
         });
         ui.set_focus(Some(filter.id()));
-        self.reload(ui);
+        self.reload();
     }
 
     fn event(&mut self, ui: &mut Ui, e: &Event) -> LogicOut {
@@ -313,10 +319,12 @@ impl DialogLogic for Bindings {
                     }
                 } else if id == b.remove.id() {
                     if let Some(r) = self.selected(ui) {
-                        self.apply(ui, move |env| Bindings::remove_row(env, &r));
+                        self.work(false, move |env| Bindings::remove_row(env, &r));
                     }
                 } else if id == b.restore.id() {
-                    self.apply(ui, |env| store::reset(env, Target::WM, TABLE).map(|_| ()));
+                    self.work(false, |env| {
+                        store::reset(env, Target::WM, TABLE).map(|_| ())
+                    });
                 } else {
                     return LogicOut::Pass;
                 }
@@ -328,7 +336,7 @@ impl DialogLogic for Bindings {
                 };
                 let _ = d;
                 if r.is(SAVE) {
-                    self.saved(ui, old, r);
+                    self.saved(old, r);
                 }
                 LogicOut::Handled
             }
@@ -338,6 +346,19 @@ impl DialogLogic for Bindings {
 
     fn finish(&mut self, _ui: &mut Ui, _button: u32) -> Finish {
         Finish::Close(Vec::new())
+    }
+
+    fn message(&mut self, ui: &mut Ui, msg: Message) -> Option<Message> {
+        let done = *msg.downcast::<Done>().ok()?;
+        match done.rows {
+            Ok(rows) => self.all = rows,
+            Err(e) => self.say(ui, Some(e)),
+        }
+        if done.note.is_some() {
+            self.say(ui, done.note);
+        }
+        self.show(ui);
+        None
     }
 }
 

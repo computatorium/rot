@@ -1404,7 +1404,7 @@ impl Settings {
     fn action(&mut self, ui: &mut Ui, a: Action) {
         match a {
             Action::EditBindings => {
-                ui.open_dialog(bindings::dialog(self.env.clone()));
+                ui.open_dialog(bindings::dialog(self.env.clone(), self.waker.clone()));
             }
             Action::ReloadUpdates => {
                 self.start_updates(ui);
