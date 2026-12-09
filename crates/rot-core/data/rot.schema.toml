@@ -42,6 +42,7 @@ type = "string"
 default = "palette"
 label = "Accent"
 help = "The colour that marks keyboard focus: #rrggbb, or palette for the palette's own accent."
+suggest = [["palette", "Palette default"], ["#e6a1b4", "Cherry blossom"], ["#5b8dd9", "Blue"], ["#3fa7a3", "Teal"], ["#6ab04c", "Green"], ["#e0a030", "Amber"], ["#d9534f", "Red"], ["#8e6bd1", "Violet"]]
 
 [[key]]
 path = "appearance.font"

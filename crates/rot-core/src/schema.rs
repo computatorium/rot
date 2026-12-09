@@ -55,6 +55,7 @@ pub struct Key {
     pub label: String,
     pub help: String,
     pub unit: String,
+    pub suggest: Vec<(String, String)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -120,6 +121,7 @@ struct RawKey {
     #[serde(rename = "type")]
     ty: String,
     choices: Option<Vec<(String, String)>>,
+    suggest: Option<Vec<(String, String)>>,
     default: Option<Value>,
     #[serde(default)]
     label: String,
@@ -175,6 +177,11 @@ fn build_ty(r: &RawKey) -> Result<Ty, String> {
         r.choices.is_some() && !is("choice"),
         "choices",
         "type choice",
+    )?;
+    only(
+        r.suggest.is_some() && !(is("string") || is("color")),
+        "suggest",
+        "types string and color",
     )?;
     only(
         (r.min.is_some() || r.max.is_some()) && !(is("int") || is("float")),
@@ -318,6 +325,7 @@ fn build_key(r: &RawKey) -> Result<Key, String> {
         label: r.label.clone(),
         help: r.help.clone(),
         unit: r.unit.clone(),
+        suggest: r.suggest.clone().unwrap_or_default(),
     })
 }
 

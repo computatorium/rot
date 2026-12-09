@@ -103,6 +103,7 @@ fn plain_key(path: &str, label: &str, ty: Ty) -> Key {
         label: label.to_string(),
         help: String::new(),
         unit: String::new(),
+        suggest: Vec::new(),
     }
 }
 

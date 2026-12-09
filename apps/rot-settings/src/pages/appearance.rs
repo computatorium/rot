@@ -8,16 +8,6 @@ use crate::store::{Env, Target};
 
 pub const ID: &str = "appearance";
 
-const ACCENTS: [(&str, &str); 7] = [
-    ("#e6a1b4", "Cherry blossom"),
-    ("#5b8dd9", "Blue"),
-    ("#3fa7a3", "Teal"),
-    ("#6ab04c", "Green"),
-    ("#e0a030", "Amber"),
-    ("#d9534f", "Red"),
-    ("#8e6bd1", "Violet"),
-];
-
 fn setting(key: &str, control: Control) -> Kind {
     Kind::Setting(Setting {
         target: Target::ROT,
@@ -71,8 +61,15 @@ pub fn page(data: &Data) -> Page {
     {
         palettes.push(Choice::new(cur.clone(), format!("{cur} (not installed)")));
     }
-    let mut accents = vec![Choice::new("palette", "Palette default")];
-    accents.extend(ACCENTS.iter().map(|(v, n)| Choice::new(*v, *n)));
+    let accents = schemas::find("rot")
+        .and_then(|s| s.key("appearance.accent"))
+        .map(|k| {
+            k.suggest
+                .iter()
+                .map(|(v, n)| Choice::new(v.clone(), n.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
 
     Page {
         id: ID,
