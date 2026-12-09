@@ -1,0 +1,621 @@
+# Rot package catalog: the single source for installer selections, profile
+# manifests, package groups and Software recommendations.
+#
+# Packages are Arch package names from core/extra/multilib unless listed under
+# `rot` (built from arch/pkgbuilds, served by the Rot repository) or `aur`
+# (never installed implicitly; offered through paru with an explicit prompt).
+# `platforms` restricts a group or desktop: pc, arm64, apple-silicon. Absent =
+# all. Every group is individually selectable and every package inside a
+# group individually deselectable in the installer and `rot group`.
+#
+# Validated by rot-core (ids, references, names) and by
+# `ci/check-catalog.sh` against the Arch sync databases.
+
+schema = 1
+
+# ── Categories (display order) ───────────────────────────────────────────────
+
+[[category]]
+id = "system"
+name = "System"
+
+[[category]]
+id = "desktop"
+name = "Desktop"
+
+[[category]]
+id = "applications"
+name = "Applications"
+
+[[category]]
+id = "development"
+name = "Development"
+
+[[category]]
+id = "creative"
+name = "Creative and media"
+
+[[category]]
+id = "leisure"
+name = "Games and communication"
+
+[[category]]
+id = "hardware"
+name = "Hardware and platforms"
+
+[[category]]
+id = "fonts"
+name = "Fonts"
+
+# ── System ──────────────────────────────────────────────────────────────────
+
+[[group]]
+id = "base"
+name = "Base system"
+category = "system"
+description = "Arch base, kernel, firmware, sudo and the package manager."
+required = true
+packages = ["base", "linux", "linux-firmware", "sudo", "pacman-contrib", "man-db", "man-pages", "less", "which"]
+
+[[group]]
+id = "kernel-lts"
+name = "LTS kernel"
+category = "system"
+description = "Long-term-support kernel as a fallback boot entry."
+platforms = ["pc"]
+packages = ["linux-lts"]
+
+[[group]]
+id = "kernel-zen"
+name = "Zen kernel"
+category = "system"
+description = "Desktop-tuned kernel with lower latency scheduling defaults."
+platforms = ["pc"]
+packages = ["linux-zen"]
+
+[[group]]
+id = "microcode"
+name = "CPU microcode"
+category = "system"
+description = "Processor microcode updates loaded at boot."
+platforms = ["pc"]
+packages = ["intel-ucode", "amd-ucode"]
+
+[[group]]
+id = "rot-cli"
+name = "Rot management"
+category = "system"
+description = "The rot command: status, doctor, packages, profiles, themes."
+required = true
+rot = ["rot-cli", "rot-data"]
+
+[[group]]
+id = "network"
+name = "Networking"
+category = "system"
+description = "NetworkManager with Wi-Fi, mobile broadband and VPN support."
+packages = ["networkmanager", "wireless-regdb", "iwd", "openssh"]
+
+[[group]]
+id = "console-tools"
+name = "Console tools"
+category = "system"
+description = "Editors, file and system utilities for a capable terminal."
+packages = ["neovim", "nano", "htop", "btop", "ripgrep", "fd", "fzf", "bat", "tree", "rsync", "unzip", "zip", "7zip", "wget", "curl", "git", "tmux", "lsof", "strace", "bash-completion"]
+
+[[group]]
+id = "storage-tools"
+name = "Storage tools"
+category = "system"
+description = "Filesystem utilities for Btrfs, ext4, XFS, FAT, NTFS and exFAT, plus SMART monitoring."
+packages = ["btrfs-progs", "e2fsprogs", "xfsprogs", "dosfstools", "ntfs-3g", "exfatprogs", "smartmontools", "gptfdisk", "parted", "cryptsetup", "lvm2"]
+
+[[group]]
+id = "snapshots"
+name = "Snapshots"
+category = "system"
+description = "Btrfs snapshots before upgrades with bootable recovery entries."
+packages = ["snapper", "snap-pac"]
+
+[[group]]
+id = "zram"
+name = "Compressed RAM swap"
+category = "system"
+description = "zram swap device sized to half of memory."
+packages = ["zram-generator"]
+
+[[group]]
+id = "security"
+name = "Security"
+category = "system"
+description = "Firewall, AppArmor and auditing tools."
+packages = ["nftables", "ufw", "apparmor", "audit", "lynis"]
+
+[[group]]
+id = "aur-helper"
+name = "AUR helper"
+category = "system"
+description = "paru for building and updating AUR packages. AUR packages are user-maintained and unreviewed by Arch or Rot."
+packages = ["base-devel", "git"]
+aur = ["paru"]
+
+[[group]]
+id = "flatpak"
+name = "Flatpak"
+category = "system"
+description = "Flatpak with the Flathub remote, sandboxed applications from outside Arch."
+packages = ["flatpak"]
+
+[[group]]
+id = "appimage"
+name = "AppImage support"
+category = "system"
+description = "FUSE 2 runtime so AppImages run directly."
+packages = ["fuse2"]
+
+# ── Desktop foundation ──────────────────────────────────────────────────────
+
+[[group]]
+id = "audio"
+name = "Audio"
+category = "desktop"
+description = "PipeWire with WirePlumber, PulseAudio and JACK compatibility."
+packages = ["pipewire", "wireplumber", "pipewire-pulse", "pipewire-alsa", "pipewire-jack", "alsa-utils"]
+
+[[group]]
+id = "bluetooth"
+name = "Bluetooth"
+category = "desktop"
+description = "BlueZ Bluetooth stack."
+packages = ["bluez", "bluez-utils"]
+
+[[group]]
+id = "desktop-base"
+name = "Desktop services"
+category = "desktop"
+description = "Polkit, portals, XWayland, removable media, power management and the Rot default fonts."
+packages = ["polkit", "xdg-desktop-portal", "xdg-desktop-portal-gtk", "xdg-desktop-portal-wlr", "xdg-user-dirs", "xdg-utils", "xorg-xwayland", "udisks2", "upower", "power-profiles-daemon", "inter-font", "ttf-ibm-plex", "terminus-font", "noto-fonts", "noto-fonts-emoji", "wl-clipboard", "greetd"]
+
+[[group]]
+id = "firefox"
+name = "Firefox"
+category = "applications"
+description = "Rot's default web browser."
+packages = ["firefox"]
+
+[[group]]
+id = "foot"
+name = "Foot"
+category = "applications"
+description = "Rot's default terminal: a fast, lightweight Wayland terminal."
+packages = ["foot", "foot-terminfo"]
+
+# ── Applications ────────────────────────────────────────────────────────────
+
+[[group]]
+id = "browsers"
+name = "Other browsers"
+category = "applications"
+description = "Alternative browsers from the Arch repositories. Chrome, Brave and Ungoogled Chromium are AUR packages."
+packages = ["chromium", "torbrowser-launcher", "firefox-developer-edition", "epiphany"]
+aur = ["google-chrome", "brave-bin", "ungoogled-chromium-bin", "librewolf-bin", "firefox-nightly-bin"]
+
+[[group]]
+id = "office"
+name = "Office"
+category = "applications"
+description = "LibreOffice, a dictionary and PDF tools."
+packages = ["libreoffice-fresh", "hunspell", "hunspell-en_us", "qpdf", "poppler"]
+
+[[group]]
+id = "education"
+name = "Education"
+category = "applications"
+description = "Mathematics, geography, astronomy and learning tools."
+packages = ["geogebra", "stellarium", "marble", "anki", "kalzium"]
+
+[[group]]
+id = "communication"
+name = "Communication"
+category = "leisure"
+description = "Email, chat and video calls."
+packages = ["thunderbird", "signal-desktop", "telegram-desktop", "element-desktop", "halloy"]
+aur = ["discord", "zoom", "slack-desktop"]
+
+# ── Development ─────────────────────────────────────────────────────────────
+
+[[group]]
+id = "devel-base"
+name = "Build essentials"
+category = "development"
+description = "Compilers, build systems and debuggers."
+packages = ["base-devel", "git", "gdb", "lldb", "cmake", "meson", "ninja", "clang", "valgrind", "perf"]
+
+[[group]]
+id = "devel-rust"
+name = "Rust"
+category = "development"
+description = "rustup toolchain manager and rust-analyzer."
+packages = ["rustup", "rust-analyzer"]
+
+[[group]]
+id = "devel-python"
+name = "Python"
+category = "development"
+description = "Python with pip, virtual environments and common tooling."
+packages = ["python", "python-pip", "python-pipx", "uv", "ruff", "pyright"]
+
+[[group]]
+id = "devel-web"
+name = "Web and JavaScript"
+category = "development"
+description = "Node.js, npm, Deno and TypeScript tooling."
+packages = ["nodejs", "npm", "pnpm", "deno", "typescript", "typescript-language-server"]
+
+[[group]]
+id = "devel-go"
+name = "Go"
+category = "development"
+description = "Go toolchain and language server."
+packages = ["go", "gopls"]
+
+[[group]]
+id = "devel-jvm"
+name = "Java"
+category = "development"
+description = "OpenJDK, Maven and Gradle."
+packages = ["jdk-openjdk", "maven", "gradle"]
+
+[[group]]
+id = "devel-ide"
+name = "IDEs and editors"
+category = "development"
+description = "Larger editors and IDEs. VS Code builds from Microsoft are AUR packages."
+packages = ["code", "kate", "geany", "emacs-wayland", "helix", "zed"]
+aur = ["visual-studio-code-bin"]
+
+[[group]]
+id = "scientific"
+name = "Scientific computing"
+category = "development"
+description = "Python scientific stack, Jupyter, R, Julia, Octave and LaTeX."
+packages = ["python-numpy", "python-scipy", "python-matplotlib", "python-pandas", "jupyterlab", "r", "julia", "octave", "texlive-basic", "texlive-latexextra", "texlive-fontsrecommended", "gnuplot"]
+
+[[group]]
+id = "containers"
+name = "Containers"
+category = "development"
+description = "Podman (rootless), Docker and Distrobox."
+packages = ["podman", "podman-compose", "buildah", "docker", "docker-compose", "distrobox"]
+
+[[group]]
+id = "virtualization"
+name = "Virtualization"
+category = "development"
+description = "QEMU/KVM with libvirt and virt-manager."
+packages = ["qemu-desktop", "libvirt", "virt-manager", "dnsmasq", "edk2-ovmf", "swtpm"]
+
+[[group]]
+id = "networking-tools"
+name = "Network tools"
+category = "development"
+description = "Diagnostics, capture and VPN clients."
+packages = ["wireshark-qt", "nmap", "tcpdump", "mtr", "bind", "iperf3", "wireguard-tools", "openvpn", "networkmanager-openvpn"]
+
+# ── Creative and media ──────────────────────────────────────────────────────
+
+[[group]]
+id = "multimedia"
+name = "Media playback"
+category = "creative"
+description = "mpv, codecs and hardware video decoding."
+packages = ["mpv", "ffmpeg", "gst-plugins-good", "gst-plugins-bad", "gst-plugins-ugly", "gst-libav", "yt-dlp"]
+
+[[group]]
+id = "design"
+name = "Graphics and design"
+category = "creative"
+description = "Raster, vector and photo editing."
+packages = ["gimp", "inkscape", "krita", "darktable", "scribus"]
+
+[[group]]
+id = "creative-production"
+name = "Audio and video production"
+category = "creative"
+description = "Video editing, 3D, recording and audio production."
+packages = ["blender", "kdenlive", "obs-studio", "audacity", "ardour", "carla"]
+
+# ── Games ───────────────────────────────────────────────────────────────────
+
+[[group]]
+id = "gaming"
+name = "Gaming"
+category = "leisure"
+description = "Steam, Proton, Lutris, GameMode and MangoHud. Steam needs the multilib repository."
+platforms = ["pc"]
+requires_multilib = true
+packages = ["steam", "lutris", "gamemode", "lib32-gamemode", "mangohud", "lib32-mangohud", "gamescope", "wine", "winetricks", "lib32-pipewire"]
+
+[[group]]
+id = "game-controllers"
+name = "Game controllers"
+category = "leisure"
+description = "Controller support and remapping."
+packages = ["antimicrox"]
+aur = ["game-devices-udev"]
+
+# ── Hardware and platforms ──────────────────────────────────────────────────
+
+[[group]]
+id = "graphics-mesa"
+name = "Open graphics drivers"
+category = "hardware"
+description = "Mesa OpenGL and Vulkan drivers for AMD, Intel and others."
+packages = ["mesa", "vulkan-radeon", "vulkan-intel", "vulkan-mesa-layers", "libva-utils"]
+
+[[group]]
+id = "graphics-mesa-32"
+name = "32-bit graphics drivers"
+category = "hardware"
+description = "32-bit Mesa and Vulkan for Steam and Wine."
+platforms = ["pc"]
+requires_multilib = true
+packages = ["lib32-mesa", "lib32-vulkan-radeon", "lib32-vulkan-intel"]
+
+[[group]]
+id = "nvidia-open"
+name = "NVIDIA (open kernel modules)"
+category = "hardware"
+description = "NVIDIA driver with open kernel modules, for Turing (GTX 16xx / RTX 20xx) and newer."
+platforms = ["pc"]
+packages = ["nvidia-open-dkms", "nvidia-utils", "nvidia-settings", "libva-nvidia-driver"]
+
+[[group]]
+id = "nvidia-open-32"
+name = "NVIDIA 32-bit libraries"
+category = "hardware"
+description = "32-bit NVIDIA userspace for Steam and Wine."
+platforms = ["pc"]
+requires_multilib = true
+packages = ["lib32-nvidia-utils"]
+
+[[group]]
+id = "printing"
+name = "Printing and scanning"
+category = "hardware"
+description = "CUPS with common drivers, network printer discovery and SANE scanning."
+packages = ["cups", "cups-pdf", "gutenprint", "foomatic-db-engine", "foomatic-db", "system-config-printer", "avahi", "nss-mdns", "sane", "sane-airscan", "simple-scan"]
+
+[[group]]
+id = "laptop"
+name = "Laptop power"
+category = "hardware"
+description = "Thermal management and battery tools."
+packages = ["thermald", "acpi", "brightnessctl"]
+
+[[group]]
+id = "accessibility"
+name = "Accessibility"
+category = "hardware"
+description = "Orca screen reader, speech synthesis and the accessibility bus."
+packages = ["orca", "espeak-ng", "at-spi2-core"]
+
+[[group]]
+id = "firmware-updates"
+name = "Firmware updates"
+category = "hardware"
+description = "fwupd for UEFI and device firmware updates from LVFS."
+packages = ["fwupd"]
+
+[[group]]
+id = "virt-guest"
+name = "Virtual machine guest"
+category = "hardware"
+description = "Guest agents for QEMU/KVM and SPICE."
+packages = ["qemu-guest-agent", "spice-vdagent"]
+
+[[group]]
+id = "asahi"
+name = "Apple Silicon support"
+category = "hardware"
+description = "Asahi Linux kernel, firmware handling, audio DSP and speaker protection, from the Asahi ALARM repository."
+platforms = ["apple-silicon"]
+external = ["linux-asahi", "asahi-fwextract", "asahi-scripts", "asahi-audio", "speakersafetyd", "m1n1", "uboot-asahi", "mesa-asahi"]
+
+[[group]]
+id = "arm64-generic"
+name = "ARM64 boards"
+category = "hardware"
+description = "Arch Linux ARM generic kernel and firmware."
+platforms = ["arm64"]
+external = ["linux-aarch64", "firmware-raspberrypi", "uboot-tools"]
+
+# ── Fonts ───────────────────────────────────────────────────────────────────
+
+[[group]]
+id = "fonts-international"
+name = "International fonts"
+category = "fonts"
+description = "CJK, Arabic, Indic and other scripts."
+packages = ["noto-fonts-cjk", "noto-fonts-extra", "ttf-indic-otf"]
+
+[[group]]
+id = "fonts-programming"
+name = "Programming fonts"
+category = "fonts"
+description = "Monospace families for code and terminals."
+packages = ["ttf-jetbrains-mono", "ttf-fira-code", "ttf-cascadia-code", "ttf-hack", "ttf-sourcecodepro-nerd", "adobe-source-code-pro-fonts"]
+
+[[group]]
+id = "fonts-document"
+name = "Document fonts"
+category = "fonts"
+description = "Metric-compatible and classic text families for documents and the web."
+packages = ["ttf-liberation", "ttf-dejavu", "ttf-croscore", "adobe-source-serif-fonts", "adobe-source-sans-fonts", "tex-gyre-fonts", "ttf-linux-libertine"]
+
+# ── Desktops ────────────────────────────────────────────────────────────────
+#
+# Independently installable sessions. Rot's own desktop is added here once
+# rot-wm and rot-shell are packaged; until then the Standard profile uses
+# the Sway session with Rot theming (see docs/ARCHITECTURE.md, Status).
+
+[[desktop]]
+id = "sway"
+name = "Sway"
+display = "wayland"
+session = "sway"
+login = "greetd"
+packages = ["sway", "swaybg", "swayidle", "swaylock", "fuzzel", "mako", "grim", "slurp", "xdg-desktop-portal-wlr", "i3status-rust"]
+
+[[desktop]]
+id = "niri"
+name = "Niri"
+display = "wayland"
+session = "niri"
+login = "greetd"
+packages = ["niri", "fuzzel", "mako", "swaylock", "swayidle", "xdg-desktop-portal-gnome", "xwayland-satellite"]
+
+[[desktop]]
+id = "hyprland"
+name = "Hyprland"
+display = "wayland"
+session = "hyprland"
+login = "greetd"
+packages = ["hyprland", "hyprlock", "hypridle", "hyprpaper", "xdg-desktop-portal-hyprland", "fuzzel", "mako", "waybar"]
+
+[[desktop]]
+id = "i3"
+name = "i3"
+display = "x11"
+session = "i3"
+login = "lightdm"
+packages = ["i3-wm", "i3lock", "i3status-rust", "dmenu", "rofi", "dunst", "xorg-server", "xorg-xinit", "xss-lock", "picom", "lightdm", "lightdm-gtk-greeter"]
+
+[[desktop]]
+id = "awesome"
+name = "AwesomeWM"
+display = "x11"
+session = "awesome"
+login = "lightdm"
+packages = ["awesome", "rofi", "xorg-server", "picom", "lightdm", "lightdm-gtk-greeter"]
+
+[[desktop]]
+id = "xmonad"
+name = "Xmonad"
+display = "x11"
+session = "xmonad"
+login = "lightdm"
+packages = ["xmonad", "xmonad-contrib", "xmobar", "dmenu", "xorg-server", "lightdm", "lightdm-gtk-greeter"]
+
+[[desktop]]
+id = "openbox"
+name = "Openbox"
+display = "x11"
+session = "openbox"
+login = "lightdm"
+packages = ["openbox", "obconf-qt", "tint2", "rofi", "dunst", "xorg-server", "picom", "lightdm", "lightdm-gtk-greeter"]
+
+[[desktop]]
+id = "bspwm"
+name = "bspwm"
+display = "x11"
+session = "bspwm"
+login = "lightdm"
+packages = ["bspwm", "sxhkd", "polybar", "rofi", "dunst", "xorg-server", "picom", "lightdm", "lightdm-gtk-greeter"]
+
+[[desktop]]
+id = "dwm"
+name = "dwm"
+display = "x11"
+session = "dwm"
+login = "lightdm"
+packages = ["xorg-server", "dmenu", "lightdm", "lightdm-gtk-greeter"]
+aur = ["dwm"]
+
+[[desktop]]
+id = "plasma"
+name = "KDE Plasma"
+display = "wayland"
+session = "plasma"
+login = "sddm"
+packages = ["plasma-meta", "konsole", "dolphin", "ark", "sddm"]
+
+[[desktop]]
+id = "gnome"
+name = "GNOME"
+display = "wayland"
+session = "gnome"
+login = "gdm"
+packages = ["gnome", "gdm"]
+
+[[desktop]]
+id = "xfce"
+name = "Xfce"
+display = "x11"
+session = "xfce"
+login = "lightdm"
+packages = ["xfce4", "xfce4-goodies", "lightdm", "lightdm-gtk-greeter"]
+
+[[desktop]]
+id = "mate"
+name = "MATE"
+display = "x11"
+session = "mate"
+login = "lightdm"
+packages = ["mate", "mate-extra", "lightdm", "lightdm-gtk-greeter"]
+
+[[desktop]]
+id = "lxqt"
+name = "LXQt"
+display = "wayland"
+session = "lxqt-wayland"
+login = "sddm"
+packages = ["lxqt", "lxqt-wayland-session", "labwc", "breeze-icons", "sddm"]
+
+# ── Profiles ────────────────────────────────────────────────────────────────
+
+[[profile]]
+id = "bare"
+name = "Bare"
+description = "Arch base system and the rot command. Nothing else."
+groups = ["base", "rot-cli", "network"]
+
+[[profile]]
+id = "console"
+name = "Console"
+description = "A capable console system without a graphical session."
+groups = ["base", "rot-cli", "network", "microcode", "console-tools", "storage-tools", "zram", "firmware-updates"]
+
+[[profile]]
+id = "minimal"
+name = "Rot Minimal"
+description = "A lean graphical desktop with Foot and Firefox."
+desktop = "sway"
+groups = ["base", "rot-cli", "network", "microcode", "storage-tools", "zram", "audio", "bluetooth", "desktop-base", "graphics-mesa", "foot", "firefox"]
+
+[[profile]]
+id = "standard"
+name = "Rot Standard"
+description = "The complete desktop: applications, media, printing and snapshots."
+desktop = "sway"
+groups = ["base", "rot-cli", "network", "microcode", "console-tools", "storage-tools", "snapshots", "zram", "audio", "bluetooth", "desktop-base", "graphics-mesa", "foot", "firefox", "multimedia", "printing", "firmware-updates", "aur-helper", "fonts-international", "accessibility"]
+
+[[profile]]
+id = "workstation"
+name = "Workstation"
+description = "Standard plus development, containers, virtualization and office."
+desktop = "sway"
+groups = ["base", "rot-cli", "network", "microcode", "console-tools", "storage-tools", "snapshots", "zram", "audio", "bluetooth", "desktop-base", "graphics-mesa", "foot", "firefox", "multimedia", "printing", "firmware-updates", "aur-helper", "fonts-international", "fonts-programming", "accessibility", "devel-base", "devel-rust", "devel-python", "containers", "virtualization", "office", "networking-tools"]
+
+[[profile]]
+id = "gaming"
+name = "Gaming"
+description = "Standard plus Steam, Proton, Lutris and 32-bit graphics."
+desktop = "sway"
+groups = ["base", "rot-cli", "network", "microcode", "console-tools", "storage-tools", "snapshots", "zram", "audio", "bluetooth", "desktop-base", "graphics-mesa", "graphics-mesa-32", "foot", "firefox", "multimedia", "firmware-updates", "aur-helper", "gaming", "game-controllers", "communication"]
+
+[[profile]]
+id = "custom"
+name = "Custom"
+description = "Start from the base system and choose every group yourself."
+groups = ["base", "rot-cli"]
