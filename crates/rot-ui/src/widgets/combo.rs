@@ -1,3 +1,4 @@
+use crate::widget::{Constraint, MeasureCx, Measured};
 use std::time::{Duration, Instant};
 
 use rot_text::TextLayout;
@@ -219,7 +220,7 @@ impl ComboBox {
 }
 
 impl Widget for ComboBox {
-    fn measure(&mut self, cx: &mut Cx<'_>, _max_w: Option<f32>) -> (f32, f32) {
+    fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
         let look = cx.look(&cx.theme.button);
         let st = cx.theme.text_style(&look);
         let widest = self
@@ -228,7 +229,8 @@ impl Widget for ComboBox {
             .map(|i| cx.text.layout(i, st, None, cx.scale).width().ceil())
             .fold(0.0, f32::max);
         let h = cx.theme.metrics.control_h;
-        ((widest + 2.0 * look.pad_x + h).max(h * 4.0), h)
+        let b = super::control_baseline(cx, &look, h);
+        Measured::from(((widest + 2.0 * look.pad_x + h).max(h * 4.0), h)).with_baseline(b)
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {

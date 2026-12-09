@@ -1,3 +1,4 @@
+use crate::widget::{Constraint, MeasureCx, Measured};
 use rot_text::TextLayout;
 
 use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Input, Key, PaintCx, Role, Widget};
@@ -45,12 +46,16 @@ impl Button {
 }
 
 impl Widget for Button {
-    fn measure(&mut self, cx: &mut Cx<'_>, _max_w: Option<f32>) -> (f32, f32) {
+    fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
         let look = cx.look(&cx.theme.button);
         self.text(cx.text, cx.theme, &look, cx.scale);
         let tw = self.cache.as_ref().map_or(0.0, |l| l.width().ceil());
         let h = cx.theme.metrics.control_h;
-        ((tw + 2.0 * look.pad_x).max(h * 2.0), h)
+        let m = Measured::from(((tw + 2.0 * look.pad_x).max(h * 2.0), h));
+        match self.cache.as_ref() {
+            Some(l) => m.with_baseline(super::centred_baseline(h, l, cx.scale)),
+            None => m,
+        }
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {

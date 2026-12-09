@@ -2,7 +2,7 @@
 //!
 //! Layers, each usable on its own:
 //!
-//! - [`geom`], [`layout`]: logical edges, pixel snapping, flex and grid —
+//! - [`geom`], [`layout`]: logical edges, pixel snapping, flex and grid on taffy —
 //!   pure functions;
 //! - [`TextEdit`]: the editing model shared by text widgets;
 //! - [`theme`]: `rot_theme::Tokens` → per-family [`Look`]s and density
@@ -72,7 +72,7 @@ pub use edit::{EditKind, History, Step, TextEdit, wipe};
 pub use env::Env;
 pub use geom::{Bounds, PxRect};
 pub use image::{Image, ImageStore, icon, set_icon_resolver};
-pub use layout::{Align, Arrange, Direction, Justify, Layout, Size, Space};
+pub use layout::{Align, Arrange, Direction, Justify, Layout, MAX_TRACKS, Size, Space, Track};
 pub use paint::{Painter, read_pixel};
 pub use popup::{
     Adjust, IRect, KeyAction, Placement, PopupContent, PopupResult, PopupSpec, Positioner, Side,
@@ -102,9 +102,10 @@ pub use wayland::{
     WindowSpec, Wire, check_display, run, run_multi,
 };
 pub use widget::{
-    Access, BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT, CellAccess, Container, CursorShape, Cx,
-    EditCmd, Event, HeaderAccess, Id, ImeState, Input, Key, KeyPress, Mods, PaintCx, Point,
-    Request, Role, RowAccess, SurfaceRequest, TableAccess, Widget, WidgetId,
+    Access, Avail, BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT, CellAccess, Change, Chrome,
+    Constraint, Container, CursorShape, Cx, EditCmd, Event, HeaderAccess, Id, ImeState, Input, Key,
+    KeyPress, MeasureCx, Measured, Mods, PaintCx, Point, Request, Role, RowAccess, SurfaceRequest,
+    TableAccess, Widget, WidgetId,
 };
 pub use widgets::{
     Breadcrumbs, Button, Cell, Checkbox, Column, ComboBox, ContextMenu, Expand, Icon, IconGrid,
@@ -140,6 +141,8 @@ mod date_color_tests;
 mod env_tests;
 #[cfg(test)]
 mod gap_tests;
+#[cfg(test)]
+mod layout_tests;
 #[cfg(test)]
 mod table_ui_tests;
 #[cfg(test)]

@@ -1,6 +1,7 @@
 use crate::geom::{PxRect, px};
 use crate::scrollbar::{self, Part, Thumb};
 use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Input, PaintCx, Role, Widget};
+use crate::widget::{Constraint, MeasureCx, Measured};
 
 /// Standalone scrollbar for custom views: set the content and viewport
 /// length (any unit) and read [`ScrollBar::offset`]; the user drags the
@@ -59,9 +60,13 @@ impl ScrollBar {
 }
 
 impl Widget for ScrollBar {
-    fn measure(&mut self, cx: &mut Cx<'_>, _max_w: Option<f32>) -> (f32, f32) {
+    fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
         let t = cx.theme.metrics.scrollbar;
-        if self.vertical { (t, 0.0) } else { (0.0, t) }
+        if self.vertical {
+            Measured::from((t, 0.0))
+        } else {
+            Measured::from((0.0, t))
+        }
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {

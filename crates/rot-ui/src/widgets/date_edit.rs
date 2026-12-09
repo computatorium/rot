@@ -2,6 +2,7 @@
 //! plus a pop-up month) and [`TimeEdit`] (hour, minute, second and AM/PM
 //! segments).
 
+use crate::widget::{Constraint, MeasureCx, Measured};
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
@@ -159,14 +160,14 @@ impl DateEdit {
 }
 
 impl Widget for DateEdit {
-    fn measure(&mut self, cx: &mut Cx<'_>, _max_w: Option<f32>) -> (f32, f32) {
+    fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
         let look = cx.look(&cx.theme.input);
         let st = cx.theme.text_style(&look);
         // The widest short date of a year: 28 December of a late year.
         let sample = Self::text_of(CivilDate::new(2088, 12, 28).unwrap_or(self.value));
         let w = cx.text.layout(&sample, st, None, cx.scale).width().ceil();
         let h = cx.theme.metrics.control_h;
-        (w + 2.0 * look.pad_x + h + h * 0.5, h)
+        Measured::from((w + 2.0 * look.pad_x + h + h * 0.5, h))
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {
@@ -596,7 +597,7 @@ impl TimeEdit {
 }
 
 impl Widget for TimeEdit {
-    fn measure(&mut self, cx: &mut Cx<'_>, _max_w: Option<f32>) -> (f32, f32) {
+    fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
         let look = cx.look(&cx.theme.input);
         let st = cx.theme.text_style(&look);
         let widest = TimeModel {
@@ -608,7 +609,7 @@ impl Widget for TimeEdit {
         let (text, _) = widest.layout();
         let w = cx.text.layout(&text, st, None, cx.scale).width().ceil();
         let h = cx.theme.metrics.control_h;
-        (w + 2.0 * look.pad_x + h * 0.3, h)
+        Measured::from((w + 2.0 * look.pad_x + h * 0.3, h))
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {

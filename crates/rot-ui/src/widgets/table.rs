@@ -14,6 +14,7 @@
 //! `Ui::set_look` and [`Table::header_look`]; `Look::stripe` shades every
 //! second row when wanted).
 
+use crate::widget::{Constraint, MeasureCx, Measured};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Display;
 use std::ops::Range;
@@ -1533,13 +1534,13 @@ impl<M: TableModel> Table<M> {
 }
 
 impl<M: TableModel> Widget for Table<M> {
-    fn measure(&mut self, cx: &mut Cx<'_>, _max_w: Option<f32>) -> (f32, f32) {
+    fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
         let m = cx.theme.metrics;
         self.row_h = m.control_h;
-        (
+        Measured::from((
             self.content_w().min(640.0),
             m.control_h * (self.visible_rows as f32 + 1.0),
-        )
+        ))
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {

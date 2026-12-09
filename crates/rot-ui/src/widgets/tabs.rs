@@ -12,6 +12,7 @@
 //! Strip geometry ([`strip_layout`]) is pure and tested; the widget keeps
 //! behaviour (selection, close, scroll), the layout cache and drawing apart.
 
+use crate::widget::{Chrome, MeasureCx};
 use rot_text::TextLayout;
 
 use crate::geom::{Bounds, PxRect, px, snap};
@@ -373,16 +374,16 @@ impl Tabs {
 }
 
 impl Widget for Tabs {
-    fn measure(&mut self, cx: &mut Cx<'_>, _max_w: Option<f32>) -> (f32, f32) {
+    fn chrome(&mut self, cx: &mut MeasureCx<'_>) -> Chrome {
         self.e.ensure_text(cx.text, cx.theme, cx.scale);
-        let look = cx.look(&cx.theme.header);
         let h = cx.theme.metrics.control_h;
         self.strip_h = h;
-        (self.title_widths(cx.theme, &look).sum(), h)
-    }
-
-    fn inset(&self) -> [f32; 4] {
-        [0.0, self.strip_h, 0.0, 0.0]
+        // Titles that do not fit scroll under arrows, so they ask for no
+        // width: the strip's height is the inset.
+        Chrome {
+            inset: [0.0, h, 0.0, 0.0],
+            min: (0.0, 0.0),
+        }
     }
 
     fn stack_page(&self) -> Option<usize> {

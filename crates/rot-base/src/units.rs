@@ -186,7 +186,10 @@ mod tests {
         assert_eq!(a.union(&b), PxRect::new(0, 0, 20, 20));
         assert_eq!(a.intersect(&b), PxRect::new(5, 5, 10, 10));
         assert!(a.intersects(&b));
-        assert!(!a.intersects(&PxRect::new(10, 0, 12, 5)), "touching is not overlapping");
+        assert!(
+            !a.intersects(&PxRect::new(10, 0, 12, 5)),
+            "touching is not overlapping"
+        );
         assert_eq!(a.union(&PxRect::default()), a);
         assert_eq!(a.area(), 100);
     }

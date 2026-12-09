@@ -1,9 +1,10 @@
+use crate::widget::{Constraint, MeasureCx, Measured};
 use std::time::Duration;
 
 use rot_text::TextLayout;
 
 use crate::geom::{PxRect, px};
-use crate::widget::{Access, Cx, PaintCx, Role, Widget};
+use crate::widget::{Access, PaintCx, Role, Widget};
 
 use super::{TextCache, bar_with_text, clamp01, fill_px, trough};
 
@@ -151,14 +152,14 @@ pub(crate) fn paint_bar(
 }
 
 impl Widget for Progress {
-    fn measure(&mut self, cx: &mut Cx<'_>, _max_w: Option<f32>) -> (f32, f32) {
+    fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
         let m = cx.theme.metrics;
         let h = if self.label.is_empty() {
             (m.control_h * 0.6).round()
         } else {
             m.control_h
         };
-        (m.control_h * 6.0, h)
+        Measured::from((m.control_h * 6.0, h))
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {

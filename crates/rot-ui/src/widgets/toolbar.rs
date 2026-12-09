@@ -1,6 +1,7 @@
 use crate::geom::{Bounds, PxRect, snap};
 use crate::popup::{PopupResult, PopupSpec, WidgetPopup};
 use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Input, PaintCx, Role, Widget};
+use crate::widget::{Constraint, MeasureCx, Measured};
 
 use super::{Menu, MenuItem, MenuPanel, TextCache, text_origin};
 
@@ -349,14 +350,14 @@ impl Toolbar {
 }
 
 impl Widget for Toolbar {
-    fn measure(&mut self, cx: &mut Cx<'_>, _max_w: Option<f32>) -> (f32, f32) {
+    fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
         let look = cx.look(&cx.theme.toolbar);
         let h = cx.theme.metrics.control_h;
         let w = self
             .widths(cx.text, cx.theme, &look, cx.scale, h)
             .iter()
             .sum();
-        (w, h)
+        Measured::from((w, h))
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {

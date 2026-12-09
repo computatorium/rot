@@ -6,6 +6,7 @@
 //! the selection and the shown month, and paints from its [`crate::Look`].
 //! Names and the first day of the week come from `rot_core::locale`.
 
+use crate::widget::{Constraint, MeasureCx, Measured};
 use std::collections::{BTreeMap, HashMap};
 
 use rot_core::locale::{self, CivilDate, DateStyle, Weekday};
@@ -373,7 +374,7 @@ impl DateGrid {
 }
 
 impl Widget for DateGrid {
-    fn measure(&mut self, cx: &mut Cx<'_>, _max_w: Option<f32>) -> (f32, f32) {
+    fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
         let m = cx.theme.metrics;
         let g = self.geometry(Bounds::from_size(0.0, 0.0), &m);
         let (cw, ch) = if self.compact {
@@ -381,10 +382,10 @@ impl Widget for DateGrid {
         } else {
             (m.control_h * 3.0, m.control_h * 2.5)
         };
-        (
+        Measured::from((
             g.weeks_w + cw * 7.0,
             g.header_h + g.names_h + ch * WEEKS as f32,
-        )
+        ))
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {

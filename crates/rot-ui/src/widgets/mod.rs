@@ -121,6 +121,22 @@ pub(crate) fn text_origin(px: PxRect, pad_px: i32, l: &TextLayout, scale: f32) -
     ((px.x0 + pad_px) as f32, y)
 }
 
+/// Baseline (from the top, logical px) of a one-line text `l` centred
+/// vertically in a box `h` tall, rounded to a physical pixel the way
+/// painting places it: what a control reports for `Align::Baseline`.
+pub(crate) fn centred_baseline(h: f32, l: &TextLayout, scale: f32) -> f32 {
+    ((h - l.height()) / 2.0 * scale).round() / scale + l.first_baseline()
+}
+
+/// [`centred_baseline`] for the text of `look` in a control `h` tall, for
+/// controls that do not keep a layout of their own at measure time.
+pub(crate) fn control_baseline(cx: &mut crate::MeasureCx<'_>, look: &crate::Look, h: f32) -> f32 {
+    let l = cx
+        .text
+        .layout_cached("Ag", cx.theme.text_style(look), None, cx.scale);
+    centred_baseline(h, &l, cx.scale)
+}
+
 /// Bevel/border width and focus ring drawn the same way by every control.
 pub(crate) fn control_frame(
     cx: &mut crate::PaintCx<'_, '_>,

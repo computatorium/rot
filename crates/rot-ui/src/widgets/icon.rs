@@ -7,7 +7,8 @@
 use crate::geom::{PxRect, px};
 use crate::image::Image;
 use crate::theme::Tone;
-use crate::widget::{Access, Cx, PaintCx, Role, Widget};
+use crate::widget::{Access, PaintCx, Role, Widget};
+use crate::widget::{Constraint, MeasureCx, Measured};
 
 enum Source {
     Named(String),
@@ -119,8 +120,8 @@ pub(crate) fn paint_icon(
 }
 
 impl Widget for Icon {
-    fn measure(&mut self, _cx: &mut Cx<'_>, _max_w: Option<f32>) -> (f32, f32) {
-        (self.size, self.size)
+    fn measure(&mut self, _cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
+        Measured::from((self.size, self.size))
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {

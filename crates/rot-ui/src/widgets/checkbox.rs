@@ -1,3 +1,4 @@
+use crate::widget::{Constraint, MeasureCx, Measured};
 use rot_text::TextLayout;
 
 use crate::geom::PxRect;
@@ -51,12 +52,16 @@ pub(super) fn box_size(control_h: f32) -> f32 {
 }
 
 impl Widget for Checkbox {
-    fn measure(&mut self, cx: &mut Cx<'_>, _max_w: Option<f32>) -> (f32, f32) {
+    fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
         self.text(cx.text, cx.theme, cx.scale);
         let look = cx.look(&cx.theme.checkbox);
         let tw = self.cache.as_ref().map_or(0.0, |l| l.width().ceil());
         let m = &cx.theme.metrics;
-        (box_size(m.control_h) + look.pad_x + tw, m.control_h)
+        let b = match self.cache.as_ref() {
+            Some(l) => super::centred_baseline(m.control_h, l, cx.scale),
+            None => 0.0,
+        };
+        Measured::from((box_size(m.control_h) + look.pad_x + tw, m.control_h)).with_baseline(b)
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {

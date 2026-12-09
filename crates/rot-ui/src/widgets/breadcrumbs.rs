@@ -1,6 +1,7 @@
 use crate::geom::{Bounds, snap};
 use crate::popup::{PopupResult, PopupSpec, WidgetPopup};
 use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Input, PaintCx, Role, Widget};
+use crate::widget::{Constraint, MeasureCx, Measured};
 
 use super::toolbar::{flat_button, menu_label};
 use super::{Menu, MenuItem, MenuPanel, TextCache, text_origin};
@@ -144,11 +145,11 @@ impl Breadcrumbs {
 }
 
 impl Widget for Breadcrumbs {
-    fn measure(&mut self, cx: &mut Cx<'_>, _max_w: Option<f32>) -> (f32, f32) {
+    fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
         let look = cx.look(&cx.theme.toolbar);
         let (w, sep, _) = self.widths(cx.text, cx.theme, &look, cx.scale);
         let total = w.iter().sum::<f32>() + w.len().saturating_sub(1) as f32 * sep;
-        (total, cx.theme.metrics.control_h)
+        Measured::from((total, cx.theme.metrics.control_h))
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {

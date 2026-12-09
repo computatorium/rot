@@ -3,6 +3,7 @@
 //! surface), turn pointer input into [`Touch`]es for the app, and open the
 //! calendar popup themselves.
 
+use rot_ui::{Constraint, MeasureCx, Measured};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -236,10 +237,10 @@ impl NotesView {
 }
 
 impl Widget for NotesView {
-    fn measure(&mut self, cx: &mut Cx<'_>, _max_w: Option<f32>) -> (f32, f32) {
+    fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
         let mut m = self.shared.model.borrow_mut();
         let w = m.cfg.notifications.width as f32;
-        (w, m.layout_notes(cx.scale).1.ceil())
+        Measured::from((w, m.layout_notes(cx.scale).1.ceil()))
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {

@@ -16,6 +16,7 @@
 //! expression and selection-only. The app binds Ctrl+F (open),
 //! F3 and Shift+F3 itself.
 
+use crate::widget::{Constraint, MeasureCx, Measured};
 use std::ops::Range;
 
 use regex::{Regex, RegexBuilder};
@@ -617,13 +618,13 @@ fn glyph(cx: &mut PaintCx<'_, '_>, r: PxRect, p: Part, c: rot_theme::Rgba) {
 }
 
 impl Widget for FindBar {
-    fn measure(&mut self, cx: &mut Cx<'_>, _max_w: Option<f32>) -> (f32, f32) {
+    fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
         let m = cx.theme.metrics;
         let rows = if self.replace { 2.0 } else { 1.0 };
-        (
+        Measured::from((
             m.control_h * 14.0,
             rows * m.control_h + (rows - 1.0) * m.xs + 2.0 * m.xs,
-        )
+        ))
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {

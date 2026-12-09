@@ -23,6 +23,7 @@
 //! the decision on what the primary button does) are functions below and
 //! tested without a window.
 
+use crate::widget::{Constraint, MeasureCx, Measured};
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 
@@ -668,8 +669,8 @@ const CMD_COMPLETE: &str = "file_dialog.complete";
 struct PathField(TextInput);
 
 impl Widget for PathField {
-    fn measure(&mut self, cx: &mut Cx<'_>, max_w: Option<f32>) -> (f32, f32) {
-        self.0.measure(cx, max_w)
+    fn measure(&mut self, cx: &mut MeasureCx<'_>, c: Constraint) -> Measured {
+        self.0.measure(cx, c)
     }
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {
         self.0.paint(cx);

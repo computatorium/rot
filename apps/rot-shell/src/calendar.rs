@@ -4,9 +4,10 @@
 use rot_ui::geom::{Bounds, snap};
 use rot_ui::theme::Theme;
 use rot_ui::{
-    Align, Button, Container, Cx, Edge, Event, Id, KeyAction, KeyPress, Label, Layout,
-    LookOverride, PaintCx, PopupContent, PopupResult, Space, Ui, Widget,
+    Align, Button, Container, Edge, Event, Id, KeyAction, KeyPress, Label, Layout, LookOverride,
+    PaintCx, PopupContent, PopupResult, Space, Ui, Widget,
 };
+use rot_ui::{Constraint, MeasureCx, Measured};
 
 use crate::config::WeekStart;
 
@@ -154,10 +155,10 @@ impl Grid {
 }
 
 impl Widget for Grid {
-    fn measure(&mut self, cx: &mut Cx<'_>, _max_w: Option<f32>) -> (f32, f32) {
+    fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
         let (cw, ch) = self.cell(cx.text, cx.theme, cx.scale);
         let rows = month_grid(self.year, self.month, self.start).len() as f32;
-        (7.0 * cw, (rows + 1.0) * ch)
+        Measured::from((7.0 * cw, (rows + 1.0) * ch))
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {

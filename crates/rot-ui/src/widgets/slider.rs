@@ -1,3 +1,4 @@
+use crate::widget::{Constraint, MeasureCx, Measured};
 use rot_text::TextLayout;
 
 use crate::geom::{PxRect, px, snap};
@@ -195,7 +196,7 @@ impl Slider {
 }
 
 impl Widget for Slider {
-    fn measure(&mut self, cx: &mut Cx<'_>, _max_w: Option<f32>) -> (f32, f32) {
+    fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
         let m = cx.theme.metrics;
         let st = cx.theme.text_style(&cx.theme.label);
         self.label_w = if self.show_value {
@@ -216,7 +217,7 @@ impl Widget for Slider {
         } else {
             0.0
         };
-        (m.control_h * 6.0 + extra, m.control_h)
+        Measured::from((m.control_h * 6.0 + extra, m.control_h))
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {

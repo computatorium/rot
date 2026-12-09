@@ -25,6 +25,7 @@ mod paint;
 mod tests;
 mod view;
 
+use crate::widget::{Constraint, MeasureCx, Measured};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -509,9 +510,9 @@ impl TextArea {
 }
 
 impl Widget for TextArea {
-    fn measure(&mut self, cx: &mut Cx<'_>, _max_w: Option<f32>) -> (f32, f32) {
+    fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
         let look = cx.look(&cx.theme.editor);
-        self.measure_size(cx.text, cx.theme, &look, cx.scale)
+        Measured::from(self.measure_size(cx.text, cx.theme, &look, cx.scale))
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {

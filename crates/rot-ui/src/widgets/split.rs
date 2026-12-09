@@ -19,8 +19,10 @@
 //! ```
 
 use crate::geom::{Bounds, PxRect, snap};
-use crate::layout::Direction;
-use crate::widget::{Access, BUTTON_LEFT, CursorShape, Cx, Event, Input, PaintCx, Role, Widget};
+use crate::layout::{Align, Arrange, Direction, Layout, Size, Space};
+use crate::widget::{
+    Access, BUTTON_LEFT, Chrome, CursorShape, Cx, Event, Input, MeasureCx, PaintCx, Role, Widget,
+};
 
 /// The three boxes of a split inside `b`: first pane, divider, second pane.
 /// `position` (the first pane's length) is clamped so neither pane drops
@@ -175,37 +177,51 @@ impl SplitPane {
 }
 
 impl Widget for SplitPane {
-    fn measure(&mut self, cx: &mut Cx<'_>, _max_w: Option<f32>) -> (f32, f32) {
+    fn chrome(&mut self, cx: &mut MeasureCx<'_>) -> Chrome {
         self.grab = cx.theme.metrics.sm;
-        (0.0, 0.0)
-    }
-
-    fn content_size(&self, sizes: &[(f32, f32)]) -> Option<(f32, f32)> {
-        let second = sizes.last().copied().unwrap_or((0.0, 0.0));
-        if self.collapsed || sizes.len() < 2 {
-            return Some(second);
+        let along = if self.collapsed {
+            self.min.1
+        } else {
+            self.min.0 + self.grab + self.min.1
+        };
+        Chrome {
+            inset: [0.0; 4],
+            min: match self.dir {
+                Direction::Row => (along, 0.0),
+                Direction::Column => (0.0, along),
+            },
         }
-        let first = sizes[0];
-        Some(match self.dir {
-            Direction::Row => (
-                self.position.max(self.min.0) + self.grab + second.0.max(self.min.1),
-                first.1.max(second.1),
-            ),
-            Direction::Column => (
-                first.0.max(second.0),
-                self.position.max(self.min.0) + self.grab + second.1.max(self.min.1),
-            ),
-        })
     }
 
-    fn place(&self, inner: Bounds, count: usize, _scale: f32, rtl: bool) -> Option<Vec<Bounds>> {
-        match count {
-            1 => Some(vec![inner]),
-            2 => {
-                let (a, _, b) = self.rects(inner, rtl);
-                Some(vec![a, b])
+    /// Two panes in a line with the divider's grab zone as the gap.
+    fn arrange(&self, own: &mut Layout) {
+        own.arrange = Arrange::Flex;
+        own.direction = self.dir;
+        own.align = Align::Stretch;
+        own.wrap = false;
+        own.gap = Space::Px(if self.collapsed { 0.0 } else { self.grab });
+    }
+
+    /// The first pane is `position` long and gives way down to its minimum;
+    /// the second starts at nothing, takes what is left and keeps its
+    /// minimum: the same clamp as [`clamp_position`], done by flexbox.
+    fn child_layout(&self, index: usize, child: &mut Layout) {
+        let (len, min) = match index {
+            0 => (Size::Px(self.position), self.min.0),
+            1 => (Size::Px(0.0), self.min.1),
+            _ => return,
+        };
+        child.grow = if index == 0 { 0.0 } else { 1.0 };
+        child.shrink = 1.0;
+        match self.dir {
+            Direction::Row => {
+                child.width = len;
+                child.min_w = min;
             }
-            _ => None,
+            Direction::Column => {
+                child.height = len;
+                child.min_h = min;
+            }
         }
     }
 

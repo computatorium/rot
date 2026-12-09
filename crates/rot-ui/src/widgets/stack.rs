@@ -17,6 +17,7 @@
 //! Ctrl+PageUp / Ctrl+PageDown (Ctrl+Tab / Ctrl+Shift+Tab) from anywhere
 //! inside; [`Event::SelectionChanged`] tells the app.
 
+use crate::widget::{Chrome, MeasureCx};
 use rot_text::TextLayout;
 
 use crate::geom::{Bounds, PxRect, px, snap};
@@ -272,7 +273,7 @@ impl SidebarStack {
 }
 
 impl Widget for SidebarStack {
-    fn measure(&mut self, cx: &mut Cx<'_>, _max_w: Option<f32>) -> (f32, f32) {
+    fn chrome(&mut self, cx: &mut MeasureCx<'_>) -> Chrome {
         self.e.ensure_text(cx.text, cx.theme, cx.scale);
         let look = cx.look(&cx.theme.list);
         let m = cx.theme.metrics;
@@ -298,11 +299,10 @@ impl Widget for SidebarStack {
             })
             .collect();
         self.side_w = w;
-        (w, y)
-    }
-
-    fn inset(&self) -> [f32; 4] {
-        [self.side_w, 0.0, 0.0, 0.0]
+        Chrome {
+            inset: [w, 0.0, 0.0, 0.0],
+            min: (0.0, y),
+        }
     }
 
     fn stack_page(&self) -> Option<usize> {
