@@ -259,6 +259,9 @@ pub trait PopupContent {
     fn key(&mut self, _ui: &mut Ui, _k: &KeyPress) -> KeyAction {
         KeyAction::Pass
     }
+    /// The compositor placed (or re-placed) the popup at `rect`, relative
+    /// to the parent surface; `ui` already has the new size.
+    fn placed(&mut self, _ui: &mut Ui, _rect: IRect) {}
 }
 
 /// What a popup's content did with a key.

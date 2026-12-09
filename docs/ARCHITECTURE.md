@@ -429,7 +429,13 @@ from a surface opens a child of that surface, results return to the owning
 widget as `Input::Popup`), and dialogs (`xdg_toplevel` with parent, the
 `xdg-dialog-v1` modal hint where offered; the parent gets no input while a
 modal dialog is open). A popup's content is a small app of its own
-(`PopupContent`). Each `Ui` has a shortcut registry (`Ui::bind_shortcut`;
+(`PopupContent`). Popups follow their parent: positioners are reactive
+(xdg_wm_base v3+), and when the owner widget moves, the parent resizes or
+the content's preferred size changes, the loop sends `xdg_popup.reposition`
+with the new anchor and size (anchor/size maths pure in
+`wayland/popups.rs`, unit-tested); the configure's final rectangle is kept
+and handed to `PopupContent::placed` with the popup's `Ui` resized (before
+v3 only the size follows). Each `Ui` has a shortcut registry (`Ui::bind_shortcut`;
 global chords run before the focused widget, focused ones after; conflicts are
 refused with an error to report); chords and menu items both emit
 `Event::Command`. `App::start` hands the app a `Waker` (Clone + Send, a calloop channel):
@@ -447,7 +453,10 @@ and output bookkeeping is pure (`surfaces.rs`, unit-tested). `watch` follows `ro
 inotify on the loop: a valid change calls `Ui::set_tokens` everywhere, an
 invalid one keeps the last good theme and logs one line. The remaining
 component families are gaps below, each marked where it plugs in
-(`widgets/mod.rs`, `wayland.rs` for popup repositioning).
+(`widgets/mod.rs`, `dialog.rs`). The platform layer is the module tree
+`wayland/` (`mod.rs` loop and `State`, `app.rs`, `spec.rs`, `win.rs`,
+`surface.rs`, `popups.rs`, `dialogs.rs`, `seat.rs`, `data.rs`, `ime.rs`,
+`protocols.rs`).
 
 ## Compositor (`apps/rot-wm`)
 A thin Smithay shell around `rot-layout`: Smithay speaks the protocols and
@@ -706,7 +715,6 @@ at least one marker (checked by `ci/rot-dev.py check-gaps`).
 | ui-data-views | rot-ui | icon grid, breadcrumbs, editable table cells and drag-reordering of columns (the virtualized `Table` and `Tree` are built) |
 | ui-feedback | rot-ui | progress, level meters, sparklines/charts, notifications, banners, empty/error states |
 | ui-rich-text | rot-ui | multi-line editor, undo/redo (also missing in single-line fields), find/replace, rich text view, code editor, image view, custom canvas |
-| ui-popups | rot-ui | popups are placed once when opened: no `xdg_popup.reposition`/`set_reactive` when the parent moves or resizes, and they do not resize afterwards; the compositor's final position is not reported to widgets |
 | ui-dnd | rot-ui | drag and drop as source or target |
 | ui-shortcuts | rot-ui | the text field's editing keys (Ctrl+A/C/X/V, Shift+Insert, …) are fixed in code, not in the registry, so they cannot be rebound |
 | ui-accessibility | rot-ui | text fields export value only (no AT-SPI Text caret/selection), list rows and table rows/cells only while visible (counts and real indices are exported; no select/expand/sort/scroll actions on tables), no announcements, full-tree updates; only the main window is exported (not popups, tooltips or dialogs) |

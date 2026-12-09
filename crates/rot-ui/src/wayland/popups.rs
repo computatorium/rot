@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use sctk::reexports::calloop::RegistrationToken;
 use sctk::reexports::calloop::timer::{TimeoutAction, Timer};
-use sctk::reexports::client::{Connection, QueueHandle};
+use sctk::reexports::client::{Connection, Proxy, QueueHandle};
 use sctk::reexports::protocols::xdg::shell::client::xdg_positioner;
 use sctk::shell::xdg::XdgPositioner;
 use sctk::shell::xdg::popup::{Popup, PopupConfigure, PopupHandler};
@@ -26,6 +26,79 @@ pub(super) struct PopupInfo {
     pub(super) content: Box<dyn PopupContent>,
     pub(super) tooltip: bool,
     pub(super) grab: bool,
+    /// Anchor, gravity and constraints from the request.
+    pub(super) place: Place,
+    /// Geometry last sent to the compositor.
+    pub(super) geom: PopupGeom,
+    /// The owner widget's bounds when `geom` was computed.
+    pub(super) owner_at: Option<Bounds>,
+    /// Where the compositor put the popup (parent-relative, logical), from
+    /// the last configure.
+    pub(super) rect: Option<IRect>,
+    /// Token of the last `xdg_popup.reposition`.
+    pub(super) token: u32,
+}
+
+/// How a popup sits at its anchor (the fixed part of a [`PopupSpec`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Place {
+    pub(super) anchor: Side,
+    pub(super) gravity: Side,
+    pub(super) adjust: Adjust,
+    pub(super) offset: (i32, i32),
+    pub(super) min_width: f32,
+}
+
+/// The changing part of a popup's placement.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct PopupGeom {
+    /// Anchor rectangle in the parent's logical coordinates.
+    pub(super) anchor: Bounds,
+    /// Popup size in logical pixels.
+    pub(super) size: (i32, i32),
+    /// The parent's logical size.
+    pub(super) parent: (u32, u32),
+}
+
+/// The same rectangle to the whole logical pixel (layout noise is no move).
+fn same_px(a: Bounds, b: Bounds) -> bool {
+    let r = |b: Bounds| [b.x0, b.y0, b.x1, b.y1].map(f32::round);
+    r(a) == r(b)
+}
+
+/// A popup's size for content preferring `pref`, at least `min_width` wide.
+pub(super) fn popup_size(pref: (f32, f32), min_width: f32) -> (i32, i32) {
+    (
+        (pref.0.max(min_width).ceil() as i32).max(1),
+        (pref.1.ceil() as i32).max(1),
+    )
+}
+
+impl PopupGeom {
+    /// The geometry after the owner widget went from `was` to `now`, the
+    /// content asks for `size` and the parent is `parent` large; `None`
+    /// when the compositor need not hear about it. An anchor that was the
+    /// owner's bounds stays them; any other anchor (a point in the owner)
+    /// moves with the owner.
+    pub(super) fn update(
+        &self,
+        was: Option<Bounds>,
+        now: Option<Bounds>,
+        size: (i32, i32),
+        parent: (u32, u32),
+    ) -> Option<PopupGeom> {
+        let anchor = match (was, now) {
+            (Some(w), Some(n)) if same_px(w, self.anchor) => n,
+            (Some(w), Some(n)) => self.anchor.translate(n.x0 - w.x0, n.y0 - w.y0),
+            _ => self.anchor,
+        };
+        let same = same_px(anchor, self.anchor) && size == self.size && parent == self.parent;
+        (!same).then_some(PopupGeom {
+            anchor,
+            size,
+            parent,
+        })
+    }
 }
 
 /// The tooltip being waited for or shown.
@@ -41,11 +114,91 @@ pub(super) struct Tip {
 impl State {
     // ── popups ──────────────────────────────────────────────────────────
 
+    /// An `xdg_positioner` for a popup. With xdg_wm_base v3 it is
+    /// reactive (the compositor re-places the popup when the parent moves)
+    /// and knows the parent's size.
+    fn positioner(&self, place: &Place, geom: &PopupGeom) -> Option<XdgPositioner> {
+        let pos = XdgPositioner::new(self.xdg.as_ref()?).ok()?;
+        let r = IRect::around(geom.anchor);
+        pos.set_size(geom.size.0, geom.size.1);
+        pos.set_anchor_rect(r.x, r.y, r.w, r.h);
+        pos.set_anchor(map_anchor(place.anchor));
+        pos.set_gravity(map_gravity(place.gravity));
+        pos.set_constraint_adjustment(map_adjust(place.adjust));
+        pos.set_offset(place.offset.0, place.offset.1);
+        if pos.version() >= 3 {
+            pos.set_reactive();
+            let (pw, ph) = geom.parent;
+            if pw > 0 && ph > 0 {
+                pos.set_parent_size(pw as i32, ph as i32);
+            }
+        }
+        Some(pos)
+    }
+
+    /// Keep open popups in step with their parents and content: when the
+    /// owner widget moved, the parent changed size or the content wants
+    /// another size, send `xdg_popup.reposition` with a new positioner
+    /// (xdg_wm_base v3+; older compositors only get the new size). The
+    /// popup's Ui takes the size of the configure that follows.
+    pub(super) fn track_popups(&mut self) {
+        let ids: Vec<WinId> = self
+            .wins
+            .iter()
+            .filter(|w| matches!(w.kind, Kind::Popup(_)))
+            .map(|w| w.id)
+            .collect();
+        for id in ids {
+            let Some(i) = self.idx(id) else { continue };
+            let Kind::Popup(p) = &self.wins[i].kind else {
+                continue;
+            };
+            let (parent, owner, min_width) = (p.parent, p.owner, p.place.min_width);
+            let Some(pi) = self.idx(parent) else { continue };
+            self.wins[pi].ui.layout();
+            let now = self.wins[pi].ui.bounds(owner);
+            let parent_size = self.wins[pi].logical;
+            let w = &mut self.wins[i];
+            // The content's size only changes when something in it did.
+            let content_changed = w.ui.has_damage();
+            let pref = content_changed.then(|| w.ui.preferred_size(None));
+            let Kind::Popup(p) = &mut w.kind else {
+                continue;
+            };
+            let size = pref.map_or(p.geom.size, |s| popup_size(s, min_width));
+            let Some(geom) = p.geom.update(p.owner_at, now, size, parent_size) else {
+                continue;
+            };
+            p.geom = geom;
+            p.owner_at = now;
+            let place = p.place;
+            let Surf::Popup(popup) = &w.surf else {
+                continue;
+            };
+            let popup = popup.clone();
+            if popup.xdg_popup().version() >= 3 {
+                let Some(pos) = self.positioner(&place, &geom) else {
+                    continue;
+                };
+                if let Kind::Popup(p) = &mut self.wins[i].kind {
+                    p.token = p.token.wrapping_add(1);
+                    popup.reposition(&pos, p.token);
+                }
+            } else {
+                // No reposition before v3: the popup keeps its place, but
+                // its surface still takes the content's new size.
+                let w = &mut self.wins[i];
+                let new = (geom.size.0 as u32, geom.size.1 as u32);
+                if w.logical != new {
+                    w.logical = new;
+                    w.apply_size();
+                }
+            }
+        }
+    }
+
     /// A popup (menu, combo list, tooltip) of window `from`, owned by widget
     /// `owner` of that window's Ui.
-    // ROT-GAP(ui-popups): popups are placed once when opened — no
-    // xdg_popup.reposition / set_reactive when the parent moves or resizes
-    // and no resize afterwards.
     pub(super) fn open_popup(
         &mut self,
         qh: &QueueHandle<State>,
@@ -80,27 +233,28 @@ impl State {
             mut content,
         } = spec;
         content.build(&mut ui);
-        let (pw, ph) = ui.preferred_size(None);
-        let (w, h) = (
-            (pw.max(min_width).ceil() as i32).max(1),
-            (ph.ceil() as i32).max(1),
-        );
+        let (w, h) = popup_size(ui.preferred_size(None), min_width);
         ui.resize(w as f32, h as f32, scale);
+        let place = Place {
+            anchor,
+            gravity,
+            adjust,
+            offset,
+            min_width,
+        };
+        let geom = PopupGeom {
+            anchor: anchor_rect,
+            size: (w, h),
+            parent: self.wins[fi].logical,
+        };
+        let owner_at = self.wins[fi].ui.bounds(owner);
 
-        let Some(xdg) = self.xdg.as_ref() else { return };
-        let Ok(pos) = XdgPositioner::new(xdg) else {
+        let Some(pos) = self.positioner(&place, &geom) else {
             return;
         };
+        let Some(xdg) = self.xdg.as_ref() else { return };
         let wl = self.compositor.create_surface(qh);
         let (fractional, viewport) = self.scale_objects(&wl, pid, qh);
-        let r = IRect::around(anchor_rect);
-        pos.set_size(w, h);
-        pos.set_anchor_rect(r.x, r.y, r.w, r.h);
-        pos.set_anchor(map_anchor(anchor));
-        pos.set_gravity(map_gravity(gravity));
-        pos.set_constraint_adjustment(map_adjust(adjust));
-        pos.set_offset(offset.0, offset.1);
-
         let parent = self.wins[fi].surf.xdg_surface();
         let popup = match Popup::from_surface(parent.as_ref(), &pos, qh, wl.clone(), xdg) {
             Ok(p) => p,
@@ -127,6 +281,11 @@ impl State {
                 content,
                 tooltip,
                 grab,
+                place,
+                geom,
+                owner_at,
+                rect: None,
+                token: 0,
             }),
             surf: Surf::Popup(popup),
             ui,
@@ -285,6 +444,20 @@ impl PopupHandler for State {
         }
         w.configured = true;
         w.apply_size();
+        // The final geometry (initial, reactive or after a reposition):
+        // stored, and handed to the content with the resized Ui.
+        let rect = IRect::new(
+            c.position.0,
+            c.position.1,
+            w.logical.0 as i32,
+            w.logical.1 as i32,
+        );
+        if let Kind::Popup(p) = &mut w.kind
+            && p.rect != Some(rect)
+        {
+            p.rect = Some(rect);
+            p.content.placed(&mut w.ui, rect);
+        }
         self.draw_win(i, qh);
     }
 
@@ -343,4 +516,85 @@ pub(super) fn map_adjust(a: Adjust) -> xdg_positioner::ConstraintAdjustment {
         c |= C::FlipY;
     }
     c
+}
+
+#[cfg(test)]
+mod geom_tests {
+    use super::*;
+
+    const BOX: Bounds = Bounds {
+        x0: 10.0,
+        y0: 20.0,
+        x1: 110.0,
+        y1: 44.0,
+    };
+
+    fn geom(anchor: Bounds) -> PopupGeom {
+        PopupGeom {
+            anchor,
+            size: (120, 200),
+            parent: (800, 600),
+        }
+    }
+
+    #[test]
+    fn size_covers_content_and_minimum_width() {
+        assert_eq!(popup_size((99.2, 40.1), 0.0), (100, 41));
+        assert_eq!(popup_size((80.0, 40.0), 150.5), (151, 40));
+        assert_eq!(popup_size((0.0, 0.0), 0.0), (1, 1));
+    }
+
+    #[test]
+    fn nothing_changed_needs_no_reposition() {
+        let g = geom(BOX);
+        assert_eq!(g.update(Some(BOX), Some(BOX), (120, 200), (800, 600)), None);
+        // Sub-pixel layout noise is not a move.
+        let noisy = BOX.translate(0.2, 0.0);
+        assert_eq!(
+            g.update(Some(BOX), Some(noisy), (120, 200), (800, 600)),
+            None
+        );
+    }
+
+    #[test]
+    fn anchor_that_was_the_owner_follows_it() {
+        let moved = Bounds::new(30.0, 60.0, 200.0, 84.0);
+        let g = geom(BOX).update(Some(BOX), Some(moved), (120, 200), (900, 700));
+        assert_eq!(
+            g,
+            Some(PopupGeom {
+                anchor: moved,
+                size: (120, 200),
+                parent: (900, 700),
+            })
+        );
+    }
+
+    #[test]
+    fn point_anchor_moves_with_the_owner() {
+        let owner = Bounds::new(0.0, 0.0, 300.0, 300.0);
+        let point = Bounds::new(50.0, 70.0, 51.0, 71.0);
+        let g = geom(point)
+            .update(
+                Some(owner),
+                Some(owner.translate(10.0, -5.0)),
+                (120, 200),
+                (800, 600),
+            )
+            .expect("moved");
+        assert_eq!(g.anchor, Bounds::new(60.0, 65.0, 61.0, 66.0));
+    }
+
+    #[test]
+    fn content_or_parent_size_changes_reposition() {
+        let g = geom(BOX);
+        // A filtered combo list got shorter.
+        let shorter = g.update(Some(BOX), Some(BOX), (120, 80), (800, 600));
+        assert_eq!(shorter.map(|g| g.size), Some((120, 80)));
+        // The parent was resized; the owner is unknown: the anchor stays.
+        let resized = g
+            .update(None, None, (120, 200), (640, 480))
+            .expect("resized");
+        assert_eq!((resized.anchor, resized.parent), (BOX, (640, 480)));
+    }
 }

@@ -418,6 +418,7 @@ impl State {
             self.exit = true;
             return;
         }
+        self.track_popups();
         self.update_tooltip();
         self.update_cursor();
         self.update_ime();
