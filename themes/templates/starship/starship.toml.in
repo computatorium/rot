@@ -1,0 +1,10 @@
+palette = "rot"
+
+[palettes.rot]
+text = "@text@"
+muted = "@muted@"
+accent = "@accent@"
+urgent = "@urgent@"
+warning = "@warning@"
+success = "@success@"
+info = "@info@"

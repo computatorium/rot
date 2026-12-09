@@ -1,0 +1,6 @@
+[Settings]
+gtk-font-name=@font@ @fontSize@
+gtk-icon-theme-name=@iconTheme@
+gtk-cursor-theme-name=@cursorTheme@
+gtk-cursor-theme-size=@cursorSize@
+gtk-application-prefer-dark-theme=@preferDark@

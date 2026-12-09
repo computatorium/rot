@@ -86,13 +86,14 @@ package_rot-branding() {
 }
 
 package_rot-defaults() {
-  pkgdesc='Rot session defaults (mimeapps, foot)'
+  pkgdesc='Rot session defaults (mimeapps, foot, theme links for GTK, Qt, terminals and editors)'
   arch=(any)
   depends=(rot-cli)
   optdepends=('foot: default terminal' 'ttf-ibm-plex: default monospace font')
   cd "$pkgbase-$pkgver"
   install -d "$pkgdir/usr/share/rot/xdg"
   cp -r --no-preserve=ownership arch/defaults/xdg/. "$pkgdir/usr/share/rot/xdg/"
+  install -Dm644 arch/defaults/user-tmpfiles.d/rot-theme.conf -t "$pkgdir/usr/lib/user-tmpfiles.d"
 }
 
 package_rot-services() {

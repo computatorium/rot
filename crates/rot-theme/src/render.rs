@@ -96,6 +96,10 @@ impl Tokens {
         text("monoFontSizePx", px(t.mono_size_px));
         text("ligatures", t.ligatures.to_string());
         text("mode", self.mode.to_string());
+        text(
+            "preferDark",
+            u8::from(self.mode == crate::tokens::Mode::Dark).to_string(),
+        );
         text("palette", self.palette_id.clone());
         text("paletteName", self.palette_name.clone());
         text("theme", format!("{}-{}", self.palette_id, self.mode));

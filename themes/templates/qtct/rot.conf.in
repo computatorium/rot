@@ -1,0 +1,4 @@
+[ColorScheme]
+active_colors=@text@, @raised@, @bevelLight@, @raised@, @bevelDark@, @separator@, @text@, @text@, @text@, @surface@, @background@, @bevelDark@, @accent@, @accentText@, @accentFg@, @muted@, @raised@, @background@, @raised@, @text@, @muted@
+inactive_colors=@text@, @raised@, @bevelLight@, @raised@, @bevelDark@, @separator@, @text@, @text@, @text@, @surface@, @background@, @bevelDark@, @accent@, @accentText@, @accentFg@, @muted@, @raised@, @background@, @raised@, @text@, @muted@
+disabled_colors=@muted@, @raised@, @bevelLight@, @raised@, @bevelDark@, @separator@, @muted@, @text@, @muted@, @surface@, @background@, @bevelDark@, @accent@, @accentText@, @accentFg@, @muted@, @raised@, @background@, @raised@, @text@, @muted@
