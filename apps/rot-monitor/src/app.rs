@@ -5,7 +5,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rot_ui::{
     Align, App, Button, ButtonRole, Checkbox, Column, ComboBox, Container, Cx, DialogBody,
@@ -70,10 +70,44 @@ impl Tab {
 
 /// A question waiting for its dialog's answer.
 enum Pending {
-    Kill { own: Vec<u32>, sudo: Option<String> },
+    Kill {
+        own: Vec<(u32, u64)>,
+        sudo: Option<String>,
+    },
     Copy(String),
-    StopUnit { user: bool, name: String },
+    Unit {
+        user: bool,
+        name: String,
+        action: Action,
+    },
     Info,
+}
+
+/// Whether the D-Bus worker must run: on a shown Services tab, or while a
+/// unit action is still waiting for its answer (dropping the worker would
+/// cancel a polkit prompt in flight). Actions older than two minutes are
+/// given up on, so a lost answer cannot keep the worker alive for ever.
+fn keep_bus(shown: bool, pending: &mut Vec<Instant>, now: Instant) -> bool {
+    pending.retain(|t| now.saturating_duration_since(*t) < Duration::from_secs(120));
+    shown || !pending.is_empty()
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum LogButton {
+    Pause,
+    Clear,
+}
+
+/// Which of the Logs bar's buttons was clicked; anything else is neither
+/// (a click must never clear the log by elimination).
+fn log_button<T: PartialEq>(w: T, pause: T, clear: T) -> Option<LogButton> {
+    if w == pause {
+        Some(LogButton::Pause)
+    } else if w == clear {
+        Some(LogButton::Clear)
+    } else {
+        None
+    }
 }
 
 // ── the tabs' models ────────────────────────────────────────────────────
@@ -232,6 +266,7 @@ struct LogView {
     text: Id<TextInput>,
     prio: Id<ComboBox>,
     pause: Id<Button>,
+    clear: Id<Button>,
 }
 
 const PRIORITY_CHOICES: [(&str, u8); 6] = [
@@ -270,6 +305,8 @@ pub struct Monitor {
     ss: SvcState,
     sv: Option<SvcView>,
     bus: Option<units::Handle>,
+    /// When each unit action still waiting for systemd (or polkit) was sent.
+    acts_pending: Vec<Instant>,
     ls: LogState,
     lv: Option<LogView>,
     dialogs: Vec<(DialogId, Pending)>,
@@ -429,6 +466,7 @@ impl Monitor {
             },
             sv: None,
             bus: None,
+            acts_pending: Vec::new(),
             ls: LogState {
                 store,
                 feed: None,
@@ -523,7 +561,11 @@ impl Monitor {
                 t.set_mode(mode);
             }
         }
-        let want_bus = self.visible && self.tab == Tab::Services;
+        let want_bus = keep_bus(
+            self.visible && self.tab == Tab::Services,
+            &mut self.acts_pending,
+            Instant::now(),
+        );
         if want_bus {
             if self.bus.is_none()
                 && let Some(w) = &self.waker
@@ -531,7 +573,8 @@ impl Monitor {
                 self.bus = units::Handle::spawn(w.clone());
             }
         } else {
-            // Dropping the handle ends the worker thread.
+            // Dropping the handle ends the worker thread; not while a
+            // polkit prompt or a systemd job answer is still expected.
             self.bus = None;
         }
         let logs_on = self.visible && self.tab == Tab::Logs;
@@ -696,7 +739,7 @@ impl Monitor {
         }
     }
 
-    fn selected_procs(&self, ui: &Ui) -> Vec<(u32, u32, String)> {
+    fn selected_procs(&self, ui: &Ui) -> Vec<(u32, u32, String, u64)> {
         let Some(v) = &self.pv else {
             return Vec::new();
         };
@@ -707,7 +750,7 @@ impl Monitor {
             .into_iter()
             .filter_map(|k| {
                 let p = t.model().cells().map.get(&k)?;
-                Some((p.pid, p.uid, p.name.to_string()))
+                Some((p.pid, p.uid, p.name.to_string(), p.start))
             })
             .collect()
     }
@@ -718,7 +761,7 @@ impl Monitor {
             self.say(ui, "Select a process first.");
             return;
         }
-        let targets: Vec<(u32, u32)> = sel.iter().map(|(p, u, _)| (*p, *u)).collect();
+        let targets: Vec<(u32, u32)> = sel.iter().map(|(p, u, ..)| (*p, *u)).collect();
         let plan = proc::plan_signal(&targets, self.my_uid, sig);
         if sig == Sig::Kill {
             if plan.send.is_empty() {
@@ -734,7 +777,7 @@ impl Monitor {
                     "Kill processes"
                 },
             );
-            for (pid, _, name) in sel.iter().filter(|(p, ..)| plan.send.contains(p)).take(8) {
+            for (pid, _, name, _) in sel.iter().filter(|(p, ..)| plan.send.contains(p)).take(8) {
                 spec = spec.change(format!("Kill {name} (pid {pid})"));
             }
             if plan.send.len() > 8 {
@@ -744,25 +787,35 @@ impl Monitor {
                 spec = spec.change(format!("Not yours, needs privileges: {s}"));
             }
             let id = ui.open_dialog(spec.spec());
+            let own = sel
+                .iter()
+                .filter(|(p, ..)| plan.send.contains(p))
+                .map(|(p, _, _, s)| (*p, *s))
+                .collect();
             self.dialogs.push((
                 id,
                 Pending::Kill {
-                    own: plan.send,
+                    own,
                     sudo: plan.sudo,
                 },
             ));
             return;
         }
-        self.deliver(ui, &plan.send, sig);
+        let own: Vec<(u32, u64)> = sel
+            .iter()
+            .filter(|(p, ..)| plan.send.contains(p))
+            .map(|(p, _, _, s)| (*p, *s))
+            .collect();
+        self.deliver(ui, &own, sig);
         if plan.sudo.is_some() {
             self.explain_sudo(ui, plan.sudo);
         }
     }
 
-    fn deliver(&mut self, ui: &mut Ui, pids: &[u32], sig: Sig) {
+    fn deliver(&mut self, ui: &mut Ui, pids: &[(u32, u64)], sig: Sig) {
         let mut failed = Vec::new();
-        for p in pids {
-            if let Err(e) = proc::send_signal(*p, sig) {
+        for (p, start) in pids {
+            if let Err(e) = proc::send_signal(*p, *start, sig) {
                 failed.push(format!("{p}: {e}"));
             }
         }
@@ -1060,14 +1113,27 @@ impl Monitor {
             return;
         };
         let user = self.ss.user;
-        if action == Action::Stop {
-            let spec = MessageDialog::confirm(
-                "Stop unit?",
-                "Stopping a service ends what depends on it.",
-                "Stop",
-            )
-            .change(format!(
-                "Stop {} ({} manager){}",
+        if matches!(action, Action::Stop | Action::Restart | Action::Disable) {
+            let (title, body, button) = match action {
+                Action::Stop => (
+                    "Stop unit?",
+                    "Stopping a service ends what depends on it.",
+                    "Stop",
+                ),
+                Action::Restart => (
+                    "Restart unit?",
+                    "Restarting a service interrupts what is using it.",
+                    "Restart",
+                ),
+                _ => (
+                    "Disable unit?",
+                    "It will no longer start by itself; it keeps running until stopped.",
+                    "Disable",
+                ),
+            };
+            let spec = MessageDialog::confirm(title, body, button).change(format!(
+                "{} {} ({} manager){}",
+                button,
                 u.name,
                 if user { "user" } else { "system" },
                 if u.description.is_empty() {
@@ -1077,8 +1143,14 @@ impl Monitor {
                 }
             ));
             let id = ui.open_dialog(spec.spec());
-            self.dialogs
-                .push((id, Pending::StopUnit { user, name: u.name }));
+            self.dialogs.push((
+                id,
+                Pending::Unit {
+                    user,
+                    name: u.name,
+                    action,
+                },
+            ));
             return;
         }
         self.run_unit(ui, user, &u.name, action);
@@ -1088,6 +1160,7 @@ impl Monitor {
         match &self.bus {
             Some(b) => {
                 b.act(user, name, action);
+                self.acts_pending.push(Instant::now());
                 self.say(ui, format!("Asking systemd to {} {name}...", action.verb()));
             }
             None => self.say(ui, "The D-Bus worker is not running."),
@@ -1126,7 +1199,7 @@ impl Monitor {
             Button::new(if self.ls.paused { "Resume" } else { "Pause" }),
             Layout::default(),
         );
-        ui.add(bar, Button::new("Clear"), Layout::default());
+        let clear = ui.add(bar, Button::new("Clear"), Layout::default());
         let (muted, warning, urgent) = Self::colors(ui);
         let cols = vec![
             Column::new("Time").width(140.0),
@@ -1154,6 +1227,7 @@ impl Monitor {
             text,
             prio,
             pause,
+            clear,
         });
         self.scroll_logs_to_end(ui);
         ui.set_focus(Some(table.id()));
@@ -1308,10 +1382,22 @@ impl Monitor {
                 action,
                 result,
                 ..
-            } => match result {
-                Ok(()) => self.say(ui, format!("Asked systemd to {} {name}.", action.verb())),
-                Err(e) => self.say(ui, format!("Cannot {} {name}: {e}", action.verb())),
-            },
+            } => {
+                if !self.acts_pending.is_empty() {
+                    self.acts_pending.remove(0);
+                }
+                match result {
+                    Ok(s) if s.is_empty() => {
+                        self.say(ui, format!("Asked systemd to {} {name}.", action.verb()))
+                    }
+                    Ok(s) => self.say(
+                        ui,
+                        format!("Asked systemd to {} {name}: {s}.", action.verb()),
+                    ),
+                    Err(e) => self.say(ui, format!("Cannot {} {name}: {e}", action.verb())),
+                }
+                self.sync_runtime(ui);
+            }
         }
     }
 
@@ -1437,7 +1523,7 @@ Part of Rot, an Arch Linux derivative."
                 self.deliver(ui, &own, Sig::Kill);
                 self.explain_sudo(ui, sudo);
             }
-            Pending::StopUnit { user, name } if ok => self.run_unit(ui, user, &name, Action::Stop),
+            Pending::Unit { user, name, action } if ok => self.run_unit(ui, user, &name, action),
             _ => {}
         }
     }
@@ -1571,7 +1657,8 @@ impl App for Monitor {
             }
             Event::Clicked(w) => {
                 let Some(v) = &self.lv else { return };
-                if v.pause.id() == w {
+                let which = log_button(w, v.pause.id(), v.clear.id());
+                if which == Some(LogButton::Pause) {
                     self.ls.paused = !self.ls.paused;
                     let label = if self.ls.paused { "Resume" } else { "Pause" };
                     let pause = v.pause;
@@ -1588,8 +1675,7 @@ impl App for Monitor {
                         "Log resumed."
                     };
                     self.say(ui, note);
-                } else {
-                    // Clear
+                } else if which == Some(LogButton::Clear) {
                     self.ls.store.borrow_mut().clear();
                     self.ls.held.clear();
                     self.scroll_logs_to_end(ui);
@@ -1602,5 +1688,32 @@ impl App for Monitor {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_clear_button_clears_the_log() {
+        assert_eq!(log_button(1, 1, 2), Some(LogButton::Pause));
+        assert_eq!(log_button(2, 1, 2), Some(LogButton::Clear));
+        assert_eq!(log_button(3, 1, 2), None);
+    }
+
+    #[test]
+    fn the_bus_outlives_the_tab_while_actions_wait() {
+        let t0 = Instant::now();
+        let mut pending = vec![t0];
+        assert!(keep_bus(false, &mut pending, t0 + Duration::from_secs(5)));
+        // Lost answers are given up on.
+        assert!(!keep_bus(
+            false,
+            &mut pending,
+            t0 + Duration::from_secs(121)
+        ));
+        assert!(pending.is_empty());
+        assert!(keep_bus(true, &mut pending, t0));
     }
 }

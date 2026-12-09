@@ -270,6 +270,7 @@ impl ResSampler {
                 ));
                 self.net_prev.insert(name, (rx, tx));
             }
+            retain_names(&mut self.net_prev, &r.nets);
         }
         if read(&self.proc_root.join("diskstats"), &mut self.buf) {
             let (sys, ok) = (&self.sys_root, &mut self.disk_ok);
@@ -289,6 +290,8 @@ impl ResSampler {
                 ));
                 self.disk_prev.insert(name, (rd, wr));
             }
+            retain_names(&mut self.disk_prev, &r.disks);
+            retain_names(&mut self.disk_ok, &r.disks);
         }
         r.gpus = self.gpus();
         r.temps = self.temps();
@@ -411,6 +414,12 @@ fn line(key: String, name: &str, frac: Option<f32>, value: String) -> RRow {
     }
 }
 
+/// Forget devices that are not in the current sample (unplugged, torn down),
+/// so the per-device maps stay as small as the device list.
+fn retain_names<V>(map: &mut HashMap<String, V>, current: &[(String, f64, f64)]) {
+    map.retain(|k, _| current.iter().any(|(n, ..)| n == k));
+}
+
 /// Rates are drawn against the largest value seen for that device (never
 /// below 1 MiB/s), which decays slowly.
 const MIN_PEAK: f64 = 1024.0 * 1024.0;
@@ -423,6 +432,16 @@ fn scaled(peaks: &mut HashMap<String, f64>, key: &str, now: f64) -> f32 {
 
 pub fn resource_rows(r: &Resources, peaks: &mut HashMap<String, f64>) -> Vec<RRow> {
     use crate::fmt::{kib, rate};
+    // Peaks of devices that left the sample are dropped.
+    peaks.retain(|k, _| {
+        k.strip_prefix("net:")
+            .map(|n| r.nets.iter().any(|(m, ..)| m == n))
+            .or_else(|| {
+                k.strip_prefix("disk:")
+                    .map(|n| r.disks.iter().any(|(m, ..)| m == n))
+            })
+            .unwrap_or(false)
+    });
     let mut v = vec![head("CPU")];
     v.push(line(
         "cpu".into(),
@@ -543,6 +562,27 @@ mod tests {
 cpu0 60 0 20 400 20 0 0 0 0 0\n\
 cpu1 40 0 30 400 30 0 0 0 0 0\n\
 intr 1234\nctxt 99\n";
+
+    #[test]
+    fn device_maps_forget_devices_that_left() {
+        let mut m: HashMap<String, (u64, u64)> = HashMap::new();
+        m.insert("eth0".into(), (1, 1));
+        m.insert("veth9".into(), (1, 1));
+        retain_names(&mut m, &[("eth0".to_string(), 0.0, 0.0)]);
+        assert_eq!(m.keys().collect::<Vec<_>>(), ["eth0"]);
+
+        let r = Resources {
+            nets: vec![("eth0".into(), 1.0, 1.0)],
+            ..Default::default()
+        };
+        let mut peaks = HashMap::new();
+        peaks.insert("net:eth0".to_string(), 5.0);
+        peaks.insert("net:veth9".to_string(), 5.0);
+        peaks.insert("disk:sdz".to_string(), 5.0);
+        resource_rows(&r, &mut peaks);
+        assert_eq!(peaks.len(), 1);
+        assert!(peaks.contains_key("net:eth0"));
+    }
 
     #[test]
     fn proc_stat_lines_and_busy_percentage() {

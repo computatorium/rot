@@ -121,6 +121,9 @@ pub fn cpu_percent(prev_ticks: u64, ticks: u64, dt_secs: f64, clk_tck: f64) -> f
 #[derive(Clone, Debug, PartialEq)]
 pub struct Proc {
     pub pid: u32,
+    /// Start time in clock ticks since boot: with `pid` it identifies the
+    /// process for good, since a pid can be reused.
+    pub start: u64,
     pub ppid: u32,
     pub name: Arc<str>,
     pub user: Arc<str>,
@@ -319,6 +322,7 @@ impl ProcSampler {
             seen.insert(pid);
             out.push(Proc {
                 pid,
+                start,
                 ppid,
                 name: k.name.clone(),
                 user: k.user.clone(),
@@ -476,15 +480,45 @@ pub fn plan_signal(targets: &[(u32, u32)], my_uid: u32, sig: Sig) -> SignalPlan 
     SignalPlan { send, sudo }
 }
 
-/// kill(2) for one process. Refuses pid 0 and pids that would be read as a
-/// process group or "everything" by the kernel.
-pub fn send_signal(pid: u32, sig: Sig) -> Result<(), String> {
+/// Does this /proc/PID/stat text belong to the process that started at
+/// `start` ticks? A recycled pid has a different start time.
+pub fn same_process(stat_text: &str, start: u64) -> bool {
+    parse_stat(stat_text).is_some_and(|s| s.start == start)
+}
+
+/// Signal the process `(pid, start)`. A pidfd is opened first and the start
+/// time is read afterwards, so the check and the delivery name the same
+/// process even when the pid is recycled meanwhile; the signal goes through
+/// the pidfd, never through the number. Refuses pid 0 and pids that would be
+/// read as a process group by the kernel.
+pub fn send_signal(pid: u32, start: u64, sig: Sig) -> Result<(), String> {
+    use std::os::fd::{FromRawFd, OwnedFd};
     if pid == 0 || pid > i32::MAX as u32 {
         return Err(format!("{pid} is not a process id"));
     }
-    // SAFETY: kill(2) with a positive pid and a valid signal number only
-    // asks the kernel to deliver a signal.
-    let r = unsafe { libc::kill(pid as i32, sig.number()) };
+    // SAFETY: pidfd_open takes a pid and flags and returns a new fd or -1.
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0) };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    // SAFETY: `fd` is a fresh descriptor that nothing else owns.
+    let fd = unsafe { OwnedFd::from_raw_fd(fd as i32) };
+    let text = std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .map_err(|e| format!("the process is gone ({e})"))?;
+    if !same_process(&text, start) {
+        return Err("the process ended and its pid was reused; nothing sent".into());
+    }
+    // SAFETY: pidfd_send_signal on an owned pidfd with a valid signal and no
+    // siginfo.
+    let r = unsafe {
+        libc::syscall(
+            libc::SYS_pidfd_send_signal,
+            std::os::fd::AsRawFd::as_raw_fd(&fd),
+            sig.number(),
+            std::ptr::null::<libc::siginfo_t>(),
+            0,
+        )
+    };
     if r == 0 {
         Ok(())
     } else {
@@ -557,9 +591,25 @@ VmRSS:\t  204800 kB\n",
         assert_eq!(cpu_percent(500, 100, 1.0, 100.0), 0.0);
     }
 
+    #[test]
+    fn recycled_pid_is_not_the_same_process() {
+        let text = "42 (x y) S 1 1 1 0 -1 0 0 0 0 0 5 6 0 0 20 0 3 0 777 0 0";
+        assert!(same_process(text, 777));
+        assert!(!same_process(text, 778));
+        assert!(!same_process("garbage", 777));
+    }
+
+    #[test]
+    fn send_signal_refuses_a_reused_pid() {
+        // Our own pid with a start time that cannot be ours: nothing is sent.
+        let e = send_signal(std::process::id(), u64::MAX, Sig::Cont).unwrap_err();
+        assert!(e.contains("reused"), "{e}");
+    }
+
     fn p(pid: u32, ppid: u32, name: &str, cpu: f32) -> Proc {
         Proc {
             pid,
+            start: 1,
             ppid,
             name: name.into(),
             user: "u".into(),
@@ -632,7 +682,7 @@ VmRSS:\t  204800 kB\n",
         assert_eq!(plan.sudo, None);
         // Pids the kernel would read as groups are never targets.
         assert!(plan_signal(&[(0, 1000)], 1000, Sig::Kill).send.is_empty());
-        assert!(send_signal(0, Sig::Kill).is_err());
-        assert!(send_signal(u32::MAX, Sig::Kill).is_err());
+        assert!(send_signal(0, 0, Sig::Kill).is_err());
+        assert!(send_signal(u32::MAX, 0, Sig::Kill).is_err());
     }
 }
