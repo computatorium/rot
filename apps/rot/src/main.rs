@@ -2,20 +2,25 @@
 //!
 //! Every command wraps the canonical implementation in rot-core / rot-sys /
 //! rot-theme; Settings, Software and the installer use the same libraries.
-//! No GUI dependencies. `--json` gives structured output.
+//! No GUI dependencies. `--json` gives structured output; exit status 0 is
+//! success, 1 failure, 2 a usage error or a diagnosed problem; nothing
+//! prompts without a terminal (`--yes` answers in advance).
 
+mod backup;
+mod boot;
 mod doctor;
 mod pkg;
 mod profile;
+mod snapshot;
 mod sys;
 mod theme;
+mod ui;
 
-use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::Result;
-use clap::{CommandFactory, Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 
 #[derive(Parser)]
 #[command(
@@ -28,8 +33,24 @@ struct Cli {
     /// Structured JSON output.
     #[arg(long, global = true)]
     json: bool,
+    /// Answer confirmations with yes (needed without a terminal).
+    #[arg(short = 'y', long, global = true)]
+    yes: bool,
     #[command(subcommand)]
     cmd: Cmd,
+}
+
+/// journald priorities, most severe first.
+#[derive(Clone, Copy, ValueEnum)]
+pub enum Priority {
+    Emerg,
+    Alert,
+    Crit,
+    Err,
+    Warning,
+    Notice,
+    Info,
+    Debug,
 }
 
 #[derive(Subcommand)]
@@ -40,25 +61,70 @@ enum Cmd {
         #[arg(long)]
         updates: bool,
     },
-    /// Diagnose common problems and print the remedy for each.
-    Doctor,
-    /// Detected hardware.
+    /// Diagnose problems and print the remedy for each (read-only).
+    Doctor {
+        /// Skip checks that use the network.
+        #[arg(long)]
+        offline: bool,
+    },
+    /// Fix what `rot doctor` found, where a safe fix exists (previewed, confirmed).
+    Repair {
+        /// Only these checks (ids as `rot doctor` shows them).
+        #[arg(value_name = "CHECK")]
+        checks: Vec<String>,
+        /// Show what would run, change nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Skip checks that use the network.
+        #[arg(long)]
+        offline: bool,
+    },
+    /// Detected hardware and the driver groups it needs.
     Hardware,
-    /// Journal messages of the current boot (warnings and worse by default).
+    /// Journal messages (current boot, warnings and worse by default).
     Logs {
         /// Only this systemd unit.
         #[arg(short, long)]
         unit: Option<String>,
-        /// Lowest priority shown (emerg..debug).
-        #[arg(short, long, default_value = "warning")]
-        priority: String,
+        /// Lowest priority shown.
+        #[arg(short, long, value_enum, default_value = "warning")]
+        priority: Priority,
+        /// Since a time: "2026-12-01 10:00", "yesterday", "-1h".
+        #[arg(short = 'S', long, allow_hyphen_values = true)]
+        since: Option<String>,
+        /// Until a time (same forms as --since).
+        #[arg(short = 'U', long, allow_hyphen_values = true)]
+        until: Option<String>,
+        /// Boot: 0 this one, -1 the previous, …
+        #[arg(short, long, default_value = "0", allow_hyphen_values = true)]
+        boot: i32,
+        /// All boots instead of one.
+        #[arg(long, conflicts_with = "boot")]
+        all_boots: bool,
+        /// Kernel messages only.
+        #[arg(short, long)]
+        kernel: bool,
+        /// The user's own services instead of the system's.
+        #[arg(long)]
+        user: bool,
+        /// Only messages matching this pattern (PCRE, case-insensitive).
+        #[arg(short, long)]
+        grep: Option<String>,
+        /// At most this many of the newest messages.
+        #[arg(short = 'n', long)]
+        lines: Option<u32>,
         /// Follow new messages.
         #[arg(short, long)]
         follow: bool,
     },
+    /// Boot loader, entries, kernels and EFI partition; set default and timeout.
+    Boot {
+        #[command(subcommand)]
+        cmd: Option<boot::BootCmd>,
+    },
     /// Search the repositories.
     Search { terms: Vec<String> },
-    /// Install packages (pacman -S --needed; shows a preview and asks).
+    /// Install packages (pacman -S --needed; pacman previews and asks).
     Add {
         #[arg(required = true)]
         packages: Vec<String>,
@@ -108,6 +174,16 @@ enum Cmd {
         #[arg(long)]
         remove: bool,
     },
+    /// btrfs snapshots (snapper): list, create, delete, compare.
+    Snapshot {
+        #[command(subcommand)]
+        cmd: Option<snapshot::SnapshotCmd>,
+    },
+    /// Back up your files with restic (rot.toml [backup]).
+    Backup {
+        #[command(subcommand)]
+        cmd: Option<backup::BackupCmd>,
+    },
     /// Package groups from the Rot catalog.
     Group {
         #[command(subcommand)]
@@ -138,6 +214,8 @@ enum Cmd {
         #[command(subcommand)]
         cmd: theme::ThemeCmd,
     },
+    /// What removing Rot from this system involves (leaves plain Arch).
+    Uninstall,
     /// Print shell completions.
     Completions { shell: clap_complete::Shell },
     /// Print the rot(1) manual page (roff).
@@ -152,61 +230,65 @@ pub fn data_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("/usr/share/rot"))
 }
 
-/// Print `value` as JSON or through `human`.
-pub fn emit<T: serde::Serialize>(json: bool, value: &T, human: impl FnOnce(&T)) -> Result<()> {
-    if json {
-        let mut out = std::io::stdout().lock();
-        serde_json::to_writer_pretty(&mut out, value)?;
-        writeln!(out)?;
-    } else {
-        human(value);
-    }
-    Ok(())
-}
-
-/// Ask a yes/no question on the terminal; default no.
-pub fn confirm(question: &str) -> Result<bool> {
-    use std::io::IsTerminal;
-    if !std::io::stdin().is_terminal() {
-        anyhow::bail!("{question} — refusing without a terminal; pass --yes to proceed");
-    }
-    eprint!("{question} [y/N] ");
-    std::io::stderr().flush()?;
-    let mut s = String::new();
-    std::io::stdin().read_line(&mut s)?;
-    Ok(matches!(s.trim(), "y" | "Y" | "yes"))
-}
-
 fn run(cli: Cli) -> Result<()> {
-    let json = cli.json;
+    let (json, yes) = (cli.json, cli.yes);
     match cli.cmd {
         Cmd::Status { updates } => sys::status(json, updates),
-        Cmd::Doctor => doctor::run(json),
+        Cmd::Doctor { offline } => doctor::doctor(json, offline),
+        Cmd::Repair {
+            checks,
+            dry_run,
+            offline,
+        } => doctor::repair(json, yes, &checks, dry_run, offline),
         Cmd::Hardware => sys::hardware(json),
         Cmd::Logs {
             unit,
             priority,
+            since,
+            until,
+            boot,
+            all_boots,
+            kernel,
+            user,
+            grep,
+            lines,
             follow,
-        } => sys::logs(unit, &priority, follow),
+        } => sys::logs(&sys::LogQuery {
+            json,
+            unit,
+            priority,
+            since,
+            until,
+            boot: (!all_boots).then_some(boot),
+            kernel,
+            user,
+            grep,
+            lines,
+            follow,
+        }),
+        Cmd::Boot { cmd } => boot::run(json, yes, cmd),
         Cmd::Search { terms } => pkg::search(json, &terms),
-        Cmd::Add { packages } => pkg::add(packages),
-        Cmd::Remove { packages } => pkg::remove(packages),
+        Cmd::Add { packages } => pkg::add(packages, yes),
+        Cmd::Remove { packages } => pkg::remove(packages, yes),
         Cmd::List { explicit, foreign } => pkg::list(json, explicit, foreign),
         Cmd::Info { package } => pkg::info(&package),
         Cmd::Update {
             check,
             record,
             no_news,
-        } => pkg::update(json, check, record, no_news),
+        } => pkg::update(json, yes, check, record, no_news),
         Cmd::News { all } => pkg::news(json, all),
-        Cmd::Clean { keep } => pkg::clean(keep),
-        Cmd::Orphans { remove } => pkg::orphans(json, remove),
-        Cmd::Group { cmd } => pkg::group(json, cmd),
+        Cmd::Clean { keep } => pkg::clean(keep, yes),
+        Cmd::Orphans { remove } => pkg::orphans(json, yes, remove),
+        Cmd::Snapshot { cmd } => snapshot::run(json, yes, cmd),
+        Cmd::Backup { cmd } => backup::run(json, yes, cmd),
+        Cmd::Group { cmd } => pkg::group(json, yes, cmd),
         Cmd::Catalog { cmd } => pkg::catalog(json, cmd),
-        Cmd::Desktop { cmd } => pkg::desktop(json, cmd),
+        Cmd::Desktop { cmd } => pkg::desktop(json, yes, cmd),
         Cmd::Config { cmd } => sys::config(json, cmd),
-        Cmd::Profile { cmd } => profile::run(json, cmd),
+        Cmd::Profile { cmd } => profile::run(json, yes, cmd),
         Cmd::Theme { cmd } => theme::run(json, cmd),
+        Cmd::Uninstall => pkg::uninstall(json),
         Cmd::Manpage => {
             clap_mangen::Man::new(Cli::command()).render(&mut std::io::stdout())?;
             Ok(())
@@ -228,7 +310,41 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("rot: {e:#}");
-            ExitCode::FAILURE
+            if e.downcast_ref::<ui::Usage>().is_some()
+                || e.downcast_ref::<rot_core::config::Invalid>().is_some()
+            {
+                ExitCode::from(2)
+            } else {
+                ExitCode::FAILURE
+            }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_definition_is_consistent() {
+        Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn global_flags_and_new_commands_parse() {
+        for argv in [
+            &["rot", "repair", "--dry-run", "pacman-lock"][..],
+            &["rot", "--json", "boot"],
+            &["rot", "boot", "set-default", "rot-linux.conf", "-y"],
+            &["rot", "logs", "--since", "-1h", "--boot", "-1", "-p", "err"],
+            &["rot", "snapshot", "diff", "3", "0", "--path", "/etc/fstab"],
+            &["rot", "backup", "restore", "latest", "--target", "/tmp/x"],
+            &["rot", "profile", "apply", "dir", "--yes"],
+            &["rot", "uninstall"],
+        ] {
+            Cli::try_parse_from(argv).unwrap_or_else(|e| panic!("{argv:?}: {e}"));
+        }
+        assert!(Cli::try_parse_from(["rot", "logs", "-p", "loud"]).is_err());
+        assert!(Cli::try_parse_from(["rot", "logs", "--all-boots", "--boot", "1"]).is_err());
     }
 }

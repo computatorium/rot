@@ -12,7 +12,8 @@ use clap::Subcommand;
 use rot_theme::{Extra, Mode, Overrides, Palette, Schemes, Tokens, render};
 use serde::Serialize;
 
-use crate::{data_dir, emit};
+use crate::data_dir;
+use crate::ui::emit;
 
 #[derive(Subcommand)]
 pub enum ThemeCmd {
@@ -103,7 +104,7 @@ pub fn render_all(
             let rendered = render(&text, tokens, extra)
                 .with_context(|| format!("rendering {}", p.display()))?;
             let dst = out.join(app.file_name()).join(name);
-            std::fs::create_dir_all(dst.parent().expect("has parent"))?;
+            // atomic_write creates the parent directories.
             rot_sys::fsutil::atomic_write(&dst, rendered.as_bytes(), 0o644)?;
             written.push(dst);
         }

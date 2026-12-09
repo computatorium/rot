@@ -67,6 +67,23 @@ pub fn foreign() -> Result<BTreeSet<String>> {
     Ok(names(&query(&["-Qqm"])?))
 }
 
+/// Which of `deps` no installed package satisfies (`pacman -T`: package
+/// names and their provides, so `mesa` satisfies `libva-mesa-driver`).
+/// Invalid names are returned as unsatisfied.
+pub fn unsatisfied(deps: &[String]) -> Result<Vec<String>> {
+    let (valid, mut bad): (Vec<&String>, Vec<&String>) = deps
+        .iter()
+        .partition(|d| crate::catalog::valid_package_name(d));
+    let mut out = Vec::new();
+    if !valid.is_empty() {
+        let mut args = vec!["-T", "--"];
+        args.extend(valid.iter().map(|s| s.as_str()));
+        out = names(&query(&args)?).into_iter().collect();
+    }
+    out.extend(bad.drain(..).cloned());
+    Ok(out)
+}
+
 /// Members of a pacman group (e.g. `xfce4`); empty if it is not a group.
 pub fn group_members(group: &str) -> Result<BTreeSet<String>> {
     let out = query(&["-Sgq", "--", group])?;
@@ -129,12 +146,90 @@ pub fn installed_info(orphans: bool) -> Result<String> {
     query(&[if orphans { "-Qdti" } else { "-Qei" }])
 }
 
+/// Whether `[multilib]` is enabled in pacman.conf.
+pub fn multilib_enabled() -> bool {
+    rot_sys::fsutil::read_capped(std::path::Path::new("/etc/pacman.conf"), 1 << 20)
+        .map(|t| t.lines().any(|l| l.trim() == "[multilib]"))
+        .unwrap_or(false)
+}
+
 /// pacman's database lock.
 pub const DB_LOCK: &str = "/var/lib/pacman/db.lck";
 
 /// Another package manager (or a crashed one) holds the database lock.
 pub fn is_locked() -> bool {
     std::path::Path::new(DB_LOCK).exists()
+}
+
+/// Programs that take pacman's database lock (directly or through
+/// libalpm), matched against `/proc/<pid>/comm` (15 characters at most).
+const LOCK_TAKERS: &[&str] = &[
+    "pacman",
+    "paru",
+    "yay",
+    "pikaur",
+    "aura",
+    "trizen",
+    "pamac",
+    "pamac-daemon",
+    "packagekitd",
+    "pacstrap",
+    "checkupdates",
+];
+
+/// The first running program that may hold the database lock, as
+/// `name (pid N)`. Reads `/proc` only.
+pub fn package_manager_running() -> Option<String> {
+    let rd = std::fs::read_dir("/proc").ok()?;
+    for e in rd.flatten() {
+        let name = e.file_name();
+        let Some(pid) = name
+            .to_str()
+            .filter(|n| n.bytes().all(|b| b.is_ascii_digit()))
+        else {
+            continue;
+        };
+        if let Some(comm) = rot_sys::fsutil::read_attr(e.path().join("comm"))
+            && LOCK_TAKERS.contains(&comm.as_str())
+        {
+            return Some(format!("{comm} (pid {pid})"));
+        }
+    }
+    None
+}
+
+/// State of pacman's database lock.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LockState {
+    Free,
+    /// Held by a running package manager.
+    Held(String),
+    /// The lock file exists but nothing that could own it runs: left by a
+    /// crashed or killed transaction.
+    Stale,
+}
+
+/// Minimum age of a lock file before it may be called stale: a package
+/// manager that just started may not be visible yet.
+pub const STALE_AFTER_SECS: u64 = 10;
+
+pub fn lock_state() -> LockState {
+    let Ok(meta) = std::fs::symlink_metadata(DB_LOCK) else {
+        return LockState::Free;
+    };
+    if let Some(p) = package_manager_running() {
+        return LockState::Held(p);
+    }
+    let age = meta
+        .modified()
+        .ok()
+        .and_then(|m| m.elapsed().ok())
+        .map_or(u64::MAX, |d| d.as_secs());
+    if age < STALE_AFTER_SECS {
+        LockState::Held("a package operation that just started".into())
+    } else {
+        LockState::Stale
+    }
 }
 
 /// Whether pacman's error output says the database lock is held.
@@ -167,6 +262,40 @@ pub fn pending_updates() -> Result<Vec<Update>> {
         Some(0) => Ok(parse_updates(&f.stdout_str())),
         Some(2) => Ok(Vec::new()),
         _ => bail!(f.describe_failure("checkupdates")),
+    }
+}
+
+/// Where `rot update --check --record` (rot-update-check.timer) keeps the
+/// pending updates it found; read by `rot status`, Settings and Software.
+pub const UPDATES_STATE: &str = "/var/lib/rot/updates.json";
+
+/// The recorded result of a background update check.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct Recorded {
+    /// Unix seconds.
+    pub checked: u64,
+    pub updates: Vec<Update>,
+}
+
+impl Recorded {
+    /// Read a record (`None` if there is none yet); bounded, never panics.
+    pub fn load(path: &std::path::Path) -> Result<Option<Recorded>> {
+        let Some(text) = rot_sys::fsutil::read_opt(path)? else {
+            return Ok(None);
+        };
+        Ok(Some(serde_json::from_str(&text).map_err(|e| {
+            anyhow::anyhow!("{} is unreadable: {e}", path.display())
+        })?))
+    }
+
+    /// Check now and write the record atomically into `dir/updates.json`.
+    pub fn record(dir: &std::path::Path) -> Result<Recorded> {
+        let r = Recorded {
+            checked: crate::fmt::now().max(0) as u64,
+            updates: pending_updates()?,
+        };
+        rot_sys::fsutil::atomic_write(&dir.join("updates.json"), &serde_json::to_vec(&r)?, 0o644)?;
+        Ok(r)
     }
 }
 
@@ -282,11 +411,28 @@ impl Transaction {
         Ok(f.stdout_str())
     }
 
+    /// The transaction as a [`crate::step::Step`] (repairs, previews).
+    pub fn step(&self, what: &str) -> Result<crate::step::Step> {
+        self.validate()?;
+        Ok(match self {
+            // paccache asks nothing.
+            Transaction::CleanCache { .. } => crate::step::Step::new(what, self.argv(false)).root(),
+            _ => crate::step::Step::pacman(what, self.argv(false)),
+        })
+    }
+
     /// Run interactively on the terminal: pacman shows its own preview and
-    /// confirmation unless `no_confirm`.
+    /// confirmation unless `no_confirm`. The exact command is printed to
+    /// stderr first.
     pub fn run(&self, no_confirm: bool) -> Result<()> {
         self.validate()?;
         let argv = self.argv(no_confirm);
+        eprintln!(
+            "Running: {}",
+            crate::step::Step::new("", argv.clone())
+                .root()
+                .display(false)
+        );
         let status = Cmd::tool(&argv[0])?
             .args(&argv[1..])
             .elevate(Elevation::Sudo { interactive: true })

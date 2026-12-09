@@ -24,6 +24,8 @@ pub struct Config {
     /// validates this table.
     pub appearance: Table,
     pub desktop: DesktopConfig,
+    /// User data backups (`rot backup`).
+    pub backup: crate::backup::BackupConfig,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
@@ -170,7 +172,16 @@ pub fn from_layers(
             message: e.message().to_string(),
         }])
     })?;
-    let mut diags = Vec::new();
+    let mut diags: Vec<Diagnostic> = cfg
+        .backup
+        .problems()
+        .into_iter()
+        .map(|(k, m)| Diagnostic {
+            file: None,
+            key: format!("backup.{k}"),
+            message: m,
+        })
+        .collect();
     if let Some(t) = &cfg.desktop.terminal
         && (t.trim().is_empty() || t.contains(['\0', '\n']))
     {
@@ -368,7 +379,15 @@ pub fn set_key(file: &Path, path: &str, value: &str, validate: Validator<'_>) ->
         table.insert("schema".into(), Value::Integer(SCHEMA));
     }
     let out = toml::to_string(&table)?;
-    validate(&out)?;
+    // Name the key being set when the schema's message does not.
+    validate(&out).map_err(|Invalid(mut d)| {
+        for x in &mut d {
+            if x.key.is_empty() {
+                x.key = path.to_string();
+            }
+        }
+        Invalid(d)
+    })?;
     rot_sys::fsutil::atomic_write(file, out.as_bytes(), 0o644)
 }
 
@@ -462,6 +481,17 @@ mod tests {
         assert_eq!(c.desktop.terminal.as_deref(), Some("foot.desktop"));
         assert!(load(&["[desktop]\nterminal = \" \""]).is_err());
         assert!(load(&["[desktop]\nterminal = \"a\\nb\""]).is_err());
+    }
+
+    #[test]
+    fn backup_section_is_validated() {
+        let c = load(&["[backup]\nrepository = \"/mnt/b\"\nkeep_daily = 3"]).unwrap();
+        assert_eq!(c.backup.repository.as_deref(), Some("/mnt/b"));
+        assert_eq!(c.backup.keep_daily, 3);
+        assert_eq!(c.backup.keep_weekly, 4);
+        let e = load(&["[backup]\npaths = []"]).unwrap_err();
+        assert_eq!(e.0[0].key, "backup.paths");
+        assert!(load(&["[backup]\nrepo = \"x\""]).is_err());
     }
 
     #[test]

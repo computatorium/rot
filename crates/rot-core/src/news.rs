@@ -5,13 +5,15 @@
 //! first. The feed is fetched with curl (a pacman dependency); the last
 //! upgrade time comes from pacman's own log, so no extra state is kept.
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use rot_sys::cancel::CancelToken;
 use rot_sys::process::Cmd;
 use serde::Serialize;
 
 pub const FEED: &str = "https://archlinux.org/feeds/news/";
 pub const PACMAN_LOG: &str = "/var/log/pacman.log";
+/// How much of the end of pacman.log is searched for the last upgrade.
+const LOG_TAIL: u64 = 8 << 20;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Item {
@@ -21,16 +23,7 @@ pub struct Item {
     pub published: i64,
 }
 
-/// Days since 1970-01-01 for a proleptic Gregorian date (Howard Hinnant).
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let mp = (m + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
+use crate::fmt::days_from_civil;
 
 fn offset_secs(tz: &str) -> Option<i64> {
     match tz {
@@ -42,7 +35,7 @@ fn offset_secs(tz: &str) -> Option<i64> {
                 _ => return None,
             };
             let rest = rest.replace(':', "");
-            if rest.len() != 4 {
+            if rest.len() != 4 || !rest.is_ascii() {
                 return None;
             }
             let h: i64 = rest[..2].parse().ok()?;
@@ -133,7 +126,16 @@ pub fn parse_feed(xml: &str) -> Vec<Item> {
 
 pub fn fetch() -> Result<Vec<Item>> {
     let f = Cmd::tool("curl")?
-        .args(["-fsSL", "--max-time", "15", "--proto", "=https", FEED])
+        .args([
+            "-fsSL",
+            "--max-time",
+            "15",
+            "--max-filesize",
+            "8M",
+            "--proto",
+            "=https",
+            FEED,
+        ])
         .capture(&CancelToken::new())?;
     if !f.success() {
         anyhow::bail!(f.describe_failure("fetching Arch news"));
@@ -143,9 +145,9 @@ pub fn fetch() -> Result<Vec<Item>> {
 
 /// News published after the last full upgrade (all news if the log has none).
 pub fn unread() -> Result<Vec<Item>> {
-    let log = std::fs::read_to_string(PACMAN_LOG)
-        .with_context(|| format!("reading {PACMAN_LOG}"))
-        .unwrap_or_default();
+    // The last full upgrade is near the end; pacman.log grows for years.
+    let log =
+        rot_sys::fsutil::read_tail(std::path::Path::new(PACMAN_LOG), LOG_TAIL).unwrap_or_default();
     Ok(filter_unread(fetch()?, &log))
 }
 
@@ -175,6 +177,10 @@ mod tests {
             Some(1_761_994_800)
         );
         assert_eq!(parse_rfc2822("garbage"), None);
+        // Non-ASCII offsets must not panic on a char boundary.
+        assert_eq!(parse_rfc2822("Sat, 01 Nov 2025 12:00:00 +é12"), None);
+        assert_eq!(parse_log_time("2025-11-01T05:00:00-é12"), None);
+        assert_eq!(parse_log_time("2025-11-01"), None);
     }
 
     #[test]

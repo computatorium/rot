@@ -597,6 +597,10 @@ def cmd_check_catalog(args: argparse.Namespace) -> None:
             names |= repo_names(u, cache)
         avail[plat] = names
     errors, aur = catalog_problems(catalog, avail, rot_package_names())
+    # Hardware rules recommend AUR drivers (legacy NVIDIA) too.
+    hardware = tomllib.loads((ROOT / "arch" / "hardware.toml").read_text())
+    for rule in hardware.get("gpu", []):
+        aur |= set(rule.get("aur", []))
     if aur and not args.no_aur:
         q = "&".join("arg[]=" + urllib.parse.quote(n) for n in sorted(aur))
         with urllib.request.urlopen("https://aur.archlinux.org/rpc/v5/info?" + q, timeout=60) as r:

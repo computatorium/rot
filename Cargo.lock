@@ -3190,8 +3190,10 @@ name = "rot-core"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "libc",
  "rot-sys",
  "serde",
+ "serde_json",
  "toml",
 ]
 

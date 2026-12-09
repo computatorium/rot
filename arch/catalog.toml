@@ -428,7 +428,7 @@ name = "AMD and Intel Vulkan"
 category = "hardware"
 description = "Vulkan and video acceleration drivers for AMD and Intel GPUs."
 platforms = ["pc"]
-packages = ["vulkan-radeon", "vulkan-intel", "intel-media-driver", "libva-mesa-driver"]
+packages = ["vulkan-radeon", "vulkan-intel", "intel-media-driver"]
 
 [[group]]
 id = "graphics-mesa-32"
