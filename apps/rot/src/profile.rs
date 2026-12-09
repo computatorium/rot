@@ -114,7 +114,7 @@ pub fn run(json: bool, yes: bool, cmd: ProfileCmd) -> Result<()> {
             }
             if !d.install.is_empty() {
                 transact(
-                    &Transaction::Install(d.install.iter().cloned().collect()),
+                    &Transaction::install(d.install.iter().cloned().collect()),
                     yes,
                 )?;
             }

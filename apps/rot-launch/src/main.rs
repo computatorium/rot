@@ -142,13 +142,50 @@ struct Launcher {
     expanded: Option<usize>,
     shown: Vec<Row>,
     extras: Extras,
+    waker: Option<rot_ui::Waker>,
+    paths: PathsView,
     extra_rows: Vec<Extra>,
     dmenu: bool,
     rows: usize,
     outcome: Rc<RefCell<Outcome>>,
 }
 
+#[derive(Default)]
+struct PathsView {
+    wanted: Option<String>,
+    shown: Vec<Extra>,
+}
+
+struct PathsFound {
+    query: String,
+    rows: Vec<Extra>,
+}
+
 impl Launcher {
+    fn find_paths(&mut self, q: &str) -> Vec<Extra> {
+        if self.paths.wanted.as_deref() != Some(q) {
+            self.paths.wanted = Some(q.to_string());
+            if let Some(w) = &self.waker {
+                let query = q.to_string();
+                if let Err(e) = w.spawn_job("launch-paths", move || PathsFound {
+                    rows: extras::paths(&query),
+                    query,
+                }) {
+                    eprintln!("rot-launch: cannot list files: {e}");
+                }
+            }
+        }
+        self.paths.shown.clone()
+    }
+
+    fn paths_found(&mut self, ui: &mut Ui, found: PathsFound) {
+        if self.paths.wanted.as_deref() != Some(found.query.as_str()) {
+            return;
+        }
+        self.paths.shown = found.rows;
+        self.filter(ui);
+    }
+
     fn uses_of(&self, i: usize) -> u32 {
         self.uses.get(i).copied().unwrap_or(0)
     }
@@ -212,11 +249,15 @@ impl Launcher {
             return (Vec::new(), true);
         }
         self.leads = true;
-        match extras::mode(q) {
+        let mode = extras::mode(q);
+        if !matches!(mode, Mode::Path(_)) {
+            self.paths = PathsView::default();
+        }
+        match mode {
             Mode::Calc(expr) => (self.extras.calc(expr), false),
             Mode::Command { rest, terminal } => (self.extras.command(rest, terminal), false),
             Mode::Windows(rest) => (self.extras.all_windows(rest), false),
-            Mode::Path(path) => (extras::paths(path), false),
+            Mode::Path(path) => (self.find_paths(path), false),
             Mode::Apps(text) => {
                 let mut rows = self.extras.inline_calc(text);
                 if rows.is_empty() {
@@ -364,6 +405,16 @@ impl App for Launcher {
             _ => {}
         }
     }
+
+    fn start(&mut self, _ui: &mut Ui, waker: rot_ui::Waker) {
+        self.waker = Some(waker);
+    }
+
+    fn message(&mut self, ui: &mut Ui, msg: rot_ui::Message) {
+        if let Ok(found) = msg.downcast::<PathsFound>() {
+            self.paths_found(ui, *found);
+        }
+    }
 }
 
 struct Assembled {
@@ -471,6 +522,8 @@ fn assemble(
         expanded: None,
         shown: Vec::new(),
         extras: Extras::new(windows),
+        waker: None,
+        paths: PathsView::default(),
         extra_rows: Vec::new(),
         leads: false,
         dmenu,
@@ -697,6 +750,14 @@ struct TrackText {
 }
 
 impl App for TrackText {
+    fn start(&mut self, ui: &mut Ui, waker: rot_ui::Waker) {
+        self.inner.start(ui, waker);
+    }
+
+    fn message(&mut self, ui: &mut Ui, msg: rot_ui::Message) {
+        self.inner.message(ui, msg);
+    }
+
     fn key(&mut self, ui: &mut Ui, k: &KeyPress) -> bool {
         self.inner.key(ui, k)
     }

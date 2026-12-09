@@ -29,7 +29,7 @@ pub fn search(json: bool, terms: &[String]) -> Result<()> {
 }
 
 pub fn add(packages: Vec<String>, yes: bool) -> Result<()> {
-    transact(&Transaction::Install(packages), yes)
+    transact(&Transaction::install(packages), yes)
 }
 
 pub fn remove(packages: Vec<String>, yes: bool) -> Result<()> {
@@ -78,40 +78,11 @@ pub fn update(json: bool, yes: bool, check: bool, record: bool, no_news: bool) -
             }
         });
     }
-    if !no_news {
-        match rot_core::news::unread() {
-            Ok(items) if !items.is_empty() => {
-                print_news(&items);
-                if !rot_core::cli::confirm(
-                    "Arch news was published since your last upgrade. Continue with the upgrade?",
-                    yes,
-                )? {
-                    return Ok(());
-                }
-            }
-            Ok(_) => {}
-            Err(e) => {
-                eprintln!("rot: could not read Arch news: {e:#}");
-                if !rot_core::cli::confirm(
-                    "Arch news could not be checked. Continue with the upgrade anyway?",
-                    yes,
-                )? {
-                    return Ok(());
-                }
-            }
-        }
-    }
-    transact(&Transaction::Upgrade { install: vec![] }, yes)?;
+    crate::ui::transact_news(&Transaction::install(vec![]), yes, !no_news)?;
     eprintln!(
         "Upgrade complete. Run `rot doctor` to check for .pacnew files and a pending reboot."
     );
     Ok(())
-}
-
-fn print_news(items: &[rot_core::news::Item]) {
-    for i in items {
-        println!("• {}\n  {}", i.title, i.link);
-    }
 }
 
 pub fn news(json: bool, all: bool) -> Result<()> {
@@ -124,7 +95,7 @@ pub fn news(json: bool, all: bool) -> Result<()> {
         if items.is_empty() {
             println!("No Arch news since your last full upgrade.");
         }
-        print_news(items);
+        crate::ui::print_news(items);
     })
 }
 
@@ -273,7 +244,7 @@ pub fn group(json: bool, yes: bool, cmd: GroupCmd) -> Result<()> {
                 println!("{id} is already installed.");
                 return Ok(());
             }
-            transact(&Transaction::Install(todo), yes)
+            transact(&Transaction::install(todo), yes)
         }
         GroupCmd::Remove { id } => {
             let g = c.group(&id).ok_or_else(|| {
@@ -346,7 +317,7 @@ pub fn desktop(json: bool, yes: bool, cmd: DesktopCmd) -> Result<()> {
             if !d.aur.is_empty() {
                 eprintln!("{} also needs AUR packages: {}", d.name, d.aur.join(" "));
             }
-            transact(&Transaction::Install(d.packages.clone()), yes)
+            transact(&Transaction::install(d.packages.clone()), yes)
         }
     }
 }

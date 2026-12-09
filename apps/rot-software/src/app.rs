@@ -213,7 +213,6 @@ struct TxnPage {
     changes: Id<Tbl>,
     log: Id<Tbl>,
     confirm: Id<Button>,
-    install_only: Id<Button>,
     cancel: Id<Button>,
     close: Id<Button>,
 }
@@ -232,7 +231,6 @@ struct Txn {
     gen_id: u64,
     changes: Vec<Change>,
 
-    alt: Option<Vec<String>>,
     note: String,
     log: Vec<String>,
 
@@ -567,11 +565,6 @@ impl Software {
         let log = table(ui, p, &[("pacman output", ColumnWidth::Fr(1.0))], false);
         let b = bar(ui, p);
         let confirm = ui.add(b, Button::new("Confirm"), Layout::default());
-        let install_only = ui.add(
-            b,
-            Button::new("Install without updating"),
-            Layout::default(),
-        );
         let cancel = ui.add(b, Button::new("Cancel"), Layout::default());
         let close = ui.add(b, Button::new("Close"), Layout::default());
         TxnPage {
@@ -581,7 +574,6 @@ impl Software {
             changes,
             log,
             confirm,
-            install_only,
             cancel,
             close,
         }
@@ -607,10 +599,6 @@ impl Software {
         if let Some(e) = self.component.open_preferences(ui, focus) {
             self.problem(ui, e);
         }
-    }
-
-    fn updates_pending(&self) -> bool {
-        self.pending.as_ref().is_some_and(|p| !p.updates.is_empty())
     }
 
     fn main_table(&self) -> Option<Id<Tbl>> {
@@ -949,13 +937,7 @@ impl Software {
         set_rows(ui, self.updates.list, rows);
     }
 
-    fn begin(
-        &mut self,
-        ui: &mut Ui,
-        t: Transaction,
-        alt: Option<Vec<String>>,
-        after_aur: Vec<String>,
-    ) {
+    fn begin(&mut self, ui: &mut Ui, t: Transaction, after_aur: Vec<String>) {
         if let Err(e) = t.validate() {
             self.problem(ui, format!("Refused: {e:#}"));
             return;
@@ -967,7 +949,6 @@ impl Software {
             stage: Stage::Previewing,
             gen_id: self.gen_counter,
             changes: Vec::new(),
-            alt,
             note: "Computing the preview".into(),
             log: Vec::new(),
             after_aur,
@@ -1003,9 +984,7 @@ impl Software {
             }
             return;
         }
-        let pending = self.updates_pending();
-        let t = model::install_transaction(names.clone(), pending);
-        self.begin(ui, t, pending.then_some(names), aur);
+        self.begin(ui, Transaction::install(names), aur);
     }
 
     fn is_flatpak(&self, name: &str, installed: bool) -> bool {
@@ -1053,7 +1032,7 @@ impl Software {
             self.say(ui, "Nothing selected.");
             return;
         }
-        self.begin(ui, Transaction::Remove(names), None, Vec::new());
+        self.begin(ui, Transaction::Remove(names), Vec::new());
     }
 
     fn preview_done(&mut self, ui: &mut Ui, id: u64, r: Result<Vec<Change>, String>) {
@@ -1065,14 +1044,7 @@ impl Software {
                 x.note = if rows.is_empty() {
                     "Nothing to do.".into()
                 } else {
-                    let mut n = model::summary(&rows);
-                    if matches!(x.t, Transaction::Upgrade { .. }) {
-                        n.push_str(
-                            ". Package databases are refreshed when the transaction runs; \
-pacman checks again and asks nothing more.",
-                        );
-                    }
-                    n
+                    model::summary(&rows)
                 };
                 x.changes = rows;
                 x.stage = Stage::Review;
@@ -1165,20 +1137,18 @@ pacman checks again and asks nothing more.",
 
     fn refresh_txn(&mut self, ui: &mut Ui) {
         let Some(x) = &self.txn else { return };
-        let (stage, note, alt) = (x.stage, x.note.clone(), x.alt.is_some());
+        let (stage, note) = (x.stage, x.note.clone());
         let title = match &x.t {
             Transaction::Upgrade { install } if install.is_empty() => "Update system".to_string(),
             Transaction::Upgrade { install } => {
                 format!("Update system and install {}", install.join(" "))
             }
-            Transaction::Install(p) => format!("Install {}", p.join(" ")),
             Transaction::Remove(p) => format!("Remove {}", p.join(" ")),
             Transaction::CleanCache { .. } => "Clean cache".into(),
         };
         let action = match &x.t {
             Transaction::Upgrade { install } if install.is_empty() => "Update system",
             Transaction::Upgrade { .. } => "Update system and install",
-            Transaction::Install(_) => "Install",
             Transaction::Remove(_) => "Remove",
             Transaction::CleanCache { .. } => "Clean",
         };
@@ -1229,7 +1199,6 @@ pacman checks again and asks nothing more.",
         ui.set_hidden(tp.changes, show_log || !has_changes);
         let review = stage == Stage::Review;
         ui.set_hidden(tp.confirm, !(review && has_changes));
-        ui.set_hidden(tp.install_only, !(review && alt));
         ui.set_hidden(
             tp.cancel,
             !matches!(stage, Stage::Previewing | Stage::Review),
@@ -1243,16 +1212,11 @@ pacman checks again and asks nothing more.",
         if focus.is_some() {
             ui.set_focus(focus);
         }
-        match stage {
-            Stage::Review if alt => self.problem(
-                ui,
-                "Updates are pending. Installing without updating risks a partial upgrade, which Arch does not support.",
-            ),
-            Stage::Review => self.say(
+        if stage == Stage::Review {
+            self.say(
                 ui,
                 "Review the changes above. Nothing happens until you confirm.",
-            ),
-            _ => {}
+            );
         }
     }
 
@@ -1473,22 +1437,10 @@ pacman checks again and asks nothing more.",
                 Transaction::Upgrade {
                     install: Vec::new(),
                 },
-                None,
                 Vec::new(),
             );
         } else if w == t.confirm {
             self.confirm(ui);
-        } else if w == t.install_only {
-            let alt = self.txn.as_ref().and_then(|x| x.alt.clone());
-            let aur = self
-                .txn
-                .as_mut()
-                .map(|x| std::mem::take(&mut x.after_aur))
-                .unwrap_or_default();
-            self.txn = None;
-            if let Some(n) = alt {
-                self.begin(ui, Transaction::Install(n), None, aur);
-            }
         } else if w == t.cancel || w == t.close {
             self.end_txn(ui);
         }
@@ -1582,7 +1534,7 @@ pacman checks again and asks nothing more.",
             "clean-cache" => {
                 if self.txn.is_none() {
                     let keep = self.config.software.cache_keep;
-                    self.begin(ui, Transaction::CleanCache { keep }, None, Vec::new());
+                    self.begin(ui, Transaction::CleanCache { keep }, Vec::new());
                 }
             }
             "refresh" => {

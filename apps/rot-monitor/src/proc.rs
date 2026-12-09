@@ -199,15 +199,15 @@ impl ProcSampler {
         }
     }
 
-    pub fn sample(&mut self, pss_for: &HashSet<u32>, my_uid: u32) -> Vec<Proc> {
+    pub fn sample(&mut self, pss_for: &HashSet<u32>, my_uid: u32, out: &mut Vec<Proc>) {
         let now = Instant::now();
         let dt = self.last.map_or(0.0, |t| (now - t).as_secs_f64());
         self.last = Some(now);
         self.round += 1;
         let round = self.round;
-        let mut out = Vec::with_capacity(self.known.len().max(256));
+        out.clear();
         let Ok(dir) = fs::read_dir(&self.root) else {
-            return out;
+            return;
         };
         let mut path = self.root.clone();
         let mut passwd_stale = false;
@@ -325,7 +325,6 @@ impl ProcSampler {
         if passwd_stale {
             self.load_users();
         }
-        out
     }
 }
 

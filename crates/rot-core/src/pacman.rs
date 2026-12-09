@@ -262,13 +262,64 @@ impl Recorded {
     }
 }
 
+const SYSTEM_DB: &str = "/var/lib/pacman";
+
+struct ScratchDb(std::path::PathBuf);
+
+impl ScratchDb {
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+
+    fn synced() -> Result<ScratchDb> {
+        use std::os::unix::fs::DirBuilderExt;
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static N: AtomicU32 = AtomicU32::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "rot-pacman-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
+        let db = ScratchDb(dir);
+        db.refresh()?;
+        Ok(db)
+    }
+
+    fn refresh(&self) -> Result<()> {
+        let system = std::path::Path::new(SYSTEM_DB);
+        std::os::unix::fs::symlink(system.join("local"), self.0.join("local"))?;
+        let sync = self.0.join("sync");
+        std::fs::create_dir(&sync)?;
+        for e in std::fs::read_dir(system.join("sync"))?.flatten() {
+            if e.path().extension().is_some_and(|x| x == "db") {
+                std::fs::copy(e.path(), sync.join(e.file_name()))?;
+            }
+        }
+        let f = Cmd::tool("pacman")?
+            .args(["-Sy", "--dbpath"])
+            .arg(&self.0)
+            .args(["--logfile", "/dev/null"])
+            .env("LC_ALL", "C")
+            .capture(&CancelToken::new())?;
+        if !f.success() {
+            bail!(f.describe_failure("pacman -Sy (scratch database)"));
+        }
+        Ok(())
+    }
+}
+
+impl Drop for ScratchDb {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 pub const PRINT_FORMAT: &str = "%n %v %r %s";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Transaction {
     Upgrade { install: Vec<String> },
-
-    Install(Vec<String>),
 
     Remove(Vec<String>),
 
@@ -276,10 +327,13 @@ pub enum Transaction {
 }
 
 impl Transaction {
+    pub fn install(packages: Vec<String>) -> Transaction {
+        Transaction::Upgrade { install: packages }
+    }
+
     fn packages(&self) -> &[String] {
         match self {
-            Transaction::Upgrade { install } => install,
-            Transaction::Install(p) | Transaction::Remove(p) => p,
+            Transaction::Upgrade { install: p } | Transaction::Remove(p) => p,
             Transaction::CleanCache { .. } => &[],
         }
     }
@@ -292,7 +346,7 @@ impl Transaction {
         {
             bail!("invalid package name {p:?}");
         }
-        if matches!(self, Transaction::Install(p) | Transaction::Remove(p) if p.is_empty()) {
+        if matches!(self, Transaction::Remove(p) if p.is_empty()) {
             bail!("no packages given");
         }
         Ok(())
@@ -304,8 +358,8 @@ impl Transaction {
 
     pub fn argv_with(&self, no_confirm: bool, extra: &[&str]) -> Vec<String> {
         let (program, opts): (&str, &[&str]) = match self {
-            Transaction::Upgrade { .. } => ("pacman", &["-Syu"]),
-            Transaction::Install(_) => ("pacman", &["-S", "--needed"]),
+            Transaction::Upgrade { install } if install.is_empty() => ("pacman", &["-Syu"]),
+            Transaction::Upgrade { .. } => ("pacman", &["-Syu", "--needed"]),
             Transaction::Remove(_) => ("pacman", &["-Rs"]),
             Transaction::CleanCache { keep } => {
                 return vec!["paccache".into(), "-r".into(), format!("-k{keep}")];
@@ -330,8 +384,8 @@ impl Transaction {
     pub fn preview_argv(&self) -> Result<Vec<String>> {
         self.validate()?;
         let (opts, pkgs): (&[&str], &[String]) = match self {
-            Transaction::Upgrade { install } => (&["-Su"], install),
-            Transaction::Install(p) => (&["-S", "--needed"], p),
+            Transaction::Upgrade { install } if install.is_empty() => (&["-Su"], install),
+            Transaction::Upgrade { install } => (&["-Su", "--needed"], install),
             Transaction::Remove(p) => (&["-Rs"], p),
             Transaction::CleanCache { .. } => bail!("nothing to preview"),
         };
@@ -350,7 +404,15 @@ impl Transaction {
     }
 
     pub fn preview(&self) -> Result<String> {
-        let argv = self.preview_argv()?;
+        let mut argv = self.preview_argv()?;
+        let scratch = match self {
+            Transaction::Upgrade { .. } => Some(ScratchDb::synced()?),
+            _ => None,
+        };
+        if let Some(db) = &scratch {
+            argv.insert(1, db.path().display().to_string());
+            argv.insert(1, "--dbpath".into());
+        }
         let (program, args) = argv
             .split_first()
             .ok_or_else(|| anyhow::anyhow!("pacman preview: empty command"))?;
