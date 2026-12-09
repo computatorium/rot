@@ -202,6 +202,20 @@ pub struct Overrides {
     /// `false` disables animation.
     pub motion: Option<bool>,
     pub ligatures: Option<bool>,
+    /// freedesktop icon theme name (`Adwaita`, `Papirus`): a plain
+    /// directory name under an icons directory, never a path.
+    #[serde(default, deserialize_with = "icon_theme_name")]
+    pub icon_theme: Option<String>,
+}
+
+fn icon_theme_name<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    let s = String::deserialize(d)?;
+    if s.is_empty() || s == "." || s == ".." || s.contains(['/', '\0']) {
+        return Err(serde::de::Error::custom(format!(
+            "icon_theme {s:?} must be an icon theme name such as \"Adwaita\", not a path"
+        )));
+    }
+    Ok(Some(s))
 }
 
 impl Overrides {
