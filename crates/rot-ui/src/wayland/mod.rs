@@ -595,7 +595,7 @@ impl State {
 
     /// rot.toml or a palette changed on disk.
     fn theme_changed(&mut self) {
-        let Some((w, tw)) = &mut self.watch else {
+        let Some((w, _)) = &mut self.watch else {
             return;
         };
         let changed = w.drain();
