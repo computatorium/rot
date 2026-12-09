@@ -72,6 +72,14 @@ label = "Hide after"
 help = "How long the pointer stays off the panel before it hides."
 
 [[key]]
+path = "bar.floating"
+group = "bar"
+type = "bool"
+default = false
+label = "Floating panel"
+help = "Leave a gap between the panel and the screen edges instead of attaching it to them."
+
+[[key]]
 path = "bar.outputs"
 group = "bar"
 type = "list"
@@ -288,7 +296,7 @@ type = "list"
 item = { type = "string" }
 default = []
 label = "Muted apps"
-help = "Application names whose notifications go straight to the history without appearing. Critical ones still appear."
+help = "Application names whose notifications go straight to the history without appearing. Critical ones still appear. Right-click a card in the notification centre to mute or unmute its app."
 
 [[key]]
 path = "brightness.step"
