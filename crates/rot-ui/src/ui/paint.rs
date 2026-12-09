@@ -80,6 +80,14 @@ impl Ui {
             }
         }
         self.order = order;
+        if let Some(n) = self.drop_hover.and_then(|id| self.node(id)) {
+            let frame = n.px;
+            let bw = (px(g.theme.metrics.border, self.scale) * 2).max(1);
+            for r in region {
+                painter.set_clip(frame.intersect(r));
+                painter.frame(frame, bw, g.theme.list.focus);
+            }
+        }
         stats::add(Stat::PaintUs, started.elapsed().as_micros() as u64);
     }
 
@@ -243,5 +251,46 @@ impl Ui {
         let at = crate::geom::hit_px(y, self.scale) - bar.strip.y0 - grab;
         let o = scrollbar::offset_at(bar.strip.h(), bar.thumb.len, at, bar.max_offset);
         self.set_scroll(id, o);
+    }
+}
+
+pub struct DragPixels {
+    pub width: u32,
+    pub height: u32,
+    pub bgra: Vec<u8>,
+}
+
+impl Ui {
+    pub fn render_drag_icon(&mut self, icon: &crate::widget::DragIcon, scale: f32) -> Option<DragPixels> {
+        let env = Rc::clone(&self.env);
+        let mut g = Guards::take(&env)?;
+        let m = g.theme.metrics;
+        let look = g.theme.list.clone();
+        let style = g.theme.text_style(&look).clone();
+        let layout = g.text.layout(&icon.label, &style, Some(m.dialog_narrow), scale);
+        let glyph = icon.image.as_ref().map(|_| m.icon_md);
+        let lead = glyph.map_or(0.0, |g| g + m.sm);
+        let w = (m.sm * 2.0 + lead + layout.width()).ceil();
+        let h = m.control_h.max(layout.height() + m.sm);
+        let (wp, hp) = (px(w, scale).max(1) as u32, px(h, scale).max(1) as u32);
+        let mut data = vec![0u8; wp as usize * hp as usize * 4];
+        let mut painter = Painter::new(&mut data, wp, hp, rot_text::PixelOrder::Bgra);
+        let full = PxRect::new(0, 0, wp as i32, hp as i32);
+        painter.fill(full, look.selection);
+        painter.frame(full, px(m.border, scale).max(1), look.focus);
+        let mut x = px(m.sm, scale);
+        if let (Some(img), Some(sz)) = (&icon.image, glyph) {
+            let s = px(sz, scale);
+            let y = (hp as i32 - s) / 2;
+            painter.image_nearest(img, PxRect::new(x, y, x + s, y + s), None);
+            x += s + px(m.sm, scale);
+        }
+        let ty = (hp as f32 - layout.height() * scale) / 2.0;
+        painter.text(&mut g.text, &layout, x as f32, ty, look.selection_text);
+        Some(DragPixels {
+            width: wp,
+            height: hp,
+            bgra: data,
+        })
     }
 }

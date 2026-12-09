@@ -44,6 +44,17 @@ pub fn offer(op: ClipOp, paths: &[PathBuf]) -> ClipData {
     d
 }
 
+pub fn drag_offer(paths: &[PathBuf]) -> ClipData {
+    let a = paths.to_vec();
+    let mut d = ClipData::new().with(URI_LIST, move || to_uri_list(&a).into_bytes());
+    let text = to_paths(paths);
+    for m in TEXT_MIMES {
+        let t = text.clone();
+        d = d.with(m, move || t.clone().into_bytes());
+    }
+    d
+}
+
 pub fn offer_text(paths: &[PathBuf]) -> ClipData {
     let text = to_paths(paths);
     let mut d = ClipData::new();

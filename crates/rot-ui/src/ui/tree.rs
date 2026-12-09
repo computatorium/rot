@@ -66,6 +66,7 @@ pub(super) struct Node {
     pub(super) hidden: bool,
 
     pub(super) drops: Vec<String>,
+    pub(super) drop_actions: (crate::widget::DragActions, crate::widget::DragAction),
 
     pub(super) access_dirty: bool,
 
@@ -113,6 +114,7 @@ impl Ui {
             name: None,
             hidden: false,
             drops: Vec::new(),
+            drop_actions: (crate::widget::DragActions::COPY, crate::widget::DragAction::Copy),
             access_dirty: false,
             access_shown: false,
             touched: false,

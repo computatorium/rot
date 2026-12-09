@@ -3,14 +3,14 @@ use std::io::{Read, Write};
 use sctk::data_device_manager::WritePipe;
 use sctk::data_device_manager::data_device::DataDeviceHandler;
 use sctk::data_device_manager::data_offer::{DataOfferHandler, DragOffer};
-use sctk::data_device_manager::data_source::DataSourceHandler;
+use sctk::data_device_manager::data_source::{DataSourceHandler, DragSource};
 use sctk::primary_selection::device::PrimarySelectionDeviceHandler;
 use sctk::primary_selection::selection::PrimarySelectionSourceHandler;
 use sctk::reexports::calloop::PostAction;
 use sctk::reexports::client::protocol::{
     wl_data_device,
     wl_data_device_manager::{self, DndAction},
-    wl_data_source, wl_surface,
+    wl_data_source, wl_shm, wl_surface,
 };
 use sctk::reexports::client::{Connection, QueueHandle};
 use sctk::reexports::protocols::wp::primary_selection::zv1::client::{
@@ -20,7 +20,9 @@ use sctk::reexports::protocols::wp::primary_selection::zv1::client::{
 use smithay_client_toolkit as sctk;
 
 use crate::clipboard::{ClipData, pick_mime};
-use crate::widget::{Request, WidgetId};
+use crate::widget::{
+    DragAction, DragActions, DragIcon, DropInfo, Point, Request, WidgetId,
+};
 
 use super::State;
 use super::win::WinId;
@@ -38,9 +40,137 @@ pub(super) fn paste_accumulate(buf: &mut Vec<u8>, over: &mut bool, chunk: &[u8])
     }
 }
 
+pub(super) struct DragOut {
+    source: DragSource,
+    data: ClipData,
+    origin: WinId,
+    widget: WidgetId,
+    icon: wl_surface::WlSurface,
+    _buffer: sctk::shm::slot::Buffer,
+    _pool: sctk::shm::slot::SlotPool,
+    action: Option<DragAction>,
+}
+
+impl Drop for DragOut {
+    fn drop(&mut self) {
+        self.icon.destroy();
+    }
+}
+
+fn to_wl(a: DragActions) -> DndAction {
+    let mut r = DndAction::empty();
+    if a.copy {
+        r |= DndAction::Copy;
+    }
+    if a.move_ {
+        r |= DndAction::Move;
+    }
+    if a.ask {
+        r |= DndAction::Ask;
+    }
+    r
+}
+
+fn from_wl(a: DndAction) -> Option<DragAction> {
+    if a.contains(DndAction::Move) {
+        Some(DragAction::Move)
+    } else if a.contains(DndAction::Copy) {
+        Some(DragAction::Copy)
+    } else if a.contains(DndAction::Ask) {
+        Some(DragAction::Ask)
+    } else {
+        None
+    }
+}
+
+fn preferred_wl(a: DragAction) -> DndAction {
+    match a {
+        DragAction::Copy => DndAction::Copy,
+        DragAction::Move => DndAction::Move,
+        DragAction::Ask => DndAction::Ask,
+    }
+}
+
 impl State {
+    fn start_drag(
+        &mut self,
+        qh: &QueueHandle<State>,
+        id: WinId,
+        source: WidgetId,
+        data: ClipData,
+        actions: DragActions,
+        icon: DragIcon,
+    ) {
+        if self.drag_out.is_some() {
+            return;
+        }
+        let Some((origin, pixels, scale)) = self.idx(id).and_then(|i| self.win_mut(i)).and_then(|w| {
+            let scale = w.scale().ceil().max(1.0);
+            let px = w.ui.render_drag_icon(&icon, scale)?;
+            Some((w.surf.wl().clone(), px, scale as i32))
+        }) else {
+            return;
+        };
+        let (w, h) = (pixels.width as i32, pixels.height as i32);
+        let Ok(mut pool) = sctk::shm::slot::SlotPool::new(
+            (w * h * 4) as usize,
+            &self.shm,
+        ) else {
+            return;
+        };
+        let Ok((buffer, canvas)) =
+            pool.create_buffer(w, h, w * 4, wl_shm::Format::Argb8888)
+        else {
+            return;
+        };
+        let n = canvas.len().min(pixels.bgra.len());
+        if let (Some(d), Some(s)) = (canvas.get_mut(..n), pixels.bgra.get(..n)) {
+            d.copy_from_slice(s);
+        }
+        let surface = self.compositor.create_surface(qh);
+        surface.set_buffer_scale(scale);
+        if buffer.attach_to(&surface).is_err() {
+            surface.destroy();
+            return;
+        }
+        surface.damage_buffer(0, 0, w, h);
+        let (Some(ddm), Some(dev)) = (&self.ddm, &self.data_device) else {
+            surface.destroy();
+            return;
+        };
+        let src = ddm.create_drag_and_drop_source(qh, data.mimes(), to_wl(actions));
+        src.start_drag(dev, &origin, Some(&surface), self.serial);
+        surface.commit();
+        self.drag_out = Some(DragOut {
+            source: src,
+            data,
+            origin: id,
+            widget: source,
+            icon: surface,
+            _buffer: buffer,
+            _pool: pool,
+            action: None,
+        });
+    }
+
+    fn drag_finished(&mut self, finished: bool) {
+        let Some(out) = self.drag_out.take() else {
+            return;
+        };
+        let action = finished.then_some(out.action).flatten();
+        if let Some(win) = self.idx(out.origin).and_then(|i| self.win_mut(i)) {
+            win.ui.drag_ended(out.widget, action);
+        }
+    }
+
     pub(super) fn request(&mut self, qh: &QueueHandle<State>, id: WinId, r: Request) {
         match r {
+            Request::StartDrag {
+                source,
+                data,
+                actions,
+                icon,
+            } => self.start_drag(qh, id, source, data, actions, icon),
             Request::SetClipboard(d) => {
                 let (Some(ddm), Some(dev)) = (&self.ddm, &self.data_device) else {
                     return;
@@ -180,33 +310,46 @@ pub(super) struct Drag {
     pub(super) win: WinId,
     offered: Vec<String>,
     target: Option<(WidgetId, String)>,
+    at: Point,
+    action: Option<DragAction>,
 }
 
 impl State {
     fn drag_at(&mut self, win: WinId, offered: Vec<String>, x: f64, y: f64) {
-        let Some(target) = self
+        let at = Point::new(x as f32, y as f32);
+        let found = self
             .idx(win)
             .and_then(|i| self.win_mut(i))
-            .map(|w| w.ui.drop_target(x as f32, y as f32, &offered))
-        else {
+            .map(|w| w.ui.drop_target(at.x, at.y, &offered));
+        let Some(found) = found else {
             self.drag = None;
             return;
         };
-        if let Some(off) = self
+        let action = self
             .data_device
             .as_ref()
             .and_then(|d| d.data().drag_offer())
-        {
-            let mime = target.as_ref().map(|t| t.1.clone());
-            off.accept_mime_type(off.serial, mime.clone());
-            if mime.is_some() {
-                off.set_actions(DndAction::Copy, DndAction::Copy);
-            }
+            .and_then(|off| {
+                let mime = found.as_ref().map(|t| t.mime.clone());
+                off.accept_mime_type(off.serial, mime);
+                let t = found.as_ref()?;
+                off.set_actions(to_wl(t.actions), preferred_wl(t.preferred));
+                from_wl(off.selected_action)
+            });
+        let action = action.or_else(|| self.drag.as_ref().and_then(|d| d.action));
+        if let Some(w) = self.idx(win).and_then(|i| self.win_mut(i)) {
+            w.ui.drag_hover(
+                found
+                    .as_ref()
+                    .map(|t| (t.id, at, action.unwrap_or(t.preferred))),
+            );
         }
         self.drag = Some(Drag {
             win,
             offered,
-            target,
+            target: found.map(|t| (t.id, t.mime)),
+            at,
+            action,
         });
     }
 
@@ -222,6 +365,12 @@ impl State {
         let Some((target, mime)) = drag.target else {
             off.destroy();
             return;
+        };
+        let info = DropInfo {
+            at: drag.at,
+            action: from_wl(off.selected_action)
+                .or(drag.action)
+                .unwrap_or(DragAction::Copy),
         };
         let pipe = match off.receive(mime.clone()) {
             Ok(p) => p,
@@ -245,7 +394,7 @@ impl State {
                             eprintln!("rot-ui: the dropped data is larger than 64 MiB; refused");
                         } else if let Some(w) = st.idx(win).and_then(|i| st.win_mut(i)) {
                             let data = ClipData::new().with_bytes(&mime, std::mem::take(&mut buf));
-                            w.ui.dropped(target, data);
+                            w.ui.dropped(target, data, info);
                         }
                         PostAction::Remove
                     }
@@ -284,7 +433,11 @@ impl DataDeviceHandler for State {
         self.drag_at(win, offered, x, y);
     }
     fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_data_device::WlDataDevice) {
-        self.drag = None;
+        if let Some(d) = self.drag.take()
+            && let Some(w) = self.idx(d.win).and_then(|i| self.win_mut(i))
+        {
+            w.ui.drag_hover(None);
+        }
     }
     fn motion(
         &mut self,
@@ -329,8 +482,11 @@ impl DataOfferHandler for State {
         _: &Connection,
         _: &QueueHandle<Self>,
         _: &mut DragOffer,
-        _: wl_data_device_manager::DndAction,
+        a: wl_data_device_manager::DndAction,
     ) {
+        if let Some(d) = &mut self.drag {
+            d.action = from_wl(a);
+        }
     }
 }
 
@@ -354,11 +510,14 @@ impl DataSourceHandler for State {
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
-        _: &wl_data_source::WlDataSource,
+        src: &wl_data_source::WlDataSource,
         mime: String,
         fd: WritePipe,
     ) {
-        send(&self.clipboard, &mime, fd);
+        match &self.drag_out {
+            Some(o) if o.source.inner() == src => send(&o.data, &mime, fd),
+            _ => send(&self.clipboard, &mime, fd),
+        }
     }
     fn cancelled(
         &mut self,
@@ -368,6 +527,9 @@ impl DataSourceHandler for State {
     ) {
         if self.copy_source.as_ref().is_some_and(|c| c.inner() == s) {
             self.copy_source = None;
+        }
+        if self.drag_out.as_ref().is_some_and(|o| o.source.inner() == s) {
+            self.drag_finished(false);
         }
     }
 
@@ -384,14 +546,18 @@ impl DataSourceHandler for State {
         _: &QueueHandle<Self>,
         _: &wl_data_source::WlDataSource,
     ) {
+        self.drag_finished(true);
     }
     fn action(
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
-        _: &wl_data_source::WlDataSource,
-        _: wl_data_device_manager::DndAction,
+        s: &wl_data_source::WlDataSource,
+        a: wl_data_device_manager::DndAction,
     ) {
+        if let Some(o) = self.drag_out.as_mut().filter(|o| o.source.inner() == s) {
+            o.action = from_wl(a);
+        }
     }
 }
 

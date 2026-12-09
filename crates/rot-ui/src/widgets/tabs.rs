@@ -84,6 +84,7 @@ pub struct Tabs {
     e: Entries,
     strip_h: f32,
     closable: bool,
+    reorderable: bool,
     tips: Vec<Option<String>>,
     strip: StripLayout,
 
@@ -109,6 +110,7 @@ impl Tabs {
             e,
             strip_h: 0.0,
             closable: false,
+            reorderable: false,
             tips: vec![None; n],
             strip: StripLayout::default(),
             scroll: 0.0,
@@ -126,6 +128,34 @@ impl Tabs {
         self.closable = c;
         self.strip_key = None;
         self
+    }
+
+    pub fn reorderable(mut self, r: bool) -> Tabs {
+        self.reorderable = r;
+        self
+    }
+
+    pub fn move_tab(&mut self, from: usize, to: usize) -> bool {
+        let n = self.e.titles.len();
+        if from >= n || to >= n || from == to {
+            return false;
+        }
+        let t = self.e.titles.remove(from);
+        self.e.titles.insert(to, t);
+        let tip = self.tips.remove(from);
+        self.tips.insert(to, tip);
+        let sel = self.e.selected;
+        self.e.selected = if sel == from {
+            to
+        } else if from < sel && sel <= to {
+            sel - 1
+        } else if to <= sel && sel < from {
+            sel + 1
+        } else {
+            sel
+        };
+        self.after_edit();
+        true
     }
 
     pub fn value(&self) -> usize {
@@ -461,6 +491,21 @@ impl Widget for Tabs {
                 used
             }
             Input::PointerMove { x, y } => {
+                if self.reorderable
+                    && let Some((Part::Tab(i), BUTTON_LEFT)) = self.pressed
+                {
+                    let at = *x - b.x0 + self.scroll;
+                    let over = self.strip.tabs.iter().position(|(a, z)| at >= *a && at < *z);
+                    if let Some(j) = over
+                        && j != i
+                        && self.move_tab(i, j)
+                    {
+                        self.pressed = Some((Part::Tab(j), BUTTON_LEFT));
+                        cx.emit(Event::TabMoved(cx.id, i, j));
+                        cx.repaint();
+                        return true;
+                    }
+                }
                 let p = self.hit(*x, *y, b, h, xs);
                 self.set_hot(cx, p);
                 false

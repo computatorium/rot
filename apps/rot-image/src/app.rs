@@ -2540,7 +2540,7 @@ impl App for Viewer {
             Event::RowContext(w, _, at) if w == self.view.id() => {
                 ui.open_menu_at(at, self.context_menu(), false);
             }
-            Event::Dropped(_, data) => self.dropped(ui, &data),
+            Event::Dropped(_, data, _) => self.dropped(ui, &data),
             _ => {}
         }
     }

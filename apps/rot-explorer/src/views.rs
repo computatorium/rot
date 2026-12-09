@@ -8,9 +8,14 @@ const FILE_MAX: u64 = 1 << 20;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
     pub path: String,
-    pub icons: bool,
+    #[serde(default)]
+    pub view: String,
     pub sort: usize,
     pub desc: bool,
+    #[serde(default)]
+    pub group: String,
+    #[serde(default)]
+    pub columns: Vec<u8>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -43,13 +48,11 @@ impl Views {
         self.entries.iter().find(|e| e.path == key)
     }
 
-    pub fn set(&mut self, dir: &Path, icons: bool, sort: usize, desc: bool) {
+    pub fn set(&mut self, dir: &Path, entry: Entry) {
         let Some(key) = dir.to_str() else { return };
         let entry = Entry {
             path: key.to_string(),
-            icons,
-            sort,
-            desc,
+            ..entry
         };
         if self.entries.last() == Some(&entry) {
             return;

@@ -36,6 +36,9 @@ pub struct Explorer {
     pub open_new_file: bool,
 
     pub view: String,
+    pub group: String,
+    pub columns: Vec<String>,
+    pub new_tab_here: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -48,11 +51,59 @@ pub struct Action {
     pub terminal: bool,
 }
 
-pub const SORTS: [&str; 4] = ["name", "size", "modified", "type"];
+pub const SORTS: [&str; 6] = ["name", "size", "modified", "type", "permissions", "owner"];
+
+pub const COLUMN_TITLES: [&str; 6] = ["Name", "Size", "Modified", "Type", "Permissions", "Owner"];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum View {
+    List,
+    Icons,
+    Compact,
+}
+
+impl View {
+    pub fn id(self) -> &'static str {
+        match self {
+            View::List => "list",
+            View::Icons => "icons",
+            View::Compact => "compact",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<View> {
+        match s {
+            "list" => Some(View::List),
+            "icons" => Some(View::Icons),
+            "compact" => Some(View::Compact),
+            _ => None,
+        }
+    }
+}
 
 impl Config {
-    pub fn icons(&self) -> bool {
-        self.explorer.view == "icons"
+    pub fn view(&self) -> View {
+        View::parse(&self.explorer.view).unwrap_or(View::List)
+    }
+
+    pub fn group(&self) -> crate::model::Group {
+        crate::model::Group::parse(&self.explorer.group)
+    }
+
+    pub fn columns(&self) -> Vec<u8> {
+        let mut out: Vec<u8> = Vec::new();
+        for id in &self.explorer.columns {
+            if let Some(i) = SORTS.iter().position(|s| s == id)
+                && let Ok(i) = u8::try_from(i)
+                && !out.contains(&i)
+            {
+                out.push(i);
+            }
+        }
+        if out.is_empty() {
+            out.push(0);
+        }
+        out
     }
 
     pub fn sort_column(&self) -> usize {

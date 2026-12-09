@@ -1,12 +1,16 @@
 mod actions;
 mod app;
 mod archive;
+mod batch;
+mod chown;
 mod clipboard;
+mod complete;
 mod config;
 mod dialogs;
 use rot_desktop::mime;
 mod model;
 mod ops;
+mod pane;
 mod places;
 mod props;
 mod rename;
@@ -28,7 +32,7 @@ Browse, open, copy, move, trash and delete files.
   -h, --help      Show this help.
 
 Keys: Ctrl+L location, Ctrl+F filter by name, Ctrl+Shift+F search, Ctrl+H hidden files,
-Ctrl+1/2 details or icon view, Ctrl+C/X/V copy/cut/paste, F2 rename,
+Ctrl+1/2/3 details, icon or compact view, Ctrl+T new tab, F3 split view, Ctrl+C/X/V copy/cut/paste, F2 rename,
 Delete to Trash, Shift+Delete delete, Ctrl+Z undo, Ctrl+Shift+N new folder, F5 refresh,
 Alt+Left/Right/Up history and parent, F1 help, Ctrl+Q quit.
 Every key is rebindable in Preferences (Ctrl+,) or the [keys] table of ~/.config/rot/explorer.toml

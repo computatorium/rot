@@ -2098,7 +2098,7 @@ impl App for Reader {
                 let menu = self.context_menu(ui);
                 ui.open_menu_at(at, menu, false);
             }
-            Event::Dropped(_, data) => self.dropped(ui, &data),
+            Event::Dropped(_, data, _) => self.dropped(ui, &data),
             _ => {}
         }
     }

@@ -165,6 +165,10 @@ impl List {
         self.offset = self.offset.clamp(0.0, self.max_offset());
     }
 
+    pub fn index_at(&self, y: f32) -> Option<usize> {
+        self.row_at(y)
+    }
+
     fn row_at(&self, y: f32) -> Option<usize> {
         if self.row_h <= 0.0 {
             return None;

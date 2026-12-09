@@ -25,10 +25,28 @@ help = "Commands that appear in the context menu. In the command, %f is the sele
 path = "explorer.view"
 group = "view"
 type = "choice"
-choices = [["list", "List"], ["icons", "Icons"]]
+choices = [["list", "Details"], ["icons", "Icons"], ["compact", "Compact"]]
 default = "list"
 label = "Folder view"
-help = "How folders are shown when Explorer opens."
+help = "How folders are shown when Explorer opens: a table with columns, large icons, or a single compact column."
+
+[[key]]
+path = "explorer.columns"
+group = "view"
+type = "list"
+item = { type = "choice", choices = [["name", "Name"], ["size", "Size"], ["modified", "Modified"], ["type", "Type"], ["permissions", "Permissions"], ["owner", "Owner"]] }
+default = ["name", "size", "modified", "type"]
+label = "Columns in the details view"
+help = "The columns shown, left to right. Drag a column header to reorder it and right-click a header to show or hide columns."
+
+[[key]]
+path = "explorer.group"
+group = "view"
+type = "choice"
+choices = [["none", "No grouping"], ["type", "Type"], ["date", "Date modified"], ["size", "Size"]]
+default = "none"
+label = "Group by"
+help = "Sort files under a heading for each type, age or size band."
 
 [[key]]
 path = "explorer.show_hidden"
@@ -42,7 +60,7 @@ help = "Show files whose names start with a dot."
 path = "explorer.sort"
 group = "view"
 type = "choice"
-choices = [["name", "Name"], ["size", "Size"], ["modified", "Modified"], ["type", "Type"]]
+choices = [["name", "Name"], ["size", "Size"], ["modified", "Modified"], ["type", "Type"], ["permissions", "Permissions"], ["owner", "Owner"]]
 default = "name"
 label = "Sort by"
 help = "The column folders are sorted by."
@@ -72,12 +90,20 @@ label = "Open with a single click"
 help = "Open files and folders with one click instead of two."
 
 [[key]]
+path = "explorer.new_tab_here"
+group = "behaviour"
+type = "bool"
+default = true
+label = "Open new tabs in the current folder"
+help = "A new tab starts in the folder shown now. When off it starts in the home folder."
+
+[[key]]
 path = "explorer.remember_view"
 group = "view"
 type = "bool"
 default = true
 label = "Remember the view of each folder"
-help = "Return to the view, sort order and hidden-file setting a folder was last shown with."
+help = "Return to the view, sort order, grouping and columns a folder was last shown with."
 
 [[key]]
 path = "explorer.thumbnails"
@@ -307,3 +333,66 @@ chord = ""
 scope = "global"
 label = "Unmount or eject"
 menu = "Go"
+
+[[command]]
+name = "view.compact"
+chord = "Ctrl+3"
+scope = "global"
+label = "Compact view"
+menu = "View"
+
+[[command]]
+name = "tab.new"
+chord = "Ctrl+T"
+scope = "global"
+label = "New tab"
+menu = "File"
+
+[[command]]
+name = "tab.restore"
+chord = "Ctrl+Shift+T"
+scope = "global"
+label = "Reopen closed tab"
+menu = "File"
+
+[[command]]
+name = "tab.next"
+chord = "Ctrl+PageDown"
+scope = "global"
+label = "Next tab"
+menu = "Go"
+
+[[command]]
+name = "tab.prev"
+chord = "Ctrl+PageUp"
+scope = "global"
+label = "Previous tab"
+menu = "Go"
+
+[[command]]
+name = "pane.toggle"
+chord = "F3"
+scope = "global"
+label = "Split view"
+menu = "View"
+
+[[command]]
+name = "pane.switch"
+chord = "F8"
+scope = "global"
+label = "Switch pane"
+menu = "View"
+
+[[command]]
+name = "pane.copy"
+chord = "Ctrl+Alt+C"
+scope = "focused"
+label = "Copy to other pane"
+menu = "Edit"
+
+[[command]]
+name = "pane.move"
+chord = "Ctrl+Alt+X"
+scope = "focused"
+label = "Move to other pane"
+menu = "Edit"
