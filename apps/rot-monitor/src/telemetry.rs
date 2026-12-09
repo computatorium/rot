@@ -1,11 +1,10 @@
-//! The sampling thread. It exists only after the first sample was wanted;
-//! while the mode is [`Mode::Off`] it blocks on its command channel (no
-//! timer, no wake-up) and while a mode is on it sleeps until the next
-//! deadline on that same channel.
+//! Sampling on the shared worker model. A sample is a `Waker::spawn_job`
+//! that owns the samplers for its duration and hands them back with the
+//! result; the next deadline is a `Waker::send_after` message. While the
+//! mode is [`Mode::Off`] nothing is scheduled and nothing wakes the loop.
 
 use std::collections::HashSet;
-use std::sync::mpsc::{self, RecvTimeoutError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use rot_ui::Waker;
 
@@ -28,136 +27,202 @@ pub enum Tick {
     Resources(Box<Resources>),
 }
 
-enum Cmd {
-    Mode(Mode),
-    Interval(Duration),
-    /// Rows on screen: the only ones whose PSS is read.
-    Visible(Vec<u32>),
-    /// Sample now.
-    Now,
+/// The thread name of a sampling job, as a failed job reports it.
+pub const JOB: &str = "rot-monitor sampler";
+
+/// The samplers; they carry the history that rates are computed from.
+struct Samplers {
+    procs: ProcSampler,
+    res: ResSampler,
 }
 
-/// The way to the sampling thread.
-pub struct Telemetry {
-    tx: mpsc::Sender<Cmd>,
+impl Samplers {
+    fn system() -> Samplers {
+        Samplers {
+            procs: ProcSampler::system(),
+            res: ResSampler::system(),
+        }
+    }
+
+    fn reset(&mut self) {
+        self.procs.reset();
+        self.res.reset();
+    }
 }
+
+/// A sampling job's result: the samplers come back with the sample.
+pub struct Sampled {
+    samplers: Samplers,
+    epoch: u64,
+    tick: Tick,
+}
+
+/// A deadline of the generation it carries has come.
+pub struct Due(u64);
 
 /// The first sample after a mode starts has no history; a second one comes
 /// this soon after, so CPU percentages appear without waiting a full
 /// interval.
 const PRIME: Duration = Duration::from_millis(400);
 
-impl Telemetry {
-    pub fn spawn(waker: Waker, interval: Duration, pss: bool) -> Option<Telemetry> {
-        let (tx, rx) = mpsc::channel();
-        let started = std::thread::Builder::new()
-            .name("rot-monitor sampler".into())
-            .spawn(move || run(rx, waker, interval, pss));
-        match started {
-            Ok(_) => Some(Telemetry { tx }),
-            Err(e) => {
-                eprintln!("rot-monitor: cannot start the sampler: {e}");
-                None
-            }
-        }
-    }
-
-    pub fn set_mode(&self, m: Mode) {
-        let _ = self.tx.send(Cmd::Mode(m));
-    }
-
-    pub fn set_interval(&self, d: Duration) {
-        let _ = self.tx.send(Cmd::Interval(d));
-    }
-
-    pub fn set_visible(&self, pids: Vec<u32>) {
-        let _ = self.tx.send(Cmd::Visible(pids));
-    }
-
-    pub fn now(&self) {
-        let _ = self.tx.send(Cmd::Now);
-    }
+/// What is sampled and when. It lives on the UI thread and never reads
+/// anything itself.
+pub struct Telemetry {
+    waker: Waker,
+    pss: bool,
+    interval: Duration,
+    mode: Mode,
+    /// Rows on screen: the only ones whose PSS is read.
+    visible: HashSet<u32>,
+    /// Idle samplers; `None` before the first job and while one runs.
+    samplers: Option<Samplers>,
+    in_flight: bool,
+    /// The samplers' history is stale (the mode changed).
+    reset: bool,
+    /// A sample was asked for while one was running.
+    again: bool,
+    /// Counts mode changes; a result of an older one is dropped.
+    epoch: u64,
+    /// Counts armed deadlines; only the newest one fires.
+    timer: u64,
+    primed: bool,
 }
 
-fn run(rx: mpsc::Receiver<Cmd>, waker: Waker, mut interval: Duration, pss: bool) {
-    let mut procs = ProcSampler::system();
-    let mut res = ResSampler::system();
-    let my_uid = proc::my_uid();
-    let mut mode = Mode::Off;
-    let mut visible: HashSet<u32> = HashSet::new();
-    let mut next = Instant::now();
-    loop {
-        let cmd = if mode == Mode::Off {
-            match rx.recv() {
-                Ok(c) => Some(c),
-                Err(_) => return,
-            }
-        } else {
-            match rx.recv_timeout(next.saturating_duration_since(Instant::now())) {
-                Ok(c) => Some(c),
-                Err(RecvTimeoutError::Timeout) => None,
-                Err(RecvTimeoutError::Disconnected) => return,
-            }
-        };
-        let mut sample_now = false;
-        match cmd {
-            Some(Cmd::Mode(m)) if m != mode => {
-                mode = m;
-                procs.reset();
-                res.reset();
-                if m != Mode::Off {
-                    // Prime now; the second sample follows shortly.
-                    if !sample(&mut procs, &mut res, mode, &visible, pss, my_uid, &waker) {
-                        return;
-                    }
-                    next = Instant::now() + PRIME.min(interval);
-                }
-                continue;
-            }
-            Some(Cmd::Interval(d)) => {
-                interval = d;
-                next = next.min(Instant::now() + d);
-                continue;
-            }
-            Some(Cmd::Visible(v)) => {
-                visible = v.into_iter().collect();
-                continue;
-            }
-            Some(Cmd::Now) => sample_now = true,
-            Some(Cmd::Mode(_)) => continue,
-            None => {}
+impl Telemetry {
+    pub fn new(waker: Waker, interval: Duration, pss: bool) -> Telemetry {
+        Telemetry {
+            waker,
+            pss,
+            interval,
+            mode: Mode::Off,
+            visible: HashSet::new(),
+            samplers: None,
+            in_flight: false,
+            reset: false,
+            again: false,
+            epoch: 0,
+            timer: 0,
+            primed: false,
         }
-        if mode == Mode::Off || (!sample_now && Instant::now() < next) {
-            continue;
-        }
-        if !sample(&mut procs, &mut res, mode, &visible, pss, my_uid, &waker) {
+    }
+
+    pub fn set_mode(&mut self, m: Mode) {
+        if m == self.mode {
             return;
         }
-        next = Instant::now() + interval;
-    }
-}
-
-/// Sample and deliver; false once the UI is gone.
-fn sample(
-    procs: &mut ProcSampler,
-    res: &mut ResSampler,
-    mode: Mode,
-    visible: &HashSet<u32>,
-    pss: bool,
-    my_uid: u32,
-    waker: &Waker,
-) -> bool {
-    match mode {
-        Mode::Off => true,
-        Mode::Processes => {
-            let none = HashSet::new();
-            let list = procs.sample(if pss { visible } else { &none }, my_uid);
-            let summary = res.summary();
-            waker.send(Tick::Processes {
-                procs: list,
-                summary,
-            })
+        self.mode = m;
+        self.epoch += 1;
+        self.timer += 1;
+        self.reset = true;
+        self.primed = false;
+        if m != Mode::Off {
+            // Prime now; the second sample follows shortly.
+            self.sample();
         }
-        Mode::Resources => waker.send(Tick::Resources(Box::new(res.sample()))),
+    }
+
+    pub fn set_interval(&mut self, d: Duration) {
+        self.interval = d;
+        if self.mode != Mode::Off && !self.in_flight {
+            self.arm(d);
+        }
+    }
+
+    pub fn set_visible(&mut self, pids: Vec<u32>) {
+        self.visible = pids.into_iter().collect();
+    }
+
+    /// Sample now.
+    pub fn now(&mut self) {
+        if self.mode != Mode::Off {
+            self.sample();
+        }
+    }
+
+    /// A deadline message arrived.
+    pub fn due(&mut self, d: Due) {
+        if d.0 == self.timer && self.mode != Mode::Off {
+            self.sample();
+        }
+    }
+
+    /// A sampling job finished: take its samplers back, schedule the next
+    /// sample and return the sample if it is still wanted.
+    pub fn sampled(&mut self, s: Sampled) -> Option<Tick> {
+        self.in_flight = false;
+        self.samplers = Some(s.samplers);
+        if self.mode == Mode::Off {
+            return None;
+        }
+        let current = s.epoch == self.epoch;
+        if !current || self.again {
+            self.sample();
+        } else {
+            let delay = if self.primed {
+                self.interval
+            } else {
+                PRIME.min(self.interval)
+            };
+            self.primed = true;
+            self.arm(delay);
+        }
+        current.then_some(s.tick)
+    }
+
+    /// A sampling job panicked: its samplers are gone; start afresh.
+    pub fn failed(&mut self) {
+        self.in_flight = false;
+        self.samplers = None;
+        self.reset = false;
+        self.primed = false;
+        if self.mode != Mode::Off {
+            self.arm(self.interval);
+        }
+    }
+
+    fn arm(&mut self, after: Duration) {
+        self.timer += 1;
+        self.waker.send_after(after, Due(self.timer));
+    }
+
+    fn sample(&mut self) {
+        if self.in_flight {
+            self.again = true;
+            return;
+        }
+        self.again = false;
+        self.in_flight = true;
+        // A pending deadline is superseded by this sample.
+        self.timer += 1;
+        let mut samplers = self.samplers.take();
+        let reset = std::mem::take(&mut self.reset);
+        let (mode, epoch, my_uid) = (self.mode, self.epoch, proc::my_uid());
+        let visible = if self.pss {
+            self.visible.clone()
+        } else {
+            HashSet::new()
+        };
+        let job = move || {
+            let mut s = samplers.take().unwrap_or_else(Samplers::system);
+            if reset {
+                s.reset();
+            }
+            let tick = match mode {
+                Mode::Resources => Tick::Resources(Box::new(s.res.sample())),
+                Mode::Processes | Mode::Off => Tick::Processes {
+                    procs: s.procs.sample(&visible, my_uid),
+                    summary: s.res.summary(),
+                },
+            };
+            Sampled {
+                samplers: s,
+                epoch,
+                tick,
+            }
+        };
+        if let Err(e) = self.waker.spawn_job(JOB, job) {
+            eprintln!("rot-monitor: cannot start the sampler: {e}");
+            self.failed();
+        }
     }
 }

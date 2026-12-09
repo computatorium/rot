@@ -49,6 +49,8 @@ fn main() {
     }
 }
 
+// ROT-GAP(core-rss-figure): the idle RssAnon of Monitor and Settings is not
+// recorded yet.
 fn run(tab: Option<String>) -> Result<()> {
     // An invalid monitor.toml: start with the defaults and say why in the
     // status bar.

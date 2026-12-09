@@ -141,6 +141,9 @@ pub fn bind_keys(ui: &mut Ui, map: &KeyMap, app: &[KeyDef]) -> Vec<String> {
 /// start) and returns its problem as one `file: key: message` line for the
 /// status bar (windowless components send it as a notification). Use it at
 /// start and from [`crate::App::config_changed`].
+// ROT-GAP(ui-config-io): the file is read on the UI thread (a few hundred
+// bytes at start and on a watcher event); Settings also reads its config
+// layers before the first frame.
 pub fn load_config<C: Default>(
     load: impl FnOnce() -> anyhow::Result<C>,
     last: Option<C>,

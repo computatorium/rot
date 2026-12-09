@@ -3,8 +3,9 @@
 
 use std::collections::BTreeSet;
 
+use rot_core::catalog::Catalog;
 use rot_core::news;
-use rot_core::pacman::{self, Package, Transaction, Update};
+use rot_core::pacman::{self, Package, Recorded, Transaction, Update};
 use rot_sys::cancel::CancelToken;
 use rot_sys::process::Cmd;
 use rot_ui::Waker;
@@ -17,6 +18,14 @@ with `sudo rm /var/lib/pacman/db.lck`.";
 
 /// Results of workers, delivered as app messages.
 pub enum Msg {
+    /// What the window needs before it can show groups: the catalog, the
+    /// recorded update check and the platform id.
+    Startup {
+        catalog: Result<Catalog, String>,
+        pending: Result<Option<Recorded>, String>,
+        platform: &'static str,
+    },
+    Pending(Result<Option<Recorded>, String>),
     Inventory(Result<(BTreeSet<String>, BTreeSet<String>), String>),
     Search(String, Result<Vec<Package>, String>),
     Installed(bool, Result<Vec<Fields>, String>),
@@ -39,6 +48,23 @@ fn go(w: &Waker, f: impl FnOnce() -> Msg + Send + 'static) {
 
 fn text<T>(r: anyhow::Result<T>) -> Result<T, String> {
     r.map_err(|e| format!("{e:#}"))
+}
+
+/// The recorded update check.
+fn pending() -> Result<Option<Recorded>, String> {
+    text(Recorded::load(std::path::Path::new(pacman::UPDATES_STATE)))
+}
+
+pub fn startup(w: &Waker) {
+    go(w, || Msg::Startup {
+        catalog: text(Catalog::system()),
+        pending: pending(),
+        platform: rot_sys::hw::system::current_platform().map_or("pc", |p| p.id()),
+    });
+}
+
+pub fn load_pending(w: &Waker) {
+    go(w, || Msg::Pending(pending()));
 }
 
 pub fn inventory(w: &Waker) {

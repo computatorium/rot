@@ -10,8 +10,8 @@ use rot_core::news;
 use rot_core::pacman::{self, Package, Recorded, Transaction};
 use rot_ui::{
     Align, App, Button, Checkbox, Column, ColumnWidth, Container, Event, Id, JobFailed, Label,
-    Layout, MenuItem, MenuSpec, Message, SearchField, SidebarStack, Space, StatusBar, Table,
-    TableModel, Tone, Ui, Waker, WidgetId,
+    Layout, MenuItem, MenuSpec, Message, Progress, SearchField, SidebarStack, Space, StatusBar,
+    Table, TableModel, Tone, Ui, Waker, WidgetId,
 };
 
 use crate::config::{self, Config};
@@ -215,6 +215,8 @@ struct UpdatesPage {
 struct TxnPage {
     title: Id<Label>,
     note: Id<Label>,
+    /// Sweeps while the preview or the transaction runs.
+    busy: Id<Progress>,
     changes: Id<Tbl>,
     log: Id<Tbl>,
     confirm: Id<Button>,
@@ -277,15 +279,6 @@ pub struct Software {
     config: Config,
 }
 
-/// The recorded update check (`None` if there is none or it is unreadable,
-/// with the reason for the status bar).
-fn load_pending() -> (Option<Recorded>, Option<String>) {
-    match Recorded::load(std::path::Path::new(pacman::UPDATES_STATE)) {
-        Ok(r) => (r, None),
-        Err(e) => (None, Some(format!("{e:#}"))),
-    }
-}
-
 impl Software {
     pub fn build(ui: &mut Ui, view: Option<&str>) -> Software {
         let root = ui.root();
@@ -325,16 +318,9 @@ impl Software {
         let status = ui.add(root, StatusBar::new(), Layout::default());
 
         let (cfg, problem) = rot_ui::load_config(config::load, None);
-        let catalog = match Catalog::system() {
-            Ok(c) => Some(c),
-            Err(e) => {
-                ui.update(groups.catalog_note, |l| {
-                    l.set_text(format!("The package catalog is unreadable: {e:#}"))
-                });
-                None
-            }
-        };
-        let (pending, pending_problem) = load_pending();
+        ui.update(groups.catalog_note, |l| {
+            l.set_text("Reading the package catalog...")
+        });
         let v = view
             .and_then(|v| VIEWS.iter().position(|x| *x == v))
             .and_then(|i| ALL.get(i).copied())
@@ -349,11 +335,11 @@ impl Software {
             inst_page,
             updates,
             txn_page,
-            catalog,
-            platform: rot_sys::hw::system::current_platform().map_or("pc", |p| p.id()),
+            catalog: None,
+            platform: "pc",
             installed: BTreeSet::new(),
             foreign: BTreeSet::new(),
-            pending,
+            pending: None,
             news: None,
             checking: false,
             open_group: None,
@@ -368,7 +354,7 @@ impl Software {
             config: cfg,
         };
         s.bind_keys(ui);
-        if let Some(p) = problem.or(pending_problem) {
+        if let Some(p) = problem {
             s.problem(ui, p);
         }
         s.refresh_groups(ui);
@@ -562,6 +548,7 @@ impl Software {
         let p = page(ui, stack);
         let title = ui.add(p, Label::new("").wrap(true), Layout::default());
         let note = ui.add(p, Label::new("").wrap(true), Layout::default());
+        let busy = ui.add(p, Progress::new().indeterminate(true), Layout::default());
         let changes = table(
             ui,
             p,
@@ -587,6 +574,7 @@ impl Software {
         TxnPage {
             title,
             note,
+            busy,
             changes,
             log,
             confirm,
@@ -1204,6 +1192,10 @@ pacman checks again and asks nothing more.",
         {
             t.scroll_to_row(n - 1);
         }
+        ui.set_hidden(
+            tp.busy,
+            !matches!(stage, Stage::Previewing | Stage::Running),
+        );
         ui.set_hidden(tp.log, !show_log);
         ui.set_hidden(tp.changes, show_log || !has_changes);
         let review = stage == Stage::Review;
@@ -1244,8 +1236,37 @@ pacman checks again and asks nothing more.",
 
     // ── messages ────────────────────────────────────────────────────────
 
+    /// The recorded update check arrived (none recorded keeps what is
+    /// shown).
+    fn recorded(&mut self, ui: &mut Ui, r: Result<Option<Recorded>, String>) {
+        match r {
+            Ok(Some(p)) => self.pending = Some(p),
+            Ok(None) => {}
+            Err(e) => self.problem(ui, e),
+        }
+        self.refresh_updates(ui);
+    }
+
     fn msg(&mut self, ui: &mut Ui, m: Msg) {
         match m {
+            Msg::Startup {
+                catalog,
+                pending,
+                platform,
+            } => {
+                self.platform = platform;
+                let note = match catalog {
+                    Ok(c) => {
+                        self.catalog = Some(c);
+                        String::new()
+                    }
+                    Err(e) => format!("The package catalog is unreadable: {e}"),
+                };
+                ui.update(self.groups.catalog_note, |l| l.set_text(note));
+                self.recorded(ui, pending);
+                self.refresh_groups(ui);
+            }
+            Msg::Pending(r) => self.recorded(ui, r),
             Msg::Inventory(r) => match r {
                 Ok((i, f)) => {
                     self.installed = i;
@@ -1522,14 +1543,9 @@ pacman checks again and asks nothing more.",
                 if let Some(w) = self.waker.clone() {
                     work::inventory(&w);
                 }
-                let (p, problem) = load_pending();
-                if let Some(p) = p {
-                    self.pending = Some(p);
+                if let Some(w) = self.waker.clone() {
+                    work::load_pending(&w);
                 }
-                if let Some(e) = problem {
-                    self.problem(ui, e);
-                }
-                self.refresh_updates(ui);
                 self.show(ui, self.view);
             }
             "find" => {
@@ -1608,6 +1624,7 @@ pacman checks again and asks nothing more.",
 
 impl App for Software {
     fn start(&mut self, _ui: &mut Ui, waker: Waker) {
+        work::startup(&waker);
         work::inventory(&waker);
         if self.view == View::Installed {
             work::installed(&waker, false);

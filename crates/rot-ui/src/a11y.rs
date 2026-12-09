@@ -113,6 +113,8 @@ impl A11y {
     }
 }
 
+// ROT-GAP(ui-a11y-delta): `update` sends deltas; that an AT-SPI client
+// receives them and not the full tree is checked by unit tests only.
 // ROT-GAP(ui-accessibility): text fields export their value only (no
 // caret/selection or text runs for the AT-SPI Text interface), list rows
 // and table rows/cells only while visible (counts and real row/column

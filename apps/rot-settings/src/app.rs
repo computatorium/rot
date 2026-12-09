@@ -11,7 +11,7 @@ use rot_ui::{
     Align, App, Button, ComboBox, Container, DialogId, DialogResult, Event, Id, JobFailed, Label,
     Layout, List, ListRow, LookOverride, MESSAGE_CONFIRM, MenuItem, MenuSpec, Message,
     MessageDialog, RadioGroup, SearchField, Separator, SidebarStack, Space, SpinBox, StatusBar,
-    Switch, TextInput, Tone, Ui, Waker, WidgetId, Wire,
+    Switch, TextInput, Tone, Track, Ui, Waker, WidgetId, Wire,
 };
 
 use crate::backends::bluez::{AgentEvent, Answer, AskKind};
@@ -204,6 +204,20 @@ enum Msg {
         target: Target,
         label: String,
         result: Result<(), String>,
+    },
+    /// A setting was written (or reset) on a worker; `layers` is the files
+    /// as they are afterwards when something changed.
+    Written {
+        target: Target,
+        label: String,
+        result: Result<bool, String>,
+        layers: Option<(Result<Layers, String>, Result<Layers, String>)>,
+        /// Show the stored values again when the write failed / changed
+        /// nothing (the control may hold what was refused).
+        refresh_on_err: bool,
+        refresh_on_same: bool,
+        /// Said when the write changed nothing.
+        same_note: Option<&'static str>,
     },
     Updates {
         pending: Result<Recorded, String>,
@@ -658,6 +672,31 @@ impl Settings {
                     self.applied(ui, target, &label, result);
                 }
             }
+            Msg::Written {
+                target,
+                label,
+                result,
+                layers,
+                refresh_on_err,
+                refresh_on_same,
+                same_note,
+            } => match result {
+                Err(e) => {
+                    if refresh_on_err {
+                        self.refresh_values(ui);
+                    }
+                    self.say(ui, &format!("{label}: {e}"), true);
+                }
+                Ok(false) => {
+                    if refresh_on_same {
+                        self.refresh_values(ui);
+                    }
+                    if let Some(note) = same_note {
+                        self.say(ui, note, false);
+                    }
+                }
+                Ok(true) => self.written(ui, target, &label, layers),
+            },
             Msg::Updates { pending, timer } => {
                 self.jobs.retain(|j| *j != Job::Updates);
                 self.data.updates = Some(pending);
@@ -946,30 +985,31 @@ impl Settings {
             };
         }
 
-        let row = ui.add(grp, Container::new(), Layout::row().gap(Space::Md));
+        let m = ui.theme().metrics;
         if let Kind::Value(v) = &item.kind {
-            let m = ui.theme().metrics;
-            ui.add(
-                row,
-                Label::new(item.label.clone()),
-                Layout::default().width(m.form_label_w).shrink(0.0),
+            let row = ui.add(
+                grp,
+                Container::new(),
+                Layout::grid_cols(&[Track::Px(m.form_label_w), Track::Fr(1.0)])
+                    .gap(Space::Md)
+                    .align(Align::Baseline),
             );
-            let value = ui.add(
-                row,
-                Label::new(v.clone()).wrap(true),
-                Layout::default().grow(1.0),
-            );
+            ui.add(row, Label::new(item.label.clone()), Layout::default());
+            let value = ui.add(row, Label::new(v.clone()).wrap(true), Layout::default());
             return Shown {
                 item,
                 ctl: Ctl::Value(value),
                 reset: None,
             };
         }
-        let left = ui.add(
-            row,
+        let row = ui.add(
+            grp,
             Container::new(),
-            Layout::column().gap(Space::Xs).grow(1.0),
+            Layout::grid_cols(&[Track::Fr(1.0), Track::Px(m.form_control_w)])
+                .gap(Space::Md)
+                .align(Align::Baseline),
         );
+        let left = ui.add(row, Container::new(), Layout::column().gap(Space::Xs));
         ui.add(left, Label::new(item.label.clone()), Layout::default());
         if !item.description.is_empty() {
             ui.add(
@@ -980,15 +1020,7 @@ impl Settings {
                 Layout::default(),
             );
         }
-        let m = ui.theme().metrics;
-        let cell = ui.add(
-            row,
-            Container::new(),
-            Layout::row()
-                .gap(Space::Sm)
-                .width(m.form_control_w)
-                .shrink(0.0),
-        );
+        let cell = ui.add(row, Container::new(), Layout::row().gap(Space::Sm));
         let grow = Layout::default().grow(1.0);
         let busy = job_of(&item.kind).is_some_and(|j| self.busy(j));
         let mut reset = None;
@@ -1234,24 +1266,30 @@ impl Settings {
         };
         let label = sh.item.label.clone();
         let text_ctl = matches!(sh.ctl, Ctl::Text(_));
-        let result = s
-            .control
-            .to_value(&state)
-            .and_then(|v| store::write(&self.env, s.target, s.key, &v));
-        match result {
+        let value = match s.control.to_value(&state) {
+            Ok(v) => v,
             Err(e) => {
                 if !keep_input || !text_ctl {
                     self.refresh_values(ui);
                 }
                 self.say(ui, &format!("{label}: {e}"), true);
+                return;
             }
-            Ok(false) => {
-                if !keep_input {
-                    self.refresh_values(ui);
-                }
+        };
+        let env = self.env.clone();
+        self.spawn(ui, move || {
+            let _files = store::FILES.lock();
+            let result = store::write(&env, s.target, s.key, &value);
+            Msg::Written {
+                target: s.target,
+                label,
+                layers: matches!(result, Ok(true)).then(|| store::load_both(&env)),
+                result,
+                refresh_on_err: !keep_input || !text_ctl,
+                refresh_on_same: !keep_input,
+                same_note: None,
             }
-            Ok(true) => self.written(ui, s.target, &label),
-        }
+        });
     }
 
     fn commit_key(&mut self, ui: &mut Ui, key: &str, state: State, keep_input: bool) {
@@ -1282,15 +1320,42 @@ impl Settings {
         let label = sh.item.label.clone();
         let id = sh.item.id.clone();
         self.debounce.cancel(&id);
-        match store::reset(&self.env, s.target, s.key) {
-            Err(e) => self.say(ui, &format!("{label}: {e}"), true),
-            Ok(false) => self.refresh_values(ui),
-            Ok(true) => self.written(ui, s.target, &label),
-        }
+        let env = self.env.clone();
+        self.spawn(ui, move || {
+            let _files = store::FILES.lock();
+            let result = store::reset(&env, s.target, s.key);
+            Msg::Written {
+                target: s.target,
+                label,
+                layers: matches!(result, Ok(true)).then(|| store::load_both(&env)),
+                result,
+                refresh_on_err: false,
+                refresh_on_same: true,
+                same_note: None,
+            }
+        });
     }
 
-    fn written(&mut self, ui: &mut Ui, target: Target, label: &str) {
-        let problem = self.reload_layers();
+    /// A write changed the files: take the layers the worker read, show
+    /// the values and apply the change.
+    fn written(
+        &mut self,
+        ui: &mut Ui,
+        target: Target,
+        label: &str,
+        layers: Option<(Result<Layers, String>, Result<Layers, String>)>,
+    ) {
+        let mut problem = None;
+        if let Some((rot, wm)) = layers {
+            match rot {
+                Ok(l) => self.rot = l,
+                Err(e) => problem = Some(e),
+            }
+            match wm {
+                Ok(l) => self.wm = l,
+                Err(e) => problem = problem.or(Some(e)),
+            }
+        }
         self.refresh_values(ui);
         match problem {
             Some(p) => self.say(ui, &p, true),
@@ -1875,11 +1940,20 @@ impl Settings {
             self.say(ui, "Apply or discard the changes first.", true);
             return;
         }
-        match displays::save(&self.env, &st.current()) {
-            Ok(true) => self.written(ui, Target::Wm, "Display layout"),
-            Ok(false) => self.say(ui, "The display layout is already saved.", false),
-            Err(e) => self.say(ui, &format!("Display layout: {e}"), true),
-        }
+        let (env, current) = (self.env.clone(), st.current());
+        self.spawn(ui, move || {
+            let _files = store::FILES.lock();
+            let result = displays::save(&env, &current);
+            Msg::Written {
+                target: Target::Wm,
+                label: "Display layout".into(),
+                layers: matches!(result, Ok(true)).then(|| store::load_both(&env)),
+                result,
+                refresh_on_err: false,
+                refresh_on_same: false,
+                same_note: Some("The display layout is already saved."),
+            }
+        });
     }
 
     // -- events ----------------------------------------------------------

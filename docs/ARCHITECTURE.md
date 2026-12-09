@@ -1051,7 +1051,7 @@ at least one marker (checked by `ci/rot-dev.py check-gaps`).
 | ui-feedback | rot-ui | notifications, banners, empty/error states (progress, level meters, sparklines and line charts are built) |
 | ui-rich-text | rot-ui | rich text view (`TextArea` is the multi-line and code editor; `Canvas`, `ImageView`, `FindBar` and `Matcher` are built) |
 | ui-dnd | rot-ui | drag and drop as a source (widgets cannot start a drag; drop targets are built: `Ui::accept_drops`, `Event::Dropped`) |
-| ui-accessibility | rot-ui | text fields export value only (no AT-SPI Text caret/selection), list rows and table rows/cells only while visible (counts and real indices are exported; no select/expand/sort/scroll actions on tables), no announcements, full-tree updates; only the main window is exported (not popups, tooltips or dialogs) |
+| ui-accessibility | rot-ui | text fields export value only (no AT-SPI Text caret/selection), list rows and table rows/cells only while visible (counts and real indices are exported; no select/expand/sort/scroll actions on tables), no announcements; only the main window is exported (not popups, tooltips or dialogs) |
 | launch-actions | rot-launch | no desktop actions (`[Desktop Action …]` groups; rot-desktop does not parse them yet) |
 | settings-storage | rot-settings | Storage page: disks, mounts, usage (needs rot-storage views and the Explorer table widgets) |
 | settings-binding-editor | rot-settings / rot-ui | compositor shortcuts are listed and edited in wm.toml ("Edit in wm.toml"); in-app rebinding needs rot-ui's key-binding capture (ui-inputs) |
@@ -1063,6 +1063,9 @@ at least one marker (checked by `ci/rot-dev.py check-gaps`).
 | explorer-panes | rot-explorer | Tabs and split or dual pane (rot-ui has closable `Tabs` and `SplitPane`; Explorer does not use them yet) |
 | explorer-search | rot-explorer | Search by content and in the folder tree (the name filter narrows the folder shown) |
 | explorer-mounting | rot-explorer | Mount, unmount and eject of unmounted or removable devices (udisks2); only filesystems that are already mounted are listed |
+| ui-config-io | rot-ui, rot-settings | `rot_ui::load_config` reads the app's config file on the UI thread at start and on a watcher event, and Settings reads its config layers before the first frame; every later read and write (settings, display layout, update state, catalog, sampling) is a worker job. Moving these last reads to a worker needs a loading state before the first frame |
+| core-rss-figure | rot-monitor, rot-settings | The budget is RssAnon <= 40 MiB idle at 1280x800. Not measured: in the next VM step start each app under a nested compositor at 1280x800, leave it idle on its first page for 60 s, quit it with `ROT_UI_STATS=1` and record the `RssAnon` of the exit line for both apps in Status |
+| ui-a11y-delta | rot-ui | Incremental accessibility updates are covered by unit tests. Not measured: in the next VM step run Orca (or `accerciser`) against Monitor's Processes tab at a 1 s refresh and confirm from AT-SPI event traffic that rows update without the whole tree being re-sent |
 | monitor-gpu-fdinfo | rot-monitor | GPU busy % only where the kernel exposes `gpu_busy_percent` (amdgpu); i915, xe, nouveau and NVIDIA need DRM fdinfo of every client |
 | ui-selection-all | rot-ui | Table select-all stores one key per row; represent it as an inverted set for very large models |
 | software-flatpak | rot-software | Flatpak applications (list, install, update through the `flatpak` CLI and portals) are not offered; pacman and AUR only |

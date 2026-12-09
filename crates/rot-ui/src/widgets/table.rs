@@ -819,8 +819,9 @@ impl<M: TableModel> Table<M> {
         }
     }
 
-    /// Show or hide a column (at least one stays visible).
-    pub fn set_column_visible(&mut self, column: usize, visible: bool) {
+    /// Show or hide a column (at least one stays visible); true if it
+    /// changed.
+    pub fn set_column_visible(&mut self, column: usize, visible: bool) -> bool {
         let others = self
             .columns
             .iter()
@@ -829,9 +830,12 @@ impl<M: TableModel> Table<M> {
             .count();
         if let Some(c) = self.columns.get_mut(column)
             && (visible || others > 0)
+            && c.visible != visible
         {
             c.visible = visible;
+            return true;
         }
+        false
     }
 
     // Sort --------------------------------------------------------------
@@ -840,8 +844,11 @@ impl<M: TableModel> Table<M> {
         self.sort
     }
 
-    pub fn set_sort(&mut self, s: Option<(usize, SortDir)>) {
+    /// Set the sort indicator; true if it changed.
+    pub fn set_sort(&mut self, s: Option<(usize, SortDir)>) -> bool {
+        let changed = self.sort != s;
         self.sort = s;
+        changed
     }
 
     // Selection ---------------------------------------------------------
