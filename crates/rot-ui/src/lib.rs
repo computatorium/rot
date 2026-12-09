@@ -49,6 +49,7 @@ mod paint;
 mod popup;
 mod scrollbar;
 mod shortcut;
+pub mod standard;
 mod surfaces;
 pub mod theme;
 mod ui;
@@ -77,6 +78,7 @@ pub use scrollbar::{Part as ScrollPart, Thumb as ScrollThumb};
 pub use shortcut::{Chord, Scope, ShortcutError, Shortcuts};
 /// Layer-shell layers.
 pub use smithay_client_toolkit::shell::wlr_layer::Layer;
+pub use standard::{KeyDef, KeyMap, MenuSpec, STANDARD_KEYS, bind_keys, standard_menu_bar};
 pub use surfaces::{OutputEvent, OutputId, OutputInfo, SurfaceId};
 pub use theme::{Edge, FontRole, Look, LookOverride, Metrics, Theme, Tone};
 pub use ui::{AccessNode, Ui};

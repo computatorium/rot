@@ -865,6 +865,11 @@ impl MenuBar {
         self.menus.get_mut(i).map(|m| &mut m.1)
     }
 
+    /// Menu titles (with their `&` mnemonics).
+    pub fn titles(&self) -> impl Iterator<Item = &str> {
+        self.menus.iter().map(|(t, _)| t.as_str())
+    }
+
     pub fn set_checked(&mut self, command: &str, checked: bool) {
         for (_, m) in &mut self.menus {
             m.set_checked(command, checked);
