@@ -178,7 +178,7 @@ impl TableModel for DirModel {
         let rows = self.rows.borrow();
         rows.get(row)
             .and_then(|it| rows.icon(it))
-            .map(std::borrow::Cow::Owned)
+            .map(|chain| std::borrow::Cow::Owned(chain.to_string()))
     }
     fn cell(&self, row: usize, column: usize) -> Cell<'_> {
         let rows = self.rows.borrow();
@@ -294,6 +294,44 @@ enum Msg {
     },
     /// Opening files finished; what went wrong, if anything.
     Opened(Vec<String>),
+    /// The clipboard's files, told apart by whether they still exist.
+    Pasted {
+        op: ClipOp,
+        dest: PathBuf,
+        present: Vec<PathBuf>,
+        missing: Vec<PathBuf>,
+    },
+    /// A name for a new folder in `dir` that nothing uses yet.
+    FreeName {
+        dir: PathBuf,
+        name: String,
+    },
+    /// What the typed location is on disk.
+    Located {
+        path: PathBuf,
+        kind: Kind,
+    },
+}
+
+/// What a typed location turned out to be.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Folder,
+    /// Exists but is not a folder.
+    Other,
+    Missing,
+}
+
+impl Kind {
+    fn of(path: &Path) -> Kind {
+        if path.is_dir() {
+            Kind::Folder
+        } else if path.exists() {
+            Kind::Other
+        } else {
+            Kind::Missing
+        }
+    }
 }
 
 /// What a worker does with files.
@@ -492,6 +530,7 @@ impl Explorer {
             // Not UTF-8: it can only be a path.
             None => Some(Loc::Dir(normalize(&cwd.join(s)))),
         });
+        // ui-thread-io: the start argument, before the window exists
         let loc = match located {
             Some(Loc::Dir(p)) if p.is_file() || (p.exists() && !p.is_dir()) => {
                 let parent = p
@@ -801,6 +840,16 @@ impl Explorer {
         }
     }
 
+    /// Run `job` off the UI thread and handle its message when it arrives.
+    /// Without a run loop (no waker) it runs here and now.
+    fn probe(&mut self, ui: &mut Ui, name: &str, job: impl FnOnce() -> Msg + Send + 'static) {
+        if self.waker.is_some() {
+            self.spawn(ui, name, move |_| job());
+        } else {
+            self.message(ui, Box::new(job()));
+        }
+    }
+
     fn selected_keys(&self, ui: &Ui) -> Vec<u64> {
         if self.icons_view {
             ui.get(self.grid).map(DirGrid::selected_keys)
@@ -849,6 +898,7 @@ impl Explorer {
     // ── sidebar ─────────────────────────────────────────────────────────
 
     fn rebuild_places(&mut self, ui: &mut Ui) {
+        // ui-thread-io: local config and the kernel's mount table
         let mut rows = Vec::new();
         let mut places = Vec::new();
         let mut add = |label: String, detail: Option<String>, icon: &str, loc: Loc| {
@@ -1433,9 +1483,27 @@ impl Explorer {
             .take()
             .or_else(|| self.cur_dir().map(Path::to_path_buf));
         let Some(dest) = dest else { return };
-        let (present, missing): (Vec<PathBuf>, Vec<PathBuf>) = paths
-            .into_iter()
-            .partition(|p| p.symlink_metadata().is_ok());
+        self.probe(ui, "paste", move || {
+            let (present, missing) = paths
+                .into_iter()
+                .partition(|p| p.symlink_metadata().is_ok());
+            Msg::Pasted {
+                op,
+                dest,
+                present,
+                missing,
+            }
+        });
+    }
+
+    fn paste_checked(
+        &mut self,
+        ui: &mut Ui,
+        op: ClipOp,
+        dest: PathBuf,
+        present: Vec<PathBuf>,
+        missing: Vec<PathBuf>,
+    ) {
         if present.is_empty() {
             self.problem(
                 ui,
@@ -1469,12 +1537,18 @@ impl Explorer {
             self.say(ui, "Folders cannot be created in the Trash.");
             return;
         };
-        let mut name = "New Folder".to_string();
-        let mut n = 2;
-        while dir.join(&name).symlink_metadata().is_ok() {
-            name = format!("New Folder {n}");
-            n += 1;
-        }
+        self.probe(ui, "new-folder", move || {
+            let mut name = "New Folder".to_string();
+            let mut n = 2;
+            while dir.join(&name).symlink_metadata().is_ok() {
+                name = format!("New Folder {n}");
+                n += 1;
+            }
+            Msg::FreeName { dir, name }
+        });
+    }
+
+    fn ask_folder_name(&mut self, ui: &mut Ui, dir: PathBuf, name: String) {
         let spec = dialogs::ask_name(
             "New folder",
             format!("Create a folder in {}.", dir.display()),
@@ -1733,6 +1807,7 @@ impl Explorer {
         let Some(dir) = self.cur_dir().map(Path::to_path_buf) else {
             return;
         };
+        // ui-thread-io: local config
         let text = std::fs::read_to_string(places::bookmarks_path(&self.env.config_home))
             .unwrap_or_default();
         let has = places::parse_bookmarks(&text).iter().any(|b| b.path == dir);
@@ -1771,10 +1846,6 @@ impl Explorer {
             old.cancel.store(true, Ordering::Relaxed);
             ui.close_dialog(old.dialog);
         }
-        let needs_totals = paths.len() > 1
-            || paths
-                .first()
-                .is_some_and(|p| std::fs::metadata(p).is_ok_and(|m| m.is_dir()));
         let cancel = Arc::new(AtomicBool::new(false));
         self.next_id += 1;
         let token = self.next_id;
@@ -1794,6 +1865,10 @@ impl Explorer {
         let db = self.db.clone();
         self.spawn(ui, "properties", move |w| {
             let rows = props_rows(&paths, &db, None);
+            let needs_totals = paths.len() > 1
+                || paths
+                    .first()
+                    .is_some_and(|p| std::fs::metadata(p).is_ok_and(|m| m.is_dir()));
             if !needs_totals {
                 return Msg::Props { token, rows };
             }
@@ -1861,7 +1936,10 @@ impl Explorer {
             v.push(MenuItem::new("P&roperties", "properties"));
             return Menu::new(v);
         }
-        let single = (sel.len() == 1).then(|| sel[0].clone());
+        let single = match sel.as_slice() {
+            [one] => Some(one.clone()),
+            _ => None,
+        };
         v.push(MenuItem::new("&Open", "open"));
         if let Some(it) = &single
             && !it.is_dir
@@ -2237,25 +2315,39 @@ impl Explorer {
             .unwrap_or_else(|| self.env.home.clone());
         self.end_location_edit(ui, true);
         match parse_location(&text, &cwd, &self.env.home) {
-            Some(Loc::Dir(p)) if !p.is_dir() => {
-                if p.exists() {
-                    let parent = p
-                        .parent()
-                        .map_or_else(|| PathBuf::from("/"), Path::to_path_buf);
-                    self.go(ui, Loc::Dir(parent), true);
-                    self.select_after.push(p);
-                } else {
-                    self.problem(
-                        ui,
-                        format!(
-                            "{} does not exist. Check the spelling or choose a folder in the sidebar.",
-                            p.display()
-                        ),
-                    );
-                }
-            }
+            Some(Loc::Dir(path)) => self.probe(ui, "locate", move || Msg::Located {
+                kind: Kind::of(&path),
+                path,
+            }),
             Some(loc) if loc != self.loc => self.go(ui, loc, true),
             _ => {}
+        }
+    }
+
+    /// The typed location `path` is `kind`: go to a folder, show a file in
+    /// its folder, or say it is not there.
+    fn located(&mut self, ui: &mut Ui, path: PathBuf, kind: Kind) {
+        match kind {
+            Kind::Folder => {
+                let loc = Loc::Dir(path);
+                if loc != self.loc {
+                    self.go(ui, loc, true);
+                }
+            }
+            Kind::Other => {
+                let parent = path
+                    .parent()
+                    .map_or_else(|| PathBuf::from("/"), Path::to_path_buf);
+                self.go(ui, Loc::Dir(parent), true);
+                self.select_after.push(path);
+            }
+            Kind::Missing => self.problem(
+                ui,
+                format!(
+                    "{} does not exist. Check the spelling or choose a folder in the sidebar.",
+                    path.display()
+                ),
+            ),
         }
     }
 
@@ -2351,6 +2443,14 @@ impl App for Explorer {
             }
             Msg::Done { id, verb, out } => self.done(ui, id, verb, out),
             Msg::Props { token, rows } => self.props_arrived(ui, token, rows),
+            Msg::Pasted {
+                op,
+                dest,
+                present,
+                missing,
+            } => self.paste_checked(ui, op, dest, present, missing),
+            Msg::FreeName { dir, name } => self.ask_folder_name(ui, dir, name),
+            Msg::Located { path, kind } => self.located(ui, path, kind),
             Msg::Opened(errors) => {
                 if !errors.is_empty() {
                     self.problem(ui, errors.join("; "));
@@ -2481,6 +2581,38 @@ mod tests {
             MimeDb::from_globs("50:text/plain:*.txt\n"),
         );
         (ui, e)
+    }
+
+    static RESOLVED_ON: std::sync::Mutex<Vec<std::thread::ThreadId>> =
+        std::sync::Mutex::new(Vec::new());
+
+    #[test]
+    fn the_first_paint_of_a_large_folder_resolves_no_icon_on_the_ui_thread() {
+        rot_ui::set_icon_resolver(|_, _| {
+            if let Ok(mut v) = RESOLVED_ON.lock() {
+                v.push(std::thread::current().id());
+            }
+            None
+        });
+        let t = Tmp::new();
+        for i in 0..2000 {
+            t.file(&format!("home/file{i:04}.txt"), "");
+        }
+        let (mut ui, mut e) = app(&t);
+        feed(&mut ui, &mut e);
+        ui.resize(1000.0, 640.0, 1.0);
+        let (w, h) = ui.buffer_size();
+        let mut buf = vec![0u8; (w * h * 4) as usize];
+        let damage = ui.take_damage();
+        let mut p = rot_ui::Painter::new(&mut buf, w, h, rot_ui::PixelOrder::Bgra);
+        ui.paint(&mut p, damage.rects());
+        let here = std::thread::current().id();
+        let on_ui = RESOLVED_ON
+            .lock()
+            .map(|v| v.iter().filter(|t| **t == here).count())
+            .unwrap_or(0);
+        assert_eq!(e.rows.borrow().len(), 2000);
+        assert_eq!(on_ui, 0, "an icon was resolved on the UI thread");
     }
 
     /// What a worker would send for the folder shown.

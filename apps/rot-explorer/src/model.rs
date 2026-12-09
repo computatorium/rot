@@ -13,6 +13,9 @@ use std::sync::Arc;
 
 use crate::mime::MimeDb;
 
+/// The MIME type whose icon chain every folder shows.
+const DIR_MIME: &str = "inode/directory";
+
 /// What the Trash view knows beyond the file itself.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Trashed {
@@ -285,7 +288,7 @@ pub struct Rows {
     hidden_n: usize,
     index: HashMap<u64, usize>,
     /// Icon name per MIME type (the theme is searched once per type).
-    icons: RefCell<HashMap<Arc<str>, Option<String>>>,
+    icons: RefCell<HashMap<Arc<str>, Arc<str>>>,
 }
 
 impl Rows {
@@ -383,19 +386,20 @@ impl Rows {
             .collect()
     }
 
-    /// The icon of `it` from the configured icon theme (`None` when the
-    /// theme has none).
-    pub fn icon(&self, it: &Item) -> Option<String> {
-        if it.is_dir {
-            return Some("folder".to_string());
-        }
-        let Ok(mut cache) = self.icons.try_borrow_mut() else {
-            return None;
+    /// The icon of `it` as a fallback chain (`a;b;c`) of theme names: the
+    /// toolkit resolves it off the UI thread and takes the first the theme
+    /// has. The chain is built once per MIME type.
+    pub fn icon(&self, it: &Item) -> Option<Arc<str>> {
+        let mut cache = self.icons.try_borrow_mut().ok()?;
+        let mime = if it.is_dir {
+            Arc::from(DIR_MIME)
+        } else {
+            it.mime.clone()
         };
-        cache
-            .entry(it.mime.clone())
-            .or_insert_with(|| rot_desktop::icons::mime_icon(&it.mime, 16))
-            .clone()
+        let chain = cache
+            .entry(mime)
+            .or_insert_with_key(|mime| rot_desktop::icons::mime_icon_names(mime).join(";").into());
+        Some(Arc::clone(chain))
     }
 
     /// Apply a batch of changes: `removed` names go, `upserts` replace or

@@ -57,6 +57,7 @@ fn main() {
 }
 
 fn run(start: Option<std::ffi::OsString>) -> Result<()> {
+    // ui-thread-io: local config
     let cfg = config::load()?;
     let tokens = rot_ui::theme::load_tokens_or_builtin();
     rot_ui::set_icon_resolver(|name, px| rot_desktop::icons::lookup(name, px, 1));

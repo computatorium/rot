@@ -87,19 +87,19 @@ fn unescape_octal(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'\\'
-            && i + 3 < b.len()
-            && b[i + 1..i + 4].iter().all(|c| (b'0'..=b'7').contains(c))
-        {
-            let v = (u32::from(b[i + 1] - b'0') << 6)
-                | (u32::from(b[i + 2] - b'0') << 3)
-                | u32::from(b[i + 3] - b'0');
-            out.push(v as u8);
-            i += 4;
-        } else {
-            out.push(b[i]);
-            i += 1;
+    while let Some(&c) = b.get(i) {
+        match b.get(i..i + 4) {
+            Some(&[b'\\', d1 @ b'0'..=b'7', d2 @ b'0'..=b'7', d3 @ b'0'..=b'7']) => {
+                let v = (u32::from(d1 - b'0') << 6)
+                    | (u32::from(d2 - b'0') << 3)
+                    | u32::from(d3 - b'0');
+                out.push(v as u8);
+                i += 4;
+            }
+            _ => {
+                out.push(c);
+                i += 1;
+            }
         }
     }
     String::from_utf8_lossy(&out).into_owned()
@@ -117,16 +117,16 @@ pub fn parse_mountinfo(text: &str, home: &Path) -> Vec<Mount> {
         let Some((pre, post)) = line.split_once(" - ") else {
             continue;
         };
-        let f: Vec<&str> = pre.split(' ').collect();
-        if f.len() < 6 {
+        let fields: Vec<&str> = pre.split(' ').collect();
+        let [_, _, dev, root, mount_point, _, ..] = fields.as_slice() else {
             continue;
-        }
+        };
         let mut p = post.split(' ');
         let (Some(fstype), Some(source)) = (p.next(), p.next()) else {
             continue;
         };
-        let (dev, root) = (f[2], unescape_octal(f[3]));
-        let mp = unescape_octal(f[4]);
+        let root = unescape_octal(root);
+        let mp = unescape_octal(mount_point);
         let mountpoint = PathBuf::from(&mp);
         let removable = ["/run/media/", "/media/", "/mnt/"]
             .iter()

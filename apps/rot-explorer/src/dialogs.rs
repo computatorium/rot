@@ -156,9 +156,7 @@ pub fn update_properties(ui: &mut Ui, id: DialogId, values: &Values, rows: Vec<(
     let values = values.clone();
     ui.update_dialog(id, move |dui| {
         for (l, (_, v)) in values.borrow().iter().zip(rows) {
-            if let Some(l) = dui.get_mut(*l) {
-                l.set_text(v);
-            }
+            dui.update(*l, |l| l.set_text(v));
         }
     });
 }

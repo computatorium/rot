@@ -82,7 +82,10 @@ pub fn rank(query: &str, cands: &[Candidate], uses: impl Fn(usize) -> u32) -> Ve
     hits.sort_by(|a, b| {
         (a.0, a.1, a.2)
             .cmp(&(b.0, b.1, b.2))
-            .then_with(|| cands[a.3].name.cmp(&cands[b.3].name))
+            .then_with(|| match (cands.get(a.3), cands.get(b.3)) {
+                (Some(x), Some(y)) => x.name.cmp(&y.name),
+                _ => std::cmp::Ordering::Equal,
+            })
     });
     hits.into_iter().map(|h| h.3).collect()
 }

@@ -17,7 +17,7 @@ use rot_ui::{
 };
 
 use crate::config::{self, Config};
-use crate::moment::until_boundary;
+use crate::moment::{clock_text, until_boundary};
 use crate::pages::alarms::{self, AlarmsPage};
 use crate::pages::stopwatch::WatchPage;
 use crate::pages::timers::{Action, TimersPage};
@@ -60,6 +60,9 @@ impl Page {
 
 /// The page tick `0` is the newest; older ones are ignored.
 struct Tick(u64);
+
+/// The state file's directory changed.
+struct StateChanged;
 
 /// A unit sync finished.
 struct Synced {
@@ -294,6 +297,11 @@ impl Clock {
         }
     }
 
+    /// When `a` rings, as the user's time format writes it.
+    fn alarm_time(&self, a: &Alarm) -> String {
+        clock_text(a.hour, a.minute, 0, self.cfg.time_format(), false)
+    }
+
     // ── ticking ─────────────────────────────────────────────────────────
 
     /// How long until the shown page next changes: whole minutes for the
@@ -336,7 +344,6 @@ impl Clock {
         if t.0 != self.generation {
             return;
         }
-        self.reload_if_changed(ui);
         self.refresh_page(ui);
         if matches!(self.page, Page::Alarms | Page::Timers) {
             self.update_chrome(ui);
@@ -391,7 +398,7 @@ impl Clock {
             .alarms
             .iter()
             .filter(|a| recur::missed(a, &now))
-            .map(|a| format!("{} ({:02}:{:02})", a.title(), a.hour, a.minute))
+            .map(|a| format!("{} ({})", a.title(), self.alarm_time(a)))
             .collect();
         let stale = self
             .state
@@ -651,12 +658,7 @@ impl Clock {
                     "Delete the alarm?",
                     "It will not ring again and cannot be brought back.",
                     "Delete alarm",
-                    format!(
-                        "Delete the alarm {} ({:02}:{:02})",
-                        a.title(),
-                        a.hour,
-                        a.minute
-                    ),
+                    format!("Delete the alarm {} ({})", a.title(), self.alarm_time(&a)),
                     Target::Alarm(a.id),
                 )
             }
@@ -1134,6 +1136,15 @@ fn menu_bar() -> MenuBar {
 
 impl App for Clock {
     fn start(&mut self, ui: &mut Ui, waker: Waker) {
+        if let Some(store) = &self.store {
+            let w = waker.clone();
+            if let Err(e) = store.watch(move || w.send(StateChanged)) {
+                self.problem(
+                    ui,
+                    format!("Cannot watch the state file for changes: {e:#}"),
+                );
+            }
+        }
         self.waker = Some(waker);
         self.settle(ui);
         self.sync(true);
@@ -1145,6 +1156,15 @@ impl App for Clock {
     fn message(&mut self, ui: &mut Ui, msg: Message) {
         let msg = match msg.downcast::<Tick>() {
             Ok(t) => return self.tick(ui, &t),
+            Err(m) => m,
+        };
+        let msg = match msg.downcast::<StateChanged>() {
+            Ok(_) => {
+                self.reload_if_changed(ui);
+                self.refresh_page(ui);
+                self.update_chrome(ui);
+                return;
+            }
             Err(m) => m,
         };
         let msg = match msg.downcast::<Synced>() {
