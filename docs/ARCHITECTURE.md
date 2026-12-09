@@ -140,3 +140,4 @@ hardware-verified → release-ready. Only claim what is recorded here.
 | Component | Level | Notes |
 |---|---|---|
 | rot-sys | compiled | salvaged from the NixOS-era crate |
+| rot-storage | unit-tested | planning, digests, revalidation, step generation, executor control flow and receipts tested against fixture lsblk JSON with a recording runner; `discover`/inspections and the generated commands have never run on real disks; executor not independently reviewed (not release-ready) |
