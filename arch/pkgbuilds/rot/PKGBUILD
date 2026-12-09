@@ -179,6 +179,12 @@ package_rot-explorer() {
   pkgdesc='Rot Explorer: the file manager'
   depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data inter-font xdg-utils shared-mime-info libheif lcms2)
   optdepends=('foot: Open terminal here'
+              'sshfs: connect to sftp:// servers'
+              'gvfs-smb: connect to smb:// shares without administrator rights'
+              'cifs-utils: connect to smb:// shares when gvfs is absent (mount.cifs via pkexec)'
+              'rclone: connect to webdav:// servers'
+              'fuse3: unmount sftp and webdav servers (fusermount3)'
+              'polkit: mount smb:// shares with mount.cifs (pkexec)'
               'orca: screen reader (rot-explorer exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
   _rot_ui_app rot-explorer Explorer

@@ -18,6 +18,7 @@ accessibility = ["rot-ui/accessibility"]
 
 [dependencies]
 anyhow.workspace = true
+async-io = "2"
 rot-base.workspace = true
 rot-codec.workspace = true
 rot-core.workspace = true

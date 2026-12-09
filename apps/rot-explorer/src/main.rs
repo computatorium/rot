@@ -6,6 +6,7 @@ mod chown;
 mod clipboard;
 mod complete;
 mod config;
+mod connect;
 mod dialogs;
 use rot_desktop::mime;
 mod model;

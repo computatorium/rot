@@ -18,6 +18,7 @@ pub const MIGRATIONS: Migrations<'static> = &[
 pub struct Config {
     pub explorer: Explorer,
     pub actions: Vec<Action>,
+    pub servers: Vec<Server>,
 
     pub keys: KeyMap,
 }
@@ -49,6 +50,13 @@ pub struct Action {
     pub applies: String,
     pub mime: String,
     pub terminal: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Server {
+    pub name: String,
+    pub url: String,
 }
 
 pub const SORTS: [&str; 6] = ["name", "size", "modified", "type", "permissions", "owner"];

@@ -19,7 +19,8 @@ use rot_ui::{
 use crate::actions::{self, Target as ActionTarget};
 use crate::archive;
 use crate::clipboard::{self, ClipOp};
-use crate::config::{COLUMN_TITLES, Config, View};
+use crate::config::{COLUMN_TITLES, Config, Server, View};
+use crate::connect::{self, Target};
 use crate::dialogs;
 use crate::mime::MimeDb;
 use crate::model::{Group, Item, Rows, SortSpec, key_of, valid_name};
@@ -173,6 +174,10 @@ enum Msg {
     Mounts,
     Devices(Vec<Device>),
     Mounted(Result<PathBuf, String>),
+    Connected {
+        result: Result<PathBuf, String>,
+        save: Option<Server>,
+    },
     Ejected(Result<String, String>),
     Progress {
         id: u64,
@@ -366,6 +371,7 @@ enum Tag {
     NewFolder { dir: PathBuf },
     NewFile { dir: PathBuf },
     Search { root: PathBuf },
+    Connect,
     Batch { paths: Vec<PathBuf> },
     Pattern,
     Chmod { paths: Vec<PathBuf> },
@@ -388,6 +394,7 @@ struct PropsOpen {
 enum Goto {
     Loc(Loc),
     Device(String),
+    Server(Server),
 }
 
 struct Place {
@@ -630,6 +637,7 @@ impl Explorer {
                         MenuItem::new("&Trash", "go.trash"),
                         MenuItem::new("&Location…", "location"),
                         MenuItem::new("&Search…", "search"),
+                        MenuItem::new("Connect to &Server…", "connect"),
                         MenuItem::new("Unmount or &Eject", "eject"),
                         MenuItem::separator(),
                         MenuItem::new("Add or remove &bookmark", "bookmark"),
@@ -1040,11 +1048,15 @@ impl Explorer {
             Goto::Loc(Loc::Trash),
             None,
         );
-        let mounts: Vec<Mount> = places::read_mounts(&self.env.home);
+        let mut mounts: Vec<Mount> = places::read_mounts(&self.env.home);
+        mounts.extend(connect::gvfs_mounts());
         self.mount_list.clone_from(&mounts);
         for m in mounts {
             let dev = m.source.rsplit('/').next().unwrap_or("").to_string();
-            let icon = if m.removable {
+            let icon = if m.fstype == "gvfs" || m.fstype.starts_with("fuse.") || m.fstype == "cifs"
+            {
+                "folder-remote"
+            } else if m.removable {
                 "drive-removable-media"
             } else {
                 "drive-harddisk"
@@ -1055,6 +1067,30 @@ impl Explorer {
                 icon,
                 Goto::Loc(Loc::Dir(m.mountpoint.clone())),
                 Some(m),
+            );
+        }
+        for server in &self.cfg.servers {
+            let Ok(t) = Target::parse(&server.url, "") else {
+                continue;
+            };
+            if t.location().is_some_and(|l| {
+                self.mount_list
+                    .iter()
+                    .any(|m| m.mountpoint != Path::new("/") && l.starts_with(&m.mountpoint))
+            }) {
+                continue;
+            }
+            let name = if server.name.is_empty() {
+                t.label()
+            } else {
+                server.name.clone()
+            };
+            add(
+                name,
+                Some(t.host.clone()),
+                "network-server",
+                Goto::Server(server.clone()),
+                None,
             );
         }
         for d in &self.devices {
@@ -1668,6 +1704,7 @@ impl Explorer {
             "permissions" => self.permissions(ui),
             "search" => self.search(ui),
             "eject" => self.eject(ui),
+            "connect" => self.connect_dialog(ui, None),
             "open_parent" => self.open_parent(ui),
             "select_all" => {
                 let keys = self.cur.rows.borrow().keys();
@@ -2679,6 +2716,73 @@ impl Explorer {
         self.go(ui, Loc::Search(q), true);
     }
 
+    fn connect_dialog(&mut self, ui: &mut Ui, url: Option<&str>) {
+        ui.open_dialog_tagged(dialogs::connect(url.unwrap_or("sftp://")), Tag::Connect);
+    }
+
+    fn connect_to(
+        &mut self,
+        ui: &mut Ui,
+        url: &str,
+        user: &str,
+        password: Option<rot_sys::secret::Secret>,
+        remember: bool,
+    ) {
+        let target = match Target::parse(url, user) {
+            Ok(t) => t,
+            Err(why) => {
+                self.problem(ui, why);
+                return;
+            }
+        };
+        let mounts = self.mount_list.clone();
+        let existing = self
+            .cfg
+            .servers
+            .iter()
+            .any(|s| Target::parse(&s.url, "").is_ok_and(|t| t == target));
+        self.say(ui, format!("Connecting to {}…", target.label()));
+        self.probe(ui, "connect", move || {
+            let supplied = password.filter(|p| !p.is_empty());
+            let password = supplied.clone().or_else(|| connect::recall(&target));
+            let result = connect::connect(&target, password.as_ref(), &mounts);
+            let mut save = None;
+            if result.is_ok() && remember {
+                if let Some(p) = &supplied {
+                    let _ = connect::remember(&target, p);
+                }
+                if !existing {
+                    save = Some(Server {
+                        name: target.label(),
+                        url: target.url(),
+                    });
+                }
+            }
+            Msg::Connected { result, save }
+        });
+    }
+
+    fn save_server(&mut self, ui: &mut Ui, server: Server) {
+        let mut all = self.cfg.servers.clone();
+        all.push(server);
+        let rows: Vec<toml::Value> = all
+            .iter()
+            .map(|s| {
+                let mut t = toml::Table::new();
+                t.insert("name".into(), toml::Value::String(s.name.clone()));
+                t.insert("url".into(), toml::Value::String(s.url.clone()));
+                toml::Value::Table(t)
+            })
+            .collect();
+        match self
+            .component
+            .set_value("servers", toml::Value::Array(rows))
+        {
+            Ok(()) => self.cfg.servers = all,
+            Err(e) => self.problem(ui, format!("The server could not be saved: {e:#}")),
+        }
+    }
+
     fn eject(&mut self, ui: &mut Ui) {
         let from_sidebar = if ui.focused() == Some(self.sidebar.id()) {
             ui.get(self.sidebar)
@@ -3111,6 +3215,21 @@ impl Explorer {
                 }
                 self.enqueue(ui, Task::MakeFile(dir.join(name)));
             }
+            Tag::Connect => {
+                if result.is(dialogs::OK) {
+                    let mut result = result;
+                    let url = result
+                        .text(dialogs::ADDRESS)
+                        .unwrap_or_default()
+                        .to_string();
+                    let user = result.text(dialogs::USER).unwrap_or_default().to_string();
+                    let password = result
+                        .take_text(dialogs::PASSWORD)
+                        .map(rot_sys::secret::Secret::new);
+                    let remember = result.bool(dialogs::REMEMBER).unwrap_or(false);
+                    self.connect_to(ui, &url, &user, password, remember);
+                }
+            }
             Tag::Search { root } => {
                 if result.is(dialogs::OK) {
                     self.search_started(ui, root, &result);
@@ -3267,6 +3386,7 @@ impl Explorer {
         let problem = problem_line(&loaded.problems);
         let single_click = loaded.value.explorer.single_click != self.cfg.explorer.single_click;
         self.cfg = loaded.value;
+        self.rebuild_places(ui);
         self.thumbs_on.set(self.cfg.explorer.thumbnails);
         self.sync_views(ui);
         self.bind_keys(ui);
@@ -3363,6 +3483,16 @@ impl App for Explorer {
             }
             Msg::Mounted(r) => match r {
                 Ok(p) => self.go(ui, Loc::Dir(p), true),
+                Err(why) => self.problem(ui, why),
+            },
+            Msg::Connected { result, save } => match result {
+                Ok(path) => {
+                    if let Some(server) = save {
+                        self.save_server(ui, server);
+                    }
+                    self.rebuild_places(ui);
+                    self.go(ui, Loc::Dir(path), true);
+                }
                 Err(why) => self.problem(ui, why),
             },
             Msg::Ejected(r) => {
@@ -3484,6 +3614,10 @@ impl App for Explorer {
                         Some(Goto::Loc(loc)) if *loc != self.cur.loc => {
                             let loc = loc.clone();
                             self.go(ui, loc, true);
+                        }
+                        Some(Goto::Server(server)) => {
+                            let server = server.clone();
+                            self.connect_to(ui, &server.url, "", None, false);
                         }
                         Some(Goto::Device(dev)) => {
                             let dev = dev.clone();
