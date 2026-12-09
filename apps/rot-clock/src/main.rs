@@ -86,6 +86,7 @@ fn run(page: Option<String>) -> Result<()> {
         cfg.clock.page = p;
     }
     let tokens = rot_ui::theme::load_tokens_or_builtin();
+    rot_ui::set_icon_resolver(|name, px| rot_desktop::icons::lookup(name, px, 1));
     let mut ui = Ui::new(&tokens);
     let app = app::Clock::build(&mut ui, cfg, problem);
     rot_ui::check_display()?;

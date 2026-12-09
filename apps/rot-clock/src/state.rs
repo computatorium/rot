@@ -360,7 +360,43 @@ impl Store {
     /// Whether someone else (ring mode) wrote the file since we last read
     /// or wrote it.
     pub fn changed(&self) -> bool {
+        // ui-thread-io: local state file
         self.mtime() != self.seen
+    }
+
+    /// Call `notify` on a watch thread whenever something in the state
+    /// directory changes; the thread ends when `notify` returns false (the
+    /// window is gone) or the directory cannot be watched.
+    pub fn watch(&self, notify: impl Fn() -> bool + Send + 'static) -> Result<()> {
+        use rot_core::watch::{CONFIG, Watcher};
+        use std::os::fd::AsRawFd;
+
+        std::fs::create_dir_all(&self.dir)
+            .with_context(|| format!("creating {}", self.dir.display()))?;
+        let mut watcher = Watcher::new()?;
+        watcher.add(&self.dir, CONFIG)?;
+        std::thread::Builder::new()
+            .name("rot-clock-state".into())
+            .spawn(move || {
+                loop {
+                    let mut p = libc::pollfd {
+                        fd: watcher.fd().as_raw_fd(),
+                        events: libc::POLLIN,
+                        revents: 0,
+                    };
+                    // SAFETY: one valid pollfd.
+                    let r = unsafe { libc::poll(&mut p, 1, -1) };
+                    if r < 0
+                        && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted
+                    {
+                        return;
+                    }
+                    if !watcher.drain().events.is_empty() && !notify() {
+                        return;
+                    }
+                }
+            })?;
+        Ok(())
     }
 
     fn read(&mut self) -> Result<State> {

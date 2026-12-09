@@ -122,7 +122,7 @@ pub fn copy_name(base: &OsStr, n: u32) -> OsString {
     let b = base.as_bytes();
     let (stem, ext) = match b.iter().rposition(|c| *c == b'.').filter(|i| *i > 0) {
         Some(i) => b.split_at(i),
-        None => (b, &b[b.len()..]),
+        None => (b, &[][..]),
     };
     let mut out = stem.to_vec();
     out.extend_from_slice(tag.as_bytes());
@@ -416,7 +416,7 @@ impl<'a> Engine<'a> {
                 if n == 0 {
                     break;
                 }
-                out.write_all(&buf[..n])?;
+                out.write_all(buf.get(..n).unwrap_or_default())?;
                 self.p.done_bytes += n as u64;
                 self.emit(false);
             }

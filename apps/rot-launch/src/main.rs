@@ -11,6 +11,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use anyhow::Result;
+use rot_base::stats;
 use rot_ui::{
     Align, App, Edge, Event, Extent, Id, Key, KeyPress, KeyboardMode, Layer, LayerSpec, Layout,
     List, ListRow, LookOverride, Space, TextInput, Ui, WindowSpec,
@@ -86,8 +87,8 @@ fn main() {
     }
 }
 
-// ROT-GAP(launch-icons-actions): no desktop actions (`[Desktop Action …]`
-// groups) are offered; entries show their icons.
+// ROT-GAP(launch-actions): no desktop actions (`[Desktop Action …]`
+// groups) are offered.
 /// One choice: shown text, secondary text, what to do when chosen.
 struct Item {
     name: String,
@@ -112,6 +113,11 @@ struct Launcher {
 }
 
 impl Launcher {
+    /// How often candidate `i` was launched.
+    fn uses_of(&self, i: usize) -> u32 {
+        self.uses.get(i).copied().unwrap_or(0)
+    }
+
     fn filter(&mut self, ui: &mut Ui) {
         let q = ui
             .get(self.input)
@@ -121,17 +127,17 @@ impl Launcher {
             let mut v: Vec<usize> = (0..self.cands.len()).collect();
             if !self.dmenu {
                 // Most used first; entries are already sorted by name.
-                v.sort_by_key(|i| std::cmp::Reverse(self.uses[*i]));
+                v.sort_by_key(|i| std::cmp::Reverse(self.uses_of(*i)));
             }
             v
         } else {
-            fuzzy::rank(&q, &self.cands, |i| self.uses[i])
+            fuzzy::rank(&q, &self.cands, |i| self.uses_of(i))
         };
         let rows = self
             .shown
             .iter()
-            .map(|i| {
-                let it = &self.items[*i];
+            .filter_map(|i| self.items.get(*i))
+            .map(|it| {
                 let mut r = ListRow::new(it.name.clone());
                 if let Some(d) = &it.detail {
                     r = r.detail(d.clone());
@@ -389,7 +395,7 @@ fn run(args: Args) -> Result<i32> {
     };
     if dmenu {
         let out = match chosen {
-            Some(i) => items[i].name.clone(),
+            Some(i) => items.get(i).map(|it| it.name.clone()).unwrap_or_default(),
             None if !typed.borrow().is_empty() => typed.borrow().clone(),
             None => return Ok(1),
         };
@@ -398,7 +404,7 @@ fn run(args: Args) -> Result<i32> {
         return Ok(0);
     }
     let Some(i) = chosen else { return Ok(0) };
-    let Some(e) = &items[i].entry else {
+    let Some(e) = items.get(i).and_then(|it| it.entry.as_ref()) else {
         return Ok(0);
     };
     rot_desktop::launch::launch_entry(e, &[])?;
@@ -457,6 +463,7 @@ fn bench(
     let total = t0.elapsed();
     let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0;
     println!("entries        {}", items.len());
+    println!("counters       {}", stats::snapshot().report());
     println!("config         {:7.2} ms", ms(t_cfg));
     println!("fonts+theme    {:7.2} ms (cumulative)", ms(t_ui));
     println!(

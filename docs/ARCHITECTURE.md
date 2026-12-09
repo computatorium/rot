@@ -1042,7 +1042,7 @@ at least one marker (checked by `ci/rot-dev.py check-gaps`).
 | alt-desktop-themes | rot-theme / rot-defaults | Packaged integration of the generated themes into alternative desktops (include snippets per desktop), GTK 3/4 and Qt themes, Openbox themerc |
 | install-shared-esp-loader | rot-install | With a shared ESP (XBOOTLDR layout) Rot writes no `loader.conf` (systemd-boot reads it only from the ESP): the default entry and the boot-menu editor setting follow the existing one; only the menu timeout is set (EFI variable) |
 | wm-tearing-async | rot-wm | `wp-tearing-control` hints and `general.allow_tearing` are recorded but frames stay vsynced: Smithay's `DrmCompositor` (0.7 and git master 2026-12-08) has no async page flips; upstream PRs #1335, #1948, #2276 are unmerged |
-| indexing-lint | rot-explorer, rot-install (app), rot-launch, rot-monitor, rot-settings, rot-shell, rot-software | `clippy::indexing_slicing` is denied workspace-wide but these crates still index/slice with `[]` in about 400 places (widgets, pixel and layout math, table code); they carry an explicit lint table without it until converted to `get()`/iterators |
+| indexing-lint | rot-install (app), rot-monitor, rot-settings, rot-shell, rot-software | `clippy::indexing_slicing` is denied workspace-wide but these crates still index/slice with `[]` in about 400 places (widgets, pixel and layout math, table code); they carry an explicit lint table without it until converted to `get()`/iterators |
 | ui-menus | rot-ui | searchable command palette, menu/split buttons (menu bar, menus, submenus, context menus are built) |
 | ui-toolbars | rot-ui | stand-alone toggle and icon buttons; keyboard navigation inside a toolbar (pointer-only; its commands have shortcuts). `Toolbar` and `StatusBar` are built |
 | ui-containers | rot-ui | docking, group box, expander (`Tabs`, `SidebarStack` page stacks and `SplitPane` are built) |
@@ -1053,7 +1053,7 @@ at least one marker (checked by `ci/rot-dev.py check-gaps`).
 | ui-rich-text | rot-ui | rich text view (`TextArea` is the multi-line and code editor; `Canvas`, `ImageView`, `FindBar` and `Matcher` are built) |
 | ui-dnd | rot-ui | drag and drop as a source (widgets cannot start a drag; drop targets are built: `Ui::accept_drops`, `Event::Dropped`) |
 | ui-accessibility | rot-ui | text fields export value only (no AT-SPI Text caret/selection), list rows and table rows/cells only while visible (counts and real indices are exported; no select/expand/sort/scroll actions on tables), no announcements, full-tree updates; only the main window is exported (not popups, tooltips or dialogs) |
-| launch-icons-actions | rot-launch | no application icons, no desktop actions |
+| launch-actions | rot-launch | no desktop actions (`[Desktop Action …]` groups; rot-desktop does not parse them yet) |
 | settings-storage | rot-settings | Storage page: disks, mounts, usage (needs rot-storage views and the Explorer table widgets) |
 | settings-binding-editor | rot-settings / rot-ui | compositor shortcuts are listed and edited in wm.toml ("Edit in wm.toml"); in-app rebinding needs rot-ui's key-binding capture (ui-inputs) |
 | shell-notification-center | rot-shell | the bounded in-memory history exists but no panel shows it (nor IPC to list it) |
