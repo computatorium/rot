@@ -87,6 +87,28 @@ pub fn store(path: &Path, size: Size, width: u32, height: u32, rgba: &[u8]) -> i
     store_in(&root, path, size, width, height, rgba)
 }
 
+pub fn fetch(path: &Path, size: Size) -> Option<rot_codec::Frame> {
+    if failed(path) {
+        return None;
+    }
+    if let Some(cached) = lookup(path, size)
+        && let Ok(mut d) = rot_codec::decode_path(&cached, u64::MAX)
+        && let Some(f) = d.frames.pop()
+    {
+        return Some(f);
+    }
+    match rot_codec::thumbnail(path, size.px()) {
+        Ok(f) => {
+            let _ = store(path, size, f.w, f.h, &f.rgba);
+            Some(f)
+        }
+        Err(_) => {
+            let _ = fail(path);
+            None
+        }
+    }
+}
+
 pub fn fail(path: &Path) -> io::Result<()> {
     let root = root().ok_or_else(|| io::Error::other("no cache directory"))?;
     fail_in(&root, path)

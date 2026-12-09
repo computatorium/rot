@@ -1,6 +1,6 @@
 
 pkgbase=rot
-pkgname=(rot-keyring rot-cli rot-data rot-branding rot-defaults rot-wm rot-install rot-launch rot-settings rot-monitor rot-software rot-explorer rot-clock rot-shell rot-media)
+pkgname=(rot-keyring rot-cli rot-data rot-branding rot-defaults rot-wm rot-install rot-launch rot-settings rot-monitor rot-software rot-explorer rot-clock rot-image rot-shell rot-media)
 pkgver=0.1.0
 pkgrel=1
 pkgdesc='Rot, an Arch Linux derivative'
@@ -191,6 +191,15 @@ package_rot-clock() {
   cd "$pkgbase-$pkgver"
   _rot_ui_app rot-clock Clock
   install -Dm644 apps/rot-clock/data/rot-alarm@.service -t "$pkgdir/usr/lib/systemd/user"
+}
+
+package_rot-image() {
+  pkgdesc='Rot Image: picture viewer with browsing, slideshow and light editing'
+  depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data inter-font xdg-utils shared-mime-info libheif dav1d lcms2)
+  optdepends=('rot-explorer: Show in Explorer'
+              'orca: screen reader (rot-image exports AT-SPI via AccessKit)')
+  cd "$pkgbase-$pkgver"
+  _rot_ui_app rot-image Image
 }
 
 package_rot-shell() {
