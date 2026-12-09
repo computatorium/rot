@@ -3,7 +3,7 @@ use crate::popup::{PopupResult, PopupSpec, WidgetPopup};
 use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Input, PaintCx, Role, Widget};
 use crate::widget::{Constraint, MeasureCx, Measured};
 
-use super::{Menu, MenuItem, MenuPanel, TextCache, text_origin};
+use super::{Menu, MenuItem, MenuPanel, text_origin, within};
 
 /// Paint a flat tool button: nothing until hovered (raised bevel on
 /// `bg_hover`), recessed on `bg_pressed` while pressed or checked.
@@ -115,8 +115,6 @@ enum Part {
 /// [`ToolItem::tooltip`]. Not in the Tab chain (commands have shortcuts).
 pub struct Toolbar {
     items: Vec<ToolItem>,
-    text: Vec<TextCache>,
-    more_text: TextCache,
     /// Logical x spans (relative to the left edge) of the visible items.
     spans: Vec<Option<(f32, f32)>>,
     more: Option<(f32, f32)>,
@@ -133,8 +131,6 @@ impl Toolbar {
     pub fn new(items: Vec<ToolItem>) -> Toolbar {
         let mut t = Toolbar {
             items: Vec::new(),
-            text: Vec::new(),
-            more_text: TextCache::default(),
             spans: Vec::new(),
             more: None,
             bounds: Bounds::default(),
@@ -153,7 +149,6 @@ impl Toolbar {
         if items == self.items {
             return false;
         }
-        self.text = items.iter().map(|_| TextCache::default()).collect();
         self.spans = vec![None; items.len()];
         self.items = items;
         self.hover = None;
@@ -200,34 +195,43 @@ impl Toolbar {
         self.spans.iter().filter(|s| s.is_none()).count()
     }
 
-    /// Item widths (logical): text + padding (at least square for height
-    /// `h`), separators `sm`.
-    fn widths(
-        &mut self,
+    /// Width (logical) of item `it`: text + padding (at least square for
+    /// height `h`), separators `sm`.
+    fn item_width(
+        it: &ToolItem,
         ts: &mut rot_text::TextSystem,
         theme: &crate::Theme,
         look: &crate::Look,
         scale: f32,
         h: f32,
-    ) -> Vec<f32> {
-        (0..self.items.len())
-            .map(|i| {
-                let it = &self.items[i];
-                if it.separator {
-                    theme.metrics.sm
-                } else {
-                    let tw = self.text[i]
-                        .get(ts, theme, look, it.text(), scale)
-                        .width()
-                        .ceil();
-                    (tw + 2.0 * look.pad_x).max(h)
-                }
-            })
-            .collect()
+    ) -> f32 {
+        if it.separator {
+            return theme.metrics.sm;
+        }
+        let tw = ts
+            .layout_cached(it.text(), theme.text_style(look), None, scale)
+            .width()
+            .ceil();
+        (tw + 2.0 * look.pad_x).max(h)
+    }
+
+    /// Total width (logical) of all items.
+    fn total_width(
+        &self,
+        ts: &mut rot_text::TextSystem,
+        theme: &crate::Theme,
+        look: &crate::Look,
+        scale: f32,
+        h: f32,
+    ) -> f32 {
+        self.items
+            .iter()
+            .map(|it| Self::item_width(it, ts, theme, look, scale, h))
+            .sum()
     }
 
     /// Lay the items out in `b` (logical): what fits, then the overflow
-    /// button.
+    /// button. Reuses `spans`, so a repaint allocates nothing.
     fn arrange(
         &mut self,
         ts: &mut rot_text::TextSystem,
@@ -237,29 +241,31 @@ impl Toolbar {
         b: Bounds,
     ) {
         let h = b.h().max(1.0);
-        let widths = self.widths(ts, theme, look, scale, h);
+        let total = self.total_width(ts, theme, look, scale, h);
         self.bounds = b;
-        self.spans = vec![None; self.items.len()];
+        self.spans.clear();
+        self.spans.resize(self.items.len(), None);
         self.more = None;
-        let total: f32 = widths.iter().sum();
         let avail = if total <= b.w() { b.w() } else { b.w() - h };
         let mut x = 0.0;
         let mut last_visible = None;
-        for (i, w) in widths.iter().enumerate() {
+        for (i, (it, span)) in self.items.iter().zip(&mut self.spans).enumerate() {
+            let w = Self::item_width(it, ts, theme, look, scale, h);
             if x + w > avail {
                 break;
             }
-            self.spans[i] = Some((x, x + w));
+            *span = Some((x, x + w));
             last_visible = Some(i);
             x += w;
         }
         if total > b.w() {
             // No separator right before the overflow button.
             if let Some(i) = last_visible
-                && self.items[i].separator
+                && self.items.get(i).is_some_and(|it| it.separator)
+                && let Some(span) = self.spans.get_mut(i)
             {
-                x = self.spans[i].map_or(x, |s| s.0);
-                self.spans[i] = None;
+                x = span.map_or(x, |s| s.0);
+                *span = None;
             }
             self.more = Some((x, x + h));
         }
@@ -277,10 +283,14 @@ impl Toolbar {
         {
             return Some(Part::More);
         }
-        self.spans.iter().enumerate().find_map(|(i, s)| match s {
-            Some((a, e)) if rx >= *a && rx < *e && !self.items[i].separator => Some(Part::Item(i)),
-            _ => None,
-        })
+        self.spans
+            .iter()
+            .zip(&self.items)
+            .enumerate()
+            .find_map(|(i, (s, it))| match s {
+                Some((a, e)) if rx >= *a && rx < *e && !it.separator => Some(Part::Item(i)),
+                _ => None,
+            })
     }
 
     fn part_bounds(&self, p: Part) -> Option<Bounds> {
@@ -312,8 +322,8 @@ impl Toolbar {
         };
         let mut entries = Vec::new();
         self.menu_map.clear();
-        for (i, it) in self.items.iter().enumerate() {
-            if self.spans[i].is_some() {
+        for (i, (it, span)) in self.items.iter().zip(&self.spans).enumerate() {
+            if span.is_some() {
                 continue;
             }
             if it.separator {
@@ -353,10 +363,7 @@ impl Widget for Toolbar {
     fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
         let look = cx.look(&cx.theme.toolbar);
         let h = cx.theme.metrics.control_h;
-        let w = self
-            .widths(cx.text, cx.theme, &look, cx.scale, h)
-            .iter()
-            .sum();
+        let w = self.total_width(cx.text, cx.theme, &look, cx.scale, h);
         Measured::from((w, h))
     }
 
@@ -368,7 +375,7 @@ impl Widget for Toolbar {
         if let Some(bg) = look.bg {
             cx.painter.fill(cx.px, bg);
         }
-        let lw = cx.line(1.0);
+        let lw = cx.line(m.border);
         let parts = (0..self.items.len())
             .map(Part::Item)
             .chain(std::iter::once(Part::More));
@@ -377,9 +384,11 @@ impl Widget for Toolbar {
                 continue;
             };
             let r = snap(b, s);
-            if let Part::Item(i) = p
-                && self.items[i].separator
-            {
+            let item = match p {
+                Part::Item(i) => self.items.get(i),
+                Part::More => None,
+            };
+            if item.is_some_and(|it| it.separator) {
                 let x = r.x0 + (r.w() - lw) / 2;
                 let inset = crate::geom::px(m.xs, s);
                 cx.painter.fill(
@@ -388,27 +397,22 @@ impl Widget for Toolbar {
                 );
                 continue;
             }
-            let enabled = match p {
-                Part::Item(i) => self.items[i].enabled,
-                Part::More => true,
-            };
-            let checked = matches!(p, Part::Item(i) if self.items[i].checked);
+            let enabled = item.is_none_or(|it| it.enabled);
+            let checked = item.is_some_and(|it| it.checked);
             let hover = enabled && !cx.disabled && self.hover == Some(p);
             let down = checked || (hover && self.pressed == Some(p));
             flat_button(cx, &look, r, hover, down);
             let fg = if enabled { look.fg } else { look.muted };
-            let l = match p {
-                Part::Item(i) => {
-                    self.text[i].get(cx.text, cx.theme, &look, self.items[i].text(), s)
-                }
-                Part::More => self.more_text.get(cx.text, cx.theme, &look, MORE, s),
-            };
+            let text = item.map_or(MORE, ToolItem::text);
+            let l = cx
+                .text
+                .layout_cached(text, cx.theme.text_style(&look), None, s);
             let tw = crate::geom::px(l.width(), s);
-            let (x, mut y) = text_origin(r, ((r.w() - tw) / 2).max(0), l, s);
+            let (x, mut y) = text_origin(within(r, s), r, ((r.w() - tw) / 2).max(0), &l, s);
             if down {
                 y += lw as f32;
             }
-            cx.painter.text(cx.text, l, x, y, fg);
+            cx.painter.text(cx.text, &l, x, y, fg);
         }
     }
 
@@ -475,17 +479,10 @@ impl Widget for Toolbar {
         false
     }
 
-    fn invalidate(&mut self) {
-        for t in &mut self.text {
-            t.clear();
-        }
-        self.more_text.clear();
-    }
-
     fn tooltip(&self) -> Option<(String, Bounds)> {
         let p = self.hover?;
         let t = match p {
-            Part::Item(i) => self.items[i].tooltip.clone()?,
+            Part::Item(i) => self.items.get(i)?.tooltip.clone()?,
             Part::More => return None,
         };
         Some((t, self.part_bounds(p)?))

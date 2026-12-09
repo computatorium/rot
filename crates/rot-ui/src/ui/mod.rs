@@ -44,7 +44,7 @@ pub use frame::{FrameTime, TimerId};
 /// The environment borrows one top-level pass (layout, paint, one input
 /// call) holds while widgets run.
 ///
-/// Invariant (core plan I1): taken once per pass by a top-level `Ui`
+/// Invariant: taken once per pass by a top-level `Ui`
 /// method, never nested and never held across an `App` callback. If the
 /// environment is already borrowed the pass is skipped and
 /// [`Stat::EnvReentry`] counted.

@@ -135,12 +135,14 @@ impl Ui {
             touched: false,
         };
         let id = if let Some(i) = self.free.pop() {
-            let s = &mut self.slots[i as usize];
-            s.generation += 1;
-            s.node = Some(node);
+            let generation = self.slots.get_mut(i as usize).map_or(0, |s| {
+                s.generation += 1;
+                s.node = Some(node);
+                s.generation
+            });
             WidgetId {
                 index: i,
-                generation: s.generation,
+                generation,
             }
         } else {
             self.slots.push(Slot {
@@ -229,8 +231,8 @@ impl Ui {
         let heir = self.focus.and_then(|f| {
             let mut sub = vec![id];
             let mut k = 0;
-            while k < sub.len() {
-                if let Some(n) = self.node(sub[k]) {
+            while let Some(&at) = sub.get(k) {
+                if let Some(n) = self.node(at) {
                     sub.extend(n.children.iter().copied());
                 }
                 k += 1;
@@ -240,9 +242,11 @@ impl Ui {
             }
             let chain = self.focus_chain();
             let pos = chain.iter().position(|c| *c == f)?;
-            chain[pos + 1..]
+            let (before, after) = chain.split_at(pos);
+            after
                 .iter()
-                .chain(chain[..pos].iter().rev())
+                .skip(1)
+                .chain(before.iter().rev())
                 .find(|c| !sub.contains(c))
                 .copied()
         });
@@ -254,7 +258,11 @@ impl Ui {
         self.damage.add(px);
         let mut stack = vec![id];
         while let Some(i) = stack.pop() {
-            if let Some(n) = self.slots[i.index as usize].node.take() {
+            if let Some(n) = self
+                .slots
+                .get_mut(i.index as usize)
+                .and_then(|s| s.node.take())
+            {
                 stack.extend(n.children);
                 self.free.push(i.index);
             }

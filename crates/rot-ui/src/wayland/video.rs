@@ -63,10 +63,15 @@ impl State {
                 None => return,
             },
         };
-        let parent = self.wins[wi].surf.wl().clone();
-        let fractional = self.wins[wi].fractional.is_some();
-        let int_scale = self.wins[wi].int_scale;
-        let v = &mut self.videos[k];
+        let Some((parent, fractional, int_scale)) = self
+            .win(wi)
+            .map(|w| (w.surf.wl().clone(), w.fractional.is_some(), w.int_scale))
+        else {
+            return;
+        };
+        let Some(v) = self.videos.get_mut(k) else {
+            return;
+        };
         v.subsurface.set_position(place.x, place.y);
         match (&v.viewport, fractional) {
             (Some(vp), true) => vp.set_destination(place.w, place.h),
@@ -89,7 +94,10 @@ impl State {
                 .map_or(std::ptr::null_mut(), |b| b.display_ptr().cast::<c_void>()),
             surface: v.surface.id().as_ptr().cast::<c_void>(),
         };
-        let ui = &mut self.wins[wi].ui;
+        let Some(win) = self.wins.get_mut(wi) else {
+            return;
+        };
+        let ui = &mut win.ui;
         if fresh {
             ui.native_ready(widget, native);
         }
@@ -125,7 +133,7 @@ impl State {
             eprintln!("rot-ui: the compositor offers no wl_subcompositor: no video surface");
             return None;
         };
-        let parent = self.wins[wi].surf.wl().clone();
+        let parent = self.win(wi)?.surf.wl().clone();
         let (subsurface, surface) = sub.create_subsurface(parent.clone(), &self.qh);
         // Desynchronized: the application commits video frames on its own
         // schedule, never waiting for (or blocking) the window's commits.

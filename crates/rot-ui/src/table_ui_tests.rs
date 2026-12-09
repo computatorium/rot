@@ -210,7 +210,10 @@ fn header_clicks_request_sorts_and_resize_drags_columns() {
     ui.pointer_button(BUTTON_LEFT, true, time + 2000);
     ui.pointer_move(b.x0 - 100.0, hy);
     ui.pointer_button(BUTTON_LEFT, false, time + 2001);
-    assert_eq!(ui.get(t).unwrap().columns()[0].width, 40.0);
+    assert_eq!(
+        ui.get(t).unwrap().columns()[0].width,
+        ui.theme().metrics.column_min_w
+    );
     let _ = events(&mut ui);
 }
 

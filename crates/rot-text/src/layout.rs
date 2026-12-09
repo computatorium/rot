@@ -228,24 +228,28 @@ impl TextLayout {
     /// Selection highlight rectangles for a byte range (one or more per
     /// line; mixed-direction text yields several).
     pub fn selection_rects(&self, range: Range<usize>) -> Vec<Rect> {
+        let mut rects = Vec::new();
+        self.selection_rects_with(range, |r| rects.push(r));
+        rects
+    }
+
+    /// [`Self::selection_rects`] handed to `f` one at a time: painting a
+    /// selection allocates nothing.
+    pub fn selection_rects_with(&self, range: Range<usize>, mut f: impl FnMut(Rect)) {
         if range.start == range.end {
-            return Vec::new();
+            return;
         }
         let a = Cursor::from_byte_index(
             &self.inner,
             range.start.min(self.text_len),
             Affinity::Downstream,
         );
-        let f = Cursor::from_byte_index(
+        let focus = Cursor::from_byte_index(
             &self.inner,
             range.end.min(self.text_len),
             Affinity::Upstream,
         );
-        Selection::new(a, f)
-            .geometry(&self.inner)
-            .into_iter()
-            .map(|(b, _)| self.rect(b))
-            .collect()
+        Selection::new(a, focus).geometry_with(&self.inner, |b, _| f(self.rect(b)));
     }
 
     /// Move a caret. Returns the new byte index.

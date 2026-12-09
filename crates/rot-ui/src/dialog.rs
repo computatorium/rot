@@ -212,7 +212,8 @@ pub struct DialogSpec {
     fields: Vec<FormField>,
     logic: Option<Box<dyn DialogLogic>>,
     pub buttons: Vec<DialogButton>,
-    /// Logical width; the height follows the content.
+    /// Logical width; the height follows the content. 0 means
+    /// `Metrics::dialog_normal` ([`DialogSpec::width_in`]).
     pub width: f32,
     /// Block the parent while open (xdg-dialog modal hint + input gate).
     pub modal: bool,
@@ -226,7 +227,7 @@ impl DialogSpec {
             fields: Vec::new(),
             logic: None,
             buttons: Vec::new(),
-            width: 420.0,
+            width: 0.0,
             modal: true,
         }
     }
@@ -243,6 +244,14 @@ impl DialogSpec {
     pub fn width(mut self, w: f32) -> DialogSpec {
         self.width = w;
         self
+    }
+    /// The width this dialog opens at under `metrics`.
+    pub fn width_in(&self, metrics: &crate::theme::Metrics) -> f32 {
+        if self.width > 0.0 {
+            self.width
+        } else {
+            metrics.dialog_normal
+        }
     }
     pub fn modal(mut self, modal: bool) -> DialogSpec {
         self.modal = modal;

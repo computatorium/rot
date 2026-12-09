@@ -26,8 +26,10 @@ impl State {
     /// the same top-level surface). No event: the app asked for it.
     pub(super) fn close_dialog_of(&mut self, from: WinId, did: DialogId) {
         if let Some(i) = self.dialog_win(from, did) {
-            let id = self.wins[i].id;
-            self.remove_tree(id);
+            let id = self.win(i).map(|w| w.id);
+            if let Some(id) = id {
+                self.remove_tree(id);
+            }
         }
     }
 
@@ -70,10 +72,12 @@ impl State {
             return;
         }
         let id = self.alloc_id();
-        let (title, width, modal) = (spec.title.clone(), spec.width, spec.modal);
-        let scale = self.wins[fi].scale();
-        let (int_scale, frac_scale) = (self.wins[fi].int_scale, self.wins[fi].frac_scale);
-        let mut ui = self.wins[fi].ui.new_like();
+        let (title, modal) = (spec.title.clone(), spec.modal);
+        let Some(from_win) = self.win(fi) else { return };
+        let scale = from_win.scale();
+        let (int_scale, frac_scale) = (from_win.int_scale, from_win.frac_scale);
+        let mut ui = from_win.ui.new_like();
+        let width = spec.width_in(&ui.theme().metrics);
         let state = DialogState::build(spec, &mut ui);
         // Open at the spec width (wider if the content cannot be that
         // narrow) and the content's height there. That height is the
@@ -90,8 +94,8 @@ impl State {
         let wl = self.compositor.create_surface(qh);
         let (fractional, viewport) = self.scale_objects(&wl, id, qh);
         let Some(xdg) = self.xdg.as_ref() else { return };
-        let parent = match &self.wins[fi].surf {
-            Surf::Window(p) => Some(p.clone()),
+        let parent = match self.win(fi).map(|w| &w.surf) {
+            Some(Surf::Window(p)) => Some(p.clone()),
             _ => None,
         };
         let surf = match &parent {

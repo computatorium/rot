@@ -55,6 +55,11 @@ pub struct Metrics {
     pub dialog_narrow: f32,
     pub dialog_normal: f32,
     pub dialog_wide: f32,
+    /// Default width and minimum width of a table column that sets none,
+    /// and the widest a table asks for by itself.
+    pub column_w: f32,
+    pub column_min_w: f32,
+    pub table_w: f32,
     /// Icon sizes: icon themes ship these, so they do not follow density.
     pub icon_sm: f32,
     pub icon_md: f32,
@@ -88,6 +93,9 @@ impl Metrics {
             dialog_narrow: 100.0 * u,
             dialog_normal: 140.0 * u,
             dialog_wide: 180.0 * u,
+            column_w: 40.0 * u,
+            column_min_w: control_h * 1.5,
+            table_w: 210.0 * u,
             icon_sm: 16.0,
             icon_md: 24.0,
             icon_lg: 48.0,

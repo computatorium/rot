@@ -1,4 +1,4 @@
-//! The paint pipeline and incremental accessibility (core plan C6):
+//! The paint pipeline and incremental accessibility:
 //! damage-only painting, one pass over the paint order, and updates that
 //! carry only what changed.
 

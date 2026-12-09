@@ -81,7 +81,7 @@ impl Host<'_> {
     /// The widget tree of a surface.
     pub fn ui(&mut self, id: SurfaceId) -> Option<&mut Ui> {
         let i = self.st.idx(id.raw())?;
-        Some(&mut self.st.wins[i].ui)
+        self.st.win_mut(i).map(|w| &mut w.ui)
     }
 
     /// The open top-level surfaces, oldest first.

@@ -146,7 +146,7 @@ impl Widget for Label {
         let at = self.wraps_at(Some(cx.bounds.w()));
         let scale = cx.scale;
         let l = self.paragraph(cx.theme, &look).layout(cx.text, at, scale);
-        let (x, y) = super::baseline_origin(cx.bounds, cx.px, 0, l, scale);
+        let (x, y) = super::text_origin(cx.bounds, cx.px, 0, l, scale);
         cx.painter.text(cx.text, l, x, y, c);
     }
 

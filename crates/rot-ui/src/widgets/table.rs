@@ -16,6 +16,7 @@
 //! `Ui::set_look` and [`Table::header_look`]; `Look::stripe` shades every
 //! second row when wanted).
 
+use super::{text_origin, within};
 use crate::widget::{Constraint, MeasureCx, Measured};
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -360,7 +361,9 @@ pub trait TableModel: 'static {
     }
 }
 
-/// A column: title, alignment, widths (logical px) and behaviour.
+/// A column: title, alignment, widths (logical px) and behaviour. A width
+/// or minimum width of 0 is unset and becomes `Metrics::column_w` /
+/// `column_min_w` when the table is measured.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Column {
     pub title: String,
@@ -385,8 +388,8 @@ impl Column {
         Column {
             title: title.into(),
             align: Align::Start,
-            width: 120.0,
-            min_w: 40.0,
+            width: 0.0,
+            min_w: 0.0,
             max_w: f32::INFINITY,
             resizable: true,
             sortable: false,
@@ -1342,24 +1345,24 @@ impl<M: TableModel> Table<M> {
         let inner = bp.inset(fw).intersect(&clip);
         cx.painter.set_clip(inner);
         cx.painter.text(cx.text, l, pxo, pyo, look.fg);
-        for r in l.selection_rects(e.edit.selection()) {
+        l.selection_rects_with(e.edit.selection(), |r| {
             let rp = snap(
                 Bounds::new(ox + r.x, oy + r.y, ox + r.x + r.w, oy + r.y + r.h),
                 s,
             )
             .intersect(&inner);
             if rp.is_empty() {
-                continue;
+                return;
             }
             cx.painter.set_clip(rp);
             cx.painter.fill(rp, look.selection);
             cx.painter.text(cx.text, l, pxo, pyo, look.selection_text);
-        }
+        });
         cx.painter.set_clip(inner);
         if !e.edit.has_selection() {
-            let x = ((ox + caret.x) * s).round() as i32;
-            let y0 = ((oy + caret.y) * s).round() as i32;
-            let y1 = ((oy + caret.y + caret.h) * s).round() as i32;
+            let x = px(ox + caret.x, s);
+            let y0 = px(oy + caret.y, s);
+            let y1 = px(oy + caret.y + caret.h, s);
             cx.painter
                 .fill(PxRect::new(x, y0, x + cx.line(1.0), y1), look.fg);
         }
@@ -1562,8 +1565,16 @@ impl<M: TableModel> Widget for Table<M> {
     fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
         let m = cx.theme.metrics;
         self.row_h = m.control_h;
+        for c in &mut self.columns {
+            if c.width <= 0.0 {
+                c.width = m.column_w;
+            }
+            if c.min_w <= 0.0 {
+                c.min_w = m.column_min_w;
+            }
+        }
         Measured::from((
-            self.content_w().min(640.0),
+            self.content_w().min(m.table_w),
             m.control_h * (self.visible_rows as f32 + 1.0),
         ))
     }
@@ -1674,13 +1685,13 @@ impl<M: TableModel> Widget for Table<M> {
                 let mut inner = cell_px;
                 inner.x0 += px(indent, s);
                 let x = aligned_x(inner, pad, wpx, col.align);
-                let y = rp.y0 + ((rp.h() as f32 - layout.height() * s) / 2.0).round() as i32;
+                let (_, y) = text_origin(within(rp, s), rp, 0, &layout, s);
                 let c = match (selected, cell.tone) {
                     (true, _) | (false, Tone::Normal) => fg,
                     (false, Tone::Muted) => muted,
                     (false, t) => cx.theme.tone(&look, t),
                 };
-                cx.painter.text(cx.text, &layout, x as f32, y as f32, c);
+                cx.painter.text(cx.text, &layout, x as f32, y, c);
             }
             cx.painter.set_clip(vis);
             if ring && cursor == Some(i) {
@@ -1730,8 +1741,8 @@ impl<M: TableModel> Widget for Table<M> {
                 let wpx = (ly.width() * s).ceil() as i32;
                 let text_box = PxRect::new(cb.x0, cb.y0, cb.x1 - reserve, cb.y1);
                 let x = aligned_x(text_box, hpad, wpx, col.align);
-                let y = cb.y0 + ((cb.h() as f32 - ly.height() * s) / 2.0).round() as i32;
-                cx.painter.text(cx.text, &ly, x as f32, y as f32, hlook.fg);
+                let (_, y) = text_origin(within(cb, s), cb, 0, &ly, s);
+                cx.painter.text(cx.text, &ly, x as f32, y, hlook.fg);
                 if let Some(d) = sorted {
                     let tx = cb.x1 - hpad - tri;
                     let ty = cb.y0 + (cb.h() - tri) / 2;

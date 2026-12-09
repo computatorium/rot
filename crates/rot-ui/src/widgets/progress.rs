@@ -4,7 +4,7 @@ use crate::FrameTime;
 use crate::geom::{PxRect, px};
 use crate::widget::{Access, Constraint, Cx, MeasureCx, Measured, PaintCx, Role, Widget};
 
-use super::{TextCache, bar_with_text, clamp01, fill_px, trough};
+use super::{bar_with_text, clamp01, fill_px, trough};
 
 /// The indeterminate sweep, shared by [`Progress`] and the status bar: a
 /// phase in 0..1 that advances with the frame clock, one sweep per
@@ -55,7 +55,6 @@ pub struct Progress {
     indeterminate: bool,
     sweep: Sweep,
     label: String,
-    text: TextCache,
 }
 
 impl Default for Progress {
@@ -71,7 +70,6 @@ impl Progress {
             indeterminate: false,
             sweep: Sweep::default(),
             label: String::new(),
-            text: TextCache::default(),
         }
     }
     /// Indeterminate: work of unknown length.
@@ -190,16 +188,12 @@ impl Widget for Progress {
             None
         } else {
             Some(
-                self.text
-                    .get(cx.text, cx.theme, &look, &self.label, cx.scale),
+                cx.text
+                    .layout_cached(&self.label, cx.theme.text_style(&look), None, cx.scale),
             )
         };
         let px = cx.px;
-        paint_bar(cx, &look, px, value, self.sweep.phase(), text);
-    }
-
-    fn invalidate(&mut self) {
-        self.text.clear();
+        paint_bar(cx, &look, px, value, self.sweep.phase(), text.as_deref());
     }
 
     fn access(&self) -> Access {

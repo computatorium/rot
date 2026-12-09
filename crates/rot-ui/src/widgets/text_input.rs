@@ -2,7 +2,7 @@ use crate::widget::{Constraint, MeasureCx, Measured};
 use rot_text::{Motion, Rect, TextLayout, next_grapheme};
 
 use crate::edit::{Step, TextEdit};
-use crate::geom::{PxRect, snap};
+use crate::geom::{PxRect, px, snap};
 use crate::widget::{
     Access, BUTTON_LEFT, BUTTON_MIDDLE, CursorShape, Cx, EditCmd, Event, ImeState, Input, Key,
     KeyPress, PaintCx, Request, Role, Widget,
@@ -380,7 +380,7 @@ impl Widget for TextInput {
             self.scroll_x = 0.0;
         }
         let ox = cx.bounds.x0 + pad - self.scroll_x;
-        let (_, pyo) = super::baseline_origin(cx.bounds, cx.px, 0, l, s);
+        let (_, pyo) = super::text_origin(cx.bounds, cx.px, 0, l, s);
         let oy = pyo / s;
         self.origin = (ox, oy);
         let pxo = (ox * s).round();
@@ -398,7 +398,7 @@ impl Widget for TextInput {
             // Selection: monochrome inversion — fill, then the same text in
             // selection_text clipped to the highlight.
             if self.edit.has_selection() && self.preedit.is_none() {
-                for r in l.selection_rects(self.disp_range(self.edit.selection())) {
+                l.selection_rects_with(self.disp_range(self.edit.selection()), |r| {
                     let rp = snap(
                         crate::geom::Bounds::new(
                             ox + r.x,
@@ -410,12 +410,12 @@ impl Widget for TextInput {
                     )
                     .intersect(&text_clip);
                     if rp.is_empty() {
-                        continue;
+                        return;
                     }
                     cx.painter.set_clip(rp);
                     cx.painter.fill(rp, look.selection);
                     cx.painter.text(cx.text, l, pxo, pyo, look.selection_text);
-                }
+                });
                 cx.painter.set_clip(text_clip);
             }
             // Preedit: underline the composed text.
@@ -423,23 +423,23 @@ impl Widget for TextInput {
                 && !p.is_empty()
             {
                 let c0 = self.edit.caret();
-                for r in l.selection_rects(c0..c0 + p.len()) {
-                    let y = ((oy + r.y + r.h) * s).round() as i32 - cx.line(1.0);
-                    let x0 = ((ox + r.x) * s).round() as i32;
-                    let x1 = ((ox + r.x + r.w) * s).round() as i32;
-                    cx.painter
-                        .fill(PxRect::new(x0, y, x1, y + cx.line(1.0)), look.fg);
-                }
+                let lw = cx.line(1.0);
+                l.selection_rects_with(c0..c0 + p.len(), |r| {
+                    let y = px(oy + r.y + r.h, s) - lw;
+                    let x0 = px(ox + r.x, s);
+                    let x1 = px(ox + r.x + r.w, s);
+                    cx.painter.fill(PxRect::new(x0, y, x1, y + lw), look.fg);
+                });
             }
         }
         self.caret_rect = Rect::new(ox + caret.x, oy + caret.y, caret.w, caret.h);
         if cx.focused && cx.window_focused && !self.edit.has_selection() {
-            let x = ((ox + caret.x) * s).round() as i32;
+            let x = px(ox + caret.x, s);
             let r = PxRect::new(
                 x,
-                ((oy + caret.y) * s).round() as i32,
+                px(oy + caret.y, s),
                 x + cx.line(1.0),
-                ((oy + caret.y + caret.h) * s).round() as i32,
+                px(oy + caret.y + caret.h, s),
             );
             cx.painter.fill(r, look.fg);
         }

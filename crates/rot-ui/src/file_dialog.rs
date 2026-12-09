@@ -1563,7 +1563,7 @@ mod tests {
     fn open(d: FileDialog) -> (Ui, DialogState) {
         let mut ui = Ui::new(&theme::builtin_tokens());
         let spec = d.into_spec();
-        let w = spec.width;
+        let w = spec.width_in(&ui.theme().metrics);
         let st = DialogState::build(spec, &mut ui);
         ui.resize(w, 560.0, 1.0);
         ui.layout();

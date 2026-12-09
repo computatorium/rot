@@ -9,7 +9,7 @@ use crate::widget::{
     Access, BUTTON_LEFT, CursorShape, Cx, Event, Input, Key, PaintCx, Role, Widget,
 };
 
-use super::{baseline_origin, control_frame};
+use super::{control_frame, text_origin};
 
 /// The numeric rules of a spin box, without any UI.
 #[derive(Clone, Debug, PartialEq)]
@@ -102,6 +102,9 @@ pub struct SpinBox {
     /// Text origin of the last paint (logical).
     origin: f32,
     suffix: String,
+    /// The value and suffix as shown when not editing.
+    display: String,
+    arrows: [super::Glyph; 2],
 }
 
 /// Page step in steps.
@@ -110,14 +113,18 @@ const PAGE_STEPS: f64 = 10.0;
 impl SpinBox {
     pub fn new(min: f64, max: f64, value: f64) -> SpinBox {
         let model = SpinModel::new(min, max, value);
-        SpinBox {
+        let mut b = SpinBox {
             edit: TextEdit::new(model.text()),
             model,
             editing: false,
             layout: None,
             origin: 0.0,
             suffix: String::new(),
-        }
+            display: String::new(),
+            arrows: Default::default(),
+        };
+        b.sync_text();
+        b
     }
     pub fn step(mut self, s: f64) -> SpinBox {
         self.model.step = s.max(f64::EPSILON);
@@ -126,12 +133,13 @@ impl SpinBox {
     pub fn decimals(mut self, d: usize) -> SpinBox {
         self.model.decimals = d;
         self.model.value = self.model.fit(self.model.value);
-        self.edit.set_text(self.model.text());
+        self.sync_text();
         self
     }
     /// Unit shown after the number when not editing (`" px"`).
     pub fn suffix(mut self, s: impl Into<String>) -> SpinBox {
         self.suffix = s.into();
+        self.sync_text();
         self
     }
     pub fn value(&self) -> f64 {
@@ -141,7 +149,7 @@ impl SpinBox {
     pub fn set_value(&mut self, v: f64) -> bool {
         let changed = self.model.set(v);
         if changed && !self.editing {
-            self.edit.set_text(self.model.text());
+            self.sync_text();
         }
         changed
     }
@@ -149,12 +157,13 @@ impl SpinBox {
         &self.model
     }
 
-    fn shown(&self) -> String {
-        if self.editing {
-            self.edit.text().to_string()
-        } else {
-            format!("{}{}", self.model.text(), self.suffix)
-        }
+    /// Load the model's text into the editor and rebuild `display`.
+    fn sync_text(&mut self) {
+        let text = self.model.text();
+        self.display.clear();
+        self.display.push_str(&text);
+        self.display.push_str(&self.suffix);
+        self.edit.set_text(text);
     }
 
     fn commit(&mut self, cx: &mut Cx<'_>) {
@@ -162,7 +171,7 @@ impl SpinBox {
         if self.model.commit(&t) {
             cx.emit(Event::Changed(cx.id));
         }
-        self.edit.set_text(self.model.text());
+        self.sync_text();
         cx.repaint();
     }
 
@@ -171,7 +180,7 @@ impl SpinBox {
         let t = self.edit.text().to_string();
         let mut changed = self.model.commit(&t);
         changed |= self.model.step_by(n);
-        self.edit.set_text(self.model.text());
+        self.sync_text();
         if self.editing {
             self.edit.select_all();
         }
@@ -219,54 +228,54 @@ impl Widget for SpinBox {
             }
             cx.painter
                 .bevel(r, bevel, true, btn.bevel_light, btn.bevel_dark);
-            let (w, h) = (r.w() as f32, r.h() as f32);
-            let mut pb = tiny_skia::PathBuilder::new();
-            let (cxm, cym) = (w / 2.0, h / 2.0);
-            let a = (w.min(h) * 0.22).max(2.0);
-            if is_up {
-                pb.move_to(cxm - a, cym + a * 0.5);
-                pb.line_to(cxm + a, cym + a * 0.5);
-                pb.line_to(cxm, cym - a * 0.5);
-            } else {
-                pb.move_to(cxm - a, cym - a * 0.5);
-                pb.line_to(cxm + a, cym - a * 0.5);
-                pb.line_to(cxm, cym + a * 0.5);
-            }
-            pb.close();
-            if let Some(p) = pb.finish() {
-                cx.painter.path(r, &p, btn.fg, None);
+            if let Some(g) = self.arrows.get_mut(usize::from(!is_up)) {
+                g.draw(cx.painter, r, btn.fg, None, |w, h| {
+                    let mut pb = tiny_skia::PathBuilder::new();
+                    let (cxm, cym) = (w / 2.0, h / 2.0);
+                    let a = (w.min(h) * 0.22).max(2.0);
+                    if is_up {
+                        pb.move_to(cxm - a, cym + a * 0.5);
+                        pb.line_to(cxm + a, cym + a * 0.5);
+                        pb.line_to(cxm, cym - a * 0.5);
+                    } else {
+                        pb.move_to(cxm - a, cym - a * 0.5);
+                        pb.line_to(cxm + a, cym - a * 0.5);
+                        pb.line_to(cxm, cym + a * 0.5);
+                    }
+                    pb.close();
+                    pb.finish()
+                });
             }
         }
         // Text.
-        let text = self.shown();
+        let text = if self.editing {
+            self.edit.text()
+        } else {
+            &self.display
+        };
         let l = cx
             .text
-            .layout_cached(&text, cx.theme.text_style(&look), None, s);
+            .layout_cached(text, cx.theme.text_style(&look), None, s);
         self.layout = Some(Rc::clone(&l));
         let l = &*l;
         let area = PxRect::new(inner.x0, inner.y0, up.x0, inner.y1);
         let pad = px(look.pad_x, s);
-        let (tx, ty) = baseline_origin(cx.bounds, area, pad, l, s);
+        let (tx, ty) = text_origin(cx.bounds, area, pad, l, s);
         self.origin = tx / s;
         let clip = cx.painter.clip();
         cx.painter.set_clip(clip.intersect(&area));
         cx.painter.text(cx.text, l, tx, ty, look.fg);
         if self.editing && self.edit.has_selection() {
-            for r in l.selection_rects(self.edit.selection()) {
-                let rp = PxRect::new(
-                    (tx + r.x * s).round() as i32,
-                    (ty + r.y * s).round() as i32,
-                    (tx + (r.x + r.w) * s).round() as i32,
-                    (ty + (r.y + r.h) * s).round() as i32,
-                );
+            l.selection_rects_with(self.edit.selection(), |r| {
+                let rp = super::rect_at(tx, ty, &r, s);
                 cx.painter.fill(rp, look.selection);
                 cx.painter.set_clip(clip.intersect(&area).intersect(&rp));
                 cx.painter.text(cx.text, l, tx, ty, look.selection_text);
                 cx.painter.set_clip(clip.intersect(&area));
-            }
+            });
         } else if self.editing && cx.focused && cx.window_focused {
             let c = l.caret(self.edit.caret());
-            let x = (tx + c.x * s).round() as i32;
+            let x = super::at_px(tx, c.x, s);
             cx.painter.fill(
                 PxRect::new(x, area.y0 + bevel, x + cx.line(1.0), area.y1 - bevel),
                 look.fg,
@@ -279,7 +288,7 @@ impl Widget for SpinBox {
         match ev {
             Input::FocusIn => {
                 self.editing = true;
-                self.edit.set_text(self.model.text());
+                self.sync_text();
                 self.edit.select_all();
                 cx.repaint();
                 false
@@ -348,7 +357,7 @@ impl Widget for SpinBox {
                         if self.edit.text() == self.model.text() {
                             return false;
                         }
-                        self.edit.set_text(self.model.text());
+                        self.sync_text();
                         self.edit.select_all();
                         cx.repaint();
                     }
@@ -436,7 +445,7 @@ impl Widget for SpinBox {
     fn access(&self) -> Access {
         Access {
             role: Role::SpinButton,
-            value: Some(format!("{}{}", self.model.text(), self.suffix)),
+            value: Some(self.display.clone()),
             ..Access::default()
         }
     }

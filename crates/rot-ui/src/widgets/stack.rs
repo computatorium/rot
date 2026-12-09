@@ -23,7 +23,7 @@ use rot_text::TextLayout;
 use crate::geom::{Bounds, PxRect, px, snap};
 use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Input, Key, KeyPress, PaintCx, Role, Widget};
 
-use super::text_origin;
+use super::{text_origin, within};
 
 /// What both stacks share: titles, the selection, the shown subset and
 /// per-title text and boxes.
@@ -115,7 +115,7 @@ impl Entries {
         } else {
             (pos + step).clamp(0, n - 1)
         };
-        Some(v[t as usize])
+        v.get(t as usize).copied()
     }
 
     /// Keys every stack handles: arrows (`prev`/`next` per orientation)
@@ -209,7 +209,7 @@ impl Entries {
             cx.painter.frame(rp, fw, look.focus);
         }
         if let Some(l) = self.text.get(i) {
-            let (x, y) = text_origin(rp, pad, l, cx.scale);
+            let (x, y) = text_origin(within(rp, cx.scale), rp, pad, l, cx.scale);
             cx.painter.text(cx.text, l, x, y, fg);
         }
     }

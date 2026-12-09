@@ -5,7 +5,7 @@ use crate::geom::{Bounds, PxRect, px, snap};
 use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Input, Key, PaintCx, Role, Widget};
 
 use super::checkbox::box_size;
-use super::{baseline_origin, control_frame_ring};
+use super::{control_frame_ring, text_origin};
 
 /// A group of mutually exclusive options drawn as a column (or row) of
 /// sunken boxes, the chosen one filled. One tab stop: arrows move the
@@ -119,7 +119,7 @@ impl Widget for RadioGroup {
         let bs = px(box_size(m.control_h), s);
         let bw = cx.line(m.bevel);
         let ring = cx.focused && cx.window_focused;
-        for (i, r) in self.rects.iter().enumerate() {
+        for (i, (r, l)) in self.rects.iter().zip(&self.text).enumerate() {
             let rb = r.translate(cx.bounds.x0, cx.bounds.y0);
             let rp = snap(rb, s);
             let y0 = rp.y0 + (rp.h() - bs) / 2;
@@ -139,8 +139,7 @@ impl Widget for RadioGroup {
                 let q = (inner.w() / 4).max(1);
                 cx.painter.fill(inner.inset(q), look.fg);
             }
-            let l = &self.text[i];
-            let (x, y) = baseline_origin(rb, rp, bs + px(look.pad_x, s), l, s);
+            let (x, y) = text_origin(rb, rp, bs + px(look.pad_x, s), l, s);
             cx.painter.text(cx.text, l, x, y, look.fg);
         }
     }

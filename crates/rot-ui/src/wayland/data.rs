@@ -141,7 +141,7 @@ impl State {
                     Ok(n) => {
                         // Bounded: 64 MiB is plenty for a file list or text;
                         // more is an error, never a truncated delivery.
-                        paste_accumulate(&mut buf, &mut over, &chunk[..n]);
+                        paste_accumulate(&mut buf, &mut over, chunk.get(..n).unwrap_or_default());
                         PostAction::Continue
                     }
                 }
@@ -153,10 +153,10 @@ impl State {
 
     pub(super) fn paste_too_large(&mut self, id: WinId, target: WidgetId) {
         eprintln!("rot-ui: the clipboard content is larger than 64 MiB; paste refused");
-        let Some(i) = self.idx(id) else { return };
-        self.wins[i]
-            .ui
-            .paste_failed(target, PASTE_TOO_LARGE.to_string());
+        let Some(win) = self.idx(id).and_then(|i| self.win_mut(i)) else {
+            return;
+        };
+        win.ui.paste_failed(target, PASTE_TOO_LARGE.to_string());
     }
 
     pub(super) fn pasted(
@@ -167,13 +167,14 @@ impl State {
         data: Vec<u8>,
         as_text: bool,
     ) {
-        let Some(i) = self.idx(id) else { return };
+        let Some(win) = self.idx(id).and_then(|i| self.win_mut(i)) else {
+            return;
+        };
         if as_text {
-            self.wins[i]
-                .ui
+            win.ui
                 .paste(target, String::from_utf8_lossy(&data).into_owned());
         } else {
-            self.wins[i].ui.paste_data(target, mime, data);
+            win.ui.paste_data(target, mime, data);
         }
     }
 }
@@ -190,11 +191,14 @@ impl State {
     /// The pointer of a drag is at `(x, y)` of window `win`: find the widget
     /// that would take the drop and tell the source whether it is accepted.
     fn drag_at(&mut self, win: WinId, offered: Vec<String>, x: f64, y: f64) {
-        let Some(i) = self.idx(win) else {
+        let Some(target) = self
+            .idx(win)
+            .and_then(|i| self.win_mut(i))
+            .map(|w| w.ui.drop_target(x as f32, y as f32, &offered))
+        else {
             self.drag = None;
             return;
         };
-        let target = self.wins[i].ui.drop_target(x as f32, y as f32, &offered);
         if let Some(off) = self
             .data_device
             .as_ref()
@@ -248,14 +252,14 @@ impl State {
                         off.destroy();
                         if over {
                             eprintln!("rot-ui: the dropped data is larger than 64 MiB; refused");
-                        } else if let Some(i) = st.idx(win) {
+                        } else if let Some(w) = st.idx(win).and_then(|i| st.win_mut(i)) {
                             let data = ClipData::new().with_bytes(&mime, std::mem::take(&mut buf));
-                            st.wins[i].ui.dropped(target, data);
+                            w.ui.dropped(target, data);
                         }
                         PostAction::Remove
                     }
                     Ok(n) => {
-                        paste_accumulate(&mut buf, &mut over, &chunk[..n]);
+                        paste_accumulate(&mut buf, &mut over, chunk.get(..n).unwrap_or_default());
                         PostAction::Continue
                     }
                 }
@@ -276,7 +280,7 @@ impl DataDeviceHandler for State {
         y: f64,
         surface: &wl_surface::WlSurface,
     ) {
-        let Some(win) = self.win_at(surface).map(|i| self.wins[i].id) else {
+        let Some(win) = self.win_at(surface).and_then(|i| self.win(i)).map(|w| w.id) else {
             return;
         };
         let offered = self

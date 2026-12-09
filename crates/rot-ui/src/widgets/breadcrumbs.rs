@@ -4,7 +4,7 @@ use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Input, PaintCx, Role, Widget
 use crate::widget::{Constraint, MeasureCx, Measured};
 
 use super::toolbar::{flat_button, menu_label};
-use super::{Menu, MenuItem, MenuPanel, TextCache, text_origin};
+use super::{Menu, MenuItem, MenuPanel, text_origin, within};
 
 const SEP: &str = "\u{203a}";
 const MORE: &str = "\u{2026}";
@@ -22,9 +22,6 @@ enum Part {
 /// [`Event::SelectionChanged`]`(id, i)`.
 pub struct Breadcrumbs {
     segs: Vec<String>,
-    text: Vec<TextCache>,
-    sep_l: TextCache,
-    more_l: TextCache,
     /// Laid-out parts: kind and logical x span relative to the left edge.
     parts: Vec<(Part, f32, f32)>,
     elided: usize,
@@ -37,9 +34,6 @@ impl Breadcrumbs {
     pub fn new(segments: Vec<String>) -> Breadcrumbs {
         let mut b = Breadcrumbs {
             segs: Vec::new(),
-            text: Vec::new(),
-            sep_l: TextCache::default(),
-            more_l: TextCache::default(),
             parts: Vec::new(),
             elided: 0,
             bounds: Bounds::default(),
@@ -57,7 +51,6 @@ impl Breadcrumbs {
         if segs == self.segs {
             return false;
         }
-        self.text = segs.iter().map(|_| TextCache::default()).collect();
         self.segs = segs;
         self.hover = None;
         self.pressed = None;
@@ -68,24 +61,31 @@ impl Breadcrumbs {
         self.elided
     }
 
-    /// Widths (logical) of each segment button, a separator and "…".
-    fn widths(
-        &mut self,
+    /// Width (logical) of `text` as a button: its text plus padding.
+    fn text_width(
         ts: &mut rot_text::TextSystem,
         th: &crate::Theme,
         look: &crate::Look,
         s: f32,
-    ) -> (Vec<f32>, f32, f32) {
-        let pad = 2.0 * look.pad_x;
-        let segs = (0..self.segs.len())
-            .map(|i| {
-                let t = &self.segs[i];
-                self.text[i].get(ts, th, look, t, s).width().ceil() + pad
-            })
-            .collect();
-        let sep = self.sep_l.get(ts, th, look, SEP, s).width().ceil() + 2.0 * th.metrics.xs;
-        let more = self.more_l.get(ts, th, look, MORE, s).width().ceil() + pad;
-        (segs, sep, more)
+        text: &str,
+    ) -> f32 {
+        ts.layout_cached(text, th.text_style(look), None, s)
+            .width()
+            .ceil()
+            + 2.0 * look.pad_x
+    }
+
+    /// Width of a separator: its glyph plus `xs` on both sides.
+    fn sep_width(
+        ts: &mut rot_text::TextSystem,
+        th: &crate::Theme,
+        look: &crate::Look,
+        s: f32,
+    ) -> f32 {
+        ts.layout_cached(SEP, th.text_style(look), None, s)
+            .width()
+            .ceil()
+            + 2.0 * th.metrics.xs
     }
 
     fn arrange(
@@ -103,12 +103,25 @@ impl Breadcrumbs {
             self.elided = 0;
             return;
         }
-        let (w, sep, more) = self.widths(ts, th, look, s);
-        let need = |k: usize| -> f32 {
-            let lead = if k > 0 { more + sep } else { 0.0 };
-            lead + w[k..].iter().sum::<f32>() + (n - k - 1) as f32 * sep
-        };
-        let k = (0..n).find(|&k| need(k) <= b.w()).unwrap_or(n - 1);
+        let sep = Self::sep_width(ts, th, look, s);
+        let more = Self::text_width(ts, th, look, s, MORE);
+        let total: f32 = self
+            .segs
+            .iter()
+            .map(|t| Self::text_width(ts, th, look, s, t))
+            .sum();
+        // The first `k` whose remaining segments (behind a "…" button when
+        // k > 0) fit; the last segment always shows.
+        let mut k = n - 1;
+        let mut skipped = 0.0;
+        for (i, t) in self.segs.iter().enumerate() {
+            let lead = if i > 0 { more + sep } else { 0.0 };
+            if lead + (total - skipped) + (n - i - 1) as f32 * sep <= b.w() {
+                k = i;
+                break;
+            }
+            skipped += Self::text_width(ts, th, look, s, t);
+        }
         self.elided = k;
         let mut x = 0.0;
         if k > 0 {
@@ -117,13 +130,14 @@ impl Breadcrumbs {
             self.parts.push((Part::Sep, x, x + sep));
             x += sep;
         }
-        for (i, wi) in w.iter().enumerate().skip(k) {
+        for (i, t) in self.segs.iter().enumerate().skip(k) {
             if i > k {
                 self.parts.push((Part::Sep, x, x + sep));
                 x += sep;
             }
-            self.parts.push((Part::Seg(i), x, x + wi));
-            x += wi;
+            let w = Self::text_width(ts, th, look, s, t);
+            self.parts.push((Part::Seg(i), x, x + w));
+            x += w;
         }
     }
 
@@ -147,8 +161,13 @@ impl Breadcrumbs {
 impl Widget for Breadcrumbs {
     fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
         let look = cx.look(&cx.theme.toolbar);
-        let (w, sep, _) = self.widths(cx.text, cx.theme, &look, cx.scale);
-        let total = w.iter().sum::<f32>() + w.len().saturating_sub(1) as f32 * sep;
+        let sep = Self::sep_width(cx.text, cx.theme, &look, cx.scale);
+        let segs: f32 = self
+            .segs
+            .iter()
+            .map(|t| Self::text_width(cx.text, cx.theme, &look, cx.scale, t))
+            .sum();
+        let total = segs + self.segs.len().saturating_sub(1) as f32 * sep;
         Measured::from((total, cx.theme.metrics.control_h))
     }
 
@@ -158,9 +177,8 @@ impl Widget for Breadcrumbs {
         self.arrange(cx.text, cx.theme, &look, s, cx.bounds);
         let clip = cx.painter.clip();
         cx.painter.set_clip(clip.intersect(&cx.px));
-        let lw = cx.line(1.0);
-        for j in 0..self.parts.len() {
-            let (p, a, e) = self.parts[j];
+        let lw = cx.line(cx.theme.metrics.border);
+        for &(p, a, e) in &self.parts {
             let r = snap(self.part_bounds(a, e), s);
             let mut fg = look.fg;
             let mut down = false;
@@ -171,17 +189,20 @@ impl Widget for Breadcrumbs {
                 down = hover && self.pressed == Some(p);
                 flat_button(cx, &look, r, hover, down);
             }
-            let l = match p {
-                Part::Seg(i) => self.text[i].get(cx.text, cx.theme, &look, &self.segs[i], s),
-                Part::More => self.more_l.get(cx.text, cx.theme, &look, MORE, s),
-                Part::Sep => self.sep_l.get(cx.text, cx.theme, &look, SEP, s),
+            let text = match p {
+                Part::Seg(i) => self.segs.get(i).map_or("", String::as_str),
+                Part::More => MORE,
+                Part::Sep => SEP,
             };
+            let l = cx
+                .text
+                .layout_cached(text, cx.theme.text_style(&look), None, s);
             let tw = crate::geom::px(l.width(), s);
-            let (x, mut y) = text_origin(r, ((r.w() - tw) / 2).max(0), l, s);
+            let (x, mut y) = text_origin(within(r, s), r, ((r.w() - tw) / 2).max(0), &l, s);
             if down {
                 y += lw as f32;
             }
-            cx.painter.text(cx.text, l, x, y, fg);
+            cx.painter.text(cx.text, &l, x, y, fg);
         }
         cx.painter.set_clip(clip);
     }
@@ -216,8 +237,10 @@ impl Widget for Breadcrumbs {
                     && let Some(&(_, a, e)) = self.parts.first()
                 {
                     self.pressed = None;
-                    let items = self.segs[..self.elided]
+                    let items = self
+                        .segs
                         .iter()
+                        .take(self.elided)
                         .enumerate()
                         .map(|(i, t)| MenuItem::new(menu_label(t), i.to_string()))
                         .collect();
@@ -260,21 +283,13 @@ impl Widget for Breadcrumbs {
         false
     }
 
-    fn invalidate(&mut self) {
-        for t in &mut self.text {
-            t.clear();
-        }
-        self.sep_l.clear();
-        self.more_l.clear();
-    }
-
     fn access(&self) -> Access {
         let items = self
             .parts
             .iter()
             .filter_map(|(p, a, e)| {
                 let name = match p {
-                    Part::Seg(i) => self.segs[*i].clone(),
+                    Part::Seg(i) => self.segs.get(*i)?.clone(),
                     Part::More => MORE.to_string(),
                     Part::Sep => return None,
                 };

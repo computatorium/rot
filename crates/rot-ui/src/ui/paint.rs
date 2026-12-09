@@ -5,7 +5,7 @@
 //! state and clip, so painting never walks ancestors or clones child lists.
 //! [`Ui::paint`] visits every entry once and paints it for each damage
 //! rect it meets; entries outside every rect cost one rect test. Nothing
-//! in the pass allocates (core plan I5).
+//! in the pass allocates.
 
 use super::*;
 

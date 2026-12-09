@@ -32,7 +32,7 @@
 
 use std::ffi::c_void;
 
-use crate::geom::Bounds;
+use crate::geom::{Bounds, px};
 use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Input, PaintCx, Role, Widget};
 
 /// The libwayland objects of a video surface.
@@ -127,8 +127,8 @@ impl VideoPlace {
     /// Round the box's edges (not its size) to logical pixels, so
     /// neighbours stay flush. `None` while the box is empty.
     pub fn of(b: Bounds, scale: f32) -> Option<VideoPlace> {
-        let (x0, y0) = (b.x0.round() as i32, b.y0.round() as i32);
-        let (x1, y1) = (b.x1.round() as i32, b.y1.round() as i32);
+        let (x0, y0) = (px(b.x0, 1.0), px(b.y0, 1.0));
+        let (x1, y1) = (px(b.x1, 1.0), px(b.y1, 1.0));
         (x1 > x0 && y1 > y0).then_some(VideoPlace {
             x: x0,
             y: y0,
@@ -140,7 +140,7 @@ impl VideoPlace {
 
     /// The size of the buffer to render, in physical pixels.
     pub fn pixels(&self) -> (u32, u32) {
-        let px = |l: i32| ((l as f32 * self.scale).round() as u32).max(1);
+        let px = |l: i32| (crate::geom::px(l, self.scale) as u32).max(1);
         (px(self.w), px(self.h))
     }
 }

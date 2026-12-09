@@ -6,7 +6,7 @@ use crate::theme::Tone;
 use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Input, PaintCx, Role, Widget};
 
 use super::progress::{Sweep, paint_bar};
-use super::{TextCache, control_frame_ring, text_origin};
+use super::{control_frame_ring, text_origin, within};
 
 /// Work in progress shown in a [`StatusBar`].
 #[derive(Clone, Debug, PartialEq)]
@@ -47,10 +47,6 @@ pub struct StatusBar {
     fields: Vec<(String, String)>,
     progress: Option<ProgressState>,
     sweep: Sweep,
-    msg_l: TextCache,
-    field_l: Vec<TextCache>,
-    prog_l: TextCache,
-    cancel_l: TextCache,
     /// The Cancel button from the last paint (physical px).
     cancel: Option<PxRect>,
     cancel_b: Option<Bounds>,
@@ -71,10 +67,6 @@ impl StatusBar {
             fields: Vec::new(),
             progress: None,
             sweep: Sweep::default(),
-            msg_l: TextCache::default(),
-            field_l: Vec::new(),
-            prog_l: TextCache::default(),
-            cancel_l: TextCache::default(),
             cancel: None,
             cancel_b: None,
             cancel_hover: false,
@@ -117,16 +109,17 @@ impl StatusBar {
         match (at, text.is_empty()) {
             (Some(i), true) => {
                 self.fields.remove(i);
-                self.field_l.remove(i);
                 true
             }
-            (Some(i), false) if self.fields[i].1 != text => {
-                self.fields[i].1 = text;
-                true
-            }
+            (Some(i), false) => match self.fields.get_mut(i) {
+                Some(f) if f.1 != text => {
+                    f.1 = text;
+                    true
+                }
+                _ => false,
+            },
             (None, false) => {
                 self.fields.push((key.to_string(), text));
-                self.field_l.push(TextCache::default());
                 true
             }
             _ => false,
@@ -192,11 +185,13 @@ impl Widget for StatusBar {
         let (sm, xs) = (px(m.sm, s), px(m.xs, s));
         // Right to left: fields (last set at the right end), then progress.
         let mut x = row.x1 - pad;
-        for i in (0..self.fields.len()).rev() {
-            let l = self.field_l[i].get(cx.text, cx.theme, &look, &self.fields[i].1, s);
+        for (_, text) in self.fields.iter().rev() {
+            let l = cx
+                .text
+                .layout_cached(text, cx.theme.text_style(&look), None, s);
             let w = crate::geom::px(l.width(), s);
-            let (_, y) = text_origin(row, 0, l, s);
-            cx.painter.text(cx.text, l, (x - w) as f32, y, look.fg);
+            let (_, y) = text_origin(within(row, s), row, 0, &l, s);
+            cx.painter.text(cx.text, &l, (x - w) as f32, y, look.fg);
             x -= w + sm;
             cx.painter.fill(
                 PxRect::new(x - lw, row.y0 + xs, x, row.y1 - xs),
@@ -209,7 +204,9 @@ impl Widget for StatusBar {
         if let Some(pr) = &self.progress {
             let ch = row.h() - 2 * xs;
             if pr.cancellable {
-                let l = self.cancel_l.get(cx.text, cx.theme, &blook, CANCEL, s);
+                let l = cx
+                    .text
+                    .layout_cached(CANCEL, cx.theme.text_style(&blook), None, s);
                 let w = crate::geom::px(l.width(), s) + 2 * px(blook.pad_x, s);
                 let r = PxRect::new(x - w, row.y0 + xs, x, row.y0 + xs + ch);
                 let down = self.cancel_pressed && self.cancel_hover;
@@ -224,13 +221,11 @@ impl Widget for StatusBar {
                     cx.painter.fill(r, bg);
                 }
                 control_frame_ring(cx, &blook, r, down, false);
-                let l = self.cancel_l.get(cx.text, cx.theme, &blook, CANCEL, s);
                 let tw = crate::geom::px(l.width(), s);
-                let (tx, ty) = text_origin(r, (r.w() - tw) / 2, l, s);
-                cx.painter.text(cx.text, l, tx, ty, blook.fg);
+                let (tx, ty) = text_origin(within(r, s), r, (r.w() - tw) / 2, &l, s);
+                cx.painter.text(cx.text, &l, tx, ty, blook.fg);
                 self.cancel = Some(r);
-                let f = |v: i32| v as f32 / s;
-                self.cancel_b = Some(Bounds::new(f(r.x0), f(r.y0), f(r.x1), f(r.y1)));
+                self.cancel_b = Some(within(r, s));
                 x = r.x0 - sm;
             }
             let bw = px(m.control_h * 5.0, s);
@@ -240,10 +235,12 @@ impl Widget for StatusBar {
             paint_bar(cx, &mlook, bar, pr.fraction, self.sweep.phase(), None);
             x = bar.x0 - sm;
             if !pr.label.is_empty() {
-                let l = self.prog_l.get(cx.text, cx.theme, &look, &pr.label, s);
+                let l = cx
+                    .text
+                    .layout_cached(&pr.label, cx.theme.text_style(&look), None, s);
                 let w = crate::geom::px(l.width(), s);
-                let (_, y) = text_origin(row, 0, l, s);
-                cx.painter.text(cx.text, l, (x - w) as f32, y, look.fg);
+                let (_, y) = text_origin(within(row, s), row, 0, &l, s);
+                cx.painter.text(cx.text, &l, (x - w) as f32, y, look.fg);
                 x -= w + sm;
             }
         }
@@ -252,9 +249,11 @@ impl Widget for StatusBar {
             let clip = cx.painter.clip();
             let room = PxRect::new(row.x0 + pad, row.y0, x.max(row.x0 + pad), row.y1);
             cx.painter.set_clip(clip.intersect(&room));
-            let l = self.msg_l.get(cx.text, cx.theme, &look, text, s);
-            let (tx, ty) = text_origin(row, pad, l, s);
-            cx.painter.text(cx.text, l, tx, ty, c);
+            let l = cx
+                .text
+                .layout_cached(text, cx.theme.text_style(&look), None, s);
+            let (tx, ty) = text_origin(within(row, s), row, pad, &l, s);
+            cx.painter.text(cx.text, &l, tx, ty, c);
             cx.painter.set_clip(clip);
         }
     }
@@ -306,15 +305,6 @@ impl Widget for StatusBar {
 
     fn press_feedback(&self) -> bool {
         false
-    }
-
-    fn invalidate(&mut self) {
-        self.msg_l.clear();
-        self.prog_l.clear();
-        self.cancel_l.clear();
-        for f in &mut self.field_l {
-            f.clear();
-        }
     }
 
     fn access(&self) -> Access {

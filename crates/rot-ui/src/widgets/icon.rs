@@ -105,10 +105,7 @@ pub(crate) fn paint_icon(
     // Keep the aspect ratio inside the square.
     let (iw, ih) = (img.width() as f32, img.height() as f32);
     let k = p as f32 / iw.max(ih).max(1.0);
-    let (w, h) = (
-        ((iw * k).round() as i32).max(1),
-        ((ih * k).round() as i32).max(1),
-    );
+    let (w, h) = (px(iw, k).max(1), px(ih, k).max(1));
     let x = area.x0 + (area.w() - w) / 2;
     let y = area.y0 + (area.h() - h) / 2;
     let dest = PxRect::new(x, y, x + w, y + h);

@@ -93,29 +93,32 @@ impl State {
 
     pub(super) fn set_layer(&mut self, id: SurfaceId, spec: LayerSpec) {
         let Some(i) = self.idx(id.raw()) else { return };
-        let Kind::Surface(w) = &mut self.wins[i].kind else {
+        let Some(win) = self.win_mut(i) else { return };
+        let Kind::Surface(w) = &mut win.kind else {
             return;
         };
         let SurfaceKind::Layer(ls) = &mut w.kind else {
             return;
         };
         *ls = spec.clone();
-        if let Surf::Layer(l) = &self.wins[i].surf {
+        if let Surf::Layer(l) = &win.surf {
             apply_layer(l, &spec);
         }
+        let before = win.logical;
         let o = self.reg.output_of(id).and_then(|o| self.wl_output(o));
         let out = self.output_size(o.as_ref());
-        let before = self.wins[i].logical;
         self.place_layer(i, out);
-        if self.wins[i].logical != before {
-            self.wins[i].apply_size();
+        if let Some(win) = self.win_mut(i)
+            && win.logical != before
+        {
+            win.apply_size();
         }
     }
 
     /// The window's title (main toplevels only).
     pub(super) fn set_title(&mut self, id: WinId, title: String) {
         let Some(i) = self.idx(id) else { return };
-        let win = &mut self.wins[i];
+        let Some(win) = self.win_mut(i) else { return };
         if let (Kind::Surface(spec), Surf::Window(w)) = (&mut win.kind, &win.surf)
             && spec.title != title
         {
@@ -126,7 +129,9 @@ impl State {
 
     pub(super) fn set_fullscreen(&mut self, id: WinId, on: bool) {
         let Some(i) = self.idx(id) else { return };
-        if let (Kind::Surface(_), Surf::Window(w)) = (&self.wins[i].kind, &self.wins[i].surf) {
+        if let Some(win) = self.win(i)
+            && let (Kind::Surface(_), Surf::Window(w)) = (&win.kind, &win.surf)
+        {
             if on {
                 w.set_fullscreen(None);
             } else {
@@ -139,14 +144,15 @@ impl State {
     /// protocol one log line says so and the request is ignored.
     pub(super) fn inhibit_idle(&mut self, id: WinId, on: bool) {
         let Some(i) = self.idx(id) else { return };
-        if !matches!(self.wins[i].kind, Kind::Surface(_)) {
+        let Some(win) = self.win(i) else { return };
+        if !matches!(win.kind, Kind::Surface(_)) {
             return;
         }
         let held = self.inhibitors.iter().position(|(w, _)| *w == id);
         match (on, held) {
             (true, None) => match &self.idle_mgr {
                 Some(m) => {
-                    let inh = m.create_inhibitor(self.wins[i].surf.wl(), &self.qh, Proto);
+                    let inh = m.create_inhibitor(win.surf.wl(), &self.qh, Proto);
                     self.inhibitors.push((id, inh));
                 }
                 None if !self.idle_logged => {
@@ -164,8 +170,10 @@ impl State {
 
     /// Tell the app that top-level surface `i` has a new scale.
     pub(super) fn scale_notify(&mut self, i: usize) {
-        if matches!(self.wins[i].kind, Kind::Surface(_)) {
-            let (id, scale) = (SurfaceId::new(self.wins[i].id), self.wins[i].scale());
+        if let Some(w) = self.win(i)
+            && matches!(w.kind, Kind::Surface(_))
+        {
+            let (id, scale) = (SurfaceId::new(w.id), w.scale());
             self.with_app(|app, h| app.scale_changed(h, id, scale));
         }
     }
@@ -184,21 +192,24 @@ impl State {
 
     /// Size and place layer surface `i` for an output, then commit.
     pub(super) fn place_layer(&mut self, i: usize, out: (i32, i32)) {
-        let Kind::Surface(spec) = &self.wins[i].kind else {
+        let Some(win) = self.wins.get_mut(i) else {
+            return;
+        };
+        let Kind::Surface(spec) = &win.kind else {
             return;
         };
         let SurfaceKind::Layer(ls) = &spec.kind else {
             return;
         };
         let ls = ls.clone();
-        let Surf::Layer(l) = &self.wins[i].surf else {
+        let Surf::Layer(l) = &win.surf else {
             return;
         };
         let l = l.clone();
         let w = ls.width.resolve(out.0);
         let h = match ls.height {
             Extent::Content { max } => {
-                let (_, ph) = self.wins[i].ui.preferred_size(Some(w as f32));
+                let (_, ph) = win.ui.preferred_size(Some(w as f32));
                 (ph.ceil() as u32).min(max).max(1)
             }
             e => e.resolve(out.1),
@@ -208,10 +219,10 @@ impl State {
         l.set_margin(top, ls.margin_right, ls.margin_bottom, ls.margin_left);
         // 0 means "as the anchors say": the configure event has the size.
         if w > 0 {
-            self.wins[i].logical.0 = w;
+            win.logical.0 = w;
         }
         if h > 0 {
-            self.wins[i].logical.1 = h;
+            win.logical.1 = h;
         }
         l.commit();
     }
@@ -260,7 +271,9 @@ impl LayerShellHandler for State {
         let Some(i) = self.win_at(layer.wl_surface()) else {
             return;
         };
-        let id = self.wins[i].id;
+        let Some(id) = self.win(i).map(|w| w.id) else {
+            return;
+        };
         self.remove_tree(id);
         self.with_app(|app, h| app.surface_closed(h, SurfaceId::new(id)));
     }
@@ -276,7 +289,7 @@ impl LayerShellHandler for State {
         let Some(i) = self.win_at(layer.wl_surface()) else {
             return;
         };
-        let w = &mut self.wins[i];
+        let Some(w) = self.win_mut(i) else { return };
         let (nw, nh) = c.new_size;
         if nw > 0 {
             w.logical.0 = nw;
@@ -301,7 +314,7 @@ impl State {
         let Some(i) = self.win_at(surface) else {
             return;
         };
-        let w = &mut self.wins[i];
+        let Some(w) = self.win_mut(i) else { return };
         if let Some(nw) = c.new_size.0 {
             w.logical.0 = nw.get();
         }
@@ -326,8 +339,8 @@ impl State {
     }
 
     pub(super) fn close_requested_for(&mut self, surface: &wl_surface::WlSurface) {
-        if let Some(i) = self.win_at(surface) {
-            self.wins[i].ui.close_requested();
+        if let Some(w) = self.win_at(surface).and_then(|i| self.win_mut(i)) {
+            w.ui.close_requested();
         }
     }
 }

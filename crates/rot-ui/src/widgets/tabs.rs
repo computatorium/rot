@@ -23,7 +23,7 @@ use crate::widget::{
 
 use super::stack::Entries;
 use super::toolbar::menu_label;
-use super::{Menu, MenuItem, MenuPanel, text_origin};
+use super::{Menu, MenuItem, MenuPanel, text_origin, within};
 
 /// One laid-out strip: where each title sits along the strip (content
 /// coordinates, before scrolling) and how much of it is visible.
@@ -444,7 +444,9 @@ impl Widget for Tabs {
                 let sel = i == self.e.selected;
                 let fg = if sel { look.selection_text } else { look.fg };
                 let hot = self.hot == Some(Part::Close(i));
-                paint_mark(cx, &self.marks[0], snap(cb, s), fg, hot, bw);
+                if let Some(mark) = self.marks.first() {
+                    paint_mark(cx, mark, snap(cb, s), fg, hot, bw);
+                }
             }
         }
         cx.painter.set_clip(outer);
@@ -472,7 +474,9 @@ impl Widget for Tabs {
                 cx.painter
                     .bevel(rp, bw, true, look.bevel_light, look.bevel_dark);
                 let fg = if on { look.fg } else { look.muted };
-                paint_mark(cx, &self.marks[mark], rp, fg, false, bw);
+                if let Some(mark) = self.marks.get(mark) {
+                    paint_mark(cx, mark, rp, fg, false, bw);
+                }
             }
         }
     }
@@ -637,7 +641,13 @@ fn paint_mark(
         cx.painter.frame(r, bw, fg);
     }
     let tw = crate::geom::px(l.width(), cx.scale);
-    let (x, y) = text_origin(r, ((r.w() - tw) / 2).max(0), l, cx.scale);
+    let (x, y) = text_origin(
+        within(r, cx.scale),
+        r,
+        ((r.w() - tw) / 2).max(0),
+        l,
+        cx.scale,
+    );
     cx.painter.text(cx.text, l, x, y, fg);
 }
 

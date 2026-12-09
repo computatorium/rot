@@ -1,4 +1,4 @@
-//! `ROT_UI_STATS=1`: per-frame budget reporting (core plan §4).
+//! `ROT_UI_STATS=1`: per-frame budget reporting.
 //!
 //! The counters themselves ([`rot_base::stats`]) are always on; this only
 //! decides what to print. Frames over budget are reported as they happen,
