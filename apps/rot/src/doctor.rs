@@ -1,10 +1,14 @@
 //! `rot doctor` and `rot repair`: the front end of `rot_core::health`.
 
 use anyhow::Result;
+use rot_core::fmt;
 use rot_core::health::{self, Context, Finding, Severity};
 use serde::Serialize;
 
-use crate::ui::{self, emit, usage};
+use rot_core::cli::emit;
+use rot_core::{diagnosed, usage};
+
+use crate::ui;
 
 fn context(offline: bool) -> Context {
     Context {
@@ -15,31 +19,43 @@ fn context(offline: bool) -> Context {
     }
 }
 
-fn tag(s: Severity) -> &'static str {
+fn severity_name(s: Severity) -> &'static str {
     match s {
-        Severity::Ok => "  ok  ",
+        Severity::Ok => "ok",
         Severity::Notice => "notice",
-        Severity::Warning => " warn ",
-        Severity::Error => "ERROR ",
+        Severity::Warning => "warning",
+        Severity::Error => "error",
     }
 }
 
-fn print_finding(f: &Finding) {
-    println!("[{}] {:<16} {}", tag(f.severity), f.check, f.problem);
-    if f.severity != Severity::Ok {
-        println!("         {:<16} → {}", "", f.consequence);
-        println!("         {:<16} fix: {}", "", f.remedy);
-        if f.fix.is_some() {
-            println!("         {:<16} `rot repair {}` can do this", "", f.check);
+/// `error    pacman-lock   problem`, with the consequence and the remedy
+/// indented underneath (DESIGN section 15).
+fn print_findings(findings: &[Finding]) {
+    let colour = fmt::colour_enabled(fmt::Stream::Stdout);
+    let width = findings
+        .iter()
+        .map(|f| fmt::display_width(f.check))
+        .max()
+        .unwrap_or(0);
+    let indent = " ".repeat(fmt::SEVERITY_WIDTH + 2);
+    for f in findings {
+        let tag = fmt::severity_tag(severity_name(f.severity), colour);
+        println!("{tag}  {:<width$}  {}", f.check, f.problem);
+        if f.severity != Severity::Ok {
+            println!("{indent}→ {}", f.consequence);
+            println!("{indent}fix: {}", f.remedy);
+            if f.fix.is_some() {
+                println!("{indent}`rot repair {}` can do this", f.check);
+            }
         }
     }
 }
 
 pub fn doctor(json: bool, offline: bool) -> Result<()> {
     let findings = health::run(&context(offline));
-    emit(json, &findings, |fs| fs.iter().for_each(print_finding))?;
+    emit(json, &findings, |fs| print_findings(fs))?;
     if health::worst(&findings) == Severity::Error {
-        usage!("problems found (marked ERROR above)");
+        diagnosed!("problems found (marked error above)");
     }
     Ok(())
 }
@@ -79,7 +95,7 @@ pub fn repair(json: bool, yes: bool, only: &[String], dry_run: bool, offline: bo
             eprintln!("Nothing to repair automatically.");
         }
     }
-    if !dry_run && !yes && !fixable.is_empty() && !ui::terminal() {
+    if !dry_run && !yes && !fixable.is_empty() && !rot_core::cli::terminal() {
         usage!(
             "repairs need a terminal to confirm; use --dry-run to see them or --yes to run them"
         );
@@ -136,7 +152,7 @@ pub fn repair(json: bool, yes: bool, only: &[String], dry_run: bool, offline: bo
                 }
             }
             Err(e) => {
-                if e.downcast_ref::<ui::Usage>().is_some() {
+                if e.downcast_ref::<rot_core::cli::Usage>().is_some() {
                     return Err(e);
                 }
                 failed = true;
@@ -152,7 +168,8 @@ pub fn repair(json: bool, yes: bool, only: &[String], dry_run: bool, offline: bo
     if json {
         emit(true, &outcomes, |_| {})?;
     } else if dry_run {
-        eprintln!("\n(dry run: nothing was changed)");
+        eprintln!();
+        rot_core::cli::dry_run_done();
     }
     if failed {
         anyhow::bail!("some repairs did not succeed (see above)");

@@ -13,7 +13,8 @@ use rot_theme::{Extra, Mode, Overrides, Palette, Schemes, Tokens, render};
 use serde::Serialize;
 
 use crate::data_dir;
-use crate::ui::emit;
+use rot_core::cli::emit;
+use rot_core::fmt;
 
 #[derive(Subcommand)]
 pub enum ThemeCmd {
@@ -144,9 +145,11 @@ pub fn run(json: bool, cmd: ThemeCmd) -> Result<()> {
                 }
             }
             emit(json, &rows, |rows| {
+                let mut t = fmt::Table::new(&["Id", "Kind", "Name"]);
                 for r in rows {
-                    println!("{:<36} {:<7} {}", r.id, r.kind, r.name);
+                    t.row([r.id.as_str(), r.kind, r.name.as_str()]);
                 }
+                crate::ui::print_table(&t);
             })
         }
         ThemeCmd::Show => {
@@ -159,11 +162,8 @@ pub fn run(json: bool, cmd: ThemeCmd) -> Result<()> {
                     t.palette_id,
                     t.mode.as_str()
                 );
-                for (k, val) in v {
-                    if !k.starts_with("hex") {
-                        println!("{k:<20} {val}");
-                    }
-                }
+                let facts: Vec<_> = v.iter().filter(|(k, _)| !k.starts_with("hex")).collect();
+                print!("{}", fmt::kv(&facts));
             })
         }
         ThemeCmd::Set { palette } => {

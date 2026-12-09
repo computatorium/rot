@@ -227,6 +227,260 @@ pub fn parse_rfc3339(s: &str) -> Option<i64> {
     Some(days_from_civil(y, mo, d) * 86_400 + h * 3600 + mi * 60 + se - off)
 }
 
+// ── terminal text: widths, tables, key/value blocks, colour ────────────────
+
+/// Which standard stream a decision about colour or width is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stream {
+    Stdout,
+    Stderr,
+}
+
+impl Stream {
+    fn fd(self) -> i32 {
+        match self {
+            Stream::Stdout => 1,
+            Stream::Stderr => 2,
+        }
+    }
+
+    /// Whether the stream is a terminal.
+    pub fn is_tty(self) -> bool {
+        // SAFETY: isatty only inspects a descriptor number.
+        unsafe { libc::isatty(self.fd()) == 1 }
+    }
+}
+
+/// Colour is optional: only on a terminal, with `NO_COLOR` unset and
+/// `TERM` not `dumb`.
+pub fn colour_enabled(stream: Stream) -> bool {
+    colour_allowed(
+        stream.is_tty(),
+        std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty()),
+        std::env::var("TERM").ok().as_deref(),
+    )
+}
+
+fn colour_allowed(tty: bool, no_color: bool, term: Option<&str>) -> bool {
+    tty && !no_color && term != Some("dumb")
+}
+
+/// Columns of the terminal behind `stream`, or `None` when it is not one
+/// (so piped output is never elided).
+pub fn terminal_width(stream: Stream) -> Option<usize> {
+    if !stream.is_tty() {
+        return None;
+    }
+    // SAFETY: TIOCGWINSZ fills a plain-old-data struct we own.
+    let ws = unsafe {
+        let mut ws: libc::winsize = std::mem::zeroed();
+        if libc::ioctl(stream.fd(), libc::TIOCGWINSZ, &mut ws) != 0 {
+            return None;
+        }
+        ws
+    };
+    (ws.ws_col > 0).then_some(usize::from(ws.ws_col))
+}
+
+/// Columns `s` occupies on a terminal: combining marks and joiners take
+/// none, East Asian wide characters and emoji take two.
+pub fn display_width(s: &str) -> usize {
+    s.chars().map(char_width).sum()
+}
+
+fn char_width(c: char) -> usize {
+    match c as u32 {
+        0x0300..=0x036F | 0x200B..=0x200F | 0xFE00..=0xFE0F | 0x20D0..=0x20FF => 0,
+        0x1100..=0x115F
+        | 0x2E80..=0xA4CF
+        | 0xAC00..=0xD7A3
+        | 0xF900..=0xFAFF
+        | 0xFE30..=0xFE6F
+        | 0xFF00..=0xFF60
+        | 0xFFE0..=0xFFE6
+        | 0x1F300..=0x1F64F
+        | 0x1F900..=0x1F9FF
+        | 0x20000..=0x3FFFD => 2,
+        _ => 1,
+    }
+}
+
+/// Cut `s` to at most `width` columns, ending in `…` when it was cut.
+fn elide(s: &str, width: usize) -> String {
+    if display_width(s) <= width {
+        return s.to_string();
+    }
+    let mut out = String::new();
+    let mut used = 0;
+    for c in s.chars() {
+        let w = char_width(c);
+        if used + w + 1 > width {
+            break;
+        }
+        out.push(c);
+        used += w;
+    }
+    out.push('…');
+    out
+}
+
+/// Narrowest the last column is squeezed to; below this it is left whole.
+const MIN_LAST_COLUMN: usize = 8;
+
+/// A plain-text table: widths come from the content, columns are separated
+/// by two spaces, numeric columns are right-aligned, and only the last
+/// column is elided (with `…`) to fit a terminal. A header row is printed
+/// when there are three or more columns.
+#[derive(Clone, Debug)]
+pub struct Table {
+    headers: Vec<String>,
+    numeric: Vec<bool>,
+    rows: Vec<Vec<String>>,
+}
+
+impl Table {
+    pub fn new<S: AsRef<str>>(headers: &[S]) -> Table {
+        Table {
+            headers: headers.iter().map(|h| h.as_ref().to_string()).collect(),
+            numeric: vec![false; headers.len()],
+            rows: Vec::new(),
+        }
+    }
+
+    /// Right-align column `col`.
+    #[must_use]
+    pub fn numeric(mut self, col: usize) -> Table {
+        if let Some(n) = self.numeric.get_mut(col) {
+            *n = true;
+        }
+        self
+    }
+
+    /// Add a row; missing cells are empty, extra cells are dropped.
+    pub fn row<S: Into<String>>(&mut self, cells: impl IntoIterator<Item = S>) {
+        let mut r: Vec<String> = cells.into_iter().map(Into::into).collect();
+        r.resize(self.headers.len(), String::new());
+        self.rows.push(r);
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
+    /// Write the table; `tty_width` is the terminal width when stdout is
+    /// one, `None` when piped.
+    pub fn print(
+        &self,
+        out: &mut impl std::io::Write,
+        tty_width: Option<usize>,
+    ) -> std::io::Result<()> {
+        let cols = self.headers.len();
+        if cols == 0 {
+            return Ok(());
+        }
+        let show_header = cols >= 3;
+        let mut widths: Vec<usize> = vec![0; cols];
+        let measured = self.rows.iter().chain(show_header.then_some(&self.headers));
+        for r in measured {
+            for (w, c) in widths.iter_mut().zip(r) {
+                *w = (*w).max(display_width(c));
+            }
+        }
+        // The last column is never padded; it may be cut to fit.
+        let fixed: usize = widths[..cols - 1].iter().map(|w| w + 2).sum();
+        let last_max = tty_width
+            .map(|t| t.saturating_sub(fixed))
+            .filter(|room| *room >= MIN_LAST_COLUMN);
+        let line = |out: &mut dyn std::io::Write, r: &[String]| -> std::io::Result<()> {
+            let mut s = String::new();
+            for (i, c) in r.iter().enumerate() {
+                let last = i + 1 == cols;
+                let c = match last_max {
+                    Some(m) if last => elide(c, m),
+                    _ => c.clone(),
+                };
+                let pad = widths[i].saturating_sub(display_width(&c));
+                if self.numeric[i] {
+                    s.push_str(&" ".repeat(pad));
+                    s.push_str(&c);
+                } else {
+                    s.push_str(&c);
+                    if !last {
+                        s.push_str(&" ".repeat(pad));
+                    }
+                }
+                if !last {
+                    s.push_str("  ");
+                }
+            }
+            writeln!(out, "{}", s.trim_end())
+        };
+        if show_header {
+            line(out, &self.headers)?;
+        }
+        for r in &self.rows {
+            line(out, r)?;
+        }
+        Ok(())
+    }
+
+    /// Print to stdout, sized to the terminal when it is one.
+    pub fn print_stdout(&self) -> std::io::Result<()> {
+        self.print(
+            &mut std::io::stdout().lock(),
+            terminal_width(Stream::Stdout),
+        )
+    }
+}
+
+/// An aligned key/value block: keys padded to the widest, plus two spaces.
+pub fn kv<K: AsRef<str>, V: AsRef<str>>(pairs: &[(K, V)]) -> String {
+    let w = pairs
+        .iter()
+        .map(|(k, _)| display_width(k.as_ref()))
+        .max()
+        .unwrap_or(0);
+    let mut s = String::new();
+    for (k, v) in pairs {
+        let pad = w - display_width(k.as_ref());
+        s.push_str(k.as_ref());
+        s.push_str(&" ".repeat(pad + 2));
+        s.push_str(v.as_ref());
+        s.push('\n');
+    }
+    s
+}
+
+/// Width of a severity tag: the longest is `warning`.
+pub const SEVERITY_WIDTH: usize = 7;
+
+/// A lowercase, fixed-width severity tag (`error  `, `warning`, `notice `,
+/// `ok     `). Only `error` (red), `warning` (yellow) and `ok` (green) are
+/// coloured, with the terminal's own ANSI palette.
+pub fn severity_tag(severity: &str, colour: bool) -> String {
+    let pad = " ".repeat(SEVERITY_WIDTH.saturating_sub(severity.len()));
+    let code = match severity {
+        "error" => "31",
+        "warning" => "33",
+        "ok" => "32",
+        _ => return format!("{severity}{pad}"),
+    };
+    if colour {
+        format!("\x1b[{code}m{severity}\x1b[0m{pad}")
+    } else {
+        format!("{severity}{pad}")
+    }
+}
+
+/// Bold, for headers only.
+pub fn bold(s: &str, colour: bool) -> String {
+    if colour {
+        format!("\x1b[1m{s}\x1b[0m")
+    } else {
+        s.to_string()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -307,5 +561,73 @@ mod tests {
         ] {
             assert_eq!(parse_rfc3339(bad), None, "{bad}");
         }
+    }
+
+    fn render(t: &Table, w: Option<usize>) -> String {
+        let mut v = Vec::new();
+        t.print(&mut v, w).unwrap();
+        String::from_utf8(v).unwrap()
+    }
+
+    #[test]
+    fn table_aligns_numeric_columns_right() {
+        let mut t = Table::new(&["id", "size"]).numeric(1);
+        t.row(["a", "5"]);
+        t.row(["bbb", "1200"]);
+        assert_eq!(render(&t, None), "a       5\nbbb  1200\n");
+    }
+
+    #[test]
+    fn table_header_only_from_three_columns() {
+        let mut two = Table::new(&["a", "b"]);
+        two.row(["x", "y"]);
+        assert_eq!(render(&two, None), "x  y\n");
+        let mut three = Table::new(&["id", "kind", "name"]);
+        three.row(["x", "y", "z"]);
+        assert_eq!(render(&three, None), "id  kind  name\nx   y     z\n");
+    }
+
+    #[test]
+    fn table_elides_only_the_last_column_and_only_with_a_width() {
+        let mut t = Table::new(&["id", "name"]);
+        t.row(["abcdefghijklmnopqrstuvwxyz", "0123456789abcdefghij"]);
+        assert!(render(&t, None).contains("0123456789abcdefghij"));
+        let out = render(&t, Some(40));
+        let first = out.lines().next().unwrap();
+        assert!(first.starts_with("abcdefghijklmnopqrstuvwxyz  "));
+        assert!(first.ends_with('…'));
+        assert_eq!(display_width(first), 40);
+        // Too narrow to be useful: left whole.
+        assert!(render(&t, Some(20)).contains("0123456789abcdefghij"));
+    }
+
+    #[test]
+    fn table_measures_display_width() {
+        let mut t = Table::new(&["a", "b"]);
+        t.row(["日本", "x"]);
+        t.row(["ab", "y"]);
+        assert_eq!(render(&t, None), "日本  x\nab    y\n");
+    }
+
+    #[test]
+    fn kv_pads_to_the_widest_key() {
+        let s = kv(&[("Release", "Rot".to_string()), ("OS", "Arch".to_string())]);
+        assert_eq!(s, "Release  Rot\nOS       Arch\n");
+    }
+
+    #[test]
+    fn severity_tags_are_fixed_width_and_coloured_only_on_request() {
+        assert_eq!(severity_tag("ok", false), "ok     ");
+        assert_eq!(severity_tag("error", false).len(), SEVERITY_WIDTH);
+        assert_eq!(severity_tag("error", true), "\x1b[31merror\x1b[0m  ");
+        assert_eq!(severity_tag("notice", true), "notice ");
+    }
+
+    #[test]
+    fn colour_needs_a_tty_no_no_color_and_a_real_terminal() {
+        assert!(colour_allowed(true, false, Some("xterm")));
+        assert!(!colour_allowed(false, false, Some("xterm")));
+        assert!(!colour_allowed(true, true, Some("xterm")));
+        assert!(!colour_allowed(true, false, Some("dumb")));
     }
 }

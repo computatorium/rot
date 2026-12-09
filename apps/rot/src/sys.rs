@@ -5,12 +5,14 @@ use std::path::PathBuf;
 use anyhow::{Context, Result};
 use clap::Subcommand;
 use rot_core::config;
+use rot_core::fmt;
 use rot_sys::cancel::CancelToken;
 use rot_sys::hw::{devices, system};
 use rot_sys::process::Cmd;
 use serde::Serialize;
 
-use crate::ui::{emit, usage};
+use rot_core::cli::emit;
+use rot_core::usage;
 
 /// Validates `[appearance]` with rot-theme's schema.
 pub fn appearance_check(t: &toml::Table) -> Vec<(String, String)> {
@@ -93,18 +95,26 @@ pub fn status(json: bool, updates: bool) -> Result<()> {
         s.updates_checked = Some(r.checked);
     }
     emit(json, &s, |s| {
-        println!("System    {}", s.os);
-        println!("Kernel    {}", s.kernel);
-        println!(
-            "Machine   {} ({}, {})",
-            s.machine,
-            s.platform.unwrap_or("unsupported"),
-            s.firmware
-        );
-        println!(
-            "Packages  {} installed, {} explicit, {} foreign, {} orphaned",
-            s.packages, s.explicit, s.foreign, s.orphans
-        );
+        let mut facts: Vec<(&str, String)> = vec![
+            ("System", s.os.clone()),
+            ("Kernel", s.kernel.clone()),
+            (
+                "Machine",
+                format!(
+                    "{} ({}, {})",
+                    s.machine,
+                    s.platform.unwrap_or("unsupported"),
+                    s.firmware
+                ),
+            ),
+            (
+                "Packages",
+                format!(
+                    "{} installed, {} explicit, {} foreign, {} orphaned",
+                    s.packages, s.explicit, s.foreign, s.orphans
+                ),
+            ),
+        ];
         if let Some(n) = s.pending_updates {
             let when = s.updates_checked.map(|t| {
                 format!(
@@ -112,13 +122,17 @@ pub fn status(json: bool, updates: bool) -> Result<()> {
                     rot_core::fmt::ago(t as i64, rot_core::fmt::now())
                 )
             });
-            println!("Updates   {n} pending{}", when.unwrap_or_default());
+            facts.push(("Updates", format!("{n} pending{}", when.unwrap_or_default())));
         }
-        if s.failed_units.is_empty() {
-            println!("Services  no failed units");
-        } else {
-            println!("Services  failed: {}", s.failed_units.join(" "));
-        }
+        facts.push((
+            "Services",
+            if s.failed_units.is_empty() {
+                "no failed units".to_string()
+            } else {
+                format!("failed: {}", s.failed_units.join(" "))
+            },
+        ));
+        print!("{}", fmt::kv(&facts));
     })
 }
 
@@ -223,35 +237,45 @@ pub fn hardware(json: bool) -> Result<()> {
         recommended: rec,
     };
     emit(json, &h, |h| {
-        println!(
-            "Machine     {}{}",
-            h.machine,
-            h.chassis.map(|c| format!(" ({c})")).unwrap_or_default()
-        );
-        println!(
-            "Platform    {} ({})",
-            h.platform.unwrap_or("unsupported"),
-            h.firmware
-        );
-        println!(
-            "CPU         {} ({} threads{})",
-            h.cpu,
-            h.threads,
-            h.virtualization
-                .map(|v| format!(", {v}"))
-                .unwrap_or_default()
-        );
+        let mut facts: Vec<(&str, String)> = vec![
+            (
+                "Machine",
+                format!(
+                    "{}{}",
+                    h.machine,
+                    h.chassis.map(|c| format!(" ({c})")).unwrap_or_default()
+                ),
+            ),
+            (
+                "Platform",
+                format!("{} ({})", h.platform.unwrap_or("unsupported"), h.firmware),
+            ),
+            (
+                "CPU",
+                format!(
+                    "{} ({} threads{})",
+                    h.cpu,
+                    h.threads,
+                    h.virtualization
+                        .map(|v| format!(", {v}"))
+                        .unwrap_or_default()
+                ),
+            ),
+        ];
         for g in &h.gpus {
             let fam = g
                 .class
                 .as_ref()
                 .map(|f| format!(", {f}"))
                 .unwrap_or_default();
-            println!(
-                "GPU         {} [{}{fam}]",
-                g.name,
-                g.driver.as_deref().unwrap_or("no driver")
-            );
+            facts.push((
+                "GPU",
+                format!(
+                    "{} [{}{fam}]",
+                    g.name,
+                    g.driver.as_deref().unwrap_or("no driver")
+                ),
+            ));
         }
         if let Some(s) = &h.soc {
             let st = if s.supported {
@@ -259,7 +283,7 @@ pub fn hardware(json: bool) -> Result<()> {
             } else {
                 "NOT yet supported by Asahi Linux"
             };
-            println!("SoC         {} ({st})", s.name);
+            facts.push(("SoC", format!("{} ({st})", s.name)));
         }
         for (label, list) in [
             ("Display", &h.displays),
@@ -267,10 +291,9 @@ pub fn hardware(json: bool) -> Result<()> {
             ("Battery", &h.batteries),
             ("Bluetooth", &h.bluetooth),
         ] {
-            for x in list {
-                println!("{label:<11} {x}");
-            }
+            facts.extend(list.iter().map(|x| (label, x.clone())));
         }
+        print!("{}", fmt::kv(&facts));
         let r = &h.recommended;
         if !r.groups.is_empty() {
             println!(
