@@ -105,7 +105,7 @@ subcommand requires it, and fails loudly on every error.
 | `crates/rot-layout` | lib | pure window-management core: geometry, layouts, trees, tags/workspaces, focus, rules, floating | std (serde optional) |
 | `crates/rot-install` | lib | installer configuration + validation, generated system files, ordered post-storage steps (pacstrap, configuration, boot loader, services, receipt), live-system facts | rot-core, rot-storage, rot-sys, serde, toml |
 | `apps/rot` | bin | `rot` CLI | rot-core, rot-sys, rot-storage, rot-theme |
-| `apps/rot-wm` | bin + lib | Wayland compositor (`rot-wm`, `rot-wm msg`); the lib (`wm.toml` parsing, validation, xkb keymap check; feature `compositor` off) is what Rot Settings validates against | rot-core, rot-sys, rot-theme, rot-layout, xkbcommon; compositor: smithay, calloop, tracing |
+| `apps/rot-wm` | bin + lib | Wayland compositor (`rot-wm`, `rot-wm msg`); the lib (`wm.toml` parsing, validation, xkb keymap check; feature `compositor` off) is what Rot Settings validates against | rot-core, rot-sys, rot-theme, rot-layout, xkbcommon; compositor: smithay (git, pinned), rot-text, rot-desktop, calloop, tracing |
 | `apps/rot-install` | bin | `rot-install`: ratatui TUI, `--config` unattended, `--dry-run`, `--firstboot`, `--list-disks` | rot-install, rot-storage, rot-core, rot-sys, ratatui |
 | `crates/rot-text` | lib | fonts (fontique/Fontconfig), shaping + bidi + line breaking (parley), glyph rasterization (swash), bounded glyph cache, compositing into 8-bit RGBA/BGRA | rot-theme, parley, swash, unicode-segmentation |
 | `crates/rot-ui` | lib | native toolkit: widget tree, layout, painter (tiny-skia), theme looks, input/focus, Wayland surfaces (SCTK + calloop), clipboard, IME, AccessKit | rot-text, rot-theme, rot-core, smithay-client-toolkit, tiny-skia, accesskit_unix (feature `accessibility`) |
@@ -548,8 +548,13 @@ Wayland and X11 windows alike. The compositor never computes layout itself.
   `bevel_light`/`bevel_dark` raised edge sits outside the ring. No
   radius, no shadow, server-side decorations only. Tree layouts' tab and
   stack headers are compact bars (accent for the focused tab, `unfocused`
-  for the other active tab, `raised` + bevel for inactive ones); titles
-  wait for rot-text (gap `wm-header-titles`). Colours re-resolve from
+  for the other active tab, `raised` + bevel for inactive ones) carrying
+  the window title (`titles.rs`: rot-text in the UI face, shrunk to fit
+  the header, elided at a grapheme; one memory buffer per header,
+  re-drawn only when title, size, state, scale or theme change; the text
+  system is created with the first header, so sessions without tabs
+  never load fonts). Title ink is `text`, or on the accent whichever of
+  `text`/`background` contrasts more. Colours re-resolve from
   `rot.toml [appearance]` on reload and after `rot theme apply`.
 - **Session lock** (ext-session-lock-v1): while locked only lock surfaces
   and black are rendered, bindings and IPC actions are refused (VT
@@ -722,7 +727,6 @@ at least one marker (checked by `ci/rot-dev.py check-gaps`).
 | alt-desktop-themes | rot-theme / rot-defaults | Packaged integration of the generated themes into alternative desktops (include snippets per desktop), GTK 3/4 and Qt themes, Openbox themerc |
 | install-shared-esp-loader | rot-install | With a shared ESP (XBOOTLDR layout) Rot writes no `loader.conf` (systemd-boot reads it only from the ESP): the default entry and the boot-menu editor setting follow the existing one; only the menu timeout is set (EFI variable) |
 | wm-tearing-async | rot-wm | `wp-tearing-control` hints and `general.allow_tearing` are recorded but frames stay vsynced: Smithay's `DrmCompositor` (0.7 and git master 2026-12-08) has no async page flips; upstream PRs #1335, #1948, #2276 are unmerged |
-| wm-header-titles | rot-wm | tab/stack headers show focus state only; window titles need rot-text |
 | ui-menus | rot-ui | searchable command palette, menu/split buttons (menu bar, menus, submenus, context menus are built) |
 | ui-toolbars | rot-ui | configurable toolbar, status bar, toggle/icon buttons (needs icon loading) |
 | ui-containers | rot-ui | tabs, stack/pages, split pane, docking, group box, expander |

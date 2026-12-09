@@ -30,6 +30,7 @@ compositor = [
     "dep:futures-lite",
     "dep:libc",
     "dep:rot-desktop",
+    "dep:rot-text",
     "dep:rot-theme",
     "dep:serde_json",
     "dep:smithay",
@@ -50,6 +51,7 @@ rot-core.workspace = true
 rot-desktop = { path = "../../crates/rot-desktop", optional = true }
 rot-layout = { workspace = true, features = ["serde"] }
 rot-sys.workspace = true
+rot-text = { path = "../../crates/rot-text", optional = true }
 rot-theme = { workspace = true, optional = true }
 serde.workspace = true
 serde_json = { workspace = true, optional = true }

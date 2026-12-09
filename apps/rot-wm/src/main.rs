@@ -26,6 +26,7 @@ mod spawn;
 mod state;
 mod tearing;
 mod theme;
+mod titles;
 mod toplevels;
 mod wm;
 mod workspaces;

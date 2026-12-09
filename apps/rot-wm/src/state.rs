@@ -295,6 +295,9 @@ pub struct Core {
     pub config: Validated,
     pub config_paths: Paths,
     pub colors: Colors,
+    /// UI typography (tab/stack titles).
+    pub typography: rot_theme::Typography,
+    pub titles: crate::titles::Titles,
     pub theme_commit: smithay::backend::renderer::utils::CommitCounter,
     pub lock: Lock,
     /// A layer surface given focus by a click (on-demand interactivity).
@@ -732,9 +735,9 @@ impl Rot {
             }
         }
 
-        let colors = crate::theme::load().unwrap_or_else(|e| {
+        let look = crate::theme::load().unwrap_or_else(|e| {
             warn!(error = %format!("{e:#}"), "appearance settings unusable; using the built-in palette");
-            Colors::builtin()
+            crate::theme::Look::builtin()
         });
 
         let wm = Wm::new(&config);
@@ -805,7 +808,9 @@ impl Rot {
                 swipe: None,
                 config,
                 config_paths,
-                colors,
+                colors: look.colors,
+                typography: look.typography,
+                titles: crate::titles::Titles::default(),
                 theme_commit: Default::default(),
                 lock: Lock::default(),
                 layer_focus: None,
@@ -1034,6 +1039,7 @@ impl Rot {
         self.c.wm.state.remove_window(id);
         self.c.border_ids.remove(&id);
         self.c.header_ids.remove(&id);
+        self.c.titles.retain(|w| w != id);
         self.c.x11_conf.remove(&id);
         self.c.mapped.remove(&id);
         self.c.toplevels.window_removed(id);
@@ -1450,14 +1456,23 @@ impl Rot {
     // ---- config --------------------------------------------------------
 
     /// Re-read wm.toml and appearance; keep the last good config on error.
+    /// Use new appearance settings (only changes cause redraws).
+    pub fn set_look(&mut self, look: crate::theme::Look) {
+        if look.typography != self.c.typography {
+            self.c.typography = look.typography;
+            self.c.titles.clear();
+        } else if look.colors == self.c.colors {
+            return;
+        }
+        self.c.colors = look.colors;
+        self.c.theme_commit.increment();
+        self.queue_redraw_all();
+    }
+
     pub fn reload(&mut self) -> Result<(), String> {
         let mut errs = Vec::new();
         match crate::theme::load() {
-            Ok(c) if c != self.c.colors => {
-                self.c.colors = c;
-                self.c.theme_commit.increment();
-            }
-            Ok(_) => {}
+            Ok(look) => self.set_look(look),
             Err(e) => errs.push(format!("appearance (kept previous colours): {e:#}")),
         }
         match self.c.config_paths.load() {

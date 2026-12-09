@@ -111,12 +111,8 @@ impl Rot {
             self.c.startup.theme_pid = None;
             self.c.startup.theme_done = true;
             // `rot theme apply` may have written new appearance settings.
-            if let Ok(c) = crate::theme::load()
-                && c != self.c.colors
-            {
-                self.c.colors = c;
-                self.c.theme_commit.increment();
-                self.queue_redraw_all();
+            if let Ok(look) = crate::theme::load() {
+                self.set_look(look);
             }
             self.maybe_autostart();
         }

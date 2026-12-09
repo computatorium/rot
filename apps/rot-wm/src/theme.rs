@@ -26,6 +26,16 @@ pub struct Colors {
     pub urgent: Color,
     pub bevel_light: Color,
     pub bevel_dark: Color,
+    /// Header title text on `raised`/`unfocused`, and on `focused`.
+    pub text: Color,
+    pub text_on_focused: Color,
+}
+
+/// Colours and the UI typography (tab/stack titles).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Look {
+    pub colors: Colors,
+    pub typography: rot_theme::Typography,
 }
 
 fn c(x: Rgba) -> Color {
@@ -48,15 +58,59 @@ impl Colors {
             urgent: c(r.urgent),
             bevel_light: c(r.bevel_light),
             bevel_dark: c(r.bevel_dark),
+            text: c(r.text),
+            // Whichever of text and background reads better on the accent.
+            text_on_focused: c(
+                if r.text.contrast(&r.focused) >= r.background.contrast(&r.focused) {
+                    r.text
+                } else {
+                    r.background
+                },
+            ),
+        }
+    }
+}
+
+impl Look {
+    fn from_tokens(t: &Tokens) -> Look {
+        Look {
+            colors: Colors::from_tokens(t),
+            typography: t.typography.clone(),
         }
     }
 
     /// The built-in palette, dark.
-    pub fn builtin() -> Colors {
-        let p = Palette::from_toml(BUILTIN_PALETTE).expect("built-in palette parses");
-        let t = Tokens::resolve_auto(&p, true, &Overrides::default())
-            .expect("built-in palette resolves");
-        Colors::from_tokens(&t)
+    pub fn builtin() -> Look {
+        // The compiled-in palette is checked by the tests below; the
+        // fallback is only for a broken build.
+        Palette::from_toml(BUILTIN_PALETTE)
+            .ok()
+            .and_then(|p| Tokens::resolve_auto(&p, true, &Overrides::default()).ok())
+            .map(|t| Look::from_tokens(&t))
+            .unwrap_or_else(|| Look {
+                colors: Colors::fallback(),
+                typography: rot_theme::Typography::default(),
+            })
+    }
+}
+
+impl Colors {
+    /// Plain grey on black: only if the built-in palette fails to load.
+    fn fallback() -> Colors {
+        let g = [0.5, 0.5, 0.5, 1.0];
+        let w = [1.0, 1.0, 1.0, 1.0];
+        let k = [0.0, 0.0, 0.0, 1.0];
+        Colors {
+            background: k,
+            raised: g,
+            focused: w,
+            unfocused: g,
+            urgent: [1.0, 0.0, 0.0, 1.0],
+            bevel_light: w,
+            bevel_dark: k,
+            text: w,
+            text_on_focused: k,
+        }
     }
 }
 
@@ -91,15 +145,15 @@ fn find_palette(id: &str) -> Result<Palette> {
 }
 
 /// Resolve the user's appearance settings. The caller keeps the previous
-/// colours on error.
-pub fn load() -> Result<Colors> {
+/// look on error.
+pub fn load() -> Result<Look> {
     let cfg = rot_core::config::load(Some(&appearance_check))?;
     let o = Overrides::deserialize(toml::Value::Table(cfg.appearance)).context("[appearance]")?;
     let p = find_palette(o.palette.as_deref().unwrap_or("rot"))?;
     // `auto` follows the desktop preference once one is published; until
     // then Rot is dark (same rule as `rot theme`).
     let t = Tokens::resolve_auto(&p, true, &o)?;
-    Ok(Colors::from_tokens(&t))
+    Ok(Look::from_tokens(&t))
 }
 
 #[cfg(test)]
@@ -108,7 +162,9 @@ mod tests {
 
     #[test]
     fn builtin_palette_gives_opaque_distinct_border_colours() {
-        let c = Colors::builtin();
+        let p = Palette::from_toml(BUILTIN_PALETTE).unwrap();
+        Tokens::resolve_auto(&p, true, &Overrides::default()).unwrap();
+        let c = Look::builtin().colors;
         assert_eq!(c.background[3], 1.0);
         assert_ne!(c.focused, c.unfocused);
         assert_ne!(c.bevel_light, c.bevel_dark);

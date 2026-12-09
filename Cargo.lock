@@ -3112,6 +3112,7 @@ dependencies = [
  "rot-desktop",
  "rot-layout",
  "rot-sys",
+ "rot-text",
  "rot-theme",
  "serde",
  "serde_json",

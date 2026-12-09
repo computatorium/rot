@@ -222,13 +222,16 @@ fn window_elements<R: RotRenderer>(
     }
 }
 
-/// Tab/stack headers of tree layouts on `output`: a flat bar per entry,
-/// accent for the focused window's tab, `unfocused` for the other active
-/// tab, `raised` with a 1 px bevel for inactive ones.
+/// Tab/stack headers of tree layouts on `output`: a flat bar per entry
+/// with the window's title, accent for the focused window's tab,
+/// `unfocused` for the other active tab, `raised` with a 1 px bevel for
+/// inactive ones.
 fn header_elements<R: RotRenderer>(
     c: &mut Core,
+    renderer: &mut R,
     out: &mut Vec<RotElement<R>>,
     output_id: rot_layout::OutputId,
+    scale: f64,
 ) {
     let focused = c.wm.state.focused();
     for i in 0..c.headers.len() {
@@ -238,22 +241,43 @@ fn header_elements<R: RotRenderer>(
         }
         let ids = c.header_ids.entry(h.window).or_default();
         let r = rect(h.rect.x, h.rect.y, h.rect.w, h.rect.h);
-        let (fill, set) = if h.active && focused == Some(h.window) {
-            (c.colors.focused, &ids.focused)
+        let (fill, ink, set) = if h.active && focused == Some(h.window) {
+            (c.colors.focused, c.colors.text_on_focused, &ids.focused)
         } else if h.active {
-            (c.colors.unfocused, &ids.unfocused)
+            (c.colors.unfocused, c.colors.text, &ids.unfocused)
         } else {
-            (c.colors.raised, &ids.inactive)
+            (c.colors.raised, c.colors.text, &ids.inactive)
         };
-        // ROT-GAP(wm-header-titles): headers show focus state only; window
-        // titles need text rendering (rot-text) and are not drawn yet.
+        let inner = rect(r.loc.x + 1, r.loc.y + 1, r.size.w - 2, r.size.h - 2);
+        let title =
+            c.wm.state
+                .window(h.window)
+                .map(|w| w.title.as_str())
+                .unwrap_or("");
+        if let Some(buf) = c.titles.get(
+            h.window,
+            title,
+            (inner.size.w, inner.size.h),
+            ink,
+            scale,
+            &c.typography,
+        ) && let Ok(e) = MemoryRenderBufferRenderElement::from_buffer(
+            renderer,
+            inner.loc.to_f64(),
+            &buf,
+            None,
+            None,
+            None,
+            Kind::Unspecified,
+        ) {
+            out.push(RotElement::Memory(e));
+        }
         let (pieces, n) = border_pieces(r, 3, fill, c.colors.bevel_light, c.colors.bevel_dark);
         for (i, pr, col) in &pieces[..n] {
             if *i < 4 {
                 out.push(solid(&set[*i], *pr, c.theme_commit, *col));
             }
         }
-        let inner = rect(r.loc.x + 1, r.loc.y + 1, r.size.w - 2, r.size.h - 2);
         out.push(solid(&set[4], inner, c.theme_commit, fill));
     }
 }
@@ -481,7 +505,7 @@ pub fn output_elements<R: RotRenderer>(
             window_elements(c, renderer, out, &f, scale);
         }
     }
-    header_elements(c, out, oid);
+    header_elements(c, renderer, out, oid, scale.x);
     if fullscreen {
         layer_elements(renderer, out, output, Layer::Top, scale);
     }
