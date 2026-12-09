@@ -135,6 +135,49 @@ def build_packages(args: argparse.Namespace) -> None:
         print(f"{pkgdir.name}: {' '.join(built)}")
 
 
+# ── signed repository ───────────────────────────────────────────────────────
+
+def cmd_repo(args: argparse.Namespace) -> None:
+    """Sign the built packages and a repository database with a local key.
+
+    The key stays in the user's own GnuPG keyring; this only asks gpg to sign
+    (the agent may prompt for the passphrase). Output: target/repo/<arch>/
+    ready to upload, plus the public key for clients (`rot.asc`).
+    """
+    require_unprivileged()
+    key = args.key
+    if not re.fullmatch(r"[0-9A-Fa-f]{16,40}", key):
+        die("--key must be the signing key's fingerprint (hex)")
+    listed = run(["gpg", "--batch", "--list-secret-keys", "--with-colons", key], capture=True)
+    if "sec:" not in listed:
+        die(f"no secret key {key} in your GnuPG keyring")
+    pkgs = sorted((TARGET / "pkg").glob("*/*.pkg.tar.zst"))
+    if not pkgs:
+        die("no packages in target/pkg: run `ci/rot-dev.py packages` first")
+    with exclusive("repo"):
+        by_arch: dict[str, list[Path]] = {}
+        for p in pkgs:
+            arch = p.name.rsplit("-", 1)[1].split(".", 1)[0]
+            by_arch.setdefault(arch, []).append(p)
+        repo_root = TARGET / "repo"
+        remove_tree(repo_root)
+        # `any` packages belong in every architecture's repository.
+        arches = [a for a in by_arch if a != "any"] or ["x86_64"]
+        for arch in arches:
+            out = repo_root / arch
+            out.mkdir(parents=True)
+            for p in by_arch.get(arch, []) + by_arch.get("any", []):
+                dst = out / p.name
+                shutil.copy2(p, dst)
+                run(["gpg", "--batch", "--yes", "--detach-sign", "--use-agent", "-u", key, "-o", f"{dst}.sig", dst])
+            run(["repo-add", "-q", "--sign", "--key", key, "--verify", out / "rot.db.tar.gz",
+                 *sorted(out.glob("*.pkg.tar.zst"))])
+        pub = run(["gpg", "--batch", "--armor", "--export", key], capture=True)
+        (repo_root / "rot.asc").write_text(pub)
+        print(f"signed repository in {repo_root} for {', '.join(arches)}; public key {repo_root / 'rot.asc'}")
+        print(f"clients: pacman-key --add rot.asc && pacman-key --lsign-key {key}")
+
+
 # ── ISO ─────────────────────────────────────────────────────────────────────
 
 def cmd_iso(args: argparse.Namespace) -> None:
@@ -528,6 +571,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--noconfirm", action="store_true", help="pass --noconfirm to makepkg")
     p.add_argument("--allow-dirty", action="store_true", help="do not mention uncommitted changes")
     p.set_defaults(fn=cmd_packages)
+    p = sub.add_parser("repo", help="sign built packages into target/repo with a local GnuPG key")
+    p.add_argument("--key", required=True, help="fingerprint of a secret key in your keyring")
+    p.set_defaults(fn=cmd_repo)
     p = sub.add_parser("iso", help="build the live ISO (root; needs archiso)")
     p.add_argument("--out", help="output directory (default target/iso/out)")
     p.set_defaults(fn=cmd_iso)

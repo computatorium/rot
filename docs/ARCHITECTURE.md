@@ -662,7 +662,7 @@ hardware-verified → release-ready. Only claim what is recorded here.
 | rot (CLI) | packaged, VM-tested | installed with pacman -U in an x86_64 Arch VM: status, doctor, hardware, group add/remove, add, config set/reset/check, theme set/apply, profile export/diff/apply (backups verified), news; argv injection refused |
 | arch/catalog.toml | verified | 0 problems against Arch, ALARM, asahi-alarm, AUR (2026-12-08) |
 | rot-cli/rot-data/rot-branding | packaged, VM-tested | built with makepkg, installed and upgraded in the VM |
-| Rot repository + rot-keyring | not started | needs a signing key decision; the catalog references it |
+| Rot repository + rot-keyring | local signing implemented | Owner decision (2026-12-09): the signing key stays in the owner's local GnuPG keyring; `ci/rot-dev.py repo --key <fpr>` signs every package and the database into `target/repo/<arch>/` plus `rot.asc` for clients. Hosting undecided; the catalog keeps `published = false` until it is live. A `rot-keyring` package follows once the public key is final |
 | rot-update-check.timer | VM-tested | sysusers account, sandbox exposure 1.8 (systemd-analyze), writes /var/lib/rot/updates.json read by `rot status`; opt-in |
 | snapshots | not started | snapper/snap-pac groups exist; Rot configuration comes with the installer |
 | rot-theme | unit-tested | Rgba/WCAG, palettes (`rot`, `rot-contrast`), Base16/24 import (all 386 schemes meet contrast minimums; 11 with a non-subtle base01 get a derived surface), template renderer, all `themes/templates/*.in` render |
