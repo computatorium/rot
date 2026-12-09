@@ -290,6 +290,7 @@ pub struct Core {
     pub dnd_icon: Option<WlSurface>,
 
     pub suppressed: Vec<u32>,
+    pub access: crate::access::Access,
 
     pub ipc: ipc::Clients,
     pub ipc_path: Option<PathBuf>,
@@ -799,6 +800,7 @@ impl Rot {
                 cursors,
                 dnd_icon: None,
                 suppressed: Vec::new(),
+                access: crate::access::Access::default(),
                 ipc: ipc::Clients::default(),
                 ipc_path: None,
                 child_env: Vec::new(),
@@ -1455,6 +1457,7 @@ impl Rot {
                 self.reset_idle_timer();
                 self.reset_night_light();
                 self.reset_session_helpers();
+                self.access_reload();
                 crate::xwayland::reconfigure(self);
                 let outs: Vec<Output> = self.c.outputs.iter().map(|e| e.output.clone()).collect();
                 for o in outs {
@@ -1553,6 +1556,10 @@ impl Rot {
             Action::KeyboardLayout(step) => {
                 self.step_layout(step)?;
                 self.emit_keyboard();
+                return Ok(());
+            }
+            Action::Osk(on) => {
+                self.set_osk(on);
                 return Ok(());
             }
             Action::Pip(on) => f.map(|id| {

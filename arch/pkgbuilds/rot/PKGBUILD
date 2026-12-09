@@ -106,7 +106,9 @@ package_rot-wm() {
               'xorg-xwayland: X11 programs and games ([xwayland] enable)'
               'adwaita-cursors: default cursor theme ([input.cursor] theme = "Adwaita")'
               'rot-cli: rot theme apply at session start'
-              'grim: screenshots (wlr-screencopy)')
+              'grim: screenshots (wlr-screencopy)'
+              'wvkbd: on-screen keyboard (accessibility.on_screen_keyboard, virtual-keyboard and input-method protocols)'
+              'squeekboard: alternative on-screen keyboard')
   cd "$pkgbase-$pkgver"
   install -Dm755 target/release/rot-wm -t "$pkgdir/usr/bin"
   install -Dm644 apps/rot-wm/data/wm.schema.toml -t "$pkgdir/usr/share/rot/schema"

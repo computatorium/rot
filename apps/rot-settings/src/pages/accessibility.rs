@@ -21,6 +21,10 @@ pub fn page() -> Page {
             "zoom",
             "orca",
             "large text",
+            "sticky keys",
+            "slow keys",
+            "bounce keys",
+            "on-screen keyboard",
         ],
         groups: vec![
             Group::new(
@@ -44,6 +48,15 @@ pub fn page() -> Page {
                 ]),
             ),
             Group::new("Pointer", wm(&["input.cursor.size", "input.cursor.theme"])),
+            Group::new(
+                "Keyboard assistance",
+                wm(&[
+                    "accessibility.sticky_keys",
+                    "accessibility.slow_keys_ms",
+                    "accessibility.bounce_keys_ms",
+                    "accessibility.on_screen_keyboard",
+                ]),
+            ),
             Group::new(
                 "Typing",
                 wm(&["input.keyboard.repeat_delay", "input.keyboard.repeat_rate"]),

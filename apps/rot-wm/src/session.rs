@@ -4,6 +4,7 @@ use smithay::reexports::calloop::RegistrationToken;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use tracing::{info, warn};
 
+use crate::config::OnScreenKeyboard;
 use crate::idle::{Idle, SLEEP_LOCK_WAIT, SleepLock, Step};
 use crate::logind::{self, Logind};
 use crate::spawn::{self, EnvInputs};
@@ -30,6 +31,8 @@ pub struct Startup {
     logind: Option<Logind>,
     reader_pid: Option<u32>,
     agent_pid: Option<u32>,
+    osk_pid: Option<u32>,
+    osk_choice: OnScreenKeyboard,
     clean_timer: Option<RegistrationToken>,
 }
 
@@ -100,6 +103,25 @@ impl Rot {
         let s = &mut self.c.startup;
         toggle(&mut s.reader_pid, want_reader, "orca", &env);
         toggle(&mut s.agent_pid, want_agent, LOCATION_AGENT, &env);
+        let choice = self.c.config.raw.accessibility.on_screen_keyboard;
+        if choice != self.c.startup.osk_choice {
+            self.c.startup.osk_choice = choice;
+            self.set_osk(Some(choice != OnScreenKeyboard::Off));
+        }
+    }
+
+    pub fn set_osk(&mut self, on: Option<bool>) {
+        let program = match self.c.startup.osk_choice {
+            OnScreenKeyboard::Off => OnScreenKeyboard::Wvkbd,
+            other => other,
+        }
+        .program();
+        let want = on.unwrap_or(self.c.startup.osk_pid.is_none());
+        let env = self.c.child_env.clone();
+        toggle(&mut self.c.startup.osk_pid, false, "", &env);
+        if let (true, Some(program)) = (want, program) {
+            toggle(&mut self.c.startup.osk_pid, true, program, &env);
+        }
     }
 
     fn start_privacy_clean(&mut self) {
@@ -128,6 +150,7 @@ impl Rot {
         for slot in [
             &mut self.c.startup.reader_pid,
             &mut self.c.startup.agent_pid,
+            &mut self.c.startup.osk_pid,
         ] {
             if *slot == Some(pid) {
                 *slot = None;

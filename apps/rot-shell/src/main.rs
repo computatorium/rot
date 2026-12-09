@@ -59,7 +59,7 @@ pub enum Msg {
     Autohide(u64),
 }
 
-const USAGE: &str = "usage: rot-shell [--version]\n       rot-shell msg dnd on|off|toggle|status\n       rot-shell msg volume up|down|mute\n       rot-shell msg brightness up|down|set PERCENT\n       rot-shell msg media play-pause|next|previous\n       rot-shell msg notifications toggle|clear";
+const USAGE: &str = "usage: rot-shell [--version]\n       rot-shell msg dnd on|off|toggle|status\n       rot-shell msg volume up|down|mute\n       rot-shell msg brightness up|down|set PERCENT\n       rot-shell msg media play-pause|next|previous\n       rot-shell msg notifications toggle|clear\n       rot-shell msg osk on|off|toggle";
 
 fn main() -> ExitCode {
     let args = rot_ui::standard::argv(std::env::args_os().skip(1)).text();
@@ -97,6 +97,15 @@ fn main() -> ExitCode {
         ] => send(json!({"v":1,"request":"media","action":action})),
         ["msg", "notifications", action @ ("toggle" | "clear")] => {
             send(json!({"v":1,"request":"notifications","action":action}))
+        }
+        ["msg", "osk", mode @ ("on" | "off" | "toggle")] => {
+            match rot_desktop::wm::action(&format!("osk {mode}")) {
+                Ok(_) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("rot-shell: {e}");
+                    ExitCode::FAILURE
+                }
+            }
         }
         ["msg", "dnd", "status"] | ["msg", "status"] => send(json!({"v":1,"request":"status"})),
         _ => {

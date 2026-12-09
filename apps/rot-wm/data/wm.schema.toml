@@ -575,6 +575,45 @@ label = "Screen reader"
 help = "Start Orca with the session. Needs the orca package."
 
 [[key]]
+path = "accessibility.sticky_keys"
+group = "accessibility"
+type = "bool"
+default = false
+label = "Sticky keys"
+help = "Press Shift, Ctrl, Alt or Super one key at a time: tap a modifier to hold it for the next key, tap it twice to lock it, tap it again to release it."
+
+[[key]]
+path = "accessibility.slow_keys_ms"
+group = "accessibility"
+type = "int"
+min = 0
+max = 2000
+unit = "ms"
+default = 0
+label = "Slow keys"
+help = "Ignore keys that are not held for this long, which filters accidental presses. 0 turns it off."
+
+[[key]]
+path = "accessibility.bounce_keys_ms"
+group = "accessibility"
+type = "int"
+min = 0
+max = 2000
+unit = "ms"
+default = 0
+label = "Bounce keys"
+help = "Ignore a key pressed again within this long after it was released, which filters tremor and double presses. 0 turns it off."
+
+[[key]]
+path = "accessibility.on_screen_keyboard"
+group = "accessibility"
+type = "choice"
+choices = [["off", "Off"], ["wvkbd", "wvkbd"], ["squeekboard", "Squeekboard"]]
+default = "off"
+label = "On-screen keyboard"
+help = "Start an on-screen keyboard with the session. Needs the wvkbd or squeekboard package. The osk action shows or hides it from a key binding."
+
+[[key]]
 path = "accessibility.magnifier_step"
 group = "accessibility"
 type = "float"
