@@ -99,7 +99,7 @@ fn real_main(a: Args) -> Result<()> {
 
 fn unattended(env: Env, path: &std::path::Path, yes: bool) -> Result<()> {
     let text =
-        std::fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
+        rot_sys::fsutil::read_capped(path, 1 << 20).with_context(|| format!("cannot read {}", path.display()))?;
     let cfg: InstallConfig = match toml::from_str(&text) {
         Ok(c) => c,
         Err(e) => diagnosed!("{}: {e}", path.display()),

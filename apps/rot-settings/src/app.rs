@@ -2380,7 +2380,7 @@ mod tests {
         assert!(!ui.get(rb).is_none());
         s.event(&mut ui, Event::SelectionChanged(id.id(), 1));
         let file = Target::Rot.user_path(&tmp.env());
-        let text = std::fs::read_to_string(&file).unwrap();
+        let text = rot_sys::fsutil::read_capped(&file, 1 << 20).unwrap();
         assert!(text.contains("mode = \"light\""), "{text}");
         // Same selection again writes nothing new.
         let before = std::fs::metadata(&file).unwrap().modified().unwrap();
@@ -2391,7 +2391,7 @@ mod tests {
         );
 
         s.event(&mut ui, Event::Clicked(rb.id()));
-        let text = std::fs::read_to_string(&file).unwrap();
+        let text = rot_sys::fsutil::read_capped(&file, 1 << 20).unwrap();
         assert!(!text.contains("mode"), "{text}");
         assert_eq!(ui.get(id).unwrap().value(), 2, "back to Auto");
     }
@@ -2436,7 +2436,7 @@ mod tests {
         );
         assert!(!file.exists(), "no timer applies it either");
         s.event(&mut ui, Event::Submitted(id.id()));
-        assert!(std::fs::read_to_string(&file).unwrap().contains("#123456"));
+        assert!(rot_sys::fsutil::read_capped(&file, 1 << 20).unwrap().contains("#123456"));
     }
 
     #[test]
@@ -2454,7 +2454,7 @@ mod tests {
         assert!(!file.exists());
         ui.set_focus(Some(s.stack.id()));
         s.event(&mut ui, Event::Cancel);
-        assert!(std::fs::read_to_string(&file).unwrap().contains("#abcdef"));
+        assert!(rot_sys::fsutil::read_capped(&file, 1 << 20).unwrap().contains("#abcdef"));
     }
 
     #[test]
@@ -2473,7 +2473,7 @@ mod tests {
         }
         assert!(!file.exists(), "nothing written while stepping");
         s.flush_pending(&mut ui);
-        let text = std::fs::read_to_string(&file).unwrap();
+        let text = rot_sys::fsutil::read_capped(&file, 1 << 20).unwrap();
         assert!(text.contains("gaps_inner = 12"), "{text}");
     }
 
@@ -2501,7 +2501,7 @@ mod tests {
         let seq = s.debounce.touch(&key, State::Number(7.0));
         s.handle(&mut ui, Msg::Debounce { key, seq });
         assert!(
-            std::fs::read_to_string(&file)
+            rot_sys::fsutil::read_capped(&file, 1 << 20)
                 .unwrap()
                 .contains("gaps_inner = 7")
         );
@@ -3106,7 +3106,7 @@ mod tests {
         assert!(status(&ui, &s).contains("Apply or discard"));
         s.run_op(&mut ui, Op::OutReset);
         s.run_op(&mut ui, Op::OutSave);
-        let text = std::fs::read_to_string(Target::Wm.user_path(&tmp.env())).unwrap();
+        let text = rot_sys::fsutil::read_capped(&Target::Wm.user_path(&tmp.env()), 1 << 20).unwrap();
         assert!(text.contains("name = \"DP-1\""), "{text}");
         assert!(text.contains("mode = \"3840x2160@60\""), "{text}");
     }

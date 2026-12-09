@@ -365,10 +365,10 @@ mod tests {
         let tmp = Tmp::new();
         let env = tmp.env();
         write(&env, Target::Rot, "appearance.mode", &"dark".into()).unwrap();
-        let before = std::fs::read_to_string(Target::Rot.user_path(&env)).unwrap();
+        let before = rot_sys::fsutil::read_capped(&Target::Rot.user_path(&env), 1 << 20).unwrap();
         let e = write(&env, Target::Rot, "appearance.density", &"huge".into()).unwrap_err();
         assert!(e.contains("density") || e.contains("huge"), "{e}");
-        let after = std::fs::read_to_string(Target::Rot.user_path(&env)).unwrap();
+        let after = rot_sys::fsutil::read_capped(&Target::Rot.user_path(&env), 1 << 20).unwrap();
         assert_eq!(before, after);
     }
 
@@ -378,7 +378,7 @@ mod tests {
         let env = tmp.env();
         let f = Target::Wm.user_path(&env);
         std::fs::create_dir_all(f.parent().unwrap()).unwrap();
-        std::fs::write(&f, "schema = 1\n[bindings]\n\"Super+d\" = \"none\"\n").unwrap();
+        rot_sys::fsutil::atomic_write(&f, "schema = 1\n[bindings]\n\"Super+d\" = \"none\"\n".as_bytes(), 0o644).unwrap();
         assert_eq!(
             write(&env, Target::Wm, "general.gaps_inner", &Value::Integer(8)),
             Ok(true)
@@ -407,7 +407,7 @@ mod tests {
             write(&env, Target::Wm, "general.gaps_inner", &Value::Integer(8)),
             Ok(true)
         );
-        let before = std::fs::read_to_string(&f).unwrap();
+        let before = rot_sys::fsutil::read_capped(&f, 1 << 20).unwrap();
         let e = write(
             &env,
             Target::Wm,
@@ -424,7 +424,7 @@ mod tests {
             &Value::String("no-such-layout".into()),
         );
         assert!(e.is_err(), "{e:?}");
-        assert_eq!(std::fs::read_to_string(&f).unwrap(), before);
+        assert_eq!(rot_sys::fsutil::read_capped(&f, 1 << 20).unwrap(), before);
     }
 
     #[test]
@@ -433,7 +433,7 @@ mod tests {
         let env = tmp.env();
         let f = Target::Wm.user_path(&env);
         std::fs::create_dir_all(f.parent().unwrap()).unwrap();
-        std::fs::write(&f, "this is not toml").unwrap();
+        rot_sys::fsutil::atomic_write(&f, "this is not toml".as_bytes(), 0o644).unwrap();
         let e = Layers::load(&env, Target::Wm).unwrap_err();
         assert!(e.contains("wm.toml"), "{e}");
     }

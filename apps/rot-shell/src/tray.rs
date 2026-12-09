@@ -725,9 +725,7 @@ pub fn menu_clicked(conn: &Connection, svc_path: (&str, &str), item: i32) {
             .await
             .map_err(|e| e.to_string())?;
         let data = zbus::zvariant::Value::from(0i32);
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs() as u32);
+        let now = rot_core::fmt::now().max(0) as u32;
         p.call_method("Event", &(item, "clicked", data, now))
             .await
             .map(|_| ())

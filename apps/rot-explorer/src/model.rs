@@ -470,7 +470,7 @@ pub mod testutil {
         pub fn file(&self, rel: &str, content: &str) -> PathBuf {
             let p = self.0.join(rel);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-            std::fs::write(&p, content).unwrap();
+            rot_sys::fsutil::atomic_write(&p, content.as_bytes(), 0o644).unwrap();
             p
         }
         pub fn dir(&self, rel: &str) -> PathBuf {

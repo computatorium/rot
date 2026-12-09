@@ -15,7 +15,7 @@ use rot_core::cli::emit;
 use rot_core::usage;
 
 fn os_release() -> (String, String) {
-    let text = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
+    let text = rot_sys::fsutil::read_capped(std::path::Path::new("/etc/os-release"), 1 << 20).unwrap_or_default();
     let get = |k: &str| {
         text.lines()
             .find_map(|l| l.strip_prefix(&format!("{k}=")))
@@ -53,7 +53,7 @@ pub fn status(json: bool, updates: bool) -> Result<()> {
     let mut s = Status {
         os,
         os_id,
-        kernel: std::fs::read_to_string("/proc/sys/kernel/osrelease")
+        kernel: rot_sys::fsutil::read_capped(std::path::Path::new("/proc/sys/kernel/osrelease"), 1 << 20)
             .unwrap_or_default()
             .trim()
             .to_string(),

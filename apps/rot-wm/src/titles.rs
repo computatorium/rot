@@ -82,7 +82,7 @@ pub struct Titles {
 }
 
 fn rgba(c: Color) -> [u8; 4] {
-    c.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)
+    c.map(|v| rot_base::round_step(f64::from(v.clamp(0.0, 1.0)) * 255.0, 1.0) as u8)
 }
 
 impl Titles {
@@ -117,12 +117,12 @@ impl Titles {
         let mut px_data = vec![0u8; (w * h * 4) as usize];
         {
             let mut canvas = Canvas::new(&mut px_data, w as u32, h as u32, PixelOrder::Rgba);
-            let y = ((h as f32 - layout.height() * s) / 2.0).round();
+            let y = rot_base::round_step(f64::from((h as f32 - layout.height() * s) / 2.0), 1.0) as f32;
             let [r, g, b, a] = key.color;
             ts.draw(
                 &layout,
                 &mut canvas,
-                ((inset * s).round(), y),
+                (rot_base::round_step(f64::from(inset * s), 1.0) as f32, y),
                 Rgba { r, g, b, a },
             );
         }

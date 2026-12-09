@@ -29,7 +29,7 @@ impl History {
     }
 
     pub fn load(p: &Path) -> History {
-        std::fs::read_to_string(p)
+        rot_sys::fsutil::read_capped(p, 1 << 20)
             .map(|t| History::parse(&t))
             .unwrap_or_default()
     }

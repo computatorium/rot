@@ -94,7 +94,7 @@ impl Control {
                     return Err(format!("{n} is outside {min}..{max}"));
                 }
                 Ok(if *integer {
-                    Value::Integer(n.round() as i64)
+                    Value::Integer(rot_base::round_step(*n, 1.0) as i64)
                 } else {
                     Value::Float(*n)
                 })

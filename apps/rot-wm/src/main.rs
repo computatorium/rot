@@ -123,10 +123,6 @@ fn check_config(user: Option<PathBuf>) -> Result<()> {
     }
 }
 
-#[allow(
-    unsafe_code,
-    reason = "calloop requires an unsafe borrow of the Wayland display source"
-)]
 fn run(nested: bool, user_config: Option<PathBuf>) -> Result<()> {
     let paths = Paths::standard(user_config);
     let config = paths.load().unwrap_or_else(|errs| {
@@ -174,7 +170,9 @@ fn run(nested: bool, user_config: Option<PathBuf>) -> Result<()> {
             Generic::new(display, Interest::READ, Mode::Level),
             |_, display, rot| {
                 // SAFETY: the display is never dropped while the source exists.
-                if let Err(e) = unsafe { display.get_mut().dispatch_clients(rot) } {
+                #[expect(unsafe_code, reason = "calloop requires an unsafe borrow of the Wayland display source")]
+                let dispatched = unsafe { display.get_mut().dispatch_clients(rot) };
+                if let Err(e) = dispatched {
                     warn!(error = %e, "dispatching clients");
                 }
                 Ok(PostAction::Continue)

@@ -264,7 +264,7 @@ pub fn read_sessions(dirs: &[PathBuf]) -> Vec<Session> {
         files.sort();
         let mut found: Vec<Session> = files
             .iter()
-            .filter_map(|p| std::fs::read_to_string(p).ok())
+            .filter_map(|p| rot_sys::fsutil::read_capped(p, 1 << 20).ok())
             .filter_map(|t| parse_session(&t, x11))
             .collect();
         found.sort_by_key(|a| a.name.to_lowercase());
@@ -394,9 +394,7 @@ pub struct Fail {
 fn stage(text: &str) -> Result<(PathBuf, PathBuf), String> {
     use std::sync::atomic::{AtomicU32, Ordering};
     static N: AtomicU32 = AtomicU32::new(0);
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.subsec_nanos());
+    let nanos = rot_core::fmt::now();
     let dir = std::env::temp_dir().join(format!(
         "rot-settings-greetd-{}-{nanos}-{}",
         std::process::id(),
@@ -610,7 +608,7 @@ mod tests {
             (&env.session_dirs[1], "i3.desktop", x),
         ] {
             std::fs::create_dir_all(d).unwrap();
-            std::fs::write(d.join(f), t).unwrap();
+            rot_sys::fsutil::atomic_write(&d.join(f), t.as_bytes(), 0o644).unwrap();
         }
         let all = read_sessions(&env.session_dirs);
         let names: Vec<_> = all.iter().map(|s| (s.name.as_str(), s.x11)).collect();
@@ -624,7 +622,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let tmp = crate::store::testenv::Tmp::new();
         let dest = tmp.0.join("config.toml");
-        std::fs::write(&dest, INSTALLED).unwrap();
+        rot_sys::fsutil::atomic_write(&dest, INSTALLED.as_bytes(), 0o644).unwrap();
         let seen = RefCell::new(None);
         let install = |file: &Path, to: &Path| -> Result<(), Fail> {
             let dir_mode = file
@@ -638,7 +636,7 @@ mod tests {
             *seen.borrow_mut() = Some((
                 dir_mode & 0o777,
                 file_mode & 0o777,
-                std::fs::read_to_string(file).unwrap(),
+                rot_sys::fsutil::read_capped(&file, 1 << 20).unwrap(),
                 to.to_path_buf(),
                 file.to_path_buf(),
             ));
@@ -651,7 +649,7 @@ mod tests {
         assert!(!parse_state(&text, vec![]).unwrap().greeter.remember);
         assert!(!file.exists(), "the candidate is removed after installing");
         // The real file is only changed by the installer.
-        assert_eq!(std::fs::read_to_string(&dest).unwrap(), INSTALLED);
+        assert_eq!(rot_sys::fsutil::read_capped(&dest, 1 << 20).unwrap(), INSTALLED);
 
         // No change, no install.
         seen.replace(None);

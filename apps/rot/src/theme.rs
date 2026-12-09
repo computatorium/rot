@@ -73,7 +73,7 @@ pub fn render_all(
             else {
                 continue;
             };
-            let text = std::fs::read_to_string(&p)?;
+            let text = rot_sys::fsutil::read_capped(&p, 1 << 20)?;
             let rendered = render(&text, tokens, extra)
                 .with_context(|| format!("rendering {}", p.display()))?;
             let dst = out.join(app.file_name()).join(name);

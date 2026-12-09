@@ -303,7 +303,7 @@ pub fn alarm_from(r: &DialogResult, base: &Alarm, now: &Zoned) -> Result<Alarm, 
         .collect();
     let minutes = |key: &str, default: u32| {
         r.number(key)
-            .map_or(default, |n| n.round().clamp(1.0, 60.0) as u32)
+            .map_or(default, |n| rot_base::round_step(n, 1.0).clamp(1.0, 60.0) as u32)
     };
     let mut a = Alarm {
         id: base.id.clone(),

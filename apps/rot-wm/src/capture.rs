@@ -15,9 +15,6 @@
 //! the session is locked output captures show the lock screen and window
 //! captures wait. Sandboxed clients cannot bind any capture global.
 
-// DRM/EGL, shm and libwayland handles, and fork/exec hooks have no safe API.
-#![allow(unsafe_code)]
-
 use std::os::fd::OwnedFd;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -379,6 +376,7 @@ fn read_back(
             }
             // SAFETY: bounds checked against the pool length above; the
             // pool mapping is valid for the duration of the closure.
+            #[expect(unsafe_code, reason = "copy into the client's shm pool, a raw mapping")]
             unsafe {
                 std::ptr::copy_nonoverlapping(pixels.as_ptr().add(src), ptr.add(dst), w * 4);
             }

@@ -133,7 +133,7 @@ pub fn check_scale(s: f64) -> Result<f64, String> {
 
 pub fn check_position(v: f64) -> Result<i32, String> {
     if v.is_finite() && v.abs() <= POS_LIMIT {
-        Ok(v.round() as i32)
+        Ok(rot_base::round_step(v, 1.0) as i32)
     } else {
         Err(format!("position must be within \u{b1}{POS_LIMIT}"))
     }
@@ -766,10 +766,7 @@ mod tests {
         let env = tmp.env();
         let file = Target::Wm.user_path(&env);
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        std::fs::write(
-            &file,
-            "schema = 1\n[[output]]\nname = \"DP-1\"\nvrr = \"on\"\nscale = 2.0\n\n[[output]]\nname = \"OLD-1\"\nscale = 1.5\n",
-        )
+        rot_sys::fsutil::atomic_write(&file, "schema = 1\n[[output]]\nname = \"DP-1\"\nvrr = \"on\"\nscale = 2.0\n\n[[output]]\nname = \"OLD-1\"\nscale = 1.5\n".as_bytes(), 0o644)
         .unwrap();
         let mut s = state();
         s.edit(&Op::OutScalePreset {
@@ -790,7 +787,7 @@ mod tests {
         // The draft became the running state.
         let running = s.draft.clone();
         assert!(save(&env, &running).unwrap());
-        let text = std::fs::read_to_string(&file).unwrap();
+        let text = rot_sys::fsutil::read_capped(&file, 1 << 20).unwrap();
         let doc: Table = toml::from_str(&text).unwrap();
         let outs = doc["output"].as_array().unwrap();
         assert_eq!(outs.len(), 3, "{text}");

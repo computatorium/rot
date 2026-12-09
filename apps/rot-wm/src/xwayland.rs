@@ -17,9 +17,6 @@
 //! new one; three failed starts in a row stop that (clients are refused,
 //! not left hanging).
 
-// DRM/EGL, shm and libwayland handles, and fork/exec hooks have no safe API.
-#![allow(unsafe_code)]
-
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::process::Stdio;
 
@@ -149,7 +146,7 @@ fn grab_lock(d: u32) -> bool {
                 return false;
             }
             Err(_) => {
-                let pid = std::fs::read_to_string(&path)
+                let pid = rot_sys::fsutil::read_capped(std::path::Path::new(&path), 1 << 20)
                     .ok()
                     .and_then(|s| s.trim().parse::<i32>().ok());
                 // A lock whose owner is gone is stale.
@@ -236,6 +233,7 @@ fn listen_for_clients(rot: &mut Rot) {
             if rot.c.xwayland_failed >= MAX_FAILED_STARTS || !rot.c.config.raw.xwayland.enable {
                 // Given up or disabled: refuse instead of leaving the client waiting.
                 // SAFETY: not used to close or replace the descriptor.
+                #[expect(unsafe_code, reason = "calloop hands out its source mutably only through unsafe get_mut")]
                 let fd = unsafe { fd.get_mut() };
                 while smithay::reexports::rustix::net::accept(&*fd).is_ok() {}
                 return Ok(PostAction::Continue);

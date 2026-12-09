@@ -194,17 +194,14 @@ mod tests {
     fn the_record_loads_like_rot_status_reads_it() {
         let f =
             std::env::temp_dir().join(format!("rot-settings-updates-{}.json", std::process::id()));
-        std::fs::write(
-            &f,
-            r#"{"checked":1765000000,"updates":[{"name":"linux","from":"6.17.1-1","to":"6.17.2-1"},{"name":"foot","from":"1.0-1","to":"1.1-1"}]}"#,
-        )
+        rot_sys::fsutil::atomic_write(&f, r#"{"checked":1765000000,"updates":[{"name":"linux","from":"6.17.1-1","to":"6.17.2-1"},{"name":"foot","from":"1.0-1","to":"1.1-1"}]}"#.as_bytes(), 0o644)
         .unwrap();
         let p = load_pending(&f).unwrap();
         assert_eq!(p.checked, 1_765_000_000);
         assert_eq!(p.updates.len(), 2);
         assert_eq!(p.updates[0].name, "linux");
         assert_eq!(p.updates[1].to, "1.1-1");
-        std::fs::write(&f, "{").unwrap();
+        rot_sys::fsutil::atomic_write(&f, "{".as_bytes(), 0o644).unwrap();
         assert!(load_pending(&f).is_err());
         let _ = std::fs::remove_file(&f);
     }

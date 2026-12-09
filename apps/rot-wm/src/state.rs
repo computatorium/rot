@@ -1103,8 +1103,8 @@ impl Rot {
             shown.insert(f.id);
             let s = output.current_scale().fractional_scale();
             let size = Size::<i32, Logical>::from((
-                (f64::from(f.content.w) / s).round().max(1.0) as i32,
-                (f64::from(f.content.h) / s).round().max(1.0) as i32,
+                rot_base::px(f64::from(f.content.w) / s, 1.0).max(1),
+                rot_base::px(f64::from(f.content.h) / s, 1.0).max(1),
             ));
             let og = c
                 .space

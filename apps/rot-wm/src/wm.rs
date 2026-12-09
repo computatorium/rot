@@ -73,7 +73,7 @@ pub fn border_px(logical: f64, scale: f64) -> i32 {
     if logical <= 0.0 {
         0
     } else {
-        ((logical * scale).round() as i32).max(1)
+        rot_base::px(logical, scale).max(1)
     }
 }
 

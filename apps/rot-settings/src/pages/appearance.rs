@@ -265,10 +265,7 @@ mod tests {
         let env = tmp.env();
         let f = Target::Rot.user_path(&env);
         std::fs::create_dir_all(f.parent().unwrap()).unwrap();
-        std::fs::write(
-            &f,
-            "schema = 1\n[appearance]\nmode = \"light\"\ndensity = \"compact\"\nsize = 16\nmotion = false\nfont = \"Cantarell\"\n",
-        )
+        rot_sys::fsutil::atomic_write(&f, "schema = 1\n[appearance]\nmode = \"light\"\ndensity = \"compact\"\nsize = 16\nmotion = false\nfont = \"Cantarell\"\n".as_bytes(), 0o644)
         .unwrap();
         let data = Data {
             palettes: vec![Choice::new("rot", "Rot")],
