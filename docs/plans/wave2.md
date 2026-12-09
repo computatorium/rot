@@ -465,6 +465,8 @@ it; do not fix it here.
 
 **Rules:** R.
 
+**A7 addendum:** `rot_desktop::abus::PrivateBus` exists only for tests, yet it is public and always compiled. Put it behind a `test-support` feature that the dependent crates enable in `[dev-dependencies]`, so test scaffolding stays out of the shipped API. Check every crate for other test-only public items and treat them the same way.
+
 ### A8: desktop actions, transparent layer surfaces, the core in ARCHITECTURE (phase 4, lane B)
 
 **Files:**
