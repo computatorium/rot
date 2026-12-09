@@ -234,8 +234,6 @@ pub struct MenuSpec {
     pub menus: Vec<(String, Vec<MenuItem>)>,
 
     pub help: Vec<MenuItem>,
-
-    pub no_preferences: bool,
 }
 
 pub fn standard_menu_bar(spec: MenuSpec) -> MenuBar {
@@ -253,11 +251,7 @@ pub fn standard_menu_bar(spec: MenuSpec) -> MenuBar {
             MenuItem::new("&Quit", "quit"),
         ],
     );
-    let prefs = if spec.no_preferences {
-        Vec::new()
-    } else {
-        vec![MenuItem::new("&Preferences", "preferences")]
-    };
+    let prefs = vec![MenuItem::new("&Preferences", "preferences")];
     let edit = with_sep(spec.edit, prefs);
     let help = with_sep(
         vec![MenuItem::new("&Help", "help")],

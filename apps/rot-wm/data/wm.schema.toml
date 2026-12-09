@@ -1,0 +1,422 @@
+component = "wm"
+schema = 2
+title = "Window manager"
+
+[[group]]
+id = "layout"
+title = "Layout"
+
+[[group]]
+id = "idle"
+title = "Idle and lock"
+
+[[group]]
+id = "keyboard"
+title = "Keyboard"
+
+[[group]]
+id = "pointer"
+title = "Pointer"
+
+[[group]]
+id = "outputs"
+title = "Outputs"
+
+[[group]]
+id = "rules"
+title = "Window rules"
+
+[[group]]
+id = "bindings"
+title = "Key bindings"
+
+[[group]]
+id = "startup"
+title = "Startup"
+
+[[key]]
+path = "general.gaps_inner"
+group = "layout"
+type = "float"
+min = 0.0
+max = 256.0
+unit = "px"
+default = 4.0
+label = "Gap between windows"
+help = "Space between tiled windows."
+
+[[key]]
+path = "general.gaps_outer"
+group = "layout"
+type = "float"
+min = 0.0
+max = 256.0
+unit = "px"
+default = 4.0
+label = "Gap at the screen edge"
+help = "Space between tiled windows and the edge of the screen."
+
+[[key]]
+path = "general.smart_gaps"
+group = "layout"
+type = "bool"
+default = true
+label = "Smart gaps"
+help = "Drop the gaps when only one window is tiled."
+
+[[key]]
+path = "general.border_width"
+group = "layout"
+type = "float"
+min = 0.0
+max = 64.0
+unit = "px"
+default = 2.0
+label = "Border width"
+help = "Width of the window border."
+
+[[key]]
+path = "general.tags"
+group = "layout"
+type = "list"
+item = { type = "string" }
+default = ["1", "2", "3", "4", "5", "6", "7", "8", "9"]
+label = "Workspace names"
+help = "One entry per workspace, 1 to 32 of them."
+
+[[key]]
+path = "general.layout"
+group = "layout"
+type = "choice"
+choices = [["tile", "Master left"], ["tile_right", "Master right"], ["tile_top", "Master top"], ["tile_bottom", "Master bottom"], ["centered_master", "Centered master"], ["grid", "Grid"], ["columns", "Columns"], ["rows", "Rows"], ["monocle", "Monocle"], ["dwindle", "Dwindle"], ["spiral", "Spiral"], ["deck", "Deck"], ["tree", "Tree"]]
+default = "tile"
+label = "Default layout"
+help = "The arrangement new workspaces start with."
+
+[[key]]
+path = "general.tag_layouts"
+group = "layout"
+type = "map"
+key_type = "string"
+value = { type = "choice", choices = [["tile", "Master left"], ["tile_right", "Master right"], ["tile_top", "Master top"], ["tile_bottom", "Master bottom"], ["centered_master", "Centered master"], ["grid", "Grid"], ["columns", "Columns"], ["rows", "Rows"], ["monocle", "Monocle"], ["dwindle", "Dwindle"], ["spiral", "Spiral"], ["deck", "Deck"], ["tree", "Tree"]] }
+default = {}
+label = "Layout per workspace"
+help = "Override the default layout for a workspace, by number."
+
+[[key]]
+path = "general.master_ratio"
+group = "layout"
+type = "float"
+min = 0.05
+max = 0.95
+default = 0.55
+label = "Master area share"
+help = "The fraction of the screen the master area takes."
+
+[[key]]
+path = "general.master_count"
+group = "layout"
+type = "int"
+min = 0
+max = 32
+default = 1
+label = "Windows in the master area"
+help = "How many windows the master area holds."
+
+[[key]]
+path = "general.cycle_layouts"
+group = "layout"
+type = "list"
+item = { type = "choice", choices = [["tile", "Master left"], ["tile_right", "Master right"], ["tile_top", "Master top"], ["tile_bottom", "Master bottom"], ["centered_master", "Centered master"], ["grid", "Grid"], ["columns", "Columns"], ["rows", "Rows"], ["monocle", "Monocle"], ["dwindle", "Dwindle"], ["spiral", "Spiral"], ["deck", "Deck"], ["tree", "Tree"]] }
+default = ["tile", "monocle", "grid", "dwindle"]
+label = "Layouts to cycle through"
+help = "The layouts the cycle_layout binding steps through."
+
+[[key]]
+path = "general.allow_tearing"
+group = "layout"
+type = "bool"
+default = false
+label = "Allow tearing"
+help = "Let fullscreen games present without waiting for the display."
+
+[[key]]
+path = "general.render_delay_ms"
+group = "layout"
+type = "int"
+min = 0
+max = 50
+unit = "ms"
+default = 0
+label = "Render delay"
+help = "Delay drawing after each refresh to cut input lag."
+
+[[key]]
+path = "idle.lock_after"
+group = "idle"
+type = "int"
+min = 0
+unit = "s"
+default = 600
+label = "Lock after"
+help = "Seconds of inactivity before the screen locks. 0 never locks; otherwise at least 10."
+
+[[key]]
+path = "idle.dpms_after"
+group = "idle"
+type = "int"
+min = 0
+unit = "s"
+default = 900
+label = "Turn the screen off after"
+help = "Seconds of inactivity before the display sleeps. 0 never; otherwise at least 10 and not below the lock time."
+
+[[key]]
+path = "idle.lock_command"
+group = "idle"
+type = "string"
+default = "swaylock -f -C ~/.local/state/rot/theme/swaylock/swaylock.conf"
+label = "Lock command"
+help = "The command that locks the screen."
+
+[[key]]
+path = "idle.lock_before_sleep"
+group = "idle"
+type = "bool"
+default = true
+label = "Lock before sleep"
+help = "Lock the screen when the machine suspends."
+
+[[key]]
+path = "input.keyboard.rules"
+group = "keyboard"
+type = "string"
+default = ""
+label = "XKB rules"
+help = "Leave empty for the system default."
+
+[[key]]
+path = "input.keyboard.model"
+group = "keyboard"
+type = "string"
+default = ""
+label = "XKB model"
+help = "Leave empty for the system default."
+
+[[key]]
+path = "input.keyboard.layout"
+group = "keyboard"
+type = "string"
+default = "us"
+label = "Layout"
+help = "XKB layout names, comma separated, for example us,de."
+
+[[key]]
+path = "input.keyboard.variant"
+group = "keyboard"
+type = "string"
+default = ""
+label = "Variant"
+help = "XKB variants, comma separated, matching the layouts."
+
+[[key]]
+path = "input.keyboard.options"
+group = "keyboard"
+type = "string"
+default = ""
+label = "Options"
+help = "XKB options, comma separated, for example caps:escape."
+
+[[key]]
+path = "input.keyboard.repeat_rate"
+group = "keyboard"
+type = "int"
+min = 0
+max = 1000
+unit = "per second"
+default = 25
+label = "Repeat rate"
+help = "Key repeats per second. 0 turns repeat off."
+
+[[key]]
+path = "input.keyboard.repeat_delay"
+group = "keyboard"
+type = "int"
+min = 1
+max = 10000
+unit = "ms"
+default = 600
+label = "Repeat delay"
+help = "How long a key is held before it repeats."
+
+[[key]]
+path = "input.keyboard_device"
+group = "keyboard"
+type = "records"
+default = []
+label = "Per-keyboard layouts"
+help = "Give one keyboard its own layout. The name matches the device name; * matches anything."
+fields = [
+  { path = "name", type = "string", label = "Device name" },
+  { path = "model", type = "string", default = "", label = "Model" },
+  { path = "layout", type = "string", label = "Layout" },
+  { path = "variant", type = "string", default = "", label = "Variant" },
+  { path = "options", type = "string", default = "", label = "Options" },
+]
+
+[[key]]
+path = "input.pointer.accel_speed"
+group = "pointer"
+type = "float"
+min = -1.0
+max = 1.0
+default = 0.0
+label = "Pointer speed"
+help = "From -1 (slowest) to 1 (fastest)."
+
+[[key]]
+path = "input.pointer.accel_profile"
+group = "pointer"
+type = "choice"
+choices = [["adaptive", "Adaptive"], ["flat", "Flat"]]
+default = "adaptive"
+label = "Acceleration"
+help = "Adaptive speeds up with movement; flat does not."
+
+[[key]]
+path = "input.pointer.natural_scroll"
+group = "pointer"
+type = "bool"
+default = false
+label = "Natural scrolling"
+help = "Content follows the finger."
+
+[[key]]
+path = "input.pointer.tap"
+group = "pointer"
+type = "bool"
+default = true
+label = "Tap to click"
+help = "Tapping a touchpad clicks."
+
+[[key]]
+path = "input.pointer.left_handed"
+group = "pointer"
+type = "bool"
+default = false
+label = "Left-handed"
+help = "Swap the primary and secondary buttons."
+
+[[key]]
+path = "input.cursor.theme"
+group = "pointer"
+type = "string"
+default = "Adwaita"
+label = "Cursor theme"
+help = "The name of an installed cursor theme."
+
+[[key]]
+path = "input.cursor.size"
+group = "pointer"
+type = "int"
+min = 8
+max = 256
+unit = "px"
+default = 24
+label = "Cursor size"
+help = "Cursor size in pixels."
+
+[[key]]
+path = "input.gestures.tag_swipe_fingers"
+group = "pointer"
+type = "int"
+min = 0
+max = 5
+default = 3
+label = "Workspace swipe fingers"
+help = "Fingers for the touchpad swipe between workspaces: 3 to 5, or 0 for off."
+
+[[key]]
+path = "input.gestures.tag_swipe_super"
+group = "pointer"
+type = "bool"
+default = true
+label = "Swipe needs Super"
+help = "Require Super to be held for the swipe."
+
+[[key]]
+path = "output"
+group = "outputs"
+type = "records"
+default = []
+label = "Outputs"
+help = "Settings for one display, by connector name such as DP-1."
+fields = [
+  { path = "name", type = "string", label = "Connector" },
+  { path = "enable", type = "choice", choices = [["inherit", "Automatic"], ["yes", "On"], ["no", "Off"]], default = "inherit", label = "Enabled" },
+  { path = "mode", type = "string", default = "", label = "Mode (WIDTHxHEIGHT, WIDTHxHEIGHT@HZ or preferred)" },
+  { path = "scale", type = "float", min = 0.0, max = 8.0, default = 0.0, label = "Scale (0 is automatic)" },
+  { path = "position", type = "string", default = "", label = "Position (X,Y)" },
+  { path = "transform", type = "choice", choices = [["normal", "Normal"], ["90", "90 degrees"], ["180", "180 degrees"], ["270", "270 degrees"], ["flipped", "Flipped"], ["flipped-90", "Flipped, 90 degrees"], ["flipped-180", "Flipped, 180 degrees"], ["flipped-270", "Flipped, 270 degrees"]], default = "normal", label = "Rotation" },
+  { path = "vrr", type = "choice", choices = [["off", "Off"], ["on", "On"], ["fullscreen", "Fullscreen only"]], default = "off", label = "Variable refresh rate" },
+]
+
+[[key]]
+path = "rule"
+group = "rules"
+type = "records"
+default = []
+label = "Window rules"
+help = "Match windows and decide how they open. Later rules win."
+fields = [
+  { path = "app_id", type = "string", default = "", label = "Application id (a*, *a or *a*)" },
+  { path = "title", type = "string", default = "", label = "Title" },
+  { path = "kind", type = "choice", choices = [["any", "Any"], ["normal", "Normal"], ["dialog", "Dialog"], ["utility", "Utility"], ["popup", "Popup"]], default = "any", label = "Window kind" },
+  { path = "transient", type = "choice", choices = [["any", "Either"], ["yes", "Transient"], ["no", "Not transient"]], default = "any", label = "Transient" },
+  { path = "floating", type = "choice", choices = [["inherit", "Unchanged"], ["yes", "Floating"], ["no", "Tiled"]], default = "inherit", label = "Floating" },
+  { path = "tags", type = "int", min = 0, default = 0, label = "Workspace bits (0 unchanged)" },
+  { path = "output", type = "string", default = "", label = "Output" },
+  { path = "width", type = "float", min = 0.0, default = 0.0, label = "Width (0 unchanged)" },
+  { path = "height", type = "float", min = 0.0, default = 0.0, label = "Height (0 unchanged)" },
+  { path = "position", type = "choice", choices = [["inherit", "Unchanged"], ["center", "Centre"], ["under_pointer", "Under the pointer"], ["cascade", "Cascade"], ["smart", "Smart"]], default = "inherit", label = "Placement" },
+  { path = "fullscreen", type = "choice", choices = [["inherit", "Unchanged"], ["yes", "Fullscreen"], ["no", "Not fullscreen"]], default = "inherit", label = "Fullscreen" },
+  { path = "no_focus", type = "choice", choices = [["inherit", "Unchanged"], ["yes", "Never focus"], ["no", "Focus"]], default = "inherit", label = "Focus on open" },
+  { path = "scratchpad", type = "string", default = "", label = "Scratchpad name" },
+]
+
+[[key]]
+path = "bindings"
+group = "bindings"
+type = "map"
+key_type = "string"
+value = { type = "string" }
+label = "Key bindings"
+help = "A key combination such as Super+Shift+q mapped to an action such as close. Use none to unbind a default."
+default = { "Super+Return" = "spawn foot", "Super+d" = "spawn rot-launch", "Super+Shift+q" = "close", "Super+j" = "focus next", "Super+k" = "focus prev", "Super+h" = "master_ratio -0.05", "Super+l" = "master_ratio +0.05", "Super+i" = "inc_master 1", "Super+o" = "inc_master -1", "Super+Shift+Return" = "swap_master", "Super+space" = "cycle_layout", "Super+Shift+space" = "toggle_floating", "Super+b" = "split h", "Super+v" = "split v", "Super+w" = "container tabbed", "Super+s" = "container stacked", "Super+e" = "container split_h", "Super+f" = "toggle_fullscreen", "Super+minus" = "scratchpad_toggle default", "Super+Shift+minus" = "scratchpad_move default", "Super+Tab" = "view_previous", "Super+comma" = "focus_output prev", "Super+period" = "focus_output next", "Super+Shift+comma" = "move_to_output prev", "Super+Shift+period" = "move_to_output next", "Super+Shift+c" = "reload", "Super+Shift+e" = "exit", "Super+1" = "view 1", "Super+2" = "view 2", "Super+3" = "view 3", "Super+4" = "view 4", "Super+5" = "view 5", "Super+6" = "view 6", "Super+7" = "view 7", "Super+8" = "view 8", "Super+9" = "view 9", "Super+Shift+1" = "move_to_tag 1", "Super+Shift+2" = "move_to_tag 2", "Super+Shift+3" = "move_to_tag 3", "Super+Shift+4" = "move_to_tag 4", "Super+Shift+5" = "move_to_tag 5", "Super+Shift+6" = "move_to_tag 6", "Super+Shift+7" = "move_to_tag 7", "Super+Shift+8" = "move_to_tag 8", "Super+Shift+9" = "move_to_tag 9", "Super+Ctrl+l" = "spawn swaylock -f -C ~/.local/state/rot/theme/swaylock/swaylock.conf", "Super+Ctrl+1" = "toggle_view 1", "Super+Ctrl+2" = "toggle_view 2", "Super+Ctrl+3" = "toggle_view 3", "Super+Ctrl+4" = "toggle_view 4", "Super+Ctrl+5" = "toggle_view 5", "Super+Ctrl+6" = "toggle_view 6", "Super+Ctrl+7" = "toggle_view 7", "Super+Ctrl+8" = "toggle_view 8", "Super+Ctrl+9" = "toggle_view 9" }
+
+[[key]]
+path = "autostart.commands"
+group = "startup"
+type = "list"
+item = { type = "string" }
+default = ["rot-shell"]
+label = "Startup commands"
+help = "Commands run when the session starts."
+
+[[key]]
+path = "xwayland.enable"
+group = "startup"
+type = "bool"
+default = true
+label = "X11 application support"
+help = "Run XWayland so X11 programs work."
+
+[[key]]
+path = "xwayland.scale"
+group = "startup"
+type = "float"
+min = 1.0
+max = 4.0
+default = 1.0
+label = "X11 application scale"
+help = "Integer scale for X11 programs."

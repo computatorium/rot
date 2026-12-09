@@ -3,8 +3,6 @@ use std::path::{Path, PathBuf};
 use rot_core::config::{Diagnostic, Invalid};
 use toml::{Table, Value};
 
-pub const WM_DEFAULTS: &str = include_str!("../../rot-wm/data/wm.toml");
-
 #[derive(Clone, Debug)]
 pub struct Env {
     pub config_home: PathBuf,
@@ -116,7 +114,8 @@ impl Layers {
         let defaults = match target {
             Target::Rot => appearance_defaults(),
             Target::Wm => {
-                toml::from_str(WM_DEFAULTS).map_err(|e| format!("wm.toml defaults: {e}"))?
+                let text = rot_wm::defaults_text().map_err(|e| format!("{e:#}"))?;
+                toml::from_str(&text).map_err(|e| format!("wm.toml defaults: {e}"))?
             }
         };
         Ok(Layers {
