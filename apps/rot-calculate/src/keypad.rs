@@ -1,4 +1,4 @@
-use crate::config::Mode;
+use rot_calculate::config::Mode;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Act {

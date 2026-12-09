@@ -4430,11 +4430,13 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "rot-base",
+ "rot-calculate",
  "rot-core",
  "rot-desktop",
  "rot-sys",
  "rot-ui",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

@@ -1,16 +1,11 @@
 mod app;
-mod config;
-mod engine;
-mod finance;
 mod highlight;
 mod keypad;
-mod num;
-mod rates;
 mod store;
-mod syntax;
-mod units;
 
 use std::process::ExitCode;
+
+use rot_calculate::{config, engine, rates};
 
 use anyhow::{Result, anyhow};
 use rot_ui::WindowSpec;

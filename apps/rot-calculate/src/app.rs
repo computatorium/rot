@@ -6,11 +6,11 @@ use rot_ui::{
     TEXT_MIMES, TextArea, Tone, Track, Ui, Waker, WidgetId, standard_menu_bar,
 };
 
-use crate::config::{Calc, Config, Mode};
-use crate::engine::{Engine, Opts, Outcome};
+use rot_calculate::config::{Calc, Config, Mode};
+use rot_calculate::engine::{Engine, Opts, Outcome};
 use crate::highlight::Highlight;
 use crate::keypad::{self, Act};
-use crate::rates::{Fetched, Rates};
+use rot_calculate::rates::{Fetched, Rates};
 use crate::store;
 
 enum Cell {

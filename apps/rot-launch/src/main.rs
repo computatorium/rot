@@ -1,4 +1,5 @@
 mod config;
+mod extras;
 mod fuzzy;
 mod history;
 
@@ -14,6 +15,7 @@ use rot_ui::{
     List, ListRow, LookOverride, Space, TextInput, Ui, WindowSpec,
 };
 
+use crate::extras::{Act, Extra, Extras, Mode};
 use crate::fuzzy::Candidate;
 use rot_core::config::Loaded;
 use rot_ui::standard::{self, Component};
@@ -30,6 +32,12 @@ Find and start applications (desktop entries) by typing part of their name.
   --preferences [KEY]  Open the preferences, at KEY.
   --bench         Measure start-up without opening a window, then exit.
   -h, --help      Show this help.
+
+Type to filter. A line with digits and operators shows its answer first, and Enter
+copies it; =EXPR forces a calculation. Text that matches an open window lists it
+too; Enter switches to it, and \"w TEXT\" lists only windows. >COMMAND runs a shell
+command, >>COMMAND runs it in a terminal. A line that starts with / or ~ lists
+matching files and folders; Enter opens one.
 
 Keys: type to filter, Up/Down/Tab/Shift+Tab select, Right/Left show or hide an
 application's actions, Enter starts, Esc closes.
@@ -103,18 +111,21 @@ enum Outcome {
     None,
     Chosen(usize),
     Action(usize, usize),
+    Act(Act),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Row {
     Item(usize),
     Action(usize, usize),
+    Extra(usize),
 }
 
 impl Row {
-    fn item(self) -> usize {
+    fn item(self) -> Option<usize> {
         match self {
-            Row::Item(i) | Row::Action(i, _) => i,
+            Row::Item(i) | Row::Action(i, _) => Some(i),
+            Row::Extra(_) => None,
         }
     }
 }
@@ -126,8 +137,11 @@ struct Launcher {
     uses: Vec<u32>,
     items: Rc<Vec<Item>>,
     action_cands: Vec<(usize, usize, Candidate)>,
+    leads: bool,
     expanded: Option<usize>,
     shown: Vec<Row>,
+    extras: Extras,
+    extra_rows: Vec<Extra>,
     dmenu: bool,
     rows: usize,
     outcome: Rc<RefCell<Outcome>>,
@@ -143,7 +157,11 @@ impl Launcher {
             .get(self.input)
             .map(|t| t.value().to_string())
             .unwrap_or_default();
-        let entries = if q.trim().is_empty() {
+        let (extra_rows, apps) = self.modal(&q);
+        self.extra_rows = extra_rows;
+        let entries = if !apps {
+            Vec::new()
+        } else if q.trim().is_empty() {
             let mut v: Vec<usize> = (0..self.cands.len()).collect();
             if !self.dmenu {
                 v.sort_by_key(|i| std::cmp::Reverse(self.uses_of(*i)));
@@ -152,7 +170,10 @@ impl Launcher {
         } else {
             fuzzy::rank(&q, &self.cands, |i| self.uses_of(i))
         };
-        let mut shown = Vec::new();
+        let mut shown: Vec<Row> = (0..self.extra_rows.len())
+            .filter(|_| self.leads)
+            .map(Row::Extra)
+            .collect();
         for i in &entries {
             shown.push(Row::Item(*i));
             if self.expanded == Some(*i) {
@@ -160,7 +181,7 @@ impl Launcher {
                 shown.extend((0..n).map(|a| Row::Action(*i, a)));
             }
         }
-        if !q.trim().is_empty() && !self.dmenu {
+        if apps && !q.trim().is_empty() && !self.dmenu {
             let cands: Vec<Candidate> = self.action_cands.iter().map(|c| c.2.clone()).collect();
             for k in fuzzy::rank(&q, &cands, |_| 0) {
                 let Some((i, a, _)) = self.action_cands.get(k) else {
@@ -172,6 +193,9 @@ impl Launcher {
                 }
             }
         }
+        if !self.leads {
+            shown.extend((0..self.extra_rows.len()).map(Row::Extra));
+        }
         self.shown = shown;
         let rows = self
             .shown
@@ -179,6 +203,28 @@ impl Launcher {
             .filter_map(|r| self.list_row(*r))
             .collect();
         ui.update(self.list, |l| l.set_rows(rows));
+    }
+
+    fn modal(&mut self, q: &str) -> (Vec<Extra>, bool) {
+        if self.dmenu {
+            self.leads = false;
+            return (Vec::new(), true);
+        }
+        self.leads = true;
+        match extras::mode(q) {
+            Mode::Calc(expr) => (self.extras.calc(expr), false),
+            Mode::Command { rest, terminal } => (self.extras.command(rest, terminal), false),
+            Mode::Windows(rest) => (self.extras.all_windows(rest), false),
+            Mode::Path(path) => (extras::paths(path), false),
+            Mode::Apps(text) => {
+                let mut rows = self.extras.inline_calc(text);
+                if rows.is_empty() {
+                    self.leads = false;
+                    rows = self.extras.inline_windows(text);
+                }
+                (rows, true)
+            }
+        }
     }
 
     fn actions_of(&self, item: usize) -> usize {
@@ -189,7 +235,18 @@ impl Launcher {
     }
 
     fn list_row(&self, row: Row) -> Option<ListRow> {
-        let it = self.items.get(row.item())?;
+        if let Row::Extra(i) = row {
+            let x = self.extra_rows.get(i)?;
+            let mut r = ListRow::new(x.name.clone());
+            if let Some(d) = &x.detail {
+                r = r.detail(d.clone());
+            }
+            if let Some(icon) = x.icon.clone() {
+                r = r.icon(icon);
+            }
+            return Some(r);
+        }
+        let it = self.items.get(row.item()?)?;
         let entry = it.entry.as_ref();
         Some(match row {
             Row::Item(_) => {
@@ -202,6 +259,7 @@ impl Launcher {
                 }
                 r
             }
+            Row::Extra(_) => return None,
             Row::Action(_, a) => {
                 let e = entry?;
                 let act = e.actions.get(a)?;
@@ -225,12 +283,12 @@ impl Launcher {
         };
         let target = match (open, row) {
             (true, Row::Item(i)) if self.expanded != Some(i) && self.actions_of(i) > 0 => Some(i),
-            (false, r) if self.expanded == Some(r.item()) => None,
+            (false, r) if r.item().is_some() && self.expanded == r.item() => None,
             _ => return false,
         };
         self.expanded = target;
         self.filter(ui);
-        let keep = Row::Item(row.item());
+        let keep = Row::Item(row.item().unwrap_or_default());
         if let Some(pos) = self.shown.iter().position(|r| *r == keep) {
             ui.update(self.list, |l| l.set_value(Some(pos)));
         }
@@ -248,6 +306,10 @@ impl Launcher {
             *self.outcome.borrow_mut() = match *r {
                 Row::Item(i) => Outcome::Chosen(i),
                 Row::Action(i, a) => Outcome::Action(i, a),
+                Row::Extra(i) => match self.extra_rows.get(i) {
+                    Some(x) => Outcome::Act(x.act.clone()),
+                    None => Outcome::None,
+                },
             };
             ui.quit();
         } else if self.dmenu {
@@ -316,6 +378,7 @@ fn assemble(
     component: &Component,
     items: Vec<Item>,
     hist: &history::History,
+    windows: Vec<extras::Window>,
 ) -> Assembled {
     let dmenu = args.dmenu;
     let cfg = loaded.value;
@@ -406,6 +469,9 @@ fn assemble(
         action_cands,
         expanded: None,
         shown: Vec::new(),
+        extras: Extras::new(windows),
+        extra_rows: Vec::new(),
+        leads: false,
         dmenu,
         rows,
         outcome: Rc::clone(&outcome),
@@ -454,6 +520,7 @@ fn run(args: Args) -> Result<i32> {
                     })
                     .collect::<Vec<_>>(),
                 history::History::default(),
+                Vec::new(),
             );
         }
         let files = rot_desktop::find_files(&rot_desktop::app_dirs());
@@ -466,6 +533,7 @@ fn run(args: Args) -> Result<i32> {
             .as_deref()
             .map(history::History::load)
             .unwrap_or_default();
+        let windows = extras::windows_now();
         let items = entries
             .into_iter()
             .map(|e| Item {
@@ -474,7 +542,7 @@ fn run(args: Args) -> Result<i32> {
                 entry: Some(e),
             })
             .collect();
-        (items, hist)
+        (items, hist, windows)
     });
 
     rot_ui::set_icon_resolver(|name, px| rot_desktop::icons::lookup(name, px, 1));
@@ -485,11 +553,11 @@ fn run(args: Args) -> Result<i32> {
         let tokens = rot_ui::theme::load_tokens_or_builtin();
         let mut ui = Ui::new(&tokens);
         let t_ui = t0.elapsed();
-        let (items, hist) = scan
+        let (items, hist, windows) = scan
             .join()
             .map_err(|_| anyhow::anyhow!("reading desktop entries failed"))?;
         let t_scan = t0.elapsed();
-        let made = assemble(&mut ui, &args, loaded, &component, items, &hist);
+        let made = assemble(&mut ui, &args, loaded, &component, items, &hist, windows);
         return bench(&mut ui, &made.items, t_cfg, t_ui, t_scan, t0);
     }
     rot_ui::check_display()?;
@@ -497,9 +565,9 @@ fn run(args: Args) -> Result<i32> {
     let kept: Rc<RefCell<Option<Kept>>> = Rc::new(RefCell::new(None));
     let (slot, typed_in) = (Rc::clone(&kept), Rc::clone(&typed));
     rot_ui::run(read, |ui, loaded, component| {
-        let (items, hist) = scan.join().unwrap_or_default();
+        let (items, hist, windows) = scan.join().unwrap_or_default();
         let l = loaded.value.launcher.clone();
-        let made = assemble(ui, &args, loaded, &component, items, &hist);
+        let made = assemble(ui, &args, loaded, &component, items, &hist, windows);
         let spec = WindowSpec::layer(
             "Run application",
             LayerSpec {
@@ -546,9 +614,13 @@ fn run(args: Args) -> Result<i32> {
     let Some(kept) = kept.borrow_mut().take() else {
         return Ok(0);
     };
-    let (chosen, action) = match *kept.outcome.borrow() {
-        Outcome::Chosen(i) => (Some(i), None),
-        Outcome::Action(i, a) => (Some(i), Some(a)),
+    let (chosen, action) = match &*kept.outcome.borrow() {
+        Outcome::Chosen(i) => (Some(*i), None),
+        Outcome::Action(i, a) => (Some(*i), Some(*a)),
+        Outcome::Act(a) => {
+            extras::perform(a)?;
+            return Ok(0);
+        }
         Outcome::None => (None, None),
     };
     if dmenu {

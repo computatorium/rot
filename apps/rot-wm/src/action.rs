@@ -148,6 +148,7 @@ pub enum Action {
     ResizeBy(f64, f64),
     Opacity(f32),
     FocusRecent,
+    FocusWindow(u64),
     MoveWorkspaceToOutput(OutputTarget),
 
     ScratchpadToggle(String),
@@ -200,6 +201,7 @@ impl Action {
         "resize_by",
         "opacity",
         "focus_recent",
+        "focus_window",
         "move_workspace_to_output",
         "scratchpad_toggle",
         "scratchpad_move",
@@ -425,6 +427,10 @@ impl FromStr for Action {
             "restore" => no_args(Action::Restore),
             "show_desktop" => no_args(Action::ShowDesktop),
             "focus_recent" => no_args(Action::FocusRecent),
+            "focus_window" => one_arg(match arg.map(str::parse::<u64>) {
+                Some(Ok(id)) => Ok(Action::FocusWindow(id)),
+                _ => Err(format!("focus_window: expected a window id, got {rest:?}")),
+            }),
             "snap" => one_arg(match arg.and_then(Snap::parse) {
                 Some(r) => Ok(Action::Snap(r)),
                 None => Err(format!("snap: expected one of: {}", Snap::NAMES.join(", "))),
