@@ -4290,6 +4290,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "rot-color"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "rot-base",
+ "rot-core",
+ "rot-sys",
+ "rot-theme",
+ "rot-ui",
+ "serde",
+]
+
+[[package]]
 name = "rot-core"
 version = "0.1.0"
 dependencies = [

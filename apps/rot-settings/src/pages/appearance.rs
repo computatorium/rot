@@ -188,6 +188,16 @@ pub fn page(env: &Env, data: &Data) -> Page {
                     )
                     .describe("Terminals and code. Press Enter to apply.")
                     .keywords(["terminal", "code", "typeface", "fixed width"]),
+                    Item::new(
+                        "appearance.document_font",
+                        "Document font",
+                        setting(
+                            "appearance.document_font",
+                            Control::Text { parse: parse_font },
+                        ),
+                    )
+                    .describe("Reading and writing. Press Enter to apply.")
+                    .keywords(["serif", "reading", "typeface", "text"]),
                 ],
             ),
             Group::new(

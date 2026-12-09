@@ -155,6 +155,7 @@ pub struct Typography {
     pub ui_family: String,
     pub ui_size_px: f32,
     pub mono_family: String,
+    pub document_family: String,
     pub mono_size_px: f32,
     pub ligatures: bool,
 }
@@ -165,6 +166,7 @@ impl Default for Typography {
             ui_family: "Inter".into(),
             ui_size_px: 14.0,
             mono_family: "IBM Plex Mono".into(),
+            document_family: "Inter".into(),
             mono_size_px: 13.0,
             ligatures: false,
         }
@@ -254,6 +256,7 @@ pub struct Overrides {
 
     pub font: Option<String>,
     pub mono_font: Option<String>,
+    pub document_font: Option<String>,
 
     pub size: Option<f32>,
     pub density: Option<Density>,
@@ -341,6 +344,14 @@ impl Tokens {
                 return Err(ThemeError::Invalid("appearance.mono_font is empty".into()));
             }
             typography.mono_family = f.clone();
+        }
+        if let Some(f) = &overrides.document_font {
+            if f.trim().is_empty() {
+                return Err(ThemeError::Invalid(
+                    "appearance.document_font is empty".into(),
+                ));
+            }
+            typography.document_family = f.clone();
         }
         if let Some(size) = overrides.size {
             if !(6.0..=72.0).contains(&size) {

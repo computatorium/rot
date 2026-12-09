@@ -89,6 +89,7 @@ impl Tokens {
         };
         text("font", t.ui_family.clone());
         text("monoFont", t.mono_family.clone());
+        text("documentFont", t.document_family.clone());
         text("fontSize", pt(t.ui_size_px));
         text("monoFontSize", pt(t.mono_size_px));
         text("fontSizePx", px(t.ui_size_px));

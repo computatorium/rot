@@ -337,6 +337,29 @@ impl Rgba {
         }
     }
 
+    pub fn apca(&self, background: &Rgba) -> f64 {
+        let screen_y = |c: &Rgba| {
+            let (r, g, b) = c.linear();
+            let y = 0.212_672_9 * r + 0.715_152_2 * g + 0.072_175 * b;
+            if y < 0.022 {
+                y + (0.022 - y).powf(1.414)
+            } else {
+                y
+            }
+        };
+        let (text, bg) = (screen_y(self), screen_y(background));
+        if (bg - text).abs() < 0.000_5 {
+            return 0.0;
+        }
+        if bg > text {
+            let s = (bg.powf(0.56) - text.powf(0.57)) * 1.14;
+            if s < 0.1 { 0.0 } else { (s - 0.027) * 100.0 }
+        } else {
+            let s = (bg.powf(0.65) - text.powf(0.62)) * 1.14;
+            if s > -0.1 { 0.0 } else { (s + 0.027) * 100.0 }
+        }
+    }
+
     pub fn css_name(&self) -> Option<&'static str> {
         if self.a != 255 {
             return None;

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Color
+GenericName=Color Picker
+Comment=Pick colours from the screen, convert them, check contrast and keep palettes
+Exec=rot-color
+Icon=color-select
+Terminal=false
+Categories=Graphics;Utility;
+Keywords=color;colour;picker;eyedropper;palette;contrast;
+StartupNotify=false

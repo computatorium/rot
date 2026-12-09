@@ -1,0 +1,848 @@
+use std::path::PathBuf;
+
+use rot_core::config::{LayerTexts, Loaded as ConfigLoaded};
+use rot_ui::standard::{Component, about_dialog, help_dialog, problem_line};
+use rot_ui::{
+    Align, App, Button, ButtonRole, ClipData, Column, ColorButton, ColorPicker, ColumnWidth,
+    Container, DialogBody, DialogButton, DialogId, DialogResult, DialogSpec, Direction, Event,
+    FILE_OK, FileDialog, IconGrid, Id, JobFailed, Label, Layout, List, ListRow, LookOverride,
+    MESSAGE_CONFIRM, MenuBar, MenuItem, MenuSpec, Message, MessageDialog, Rgba, Separator, Space,
+    SplitPane, StatusBar, TEXT_MIMES, Table, Tabs, Tone, Track, Ui, Waker, WidgetId,
+    standard_menu_bar,
+};
+
+use crate::config::Config;
+use crate::contrast;
+use crate::derive;
+use crate::formats::{self, Format, Style};
+use crate::palette::{self, Kind, Palette, Swatch};
+use crate::pick;
+use crate::store;
+use crate::swatches::Swatches;
+
+const CANCEL: u32 = 0;
+const OK: u32 = 1;
+const NAME: &str = "name";
+const THEME: &str = "Rot theme";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shown {
+    Fmt(Format),
+    Cmyk,
+    Name,
+}
+
+enum Tag {
+    NewPalette { add: bool },
+    Rename(usize),
+    Delete(usize),
+    ReplaceFile(PathBuf, Kind),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FileKind {
+    Import,
+    Export,
+}
+
+struct Picked(Result<Option<Rgba>, String>);
+
+pub struct ColorApp {
+    cfg: Config,
+    component: Component,
+    cur: Rgba,
+    bg: Rgba,
+    picker: Id<ColorPicker>,
+    values: Vec<(Shown, Id<Label>, WidgetId)>,
+    list: Id<List>,
+    selected: usize,
+    user: Vec<Palette>,
+    theme: Palette,
+    grid: Id<IconGrid<Swatches>>,
+    derived: Id<Table<Swatches>>,
+    history_grid: Id<IconGrid<Swatches>>,
+    history: Vec<Rgba>,
+    bg_button: Id<ColorButton>,
+    lines: Vec<Id<Label>>,
+    sample: Id<Label>,
+    status: Id<StatusBar>,
+    waker: Option<Waker>,
+    picking: bool,
+    file_dialog: Option<(DialogId, FileKind)>,
+    preferences: Option<Option<String>>,
+}
+
+impl ColorApp {
+    pub fn build(
+        ui: &mut Ui,
+        loaded: ConfigLoaded<Config>,
+        component: Component,
+        initial: Option<Rgba>,
+        preferences: Option<Option<String>>,
+    ) -> ColorApp {
+        let problem = problem_line(&loaded.problems);
+        let cfg = loaded.value;
+        let m = ui.theme().metrics;
+        let (tokens_colors, edge) = {
+            let t = ui.theme();
+            (t.tokens.colors.clone(), t.tokens.colors.separator)
+        };
+        let cur = initial.unwrap_or(tokens_colors.accent);
+        let bg = tokens_colors.background;
+        let root = ui.root();
+        ui.set_layout(root, Layout::column().align(Align::Stretch));
+        ui.add(root, menu_bar(), Layout::default());
+        ui.add(root, Separator::horizontal(), Layout::default());
+        let split = ui.add(
+            root,
+            SplitPane::new(Direction::Row)
+                .position(m.sidebar_w)
+                .min(m.sidebar_w / 2.0, m.dialog_narrow),
+            Layout::default().grow(1.0),
+        );
+        let list = ui.add(
+            split,
+            List::new(Vec::new()).activate_on_click(true),
+            Layout::default().grow(1.0),
+        );
+        let main = ui.add(
+            split,
+            Container::new(),
+            Layout::column()
+                .align(Align::Stretch)
+                .gap(Space::Sm)
+                .pad(Space::Sm)
+                .grow(1.0),
+        );
+        let picker = ui.add(main, ColorPicker::new(cur).alpha(true), Layout::default());
+        let rows = ui.add(
+            main,
+            Container::new(),
+            Layout::grid_cols(&[Track::Auto, Track::Fr(1.0), Track::Auto])
+                .gap(Space::Sm),
+        );
+        let mut values = Vec::new();
+        let kinds = Format::ALL
+            .iter()
+            .map(|f| (Shown::Fmt(*f), f.label()))
+            .chain([(Shown::Cmyk, "CMYK (naive)"), (Shown::Name, "Nearest name")]);
+        for (kind, label) in kinds {
+            ui.add(rows, Label::new(label).tone(Tone::Muted), Layout::default());
+            let value = ui.add(rows, Label::new(""), Layout::default().grow(1.0));
+            let copy = ui.add(rows, Button::new("Copy"), Layout::default());
+            values.push((kind, value, copy.id()));
+        }
+        let tabs = ui.add(
+            main,
+            Tabs::new(["Palette", "Derived", "Contrast"]),
+            Layout::default().grow(1.0),
+        );
+        let grid = ui.add(
+            tabs,
+            IconGrid::new(Swatches::new(edge)).multi(false).icon_size(m.icon_md),
+            Layout::default().grow(1.0),
+        );
+        let derived = ui.add(
+            tabs,
+            Table::new(
+                vec![
+                    Column::new("Colour").width(ColumnWidth::Fr(1.0)),
+                    Column::new("Hex").chars(10.0),
+                ],
+                Swatches::new(edge),
+            )
+            .single_click(true),
+            Layout::default().grow(1.0),
+        );
+        let contrast_page = ui.add(
+            tabs,
+            Container::new(),
+            Layout::column().align(Align::Stretch).gap(Space::Sm).pad(Space::Sm),
+        );
+        let bg_row = ui.add(
+            contrast_page,
+            Container::new(),
+            Layout::row().gap(Space::Sm),
+        );
+        ui.add(bg_row, Label::new("Background"), Layout::default());
+        let bg_button = ui.add(bg_row, ColorButton::new(bg), Layout::default());
+        let lines = (0..contrast::LINES)
+            .map(|_| ui.add(contrast_page, Label::new(""), Layout::default()))
+            .collect();
+        let sample = ui.add(
+            contrast_page,
+            Label::new("The quick brown fox jumps over the lazy dog"),
+            Layout::default().pad(Space::Md),
+        );
+        let history_grid = ui.add(
+            main,
+            IconGrid::new(Swatches::new(edge)).multi(false).icon_size(m.icon_sm),
+            Layout::default().height(m.icon_xl),
+        );
+        let status = ui.add(root, StatusBar::new(), Layout::default());
+        let (user, problems) = store::load_all();
+        let history = store::load_history(cfg.color.history);
+        let mut app = ColorApp {
+            cfg,
+            component,
+            cur,
+            bg,
+            picker,
+            values,
+            list,
+            selected: 0,
+            user,
+            theme: Palette {
+                name: THEME.into(),
+                swatches: tokens_colors
+                    .named()
+                    .into_iter()
+                    .map(|(name, color)| Swatch {
+                        color,
+                        name: name.to_owned(),
+                    })
+                    .collect(),
+            },
+            grid,
+            derived,
+            history_grid,
+            history,
+            bg_button,
+            lines,
+            sample,
+            status,
+            waker: None,
+            picking: false,
+            file_dialog: None,
+            preferences,
+        };
+        app.bind_keys(ui);
+        app.fill_list(ui);
+        app.refresh(ui);
+        app.fill_history(ui);
+        if let Some(p) = problem {
+            app.problem(ui, p);
+        } else if let Some(p) = problems.into_iter().next() {
+            app.problem(ui, p);
+        }
+        ui.set_focus(Some(picker.id()));
+        app
+    }
+
+    fn bind_keys(&mut self, ui: &mut Ui) {
+        if let Some(msg) = problem_line(&self.component.bind(ui, &self.cfg.keys)) {
+            self.problem(ui, msg);
+        }
+    }
+
+    fn say(&mut self, ui: &mut Ui, text: impl Into<String>) {
+        let t = text.into();
+        ui.update(self.status, |s| s.set_message(t, Tone::Normal));
+    }
+
+    fn problem(&mut self, ui: &mut Ui, text: impl Into<String>) {
+        let t = text.into();
+        ui.update(self.status, |s| s.set_message(t, Tone::Urgent));
+    }
+
+    fn style(&self) -> Style {
+        Style {
+            uppercase: self.cfg.color.uppercase_hex,
+            alpha: self.cfg.color.alpha,
+        }
+    }
+
+    fn text_of(&self, shown: Shown) -> String {
+        match shown {
+            Shown::Fmt(f) => formats::render(self.cur, f, self.style()),
+            Shown::Cmyk => formats::cmyk(self.cur),
+            Shown::Name => formats::nearest_name(self.cur),
+        }
+    }
+
+    fn set_color(&mut self, ui: &mut Ui, c: Rgba, remember: bool, sync_picker: bool) {
+        self.cur = c;
+        if sync_picker {
+            ui.update(self.picker, |p| p.set_value(c));
+        }
+        if remember {
+            self.remember(ui, c);
+        }
+        self.refresh(ui);
+    }
+
+    fn refresh(&mut self, ui: &mut Ui) {
+        let texts: Vec<(Id<Label>, String)> = self
+            .values
+            .iter()
+            .map(|(k, id, _)| (*id, self.text_of(*k)))
+            .collect();
+        for (id, t) in texts {
+            ui.update(id, |l| l.set_text(t));
+        }
+        let mut rows = derive::derived(self.cur);
+        rows.insert(0, Swatch::new(self.cur));
+        if let Some(first) = rows.first_mut() {
+            first.name = "Current".into();
+        }
+        ui.update(self.derived, |t| {
+            t.update(|m| m.set(rows));
+            true
+        });
+        self.refresh_contrast(ui);
+    }
+
+    fn refresh_contrast(&mut self, ui: &mut Ui) {
+        let report = contrast::report(self.cur, self.bg);
+        for (id, (text, tone)) in self.lines.clone().into_iter().zip(report) {
+            ui.update(id, |l| {
+                let a = l.set_text(text);
+                let b = l.set_tone(tone);
+                a | b
+            });
+        }
+        let fg = contrast::over(self.cur, self.bg);
+        ui.set_look(
+            self.sample.id(),
+            LookOverride {
+                bg: Some(Some(self.bg.with_alpha(255))),
+                fg: Some(fg),
+                ..LookOverride::default()
+            },
+        );
+    }
+
+    fn remember(&mut self, ui: &mut Ui, c: Rgba) {
+        self.history.retain(|h| *h != c);
+        self.history.insert(0, c);
+        self.history.truncate(self.cfg.color.history);
+        self.fill_history(ui);
+        if let Err(e) = store::save_history(&self.history) {
+            self.problem(ui, format!("{e:#}"));
+        }
+    }
+
+    fn fill_history(&mut self, ui: &mut Ui) {
+        let items: Vec<Swatch> = self.history.iter().map(|c| Swatch::new(*c)).collect();
+        ui.update(self.history_grid, |g| {
+            g.update(|m| m.set(items));
+            true
+        });
+    }
+
+    fn palette(&self) -> &Palette {
+        match self.selected.checked_sub(1).and_then(|i| self.user.get(i)) {
+            Some(p) => p,
+            None => &self.theme,
+        }
+    }
+
+    fn user_index(&self) -> Option<usize> {
+        self.selected
+            .checked_sub(1)
+            .filter(|i| *i < self.user.len())
+    }
+
+    fn fill_list(&mut self, ui: &mut Ui) {
+        let mut rows = vec![ListRow::new(THEME).detail(self.theme.swatches.len().to_string())];
+        rows.extend(
+            self.user
+                .iter()
+                .map(|p| ListRow::new(p.name.clone()).detail(p.swatches.len().to_string())),
+        );
+        let sel = self.selected;
+        ui.update(self.list, |l| {
+            let a = l.set_rows(rows);
+            let b = l.set_value(Some(sel));
+            a | b
+        });
+        self.fill_grid(ui);
+    }
+
+    fn fill_grid(&mut self, ui: &mut Ui) {
+        let items = self.palette().swatches.clone();
+        ui.update(self.grid, |g| {
+            g.update(|m| m.set(items));
+            true
+        });
+    }
+
+    fn select_palette(&mut self, ui: &mut Ui, row: usize) {
+        self.selected = row.min(self.user.len());
+        self.fill_grid(ui);
+    }
+
+    fn save_palette(&mut self, ui: &mut Ui, index: usize) {
+        if let Some(p) = self.user.get(index)
+            && let Err(e) = store::save(p)
+        {
+            self.problem(ui, format!("{e:#}"));
+        }
+    }
+
+    fn after_edit(&mut self, ui: &mut Ui, index: usize) {
+        self.save_palette(ui, index);
+        self.fill_list(ui);
+    }
+
+    fn copy_text(&mut self, ui: &mut Ui, text: String) {
+        ui.set_clipboard(ClipData::text(text.clone()));
+        self.say(ui, format!("Copied {text}"));
+    }
+
+    fn copy_preferred(&mut self, ui: &mut Ui) {
+        let f = Format::parse(&self.cfg.color.format);
+        let t = formats::render(self.cur, f, self.style());
+        self.copy_text(ui, t);
+    }
+
+    fn start_pick(&mut self, ui: &mut Ui) {
+        if self.picking {
+            return;
+        }
+        if !pick::available() {
+            self.problem(ui, "Install grim and slurp to pick colours from the screen.");
+            return;
+        }
+        let Some(w) = &self.waker else { return };
+        match w.spawn_job("color-pick", || {
+            Picked(pick::pick().map_err(|e| format!("{e:#}")))
+        }) {
+            Ok(()) => {
+                self.picking = true;
+                self.say(ui, "Click a pixel on the screen. Escape cancels.");
+            }
+            Err(e) => self.problem(ui, format!("cannot start the picker: {e}")),
+        }
+    }
+
+    fn picked(&mut self, ui: &mut Ui, p: Picked) {
+        self.picking = false;
+        match p.0 {
+            Ok(Some(c)) => {
+                self.set_color(ui, c, true, true);
+                self.say(ui, format!("Picked {}", c.hex()));
+            }
+            Ok(None) => {
+                ui.update(self.status, |s| s.clear_message());
+            }
+            Err(e) => self.problem(ui, e),
+        }
+    }
+
+    fn pasted(&mut self, ui: &mut Ui, data: &[u8]) {
+        let text = String::from_utf8_lossy(data);
+        match Rgba::parse_css(&text) {
+            Ok(c) => self.set_color(ui, c, true, true),
+            Err(_) => self.problem(ui, format!("{:?} is not a colour.", text.trim())),
+        }
+    }
+
+    fn add_to_palette(&mut self, ui: &mut Ui) {
+        match self.user_index() {
+            Some(i) => {
+                let c = self.cur;
+                if let Some(p) = self.user.get_mut(i) {
+                    p.swatches.push(Swatch::new(c));
+                }
+                self.after_edit(ui, i);
+                self.say(ui, "Added to the palette.");
+            }
+            None if self.user.is_empty() => self.name_dialog(ui, "New palette", "", Tag::NewPalette { add: true }),
+            None => self.problem(ui, "Choose one of your palettes first."),
+        }
+    }
+
+    fn name_dialog(&mut self, ui: &mut Ui, title: &str, value: &str, tag: Tag) {
+        let spec = DialogSpec::new(title, DialogBody::Text("Name of the palette.".into()))
+            .text_field(NAME, "Name", value)
+            .button(DialogButton::new(CANCEL, "Cancel", ButtonRole::Cancel))
+            .button(DialogButton::new(OK, "OK", ButtonRole::Primary));
+        ui.open_dialog_tagged(spec, tag);
+    }
+
+    fn rename_palette(&mut self, ui: &mut Ui) {
+        match self.user_index() {
+            Some(i) => {
+                let name = self.user.get(i).map(|p| p.name.clone()).unwrap_or_default();
+                self.name_dialog(ui, "Rename palette", &name, Tag::Rename(i));
+            }
+            None => self.problem(ui, "The Rot theme palette cannot be renamed."),
+        }
+    }
+
+    fn delete_palette(&mut self, ui: &mut Ui) {
+        let Some(i) = self.user_index() else {
+            self.problem(ui, "The Rot theme palette cannot be deleted.");
+            return;
+        };
+        let name = self.user.get(i).map(|p| p.name.clone()).unwrap_or_default();
+        let m = MessageDialog::confirm(
+            "Delete palette",
+            format!("Delete the palette {name}?"),
+            "Delete",
+        );
+        ui.open_dialog_tagged(m.spec(), Tag::Delete(i));
+    }
+
+    fn created(&mut self, ui: &mut Ui, name: &str, add: bool) {
+        let name = name.trim();
+        if name.is_empty() {
+            self.problem(ui, "A palette needs a name.");
+            return;
+        }
+        if self.user.iter().any(|p| store::stem(&p.name) == store::stem(name)) {
+            self.problem(ui, format!("A palette named {name} already exists."));
+            return;
+        }
+        let mut p = Palette {
+            name: name.to_owned(),
+            swatches: Vec::new(),
+        };
+        if add {
+            p.swatches.push(Swatch::new(self.cur));
+        }
+        self.user.push(p);
+        self.selected = self.user.len();
+        let i = self.user.len() - 1;
+        self.after_edit(ui, i);
+    }
+
+    fn renamed(&mut self, ui: &mut Ui, i: usize, name: &str) {
+        let name = name.trim();
+        if name.is_empty() {
+            self.problem(ui, "A palette needs a name.");
+            return;
+        }
+        let Some(old) = self.user.get(i).map(|p| p.name.clone()) else {
+            return;
+        };
+        if store::stem(&old) != store::stem(name)
+            && self.user.iter().any(|p| store::stem(&p.name) == store::stem(name))
+        {
+            self.problem(ui, format!("A palette named {name} already exists."));
+            return;
+        }
+        if let Some(p) = self.user.get_mut(i) {
+            p.name = name.to_owned();
+        }
+        if store::stem(&old) != store::stem(name)
+            && let Err(e) = store::delete(&old)
+        {
+            self.problem(ui, format!("{e:#}"));
+        }
+        self.after_edit(ui, i);
+    }
+
+    fn deleted(&mut self, ui: &mut Ui, i: usize) {
+        let Some(p) = self.user.get(i).cloned() else {
+            return;
+        };
+        match store::delete(&p.name) {
+            Ok(()) => {
+                self.user.remove(i);
+                self.selected = 0;
+                self.fill_list(ui);
+            }
+            Err(e) => self.problem(ui, format!("{e:#}")),
+        }
+    }
+
+    fn chosen_swatch(&self, ui: &Ui) -> Option<usize> {
+        let key = ui.get(self.grid)?.cursor_key()?;
+        usize::try_from(key).ok()
+    }
+
+    fn remove_swatch(&mut self, ui: &mut Ui) {
+        let (Some(i), Some(s)) = (self.user_index(), self.chosen_swatch(ui)) else {
+            return;
+        };
+        if let Some(p) = self.user.get_mut(i)
+            && s < p.swatches.len()
+        {
+            p.swatches.remove(s);
+            self.after_edit(ui, i);
+        }
+    }
+
+    fn move_swatch(&mut self, ui: &mut Ui, later: bool) {
+        let (Some(i), Some(s)) = (self.user_index(), self.chosen_swatch(ui)) else {
+            return;
+        };
+        let Some(p) = self.user.get_mut(i) else { return };
+        let to = if later { s + 1 } else { s.wrapping_sub(1) };
+        if s >= p.swatches.len() || to >= p.swatches.len() {
+            return;
+        }
+        p.swatches.swap(s, to);
+        self.after_edit(ui, i);
+        ui.update(self.grid, |g| g.select_keys(&[to as u64]));
+    }
+
+    fn file_dialog(&mut self, ui: &mut Ui, kind: FileKind) {
+        let dlg = match kind {
+            FileKind::Import => FileDialog::open()
+                .title("Import palette")
+                .filter("Palettes", &["*.gpl", "*.txt", "*.css", "*.json"])
+                .filter("All files", &[]),
+            FileKind::Export => FileDialog::save(format!("{}.gpl", self.palette().name))
+                .title("Export palette")
+                .filter("GIMP palette", &["*.gpl"])
+                .filter("CSS custom properties", &["*.css"])
+                .filter("JSON array", &["*.json"])
+                .filter("Plain list", &["*.txt"]),
+        };
+        let id = ui.open_file_dialog(dlg);
+        self.file_dialog = Some((id, kind));
+    }
+
+    fn file_chosen(&mut self, ui: &mut Ui, kind: FileKind, result: &DialogResult) {
+        if !result.is(FILE_OK) {
+            return;
+        }
+        let Some(mut path) = result.paths().into_iter().next() else {
+            return;
+        };
+        match kind {
+            FileKind::Import => self.import(ui, &path),
+            FileKind::Export => {
+                if path.extension().is_none() {
+                    path.set_extension("gpl");
+                }
+                let k = Kind::of(&path);
+                if path.exists() {
+                    let name = path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    let m = MessageDialog::confirm(
+                        "Replace file",
+                        format!("Replace {name}?"),
+                        "Replace",
+                    );
+                    ui.open_dialog_tagged(m.spec(), Tag::ReplaceFile(path, k));
+                } else {
+                    self.export(ui, &path, k);
+                }
+            }
+        }
+    }
+
+    fn import(&mut self, ui: &mut Ui, path: &std::path::Path) {
+        let text = match rot_sys::fsutil::read_capped(path, 4 << 20) {
+            Ok(t) => t,
+            Err(e) => return self.problem(ui, format!("{}: {e:#}", path.display())),
+        };
+        let stem = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Imported")
+            .to_owned();
+        let mut p = match palette::parse(Kind::of(path), &stem, &text) {
+            Ok(p) => p,
+            Err(e) => return self.problem(ui, format!("{}: {e}", path.display())),
+        };
+        if p.name.is_empty() {
+            p.name = stem;
+        }
+        while self.user.iter().any(|u| store::stem(&u.name) == store::stem(&p.name)) {
+            p.name.push_str(" copy");
+        }
+        let n = p.swatches.len();
+        self.user.push(p);
+        self.selected = self.user.len();
+        let i = self.user.len() - 1;
+        self.after_edit(ui, i);
+        self.say(ui, format!("Imported {n} colours."));
+    }
+
+    fn export(&mut self, ui: &mut Ui, path: &std::path::Path, kind: Kind) {
+        let text = palette::write(kind, self.palette());
+        match rot_sys::fsutil::atomic_write(path, text.as_bytes(), 0o644) {
+            Ok(()) => self.say(ui, format!("Exported to {}.", path.display())),
+            Err(e) => self.problem(ui, format!("{e:#}")),
+        }
+    }
+
+    fn dialog_closed(&mut self, ui: &mut Ui, id: DialogId, result: DialogResult) {
+        if let Some((fid, kind)) = self.file_dialog
+            && fid == id
+        {
+            self.file_dialog = None;
+            self.file_chosen(ui, kind, &result);
+            return;
+        }
+        let Some(tag) = ui.take_dialog_tag::<Tag>(id) else {
+            return;
+        };
+        match tag {
+            Tag::NewPalette { add } if result.is(OK) => {
+                let name = result.text(NAME).unwrap_or_default().to_owned();
+                self.created(ui, &name, add);
+            }
+            Tag::Rename(i) if result.is(OK) => {
+                let name = result.text(NAME).unwrap_or_default().to_owned();
+                self.renamed(ui, i, &name);
+            }
+            Tag::Delete(i) if result.is(MESSAGE_CONFIRM) => self.deleted(ui, i),
+            Tag::ReplaceFile(path, kind) if result.is(MESSAGE_CONFIRM) => {
+                self.export(ui, &path, kind);
+            }
+            _ => {}
+        }
+    }
+
+    fn open_preferences(&mut self, ui: &mut Ui, focus: Option<&str>) {
+        if let Some(e) = self.component.open_preferences(ui, focus) {
+            self.problem(ui, e);
+        }
+    }
+
+    fn command(&mut self, ui: &mut Ui, c: &str) {
+        match c {
+            "quit" | "close" => ui.quit(),
+            "help" => {
+                ui.open_dialog(help_dialog("Color", crate::USAGE));
+            }
+            "about" => {
+                ui.open_dialog(about_dialog(
+                    "Rot Color",
+                    env!("CARGO_PKG_VERSION"),
+                    "A colour picker with colour spaces, contrast checks and palettes.",
+                ));
+            }
+            "preferences" => self.open_preferences(ui, None),
+            "pick" => self.start_pick(ui),
+            "copy_color" | "copy" => self.copy_preferred(ui),
+            "paste_color" | "paste" => ui.paste_as(self.picker.id(), &TEXT_MIMES),
+            "add_to_palette" => self.add_to_palette(ui),
+            "new_palette" => self.name_dialog(ui, "New palette", "", Tag::NewPalette { add: false }),
+            "rename_palette" => self.rename_palette(ui),
+            "delete_palette" => self.delete_palette(ui),
+            "remove_swatch" => self.remove_swatch(ui),
+            "swatch_earlier" => self.move_swatch(ui, false),
+            "swatch_later" => self.move_swatch(ui, true),
+            "import" => self.file_dialog(ui, FileKind::Import),
+            "export" => self.file_dialog(ui, FileKind::Export),
+            _ => {}
+        }
+    }
+
+    fn row_selected(&mut self, ui: &mut Ui, w: WidgetId, key: u64) {
+        let color = if w == self.grid.id() {
+            ui.get(self.grid).and_then(|g| g.model().color(key))
+        } else if w == self.derived.id() {
+            ui.get(self.derived).and_then(|t| t.model().color(key))
+        } else if w == self.history_grid.id() {
+            ui.get(self.history_grid).and_then(|g| g.model().color(key))
+        } else {
+            None
+        };
+        if let Some(c) = color {
+            self.set_color(ui, c, w != self.history_grid.id(), true);
+        }
+    }
+
+    fn config_reloaded(&mut self, ui: &mut Ui, texts: &LayerTexts) {
+        let loaded = self.component.reload::<Config>(texts);
+        let problem = problem_line(&loaded.problems);
+        self.cfg = loaded.value;
+        self.history.truncate(self.cfg.color.history);
+        self.bind_keys(ui);
+        self.fill_history(ui);
+        self.refresh(ui);
+        if let Some(p) = problem {
+            self.problem(ui, p);
+        }
+    }
+}
+
+fn menu_bar() -> MenuBar {
+    let item = |label: &str, command: &str| MenuItem::new(label, command);
+    standard_menu_bar(MenuSpec {
+        file: vec![
+            item("&Pick from Screen", "pick"),
+            MenuItem::separator(),
+            item("&Import Palette\u{2026}", "import"),
+            item("&Export Palette\u{2026}", "export"),
+        ],
+        edit: vec![
+            item("&Copy Colour", "copy_color"),
+            item("&Paste Colour", "paste_color"),
+        ],
+        menus: vec![(
+            "&Palette".to_string(),
+            vec![
+                item("&Add Colour", "add_to_palette"),
+                item("&Remove Colour", "remove_swatch"),
+                item("Move &Earlier", "swatch_earlier"),
+                item("Move &Later", "swatch_later"),
+                MenuItem::separator(),
+                item("&New Palette\u{2026}", "new_palette"),
+                item("&Rename Palette\u{2026}", "rename_palette"),
+                item("&Delete Palette", "delete_palette"),
+            ],
+        )],
+        ..MenuSpec::default()
+    })
+}
+
+impl App for ColorApp {
+    fn start(&mut self, ui: &mut Ui, waker: Waker) {
+        self.waker = Some(waker);
+        if let Some(focus) = self.preferences.take() {
+            self.open_preferences(ui, focus.as_deref());
+        }
+    }
+
+    fn message(&mut self, ui: &mut Ui, msg: Message) {
+        let msg = match msg.downcast::<Picked>() {
+            Ok(p) => return self.picked(ui, *p),
+            Err(m) => m,
+        };
+        if let Ok(f) = msg.downcast::<JobFailed>() {
+            self.picking = false;
+            self.problem(ui, f.to_string());
+        }
+    }
+
+    fn config_changed(&mut self, ui: &mut Ui, texts: LayerTexts) {
+        if self.component.owns(&texts) {
+            self.config_reloaded(ui, &texts);
+        }
+    }
+
+    fn event(&mut self, ui: &mut Ui, e: Event) {
+        match e {
+            Event::CloseRequested => self.command(ui, "quit"),
+            Event::Command(c) => self.command(ui, &c),
+            Event::Changed(w) if w == self.picker.id() => {
+                if let Some(c) = ui.get(self.picker).map(ColorPicker::value) {
+                    self.set_color(ui, c, false, false);
+                }
+            }
+            Event::Submitted(w) if w == self.picker.id() => {
+                let c = self.cur;
+                self.remember(ui, c);
+            }
+            Event::Changed(w) if w == self.bg_button.id() => {
+                if let Some(c) = ui.get(self.bg_button).map(ColorButton::value) {
+                    self.bg = c;
+                    self.refresh_contrast(ui);
+                }
+            }
+            Event::Activated(w, row) if w == self.list.id() => self.select_palette(ui, row),
+            Event::RowSelected(w, Some(key)) => self.row_selected(ui, w, key),
+            Event::Pasted(w, _, data) if w == self.picker.id() => self.pasted(ui, &data),
+            Event::Clicked(w) => {
+                let hit = self.values.iter().find(|(_, _, b)| *b == w).map(|(k, _, _)| *k);
+                if let Some(k) = hit {
+                    let t = self.text_of(k);
+                    self.copy_text(ui, t);
+                }
+            }
+            Event::DialogClosed(id, r) => self.dialog_closed(ui, id, r),
+            _ => {}
+        }
+    }
+}
