@@ -27,20 +27,40 @@ pub use svg::rasterize_svg;
 pub const SOURCE_MAX_PIXELS: u64 = 1 << 28;
 pub const FILE_MAX_BYTES: u64 = 1 << 30;
 
-pub const RAW_EXTENSIONS: &[&str] = &[
+const RAW_EXTENSIONS: &[&str] = &[
     "dng", "cr2", "cr3", "crw", "nef", "nrw", "arw", "srf", "sr2", "raf", "orf", "rw2", "pef",
     "srw", "raw", "rwl", "3fr", "erf", "kdc", "dcr", "mef", "mos", "iiq", "x3f", "gpr",
 ];
 
-pub const EXTENSIONS: &[&str] = &[
-    "png", "apng", "jpg", "jpeg", "jpe", "jfif", "webp", "gif", "bmp", "dib", "tif", "tiff", "ico",
-    "tga", "qoi", "ppm", "pgm", "pbm", "pnm", "hdr", "exr", "svg", "svgz", "heic", "heif", "hif",
-    "avif", "jxl",
+const PNG_EXTENSIONS: &[&str] = &["png", "apng"];
+const SVG_EXTENSIONS: &[&str] = &["svg", "svgz"];
+const PHOTO_EXTENSIONS: &[&str] = &[
+    "jpg", "jpeg", "jpe", "jfif", "webp", "gif", "bmp", "dib", "tif", "tiff", "ico", "tga", "qoi",
+    "ppm", "pgm", "pbm", "pnm", "hdr", "exr",
 ];
+const HEIF_EXTENSIONS: &[&str] = &["heic", "heif", "hif"];
+const AVIF_EXTENSIONS: &[&str] = &["avif"];
+const JXL_EXTENSIONS: &[&str] = &["jxl"];
+
+pub fn extensions() -> impl Iterator<Item = &'static str> {
+    let groups: [(bool, &'static [&'static str]); 7] = [
+        (true, PNG_EXTENSIONS),
+        (cfg!(feature = "icons"), SVG_EXTENSIONS),
+        (cfg!(feature = "photo"), PHOTO_EXTENSIONS),
+        (cfg!(feature = "heif"), HEIF_EXTENSIONS),
+        (cfg!(any(feature = "heif", feature = "avif")), AVIF_EXTENSIONS),
+        (cfg!(feature = "jxl"), JXL_EXTENSIONS),
+        (cfg!(feature = "raw"), RAW_EXTENSIONS),
+    ];
+    groups
+        .into_iter()
+        .filter(|(on, _)| *on)
+        .flat_map(|(_, list)| list.iter().copied())
+}
 
 pub fn supported_extension(ext: &str) -> bool {
     let ext = ext.to_ascii_lowercase();
-    EXTENSIONS.contains(&ext.as_str()) || RAW_EXTENSIONS.contains(&ext.as_str())
+    extensions().any(|e| e == ext)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

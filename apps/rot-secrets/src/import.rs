@@ -6,6 +6,8 @@ use rot_sys::secret::Secret;
 use zeroize::Zeroizing;
 
 use crate::model::{GENERIC_SCHEMA, NOTES, URL, USERNAME};
+
+const GROUP: &str = "group";
 use crate::service::NewItem;
 
 const LIMIT: u64 = 64 << 20;
@@ -49,7 +51,11 @@ fn column(header: &[String], names: &[&str]) -> Option<usize> {
 pub fn read(path: &Path, collection: &str) -> Result<Vec<NewItem>, String> {
     let text =
         Zeroizing::new(rot_sys::fsutil::read_capped(path, LIMIT).map_err(|e| format!("{e:#}"))?);
-    let mut rows = records(&text).into_iter();
+    parse(&text, collection)
+}
+
+pub fn parse(text: &str, collection: &str) -> Result<Vec<NewItem>, String> {
+    let mut rows = records(text).into_iter();
     let header = rows
         .next()
         .ok_or_else(|| "The file is empty.".to_string())?;
@@ -62,6 +68,7 @@ pub fn read(path: &Path, collection: &str) -> Result<Vec<NewItem>, String> {
         .ok_or_else(|| "The file has no password column.".to_string())?;
     let url = column(&header, &["url", "website", "login_uri", "web site", "uri"]);
     let notes = column(&header, &["notes", "note", "comments", "extra"]);
+    let group = column(&header, &["group"]);
     let at = |row: &[String], i: Option<usize>| -> String {
         i.and_then(|i| row.get(i)).cloned().unwrap_or_default()
     };
@@ -72,6 +79,7 @@ pub fn read(path: &Path, collection: &str) -> Result<Vec<NewItem>, String> {
         let user_name = at(&row, user);
         let address = at(&row, url);
         let note = at(&row, notes);
+        let folder = at(&row, group);
         if secret.is_empty() && label.is_empty() && user_name.is_empty() && address.is_empty() {
             continue;
         }
@@ -84,7 +92,12 @@ pub fn read(path: &Path, collection: &str) -> Result<Vec<NewItem>, String> {
         }
         let mut attributes = BTreeMap::new();
         attributes.insert(SCHEMA_ATTRIBUTE.to_string(), GENERIC_SCHEMA.to_string());
-        for (k, v) in [(USERNAME, user_name), (URL, address), (NOTES, note)] {
+        for (k, v) in [
+            (USERNAME, user_name),
+            (URL, address),
+            (NOTES, note),
+            (GROUP, folder),
+        ] {
             if !v.is_empty() {
                 attributes.insert(k.to_string(), v);
             }

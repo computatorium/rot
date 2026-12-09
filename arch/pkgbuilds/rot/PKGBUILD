@@ -21,7 +21,10 @@ prepare() {
 build() {
   cd "$pkgbase-$pkgver"
   export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
-  cargo build --frozen --release --workspace --bins
+  local crate
+  for crate in rot rot-install-app rot-wm rot-launch rot-settings rot-monitor rot-software rot-explorer rot-clock rot-editor rot-image rot-shell rot-media rot-calculate rot-reader rot-calendar rot-fonts rot-color rot-secrets; do
+    cargo build --frozen --release -p "$crate" --bins
+  done
   mkdir -p completions
   for sh in bash zsh fish; do
     target/release/rot completions "$sh" > "completions/rot.$sh"
@@ -239,7 +242,7 @@ package_rot-shell() {
 
 package_rot-media() {
   pkgdesc='Rot Media: video and music player on libmpv'
-  depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data inter-font dbus mpv libglvnd mesa)
+  depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data inter-font dbus mpv libglvnd mesa lcms2)
   optdepends=('yt-dlp: streaming sites'
               'orca: screen reader (rot-media exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
@@ -284,7 +287,7 @@ package_rot-secrets() {
   pkgdesc='Rot Secrets: passwords, keyrings, SSH keys and OpenPGP keys'
   depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data inter-font dbus)
   optdepends=('gnome-keyring: default Secret Service provider'
-              'keepassxc: alternative Secret Service provider'
+              'keepassxc: alternative Secret Service provider, KeePass import (keepassxc-cli)'
               'openssh: SSH keys and agent'
               'gnupg: OpenPGP keys'
               'words: passphrase generator'

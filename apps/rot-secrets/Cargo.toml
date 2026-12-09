@@ -27,7 +27,6 @@ rot-sys.workspace = true
 rot-ui = { path = "../../crates/rot-ui", default-features = false }
 serde.workspace = true
 zeroize = "1"
-keepass = { version = "0.18", default-features = false }
 
 [lints]
 workspace = true

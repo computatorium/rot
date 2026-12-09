@@ -825,6 +825,38 @@ def packaging_problems(pkgbuild: str, catalog: dict[str, Any], ui_apps: set[str]
             problems.append(f"package_{name}() is missing from the PKGBUILD")
         elif not re.search(rf"^\s*_rot_ui_app {re.escape(name)} ", body.group(1), re.M):
             problems.append(f"package_{name}() does not call _rot_ui_app {name} <Name>")
+    problems += codec_link_problems(pkgbuild)
+    return problems
+
+CODEC_LIBS = {"heif": {"libheif", "dav1d", "lcms2"}, "full": {"libheif", "dav1d", "lcms2"}, "photo": {"lcms2"}}
+
+def codec_link_problems(pkgbuild: str) -> list[str]:
+    problems: list[str] = []
+    build = re.search(r"^build\(\) \{(.*?)^\}", pkgbuild, re.M | re.S)
+    loop = re.search(r"for crate in ([^;]*);", build.group(1)) if build else None
+    looped = set(loop.group(1).split()) if loop else set()
+    for manifest in sorted((ROOT / "apps").glob("*/Cargo.toml")):
+        text = manifest.read_text()
+        name = re.search(r'^name = "([^"]+)"', text, re.M)
+        if name is None:
+            continue
+        if name.group(1) not in looped:
+            problems.append(f"{name.group(1)} is not built by the per-package loop in build()")
+        codec = re.search(r"^rot-codec\s*=.*features\s*=\s*\[([^\]]*)\]", text, re.M)
+        wanted: set[str] = set()
+        if codec:
+            for feat in re.findall(r'"(\w+)"', codec.group(1)):
+                wanted |= CODEC_LIBS.get(feat, set())
+        pkg = manifest.parent.name
+        body = re.search(rf"^package_{re.escape(pkg)}\(\) \{{(.*?)^\}}", pkgbuild, re.M | re.S)
+        if body is None:
+            continue
+        deps = re.search(r"^\s*depends=\((.*?)\)", body.group(1), re.M | re.S)
+        have = set(deps.group(1).split()) if deps else set()
+        for lib in sorted(wanted - have):
+            problems.append(f"package_{pkg}() links {lib} through rot-codec but does not depend on it")
+        for lib in sorted({"libheif", "dav1d", "lcms2"} & have - wanted):
+            problems.append(f"package_{pkg}() depends on {lib} but its binary does not link it")
     return problems
 
 def cmd_check_packaging(_: argparse.Namespace) -> None:
