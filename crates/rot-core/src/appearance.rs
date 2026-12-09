@@ -75,8 +75,14 @@ pub fn load_tokens_or_builtin() -> Tokens {
     })
 }
 
-#[allow(clippy::expect_used)]
+fn try_builtin_tokens() -> Result<Tokens> {
+    let p = Palette::from_toml(BUILTIN_PALETTE).context("built-in palette")?;
+    Ok(Tokens::resolve_auto(&p, true, &Overrides::default())?)
+}
+
 pub fn builtin_tokens() -> Tokens {
-    let p = Palette::from_toml(BUILTIN_PALETTE).expect("built-in palette parses");
-    Tokens::resolve_auto(&p, true, &Overrides::default()).expect("built-in palette resolves")
+    try_builtin_tokens().unwrap_or_else(|e| {
+        eprintln!("rot: appearance: the built-in theme is unusable: {e:#}");
+        std::process::exit(1)
+    })
 }

@@ -181,7 +181,7 @@ pub fn uninstall(o: &Opts, receipt: Option<&Path>) -> Result<()> {
     for l in removal.describe() {
         eprintln!("{l}");
     }
-    let digest = removal.digest();
+    let digest = removal.digest().map_err(|r| anyhow!("{r}"))?;
     eprintln!("Plan digest: {}", &digest[..12]);
     if !o.dry_run {
         if !confirm("remove", o.yes)? {

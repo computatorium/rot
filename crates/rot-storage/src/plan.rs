@@ -263,14 +263,13 @@ pub struct Plan {
 }
 
 impl Plan {
-    #[allow(clippy::expect_used)]
-    pub fn canonical_bytes(&self) -> Vec<u8> {
-        serde_json::to_vec(self).expect("a plan always serializes")
-    }
-
-    pub fn digest(&self) -> String {
-        let hash = Sha256::digest(self.canonical_bytes());
-        hash.iter().map(|b| format!("{b:02x}")).collect()
+    pub fn digest(&self) -> Result<String, Refusal> {
+        let bytes = serde_json::to_vec(self)
+            .map_err(|e| Refusal::Internal(format!("the plan did not serialize: {e}")))?;
+        Ok(Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect())
     }
 
     pub fn volume(&self, role: Role) -> Option<&Volume> {

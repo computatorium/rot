@@ -112,13 +112,13 @@ pub struct Removal {
 }
 
 impl Removal {
-    #[allow(clippy::expect_used)]
-    pub fn digest(&self) -> String {
-        let bytes = serde_json::to_vec(self).expect("a removal plan always serializes");
-        Sha256::digest(bytes)
+    pub fn digest(&self) -> Result<String, Refusal> {
+        let bytes = serde_json::to_vec(self)
+            .map_err(|e| Refusal::Internal(format!("the removal plan did not serialize: {e}")))?;
+        Ok(Sha256::digest(bytes)
             .iter()
             .map(|b| format!("{b:02x}"))
-            .collect()
+            .collect())
     }
 
     pub fn describe(&self) -> Vec<String> {
@@ -481,7 +481,7 @@ pub fn revalidate_removal(
     snap: &Snapshot,
     efi: &[EfiEntry],
 ) -> Result<(), Refusal> {
-    let digest = reviewed.digest();
+    let digest = reviewed.digest()?;
     if digest != confirmed_digest {
         return Err(Refusal::DigestMismatch {
             confirmed: confirmed_digest.into(),
@@ -489,7 +489,7 @@ pub fn revalidate_removal(
         });
     }
     let fresh = plan_removal(&reviewed.receipt, snap, efi)?;
-    if fresh.digest() != digest {
+    if fresh.digest()? != digest {
         return Err(Refusal::Changed {
             what: "The disks or firmware boot entries".into(),
             detail: "the removal plan computed now differs from the reviewed one".into(),
