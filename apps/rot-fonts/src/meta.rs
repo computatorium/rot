@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use serde::{Deserialize, Serialize};
 use swash::text::Script;
 use swash::{FontRef, StringId};
 
@@ -38,11 +39,11 @@ pub struct Info {
     pub axes: Vec<Axis>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Traits {
     pub mono: bool,
     pub variable: bool,
-    pub scripts: Vec<&'static str>,
+    pub scripts: Vec<String>,
 }
 
 pub fn read_file(path: &Path) -> Option<Vec<u8>> {
@@ -75,7 +76,7 @@ pub fn traits(data: &[u8], index: u32) -> Option<Traits> {
     Some(Traits {
         mono: font.metrics(&[]).is_monospace,
         variable: font.variations().count() > 0,
-        scripts: scripts_of(&font),
+        scripts: scripts_of(&font).into_iter().map(str::to_owned).collect(),
     })
 }
 

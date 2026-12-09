@@ -36,6 +36,8 @@ pub struct TextStyle {
     pub align: Align,
 
     pub features: Vec<([u8; 4], bool)>,
+
+    pub variations: Vec<([u8; 4], f32)>,
 }
 
 impl TextStyle {
@@ -51,6 +53,7 @@ impl TextStyle {
             line_height: 1.0,
             align: Align::Start,
             features: Vec::new(),
+            variations: Vec::new(),
         }
     }
 
@@ -93,6 +96,16 @@ impl TextStyle {
         self
     }
 
+    pub fn variations(mut self, v: &[([u8; 4], f32)]) -> TextStyle {
+        for &(tag, value) in v {
+            match self.variations.iter_mut().find(|(t, _)| *t == tag) {
+                Some(e) => e.1 = value,
+                None => self.variations.push((tag, value)),
+            }
+        }
+        self
+    }
+
     pub fn with_align(mut self, align: Align) -> TextStyle {
         self.align = align;
         self
@@ -110,6 +123,10 @@ impl TextStyle {
         self.line_height.to_bits().hash(&mut h);
         self.align.hash(&mut h);
         self.features.hash(&mut h);
+        for (tag, v) in &self.variations {
+            tag.hash(&mut h);
+            v.to_bits().hash(&mut h);
+        }
         h.finish()
     }
 }

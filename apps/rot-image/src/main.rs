@@ -5,7 +5,6 @@ mod edit;
 mod folder;
 mod load;
 mod strip;
-mod watch;
 
 use std::ffi::OsString;
 use std::path::PathBuf;

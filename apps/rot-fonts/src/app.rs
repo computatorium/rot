@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use rot_core::config::{LayerTexts, Loaded as ConfigLoaded};
+use rot_core::watch::{self, Guard};
 use rot_text::{Face, Family, TextStyle};
 use rot_ui::standard::{Component, about_dialog, help_dialog, problem_line};
 use rot_ui::{
@@ -11,6 +12,7 @@ use rot_ui::{
     Waker, WidgetId, standard_menu_bar,
 };
 
+use crate::cache;
 use crate::config::{Config, Mode};
 use crate::grid::Grid;
 use crate::install;
@@ -18,7 +20,14 @@ use crate::meta::{self, Info, Traits};
 use crate::rows::{Row, Rows};
 
 const SIZES: [f32; 9] = [8.0, 10.0, 12.0, 14.0, 18.0, 24.0, 36.0, 48.0, 72.0];
-const CATEGORIES: [&str; 5] = ["All families", "User", "System", "Monospace", "Variable"];
+const CATEGORIES: [&str; 6] = [
+    "All families",
+    "User",
+    "System",
+    "Monospace",
+    "Variable",
+    "Disabled",
+];
 const ALL_LANGUAGES: &str = "All languages";
 const INFO_KEYS: [&str; 12] = [
     "Full name",
@@ -65,6 +74,14 @@ struct Scanned {
     items: Vec<(String, Traits)>,
 }
 
+struct NameSearch {
+    query: String,
+    hits: Vec<u32>,
+    at: usize,
+}
+
+struct FontsChanged;
+
 struct Cached(Result<(), String>);
 
 struct Owner(PathBuf, Option<String>);
@@ -78,9 +95,10 @@ pub struct Fonts {
     face: usize,
     loaded: Option<Loaded>,
     owner: Option<String>,
+    names: Option<NameSearch>,
     overrides: Vec<([u8; 4], bool)>,
     pins: Vec<Pin>,
-    languages: Vec<&'static str>,
+    languages: Vec<String>,
     generation: u32,
     size: f32,
     table: Id<Table<Rows>>,
@@ -95,7 +113,9 @@ pub struct Fonts {
     preview: Id<Container>,
     info: Vec<Id<Label>>,
     features: Id<Table<Rows>>,
-    axes: Id<Table<Rows>>,
+    axes: Id<Container>,
+    axis_sliders: Vec<(Id<Slider>, [u8; 4])>,
+    variations: Vec<([u8; 4], f32)>,
     canvas: Id<Canvas<Grid>>,
     goto: Id<TextInput>,
     glyph_info: Id<Label>,
@@ -106,6 +126,7 @@ pub struct Fonts {
     compare: Id<Container>,
     status: Id<StatusBar>,
     waker: Option<Waker>,
+    watcher: Option<Guard>,
     file_dialog: Option<DialogId>,
     preferences: Option<Option<String>>,
 }
@@ -133,6 +154,7 @@ fn menu_bar() -> MenuBar {
         file: vec![
             item("&Install Fonts\u{2026}", "install"),
             item("&Remove Font", "remove"),
+            item("&Disable or Enable Family", "toggle_enabled"),
         ],
         edit: vec![item("&Copy Character", "copy_glyph")],
         view: vec![
@@ -289,18 +311,8 @@ impl Fonts {
         );
         let axes = ui.add(
             details_page,
-            Table::new(
-                vec![
-                    Column::new("Axis").chars(6.0),
-                    Column::new("Name").width(ColumnWidth::Fr(1.0)),
-                    Column::new("Min").chars(8.0).numeric(true),
-                    Column::new("Default").chars(8.0).numeric(true),
-                    Column::new("Max").chars(8.0).numeric(true),
-                ],
-                Rows::default(),
-            )
-            .visible_rows(3),
-            Layout::default(),
+            Container::new(),
+            Layout::column().align(Align::Stretch).gap(Space::Xs),
         );
         let chars_page = ui.add(tabs, Container::new(), page());
         let canvas = ui.add(
@@ -345,6 +357,7 @@ impl Fonts {
             face: 0,
             loaded: None,
             owner: None,
+            names: None,
             overrides: Vec::new(),
             pins: Vec::new(),
             languages: Vec::new(),
@@ -363,6 +376,8 @@ impl Fonts {
             info,
             features,
             axes,
+            axis_sliders: Vec::new(),
+            variations: Vec::new(),
             canvas,
             goto,
             glyph_info,
@@ -373,6 +388,7 @@ impl Fonts {
             compare,
             status,
             waker: None,
+            watcher: None,
             file_dialog: None,
             preferences,
         };
@@ -470,6 +486,37 @@ impl Fonts {
         self.select(ui, None);
     }
 
+    fn watch_fonts(&self, waker: &Waker) -> Option<Guard> {
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        let roots = [
+            install::user_dir().ok(),
+            Some(PathBuf::from("/usr/share/fonts")),
+        ];
+        for root in roots.into_iter().flatten() {
+            if let Ok(read) = std::fs::read_dir(&root) {
+                dirs.extend(
+                    read.filter_map(Result::ok)
+                        .map(|e| e.path())
+                        .filter(|p| p.is_dir()),
+                );
+            }
+            dirs.push(root);
+        }
+        let sink = waker.clone();
+        watch::watch_batched("rot-fonts-watch", &dirs, move |_| sink.send(FontsChanged)).ok()
+    }
+
+    fn refresh_families(&mut self, ui: &mut Ui) {
+        let keep = self.face().map(|(e, _)| e.family.name.clone());
+        ui.env().text.borrow_mut().reload_fonts();
+        self.reload(ui);
+        if let Some(name) = keep
+            && let Some(i) = self.entries.iter().position(|e| e.family.name == name)
+        {
+            self.select(ui, Some(i));
+        }
+    }
+
     fn start_scan(&mut self) {
         let Some(w) = &self.waker else { return };
         let generation = self.generation;
@@ -485,13 +532,7 @@ impl Fonts {
             .collect();
         let _ = w.spawn_job("fonts-scan", move || Scanned {
             generation,
-            items: work
-                .into_iter()
-                .filter_map(|(name, path, index)| {
-                    let data = meta::read_file(&path)?;
-                    Some((name, meta::traits(&data, index)?))
-                })
-                .collect(),
+            items: cache::scan(work),
         });
     }
 
@@ -504,17 +545,17 @@ impl Fonts {
                 e.traits = Some(t);
             }
         }
-        let mut langs: Vec<&'static str> = self
+        let mut langs: Vec<String> = self
             .entries
             .iter()
             .filter_map(|e| e.traits.as_ref())
-            .flat_map(|t| t.scripts.iter().copied())
+            .flat_map(|t| t.scripts.iter().cloned())
             .collect();
         langs.sort_unstable();
         langs.dedup();
         self.languages = langs;
         let items: Vec<String> = std::iter::once(ALL_LANGUAGES.to_owned())
-            .chain(self.languages.iter().map(|s| (*s).to_owned()))
+            .chain(self.languages.iter().cloned())
             .collect();
         ui.update(self.language, |c| {
             let a = c.set_items(items);
@@ -534,6 +575,7 @@ impl Fonts {
             2 => !e.user && !e.preview,
             3 => traits.is_some_and(|t| t.mono),
             4 => traits.is_some_and(|t| t.variable),
+            5 => self.is_disabled(&e.family.name),
             _ => true,
         };
         let by_language = match language.checked_sub(1).and_then(|i| self.languages.get(i)) {
@@ -541,6 +583,65 @@ impl Fonts {
             None => true,
         };
         by_category && by_language
+    }
+
+    fn is_disabled(&self, family: &str) -> bool {
+        self.cfg.fonts.disabled.iter().any(|d| d == family)
+    }
+
+    fn toggle_enabled(&mut self, ui: &mut Ui) {
+        let Some((e, _)) = self.face() else {
+            self.problem(ui, "Choose a font family first.");
+            return;
+        };
+        if e.preview {
+            self.problem(ui, "Install the font before disabling it.");
+            return;
+        }
+        let name = e.family.name.clone();
+        let mut disabled = self.cfg.fonts.disabled.clone();
+        let now_off = match disabled.iter().position(|d| *d == name) {
+            Some(i) => {
+                disabled.remove(i);
+                false
+            }
+            None => {
+                disabled.push(name.clone());
+                true
+            }
+        };
+        let mut paths: Vec<PathBuf> = self
+            .entries
+            .iter()
+            .filter(|e| disabled.contains(&e.family.name))
+            .flat_map(|e| e.family.faces.iter().map(|f| f.path.clone()))
+            .collect();
+        paths.sort();
+        paths.dedup();
+        let list = toml::Value::Array(
+            disabled
+                .iter()
+                .map(|d| toml::Value::String(d.clone()))
+                .collect(),
+        );
+        let saved = self
+            .component
+            .set_value("fonts.disabled", list)
+            .and_then(|()| install::write_rejects(&paths));
+        if let Err(e) = saved {
+            self.problem(ui, format!("{e:#}"));
+            return;
+        }
+        self.cfg.fonts.disabled = disabled;
+        self.fill_table(ui);
+        self.say(
+            ui,
+            format!(
+                "{name} is now {}. Updating the font cache\u{2026}",
+                if now_off { "disabled" } else { "enabled" }
+            ),
+        );
+        self.cache(ui);
     }
 
     fn fill_table(&mut self, ui: &mut Ui) {
@@ -560,7 +661,9 @@ impl Fonts {
                 cells: vec![
                     e.family.name.clone(),
                     e.family.faces.len().to_string(),
-                    if e.preview {
+                    if self.is_disabled(&e.family.name) {
+                        "Disabled".to_owned()
+                    } else if e.preview {
                         "Preview".to_owned()
                     } else if e.user {
                         "User".to_owned()
@@ -602,6 +705,7 @@ impl Fonts {
             })
             .unwrap_or(0);
         self.overrides.clear();
+        self.variations.clear();
         let styles: Vec<String> = self
             .selected
             .and_then(|i| self.entries.get(i))
@@ -631,6 +735,7 @@ impl Fonts {
             })
         });
         self.owner = None;
+        self.names = None;
         let path = self
             .face()
             .filter(|(e, _)| !e.user && !e.preview)
@@ -722,31 +827,58 @@ impl Fonts {
             t.update(|m| m.set(feature_rows));
             t.refresh()
         });
-        let axis_rows: Vec<Row> = self
+        self.rebuild_axes(ui);
+    }
+
+    fn rebuild_axes(&mut self, ui: &mut Ui) {
+        let parent = self.axes.id();
+        self.clear(ui, parent);
+        self.axis_sliders.clear();
+        let axes = self
             .loaded
             .as_ref()
-            .map(|l| {
-                l.info
-                    .axes
-                    .iter()
-                    .enumerate()
-                    .map(|(n, a)| Row {
-                        key: n as u64,
-                        cells: vec![
-                            a.tag.clone(),
-                            a.name.clone(),
-                            a.min.to_string(),
-                            a.default.to_string(),
-                            a.max.to_string(),
-                        ],
-                    })
-                    .collect()
-            })
+            .map(|l| l.info.axes.clone())
             .unwrap_or_default();
-        ui.update(self.axes, |t| {
-            t.update(|m| m.set(axis_rows));
-            t.refresh()
-        });
+        let label_w = ui.theme().metrics.form_label_w;
+        for a in axes {
+            let tag = tag_bytes(&a.tag);
+            let value = self
+                .variations
+                .iter()
+                .find(|(t, _)| *t == tag)
+                .map_or(a.default, |(_, v)| *v);
+            let row = ui.add(parent, Container::new(), Layout::row().gap(Space::Sm));
+            let title = if a.name.is_empty() {
+                a.tag.clone()
+            } else {
+                format!("{} ({})", a.name, a.tag)
+            };
+            ui.add(row, Label::new(title), Layout::default().width(label_w));
+            let slider = ui.add(
+                row,
+                Slider::new(f64::from(a.min), f64::from(a.max), f64::from(value))
+                    .decimals(1)
+                    .show_value(true),
+                Layout::default().grow(1.0),
+            );
+            self.axis_sliders.push((slider, tag));
+        }
+    }
+
+    fn axis_changed(&mut self, ui: &mut Ui, w: WidgetId) -> bool {
+        let Some((slider, tag)) = self.axis_sliders.iter().find(|(s, _)| s.id() == w).copied()
+        else {
+            return false;
+        };
+        let Some(v) = ui.get(slider).map(|s| s.value() as f32) else {
+            return true;
+        };
+        match self.variations.iter_mut().find(|(t, _)| *t == tag) {
+            Some(e) => e.1 = v,
+            None => self.variations.push((tag, v)),
+        }
+        self.refresh_preview(ui);
+        true
     }
 
     fn refresh_grid(&mut self, ui: &mut Ui) {
@@ -805,7 +937,8 @@ impl Fonts {
                 .weight(f.weight)
                 .italic(f.italic)
                 .with_size(size)
-                .features(&self.overrides),
+                .features(&self.overrides)
+                .variations(&self.variations),
         )
     }
 
@@ -1087,6 +1220,51 @@ impl Fonts {
         }
     }
 
+    fn by_name(&mut self, text: &str) -> Option<(u32, String)> {
+        let query = text.to_lowercase();
+        let words: Vec<&str> = query.split_whitespace().collect();
+        if words.is_empty() {
+            return None;
+        }
+        let again = self.names.as_ref().is_some_and(|n| n.query == query);
+        if !again {
+            let hits: Vec<u32> = self
+                .loaded
+                .as_ref()
+                .map(|l| {
+                    l.cps
+                        .iter()
+                        .copied()
+                        .filter(|cp| {
+                            char::from_u32(*cp)
+                                .and_then(unicode_names2::name)
+                                .map(|n| n.to_string().to_lowercase())
+                                .is_some_and(|n| words.iter().all(|w| n.contains(w)))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            self.names = Some(NameSearch {
+                query,
+                hits,
+                at: usize::MAX,
+            });
+        }
+        let found = self.names.as_mut().and_then(|n| {
+            n.at = n.at.wrapping_add(1);
+            if n.at >= n.hits.len() {
+                n.at = 0;
+            }
+            n.hits.get(n.at).map(|cp| (*cp, n.at, n.hits.len()))
+        });
+        found.map(|(cp, at, total)| {
+            (
+                cp,
+                format!("Match {} of {total}. Press Enter for the next.", at + 1),
+            )
+        })
+    }
+
     fn goto(&mut self, ui: &mut Ui) {
         let text = ui
             .get(self.goto)
@@ -1096,22 +1274,35 @@ impl Fonts {
             .strip_prefix("U+")
             .or_else(|| text.strip_prefix("u+"))
             .or_else(|| text.strip_prefix("0x"));
+        let mut note = None;
         let cp = match hex {
             Some(h) => u32::from_str_radix(h, 16).ok(),
             None => {
                 let mut it = text.chars();
                 match (it.next(), it.next()) {
                     (Some(c), None) => Some(u32::from(c)),
-                    _ => u32::from_str_radix(&text, 16).ok(),
+                    _ => match self.by_name(&text) {
+                        Some((cp, n)) => {
+                            note = Some(n);
+                            Some(cp)
+                        }
+                        None => u32::from_str_radix(&text, 16).ok(),
+                    },
                 }
             }
         };
         let Some(cp) = cp else {
-            self.problem(ui, format!("{text:?} is not a code point or a character."));
+            self.problem(
+                ui,
+                format!("{text:?} is not a code point, a character or part of a Unicode name."),
+            );
             return;
         };
         ui.update(self.canvas, |c| c.update(|g| g.select_at_or_after(cp)));
         self.refresh_glyph(ui);
+        if let Some(note) = note {
+            self.say(ui, note);
+        }
     }
 
     fn toggle_feature(&mut self, ui: &mut Ui, key: u64) {
@@ -1163,12 +1354,10 @@ impl Fonts {
                 ));
             }
             "preferences" => self.open_preferences(ui, None),
-            "refresh" => {
-                ui.env().text.borrow_mut().reload_fonts();
-                self.reload(ui);
-            }
+            "refresh" => self.refresh_families(ui),
             "install" => self.install_command(ui),
             "remove" => self.remove_command(ui),
+            "toggle_enabled" => self.toggle_enabled(ui),
             "compare" => self.pin(ui),
             "clear_compare" => {
                 self.pins.clear();
@@ -1212,11 +1401,20 @@ impl Fonts {
         let problem = problem_line(&loaded.problems);
         self.cfg = loaded.value;
         self.bind_keys(ui);
+        self.fill_table(ui);
         self.refresh_grid(ui);
         if let Some(p) = problem {
             self.problem(ui, p);
         }
     }
+}
+
+fn tag_bytes(tag: &str) -> [u8; 4] {
+    let mut out = [b' '; 4];
+    for (slot, b) in out.iter_mut().zip(tag.bytes()) {
+        *slot = b;
+    }
+    out
 }
 
 fn tag_text(tag: [u8; 4]) -> String {
@@ -1233,6 +1431,7 @@ fn font_role(key: &str) -> &'static str {
 
 impl App for Fonts {
     fn start(&mut self, ui: &mut Ui, waker: Waker) {
+        self.watcher = self.watch_fonts(&waker);
         self.waker = Some(waker);
         self.start_scan();
         if let Some(focus) = self.preferences.take() {
@@ -1241,6 +1440,10 @@ impl App for Fonts {
     }
 
     fn message(&mut self, ui: &mut Ui, msg: Message) {
+        let msg = match msg.downcast::<FontsChanged>() {
+            Ok(_) => return self.refresh_families(ui),
+            Err(m) => m,
+        };
         let msg = match msg.downcast::<Scanned>() {
             Ok(s) => return self.scanned(ui, *s),
             Err(m) => m,
@@ -1287,6 +1490,7 @@ impl App for Fonts {
                 self.refresh_preview(ui);
                 self.refresh_compare(ui);
             }
+            Event::Changed(w) if self.axis_changed(ui, w) => {}
             Event::Changed(w) if w == self.slider.id() => {
                 if let Some(v) = ui.get(self.slider).map(Slider::value) {
                     self.size = v as f32;
@@ -1296,6 +1500,7 @@ impl App for Fonts {
             Event::SelectionChanged(w, i) if w == self.style_box.id() => {
                 self.face = i;
                 self.overrides.clear();
+                self.variations.clear();
                 self.load_face(ui);
             }
             Event::SelectionChanged(w, _) if w == self.mode_box.id() => self.refresh_preview(ui),

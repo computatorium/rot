@@ -179,8 +179,11 @@ impl Component {
     }
 
     pub fn set(&self, path: &str, text: &str) -> anyhow::Result<()> {
+        self.set_value(path, self.schema.value_from_text(path, text))
+    }
+
+    pub fn set_value(&self, path: &str, value: toml::Value) -> anyhow::Result<()> {
         let file = config::user_file(self.schema.component())?;
-        let value = self.schema.value_from_text(path, text);
         config::set_key(
             &file,
             path,

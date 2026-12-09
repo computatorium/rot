@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 use parley::{
-    FontFamily, FontFamilyName, FontFeature, FontStyle, FontWeight, GenericFamily, Language,
+    FontFamily, FontFamilyName, FontFeature, FontStyle, FontVariation, FontWeight, GenericFamily, Language,
     LineHeight, StyleProperty,
 };
 use rot_base::stats::{self, Stat};
@@ -157,6 +157,15 @@ impl TextSystem {
         )));
         let features = features_of(style);
         b.push_default(StyleProperty::FontFeatures((&features[..]).into()));
+        let variations: Vec<FontVariation> = style
+            .variations
+            .iter()
+            .map(|(t, v)| FontVariation {
+                tag: parley::setting::Tag::new(t),
+                value: *v,
+            })
+            .collect();
+        b.push_default(StyleProperty::FontVariations((&variations[..]).into()));
         if let Some(l) = &self.locale {
             b.push_default(StyleProperty::Locale(Some(*l)));
         }

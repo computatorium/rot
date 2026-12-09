@@ -10,7 +10,7 @@ use std::time::Duration;
 use rot_base::Lru;
 use rot_codec::Frame;
 use rot_core::fmt;
-use rot_core::watch::Batch;
+use rot_core::watch::{self, Batch, Guard};
 use rot_desktop::Entry as AppEntry;
 use rot_desktop::mime::{Associations, MimeDb};
 use rot_desktop::thumbs::{self, Size};
@@ -32,7 +32,6 @@ use crate::edit::{self, Op, Session};
 use crate::folder::{Entry, Folder, Sort, Source, scan};
 use crate::load::{self, Loaded};
 use crate::strip::Strip;
-use crate::watch::{self, Watcher};
 
 const MAX_INFLIGHT: usize = 3;
 const CANCEL: u32 = 0;
@@ -215,7 +214,7 @@ pub struct Viewer {
     cache: Lru<u64, Arc<Loaded>>,
     inflight: HashSet<u64>,
     rev: u64,
-    watcher: Option<Watcher>,
+    watcher: Option<Guard>,
 
     anim_token: u64,
     paused: bool,
@@ -592,9 +591,12 @@ impl Viewer {
             Source::Dir(dir) => {
                 if let Some(w) = self.waker.clone() {
                     let sink = w.clone();
-                    self.watcher =
-                        watch::watch(&dir, move |batch| sink.send(Msg::Changes { rev, batch }))
-                            .ok();
+                    self.watcher = watch::watch_batched(
+                        "rot-image-watch",
+                        std::slice::from_ref(&dir),
+                        move |batch| sink.send(Msg::Changes { rev, batch }),
+                    )
+                    .ok();
                 }
                 if let Some(first) = initial.as_ref()
                     && let Some(e) = Entry::probe(first)
