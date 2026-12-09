@@ -636,7 +636,7 @@ mod tests {
             *seen.borrow_mut() = Some((
                 dir_mode & 0o777,
                 file_mode & 0o777,
-                rot_sys::fsutil::read_capped(&file, 1 << 20).unwrap(),
+                rot_sys::fsutil::read_capped(file, 1 << 20).unwrap(),
                 to.to_path_buf(),
                 file.to_path_buf(),
             ));

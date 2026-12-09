@@ -35,12 +35,10 @@ pub fn atomic_write(path: &Path, contents: &[u8], mode: u32) -> Result<()> {
         .parent()
         .ok_or_else(|| anyhow::anyhow!("{} has no parent directory", path.display()))?;
     fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    // The temporary name is short and independent of the target's name,
+    // so a target name at the file-system limit (255 bytes) still works.
     let tmp: PathBuf = dir.join(format!(
-        ".{name}.tmp-{}-{}",
+        ".rot-tmp-{}-{}",
         std::process::id(),
         COUNTER.fetch_add(1, Ordering::Relaxed)
     ));

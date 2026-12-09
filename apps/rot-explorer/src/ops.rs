@@ -928,7 +928,7 @@ mod tests {
     }
 
     fn read(p: &Path) -> String {
-        rot_sys::fsutil::read_capped(&p, 1 << 20).unwrap()
+        rot_sys::fsutil::read_capped(p, 1 << 20).unwrap()
     }
 
     #[test]
