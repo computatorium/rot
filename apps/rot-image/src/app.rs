@@ -2033,7 +2033,7 @@ impl Viewer {
             }
             "zoom_in" => self.zoom_step(ui, 1),
             "zoom_out" => self.zoom_step(ui, -1),
-            "zoom_fit" => self.set_fit(ui, Fit::Window),
+            "zoom_fit" | "zoom_reset" => self.set_fit(ui, Fit::Window),
             "zoom_fill" => self.set_fit(ui, Fit::Fill),
             "zoom_width" => self.set_fit(ui, Fit::Width),
             "zoom_height" => self.set_fit(ui, Fit::Height),

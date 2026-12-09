@@ -95,7 +95,15 @@ pub fn argv(args: impl IntoIterator<Item = OsString>) -> Argv {
     let mut it = args.into_iter().peekable();
     while let Some(a) = it.next() {
         let text = a.to_str();
-        if text == Some("--preferences") {
+        if text == Some("--version") {
+            let exe = std::env::current_exe().ok();
+            let name = exe
+                .as_deref()
+                .and_then(|p| p.file_name())
+                .map_or_else(|| "rot".into(), |n| n.to_string_lossy());
+            println!("{name} {}", env!("CARGO_PKG_VERSION"));
+            std::process::exit(0);
+        } else if text == Some("--preferences") {
             let key = it.next_if(|n| n.to_str().is_some_and(|n| !n.starts_with('-')));
             out.preferences = Some(key.and_then(|k| k.into_string().ok()));
         } else if let Some(k) = text.and_then(|t| t.strip_prefix("--preferences=")) {

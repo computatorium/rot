@@ -34,6 +34,7 @@ password is kept in the Secret Service.
   --reminders     Show reminders while no window is open (what
                   rot-calendar-reminders.service runs).
   --preferences [KEY]  Open the preferences.
+  --version       Show the version.
   -h, --help      Show this help.
 
 Keys: Ctrl+N new event, Ctrl+T today, Ctrl+G go to date, PageUp and

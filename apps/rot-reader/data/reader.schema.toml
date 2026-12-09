@@ -181,21 +181,7 @@ label = "Forward"
 menu = "Go"
 
 [[command]]
-name = "zoom_in"
-chord = "Ctrl+=|Ctrl++"
-scope = "global"
-label = "Zoom in"
-menu = "View"
-
-[[command]]
-name = "zoom_out"
-chord = "Ctrl+-"
-scope = "global"
-label = "Zoom out"
-menu = "View"
-
-[[command]]
-name = "zoom_actual"
+name = "zoom_reset"
 chord = "Ctrl+0"
 scope = "global"
 label = "Actual size"
@@ -255,13 +241,6 @@ name = "presentation"
 chord = "F5"
 scope = "global"
 label = "Presentation"
-menu = "View"
-
-[[command]]
-name = "fullscreen"
-chord = "F11"
-scope = "global"
-label = "Full screen"
 menu = "View"
 
 [[command]]

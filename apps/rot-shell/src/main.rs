@@ -62,7 +62,7 @@ pub enum Msg {
 const USAGE: &str = "usage: rot-shell [--version]\n       rot-shell msg dnd on|off|toggle|status\n       rot-shell msg volume up|down|mute\n       rot-shell msg brightness up|down|set PERCENT\n       rot-shell msg media play-pause|next|previous\n       rot-shell msg notifications toggle|clear";
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args = rot_ui::standard::argv(std::env::args_os().skip(1)).text();
     match args
         .iter()
         .map(String::as_str)
@@ -70,10 +70,6 @@ fn main() -> ExitCode {
         .as_slice()
     {
         [] => run(),
-        ["--version"] | ["-V"] => {
-            println!("rot-shell {}", env!("CARGO_PKG_VERSION"));
-            ExitCode::SUCCESS
-        }
         ["--help"] | ["-h"] => {
             println!("{USAGE}");
             ExitCode::SUCCESS

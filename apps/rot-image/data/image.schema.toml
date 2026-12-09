@@ -206,7 +206,7 @@ menu = "View"
 
 [[command]]
 name = "zoom_fit"
-chord = "f|Ctrl+0"
+chord = "f"
 scope = "focused"
 label = "Fit the window"
 menu = "View"
@@ -237,13 +237,6 @@ name = "zoom_actual"
 chord = "1"
 scope = "focused"
 label = "Actual size"
-menu = "View"
-
-[[command]]
-name = "fullscreen"
-chord = "F11"
-scope = "global"
-label = "Full screen"
 menu = "View"
 
 [[command]]

@@ -21,6 +21,7 @@ World clocks, alarms, timers and a stopwatch.
 
   PAGE            Open this page: world, alarms, timers, stopwatch.
   --ring KIND ID  Ring an alarm or timer (what its systemd unit runs).
+  --version       Show the version.
   -h, --help      Show this help.
 
 Keys: Ctrl+1..4 pages, Ctrl+N new, Delete remove, Space start or stop,

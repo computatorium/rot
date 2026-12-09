@@ -165,13 +165,6 @@ label = "Previous"
 menu = "Playback"
 
 [[command]]
-name = "fullscreen"
-chord = "F11"
-scope = "global"
-label = "Full screen"
-menu = "View"
-
-[[command]]
 name = "pip"
 chord = "Ctrl+P"
 scope = "global"
