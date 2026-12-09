@@ -1771,7 +1771,7 @@ impl Explorer {
             return;
         };
         // ui-thread-io: local config
-        let text = std::fs::read_to_string(places::bookmarks_path(&self.env.config_home))
+        let text = rot_sys::fsutil::read_capped(&places::bookmarks_path(&self.env.config_home), 1 << 20)
             .unwrap_or_default();
         let has = places::parse_bookmarks(&text).iter().any(|b| b.path == dir);
         let new = places::edit_bookmarks(&text, &dir, !has);

@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 /// Videos as set in `user-dirs.dirs`, keeping only those that exist and are
 /// not the home folder itself.
 pub fn user_dirs(home: &Path, config_home: &Path) -> Vec<(&'static str, PathBuf)> {
-    let text = std::fs::read_to_string(config_home.join("user-dirs.dirs")).unwrap_or_default();
+    let text = rot_sys::fsutil::read_capped(&config_home.join("user-dirs.dirs"), 1 << 20).unwrap_or_default();
     parse_user_dirs(&text, home)
         .into_iter()
         .filter(|(_, p)| p.is_dir())
@@ -183,7 +183,7 @@ pub fn parse_mountinfo(text: &str, home: &Path) -> Vec<Mount> {
 }
 
 pub fn read_mounts(home: &Path) -> Vec<Mount> {
-    std::fs::read_to_string("/proc/self/mountinfo")
+    rot_sys::fsutil::read_capped(std::path::Path::new("/proc/self/mountinfo"), 1 << 20)
         .map(|t| parse_mountinfo(&t, home))
         .unwrap_or_default()
 }
@@ -236,7 +236,7 @@ pub fn bookmarks_path(config_home: &Path) -> PathBuf {
 }
 
 pub fn read_bookmarks(config_home: &Path) -> Vec<Bookmark> {
-    std::fs::read_to_string(bookmarks_path(config_home))
+    rot_sys::fsutil::read_capped(&bookmarks_path(config_home), 1 << 20)
         .map(|t| parse_bookmarks(&t))
         .unwrap_or_default()
 }

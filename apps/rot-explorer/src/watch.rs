@@ -262,8 +262,8 @@ mod tests {
         std::fs::create_dir(t.0.join("sub")).unwrap();
         let (tx, rx) = mpsc::channel();
         let w = watch(vec![t.0.clone()], 1, move |b| tx.send(b).is_ok()).unwrap();
-        std::fs::write(t.0.join("hello"), "x").unwrap();
-        std::fs::write(t.0.join("sub/deep"), "x").unwrap();
+        rot_sys::fsutil::atomic_write(&t.0.join("hello"), "x".as_bytes(), 0o644).unwrap();
+        rot_sys::fsutil::atomic_write(&t.0.join("sub/deep"), "x".as_bytes(), 0o644).unwrap();
         let mut seen = BTreeSet::new();
         while let Ok(b) = rx.recv_timeout(Duration::from_secs(5)) {
             seen.extend(b.paths);

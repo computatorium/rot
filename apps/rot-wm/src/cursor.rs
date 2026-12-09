@@ -85,7 +85,7 @@ impl Cursors {
             .chain(fallbacks(icon).iter().copied())
             .find_map(|name| {
                 let path = self.theme.load_icon(name)?;
-                let data = std::fs::read(path).ok()?;
+                let data = rot_sys::fsutil::read_bytes_capped(&path, 64 << 20).ok()?;
                 parse_xcursor(&data)
             })
             .filter(|v| !v.is_empty())

@@ -185,7 +185,7 @@ pub fn memory(meminfo: &str) -> Option<String> {
 pub fn load() -> Result<About, String> {
     let status = crate::sys::rot_json(&["status"])?;
     let hw = crate::sys::rot_json(&["hardware"])?;
-    let mem = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
+    let mem = rot_sys::fsutil::read_capped(std::path::Path::new("/proc/meminfo"), 1 << 20).unwrap_or_default();
     Ok(About::from_json(&status, &hw, &mem))
 }
 

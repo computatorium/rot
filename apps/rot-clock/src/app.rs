@@ -6,7 +6,7 @@
 //! unit files with the state at start and after every change.
 
 use std::rc::Rc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, Zoned};
@@ -126,9 +126,7 @@ pub struct Clock {
 }
 
 fn unix_ms() -> u128 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis())
+    u128::try_from(Timestamp::now().as_millisecond()).unwrap_or(0)
 }
 
 impl Clock {
@@ -1017,7 +1015,7 @@ impl Clock {
                 if let Some(s) = dui.get(id) {
                     w.send(PrefSet {
                         key,
-                        value: format!("{}", s.value().round() as i64),
+                        value: format!("{}", rot_base::round_step(s.value(), 1.0) as i64),
                     });
                 }
             }),

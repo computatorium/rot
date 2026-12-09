@@ -157,10 +157,7 @@ mod tests {
         let env = tmp.env();
         let f = Target::Wm.user_path(&env);
         std::fs::create_dir_all(f.parent().unwrap()).unwrap();
-        std::fs::write(
-            &f,
-            "schema = 1\n[general]\ngaps_inner = 10\nlayout = \"grid\"\nsmart_gaps = false\n",
-        )
+        rot_sys::fsutil::atomic_write(&f, "schema = 1\n[general]\ngaps_inner = 10\nlayout = \"grid\"\nsmart_gaps = false\n".as_bytes(), 0o644)
         .unwrap();
         let p = page();
         let l = Layers::load(&env, Target::Wm).unwrap();

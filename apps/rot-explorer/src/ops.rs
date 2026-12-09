@@ -928,7 +928,7 @@ mod tests {
     }
 
     fn read(p: &Path) -> String {
-        fs::read_to_string(p).unwrap()
+        rot_sys::fsutil::read_capped(&p, 1 << 20).unwrap()
     }
 
     #[test]
@@ -1127,7 +1127,7 @@ mod tests {
         let t = Tmp::new();
         let big = t.dir("src");
         for i in 0..5 {
-            fs::write(big.join(format!("f{i}")), vec![7u8; 3 << 20]).unwrap();
+            rot_sys::fsutil::atomic_write(&big.join(format!("f{i}")), &vec![7u8; 3 << 20], 0o644).unwrap();
         }
         let dest = t.dir("dest");
         let run = Run::new(&[]);
@@ -1334,7 +1334,7 @@ mod tests {
         let out = Engine::new("Testing", &cancel, &mut progress, &mut ask)
             .copy(&[t.path().join("src/f.txt")], &t.path().join("dest"));
         assert!(out.cancelled);
-        assert_eq!(fs::read(&old).unwrap(), b"the original");
+        assert_eq!(rot_sys::fsutil::read_bytes_capped(&old, 64 << 20).unwrap(), b"the original");
         assert!(leftovers(&t.path().join("dest")).is_empty());
     }
 
@@ -1406,16 +1406,16 @@ mod tests {
         let name = odd(b"caf\xe9 \xff.txt");
         let src = t.path().join("src").join(&name);
         fs::create_dir_all(src.parent().unwrap()).unwrap();
-        fs::write(&src, "odd").unwrap();
+        rot_sys::fsutil::atomic_write(&src, "odd".as_bytes(), 0o644).unwrap();
         let dest = t.dir("dest");
         let run = Run::new(&[(Resolution::KeepBoth, false)]);
         let out = run.go(|e| e.copy(std::slice::from_ref(&src), &dest));
         assert!(out.ok(), "{:?}", out.errors);
-        assert_eq!(fs::read(dest.join(&name)).unwrap(), b"odd");
+        assert_eq!(rot_sys::fsutil::read_bytes_capped(&dest.join(&name), 64 << 20).unwrap(), b"odd");
         let out = run.go(|e| e.copy(std::slice::from_ref(&src), &dest));
         assert!(out.ok(), "{:?}", out.errors);
         let both = dest.join(odd(b"caf\xe9 \xff (copy).txt"));
-        assert_eq!(fs::read(both).unwrap(), b"odd");
+        assert_eq!(rot_sys::fsutil::read_bytes_capped(&both, 64 << 20).unwrap(), b"odd");
 
         let home = home_trash(&t.dir("data"));
         let uid = rot_sys::user::uid();
@@ -1435,7 +1435,7 @@ mod tests {
         };
         let out = run.go(|e| e.restore(&[restore]));
         assert!(out.ok(), "{:?}", out.errors);
-        assert_eq!(fs::read(&src).unwrap(), b"odd");
+        assert_eq!(rot_sys::fsutil::read_bytes_capped(&src, 64 << 20).unwrap(), b"odd");
     }
 
     #[test]

@@ -91,7 +91,7 @@ pub fn run(json: bool, yes: bool, cmd: ProfileCmd) -> Result<()> {
             let changed: Vec<&std::path::PathBuf> = files
                 .iter()
                 .filter(|f| {
-                    std::fs::read(src_root.join(f)).ok() != std::fs::read(home.join(f)).ok()
+                    rot_sys::fsutil::read_bytes_capped(&src_root.join(f), 64 << 20).ok() != rot_sys::fsutil::read_bytes_capped(&home.join(f), 64 << 20).ok()
                 })
                 .collect();
             if d.install.is_empty() && changed.is_empty() {
@@ -117,7 +117,7 @@ pub fn run(json: bool, yes: bool, cmd: ProfileCmd) -> Result<()> {
                 )?;
             }
             for f in changed {
-                write_with_backup(&std::fs::read(src_root.join(f))?, &home.join(f))?;
+                write_with_backup(&rot_sys::fsutil::read_bytes_capped(&src_root.join(f), 64 << 20)?, &home.join(f))?;
             }
             if !d.install_aur.is_empty() {
                 eprintln!(

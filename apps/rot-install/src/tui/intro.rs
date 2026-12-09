@@ -55,13 +55,13 @@ fn network() -> (Vec<String>, bool) {
     if let Ok(rd) = std::fs::read_dir("/sys/class/net") {
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
-            let state = std::fs::read_to_string(e.path().join("operstate")).unwrap_or_default();
+            let state = rot_sys::fsutil::read_capped(&e.path().join("operstate"), 1 << 20).unwrap_or_default();
             if name != "lo" && state.trim() == "up" {
                 up.push(name);
             }
         }
     }
-    let route = std::fs::read_to_string("/proc/net/route")
+    let route = rot_sys::fsutil::read_capped(std::path::Path::new("/proc/net/route"), 1 << 20)
         .map(|t| {
             t.lines()
                 .skip(1)

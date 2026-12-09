@@ -2,3 +2,28 @@ allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-panic-in-tests = true
 allow-indexing-slicing-in-tests = true
+
+disallowed-methods = [
+  { path = "std::process::Command::new", reason = "spawn through rot_sys::process::Cmd" },
+  { path = "std::thread::sleep", reason = "wait with Waker::send_after, Cx::set_timer, CancelToken::wait_timeout or rot_core::watch::Batcher" },
+  { path = "std::fs::write", reason = "write with rot_sys::fsutil::atomic_write" },
+  { path = "std::fs::read_to_string", reason = "read with rot_sys::fsutil::read_opt / read_capped (bounded)" },
+  { path = "std::fs::read", reason = "read with rot_sys::fsutil::read_bytes_capped (bounded)" },
+  { path = "std::env::home_dir", reason = "rot_sys::fsutil::home" },
+  { path = "std::time::SystemTime::now", reason = "wall-clock time is rot_core::locale::now() (jiff)" },
+  { path = "f32::round", reason = "pixels: rot_base::px/snap/line_px; value steps: rot_base::round_step" },
+  { path = "f64::round", reason = "pixels: rot_base::px/snap/line_px; value steps: rot_base::round_step" },
+  { path = "libc::time", reason = "jiff via rot_core::locale", allow-invalid = true },
+  { path = "libc::localtime_r", reason = "jiff via rot_core::locale", allow-invalid = true },
+  { path = "libc::gmtime_r", reason = "jiff via rot_core::locale", allow-invalid = true },
+  { path = "libc::mktime", reason = "jiff via rot_core::locale", allow-invalid = true },
+  { path = "libc::strftime", reason = "rot_core::locale::strftime", allow-invalid = true },
+  { path = "libc::tzset", reason = "jiff via rot_core::locale", allow-invalid = true },
+  { path = "libc::clock_gettime", reason = "std::time::Instant", allow-invalid = true },
+]
+disallowed-types = [
+  { path = "std::process::Command", reason = "rot_sys::process::Cmd" },
+  { path = "chrono::DateTime", reason = "jiff via rot_core::locale", allow-invalid = true },
+  { path = "chrono::NaiveDateTime", reason = "jiff via rot_core::locale", allow-invalid = true },
+  { path = "chrono::NaiveDate", reason = "rot_core::locale::CivilDate", allow-invalid = true },
+]

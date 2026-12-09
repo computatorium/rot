@@ -23,9 +23,6 @@
 //! output-management client): the CRTC is released and the connector is
 //! kept as an [`OffHead`](super::OffHead) until it is enabled again.
 
-// DRM/EGL, shm and libwayland handles, and fork/exec hooks have no safe API.
-#![allow(unsafe_code)]
-
 use std::collections::HashMap;
 use std::path::Path;
 use std::time::Duration;
@@ -245,7 +242,9 @@ pub fn create() -> Result<(Backend, LibSeatSessionNotifier)> {
         // of games competing for the GPU.
         let ctx = EGLContext::new_with_priority(display, ContextPriority::High)?;
         // SAFETY: the context is used only from the event-loop thread.
-        Ok(unsafe { GlesRenderer::new(ctx) }?)
+        #[expect(unsafe_code, reason = "GlesRenderer::new takes ownership of a raw EGL context")]
+        let renderer = unsafe { GlesRenderer::new(ctx) }?;
+        Ok(renderer)
     }))
     .map_err(|e| anyhow!("GPU manager: {e}"))?;
     let libinput =
@@ -416,6 +415,7 @@ fn device_added(rot: &mut Rot, dev: libc::dev_t, path: &Path) -> Result<()> {
     let render_node = (|| {
         // SAFETY: the GBM device outlives the display (both are dropped
         // with the device).
+        #[expect(unsafe_code, reason = "EGLDisplay::new borrows the GBM device by raw handle")]
         let display = unsafe { EGLDisplay::new(gbm.clone()) }.ok()?;
         let egl = EGLDevice::device_for_display(&display).ok()?;
         if egl.is_software() && !is_primary {

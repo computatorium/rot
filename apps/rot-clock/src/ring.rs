@@ -188,7 +188,7 @@ pub fn run(kind: Kind, id: &str) -> Result<()> {
         Err(e) => {
             // No notification server: only the sound tells the user.
             eprintln!("rot-clock: cannot show the notification: {e:#}");
-            std::thread::sleep(limit);
+            let _ = rot_sys::cancel::CancelToken::new().wait_timeout(limit);
             if let Some(s) = sound {
                 s.stop();
             }

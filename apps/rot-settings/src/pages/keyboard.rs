@@ -207,10 +207,7 @@ mod tests {
         let env = tmp.env();
         let f = Target::Wm.user_path(&env);
         std::fs::create_dir_all(f.parent().unwrap()).unwrap();
-        std::fs::write(
-            &f,
-            "schema = 1\n[bindings]\n\"Super+Return\" = \"spawn alacritty\"\n\"Super+d\" = \"none\"\n\"Super+x\" = \"close\"\n",
-        )
+        rot_sys::fsutil::atomic_write(&f, "schema = 1\n[bindings]\n\"Super+Return\" = \"spawn alacritty\"\n\"Super+d\" = \"none\"\n\"Super+x\" = \"close\"\n".as_bytes(), 0o644)
         .unwrap();
         let rows = bindings(&Layers::load(&env, Target::Wm).unwrap());
         let get = |k: &str| rows.iter().find(|(c, _)| c == k).map(|(_, a)| a.as_str());

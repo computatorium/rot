@@ -257,10 +257,9 @@ impl Default for State {
 pub fn new_id() -> String {
     let mut b = [0u8; 8];
     if getrandom::fill(&mut b).is_err() {
-        let n = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos());
-        b = (n as u64).to_le_bytes();
+        b = jiff::Timestamp::now().as_nanosecond().to_le_bytes()[..8]
+            .try_into()
+            .unwrap_or(b);
     }
     format!("{:016x}", u64::from_le_bytes(b))
 }
@@ -405,15 +404,7 @@ impl Store {
         std::fs::create_dir_all(&self.dir)
             .with_context(|| format!("creating {}", self.dir.display()))?;
         let path = self.dir.join("state.lock");
-        let mut last = None;
-        for _ in 0..100 {
-            match rot_sys::lock::Lock::try_acquire(&path) {
-                Ok(l) => return Ok(l),
-                Err(e) => last = Some(e),
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        Err(last.unwrap_or_else(|| anyhow::anyhow!("state is locked")))
+        rot_sys::lock::Lock::acquire_timeout(&path, Duration::from_secs(2))
     }
 
     /// Read, change and write the state under the lock; returns the new
@@ -554,11 +545,11 @@ mod tests {
     #[test]
     fn an_unreadable_file_is_never_overwritten() {
         let dir = tmp("corrupt");
-        std::fs::write(dir.join("state.toml"), "alarms = 3 [").unwrap();
+        rot_sys::fsutil::atomic_write(&dir.join("state.toml"), "alarms = 3 [".as_bytes(), 0o644).unwrap();
         let mut s = Store::in_dir(dir.clone());
         assert!(s.update(|s| s.places.push("UTC".into())).is_err());
         assert_eq!(
-            std::fs::read_to_string(dir.join("state.toml")).unwrap(),
+            rot_sys::fsutil::read_capped(&dir.join("state.toml"), 1 << 20).unwrap(),
             "alarms = 3 ["
         );
         std::fs::remove_dir_all(dir).unwrap();

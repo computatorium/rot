@@ -58,7 +58,7 @@ impl Env {
             catalog: Catalog::system()?,
             rules: Rules::system()?,
             facts: rot_install::facts::gather(),
-            live_pacman_conf: std::fs::read_to_string("/etc/pacman.conf")
+            live_pacman_conf: rot_sys::fsutil::read_capped(std::path::Path::new("/etc/pacman.conf"), 1 << 20)
                 .context("reading /etc/pacman.conf")?,
             dry_run,
             firstboot,
@@ -483,10 +483,7 @@ fn run_inner(
 
 /// UTC timestamp (RFC 3339, seconds) for the receipt.
 pub fn now_utc() -> String {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
+    let secs = rot_core::fmt::now();
     let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
     // Civil-from-days (Howard Hinnant).
     let z = days + 719_468;
@@ -536,7 +533,7 @@ mod planned_tests {
                 .secret(rot_install::system::USER_SECRET),
         ];
         log_planned(&mut sink, "system", &steps).unwrap();
-        let text = std::fs::read_to_string(&path).unwrap();
+        let text = rot_sys::fsutil::read_capped(&path, 1 << 20).unwrap();
         std::fs::remove_file(&path).unwrap();
         let lines: Vec<serde_json::Value> = text
             .lines()
