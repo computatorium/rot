@@ -4492,6 +4492,7 @@ dependencies = [
  "async-io",
  "futures-lite",
  "jiff",
+ "rot-base",
  "rot-core",
  "rot-desktop",
  "rot-sys",

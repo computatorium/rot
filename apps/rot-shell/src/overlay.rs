@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use rot_text::Elide;
 use rot_ui::{
     Align, Anchor, Button, ButtonStyle, Container, Edge, Extent, Icon, Id, KeyboardMode, Label,
@@ -7,7 +5,7 @@ use rot_ui::{
     Ui, WidgetId,
 };
 
-use crate::bar::fill;
+use crate::bar::{self, fill};
 use crate::config;
 use crate::notes;
 use crate::notify::Queue;
@@ -76,7 +74,7 @@ pub fn menu_spec(m: &Metrics, spot: &MenuSpot) -> LayerSpec {
             POPUP,
             Layer::Overlay,
             corner(true, true),
-            Extent::Px(m.search_w as u32),
+            Extent::Px(bar::logical_u32(m.search_w)),
             Extent::Content { max: u32::MAX },
             KeyboardMode::Exclusive,
         )
@@ -155,7 +153,7 @@ pub fn switcher_spec(m: &Metrics, cfg: &config::Switcher) -> LayerSpec {
         Anchor::default(),
         Extent::Output {
             fraction: f32::from(u16::try_from(cfg.width).unwrap_or(100)) / 100.0,
-            min: m.search_w as u32,
+            min: bar::logical_u32(m.search_w),
             max: u32::MAX,
         },
         Extent::Content { max: u32::MAX },
@@ -163,19 +161,27 @@ pub fn switcher_spec(m: &Metrics, cfg: &config::Switcher) -> LayerSpec {
     )
 }
 
-#[derive(Default)]
-pub struct IconNames(HashMap<String, String>);
+const ICON_CACHE_BYTES: usize = 32 << 10;
+
+pub struct IconNames(rot_base::Lru<String, String>);
+
+impl Default for IconNames {
+    fn default() -> IconNames {
+        IconNames(rot_base::Lru::new(ICON_CACHE_BYTES))
+    }
+}
 
 impl IconNames {
     pub fn of(&mut self, app_id: &str) -> String {
-        self.0
-            .entry(app_id.to_string())
-            .or_insert_with(|| {
-                rot_desktop::load_id(&format!("{app_id}.desktop"))
-                    .and_then(|e| e.icon)
-                    .unwrap_or_else(|| app_id.to_string())
-            })
-            .clone()
+        if let Some(name) = self.0.get(&app_id.to_string()) {
+            return name.clone();
+        }
+        let name = rot_desktop::load_id(&format!("{app_id}.desktop"))
+            .and_then(|e| e.icon)
+            .unwrap_or_else(|| app_id.to_string());
+        let cost = app_id.len() + name.len();
+        self.0.insert(app_id.to_string(), name.clone(), cost);
+        name
     }
 }
 
@@ -230,7 +236,7 @@ pub fn build_switcher(ui: &mut Ui, sw: &Switch, icons: &mut IconNames) {
 
 pub fn osd_spec(m: &Metrics) -> LayerSpec {
     LayerSpec {
-        margin_bottom: m.xxl as i32,
+        margin_bottom: bar::logical(m.xxl),
         ..spec(
             "rot-shell-osd",
             Layer::Overlay,
@@ -238,7 +244,7 @@ pub fn osd_spec(m: &Metrics) -> LayerSpec {
                 bottom: true,
                 ..Anchor::default()
             },
-            Extent::Px(m.form_control_w as u32),
+            Extent::Px(bar::logical_u32(m.form_control_w)),
             Extent::Content { max: u32::MAX },
             KeyboardMode::None,
         )
@@ -271,7 +277,7 @@ pub fn history_spec(
     bar_h: u32,
     bottom: bool,
 ) -> LayerSpec {
-    let gap = m.sm as i32;
+    let gap = bar::logical(m.sm);
     LayerSpec {
         margin_top: Extent::Px(if bottom { 0 } else { bar_h }),
         margin_bottom: if bottom {

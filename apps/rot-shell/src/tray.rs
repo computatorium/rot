@@ -478,7 +478,8 @@ fn pixmaps(v: Option<TypedPixmaps>) -> Vec<Pixmap> {
         .into_iter()
         .filter_map(|(w, h, argb)| {
             let (w, h) = (u32::try_from(w).ok()?, u32::try_from(h).ok()?);
-            (w > 0 && h > 0 && w <= MAX_PIXMAP_SIDE && h <= MAX_PIXMAP_SIDE).then_some(Pixmap {
+            let sized = w > 0 && h > 0 && w <= MAX_PIXMAP_SIDE && h <= MAX_PIXMAP_SIDE;
+            (sized && argb.len() as u64 == u64::from(w) * u64::from(h) * 4).then_some(Pixmap {
                 w,
                 h,
                 argb,

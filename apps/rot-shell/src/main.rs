@@ -44,7 +44,7 @@ pub enum Msg {
 
     TrayMenu(String, Option<rot_ui::Menu>),
 
-    Tick,
+    Tick(u64),
 
     Wm(Box<wmlink::WmEvent>),
 
@@ -59,7 +59,21 @@ pub enum Msg {
     Autohide(u64),
 }
 
-const USAGE: &str = "usage: rot-shell [--version]\n       rot-shell msg dnd on|off|toggle|status\n       rot-shell msg volume up|down|mute\n       rot-shell msg brightness up|down|set PERCENT\n       rot-shell msg media play-pause|next|previous\n       rot-shell msg notifications toggle|clear";
+const USAGE: &str = "\
+Usage: rot-shell
+       rot-shell msg REQUEST
+
+The Rot bar, notifications, tray and on-screen displays.
+
+  msg dnd on|off|toggle|status
+  msg volume up|down|mute
+  msg brightness up|down|set PERCENT
+  msg media play-pause|next|previous
+  msg notifications toggle|clear
+  --version       Show the version.
+  -h, --help      Show this help.
+
+Configuration: ~/.config/rot/shell.toml (see /usr/share/rot/shell.toml).";
 
 fn main() -> ExitCode {
     let args = rot_ui::standard::argv(std::env::args_os().skip(1)).text();

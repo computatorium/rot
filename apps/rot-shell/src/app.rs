@@ -98,6 +98,7 @@ struct Shell {
     bar_shown: bool,
     bar_hover: bool,
     popup_hold: bool,
+    tick_gen: u64,
     autohide_gen: u64,
     socket: Option<std::path::PathBuf>,
 }
@@ -152,6 +153,7 @@ pub fn run(read: rot_ui::standard::Config<Config>) -> Result<()> {
                 bar_shown,
                 bar_hover: false,
                 popup_hold: false,
+                tick_gen: 0,
                 autohide_gen: 0,
                 socket: None,
             }
@@ -164,6 +166,8 @@ fn report(notes: &[String]) {
         rot_desktop::notify::problem("rot-shell", "shell.toml has problems", &notes.join("; "));
     }
 }
+
+const MAX_SCROLL_STEPS: f64 = 16.0;
 
 fn notches(dy: f32, steps120: i32) -> f64 {
     const PIXELS_PER_NOTCH: f64 = 15.0;
@@ -188,7 +192,7 @@ impl Shell {
         let height = bar::height(&m);
         let autohide = self.model.cfg.bar.autohide;
         let shown = if autohide && !self.bar_shown {
-            m.border as u32
+            bar::logical_u32(m.border)
         } else {
             height
         };
@@ -230,9 +234,9 @@ impl Shell {
                 bottom: false,
             },
             width: Extent::Px(self.model.cfg.notifications.width),
-            height: Extent::Content { max: 4000 },
-            margin_top: Extent::Px(edge as u32),
-            margin_right: edge as i32,
+            height: Extent::Content { max: u32::MAX },
+            margin_top: Extent::Px(bar::logical_u32(edge)),
+            margin_right: bar::logical(edge),
             margin_bottom: 0,
             margin_left: 0,
             keyboard: KeyboardMode::None,
@@ -515,7 +519,8 @@ impl Shell {
                     self.on_expiry();
                 }
             }
-            Msg::Tick => self.tick_clock(),
+            Msg::Tick(g) if g == self.tick_gen => self.tick_clock(),
+            Msg::Tick(_) => {}
             Msg::Session(c) => self.dbus = c,
             Msg::TrayItem(i) => {
                 self.model.tray_upsert(*i);
@@ -531,6 +536,7 @@ impl Shell {
     }
 
     fn tick_clock(&mut self) {
+        self.tick_gen += 1;
         let at = Zoned::now();
         let fmt = &self.model.cfg.clock.format;
         let text = clock_text(fmt, &at);
@@ -541,7 +547,10 @@ impl Shell {
         if let Some(w) = &self.waker {
             let secs = u64::try_from(at.timestamp().as_second()).unwrap_or(0);
             let nanos = u32::try_from(at.subsec_nanosecond()).unwrap_or(0);
-            w.send_after(next_wake(secs, nanos, format_has_seconds(fmt)), Msg::Tick);
+            w.send_after(
+                next_wake(secs, nanos, format_has_seconds(fmt)),
+                Msg::Tick(self.tick_gen),
+            );
         }
     }
 
@@ -606,10 +615,10 @@ impl Shell {
     }
 
     fn open_calendar(&mut self, host: &mut Host<'_>, surface: SurfaceId) {
-        self.popup_hold = true;
         let Some((area, b)) = self.area_bounds(host, surface, Target::Clock) else {
             return;
         };
+        self.popup_hold = true;
         let today = CivilDate::today();
         let mut grid = DateGrid::new(today.year(), today.month())
             .header(true)
@@ -622,7 +631,6 @@ impl Shell {
     }
 
     fn tray_click(&mut self, host: &mut Host<'_>, surface: SurfaceId, i: usize, button: u32) {
-        self.popup_hold = true;
         let Some(item) = self.model.tray.get(i).cloned() else {
             return;
         };
@@ -630,6 +638,7 @@ impl Shell {
             return;
         };
         let Some(c) = self.dbus.clone() else { return };
+        self.popup_hold = true;
         if button == BUTTON_RIGHT || (button == BUTTON_LEFT && item.is_menu) {
             if !item.menu_path.is_empty()
                 && let Some(w) = &self.waker
@@ -647,7 +656,7 @@ impl Shell {
             } else {
                 "SecondaryActivate"
             };
-            tray::activate(&c, &item.id, method, b.x0 as i32, b.y1 as i32);
+            tray::activate(&c, &item.id, method, bar::logical(b.x0), bar::logical(b.y1));
         }
     }
 
@@ -675,9 +684,9 @@ impl Shell {
     }
 
     fn open_power_menu(&mut self, host: &mut Host<'_>, surface: SurfaceId, button: WidgetId) {
-        self.popup_hold = true;
         let Some(ui) = host.ui(surface) else { return };
         let Some(b) = ui.bounds(button) else { return };
+        self.popup_hold = true;
         let menu = Menu::new(vec![
             MenuItem::new("Lock", "power:lock"),
             MenuItem::new("Suspend", "power:suspend"),
@@ -732,7 +741,7 @@ impl Shell {
         }
         self.scroll_acc -= steps;
         let dir = if steps > 0.0 { 1 } else { -1 };
-        for _ in 0..steps.abs() as usize {
+        for _ in 0..steps.abs().min(MAX_SCROLL_STEPS) as usize {
             match target {
                 Target::Tags => {
                     let Some(key) = self.bar_of(surface).and_then(|b| b.key.clone()) else {
@@ -871,7 +880,7 @@ impl Shell {
     fn bell_click(&mut self, host: &mut Host<'_>, surface: SurfaceId, button: u32) {
         match button {
             BUTTON_LEFT => {
-                self.popup_hold = true;
+                self.popup_hold = self.history.is_none();
                 let output = host.output_of(surface);
                 self.toggle_history(host, output);
             }
@@ -962,8 +971,8 @@ impl Shell {
             .and_then(|o| o.logical_size)
             .unwrap_or((i32::MAX, i32::MAX));
         let spot = MenuSpot {
-            x: (m.x as i32).clamp(0, (ow - mt.search_w as i32).max(0)),
-            y: (m.y as i32).clamp(0, (oh - height.ceil() as i32).max(0)),
+            x: (rot_ui::geom::px(m.x, 1.0)).clamp(0, (ow - bar::logical(mt.search_w)).max(0)),
+            y: (rot_ui::geom::px(m.y, 1.0)).clamp(0, (oh - bar::logical(height.ceil())).max(0)),
         };
         let spec = WindowSpec::layer("Rot window menu", overlay::menu_spec(&mt, &spot));
         match host.open(spec, info.map(|o| o.id), ui) {

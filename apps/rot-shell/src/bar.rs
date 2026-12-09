@@ -20,8 +20,16 @@ pub struct BarData<'a> {
     pub output: Option<&'a str>,
 }
 
+pub fn logical(v: f32) -> i32 {
+    rot_ui::geom::px(v, 1.0)
+}
+
+pub fn logical_u32(v: f32) -> u32 {
+    u32::try_from(logical(v)).unwrap_or(0)
+}
+
 pub fn height(m: &Metrics) -> u32 {
-    (m.control_h + m.border).ceil() as u32
+    logical_u32((m.control_h + m.border).ceil())
 }
 
 struct Text {
