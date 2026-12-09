@@ -1,3 +1,4 @@
+use crate::backends::alerts::AlertState;
 use crate::backends::audio::AudioState;
 use crate::backends::bluez::{AgentEvent, BtState};
 use crate::backends::login::{Flag, LoginState};
@@ -6,6 +7,8 @@ use crate::backends::nm::{NetState, Security};
 use crate::backends::outputs::Head;
 use crate::backends::power::{Battery, Profiles};
 use crate::backends::users::UsersState;
+use rot_desktop::printers::{Found, Overview};
+use rot_desktop::region::Region;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {
@@ -140,6 +143,60 @@ pub enum Op {
     OutApply,
     OutReset,
     OutSave,
+
+    VpnConnect {
+        uuid: String,
+    },
+    VpnDisconnect {
+        uuid: String,
+    },
+    VpnRemove {
+        uuid: String,
+    },
+    AskVpnImport,
+    VpnImport {
+        path: String,
+    },
+
+    RegionLanguage {
+        value: String,
+    },
+    RegionLayout {
+        value: String,
+    },
+    RegionFormat {
+        key: String,
+        value: String,
+    },
+
+    PrinterScan,
+    PrinterAdd {
+        label: String,
+        uri: String,
+    },
+    PrinterDefault {
+        name: String,
+    },
+    PrinterTest {
+        name: String,
+    },
+    PrinterRemove {
+        name: String,
+    },
+    JobCancel {
+        id: String,
+    },
+
+    ClearRecent,
+    CleanNow,
+
+    NotifyDnd {
+        on: bool,
+    },
+    NotifyMute {
+        app: String,
+        on: bool,
+    },
 }
 
 impl Op {
@@ -163,6 +220,8 @@ impl Op {
             Op::OutEnabled { head, .. } => Op::OutEnabled { head, on },
             Op::UserAdmin { user, .. } => Op::UserAdmin { user, on },
             Op::LoginFlag { flag, .. } => Op::LoginFlag { flag, on },
+            Op::NotifyDnd { .. } => Op::NotifyDnd { on },
+            Op::NotifyMute { app, .. } => Op::NotifyMute { app, on },
             other => other,
         }
     }
@@ -175,6 +234,9 @@ impl Op {
                 | Op::WifiConnect { .. }
                 | Op::WifiDisconnect { .. }
                 | Op::WifiForget { .. }
+                | Op::VpnConnect { .. }
+                | Op::VpnDisconnect { .. }
+                | Op::VpnRemove { .. }
                 | Op::Profile(_)
         ) || self.is_bluetooth()
             || self.is_accounts()
@@ -187,6 +249,24 @@ impl Op {
                 | Op::UserAdd { .. }
                 | Op::UserRemove { .. }
                 | Op::UserAdmin { .. }
+        )
+    }
+
+    pub fn is_region(&self) -> bool {
+        matches!(
+            self,
+            Op::RegionLanguage { .. } | Op::RegionLayout { .. } | Op::RegionFormat { .. }
+        )
+    }
+
+    pub fn is_printer(&self) -> bool {
+        matches!(
+            self,
+            Op::PrinterAdd { .. }
+                | Op::PrinterDefault { .. }
+                | Op::PrinterTest { .. }
+                | Op::PrinterRemove { .. }
+                | Op::JobCancel { .. }
         )
     }
 
@@ -246,6 +326,11 @@ pub enum Update {
 
     Accounts(bool),
     Login(Result<LoginState, String>),
+
+    Region(Result<Region, String>),
+    Printers(Result<Overview, String>),
+    Found(Result<Vec<Found>, String>),
+    Alerts(Result<AlertState, String>),
 
     BtAgent(AgentEvent),
     Outputs(Result<Vec<Head>, String>),

@@ -89,6 +89,7 @@ fn search_all(terms: &[String]) -> anyhow::Result<Vec<Package>> {
             );
         }
     }
+    found.extend(crate::flatpak::search(terms)?);
     Ok(found)
 }
 

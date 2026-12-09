@@ -189,6 +189,7 @@ pub struct NetState {
     pub wwan_enabled: bool,
     pub devices: Vec<Device>,
     pub aps: Vec<Ap>,
+    pub vpns: Vec<rot_desktop::nm::Vpn>,
 }
 
 impl NetState {
@@ -289,6 +290,7 @@ pub async fn read(conn: &Connection) -> zbus::Result<NetState> {
     let mut st = NetState {
         wifi_enabled,
         wwan_enabled,
+        vpns: rot_desktop::nm::vpns(conn).await.unwrap_or_default(),
         ..NetState::default()
     };
     for p in paths {
@@ -495,6 +497,9 @@ pub async fn act(conn: &Connection, op: &Op, secret: Option<&Secret>) -> Result<
                 Err(format!("{ssid} is not saved"))
             }
         }
+        Op::VpnConnect { uuid } => rot_desktop::nm::vpn_connect(conn, uuid).await,
+        Op::VpnDisconnect { uuid } => rot_desktop::nm::vpn_disconnect(conn, uuid).await,
+        Op::VpnRemove { uuid } => rot_desktop::nm::vpn_delete(conn, uuid).await,
         _ => Ok(()),
     }
 }

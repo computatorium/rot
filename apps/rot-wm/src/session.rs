@@ -11,6 +11,10 @@ use crate::state::Rot;
 
 const SETTLE_TIMEOUT: Duration = Duration::from_secs(5);
 
+const CLEAN_EVERY: Duration = Duration::from_secs(6 * 3600);
+
+const LOCATION_AGENT: &str = "/usr/lib/geoclue-2.0/demos/agent";
+
 #[derive(Default)]
 pub struct Startup {
     theme_pid: Option<u32>,
@@ -24,6 +28,9 @@ pub struct Startup {
     sleep: SleepLock,
     sleep_timer: Option<RegistrationToken>,
     logind: Option<Logind>,
+    reader_pid: Option<u32>,
+    agent_pid: Option<u32>,
+    clean_timer: Option<RegistrationToken>,
 }
 
 impl Rot {
@@ -78,6 +85,36 @@ impl Rot {
             });
         self.maybe_autostart();
         self.reset_idle_timer();
+        self.reset_night_light();
+        self.reset_session_helpers();
+        self.start_privacy_clean();
+    }
+
+    pub fn reset_session_helpers(&mut self) {
+        if !self.c.startup.started {
+            return;
+        }
+        let want_reader = self.c.config.raw.accessibility.screen_reader;
+        let want_agent = self.c.config.raw.privacy.location;
+        let env = self.c.child_env.clone();
+        let s = &mut self.c.startup;
+        toggle(&mut s.reader_pid, want_reader, "orca", &env);
+        toggle(&mut s.agent_pid, want_agent, LOCATION_AGENT, &env);
+    }
+
+    fn start_privacy_clean(&mut self) {
+        if rot_sys::tools::find("rot").is_none() {
+            return;
+        }
+        self.c.startup.clean_timer = self
+            .c
+            .handle
+            .insert_source(Timer::immediate(), |_, _, rot| {
+                let argv = ["rot".to_string(), "privacy".into(), "clean".into()];
+                spawn::spawn(&argv, &rot.c.child_env);
+                TimeoutAction::ToDuration(CLEAN_EVERY)
+            })
+            .ok();
     }
 
     pub fn xwayland_settled(&mut self) {
@@ -88,6 +125,14 @@ impl Rot {
     }
 
     pub fn child_exited(&mut self, pid: u32) {
+        for slot in [
+            &mut self.c.startup.reader_pid,
+            &mut self.c.startup.agent_pid,
+        ] {
+            if *slot == Some(pid) {
+                *slot = None;
+            }
+        }
         if self.c.startup.theme_pid == Some(pid) {
             self.c.startup.theme_pid = None;
             self.c.startup.theme_done = true;
@@ -264,5 +309,16 @@ impl Rot {
             self.c.startup.idle.activity(Instant::now());
             self.queue_redraw_all();
         }
+    }
+}
+
+fn toggle(pid: &mut Option<u32>, want: bool, program: &str, env: &[(String, String)]) {
+    match (want, *pid) {
+        (true, None) => *pid = spawn::spawn(&[program.to_string()], env),
+        (false, Some(p)) => {
+            let _ = rot_sys::signal::send(p, rot_sys::signal::Signal::Term);
+            *pid = None;
+        }
+        _ => {}
     }
 }

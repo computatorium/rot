@@ -4153,6 +4153,7 @@ dependencies = [
  "clap_complete",
  "clap_mangen",
  "rot-core",
+ "rot-desktop",
  "rot-storage",
  "rot-sys",
  "rot-theme",

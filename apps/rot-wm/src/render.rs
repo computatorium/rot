@@ -3,7 +3,8 @@ use smithay::backend::renderer::element::solid::SolidColorRenderElement;
 use smithay::backend::renderer::element::surface::{
     WaylandSurfaceRenderElement, render_elements_from_surface_tree,
 };
-use smithay::backend::renderer::element::{AsRenderElements, Id, Kind};
+use smithay::backend::renderer::element::utils::RescaleRenderElement;
+use smithay::backend::renderer::element::{AsRenderElements, Element, Id, Kind};
 use smithay::backend::renderer::utils::CommitCounter;
 use smithay::backend::renderer::{ImportAll, ImportMem, Renderer, Texture};
 use smithay::desktop::layer_map_for_output;
@@ -27,6 +28,9 @@ render_elements! {
     Surface=WaylandSurfaceRenderElement<R>,
     Solid=SolidColorRenderElement,
     Memory=MemoryRenderBufferRenderElement<R>,
+    SurfaceZoom=RescaleRenderElement<WaylandSurfaceRenderElement<R>>,
+    SolidZoom=RescaleRenderElement<SolidColorRenderElement>,
+    MemoryZoom=RescaleRenderElement<MemoryRenderBufferRenderElement<R>>,
 }
 
 pub trait RotRenderer: Renderer + ImportAll + ImportMem<TextureId = Self::Tex> {
@@ -47,6 +51,9 @@ impl<R: Renderer> std::fmt::Debug for RotElement<R> {
             RotElement::Surface(_) => f.write_str("Surface"),
             RotElement::Solid(_) => f.write_str("Solid"),
             RotElement::Memory(_) => f.write_str("Memory"),
+            RotElement::SurfaceZoom(_) => f.write_str("SurfaceZoom"),
+            RotElement::SolidZoom(_) => f.write_str("SolidZoom"),
+            RotElement::MemoryZoom(_) => f.write_str("MemoryZoom"),
             RotElement::_GenericCatcher(_) => f.write_str("_"),
         }
     }
@@ -493,4 +500,42 @@ pub fn output_elements<R: RotRenderer>(
         c.colors.background,
     ));
     c.colors.background
+}
+
+fn zoomed<R: RotRenderer>(
+    e: RotElement<R>,
+    origin: Point<i32, Physical>,
+    zoom: f64,
+) -> RotElement<R> {
+    match e {
+        RotElement::Surface(e) if e.kind() != Kind::Cursor => {
+            RotElement::SurfaceZoom(RescaleRenderElement::from_element(e, origin, zoom))
+        }
+        RotElement::Solid(e) if e.kind() != Kind::Cursor => {
+            RotElement::SolidZoom(RescaleRenderElement::from_element(e, origin, zoom))
+        }
+        RotElement::Memory(e) if e.kind() != Kind::Cursor => {
+            RotElement::MemoryZoom(RescaleRenderElement::from_element(e, origin, zoom))
+        }
+        other => other,
+    }
+}
+
+pub fn magnify<R: RotRenderer>(c: &Core, output: &Output, out: &mut Vec<RotElement<R>>) {
+    if c.zoom <= 1.0 || c.lock.is_locked() {
+        return;
+    }
+    let Some(og) = c.space.output_geometry(output) else {
+        return;
+    };
+    let scale = Scale::from(output.current_scale().fractional_scale());
+    let pos = c.pointer_location();
+    let rel = if og.to_f64().contains(pos) {
+        pos - og.loc.to_f64()
+    } else {
+        Point::from((f64::from(og.size.w) / 2.0, f64::from(og.size.h) / 2.0))
+    };
+    let origin: Point<i32, Physical> = rel.to_physical(scale).to_i32_round();
+    let items = std::mem::take(out);
+    out.extend(items.into_iter().map(|e| zoomed(e, origin, c.zoom)));
 }

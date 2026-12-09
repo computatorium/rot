@@ -2,6 +2,7 @@ mod backup;
 mod boot;
 mod doctor;
 mod pkg;
+mod privacy;
 mod profile;
 mod snapshot;
 mod sys;
@@ -196,6 +197,11 @@ enum Cmd {
         cmd: profile::ProfileCmd,
     },
 
+    Privacy {
+        #[command(subcommand)]
+        cmd: privacy::PrivacyCmd,
+    },
+
     Theme {
         #[command(subcommand)]
         cmd: theme::ThemeCmd,
@@ -271,6 +277,7 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Desktop { cmd } => pkg::desktop(json, yes, cmd),
         Cmd::Config { component, cmd } => sys::config(json, component, cmd),
         Cmd::Profile { cmd } => profile::run(json, yes, cmd),
+        Cmd::Privacy { cmd } => privacy::run(json, cmd),
         Cmd::Theme { cmd } => theme::run(json, cmd),
         Cmd::Uninstall { dry_run } => pkg::uninstall(yes, dry_run),
         Cmd::Manpage => {

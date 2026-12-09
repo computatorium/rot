@@ -14,6 +14,10 @@ title = "Desktop"
 id = "backup"
 title = "Backup"
 
+[[group]]
+id = "privacy"
+title = "Privacy"
+
 [[key]]
 path = "appearance.palette"
 group = "appearance"
@@ -212,3 +216,36 @@ max = 120
 default = 12
 label = "Keep monthly"
 help = "How many monthly snapshots to keep."
+
+[[key]]
+path = "privacy.recent_days"
+group = "privacy"
+type = "int"
+min = 0
+max = 3650
+unit = "days"
+default = 0
+label = "Forget recent files after"
+help = "Recent files older than this are removed from the recent list. 0 keeps them."
+
+[[key]]
+path = "privacy.trash_days"
+group = "privacy"
+type = "int"
+min = 0
+max = 3650
+unit = "days"
+default = 0
+label = "Empty the trash after"
+help = "Trashed items older than this are deleted for good. 0 keeps them."
+
+[[key]]
+path = "privacy.temp_days"
+group = "privacy"
+type = "int"
+min = 0
+max = 3650
+unit = "days"
+default = 0
+label = "Delete temporary files after"
+help = "Your files in /var/tmp that have not been used for this long are deleted. 0 keeps them."
