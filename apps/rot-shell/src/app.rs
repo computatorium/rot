@@ -45,6 +45,7 @@ struct PendingMenu {
 
 struct Shell {
     model: Model,
+    component: rot_ui::standard::Component,
     protos: Protos,
     tokens: Tokens,
     waker: Option<Waker>,
@@ -68,34 +69,53 @@ struct Shell {
     socket: Option<std::path::PathBuf>,
 }
 
-pub fn run(cfg: Config) -> Result<()> {
+pub fn run(read: rot_ui::standard::Config<Config>) -> Result<()> {
     let tokens = rot_ui::theme::load_tokens_or_builtin();
-    let mut model = Model::new(cfg);
-    if model.uses(Module::Clock) {
-        model.clock_text = clock_text(&model.cfg.clock.format, &Zoned::now());
+    let boot = tokens.clone();
+    rot_ui::run_multi(
+        "Rot Shell",
+        "org.rot.Shell",
+        &tokens,
+        read,
+        move |loaded, component| {
+            let mut cfg = loaded.value;
+            let mut notes: Vec<String> = loaded.problems.iter().map(ToString::to_string).collect();
+            notes.extend(cfg.reconcile());
+            report(&notes);
+            let mut model = Model::new(cfg);
+            if model.uses(Module::Clock) {
+                model.clock_text = clock_text(&model.cfg.clock.format, &Zoned::now());
+            }
+            Shell {
+                model,
+                component,
+                protos: Protos::default(),
+                tokens: boot,
+                waker: None,
+                proto: None,
+                bars: Vec::new(),
+                notes: None,
+                notes_dirty: false,
+                bars_dirty: false,
+                scroll_acc: 0.0,
+                hover: None,
+                expiry: None,
+                started: Instant::now(),
+                dbus: None,
+                pending_menu: None,
+                open_menu: None,
+                dnd: Arc::new(AtomicBool::new(false)),
+                volume: None,
+                socket: None,
+            }
+        },
+    )
+}
+
+fn report(notes: &[String]) {
+    if !notes.is_empty() {
+        rot_desktop::notify::problem("rot-shell", "shell.toml has problems", &notes.join("; "));
     }
-    let shell = Shell {
-        model,
-        protos: Protos::default(),
-        tokens: tokens.clone(),
-        waker: None,
-        proto: None,
-        bars: Vec::new(),
-        notes: None,
-        notes_dirty: false,
-        bars_dirty: false,
-        scroll_acc: 0.0,
-        hover: None,
-        expiry: None,
-        started: Instant::now(),
-        dbus: None,
-        pending_menu: None,
-        open_menu: None,
-        dnd: Arc::new(AtomicBool::new(false)),
-        volume: None,
-        socket: None,
-    };
-    rot_ui::run_multi("Rot Shell", "org.rot.Shell", &tokens, shell)
 }
 
 fn notches(dy: f32, steps120: i32) -> f64 {
@@ -637,6 +657,34 @@ impl MultiApp for Shell {
         if let Ok(m) = msg.downcast::<Msg>() {
             self.on_msg(host, *m);
         }
+        self.settle(host);
+    }
+
+    fn config_changed(&mut self, host: &mut Host<'_>, texts: rot_core::config::LayerTexts) {
+        if !self.component.owns(&texts) {
+            return;
+        }
+        let loaded = self.component.reload::<Config>(&texts);
+        let mut cfg = loaded.value;
+        let mut notes: Vec<String> = loaded.problems.iter().map(ToString::to_string).collect();
+        notes.extend(cfg.reconcile());
+        report(&notes);
+        let relayout = cfg.bar != self.model.cfg.bar;
+        self.model.apply(cfg);
+        if self.model.uses(Module::Clock) {
+            self.tick_clock();
+        }
+        if relayout {
+            let old: Vec<SurfaceId> = self.bars.drain(..).map(|b| b.surface).collect();
+            for s in old {
+                host.close(s);
+            }
+            for info in host.outputs().to_vec() {
+                self.open_bar(host, &info);
+            }
+        }
+        self.bars_dirty = true;
+        self.notes_dirty = true;
         self.settle(host);
     }
 
