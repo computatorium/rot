@@ -1,0 +1,19 @@
+[package]
+name = "rot-layout"
+description = "Pure, deterministic window-management semantics and geometry for rot-wm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+# Serialize/deserialize the config- and IPC-facing types (layouts, params, rules).
+serde = ["dep:serde"]
+
+[dependencies]
+serde = { workspace = true, optional = true }
+
+[lints]
+workspace = true
