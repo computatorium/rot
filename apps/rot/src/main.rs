@@ -140,6 +140,9 @@ enum Cmd {
     },
     /// Print shell completions.
     Completions { shell: clap_complete::Shell },
+    /// Print the rot(1) manual page (roff).
+    #[command(hide = true)]
+    Manpage,
 }
 
 /// Root of Rot's installed data (catalog, palettes, templates).
@@ -204,6 +207,10 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Config { cmd } => sys::config(json, cmd),
         Cmd::Profile { cmd } => profile::run(json, cmd),
         Cmd::Theme { cmd } => theme::run(json, cmd),
+        Cmd::Manpage => {
+            clap_mangen::Man::new(Cli::command()).render(&mut std::io::stdout())?;
+            Ok(())
+        }
         Cmd::Completions { shell } => {
             clap_complete::generate(shell, &mut Cli::command(), "rot", &mut std::io::stdout());
             Ok(())

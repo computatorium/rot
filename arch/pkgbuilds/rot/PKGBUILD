@@ -33,6 +33,7 @@ build() {
   for sh in bash zsh fish; do
     target/release/rot completions "$sh" > "completions/rot.$sh"
   done
+  target/release/rot manpage > rot.1
 }
 
 check() {
@@ -48,6 +49,7 @@ package_rot-cli() {
   optdepends=('paru: AUR packages in groups and profiles')
   cd "$pkgbase-$pkgver"
   install -Dm755 target/release/rot -t "$pkgdir/usr/bin"
+  install -Dm644 rot.1 -t "$pkgdir/usr/share/man/man1"
   install -Dm644 completions/rot.bash "$pkgdir/usr/share/bash-completion/completions/rot"
   install -Dm644 completions/rot.zsh "$pkgdir/usr/share/zsh/site-functions/_rot"
   install -Dm644 completions/rot.fish "$pkgdir/usr/share/fish/vendor_completions.d/rot.fish"
