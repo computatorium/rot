@@ -26,33 +26,13 @@ pub fn parse_stat(text: &str) -> Option<Stat<'_>> {
         return None;
     }
     let comm = &text[open + 1..close];
-    let rest: Vec<&str> = text[close + 1..].split_whitespace().collect();
-    let &[
-        state,
-        ppid,
-        _,
-        _,
-        _,
-        _,
-        _,
-        _,
-        _,
-        _,
-        _,
-        utime,
-        stime,
-        _,
-        _,
-        _,
-        _,
-        threads,
-        _,
-        start,
-        ..,
-    ] = rest.as_slice()
-    else {
-        return None;
-    };
+    let mut it = text[close + 1..].split_whitespace();
+    let state = it.next()?;
+    let ppid = it.next()?;
+    let utime = it.nth(9)?;
+    let stime = it.next()?;
+    let threads = it.nth(4)?;
+    let start = it.nth(1)?;
     Some(Stat {
         comm,
         state: state.chars().next()?,
@@ -157,6 +137,7 @@ struct Known {
     uid: u32,
     user: Arc<str>,
     cmdline: Arc<str>,
+    round: u64,
 }
 
 pub struct ProcSampler {
@@ -166,6 +147,7 @@ pub struct ProcSampler {
     known: HashMap<u32, Known>,
     users: HashMap<u32, Arc<str>>,
     last: Option<Instant>,
+    round: u64,
     buf: Vec<u8>,
 }
 
@@ -189,6 +171,7 @@ impl ProcSampler {
             known: HashMap::new(),
             users: HashMap::new(),
             last: None,
+            round: 0,
             buf: Vec::with_capacity(4096),
         }
     }
@@ -220,11 +203,12 @@ impl ProcSampler {
         let now = Instant::now();
         let dt = self.last.map_or(0.0, |t| (now - t).as_secs_f64());
         self.last = Some(now);
+        self.round += 1;
+        let round = self.round;
         let mut out = Vec::with_capacity(self.known.len().max(256));
         let Ok(dir) = fs::read_dir(&self.root) else {
             return out;
         };
-        let mut seen = HashSet::with_capacity(self.known.len());
         let mut path = self.root.clone();
         let mut passwd_stale = false;
         for e in dir.flatten() {
@@ -240,15 +224,10 @@ impl ProcSampler {
                 path.pop();
                 continue;
             };
-            let (comm, state, ppid, ticks, threads, start) = (
-                st.comm.to_string(),
-                st.state,
-                st.ppid,
-                st.ticks,
-                st.threads,
-                st.start,
-            );
+            let (state, ppid, ticks, threads, start) =
+                (st.state, st.ppid, st.ticks, st.threads, st.start);
             let fresh = !matches!(self.known.get(&pid), Some(k) if k.start == start);
+            let comm = if fresh { st.comm.to_string() } else { String::new() };
             if fresh {
                 path.push("status");
                 let status = read_into(&path, &mut self.buf).then(|| parse_status(text(&self.buf)));
@@ -287,6 +266,7 @@ impl ProcSampler {
                         uid: st.uid,
                         user,
                         cmdline,
+                        round,
                     },
                 );
             }
@@ -300,6 +280,7 @@ impl ProcSampler {
                 cpu_percent(k.ticks, ticks, dt, self.clk_tck)
             };
             k.ticks = ticks;
+            k.round = round;
 
             let mut mem_kb = 0;
             let mut pss = false;
@@ -321,7 +302,6 @@ impl ProcSampler {
                 path.pop();
             }
             path.pop();
-            seen.insert(pid);
             out.push(Proc {
                 pid,
                 start,
@@ -337,7 +317,7 @@ impl ProcSampler {
                 cmdline: k.cmdline.clone(),
             });
         }
-        self.known.retain(|p, _| seen.contains(p));
+        self.known.retain(|_, k| k.round == round);
         if passwd_stale {
             self.load_users();
         }
