@@ -78,10 +78,6 @@ pub fn date_text(now: Timestamp, zone: &TimeZone) -> String {
     rot_core::locale::format_date(date, DateStyle::Long)
 }
 
-pub fn hms(secs: u64) -> String {
-    format!("{}:{:02}:{:02}", secs / 3600, secs % 3600 / 60, secs % 60)
-}
-
 pub fn until_boundary(now_ms: u128, period: Duration) -> Duration {
     let p = period.as_millis().max(1);
     let wait = p - now_ms % p;

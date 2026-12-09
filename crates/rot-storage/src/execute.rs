@@ -46,7 +46,7 @@ pub fn revalidate(reviewed: &Plan, fresh: &Snapshot) -> Result<(), Refusal> {
         }
     }
     let again = plan(&reviewed.request, fresh)?;
-    let (a, b) = (reviewed.digest(), again.digest());
+    let (a, b) = (reviewed.digest()?, again.digest()?);
     if a != b {
         return Err(Refusal::Changed {
             what: "The storage plan".into(),
@@ -236,7 +236,7 @@ pub struct Report {
 }
 
 pub fn execute(p: &Plan, confirmed_digest: &str, ex: &Executor) -> Result<Report, ExecError> {
-    let digest = p.digest();
+    let digest = p.digest()?;
     if confirmed_digest != digest {
         return Err(Refusal::DigestMismatch {
             confirmed: confirmed_digest.into(),

@@ -1,7 +1,7 @@
 use rot_ui::{Menu, MenuBar, MenuItem, MenuSpec};
 
-use crate::models::clock;
 use crate::player::{Chapter, Lists, Track, TrackKind};
+use rot_core::fmt::clock;
 
 pub const PLAYBACK: usize = 2;
 pub const AUDIO: usize = 3;

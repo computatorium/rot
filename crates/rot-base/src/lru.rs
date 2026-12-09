@@ -23,7 +23,7 @@ pub struct LruStats {
     pub evictions: u64,
 }
 
-pub struct Lru<K: Copy + Hash + Eq, V> {
+pub struct Lru<K: Clone + Hash + Eq, V> {
     slab: Vec<Option<Entry<K, V>>>,
     free: Vec<u32>,
     map: HashMap<K, u32>,
@@ -36,7 +36,7 @@ pub struct Lru<K: Copy + Hash + Eq, V> {
     evictions: u64,
 }
 
-impl<K: Copy + Hash + Eq, V> Lru<K, V> {
+impl<K: Clone + Hash + Eq, V> Lru<K, V> {
     pub fn new(budget: usize) -> Lru<K, V> {
         Lru {
             slab: Vec::new(),
@@ -122,7 +122,7 @@ impl<K: Copy + Hash + Eq, V> Lru<K, V> {
             return false;
         };
         let e = Entry {
-            key: k,
+            key: k.clone(),
             value: v,
             cost,
             prev: NIL,
@@ -132,7 +132,7 @@ impl<K: Copy + Hash + Eq, V> Lru<K, V> {
             Some(slot) => *slot = Some(e),
             None => return false,
         }
-        self.map.insert(k, i);
+        self.map.insert(k.clone(), i);
         self.bytes += cost;
         self.push_front(i);
         true
@@ -174,7 +174,7 @@ impl<K: Copy + Hash + Eq, V> Lru<K, V> {
     }
 
     fn evict_one(&mut self) -> bool {
-        let Some(key) = self.entry(self.tail).map(|e| e.key) else {
+        let Some(key) = self.entry(self.tail).map(|e| e.key.clone()) else {
             return false;
         };
         self.remove(&key);
