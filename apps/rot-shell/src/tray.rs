@@ -8,6 +8,7 @@
 //! thread.
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
@@ -20,7 +21,6 @@ use zbus::zvariant::OwnedObjectPath;
 
 use crate::Msg;
 use crate::dbusmenu;
-use crate::icons::Pixmap;
 
 const WATCHER_NAME: &str = "org.kde.StatusNotifierWatcher";
 const WATCHER_PATH: &str = "/StatusNotifierWatcher";
@@ -76,6 +76,58 @@ impl Status {
     }
 }
 
+/// One pixmap as an item sends it: ARGB32 in network byte order
+/// (`A R G B` per pixel, not premultiplied).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pixmap {
+    pub w: u32,
+    pub h: u32,
+    pub argb: Vec<u8>,
+}
+
+impl Pixmap {
+    /// The pixels as straight RGBA, the order [`rot_ui::Image::from_rgba`]
+    /// takes.
+    pub fn image(&self) -> Option<rot_ui::Image> {
+        let mut rgba = Vec::with_capacity(self.argb.len());
+        for px in self.argb.as_chunks::<4>().0 {
+            let [a, r, g, b] = *px;
+            rgba.extend_from_slice(&[r, g, b, a]);
+        }
+        rot_ui::Image::from_rgba(self.w, self.h, rgba).ok()
+    }
+}
+
+/// The pixmap closest to `target` pixels (by its larger side); a tie goes
+/// to the larger one, which scales down better. Broken pixmaps (wrong
+/// byte count, zero size) are skipped.
+pub fn pick_pixmap(pixmaps: &[Pixmap], target: u32) -> Option<&Pixmap> {
+    pixmaps
+        .iter()
+        .filter(|p| {
+            p.w > 0 && p.h > 0 && p.argb.len() as u64 == u64::from(p.w) * u64::from(p.h) * 4
+        })
+        .min_by_key(|p| {
+            let side = p.w.max(p.h);
+            (side.abs_diff(target), u32::MAX - side)
+        })
+}
+
+/// The size an item's own icon directory is searched at; the image is
+/// scaled from the file found.
+const OWN_ICON_SIZE: u32 = 48;
+
+/// The icon names to show for `name`: the file in the item's own icon
+/// directory `dir` when there is one (an absolute path), then the theme's
+/// `name`. Reads the file system, so only for worker threads.
+fn icon_chain(name: &str, dir: &str) -> String {
+    let own = Some(Path::new(dir)).filter(|p| p.is_absolute());
+    match own.and_then(|d| rot_desktop::icons::system().lookup(name, OWN_ICON_SIZE, 1, Some(d))) {
+        Some(file) => format!("{};{name}", file.display()),
+        None => name.to_string(),
+    }
+}
+
 /// What the bar needs to know about one item.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Item {
@@ -84,11 +136,11 @@ pub struct Item {
     pub title: String,
     pub tooltip: String,
     pub status: Status,
+    /// Icon names for the image store (see [`rot_ui::Icon::named`]).
     pub icon_name: String,
     pub pixmaps: Vec<Pixmap>,
     pub attention_name: String,
     pub attention_pixmaps: Vec<Pixmap>,
-    pub theme_path: String,
     /// Left click should open the menu (the item has no `Activate`).
     pub is_menu: bool,
     pub menu_path: String,
@@ -523,16 +575,17 @@ async fn read_item(p: &zbus::Proxy<'_>, id: &str) -> Result<Item, String> {
         .map(|p| p.to_string())
         .filter(|p| p != "/")
         .unwrap_or_default();
+    let theme_path: String = get(p, "IconThemePath").await.unwrap_or_default();
+    let attention: String = get(p, "AttentionIconName").await.unwrap_or_default();
     Ok(Item {
         id: id.to_string(),
         title,
         tooltip,
         status: Status::parse(status.as_deref().unwrap_or("Active")),
-        icon_name: icon_name.unwrap_or_default(),
+        icon_name: icon_chain(&icon_name.unwrap_or_default(), &theme_path),
         pixmaps: pixmaps(icon_pixmap),
-        attention_name: get(p, "AttentionIconName").await.unwrap_or_default(),
+        attention_name: icon_chain(&attention, &theme_path),
         attention_pixmaps: pixmaps(get(p, "AttentionIconPixmap").await),
-        theme_path: get(p, "IconThemePath").await.unwrap_or_default(),
         is_menu: get(p, "ItemIsMenu").await.unwrap_or(false),
         menu_path,
         menu: None,
@@ -761,6 +814,55 @@ mod tests {
         assert_eq!(kept.len(), MAX_PIXMAPS);
         assert!(kept.iter().all(|p| p.w <= 256 && p.h <= 256));
         assert_eq!(kept[0].w, 256);
+    }
+
+    fn pm(side: u32) -> Pixmap {
+        Pixmap {
+            w: side,
+            h: side,
+            argb: vec![255; (side * side * 4) as usize],
+        }
+    }
+
+    #[test]
+    fn the_closest_pixmap_wins_and_ties_go_larger() {
+        let all = [pm(16), pm(24), pm(48)];
+        let side = |t| pick_pixmap(&all, t).map(|p| p.w);
+        assert_eq!(side(22), Some(24));
+        assert_eq!(side(40), Some(48));
+        assert_eq!(side(4), Some(16));
+        assert_eq!(side(20), Some(24), "20 is 4 from 16 and 24");
+        let broken = Pixmap {
+            w: 8,
+            h: 8,
+            argb: vec![0; 3],
+        };
+        assert_eq!(pick_pixmap(&[broken, pm(32)], 8).map(|p| p.w), Some(32));
+        assert!(pick_pixmap(&[], 8).is_none());
+    }
+
+    #[test]
+    fn argb_pixmaps_become_images_without_touching_the_file_system() {
+        let p = Pixmap {
+            w: 2,
+            h: 1,
+            // opaque red; half-transparent white (straight alpha)
+            argb: vec![255, 255, 0, 0, 128, 255, 255, 255],
+        };
+        let img = p.image();
+        let img = img.as_ref();
+        assert_eq!(img.map(|i| (i.width(), i.height())), Some((2, 1)));
+        // Premultiplied RGBA: red stays, white at half alpha is 128 grey.
+        assert_eq!(
+            img.map(|i| i.data().to_vec()),
+            Some(vec![255, 0, 0, 255, 128, 128, 128, 128])
+        );
+        let short = Pixmap {
+            w: 2,
+            h: 2,
+            argb: vec![0; 4],
+        };
+        assert!(short.image().is_none());
     }
 
     #[test]

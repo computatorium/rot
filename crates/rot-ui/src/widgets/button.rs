@@ -5,9 +5,21 @@ use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Input, Key, PaintCx, Role, W
 
 use super::{control_frame, text_origin};
 
+/// How a [`Button`] looks and sizes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ButtonStyle {
+    /// A raised control at least twice as wide as it is tall.
+    #[default]
+    Standard,
+    /// The toolbar look (flat until hovered, sunken while pressed) at the
+    /// width of its label: bars and toolbars.
+    Compact,
+}
+
 /// Push button: click, Space or Enter emits [`Event::Clicked`].
 pub struct Button {
     label: String,
+    style: ButtonStyle,
     cache: Option<TextLayout>,
 }
 
@@ -15,7 +27,19 @@ impl Button {
     pub fn new(label: impl Into<String>) -> Button {
         Button {
             label: label.into(),
+            style: ButtonStyle::Standard,
             cache: None,
+        }
+    }
+    pub fn style(mut self, style: ButtonStyle) -> Button {
+        self.style = style;
+        self
+    }
+    /// The theme family this button draws from.
+    fn family<'a>(&self, theme: &'a crate::Theme) -> &'a crate::Look {
+        match self.style {
+            ButtonStyle::Standard => &theme.button,
+            ButtonStyle::Compact => &theme.toolbar,
         }
     }
     pub fn label(&self) -> &str {
@@ -47,11 +71,15 @@ impl Button {
 
 impl Widget for Button {
     fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
-        let look = cx.look(&cx.theme.button);
+        let look = cx.look(self.family(cx.theme));
         self.text(cx.text, cx.theme, &look, cx.scale);
         let tw = self.cache.as_ref().map_or(0.0, |l| l.width().ceil());
         let h = cx.theme.metrics.control_h;
-        let m = Measured::from(((tw + 2.0 * look.pad_x).max(h * 2.0), h));
+        let min = match self.style {
+            ButtonStyle::Standard => h * 2.0,
+            ButtonStyle::Compact => 0.0,
+        };
+        let m = Measured::from(((tw + 2.0 * look.pad_x).max(min), h));
         match self.cache.as_ref() {
             Some(l) => m.with_baseline(super::centred_baseline(h, l)),
             None => m,
@@ -59,8 +87,11 @@ impl Widget for Button {
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {
-        let look = cx.look(&cx.theme.button);
+        let mut look = cx.look(self.family(cx.theme));
         let pressed = cx.pressed && cx.hovered;
+        if self.style == ButtonStyle::Compact && !pressed {
+            look.edge = crate::theme::Edge::Flat;
+        }
         let bg = if pressed {
             look.bg_pressed
         } else if cx.hovered {

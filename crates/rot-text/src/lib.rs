@@ -77,7 +77,7 @@ pub use raster::{Canvas, PixelOrder};
 pub use rot_base::LruStats;
 pub use segment::{is_grapheme_boundary, next_grapheme, next_word, prev_grapheme, prev_word};
 pub use style::{Align, Span, TextStyle};
-pub use textcache::DEFAULT_TEXT_CACHE_BYTES;
+pub use textcache::{DEFAULT_TEXT_CACHE_BYTES, Elide};
 
 use shape::{WidthKey, env_locale, parse_locale, sane_scale};
 use style::Ink;

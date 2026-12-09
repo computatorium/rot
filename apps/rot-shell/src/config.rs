@@ -86,6 +86,17 @@ pub enum WeekStart {
     Saturday,
 }
 
+impl WeekStart {
+    pub fn weekday(self) -> rot_core::locale::Weekday {
+        use rot_core::locale::Weekday;
+        match self {
+            WeekStart::Monday => Weekday::Monday,
+            WeekStart::Sunday => Weekday::Sunday,
+            WeekStart::Saturday => Weekday::Saturday,
+        }
+    }
+}
+
 impl Default for Clock {
     fn default() -> Self {
         Clock {

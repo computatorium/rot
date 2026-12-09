@@ -32,7 +32,16 @@ enum Mode {
     /// Shaped and wrapped at the quantised width in `width`.
     Plain,
     /// Elided to the available width, quantised like `Plain`, in `width`.
-    Elided,
+    Elided(Elide),
+}
+
+/// Which part of a line an ellipsis replaces when the line does not fit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Elide {
+    /// Keep the start: `long tit…`.
+    End,
+    /// Keep both ends: `long…itle`.
+    Middle,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -136,8 +145,9 @@ impl TextSystem {
         layout
     }
 
-    /// Lay out one line of `text` so it fits `avail` logical px, cut at a
-    /// grapheme boundary and ending in an ellipsis when it does not fit.
+    /// Lay out one line of `text` so it fits `avail` logical px, cut at
+    /// grapheme boundaries with an ellipsis (`how` says where) when it does
+    /// not fit.
     /// Line breaks and tabs become spaces. The result is at most `avail`
     /// wide unless even the ellipsis alone is wider (it is never empty).
     ///
@@ -153,21 +163,29 @@ impl TextSystem {
         style: &TextStyle,
         avail: f32,
         scale: f32,
+        how: Elide,
     ) -> Rc<TextLayout> {
         let scale = sane_scale(scale);
         // Keyed (and fitted) at the quantised width, rounded down: two
         // widths in the same 1/64 px step share one entry and both fit.
         let wk = WidthKey::new(Some(if avail.is_finite() { avail } else { 0.0 }));
-        let key = self.text_key(text, style, wk.bits(), scale, Mode::Elided);
+        let key = self.text_key(text, style, wk.bits(), scale, Mode::Elided(how));
         if let Some(l) = self.texts.get(&key, text) {
             return l;
         }
-        let layout = self.elide(text, style, wk.px().unwrap_or(0.0), scale);
+        let layout = self.elide(text, style, wk.px().unwrap_or(0.0), scale, how);
         self.texts.insert(key, text, Rc::clone(&layout));
         layout
     }
 
-    fn elide(&mut self, text: &str, style: &TextStyle, avail: f32, scale: f32) -> Rc<TextLayout> {
+    fn elide(
+        &mut self,
+        text: &str,
+        style: &TextStyle,
+        avail: f32,
+        scale: f32,
+        how: Elide,
+    ) -> Rc<TextLayout> {
         let clean: Cow<'_, str> = if text.contains(['\n', '\r', '\t']) {
             Cow::Owned(text.replace(['\n', '\r', '\t'], " "))
         } else {
@@ -180,6 +198,9 @@ impl TextSystem {
         let ellipsis = self.layout_cached("…", style, None, scale);
         let room = avail - ellipsis.width();
         let cuts = full.prefix_advances(&clean);
+        if how == Elide::Middle {
+            return self.elide_middle(&clean, style, avail, &full, &cuts, &ellipsis);
+        }
         // Largest cut whose prefix leaves room for the ellipsis; the
         // advances grow with the cut, so this is a partition point.
         let mut n = cuts.partition_point(|&(_, adv)| adv <= room);
@@ -194,6 +215,44 @@ impl TextSystem {
             }
         }
         ellipsis
+    }
+
+    /// `head…tail`: the head takes up to half of the room left by the
+    /// ellipsis and the tail what the head leaves; the tail shrinks if
+    /// kerning against the ellipsis made the first candidate too wide.
+    fn elide_middle(
+        &mut self,
+        clean: &str,
+        style: &TextStyle,
+        avail: f32,
+        full: &TextLayout,
+        cuts: &[(usize, f32)],
+        ellipsis: &Rc<TextLayout>,
+    ) -> Rc<TextLayout> {
+        let room = (avail - ellipsis.width()).max(0.0);
+        let head = cuts.partition_point(|&(_, adv)| adv <= room / 2.0);
+        let (head_end, head_adv) = head
+            .checked_sub(1)
+            .and_then(|i| cuts.get(i))
+            .copied()
+            .unwrap_or((0, 0.0));
+        let tail_room = room - head_adv;
+        let first = cuts.partition_point(|&(_, adv)| adv < full.width() - tail_room);
+        for &(tail_start, _) in cuts.get(first..).unwrap_or_default() {
+            if tail_start < head_end {
+                continue;
+            }
+            let candidate = format!(
+                "{}…{}",
+                clean.get(..head_end).unwrap_or_default(),
+                clean.get(tail_start..).unwrap_or_default()
+            );
+            let l = self.layout_cached(&candidate, style, None, full.scale());
+            if l.width() <= avail {
+                return l;
+            }
+        }
+        Rc::clone(ellipsis)
     }
 }
 

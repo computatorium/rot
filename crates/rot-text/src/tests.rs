@@ -354,16 +354,22 @@ fn elision_costs_two_shapes_on_a_miss_none_on_a_hit_and_never_splits_graphemes()
     let full = ts.layout(text, &st, None, 1.0).width();
     let ellipsis = ts.layout("…", &st, None, 1.0).width();
     // Warm the style's ellipsis, as any real UI has after its first cut.
-    let _ = ts.layout_elided("warm up the ellipsis shape", &st, 40.0, 1.0);
+    let _ = ts.layout_elided(
+        "warm up the ellipsis shape",
+        &st,
+        40.0,
+        1.0,
+        crate::Elide::End,
+    );
     let mut cut = 0;
     for avail in (0..=full as i32 + 4).step_by(3) {
         let avail = avail as f32;
         let s0 = shapes();
-        let l = ts.layout_elided(text, &st, avail, 1.0);
+        let l = ts.layout_elided(text, &st, avail, 1.0, crate::Elide::End);
         let used = shapes() - s0;
         assert!(used <= 2, "{used} shapes at avail {avail}");
         let s1 = shapes();
-        let again = ts.layout_elided(text, &st, avail, 1.0);
+        let again = ts.layout_elided(text, &st, avail, 1.0, crate::Elide::End);
         assert_eq!(shapes(), s1, "hit shaped at avail {avail}");
         assert_eq!(again.text_len(), l.text_len());
         if avail >= full {
@@ -390,7 +396,7 @@ fn elision_costs_two_shapes_on_a_miss_none_on_a_hit_and_never_splits_graphemes()
     }
     assert!(cut > 5);
     // Line breaks and tabs become spaces.
-    let l = ts.layout_elided("a\nb\tc", &st, 500.0, 1.0);
+    let l = ts.layout_elided("a\nb\tc", &st, 500.0, 1.0, crate::Elide::End);
     assert_eq!(l.line_count(), 1);
     assert_eq!(l.text_len(), 5);
 }
@@ -595,4 +601,21 @@ fn locale_names_round_trip_and_clear() {
     assert_eq!(ts.locale().as_deref(), Some("ja-JP"));
     ts.set_locale("C");
     assert_eq!(ts.locale(), None);
+}
+
+#[test]
+fn middle_elision_keeps_both_ends_and_fits() {
+    let Some((mut ts, st)) = sys() else { return };
+    let text = "Résumé de la réunion étendue et ses annexes finales.pdf";
+    let full = ts.layout(text, &st, None, 1.0).width();
+    let avail = full / 2.0;
+    let l = ts.layout_elided(text, &st, avail, 1.0, crate::Elide::Middle);
+    assert!(l.width() <= avail + 0.01, "{} > {avail}", l.width());
+    let shown = ts.layout_elided(text, &st, avail, 1.0, crate::Elide::Middle);
+    assert_eq!(shown.text_len(), l.text_len());
+    let fits = ts.layout_elided(text, &st, full + 1.0, 1.0, crate::Elide::Middle);
+    assert_eq!(fits.text_len(), text.len(), "fits: untouched");
+    // Both modes are cached apart.
+    let end = ts.layout_elided(text, &st, avail, 1.0, crate::Elide::End);
+    assert_ne!(end.text_len(), 0);
 }

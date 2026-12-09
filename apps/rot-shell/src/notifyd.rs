@@ -87,6 +87,7 @@ impl Server {
             transient: hint_bool(&hints, "transient"),
             category: hint_str(&hints, "category"),
             expire_timeout,
+            at: jiff::Timestamp::now(),
         };
         inc.clamp();
         let _ = self.tx.send(Msg::Notify(Box::new(inc)));

@@ -3,6 +3,9 @@
 //! history. Pure: time is a `now` in milliseconds passed in by the caller.
 
 use std::collections::VecDeque;
+use std::rc::Rc;
+
+use jiff::Timestamp;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Urgency {
@@ -59,6 +62,8 @@ pub struct Incoming {
     pub category: String,
     /// -1 default, 0 never, otherwise milliseconds.
     pub expire_timeout: i32,
+    /// When the client sent it.
+    pub at: Timestamp,
 }
 
 impl Incoming {
@@ -95,6 +100,8 @@ pub struct Notification {
     pub category: String,
     /// Resolved display time; `None` = until dismissed.
     pub timeout_ms: Option<u64>,
+    /// When the client sent it.
+    pub sent: Timestamp,
 }
 
 impl Notification {
@@ -118,7 +125,7 @@ pub struct QueueConfig {
 
 #[derive(Clone, Debug)]
 pub struct Entry {
-    pub n: Notification,
+    pub n: Rc<Notification>,
     /// Display time still to run while not counting down (hidden or paused).
     budget: Option<u64>,
     /// Absolute time of expiry while counting down.
@@ -138,7 +145,7 @@ pub struct Queue {
     cfg: QueueConfig,
     /// Newest first; the first `max_visible` are on screen.
     active: Vec<Entry>,
-    history: VecDeque<Notification>,
+    history: VecDeque<Rc<Notification>>,
     dnd: bool,
     /// Ids dropped because the queue was full, not yet reported.
     overflow: Vec<u32>,
@@ -168,13 +175,15 @@ impl Queue {
     // ROT-GAP(shell-notification-center): the history is kept (bounded, in
     // memory) but no panel shows it yet.
     #[allow(dead_code)]
-    pub fn history(&self) -> &VecDeque<Notification> {
+    pub fn history(&self) -> &VecDeque<Rc<Notification>> {
         &self.history
     }
 
     /// On-screen notifications, newest first.
     pub fn visible(&self) -> &[Entry] {
-        &self.active[..self.active.len().min(self.cfg.max_visible)]
+        self.active
+            .get(..self.cfg.max_visible)
+            .unwrap_or(&self.active)
     }
 
     /// Notifications waiting for room.
@@ -182,7 +191,7 @@ impl Queue {
         self.active.len().saturating_sub(self.cfg.max_visible)
     }
 
-    pub fn get(&self, id: u32) -> Option<&Notification> {
+    pub fn get(&self, id: u32) -> Option<&Rc<Notification>> {
         self.active.iter().find(|e| e.n.id == id).map(|e| &e.n)
     }
 
@@ -214,12 +223,13 @@ impl Queue {
             transient: inc.transient,
             category: inc.category,
             timeout_ms,
+            sent: inc.at,
         }
     }
 
     pub fn push(&mut self, mut inc: Incoming, now: u64) -> Pushed {
         inc.clamp();
-        let n = self.resolve(inc);
+        let n = Rc::new(self.resolve(inc));
         if !n.transient {
             match self.history.iter_mut().find(|h| h.id == n.id) {
                 Some(h) => *h = n.clone(),
@@ -242,12 +252,16 @@ impl Queue {
         let entry = Entry {
             budget: n.timeout_ms,
             deadline: None,
-            paused: existing.is_some_and(|i| self.active[i].paused),
+            paused: existing
+                .and_then(|i| self.active.get(i))
+                .is_some_and(|e| e.paused),
             n,
         };
         let r = match existing {
             Some(i) => {
-                self.active[i] = entry;
+                if let Some(slot) = self.active.get_mut(i) {
+                    *slot = entry;
+                }
                 Pushed::Replaced
             }
             None => {
@@ -470,6 +484,7 @@ mod tests {
             transient: false,
             category: String::new(),
             expire_timeout: -1,
+            at: Timestamp::UNIX_EPOCH,
         }
     }
 

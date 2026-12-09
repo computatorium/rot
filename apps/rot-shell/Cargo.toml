@@ -17,11 +17,13 @@ anyhow.workspace = true
 async-channel = "2"
 async-io = "2"
 futures-lite = "2"
-png = "0.18"
+jiff.workspace = true
 libc.workspace = true
+rot-base.workspace = true
 rot-core.workspace = true
 rot-desktop = { path = "../../crates/rot-desktop" }
 rot-sys.workspace = true
+rot-theme.workspace = true
 rot-text = { path = "../../crates/rot-text" }
 rot-ui = { path = "../../crates/rot-ui", default-features = false }
 serde.workspace = true
@@ -29,16 +31,5 @@ serde_json.workspace = true
 smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop"] }
 zbus = { version = "5", default-features = false, features = ["async-io"] }
 
-# ROT-GAP(indexing-lint): `[lints] workspace = true` minus `indexing_slicing`
-# (cargo cannot override a single inherited lint). Remove this table and
-# restore `[lints] workspace = true` once the crate's indexing is converted.
-[lints.rust]
-unsafe_op_in_unsafe_fn = "deny"
-
-[lints.clippy]
-dbg_macro = "warn"
-unwrap_used = "deny"
-expect_used = "deny"
-panic = "deny"
-todo = "deny"
-unimplemented = "deny"
+[lints]
+workspace = true
