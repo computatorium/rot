@@ -236,25 +236,41 @@ def vm_up(port: int, seed_port: int) -> None:
     if vm_running():
         print("VM already running")
         return
+    stop_seed_server()
     server = subprocess.Popen([sys.executable, "-I", "-m", "http.server", str(seed_port), "--bind", "127.0.0.1"],
                               cwd=seed, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     (VM / "seed.pid").write_text(str(server.pid))
     drives = ["-drive", f"file={VM / 'disk.qcow2'},if=virtio"]
     if (VM / "extra.qcow2").is_file():
-        drives += ["-drive", f"file={VM / 'extra.qcow2'},if=virtio,serial=rotextra"]
-    run(["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-smp", "4", "-m", "4096",
-         *uefi_args("vars.fd"), *drives,
-         "-nic", f"user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:{port}-:22",
-         "-smbios", f"type=1,serial=ds=nocloud;s=http://10.0.2.2:{seed_port}/",
-         "-device", "virtio-vga", "-display", "none",
-         "-monitor", f"unix:{VM / 'monitor.sock'},server,nowait",
-         "-serial", f"file:{VM / 'serial.log'}", "-daemonize", "-pidfile", VM / "qemu.pid"])
+        drives += ["-drive", f"file={VM / 'extra.qcow2'},if=none,id=extra",
+                   "-device", "virtio-blk-pci,drive=extra,serial=rotextra"]
+    try:
+        run(["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-smp", "4", "-m", "4096",
+             *uefi_args("vars.fd"), *drives,
+             "-nic", f"user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:{port}-:22",
+             "-smbios", f"type=1,serial=ds=nocloud;s=http://10.0.2.2:{seed_port}/",
+             "-device", "virtio-vga", "-display", "none",
+             "-monitor", f"unix:{VM / 'monitor.sock'},server,nowait",
+             "-serial", f"file:{VM / 'serial.log'}", "-daemonize", "-pidfile", VM / "qemu.pid"])
+    except Failure:
+        stop_seed_server()
+        raise
     for _ in range(60):
         if subprocess.run([*vm_ssh_base(port), "true"], check=False).returncode == 0:
             print(f"VM up (ssh port {port})")
             return
         time.sleep(3)
     die(f"the VM did not come up; see {VM / 'serial.log'}")
+
+
+def stop_seed_server() -> None:
+    seed_pid = VM / "seed.pid"
+    if seed_pid.is_file():
+        try:
+            os.kill(int(seed_pid.read_text().strip()), 15)
+        except (ValueError, ProcessLookupError):
+            pass
+        seed_pid.unlink()
 
 
 def vm_down(port: int) -> None:
@@ -266,13 +282,7 @@ def vm_down(port: int) -> None:
             time.sleep(1)
         if vm_running():
             os.kill(int((VM / "qemu.pid").read_text().strip()), 15)
-    seed_pid = VM / "seed.pid"
-    if seed_pid.is_file():
-        try:
-            os.kill(int(seed_pid.read_text().strip()), 15)
-        except (ValueError, ProcessLookupError):
-            pass
-        seed_pid.unlink()
+    stop_seed_server()
     (VM / "qemu.pid").unlink(missing_ok=True)
 
 
