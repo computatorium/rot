@@ -19,6 +19,7 @@ use rot_ui::{
 };
 
 use crate::Start;
+use crate::caldav::{self, Account, Report};
 use crate::config::Config;
 use crate::editor::{self, Out};
 use crate::model::{Form, Item, Occ, Status, item_occurrences, local_tzid, midnight, new_uid, plus_days};
@@ -56,6 +57,8 @@ impl View {
 
 struct Tick;
 struct StoreChanged;
+struct SyncTick;
+struct SyncDone(Result<Report, String>);
 
 struct StoreLoaded {
     generation: u64,
@@ -94,6 +97,8 @@ enum Pending {
     Goto,
     Import(Vec<Item>),
     Task(Option<(usize, usize)>),
+    AddAccount,
+    RemoveAccount,
     DeleteTask(usize, usize),
 }
 
@@ -212,6 +217,8 @@ pub struct Calendar {
     status: Id<StatusBar>,
     problems: usize,
     load_gen: u64,
+    accounts: Vec<Account>,
+    syncing: bool,
     watcher: Option<watch::Guard>,
     watched: Vec<PathBuf>,
 }
@@ -291,6 +298,15 @@ fn menu_bar() -> MenuBar {
                 MenuItem::separator(),
                 MenuItem::new("&Next", "next"),
                 MenuItem::new("&Previous", "previous"),
+            ],
+        ),
+        (
+            "&Sync".to_owned(),
+            vec![
+                MenuItem::new("&Sync now", "sync"),
+                MenuItem::separator(),
+                MenuItem::new("&Add CalDAV account\u{2026}", "add_account"),
+                MenuItem::new("&Remove CalDAV account\u{2026}", "remove_account"),
             ],
         )],
         ..MenuSpec::default()
@@ -477,6 +493,8 @@ impl Calendar {
             status,
             problems: 0,
             load_gen: 0,
+            accounts: caldav::load_accounts(),
+            syncing: false,
             watcher: None,
             watched: Vec::new(),
         };
@@ -1066,6 +1084,127 @@ impl Calendar {
         ui.open_dialog_tagged(spec.spec(), Pending::DeleteTask(ci, ii));
     }
 
+    fn schedule_sync(&self) {
+        let minutes = u64::from(self.cfg.calendar.sync_minutes);
+        if minutes == 0 || self.accounts.is_empty() {
+            return;
+        }
+        if let Some(w) = &self.waker {
+            w.send_after(Duration::from_secs(minutes * 60), SyncTick);
+        }
+    }
+
+    fn sync(&mut self, ui: &mut Ui) {
+        if self.syncing {
+            return;
+        }
+        if self.accounts.is_empty() {
+            self.say(ui, "Add a CalDAV account first (Sync > Add CalDAV account).");
+            return;
+        }
+        let Some(w) = &self.waker else { return };
+        let accounts = self.accounts.clone();
+        let accent = self.tokens.colors.accent;
+        match w.spawn_job("calendar-sync", move || {
+            SyncDone(Ok(caldav::sync_all(&accounts, accent)))
+        }) {
+            Ok(()) => {
+                self.syncing = true;
+                self.say(ui, "Syncing\u{2026}");
+            }
+            Err(e) => self.problem(ui, format!("Cannot start a worker thread: {e}")),
+        }
+    }
+
+    fn synced(&mut self, ui: &mut Ui, done: SyncDone) {
+        self.syncing = false;
+        self.accounts = caldav::load_accounts();
+        match done.0 {
+            Ok(r) if r.problems.is_empty() => self.say(ui, r.summary()),
+            Ok(r) => self.problem(ui, r.summary()),
+            Err(e) => self.problem(ui, e),
+        }
+        self.reload(ui);
+        self.schedule_sync();
+    }
+
+    fn add_account_dialog(&mut self, ui: &mut Ui) {
+        let spec = DialogSpec::new(
+            "Add a CalDAV account",
+            DialogBody::Text(
+                "Enter the address of your calendar server, for example https://cloud.example.com/remote.php/dav. The password is kept in the Secret Service.".into(),
+            ),
+        )
+        .text_field("name", "Name", "")
+        .text_field("url", "Server address", "https://")
+        .text_field("user", "User name", "")
+        .password_field("password", "Password")
+        .button(DialogButton::new(0, "Cancel", ButtonRole::Cancel))
+        .button(DialogButton::new(CAL_SAVE, "Add", ButtonRole::Primary));
+        ui.open_dialog_tagged(spec, Pending::AddAccount);
+    }
+
+    fn account_added(&mut self, ui: &mut Ui, mut r: DialogResult) {
+        let Some(w) = &self.waker else { return };
+        let name = r.text("name").unwrap_or_default().to_owned();
+        let url = r.text("url").unwrap_or_default().to_owned();
+        let user = r.text("user").unwrap_or_default().to_owned();
+        let password = rot_sys::secret::Secret::new(r.take_text("password").unwrap_or_default());
+        let accent = self.tokens.colors.accent;
+        match w.spawn_job("calendar-account", move || {
+            SyncDone(
+                caldav::add_account(&name, &url, &user, password, accent)
+                    .map_err(|e| format!("{e:#}")),
+            )
+        }) {
+            Ok(()) => {
+                self.syncing = true;
+                self.say(ui, "Connecting to the server\u{2026}");
+            }
+            Err(e) => self.problem(ui, format!("Cannot start a worker thread: {e}")),
+        }
+    }
+
+    fn remove_account_dialog(&mut self, ui: &mut Ui) {
+        if self.accounts.is_empty() {
+            self.say(ui, "There are no CalDAV accounts.");
+            return;
+        }
+        let names: Vec<String> = self.accounts.iter().map(|a| a.name.clone()).collect();
+        let body = Box::new(move |ui: &mut Ui, body: WidgetId| {
+            ui.add(
+                body,
+                Label::new("The account, its password and the local copies of its calendars are removed. The server keeps its data."),
+                Layout::default(),
+            );
+            let c = ui.add(
+                body,
+                ComboBox::new(names, Some(0)),
+                Layout::default().align_self(Align::Start),
+            );
+            ui.set_name(c, "account");
+        });
+        let spec = DialogSpec::new("Remove a CalDAV account", DialogBody::Custom(body))
+            .button(DialogButton::new(0, "Cancel", ButtonRole::Cancel))
+            .button(DialogButton::new(CAL_SAVE, "Remove", ButtonRole::Primary));
+        ui.open_dialog_tagged(spec, Pending::RemoveAccount);
+    }
+
+    fn account_removed(&mut self, ui: &mut Ui, r: &DialogResult) {
+        let Some(account) = r.index("account").and_then(|i| self.accounts.get(i)).cloned() else {
+            return;
+        };
+        match caldav::remove_account(&account.id) {
+            Ok(()) => {
+                self.accounts = caldav::load_accounts();
+                self.say(ui, format!("Removed {}.", account.name));
+                self.active = 0;
+                self.reload(ui);
+            }
+            Err(e) => self.problem(ui, format!("{e:#}")),
+        }
+    }
+
     fn set_view(&mut self, ui: &mut Ui, v: View) {
         self.view = v;
         if !self.search.is_empty() {
@@ -1649,6 +1788,9 @@ impl Calendar {
             "find" => ui.set_focus(Some(self.search_field.id())),
             "new_event" => self.new_event(ui, None),
             "new_task" => self.task_dialog(ui, None),
+            "sync" => self.sync(ui),
+            "add_account" => self.add_account_dialog(ui),
+            "remove_account" => self.remove_account_dialog(ui),
             "toggle_task" => self.toggle_task(ui),
             "new_calendar" => self.calendar_dialog(ui, None),
             "edit_calendar" => {
@@ -1805,6 +1947,16 @@ impl Calendar {
                     self.ask_delete_task_at(ui, ci, ii);
                 }
             }
+            Pending::AddAccount => {
+                if r.is(CAL_SAVE) {
+                    self.account_added(ui, r);
+                }
+            }
+            Pending::RemoveAccount => {
+                if r.is(CAL_SAVE) {
+                    self.account_removed(ui, &r);
+                }
+            }
             Pending::DeleteTask(ci, ii) => {
                 if r.is(MESSAGE_CONFIRM) {
                     self.drop_item(ui, ci, ii);
@@ -1899,6 +2051,7 @@ impl App for Calendar {
         self.schedule();
         ui.set_focus(Some(self.month.id()));
         self.reload(ui);
+        self.sync(ui);
     }
 
     fn message(&mut self, ui: &mut Ui, msg: Message) {
@@ -1912,6 +2065,18 @@ impl App for Calendar {
         };
         let msg = match msg.downcast::<StoreLoaded>() {
             Ok(l) => return self.loaded(ui, *l),
+            Err(m) => m,
+        };
+        let msg = match msg.downcast::<SyncDone>() {
+            Ok(d) => return self.synced(ui, *d),
+            Err(m) => m,
+        };
+        let msg = match msg.downcast::<SyncTick>() {
+            Ok(_) => {
+                self.sync(ui);
+                self.schedule_sync();
+                return;
+            }
             Err(m) => m,
         };
         let msg = match msg.downcast::<StoreChanged>() {

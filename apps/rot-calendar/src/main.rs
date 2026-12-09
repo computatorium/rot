@@ -1,4 +1,5 @@
 mod app;
+mod caldav;
 mod config;
 mod editor;
 mod model;
@@ -6,6 +7,7 @@ mod reminders;
 mod store;
 mod tasks;
 mod timegrid;
+mod xml;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -18,10 +20,13 @@ pub const USAGE: &str = "\
 Usage: rot-calendar [OPTIONS] [FILE.ics...]
        rot-calendar --reminders
 
-Day, week, month, year and agenda views, events with time zones, recurrence
-and reminders, several local calendars with colours, and iCalendar import
-and export. Calendars are vdirs under ~/.local/share/rot/calendars/, one
-.ics file per event, so vdirsyncer and khal can share them.
+Day, week, month, year, agenda and task views, events and tasks with time
+zones, recurrence and reminders, several local calendars with colours, and
+iCalendar import and export. Calendars are vdirs under
+~/.local/share/rot/calendars/, one .ics file per item. CalDAV accounts
+(Sync menu) are synchronised both ways with ETags; when an item changed on
+both sides the newer LAST-MODIFIED wins and the server wins a tie. The
+password is kept in the Secret Service.
 
   FILE.ics        Import the file into a calendar of your choice.
   --date DATE     Open on DATE (YYYY-MM-DD).
@@ -32,8 +37,9 @@ and export. Calendars are vdirs under ~/.local/share/rot/calendars/, one
 
 Keys: Ctrl+N new event, Ctrl+T today, Ctrl+G go to date, PageUp and
 PageDown or Alt+Left and Alt+Right previous and next period, arrows move
-the day, Ctrl+1..5 day, week, month, year and agenda, Return edit,
-Delete remove, Ctrl+I import, Ctrl+E export, Ctrl+F search, F5 reload.
+the day, Ctrl+1..6 day, week, month, year, agenda and tasks, Return edit,
+Delete remove, Ctrl+I import, Ctrl+E export, Ctrl+F search, F5 reload, Ctrl+Shift+N
+new task, Ctrl+D complete a task, Ctrl+Shift+S sync.
 Every key is rebindable in calendar.toml [keys].";
 
 pub struct Start {

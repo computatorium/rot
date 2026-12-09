@@ -22,6 +22,7 @@ pub struct Calendar {
     pub default_duration_min: u32,
     pub default_reminder_min: i32,
     pub reminders: bool,
+    pub sync_minutes: u32,
 }
 
 impl Config {
