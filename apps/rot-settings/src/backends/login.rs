@@ -1,5 +1,3 @@
-use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use rot_sys::cancel::CancelToken;
@@ -345,75 +343,32 @@ pub fn apply(text: &str, op: &Op) -> Result<String, String> {
     Ok(out)
 }
 
-pub struct Fail {
-    pub keep: bool,
-    pub msg: String,
-}
-
-fn stage(text: &str) -> Result<(PathBuf, PathBuf), String> {
-    use std::sync::atomic::{AtomicU32, Ordering};
-    static N: AtomicU32 = AtomicU32::new(0);
-    let nanos = rot_core::fmt::now();
-    let dir = std::env::temp_dir().join(format!(
-        "rot-settings-greetd-{}-{nanos}-{}",
-        std::process::id(),
-        N.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::DirBuilder::new()
-        .mode(0o700)
-        .create(&dir)
-        .map_err(|e| format!("{}: {e}", dir.display()))?;
-    let file = dir.join("config.toml");
-    let w = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&file)
-        .and_then(|mut f| f.write_all(text.as_bytes()));
-    match w {
-        Ok(()) => Ok((dir, file)),
-        Err(e) => {
-            let _ = std::fs::remove_dir_all(&dir);
-            Err(format!("{}: {e}", file.display()))
-        }
-    }
-}
-
-pub fn pkexec_install(candidate: &Path, dest: &Path) -> Result<(), Fail> {
-    let by_hand = format!(
-        "sudo install -m 644 {} {}",
-        shell_quote(&candidate.to_string_lossy()),
-        shell_quote(&dest.to_string_lossy())
-    );
+pub fn pkexec_install(content: &str, dest: &Path) -> Result<(), String> {
     let (Ok(pkexec), Ok(install)) = (Cmd::tool("pkexec"), Cmd::tool("install")) else {
-        return Err(Fail {
-            keep: true,
-            msg: format!("pkexec (polkit) is not installed. Run this in a terminal: {by_hand}"),
-        });
+        return Err(format!(
+            "pkexec (polkit) is not installed. Edit {} as an administrator instead.",
+            dest.display()
+        ));
     };
     let cmd = pkexec
         .arg(install.program())
-        .args(["-m", "644"])
-        .arg(candidate)
-        .arg(dest);
-    let f = cmd.capture(&CancelToken::new()).map_err(|e| Fail {
-        keep: false,
-        msg: format!("pkexec install: {e:#}"),
-    })?;
+        .args(["-m", "644", "/dev/stdin"])
+        .arg(dest)
+        .stdin_bytes(content.as_bytes().to_vec());
+    let f = cmd
+        .capture(&CancelToken::new())
+        .map_err(|e| format!("pkexec install: {e:#}"))?;
     if f.success() {
         Ok(())
     } else {
-        Err(Fail {
-            keep: false,
-            msg: f.describe_failure("pkexec install"),
-        })
+        Err(f.describe_failure("pkexec install"))
     }
 }
 
 pub fn change(
     dest: &Path,
     op: &Op,
-    install: &dyn Fn(&Path, &Path) -> Result<(), Fail>,
+    install: &dyn Fn(&str, &Path) -> Result<(), String>,
 ) -> Result<(), String> {
     let old = rot_sys::fsutil::read_opt(dest)
         .map_err(|e| format!("{}: {e:#}", dest.display()))?
@@ -423,20 +378,7 @@ pub fn change(
     if toml::from_str::<Table>(&new).ok() == toml::from_str::<Table>(&old).ok() {
         return Ok(());
     }
-    let (dir, file) = stage(&new)?;
-    let r = install(&file, dest);
-    match r {
-        Ok(()) => {
-            let _ = std::fs::remove_dir_all(&dir);
-            Ok(())
-        }
-        Err(f) => {
-            if !f.keep {
-                let _ = std::fs::remove_dir_all(&dir);
-            }
-            Err(f.msg)
-        }
-    }
+    install(&new, dest)
 }
 
 pub fn act(op: &Op) -> Result<(), String> {
