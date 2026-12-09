@@ -39,15 +39,15 @@ F5 refresh, Alt+Left/Right/Up history and parent, Ctrl+Q quit
 
 fn main() {
     let mut start = None;
-    for a in std::env::args().skip(1) {
-        match a.as_str() {
-            "-h" | "--help" => {
+    for a in std::env::args_os().skip(1) {
+        match a.to_str() {
+            Some("-h" | "--help") => {
                 println!("{USAGE}");
                 return;
             }
-            s if !s.starts_with('-') && start.is_none() => start = Some(s.to_string()),
-            o => {
-                eprintln!("rot-explorer: unknown argument {o:?}\n\n{USAGE}");
+            _ if !a.as_encoded_bytes().starts_with(b"-") && start.is_none() => start = Some(a),
+            _ => {
+                eprintln!("rot-explorer: unknown argument {a:?}\n\n{USAGE}");
                 std::process::exit(2);
             }
         }
@@ -58,7 +58,7 @@ fn main() {
     }
 }
 
-fn run(start: Option<String>) -> Result<()> {
+fn run(start: Option<std::ffi::OsString>) -> Result<()> {
     let cfg = config::load()?;
     let tokens = rot_ui::theme::load_tokens_or_builtin();
     let mut ui = Ui::new(&tokens);

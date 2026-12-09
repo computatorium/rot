@@ -9,10 +9,13 @@
 //! time and permissions are preserved (ownership cannot be).
 
 use std::collections::HashSet;
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, FileTimes, OpenOptions};
 use std::io::{self, Read, Write};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::time::{Duration, Instant};
 
 use crate::fmt;
@@ -110,28 +113,119 @@ fn side(p: &Path, m: &fs::Metadata) -> Side {
 }
 
 /// `name (copy).ext`, `name (copy 2).ext`…
-pub fn copy_name(base: &str, n: u32) -> String {
+pub fn copy_name(base: &OsStr, n: u32) -> OsString {
     let tag = if n <= 1 {
         " (copy)".to_string()
     } else {
         format!(" (copy {n})")
     };
-    match base.rfind('.').filter(|i| *i > 0) {
-        Some(i) => format!("{}{tag}{}", &base[..i], &base[i..]),
-        None => format!("{base}{tag}"),
-    }
+    let b = base.as_bytes();
+    let (stem, ext) = match b.iter().rposition(|c| *c == b'.').filter(|i| *i > 0) {
+        Some(i) => b.split_at(i),
+        None => (b, &b[b.len()..]),
+    };
+    let mut out = stem.to_vec();
+    out.extend_from_slice(tag.as_bytes());
+    out.extend_from_slice(ext);
+    OsString::from_vec(out)
 }
 
 /// A name next to `p` that does not exist yet.
 pub fn unique_sibling(p: &Path) -> PathBuf {
-    let base = p
-        .file_name()
-        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    let base = p.file_name().unwrap_or_default();
     let dir = p.parent().unwrap_or(Path::new("/"));
     (1..)
-        .map(|n| dir.join(copy_name(&base, n)))
+        .map(|n| dir.join(copy_name(base, n)))
         .find(|c| lstat(c).is_none())
         .unwrap_or_else(|| p.to_path_buf())
+}
+
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// A short hidden name next to `p` for work in progress. Short on purpose:
+/// a name derived from `p`'s own would overflow the 255-byte limit.
+fn temp_sibling(p: &Path) -> PathBuf {
+    let n = TEMP_SEQ.fetch_add(1, AtomicOrdering::Relaxed);
+    p.with_file_name(format!(".rot-part-{}-{n}", std::process::id()))
+}
+
+/// Best-effort removal of leftovers; ignores cancellation and errors.
+pub fn discard(p: &Path) {
+    match lstat(p) {
+        Some(m) if m.is_dir() => {
+            let _ = fs::remove_dir_all(p);
+        }
+        Some(_) => {
+            let _ = fs::remove_file(p);
+        }
+        None => {}
+    }
+}
+
+/// Atomically exchange two paths (`renameat2(RENAME_EXCHANGE)`).
+fn exchange(a: &Path, b: &Path) -> io::Result<()> {
+    use std::ffi::CString;
+    let c = |p: &Path| CString::new(p.as_os_str().as_bytes()).map_err(io::Error::other);
+    let (ca, cb) = (c(a)?, c(b)?);
+    // SAFETY: two valid NUL-terminated paths; the syscall only reads them.
+    let r = unsafe {
+        libc::syscall(
+            libc::SYS_renameat2,
+            libc::AT_FDCWD,
+            ca.as_ptr(),
+            libc::AT_FDCWD,
+            cb.as_ptr(),
+            libc::RENAME_EXCHANGE,
+        )
+    };
+    if r == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+/// Put `new` at `dst`, replacing what is there, without a moment where `dst`
+/// is missing or partial. Returns where the old content now is (to delete).
+fn install(new: &Path, dst: &Path) -> io::Result<Option<PathBuf>> {
+    install_via(new, dst, true)
+}
+
+fn install_via(new: &Path, dst: &Path, use_exchange: bool) -> io::Result<Option<PathBuf>> {
+    let new_dir = lstat(new).is_some_and(|m| m.is_dir());
+    match lstat(dst) {
+        None => {
+            fs::rename(new, dst)?;
+            Ok(None)
+        }
+        // rename(2) replaces a non-folder atomically.
+        Some(d) if !d.is_dir() && !new_dir => {
+            fs::rename(new, dst)?;
+            Ok(None)
+        }
+        Some(_) => {
+            if use_exchange {
+                match exchange(new, dst) {
+                    Ok(()) => return Ok(Some(new.to_path_buf())),
+                    Err(e)
+                        if matches!(
+                            e.raw_os_error(),
+                            Some(libc::ENOSYS | libc::EINVAL | libc::ENOTSUP)
+                        ) => {}
+                    Err(e) => return Err(e),
+                }
+            }
+            // No exchange: set the old one aside, move the new one in, and
+            // put the old one back if that fails.
+            let aside = temp_sibling(dst);
+            fs::rename(dst, &aside)?;
+            if let Err(e) = fs::rename(new, dst) {
+                let _ = fs::rename(&aside, dst);
+                return Err(e);
+            }
+            Ok(Some(aside))
+        }
+    }
 }
 
 /// Is `dest` the folder `src` or somewhere inside it?
@@ -299,10 +393,7 @@ impl<'a> Engine<'a> {
                 return Ok(());
             }
         };
-        let name = dst
-            .file_name()
-            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-        let tmp = dst.with_file_name(format!(".{name}.rot-part-{}", std::process::id()));
+        let tmp = temp_sibling(dst);
         let mut out = match OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -338,6 +429,7 @@ impl<'a> Engine<'a> {
                 times = times.set_modified(t);
             }
             out.set_times(times)?;
+            out.sync_all()?;
             Ok(())
         })();
         drop(out);
@@ -359,6 +451,62 @@ impl<'a> Engine<'a> {
                 Ok(())
             }
         }
+    }
+
+    /// Replace `dst` by a copy of `src`: the copy is made under a temporary
+    /// name next to `dst` and only a complete one is swapped in, so a failure
+    /// or cancel leaves `dst` exactly as it was.
+    fn replace_copy(&mut self, src: &Path, dst: &Path, top: bool) -> Flow {
+        let stage = temp_sibling(dst);
+        let (errs, skipped) = (self.out.errors.len(), self.out.skipped);
+        let r = self.copy_entry(src, &stage, false);
+        if r.is_err() || self.out.errors.len() != errs || self.out.skipped != skipped {
+            discard(&stage);
+            return r;
+        }
+        match install(&stage, dst) {
+            Ok(old) => {
+                if let Some(o) = old {
+                    discard(&o);
+                }
+                if top {
+                    self.out.created.push(dst.to_path_buf());
+                }
+            }
+            Err(e) => {
+                discard(&stage);
+                self.fail(dst, &e);
+            }
+        }
+        Ok(())
+    }
+
+    /// Replace `dst` by moving `src` onto it (atomic on one filesystem,
+    /// otherwise a safe replacing copy and removal of `src`).
+    fn replace_move(&mut self, src: &Path, dst: &Path, top: bool) -> Flow {
+        match install(src, dst) {
+            Ok(old) => {
+                if let Some(o) = old {
+                    discard(&o);
+                }
+                if top {
+                    self.out.created.push(dst.to_path_buf());
+                }
+                self.item_done(dst);
+            }
+            Err(e) if e.raw_os_error() == Some(libc::EXDEV) => {
+                let (i, b) = scan(src, self.cancel);
+                self.p.total_items += i;
+                self.p.total_bytes += b;
+                let (errs, skipped) = (self.out.errors.len(), self.out.skipped);
+                self.replace_copy(src, dst, top)?;
+                if self.out.errors.len() == errs && self.out.skipped == skipped {
+                    self.remove_all(src, false)?;
+                }
+            }
+            Err(e) => self.fail(src, &e),
+        }
+        Ok(())
     }
 
     /// Copy `src` to exactly `dst`, asking when `dst` exists.
@@ -389,10 +537,7 @@ impl<'a> Engine<'a> {
                         return Ok(());
                     }
                     Resolution::KeepBoth => dst = unique_sibling(&dst),
-                    Resolution::Replace => self.remove_all(&dst, false)?,
-                }
-                if lstat(&dst).is_some() {
-                    return Ok(());
+                    Resolution::Replace => return self.replace_copy(src, &dst, top),
                 }
             }
         }
@@ -516,10 +661,7 @@ impl<'a> Engine<'a> {
                     return Ok(());
                 }
                 Resolution::KeepBoth => dst = unique_sibling(&dst),
-                Resolution::Replace => self.remove_all(&dst, false)?,
-            }
-            if lstat(&dst).is_some() {
-                return Ok(());
+                Resolution::Replace => return self.replace_move(src, &dst, top),
             }
         }
         match fs::rename(src, &dst) {
@@ -1199,8 +1341,147 @@ mod tests {
 
     #[test]
     fn copy_names_keep_extensions() {
-        assert_eq!(copy_name("a.tar.gz", 1), "a.tar (copy).gz");
-        assert_eq!(copy_name("dir", 2), "dir (copy 2)");
-        assert_eq!(copy_name(".bashrc", 1), ".bashrc (copy)");
+        assert_eq!(copy_name("a.tar.gz".as_ref(), 1), "a.tar (copy).gz");
+        assert_eq!(copy_name("dir".as_ref(), 2), "dir (copy 2)");
+        assert_eq!(copy_name(".bashrc".as_ref(), 1), ".bashrc (copy)");
+    }
+    fn leftovers(dir: &Path) -> Vec<String> {
+        fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.contains(".rot-part"))
+            .collect()
+    }
+
+    #[test]
+    fn a_failed_replace_keeps_the_original_byte_identical() {
+        let t = Tmp::new();
+        let big = "x".repeat(3 * BUF);
+        t.file("src/f.txt", &big);
+        let old = t.file("dest/f.txt", "the original");
+        let calls = Cell::new(0u32);
+        let cancel = || {
+            calls.set(calls.get() + 1);
+            calls.get() > 3
+        };
+        let mut progress = |_: &Progress| {};
+        let mut ask = |_: &Conflict| Answer {
+            res: Resolution::Replace,
+            all: false,
+        };
+        let out = Engine::new("Testing", &cancel, &mut progress, &mut ask)
+            .copy(&[t.path().join("src/f.txt")], &t.path().join("dest"));
+        assert!(out.cancelled);
+        assert_eq!(fs::read(&old).unwrap(), b"the original");
+        assert!(leftovers(&t.path().join("dest")).is_empty());
+    }
+
+    #[test]
+    fn replace_swaps_files_and_folders_without_a_gap() {
+        let t = Tmp::new();
+        t.file("src/a", "file over folder");
+        t.file("src/d/in", "folder over file");
+        t.file("dest/a/old", "x");
+        t.file("dest/d", "y");
+        let run = Run::new(&[(Resolution::Replace, true)]);
+        let out = run.go(|e| {
+            e.copy(
+                &[t.path().join("src/a"), t.path().join("src/d")],
+                &t.path().join("dest"),
+            )
+        });
+        assert!(out.ok(), "{:?}", out.errors);
+        assert_eq!(read(&t.path().join("dest/a")), "file over folder");
+        assert_eq!(read(&t.path().join("dest/d/in")), "folder over file");
+        assert!(leftovers(&t.path().join("dest")).is_empty());
+        // Moving replaces too.
+        t.file("m/a", "moved");
+        let run = Run::new(&[(Resolution::Replace, true)]);
+        let out = run.go(|e| e.move_to(&[t.path().join("m/a")], &t.path().join("dest")));
+        assert!(out.ok(), "{:?}", out.errors);
+        assert_eq!(read(&t.path().join("dest/a")), "moved");
+        assert!(!t.path().join("m/a").exists());
+        assert!(leftovers(&t.path().join("dest")).is_empty());
+    }
+
+    #[test]
+    fn install_without_exchange_swaps_and_restores_on_failure() {
+        let t = Tmp::new();
+        t.file("new/in", "new");
+        t.file("dst", "old");
+        let old = install_via(&t.path().join("new"), &t.path().join("dst"), false)
+            .unwrap()
+            .unwrap();
+        assert_eq!(read(&t.path().join("dst/in")), "new");
+        assert_eq!(read(&old), "old");
+        // The new path is missing: the old content is put back.
+        let r = install_via(&t.path().join("gone"), &t.path().join("dst"), false);
+        assert!(r.is_err());
+        assert_eq!(read(&t.path().join("dst/in")), "new");
+        assert_eq!(leftovers(t.path()).len(), 1, "only the returned old copy");
+    }
+
+    #[test]
+    fn long_names_copy_with_a_short_temporary_name() {
+        let t = Tmp::new();
+        let name = format!("{}.txt", "n".repeat(246));
+        assert_eq!(name.len(), 250);
+        t.file(&format!("src/{name}"), "long");
+        let dest = t.dir("dest");
+        let run = Run::new(&[]);
+        let out = run.go(|e| e.copy(&[t.path().join("src").join(&name)], &dest));
+        assert!(out.ok(), "{:?}", out.errors);
+        assert_eq!(read(&dest.join(&name)), "long");
+    }
+
+    fn odd(rel: &[u8]) -> PathBuf {
+        PathBuf::from(OsString::from_vec(rel.to_vec()))
+    }
+
+    #[test]
+    fn non_utf8_names_survive_copy_keep_both_trash_and_restore() {
+        let t = Tmp::new();
+        let name = odd(b"caf\xe9 \xff.txt");
+        let src = t.path().join("src").join(&name);
+        fs::create_dir_all(src.parent().unwrap()).unwrap();
+        fs::write(&src, "odd").unwrap();
+        let dest = t.dir("dest");
+        let run = Run::new(&[(Resolution::KeepBoth, false)]);
+        let out = run.go(|e| e.copy(std::slice::from_ref(&src), &dest));
+        assert!(out.ok(), "{:?}", out.errors);
+        assert_eq!(fs::read(dest.join(&name)).unwrap(), b"odd");
+        let out = run.go(|e| e.copy(std::slice::from_ref(&src), &dest));
+        assert!(out.ok(), "{:?}", out.errors);
+        let both = dest.join(odd(b"caf\xe9 \xff (copy).txt"));
+        assert_eq!(fs::read(both).unwrap(), b"odd");
+
+        let home = home_trash(&t.dir("data"));
+        let uid = unsafe { libc::getuid() };
+        let out = run.go(|e| e.trash(std::slice::from_ref(&src), &home, uid));
+        assert!(out.ok(), "{:?}", out.errors);
+        let items = trash::list(
+            std::slice::from_ref(&home),
+            &crate::mime::MimeDb::from_globs("50:text/plain:*.txt\n"),
+        );
+        assert_eq!(items.len(), 1);
+        let tr = items[0].trashed.as_ref().unwrap();
+        assert_eq!(tr.original, src, "the recorded path is byte-identical");
+        let restore = Restore {
+            stored: items[0].path.clone(),
+            info: tr.info.clone(),
+            original: tr.original.clone(),
+        };
+        let out = run.go(|e| e.restore(&[restore]));
+        assert!(out.ok(), "{:?}", out.errors);
+        assert_eq!(fs::read(&src).unwrap(), b"odd");
+    }
+
+    #[test]
+    fn non_utf8_names_round_trip_through_the_clipboard() {
+        let p = odd(b"/tmp/a\xffb");
+        let text =
+            crate::clipboard::to_gnome(crate::clipboard::ClipOp::Copy, std::slice::from_ref(&p));
+        let (_, got) = crate::clipboard::parse(&text).unwrap();
+        assert_eq!(got, vec![p]);
     }
 }

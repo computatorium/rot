@@ -14,6 +14,7 @@
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -60,11 +61,12 @@ pub fn parse_location(text: &str, cwd: &Path, home: &Path) -> Option<Loc> {
     if t == "trash:" || t == "trash:///" || t == "trash://" {
         return Some(Loc::Trash);
     }
-    let raw = if let Some(rest) = t.strip_prefix("file://") {
-        places::percent_decode(rest)
-    } else {
-        t.to_string()
-    };
+    if let Some(rest) = t.strip_prefix("file://") {
+        return Some(Loc::Dir(normalize(
+            &cwd.join(places::percent_decode_path(rest)),
+        )));
+    }
+    let raw = t.to_string();
     let p = if raw == "~" {
         home.to_path_buf()
     } else if let Some(rest) = raw.strip_prefix("~/") {
@@ -73,6 +75,14 @@ pub fn parse_location(text: &str, cwd: &Path, home: &Path) -> Option<Loc> {
         cwd.join(&raw)
     };
     Some(Loc::Dir(normalize(&p)))
+}
+
+/// Where a rename to the typed `name` goes; `None` when the name is the one
+/// shown (a name that is not UTF-8 is shown lossily, and typing that back
+/// must not rename the file to the lossy spelling).
+fn rename_target(from: &Path, name: &str) -> Option<PathBuf> {
+    let shown = from.file_name()?.to_string_lossy();
+    (shown != name).then(|| from.with_file_name(name))
 }
 
 /// Remove `.` and resolve `..` textually (symlinks are left alone).
@@ -421,16 +431,21 @@ pub struct Explorer {
 }
 
 impl Explorer {
-    pub fn build(ui: &mut Ui, cfg: Config, start: Option<&str>) -> Explorer {
+    pub fn build(ui: &mut Ui, cfg: Config, start: Option<&OsStr>) -> Explorer {
         let db = MimeDb::load(&crate::mime::data_dirs());
         Explorer::build_in(ui, cfg, start, Env::detect(), db)
     }
 
-    fn build_in(ui: &mut Ui, cfg: Config, start: Option<&str>, env: Env, db: MimeDb) -> Explorer {
+    fn build_in(ui: &mut Ui, cfg: Config, start: Option<&OsStr>, env: Env, db: MimeDb) -> Explorer {
         let colors = ui.theme().tokens.colors.clone();
         let cwd = std::env::current_dir().unwrap_or_else(|_| env.home.clone());
         let mut select_after = Vec::new();
-        let loc = match start.and_then(|s| parse_location(s, &cwd, &env.home)) {
+        let located = start.and_then(|s| match s.to_str() {
+            Some(t) => parse_location(t, &cwd, &env.home),
+            // Not UTF-8: it can only be a path.
+            None => Some(Loc::Dir(normalize(&cwd.join(s)))),
+        });
+        let loc = match located {
             Some(Loc::Dir(p)) if p.is_file() || (p.exists() && !p.is_dir()) => {
                 let parent = p
                     .parent()
@@ -1989,10 +2004,9 @@ impl Explorer {
                     self.say(ui, format!("Not renamed: {why} Choose another name."));
                     return;
                 }
-                let to = from.with_file_name(&name);
-                if to == from {
+                let Some(to) = rename_target(&from, &name) else {
                     return;
-                }
+                };
                 self.enqueue(ui, Task::Rename { from, to });
             }
             Pending::NewFolder { dir, text } => {
@@ -2272,7 +2286,7 @@ mod tests {
         let e = Explorer::build_in(
             &mut ui,
             Config::default(),
-            Some(&home.to_string_lossy()),
+            Some(home.as_os_str()),
             env,
             MimeDb::from_globs("50:text/plain:*.txt\n"),
         );
@@ -2458,5 +2472,12 @@ mod tests {
         e.command(&mut ui, "go.trash");
         assert!(e.in_trash());
         assert!(e.table_trash);
+    }
+    #[test]
+    fn renaming_to_the_shown_lossy_name_changes_nothing() {
+        use std::os::unix::ffi::OsStringExt;
+        let from = PathBuf::from(std::ffi::OsString::from_vec(b"/d/a\xffb".to_vec()));
+        assert_eq!(rename_target(&from, "a\u{fffd}b"), None);
+        assert_eq!(rename_target(&from, "c"), Some(PathBuf::from("/d/c")));
     }
 }

@@ -1858,13 +1858,11 @@ impl Settings {
                 ui.open_dialog(
                     DialogSpec::new(
                         "About Rot Settings",
-                        DialogBody::Text(
-                            format!(
-                                "Rot Settings {}\n\nSystem-wide settings for the Rot desktop. \
+                        DialogBody::Text(format!(
+                            "Rot Settings {}\n\nSystem-wide settings for the Rot desktop. \
                                  Application preferences live in each application (Ctrl+,).",
-                                env!("CARGO_PKG_VERSION")
-                            ),
-                        ),
+                            env!("CARGO_PKG_VERSION")
+                        )),
                     )
                     .button(DialogButton::new(0, "Close", ButtonRole::Cancel)),
                 );

@@ -7,14 +7,16 @@
 //! This module only knows the layout and the file format; moving files is
 //! `ops`. The `directorysizes` cache of the specification is not written.
 
+use std::ffi::{OsStr, OsString};
 use std::io::{self, Write};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use crate::mime::MimeDb;
 use crate::model::{Item, Trashed};
-use crate::places::percent_decode;
-use rot_desktop::percent_encode;
+use crate::places::percent_decode_path;
+use rot_desktop::percent_encode_bytes;
 
 /// A trash directory and the top directory its paths are relative to
 /// (`None` for the home trash: absolute paths).
@@ -121,7 +123,7 @@ pub fn roots(home: &TrashDir, mounts: &[PathBuf], uid: u32) -> Vec<TrashDir> {
 pub fn encode_info(path_value: &Path, deletion_date: &str) -> String {
     format!(
         "[Trash Info]\nPath={}\nDeletionDate={deletion_date}\n",
-        percent_encode(&path_value.to_string_lossy())
+        percent_encode_bytes(path_value.as_os_str().as_bytes())
     )
 }
 
@@ -135,7 +137,7 @@ pub fn parse_info(text: &str) -> Option<(PathBuf, String)> {
         if l.starts_with('[') {
             in_group = l == "[Trash Info]";
         } else if in_group && let Some(v) = l.strip_prefix("Path=") {
-            path.get_or_insert_with(|| PathBuf::from(percent_decode(v)));
+            path.get_or_insert_with(|| percent_decode_path(v));
         } else if in_group && let Some(v) = l.strip_prefix("DeletionDate=") {
             date = v.to_string();
         }
@@ -163,21 +165,26 @@ pub struct Reservation {
 }
 
 /// `report.pdf`, `report.2.pdf`, `report.3.pdf`…
-pub fn candidate(base: &str, n: u32) -> String {
+pub fn candidate(base: &OsStr, n: u32) -> OsString {
     if n <= 1 {
-        return base.to_string();
+        return base.to_os_string();
     }
-    match base.rfind('.').filter(|i| *i > 0) {
-        Some(i) => format!("{}.{n}{}", &base[..i], &base[i..]),
-        None => format!("{base}.{n}"),
-    }
+    let b = base.as_bytes();
+    let (stem, ext) = match b.iter().rposition(|c| *c == b'.').filter(|i| *i > 0) {
+        Some(i) => b.split_at(i),
+        None => (b, &b[b.len()..]),
+    };
+    let mut out = stem.to_vec();
+    out.extend_from_slice(format!(".{n}").as_bytes());
+    out.extend_from_slice(ext);
+    OsString::from_vec(out)
 }
 
 /// Claim a free name for `original` in `t` and write its `.trashinfo`.
 pub fn reserve(t: &TrashDir, original: &Path, now_iso: &str) -> io::Result<Reservation> {
     let base = original
         .file_name()
-        .map_or_else(|| "file".to_string(), |n| n.to_string_lossy().into_owned());
+        .map_or_else(|| OsString::from("file"), OsStr::to_os_string);
     let recorded = match &t.topdir {
         Some(top) => original.strip_prefix(top).unwrap_or(original),
         None => original,
@@ -189,7 +196,9 @@ pub fn reserve(t: &TrashDir, original: &Path, now_iso: &str) -> io::Result<Reser
         if std::fs::symlink_metadata(&file).is_ok() {
             continue;
         }
-        let info = t.info().join(format!("{name}.trashinfo"));
+        let mut info_name = name.clone();
+        info_name.push(".trashinfo");
+        let info = t.info().join(info_name);
         match std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -222,8 +231,8 @@ pub fn list(dirs: &[TrashDir], db: &MimeDb) -> Vec<Item> {
             let ip = e.path();
             let Some(stored) = ip
                 .file_name()
-                .and_then(|n| n.to_str())
-                .and_then(|n| n.strip_suffix(".trashinfo"))
+                .and_then(|n| n.as_bytes().strip_suffix(b".trashinfo"))
+                .map(OsStr::from_bytes)
             else {
                 continue;
             };
@@ -234,9 +243,10 @@ pub fn list(dirs: &[TrashDir], db: &MimeDb) -> Vec<Item> {
                 continue;
             };
             let file = t.files().join(stored);
-            let name = original
-                .file_name()
-                .map_or_else(|| stored.to_string(), |n| n.to_string_lossy().into_owned());
+            let name = original.file_name().map_or_else(
+                || stored.to_string_lossy().into_owned(),
+                |n| n.to_string_lossy().into_owned(),
+            );
             let Ok(mut it) = Item::stat_named(&file, name, db) else {
                 continue;
             };
@@ -285,10 +295,10 @@ mod tests {
 
     #[test]
     fn names_collide_into_numbered_candidates() {
-        assert_eq!(candidate("a.txt", 1), "a.txt");
-        assert_eq!(candidate("a.txt", 2), "a.2.txt");
-        assert_eq!(candidate(".bashrc", 2), ".bashrc.2");
-        assert_eq!(candidate("noext", 3), "noext.3");
+        assert_eq!(candidate("a.txt".as_ref(), 1), "a.txt");
+        assert_eq!(candidate("a.txt".as_ref(), 2), "a.2.txt");
+        assert_eq!(candidate(".bashrc".as_ref(), 2), ".bashrc.2");
+        assert_eq!(candidate("noext".as_ref(), 3), "noext.3");
     }
 
     #[test]
