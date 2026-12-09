@@ -26,6 +26,8 @@ name = "Rot"
 platforms = ["pc", "arm64", "apple-silicon"]
 servers = ["https://github.com/computatorium/rot/releases/download/repo-$arch"]
 keyring = "rot-keyring"
+# Not yet live: installed systems get Rot's packages from the medium only.
+published = false
 
 [[repository]]
 id = "asahi-alarm"

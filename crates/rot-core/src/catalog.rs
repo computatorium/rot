@@ -49,10 +49,18 @@ pub struct Repository {
     /// Listed before Arch's repositories so its packages take precedence.
     #[serde(default)]
     pub first: bool,
+    /// Whether the repository is live. Unpublished repositories are never
+    /// written to an installed system's pacman.conf.
+    #[serde(default = "published_default")]
+    pub published: bool,
     /// Repository names served from these servers instead of Arch's mirrors
     /// on these platforms (Arch Linux ARM's core/extra).
     #[serde(default)]
     pub replaces_arch: Vec<String>,
+}
+
+fn published_default() -> bool {
+    true
 }
 
 impl Repository {
@@ -277,7 +285,7 @@ impl Catalog {
         let mut v: Vec<&Repository> = self
             .repositories
             .iter()
-            .filter(|r| r.platforms.iter().any(|p| p == platform))
+            .filter(|r| r.published && r.platforms.iter().any(|p| p == platform))
             .collect();
         v.sort_by_key(|r| !r.first);
         v
@@ -544,6 +552,8 @@ mod tests {
         };
         assert_eq!(ids("apple-silicon")[0], "asahi-alarm");
         assert!(!ids("pc").contains(&"alarm".to_string()));
+        // The Rot repository is not configured on installed systems until published.
+        assert!(!ids("pc").contains(&"rot".to_string()));
         let alarm = c.repositories.iter().find(|r| r.id == "alarm").unwrap();
         assert!(
             alarm

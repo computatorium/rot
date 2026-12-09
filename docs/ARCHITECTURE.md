@@ -91,8 +91,10 @@ subcommand requires it, and fails loudly on every error.
 | `crates/rot-storage` | lib | storage discovery, **pure** planning, plan digests, revalidation, command generation, installation receipts, privileged executor | rot-sys, libc, serde, serde_json, toml, sha2, thiserror |
 | `crates/rot-theme` | lib | semantic design tokens, palettes, Base16/24 import, outward theme rendering | serde, toml |
 | `crates/rot-layout` | lib | pure window-management core: geometry, layouts, trees, tags/workspaces, focus, rules, floating | std (serde optional) |
+| `crates/rot-install` | lib | installer configuration + validation, generated system files, ordered post-storage steps (pacstrap, configuration, boot loader, services, receipt), live-system facts | rot-core, rot-storage, rot-sys, serde, toml |
 | `apps/rot` | bin | `rot` CLI | rot-core, rot-sys, rot-storage, rot-theme |
 | `apps/rot-wm` | bin | Wayland compositor (`rot-wm`, `rot-wm msg`) | rot-core, rot-sys, rot-theme, rot-layout, smithay, calloop, tracing |
+| `apps/rot-install` | bin | `rot-install`: ratatui TUI, `--config` unattended, `--dry-run`, `--firstboot`, `--list-disks` | rot-install, rot-storage, rot-core, rot-sys, ratatui |
 | `arch/` | data | catalog, PKGBUILDs, profiles, archiso, pacman config | — |
 | `themes/` | data | outward theme templates (`*.in`), Base16/24 scheme collection | — |
 | `assets/` | data | branding, artwork | — |
@@ -341,6 +343,9 @@ Split Arch packages from one `PKGBUILD` in `arch/pkgbuilds/rot`:
 `rot-cli` (the `rot` binary; no GUI deps), `rot-data` (catalog, templates,
 palettes), `rot-branding` (logos, artwork), `rot-wm` (compositor, its
 example config and the `rot` Wayland session). Profiles are not
+palettes), `rot-branding` (logos, artwork), `rot-install` (the installer;
+on the live ISO, which also carries the Rot packages as a local repository
+in `/opt/rot/repo` for pacstrap). Profiles are not
 metapackages: `rot catalog resolve <profile>` produces the package list
 for pacstrap/the installer, so every package stays individually removable.
 Installing themes never pulls the compositor; removing Rot packages
@@ -364,9 +369,10 @@ hardware-verified → release-ready. Only claim what is recorded here.
 | rot-update-check.timer | VM-tested | sysusers account, sandbox exposure 1.8 (systemd-analyze), writes /var/lib/rot/updates.json read by `rot status`; opt-in |
 | snapshots | not started | snapper/snap-pac groups exist; Rot configuration comes with the installer |
 | rot-theme | unit-tested | Rgba/WCAG, palettes (`rot`, `rot-contrast`), Base16/24 import (all 386 schemes meet contrast minimums; 11 with a non-subtle base01 get a derived surface), template renderer, all `themes/templates/*.in` render |
-| rot-storage | unit-tested | planning, digests, revalidation, step generation, executor control flow and receipts tested against fixture lsblk JSON with a recording runner; independent safety review findings fixed with a regression test each (duplicate PARTUUIDs / new-id collisions refused, kernel device paths verified per step, no kernels on a reused ESP, receipt ownership on all identity fields, hibernated NTFS on any written disk, private temp mount dir, root-only execution); `discover`/inspections, the device probe (sysfs, `blkid -p`) and the generated commands have never run on real disks (runtime-unverified, not release-ready); VM-verified (2026-12-09, loop device in an Arch VM): every generated argv form of sfdisk (new table, --append, -N keeps type/uuid/name), wipefs, mkfs.vfat/ext4/btrfs/xfs with fixed ids, cryptsetup luksFormat/open via stdin, btrfs mkswapfile, mkswap --file; `blkid -p` reports PART_ENTRY_* for fs-less partitions |
-| rot-layout | unit-tested | geometry + snapping (all 12 layout variants × n 1..12 × scales 1–3 fill exactly), manual trees, tag/output/focus state, rules, floating placement; driven by rot-wm (compiled, not yet runtime-tested) |
+| rot-storage | unit-tested | planning, digests, revalidation, step generation, executor control flow and receipts tested against fixture lsblk JSON with a recording runner; independent safety review findings fixed with a regression test each (duplicate PARTUUIDs / new-id collisions refused, kernel device paths verified per step, no kernels on a reused ESP, receipt ownership on all identity fields, hibernated NTFS on any written disk, private temp mount dir, root-only execution); `discover`/inspections, the device probe (sysfs, `blkid -p`) and the generated commands have never run on real disks (runtime-unverified, not release-ready) |
+| rot-layout | unit-tested | geometry + snapping (all 12 layout variants × n 1..12 × scales 1–3 fill exactly), manual trees, tag/output/focus state, rules, floating placement; not yet driven by a compositor |
 | rot-wm | packaged, VM-tested (first slice) | 2026-12-09, x86_64 VM, virtio-gpu + llvmpipe: starts from a tty1 login via libseat/logind, KMS 1280x800@75, EGL/GLES, IPC (spawn/windows/tags), master-stack tiling with gaps and borders verified on screen with 3 foot windows. Found: focused border not visually distinct, session does not apply rot-defaults (XDG_CONFIG_DIRS) or `rot theme apply`, no cursor theme. Not yet: XWayland and the protocols listed under Compositor |
+| rot-install | unit-tested | step lists tested against rot-storage fixtures for UEFI erase btrfs+LUKS (systemd-boot), alongside Windows (XBOOTLDR; only `EFI/rot/` written on the shared ESP), BIOS erase ext4 (GRUB i386-pc), manual reused ESP + LUKS (GRUB EFI, cryptodisk, PBKDF2 key slot), Apple Silicon AppleFree (GRUB `--removable`, the asahi-alarm convention), first boot; ordering invariants and no secret in argv or log. TUI and unattended mode compiled; never run against real disks (runtime-unverified) |
 
 ### Gaps
 

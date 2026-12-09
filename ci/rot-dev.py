@@ -141,6 +141,8 @@ def cmd_iso(args: argparse.Namespace) -> None:
     run(["repo-add", "-q", repo / "rot.db.tar.gz", *sorted(repo.glob("*.pkg.tar.zst"))])
     with open(profile / "pacman.conf", "a") as f:
         f.write(f"\n[rot]\nSigLevel = Optional TrustAll\nServer = file://{repo}\n")
+    # The same repository on the live medium, for rot-install's pacstrap.
+    shutil.copytree(repo, profile / "airootfs" / "opt" / "rot" / "repo")
     profiledef = profile / "profiledef.sh"
     text = profiledef.read_text()
     for key in ("iso_name", "iso_label", "iso_publisher", "iso_application"):
@@ -156,7 +158,8 @@ def cmd_iso(args: argparse.Namespace) -> None:
     resolved = run([rot, "catalog", "resolve", str(overlay["profile"]), "--platform", "pc",
                     "--catalog", ROOT / "arch" / "catalog.toml", *with_args], capture=True)
     listing = profile / "packages.x86_64"
-    names = set(listing.read_text().split()) | set(resolved.split())
+    extra = {str(p) for p in overlay.get("extra_packages", [])}
+    names = set(listing.read_text().split()) | set(resolved.split()) | extra
     listing.write_text("\n".join(sorted(names)) + "\n")
     out = Path(args.out).resolve() if args.out else iso / "out"
     run(["mkarchiso", "-v", "-w", work, "-o", out, profile])

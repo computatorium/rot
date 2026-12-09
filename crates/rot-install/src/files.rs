@@ -87,17 +87,95 @@ pub fn loader_conf(default_entry: &str) -> String {
     format!("default {default_entry}\ntimeout 3\nconsole-mode keep\neditor no\n")
 }
 
-/// A systemd-boot entry for one installed kernel package (`linux`,
-/// `linux-lts`, …). Microcode is in the initramfs (`microcode` hook).
-pub fn loader_entry(kernel: &str, cmdline: &str, fallback: bool) -> String {
+/// An installed kernel package and the file names its mkinitcpio preset
+/// produces in `/boot`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Kernel {
+    /// Package name (`linux`, `linux-lts`, `linux-aarch64`, …).
+    pub package: String,
+    /// Kernel image, relative to `/boot` (`vmlinuz-linux`, `Image`).
+    pub image: String,
+    /// Initramfs base name without `.img` (`initramfs-linux`).
+    pub initramfs: String,
+}
+
+impl Kernel {
+    /// The file names Arch and Arch Linux ARM use for a kernel package;
+    /// `None` for a package that is not a kernel Rot knows.
+    pub fn for_package(package: &str) -> Option<Kernel> {
+        let (image, initramfs) = match package {
+            "linux" | "linux-lts" | "linux-zen" | "linux-hardened" | "linux-asahi" => {
+                (format!("vmlinuz-{package}"), format!("initramfs-{package}"))
+            }
+            // ALARM's generic kernel keeps the upstream image name and the
+            // `linux` preset.
+            "linux-aarch64" => ("Image".to_string(), "initramfs-linux".to_string()),
+            _ => return None,
+        };
+        Some(Kernel {
+            package: package.into(),
+            image,
+            initramfs,
+        })
+    }
+
+    /// The systemd-boot entry file name, e.g. `rot-linux-lts-fallback.conf`.
+    pub fn entry_name(&self, fallback: bool) -> String {
+        format!(
+            "rot-{}{}.conf",
+            self.package,
+            if fallback { "-fallback" } else { "" }
+        )
+    }
+}
+
+/// A systemd-boot entry for one installed kernel. Microcode is in the
+/// initramfs (`microcode` hook).
+pub fn loader_entry(kernel: &Kernel, cmdline: &str, fallback: bool) -> String {
     let (suffix, label) = if fallback {
         ("-fallback", " (fallback initramfs)")
     } else {
         ("", "")
     };
     format!(
-        "title   Rot ({kernel}){label}\nlinux   /vmlinuz-{kernel}\ninitrd  /initramfs-{kernel}{suffix}.img\noptions {cmdline}\n"
+        "title   Rot ({}){label}\nlinux   /{}\ninitrd  /{}{suffix}.img\noptions {cmdline}\n",
+        kernel.package, kernel.image, kernel.initramfs
     )
+}
+
+/// `GRUB_CMDLINE_LINUX` for a kernel command line: grub-mkconfig adds
+/// `root=`, `rootflags=` and `rw` itself from the probed root file system.
+pub fn grub_cmdline(cmdline: &str) -> String {
+    cmdline
+        .split_whitespace()
+        .filter(|w| !w.starts_with("root=") && !w.starts_with("rootflags=") && *w != "rw")
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// `/etc/systemd/zram-generator.conf`: one zstd-compressed zram swap device
+/// of half the memory, at most 8 GiB.
+pub fn zram_generator() -> &'static str {
+    "# Compressed swap in RAM (Rot installer).\n[zram0]\nzram-size = min(ram / 2, 8192)\ncompression-algorithm = zstd\n"
+}
+
+/// The command of a `.desktop` session file's `Exec=` key, with field codes
+/// (`%U`, …) removed.
+pub fn desktop_exec(desktop_file: &str) -> Option<String> {
+    let mut in_entry = false;
+    for line in desktop_file.lines() {
+        let t = line.trim();
+        if t.starts_with('[') {
+            in_entry = t == "[Desktop Entry]";
+        } else if in_entry && let Some(v) = t.strip_prefix("Exec=") {
+            let cmd: Vec<&str> = v
+                .split_whitespace()
+                .filter(|w| !(w.len() == 2 && w.starts_with('%')))
+                .collect();
+            return (!cmd.is_empty()).then(|| cmd.join(" "));
+        }
+    }
+    None
 }
 
 pub fn locale_gen(locales: &[&str]) -> String {
@@ -258,10 +336,24 @@ mod tests {
             c,
             "rd.luks.name=l1=cryptroot root=/dev/mapper/cryptroot rootflags=subvol=@ rw"
         );
-        let e = loader_entry("linux-lts", &c, true);
+        let lts = Kernel::for_package("linux-lts").unwrap();
+        let e = loader_entry(&lts, &c, true);
         assert!(
             e.contains("initrd  /initramfs-linux-lts-fallback.img")
+                && e.contains("linux   /vmlinuz-linux-lts")
                 && e.contains("(fallback initramfs)")
+        );
+        assert_eq!(lts.entry_name(true), "rot-linux-lts-fallback.conf");
+        let arm = Kernel::for_package("linux-aarch64").unwrap();
+        assert!(
+            loader_entry(&arm, &c, false).contains("linux   /Image\ninitrd  /initramfs-linux.img")
+        );
+        assert_eq!(grub_cmdline(&c), "rd.luks.name=l1=cryptroot");
+        assert_eq!(
+            desktop_exec(
+                "[Desktop Entry]\nName=Niri\nExec=niri-session %U\n[Desktop Action x]\nExec=y\n"
+            ),
+            Some("niri-session".into())
         );
         assert!(loader_conf("rot-linux.conf").contains("editor no"));
     }
@@ -286,7 +378,19 @@ mod tests {
             pc.contains("#[multilib-testing]\n#Include"),
             "testing stays disabled: {pc}"
         );
-        assert!(pc.trim_end().ends_with(
+        assert!(
+            !pc.contains("[rot]"),
+            "unpublished repositories are never configured"
+        );
+        let mut published = c
+            .repositories
+            .iter()
+            .find(|r| r.id == "rot")
+            .unwrap()
+            .clone();
+        published.published = true;
+        let with_rot = pacman_conf(stock, &[&published], false);
+        assert!(with_rot.trim_end().ends_with(
             "Server = https://github.com/computatorium/rot/releases/download/repo-$arch"
         ));
         let mac = pacman_conf(stock, &c.repositories_for("apple-silicon"), false);
@@ -303,14 +407,25 @@ mod tests {
         let g = greetd_config("sway");
         let v: toml::Table = toml::from_str(&g).unwrap();
         assert_eq!(v["default_session"]["user"].as_str(), Some("greeter"));
-        assert!(v["default_session"]["command"].as_str().unwrap().ends_with("--cmd sway"));
+        assert!(
+            v["default_session"]["command"]
+                .as_str()
+                .unwrap()
+                .ends_with("--cmd sway")
+        );
     }
 
     #[test]
     fn shell_vars() {
         let t = "# comment\nSUBVOLUME=\"/x\"\nNUMBER_LIMIT=\"50\"\nOTHER=\"keep\"\n";
-        let o = set_shell_vars(t, &[("SUBVOLUME", "/"), ("NUMBER_LIMIT", "10"), ("NEW", "1")]);
-        assert_eq!(o, "# comment\nSUBVOLUME=\"/\"\nNUMBER_LIMIT=\"10\"\nOTHER=\"keep\"\nNEW=\"1\"\n");
+        let o = set_shell_vars(
+            t,
+            &[("SUBVOLUME", "/"), ("NUMBER_LIMIT", "10"), ("NEW", "1")],
+        );
+        assert_eq!(
+            o,
+            "# comment\nSUBVOLUME=\"/\"\nNUMBER_LIMIT=\"10\"\nOTHER=\"keep\"\nNEW=\"1\"\n"
+        );
     }
 
     #[test]

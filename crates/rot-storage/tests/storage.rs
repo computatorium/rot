@@ -252,6 +252,8 @@ fn erase_encrypted_ext4_with_swapfile() {
         luks.iter()
             .all(|s| s.input == StepInput::Secret("luks".into()))
     );
+    // Kernels on the ESP: the default (argon2id) key slot.
+    assert!(!luks[0].args.iter().any(|a| a == "--pbkdf"));
     assert!(
         st.iter()
             .any(|s| s.program == "mkfs.ext4" && s.args.last().unwrap() == "/dev/mapper/cryptroot")
@@ -681,6 +683,17 @@ fn manual_refusals_and_plan() {
     );
     // The swap partition is kept.
     assert!(p.kept.iter().any(|k| k.contains("/dev/sda2")));
+    // Kernels on an encrypted root (RootFs): GRUB unlocks it, which needs a
+    // PBKDF2 key slot.
+    let mut enc = r.clone();
+    enc.encrypt = true;
+    let pe = plan(&enc, &m).unwrap();
+    assert_eq!(pe.boot, BootLocation::RootFs);
+    let lf = steps(&pe)
+        .into_iter()
+        .find(|s| s.args.first().map(String::as_str) == Some("luksFormat"))
+        .unwrap();
+    assert!(lf.args.windows(2).any(|w| w == ["--pbkdf", "pbkdf2"]));
     // Auto ESP is ambiguous for Manual.
     r.esp = EspChoice::Auto;
     assert!(matches!(plan(&r, &m), Err(Refusal::InvalidRequest(_))));
