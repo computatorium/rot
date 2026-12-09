@@ -267,6 +267,7 @@ pub struct Software {
     config: Config,
     component: Component,
     preferences: Option<Option<String>>,
+    start_query: Option<String>,
 }
 
 impl Software {
@@ -275,6 +276,7 @@ impl Software {
         loaded: Loaded<Config>,
         component: Component,
         view: Option<String>,
+        query: Option<String>,
         preferences: Option<Option<String>>,
     ) -> Software {
         let root = ui.root();
@@ -318,6 +320,10 @@ impl Software {
         ui.update(groups.catalog_note, |l| {
             l.set_text("Reading the package catalog...")
         });
+        let view = query.as_ref().map(|_| "search".to_string()).or(view);
+        if let Some(q) = &query {
+            ui.update(search.field, |f| f.set_value(q.clone()));
+        }
         let v = view
             .as_deref()
             .or(Some(cfg.software.view.as_str()))
@@ -353,6 +359,7 @@ impl Software {
             config: cfg,
             component,
             preferences,
+            start_query: query,
         };
         s.bind_keys(ui);
         if let Some(p) = problem {
@@ -1639,6 +1646,9 @@ impl App for Software {
         }
         work::fetch_news(&waker);
         self.waker = Some(waker);
+        if self.start_query.take().is_some() {
+            self.run_search(ui);
+        }
     }
 
     fn message(&mut self, ui: &mut Ui, msg: Message) {

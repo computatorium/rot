@@ -324,7 +324,7 @@ impl Settings {
             palettes: appearance::palette_choices(&env),
             ..Data::default()
         };
-        let pages = pages::build_all(&env, &data);
+        let pages = pages::build_all(&data);
         let wanted = open.or(Some(config.settings.page.clone()).filter(|p| !p.is_empty()));
         let (current, page_problem) = match wanted {
             None => (0, None),
@@ -423,6 +423,7 @@ impl Settings {
             config,
         };
         let layers_problem = s.reload_layers();
+        s.rebuild_pages();
         for v in 0..s.views.len() {
             s.refresh_view(ui, v);
         }
@@ -446,6 +447,14 @@ impl Settings {
         if let Some(e) = self.component.open_preferences(ui, focus) {
             self.say(ui, &e, true);
         }
+    }
+
+    fn rebuild_pages(&mut self) {
+        self.data.palette = self
+            .layers(Target::ROT)
+            .effective("appearance.palette")
+            .and_then(|v| v.as_str().map(String::from));
+        self.pages = pages::build_all(&self.data);
     }
 
     fn reload_layers(&mut self) -> Option<String> {
@@ -519,7 +528,7 @@ impl Settings {
         self.current = i;
         self.query.clear();
         ui.update(self.search, |s| s.set_value(""));
-        self.pages = pages::build_all(&self.env, &self.data);
+        self.rebuild_pages();
         self.refresh_view(ui, i);
         ui.update(self.stack, |s| s.set_value(i));
         self.say(ui, "", false);
@@ -818,7 +827,7 @@ impl Settings {
     }
 
     fn rebuild(&mut self, ui: &mut Ui) {
-        self.pages = pages::build_all(&self.env, &self.data);
+        self.rebuild_pages();
         let v = self.active();
         self.refresh_view(ui, v);
     }
@@ -1404,7 +1413,7 @@ impl Settings {
     fn action(&mut self, ui: &mut Ui, a: Action) {
         match a {
             Action::EditBindings => {
-                ui.open_dialog(bindings::dialog(self.env.clone()));
+                ui.open_dialog(bindings::dialog(self.env.clone(), self.waker.clone()));
             }
             Action::ReloadUpdates => {
                 self.start_updates(ui);
@@ -1523,7 +1532,7 @@ impl Settings {
                 return;
             }
         };
-        self.pages = pages::build_all(&self.env, &self.data);
+        self.rebuild_pages();
         if self.pages.get(self.current).is_some_and(|p| p.id == page)
             || !self.query.trim().is_empty()
         {
@@ -1913,7 +1922,7 @@ impl Settings {
     }
 
     fn sync_apply_buttons(&mut self, ui: &mut Ui) {
-        self.pages = pages::build_all(&self.env, &self.data);
+        self.rebuild_pages();
         let Feed::Up(st) = &self.data.displays else {
             return;
         };
@@ -2102,7 +2111,7 @@ impl Settings {
         self.flush_pending(ui);
         self.query = q;
         let v = self.active();
-        self.pages = pages::build_all(&self.env, &self.data);
+        self.rebuild_pages();
         self.refresh_view(ui, v);
         ui.update(self.stack, |s| s.set_value(v));
         self.say(ui, "", false);

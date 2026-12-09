@@ -98,6 +98,13 @@ pub trait DialogLogic: 'static {
     fn build(&mut self, ui: &mut Ui, body: WidgetId, primary: Option<Id<Button>>);
     fn event(&mut self, ui: &mut Ui, e: &Event) -> LogicOut;
     fn finish(&mut self, ui: &mut Ui, button: u32) -> Finish;
+    fn message(
+        &mut self,
+        _ui: &mut Ui,
+        msg: crate::waker::Message,
+    ) -> Option<crate::waker::Message> {
+        Some(msg)
+    }
 }
 
 impl Drop for DialogResult {
@@ -467,6 +474,17 @@ impl DialogState {
             }
         }
         Some(DialogOut::Close(DialogResult { button, values }))
+    }
+
+    pub fn message(
+        &mut self,
+        ui: &mut Ui,
+        msg: crate::waker::Message,
+    ) -> Option<crate::waker::Message> {
+        match self.logic.as_mut() {
+            Some(l) => l.message(ui, msg),
+            None => Some(msg),
+        }
     }
 
     pub fn event(&mut self, ui: &mut Ui, e: Event) -> Option<DialogOut> {

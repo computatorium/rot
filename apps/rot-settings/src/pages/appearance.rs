@@ -4,7 +4,7 @@ use toml::Value;
 use super::Data;
 use crate::model::{Choice, Control, Group, Item, Kind, Page, Setting};
 use crate::schemas;
-use crate::store::{Env, Layers, Target};
+use crate::store::{Env, Target};
 
 pub const ID: &str = "appearance";
 
@@ -64,13 +64,10 @@ pub fn parse_accent(s: &str) -> Result<Value, String> {
     }
 }
 
-pub fn page(env: &Env, data: &Data) -> Page {
+pub fn page(data: &Data) -> Page {
     let mut palettes = data.palettes.clone();
-    if let Ok(l) = Layers::load(env, Target::ROT)
-        && let Some(cur) = l
-            .effective("appearance.palette")
-            .and_then(|v| v.as_str().map(String::from))
-        && palettes.iter().all(|c| c.value != cur)
+    if let Some(cur) = &data.palette
+        && palettes.iter().all(|c| c.value != *cur)
     {
         palettes.push(Choice::new(cur.clone(), format!("{cur} (not installed)")));
     }
