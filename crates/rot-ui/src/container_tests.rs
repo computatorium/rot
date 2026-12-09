@@ -128,3 +128,82 @@ fn sidebar_stack_filters_entries_and_pages_follow() {
     let b2 = ui.bounds(pages[2]).unwrap();
     assert!(b2.w() > 0.0, "{b2:?} {:?} {sb:?}", ui.bounds(pages[0]));
 }
+
+struct Files(Vec<(u64, String)>);
+
+impl TableModel for Files {
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+    fn key(&self, row: usize) -> u64 {
+        self.0[row].0
+    }
+    fn cell(&self, row: usize, _column: usize) -> Cell {
+        Cell::text(self.0[row].1.clone())
+    }
+    fn icon(&self, _row: usize) -> Option<String> {
+        Some("test-grid-missing".into())
+    }
+}
+
+fn files(n: usize) -> Files {
+    Files(
+        (0..n)
+            .map(|i| (100 + i as u64, format!("file {i}")))
+            .collect(),
+    )
+}
+
+#[test]
+fn icon_grid_navigates_in_two_dimensions_and_inverts_selection() {
+    for scale in [1.0, 1.5] {
+        let mut g = None;
+        let mut ui = ui_with(400.0, 300.0, scale, |ui| {
+            let r = ui.root();
+            ui.set_layout(r, Layout::column().align(Align::Stretch));
+            g = Some(ui.add(
+                r,
+                IconGrid::new(files(20)).icon_size(32.0),
+                Layout::column().grow(1.0),
+            ));
+        });
+        let g = g.unwrap();
+        let mut f = Frame::new(&ui);
+        f.paint(&mut ui);
+        ui.set_focus(Some(g.id()));
+        ui.key(KeyPress::new(Key::Right));
+        ui.key(KeyPress::new(Key::Down));
+        let ev: Vec<Event> = std::iter::from_fn(|| ui.next_event()).collect();
+        // Columns = floor(width / (2 × icon)), so Down moves by that many.
+        let b = ui.bounds(g).unwrap();
+        let cols = ((b.w() - ui.theme().metrics.scrollbar) / 64.0).floor() as u64;
+        assert_eq!(
+            ev.last(),
+            Some(&Event::RowSelected(g.id(), Some(100 + 1 + cols))),
+            "scale {scale}"
+        );
+        assert_eq!(ui.get(g).unwrap().selected_keys(), vec![100 + 1 + cols]);
+        ui.key(KeyPress::new(Key::Enter));
+        assert_eq!(
+            ui.next_event(),
+            Some(Event::RowActivated(g.id(), 100 + 1 + cols))
+        );
+        // The selected label is inverted: the selection colour appears in
+        // the second row of items.
+        f.paint(&mut ui);
+        let th = ui.theme().clone();
+        let sel = th.list.selection;
+        let p = px_of(&ui, g);
+        let found = (p.y0..p.y1).any(|y| (p.x0..p.x1).any(|x| f.px(x, y) == sel));
+        assert!(found, "selection inverted at scale {scale}");
+        // Shift+End extends to the last item.
+        ui.key(KeyPress::new(Key::End).with_mods(Mods {
+            shift: true,
+            ..Mods::default()
+        }));
+        assert_eq!(
+            ui.get(g).unwrap().selection().len(),
+            20 - (1 + cols as usize)
+        );
+    }
+}

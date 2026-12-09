@@ -44,6 +44,7 @@ mod clipboard;
 mod dialog;
 mod edit;
 pub mod geom;
+mod image;
 pub mod layout;
 mod paint;
 mod popup;
@@ -64,8 +65,9 @@ pub use dialog::{
     BodyBuilder, ButtonRole, DialogBody, DialogButton, DialogId, DialogOut, DialogResult,
     DialogSpec, DialogState, MESSAGE_CANCEL, MESSAGE_CONFIRM, MessageDialog, Value,
 };
-pub use edit::{Step, TextEdit, wipe};
+pub use edit::{EditKind, History, Step, TextEdit, wipe};
 pub use geom::{Bounds, PxRect};
+pub use image::{Image, icon, set_icon_resolver};
 pub use layout::{Align, Arrange, Direction, Justify, Layout, Size, Space};
 pub use paint::{Painter, read_pixel};
 pub use popup::{
@@ -91,16 +93,16 @@ pub use wayland::{
 };
 pub use widget::{
     Access, BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT, CellAccess, Container, CursorShape, Cx,
-    Event, HeaderAccess, Id, ImeState, Input, Key, KeyPress, Mods, PaintCx, Point, Request, Role,
-    RowAccess, SurfaceRequest, TableAccess, Widget, WidgetId,
+    EditCmd, Event, HeaderAccess, Id, ImeState, Input, Key, KeyPress, Mods, PaintCx, Point,
+    Request, Role, RowAccess, SurfaceRequest, TableAccess, Widget, WidgetId,
 };
 pub use widgets::{
-    Button, Cell, Checkbox, Column, ComboBox, ContextMenu, Expand, ItemKind, Label, List, ListRow,
-    Menu, MenuBar, MenuItem, MenuNav, MenuPanel, NavKey, NavOut, RadioGroup, SEARCH_THRESHOLD,
-    ScrollBar, Selection, Separator, SidebarStack, Slider, SortDir, SpinBox, SpinModel, Switch,
-    Table, TableModel, Tabs, TextInput, TooltipPanel, Tree, TreeCells, TreeData, TreeNode,
-    elided_layout, filter_items, frac_at, max_row_offset, next_sort, offset_for_row, resize_width,
-    snap_to_step, split_mnemonic, thumb_pos, visible_rows,
+    Button, Cell, Checkbox, Column, ComboBox, ContextMenu, Expand, Icon, IconGrid, ItemKind, Label,
+    List, ListRow, Menu, MenuBar, MenuItem, MenuNav, MenuPanel, NavKey, NavOut, RadioGroup,
+    SEARCH_THRESHOLD, ScrollBar, Selection, Separator, SidebarStack, Slider, SortDir, SpinBox,
+    SpinModel, Switch, Table, TableModel, Tabs, TextInput, TooltipPanel, Tree, TreeCells, TreeData,
+    TreeNode, elided_layout, filter_items, frac_at, max_row_offset, next_sort, offset_for_row,
+    resize_width, snap_to_step, split_mnemonic, thumb_pos, visible_rows,
 };
 
 #[cfg(test)]

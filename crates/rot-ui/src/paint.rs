@@ -191,25 +191,88 @@ impl<'a> Painter<'a> {
                 );
             }
         }
-        // Composite the scratch (premultiplied RGBA) source-over.
         let sw = sp.width() as usize;
-        let src = sp.data();
+        // Take the scratch out for the borrow of the canvas.
+        let Some(sp) = self.scratch.take() else {
+            return;
+        };
+        self.composite(area, vis, sp.data(), sw, None);
+        self.scratch = Some(sp);
+    }
+
+    /// Draw `img` scaled into `dest` (physical px; bilinear when the sizes
+    /// differ), clipped. `tint`: paint the image's coverage in this colour
+    /// (symbolic icons follow the text colour).
+    pub fn image(&mut self, img: &crate::Image, dest: PxRect, tint: Option<Rgba>) {
+        let vis = dest.intersect(&self.clip());
+        if vis.is_empty() || img.width() == 0 || img.height() == 0 {
+            return;
+        }
+        let (w, h) = (dest.w() as u32, dest.h() as u32);
+        if (w, h) == (img.width(), img.height()) {
+            self.composite(dest, vis, img.data(), w as usize, tint);
+            return;
+        }
+        let Some(src) = tiny_skia::PixmapRef::from_bytes(img.data(), img.width(), img.height())
+        else {
+            return;
+        };
+        let reuse = matches!(&self.scratch, Some(p) if p.width() >= w && p.height() >= h);
+        if !reuse {
+            self.scratch = tiny_skia::Pixmap::new(w.max(1), h.max(1));
+        }
+        let Some(mut sp) = self.scratch.take() else {
+            return;
+        };
+        sp.fill(tiny_skia::Color::TRANSPARENT);
+        let paint = tiny_skia::PixmapPaint {
+            quality: tiny_skia::FilterQuality::Bilinear,
+            ..Default::default()
+        };
+        let t = tiny_skia::Transform::from_scale(
+            w as f32 / img.width() as f32,
+            h as f32 / img.height() as f32,
+        );
+        sp.draw_pixmap(0, 0, src, &paint, t, None);
+        let sw = sp.width() as usize;
+        self.composite(dest, vis, sp.data(), sw, tint);
+        self.scratch = Some(sp);
+    }
+
+    /// Source-over a premultiplied RGBA source (`sw` px per row, origin at
+    /// `area`'s top-left) into the visible part `vis`.
+    fn composite(&mut self, area: PxRect, vis: PxRect, src: &[u8], sw: usize, tint: Option<Rgba>) {
         let stride = self.canvas.width as usize * 4;
         let bgra = self.canvas.order == PixelOrder::Bgra;
         for y in vis.y0..vis.y1 {
             for x in vis.x0..vis.x1 {
                 let si = ((y - area.y0) as usize * sw + (x - area.x0) as usize) * 4;
-                let s = &src[si..si + 4];
+                let Some(s) = src.get(si..si + 4) else {
+                    continue;
+                };
                 let a = u32::from(s[3]);
                 if a == 0 {
                     continue;
                 }
+                let px = match tint {
+                    Some(c) => {
+                        let ca = mul255(a, u32::from(c.a));
+                        [
+                            mul255(u32::from(c.r), ca) as u8,
+                            mul255(u32::from(c.g), ca) as u8,
+                            mul255(u32::from(c.b), ca) as u8,
+                            ca as u8,
+                        ]
+                    }
+                    None => [s[0], s[1], s[2], s[3]],
+                };
+                let a = u32::from(px[3]);
                 let di = y as usize * stride + x as usize * 4;
                 let d = &mut self.canvas.data[di..di + 4];
                 let sc = if bgra {
-                    [s[2], s[1], s[0], s[3]]
+                    [px[2], px[1], px[0], px[3]]
                 } else {
-                    [s[0], s[1], s[2], s[3]]
+                    px
                 };
                 for i in 0..4 {
                     d[i] = (u32::from(sc[i]) + mul255(u32::from(d[i]), 255 - a)) as u8;

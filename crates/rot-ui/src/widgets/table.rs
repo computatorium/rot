@@ -244,7 +244,7 @@ impl Selection {
             self.anchor = self.cursor;
         }
     }
-    fn forget_cursor(&mut self) {
+    pub(crate) fn forget_cursor(&mut self) {
         self.cursor = None;
         self.anchor = None;
     }
@@ -333,6 +333,11 @@ pub trait TableModel: 'static {
         Expand::Unchanged
     }
     fn parent_row(&self, _row: usize) -> Option<usize> {
+        None
+    }
+    /// Icon name (or absolute path) of a row: drawn before the first
+    /// column's text and in the icon grid view of the same model.
+    fn icon(&self, _row: usize) -> Option<String> {
         None
     }
 }
@@ -1625,12 +1630,22 @@ impl<M: TableModel> Widget for Table<M> {
                     continue;
                 }
                 let lead_col = tree && Some(ci) == first_col;
-                let indent = if lead_col {
+                let mut indent = if lead_col {
                     (self.model.depth(i) as f32 + 1.0) * step
                 } else {
                     0.0
                 };
                 cx.painter.set_clip(cell_clip);
+                // The row's icon leads the first visible column.
+                if Some(ci) == first_col
+                    && let Some(name) = self.model.icon(i)
+                {
+                    let sz = (self.row_h - 4.0).max(8.0).floor();
+                    let x0 = cell_px.x0 + pad + px(indent, s);
+                    let area = PxRect::new(x0, rp.y0, x0 + px(sz, s), rp.y1);
+                    super::paint_icon(cx, Some(&name), None, sz, area, None);
+                    indent += sz + look.pad_x;
+                }
                 if lead_col && let Some(open) = self.model.expanded(i) {
                     let sz = tri_px(self.row_h, s);
                     let dx = cell_px.x0

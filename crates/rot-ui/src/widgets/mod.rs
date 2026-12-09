@@ -14,7 +14,7 @@
 //! containers do not.
 //! ROT-GAP(ui-inputs): search field, range (two-thumb slider), date/time,
 //! colour, font and file pickers (portal), key-binding capture.
-//! ROT-GAP(ui-data-views): icon grid, breadcrumbs, column drag-reordering
+//! ROT-GAP(ui-data-views): breadcrumbs, column drag-reordering
 //! (the virtualized `Table` and `Tree` are built).
 //! ROT-GAP(ui-feedback): progress (determinate/indeterminate), level
 //! meters, sparklines/charts, notifications, inline banners, empty/error
@@ -26,6 +26,8 @@
 mod button;
 mod checkbox;
 mod combo;
+mod icon;
+mod icon_grid;
 mod label;
 mod list;
 mod menu;
@@ -46,6 +48,9 @@ mod tree;
 pub use button::Button;
 pub use checkbox::Checkbox;
 pub use combo::{ComboBox, SEARCH_THRESHOLD, filter_items};
+pub use icon::Icon;
+pub(crate) use icon::paint_icon;
+pub use icon_grid::IconGrid;
 pub use label::Label;
 pub use list::{List, ListRow};
 pub use menu::{

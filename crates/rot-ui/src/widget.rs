@@ -382,6 +382,7 @@ pub enum Role {
     Table,
     /// Tabs or a sidebar of pages (items = the titles).
     TabList,
+    Image,
 }
 
 /// A widget's self-description for assistive technology.
