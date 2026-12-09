@@ -27,11 +27,41 @@ pub use svg::rasterize_svg;
 pub const SOURCE_MAX_PIXELS: u64 = 1 << 28;
 pub const FILE_MAX_BYTES: u64 = 1 << 30;
 
+pub const RAW_EXTENSIONS: &[&str] = &[
+    "dng", "cr2", "cr3", "crw", "nef", "nrw", "arw", "srf", "sr2", "raf", "orf", "rw2", "pef",
+    "srw", "raw", "rwl", "3fr", "erf", "kdc", "dcr", "mef", "mos", "iiq", "x3f", "gpr",
+];
+
+pub const EXTENSIONS: &[&str] = &[
+    "png", "apng", "jpg", "jpeg", "jpe", "jfif", "webp", "gif", "bmp", "dib", "tif", "tiff", "ico",
+    "tga", "qoi", "ppm", "pgm", "pbm", "pnm", "hdr", "exr", "svg", "svgz", "heic", "heif", "hif",
+    "avif", "jxl",
+];
+
+pub fn supported_extension(ext: &str) -> bool {
+    let ext = ext.to_ascii_lowercase();
+    EXTENSIONS.contains(&ext.as_str()) || RAW_EXTENSIONS.contains(&ext.as_str())
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Decoded {
     pub frames: Vec<Frame>,
     pub icc: Option<Vec<u8>>,
     pub exif_orientation: u8,
+}
+
+impl Decoded {
+    pub fn normalize(&mut self) {
+        for f in &mut self.frames {
+            orient(f, self.exif_orientation);
+            #[cfg(feature = "photo")]
+            if let Some(icc) = &self.icc {
+                let _ = to_srgb(f, icc);
+            }
+        }
+        self.exif_orientation = 1;
+        self.icc = None;
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,11 +200,7 @@ fn sniff(bytes: &[u8], ext: &str) -> Option<Kind> {
         });
     }
     let ext = ext.to_ascii_lowercase();
-    const RAW: &[&str] = &[
-        "dng", "cr2", "cr3", "crw", "nef", "nrw", "arw", "srf", "sr2", "raf", "orf", "rw2", "pef",
-        "srw", "raw", "rwl", "3fr", "erf", "kdc", "dcr", "mef", "mos", "iiq", "x3f", "gpr",
-    ];
-    if RAW.contains(&ext.as_str()) {
+    if RAW_EXTENSIONS.contains(&ext.as_str()) {
         return Some(Kind::Raw);
     }
     let head = bytes.get(..bytes.len().min(512)).unwrap_or(&[]);
@@ -282,12 +308,9 @@ pub fn thumbnail(path: &Path, size: u32) -> Result<Frame> {
     if d.frames.is_empty() {
         bail!("{} has no frames", path.display());
     }
-    let mut f = d.frames.swap_remove(0);
-    orient(&mut f, d.exif_orientation);
-    #[cfg(feature = "photo")]
-    if let Some(icc) = &d.icc {
-        let _ = to_srgb(&mut f, icc);
-    }
+    d.frames.truncate(1);
+    d.normalize();
+    let f = d.frames.swap_remove(0);
     let mut out = fit_box(&f, size);
     out.delay = std::time::Duration::ZERO;
     Ok(out)

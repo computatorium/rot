@@ -2,27 +2,13 @@ use crate::geom::{Bounds, PxRect, px};
 use crate::image::Image;
 use crate::popup::IRect;
 use crate::widget::{
-    Access, BUTTON_LEFT, BUTTON_MIDDLE, CursorShape, Cx, Event, Input, PaintCx, Point, Role, Widget,
+    Access, BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT, CursorShape, Cx, Event, Input, PaintCx,
+    Point, Role, Widget,
 };
 use crate::widget::{Constraint, MeasureCx, Measured};
+use crate::zoom::{Fit, Pair, WHEEL_STEP, Zoom};
 
 use super::canvas::{Canvas, CanvasDelegate};
-
-pub const MIN_ZOOM: f32 = 1.0 / 64.0;
-pub const MAX_ZOOM: f32 = 64.0;
-
-const ZOOM_STEP: f32 = 1.25;
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Fit {
-    Window,
-
-    Width,
-
-    Actual,
-
-    Zoom(f32),
-}
 
 pub fn mip_level(zoom: f32) -> usize {
     if zoom >= 1.0 || zoom <= 0.0 {
@@ -183,13 +169,43 @@ struct Crop {
     ratio: Option<(u32, u32)>,
 }
 
+pub const ACTIVATE_DOUBLE: usize = 0;
+pub const ACTIVATE_NEXT: usize = 1;
+pub const ACTIVATE_PREVIOUS: usize = 2;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Wheel {
+    #[default]
+    Pan,
+    Zoom,
+    Navigate,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Backdrop {
+    #[default]
+    Plain,
+    Sunken,
+    Checker,
+}
+
+struct Fitted {
+    id: u64,
+    size: (u32, u32),
+    region: (i32, i32, i32, i32),
+    image: Image,
+}
+
 struct ImageDelegate {
     image: Option<Image>,
 
     mips: Vec<Image>,
-    fit: Fit,
-    zoom: f32,
-    checker: bool,
+    zoom: Zoom,
+    backdrop: Backdrop,
+    smooth: bool,
+    wheel: Wheel,
+    wheel_acc: f32,
+    fitted: Option<Fitted>,
 
     view: (f32, f32),
     drag: Option<Drag>,
@@ -205,52 +221,50 @@ impl ImageDelegate {
             .map_or((0.0, 0.0), |i| (i.width() as f32, i.height() as f32))
     }
 
-    fn zoom_for(&self, vp: (f32, f32)) -> f32 {
-        let (iw, ih) = self.size();
-        if iw <= 0.0 || ih <= 0.0 {
-            return 1.0;
-        }
-        let z = match self.fit {
-            Fit::Window => (vp.0 / iw).min(vp.1 / ih).min(1.0),
-            Fit::Width => vp.0 / iw,
-            Fit::Actual => 1.0,
-            Fit::Zoom(z) => z,
-        };
-        if z.is_finite() && z > 0.0 {
-            z.clamp(MIN_ZOOM, MAX_ZOOM)
-        } else {
-            1.0
-        }
-    }
-
-    fn shift(&self, z: f32) -> (f32, f32) {
-        let (iw, ih) = self.size();
-        (
-            ((self.view.0 - iw * z) / 2.0).max(0.0),
-            ((self.view.1 - ih * z) / 2.0).max(0.0),
-        )
+    fn view_pair(&self) -> Pair {
+        self.view
     }
 
     fn to_image(&self, at: Point) -> (f32, f32) {
-        let s = self.shift(self.zoom);
-        ((at.x - s.0) / self.zoom, (at.y - s.1) / self.zoom)
+        self.zoom
+            .to_image(self.size(), self.view_pair(), (at.x, at.y))
+    }
+
+    fn anchor_to(&mut self, moved: Option<(Pair, Pair)>) {
+        if let Some((before, after)) = moved {
+            self.pending = Some((Point::new(before.0, before.1), Point::new(after.0, after.1)));
+        }
+    }
+
+    fn wheel_target(&self, ctrl: bool) -> bool {
+        match self.wheel {
+            Wheel::Zoom => !ctrl,
+            _ => ctrl,
+        }
     }
 
     fn zoom_about(&mut self, factor: f32, at: Point) {
-        let z0 = self.zoom;
-        let z1 = (z0 * factor).clamp(MIN_ZOOM, MAX_ZOOM);
-        if (z1 - z0).abs() < f32::EPSILON {
-            return;
-        }
-        let u = self.to_image(at);
-        self.fit = Fit::Zoom(z1);
-        self.zoom = z1;
-        let s1 = self.shift(z1);
-        self.pending = Some((at, Point::new(u.0 * z1 + s1.0, u.1 * z1 + s1.1)));
+        let moved = self
+            .zoom
+            .zoom_about(factor, self.size(), self.view, (at.x, at.y));
+        self.anchor_to(moved);
+    }
+
+    fn zoom_step(&mut self, dir: i32, at: Point) {
+        let moved = self.zoom.step(dir, self.size(), self.view, (at.x, at.y));
+        self.anchor_to(moved);
+    }
+
+    fn zoom_level(&mut self, level: f32, at: Point) {
+        let moved = self
+            .zoom
+            .zoom_to(level, self.size(), self.view, (at.x, at.y));
+        self.anchor_to(moved);
     }
 
     fn set_image(&mut self, img: Option<Image>) {
         self.mips = img.iter().cloned().collect();
+        self.fitted = None;
         self.image = img;
         self.drag = None;
         self.pending = None;
@@ -291,6 +305,47 @@ impl ImageDelegate {
         level.min(self.mips.len().saturating_sub(1))
     }
 
+    fn paint_pixels(&mut self, cx: &mut PaintCx<'_, '_>, m: &Image, dest: PxRect) {
+        let (dw, dh) = (dest.w() as u32, dest.h() as u32);
+        if self.zoom.level() >= 1.0 {
+            let smooth = self.smooth.then(|| cx.scaled(m, dw, dh)).flatten();
+            match smooth {
+                Some(fitted) => cx.painter.image(&fitted, dest, None),
+                None => cx.painter.image_nearest(m, dest, None),
+            }
+            return;
+        }
+        let vis = dest.intersect(&cx.painter.clip());
+        if vis.is_empty() {
+            return;
+        }
+        let region = (
+            vis.x0 - dest.x0,
+            vis.y0 - dest.y0,
+            vis.x1 - dest.x0,
+            vis.y1 - dest.y0,
+        );
+        let fresh = self
+            .fitted
+            .as_ref()
+            .is_some_and(|f| f.id == m.id() && f.size == (dw, dh) && f.region == region);
+        if !fresh {
+            self.fitted = downscale(m, (dw, dh), region).map(|image| Fitted {
+                id: m.id(),
+                size: (dw, dh),
+                region,
+                image,
+            });
+        }
+        match &self.fitted {
+            Some(f) => {
+                let at = PxRect::new(vis.x0, vis.y0, vis.x1, vis.y1);
+                cx.painter.image(&f.image, at, None);
+            }
+            None => cx.painter.image_nearest(m, dest, None),
+        }
+    }
+
     fn start_crop_drag(&mut self, at: Point, tol_px: f32) -> bool {
         let u = self.to_image(at);
         let bounds = self.image_bounds();
@@ -298,7 +353,7 @@ impl ImageDelegate {
         let p = (crate::geom::px(u.0, 1.0), crate::geom::px(u.1, 1.0));
         self.drag = Some(match c.rect {
             Some(r) => {
-                let h = crop_handle_at(r, u, tol_px / self.zoom);
+                let h = crop_handle_at(r, u, tol_px / self.zoom.level());
                 if h != Handle::default() {
                     Drag::Resize {
                         handle: h,
@@ -342,8 +397,7 @@ impl ImageDelegate {
 impl CanvasDelegate for ImageDelegate {
     fn content_size(&mut self, vp: (f32, f32)) -> (f32, f32) {
         self.view = vp;
-        let z = self.zoom_for(vp);
-        self.zoom = z;
+        let z = self.zoom.resolve(self.size(), vp);
         let (iw, ih) = self.size();
         (iw * z, ih * z)
     }
@@ -353,7 +407,7 @@ impl CanvasDelegate for ImageDelegate {
         let Some(img) = self.image.clone() else {
             return;
         };
-        let (s, z) = (cx.scale, self.zoom);
+        let (s, z) = (cx.scale, self.zoom.level());
         let vpx = cx.px;
         let (iw, ih) = (img.width() as f32, img.height() as f32);
         let (cw, ch) = (iw * z, ih * z);
@@ -370,36 +424,14 @@ impl CanvasDelegate for ImageDelegate {
             vpx.y0 + (vpx.h() - dh) / 2
         };
         let dest = PxRect::new(x0, y0, x0 + dw, y0 + dh);
-        if self.checker {
-            let c = &cx.theme.tokens.colors;
-            let cell = px(cx.theme.metrics.lg, s).max(1);
-            let vis = dest.intersect(&cx.painter.clip());
-            cx.painter.fill(vis, c.surface);
-            if !vis.is_empty() {
-                let (c0, r0) = ((vis.x0 - dest.x0) / cell, (vis.y0 - dest.y0) / cell);
-                let mut ry = r0;
-                while dest.y0 + ry * cell < vis.y1 {
-                    let mut cxi = c0;
-                    while dest.x0 + cxi * cell < vis.x1 {
-                        if (cxi + ry) % 2 != 0 {
-                            let (a, b) = (dest.x0 + cxi * cell, dest.y0 + ry * cell);
-                            cx.painter.fill(
-                                PxRect::new(a, b, a + cell, b + cell).intersect(&vis),
-                                c.sunken,
-                            );
-                        }
-                        cxi += 1;
-                    }
-                    ry += 1;
-                }
-            }
+        match self.backdrop {
+            Backdrop::Plain => {}
+            Backdrop::Sunken => cx.painter.fill(vpx, cx.theme.tokens.colors.sunken),
+            Backdrop::Checker => paint_checker(cx, dest),
         }
         let level = self.ensure_level(mip_level(z));
-        if let Some(m) = self.mips.get(level) {
-            match cx.scaled(m, dw as u32, dh as u32) {
-                Some(fitted) => cx.painter.image(&fitted, dest, None),
-                None => cx.painter.image_nearest(m, dest, None),
-            }
+        if let Some(m) = self.mips.get(level).cloned() {
+            self.paint_pixels(cx, &m, dest);
         }
         if let Some(rect) = self.crop.as_ref().and_then(|c| c.rect) {
             paint_crop(cx, dest, (iw, ih), rect);
@@ -410,18 +442,52 @@ impl CanvasDelegate for ImageDelegate {
         if self.image.is_none() {
             return false;
         }
-        let before = self.zoom;
+        let before = self.zoom.level();
         let handled = match (ev, at) {
-            (Input::Scroll { dy, steps120_y, .. }, Some(at)) if cx.mods.ctrl => {
+            (Input::Scroll { dy, steps120_y, .. }, at) if self.wheel_target(cx.mods.ctrl) => {
                 let n = if *steps120_y != 0 {
                     *steps120_y as f32 / 120.0
                 } else {
                     dy / (3.0 * cx.theme.metrics.control_h)
                 };
-                self.zoom_about(ZOOM_STEP.powf(-n), at);
+                if let Some(at) = at {
+                    self.zoom_about(WHEEL_STEP.powf(-n), at);
+                }
+                true
+            }
+            (Input::Scroll { dy, steps120_y, .. }, _)
+                if self.wheel == Wheel::Navigate && !cx.mods.ctrl && !cx.mods.shift =>
+            {
+                let n = if *steps120_y != 0 {
+                    *steps120_y as f32 / 120.0
+                } else {
+                    dy / (3.0 * cx.theme.metrics.control_h)
+                };
+                self.wheel_acc += n;
+                while self.wheel_acc.abs() >= 1.0 {
+                    let code = if self.wheel_acc > 0.0 {
+                        ACTIVATE_NEXT
+                    } else {
+                        ACTIVATE_PREVIOUS
+                    };
+                    self.wheel_acc -= self.wheel_acc.signum();
+                    cx.emit(Event::Activated(cx.id, code));
+                }
                 true
             }
             (Input::Scroll { .. }, _) if cx.mods.ctrl => true,
+            (
+                Input::Press {
+                    button: BUTTON_RIGHT,
+                    x,
+                    y,
+                    ..
+                },
+                _,
+            ) => {
+                cx.emit(Event::RowContext(cx.id, None, Point::new(*x, *y)));
+                true
+            }
             (
                 Input::Press {
                     button: BUTTON_LEFT,
@@ -431,7 +497,7 @@ impl CanvasDelegate for ImageDelegate {
                 Some(at),
             ) => {
                 if *count == 2 {
-                    cx.emit(Event::Activated(cx.id, 0));
+                    cx.emit(Event::Activated(cx.id, ACTIVATE_DOUBLE));
                     self.drag = None;
                     return true;
                 }
@@ -484,7 +550,7 @@ impl CanvasDelegate for ImageDelegate {
             }
             _ => false,
         };
-        if (self.zoom - before).abs() > f32::EPSILON {
+        if (self.zoom.level() - before).abs() > f32::EPSILON {
             cx.emit(Event::Changed(cx.id));
         }
         handled
@@ -498,7 +564,10 @@ impl CanvasDelegate for ImageDelegate {
         let (Some(c), Some(p)) = (&self.crop, self.hover) else {
             return CursorShape::Default;
         };
-        match c.rect.map(|r| crop_handle_at(r, p, 8.0 / self.zoom)) {
+        match c
+            .rect
+            .map(|r| crop_handle_at(r, p, 8.0 / self.zoom.level()))
+        {
             Some(h) if h.corner() => CursorShape::Default,
             Some(h) if h.left || h.right => CursorShape::ResizeCol,
             Some(h) if h.top || h.bottom => CursorShape::ResizeRow,
@@ -517,10 +586,124 @@ impl CanvasDelegate for ImageDelegate {
             value: self
                 .image
                 .as_ref()
-                .map(|_| format!("{:.0}%", self.zoom * 100.0)),
+                .map(|_| format!("{:.0}%", self.zoom.level() * 100.0)),
             ..Access::default()
         }
     }
+}
+
+fn paint_checker(cx: &mut PaintCx<'_, '_>, dest: PxRect) {
+    let s = cx.scale;
+    let (surface, sunken) = (
+        cx.theme.tokens.colors.surface,
+        cx.theme.tokens.colors.sunken,
+    );
+    let cell = px(cx.theme.metrics.lg, s).max(1);
+    let vis = dest.intersect(&cx.painter.clip());
+    cx.painter.fill(vis, surface);
+    if vis.is_empty() {
+        return;
+    }
+    let (c0, r0) = ((vis.x0 - dest.x0) / cell, (vis.y0 - dest.y0) / cell);
+    let mut ry = r0;
+    while dest.y0 + ry * cell < vis.y1 {
+        let mut cxi = c0;
+        while dest.x0 + cxi * cell < vis.x1 {
+            if (cxi + ry) % 2 != 0 {
+                let (a, b) = (dest.x0 + cxi * cell, dest.y0 + ry * cell);
+                cx.painter.fill(
+                    PxRect::new(a, b, a + cell, b + cell).intersect(&vis),
+                    sunken,
+                );
+            }
+            cxi += 1;
+        }
+        ry += 1;
+    }
+}
+
+struct Taps {
+    first: usize,
+    weights: Vec<f32>,
+}
+
+fn axis_taps(src: usize, dst: usize, from: usize, to: usize) -> Vec<Taps> {
+    let k = src as f64 / dst as f64;
+    (from..to)
+        .map(|d| {
+            let a = d as f64 * k;
+            let b = ((d + 1) as f64 * k).min(src as f64);
+            let first = (a.floor() as usize).min(src.saturating_sub(1));
+            let end = (b.ceil() as usize).clamp(first + 1, src.max(first + 1));
+            let mut weights: Vec<f32> = (first..end)
+                .map(|i| ((i as f64 + 1.0).min(b) - (i as f64).max(a)).max(0.0) as f32)
+                .collect();
+            let sum: f32 = weights.iter().sum();
+            if sum > 0.0 {
+                for w in &mut weights {
+                    *w /= sum;
+                }
+            }
+            Taps { first, weights }
+        })
+        .collect()
+}
+
+fn downscale(src: &Image, size: (u32, u32), region: (i32, i32, i32, i32)) -> Option<Image> {
+    let (sw, sh) = (src.width() as usize, src.height() as usize);
+    let (dw, dh) = (size.0 as usize, size.1 as usize);
+    let (rx0, ry0) = (
+        usize::try_from(region.0).ok()?,
+        usize::try_from(region.1).ok()?,
+    );
+    let (rx1, ry1) = (
+        usize::try_from(region.2).ok()?,
+        usize::try_from(region.3).ok()?,
+    );
+    if rx1 <= rx0 || ry1 <= ry0 || rx1 > dw || ry1 > dh || dw == 0 || dh == 0 {
+        return None;
+    }
+    let (rw, rh) = (rx1 - rx0, ry1 - ry0);
+    let hx = axis_taps(sw, dw, rx0, rx1);
+    let vy = axis_taps(sh, dh, ry0, ry1);
+    let data = src.data();
+    let row_of = |y: usize| -> Option<Vec<f32>> {
+        let row = data.get(y * sw * 4..(y + 1) * sw * 4)?;
+        let mut out = Vec::with_capacity(rw * 4);
+        for t in &hx {
+            let mut acc = [0f32; 4];
+            for (w, p) in t
+                .weights
+                .iter()
+                .zip(row.get(t.first * 4..)?.as_chunks::<4>().0.iter())
+            {
+                for (a, c) in acc.iter_mut().zip(p) {
+                    *a += w * f32::from(*c);
+                }
+            }
+            out.extend_from_slice(&acc);
+        }
+        Some(out)
+    };
+    let mut cache: Vec<(usize, Vec<f32>)> = Vec::new();
+    let mut out = Vec::with_capacity(rw * rh * 4);
+    for t in &vy {
+        cache.retain(|(y, _)| *y >= t.first);
+        for y in t.first..t.first + t.weights.len() {
+            if !cache.iter().any(|(cy, _)| *cy == y) {
+                cache.push((y, row_of(y)?));
+            }
+        }
+        let mut acc = vec![0f32; rw * 4];
+        for (w, y) in t.weights.iter().zip(t.first..) {
+            let (_, r) = cache.iter().find(|(cy, _)| *cy == y)?;
+            for (a, c) in acc.iter_mut().zip(r) {
+                *a += w * c;
+            }
+        }
+        out.extend(acc.iter().map(|v| (v + 0.5).clamp(0.0, 255.0) as u8));
+    }
+    Image::from_premultiplied(rw as u32, rh as u32, out)
 }
 
 fn paint_crop(cx: &mut PaintCx<'_, '_>, dest: PxRect, img: (f32, f32), r: IRect) {
@@ -576,9 +759,12 @@ impl ImageView {
             canvas: Canvas::new(ImageDelegate {
                 image: None,
                 mips: Vec::new(),
-                fit: Fit::Window,
-                zoom: 1.0,
-                checker: false,
+                zoom: Zoom::default(),
+                backdrop: Backdrop::Plain,
+                smooth: false,
+                wheel: Wheel::Pan,
+                wheel_acc: 0.0,
+                fitted: None,
                 view: (0.0, 0.0),
                 drag: None,
                 pending: None,
@@ -589,9 +775,33 @@ impl ImageView {
         }
     }
 
-    pub fn checker(mut self, on: bool) -> ImageView {
-        self.canvas.update(|d| d.checker = on);
+    pub fn backdrop(mut self, b: Backdrop) -> ImageView {
+        self.set_backdrop(b);
         self
+    }
+
+    pub fn set_backdrop(&mut self, b: Backdrop) -> bool {
+        if self.canvas.delegate().backdrop == b {
+            return false;
+        }
+        self.canvas.update(|d| d.backdrop = b);
+        true
+    }
+
+    pub fn set_wheel(&mut self, w: Wheel) -> bool {
+        if self.canvas.delegate().wheel == w {
+            return false;
+        }
+        self.canvas.update(|d| d.wheel = w);
+        true
+    }
+
+    pub fn set_smooth(&mut self, on: bool) -> bool {
+        if self.canvas.delegate().smooth == on {
+            return false;
+        }
+        self.canvas.update(|d| d.smooth = on);
+        true
     }
 
     pub fn with_image(mut self, img: Image) -> ImageView {
@@ -608,6 +818,24 @@ impl ImageView {
         true
     }
 
+    pub fn set_frame(&mut self, img: Image) -> bool {
+        let same = self
+            .image()
+            .is_some_and(|c| (c.width(), c.height()) == (img.width(), img.height()));
+        if !same {
+            return self.set_image(Some(img));
+        }
+        if self.image() == Some(&img) {
+            return false;
+        }
+        self.canvas.update(|d| {
+            d.mips = vec![img.clone()];
+            d.fitted = None;
+            d.image = Some(img);
+        });
+        true
+    }
+
     pub fn image(&self) -> Option<&Image> {
         self.canvas.delegate().image.as_ref()
     }
@@ -616,24 +844,67 @@ impl ImageView {
         if self.fit() == f {
             return false;
         }
-        self.canvas.update(|d| d.fit = f);
+        self.canvas.update(|d| d.zoom.set_fit(f));
         self.canvas.set_offset(0.0, 0.0);
         true
     }
 
     pub fn fit(&self) -> Fit {
-        self.canvas.delegate().fit
+        self.canvas.delegate().zoom.fit()
     }
 
     pub fn zoom(&self) -> f32 {
-        self.canvas.delegate().zoom
+        let d = self.canvas.delegate();
+        let vp = self.canvas.viewport();
+        let mut z = d.zoom;
+        z.resolve(d.size(), (vp.w(), vp.h()))
     }
 
-    pub fn zoom_by(&mut self, factor: f32, around: Option<Point>) {
+    pub fn visible_rect(&self) -> (f32, f32, f32, f32) {
+        let d = self.canvas.delegate();
+        let vp = self.canvas.viewport();
+        d.zoom
+            .visible_rect(d.size(), (vp.w(), vp.h()), self.canvas.offset())
+    }
+
+    fn anchor_point(&self, around: Option<Point>) -> Point {
         let vp = self.canvas.viewport();
         let off = self.canvas.offset();
         let p = around.unwrap_or_else(|| Point::new(vp.w() / 2.0, vp.h() / 2.0));
-        let at = Point::new(p.x + off.0, p.y + off.1);
+        Point::new(p.x + off.0, p.y + off.1)
+    }
+
+    pub fn zoom_step(&mut self, dir: i32, around: Option<Point>) {
+        let at = self.anchor_point(around);
+        self.canvas.update(|d| d.zoom_step(dir, at));
+    }
+
+    pub fn set_zoom(&mut self, level: f32, around: Option<Point>) {
+        let at = self.anchor_point(around);
+        self.canvas.update(|d| d.zoom_level(level, at));
+    }
+
+    pub fn pan_to(&mut self, x: f32, y: f32) -> bool {
+        self.canvas.set_offset(x, y)
+    }
+
+    pub fn offset(&self) -> (f32, f32) {
+        self.canvas.offset()
+    }
+
+    pub fn pan_by(&mut self, dx: f32, dy: f32) -> bool {
+        let o = self.canvas.offset();
+        self.canvas.set_offset(o.0 + dx, o.1 + dy)
+    }
+
+    pub fn can_pan(&self) -> bool {
+        let c = self.canvas.content();
+        let vp = self.canvas.viewport();
+        c.0 > vp.w() + 0.5 || c.1 > vp.h() + 0.5
+    }
+
+    pub fn zoom_by(&mut self, factor: f32, around: Option<Point>) {
+        let at = self.anchor_point(around);
         self.canvas.update(|d| d.zoom_about(factor, at));
     }
 

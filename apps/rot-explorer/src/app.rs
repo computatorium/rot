@@ -14,7 +14,8 @@ use rot_ui::{
     Align, App, Breadcrumbs, Cell, Column, ColumnWidth, Container, DialogId, DialogResult, Event,
     IconGrid, Id, Key, KeyPress, Layout, List, ListRow, MESSAGE_CONFIRM, Menu, MenuBar, MenuItem,
     MenuSpec, Message, MessageDialog, ProgressState, SearchField, Separator, SortDir, Space,
-    StatusBar, Table, TableModel, TextInput, Tone, ToolItem, Toolbar, Ui, Waker,
+    StatusBar, Table, TableModel, TextInput, ThumbReady, Thumbs, Tone, ToolItem, Toolbar, Ui,
+    Waker,
 };
 
 use crate::clipboard::{self, ClipOp};
@@ -27,7 +28,6 @@ use crate::model::{Item, Rows, SortSpec, key_of, valid_name};
 use crate::ops::{Answer, Conflict, Engine, Outcome, Progress, Resolution, Restore, Totals};
 use crate::places::{self, Bookmark, Mount};
 use crate::props;
-use crate::thumbs::{Ready, Thumbs};
 use crate::watch::{self, Watcher};
 use rot_desktop::trash::{self, TrashDir};
 
@@ -155,7 +155,7 @@ impl TableModel for DirModel {
     fn thumbnail(&self, row: usize) -> Option<rot_ui::Image> {
         let rows = self.rows.borrow();
         let it = rows.get(row)?;
-        if it.is_dir || it.trashed.is_some() || !Thumbs::wanted(&it.mime) {
+        if it.is_dir || it.trashed.is_some() || !it.mime.starts_with("image/") {
             return None;
         }
         self.thumbs.get(it.key(), it.mtime, &it.path)
@@ -490,7 +490,10 @@ impl Explorer {
         let show_hidden = cfg.explorer.show_hidden;
         let icons_view = cfg.icons();
         let rows = Rc::new(RefCell::new(Rows::new(show_hidden, "")));
-        let thumbs = Rc::new(Thumbs::new());
+        let thumbs = Rc::new(Thumbs::new(|p| {
+            let f = rot_desktop::thumbs::fetch(p, rot_desktop::thumbs::Size::Normal)?;
+            rot_ui::Image::from_rgba(f.w, f.h, f.rgba).ok()
+        }));
         let model = DirModel {
             rows: rows.clone(),
             thumbs: thumbs.clone(),
@@ -2275,7 +2278,7 @@ impl App for Explorer {
         let msg = match msg.downcast::<Msg>() {
             Ok(m) => *m,
             Err(other) => {
-                match other.downcast::<Ready>() {
+                match other.downcast::<ThumbReady>() {
                     Ok(r) => {
                         self.thumbs.store(*r);
                         self.sync_views(ui);

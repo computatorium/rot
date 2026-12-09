@@ -18,6 +18,7 @@ pub mod standard;
 mod surfaces;
 mod textarea;
 pub mod theme;
+mod thumbs;
 mod ui;
 mod video;
 mod waker;
@@ -25,6 +26,7 @@ pub mod watch;
 mod wayland;
 mod widget;
 mod widgets;
+mod zoom;
 
 pub use anim::Tween;
 pub use clipboard::{ClipData, TEXT_MIMES, pick_mime};
@@ -56,6 +58,7 @@ pub use surfaces::{OutputEvent, OutputId, OutputInfo, SurfaceId};
 pub use textarea::{Highlighter, Mark, TextArea, TextAreaOptions};
 pub use theme::SynRole;
 pub use theme::{Edge, Look, LookOverride, Metrics, Theme, Tone};
+pub use thumbs::{Ready as ThumbReady, Thumbs};
 pub use ui::{AccessDelta, AccessNode, FrameTime, TimerId, Ui};
 pub use video::{NativeSurface, VideoSurface};
 pub use waker::{JobFailed, Message, Waker};
@@ -79,6 +82,7 @@ pub use widgets::{
     TreeCells, TreeData, TreeNode, fill_px, filter_items, frac_at, max_row_offset, next_sort,
     offset_for_row, resize_width, snap_to_step, split_mnemonic, thumb_pos, visible_rows,
 };
+pub use zoom::{Fit, MAX_ZOOM, MIN_ZOOM, STEPS, WHEEL_STEP, Zoom};
 
 pub use widgets::{
     Clock, ColorButton, ColorModel, ColorPart, ColorPicker, DateEdit, DateGrid, DayItem,
@@ -88,6 +92,9 @@ pub use widgets::{
 
 pub use dialog::{DialogLogic, Finish, LogicOut, PATHS_KEY};
 pub use file_dialog::{FILE_CANCEL, FILE_OK, FileDialog, Filter, glob_match};
-pub use widgets::{Canvas, CanvasDelegate, FindBar, FindOpts, Fit, ImageView, Matcher};
+pub use widgets::{
+    ACTIVATE_DOUBLE, ACTIVATE_NEXT, ACTIVATE_PREVIOUS, Backdrop, Canvas, CanvasDelegate, FindBar,
+    FindOpts, ImageView, Matcher, Wheel,
+};
 
 mod file_dialog;

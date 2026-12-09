@@ -47,7 +47,9 @@ pub use find::{FindBar, FindOpts, Matcher};
 pub use icon::Icon;
 pub(crate) use icon::paint_icon;
 pub use icon_grid::IconGrid;
-pub use image_view::{Fit, ImageView};
+pub use image_view::{
+    ACTIVATE_DOUBLE, ACTIVATE_NEXT, ACTIVATE_PREVIOUS, Backdrop, ImageView, Wheel,
+};
 pub use key_capture::{Capture, KeyCapture};
 pub use label::Label;
 pub use list::{List, ListRow};
