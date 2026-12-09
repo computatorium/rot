@@ -167,22 +167,6 @@ pub fn platform(known_system: Option<&str>, machine: &MachineInfo) -> Option<Pla
     }
 }
 
-pub fn apple_soc(compatible: &[String]) -> Option<&'static str> {
-    compatible.iter().find_map(|c| {
-        Some(match c.as_str() {
-            "apple,t8103" => "Apple M1",
-            "apple,t6000" => "Apple M1 Pro",
-            "apple,t6001" => "Apple M1 Max",
-            "apple,t6002" => "Apple M1 Ultra",
-            "apple,t8112" => "Apple M2",
-            "apple,t6020" => "Apple M2 Pro",
-            "apple,t6021" => "Apple M2 Max",
-            "apple,t6022" => "Apple M2 Ultra",
-            _ => return None,
-        })
-    })
-}
-
 pub fn cpu_info(machine: &MachineInfo) -> CpuInfo {
     let text = fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
     let mut model = None;
@@ -208,7 +192,7 @@ pub fn cpu_info(machine: &MachineInfo) -> CpuInfo {
         }
     }
     let model = model
-        .or_else(|| apple_soc(&machine.dt_compatible).map(str::to_string))
+        .or_else(|| machine.dt_model.clone())
         .unwrap_or_else(|| format!("{} processor", std::env::consts::ARCH));
     CpuInfo {
         model,

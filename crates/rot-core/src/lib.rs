@@ -3,5 +3,6 @@
 
 pub mod catalog;
 pub mod config;
+pub mod hardware;
 pub mod pacman;
 pub mod profile;

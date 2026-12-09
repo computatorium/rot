@@ -94,6 +94,7 @@ category = "system"
 description = "The Arch Linux kernel and firmware."
 platforms = ["pc"]
 packages = ["linux", "linux-firmware"]
+headers = ["linux-headers"]
 
 [[group]]
 id = "kernel-arm64"
@@ -102,6 +103,7 @@ category = "system"
 description = "Arch Linux ARM generic kernel and firmware."
 platforms = ["arm64"]
 external = ["linux-aarch64", "linux-firmware"]
+headers = ["linux-aarch64-headers"]
 
 [[group]]
 id = "kernel-lts"
@@ -110,6 +112,7 @@ category = "system"
 description = "Long-term-support kernel as a fallback boot entry."
 platforms = ["pc"]
 packages = ["linux-lts"]
+headers = ["linux-lts-headers"]
 
 [[group]]
 id = "kernel-zen"
@@ -118,6 +121,7 @@ category = "system"
 description = "Desktop-tuned kernel with lower latency scheduling defaults."
 platforms = ["pc"]
 packages = ["linux-zen"]
+headers = ["linux-zen-headers"]
 
 [[group]]
 id = "microcode"
@@ -429,9 +433,18 @@ packages = ["lib32-mesa", "lib32-vulkan-radeon", "lib32-vulkan-intel"]
 id = "nvidia-open"
 name = "NVIDIA (open kernel modules)"
 category = "hardware"
-description = "NVIDIA driver with open kernel modules, for Turing (GTX 16xx / RTX 20xx) and newer."
+description = "NVIDIA driver with open kernel modules, for Turing (GTX 16xx / RTX 20xx) and newer. Built with DKMS for every installed kernel."
 platforms = ["pc"]
-packages = ["nvidia-open-dkms", "nvidia-utils", "nvidia-settings", "libva-nvidia-driver"]
+packages = ["nvidia-open-dkms", "nvidia-utils", "nvidia-settings", "libva-nvidia-driver", "egl-wayland"]
+needs_headers = true
+
+[[group]]
+id = "nvidia-hybrid"
+name = "NVIDIA hybrid graphics"
+category = "hardware"
+description = "PRIME render offload for laptops with an integrated GPU and an NVIDIA GPU (prime-run)."
+platforms = ["pc"]
+packages = ["nvidia-prime", "switcheroo-control"]
 
 [[group]]
 id = "nvidia-open-32"
@@ -485,6 +498,7 @@ category = "hardware"
 description = "Asahi kernel, boot chain (m1n1, U-Boot), firmware extraction, audio DSP with speaker protection, Wi-Fi/Bluetooth pairing sync with macOS and Touch Bar support."
 platforms = ["apple-silicon"]
 external = ["asahi-meta", "linux-asahi", "asahi-scripts", "asahi-configs", "asahi-fwextract", "m1n1", "uboot-asahi", "asahi-audio", "alsa-ucm-conf-asahi", "speakersafetyd", "asahi-bless", "asahi-nvram", "asahi-wifisync", "asahi-btsync", "tiny-dfr"]
+headers = ["linux-asahi-headers"]
 
 [[group]]
 id = "gaming-asahi"

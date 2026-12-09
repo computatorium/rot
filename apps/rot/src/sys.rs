@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use clap::Subcommand;
 use rot_core::config;
 use rot_sys::cancel::CancelToken;
-use rot_sys::hw::{devices, nvidia, system};
+use rot_sys::hw::{devices, system};
 use rot_sys::process::Cmd;
 use serde::Serialize;
 
@@ -139,26 +139,36 @@ struct Hardware {
     network: Vec<String>,
     batteries: Vec<String>,
     bluetooth: Vec<String>,
+    soc: Option<rot_core::hardware::Soc>,
+    recommended: rot_core::hardware::Recommendation,
 }
 
 #[derive(Serialize)]
 struct GpuRow {
     name: String,
     driver: Option<String>,
-    nvidia_family: Option<&'static str>,
+    class: Option<String>,
 }
 
 pub fn hardware(json: bool) -> Result<()> {
     let m = system::machine_info();
     let (_, known) = system::system_string();
     let cpu = system::cpu_info(&m);
-    let mut gpus: Vec<GpuRow> = devices::gpus(&CancelToken::new())
+    let rules = rot_core::hardware::Rules::system()?;
+    let found = devices::gpus(&CancelToken::new());
+    let detected = rot_core::hardware::Detected {
+        gpus: found.iter().map(|g| (g.vendor_id, g.device_id)).collect(),
+        dt_compatible: m.dt_compatible.clone(),
+        chassis_type: m.chassis_type,
+        has_battery: !devices::batteries().is_empty(),
+    };
+    let mut gpus: Vec<GpuRow> = found
         .into_iter()
         .map(|g| GpuRow {
             name: g.label(),
-            nvidia_family: (g.vendor_id == nvidia::NVIDIA_VENDOR)
-                .then(|| nvidia::family(g.device_id).map(|f| f.name()))
-                .flatten(),
+            class: rules
+                .gpu_rule(g.vendor_id, g.device_id)
+                .map(|r| r.name.clone()),
             driver: g.driver,
         })
         .collect();
@@ -166,9 +176,10 @@ pub fn hardware(json: bool) -> Result<()> {
         gpus.push(GpuRow {
             name: a,
             driver: Some("asahi".into()),
-            nvidia_family: None,
+            class: None,
         });
     }
+    let rec = rules.recommend(&detected, crate::pkg::multilib_enabled());
     let h = Hardware {
         machine: m.description(),
         chassis: m.chassis_name(),
@@ -211,6 +222,8 @@ pub fn hardware(json: bool) -> Result<()> {
             .collect(),
         batteries: devices::batteries(),
         bluetooth: devices::bluetooth(),
+        soc: rec.soc.clone(),
+        recommended: rec,
     };
     emit(json, &h, |h| {
         println!(
@@ -233,14 +246,23 @@ pub fn hardware(json: bool) -> Result<()> {
         );
         for g in &h.gpus {
             let fam = g
-                .nvidia_family
-                .map(|f| format!(", NVIDIA {f}"))
+                .class
+                .as_ref()
+                .map(|f| format!(", {f}"))
                 .unwrap_or_default();
             println!(
                 "GPU         {} [{}{fam}]",
                 g.name,
                 g.driver.as_deref().unwrap_or("no driver")
             );
+        }
+        if let Some(s) = &h.soc {
+            let st = if s.supported {
+                "supported by Asahi Linux"
+            } else {
+                "NOT yet supported by Asahi Linux"
+            };
+            println!("SoC         {} ({st})", s.name);
         }
         for (label, list) in [
             ("Display", &h.displays),
@@ -251,6 +273,22 @@ pub fn hardware(json: bool) -> Result<()> {
             for x in list {
                 println!("{label:<11} {x}");
             }
+        }
+        let r = &h.recommended;
+        if !r.groups.is_empty() {
+            println!(
+                "\nRecommended groups: {}",
+                r.groups.iter().cloned().collect::<Vec<_>>().join(" ")
+            );
+        }
+        if !r.aur.is_empty() {
+            println!(
+                "Optional AUR packages: {}",
+                r.aur.iter().cloned().collect::<Vec<_>>().join(" ")
+            );
+        }
+        for n in &r.notes {
+            println!("  {n}");
         }
     })
 }

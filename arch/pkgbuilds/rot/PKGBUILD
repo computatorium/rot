@@ -54,11 +54,11 @@ package_rot-cli() {
 }
 
 package_rot-data() {
-  pkgdesc='Rot package catalog, palettes and theme templates'
+  pkgdesc='Rot package catalog, hardware rules, palettes and theme templates'
   arch=(any)
   license=(GPL-3.0-or-later MIT)
   cd "$pkgbase-$pkgver"
-  install -Dm644 arch/catalog.toml -t "$pkgdir/usr/share/rot"
+  install -Dm644 arch/catalog.toml arch/hardware.toml -t "$pkgdir/usr/share/rot"
   install -d "$pkgdir/usr/share/rot/themes"
   cp -r --no-preserve=ownership themes/palettes themes/templates "$pkgdir/usr/share/rot/themes/"
   install -Dm644 themes/schemes.json -t "$pkgdir/usr/share/rot/themes"

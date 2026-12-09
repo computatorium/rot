@@ -106,6 +106,12 @@ pub struct Group {
     pub aur: Vec<String>,
     #[serde(default)]
     pub platforms: Vec<String>,
+    /// Kernel headers belonging to this (kernel) group, added when any
+    /// selected group `needs_headers` (DKMS modules).
+    #[serde(default)]
+    pub headers: Vec<String>,
+    #[serde(default)]
+    pub needs_headers: bool,
     /// Per-package platform restrictions within the group.
     #[serde(default)]
     pub only: BTreeMap<String, Vec<String>>,
@@ -375,6 +381,11 @@ impl Catalog {
                 bad(at.clone(), "lists no packages".into());
             }
             let mut in_group = BTreeSet::new();
+            for p in &g.headers {
+                if !valid_package_name(p) {
+                    bad(at.clone(), format!("invalid header package {p:?}"));
+                }
+            }
             for (p, _) in g.all_packages() {
                 if !valid_package_name(p) {
                     bad(at.clone(), format!("invalid package name {p:?}"));
@@ -478,6 +489,17 @@ impl Catalog {
                     Source::Aur => sel.aur.insert(p.to_string()),
                     _ => sel.repo.insert(p.to_string()),
                 };
+            }
+        }
+        let selected: Vec<&Group> = groups
+            .iter()
+            .filter(|id| !sel.skipped.contains_key(*id))
+            .filter_map(|id| self.group(id))
+            .collect();
+        if selected.iter().any(|g| g.needs_headers) {
+            for g in &selected {
+                sel.repo
+                    .extend(g.headers.iter().filter(|h| !excluded.contains(*h)).cloned());
             }
         }
         if let Some(d) = desktop {
@@ -599,6 +621,13 @@ mod tests {
         assert!(s.aur.contains("paru") && !s.repo.contains("paru"));
         let s = c.resolve(&groups, None, &excl, "pc", true).unwrap();
         assert!(s.repo.contains("steam"));
+        let nv: Vec<String> = ["kernel", "kernel-lts", "nvidia-open"]
+            .map(String::from)
+            .to_vec();
+        let s = c.resolve(&nv, None, &excl, "pc", false).unwrap();
+        assert!(s.repo.contains("linux-headers") && s.repo.contains("linux-lts-headers"));
+        let s = c.resolve(&nv[..2], None, &excl, "pc", false).unwrap();
+        assert!(!s.repo.contains("linux-headers"));
         let cp = ["creative-production".to_string()];
         let arm = c.resolve(&cp, None, &excl, "arm64", false).unwrap();
         assert!(!arm.repo.contains("blender") && arm.repo.contains("kdenlive"));

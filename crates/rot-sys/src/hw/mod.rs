@@ -4,5 +4,4 @@
 //! Monitor. Discovery is unprivileged and never mutates anything.
 
 pub mod devices;
-pub mod nvidia;
 pub mod system;

@@ -64,7 +64,7 @@ def main():
             plats = item.get("platforms") or list(DBS)
             for p in plats:
                 only = item.get("only", {})
-                for pkg in item.get("packages", []) + item.get("external", []):
+                for pkg in item.get("packages", []) + item.get("external", []) + item.get("headers", []):
                     if pkg in only and p not in only[pkg]:
                         continue
                     if pkg not in avail[p]:
