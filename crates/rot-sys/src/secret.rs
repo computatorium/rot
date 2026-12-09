@@ -17,6 +17,19 @@ impl Secret {
         &self.0
     }
 
+    /// A secret from bytes that must be UTF-8 text; the bytes are
+    /// overwritten whether or not they were accepted.
+    pub fn from_utf8(bytes: Vec<u8>) -> Option<Self> {
+        match String::from_utf8(bytes) {
+            Ok(s) => Some(Secret(s)),
+            Err(e) => {
+                let mut b = e.into_bytes();
+                wipe_bytes(&mut b);
+                None
+            }
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
@@ -68,12 +81,17 @@ impl Drop for Secret {
     }
 }
 
-fn wipe(s: &mut String) {
-    // SAFETY: writing zero bytes keeps the buffer valid UTF-8.
-    unsafe {
-        for b in s.as_bytes_mut() {
-            std::ptr::write_volatile(b, 0);
-        }
+/// Overwrite bytes with zeros in a way the optimizer keeps (buffers that
+/// held a secret before they are freed).
+pub fn wipe_bytes(b: &mut [u8]) {
+    for x in b.iter_mut() {
+        // SAFETY: `x` is a valid, aligned, exclusive reference to a byte.
+        unsafe { std::ptr::write_volatile(x, 0) };
     }
+}
+
+fn wipe(s: &mut String) {
+    // SAFETY: zero bytes keep the buffer valid UTF-8.
+    wipe_bytes(unsafe { s.as_bytes_mut() });
     s.clear();
 }

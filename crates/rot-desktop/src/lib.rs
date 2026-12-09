@@ -14,6 +14,8 @@
 //! - [`audio`]: the volume reader and the `pactl subscribe` follower.
 //! - [`notify`]: desktop notifications (windowless components report
 //!   problems this way).
+//! - [`secrets`]: the Secret Service (keyrings, items, prompts) on an
+//!   [`abus`] connection.
 //! - [`backend`]: [`backend::Backoff`] and [`backend::Reporter`].
 
 pub mod abus;
@@ -25,6 +27,7 @@ pub mod launch;
 pub mod mime;
 pub mod nm;
 pub mod notify;
+pub mod secrets;
 pub mod upower;
 pub mod wm;
 

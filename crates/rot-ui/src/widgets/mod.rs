@@ -12,8 +12,9 @@
 //! shortcuts). `Toolbar` and `StatusBar` are built.
 //! ROT-GAP(ui-containers): split pane, docking, group box, expander
 //! (`Tabs` and `SidebarStack` page stacks are built).
-//! ROT-GAP(ui-inputs): range (two-thumb slider), date/time, colour, font
-//! and file pickers (portal), key-binding capture (`SearchField` is built).
+//! ROT-GAP(ui-inputs): range (two-thumb slider), font and file pickers
+//! (portal), key-binding capture (`SearchField`, date/time and colour
+//! inputs are built).
 //! ROT-GAP(ui-data-views): column drag-reordering (`Table`, `Tree`,
 //! `IconGrid` and `Breadcrumbs` are built, with in-place cell editing).
 //! ROT-GAP(ui-feedback): notifications, inline banners, empty/error states
@@ -51,6 +52,11 @@ mod toolbar;
 mod tooltip;
 mod tree;
 
+// Dates and colours (checkpoint D).
+mod color_picker;
+mod date_edit;
+mod date_grid;
+
 pub use breadcrumbs::Breadcrumbs;
 pub use button::Button;
 pub use chart::{LineChart, Sparkline};
@@ -85,6 +91,14 @@ pub use toolbar::{ToolItem, Toolbar};
 pub use tooltip::TooltipPanel;
 pub(crate) use tooltip::tooltip_popup;
 pub use tree::{Tree, TreeCells, TreeData, TreeNode};
+
+// Dates and colours (checkpoint D).
+pub use color_picker::{
+    ColorButton, ColorModel, ColorPicker, Part as ColorPart, PickerGeometry, alpha_pixels,
+    fraction_at, hue_pixels, plane_pixels,
+};
+pub use date_edit::{Clock, DateEdit, Segment, TimeEdit, TimeModel};
+pub use date_grid::{DateGrid, DayItem, GridGeometry, MonthView, WEEKS};
 
 use rot_text::TextLayout;
 

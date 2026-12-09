@@ -105,7 +105,7 @@ subcommand requires it, and fails loudly on every error.
 | Path | Kind | Owns | May depend on |
 |---|---|---|---|
 | `crates/rot-sys` | lib | process spawning (argv only, never a shell; `process::spawn_detached` for programs that outlive the caller: double fork so nothing is reaped, own session, default signal dispositions and empty mask, stdio on /dev/null), cancellation, atomic writes, locks, secrets, hardware discovery (`hw`) | std, libc, signal-hook |
-| `crates/rot-core` | lib | config schema + migrations, package/profile catalog, portable profiles, pacman queries, system health checks + repairs, boot inspection, snapper and restic argv, the one human formatter (`fmt`), previewable command `Step`s, the one appearance loader (`appearance`: data dir, palette lookup, `[appearance]` check, `load_tokens`) | rot-sys, rot-theme, serde, serde_json, toml, libc |
+| `crates/rot-core` | lib | config schema + migrations, package/profile catalog, portable profiles, pacman queries, system health checks + repairs, boot inspection, snapper and restic argv, the one human formatter (`fmt`), calendar dates and locale (`locale`), previewable command `Step`s, the one appearance loader (`appearance`: data dir, palette lookup, `[appearance]` check, `load_tokens`) | rot-sys, rot-theme, serde, serde_json, toml, libc |
 | `crates/rot-storage` | lib | storage discovery, **pure** planning, plan digests, revalidation, command generation, installation receipts, privileged executor | rot-core, rot-sys, libc, serde, serde_json, toml, sha2, thiserror |
 | `crates/rot-theme` | lib | semantic design tokens, palettes, Base16/24 import, outward theme rendering | serde, toml |
 | `crates/rot-layout` | lib | pure window-management core: geometry, layouts, trees, tags/workspaces, focus, rules, floating | std (serde optional) |
@@ -115,7 +115,7 @@ subcommand requires it, and fails loudly on every error.
 | `apps/rot-install` | bin | `rot-install`: ratatui TUI, `--config` unattended, `--dry-run`, `--firstboot`, `--list-disks` | rot-install, rot-storage, rot-core, rot-sys, ratatui |
 | `crates/rot-text` | lib | fonts (fontique/Fontconfig), shaping + bidi + line breaking (parley), glyph rasterization (swash), bounded glyph cache, compositing into 8-bit RGBA/BGRA | rot-theme, parley, swash, unicode-segmentation |
 | `crates/rot-ui` | lib | native toolkit: widget tree, layout, painter (tiny-skia), theme looks, input/focus, Wayland surfaces (SCTK + calloop), clipboard, IME, AccessKit | rot-text, rot-theme, rot-core, smithay-client-toolkit, tiny-skia, accesskit_unix (feature `accessibility`) |
-| `crates/rot-desktop` | lib | the desktop services every app shares, one implementation each: Desktop Entries (`entry`), launching (`launch`: through rot-wm IPC in a session, else `spawn_detached`; the Default-applications Terminal role `rot.toml [desktop] terminal`, default `foot`; opening files by type), file types and default applications (`mime`: shared-mime-info globs/subclasses/aliases, `mimeapps.list` read and written per the XDG spec, no `xdg-mime`), icon theme lookup (`icons`: `index.theme` cache, Inherits, hicolor, pixmaps, PNG before SVG; theme from `rot.toml [appearance] icon_theme`), the rot-wm IPC client (`wm`), async D-Bus with executor-less connections (`abus`: backoff, `NameOwnerChanged` waits, one log line per state change) and its UPower and NetworkManager readers (`upower`, `nm`), the `wpctl` volume reader, coalescing re-read thread and the one async `pactl subscribe` follower (`audio`; exception to the `Cmd` rule: `Cmd` has no async line stream). Users: launcher, Explorer, shell, Settings | rot-sys, rot-core, rot-theme, zbus (async), async-io, futures-lite, serde, serde_json, toml, libc |
+| `crates/rot-desktop` | lib | the desktop services every app shares, one implementation each: Desktop Entries (`entry`), launching (`launch`: through rot-wm IPC in a session, else `spawn_detached`; the Default-applications Terminal role `rot.toml [desktop] terminal`, default `foot`; opening files by type), file types and default applications (`mime`: shared-mime-info globs/subclasses/aliases, `mimeapps.list` read and written per the XDG spec, no `xdg-mime`), icon theme lookup (`icons`: `index.theme` cache, Inherits, hicolor, pixmaps, PNG before SVG; theme from `rot.toml [appearance] icon_theme`), the rot-wm IPC client (`wm`), async D-Bus with executor-less connections (`abus`: backoff, `NameOwnerChanged` waits, one log line per state change) and its UPower and NetworkManager readers (`upower`, `nm`), desktop notifications with actions (`notify`), the Secret Service client (`secrets`), the `wpctl` volume reader, coalescing re-read thread and the one async `pactl subscribe` follower (`audio`; exception to the `Cmd` rule: `Cmd` has no async line stream). Users: launcher, Explorer, shell, Settings | rot-sys, rot-core, rot-theme, zbus (async), async-io, futures-lite, serde, serde_json, toml, libc |
 | `apps/rot-launch` | bin | `rot-launch`: application launcher (layer shell), `--dmenu` chooser | rot-ui, rot-desktop, rot-core, rot-sys |
 | `apps/rot-settings` | bin | `rot-settings`: system-wide settings (sidebar categories, search, forms; live pages for displays, sound, network, power, default applications) | rot-ui, rot-desktop, rot-core, rot-sys, rot-theme, rot-wm (lib), smithay-client-toolkit (wlr-output-management on rot-ui's connection), zbus (async, `rot_desktop::abus`, one worker thread) |
 | `apps/rot-monitor` | bin | `rot-monitor`: Processes (flat/tree table, signals), Resources (meters), Services (systemd over D-Bus), Logs (journal) | rot-ui, rot-desktop, rot-core |
@@ -486,7 +486,35 @@ that do not fit go into a "»" `MenuPanel`; per-item tooltips through
 `Widget::tooltip`; icons draw once an icon resolver exists, the label is
 the fallback), `Breadcrumbs` (flat segment buttons, leading segments elided
 into a "…" menu, `Event::SelectionChanged(id, index)`). Looks: `Theme::meter`,
-`toolbar`, `status`. The remaining
+`toolbar`, `status`. Dates and colours (`date_grid.rs`, `date_edit.rs`, `color_picker.rs`, checkpoint D):
+`DateGrid` (month grid in compact mode or full mode with per-day `DayItem` chips,
+a "+N more" line, ISO week numbers, header arrows; first weekday from
+`rot_core::locale`; arrows/PageUp/PageDown/Home/End move the selection, Ctrl
+by year; `Event::SelectionChanged/Activated/RowActivated(key)/RowContext`;
+cells exported to assistive technology), `DateEdit` (segmented or typed text
+in the locale's order, Up/Down step, Enter applies, a month pop-up),
+`TimeEdit` (H/M/(S)/AM-PM segments, 12 or 24 h from the locale, typed digits
+advance), `ColorPicker` (saturation/value square, hue and alpha strips drawn
+as cached images at physical size, hex/CSS field, R G B (A) `SpinBox`es; the
+model keeps the hue through greys; Tab walks the parts) and `ColorButton`
+(swatch that opens a picker; applies when the pop-up closes, Esc cancels;
+translucent colours over a checkerboard from `sunken`/`raised`). Composite
+widgets embed `TextInput`/`SpinBox` through `Cx::part`/`PaintCx::part`.
+`rot_core::locale` (S2): `CivilDate`, `Weekday`, month/weekday names, first
+weekday, 12/24 h and date order from the glibc `LC_TIME` of `LC_ALL/LC_TIME/LANG`
+through `newlocale`/`nl_langinfo_l` (no process-global `setlocale`), `strftime`,
+`local_to_unix` with an explicit offset function (DST gaps and overlaps),
+date math with month clamping (unit-tested: recurrence by month/year/week,
+time zones, DST days of 23 and 25 h). `rot_theme::Rgba` gains HSV, HSL,
+Oklab/Oklch, CIE Lab (D65), CSS Color parse/format and the 148 CSS names
+(`space.rs`, S8). `rot_desktop::notify` (S3): `Notification` builder with
+actions, urgency, resident/timeout, `show/close/wait_action/show_and_wait`
+over zbus, plus the old `send`/`problem`. `rot_desktop::secrets` (S6):
+Secret Service client on the `secret-service` crate 5.2 (zbus 5, the
+workspace's single zbus; used on the `abus` connection) with direct zbus for
+Lock/Unlock prompts, `SetAlias` (default collection) and collection/item
+changes (`change_rules/change_events`); secrets are `rot_sys::Secret`.
+The remaining
 component families are gaps below, each marked where it plugs in
 (`widgets/mod.rs`, `dialog.rs`). The platform layer is the module tree
 `wayland/` (`mod.rs` loop and `State`, `app.rs`, `spec.rs`, `win.rs`,
@@ -878,8 +906,8 @@ at least one marker (checked by `ci/rot-dev.py check-gaps`).
 | ui-menus | rot-ui | searchable command palette, menu/split buttons (menu bar, menus, submenus, context menus are built) |
 | ui-toolbars | rot-ui | stand-alone toggle and icon buttons; keyboard navigation inside a toolbar (pointer-only; its commands have shortcuts). `Toolbar` and `StatusBar` are built |
 | ui-containers | rot-ui | split pane, docking, group box, expander (`Tabs` and `SidebarStack` page stacks are built) |
-| ui-dialogs | rot-ui | no portal-backed file/colour/font pickers |
-| ui-inputs | rot-ui | range (two-thumb slider), date/time, colour, font and file pickers (portal), key-binding capture (`SearchField` is built) |
+| ui-dialogs | rot-ui | no portal-backed file/colour/font pickers (`ColorButton` is an in-app picker) |
+| ui-inputs | rot-ui | range (two-thumb slider), font and file pickers (portal), key-binding capture (`SearchField`, date/time and colour inputs are built) |
 | ui-data-views | rot-ui | drag-reordering of columns (`Table`, `Tree`, `IconGrid` and `Breadcrumbs` are built, with in-place cell editing) |
 | ui-feedback | rot-ui | notifications, banners, empty/error states (progress, level meters, sparklines and line charts are built) |
 | ui-rich-text | rot-ui | find/replace UI, rich text view, image view, custom canvas (`TextArea` is the multi-line and code editor) |

@@ -14,9 +14,10 @@ pub struct Rgba {
     pub a: u8,
 }
 
-/// A colour string that is not `#rrggbb` or `#rrggbbaa`.
+/// A colour string that is not `#rrggbb` or `#rrggbbaa` (or, for
+/// [`Rgba::parse_css`], a CSS colour).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("invalid colour {0:?}: expected #rrggbb or #rrggbbaa")]
+#[error("invalid colour {0:?}: expected #rrggbb, #rrggbbaa or a CSS colour")]
 pub struct ColorError(pub String);
 
 impl Rgba {
@@ -59,14 +60,7 @@ impl Rgba {
 
     /// WCAG 2 relative luminance (alpha ignored), 0.0 to 1.0.
     pub fn luminance(&self) -> f64 {
-        let lin = |v: u8| {
-            let c = f64::from(v) / 255.0;
-            if c <= 0.04045 {
-                c / 12.92
-            } else {
-                ((c + 0.055) / 1.055).powf(2.4)
-            }
-        };
+        let lin = |v: u8| crate::space::srgb_to_linear(f64::from(v) / 255.0);
         0.2126 * lin(self.r) + 0.7152 * lin(self.g) + 0.0722 * lin(self.b)
     }
 

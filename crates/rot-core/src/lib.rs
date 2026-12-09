@@ -11,6 +11,7 @@ pub mod config;
 pub mod fmt;
 pub mod hardware;
 pub mod health;
+pub mod locale;
 pub mod news;
 pub mod pacman;
 pub mod profile;
