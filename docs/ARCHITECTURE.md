@@ -872,20 +872,11 @@ at least one marker (checked by `ci/rot-dev.py check-gaps`).
 | software-aur-search | rot-software | AUR packages appear only through catalog groups (install = `foot -e paru -S`); searching the AUR and showing AUR details needs an RPC client, not paru screen-scraping |
 | software-ratings | rot-software | No screenshots, ratings or AppStream metadata: Arch repositories carry none, and pacman descriptions are all there is |
 
-### Next (checkpoint 2026-12-09, paused at 82% of the 5-hour budget)
+### Next (2026-12-09)
 
-Owner-area agents were stopped mid-work; their branches hold unreviewed,
-unmerged commits (worktrees under `.claude/worktrees/`). Resume each by
-giving a new Opus owner its branch, then review and merge:
+Paused branches are merged. In flight, as Sonnet builders working from Opus plans:
+- rot-ui gap checkpoints A–D (`docs/plans/rot-ui-gaps.md`);
+- UX work packages (`docs/plans/ux-cohesion.md`, with `docs/DESIGN.md` as the contract);
+- the new apps, in the batches `docs/plans/README.md` implies.
 
-| Branch | Area | State |
-|---|---|---|
-| worktree-agent-a2216c651cffba78e | rot-ui platform v2, shared services, app adoption | 23 commits; was porting Monitor; integrate its sub-agent branches a06968fd82df2fbba (wayland split, 6), a7757179c204634ea (rot-desktop services, 4), a8c06e9cac33c8c57 (feedback/chrome widgets, 2), a574c6d7ee5016737 and ae49b101ba5751120 (1 each) |
-| worktree-agent-ad4597632bf2bf939 | rot-wm gaps + hardening | 6 commits |
-
-Then: enforce clippy unwrap/expect/panic in non-test code, full audits of
-never-reviewed components (Audit ledger), app owners (Explorer, shell,
-Settings, Monitor/launcher/Software) and new apps (Media, Editor, Image,
-Reader, utilities). Every brief: refactor over patch, no sub-agents.
-New-app build briefs live in `docs/plans/` (`rot-ui-gaps.md` first, by one
-builder; then the per-app plans in the batches its README implies).
+The indexing-lint carve-outs (`ROT-GAP(indexing-lint)`) are closed per crate whenever an app or toolkit package touches that crate.
