@@ -6,6 +6,7 @@
 #   ci/vm.sh ssh [CMD...]  run a command in the guest (as `arch`, sudo allowed)
 #   ci/vm.sh install       build packages from HEAD and install them in the guest
 #   ci/vm.sh disk SIZE     attach a blank virtio disk (for installer tests)
+#   ci/vm.sh shot FILE     save the guest display as PNG (one-off check)
 #   ci/vm.sh down          power off
 #   ci/vm.sh reset         power off and discard the guest's changes
 set -eu
@@ -52,7 +53,8 @@ EOF
     -drive "file=$vm/disk.qcow2,if=virtio" $extra \
     -nic "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:$port-:22" \
     -smbios "type=1,serial=ds=nocloud;s=http://10.0.2.2:$seed_port/" \
-    -display none -serial "file:$vm/serial.log" -daemonize -pidfile "$vm/qemu.pid"
+    -device virtio-vga -display none -monitor "unix:$vm/monitor.sock,server,nowait" \
+    -serial "file:$vm/serial.log" -daemonize -pidfile "$vm/qemu.pid"
   i=0
   until ssh_vm true 2>/dev/null; do
     i=$((i + 1)); [ $i -lt 60 ] || { echo "VM did not come up; see $vm/serial.log" >&2; exit 1; }
@@ -78,7 +80,13 @@ case "${1:-}" in
     # shellcheck disable=SC2016 # expanded in the guest
     ssh_vm 'sudo pacman -U --noconfirm /tmp/*.pkg.tar.zst >/dev/null && echo "installed: $(ls /tmp/*.pkg.tar.zst | xargs -n1 basename | tr "\n" " ")"' ;;
   disk) down; rm -f "$vm/extra.qcow2"; qemu-img create -q -f qcow2 "$vm/extra.qcow2" "${2:-20G}"; up ;;
+  shot)
+    out=$(realpath -m "${2:?usage: ci/vm.sh shot FILE.png}")
+    python3 -I -c 'import socket, sys, time
+s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])
+s.sendall(("screendump %s -f png\n" % sys.argv[2]).encode()); time.sleep(1)' "$vm/monitor.sock" "$out"
+    sleep 1; ls -la "$out" ;;
   down) down ;;
   reset) down; rm -f "$vm/disk.qcow2" "$vm/extra.qcow2" ;;
-  *) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
