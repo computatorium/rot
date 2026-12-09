@@ -70,7 +70,8 @@ pub struct Spacing {
     pub xxl: u16,
     /// Height of a standard control (button, entry, list row).
     pub control_height: u16,
-    /// Corner radius; Rot's precision look stays nearly square.
+    /// Corner radius: 0. Rot's look is rectangular (docs/DESIGN.md
+    /// "Shape"); kept as a token so outward templates render `@radius@`.
     pub radius: u16,
 }
 
@@ -90,7 +91,7 @@ impl Density {
             xl: unit * 6,
             xxl: unit * 8,
             control_height,
-            radius: 2,
+            radius: 0,
         }
     }
 }
@@ -145,6 +146,54 @@ impl Default for Typography {
             mono_family: "IBM Plex Mono".into(),
             mono_size_px: 13.0,
             ligatures: false,
+        }
+    }
+}
+
+/// A step of the type scale (docs/DESIGN.md "Type"). Sizes derive from
+/// [`Typography::ui_size_px`] (and `mono_size_px`), so `appearance.size`
+/// scales the whole scale; callers never write a font size or weight.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum TextRole {
+    /// Secondary detail: status-bar fields, hints under controls, counts.
+    Caption,
+    /// Everything else: labels, controls, rows, paragraphs.
+    #[default]
+    Body,
+    /// Body size, semibold: emphasis inside rows, cards and dialogs.
+    Strong,
+    /// Section titles inside a page, card titles.
+    Title,
+    /// Page titles and empty-state headlines; at most one per view.
+    Heading,
+    /// Paths, commands, logs, values a user may copy.
+    Mono,
+}
+
+/// The regular weight.
+pub const WEIGHT_REGULAR: f32 = 400.0;
+/// The emphasis weight; Rot uses no other weights.
+pub const WEIGHT_STRONG: f32 = 600.0;
+
+impl Typography {
+    /// Font size of `role` in logical px (whole px; base 14 gives
+    /// 12 / 14 / 14 / 16 / 20, mono 13).
+    pub fn size(&self, role: TextRole) -> f32 {
+        let b = self.ui_size_px;
+        match role {
+            TextRole::Caption => (b * 6.0 / 7.0).round().max(6.0),
+            TextRole::Body | TextRole::Strong => b,
+            TextRole::Title => (b * 8.0 / 7.0).round(),
+            TextRole::Heading => (b * 10.0 / 7.0).round(),
+            TextRole::Mono => self.mono_size_px,
+        }
+    }
+
+    /// Font weight of `role`.
+    pub fn weight(role: TextRole) -> f32 {
+        match role {
+            TextRole::Strong | TextRole::Title | TextRole::Heading => WEIGHT_STRONG,
+            TextRole::Caption | TextRole::Body | TextRole::Mono => WEIGHT_REGULAR,
         }
     }
 }
@@ -337,5 +386,39 @@ impl Tokens {
             want
         };
         Tokens::resolve(palette, mode, overrides)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn type_scale_follows_the_base_size() {
+        let t = Typography::default();
+        let sizes = [
+            TextRole::Caption,
+            TextRole::Body,
+            TextRole::Strong,
+            TextRole::Title,
+            TextRole::Heading,
+            TextRole::Mono,
+        ]
+        .map(|r| t.size(r));
+        assert_eq!(sizes, [12.0, 14.0, 14.0, 16.0, 20.0, 13.0]);
+        let big = Typography {
+            ui_size_px: 16.0,
+            ..Typography::default()
+        };
+        assert_eq!(big.size(TextRole::Heading), 23.0);
+        assert_eq!(Typography::weight(TextRole::Title), WEIGHT_STRONG);
+        assert_eq!(Typography::weight(TextRole::Caption), WEIGHT_REGULAR);
+    }
+
+    #[test]
+    fn rectangular_at_every_density() {
+        for d in [Density::Compact, Density::Normal, Density::Comfortable] {
+            assert_eq!(d.spacing().radius, 0);
+        }
     }
 }

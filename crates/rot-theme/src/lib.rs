@@ -17,6 +17,6 @@ pub use palette::{PALETTE_SCHEMA, Palette, Roles, Variants};
 pub use render::{Extra, RenderError, render};
 pub use scheme::{Scheme, SchemeKind, SchemeSource, Schemes};
 pub use tokens::{
-    AccentSetting, Density, Easing, Mode, ModeSetting, Motion, Overrides, Spacing, Tokens,
-    Typography,
+    AccentSetting, Density, Easing, Mode, ModeSetting, Motion, Overrides, Spacing, TextRole,
+    Tokens, Typography, WEIGHT_REGULAR, WEIGHT_STRONG,
 };
