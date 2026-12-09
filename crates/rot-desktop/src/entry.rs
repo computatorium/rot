@@ -293,20 +293,19 @@ pub fn percent_encode_bytes(p: &[u8]) -> String {
 /// Decode `%XX` escapes to the bytes they stand for (malformed escapes stay
 /// as they are).
 pub fn percent_decode_bytes(s: &str) -> Vec<u8> {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        let hex = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
-        if b[i] == b'%'
-            && i + 2 < b.len()
-            && let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2]))
+    let mut rest = s.as_bytes();
+    let mut out = Vec::with_capacity(rest.len());
+    let hex = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
+    while let Some((&c, tail)) = rest.split_first() {
+        if c == b'%'
+            && let [h, l, ..] = *tail
+            && let (Some(h), Some(l)) = (hex(h), hex(l))
         {
             out.push(h * 16 + l);
-            i += 3;
+            rest = tail.get(2..).unwrap_or_default();
         } else {
-            out.push(b[i]);
-            i += 1;
+            out.push(c);
+            rest = tail;
         }
     }
     out

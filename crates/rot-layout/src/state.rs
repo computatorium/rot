@@ -183,6 +183,11 @@ impl Output {
     pub fn tags(&self) -> &[TagState] {
         &self.tags
     }
+
+    /// State of the primary tag (`None` only for an output without tags).
+    fn primary_tag(&self) -> Option<&TagState> {
+        self.tags.get(usize::from(self.primary))
+    }
 }
 
 /// Facts the compositor knows when a window maps.
@@ -367,6 +372,14 @@ impl State {
         self.windows.iter().position(|w| w.id == id)
     }
 
+    fn output_mut(&mut self, id: OutputId) -> Option<&mut Output> {
+        self.outputs.iter_mut().find(|o| o.id == id)
+    }
+
+    fn window_mut(&mut self, id: WindowId) -> Option<&mut Window> {
+        self.windows.iter_mut().find(|w| w.id == id)
+    }
+
     fn oi(&self, id: OutputId) -> Option<usize> {
         self.outputs.iter().position(|o| o.id == id)
     }
@@ -403,7 +416,7 @@ impl State {
     pub fn headers(&self) -> Vec<(OutputId, Header<PxRect>)> {
         let mut out = Vec::new();
         for o in &self.outputs {
-            let tag = &o.tags[usize::from(o.primary)];
+            let Some(tag) = o.primary_tag() else { continue };
             if tag.mode == LayoutMode::Tree {
                 let local = o.area.offset(-o.geometry.x, -o.geometry.y);
                 let tl = tag.tree.arrange_px(local, &self.tree_params(tag), o.scale);
@@ -457,7 +470,7 @@ impl State {
     }
 
     fn tile(&self, o: &Output, out: &mut [Placement], index: &mut Option<Vec<(WindowId, usize)>>) {
-        let tag = &o.tags[usize::from(o.primary)];
+        let Some(tag) = o.primary_tag() else { return };
         let local = o.area.offset(-o.geometry.x, -o.geometry.y);
         let (gx, gy) = (o.geometry.x, o.geometry.y);
         let tiled = |w: &Window| w.output == Some(o.id) && w.tiled() && shown_on(w, o);
@@ -488,9 +501,10 @@ impl State {
                 let mut k = 0;
                 cells(layout, &params, frame.inner, n, &mut |c| {
                     let Some((i, _)) = it.next() else { return };
+                    let Some(slot) = out.get_mut(i) else { return };
                     let visible = !layout.overlapping() || k < first_hidden || Some(k) == front;
                     apply(
-                        &mut out[i],
+                        slot,
                         frame.logical(c, 0),
                         frame.px(c, 0, o.scale),
                         visible,
@@ -515,11 +529,17 @@ impl State {
                     (frame.logical(e, ng), frame.px(e, ng, o.scale))
                 });
                 for tw in tl.windows {
-                    if let Ok(j) = idx.binary_search_by_key(&tw.id, |e| e.0) {
-                        let i = idx[j].1;
-                        if tiled(&self.windows[i]) {
-                            apply(&mut out[i], tw.rect.0, tw.rect.1, tw.visible);
-                        }
+                    let Some(&(_, i)) = idx
+                        .binary_search_by_key(&tw.id, |e| e.0)
+                        .ok()
+                        .and_then(|j| idx.get(j))
+                    else {
+                        continue;
+                    };
+                    if let (Some(w), Some(slot)) = (self.windows.get(i), out.get_mut(i))
+                        && tiled(w)
+                    {
+                        apply(slot, tw.rect.0, tw.rect.1, tw.visible);
                     }
                 }
             }
@@ -530,8 +550,7 @@ impl State {
 
     /// Add (or update) an output. Windows without an output adopt it.
     pub fn add_output(&mut self, id: OutputId, name: &str, geometry: Rect, area: Rect, scale: f64) {
-        if let Some(i) = self.oi(id) {
-            let o = &mut self.outputs[i];
+        if let Some(o) = self.output_mut(id) {
             (o.name, o.geometry, o.area, o.scale) = (name.to_owned(), geometry, area, scale);
             return;
         }
@@ -562,8 +581,9 @@ impl State {
         area: Rect,
         scale: f64,
     ) -> bool {
-        let Some(i) = self.oi(id) else { return false };
-        let o = &mut self.outputs[i];
+        let Some(o) = self.output_mut(id) else {
+            return false;
+        };
         (o.geometry, o.area, o.scale) = (geometry, area, scale);
         true
     }
@@ -586,8 +606,10 @@ impl State {
 
     /// Put an output in a synchronized group (or none).
     pub fn set_group(&mut self, id: OutputId, group: Option<u32>) -> bool {
-        let Some(i) = self.oi(id) else { return false };
-        self.outputs[i].group = group;
+        let Some(o) = self.output_mut(id) else {
+            return false;
+        };
+        o.group = group;
         true
     }
 
@@ -614,18 +636,16 @@ impl State {
 
     /// Go back to the previously visible tags.
     pub fn view_previous(&mut self, output: OutputId) -> bool {
-        let Some(i) = self.oi(output) else {
+        let Some(prev) = self.output(output).map(|o| o.previous) else {
             return false;
         };
-        let prev = self.outputs[i].previous;
         self.view(output, prev)
     }
 
     fn set_visible(&mut self, output: OutputId, f: impl Fn(Tags) -> Tags) -> bool {
-        let Some(i) = self.oi(output) else {
+        let Some(group) = self.output(output).map(|o| o.group) else {
             return false;
         };
-        let group = self.outputs[i].group;
         let valid = self.valid();
         let mut changed = false;
         for o in &mut self.outputs {
@@ -699,13 +719,11 @@ impl State {
     }
 
     fn tag_mut(&mut self, output: OutputId, tag: u8) -> Option<&mut TagState> {
-        let i = self.oi(output)?;
-        self.outputs[i].tags.get_mut(usize::from(tag))
+        self.output_mut(output)?.tags.get_mut(usize::from(tag))
     }
 
     fn primary_mut(&mut self, output: OutputId) -> Option<&mut TagState> {
-        let i = self.oi(output)?;
-        let o = &mut self.outputs[i];
+        let o = self.output_mut(output)?;
         o.tags.get_mut(usize::from(o.primary))
     }
 
@@ -796,8 +814,10 @@ impl State {
             stack_serial: self.serial,
         });
         self.sync_trees();
-        let i = self.windows.len() - 1;
-        let w = &self.windows[i];
+        let i = self.windows.len().saturating_sub(1);
+        let Some(w) = self.windows.get(i) else {
+            return true;
+        };
         if !w.no_focus && w.scratchpad.is_none() && self.shown(w) {
             self.raise_focus(i);
         }
@@ -825,12 +845,14 @@ impl State {
 
     fn retag(&mut self, id: WindowId, f: impl Fn(Tags) -> Tags) -> bool {
         let valid = self.valid();
-        let Some(i) = self.wi(id) else { return false };
-        let new = f(self.windows[i].tags) & valid;
+        let Some(w) = self.window_mut(id) else {
+            return false;
+        };
+        let new = f(w.tags) & valid;
         if new.is_empty() {
             return false;
         }
-        self.windows[i].tags = new;
+        w.tags = new;
         self.sync_trees();
         true
     }
@@ -838,15 +860,14 @@ impl State {
     /// Send a window to another output, onto that output's primary tag. A
     /// floating rect keeps its offset from the area origin.
     pub fn move_to_output(&mut self, id: WindowId, output: OutputId) -> bool {
-        let (Some(i), Some(to)) = (self.wi(id), self.output(output)) else {
+        let (Some(from), Some(to)) = (self.window(id), self.output(output)) else {
             return false;
         };
         let (to_area, to_tag) = (to.area, to.primary);
-        let from_area = self.windows[i]
-            .output
-            .and_then(|o| self.output(o))
-            .map(|o| o.area);
-        let w = &mut self.windows[i];
+        let from_area = from.output.and_then(|o| self.output(o)).map(|o| o.area);
+        let Some(w) = self.window_mut(id) else {
+            return false;
+        };
         if let (Some(r), Some(fa)) = (w.float_rect.as_mut(), from_area) {
             *r = r.offset(to_area.x - fa.x, to_area.y - fa.y);
         }
@@ -859,20 +880,23 @@ impl State {
     /// Float or tile a window. A window floated for the first time keeps
     /// its current tiled rectangle.
     pub fn set_floating(&mut self, id: WindowId, floating: bool) -> bool {
-        let Some(i) = self.wi(id) else { return false };
-        if floating && self.windows[i].float_rect.is_none() {
+        let Some(w) = self.window(id) else {
+            return false;
+        };
+        if floating && w.float_rect.is_none() {
+            let area = w.output.and_then(|o| self.output(o)).map(|o| o.area);
             let current = self
                 .arrange()
                 .into_iter()
                 .find(|p| p.id == id && p.visible)
                 .map(|p| p.rect);
-            let area = self.windows[i]
-                .output
-                .and_then(|o| self.output(o))
-                .map(|o| o.area);
-            self.windows[i].float_rect = current.or(area.map(|a| default_float(a, None)));
+            if let Some(w) = self.window_mut(id) {
+                w.float_rect = current.or(area.map(|a| default_float(a, None)));
+            }
         }
-        self.windows[i].floating = floating;
+        if let Some(w) = self.window_mut(id) {
+            w.floating = floating;
+        }
         self.sync_trees();
         true
     }
@@ -916,8 +940,10 @@ impl State {
     }
 
     fn with(&mut self, id: WindowId, f: impl FnOnce(&mut Window)) -> bool {
-        let Some(i) = self.wi(id) else { return false };
-        f(&mut self.windows[i]);
+        let Some(w) = self.window_mut(id) else {
+            return false;
+        };
+        f(w);
         true
     }
 
@@ -930,11 +956,15 @@ impl State {
         let o = self.window(f).and_then(|w| w.output);
         let order: Vec<usize> = (0..self.windows.len())
             .filter(|&i| {
-                let w = &self.windows[i];
-                w.output == o && w.tiled() && self.shown(w)
+                self.windows
+                    .get(i)
+                    .is_some_and(|w| w.output == o && w.tiled() && self.shown(w))
             })
             .collect();
-        let Some(pos) = order.iter().position(|&i| self.windows[i].id == f) else {
+        let Some(pos) = order
+            .iter()
+            .position(|&i| self.windows.get(i).is_some_and(|w| w.id == f))
+        else {
             return false;
         };
         let other = if pos == 0 {
@@ -942,8 +972,10 @@ impl State {
         } else {
             order.first()
         };
-        let Some(&j) = other else { return false };
-        self.windows.swap(order[pos], j);
+        let (Some(&j), Some(&k)) = (other, order.get(pos)) else {
+            return false;
+        };
+        self.windows.swap(k, j);
         true
     }
 
@@ -973,13 +1005,14 @@ impl State {
         let Some(fo) = self.current_output() else {
             return false;
         };
-        let w = &self.windows[i];
+        let area = self.output(fo).map(|o| o.area).unwrap_or_default();
+        let Some(w) = self.windows.get_mut(i) else {
+            return false;
+        };
         if w.scratch_shown && w.output == Some(fo) {
-            self.windows[i].scratch_shown = false;
+            w.scratch_shown = false;
             return true;
         }
-        let area = self.output(fo).map(|o| o.area).unwrap_or_default();
-        let w = &mut self.windows[i];
         if w.output != Some(fo) || w.float_rect.is_none() {
             let size = w.float_rect.map(|r| (r.w, r.h));
             w.float_rect = Some(default_float(area, size));
@@ -1014,11 +1047,15 @@ impl State {
     /// if it is hidden.
     pub fn focus(&mut self, id: WindowId) -> bool {
         let Some(i) = self.wi(id) else { return false };
-        let w = &self.windows[i];
+        let Some(w) = self.windows.get(i) else {
+            return false;
+        };
         let Some(o) = w.output else { return false };
         if !self.shown(w) {
             if w.scratchpad.is_some() {
-                self.windows[i].scratch_shown = true;
+                if let Some(w) = self.windows.get_mut(i) {
+                    w.scratch_shown = true;
+                }
             } else if !w.sticky {
                 let t = w.tags.first().unwrap_or(0);
                 self.view(o, Tags::single(t));
@@ -1030,14 +1067,16 @@ impl State {
 
     fn raise_focus(&mut self, i: usize) {
         self.serial += 1;
-        let w = &mut self.windows[i];
+        let Some(w) = self.windows.get_mut(i) else {
+            return;
+        };
         w.focus_serial = self.serial;
         w.stack_serial = self.serial;
         w.urgent = false;
         let (id, out) = (w.id, w.output);
         self.focused_output = out.or(self.focused_output);
-        if let Some(oi) = out.and_then(|o| self.oi(o)) {
-            for t in &mut self.outputs[oi].tags {
+        if let Some(o) = out.and_then(|o| self.output_mut(o)) {
+            for t in &mut o.tags {
                 if t.mode == LayoutMode::Tree {
                     t.tree.set_focus(id);
                 }
@@ -1064,14 +1103,19 @@ impl State {
             Some(p) => (p + n - 1) % n,
             None => 0,
         };
-        self.focus(order[next])
+        match order.get(next) {
+            Some(&id) => self.focus(id),
+            None => false,
+        }
     }
 
     fn cycle_order(&self, o: OutputId) -> Vec<WindowId> {
         let Some(out) = self.output(o) else {
             return Vec::new();
         };
-        let tag = &out.tags[usize::from(out.primary)];
+        let Some(tag) = out.primary_tag() else {
+            return Vec::new();
+        };
         let on = |w: &&Window| w.output == Some(o) && shown_on(w, out);
         let mut v: Vec<WindowId> = match tag.mode {
             LayoutMode::Tree => tag.tree.leaves(),
@@ -1133,7 +1177,8 @@ impl State {
         };
         let Some(r) = self
             .output(o)
-            .map(|out| out.tags[usize::from(out.primary)].params.ratio())
+            .and_then(|out| out.primary_tag())
+            .map(|tag| tag.params.ratio())
         else {
             return false;
         };
@@ -1157,9 +1202,9 @@ impl State {
         if !w.tiled() {
             return None;
         }
-        let oi = self.oi(w.output?)?;
-        let o = &mut self.outputs[oi];
-        let tag = &mut o.tags[usize::from(o.primary)];
+        let oid = w.output?;
+        let o = self.output_mut(oid)?;
+        let tag = o.tags.get_mut(usize::from(o.primary))?;
         if tag.mode != LayoutMode::Tree || !tag.tree.set_focus(f) {
             return None;
         }

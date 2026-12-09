@@ -188,20 +188,19 @@ pub struct Mount {
 }
 
 /// Unescape `\040`-style octal escapes used by the kernel in mount paths.
-fn unescape_octal(s: &str) -> String {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'\\'
-            && i + 3 < b.len()
-            && b[i + 1..i + 4].iter().all(|c| (b'0'..=b'7').contains(c))
+pub fn unescape_octal(s: &str) -> String {
+    let mut rest = s.as_bytes();
+    let mut out = Vec::with_capacity(rest.len());
+    while let Some((&c, tail)) = rest.split_first() {
+        if c == b'\\'
+            && let [a, b, d, ..] = *tail
+            && [a, b, d].iter().all(|x| (b'0'..=b'7').contains(x))
         {
-            out.push((b[i + 1] - b'0') * 64 + (b[i + 2] - b'0') * 8 + (b[i + 3] - b'0'));
-            i += 4;
+            out.push((a - b'0') * 64 + (b - b'0') * 8 + (d - b'0'));
+            rest = tail.get(3..).unwrap_or_default();
         } else {
-            out.push(b[i]);
-            i += 1;
+            out.push(c);
+            rest = tail;
         }
     }
     String::from_utf8_lossy(&out).into_owned()

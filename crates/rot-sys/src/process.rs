@@ -436,7 +436,7 @@ pub fn spawn_detached(argv: &[impl AsRef<OsStr>], cwd: Option<&Path>) -> Result<
     let wr_fd = std::os::fd::AsRawFd::as_raw_fd(&wr);
     let sigrtmax = libc::SIGRTMAX();
     let mut c = Command::new(&program);
-    c.args(&argv[1..])
+    c.args(argv.iter().skip(1))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());

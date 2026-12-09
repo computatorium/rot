@@ -259,10 +259,20 @@ fn blit(c: &mut Canvas<'_>, m: &GlyphMask, x: i32, y: i32, color: Rgba) {
         let row = (y0 + sy) as usize * stride;
         for sx in sx0..sx1 {
             let di = row + (x0 + sx) as usize * 4;
-            let d = &mut c.data[di..di + 4];
+            // The canvas and mask are sized by their callers; a short buffer skips the pixel.
+            let Some(d) = c
+                .data
+                .get_mut(di..di + 4)
+                .and_then(|d| <&mut [u8; 4]>::try_from(d).ok())
+            else {
+                continue;
+            };
             match m.kind {
                 MaskKind::Alpha => {
-                    let cov = u32::from(m.data[sy as usize * w + sx as usize]);
+                    let Some(&cov) = m.data.get(sy as usize * w + sx as usize) else {
+                        continue;
+                    };
+                    let cov = u32::from(cov);
                     if cov == 0 {
                         continue;
                     }
@@ -275,11 +285,14 @@ fn blit(c: &mut Canvas<'_>, m: &GlyphMask, x: i32, y: i32, color: Rgba) {
                 }
                 MaskKind::Subpixel => {
                     let si = (sy as usize * w + sx as usize) * 4;
-                    let mut cov = [
-                        u32::from(m.data[si]),
-                        u32::from(m.data[si + 1]),
-                        u32::from(m.data[si + 2]),
-                    ];
+                    let Some(&[c0, c1, c2, _]) = m
+                        .data
+                        .get(si..si + 4)
+                        .and_then(|s| <&[u8; 4]>::try_from(s).ok())
+                    else {
+                        continue;
+                    };
+                    let mut cov = [u32::from(c0), u32::from(c1), u32::from(c2)];
                     if c.order == PixelOrder::Bgra {
                         cov.swap(0, 2);
                     }
@@ -288,16 +301,22 @@ fn blit(c: &mut Canvas<'_>, m: &GlyphMask, x: i32, y: i32, color: Rgba) {
                     }
                     let src = [r, g, b];
                     let mut amax = 0;
-                    for i in 0..3 {
-                        let a = mul255(cov[i], ca);
+                    for ((dst, &cv), &sv) in d.iter_mut().zip(&cov).zip(&src) {
+                        let a = mul255(cv, ca);
                         amax = amax.max(a);
-                        d[i] = (mul255(src[i], a) + mul255(u32::from(d[i]), 255 - a)) as u8;
+                        *dst = (mul255(sv, a) + mul255(u32::from(*dst), 255 - a)) as u8;
                     }
                     d[3] = (amax + mul255(u32::from(d[3]), 255 - amax)) as u8;
                 }
                 MaskKind::Color => {
                     let si = (sy as usize * w + sx as usize) * 4;
-                    let s = &m.data[si..si + 4];
+                    let Some(s) = m
+                        .data
+                        .get(si..si + 4)
+                        .and_then(|s| <&[u8; 4]>::try_from(s).ok())
+                    else {
+                        continue;
+                    };
                     let a = mul255(u32::from(s[3]), ca);
                     if a == 0 {
                         continue;

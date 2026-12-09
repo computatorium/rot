@@ -1,6 +1,8 @@
 //! Planning, digests, revalidation, steps, execution and receipts against
 //! fixture lsblk output. Nothing here touches the host.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)] // tests
+
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::PathBuf;

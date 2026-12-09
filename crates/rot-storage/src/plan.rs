@@ -1389,10 +1389,12 @@ fn verify_geometry(snap: &Snapshot, lay: &Layout) -> Result<(), Refusal> {
         }
         ranges.sort();
         for w in ranges.windows(2) {
-            if w[1].0 <= w[0].1 {
+            if let [prev, next] = w
+                && next.0 <= prev.1
+            {
                 return Err(Refusal::Internal(format!(
                     "{} would overlap {}",
-                    w[1].2, w[0].2
+                    next.2, prev.2
                 )));
             }
         }

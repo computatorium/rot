@@ -149,19 +149,21 @@ pub fn render(template: &str, tokens: &Tokens, extra: &Extra) -> Result<String, 
     let mut line = 1usize;
     let mut i = 0usize;
     let mut copied = 0usize;
-    while i < bytes.len() {
-        match bytes[i] {
+    while let Some(&byte) = bytes.get(i) {
+        match byte {
             b'\n' => line += 1,
             b'@' => {
-                if let Some(len) = placeholder_len(&bytes[i + 1..]) {
-                    let name = &template[i + 1..i + 1 + len];
+                // Placeholder names are ASCII, so the slice is on char boundaries.
+                if let Some(len) = bytes.get(i + 1..).and_then(placeholder_len)
+                    && let Some(name) = template.get(i + 1..i + 1 + len)
+                {
                     let val = vars
                         .get(name)
                         .ok_or_else(|| RenderError::UnknownPlaceholder {
                             name: name.to_owned(),
                             line,
                         })?;
-                    out.push_str(&template[copied..i]);
+                    out.push_str(template.get(copied..i).unwrap_or_default());
                     out.push_str(val);
                     i += len + 2;
                     copied = i;
@@ -172,7 +174,7 @@ pub fn render(template: &str, tokens: &Tokens, extra: &Extra) -> Result<String, 
         }
         i += 1;
     }
-    out.push_str(&template[copied..]);
+    out.push_str(template.get(copied..).unwrap_or_default());
     Ok(out)
 }
 

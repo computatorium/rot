@@ -1,6 +1,8 @@
 //! Installation step lists for the supported layouts, against rot-storage's
 //! fixture disks. Nothing here touches the host.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)] // tests
+
 use std::collections::BTreeSet;
 
 use rot_core::catalog::{BUILTIN, Catalog, Selection};

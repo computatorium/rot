@@ -30,5 +30,16 @@ serde.workspace = true
 serde_json.workspace = true
 zbus = { version = "5", default-features = false, features = ["async-io"] }
 
-[lints]
-workspace = true
+# ROT-GAP(indexing-lint): `[lints] workspace = true` minus `indexing_slicing`
+# (cargo cannot override a single inherited lint). Remove this table and
+# restore `[lints] workspace = true` once the crate's indexing is converted.
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+dbg_macro = "warn"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
