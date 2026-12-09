@@ -98,8 +98,8 @@ subcommand requires it, and fails loudly on every error.
 
 | Path | Kind | Owns | May depend on |
 |---|---|---|---|
-| `crates/rot-sys` | lib | process spawning (argv only, never a shell; `process::spawn_detached` for programs that outlive the caller: double fork so nothing is reaped, own session, default signal dispositions and empty mask, stdio on /dev/null), cancellation, atomic writes, locks, secrets, hardware discovery (`hw`) | std, libc, signal-hook |
-| `crates/rot-core` | lib | config schema + migrations, package/profile catalog, portable profiles, pacman queries, system health checks + repairs, boot inspection, snapper and restic argv, the one human formatter (`fmt`), previewable command `Step`s | rot-sys, serde, serde_json, toml, libc |
+| `crates/rot-sys` | lib | process spawning (argv only, never a shell; `process::spawn_detached` for programs that outlive the caller: double fork so nothing is reaped, own session, default signal dispositions and empty mask, stdio on /dev/null), cancellation, atomic writes, locks, secrets, hardware discovery (`hw`), inotify watches folded into batches (`watch`: several folders, bounded depth) | std, libc, signal-hook |
+| `crates/rot-core` | lib | config schema + migrations, package/profile catalog, portable profiles, pacman queries, system health checks + repairs, boot inspection, snapper and restic argv, the one human formatter (`fmt`), `file://` URIs and percent-encoding (`uri`), previewable command `Step`s | rot-sys, serde, serde_json, toml, libc |
 | `crates/rot-storage` | lib | storage discovery, **pure** planning, plan digests, revalidation, command generation, installation receipts, privileged executor | rot-sys, libc, serde, serde_json, toml, sha2, thiserror |
 | `crates/rot-theme` | lib | semantic design tokens, palettes, Base16/24 import, outward theme rendering | serde, toml |
 | `crates/rot-layout` | lib | pure window-management core: geometry, layouts, trees, tags/workspaces, focus, rules, floating | std (serde optional) |
@@ -109,12 +109,12 @@ subcommand requires it, and fails loudly on every error.
 | `apps/rot-install` | bin | `rot-install`: ratatui TUI, `--config` unattended, `--dry-run`, `--firstboot`, `--list-disks` | rot-install, rot-storage, rot-core, rot-sys, ratatui |
 | `crates/rot-text` | lib | fonts (fontique/Fontconfig), shaping + bidi + line breaking (parley), glyph rasterization (swash), bounded glyph cache, compositing into 8-bit RGBA/BGRA | rot-theme, parley, swash, unicode-segmentation |
 | `crates/rot-ui` | lib | native toolkit: widget tree, layout, painter (tiny-skia), theme looks, input/focus, Wayland surfaces (SCTK + calloop), clipboard, IME, AccessKit | rot-text, rot-theme, rot-core, smithay-client-toolkit, tiny-skia, accesskit_unix (feature `accessibility`) |
-| `crates/rot-desktop` | lib | the desktop services every app shares, one implementation each: Desktop Entries (`entry`), launching (`launch`: through rot-wm IPC in a session, else `spawn_detached`; the Default-applications Terminal role `rot.toml [desktop] terminal`, default `foot`; opening files by type), file types and default applications (`mime`: shared-mime-info globs/subclasses/aliases, `mimeapps.list` read and written per the XDG spec, no `xdg-mime`), icon theme lookup (`icons`: `index.theme` cache, Inherits, hicolor, pixmaps, PNG before SVG; theme from `rot.toml [appearance] icon_theme`), the rot-wm IPC client (`wm`), async D-Bus with executor-less connections (`abus`: backoff, `NameOwnerChanged` waits, one log line per state change) and its UPower and NetworkManager readers (`upower`, `nm`), the `wpctl` volume reader, coalescing re-read thread and the one async `pactl subscribe` follower (`audio`; exception to the `Cmd` rule: `Cmd` has no async line stream). Users: launcher, Explorer, shell, Settings | rot-sys, rot-core, rot-theme, zbus (async), async-io, futures-lite, serde, serde_json, toml, libc |
+| `crates/rot-desktop` | lib | the desktop services every app shares, one implementation each: Desktop Entries (`entry`), launching (`launch`: through rot-wm IPC in a session, else `spawn_detached`; the Default-applications Terminal role `rot.toml [desktop] terminal`, default `foot`; opening files by type and links by `x-scheme-handler/*`), the freedesktop Trash (`trash`: layout, `.trashinfo`, moving in, listing), file types and default applications (`mime`: shared-mime-info globs/subclasses/aliases, `mimeapps.list` read and written per the XDG spec, no `xdg-mime`), icon theme lookup (`icons`: `index.theme` cache, Inherits, hicolor, pixmaps, PNG before SVG; theme from `rot.toml [appearance] icon_theme`), the rot-wm IPC client (`wm`), async D-Bus with executor-less connections (`abus`: backoff, `NameOwnerChanged` waits, one log line per state change) and its UPower and NetworkManager readers (`upower`, `nm`), the `wpctl` volume reader, coalescing re-read thread and the one async `pactl subscribe` follower (`audio`; exception to the `Cmd` rule: `Cmd` has no async line stream). Users: launcher, Explorer, shell, Settings | rot-sys, rot-core, rot-theme, zbus (async), async-io, futures-lite, serde, serde_json, toml, libc |
 | `apps/rot-launch` | bin | `rot-launch`: application launcher (layer shell), `--dmenu` chooser | rot-ui, rot-desktop, rot-core, rot-sys |
 | `apps/rot-settings` | bin | `rot-settings`: system-wide settings (sidebar categories, search, forms; live pages for displays, sound, network, power, default applications) | rot-ui, rot-desktop, rot-core, rot-sys, rot-theme, rot-wm (lib), smithay-client-toolkit (wlr-output-management on rot-ui's connection), zbus (async, `rot_desktop::abus`, one worker thread) |
 | `apps/rot-monitor` | bin | `rot-monitor`: Processes (flat/tree table, signals), Resources (meters), Services (systemd over D-Bus), Logs (journal) | rot-ui, rot-desktop, rot-core |
 | `apps/rot-software` | bin | `rot-software`: Groups (catalog), Search, Installed (+ orphans), Updates (+ Arch news); previews every change, runs it through pkexec + pacman | rot-ui, rot-core, rot-sys |
-| `apps/rot-explorer` | bin | `rot-explorer`: file manager (details table, sidebar, breadcrumbs, live inotify updates, copy/move/Trash engine on a worker, Properties) | rot-ui, rot-desktop, rot-core, rot-sys |
+| `apps/rot-explorer` | bin | `rot-explorer`: file manager (details table, sidebar, breadcrumbs, live inotify updates through `rot_sys::watch`, copy/move/Trash engine on a worker over `rot_desktop::trash`, Properties) | rot-ui, rot-desktop, rot-core, rot-sys |
 | `apps/rot-shell` | bin | `rot-shell`: per-output bar and notification daemon in one process; `rot-shell msg` controls it | rot-ui (multi-surface `run_multi`, Painter, theme), rot-desktop, rot-text, rot-core, rot-sys, smithay-client-toolkit (ext-workspace / foreign-toplevel on rot-ui's connection), zbus (async, one system and one session connection on one worker thread), png |
 | `arch/` | data | catalog, PKGBUILDs, profiles, archiso, pacman config | — |
 | `themes/` | data | outward theme templates (`*.in`), Base16/24 scheme collection | — |
@@ -484,6 +484,38 @@ component families are gaps below, each marked where it plugs in
 `surface.rs`, `popups.rs`, `dialogs.rs`, `seat.rs`, `data.rs`, `ime.rs`,
 `protocols.rs`).
 
+**Checkpoint A of `docs/plans/rot-ui-gaps.md`.** `Ui::set_title`,
+`set_fullscreen` and `inhibit_idle` are surface requests handled for main
+windows only (xdg-toplevel title and fullscreen; `zwp_idle_inhibit_manager_v1`
+bound once, one log line and no effect when not offered, the inhibitor ends
+with its window); the compositor's state returns once per change as
+`Event::WindowState { fullscreen, maximized }`. `Layout::overlay()` gives
+every child the inner bounds, placed at its measured size by its own
+`Layout::anchor(x, y)` (`Stretch` fills the axis, `Start`/`End` mirror in
+RTL); later children paint above and are hit first. `SplitPane` (two
+children, `Metrics::sm` grab zone with a 1 px separator, drag within the
+minimums, `Event::Changed` when a drag ends, `set_collapsed`, F6 / Shift+F6
+between panes, `ResizeCol`/`ResizeRow` cursors) places its children through
+the new widget hooks `place`, `content_size` and `child_shown`; widgets see
+`Cx::rtl`. `Tabs` can be closable (× button or middle click:
+`Event::TabCloseRequested`; the app removes title and page), grow and shrink
+at runtime (`insert`, `remove`, `Ui::insert` for the page), carry tooltips
+and overflow into scroll arrows plus a "»" menu of all titles; the strip
+layout is a pure function (`strip_layout`). Drop targets: `Ui::accept_drops(id,
+mimes)`; the data of the first accepted type is read off the loop like a
+paste and arrives as `Event::Dropped(id, ClipData)`; `uri_list_paths` (from
+`rot_core::uri`) turns `text/uri-list` into local paths. `Slider::marks`
+draws ticks and the slider emits `Event::Submitted` when a drag, key or
+wheel adjustment ends. Shared services moved out of Explorer:
+`rot_sys::watch` (batched inotify on several folders to a depth),
+`rot_desktop::trash` (layout, `.trashinfo`, `entries`, `trash_path`),
+`rot_desktop::launch::open_uri` (`file:` as paths, other schemes through
+`x-scheme-handler/<scheme>` or `xdg-open`) and `rot_core::uri` (the one
+percent-encoding and `file://` implementation). Tests: overlay/split/strip
+maths, split divider pixels at scales 1 and 1.5, tab close, overflow and
+menu, slider ticks, drop-target choice, watch batching on a real directory,
+trash round trips.
+
 ## Compositor (`apps/rot-wm`)
 A thin Smithay shell around `rot-layout`: Smithay speaks the protocols and
 drives the hardware, `rot_layout::State` decides where every window goes —
@@ -836,13 +868,13 @@ at least one marker (checked by `ci/rot-dev.py check-gaps`).
 | wm-tearing-async | rot-wm | `wp-tearing-control` hints and `general.allow_tearing` are recorded but frames stay vsynced: Smithay's `DrmCompositor` (0.7 and git master 2026-12-08) has no async page flips; upstream PRs #1335, #1948, #2276 are unmerged |
 | ui-menus | rot-ui | searchable command palette, menu/split buttons (menu bar, menus, submenus, context menus are built) |
 | ui-toolbars | rot-ui | stand-alone toggle and icon buttons; keyboard navigation inside a toolbar (pointer-only; its commands have shortcuts). `Toolbar` and `StatusBar` are built |
-| ui-containers | rot-ui | split pane, docking, group box, expander (`Tabs` and `SidebarStack` page stacks are built) |
+| ui-containers | rot-ui | docking, group box, expander (`Tabs`, `SidebarStack` page stacks and `SplitPane` are built) |
 | ui-dialogs | rot-ui | no portal-backed file/colour/font pickers |
 | ui-inputs | rot-ui | range (two-thumb slider), date/time, colour, font and file pickers (portal), key-binding capture (`SearchField` is built) |
 | ui-data-views | rot-ui | drag-reordering of columns (`Table`, `Tree`, `IconGrid` and `Breadcrumbs` are built, with in-place cell editing) |
 | ui-feedback | rot-ui | notifications, banners, empty/error states (progress, level meters, sparklines and line charts are built) |
 | ui-rich-text | rot-ui | multi-line editor, find/replace, rich text view, code editor, image view, custom canvas |
-| ui-dnd | rot-ui | drag and drop as source or target |
+| ui-dnd | rot-ui | drag and drop as a source (widgets cannot start a drag; drop targets are built: `Ui::accept_drops`, `Event::Dropped`) |
 | ui-accessibility | rot-ui | text fields export value only (no AT-SPI Text caret/selection), list rows and table rows/cells only while visible (counts and real indices are exported; no select/expand/sort/scroll actions on tables), no announcements, full-tree updates; only the main window is exported (not popups, tooltips or dialogs) |
 | text-subpixel-config | rot-text / rot-ui | subpixel rendering exists but no per-output setting enables it (always grayscale) |
 | text-dictionary-breaks | rot-text | no dictionary line/word breaking for Thai, Lao, Khmer, Myanmar, CJK words (parley `complex-scripts` not compiled in) |
@@ -856,7 +888,7 @@ at least one marker (checked by `ci/rot-dev.py check-gaps`).
 | explorer-views | rot-explorer / rot-ui | Thumbnails of images and documents (icons come from the theme by file type; no thumbnail cache) |
 | explorer-archives | rot-explorer | Browsing, extracting and creating archives |
 | explorer-storage | rot-explorer / rot-storage | Disk usage view and partitions view |
-| explorer-panes | rot-explorer / rot-ui | Tabs and split or dual pane (rot-ui has `Tabs`; split pane is `ui-containers`) |
+| explorer-panes | rot-explorer | Tabs and split or dual pane (rot-ui has closable `Tabs` and `SplitPane`; Explorer does not use them yet) |
 | explorer-search | rot-explorer | Search by content and in the folder tree (the name filter narrows the folder shown) |
 | explorer-mounting | rot-explorer | Mount, unmount and eject of unmounted or removable devices (udisks2); only filesystems that are already mounted are listed |
 | monitor-gpu-fdinfo | rot-monitor | GPU busy % only where the kernel exposes `gpu_busy_percent` (amdgpu); i915, xe, nouveau and NVIDIA need DRM fdinfo of every client |

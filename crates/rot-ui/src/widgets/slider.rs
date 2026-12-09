@@ -40,8 +40,20 @@ pub fn frac_at(x: i32, track: i32, thumb: i32) -> f64 {
     (f64::from(x - thumb / 2) / f64::from(free)).clamp(0.0, 1.0)
 }
 
+/// Marks made valid for a slider over `[min, max]`: finite, inside the
+/// range, ascending, without repeats.
+fn clean_marks(mut m: Vec<f64>, min: f64, max: f64) -> Vec<f64> {
+    m.retain(|v| v.is_finite() && (min..=max).contains(v));
+    m.sort_by(f64::total_cmp);
+    m.dedup();
+    m
+}
+
 /// Horizontal slider with keyboard steps, page steps and a value label.
-/// Emits [`Event::Changed`].
+/// Emits [`Event::Changed`] on every change and [`Event::Submitted`] when a
+/// drag or a key or wheel adjustment ends (seek bars act on that, not on
+/// every step of a drag). Optional marks (chapters) show as ticks on the
+/// track.
 pub struct Slider {
     min: f64,
     max: f64,
@@ -51,6 +63,7 @@ pub struct Slider {
     decimals: usize,
     unit: String,
     show_value: bool,
+    marks: Vec<f64>,
     /// Distance from the thumb centre to the grab point while dragging.
     drag: Option<i32>,
     label: Option<(String, f32, TextLayout)>,
@@ -70,6 +83,7 @@ impl Slider {
             decimals: 0,
             unit: String::new(),
             show_value: true,
+            marks: Vec::new(),
             drag: None,
             label: None,
             label_w: 0.0,
@@ -99,6 +113,19 @@ impl Slider {
     pub fn show_value(mut self, show: bool) -> Slider {
         self.show_value = show;
         self
+    }
+    /// Ticks on the track at these values (chapters); values outside the
+    /// range are dropped.
+    pub fn marks(mut self, m: Vec<f64>) -> Slider {
+        self.marks = clean_marks(m, self.min, self.max);
+        self
+    }
+    /// Replace the marks; true if they changed.
+    pub fn set_marks(&mut self, m: Vec<f64>) -> bool {
+        let m = clean_marks(m, self.min, self.max);
+        let changed = m != self.marks;
+        self.marks = m;
+        changed
     }
     pub fn value(&self) -> f64 {
         self.value
@@ -147,13 +174,23 @@ impl Slider {
         self.change(cx, self.min + f * (self.max - self.min));
     }
 
-    fn change(&mut self, cx: &mut Cx<'_>, v: f64) {
+    /// Move to `v`; true if the value changed.
+    fn change(&mut self, cx: &mut Cx<'_>, v: f64) -> bool {
         let v = snap_to_step(v, self.min, self.max, self.step);
-        if v != self.value {
+        let changed = v != self.value;
+        if changed {
             self.value = v;
             cx.emit(Event::Changed(cx.id));
         }
         cx.repaint();
+        changed
+    }
+
+    /// A one-shot adjustment (key, wheel): changed and finished at once.
+    fn adjust(&mut self, cx: &mut Cx<'_>, v: f64) {
+        if self.change(cx, v) {
+            cx.emit(Event::Submitted(cx.id));
+        }
     }
 }
 
@@ -198,6 +235,23 @@ impl Widget for Slider {
         }
         cx.painter
             .bevel(groove, bw, false, look.bevel_light, look.bevel_dark);
+        // Marks: a tick through the groove at each value.
+        if !self.marks.is_empty() {
+            let (tick, reach) = (cx.line(m.border), px(m.xs, s));
+            let span = self.max - self.min;
+            for v in &self.marks {
+                let f = if span > 0.0 {
+                    (v - self.min) / span
+                } else {
+                    0.0
+                };
+                let x = track.x0 + thumb_pos(f, track.w(), tw) + (tw - tick) / 2;
+                cx.painter.fill(
+                    PxRect::new(x, groove.y0 - reach, x + tick, groove.y1 + reach),
+                    look.fg,
+                );
+            }
+        }
         // The thumb.
         let tx = track.x0 + thumb_pos(self.frac(), track.w(), tw);
         let ty = track.y0 + (track.h() - th) / 2;
@@ -274,7 +328,9 @@ impl Widget for Slider {
                 button: BUTTON_LEFT,
                 ..
             } => {
-                self.drag = None;
+                if self.drag.take().is_some() {
+                    cx.emit(Event::Submitted(cx.id));
+                }
                 cx.repaint();
                 true
             }
@@ -286,7 +342,7 @@ impl Widget for Slider {
                 } else {
                     return false;
                 };
-                self.change(cx, self.value - n * self.step);
+                self.adjust(cx, self.value - n * self.step);
                 true
             }
             Input::Key(k) if !k.mods.ctrl && !k.mods.alt => {
@@ -299,7 +355,7 @@ impl Widget for Slider {
                     Key::End => self.max,
                     _ => return false,
                 };
-                self.change(cx, v);
+                self.adjust(cx, v);
                 true
             }
             Input::FocusIn | Input::FocusOut => {
@@ -348,6 +404,15 @@ mod tests {
         // max stays reachable when the grid does not hit it.
         assert_eq!(snap_to_step(100.0, 0.0, 100.0, 30.0), 100.0);
         assert_eq!(snap_to_step(60.0, 0.0, 100.0, 30.0), 60.0);
+    }
+
+    #[test]
+    fn marks_are_kept_inside_the_range_sorted_and_unique() {
+        let s = Slider::new(0.0, 100.0, 0.0).marks(vec![50.0, f64::NAN, -1.0, 20.0, 50.0, 100.5]);
+        assert_eq!(s.marks, [20.0, 50.0]);
+        let mut s = s;
+        assert!(!s.set_marks(vec![50.0, 20.0]));
+        assert!(s.set_marks(vec![]));
     }
 
     #[test]

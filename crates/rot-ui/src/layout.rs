@@ -84,6 +84,11 @@ pub enum Arrange {
     Grid { columns: u16 },
     /// Like `Flex` (column), with a vertical scroll offset and clipping.
     Scroll,
+    /// Every child gets the inner bounds, placed at its measured size by
+    /// its own [`Layout::anchor`] (`Stretch` fills that axis). Later
+    /// children paint above earlier ones and are hit first: controls over
+    /// a video, badges over an image.
+    Overlay,
 }
 
 /// Per-node layout properties. Builder methods keep call sites short:
@@ -98,6 +103,9 @@ pub struct Layout {
     pub align: Align,
     /// Overrides the parent's `align` for this node.
     pub align_self: Option<Align>,
+    /// Where this node sits inside an [`Arrange::Overlay`] parent
+    /// (horizontal, vertical).
+    pub anchor: OverlayAnchor,
     pub justify: Justify,
     pub grow: f32,
     pub shrink: f32,
@@ -119,6 +127,7 @@ impl Default for Layout {
             pad_y: Space::None,
             align: Align::Stretch,
             align_self: None,
+            anchor: (Align::Stretch, Align::Stretch),
             justify: Justify::Start,
             grow: 0.0,
             shrink: 1.0,
@@ -148,6 +157,22 @@ impl Layout {
             arrange: Arrange::Grid {
                 columns: columns.max(1),
             },
+            ..Layout::default()
+        }
+    }
+    /// Children stacked on top of each other (see [`Arrange::Overlay`]).
+    pub fn overlay() -> Layout {
+        Layout {
+            arrange: Arrange::Overlay,
+            ..Layout::default()
+        }
+    }
+    /// A child of an overlay, placed at its measured size by this
+    /// child-side anchor (`Stretch` fills that axis). Rows mirror `Start`
+    /// and `End` horizontally for right-to-left.
+    pub fn anchor(x: Align, y: Align) -> Layout {
+        Layout {
+            anchor: (x, y),
             ..Layout::default()
         }
     }
@@ -336,6 +361,41 @@ pub fn flex(
     out
 }
 
+/// Where a child sits inside an overlay: horizontal, vertical.
+pub type OverlayAnchor = (Align, Align);
+
+/// Place overlay children: each is `(anchor, measured size)`; every one is
+/// positioned inside `inner` on its own. `rtl` mirrors `Start`/`End`
+/// horizontally.
+pub fn overlay(items: &[(OverlayAnchor, (f32, f32))], inner: Bounds, rtl: bool) -> Vec<Bounds> {
+    let axis = |a: Align, lo: f32, hi: f32, size: f32| -> (f32, f32) {
+        let len = (hi - lo).max(0.0);
+        let s = size.min(len);
+        match a {
+            Align::Stretch => (lo, hi),
+            Align::Start => (lo, lo + s),
+            Align::End => (hi - s, hi),
+            Align::Center => {
+                let a = lo + ((len - s) / 2.0).floor();
+                (a, a + s)
+            }
+        }
+    };
+    items
+        .iter()
+        .map(|((ax, ay), (w, h))| {
+            let ax = match (rtl, ax) {
+                (true, Align::Start) => Align::End,
+                (true, Align::End) => Align::Start,
+                (_, a) => *a,
+            };
+            let (x0, x1) = axis(ax, inner.x0, inner.x1, *w);
+            let (y0, y1) = axis(*ay, inner.y0, inner.y1, *h);
+            Bounds::new(x0, y0, x1, y1)
+        })
+        .collect()
+}
+
 /// Equal-width grid. `heights` are the measured cell heights in order.
 pub fn grid(columns: usize, heights: &[f32], inner: Bounds, gap: f32, rtl: bool) -> Vec<Bounds> {
     let cols = columns.max(1);
@@ -492,6 +552,30 @@ mod tests {
         assert_eq!(r[3].y0, 24.0);
         assert_eq!(r[3].x0, r[0].x0);
         assert!((r[1].x0 - r[0].x1 - 4.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn overlay_children_anchor_inside_the_inner_bounds() {
+        let inner = Bounds::new(10.0, 20.0, 110.0, 70.0);
+        let items = [
+            ((Align::Stretch, Align::Stretch), (5.0, 5.0)),
+            ((Align::Center, Align::End), (40.0, 10.0)),
+            ((Align::Start, Align::Start), (30.0, 12.0)),
+            ((Align::End, Align::Center), (500.0, 20.0)),
+        ];
+        let r = overlay(&items, inner, false);
+        assert_eq!(r[0], inner, "stretch fills both axes");
+        assert_eq!(r[1], Bounds::new(40.0, 60.0, 80.0, 70.0));
+        assert_eq!(r[2], Bounds::new(10.0, 20.0, 40.0, 32.0));
+        assert_eq!((r[3].x0, r[3].x1), (10.0, 110.0), "clamped to the width");
+        assert_eq!((r[3].y0, r[3].y1), (35.0, 55.0));
+        let m = overlay(&items, inner, true);
+        assert_eq!(
+            (m[2].x0, m[2].x1),
+            (80.0, 110.0),
+            "Start is the right in rtl"
+        );
+        assert_eq!(m[1], r[1], "centre does not move");
     }
 
     #[test]

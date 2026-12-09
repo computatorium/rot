@@ -10,7 +10,9 @@ use sctk::primary_selection::device::PrimarySelectionDeviceHandler;
 use sctk::primary_selection::selection::PrimarySelectionSourceHandler;
 use sctk::reexports::calloop::PostAction;
 use sctk::reexports::client::protocol::{
-    wl_data_device, wl_data_device_manager, wl_data_source, wl_surface,
+    wl_data_device,
+    wl_data_device_manager::{self, DndAction},
+    wl_data_source, wl_surface,
 };
 use sctk::reexports::client::{Connection, QueueHandle};
 use sctk::reexports::protocols::wp::primary_selection::zv1::client::{
@@ -176,28 +178,130 @@ impl State {
     }
 }
 
+/// A drag over one of our surfaces: what it offers and which widget (and
+/// type) would take it.
+pub(super) struct Drag {
+    pub(super) win: WinId,
+    offered: Vec<String>,
+    target: Option<(WidgetId, String)>,
+}
+
+impl State {
+    /// The pointer of a drag is at `(x, y)` of window `win`: find the widget
+    /// that would take the drop and tell the source whether it is accepted.
+    fn drag_at(&mut self, win: WinId, offered: Vec<String>, x: f64, y: f64) {
+        let Some(i) = self.idx(win) else {
+            self.drag = None;
+            return;
+        };
+        let target = self.wins[i].ui.drop_target(x as f32, y as f32, &offered);
+        if let Some(off) = self
+            .data_device
+            .as_ref()
+            .and_then(|d| d.data().drag_offer())
+        {
+            let mime = target.as_ref().map(|t| t.1.clone());
+            off.accept_mime_type(off.serial, mime.clone());
+            if mime.is_some() {
+                off.set_actions(DndAction::Copy, DndAction::Copy);
+            }
+        }
+        self.drag = Some(Drag {
+            win,
+            offered,
+            target,
+        });
+    }
+
+    /// The drop: read the data the target asked for without blocking, then
+    /// hand it to the widget ([`crate::Event::Dropped`]).
+    fn drop_now(&mut self) {
+        let Some(drag) = self.drag.take() else { return };
+        let Some(off) = self
+            .data_device
+            .as_ref()
+            .and_then(|d| d.data().drag_offer())
+        else {
+            return;
+        };
+        let Some((target, mime)) = drag.target else {
+            off.destroy();
+            return;
+        };
+        let pipe = match off.receive(mime.clone()) {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("rot-ui: reading the dropped data: {e}");
+                off.destroy();
+                return;
+            }
+        };
+        let (win, mut buf, mut over) = (drag.win, Vec::new(), false);
+        let res = self
+            .handle
+            .insert_source(pipe, move |_, file, st: &mut State| {
+                let mut chunk = [0u8; 16384];
+                let f: &std::fs::File = file;
+                match (&*f).read(&mut chunk) {
+                    Ok(0) | Err(_) => {
+                        off.finish();
+                        off.destroy();
+                        if over {
+                            eprintln!("rot-ui: the dropped data is larger than 64 MiB; refused");
+                        } else if let Some(i) = st.idx(win) {
+                            let data = ClipData::new().with_bytes(&mime, std::mem::take(&mut buf));
+                            st.wins[i].ui.dropped(target, data);
+                        }
+                        PostAction::Remove
+                    }
+                    Ok(n) => {
+                        paste_accumulate(&mut buf, &mut over, &chunk[..n]);
+                        PostAction::Continue
+                    }
+                }
+            });
+        if let Err(e) = res {
+            eprintln!("rot-ui: reading the dropped data: {e}");
+        }
+    }
+}
+
 impl DataDeviceHandler for State {
     fn enter(
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
-        _: &wl_data_device::WlDataDevice,
-        _: f64,
-        _: f64,
-        _: &wl_surface::WlSurface,
+        dev: &wl_data_device::WlDataDevice,
+        x: f64,
+        y: f64,
+        surface: &wl_surface::WlSurface,
     ) {
-        // ROT-GAP(ui-dnd): drag and drop (as source and target) is not
-        // handled; offers are ignored and no drag is ever started.
+        let Some(win) = self.win_at(surface).map(|i| self.wins[i].id) else {
+            return;
+        };
+        let offered = self
+            .data_device
+            .as_ref()
+            .filter(|d| d.inner() == dev)
+            .and_then(|d| d.data().drag_offer())
+            .map(|o| o.with_mime_types(<[String]>::to_vec))
+            .unwrap_or_default();
+        self.drag_at(win, offered, x, y);
     }
-    fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_data_device::WlDataDevice) {}
+    fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_data_device::WlDataDevice) {
+        self.drag = None;
+    }
     fn motion(
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
         _: &wl_data_device::WlDataDevice,
-        _: f64,
-        _: f64,
+        x: f64,
+        y: f64,
     ) {
+        if let Some(d) = self.drag.take() {
+            self.drag_at(d.win, d.offered, x, y);
+        }
     }
     fn selection(
         &mut self,
@@ -212,6 +316,7 @@ impl DataDeviceHandler for State {
         _: &QueueHandle<Self>,
         _: &wl_data_device::WlDataDevice,
     ) {
+        self.drop_now();
     }
 }
 
@@ -273,6 +378,7 @@ impl DataSourceHandler for State {
             self.copy_source = None;
         }
     }
+    // ROT-GAP(ui-dnd): no drag source: widgets cannot start a drag.
     fn dnd_dropped(
         &mut self,
         _: &Connection,

@@ -28,8 +28,8 @@ use std::time::Duration;
 use rot_core::fmt;
 use rot_desktop::Entry as AppEntry;
 use rot_ui::{
-    Align, App, Breadcrumbs, Cell, Column, Container, DialogId, DialogResult, Event, IconGrid,
-    Id, Key, KeyPress, Layout, List, ListRow, MESSAGE_CONFIRM, Menu, MenuBar, MenuItem, MenuSpec,
+    Align, App, Breadcrumbs, Cell, Column, Container, DialogId, DialogResult, Event, IconGrid, Id,
+    Key, KeyPress, Layout, List, ListRow, MESSAGE_CONFIRM, Menu, MenuBar, MenuItem, MenuSpec,
     Message, MessageDialog, ProgressState, SearchField, Separator, SortDir, Space, StatusBar,
     Table, TableModel, TextInput, Tone, ToolItem, Toolbar, Ui, Waker,
 };
@@ -42,8 +42,8 @@ use crate::model::{Item, Rows, SortSpec, key_of, valid_name};
 use crate::ops::{Answer, Conflict, Engine, Outcome, Progress, Resolution, Restore, Totals};
 use crate::places::{self, Bookmark, Mount};
 use crate::props;
-use crate::trash::{self, TrashDir};
-use crate::watch::{self, Watcher};
+use rot_desktop::trash::{self, TrashDir};
+use rot_sys::watch::{self, Watcher};
 
 // ── locations ───────────────────────────────────────────────────────────
 
@@ -590,7 +590,9 @@ impl Explorer {
                 ToolItem::new("forward", "Forward")
                     .icon("go-next")
                     .tooltip("Forward"),
-                ToolItem::new("up", "Up").icon("go-up").tooltip("Parent folder"),
+                ToolItem::new("up", "Up")
+                    .icon("go-up")
+                    .tooltip("Parent folder"),
                 ToolItem::new("home", "Home")
                     .icon("go-home")
                     .tooltip("Home folder"),
@@ -786,7 +788,9 @@ impl Explorer {
             Err(e) => {
                 self.problem(
                     ui,
-                    format!("Cannot start the {name} worker: {e}. Close other programs and try again."),
+                    format!(
+                        "Cannot start the {name} worker: {e}. Close other programs and try again."
+                    ),
                 );
                 false
             }
@@ -851,7 +855,12 @@ impl Explorer {
             });
             places.push(Place { loc });
         };
-        add("Home".into(), None, "user-home", Loc::Dir(self.env.home.clone()));
+        add(
+            "Home".into(),
+            None,
+            "user-home",
+            Loc::Dir(self.env.home.clone()),
+        );
         for (label, p) in places::user_dirs(&self.env.home, &self.env.config_home) {
             add(label.into(), None, place_icon(label), Loc::Dir(p));
         }
@@ -1023,13 +1032,12 @@ impl Explorer {
         match self.loc.clone() {
             Loc::Dir(dir) => {
                 let (w, d, dbw) = (waker.clone(), dir.clone(), db.clone());
-                self.watcher = watch::watch(dir.clone(), move |b| {
+                self.watcher = watch::watch(vec![dir.clone()], 0, move |b| {
                     if b.relist {
                         return w.send(Msg::Relist { rev });
                     }
                     let (mut removed, mut upserts) = (Vec::new(), Vec::new());
-                    for n in b.names {
-                        let p = d.join(&n);
+                    for p in b.paths {
                         match Item::stat(&p, &dbw) {
                             Ok(it) => upserts.push(it),
                             Err(_) => removed.push(p),
@@ -1044,9 +1052,10 @@ impl Explorer {
                 })
                 .ok();
                 self.spawn(ui, "list", move |w| {
-                    let r = crate::model::list_dir(&dir, &db, &|| stop.load(Ordering::Relaxed), |c| {
-                        w.send(Msg::Chunk { rev, items: c });
-                    });
+                    let r =
+                        crate::model::list_dir(&dir, &db, &|| stop.load(Ordering::Relaxed), |c| {
+                            w.send(Msg::Chunk { rev, items: c });
+                        });
                     Msg::Listed {
                         rev,
                         error: r.err().map(|e| (e.kind(), e.to_string())),
@@ -1059,14 +1068,15 @@ impl Explorer {
                 let (uid, hm) = (self.env.uid, self.env.home.clone());
                 let _ = trash::ensure(&home);
                 let w = waker;
-                self.watcher = watch::watch(home.info(), move |_| w.send(Msg::Relist { rev })).ok();
+                self.watcher =
+                    watch::watch(vec![home.info()], 0, move |_| w.send(Msg::Relist { rev })).ok();
                 self.spawn(ui, "list", move |w| {
                     let mounts: Vec<PathBuf> = places::read_mounts(&hm)
                         .into_iter()
                         .map(|m| m.mountpoint)
                         .collect();
                     let dirs = trash::roots(&home, &mounts, uid);
-                    let items = trash::list(&dirs, &db);
+                    let items = crate::model::list_trash(&dirs, &db);
                     for c in items.chunks(crate::model::CHUNK) {
                         w.send(Msg::Chunk {
                             rev,
@@ -1239,9 +1249,7 @@ impl Explorer {
     /// commands about "the selection" mean the files.
     fn files_focused(&self, ui: &Ui) -> bool {
         let f = ui.focused();
-        f != Some(self.sidebar.id())
-            && f != Some(self.search.id())
-            && f != Some(self.loc_edit.id())
+        f != Some(self.sidebar.id()) && f != Some(self.search.id()) && f != Some(self.loc_edit.id())
     }
 
     fn command(&mut self, ui: &mut Ui, cmd: &str) {
@@ -2006,13 +2014,12 @@ impl Explorer {
     }
 
     fn progress_fraction(p: &Progress) -> Option<f32> {
-        let (done, total) = if p.total_bytes > 0
-            && matches!(p.verb, "Copying" | "Moving" | "Moving to Trash")
-        {
-            (p.done_bytes, p.total_bytes)
-        } else {
-            (p.done_items, p.total_items)
-        };
+        let (done, total) =
+            if p.total_bytes > 0 && matches!(p.verb, "Copying" | "Moving" | "Moving to Trash") {
+                (p.done_bytes, p.total_bytes)
+            } else {
+                (p.done_items, p.total_items)
+            };
         (total > 0).then(|| (done.min(total) as f64 / total as f64) as f32)
     }
 
@@ -2073,7 +2080,10 @@ impl Explorer {
             if out.errors.len() > SHORT_LIST {
                 lines.push(format!("and {} more", out.errors.len() - SHORT_LIST));
             }
-            ui.open_dialog_tagged(dialogs::notice(&format!("{verb} failed"), &lines), Tag::Info);
+            ui.open_dialog_tagged(
+                dialogs::notice(&format!("{verb} failed"), &lines),
+                Tag::Info,
+            );
         }
         if let Some(next) = self.queue.pop_front() {
             self.spawn_task(ui, next);
@@ -2704,7 +2714,10 @@ mod tests {
         assert_eq!(e.hpos, 1);
         assert!(matches!(&e.loc, Loc::Dir(p) if p.ends_with("sub")));
         // A breadcrumb leads to its folder.
-        let home_idx = e.crumb_paths.iter().position(|p| *p == t.path().join("home"));
+        let home_idx = e
+            .crumb_paths
+            .iter()
+            .position(|p| *p == t.path().join("home"));
         e.event(
             &mut ui,
             Event::SelectionChanged(e.crumbs.id(), home_idx.unwrap()),
@@ -2743,14 +2756,20 @@ mod tests {
         assert_eq!(ui.get(e.table).unwrap().editing(), Some((key, 0)));
         assert!(opened(&mut ui).is_empty(), "no dialog in the table view");
         // A name that is not a name is refused with a message.
-        e.event(&mut ui, Event::CellEdited(e.table.id(), key, 0, "x/y".into()));
+        e.event(
+            &mut ui,
+            Event::CellEdited(e.table.id(), key, 0, "x/y".into()),
+        );
         assert!(matches!(message(&ui, &e), Some((_, Tone::Urgent))));
         assert!(e.running.is_none() && e.queue.is_empty());
         // The icon view asks in a dialog.
         e.command(&mut ui, "view.icons");
         e.command(&mut ui, "rename");
         let ids = opened(&mut ui);
-        assert!(matches!(ui.dialog_tag::<Tag>(ids[0]), Some(Tag::Rename { .. })));
+        assert!(matches!(
+            ui.dialog_tag::<Tag>(ids[0]),
+            Some(Tag::Rename { .. })
+        ));
     }
 
     #[test]
@@ -2791,7 +2810,10 @@ mod tests {
         ui.get_mut(e.table).unwrap().select_row(0);
         ui.set_focus(Some(e.sidebar.id()));
         e.command(&mut ui, "delete");
-        assert!(opened(&mut ui).is_empty(), "no confirmation for the sidebar");
+        assert!(
+            opened(&mut ui).is_empty(),
+            "no confirmation for the sidebar"
+        );
         ui.set_focus(Some(e.search.id()));
         e.command(&mut ui, "delete");
         assert!(opened(&mut ui).is_empty(), "nor for the filter field");

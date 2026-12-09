@@ -162,6 +162,55 @@ pub fn open_path(path: &Path) -> Result<()> {
     }
 }
 
+/// The commands that open `uri` with its scheme's handler: the default
+/// application for `x-scheme-handler/<scheme>` (`mimeapps.list`), else
+/// `xdg-open`. `None` when `uri` has no scheme.
+pub fn uri_commands(
+    db: &MimeDb,
+    assoc: &Associations,
+    apps: &[Entry],
+    uri: &str,
+    terminal: &[String],
+) -> Option<Vec<Vec<String>>> {
+    let scheme = rot_core::uri::scheme(uri)?;
+    let handler = default_app(db, assoc, apps, &format!("x-scheme-handler/{scheme}"));
+    Some(match handler {
+        Some(e) => e
+            .command_uris(&[uri.to_string()])
+            .into_iter()
+            .map(|argv| {
+                if e.terminal {
+                    in_terminal(terminal, &argv)
+                } else {
+                    argv
+                }
+            })
+            .collect(),
+        None => vec![vec!["xdg-open".to_string(), uri.to_string()]],
+    })
+}
+
+/// Open a link: `file:` URIs like [`open_path`], every other scheme with
+/// the default handler for `x-scheme-handler/<scheme>` or `xdg-open`.
+pub fn open_uri(uri: &str) -> Result<()> {
+    if let Some(path) = rot_core::uri::file_uri_path(uri) {
+        return open_path(&path);
+    }
+    let db = MimeDb::load_system();
+    let commands = uri_commands(
+        &db,
+        &Associations::load(),
+        &crate::entry::load_apps(),
+        uri,
+        &terminal(),
+    )
+    .with_context(|| format!("cannot open {uri}: it is not a URI with a scheme such as https:"))?;
+    for argv in commands {
+        launch(&argv, None).with_context(|| format!("cannot open {uri}"))?;
+    }
+    Ok(())
+}
+
 /// Start the configured terminal in `dir`.
 pub fn terminal_in(dir: &Path) -> Result<()> {
     launch(&terminal(), Some(dir))
@@ -200,6 +249,34 @@ mod tests {
             entry_commands(&t, &[], &foot),
             [["foot", "-e", "htop", "-d", "5"]]
         );
+    }
+
+    #[test]
+    fn links_use_the_scheme_handler_or_xdg_open() {
+        let db = MimeDb::from_globs("");
+        let browser = Entry {
+            id: "browser.desktop".into(),
+            name: "Browser".into(),
+            exec: vec!["browser".into(), "%u".into()],
+            ..Entry::default()
+        };
+        let assoc = Associations::from_texts(&[
+            "[Default Applications]\nx-scheme-handler/https=browser.desktop\n",
+        ]);
+        let apps = [browser];
+        let term = ["foot".to_string()];
+        assert_eq!(
+            uri_commands(&db, &assoc, &apps, "https://rot.example/a b", &term),
+            Some(vec![vec![
+                "browser".into(),
+                "https://rot.example/a b".into()
+            ]])
+        );
+        assert_eq!(
+            uri_commands(&db, &assoc, &apps, "mailto:a@b.c", &term),
+            Some(vec![vec!["xdg-open".into(), "mailto:a@b.c".into()]])
+        );
+        assert_eq!(uri_commands(&db, &assoc, &apps, "no scheme", &term), None);
     }
 
     #[test]

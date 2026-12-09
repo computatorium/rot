@@ -6,6 +6,9 @@ use sctk::reexports::protocols::wp::fractional_scale::v1::client::{
     wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
     wp_fractional_scale_v1::{self, WpFractionalScaleV1},
 };
+use sctk::reexports::protocols::wp::idle_inhibit::zv1::client::{
+    zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1, zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1,
+};
 use sctk::reexports::protocols::wp::viewporter::client::{
     wp_viewport::WpViewport, wp_viewporter::WpViewporter,
 };
@@ -80,6 +83,30 @@ impl Dispatch2<WpViewport, State> for Proto {
         _: &mut State,
         _: &WpViewport,
         _: <WpViewport as Proxy>::Event,
+        _: &Connection,
+        _: &QueueHandle<State>,
+    ) {
+    }
+}
+
+impl Dispatch2<ZwpIdleInhibitManagerV1, State> for Proto {
+    fn event(
+        &self,
+        _: &mut State,
+        _: &ZwpIdleInhibitManagerV1,
+        _: <ZwpIdleInhibitManagerV1 as Proxy>::Event,
+        _: &Connection,
+        _: &QueueHandle<State>,
+    ) {
+    }
+}
+
+impl Dispatch2<ZwpIdleInhibitorV1, State> for Proto {
+    fn event(
+        &self,
+        _: &mut State,
+        _: &ZwpIdleInhibitorV1,
+        _: <ZwpIdleInhibitorV1 as Proxy>::Event,
         _: &Connection,
         _: &QueueHandle<State>,
     ) {

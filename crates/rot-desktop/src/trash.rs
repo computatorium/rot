@@ -5,7 +5,9 @@
 //! for a trash at a top directory, relative to it.
 //!
 //! This module only knows the layout and the file format; moving files is
-//! `ops`. The `directorysizes` cache of the specification is not written.
+//! the caller's (Explorer's `ops`). Shared by every application that trashes
+//! files (Explorer, Image, Calculate, Fonts). The `directorysizes` cache of
+//! the specification is not written.
 
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Write};
@@ -13,10 +15,7 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
-use crate::mime::MimeDb;
-use crate::model::{Item, Trashed};
-use crate::places::percent_decode_path;
-use rot_desktop::percent_encode_bytes;
+use rot_core::uri::{percent_decode_path, percent_encode_bytes};
 
 /// A trash directory and the top directory its paths are relative to
 /// (`None` for the home trash: absolute paths).
@@ -219,9 +218,24 @@ pub fn reserve(t: &TrashDir, original: &Path, now_iso: &str) -> io::Result<Reser
     Err(io::Error::other("no free name in the trash"))
 }
 
-/// The entries of the given trashes as Items (original names, the stored
-/// file's size and type, deletion date).
-pub fn list(dirs: &[TrashDir], db: &MimeDb) -> Vec<Item> {
+/// One trashed file as the trash directories record it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    /// The name it had before it was trashed.
+    pub name: String,
+    /// Where the data is now (`files/<stored name>`).
+    pub file: PathBuf,
+    /// Where it was before it was trashed.
+    pub original: PathBuf,
+    /// `DeletionDate` as written in the `.trashinfo`.
+    pub deleted: String,
+    /// The `.trashinfo` file.
+    pub info: PathBuf,
+}
+
+/// The entries of the given trashes (unordered); records without a usable
+/// `.trashinfo` or without their data file are skipped.
+pub fn entries(dirs: &[TrashDir]) -> Vec<Entry> {
     let mut out = Vec::new();
     for t in dirs {
         let Ok(rd) = std::fs::read_dir(t.info()) else {
@@ -243,28 +257,95 @@ pub fn list(dirs: &[TrashDir], db: &MimeDb) -> Vec<Item> {
                 continue;
             };
             let file = t.files().join(stored);
+            if std::fs::symlink_metadata(&file).is_err() {
+                continue;
+            }
             let name = original.file_name().map_or_else(
                 || stored.to_string_lossy().into_owned(),
                 |n| n.to_string_lossy().into_owned(),
             );
-            let Ok(mut it) = Item::stat_named(&file, name, db) else {
-                continue;
-            };
-            it.trashed = Some(Trashed {
+            out.push(Entry {
+                name,
+                file,
                 original,
                 deleted,
                 info: ip,
             });
-            out.push(it);
         }
     }
     out
 }
 
+/// Move `path` into the trash that fits it (the home trash on its
+/// filesystem, else the trash at its top directory) and record where it
+/// came from. `now_iso` is `YYYY-MM-DDThh:mm:ss`, local time. A rename
+/// that crosses filesystems is an error: the caller decides about copying.
+pub fn trash_path(path: &Path, home: &TrashDir, uid: u32, now_iso: &str) -> io::Result<Entry> {
+    let abs = std::fs::canonicalize(path.parent().unwrap_or(Path::new("/")))?.join(
+        path.file_name()
+            .ok_or_else(|| io::Error::other("no file name"))?,
+    );
+    let dir = trash_for(&abs, home, uid)?;
+    let r = reserve(&dir, &abs, now_iso)?;
+    if let Err(e) = std::fs::rename(&abs, &r.file) {
+        let _ = std::fs::remove_file(&r.info);
+        return Err(e);
+    }
+    let (original, deleted) = std::fs::read_to_string(&r.info)
+        .ok()
+        .and_then(|t| original_of(&dir, &t))
+        .unwrap_or((abs, now_iso.to_string()));
+    Ok(Entry {
+        name: original
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
+        file: r.file,
+        original,
+        deleted,
+        info: r.info,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::testutil::Tmp;
+
+    /// A fresh directory under the system temp dir, removed on drop.
+    struct Tmp(PathBuf);
+
+    impl Tmp {
+        fn new() -> Tmp {
+            use std::sync::atomic::{AtomicU32, Ordering};
+            static N: AtomicU32 = AtomicU32::new(0);
+            let p = std::env::temp_dir().join(format!(
+                "rot-desktop-trash-{}-{}",
+                std::process::id(),
+                N.fetch_add(1, Ordering::Relaxed)
+            ));
+            std::fs::create_dir_all(&p).unwrap();
+            Tmp(p)
+        }
+        fn path(&self) -> &Path {
+            &self.0
+        }
+        fn dir(&self, rel: &str) -> PathBuf {
+            let p = self.0.join(rel);
+            std::fs::create_dir_all(&p).unwrap();
+            p
+        }
+        fn file(&self, rel: &str, content: &str) -> PathBuf {
+            let p = self.0.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, content).unwrap();
+            p
+        }
+    }
+
+    impl Drop for Tmp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
 
     #[test]
     fn trashinfo_format_encodes_the_path() {
@@ -317,21 +398,33 @@ mod tests {
         assert!(r2.info.ends_with("info/a.2.txt.trashinfo"));
         let mode = std::fs::metadata(&tr.root).unwrap().mode() & 0o777;
         assert_eq!(mode, 0o700);
-        let db = MimeDb::from_globs("50:text/plain:*.txt\n");
-        let mut items = list(std::slice::from_ref(&tr), &db);
-        items.sort_by(|a, b| {
-            a.trashed
-                .as_ref()
-                .unwrap()
-                .deleted
-                .cmp(&b.trashed.as_ref().unwrap().deleted)
-        });
+        let mut items = entries(std::slice::from_ref(&tr));
+        items.sort_by(|a, b| a.deleted.cmp(&b.deleted));
         assert_eq!(items.len(), 2);
         assert_eq!(items[1].name, "a.txt", "shown under the original name");
-        assert_eq!(items[1].path, tr.files().join("a.2.txt"));
-        assert_eq!(
-            items[1].trashed.as_ref().unwrap().original,
-            t.path().join("src/a.txt")
+        assert_eq!(items[1].file, tr.files().join("a.2.txt"));
+        assert_eq!(items[1].original, t.path().join("src/a.txt"));
+    }
+
+    #[test]
+    fn trash_path_moves_the_file_and_records_the_origin() {
+        let t = Tmp::new();
+        let home = home_trash(&t.dir("data"));
+        let f = t.file("docs/report.pdf", "x");
+        let e = trash_path(&f, &home, 1000, "2026-12-09T10:00:00").unwrap();
+        assert!(!f.exists());
+        assert!(e.file.exists());
+        assert_eq!(e.name, "report.pdf");
+        assert_eq!(e.deleted, "2026-12-09T10:00:00");
+        assert_eq!(entries(&[home]).len(), 1);
+        assert!(
+            trash_path(
+                &t.path().join("none"),
+                &home_trash(&t.path().join("data")),
+                1000,
+                "x"
+            )
+            .is_err()
         );
     }
 

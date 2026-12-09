@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::time::{Duration, Instant};
 
 use rot_core::fmt;
-use crate::trash::{self, TrashDir};
+use rot_desktop::trash::{self, TrashDir};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Progress {
@@ -915,7 +915,7 @@ pub fn totals(p: &Path, cancel: &dyn Fn() -> bool) -> Totals {
 mod tests {
     use super::*;
     use crate::model::testutil::Tmp;
-    use crate::trash::home_trash;
+    use rot_desktop::trash::home_trash;
     use std::cell::{Cell, RefCell};
 
     struct Run {
@@ -1264,7 +1264,7 @@ mod tests {
         )));
         // Restore both: the second finds the first's place taken.
         let db = crate::mime::MimeDb::from_globs("");
-        let items = trash::list(std::slice::from_ref(&home), &db);
+        let items = crate::model::list_trash(std::slice::from_ref(&home), &db);
         assert_eq!(items.len(), 2);
         let restores: Vec<Restore> = items
             .iter()
@@ -1281,7 +1281,7 @@ mod tests {
         got.sort();
         assert_eq!(got, ["first", "second"]);
         assert!(
-            trash::list(std::slice::from_ref(&home), &db).is_empty(),
+            crate::model::list_trash(std::slice::from_ref(&home), &db).is_empty(),
             "infos are gone"
         );
     }
@@ -1452,7 +1452,7 @@ mod tests {
         let uid = unsafe { libc::getuid() };
         let out = run.go(|e| e.trash(std::slice::from_ref(&src), &home, uid));
         assert!(out.ok(), "{:?}", out.errors);
-        let items = trash::list(
+        let items = crate::model::list_trash(
             std::slice::from_ref(&home),
             &crate::mime::MimeDb::from_globs("50:text/plain:*.txt\n"),
         );

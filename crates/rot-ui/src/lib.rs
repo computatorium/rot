@@ -74,6 +74,7 @@ pub use popup::{
     Adjust, IRect, KeyAction, Placement, PopupContent, PopupResult, PopupSpec, Positioner, Side,
     WidgetPopup,
 };
+pub use rot_core::uri::uri_list_paths;
 pub use rot_text::{PixelOrder, TextSystem};
 pub use rot_theme::{Rgba, Tokens};
 pub use scrollbar::{Part as ScrollPart, Thumb as ScrollThumb};
@@ -101,16 +102,18 @@ pub use widgets::{
     ItemKind, Label, LevelMeter, LineChart, List, ListRow, Menu, MenuBar, MenuItem, MenuNav,
     MenuPanel, NavKey, NavOut, PROGRESS_CYCLE, Progress, ProgressState, RadioGroup,
     SEARCH_THRESHOLD, ScrollBar, SearchField, Selection, Separator, SidebarStack, Slider, SortDir,
-    Sparkline, SpinBox, SpinModel, StatusBar, Switch, Table, TableModel, Tabs, TextInput, ToolItem,
-    Toolbar, TooltipPanel, Tree, TreeCells, TreeData, TreeNode, elided_layout, fill_px,
-    filter_items, frac_at, max_row_offset, next_sort, offset_for_row, resize_width, snap_to_step,
-    split_mnemonic, thumb_pos, visible_rows,
+    Sparkline, SpinBox, SpinModel, SplitPane, StatusBar, Switch, Table, TableModel, Tabs,
+    TextInput, ToolItem, Toolbar, TooltipPanel, Tree, TreeCells, TreeData, TreeNode, elided_layout,
+    fill_px, filter_items, frac_at, max_row_offset, next_sort, offset_for_row, resize_width,
+    snap_to_step, split_mnemonic, thumb_pos, visible_rows,
 };
 
 #[cfg(test)]
 mod container_tests;
 #[cfg(test)]
 mod core_tests;
+#[cfg(test)]
+mod gap_tests;
 #[cfg(test)]
 mod table_ui_tests;
 #[cfg(test)]

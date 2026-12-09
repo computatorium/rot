@@ -6,6 +6,8 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use rot_core::uri::file_uri;
+
 /// A launchable application.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Entry {
@@ -187,6 +189,22 @@ impl Entry {
     /// argument `%F`/`%U` stand for the files joined by spaces. Terminal
     /// wrapping is up to the caller.
     pub fn command(&self, files: &[PathBuf]) -> Vec<Vec<String>> {
+        let targets: Vec<(String, String)> = files
+            .iter()
+            .map(|f| (f.to_string_lossy().into_owned(), file_uri(f)))
+            .collect();
+        self.commands(&targets)
+    }
+
+    /// As [`Entry::command`] for targets that are URIs (`https:`, `mailto:`):
+    /// `%u`/`%U` give the URI, `%f`/`%F` the same text.
+    pub fn command_uris(&self, uris: &[String]) -> Vec<Vec<String>> {
+        let targets: Vec<(String, String)> = uris.iter().map(|u| (u.clone(), u.clone())).collect();
+        self.commands(&targets)
+    }
+
+    /// `targets` are `(argument for %f, URI for %u)` pairs.
+    fn commands(&self, targets: &[(String, String)]) -> Vec<Vec<String>> {
         let has = |codes: &[char]| {
             self.exec.iter().any(|a| {
                 let mut it = a.chars();
@@ -198,11 +216,12 @@ impl Entry {
                 false
             })
         };
-        let groups: Vec<&[PathBuf]> = if has(&['F', 'U']) || files.is_empty() || !has(&['f', 'u']) {
-            vec![files]
-        } else {
-            files.chunks(1).collect()
-        };
+        let groups: Vec<&[(String, String)]> =
+            if has(&['F', 'U']) || targets.is_empty() || !has(&['f', 'u']) {
+                vec![targets]
+            } else {
+                targets.chunks(1).collect()
+            };
         groups.into_iter().map(|g| self.expand(g)).collect()
     }
 
@@ -212,9 +231,9 @@ impl Entry {
         p.rsplit('/').next().unwrap_or(p)
     }
 
-    fn expand(&self, files: &[PathBuf]) -> Vec<String> {
-        let path = |f: &PathBuf| f.to_string_lossy().into_owned();
-        let uris = || files.iter().map(|f| file_uri(f));
+    fn expand(&self, files: &[(String, String)]) -> Vec<String> {
+        let path = |f: &(String, String)| f.0.clone();
+        let uris = || files.iter().map(|f| f.1.clone());
         let mut out = Vec::new();
         for a in &self.exec {
             match a.as_str() {
@@ -261,62 +280,6 @@ impl Entry {
         }
         out
     }
-}
-
-/// `file://` URI of an absolute path (RFC 3986: unreserved characters and
-/// `/` stay, the rest is percent-encoded byte by byte).
-pub fn file_uri(p: &Path) -> String {
-    format!(
-        "file://{}",
-        percent_encode_bytes(std::os::unix::ffi::OsStrExt::as_bytes(p.as_os_str()))
-    )
-}
-
-/// Encode a path for a `file://` URI.
-pub fn percent_encode(p: &str) -> String {
-    percent_encode_bytes(p.as_bytes())
-}
-
-/// Byte-wise [`percent_encode`]: a path that is not UTF-8 survives.
-pub fn percent_encode_bytes(p: &[u8]) -> String {
-    let mut out = String::with_capacity(p.len());
-    for &b in p {
-        if b.is_ascii_alphanumeric() || b"-._~/".contains(&b) {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
-}
-
-/// Decode `%XX` escapes to the bytes they stand for (malformed escapes stay
-/// as they are).
-pub fn percent_decode_bytes(s: &str) -> Vec<u8> {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        let hex = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
-        if b[i] == b'%'
-            && i + 2 < b.len()
-            && let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2]))
-        {
-            out.push(h * 16 + l);
-            i += 3;
-        } else {
-            out.push(b[i]);
-            i += 1;
-        }
-    }
-    out
-}
-
-/// The path a `file://` URI's escaped part names (bytes, not necessarily UTF-8).
-pub fn percent_decode_path(s: &str) -> PathBuf {
-    PathBuf::from(
-        <std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(percent_decode_bytes(s)),
-    )
 }
 
 /// Parse one desktop file. Returns `None` for anything not to be shown:
@@ -593,17 +556,6 @@ pub fn load_all(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn non_utf8_paths_round_trip_through_file_uris() {
-        use std::os::unix::ffi::OsStringExt;
-        let p = PathBuf::from(std::ffi::OsString::from_vec(
-            b"/tmp/caf\xe9 \xff.txt".to_vec(),
-        ));
-        let uri = file_uri(&p);
-        assert_eq!(uri, "file:///tmp/caf%E9%20%FF.txt");
-        assert_eq!(percent_decode_path(uri.strip_prefix("file://").unwrap()), p);
-    }
 
     fn p(text: &str) -> Option<Entry> {
         parse(

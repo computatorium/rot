@@ -11,7 +11,9 @@ use rot_theme::Tokens;
 
 use crate::dialog::{DialogId, DialogSpec};
 use crate::geom::{Bounds, Damage, PxRect, px, snap};
-use crate::layout::{Arrange, Direction, FlexItem, Layout, flex, flex_content, grid};
+use crate::layout::{
+    Align, Arrange, Direction, FlexItem, Layout, flex, flex_content, grid, overlay as overlay_rects,
+};
 use crate::paint::Painter;
 use crate::popup::PopupResult;
 use crate::scrollbar::{self, Part, Thumb};
@@ -48,6 +50,9 @@ struct Node {
     name: Option<String>,
     /// Takes no space and is not painted, hit, focused or exported.
     hidden: bool,
+    /// MIME types dropped data may have, most wanted first
+    /// ([`Ui::accept_drops`]).
+    drops: Vec<String>,
 }
 
 struct Slot {
@@ -98,6 +103,8 @@ pub struct Ui {
     last_click_time: Option<u32>,
     window_focused: bool,
     visible: bool,
+    /// Last reported (fullscreen, maximized).
+    window_state: (bool, bool),
     mods: crate::widget::Mods,
     events: VecDeque<Event>,
     requests: Vec<Request>,
@@ -148,6 +155,7 @@ impl Ui {
             last_click_time: None,
             window_focused: true,
             visible: true,
+            window_state: (false, false),
             mods: crate::widget::Mods::default(),
             events: VecDeque::new(),
             requests: Vec::new(),
@@ -164,7 +172,8 @@ impl Ui {
             quit: false,
             a11y_dirty: true,
         };
-        ui.root = ui.insert(
+        ui.root = ui.insert_node(
+            None,
             None,
             Box::new(Container::with_background()),
             Layout::column(),
@@ -174,7 +183,13 @@ impl Ui {
 
     // ── tree ────────────────────────────────────────────────────────────
 
-    fn insert(&mut self, parent: Option<WidgetId>, w: Box<dyn Widget>, layout: Layout) -> WidgetId {
+    fn insert_node(
+        &mut self,
+        parent: Option<WidgetId>,
+        index: Option<usize>,
+        w: Box<dyn Widget>,
+        layout: Layout,
+    ) -> WidgetId {
         let global = w.wants_global_keys();
         let node = Node {
             parent,
@@ -193,6 +208,7 @@ impl Ui {
             disabled: false,
             name: None,
             hidden: false,
+            drops: Vec::new(),
         };
         let id = if let Some(i) = self.free.pop() {
             let s = &mut self.slots[i as usize];
@@ -215,7 +231,8 @@ impl Ui {
         if let Some(p) = parent
             && let Some(pn) = self.node_mut(p)
         {
-            pn.children.push(id);
+            let at = index.map_or(pn.children.len(), |i| i.min(pn.children.len()));
+            pn.children.insert(at, id);
         }
         if global {
             self.global_keys.push(id);
@@ -247,7 +264,19 @@ impl Ui {
 
     /// Add `w` as the last child of `parent`.
     pub fn add<W: Widget>(&mut self, parent: impl Into<WidgetId>, w: W, layout: Layout) -> Id<W> {
-        Id::new(self.insert(Some(parent.into()), Box::new(w), layout))
+        Id::new(self.insert_node(Some(parent.into()), None, Box::new(w), layout))
+    }
+
+    /// Add `w` as child number `index` of `parent` (the end when `index` is
+    /// past it): a page inserted at the position of its new tab.
+    pub fn insert<W: Widget>(
+        &mut self,
+        parent: impl Into<WidgetId>,
+        index: usize,
+        w: W,
+        layout: Layout,
+    ) -> Id<W> {
+        Id::new(self.insert_node(Some(parent.into()), Some(index), Box::new(w), layout))
     }
 
     /// Remove a node and its subtree.
@@ -423,13 +452,10 @@ impl Ui {
         let Some(n) = self.node(id) else {
             return Vec::new();
         };
-        let page = n.widget.stack_page();
         n.children
             .iter()
             .enumerate()
-            .filter(|(i, c)| {
-                page.is_none_or(|p| p == *i) && self.node(**c).is_some_and(|c| !c.hidden)
-            })
+            .filter(|(i, c)| n.widget.child_shown(*i) && self.node(**c).is_some_and(|c| !c.hidden))
             .map(|(_, c)| *c)
             .collect()
     }
@@ -638,6 +664,80 @@ impl Ui {
 
     pub fn quit(&mut self) {
         self.quit = true;
+    }
+
+    // ── window requests (top-level surfaces) ────────────────────────────
+
+    /// Change the window title (main windows only; dialogs, popups and
+    /// layer surfaces ignore it).
+    pub fn set_title(&mut self, t: impl Into<String>) {
+        self.surfaces.push(SurfaceRequest::SetTitle(t.into()));
+    }
+
+    /// Enter or leave fullscreen; the compositor's answer arrives as
+    /// [`Event::WindowState`].
+    pub fn set_fullscreen(&mut self, on: bool) {
+        self.surfaces.push(SurfaceRequest::SetFullscreen(on));
+    }
+
+    /// Keep the screen from blanking or locking while `on` (a playing video,
+    /// a presentation). Ignored, with one log line, when the compositor has
+    /// no `zwp_idle_inhibit_manager_v1`. The inhibitor ends with the window.
+    pub fn inhibit_idle(&mut self, on: bool) {
+        self.surfaces.push(SurfaceRequest::InhibitIdle(on));
+    }
+
+    /// The compositor reported the window's state (platform layer):
+    /// [`Event::WindowState`] when it differs from the last report.
+    pub fn set_window_state(&mut self, fullscreen: bool, maximized: bool) {
+        if self.window_state != (fullscreen, maximized) {
+            self.window_state = (fullscreen, maximized);
+            self.events.push_back(Event::WindowState {
+                fullscreen,
+                maximized,
+            });
+        }
+    }
+
+    // ── drag and drop (target) ──────────────────────────────────────────
+
+    /// Let `id` take drops of these MIME types (most wanted first), e.g.
+    /// `["text/uri-list", "text/plain"]`. The data arrives as
+    /// [`Event::Dropped`]. An empty list ends it. Drops over a child that
+    /// accepts nothing go to the nearest ancestor that does.
+    pub fn accept_drops(&mut self, id: impl Into<WidgetId>, mimes: &[&str]) {
+        if let Some(n) = self.node_mut(id.into()) {
+            n.drops = mimes.iter().map(|m| (*m).to_string()).collect();
+        }
+    }
+
+    /// The widget a drag at `(x, y)` offering `offered` would be dropped
+    /// on, and the type it would be read as (platform layer).
+    pub fn drop_target(
+        &mut self,
+        x: f32,
+        y: f32,
+        offered: &[String],
+    ) -> Option<(WidgetId, String)> {
+        self.layout();
+        let mut at = self.hit(x, y);
+        while let Some(id) = at {
+            let n = self.node(id)?;
+            if !self.is_disabled(id)
+                && let Some(m) = n.drops.iter().find(|m| offered.contains(m))
+            {
+                return Some((id, m.clone()));
+            }
+            at = n.parent;
+        }
+        None
+    }
+
+    /// Data dropped on `target` (platform layer, once it has been read).
+    pub fn dropped(&mut self, target: WidgetId, data: crate::ClipData) {
+        if self.node(target).is_some() {
+            self.events.push_back(Event::Dropped(target, data));
+        }
     }
 
     pub fn should_quit(&self) -> bool {
@@ -884,6 +984,7 @@ impl Ui {
             events: &mut self.events,
             requests: &mut self.requests,
             mods: self.mods,
+            rtl: self.rtl,
             repaint: false,
             repaint_rects: Vec::new(),
             relayout: false,
@@ -916,6 +1017,15 @@ impl Ui {
             (0.0, 0.0)
         } else {
             match l.arrange {
+                Arrange::Overlay => {
+                    let sizes: Vec<_> = children.iter().map(|c| self.measure(*c, avail)).collect();
+                    let custom = self.node(id).and_then(|n| n.widget.content_size(&sizes));
+                    custom.unwrap_or_else(|| {
+                        sizes
+                            .iter()
+                            .fold((0.0, 0.0), |a, s| (f32::max(a.0, s.0), f32::max(a.1, s.1)))
+                    })
+                }
                 Arrange::Flex | Arrange::Scroll => {
                     let dir = if l.arrange == Arrange::Scroll {
                         Direction::Column
@@ -929,7 +1039,8 @@ impl Ui {
                     };
                     let sizes: Vec<_> =
                         children.iter().map(|c| self.measure(*c, child_w)).collect();
-                    flex_content(dir, &sizes, gap)
+                    let custom = self.node(id).and_then(|n| n.widget.content_size(&sizes));
+                    custom.unwrap_or_else(|| flex_content(dir, &sizes, gap))
                 }
                 Arrange::Grid { columns } => {
                     let cols = usize::from(columns.max(1));
@@ -1033,7 +1144,26 @@ impl Ui {
                 (it, (mw, mh))
             })
             .collect();
+        let custom = self
+            .node(id)
+            .and_then(|n| n.widget.place(inner, children.len(), scale, rtl))
+            .filter(|r| r.len() == children.len());
         let (rects, child_clip) = match l.arrange {
+            _ if custom.is_some() => (custom.unwrap_or_default(), clip),
+            Arrange::Overlay => {
+                let anchored: Vec<((Align, Align), (f32, f32))> = children
+                    .iter()
+                    .zip(&items)
+                    .map(|(c, i)| {
+                        (
+                            self.node(*c)
+                                .map_or(Layout::default().anchor, |n| n.layout.anchor),
+                            i.1,
+                        )
+                    })
+                    .collect();
+                (overlay_rects(&anchored, inner, rtl), clip)
+            }
             Arrange::Flex => (
                 flex(
                     l.direction,
@@ -1152,6 +1282,7 @@ impl Ui {
             hovered,
             pressed: pressed && !disabled,
             window_focused,
+            rtl: self.rtl,
             disabled,
             look: n.look.as_ref(),
         };
@@ -1323,6 +1454,55 @@ impl Ui {
             self.scroll_into_view(new);
         }
         self.a11y_dirty = true;
+    }
+
+    /// F6: focus moves to the next (or, backwards, previous) pane of the
+    /// nearest split pane around the focus: its first focusable widget.
+    /// False when the focus is in none or the other pane has nothing to
+    /// focus.
+    fn cycle_panes(&mut self, forward: bool) -> bool {
+        let Some(f) = self.focus else { return false };
+        let mut child = f;
+        let mut at = self.node(f).and_then(|n| n.parent);
+        while let Some(p) = at {
+            let Some(pn) = self.node(p) else {
+                return false;
+            };
+            if pn.widget.cycles_panes() {
+                let panes = self.shown_children(p);
+                let Some(i) = panes.iter().position(|c| *c == child) else {
+                    return false;
+                };
+                let n = panes.len();
+                let target = panes[(i + if forward { 1 } else { n - 1 }) % n];
+                let first = self
+                    .focus_chain()
+                    .into_iter()
+                    .find(|c| self.is_within(*c, target));
+                if let Some(t) = first
+                    && t != f
+                {
+                    self.set_focus(Some(t));
+                    return true;
+                }
+                return false;
+            }
+            child = p;
+            at = pn.parent;
+        }
+        false
+    }
+
+    /// `id` is `ancestor` or below it.
+    fn is_within(&self, id: WidgetId, ancestor: WidgetId) -> bool {
+        let mut at = Some(id);
+        while let Some(i) = at {
+            if i == ancestor {
+                return true;
+            }
+            at = self.node(i).and_then(|n| n.parent);
+        }
+        false
     }
 
     /// Move focus along the chain (`forward` = Tab). Returns false when the
@@ -1657,6 +1837,7 @@ impl Ui {
             return;
         }
         match k.key {
+            Key::F(6) if !k.mods.ctrl && !k.mods.alt && self.cycle_panes(!k.mods.shift) => {}
             Key::Tab if !k.mods.ctrl && !k.mods.alt && self.focus_next(!k.mods.shift) => {}
             Key::Escape if k.mods == crate::widget::Mods::default() => {
                 self.events.push_back(Event::Cancel)

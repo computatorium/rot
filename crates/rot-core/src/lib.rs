@@ -15,3 +15,4 @@ pub mod profile;
 pub mod service;
 pub mod snapshot;
 pub mod step;
+pub mod uri;

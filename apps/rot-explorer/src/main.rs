@@ -14,8 +14,6 @@ mod model;
 mod ops;
 mod places;
 mod props;
-mod trash;
-mod watch;
 
 use anyhow::Result;
 use rot_ui::{Ui, WindowSpec};

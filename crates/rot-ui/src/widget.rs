@@ -293,6 +293,20 @@ pub enum Event {
     /// (xdg-toplevel `suspended`: minimized, on another workspace,
     /// occluded). Applications stop background work while it is false.
     Visible(bool),
+    /// The compositor changed the window's state (xdg-toplevel configure);
+    /// sent when fullscreen or maximized differs from the last report.
+    WindowState {
+        fullscreen: bool,
+        maximized: bool,
+    },
+    /// Something was dropped on a widget that accepts the type
+    /// ([`crate::Ui::accept_drops`]); the data is the first accepted type
+    /// the source offered (see [`crate::uri_list_paths`]).
+    Dropped(WidgetId, crate::ClipData),
+    /// Tabs: the user asked to close tab `index` (its × button or a middle
+    /// click). The app asks about unsaved work, then removes the title
+    /// (`Tabs::remove`) and the page (`Ui::remove`).
+    TabCloseRequested(WidgetId, usize),
 }
 
 /// Something only the platform layer can do.
@@ -340,6 +354,13 @@ pub enum SurfaceRequest {
         id: DialogId,
         update: Box<dyn FnOnce(&mut crate::Ui)>,
     },
+    /// Top-level surfaces: change the window title.
+    SetTitle(String),
+    /// Top-level surfaces: enter or leave fullscreen.
+    SetFullscreen(bool),
+    /// Top-level surfaces: keep the screen from blanking or locking
+    /// (idle inhibit) while true.
+    InhibitIdle(bool),
 }
 
 /// Pointer cursor a widget wants while hovered.
@@ -349,8 +370,10 @@ pub enum CursorShape {
     Default,
     Text,
     Pointer,
-    /// Column edge: horizontal resize.
+    /// Column edge or a vertical divider: horizontal resize.
     ResizeCol,
+    /// A horizontal divider: vertical resize.
+    ResizeRow,
 }
 
 /// Accessibility role, mapped to AccessKit roles by the platform layer.
@@ -471,6 +494,8 @@ pub struct Cx<'a> {
     pub hovered: bool,
     /// Modifiers held now (pointer gestures).
     pub mods: Mods,
+    /// Right-to-left layout: rows are mirrored.
+    pub rtl: bool,
     /// The window's shortcut table (menus show chords from it).
     pub shortcuts: &'a Shortcuts,
     pub(crate) look: Option<&'a LookOverride>,
@@ -596,6 +621,8 @@ pub struct PaintCx<'a, 'p> {
     pub pressed: bool,
     /// The window has keyboard focus (focus rings only show then).
     pub window_focused: bool,
+    /// Right-to-left layout: rows are mirrored.
+    pub rtl: bool,
     /// Disabled ([`crate::Ui::set_disabled`]): [`PaintCx::look`] already
     /// returns muted text and no hover/pressed backgrounds.
     pub disabled: bool,
@@ -658,6 +685,34 @@ pub trait Widget: Any {
     /// keep their state but take no space.
     fn stack_page(&self) -> Option<usize> {
         None
+    }
+
+    /// Whether child `index` takes part in layout, paint, hit and focus
+    /// (a collapsed split pane hides its first child). The default shows
+    /// the [`Widget::stack_page`] only.
+    fn child_shown(&self, index: usize) -> bool {
+        self.stack_page().is_none_or(|p| p == index)
+    }
+
+    /// Containers that place their (shown) children themselves instead of
+    /// by the node's [`crate::Layout`]: `inner` is the area inside padding
+    /// and [`Widget::inset`]; return one box per shown child, or `None`
+    /// for the node's own arrangement (when `count` is not what the widget
+    /// expects).
+    fn place(&self, _inner: Bounds, _count: usize, _scale: f32, _rtl: bool) -> Option<Vec<Bounds>> {
+        None
+    }
+
+    /// The intrinsic size of the shown children for a container with its own
+    /// placement ([`Widget::place`]); `None`: from the node's layout.
+    fn content_size(&self, _sizes: &[(f32, f32)]) -> Option<(f32, f32)> {
+        None
+    }
+
+    /// F6 moves focus between the children of such containers (split
+    /// panes) instead of passing the key on.
+    fn cycles_panes(&self) -> bool {
+        false
     }
 
     /// Space (left, top, right, bottom; logical px) the widget keeps for its

@@ -10,8 +10,8 @@
 //! ROT-GAP(ui-toolbars): stand-alone toggle and icon buttons; keyboard
 //! navigation inside a `Toolbar` (it is pointer-only; its commands have
 //! shortcuts). `Toolbar` and `StatusBar` are built.
-//! ROT-GAP(ui-containers): split pane, docking, group box, expander
-//! (`Tabs` and `SidebarStack` page stacks are built).
+//! ROT-GAP(ui-containers): docking, group box, expander (`Tabs`,
+//! `SidebarStack` page stacks and `SplitPane` are built).
 //! ROT-GAP(ui-inputs): range (two-thumb slider), date/time, colour, font
 //! and file pickers (portal), key-binding capture (`SearchField` is built).
 //! ROT-GAP(ui-data-views): column drag-reordering (`Table`, `Tree`,
@@ -40,12 +40,14 @@ mod search;
 mod separator;
 mod slider;
 mod spinbox;
+mod split;
 mod stack;
 mod status;
 mod switch;
 mod table;
 #[cfg(test)]
 mod table_tests;
+mod tabs;
 mod text_input;
 mod toolbar;
 mod tooltip;
@@ -73,13 +75,15 @@ pub use search::SearchField;
 pub use separator::Separator;
 pub use slider::{Slider, frac_at, snap_to_step, thumb_pos};
 pub use spinbox::{SpinBox, SpinModel};
-pub use stack::{SidebarStack, Tabs};
+pub use split::SplitPane;
+pub use stack::SidebarStack;
 pub use status::{ProgressState, StatusBar};
 pub use switch::Switch;
 pub use table::{
     Cell, Column, Expand, Selection, SortDir, Table, TableModel, elided_layout, max_row_offset,
     next_sort, offset_for_row, resize_width, visible_rows,
 };
+pub use tabs::Tabs;
 pub use text_input::TextInput;
 pub use toolbar::{ToolItem, Toolbar};
 pub use tooltip::TooltipPanel;

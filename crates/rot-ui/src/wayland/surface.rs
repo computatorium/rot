@@ -14,8 +14,9 @@ use crate::surfaces::{OutputEvent, OutputId, SurfaceId};
 use crate::ui::Ui;
 
 use super::State;
+use super::protocols::Proto;
 use super::spec::{Extent, LayerSpec, SurfaceKind, WindowSpec, apply_layer};
-use super::win::{Kind, Surf, Win};
+use super::win::{Kind, Surf, Win, WinId};
 
 impl State {
     pub(super) fn open_surface(
@@ -107,6 +108,56 @@ impl State {
         self.place_layer(i, out);
         if self.wins[i].logical != before {
             self.wins[i].apply_size();
+        }
+    }
+
+    /// The window's title (main toplevels only).
+    pub(super) fn set_title(&mut self, id: WinId, title: String) {
+        let Some(i) = self.idx(id) else { return };
+        let win = &mut self.wins[i];
+        if let (Kind::Surface(spec), Surf::Window(w)) = (&mut win.kind, &win.surf)
+            && spec.title != title
+        {
+            w.set_title(title.clone());
+            spec.title = title;
+        }
+    }
+
+    pub(super) fn set_fullscreen(&mut self, id: WinId, on: bool) {
+        let Some(i) = self.idx(id) else { return };
+        if let (Kind::Surface(_), Surf::Window(w)) = (&self.wins[i].kind, &self.wins[i].surf) {
+            if on {
+                w.set_fullscreen(None);
+            } else {
+                w.unset_fullscreen();
+            }
+        }
+    }
+
+    /// Hold or release an idle inhibitor for a main window. Without the
+    /// protocol one log line says so and the request is ignored.
+    pub(super) fn inhibit_idle(&mut self, id: WinId, on: bool) {
+        let Some(i) = self.idx(id) else { return };
+        if !matches!(self.wins[i].kind, Kind::Surface(_)) {
+            return;
+        }
+        let held = self.inhibitors.iter().position(|(w, _)| *w == id);
+        match (on, held) {
+            (true, None) => match &self.idle_mgr {
+                Some(m) => {
+                    let inh = m.create_inhibitor(self.wins[i].surf.wl(), &self.qh, Proto);
+                    self.inhibitors.push((id, inh));
+                }
+                None if !self.idle_logged => {
+                    self.idle_logged = true;
+                    eprintln!(
+                        "rot-ui: the compositor offers no idle inhibit; inhibit_idle ignored"
+                    );
+                }
+                None => {}
+            },
+            (false, Some(p)) => self.inhibitors.remove(p).1.destroy(),
+            _ => {}
         }
     }
 
@@ -257,6 +308,13 @@ impl State {
             w.logical.1 = nh.get();
         }
         w.ui.set_window_focused(c.is_activated());
+        if matches!(w.kind, Kind::Surface(_)) {
+            use sctk::reexports::csd_frame::WindowState;
+            w.ui.set_window_state(
+                c.state.contains(WindowState::FULLSCREEN),
+                c.state.contains(WindowState::MAXIMIZED),
+            );
+        }
         w.ui.set_visible(
             !c.state
                 .contains(sctk::reexports::csd_frame::WindowState::SUSPENDED),

@@ -1,8 +1,8 @@
 //! Directory entries: stat, listing in chunks, sorting, and applying
 //! batches of live changes.
 
-use std::cmp::Ordering;
 use std::cell::RefCell;
+use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::io;
@@ -22,6 +22,23 @@ pub struct Trashed {
     pub deleted: String,
     /// The `.trashinfo` file.
     pub info: PathBuf,
+}
+
+/// The entries of the given trashes as Items (original names, the stored
+/// file's size and type, deletion date).
+pub fn list_trash(dirs: &[rot_desktop::trash::TrashDir], db: &MimeDb) -> Vec<Item> {
+    rot_desktop::trash::entries(dirs)
+        .into_iter()
+        .filter_map(|e| {
+            let mut it = Item::stat_named(&e.file, e.name, db).ok()?;
+            it.trashed = Some(Trashed {
+                original: e.original,
+                deleted: e.deleted,
+                info: e.info,
+            });
+            Some(it)
+        })
+        .collect()
 }
 
 #[derive(Clone, Debug)]
@@ -527,7 +544,10 @@ mod tests {
         let dangling = rows.get(3).unwrap();
         assert!(dangling.broken && dangling.is_link);
         assert_eq!(dangling.type_text(), "Broken link");
-        assert_eq!(rows.get(6).unwrap().type_text(), "application/octet-stream (link)");
+        assert_eq!(
+            rows.get(6).unwrap().type_text(),
+            "application/octet-stream (link)"
+        );
         assert_eq!(&*rows.get(1).unwrap().kind, "text/plain");
         // Hidden files on: the dotfolder joins the folders.
         rows.show_hidden = true;

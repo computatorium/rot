@@ -12,6 +12,7 @@
 //!   executor driven by the caller, supervised reconnects and signal-driven
 //!   reads; [`upower`] and [`nm`] read UPower and NetworkManager on it.
 //! - [`audio`]: the volume reader and the `pactl subscribe` follower.
+//! - [`trash`]: the freedesktop.org Trash (layout, `.trashinfo`, moving in, listing).
 //! - [`notify`]: desktop notifications (windowless components report
 //!   problems this way).
 //! - [`backend`]: [`backend::Backoff`] and [`backend::Reporter`].
@@ -25,11 +26,15 @@ pub mod launch;
 pub mod mime;
 pub mod nm;
 pub mod notify;
+pub mod trash;
 pub mod upower;
 pub mod wm;
 
 pub use entry::{
-    Entry, app_dirs, current_desktops, data_dirs, env_locale, file_uri, find_files, load_all,
-    load_apps, load_id, locale_keys, parse, percent_decode_bytes, percent_decode_path,
-    percent_encode, percent_encode_bytes, split_exec,
+    Entry, app_dirs, current_desktops, data_dirs, env_locale, find_files, load_all, load_apps,
+    load_id, locale_keys, parse, split_exec,
+};
+pub use rot_core::uri::{
+    file_uri, file_uri_path, percent_decode_bytes, percent_decode_path, percent_encode,
+    percent_encode_bytes, uri_list_paths,
 };

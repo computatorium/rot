@@ -45,6 +45,9 @@ use sctk::reexports::protocols::wp::fractional_scale::v1::client::{
     wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
     wp_fractional_scale_v1::WpFractionalScaleV1,
 };
+use sctk::reexports::protocols::wp::idle_inhibit::zv1::client::{
+    zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1, zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1,
+};
 use sctk::reexports::protocols::wp::text_input::zv3::client::{
     zwp_text_input_manager_v3::ZwpTextInputManagerV3, zwp_text_input_v3::ZwpTextInputV3,
 };
@@ -151,6 +154,14 @@ pub struct State {
     /// Text systems of closed popups, reused by the next ones.
     text_pool: Vec<TextSystem>,
     tip: Option<Tip>,
+    /// `zwp_idle_inhibit_manager_v1`, when offered, and the inhibitors held
+    /// (window id, inhibitor); `idle_logged`: the "not offered" line was
+    /// printed.
+    idle_mgr: Option<ZwpIdleInhibitManagerV1>,
+    inhibitors: Vec<(WinId, ZwpIdleInhibitorV1)>,
+    idle_logged: bool,
+    /// A drag over one of our surfaces.
+    drag: Option<data::Drag>,
     watch: Option<(Watcher, ThemeWatch)>,
     #[cfg(feature = "accessibility")]
     a11y: Option<crate::a11y::A11y>,
@@ -247,6 +258,10 @@ pub fn run_multi(
         ime: ImePending::default(),
         text_pool: Vec::new(),
         tip: None,
+        idle_mgr: globals.bind(&qh, 1..=1, Proto).ok(),
+        inhibitors: Vec::new(),
+        idle_logged: false,
+        drag: None,
         watch,
         #[cfg(feature = "accessibility")]
         a11y: None,
@@ -485,6 +500,9 @@ impl State {
                             update(&mut self.wins[w].ui);
                         }
                     }
+                    SurfaceRequest::SetTitle(t) => self.set_title(id, t),
+                    SurfaceRequest::SetFullscreen(on) => self.set_fullscreen(id, on),
+                    SurfaceRequest::InhibitIdle(on) => self.inhibit_idle(id, on),
                 }
             }
         }
@@ -575,6 +593,12 @@ impl State {
         }
         if self.ptr_focus == Some(w.id) {
             self.ptr_focus = None;
+        }
+        if let Some(p) = self.inhibitors.iter().position(|(i, _)| *i == w.id) {
+            self.inhibitors.remove(p).1.destroy();
+        }
+        if self.drag.as_ref().is_some_and(|d| d.win == w.id) {
+            self.drag = None;
         }
         let Win {
             viewport,

@@ -26,21 +26,21 @@ use super::text_origin;
 
 /// What both stacks share: titles, the selection, the shown subset and
 /// per-title text and boxes.
-struct Entries {
-    titles: Vec<String>,
-    selected: usize,
+pub(super) struct Entries {
+    pub(super) titles: Vec<String>,
+    pub(super) selected: usize,
     /// Titles shown (all when `None`): a sidebar search.
     filter: Option<Vec<usize>>,
-    hover: Option<usize>,
-    text: Vec<TextLayout>,
-    text_scale: f32,
+    pub(super) hover: Option<usize>,
+    pub(super) text: Vec<TextLayout>,
+    pub(super) text_scale: f32,
     /// Title boxes, logical, relative to the widget; `None` when filtered
     /// out.
-    rects: Vec<Option<Bounds>>,
+    pub(super) rects: Vec<Option<Bounds>>,
 }
 
 impl Entries {
-    fn new<S: Into<String>>(titles: impl IntoIterator<Item = S>) -> Entries {
+    pub(super) fn new<S: Into<String>>(titles: impl IntoIterator<Item = S>) -> Entries {
         Entries {
             titles: titles.into_iter().map(Into::into).collect(),
             selected: 0,
@@ -60,7 +60,12 @@ impl Entries {
         (0..self.titles.len()).filter(|i| self.shown(*i)).collect()
     }
 
-    fn ensure_text(&mut self, cx_text: &mut rot_text::TextSystem, theme: &crate::Theme, s: f32) {
+    pub(super) fn ensure_text(
+        &mut self,
+        cx_text: &mut rot_text::TextSystem,
+        theme: &crate::Theme,
+        s: f32,
+    ) {
         if self.text_scale == s && self.text.len() == self.titles.len() {
             return;
         }
@@ -79,7 +84,7 @@ impl Entries {
             .position(|r| r.is_some_and(|r| r.translate(b.x0, b.y0).contains(x, y)))
     }
 
-    fn set(&mut self, i: usize) -> bool {
+    pub(super) fn set(&mut self, i: usize) -> bool {
         if i >= self.titles.len() || i == self.selected {
             return false;
         }
@@ -87,7 +92,7 @@ impl Entries {
         true
     }
 
-    fn choose(&mut self, cx: &mut Cx<'_>, i: usize) {
+    pub(super) fn choose(&mut self, cx: &mut Cx<'_>, i: usize) {
         if self.set(i) {
             cx.emit(Event::SelectionChanged(cx.id, i));
             cx.relayout();
@@ -97,7 +102,7 @@ impl Entries {
 
     /// The visible entry `step` places from the selection (wrapping when
     /// `wrap`).
-    fn step(&self, step: isize, wrap: bool) -> Option<usize> {
+    pub(super) fn step(&self, step: isize, wrap: bool) -> Option<usize> {
         let v = self.visible();
         if v.is_empty() {
             return None;
@@ -115,7 +120,7 @@ impl Entries {
     /// Keys every stack handles: arrows (`prev`/`next` per orientation)
     /// and Home/End when the strip is focused; Ctrl+PageUp/PageDown and
     /// Ctrl+(Shift+)Tab from anywhere inside.
-    fn key(&mut self, cx: &mut Cx<'_>, k: &KeyPress, prev: Key, next: Key) -> bool {
+    pub(super) fn key(&mut self, cx: &mut Cx<'_>, k: &KeyPress, prev: Key, next: Key) -> bool {
         let m = k.mods;
         let t = match k.key {
             Key::PageUp if m.ctrl && !m.shift && !m.alt => self.step(-1, true),
@@ -179,7 +184,7 @@ impl Entries {
 
     /// Paint entry `i` in `rp`: the selected one inverted, the hovered one
     /// in the hover shade; `pad` physical px before the text.
-    fn paint_entry(
+    pub(super) fn paint_entry(
         &self,
         cx: &mut PaintCx<'_, '_>,
         look: &crate::Look,
@@ -208,7 +213,7 @@ impl Entries {
         }
     }
 
-    fn access(&self, role: Role) -> Access {
+    pub(super) fn access(&self, role: Role) -> Access {
         Access {
             role,
             label: self.titles.get(self.selected).cloned(),
@@ -221,127 +226,6 @@ impl Entries {
                 .collect(),
             ..Access::default()
         }
-    }
-}
-
-/// Tabbed pages: a strip of titles on top, one child page per title.
-pub struct Tabs {
-    e: Entries,
-    strip_h: f32,
-}
-
-impl Tabs {
-    pub fn new<S: Into<String>>(titles: impl IntoIterator<Item = S>) -> Tabs {
-        Tabs {
-            e: Entries::new(titles),
-            strip_h: 0.0,
-        }
-    }
-    /// The selected page.
-    pub fn value(&self) -> usize {
-        self.e.selected
-    }
-    /// Show page `i`; true if it changed.
-    pub fn set_value(&mut self, i: usize) -> bool {
-        self.e.set(i)
-    }
-    pub fn titles(&self) -> &[String] {
-        &self.e.titles
-    }
-    /// Rename tab `i`; true if it changed.
-    pub fn set_title(&mut self, i: usize, t: impl Into<String>) -> bool {
-        let t = t.into();
-        match self.e.titles.get_mut(i) {
-            Some(old) if *old != t => {
-                *old = t;
-                self.e.text.clear();
-                true
-            }
-            _ => false,
-        }
-    }
-}
-
-impl Widget for Tabs {
-    fn measure(&mut self, cx: &mut Cx<'_>, _max_w: Option<f32>) -> (f32, f32) {
-        self.e.ensure_text(cx.text, cx.theme, cx.scale);
-        let look = cx.look(&cx.theme.header);
-        let h = cx.theme.metrics.control_h;
-        let mut x = 0.0;
-        self.e.rects = self
-            .e
-            .text
-            .iter()
-            .map(|t| {
-                let w = t.width().ceil() + 2.0 * look.pad_x.max(cx.theme.metrics.md);
-                let r = Bounds::new(x, 0.0, x + w, h);
-                x += w;
-                Some(r)
-            })
-            .collect();
-        self.strip_h = h;
-        (x, h)
-    }
-
-    fn inset(&self) -> [f32; 4] {
-        [0.0, self.strip_h, 0.0, 0.0]
-    }
-
-    fn stack_page(&self) -> Option<usize> {
-        Some(self.e.selected)
-    }
-
-    fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {
-        let look = cx.look(&cx.theme.header);
-        let s = cx.scale;
-        self.e.ensure_text(cx.text, cx.theme, s);
-        let b = cx.bounds;
-        let strip = snap(Bounds::new(b.x0, b.y0, b.x1, b.y0 + self.strip_h), s);
-        // The strip's empty part and the line under it.
-        let win = cx.look(&cx.theme.window);
-        if let Some(bg) = win.bg {
-            cx.painter.fill(strip, bg);
-        }
-        let lw = cx.line(cx.theme.metrics.border);
-        cx.painter.fill(
-            PxRect::new(strip.x0, strip.y1 - lw, strip.x1, strip.y1),
-            look.border,
-        );
-        let bw = cx.line(cx.theme.metrics.bevel);
-        let pad = px(look.pad_x.max(cx.theme.metrics.md), s);
-        for i in 0..self.e.titles.len() {
-            let Some(Some(r)) = self.e.rects.get(i) else {
-                continue;
-            };
-            let rp = snap(r.translate(b.x0, b.y0), s);
-            cx.painter
-                .bevel(rp, bw, true, look.bevel_light, look.bevel_dark);
-            self.e.paint_entry(cx, &look, i, rp.inset(bw), pad - bw);
-        }
-    }
-
-    fn input(&mut self, cx: &mut Cx<'_>, ev: &Input) -> bool {
-        if let Input::Key(k) = ev {
-            return self.e.key(cx, k, Key::Left, Key::Right);
-        }
-        self.e.pointer(cx, ev).unwrap_or(false)
-    }
-
-    fn focusable(&self) -> bool {
-        !self.e.titles.is_empty()
-    }
-
-    fn invalidate(&mut self) {
-        self.e.text.clear();
-        self.e.text_scale = 0.0;
-    }
-
-    fn access(&self) -> Access {
-        self.e.access(Role::TabList)
-    }
-
-    fn form_value(&self) -> Option<crate::dialog::Value> {
-        Some(crate::dialog::Value::Index(Some(self.e.selected)))
     }
 }
 
