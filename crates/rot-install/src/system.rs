@@ -396,7 +396,19 @@ impl<'a> Install<'a> {
                 ""
             }
         );
-        vec![write, pacstrap]
+        // `pacstrap -K` initializes the target's keyring with pacman-key,
+        // which leaves gpg-agent running with its home inside the target;
+        // that keeps /mnt busy and `umount -R` fails at the end.
+        let gnupg = format!("{t}/etc/pacman.d/gnupg");
+        let stop_agents = Step::new(
+            "Stop the key-management agents pacstrap started in the target",
+            "gpgconf",
+            ["--homedir", gnupg.as_str(), "--kill", "all"],
+            format!(
+                "Harmless if it fails: the agent only keeps {t} busy; `gpgconf --homedir {gnupg} --kill all` stops it."
+            ),
+        );
+        vec![write, pacstrap, stop_agents]
     }
 
     /// The root file system as the kernel command line names it.
