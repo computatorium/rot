@@ -29,10 +29,10 @@
 //! pacstrap, fstab, pacman.conf, initramfs, boot loader, snapper and the
 //! receipt belong to the image.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Result, bail};
-use rot_core::catalog::{Catalog, Repository, Selection};
+use rot_core::catalog::{Catalog, Repository, Selection, Source};
 use rot_storage::plan::{BootLocation, Plan, Role};
 use rot_storage::receipt::RECEIPT_PATH;
 use rot_storage::{DeviceCheck, Filesystem, Firmware, Receipt, Step, Swap, write_file_step};
@@ -148,6 +148,12 @@ pub struct TargetFiles {
     pub snapper_confd: Option<String>,
     /// `/etc/default/grub`.
     pub grub_default: Option<String>,
+    /// `/etc/mkinitcpio.d/<preset>.preset` by preset name (`linux`, `linux-lts`).
+    pub presets: BTreeMap<String, String>,
+    /// `/etc/passwd` of the target.
+    pub passwd: Option<String>,
+    /// Packages installed in the target (`/var/lib/pacman/local`).
+    pub installed: BTreeSet<String>,
 }
 
 impl TargetFiles {
@@ -175,8 +181,90 @@ impl TargetFiles {
             snapper_template: read("/usr/share/snapper/config-templates/default"),
             snapper_confd: read("/etc/conf.d/snapper"),
             grub_default: read("/etc/default/grub"),
+            presets: KERNELS
+                .iter()
+                .filter_map(|k| Kernel::for_package(k))
+                .filter_map(|k| {
+                    let name = k.preset().to_string();
+                    read(&format!("/etc/mkinitcpio.d/{name}.preset")).map(|t| (name, t))
+                })
+                .collect(),
+            passwd: read("/etc/passwd"),
+            installed: std::fs::read_dir(format!("{root}/var/lib/pacman/local"))
+                .map(|rd| {
+                    rd.flatten()
+                        .filter_map(|e| e.file_name().into_string().ok())
+                        .filter_map(|n| installed_name(&n))
+                        .collect()
+                })
+                .unwrap_or_default(),
         }
     }
+}
+
+/// `name` of a `/var/lib/pacman/local/<name>-<version>-<release>` entry.
+fn installed_name(dir: &str) -> Option<String> {
+    let (rest, _release) = dir.rsplit_once('-')?;
+    let (name, _version) = rest.rsplit_once('-')?;
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+/// Refuse a user name that the target's system accounts already use.
+pub fn check_user_free(tf: &TargetFiles, name: &str) -> Result<()> {
+    let taken = tf.passwd.as_deref().is_some_and(|p| {
+        p.lines()
+            .any(|l| l.split(':').next().is_some_and(|n| n == name))
+    });
+    if taken {
+        bail!(
+            "The user name {name:?} is taken by a system account of the installed system; choose another name."
+        );
+    }
+    Ok(())
+}
+
+/// Packages of the selection that come from Rot's own repository.
+pub fn rot_packages(catalog: &Catalog, cfg: &InstallConfig, sel: &Selection) -> BTreeSet<String> {
+    cfg.groups(catalog)
+        .iter()
+        .filter_map(|g| catalog.group(g))
+        .flat_map(|g| g.all_packages())
+        .filter(|(p, s)| *s == Source::Rot && sel.repo.contains(*p))
+        .map(|(p, _)| p.to_string())
+        .collect()
+}
+
+/// Whether Rot's repository is unpublished (installed systems cannot get
+/// its packages from the network yet).
+pub fn rot_repo_unpublished(catalog: &Catalog) -> bool {
+    catalog
+        .repositories
+        .iter()
+        .find(|r| r.id == "rot")
+        .is_some_and(|r| !r.published)
+}
+
+/// The refusal for a selection with Rot packages but nowhere to get them
+/// (`cfg.rot_repo` already includes `--rot-repo` and the live medium's copy).
+pub fn missing_rot_repo(catalog: &Catalog, cfg: &InstallConfig, sel: &Selection) -> Option<String> {
+    let rot = rot_packages(catalog, cfg, sel);
+    if rot.is_empty() || cfg.rot_repo.is_some() || !rot_repo_unpublished(catalog) {
+        return None;
+    }
+    Some(format!(
+        "{} come from the Rot repository, which is not published yet and was not found on this system. Pass --rot-repo <URL> (or set rot_repo in the configuration, or use the installation medium with /opt/rot/repo), or leave those packages out. Nothing was changed.",
+        rot.iter().cloned().collect::<Vec<_>>().join(", ")
+    ))
+}
+
+/// GRUB asks for the disk passphrase with the US layout before any
+/// keymap is loaded.
+pub fn grub_luks_keymap_warning(plan: &Plan, keymap: &str) -> Option<String> {
+    (plan.luks.is_some() && plan.boot == BootLocation::RootFs && keymap != "us").then(|| {
+        format!(
+            "GRUB asks for the disk passphrase with the US keyboard layout, not {keymap}. Use a passphrase of ASCII letters and digits and check that each key gives the same character on both layouts (y/z and punctuation often differ)."
+        )
+    })
 }
 
 /// Everything the installation phases need besides the plan.
@@ -236,7 +324,7 @@ impl Root<'_> {
             )
         };
         s.recovery = format!(
-            "{state}: {consequence}. Fix the cause shown above, then repeat this step as root (`{}`; file contents are in {LOG_PATH}) and the steps after it, which are listed there too. Every step can be repeated safely.",
+            "{state}: {consequence}. Fix the cause shown above, then repeat this step as root (`{}`) and the steps after it. Every step of every phase, with file contents, is logged before the phase runs (`planned` lines in {LOG_PATH}); `rot-install --dry-run --config <file>` prints them too. Every step can be repeated safely.",
             s.display()
         );
         s
@@ -277,12 +365,16 @@ impl<'a> Install<'a> {
             }
             .into(),
         );
-        if plan
-            .volumes
-            .iter()
-            .any(|v| v.fstype.as_deref() == Some("vfat"))
-        {
-            packages.insert("dosfstools".into());
+        // The tools of every file system the plan formats (BIOS: ext4 /boot).
+        for v in plan.volumes.iter().filter(|v| v.format.is_some()) {
+            let tool = match v.fstype.as_deref() {
+                Some("vfat") => "dosfstools",
+                Some("ext4" | "ext3" | "ext2") => "e2fsprogs",
+                Some("btrfs") => "btrfs-progs",
+                Some("xfs") => "xfsprogs",
+                _ => continue,
+            };
+            packages.insert(tool.into());
         }
         if plan.luks.is_some() {
             packages.insert("cryptsetup".into());
@@ -388,7 +480,7 @@ impl<'a> Install<'a> {
             "",
         );
         pacstrap.recovery = format!(
-            "The new file systems are mounted at {t}, but the system is incomplete. Check the network (`ping archlinux.org`; Wi-Fi with `iwctl` or `nmtui`) and the mirrors in /etc/pacman.d/mirrorlist, then repeat the command (pacstrap skips what is already installed): `{}`. Then continue with the remaining steps listed in {LOG_PATH}. To give up instead: umount -R {t}{}.",
+            "The new file systems are mounted at {t}, but the system is incomplete. Check the network (`ping archlinux.org`; Wi-Fi with `iwctl` or `nmtui`) and the mirrors in /etc/pacman.d/mirrorlist, then repeat the command (pacstrap skips what is already installed): `{}`. Then continue with the remaining steps, which are logged as `planned` lines in {LOG_PATH} (`rot-install --dry-run --config <file>` prints them too). To give up instead: `gpgconf --homedir {t}/etc/pacman.d/gnupg --kill all; gpgconf --homedir {t}//etc/pacman.d/gnupg/ --kill all` (a gpg-agent left by pacstrap keeps {t} busy), then umount -R {t}{}.",
             pacstrap.display(),
             if self.plan.luks.is_some() {
                 "; cryptsetup close cryptroot"
@@ -399,16 +491,26 @@ impl<'a> Install<'a> {
         // `pacstrap -K` initializes the target's keyring with pacman-key,
         // which leaves gpg-agent running with its home inside the target;
         // that keeps /mnt busy and `umount -R` fails at the end.
-        let gnupg = format!("{t}/etc/pacman.d/gnupg");
-        let stop_agents = Step::new(
-            "Stop the key-management agents pacstrap started in the target",
-            "gpgconf",
-            ["--homedir", gnupg.as_str(), "--kill", "all"],
-            format!(
-                "Harmless if it fails: the agent only keeps {t} busy; `gpgconf --homedir {gnupg} --kill all` stops it."
-            ),
-        );
-        vec![write, pacstrap, stop_agents]
+        // pacstrap passes `--gpgdir "$newroot/$gpg_dir"` (`/mnt//etc/pacman.d/gnupg/`)
+        // and gpg derives the agent's socket directory from the literal
+        // string, so both spellings are stopped (gpgconf exits 0 when no
+        // agent runs).
+        let spellings = [
+            format!("{t}/etc/pacman.d/gnupg"),
+            format!("{t}//etc/pacman.d/gnupg/"),
+        ];
+        let mut out = vec![write, pacstrap];
+        for gnupg in spellings {
+            out.push(Step::new(
+                format!("Stop the key-management agent of {gnupg}"),
+                "gpgconf",
+                ["--homedir", gnupg.as_str(), "--kill", "all"],
+                format!(
+                    "Harmless if it fails: the agent only keeps {t} busy; `gpgconf --homedir {gnupg} --kill all` stops it."
+                ),
+            ));
+        }
+        out
     }
 
     /// The root file system as the kernel command line names it.
@@ -444,6 +546,7 @@ impl<'a> Install<'a> {
         let r = self.root();
         let cfg = self.inputs.cfg;
         let mut v = Vec::new();
+        check_user_free(tf, &cfg.user.name)?;
 
         let mut fstab = r.write(
             "/etc/fstab",
@@ -457,7 +560,7 @@ impl<'a> Install<'a> {
             "pacman in the new system may lack Rot's repositories",
         ));
 
-        system_identity(&r, cfg, &self.packages, &self.inputs.facts.platform, &mut v);
+        system_identity(&r, cfg, &self.packages, self.inputs.facts, &mut v);
         accounts(&r, cfg, &mut v);
 
         // Initramfs: the drop-in and command line first, then build.
@@ -494,7 +597,7 @@ impl<'a> Install<'a> {
         services(&r, cfg, self.inputs.catalog, &self.packages, tf, &mut v);
         self.snapper(&r, tf, &mut v)?;
 
-        let receipt = self.receipt()?;
+        let receipt = self.receipt(tf)?;
         let mut rs = r.write(RECEIPT_PATH, &receipt.to_toml()?, 0o644);
         rs.label = format!("Write the installation receipt {RECEIPT_PATH}");
         v.push(r.note(
@@ -510,6 +613,45 @@ impl<'a> Install<'a> {
         let mut v = self.pacstrap_steps();
         v.extend(self.configure_steps(tf)?);
         Ok(v)
+    }
+
+    /// Whether the kernel's mkinitcpio preset builds the `image`
+    /// (`default`, `fallback`). Stock Arch presets build only `default`;
+    /// before pacstrap (a preview) nothing is known, and a missing preset
+    /// file counts as stock.
+    fn builds(&self, tf: &TargetFiles, k: &Kernel, image: &str) -> bool {
+        if tf.preview {
+            return true;
+        }
+        match tf.presets.get(k.preset()) {
+            Some(t) => files::preset_names(t).iter().any(|n| n == image),
+            None => image == "default",
+        }
+    }
+
+    /// The boot menu entries: kernel and whether it is the fallback image.
+    fn boot_entries(&self, tf: &TargetFiles) -> Vec<(&Kernel, bool)> {
+        self.kernels
+            .iter()
+            .flat_map(|k| [(k, false), (k, true)])
+            .filter(|(k, fb)| self.builds(tf, k, if *fb { "fallback" } else { "default" }))
+            .collect()
+    }
+
+    /// Things the review must say about this plan (beyond the plan itself).
+    pub fn notes(&self, keymap: &str) -> Vec<String> {
+        let mut v = Vec::new();
+        if matches!(
+            self.boot,
+            Bootloader::SystemdBoot | Bootloader::SystemdBootShared
+        ) {
+            v.push("Fallback boot entries are created only for kernels whose mkinitcpio preset builds a fallback image (stock Arch presets build only the default image); the list is final after the packages are installed.".into());
+        }
+        if self.boot == Bootloader::SystemdBootShared {
+            v.push("The shared EFI system partition keeps its own loader.conf (systemd-boot reads it only from there): the default entry and the boot menu editor follow it, not Rot's choices. Rot's entries are on its boot partition.".into());
+        }
+        v.extend(grub_luks_keymap_warning(self.plan, keymap));
+        v
     }
 
     fn efi_arch(&self) -> &'static str {
@@ -591,8 +733,12 @@ impl<'a> Install<'a> {
                         .check(DeviceCheck::Partition(esp)),
                         "the firmware has no boot entry for Rot yet (choose EFI/rot in the firmware's boot menu meanwhile)",
                     ));
-                    // No loader.conf on a shared ESP: the menu timeout is an
-                    // EFI variable read only by systemd-boot.
+                    // No loader.conf on a shared ESP: systemd-boot reads it only
+                    // from the ESP it was started from, which belongs to the
+                    // other systems; the menu timeout is an EFI variable.
+                    // ROT-GAP(install-shared-esp-loader): the default entry
+                    // and the editor setting follow the shared ESP's own
+                    // loader.conf (the review says so).
                     v.push(r.note(
                         Step::new(
                             "Show the systemd-boot menu for 5 seconds (EFI variable)",
@@ -603,17 +749,18 @@ impl<'a> Install<'a> {
                         "the boot menu is hidden; hold Space while starting to show it",
                     ));
                 }
-                for k in &self.kernels {
-                    for fallback in [false, true] {
-                        v.push(r.note(
-                            r.write(
-                                &format!("/boot/loader/entries/{}", k.entry_name(fallback)),
-                                &files::loader_entry(k, cmdline, fallback),
-                                0o644,
-                            ),
-                            "the boot menu lacks this entry",
-                        ));
+                for (k, fallback) in self.boot_entries(tf) {
+                    let mut w = r.write(
+                        &format!("/boot/loader/entries/{}", k.entry_name(fallback)),
+                        &files::loader_entry(k, cmdline, fallback),
+                        0o644,
+                    );
+                    if fallback && tf.preview {
+                        w.label.push_str(
+                            " (only if the kernel's mkinitcpio preset builds a fallback image)",
+                        );
                     }
+                    v.push(r.note(w, "the boot menu lacks this entry"));
                 }
             }
             Bootloader::GrubEfi { .. } | Bootloader::GrubBios { .. } => {
@@ -746,13 +893,13 @@ impl<'a> Install<'a> {
     }
 
     /// The receipt the last step writes.
-    pub fn receipt(&self) -> Result<Receipt> {
+    pub fn receipt(&self, tf: &TargetFiles) -> Result<Receipt> {
         let i = &self.inputs;
         let mut rc = Receipt::from_plan(self.plan, i.rot_version, i.created);
         let entries: Vec<String> = self
-            .kernels
-            .iter()
-            .flat_map(|k| [k.entry_name(false), k.entry_name(true)])
+            .boot_entries(tf)
+            .into_iter()
+            .map(|(k, fb)| k.entry_name(fb))
             .collect();
         let mut esp_paths = Vec::new();
         match &self.boot {
@@ -849,11 +996,20 @@ fn system_identity(
     r: &Root,
     cfg: &InstallConfig,
     packages: &BTreeSet<String>,
-    platform: &str,
+    facts: &Facts,
     v: &mut Vec<Step>,
 ) {
-    let mut locales = vec![cfg.locale.as_str()];
-    locales.extend(cfg.extra_locales.iter().map(String::as_str));
+    let platform = facts.platform.as_str();
+    let locales: Vec<(&str, &str)> = std::iter::once(cfg.locale.as_str())
+        .chain(cfg.extra_locales.iter().map(String::as_str))
+        .map(|l| {
+            let charset = facts
+                .charsets
+                .get(l)
+                .map_or_else(|| files::guess_charset(l), String::as_str);
+            (l, charset)
+        })
+        .collect();
     let lang = "programs fall back to the C locale";
     v.push(r.note(
         r.write("/etc/locale.gen", &files::locale_gen(&locales), 0o644),
@@ -912,10 +1068,24 @@ fn accounts(r: &Root, cfg: &InstallConfig, v: &mut Vec<Step>) {
     }
     args.push(u.name.as_str());
     let nologin = "nobody can log in yet";
-    v.push(r.note(
+    let mut useradd = r.note(
         r.cmd(format!("Create the user {}", u.name), "useradd", args),
         nologin,
-    ));
+    );
+    // useradd is not repeatable once it got as far as creating the account.
+    let userdel = if r.dir.is_empty() {
+        format!("userdel -r {}", u.name)
+    } else {
+        format!("arch-chroot {} userdel -r {}", r.dir, u.name)
+    };
+    useradd.recovery = useradd.recovery.replace(
+        "Every step can be repeated safely.",
+        &format!(
+            "If useradd reports that {0} or its home directory exists, a previous attempt got that far: remove it with `{userdel}` first, then repeat. If the name belongs to a system account, choose another name.",
+            u.name
+        ),
+    );
+    v.push(useradd);
     v.push(
         r.note(
             r.cmd(
@@ -1005,25 +1175,52 @@ fn services(
     }
 }
 
+/// What `--firstboot` installs: the selection without packages that are
+/// already installed and without Rot's packages while its repository is
+/// unpublished; and the Rot packages left out.
+pub fn firstboot_packages(inputs: &Inputs, tf: &TargetFiles) -> (Vec<String>, Vec<String>) {
+    let rot = if rot_repo_unpublished(inputs.catalog) {
+        rot_packages(inputs.catalog, inputs.cfg, inputs.sel)
+    } else {
+        BTreeSet::new()
+    };
+    let install = inputs
+        .sel
+        .repo
+        .iter()
+        .filter(|p| !tf.installed.contains(*p) && !rot.contains(*p))
+        .cloned()
+        .collect();
+    let left_out = inputs
+        .sel
+        .repo
+        .iter()
+        .filter(|p| rot.contains(*p))
+        .cloned()
+        .collect();
+    (install, left_out)
+}
+
 /// `--firstboot`: configure an installed system (the Apple Silicon image)
-/// in place. `packages` are installed with pacman first.
+/// in place. The first step updates the system and installs the packages.
 pub fn firstboot_steps(inputs: &Inputs, tf: &TargetFiles) -> Vec<Step> {
     let r = Root { dir: "" };
     let cfg = inputs.cfg;
     let packages: BTreeSet<String> = inputs.sel.repo.clone();
+    let (install, _) = firstboot_packages(inputs, tf);
     let mut v = Vec::new();
-    let mut args = vec!["-S", "--needed", "--noconfirm"];
-    args.extend(packages.iter().map(String::as_str));
+    let mut args = vec!["-Syu", "--needed", "--noconfirm"];
+    args.extend(install.iter().map(String::as_str));
     v.push(r.note(
         Step::new(
-            format!("Install {} selected packages", packages.len()),
+            format!("Update the system and install {} selected packages", install.len()),
             "pacman",
             args,
             "",
         ),
-        "the selected packages are not installed; check the network (`nmtui`) and repeat",
+        "the system is not updated and the selected packages are not installed; check the network (`nmtui`) and repeat",
     ));
-    system_identity(&r, cfg, &packages, &inputs.facts.platform, &mut v);
+    system_identity(&r, cfg, &packages, inputs.facts, &mut v);
     accounts(&r, cfg, &mut v);
     if packages.contains("zram-generator") {
         v.push(r.note(

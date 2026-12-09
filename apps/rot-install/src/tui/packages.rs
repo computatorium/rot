@@ -184,6 +184,9 @@ pub fn draw(app: &App, f: &mut Frame, area: Rect) {
                 _ if !g.package_on(p, &env.facts.platform) => {
                     Line::styled(format!("    {p}  (not built for this platform)"), dim())
                 }
+                _ if g.required => {
+                    Line::styled(format!("{} {p}  ({src}, required)", checkbox(true)), dim())
+                }
                 _ => Line::raw(format!(
                     "{} {p}  ({src})",
                     checkbox(!s.excluded.contains(p))
@@ -261,7 +264,7 @@ pub fn key(app: &mut App, k: KeyEvent) {
             .map(|(p, src)| {
                 (
                     p.to_string(),
-                    src != Source::Aur && g.package_on(p, &env.facts.platform),
+                    src != Source::Aur && g.package_on(p, &env.facts.platform) && !g.required,
                 )
             })
             .collect();
@@ -274,7 +277,14 @@ pub fn key(app: &mut App, k: KeyEvent) {
                 if let Some((p, true)) = pkgs.get(menu.cursor)
                     && !s.excluded.remove(p)
                 {
-                    s.excluded.insert(p.clone());
+                    if p == "sudo" && app.cfg.user.admin {
+                        app.error = Some(
+                            "sudo stays: the first user is an administrator and root is locked."
+                                .into(),
+                        );
+                    } else {
+                        s.excluded.insert(p.clone());
+                    }
                 }
             }
             _ => {}
@@ -334,7 +344,9 @@ pub fn key(app: &mut App, k: KeyEvent) {
                 let n = g.all_packages().count();
                 let pkgs: Vec<bool> = g
                     .all_packages()
-                    .map(|(p, src)| src != Source::Aur && g.package_on(p, &env.facts.platform))
+                    .map(|(p, src)| {
+                        src != Source::Aur && g.package_on(p, &env.facts.platform) && !g.required
+                    })
                     .collect();
                 m.settle(n, |i| pkgs[i]);
             }

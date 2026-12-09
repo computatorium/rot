@@ -2,7 +2,7 @@
 //! keymaps and the platform. Read-only; never fails on a missing source
 //! (the set is then empty and validation says so).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use rot_sys::cancel::CancelToken;
@@ -21,11 +21,11 @@ pub fn gather() -> Facts {
     let platform = system::platform(known, &system::machine_info())
         .map(|p| p.id().to_string())
         .unwrap_or_default();
+    let supported = std::fs::read_to_string(SUPPORTED_LOCALES).unwrap_or_default();
     Facts {
         platform,
-        locales: std::fs::read_to_string(SUPPORTED_LOCALES)
-            .map(|t| parse_supported(&t))
-            .unwrap_or_default(),
+        locales: parse_supported(&supported),
+        charsets: parse_charsets(&supported),
         timezones: zones(Path::new(ZONEINFO)),
         keymaps: keymaps(),
     }
@@ -38,6 +38,17 @@ pub fn parse_supported(text: &str) -> BTreeSet<String> {
         .filter_map(|l| l.split_whitespace().next())
         .filter(|n| !n.contains('/') && !n.contains('\\'))
         .map(str::to_string)
+        .collect()
+}
+
+/// Locale name to charset from `SUPPORTED` (`de_DE@euro ISO-8859-15`).
+pub fn parse_charsets(text: &str) -> BTreeMap<String, String> {
+    text.lines()
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| {
+            let mut w = l.split_whitespace();
+            Some((w.next()?.to_string(), w.next()?.to_string()))
+        })
         .collect()
 }
 
@@ -127,6 +138,9 @@ mod tests {
     fn supported_locales() {
         let s = parse_supported("aa_DJ.UTF-8 UTF-8\nen_US.UTF-8 UTF-8\nen_US ISO-8859-1\n#x\n");
         assert!(s.contains("en_US.UTF-8") && s.contains("en_US") && s.len() == 3);
+        let c = parse_charsets("de_DE@euro ISO-8859-15\nen_US.UTF-8 UTF-8\n#x y\n");
+        assert_eq!(c["de_DE@euro"], "ISO-8859-15");
+        assert_eq!(c.len(), 2);
     }
 
     #[test]

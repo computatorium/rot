@@ -6,6 +6,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Constraint, Layout, Margin, Rect};
 use ratatui::text::Line;
 use rot_install::config::StorageChoice;
+use rot_install::system::grub_luks_keymap_warning;
 use rot_storage::units::{GIB, MIB};
 use rot_storage::{Filesystem, Mode, Swap};
 
@@ -95,7 +96,11 @@ fn choice(app: &App) -> Result<StorageChoice, String> {
 
 fn recompute(app: &mut App) {
     let r = match (choice(app), &app.snap) {
-        (Ok(c), Some(snap)) => plan_choice(&c, &app.ids, snap).map(|p| p.describe()),
+        (Ok(c), Some(snap)) => plan_choice(&c, &app.ids, snap).map(|p| {
+            let mut lines = p.describe();
+            lines.extend(grub_luks_keymap_warning(&p, &app.cfg.keymap));
+            lines
+        }),
         (Err(e), _) => Err(e),
         (_, None) => Err("the disks could not be read".into()),
     };
