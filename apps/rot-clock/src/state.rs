@@ -46,18 +46,6 @@ impl Day {
             Day::Sun => "Sun",
         }
     }
-
-    pub fn of(w: jiff::civil::Weekday) -> Day {
-        match w {
-            jiff::civil::Weekday::Monday => Day::Mon,
-            jiff::civil::Weekday::Tuesday => Day::Tue,
-            jiff::civil::Weekday::Wednesday => Day::Wed,
-            jiff::civil::Weekday::Thursday => Day::Thu,
-            jiff::civil::Weekday::Friday => Day::Fri,
-            jiff::civil::Weekday::Saturday => Day::Sat,
-            jiff::civil::Weekday::Sunday => Day::Sun,
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
