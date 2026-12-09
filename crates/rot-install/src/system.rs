@@ -583,6 +583,18 @@ impl<'a> Install<'a> {
         ));
 
         self.bootloader_steps(&r, &cmdline, tf, &mut v)?;
+        if self.shares_esp() {
+            // systemd's boot random seed would create loader/random-seed on
+            // the other systems' ESP; Rot writes only EFI/rot/ there.
+            v.push(r.note(
+                r.cmd(
+                    "Keep the random seed off the shared EFI system partition",
+                    "systemctl",
+                    ["mask", "systemd-boot-random-seed.service"],
+                ),
+                "systemd may write loader/random-seed to the shared EFI system partition (harmless to other systems)",
+            ));
+        }
 
         if self.plan.request.swap == Swap::Zram {
             v.push(r.note(
@@ -652,6 +664,14 @@ impl<'a> Install<'a> {
         }
         v.extend(grub_luks_keymap_warning(self.plan, keymap));
         v
+    }
+
+    /// Whether the UEFI system partition belongs to other systems too
+    /// (mounted at /efi; Rot may write only `EFI/rot/` there).
+    fn shares_esp(&self) -> bool {
+        self.plan.firmware == Firmware::Uefi
+            && self.plan.volume(Role::Esp).is_some_and(|e| !e.created)
+            && self.plan.boot != BootLocation::Esp
     }
 
     fn efi_arch(&self) -> &'static str {
