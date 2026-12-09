@@ -93,10 +93,6 @@ fn parse(args: &[String]) -> Result<Vec<app::Target>, String> {
 
 fn main() {
     let argv = standard::argv(std::env::args_os().skip(1));
-    if argv.version {
-        println!("rot-editor {}", env!("CARGO_PKG_VERSION"));
-        return;
-    }
     let args = argv.text();
     if args.iter().any(|a| a == "-h" || a == "--help") {
         println!("{USAGE}");

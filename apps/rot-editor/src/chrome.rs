@@ -112,17 +112,11 @@ pub fn menu_bar(recent: &[String], t: Toggles) -> MenuBar {
         MenuItem::new("&Line Numbers", "line_numbers").checkable(t.line_numbers),
         MenuItem::new("Show &Whitespace", "whitespace").checkable(t.whitespace),
         sep(),
-        item("Zoom &In", "zoom_in"),
-        item("Zoom &Out", "zoom_out"),
-        item("&Reset Zoom", "zoom_reset"),
-        sep(),
         item("Split &Right", "split_right"),
         item("Split &Down", "split_down"),
         item("&Unsplit", "unsplit"),
         item("Next Tab", "next_tab"),
         item("Previous Tab", "previous_tab"),
-        sep(),
-        item("&Full Screen", "fullscreen"),
     ];
     let search = vec![
         item("&Find\u{2026}", "find"),
@@ -146,6 +140,8 @@ pub fn menu_bar(recent: &[String], t: Toggles) -> MenuBar {
         MenuItem::new("&Read Only", "read_only").checkable(t.read_only),
     ];
     rot_ui::standard_menu_bar(MenuSpec {
+        zoom: true,
+        fullscreen: true,
         file,
         edit,
         view,

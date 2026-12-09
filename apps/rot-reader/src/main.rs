@@ -28,10 +28,6 @@ pub struct Start {
 
 fn main() -> ExitCode {
     let argv = standard::argv(std::env::args_os().skip(1));
-    if argv.version {
-        println!("rot-reader {}", env!("CARGO_PKG_VERSION"));
-        return ExitCode::SUCCESS;
-    }
     let mut start = Start {
         path: None,
         page: None,

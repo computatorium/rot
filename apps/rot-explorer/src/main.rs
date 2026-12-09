@@ -43,10 +43,6 @@ and applies while Explorer runs.";
 fn main() {
     let mut start = None;
     let argv = standard::argv(std::env::args_os().skip(1));
-    if argv.version {
-        println!("rot-explorer {}", env!("CARGO_PKG_VERSION"));
-        return;
-    }
     for a in argv.rest {
         match a.to_str() {
             Some("-h" | "--help") => {

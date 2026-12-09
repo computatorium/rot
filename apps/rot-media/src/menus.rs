@@ -23,6 +23,7 @@ pub fn speed_label(s: f64) -> String {
 
 pub fn bar(recent: &[String]) -> MenuBar {
     rot_ui::standard_menu_bar(MenuSpec {
+        fullscreen: true,
         file: vec![
             MenuItem::new("&Open…", "open"),
             MenuItem::new("Open &folder…", "open_folder"),
@@ -39,7 +40,6 @@ pub fn bar(recent: &[String]) -> MenuBar {
             MenuItem::new("&Tracks", "page.tracks"),
             MenuItem::new("&Genres", "page.genres"),
             MenuItem::separator(),
-            MenuItem::new("&Fullscreen", "fullscreen"),
             MenuItem::new("&Picture in picture", "pip"),
             MenuItem::new("Re&scan library", "refresh"),
         ],

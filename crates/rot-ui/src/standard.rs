@@ -78,7 +78,6 @@ pub fn bind_commands(ui: &mut Ui, schema: &Schema, keys: &KeyMap) -> Vec<Diagnos
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Argv {
     pub preferences: Option<Option<String>>,
-    pub version: bool,
     pub rest: Vec<OsString>,
 }
 
@@ -97,7 +96,13 @@ pub fn argv(args: impl IntoIterator<Item = OsString>) -> Argv {
     while let Some(a) = it.next() {
         let text = a.to_str();
         if text == Some("--version") {
-            out.version = true;
+            let exe = std::env::current_exe().ok();
+            let name = exe
+                .as_deref()
+                .and_then(|p| p.file_name())
+                .map_or_else(|| "rot".into(), |n| n.to_string_lossy());
+            println!("{name} {}", env!("CARGO_PKG_VERSION"));
+            std::process::exit(0);
         } else if text == Some("--preferences") {
             let key = it.next_if(|n| n.to_str().is_some_and(|n| !n.starts_with('-')));
             out.preferences = Some(key.and_then(|k| k.into_string().ok()));
@@ -252,6 +257,10 @@ pub struct MenuSpec {
     pub menus: Vec<(String, Vec<MenuItem>)>,
 
     pub help: Vec<MenuItem>,
+
+    pub zoom: bool,
+
+    pub fullscreen: bool,
 }
 
 pub fn standard_menu_bar(spec: MenuSpec) -> MenuBar {
@@ -275,12 +284,27 @@ pub fn standard_menu_bar(spec: MenuSpec) -> MenuBar {
         vec![MenuItem::new("&Help", "help")],
         with_sep(spec.help, vec![MenuItem::new("&About", "about")]),
     );
+    let mut view = spec.view;
+    if spec.zoom {
+        if !view.is_empty() {
+            view.push(MenuItem::separator());
+        }
+        view.push(MenuItem::new("Zoom &In", "zoom_in"));
+        view.push(MenuItem::new("Zoom &Out", "zoom_out"));
+        view.push(MenuItem::new("&Reset Zoom", "zoom_reset"));
+    }
+    if spec.fullscreen {
+        if !view.is_empty() {
+            view.push(MenuItem::separator());
+        }
+        view.push(MenuItem::new("F&ull Screen", "fullscreen").checkable(false));
+    }
     let mut menus = vec![("&File".to_string(), Menu::new(file))];
     if !edit.is_empty() {
         menus.push(("&Edit".to_string(), Menu::new(edit)));
     }
-    if !spec.view.is_empty() {
-        menus.push(("&View".to_string(), Menu::new(spec.view)));
+    if !view.is_empty() {
+        menus.push(("&View".to_string(), Menu::new(view)));
     }
     for (title, items) in spec.menus {
         menus.push((title, Menu::new(items)));

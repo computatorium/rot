@@ -24,6 +24,7 @@ Browse and edit passwords in your Secret Service keyrings (gnome-keyring or
 KeePassXC), generate passwords, and manage SSH and OpenPGP keys.
 
   --page PAGE     Open this page: passwords or keys.
+  --version       Show the version.
   -h, --help      Show this help.
 
 Keys: Ctrl+N new item, Ctrl+Shift+C copy secret, Ctrl+L lock all, Ctrl+1 and

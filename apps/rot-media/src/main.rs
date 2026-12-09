@@ -34,10 +34,6 @@ cycle subtitles and audio, Ctrl+O open, Ctrl+U open a URL, Ctrl+1..6 pages
 
 fn main() {
     let argv = standard::argv(std::env::args_os().skip(1));
-    if argv.version {
-        println!("rot-media {}", env!("CARGO_PKG_VERSION"));
-        return;
-    }
     let args = argv.text();
     if args.iter().any(|a| a == "-h" || a == "--help") {
         println!("{USAGE}");

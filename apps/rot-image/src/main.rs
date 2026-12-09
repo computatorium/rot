@@ -23,10 +23,6 @@ pub struct Start {
 
 fn main() -> ExitCode {
     let argv = standard::argv(std::env::args_os().skip(1));
-    if argv.version {
-        println!("rot-image {}", env!("CARGO_PKG_VERSION"));
-        return ExitCode::SUCCESS;
-    }
     let mut args: Vec<OsString> = argv.rest;
     if let Some(first) = args.first().and_then(|a| a.to_str()).map(str::to_string) {
         let rest: Vec<String> = args

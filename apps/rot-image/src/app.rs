@@ -2033,7 +2033,7 @@ impl Viewer {
             }
             "zoom_in" => self.zoom_step(ui, 1),
             "zoom_out" => self.zoom_step(ui, -1),
-            "zoom_fit" => self.set_fit(ui, Fit::Window),
+            "zoom_fit" | "zoom_reset" => self.set_fit(ui, Fit::Window),
             "zoom_fill" => self.set_fit(ui, Fit::Fill),
             "zoom_width" => self.set_fit(ui, Fit::Width),
             "zoom_height" => self.set_fit(ui, Fit::Height),
@@ -2286,6 +2286,8 @@ fn menu_bar(cfg: &Config) -> MenuBar {
         .map(|(i, (name, _))| MenuItem::new(*name, format!("ratio.{i}")).radio(5, i == 0))
         .collect();
     rot_ui::standard_menu_bar(MenuSpec {
+        zoom: true,
+        fullscreen: true,
         file: vec![
             MenuItem::new("&Open\u{2026}", "open"),
             MenuItem::new("Open &Folder\u{2026}", "open_folder"),
@@ -2319,15 +2321,12 @@ fn menu_bar(cfg: &Config) -> MenuBar {
             MenuItem::new("Res&ize\u{2026}", "resize"),
         ],
         view: vec![
-            MenuItem::new("Zoom &In", "zoom_in"),
-            MenuItem::new("Zoom &Out", "zoom_out"),
             MenuItem::new("Fit to &Window", "zoom_fit").radio(1, cfg.fit() == Fit::Window),
             MenuItem::new("Fit &Width", "zoom_width").radio(1, cfg.fit() == Fit::Width),
             MenuItem::new("Fit &Height", "zoom_height").radio(1, cfg.fit() == Fit::Height),
             MenuItem::new("&Fill Window", "zoom_fill").radio(1, cfg.fit() == Fit::Fill),
             MenuItem::new("&Actual Size", "zoom_actual").radio(1, cfg.fit() == Fit::Actual),
             MenuItem::separator(),
-            MenuItem::new("F&ull Screen", "fullscreen").checkable(false),
             MenuItem::new("&Slideshow", "slideshow").checkable(false),
             MenuItem::new("&Browse Thumbnails", "browse").checkable(false),
             MenuItem::new("Film&strip", "filmstrip").checkable(cfg.image.filmstrip),
@@ -2356,7 +2355,7 @@ fn menu_bar(cfg: &Config) -> MenuBar {
                 ]),
             ),
             MenuItem::separator(),
-            MenuItem::new("&Reload", "refresh"),
+            MenuItem::new("&Refresh", "refresh"),
         ],
         menus: vec![(
             "&Go".into(),
