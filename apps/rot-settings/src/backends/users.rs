@@ -89,10 +89,7 @@ fn getent(args: &[&str]) -> Result<(bool, String), String> {
 }
 
 pub fn current_user() -> String {
-    ["USER", "LOGNAME"]
-        .iter()
-        .find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty()))
-        .unwrap_or_default()
+    rot_sys::user::user_name(rot_sys::user::uid()).unwrap_or_default()
 }
 
 pub fn read_state() -> Result<UsersState, String> {
