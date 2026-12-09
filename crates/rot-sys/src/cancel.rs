@@ -2,7 +2,7 @@
 //!
 //! A [`CancelToken`] is a flag plus the process groups of running children.
 //! Cancelling sets the flag and sends SIGTERM to every registered group, so a
-//! long `nix build` or `nixos-install` stops promptly without polling.
+//! long `pacstrap` or `mkinitcpio` run stops promptly without polling.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
