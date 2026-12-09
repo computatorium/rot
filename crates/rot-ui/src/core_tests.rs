@@ -146,3 +146,35 @@ fn theme_changes_repaint_semantic_tones_with_the_new_colours() {
     assert!(has(&f, Rgba::rgb(1, 200, 3)), "new urgent colour");
     assert!(!has(&f, old), "nothing stale");
 }
+
+#[test]
+fn text_fields_undo_and_follow_rebound_editing_keys() {
+    let mut t = None;
+    let mut ui = ui_with(300.0, 80.0, 1.0, |ui| {
+        let r = ui.root();
+        t = Some(ui.add(r, TextInput::new(), Layout::default()));
+    });
+    let t = t.unwrap();
+    ui.set_focus(Some(t.id()));
+    for c in ["a", "b", " ", "c"] {
+        ui.key(KeyPress::text(c));
+    }
+    let ctrl = Mods {
+        ctrl: true,
+        ..Mods::default()
+    };
+    ui.key(KeyPress::new(Key::Char('z')).with_mods(ctrl));
+    assert_eq!(ui.get(t).unwrap().value(), "ab ");
+    ui.key(KeyPress::new(Key::Char('y')).with_mods(ctrl));
+    assert_eq!(ui.get(t).unwrap().value(), "ab c");
+    // The app rebinds copy to Ctrl+K: Ctrl+C no longer copies, Ctrl+K does.
+    let mut m = KeyMap::default();
+    m.0.insert("copy".into(), "Ctrl+K".into());
+    assert!(bind_keys(&mut ui, &m, &[]).is_empty());
+    ui.key(KeyPress::new(Key::Char('a')).with_mods(ctrl));
+    ui.take_requests();
+    ui.key(KeyPress::new(Key::Char('c')).with_mods(ctrl));
+    assert!(ui.take_requests().is_empty());
+    ui.key(KeyPress::new(Key::Char('k')).with_mods(ctrl));
+    assert!(matches!(ui.take_requests()[..], [Request::SetClipboard(_)]));
+}

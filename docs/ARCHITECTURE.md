@@ -722,9 +722,8 @@ at least one marker (checked by `ci/rot-dev.py check-gaps`).
 | ui-inputs | rot-ui | stand-alone search field, range (two-thumb slider), date/time, colour, font and file pickers (portal), key-binding capture |
 | ui-data-views | rot-ui | icon grid, breadcrumbs, editable table cells and drag-reordering of columns (the virtualized `Table` and `Tree` are built) |
 | ui-feedback | rot-ui | progress, level meters, sparklines/charts, notifications, banners, empty/error states |
-| ui-rich-text | rot-ui | multi-line editor, undo/redo (also missing in single-line fields), find/replace, rich text view, code editor, image view, custom canvas |
+| ui-rich-text | rot-ui | multi-line editor, find/replace, rich text view, code editor, image view, custom canvas |
 | ui-dnd | rot-ui | drag and drop as source or target |
-| ui-shortcuts | rot-ui | the text field's editing keys (Ctrl+A/C/X/V, Shift+Insert, …) are fixed in code, not in the registry, so they cannot be rebound |
 | ui-accessibility | rot-ui | text fields export value only (no AT-SPI Text caret/selection), list rows and table rows/cells only while visible (counts and real indices are exported; no select/expand/sort/scroll actions on tables), no announcements, full-tree updates; only the main window is exported (not popups, tooltips or dialogs) |
 | text-subpixel-config | rot-text / rot-ui | subpixel rendering exists but no per-output setting enables it (always grayscale) |
 | text-dictionary-breaks | rot-text | no dictionary line/word breaking for Thai, Lao, Khmer, Myanmar, CJK words (parley `complex-scripts` not compiled in) |

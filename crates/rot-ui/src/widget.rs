@@ -514,6 +514,57 @@ impl Cx<'_> {
     pub fn request_focus(&mut self) {
         self.focus_me = true;
     }
+
+    /// The editing command `k` means in a text widget: the chords of the
+    /// standard commands (`copy`, `cut`, `paste`, `select_all`, `undo`,
+    /// `redo`) as the app bound them from its `[keys]`, the Rot defaults
+    /// for those it did not bind. The classic aliases (Shift+Insert,
+    /// Ctrl+Insert, Shift+Delete) always work too.
+    pub fn edit_command(&self, k: &KeyPress) -> Option<EditCmd> {
+        use crate::standard::STANDARD_KEYS;
+        const CMDS: [(&str, EditCmd); 6] = [
+            ("copy", EditCmd::Copy),
+            ("cut", EditCmd::Cut),
+            ("paste", EditCmd::Paste),
+            ("select_all", EditCmd::SelectAll),
+            ("undo", EditCmd::Undo),
+            ("redo", EditCmd::Redo),
+        ];
+        for (name, cmd) in CMDS {
+            let hit = if self.shortcuts.is_bound(name) {
+                self.shortcuts.triggers(name, k)
+            } else {
+                STANDARD_KEYS
+                    .iter()
+                    .filter(|d| d.name == name)
+                    .flat_map(|d| d.chord.split('|'))
+                    .filter_map(|c| crate::shortcut::Chord::parse(c).ok())
+                    .any(|c| c.matches(k))
+            };
+            if hit {
+                return Some(cmd);
+            }
+        }
+        let m = k.mods;
+        match k.key {
+            Key::Insert if m.shift && !m.ctrl && !m.alt => Some(EditCmd::Paste),
+            Key::Insert if m.ctrl && !m.shift && !m.alt => Some(EditCmd::Copy),
+            Key::Delete if m.shift && !m.ctrl && !m.alt => Some(EditCmd::Cut),
+            _ => None,
+        }
+    }
+}
+
+/// Editing commands text widgets take from the keyboard
+/// ([`Cx::edit_command`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditCmd {
+    Copy,
+    Cut,
+    Paste,
+    SelectAll,
+    Undo,
+    Redo,
 }
 
 /// Context for painting one widget.
