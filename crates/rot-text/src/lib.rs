@@ -329,6 +329,50 @@ impl TextSystem {
         }
         TextLayout::new(inner, scale, text.len())
     }
+
+    /// Lay out one line of `text` so it fits `avail` logical px, cut at a
+    /// grapheme boundary and ending in an ellipsis when it does not fit.
+    /// Line breaks and tabs become spaces.
+    pub fn layout_elided(
+        &mut self,
+        text: &str,
+        style: &TextStyle,
+        avail: f32,
+        scale: f32,
+    ) -> TextLayout {
+        let clean;
+        let text = if text.contains(['\n', '\r', '\t']) {
+            clean = text.replace(['\n', '\r', '\t'], " ");
+            clean.as_str()
+        } else {
+            text
+        };
+        let full = self.layout(text, style, None, scale);
+        if full.width() <= avail {
+            return full;
+        }
+        let mut ends = Vec::new();
+        let mut i = 0;
+        while i < text.len() {
+            i = next_grapheme(text, i);
+            ends.push(i);
+        }
+        // Largest prefix whose text + "…" fits (width grows with the prefix).
+        let (mut lo, mut hi) = (0usize, ends.len());
+        let mut best: Option<TextLayout> = None;
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            let cand = format!("{}…", &text[..ends[mid]]);
+            let l = self.layout(&cand, style, None, scale);
+            if l.width() <= avail {
+                best = Some(l);
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        best.unwrap_or_else(|| self.layout("…", style, None, scale))
+    }
 }
 
 /// Clamp a span to the text and to char boundaries.

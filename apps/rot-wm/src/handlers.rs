@@ -10,11 +10,11 @@ use smithay::desktop::{
     WindowSurfaceType, find_popup_root_surface, get_popup_toplevel_coords, layer_map_for_output,
 };
 use smithay::input::pointer::{CursorImageStatus, CursorImageSurfaceData, Focus, PointerHandle};
+use smithay::input::dnd::{DnDGrab, DndGrabHandler, DndTarget, GrabType, Source};
 use smithay::input::{Seat, SeatHandler, SeatState};
 use smithay::output::Output;
 use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode as DecorationMode;
 use smithay::reexports::wayland_server::protocol::wl_buffer::WlBuffer;
-use smithay::reexports::wayland_server::protocol::wl_data_source::WlDataSource;
 use smithay::reexports::wayland_server::protocol::wl_output::WlOutput;
 use smithay::reexports::wayland_server::protocol::wl_seat::WlSeat;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
@@ -34,8 +34,7 @@ use smithay::wayland::pointer_constraints::{PointerConstraintsHandler, with_poin
 use smithay::wayland::seat::WaylandFocus;
 use smithay::wayland::selection::SelectionHandler;
 use smithay::wayland::selection::data_device::{
-    ClientDndGrabHandler, DataDeviceHandler, DataDeviceState, ServerDndGrabHandler,
-    set_data_device_focus,
+    DataDeviceHandler, DataDeviceState, WaylandDndGrabHandler, set_data_device_focus,
 };
 use smithay::wayland::selection::primary_selection::{
     PrimarySelectionHandler, PrimarySelectionState, set_primary_focus,
@@ -55,19 +54,13 @@ use smithay::wayland::shm::{ShmHandler, ShmState};
 use smithay::wayland::xdg_activation::{
     XdgActivationHandler, XdgActivationState, XdgActivationToken, XdgActivationTokenData,
 };
-use smithay::{
-    delegate_compositor, delegate_cursor_shape, delegate_data_device, delegate_dmabuf,
-    delegate_fractional_scale, delegate_idle_inhibit, delegate_idle_notify, delegate_layer_shell,
-    delegate_output, delegate_pointer_constraints, delegate_presentation,
-    delegate_primary_selection, delegate_relative_pointer, delegate_seat, delegate_session_lock,
-    delegate_shm, delegate_viewporter, delegate_xdg_activation, delegate_xdg_decoration,
-    delegate_xdg_shell,
-};
 use tracing::{debug, warn};
 
 use crate::focus::KbTarget;
 use crate::ipc::EventKind;
 use crate::state::{ClientState, Rot};
+
+smithay::delegate_dispatch2!(Rot);
 
 fn has_buffer(s: &WlSurface) -> bool {
     with_renderer_surface_state(s, |st| st.buffer().is_some()).unwrap_or(false)
@@ -179,6 +172,7 @@ impl CompositorHandler for Rot {
 
     fn commit(&mut self, surface: &WlSurface) {
         on_commit_buffer_handler::<Self>(surface);
+        self.backend.early_import(surface);
         if !is_sync_subsurface(surface) {
             let root = root_of(surface);
             if let Some(i) = self
@@ -279,7 +273,6 @@ impl CompositorHandler for Rot {
         self.queue_redraw_all();
     }
 }
-delegate_compositor!(Rot);
 
 impl BufferHandler for Rot {
     fn buffer_destroyed(&mut self, _buffer: &WlBuffer) {}
@@ -290,17 +283,10 @@ impl ShmHandler for Rot {
         &self.c.shm_state
     }
 }
-delegate_shm!(Rot);
 
 impl DmabufHandler for Rot {
     fn dmabuf_state(&mut self) -> &mut DmabufState {
-        // The global is only created together with the state.
-        &mut self
-            .c
-            .dmabuf
-            .as_mut()
-            .expect("dmabuf global without state")
-            .0
+        &mut self.c.dmabuf
     }
 
     fn dmabuf_imported(
@@ -316,7 +302,6 @@ impl DmabufHandler for Rot {
         }
     }
 }
-delegate_dmabuf!(Rot);
 
 // ---- xdg-shell ----------------------------------------------------------
 
@@ -516,7 +501,6 @@ impl XdgShellHandler for Rot {
         self.c.broadcast(EventKind::Window, v);
     }
 }
-delegate_xdg_shell!(Rot);
 
 impl XdgDecorationHandler for Rot {
     fn new_decoration(&mut self, toplevel: ToplevelSurface) {
@@ -537,8 +521,11 @@ impl XdgDecorationHandler for Rot {
     fn unset_mode(&mut self, toplevel: ToplevelSurface) {
         self.request_mode(toplevel, DecorationMode::ServerSide);
     }
+
+    fn decoration_destroyed(&mut self, _toplevel: ToplevelSurface) {
+        // Rot draws no client-visible decorations: nothing changes.
+    }
 }
-delegate_xdg_decoration!(Rot);
 
 // ---- layer shell --------------------------------------------------------
 
@@ -600,7 +587,6 @@ impl WlrLayerShellHandler for Rot {
         }
     }
 }
-delegate_layer_shell!(Rot);
 
 // ---- seat, selection ----------------------------------------------------
 
@@ -628,7 +614,6 @@ impl SeatHandler for Rot {
         self.queue_redraw_all();
     }
 }
-delegate_seat!(Rot);
 
 impl SelectionHandler for Rot {
     type SelectionUserData = ();
@@ -657,7 +642,7 @@ impl SelectionHandler for Rot {
     ) {
         // X11 → Wayland.
         if let Some(xwm) = self.c.xwm.as_mut()
-            && let Err(e) = xwm.send_selection(ty, mime_type, fd, self.c.handle.clone())
+            && let Err(e) = xwm.send_selection(ty, mime_type, fd)
         {
             warn!(error = ?e, "sending X11 selection");
         }
@@ -665,46 +650,65 @@ impl SelectionHandler for Rot {
 }
 
 impl DataDeviceHandler for Rot {
-    fn data_device_state(&self) -> &DataDeviceState {
-        &self.c.data_device_state
+    fn data_device_state(&mut self) -> &mut DataDeviceState {
+        &mut self.c.data_device_state
     }
 }
 
-impl ClientDndGrabHandler for Rot {
-    fn started(
+impl WaylandDndGrabHandler for Rot {
+    fn dnd_requested<S: Source>(
         &mut self,
-        _source: Option<WlDataSource>,
+        source: S,
         icon: Option<WlSurface>,
-        _seat: Seat<Self>,
+        seat: Seat<Self>,
+        serial: Serial,
+        type_: GrabType,
     ) {
         self.c.dnd_icon = icon;
+        let dh = self.c.dh.clone();
+        match type_ {
+            GrabType::Pointer => {
+                if let Some(pointer) = seat.get_pointer()
+                    && let Some(start) = pointer.grab_start_data()
+                {
+                    let grab = DnDGrab::new_pointer(&dh, start, source, seat);
+                    pointer.set_grab(self, grab, serial, Focus::Keep);
+                }
+            }
+            GrabType::Touch => {
+                if let Some(touch) = seat.get_touch()
+                    && let Some(start) = touch.grab_start_data()
+                {
+                    let grab = DnDGrab::new_touch(&dh, start, source, seat);
+                    touch.set_grab(self, grab, serial);
+                }
+            }
+        }
     }
+}
 
-    fn dropped(&mut self, _target: Option<WlSurface>, _validated: bool, _seat: Seat<Self>) {
+impl DndGrabHandler for Rot {
+    fn dropped(
+        &mut self,
+        _target: Option<DndTarget<'_, Self>>,
+        _validated: bool,
+        _seat: Seat<Self>,
+        _location: Point<f64, Logical>,
+    ) {
         self.c.dnd_icon = None;
         self.queue_redraw_all();
     }
 }
 
-impl ServerDndGrabHandler for Rot {
-    fn send(&mut self, _mime_type: String, _fd: OwnedFd, _seat: Seat<Self>) {}
-}
-delegate_data_device!(Rot);
-
 impl PrimarySelectionHandler for Rot {
-    fn primary_selection_state(&self) -> &PrimarySelectionState {
-        &self.c.primary_selection_state
+    fn primary_selection_state(&mut self) -> &mut PrimarySelectionState {
+        &mut self.c.primary_selection_state
     }
 }
-delegate_primary_selection!(Rot);
 
 // ---- outputs and scaling ------------------------------------------------
 
 impl OutputHandler for Rot {}
-delegate_output!(Rot);
-
-delegate_viewporter!(Rot);
-delegate_presentation!(Rot);
 
 impl FractionalScaleHandler for Rot {
     fn new_fractional_scale(&mut self, surface: WlSurface) {
@@ -724,7 +728,6 @@ impl FractionalScaleHandler for Rot {
         }
     }
 }
-delegate_fractional_scale!(Rot);
 
 // ---- activation ---------------------------------------------------------
 
@@ -765,7 +768,6 @@ impl XdgActivationHandler for Rot {
         self.c.xdg_activation_state.remove_token(&token);
     }
 }
-delegate_xdg_activation!(Rot);
 
 // ---- session lock -------------------------------------------------------
 
@@ -783,12 +785,16 @@ impl SessionLockHandler for Rot {
     }
 
     fn new_surface(&mut self, surface: LockSurface, output: WlOutput) {
+        // Only the current locker draws the lock screen (a refused second
+        // locker keeps its object and could otherwise replace surfaces).
+        if !self.c.lock.is_current(surface.ext_session_lock()) {
+            return;
+        }
         if let Some(o) = Output::from_resource(&output) {
             self.new_lock_surface(surface, o);
         }
     }
 }
-delegate_session_lock!(Rot);
 
 // ---- idle ---------------------------------------------------------------
 
@@ -801,19 +807,14 @@ impl IdleInhibitHandler for Rot {
         self.c.idle_inhibitors.remove(&surface);
     }
 }
-delegate_idle_inhibit!(Rot);
 
 impl IdleNotifierHandler for Rot {
     fn idle_notifier_state(&mut self) -> &mut IdleNotifierState<Self> {
         &mut self.c.idle_notifier
     }
 }
-delegate_idle_notify!(Rot);
 
 // ---- pointer ------------------------------------------------------------
-
-delegate_cursor_shape!(Rot);
-delegate_relative_pointer!(Rot);
 
 impl PointerConstraintsHandler for Rot {
     fn new_constraint(&mut self, surface: &WlSurface, pointer: &PointerHandle<Self>) {
@@ -851,14 +852,12 @@ impl PointerConstraintsHandler for Rot {
         }
     }
 }
-delegate_pointer_constraints!(Rot);
 
 impl smithay::wayland::drm_syncobj::DrmSyncobjHandler for Rot {
     fn drm_syncobj_state(&mut self) -> Option<&mut smithay::wayland::drm_syncobj::DrmSyncobjState> {
         self.c.syncobj.as_mut()
     }
 }
-smithay::delegate_drm_syncobj!(Rot);
 
 /// Keep `WaylandFocus` in use for trait method resolution on WlSurface.
 #[allow(dead_code)]

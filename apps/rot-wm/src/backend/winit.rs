@@ -11,7 +11,7 @@ use smithay::output::{Mode, Output, PhysicalProperties, Subpixel};
 use smithay::reexports::calloop::EventLoop;
 use smithay::reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback;
 use smithay::utils::Transform;
-use smithay::wayland::dmabuf::{DmabufFeedbackBuilder, DmabufState};
+use smithay::wayland::dmabuf::DmabufFeedbackBuilder;
 use smithay::wayland::presentation::Refresh;
 use tracing::{info, warn};
 
@@ -58,6 +58,7 @@ pub fn init(
             subpixel: Subpixel::Unknown,
             make: "Rot".into(),
             model: "Nested".into(),
+            serial_number: String::new(),
         },
     );
     output.create_global::<Rot>(&rot.c.dh);
@@ -75,7 +76,10 @@ pub fn init(
             .ok()
             .and_then(|d| d.try_get_render_node().ok().flatten());
     rot.c.shm_state.update_formats(shm);
-    let mut dmabuf_state = DmabufState::new();
+    rot.c.capture.dma = node.map(|n| {
+        crate::capture::dma_constraints(n, renderer.egl_context().dmabuf_render_formats())
+    });
+    let dmabuf_state = &mut rot.c.dmabuf;
     let global = match node.and_then(|n| {
         DmabufFeedbackBuilder::new(n.dev_id(), formats.clone())
             .build()
@@ -87,7 +91,7 @@ pub fn init(
             dmabuf_state.create_global::<Rot>(&rot.c.dh, formats)
         }
     };
-    rot.c.dmabuf = Some((dmabuf_state, global));
+    rot.c.dmabuf_global = Some(global);
 
     rot.add_output(output.clone());
 
@@ -120,24 +124,26 @@ pub fn render(rot: &mut Rot, output: &Output) {
     let Some(damage) = w.damage.as_mut() else {
         return;
     };
-    let clear = crate::render::output_elements(c, w.backend.renderer(), output, true);
+    let mut elements = std::mem::take(&mut c.elements);
+    let clear =
+        crate::render::output_elements(c, w.backend.renderer(), output, true, &mut elements);
     let age = w.backend.buffer_age().unwrap_or(0);
-    let elements = &c.elements;
     let result = w
         .backend
         .bind()
         .map_err(|e| e.to_string())
         .and_then(|(r, mut fb)| {
             damage
-                .render_output(r, &mut fb, age, elements, clear)
+                .render_output(r, &mut fb, age, &elements, clear)
                 .map(|res| (res.damage.cloned(), res.states))
                 .map_err(|e| format!("{e:?}"))
         });
-    c.elements.clear();
+    elements.clear();
+    c.elements = elements;
     match result {
         Ok((dmg, states)) => {
             c.after_render(output, &states, None);
-            crate::screencopy::serve(c, w.backend.renderer(), output, dmg.is_some());
+            crate::capture::serve(c, w.backend.renderer(), output, dmg.is_some());
 
             if let Some(dmg) = dmg {
                 if let Err(e) = w.backend.submit(Some(&dmg)) {

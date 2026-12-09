@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // tests
+
 use rot_layout::{Layout, LayoutParams, PxRect, Rect, Side, arrange, arrange_px, snap};
 
 const LAYOUTS: [Layout; 12] = [

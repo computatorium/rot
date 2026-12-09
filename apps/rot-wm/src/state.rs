@@ -119,6 +119,11 @@ impl Lock {
         !matches!(self.phase, LockPhase::Unlocked)
     }
 
+    /// Whether `obj` is the lock object of the current locker.
+    pub fn is_current(&self, obj: &ExtSessionLockV1) -> bool {
+        self.lock_obj.as_ref() == Some(obj)
+    }
+
     /// A locker client is connected (or locking). A locked session whose
     /// locker died has none: it stays blank and a new locker must be able
     /// to take over, or the user could never unlock.
@@ -221,7 +226,9 @@ pub struct Core {
     pub _xdg_decoration_state: XdgDecorationState,
     pub layer_shell_state: WlrLayerShellState,
     pub shm_state: ShmState,
-    pub dmabuf: Option<(DmabufState, DmabufGlobal)>,
+    pub dmabuf: DmabufState,
+    /// Created by the backend once the renderer's formats are known.
+    pub dmabuf_global: Option<DmabufGlobal>,
     pub _output_manager_state: OutputManagerState,
     pub seat_state: SeatState<Rot>,
     pub data_device_state: DataDeviceState,
@@ -239,7 +246,7 @@ pub struct Core {
     pub syncobj: Option<smithay::wayland::drm_syncobj::DrmSyncobjState>,
     pub toplevels: crate::toplevels::Toplevels,
     pub workspaces: crate::workspaces::Workspaces,
-    pub screencopy: crate::screencopy::Screencopy,
+    pub capture: crate::capture::Capture,
     pub popups: PopupManager,
     pub seat: Seat<Rot>,
     pub pointer: PointerHandle<Rot>,
@@ -260,16 +267,28 @@ pub struct Core {
     /// output name; cleared by a reload.
     pub output_runtime: HashMap<String, crate::backend::OutputSettings>,
     pub outman: crate::outman::OutputManagement,
+    /// Connected displays that are switched off (kept by the backend).
+    pub heads_off: Vec<crate::backend::OffHead>,
+    pub gamma: crate::gamma::Gamma,
     /// Header ids per (window, active) for tree tab/stack headers.
     pub header_ids: HashMap<WindowId, BorderIds>,
     /// Render elements, reused every frame (no per-frame reallocation).
-    pub elements: Vec<crate::render::RotElement>,
+    pub elements: Vec<crate::render::RotElement<smithay::backend::renderer::gles::GlesRenderer>>,
 
     // XWayland
     pub xwm: Option<smithay::xwayland::X11Wm>,
     pub x_display: Option<u32>,
     pub xwayland_running: bool,
-    pub xwayland_restarts: u32,
+    pub xwm_retired: Vec<smithay::xwayland::X11Wm>,
+    /// Event source of the running XWayland server.
+    pub x_source: Option<smithay::reexports::calloop::RegistrationToken>,
+    /// Consecutive failed XWayland starts (see `xwayland.rs`).
+    pub xwayland_failed: u32,
+    pub xwayland_started: Option<std::time::Instant>,
+    /// The X11 display sockets (bound once per session).
+    pub xsockets: Option<crate::xwayland::XSockets>,
+    /// Sources watching them while XWayland is not running.
+    pub x_listen: Vec<smithay::reexports::calloop::RegistrationToken>,
     /// Mapped override-redirect X11 windows, bottom first.
     pub x11_or: Vec<smithay::xwayland::X11Surface>,
     /// Last state sent to each X11 window (rect, fullscreen, activated).
@@ -286,6 +305,9 @@ pub struct Core {
     pub config: Validated,
     pub config_paths: Paths,
     pub colors: Colors,
+    /// UI typography (tab/stack titles).
+    pub typography: rot_theme::Typography,
+    pub titles: crate::titles::Titles,
     pub theme_commit: smithay::backend::renderer::utils::CommitCounter,
     pub lock: Lock,
     /// A layer surface given focus by a click (on-demand interactivity).
@@ -579,6 +601,7 @@ impl Core {
                     surface,
                     output,
                     sd,
+                    None,
                     states,
                     default_primary_scanout_output_compare,
                 );
@@ -697,14 +720,10 @@ impl Rot {
         crate::tearing::create_global(&dh);
         let toplevels = crate::toplevels::Toplevels::new(&dh);
         let workspaces = crate::workspaces::Workspaces::new(&dh);
-        // ROT-GAP(wm-image-copy-capture): ext-image-copy-capture-v1 /
-        // ext-image-capture-source-v1 are not offered; grim and
-        // xdg-desktop-portal-wlr use wlr-screencopy below.
-        let screencopy = crate::screencopy::Screencopy::new(&dh);
-        // ROT-GAP(wm-gamma-control): wlr-gamma-control (gammastep, wlsunset)
-        // is not offered; it needs per-CRTC GAMMA_LUT commits alongside
-        // DrmCompositor.
+        crate::screencopy::create_global(&dh);
+        let capture = crate::capture::Capture::new(&dh);
         let outman = crate::outman::OutputManagement::new(&dh);
+        let gamma = crate::gamma::Gamma::new(&dh);
 
         let mut seat = seat_state.new_wl_seat(&dh, backend.seat_name());
         let pointer = seat.add_pointer();
@@ -726,9 +745,9 @@ impl Rot {
             }
         }
 
-        let colors = crate::theme::load().unwrap_or_else(|e| {
+        let look = crate::theme::load().unwrap_or_else(|e| {
             warn!(error = %format!("{e:#}"), "appearance settings unusable; using the built-in palette");
-            Colors::builtin()
+            crate::theme::Look::builtin()
         });
 
         let wm = Wm::new(&config);
@@ -747,7 +766,8 @@ impl Rot {
                 _xdg_decoration_state,
                 layer_shell_state,
                 shm_state,
-                dmabuf: None,
+                dmabuf: DmabufState::new(),
+                dmabuf_global: None,
                 _output_manager_state,
                 seat_state,
                 data_device_state,
@@ -764,7 +784,7 @@ impl Rot {
                 syncobj: None,
                 toplevels,
                 workspaces,
-                screencopy,
+                capture,
                 popups: PopupManager::default(),
                 seat,
                 pointer,
@@ -779,12 +799,19 @@ impl Rot {
                 border_ids: HashMap::new(),
                 output_runtime: HashMap::new(),
                 outman,
+                heads_off: Vec::new(),
+                gamma,
                 header_ids: HashMap::new(),
                 elements: Vec::new(),
                 xwm: None,
                 x_display: None,
                 xwayland_running: false,
-                xwayland_restarts: 0,
+                xwm_retired: Vec::new(),
+                x_source: None,
+                xwayland_failed: 0,
+                xwayland_started: None,
+                xsockets: None,
+                x_listen: Vec::new(),
                 x11_or: Vec::new(),
                 x11_conf: HashMap::new(),
                 dpms_off: false,
@@ -794,7 +821,9 @@ impl Rot {
                 swipe: None,
                 config,
                 config_paths,
-                colors,
+                colors: look.colors,
+                typography: look.typography,
+                titles: crate::titles::Titles::default(),
                 theme_commit: Default::default(),
                 lock: Lock::default(),
                 layer_focus: None,
@@ -875,7 +904,8 @@ impl Rot {
             layer_map_for_output(output).unmap_layer(&l);
         }
         self.c.lock.output_removed(output);
-        self.c.screencopy.output_removed(output);
+        self.c.capture.output_removed(output);
+        self.c.gamma.output_removed(output);
         self.c.space.unmap_output(output);
         self.c.wm.state.remove_output(e.id);
         info!(output = %output.name(), "output removed");
@@ -1022,6 +1052,7 @@ impl Rot {
         self.c.wm.state.remove_window(id);
         self.c.border_ids.remove(&id);
         self.c.header_ids.remove(&id);
+        self.c.titles.retain(|w| w != id);
         self.c.x11_conf.remove(&id);
         self.c.mapped.remove(&id);
         self.c.toplevels.window_removed(id);
@@ -1224,14 +1255,30 @@ impl Rot {
         }
         crate::toplevels::refresh(self);
         crate::workspaces::refresh(self);
+        crate::capture::refresh(self);
     }
 
     // ---- redraw --------------------------------------------------------
 
     pub fn queue_redraw_all(&mut self) {
-        let outs: Vec<Output> = self.c.outputs.iter().map(|e| e.output.clone()).collect();
-        for o in outs {
+        for i in 0..self.c.outputs.len() {
+            let o = self.c.outputs[i].output.clone();
             self.queue_redraw(&o);
+        }
+    }
+
+    /// The cursor moved from `old` to `new`: redraw only the outputs it
+    /// left or entered (not every output on every motion event).
+    pub fn queue_redraw_cursor(&mut self, old: Point<f64, Logical>, new: Point<f64, Logical>) {
+        for i in 0..self.c.outputs.len() {
+            let o = self.c.outputs[i].output.clone();
+            let Some(g) = self.c.space.output_geometry(&o) else {
+                continue;
+            };
+            let g = g.to_f64();
+            if g.contains(old) || g.contains(new) {
+                self.queue_redraw(&o);
+            }
         }
     }
 
@@ -1382,7 +1429,11 @@ impl Rot {
         self.c.lock.confirm_if_done();
         // Drop all grabs so no client keeps input.
         if let Some(p) = self.c.seat.get_pointer() {
-            p.unset_grab(self, SERIAL_COUNTER.next_serial(), 0);
+            p.unset_grab(
+                self,
+                SERIAL_COUNTER.next_serial(),
+                smithay::backend::input::InputTime::now(),
+            );
         }
         if let Some(k) = self.c.seat.get_keyboard() {
             k.unset_grab(self);
@@ -1433,14 +1484,23 @@ impl Rot {
     // ---- config --------------------------------------------------------
 
     /// Re-read wm.toml and appearance; keep the last good config on error.
+    /// Use new appearance settings (only changes cause redraws).
+    pub fn set_look(&mut self, look: crate::theme::Look) {
+        if look.typography != self.c.typography {
+            self.c.typography = look.typography;
+            self.c.titles.clear();
+        } else if look.colors == self.c.colors {
+            return;
+        }
+        self.c.colors = look.colors;
+        self.c.theme_commit.increment();
+        self.queue_redraw_all();
+    }
+
     pub fn reload(&mut self) -> Result<(), String> {
         let mut errs = Vec::new();
         match crate::theme::load() {
-            Ok(c) if c != self.c.colors => {
-                self.c.colors = c;
-                self.c.theme_commit.increment();
-            }
-            Ok(_) => {}
+            Ok(look) => self.set_look(look),
             Err(e) => errs.push(format!("appearance (kept previous colours): {e:#}")),
         }
         match self.c.config_paths.load() {
@@ -1459,10 +1519,12 @@ impl Rot {
 
                 self.apply_input_config();
                 self.reset_idle_timer();
+                crate::xwayland::reconfigure(self);
                 let outs: Vec<Output> = self.c.outputs.iter().map(|e| e.output.clone()).collect();
                 for o in outs {
                     crate::backend::apply_output_config(self, &o);
                 }
+                crate::backend::sync_enabled(self);
                 info!("configuration reloaded");
             }
             Err(e) => {
@@ -1572,6 +1634,8 @@ impl Rot {
             Action::FocusDir(d) => Some(st.focus_dir(d)),
             Action::MoveDir(d) => Some(st.move_dir(d)),
             Action::SwapMaster => Some(st.swap_master()),
+            Action::Split(orient) => Some(st.tree_split(orient)),
+            Action::Container(kind) => Some(st.tree_set_kind(kind)),
             Action::MasterRatio(d) => o.map(|o| {
                 let r = st
                     .output(o)

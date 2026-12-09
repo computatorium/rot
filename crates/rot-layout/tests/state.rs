@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // tests
+
 use rot_layout::{
     Dir, Layout, LayoutMode, OutputId, Pattern, Placement, Point, Position, PxRect, Rect, Rule,
     RuleActions, RuleMatch, State, Tags, WindowId, WindowKind, WindowProps, default_rules, place,

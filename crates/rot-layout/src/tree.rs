@@ -328,8 +328,9 @@ impl Tree {
                 break;
             }
             if count == 1 {
-                if let Node::Container { children, .. } = node {
-                    let (only, _) = children.pop().expect("one child");
+                if let Node::Container { children, .. } = node
+                    && let Some((only, _)) = children.pop()
+                {
                     *node = only;
                 }
                 break;
@@ -339,7 +340,7 @@ impl Tree {
                 self.root = None;
                 break;
             }
-            let idx = parent.pop().expect("non-empty");
+            let Some(idx) = parent.pop() else { break };
             if let Node::Container {
                 children, active, ..
             } = root.at_mut(&parent)
@@ -363,7 +364,9 @@ impl Tree {
             return false;
         };
         let (axis, fwd) = (dir.orient(), dir.forward());
-        let root = self.root.as_mut().expect("path implies root");
+        let Some(root) = self.root.as_mut() else {
+            return false;
+        };
         for depth in (0..path.len()).rev() {
             let idx = path[depth];
             let Node::Container { kind, children, .. } = root.at_mut(&path[..depth]) else {
@@ -385,8 +388,15 @@ impl Tree {
             // Leaf is nested under child `idx`: lift it out next to that child.
             let anc = path[..depth].to_vec();
             let before = len;
-            let (leaf, _) = self.detach(&path).expect("leaf exists");
-            let root = self.root.as_mut().expect("ancestor survives");
+            let Some((leaf, _)) = self.detach(&path) else {
+                return false;
+            };
+            // The ancestor survives the detach (it has another child).
+            let Some(root) = self.root.as_mut() else {
+                self.root = Some(leaf);
+                self.set_focus(id);
+                return true;
+            };
             if let Node::Container { children, .. } = root.at_mut(&anc) {
                 let shift = before - children.len();
                 let pos = if fwd { idx + 1 - shift } else { idx };
@@ -405,8 +415,14 @@ impl Tree {
         {
             return false; // already at the edge of a matching root
         }
-        let (leaf, _) = self.detach(&path).expect("leaf exists");
-        let old = self.root.take().expect("sibling remains");
+        let Some((leaf, _)) = self.detach(&path) else {
+            return false;
+        };
+        let Some(old) = self.root.take() else {
+            // It was the only window: nothing to wrap.
+            self.root = Some(leaf);
+            return false;
+        };
         let children = if fwd {
             vec![(old, 1.0), (leaf, 1.0)]
         } else {
@@ -435,7 +451,9 @@ impl Tree {
         let Some(path) = self.focus.and_then(|f| self.path(f)) else {
             return;
         };
-        let root = self.root.as_mut().expect("path implies root");
+        let Some(root) = self.root.as_mut() else {
+            return;
+        };
         if !path.is_empty() {
             let parent = &path[..path.len() - 1];
             if let Node::Container { kind, children, .. } = root.at_mut(parent)
@@ -458,7 +476,9 @@ impl Tree {
         let Some(path) = self.focus.and_then(|f| self.path(f)) else {
             return false;
         };
-        let root = self.root.as_mut().expect("path implies root");
+        let Some(root) = self.root.as_mut() else {
+            return false;
+        };
         for depth in (0..path.len()).rev() {
             let idx = path[depth];
             if let Node::Container { kind, children, .. } = root.at_mut(&path[..depth])

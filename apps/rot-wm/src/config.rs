@@ -239,6 +239,9 @@ pub enum OutputTransform {
 #[serde(deny_unknown_fields)]
 pub struct OutputConfig {
     pub name: String,
+    /// `false` leaves the display dark (its windows move to the others).
+    #[serde(default)]
+    pub enable: Option<bool>,
     /// `WxH`, `WxH@Hz` or `preferred`.
     #[serde(default)]
     pub mode: Option<String>,
@@ -335,6 +338,7 @@ impl Validated {
     }
 
     /// The compiled-in defaults (always valid; guarded by a test).
+    #[allow(clippy::panic)] // compiled-in data; `defaults_validate_and_bind_the_documented_keys` checks it
     pub fn defaults() -> Validated {
         from_layers(&[]).unwrap_or_else(|e| panic!("built-in wm.toml is invalid: {}", e.join("; ")))
     }

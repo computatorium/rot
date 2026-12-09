@@ -5,8 +5,11 @@
 //! See `docs/ARCHITECTURE.md` ("Compositor").
 
 mod backend;
+mod capture;
 mod cursor;
+mod edid;
 mod focus;
+mod gamma;
 mod handlers;
 mod idle;
 mod input;
@@ -23,6 +26,7 @@ mod spawn;
 mod state;
 mod tearing;
 mod theme;
+mod titles;
 mod toplevels;
 mod wm;
 mod workspaces;

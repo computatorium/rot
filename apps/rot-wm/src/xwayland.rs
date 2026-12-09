@@ -9,10 +9,15 @@
 //! above every window. Clipboard and primary selection are bridged both
 //! ways. X11 windows use client scale `xwayland.scale` (default 1).
 //!
-//! XWayland is started once the Wayland socket exists (eagerly; see the
-//! `wm-xwayland-lazy` gap) and restarted (at most 3 times) if it dies.
+//! XWayland starts on demand: at session start Rot binds the X11 display
+//! sockets itself (so `DISPLAY` is exported at once) and spawns XWayland
+//! when the first X11 client connects, handing it those sockets with
+//! `-listenfd` (the waiting connection is accepted by XWayland). If it
+//! exits, the sockets are watched again and the next X11 client starts a
+//! new one; three failed starts in a row stop that (clients are refused,
+//! not left hanging).
 
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::process::Stdio;
 
 use rot_layout::{Rect, WindowId, WindowKind, WindowProps};
@@ -52,8 +57,9 @@ pub enum X11Class {
 /// - DIALOG, or NORMAL/none that is modal or has a fixed size → Dialog
 ///   (floats centred; transient ones over their parent);
 /// - UTILITY, TOOLBAR, SPLASH → Utility (floats centred);
-/// - MENU, DROPDOWN_MENU, POPUP_MENU, TOOLTIP, NOTIFICATION that are not
-///   override-redirect → Popup (floats where the client put it, no focus);
+/// - MENU, DROPDOWN_MENU, POPUP_MENU, TOOLTIP, NOTIFICATION, COMBO, DND
+///   and DOCK that are not override-redirect → Popup (floats where the
+///   client put it, no focus);
 /// - everything else → Normal (tiles). Transient-for alone is handled by
 ///   the built-in transient rule (floats over the parent).
 pub fn x11_kind(ty: Option<WmWindowType>, modal: bool, fixed_size: bool) -> X11Class {
@@ -61,58 +67,256 @@ pub fn x11_kind(ty: Option<WmWindowType>, modal: bool, fixed_size: bool) -> X11C
     let kind = match ty {
         Some(T::Dialog) => WindowKind::Dialog,
         Some(T::Utility | T::Toolbar | T::Splash) => WindowKind::Utility,
-        Some(T::Menu | T::DropdownMenu | T::PopupMenu | T::Tooltip | T::Notification) => {
-            WindowKind::Popup
-        }
+        Some(
+            T::Menu
+            | T::DropdownMenu
+            | T::PopupMenu
+            | T::Tooltip
+            | T::Notification
+            | T::Combo
+            | T::Dnd
+            | T::Dock,
+        ) => WindowKind::Popup,
+        Some(T::Desktop) => WindowKind::Normal,
         Some(T::Normal) | None if modal || fixed_size => WindowKind::Dialog,
         Some(T::Normal) | None => WindowKind::Normal,
     };
     X11Class::Managed(kind)
 }
 
-const MAX_RESTARTS: u32 = 3;
+/// Window managers of exited XWayland servers kept for late callbacks.
+const RETIRED_WMS: usize = 2;
 
-/// Spawn XWayland; the window manager attaches when it is ready.
+/// Consecutive failed starts after which XWayland is given up.
+const MAX_FAILED_STARTS: u32 = 3;
+
+/// X11 display sockets owned by Rot (filesystem and abstract), with the
+/// display's lock file. Dropping removes both files.
+pub struct XSockets {
+    display: u32,
+    fds: Vec<OwnedFd>,
+}
+
+impl Drop for XSockets {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(format!("/tmp/.X11-unix/X{}", self.display));
+        let _ = std::fs::remove_file(format!("/tmp/.X{}-lock", self.display));
+    }
+}
+
+impl XSockets {
+    /// Claim the first free display from :0 to :32 (stale locks of dead
+    /// servers are taken over).
+    fn bind() -> std::io::Result<XSockets> {
+        let _ = std::fs::create_dir("/tmp/.X11-unix");
+        for d in 0..33 {
+            if !grab_lock(d) {
+                continue;
+            }
+            match open_sockets(d) {
+                Ok(fds) => return Ok(XSockets { display: d, fds }),
+                Err(e) => {
+                    warn!(display = d, error = %e, "X11 display sockets");
+                    let _ = std::fs::remove_file(format!("/tmp/.X{d}-lock"));
+                }
+            }
+        }
+        Err(std::io::Error::new(
+            std::io::ErrorKind::AddrInUse,
+            "no free X11 display between :0 and :32",
+        ))
+    }
+}
+
+/// Create `/tmp/.X<d>-lock` with our pid, or take over a stale one.
+fn grab_lock(d: u32) -> bool {
+    use std::io::Write;
+    let path = format!("/tmp/.X{d}-lock");
+    for _ in 0..2 {
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut f) => {
+                if writeln!(f, "{:>10}", std::process::id()).is_ok() {
+                    return true;
+                }
+                let _ = std::fs::remove_file(&path);
+                return false;
+            }
+            Err(_) => {
+                let pid = std::fs::read_to_string(&path)
+                    .ok()
+                    .and_then(|s| s.trim().parse::<i32>().ok());
+                // A lock whose owner is gone is stale.
+                let stale = pid.is_some_and(|p| {
+                    p > 0
+                        && std::path::Path::new(&format!("/proc/{p}"))
+                            .symlink_metadata()
+                            .is_err()
+                });
+                if !stale || std::fs::remove_file(&path).is_err() {
+                    return false;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn open_sockets(d: u32) -> std::io::Result<Vec<OwnedFd>> {
+    use smithay::reexports::rustix::net::{
+        AddressFamily, SocketAddrUnix, SocketFlags, SocketType, bind, listen, socket_with,
+    };
+    let path = format!("/tmp/.X11-unix/X{d}");
+    let _ = std::fs::remove_file(&path);
+    let mut fds = Vec::with_capacity(2);
+    for addr in [
+        SocketAddrUnix::new(path.as_bytes())?,
+        SocketAddrUnix::new_abstract_name(path.as_bytes())?,
+    ] {
+        let fd = socket_with(
+            AddressFamily::UNIX,
+            SocketType::STREAM,
+            SocketFlags::CLOEXEC | SocketFlags::NONBLOCK,
+            None,
+        )?;
+        bind(&fd, &addr)?;
+        listen(&fd, 64)?;
+        fds.push(fd);
+    }
+    Ok(fds)
+}
+
+/// Bind the X11 display (once per session) and wait for the first client.
 pub fn start(rot: &mut Rot) {
-    // ROT-GAP(wm-xwayland-lazy): XWayland starts with the session, not on
-    // the first X11 connection: Smithay 0.7 binds the X11 sockets inside
-    // `XWayland::spawn`, so Rot cannot listen first and spawn on demand.
-    if !rot.c.config.raw.xwayland.enable || rot.c.xwayland_running {
+    if !rot.c.config.raw.xwayland.enable || rot.c.xsockets.is_some() {
+        rot.xwayland_settled();
         return;
+    }
+    match XSockets::bind() {
+        Ok(s) => {
+            info!(
+                display = s.display,
+                "X11 display ready; XWayland starts with the first X11 client"
+            );
+            rot.c.x_display = Some(s.display);
+            rot.c.xsockets = Some(s);
+            rot.update_child_env();
+            listen_for_clients(rot);
+        }
+        Err(e) => warn!(error = %e, "no X11 display; X11 programs will not run"),
+    }
+    rot.xwayland_settled();
+}
+
+/// Watch the display sockets; the first connection starts XWayland (or,
+/// after repeated failures, is refused).
+fn listen_for_clients(rot: &mut Rot) {
+    use smithay::reexports::calloop::generic::Generic;
+    use smithay::reexports::calloop::{Interest, Mode, PostAction};
+    let Some(s) = &rot.c.xsockets else { return };
+    let mut fds = Vec::with_capacity(s.fds.len());
+    for fd in &s.fds {
+        match fd.try_clone() {
+            Ok(f) => fds.push(f),
+            Err(e) => {
+                error!(error = %e, "X11 socket");
+                return;
+            }
+        }
+    }
+    for fd in fds {
+        let src = Generic::new(fd, Interest::READ, Mode::Level);
+        let res = rot.c.handle.insert_source(src, |_, fd, rot| {
+            if rot.c.xwayland_failed >= MAX_FAILED_STARTS || !rot.c.config.raw.xwayland.enable {
+                // Given up or disabled: refuse instead of leaving the client waiting.
+                // SAFETY: not used to close or replace the descriptor.
+                let fd = unsafe { fd.get_mut() };
+                while smithay::reexports::rustix::net::accept(&*fd).is_ok() {}
+                return Ok(PostAction::Continue);
+            }
+            rot.c.handle.insert_idle(spawn);
+            Ok(PostAction::Disable)
+        });
+        match res {
+            Ok(t) => rot.c.x_listen.push(t),
+            Err(e) => error!(error = %e, "X11 socket source"),
+        }
+    }
+}
+
+fn stop_listening(rot: &mut Rot) {
+    for t in rot.c.x_listen.drain(..) {
+        rot.c.handle.remove(t);
+    }
+}
+
+/// Spawn XWayland on Rot's sockets; the window manager attaches when it
+/// is ready.
+fn spawn(rot: &mut Rot) {
+    if rot.c.xwayland_running || rot.c.exiting {
+        return;
+    }
+    stop_listening(rot);
+    let Some(s) = &rot.c.xsockets else { return };
+    // Inheritable duplicates (dup clears close-on-exec) for `-listenfd`;
+    // closed again right after the spawn.
+    let mut inherit = Vec::with_capacity(s.fds.len());
+    for fd in &s.fds {
+        match smithay::reexports::rustix::io::dup(fd) {
+            Ok(d) => inherit.push(d),
+            Err(e) => {
+                error!(error = %e, "X11 socket");
+                return;
+            }
+        }
+    }
+    let mut args = Vec::with_capacity(2 * inherit.len());
+    for d in &inherit {
+        args.push("-listenfd".to_string());
+        args.push(d.as_raw_fd().to_string());
     }
     let cursor = &rot.c.config.raw.input.cursor;
     let env = [
         ("XCURSOR_THEME", cursor.theme.clone()),
         ("XCURSOR_SIZE", cursor.size.to_string()),
     ];
-    let (xwayland, client) = match XWayland::spawn(
+    let spawned = XWayland::spawn(
         &rot.c.dh,
         None,
         env,
-        true,
+        args,
+        false,
         Stdio::null(),
         Stdio::null(),
         |_| (),
-    ) {
+    );
+    drop(inherit);
+    let (xwayland, client) = match spawned {
         Ok(x) => x,
         Err(e) => {
-            warn!(error = %e, "XWayland could not be started (is xorg-xwayland installed?); X11 programs will not run");
-            rot.xwayland_settled();
+            warn!(error = %e, "XWayland could not be started (is xorg-xwayland installed?)");
+            start_failed(rot);
             return;
         }
     };
     rot.c.xwayland_running = true;
+    rot.c.xwayland_started = Some(std::time::Instant::now());
+    info!("X11 client connected; starting XWayland");
     let res = rot
         .c
         .handle
         .insert_source(xwayland, move |event, _, rot| match event {
             XWaylandEvent::Ready {
                 x11_socket,
-                display_number,
+                display_number: _,
             } => {
                 let scale = rot.c.config.raw.xwayland.scale;
                 rot.client_compositor_state(&client).set_client_scale(scale);
-                match X11Wm::start_wm(rot.c.handle.clone(), x11_socket, client.clone()) {
+                let dh = rot.c.dh.clone();
+                match X11Wm::start_wm(rot.c.handle.clone(), &dh, x11_socket, client.clone()) {
                     Ok(mut wm) => {
                         if let Some((px, size, hot)) = rot.c.cursors.default_image()
                             && let Err(e) = wm.set_cursor(&px, size.into(), hot.into())
@@ -120,24 +324,60 @@ pub fn start(rot: &mut Rot) {
                             warn!(error = %e, "XWayland root cursor");
                         }
                         rot.c.xwm = Some(wm);
-                        rot.c.x_display = Some(display_number);
-                        info!(display = display_number, scale, "XWayland ready");
-                        rot.update_child_env();
+                        info!(display = ?rot.c.x_display, scale, "XWayland ready");
                     }
                     Err(e) => error!(error = %e, "attaching the X11 window manager failed"),
                 }
-                rot.xwayland_settled();
             }
             XWaylandEvent::Error => {
                 warn!("XWayland exited during startup");
                 rot.c.xwayland_running = false;
-                rot.xwayland_settled();
+                // Not from inside this source's own callback.
+                rot.c.handle.insert_idle(|rot| {
+                    forget_server(rot);
+                    start_failed(rot);
+                });
             }
         });
-    if let Err(e) = res {
-        error!(error = %e, "XWayland event source");
-        rot.c.xwayland_running = false;
-        rot.xwayland_settled();
+    match res {
+        // Kept until the server exits: it owns XWayland's own display lock.
+        Ok(t) => rot.c.x_source = Some(t),
+        Err(e) => {
+            error!(error = %e, "XWayland event source");
+            rot.c.xwayland_running = false;
+            start_failed(rot);
+        }
+    }
+}
+
+/// Drop the event source of an exited server (and with it its display
+/// lock and sockets).
+fn forget_server(rot: &mut Rot) {
+    if let Some(t) = rot.c.x_source.take() {
+        rot.c.handle.remove(t);
+    }
+}
+
+/// A start failed: count it and wait for the next client (refused once
+/// the limit is reached).
+fn start_failed(rot: &mut Rot) {
+    rot.c.xwayland_failed += 1;
+    if rot.c.xwayland_failed >= MAX_FAILED_STARTS {
+        error!(
+            "XWayland failed to start {MAX_FAILED_STARTS} times; X11 clients are refused until reload"
+        );
+    }
+    listen_for_clients(rot);
+}
+
+/// `[xwayland] enable` turned off: refuse X11 from now on (the running
+/// server keeps its clients until it exits).
+pub fn reconfigure(rot: &mut Rot) {
+    if rot.c.config.raw.xwayland.enable {
+        rot.c.xwayland_failed = 0;
+        if rot.c.xsockets.is_none() {
+            start(rot);
+        }
     }
 }
 
@@ -157,7 +397,7 @@ impl Rot {
         }
         let geo = x.geometry();
         let fixed = matches!((x.min_size(), x.max_size()), (Some(a), Some(b)) if a == b && a.w > 0);
-        let X11Class::Managed(kind) = x11_kind(x.window_type(), x.is_popup(), fixed);
+        let X11Class::Managed(kind) = x11_kind(x.window_type(), x.is_modal(), fixed);
         let parent = x.is_transient_for().and_then(|t| {
             self.c
                 .windows
@@ -207,8 +447,16 @@ impl Rot {
 
     /// XWayland went away: forget its windows, maybe restart it.
     fn xwayland_lost(&mut self) {
-        self.c.xwm = None;
-        self.c.x_display = None;
+        // Keep the dead window manager a while: clipboard transfers still
+        // in flight call back into it (by id) after the disconnect.
+        if let Some(old) = self.c.xwm.take() {
+            if self.c.xwm_retired.len() == RETIRED_WMS {
+                self.c.xwm_retired.remove(0);
+            }
+            self.c.xwm_retired.push(old);
+        }
+        // `DISPLAY` stays: the sockets are Rot's and outlive the server.
+        forget_server(self);
         self.c.xwayland_running = false;
         self.c.x11_or.clear();
         let ids: Vec<WindowId> = self
@@ -221,17 +469,22 @@ impl Rot {
         for id in ids {
             self.unmanage(id);
         }
-        self.update_child_env();
-        if self.c.xwayland_restarts < MAX_RESTARTS && !self.c.exiting {
-            self.c.xwayland_restarts += 1;
-            warn!(
-                attempt = self.c.xwayland_restarts,
-                "XWayland disconnected; restarting"
-            );
-            start(self);
+        // A crash right after starting counts as a failed start.
+        if self
+            .c
+            .xwayland_started
+            .take()
+            .is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(10))
+        {
+            self.c.xwayland_failed += 1;
         } else {
-            error!("XWayland disconnected; not restarting (too many failures)");
+            self.c.xwayland_failed = 0;
         }
+        if self.c.exiting {
+            return;
+        }
+        warn!("XWayland exited; the next X11 client starts it again");
+        listen_for_clients(self);
     }
 }
 
@@ -248,7 +501,6 @@ impl XWaylandShellHandler for Rot {
         self.queue_redraw_all();
     }
 }
-smithay::delegate_xwayland_shell!(Rot);
 
 impl XWaylandKeyboardGrabHandler for Rot {
     fn keyboard_focus_for_xsurface(&self, surface: &WlSurface) -> Option<KbTarget> {
@@ -260,15 +512,23 @@ impl XWaylandKeyboardGrabHandler for Rot {
         })
     }
 }
-smithay::delegate_xwayland_keyboard_grab!(Rot);
 
 impl XwmHandler for Rot {
-    fn xwm_state(&mut self, _xwm: XwmId) -> &mut X11Wm {
-        // Smithay only calls this for the running window manager.
-        self.c
-            .xwm
-            .as_mut()
-            .expect("X11 event without a running X11 window manager")
+    fn xwm_state(&mut self, xwm: XwmId) -> &mut X11Wm {
+        let c = &mut self.c;
+        let current = c.xwm.as_ref().is_some_and(|w| w.id() == xwm);
+        let retired = c.xwm_retired.iter().position(|w| w.id() == xwm);
+        match (current, retired) {
+            (false, Some(i)) => &mut c.xwm_retired[i],
+            _ => {
+                #[allow(clippy::expect_used)]
+                // Smithay calls this only from sources of a window manager Rot keeps (current or retired)
+                c.xwm
+                    .as_mut()
+                    .or(c.xwm_retired.last_mut())
+                    .expect("X11 callback with no window manager ever started")
+            }
+        }
     }
 
     fn new_window(&mut self, _xwm: XwmId, _window: X11Surface) {}
@@ -332,10 +592,10 @@ impl XwmHandler for Rot {
                 g.loc.y = y;
             }
             if let Some(w) = w {
-                g.size.w = w as i32;
+                g.size.w = i32::try_from(w).unwrap_or(i32::MAX);
             }
             if let Some(h) = h {
-                g.size.h = h as i32;
+                g.size.h = i32::try_from(h).unwrap_or(i32::MAX);
             }
             let _ = window.configure(g);
             return;

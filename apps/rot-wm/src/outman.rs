@@ -8,8 +8,10 @@
 //! stops there, `apply` then sets every head and on any failure restores
 //! the previous settings of the heads it already changed. Applied
 //! settings live until the next config reload (`wm.toml` stays the
-//! persistent source). Disabling an output is refused (failed) —
-//! see the `wm-output-disable` gap. Sandboxed clients cannot bind it.
+//! persistent source). Heads can be disabled and enabled again (the
+//! backend keeps switched-off displays as disabled heads); a
+//! configuration that disables every head fails. Sandboxed clients
+//! cannot bind it.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -86,14 +88,12 @@ pub fn validate(
         let Some(r) = req.get(name) else {
             return Err(Invalid::Unconfigured(name.clone()));
         };
-        // ROT-GAP(wm-output-disable): turning a connected output off (and
-        // moving its windows) is not implemented; such requests fail.
-        if !r.enabled {
-            return Err(Invalid::Failed(format!(
-                "{name}: disabling outputs is not supported"
-            )));
-        }
         let mut s = *cur;
+        s.enabled = r.enabled;
+        if !r.enabled {
+            out.push((name.clone(), s));
+            continue;
+        }
         if let Some(m) = r.mode.or(r.custom_mode) {
             // Custom modes must match an advertised mode (±1 Hz):
             // Rot does not generate CVT timings.
@@ -136,12 +136,18 @@ pub fn validate(
     if let Some(extra) = req.keys().find(|n| !heads.iter().any(|(h, ..)| h == *n)) {
         return Err(Invalid::Failed(format!("{extra}: no such output")));
     }
+    if !out.iter().any(|(_, s)| s.enabled) {
+        return Err(Invalid::Failed(
+            "at least one output must stay enabled".into(),
+        ));
+    }
     Ok(out)
 }
 
 /// What a manager was last told about one head.
 #[derive(Clone, Debug, PartialEq)]
 struct HeadState {
+    enabled: bool,
     modes: Vec<ModeInfo>,
     current: Option<ModeInfo>,
     preferred: Option<ModeInfo>,
@@ -186,6 +192,7 @@ fn head_state(rot: &Rot, o: &Output) -> HeadState {
     let g = rot.c.space.output_geometry(o).unwrap_or_default();
     let p = o.physical_properties();
     HeadState {
+        enabled: true,
         modes: o.modes().into_iter().map(ModeInfo::from).collect(),
         current: o.current_mode().map(ModeInfo::from),
         preferred: o.preferred_mode().map(ModeInfo::from),
@@ -200,6 +207,21 @@ fn head_state(rot: &Rot, o: &Output) -> HeadState {
             .is_some_and(|e| e.vrr != VrrMode::Off),
         description: o.description(),
         physical: (p.size.w, p.size.h),
+    }
+}
+
+fn off_state(h: &crate::backend::OffHead) -> HeadState {
+    HeadState {
+        enabled: false,
+        modes: h.modes.clone(),
+        current: None,
+        preferred: h.preferred,
+        position: (0, 0),
+        transform: Transform::Normal,
+        scale: 1.0,
+        vrr: false,
+        description: h.description.clone(),
+        physical: h.physical,
     }
 }
 
@@ -245,7 +267,9 @@ fn send_head(
         if now.physical.0 > 0 && now.physical.1 > 0 {
             h.physical_size(now.physical.0, now.physical.1);
         }
-        h.enabled(1);
+    }
+    if old.is_none_or(|o| o.enabled != now.enabled) {
+        h.enabled(i32::from(now.enabled));
     }
     if old.is_none_or(|o| o.modes != now.modes || o.preferred != now.preferred) {
         for (m, _) in head.modes.drain(..) {
@@ -270,6 +294,12 @@ fn send_head(
             head.modes.push((m, *mi));
         }
     }
+    if !now.enabled {
+        // A disabled head has no current mode, position or scale.
+        return;
+    }
+    // Everything is new to a client that saw the head disabled.
+    let old = old.filter(|o| o.enabled);
     let modes_resent = old.is_none_or(|o| o.modes != now.modes || o.preferred != now.preferred);
     if (modes_resent || old.is_none_or(|o| o.current != now.current))
         && let Some(c) = now.current
@@ -306,6 +336,12 @@ pub fn refresh(rot: &mut Rot) {
         .outputs
         .iter()
         .map(|e| (e.output.name(), head_state(rot, &e.output)))
+        .chain(
+            rot.c
+                .heads_off
+                .iter()
+                .map(|h| (h.name.clone(), off_state(h))),
+        )
         .collect();
     let dh = rot.c.dh.clone();
     let om = &mut rot.c.outman;
@@ -420,6 +456,13 @@ fn run_config(rot: &mut Rot, cfg: &ZwlrOutputConfigurationV1, data: &ConfigData,
         cfg.cancelled();
         return;
     }
+    let off = rot.c.heads_off.iter().map(|h| {
+        let s = OutputSettings {
+            enabled: false,
+            ..rot.c.output_settings(&h.name)
+        };
+        (h.name.clone(), h.modes.clone(), s)
+    });
     let heads: Vec<(String, Vec<ModeInfo>, OutputSettings)> = rot
         .c
         .outputs
@@ -442,6 +485,7 @@ fn run_config(rot: &mut Rot, cfg: &ZwlrOutputConfigurationV1, data: &ConfigData,
                 s,
             )
         })
+        .chain(off)
         .collect();
     let plan = match validate(&heads, &st.heads) {
         Ok(p) => p,
@@ -465,6 +509,12 @@ fn run_config(rot: &mut Rot, cfg: &ZwlrOutputConfigurationV1, data: &ConfigData,
     }
     let previous: Vec<(String, OutputSettings)> =
         heads.iter().map(|(n, _, s)| (n.clone(), *s)).collect();
+    // Switch heads on and off first (outputs come and go), then set the
+    // remaining settings of enabled ones.
+    for (name, s) in &plan {
+        rot.c.output_runtime.insert(name.clone(), *s);
+    }
+    crate::backend::sync_enabled(rot);
     let mut done: Vec<String> = Vec::new();
     for (name, s) in &plan {
         let Some(o) = rot
@@ -493,6 +543,7 @@ fn run_config(rot: &mut Rot, cfg: &ZwlrOutputConfigurationV1, data: &ConfigData,
                     }
                 }
             }
+            crate::backend::sync_enabled(rot);
             cfg.failed();
             rot.outputs_changed();
             return;
@@ -774,6 +825,7 @@ mod tests {
 
     fn cur() -> OutputSettings {
         OutputSettings {
+            enabled: true,
             mode: None,
             scale: 1.0,
             transform: Transform::Normal,
@@ -848,11 +900,21 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_requests_fail_without_side_effects() {
+    fn heads_can_be_disabled_but_not_all() {
         let mut req = HashMap::new();
         req.insert("DP-1".to_string(), on());
         req.insert("HDMI-A-1".to_string(), HeadRequest::default()); // disable
+        let p = validate(&heads(), &req).unwrap();
+        assert!(!p.iter().find(|(n, _)| n == "HDMI-A-1").unwrap().1.enabled);
+        assert!(p.iter().find(|(n, _)| n == "DP-1").unwrap().1.enabled);
+        req.insert("DP-1".to_string(), HeadRequest::default());
         assert!(matches!(validate(&heads(), &req), Err(Invalid::Failed(_))));
+    }
+
+    #[test]
+    fn unsupported_requests_fail_without_side_effects() {
+        let mut req = HashMap::new();
+        req.insert("DP-1".to_string(), on());
         req.insert(
             "HDMI-A-1".to_string(),
             HeadRequest {

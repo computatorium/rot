@@ -30,6 +30,7 @@ compositor = [
     "dep:futures-lite",
     "dep:libc",
     "dep:rot-desktop",
+    "dep:rot-text",
     "dep:rot-theme",
     "dep:serde_json",
     "dep:smithay",
@@ -50,6 +51,7 @@ rot-core.workspace = true
 rot-desktop = { path = "../../crates/rot-desktop", optional = true }
 rot-layout = { workspace = true, features = ["serde"] }
 rot-sys.workspace = true
+rot-text = { path = "../../crates/rot-text", optional = true }
 rot-theme = { workspace = true, optional = true }
 serde.workspace = true
 serde_json = { workspace = true, optional = true }
@@ -57,13 +59,14 @@ toml.workspace = true
 tracing = { version = "0.1", optional = true }
 tracing-subscriber = { version = "0.3", optional = true, default-features = false, features = ["env-filter", "fmt", "ansi", "std"] }
 xcursor = { version = "0.3", optional = true }
-xkbcommon = "0.8"
+xkbcommon = "0.9"
 zbus = { version = "5", default-features = false, features = ["async-io"], optional = true }
 calloop = { version = "0.14", optional = true, features = ["signals"] }
 
 [dependencies.smithay]
 optional = true
-version = "=0.7.0"
+git = "https://github.com/Smithay/smithay"
+rev = "2bfaac35071c939d093102ccb4edec072c55fe5b"
 default-features = false
 features = [
     "backend_drm",
@@ -75,6 +78,7 @@ features = [
     "backend_winit",
     "desktop",
     "renderer_gl",
+    "renderer_multi",
     "wayland_frontend",
     "xwayland",
 ]

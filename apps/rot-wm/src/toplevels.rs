@@ -68,6 +68,11 @@ impl Toplevels {
         self.entries.entry(id).or_default();
     }
 
+    /// The window behind an ext-foreign-toplevel handle.
+    pub fn window_of(&self, h: &ForeignToplevelHandle) -> Option<WindowId> {
+        h.user_data().get::<WindowId>().copied()
+    }
+
     pub fn window_removed(&mut self, id: WindowId) {
         if let Some(e) = self.entries.remove(&id) {
             if let Some(h) = e.ext {
@@ -182,7 +187,11 @@ pub fn refresh(rot: &mut Rot) {
         let tl = &mut rot.c.toplevels;
         let e = tl.entries.entry(id).or_default();
         match &e.ext {
-            None => e.ext = Some(tl.ext.new_toplevel::<Rot>(&now.title, &now.app_id)),
+            None => {
+                let h = tl.ext.new_toplevel::<Rot>(&now.title, &now.app_id);
+                h.user_data().insert_if_missing(|| id);
+                e.ext = Some(h);
+            }
             Some(h) => {
                 let old = e.sent.as_ref();
                 let mut changed = false;
@@ -213,7 +222,6 @@ impl ForeignToplevelListHandler for Rot {
         &mut self.c.toplevels.ext
     }
 }
-smithay::delegate_foreign_toplevel_list!(Rot);
 
 // ---- wlr-foreign-toplevel-management -------------------------------------
 
