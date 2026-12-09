@@ -282,7 +282,7 @@ menu = "View"
 
 [[command]]
 name = "new_task"
-chord = "Ctrl+Shift+N"
+chord = "Ctrl+Shift+T"
 scope = "global"
 label = "New task"
 menu = "File"

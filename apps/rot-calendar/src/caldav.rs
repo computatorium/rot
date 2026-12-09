@@ -226,7 +226,11 @@ impl Http {
                 "--proto",
                 "=http,https",
                 "--proto-redir",
-                if url.starts_with("https://") { "=https" } else { "=http,https" },
+                if url.starts_with("https://") {
+                    "=https"
+                } else {
+                    "=http,https"
+                },
                 "--max-filesize",
                 "64M",
                 "-A",
