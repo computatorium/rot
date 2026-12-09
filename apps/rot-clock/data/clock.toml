@@ -1,0 +1,38 @@
+# Rot Clock: defaults. Override in ~/.config/rot/clock.toml (changes apply
+# while the window is open). Alarms, timers and places are state, not
+# preferences: ~/.local/state/rot/clock/state.toml.
+schema = 1
+
+[clock]
+# The page shown at start: world | alarms | timers | stopwatch
+page = "world"
+# World clocks show seconds.
+seconds = false
+# How times are written: locale | 24h | 12h
+format = "locale"
+# Played in a loop with pw-play while an alarm or timer rings.
+sound = "/usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga"
+# An alarm or timer stops ringing by itself after this many minutes (1..=60).
+ring_minutes = 5
+# Snooze length in minutes (1..=60).
+snooze_minutes = 10
+# Alarm timers may wake the machine from suspend (WakeSystem=). Needs the
+# right to set wake alarms; Clock turns it off again and says so if the
+# user manager refuses.
+wake_system = false
+
+[keys]
+# Standard commands (quit, close, preferences, help, refresh, copy, ...) are
+# in rot-ui; these are Clock's own. Several chords: "A|B"; "" unbinds.
+# "page.world" = "Ctrl+1"
+# "page.alarms" = "Ctrl+2"
+# "page.timers" = "Ctrl+3"
+# "page.stopwatch" = "Ctrl+4"
+# new = "Ctrl+N"
+# toggle = "Ctrl+E"
+# reset = "Ctrl+R"
+# delete = "Delete"
+# start_stop = "Space"
+# lap = "l"
+# move_up = "Alt+Up"
+# move_down = "Alt+Down"

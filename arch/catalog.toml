@@ -237,6 +237,13 @@ description = "Polkit, portals, XWayland, removable media, power management and 
 packages = ["polkit", "xdg-desktop-portal", "xdg-desktop-portal-gtk", "xdg-desktop-portal-wlr", "xdg-user-dirs", "xdg-utils", "xorg-xwayland", "udisks2", "upower", "power-profiles-daemon", "inter-font", "ttf-ibm-plex", "terminus-font", "noto-fonts", "noto-fonts-emoji", "wl-clipboard", "greetd", "greetd-tuigreet"]
 
 [[group]]
+id = "rot-apps"
+name = "Rot applications"
+category = "desktop"
+description = "Rot's editor, viewers, media player and desktop utilities."
+rot = ["rot-clock"]
+
+[[group]]
 id = "firefox"
 name = "Firefox"
 category = "applications"
@@ -705,14 +712,14 @@ id = "standard"
 name = "Rot Standard"
 description = "The complete desktop: applications, media, printing and snapshots."
 desktop = "rot"
-groups = ["base", "kernel", "kernel-arm64", "firmware", "asahi", "rot-cli", "network", "microcode", "console-tools", "storage-tools", "snapshots", "zram", "audio", "bluetooth", "desktop-base", "graphics-mesa", "graphics-pc", "foot", "firefox", "multimedia", "printing", "firmware-updates", "aur-helper", "fonts-international", "accessibility"]
+groups = ["base", "kernel", "kernel-arm64", "firmware", "asahi", "rot-cli", "network", "microcode", "console-tools", "storage-tools", "snapshots", "zram", "audio", "bluetooth", "desktop-base", "rot-apps", "graphics-mesa", "graphics-pc", "foot", "firefox", "multimedia", "printing", "firmware-updates", "aur-helper", "fonts-international", "accessibility"]
 
 [[profile]]
 id = "workstation"
 name = "Workstation"
 description = "Standard plus development, containers, virtualization and office."
 desktop = "rot"
-groups = ["base", "kernel", "kernel-arm64", "firmware", "asahi", "rot-cli", "network", "microcode", "console-tools", "storage-tools", "snapshots", "zram", "audio", "bluetooth", "desktop-base", "graphics-mesa", "graphics-pc", "foot", "firefox", "multimedia", "printing", "firmware-updates", "aur-helper", "fonts-international", "fonts-programming", "accessibility", "devel-base", "devel-rust", "devel-python", "containers", "virtualization", "office", "networking-tools"]
+groups = ["base", "kernel", "kernel-arm64", "firmware", "asahi", "rot-cli", "network", "microcode", "console-tools", "storage-tools", "snapshots", "zram", "audio", "bluetooth", "desktop-base", "rot-apps", "graphics-mesa", "graphics-pc", "foot", "firefox", "multimedia", "printing", "firmware-updates", "aur-helper", "fonts-international", "fonts-programming", "accessibility", "devel-base", "devel-rust", "devel-python", "containers", "virtualization", "office", "networking-tools"]
 
 [[profile]]
 id = "gaming"
