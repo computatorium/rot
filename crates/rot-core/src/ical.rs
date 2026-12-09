@@ -593,6 +593,11 @@ pub fn resolve_zone(tzid: &str, cal: Option<&Component>) -> Option<TimeZone> {
             return Some(tz);
         }
     }
+    if let Some(iana) = alias_of(id)
+        && let Ok(tz) = TimeZone::get(iana)
+    {
+        return Some(tz);
+    }
     let vtz = cal?.children_named("VTIMEZONE").find(|c| {
         c.text("TZID")
             .is_some_and(|t| t.trim().trim_matches('"') == id)
@@ -602,7 +607,163 @@ pub fn resolve_zone(tzid: &str, cal: Option<&Component>) -> Option<TimeZone> {
     {
         return Some(tz);
     }
-    let latest = vtz
+    zone_from_rules(vtz)
+}
+
+const ALIASES: &[(&str, &str)] = &[
+    ("UTC", "UTC"),
+    ("GMT Standard Time", "Europe/London"),
+    ("Greenwich Standard Time", "Atlantic/Reykjavik"),
+    ("W. Europe Standard Time", "Europe/Berlin"),
+    ("Central Europe Standard Time", "Europe/Budapest"),
+    ("Central European Standard Time", "Europe/Warsaw"),
+    ("Romance Standard Time", "Europe/Paris"),
+    ("E. Europe Standard Time", "Europe/Chisinau"),
+    ("GTB Standard Time", "Europe/Bucharest"),
+    ("FLE Standard Time", "Europe/Kiev"),
+    ("Russian Standard Time", "Europe/Moscow"),
+    ("Turkey Standard Time", "Europe/Istanbul"),
+    ("Israel Standard Time", "Asia/Jerusalem"),
+    ("Egypt Standard Time", "Africa/Cairo"),
+    ("South Africa Standard Time", "Africa/Johannesburg"),
+    ("W. Central Africa Standard Time", "Africa/Lagos"),
+    ("E. Africa Standard Time", "Africa/Nairobi"),
+    ("Arab Standard Time", "Asia/Riyadh"),
+    ("Arabian Standard Time", "Asia/Dubai"),
+    ("Iran Standard Time", "Asia/Tehran"),
+    ("Pakistan Standard Time", "Asia/Karachi"),
+    ("India Standard Time", "Asia/Kolkata"),
+    ("Bangladesh Standard Time", "Asia/Dhaka"),
+    ("SE Asia Standard Time", "Asia/Bangkok"),
+    ("China Standard Time", "Asia/Shanghai"),
+    ("Singapore Standard Time", "Asia/Singapore"),
+    ("Taipei Standard Time", "Asia/Taipei"),
+    ("W. Australia Standard Time", "Australia/Perth"),
+    ("Tokyo Standard Time", "Asia/Tokyo"),
+    ("Korea Standard Time", "Asia/Seoul"),
+    ("AUS Eastern Standard Time", "Australia/Sydney"),
+    ("E. Australia Standard Time", "Australia/Brisbane"),
+    ("Cen. Australia Standard Time", "Australia/Adelaide"),
+    ("New Zealand Standard Time", "Pacific/Auckland"),
+    ("Hawaiian Standard Time", "Pacific/Honolulu"),
+    ("Alaskan Standard Time", "America/Anchorage"),
+    ("Pacific Standard Time", "America/Los_Angeles"),
+    ("Mountain Standard Time", "America/Denver"),
+    ("US Mountain Standard Time", "America/Phoenix"),
+    ("Central Standard Time", "America/Chicago"),
+    ("Central America Standard Time", "America/Guatemala"),
+    ("Canada Central Standard Time", "America/Regina"),
+    ("Central Standard Time (Mexico)", "America/Mexico_City"),
+    ("Eastern Standard Time", "America/New_York"),
+    ("US Eastern Standard Time", "America/Indianapolis"),
+    ("SA Pacific Standard Time", "America/Bogota"),
+    ("Atlantic Standard Time", "America/Halifax"),
+    ("Newfoundland Standard Time", "America/St_Johns"),
+    ("E. South America Standard Time", "America/Sao_Paulo"),
+    ("Argentina Standard Time", "America/Buenos_Aires"),
+    ("SA Western Standard Time", "America/La_Paz"),
+    ("Pacific Standard Time (Mexico)", "America/Tijuana"),
+    ("Eastern", "America/New_York"),
+    ("Central", "America/Chicago"),
+    ("Mountain", "America/Denver"),
+    ("Pacific", "America/Los_Angeles"),
+    ("US/Eastern", "America/New_York"),
+    ("US/Central", "America/Chicago"),
+    ("US/Mountain", "America/Denver"),
+    ("US/Pacific", "America/Los_Angeles"),
+];
+
+fn alias_of(id: &str) -> Option<&'static str> {
+    ALIASES
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(id))
+        .map(|(_, iana)| *iana)
+}
+
+struct Transition {
+    offset: Offset,
+    month: i8,
+    week: i8,
+    day: u8,
+    time: Time,
+    start: DateTime,
+}
+
+fn transition_of(c: &Component) -> Option<Transition> {
+    let start = c.get("DTSTART").and_then(When::parse)?.civil();
+    let offset = c.get("TZOFFSETTO").and_then(|p| parse_offset(&p.value))?;
+    let rule = c.get("RRULE").and_then(|p| recur::Rule::parse(&p.value).ok())?;
+    if rule.freq != recur::Freq::Yearly || rule.interval != 1 {
+        return None;
+    }
+    let (Some(&month), [by_day]) = (rule.by_month.first(), rule.by_day.as_slice()) else {
+        return None;
+    };
+    let week = match by_day.nth {
+        n @ 1..=4 => n,
+        -1 => 5,
+        _ => return None,
+    };
+    let day = u8::try_from(by_day.day.to_sunday_zero_offset()).ok()?;
+    Some(Transition {
+        offset,
+        month: i8::try_from(month).ok()?,
+        week,
+        day,
+        time: start.time(),
+        start,
+    })
+}
+
+fn posix_offset(o: Offset) -> String {
+    let s = -o.seconds();
+    let a = s.abs();
+    format!(
+        "{}{}:{:02}:{:02}",
+        if s < 0 { "-" } else { "" },
+        a / 3600,
+        a / 60 % 60,
+        a % 60
+    )
+}
+
+fn posix_name(o: Offset) -> String {
+    format!("<{}>", format_offset(o))
+}
+
+fn posix_rule(t: &Transition) -> String {
+    format!(
+        "M{}.{}.{}/{}:{:02}:{:02}",
+        t.month,
+        t.week,
+        t.day,
+        t.time.hour(),
+        t.time.minute(),
+        t.time.second()
+    )
+}
+
+fn zone_from_rules(vtz: &Component) -> Option<TimeZone> {
+    let latest = |name: &str| {
+        vtz.children_named(name)
+            .filter_map(transition_of)
+            .max_by_key(|t| t.start)
+    };
+    if let (Some(std), Some(dst)) = (latest("STANDARD"), latest("DAYLIGHT")) {
+        let posix = format!(
+            "{}{}{}{},{},{}",
+            posix_name(std.offset),
+            posix_offset(std.offset),
+            posix_name(dst.offset),
+            posix_offset(dst.offset),
+            posix_rule(&dst),
+            posix_rule(&std)
+        );
+        if let Ok(tz) = TimeZone::posix(&posix) {
+            return Some(tz);
+        }
+    }
+    let fixed = vtz
         .children
         .iter()
         .filter(|c| c.name == "STANDARD" || c.name == "DAYLIGHT")
@@ -612,7 +773,7 @@ pub fn resolve_zone(tzid: &str, cal: Option<&Component>) -> Option<TimeZone> {
             Some((c.name == "STANDARD", start, off))
         })
         .max_by_key(|(std, start, _)| (*std, *start))?;
-    Some(TimeZone::fixed(latest.2))
+    Some(TimeZone::fixed(fixed.2))
 }
 
 pub fn vtimezone(tzid: &str, tz: &TimeZone, year: i16) -> Option<Component> {
