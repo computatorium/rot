@@ -33,10 +33,9 @@ impl Eol {
     }
 
     pub fn detect(text: &str) -> Eol {
-        let head = text.get(..text.len().min(1 << 18)).unwrap_or(text);
         let (mut lf, mut crlf, mut cr) = (0usize, 0usize, 0usize);
         let mut prev = ' ';
-        for c in head.chars() {
+        for c in text.chars().take(1 << 18) {
             match c {
                 '\n' if prev == '\r' => {
                     crlf += 1;
