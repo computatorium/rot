@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use rot_base::Lru;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -8,6 +8,7 @@ use serde::Deserialize;
 pub const DEFAULT_THEME: &str = "Adwaita";
 
 const CACHE_MAX: usize = 1024;
+const THEMES_MAX: usize = 32;
 const EXTENSIONS: [&str; 2] = ["png", "svg"];
 
 pub fn theme_name() -> String {
@@ -151,8 +152,8 @@ pub struct Icons {
     theme: String,
     bases: Vec<PathBuf>,
     pixmaps: Vec<PathBuf>,
-    themes: Mutex<HashMap<(String, Vec<PathBuf>), Themed>>,
-    cache: Mutex<HashMap<Key, Option<PathBuf>>>,
+    themes: Mutex<Lru<(String, Vec<PathBuf>), Themed>>,
+    cache: Mutex<Lru<Key, Option<PathBuf>>>,
 }
 
 impl Icons {
@@ -161,8 +162,8 @@ impl Icons {
             theme: theme.to_string(),
             bases,
             pixmaps,
-            themes: Mutex::new(HashMap::new()),
-            cache: Mutex::new(HashMap::new()),
+            themes: Mutex::new(Lru::new(THEMES_MAX)),
+            cache: Mutex::new(Lru::new(CACHE_MAX)),
         }
     }
 
@@ -191,15 +192,17 @@ impl Icons {
             return None;
         }
         let key = (name.to_string(), size, scale, extra.map(Path::to_path_buf));
-        if let Some(hit) = self.cache.lock().ok().and_then(|c| c.get(&key).cloned()) {
+        if let Some(hit) = self
+            .cache
+            .lock()
+            .ok()
+            .and_then(|mut c| c.get(&key).cloned())
+        {
             return hit;
         }
         let found = self.find(name, size.max(1) as i32, scale.max(1) as i32, extra);
         if let Ok(mut c) = self.cache.lock() {
-            if c.len() >= CACHE_MAX {
-                c.clear();
-            }
-            c.insert(key, found.clone());
+            c.insert(key, found.clone(), 1);
         }
         found
     }
@@ -248,7 +251,12 @@ impl Icons {
             return None;
         }
         let key = (name.to_string(), bases.to_vec());
-        if let Some(t) = self.themes.lock().ok().and_then(|m| m.get(&key).cloned()) {
+        if let Some(t) = self
+            .themes
+            .lock()
+            .ok()
+            .and_then(|mut m| m.get(&key).cloned())
+        {
             return t;
         }
         let roots: Vec<PathBuf> = bases
@@ -268,10 +276,7 @@ impl Icons {
                 })
             });
         if let Ok(mut m) = self.themes.lock() {
-            if m.len() >= CACHE_MAX {
-                m.clear();
-            }
-            m.insert(key, t.clone());
+            m.insert(key, t.clone(), 1);
         }
         t
     }

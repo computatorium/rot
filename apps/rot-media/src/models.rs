@@ -1,20 +1,16 @@
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
+
+use rot_base::Lru;
 
 use rot_ui::{Cell, Image, SortDir, TableModel};
 
+use rot_core::fmt::clock;
+
 use crate::library::{Song, album_key};
 use crate::player::Entry;
-
-pub fn clock(secs: f64) -> String {
-    let t = secs.max(0.0) as u64;
-    let (h, m, s) = (t / 3600, t / 60 % 60, t % 60);
-    if h > 0 {
-        format!("{h}:{m:02}:{s:02}")
-    } else {
-        format!("{m}:{s:02}")
-    }
-}
 
 pub fn file_title(path: &str) -> String {
     let name = path.rsplit('/').next().unwrap_or(path);
@@ -129,11 +125,20 @@ pub struct Group {
     pub secs: u32,
 }
 
-#[derive(Default)]
 pub struct GroupModel {
     pub groups: Vec<Group>,
-    pub covers: HashMap<String, Image>,
+    pub covers: Rc<RefCell<Lru<u64, Image>>>,
     pub albums: bool,
+}
+
+impl Default for GroupModel {
+    fn default() -> GroupModel {
+        GroupModel {
+            groups: Vec::new(),
+            covers: Rc::new(RefCell::new(Lru::new(0))),
+            albums: false,
+        }
+    }
 }
 
 impl TableModel for GroupModel {
@@ -165,7 +170,10 @@ impl TableModel for GroupModel {
 
     fn thumbnail(&self, row: usize) -> Option<Image> {
         let g = self.groups.get(row)?;
-        self.covers.get(&album_key(&g.artist, &g.name)).cloned()
+        self.covers
+            .borrow_mut()
+            .get(&album_key(&g.artist, &g.name))
+            .cloned()
     }
 }
 

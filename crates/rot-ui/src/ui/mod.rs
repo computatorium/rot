@@ -146,6 +146,7 @@ pub struct Ui {
     last_frame: Option<std::time::Instant>,
 
     touched: Vec<WidgetId>,
+    run: Vec<WidgetId>,
 
     tip: Option<Tip>,
 }
@@ -206,6 +207,7 @@ impl Ui {
             animating: Vec::new(),
             last_frame: None,
             touched: Vec::new(),
+            run: Vec::new(),
             tip: None,
         };
         ui.root = ui.insert_node(

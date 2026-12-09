@@ -2823,11 +2823,11 @@ impl Explorer {
                     }
                 }
             };
-            let e = Engine::new(verb, &cancelled, &mut progress, &mut ask);
+            let e = Engine::new(verb, &cancelled, &mut progress, &mut ask, &home, uid);
             let out = match task {
                 Task::Copy { srcs, dest } => e.copy(&srcs, &dest),
                 Task::Move { srcs, dest } => e.move_to(&srcs, &dest),
-                Task::Trash(p) => e.trash(&p, &home, uid),
+                Task::Trash(p) => e.trash(&p),
                 Task::Delete(p) => e.delete(&p),
                 Task::Restore(items) => e.restore(&items),
                 Task::EmptyTrash => {

@@ -104,12 +104,15 @@ impl Ui {
             .map_or(Duration::ZERO, |l| now.saturating_duration_since(l));
         self.last_frame = Some(now);
         let t = FrameTime { now, dt };
-        for id in std::mem::take(&mut self.animating) {
+        let mut run = std::mem::take(&mut self.run);
+        run.append(&mut self.animating);
+        for id in run.drain(..) {
             self.call_with(id, false, |w, cx| {
                 w.frame(cx, t);
                 true
             });
         }
+        self.run = run;
         if self.animating.is_empty() {
             self.last_frame = None;
         }
@@ -148,7 +151,9 @@ impl Ui {
         if self.touched.is_empty() {
             return;
         }
-        for id in std::mem::take(&mut self.touched) {
+        let mut run = std::mem::take(&mut self.run);
+        run.append(&mut self.touched);
+        for id in run.drain(..) {
             if let Some(n) = self.node_mut(id) {
                 n.touched = false;
             }
@@ -157,6 +162,7 @@ impl Ui {
                 true
             });
         }
+        self.run = run;
     }
 
     pub fn next_deadline(&self) -> Option<Instant> {

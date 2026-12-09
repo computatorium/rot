@@ -1,4 +1,3 @@
-use std::os::fd::OwnedFd;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -10,6 +9,7 @@ use smithay::backend::renderer::sync::SyncPoint;
 use smithay::backend::renderer::{Bind, ExportMem, Offscreen};
 use smithay::output::{Output, WeakOutput};
 use smithay::reexports::calloop::generic::Generic;
+use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::calloop::{Interest, Mode, PostAction};
 use smithay::reexports::wayland_protocols_wlr::screencopy::v1::server::zwlr_screencopy_frame_v1::{
     self, ZwlrScreencopyFrameV1,
@@ -238,7 +238,7 @@ fn render(
         What::Window(id) => {
             let scale = window_scale(c, *id);
             crate::render::window_capture_elements(c, r, *id, scale, &mut elements);
-            ([0.0, 0.0, 0.0, 0.0], scale, Transform::Normal)
+            (crate::theme::CLEAR, scale, Transform::Normal)
         }
     };
     let size: Size<i32, Physical> = (t.full.w, t.full.h).into();
@@ -269,30 +269,47 @@ fn render(
     res
 }
 
+const FENCE_POLL: Duration = Duration::from_millis(2);
+
 fn finish_later(c: &mut Core, p: Pending, rendered: Rendered) {
     let sync = match &rendered {
         Rendered::Dma(s) | Rendered::Shm(_, s) => s.clone(),
     };
-    let fence: Option<OwnedFd> = (!sync.is_reached()).then(|| sync.export()).flatten();
     let mut job = Some((p, rendered));
-    let Some(fd) = fence else {
-        if !sync.is_reached() {
-            let _ = sync.wait();
-        }
+    if sync.is_reached() {
         if let Some((p, rendered)) = job.take() {
             c.handle.insert_idle(move |rot| complete(rot, p, rendered));
         }
         return;
+    }
+    let res = match sync.export() {
+        Some(fd) => c
+            .handle
+            .insert_source(
+                Generic::new(fd, Interest::READ, Mode::OneShot),
+                move |_, _, rot| {
+                    if let Some((p, rendered)) = job.take() {
+                        complete(rot, p, rendered);
+                    }
+                    Ok(PostAction::Remove)
+                },
+            )
+            .map(drop)
+            .map_err(|e| e.error),
+        None => c
+            .handle
+            .insert_source(Timer::from_duration(FENCE_POLL), move |_, _, rot| {
+                if !sync.is_reached() {
+                    return TimeoutAction::ToDuration(FENCE_POLL);
+                }
+                if let Some((p, rendered)) = job.take() {
+                    complete(rot, p, rendered);
+                }
+                TimeoutAction::Drop
+            })
+            .map(drop)
+            .map_err(|e| e.error),
     };
-    let res = c.handle.insert_source(
-        Generic::new(fd, Interest::READ, Mode::OneShot),
-        move |_, _, rot| {
-            if let Some((p, rendered)) = job.take() {
-                complete(rot, p, rendered);
-            }
-            Ok(PostAction::Remove)
-        },
-    );
     if let Err(e) = res {
         debug!(error = %e, "capture fence source");
     }

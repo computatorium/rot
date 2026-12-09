@@ -17,11 +17,13 @@ use rot_ui::WindowSpec;
 use rot_ui::standard;
 
 pub const USAGE: &str = "\
-Usage: rot-media [FILE|URL|FOLDER]...
+Usage: rot-media [--preferences [KEY]] [FILE|URL|FOLDER]...
 
 Video and music player on libmpv.
 
   FILE|URL|FOLDER  Play these (folders are searched for media, in natural order).
+  --preferences [KEY]  Open Preferences, at KEY if given.
+  --version        Show the version.
   -h, --help       Show this help.
 
 Keys: Space play or pause, Left and Right seek, Up and Down seek by a minute,

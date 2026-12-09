@@ -6,11 +6,12 @@ use super::{HideControls, Media, PAGES, Page, SEEK_MAX, VideoFailed};
 use crate::config::Config;
 use crate::library::album_key;
 use crate::menus;
-use crate::models::{clock, file_title};
+use crate::models::file_title;
 use crate::mpris::Snapshot;
 use crate::player::{Lists, Props};
 use crate::video::Video;
 use rot_core::config::LayerTexts;
+use rot_core::fmt::clock;
 use rot_ui::standard::problem_line;
 
 impl Media {
@@ -298,9 +299,10 @@ impl Media {
             format!("{title} - Media")
         });
         let cover = self
-            .covers
+            .cover_images
+            .borrow_mut()
             .get(&album_key(&artist, &album))
-            .map(|c| c.image.clone());
+            .cloned();
         ui.update(self.ids.cover, |i| match cover {
             Some(img) => i.set_image(img),
             None => i.set_name("audio-x-generic"),
@@ -358,8 +360,8 @@ impl Media {
         let p = &self.props;
         let song = self.current_song();
         let art_url = song
-            .and_then(|s| self.covers.get(&album_key(&s.artist, &s.album)))
-            .map(|c| rot_core::uri::file_uri(&c.path))
+            .and_then(|s| self.cover_paths.get(&album_key(&s.artist, &s.album)))
+            .map(|p| rot_core::uri::file_uri(p))
             .unwrap_or_default();
         let at = self.lists.current.unwrap_or(0);
         let snap = Snapshot {

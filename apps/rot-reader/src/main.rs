@@ -15,8 +15,10 @@ use rot_ui::standard;
 
 pub const USAGE: &str = "Usage: rot-reader [FILE] [--page N] [--preferences [KEY]]\n\n\
 Reads PDF, EPUB, XPS, FB2, CBZ and other documents.\n\n\
-  -p, --page N   open at page N (the first page is 1)\n\
-  -h, --help     show this help";
+  -p, --page N         Open at page N (the first page is 1).\n\
+  --preferences [KEY]  Open Preferences, at KEY if given.\n\
+  --version            Show the version.\n\
+  -h, --help           Show this help.";
 
 pub struct Start {
     pub path: Option<PathBuf>,

@@ -249,7 +249,12 @@ pub fn prepare(env: &Env, cfg: &InstallConfig, snap: Option<&Snapshot>) -> Resul
     };
     let p = Prepared {
         cfg: cfg.clone(),
-        digest: plan.as_ref().map(Plan::digest).unwrap_or_default(),
+        digest: plan
+            .as_ref()
+            .map(Plan::digest)
+            .transpose()
+            .map_err(|r| anyhow!("{r}"))?
+            .unwrap_or_default(),
         plan,
         sel,
         created: now_utc(),

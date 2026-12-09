@@ -1,8 +1,10 @@
 use std::cell::RefCell;
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+
+use rot_base::Lru;
 
 use crate::{Image, Waker};
 
@@ -31,7 +33,7 @@ enum Slot {
 pub struct Thumbs {
     make: Arc<Make>,
     waker: RefCell<Option<Waker>>,
-    slots: RefCell<HashMap<u64, Slot>>,
+    slots: RefCell<Lru<u64, Slot>>,
     queue: Arc<Mutex<VecDeque<Job>>>,
     workers: Arc<AtomicUsize>,
 }
@@ -41,7 +43,7 @@ impl Thumbs {
         Thumbs {
             make: Arc::new(make),
             waker: RefCell::new(None),
-            slots: RefCell::new(HashMap::new()),
+            slots: RefCell::new(Lru::new(KEPT)),
             queue: Arc::new(Mutex::new(VecDeque::new())),
             workers: Arc::new(AtomicUsize::new(0)),
         }
@@ -53,7 +55,7 @@ impl Thumbs {
 
     pub fn get(&self, key: u64, mtime: i64, path: &Path) -> Option<Image> {
         {
-            let slots = self.slots.borrow();
+            let mut slots = self.slots.borrow_mut();
             match slots.get(&key) {
                 Some(Slot::Pending(m)) if *m == mtime => return None,
                 Some(Slot::Done(m, image)) if *m == mtime => return image.clone(),
@@ -62,10 +64,7 @@ impl Thumbs {
         }
         self.waker.borrow().as_ref()?;
         let mut slots = self.slots.borrow_mut();
-        if slots.len() >= KEPT {
-            slots.retain(|_, s| matches!(s, Slot::Pending(_)));
-        }
-        slots.insert(key, Slot::Pending(mtime));
+        slots.insert(key, Slot::Pending(mtime), 1);
         drop(slots);
         if let Ok(mut q) = self.queue.lock() {
             q.push_back(Job {
@@ -81,7 +80,7 @@ impl Thumbs {
     pub fn store(&self, r: Ready) {
         self.slots
             .borrow_mut()
-            .insert(r.key, Slot::Done(r.mtime, r.image));
+            .insert(r.key, Slot::Done(r.mtime, r.image), 1);
     }
 
     pub fn clear(&self) {

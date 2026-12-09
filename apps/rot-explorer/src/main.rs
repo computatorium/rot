@@ -23,12 +23,14 @@ use rot_ui::WindowSpec;
 use rot_ui::standard;
 
 const USAGE: &str = "\
-Usage: rot-explorer [FOLDER | FILE | trash:]
+Usage: rot-explorer [--preferences [KEY]] [FOLDER | FILE | trash:]
 
 Browse, open, copy, move, trash and delete files.
 
   FOLDER          Open this folder (a file opens its folder with the file selected).
   trash:          Open the Trash.
+  --preferences [KEY]  Open Preferences, at KEY if given.
+  --version       Show the version.
   -h, --help      Show this help.
 
 Keys: Ctrl+L location, Ctrl+F filter by name, Ctrl+Shift+F search, Ctrl+H hidden files,

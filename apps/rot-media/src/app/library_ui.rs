@@ -1,6 +1,8 @@
-use std::collections::{BTreeMap, HashMap};
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::rc::Rc;
 
-use rot_ui::{Image, Ui};
+use rot_ui::Ui;
 
 use super::{Cached, Media, Page};
 use crate::library::{Index, Scanned, Song};
@@ -61,7 +63,8 @@ impl Media {
     }
 
     pub(super) fn library_scanned(&mut self, ui: &mut Ui, s: Scanned) {
-        self.covers = s.covers;
+        self.cover_images = Rc::new(RefCell::new(s.covers.images));
+        self.cover_paths = s.covers.paths;
         self.set_library(ui, s.index);
         self.refresh_now(ui);
     }
@@ -110,11 +113,7 @@ impl Media {
         let (artists, artist_members) = grouped(&shown, |s| &s.artist);
         let (genres, genre_members) = grouped(&shown, |s| &s.genre);
         self.members = [album_members, artist_members, genre_members];
-        let covers: HashMap<String, Image> = self
-            .covers
-            .iter()
-            .map(|(k, c)| (k.clone(), c.image.clone()))
-            .collect();
+        let covers = self.cover_images.clone();
         if let Some(g) = ui.get_mut(self.ids.albums) {
             g.update(|m| {
                 m.groups = albums;
