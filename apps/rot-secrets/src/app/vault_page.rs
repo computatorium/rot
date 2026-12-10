@@ -785,16 +785,16 @@ impl Secrets {
             t.select_keys(&keep);
             true
         });
-        if empty && !watch {
-            let hint = if self.vault.searching() {
+        let hint = (empty && !watch).then(|| {
+            if self.vault.searching() {
                 "Nothing matches that search."
             } else if self.vault.filter == Filter::All {
                 "This vault is empty. Choose New to add your first item."
             } else {
                 "Nothing here."
-            };
-            self.say(ui, hint);
-        }
+            }
+        });
+        self.empty_hint(ui, hint);
     }
 
     pub(crate) fn vault_select(&mut self, ui: &mut Ui, id: Uuid) {

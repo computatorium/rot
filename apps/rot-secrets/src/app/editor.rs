@@ -571,7 +571,7 @@ impl Secrets {
                 Input::Multi(area)
             }
             Control::Choice(options) => {
-                let at = options.iter().position(|o| *o == value);
+                let at = options.iter().position(|o| *o == value).or(Some(0));
                 let combo = ui.add(
                     block,
                     ComboBox::new(options.iter().copied(), at),

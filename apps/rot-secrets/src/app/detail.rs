@@ -19,8 +19,7 @@ const MASK: &str = "\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2
 const WARN_SECONDS: i64 = 5;
 const ICON_COPY: &str = "edit-copy-symbolic;edit-copy";
 const ICON_SHOW: &str = "view-reveal-symbolic;password-show-on;view-reveal";
-const ICON_OPEN: &str =
-    "external-link-symbolic;link-symbolic;insert-link-symbolic;web-browser-symbolic";
+const ICON_OPEN: &str = "web-browser-symbolic;external-link-symbolic;send-to-symbolic";
 const ICON_FAVOURITE: &str = "starred-symbolic;starred;emblem-favorite";
 const ICON_PLAIN: &str = "non-starred-symbolic;non-starred";
 
