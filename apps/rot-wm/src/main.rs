@@ -5,6 +5,7 @@ mod cursor;
 mod edid;
 mod focus;
 mod gamma;
+mod guard;
 mod handlers;
 mod idle;
 mod input;
@@ -32,7 +33,7 @@ mod xwayland;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
 use clap::{Parser, Subcommand};
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::{EventLoop, Interest, Mode, PostAction};
@@ -100,10 +101,13 @@ fn main() -> std::process::ExitCode {
         None => {
             init_logging();
             let paths = match cli.greeter {
-                Some(command) => Paths::greeter(command),
+                Some(command) => {
+                    guard::begin_greeter(&command);
+                    Paths::greeter(command)
+                }
                 None => Paths::standard(cli.config),
             };
-            run(cli.nested, paths)
+            run(cli.nested, paths).map_err(|e| guard::retry_in_software(&e).unwrap_or(e))
         }
     };
     rot_core::cli::finish("rot-wm", result)
@@ -218,8 +222,8 @@ fn run(nested: bool, paths: Paths) -> Result<()> {
         .handle()
         .insert_source(signals, |ev, _, rot| match ev.signal() {
             Signal::SIGCHLD => {
-                for pid in rot_sys::process::reap_exited() {
-                    rot.child_exited(pid);
+                for exited in rot_sys::process::reap_exited() {
+                    rot.child_exited(exited);
                 }
             }
             Signal::SIGHUP => {
@@ -246,8 +250,16 @@ fn run(nested: bool, paths: Paths) -> Result<()> {
     let result = event_loop.run(None, &mut rot, |rot| rot.refresh());
 
     rot.c.exiting = true;
+    rot.session_end();
     if let Some(p) = &rot.c.ipc_path {
         let _ = std::fs::remove_file(p);
     }
-    result.map_err(|e| anyhow!("event loop: {e}"))
+    result.map_err(|e| anyhow!("event loop: {e}"))?;
+    if rot.c.config_paths.greeter.is_some() {
+        if rot.c.startup.greeter_failed {
+            bail!("the greeter exited abnormally");
+        }
+        guard::greeter_succeeded();
+    }
+    Ok(())
 }

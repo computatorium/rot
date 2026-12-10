@@ -1,5 +1,6 @@
 use std::time::{Duration, Instant};
 
+use rot_sys::process::Reaped;
 use smithay::reexports::calloop::RegistrationToken;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use tracing::{info, warn};
@@ -22,7 +23,9 @@ pub struct Startup {
     theme_done: bool,
     xwayland_done: bool,
     autostarted: bool,
+    target_started: bool,
     greeter_pid: Option<u32>,
+    pub greeter_failed: bool,
 
     pub started: bool,
     idle: Idle,
@@ -51,8 +54,8 @@ impl Rot {
         });
         if env != self.c.child_env {
             self.c.child_env = env;
-            if !self.c.nested && self.c.startup.started {
-                spawn::import_environment(&self.c.child_env);
+            if self.c.startup.target_started {
+                spawn::import_environment(self.c.child_env.clone());
             }
         }
     }
@@ -152,9 +155,18 @@ impl Rot {
         self.c.signal.stop();
     }
 
-    pub fn child_exited(&mut self, pid: u32) {
+    pub fn session_end(&mut self) {
+        if self.c.startup.target_started {
+            self.c.startup.target_started = false;
+            spawn::stop_session();
+        }
+    }
+
+    pub fn child_exited(&mut self, exited: Reaped) {
+        let pid = exited.pid;
         if self.c.startup.greeter_pid == Some(pid) {
-            info!("greeter exited");
+            info!(success = exited.success, "greeter exited");
+            self.c.startup.greeter_failed = !exited.success;
             self.stop();
         }
         for slot in [
@@ -183,18 +195,30 @@ impl Rot {
             return;
         }
         self.c.startup.autostarted = true;
+        if self.c.config_paths.greeter.is_some() {
+            let pid = self
+                .c
+                .config
+                .autostart
+                .first()
+                .and_then(|argv| spawn::spawn_client(argv, &self.c.child_env));
+            self.c.startup.greeter_pid = pid;
+            if pid.is_none() {
+                self.c.startup.greeter_failed = true;
+                self.stop();
+            }
+            return;
+        }
+        if !self.c.nested {
+            self.c.startup.target_started = true;
+            spawn::start_session(self.c.child_env.clone());
+        }
         let cmds = self.c.config.autostart.clone();
         if !cmds.is_empty() {
             info!(count = cmds.len(), "running autostart");
         }
         for argv in cmds {
-            let pid = spawn::spawn(&argv, &self.c.child_env);
-            if self.c.config_paths.greeter.is_some() {
-                self.c.startup.greeter_pid = pid;
-                if pid.is_none() {
-                    self.stop();
-                }
-            }
+            spawn::spawn(&argv, &self.c.child_env);
         }
     }
 

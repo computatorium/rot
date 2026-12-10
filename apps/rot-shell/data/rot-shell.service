@@ -1,0 +1,19 @@
+[Unit]
+Description=Rot shell: bar, notifications and tray
+Documentation=man:rot-shell(1)
+PartOf=rot-session.target
+After=rot-session.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+ExecStart=/usr/bin/rot-shell
+Slice=session.slice
+Restart=on-failure
+RestartSec=1s
+RestartSteps=4
+RestartMaxDelaySec=10s
+TimeoutStopSec=10s
+
+[Install]
+WantedBy=rot-session.target
