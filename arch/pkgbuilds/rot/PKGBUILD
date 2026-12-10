@@ -137,6 +137,7 @@ package_rot-firewall() {
   depends=(nftables)
   cd "$pkgbase-$pkgver"
   cp -r --no-preserve=ownership arch/system/rot-firewall/. "$pkgdir/"
+  install -d "$pkgdir/etc/rot/firewall.d"
 }
 
 package_rot-mirrors() {

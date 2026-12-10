@@ -129,6 +129,7 @@ rot = ["rot-keyring", "rot-cli", "rot-data", "rot-branding"]
 id = "rot-installer"
 name = "Rot installer"
 category = "system"
+required = true
 description = "rot-install: reinstall, repair and remove the Rot layer (rot uninstall)."
 rot = ["rot-install"]
 
@@ -187,7 +188,7 @@ rot = ["rot-tuning"]
 id = "firewall"
 name = "Firewall"
 category = "system"
-description = "nftables with a quiet profile: inbound traffic is dropped except replies, ICMP, DHCPv6 and mDNS; outbound and forwarding are open. For your own rules, override nftables.service in /etc/systemd/system/nftables.service.d, or remove the group."
+description = "nftables with a quiet profile: inbound traffic is dropped except replies, ICMP, DHCPv6 and mDNS; outbound and forwarding are open. Open ports with nft files in /etc/rot/firewall.d (for example `add rule inet rot input tcp dport 22 accept`), or remove the group."
 packages = ["nftables"]
 rot = ["rot-firewall"]
 
