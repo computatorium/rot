@@ -1412,7 +1412,7 @@ impl Reader {
             DialogBody::Text(format!("Save the annotations in {name} before continuing?")),
         )
         .button(DialogButton::new(CANCEL, "Cancel", ButtonRole::Cancel))
-        .button(DialogButton::new(DISCARD, "Discard", ButtonRole::Secondary))
+        .button(DialogButton::new(DISCARD, "Discard", ButtonRole::Secondary).destructive())
         .button(DialogButton::new(OK, "Save", ButtonRole::Primary));
         ui.open_dialog_tagged(spec, Tag::Unsaved(then));
         false

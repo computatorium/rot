@@ -1023,11 +1023,9 @@ impl Calendar {
         )
         .button(DialogButton::new(0, "Cancel", ButtonRole::Cancel));
         if editing {
-            spec = spec.button(DialogButton::new(
-                CAL_DELETE,
-                "Delete",
-                ButtonRole::Secondary,
-            ));
+            spec = spec.button(
+                DialogButton::new(CAL_DELETE, "Delete", ButtonRole::Secondary).destructive(),
+            );
         }
         spec = spec.button(DialogButton::new(CAL_SAVE, "Save", ButtonRole::Primary));
         ui.open_dialog_tagged(spec, Pending::Task(target));
@@ -1687,11 +1685,9 @@ impl Calendar {
             ButtonRole::Cancel,
         ));
         if index.is_some() {
-            spec = spec.button(DialogButton::new(
-                CAL_DELETE,
-                "Delete",
-                ButtonRole::Secondary,
-            ));
+            spec = spec.button(
+                DialogButton::new(CAL_DELETE, "Delete", ButtonRole::Secondary).destructive(),
+            );
         }
         spec = spec.button(DialogButton::new(CAL_SAVE, "Save", ButtonRole::Primary));
         ui.open_dialog_tagged(spec, Pending::Calendar(index));

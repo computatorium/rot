@@ -29,7 +29,7 @@ pub fn unsaved(names: Vec<String>) -> DialogSpec {
             }
         })),
     )
-    .button(DialogButton::new(DISCARD, "Discard", ButtonRole::Secondary))
+    .button(DialogButton::new(DISCARD, "Discard", ButtonRole::Secondary).destructive())
     .button(DialogButton::new(CANCEL, "Cancel", ButtonRole::Cancel))
     .button(DialogButton::new(OK, "Save", ButtonRole::Primary))
 }

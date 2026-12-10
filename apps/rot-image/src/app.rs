@@ -984,7 +984,7 @@ impl Viewer {
         let body = format!("{name} has unsaved changes ({edits}).");
         let spec = DialogSpec::new("Unsaved changes", DialogBody::Text(body))
             .button(DialogButton::new(CANCEL, "Cancel", ButtonRole::Cancel))
-            .button(DialogButton::new(DISCARD, "Discard", ButtonRole::Secondary))
+            .button(DialogButton::new(DISCARD, "Discard", ButtonRole::Secondary).destructive())
             .button(DialogButton::new(OK, "Save", ButtonRole::Primary));
         ui.open_dialog_tagged(spec, Tag::Unsaved(then));
         false

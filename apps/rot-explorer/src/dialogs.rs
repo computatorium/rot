@@ -72,12 +72,8 @@ pub fn conflict(c: &Conflict) -> DialogSpec {
             "Cancel operation",
             ButtonRole::Cancel,
         ))
-        .button(DialogButton::new(REPLACE, "Replace", ButtonRole::Secondary))
-        .button(DialogButton::new(
-            REPLACE_ALL,
-            "Replace all",
-            ButtonRole::Secondary,
-        ))
+        .button(DialogButton::new(REPLACE, "Replace", ButtonRole::Secondary).destructive())
+        .button(DialogButton::new(REPLACE_ALL, "Replace all", ButtonRole::Secondary).destructive())
         .button(DialogButton::new(SKIP, "Skip", ButtonRole::Secondary))
         .button(DialogButton::new(
             SKIP_ALL,

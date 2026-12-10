@@ -101,7 +101,8 @@ pub fn dialog(
         .width(DialogWidth::Wide)
         .button(DialogButton::new(CANCEL, "Cancel", ButtonRole::Cancel));
     if deletable {
-        spec = spec.button(DialogButton::new(DELETE, "Delete", ButtonRole::Secondary));
+        spec =
+            spec.button(DialogButton::new(DELETE, "Delete", ButtonRole::Secondary).destructive());
     }
     spec.button(DialogButton::new(SAVE, "Save", ButtonRole::Primary))
 }

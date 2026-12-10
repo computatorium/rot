@@ -189,7 +189,19 @@ impl Widget for SpinBox {
     fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
         let h = cx.theme.metrics.control_h;
         let look = cx.look(&cx.theme.input);
-        Measured::from((h * 3.5, h)).with_baseline(super::control_baseline(cx, &look, h))
+        let m = cx.theme.metrics;
+        let widest = [self.model.min, self.model.max, self.model.value]
+            .into_iter()
+            .map(|v| format!("{v:.*}{}", self.model.decimals, self.suffix))
+            .map(|t| {
+                cx.text
+                    .layout(&t, cx.theme.text_style(&look), None, cx.scale)
+                    .width()
+                    .ceil()
+            })
+            .fold(0.0_f32, f32::max);
+        let w = (widest + 2.0 * look.pad_x + m.spin_w + 2.0 * m.bevel).max(h * 3.5);
+        Measured::from((w, h)).with_baseline(super::control_baseline(cx, &look, h))
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {

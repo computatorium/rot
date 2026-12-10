@@ -150,11 +150,9 @@ impl Secrets {
                 "Close",
                 ButtonRole::Cancel,
             ))
-            .button(DialogButton::new(
-                DELETE,
-                "Delete version",
-                ButtonRole::Secondary,
-            ))
+            .button(
+                DialogButton::new(DELETE, "Delete version", ButtonRole::Secondary).destructive(),
+            )
             .button(DialogButton::new(SHOW, "Show", ButtonRole::Secondary))
             .button(DialogButton::new(RESTORE, "Restore", ButtonRole::Primary));
         self.open(ui, spec, Pending::History(id));

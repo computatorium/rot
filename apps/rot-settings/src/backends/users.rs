@@ -1,5 +1,7 @@
-use rot_sys::cancel::CancelToken;
-use rot_sys::process::{Cmd, shell_quote};
+use std::path::Path;
+
+use rot_sys::fsutil;
+use rot_sys::process::shell_quote;
 use rot_ui::Waker;
 use zbus::Connection;
 use zbus::zvariant::OwnedObjectPath;
@@ -30,7 +32,7 @@ pub struct UsersState {
 }
 
 pub fn parse_wheel(group: &str) -> (Option<u32>, Vec<String>) {
-    let Some(line) = group.lines().find(|l| !l.trim().is_empty()) else {
+    let Some(line) = group.lines().find(|l| l.starts_with("wheel:")) else {
         return (None, Vec::new());
     };
     let f: Vec<&str> = line.trim().split(':').collect();
@@ -78,14 +80,10 @@ pub fn parse_passwd(passwd: &str, wheel: &str) -> Vec<Account> {
     out
 }
 
-fn getent(args: &[&str]) -> Result<(bool, String), String> {
-    let cmd = Cmd::tool("getent")
-        .map_err(|e| format!("getent: {e:#}"))?
-        .args(args);
-    let f = cmd
-        .capture(&CancelToken::new())
-        .map_err(|e| format!("getent {}: {e:#}", args.join(" ")))?;
-    Ok((f.success(), f.stdout_str()))
+fn read_db(path: &str) -> Result<String, String> {
+    fsutil::read_opt(Path::new(path))
+        .map(Option::unwrap_or_default)
+        .map_err(|e| format!("{e:#}"))
 }
 
 pub fn current_user() -> String {
@@ -93,14 +91,8 @@ pub fn current_user() -> String {
 }
 
 pub fn read_state() -> Result<UsersState, String> {
-    let (ok, passwd) = getent(&["passwd"])?;
-    if !ok {
-        return Err("getent passwd failed".into());
-    }
-
-    let wheel = getent(&["group", "wheel"])
-        .map(|(_, s)| s)
-        .unwrap_or_default();
+    let passwd = read_db("/etc/passwd")?;
+    let wheel = read_db("/etc/group")?;
     let current = current_user();
     let mut accounts = parse_passwd(&passwd, &wheel);
     accounts.sort_by_key(|a| (a.login != current, a.uid));
