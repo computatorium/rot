@@ -10,6 +10,8 @@ use rot_sys::process::Cmd;
 
 pub const KEYRING: &str = "rot-keyring";
 
+const TUIGREET_PACKAGE: &str = "greetd-tuigreet";
+
 pub const ROT_UNITS: &[(&str, &str)] = &[("rot-update-check.timer", "timers.target.wants")];
 
 pub const PACMAN_CONF: &str = "/etc/pacman.conf";
@@ -151,6 +153,19 @@ fn backup(path: &str, stamp: &str) -> Step {
     )
 }
 
+fn replace_file(path: &str, contents: &str) -> [Step; 2] {
+    let next = format!("{path}.rot-new");
+    [
+        write_file_step(&next, contents, 0o644),
+        Step::new(
+            format!("Replace {path}"),
+            "mv",
+            ["-f", "--", next.as_str(), path],
+            format!("{path} is unchanged; the new contents are in {next}. Retry."),
+        ),
+    ]
+}
+
 pub fn plan(f: &Facts, stamp: &str) -> Result<LayerPlan> {
     let packages: Vec<String> = f
         .rot_packages
@@ -176,7 +191,7 @@ pub fn plan(f: &Facts, stamp: &str) -> Result<LayerPlan> {
             "Remove the [rot] repository from {PACMAN_CONF} (backup {PACMAN_CONF}.rot-removed-{stamp})."
         ));
         steps.push(backup(PACMAN_CONF, stamp));
-        steps.push(write_file_step(PACMAN_CONF, &new_pacman, 0o644));
+        steps.extend(replace_file(PACMAN_CONF, &new_pacman));
     }
     if let Some(conf) = &f.greetd_conf
         && let Some(owner) = f.greetd_owners.iter().find(|o| packages.contains(*o))
@@ -188,8 +203,26 @@ pub fn plan(f: &Facts, stamp: &str) -> Result<LayerPlan> {
             "The login screen starts {} from {owner}: {TUIGREET} will take its place and offer the installed sessions (backup {GREETD_CONF}.rot-removed-{stamp}). Install another desktop first if you want a graphical session.",
             current.render()
         ));
+        if !f.installed.contains(TUIGREET_PACKAGE) {
+            lines.push(format!(
+                "Install {TUIGREET_PACKAGE} (it provides {TUIGREET}), the replacement login screen."
+            ));
+            steps.push(Step::new(
+                format!("Install {TUIGREET_PACKAGE}"),
+                "pacman",
+                [
+                    "-S",
+                    "--needed",
+                    "--noconfirm",
+                    "--noprogressbar",
+                    "--",
+                    TUIGREET_PACKAGE,
+                ],
+                "Nothing was changed. Check the network and retry.",
+            ));
+        }
         steps.push(backup(GREETD_CONF, stamp));
-        steps.push(write_file_step(GREETD_CONF, &fallback, 0o644));
+        steps.extend(replace_file(GREETD_CONF, &fallback));
     }
     for u in &f.enabled_units {
         lines.push(format!("Disable {u}."));
