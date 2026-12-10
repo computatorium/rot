@@ -149,6 +149,7 @@ pub struct ComboBox {
     open: bool,
     dismissed: Option<Instant>,
     arrow: super::Glyph,
+    widest: Option<(rot_text::TextStyle, f32, f32)>,
 }
 
 const REOPEN_GUARD: Duration = Duration::from_millis(250);
@@ -166,6 +167,7 @@ impl ComboBox {
             open: false,
             dismissed: None,
             arrow: super::Glyph::default(),
+            widest: None,
         }
     }
     pub fn value(&self) -> Option<usize> {
@@ -192,6 +194,7 @@ impl ComboBox {
             return false;
         }
         self.items = items;
+        self.widest = None;
         self.selected = self.selected.filter(|i| *i < self.items.len());
         true
     }
@@ -217,27 +220,24 @@ impl ComboBox {
     }
 }
 
-const MEASURED_ITEMS: usize = 12;
-
 impl Widget for ComboBox {
     fn measure(&mut self, cx: &mut MeasureCx<'_>, c: Constraint) -> Measured {
         let look = cx.look(&cx.theme.button);
         let st = cx.theme.text_style(&look);
         let widest = match c.width {
             Avail::MinContent => 0.0,
-            _ => {
-                let mut longest: Vec<&String> = self.items.iter().collect();
-                if longest.len() > MEASURED_ITEMS {
-                    longest.select_nth_unstable_by_key(MEASURED_ITEMS, |i| {
-                        std::cmp::Reverse(i.chars().count())
-                    });
-                    longest.truncate(MEASURED_ITEMS);
+            _ => match &self.widest {
+                Some((cached, scale, w)) if cached == st && *scale == cx.scale => *w,
+                _ => {
+                    let w = self
+                        .items
+                        .iter()
+                        .map(|i| cx.text.layout(i, st, None, cx.scale).width().ceil())
+                        .fold(0.0, f32::max);
+                    self.widest = Some((st.clone(), cx.scale, w));
+                    w
                 }
-                longest
-                    .into_iter()
-                    .map(|i| cx.text.layout(i, st, None, cx.scale).width().ceil())
-                    .fold(0.0, f32::max)
-            }
+            },
         };
         let h = cx.theme.metrics.control_h;
         let b = super::control_baseline(cx, &look, h);
