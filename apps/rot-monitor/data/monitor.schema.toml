@@ -34,6 +34,8 @@ max = 60
 unit = "s"
 default = 2
 label = "Refresh every"
+keywords = ["update interval", "refresh"]
+presets = [1, 2, 5, 10]
 help = "How often the tabs read new values."
 
 [[key]]
@@ -61,6 +63,7 @@ max = 1000000
 unit = "lines"
 default = 20000
 label = "Lines kept"
+advanced = true
 help = "How many journal lines the Logs tab keeps before it drops the oldest."
 
 [[key]]
@@ -72,6 +75,7 @@ max = 1000000
 unit = "lines"
 default = 500
 label = "Lines loaded at start"
+advanced = true
 help = "How many past journal lines load when the Logs tab opens. More than the lines kept is cut to that."
 
 [[command]]

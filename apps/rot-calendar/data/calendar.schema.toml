@@ -51,6 +51,7 @@ max = 23
 unit = "h"
 default = 8
 label = "First hour in view"
+keywords = ["hours", "morning"]
 help = "The hour scrolled into view when the day and week views open."
 
 [[key]]
@@ -62,6 +63,9 @@ max = 1440
 unit = "min"
 default = 15
 label = "Sync every"
+keywords = ["refresh", "caldav", "interval"]
+presets = [5, 15, 30, 60]
+never = 0
 help = "How often CalDAV accounts are synchronised while the window is open. 0 syncs only on request."
 
 [[key]]
@@ -84,6 +88,7 @@ max = 1440
 unit = "min"
 default = 60
 label = "Default event length"
+presets = [15, 30, 60, 120]
 help = "The length of a new event."
 
 [[key]]

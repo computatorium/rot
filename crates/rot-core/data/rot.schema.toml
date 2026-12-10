@@ -25,6 +25,7 @@ type = "pick"
 source = "palette"
 default = "rot"
 label = "Palette"
+keywords = ["theme", "colours", "colors", "colour scheme"]
 help = "The colour palette or imported scheme every Rot application, the bar and the terminal use."
 
 [[key]]
@@ -34,6 +35,7 @@ type = "choice"
 choices = [["dark", "Dark"], ["light", "Light"], ["auto", "Auto"]]
 default = "auto"
 label = "Mode"
+keywords = ["dark mode", "light mode", "night mode", "theme", "colour scheme"]
 help = "Auto follows the desktop preference and is dark until one exists."
 
 [[key]]
@@ -43,6 +45,7 @@ type = "color"
 named = ["palette", "Use palette colour"]
 default = "palette"
 label = "Accent"
+keywords = ["colour", "color", "highlight", "theme"]
 help = "The colour that marks keyboard focus. Use the palette's own accent or pick another."
 
 [[key]]
@@ -51,6 +54,7 @@ group = "appearance"
 type = "font"
 default = "Inter"
 label = "Interface font"
+keywords = ["typeface", "text", "fonts"]
 help = "The font family of every control and label."
 
 [[key]]
@@ -60,6 +64,7 @@ type = "font"
 mono = true
 default = "IBM Plex Mono"
 label = "Monospace font"
+keywords = ["typeface", "terminal", "code", "fonts"]
 help = "The font family of terminals and code."
 
 [[key]]
@@ -68,6 +73,7 @@ group = "appearance"
 type = "font"
 default = "Inter"
 label = "Document font"
+keywords = ["typeface", "reading", "fonts"]
 help = "The font family for reading and writing."
 
 [[key]]
@@ -79,6 +85,9 @@ max = 24.0
 unit = "px"
 default = 14.0
 label = "Interface font size"
+keywords = ["font size", "text size", "zoom", "scale"]
+control = "slider"
+step = 1
 help = "The size of body text. The monospace size follows it."
 
 [[key]]
@@ -88,6 +97,7 @@ type = "choice"
 choices = [["compact", "Compact"], ["normal", "Normal"], ["comfortable", "Comfortable"]]
 default = "normal"
 label = "Density"
+keywords = ["compact", "spacing", "padding", "comfortable"]
 help = "Spacing and control height."
 
 [[key]]
@@ -96,6 +106,7 @@ group = "appearance"
 type = "bool"
 default = true
 label = "Animation"
+keywords = ["animations", "reduce motion", "effects"]
 help = "Short transitions in menus and controls. Turn it off to reduce motion."
 
 [[key]]
@@ -107,6 +118,9 @@ max = 2000
 unit = "ms"
 default = 90
 label = "Transition length"
+keywords = ["animation speed", "transition", "duration"]
+control = "slider"
+step = 10
 help = "How long a control takes to change state."
 
 [[key]]
@@ -116,6 +130,8 @@ type = "choice"
 choices = [["linear", "Linear"], ["ease-out", "Ease out"], ["ease-in-out", "Ease in and out"]]
 default = "ease-out"
 label = "Easing"
+keywords = ["animation", "curve"]
+advanced = true
 help = "The curve of every transition."
 
 [[key]]
@@ -127,6 +143,7 @@ max = 10000
 unit = "ms"
 default = 1600
 label = "Progress sweep"
+advanced = true
 help = "How long an indeterminate progress bar takes for one sweep."
 
 [[key]]
@@ -138,6 +155,7 @@ max = 5000
 unit = "ms"
 default = 700
 label = "Spring-loaded delay"
+advanced = true
 help = "How long a dragged item hovers over a folder before the folder opens."
 
 [[key]]
@@ -145,6 +163,7 @@ path = "appearance.ligatures"
 group = "appearance"
 type = "bool"
 label = "Font ligatures"
+keywords = ["font", "typography"]
 help = "Join character pairs such as -> in the interface font."
 
 [[key]]
@@ -154,6 +173,7 @@ type = "pick"
 source = "icon-theme"
 named = ["", "Default"]
 label = "Icon theme"
+keywords = ["icons"]
 help = "The icon theme every Rot application uses."
 
 [[key]]
@@ -163,6 +183,7 @@ type = "pick"
 source = "session"
 named = ["", "Rot"]
 label = "Session"
+keywords = ["login", "desktop"]
 help = "The session started after sign-in when the greeter does not ask."
 
 [[key]]
@@ -172,6 +193,7 @@ type = "pick"
 source = "terminal"
 named = ["", "Automatic"]
 label = "Terminal"
+keywords = ["console", "shell", "command line"]
 help = "The terminal application that opens terminal programs."
 
 [[key]]
@@ -179,6 +201,7 @@ path = "backup.repository"
 group = "backup"
 type = "string"
 label = "Repository"
+keywords = ["restic", "borg", "remote", "destination"]
 help = "A path or restic repository URL that backups go to."
 
 [[key]]
@@ -188,6 +211,7 @@ type = "path"
 kind = "file"
 default = "~/.config/rot/backup-password"
 label = "Password file"
+keywords = ["passphrase", "encryption"]
 help = "The file that holds the repository password."
 
 [[key]]
@@ -197,6 +221,7 @@ type = "list"
 item = { type = "path", kind = "dir" }
 default = ["~"]
 label = "Back up"
+keywords = ["folders", "include", "directories"]
 help = "The folders to back up."
 
 [[key]]
@@ -206,6 +231,7 @@ type = "list"
 item = { type = "string" }
 default = ["~/.cache", "~/.local/share/Trash", "~/.local/share/Steam", "~/.var/app/*/cache"]
 label = "Leave out"
+keywords = ["ignore", "skip", "folders"]
 help = "Patterns that backups skip."
 
 [[key]]
@@ -216,6 +242,7 @@ min = 0
 max = 3650
 default = 7
 label = "Keep daily"
+keywords = ["retention", "snapshots", "history"]
 help = "How many daily snapshots to keep."
 
 [[key]]
@@ -226,6 +253,7 @@ min = 0
 max = 520
 default = 4
 label = "Keep weekly"
+keywords = ["retention", "snapshots", "history"]
 help = "How many weekly snapshots to keep."
 
 [[key]]
@@ -236,6 +264,7 @@ min = 0
 max = 120
 default = 12
 label = "Keep monthly"
+keywords = ["retention", "snapshots", "history"]
 help = "How many monthly snapshots to keep."
 
 [[key]]
@@ -247,6 +276,9 @@ max = 3650
 unit = "days"
 default = 0
 label = "Forget recent files after"
+keywords = ["history", "recent files", "forget"]
+presets = [1, 7, 30, 90, 365]
+never = 0
 help = "Recent files older than this are removed from the recent list. 0 keeps them."
 
 [[key]]
@@ -258,6 +290,9 @@ max = 3650
 unit = "days"
 default = 0
 label = "Empty the trash after"
+keywords = ["bin", "recycle", "delete"]
+presets = [1, 7, 30, 90, 365]
+never = 0
 help = "Trashed items older than this are deleted for good. 0 keeps them."
 
 [[key]]
@@ -269,4 +304,7 @@ max = 3650
 unit = "days"
 default = 0
 label = "Delete temporary files after"
+keywords = ["temporary", "cache", "cleanup"]
+presets = [1, 7, 30, 90, 365]
+never = 0
 help = "Your files in /var/tmp that have not been used for this long are deleted. 0 keeps them."

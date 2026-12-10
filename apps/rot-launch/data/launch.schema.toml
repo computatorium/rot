@@ -20,6 +20,7 @@ max = 50
 unit = "rows"
 default = 8
 label = "Rows shown"
+keywords = ["results", "list"]
 help = "How many results show at once."
 
 [[key]]
@@ -41,6 +42,9 @@ min = 0.1
 max = 1.0
 default = 0.4
 label = "Width"
+keywords = ["size", "window"]
+control = "slider"
+step = 0.05
 help = "The window width as a fraction of the screen width."
 
 [[key]]

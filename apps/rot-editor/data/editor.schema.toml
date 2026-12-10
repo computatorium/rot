@@ -65,6 +65,7 @@ max = 1000
 unit = "columns"
 default = 0
 label = "Right margin column"
+keywords = ["ruler", "wrap", "column", "right margin"]
 help = "Draw a guide at this column. 0 turns it off."
 
 [[key]]
@@ -92,6 +93,7 @@ max = 16
 unit = "columns"
 default = 4
 label = "Tab width"
+keywords = ["indent", "spaces", "tabs"]
 help = "How many columns a tab or an indent step spans."
 
 [[key]]
@@ -167,6 +169,7 @@ max = 4096
 unit = "MB"
 default = 64
 label = "Largest file to open"
+advanced = true
 help = "Larger files are not opened."
 
 [[key]]
@@ -178,6 +181,7 @@ max = 1048576
 unit = "KB"
 default = 2048
 label = "Largest file to colour"
+advanced = true
 help = "Larger files show without syntax colours."
 
 [[key]]

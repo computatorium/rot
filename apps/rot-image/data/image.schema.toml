@@ -113,6 +113,8 @@ max = 3600
 unit = "s"
 default = 4
 label = "Seconds per image"
+keywords = ["presentation", "timer", "interval"]
+presets = [2, 4, 8, 15, 30]
 help = "How long each image shows in a slideshow."
 
 [[key]]
@@ -123,6 +125,8 @@ min = 1
 max = 100
 default = 90
 label = "JPEG quality"
+keywords = ["compression", "export", "save"]
+control = "slider"
 help = "The quality used when saving JPEG files."
 
 [[key]]
@@ -142,6 +146,7 @@ max = 100000
 unit = "MP"
 default = 200
 label = "Largest image"
+advanced = true
 help = "Images larger than this are not opened."
 
 [[key]]
@@ -153,6 +158,7 @@ max = 65536
 unit = "MB"
 default = 256
 label = "Image cache"
+advanced = true
 help = "Memory used to keep decoded neighbours ready."
 
 [[command]]
