@@ -188,6 +188,7 @@ package_rot-greeter() {
   cd "$pkgbase-$pkgver"
   _rot_ui_app rot-greeter Greeter
   install -Dm644 arch/system/rot-greeter/usr/lib/tmpfiles.d/rot-greeter.conf -t "$pkgdir/usr/lib/tmpfiles.d"
+  install -Dm644 arch/system/rot-greeter/usr/lib/systemd/system/greetd.service.d/50-rot.conf -t "$pkgdir/usr/lib/systemd/system/greetd.service.d"
 }
 
 package_rot-install() {

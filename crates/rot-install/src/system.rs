@@ -6,10 +6,13 @@ use rot_core::catalog::{Catalog, Repository, Selection, Source};
 use rot_core::greeter::{self, Greeter};
 use rot_storage::plan::{BootLocation, Plan, Role};
 use rot_storage::receipt::RECEIPT_PATH;
-use rot_storage::{DeviceCheck, Filesystem, Firmware, Receipt, Step, Swap, write_file_step};
+use rot_storage::{
+    DeviceCheck, Filesystem, Firmware, LUKS_SECRET, Receipt, Step, Swap, write_file_step,
+};
 
 use crate::config::{Facts, InstallConfig};
 use crate::files::{self, ConfRepo, FsEntry, Kernel, RootSpec};
+use crate::secure::{self, Op};
 
 pub const USER_SECRET: &str = "user";
 
@@ -215,6 +218,12 @@ pub fn grub_luks_keymap_warning(plan: &Plan, keymap: &str) -> Option<String> {
     })
 }
 
+pub fn grub_pbkdf2_warning(plan: &Plan) -> Option<String> {
+    (plan.luks.is_some() && plan.boot == BootLocation::RootFs).then(|| {
+        "Warning: GRUB must read the encrypted root, and it cannot use the Argon2id key derivation Rot normally gives a disk passphrase. This disk gets a PBKDF2 key slot (tuned to 5 seconds per guess), which is much cheaper for an attacker to brute-force. Use a long passphrase (five or more random words), or install with Rot's own EFI system partition so that /boot is outside the encrypted volume and systemd-boot is used.".into()
+    })
+}
+
 pub struct Inputs<'a> {
     pub cfg: &'a InstallConfig,
     pub catalog: &'a Catalog,
@@ -370,6 +379,21 @@ impl<'a> Install<'a> {
         ) {
             packages.insert("efibootmgr".into());
         }
+        let security = inputs.cfg.security;
+        if security.secure_boot {
+            if boot != Bootloader::SystemdBoot {
+                bail!(
+                    "Secure Boot is set up only with systemd-boot on Rot's own EFI system partition; this installation uses another boot loader layout. Turn Secure Boot off in the installer or choose a layout where Rot owns the EFI system partition."
+                );
+            }
+            packages.extend(secure::SECURE_BOOT_PACKAGES.map(String::from));
+        }
+        if security.tpm2_unlock {
+            if plan.luks.is_none() {
+                bail!("TPM unlock needs disk encryption.");
+            }
+            packages.extend(secure::TPM_PACKAGES.map(String::from));
+        }
         let kernels = kernels(&packages);
         if kernels.is_empty() {
             bail!(
@@ -523,7 +547,39 @@ impl<'a> Install<'a> {
     }
 
     pub fn cmdline(&self) -> String {
-        files::kernel_cmdline(&self.root_spec(), &["quiet", "splash"])
+        let mut extra = vec!["quiet", "splash"];
+        extra.extend(files::HARDENING);
+        if self.plan.platform == "pc" {
+            extra.push(files::HARDENING_X86);
+        }
+        files::kernel_cmdline(&self.root_spec(), &extra)
+    }
+
+    fn unified(&self) -> bool {
+        self.inputs.cfg.security.secure_boot
+    }
+
+    fn apply(&self, r: &Root, op: Op, v: &mut Vec<Step>) {
+        v.push(match op {
+            Op::Write {
+                path,
+                contents,
+                mode,
+            } => r.note(
+                r.write(&path, &contents, mode),
+                "Secure Boot is not completely set up",
+            ),
+            Op::Run { what, argv, secret } => {
+                let Some((program, args)) = argv.split_first() else {
+                    return;
+                };
+                let step = r.note(
+                    r.cmd(what, program, args),
+                    "Secure Boot or TPM unlock is not completely set up; `sudo rot secureboot` repeats the steps",
+                );
+                if secret { step.secret(LUKS_SECRET) } else { step }
+            }
+        });
     }
 
     fn nvidia(&self) -> bool {
@@ -565,6 +621,14 @@ impl<'a> Install<'a> {
             ),
             "the boot splash falls back to Plymouth's default theme",
         ));
+        if self.unified() {
+            for op in secure::key_ops(self.efi_arch()) {
+                self.apply(&r, op, &mut v);
+            }
+            for op in secure::uki_ops(&self.kernels) {
+                self.apply(&r, op, &mut v);
+            }
+        }
         v.push(r.note(
             r.write(
                 "/etc/mkinitcpio.conf.d/rot.conf",
@@ -577,20 +641,27 @@ impl<'a> Install<'a> {
             r.write("/etc/kernel/cmdline", &format!("{cmdline}\n"), 0o644),
             "the kernel command line file is missing",
         ));
-        for k in &self.kernels {
-            v.push(r.note(
-                r.write(
-                    &format!("/etc/mkinitcpio.d/{}.preset", k.preset()),
-                    &files::mkinitcpio_preset(k),
-                    0o644,
-                ),
-                "the fallback initramfs of this kernel is not built",
-            ));
+        if !self.unified() {
+            for k in &self.kernels {
+                v.push(r.note(
+                    r.write(
+                        &format!("/etc/mkinitcpio.d/{}.preset", k.preset()),
+                        &files::mkinitcpio_preset(k, false),
+                        0o644,
+                    ),
+                    "the fallback initramfs of this kernel is not built",
+                ));
+            }
         }
         v.push(r.note(
             r.cmd("Build the initramfs images", "mkinitcpio", ["-P"]),
             "the system cannot boot until the initramfs images are built",
         ));
+        if self.unified() {
+            for op in secure::sign_ops(&self.kernels) {
+                self.apply(&r, op, &mut v);
+            }
+        }
 
         self.bootloader_steps(&r, &cmdline, tf, &mut v)?;
         if self.shares_esp() {
@@ -624,6 +695,13 @@ impl<'a> Install<'a> {
             &mut v,
         );
         self.snapper(&r, tf, &mut v)?;
+        if let (true, false, Some(l)) = (
+            self.inputs.cfg.security.tpm2_unlock,
+            self.unified(),
+            &self.plan.luks,
+        ) {
+            self.apply(&r, secure::tpm_op(&l.device, false, true), &mut v);
+        }
 
         let receipt = self.receipt()?;
         let mut rs = r.write(RECEIPT_PATH, &receipt.to_toml()?, 0o644);
@@ -639,6 +717,18 @@ impl<'a> Install<'a> {
         let mut v = self.pacstrap_steps();
         v.extend(self.configure_steps(tf)?);
         Ok(v)
+    }
+
+    fn default_entry(&self) -> Result<String> {
+        let k = self
+            .kernels
+            .first()
+            .context("no kernel is selected to boot")?;
+        Ok(if self.unified() {
+            k.uki_name(false)
+        } else {
+            k.entry_name(false)
+        })
     }
 
     fn boot_entries(&self) -> Vec<(&Kernel, bool)> {
@@ -661,6 +751,40 @@ impl<'a> Install<'a> {
             v.push("systemd-boot itself writes loader/random-seed on the shared EFI system partition at every boot (no loader.conf option prevents it); the file is harmless to other systems and stays after Rot is removed, because the loader directory was already there.".into());
         }
         v.extend(grub_luks_keymap_warning(self.plan, keymap));
+        v.extend(grub_pbkdf2_warning(self.plan));
+        v.extend(self.secure_notes());
+        for g in &self.inputs.cfg.remove_groups {
+            let removed = self.inputs.catalog.group(g);
+            if let Some(w) = removed.and_then(|g| g.removal_warning.as_deref()) {
+                v.push(format!(
+                    "Warning: {} is left out. {w}",
+                    removed.map_or(g.as_str(), |g| g.name.as_str())
+                ));
+            }
+        }
+        v
+    }
+
+    fn secure_notes(&self) -> Vec<String> {
+        let security = self.inputs.cfg.security;
+        let firmware = self.inputs.facts.firmware;
+        let mut v = Vec::new();
+        if security.secure_boot {
+            v.push("Secure Boot: Rot creates its own keys with sbctl, enrolls them together with Microsoft's, signs systemd-boot and builds signed unified kernel images (no boot menu editing, the kernel command line is part of the signed image). Keep /var/lib/sbctl safe; it holds the signing keys.".into());
+        } else if firmware.uefi && self.boot == Bootloader::SystemdBoot {
+            v.push(if firmware.setup_mode {
+                "Secure Boot is not set up. To turn it on later, run `sudo rot secureboot enable`.".to_string()
+            } else {
+                "Secure Boot is not set up because the firmware is not in setup mode. To turn it on later, clear the Secure Boot keys in the firmware settings (this puts it in setup mode), start Rot and run `sudo rot secureboot enable`.".to_string()
+            });
+        }
+        if security.tpm2_unlock {
+            v.push(if security.secure_boot {
+                "TPM unlock: it is bound to the Secure Boot state, which only exists after the first boot. After the first boot run `sudo rot secureboot tpm` and enter the disk passphrase once; until then the passphrase is asked at every boot. The passphrase always keeps working.".to_string()
+            } else {
+                "TPM unlock: the disk unlocks automatically while the firmware, its Secure Boot keys and settings stay unchanged (TPM PCR 7); after such a change the passphrase is asked, and `sudo rot secureboot tpm` binds the TPM again.".to_string()
+            });
+        }
         v
     }
 
@@ -697,11 +821,7 @@ impl<'a> Install<'a> {
                         ),
                         unbootable,
                     ));
-                    let default = self
-                        .kernels
-                        .first()
-                        .context("no kernel is selected to boot")?
-                        .entry_name(false);
+                    let default = self.default_entry()?;
                     v.push(r.note(
                         r.write(
                             "/boot/loader/loader.conf",
@@ -754,11 +874,7 @@ impl<'a> Install<'a> {
                         "the firmware has no boot entry for Rot yet (choose EFI/rot in the firmware's boot menu meanwhile)",
                     ));
                     if self.plan.esp_loader_conf {
-                        let default = self
-                            .kernels
-                            .first()
-                            .context("no kernel is selected to boot")?
-                            .entry_name(false);
+                        let default = self.default_entry()?;
                         v.push(r.note(
                             r.write(
                                 "/efi/loader/loader.conf",
@@ -769,15 +885,17 @@ impl<'a> Install<'a> {
                         ));
                     }
                 }
-                for (k, fallback) in self.boot_entries() {
-                    v.push(r.note(
-                        r.write(
-                            &format!("/boot/loader/entries/{}", k.entry_name(fallback)),
-                            &files::loader_entry(k, cmdline, fallback),
-                            0o644,
-                        ),
-                        "the boot menu lacks this entry",
-                    ));
+                if !self.unified() {
+                    for (k, fallback) in self.boot_entries() {
+                        v.push(r.note(
+                            r.write(
+                                &format!("/boot/loader/entries/{}", k.entry_name(fallback)),
+                                &files::loader_entry(k, cmdline, fallback),
+                                0o644,
+                            ),
+                            "the boot menu lacks this entry",
+                        ));
+                    }
                 }
             }
             Bootloader::GrubEfi { .. } | Bootloader::GrubBios { .. } => {
@@ -915,7 +1033,13 @@ impl<'a> Install<'a> {
         let entries: Vec<String> = self
             .boot_entries()
             .into_iter()
-            .map(|(k, fb)| k.entry_name(fb))
+            .map(|(k, fb)| {
+                if self.unified() {
+                    k.uki_name(fb)
+                } else {
+                    k.entry_name(fb)
+                }
+            })
             .collect();
         let mut esp_paths = Vec::new();
         match &self.boot {
@@ -924,7 +1048,9 @@ impl<'a> Install<'a> {
                     .iter()
                     .map(|e| format!("systemd-boot:{e}"))
                     .collect();
-                esp_paths.extend(entries.iter().map(|e| format!("loader/entries/{e}")));
+                if !self.unified() {
+                    esp_paths.extend(entries.iter().map(|e| format!("loader/entries/{e}")));
+                }
             }
             Bootloader::SystemdBootShared => {
                 rc.boot_entries = entries
@@ -1161,6 +1287,9 @@ fn services(
     units.extend(["systemd-timesyncd.service", "fstrim.timer"]);
     if has("bluez") {
         units.push("bluetooth.service");
+    }
+    if has("apparmor") {
+        units.push("apparmor.service");
     }
     if has("cups") {
         units.push("cups.socket");

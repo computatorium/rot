@@ -78,6 +78,7 @@ impl App {
             locale: "en_US.UTF-8".into(),
             extra_locales: Vec::new(),
             keymap: "us".into(),
+            security: Default::default(),
             timezone: "UTC".into(),
             profile: "standard".into(),
             add_groups: BTreeSet::new(),

@@ -34,6 +34,16 @@ pub struct RootSpec {
     pub subvol: Option<String>,
 }
 
+pub const HARDENING: [&str; 5] = [
+    "lsm=landlock,lockdown,yama,integrity,apparmor,bpf",
+    "init_on_alloc=1",
+    "page_alloc.shuffle=1",
+    "randomize_kstack_offset=on",
+    "slab_nomerge",
+];
+
+pub const HARDENING_X86: &str = "vsyscall=none";
+
 pub fn kernel_cmdline(root: &RootSpec, extra: &[&str]) -> String {
     let mut v = Vec::new();
     match &root.luks_uuid {
@@ -74,11 +84,22 @@ pub fn mkinitcpio_dropin(encrypted: bool, nvidia: bool) -> String {
     )
 }
 
-pub fn mkinitcpio_preset(kernel: &Kernel) -> String {
+pub fn mkinitcpio_preset(kernel: &Kernel, unified: bool) -> String {
+    let outputs = if unified {
+        format!(
+            "default_uki=\"{}\"\nfallback_uki=\"{}\"\n",
+            crate::secure::uki_path(kernel, false),
+            crate::secure::uki_path(kernel, true)
+        )
+    } else {
+        format!(
+            "default_image=\"/boot/{initramfs}.img\"\nfallback_image=\"/boot/{initramfs}-fallback.img\"\n",
+            initramfs = kernel.initramfs
+        )
+    };
     format!(
-        "# Rot installer: a default and a fallback initramfs for each kernel.\nALL_config=\"/etc/mkinitcpio.conf\"\nALL_kver=\"/boot/{image}\"\nPRESETS=('default' 'fallback')\ndefault_image=\"/boot/{initramfs}.img\"\nfallback_image=\"/boot/{initramfs}-fallback.img\"\nfallback_options=\"-S autodetect\"\n",
-        image = kernel.image,
-        initramfs = kernel.initramfs
+        "# Rot installer: a default and a fallback initramfs for each kernel.\nALL_config=\"/etc/mkinitcpio.conf\"\nALL_kver=\"/boot/{image}\"\nPRESETS=('default' 'fallback')\n{outputs}fallback_options=\"-S autodetect\"\n",
+        image = kernel.image
     )
 }
 
@@ -124,6 +145,14 @@ impl Kernel {
         self.initramfs
             .strip_prefix("initramfs-")
             .unwrap_or(&self.initramfs)
+    }
+
+    pub fn uki_name(&self, fallback: bool) -> String {
+        format!(
+            "rot-{}{}.efi",
+            self.package,
+            if fallback { "-fallback" } else { "" }
+        )
     }
 
     pub fn entry_name(&self, fallback: bool) -> String {
