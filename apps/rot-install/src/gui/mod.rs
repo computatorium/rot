@@ -1,4 +1,3 @@
-mod ansi;
 mod build;
 
 use std::collections::BTreeSet;

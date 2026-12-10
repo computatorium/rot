@@ -4328,6 +4328,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "rot-greeter"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "jiff",
+ "rot-core",
+ "rot-sys",
+ "rot-ui",
+ "serde",
+ "serde_json",
+ "toml 0.9.12+spec-1.1.0",
+]
+
+[[package]]
 name = "rot-image"
 version = "0.1.0"
 dependencies = [

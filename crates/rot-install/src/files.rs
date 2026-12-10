@@ -1,4 +1,5 @@
 use rot_core::catalog::Repository;
+use rot_core::greeter::Greeter;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FsEntry {
@@ -228,13 +229,13 @@ pub fn vconsole(keymap: &str, terminus: bool) -> String {
     s
 }
 
-pub fn greetd_config(session: &str) -> String {
+pub fn greetd_config(greeter: &Greeter) -> String {
     format!(
         "# greetd (Rot installer). The greeter runs as the unprivileged `greeter` user.\n\
          [terminal]\nvt = 1\n\n[default_session]\n\
-         command = \"tuigreet --time --remember --remember-user-session --asterisks --cmd {}\"\n\
+         command = {}\n\
          user = \"greeter\"\n",
-        session.replace(['"', '\\'], "")
+        toml::Value::String(greeter.render())
     )
 }
 

@@ -27,10 +27,7 @@ impl Env {
             updates_json: PathBuf::from("/var/lib/rot/updates.json"),
             wm_sock: rot_desktop::wm::socket(),
             greetd_config: PathBuf::from(rot_core::greeter::CONFIG),
-            session_dirs: crate::backends::login::SESSION_DIRS
-                .iter()
-                .map(PathBuf::from)
-                .collect(),
+            session_dirs: rot_core::greeter::session_dirs(),
         })
     }
 }

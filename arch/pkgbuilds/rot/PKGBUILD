@@ -1,6 +1,6 @@
 
 pkgbase=rot
-pkgname=(rot-keyring rot-cli rot-data rot-branding rot-defaults rot-services rot-tuning rot-network rot-firewall rot-mirrors rot-shell-defaults rot-wm rot-install rot-launch rot-settings rot-monitor rot-software rot-explorer rot-clock rot-editor rot-image rot-shell rot-media rot-calculate rot-reader rot-calendar rot-fonts rot-color rot-secrets)
+pkgname=(rot-keyring rot-cli rot-data rot-branding rot-defaults rot-services rot-tuning rot-network rot-firewall rot-mirrors rot-shell-defaults rot-wm rot-greeter rot-install rot-launch rot-settings rot-monitor rot-software rot-explorer rot-clock rot-editor rot-image rot-shell rot-media rot-calculate rot-reader rot-calendar rot-fonts rot-color rot-secrets)
 pkgver=0.1.0
 pkgrel=1
 pkgdesc='Rot, an Arch Linux derivative'
@@ -173,6 +173,15 @@ package_rot-wm() {
   install -Dm755 target/release/rot-wm -t "$pkgdir/usr/bin"
   install -Dm644 apps/rot-wm/data/wm.schema.toml -t "$pkgdir/usr/share/rot/schema"
   install -Dm644 apps/rot-wm/data/rot.desktop -t "$pkgdir/usr/share/wayland-sessions"
+}
+
+package_rot-greeter() {
+  pkgdesc='Rot greeter: the themed graphical login screen for greetd (hosted by rot-wm --greeter)'
+  depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data rot-wm rot-cli inter-font lcms2 libheif greetd systemd)
+  optdepends=('greetd-tuigreet: text fallback login screen (Settings, Login)'
+              'orca: screen reader (rot-greeter exports AT-SPI via AccessKit)')
+  cd "$pkgbase-$pkgver"
+  _rot_ui_app rot-greeter Greeter
 }
 
 package_rot-install() {

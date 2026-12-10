@@ -1,9 +1,8 @@
 use rot_ui::{
-    Align, Button, Canvas, Checkbox, ComboBox, Container, Edge, Id, Label, Layout, List,
+    Align, Ansi, Button, Canvas, Checkbox, ComboBox, Container, Edge, Id, Label, Layout, List,
     LookOverride, Progress, Space, TextInput, TextRole, Tone, Track, Ui, Widget, WidgetId,
 };
 
-use super::ansi::Ansi;
 use crate::engine::Env;
 use crate::flow::Screen;
 

@@ -1,0 +1,16 @@
+component = "greeter"
+schema = 1
+title = "Greeter"
+app = "rot-greeter"
+
+[[group]]
+id = "look"
+title = "Look"
+
+[[key]]
+path = "greeter.animation"
+group = "look"
+type = "bool"
+default = false
+label = "Animated background"
+help = "Slowly drift the quiet character-art backdrop behind the login screen. When off, or when Motion is off in Appearance, a single still frame is drawn."

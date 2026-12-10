@@ -1,7 +1,7 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use rot_ui::{CanvasDelegate, Cx, PaintCx, Rgba, TextLayout, TextRole, TimerId};
+use crate::{CanvasDelegate, Cx, PaintCx, Rgba, TextLayout, TextRole, TimerId};
 
 const TABLE: usize = 256;
 const MASK: i64 = TABLE as i64 - 1;

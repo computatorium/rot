@@ -1,3 +1,4 @@
+mod ansi;
 mod breadcrumbs;
 mod button;
 mod canvas;
@@ -37,6 +38,7 @@ mod color_picker;
 mod date_edit;
 mod date_grid;
 
+pub use ansi::Ansi;
 pub use breadcrumbs::Breadcrumbs;
 pub use button::{Button, ButtonStyle};
 pub use canvas::{Canvas, CanvasDelegate};
