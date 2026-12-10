@@ -238,6 +238,7 @@ def cmd_sysroot(args: argparse.Namespace) -> None:
         for link in ("lib", "bin", "sbin"):
             if not (SYSROOT / link).exists():
                 (SYSROOT / link).symlink_to(f"usr/{link}")
+        remove_tree(SYSROOT_CACHE)
         print(f"sysroot: {len(names)} packages in {SYSROOT}")
 
 def cross_env() -> dict[str, str]:
@@ -694,6 +695,7 @@ class Vm:
         for name in ("Image", "initramfs-linux.img"):
             shutil.copy2(root / "boot" / name, boot / name)
         remove_tree(root)
+        remove_tree(cache)
 
     def arm_firmware(self) -> list[str]:
         for f in (AARCH64_FIRMWARE, AARCH64_VARS):
@@ -930,7 +932,8 @@ def cmd_vm(args: argparse.Namespace) -> None:
             vm.copy_out(args.rest[0], Path(args.rest[1]))
         case "install":
             cmd_packages(argparse.Namespace(allow_dirty=True, noconfirm=True, nocheck=True, arch=args.arch))
-            pkgs = sorted(pkg_root(args.arch).glob("*/*.pkg.tar.zst"))
+            pkgs = [p for p in sorted(pkg_root(args.arch).glob("*/*.pkg.tar.zst"))
+                    if not (arm and p.name.startswith("rot-mirrors-"))]
             vm.copy_in(pkgs)
             vm.ssh("sudo", "pacman", "-Syu", "--noconfirm", *(["--ignore", "linux-aarch64"] if arm else []))
             ssh_rule = vm.dir / "rot-dev-ssh.nft"
@@ -958,6 +961,7 @@ def cmd_vm(args: argparse.Namespace) -> None:
             vm.boot_disk(disk, args.bios)
         case "shot":
             out = Path(args.rest[0] if args.rest else str(vm.path("shot.png"))).resolve()
+            out.parent.mkdir(parents=True, exist_ok=True)
             vm.monitor(f"screendump {out} -f png")
             time.sleep(1)
             if not out.is_file():
