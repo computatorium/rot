@@ -140,6 +140,11 @@ pub enum Op {
         head: String,
         value: f64,
     },
+    OutPlace {
+        head: String,
+        x: i32,
+        y: i32,
+    },
     OutTransform {
         head: String,
         index: usize,

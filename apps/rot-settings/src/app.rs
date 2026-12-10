@@ -12,6 +12,7 @@ use rot_ui::{
     detail_grid, detail_row, form_row,
 };
 
+use crate::arrange::Arrange;
 use crate::backends::bluez::{AgentEvent, Answer, AskKind};
 use crate::backends::bus::{self, Svc};
 use crate::backends::outputs::Cmd as OutCmd;
@@ -55,6 +56,7 @@ enum Ctl {
     Subset(SubsetCtl),
     List(ListCtl),
     Programs(ProgramsCtl),
+    Arrange(Id<Arrange>),
     Switch(Id<Switch>),
     Text(Id<TextInput>),
     Chord(Id<KeyCapture>),
@@ -81,6 +83,7 @@ impl Ctl {
             Ctl::Subset(c) => c.owns(w),
             Ctl::List(c) => c.owns(w),
             Ctl::Programs(c) => c.owns(w),
+            Ctl::Arrange(i) => i.id() == w,
             Ctl::Switch(i) => i.id() == w,
             Ctl::Text(i) => i.id() == w,
             Ctl::Chord(i) => i.id() == w,
@@ -100,6 +103,7 @@ impl Ctl {
             Ctl::Subset(c) => c.focusable(),
             Ctl::List(c) => c.focusable(),
             Ctl::Programs(c) => c.focusable(),
+            Ctl::Arrange(i) => vec![i.id()],
             Ctl::Switch(i) => vec![i.id()],
             Ctl::Text(i) => vec![i.id()],
             Ctl::Chord(i) => vec![i.id()],
@@ -231,6 +235,7 @@ fn act(op: &Op) -> Result<(), String> {
         | Op::OutScale { .. }
         | Op::OutX { .. }
         | Op::OutY { .. }
+        | Op::OutPlace { .. }
         | Op::OutTransform { .. }
         | Op::OutApply
         | Op::OutReset
@@ -1071,6 +1076,7 @@ impl Settings {
             Kind::Switch { .. } => "switch".into(),
             Kind::Value(_) => "value".into(),
             Kind::Preview(img) => format!("preview {}", img.id()),
+            Kind::Arrange(tiles) => format!("arrange {}", tiles.len()),
             Kind::Pick { options, radio, .. } => format!("pick {radio} {options:?}"),
             Kind::Level { spec, .. } => format!("level {spec:?}"),
             Kind::Flip { .. } => "flip".into(),
@@ -1481,6 +1487,7 @@ impl Settings {
                 Ctl::Switch(sw)
             }
             Kind::Edit { .. } => Ctl::Button(ui.add(cell, Button::new("Edit\u{2026}"), grow)),
+            Kind::Arrange(tiles) => Ctl::Arrange(ui.add(cell, Arrange::new(tiles.clone()), grow)),
             Kind::Value(_) | Kind::Preview(_) | Kind::Rows { .. } => Ctl::Static,
         };
         let mark = mark.with_reset(ui, cell);
@@ -1514,6 +1521,9 @@ impl Settings {
             }
             (Ctl::Switch(s), Kind::Flip { on, .. }) => {
                 ui.update(*s, |w| w.set_value(*on));
+            }
+            (Ctl::Arrange(a), Kind::Arrange(tiles)) => {
+                ui.update(*a, |w| w.set_tiles(tiles.clone()));
             }
             (Ctl::Switch(s), Kind::Switch { on, .. }) => {
                 ui.update(*s, |w| w.set_value(*on));
@@ -2119,6 +2129,7 @@ impl Settings {
             | Op::OutScale { .. }
             | Op::OutX { .. }
             | Op::OutY { .. }
+            | Op::OutPlace { .. }
             | Op::OutTransform { .. } => self.edit_display(ui, &op),
             Op::OutReset => {
                 if let Feed::Up(st) = &mut self.data.displays {
@@ -2889,6 +2900,11 @@ impl Settings {
                                 .map(|k| k.value().to_string())
                                 .unwrap_or_default();
                             self.commit(ui, idx, State::Text(t), false);
+                        }
+                        Ctl::Arrange(id) => {
+                            if let Some((head, x, y)) = ui.get(id).and_then(Arrange::take_placed) {
+                                self.run_op(ui, Op::OutPlace { head, x, y });
+                            }
                         }
                         Ctl::Rows { .. } => self.filter_rows(ui, idx),
                         _ => {}

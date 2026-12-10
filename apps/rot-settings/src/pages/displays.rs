@@ -1,9 +1,11 @@
 use toml::{Table, Value};
 
+use crate::arrange::Tile;
 use crate::backends::outputs::{Head, HeadCfg, Mode, Transform};
 use crate::live::{Feed, Op};
 use crate::model::{Group, Item, Kind, Page};
 use crate::store::{self, Env, Layers, Target};
+use rot_base::round_step;
 use rot_ui::prefs::controls::NumberSpec;
 
 pub const ID: &str = "displays";
@@ -88,6 +90,15 @@ impl DisplayState {
             }
             Op::OutX { head, value } => self.draft_mut(head)?.x = check_position(*value)?,
             Op::OutY { head, value } => self.draft_mut(head)?.y = check_position(*value)?,
+            Op::OutPlace { head, x, y } => {
+                let (x, y) = (
+                    check_position(f64::from(*x))?,
+                    check_position(f64::from(*y))?,
+                );
+                let d = self.draft_mut(head)?;
+                d.x = x;
+                d.y = y;
+            }
             Op::OutTransform { head, index } => {
                 let t = *Transform::ROTATIONS
                     .get(*index)
@@ -351,8 +362,43 @@ pub fn page(feed: &Feed<DisplayState>, busy: bool) -> Page {
     }
 }
 
+fn tiles(st: &DisplayState) -> Vec<Tile> {
+    st.draft
+        .iter()
+        .filter(|d| d.enabled)
+        .filter_map(|d| {
+            let m = d.mode?;
+            let (w, h) = match d.transform {
+                Transform::R90 | Transform::R270 | Transform::Flipped90 | Transform::Flipped270 => {
+                    (m.h, m.w)
+                }
+                _ => (m.w, m.h),
+            };
+            let logical = |v: i32| (round_step(f64::from(v) / d.scale, 1.0) as i32).max(1);
+            Some(Tile {
+                name: d.name.clone(),
+                x: d.x,
+                y: d.y,
+                w: logical(w),
+                h: logical(h),
+            })
+        })
+        .collect()
+}
+
 fn groups(st: &DisplayState, busy: bool) -> Vec<Group> {
     let mut groups = Vec::new();
+    let tiles = tiles(st);
+    if tiles.len() > 1 {
+        groups.push(Group::new(
+            "Arrangement",
+            vec![
+                Item::new("displays.arrange", "Arrangement", Kind::Arrange(tiles))
+                    .describe("Drag a display to place it. It snaps to the edges of the others.")
+                    .keywords(["arrange", "layout", "position", "monitors", "drag"]),
+            ],
+        ));
+    }
     for (h, d) in st.heads.iter().zip(&st.draft) {
         let name = h.name.clone();
         let order = mode_order(&h.modes);
@@ -476,7 +522,8 @@ fn groups(st: &DisplayState, busy: bool) -> Vec<Group> {
                 },
             )
             .describe("Logical pixels from the left edge of the layout.")
-            .keywords(["arrange", "layout"]),
+            .keywords(["arrange", "layout"])
+            .advanced(true),
             Item::new(
                 id(&name, "y"),
                 "Position Y",
@@ -489,7 +536,8 @@ fn groups(st: &DisplayState, busy: bool) -> Vec<Group> {
                     },
                 },
             )
-            .keywords(["arrange", "layout"]),
+            .keywords(["arrange", "layout"])
+            .advanced(true),
             Item::new(
                 id(&name, "transform"),
                 "Rotation",

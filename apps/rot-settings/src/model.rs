@@ -165,6 +165,8 @@ pub enum Kind {
 
     Preview(rot_ui::Image),
 
+    Arrange(Vec<crate::arrange::Tile>),
+
     Pick {
         options: Vec<String>,
         selected: Option<usize>,
