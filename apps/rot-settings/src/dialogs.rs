@@ -1,3 +1,4 @@
+use rot_core::schema::Ty;
 use rot_ui::{ButtonRole, DialogBody, DialogButton, DialogSpec};
 
 pub const CONNECT: u32 = 1;
@@ -27,6 +28,20 @@ pub fn code(title: &str, text: String, label: &str) -> DialogSpec {
     with_buttons(
         DialogSpec::new(title, DialogBody::Text(text)).text_field(CODE, label, ""),
         "Pair",
+    )
+}
+
+pub fn picker(
+    title: &str,
+    text: String,
+    field: (&str, &str),
+    ty: Ty,
+    value: &str,
+    action: &str,
+) -> DialogSpec {
+    with_buttons(
+        DialogSpec::new(title, DialogBody::Text(text)).pick_field(field.0, field.1, ty, value),
+        action,
     )
 }
 

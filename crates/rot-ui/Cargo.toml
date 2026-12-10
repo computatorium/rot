@@ -16,6 +16,7 @@ accessibility = ["dep:accesskit", "dep:accesskit_unix"]
 anyhow.workspace = true
 rot-base.workspace = true
 rot-core.workspace = true
+rot-desktop = { path = "../rot-desktop" }
 rot-sys.workspace = true
 rot-text = { path = "../rot-text" }
 rot-theme.workspace = true

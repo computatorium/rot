@@ -10,7 +10,6 @@ use crate::sys;
 pub struct Env {
     pub config_home: PathBuf,
     pub etc: PathBuf,
-    pub data_dir: PathBuf,
     pub updates_json: PathBuf,
     pub wm_sock: Option<PathBuf>,
 
@@ -24,8 +23,6 @@ impl Env {
         Ok(Env {
             config_home: rot_sys::fsutil::xdg_config_home()?,
             etc: PathBuf::from("/etc/rot"),
-            data_dir: std::env::var_os("ROT_DATA_DIR")
-                .map_or_else(|| PathBuf::from("/usr/share/rot"), PathBuf::from),
             updates_json: PathBuf::from("/var/lib/rot/updates.json"),
             wm_sock: rot_desktop::wm::socket(),
             greetd_config: PathBuf::from(rot_core::greeter::CONFIG),

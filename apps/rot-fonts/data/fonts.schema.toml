@@ -59,7 +59,7 @@ help = "The size of each cell in the character grid."
 path = "fonts.disabled"
 group = "families"
 type = "list"
-item = { type = "string" }
+item = { type = "font" }
 default = []
 label = "Disabled families"
 help = "Font families hidden from every application through a fontconfig rejectfont file. Use Disable family in the File menu to change this."

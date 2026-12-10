@@ -24,6 +24,30 @@ pub struct Family {
     pub faces: Vec<Face>,
 }
 
+const MONO_PROBE_MAX_BYTES: u64 = 32 << 20;
+const MONO_PROBE_WEIGHT: u16 = 400;
+
+impl Family {
+    pub fn is_monospace(&self) -> bool {
+        let Some(face) = self
+            .faces
+            .iter()
+            .filter(|f| !f.italic)
+            .min_by_key(|f| f.weight.abs_diff(MONO_PROBE_WEIGHT))
+            .or(self.faces.first())
+        else {
+            return false;
+        };
+        let Ok(data) = rot_sys::fsutil::read_bytes_capped(&face.path, MONO_PROBE_MAX_BYTES) else {
+            return false;
+        };
+        usize::try_from(face.index)
+            .ok()
+            .and_then(|i| swash::FontRef::from_index(&data, i))
+            .is_some_and(|f| f.metrics(&[]).is_monospace)
+    }
+}
+
 impl TextSystem {
     pub fn families(&mut self) -> Vec<Family> {
         let names: Vec<String> = self

@@ -29,12 +29,10 @@ use crate::backends::nm::NetState;
 use crate::backends::power::{Battery, Profiles};
 use crate::backends::users::UsersState;
 use crate::live::Feed;
-use crate::model::{Choice, Page};
+use crate::model::Page;
 
 #[derive(Default)]
 pub struct Data {
-    pub palettes: Vec<Choice>,
-    pub palette: Option<String>,
     pub updates: Option<Result<rot_core::pacman::Recorded, String>>,
     pub timer: Option<Result<crate::sys::TimerState, String>>,
     pub news: Option<Result<Vec<updates::NewsItem>, String>>,
@@ -61,7 +59,7 @@ pub struct Data {
 
 pub fn build_all(data: &Data) -> Vec<Page> {
     let mut pages = vec![
-        appearance::page(data),
+        appearance::page(),
         displays::page(&data.displays, data.displays_busy),
         sound::page(&data.audio),
         network::page(&data.net),

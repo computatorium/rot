@@ -14,6 +14,7 @@ swash = "0.2.10"
 unicode-segmentation = "1.12"
 anyhow.workspace = true
 rot-base.workspace = true
+rot-sys.workspace = true
 rot-theme.workspace = true
 
 [lints]

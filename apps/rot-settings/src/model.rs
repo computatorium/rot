@@ -1,3 +1,4 @@
+use rot_core::schema::Ty;
 use toml::Value;
 
 use crate::live::Op;
@@ -18,8 +19,6 @@ impl Choice {
     }
 }
 
-pub type ParseText = fn(&str) -> Result<Value, String>;
-
 #[derive(Clone, Debug)]
 pub enum Control {
     Choice {
@@ -35,9 +34,9 @@ pub enum Control {
     },
     Switch,
 
-    Text {
-        parse: ParseText,
-    },
+    Text,
+
+    Field(Ty),
 
     Chord,
 }
@@ -63,7 +62,7 @@ impl Control {
                 _ => *min,
             }),
             Control::Switch => State::On(v.and_then(Value::as_bool).unwrap_or(false)),
-            Control::Text { .. } | Control::Chord => {
+            Control::Text | Control::Field(_) | Control::Chord => {
                 State::Text(v.and_then(Value::as_str).unwrap_or("").to_string())
             }
         }
@@ -92,7 +91,8 @@ impl Control {
                 })
             }
             (Control::Switch, State::On(b)) => Ok(Value::Boolean(*b)),
-            (Control::Text { parse }, State::Text(t)) => parse(t),
+            (Control::Text, State::Text(t)) if t.contains('\0') => Err("must be text".into()),
+            (Control::Text | Control::Field(_), State::Text(t)) => Ok(Value::String(t.clone())),
             (Control::Chord, State::Text(t)) => Ok(Value::String(t.clone())),
             _ => Err("the control does not match the setting".into()),
         }

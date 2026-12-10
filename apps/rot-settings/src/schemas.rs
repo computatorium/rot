@@ -2,7 +2,6 @@ use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use rot_core::schema::{Key, Schema, Ty};
-use toml::Value;
 
 use crate::model::{Choice, Control, Group, Item, Kind, Link, Page, Setting};
 use crate::store::Target;
@@ -36,13 +35,6 @@ pub fn all() -> &'static [Schema] {
 
 pub fn find(component: &str) -> Option<&'static Schema> {
     all().iter().find(|s| s.component() == component)
-}
-
-fn plain(s: &str) -> Result<Value, String> {
-    if s.contains('\0') {
-        return Err("must be text".into());
-    }
-    Ok(Value::String(s.to_string()))
 }
 
 fn bounds(ty: &Ty) -> (f64, f64) {
@@ -103,7 +95,10 @@ pub fn control(key: &Key) -> Option<Control> {
                 .collect(),
             radio: c.len() <= RADIO_MAX,
         },
-        Ty::String | Ty::Path { .. } | Ty::Color | Ty::Font => Control::Text { parse: plain },
+        Ty::String => Control::Text,
+        Ty::Path { .. } | Ty::Color { .. } | Ty::Font { .. } | Ty::Pick { .. } | Ty::Time => {
+            Control::Field(key.ty.clone())
+        }
         Ty::Chord => Control::Chord,
         Ty::List(_) | Ty::Map { .. } | Ty::Records(_) => return None,
     })

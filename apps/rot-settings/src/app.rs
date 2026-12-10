@@ -24,13 +24,15 @@ use crate::pages::about::About;
 use crate::pages::displays::{self, Applied, DisplayState, KEEP_SECONDS, Reverter};
 use crate::pages::updates::NewsItem;
 use crate::pages::{
-    self, Data, about, appearance, bluetooth, datetime, defaults, login as login_page, network,
-    notifications, power as power_page, printers, region, sound, updates, users as users_page,
+    self, Data, about, bluetooth, datetime, defaults, login as login_page, network, notifications,
+    power as power_page, printers, region, sound, updates, users as users_page,
 };
 use crate::store::{self, Env, Layers, Target};
 use crate::sys::{self, TimerState};
 use rot_core::config::{LayerTexts, Loaded};
 use rot_core::pacman::Recorded;
+use rot_core::schema::{PathKind, Source, Ty};
+use rot_ui::fields::Field;
 use rot_ui::standard::{Component, problem_line};
 
 enum Ctl {
@@ -40,6 +42,7 @@ enum Ctl {
     Switch(Id<Switch>),
     Text(Id<TextInput>),
     Chord(Id<KeyCapture>),
+    Field(Field),
     Button(Id<Button>),
 
     Do(Id<Button>, Option<Id<Button>>),
@@ -62,6 +65,7 @@ impl Ctl {
             Ctl::Switch(i) => i.id() == w,
             Ctl::Text(i) => i.id() == w,
             Ctl::Chord(i) => i.id() == w,
+            Ctl::Field(f) => f.owns(w),
             Ctl::Button(i) => i.id() == w,
             Ctl::Do(a, b) => a.id() == w || b.is_some_and(|b| b.id() == w),
             Ctl::Rows { filter, .. } => filter.is_some_and(|f| f.id() == w),
@@ -77,6 +81,7 @@ impl Ctl {
             Ctl::Switch(i) => vec![i.id()],
             Ctl::Text(i) => vec![i.id()],
             Ctl::Chord(i) => vec![i.id()],
+            Ctl::Field(f) => vec![f.main()],
             Ctl::Button(i) => vec![i.id()],
             Ctl::Do(a, b) => [Some(a.id()), b.map(|b| b.id())]
                 .into_iter()
@@ -329,10 +334,7 @@ impl Settings {
     ) -> Settings {
         let config_problem = problem_line(&loaded.problems);
         let config = loaded.value;
-        let data = Data {
-            palettes: appearance::palette_choices(&env),
-            ..Data::default()
-        };
+        let data = Data::default();
         let pages = pages::build_all(&data);
         let wanted = open.or(Some(config.settings.page.clone()).filter(|p| !p.is_empty()));
         let (current, page_problem) = match wanted {
@@ -456,10 +458,6 @@ impl Settings {
     }
 
     fn rebuild_pages(&mut self) {
-        self.data.palette = self
-            .layers(Target::ROT)
-            .effective("appearance.palette")
-            .and_then(|v| v.as_str().map(String::from));
         self.pages = pages::build_all(&self.data);
     }
 
@@ -1099,8 +1097,11 @@ impl Settings {
                     (Control::Switch, State::On(b)) => {
                         Ctl::Switch(ui.add(cell, Switch::new("", b), grow))
                     }
-                    (Control::Text { .. }, State::Text(t)) => {
+                    (Control::Text, State::Text(t)) => {
                         Ctl::Text(ui.add(cell, TextInput::new().with_value(t), grow))
+                    }
+                    (Control::Field(ty), State::Text(t)) => {
+                        Field::add(ui, cell, ty, &t).map_or(Ctl::Static, Ctl::Field)
                     }
                     (Control::Chord, State::Text(t)) => {
                         Ctl::Chord(ui.add(cell, KeyCapture::new(t), grow))
@@ -1264,6 +1265,7 @@ impl Settings {
             (Ctl::Chord(id), State::Text(t)) => {
                 ui.update(*id, |w| w.set_value(t));
             }
+            (Ctl::Field(f), State::Text(t)) => f.set(ui, &t),
             _ => {}
         }
         if let Some(b) = sh.reset {
@@ -1304,8 +1306,15 @@ impl Settings {
             }
         };
         let env = self.env.clone();
+        let clears = crate::schemas::find(s.target.component())
+            .and_then(|sc| sc.key(&s.key))
+            .is_some_and(|k| k.clears(&value));
         self.spawn(ui, move || {
-            let result = store::write(&env, s.target, &s.key, &value);
+            let result = if clears {
+                store::reset(&env, s.target, &s.key)
+            } else {
+                store::write(&env, s.target, &s.key, &value)
+            };
             Msg::Written {
                 target: s.target,
                 label,
@@ -1765,16 +1774,31 @@ impl Settings {
                 &[("user", "User name (lowercase)"), ("full", "Full name")],
                 "Add user",
             ),
-            FormKind::VpnImport => dialogs::form(
+            FormKind::VpnImport => dialogs::picker(
                 "Import a VPN connection",
-                "The full path to an OpenVPN .ovpn file or a WireGuard .conf file.".into(),
-                &[("path", "File")],
+                "An OpenVPN .ovpn file or a WireGuard .conf file.".into(),
+                ("path", "File"),
+                Ty::Path {
+                    kind: PathKind::File,
+                    extensions: vec!["ovpn".into(), "conf".into()],
+                    unset: None,
+                },
+                "",
                 "Import",
             ),
-            FormKind::Timezone => dialogs::form(
+            FormKind::Timezone => dialogs::picker(
                 "Change time zone",
-                "A name from the tz database, for example Europe/Berlin. systemd checks it.".into(),
-                &[("zone", "Time zone")],
+                "Choose the time zone this computer uses.".into(),
+                ("zone", "Time zone"),
+                Ty::Pick {
+                    source: Source::Timezone,
+                    named: None,
+                },
+                self.data
+                    .time
+                    .as_ref()
+                    .and_then(|t| t.as_ref().ok())
+                    .map_or("", |t| t.timezone.as_str()),
                 "Change",
             ),
             FormKind::RemoveUser { user, .. } => MessageDialog::confirm(
@@ -2192,7 +2216,32 @@ impl Settings {
         }
     }
 
+    fn field_event(&mut self, ui: &mut Ui, e: &Event) -> bool {
+        let hit = self
+            .shown()
+            .iter()
+            .enumerate()
+            .find_map(|(i, s)| match &s.ctl {
+                Ctl::Field(f) => f.handle(ui, e).map(|changed| (i, changed)),
+                _ => None,
+            });
+        let Some((idx, changed)) = hit else {
+            return false;
+        };
+        let value = match self.shown_at(idx).map(|s| &s.ctl) {
+            Some(Ctl::Field(f)) if changed => f.value(ui),
+            _ => None,
+        };
+        if let Some(v) = value {
+            self.commit(ui, idx, State::Text(v), false);
+        }
+        true
+    }
+
     fn on_event(&mut self, ui: &mut Ui, e: Event) {
+        if self.field_event(ui, &e) {
+            return;
+        }
         match e {
             Event::CloseRequested => self.request_quit(ui),
             Event::Command(c) => self.command(ui, &c),

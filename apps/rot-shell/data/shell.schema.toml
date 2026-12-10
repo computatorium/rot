@@ -82,10 +82,10 @@ help = "Leave a gap between the panel and the screen edges instead of attaching 
 path = "bar.outputs"
 group = "bar"
 type = "list"
-item = { type = "string" }
+item = { type = "pick", source = "output" }
 default = []
 label = "Panel on screens"
-help = "Connector names such as DP-1 that get a panel. Leave empty for every screen."
+help = "The screens that get a panel. Leave empty for every screen."
 
 [[key]]
 path = "bar.left"
@@ -199,10 +199,12 @@ help = "The width of a notification."
 [[key]]
 path = "notifications.output"
 group = "notifications"
-type = "string"
+type = "pick"
+source = "output"
+named = ["focused", "Focused screen"]
 default = "focused"
 label = "Screen"
-help = "\"focused\" shows notifications on the focused screen; an output name pins them to that screen."
+help = "The screen notifications appear on."
 
 [[key]]
 path = "notifications.timeout_low"

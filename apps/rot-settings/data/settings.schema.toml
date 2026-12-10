@@ -11,10 +11,11 @@ title = "General"
 [[key]]
 path = "settings.page"
 group = "general"
-type = "string"
+type = "choice"
+choices = [["", "First page"], ["appearance", "Appearance"], ["displays", "Displays"], ["sound", "Sound"], ["network", "Network"], ["bluetooth", "Bluetooth"], ["power", "Power"], ["windows", "Windows"], ["nightlight", "Night light"], ["notifications", "Notifications"], ["accessibility", "Accessibility"], ["keyboard", "Keyboard & shortcuts"], ["region", "Region & language"], ["printers", "Printers"], ["privacy", "Privacy"], ["mouse", "Mouse & touchpad"], ["default-applications", "Default applications"], ["datetime", "Date & time"], ["users", "Users"], ["login", "Login"], ["updates", "Updates"], ["about", "About"]]
 default = ""
 label = "Start page"
-help = "The page that opens first, by its name (for example appearance or displays). Empty opens the first page."
+help = "The page Settings opens first."
 
 [[command]]
 name = "prev-category"

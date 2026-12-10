@@ -2,14 +2,15 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rot_core::config::{self, Migrations};
-use rot_core::schema::{Key, PathKind, Schema, Ty};
+use rot_core::schema::{Key, Schema, Ty};
 use toml::{Table as TomlTable, Value as Toml};
 
+use crate::DialogId;
 use crate::dialog::{
     ButtonRole, DialogButton, DialogLogic, DialogResult, DialogSpec, DialogWidth, Finish, LogicOut,
     Value,
 };
-use crate::file_dialog::FileDialog;
+use crate::fields::Field;
 use crate::layout::{Layout, Space, Track};
 use crate::shortcut::Shortcuts;
 use crate::theme::Tone;
@@ -18,10 +19,9 @@ use crate::widget::{
     Change, Constraint, Container, Cx, Event, Id, MeasureCx, Measured, PaintCx, Widget, WidgetId,
 };
 use crate::widgets::{
-    Button, ButtonStyle, Cell, ColorButton, Column, ColumnWidth, ComboBox, KeyCapture, Label,
-    SidebarStack, SpinBox, Switch, Table, TableModel, TextInput,
+    Button, ButtonStyle, Cell, Column, ColumnWidth, KeyCapture, Label, SidebarStack, SpinBox,
+    Switch, Table, TableModel, TextInput,
 };
-use crate::{DialogId, Rgba};
 
 const CLOSE: u32 = 0;
 const ROW_OK: u32 = 1;
@@ -46,8 +46,6 @@ pub fn preferences_dialog(
         status: None,
         debounce: None,
         dirty: Vec::new(),
-        fonts: Vec::new(),
-        file_pick: None,
         row_edit: None,
     };
     DialogSpec::with_logic(format!("{} preferences", schema.title()), Box::new(logic))
@@ -103,7 +101,6 @@ fn plain_key(path: &str, label: &str, ty: Ty) -> Key {
         label: label.to_string(),
         help: String::new(),
         unit: String::new(),
-        suggest: Vec::new(),
     }
 }
 
@@ -210,14 +207,8 @@ impl TableModel for RowsModel {
 enum Ctl {
     Switch(Id<Switch>),
     Spin(Id<SpinBox>),
-    Combo(Id<ComboBox>, Vec<String>),
     Text(Id<TextInput>),
-    Path {
-        input: Id<TextInput>,
-        browse: Id<Button>,
-        dir: bool,
-    },
-    Color(Id<ColorButton>),
+    Field(Field),
     Chord(Id<KeyCapture>),
     Rows {
         table: Id<Table<RowsModel>>,
@@ -233,20 +224,15 @@ impl Ctl {
         match self {
             Ctl::Switch(i) => i.id(),
             Ctl::Spin(i) => i.id(),
-            Ctl::Combo(i, _) => i.id(),
             Ctl::Text(i) | Ctl::Literal(i) => i.id(),
-            Ctl::Path { input, .. } => input.id(),
-            Ctl::Color(i) => i.id(),
+            Ctl::Field(f) => f.main(),
             Ctl::Chord(i) => i.id(),
             Ctl::Rows { table, .. } => table.id(),
         }
     }
 
     fn typed(&self) -> bool {
-        matches!(
-            self,
-            Ctl::Spin(_) | Ctl::Text(_) | Ctl::Path { .. } | Ctl::Literal(_)
-        )
+        matches!(self, Ctl::Spin(_) | Ctl::Text(_) | Ctl::Literal(_))
     }
 }
 
@@ -261,7 +247,6 @@ struct Entry {
 }
 
 struct Context<'a> {
-    fonts: &'a [String],
     registry: &'a Shortcuts,
 }
 
@@ -340,35 +325,7 @@ fn make(
             }
             Ctl::Spin(ui.add(line, spin, Layout::default()))
         }
-        Ty::Choice(choices) => {
-            let ids: Vec<String> = choices.iter().map(|(id, _)| id.clone()).collect();
-            let labels: Vec<String> = choices.iter().map(|(_, l)| l.clone()).collect();
-            let now = value.and_then(Toml::as_str);
-            let at = ids.iter().position(|i| Some(i.as_str()) == now);
-            Ctl::Combo(ui.add(line, ComboBox::new(labels, at), grow), ids)
-        }
-        Ty::Font => {
-            let now = value.and_then(Toml::as_str);
-            let at = cx.fonts.iter().position(|i| Some(i.as_str()) == now);
-            Ctl::Combo(
-                ui.add(line, ComboBox::new(cx.fonts.to_vec(), at), grow),
-                cx.fonts.to_vec(),
-            )
-        }
         Ty::String => Ctl::Text(ui.add(line, TextInput::new().with_value(text_of(value)), grow)),
-        Ty::Path { kind, .. } => {
-            let input = ui.add(line, TextInput::new().with_value(text_of(value)), grow);
-            let browse = ui.add(line, Button::new("Browse"), Layout::default());
-            Ctl::Path {
-                input,
-                browse,
-                dir: *kind == PathKind::Dir,
-            }
-        }
-        Ty::Color => {
-            let c = Rgba::parse(&text_of(value)).unwrap_or(Rgba::BLACK);
-            Ctl::Color(ui.add(line, ColorButton::new(c).alpha(true), Layout::default()))
-        }
         Ty::Chord => {
             let command = key.path.strip_prefix(KEYS).unwrap_or(&key.path);
             let kc = KeyCapture::new(text_of(value))
@@ -376,6 +333,10 @@ fn make(
                 .registry(cx.registry.clone());
             Ctl::Chord(ui.add(line, kc, grow))
         }
+        ty if Field::wants(ty) => match Field::add(ui, line, ty, &text_of(value)) {
+            Some(f) => Ctl::Field(f),
+            None => Ctl::Literal(ui.add(line, TextInput::new(), grow)),
+        },
         ty => match (nested, RowsModel::new(ty, value)) {
             (false, Some(model)) => {
                 let columns = model
@@ -429,16 +390,15 @@ fn read(ui: &Ui, ctl: &Ctl, ty: &Ty) -> Option<Toml> {
                 _ => Toml::Float(v),
             }
         }
-        Ctl::Combo(i, ids) => Toml::String(ids.get(ui.get(*i)?.value()?)?.clone()),
-        Ctl::Text(i) | Ctl::Path { input: i, .. } => Toml::String(ui.get(*i)?.value().to_string()),
-        Ctl::Color(i) => Toml::String(ui.get(*i)?.value().hex()),
+        Ctl::Text(i) => Toml::String(ui.get(*i)?.value().to_string()),
+        Ctl::Field(f) => Toml::String(f.value(ui)?),
         Ctl::Chord(i) => Toml::String(ui.get(*i)?.value().to_string()),
         Ctl::Rows { table, .. } => ui.get(*table)?.model().value(),
         Ctl::Literal(i) => parse_literal(ui.get(*i)?.value())?,
     })
 }
 
-fn put(ui: &mut Ui, ctl: &Ctl, ty: &Ty, value: Option<&Toml>) {
+fn put(ui: &mut Ui, ctl: &Ctl, value: Option<&Toml>) {
     let text = value.and_then(Toml::as_str).unwrap_or_default().to_string();
     match ctl {
         Ctl::Switch(i) => {
@@ -449,17 +409,10 @@ fn put(ui: &mut Ui, ctl: &Ctl, ty: &Ty, value: Option<&Toml>) {
             let n = number_of(value);
             ui.update(*i, |w| w.set_value(n));
         }
-        Ctl::Combo(i, ids) => {
-            let at = ids.iter().position(|x| *x == text);
-            ui.update(*i, |w| w.set_value(at));
-        }
-        Ctl::Text(i) | Ctl::Path { input: i, .. } => {
+        Ctl::Text(i) => {
             ui.update(*i, |w| w.set_value(text));
         }
-        Ctl::Color(i) => {
-            let c = Rgba::parse(&text).unwrap_or(Rgba::BLACK);
-            ui.update(*i, |w| w.set_value(c));
-        }
+        Ctl::Field(f) => f.set(ui, &text),
         Ctl::Chord(i) => {
             ui.update(*i, |w| w.set_value(text));
         }
@@ -473,17 +426,6 @@ fn put(ui: &mut Ui, ctl: &Ctl, ty: &Ty, value: Option<&Toml>) {
             let t = value.map(ToString::to_string).unwrap_or_default();
             ui.update(*i, |w| w.set_value(t));
         }
-    }
-    let _ = ty;
-}
-
-fn has_font(ty: &Ty) -> bool {
-    match ty {
-        Ty::Font => true,
-        Ty::List(i) => has_font(i),
-        Ty::Map { key, value } => has_font(key) || has_font(value),
-        Ty::Records(f) => f.iter().any(|k| has_font(&k.ty)),
-        _ => false,
     }
 }
 
@@ -514,8 +456,6 @@ struct PrefsLogic {
     status: Option<Id<Label>>,
     debounce: Option<Id<Debounce>>,
     dirty: Vec<usize>,
-    fonts: Vec<String>,
-    file_pick: Option<(DialogId, usize)>,
     row_edit: Option<(DialogId, usize, Option<usize>)>,
 }
 
@@ -536,7 +476,7 @@ impl PrefsLogic {
             e.ctl.main() == id
                 || e.reset.is_some_and(|r| r.id() == id)
                 || match &e.ctl {
-                    Ctl::Path { browse, .. } => browse.id() == id,
+                    Ctl::Field(f) => f.owns(id),
                     Ctl::Rows {
                         add, edit, remove, ..
                     } => [add.id(), edit.id(), remove.id()].contains(&id),
@@ -552,9 +492,15 @@ impl PrefsLogic {
             self.say(ui, Some(format!("{path}: the text is not a valid value")));
             return;
         };
-        let validate = config::schema_validator(&self.schema, self.migrations);
         let discrete = !e.ctl.typed();
-        match config::set_key(&self.file, &path, value, self.schema.version(), &validate) {
+        let clears = self.schema.key(&path).is_some_and(|k| k.clears(&value));
+        let result = if clears {
+            config::unset_key(&self.file, &path, &config::parses_as_toml).map(|_| ())
+        } else {
+            let validate = config::schema_validator(&self.schema, self.migrations);
+            config::set_key(&self.file, &path, value, self.schema.version(), &validate)
+        };
+        match result {
             Ok(()) => self.say(ui, None),
             Err(err) => {
                 self.say(ui, Some(format!("{err:#}")));
@@ -568,7 +514,17 @@ impl PrefsLogic {
     fn refresh(&self, ui: &mut Ui, i: usize) {
         let Some(e) = self.entries.get(i) else { return };
         let eff = self.effective();
-        put(ui, &e.ctl, &e.ty, config::lookup(&eff, &e.path));
+        put(ui, &e.ctl, config::lookup(&eff, &e.path));
+    }
+
+    fn field_event(&self, ui: &mut Ui, e: &Event) -> Option<(usize, bool)> {
+        self.entries
+            .iter()
+            .enumerate()
+            .find_map(|(i, entry)| match &entry.ctl {
+                Ctl::Field(f) => f.handle(ui, e).map(|changed| (i, changed)),
+                _ => None,
+            })
     }
 
     fn reset(&mut self, ui: &mut Ui, i: usize) {
@@ -626,7 +582,6 @@ impl PrefsLogic {
         let logic = RowLogic {
             fields,
             initial,
-            fonts: self.fonts.clone(),
             controls: Vec::new(),
         };
         let spec = DialogSpec::with_logic(title, Box::new(logic))
@@ -693,10 +648,7 @@ impl PrefsLogic {
         value: Option<&Toml>,
         registry: &Shortcuts,
     ) {
-        let cx = Context {
-            fonts: &self.fonts,
-            registry,
-        };
+        let cx = Context { registry };
         let made = make(ui, grid, key, value, &cx, true, false);
         self.entries.push(Entry {
             path: key.path.clone(),
@@ -712,16 +664,6 @@ impl PrefsLogic {
 
 impl DialogLogic for PrefsLogic {
     fn build(&mut self, ui: &mut Ui, body: WidgetId, _primary: Option<Id<Button>>) {
-        if self.schema.keys().iter().any(|k| has_font(&k.ty)) {
-            self.fonts = ui
-                .env()
-                .text
-                .borrow_mut()
-                .families()
-                .into_iter()
-                .map(|f| f.name)
-                .collect();
-        }
         let eff = self.effective();
         let registry = registry_of(&self.schema, &eff);
         let schema = self.schema.clone();
@@ -775,6 +717,12 @@ impl DialogLogic for PrefsLogic {
     }
 
     fn event(&mut self, ui: &mut Ui, e: &Event) -> LogicOut {
+        if let Some((i, changed)) = self.field_event(ui, e) {
+            if changed {
+                self.store(ui, i);
+            }
+            return LogicOut::Handled;
+        }
         match e {
             Event::Changed(id) if Some(*id) == self.debounce.map(|d| d.id()) => {
                 self.flush(ui);
@@ -820,14 +768,6 @@ impl DialogLogic for PrefsLogic {
                 let is = |b: &Id<Button>| b.id() == *id;
                 match &entry.ctl {
                     _ if entry.reset.as_ref().is_some_and(is) => self.reset(ui, i),
-                    Ctl::Path { browse, dir, .. } if is(browse) => {
-                        let spec = if *dir {
-                            FileDialog::folder()
-                        } else {
-                            FileDialog::open()
-                        };
-                        self.file_pick = Some((ui.open_file_dialog(spec), i));
-                    }
                     Ctl::Rows { add, .. } if is(add) => self.open_row(ui, i, None),
                     Ctl::Rows { edit, .. } if is(edit) => {
                         if let Some(r) = self.selected_row(ui, i) {
@@ -853,20 +793,6 @@ impl DialogLogic for PrefsLogic {
                 LogicOut::Handled
             }
             Event::DialogClosed(did, r) => {
-                if let Some((d, i)) = self.file_pick
-                    && d == *did
-                {
-                    self.file_pick = None;
-                    if let Some(p) = r.paths().first() {
-                        let text = p.to_string_lossy().into_owned();
-                        if let Some(Ctl::Path { input, .. }) = self.entries.get(i).map(|e| &e.ctl) {
-                            let input = *input;
-                            ui.update(input, |w| w.set_value(text));
-                        }
-                        self.store(ui, i);
-                    }
-                    return LogicOut::Handled;
-                }
                 if let Some((d, i, row)) = self.row_edit
                     && d == *did
                 {
@@ -888,7 +814,6 @@ impl DialogLogic for PrefsLogic {
 struct RowLogic {
     fields: Vec<Key>,
     initial: TomlTable,
-    fonts: Vec<String>,
     controls: Vec<(Key, Ctl)>,
 }
 
@@ -902,7 +827,6 @@ impl DialogLogic for RowLogic {
         );
         let registry = Shortcuts::default();
         let cx = Context {
-            fonts: &self.fonts,
             registry: &registry,
         };
         for f in &self.fields {
@@ -915,7 +839,14 @@ impl DialogLogic for RowLogic {
         }
     }
 
-    fn event(&mut self, _ui: &mut Ui, _e: &Event) -> LogicOut {
+    fn event(&mut self, ui: &mut Ui, e: &Event) -> LogicOut {
+        for (_, c) in &self.controls {
+            if let Ctl::Field(f) = c
+                && f.handle(ui, e).is_some()
+            {
+                return LogicOut::Handled;
+            }
+        }
         LogicOut::Pass
     }
 

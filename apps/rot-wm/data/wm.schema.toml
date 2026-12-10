@@ -240,7 +240,9 @@ help = "Leave empty for the system default."
 [[key]]
 path = "input.keyboard.model"
 group = "keyboard"
-type = "string"
+type = "pick"
+source = "xkb-model"
+named = ["", "System default"]
 default = ""
 label = "XKB model"
 help = "Leave empty for the system default."
@@ -248,7 +250,8 @@ help = "Leave empty for the system default."
 [[key]]
 path = "input.keyboard.layout"
 group = "keyboard"
-type = "string"
+type = "pick"
+source = "xkb-layout"
 default = "us"
 label = "Layout"
 help = "XKB layout names, comma separated, for example us,de."
@@ -256,7 +259,9 @@ help = "XKB layout names, comma separated, for example us,de."
 [[key]]
 path = "input.keyboard.variant"
 group = "keyboard"
-type = "string"
+type = "pick"
+source = "xkb-variant"
+named = ["", "None"]
 default = ""
 label = "Variant"
 help = "XKB variants, comma separated, matching the layouts."
@@ -300,9 +305,9 @@ label = "Per-keyboard layouts"
 help = "Give one keyboard its own layout. The name matches the device name; * matches anything."
 fields = [
   { path = "name", type = "string", label = "Device name" },
-  { path = "model", type = "string", default = "", label = "Model" },
-  { path = "layout", type = "string", label = "Layout" },
-  { path = "variant", type = "string", default = "", label = "Variant" },
+  { path = "model", type = "pick", source = "xkb-model", named = ["", "System default"], default = "", label = "Model" },
+  { path = "layout", type = "pick", source = "xkb-layout", label = "Layout" },
+  { path = "variant", type = "pick", source = "xkb-variant", named = ["", "None"], default = "", label = "Variant" },
   { path = "options", type = "string", default = "", label = "Options" },
 ]
 
@@ -352,7 +357,8 @@ help = "Swap the primary and secondary buttons."
 [[key]]
 path = "input.cursor.theme"
 group = "pointer"
-type = "string"
+type = "pick"
+source = "cursor-theme"
 default = "Adwaita"
 label = "Cursor theme"
 help = "The name of an installed cursor theme."
@@ -414,7 +420,7 @@ default = []
 label = "Outputs"
 help = "Settings for one display, by connector name such as DP-1."
 fields = [
-  { path = "name", type = "string", label = "Connector" },
+  { path = "name", type = "pick", source = "output", label = "Connector" },
   { path = "enable", type = "choice", choices = [["inherit", "Automatic"], ["yes", "On"], ["no", "Off"]], default = "inherit", label = "Enabled" },
   { path = "mode", type = "string", default = "", label = "Mode (WIDTHxHEIGHT, WIDTHxHEIGHT@HZ or preferred)" },
   { path = "scale", type = "float", min = 0.0, max = 8.0, default = 0.0, label = "Scale (0 is automatic)" },
@@ -438,7 +444,7 @@ fields = [
   { path = "transient", type = "choice", choices = [["any", "Either"], ["yes", "Transient"], ["no", "Not transient"]], default = "any", label = "Transient" },
   { path = "floating", type = "choice", choices = [["inherit", "Unchanged"], ["yes", "Floating"], ["no", "Tiled"]], default = "inherit", label = "Floating" },
   { path = "tags", type = "int", min = 0, default = 0, label = "Workspace bits (0 unchanged)" },
-  { path = "output", type = "string", default = "", label = "Output" },
+  { path = "output", type = "pick", source = "output", named = ["", "Any"], default = "", label = "Output" },
   { path = "width", type = "float", min = 0.0, default = 0.0, label = "Width (0 unchanged)" },
   { path = "height", type = "float", min = 0.0, default = 0.0, label = "Height (0 unchanged)" },
   { path = "position", type = "choice", choices = [["inherit", "Unchanged"], ["center", "Centre"], ["under_pointer", "Under the pointer"], ["cascade", "Cascade"], ["smart", "Smart"]], default = "inherit", label = "Placement" },
@@ -531,18 +537,18 @@ help = "Degrees east of Greenwich. Used by the sunset to sunrise schedule."
 [[key]]
 path = "night_light.start"
 group = "night_light"
-type = "string"
+type = "time"
 default = "20:00"
 label = "Start"
-help = "When the screen starts to warm on the fixed schedule, as HH:MM."
+help = "When the screen starts to warm on the fixed schedule."
 
 [[key]]
 path = "night_light.end"
 group = "night_light"
-type = "string"
+type = "time"
 default = "07:00"
 label = "End"
-help = "When the screen is back to normal on the fixed schedule, as HH:MM."
+help = "When the screen is back to normal on the fixed schedule."
 
 [[key]]
 path = "night_light.temperature"

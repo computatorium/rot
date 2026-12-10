@@ -710,3 +710,13 @@ pub fn utc_stamp() -> String {
         "%Y%m%dT%H%M%S",
     )
 }
+
+pub fn timezones() -> Vec<String> {
+    let mut names: Vec<String> = jiff::tz::db()
+        .available()
+        .map(|n| n.as_str().to_string())
+        .filter(|n| n.contains('/') || n == "UTC")
+        .collect();
+    names.sort();
+    names
+}

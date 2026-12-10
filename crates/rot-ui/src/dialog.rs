@@ -1,9 +1,12 @@
 use std::path::PathBuf;
 
+use rot_core::schema::Ty;
+
+use crate::fields::Field;
 use crate::layout::{Align, Layout, Space};
 use crate::ui::Ui;
 use crate::widget::{Container, Event, Id, Key, WidgetId};
-use crate::widgets::{Button, Checkbox, Label, TextInput};
+use crate::widgets::{Button, Checkbox, Label, SpinBox, TextInput};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
@@ -129,6 +132,19 @@ enum FormField {
         key: String,
         label: String,
         value: bool,
+    },
+    Pick {
+        key: String,
+        label: String,
+        ty: Ty,
+        value: String,
+    },
+    Number {
+        key: String,
+        label: String,
+        min: f64,
+        max: f64,
+        value: f64,
     },
 }
 
@@ -294,6 +310,39 @@ impl DialogSpec {
         });
         self
     }
+
+    pub fn number_field(
+        mut self,
+        key: impl Into<String>,
+        label: impl Into<String>,
+        range: std::ops::RangeInclusive<f64>,
+        value: f64,
+    ) -> DialogSpec {
+        self.fields.push(FormField::Number {
+            key: key.into(),
+            label: label.into(),
+            min: *range.start(),
+            max: *range.end(),
+            value,
+        });
+        self
+    }
+
+    pub fn pick_field(
+        mut self,
+        key: impl Into<String>,
+        label: impl Into<String>,
+        ty: Ty,
+        value: impl Into<String>,
+    ) -> DialogSpec {
+        self.fields.push(FormField::Pick {
+            key: key.into(),
+            label: label.into(),
+            ty,
+            value: value.into(),
+        });
+        self
+    }
 }
 
 pub const MESSAGE_CONFIRM: u32 = 1;
@@ -366,6 +415,7 @@ pub enum DialogOut {
 
 pub struct DialogState {
     buttons: Vec<(Id<Button>, DialogButton)>,
+    picks: Vec<(String, Field)>,
     logic: Option<Box<dyn DialogLogic>>,
 }
 
@@ -421,6 +471,7 @@ impl DialogState {
             l.build(ui, body.id(), primary.map(|(id, _)| *id));
         }
         let mut first = None;
+        let mut picks = Vec::new();
         for f in spec.fields {
             match f {
                 FormField::Text {
@@ -444,6 +495,35 @@ impl DialogState {
                     ui.set_name(id, key);
                     first.get_or_insert(id.id());
                 }
+                FormField::Pick {
+                    key,
+                    label,
+                    ty,
+                    value,
+                } => {
+                    ui.add(body, Label::new(label), Layout::default());
+                    let row = ui.add(body, Container::new(), Layout::row().gap(Space::Sm));
+                    if let Some(field) = Field::add(ui, row, &ty, &value) {
+                        first.get_or_insert(field.main());
+                        picks.push((key, field));
+                    }
+                }
+                FormField::Number {
+                    key,
+                    label,
+                    min,
+                    max,
+                    value,
+                } => {
+                    ui.add(body, Label::new(label), Layout::default());
+                    let id = ui.add(
+                        body,
+                        SpinBox::new(min, max, value).step(1.0).decimals(0),
+                        Layout::default(),
+                    );
+                    ui.set_name(id, key);
+                    first.get_or_insert(id.id());
+                }
                 FormField::Check { key, label, value } => {
                     let id = ui.add(body, Checkbox::new(label, value), Layout::default());
                     ui.set_name(id, key);
@@ -454,7 +534,11 @@ impl DialogState {
         if first.is_some() {
             ui.set_focus(first);
         }
-        DialogState { buttons, logic }
+        DialogState {
+            buttons,
+            picks,
+            logic,
+        }
     }
 
     fn id_of(&self, role: ButtonRole) -> Option<u32> {
@@ -467,6 +551,13 @@ impl DialogState {
     fn close(&mut self, ui: &mut Ui, button: Option<u32>) -> Option<DialogOut> {
         let cancel = button.is_some() && button == self.id_of(ButtonRole::Cancel);
         let mut values = if cancel { Vec::new() } else { ui.form_values() };
+        if !cancel {
+            for (key, field) in &self.picks {
+                if let Some(v) = field.value(ui) {
+                    values.push((key.clone(), Value::Text(v)));
+                }
+            }
+        }
         if let (Some(b), false, Some(l)) = (button, cancel, self.logic.as_mut()) {
             match l.finish(ui, b) {
                 Finish::Stay => return None,
@@ -496,6 +587,11 @@ impl DialogState {
                     return p.and_then(|id| self.close(ui, Some(id)));
                 }
                 LogicOut::Pass => {}
+            }
+        }
+        for (_, field) in &self.picks {
+            if field.handle(ui, &e).is_some() {
+                return None;
             }
         }
         match e {

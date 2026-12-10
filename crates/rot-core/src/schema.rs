@@ -25,24 +25,81 @@ pub enum Scope {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PathKind {
-    Any,
     File,
     Dir,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    Terminal,
+    Palette,
+    IconTheme,
+    CursorTheme,
+    Session,
+    Timezone,
+    XkbModel,
+    XkbLayout,
+    XkbVariant,
+    Output,
+    User,
+    Group,
+}
+
+impl Source {
+    fn parse(name: &str) -> Option<Source> {
+        Some(match name {
+            "terminal" => Source::Terminal,
+            "palette" => Source::Palette,
+            "icon-theme" => Source::IconTheme,
+            "cursor-theme" => Source::CursorTheme,
+            "session" => Source::Session,
+            "timezone" => Source::Timezone,
+            "xkb-model" => Source::XkbModel,
+            "xkb-layout" => Source::XkbLayout,
+            "xkb-variant" => Source::XkbVariant,
+            "output" => Source::Output,
+            "user" => Source::User,
+            "group" => Source::Group,
+            _ => return None,
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ty {
     Bool,
-    Int { min: Option<i64>, max: Option<i64> },
-    Float { min: Option<f64>, max: Option<f64> },
+    Int {
+        min: Option<i64>,
+        max: Option<i64>,
+    },
+    Float {
+        min: Option<f64>,
+        max: Option<f64>,
+    },
     String,
     Choice(Vec<(String, String)>),
-    Path { kind: PathKind, mime: Vec<String> },
-    Color,
-    Font,
+    Path {
+        kind: PathKind,
+        extensions: Vec<String>,
+        unset: Option<String>,
+    },
+    Color {
+        named: Option<(String, String)>,
+    },
+    Font {
+        mono: bool,
+    },
+    Pick {
+        source: Source,
+        named: Option<(String, String)>,
+    },
+    Time,
     Chord,
     List(Box<Ty>),
-    Map { key: Box<Ty>, value: Box<Ty> },
+    Map {
+        key: Box<Ty>,
+        value: Box<Ty>,
+    },
     Records(Vec<Key>),
 }
 
@@ -55,7 +112,14 @@ pub struct Key {
     pub label: String,
     pub help: String,
     pub unit: String,
-    pub suggest: Vec<(String, String)>,
+}
+
+impl Key {
+    pub fn clears(&self, v: &Value) -> bool {
+        self.default.is_none()
+            && matches!(self.ty, Ty::Pick { .. } | Ty::Path { .. })
+            && v.as_str() == Some("")
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -121,7 +185,6 @@ struct RawKey {
     #[serde(rename = "type")]
     ty: String,
     choices: Option<Vec<(String, String)>>,
-    suggest: Option<Vec<(String, String)>>,
     default: Option<Value>,
     #[serde(default)]
     label: String,
@@ -132,7 +195,11 @@ struct RawKey {
     min: Option<Value>,
     max: Option<Value>,
     kind: Option<String>,
-    mime: Option<Vec<String>>,
+    extensions: Option<Vec<String>>,
+    unset: Option<String>,
+    named: Option<(String, String)>,
+    mono: Option<bool>,
+    source: Option<String>,
     item: Option<Box<RawKey>>,
     key_type: Option<String>,
     value: Option<Box<RawKey>>,
@@ -179,20 +246,22 @@ fn build_ty(r: &RawKey) -> Result<Ty, String> {
         "type choice",
     )?;
     only(
-        r.suggest.is_some() && !(is("string") || is("color")),
-        "suggest",
-        "types string and color",
-    )?;
-    only(
         (r.min.is_some() || r.max.is_some()) && !(is("int") || is("float")),
         "min/max",
         "types int and float",
     )?;
     only(
-        (r.kind.is_some() || r.mime.is_some()) && !is("path"),
-        "kind/mime",
+        (r.kind.is_some() || r.extensions.is_some() || r.unset.is_some()) && !is("path"),
+        "kind/extensions/unset",
         "type path",
     )?;
+    only(
+        r.named.is_some() && !(is("color") || is("pick")),
+        "named",
+        "types color and pick",
+    )?;
+    only(r.mono.is_some() && !is("font"), "mono", "type font")?;
+    only(r.source.is_some() && !is("pick"), "source", "type pick")?;
     only(r.item.is_some() && !is("list"), "item", "type list")?;
     only(
         (r.key_type.is_some() || r.value.is_some()) && !is("map"),
@@ -246,17 +315,46 @@ fn build_ty(r: &RawKey) -> Result<Ty, String> {
             }
             Ty::Choice(c)
         }
-        "path" => Ty::Path {
-            kind: match r.kind.as_deref() {
-                None | Some("any") => PathKind::Any,
+        "path" => {
+            let kind = match r.kind.as_deref() {
                 Some("file") => PathKind::File,
                 Some("dir") => PathKind::Dir,
-                Some(o) => return Err(format!("`kind` is file, dir or any, not {o:?}")),
-            },
-            mime: r.mime.clone().unwrap_or_default(),
+                Some(o) => return Err(format!("`kind` is file or dir, not {o:?}")),
+                None => return Err("a path needs `kind = \"file\"` or `kind = \"dir\"`".into()),
+            };
+            let extensions = r.extensions.clone().unwrap_or_default();
+            if kind == PathKind::Dir && !extensions.is_empty() {
+                return Err("`extensions` belongs to a file path".into());
+            }
+            if extensions
+                .iter()
+                .any(|e| e.is_empty() || e.contains(['.', '*', '/']))
+            {
+                return Err("`extensions` are bare names such as \"txt\"".into());
+            }
+            if r.unset.as_deref().is_some_and(|u| u.trim().is_empty()) {
+                return Err("`unset` is the label shown when no path is chosen".into());
+            }
+            Ty::Path {
+                kind,
+                extensions,
+                unset: r.unset.clone(),
+            }
+        }
+        "color" => Ty::Color {
+            named: named_of(r)?,
         },
-        "color" => Ty::Color,
-        "font" => Ty::Font,
+        "font" => Ty::Font {
+            mono: r.mono.unwrap_or(false),
+        },
+        "pick" => {
+            let name = r.source.as_deref().ok_or("a pick needs `source = \"…\"`")?;
+            Ty::Pick {
+                source: Source::parse(name).ok_or(format!("unknown source {name:?}"))?,
+                named: named_of(r)?,
+            }
+        }
+        "time" => Ty::Time,
         "chord" => Ty::Chord,
         "list" => Ty::List(Box::new(build_ty(
             r.item
@@ -266,12 +364,6 @@ fn build_ty(r: &RawKey) -> Result<Ty, String> {
         "map" => {
             let key = match r.key_type.as_deref().unwrap_or("string") {
                 "string" => Ty::String,
-                "path" => Ty::Path {
-                    kind: PathKind::Any,
-                    mime: Vec::new(),
-                },
-                "color" => Ty::Color,
-                "font" => Ty::Font,
                 "chord" => Ty::Chord,
                 o => return Err(format!("`key_type` {o:?} is not a plain text type")),
             };
@@ -308,6 +400,15 @@ fn build_ty(r: &RawKey) -> Result<Ty, String> {
     })
 }
 
+fn named_of(r: &RawKey) -> Result<Option<(String, String)>, String> {
+    match &r.named {
+        Some((_, label)) if label.trim().is_empty() => {
+            Err("`named = [id, label]` needs a label".into())
+        }
+        n => Ok(n.clone()),
+    }
+}
+
 fn build_key(r: &RawKey) -> Result<Key, String> {
     let ty = build_ty(r)?;
     let default = match &r.default {
@@ -325,7 +426,6 @@ fn build_key(r: &RawKey) -> Result<Key, String> {
         label: r.label.clone(),
         help: r.help.clone(),
         unit: r.unit.clone(),
-        suggest: r.suggest.clone().unwrap_or_default(),
     })
 }
 
@@ -369,21 +469,43 @@ fn validate(ty: &Ty, v: &Value) -> Result<Value, String> {
             }
             Value::String(s)
         }
-        Ty::Path { .. } => {
+        Ty::Path { unset, .. } => {
             let s = text(v)?;
-            if s.trim().is_empty() {
+            if s.trim().is_empty() && unset.is_none() {
                 return Err(wrong("a path"));
             }
             Value::String(s)
         }
-        Ty::Color => {
+        Ty::Color { named } => {
             let s = text(v)?;
-            if rot_theme::Rgba::parse(&s).is_err() && !ident(&s, &['_', '.', '-']) {
-                return Err(wrong("#rrggbb, #rrggbbaa or a theme colour role"));
+            let is_named = named.as_ref().is_some_and(|(id, _)| *id == s);
+            if !is_named && rot_theme::Rgba::parse(&s).is_err() {
+                return Err(wrong(
+                    match named {
+                        Some((id, _)) => format!("#rrggbb, #rrggbbaa or {id}"),
+                        None => "#rrggbb or #rrggbbaa".into(),
+                    }
+                    .as_str(),
+                ));
             }
             Value::String(s)
         }
-        Ty::Font => {
+        Ty::Pick { named, .. } => {
+            let s = text(v)?;
+            let is_named = named.as_ref().is_some_and(|(id, _)| *id == s);
+            if (s.trim().is_empty() && !is_named) || s.chars().any(char::is_control) {
+                return Err(wrong("a name from the list"));
+            }
+            Value::String(s)
+        }
+        Ty::Time => {
+            let s = text(v)?;
+            if parse_time(&s).is_none() {
+                return Err(wrong("a time such as 07:30"));
+            }
+            Value::String(s)
+        }
+        Ty::Font { .. } => {
             let s = text(v)?;
             if s.trim().is_empty() || s.chars().any(char::is_control) {
                 return Err(wrong("a font family name"));
@@ -437,6 +559,16 @@ fn validate(ty: &Ty, v: &Value) -> Result<Value, String> {
             Value::Array(out)
         }
     })
+}
+
+pub fn parse_time(s: &str) -> Option<(u8, u8)> {
+    let (h, m) = s.split_once(':')?;
+    let ok = |t: &str| t.len() == 2 && t.bytes().all(|b| b.is_ascii_digit());
+    if !(ok(h) && ok(m)) {
+        return None;
+    }
+    let (h, m) = (h.parse::<u8>().ok()?, m.parse::<u8>().ok()?);
+    (h < 24 && m < 60).then_some((h, m))
 }
 
 fn validate_record(fields: &[Key], v: &Value) -> Result<Value, String> {
@@ -949,7 +1081,14 @@ impl Schema {
     pub fn value_from_text(&self, path: &str, text: &str) -> Value {
         let verbatim = match self.key(path).map(|k| &k.ty) {
             Some(
-                Ty::String | Ty::Choice(_) | Ty::Path { .. } | Ty::Color | Ty::Font | Ty::Chord,
+                Ty::String
+                | Ty::Choice(_)
+                | Ty::Path { .. }
+                | Ty::Color { .. }
+                | Ty::Font { .. }
+                | Ty::Pick { .. }
+                | Ty::Time
+                | Ty::Chord,
             ) => true,
             None => path.starts_with("keys."),
             _ => false,

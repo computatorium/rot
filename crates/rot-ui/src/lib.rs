@@ -5,12 +5,14 @@ mod clipboard;
 mod dialog;
 mod edit;
 pub mod env;
+pub mod fields;
 pub mod geom;
 mod image;
 pub mod layout;
 mod paint;
 mod popup;
 pub mod prefs;
+
 mod report;
 mod scrollbar;
 mod shortcut;

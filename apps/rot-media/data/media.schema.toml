@@ -64,10 +64,11 @@ help = "How far the Up and Down keys seek."
 [[key]]
 path = "player.hwdec"
 group = "video"
-type = "string"
+type = "choice"
+choices = [["auto-safe", "Automatic, safe methods"], ["auto", "Automatic"], ["vaapi", "VA-API"], ["nvdec", "NVDEC"], ["vulkan", "Vulkan"], ["no", "Software only"]]
 default = "auto-safe"
 label = "Hardware decoding"
-help = "The mpv hwdec mode: auto-safe, auto, vaapi, no, and so on."
+help = "How video decoding uses the graphics hardware."
 
 [[key]]
 path = "player.autohide_ms"
@@ -83,10 +84,12 @@ help = "How long the controls stay visible without mouse movement."
 [[key]]
 path = "player.screenshot_dir"
 group = "video"
-type = "string"
+type = "path"
+kind = "dir"
+unset = "Pictures/Screenshots"
 default = ""
 label = "Screenshot folder"
-help = "Where screenshots are saved. Empty uses Pictures/Screenshots."
+help = "Where screenshots are saved."
 
 [[key]]
 path = "library.folders"

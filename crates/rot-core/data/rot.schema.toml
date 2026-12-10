@@ -21,7 +21,8 @@ title = "Privacy"
 [[key]]
 path = "appearance.palette"
 group = "appearance"
-type = "string"
+type = "pick"
+source = "palette"
 default = "rot"
 label = "Palette"
 help = "The colour palette or imported scheme every Rot application, the bar and the terminal use."
@@ -38,11 +39,11 @@ help = "Auto follows the desktop preference and is dark until one exists."
 [[key]]
 path = "appearance.accent"
 group = "appearance"
-type = "string"
+type = "color"
+named = ["palette", "Use palette colour"]
 default = "palette"
 label = "Accent"
-help = "The colour that marks keyboard focus: #rrggbb, or palette for the palette's own accent."
-suggest = [["palette", "Palette default"], ["#e6a1b4", "Cherry blossom"], ["#5b8dd9", "Blue"], ["#3fa7a3", "Teal"], ["#6ab04c", "Green"], ["#e0a030", "Amber"], ["#d9534f", "Red"], ["#8e6bd1", "Violet"]]
+help = "The colour that marks keyboard focus. Use the palette's own accent or pick another."
 
 [[key]]
 path = "appearance.font"
@@ -56,6 +57,7 @@ help = "The font family of every control and label."
 path = "appearance.mono_font"
 group = "appearance"
 type = "font"
+mono = true
 default = "IBM Plex Mono"
 label = "Monospace font"
 help = "The font family of terminals and code."
@@ -148,23 +150,29 @@ help = "Join character pairs such as -> in the interface font."
 [[key]]
 path = "appearance.icon_theme"
 group = "appearance"
-type = "string"
+type = "pick"
+source = "icon-theme"
+named = ["", "Default"]
 label = "Icon theme"
-help = "The name of an installed icon theme such as Adwaita."
+help = "The icon theme every Rot application uses."
 
 [[key]]
 path = "desktop.session"
 group = "desktop"
-type = "string"
+type = "pick"
+source = "session"
+named = ["", "Rot"]
 label = "Session"
 help = "The session started after sign-in when the greeter does not ask."
 
 [[key]]
 path = "desktop.terminal"
 group = "desktop"
-type = "string"
+type = "pick"
+source = "terminal"
+named = ["", "Automatic"]
 label = "Terminal"
-help = "A desktop file id such as foot.desktop, or a command such as foot, that opens terminal programs."
+help = "The terminal application that opens terminal programs."
 
 [[key]]
 path = "backup.repository"
@@ -176,19 +184,20 @@ help = "A path or restic repository URL that backups go to."
 [[key]]
 path = "backup.password_file"
 group = "backup"
-type = "string"
+type = "path"
+kind = "file"
 default = "~/.config/rot/backup-password"
 label = "Password file"
-help = "The file that holds the repository password. Absolute, or starting with ~/."
+help = "The file that holds the repository password."
 
 [[key]]
 path = "backup.paths"
 group = "backup"
 type = "list"
-item = { type = "string" }
+item = { type = "path", kind = "dir" }
 default = ["~"]
 label = "Back up"
-help = "The paths to back up. Absolute, or starting with ~/."
+help = "The folders to back up."
 
 [[key]]
 path = "backup.exclude"

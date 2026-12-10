@@ -1,76 +1,13 @@
-use rot_theme::{AccentSetting, Palette, Schemes};
-use toml::Value;
-
-use super::Data;
-use crate::model::{Choice, Control, Group, Item, Kind, Page, Setting};
+use crate::model::{Group, Item, Page};
 use crate::schemas;
-use crate::store::{Env, Target};
 
 pub const ID: &str = "appearance";
-
-fn setting(key: &str, control: Control) -> Kind {
-    Kind::Setting(Setting {
-        target: Target::ROT,
-        key: key.to_string(),
-        control,
-    })
-}
 
 fn rot_item(path: &str) -> Item {
     schemas::item_of("rot", path)
 }
 
-pub fn palette_choices(env: &Env) -> Vec<Choice> {
-    let mut out = vec![Choice::new("rot", "Rot")];
-    let themes = env.data_dir.join("themes");
-    if let Ok(own) = Palette::load_dir(&themes.join("palettes")) {
-        for p in own {
-            if out.iter().all(|c| c.value != p.id) {
-                out.push(Choice::new(p.id, p.name));
-            }
-        }
-    }
-    if let Ok(s) = Schemes::load(&themes.join("schemes.json")) {
-        let mut imported: Vec<Choice> = Vec::new();
-        for sc in s.list() {
-            if out.iter().chain(&imported).all(|c| c.value != sc.id) {
-                imported.push(Choice::new(sc.id.clone(), sc.name.clone()));
-            }
-        }
-        imported.sort_by_key(|c| c.label.to_lowercase());
-        out.extend(imported);
-    }
-    out
-}
-
-pub fn parse_accent(s: &str) -> Result<Value, String> {
-    match s.trim().parse::<AccentSetting>() {
-        Ok(AccentSetting::Palette) => Ok("palette".into()),
-        Ok(AccentSetting::Color(c)) => Ok(Value::String(c.hex())),
-        Err(_) => Err(format!(
-            "{:?} is not a colour: write #rrggbb (for example #5b8dd9) or \"palette\"",
-            s.trim()
-        )),
-    }
-}
-
-pub fn page(data: &Data) -> Page {
-    let mut palettes = data.palettes.clone();
-    if let Some(cur) = &data.palette
-        && palettes.iter().all(|c| c.value != *cur)
-    {
-        palettes.push(Choice::new(cur.clone(), format!("{cur} (not installed)")));
-    }
-    let accents = schemas::find("rot")
-        .and_then(|s| s.key("appearance.accent"))
-        .map(|k| {
-            k.suggest
-                .iter()
-                .map(|(v, n)| Choice::new(v.clone(), n.clone()))
-                .collect()
-        })
-        .unwrap_or_default();
-
+pub fn page() -> Page {
     Page {
         id: ID,
         title: "Appearance",
@@ -79,50 +16,21 @@ pub fn page(data: &Data) -> Page {
             Group::new(
                 "Colours",
                 vec![
-                    Item::new(
-                        "appearance.palette",
-                        "Palette",
-                        setting(
-                            "appearance.palette",
-                            Control::Choice {
-                                options: palettes,
-                                radio: false,
-                            },
-                        ),
-                    )
-                    .describe("Colour scheme for every Rot application, bar and terminal.")
-                    .keywords(["theme", "colour", "color", "scheme", "base16", "base24"]),
+                    rot_item("appearance.palette")
+                        .keywords(["theme", "colour", "color", "scheme", "base16", "base24"]),
                     rot_item("appearance.mode").keywords([
                         "dark mode",
                         "light mode",
                         "night",
                         "theme",
                     ]),
-                    Item::new(
-                        "appearance.accent",
-                        "Accent",
-                        setting(
-                            "appearance.accent",
-                            Control::Choice {
-                                options: accents,
-                                radio: false,
-                            },
-                        ),
-                    )
-                    .describe("Marks keyboard focus.")
-                    .keywords(["colour", "color", "highlight", "focus"]),
-                    Item::new(
-                        "appearance.accent-hex",
-                        "Custom accent",
-                        setting(
-                            "appearance.accent",
-                            Control::Text {
-                                parse: parse_accent,
-                            },
-                        ),
-                    )
-                    .describe("#rrggbb, or \"palette\". Press Enter to apply.")
-                    .keywords(["hex", "colour", "color"]),
+                    rot_item("appearance.accent").keywords([
+                        "colour",
+                        "color",
+                        "highlight",
+                        "focus",
+                        "hex",
+                    ]),
                 ],
             ),
             Group::new(
