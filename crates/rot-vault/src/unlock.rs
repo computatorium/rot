@@ -2,8 +2,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use rot_kdbx::yubikey::{Slot, YubiKey};
 use rot_kdbx::file::Backup;
+use rot_kdbx::yubikey::{Slot, YubiKey};
 use rot_kdbx::{Argon2Variant, Cipher, CompositeKey, Kdf};
 use rot_sys::fsutil;
 use rot_sys::secret::Secret;

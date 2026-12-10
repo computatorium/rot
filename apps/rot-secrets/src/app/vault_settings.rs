@@ -1,0 +1,376 @@
+use rot_ui::{
+    Align, Button, ButtonRole, Checkbox, Container, DialogButton, DialogLogic, DialogResult,
+    DialogSpec, DialogWidth, Event, Finish, Id, Label, Layout, LogicOut, Space, SpinBox, Switch,
+    TextInput, Tone, Ui, WidgetId,
+};
+use rot_vault::edit::VaultSettings;
+
+use super::keyform::{KeyForm, SecurityControls, column, new_key};
+use super::worker::{Configure, Req, SettingsView};
+use super::{Pending, Secrets};
+use crate::dialogs;
+
+const NAME: &str = "name";
+const DESCRIPTION: &str = "description";
+const USERNAME: &str = "username";
+const RECYCLE: &str = "recycle";
+const COMPRESS: &str = "compress";
+const ITEMS: &str = "items";
+const ITEMS_ALL: &str = "items_all";
+const SIZE: &str = "size";
+const SIZE_ALL: &str = "size_all";
+const MIB: i64 = 1 << 20;
+const MAX_ITEMS: f64 = 10_000.0;
+const MAX_MIB: f64 = 1_024.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Want {
+    Settings,
+    Key,
+}
+
+#[derive(Default)]
+pub struct SettingsState {
+    want: Option<Want>,
+}
+
+struct Dialog {
+    view: SettingsView,
+    items: Option<Id<SpinBox>>,
+    items_all: Option<Id<Checkbox>>,
+    size: Option<Id<SpinBox>>,
+    size_all: Option<Id<Checkbox>>,
+    name: Option<Id<TextInput>>,
+    error: Option<Id<Label>>,
+}
+
+fn to_mib(bytes: i64) -> f64 {
+    rot_base::round_step(bytes as f64 / MIB as f64, 1.0).clamp(0.0, MAX_MIB)
+}
+
+impl Dialog {
+    fn sync(&self, ui: &mut Ui) {
+        for (all, spin) in [(self.items_all, self.items), (self.size_all, self.size)] {
+            if let (Some(a), Some(s)) = (all, spin) {
+                let on = ui.get(a).is_some_and(Checkbox::value);
+                ui.set_disabled(s, on);
+            }
+        }
+    }
+}
+
+impl DialogLogic for Dialog {
+    fn build(&mut self, ui: &mut Ui, body: WidgetId, _primary: Option<Id<Button>>) {
+        let s = &self.view.settings;
+        let col = column(ui, body);
+        let grid = dialogs::grid(ui, col);
+        let text = |ui: &mut Ui, grid: Id<Container>, label: &str, key: &str, value: &str| {
+            dialogs::caption(ui, grid, label);
+            let id = ui.add(
+                grid,
+                TextInput::new().with_value(value),
+                Layout::default().grow(1.0),
+            );
+            ui.set_name(id, key);
+            id
+        };
+        self.name = Some(text(ui, grid, "Name", NAME, &s.name));
+        text(ui, grid, "Description", DESCRIPTION, &s.description);
+        text(ui, grid, "Default username", USERNAME, &s.default_username);
+        dialogs::caption(ui, grid, "Recycle bin");
+        let recycle = ui.add(
+            grid,
+            Switch::new("Move deleted items to the Trash", s.recycle_bin_enabled),
+            Layout::default(),
+        );
+        ui.set_name(recycle, RECYCLE);
+        dialogs::caption(ui, grid, "Compression");
+        let compress = ui.add(
+            grid,
+            Switch::new("Compress the vault file", s.compression),
+            Layout::default(),
+        );
+        ui.set_name(compress, COMPRESS);
+        dialogs::caption(ui, grid, "Versions kept");
+        let line = ui.add(
+            grid,
+            Container::new(),
+            Layout::row().gap(Space::Sm).align(Align::Center),
+        );
+        let items = ui.add(
+            line,
+            SpinBox::new(0.0, MAX_ITEMS, f64::from(s.history_max_items.max(0)))
+                .step(1.0)
+                .suffix(" per item"),
+            Layout::default(),
+        );
+        ui.set_name(items, ITEMS);
+        let items_all = ui.add(
+            line,
+            Checkbox::new("Keep all", s.history_max_items < 0),
+            Layout::default(),
+        );
+        ui.set_name(items_all, ITEMS_ALL);
+        dialogs::caption(ui, grid, "History size");
+        let line = ui.add(
+            grid,
+            Container::new(),
+            Layout::row().gap(Space::Sm).align(Align::Center),
+        );
+        let size = ui.add(
+            line,
+            SpinBox::new(0.0, MAX_MIB, to_mib(s.history_max_size))
+                .step(1.0)
+                .suffix(" MiB"),
+            Layout::default(),
+        );
+        ui.set_name(size, SIZE);
+        let size_all = ui.add(
+            line,
+            Checkbox::new("No limit", s.history_max_size < 0),
+            Layout::default(),
+        );
+        ui.set_name(size_all, SIZE_ALL);
+        ui.add(
+            col,
+            Label::new("Encryption").tone(Tone::Muted),
+            Layout::default(),
+        );
+        SecurityControls::add(ui, col, self.view.security);
+        ui.add(
+            col,
+            Label::new(
+                "Moving the unlock time, or changing the cipher or key derivation, recalibrates the vault when you save.",
+            )
+            .tone(Tone::Muted)
+            .wrap(true),
+            Layout::default(),
+        );
+        let error = ui.add(
+            col,
+            Label::new("Give the vault a name.")
+                .tone(Tone::Urgent)
+                .wrap(true),
+            Layout::default(),
+        );
+        ui.set_hidden(error, true);
+        self.items = Some(items);
+        self.items_all = Some(items_all);
+        self.size = Some(size);
+        self.size_all = Some(size_all);
+        self.error = Some(error);
+        self.sync(ui);
+        ui.set_focus(self.name.map(|n| n.id()));
+    }
+
+    fn event(&mut self, ui: &mut Ui, e: &Event) -> LogicOut {
+        match e {
+            Event::Toggled(w, _)
+                if self.items_all.is_some_and(|c| c.id() == *w)
+                    || self.size_all.is_some_and(|c| c.id() == *w) =>
+            {
+                self.sync(ui);
+                LogicOut::Handled
+            }
+            _ => LogicOut::Pass,
+        }
+    }
+
+    fn finish(&mut self, ui: &mut Ui, _button: u32) -> Finish {
+        let named = self
+            .name
+            .and_then(|n| ui.get(n))
+            .is_some_and(|t| !t.value().trim().is_empty());
+        if !named {
+            if let Some(e) = self.error {
+                ui.set_hidden(e, false);
+            }
+            return Finish::Stay;
+        }
+        Finish::Close(Vec::new())
+    }
+}
+
+fn settings_from(r: &DialogResult, base: &VaultSettings) -> VaultSettings {
+    let text = |key: &str, old: &str| r.text(key).map_or_else(|| old.to_string(), str::to_string);
+    let items = if r.bool(ITEMS_ALL) == Some(true) {
+        -1
+    } else {
+        r.number(ITEMS).map_or(base.history_max_items, |n| {
+            rot_base::round_step(n, 1.0) as i32
+        })
+    };
+    let size = if r.bool(SIZE_ALL) == Some(true) {
+        -1
+    } else {
+        match r.number(SIZE) {
+            Some(n) if (n - to_mib(base.history_max_size)).abs() > f64::EPSILON => {
+                rot_base::round_step(n, 1.0) as i64 * MIB
+            }
+            _ => base.history_max_size,
+        }
+    };
+    VaultSettings {
+        name: text(NAME, &base.name).trim().to_string(),
+        description: text(DESCRIPTION, &base.description),
+        default_username: text(USERNAME, &base.default_username),
+        history_max_items: items,
+        history_max_size: size,
+        recycle_bin_enabled: r.bool(RECYCLE).unwrap_or(base.recycle_bin_enabled),
+        compression: r.bool(COMPRESS).unwrap_or(base.compression),
+    }
+}
+
+struct KeyDialog {
+    form: KeyForm,
+    error: Option<Id<Label>>,
+}
+
+impl DialogLogic for KeyDialog {
+    fn build(&mut self, ui: &mut Ui, body: WidgetId, _primary: Option<Id<Button>>) {
+        let col = column(ui, body);
+        ui.add(
+            col,
+            Label::new(
+                "The vault is encrypted again with the new key as soon as you confirm. The old key stops working.",
+            )
+            .tone(Tone::Muted)
+            .wrap(true),
+            Layout::default(),
+        );
+        self.form.build(ui, col);
+        let error = ui.add(
+            col,
+            Label::new("").tone(Tone::Urgent).wrap(true),
+            Layout::default(),
+        );
+        ui.set_hidden(error, true);
+        self.error = Some(error);
+        ui.set_focus(self.form.first());
+    }
+
+    fn event(&mut self, ui: &mut Ui, e: &Event) -> LogicOut {
+        if self.form.event(ui, e) {
+            LogicOut::Handled
+        } else {
+            LogicOut::Pass
+        }
+    }
+
+    fn finish(&mut self, ui: &mut Ui, _button: u32) -> Finish {
+        match self.form.finish(ui) {
+            Ok(values) => Finish::Close(values),
+            Err(p) => {
+                if let Some(e) = self.error {
+                    ui.update(e, |l| l.set_text(p));
+                    ui.set_hidden(e, false);
+                }
+                Finish::Stay
+            }
+        }
+    }
+}
+
+impl Secrets {
+    pub(crate) fn settings_request(&mut self, ui: &mut Ui, want: Want) {
+        if !self.vault_ready(ui) {
+            return;
+        }
+        self.settings.want = Some(want);
+        self.vault_send(ui, Req::Settings);
+    }
+
+    pub(crate) fn settings_loaded(&mut self, ui: &mut Ui, view: SettingsView) {
+        match self.settings.want.take() {
+            Some(Want::Settings) => {
+                let spec = DialogSpec::with_logic(
+                    "Vault settings",
+                    Box::new(Dialog {
+                        view: SettingsView {
+                            settings: view.settings.clone(),
+                            security: view.security,
+                        },
+                        items: None,
+                        items_all: None,
+                        size: None,
+                        size_all: None,
+                        name: None,
+                        error: None,
+                    }),
+                )
+                .width(DialogWidth::Normal)
+                .button(DialogButton::new(
+                    dialogs::CANCEL,
+                    "Cancel",
+                    ButtonRole::Cancel,
+                ))
+                .button(DialogButton::new(
+                    dialogs::OK,
+                    "Save",
+                    ButtonRole::Primary,
+                ));
+                self.open(ui, spec, Pending::Settings(Box::new(view)));
+            }
+            Some(Want::Key) => {
+                let presets =
+                    rot_vault::generate::presets_from_config(&self.config.generator.presets);
+                let logic = KeyDialog {
+                    form: KeyForm::new(presets, self.unlock_slots().to_vec()),
+                    error: None,
+                };
+                let spec = DialogSpec::with_logic("Change the master key", Box::new(logic))
+                    .width(DialogWidth::Normal)
+                    .button(DialogButton::new(
+                        dialogs::CANCEL,
+                        "Cancel",
+                        ButtonRole::Cancel,
+                    ))
+                    .button(DialogButton::new(
+                        dialogs::OK,
+                        "Change key",
+                        ButtonRole::Primary,
+                    ));
+                self.open(ui, spec, Pending::ChangeKey(Box::new(view.settings)));
+            }
+            None => {}
+        }
+    }
+
+    pub(crate) fn settings_done(&mut self, ui: &mut Ui, view: SettingsView, r: &DialogResult) {
+        if !r.is(dialogs::OK) {
+            return;
+        }
+        let settings = settings_from(r, &view.settings);
+        let tuning = SecurityControls::tuning(r, view.security);
+        self.vault_send(
+            ui,
+            Req::Configure(Box::new(Configure {
+                settings,
+                tuning,
+                key: None,
+            })),
+        );
+    }
+
+    pub(crate) fn change_key_done(
+        &mut self,
+        ui: &mut Ui,
+        settings: VaultSettings,
+        r: &mut DialogResult,
+    ) {
+        if !r.is(dialogs::OK) {
+            return;
+        }
+        let slots = self.unlock_slots().to_vec();
+        let key = new_key(r, &slots);
+        self.say(ui, "Changing the master key. This takes a moment.");
+        self.vault_send(
+            ui,
+            Req::Configure(Box::new(Configure {
+                settings,
+                tuning: None,
+                key: Some(key),
+            })),
+        );
+    }
+}

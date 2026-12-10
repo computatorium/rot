@@ -1,11 +1,10 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use rot_text::Span;
 use rot_ui::{
     Align, Button, ButtonStyle, Cell, Column, ColumnWidth, Container, Direction, Event, Id, Label,
-    Layout, List, ListRow, Menu, MenuItem, MessageDialog, SearchField, SortDir, Space, SplitPane,
-    Table, Tone, TreeCells, TreeData, TreeNode, Ui, Waker, WidgetId,
+    Layout, List, ListRow, Menu, MenuItem, MessageDialog, SearchField, SortDir, Space, Span,
+    SplitPane, Table, Tone, TreeCells, TreeData, TreeNode, Ui, Waker, WidgetId,
 };
 use rot_vault::edit::Edit;
 use rot_vault::health::HealthOptions;
@@ -14,7 +13,7 @@ use rot_vault::view::{EntrySummary, GroupSummary};
 use rot_vault::{Uuid, strength};
 
 use super::keyring::model::key_of;
-use super::worker::{Listing, Msg, Req, Worker};
+use super::worker::{Listing, Msg, Note, Req, Worker};
 use super::{Page, Pending, Secrets};
 
 const BOLD: f32 = 700.0;
@@ -90,7 +89,7 @@ impl Filter {
     }
 }
 
-enum Row {
+pub(super) enum Row {
     Group {
         path: Vec<String>,
         name: String,
@@ -108,6 +107,12 @@ enum Row {
 #[derive(Default)]
 pub struct Rows {
     map: HashMap<u64, Row>,
+}
+
+impl Rows {
+    pub(super) fn row(&self, key: u64) -> Option<&Row> {
+        self.map.get(&key)
+    }
 }
 
 impl TreeCells for Rows {
@@ -321,6 +326,12 @@ impl VaultPage {
             MenuItem::separator(),
             MenuItem::new("&Edit", "vault.edit"),
             MenuItem::new("&Favourite", "vault.favourite"),
+            MenuItem::new("&Move to\u{2026}", "vault.move"),
+            MenuItem::new("&History", "vault.history"),
+            MenuItem::separator(),
+            MenuItem::new("New &folder", "vault.new_group"),
+            MenuItem::new("&Rename folder", "vault.rename_group"),
+            MenuItem::separator(),
             MenuItem::new("&Restore from trash", "vault.restore"),
             MenuItem::new("&Delete", "delete"),
         ]);
@@ -335,6 +346,7 @@ impl VaultPage {
                 TreeData::new(Rows::default()),
             )
             .multi(true)
+            .drag_source(true)
             .with_sort(0, SortDir::Asc)
             .with_context_menu(menu),
             Layout::default().grow(1.0),
@@ -344,6 +356,8 @@ impl VaultPage {
             Container::new(),
             Layout::column().align(Align::Stretch),
         );
+        ui.accept_drops(tree, &[super::groups::MIME]);
+        ui.accept_drop_actions(tree, super::groups::MOVE, rot_ui::DragAction::Move);
         ui.set_hidden(root, true);
         VaultPage {
             root,
@@ -369,6 +383,10 @@ impl VaultPage {
             target_group: Vec::new(),
             sidebar,
         }
+    }
+
+    pub fn tree(&self) -> Id<VTree> {
+        self.tree
     }
 
     pub fn detail_parent(&self) -> Id<Container> {
@@ -470,8 +488,12 @@ impl Secrets {
                 note,
             } => {
                 self.vault_apply(ui, *listing, select);
-                if let Some(n) = note {
-                    self.say(ui, n);
+                if let Some(Note { text, urgent }) = note {
+                    if urgent {
+                        self.problem(ui, text);
+                    } else {
+                        self.say(ui, text);
+                    }
                 }
                 self.editor_saved(ui);
             }
@@ -502,7 +524,13 @@ impl Secrets {
                     self.problem(ui, text);
                 }
             }
-            Msg::Exported(path) => self.say(ui, format!("Exported to {path}.")),
+            Msg::Revision(draft) => match draft {
+                Some(d) => self.history_show(ui, *d),
+                None => self.problem(ui, "That version no longer exists."),
+            },
+            Msg::Settings(view) => self.settings_loaded(ui, *view),
+            Msg::AttachmentReady(path) => self.attachments_ready(ui, &path),
+            Msg::Note(text) => self.say(ui, text),
             Msg::Unchanged | Msg::Locked => {}
         }
     }
@@ -747,9 +775,42 @@ impl Secrets {
             .collect()
     }
 
-    pub(crate) fn vault_new(&mut self, ui: &mut Ui) {
-        if self.vault.phase != Phase::Open {
+    pub(crate) fn vault_rows_selected(&self, ui: &Ui) -> (Vec<Uuid>, Vec<Vec<String>>) {
+        let mut ids = Vec::new();
+        let mut groups = Vec::new();
+        if let Some(t) = ui.get(self.vault.tree) {
+            for k in t.selected_keys() {
+                match t.model().cells().row(k) {
+                    Some(Row::Entry { id, .. }) => ids.push(*id),
+                    Some(Row::Group { path, .. }) => groups.push(path.clone()),
+                    None => {}
+                }
+            }
+        }
+        (ids, groups)
+    }
+
+    pub(crate) fn vault_row_at(&self, ui: &Ui, key: u64) -> Option<(Option<Uuid>, Vec<String>)> {
+        match ui.get(self.vault.tree)?.model().cells().row(key)? {
+            Row::Entry { id, .. } => Some((Some(*id), Vec::new())),
+            Row::Group { path, .. } => Some((None, path.clone())),
+        }
+    }
+
+    pub(crate) fn vault_tree_mode(&self) -> bool {
+        !self.vault.searching() && self.vault.filter == Filter::All
+    }
+
+    pub(crate) fn vault_ready(&mut self, ui: &mut Ui) -> bool {
+        let open = self.vault.phase == Phase::Open;
+        if !open {
             self.say(ui, "Unlock a vault first.");
+        }
+        open
+    }
+
+    pub(crate) fn vault_new(&mut self, ui: &mut Ui) {
+        if !self.vault_ready(ui) {
             return;
         }
         let group = self.vault.target_group.clone();
@@ -759,7 +820,7 @@ impl Secrets {
     pub(crate) fn vault_delete(&mut self, ui: &mut Ui) {
         let ids = self.vault_selection(ui);
         if ids.is_empty() {
-            self.say(ui, "Select the items to delete.");
+            self.groups_delete(ui);
             return;
         }
         let permanent = self.vault.in_trash();
@@ -923,6 +984,26 @@ impl Secrets {
                 if is_entry {
                     self.detail_copy_password(ui);
                 }
+                None
+            }
+            Event::DragStarted(w, _) if w == self.vault.tree.id() => {
+                self.groups_drag_started(ui);
+                None
+            }
+            Event::DragOver(w, at, _) if w == self.vault.tree.id() => {
+                self.groups_drag_over(ui, at);
+                None
+            }
+            Event::DragLeave(w) if w == self.vault.tree.id() => {
+                self.groups_drag_left(ui);
+                None
+            }
+            Event::DragEnded(w, _) if w == self.vault.tree.id() => {
+                self.groups_drag_left(ui);
+                None
+            }
+            Event::Dropped(w, _, info) if w == self.vault.tree.id() => {
+                self.groups_dropped(ui, info.at);
                 None
             }
             Event::Clicked(w) if w == self.vault.new.id() => {

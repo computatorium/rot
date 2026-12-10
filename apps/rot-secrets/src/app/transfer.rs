@@ -65,12 +65,29 @@ impl Secrets {
         self.tag(id, Pending::ImportPick);
     }
 
+    pub(crate) fn import_folder(&mut self, ui: &mut Ui) {
+        if !self.vault_ready(ui) {
+            return;
+        }
+        let d = FileDialog::folder().title("Choose a pass password store");
+        let id = ui.open_file_dialog(d);
+        self.tag(id, Pending::ImportPick);
+    }
+
     pub(crate) fn import_picked(&mut self, ui: &mut Ui, r: &DialogResult) {
         if !r.is(FILE_OK) {
             return;
         }
         let Some(path) = r.paths().into_iter().next() else {
             return;
+        };
+        let preset = if path.is_dir() {
+            IMPORT_LABELS
+                .iter()
+                .position(|(n, _)| *n == "pass")
+                .map_or(0, |i| i + 1)
+        } else {
+            0
         };
         let formats: Vec<String> = std::iter::once(DETECT.to_string())
             .chain(IMPORT_LABELS.iter().map(|(_, l)| (*l).to_string()))
@@ -86,7 +103,7 @@ impl Secrets {
             DialogBody::Custom(Box::new(move |ui, body| {
                 let col = column(ui, body);
                 caption(ui, col, "Format");
-                let f = ui.add(col, ComboBox::new(formats, Some(0)), Layout::default());
+                let f = ui.add(col, ComboBox::new(formats, Some(preset)), Layout::default());
                 ui.set_name(f, FORMAT);
                 caption(ui, col, "Put the items in");
                 let g = ui.add(col, ComboBox::new(folders, Some(0)), Layout::default());

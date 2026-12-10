@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use rot_kdbx::Cipher;
+use rot_kdbx::yubikey::Slot;
 use rot_ui::{
     Align, Button, ButtonRole, ButtonStyle, Container, DialogButton, DialogId, DialogLogic,
     DialogResult, DialogSpec, DialogWidth, Event, FileDialog, Finish, Id, Label, Layout, LogicOut,
@@ -8,7 +9,6 @@ use rot_ui::{
 };
 use rot_vault::generate::{self, Preset};
 use rot_vault::unlock::{KdfKind, Security};
-use rot_kdbx::yubikey::Slot;
 
 use super::keyform::{self, KeyForm, SecurityControls, caption, column, path_text};
 use super::vault_page::Phase;
@@ -32,6 +32,7 @@ struct Wizard {
     advanced: Option<Id<Button>>,
     options: Option<Id<Container>>,
     error: Option<Id<Label>>,
+    expanded: bool,
     location: Option<PathBuf>,
     picking: Option<DialogId>,
 }
@@ -57,10 +58,10 @@ impl Wizard {
         }
     }
 
-    fn toggle_advanced(&self, ui: &mut Ui) {
+    fn toggle_advanced(&mut self, ui: &mut Ui) {
+        self.expanded = !self.expanded;
         if let Some(o) = self.options {
-            let hidden = ui.is_hidden(o);
-            ui.set_hidden(o, !hidden);
+            ui.set_hidden(o, !self.expanded);
         }
     }
 
@@ -90,9 +91,7 @@ impl DialogLogic for Wizard {
         let row = ui.add(
             col,
             Container::new(),
-            Layout::row()
-                .gap(rot_ui::Space::Sm)
-                .align(Align::Center),
+            Layout::row().gap(rot_ui::Space::Sm).align(Align::Center),
         );
         self.where_ = Some(ui.add(
             row,
@@ -193,6 +192,7 @@ impl Secrets {
             advanced: None,
             options: None,
             error: None,
+            expanded: false,
             location: None,
             picking: None,
         };

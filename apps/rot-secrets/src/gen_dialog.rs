@@ -4,7 +4,7 @@ use rot_ui::standard::Component;
 use rot_ui::{
     Align, Button, ButtonRole, ButtonStyle, Checkbox, ComboBox, Container, DialogButton, DialogId,
     DialogLogic, DialogSpec, DialogWidth, Event, Finish, Id, Label, Layout, LevelMeter, LogicOut,
-    RadioGroup, Slider, Space, SpinBox, TextInput, Tone, Ui, WidgetId,
+    RadioGroup, Slider, Space, SpinBox, TextInput, Tone, Ui, Value, WidgetId,
 };
 use rot_vault::generate::{
     self, Mode, Preset, Recipe, Repeats, Separator, SeparatorKind, SymbolSet, WordCase, WordList,
@@ -16,6 +16,8 @@ use crate::dialogs;
 pub const REGENERATE: u32 = 2;
 pub const COPY: u32 = 3;
 pub const PASSWORD: &str = "password";
+pub const PRESET: &str = "preset";
+pub const BITS: &str = "bits";
 
 const PRESETS_KEY: &str = "generator.presets";
 const BUILTIN_LABEL: &str = "Built-in list";
@@ -76,6 +78,7 @@ struct State {
     current: usize,
     recipe: Recipe,
     naming: Option<DialogId>,
+    bits: f64,
 }
 
 struct Generator {
@@ -507,6 +510,7 @@ impl State {
         self.layout(ui, c);
         let (output, level, value_text, note) = match generate::generate(&self.recipe) {
             Ok(g) => {
+                self.bits = g.bits;
                 let (level, rate) = rating(g.bits);
                 let value_text = format!("{:.0} bits, {}", g.bits, rate.label());
                 (
@@ -516,7 +520,10 @@ impl State {
                     String::new(),
                 )
             }
-            Err(e) => (String::new(), 0.0, String::new(), e),
+            Err(e) => {
+                self.bits = 0.0;
+                (String::new(), 0.0, String::new(), e)
+            }
         };
         ui.update(c.output, |t| t.set_value(output));
         ui.update(c.meter, |m| {
@@ -685,7 +692,16 @@ impl DialogLogic for Generator {
             }
             return Finish::Stay;
         }
-        Finish::Close(Vec::new())
+        let preset = self
+            .state
+            .presets
+            .get(self.state.current)
+            .map(|p| p.name.clone())
+            .unwrap_or_default();
+        Finish::Close(vec![
+            (PRESET.to_string(), Value::Text(preset)),
+            (BITS.to_string(), Value::Number(self.state.bits)),
+        ])
     }
 }
 
@@ -707,6 +723,7 @@ pub fn generator(
             current,
             recipe,
             naming: None,
+            bits: 0.0,
         },
         controls: None,
     };

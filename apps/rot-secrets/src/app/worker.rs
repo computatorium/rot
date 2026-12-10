@@ -8,6 +8,7 @@ use rot_sys::fsutil;
 use rot_sys::secret::Secret;
 use rot_ui::Waker;
 use rot_vault::edit::{Applied, Edit, EntryDraft, VaultSettings};
+use rot_vault::genhistory;
 use rot_vault::health::HealthOptions;
 use rot_vault::interchange::{self, Format};
 use rot_vault::otp::TotpCode;
@@ -116,6 +117,10 @@ pub enum Req {
     },
     Settings,
     Configure(Box<Configure>),
+    GeneratorPush {
+        item: genhistory::Item,
+        cap: usize,
+    },
     Health(HealthOptions),
     Import {
         path: PathBuf,
@@ -157,11 +162,7 @@ pub enum Msg {
     },
     Detail(Option<Box<EntryDetail>>),
     Draft(Option<Box<EntryDraft>>),
-    Revision {
-        id: Uuid,
-        index: usize,
-        draft: Option<Box<EntryDraft>>,
-    },
+    Revision(Option<Box<EntryDraft>>),
     Revealed {
         id: Uuid,
         field: String,
@@ -459,11 +460,7 @@ fn unlocked(s: &mut Session, req: Req) -> Msg {
         },
         Req::Detail(id) => Msg::Detail(s.detail(id).map(Box::new)),
         Req::Draft(id) => Msg::Draft(s.draft(id).map(Box::new)),
-        Req::Revision { id, index } => Msg::Revision {
-            id,
-            index,
-            draft: s.revision(id, index).map(Box::new),
-        },
+        Req::Revision { id, index } => Msg::Revision(s.revision(id, index).map(Box::new)),
         Req::Reveal { id, field, then } => {
             let secret = s.reveal(id, &field);
             Msg::Revealed {
@@ -491,6 +488,13 @@ fn unlocked(s: &mut Session, req: Req) -> Msg {
             security: s.security(),
         })),
         Req::Configure(c) => configure(s, *c),
+        Req::GeneratorPush { item, cap } => {
+            s.generator_push(&item, cap);
+            match s.save() {
+                Ok(_) => Msg::Unchanged,
+                Err(e) => save_failed(&e),
+            }
+        }
         Req::Health(opts) => {
             s.health(&opts);
             Msg::Listing {

@@ -10,8 +10,9 @@ use rot_ui::{
 };
 
 use super::vault_page::Phase;
-use super::worker::{Credentials, Req};
+use super::worker::Req;
 use super::{Pending, Secrets};
+use rot_vault::unlock::Credentials;
 
 const NO_KEY: &str = "No hardware key";
 const STORED_KEY_FILE: &str = "No key file";
@@ -235,6 +236,10 @@ impl Secrets {
         if let Some(f) = &self.unlock.key_file {
             f.set(ui, &value);
         }
+    }
+
+    pub(crate) fn unlock_slots(&self) -> &[Slot] {
+        &self.unlock.slots
     }
 
     pub(crate) fn unlock_focus(&mut self, ui: &mut Ui) {

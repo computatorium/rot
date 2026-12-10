@@ -1,16 +1,16 @@
 use std::time::{Duration, Instant};
 
 use rot_sys::secret::Secret;
-use rot_text::Span;
 use rot_ui::{
-    Align, Button, ButtonStyle, Container, Event, Id, Label, Layout, Ring, Space, TextRole, Tone,
-    Ui, WidgetId,
+    Align, Button, ButtonStyle, Container, Event, Id, Label, Layout, Ring, Space, Span, TextRole,
+    Tone, Ui, WidgetId,
 };
 use rot_vault::Uuid;
 use rot_vault::edit::Edit;
 use rot_vault::otp::TotpCode;
-use rot_vault::view::{EntryDetail, PASSWORD};
+use rot_vault::view::{EXTRA_URL_PREFIX, EntryDetail, PASSWORD};
 
+use super::attachments::FileRow;
 use super::vault_page::{Phase, heading, set_heading};
 use super::worker::{Req, Then};
 use super::{Local, Secrets};
@@ -102,6 +102,8 @@ pub struct Detail {
     meta: Id<Label>,
     badges: Id<Container>,
     rows: Id<Container>,
+    files: Vec<FileRow>,
+    history: Option<Id<Button>>,
     current: Option<EntryDetail>,
     fields: Vec<FieldRow>,
     code: String,
@@ -113,9 +115,7 @@ impl Detail {
     pub fn build(ui: &mut Ui, parent: Id<Container>) -> Detail {
         let empty = ui.add(
             parent,
-            Label::new("Select an item to see its details.")
-                .tone(Tone::Muted)
-                .align(rot_text::Align::Center),
+            Label::new("Select an item to see its details.").tone(Tone::Muted),
             Layout::default().grow(1.0).align_self(Align::Center),
         );
         let root = ui.add(parent, Container::new(), Layout::scroll());
@@ -162,6 +162,8 @@ impl Detail {
             meta,
             badges,
             rows,
+            files: Vec::new(),
+            history: None,
             current: None,
             fields: Vec::new(),
             code: String::new(),
@@ -217,6 +219,8 @@ impl Secrets {
         self.detail.totp_token += 1;
         self.detail.current = None;
         self.detail.fields.clear();
+        self.detail.files.clear();
+        self.detail.history = None;
         self.detail.code.clear();
         for parent in [self.detail.rows, self.detail.badges] {
             for child in ui.children(parent).to_vec() {
@@ -374,7 +378,11 @@ impl Secrets {
             let notes = d.notes.clone();
             self.field_row(ui, RowSpec::new("Notes", &notes, Kind::Notes));
         }
-        for field in &d.fields {
+        for field in d
+            .fields
+            .iter()
+            .filter(|f| !f.name.starts_with(EXTRA_URL_PREFIX))
+        {
             let spec = match &field.value {
                 Some(v) => RowSpec::new(&field.name, v, Kind::Plain(field.name.clone())),
                 None => RowSpec::new(&field.name, MASK, Kind::Hidden(field.name.clone())).secret(),
@@ -391,19 +399,15 @@ impl Secrets {
                 Layout::default(),
             );
         }
-        if !d.attachment_list.is_empty() {
-            let names: Vec<String> = d
-                .attachment_list
-                .iter()
-                .map(|a| format!("{} ({})", a.name, rot_core::fmt::bytes(a.size as u64)))
-                .collect();
-            ui.add(
+        let files = d.attachment_list.clone();
+        self.attachments_show(ui, &files);
+        if !d.history.is_empty() {
+            let b = ui.add(
                 self.detail.rows,
-                Label::new(format!("Attachments: {}", names.join(", ")))
-                    .tone(Tone::Muted)
-                    .wrap(true),
-                Layout::default(),
+                Button::new(format!("History ({})", d.history.len())).style(ButtonStyle::Compact),
+                Layout::default().align_self(Align::Start),
             );
+            self.detail.history = Some(b);
         }
         let id = s.id;
         let has_totp = s.has_totp;
@@ -422,6 +426,40 @@ impl Secrets {
             Kind::Hidden(n) => n == name,
             _ => false,
         })
+    }
+
+    pub(crate) fn detail_current(&self) -> Option<&EntryDetail> {
+        self.detail.current.as_ref()
+    }
+
+    pub(crate) fn detail_rows(&self) -> Id<Container> {
+        self.detail.rows
+    }
+
+    pub(crate) fn detail_files(&self) -> &[FileRow] {
+        &self.detail.files
+    }
+
+    pub(crate) fn detail_files_mut(&mut self) -> &mut Vec<FileRow> {
+        &mut self.detail.files
+    }
+
+    pub(crate) fn detail_id(&self) -> Option<Uuid> {
+        self.current_id()
+    }
+
+    pub(crate) fn detail_attachments(&self, id: Uuid) -> Vec<(String, usize)> {
+        self.detail
+            .current
+            .as_ref()
+            .filter(|d| d.summary.id == id)
+            .map(|d| {
+                d.attachment_list
+                    .iter()
+                    .map(|a| (a.name.clone(), a.size))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     pub(crate) fn detail_has_current(&self) -> bool {
@@ -733,6 +771,11 @@ impl Secrets {
                 self.editor_edit(ui);
                 None
             }
+            Event::Clicked(w) if self.detail.history.is_some_and(|b| b.id() == w) => {
+                self.history_open(ui);
+                None
+            }
+            Event::Clicked(w) if self.attachments_click(ui, w) => None,
             Event::Clicked(w) if self.detail_row_click(ui, w) => None,
             other => Some(other),
         }

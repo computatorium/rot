@@ -1,13 +1,19 @@
+mod attachments;
 mod create;
 mod detail;
 mod editor;
+mod groups;
+mod history;
+mod keyform;
 pub mod keyring;
 pub mod keys;
 mod lock;
 mod state;
+mod totp_setup;
 mod transfer;
 mod unlock;
 mod vault_page;
+mod vault_settings;
 mod worker;
 
 use std::path::PathBuf;
@@ -21,15 +27,18 @@ use rot_ui::{
     MESSAGE_CONFIRM, MenuItem, MenuSpec, Message, Space, StatusBar, Tone, Ui, Waker,
 };
 use rot_vault::Uuid;
+use rot_vault::edit::VaultSettings;
 use rot_vault::interchange::Format;
 
 use self::detail::Detail;
 use self::editor::Editor;
+use self::groups::Groups;
 use self::keyring::Keyring;
 use self::keys::{KeysPage, Work};
 use self::lock::IDLE_TICK;
 use self::unlock::Unlock;
 use self::vault_page::VaultPage;
+use self::vault_settings::{SettingsState, Want};
 use crate::clip;
 use crate::config::Config;
 use crate::gen_dialog;
@@ -68,6 +77,26 @@ pub enum Pending {
     CreateVault,
     OpenVault,
     DeleteEntries(Vec<Uuid>),
+    NewGroup(Vec<String>),
+    RenameGroup(Vec<String>),
+    DeleteGroups(Vec<Vec<String>>),
+    EmptyTrash,
+    MoveItems {
+        ids: Vec<Uuid>,
+        groups: Vec<Vec<String>>,
+        folders: Vec<Vec<String>>,
+    },
+    History(Uuid),
+    DeleteVersion(Uuid, usize),
+    Revision(Box<history::Shown>),
+    AttachmentSave {
+        id: Uuid,
+        name: String,
+    },
+    EditorFiles,
+    TotpSetup,
+    Settings(Box<worker::SettingsView>),
+    ChangeKey(Box<VaultSettings>),
     ImportPick,
     ImportOptions(PathBuf),
     ExportOptions,
@@ -107,6 +136,8 @@ pub struct Secrets {
     pub(crate) vault: VaultPage,
     pub(crate) detail: Detail,
     pub(crate) editor: Editor,
+    pub(crate) groups: Groups,
+    pub(crate) settings: SettingsState,
     pub(crate) state: state::State,
     pub(crate) activity: Instant,
     clip: Option<ClipData>,
@@ -121,11 +152,13 @@ fn menu_bar() -> rot_ui::MenuBar {
         fullscreen: false,
         file: vec![
             MenuItem::new("&New item", "new_item"),
+            MenuItem::new("New &folder", "vault.new_group"),
             MenuItem::separator(),
             MenuItem::new("&Create a vault\u{2026}", "vault.create"),
             MenuItem::new("&Open a vault\u{2026}", "vault.open"),
             MenuItem::separator(),
             MenuItem::new("&Import\u{2026}", "vault.import"),
+            MenuItem::new("Import a &pass store\u{2026}", "vault.import_pass"),
             MenuItem::new("E&xport\u{2026}", "vault.export"),
         ],
         edit: vec![
@@ -137,6 +170,9 @@ fn menu_bar() -> rot_ui::MenuBar {
             MenuItem::separator(),
             MenuItem::new("&Edit", "vault.edit"),
             MenuItem::new("&Favourite", "vault.favourite"),
+            MenuItem::new("&History", "vault.history"),
+            MenuItem::new("&Move to\u{2026}", "vault.move"),
+            MenuItem::new("Re&name folder", "vault.rename_group"),
             MenuItem::new("&Restore from trash", "vault.restore"),
             MenuItem::new("&Save changes", "save"),
             MenuItem::new("&Revert changes", "revert"),
@@ -158,6 +194,10 @@ fn menu_bar() -> rot_ui::MenuBar {
                 vec![
                     MenuItem::new("&Lock", "lock_all"),
                     MenuItem::new("Password &generator", "generate"),
+                    MenuItem::separator(),
+                    MenuItem::new("Vault &settings\u{2026}", "vault.settings"),
+                    MenuItem::new("Change &master key\u{2026}", "vault.change_key"),
+                    MenuItem::new("&Empty Trash\u{2026}", "vault.empty_trash"),
                 ],
             ),
             (
@@ -239,6 +279,8 @@ impl Secrets {
             vault,
             detail,
             editor,
+            groups: Groups::default(),
+            settings: SettingsState::default(),
             state: state::load(),
             activity: Instant::now(),
             clip: None,
@@ -348,6 +390,20 @@ impl Secrets {
         self.open(ui, spec, Pending::Generator(fill));
     }
 
+    fn generator_remember(&mut self, ui: &mut Ui, text: &str, r: &DialogResult) {
+        let cap = self.config.generator.history as usize;
+        if cap == 0 || self.vault.phase != vault_page::Phase::Open {
+            return;
+        }
+        let item = rot_vault::genhistory::Item {
+            secret: rot_sys::secret::Secret::new(text.to_string()),
+            bits: r.number(gen_dialog::BITS).unwrap_or(0.0),
+            preset: r.text(gen_dialog::PRESET).unwrap_or_default().to_string(),
+            at: rot_core::fmt::now(),
+        };
+        self.vault_send(ui, worker::Req::GeneratorPush { item, cap });
+    }
+
     fn command(&mut self, ui: &mut Ui, c: &str) {
         let vault = self.page == Page::Vault;
         match c {
@@ -409,6 +465,14 @@ impl Secrets {
             "vault.open_url" => self.detail_open_url(ui),
             "vault.sidebar" => self.vault_toggle_sidebar(ui),
             "vault.import" => self.import_pick(ui),
+            "vault.import_pass" => self.import_folder(ui),
+            "vault.new_group" => self.groups_new(ui),
+            "vault.rename_group" => self.groups_rename(ui),
+            "vault.move" => self.groups_move(ui),
+            "vault.history" => self.history_open(ui),
+            "vault.empty_trash" => self.groups_empty_trash(ui),
+            "vault.settings" => self.settings_request(ui, Want::Settings),
+            "vault.change_key" => self.settings_request(ui, Want::Key),
             "vault.export" => self.export_options(ui),
             other => self.keys_command(ui, other),
         }
@@ -433,6 +497,7 @@ impl Secrets {
                     && (r.is(crate::dialogs::OK) || r.is(gen_dialog::COPY))
                 {
                     let text = zeroize::Zeroizing::new(text);
+                    self.generator_remember(ui, &text, &r);
                     if fill != Fill::Copy && r.is(crate::dialogs::OK) {
                         match fill {
                             Fill::Keyring => self.kr_fill_secret(ui, &text),
@@ -456,6 +521,31 @@ impl Secrets {
                     self.vault_recycle(ui, ids);
                 }
             }
+            Pending::NewGroup(parent) => self.groups_new_done(ui, parent, &r),
+            Pending::RenameGroup(from) => self.groups_rename_done(ui, from, &r),
+            Pending::DeleteGroups(groups) => {
+                if r.is(MESSAGE_CONFIRM) {
+                    self.groups_delete_done(ui, groups);
+                }
+            }
+            Pending::EmptyTrash => self.groups_empty_done(ui, &r),
+            Pending::MoveItems {
+                ids,
+                groups,
+                folders,
+            } => self.groups_move_done(ui, ids, groups, &folders, &r),
+            Pending::History(id) => self.history_done(ui, id, &r),
+            Pending::DeleteVersion(id, index) => {
+                if r.is(MESSAGE_CONFIRM) {
+                    self.history_delete(ui, id, index);
+                }
+            }
+            Pending::Revision(shown) => self.history_shown_done(ui, &shown, &r),
+            Pending::AttachmentSave { id, name } => self.attachments_saved(ui, id, name, &r),
+            Pending::EditorFiles => self.editor_files_picked(ui, &r),
+            Pending::TotpSetup => self.totp_setup_done(ui, &mut r),
+            Pending::Settings(view) => self.settings_done(ui, *view, &r),
+            Pending::ChangeKey(settings) => self.change_key_done(ui, *settings, &mut r),
             Pending::ImportPick => self.import_picked(ui, &r),
             Pending::ImportOptions(path) => self.import_run(ui, path, &mut r),
             Pending::ExportOptions => self.export_picked(ui, &mut r),
