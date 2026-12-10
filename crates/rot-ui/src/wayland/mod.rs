@@ -47,9 +47,9 @@ use crate::standard::Component;
 use crate::surfaces::{OutputEvent, OutputId, OutputInfo, Registry, SurfaceId};
 use crate::ui::Ui;
 use crate::watch::{Reload, ThemeWatch};
-use rot_core::watch::{ConfigWatcher, config_dirs};
 use crate::widget::{CursorShape, Event, SurfaceRequest};
 use rot_core::config::Loaded;
+use rot_core::watch::{ConfigWatcher, config_dirs};
 
 use self::app::Single;
 use self::ime::ImePending;

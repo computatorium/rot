@@ -7,8 +7,8 @@ use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use rot_core::config::{LayerTexts, Loaded as ConfigLoaded};
 use rot_core::locale::{self, CivilDate, DateStyle, Weekday};
-use rot_core::watch;
 use rot_core::service;
+use rot_core::watch;
 use rot_ui::standard::{Component, problem_line};
 use rot_ui::{
     Align, App, ButtonRole, Canvas, Cell, Checkbox, ColorButton, Column, ComboBox, Container,
@@ -2352,7 +2352,9 @@ impl App for Calendar {
             self.bind_keys(ui);
             let (first, numbers) = (self.cfg.first_weekday(), self.cfg.calendar.week_numbers);
             for grid in [self.mini, self.month] {
-                ui.update(grid, |g| g.set_week_numbers(numbers) | g.set_first_weekday(first));
+                ui.update(grid, |g| {
+                    g.set_week_numbers(numbers) | g.set_first_weekday(first)
+                });
             }
             for grid in self.years.clone() {
                 ui.update(grid, |g| g.set_first_weekday(first));

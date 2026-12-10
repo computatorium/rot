@@ -1203,7 +1203,12 @@ impl App for Installer {
         if !self.component.owns(&texts) {
             return;
         }
-        let animate = self.component.reload::<Config>(&texts).value.install.animation;
+        let animate = self
+            .component
+            .reload::<Config>(&texts)
+            .value
+            .install
+            .animation;
         ui.update(self.w.canvas, |c| {
             c.update(|a| a.set_animate(animate));
             true

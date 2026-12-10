@@ -88,6 +88,7 @@ struct Shell {
     open_menu: Option<String>,
     dnd: Arc<AtomicBool>,
     volume: Option<rot_desktop::audio::Reader>,
+    bus: Option<bus::Bus>,
     brightness: Option<rot_desktop::audio::Reader>,
     system: Option<zbus::Connection>,
     menu: Option<MenuSurface>,
@@ -145,6 +146,7 @@ pub fn run(read: rot_ui::standard::Config<Config>) -> Result<()> {
                 open_menu: None,
                 dnd: Arc::new(AtomicBool::new(false)),
                 volume: None,
+                bus: None,
                 brightness: None,
                 system: None,
                 menu: None,
@@ -921,6 +923,15 @@ impl Shell {
         }
     }
 
+    fn bus_uses(&self) -> bus::Uses {
+        bus::Uses {
+            battery: self.model.uses(Module::Battery),
+            network: self.model.uses(Module::Network),
+            volume: self.model.uses(Module::Volume),
+            tray: self.model.uses(Module::Tray),
+        }
+    }
+
     fn bar_entered(&mut self, host: &mut Host<'_>) {
         self.bar_hover = true;
         self.popup_hold = false;
@@ -1187,27 +1198,16 @@ impl Shell {
 
 impl MultiApp for Shell {
     fn start(&mut self, host: &mut Host<'_>, waker: Waker) {
-        let uses = bus::Uses {
-            battery: self.model.uses(Module::Battery),
-            network: self.model.uses(Module::Network),
-            volume: self.model.uses(Module::Volume),
-            tray: self.model.uses(Module::Tray),
-        };
-        let readers = bus::start(waker.clone(), uses);
-        self.volume = readers.volume;
-        self.brightness = Some(readers.brightness);
+        let (bus, brightness) = bus::start(waker.clone(), self.bus_uses());
+        self.volume = bus.volume();
+        self.bus = Some(bus);
+        self.brightness = Some(brightness);
         wmlink::start(waker.clone());
         let (tags, title) = (
             self.model.uses(Module::Tags),
             self.model.uses(Module::Title) || self.model.uses(Module::Taskbar),
         );
-        self.proto = Tracker::bind(
-            &mut host.wire(),
-            waker.clone(),
-            tags,
-            title,
-            self.model.cfg.switcher.previews,
-        );
+        self.proto = Tracker::bind(&mut host.wire(), waker.clone(), tags, title);
         match ipc::serve(self.dnd.clone(), waker.clone()) {
             Ok(p) => self.socket = Some(p),
             Err(e) => eprintln!("rot-shell: control socket disabled: {e:#}"),
@@ -1273,6 +1273,11 @@ impl MultiApp for Shell {
             self.bar_shown = !cfg.bar.autohide;
         }
         self.model.apply(cfg);
+        let uses = self.bus_uses();
+        if let Some(bus) = &mut self.bus {
+            bus.set_uses(uses);
+            self.volume = bus.volume();
+        }
         if self.model.uses(Module::Clock) {
             self.tick_clock();
         }
