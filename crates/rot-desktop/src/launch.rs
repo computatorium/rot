@@ -57,7 +57,7 @@ pub fn launch(argv: &[String], cwd: Option<&Path>) -> Result<()> {
     if let Some(dir) = cwd {
         cmd = cmd.cwd(dir);
     }
-    cmd.detach().map(|_| ())
+    cmd.detach_app().map(|_| ())
 }
 
 pub fn entry_commands(e: &Entry, files: &[PathBuf], terminal: &[String]) -> Vec<Vec<String>> {

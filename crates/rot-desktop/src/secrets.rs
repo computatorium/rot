@@ -143,7 +143,7 @@ pub struct Client {
 
 impl Client {
     pub async fn open() -> Result<Client> {
-        let conn = Connection::session().await?;
+        let conn = crate::abus::session().await?;
         Client::connect(&conn).await
     }
 

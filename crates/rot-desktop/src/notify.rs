@@ -114,7 +114,7 @@ enum Signal {
 type Signals = std::pin::Pin<Box<dyn Stream<Item = Signal>>>;
 
 async fn session() -> Result<Connection> {
-    Connection::session()
+    crate::abus::session()
         .await
         .context("connecting to the session bus")
 }
@@ -227,7 +227,15 @@ pub fn send(app: &str, summary: &str, body: &str) -> Result<u32> {
 }
 
 pub fn problem(app: &str, summary: &str, body: &str) {
-    if let Err(e) = send(app, summary, body) {
-        eprintln!("{app}: {summary}: {body} ({e:#})");
+    let (a, su, bo) = (app.to_string(), summary.to_string(), body.to_string());
+    let spawned = std::thread::Builder::new()
+        .name("rot-notify".into())
+        .spawn(move || {
+            if let Err(e) = send(&a, &su, &bo) {
+                eprintln!("{a}: {su}: {bo} ({e:#})");
+            }
+        });
+    if let Err(e) = spawned {
+        eprintln!("{app}: {summary}: {body} (no notification worker: {e})");
     }
 }
