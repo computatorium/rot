@@ -6,7 +6,8 @@ use toml::{Table, Value};
 
 pub const SCHEMA: &str = include_str!("../data/secrets.schema.toml");
 
-pub const MIGRATIONS: Migrations<'static> = &[migrate_generator, migrate_vault_layout];
+pub const MIGRATIONS: Migrations<'static> =
+    &[migrate_generator, migrate_vault_layout, migrate_gpg_expiry];
 
 const OLD_GENERATOR_KEYS: [&str; 10] = [
     "length",
@@ -100,6 +101,31 @@ fn migrate_vault_layout(t: &mut Table) {
     }
 }
 
+fn migrate_gpg_expiry(t: &mut Table) {
+    let Some(Value::Table(g)) = t.get_mut("gpg") else {
+        return;
+    };
+    let Some(Value::String(old)) = g.remove("expires") else {
+        return;
+    };
+    let old = old.trim().to_ascii_lowercase();
+    let months = if old == "never" || old == "0" {
+        Some(0)
+    } else {
+        let split = old.find(|c: char| !c.is_ascii_digit()).unwrap_or(old.len());
+        let (n, unit) = old.split_at(split);
+        n.parse::<i64>().ok().map(|n| match unit {
+            "y" => n * 12,
+            "m" => n,
+            "w" => (n + 3) / 4,
+            _ => (n + 29) / 30,
+        })
+    };
+    if let Some(m) = months {
+        g.insert("expires_months".into(), Value::Integer(m.clamp(0, 600)));
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Config {
@@ -185,5 +211,5 @@ pub struct Autotype {
 #[serde(deny_unknown_fields, default)]
 pub struct Gpg {
     pub algorithm: String,
-    pub expires_years: u32,
+    pub expires_months: u32,
 }

@@ -2561,17 +2561,12 @@ impl Settings {
             "find" => ui.set_focus(Some(self.search.id())),
             "prev-category" => self.step_category(ui, -1),
             "next-category" => self.step_category(ui, 1),
-            "help" => {
-                ui.open_dialog(rot_ui::standard::help_dialog("Settings", crate::USAGE));
-            }
             "preferences" => self.preferences(ui, None),
             "about" => {
-                ui.open_dialog(rot_ui::standard::about_dialog(
-                    "Rot Settings",
-                    env!("CARGO_PKG_VERSION"),
-                    "System-wide settings for the Rot desktop. Application preferences \
-                     live in each application (Ctrl+,).",
-                ));
+                ui.open_dialog(rot_ui::about_dialog(&rot_ui::about!(
+                    "Settings",
+                    "preferences-system"
+                )));
             }
             _ => {}
         }

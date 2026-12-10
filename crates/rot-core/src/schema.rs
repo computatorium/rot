@@ -266,6 +266,7 @@ impl Key {
         }
         match self.unit.as_str() {
             "days" => return plural(v, "day", "days"),
+            "months" => return plural(v, "month", "months"),
             "h" => return plural(v, "hour", "hours"),
             _ => {}
         }

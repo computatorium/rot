@@ -182,7 +182,7 @@ pub fn gpg_generate(cfg: &Config) -> DialogSpec {
         .iter()
         .position(|(id, _)| *id == cfg.gpg.algorithm)
         .unwrap_or(0);
-    let years = i64::from(cfg.gpg.expires_years);
+    let months = i32::try_from(cfg.gpg.expires_months).unwrap_or(i32::MAX);
     let spec = DialogSpec::new(
         "Generate an OpenPGP key",
         DialogBody::Custom(Box::new(move |ui, body| {
@@ -201,13 +201,13 @@ pub fn gpg_generate(cfg: &Config) -> DialogSpec {
             let line = ui.add(control, Container::new(), Layout::row().gap(Space::Sm));
             let date = ui.add(
                 line,
-                DateEdit::new(CivilDate::today().add_days(365 * years.max(1))),
+                DateEdit::new(CivilDate::today().add_months(months.max(1))),
                 Layout::default(),
             );
             ui.set_name(date, EXPIRES);
             let never = ui.add(
                 line,
-                Checkbox::new("Never expires", years == 0),
+                Checkbox::new("Never expires", months == 0),
                 Layout::default(),
             );
             ui.set_name(never, NEVER);
