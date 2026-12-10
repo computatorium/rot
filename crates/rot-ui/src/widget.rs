@@ -825,7 +825,7 @@ impl PaintCx<'_, '_> {
             o.apply(&mut l);
         }
         if self.disabled {
-            l.fg = self.theme.tokens.colors.unfocused;
+            l.fg = self.theme.tokens.colors.muted;
             l.bg_hover = l.bg;
             l.bg_pressed = l.bg;
         }

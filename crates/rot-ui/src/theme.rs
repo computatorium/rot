@@ -465,6 +465,16 @@ impl Theme {
         }
     }
 
+    pub fn panel(&self) -> LookOverride {
+        let c = &self.tokens.colors;
+        LookOverride {
+            bg: Some(Some(c.surface)),
+            edge: Some(Edge::Border),
+            border: Some(c.separator),
+            ..LookOverride::default()
+        }
+    }
+
     pub fn tone(&self, look: &Look, tone: Tone) -> Rgba {
         let c = &self.tokens.colors;
         match tone {

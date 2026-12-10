@@ -1006,11 +1006,20 @@ impl<M: TableModel> Table<M> {
 
     fn sync(&mut self, bounds: Bounds, theme: &crate::Theme, overlay: bool) {
         self.row_h = theme.metrics.control_h;
+        let bar = theme.metrics.scrollbar;
+        let probe = geometry(
+            bounds,
+            theme.metrics.control_h,
+            self.content_w(),
+            self.content_h(),
+            bar,
+            overlay,
+        );
         let room = bounds.w()
-            - if overlay {
-                0.0
+            - if probe.vstrip.is_some() && !overlay {
+                bar
             } else {
-                theme.metrics.scrollbar
+                0.0
             };
         self.share_remaining(room);
         self.geo = geometry(
@@ -1018,7 +1027,7 @@ impl<M: TableModel> Table<M> {
             theme.metrics.control_h,
             self.content_w(),
             self.content_h(),
-            theme.metrics.scrollbar,
+            bar,
             overlay,
         );
         self.offset_y = self.offset_y.clamp(0.0, self.max_y());

@@ -645,7 +645,7 @@ impl State {
             }
             Err(e) => {
                 self.bits = 0.0;
-                (String::new(), 0.0, String::new(), e)
+                (String::new(), 0.0, "Unavailable".to_string(), e)
             }
         };
         ui.update(c.output, |t| t.set_value(output));

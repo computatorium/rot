@@ -64,15 +64,16 @@ impl DialogLogic for CurrentKey {
             Layout::default(),
         );
         caption(ui, col, "Master password");
-        self.password = Some(ui.add(
-            col,
-            TextInput::password().placeholder("Master password"),
-            Layout::default(),
-        ));
+        self.password = Some(ui.add(col, TextInput::password(), Layout::default()));
         caption(ui, col, "Key file");
+        let key_row = ui.add(
+            col,
+            Container::new(),
+            Layout::row().gap(Space::Sm).align(Align::Center),
+        );
         self.key_file = Field::add(
             ui,
-            col,
+            key_row,
             &Ty::Path {
                 kind: PathKind::File,
                 extensions: Vec::new(),

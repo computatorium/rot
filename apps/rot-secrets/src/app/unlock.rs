@@ -9,11 +9,12 @@ use rot_ui::{
     Progress, Space, TextInput, Tone, Ui,
 };
 
-use super::vault_page::Phase;
+use super::vault_page::{Phase, set_heading};
 use super::worker::Req;
 use super::{Pending, Secrets};
 use rot_vault::unlock::Credentials;
 
+const TITLE: &str = "Secrets";
 const NO_KEY: &str = "No hardware key";
 const STORED_KEY_FILE: &str = "No key file";
 
@@ -21,6 +22,7 @@ pub struct KeyFound(pub Option<KeyInfo>);
 
 pub struct Unlock {
     root: Id<Container>,
+    title: Id<Label>,
     subtitle: Id<Label>,
     recent: Id<ComboBox>,
     recent_row: Id<Container>,
@@ -63,18 +65,16 @@ impl Unlock {
         );
         let card = ui.add(
             root,
-            Container::with_background(),
+            Container::new(),
             Layout::column()
                 .gap(Space::Md)
                 .pad(Space::Xl)
                 .align(Align::Stretch)
-                .width(m.dialog_narrow),
+                .width(m.dialog_normal),
         );
-        ui.add(
-            card,
-            super::vault_page::heading("Secrets"),
-            Layout::default(),
-        );
+        let look = ui.theme().panel();
+        ui.set_look(card, look);
+        let title = ui.add(card, super::vault_page::heading(TITLE), Layout::default());
         let subtitle = ui.add(
             card,
             Label::new("").tone(Tone::Muted).wrap(true),
@@ -92,15 +92,12 @@ impl Unlock {
             Layout::default(),
         );
         caption(ui, card, "Master password");
-        let password = ui.add(
-            card,
-            TextInput::password().placeholder("Master password"),
-            Layout::default(),
-        );
+        let password = ui.add(card, TextInput::password(), Layout::default());
         caption(ui, card, "Key file");
+        let key_row = ui.add(card, Container::new(), row());
         let key_file = Field::add(
             ui,
-            card,
+            key_row,
             &Ty::Path {
                 kind: PathKind::File,
                 extensions: Vec::new(),
@@ -137,6 +134,7 @@ impl Unlock {
         );
         Unlock {
             root,
+            title,
             subtitle,
             recent,
             recent_row,
@@ -209,11 +207,14 @@ impl Secrets {
     }
 
     fn unlock_describe(&mut self, ui: &mut Ui) {
-        let text = match &self.unlock.path {
-            Some(p) => p.display().to_string(),
-            None => "Keep your passwords in a KeePass vault. Create one, or open a vault you already have."
-                .to_string(),
+        let (title, text) = match &self.unlock.path {
+            Some(p) => (vault_title(p), p.display().to_string()),
+            None => (
+                TITLE.to_string(),
+                "Create a vault, or open one you already have.".to_string(),
+            ),
         };
+        ui.update(self.unlock.title, |l| set_heading(l, &title));
         ui.update(self.unlock.subtitle, |l| l.set_text(text));
     }
 
@@ -413,6 +414,12 @@ impl Secrets {
 
 fn report_state_error(e: &anyhow::Error) {
     eprintln!("rot-secrets: cannot remember the vault: {e:#}");
+}
+
+fn vault_title(path: &std::path::Path) -> String {
+    path.file_stem()
+        .and_then(|n| n.to_str())
+        .map_or_else(|| TITLE.to_string(), str::to_string)
 }
 
 fn display_name(path: &str) -> String {

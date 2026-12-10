@@ -3,8 +3,8 @@ use std::path::PathBuf;
 
 use rot_ui::{
     Align, Button, ButtonStyle, Cell, Column, ColumnWidth, Container, Direction, Event, Id, Label,
-    Layout, List, ListRow, Menu, MenuItem, MessageDialog, SearchField, SortDir, Space, Span,
-    SplitPane, Table, Tone, TreeCells, TreeData, TreeNode, Ui, Waker, WidgetId,
+    Layout, LevelMeter, List, ListRow, Menu, MenuItem, MessageDialog, SearchField, SortDir, Space,
+    Span, SplitPane, Table, Tone, TreeCells, TreeData, TreeNode, Ui, Waker, WidgetId,
 };
 use rot_vault::edit::Edit;
 use rot_vault::paths;
@@ -18,6 +18,7 @@ use super::worker::{Listing, Msg, Note, Req, Worker};
 use super::{Page, Pending, Secrets};
 
 const BOLD: f32 = 700.0;
+const DETAIL_SHARE: f32 = 0.9;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
@@ -41,15 +42,19 @@ pub fn set_heading(label: &mut Label, text: &str) -> bool {
     }]) | changed
 }
 
-pub fn strength_view(password: &str, inputs: &[&str]) -> (f32, String) {
+pub fn show_strength(ui: &mut Ui, meter: Id<LevelMeter>, password: &str, inputs: &[&str]) {
+    ui.set_hidden(meter, password.is_empty());
     if password.is_empty() {
-        return (0.0, String::new());
+        return;
     }
     let (score, _) = strength::score(password, inputs);
-    (
-        (f32::from(score) + 1.0) / 5.0,
-        strength::label(score).to_string(),
-    )
+    let value = (f32::from(score) + 1.0) / 5.0;
+    let label = strength::label(score).to_string();
+    ui.update(meter, |m| {
+        let a = m.set_value(value);
+        let b = m.set_value_text(label);
+        a || b
+    });
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -322,8 +327,8 @@ impl VaultPage {
         let inner = ui.add(
             split,
             SplitPane::new(Direction::Row)
-                .position(m.dialog_wide)
-                .min(m.dialog_narrow, m.dialog_narrow),
+                .position(f32::MAX)
+                .min(m.dialog_narrow, m.dialog_narrow * DETAIL_SHARE),
             Layout::default(),
         );
         let menu = Menu::new(vec![

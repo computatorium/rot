@@ -11,7 +11,7 @@ use rot_ui::{
 use rot_vault::generate::{self, Preset};
 use rot_vault::unlock::{Credentials, KdfKind, Security};
 
-use super::vault_page::strength_view;
+use super::vault_page::show_strength;
 use super::worker::{NewKey, Tuning};
 use crate::dialogs;
 
@@ -155,16 +155,9 @@ impl KeyForm {
 
     pub fn build(&mut self, ui: &mut Ui, col: Id<Container>) {
         caption(ui, col, "Master password");
-        self.password = Some(ui.add(
-            col,
-            TextInput::password().placeholder("Master password"),
-            Layout::default(),
-        ));
-        self.repeat = Some(ui.add(
-            col,
-            TextInput::password().placeholder("Repeat the password"),
-            Layout::default(),
-        ));
+        self.password = Some(ui.add(col, TextInput::password(), Layout::default()));
+        caption(ui, col, "Repeat password");
+        self.repeat = Some(ui.add(col, TextInput::password(), Layout::default()));
         self.meter = Some(
             ui.add(
                 col,
@@ -233,11 +226,7 @@ impl KeyForm {
             return;
         };
         let text = ui.get(p).map(|t| t.value().to_string()).unwrap_or_default();
-        let (value, label) = strength_view(&text, &[]);
-        ui.update(m, |m| {
-            m.set_value(value);
-            m.set_value_text(label)
-        });
+        show_strength(ui, m, &text, &[]);
     }
 
     fn suggest(&self, ui: &mut Ui) {

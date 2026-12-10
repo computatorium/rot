@@ -88,9 +88,11 @@ impl HealthView {
         );
         let counts = ui.add(
             root,
-            Container::with_background(),
+            Container::new(),
             Layout::row().gap(Space::Lg).pad(Space::Sm),
         );
+        let look = ui.theme().panel();
+        ui.set_look(counts, look);
         let mut numbers = Vec::new();
         for section in &SECTIONS {
             let cell = ui.add(

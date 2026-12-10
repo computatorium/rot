@@ -17,7 +17,7 @@ use super::autotype::AutotypeForm;
 use super::detail::Pane;
 use super::keyform::caption;
 use super::totp_setup;
-use super::vault_page::{set_heading, strength_view};
+use super::vault_page::{set_heading, show_strength};
 use super::worker::Req;
 use super::{Fill, Pending, Secrets};
 
@@ -221,26 +221,31 @@ fn parse_month_year(text: &str) -> Option<(u8, i32)> {
 impl Editor {
     pub fn build(ui: &mut Ui, parent: Id<Container>) -> Editor {
         let m = ui.theme().metrics;
-        let root = ui.add(parent, Container::new(), Layout::scroll());
+        let root = ui.add(
+            parent,
+            Container::new(),
+            Layout::column().align(Align::Stretch).grow(1.0),
+        );
+        let scroll = ui.add(root, Container::new(), Layout::scroll());
         let body = ui.add(
-            root,
+            scroll,
             Container::new(),
             Layout::column()
-                .gap(Space::Sm)
+                .gap(Space::Md)
                 .pad(Space::Md)
                 .align(Align::Stretch),
         );
         let heading = ui.add(body, super::vault_page::heading(""), Layout::default());
-        caption(ui, body, "Kind");
+        let (_, c) = section(ui, body, "Kind");
         let kind = ui.add(
-            body,
+            c,
             ComboBox::new(Kind::ALL.iter().map(|k| k.label()), Some(0)),
             Layout::default(),
         );
-        caption(ui, body, "Title");
-        let title = ui.add(body, TextInput::new(), Layout::default());
-        caption(ui, body, "Folder");
-        let folder = ui.add(body, ComboBox::new([TOP_LEVEL], Some(0)), Layout::default());
+        let (_, c) = section(ui, body, "Title");
+        let title = ui.add(c, TextInput::new(), Layout::default());
+        let (_, c) = section(ui, body, "Folder");
+        let folder = ui.add(c, ComboBox::new([TOP_LEVEL], Some(0)), Layout::default());
         let (username_box, c) = section(ui, body, "Username");
         let username = ui.add(c, TextInput::new(), Layout::default());
         let (password_box, c) = section(ui, body, "Password");
@@ -301,29 +306,29 @@ impl Editor {
         let kind_fields = ui.add(
             body,
             Container::new(),
-            Layout::column().gap(Space::Sm).align(Align::Stretch),
+            Layout::column().gap(Space::Md).align(Align::Stretch),
         );
-        caption(ui, body, "Custom fields");
+        let (_, c) = section(ui, body, "Custom fields");
         let custom = ui.add(
-            body,
+            c,
             Container::new(),
             Layout::column().gap(Space::Sm).align(Align::Stretch),
         );
         let add_field = ui.add(
-            body,
+            c,
             Button::icon(ICON_ADD)
                 .caption("Add field")
                 .style(ButtonStyle::Compact),
             Layout::default().align_self(Align::Start),
         );
-        caption(ui, body, "Attachments");
+        let (_, c) = section(ui, body, "Attachments");
         let files = ui.add(
-            body,
+            c,
             Container::new(),
             Layout::column().gap(Space::Sm).align(Align::Stretch),
         );
         let add_files = ui.add(
-            body,
+            c,
             Button::icon(ICON_ADD)
                 .caption("Add files\u{2026}")
                 .style(ButtonStyle::Compact),
@@ -335,9 +340,9 @@ impl Editor {
             TextArea::new().wrap(true).label("Notes"),
             Layout::default().min_h(m.control_h * NOTES_ROWS),
         );
-        caption(ui, body, "Tags");
+        let (_, c) = section(ui, body, "Tags");
         let tags = ui.add(
-            body,
+            c,
             TagInput::new().placeholder("Add a tag"),
             Layout::default(),
         );
@@ -350,13 +355,22 @@ impl Editor {
         ui.set_disabled(date, true);
         ui.set_disabled(time, true);
         let autotype = AutotypeForm::build(ui, body);
+        let footer = ui.add(
+            root,
+            Container::new(),
+            Layout::column()
+                .gap(Space::Sm)
+                .pad(Space::Md)
+                .align(Align::Stretch)
+                .shrink(0.0),
+        );
         let error = ui.add(
-            body,
+            footer,
             Label::new("").tone(Tone::Urgent).wrap(true),
             Layout::default(),
         );
         ui.set_hidden(error, true);
-        let actions = ui.add(body, Container::new(), row_layout());
+        let actions = ui.add(footer, Container::new(), row_layout());
         let save = ui.add(
             actions,
             Button::new("Save").style(ButtonStyle::Primary),
@@ -475,6 +489,14 @@ impl Secrets {
         );
         let remove = icon_button(ui, row, ICON_REMOVE, "Remove website");
         self.editor.url_rows.push(UrlRow { row, input, remove });
+        self.editor_sync_urls(ui);
+    }
+
+    fn editor_sync_urls(&self, ui: &mut Ui) {
+        let alone = self.editor.url_rows.len() < 2;
+        for r in &self.editor.url_rows {
+            ui.set_hidden(r.remove, alone);
+        }
     }
 
     fn editor_custom_row(&mut self, ui: &mut Ui, name: &str, value: &Value) {
@@ -891,11 +913,12 @@ impl Secrets {
         let password = text_of(ui, self.editor.password);
         let title = text_of(ui, self.editor.title);
         let user = text_of(ui, self.editor.username);
-        let (value, label) = strength_view(&password, &[title.as_str(), user.as_str()]);
-        ui.update(self.editor.meter, |m| {
-            m.set_value(value);
-            m.set_value_text(label)
-        });
+        show_strength(
+            ui,
+            self.editor.meter,
+            &password,
+            &[title.as_str(), user.as_str()],
+        );
     }
 
     pub(crate) fn editor_files_picked(&mut self, ui: &mut Ui, r: &DialogResult) {
@@ -1094,13 +1117,9 @@ impl Secrets {
         } else if w == e.otp_clear.id() {
             self.editor_set_otp(ui, None);
         } else if let Some(i) = e.url_rows.iter().position(|r| r.remove.id() == w) {
-            if self.editor.url_rows.len() > 1 {
-                let row = self.editor.url_rows.remove(i);
-                ui.remove(row.row);
-            } else if let Some(r) = self.editor.url_rows.first() {
-                let input = r.input;
-                ui.update(input, |t| t.set_value(""));
-            }
+            let row = self.editor.url_rows.remove(i);
+            ui.remove(row.row);
+            self.editor_sync_urls(ui);
         } else if let Some(i) = e.custom_rows.iter().position(|r| r.remove.id() == w) {
             let row = self.editor.custom_rows.remove(i);
             ui.remove(row.row);

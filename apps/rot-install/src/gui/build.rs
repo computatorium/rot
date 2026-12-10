@@ -1,7 +1,7 @@
 use rot_ui::{
-    Align, Ansi, Button, ButtonStyle, Canvas, Card, CardContent, Checkbox, ComboBox, Container,
-    Edge, Id, Justify, Label, Layout, List, LookOverride, Progress, Space, SpinBox, TextInput,
-    TextRole, Tone, Track, Ui, Widget, WidgetId,
+    Align, Ansi, Button, ButtonStyle, Canvas, Card, CardContent, Checkbox, ComboBox, Container, Id,
+    Justify, Label, Layout, List, LookOverride, Progress, Space, SpinBox, TextInput, TextRole,
+    Tone, Track, Ui, Widget, WidgetId,
 };
 
 use crate::engine::Env;
@@ -263,16 +263,8 @@ pub fn build(
             .max_w(m.dialog_wide + 2.0 * m.xl)
             .align_self(Align::Center),
     );
-    let colors = ui.theme().tokens.colors.clone();
-    ui.set_look(
-        panel,
-        LookOverride {
-            bg: Some(Some(colors.surface)),
-            edge: Some(Edge::Border),
-            border: Some(colors.separator),
-            ..LookOverride::default()
-        },
-    );
+    let look = ui.theme().panel();
+    ui.set_look(panel, look);
     let head = ui.add(
         panel,
         Container::new(),
