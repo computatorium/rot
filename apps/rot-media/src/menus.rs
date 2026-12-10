@@ -1,5 +1,5 @@
 use rot_core::recent::Recent;
-use rot_ui::{Menu, MenuBar, MenuItem, MenuSpec, recent_item};
+use rot_ui::{FileActions, Menu, MenuBar, MenuItem, MenuSpec, recent_item};
 
 use crate::player::{Chapter, Lists, Track, TrackKind};
 use rot_core::fmt::clock;
@@ -32,7 +32,15 @@ pub fn bar(recent: &Recent) -> MenuBar {
             recent_item(recent.iter()),
             MenuItem::separator(),
             MenuItem::new("Save queue as…", "save_queue"),
-        ],
+            MenuItem::separator(),
+        ]
+        .into_iter()
+        .chain(FileActions::items())
+        .chain([
+            MenuItem::separator(),
+            MenuItem::new("Properties", "properties"),
+        ])
+        .collect(),
         edit: vec![
             MenuItem::new("Copy location", "copy"),
             MenuItem::new("Select all", "select_all"),

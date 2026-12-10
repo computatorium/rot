@@ -6,6 +6,7 @@ mod models;
 mod mpris;
 mod open;
 mod player;
+mod properties;
 #[allow(
     unsafe_code,
     reason = "EGL and wl_egl_window calls on the compositor surface"

@@ -179,6 +179,7 @@ impl Media {
             || old.path != p.path
         {
             self.refresh_now(ui);
+            self.sync_files(ui);
         }
         if old.speed != p.speed {
             let text = if (p.speed - 1.0).abs() > 0.001 {
