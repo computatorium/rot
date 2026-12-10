@@ -94,6 +94,7 @@ struct Carry {
 
 pub struct Editor {
     root: Id<Container>,
+    scroll: Id<Container>,
     heading: Id<Label>,
     kind: Id<ComboBox>,
     title: Id<TextInput>,
@@ -404,6 +405,7 @@ impl Editor {
         Editor {
             root,
             heading,
+            scroll,
             kind,
             title,
             folder,
@@ -766,6 +768,7 @@ impl Secrets {
             return;
         }
         self.editor_groups(ui);
+        ui.scroll_to_top(self.editor.scroll);
         let at = self
             .editor
             .groups

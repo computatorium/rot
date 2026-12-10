@@ -166,6 +166,18 @@ impl Ui {
         false
     }
 
+    pub fn scroll_to_top(&mut self, id: impl Into<WidgetId>) {
+        let id = id.into();
+        let moved = self.node_mut(id).is_some_and(|n| {
+            let moved = n.scroll != 0.0;
+            n.scroll = 0.0;
+            moved
+        });
+        if moved {
+            self.mark(id, Dirty::PLACE);
+        }
+    }
+
     pub fn set_modifiers(&mut self, m: crate::widget::Mods) {
         self.mods = m;
     }
