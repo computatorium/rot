@@ -467,9 +467,9 @@ path = "autostart.commands"
 group = "startup"
 type = "list"
 item = { type = "string" }
-default = ["rot-shell"]
+default = []
 label = "Startup commands"
-help = "Commands run when the session starts."
+help = "Programs started with the session, in addition to the Rot shell and the other user services of rot-session.target."
 
 [[key]]
 path = "xwayland.enable"

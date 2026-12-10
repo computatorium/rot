@@ -74,6 +74,14 @@ pub fn mkinitcpio_dropin(encrypted: bool, nvidia: bool) -> String {
     )
 }
 
+pub fn mkinitcpio_preset(kernel: &Kernel) -> String {
+    format!(
+        "# Rot installer: a default and a fallback initramfs for each kernel.\nALL_config=\"/etc/mkinitcpio.conf\"\nALL_kver=\"/boot/{image}\"\nPRESETS=('default' 'fallback')\ndefault_image=\"/boot/{initramfs}.img\"\nfallback_image=\"/boot/{initramfs}-fallback.img\"\nfallback_options=\"-S autodetect\"\n",
+        image = kernel.image,
+        initramfs = kernel.initramfs
+    )
+}
+
 pub fn plymouthd_conf() -> &'static str {
     "# Rot installer: boot splash theme (generated from the Rot palette).\n[Daemon]\nTheme=rot\nShowDelay=0\n"
 }
@@ -179,46 +187,6 @@ pub fn locale_gen(locales: &[(&str, &str)]) -> String {
 
 pub fn guess_charset(locale: &str) -> &str {
     locale.rsplit_once('.').map_or("UTF-8", |(_, c)| c)
-}
-
-pub fn preset_names(preset: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut inside = false;
-    for line in preset.lines() {
-        let mut rest = line;
-        if !inside {
-            let Some(r) = line.trim_start().strip_prefix("PRESETS=(") else {
-                continue;
-            };
-            out.clear();
-            inside = true;
-            rest = r;
-        }
-        let mut word = String::new();
-        let mut quote: Option<char> = None;
-        for c in rest.chars() {
-            match (quote, c) {
-                (Some(q), c) if c == q => quote = None,
-                (Some(_), c) => word.push(c),
-                (None, '\'' | '"') => quote = Some(c),
-                (None, '#') => break,
-                (None, ')') => {
-                    inside = false;
-                    break;
-                }
-                (None, c) if c.is_whitespace() => {
-                    if !word.is_empty() {
-                        out.push(std::mem::take(&mut word));
-                    }
-                }
-                (None, c) => word.push(c),
-            }
-        }
-        if !word.is_empty() {
-            out.push(word);
-        }
-    }
-    out
 }
 
 pub fn locale_conf(locale: &str) -> String {

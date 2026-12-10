@@ -109,7 +109,7 @@ package_rot-defaults() {
 }
 
 package_rot-services() {
-  pkgdesc='Rot service defaults: the hooks that enable the services of installed packages'
+  pkgdesc='Rot service and boot defaults: the hooks that enable the services of installed packages and keep the boot loader current'
   arch=(any)
   depends=(systemd)
   cd "$pkgbase-$pkgver"
@@ -117,7 +117,7 @@ package_rot-services() {
 }
 
 package_rot-tuning() {
-  pkgdesc='Rot system tuning: sysctl, IO scheduler, journald limits, oomd and boot timeouts'
+  pkgdesc='Rot system tuning: sysctl, IO scheduler, journald and coredump limits, oomd policy and service timeouts'
   arch=(any)
   depends=(systemd udev)
   cd "$pkgbase-$pkgver"
@@ -162,10 +162,10 @@ package_rot-shell-defaults() {
 
 package_rot-wm() {
   pkgdesc='Rot tiling Wayland compositor'
-  depends=(gcc-libs glibc libinput seatd mesa libxkbcommon systemd-libs libdrm wayland rot-data lcms2 libheif adwaita-cursors)
+  depends=(gcc-libs glibc libinput seatd mesa libxkbcommon systemd-libs libdrm wayland rot-data lcms2 libheif adwaita-cursors systemd)
   optdepends=('foot: terminal of the default Super+Return binding'
               'rot-launch: launcher of the default Super+d binding'
-              'rot-shell: bar and notifications of the Rot session (autostart)'
+              'rot-shell: bar and notifications of the Rot session (user service of rot-session.target)'
               'swaylock: screen locking (ext-session-lock-v1)'
               'xdg-desktop-portal-wlr: screenshots and screencasts for portal clients'
               'xorg-xwayland: X11 programs and games ([xwayland] enable)'
@@ -177,6 +177,7 @@ package_rot-wm() {
   install -Dm755 target/release/rot-wm -t "$pkgdir/usr/bin"
   install -Dm644 apps/rot-wm/data/wm.schema.toml -t "$pkgdir/usr/share/rot/schema"
   install -Dm644 apps/rot-wm/data/rot.desktop -t "$pkgdir/usr/share/wayland-sessions"
+  install -Dm644 arch/systemd/rot-session.target -t "$pkgdir/usr/lib/systemd/user"
 }
 
 package_rot-greeter() {
@@ -186,6 +187,7 @@ package_rot-greeter() {
               'orca: screen reader (rot-greeter exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
   _rot_ui_app rot-greeter Greeter
+  install -Dm644 arch/system/rot-greeter/usr/lib/tmpfiles.d/rot-greeter.conf -t "$pkgdir/usr/lib/tmpfiles.d"
 }
 
 package_rot-install() {
@@ -311,7 +313,7 @@ package_rot-reader() {
 
 package_rot-shell() {
   pkgdesc='Rot shell: per-output bar (tags, title, clock, battery, volume, network) and notification daemon'
-  depends=(gcc-libs glibc fontconfig wayland rot-data inter-font dbus lcms2 libheif)
+  depends=(gcc-libs glibc fontconfig wayland rot-data inter-font dbus systemd lcms2 libheif)
   optdepends=('rot-wm: tags and window titles (ext-workspace, wlr-foreign-toplevel)'
               'upower: battery module'
               'networkmanager: network module'
@@ -319,6 +321,9 @@ package_rot-shell() {
               'libpulse: live volume updates (pactl subscribe, via pipewire-pulse)')
   cd "$pkgbase-$pkgver"
   _rot_ui_app rot-shell Shell
+  install -Dm644 apps/rot-shell/data/rot-shell.service -t "$pkgdir/usr/lib/systemd/user"
+  install -d "$pkgdir/usr/lib/systemd/user/rot-session.target.wants"
+  ln -s ../rot-shell.service "$pkgdir/usr/lib/systemd/user/rot-session.target.wants/rot-shell.service"
 }
 
 package_rot-media() {

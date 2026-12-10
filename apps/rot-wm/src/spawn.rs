@@ -1,3 +1,6 @@
+use std::time::Duration;
+
+use rot_sys::cancel::CancelToken;
 use rot_sys::process::Cmd;
 use tracing::{info, warn};
 
@@ -63,7 +66,10 @@ pub fn expand_arg(arg: &str, env: &[(String, String)]) -> String {
     out
 }
 
-pub fn spawn(argv: &[String], env: &[(String, String)]) -> Option<u32> {
+const SESSION_TARGET: &str = "rot-session.target";
+const CALL_TIMEOUT: Duration = Duration::from_secs(10);
+
+fn resolve(argv: &[String], env: &[(String, String)]) -> Option<Cmd> {
     let argv: Vec<String> = argv.iter().map(|a| expand_arg(a, env)).collect();
     let (prog, args) = argv.split_first()?;
     let Some(path) = rot_sys::tools::find(prog) else {
@@ -74,38 +80,82 @@ pub fn spawn(argv: &[String], env: &[(String, String)]) -> Option<u32> {
     for (k, v) in env {
         cmd = cmd.env(k, v);
     }
-    match cmd.detach() {
+    Some(cmd)
+}
+
+fn started(cmd: &Cmd, result: anyhow::Result<u32>) -> Option<u32> {
+    match result {
         Ok(pid) => {
-            info!(pid, program = %path.display(), "spawned");
+            info!(pid, program = %cmd.program().display(), "spawned");
             Some(pid)
         }
         Err(e) => {
-            warn!(program = %path.display(), error = %format!("{e:#}"), "spawn failed");
+            warn!(program = %cmd.program().display(), error = %format!("{e:#}"), "spawn failed");
             None
         }
     }
 }
 
-pub fn import_environment(env: &[(String, String)]) {
-    let names: Vec<String> = env.iter().map(|(k, _)| k.clone()).collect();
-    let mut sd = vec![
-        "systemctl".to_string(),
-        "--user".into(),
-        "import-environment".into(),
-    ];
-    sd.extend(names.iter().cloned());
-    let mut dbus = vec![
-        "dbus-update-activation-environment".to_string(),
-        "--systemd".into(),
-    ];
-    dbus.extend(names);
-    for argv in [sd, dbus] {
-        if let Some(prog) = argv.first()
-            && rot_sys::tools::find(prog).is_some()
-        {
-            spawn(&argv, env);
-        }
+pub fn spawn(argv: &[String], env: &[(String, String)]) -> Option<u32> {
+    let cmd = resolve(argv, env)?;
+    let result = cmd.detach_app();
+    started(&cmd, result)
+}
+
+pub fn spawn_client(argv: &[String], env: &[(String, String)]) -> Option<u32> {
+    let cmd = resolve(argv, env)?;
+    let result = cmd.detach();
+    started(&cmd, result)
+}
+
+fn systemd_call(tool: &str, args: &[&str], env: &[(String, String)]) {
+    let Ok(mut cmd) = Cmd::tool(tool) else {
+        return;
+    };
+    cmd = cmd.args(args).timeout(CALL_TIMEOUT);
+    for (k, v) in env {
+        cmd = cmd.env(k, v);
     }
+    match cmd.capture(&CancelToken::new()) {
+        Ok(f) if f.success() => {}
+        Ok(f) => warn!("{}", f.describe_failure(tool)),
+        Err(e) => warn!(error = %format!("{e:#}"), "{tool} could not run"),
+    }
+}
+
+fn publish(env: &[(String, String)]) {
+    let names: Vec<&str> = env.iter().map(|(k, _)| k.as_str()).collect();
+    let mut import = vec!["--user", "import-environment"];
+    import.extend(&names);
+    systemd_call("systemctl", &import, env);
+    let mut dbus = vec!["--systemd"];
+    dbus.extend(&names);
+    systemd_call("dbus-update-activation-environment", &dbus, env);
+}
+
+fn in_background(name: &str, work: impl FnOnce() + Send + 'static) {
+    if let Err(e) = std::thread::Builder::new().name(name.into()).spawn(work) {
+        warn!(error = %e, "{name}: cannot start the worker");
+    }
+}
+
+pub fn import_environment(env: Vec<(String, String)>) {
+    in_background("rot-environment", move || publish(&env));
+}
+
+pub fn start_session(env: Vec<(String, String)>) {
+    in_background("rot-session", move || {
+        publish(&env);
+        systemd_call(
+            "systemctl",
+            &["--user", "restart", "--no-block", SESSION_TARGET],
+            &[],
+        );
+    });
+}
+
+pub fn stop_session() {
+    systemd_call("systemctl", &["--user", "stop", SESSION_TARGET], &[]);
 }
 
 pub fn prepend_dir(existing: Option<&str>, dir: &str) -> String {

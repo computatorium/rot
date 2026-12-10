@@ -100,26 +100,34 @@ fn update_timer(state: Switch) -> Result<(), String> {
 
 fn pacman(t: &Transaction) -> Result<ExitCode, String> {
     t.validate().map_err(|e| format!("{e:#}"))?;
-    let argv = t.argv_with(true, &["--noprogressbar"]);
-    let (program, rest) = argv.split_first().ok_or("empty command")?;
-    let f = Cmd::tool(program)
-        .map_err(|e| format!("{program}: {e:#}"))?
-        .args(rest)
-        .env("LC_ALL", "C")
-        .stream(&CancelToken::new(), |kind, line| match kind {
-            Stream::Stdout => println!("{line}"),
-            Stream::Stderr => eprintln!("{line}"),
-        })
-        .map_err(|e| format!("{program}: {e:#}"))?;
-    if f.success() {
-        return Ok(ExitCode::SUCCESS);
+    if matches!(t, Transaction::Upgrade { .. }) {
+        rot_core::preflight::check().map_err(|e| format!("{e:#}"))?;
     }
-    let code = f
-        .status
-        .code()
-        .filter(|c| !matches!(c, 126 | 127))
-        .and_then(|c| u8::try_from(c).ok());
-    Ok(ExitCode::from(code.unwrap_or(1)))
+    let commands = t
+        .commands(true, &["--noprogressbar"])
+        .map_err(|e| format!("{e:#}"))?;
+    for argv in commands {
+        let (program, rest) = argv.split_first().ok_or("empty command")?;
+        let f = Cmd::tool(program)
+            .map_err(|e| format!("{program}: {e:#}"))?
+            .args(rest)
+            .env("LC_ALL", "C")
+            .stream(&CancelToken::new(), |kind, line| match kind {
+                Stream::Stdout => println!("{line}"),
+                Stream::Stderr => eprintln!("{line}"),
+            })
+            .map_err(|e| format!("{program}: {e:#}"))?;
+        if f.success() {
+            continue;
+        }
+        let code = f
+            .status
+            .code()
+            .filter(|c| !matches!(c, 126 | 127))
+            .and_then(|c| u8::try_from(c).ok());
+        return Ok(ExitCode::from(code.unwrap_or(1)));
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 fn run(cli: Cli) -> Result<ExitCode, String> {

@@ -198,7 +198,8 @@ pub fn terminal(w: &Waker, what: String, argv: Vec<String>) {
 
 pub fn open_url(link: String) {
     if link.starts_with("https://")
-        && let Err(e) = rot_sys::process::Cmd::tool("xdg-open").and_then(|c| c.arg(&link).detach())
+        && let Err(e) =
+            rot_sys::process::Cmd::tool("xdg-open").and_then(|c| c.arg(&link).detach_app())
     {
         eprintln!("rot-software: {e:#}");
     }

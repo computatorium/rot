@@ -15,6 +15,7 @@ pub mod ical;
 pub mod locale;
 pub mod news;
 pub mod pacman;
+pub mod preflight;
 pub mod profile;
 pub mod recur;
 pub mod schema;

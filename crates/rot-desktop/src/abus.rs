@@ -12,6 +12,15 @@ pub async fn sleep(d: Duration) {
     async_io::Timer::after(d).await;
 }
 
+pub const METHOD_TIMEOUT: Duration = Duration::from_secs(10);
+
+pub async fn session() -> zbus::Result<Connection> {
+    Builder::session()?
+        .method_timeout(METHOD_TIMEOUT)
+        .build()
+        .await
+}
+
 pub async fn connect(
     system: bool,
     setup: impl FnOnce(Builder<'static>) -> zbus::Result<Builder<'static>>,
@@ -21,7 +30,9 @@ pub async fn connect(
     } else {
         Builder::session()?
     };
-    setup(b.internal_executor(false))?.build().await
+    setup(b.internal_executor(false).method_timeout(METHOD_TIMEOUT))?
+        .build()
+        .await
 }
 
 const STABLE: Duration = Duration::from_secs(3);

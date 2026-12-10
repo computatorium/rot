@@ -2,5 +2,9 @@
 Description=Rot Clock alarm %i
 
 [Service]
+Slice=app.slice
 Type=oneshot
 ExecStart=/usr/bin/rot-clock --ring alarm %i
+MemoryMax=256M
+CPUWeight=50
+RuntimeMaxSec=10min

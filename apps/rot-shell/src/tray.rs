@@ -18,6 +18,7 @@ const WATCHER_PATH: &str = "/StatusNotifierWatcher";
 const ITEM_IFACE: &str = "org.kde.StatusNotifierItem";
 const MENU_IFACE: &str = "com.canonical.dbusmenu";
 const DEFAULT_PATH: &str = "/StatusNotifierItem";
+const REGISTRATION_QUEUE: usize = 256;
 
 const MAX_ITEMS: usize = 64;
 
@@ -307,7 +308,7 @@ pub async fn run(conn: &Connection, tx: &Tx) -> Result<(), String> {
         eprintln!("rot-shell: tray: cannot claim {host}: {err}");
     }
     let state = Arc::new(Mutex::new(WatcherState::default()));
-    let (reg_tx, reg_rx) = async_channel::unbounded();
+    let (reg_tx, reg_rx) = async_channel::bounded(REGISTRATION_QUEUE);
     conn.object_server()
         .at(
             WATCHER_PATH,

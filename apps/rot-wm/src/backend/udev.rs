@@ -290,7 +290,7 @@ pub fn init(
         return Ok(());
     };
     if u.gpus.single_renderer(&u.primary).is_err() {
-        bail!("the primary GPU could not be initialized");
+        return Err(crate::guard::RendererFailed.into());
     }
     event_loop
         .handle()

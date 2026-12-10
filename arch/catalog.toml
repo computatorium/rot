@@ -95,7 +95,7 @@ packages = ["linux-firmware"]
 id = "kernel-lts"
 name = "LTS kernel"
 category = "system"
-description = "Long-term-support kernel as a fallback boot entry."
+description = "Long-term-support kernel as a second boot entry, with its own fallback initramfs."
 platforms = ["pc"]
 packages = ["linux-lts"]
 headers = ["linux-lts-headers"]
@@ -737,21 +737,21 @@ id = "standard"
 name = "Rot Standard"
 description = "The complete desktop: applications, media, printing and snapshots."
 desktop = "rot"
-groups = ["base", "kernel", "kernel-arm64", "firmware", "asahi", "rot-cli", "rot-installer", "network", "tuning", "services", "shell", "firewall", "mirrors", "microcode", "console-tools", "storage-tools", "snapshots", "zram", "audio", "bluetooth", "desktop-base", "toolkits", "rot-apps", "graphics-mesa", "graphics-pc", "foot", "firefox", "multimedia", "printing", "firmware-updates", "aur-helper", "fonts-international", "accessibility"]
+groups = ["base", "kernel", "kernel-lts", "kernel-arm64", "firmware", "asahi", "rot-cli", "rot-installer", "network", "tuning", "services", "shell", "firewall", "mirrors", "microcode", "console-tools", "storage-tools", "snapshots", "zram", "audio", "bluetooth", "desktop-base", "toolkits", "rot-apps", "graphics-mesa", "graphics-pc", "foot", "firefox", "multimedia", "printing", "firmware-updates", "aur-helper", "fonts-international", "accessibility"]
 
 [[profile]]
 id = "workstation"
 name = "Workstation"
 description = "Standard plus development, containers, virtualization and office."
 desktop = "rot"
-groups = ["base", "kernel", "kernel-arm64", "firmware", "asahi", "rot-cli", "rot-installer", "network", "tuning", "services", "shell", "firewall", "mirrors", "microcode", "console-tools", "storage-tools", "snapshots", "zram", "audio", "bluetooth", "desktop-base", "toolkits", "rot-apps", "graphics-mesa", "graphics-pc", "foot", "firefox", "multimedia", "printing", "firmware-updates", "aur-helper", "fonts-international", "fonts-programming", "accessibility", "devel-base", "devel-rust", "devel-python", "containers", "virtualization", "office", "networking-tools"]
+groups = ["base", "kernel", "kernel-lts", "kernel-arm64", "firmware", "asahi", "rot-cli", "rot-installer", "network", "tuning", "services", "shell", "firewall", "mirrors", "microcode", "console-tools", "storage-tools", "snapshots", "zram", "audio", "bluetooth", "desktop-base", "toolkits", "rot-apps", "graphics-mesa", "graphics-pc", "foot", "firefox", "multimedia", "printing", "firmware-updates", "aur-helper", "fonts-international", "fonts-programming", "accessibility", "devel-base", "devel-rust", "devel-python", "containers", "virtualization", "office", "networking-tools"]
 
 [[profile]]
 id = "gaming"
 name = "Gaming"
 description = "Standard plus Steam, Proton, Lutris and 32-bit graphics."
 desktop = "rot"
-groups = ["base", "kernel", "kernel-arm64", "firmware", "asahi", "rot-cli", "rot-installer", "network", "tuning", "services", "shell", "firewall", "mirrors", "microcode", "console-tools", "storage-tools", "snapshots", "zram", "audio", "bluetooth", "desktop-base", "toolkits", "graphics-mesa", "graphics-pc", "graphics-mesa-32", "foot", "firefox", "multimedia", "firmware-updates", "aur-helper", "gaming", "gaming-asahi", "game-controllers", "communication"]
+groups = ["base", "kernel", "kernel-lts", "kernel-arm64", "firmware", "asahi", "rot-cli", "rot-installer", "network", "tuning", "services", "shell", "firewall", "mirrors", "microcode", "console-tools", "storage-tools", "snapshots", "zram", "audio", "bluetooth", "desktop-base", "toolkits", "graphics-mesa", "graphics-pc", "graphics-mesa-32", "foot", "firefox", "multimedia", "firmware-updates", "aur-helper", "gaming", "gaming-asahi", "game-controllers", "communication"]
 
 [[profile]]
 id = "custom"
