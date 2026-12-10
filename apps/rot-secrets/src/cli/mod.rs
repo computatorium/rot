@@ -1,3 +1,4 @@
+mod autotype;
 mod edit;
 mod export;
 mod generate;
@@ -6,10 +7,12 @@ mod health;
 mod import;
 mod init;
 mod keyfile;
+mod kinds;
 mod ls;
 mod merge;
 mod passwd;
 mod show;
+mod ssh;
 mod totp;
 mod unlock;
 
@@ -77,6 +80,8 @@ enum Command {
     Show(show::Show),
     /// Print or copy one field of an entry
     Get(get::Get),
+    /// Type an entry into the focused window with auto-type
+    Type(autotype::Type),
     /// Print or copy the current one-time password
     Totp(totp::Totp),
     /// Generate a password
@@ -91,6 +96,10 @@ enum Command {
     Mv(edit::Mv),
     /// Create a folder
     Mkdir(edit::Mkdir),
+    /// Load, remove and list keys for the SSH agent
+    Ssh(ssh::Ssh),
+    /// List the entry kinds and their fields
+    Kinds(kinds::Kinds),
     /// Report weak, reused, old, expired and breached passwords
     Health(health::Health),
     /// Create a new vault
@@ -173,6 +182,7 @@ fn dispatch(cli: Cli) -> Result<()> {
         Command::Find(a) => ls::find(&ctx, &a),
         Command::Show(a) => show::run(&ctx, &a),
         Command::Get(a) => get::run(&ctx, &a),
+        Command::Type(a) => autotype::run(&ctx, &a),
         Command::Totp(a) => totp::run(&ctx, &a),
         Command::Generate(a) => generate::run(&ctx, &a),
         Command::Add(a) => edit::add(&ctx, a),
@@ -180,6 +190,8 @@ fn dispatch(cli: Cli) -> Result<()> {
         Command::Rm(a) => edit::rm(&ctx, &a),
         Command::Mv(a) => edit::mv(&ctx, &a),
         Command::Mkdir(a) => edit::mkdir(&ctx, &a),
+        Command::Ssh(a) => ssh::run(&ctx, &a),
+        Command::Kinds(a) => kinds::run(&ctx, &a),
         Command::Health(a) => health::run(&ctx, &a),
         Command::Init(a) => init::run(&ctx, &a),
         Command::Passwd(a) => passwd::run(&ctx, &a),
