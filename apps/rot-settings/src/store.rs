@@ -75,15 +75,7 @@ fn lookup<'a>(t: &'a Table, key: &str) -> Option<&'a Value> {
     Some(cur)
 }
 
-pub fn same(a: &Value, b: &Value) -> bool {
-    match (a, b) {
-        (Value::Integer(x), Value::Float(y)) | (Value::Float(y), Value::Integer(x)) => {
-            (*x as f64 - y).abs() < 1e-9
-        }
-        (Value::Float(x), Value::Float(y)) => (x - y).abs() < 1e-9,
-        _ => a == b,
-    }
-}
+use rot_core::schema::same;
 
 fn read_table(path: &Path) -> Result<Table, String> {
     let text = rot_sys::fsutil::read_opt(path)

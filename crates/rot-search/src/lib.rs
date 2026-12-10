@@ -97,10 +97,7 @@ fn near(a: &str, b: &str) -> bool {
                     let (mut p, mut q) = (i.clone(), j.clone());
                     p.next() == Some(y) && q.next() == Some(x) && p.eq(q)
                 };
-                return i.clone().eq(j.clone())
-                    || i.eq(before_b)
-                    || before_a.eq(j)
-                    || swapped;
+                return i.clone().eq(j.clone()) || i.eq(before_b) || before_a.eq(j) || swapped;
             }
         }
     }
@@ -258,8 +255,7 @@ fn quality(typed: &str, word: &str, last: bool) -> u32 {
         EXACT
     } else if word.starts_with(typed) && (last || letters > 1) {
         PREFIX
-    } else if letters >= TYPO_MIN_LETTERS
-        && (near(typed, word) || near(typed, head(word, letters)))
+    } else if letters >= TYPO_MIN_LETTERS && (near(typed, word) || near(typed, head(word, letters)))
     {
         TYPO
     } else {
