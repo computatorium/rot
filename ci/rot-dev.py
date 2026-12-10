@@ -268,7 +268,8 @@ def cmd_iso(args: argparse.Namespace) -> None:
                     "--catalog", ROOT / "arch" / "catalog.toml", *with_args], capture=True)
     listing = profile / "packages.x86_64"
     extra = {str(p) for p in overlay.get("extra_packages", [])}
-    names = set(listing.read_text().split()) | set(resolved.split()) | extra
+    drop = {str(p) for p in overlay.get("exclude_packages", [])}
+    names = (set(listing.read_text().split()) | set(resolved.split()) | extra) - drop
     listing.write_text("\n".join(sorted(names)) + "\n")
     out = Path(args.out).resolve() if args.out else iso / "out"
     run(["mkarchiso", "-v", "-w", work, "-o", out, profile])
@@ -706,7 +707,7 @@ def cmd_iso_vm(args: argparse.Namespace) -> None:
             script = " && ".join([
                 "set -e",
                 "sudo pacman -Sy --noconfirm --needed archlinux-keyring",
-                "sudo pacman -Su --noconfirm --needed archiso",
+                "sudo pacman -Su --noconfirm --needed archiso librsvg",
                 "rm -rf ~/rot && tar -xf /tmp/src.tar -C ~",
                 "mkdir -p ~/rot/target/pkg/rot ~/rot/target/release",
                 "mv /tmp/*.pkg.tar.zst ~/rot/target/pkg/rot/",
