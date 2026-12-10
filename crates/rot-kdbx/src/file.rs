@@ -1,0 +1,183 @@
+use std::fs;
+use std::io;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use data_encoding::HEXLOWER;
+use rot_sys::fsutil;
+use rot_sys::lock::Lock;
+
+use crate::crypto::sha256;
+use crate::error::{Error, Result};
+use crate::key::CompositeKey;
+use crate::merge::MergeReport;
+use crate::model::Database;
+
+const MAX_FILE: u64 = 512 << 20;
+const LOCK_WAIT: Duration = Duration::from_secs(5);
+const FILE_MODE: u32 = 0o600;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Identity {
+    pub len: u64,
+    pub mtime_ns: i128,
+    pub ino: u64,
+    pub digest: [u8; 32],
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Backup {
+    Off,
+    Beside,
+    Versions { dir: PathBuf, keep: u32 },
+}
+
+#[derive(Clone, Debug)]
+pub struct VaultFile {
+    pub path: PathBuf,
+    pub identity: Identity,
+}
+
+#[derive(Clone, Debug)]
+pub struct SaveReport {
+    pub merged: Option<MergeReport>,
+    pub backup: Option<PathBuf>,
+}
+
+fn stat(path: &Path) -> io::Result<(u64, i128, u64)> {
+    let m = fs::metadata(path)?;
+    let mtime = i128::from(m.mtime()) * 1_000_000_000 + i128::from(m.mtime_nsec());
+    Ok((m.len(), mtime, m.ino()))
+}
+
+fn read_file(path: &Path) -> Result<Vec<u8>> {
+    Ok(fsutil::read_bytes_capped(path, MAX_FILE)?)
+}
+
+fn identity_of(path: &Path, bytes: &[u8]) -> Result<Identity> {
+    let (len, mtime_ns, ino) = stat(path)?;
+    Ok(Identity {
+        len,
+        mtime_ns,
+        ino,
+        digest: sha256(&[bytes]),
+    })
+}
+
+pub fn load(path: &Path, key: &CompositeKey) -> Result<(Database, VaultFile)> {
+    let bytes = read_file(path)?;
+    let identity = identity_of(path, &bytes)?;
+    let db = crate::open(&bytes, key)?;
+    Ok((
+        db,
+        VaultFile {
+            path: path.to_path_buf(),
+            identity,
+        },
+    ))
+}
+
+pub fn changed(file: &VaultFile) -> Result<bool> {
+    let (len, mtime_ns, ino) = stat(&file.path)?;
+    let id = &file.identity;
+    if len == id.len && mtime_ns == id.mtime_ns && ino == id.ino {
+        return Ok(false);
+    }
+    Ok(sha256(&[&read_file(&file.path)?]) != id.digest)
+}
+
+fn lock_path(path: &Path) -> Result<PathBuf> {
+    let dir = match fsutil::xdg_runtime_dir() {
+        Some(d) => d,
+        None => {
+            let d = fsutil::xdg_state_home()
+                .map_err(|e| Error::Io(io::Error::other(e.to_string())))?
+                .join("rot")
+                .join("secrets");
+            fs::create_dir_all(&d)?;
+            d
+        }
+    };
+    let digest = sha256(&[path.as_os_str().as_encoded_bytes()]);
+    let tag = HEXLOWER.encode(digest.get(..8).unwrap_or_default());
+    Ok(dir.join(format!("rot-secrets-{tag}.lock")))
+}
+
+fn stem(path: &Path) -> String {
+    path.file_stem()
+        .map_or_else(|| "vault".into(), |s| s.to_string_lossy().into_owned())
+}
+
+fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    fsutil::atomic_write(path, bytes, FILE_MODE)
+        .map_err(|e| Error::Io(io::Error::other(format!("{e:#}"))))
+}
+
+fn back_up(path: &Path, previous: &[u8], backup: &Backup) -> Result<Option<PathBuf>> {
+    match backup {
+        Backup::Off => Ok(None),
+        Backup::Beside => {
+            let target = path.with_file_name(format!("{}.old.kdbx", stem(path)));
+            write_atomic(&target, previous)?;
+            Ok(Some(target))
+        }
+        Backup::Versions { dir, keep } => {
+            let name = format!("{}-{}", stem(path), rot_core::locale::utc_stamp());
+            let target = dir.join(format!("{name}.kdbx"));
+            write_atomic(&target, previous)?;
+            prune(dir, &format!("{}-", stem(path)), *keep)?;
+            Ok(Some(target))
+        }
+    }
+}
+
+fn prune(dir: &Path, prefix: &str, keep: u32) -> Result<()> {
+    let mut found: Vec<PathBuf> = fs::read_dir(dir)?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.file_name().is_some_and(|n| {
+                let n = n.to_string_lossy();
+                n.starts_with(prefix) && n.ends_with(".kdbx")
+            })
+        })
+        .collect();
+    found.sort();
+    let excess = found.len().saturating_sub(keep as usize);
+    for old in found.into_iter().take(excess) {
+        fs::remove_file(old)?;
+    }
+    Ok(())
+}
+
+pub fn save(
+    db: &mut Database,
+    key: &CompositeKey,
+    file: &mut VaultFile,
+    backup: &Backup,
+) -> Result<SaveReport> {
+    let _lock = Lock::acquire_timeout(&lock_path(&file.path)?, LOCK_WAIT)
+        .map_err(|e| Error::Io(io::Error::other(format!("{e:#}"))))?;
+    let exists = fs::metadata(&file.path).is_ok();
+    if exists && changed(file)? {
+        return Err(Error::ChangedOnDisk);
+    }
+    let bytes = crate::write(db, key)?;
+    let backed_up = if exists {
+        let previous = read_file(&file.path)?;
+        back_up(&file.path, &previous, backup)?
+    } else {
+        None
+    };
+    write_atomic(&file.path, &bytes)?;
+    file.identity = identity_of(&file.path, &bytes)?;
+    db.version = if crate::xml::write::needs_41(db) {
+        (4, 1)
+    } else {
+        (4, 0)
+    };
+    Ok(SaveReport {
+        merged: None,
+        backup: backed_up,
+    })
+}
