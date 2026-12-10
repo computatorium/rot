@@ -242,9 +242,9 @@ pub fn parse_layer_with(
     };
     let mut t: Table = toml::from_str(text).map_err(|e| at(e.message().to_string(), ""))?;
     let v = match t.get("schema") {
-        None => 0,
-        Some(Value::Integer(n)) if *n >= 0 => *n,
-        Some(_) => return Err(at("must be a non-negative integer".into(), "schema")),
+        None => 1,
+        Some(Value::Integer(n)) if *n >= 1 => *n,
+        Some(_) => return Err(at("must be a positive integer".into(), "schema")),
     };
     if v > schema.version() {
         return Err(at(
@@ -255,11 +255,11 @@ pub fn parse_layer_with(
             "schema",
         ));
     }
-    let (from, to) = (usize::try_from(v).unwrap_or(0), schema.version());
+    let (from, to) = (usize::try_from(v).unwrap_or(1), schema.version());
     for m in migrations
         .iter()
-        .take(usize::try_from(to).unwrap_or(0))
-        .skip(from)
+        .take(usize::try_from(to).unwrap_or(1).saturating_sub(1))
+        .skip(from.saturating_sub(1))
     {
         m(&mut t);
     }

@@ -4,14 +4,11 @@ use serde::Deserialize;
 
 pub const SCHEMA: &str = include_str!("../data/launch.schema.toml");
 
-pub const MIGRATIONS: Migrations<'static> = &[
-    |_| {},
-    |t| {
-        if let Some(l) = t.get_mut("launcher").and_then(|l| l.as_table_mut()) {
-            l.remove("terminal");
-        }
-    },
-];
+pub const MIGRATIONS: Migrations<'static> = &[|t| {
+    if let Some(l) = t.get_mut("launcher").and_then(|l| l.as_table_mut()) {
+        l.remove("terminal");
+    }
+}];
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]

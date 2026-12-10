@@ -371,7 +371,6 @@ package_rot-secrets() {
               'keepassxc: alternative Secret Service provider, KeePass import (keepassxc-cli)'
               'openssh: SSH keys and agent'
               'gnupg: OpenPGP keys'
-              'words: passphrase generator'
               'orca: screen reader (rot-secrets exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
   _rot_ui_app rot-secrets Secrets

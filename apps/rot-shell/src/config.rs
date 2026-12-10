@@ -3,17 +3,14 @@ use serde::Deserialize;
 
 pub const SCHEMA: &str = include_str!("../data/shell.schema.toml");
 
-pub const MIGRATIONS: Migrations<'static> = &[
-    |_| {},
-    |t| {
-        if let Some(tray) = t.get_mut("tray").and_then(|v| v.as_table_mut()) {
-            tray.remove("icon_theme");
-            if tray.is_empty() {
-                t.remove("tray");
-            }
+pub const MIGRATIONS: Migrations<'static> = &[|t| {
+    if let Some(tray) = t.get_mut("tray").and_then(|v| v.as_table_mut()) {
+        tray.remove("icon_theme");
+        if tray.is_empty() {
+            t.remove("tray");
         }
-    },
-];
+    }
+}];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]

@@ -12,7 +12,7 @@ use crate::action::{Action, KeyCombo, LayoutName};
 
 pub const SCHEMA: &str = include_str!("../data/wm.schema.toml");
 
-pub const MIGRATIONS: Migrations<'static> = &[|_| {}, migrate_dpms_timeout, migrate_layouts];
+pub const MIGRATIONS: Migrations<'static> = &[migrate_dpms_timeout, migrate_layouts];
 
 fn migrate_layouts(t: &mut toml::Table) {
     use toml::Value;

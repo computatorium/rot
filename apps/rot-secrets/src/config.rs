@@ -6,7 +6,7 @@ use toml::{Table, Value};
 
 pub const SCHEMA: &str = include_str!("../data/secrets.schema.toml");
 
-pub const MIGRATIONS: Migrations<'static> = &[|_| {}, migrate_generator];
+pub const MIGRATIONS: Migrations<'static> = &[migrate_generator];
 
 const OLD_GENERATOR_KEYS: [&str; 10] = [
     "length",
@@ -60,7 +60,21 @@ fn migrate_generator(t: &mut Table) {
             row.insert(to.into(), v);
         }
     }
-    g.insert("presets".into(), Value::Array(vec![Value::Table(row)]));
+    let mut presets: Vec<Value> = rot_core::schema::Schema::parse(SCHEMA)
+        .ok()
+        .and_then(|s| s.key("generator.presets").and_then(|k| k.default.clone()))
+        .and_then(|v| match v {
+            Value::Array(a) => Some(a),
+            _ => None,
+        })
+        .unwrap_or_default();
+    for p in &mut presets {
+        if let Value::Table(p) = p {
+            p.insert("default".into(), Value::Boolean(false));
+        }
+    }
+    presets.push(Value::Table(row));
+    g.insert("presets".into(), Value::Array(presets));
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
