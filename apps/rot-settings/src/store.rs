@@ -196,21 +196,17 @@ impl Saved {
     }
 }
 
-fn apply(env: &Env, target: Target) -> Result<(), String> {
+fn apply(target: Target) -> Result<(), String> {
     match target {
         Target::ROT => sys::theme_apply(),
-        Target::WM => match &env.wm_sock {
-            Some(s) => sys::wm_reload(s),
-            None => Ok(()),
-        },
         _ => Ok(()),
     }
 }
 
-fn settle(env: &Env, target: Target, changed: bool) -> Saved {
+fn settle(target: Target, changed: bool) -> Saved {
     Saved {
         changed,
-        applied: if changed { apply(env, target) } else { Ok(()) },
+        applied: if changed { apply(target) } else { Ok(()) },
     }
 }
 
@@ -226,7 +222,7 @@ pub fn load_all(env: &Env) -> Loaded {
 pub fn write(env: &Env, target: Target, key: &str, value: &Value) -> Result<Saved, String> {
     let _files = FILES.lock();
     let changed = write_file(env, target, key, value)?;
-    Ok(settle(env, target, changed))
+    Ok(settle(target, changed))
 }
 
 fn write_file(env: &Env, target: Target, key: &str, value: &Value) -> Result<bool, String> {
@@ -258,7 +254,7 @@ pub fn reset(env: &Env, keys: &[(Target, String)]) -> Result<Saved, String> {
     }
     let applied = changed
         .iter()
-        .map(|t| apply(env, *t))
+        .map(|t| apply(*t))
         .find(Result::is_err)
         .unwrap_or(Ok(()));
     Ok(Saved {

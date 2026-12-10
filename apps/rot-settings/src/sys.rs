@@ -1,4 +1,3 @@
-use std::path::Path;
 
 use rot_sys::cancel::CancelToken;
 use rot_sys::process::Cmd;
@@ -154,18 +153,6 @@ pub fn set_timezone(zone: &str) -> Result<(), String> {
         .map_err(|e| format!("timedatectl: {e:#}"))?
         .args(["set-timezone", "--", zone]);
     capture(cmd, "timedatectl set-timezone").map(|_| ())
-}
-
-pub fn wm_reload(sock: &Path) -> Result<(), String> {
-    use rot_desktop::wm;
-    match wm::request_at(
-        sock,
-        serde_json::json!({"request": "action", "action": "reload"}),
-    ) {
-        Ok(_) => Ok(()),
-        Err(wm::Error::Refused(why)) => Err(format!("rot-wm kept its old configuration: {why}")),
-        Err(e) => Err(e.to_string()),
-    }
 }
 
 const USER_UNIT_DIRS: [&str; 2] = ["/etc/systemd/user", "/usr/lib/systemd/user"];

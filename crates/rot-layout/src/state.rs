@@ -295,6 +295,38 @@ impl State {
         self.tag_count
     }
 
+    pub fn set_tag_count(&mut self, count: u8) -> bool {
+        let count = count.clamp(1, 32);
+        if count == self.tag_count {
+            return false;
+        }
+        self.tag_count = count;
+        let valid = self.valid();
+        let last = Tags::single(count - 1);
+        for w in &mut self.windows {
+            let kept = w.tags & valid;
+            w.tags = if kept.is_empty() { last } else { kept };
+        }
+        for o in &mut self.outputs {
+            o.tags.resize(usize::from(count), TagState::default());
+            o.visible = if (o.visible & valid).is_empty() {
+                Tags::single(0)
+            } else {
+                o.visible & valid
+            };
+            o.previous = if (o.previous & valid).is_empty() {
+                o.visible
+            } else {
+                o.previous & valid
+            };
+            if !o.visible.contains(o.primary) {
+                o.primary = o.visible.first().unwrap_or(0);
+            }
+        }
+        self.sync_trees();
+        true
+    }
+
     pub fn focused(&self) -> Option<WindowId> {
         let o = self.focused_output?;
         self.windows

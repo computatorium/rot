@@ -83,7 +83,7 @@ impl Wm {
         wm
     }
 
-    pub fn set_config(&mut self, cfg: &Validated, initial: bool) -> Option<String> {
+    pub fn set_config(&mut self, cfg: &Validated, initial: bool) {
         let mut rules = default_rules();
         rules.extend(cfg.rules.iter().cloned());
         self.rules = rules;
@@ -98,6 +98,7 @@ impl Wm {
         );
         let old_params = std::mem::replace(&mut self.params, cfg.params());
         self.tag_names = cfg.raw.general.tags.clone();
+        self.state.set_tag_count(cfg.tag_count());
         let outputs: Vec<OutputId> = self.state.outputs().iter().map(|o| o.id).collect();
         for o in outputs {
             for t in 0..self.state.tag_count() {
@@ -120,13 +121,6 @@ impl Wm {
                 );
             }
         }
-        (usize::from(self.state.tag_count()) != cfg.raw.general.tags.len()).then(|| {
-            format!(
-                "general.tags: {} tags configured, {} in use; the tag count changes on the next start",
-                cfg.raw.general.tags.len(),
-                self.state.tag_count()
-            )
-        })
     }
 
     fn configure_tag(&mut self, o: OutputId, t: u8, layout: bool, params: bool) {
