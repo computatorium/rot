@@ -23,7 +23,7 @@ use crate::config::{COLUMN_TITLES, Config, Server, View};
 use crate::connect::{self, Target};
 use crate::dialogs;
 use crate::mime::MimeDb;
-use crate::model::{Group, Item, Rows, SortSpec, key_of, valid_name};
+use crate::model::{Group, Item, Rows, SortSpec, key_of};
 use crate::ops::{Answer, Conflict, Engine, Outcome, Progress, Resolution, Restore, Step, Totals};
 use crate::pane::{
     DirGrid, DirModel, DirTable, Pane, Shared, Spec, TableMode, full_order, new_table, sort_dir,
@@ -495,7 +495,7 @@ pub struct Explorer {
 
     paste_into: Option<PathBuf>,
     apps: Option<Arc<Vec<AppEntry>>>,
-    ctx_apps: Vec<AppEntry>,
+    open_with: rot_ui::OpenWith,
     ctx_target: Option<PathBuf>,
     ctx_mime: Option<String>,
     views: Views,
@@ -603,6 +603,7 @@ impl Explorer {
                     MenuItem::new("Reopen closed tab", "tab.restore"),
                     MenuItem::separator(),
                     MenuItem::new("Open", "open"),
+                    MenuItem::submenu_id("Open with", rot_ui::OPEN_WITH, Menu::new(Vec::new())),
                     MenuItem::new("Open terminal here", "terminal"),
                     MenuItem::separator(),
                     MenuItem::new("Rename…", "rename"),
@@ -635,7 +636,9 @@ impl Explorer {
                     MenuItem::new("Select all", "select_all"),
                     MenuItem::new("Select by pattern…", "select_pattern"),
                     MenuItem::new("Invert selection", "select_invert"),
-                    MenuItem::new("Filter by name", "find"),
+                    MenuItem::separator(),
+                    MenuItem::new("Filter this folder", "find"),
+                    MenuItem::new("Search subfolders…", "search"),
                 ],
                 view: vec![
                     MenuItem::new("Details", "view.list").radio(3, view == View::List),
@@ -665,7 +668,6 @@ impl Explorer {
                         MenuItem::new("Home", "home"),
                         MenuItem::new("Trash", "go.trash"),
                         MenuItem::new("Location…", "location"),
-                        MenuItem::new("Search…", "search"),
                         MenuItem::new("Connect to server…", "connect"),
                         MenuItem::new("Unmount or eject", "eject"),
                         MenuItem::separator(),
@@ -803,7 +805,9 @@ impl Explorer {
             tab: 0,
             closed: Vec::new(),
             foreign: false,
-            zoom: ZOOM_DEFAULT,
+            zoom: toolbar_view
+                .zoom()
+                .map_or(ZOOM_DEFAULT, |z| z.min(ZOOM_LEVELS - 1)),
             toolbar_view,
             next_rev: 0,
             drop_ask: None,
@@ -812,7 +816,7 @@ impl Explorer {
             spring_token: 0,
             paste_into: None,
             apps: None,
-            ctx_apps: Vec::new(),
+            open_with: rot_ui::OpenWith::default(),
             ctx_target: None,
             ctx_mime: None,
             views: Views::load(),
@@ -1028,6 +1032,7 @@ impl Explorer {
             return;
         }
         self.zoom = level;
+        self.toolbar_view.set_zoom(level);
         self.sync_views(ui);
     }
 
@@ -1764,7 +1769,7 @@ impl Explorer {
             "permissions" => self.permissions(ui),
             "search" => self.search(ui),
             "eject" => self.eject(ui),
-            "connect" => self.connect_dialog(ui, None),
+            "connect" => self.connect_dialog(ui),
             "open_parent" => self.open_parent(ui),
             "select_all" => {
                 let keys = self.cur.rows.borrow().keys();
@@ -1835,11 +1840,7 @@ impl Explorer {
                     self.set_default_app(ui, i);
                 }
             }
-            c if c.starts_with("openwith.") => {
-                if let Ok(i) = c[9..].parse::<usize>() {
-                    self.open_with(ui, i);
-                }
-            }
+            c if rot_ui::open_with_choice(c).is_some() => self.open_with(ui, c),
             _ => {}
         }
     }
@@ -2042,7 +2043,7 @@ impl Explorer {
     }
 
     fn renamed(&mut self, ui: &mut Ui, from: PathBuf, name: &str) {
-        if let Err(why) = valid_name(name) {
+        if let Err(why) = rot_ui::valid_file_name(name) {
             self.problem(ui, format!("Not renamed: {why} Choose another name."));
             return;
         }
@@ -2214,17 +2215,37 @@ impl Explorer {
         });
     }
 
-    fn open_with(&mut self, ui: &mut Ui, i: usize) {
-        let Some(entry) = self.ctx_apps.get(i).cloned() else {
-            return;
-        };
+    fn open_with(&mut self, ui: &mut Ui, command: &str) {
         let paths = self.selected_paths(ui);
         if paths.is_empty() {
             return;
         }
-        if let Err(e) = rot_desktop::launch::launch_entry(&entry, &paths) {
+        if let Some(Err(e)) = self.open_with.launch(command, &paths) {
             self.problem(ui, format!("{e:#}"));
         }
+    }
+
+    fn fill_open_with(&mut self, item: Option<&Item>) {
+        match (&self.apps, item) {
+            (Some(apps), Some(it)) if !it.is_dir && !self.in_trash() => {
+                self.open_with.set(&self.db, apps, &it.mime, &[]);
+                self.ctx_mime = Some(it.mime.to_string());
+            }
+            _ => {
+                self.open_with.clear();
+                self.ctx_mime = None;
+            }
+        }
+    }
+
+    fn sync_open_with(&mut self, ui: &mut Ui) {
+        let sel = self.selected(ui);
+        let single = match sel.as_slice() {
+            [one] => Some(one),
+            _ => None,
+        };
+        self.fill_open_with(single);
+        ui.update(self.menu, |m| self.open_with.sync(m));
     }
 
     fn open_terminal(&mut self, ui: &mut Ui, dir: Option<PathBuf>) {
@@ -2359,14 +2380,14 @@ impl Explorer {
         let searching = matches!(self.cur.loc, Loc::Search(_));
         self.ctx_target = None;
         self.ctx_mime = None;
-        self.ctx_apps.clear();
+        self.open_with.clear();
         let mut v: Vec<MenuItem> = Vec::new();
         if key.is_none() || sel.is_empty() {
             if trash {
                 v.push(MenuItem::new("&Empty Trash…", "empty_trash"));
                 v.push(MenuItem::separator());
             } else if searching {
-                v.push(MenuItem::new("&Search again…", "search"));
+                v.push(MenuItem::new("&Search subfolders again…", "search"));
                 v.push(MenuItem::separator());
                 v.push(MenuItem::new("Select &all", "select_all"));
             } else {
@@ -2376,7 +2397,7 @@ impl Explorer {
                 v.push(MenuItem::new("&Undo", "undo"));
                 v.push(MenuItem::separator());
                 v.push(MenuItem::new("Open &terminal here", "terminal"));
-                v.push(MenuItem::new("&Search…", "search"));
+                v.push(MenuItem::new("&Search subfolders…", "search"));
                 let extra = self.action_items(ActionTarget::Empty, &[]);
                 if !extra.is_empty() {
                     v.push(MenuItem::separator());
@@ -2409,37 +2430,21 @@ impl Explorer {
         if let Some(it) = &single
             && !it.is_dir
         {
-            let apps: Vec<AppEntry> = self
-                .apps
-                .as_ref()
-                .map(|a| {
-                    let assoc = rot_desktop::mime::Associations::load();
-                    rot_desktop::mime::candidates(&self.db, &assoc, a, &it.mime)
-                        .into_iter()
-                        .cloned()
-                        .collect()
-                })
-                .unwrap_or_default();
-            if !apps.is_empty() {
-                let label = |e: &AppEntry| e.name.replace('&', "&&");
-                let items: Vec<MenuItem> = apps
+            self.fill_open_with(Some(it));
+            if !self.open_with.entries().is_empty() {
+                v.push(MenuItem::submenu("Open &with", self.open_with.menu()));
+                let defaults: Vec<MenuItem> = self
+                    .open_with
+                    .entries()
                     .iter()
                     .enumerate()
-                    .map(|(i, e)| MenuItem::new(label(e), format!("openwith.{i}")))
-                    .collect();
-                v.push(MenuItem::submenu("Open &with", Menu::new(items)));
-                let defaults: Vec<MenuItem> = apps
-                    .iter()
-                    .enumerate()
-                    .map(|(i, e)| MenuItem::new(label(e), format!("default.{i}")))
+                    .map(|(i, e)| MenuItem::new(e.name.replace('&', "&&"), format!("default.{i}")))
                     .collect();
                 v.push(MenuItem::submenu(
                     "Set default &application",
                     Menu::new(defaults),
                 ));
             }
-            self.ctx_apps = apps;
-            self.ctx_mime = Some(it.mime.to_string());
         }
         if let Some(it) = &single
             && it.is_dir
@@ -2773,25 +2778,17 @@ impl Explorer {
         self.go(ui, Loc::Search(q), true);
     }
 
-    fn connect_dialog(&mut self, ui: &mut Ui, url: Option<&str>) {
-        ui.open_dialog_tagged(dialogs::connect(url.unwrap_or("sftp://")), Tag::Connect);
+    fn connect_dialog(&mut self, ui: &mut Ui) {
+        ui.open_dialog_tagged(dialogs::connect(), Tag::Connect);
     }
 
     fn connect_to(
         &mut self,
         ui: &mut Ui,
-        url: &str,
-        user: &str,
+        target: Target,
         password: Option<rot_sys::secret::Secret>,
         remember: bool,
     ) {
-        let target = match Target::parse(url, user) {
-            Ok(t) => t,
-            Err(why) => {
-                self.problem(ui, why);
-                return;
-            }
-        };
         let mounts = self.mount_list.clone();
         let existing = self
             .cfg
@@ -2908,8 +2905,10 @@ impl Explorer {
     }
 
     fn set_default_app(&mut self, ui: &mut Ui, i: usize) {
-        let (Some(entry), Some(mime)) = (self.ctx_apps.get(i).cloned(), self.ctx_mime.clone())
-        else {
+        let (Some(entry), Some(mime)) = (
+            self.open_with.entries().get(i).cloned(),
+            self.ctx_mime.clone(),
+        ) else {
             return;
         };
         match rot_desktop::mime::set_default(&entry.id, &[mime.as_str()]) {
@@ -3241,7 +3240,7 @@ impl Explorer {
                     return;
                 }
                 let name = result.text(dialogs::NAME).unwrap_or_default().to_string();
-                if let Err(why) = valid_name(&name) {
+                if let Err(why) = rot_ui::valid_file_name(&name) {
                     self.problem(
                         ui,
                         format!("Folder not created: {why} Choose another name."),
@@ -3255,7 +3254,7 @@ impl Explorer {
                     return;
                 }
                 let name = result.text(dialogs::NAME).unwrap_or_default().to_string();
-                if let Err(why) = valid_name(&name) {
+                if let Err(why) = rot_ui::valid_file_name(&name) {
                     self.problem(ui, format!("File not created: {why} Choose another name."));
                     return;
                 }
@@ -3264,16 +3263,29 @@ impl Explorer {
             Tag::Connect => {
                 if result.is(dialogs::OK) {
                     let mut result = result;
-                    let url = result
-                        .text(dialogs::ADDRESS)
-                        .unwrap_or_default()
-                        .to_string();
-                    let user = result.text(dialogs::USER).unwrap_or_default().to_string();
+                    let scheme = result
+                        .text(dialogs::SCHEME)
+                        .and_then(connect::Scheme::parse)
+                        .unwrap_or(connect::Scheme::Sftp);
+                    let port = result
+                        .number(dialogs::PORT)
+                        .and_then(|n| u16::try_from(n as i64).ok())
+                        .filter(|p| *p > 0);
+                    let target = Target::from_parts(
+                        scheme,
+                        result.text(dialogs::USER).unwrap_or_default(),
+                        result.text(dialogs::HOST).unwrap_or_default(),
+                        port,
+                        result.text(dialogs::PATH).unwrap_or_default(),
+                    );
                     let password = result
                         .take_text(dialogs::PASSWORD)
                         .map(rot_sys::secret::Secret::new);
                     let remember = result.bool(dialogs::REMEMBER).unwrap_or(false);
-                    self.connect_to(ui, &url, &user, password, remember);
+                    match target {
+                        Ok(t) => self.connect_to(ui, t, password, remember),
+                        Err(why) => self.problem(ui, why),
+                    }
                 }
             }
             Tag::Search { root } => {
@@ -3545,7 +3557,10 @@ impl App for Explorer {
             Msg::Relist { rev } => {
                 self.on_pane(ui, rev, |e, ui| e.reload(ui));
             }
-            Msg::Apps(a) => self.apps = Some(a),
+            Msg::Apps(a) => {
+                self.apps = Some(a);
+                self.sync_open_with(ui);
+            }
             Msg::Spring { token } => self.spring_fired(ui, token),
             Msg::Mounts => {
                 self.rebuild_places(ui);
@@ -3688,6 +3703,7 @@ impl App for Explorer {
             Event::RowSelected(w, _) if self.is_view(w) => {
                 ui.update(self.status, |s| s.clear_message());
                 self.update_status(ui);
+                self.sync_open_with(ui);
             }
             Event::SelectionChanged(w, i) if w == self.tabs_bar.id() => {
                 let slot = self.tabs.get(i).map_or(0, |t| t.active);
@@ -3702,7 +3718,10 @@ impl App for Explorer {
                         }
                         Some(Goto::Server(server)) => {
                             let server = server.clone();
-                            self.connect_to(ui, &server.url, "", None, false);
+                            match Target::parse(&server.url, "") {
+                                Ok(t) => self.connect_to(ui, t, None, false),
+                                Err(why) => self.problem(ui, why),
+                            }
                         }
                         Some(Goto::Device(dev)) => {
                             let dev = dev.clone();

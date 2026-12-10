@@ -12,16 +12,15 @@ use rot_codec::Frame;
 use rot_core::fmt;
 use rot_core::watch::{self, Batch, Guard};
 use rot_desktop::Entry as AppEntry;
-use rot_desktop::mime::{Associations, MimeDb};
+use rot_desktop::mime::MimeDb;
 use rot_desktop::thumbs::{self, Size};
-use rot_desktop::trash;
 use rot_ui::{
-    ACTIVATE_DOUBLE, ACTIVATE_NEXT, ACTIVATE_PREVIOUS, Align, App, Backdrop, Bounds, ButtonRole,
-    Cell, Change, ClipData, Column, ColumnWidth, Container, DialogBody, DialogButton, DialogId,
-    DialogResult, DialogSpec, Empty, Event, FILE_OK, FileDialog, Fit, IconGrid, Id, Image,
-    ImageView, JobFailed, KeyPress, Label, Layout, MESSAGE_CONFIRM, Menu, MenuBar, MenuItem,
-    MenuSpec, Message, MessageDialog, Point, Separator, Space, StatusBar, Table, TableModel,
-    ThumbReady, Thumbs, Tone, ToolItem, Toolbar, Ui, Waker, WidgetId,
+    ACTIVATE_DOUBLE, ACTIVATE_NEXT, ACTIVATE_PREVIOUS, Align, App, Backdrop, ButtonRole, Cell,
+    Change, ClipData, Column, ColumnWidth, Container, DialogBody, DialogButton, DialogId,
+    DialogResult, DialogSpec, Empty, Event, FILE_OK, FileActions, FileDialog, FileOutcome, Fit,
+    IconGrid, Id, Image, ImageView, JobFailed, KeyPress, Label, Layout, MESSAGE_CONFIRM, Menu,
+    MenuBar, MenuItem, MenuSpec, Message, MessageDialog, Separator, Space, StatusBar, Table,
+    TableModel, ThumbReady, Thumbs, Tone, ToolItem, Toolbar, Ui, Waker, WidgetId,
 };
 
 use crate::Start;
@@ -36,9 +35,9 @@ use rot_core::schema::Ty;
 use rot_ui::standard::{Component, problem_line};
 
 const MAX_INFLIGHT: usize = 3;
+const SELF_IDS: &[&str] = &["org.rot.Image.desktop", "org.rot.Image"];
 const CANCEL: u32 = 0;
 const OK: u32 = 1;
-const NAME: &str = "name";
 const WIDTH: &str = "width";
 const HEIGHT: &str = "height";
 const UNIT: &str = "unit";
@@ -106,9 +105,7 @@ enum Msg {
 
 enum Tag {
     Unsaved(Then),
-    Trash(PathBuf),
     Delete(PathBuf),
-    Rename(PathBuf),
     Resize,
     Save(PathBuf),
 }
@@ -182,16 +179,11 @@ impl TableModel for InfoModel {
     }
 }
 
-struct Env {
-    data_home: PathBuf,
-    uid: u32,
-}
-
 pub struct Viewer {
     cfg: Config,
     component: Component,
     recent: Recent,
-    env: Env,
+    files: FileActions,
     db: Arc<MimeDb>,
     waker: Option<Waker>,
     start: Option<Start>,
@@ -241,7 +233,6 @@ pub struct Viewer {
     cropping: bool,
 
     file_dialog: Option<(DialogId, FileKind)>,
-    ctx_apps: Vec<AppEntry>,
 }
 
 fn random_below(n: usize) -> usize {
@@ -287,16 +278,6 @@ fn dims(w: u32, h: u32) -> String {
     format!("{w}\u{d7}{h}")
 }
 
-fn valid_name(name: &str) -> Result<(), &'static str> {
-    if name.is_empty() || name == "." || name == ".." {
-        Err("The name is empty.")
-    } else if name.contains('/') {
-        Err("A name cannot contain a slash.")
-    } else {
-        Ok(())
-    }
-}
-
 fn size_in(value: Option<f64>, percent: bool, of: u32) -> Option<u32> {
     let v = value.filter(|v| *v >= 1.0)?;
     let px = if percent {
@@ -316,14 +297,6 @@ impl Viewer {
     ) -> Viewer {
         let problem = problem_line(&loaded.problems);
         let cfg = loaded.value;
-        let env = Env {
-            data_home: rot_sys::fsutil::xdg_data_home().unwrap_or_else(|_| {
-                rot_sys::fsutil::home()
-                    .unwrap_or_else(|_| PathBuf::from("/"))
-                    .join(".local/share")
-            }),
-            uid: rot_sys::user::uid(),
-        };
         let folder = Rc::new(RefCell::new(Folder::new(
             Source::Files,
             Sort::parse(&cfg.image.sort),
@@ -432,7 +405,7 @@ impl Viewer {
         let strip_on = cfg.image.filmstrip;
         let info_on = cfg.image.info;
         let mut v = Viewer {
-            env,
+            files: FileActions::new(SELF_IDS),
             db: Arc::new(MimeDb::load_system()),
             waker: None,
             start: Some(start),
@@ -477,7 +450,6 @@ impl Viewer {
             ratio: 0,
             cropping: false,
             file_dialog: None,
-            ctx_apps: Vec::new(),
             cfg,
             component,
             recent,
@@ -1124,17 +1096,18 @@ impl Viewer {
             .as_ref()
             .is_some_and(|s| gps(&s.loaded.exif).is_some());
         self.enable(ui, "open_map", located);
-        for cmd in [
-            "copy",
-            "copy_path",
-            "reveal",
-            "open_with",
-            "rename",
-            "trash",
-            "delete",
-        ] {
+        for cmd in ["copy", "delete"] {
             self.enable(ui, cmd, have || self.browser);
         }
+        let target = self.target(ui).map(|e| e.path);
+        let apps = self.apps.clone();
+        self.files.set_target(
+            ui,
+            self.menu,
+            &self.db,
+            apps.as_deref().map(Vec::as_slice),
+            target.as_deref(),
+        );
     }
 
     fn sync_info(&mut self, ui: &mut Ui) {
@@ -1787,24 +1760,6 @@ impl Viewer {
         self.say(ui, "Picture copied.");
     }
 
-    fn copy_path(&mut self, ui: &mut Ui) {
-        if let Some(e) = self.target(ui) {
-            ui.set_clipboard(ClipData::text(e.path.display().to_string()));
-            self.say(ui, "Path copied.");
-        }
-    }
-
-    fn reveal(&mut self, ui: &mut Ui) {
-        let Some(e) = self.target(ui) else { return };
-        self.spawn(ui, "reveal", move || {
-            let argv = vec!["rot-explorer".to_string(), e.path.display().to_string()];
-            match rot_desktop::launch::launch(&argv, None) {
-                Ok(()) => Msg::Opened(Vec::new()),
-                Err(err) => Msg::Opened(vec![format!("{err:#}")]),
-            }
-        });
-    }
-
     fn open_map(&mut self, ui: &mut Ui) {
         let Some((lat, lon)) = self.shown.as_ref().and_then(|s| gps(&s.loaded.exif)) else {
             self.say(ui, "This picture has no location.");
@@ -1824,49 +1779,31 @@ impl Viewer {
         });
     }
 
-    fn open_with(&mut self, ui: &mut Ui, at: Option<Point>) {
-        let Some(e) = self.target(ui) else { return };
-        let Some(apps) = self.apps.clone() else {
-            self.say(ui, "Applications are still loading.");
-            return;
+    fn file_command(&mut self, ui: &mut Ui, cmd: &str) -> bool {
+        let path = self.target(ui).map(|e| e.path);
+        let confirm = self.cfg.image.confirm_trash;
+        let Some(out) = self.files.command(ui, cmd, path.as_deref(), confirm) else {
+            return false;
         };
-        let mime = self.db.type_of_path(&e.path, false);
-        let assoc = Associations::load();
-        let list: Vec<AppEntry> = rot_desktop::mime::candidates(&self.db, &assoc, &apps, &mime)
-            .into_iter()
-            .filter(|a| a.id != "org.rot.Image.desktop" && a.id != "org.rot.Image")
-            .cloned()
-            .collect();
-        if list.is_empty() {
-            self.say(ui, "No other application opens this kind of file.");
-            return;
-        }
-        let items: Vec<MenuItem> = list
-            .iter()
-            .enumerate()
-            .map(|(i, a)| MenuItem::new(a.name.replace('&', "&&"), format!("openwith.{i}")))
-            .collect();
-        self.ctx_apps = list;
-        let at = at.unwrap_or_else(|| {
-            let b = ui
-                .bounds(self.view)
-                .unwrap_or(Bounds::new(0.0, 0.0, 0.0, 0.0));
-            Point::new(b.x0 + 24.0, b.y0 + 24.0)
-        });
-        ui.open_menu_at(at, Menu::new(items), true);
+        self.file_outcome(ui, out);
+        true
     }
 
-    fn launch_with(&mut self, ui: &mut Ui, i: usize) {
-        let (Some(app), Some(e)) = (self.ctx_apps.get(i).cloned(), self.target(ui)) else {
-            return;
-        };
-        if let Err(err) = rot_desktop::launch::launch_entry(&app, &[e.path]) {
-            self.problem(ui, format!("{err:#}"));
+    fn file_outcome(&mut self, ui: &mut Ui, out: FileOutcome) {
+        match out {
+            FileOutcome::Idle => {}
+            FileOutcome::Said(t) => self.say(ui, t),
+            FileOutcome::Problem(t) => self.problem(ui, t),
+            FileOutcome::Renamed { from, to } => self.renamed(ui, from, to),
+            FileOutcome::Trashed(path) => {
+                self.removed(ui, &path);
+                self.say(ui, "Moved to the trash.");
+            }
         }
     }
 
     fn context_menu(&self) -> Menu {
-        let mut menu = Menu::new(vec![
+        let mut items = vec![
             MenuItem::new("Next", "next"),
             MenuItem::new("Previous", "previous"),
             MenuItem::separator(),
@@ -1880,40 +1817,11 @@ impl Viewer {
             MenuItem::new("Crop", "crop"),
             MenuItem::separator(),
             MenuItem::new("Copy picture", "copy"),
-            MenuItem::new("Copy path", "copy_path"),
-            MenuItem::new("Open with\u{2026}", "open_with"),
-            MenuItem::new("Show in Explorer", "reveal"),
-            MenuItem::separator(),
-            MenuItem::new("Move to trash", "trash"),
-        ]);
+        ];
+        items.extend(self.files.context_items());
+        let mut menu = Menu::new(items);
         menu.auto_mnemonics();
         menu
-    }
-
-    fn trash_target(&mut self, ui: &mut Ui) {
-        let Some(e) = self.target(ui) else { return };
-        if self.cfg.image.confirm_trash {
-            let m = MessageDialog::confirm(
-                "Move to Trash",
-                format!("Move {} to the Trash?", e.name),
-                "Move to Trash",
-            );
-            ui.open_dialog_tagged(m.spec(), Tag::Trash(e.path));
-        } else {
-            self.do_trash(ui, &e.path);
-        }
-    }
-
-    fn do_trash(&mut self, ui: &mut Ui, path: &Path) {
-        let home = trash::home_trash(&self.env.data_home);
-        let now = fmt::iso_local(fmt::now());
-        match trash::trash_path(path, &home, self.env.uid, &now) {
-            Ok(_) => {
-                self.removed(ui, path);
-                self.say(ui, "Moved to the Trash.");
-            }
-            Err(e) => self.problem(ui, format!("Cannot move to the Trash: {e}.")),
-        }
     }
 
     fn delete_target(&mut self, ui: &mut Ui) {
@@ -1965,41 +1873,7 @@ impl Viewer {
         self.refresh_views(ui);
     }
 
-    fn rename_target(&mut self, ui: &mut Ui) {
-        let Some(e) = self.target(ui) else { return };
-        let stem = e
-            .path
-            .file_stem()
-            .map_or(e.name.len(), |s| s.to_string_lossy().chars().count());
-        let spec = DialogSpec::new(
-            "Rename",
-            DialogBody::Text(format!("New name for {}.", e.name)),
-        )
-        .text_field_selected(NAME, "Name", e.name.clone(), 0..stem)
-        .button(DialogButton::new(CANCEL, "Cancel", ButtonRole::Cancel))
-        .button(DialogButton::new(OK, "Rename", ButtonRole::Primary));
-        ui.open_dialog_tagged(spec, Tag::Rename(e.path));
-    }
-
-    fn renamed(&mut self, ui: &mut Ui, from: PathBuf, name: &str) {
-        let name = name.trim();
-        if let Err(why) = valid_name(name) {
-            self.problem(ui, format!("Not renamed: {why}"));
-            return;
-        }
-        let Some(dir) = from.parent() else { return };
-        let to = dir.join(name);
-        if to == from {
-            return;
-        }
-        if let Err(e) = rot_sys::fsutil::rename_noreplace(&from, &to) {
-            if e.kind() == std::io::ErrorKind::AlreadyExists {
-                self.problem(ui, format!("Not renamed: {name} already exists."));
-            } else {
-                self.problem(ui, format!("Not renamed: {e}."));
-            }
-            return;
-        }
+    fn renamed(&mut self, ui: &mut Ui, from: PathBuf, to: PathBuf) {
         let was_current = self.shown.as_ref().is_some_and(|s| s.entry.path == from);
         self.folder.borrow_mut().remove(&from);
         if let Some(e) = Entry::probe(&to) {
@@ -2013,6 +1887,9 @@ impl Viewer {
             }
         }
         self.refresh_views(ui);
+        let name = to
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         self.say(ui, format!("Renamed to {name}."));
     }
 
@@ -2176,12 +2053,7 @@ impl Viewer {
                 self.rescan(ui);
             }
             "copy" => self.copy_image(ui),
-            "copy_path" => self.copy_path(ui),
-            "reveal" => self.reveal(ui),
             "open_map" => self.open_map(ui),
-            "open_with" => self.open_with(ui, None),
-            "rename" => self.rename_target(ui),
-            "trash" => self.trash_target(ui),
             "delete" => self.delete_target(ui),
             "preferences" => self.preferences(ui, None),
             c if self.component.handle_help(
@@ -2212,11 +2084,7 @@ impl Viewer {
                     }
                 }
             }
-            c if c.starts_with("openwith.") => {
-                if let Ok(i) = c[9..].parse::<usize>() {
-                    self.launch_with(ui, i);
-                }
-            }
+            c if self.file_command(ui, c) => {}
             _ => {}
         }
     }
@@ -2227,6 +2095,10 @@ impl Viewer {
         {
             self.file_dialog = None;
             self.file_chosen(ui, kind, &result);
+            return;
+        }
+        if let Some(out) = self.files.dialog_closed(ui, id, &result) {
+            self.file_outcome(ui, out);
             return;
         }
         let Some(tag) = ui.take_dialog_tag::<Tag>(id) else {
@@ -2252,20 +2124,9 @@ impl Viewer {
                     self.write(ui, path, then);
                 }
             }
-            Tag::Trash(path) => {
-                if result.is(MESSAGE_CONFIRM) {
-                    self.do_trash(ui, &path);
-                }
-            }
             Tag::Delete(path) => {
                 if result.is(MESSAGE_CONFIRM) {
                     self.do_delete(ui, &path);
-                }
-            }
-            Tag::Rename(from) => {
-                if result.is(OK) {
-                    let name = result.text(NAME).unwrap_or_default().to_string();
-                    self.renamed(ui, from, &name);
                 }
             }
             Tag::Resize => {
@@ -2361,20 +2222,15 @@ fn menu_bar(cfg: &Config, recent: &Recent, toolbar: bool) -> MenuBar {
             MenuItem::new("Save", "save"),
             MenuItem::new("Save as\u{2026}", "save_as"),
             MenuItem::separator(),
-            MenuItem::submenu(
-                "File actions",
-                Menu::new(vec![
-                    MenuItem::new("Open with\u{2026}", "open_with"),
-                    MenuItem::new("Show in Explorer", "reveal"),
-                    MenuItem::new("Show on map", "open_map"),
-                    MenuItem::new("Copy path", "copy_path"),
-                    MenuItem::separator(),
-                    MenuItem::new("Rename\u{2026}", "rename"),
-                    MenuItem::new("Move to trash", "trash"),
-                    MenuItem::new("Delete permanently\u{2026}", "delete"),
-                ]),
-            ),
-        ],
+        ]
+        .into_iter()
+        .chain(FileActions::items())
+        .chain([
+            MenuItem::separator(),
+            MenuItem::new("Show on &map", "open_map"),
+            MenuItem::new("&Delete permanently\u{2026}", "delete"),
+        ])
+        .collect(),
         edit: vec![
             MenuItem::new("Undo", "undo"),
             MenuItem::new("Redo", "redo"),
@@ -2559,7 +2415,10 @@ impl App for Viewer {
                 result,
             } => self.edited(ui, epoch, step, result),
             Msg::Saved { path, then, result } => self.saved(ui, path, then, result),
-            Msg::Apps(a) => self.apps = Some(a),
+            Msg::Apps(a) => {
+                self.apps = Some(a);
+                self.sync_menu(ui);
+            }
             Msg::Opened(errors) => {
                 if !errors.is_empty() {
                     self.problem(ui, errors.join("; "));

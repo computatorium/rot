@@ -4,18 +4,20 @@ use std::rc::Rc;
 
 use rot_ui::{
     Align, ButtonRole, Container, DialogBody, DialogButton, DialogId, DialogResult, DialogSpec,
-    DialogWidth, Event, FILE_OK, FileDialog, JobFailed, Label, Layout, Message, Slider, Space, Ui,
+    DialogWidth, Event, FILE_OK, FileDialog, FileOutcome, JobFailed, Label, Layout, Message,
+    Slider, Space, Ui,
 };
 
 use super::{
-    Cached, EQUALIZER, EqChanged, HideControls, Media, PAGES, Page, Pending, SEEK_MAX, Saved,
-    Sliders, URL_OK, VideoFailed,
+    AppsLoaded, Cached, EQUALIZER, EqChanged, HideControls, Media, PAGES, Page, Pending, SEEK_MAX,
+    Saved, Sliders, URL_OK, VideoFailed,
 };
 use crate::menus;
 use crate::models::file_title;
 use crate::mpris::Control;
 use crate::open::{self, Item};
 use crate::player::{Add, ListsChanged, Loaded, PlayFailed, Player, PropsChanged};
+use crate::properties::{self, Live};
 
 const FIRST_SECONDS: f64 = 3.0;
 const FINE: f64 = 0.1;
@@ -203,6 +205,9 @@ impl Media {
     }
 
     pub(super) fn dialog_closed(&mut self, ui: &mut Ui, id: DialogId, r: DialogResult) {
+        if let Some(out) = self.files.dialog_closed(ui, id, &r) {
+            return self.file_outcome(ui, out);
+        }
         let Some(at) = self.tags.iter().position(|(d, _)| *d == id) else {
             return;
         };
@@ -242,6 +247,55 @@ impl Media {
             }
             _ => {}
         }
+    }
+
+    fn file_outcome(&mut self, ui: &mut Ui, out: FileOutcome) {
+        match out {
+            FileOutcome::Idle => {}
+            FileOutcome::Said(t) => self.say(ui, t),
+            FileOutcome::Problem(t) => self.problem(ui, t),
+            FileOutcome::Renamed { .. } | FileOutcome::Trashed(_) => {
+                self.command(ui, "refresh");
+                self.sync_files(ui);
+            }
+        }
+    }
+
+    pub(super) fn file_target(&self, ui: &Ui) -> Option<PathBuf> {
+        self.selection(ui)
+            .into_iter()
+            .chain(Some(self.props.path.clone()))
+            .map(PathBuf::from)
+            .find(|p| p.is_file())
+    }
+
+    pub(super) fn sync_files(&mut self, ui: &mut Ui) {
+        let target = self.file_target(ui);
+        let apps = self.apps.clone();
+        self.files.set_target(
+            ui,
+            self.ids.bar,
+            &self.db,
+            apps.as_deref().map(Vec::as_slice),
+            target.as_deref(),
+        );
+        ui.update(self.ids.bar, |b| {
+            b.set_enabled("properties", target.is_some())
+        });
+    }
+
+    fn properties(&mut self, ui: &mut Ui) {
+        let Some(path) = self.file_target(ui) else {
+            return self.say(ui, "Select a file or play one first.");
+        };
+        let live = (path.to_string_lossy() == self.props.path).then_some(Live {
+            duration: self.props.duration,
+            lists: &self.lists,
+        });
+        let lines = properties::lines(&path, live);
+        let spec = DialogSpec::new("Properties", DialogBody::Text(lines.join("\n")))
+            .button(DialogButton::new(0, "Close", ButtonRole::Primary));
+        ui.open_dialog(spec);
     }
 
     fn save_queue(&mut self, ui: &mut Ui, path: PathBuf) {
@@ -284,6 +338,13 @@ impl Media {
                     self.show_page(ui, Page::Now);
                 }
                 return;
+            }
+            Err(m) => m,
+        };
+        let msg = match msg.downcast::<AppsLoaded>() {
+            Ok(a) => {
+                self.apps = Some(a.0);
+                return self.sync_files(ui);
             }
             Err(m) => m,
         };
@@ -452,6 +513,12 @@ impl Media {
         if self.open_dialogs(ui, c) {
             return;
         }
+        if let Some(out) = self
+            .files
+            .command(ui, c, self.file_target(ui).as_deref(), true)
+        {
+            return self.file_outcome(ui, out);
+        }
         if let Some(n) = c.strip_prefix("page.") {
             if let Some(i) = ["now", "queue", "albums", "artists", "tracks", "genres"]
                 .iter()
@@ -518,6 +585,7 @@ impl Media {
                 &rot_ui::about!("Media", "multimedia-player"),
                 c,
             ) => {}
+            "properties" => self.properties(ui),
             "find" => ui.set_focus(Some(self.ids.search.id())),
             "select_all" => self.select_all(ui),
             "copy" => {
@@ -665,6 +733,7 @@ impl Media {
                     .unwrap_or_default();
                 self.rebuild_library(ui);
             }
+            Event::RowSelected(..) => self.sync_files(ui),
             Event::Changed(w) if w == self.ids.seek => self.seek(ui, false),
             Event::Submitted(w) if w == self.ids.seek => self.seek(ui, true),
             Event::Changed(w) if w == self.ids.volume => {

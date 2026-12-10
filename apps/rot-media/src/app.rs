@@ -4,9 +4,11 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
+use rot_desktop::Entry as AppEntry;
+use rot_desktop::mime::MimeDb;
 use rot_ui::{
-    Align, App, Column, Container, DialogId, Event, Icon, IconGrid, Id, Label, Layout, List,
-    ListRow, Menu, MenuBar, MenuItem, Message, NativeSurface, SearchField, Separator, Slider,
+    Align, App, Column, Container, DialogId, Event, FileActions, Icon, IconGrid, Id, Label, Layout,
+    List, ListRow, Menu, MenuBar, MenuItem, Message, NativeSurface, SearchField, Separator, Slider,
     SortDir, Space, SplitPane, StatusBar, Table, TextRole, Tone, Toolbar, Ui, VideoSurface, Waker,
     WidgetId,
 };
@@ -31,6 +33,7 @@ use rot_core::config::{LayerTexts, Loaded};
 use rot_ui::standard::{Component, problem_line};
 
 const SEEK_MAX: f64 = 10_000.0;
+const SELF_IDS: &[&str] = &["org.rot.Media.desktop", "org.rot.Media"];
 const URL_OK: u32 = 1;
 const EQUALIZER: [(&str, &str); 5] = [
     ("brightness", "Brightness"),
@@ -90,6 +93,8 @@ struct EqChanged {
 }
 
 struct Saved(Result<String, String>);
+
+struct AppsLoaded(Arc<Vec<AppEntry>>);
 
 type Sliders = Rc<RefCell<Vec<(&'static str, Id<Slider>)>>>;
 
@@ -161,6 +166,9 @@ pub struct Media {
     inhibited: bool,
     reselect: Option<u64>,
     tags: Vec<(DialogId, Pending)>,
+    files: FileActions,
+    db: MimeDb,
+    apps: Option<Arc<Vec<AppEntry>>>,
 }
 
 fn role(ui: &mut Ui, id: impl Into<WidgetId>, text: TextRole) {
@@ -425,6 +433,9 @@ impl Media {
             inhibited: false,
             reselect: None,
             tags: Vec::new(),
+            files: FileActions::new(SELF_IDS),
+            db: MimeDb::load_system(),
+            apps: None,
         };
         app.hwdec = app.cfg.player.hwdec != "no";
         app.bind_keys(ui);
@@ -453,6 +464,7 @@ impl App for Media {
         }
         self.waker = Some(waker.clone());
         let folders = self.cfg.library_folders();
+        let _ = waker.spawn_job("apps", || AppsLoaded(Arc::new(rot_desktop::load_apps())));
         let _ = waker.spawn_job("library-cache", || Cached(library::load_cached()));
         let _ = waker.spawn_job("library-scan", move || library::scan(&folders));
         if let Some(focus) = self.preferences.take() {

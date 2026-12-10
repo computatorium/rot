@@ -923,6 +923,8 @@ const REOPEN_GUARD: Duration = Duration::from_millis(250);
 
 pub struct MenuBar {
     menus: Vec<(String, Menu)>,
+    ranks: Vec<usize>,
+    parked: Vec<(usize, (String, Menu))>,
     hover: Option<usize>,
     open: Option<usize>,
     dismissed: Option<(usize, Instant)>,
@@ -939,6 +941,8 @@ const MORE_TITLE: &str = "\u{bb}";
 impl MenuBar {
     pub fn new(menus: Vec<(String, Menu)>) -> MenuBar {
         MenuBar {
+            ranks: (0..menus.len()).collect(),
+            parked: Vec::new(),
             menus,
             hover: None,
             open: None,
@@ -959,17 +963,49 @@ impl MenuBar {
         self.menus.iter().map(|(t, _)| t.as_str())
     }
 
+    fn all_mut(&mut self) -> impl Iterator<Item = &mut (String, Menu)> {
+        self.menus
+            .iter_mut()
+            .chain(self.parked.iter_mut().map(|(_, m)| m))
+    }
+
     pub fn auto_mnemonics(&mut self) {
-        let mut titles: Vec<&mut String> = self.menus.iter_mut().map(|(t, _)| t).collect();
+        let mut titles: Vec<&mut String> = self.all_mut().map(|(t, _)| t).collect();
         assign_mnemonics(&mut titles);
-        for (_, m) in &mut self.menus {
+        for (_, m) in self.all_mut() {
             m.auto_mnemonics();
         }
     }
 
+    pub fn set_menu_visible(&mut self, title: &str, visible: bool) -> bool {
+        let named = |t: &String| split_mnemonic(t).0 == title;
+        if visible {
+            let Some(p) = self.parked.iter().position(|(_, (t, _))| named(t)) else {
+                return false;
+            };
+            let (rank, entry) = self.parked.remove(p);
+            let at = self.ranks.iter().filter(|r| **r < rank).count();
+            self.menus.insert(at, entry);
+            self.ranks.insert(at, rank);
+        } else {
+            let Some(p) = self.menus.iter().position(|(t, _)| named(t)) else {
+                return false;
+            };
+            let entry = self.menus.remove(p);
+            self.parked.push((self.ranks.remove(p), entry));
+        }
+        self.hover = None;
+        self.open = None;
+        self.dismissed = None;
+        self.text.clear();
+        self.spans.clear();
+        self.shown = self.menus.len();
+        true
+    }
+
     pub fn set_submenu(&mut self, command: &str, menu: &Menu) -> bool {
         let mut changed = false;
-        for (_, m) in &mut self.menus {
+        for (_, m) in self.all_mut() {
             changed |= m.set_submenu(command, menu.clone());
         }
         changed
@@ -985,19 +1021,22 @@ impl MenuBar {
 
     pub fn set_checked(&mut self, command: &str, checked: bool) -> bool {
         let mut changed = false;
-        for (_, m) in &mut self.menus {
+        for (_, m) in self.all_mut() {
             changed |= m.set_checked(command, checked);
         }
         changed
     }
 
     pub fn is_checked(&self, command: &str) -> Option<bool> {
-        self.menus.iter().find_map(|(_, m)| m.is_checked(command))
+        self.menus
+            .iter()
+            .chain(self.parked.iter().map(|(_, m)| m))
+            .find_map(|(_, m)| m.is_checked(command))
     }
 
     pub fn set_enabled(&mut self, command: &str, enabled: bool) -> bool {
         let mut changed = false;
-        for (_, m) in &mut self.menus {
+        for (_, m) in self.all_mut() {
             changed |= m.set_enabled(command, enabled);
         }
         changed

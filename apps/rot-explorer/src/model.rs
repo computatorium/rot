@@ -503,22 +503,6 @@ impl Rows {
     }
 }
 
-pub fn valid_name(name: &str) -> Result<(), String> {
-    if name.is_empty() {
-        return Err("The name is empty.".into());
-    }
-    if name == "." || name == ".." {
-        return Err(format!("\"{name}\" is not a usable name."));
-    }
-    if name.contains('/') || name.contains('\0') {
-        return Err("A name cannot contain \"/\".".into());
-    }
-    if name.len() > 255 {
-        return Err("The name is longer than 255 bytes.".into());
-    }
-    Ok(())
-}
-
 pub fn file_name(p: &Path) -> &OsStr {
     p.file_name().unwrap_or(p.as_os_str())
 }

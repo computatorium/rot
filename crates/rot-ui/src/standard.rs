@@ -351,6 +351,17 @@ impl ToolbarView {
         self.state.toolbar
     }
 
+    pub fn zoom(&self) -> Option<u8> {
+        self.state.zoom
+    }
+
+    pub fn set_zoom(&mut self, level: u8) {
+        if self.state.zoom != Some(level) {
+            self.state.zoom = Some(level);
+            self.state.save(self.app);
+        }
+    }
+
     pub fn apply(&self, ui: &mut Ui, toolbar: impl Into<crate::WidgetId>) {
         ui.set_hidden(toolbar, !self.state.toolbar);
     }

@@ -2,18 +2,21 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use rot_base::{Lru, round_step};
 use rot_core::fmt;
+use rot_desktop::Entry as AppEntry;
+use rot_desktop::mime::MimeDb;
 use rot_ui::standard::{Component, problem_line};
 use rot_ui::{
     Align, App, ButtonRole, Canvas, Cell, Change, ClipData, Column, ColumnWidth, ComboBox,
     Container, DialogBody, DialogButton, DialogId, DialogResult, DialogSpec, Event, FILE_OK,
-    FileDialog, FindBar, Fit, IconGrid, Id, Image, JobFailed, KeyPress, Label, Layout, List,
-    ListRow, Menu, MenuBar, MenuItem, MenuSpec, Message, Separator, Space, SpinBox, SplitPane,
-    StatusBar, Table, TableModel, Tabs, Tone, ToolItem, Toolbar, ToolbarView, TreeCells, TreeData,
-    TreeNode, Ui, Waker, WidgetId,
+    FileActions, FileDialog, FileOutcome, FindBar, Fit, IconGrid, Id, Image, JobFailed, KeyPress,
+    Label, Layout, List, ListRow, Menu, MenuBar, MenuItem, MenuSpec, Message, Separator, Space,
+    SpinBox, SplitPane, StatusBar, Table, TableModel, Tabs, Tone, ToolItem, Toolbar, ToolbarView,
+    TreeCells, TreeData, TreeNode, Ui, Waker, WidgetId,
 };
 
 use crate::Start;
@@ -25,6 +28,7 @@ use crate::print;
 use crate::state::{self, Entry, State};
 use crate::view::{ACTIVATED, ADVANCE, Action, Context, Mode, View};
 
+const SELF_IDS: &[&str] = &["org.rot.Reader.desktop", "org.rot.Reader"];
 const POLL: Duration = Duration::from_millis(150);
 const MAX_PAGES: f64 = 1_000_000.0;
 const MAX_ATTEMPTS: u8 = 3;
@@ -104,6 +108,7 @@ enum Tag {
 }
 
 enum Msg {
+    Apps(Arc<Vec<AppEntry>>),
     Poll(u64),
     Printed(Result<String, String>),
 }
@@ -314,6 +319,9 @@ pub struct Reader {
     ctx: Option<Context>,
     bookmarks: Vec<usize>,
     can_print: bool,
+    files: FileActions,
+    db: MimeDb,
+    apps: Option<Arc<Vec<AppEntry>>>,
 }
 
 fn percent(level: f32) -> String {
@@ -342,7 +350,8 @@ fn file_name(path: &Path) -> String {
     )
 }
 
-fn menu_bar(state: &State, toolbar: bool) -> MenuBar {
+fn menu_bar(state: &State, cfg: &Config, toolbar: bool) -> MenuBar {
+    let fit = cfg.fit();
     rot_ui::standard_menu_bar(MenuSpec {
         close: Some("Close document"),
         toolbar: Some(toolbar),
@@ -357,7 +366,11 @@ fn menu_bar(state: &State, toolbar: bool) -> MenuBar {
             MenuItem::new("Refresh", "refresh"),
             MenuItem::new("Print\u{2026}", "print"),
             MenuItem::new("Properties", "properties"),
-        ],
+        ]
+        .into_iter()
+        .chain([MenuItem::separator()])
+        .chain(FileActions::items())
+        .collect(),
         edit: vec![
             MenuItem::new("Copy", "copy"),
             MenuItem::new("Select all", "select_all"),
@@ -371,18 +384,18 @@ fn menu_bar(state: &State, toolbar: bool) -> MenuBar {
             MenuItem::new("Delete annotation", "delete_mark"),
         ],
         view: vec![
-            MenuItem::new("Fit width", "fit_width").radio(1, false),
-            MenuItem::new("Fit page", "fit_page").radio(1, false),
+            MenuItem::new("Fit width", "fit_width").radio(1, fit == Some(Fit::Width)),
+            MenuItem::new("Fit page", "fit_page").radio(1, fit == Some(Fit::Fill)),
             MenuItem::separator(),
             MenuItem::new("Rotate left", "rotate_left"),
             MenuItem::new("Rotate right", "rotate_right"),
             MenuItem::separator(),
-            MenuItem::new("Continuous", "layout.continuous").radio(2, true),
-            MenuItem::new("Single page", "layout.single").radio(2, false),
-            MenuItem::new("Two pages", "dual").checkable(false),
+            MenuItem::new("Continuous", "layout.continuous").radio(2, !cfg.paged()),
+            MenuItem::new("Single page", "layout.single").radio(2, cfg.paged()),
+            MenuItem::new("Two pages", "dual").checkable(cfg.reader.dual),
             MenuItem::separator(),
-            MenuItem::new("Night mode", "night").checkable(false),
-            MenuItem::new("Sidebar", "sidebar").checkable(true),
+            MenuItem::new("Night mode", "night").checkable(cfg.reader.night),
+            MenuItem::new("Sidebar", "sidebar").checkable(cfg.reader.sidebar),
             MenuItem::new("Presentation", "presentation"),
             MenuItem::separator(),
             MenuItem::new("Larger text", "text_larger"),
@@ -407,7 +420,8 @@ fn menu_bar(state: &State, toolbar: bool) -> MenuBar {
     })
 }
 
-fn toolbar() -> Toolbar {
+fn toolbar(cfg: &Config) -> Toolbar {
+    let fit = cfg.fit();
     Toolbar::new(vec![
         ToolItem::new("open", "Open")
             .icon("document-open")
@@ -415,7 +429,7 @@ fn toolbar() -> Toolbar {
         ToolItem::new("sidebar", "Sidebar")
             .icon("view-sidebar")
             .tooltip("Show or hide the sidebar")
-            .toggle(false),
+            .toggle(cfg.reader.sidebar),
         ToolItem::separator(),
         ToolItem::new("previous_page", "Previous")
             .icon("go-previous")
@@ -433,11 +447,11 @@ fn toolbar() -> Toolbar {
         ToolItem::new("fit_width", "Fit width")
             .icon("zoom-fit-width")
             .tooltip("Fit the page width")
-            .toggle(false),
+            .toggle(fit == Some(Fit::Width)),
         ToolItem::new("fit_page", "Fit page")
             .icon("zoom-fit-best")
             .tooltip("Fit the whole page")
-            .toggle(false),
+            .toggle(fit == Some(Fit::Fill)),
         ToolItem::new("rotate_right", "Rotate")
             .icon("object-rotate-right")
             .tooltip("Rotate clockwise"),
@@ -448,7 +462,7 @@ fn toolbar() -> Toolbar {
         ToolItem::new("night", "Night")
             .icon("weather-clear-night")
             .tooltip("Night mode")
-            .toggle(false),
+            .toggle(cfg.reader.night),
         ToolItem::new("presentation", "Present")
             .icon("view-presentation")
             .tooltip("Presentation"),
@@ -471,7 +485,7 @@ impl Reader {
         let toolbar_view = ToolbarView::load("reader");
         let menu = ui.add(
             root,
-            menu_bar(&state, toolbar_view.shown()),
+            menu_bar(&state, &cfg, toolbar_view.shown()),
             Layout::default(),
         );
         let bar = ui.add(
@@ -482,7 +496,7 @@ impl Reader {
                 .pad(Space::Sm)
                 .align(Align::Center),
         );
-        let tools = ui.add(bar, toolbar(), Layout::default());
+        let tools = ui.add(bar, toolbar(&cfg), Layout::default());
         toolbar_view.apply(ui, tools);
         let spin = ui.add(bar, SpinBox::new(1.0, MAX_PAGES, 1.0), Layout::default());
         let total = ui.add(bar, Label::new("").tone(Tone::Muted), Layout::default());
@@ -599,6 +613,9 @@ impl Reader {
             ctx: None,
             bookmarks: Vec::new(),
             can_print: print::available(),
+            files: FileActions::new(SELF_IDS),
+            db: MimeDb::load_system(),
+            apps: None,
         };
         r.side_on = r.cfg.reader.sidebar;
         r.apply_config(ui);
@@ -1225,6 +1242,56 @@ impl Reader {
         self.sync_all(ui);
     }
 
+    fn sync_files(&mut self, ui: &mut Ui) {
+        let path = self.doc.as_ref().map(|d| d.path.clone());
+        let apps = self.apps.clone();
+        self.files.set_target(
+            ui,
+            self.menu,
+            &self.db,
+            apps.as_deref().map(Vec::as_slice),
+            path.as_deref(),
+        );
+    }
+
+    fn file_command(&mut self, ui: &mut Ui, cmd: &str) -> bool {
+        if matches!(cmd, rot_ui::RENAME | rot_ui::TRASH)
+            && self.doc.as_ref().is_some_and(|d| d.dirty)
+        {
+            self.problem(
+                ui,
+                "Save the annotations first, or the changes would be lost.",
+            );
+            return true;
+        }
+        let path = self.doc.as_ref().map(|d| d.path.clone());
+        let Some(out) = self.files.command(ui, cmd, path.as_deref(), true) else {
+            return false;
+        };
+        self.file_outcome(ui, out);
+        true
+    }
+
+    fn file_outcome(&mut self, ui: &mut Ui, out: FileOutcome) {
+        match out {
+            FileOutcome::Idle => {}
+            FileOutcome::Said(t) => self.say(ui, t),
+            FileOutcome::Problem(t) => self.problem(ui, t),
+            FileOutcome::Renamed { from, to } => {
+                if self.doc.as_ref().is_some_and(|d| d.path == from) {
+                    let page = self.last_page;
+                    self.open_path(ui, to, Some(page));
+                }
+            }
+            FileOutcome::Trashed(path) => {
+                if self.doc.as_ref().is_some_and(|d| d.path == path) {
+                    self.close_doc(ui);
+                }
+                self.say(ui, "Moved to the trash.");
+            }
+        }
+    }
+
     fn check(&self, ui: &mut Ui, cmd: &str, on: bool) {
         ui.update(self.menu, |m| m.set_checked(cmd, on));
         ui.update(self.tools, |t| t.set_checked(cmd, on));
@@ -1255,6 +1322,7 @@ impl Reader {
         }
         let dirty = self.doc.as_ref().is_some_and(|d| d.dirty);
         let pdf = has && self.is_pdf();
+        self.sync_files(ui);
         self.enable(ui, "save", dirty);
         self.enable(ui, "save_as", pdf);
         self.enable(ui, "print", has && pdf && self.can_print);
@@ -1746,6 +1814,10 @@ impl Reader {
             }
             return;
         }
+        if let Some(out) = self.files.dialog_closed(ui, id, &result) {
+            self.file_outcome(ui, out);
+            return;
+        }
         let Some(tag) = ui.take_dialog_tag::<Tag>(id) else {
             return;
         };
@@ -1854,6 +1926,9 @@ impl Reader {
                 return;
             }
             None => {}
+        }
+        if self.file_command(ui, cmd) {
+            return;
         }
         match cmd {
             "quit" => {
@@ -2048,6 +2123,7 @@ impl Reader {
 
 impl App for Reader {
     fn start(&mut self, ui: &mut Ui, waker: Waker) {
+        let _ = waker.spawn_job("apps", || Msg::Apps(Arc::new(rot_desktop::load_apps())));
         self.waker = Some(waker);
         if let Some(start) = self.start.take() {
             if let Some(p) = start.path {
@@ -2071,6 +2147,10 @@ impl App for Reader {
         };
         match msg.downcast::<Msg>() {
             Ok(m) => match *m {
+                Msg::Apps(a) => {
+                    self.apps = Some(a);
+                    self.sync_files(ui);
+                }
                 Msg::Poll(t) => self.poll(ui, t),
                 Msg::Printed(Ok(s)) => self.say(
                     ui,

@@ -54,6 +54,13 @@ impl ClipData {
         self.formats.is_empty()
     }
 
+    pub fn read_text(&self) -> Option<String> {
+        TEXT_MIMES
+            .iter()
+            .find_map(|m| self.produce(m))
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
+    }
+
     pub fn produce(&self, mime: &str) -> Option<Zeroizing<Vec<u8>>> {
         self.producer(mime).map(|f| f())
     }

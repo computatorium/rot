@@ -8,11 +8,15 @@ const READ_CAP: u64 = 1 << 16;
 #[serde(default)]
 pub struct ViewState {
     pub toolbar: bool,
+    pub zoom: Option<u8>,
 }
 
 impl Default for ViewState {
     fn default() -> ViewState {
-        ViewState { toolbar: true }
+        ViewState {
+            toolbar: true,
+            zoom: None,
+        }
     }
 }
 

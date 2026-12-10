@@ -1,7 +1,5 @@
 use std::path::{Path, PathBuf};
 
-use crate::model::valid_name;
-
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Plan {
     pub find: String,
@@ -73,7 +71,8 @@ pub fn pairs(plan: &Plan, paths: &[PathBuf]) -> Result<Vec<(PathBuf, PathBuf)>, 
         if new == old {
             continue;
         }
-        valid_name(&new).map_err(|why| format!("\"{old}\" would become \"{new}\": {why}"))?;
+        rot_ui::valid_file_name(&new)
+            .map_err(|why| format!("\"{old}\" would become \"{new}\": {why}"))?;
         let to = from.with_file_name(&new);
         if out.iter().any(|(_, t)| *t == to) {
             return Err(format!("Two files would both be named \"{new}\"."));

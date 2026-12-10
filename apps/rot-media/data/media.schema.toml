@@ -299,6 +299,13 @@ label = "Add subtitles"
 menu = "File"
 
 [[command]]
+name = "properties"
+chord = "Alt+Return"
+scope = "global"
+label = "Properties"
+menu = "File"
+
+[[command]]
 name = "page.now"
 chord = "Ctrl+1"
 scope = "global"
