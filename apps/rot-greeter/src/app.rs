@@ -81,6 +81,10 @@ fn text_of(ui: &Ui, id: Id<TextInput>) -> String {
         .unwrap_or_default()
 }
 
+fn secret_of(ui: &Ui, id: Id<TextInput>) -> Secret {
+    Secret::new(text_of(ui, id))
+}
+
 fn clock(at: &Zoned) -> (String, String) {
     (
         locale::format_time(at.hour().unsigned_abs(), at.minute().unsigned_abs(), None),
@@ -199,7 +203,7 @@ impl Greeter {
         };
         let spawned = waker.spawn_job("greetd", move || {
             let result = call(&mut client);
-            if matches!(result, Ok(Reply::Error { .. })) {
+            if matches!(result, Ok(Reply::Error { .. }) | Err(_)) {
                 let _ = client.cancel_session();
             }
             Msg::Step(Box::new(Step { client, result }))
@@ -225,7 +229,7 @@ impl Greeter {
         match self.phase {
             Phase::Idle => self.begin(ui),
             Phase::Answer => {
-                let answer = Secret::new(text_of(ui, self.w.secret));
+                let answer = secret_of(ui, self.w.secret);
                 ui.update(self.w.secret, |t| t.set_value(""));
                 self.busy(ui, Phase::Busy);
                 self.job(ui, move |c| c.respond(Some(&answer)));
@@ -245,8 +249,8 @@ impl Greeter {
             self.say(ui, "No session is installed.", true);
             return;
         }
-        let password = text_of(ui, self.w.secret);
-        self.pending = (!password.is_empty()).then(|| Secret::new(password));
+        let password = secret_of(ui, self.w.secret);
+        self.pending = (!password.is_empty()).then_some(password);
         ui.update(self.w.secret, |t| t.set_value(""));
         self.user.clone_from(&user);
         self.say(ui, "", false);
