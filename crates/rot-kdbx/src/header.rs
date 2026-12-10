@@ -3,11 +3,19 @@ use crate::cursor::Cursor;
 use crate::error::{Error, Result};
 use crate::kdf::Kdf;
 use crate::vdict::VariantDict;
+use zeroize::Zeroizing;
 
 const SIGNATURE_1: u32 = 0x9AA2_D903;
 const SIGNATURE_2: u32 = 0xB54B_FB67;
 
+pub(crate) struct Legacy {
+    pub(crate) stream_start: [u8; 32],
+    pub(crate) stream_key: Zeroizing<Vec<u8>>,
+    pub(crate) stream_id: u32,
+}
+
 pub(crate) struct Header {
+    pub(crate) legacy: Option<Legacy>,
     pub(crate) version: (u16, u16),
     pub(crate) cipher: Cipher,
     pub(crate) compression: bool,
@@ -25,18 +33,29 @@ impl Header {
         }
         let minor = c.u16()?;
         let major = c.u16()?;
-        if major != 4 {
-            return Err(Error::UnsupportedVersion(major, minor));
-        }
+        let legacy = match major {
+            3 if minor <= 1 => true,
+            4 => false,
+            _ => return Err(Error::UnsupportedVersion(major, minor)),
+        };
         let mut cipher = None;
         let mut compression = None;
         let mut master_seed = None;
         let mut iv = None;
         let mut kdf = None;
         let mut public_custom_data = VariantDict::new();
+        let mut transform_seed = None;
+        let mut rounds = None;
+        let mut stream_key = None;
+        let mut stream_start = None;
+        let mut stream_id = None;
         loop {
             let id = c.u8()?;
-            let len = c.len()?;
+            let len = if legacy {
+                usize::from(c.u16()?)
+            } else {
+                c.len()?
+            };
             let field = c.take(len)?;
             match id {
                 0 => break,
@@ -58,9 +77,36 @@ impl Header {
                         <[u8; 32]>::try_from(field).map_err(|_| Error::Corrupt("master seed"))?,
                     );
                 }
+                5 if legacy => {
+                    transform_seed = Some(
+                        <[u8; 32]>::try_from(field)
+                            .map_err(|_| Error::Corrupt("transform seed"))?,
+                    );
+                }
+                6 if legacy => {
+                    rounds = Some(u64::from_le_bytes(
+                        field
+                            .try_into()
+                            .map_err(|_| Error::Corrupt("transform rounds"))?,
+                    ));
+                }
                 7 => iv = Some(field.to_vec()),
-                11 => kdf = Some(Kdf::from_dict(&VariantDict::parse(field)?)?),
-                12 => public_custom_data = VariantDict::parse(field)?,
+                8 if legacy => stream_key = Some(Zeroizing::new(field.to_vec())),
+                9 if legacy => {
+                    stream_start = Some(
+                        <[u8; 32]>::try_from(field)
+                            .map_err(|_| Error::Corrupt("stream start bytes"))?,
+                    );
+                }
+                10 if legacy => {
+                    stream_id = Some(u32::from_le_bytes(
+                        field
+                            .try_into()
+                            .map_err(|_| Error::Corrupt("inner stream id"))?,
+                    ));
+                }
+                11 if !legacy => kdf = Some(Kdf::from_dict(&VariantDict::parse(field)?)?),
+                12 if !legacy => public_custom_data = VariantDict::parse(field)?,
                 _ => {}
             }
         }
@@ -69,13 +115,28 @@ impl Header {
         if iv.len() != cipher.iv_len() {
             return Err(Error::Corrupt("initialisation vector length"));
         }
+        let (kdf, legacy) = if legacy {
+            let kdf = Kdf::Aes {
+                seed: transform_seed.ok_or(Error::Corrupt("missing transform seed"))?,
+                rounds: rounds.ok_or(Error::Corrupt("missing transform rounds"))?,
+            };
+            let legacy = Legacy {
+                stream_start: stream_start.ok_or(Error::Corrupt("missing stream start bytes"))?,
+                stream_key: stream_key.ok_or(Error::Corrupt("missing inner stream key"))?,
+                stream_id: stream_id.ok_or(Error::Corrupt("missing inner stream id"))?,
+            };
+            (kdf, Some(legacy))
+        } else {
+            (kdf.ok_or(Error::Corrupt("missing kdf parameters"))?, None)
+        };
         let header = Header {
+            legacy,
             version: (major, minor),
             cipher,
             compression: compression.ok_or(Error::Corrupt("missing compression"))?,
             master_seed: master_seed.ok_or(Error::Corrupt("missing master seed"))?,
             iv,
-            kdf: kdf.ok_or(Error::Corrupt("missing kdf parameters"))?,
+            kdf,
             public_custom_data,
         };
         Ok((header, c.position()))

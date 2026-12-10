@@ -11,7 +11,7 @@ use rot_sys::lock::Lock;
 use crate::crypto::sha256;
 use crate::error::{Error, Result};
 use crate::key::CompositeKey;
-use crate::merge::MergeReport;
+use crate::merge::{MergeReport, merge};
 use crate::model::Database;
 
 const MAX_FILE: u64 = 512 << 20;
@@ -150,6 +150,38 @@ fn prune(dir: &Path, prefix: &str, keep: u32) -> Result<()> {
     Ok(())
 }
 
+pub fn conflict_copies(path: &Path) -> Vec<PathBuf> {
+    let (Some(name), Some(dir)) = (path.file_name(), path.parent()) else {
+        return Vec::new();
+    };
+    let name = name.to_string_lossy();
+    let stem = stem(path);
+    let suffix = name
+        .strip_prefix(stem.as_str())
+        .unwrap_or_default()
+        .to_string();
+    let Ok(read) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut found: Vec<PathBuf> = read
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            let Some(other) = p.file_name().map(|n| n.to_string_lossy().into_owned()) else {
+                return false;
+            };
+            other != *name
+                && other.ends_with(&suffix)
+                && (other.starts_with(&format!("{stem}.sync-conflict-"))
+                    || other.starts_with(&format!("{stem}_conflict-"))
+                    || other.starts_with(&format!("{stem} (conflict "))
+                    || (other.starts_with(&format!("{stem} ("))
+                        && other.contains("conflicted copy")))
+        })
+        .collect();
+    found.sort();
+    found
+}
+
 pub fn save(
     db: &mut Database,
     key: &CompositeKey,
@@ -159,12 +191,23 @@ pub fn save(
     let _lock = Lock::acquire_timeout(&lock_path(&file.path)?, LOCK_WAIT)
         .map_err(|e| Error::Io(io::Error::other(format!("{e:#}"))))?;
     let exists = fs::metadata(&file.path).is_ok();
+    let mut merged = None;
+    let mut previous = None;
     if exists && changed(file)? {
-        return Err(Error::ChangedOnDisk);
+        let disk = read_file(&file.path)?;
+        let other = match crate::open(&disk, key) {
+            Err(Error::WrongKey) => return Err(Error::KeyChangedOnDisk),
+            other => other?,
+        };
+        merged = Some(merge(db, &other, rot_core::fmt::now()));
+        previous = Some(disk);
     }
     let bytes = crate::write(db, key)?;
-    let backed_up = if exists {
-        let previous = read_file(&file.path)?;
+    let backed_up = if exists && *backup != Backup::Off {
+        let previous = match previous {
+            Some(p) => p,
+            None => read_file(&file.path)?,
+        };
         back_up(&file.path, &previous, backup)?
     } else {
         None
@@ -177,7 +220,7 @@ pub fn save(
         (4, 0)
     };
     Ok(SaveReport {
-        merged: None,
+        merged,
         backup: backed_up,
     })
 }

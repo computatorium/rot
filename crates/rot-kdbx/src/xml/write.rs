@@ -8,11 +8,17 @@ use crate::crypto::sha256;
 use crate::error::Result;
 use crate::inner::InnerStream;
 use crate::model::{
-    Binary, CustomData, CustomIcon, Database, DeletedObject, Entry, Group, MemoryProtection, Meta,
-    Times, Unknown, Uuid, Value,
+    AutoType, Binary, CustomData, CustomIcon, Database, DeletedObject, Entry, Group,
+    MemoryProtection, Meta, Times, Unknown, Uuid, Value,
 };
 use crate::time;
 use crate::xml::dom::{self, Node};
+
+#[derive(Clone, Copy)]
+struct Fmt {
+    extended: bool,
+    plain: bool,
+}
 
 #[derive(Default)]
 struct Pool {
@@ -60,20 +66,19 @@ pub(crate) fn needs_41(db: &Database) -> bool {
         || group(&db.root, &entry, &data)
 }
 
-pub(crate) fn write(
-    db: &Database,
-    version: (u16, u16),
-    stream: &mut InnerStream,
-) -> Result<Written> {
-    let extended = version.1 >= 1;
+fn document(db: &Database, f: Fmt, stream: Option<&mut InnerStream>) -> Result<Written> {
     let mut pool = Pool::default();
-    let mut doc = Node::new("KeePassFile");
-    doc.push(meta(&db.meta, extended)?);
     let mut root = Node::new("Root");
-    root.push(group(&db.root, &mut pool, extended)?);
-    root.push(deleted(&db.deleted));
+    root.push(group(&db.root, &mut pool, f)?);
+    root.push(deleted(&db.deleted, f));
+    unknown(&mut root, &db.root_unknown)?;
+    let mut doc = Node::new("KeePassFile");
+    doc.push(meta(&db.meta, &pool, f)?);
     doc.push(root);
-    doc.apply_stream(stream)?;
+    unknown(&mut doc, &db.unknown)?;
+    if let Some(stream) = stream {
+        doc.apply_stream(stream)?;
+    }
     let mut xml =
         Zeroizing::new(b"<?xml version=\"1.0\" encoding=\"utf-8\" standalone=\"yes\"?>\n".to_vec());
     dom::serialize_into(&doc, &mut xml);
@@ -81,6 +86,26 @@ pub(crate) fn write(
         xml,
         binaries: pool.list,
     })
+}
+
+pub(crate) fn write(
+    db: &Database,
+    version: (u16, u16),
+    stream: &mut InnerStream,
+) -> Result<Written> {
+    let f = Fmt {
+        extended: version.1 >= 1,
+        plain: false,
+    };
+    document(db, f, Some(stream))
+}
+
+pub(crate) fn write_plain(db: &Database) -> Result<Zeroizing<Vec<u8>>> {
+    let f = Fmt {
+        extended: true,
+        plain: true,
+    };
+    Ok(document(db, f, None)?.xml)
 }
 
 fn text(name: &str, value: impl Into<String>) -> Node {
@@ -102,8 +127,15 @@ fn uuid(name: &str, v: Option<Uuid>) -> Node {
     text(name, v.unwrap_or_else(Uuid::nil).to_base64())
 }
 
-fn stamp(name: &str, v: i64) -> Node {
-    text(name, time::encode(v))
+fn stamp(f: Fmt, name: &str, v: i64) -> Node {
+    text(
+        name,
+        if f.plain {
+            time::iso(v)
+        } else {
+            time::encode(v)
+        },
+    )
 }
 
 fn unknown(parent: &mut Node, list: &[Unknown]) -> Result<()> {
@@ -113,29 +145,31 @@ fn unknown(parent: &mut Node, list: &[Unknown]) -> Result<()> {
     Ok(())
 }
 
-fn custom_data(d: &CustomData, extended: bool) -> Node {
+fn custom_data(d: &CustomData, f: Fmt) -> Node {
     let mut n = Node::new("CustomData");
     for (k, i) in d {
         let mut item = Node::new("Item");
         item.push(text("Key", k.as_str()));
         item.push(text("Value", i.value.as_str()));
-        if extended && let Some(m) = i.modified {
-            item.push(stamp("LastModificationTime", m));
+        if f.extended
+            && let Some(m) = i.modified
+        {
+            item.push(stamp(f, "LastModificationTime", m));
         }
         n.push(item);
     }
     n
 }
 
-fn times(t: &Times) -> Node {
+fn times(t: &Times, f: Fmt) -> Node {
     let mut n = Node::new("Times");
-    n.push(stamp("CreationTime", t.created));
-    n.push(stamp("LastModificationTime", t.modified));
-    n.push(stamp("LastAccessTime", t.accessed));
-    n.push(stamp("ExpiryTime", t.expiry));
+    n.push(stamp(f, "CreationTime", t.created));
+    n.push(stamp(f, "LastModificationTime", t.modified));
+    n.push(stamp(f, "LastAccessTime", t.accessed));
+    n.push(stamp(f, "ExpiryTime", t.expiry));
     n.push(boolean("Expires", t.expires));
     n.push(text("UsageCount", t.usage_count.to_string()));
-    n.push(stamp("LocationChanged", t.location_changed));
+    n.push(stamp(f, "LocationChanged", t.location_changed));
     n
 }
 
@@ -149,18 +183,18 @@ fn memory_protection(p: &MemoryProtection) -> Node {
     n
 }
 
-fn custom_icons(icons: &[CustomIcon], extended: bool) -> Node {
+fn custom_icons(icons: &[CustomIcon], f: Fmt) -> Node {
     let mut n = Node::new("CustomIcons");
     for i in icons {
         let mut icon = Node::new("Icon");
         icon.push(text("UUID", i.uuid.to_base64()));
         icon.push(text("Data", BASE64.encode(&i.data)));
-        if extended {
+        if f.extended {
             if !i.name.is_empty() {
                 icon.push(text("Name", i.name.as_str()));
             }
             if let Some(m) = i.modified {
-                icon.push(stamp("LastModificationTime", m));
+                icon.push(stamp(f, "LastModificationTime", m));
             }
         }
         n.push(icon);
@@ -168,22 +202,41 @@ fn custom_icons(icons: &[CustomIcon], extended: bool) -> Node {
     n
 }
 
-fn meta(m: &Meta, extended: bool) -> Result<Node> {
+fn binaries(pool: &Pool) -> Node {
+    let mut n = Node::new("Binaries");
+    for (id, b) in pool.list.iter().enumerate() {
+        let mut node = Node::with_text("Binary", BASE64.encode(&b.data));
+        node.set_attr("ID", &id.to_string());
+        node.set_attr("Compressed", "False");
+        n.push(node);
+    }
+    n
+}
+
+fn meta(m: &Meta, pool: &Pool, f: Fmt) -> Result<Node> {
     let mut n = Node::new("Meta");
     n.push(text("Generator", m.generator.as_str()));
-    n.push(stamp("SettingsChanged", m.settings_changed));
+    n.push(stamp(f, "SettingsChanged", m.settings_changed));
     n.push(text("DatabaseName", m.name.as_str()));
-    n.push(stamp("DatabaseNameChanged", m.name_changed));
+    n.push(stamp(f, "DatabaseNameChanged", m.name_changed));
     n.push(text("DatabaseDescription", m.description.as_str()));
-    n.push(stamp("DatabaseDescriptionChanged", m.description_changed));
+    n.push(stamp(
+        f,
+        "DatabaseDescriptionChanged",
+        m.description_changed,
+    ));
     n.push(text("DefaultUserName", m.default_username.as_str()));
-    n.push(stamp("DefaultUserNameChanged", m.default_username_changed));
+    n.push(stamp(
+        f,
+        "DefaultUserNameChanged",
+        m.default_username_changed,
+    ));
     n.push(text(
         "MaintenanceHistoryDays",
         m.maintenance_history_days.to_string(),
     ));
     n.push(text("Color", m.color.as_str()));
-    n.push(stamp("MasterKeyChanged", m.master_key_changed));
+    n.push(stamp(f, "MasterKeyChanged", m.master_key_changed));
     n.push(text(
         "MasterKeyChangeRec",
         m.master_key_change_rec.to_string(),
@@ -198,13 +251,14 @@ fn meta(m: &Meta, extended: bool) -> Result<Node> {
     ));
     n.push(memory_protection(&m.memory_protection));
     if !m.custom_icons.is_empty() {
-        n.push(custom_icons(&m.custom_icons, extended));
+        n.push(custom_icons(&m.custom_icons, f));
     }
     n.push(boolean("RecycleBinEnabled", m.recycle_bin_enabled));
     n.push(uuid("RecycleBinUUID", m.recycle_bin));
-    n.push(stamp("RecycleBinChanged", m.recycle_bin_changed));
+    n.push(stamp(f, "RecycleBinChanged", m.recycle_bin_changed));
     n.push(uuid("EntryTemplatesGroup", m.entry_templates_group));
     n.push(stamp(
+        f,
         "EntryTemplatesGroupChanged",
         m.entry_templates_group_changed,
     ));
@@ -212,23 +266,26 @@ fn meta(m: &Meta, extended: bool) -> Result<Node> {
     n.push(text("HistoryMaxSize", m.history_max_size.to_string()));
     n.push(uuid("LastSelectedGroup", m.last_selected_group));
     n.push(uuid("LastTopVisibleGroup", m.last_top_visible_group));
-    n.push(custom_data(&m.custom_data, extended));
+    if f.plain {
+        n.push(binaries(pool));
+    }
+    n.push(custom_data(&m.custom_data, f));
     unknown(&mut n, &m.unknown)?;
     Ok(n)
 }
 
-fn deleted(list: &[DeletedObject]) -> Node {
+fn deleted(list: &[DeletedObject], f: Fmt) -> Node {
     let mut n = Node::new("DeletedObjects");
     for d in list {
         let mut o = Node::new("DeletedObject");
         o.push(text("UUID", d.uuid.to_base64()));
-        o.push(stamp("DeletionTime", d.deleted));
+        o.push(stamp(f, "DeletionTime", d.deleted));
         n.push(o);
     }
     n
 }
 
-fn group(g: &Group, pool: &mut Pool, extended: bool) -> Result<Node> {
+fn group(g: &Group, pool: &mut Pool, f: Fmt) -> Result<Node> {
     let mut n = Node::new("Group");
     n.push(text("UUID", g.uuid.to_base64()));
     n.push(text("Name", g.name.as_str()));
@@ -237,13 +294,13 @@ fn group(g: &Group, pool: &mut Pool, extended: bool) -> Result<Node> {
     if let Some(c) = g.custom_icon {
         n.push(text("CustomIconUUID", c.to_base64()));
     }
-    n.push(times(&g.times));
+    n.push(times(&g.times, f));
     n.push(boolean("IsExpanded", g.expanded));
     n.push(text("DefaultAutoTypeSequence", g.default_sequence.as_str()));
     n.push(tri("EnableAutoType", g.enable_auto_type));
     n.push(tri("EnableSearching", g.enable_searching));
     n.push(uuid("LastTopVisibleEntry", g.last_top_visible_entry));
-    if extended {
+    if f.extended {
         if !g.tags.is_empty() {
             n.push(text("Tags", g.tags.join(";")));
         }
@@ -252,19 +309,19 @@ fn group(g: &Group, pool: &mut Pool, extended: bool) -> Result<Node> {
         }
     }
     if !g.custom_data.is_empty() {
-        n.push(custom_data(&g.custom_data, extended));
+        n.push(custom_data(&g.custom_data, f));
     }
     for e in &g.entries {
-        n.push(entry(e, pool, extended)?);
+        n.push(entry(e, pool, f)?);
     }
     for c in &g.groups {
-        n.push(group(c, pool, extended)?);
+        n.push(group(c, pool, f)?);
     }
     unknown(&mut n, &g.unknown)?;
     Ok(n)
 }
 
-fn entry(e: &Entry, pool: &mut Pool, extended: bool) -> Result<Node> {
+fn entry(e: &Entry, pool: &mut Pool, f: Fmt) -> Result<Node> {
     let mut n = Node::new("Entry");
     n.push(text("UUID", e.uuid.to_base64()));
     n.push(text("IconID", e.icon.to_string()));
@@ -274,14 +331,16 @@ fn entry(e: &Entry, pool: &mut Pool, extended: bool) -> Result<Node> {
     n.push(text("ForegroundColor", e.foreground.as_str()));
     n.push(text("BackgroundColor", e.background.as_str()));
     n.push(text("OverrideURL", e.override_url.as_str()));
-    if extended && !e.quality_check {
+    if f.extended && !e.quality_check {
         n.push(boolean("QualityCheck", false));
     }
     n.push(text("Tags", e.tags.join(";")));
-    if extended && let Some(p) = e.previous_parent {
+    if f.extended
+        && let Some(p) = e.previous_parent
+    {
         n.push(text("PreviousParentGroup", p.to_base64()));
     }
-    n.push(times(&e.times));
+    n.push(times(&e.times, f));
     for (k, v) in &e.fields {
         let mut s = Node::new("String");
         s.push(text("Key", k.as_str()));
@@ -289,7 +348,12 @@ fn entry(e: &Entry, pool: &mut Pool, extended: bool) -> Result<Node> {
         match v {
             Value::Plain(p) => value.kids.push(dom::Kid::Text(p.clone())),
             Value::Protected(p) => {
-                value.set_attr("Protected", "True");
+                let attr = if f.plain {
+                    "ProtectInMemory"
+                } else {
+                    "Protected"
+                };
+                value.set_attr(attr, "True");
                 value.secret = Some(Zeroizing::new(p.expose().as_bytes().to_vec()));
             }
         }
@@ -306,20 +370,20 @@ fn entry(e: &Entry, pool: &mut Pool, extended: bool) -> Result<Node> {
     }
     n.push(auto_type(&e.auto_type));
     if !e.custom_data.is_empty() {
-        n.push(custom_data(&e.custom_data, extended));
+        n.push(custom_data(&e.custom_data, f));
     }
     unknown(&mut n, &e.unknown)?;
     if !e.history.is_empty() {
         let mut h = Node::new("History");
         for old in &e.history {
-            h.push(entry(old, pool, extended)?);
+            h.push(entry(old, pool, f)?);
         }
         n.push(h);
     }
     Ok(n)
 }
 
-fn auto_type(a: &crate::model::AutoType) -> Node {
+fn auto_type(a: &AutoType) -> Node {
     let mut n = Node::new("AutoType");
     n.push(boolean("Enabled", a.enabled));
     n.push(text("DataTransferObfuscation", a.obfuscation.to_string()));

@@ -1,6 +1,6 @@
 use zeroize::Zeroizing;
 
-use crate::crypto::{ct_eq, hmac_sha256, sha512};
+use crate::crypto::{ct_eq, hmac_sha256, sha256, sha512};
 use crate::cursor::Cursor;
 use crate::error::{Error, Result};
 
@@ -71,4 +71,29 @@ pub(crate) fn write(data: &[u8], base: &[u8; 64]) -> Result<Vec<u8>> {
         out.extend_from_slice(block);
     }
     Ok(out)
+}
+
+pub(crate) fn read_hashed(data: &[u8]) -> Result<Vec<u8>> {
+    let mut c = Cursor::new(data);
+    let mut out = Vec::new();
+    let mut index = 0u32;
+    loop {
+        if c.u32()? != index {
+            return Err(Error::Corrupt("block index out of order"));
+        }
+        let hash: [u8; 32] = c.array()?;
+        let len = usize::try_from(c.i32()?).map_err(|_| Error::Corrupt("negative block length"))?;
+        let block = c.take(len)?;
+        if len == 0 {
+            return Ok(out);
+        }
+        if !ct_eq(&sha256(&[block]), &hash) {
+            return Err(Error::Corrupt("block hash mismatch"));
+        }
+        if out.len().saturating_add(len) > MAX_STREAM {
+            return Err(Error::Corrupt("payload too large"));
+        }
+        out.extend_from_slice(block);
+        index = index.wrapping_add(1);
+    }
 }

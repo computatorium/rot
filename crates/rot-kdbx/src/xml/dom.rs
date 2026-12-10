@@ -246,7 +246,11 @@ pub(crate) fn serialize_into(node: &Node, out: &mut Vec<u8>) {
     }
     out.push(b'>');
     if let Some(s) = secret {
-        out.extend_from_slice(BASE64.encode(s).as_bytes());
+        if node.is_protected() {
+            out.extend_from_slice(BASE64.encode(s).as_bytes());
+        } else {
+            escape(out, &String::from_utf8_lossy(s), false);
+        }
     } else {
         for k in &node.kids {
             match k {

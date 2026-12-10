@@ -296,14 +296,14 @@ impl Group {
         None
     }
 
-    fn find_entry_mut(&mut self, uuid: Uuid) -> Option<&mut Entry> {
+    pub(crate) fn find_entry_mut(&mut self, uuid: Uuid) -> Option<&mut Entry> {
         if let Some(at) = self.entries.iter().position(|e| e.uuid == uuid) {
             return self.entries.get_mut(at);
         }
         self.groups.iter_mut().find_map(|g| g.find_entry_mut(uuid))
     }
 
-    fn take_entry(&mut self, uuid: Uuid) -> Option<(Uuid, Entry)> {
+    pub(crate) fn take_entry(&mut self, uuid: Uuid) -> Option<(Uuid, Entry)> {
         if let Some(at) = self.entries.iter().position(|e| e.uuid == uuid) {
             return Some((self.uuid, self.entries.remove(at)));
         }
@@ -441,6 +441,8 @@ pub struct Database {
     pub deleted: Vec<DeletedObject>,
     pub settings: Settings,
     pub version: (u16, u16),
+    pub unknown: Vec<Unknown>,
+    pub root_unknown: Vec<Unknown>,
 }
 
 impl Database {
@@ -456,6 +458,8 @@ impl Database {
                 public_custom_data: VariantDict::new(),
             },
             version: (4, 0),
+            unknown: Vec::new(),
+            root_unknown: Vec::new(),
         })
     }
 
