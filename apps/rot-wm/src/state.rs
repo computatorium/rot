@@ -976,7 +976,7 @@ impl Rot {
                 WindowKind::Normal
             },
             parent,
-            size: (fixed || (modal && min.w > 0 && min.h > 0)).then(|| {
+            size: (fixed || ((modal || parent.is_some()) && min.w > 0 && min.h > 0)).then(|| {
                 let b = 2.0 * self.c.wm.border_width();
                 (f64::from(min.w) + b, f64::from(min.h) + b)
             }),

@@ -287,6 +287,8 @@ fn language_tag_of(raw: &str) -> Option<String> {
 pub enum DateStyle {
     Short,
 
+    Medium,
+
     Long,
 
     Iso,
@@ -464,6 +466,14 @@ impl Locale {
                     s
                 }
             }
+            DateStyle::Medium => {
+                let month = self.month_name(d.month(), true);
+                match self.order() {
+                    Order::Mdy => format!("{month} {}, {}", d.day(), d.year()),
+                    Order::Dmy => format!("{} {month} {}", d.day(), d.year()),
+                    Order::Ymd => format!("{} {month} {}", d.year(), d.day()),
+                }
+            }
             DateStyle::Long => match self.order() {
                 Order::Mdy => format!("{wd}, {month} {}, {}", d.day(), d.year()),
                 Order::Dmy => format!("{wd}, {} {month} {}", d.day(), d.year()),
@@ -472,7 +482,47 @@ impl Locale {
         }
     }
 
+    fn month_named(&self, word: &str) -> Option<u8> {
+        let word = word.to_lowercase();
+        (1..=12u8).find(|m| {
+            [true, false]
+                .iter()
+                .any(|short| self.month_name(*m, *short).to_lowercase() == word)
+        })
+    }
+
+    fn parse_named(&self, s: &str) -> Option<CivilDate> {
+        let words: Vec<&str> = s
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|g| !g.is_empty())
+            .collect();
+        let month = words.iter().find_map(|w| {
+            w.chars()
+                .all(char::is_alphabetic)
+                .then(|| self.month_named(w))?
+        })?;
+        let nums: Vec<&str> = words
+            .iter()
+            .copied()
+            .filter(|w| w.chars().all(|c| c.is_ascii_digit()))
+            .collect();
+        let [a, b] = nums[..] else {
+            return None;
+        };
+        let (ys, ds) = if a.len() >= 3 || (b.len() < 3 && self.order() == Order::Ymd) {
+            (a, b)
+        } else {
+            (b, a)
+        };
+        let year = ys.parse::<i32>().ok()?;
+        let year = if ys.len() <= 2 { 2000 + year } else { year };
+        CivilDate::new(year, month, ds.parse::<u8>().ok()?)
+    }
+
     pub fn parse_date(&self, s: &str) -> Option<CivilDate> {
+        if let Some(d) = self.parse_named(s) {
+            return Some(d);
+        }
         let groups: Vec<&str> = s
             .split(|c: char| !c.is_ascii_digit())
             .filter(|g| !g.is_empty())

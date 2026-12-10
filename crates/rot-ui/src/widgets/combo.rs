@@ -1,7 +1,7 @@
 use crate::widget::{Avail, Constraint, MeasureCx, Measured};
 use std::time::{Duration, Instant};
 
-use crate::layout::Layout;
+use crate::layout::{Align, Layout, Space};
 use crate::popup::{KeyAction, PopupContent, PopupResult, PopupSpec};
 use crate::ui::Ui;
 use crate::widget::{
@@ -61,6 +61,15 @@ impl ComboList {
 impl PopupContent for ComboList {
     fn build(&mut self, ui: &mut Ui) {
         let root = ui.root();
+        ui.set_layout(
+            root,
+            Layout::column()
+                .pad(Space::Xs)
+                .gap(Space::Xs)
+                .align(Align::Stretch),
+        );
+        let look = ui.theme().panel();
+        ui.set_look(root, look);
         self.shown = (0..self.items.len()).collect();
         if self.items.len() > SEARCH_THRESHOLD {
             let s = ui.add(

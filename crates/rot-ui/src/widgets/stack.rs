@@ -271,7 +271,7 @@ impl Widget for SidebarStack {
             .collect();
         self.side_w = w;
         Chrome {
-            inset: [w, 0.0, 0.0, 0.0],
+            inset: [w + m.md, 0.0, 0.0, 0.0],
             min: (0.0, y),
         }
     }

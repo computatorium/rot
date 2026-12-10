@@ -375,7 +375,7 @@ impl Widget for Tabs {
         self.strip_h = h;
 
         Chrome {
-            inset: [0.0, h, 0.0, 0.0],
+            inset: [0.0, h + cx.theme.metrics.md, 0.0, 0.0],
             min: (0.0, 0.0),
         }
     }

@@ -75,7 +75,7 @@ impl DateEdit {
     }
 
     fn text_of(d: CivilDate) -> String {
-        locale::format_date(d, DateStyle::Short)
+        locale::format_date(d, DateStyle::Medium)
     }
 
     pub fn value(&self) -> CivilDate {

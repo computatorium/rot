@@ -6,7 +6,7 @@ use crate::fields::Field;
 use crate::layout::{Align, Layout, Space};
 use crate::ui::Ui;
 use crate::widget::{Container, Event, Id, Key, WidgetId};
-use crate::widgets::{Button, Checkbox, Label, SpinBox, TextInput};
+use crate::widgets::{Button, ButtonStyle, Checkbox, Label, SpinBox, TextInput};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
@@ -165,6 +165,7 @@ pub struct DialogButton {
     pub id: u32,
     pub label: String,
     pub role: ButtonRole,
+    pub destructive: bool,
 }
 
 impl DialogButton {
@@ -173,8 +174,38 @@ impl DialogButton {
             id,
             label: label.into(),
             role,
+            destructive: false,
         }
     }
+
+    pub fn destructive(mut self) -> DialogButton {
+        self.destructive = true;
+        self
+    }
+}
+
+const DESTRUCTIVE_VERBS: [&str; 10] = [
+    "delete",
+    "discard",
+    "remove",
+    "erase",
+    "overwrite",
+    "empty",
+    "revert",
+    "forget",
+    "wipe",
+    "clear",
+];
+
+fn is_destructive(label: &str) -> bool {
+    label
+        .split_whitespace()
+        .next()
+        .map(|w| {
+            w.trim_matches(|c: char| !c.is_alphanumeric())
+                .to_lowercase()
+        })
+        .is_some_and(|w| DESTRUCTIVE_VERBS.contains(&w.as_str()))
 }
 
 pub type BodyBuilder = Box<dyn FnOnce(&mut Ui, WidgetId)>;
@@ -398,11 +429,11 @@ impl MessageDialog {
                 self.cancel,
                 ButtonRole::Cancel,
             ))
-            .button(DialogButton::new(
-                MESSAGE_CONFIRM,
-                self.confirm,
-                ButtonRole::Primary,
-            ))
+            .button({
+                let destructive = is_destructive(&self.confirm);
+                let b = DialogButton::new(MESSAGE_CONFIRM, self.confirm, ButtonRole::Primary);
+                if destructive { b.destructive() } else { b }
+            })
     }
 }
 
@@ -446,14 +477,30 @@ impl DialogState {
                 ui.add(row, Container::new(), Layout::row().grow(1.0));
                 spacer_done = true;
             }
-            let id = ui.add(row, Button::new(b.label.clone()), Layout::default());
+            let style = if b.destructive {
+                ButtonStyle::Destructive
+            } else {
+                ButtonStyle::Standard
+            };
+            let id = ui.add(
+                row,
+                Button::new(b.label.clone()).style(style),
+                Layout::default(),
+            );
             buttons.push((id, b.clone()));
         }
         let primary = buttons
             .iter()
             .find(|(_, b)| b.role == ButtonRole::Primary)
             .or(buttons.first());
-        if let Some((id, _)) = primary {
+        let safe = match primary {
+            Some((_, b)) if b.destructive => buttons
+                .iter()
+                .find(|(_, b)| b.role == ButtonRole::Cancel)
+                .or(primary),
+            other => other,
+        };
+        if let Some((id, _)) = safe {
             ui.set_focus(Some(id.id()));
         }
         let mut logic = spec.logic;
@@ -603,7 +650,11 @@ impl DialogState {
                 self.close(ui, c)
             }
             Event::Key(k) if k.key == Key::Enter && k.mods == Default::default() => {
-                let p = self.id_of(ButtonRole::Primary);
+                let p = self
+                    .buttons
+                    .iter()
+                    .find(|(_, b)| b.role == ButtonRole::Primary && !b.destructive)
+                    .map(|(_, b)| b.id);
                 p.and_then(|id| self.close(ui, Some(id)))
             }
             Event::Submitted(_) => {
