@@ -734,7 +734,15 @@ impl App for Secrets {
             return;
         }
         let loaded = self.component.reload::<Config>(&texts);
-        self.config = loaded.value;
+        let old = std::mem::replace(&mut self.config, loaded.value);
+        if old.view.sidebar != self.config.view.sidebar {
+            let on = self.config.view.sidebar;
+            self.vault_set_sidebar(ui, on);
+        }
+        if old.health.pwned != self.config.health.pwned {
+            let on = self.config.health.pwned;
+            self.health_set_breach(ui, on);
+        }
         match problem_line(&loaded.problems) {
             Some(p) => self.problem(ui, p),
             None => self.say(ui, "Preferences reloaded."),

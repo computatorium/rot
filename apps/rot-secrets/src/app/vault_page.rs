@@ -990,15 +990,18 @@ impl Secrets {
         }
     }
 
+    pub(crate) fn vault_set_sidebar(&mut self, ui: &mut Ui, on: bool) {
+        self.vault.sidebar = on;
+        ui.update(self.vault.split, |s| s.set_collapsed(!on));
+        ui.update(self.menu, |m| m.set_checked("vault.sidebar", on));
+    }
+
     pub(crate) fn vault_toggle_sidebar(&mut self, ui: &mut Ui) {
-        self.vault.sidebar = !self.vault.sidebar;
-        let collapsed = !self.vault.sidebar;
-        ui.update(self.vault.split, |s| s.set_collapsed(collapsed));
-        let shown = self.vault.sidebar;
-        ui.update(self.menu, |m| m.set_checked("vault.sidebar", shown));
+        let on = !self.vault.sidebar;
+        self.vault_set_sidebar(ui, on);
         if let Err(e) = self
             .component
-            .set_value("view.sidebar", toml::Value::Boolean(self.vault.sidebar))
+            .set_value("view.sidebar", toml::Value::Boolean(on))
         {
             self.problem(ui, format!("{e:#}"));
         }
