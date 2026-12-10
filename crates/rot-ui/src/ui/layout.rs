@@ -594,8 +594,9 @@ impl Ui {
         };
         self.place(root, top, &metrics);
         self.place_native_surfaces();
-        self.rebuild_order();
-        self.order_stale = false;
+        if std::mem::take(&mut self.order_stale) {
+            self.rebuild_order();
+        }
         self.relaid = true;
         stats::add(Stat::LayoutUs, started.elapsed().as_micros() as u64);
     }
@@ -615,6 +616,8 @@ impl Ui {
         }
         let shown = n.shown && parent_shown;
         let old = n.px.intersect(&n.clip);
+        let listed = !n.px.is_empty();
+        let old_clip = n.clip;
         let bounds = if shown {
             let (x, y) = (n.local.location.x, n.local.location.y);
             Bounds::new(
@@ -638,8 +641,11 @@ impl Ui {
             PxRect::default()
         };
         n.clip = clip;
+        let relisted = listed != !n.px.is_empty() || old_clip != clip;
         let new = n.px.intersect(&clip);
         let mut damage = (old != new && !quiet).then_some((old, new));
+        self.order_stale |= relisted;
+        let Some(n) = self.node_mut(id) else { return };
         let mut child_origin = (bounds.x0, bounds.y0);
         let mut child_clip = clip;
         let mut scrolled = false;

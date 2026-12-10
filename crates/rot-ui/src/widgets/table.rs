@@ -1095,10 +1095,14 @@ impl<M: TableModel> Table<M> {
 
     fn auto_content(&self, cx: &mut MeasureCx<'_>, style: &TextStyle, col: usize, pad: f32) -> f32 {
         let title = self.columns.get(col).map_or("", |c| c.title.as_str());
-        let mut w = cx.text.layout(title, style, None, cx.scale).width();
+        let mut w = cx.text.layout_cached(title, style, None, cx.scale).width();
         for row in 0..self.model.len().min(AUTO_ROWS) {
             let cell = self.model.cell(row, col);
-            w = w.max(cx.text.layout(&cell.text, style, None, cx.scale).width());
+            w = w.max(
+                cx.text
+                    .layout_cached(&cell.text, style, None, cx.scale)
+                    .width(),
+            );
         }
         w + pad
     }

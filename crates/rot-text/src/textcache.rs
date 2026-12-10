@@ -1,6 +1,5 @@
 use std::borrow::Cow;
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
+use std::hash::Hash;
 use std::rc::Rc;
 
 use rot_base::{Lru, LruStats};
@@ -47,9 +46,7 @@ pub(crate) struct TextCache {
 }
 
 fn hash_text(text: &str) -> u64 {
-    let mut h = DefaultHasher::new();
-    text.hash(&mut h);
-    h.finish()
+    rot_base::fast_hash(text.as_bytes())
 }
 
 impl TextCache {
@@ -131,7 +128,8 @@ impl TextSystem {
     ) -> Rc<TextLayout> {
         let scale = sane_scale(scale);
 
-        let wk = WidthKey::new(Some(if avail.is_finite() { avail } else { 0.0 }));
+        let whole = if avail.is_finite() { avail.ceil() } else { 0.0 };
+        let wk = WidthKey::new(Some(whole));
         let key = self.text_key(text, style, wk.bits(), scale, Mode::Elided(how));
         if let Some(l) = self.texts.get(&key, text) {
             return l;
