@@ -86,7 +86,7 @@ pub use table::{
 pub use tabs::Tabs;
 pub use tags::TagInput;
 pub use text_input::TextInput;
-pub use toolbar::{ToolItem, Toolbar};
+pub use toolbar::{ToolItem, ToolStrip, Toolbar};
 pub use tooltip::TooltipPanel;
 pub(crate) use tooltip::tooltip_popup;
 pub use tree::{Tree, TreeCells, TreeData, TreeNode};

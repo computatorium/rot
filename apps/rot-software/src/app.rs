@@ -8,7 +8,7 @@ use rot_sys::cancel::CancelToken;
 use rot_ui::{
     Align, App, Button, Checkbox, Column, ColumnWidth, Container, Empty, Event, Id, JobFailed,
     Label, Layout, MenuItem, MenuSpec, Message, Progress, SearchField, SidebarStack, Space,
-    StatusBar, Table, TableModel, Tone, Ui, Waker, WidgetId,
+    StatusBar, Table, TableModel, Tone, ToolStrip, Ui, Waker, WidgetId,
 };
 
 use crate::config::Config;
@@ -148,12 +148,8 @@ fn name_of(ui: &Ui, id: Id<Tbl>, key: u64) -> Option<String> {
         .map(|r| r.key.clone())
 }
 
-fn bar(ui: &mut Ui, parent: Id<Container>) -> Id<Container> {
-    ui.add(
-        parent,
-        Container::new(),
-        Layout::row().gap(Space::Sm).align(Align::Center),
-    )
+fn bar(ui: &mut Ui, parent: Id<Container>) -> ToolStrip {
+    ToolStrip::new(ui, parent)
 }
 
 fn page(ui: &mut Ui, stack: Id<SidebarStack>) -> Id<Container> {
@@ -454,11 +450,7 @@ impl Software {
     fn build_search(ui: &mut Ui, stack: Id<SidebarStack>) -> SearchPage {
         let p = page(ui, stack);
         let b = bar(ui, p);
-        let field = ui.add(
-            b,
-            SearchField::new().placeholder("Search the repositories (pacman -Ss)"),
-            Layout::default().grow(1.0),
-        );
+        let field = b.search(ui, "Search the repositories (pacman -Ss)");
         let go = ui.add(b, Button::new("Search"), Layout::default());
         let install = ui.add(b, Button::new("Install"), Layout::default());
         let remove = ui.add(b, Button::new("Remove"), Layout::default());
@@ -493,11 +485,7 @@ impl Software {
     fn build_installed(ui: &mut Ui, stack: Id<SidebarStack>) -> InstalledPage {
         let p = page(ui, stack);
         let b = bar(ui, p);
-        let filter = ui.add(
-            b,
-            SearchField::new().placeholder("Filter explicitly installed packages"),
-            Layout::default().grow(1.0),
-        );
+        let filter = b.search(ui, "Filter explicitly installed packages");
         let orphans = ui.add(b, Checkbox::new("Orphans", false), Layout::default());
         let remove = ui.add(b, Button::new("Remove selected"), Layout::default());
         let remove_orphans = ui.add(b, Button::new("Remove orphans"), Layout::default());

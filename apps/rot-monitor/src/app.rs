@@ -7,7 +7,7 @@ use rot_ui::{
     Align, App, Button, Checkbox, Column, ColumnWidth, ComboBox, Container, DialogId, DialogResult,
     Event, Id, JobFailed, Label, Layout, LevelMeter, MESSAGE_CONFIRM, Menu, MenuBar, MenuItem,
     MenuSpec, Message, MessageDialog, SearchField, Separator, SidebarStack, SortDir, Space,
-    Sparkline, StatusBar, Table, TableModel, Tone, Tree, Ui, Waker, WidgetId,
+    Sparkline, StatusBar, Table, TableModel, Tone, ToolStrip, Tree, Ui, Waker, WidgetId,
 };
 
 use crate::config::{Config, TABS};
@@ -234,12 +234,8 @@ fn tab_from(name: &str) -> Tab {
         .unwrap_or(Tab::Processes)
 }
 
-fn bar(ui: &mut Ui, parent: impl Into<WidgetId>) -> Id<Container> {
-    ui.add(
-        parent,
-        Container::new(),
-        Layout::row().gap(Space::Sm).align(Align::Center),
-    )
+fn bar(ui: &mut Ui, parent: impl Into<WidgetId>) -> ToolStrip {
+    ToolStrip::new(ui, parent)
 }
 
 fn page(ui: &mut Ui, stack: Id<SidebarStack>) -> Id<Container> {
@@ -363,11 +359,7 @@ impl Monitor {
     fn build_processes(ui: &mut Ui, stack: Id<SidebarStack>, cfg: &Config) -> ProcPage {
         let p = page(ui, stack);
         let b = bar(ui, p);
-        let filter = ui.add(
-            b,
-            SearchField::new().placeholder("Filter by name, user, command or pid"),
-            Layout::default().grow(1.0),
-        );
+        let filter = b.search(ui, "Filter by name, user, command or pid");
         let tree = ui.add(
             b,
             Checkbox::new("Tree", cfg.processes.tree),
@@ -455,11 +447,7 @@ impl Monitor {
             ComboBox::new(TYPES.iter().map(|t| t.0), Some(0)),
             Layout::default(),
         );
-        let filter = ui.add(
-            b,
-            SearchField::new().placeholder("Filter by name or description"),
-            Layout::default().grow(1.0),
-        );
+        let filter = b.search(ui, "Filter by name or description");
         let note = ui.add(p, Label::new("").tone(Tone::Muted), Layout::default());
         let cols = vec![
             Column::new("Unit").chars(32.0).sortable(true),
@@ -506,17 +494,8 @@ impl Monitor {
             ComboBox::new(PRIORITY_CHOICES.iter().map(|p| p.0), Some(0)),
             Layout::default(),
         );
-        let m = ui.theme().metrics;
-        let unit = ui.add(
-            b,
-            SearchField::new().placeholder("Unit"),
-            Layout::default().width(m.search_w),
-        );
-        let text = ui.add(
-            b,
-            SearchField::new().placeholder("Search the messages"),
-            Layout::default().grow(1.0),
-        );
+        let unit = b.search(ui, "Unit");
+        let text = b.search(ui, "Search the messages");
         let pause = ui.add(b, Button::new("Pause"), Layout::default());
         let clear = ui.add(b, Button::new("Clear"), Layout::default());
         let store = Rc::new(RefCell::new(Store::new(cfg.logs.buffer)));

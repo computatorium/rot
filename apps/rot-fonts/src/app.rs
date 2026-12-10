@@ -6,9 +6,9 @@ use rot_ui::standard::{Component, about_dialog, help_dialog, problem_line};
 use rot_ui::{
     Align, App, Button, Canvas, ClipData, Column, ColumnWidth, ComboBox, Container, DialogId,
     DialogResult, Elide, Empty, Event, FILE_OK, FileDialog, Id, JobFailed, Label, Layout,
-    LookOverride, MESSAGE_CONFIRM, MenuBar, MenuItem, MenuSpec, Message, MessageDialog, Separator,
-    Slider, Space, SplitPane, StatusBar, TEXT_MIMES, Table, Tabs, TextInput, Tone, Ui, Waker,
-    WidgetId, detail_grid, detail_row, standard_menu_bar,
+    LookOverride, MESSAGE_CONFIRM, MenuBar, MenuItem, MenuSpec, Message, MessageDialog,
+    SearchField, Separator, Slider, Space, SplitPane, StatusBar, TEXT_MIMES, Table, Tabs,
+    TextInput, Tone, ToolStrip, Ui, Waker, WidgetId, detail_grid, detail_row, standard_menu_bar,
 };
 use rot_ui::{Face, FacePin, Family, TextStyle};
 
@@ -108,7 +108,7 @@ pub struct Fonts {
     generation: u32,
     size: f32,
     table: Id<Table<Rows>>,
-    search: Id<TextInput>,
+    search: Id<SearchField>,
     category: Id<ComboBox>,
     language: Id<ComboBox>,
     tabs: Id<Tabs>,
@@ -210,19 +210,15 @@ impl Fonts {
                 .gap(Space::Sm)
                 .pad(Space::Sm),
         );
-        let search = ui.add(
-            left,
-            TextInput::new().placeholder("Search families"),
-            Layout::default(),
-        );
-        let filters = ui.add(left, Container::new(), Layout::row().gap(Space::Xs));
-        let category = ui.add(
-            filters,
+        let filters = ToolStrip::new(ui, left);
+        let search = filters.search(ui, "Search families");
+        let category = filters.add(
+            ui,
             ComboBox::new(CATEGORIES, Some(0)),
             Layout::default().grow(1.0),
         );
-        let language = ui.add(
-            filters,
+        let language = filters.add(
+            ui,
             ComboBox::new([ALL_LANGUAGES], Some(0)),
             Layout::default().grow(1.0),
         );
