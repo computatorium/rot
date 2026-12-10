@@ -71,6 +71,7 @@ impl Editor {
             read_only,
             tab_width: width,
             insert_spaces: spaces,
+            tab_indents: true,
             auto_indent: e.auto_indent,
             auto_close: e.auto_close_brackets,
             show_whitespace: self.view.whitespace,
