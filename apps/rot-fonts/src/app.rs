@@ -10,7 +10,7 @@ use rot_ui::{
     Slider, Space, SplitPane, StatusBar, TEXT_MIMES, Table, Tabs, TextInput, Tone, Ui, Waker,
     WidgetId, form_row, standard_menu_bar,
 };
-use rot_ui::{Face, Family, TextStyle};
+use rot_ui::{Face, FacePin, Family, TextStyle};
 
 use crate::cache;
 use crate::config::{Config, Mode};
@@ -65,6 +65,7 @@ struct Pin {
     weight: u16,
     italic: bool,
     size: f32,
+    pin: Option<FacePin>,
 }
 
 enum Tag {
@@ -98,7 +99,7 @@ pub struct Fonts {
     face: usize,
     loaded: Option<Loaded>,
     owner: Option<String>,
-    alias: Option<String>,
+    pin: Option<FacePin>,
     names: Option<NameSearch>,
     overrides: Vec<([u8; 4], bool)>,
     pins: Vec<Pin>,
@@ -372,7 +373,7 @@ impl Fonts {
             face: 0,
             loaded: None,
             owner: None,
-            alias: None,
+            pin: None,
             names: None,
             overrides: Vec::new(),
             pins: Vec::new(),
@@ -756,16 +757,7 @@ impl Fonts {
             })
         });
         let face = self.face().map(|(_, f)| f.clone());
-        self.alias = {
-            let mut text = ui.env().text.borrow_mut();
-            match face {
-                Some(f) => text.pin_face(&f).ok(),
-                None => {
-                    text.unpin_face();
-                    None
-                }
-            }
-        };
+        self.pin = face.and_then(|f| ui.env().text.borrow_mut().pin_face(&f).ok());
         rot_sys::mem::release_heap();
         self.owner = None;
         self.names = None;
@@ -917,7 +909,7 @@ impl Fonts {
         let shown = self
             .face()
             .map(|(e, f)| (e.family.name.clone(), f.weight, f.italic));
-        let alias = self.alias.clone();
+        let alias = self.pin.as_ref().map(|p| p.alias().to_owned());
         let cps = self
             .loaded
             .as_ref()
@@ -965,7 +957,7 @@ impl Fonts {
         let ty = ui.theme().tokens.typography.clone();
         Some(
             TextStyle::ui(&ty)
-                .family(self.alias.as_deref().unwrap_or(&e.family.name))
+                .family(self.pin.as_ref().map_or(&e.family.name, |p| p.alias()))
                 .weight(f.weight)
                 .italic(f.italic)
                 .with_size(size)
@@ -1041,7 +1033,7 @@ impl Fonts {
                 Layout::default(),
             );
             let style = TextStyle::ui(&ty)
-                .family(&p.family)
+                .family(p.pin.as_ref().map_or(&p.family, |q| q.alias()))
                 .weight(p.weight)
                 .italic(p.italic)
                 .with_size(p.size);
@@ -1059,7 +1051,10 @@ impl Fonts {
             self.problem(ui, "Choose a font first.");
             return;
         };
+        let face = f.clone();
+        let handle = ui.env().text.borrow_mut().pin_face(&face).ok();
         let pin = Pin {
+            pin: handle,
             family: e.family.name.clone(),
             style: f.style.clone(),
             weight: f.weight,

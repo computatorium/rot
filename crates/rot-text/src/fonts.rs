@@ -1,4 +1,6 @@
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use anyhow::{Context, Result, bail};
 use parley::FontContext;
@@ -29,12 +31,57 @@ pub struct Family {
 const PIN_PREFIX: &str = "rot-face:";
 const MAX_FACE_BYTES: u64 = 128 << 20;
 
-pub(crate) struct Pinned {
+type FaceAttr = (FontWidth, FontStyle, FontWeight);
+
+struct Slot {
     path: PathBuf,
     index: u32,
     alias: String,
     family: FamilyId,
-    attrs: Vec<(FontWidth, FontStyle, FontWeight)>,
+    attr: FaceAttr,
+    count: usize,
+}
+
+#[derive(Default)]
+pub(crate) struct PinTable {
+    live: Vec<Slot>,
+    released: Vec<Slot>,
+}
+
+pub struct FacePin {
+    alias: String,
+    path: PathBuf,
+    index: u32,
+    table: Rc<RefCell<PinTable>>,
+}
+
+impl FacePin {
+    pub fn alias(&self) -> &str {
+        &self.alias
+    }
+}
+
+impl Drop for FacePin {
+    fn drop(&mut self) {
+        let Ok(mut t) = self.table.try_borrow_mut() else {
+            return;
+        };
+        let Some(at) = t
+            .live
+            .iter()
+            .position(|s| s.path == self.path && s.index == self.index)
+        else {
+            return;
+        };
+        if let Some(s) = t.live.get_mut(at) {
+            s.count = s.count.saturating_sub(1);
+            if s.count > 0 {
+                return;
+            }
+        }
+        let slot = t.live.swap_remove(at);
+        t.released.push(slot);
+    }
 }
 
 const POST_FIXED_PITCH_AT: u64 = 12;
@@ -79,6 +126,7 @@ impl TextSystem {
     }
 
     pub fn families(&mut self) -> Vec<Family> {
+        self.sweep_pins();
         let names: Vec<String> = self
             .fcx
             .collection
@@ -126,70 +174,103 @@ impl TextSystem {
         Ok(names)
     }
 
-    pub fn pin_face(&mut self, face: &Face) -> Result<String> {
-        if let Some(p) = &self.pinned
-            && p.path == face.path
-            && p.index == face.index
-        {
-            return Ok(p.alias.clone());
-        }
-        self.unpin_face();
-        let bytes = rot_sys::fsutil::read_bytes_capped(&face.path, MAX_FACE_BYTES)
-            .with_context(|| format!("cannot read {}", face.path.display()))?;
-        let alias = format!("{PIN_PREFIX}{}#{}", face.path.display(), face.index);
+    pub fn pin_face(&mut self, face: &Face) -> Result<FacePin> {
+        self.sweep_pins();
+        let found = {
+            let mut t = self.pins.borrow_mut();
+            t.live
+                .iter_mut()
+                .find(|s| s.path == face.path && s.index == face.index)
+                .map(|s| {
+                    s.count += 1;
+                    s.alias.clone()
+                })
+        };
+        let alias = match found {
+            Some(alias) => alias,
+            None => {
+                let alias = format!("{PIN_PREFIX}{}#{}", face.path.display(), face.index);
+                let (family, attr) = self.register_pin(&face.path, face.index, &alias)?;
+                self.pins.borrow_mut().live.push(Slot {
+                    path: face.path.clone(),
+                    index: face.index,
+                    alias: alias.clone(),
+                    family,
+                    attr,
+                    count: 1,
+                });
+                self.bump_epoch();
+                alias
+            }
+        };
+        Ok(FacePin {
+            alias,
+            path: face.path.clone(),
+            index: face.index,
+            table: Rc::clone(&self.pins),
+        })
+    }
+
+    fn register_pin(
+        &mut self,
+        path: &Path,
+        index: u32,
+        alias: &str,
+    ) -> Result<(FamilyId, FaceAttr)> {
+        let bytes = rot_sys::fsutil::read_bytes_capped(path, MAX_FACE_BYTES)
+            .with_context(|| format!("cannot read {}", path.display()))?;
         let registered = self.fcx.collection.register_fonts(
             Blob::from(bytes),
             Some(FontInfoOverride {
-                family_name: Some(&alias),
+                family_name: Some(alias),
                 ..FontInfoOverride::default()
             }),
         );
         let Some((family, infos)) = registered.into_iter().next() else {
-            bail!("{} is not a font file", face.path.display());
+            bail!("{} is not a font file", path.display());
         };
-        let attrs: Vec<(FontWidth, FontStyle, FontWeight)> = infos
-            .iter()
-            .map(|f| (f.width(), f.style(), f.weight()))
-            .collect();
-        let own = infos
-            .iter()
-            .find(|f| f.index() == face.index)
-            .map(|f| (f.width(), f.style(), f.weight()));
-        self.pinned = Some(Pinned {
-            path: face.path.clone(),
-            index: face.index,
-            alias: alias.clone(),
-            family,
-            attrs: attrs.clone(),
-        });
+        let attr_of = |f: &FontInfo| (f.width(), f.style(), f.weight());
+        let own = infos.iter().find(|f| f.index() == index).map(attr_of);
+        for attr in infos.iter().map(attr_of).filter(|a| Some(*a) != own) {
+            self.fcx
+                .collection
+                .unregister_font(family, attr.0, attr.1, attr.2);
+        }
         let Some(own) = own else {
-            self.unpin_face();
-            bail!("{} has no face {}", face.path.display(), face.index);
+            bail!("{} has no face {index}", path.display());
         };
-        for (w, s, t) in attrs.iter().filter(|a| **a != own) {
-            self.fcx.collection.unregister_font(family, *w, *s, *t);
-        }
-        if let Some(p) = &mut self.pinned {
-            p.attrs = vec![own];
-        }
-        self.bump_epoch();
-        Ok(alias)
+        Ok((family, own))
     }
 
-    pub fn unpin_face(&mut self) {
-        if let Some(p) = self.pinned.take() {
-            for (w, s, t) in p.attrs {
-                self.fcx.collection.unregister_font(p.family, w, s, t);
-            }
-            self.bump_epoch();
+    fn sweep_pins(&mut self) {
+        let released = std::mem::take(&mut self.pins.borrow_mut().released);
+        if released.is_empty() {
+            return;
         }
+        for s in released {
+            self.fcx
+                .collection
+                .unregister_font(s.family, s.attr.0, s.attr.1, s.attr.2);
+        }
+        self.bump_epoch();
     }
 
     pub fn reload_fonts(&mut self) {
-        self.pinned = None;
+        let live = {
+            let mut t = self.pins.borrow_mut();
+            t.released.clear();
+            std::mem::take(&mut t.live)
+        };
         self.added.retain(|p| p.is_file());
         self.fcx = FontContext::new();
         self.fcx.collection.load_fonts_from_paths(&self.added);
+        for mut s in live {
+            if let Ok((family, attr)) = self.register_pin(&s.path, s.index, &s.alias) {
+                s.family = family;
+                s.attr = attr;
+                self.pins.borrow_mut().live.push(s);
+            }
+        }
         self.bump_epoch();
     }
 }

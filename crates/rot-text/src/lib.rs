@@ -13,7 +13,7 @@ use parley::{FontContext, Language, LayoutContext};
 pub use rot_theme::Rgba;
 
 pub use cache::{CacheStats, GlyphCache};
-pub use fonts::{Face, Family};
+pub use fonts::{Face, FacePin, Family};
 pub use layout::{LineInfo, Motion, TextLayout};
 pub use paragraph::Paragraph;
 pub use raster::{Canvas, PixelOrder};
@@ -89,7 +89,7 @@ pub struct TextSystem {
     pub(crate) placed: Vec<(cache::GlyphKey, i32, i32)>,
 
     pub(crate) added: Vec<std::path::PathBuf>,
-    pub(crate) pinned: Option<fonts::Pinned>,
+    pub(crate) pins: std::rc::Rc<std::cell::RefCell<fonts::PinTable>>,
     pub(crate) mono: Option<(u32, std::collections::BTreeSet<String>)>,
 }
 
@@ -123,7 +123,7 @@ impl TextSystem {
             config: RenderConfig::default(),
             placed: Vec::new(),
             added: Vec::new(),
-            pinned: None,
+            pins: Default::default(),
             mono: None,
         }
     }
