@@ -115,6 +115,9 @@ package_rot-defaults() {
   install -d "$pkgdir/usr/share/rot/xdg"
   cp -r --no-preserve=ownership arch/defaults/xdg/. "$pkgdir/usr/share/rot/xdg/"
   install -Dm644 arch/defaults/user-tmpfiles.d/rot-theme.conf -t "$pkgdir/usr/lib/user-tmpfiles.d"
+  install -Dm644 arch/defaults/environment.d/50-rot-ssh-agent.conf -t "$pkgdir/usr/lib/environment.d"
+  install -d "$pkgdir/usr/lib/systemd/user/sockets.target.wants"
+  ln -s ../ssh-agent.socket "$pkgdir/usr/lib/systemd/user/sockets.target.wants/ssh-agent.socket"
 }
 
 package_rot-services() {
@@ -171,11 +174,10 @@ package_rot-shell-defaults() {
 
 package_rot-wm() {
   pkgdesc='Rot tiling Wayland compositor'
-  depends=(gcc-libs glibc libinput seatd mesa libxkbcommon systemd-libs libdrm wayland rot-data lcms2 libheif adwaita-cursors systemd)
+  depends=(gcc-libs glibc libinput seatd mesa libxkbcommon systemd-libs libdrm wayland rot-data lcms2 libheif adwaita-cursors systemd swaylock)
   optdepends=('foot: terminal of the default Super+Return binding'
               'rot-launch: launcher of the default Super+d binding'
               'rot-shell: bar and notifications of the Rot session (user service of rot-session.target)'
-              'swaylock: screen locking (ext-session-lock-v1)'
               'xdg-desktop-portal-wlr: screenshots and screencasts for portal clients'
               'xorg-xwayland: X11 programs and games ([xwayland] enable)'
               'rot-cli: rot theme apply at session start'
@@ -187,16 +189,18 @@ package_rot-wm() {
   install -Dm644 apps/rot-wm/data/wm.schema.toml -t "$pkgdir/usr/share/rot/schema"
   install -Dm644 apps/rot-wm/data/rot.desktop -t "$pkgdir/usr/share/wayland-sessions"
   install -Dm644 arch/systemd/rot-session.target -t "$pkgdir/usr/lib/systemd/user"
+  install -Dm644 arch/portals/rot-portals.conf -t "$pkgdir/usr/share/xdg-desktop-portal"
 }
 
 package_rot-greeter() {
   pkgdesc='Rot greeter: the themed graphical login screen for greetd (hosted by rot-wm --greeter)'
-  depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data rot-wm rot-cli inter-font lcms2 libheif greetd systemd)
+  depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data rot-wm rot-cli inter-font lcms2 libheif greetd systemd gnome-keyring)
   optdepends=('greetd-tuigreet: text fallback login screen (Settings, Login)'
               'orca: screen reader (rot-greeter exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
   _rot_ui_app rot-greeter Greeter
   install -Dm644 arch/system/rot-greeter/usr/lib/tmpfiles.d/rot-greeter.conf -t "$pkgdir/usr/lib/tmpfiles.d"
+  install -Dm644 arch/system/rot-greeter/usr/lib/pam.d/rot-greeter -t "$pkgdir/usr/lib/pam.d"
   install -Dm644 arch/system/rot-greeter/usr/lib/systemd/system/greetd.service.d/50-rot.conf -t "$pkgdir/usr/lib/systemd/system/greetd.service.d"
 }
 
