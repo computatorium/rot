@@ -10,6 +10,7 @@ const UPPER: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const DIGITS: &str = "0123456789";
 const SYMBOLS: &str = "!@#$%^&*()-_=+[]{};:,.?/~";
 const AMBIGUOUS: &str = "l1IO0o|";
+const BUILTIN_WORDS: &str = include_str!("../data/words.txt");
 const WORD_LIMIT: u64 = 8 << 20;
 const MIN_WORDS: usize = 1024;
 const WORD_MIN: usize = 4;
@@ -114,12 +115,16 @@ fn characters(spec: &Spec) -> Result<Secret, String> {
 }
 
 fn words(spec: &Spec) -> Result<Secret, String> {
-    let text = rot_sys::fsutil::read_capped(&spec.wordlist, WORD_LIMIT).map_err(|e| {
-        format!(
-            "Cannot read the word list {}: {e:#}",
-            spec.wordlist.display()
-        )
-    })?;
+    let text = if spec.wordlist.as_os_str().is_empty() {
+        BUILTIN_WORDS.to_owned()
+    } else {
+        rot_sys::fsutil::read_capped(&spec.wordlist, WORD_LIMIT).map_err(|e| {
+            format!(
+                "Cannot read the word list {}: {e:#}",
+                spec.wordlist.display()
+            )
+        })?
+    };
     let list: Vec<&str> = text
         .lines()
         .map(str::trim)

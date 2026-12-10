@@ -202,7 +202,9 @@ pub fn generate_ssh(p: SshParams) -> Result<PathBuf, String> {
         return Err("Enter a plain file name for the key.".into());
     }
     let private = ssh_dir()?.join(&p.name);
-    if private.exists() || private.with_extension("pub").exists() {
+    let mut public = private.clone().into_os_string();
+    public.push(".pub");
+    if private.exists() || Path::new(&public).exists() {
         return Err(format!("{} already exists.", private.display()));
     }
     let mut cmd = tool("ssh-keygen")?.args(["-q", "-t", p.kind.as_str()]);
