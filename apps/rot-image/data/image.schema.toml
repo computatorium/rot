@@ -345,14 +345,14 @@ menu = "File"
 name = "reveal"
 chord = "Ctrl+E"
 scope = "global"
-label = "Show in Explorer"
+label = "Show in folder"
 menu = "File"
 
 [[command]]
 name = "copy_path"
 chord = "Ctrl+Shift+C"
 scope = "global"
-label = "Copy the path"
+label = "Copy path"
 menu = "Edit"
 
 [[command]]

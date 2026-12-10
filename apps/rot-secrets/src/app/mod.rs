@@ -2,6 +2,7 @@ mod attachments;
 mod autotype;
 mod create;
 mod detail;
+mod drops;
 mod editor;
 mod groups;
 mod health;
@@ -314,6 +315,7 @@ impl Secrets {
             initial,
         };
         s.bind_keys(ui);
+        s.drops_accept(ui);
         if let Some(p) = problem {
             s.problem(ui, p);
         }
@@ -375,6 +377,17 @@ impl Secrets {
             );
             ui.set_hidden(*id, !shown);
         }
+        ui.update(self.menu, |b| {
+            let mut changed = false;
+            for (title, own) in [
+                ("Vault", Page::Vault),
+                ("Keyring", Page::Keyring),
+                ("Keys", Page::Keys),
+            ] {
+                changed |= b.set_menu_visible(title, page == own);
+            }
+            changed
+        });
         match page {
             Page::Vault => self.vault_focus(ui),
             Page::Keyring => ui.set_focus(Some(self.kr.items_id())),
@@ -637,6 +650,11 @@ impl Secrets {
             Event::Command(c) => self.command(ui, &c),
             Event::DialogClosed(id, r) => self.dialog_closed(ui, id, r),
             Event::WindowActive(true) => self.vault_sync(ui),
+            Event::Dropped(w, data, _)
+                if w == ui.root() || w == self.vault.detail_parent().id() =>
+            {
+                self.files_dropped(ui, w, &data)
+            }
             other => {
                 let Some(e) = self.unlock_event(ui, other) else {
                     return;

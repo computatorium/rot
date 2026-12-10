@@ -7,6 +7,7 @@ mod dialog;
 mod edit;
 pub mod env;
 pub mod fields;
+mod file_actions;
 mod finder;
 mod form;
 pub mod geom;
@@ -45,6 +46,10 @@ pub use dialog::{
 };
 pub use edit::{EditKind, History, Step, TextEdit, wipe};
 pub use env::Env;
+pub use file_actions::{
+    COPY_PATH, FileActions, FileOutcome, OPEN_WITH, OpenWith, RENAME, REVEAL, TRASH,
+    open_with_choice, valid_file_name,
+};
 pub use finder::{Field, Finder, Found};
 pub use form::{DetailRow, FormFill, FormRow, detail_grid, detail_row, form_field, form_row};
 pub use geom::{Bounds, PxRect};

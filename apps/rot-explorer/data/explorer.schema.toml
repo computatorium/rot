@@ -355,8 +355,8 @@ menu = "File"
 name = "search"
 chord = "Ctrl+Shift+F"
 scope = "global"
-label = "Search in this folder"
-menu = "Go"
+label = "Search subfolders"
+menu = "Edit"
 
 [[command]]
 name = "eject"

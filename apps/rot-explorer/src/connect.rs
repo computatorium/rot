@@ -24,7 +24,18 @@ pub enum Scheme {
 }
 
 impl Scheme {
-    fn parse(s: &str) -> Option<Scheme> {
+    pub const ALL: [Scheme; 4] = [Scheme::Sftp, Scheme::Smb, Scheme::Dav, Scheme::Davs];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Scheme::Sftp => "SFTP (SSH)",
+            Scheme::Smb => "SMB (Windows share)",
+            Scheme::Dav => "WebDAV",
+            Scheme::Davs => "WebDAV (secure)",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Scheme> {
         match s {
             "sftp" | "ssh" => Some(Scheme::Sftp),
             "smb" | "cifs" => Some(Scheme::Smb),
@@ -34,7 +45,7 @@ impl Scheme {
         }
     }
 
-    fn id(self) -> &'static str {
+    pub fn id(self) -> &'static str {
         match self {
             Scheme::Sftp => "sftp",
             Scheme::Smb => "smb",
@@ -74,9 +85,6 @@ impl Target {
         } else {
             from_url
         };
-        if user.contains(':') {
-            return Err("Enter the password in the password field, not in the address.".into());
-        }
         let (host, port) = match hostport.rsplit_once(':') {
             Some((h, p)) if !p.contains(']') => (
                 h,
@@ -84,6 +92,20 @@ impl Target {
             ),
             _ => (hostport, None),
         };
+        Target::from_parts(scheme, user, host, port, path)
+    }
+
+    pub fn from_parts(
+        scheme: Scheme,
+        user: &str,
+        host: &str,
+        port: Option<u16>,
+        path: &str,
+    ) -> Result<Target, String> {
+        let (user, host, path) = (user.trim(), host.trim(), path.trim());
+        if user.contains(':') {
+            return Err("Enter the password in the password field, not in the user name.".into());
+        }
         if host.is_empty() || !clean(host.trim_matches(['[', ']']), ":") {
             return Err("The server name is not valid.".into());
         }
@@ -92,7 +114,7 @@ impl Target {
         }
         if scheme == Scheme::Smb {
             if path.split('/').next().is_none_or(str::is_empty) {
-                return Err("Add the share to the address, for example smb://server/share.".into());
+                return Err("Add the share to the path, for example share/folder.".into());
             }
             if path.contains(',') {
                 return Err("The share name cannot contain a comma.".into());
