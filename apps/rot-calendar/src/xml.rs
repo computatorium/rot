@@ -81,6 +81,8 @@ fn local_name(tag: &str) -> Option<String> {
     Some(raw.rsplit(':').next()?.to_ascii_lowercase())
 }
 
+const MAX_DEPTH: usize = 64;
+
 pub fn parse(src: &str) -> Option<Node> {
     let mut stack: Vec<Node> = vec![Node::default()];
     let mut rest = src;
@@ -113,6 +115,9 @@ pub fn parse(src: &str) -> Option<Node> {
             if tag.ends_with('/') {
                 stack.last_mut()?.children.push(node);
             } else {
+                if stack.len() > MAX_DEPTH {
+                    return None;
+                }
                 stack.push(node);
             }
             rest = after;

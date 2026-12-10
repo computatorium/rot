@@ -938,6 +938,7 @@ fn sync_collection(http: &Http, dir: &Path, url: &str, state: &mut State) -> Res
 }
 
 fn client(account: &Account) -> Result<Http> {
+    require_secure(&account.url)?;
     Ok(Http {
         user: account.user.clone(),
         password: load_password(account)?,
@@ -986,11 +987,25 @@ pub fn sync_all(accounts: &[Account], accent: Rgba) -> Report {
 }
 
 fn loopback(url: &str) -> bool {
-    let host = url
+    let Some(authority) = url
         .strip_prefix("http://")
-        .and_then(|r| r.split(['/', ':']).next())
-        .unwrap_or("");
-    matches!(host, "localhost" | "127.0.0.1" | "[::1]")
+        .and_then(|r| r.split('/').next())
+    else {
+        return false;
+    };
+    let host = match authority.strip_prefix('[') {
+        Some(v6) => v6.split_once(']').map_or("", |(h, _)| h),
+        None => authority.split(':').next().unwrap_or(""),
+    };
+    matches!(host, "localhost" | "127.0.0.1" | "::1")
+}
+
+fn require_secure(url: &str) -> Result<()> {
+    if url.starts_with("https://") || loopback(url) {
+        Ok(())
+    } else {
+        bail!("the server address must start with https:// unless it is on this computer")
+    }
 }
 
 pub fn add_account(
@@ -1001,9 +1016,7 @@ pub fn add_account(
     accent: Rgba,
 ) -> Result<Report> {
     let url = url.trim();
-    if !(url.starts_with("https://") || loopback(url)) {
-        bail!("the server address must start with https://");
-    }
+    require_secure(url)?;
     if name.trim().is_empty() || user.trim().is_empty() {
         bail!("an account needs a name and a user name");
     }
