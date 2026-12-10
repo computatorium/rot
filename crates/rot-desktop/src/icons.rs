@@ -1,6 +1,6 @@
 use rot_base::Lru;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use rot_theme::Overrides;
 use serde::Deserialize;
@@ -331,7 +331,27 @@ pub fn mime_icon(mime: &str, size: u32) -> Option<String> {
         .find(|n| lookup(n, size, 1).is_some())
 }
 
-pub fn system() -> &'static Icons {
-    static SYSTEM: OnceLock<Icons> = OnceLock::new();
-    SYSTEM.get_or_init(Icons::system)
+static SYSTEM: Mutex<Option<Arc<Icons>>> = Mutex::new(None);
+
+pub fn system() -> Arc<Icons> {
+    let Ok(mut slot) = SYSTEM.lock() else {
+        return Arc::new(Icons::system());
+    };
+    Arc::clone(slot.get_or_insert_with(|| Arc::new(Icons::system())))
+}
+
+pub fn reload() -> bool {
+    let wanted = theme_name();
+    let Ok(mut slot) = SYSTEM.lock() else {
+        return false;
+    };
+    if slot.as_ref().is_some_and(|i| i.theme == wanted) {
+        return false;
+    }
+    *slot = Some(Arc::new(Icons::new(
+        &wanted,
+        base_dirs(),
+        vec![PathBuf::from("/usr/share/pixmaps")],
+    )));
+    true
 }

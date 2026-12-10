@@ -266,6 +266,10 @@ impl Ui {
         }
     }
 
+    pub fn refresh_env(&mut self) {
+        self.sync_env();
+    }
+
     pub fn set_app_style(&mut self, f: impl Fn(&mut Theme) + 'static) {
         self.env.set_app_style(f);
         self.sync_epoch();

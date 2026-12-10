@@ -48,7 +48,7 @@ pub use env::Env;
 pub use finder::{Field, Finder, Found};
 pub use form::{DetailRow, FormFill, FormRow, detail_grid, detail_row, form_field, form_row};
 pub use geom::{Bounds, PxRect};
-pub use image::{Image, ImageStore, icon, set_icon_resolver};
+pub use image::{Image, ImageStore, icon, icons_changed, set_icon_resolver};
 pub use layout::{Align, Arrange, Direction, Justify, Layout, MAX_TRACKS, Size, Space, Track};
 pub use paint::{Painter, read_pixel, render_path};
 pub use popup::{

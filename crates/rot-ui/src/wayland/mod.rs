@@ -46,7 +46,8 @@ use crate::popup::PopupResult;
 use crate::standard::Component;
 use crate::surfaces::{OutputEvent, OutputId, OutputInfo, Registry, SurfaceId};
 use crate::ui::Ui;
-use crate::watch::{Reload, ThemeWatch, Watcher, appearance_dirs};
+use crate::watch::{Reload, ThemeWatch};
+use rot_core::watch::{ConfigWatcher, config_dirs};
 use crate::widget::{CursorShape, Event, SurfaceRequest};
 use rot_core::config::Loaded;
 
@@ -136,7 +137,7 @@ pub struct State {
 
     drag: Option<data::Drag>,
     drag_out: Option<data::DragOut>,
-    watch: Option<(Watcher, ThemeWatch)>,
+    watch: Option<(ConfigWatcher, ThemeWatch)>,
     config_tx: sctk::reexports::calloop::channel::Sender<rot_core::config::LayerTexts>,
     #[cfg(feature = "accessibility")]
     a11y: Option<crate::a11y::A11y>,
@@ -210,7 +211,7 @@ where
     let compositor = CompositorState::bind(&globals, &qh).context("wl_compositor missing")?;
     let shm = Shm::bind(&globals, &qh).context("wl_shm missing")?;
     let subcompositor = video::bind(&compositor, &globals, &qh);
-    let watch = match Watcher::new(appearance_dirs()) {
+    let watch = match ConfigWatcher::new(config_dirs()) {
         Ok(w) => Some((w, ThemeWatch::new(tokens))),
         Err(e) => {
             eprintln!("rot-ui: not watching rot.toml for changes: {e}");
@@ -698,6 +699,13 @@ impl State {
             return;
         }
 
+        if changed.iter().any(|n| n == "rot.toml") && rot_desktop::icons::reload() {
+            crate::image::icons_changed();
+            for w in &mut self.wins {
+                w.ui.refresh_env();
+            }
+        }
+
         for component in changed
             .iter()
             .filter(|n| n.as_str() != "rot.toml")
@@ -728,6 +736,9 @@ impl State {
 
                 if let Some(w) = self.main_idx().and_then(|m| self.wins.get_mut(m)) {
                     w.ui.set_tokens(&t);
+                }
+                for w in &mut self.wins {
+                    w.ui.refresh_env();
                 }
                 self.with_app(|app, h| app.theme_changed(h, &t));
             }
