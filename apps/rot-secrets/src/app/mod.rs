@@ -323,6 +323,11 @@ impl Secrets {
         self.status_expires(STATUS_SECS);
     }
 
+    pub(crate) fn status_clear(&mut self, ui: &mut Ui) {
+        self.status_token += 1;
+        ui.update(self.status, |s| s.clear_message());
+    }
+
     pub(crate) fn problem(&mut self, ui: &mut Ui, t: impl Into<String>) {
         let t = t.into();
         ui.update(self.status, |s| s.set_message(t, Tone::Urgent));

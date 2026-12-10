@@ -6,12 +6,12 @@ use rot_kdbx::yubikey::Slot;
 use rot_sys::secret::Secret;
 use rot_ui::{
     Align, Button, ButtonStyle, ComboBox, Container, DialogId, DialogResult, Event, FileDialog, Id,
-    Label, Layout, LevelMeter, RadioGroup, Slider, Space, TextInput, Tone, Ui, Value, WidgetId,
+    Label, Layout, RadioGroup, Slider, Space, TextInput, Tone, Ui, Value, WidgetId,
 };
 use rot_vault::generate::{self, Preset};
 use rot_vault::unlock::{Credentials, KdfKind, Security};
 
-use super::vault_page::show_strength;
+use super::vault_page::StrengthMeter;
 use super::worker::{NewKey, Tuning};
 use crate::dialogs;
 
@@ -119,11 +119,12 @@ enum Pick {
 }
 
 pub struct KeyForm {
+    replacing: bool,
     presets: Vec<Preset>,
     slots: Vec<Slot>,
     password: Option<Id<TextInput>>,
     repeat: Option<Id<TextInput>>,
-    meter: Option<Id<LevelMeter>>,
+    meter: Option<StrengthMeter>,
     suggest: Option<Id<Button>>,
     mode: Option<Id<RadioGroup>>,
     key_label: Option<Id<Label>>,
@@ -133,8 +134,9 @@ pub struct KeyForm {
 }
 
 impl KeyForm {
-    pub fn new(presets: Vec<Preset>, slots: Vec<Slot>) -> KeyForm {
+    pub fn new(presets: Vec<Preset>, slots: Vec<Slot>, replacing: bool) -> KeyForm {
         KeyForm {
+            replacing,
             presets,
             slots,
             password: None,
@@ -154,19 +156,16 @@ impl KeyForm {
     }
 
     pub fn build(&mut self, ui: &mut Ui, col: Id<Container>) {
-        caption(ui, col, "Master password");
+        let (first, second) = if self.replacing {
+            ("New master password", "Repeat new password")
+        } else {
+            ("Master password", "Repeat password")
+        };
+        caption(ui, col, first);
         self.password = Some(ui.add(col, TextInput::password(), Layout::default()));
-        caption(ui, col, "Repeat password");
+        caption(ui, col, second);
         self.repeat = Some(ui.add(col, TextInput::password(), Layout::default()));
-        self.meter = Some(
-            ui.add(
-                col,
-                LevelMeter::new("Password strength")
-                    .levels(2.0, 2.0)
-                    .show_value(true),
-                Layout::default(),
-            ),
-        );
+        self.meter = Some(StrengthMeter::build(ui, col, "Password strength"));
         self.suggest = Some(ui.add(
             col,
             Button::new("Suggest a passphrase").style(ButtonStyle::Compact),
@@ -229,7 +228,7 @@ impl KeyForm {
             return;
         };
         let text = ui.get(p).map(|t| t.value().to_string()).unwrap_or_default();
-        show_strength(ui, m, &text, &[]);
+        m.show(ui, &text, &[]);
     }
 
     fn suggest(&self, ui: &mut Ui) {

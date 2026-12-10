@@ -191,7 +191,15 @@ impl Secrets {
             .map(|p| p.display().to_string())
             .or_else(|| paths.first().cloned());
         self.unlock.path = current.as_ref().map(PathBuf::from);
-        let labels: Vec<String> = paths.iter().map(|p| self.unlock_label(p)).collect();
+        let names: Vec<String> = paths.iter().map(|p| self.vault_name(p)).collect();
+        let labels: Vec<String> = paths
+            .iter()
+            .zip(&names)
+            .map(|(p, n)| {
+                let shared = names.iter().filter(|o| *o == n).count() > 1;
+                unlock_label(p, n, shared)
+            })
+            .collect();
         let at = current
             .as_ref()
             .and_then(|c| paths.iter().position(|p| p == c));
@@ -413,18 +421,6 @@ impl Secrets {
             .unwrap_or_else(|| stem(path))
     }
 
-    fn unlock_label(&self, path: &str) -> String {
-        let name = self.vault_name(path);
-        match std::path::Path::new(path)
-            .parent()
-            .and_then(|d| d.file_name())
-            .and_then(|n| n.to_str())
-        {
-            Some(dir) => format!("{name}  ({dir})"),
-            None => name,
-        }
-    }
-
     pub(crate) fn unlock_named(&mut self, path: &str, name: &str) {
         if self.state.name(path, name)
             && let Err(e) = self.state.save()
@@ -456,4 +452,18 @@ fn stem(path: &str) -> String {
         .and_then(|n| n.to_str())
         .unwrap_or(path)
         .to_string()
+}
+
+fn unlock_label(path: &str, name: &str, shared: bool) -> String {
+    if !shared {
+        return name.to_string();
+    }
+    match std::path::Path::new(path)
+        .parent()
+        .and_then(|d| d.file_name())
+        .and_then(|n| n.to_str())
+    {
+        Some(dir) => format!("{name}  ({dir})"),
+        None => name.to_string(),
+    }
 }

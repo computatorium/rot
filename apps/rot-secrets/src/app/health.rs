@@ -64,6 +64,7 @@ const SECTIONS: [Section; 6] = [
 
 pub struct HealthView {
     root: Id<Container>,
+    summary: Id<Label>,
     numbers: Vec<Id<Label>>,
     breach: Id<Switch>,
     check: Id<Button>,
@@ -86,6 +87,7 @@ impl HealthView {
                 .align(Align::Stretch)
                 .grow(1.0),
         );
+        let summary = ui.add(root, Label::new("").tone(Tone::Muted), Layout::default());
         let counts = ui.add(
             root,
             Container::new(),
@@ -149,6 +151,7 @@ impl HealthView {
         ui.set_hidden(root, true);
         HealthView {
             root,
+            summary,
             numbers,
             breach,
             check,
@@ -166,6 +169,12 @@ impl HealthView {
     }
 
     fn fill(&self, ui: &mut Ui, report: &HealthReport, entries: &[EntrySummary]) {
+        let flagged = report.items.len();
+        let text = format!(
+            "{} flagged. An item appears under each heading that applies.",
+            rot_core::fmt::count(flagged, "item", "items")
+        );
+        ui.update(self.summary, |l| l.set_text(text));
         let counts = counts_of(report);
         for (id, n) in self.numbers.iter().zip(counts) {
             ui.update(*id, |l| set_heading(l, &n.to_string()));

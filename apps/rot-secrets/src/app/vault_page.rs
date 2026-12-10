@@ -42,19 +42,43 @@ pub fn set_heading(label: &mut Label, text: &str) -> bool {
     }]) | changed
 }
 
-pub fn show_strength(ui: &mut Ui, meter: Id<LevelMeter>, password: &str, inputs: &[&str]) {
-    ui.set_hidden(meter, password.is_empty());
-    if password.is_empty() {
-        return;
+#[derive(Clone, Copy)]
+pub struct StrengthMeter {
+    root: Id<Container>,
+    meter: Id<LevelMeter>,
+}
+
+impl StrengthMeter {
+    pub fn build(ui: &mut Ui, parent: Id<Container>, name: &str) -> StrengthMeter {
+        let root = ui.add(
+            parent,
+            Container::new(),
+            Layout::column()
+                .pad_xy(Space::Sm, Space::None)
+                .align(Align::Stretch),
+        );
+        let meter = ui.add(
+            root,
+            LevelMeter::new(name).levels(2.0, 2.0).show_value(true),
+            Layout::default(),
+        );
+        StrengthMeter { root, meter }
     }
-    let (score, _) = strength::score(password, inputs);
-    let value = (f32::from(score) + 1.0) / 5.0;
-    let label = strength::label(score).to_string();
-    ui.update(meter, |m| {
-        let a = m.set_value(value);
-        let b = m.set_value_text(label);
-        a || b
-    });
+
+    pub fn show(&self, ui: &mut Ui, password: &str, inputs: &[&str]) {
+        ui.set_hidden(self.root, password.is_empty());
+        if password.is_empty() {
+            return;
+        }
+        let (score, _) = strength::score(password, inputs);
+        let value = (f32::from(score) + 1.0) / 5.0;
+        let label = strength::label(score).to_string();
+        ui.update(self.meter, |m| {
+            let a = m.set_value(value);
+            let b = m.set_value_text(label);
+            a || b
+        });
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -73,10 +97,7 @@ impl Filter {
         match self {
             Filter::All => live,
             Filter::Favourites => live && e.favourite,
-            Filter::Watchtower => {
-                let f = &e.flags;
-                live && (f.weak || f.reused || f.old || f.pwned || f.expired)
-            }
+            Filter::Watchtower => live && e.flags.any(),
             Filter::Expiring => live && (e.flags.expiring || e.flags.expired),
             Filter::Trash => e.in_trash,
             Filter::Tag(t) => live && e.tags.contains(t),
@@ -504,12 +525,10 @@ impl Secrets {
                 note,
             } => {
                 self.vault_apply(ui, *listing, select);
-                if let Some(Note { text, urgent }) = note {
-                    if urgent {
-                        self.problem(ui, text);
-                    } else {
-                        self.say(ui, text);
-                    }
+                match note {
+                    Some(Note { text, urgent: true }) => self.problem(ui, text),
+                    Some(Note { text, .. }) => self.say(ui, text),
+                    None => self.status_clear(ui),
                 }
                 self.editor_saved(ui);
                 self.health_refresh(ui);
@@ -526,8 +545,14 @@ impl Secrets {
                 self.health_refresh(ui);
             }
             Msg::GeneratorHistory(items) => self.generator_with_history(ui, items),
-            Msg::KeyVerified => self.change_key_verified(ui),
-            Msg::KeyRejected(text) => self.change_key_rejected(ui, &text),
+            Msg::KeyVerified => {
+                self.status_clear(ui);
+                self.change_key_verified(ui);
+            }
+            Msg::KeyRejected(text) => {
+                self.status_clear(ui);
+                self.change_key_rejected(ui, &text);
+            }
             Msg::Ssh(view) => self.keys_vault_loaded(ui, *view),
             Msg::AutoTyping => ui.minimize(),
             Msg::Searched { seq, ids } => {
@@ -555,7 +580,9 @@ impl Secrets {
                 self.vault.task.finish(ui);
                 self.health_finished(ui);
                 self.editor_failed(ui);
-                if !text.is_empty() {
+                if text.is_empty() {
+                    self.status_clear(ui);
+                } else {
                     self.problem(ui, text);
                 }
             }
@@ -758,7 +785,7 @@ impl Secrets {
             t.select_keys(&keep);
             true
         });
-        if empty {
+        if empty && !watch {
             let hint = if self.vault.searching() {
                 "Nothing matches that search."
             } else if self.vault.filter == Filter::All {
@@ -1031,6 +1058,10 @@ impl Secrets {
             }
             Event::SelectionChanged(w, i) if w == self.vault.filters.id() => {
                 if let Some(f) = self.vault.filter_list.get(i).cloned() {
+                    if f == Filter::Watchtower {
+                        self.vault.selected = None;
+                        self.detail_clear(ui);
+                    }
                     self.vault.filter = f;
                     self.vault_rebuild(ui);
                 }

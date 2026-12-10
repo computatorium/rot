@@ -185,7 +185,7 @@ impl Secrets {
         let presets: Vec<Preset> = generate::presets_from_config(&self.config.generator.presets);
         let slots: Vec<Slot> = self.unlock_slots().to_vec();
         let wizard = Wizard {
-            form: KeyForm::new(presets, slots),
+            form: KeyForm::new(presets, slots, false),
             name: None,
             where_: None,
             choose: None,

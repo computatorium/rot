@@ -5,8 +5,8 @@ use rot_kdbx::Value;
 use rot_sys::secret::Secret;
 use rot_ui::{
     Align, Button, ButtonStyle, Checkbox, ComboBox, Container, DateEdit, DialogResult, Event,
-    FILE_OK, FileDialog, Id, Label, Layout, LevelMeter, MessageDialog, Space, SpinBox, Switch,
-    TagInput, TextArea, TextInput, TimeEdit, Tone, Ui, WidgetId,
+    FILE_OK, FileDialog, Id, Label, Layout, MessageDialog, Space, SpinBox, Switch, TagInput,
+    TextArea, TextInput, TimeEdit, Tone, Ui, WidgetId,
 };
 use rot_vault::Uuid;
 use rot_vault::edit::{Edit, EntryDraft};
@@ -17,7 +17,7 @@ use super::autotype::AutotypeForm;
 use super::detail::Pane;
 use super::keyform::caption;
 use super::totp_setup;
-use super::vault_page::{set_heading, show_strength};
+use super::vault_page::{StrengthMeter, set_heading};
 use super::worker::Req;
 use super::{Fill, Pending, Secrets};
 
@@ -105,7 +105,7 @@ pub struct Editor {
     password_box: Section,
     generate: Id<Button>,
     regenerate: Id<Button>,
-    meter: Id<LevelMeter>,
+    meter: StrengthMeter,
     url_box: Section,
     urls: Id<Container>,
     add_url: Id<Button>,
@@ -275,13 +275,7 @@ impl Editor {
             Layout::default().shrink(0.0),
         );
         ui.set_hidden(regenerate, true);
-        let meter = ui.add(
-            c,
-            LevelMeter::new("Password strength")
-                .levels(2.0, 2.0)
-                .show_value(true),
-            Layout::default(),
-        );
+        let meter = StrengthMeter::build(ui, c, "Password strength");
         let (url_box, c) = section(ui, body, "Website");
         let urls = ui.add(
             c,
@@ -719,6 +713,11 @@ impl Secrets {
         }
         clear(ui, self.editor.kind_fields);
         self.editor.kind_rows.clear();
+        let extra = kind
+            .fields()
+            .iter()
+            .any(|f| f.is_stored_as_field() && !f.is_standard());
+        ui.set_hidden(self.editor.kind_fields, !extra);
         for field in kind.fields() {
             if !field.is_stored_as_field() || field.is_standard() {
                 continue;
@@ -1017,12 +1016,9 @@ impl Secrets {
         let password = text_of(ui, self.editor.password);
         let title = text_of(ui, self.editor.title);
         let user = text_of(ui, self.editor.username);
-        show_strength(
-            ui,
-            self.editor.meter,
-            &password,
-            &[title.as_str(), user.as_str()],
-        );
+        self.editor
+            .meter
+            .show(ui, &password, &[title.as_str(), user.as_str()]);
     }
 
     pub(crate) fn editor_files_picked(&mut self, ui: &mut Ui, r: &DialogResult) {
@@ -1261,6 +1257,7 @@ impl Secrets {
                 if let Some(kind) = Kind::ALL.get(i).copied() {
                     let carry = self.editor_collect(ui, false);
                     self.editor_layout(ui, kind, carry);
+                    ui.scroll_to_top(self.editor.scroll);
                 }
                 None
             }

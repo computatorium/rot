@@ -5,7 +5,7 @@ use rot_ui::{
     Align, Button, ButtonRole, ButtonStyle, Checkbox, ComboBox, Container, DialogButton, DialogId,
     DialogLogic, DialogSpec, DialogWidth, Event, Finish, Id, Label, Layout, LevelMeter, List,
     ListRow, LogicOut, MESSAGE_CONFIRM, MessageDialog, RadioGroup, Slider, Space, SpinBox,
-    TextInput, Tone, Ui, Value, WidgetId,
+    TextInput, Tone, Track, Ui, Value, WidgetId,
 };
 use rot_vault::generate::{
     self, Mode, Preset, Recipe, Repeats, Separator, SeparatorKind, SymbolSet, WordCase, WordList,
@@ -48,6 +48,7 @@ struct Pair {
 struct Controls {
     output: Id<TextInput>,
     meter: Id<LevelMeter>,
+    verdict: Id<Label>,
     note: Id<Label>,
     preset: Id<ComboBox>,
     save: Id<Button>,
@@ -233,10 +234,13 @@ struct Generator {
 }
 
 fn grid(ui: &mut Ui, parent: impl Into<WidgetId>) -> Id<Container> {
+    let w = ui.theme().metrics.form_label_w;
     ui.add(
         parent,
         Container::new(),
-        Layout::grid(2).gap(Space::Sm).align(Align::Center),
+        Layout::grid_cols(&[Track::Px(w), Track::Fr(1.0)])
+            .gap(Space::Sm)
+            .align(Align::Center),
     )
 }
 
@@ -249,8 +253,7 @@ fn row(ui: &mut Ui, parent: impl Into<WidgetId>) -> Id<Container> {
 }
 
 fn caption(ui: &mut Ui, grid: Id<Container>, text: &str) {
-    let w = ui.theme().metrics.form_label_w;
-    ui.add(grid, Label::new(text), Layout::default().width(w));
+    ui.add(grid, Label::new(text), Layout::default());
 }
 
 fn spin(ui: &mut Ui, parent: Id<Container>, min: f64, max: f64) -> Id<SpinBox> {
@@ -330,13 +333,20 @@ impl Controls {
         );
         let output = ui.add(head, TextInput::new().mono(), Layout::default());
         ui.set_name(output, PASSWORD);
-        let meter = ui.add(
+        let w = ui.theme().metrics.form_label_w;
+        let gauge = ui.add(
             head,
-            LevelMeter::new("Strength")
-                .levels(2.0, 2.0)
-                .show_value(true),
+            Container::new(),
+            Layout::grid_cols(&[Track::Fr(1.0), Track::Px(w)])
+                .gap(Space::Sm)
+                .align(Align::Center),
+        );
+        let meter = ui.add(
+            gauge,
+            LevelMeter::new("Strength").levels(2.0, 2.0),
             Layout::default(),
         );
+        let verdict = ui.add(gauge, Label::new(""), Layout::default());
         let note = ui.add(
             head,
             Label::new("").tone(Tone::Urgent).wrap(true),
@@ -489,6 +499,7 @@ impl Controls {
         Some(Controls {
             output,
             meter,
+            verdict,
             note,
             preset,
             save,
@@ -679,11 +690,8 @@ impl State {
             }
         };
         ui.update(c.output, |t| t.set_value(output));
-        ui.update(c.meter, |m| {
-            let a = m.set_value(level);
-            let b = m.set_value_text(value_text);
-            a || b
-        });
+        ui.update(c.meter, |m| m.set_value(level));
+        ui.update(c.verdict, |l| l.set_text(value_text));
         ui.set_hidden(c.note, note.is_empty());
         ui.update(c.note, |l| l.set_text(note));
     }

@@ -474,7 +474,7 @@ impl Secrets {
         };
         let presets = rot_vault::generate::presets_from_config(&self.config.generator.presets);
         let logic = KeyDialog {
-            form: KeyForm::new(presets, self.unlock_slots().to_vec()),
+            form: KeyForm::new(presets, self.unlock_slots().to_vec(), true),
             error: None,
         };
         let spec = DialogSpec::with_logic("Change the master key", Box::new(logic))

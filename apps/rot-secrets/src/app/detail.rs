@@ -19,7 +19,8 @@ const MASK: &str = "\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2
 const WARN_SECONDS: i64 = 5;
 const ICON_COPY: &str = "edit-copy-symbolic;edit-copy";
 const ICON_SHOW: &str = "view-reveal-symbolic;password-show-on;view-reveal";
-const ICON_OPEN: &str = "web-browser-symbolic;go-next-symbolic";
+const ICON_OPEN: &str =
+    "external-link-symbolic;link-symbolic;insert-link-symbolic;web-browser-symbolic";
 const ICON_FAVOURITE: &str = "starred-symbolic;starred;emblem-favorite";
 const ICON_PLAIN: &str = "non-starred-symbolic;non-starred";
 
@@ -156,7 +157,11 @@ impl Detail {
                 .tooltip("Favourite"),
             Layout::default(),
         );
-        let edit = ui.add(head, Button::new("Edit"), Layout::default());
+        let edit = ui.add(
+            head,
+            Button::new("Edit").tooltip("Edit this item"),
+            Layout::default(),
+        );
         let meta = ui.add(
             body,
             Label::new("").tone(Tone::Muted).wrap(true),
@@ -301,7 +306,7 @@ impl Secrets {
                 line,
                 Button::icon(ICON_SHOW)
                     .style(ButtonStyle::Compact)
-                    .tooltip("Show"),
+                    .tooltip(format!("Show or hide the {}", caption.to_lowercase())),
                 Layout::default(),
             )
         });
@@ -318,7 +323,7 @@ impl Secrets {
             line,
             Button::icon(ICON_COPY)
                 .style(ButtonStyle::Compact)
-                .tooltip("Copy"),
+                .tooltip(format!("Copy the {}", caption.to_lowercase())),
             Layout::default(),
         );
         self.detail.fields.push(FieldRow {
@@ -423,7 +428,9 @@ impl Secrets {
         if !d.history.is_empty() {
             let b = ui.add(
                 self.detail.footer,
-                Button::new(format!("History ({})", d.history.len())).style(ButtonStyle::Compact),
+                Button::new(format!("History ({})", d.history.len()))
+                    .style(ButtonStyle::Compact)
+                    .tooltip("Show earlier versions of this item"),
                 Layout::default().shrink(0.0),
             );
             self.detail.history = Some(b);
