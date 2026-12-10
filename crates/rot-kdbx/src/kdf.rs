@@ -191,6 +191,13 @@ impl Kdf {
         d
     }
 
+    pub(crate) fn seed(&self) -> &[u8] {
+        match self {
+            Kdf::Aes { seed, .. } => seed,
+            Kdf::Argon2 { salt, .. } => salt,
+        }
+    }
+
     pub(crate) fn fingerprint(&self) -> Result<[u8; 32]> {
         Ok(sha256(&[&self.to_dict().to_bytes()?]))
     }

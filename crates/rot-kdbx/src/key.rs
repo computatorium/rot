@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use rot_sys::secret::Secret;
 use zeroize::Zeroizing;
 
-use crate::crypto::sha256_secret;
+use crate::crypto::{sha256, sha256_secret};
 use crate::error::{Error, Result};
 use crate::kdf::Kdf;
 use crate::keyfile;
@@ -77,7 +77,7 @@ impl CompositeKey {
         }
     }
 
-    fn composite(&self) -> Zeroizing<[u8; 32]> {
+    fn composite(&self, challenge: Option<&[u8; 32]>) -> Zeroizing<[u8; 32]> {
         let mut parts: Vec<&[u8]> = Vec::new();
         if let Some(p) = &self.password {
             parts.push(p.as_slice());
@@ -85,11 +85,14 @@ impl CompositeKey {
         if let Some(k) = &self.key_file {
             parts.push(k.as_slice());
         }
+        if let Some(c) = challenge {
+            parts.push(c.as_slice());
+        }
         sha256_secret(&parts)
     }
 
-    pub(crate) fn transformed(&self, kdf: &Kdf) -> Result<Zeroizing<[u8; 32]>> {
-        let print = kdf.fingerprint()?;
+    pub(crate) fn transformed(&self, kdf: &Kdf, legacy: bool) -> Result<Zeroizing<[u8; 32]>> {
+        let print = sha256(&[&kdf.fingerprint()?, &[u8::from(legacy)]]);
         let mut cache = self
             .cache
             .lock()
@@ -99,18 +102,20 @@ impl CompositeKey {
         {
             return Ok(t.clone());
         }
-        let t = kdf.transform(&self.composite())?;
+        let challenge = if legacy {
+            None
+        } else {
+            self.challenge_hash(kdf.seed())?
+        };
+        let t = kdf.transform(&self.composite(challenge.as_deref()))?;
         *cache = Some((print, t.clone()));
         Ok(t)
     }
 
-    pub(crate) fn challenge_response(
-        &self,
-        master_seed: &[u8],
-    ) -> Result<Option<Zeroizing<[u8; 32]>>> {
+    pub(crate) fn challenge_hash(&self, seed: &[u8]) -> Result<Option<Zeroizing<[u8; 32]>>> {
         match &self.challenge {
             Some(c) => {
-                let response = c.respond(master_seed)?;
+                let response = c.respond(seed)?;
                 Ok(Some(sha256_secret(&[response.as_slice()])))
             }
             None => Ok(None),

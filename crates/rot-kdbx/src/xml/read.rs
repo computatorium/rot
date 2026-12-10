@@ -1,8 +1,12 @@
+use std::collections::HashMap;
+use std::io::Read;
 use std::str::FromStr;
 use std::sync::Arc;
 
 use data_encoding::BASE64;
+use flate2::read::GzDecoder;
 use rot_sys::secret::Secret;
+use zeroize::Zeroizing;
 
 use crate::error::{Error, Result};
 use crate::inner::InnerStream;
@@ -13,26 +17,44 @@ use crate::model::{
 use crate::time;
 use crate::xml::dom::{self, Node};
 
+const MAX_BINARY: u64 = 512 << 20;
+
+type Pool = HashMap<usize, Arc<Binary>>;
+
 pub(crate) struct Parsed {
     pub(crate) meta: Meta,
     pub(crate) root: Group,
     pub(crate) deleted: Vec<DeletedObject>,
+    pub(crate) header_hash: Option<Vec<u8>>,
+    pub(crate) unknown: Vec<Unknown>,
+    pub(crate) root_unknown: Vec<Unknown>,
 }
 
 pub(crate) fn read(
     xml: &[u8],
-    stream: &mut InnerStream,
-    binaries: &[Arc<Binary>],
+    stream: Option<&mut InnerStream>,
+    binaries: Option<&[Arc<Binary>]>,
 ) -> Result<Parsed> {
     let mut doc = dom::parse(xml)?;
     if doc.name != "KeePassFile" {
         return Err(Error::Corrupt("not a KeePassFile document"));
     }
-    doc.apply_stream(stream)?;
-    let meta = doc
-        .first("Meta")
-        .map(meta)
-        .unwrap_or_else(|| Meta::new("", 0));
+    if let Some(stream) = stream {
+        doc.apply_stream(stream)?;
+    }
+    let meta_node = doc.first("Meta");
+    let pool: Pool = match binaries {
+        Some(list) => list.iter().cloned().enumerate().collect(),
+        None => meta_node
+            .map(meta_binaries)
+            .transpose()?
+            .unwrap_or_default(),
+    };
+    let header_hash = meta_node
+        .and_then(|m| m.child_text("HeaderHash"))
+        .and_then(|h| BASE64.decode(h.trim().as_bytes()).ok())
+        .filter(|h| !h.is_empty());
+    let meta = meta_node.map(meta).unwrap_or_else(|| Meta::new("", 0));
     let root_node = doc.first("Root").ok_or(Error::Corrupt("missing Root"))?;
     let group_node = root_node
         .first("Group")
@@ -41,11 +63,68 @@ pub(crate) fn read(
         .first("DeletedObjects")
         .map(deleted_objects)
         .unwrap_or_default();
+    let others = |n: &Node, known: &[&str]| -> Vec<Unknown> {
+        n.elements()
+            .filter(|c| !known.contains(&c.name.as_str()))
+            .map(unknown)
+            .collect()
+    };
     Ok(Parsed {
         meta,
-        root: group(group_node, binaries)?,
+        root: group(group_node, &pool)?,
         deleted,
+        header_hash,
+        unknown: others(&doc, &["Meta", "Root"]),
+        root_unknown: others(root_node, &["Group", "DeletedObjects"]),
     })
+}
+
+fn meta_binaries(n: &Node) -> Result<Pool> {
+    let mut pool = Pool::new();
+    let Some(list) = n.first("Binaries") else {
+        return Ok(pool);
+    };
+    for b in list.elements().filter(|b| b.name == "Binary") {
+        let id: usize = b
+            .attr("ID")
+            .and_then(|i| i.trim().parse().ok())
+            .ok_or(Error::Corrupt("binary id"))?;
+        let raw = match b.secret_bytes() {
+            Some(s) => Zeroizing::new(s.to_vec()),
+            None => {
+                let text: String = b.text().split_whitespace().collect();
+                Zeroizing::new(
+                    BASE64
+                        .decode(text.as_bytes())
+                        .map_err(|_| Error::Corrupt("binary encoding"))?,
+                )
+            }
+        };
+        let data = if b
+            .attr("Compressed")
+            .is_some_and(|v| v.eq_ignore_ascii_case("true"))
+        {
+            let mut out = Zeroizing::new(Vec::new());
+            GzDecoder::new(raw.as_slice())
+                .take(MAX_BINARY + 1)
+                .read_to_end(&mut out)
+                .map_err(|_| Error::Corrupt("bad compressed binary"))?;
+            if out.len() as u64 > MAX_BINARY {
+                return Err(Error::Corrupt("binary too large"));
+            }
+            out
+        } else {
+            raw
+        };
+        pool.insert(
+            id,
+            Arc::new(Binary {
+                data,
+                protect: b.is_protected(),
+            }),
+        );
+    }
+    Ok(pool)
 }
 
 fn flag(n: &Node) -> bool {
@@ -163,6 +242,7 @@ fn meta(n: &Node) -> Meta {
             "LastSelectedGroup" => m.last_selected_group = uuid(c),
             "LastTopVisibleGroup" => m.last_top_visible_group = uuid(c),
             "CustomData" => m.custom_data = custom_data(c),
+            "HeaderHash" | "Binaries" => {}
             _ => m.unknown.push(unknown(c)),
         }
     }
@@ -208,7 +288,7 @@ fn custom_icons(n: &Node) -> Vec<CustomIcon> {
         .collect()
 }
 
-fn group(n: &Node, binaries: &[Arc<Binary>]) -> Result<Group> {
+fn group(n: &Node, binaries: &Pool) -> Result<Group> {
     let mut g = Group::new("", 0)?;
     g.uuid = Uuid::nil();
     g.times = Times::default();
@@ -242,8 +322,14 @@ fn value(n: Option<&Node>) -> Result<Value> {
     let Some(n) = n else {
         return Ok(Value::Plain(String::new()));
     };
-    if n.is_protected() {
-        let bytes = n.secret_bytes().unwrap_or_default().to_vec();
+    let in_memory = n
+        .attr("ProtectInMemory")
+        .is_some_and(|v| v.eq_ignore_ascii_case("true"));
+    if n.is_protected() || in_memory {
+        let bytes = match n.secret_bytes() {
+            Some(b) => b.to_vec(),
+            None => n.text().into_bytes(),
+        };
         return Secret::from_utf8(bytes)
             .map(Value::Protected)
             .ok_or(Error::Corrupt("protected value is not text"));
@@ -251,7 +337,7 @@ fn value(n: Option<&Node>) -> Result<Value> {
     Ok(Value::Plain(n.text()))
 }
 
-fn entry(n: &Node, binaries: &[Arc<Binary>]) -> Result<Entry> {
+fn entry(n: &Node, binaries: &Pool) -> Result<Entry> {
     let mut e = Entry::new(0)?;
     e.uuid = Uuid::nil();
     e.times = Times::default();
@@ -279,7 +365,7 @@ fn entry(n: &Node, binaries: &[Arc<Binary>]) -> Result<Entry> {
                     .and_then(|r| r.trim().parse().ok())
                     .ok_or(Error::Corrupt("binary reference"))?;
                 let binary = binaries
-                    .get(index)
+                    .get(&index)
                     .ok_or(Error::Corrupt("binary reference out of range"))?;
                 e.attachments.push(Attachment {
                     name,

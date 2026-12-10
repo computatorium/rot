@@ -2,31 +2,54 @@ use std::sync::Arc;
 
 use chacha20::ChaCha20;
 use chacha20::cipher::{KeyIvInit, StreamCipher};
+use salsa20::Salsa20;
 use zeroize::Zeroizing;
 
-use crate::crypto::sha512;
+use crate::crypto::{sha256_secret, sha512};
 use crate::cursor::Cursor;
 use crate::error::{Error, Result};
 use crate::model::Binary;
 
-const STREAM_CHACHA20: u32 = 3;
+pub(crate) const STREAM_SALSA20: u32 = 2;
+pub(crate) const STREAM_CHACHA20: u32 = 3;
+const SALSA20_IV: [u8; 8] = [0xE8, 0x30, 0x09, 0x4B, 0x97, 0x20, 0x5D, 0x2A];
 
-pub(crate) struct InnerStream(ChaCha20);
+pub(crate) enum InnerStream {
+    ChaCha(ChaCha20),
+    Salsa(Salsa20),
+}
 
 impl InnerStream {
-    pub(crate) fn new(key: &[u8]) -> Result<InnerStream> {
+    pub(crate) fn chacha(key: &[u8]) -> Result<InnerStream> {
         let h = sha512(&[key]);
         let (k, rest) = h.split_at(32);
         let nonce = rest.get(..12).ok_or(Error::Corrupt("inner stream nonce"))?;
         ChaCha20::new_from_slices(k, nonce)
-            .map(InnerStream)
+            .map(InnerStream::ChaCha)
             .map_err(|_| Error::Corrupt("inner stream key"))
     }
 
+    pub(crate) fn salsa(key: &[u8]) -> Result<InnerStream> {
+        let k = sha256_secret(&[key]);
+        Salsa20::new_from_slices(k.as_slice(), &SALSA20_IV)
+            .map(InnerStream::Salsa)
+            .map_err(|_| Error::Corrupt("inner stream key"))
+    }
+
+    pub(crate) fn for_id(id: u32, key: &[u8]) -> Result<InnerStream> {
+        match id {
+            STREAM_SALSA20 => InnerStream::salsa(key),
+            STREAM_CHACHA20 => InnerStream::chacha(key),
+            other => Err(Error::Unsupported(format!("inner random stream {other}"))),
+        }
+    }
+
     pub(crate) fn apply(&mut self, data: &mut [u8]) -> Result<()> {
-        self.0
-            .try_apply_keystream(data)
-            .map_err(|_| Error::Corrupt("inner stream exhausted"))
+        let done = match self {
+            InnerStream::ChaCha(c) => c.try_apply_keystream(data),
+            InnerStream::Salsa(c) => c.try_apply_keystream(data),
+        };
+        done.map_err(|_| Error::Corrupt("inner stream exhausted"))
     }
 }
 
