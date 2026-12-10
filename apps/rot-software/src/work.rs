@@ -144,7 +144,7 @@ pub fn preview(w: &Waker, id: u64, t: Transaction, installed: BTreeSet<String>) 
     });
 }
 
-pub fn run_transaction(w: &Waker, t: Transaction) {
+pub fn run_transaction(w: &Waker, t: Transaction, cancel: CancelToken) {
     let wl = w.clone();
     go(w, move || {
         let r = (|| -> Result<(), String> {
@@ -154,7 +154,7 @@ pub fn run_transaction(w: &Waker, t: Transaction) {
                 .map_err(|e| format!("{e:#}"))?
                 .args(args)
                 .env("LC_ALL", "C")
-                .stream(&CancelToken::new(), |_, l| {
+                .stream(&cancel, |_, l| {
                     wl.send(Msg::Line(l.to_string()));
                 })
                 .map_err(|e| format!("{e:#}"))?;
@@ -163,6 +163,9 @@ pub fn run_transaction(w: &Waker, t: Transaction) {
             }
             let err = f.stderr_str();
             Err(match f.status.code() {
+                _ if cancel.is_cancelled() => {
+                    "Authorization was cancelled; nothing was changed.".to_string()
+                }
                 _ if pacman::lock_error(&err) => LOCK_TEXT.to_string(),
                 Some(126) | Some(127) => {
                     "Authorization was cancelled or refused; nothing was changed.".to_string()

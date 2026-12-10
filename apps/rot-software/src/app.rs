@@ -4,6 +4,7 @@ use std::hash::{Hash, Hasher};
 use rot_core::catalog::{Catalog, Source};
 use rot_core::news;
 use rot_core::pacman::{self, Package, Recorded, Transaction};
+use rot_sys::cancel::CancelToken;
 use rot_ui::{
     Align, App, Button, Checkbox, Column, ColumnWidth, Container, Event, Id, JobFailed, Label,
     Layout, MenuItem, MenuSpec, Message, Progress, SearchField, SidebarStack, Space, StatusBar,
@@ -221,6 +222,7 @@ struct TxnPage {
 enum Stage {
     Previewing,
     Review,
+    Authorizing,
     Running,
     Done(bool),
 }
@@ -228,6 +230,7 @@ enum Stage {
 struct Txn {
     t: Transaction,
     stage: Stage,
+    cancel: CancelToken,
     gen_id: u64,
     changes: Vec<Change>,
 
@@ -954,6 +957,7 @@ impl Software {
         self.txn = Some(Txn {
             t: t.clone(),
             stage: Stage::Previewing,
+            cancel: CancelToken::new(),
             gen_id: self.gen_counter,
             changes: Vec::new(),
             note: "Computing the preview".into(),
@@ -1087,9 +1091,9 @@ impl Software {
             return self.refresh_txn(ui);
         }
         let Some(w) = self.waker.clone() else { return };
-        x.stage = Stage::Running;
-        x.note = "Running pacman. Do not turn the computer off.".into();
-        work::run_transaction(&w, t);
+        x.stage = Stage::Authorizing;
+        x.note = "Waiting for authorization.".into();
+        work::run_transaction(&w, t, x.cancel.clone());
         self.refresh_txn(ui);
     }
 
@@ -1133,6 +1137,11 @@ impl Software {
     fn log_line(&mut self, ui: &mut Ui, l: String) {
         let Some(x) = self.txn.as_mut() else { return };
         x.log.push(l.clone());
+        if x.stage == Stage::Authorizing {
+            x.stage = Stage::Running;
+            x.note = "Running pacman. Do not turn the computer off.".into();
+            return self.refresh_txn(ui);
+        }
         let n = x.log.len();
         ui.set_hidden(self.txn_page.log, false);
         ui.set_hidden(self.txn_page.changes, true);
@@ -1200,7 +1209,10 @@ impl Software {
         }
         ui.set_hidden(
             tp.busy,
-            !matches!(stage, Stage::Previewing | Stage::Running),
+            !matches!(
+                stage,
+                Stage::Previewing | Stage::Authorizing | Stage::Running
+            ),
         );
         ui.set_hidden(tp.log, !show_log);
         ui.set_hidden(tp.changes, show_log || !has_changes);
@@ -1208,7 +1220,10 @@ impl Software {
         ui.set_hidden(tp.confirm, !(review && has_changes));
         ui.set_hidden(
             tp.cancel,
-            !matches!(stage, Stage::Previewing | Stage::Review),
+            !matches!(
+                stage,
+                Stage::Previewing | Stage::Review | Stage::Authorizing
+            ),
         );
         ui.set_hidden(tp.close, !matches!(stage, Stage::Done(_)));
         let focus = match stage {
@@ -1228,6 +1243,9 @@ impl Software {
     }
 
     fn end_txn(&mut self, ui: &mut Ui) {
+        if let Some(x) = self.txn.take_if(|x| x.stage == Stage::Authorizing) {
+            x.cancel.cancel();
+        }
         self.txn = None;
         self.say(ui, "");
         self.refresh_groups(ui);
@@ -1609,8 +1627,15 @@ impl Software {
     }
 
     fn goto(&mut self, ui: &mut Ui, v: View) {
-        if self.txn.as_ref().is_some_and(|x| x.stage == Stage::Running) {
-            self.problem(ui, "A transaction is running; wait for it to finish.");
+        if self
+            .txn
+            .as_ref()
+            .is_some_and(|x| matches!(x.stage, Stage::Authorizing | Stage::Running))
+        {
+            self.problem(
+                ui,
+                "A transaction is in progress; wait for it to finish or cancel the authorization.",
+            );
             ui.update(self.stack, |s| s.set_value(TXN_PAGE));
             return;
         }
@@ -1623,6 +1648,9 @@ impl Software {
     }
 
     fn quit(&mut self, ui: &mut Ui) {
+        if let Some(x) = self.txn.take_if(|x| x.stage == Stage::Authorizing) {
+            x.cancel.cancel();
+        }
         if self.txn.as_ref().is_some_and(|x| x.stage == Stage::Running) {
             self.problem(
                 ui,
