@@ -46,7 +46,7 @@ pub use popup::{
 };
 pub use ropey;
 pub use rot_core::uri::uri_list_paths;
-pub use rot_text::{PixelOrder, TextSystem};
+pub use rot_text::{PixelOrder, TextLayout, TextSystem};
 pub use rot_theme::TextRole;
 pub use rot_theme::{Rgba, Tokens};
 pub use scrollbar::{Part as ScrollPart, Thumb as ScrollThumb};

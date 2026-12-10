@@ -13,4 +13,4 @@ group = "look"
 type = "bool"
 default = true
 label = "Animated background"
-help = "Draw the animated background behind the welcome and installation pages. Turn off Motion in Appearance to freeze it."
+help = "Slowly drift the quiet character-art backdrop behind the installer. When off, or when Motion is off in Appearance, a single still frame is drawn."

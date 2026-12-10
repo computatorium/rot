@@ -30,7 +30,7 @@ pub trait CanvasDelegate: 'static {
 
     fn changed(&mut self, _cx: &mut Cx<'_>) {}
 
-    fn frame(&mut self, _cx: &mut Cx<'_>, _t: crate::FrameTime) {}
+    fn timer(&mut self, _cx: &mut Cx<'_>, _id: crate::TimerId) {}
 }
 
 pub fn viewport_for(size: (f32, f32), content: (f32, f32), bar: f32) -> ((f32, f32), bool, bool) {
@@ -490,8 +490,8 @@ impl<D: CanvasDelegate> Widget for Canvas<D> {
         self.d.changed(cx);
     }
 
-    fn frame(&mut self, cx: &mut Cx<'_>, t: crate::FrameTime) {
-        self.d.frame(cx, t);
+    fn timer(&mut self, cx: &mut Cx<'_>, id: crate::TimerId) {
+        self.d.timer(cx, id);
     }
 
     fn cursor(&self) -> CursorShape {

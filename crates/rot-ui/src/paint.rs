@@ -69,20 +69,6 @@ impl<'a> Painter<'a> {
             .filter_map(move |row| row.get_mut(x0..x1))
     }
 
-    pub fn order(&self) -> PixelOrder {
-        self.canvas.order
-    }
-
-    pub fn with_rows(&mut self, r: PxRect, mut f: impl FnMut(i32, i32, &mut [[u8; 4]])) {
-        let r = r.intersect(&self.clip());
-        if r.is_empty() {
-            return;
-        }
-        for (y, row) in (r.y0..r.y1).zip(self.rows(r)) {
-            f(r.x0, y, row.as_chunks_mut::<4>().0);
-        }
-    }
-
     pub fn fill(&mut self, r: PxRect, c: Rgba) {
         let r = r.intersect(&self.clip());
         if r.is_empty() || c.a == 0 {

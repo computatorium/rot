@@ -1,9 +1,9 @@
 use rot_ui::{
-    Align, Button, Canvas, Checkbox, ComboBox, Container, Id, Label, Layout, List, LookOverride,
-    Progress, Space, TextInput, TextRole, Tone, Track, Ui, Widget, WidgetId,
+    Align, Button, Canvas, Checkbox, ComboBox, Container, Edge, Id, Label, Layout, List,
+    LookOverride, Progress, Space, TextInput, TextRole, Tone, Track, Ui, Widget, WidgetId,
 };
 
-use super::demo::{Plasma, Strength};
+use super::ansi::Ansi;
 use crate::engine::Env;
 use crate::flow::Screen;
 
@@ -79,7 +79,7 @@ pub struct Welcome {
 }
 
 pub struct Widgets {
-    pub canvas: Id<Canvas<Plasma>>,
+    pub canvas: Id<Canvas<Ansi>>,
     pub title: Id<Label>,
     pub step: Id<Label>,
     pub error: Id<Label>,
@@ -140,21 +140,14 @@ pub fn field<W: Widget>(
     (c, [l.id(), c.id()])
 }
 
-fn page(
-    ui: &mut Ui,
-    parent: Id<Container>,
-    width: f32,
-    screen: Screen,
-) -> (Id<Container>, (Screen, WidgetId)) {
+fn page(ui: &mut Ui, parent: Id<Container>, screen: Screen) -> (Id<Container>, (Screen, WidgetId)) {
     let p = ui.add(
         parent,
         Container::new(),
         Layout::column()
             .align(Align::Stretch)
             .gap(Space::Md)
-            .width(width)
-            .grow(1.0)
-            .align_self(Align::Center),
+            .grow(1.0),
     );
     ui.set_hidden(p, true);
     (p, (screen, p.id()))
@@ -173,44 +166,57 @@ pub fn build(
     let m = ui.theme().metrics;
     let root = ui.root();
     ui.set_layout(root, Layout::overlay());
-    let canvas = ui.add(
-        root,
-        Canvas::new(Plasma::new(Strength::Welcome, animate)),
-        Layout::default(),
-    );
+    let canvas = ui.add(root, Canvas::new(Ansi::new(animate)), Layout::default());
     let shell = ui.add(
         root,
         Container::new(),
+        Layout::column().align(Align::Stretch).pad(Space::Xl),
+    );
+    let panel = ui.add(
+        shell,
+        Container::new(),
         Layout::column()
             .align(Align::Stretch)
-            .pad(Space::Xl)
-            .gap(Space::Lg),
+            .pad(Space::Lg)
+            .gap(Space::Lg)
+            .width(m.dialog_wide + 2.0 * m.lg)
+            .grow(1.0)
+            .align_self(Align::Center),
     );
-    let head = ui.add(shell, Container::new(), Layout::row().gap(Space::Md));
+    let colors = ui.theme().tokens.colors.clone();
+    ui.set_look(
+        panel,
+        LookOverride {
+            bg: Some(Some(colors.surface)),
+            edge: Some(Edge::Border),
+            border: Some(colors.separator),
+            ..LookOverride::default()
+        },
+    );
+    let head = ui.add(panel, Container::new(), Layout::row().gap(Space::Md));
     let title = ui.add(head, Label::new(""), Layout::default().grow(1.0));
     role(ui, title, TextRole::Heading);
     let step = ui.add(head, Label::new("").tone(Tone::Muted), Layout::default());
     let body = ui.add(
-        shell,
+        panel,
         Container::new(),
         Layout::column().align(Align::Stretch).grow(1.0),
     );
     let error = ui.add(
-        shell,
+        panel,
         Label::new("").wrap(true).tone(Tone::Urgent),
         Layout::default(),
     );
-    let foot = ui.add(shell, Container::new(), Layout::row().gap(Space::Sm));
+    let foot = ui.add(panel, Container::new(), Layout::row().gap(Space::Sm));
     let quit = ui.add(foot, Button::new("Quit"), Layout::default());
     ui.add(foot, Container::new(), Layout::default().grow(1.0));
     let back = ui.add(foot, Button::new("Back"), Layout::default());
     let next = ui.add(foot, Button::new("Continue"), Layout::default());
     role(ui, next, TextRole::Strong);
 
-    let w = m.dialog_wide;
     let mut pages = Vec::new();
     let mut add = |ui: &mut Ui, s: Screen| {
-        let (p, entry) = page(ui, body, w, s);
+        let (p, entry) = page(ui, body, s);
         pages.push(entry);
         p
     };

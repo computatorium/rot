@@ -1,5 +1,5 @@
+mod ansi;
 mod build;
-mod demo;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -16,7 +16,6 @@ use rot_ui::{App, Event, Key, KeyPress, ListRow, Message, Tone, Ui, Waker, Windo
 use serde::Deserialize;
 
 use self::build::Widgets;
-use self::demo::Strength;
 use crate::engine::{self, Env, Prepared, Progress, Secrets};
 use crate::flow::Screen;
 use crate::flow::disk::{self, Entry};
@@ -374,18 +373,6 @@ impl Installer {
         let (t, s) = (self.w.title, self.w.step);
         self.set_text(ui, t, title);
         self.set_text(ui, s, step);
-        let strength = match screen {
-            Screen::Progress => Some(Strength::Progress),
-            Screen::Welcome => Some(Strength::Welcome),
-            _ => None,
-        };
-        ui.set_hidden(self.w.canvas, strength.is_none());
-        if let Some(st) = strength {
-            ui.update(self.w.canvas, |c| {
-                c.update(|d| d.set_strength(st));
-                true
-            });
-        }
         let installing = screen == Screen::Progress && self.steps.done.is_none();
         ui.set_hidden(
             self.w.back,
