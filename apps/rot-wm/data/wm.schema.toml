@@ -936,6 +936,7 @@ path = "screenshot.folder"
 group = "screenshot"
 type = "path"
 kind = "dir"
+unset = "Pictures/Screenshots"
 default = ""
 label = "Save screenshots in"
 keywords = ["screen capture", "print screen", "pictures"]
