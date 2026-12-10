@@ -73,8 +73,6 @@ pub fn takes_size(base: Option<&StorageChoice>) -> bool {
 }
 
 pub struct Preview {
-    pub summary: String,
-    pub warnings: Vec<String>,
     pub detail: Vec<String>,
 }
 
@@ -88,16 +86,10 @@ pub fn preview(
     let c = choice?;
     let plan = plan_choice(&c, ids, snap)?;
     let mut detail = plan.describe();
-    let mut warnings = plan.warnings.clone();
     if let Some(w) = grub_luks_keymap_warning(&plan, keymap) {
         detail.push(format!("Warning: {w}"));
-        warnings.push(w);
     }
-    Ok(Preview {
-        summary: plan.summary(),
-        warnings,
-        detail,
-    })
+    Ok(Preview { detail })
 }
 
 pub fn check_passphrase(pass: &Secret, again: &Secret) -> Result<(), String> {

@@ -17,12 +17,13 @@ use rot_ui::{
 };
 use serde::Deserialize;
 
-use self::build::{PlanView, Widgets};
+use self::build::{Disclosure, PlanView, Widgets};
 use crate::engine::{self, Env, Prepared, Progress, Secrets};
 use crate::flow::Screen;
 use crate::flow::disk::{self, Choices, Group, Target};
 use crate::flow::network::{self, Wifi};
-use crate::flow::packages::{Model, Row};
+use crate::flow::packages::{Model, Row, packages};
+use crate::flow::review::{self, Where};
 use crate::flow::steps::{self, Status, Steps};
 use crate::flow::storage::{self, Form};
 use crate::flow::user::{self, Account};
@@ -287,18 +288,32 @@ impl Installer {
             let b = c.set_value(Some(di));
             a | b
         });
+        let hardware = format!("Detected: {}", model.hardware());
+        let label = self.w.packages.hardware;
+        self.set_text(ui, label, hardware);
         let container = self.w.packages.groups;
+        let mut section = None;
         for r in model.rows(&env) {
             match r {
                 Row::Category(name) => {
-                    build::muted(ui, container, &name);
+                    let block = ui.add(
+                        container,
+                        rot_ui::Container::new(),
+                        rot_ui::Layout::column()
+                            .align(rot_ui::Align::Stretch)
+                            .gap(rot_ui::Space::Sm),
+                    );
+                    let heading = build::text(ui, block, &name);
+                    build::role(ui, heading, rot_ui::TextRole::Strong);
+                    section = Some(block);
                 }
                 Row::Group(id) => {
-                    let Some(g) = env.catalog.group(&id) else {
+                    let Some(g) = env.catalog.group(&id).filter(|g| !g.required) else {
                         continue;
                     };
+                    let Some(block) = section else { continue };
                     let mut label =
-                        format!("{}  ·  {} packages", g.name, model.group_size(&env, g));
+                        format!("{}  ·  {}", g.name, packages(model.group_size(&env, g)));
                     if model.recommended.contains(&id) {
                         label.push_str("  ·  Recommended");
                     }
@@ -306,7 +321,7 @@ impl Installer {
                         label.push_str("  ·  Needs 32-bit support");
                     }
                     let row = ui.add(
-                        container,
+                        block,
                         rot_ui::Container::new(),
                         rot_ui::Layout::column().gap(rot_ui::Space::Xs),
                     );
@@ -316,10 +331,14 @@ impl Installer {
                         rot_ui::Layout::default(),
                     );
                     build::muted(ui, row, &g.description);
-                    ui.set_disabled(c, g.required);
                     self.groups.push((id, c));
                 }
                 Row::Profile | Row::Desktop | Row::Multilib => {}
+            }
+        }
+        for block in ui.children(container).to_vec() {
+            if ui.children(block).len() <= 1 {
+                ui.remove(block);
             }
         }
     }
@@ -327,11 +346,7 @@ impl Installer {
     fn refresh_packages(&mut self, ui: &mut Ui) {
         let Some(m) = &self.model else { return };
         let env = self.env.clone();
-        let summary = format!(
-            "{} packages selected. Detected: {}.",
-            m.count(&env, &self.cfg),
-            m.hardware()
-        );
+        let summary = format!("{} selected", packages(m.count(&env, &self.cfg)));
         let (di, pi, ml) = (m.desktop, m.profile, m.multilib);
         let states: Vec<(rot_ui::Id<rot_ui::Checkbox>, bool)> = self
             .groups
@@ -414,7 +429,7 @@ impl Installer {
             Screen::Disk => self.enter_disk(ui),
             Screen::Storage => {
                 self.enter_storage(ui);
-                self.w.storage.fs.id()
+                self.w.storage.encrypt.id()
             }
             Screen::User => self.w.user.name.id(),
             Screen::Packages => self.w.packages.profile.id(),
@@ -555,7 +570,7 @@ impl Installer {
                         title: t.title.clone(),
                         body: t.body.clone(),
                         meta: t.path.clone(),
-                        usage: Some(t.usage.clone()),
+                        usage: (!t.usage.is_empty()).then(|| t.usage.clone()),
                         quiet: false,
                     })
                     .collect()
@@ -611,12 +626,12 @@ impl Installer {
         self.set_text(ui, v.summary, summary);
         ui.set_hidden(v.warning, warnings.is_empty());
         self.set_text(ui, v.warning, warnings);
-        ui.set_hidden(v.toggle, detail.is_empty());
-        self.set_text(ui, v.detail, detail);
-        self.apply_details(ui, v);
+        ui.set_hidden(v.more.toggle, detail.is_empty());
+        self.set_text(ui, v.more.detail, detail);
+        self.apply_details(ui, v.more);
     }
 
-    fn apply_details(&mut self, ui: &mut Ui, v: PlanView) {
+    fn apply_details(&mut self, ui: &mut Ui, v: Disclosure) {
         ui.set_hidden(v.scroll, !self.details);
         let label = if self.details {
             "Hide details"
@@ -626,12 +641,25 @@ impl Installer {
         ui.update(v.toggle, |b| b.set_label(label));
     }
 
+    fn apply_advanced(&mut self, ui: &mut Ui) {
+        let s = &self.w.storage;
+        let (toggle, shown) = (s.advanced, s.advanced_box);
+        ui.set_hidden(shown, !self.details);
+        let label = if self.details {
+            "Hide advanced"
+        } else {
+            "Advanced"
+        };
+        ui.update(toggle, |b| b.set_label(label));
+    }
+
     fn toggle_details(&mut self, ui: &mut Ui) {
         self.details = !self.details;
         match self.screen {
-            Screen::Storage => self.apply_details(ui, self.w.storage.plan),
+            Screen::Storage => self.apply_advanced(ui),
             Screen::Progress => self.apply_steps(ui),
-            _ => self.apply_details(ui, self.w.disk.plan),
+            Screen::Review => self.apply_details(ui, self.w.review.more),
+            _ => self.apply_details(ui, self.w.disk.plan.more),
         }
     }
 
@@ -652,6 +680,7 @@ impl Installer {
         }
         let (fs, i) = (self.w.storage.fs, self.form.fs);
         ui.update(fs, |c| c.set_value(Some(i)));
+        self.apply_advanced(ui);
         self.storage_changed(ui);
     }
 
@@ -670,26 +699,26 @@ impl Installer {
         for id in pass_rows {
             ui.set_hidden(id, !self.form.encrypt);
         }
-        let plan = storage::preview(
-            self.form.choice(self.choice.as_ref()),
-            &self.ids,
-            self.snap.as_deref(),
-            &self.cfg.keymap,
-        );
-        let (summary, warnings, detail) = match plan {
-            Ok(p) => (p.summary, p.warnings.join("\n"), p.detail.join("\n")),
-            Err(e) => (format!("Not possible: {e}"), String::new(), String::new()),
-        };
-        self.show_plan(ui, self.w.storage.plan, summary, warnings, detail);
     }
 
     fn enter_review(&mut self, ui: &mut Ui) {
         self.prepared = None;
         let w = &self.w.review;
-        let (text, digest, prompt, confirm) = (w.text, w.digest, w.prompt, w.confirm);
-        self.set_text(ui, text, "Preparing the summary…");
+        let (status, digest, prompt, confirm, summary) =
+            (w.status, w.digest, w.prompt, w.confirm, w.summary);
+        let warning = w.warning;
+        let more = w.more;
+        self.set_text(ui, status, "Preparing the summary…");
+        ui.set_hidden(status, false);
         self.set_text(ui, digest, "");
         self.set_text(ui, prompt, "");
+        self.set_text(ui, warning, "");
+        ui.set_hidden(warning, true);
+        for c in ui.children(summary).to_vec() {
+            ui.remove(c);
+        }
+        ui.set_hidden(more.toggle, true);
+        self.apply_details(ui, more);
         ui.update(confirm, |t| t.set_value(""));
         ui.set_disabled(self.w.next, true);
         let mut cfg = self.cfg.clone();
@@ -710,12 +739,31 @@ impl Installer {
             return;
         }
         let w = &self.w.review;
-        let (text, digest, prompt) = (w.text, w.digest, w.prompt);
+        let (status, digest, prompt, summary, more) =
+            (w.status, w.digest, w.prompt, w.summary, w.more);
         match r {
             Ok(b) => {
                 let (p, lines) = *b;
                 let word = p.confirm_word();
-                self.set_text(ui, text, lines.join("\n"));
+                ui.set_hidden(status, true);
+                let kind = self.picks.group().map(|g| g.title);
+                let disk = self.picks.target().map(|t| t.title.as_str());
+                let at = match (kind, disk) {
+                    (Some(kind), Some(disk)) if p.plan.is_some() => Some(Where { kind, disk }),
+                    _ => None,
+                };
+                for (label, value) in review::rows(&p, at) {
+                    ui.add(
+                        summary,
+                        rot_ui::Label::new(label).tone(Tone::Muted),
+                        rot_ui::Layout::default(),
+                    );
+                    ui.add(
+                        summary,
+                        rot_ui::Label::new(value),
+                        rot_ui::Layout::default(),
+                    );
+                }
                 let d = if p.digest.is_empty() {
                     String::new()
                 } else {
@@ -727,12 +775,22 @@ impl Installer {
                     prompt,
                     format!("To begin, type “{word}” below. Nothing has been changed yet."),
                 );
+                let warnings: Vec<&str> = lines
+                    .iter()
+                    .filter_map(|l| l.strip_prefix("Warning: "))
+                    .collect();
+                let wl = self.w.review.warning;
+                ui.set_hidden(wl, warnings.is_empty());
+                self.set_text(ui, wl, warnings.join("\n"));
+                self.set_text(ui, more.detail, lines.join("\n"));
+                ui.set_hidden(more.toggle, false);
                 self.prepared = Some(p);
             }
             Err(e) => {
+                ui.set_hidden(status, false);
                 self.set_text(
                     ui,
-                    text,
+                    status,
                     format!("Rot cannot be installed with these choices: {e}"),
                 );
                 self.set_text(ui, prompt, "Go back and change the choice named above.");
@@ -992,8 +1050,8 @@ impl Installer {
 
     fn next_user(&mut self, ui: &mut Ui) {
         let u = &self.w.user;
-        let full = text_of(ui, u.full);
         let name = text_of(ui, u.name);
+        let full = user::full_name(&text_of(ui, u.full), &name);
         let host = text_of(ui, u.host);
         let (pass, pass2) = (secret_of(ui, u.pass), secret_of(ui, u.pass2));
         let (root, root2) = (secret_of(ui, u.root), secret_of(ui, u.root2));
@@ -1012,7 +1070,7 @@ impl Installer {
         if let Err(e) = r {
             return self.fail(ui, e);
         }
-        self.cfg.user.full_name = full.trim().to_string();
+        self.cfg.user.full_name = full;
         self.cfg.user.name = name;
         self.cfg.user.admin = admin;
         self.cfg.hostname = host;
@@ -1127,8 +1185,9 @@ impl App for Installer {
                     self.quit(ui);
                 } else if w == self.w.network.connect.id() {
                     self.connect(ui);
-                } else if w == self.w.disk.plan.toggle.id()
-                    || w == self.w.storage.plan.toggle.id()
+                } else if w == self.w.disk.plan.more.toggle.id()
+                    || w == self.w.storage.advanced.id()
+                    || w == self.w.review.more.toggle.id()
                     || w == self.w.progress.toggle.id()
                 {
                     self.toggle_details(ui);

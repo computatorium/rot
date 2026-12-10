@@ -40,7 +40,8 @@ pub fn draw(app: &App, f: &mut Frame, area: Rect) {
     let env = &app.env;
     let count = m.count(env, &app.cfg);
     let mut head = vec![Line::raw(format!(
-        "{count} packages selected. Detected: {}",
+        "{} selected. Detected: {}",
+        crate::flow::packages::packages(count),
         m.hardware()
     ))];
     if !m.recommended.is_empty() {
