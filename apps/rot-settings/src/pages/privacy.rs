@@ -1,8 +1,9 @@
 use std::path::Path;
 
 use crate::live::Op;
-use crate::model::{Group, Item, Kind, Page};
+use crate::model::{Group, Item, Kind, Page, Toggle};
 use crate::schemas;
+use crate::sys::{FIREWALL, UnitState};
 
 pub const ID: &str = "privacy";
 
@@ -28,7 +29,36 @@ fn action(id: &str, label: &str, button: &str, op: Op, text: &str) -> Item {
     .describe(text)
 }
 
-pub fn page() -> Page {
+fn firewall(state: &Option<Result<UnitState, String>>) -> Item {
+    let id = "privacy.firewall";
+    let label = "Firewall";
+    match state {
+        None => Item::new(id, label, Kind::Value("Reading\u{2026}".into())),
+        Some(Err(e)) => Item::new(id, label, Kind::Value(e.clone())),
+        Some(Ok(UnitState::NotInstalled)) => Item::new(
+            id,
+            label,
+            Kind::Value(format!("{FIREWALL} is not installed (the firewall group).")),
+        ),
+        Some(Ok(UnitState::Other(s))) => {
+            Item::new(id, label, Kind::Value(format!("{FIREWALL}: {s}")))
+        }
+        Some(Ok(s)) => Item::new(
+            id,
+            label,
+            Kind::Switch {
+                toggle: Toggle::Firewall,
+                on: *s == UnitState::Enabled,
+            },
+        )
+        .describe(
+            "Drops unsolicited inbound connections. Replies, ICMP, DHCPv6 and mDNS still pass. Asks for your password (polkit).",
+        )
+        .keywords(["nftables", "network", "ports", "block", "incoming"]),
+    }
+}
+
+pub fn page(state: &Option<Result<UnitState, String>>) -> Page {
     let location = if Path::new(LOCATION_AGENT).exists() {
         from("wm", &["privacy.location"])
     } else {
@@ -56,7 +86,7 @@ pub fn page() -> Page {
     ));
     Page {
         id: ID,
-        title: "Privacy",
+        title: "Privacy & security",
         keywords: &[
             "location",
             "geoclue",
@@ -66,8 +96,14 @@ pub fn page() -> Page {
             "screen lock",
             "trash",
             "temporary",
+            "firewall",
+            "trusted",
+            "clipboard",
+            "screen capture",
+            "security",
         ],
         groups: vec![
+            Group::new("Firewall", vec![firewall(state)]),
             Group::new("Location", location),
             Group::new(
                 "Screen lock",
@@ -75,11 +111,12 @@ pub fn page() -> Page {
                     "wm",
                     &[
                         "idle.lock_after",
-                        "idle.dpms_after",
                         "idle.lock_before_sleep",
+                        "idle.lock_command",
                     ],
                 ),
             ),
+            Group::new("Trusted programs", from("wm", &["privacy.trusted_clients"])),
             Group::new("Recent files", recent),
             Group::new("Trash and temporary files", cleanup),
         ],

@@ -233,8 +233,8 @@ pub fn set_power(rot: &mut Rot, on: bool) {
 
 pub fn apply_pointer_config(rot: &mut Rot) {
     if let Backend::Udev(u) = &mut rot.backend {
-        let p = rot.c.config.raw.input.pointer.clone();
-        u.configure_devices(&p);
+        let input = rot.c.config.raw.input.clone();
+        u.configure_devices(&input);
     }
 }
 

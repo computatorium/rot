@@ -36,6 +36,8 @@ pub enum Control {
     Subset { from: String },
 
     List,
+
+    Programs,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -70,7 +72,9 @@ impl Control {
                 Some(Value::Float(f)) => *f,
                 _ => spec.min,
             }),
-            Control::Subset { .. } | Control::List => State::Strings(strings(v)),
+            Control::Subset { .. } | Control::List | Control::Programs => {
+                State::Strings(strings(v))
+            }
             Control::Switch => State::On(v.and_then(Value::as_bool).unwrap_or(false)),
             Control::Text | Control::Field(_) | Control::Chord => {
                 State::Text(v.and_then(Value::as_str).unwrap_or("").to_string())
@@ -100,7 +104,7 @@ impl Control {
             (Control::Text, State::Text(t)) if t.contains('\0') => Err("must be text".into()),
             (Control::Text | Control::Field(_), State::Text(t)) => Ok(Value::String(t.clone())),
             (Control::Chord, State::Text(t)) => Ok(Value::String(t.clone())),
-            (Control::Subset { .. } | Control::List, State::Strings(l)) => {
+            (Control::Subset { .. } | Control::List | Control::Programs, State::Strings(l)) => {
                 Ok(Value::Array(l.iter().cloned().map(Value::String).collect()))
             }
             _ => Err("the control does not match the setting".into()),
@@ -130,12 +134,14 @@ pub enum Action {
     ShowNews,
     CopyAbout,
     SetTimezone,
+    OpenPage(&'static str),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Toggle {
     UpdateTimer,
     Ntp,
+    Firewall,
 }
 
 #[derive(Clone, Debug)]
@@ -156,6 +162,10 @@ pub enum Kind {
     },
 
     Value(String),
+
+    Preview(rot_ui::Image),
+
+    Arrange(Vec<crate::arrange::Tile>),
 
     Pick {
         options: Vec<String>,

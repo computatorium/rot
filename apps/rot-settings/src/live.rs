@@ -140,6 +140,11 @@ pub enum Op {
         head: String,
         value: f64,
     },
+    OutPlace {
+        head: String,
+        x: i32,
+        y: i32,
+    },
     OutTransform {
         head: String,
         index: usize,
@@ -333,6 +338,10 @@ pub enum Update {
 
     Accounts(bool),
     Login(Result<LoginState, String>),
+    Preview {
+        path: String,
+        image: Result<rot_ui::Image, String>,
+    },
 
     Region(Result<Region, String>),
     Printers(Result<Overview, String>),

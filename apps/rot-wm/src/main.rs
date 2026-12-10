@@ -26,6 +26,7 @@ mod tearing;
 mod theme;
 mod titles;
 mod toplevels;
+mod wallpaper;
 mod wm;
 mod workspaces;
 mod xwayland;

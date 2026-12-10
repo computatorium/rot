@@ -1,5 +1,5 @@
 component = "wm"
-schema = 5
+schema = 6
 title = "Window manager"
 
 [[group]]
@@ -15,8 +15,20 @@ id = "keyboard"
 title = "Keyboard"
 
 [[group]]
+id = "mouse"
+title = "Mouse"
+
+[[group]]
+id = "touchpad"
+title = "Touchpad"
+
+[[group]]
 id = "pointer"
 title = "Pointer"
+
+[[group]]
+id = "background"
+title = "Wallpaper"
 
 [[group]]
 id = "outputs"
@@ -355,53 +367,159 @@ fields = [
 ]
 
 [[key]]
-path = "input.pointer.accel_speed"
-group = "pointer"
+path = "input.mouse.natural_scroll"
+group = "mouse"
+type = "bool"
+default = false
+label = "Natural scrolling"
+keywords = ["reverse scrolling", "scroll direction", "mouse wheel"]
+help = "Content follows the finger or wheel instead of the scrollbar."
+
+[[key]]
+path = "input.mouse.accel_profile"
+group = "mouse"
+type = "choice"
+choices = [["adaptive", "Adaptive"], ["flat", "Flat"]]
+default = "adaptive"
+label = "Acceleration"
+keywords = ["pointer acceleration", "flat", "adaptive", "acceleration profile"]
+help = "Adaptive speeds up with movement; flat does not."
+
+[[key]]
+path = "input.mouse.accel_speed"
+group = "mouse"
 type = "float"
 min = -1.0
 max = 1.0
 default = 0.0
 label = "Pointer speed"
-keywords = ["mouse speed", "sensitivity", "cursor speed", "touchpad speed", "tracking"]
+keywords = ["mouse speed", "sensitivity", "cursor speed", "tracking"]
 control = "slider"
 step = 0.05
 help = "From -1 (slowest) to 1 (fastest)."
 
 [[key]]
-path = "input.pointer.accel_profile"
-group = "pointer"
-type = "choice"
-choices = [["adaptive", "Adaptive"], ["flat", "Flat"]]
-default = "adaptive"
-label = "Acceleration"
-keywords = ["mouse", "acceleration", "flat"]
-help = "Adaptive speeds up with movement; flat does not."
+path = "input.mouse.scroll_speed"
+group = "mouse"
+type = "float"
+min = 0.1
+max = 5.0
+unit = "\u00d7"
+default = 1.0
+label = "Scroll speed"
+keywords = ["scrolling", "wheel", "faster", "slower"]
+control = "slider"
+step = 0.1
+help = "How far one scroll gesture moves the content."
 
 [[key]]
-path = "input.pointer.natural_scroll"
-group = "pointer"
+path = "input.mouse.middle_emulation"
+group = "mouse"
+type = "bool"
+default = false
+label = "Middle click by pressing both buttons"
+keywords = ["middle button", "emulation", "paste"]
+help = "Pressing the left and right buttons together counts as a middle click."
+
+[[key]]
+path = "input.mouse.left_handed"
+group = "mouse"
+type = "bool"
+default = false
+label = "Left-handed"
+keywords = ["swap buttons", "buttons"]
+help = "Swap the primary and secondary buttons."
+
+[[key]]
+path = "input.touchpad.natural_scroll"
+group = "touchpad"
 type = "bool"
 default = false
 label = "Natural scrolling"
 keywords = ["reverse scrolling", "scroll direction", "touchpad", "trackpad"]
-help = "Content follows the finger."
+help = "Content follows the finger or wheel instead of the scrollbar."
 
 [[key]]
-path = "input.pointer.tap"
-group = "pointer"
+path = "input.touchpad.tap"
+group = "touchpad"
 type = "bool"
 default = true
 label = "Tap to click"
-keywords = ["touchpad", "trackpad", "click"]
-help = "Tapping a touchpad clicks."
+keywords = ["touchpad", "trackpad", "click", "tapping"]
+help = "Tapping the touchpad clicks."
 
 [[key]]
-path = "input.pointer.left_handed"
-group = "pointer"
+path = "input.touchpad.click_method"
+group = "touchpad"
+type = "choice"
+choices = [["areas", "Button areas"], ["clickfinger", "Number of fingers"]]
+default = "areas"
+label = "Click method"
+keywords = ["clickfinger", "button areas", "right click", "two finger click", "software buttons"]
+help = "Button areas click by where the finger is; the other method uses how many fingers press."
+
+[[key]]
+path = "input.touchpad.disable_while_typing"
+group = "touchpad"
+type = "bool"
+default = true
+label = "Disable while typing"
+keywords = ["palm", "palm rejection", "dwt", "typing"]
+help = "Ignore the touchpad while keys are being pressed."
+
+[[key]]
+path = "input.touchpad.accel_profile"
+group = "touchpad"
+type = "choice"
+choices = [["adaptive", "Adaptive"], ["flat", "Flat"]]
+default = "adaptive"
+label = "Acceleration"
+keywords = ["pointer acceleration", "flat", "adaptive", "acceleration profile"]
+help = "Adaptive speeds up with movement; flat does not."
+
+[[key]]
+path = "input.touchpad.accel_speed"
+group = "touchpad"
+type = "float"
+min = -1.0
+max = 1.0
+default = 0.0
+label = "Pointer speed"
+keywords = ["touchpad speed", "sensitivity", "cursor speed", "tracking"]
+control = "slider"
+step = 0.05
+help = "From -1 (slowest) to 1 (fastest)."
+
+[[key]]
+path = "input.touchpad.scroll_speed"
+group = "touchpad"
+type = "float"
+min = 0.1
+max = 5.0
+unit = "\u00d7"
+default = 1.0
+label = "Scroll speed"
+keywords = ["scrolling", "wheel", "faster", "slower"]
+control = "slider"
+step = 0.1
+help = "How far one scroll gesture moves the content."
+
+[[key]]
+path = "input.touchpad.middle_emulation"
+group = "touchpad"
+type = "bool"
+default = false
+label = "Middle click by pressing both buttons"
+keywords = ["middle button", "emulation", "paste"]
+help = "Pressing the left and right buttons together counts as a middle click."
+
+[[key]]
+path = "input.touchpad.left_handed"
+group = "touchpad"
 type = "bool"
 default = false
 label = "Left-handed"
-keywords = ["mouse buttons", "swap buttons"]
+keywords = ["swap buttons", "buttons"]
 help = "Swap the primary and secondary buttons."
 
 [[key]]
@@ -743,7 +861,39 @@ help = "Start the location agent with the session so applications can ask where 
 path = "privacy.trusted_clients"
 group = "privacy"
 type = "list"
-item = { type = "string" }
+item = { type = "path", kind = "file" }
 default = ["/usr/bin/rot-shell", "/usr/bin/rot-secrets", "/usr/bin/wl-copy", "/usr/bin/wl-paste", "/usr/bin/grim", "/usr/bin/wf-recorder", "/usr/lib/xdg-desktop-portal-wlr"]
 label = "Programs allowed to read the clipboard and screen"
 help = "Full paths of programs that may watch every clipboard change and capture the screen. Other programs cannot use these protocols."
+
+[[key]]
+path = "background.image"
+group = "background"
+type = "path"
+kind = "file"
+extensions = ["png", "jpg", "jpeg", "webp", "avif", "jxl", "heic", "svg", "bmp", "tiff", "gif"]
+unset = "None"
+default = ""
+label = "Picture"
+keywords = ["wallpaper", "background", "image", "desktop picture", "backdrop"]
+help = "A picture shown behind the windows. Leave empty for a plain colour."
+
+[[key]]
+path = "background.fit"
+group = "background"
+type = "choice"
+choices = [["fill", "Fill"], ["fit", "Fit"], ["center", "Center"], ["tile", "Tile"]]
+default = "fill"
+label = "Picture fit"
+keywords = ["wallpaper", "stretch", "scale", "tile", "centre", "crop"]
+help = "Fill covers the screen and crops the edges, fit shows the whole picture, center keeps its size and tile repeats it."
+
+[[key]]
+path = "background.color"
+group = "background"
+type = "color"
+named = ["theme", "Use theme background"]
+default = "theme"
+label = "Background colour"
+keywords = ["wallpaper", "solid colour", "solid color", "desktop colour"]
+help = "The colour behind the windows and around a picture that does not fill the screen."

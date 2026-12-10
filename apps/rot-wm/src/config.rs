@@ -17,9 +17,53 @@ pub const MIGRATIONS: Migrations<'static> = &[
     migrate_layouts,
     migrate_rule_tags,
     migrate_swipe_fingers,
+    migrate_pointer,
 ];
 
 const DEFAULT_TAGS: usize = 9;
+
+fn migrate_pointer(t: &mut toml::Table) {
+    use toml::Value;
+    let Some(Value::Table(input)) = t.get_mut("input") else {
+        return;
+    };
+    let Some(Value::Table(old)) = input.remove("pointer") else {
+        return;
+    };
+    for (device, keys) in [
+        (
+            "mouse",
+            &[
+                "natural_scroll",
+                "accel_profile",
+                "accel_speed",
+                "left_handed",
+            ][..],
+        ),
+        (
+            "touchpad",
+            &[
+                "natural_scroll",
+                "tap",
+                "accel_profile",
+                "accel_speed",
+                "left_handed",
+            ][..],
+        ),
+    ] {
+        let entry = input
+            .entry(device)
+            .or_insert_with(|| Value::Table(toml::Table::new()));
+        let Value::Table(table) = entry else {
+            continue;
+        };
+        for key in keys {
+            if let Some(v) = old.get(*key) {
+                table.entry(*key).or_insert_with(|| v.clone());
+            }
+        }
+    }
+}
 
 fn migrate_swipe_fingers(t: &mut toml::Table) {
     use toml::Value;
@@ -140,6 +184,7 @@ pub struct Config {
     pub night_light: NightLight,
     pub accessibility: Accessibility,
     pub privacy: Privacy,
+    pub background: Background,
 }
 
 pub fn parse_clock(text: &str) -> Option<u32> {
@@ -198,6 +243,24 @@ pub struct Accessibility {
     pub on_screen_keyboard: OnScreenKeyboard,
     pub magnifier_step: f64,
     pub magnifier_max: f64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Fit {
+    #[default]
+    Fill,
+    Fit,
+    Center,
+    Tile,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Background {
+    pub image: String,
+    pub fit: Fit,
+    pub color: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -273,7 +336,8 @@ pub struct Idle {
 #[serde(deny_unknown_fields)]
 pub struct Input {
     pub keyboard: Keyboard,
-    pub pointer: Pointer,
+    pub mouse: Mouse,
+    pub touchpad: Touchpad,
     pub cursor: Cursor,
     pub gestures: Gestures,
     pub focus: FocusPolicy,
@@ -394,13 +458,36 @@ pub enum AccelProfile {
     Flat,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClickMethod {
+    #[default]
+    Areas,
+    Clickfinger,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Pointer {
-    pub accel_speed: f64,
+pub struct Mouse {
+    pub natural_scroll: bool,
     pub accel_profile: AccelProfile,
+    pub accel_speed: f64,
+    pub scroll_speed: f64,
+    pub middle_emulation: bool,
+    pub left_handed: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Touchpad {
     pub natural_scroll: bool,
     pub tap: bool,
+    pub click_method: ClickMethod,
+    pub disable_while_typing: bool,
+    pub accel_profile: AccelProfile,
+    pub accel_speed: f64,
+    pub scroll_speed: f64,
+    pub middle_emulation: bool,
     pub left_handed: bool,
 }
 

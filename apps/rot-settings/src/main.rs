@@ -1,4 +1,5 @@
 mod app;
+mod arrange;
 mod backends;
 mod bindings;
 mod config;
@@ -7,6 +8,7 @@ mod dialogs;
 mod live;
 mod model;
 mod pages;
+mod programs;
 mod schemas;
 mod store;
 mod sys;
@@ -18,13 +20,18 @@ use rot_ui::standard;
 pub const USAGE: &str = "\
 Usage: rot-settings [PAGE] [--preferences [KEY]]
 
-System-wide settings: appearance, displays, sound, network, bluetooth, power,
-windows, keyboard, mouse, default applications, users, login, updates, about,
-and one page for every installed component's configuration (clock, launch, ...).
+System-wide settings in sections: connectivity (network, bluetooth), device
+(displays, sound, power, keyboard, mouse, printers), personal (appearance,
+desktop, notifications, wallpaper, accessibility), accounts and security (users,
+privacy), system (datetime, region, updates, backup, default-applications,
+about) and applications, with one page for every installed component's
+configuration (clock, launch, ...).
 
-  PAGE            Open this page: appearance, displays, sound, network, bluetooth,
-                  power, windows, keyboard, mouse, default-applications, users,
-                  login, updates, about, or a component name such as clock.
+  PAGE            Open this page: network, bluetooth, displays, sound, power,
+                  keyboard, mouse, printers, appearance, desktop, notifications,
+                  wallpaper, accessibility, users, privacy, datetime, region,
+                  updates, backup, default-applications, about, applications,
+                  or a component name such as clock.
   --preferences [KEY]  Open Settings' own preferences, at KEY.
   -V, --version   Show the version.
   -h, --help      Show this help.

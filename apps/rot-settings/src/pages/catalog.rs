@@ -133,9 +133,6 @@ const USERS: &[Entry] = &[
     entry("Account", "Password", &["change password", "login"]),
     entry("Account", "Full name", &["display name"]),
     entry("Account", "Administrator", &["admin", "sudo", "wheel"]),
-];
-
-const LOGIN: &[Entry] = &[
     entry(
         "Session",
         "Default session",
@@ -193,7 +190,6 @@ pub fn of(id: &str) -> &'static [Entry] {
         super::defaults::ID => DEFAULTS,
         super::datetime::ID => DATETIME,
         super::users::ID => USERS,
-        super::login::ID => LOGIN,
         super::updates::ID => UPDATES,
         super::about::ID => ABOUT,
         _ => &[],

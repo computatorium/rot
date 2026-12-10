@@ -1,9 +1,7 @@
 use crate::backends::login::LoginState;
 use crate::live::{Feed, Op};
-use crate::model::{Group, Item, Kind, Page};
+use crate::model::{Group, Item, Kind};
 use rot_core::greeter::{CONFIG, Flag, Kind as Greeters};
-
-pub const ID: &str = "login";
 
 fn flip(id: &str, label: &str, flag: Flag, on: bool, why: &str) -> Item {
     Item::new(
@@ -18,8 +16,8 @@ fn flip(id: &str, label: &str, flag: Flag, on: bool, why: &str) -> Item {
     .keywords(["greeter", "tuigreet", "greetd", "login"])
 }
 
-pub fn page(state: &Feed<LoginState>) -> Page {
-    let groups = match state {
+pub fn groups(state: &Feed<LoginState>) -> Vec<Group> {
+    match state {
         Feed::Loading => vec![Group::new(
             "Login screen",
             vec![Item::new(
@@ -170,17 +168,5 @@ pub fn page(state: &Feed<LoginState>) -> Page {
                 ),
             ]
         }
-    };
-    Page {
-        id: ID,
-        title: "Login",
-        keywords: &[
-            "greetd",
-            "tuigreet",
-            "session",
-            "greeter",
-            "display manager",
-        ],
-        groups,
     }
 }
