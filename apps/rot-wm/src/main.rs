@@ -92,6 +92,7 @@ fn init_logging() {
 }
 
 fn main() -> std::process::ExitCode {
+    rot_sys::secret::harden_process();
     let cli = Cli::parse();
     let result = match cli.cmd {
         Some(Cmd::Msg { args }) => ipc::run_client(&args),
@@ -156,11 +157,13 @@ fn run(nested: bool, paths: Paths) -> Result<()> {
     event_loop
         .handle()
         .insert_source(socket, |stream, _, rot| {
-            if let Err(e) = rot
-                .c
-                .dh
-                .insert_client(stream, Arc::new(state::ClientState::default()))
-            {
+            let trusted =
+                protocols::is_trusted_peer(&stream, &rot.c.config.raw.privacy.trusted_clients);
+            let client = state::ClientState {
+                trusted,
+                ..state::ClientState::default()
+            };
+            if let Err(e) = rot.c.dh.insert_client(stream, Arc::new(client)) {
                 warn!(error = %e, "adding client");
             }
         })
