@@ -1,11 +1,12 @@
-use toml::{Table, Value};
+use toml::Value;
 
 use crate::arrange::Tile;
-use crate::backends::outputs::{Head, HeadCfg, Mode, Transform};
+use crate::backends::outputs::{Head, cfg_of};
 use crate::live::{Feed, Op};
 use crate::model::{Group, Item, Kind, Page};
 use crate::store::{self, Env, Layers, Target};
 use rot_base::round_step;
+use rot_desktop::outputs::{HeadCfg, Mode, Transform, merge};
 use rot_ui::prefs::controls::NumberSpec;
 
 pub const ID: &str = "displays";
@@ -27,7 +28,7 @@ pub struct DisplayState {
 
 impl DisplayState {
     pub fn new(heads: Vec<Head>) -> DisplayState {
-        let draft = heads.iter().map(HeadCfg::of).collect();
+        let draft = heads.iter().map(cfg_of).collect();
         DisplayState { heads, draft }
     }
 
@@ -43,7 +44,7 @@ impl DisplayState {
                     .iter()
                     .find(|d| d.name == h.name)
                     .cloned()
-                    .unwrap_or_else(|| HeadCfg::of(h))
+                    .unwrap_or_else(|| cfg_of(h))
             })
             .collect();
         std::mem::swap(&mut self.draft, &mut draft);
@@ -51,7 +52,7 @@ impl DisplayState {
     }
 
     pub fn current(&self) -> Vec<HeadCfg> {
-        self.heads.iter().map(HeadCfg::of).collect()
+        self.heads.iter().map(cfg_of).collect()
     }
 
     pub fn dirty(&self) -> bool {
@@ -253,51 +254,13 @@ impl Reverter {
     }
 }
 
-fn output_entry(c: &HeadCfg) -> Table {
-    let mut t = Table::new();
-    t.insert("name".into(), Value::String(c.name.clone()));
-    t.insert(
-        "enable".into(),
-        Value::String(if c.enabled { "yes" } else { "no" }.into()),
-    );
-    if !c.enabled {
-        return t;
-    }
-    if let Some(m) = c.mode {
-        t.insert("mode".into(), Value::String(m.config_string()));
-    }
-    t.insert("scale".into(), Value::Float(c.scale));
-    t.insert("position".into(), Value::String(format!("{},{}", c.x, c.y)));
-    t.insert("transform".into(), Value::String(c.transform.name().into()));
-    t
-}
-
-pub fn merge_outputs(existing: &[Value], cfgs: &[HeadCfg]) -> Vec<Value> {
-    let mut out: Vec<Value> = existing.to_vec();
-    for c in cfgs {
-        let fresh = output_entry(c);
-        let slot = out
-            .iter_mut()
-            .find(|v| v.get("name").and_then(Value::as_str) == Some(c.name.as_str()));
-        match slot {
-            Some(Value::Table(t)) => {
-                for (k, v) in fresh {
-                    t.insert(k, v);
-                }
-            }
-            _ => out.push(Value::Table(fresh)),
-        }
-    }
-    out
-}
-
 pub fn save(env: &Env, running: &[HeadCfg]) -> Result<store::Saved, String> {
     let layers = Layers::load(env, Target::WM)?;
     let existing = match layers.effective("output") {
         Some(Value::Array(a)) => a,
         _ => Vec::new(),
     };
-    let merged = merge_outputs(&existing, running);
+    let merged = merge(&existing, running);
     store::write(env, Target::WM, "output", &Value::Array(merged))
 }
 

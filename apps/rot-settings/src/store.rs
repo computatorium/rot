@@ -200,7 +200,7 @@ fn apply(env: &Env, target: Target) -> Result<(), String> {
     match target {
         Target::ROT => sys::theme_apply(),
         Target::WM => match &env.wm_sock {
-            Some(s) => sys::wm_reload(s),
+            Some(s) => rot_desktop::wm::reload_at(s),
             None => Ok(()),
         },
         _ => Ok(()),
