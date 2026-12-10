@@ -258,14 +258,14 @@ name = "trash"
 chord = "Delete"
 scope = "focused"
 label = "Move to trash"
-menu = "Edit"
+menu = "File"
 
 [[command]]
 name = "delete"
 chord = "Shift+Delete"
 scope = "focused"
 label = "Delete permanently"
-menu = "Edit"
+menu = "File"
 
 [[command]]
 name = "new_file"
@@ -286,14 +286,14 @@ name = "duplicate"
 chord = "Ctrl+Shift+D"
 scope = "focused"
 label = "Duplicate"
-menu = "Edit"
+menu = "File"
 
 [[command]]
 name = "link"
 chord = "Ctrl+Shift+M"
 scope = "focused"
 label = "Make link"
-menu = "Edit"
+menu = "File"
 
 [[command]]
 name = "copy_path"
@@ -321,28 +321,28 @@ name = "batch_rename"
 chord = "Ctrl+F2"
 scope = "focused"
 label = "Rename several"
-menu = "Edit"
+menu = "File"
 
 [[command]]
 name = "extract"
 chord = ""
 scope = "focused"
 label = "Extract here"
-menu = "Edit"
+menu = "File"
 
 [[command]]
 name = "compress"
 chord = ""
 scope = "focused"
 label = "Compress"
-menu = "Edit"
+menu = "File"
 
 [[command]]
 name = "permissions"
 chord = ""
 scope = "focused"
 label = "Change permissions"
-menu = "Edit"
+menu = "File"
 
 [[command]]
 name = "search"
@@ -412,11 +412,11 @@ name = "pane.copy"
 chord = "Ctrl+Alt+C"
 scope = "focused"
 label = "Copy to other pane"
-menu = "Edit"
+menu = "File"
 
 [[command]]
 name = "pane.move"
 chord = "Ctrl+Alt+X"
 scope = "focused"
 label = "Move to other pane"
-menu = "Edit"
+menu = "File"

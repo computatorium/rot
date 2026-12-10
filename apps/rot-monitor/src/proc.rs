@@ -400,14 +400,6 @@ pub fn build_forest(procs: &[Proc], cmp: &dyn Fn(&Proc, &Proc) -> Ordering) -> F
     f
 }
 
-pub fn matches_filter(p: &Proc, needle_lower: &str) -> bool {
-    needle_lower.is_empty()
-        || p.name.to_lowercase().contains(needle_lower)
-        || p.user.to_lowercase().contains(needle_lower)
-        || p.cmdline.to_lowercase().contains(needle_lower)
-        || p.pid.to_string().contains(needle_lower)
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sig {
     Term,

@@ -10,10 +10,10 @@ use rot_ui::standard::{Component, problem_line};
 use rot_ui::{
     Align, App, ButtonRole, Canvas, Cell, Change, ClipData, Column, ColumnWidth, ComboBox,
     Container, DialogBody, DialogButton, DialogId, DialogResult, DialogSpec, Event, FILE_OK,
-    FileDialog, FindBar, Fit, IconGrid, Id, Image, ItemKind, JobFailed, KeyPress, Label, Layout,
-    List, ListRow, Menu, MenuBar, MenuItem, MenuSpec, Message, Separator, Space, SpinBox,
-    SplitPane, StatusBar, Table, TableModel, Tabs, Tone, ToolItem, Toolbar, TreeCells, TreeData,
-    TreeNode, Ui, Waker, WidgetId,
+    FileDialog, FindBar, Fit, IconGrid, Id, Image, JobFailed, KeyPress, Label, Layout, List,
+    ListRow, Menu, MenuBar, MenuItem, MenuSpec, Message, Separator, Space, SpinBox, SplitPane,
+    StatusBar, Table, TableModel, Tabs, Tone, ToolItem, Toolbar, TreeCells, TreeData, TreeNode, Ui,
+    Waker, WidgetId,
 };
 
 use crate::Start;
@@ -30,7 +30,6 @@ const MAX_PAGES: f64 = 1_000_000.0;
 const MAX_ATTEMPTS: u8 = 3;
 const CANCEL: u32 = 0;
 const OK: u32 = 1;
-const DISCARD: u32 = 2;
 const KEY_PAGE: &str = "page";
 const KEY_PASSWORD: &str = "password";
 const KEY_TEXT: &str = "text";
@@ -343,74 +342,65 @@ fn file_name(path: &Path) -> String {
 
 fn menu_bar(state: &State) -> MenuBar {
     rot_ui::standard_menu_bar(MenuSpec {
+        close: Some("Close document"),
         zoom: true,
         fullscreen: true,
         file: vec![
-            MenuItem::new("&Open\u{2026}", "open"),
-            MenuItem::submenu("Open &Recent", recent_menu(state)),
+            MenuItem::new("Open\u{2026}", "open"),
+            rot_ui::recent_item(state.docs.iter().map(|e| e.path.as_str())),
             MenuItem::separator(),
-            MenuItem::new("&Save Annotations", "save"),
-            MenuItem::new("&Refresh", "refresh"),
-            MenuItem::new("&Print\u{2026}", "print"),
-            MenuItem::new("Propert&ies", "properties"),
+            MenuItem::new("Save annotations", "save"),
+            MenuItem::new("Refresh", "refresh"),
+            MenuItem::new("Print\u{2026}", "print"),
+            MenuItem::new("Properties", "properties"),
         ],
         edit: vec![
-            MenuItem::new("&Copy", "copy"),
-            MenuItem::new("Select &All", "select_all"),
+            MenuItem::new("Copy", "copy"),
+            MenuItem::new("Select all", "select_all"),
             MenuItem::separator(),
-            MenuItem::new("&Find\u{2026}", "find"),
-            MenuItem::new("Find &Next", "find_next"),
-            MenuItem::new("Find &Previous", "find_previous"),
+            MenuItem::new("Find\u{2026}", "find"),
+            MenuItem::new("Find next", "find_next"),
+            MenuItem::new("Find previous", "find_previous"),
             MenuItem::separator(),
-            MenuItem::new("&Highlight Selection", "highlight"),
-            MenuItem::new("Add &Note\u{2026}", "add_note"),
-            MenuItem::new("&Delete Annotation", "delete_mark"),
+            MenuItem::new("Highlight selection", "highlight"),
+            MenuItem::new("Add note\u{2026}", "add_note"),
+            MenuItem::new("Delete annotation", "delete_mark"),
         ],
         view: vec![
-            MenuItem::new("Fit &Width", "fit_width").radio(1, false),
-            MenuItem::new("Fit &Page", "fit_page").radio(1, false),
+            MenuItem::new("Fit width", "fit_width").radio(1, false),
+            MenuItem::new("Fit page", "fit_page").radio(1, false),
             MenuItem::separator(),
-            MenuItem::new("Rotate &Left", "rotate_left"),
-            MenuItem::new("Rotate &Right", "rotate_right"),
+            MenuItem::new("Rotate left", "rotate_left"),
+            MenuItem::new("Rotate right", "rotate_right"),
             MenuItem::separator(),
-            MenuItem::new("&Continuous", "layout.continuous").radio(2, true),
-            MenuItem::new("&Single Page", "layout.single").radio(2, false),
-            MenuItem::new("&Two Pages", "dual").checkable(false),
+            MenuItem::new("Continuous", "layout.continuous").radio(2, true),
+            MenuItem::new("Single page", "layout.single").radio(2, false),
+            MenuItem::new("Two pages", "dual").checkable(false),
             MenuItem::separator(),
-            MenuItem::new("&Night Mode", "night").checkable(false),
-            MenuItem::new("S&idebar", "sidebar").checkable(true),
-            MenuItem::new("Pre&sentation", "presentation"),
+            MenuItem::new("Night mode", "night").checkable(false),
+            MenuItem::new("Sidebar", "sidebar").checkable(true),
+            MenuItem::new("Presentation", "presentation"),
             MenuItem::separator(),
-            MenuItem::new("&Larger Text", "text_larger"),
-            MenuItem::new("S&maller Text", "text_smaller"),
+            MenuItem::new("Larger text", "text_larger"),
+            MenuItem::new("Smaller text", "text_smaller"),
         ],
         menus: vec![(
-            "&Go".into(),
+            "Go".into(),
             vec![
-                MenuItem::new("&Next Page", "next_page"),
-                MenuItem::new("&Previous Page", "previous_page"),
-                MenuItem::new("&First Page", "first_page"),
-                MenuItem::new("&Last Page", "last_page"),
-                MenuItem::new("Go to &Page\u{2026}", "goto_page"),
+                MenuItem::new("Next page", "next_page"),
+                MenuItem::new("Previous page", "previous_page"),
+                MenuItem::new("First page", "first_page"),
+                MenuItem::new("Last page", "last_page"),
+                MenuItem::new("Go to page\u{2026}", "goto_page"),
                 MenuItem::separator(),
-                MenuItem::new("&Back", "back"),
-                MenuItem::new("F&orward", "forward"),
+                MenuItem::new("Back", "back"),
+                MenuItem::new("Forward", "forward"),
                 MenuItem::separator(),
-                MenuItem::new("Add &Bookmark", "bookmark"),
+                MenuItem::new("Add bookmark", "bookmark"),
             ],
         )],
         ..MenuSpec::default()
     })
-}
-
-fn recent_menu(state: &State) -> Menu {
-    let items: Vec<MenuItem> = state
-        .docs
-        .iter()
-        .enumerate()
-        .map(|(i, e)| MenuItem::new(file_name(Path::new(&e.path)), format!("recent.{i}")))
-        .collect();
-    Menu::new(items)
 }
 
 fn toolbar() -> Toolbar {
@@ -854,15 +844,9 @@ impl Reader {
             .map(|e| ListRow::new(file_name(Path::new(&e.path))).detail(e.path.clone()))
             .collect();
         ui.update(self.recent, |l| l.set_rows(rows));
-        let menu = recent_menu(&self.state);
+        let docs = &self.state.docs;
         ui.update(self.menu, |m| {
-            if let Some(file) = m.menu_mut(0)
-                && let Some(item) = file.items.iter_mut().find(|i| i.label == "Open &Recent")
-            {
-                item.kind = ItemKind::Submenu(menu);
-                return true;
-            }
-            false
+            rot_ui::set_recent(m, docs.iter().map(|e| e.path.as_str()))
         });
     }
 
@@ -1405,13 +1389,7 @@ impl Reader {
             .as_ref()
             .map(|d| d.name.clone())
             .unwrap_or_default();
-        let spec = DialogSpec::new(
-            "Unsaved annotations",
-            DialogBody::Text(format!("Save the annotations in {name} before continuing?")),
-        )
-        .button(DialogButton::new(CANCEL, "Cancel", ButtonRole::Cancel))
-        .button(DialogButton::new(DISCARD, "Discard", ButtonRole::Secondary).destructive())
-        .button(DialogButton::new(OK, "Save", ButtonRole::Primary));
+        let spec = rot_ui::confirm_discard(&[name]);
         ui.open_dialog_tagged(spec, Tag::Unsaved(then));
         false
     }
@@ -1653,12 +1631,12 @@ impl Reader {
         let pdf = self.is_pdf();
         let mark = self.ctx.as_ref().is_some_and(|c| c.mark.is_some());
         let mut items = vec![
-            MenuItem::new("&Copy", "copy"),
-            MenuItem::new("Select &All", "select_all"),
+            MenuItem::new("Copy", "copy"),
+            MenuItem::new("Select all", "select_all"),
             MenuItem::separator(),
-            MenuItem::new("&Highlight Selection", "highlight"),
-            MenuItem::new("Add &Note Here\u{2026}", "add_note"),
-            MenuItem::new("&Delete Annotation", "delete_mark"),
+            MenuItem::new("Highlight selection", "highlight"),
+            MenuItem::new("Add note here\u{2026}", "add_note"),
+            MenuItem::new("Delete annotation", "delete_mark"),
         ];
         let enabled = [has_sel, true, true, has_sel && pdf, pdf, mark];
         for (item, on) in items.iter_mut().zip(enabled) {
@@ -1737,12 +1715,12 @@ impl Reader {
         };
         match tag {
             Tag::Unsaved(then) => {
-                if result.is(DISCARD) {
+                if result.is(rot_ui::DISCARD_DISCARD) {
                     if let Some(d) = &mut self.doc {
                         d.dirty = false;
                     }
                     self.run_then(ui, then);
-                } else if result.is(OK) {
+                } else if result.is(rot_ui::DISCARD_SAVE) {
                     self.save(ui, then);
                 }
             }
@@ -1821,17 +1799,25 @@ impl Reader {
     }
 
     fn command(&mut self, ui: &mut Ui, cmd: &str) {
-        if let Some(i) = cmd
-            .strip_prefix("recent.")
-            .and_then(|n| n.parse::<usize>().ok())
-        {
-            if let Some(e) = self.state.docs.get(i) {
-                let p = PathBuf::from(&e.path);
-                if self.guard(ui, Then::Open(p.clone())) {
-                    self.open_path(ui, p, None);
+        match rot_ui::recent_choice(cmd) {
+            Some(rot_ui::RecentChoice::Open(i)) => {
+                if let Some(e) = self.state.docs.get(i) {
+                    let p = PathBuf::from(&e.path);
+                    if self.guard(ui, Then::Open(p.clone())) {
+                        self.open_path(ui, p, None);
+                    }
                 }
+                return;
             }
-            return;
+            Some(rot_ui::RecentChoice::Clear) => {
+                self.state.docs.clear();
+                if let Err(e) = self.state.save() {
+                    self.problem(ui, format!("{e:#}"));
+                }
+                self.sync_recent(ui);
+                return;
+            }
+            None => {}
         }
         match cmd {
             "quit" => {
@@ -1917,16 +1903,12 @@ impl Reader {
                     self.problem(ui, e);
                 }
             }
-            "help" => {
-                ui.open_dialog(rot_ui::standard::help_dialog("Reader", crate::USAGE));
-            }
-            "about" => {
-                ui.open_dialog(rot_ui::standard::about_dialog(
-                    "Rot Reader",
-                    env!("CARGO_PKG_VERSION"),
-                    "The document reader. It opens PDF, EPUB, XPS, comic book and other documents.",
-                ));
-            }
+            c if self.component.handle_help(
+                ui,
+                self.menu,
+                &rot_ui::about!("Reader", "x-office-document"),
+                c,
+            ) => {}
             _ => {}
         }
     }

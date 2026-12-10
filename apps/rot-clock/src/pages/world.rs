@@ -11,6 +11,7 @@ use rot_ui::{
 use super::{Ctx, key_of, page, role};
 use crate::moment::{self, PlaceView};
 use crate::zones::{self, Zone};
+use rot_ui::{Field, Finder, Found};
 
 struct PlaceRow {
     key: u64,
@@ -149,7 +150,7 @@ fn place_name(zone: &str) -> String {
 
 pub struct ZoneModel {
     zones: Rc<Vec<Zone>>,
-    shown: Vec<usize>,
+    shown: Vec<Found>,
 }
 
 impl TableModel for ZoneModel {
@@ -164,7 +165,12 @@ impl TableModel for ZoneModel {
             return Cell::text("");
         };
         match column {
-            0 => Cell::text(&z.city),
+            0 => Cell::text(&z.city).marks(
+                self.shown
+                    .get(row)
+                    .map(|f| f.marks.clone())
+                    .unwrap_or_default(),
+            ),
             1 => Cell::text(&z.area).tone(Tone::Muted),
             _ => Cell::text(&z.note).tone(Tone::Muted),
         }
@@ -173,12 +179,13 @@ impl TableModel for ZoneModel {
 
 impl ZoneModel {
     fn zone(&self, row: usize) -> Option<&Zone> {
-        self.shown.get(row).and_then(|i| self.zones.get(*i))
+        self.shown.get(row).and_then(|f| self.zones.get(f.item))
     }
 }
 
 pub struct Chooser {
     zones: Rc<Vec<Zone>>,
+    finder: Finder,
     search: Option<Id<SearchField>>,
     table: Option<Id<Table<ZoneModel>>>,
     selected: Option<String>,
@@ -188,8 +195,18 @@ pub type SharedChooser = Rc<RefCell<Chooser>>;
 
 impl Chooser {
     pub fn new(zones: Rc<Vec<Zone>>) -> SharedChooser {
+        let mut finder = Finder::new();
+        for z in zones.iter() {
+            finder.add([
+                (Field::Title, z.city.as_str()),
+                (Field::Keywords, z.area.as_str()),
+                (Field::Description, z.note.as_str()),
+                (Field::Crumb, z.name.as_str()),
+            ]);
+        }
         Rc::new(RefCell::new(Chooser {
             zones,
+            finder,
             search: None,
             table: None,
             selected: None,
@@ -227,11 +244,11 @@ impl Chooser {
             return;
         };
         let needle = dui.get(s).map(|s| s.value().to_owned()).unwrap_or_default();
-        let shown = zones::filter(&self.zones, &needle);
+        let shown = self.finder.run(&needle);
 
         self.selected = shown
             .first()
-            .and_then(|i| self.zones.get(*i))
+            .and_then(|f| self.zones.get(f.item))
             .map(|z| z.name.clone());
         if let Some(t) = dui.get_mut(t) {
             t.update(|m| m.shown = shown);
@@ -251,10 +268,10 @@ pub fn chooser_dialog(shared: &SharedChooser) -> DialogSpec {
             let zones = sh.borrow().zones.clone();
             let search = ui.add(
                 body,
-                SearchField::new().placeholder("City, country or region"),
+                SearchField::new().placeholder("Search places..."),
                 Layout::default(),
             );
-            let shown = (0..zones.len()).collect();
+            let shown = sh.borrow().finder.run("");
             let table = ui.add(
                 body,
                 Table::new(

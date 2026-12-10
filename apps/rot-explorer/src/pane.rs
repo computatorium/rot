@@ -72,7 +72,9 @@ impl TableModel for DirModel {
             return Cell::text("");
         };
         let c = match column {
-            0 => Cell::text(it.name.clone()).bold(it.is_dir),
+            0 => Cell::text(it.name.clone())
+                .bold(it.is_dir)
+                .marks(rows.marks(it)),
             1 => {
                 if it.is_dir {
                     Cell::text("")
@@ -302,11 +304,11 @@ impl Pane {
             return None;
         }
         Some(if !self.rows.borrow().filter().is_empty() {
-            Empty::new("No files match the filter.")
+            Empty::new("No results")
         } else if self.loc == Loc::Trash {
-            Empty::new("The trash is empty.")
+            Empty::new("The trash is empty")
         } else {
-            Empty::new("This folder is empty.")
+            Empty::new("Folder is empty")
         })
     }
 

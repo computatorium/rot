@@ -123,7 +123,7 @@ impl Keyring {
         );
         let search = ui.add(
             bar,
-            SearchField::new().placeholder("Search"),
+            SearchField::new().placeholder("Search items..."),
             Layout::default().width(m.search_w),
         );
         let outer = ui.add(body, SplitPane::side(&m), Layout::default().grow(1.0));
@@ -403,13 +403,25 @@ impl Secrets {
             .get(self.kr.pw.search)
             .map(|s| s.value().to_string())
             .unwrap_or_default();
-        let mut shown: Vec<Entry> = self
+        let pool: Vec<&Entry> = self
             .kr
             .entries
             .iter()
             .filter(|e| self.kr.ring.as_ref().is_none_or(|r| &e.collection == r))
-            .filter(|e| needle.is_empty() || e.matches(&needle))
-            .cloned()
+            .collect();
+        let mut finder = rot_ui::Finder::new();
+        for e in &pool {
+            finder.add([
+                (rot_ui::Field::Title, e.label.as_str()),
+                (rot_ui::Field::Keywords, e.keyring.as_str()),
+                (rot_ui::Field::Keywords, e.kind.as_str()),
+                (rot_ui::Field::Description, e.keywords().as_str()),
+            ]);
+        }
+        let mut shown: Vec<Entry> = finder
+            .run(&needle)
+            .into_iter()
+            .filter_map(|f| pool.get(f.item).map(|e| (*e).clone()))
             .collect();
         sort_entries(&mut shown, self.kr.sort.0, self.kr.sort.1);
         let rows = TextRows::keyed(shown.iter().map(|e| (e.path.clone(), e.cells())));

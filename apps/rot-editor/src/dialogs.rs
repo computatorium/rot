@@ -8,31 +8,6 @@ const MAX_COLUMN: f64 = 100_000.0;
 
 pub const CANCEL: u32 = 0;
 pub const OK: u32 = 1;
-pub const DISCARD: u32 = 2;
-
-pub fn unsaved(names: Vec<String>) -> DialogSpec {
-    let summary = if names.len() == 1 {
-        "This file has changes that are not saved."
-    } else {
-        "These files have changes that are not saved."
-    };
-    DialogSpec::new(
-        "Save changes?",
-        DialogBody::Custom(Box::new(move |ui, body| {
-            ui.add(body, Label::new(summary).wrap(true), Layout::default());
-            for n in names {
-                ui.add(
-                    body,
-                    Label::new(format!("\u{2022} {n}")).wrap(true),
-                    Layout::default(),
-                );
-            }
-        })),
-    )
-    .button(DialogButton::new(DISCARD, "Discard", ButtonRole::Secondary).destructive())
-    .button(DialogButton::new(CANCEL, "Cancel", ButtonRole::Cancel))
-    .button(DialogButton::new(OK, "Save", ButtonRole::Primary))
-}
 
 pub fn goto(line: usize, lines: usize) -> DialogSpec {
     DialogSpec::new(

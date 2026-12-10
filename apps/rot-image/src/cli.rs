@@ -27,15 +27,7 @@ Options:
 Subcommands run without a window:
   info        Print size, format and EXIF of each file (--json for machines).
   convert     Re-encode IN as OUT (the format follows OUT's extension).
-  thumbnail   Fill the shared thumbnail cache for the files.
-
-Keys: Right/Space next, Left/Backspace previous, Home/End first/last, g random,
-+/- zoom, f fit, 1 actual size, w fit width, F11 fullscreen, F5 slideshow,
-F4 filmstrip, F9 info, Enter thumbnail browser, h/v flip, Ctrl+Left/Right
-rotate, c crop, Shift+R resize, Ctrl+S save, Ctrl+Shift+S save as, Delete
-trash, F2 rename, Ctrl+C copy image, Ctrl+Shift+C copy path, Ctrl+O open.
-Every key is rebindable in the [keys] table of ~/.config/rot/image.toml and
-applies while Image runs.";
+  thumbnail   Fill the shared thumbnail cache for the files.";
 
 #[derive(Serialize)]
 struct Info {

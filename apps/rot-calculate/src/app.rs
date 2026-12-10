@@ -1,5 +1,5 @@
 use rot_core::config::{LayerTexts, Loaded as ConfigLoaded};
-use rot_ui::standard::{Component, about_dialog, help_dialog, problem_line};
+use rot_ui::standard::{Component, problem_line};
 use rot_ui::{
     Align, App, Button, ClipData, Container, Event, Id, JobFailed, Layout, List, ListRow, MenuBar,
     MenuItem, MenuSpec, Message, Separator, Space, SplitPane, StatusBar, TEXT_MIMES, TextArea,
@@ -46,6 +46,8 @@ pub struct Calculator {
     preferences: Option<Option<String>>,
 }
 
+const ABOUT: rot_ui::About = rot_ui::about!("Calculate", "accessories-calculator");
+
 fn radio(label: &str, command: &str, group: u16, on: bool) -> MenuItem {
     MenuItem::new(label, command).radio(group, on)
 }
@@ -54,8 +56,8 @@ fn menu_bar(calc: &Calc, mode: Mode) -> MenuBar {
     let item = |label: &str, command: &str| MenuItem::new(label, command);
     let sep = MenuItem::separator;
     let mut view = vec![
-        MenuItem::new("&Keypad", "keypad").checkable(calc.keypad),
-        MenuItem::new("&History", "history").checkable(calc.history),
+        MenuItem::new("Keypad", "keypad").checkable(calc.keypad),
+        MenuItem::new("History", "history").checkable(calc.history),
         sep(),
     ];
     for m in Mode::ALL {
@@ -107,33 +109,33 @@ fn menu_bar(calc: &Calc, mode: Mode) -> MenuBar {
         ));
     }
     view.push(sep());
-    view.push(item("Clear Histor&y", "clear_history"));
+    view.push(item("Clear history", "clear_history"));
     standard_menu_bar(MenuSpec {
-        file: vec![item("&New", "new")],
+        file: vec![item("New", "new")],
         edit: vec![
-            item("&Undo", "undo"),
-            item("&Redo", "redo"),
+            item("Undo", "undo"),
+            item("Redo", "redo"),
             sep(),
-            item("Cu&t", "cut"),
-            item("&Copy", "copy"),
-            item("&Paste", "paste"),
-            item("Select &All", "select_all"),
+            item("Cut", "cut"),
+            item("Copy", "copy"),
+            item("Paste", "paste"),
+            item("Select all", "select_all"),
             sep(),
-            item("Copy &Result", "copy_result"),
-            item("&Duplicate Line", "duplicate_line"),
-            item("Dele&te Line", "delete_line"),
-            item("Move Line &Up", "move_line_up"),
-            item("Move Line Do&wn", "move_line_down"),
-            item("&Join Lines", "join_lines"),
+            item("Copy result", "copy_result"),
+            item("Duplicate line", "duplicate_line"),
+            item("Delete line", "delete_line"),
+            item("Move line up", "move_line_up"),
+            item("Move line down", "move_line_down"),
+            item("Join lines", "join_lines"),
             sep(),
-            item("Complete &Name", "complete"),
+            item("Complete name", "complete"),
         ],
         view,
         menus: vec![(
-            "&Tools".to_string(),
+            "Tools".to_string(),
             vec![
-                item("&Units\u{2026}", "units"),
-                item("&Update Exchange Rates", "update_rates"),
+                item("Units\u{2026}", "units"),
+                item("Update exchange rates", "update_rates"),
             ],
         )],
         ..MenuSpec::default()
@@ -614,16 +616,7 @@ impl Calculator {
                 self.save(ui);
                 ui.quit();
             }
-            "help" => {
-                ui.open_dialog(help_dialog("Calculate", crate::USAGE));
-            }
-            "about" => {
-                ui.open_dialog(about_dialog(
-                    "Rot Calculate",
-                    env!("CARGO_PKG_VERSION"),
-                    "A calculator with units, currencies, variables and history.",
-                ));
-            }
+            c if self.component.handle_help(ui, self.menu, &ABOUT, c) => {}
             "preferences" => self.open_preferences(ui, None),
             "new" => self.clear(ui),
             "refresh" => self.evaluate(ui),

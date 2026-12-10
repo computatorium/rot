@@ -1,19 +1,12 @@
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
-use rot_ui::Ui;
+use rot_ui::{Field, Finder, Ui};
 
 use super::{Cached, Media, Page};
 use crate::library::{Index, Scanned, Song};
 use crate::models::{Group, SongsModel, group_by};
-
-fn matches(s: &Song, needle: &str) -> bool {
-    needle.is_empty()
-        || [&s.title, &s.artist, &s.album, &s.genre]
-            .iter()
-            .any(|f| f.to_lowercase().contains(needle))
-}
 
 fn order(songs: &[Song], mut idx: Vec<usize>) -> Vec<usize> {
     idx.sort_by(|a, b| {
@@ -79,13 +72,25 @@ impl Media {
     }
 
     pub(super) fn rebuild_library(&mut self, ui: &mut Ui) {
-        let needle = self.filter.to_lowercase();
-        let shown: Vec<Song> = self
-            .songs
-            .iter()
-            .filter(|s| matches(s, &needle))
-            .cloned()
-            .collect();
+        let mut finder = Finder::new();
+        for s in &self.songs {
+            finder.add([
+                (Field::Title, s.title.as_str()),
+                (Field::Crumb, s.artist.as_str()),
+                (Field::Description, s.album.as_str()),
+                (Field::Keywords, s.genre.as_str()),
+            ]);
+        }
+        let mut marks = HashMap::new();
+        let mut shown: Vec<Song> = Vec::new();
+        for f in finder.run(&self.filter) {
+            if let Some(s) = self.songs.get(f.item) {
+                if !f.marks.is_empty() {
+                    marks.insert(s.path.clone(), f.marks);
+                }
+                shown.push(s.clone());
+            }
+        }
         let mut by_album: BTreeMap<(String, String), Vec<usize>> = BTreeMap::new();
         for (i, s) in shown.iter().enumerate() {
             by_album
@@ -127,7 +132,10 @@ impl Media {
             t.update(|m| m.groups = genres);
         }
         let (column, dir) = self.sort;
-        let mut model = SongsModel { songs: shown };
+        let mut model = SongsModel {
+            songs: shown,
+            marks,
+        };
         model.sort(column, dir);
         let total = model.songs.len();
         if let Some(t) = ui.get_mut(self.ids.tracks) {

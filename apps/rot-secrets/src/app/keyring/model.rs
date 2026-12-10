@@ -69,16 +69,13 @@ impl Entry {
         }
     }
 
-    pub fn matches(&self, needle: &str) -> bool {
-        let n = needle.to_lowercase();
-        let hit = |s: &str| s.to_lowercase().contains(&n);
-        hit(&self.label)
-            || hit(&self.keyring)
-            || hit(&self.kind)
-            || self
-                .attributes
-                .iter()
-                .any(|(k, v)| k != NOTES && (hit(k) || hit(v)))
+    pub fn keywords(&self) -> String {
+        self.attributes
+            .iter()
+            .filter(|(k, _)| *k != NOTES)
+            .flat_map(|(k, v)| [k.as_str(), v.as_str()])
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 
     pub fn cells(&self) -> Vec<String> {

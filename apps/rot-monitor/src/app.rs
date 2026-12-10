@@ -5,9 +5,9 @@ use std::time::{Duration, Instant};
 
 use rot_ui::{
     Align, App, Button, Checkbox, Column, ColumnWidth, ComboBox, Container, DialogId, DialogResult,
-    Event, Id, JobFailed, Label, Layout, LevelMeter, MESSAGE_CONFIRM, Menu, MenuBar, MenuItem,
-    MenuSpec, Message, MessageDialog, SearchField, Separator, SidebarStack, SortDir, Space,
-    Sparkline, StatusBar, Table, TableModel, Tone, ToolStrip, Tree, Ui, Waker, WidgetId,
+    Event, Field, Finder, Id, JobFailed, Label, Layout, LevelMeter, MESSAGE_CONFIRM, Menu, MenuBar,
+    MenuItem, MenuSpec, Message, MessageDialog, SearchField, Separator, SidebarStack, SortDir,
+    Space, Sparkline, StatusBar, Table, TableModel, Tone, ToolStrip, Tree, Ui, Waker, WidgetId,
 };
 
 use crate::config::{Config, TABS};
@@ -62,18 +62,39 @@ fn key_of(name: &str) -> u64 {
     h.finish()
 }
 
+fn process_menu() -> Vec<MenuItem> {
+    vec![
+        MenuItem::new("Stop (SIGTERM)", "proc.term"),
+        MenuItem::new("Kill (SIGKILL)…", "proc.kill"),
+        MenuItem::separator(),
+        MenuItem::new("Suspend (SIGSTOP)", "proc.stop"),
+        MenuItem::new("Continue (SIGCONT)", "proc.cont"),
+    ]
+}
+
+fn service_menu() -> Vec<MenuItem> {
+    vec![
+        MenuItem::new("Start", "unit.start"),
+        MenuItem::new("Stop…", "unit.stop"),
+        MenuItem::new("Restart", "unit.restart"),
+        MenuItem::separator(),
+        MenuItem::new("Enable", "unit.enable"),
+        MenuItem::new("Disable", "unit.disable"),
+    ]
+}
+
 #[derive(Default)]
-struct UnitModel(Vec<Unit>);
+struct UnitModel(Vec<(Unit, Vec<std::ops::Range<usize>>)>);
 
 impl TableModel for UnitModel {
     fn len(&self) -> usize {
         self.0.len()
     }
     fn key(&self, row: usize) -> u64 {
-        self.0.get(row).map_or(0, |u| key_of(&u.name))
+        self.0.get(row).map_or(0, |u| key_of(&u.0.name))
     }
     fn cell(&self, row: usize, column: usize) -> rot_ui::Cell<'_> {
-        let Some(u) = self.0.get(row) else {
+        let Some((u, marks)) = self.0.get(row) else {
             return rot_ui::Cell::text("");
         };
         let c = rot_ui::Cell::text(match column {
@@ -84,6 +105,11 @@ impl TableModel for UnitModel {
             4 => &u.sub,
             _ => &u.enabled,
         });
+        let c = if column == 0 {
+            c.marks(marks.clone())
+        } else {
+            c
+        };
         c.tone(match units::level(&u.load, &u.active, &u.sub) {
             Level::Failed => Tone::Urgent,
             Level::Changing => Tone::Warning,
@@ -290,21 +316,25 @@ impl Monitor {
             root,
             rot_ui::standard_menu_bar(MenuSpec {
                 edit: vec![
-                    MenuItem::new("&Copy", "copy"),
-                    MenuItem::new("Select &all", "select_all"),
+                    MenuItem::new("Copy", "copy"),
+                    MenuItem::new("Select all", "select_all"),
                 ],
                 view: vec![
-                    MenuItem::new("&Processes", "tab.processes"),
-                    MenuItem::new("&Resources", "tab.resources"),
-                    MenuItem::new("&Services", "tab.services"),
-                    MenuItem::new("&Logs", "tab.logs"),
+                    MenuItem::new("Processes", "tab.processes"),
+                    MenuItem::new("Resources", "tab.resources"),
+                    MenuItem::new("Services", "tab.services"),
+                    MenuItem::new("Logs", "tab.logs"),
                     MenuItem::separator(),
-                    MenuItem::submenu("Refresh &interval", Menu::new(interval_items)),
-                    MenuItem::submenu("&Columns", Menu::new(col_items)),
-                    MenuItem::new("&Tree view", "tree").checkable(cfg.processes.tree),
+                    MenuItem::submenu("Refresh interval", Menu::new(interval_items)),
+                    MenuItem::submenu("Columns", Menu::new(col_items)),
+                    MenuItem::new("Tree view", "tree").checkable(cfg.processes.tree),
                     MenuItem::separator(),
-                    MenuItem::new("&Filter", "find"),
-                    MenuItem::new("Refresh &now", "refresh"),
+                    MenuItem::new("Filter", "find"),
+                    MenuItem::new("Refresh now", "refresh"),
+                ],
+                menus: vec![
+                    ("Process".to_string(), process_menu()),
+                    ("Service".to_string(), service_menu()),
                 ],
                 ..MenuSpec::default()
             }),
@@ -359,7 +389,7 @@ impl Monitor {
     fn build_processes(ui: &mut Ui, stack: Id<SidebarStack>, cfg: &Config) -> ProcPage {
         let p = page(ui, stack);
         let b = bar(ui, p);
-        let filter = b.search(ui, "Filter by name, user, command or pid");
+        let filter = b.search(ui, "Filter processes");
         let tree = ui.add(
             b,
             Checkbox::new("Tree", cfg.processes.tree),
@@ -378,14 +408,8 @@ impl Monitor {
                     .min_chars(if i == 7 { 15.0 } else { 5.0 })
             })
             .collect();
-        let mut items = vec![
-            MenuItem::new("&Stop (SIGTERM)", "proc.term"),
-            MenuItem::new("&Kill (SIGKILL)…", "proc.kill"),
-            MenuItem::separator(),
-            MenuItem::new("S&uspend (SIGSTOP)", "proc.stop"),
-            MenuItem::new("&Continue (SIGCONT)", "proc.cont"),
-            MenuItem::separator(),
-        ];
+        let mut items = process_menu();
+        items.push(MenuItem::separator());
         items.extend(proc::NICE_LEVELS.iter().map(|(label, nice)| {
             MenuItem::new(
                 format!("Priority: {}", label.to_lowercase()),
@@ -447,7 +471,7 @@ impl Monitor {
             ComboBox::new(TYPES.iter().map(|t| t.0), Some(0)),
             Layout::default(),
         );
-        let filter = b.search(ui, "Filter by name or description");
+        let filter = b.search(ui, "Filter services");
         let note = ui.add(p, Label::new("").tone(Tone::Muted), Layout::default());
         let cols = vec![
             Column::new("Unit").chars(32.0).sortable(true),
@@ -457,14 +481,7 @@ impl Monitor {
             Column::new("Sub").chars(11.0).sortable(true),
             Column::new("Enabled").chars(12.0).sortable(true),
         ];
-        let menu = Menu::new(vec![
-            MenuItem::new("&Start", "unit.start"),
-            MenuItem::new("S&top…", "unit.stop"),
-            MenuItem::new("&Restart", "unit.restart"),
-            MenuItem::separator(),
-            MenuItem::new("&Enable", "unit.enable"),
-            MenuItem::new("&Disable", "unit.disable"),
-        ]);
+        let menu = Menu::new(service_menu());
         let sort = (0, SortDir::Asc);
         let table = ui.add(
             p,
@@ -633,8 +650,8 @@ impl Monitor {
 
     fn refresh_procs(&mut self, ui: &mut Ui) {
         let table = self.ps.table;
-        let needle = field_text(ui, self.ps.filter).trim().to_lowercase();
-        let o = procview::order(&self.ps.procs, &needle, self.ps.sort, self.ps.tree_on);
+        let query = field_text(ui, self.ps.filter);
+        let (o, marks) = procview::order(&self.ps.procs, &query, self.ps.sort, self.ps.tree_on);
         let shp = procview::shape(&o);
         let map: HashMap<u64, Proc> = self
             .ps
@@ -642,7 +659,10 @@ impl Monitor {
             .iter()
             .map(|p| (p.pid as u64, p.clone()))
             .collect();
-        if shp == self.ps.shape {
+        let marks_same = ui
+            .get(table)
+            .is_some_and(|t| t.model().cells().marks == marks);
+        if shp == self.ps.shape && marks_same {
             let mut bounds = Vec::new();
             if let Some(t) = ui.get_mut_quiet(table) {
                 let ranges = procview::changed_rows(t.model(), &map);
@@ -658,7 +678,7 @@ impl Monitor {
             }
         } else {
             if let Some(t) = ui.get_mut(table) {
-                t.update(|td| procview::fill(td, &o, map));
+                t.update(|td| procview::fill(td, &o, map, marks));
             }
             self.ps.shape = shp;
         }
@@ -917,25 +937,31 @@ impl Monitor {
         }
     }
 
-    fn visible_units(&self, ui: &Ui) -> Vec<Unit> {
+    fn visible_units(&self, ui: &Ui) -> Vec<(Unit, Vec<std::ops::Range<usize>>)> {
         let s = &self.ss;
         let Some(Some(Some(all))) = s.units.get(usize::from(s.user)) else {
             return Vec::new();
         };
         let suffix = TYPES.get(s.kind_i).or(TYPES.first()).and_then(|t| t.1);
-        let needle = field_text(ui, s.filter).trim().to_lowercase();
-        let mut v: Vec<Unit> = all
+        let query = field_text(ui, s.filter);
+        let scoped: Vec<&Unit> = all
             .iter()
             .filter(|u| suffix.is_none_or(|x| u.name.ends_with(x)))
-            .filter(|u| {
-                needle.is_empty()
-                    || journal::contains_ci(&u.name, &needle)
-                    || journal::contains_ci(&u.description, &needle)
-            })
-            .cloned()
+            .collect();
+        let mut finder = Finder::new();
+        for u in &scoped {
+            finder.add([
+                (Field::Title, u.name.as_str()),
+                (Field::Description, u.description.as_str()),
+            ]);
+        }
+        let mut v: Vec<(Unit, Vec<std::ops::Range<usize>>)> = finder
+            .run(&query)
+            .into_iter()
+            .filter_map(|f| Some(((*scoped.get(f.item)?).clone(), f.marks)))
             .collect();
         let (col, dir) = s.sort;
-        v.sort_by(|a, b| {
+        v.sort_by(|(a, _), (b, _)| {
             let o = match col {
                 1 => a.description.cmp(&b.description),
                 2 => a.load.cmp(&b.load),
@@ -975,7 +1001,11 @@ impl Monitor {
     fn selected_unit(&self, ui: &Ui) -> Option<Unit> {
         let t = ui.get(self.ss.table)?;
         let key = t.cursor_key()?;
-        t.model().0.iter().find(|u| key_of(&u.name) == key).cloned()
+        t.model()
+            .0
+            .iter()
+            .find(|(u, _)| key_of(&u.name) == key)
+            .map(|(u, _)| u.clone())
     }
 
     fn update_unit_menu(&mut self, ui: &mut Ui) {
@@ -1304,16 +1334,12 @@ impl Monitor {
             "copy" => self.copy_selection(ui),
             "select_all" => self.select_all(ui),
             "preferences" => self.preferences(ui, None),
-            "help" => {
-                ui.open_dialog(rot_ui::standard::help_dialog("Monitor", crate::USAGE));
-            }
-            "about" => {
-                ui.open_dialog(rot_ui::standard::about_dialog(
-                    "Rot Monitor",
-                    env!("CARGO_PKG_VERSION"),
-                    "Processes, resources, systemd services and the journal.",
-                ));
-            }
+            c if self.component.handle_help(
+                ui,
+                self.menu,
+                &rot_ui::about!("Monitor", "utilities-system-monitor"),
+                c,
+            ) => {}
             "tree" => {
                 let on = ui
                     .get(self.menu)

@@ -298,7 +298,7 @@ impl VaultPage {
         );
         let search = ui.add(
             bar,
-            SearchField::new().placeholder("Search your vault"),
+            SearchField::new().placeholder("Search vault..."),
             Layout::default().grow(1.0),
         );
         let new = ui.add(
@@ -994,6 +994,8 @@ impl Secrets {
         self.vault.sidebar = !self.vault.sidebar;
         let collapsed = !self.vault.sidebar;
         ui.update(self.vault.split, |s| s.set_collapsed(collapsed));
+        let shown = self.vault.sidebar;
+        ui.update(self.menu, |m| m.set_checked("vault.sidebar", shown));
         if let Err(e) = self
             .component
             .set_value("view.sidebar", toml::Value::Boolean(self.vault.sidebar))

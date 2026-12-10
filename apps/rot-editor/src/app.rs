@@ -158,7 +158,7 @@ impl Editor {
         };
         let menu = ui.add(
             root,
-            chrome::menu_bar(&state.recent, toggles),
+            chrome::menu_bar(state.recent.iter(), toggles),
             Layout::default(),
         );
         let toolbar = ui.add(

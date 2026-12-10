@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use rot_core::config::{LayerTexts, Loaded as ConfigLoaded};
-use rot_ui::standard::{Component, about_dialog, help_dialog, problem_line};
+use rot_ui::standard::{Component, problem_line};
 use rot_ui::{
     Align, App, Button, ButtonRole, ClipData, ColorButton, ColorPicker, Column, ColumnWidth,
     Container, DialogBody, DialogButton, DialogId, DialogResult, DialogSpec, Event, FILE_OK,
@@ -22,6 +22,7 @@ use crate::swatches::Swatches;
 
 const CANCEL: u32 = 0;
 const OK: u32 = 1;
+const ABOUT: rot_ui::About = rot_ui::about!("Color", "color-select");
 const NAME: &str = "name";
 const THEME: &str = "Rot theme";
 
@@ -50,6 +51,7 @@ struct Picked(Result<Option<Rgba>, String>);
 pub struct ColorApp {
     cfg: Config,
     component: Component,
+    menu: Id<MenuBar>,
     cur: Rgba,
     bg: Rgba,
     picker: Id<ColorPicker>,
@@ -91,7 +93,7 @@ impl ColorApp {
         let bg = tokens_colors.background;
         let root = ui.root();
         ui.set_layout(root, Layout::column().align(Align::Stretch));
-        ui.add(root, menu_bar(), Layout::default());
+        let menu = ui.add(root, menu_bar(), Layout::default());
         ui.add(root, Separator::horizontal(), Layout::default());
         let split = ui.add(root, SplitPane::side(&m), Layout::default().grow(1.0));
         let list = ui.add(
@@ -141,7 +143,7 @@ impl ColorApp {
             tabs,
             Table::new(
                 vec![
-                    Column::new("Colour").width(ColumnWidth::Fr(1.0)),
+                    Column::new("Color").width(ColumnWidth::Fr(1.0)),
                     Column::new("Hex").chars(10.0),
                 ],
                 Swatches::new(edge),
@@ -203,6 +205,7 @@ impl ColorApp {
                     })
                     .collect(),
             },
+            menu,
             grid,
             derived,
             history_grid,
@@ -401,10 +404,7 @@ impl ColorApp {
             return;
         }
         if !pick::available() {
-            self.problem(
-                ui,
-                "Install grim and slurp to pick colours from the screen.",
-            );
+            self.problem(ui, "Install grim and slurp to pick colors from the screen.");
             return;
         }
         let Some(w) = &self.waker else { return };
@@ -437,7 +437,7 @@ impl ColorApp {
         let text = String::from_utf8_lossy(data);
         match Rgba::parse_css(&text) {
             Ok(c) => self.set_color(ui, c, true, true),
-            Err(_) => self.problem(ui, format!("{:?} is not a colour.", text.trim())),
+            Err(_) => self.problem(ui, format!("{:?} is not a color.", text.trim())),
         }
     }
 
@@ -677,7 +677,7 @@ impl ColorApp {
         self.selected = self.user.len();
         let i = self.user.len() - 1;
         self.after_edit(ui, i);
-        self.say(ui, format!("Imported {n} colours."));
+        self.say(ui, format!("Imported {n} colors."));
     }
 
     fn export(&mut self, ui: &mut Ui, path: &std::path::Path, kind: Kind) {
@@ -725,16 +725,7 @@ impl ColorApp {
     fn command(&mut self, ui: &mut Ui, c: &str) {
         match c {
             "quit" | "close" => ui.quit(),
-            "help" => {
-                ui.open_dialog(help_dialog("Color", crate::USAGE));
-            }
-            "about" => {
-                ui.open_dialog(about_dialog(
-                    "Rot Color",
-                    env!("CARGO_PKG_VERSION"),
-                    "A colour picker with colour spaces, contrast checks and palettes.",
-                ));
-            }
+            c if self.component.handle_help(ui, self.menu, &ABOUT, c) => {}
             "preferences" => self.open_preferences(ui, None),
             "pick" => self.start_pick(ui),
             "copy_color" | "copy" => self.copy_preferred(ui),
@@ -791,26 +782,26 @@ fn menu_bar() -> MenuBar {
     let item = |label: &str, command: &str| MenuItem::new(label, command);
     standard_menu_bar(MenuSpec {
         file: vec![
-            item("&Pick from Screen", "pick"),
+            item("Pick from screen", "pick"),
             MenuItem::separator(),
-            item("&Import Palette\u{2026}", "import"),
-            item("&Export Palette\u{2026}", "export"),
+            item("Import palette\u{2026}", "import"),
+            item("Export palette\u{2026}", "export"),
         ],
         edit: vec![
-            item("&Copy Colour", "copy_color"),
-            item("&Paste Colour", "paste_color"),
+            item("Copy color", "copy_color"),
+            item("Paste color", "paste_color"),
         ],
         menus: vec![(
-            "&Palette".to_string(),
+            "Palette".to_string(),
             vec![
-                item("&Add Colour", "add_to_palette"),
-                item("&Remove Colour", "remove_swatch"),
-                item("Move &Earlier", "swatch_earlier"),
-                item("Move &Later", "swatch_later"),
+                item("Add color", "add_to_palette"),
+                item("Remove color", "remove_swatch"),
+                item("Move earlier", "swatch_earlier"),
+                item("Move later", "swatch_later"),
                 MenuItem::separator(),
-                item("&New Palette\u{2026}", "new_palette"),
-                item("&Rename Palette\u{2026}", "rename_palette"),
-                item("&Delete Palette", "delete_palette"),
+                item("New palette\u{2026}", "new_palette"),
+                item("Rename palette\u{2026}", "rename_palette"),
+                item("Delete palette", "delete_palette"),
             ],
         )],
         ..MenuSpec::default()

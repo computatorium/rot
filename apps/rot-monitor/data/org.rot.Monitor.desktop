@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Monitor
+GenericName=System Monitor
+Comment=Processes, resources, services and logs
+Exec=rot-monitor
+Icon=utilities-system-monitor
+Terminal=false
+Categories=System;Monitor;
+Keywords=processes;tasks;cpu;memory;services;systemd;journal;logs;
+StartupNotify=false

@@ -2,7 +2,7 @@ component = "editor"
 schema = 1
 title = "Editor"
 app = "rot-editor"
-include = ["standard"]
+include = ["standard", "platform"]
 
 [[group]]
 id = "display"
@@ -190,42 +190,14 @@ group = "languages"
 type = "records"
 default = []
 label = "Language overrides"
-help = "Settings that apply to one language. The name is the language in lower case, for example rust."
+help = "Settings that apply to one language. Pick the language the settings apply to."
 fields = [
-  { path = "name", type = "string", label = "Language" },
+  { path = "name", type = "choice", choices = [["ActionScript", "ActionScript"], ["AppleScript", "AppleScript"], ["ASP", "ASP"], ["Batch File", "Batch File"], ["BibTeX", "BibTeX"], ["Bourne Again Shell (bash)", "Bourne Again Shell (bash)"], ["C", "C"], ["C#", "C#"], ["C++", "C++"], ["Clojure", "Clojure"], ["CSS", "CSS"], ["D", "D"], ["Diff", "Diff"], ["Erlang", "Erlang"], ["Go", "Go"], ["Graphviz (DOT)", "Graphviz (DOT)"], ["Groovy", "Groovy"], ["Haskell", "Haskell"], ["HTML", "HTML"], ["HTML (Rails)", "HTML (Rails)"], ["Java", "Java"], ["JavaScript", "JavaScript"], ["JSON", "JSON"], ["LaTeX", "LaTeX"], ["Lisp", "Lisp"], ["Lua", "Lua"], ["Makefile", "Makefile"], ["Markdown", "Markdown"], ["MATLAB", "MATLAB"], ["Objective-C", "Objective-C"], ["OCaml", "OCaml"], ["Pascal", "Pascal"], ["Perl", "Perl"], ["PHP", "PHP"], ["Plain Text", "Plain Text"], ["Python", "Python"], ["R", "R"], ["Regular Expression", "Regular Expression"], ["Ruby", "Ruby"], ["Rust", "Rust"], ["Scala", "Scala"], ["Shell-Unix-Generic", "Shell-Unix-Generic"], ["SQL", "SQL"], ["Tcl", "Tcl"], ["TeX", "TeX"], ["Textile", "Textile"], ["TOML", "TOML"], ["XML", "XML"], ["YAML", "YAML"]], default = "Plain Text", label = "Language" },
   { path = "tab_width", type = "int", min = 0, max = 16, default = 0, label = "Tab width (0 uses the editor setting)" },
   { path = "insert_spaces", type = "choice", choices = [["inherit", "As the editor"], ["spaces", "Spaces"], ["tabs", "Tabs"]], default = "inherit", label = "Indent with" },
   { path = "wrap", type = "choice", choices = [["inherit", "As the editor"], ["on", "Wrap"], ["off", "Do not wrap"]], default = "inherit", label = "Wrap lines" },
   { path = "comment", type = "string", default = "", label = "Line comment" },
 ]
-
-[[command]]
-name = "new"
-chord = "Ctrl+N"
-scope = "global"
-label = "New"
-menu = "File"
-
-[[command]]
-name = "open"
-chord = "Ctrl+O"
-scope = "global"
-label = "Open"
-menu = "File"
-
-[[command]]
-name = "save"
-chord = "Ctrl+S"
-scope = "global"
-label = "Save"
-menu = "File"
-
-[[command]]
-name = "save_as"
-chord = "Ctrl+Shift+S"
-scope = "global"
-label = "Save as"
-menu = "File"
 
 [[command]]
 name = "save_all"
@@ -263,24 +235,10 @@ label = "Previous tab"
 menu = "View"
 
 [[command]]
-name = "find_replace"
+name = "replace"
 chord = "Ctrl+H"
 scope = "global"
 label = "Find and replace"
-menu = "Edit"
-
-[[command]]
-name = "find_next"
-chord = "F3"
-scope = "global"
-label = "Find next"
-menu = "Edit"
-
-[[command]]
-name = "find_previous"
-chord = "Shift+F3"
-scope = "global"
-label = "Find previous"
 menu = "Edit"
 
 [[command]]

@@ -62,7 +62,7 @@ type = "list"
 item = { type = "font" }
 default = []
 label = "Disabled families"
-help = "Font families hidden from every application through a fontconfig rejectfont file. Use Disable family in the File menu to change this."
+help = "Font families hidden from every application through a fontconfig rejectfont file. Use Disable or enable family in the File menu to change this."
 
 [[command]]
 name = "toggle_enabled"

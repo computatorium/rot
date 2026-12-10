@@ -80,9 +80,12 @@ enum Pending {
     Report,
 }
 
+const ABOUT: rot_ui::About = rot_ui::about!("Clock", "preferences-system-time");
+
 pub struct Clock {
     cfg: Config,
     component: Component,
+    menu: rot_ui::Id<MenuBar>,
     preferences: Option<Option<String>>,
     store: Option<Store>,
     state: State,
@@ -123,7 +126,7 @@ impl Clock {
         }
         let root = ui.root();
         ui.set_layout(root, Layout::column().align(rot_ui::Align::Stretch));
-        ui.add(root, menu_bar(), Layout::default());
+        let menu = ui.add(root, menu_bar(), Layout::default());
         let toolbar = ui.add(root, Toolbar::new(Vec::new()), Layout::default());
         ui.add(root, Separator::horizontal(), Layout::default());
         let stack = ui.add(
@@ -148,6 +151,7 @@ impl Clock {
         let mut c = Clock {
             cfg,
             component,
+            menu,
             preferences,
             store,
             state,
@@ -477,16 +481,7 @@ impl Clock {
     fn command(&mut self, ui: &mut Ui, c: &str) {
         match c {
             "quit" | "close" => ui.quit(),
-            "help" => {
-                ui.open_dialog(rot_ui::standard::help_dialog("Clock", crate::USAGE));
-            }
-            "about" => {
-                ui.open_dialog(rot_ui::standard::about_dialog(
-                    "Rot Clock",
-                    env!("CARGO_PKG_VERSION"),
-                    "World clocks, alarms, timers and a stopwatch.",
-                ));
-            }
+            c if self.component.handle_help(ui, self.menu, &ABOUT, c) => {}
             "preferences" => self.preferences(ui, None),
             "refresh" => {
                 if let Some(s) = &mut self.store {
@@ -1002,31 +997,31 @@ fn report_dialog(lines: &[String]) -> DialogSpec {
 
 fn menu_bar() -> MenuBar {
     rot_ui::standard_menu_bar(MenuSpec {
-        file: vec![MenuItem::new("&New…", "new")],
+        file: vec![MenuItem::new("New…", "new")],
         edit: vec![
-            MenuItem::new("&Delete…", "delete"),
-            MenuItem::new("Copy &laps", "copy_laps"),
+            MenuItem::new("Delete…", "delete"),
+            MenuItem::new("Copy laps", "copy_laps"),
         ],
         view: vec![
-            MenuItem::new("&World", "page.world"),
-            MenuItem::new("&Alarms", "page.alarms"),
-            MenuItem::new("&Timers", "page.timers"),
-            MenuItem::new("&Stopwatch", "page.stopwatch"),
+            MenuItem::new("World", "page.world"),
+            MenuItem::new("Alarms", "page.alarms"),
+            MenuItem::new("Timers", "page.timers"),
+            MenuItem::new("Stopwatch", "page.stopwatch"),
             MenuItem::separator(),
-            MenuItem::new("&Refresh", "refresh"),
+            MenuItem::new("Refresh", "refresh"),
         ],
         menus: vec![(
-            "&Clock".to_owned(),
+            "Clock".to_owned(),
             vec![
-                MenuItem::new("&Start or stop", "start_stop"),
-                MenuItem::new("&Lap", "lap"),
-                MenuItem::new("&Reset", "reset"),
+                MenuItem::new("Start or stop", "start_stop"),
+                MenuItem::new("Lap", "lap"),
+                MenuItem::new("Reset", "reset"),
                 MenuItem::separator(),
-                MenuItem::new("&Edit alarm…", "edit"),
-                MenuItem::new("Turn alarm on or &off", "toggle"),
+                MenuItem::new("Edit alarm…", "edit"),
+                MenuItem::new("Turn alarm on or off", "toggle"),
                 MenuItem::separator(),
-                MenuItem::new("Move place &up", "move_up"),
-                MenuItem::new("Move place &down", "move_down"),
+                MenuItem::new("Move place up", "move_up"),
+                MenuItem::new("Move place down", "move_down"),
             ],
         )],
         ..MenuSpec::default()

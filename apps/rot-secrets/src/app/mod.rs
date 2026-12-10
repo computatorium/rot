@@ -139,6 +139,7 @@ pub struct Secrets {
     pub(crate) waker: Option<Waker>,
     pub(crate) config: Config,
     pub(crate) component: Component,
+    pub(crate) menu: Id<rot_ui::MenuBar>,
     preferences: Option<Option<String>>,
     pub(crate) status: Id<StatusBar>,
     pages: [Id<Container>; 3],
@@ -161,87 +162,91 @@ pub struct Secrets {
     initial: Option<PathBuf>,
 }
 
-fn menu_bar() -> rot_ui::MenuBar {
+const ABOUT: rot_ui::About = rot_ui::about!("Secrets", "dialog-password");
+
+fn menu_bar(sidebar: bool) -> rot_ui::MenuBar {
     rot_ui::standard_menu_bar(MenuSpec {
         zoom: false,
         fullscreen: false,
         file: vec![
-            MenuItem::new("&New item", "new_item"),
-            MenuItem::new("New &folder", "vault.new_group"),
+            MenuItem::new("New item", "new_item"),
+            MenuItem::new("New folder", "vault.new_group"),
             MenuItem::separator(),
-            MenuItem::new("&Create a vault\u{2026}", "vault.create"),
-            MenuItem::new("&Open a vault\u{2026}", "vault.open"),
+            MenuItem::new("Save changes", "save"),
+            MenuItem::new("Revert changes", "revert"),
             MenuItem::separator(),
-            MenuItem::new("&Import\u{2026}", "vault.import"),
-            MenuItem::new("Import a &pass store\u{2026}", "vault.import_pass"),
-            MenuItem::new("E&xport\u{2026}", "vault.export"),
+            MenuItem::new("Create a vault\u{2026}", "vault.create"),
+            MenuItem::new("Open a vault\u{2026}", "vault.open"),
+            MenuItem::separator(),
+            MenuItem::new("Import\u{2026}", "vault.import"),
+            MenuItem::new("Import a pass store\u{2026}", "vault.import_pass"),
+            MenuItem::new("Export\u{2026}", "vault.export"),
         ],
         edit: vec![
-            MenuItem::new("Copy &password", "copy_secret"),
-            MenuItem::new("Copy &username", "copy_username"),
-            MenuItem::new("Copy one-&time code", "vault.copy_totp"),
-            MenuItem::new("Open &website", "vault.open_url"),
-            MenuItem::new("Show or &hide password", "reveal"),
+            MenuItem::new("Copy password", "copy_secret"),
+            MenuItem::new("Copy username", "copy_username"),
+            MenuItem::new("Copy one-time code", "vault.copy_totp"),
+            MenuItem::new("Open website", "vault.open_url"),
+            MenuItem::new("Show or hide password", "reveal"),
             MenuItem::separator(),
-            MenuItem::new("&Edit", "vault.edit"),
-            MenuItem::new("&Favourite", "vault.favourite"),
-            MenuItem::new("&History", "vault.history"),
-            MenuItem::new("&Move to\u{2026}", "vault.move"),
-            MenuItem::new("Re&name folder", "vault.rename_group"),
-            MenuItem::new("&Restore from trash", "vault.restore"),
-            MenuItem::new("&Save changes", "save"),
-            MenuItem::new("&Revert changes", "revert"),
-            MenuItem::new("&Delete", "delete"),
+            MenuItem::new("Edit", "vault.edit"),
+            MenuItem::new("Favourite", "vault.favourite"),
+            MenuItem::new("History", "vault.history"),
+            MenuItem::new("Move to\u{2026}", "vault.move"),
+            MenuItem::new("Rename folder", "vault.rename_group"),
+            MenuItem::new("Restore from trash", "vault.restore"),
+            MenuItem::new("Delete", "delete"),
             MenuItem::separator(),
-            MenuItem::new("&Find", "find"),
+            MenuItem::new("Find", "find"),
         ],
         view: vec![
-            MenuItem::new("&Vault", "page.vault"),
-            MenuItem::new("&Keyrings", "page.keyring"),
-            MenuItem::new("&Keys", "page.keys"),
+            MenuItem::new("Vault", "page.vault"),
+            MenuItem::new("Keyrings", "page.keyring"),
+            MenuItem::new("Keys", "page.keys"),
             MenuItem::separator(),
-            MenuItem::new("&Sidebar", "vault.sidebar"),
-            MenuItem::new("&Refresh", "refresh"),
+            MenuItem::new("Sidebar", "vault.sidebar").checkable(sidebar),
+            MenuItem::new("Refresh", "refresh"),
         ],
         menus: vec![
             (
-                "&Vault".into(),
+                "Vault".into(),
                 vec![
-                    MenuItem::new("&Lock", "lock_all"),
-                    MenuItem::new("Password &generator", "generate"),
-                    MenuItem::new("&Type into previous window", "vault.autotype"),
+                    MenuItem::new("Lock", "lock_all"),
+                    MenuItem::new("Password generator", "generate"),
+                    MenuItem::new("Type into previous window", "vault.autotype"),
                     MenuItem::separator(),
-                    MenuItem::new("Vault &settings\u{2026}", "vault.settings"),
-                    MenuItem::new("Change &master key\u{2026}", "vault.change_key"),
-                    MenuItem::new("&Empty Trash\u{2026}", "vault.empty_trash"),
+                    MenuItem::new("Vault settings\u{2026}", "vault.settings"),
+                    MenuItem::new("Change master key\u{2026}", "vault.change_key"),
+                    MenuItem::new("Empty trash\u{2026}", "vault.empty_trash"),
                 ],
             ),
             (
-                "&Keyring".into(),
+                "Keyring".into(),
                 vec![
-                    MenuItem::new("New &item", "keyring.new_item"),
-                    MenuItem::new("&New keyring", "keyring.new"),
+                    MenuItem::new("New item", "keyring.new_item"),
+                    MenuItem::new("New keyring", "keyring.new"),
                     MenuItem::separator(),
-                    MenuItem::new("&Lock or unlock", "keyring.lock"),
-                    MenuItem::new("&Rename", "keyring.rename"),
-                    MenuItem::new("Make &default", "keyring.default"),
-                    MenuItem::new("&Delete keyring", "keyring.delete"),
+                    MenuItem::new("Lock or unlock", "keyring.lock"),
+                    MenuItem::new("Rename", "keyring.rename"),
+                    MenuItem::new("Make default", "keyring.default"),
+                    MenuItem::new("Delete keyring", "keyring.delete"),
                 ],
             ),
             (
-                "&Keys".into(),
+                "Keys".into(),
                 vec![
-                    MenuItem::new("Generate &key", "key.generate"),
-                    MenuItem::new("&Import key", "key.import"),
-                    MenuItem::new("&Copy public key", "key.copy"),
-                    MenuItem::new("&Export public key", "key.export"),
-                    MenuItem::new("&Add key to agent", "key.agent"),
-                    MenuItem::new("&Remove key from agent", "key.agent_remove"),
-                    MenuItem::new("D&elete key", "key.delete"),
+                    MenuItem::new("Generate key", "key.generate"),
+                    MenuItem::new("Import key", "key.import"),
+                    MenuItem::new("Copy public key", "key.copy"),
+                    MenuItem::new("Export public key", "key.export"),
+                    MenuItem::new("Add key to agent", "key.agent"),
+                    MenuItem::new("Remove key from agent", "key.agent_remove"),
+                    MenuItem::new("Delete key", "key.delete"),
                 ],
             ),
         ],
         help: Vec::new(),
+        close: None,
     })
 }
 
@@ -263,7 +268,7 @@ impl Secrets {
     ) -> Secrets {
         let root = ui.root();
         ui.set_layout(root, Layout::column().align(Align::Stretch));
-        ui.add(root, menu_bar(), Layout::default());
+        let menu = ui.add(root, menu_bar(loaded.value.view.sidebar), Layout::default());
         let vault_page = ui.add(
             root,
             Container::new(),
@@ -285,6 +290,7 @@ impl Secrets {
             waker: None,
             config,
             component,
+            menu,
             preferences,
             status,
             pages: [vault_page, keyring_page, keys_page],
@@ -468,16 +474,7 @@ impl Secrets {
         let vault = self.page == Page::Vault;
         match c {
             "quit" | "close" => self.quit(ui),
-            "help" => {
-                ui.open_dialog(rot_ui::standard::help_dialog("Secrets", crate::USAGE));
-            }
-            "about" => {
-                ui.open_dialog(rot_ui::standard::about_dialog(
-                    "Rot Secrets",
-                    env!("CARGO_PKG_VERSION"),
-                    "A KeePass vault, keyrings, SSH keys and OpenPGP keys.",
-                ));
-            }
+            c if self.component.handle_help(ui, self.menu, &ABOUT, c) => {}
             "preferences" => {
                 if let Some(e) = self.component.open_preferences(ui, None) {
                     self.problem(ui, e);

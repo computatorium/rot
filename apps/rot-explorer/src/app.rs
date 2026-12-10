@@ -587,79 +587,82 @@ impl Explorer {
         let menu = ui.add(
             root,
             rot_ui::standard_menu_bar(MenuSpec {
+                close: Some("Close tab"),
                 file: vec![
-                    MenuItem::new("New &Folder", "new_folder"),
-                    MenuItem::new("New Fi&le", "new_file"),
-                    MenuItem::new("New &Window", "new_window"),
-                    MenuItem::new("New &Tab", "tab.new"),
-                    MenuItem::new("Reopen Closed Ta&b", "tab.restore"),
-                    MenuItem::new("&Open", "open"),
-                    MenuItem::new("Open &Terminal Here", "terminal"),
+                    MenuItem::new("New folder", "new_folder"),
+                    MenuItem::new("New file", "new_file"),
+                    MenuItem::new("New window", "new_window"),
+                    MenuItem::new("New tab", "tab.new"),
+                    MenuItem::new("Reopen closed tab", "tab.restore"),
                     MenuItem::separator(),
-                    MenuItem::new("&Properties", "properties"),
+                    MenuItem::new("Open", "open"),
+                    MenuItem::new("Open terminal here", "terminal"),
+                    MenuItem::separator(),
+                    MenuItem::new("Rename…", "rename"),
+                    MenuItem::new("Rename several…", "batch_rename"),
+                    MenuItem::new("Duplicate", "duplicate"),
+                    MenuItem::new("Make link", "link"),
+                    MenuItem::new("Copy to other pane", "pane.copy"),
+                    MenuItem::new("Move to other pane", "pane.move"),
+                    MenuItem::separator(),
+                    MenuItem::new("Move to trash", "trash"),
+                    MenuItem::new("Delete permanently…", "delete"),
+                    MenuItem::new("Restore from trash", "restore"),
+                    MenuItem::new("Empty trash…", "empty_trash"),
+                    MenuItem::separator(),
+                    MenuItem::new("Extract here", "extract"),
+                    MenuItem::new("Compress", "compress"),
+                    MenuItem::new("Permissions…", "permissions"),
+                    MenuItem::separator(),
+                    MenuItem::new("Properties", "properties"),
                 ],
                 edit: vec![
-                    MenuItem::new("&Undo", "undo"),
-                    MenuItem::new("&Redo", "redo"),
+                    MenuItem::new("Undo", "undo"),
+                    MenuItem::new("Redo", "redo"),
                     MenuItem::separator(),
-                    MenuItem::new("Cu&t", "cut"),
-                    MenuItem::new("&Copy", "copy"),
-                    MenuItem::new("&Paste", "paste"),
+                    MenuItem::new("Cut", "cut"),
+                    MenuItem::new("Copy", "copy"),
+                    MenuItem::new("Paste", "paste"),
+                    MenuItem::new("Copy path", "copy_path"),
                     MenuItem::separator(),
-                    MenuItem::new("&Rename…", "rename"),
-                    MenuItem::new("Rename Se&veral…", "batch_rename"),
-                    MenuItem::new("D&uplicate", "duplicate"),
-                    MenuItem::new("Copy to Ot&her Pane", "pane.copy"),
-                    MenuItem::new("Move to Other Pa&ne", "pane.move"),
-                    MenuItem::new("Make &Link", "link"),
-                    MenuItem::new("Copy Pat&h", "copy_path"),
-                    MenuItem::new("Move to &Trash", "trash"),
-                    MenuItem::new("&Delete Permanently…", "delete"),
-                    MenuItem::new("Res&tore from Trash", "restore"),
-                    MenuItem::new("&Empty Trash…", "empty_trash"),
-                    MenuItem::separator(),
-                    MenuItem::new("E&xtract Here", "extract"),
-                    MenuItem::new("Co&mpress", "compress"),
-                    MenuItem::new("Permissi&ons…", "permissions"),
-                    MenuItem::separator(),
-                    MenuItem::new("Select &All", "select_all"),
-                    MenuItem::new("Select by &Pattern…", "select_pattern"),
-                    MenuItem::new("&Invert Selection", "select_invert"),
-                    MenuItem::new("&Filter by name", "find"),
+                    MenuItem::new("Select all", "select_all"),
+                    MenuItem::new("Select by pattern…", "select_pattern"),
+                    MenuItem::new("Invert selection", "select_invert"),
+                    MenuItem::new("Filter by name", "find"),
                 ],
                 view: vec![
-                    MenuItem::new("&Details", "view.list").radio(3, view == View::List),
-                    MenuItem::new("&Icons", "view.icons").radio(3, view == View::Icons),
-                    MenuItem::new("&Compact", "view.compact").radio(3, view == View::Compact),
-                    MenuItem::new("Split &View", "pane.toggle").checkable(false),
-                    MenuItem::new("S&witch Pane", "pane.switch"),
+                    MenuItem::new("Details", "view.list").radio(3, view == View::List),
+                    MenuItem::new("Icons", "view.icons").radio(3, view == View::Icons),
+                    MenuItem::new("Compact", "view.compact").radio(3, view == View::Compact),
+                    MenuItem::new("Split view", "pane.toggle").checkable(false),
+                    MenuItem::new("Switch pane", "pane.switch"),
                     MenuItem::separator(),
-                    MenuItem::new("Show &hidden files", "hidden").checkable(show_hidden),
-                    MenuItem::new("&Folders first", "folders_first").checkable(sort.folders_first),
-                    MenuItem::submenu("&Sort by", Menu::new(sort_items)),
-                    MenuItem::submenu("&Group by", Menu::new(group_items)),
-                    MenuItem::submenu("Colu&mns", Menu::new(column_items)),
-                    MenuItem::new("&Ascending", "sort.asc").radio(2, !sort.desc),
-                    MenuItem::new("&Descending", "sort.desc").radio(2, sort.desc),
+                    MenuItem::new("Show hidden files", "hidden").checkable(show_hidden),
+                    MenuItem::new("Folders first", "folders_first").checkable(sort.folders_first),
+                    MenuItem::submenu("Sort by", Menu::new(sort_items)),
+                    MenuItem::submenu("Group by", Menu::new(group_items)),
+                    MenuItem::submenu("Columns", Menu::new(column_items)),
+                    MenuItem::new("Ascending", "sort.asc").radio(2, !sort.desc),
+                    MenuItem::new("Descending", "sort.desc").radio(2, sort.desc),
                     MenuItem::separator(),
-                    MenuItem::new("&Refresh", "refresh"),
+                    MenuItem::new("Refresh", "refresh"),
                 ],
                 menus: vec![(
-                    "&Go".into(),
+                    "Go".into(),
                     vec![
-                        MenuItem::new("&Back", "back"),
-                        MenuItem::new("&Forward", "forward"),
-                        MenuItem::new("Ne&xt Tab", "tab.next"),
-                        MenuItem::new("Pre&vious Tab", "tab.prev"),
-                        MenuItem::new("&Up", "up"),
-                        MenuItem::new("&Home", "home"),
-                        MenuItem::new("&Trash", "go.trash"),
-                        MenuItem::new("&Location…", "location"),
-                        MenuItem::new("&Search…", "search"),
-                        MenuItem::new("Connect to &Server…", "connect"),
-                        MenuItem::new("Unmount or &Eject", "eject"),
+                        MenuItem::new("Back", "back"),
+                        MenuItem::new("Forward", "forward"),
+                        MenuItem::new("Next tab", "tab.next"),
+                        MenuItem::new("Previous tab", "tab.prev"),
+                        MenuItem::new("Up", "up"),
+                        MenuItem::new("Home", "home"),
+                        MenuItem::new("Trash", "go.trash"),
+                        MenuItem::new("Location…", "location"),
+                        MenuItem::new("Search…", "search"),
+                        MenuItem::new("Connect to server…", "connect"),
+                        MenuItem::new("Unmount or eject", "eject"),
                         MenuItem::separator(),
-                        MenuItem::new("Add or remove &bookmark", "bookmark"),
+                        MenuItem::new("Add or remove bookmark", "bookmark"),
                     ],
                 )],
                 ..MenuSpec::default()
@@ -1769,16 +1772,12 @@ impl Explorer {
             "properties" => self.properties(ui),
             "bookmark" => self.toggle_bookmark(ui),
             "preferences" => self.preferences(ui, None),
-            "help" => {
-                ui.open_dialog(rot_ui::standard::help_dialog("Explorer", crate::USAGE));
-            }
-            "about" => {
-                ui.open_dialog(rot_ui::standard::about_dialog(
-                    "Rot Explorer",
-                    env!("CARGO_PKG_VERSION"),
-                    "The file manager. Deleted files go to the Trash unless you choose Delete Permanently.",
-                ));
-            }
+            c if self.component.handle_help(
+                ui,
+                self.menu,
+                &rot_ui::about!("Explorer", "system-file-manager"),
+                c,
+            ) => {}
             "sort.asc" | "sort.desc" => {
                 self.cur.sort.desc = cmd == "sort.desc";
                 self.resort(ui);
@@ -2337,16 +2336,16 @@ impl Explorer {
                 v.push(MenuItem::new("&Empty Trash…", "empty_trash"));
                 v.push(MenuItem::separator());
             } else if searching {
-                v.push(MenuItem::new("&Search Again…", "search"));
+                v.push(MenuItem::new("&Search again…", "search"));
                 v.push(MenuItem::separator());
-                v.push(MenuItem::new("Select &All", "select_all"));
+                v.push(MenuItem::new("Select &all", "select_all"));
             } else {
-                v.push(MenuItem::new("New &Folder", "new_folder"));
-                v.push(MenuItem::new("New Fi&le", "new_file"));
+                v.push(MenuItem::new("New &folder", "new_folder"));
+                v.push(MenuItem::new("New fi&le", "new_file"));
                 v.push(MenuItem::new("&Paste", "paste"));
                 v.push(MenuItem::new("&Undo", "undo"));
                 v.push(MenuItem::separator());
-                v.push(MenuItem::new("Open &Terminal Here", "terminal"));
+                v.push(MenuItem::new("Open &terminal here", "terminal"));
                 v.push(MenuItem::new("&Search…", "search"));
                 let extra = self.action_items(ActionTarget::Empty, &[]);
                 if !extra.is_empty() {
@@ -2354,9 +2353,9 @@ impl Explorer {
                     v.extend(extra);
                 }
                 v.push(MenuItem::separator());
-                v.push(MenuItem::new("Select &All", "select_all"));
+                v.push(MenuItem::new("Select &all", "select_all"));
                 v.push(MenuItem::new("Select by &Pattern…", "select_pattern"));
-                v.push(MenuItem::new("&Invert Selection", "select_invert"));
+                v.push(MenuItem::new("&Invert selection", "select_invert"));
             }
             v.push(MenuItem::new("&Refresh", "refresh"));
             if !trash && !searching {
@@ -2367,7 +2366,7 @@ impl Explorer {
         }
         if trash {
             v.push(MenuItem::new("&Restore", "restore"));
-            v.push(MenuItem::new("&Delete Permanently…", "delete"));
+            v.push(MenuItem::new("&Delete permanently…", "delete"));
             v.push(MenuItem::separator());
             v.push(MenuItem::new("P&roperties", "properties"));
             return Menu::new(v);
@@ -2398,14 +2397,14 @@ impl Explorer {
                     .enumerate()
                     .map(|(i, e)| MenuItem::new(label(e), format!("openwith.{i}")))
                     .collect();
-                v.push(MenuItem::submenu("Open &With", Menu::new(items)));
+                v.push(MenuItem::submenu("Open &with", Menu::new(items)));
                 let defaults: Vec<MenuItem> = apps
                     .iter()
                     .enumerate()
                     .map(|(i, e)| MenuItem::new(label(e), format!("default.{i}")))
                     .collect();
                 v.push(MenuItem::submenu(
-                    "Set Default &Application",
+                    "Set default &application",
                     Menu::new(defaults),
                 ));
             }
@@ -2416,11 +2415,11 @@ impl Explorer {
             && it.is_dir
         {
             self.ctx_target = Some(it.path.clone());
-            v.push(MenuItem::new("Open in New &Window", "new_window.item"));
-            v.push(MenuItem::new("Open &Terminal Here", "terminal.item"));
+            v.push(MenuItem::new("Open in new &window", "new_window.item"));
+            v.push(MenuItem::new("Open &terminal here", "terminal.item"));
         }
         if searching && single.is_some() {
-            v.push(MenuItem::new("Open Containing &Folder", "open_parent"));
+            v.push(MenuItem::new("Open containing &folder", "open_parent"));
         }
         let extra = self.action_items(ActionTarget::Selection, &sel);
         if !extra.is_empty() {
@@ -2431,19 +2430,19 @@ impl Explorer {
         v.push(MenuItem::new("Cu&t", "cut"));
         v.push(MenuItem::new("&Copy", "copy"));
         if single.as_ref().is_some_and(|i| i.is_dir) {
-            v.push(MenuItem::new("&Paste Into Folder", "paste.into"));
+            v.push(MenuItem::new("&Paste into folder", "paste.into"));
         }
-        v.push(MenuItem::new("Copy Pat&h", "copy_path"));
+        v.push(MenuItem::new("Copy pat&h", "copy_path"));
         v.push(MenuItem::separator());
         if single.is_some() {
             v.push(MenuItem::new("&Rename…", "rename"));
         } else {
-            v.push(MenuItem::new("&Rename Several…", "batch_rename"));
+            v.push(MenuItem::new("&Rename several…", "batch_rename"));
         }
         v.push(MenuItem::new("D&uplicate", "duplicate"));
-        v.push(MenuItem::new("Make &Link", "link"));
+        v.push(MenuItem::new("Make &link", "link"));
         v.push(MenuItem::new("Move to &Trash", "trash"));
-        v.push(MenuItem::new("&Delete Permanently…", "delete"));
+        v.push(MenuItem::new("&Delete permanently…", "delete"));
         v.push(MenuItem::separator());
         if sel
             .iter()

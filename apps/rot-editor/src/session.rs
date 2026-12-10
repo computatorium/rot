@@ -1,9 +1,10 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use anyhow::{Context, Result};
+use rot_core::recent::Recent;
 use serde::{Deserialize, Serialize};
 
-pub const RECENT_MAX: usize = 20;
+pub const CLOSED_MAX: usize = 20;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -20,7 +21,7 @@ pub struct Entry {
 pub struct State {
     pub docs: Vec<Entry>,
     pub active: usize,
-    pub recent: Vec<String>,
+    pub recent: Recent,
     pub folder: Option<String>,
     pub zoom: i8,
     pub closed: Vec<String>,
@@ -45,18 +46,4 @@ pub fn save(state: &State) -> Result<()> {
     let f = file()?;
     let text = toml::to_string(state).context("writing the session")?;
     rot_sys::fsutil::atomic_write(&f, text.as_bytes(), 0o600)
-}
-
-impl State {
-    pub fn remember(&mut self, path: &Path) {
-        let p = path.to_string_lossy().into_owned();
-        self.recent.retain(|r| *r != p);
-        self.recent.insert(0, p);
-        self.recent.truncate(RECENT_MAX);
-    }
-
-    pub fn forget(&mut self, path: &Path) {
-        let p = path.to_string_lossy();
-        self.recent.retain(|r| *r != p);
-    }
 }

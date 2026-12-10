@@ -24,11 +24,6 @@ World clocks, alarms, timers and a stopwatch.
   --version       Show the version.
   -h, --help      Show this help.
 
-Keys: Ctrl+1..4 pages, Ctrl+N new, Delete remove, Space start or stop,
-L lap, Ctrl+R reset, Ctrl+E turn an alarm on or off, Alt+Up and Alt+Down
-reorder places, Ctrl+, preferences, Ctrl+Q quit (rebindable in clock.toml
-[keys]; see /usr/share/rot/clock.toml).
-
 Alarms are user timers: ~/.config/systemd/user/rot-alarm-*. Clock owns and
 removes them when an alarm is deleted.";
 

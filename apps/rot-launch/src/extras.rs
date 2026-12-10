@@ -5,7 +5,7 @@ use rot_calculate::Evaluator;
 use rot_sys::cancel::CancelToken;
 use rot_sys::process::Cmd;
 
-use rot_core::fuzzy::{self, Candidate};
+use crate::rank::Ranker;
 
 const CALC_PREFIX: char = '=';
 const RUN_PREFIX: char = '>';
@@ -166,14 +166,14 @@ impl Extras {
     }
 
     pub fn windows(&self, q: &str, limit: usize) -> Vec<Extra> {
-        let cands: Vec<Candidate> = self
-            .windows
-            .iter()
-            .map(|w| Candidate::new(&w.title, [w.app_id.clone()]))
-            .collect();
-        fuzzy::rank(q, &cands, |_| 0)
+        let mut cands = Ranker::default();
+        for w in &self.windows {
+            cands.add(&w.title, [w.app_id.as_str()]);
+        }
+        cands
+            .rank(q, |_| 0)
             .into_iter()
-            .filter_map(|i| self.windows.get(i))
+            .filter_map(|r| self.windows.get(r.item))
             .take(limit)
             .map(|w| Extra {
                 name: w.title.clone(),

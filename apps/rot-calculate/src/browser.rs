@@ -2,8 +2,8 @@ use std::borrow::Cow;
 
 use rot_ui::{
     Align, Button, ButtonRole, Cell, Column, ColumnWidth, Container, DialogButton, DialogLogic,
-    DialogSpec, DialogWidth, Event, Finish, Id, Layout, LogicOut, SearchField, Space, Table,
-    TableModel, Ui, WidgetId,
+    DialogSpec, DialogWidth, Event, Field, Finder, Finish, Found, Id, Layout, LogicOut,
+    SearchField, Space, Table, TableModel, Ui, WidgetId,
 };
 
 use rot_calculate::units::UnitRow;
@@ -12,22 +12,31 @@ const CLOSE: u32 = 0;
 
 struct Rows {
     all: Vec<UnitRow>,
-    shown: Vec<usize>,
+    finder: Finder,
+    shown: Vec<Found>,
 }
 
 impl Rows {
+    fn new(all: Vec<UnitRow>) -> Rows {
+        let mut finder = Finder::new();
+        for r in &all {
+            finder.add([
+                (Field::Title, r.name.as_str()),
+                (Field::Keywords, r.aliases.as_str()),
+                (Field::Description, r.dimension.as_str()),
+            ]);
+        }
+        let mut rows = Rows {
+            all,
+            finder,
+            shown: Vec::new(),
+        };
+        rows.filter("");
+        rows
+    }
+
     fn filter(&mut self, needle: &str) {
-        let needle = needle.trim().to_lowercase();
-        self.shown = (0..self.all.len())
-            .filter(|i| {
-                self.all.get(*i).is_some_and(|r| {
-                    needle.is_empty()
-                        || r.name.to_lowercase().contains(&needle)
-                        || r.aliases.to_lowercase().contains(&needle)
-                        || r.dimension.to_lowercase().contains(&needle)
-                })
-            })
-            .collect();
+        self.shown = self.finder.run(needle);
     }
 }
 
@@ -37,11 +46,15 @@ impl TableModel for Rows {
     }
 
     fn key(&self, row: usize) -> u64 {
-        self.shown.get(row).copied().unwrap_or(0) as u64
+        self.shown.get(row).map_or(0, |f| f.item as u64)
     }
 
     fn cell(&self, row: usize, column: usize) -> Cell<'_> {
-        let Some(r) = self.shown.get(row).and_then(|i| self.all.get(*i)) else {
+        let Some((f, r)) = self
+            .shown
+            .get(row)
+            .and_then(|f| self.all.get(f.item).map(|r| (f, r)))
+        else {
             return Cell::default();
         };
         let text: Cow<'_, str> = match column {
@@ -50,7 +63,12 @@ impl TableModel for Rows {
             2 => Cow::Borrowed(&r.dimension),
             _ => Cow::Borrowed(r.prefixes),
         };
-        Cell::text(text)
+        let cell = Cell::text(text);
+        if column == 0 {
+            cell.marks(f.marks.clone())
+        } else {
+            cell
+        }
     }
 }
 
@@ -69,14 +87,10 @@ impl DialogLogic for Browser {
         );
         let search = ui.add(
             column,
-            SearchField::new().placeholder("Search the units"),
+            SearchField::new().placeholder("Search units..."),
             Layout::default(),
         );
-        let mut model = Rows {
-            all: self.rows.take().unwrap_or_default(),
-            shown: Vec::new(),
-        };
-        model.filter("");
+        let model = Rows::new(self.rows.take().unwrap_or_default());
         let table = ui.add(
             column,
             Table::new(

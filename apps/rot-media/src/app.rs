@@ -16,6 +16,7 @@ mod library_ui;
 mod refresh;
 
 use rot_base::Lru;
+use rot_core::recent::Recent;
 use rot_ui::Image;
 
 use crate::config::Config;
@@ -142,7 +143,7 @@ pub struct Media {
     songs: Vec<Song>,
     cover_images: Rc<RefCell<Lru<u64, Image>>>,
     cover_paths: HashMap<u64, PathBuf>,
-    recent: Vec<String>,
+    recent: Recent,
     page: Page,
     fullscreen: bool,
     hide_gen: u64,
@@ -222,7 +223,7 @@ impl Media {
         let problem = problem_line(&loaded.problems);
         let cfg = loaded.value;
         let m = ui.theme().metrics;
-        let recent = open::load_recent();
+        let recent = Recent::load("media");
         let root = ui.root();
         ui.set_layout(root, Layout::column().align(Align::Stretch));
         let bar = ui.add(root, menus::bar(&recent), Layout::default());
@@ -248,7 +249,7 @@ impl Media {
         );
         let search = ui.add(
             searchbar,
-            SearchField::new().placeholder("Filter the library"),
+            SearchField::new().placeholder("Search the library"),
             Layout::default().width(m.search_w),
         );
         let area = ui.add(stage, Container::new(), Layout::overlay().grow(1.0));

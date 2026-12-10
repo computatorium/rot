@@ -105,3 +105,66 @@ chord = "Ctrl+4"
 scope = "global"
 label = "Logs"
 menu = "View"
+
+[[command]]
+name = "proc.term"
+chord = "Delete"
+scope = "focused"
+label = "Stop process"
+menu = "Process"
+
+[[command]]
+name = "proc.kill"
+chord = "Shift+Delete"
+scope = "focused"
+label = "Kill process"
+menu = "Process"
+
+[[command]]
+name = "proc.stop"
+chord = ""
+scope = "focused"
+label = "Suspend process"
+menu = "Process"
+
+[[command]]
+name = "proc.cont"
+chord = ""
+scope = "focused"
+label = "Continue process"
+menu = "Process"
+
+[[command]]
+name = "unit.start"
+chord = ""
+scope = "focused"
+label = "Start service"
+menu = "Service"
+
+[[command]]
+name = "unit.stop"
+chord = ""
+scope = "focused"
+label = "Stop service"
+menu = "Service"
+
+[[command]]
+name = "unit.restart"
+chord = ""
+scope = "focused"
+label = "Restart service"
+menu = "Service"
+
+[[command]]
+name = "unit.enable"
+chord = ""
+scope = "focused"
+label = "Enable service"
+menu = "Service"
+
+[[command]]
+name = "unit.disable"
+chord = ""
+scope = "focused"
+label = "Disable service"
+menu = "Service"

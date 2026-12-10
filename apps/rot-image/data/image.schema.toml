@@ -2,7 +2,7 @@ component = "image"
 schema = 1
 title = "Image viewer"
 app = "rot-image"
-include = ["standard"]
+include = ["standard", "platform"]
 
 [[group]]
 id = "view"
@@ -247,7 +247,7 @@ menu = "View"
 
 [[command]]
 name = "slideshow"
-chord = "F5"
+chord = "Shift+F5"
 scope = "global"
 label = "Slideshow"
 menu = "View"
@@ -335,27 +335,6 @@ label = "Resize"
 menu = "Edit"
 
 [[command]]
-name = "save"
-chord = "Ctrl+S"
-scope = "global"
-label = "Save"
-menu = "File"
-
-[[command]]
-name = "save_as"
-chord = "Ctrl+Shift+S"
-scope = "global"
-label = "Save as"
-menu = "File"
-
-[[command]]
-name = "open"
-chord = "Ctrl+O"
-scope = "global"
-label = "Open"
-menu = "File"
-
-[[command]]
 name = "open_folder"
 chord = "Ctrl+Shift+O"
 scope = "global"
@@ -397,9 +376,3 @@ scope = "focused"
 label = "Delete permanently"
 menu = "File"
 
-[[command]]
-name = "refresh"
-chord = "Ctrl+R"
-scope = "global"
-label = "Refresh"
-menu = "View"

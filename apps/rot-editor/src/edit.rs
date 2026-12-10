@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use rot_ui::{
-    Case, ClipData, Event, FileDialog, FindOpts, Mark, Matcher, ProgressState, SortOpts, TextArea,
-    Ui, WidgetId,
+    Case, ClipData, Event, FileDialog, FindBar, FindOpts, Mark, Matcher, ProgressState,
+    RecentChoice, SortOpts, TextArea, Ui, WidgetId,
 };
 
 use crate::app::{After, Editor, OpenReq, Pending, Target};
@@ -189,21 +189,24 @@ impl Editor {
     }
 
     pub fn command(&mut self, ui: &mut Ui, c: &str) {
-        if let Some(i) = c.strip_prefix(crate::chrome::RECENT_PREFIX) {
-            let path = i
-                .parse::<usize>()
-                .ok()
-                .and_then(|i| self.state.recent.get(i))
-                .map(PathBuf::from);
-            if let Some(p) = path {
-                let mut req = OpenReq::new(Target {
-                    path: p,
-                    ..Target::default()
-                });
-                req.create = false;
-                self.open(ui, req);
+        match rot_ui::recent_choice(c) {
+            Some(RecentChoice::Open(i)) => {
+                if let Some(p) = self.state.recent.get(i).map(PathBuf::from) {
+                    let mut req = OpenReq::new(Target {
+                        path: p,
+                        ..Target::default()
+                    });
+                    req.create = false;
+                    self.open(ui, req);
+                }
+                return;
             }
-            return;
+            Some(RecentChoice::Clear) => {
+                self.state.recent.clear();
+                self.refresh_recent(ui);
+                return;
+            }
+            None => {}
         }
         if let Some(e) = c.strip_prefix(crate::chrome::EOL_PREFIX) {
             if let Some(e) = Eol::parse(e) {
@@ -242,10 +245,6 @@ impl Editor {
             "save_all" => self.save_all(ui),
             "reload" | "refresh" => self.reload_active(ui, None),
             "reopen_closed" => self.reopen_closed(ui),
-            "clear_recent" => {
-                self.state.recent.clear();
-                self.refresh_recent(ui);
-            }
             "close" => {
                 if let Some(p) = self.page() {
                     let id = p.id;
@@ -334,11 +333,19 @@ impl Editor {
                 self.dialog(ui, dialogs::goto(line, lines), Pending::Goto);
             }
             "find" => self.show_find(ui, false),
-            "find_replace" => self.show_find(ui, true),
             "find_next" => self.find_step(ui, true),
             "find_previous" => self.find_step(ui, false),
             "find_close" => self.close_find(ui),
-            "replace" => self.replace_one(ui),
+            "replace" => {
+                let open = self.page().is_some_and(|p| {
+                    p.find_shown && ui.get(p.find).is_some_and(FindBar::replace_shown)
+                });
+                if open {
+                    self.replace_one(ui);
+                } else {
+                    self.show_find(ui, true);
+                }
+            }
             "replace_all" => self.replace_all(ui),
             "find_in_files" => self.find_in_files_dialog(ui),
             "zoom_in" => self.set_zoom(ui, self.zoom.saturating_add(1)),
@@ -431,16 +438,12 @@ impl Editor {
                 self.refresh_status(ui);
             }
             "preferences" => self.preferences(ui, None),
-            "help" => {
-                ui.open_dialog(rot_ui::standard::help_dialog("Editor", crate::USAGE));
-            }
-            "about" => {
-                ui.open_dialog(rot_ui::standard::about_dialog(
-                    "Rot Editor",
-                    env!("CARGO_PKG_VERSION"),
-                    "Text and code editor.",
-                ));
-            }
+            c if self.component.handle_help(
+                ui,
+                self.menu,
+                &rot_ui::about!("Editor", "accessories-text-editor"),
+                c,
+            ) => {}
             _ => {}
         }
     }
@@ -1108,9 +1111,9 @@ impl Editor {
     pub fn dialog_result(&mut self, ui: &mut Ui, p: Pending, r: rot_ui::DialogResult) {
         match p {
             Pending::Unsaved { dirty, then } => {
-                if r.is(dialogs::OK) {
+                if r.is(rot_ui::DISCARD_SAVE) {
                     self.start_chain(ui, dirty, then);
-                } else if r.is(dialogs::DISCARD) {
+                } else if r.is(rot_ui::DISCARD_DISCARD) {
                     self.run_after(ui, then);
                 }
             }

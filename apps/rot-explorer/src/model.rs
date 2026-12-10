@@ -8,6 +8,8 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use rot_ui::{Field, Finder};
+
 use crate::mime::MimeDb;
 
 const DIR_MIME: &str = "inode/directory";
@@ -331,6 +333,7 @@ pub struct Rows {
     pub show_hidden: bool,
 
     filter: String,
+    marks: HashMap<u64, Vec<std::ops::Range<usize>>>,
     group: Group,
     today: i64,
 
@@ -346,18 +349,22 @@ impl Rows {
     pub fn new(show_hidden: bool, filter: &str) -> Rows {
         Rows {
             show_hidden,
-            filter: filter.to_lowercase(),
+            filter: filter.to_owned(),
             ..Rows::default()
         }
     }
 
     pub fn set_filter(&mut self, filter: &str) {
-        self.filter = filter.to_lowercase();
+        self.filter = filter.to_owned();
         self.reindex();
     }
 
     pub fn filter(&self) -> &str {
         &self.filter
+    }
+
+    pub fn marks(&self, it: &Item) -> Vec<std::ops::Range<usize>> {
+        self.marks.get(&it.key()).cloned().unwrap_or_default()
     }
 
     pub fn group_label(&self, it: &Item) -> Option<String> {
@@ -372,17 +379,38 @@ impl Rows {
     }
 
     pub fn reindex(&mut self) {
-        let passes = |it: &Item| {
-            (self.show_hidden || !it.hidden())
-                && (self.filter.is_empty() || it.lname.contains(&self.filter))
-        };
-        let shown: Vec<u32> = self
+        let eligible: Vec<usize> = self
             .all
             .iter()
             .enumerate()
-            .filter(|(_, it)| passes(it))
-            .map(|(i, _)| i as u32)
+            .filter(|(_, it)| self.show_hidden || !it.hidden())
+            .map(|(i, _)| i)
             .collect();
+        self.marks.clear();
+        let shown: Vec<u32> = if Finder::is_query(&self.filter) {
+            let mut finder = Finder::new();
+            for i in &eligible {
+                if let Some(it) = self.all.get(*i) {
+                    finder.add([(Field::Title, it.name.as_str())]);
+                }
+            }
+            let mut hits: Vec<(usize, Vec<std::ops::Range<usize>>)> = finder
+                .run(&self.filter)
+                .into_iter()
+                .map(|f| (f.item, f.marks))
+                .collect();
+            hits.sort_by_key(|(pos, _)| *pos);
+            hits.into_iter()
+                .filter_map(|(pos, marks)| {
+                    let i = *eligible.get(pos)?;
+                    let key = self.all.get(i)?.key();
+                    self.marks.insert(key, marks);
+                    Some(i as u32)
+                })
+                .collect()
+        } else {
+            eligible.iter().map(|i| *i as u32).collect()
+        };
         self.hidden_n = if self.show_hidden {
             0
         } else {

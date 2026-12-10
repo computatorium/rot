@@ -12,9 +12,10 @@ use rot_ui::standard::{Component, problem_line};
 use rot_ui::{
     Align, App, ButtonRole, Canvas, Cell, Checkbox, ColorButton, Column, ComboBox, Container,
     DateEdit, DateGrid, DayItem, DialogBody, DialogButton, DialogId, DialogResult, DialogSpec,
-    Event, FILE_OK, FileDialog, Id, JobFailed, Label, Layout, MESSAGE_CONFIRM, MenuBar, MenuItem,
-    MenuSpec, Message, MessageDialog, Metrics, Rgba, SearchField, Separator, Space, SplitPane,
-    StatusBar, Table, TableModel, TextInput, Tone, ToolItem, Toolbar, Ui, Waker, WidgetId,
+    Event, FILE_OK, Field, FileDialog, Finder, Id, JobFailed, Label, Layout, MESSAGE_CONFIRM,
+    MenuBar, MenuItem, MenuSpec, Message, MessageDialog, Metrics, Rgba, SearchField, Separator,
+    Space, SplitPane, StatusBar, Table, TableModel, TextInput, Tone, ToolItem, Toolbar, Ui, Waker,
+    WidgetId,
 };
 
 use crate::Start;
@@ -196,6 +197,7 @@ struct CalRow {
 pub struct Calendar {
     cfg: Config,
     component: Component,
+    menu: Id<MenuBar>,
     tokens: rot_ui::Tokens,
     local: TimeZone,
     cals: Vec<Cal>,
@@ -268,53 +270,55 @@ fn occ_time(o: &Occ) -> String {
     }
 }
 
+const ABOUT: rot_ui::About = rot_ui::about!("Calendar", "office-calendar");
+
 fn menu_bar() -> MenuBar {
     rot_ui::standard_menu_bar(MenuSpec {
         file: vec![
-            MenuItem::new("&New event\u{2026}", "new_event"),
-            MenuItem::new("New &task\u{2026}", "new_task"),
-            MenuItem::new("New &calendar\u{2026}", "new_calendar"),
-            MenuItem::new("Edit c&alendar\u{2026}", "edit_calendar"),
-            MenuItem::new("Delete cal&endar\u{2026}", "delete_calendar"),
+            MenuItem::new("New event\u{2026}", "new_event"),
+            MenuItem::new("New task\u{2026}", "new_task"),
+            MenuItem::new("New calendar\u{2026}", "new_calendar"),
+            MenuItem::new("Edit calendar\u{2026}", "edit_calendar"),
+            MenuItem::new("Delete calendar\u{2026}", "delete_calendar"),
             MenuItem::separator(),
-            MenuItem::new("&Import\u{2026}", "import"),
-            MenuItem::new("E&xport\u{2026}", "export"),
+            MenuItem::new("Import\u{2026}", "import"),
+            MenuItem::new("Export\u{2026}", "export"),
         ],
         edit: vec![
-            MenuItem::new("&Edit event\u{2026}", "edit"),
-            MenuItem::new("&Delete event\u{2026}", "delete"),
-            MenuItem::new("&Complete or reopen task", "toggle_task"),
+            MenuItem::new("Edit event\u{2026}", "edit"),
+            MenuItem::new("Delete event\u{2026}", "delete"),
+            MenuItem::new("Complete or reopen task", "toggle_task"),
             MenuItem::separator(),
-            MenuItem::new("&Find", "find"),
+            MenuItem::new("Find", "find"),
         ],
         view: vec![
-            MenuItem::new("&Day", "view.day"),
-            MenuItem::new("&Week", "view.week"),
-            MenuItem::new("&Month", "view.month"),
-            MenuItem::new("&Year", "view.year"),
-            MenuItem::new("&Agenda", "view.agenda"),
-            MenuItem::new("&Tasks", "view.tasks"),
+            MenuItem::new("Day", "view.day"),
+            MenuItem::new("Week", "view.week"),
+            MenuItem::new("Month", "view.month"),
+            MenuItem::new("Year", "view.year"),
+            MenuItem::new("Agenda", "view.agenda"),
+            MenuItem::new("Tasks", "view.tasks"),
             MenuItem::separator(),
-            MenuItem::new("&Refresh", "refresh"),
+            MenuItem::new("Refresh", "refresh"),
         ],
         menus: vec![
             (
-                "&Go".to_owned(),
+                "Go".to_owned(),
                 vec![
-                    MenuItem::new("&Today", "today"),
-                    MenuItem::new("Go to &date\u{2026}", "goto"),
+                    MenuItem::new("Today", "today"),
+                    MenuItem::new("Go to date\u{2026}", "goto"),
                     MenuItem::separator(),
-                    MenuItem::new("&Next", "next"),
-                    MenuItem::new("&Previous", "previous"),
+                    MenuItem::new("Next", "next"),
+                    MenuItem::new("Previous", "previous"),
                 ],
             ),
             (
-                "&Sync".to_owned(),
+                "Sync".to_owned(),
                 vec![
-                    MenuItem::new("&Sync now", "sync"),
+                    MenuItem::new("Sync now", "sync"),
                     MenuItem::separator(),
-                    MenuItem::new("&Add CalDAV account\u{2026}", "add_account"),
-                    MenuItem::new("&Remove CalDAV account\u{2026}", "remove_account"),
+                    MenuItem::new("Add CalDAV account\u{2026}", "add_account"),
+                    MenuItem::new("Remove CalDAV account\u{2026}", "remove_account"),
                 ],
             ),
         ],
@@ -361,7 +365,7 @@ impl Calendar {
         let now = today();
         let root = ui.root();
         ui.set_layout(root, Layout::column().align(Align::Stretch));
-        ui.add(root, menu_bar(), Layout::default());
+        let menu = ui.add(root, menu_bar(), Layout::default());
         let toolbar = ui.add(root, Toolbar::new(toolbar_items(view)), Layout::default());
         let bar = ui.add(
             root,
@@ -375,7 +379,7 @@ impl Calendar {
         );
         let search_field = ui.add(
             bar,
-            SearchField::new().placeholder("Search events"),
+            SearchField::new().placeholder("Search events..."),
             Layout::default().width(m.search_w),
         );
         ui.add(root, Separator::horizontal(), Layout::default());
@@ -470,6 +474,7 @@ impl Calendar {
         let mut app = Calendar {
             cfg,
             component,
+            menu,
             tokens,
             local: locale::system_zone(),
             cals: Vec::new(),
@@ -659,26 +664,36 @@ impl Calendar {
     }
 
     fn search_hits(&self) -> Vec<Occ> {
-        let needle = self.search.to_lowercase();
         let t = today();
         let from = plus_days(t, -366);
         let to = plus_days(t, 731);
-        let mut v = Vec::new();
+        let mut finder = Finder::new();
+        let mut keys = Vec::new();
         for (ci, c) in self.cals.iter().enumerate().filter(|(_, c)| c.visible) {
             for (ii, item) in c.items.iter().enumerate() {
-                let text = item
-                    .cal
-                    .children
-                    .iter()
-                    .filter(|e| e.name == "VEVENT")
-                    .flat_map(|e| ["SUMMARY", "LOCATION", "DESCRIPTION"].map(|k| e.text(k)))
-                    .flatten()
-                    .collect::<Vec<_>>()
-                    .join("\n")
-                    .to_lowercase();
-                if text.contains(&needle) {
-                    item_occurrences(item, (ci, ii), from, to, &self.local, &mut v);
-                }
+                let field = |k: &str| {
+                    item.cal
+                        .children
+                        .iter()
+                        .filter(|e| e.name == "VEVENT")
+                        .filter_map(|e| e.text(k))
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                };
+                finder.add([
+                    (Field::Title, field("SUMMARY").as_str()),
+                    (Field::Keywords, field("LOCATION").as_str()),
+                    (Field::Description, field("DESCRIPTION").as_str()),
+                ]);
+                keys.push((ci, ii));
+            }
+        }
+        let mut v = Vec::new();
+        for found in finder.run(&self.search) {
+            if let Some(&(ci, ii)) = keys.get(found.item)
+                && let Some(item) = self.cals.get(ci).and_then(|c| c.items.get(ii))
+            {
+                item_occurrences(item, (ci, ii), from, to, &self.local, &mut v);
             }
         }
         v.sort_by_key(|o| (o.start, o.end));
@@ -1842,16 +1857,7 @@ impl Calendar {
     fn command(&mut self, ui: &mut Ui, c: &str) {
         match c {
             "quit" | "close" => ui.quit(),
-            "help" => {
-                ui.open_dialog(rot_ui::standard::help_dialog("Calendar", crate::USAGE));
-            }
-            "about" => {
-                ui.open_dialog(rot_ui::standard::about_dialog(
-                    "Rot Calendar",
-                    env!("CARGO_PKG_VERSION"),
-                    "Calendars, events, recurrence and reminders.",
-                ));
-            }
+            c if self.component.handle_help(ui, self.menu, &ABOUT, c) => {}
             "preferences" => {
                 if let Some(e) = self.component.open_preferences(ui, None) {
                     self.problem(ui, e);

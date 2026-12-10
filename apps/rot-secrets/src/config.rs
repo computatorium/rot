@@ -185,5 +185,5 @@ pub struct Autotype {
 #[serde(deny_unknown_fields, default)]
 pub struct Gpg {
     pub algorithm: String,
-    pub expires: String,
+    pub expires_years: u32,
 }

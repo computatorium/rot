@@ -24,9 +24,6 @@ terminal instead; see rot-secrets --help after the first argument.
   --version       Show the version.
   -h, --help      Show this help.
 
-Keys: Ctrl+N new item, Enter copy password, Ctrl+E edit, Ctrl+T copy one-time
-code, Ctrl+U open website, Ctrl+L lock, Ctrl+1, Ctrl+2 and Ctrl+3 pages,
-Ctrl+Q quit.
 Configuration: ~/.config/rot/secrets.toml (see rot-secrets --preferences).";
 
 fn main() -> ExitCode {

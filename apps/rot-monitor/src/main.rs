@@ -19,10 +19,7 @@ Processes, resources, systemd services and the journal.
   TAB             Open this tab: processes, resources, services, logs.
   --preferences [KEY]  Open the preferences, at KEY.
   -V, --version   Show the version.
-  -h, --help      Show this help.
-
-Keys: Ctrl+1..4 tabs, Ctrl+F filter, Ctrl+C copy, F5 refresh, Ctrl+Q quit
-(rebindable in monitor.toml [keys]; see /usr/share/rot/monitor.toml).";
+  -h, --help      Show this help.";
 
 fn main() {
     let mut tab = None;

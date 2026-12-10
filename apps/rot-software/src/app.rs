@@ -6,9 +6,9 @@ use rot_core::news;
 use rot_core::pacman::{self, Package, Recorded, Transaction};
 use rot_sys::cancel::CancelToken;
 use rot_ui::{
-    Align, App, Button, Checkbox, Column, ColumnWidth, Container, Empty, Event, Id, JobFailed,
-    Label, Layout, MenuItem, MenuSpec, Message, Progress, SearchField, SidebarStack, Space,
-    StatusBar, Table, TableModel, Tone, ToolStrip, Ui, Waker, WidgetId,
+    Align, App, Button, Checkbox, Column, ColumnWidth, Container, Empty, Event, Field, Finder, Id,
+    JobFailed, Label, Layout, MenuBar, MenuItem, MenuSpec, Message, Progress, SearchField,
+    SidebarStack, Space, StatusBar, Table, TableModel, Tone, ToolStrip, Ui, Waker, WidgetId,
 };
 
 use crate::config::Config;
@@ -52,6 +52,7 @@ struct Row {
     key: String,
     cells: Vec<String>,
     tone: Tone,
+    marks: Vec<std::ops::Range<usize>>,
 }
 
 fn row(key: impl Into<String>, cells: Vec<String>) -> Row {
@@ -59,6 +60,7 @@ fn row(key: impl Into<String>, cells: Vec<String>) -> Row {
         key: key.into(),
         cells,
         tone: Tone::Normal,
+        marks: Vec::new(),
     }
 }
 
@@ -76,7 +78,12 @@ impl TableModel for Rows {
         let Some(row) = self.0.get(r) else {
             return rot_ui::Cell::text("");
         };
-        rot_ui::Cell::text(row.cells.get(c).map_or("", String::as_str)).tone(row.tone)
+        let cell = rot_ui::Cell::text(row.cells.get(c).map_or("", String::as_str)).tone(row.tone);
+        if c == 0 {
+            cell.marks(row.marks.clone())
+        } else {
+            cell
+        }
     }
 }
 
@@ -238,10 +245,12 @@ struct Txn {
     log: Vec<String>,
 
     after_aur: Vec<String>,
+    warning: Option<String>,
 }
 
 pub struct Software {
     view: View,
+    menu: Id<MenuBar>,
     waker: Option<Waker>,
     stack: Id<SidebarStack>,
     status: Id<StatusBar>,
@@ -284,23 +293,26 @@ impl Software {
     ) -> Software {
         let root = ui.root();
         ui.set_layout(root, Layout::column().align(Align::Stretch));
-        ui.add(
+        let menu = ui.add(
             root,
             rot_ui::standard_menu_bar(MenuSpec {
                 edit: vec![
-                    MenuItem::new("&Copy names", "copy"),
-                    MenuItem::new("Select &all", "select_all"),
+                    MenuItem::new("Copy names", "copy"),
+                    MenuItem::new("Select all", "select_all"),
                 ],
                 view: vec![
-                    MenuItem::new("&Groups", "view.groups"),
-                    MenuItem::new("&Search", "view.search"),
-                    MenuItem::new("&Installed", "view.installed"),
-                    MenuItem::new("&Updates", "view.updates"),
+                    MenuItem::new("Groups", "view.groups"),
+                    MenuItem::new("Search", "view.search"),
+                    MenuItem::new("Installed", "view.installed"),
+                    MenuItem::new("Updates", "view.updates"),
                     MenuItem::separator(),
-                    MenuItem::new("Search or &filter", "find"),
-                    MenuItem::new("&Refresh", "refresh"),
+                    MenuItem::new("Search or filter", "find"),
+                    MenuItem::new("Refresh", "refresh"),
                 ],
-                menus: vec![("&Tools".into(), tools_menu())],
+                menus: vec![
+                    ("Package".into(), package_menu()),
+                    ("Tools".into(), tools_menu()),
+                ],
                 ..MenuSpec::default()
             }),
             Layout::default(),
@@ -335,6 +347,7 @@ impl Software {
             .unwrap_or(View::Groups);
         let mut s = Software {
             view: v,
+            menu,
             waker: None,
             stack,
             status,
@@ -450,7 +463,7 @@ impl Software {
     fn build_search(ui: &mut Ui, stack: Id<SidebarStack>) -> SearchPage {
         let p = page(ui, stack);
         let b = bar(ui, p);
-        let field = b.search(ui, "Search the repositories (pacman -Ss)");
+        let field = b.search(ui, "Search the repositories");
         let go = ui.add(b, Button::new("Search"), Layout::default());
         let install = ui.add(b, Button::new("Install"), Layout::default());
         let remove = ui.add(b, Button::new("Remove"), Layout::default());
@@ -485,7 +498,7 @@ impl Software {
     fn build_installed(ui: &mut Ui, stack: Id<SidebarStack>) -> InstalledPage {
         let p = page(ui, stack);
         let b = bar(ui, p);
-        let filter = b.search(ui, "Filter explicitly installed packages");
+        let filter = b.search(ui, "Filter installed packages");
         let orphans = ui.add(b, Checkbox::new("Orphans", false), Layout::default());
         let remove = ui.add(b, Button::new("Remove selected"), Layout::default());
         let remove_orphans = ui.add(b, Button::new("Remove orphans"), Layout::default());
@@ -831,22 +844,26 @@ impl Software {
     }
 
     fn installed_rows(&self, ui: &Ui) -> Vec<Row> {
-        let f = ui
+        let query = ui
             .get(self.inst_page.filter)
-            .map(|f| f.value().trim().to_lowercase())
+            .map(|f| f.value().to_owned())
             .unwrap_or_default();
         let Some(blocks) = self.installed_loaded(self.orphans) else {
             return Vec::new();
         };
-        blocks
-            .iter()
-            .filter(|b| {
-                f.is_empty()
-                    || field(b, "Name").to_lowercase().contains(&f)
-                    || field(b, "Description").to_lowercase().contains(&f)
-            })
-            .map(|b| {
-                row(
+        let mut finder = Finder::new();
+        for b in blocks {
+            finder.add([
+                (Field::Title, field(b, "Name")),
+                (Field::Description, field(b, "Description")),
+            ]);
+        }
+        finder
+            .run(&query)
+            .into_iter()
+            .filter_map(|f| {
+                let b = blocks.get(f.item)?;
+                let mut r = row(
                     field(b, "Name"),
                     vec![
                         field(b, "Name").into(),
@@ -854,7 +871,9 @@ impl Software {
                         field(b, "Installed Size").into(),
                         field(b, "Description").into(),
                     ],
-                )
+                );
+                r.marks = f.marks;
+                Some(r)
             })
             .collect()
     }
@@ -973,6 +992,7 @@ impl Software {
             note: "Computing the preview".into(),
             log: Vec::new(),
             after_aur,
+            warning: None,
         });
         match &t {
             Transaction::CleanCache { keep } => {
@@ -1065,7 +1085,10 @@ impl Software {
                 x.note = if rows.is_empty() {
                     "Nothing to do.".into()
                 } else {
-                    model::summary(&rows)
+                    match &x.warning {
+                        Some(w) => format!("{}\n{w}", model::summary(&rows)),
+                        None => model::summary(&rows),
+                    }
                 };
                 x.changes = rows;
                 x.stage = Stage::Review;
@@ -1406,10 +1429,14 @@ impl Software {
             let (repo, aur): (Vec<_>, Vec<_>) = self.group_checked();
             self.install(ui, repo, aur);
         } else if w == g.remove {
-            let names: Vec<String> = self
+            let group = self
                 .open_group
                 .as_deref()
-                .and_then(|id| self.catalog.as_ref()?.group(id))
+                .and_then(|id| self.catalog.as_ref()?.group(id));
+            let warning = group
+                .and_then(|g| g.removal_warning.as_deref())
+                .map(str::to_owned);
+            let names: Vec<String> = group
                 .map(|g| {
                     group_packages(g, self.platform)
                         .into_iter()
@@ -1419,6 +1446,9 @@ impl Software {
                 })
                 .unwrap_or_default();
             self.remove(ui, names);
+            if let Some(x) = self.txn.as_mut() {
+                x.warning = warning;
+            }
         } else if w == s.go {
             self.run_search(ui);
         } else if w == s.install {
@@ -1619,16 +1649,24 @@ impl Software {
                 }
             }
             "preferences" => self.preferences(ui, None),
-            "help" => {
-                ui.open_dialog(rot_ui::standard::help_dialog("Software", crate::USAGE));
+            c if self.component.handle_help(
+                ui,
+                self.menu,
+                &rot_ui::about!("Software", "system-software-install"),
+                c,
+            ) => {}
+            "install" => {
+                if let Some(w) = self.page_button(false) {
+                    self.clicked(ui, w);
+                }
             }
-            "about" => {
-                ui.open_dialog(rot_ui::standard::about_dialog(
-                    "Rot Software",
-                    env!("CARGO_PKG_VERSION"),
-                    "Install, remove and update packages with pacman; AUR through paru.",
-                ));
+            "remove" => {
+                if let Some(w) = self.page_button(true) {
+                    self.clicked(ui, w);
+                }
             }
+            "update_system" => self.clicked(ui, self.updates.update.id()),
+            "check_updates" => self.clicked(ui, self.updates.check.id()),
             _ => {
                 if let Some(v) = c
                     .strip_prefix("view.")
@@ -1638,6 +1676,20 @@ impl Software {
                     self.goto(ui, v);
                 }
             }
+        }
+    }
+
+    fn page_button(&self, remove: bool) -> Option<WidgetId> {
+        match (self.view, remove) {
+            (View::Groups, false) => Some(self.groups.install.id()),
+            (View::Groups, true) => Some(self.groups.remove.id()),
+            (View::Search, false) => Some(self.search.install.id()),
+            (View::Search | View::Installed, true) => Some(if self.view == View::Search {
+                self.search.remove.id()
+            } else {
+                self.inst_page.remove.id()
+            }),
+            _ => None,
         }
     }
 
@@ -1753,10 +1805,20 @@ impl App for Software {
     }
 }
 
+fn package_menu() -> Vec<MenuItem> {
+    vec![
+        MenuItem::new("Install", "install"),
+        MenuItem::new("Remove", "remove"),
+        MenuItem::separator(),
+        MenuItem::new("Update system", "update_system"),
+        MenuItem::new("Check now", "check_updates"),
+    ]
+}
+
 fn tools_menu() -> Vec<MenuItem> {
-    let mut items = vec![MenuItem::new("Clean package &cache", "clean-cache")];
+    let mut items = vec![MenuItem::new("Clean package cache", "clean-cache")];
     if flatpak::available() {
-        items.push(MenuItem::new("Update &Flatpak apps", "update-flatpak"));
+        items.push(MenuItem::new("Update Flatpak apps", "update-flatpak"));
     }
     items
 }

@@ -34,14 +34,7 @@ expressions, syntax colours, encodings and line endings, and sessions.
   --version       Show the version.
   -h, --help      Show this help.
 
-Keys: Ctrl+N new, Ctrl+O open, Ctrl+S save, Ctrl+W close tab, Ctrl+F find,
-Ctrl+H replace, F3 next match, Ctrl+Shift+F find in files, Ctrl+G go to line,
-Ctrl+/ comment, Ctrl+D duplicate line, Ctrl+Shift+K delete line, Alt+Up and
-Alt+Down move lines, Ctrl+Space complete, F8 split, F9 side panel, Alt+Z wrap,
-Ctrl+= and Ctrl+- zoom, Ctrl+, preferences (all rebindable in editor.toml
-[keys]; see /usr/share/rot/editor.toml).
-
-Settings are in Preferences (Ctrl+,) and ~/.config/rot/editor.toml; per-language settings are
+Settings are in Preferences and ~/.config/rot/editor.toml; per-language settings are
 [[languages]] tables. .editorconfig files are honoured.";
 
 fn split_position(arg: &str) -> app::Target {

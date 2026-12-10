@@ -625,7 +625,11 @@ impl Secrets {
             email: r.text(dialogs::EMAIL).unwrap_or_default().to_string(),
             comment: r.text(dialogs::COMMENT).unwrap_or_default().to_string(),
             algorithm,
-            expires: r.text(dialogs::EXPIRES).unwrap_or_default().to_string(),
+            expires: if r.bool(dialogs::NEVER).unwrap_or(false) {
+                "never".to_string()
+            } else {
+                r.text(dialogs::EXPIRES).unwrap_or_default().to_string()
+            },
             passphrase,
         };
         self.say(ui, "Generating the key. This can take a moment.");

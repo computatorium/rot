@@ -1,9 +1,12 @@
 mod config;
 mod extras;
 mod history;
+mod rank;
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::io::{BufRead, Write};
+use std::ops::Range;
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -15,8 +18,8 @@ use rot_ui::{
 };
 
 use crate::extras::{Act, Extra, Extras, Mode};
+use crate::rank::Ranker;
 use rot_core::config::Loaded;
-use rot_core::fuzzy::{self, Candidate};
 use rot_ui::standard::{self, Component};
 
 const USAGE: &str = "\
@@ -133,10 +136,12 @@ impl Row {
 struct Launcher {
     input: Id<TextInput>,
     list: Id<List>,
-    cands: Vec<Candidate>,
+    cands: Ranker,
+    marks: HashMap<usize, Vec<Range<usize>>>,
     uses: Vec<u32>,
     items: Rc<Vec<Item>>,
-    action_cands: Vec<(usize, usize, Candidate)>,
+    action_cands: Ranker,
+    action_keys: Vec<(usize, usize)>,
     leads: bool,
     expanded: Option<usize>,
     shown: Vec<Row>,
@@ -196,7 +201,8 @@ impl Launcher {
             .unwrap_or_default();
         let (extra_rows, apps) = self.modal(&q);
         self.extra_rows = extra_rows;
-        let entries = if !apps {
+        self.marks.clear();
+        let entries: Vec<usize> = if !apps {
             Vec::new()
         } else if q.trim().is_empty() {
             let mut v: Vec<usize> = (0..self.cands.len()).collect();
@@ -205,7 +211,10 @@ impl Launcher {
             }
             v
         } else {
-            fuzzy::rank(&q, &self.cands, |i| self.uses_of(i))
+            let ranked = self.cands.rank(&q, |i| self.uses_of(i));
+            let order = ranked.iter().map(|r| r.item).collect();
+            self.marks = ranked.into_iter().map(|r| (r.item, r.marks)).collect();
+            order
         };
         let mut shown: Vec<Row> = (0..self.extra_rows.len())
             .filter(|_| self.leads)
@@ -219,9 +228,8 @@ impl Launcher {
             }
         }
         if apps && !q.trim().is_empty() && !self.dmenu {
-            let cands: Vec<Candidate> = self.action_cands.iter().map(|c| c.2.clone()).collect();
-            for k in fuzzy::rank(&q, &cands, |_| 0) {
-                let Some((i, a, _)) = self.action_cands.get(k) else {
+            for r in self.action_cands.rank(&q, |_| 0) {
+                let Some((i, a)) = self.action_keys.get(r.item) else {
                     continue;
                 };
                 let row = Row::Action(*i, *a);
@@ -292,6 +300,9 @@ impl Launcher {
         Some(match row {
             Row::Item(_) => {
                 let mut r = ListRow::new(it.name.clone());
+                if let Some(m) = self.marks.get(&row.item()?) {
+                    r = r.marks(m.clone());
+                }
                 if let Some(d) = &it.detail {
                     r = r.detail(d.clone());
                 }
@@ -480,31 +491,32 @@ fn assemble(
         Layout::default(),
     );
     ui.set_focus(Some(input.id()));
-    let cands: Vec<Candidate> = items
-        .iter()
-        .map(|it| match &it.entry {
-            Some(e) => Candidate::new(
-                &e.name,
+    let mut cands = Ranker::default();
+    for it in &items {
+        match &it.entry {
+            Some(e) => cands.add(
+                &it.name,
                 e.generic_name
                     .iter()
-                    .cloned()
-                    .chain(e.keywords.iter().cloned())
-                    .chain(Some(e.program().to_string())),
+                    .map(String::as_str)
+                    .chain(e.keywords.iter().map(String::as_str))
+                    .chain(Some(e.program())),
             ),
-            None => Candidate::new(&it.name, []),
-        })
-        .collect();
-    let action_cands: Vec<(usize, usize, Candidate)> = items
+            None => cands.add(&it.name, []),
+        }
+    }
+    let mut action_cands = Ranker::default();
+    let mut action_keys = Vec::new();
+    for (i, e) in items
         .iter()
         .enumerate()
         .filter_map(|(i, it)| it.entry.as_ref().map(|e| (i, e)))
-        .flat_map(|(i, e)| {
-            e.actions
-                .iter()
-                .enumerate()
-                .map(move |(a, act)| (i, a, Candidate::new(&act.name, [e.name.clone()])))
-        })
-        .collect();
+    {
+        for (a, act) in e.actions.iter().enumerate() {
+            action_cands.add(&act.name, [e.name.as_str()]);
+            action_keys.push((i, a));
+        }
+    }
     let uses: Vec<u32> = items
         .iter()
         .map(|it| it.entry.as_ref().map_or(0, |e| hist.count(&e.id)))
@@ -515,9 +527,11 @@ fn assemble(
         input,
         list,
         cands,
+        marks: HashMap::new(),
         uses,
         items: Rc::clone(&items),
         action_cands,
+        action_keys,
         expanded: None,
         shown: Vec::new(),
         extras: Extras::new(windows),

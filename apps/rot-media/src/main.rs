@@ -24,13 +24,7 @@ Video and music player on libmpv.
   FILE|URL|FOLDER  Play these (folders are searched for media, in natural order).
   --preferences [KEY]  Open Preferences, at KEY if given.
   --version        Show the version.
-  -h, --help       Show this help.
-
-Keys: Space play or pause, Left and Right seek, Up and Down seek by a minute,
-Ctrl+Left and Ctrl+Right previous and next, F11 fullscreen, Ctrl+P picture in picture, M mute,
-. and , step a frame, [ and ] speed, L A-B loop, S screenshot, J and Shift+J
-cycle subtitles and audio, Ctrl+O open, Ctrl+U open a URL, Ctrl+1..6 pages
-(rebindable in media.toml [keys]; see /usr/share/rot/media.toml).";
+  -h, --help       Show this help.";
 
 fn main() {
     let argv = standard::argv(std::env::args_os().skip(1));

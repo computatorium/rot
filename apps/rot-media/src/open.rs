@@ -10,8 +10,6 @@ const VIDEO: [&str; 16] = [
     "3gp", "vob", "mts",
 ];
 const LISTS: [&str; 3] = ["m3u", "m3u8", "pls"];
-const RECENT_MAX: usize = 10;
-const RECENT_BYTES: u64 = 1 << 20;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Item {
@@ -109,32 +107,6 @@ pub fn m3u(paths: &[String]) -> String {
         s.push('\n');
     }
     s
-}
-
-fn recent_path() -> Option<PathBuf> {
-    rot_sys::fsutil::xdg_state_home()
-        .ok()
-        .map(|s| s.join("rot/media/recent.json"))
-}
-
-pub fn load_recent() -> Vec<String> {
-    recent_path()
-        .and_then(|p| rot_sys::fsutil::read_capped(&p, RECENT_BYTES).ok())
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default()
-}
-
-pub fn remember(recent: &mut Vec<String>, target: &str) {
-    recent.retain(|r| r != target);
-    recent.insert(0, target.to_string());
-    recent.truncate(RECENT_MAX);
-    save_recent(recent);
-}
-
-pub fn save_recent(recent: &[String]) {
-    if let (Some(p), Ok(bytes)) = (recent_path(), serde_json::to_vec(recent)) {
-        let _ = rot_sys::fsutil::atomic_write(&p, &bytes, 0o644);
-    }
 }
 
 pub fn media_patterns() -> Vec<String> {

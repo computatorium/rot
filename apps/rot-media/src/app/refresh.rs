@@ -338,15 +338,8 @@ impl Media {
     }
 
     pub(super) fn refresh_recent(&mut self, ui: &mut Ui) {
-        let menu = menus::recent_menu(&self.recent);
-        ui.update(self.ids.bar, |b| {
-            if let Some(m) = b.menu_mut(0)
-                && let Some(item) = m.items.iter_mut().find(|i| i.label == "Open &recent")
-            {
-                item.kind = rot_ui::ItemKind::Submenu(menu);
-            }
-            true
-        });
+        let recent = &self.recent;
+        ui.update(self.ids.bar, |b| rot_ui::set_recent(b, recent.iter()));
     }
 
     pub(super) fn update_inhibit(&mut self, ui: &mut Ui) {

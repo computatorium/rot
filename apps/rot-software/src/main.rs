@@ -19,7 +19,6 @@ Install, remove and update packages (pacman, AUR through paru).
   -V, --version   Show the version.
   -h, --help      Show this help.
 
-Keys: Ctrl+1..4 views, Ctrl+F search or filter, F5 refresh, Ctrl+Q quit.
 Configuration: ~/.config/rot/software.toml [keys] (see
 /usr/share/rot/software.toml).";
 

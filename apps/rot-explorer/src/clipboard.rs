@@ -33,24 +33,21 @@ pub const URI_LIST: &str = "text/uri-list";
 pub const GNOME: &str = "x-special/gnome-copied-files";
 
 pub fn offer(op: ClipOp, paths: &[PathBuf]) -> ClipData {
-    let (a, b, c) = (paths.to_vec(), paths.to_vec(), paths.to_vec());
+    let text = to_paths(paths);
     let mut d = ClipData::new()
-        .with(URI_LIST, move || to_uri_list(&a).into_bytes())
-        .with(GNOME, move || to_gnome(op, &b).into_bytes());
+        .with_bytes(URI_LIST, to_uri_list(paths).into_bytes())
+        .with_bytes(GNOME, to_gnome(op, paths).into_bytes());
     for m in TEXT_MIMES {
-        let c = c.clone();
-        d = d.with(m, move || to_paths(&c).into_bytes());
+        d = d.with_bytes(m, text.clone().into_bytes());
     }
     d
 }
 
 pub fn drag_offer(paths: &[PathBuf]) -> ClipData {
-    let a = paths.to_vec();
-    let mut d = ClipData::new().with(URI_LIST, move || to_uri_list(&a).into_bytes());
     let text = to_paths(paths);
+    let mut d = ClipData::new().with_bytes(URI_LIST, to_uri_list(paths).into_bytes());
     for m in TEXT_MIMES {
-        let t = text.clone();
-        d = d.with(m, move || t.clone().into_bytes());
+        d = d.with_bytes(m, text.clone().into_bytes());
     }
     d
 }
@@ -59,8 +56,7 @@ pub fn offer_text(paths: &[PathBuf]) -> ClipData {
     let text = to_paths(paths);
     let mut d = ClipData::new();
     for m in TEXT_MIMES {
-        let t = text.clone();
-        d = d.with(m, move || t.clone().into_bytes());
+        d = d.with_bytes(m, text.clone().into_bytes());
     }
     d
 }

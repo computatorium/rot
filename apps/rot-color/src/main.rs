@@ -19,21 +19,16 @@ pub const USAGE: &str = "\
 Usage: rot-color [COLOR] [--preferences [KEY]]
        rot-color pick [--format hex|rgb|hsl|hsv|oklch|lab]
 
-Pick colours from the screen, convert them between sRGB, HSL, HSV, OKLCH and
+Pick colors from the screen, convert them between sRGB, HSL, HSV, OKLCH and
 Lab, check WCAG and APCA contrast, derive tints and harmonies, and keep
-palettes. COLOR is any CSS colour such as #3366cc, rgb(51 102 204) or
+palettes. COLOR is any CSS color such as #3366cc, rgb(51 102 204) or
 oklch(55% 0.15 260).
 
 pick   Choose a pixel on the screen, print it in the format asked for and exit.
        Needs grim and slurp and a compositor that offers wlr-screencopy.
 
 Palettes are GIMP .gpl files in ~/.local/share/rot/color/palettes. They can be
-imported from and exported to .gpl, .css, .json and plain list files.
-
-Keys: Ctrl+P pick, Ctrl+Shift+C copy the colour, Ctrl+Shift+V paste a colour,
-Ctrl+D add to the palette, Ctrl+N new palette, F2 rename, Delete remove,
-Alt+Left and Alt+Right reorder, Ctrl+I import, Ctrl+E export (all rebindable
-in Preferences).";
+imported from and exported to .gpl, .css, .json and plain list files.";
 
 fn pick_once(format: &str) -> Result<()> {
     let f = formats::Format::parse(format);
@@ -69,7 +64,7 @@ fn main() -> ExitCode {
         return rot_core::cli::finish("rot-color", pick_once(&format));
     }
     if words.len() > 1 {
-        eprintln!("rot-color: expected one colour\n\n{USAGE}");
+        eprintln!("rot-color: expected one color\n\n{USAGE}");
         return ExitCode::from(2);
     }
     let initial = match words.first().map(|w| Rgba::parse_css(w)) {

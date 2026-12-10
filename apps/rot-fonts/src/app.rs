@@ -2,11 +2,11 @@ use std::path::PathBuf;
 
 use rot_core::config::{LayerTexts, Loaded as ConfigLoaded};
 use rot_core::watch::{self, Guard};
-use rot_ui::standard::{Component, about_dialog, help_dialog, problem_line};
+use rot_ui::standard::{Component, problem_line};
 use rot_ui::{
     Align, App, Button, Canvas, ClipData, Column, ColumnWidth, ComboBox, Container, DialogId,
-    DialogResult, Elide, Empty, Event, FILE_OK, FileDialog, Id, JobFailed, Label, Layout,
-    LookOverride, MESSAGE_CONFIRM, MenuBar, MenuItem, MenuSpec, Message, MessageDialog,
+    DialogResult, Elide, Empty, Event, FILE_OK, Field, FileDialog, Finder, Id, JobFailed, Label,
+    Layout, LookOverride, MESSAGE_CONFIRM, MenuBar, MenuItem, MenuSpec, Message, MessageDialog,
     SearchField, Separator, Slider, Space, SplitPane, StatusBar, TEXT_MIMES, Table, Tabs,
     TextInput, Tone, ToolStrip, Ui, Waker, WidgetId, detail_grid, detail_row, standard_menu_bar,
 };
@@ -94,7 +94,9 @@ struct Owner(PathBuf, Option<String>);
 pub struct Fonts {
     cfg: Config,
     component: Component,
+    menu: Id<MenuBar>,
     entries: Vec<Entry>,
+    finder: Finder,
     previews: Vec<PathBuf>,
     selected: Option<usize>,
     face: usize,
@@ -158,27 +160,27 @@ fn menu_bar() -> MenuBar {
     let item = |label: &str, command: &str| MenuItem::new(label, command);
     standard_menu_bar(MenuSpec {
         file: vec![
-            item("&Install Fonts\u{2026}", "install"),
-            item("&Remove Font", "remove"),
-            item("Show &Package in Software", "show_in_software"),
-            item("&Disable or Enable Family", "toggle_enabled"),
+            item("Install fonts\u{2026}", "install"),
+            item("Remove font", "remove"),
+            item("Show package in Software", "show_in_software"),
+            item("Disable or enable family", "toggle_enabled"),
         ],
-        edit: vec![item("&Copy Character", "copy_glyph")],
+        edit: vec![item("Copy character", "copy_glyph")],
         view: vec![
-            item("&Preview", "tab_preview"),
-            item("&Details", "tab_details"),
-            item("&Characters", "tab_characters"),
-            item("C&omparison", "tab_compare"),
+            item("Preview", "tab_preview"),
+            item("Details", "tab_details"),
+            item("Characters", "tab_characters"),
+            item("Comparison", "tab_compare"),
             MenuItem::separator(),
-            item("&Add to Comparison", "compare"),
-            item("C&lear Comparison", "clear_compare"),
+            item("Add to comparison", "compare"),
+            item("Clear comparison", "clear_compare"),
         ],
         menus: vec![(
-            "&Use".to_string(),
+            "Use".to_string(),
             vec![
-                item("As the &Interface Font", "use_ui"),
-                item("As the &Document Font", "use_document"),
-                item("As the &Monospace Font", "use_mono"),
+                item("As the interface font", "use_ui"),
+                item("As the document font", "use_document"),
+                item("As the monospace font", "use_mono"),
             ],
         )],
         ..MenuSpec::default()
@@ -199,7 +201,7 @@ impl Fonts {
         let root = ui.root();
         ui.accept_drops(root, &["text/uri-list"]);
         ui.set_layout(root, Layout::column().align(Align::Stretch));
-        ui.add(root, menu_bar(), Layout::default());
+        let menu = ui.add(root, menu_bar(), Layout::default());
         ui.add(root, Separator::horizontal(), Layout::default());
         let split = ui.add(root, SplitPane::side(&m), Layout::default().grow(1.0));
         let left = ui.add(
@@ -355,7 +357,9 @@ impl Fonts {
         let mut app = Fonts {
             cfg,
             component,
+            menu,
             entries: Vec::new(),
+            finder: Finder::new(),
             previews: Vec::new(),
             selected: None,
             face: 0,
@@ -492,6 +496,10 @@ impl Fonts {
                 }
             })
             .collect();
+        self.finder = Finder::new();
+        for e in &self.entries {
+            self.finder.add([(Field::Title, e.family.name.as_str())]);
+        }
         self.generation = self.generation.wrapping_add(1);
         self.start_scan();
         self.selected = None;
@@ -578,10 +586,7 @@ impl Fonts {
         self.fill_table(ui);
     }
 
-    fn matches(&self, e: &Entry, needle: &str, category: usize, language: usize) -> bool {
-        if !needle.is_empty() && !e.family.name.to_lowercase().contains(needle) {
-            return false;
-        }
+    fn matches(&self, e: &Entry, category: usize, language: usize) -> bool {
         let traits = e.traits.as_ref();
         let by_category = match category {
             1 => e.user || e.preview,
@@ -661,19 +666,21 @@ impl Fonts {
     }
 
     fn fill_table(&mut self, ui: &mut Ui) {
-        let needle = ui
+        let query = ui
             .get(self.search)
-            .map(|s| s.value().to_lowercase())
+            .map(|s| s.value().to_owned())
             .unwrap_or_default();
         let category = ui.get(self.category).and_then(ComboBox::value).unwrap_or(0);
         let language = ui.get(self.language).and_then(ComboBox::value).unwrap_or(0);
         let rows: Vec<Row> = self
-            .entries
-            .iter()
-            .enumerate()
-            .filter(|(_, e)| self.matches(e, &needle, category, language))
-            .map(|(i, e)| Row {
+            .finder
+            .run(&query)
+            .into_iter()
+            .filter_map(|f| Some((f.item, self.entries.get(f.item)?, f.marks)))
+            .filter(|(_, e, _)| self.matches(e, category, language))
+            .map(|(i, e, marks)| Row {
                 key: i as u64,
+                marks,
                 cells: vec![
                     e.family.name.clone(),
                     e.family.faces.len().to_string(),
@@ -834,6 +841,7 @@ impl Fonts {
                     .enumerate()
                     .map(|(n, f)| Row {
                         key: n as u64,
+                        marks: Vec::new(),
                         cells: vec![
                             tag_text(f.tag),
                             f.name.clone(),
@@ -1371,16 +1379,12 @@ impl Fonts {
     fn command(&mut self, ui: &mut Ui, c: &str) {
         match c {
             "quit" | "close" => ui.quit(),
-            "help" => {
-                ui.open_dialog(help_dialog("Fonts", crate::USAGE));
-            }
-            "about" => {
-                ui.open_dialog(about_dialog(
-                    "Rot Fonts",
-                    env!("CARGO_PKG_VERSION"),
-                    "A font manager with previews, character map, comparison and installation.",
-                ));
-            }
+            c if self.component.handle_help(
+                ui,
+                self.menu,
+                &rot_ui::about!("Fonts", "preferences-desktop-font"),
+                c,
+            ) => {}
             "preferences" => self.open_preferences(ui, None),
             "refresh" => self.refresh_families(ui),
             "install" => self.install_command(ui),

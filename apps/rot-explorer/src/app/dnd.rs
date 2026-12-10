@@ -172,8 +172,8 @@ impl Explorer {
             DragAction::Ask => {
                 self.drop_ask = Some((srcs, dir));
                 let menu = Menu::new(vec![
-                    MenuItem::new("Copy Here", "drop.copy"),
-                    MenuItem::new("Move Here", "drop.move"),
+                    MenuItem::new("Copy here", "drop.copy"),
+                    MenuItem::new("Move here", "drop.move"),
                 ]);
                 ui.open_menu_at(info.at, menu, false);
             }

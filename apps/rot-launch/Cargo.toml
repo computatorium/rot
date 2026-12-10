@@ -5,6 +5,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+authors.workspace = true
 repository.workspace = true
 publish.workspace = true
 
@@ -25,6 +26,7 @@ rot-desktop = { path = "../../crates/rot-desktop" }
 rot-sys.workspace = true
 rot-ui = { path = "../../crates/rot-ui", default-features = false }
 serde.workspace = true
+rot-search.workspace = true
 serde_json.workspace = true
 
 [lints]

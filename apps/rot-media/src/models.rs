@@ -74,6 +74,7 @@ impl TableModel for QueueModel {
 #[derive(Default)]
 pub struct SongsModel {
     pub songs: Vec<Song>,
+    pub marks: std::collections::HashMap<String, Vec<std::ops::Range<usize>>>,
 }
 
 impl SongsModel {
@@ -108,7 +109,8 @@ impl TableModel for SongsModel {
             return Cell::text("");
         };
         match column {
-            0 => Cell::text(s.title.as_str()),
+            0 => Cell::text(s.title.as_str())
+                .marks(self.marks.get(&s.path).cloned().unwrap_or_default()),
             1 => Cell::text(s.artist.as_str()).muted(),
             2 => Cell::text(s.album.as_str()).muted(),
             3 => Cell::text(s.genre.as_str()).muted(),

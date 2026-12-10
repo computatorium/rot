@@ -93,7 +93,7 @@ pub fn parse_gpl(text: &str) -> Result<Palette, String> {
         let mut words = line.split_whitespace();
         let mut channel = || words.next().and_then(|w| w.parse::<u8>().ok());
         let (Some(r), Some(g), Some(b)) = (channel(), channel(), channel()) else {
-            return Err(format!("line {}: expected three colour values", i + 1));
+            return Err(format!("line {}: expected three color values", i + 1));
         };
         let name = words.collect::<Vec<_>>().join(" ");
         p.swatches.push(Swatch {
@@ -139,7 +139,7 @@ pub fn parse_list(name: &str, text: &str) -> Result<Palette, String> {
         }
         match Rgba::parse_css(line) {
             Ok(color) => p.swatches.push(Swatch::new(color)),
-            Err(_) => return Err(format!("line {}: {line:?} is not a colour", i + 1)),
+            Err(_) => return Err(format!("line {}: {line:?} is not a color", i + 1)),
         }
     }
     Ok(p)

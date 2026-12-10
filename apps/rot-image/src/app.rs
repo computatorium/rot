@@ -31,13 +31,13 @@ use crate::folder::{Entry, Folder, Sort, Source, scan};
 use crate::load::{self, Loaded};
 use crate::strip::Strip;
 use rot_core::config::{LayerTexts, Loaded as ConfigLoaded};
+use rot_core::recent::Recent;
 use rot_core::schema::Ty;
 use rot_ui::standard::{Component, problem_line};
 
 const MAX_INFLIGHT: usize = 3;
 const CANCEL: u32 = 0;
 const OK: u32 = 1;
-const DISCARD: u32 = 2;
 const NAME: &str = "name";
 const WIDTH: &str = "width";
 const HEIGHT: &str = "height";
@@ -190,6 +190,7 @@ struct Env {
 pub struct Viewer {
     cfg: Config,
     component: Component,
+    recent: Recent,
     env: Env,
     db: Arc<MimeDb>,
     waker: Option<Waker>,
@@ -330,10 +331,11 @@ impl Viewer {
             let f = thumbs::fetch(p, Size::Normal)?;
             Image::from_rgba(f.w, f.h, f.rgba).ok()
         }));
+        let recent = Recent::load("image");
         let info_rows = Rc::new(RefCell::new(Vec::new()));
         let root = ui.root();
         ui.set_layout(root, Layout::column().align(Align::Stretch));
-        let menu = ui.add(root, menu_bar(&cfg), Layout::default());
+        let menu = ui.add(root, menu_bar(&cfg, &recent), Layout::default());
         let bar = ui.add(
             root,
             Container::new(),
@@ -469,6 +471,7 @@ impl Viewer {
             ctx_apps: Vec::new(),
             cfg,
             component,
+            recent,
         };
         v.apply_view_config(ui);
         v.bind_keys(ui);
@@ -989,11 +992,7 @@ impl Viewer {
             .as_ref()
             .map(Session::summary)
             .unwrap_or_default();
-        let body = format!("{name} has unsaved changes ({edits}).");
-        let spec = DialogSpec::new("Unsaved changes", DialogBody::Text(body))
-            .button(DialogButton::new(CANCEL, "Cancel", ButtonRole::Cancel))
-            .button(DialogButton::new(DISCARD, "Discard", ButtonRole::Secondary).destructive())
-            .button(DialogButton::new(OK, "Save", ButtonRole::Primary));
+        let spec = rot_ui::confirm_discard(&[format!("{name} ({edits})")]);
         ui.open_dialog_tagged(spec, Tag::Unsaved(then));
         false
     }
@@ -1698,6 +1697,7 @@ impl Viewer {
         match kind {
             FileKind::Open | FileKind::Folder => {
                 if !paths.is_empty() && self.guard(ui, Then::Open(paths.clone())) {
+                    self.remember(ui, &paths);
                     self.open_paths(ui, paths);
                 }
             }
@@ -1720,6 +1720,38 @@ impl Viewer {
         }
     }
 
+    fn remember(&mut self, ui: &mut Ui, paths: &[PathBuf]) {
+        for p in paths {
+            self.recent.push(p.to_string_lossy().into_owned());
+        }
+        self.recent.save("image");
+        let recent = &self.recent;
+        ui.update(self.menu, |m| rot_ui::set_recent(m, recent.iter()));
+    }
+
+    fn recent_choice(&mut self, ui: &mut Ui, choice: rot_ui::RecentChoice) {
+        match choice {
+            rot_ui::RecentChoice::Open(i) => {
+                if let Some(p) = self.recent.get(i).map(PathBuf::from) {
+                    if p.exists() {
+                        if self.guard(ui, Then::Open(vec![p.clone()])) {
+                            self.remember(ui, std::slice::from_ref(&p));
+                            self.open_paths(ui, vec![p]);
+                        }
+                    } else {
+                        self.recent.remove(&p.to_string_lossy());
+                        self.remember(ui, &[]);
+                        self.say(ui, "That picture is no longer there.");
+                    }
+                }
+            }
+            rot_ui::RecentChoice::Clear => {
+                self.recent.clear();
+                self.remember(ui, &[]);
+            }
+        }
+    }
+
     fn session_from_view(&mut self, ui: &mut Ui) {
         let (Some(s), Some(img)) = (
             &self.shown,
@@ -1738,7 +1770,11 @@ impl Viewer {
             return;
         };
         let data = ClipData::new().with("image/png", move || {
-            edit::png_bytes(&img.to_straight_rgba(), img.width(), img.height())
+            rot_ui::Zeroizing::new(edit::png_bytes(
+                &img.to_straight_rgba(),
+                img.width(),
+                img.height(),
+            ))
         });
         ui.set_clipboard(data);
         self.say(ui, "Picture copied.");
@@ -1823,26 +1859,28 @@ impl Viewer {
     }
 
     fn context_menu(&self) -> Menu {
-        Menu::new(vec![
-            MenuItem::new("&Next", "next"),
-            MenuItem::new("&Previous", "previous"),
+        let mut menu = Menu::new(vec![
+            MenuItem::new("Next", "next"),
+            MenuItem::new("Previous", "previous"),
             MenuItem::separator(),
-            MenuItem::new("&Fit to window", "zoom_fit"),
-            MenuItem::new("&Actual size", "zoom_actual"),
-            MenuItem::new("F&ull screen", "fullscreen"),
-            MenuItem::new("&Browse thumbnails", "browse"),
+            MenuItem::new("Fit to window", "zoom_fit"),
+            MenuItem::new("Actual size", "zoom_actual"),
+            MenuItem::new("Full screen", "fullscreen"),
+            MenuItem::new("Browse thumbnails", "browse"),
             MenuItem::separator(),
-            MenuItem::new("Rotate &left", "rotate_left"),
-            MenuItem::new("Rotate &right", "rotate_right"),
-            MenuItem::new("Cr&op", "crop"),
+            MenuItem::new("Rotate left", "rotate_left"),
+            MenuItem::new("Rotate right", "rotate_right"),
+            MenuItem::new("Crop", "crop"),
             MenuItem::separator(),
-            MenuItem::new("&Copy picture", "copy"),
-            MenuItem::new("Copy pa&th", "copy_path"),
-            MenuItem::new("Open &with\u{2026}", "open_with"),
-            MenuItem::new("Show in &Explorer", "reveal"),
+            MenuItem::new("Copy picture", "copy"),
+            MenuItem::new("Copy path", "copy_path"),
+            MenuItem::new("Open with\u{2026}", "open_with"),
+            MenuItem::new("Show in Explorer", "reveal"),
             MenuItem::separator(),
-            MenuItem::new("Move to &Trash", "trash"),
-        ])
+            MenuItem::new("Move to trash", "trash"),
+        ]);
+        menu.auto_mnemonics();
+        menu
     }
 
     fn trash_target(&mut self, ui: &mut Ui) {
@@ -2138,16 +2176,13 @@ impl Viewer {
             "trash" => self.trash_target(ui),
             "delete" => self.delete_target(ui),
             "preferences" => self.preferences(ui, None),
-            "help" => {
-                ui.open_dialog(rot_ui::standard::help_dialog("Image", crate::cli::USAGE));
-            }
-            "about" => {
-                ui.open_dialog(rot_ui::standard::about_dialog(
-                    "Rot Image",
-                    env!("CARGO_PKG_VERSION"),
-                    "The picture viewer. It opens every format Rot knows and keeps edits in memory until you save.",
-                ));
-            }
+            c if self.component.handle_help(
+                ui,
+                self.menu,
+                &rot_ui::about!("Image", "image-x-generic"),
+                c,
+            ) => {}
+            c if let Some(choice) = rot_ui::recent_choice(c) => self.recent_choice(ui, choice),
             "sort.name" => self.sort(ui, Some(Sort::Name), None),
             "sort.modified" => self.sort(ui, Some(Sort::Modified), None),
             "sort.size" => self.sort(ui, Some(Sort::Size), None),
@@ -2191,7 +2226,7 @@ impl Viewer {
         };
         match tag {
             Tag::Unsaved(then) => {
-                if result.is(DISCARD) {
+                if result.is(rot_ui::DISCARD_DISCARD) {
                     self.session = None;
                     if let Some(first) = self
                         .shown
@@ -2202,7 +2237,7 @@ impl Viewer {
                     }
                     self.sync_all(ui);
                     self.run_then(ui, then);
-                } else if result.is(OK)
+                } else if result.is(rot_ui::DISCARD_SAVE)
                     && let Some(s) = &self.session
                 {
                     let path = s.path.clone();
@@ -2301,7 +2336,7 @@ impl Viewer {
     }
 }
 
-fn menu_bar(cfg: &Config) -> MenuBar {
+fn menu_bar(cfg: &Config, recent: &Recent) -> MenuBar {
     let ratios: Vec<MenuItem> = RATIOS
         .iter()
         .enumerate()
@@ -2311,82 +2346,83 @@ fn menu_bar(cfg: &Config) -> MenuBar {
         zoom: true,
         fullscreen: true,
         file: vec![
-            MenuItem::new("&Open\u{2026}", "open"),
-            MenuItem::new("Open &Folder\u{2026}", "open_folder"),
+            MenuItem::new("Open\u{2026}", "open"),
+            rot_ui::recent_item(recent.iter()),
+            MenuItem::new("Open folder\u{2026}", "open_folder"),
             MenuItem::separator(),
-            MenuItem::new("&Save", "save"),
-            MenuItem::new("Save &As\u{2026}", "save_as"),
+            MenuItem::new("Save", "save"),
+            MenuItem::new("Save as\u{2026}", "save_as"),
             MenuItem::separator(),
-            MenuItem::new("Open &With\u{2026}", "open_with"),
-            MenuItem::new("Show in &Explorer", "reveal"),
-            MenuItem::new("Show on &Map", "open_map"),
-            MenuItem::new("Copy Pa&th", "copy_path"),
+            MenuItem::new("Open with\u{2026}", "open_with"),
+            MenuItem::new("Show in Explorer", "reveal"),
+            MenuItem::new("Show on map", "open_map"),
+            MenuItem::new("Copy path", "copy_path"),
             MenuItem::separator(),
-            MenuItem::new("&Rename\u{2026}", "rename"),
-            MenuItem::new("Move to &Trash", "trash"),
-            MenuItem::new("&Delete Permanently\u{2026}", "delete"),
+            MenuItem::new("Rename\u{2026}", "rename"),
+            MenuItem::new("Move to trash", "trash"),
+            MenuItem::new("Delete permanently\u{2026}", "delete"),
         ],
         edit: vec![
-            MenuItem::new("&Undo", "undo"),
-            MenuItem::new("&Redo", "redo"),
+            MenuItem::new("Undo", "undo"),
+            MenuItem::new("Redo", "redo"),
             MenuItem::separator(),
-            MenuItem::new("&Copy Picture", "copy"),
+            MenuItem::new("Copy picture", "copy"),
             MenuItem::separator(),
-            MenuItem::new("Rotate &Left", "rotate_left"),
-            MenuItem::new("Rotate &Right", "rotate_right"),
-            MenuItem::new("Rotate 18&0\u{b0}", "rotate_180"),
-            MenuItem::new("Flip &Horizontally", "flip_h"),
-            MenuItem::new("Flip &Vertically", "flip_v"),
+            MenuItem::new("Rotate left", "rotate_left"),
+            MenuItem::new("Rotate right", "rotate_right"),
+            MenuItem::new("Rotate 180\u{b0}", "rotate_180"),
+            MenuItem::new("Flip horizontally", "flip_h"),
+            MenuItem::new("Flip vertically", "flip_v"),
             MenuItem::separator(),
-            MenuItem::new("C&rop", "crop").checkable(false),
-            MenuItem::submenu("Crop Ra&tio", Menu::new(ratios)),
-            MenuItem::new("Res&ize\u{2026}", "resize"),
+            MenuItem::new("Crop", "crop").checkable(false),
+            MenuItem::submenu("Crop ratio", Menu::new(ratios)),
+            MenuItem::new("Resize\u{2026}", "resize"),
         ],
         view: vec![
-            MenuItem::new("Fit to &Window", "zoom_fit").radio(1, cfg.fit() == Fit::Window),
-            MenuItem::new("Fit &Width", "zoom_width").radio(1, cfg.fit() == Fit::Width),
-            MenuItem::new("Fit &Height", "zoom_height").radio(1, cfg.fit() == Fit::Height),
-            MenuItem::new("&Fill Window", "zoom_fill").radio(1, cfg.fit() == Fit::Fill),
-            MenuItem::new("&Actual Size", "zoom_actual").radio(1, cfg.fit() == Fit::Actual),
+            MenuItem::new("Fit to window", "zoom_fit").radio(1, cfg.fit() == Fit::Window),
+            MenuItem::new("Fit width", "zoom_width").radio(1, cfg.fit() == Fit::Width),
+            MenuItem::new("Fit height", "zoom_height").radio(1, cfg.fit() == Fit::Height),
+            MenuItem::new("Fill window", "zoom_fill").radio(1, cfg.fit() == Fit::Fill),
+            MenuItem::new("Actual size", "zoom_actual").radio(1, cfg.fit() == Fit::Actual),
             MenuItem::separator(),
-            MenuItem::new("&Slideshow", "slideshow").checkable(false),
-            MenuItem::new("&Browse Thumbnails", "browse").checkable(false),
-            MenuItem::new("Film&strip", "filmstrip").checkable(cfg.image.filmstrip),
-            MenuItem::new("&Information Panel", "info").checkable(cfg.image.info),
+            MenuItem::new("Slideshow", "slideshow").checkable(false),
+            MenuItem::new("Browse thumbnails", "browse").checkable(false),
+            MenuItem::new("Filmstrip", "filmstrip").checkable(cfg.image.filmstrip),
+            MenuItem::new("Information panel", "info").checkable(cfg.image.info),
             MenuItem::separator(),
-            MenuItem::new("&Play or Pause Animation", "anim_toggle"),
-            MenuItem::new("Step &Animation Frame", "anim_step"),
+            MenuItem::new("Play or pause animation", "anim_toggle"),
+            MenuItem::new("Step animation frame", "anim_step"),
             MenuItem::separator(),
-            MenuItem::new("S&mooth Zoom", "smooth").checkable(cfg.image.smooth_zoom),
+            MenuItem::new("Smooth zoom", "smooth").checkable(cfg.image.smooth_zoom),
             MenuItem::submenu(
-                "&Background",
+                "Background",
                 Menu::new(vec![
-                    MenuItem::new("&Theme", "bg.theme").radio(2, true),
-                    MenuItem::new("&Sunken", "bg.sunken").radio(2, false),
-                    MenuItem::new("&Checkerboard", "bg.checker").radio(2, false),
+                    MenuItem::new("Theme", "bg.theme").radio(2, true),
+                    MenuItem::new("Sunken", "bg.sunken").radio(2, false),
+                    MenuItem::new("Checkerboard", "bg.checker").radio(2, false),
                 ]),
             ),
             MenuItem::submenu(
-                "S&ort By",
+                "Sort by",
                 Menu::new(vec![
-                    MenuItem::new("&Name", "sort.name").radio(3, true),
-                    MenuItem::new("&Modified", "sort.modified").radio(3, false),
-                    MenuItem::new("&Size", "sort.size").radio(3, false),
+                    MenuItem::new("Name", "sort.name").radio(3, true),
+                    MenuItem::new("Modified", "sort.modified").radio(3, false),
+                    MenuItem::new("Size", "sort.size").radio(3, false),
                     MenuItem::separator(),
-                    MenuItem::new("&Descending", "sort.desc").checkable(false),
+                    MenuItem::new("Descending", "sort.desc").checkable(false),
                 ]),
             ),
             MenuItem::separator(),
-            MenuItem::new("&Refresh", "refresh"),
+            MenuItem::new("Refresh", "refresh"),
         ],
         menus: vec![(
-            "&Go".into(),
+            "Go".into(),
             vec![
-                MenuItem::new("&Next", "next"),
-                MenuItem::new("&Previous", "previous"),
-                MenuItem::new("&First", "first"),
-                MenuItem::new("&Last", "last"),
-                MenuItem::new("&Random", "random"),
+                MenuItem::new("Next", "next"),
+                MenuItem::new("Previous", "previous"),
+                MenuItem::new("First", "first"),
+                MenuItem::new("Last", "last"),
+                MenuItem::new("Random", "random"),
             ],
         )],
         ..MenuSpec::default()

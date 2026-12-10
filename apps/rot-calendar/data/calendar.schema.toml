@@ -259,7 +259,7 @@ menu = "View"
 
 [[command]]
 name = "sync"
-chord = "Ctrl+Shift+S"
+chord = "F9"
 scope = "global"
 label = "Sync CalDAV accounts"
 menu = "Sync"

@@ -35,14 +35,7 @@ password is kept in the Secret Service.
                   rot-calendar-reminders.service runs).
   --preferences [KEY]  Open the preferences.
   --version       Show the version.
-  -h, --help      Show this help.
-
-Keys: Ctrl+N new event, Ctrl+T today, Ctrl+G go to date, PageUp and
-PageDown or Alt+Left and Alt+Right previous and next period, arrows move
-the day, Ctrl+1..6 day, week, month, year, agenda and tasks, Return edit,
-Delete remove, Ctrl+I import, Ctrl+E export, Ctrl+F find, F5 refresh, Ctrl+Shift+T
-new task, Ctrl+D complete a task, Ctrl+Shift+S sync.
-Every key is rebindable in calendar.toml [keys].";
+  -h, --help      Show this help.";
 
 pub struct Start {
     pub files: Vec<PathBuf>,

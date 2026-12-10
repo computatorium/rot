@@ -68,7 +68,8 @@ impl Media {
             Ok(())
         });
         if replace && let Some(t) = first {
-            open::remember(&mut self.recent, &t);
+            self.recent.push(t);
+            self.recent.save("media");
             self.refresh_recent(ui);
         }
     }
@@ -461,18 +462,18 @@ impl Media {
             }
             return;
         }
-        if let Some(n) = c.strip_prefix("recent.") {
-            if n == "clear" {
-                self.recent.clear();
-                open::save_recent(&self.recent);
-                self.refresh_recent(ui);
-            } else if let Some(t) = n
-                .parse::<usize>()
-                .ok()
-                .and_then(|i| self.recent.get(i))
-                .cloned()
-            {
-                self.open_paths(ui, &[t], true);
+        if let Some(choice) = rot_ui::recent_choice(c) {
+            match choice {
+                rot_ui::RecentChoice::Clear => {
+                    self.recent.clear();
+                    self.recent.save("media");
+                    self.refresh_recent(ui);
+                }
+                rot_ui::RecentChoice::Open(i) => {
+                    if let Some(t) = self.recent.get(i).map(str::to_owned) {
+                        self.open_paths(ui, &[t], true);
+                    }
+                }
             }
             return;
         }
@@ -511,16 +512,13 @@ impl Media {
         match c {
             "quit" | "close" => self.shutdown(ui),
             "preferences" => self.preferences(ui, None),
-            "help" => {
-                ui.open_dialog(rot_ui::standard::help_dialog("Media", crate::USAGE));
-            }
-            "about" => {
-                ui.open_dialog(rot_ui::standard::about_dialog(
-                    "Rot Media",
-                    env!("CARGO_PKG_VERSION"),
-                    "A video and music player on libmpv.",
-                ));
-            }
+            c if self.component.handle_help(
+                ui,
+                self.ids.bar,
+                &rot_ui::about!("Media", "multimedia-player"),
+                c,
+            ) => {}
+            "find" => ui.set_focus(Some(self.ids.search.id())),
             "play_pause" => {
                 if props.idle && !self.lists.playlist.is_empty() {
                     self.act(ui, |p| p.play_index(0));

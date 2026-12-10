@@ -23,11 +23,7 @@ and remove fonts for your user, and choose the interface, document and
 monospace fonts.
 
 A FONT_FILE (.ttf, .otf, .ttc or .otc) is shown as a preview without being
-installed; choose File > Install Fonts to add it to ~/.local/share/fonts.
-
-Keys: Ctrl+F search, Ctrl+O install, Delete remove, F8 add to the comparison,
-Ctrl+1 to Ctrl+4 switch tabs, Ctrl+Shift+C copy the selected character (all
-rebindable in Preferences).";
+installed; choose File > Install fonts to add it to ~/.local/share/fonts.";
 
 fn main() -> ExitCode {
     let argv = standard::argv(std::env::args_os().skip(1));

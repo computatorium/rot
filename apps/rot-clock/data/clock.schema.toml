@@ -124,7 +124,7 @@ label = "Turn on or off"
 
 [[command]]
 name = "reset"
-chord = "Ctrl+R"
+chord = "Ctrl+Shift+R"
 scope = "global"
 label = "Reset"
 

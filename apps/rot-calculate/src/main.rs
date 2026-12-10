@@ -36,12 +36,8 @@ gcd lcm ncr npr hypot mod rol ror popcount. Financial: pmt pv fv nper rate
 npv irr sln syd ddb effect nominal.
 
 Exchange rates come from the European Central Bank and are only downloaded
-when you choose Tools > Update Exchange Rates. They are cached and the date
-of the rates is shown in the status bar.
-
-Keys: Ctrl+K keypad, Ctrl+H history, Ctrl+1 to Ctrl+4 modes, Ctrl+Space
-complete a name, Ctrl+Shift+C copy the result, Ctrl+D duplicate a line,
-Ctrl+Shift+R update the exchange rates (all rebindable in Preferences).";
+when you choose Tools > Update exchange rates. They are cached and the date
+of the rates is shown in the status bar.";
 
 fn cli(expr: &str) -> Result<String> {
     let calc = config::Calc::default();

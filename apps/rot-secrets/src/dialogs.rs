@@ -1,7 +1,9 @@
 use rot_ui::{
-    Align, ButtonRole, Checkbox, ComboBox, Container, DialogBody, DialogButton, DialogSpec,
-    DialogWidth, Id, Layout, Space, SpinBox, TextInput, Ui, WidgetId, form_field,
+    Align, ButtonRole, Checkbox, ComboBox, Container, DateEdit, DialogBody, DialogButton,
+    DialogSpec, DialogWidth, Id, Layout, Space, SpinBox, TextInput, Ui, WidgetId, form_field,
 };
+
+use rot_core::locale::CivilDate;
 
 use crate::config::Config;
 
@@ -23,6 +25,7 @@ pub const BITS: &str = "bits";
 pub const AGENT: &str = "agent";
 pub const EMAIL: &str = "email";
 pub const EXPIRES: &str = "expires";
+pub const NEVER: &str = "never";
 
 pub const SSH_KINDS: [&str; 3] = ["ed25519", "rsa", "ecdsa"];
 pub const GPG_ALGORITHMS: [(&str, &str); 4] = [
@@ -179,7 +182,7 @@ pub fn gpg_generate(cfg: &Config) -> DialogSpec {
         .iter()
         .position(|(id, _)| *id == cfg.gpg.algorithm)
         .unwrap_or(0);
-    let expires = cfg.gpg.expires.clone();
+    let years = i64::from(cfg.gpg.expires_years);
     let spec = DialogSpec::new(
         "Generate an OpenPGP key",
         DialogBody::Custom(Box::new(move |ui, body| {
@@ -194,13 +197,20 @@ pub fn gpg_generate(cfg: &Config) -> DialogSpec {
                 Layout::default().align_self(Align::Start),
             );
             ui.set_name(k, KIND);
-            text_row(
-                ui,
-                g,
-                EXPIRES,
-                "Expires",
-                TextInput::new().with_value(expires),
+            let control = form_field(ui, g, "Expires");
+            let line = ui.add(control, Container::new(), Layout::row().gap(Space::Sm));
+            let date = ui.add(
+                line,
+                DateEdit::new(CivilDate::today().add_days(365 * years.max(1))),
+                Layout::default(),
             );
+            ui.set_name(date, EXPIRES);
+            let never = ui.add(
+                line,
+                Checkbox::new("Never expires", years == 0),
+                Layout::default(),
+            );
+            ui.set_name(never, NEVER);
             text_row(ui, g, SECRET, "Passphrase", TextInput::password());
             text_row(
                 ui,

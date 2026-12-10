@@ -61,3 +61,31 @@ chord = "Ctrl+4"
 scope = "global"
 label = "Updates"
 menu = "View"
+
+[[command]]
+name = "install"
+chord = ""
+scope = "global"
+label = "Install"
+menu = "Package"
+
+[[command]]
+name = "remove"
+chord = ""
+scope = "global"
+label = "Remove"
+menu = "Package"
+
+[[command]]
+name = "update_system"
+chord = ""
+scope = "global"
+label = "Update system"
+menu = "Package"
+
+[[command]]
+name = "check_updates"
+chord = ""
+scope = "global"
+label = "Check now"
+menu = "Package"

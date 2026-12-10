@@ -4,7 +4,6 @@ use rot_ui::{FileDialog, ListRow, MessageDialog, TextAreaOptions, Ui};
 
 use crate::app::{After, Chain, Editor, OpenReq, Pending, Target};
 use crate::chrome;
-use crate::dialogs;
 use crate::editorconfig::{self, Rules};
 use crate::encoding::{self, Charset};
 use crate::file::{self, Eol};
@@ -252,7 +251,7 @@ impl Editor {
         let loaded = match file::read(&path, req.forced, max) {
             Ok(l) => l,
             Err(e) => {
-                self.state.forget(&path);
+                self.state.recent.remove(&path.to_string_lossy());
                 self.problem(ui, format!("{e:#}"));
                 return false;
             }
@@ -299,7 +298,7 @@ impl Editor {
                 .is_some_and(|p| p.path.is_none() && !p.modified && self.page_empty(ui, 0));
         let idx = self.add_page(ui, init);
         if let Some(p) = path {
-            self.state.remember(&p);
+            self.state.recent.push(p.to_string_lossy().into_owned());
             self.refresh_recent(ui);
         }
         self.activate_tab(ui, idx);
@@ -477,11 +476,8 @@ impl Editor {
     }
 
     pub fn refresh_recent(&mut self, ui: &mut Ui) {
-        let recent = self.state.recent.clone();
-        ui.update(self.menu, |m| {
-            chrome::set_recent(m, &recent);
-            true
-        });
+        let recent = &self.state.recent;
+        ui.update(self.menu, |m| rot_ui::set_recent(m, recent.iter()));
     }
 
     pub fn set_banner(&mut self, ui: &mut Ui, idx: usize, text: Option<String>) {
@@ -687,7 +683,7 @@ impl Editor {
                     true
                 });
                 self.set_banner(ui, idx, None);
-                self.state.remember(&path);
+                self.state.recent.push(path.to_string_lossy().into_owned());
                 self.refresh_recent(ui);
                 self.modified_changed(ui, idx);
                 self.refresh_tab(ui, idx);
@@ -765,7 +761,7 @@ impl Editor {
             .collect();
         self.dialog(
             ui,
-            dialogs::unsaved(names),
+            rot_ui::confirm_discard(&names),
             Pending::Unsaved { dirty, then },
         );
     }
@@ -857,7 +853,7 @@ impl Editor {
         if let Some(path) = &p.path {
             self.state.closed.retain(|c| Path::new(c) != path);
             self.state.closed.push(path.to_string_lossy().into_owned());
-            self.state.closed.truncate(session::RECENT_MAX);
+            self.state.closed.truncate(session::CLOSED_MAX);
         }
         ui.remove(p.root);
         ui.update(self.tabs, |t| t.remove(idx));

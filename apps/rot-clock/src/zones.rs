@@ -24,29 +24,18 @@ pub struct Zone {
     pub area: String,
 
     pub note: String,
-
-    haystack: String,
 }
 
 impl Zone {
     fn new(name: &str, note: &str) -> Zone {
         let (area, last) = name.rsplit_once('/').unwrap_or(("", name));
         let city = last.replace('_', " ");
-        let haystack = format!("{} {city} {note}", name.replace('_', " ")).to_lowercase();
         Zone {
             name: name.to_owned(),
             city,
             area: area.replace('_', " "),
             note: note.to_owned(),
-            haystack,
         }
-    }
-
-    pub fn matches(&self, needle: &str) -> bool {
-        needle
-            .to_lowercase()
-            .split_whitespace()
-            .all(|w| self.haystack.contains(w))
     }
 }
 
@@ -95,15 +84,6 @@ pub fn load() -> Vec<Zone> {
             .unwrap_or_default()
     };
     parse(&read("tzdata.zi"), &read("zone1970.tab"))
-}
-
-pub fn filter(zones: &[Zone], needle: &str) -> Vec<usize> {
-    zones
-        .iter()
-        .enumerate()
-        .filter(|(_, z)| z.matches(needle))
-        .map(|(i, _)| i)
-        .collect()
 }
 
 pub fn city_of(name: &str) -> String {

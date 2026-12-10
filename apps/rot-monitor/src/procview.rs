@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
-use crate::proc::{self, Forest, Proc, build_forest, matches_filter};
+use crate::proc::{self, Forest, Proc, build_forest};
 use rot_core::fmt::kib;
-use rot_ui::{Cell, SortDir, TableModel, Tone, TreeCells, TreeData, TreeNode};
+use rot_ui::{Cell, Field, Finder, SortDir, TableModel, Tone, TreeCells, TreeData, TreeNode};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Order {
@@ -11,7 +11,9 @@ pub enum Order {
     Tree(Forest),
 }
 
-pub fn order(procs: &[Proc], needle_lower: &str, sort: (usize, SortDir), tree: bool) -> Order {
+pub type Marks = HashMap<u64, Vec<Range<usize>>>;
+
+pub fn order(procs: &[Proc], query: &str, sort: (usize, SortDir), tree: bool) -> (Order, Marks) {
     let cmp = |a: &Proc, b: &Proc| {
         let o = proc::compare(sort.0, a, b);
         if sort.1 == SortDir::Desc {
@@ -20,15 +22,31 @@ pub fn order(procs: &[Proc], needle_lower: &str, sort: (usize, SortDir), tree: b
             o
         }
     };
-    if tree && needle_lower.is_empty() {
-        return Order::Tree(build_forest(procs, &cmp));
+    if tree && !Finder::is_query(query) {
+        return (Order::Tree(build_forest(procs, &cmp)), Marks::new());
     }
-    let mut v: Vec<&Proc> = procs
-        .iter()
-        .filter(|p| matches_filter(p, needle_lower))
-        .collect();
+    let mut finder = Finder::new();
+    for p in procs {
+        let pid = p.pid.to_string();
+        finder.add([
+            (Field::Title, &*p.name),
+            (Field::Keywords, &*p.user),
+            (Field::Keywords, pid.as_str()),
+            (Field::Description, &*p.cmdline),
+        ]);
+    }
+    let mut marks = Marks::new();
+    let mut v: Vec<&Proc> = Vec::new();
+    for f in finder.run(query) {
+        if let Some(p) = procs.get(f.item) {
+            if !f.marks.is_empty() {
+                marks.insert(p.pid as u64, f.marks);
+            }
+            v.push(p);
+        }
+    }
     v.sort_by(|a, b| cmp(a, b));
-    Order::Flat(v.into_iter().map(|p| p.pid).collect())
+    (Order::Flat(v.into_iter().map(|p| p.pid).collect()), marks)
 }
 
 pub fn shape(o: &Order) -> Vec<(u32, u32)> {
@@ -51,6 +69,7 @@ pub fn shape(o: &Order) -> Vec<(u32, u32)> {
 #[derive(Default)]
 pub struct ProcCells {
     pub map: HashMap<u64, Proc>,
+    pub marks: Marks,
 }
 
 impl TreeCells for ProcCells {
@@ -59,7 +78,7 @@ impl TreeCells for ProcCells {
             return Cell::text("");
         };
         let c = match column {
-            0 => Cell::text(&*p.name),
+            0 => Cell::text(&*p.name).marks(self.marks.get(&key).cloned().unwrap_or_default()),
             1 => Cell::number(p.pid),
             2 => Cell::text(&*p.user),
             3 => Cell::text(p.state.to_string()),
@@ -78,8 +97,9 @@ impl TreeCells for ProcCells {
 
 pub type Data = TreeData<ProcCells>;
 
-pub fn fill(td: &mut Data, o: &Order, map: HashMap<u64, Proc>) {
+pub fn fill(td: &mut Data, o: &Order, map: HashMap<u64, Proc>, marks: Marks) {
     td.cells_mut().map = map;
+    td.cells_mut().marks = marks;
     match o {
         Order::Flat(v) => {
             let nodes: Vec<TreeNode> = v.iter().map(|p| TreeNode::leaf(*p as u64)).collect();

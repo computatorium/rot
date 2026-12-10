@@ -10,7 +10,7 @@ pub fn secret(text: &str) -> ClipData {
     let mut data = ClipData::new();
     for mime in TEXT_MIMES {
         let held = held.clone();
-        data = data.with(mime, move || held.as_bytes().to_vec());
+        data = data.with(mime, move || Zeroizing::new(held.as_bytes().to_vec()));
     }
     data.with_bytes(MANAGER_HINT_MIME, b"secret".to_vec())
 }

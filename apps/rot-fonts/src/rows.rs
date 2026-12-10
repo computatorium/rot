@@ -4,6 +4,7 @@ use rot_ui::{Cell, TableModel};
 pub struct Row {
     pub key: u64,
     pub cells: Vec<String>,
+    pub marks: Vec<std::ops::Range<usize>>,
 }
 
 #[derive(Default)]
@@ -27,11 +28,14 @@ impl TableModel for Rows {
     }
 
     fn cell(&self, row: usize, column: usize) -> Cell<'_> {
-        Cell::text(
-            self.rows
-                .get(row)
-                .and_then(|r| r.cells.get(column))
-                .map_or("", String::as_str),
-        )
+        let Some(r) = self.rows.get(row) else {
+            return Cell::text("");
+        };
+        let cell = Cell::text(r.cells.get(column).map_or("", String::as_str));
+        if column == 0 {
+            cell.marks(r.marks.clone())
+        } else {
+            cell
+        }
     }
 }

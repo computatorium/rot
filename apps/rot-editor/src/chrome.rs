@@ -1,10 +1,7 @@
-use std::path::Path;
-
-use rot_ui::{ItemKind, Menu, MenuBar, MenuItem, MenuSpec, ToolItem};
+use rot_ui::{MenuBar, MenuItem, MenuSpec, ToolItem, recent_item};
 
 use crate::file::Eol;
 
-pub const RECENT_PREFIX: &str = "recent:";
 pub const EOL_PREFIX: &str = "eol.";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -18,136 +15,105 @@ pub struct Toggles {
     pub eol: Eol,
 }
 
-pub fn recent_menu(recent: &[String]) -> Menu {
-    let mut items: Vec<MenuItem> = recent
-        .iter()
-        .enumerate()
-        .map(|(i, p)| {
-            let name = Path::new(p)
-                .file_name()
-                .map_or_else(|| p.clone(), |n| n.to_string_lossy().into_owned());
-            MenuItem::new(name.replace('&', "&&"), format!("{RECENT_PREFIX}{i}"))
-        })
-        .collect();
-    if items.is_empty() {
-        items.push(MenuItem::new("(none)", "").disabled());
-    } else {
-        items.push(MenuItem::separator());
-        items.push(MenuItem::new("&Clear list", "clear_recent"));
-    }
-    Menu::new(items)
-}
-
-pub fn set_recent(bar: &mut MenuBar, recent: &[String]) {
-    let Some(file) = bar.menu_mut(0) else { return };
-    for it in &mut file.items {
-        if it.command.is_empty()
-            && matches!(it.kind, ItemKind::Submenu(_))
-            && it.label.contains("Recent")
-        {
-            it.kind = ItemKind::Submenu(recent_menu(recent));
-        }
-    }
-}
-
-pub fn menu_bar(recent: &[String], t: Toggles) -> MenuBar {
+pub fn menu_bar<'a>(recent: impl IntoIterator<Item = &'a str>, t: Toggles) -> MenuBar {
     let item = |label: &str, cmd: &str| MenuItem::new(label, cmd);
     let sep = MenuItem::separator;
     let file = vec![
-        item("&New", "new"),
-        item("&Open\u{2026}", "open"),
-        MenuItem::submenu("Open &Recent", recent_menu(recent)),
-        item("Open &Folder\u{2026}", "open_folder"),
-        item("Reopen Closed &Tab", "reopen_closed"),
+        item("New", "new"),
+        item("Open\u{2026}", "open"),
+        recent_item(recent),
+        item("Open folder\u{2026}", "open_folder"),
+        item("Reopen closed tab", "reopen_closed"),
         sep(),
-        item("&Save", "save"),
-        item("Save &As\u{2026}", "save_as"),
-        item("Save A&ll", "save_all"),
-        item("&Reload", "reload"),
+        item("Save", "save"),
+        item("Save as\u{2026}", "save_as"),
+        item("Save all", "save_all"),
+        item("Reload", "reload"),
         sep(),
-        item("Close &Others", "close_others"),
-        item("Close A&ll", "close_all"),
+        item("Close other tabs", "close_others"),
+        item("Close all tabs", "close_all"),
     ];
     let edit = vec![
-        item("&Undo", "undo"),
-        item("&Redo", "redo"),
+        item("Undo", "undo"),
+        item("Redo", "redo"),
         sep(),
-        item("Cu&t", "cut"),
-        item("&Copy", "copy"),
-        item("&Paste", "paste"),
-        item("Select &All", "select_all"),
+        item("Cut", "cut"),
+        item("Copy", "copy"),
+        item("Paste", "paste"),
+        item("Select all", "select_all"),
         sep(),
-        item("&Duplicate Line", "duplicate_line"),
-        item("Dele&te Line", "delete_line"),
-        item("Move Line &Up", "move_line_up"),
-        item("Move Line Do&wn", "move_line_down"),
-        item("&Join Lines", "join_lines"),
-        item("Select &Line", "select_line"),
-        item("Insert Line &Below", "insert_line_below"),
-        item("Insert Line A&bove", "insert_line_above"),
+        item("Duplicate line", "duplicate_line"),
+        item("Delete line", "delete_line"),
+        item("Move line up", "move_line_up"),
+        item("Move line down", "move_line_down"),
+        item("Join lines", "join_lines"),
+        item("Select line", "select_line"),
+        item("Insert line below", "insert_line_below"),
+        item("Insert line above", "insert_line_above"),
         sep(),
-        item("&Indent", "indent"),
-        item("&Unindent", "outdent"),
-        item("Toggle &Comment", "toggle_comment"),
-        item("Toggle &Block Comment", "toggle_block_comment"),
+        item("Indent", "indent"),
+        item("Unindent", "outdent"),
+        item("Toggle comment", "toggle_comment"),
+        item("Toggle block comment", "toggle_block_comment"),
         sep(),
-        item("U&ppercase", "uppercase"),
-        item("L&owercase", "lowercase"),
-        item("Capitali&ze", "capitalize"),
+        item("Uppercase", "uppercase"),
+        item("Lowercase", "lowercase"),
+        item("Capitalize", "capitalize"),
         sep(),
-        item("&Sort Lines", "sort_lines"),
-        item("Sort Lines Descending", "sort_lines_desc"),
-        item("Sort and Remove Duplicates", "sort_lines_unique"),
-        item("Trim Trailing &Whitespace", "trim_whitespace"),
-        item("Convert Indentation to Spaces", "indent_to_spaces"),
-        item("Convert Indentation to Tabs", "indent_to_tabs"),
+        item("Sort lines", "sort_lines"),
+        item("Sort lines descending", "sort_lines_desc"),
+        item("Sort and remove duplicates", "sort_lines_unique"),
+        item("Trim trailing whitespace", "trim_whitespace"),
+        item("Convert indentation to spaces", "indent_to_spaces"),
+        item("Convert indentation to tabs", "indent_to_tabs"),
         sep(),
-        item("Complete &Word", "complete"),
+        item("Complete word", "complete"),
     ];
     let view = vec![
-        MenuItem::new("&Side Panel", "side_panel").checkable(t.side_panel),
-        MenuItem::new("&Toolbar", "toolbar").checkable(t.toolbar),
+        MenuItem::new("Side panel", "side_panel").checkable(t.side_panel),
+        MenuItem::new("Toolbar", "toolbar").checkable(t.toolbar),
         sep(),
-        MenuItem::new("&Wrap Lines", "wrap").checkable(t.wrap),
-        MenuItem::new("&Line Numbers", "line_numbers").checkable(t.line_numbers),
-        MenuItem::new("Show &Whitespace", "whitespace").checkable(t.whitespace),
+        MenuItem::new("Wrap lines", "wrap").checkable(t.wrap),
+        MenuItem::new("Line numbers", "line_numbers").checkable(t.line_numbers),
+        MenuItem::new("Show whitespace", "whitespace").checkable(t.whitespace),
         sep(),
-        item("Split &Right", "split_right"),
-        item("Split &Down", "split_down"),
-        item("&Unsplit", "unsplit"),
-        item("Next Tab", "next_tab"),
-        item("Previous Tab", "previous_tab"),
+        item("Split right", "split_right"),
+        item("Split down", "split_down"),
+        item("Unsplit", "unsplit"),
+        item("Next tab", "next_tab"),
+        item("Previous tab", "previous_tab"),
     ];
     let search = vec![
-        item("&Find\u{2026}", "find"),
-        item("Find and &Replace\u{2026}", "find_replace"),
-        item("Find &Next", "find_next"),
-        item("Find &Previous", "find_previous"),
-        item("Find in &Files\u{2026}", "find_in_files"),
+        item("Find\u{2026}", "find"),
+        item("Replace\u{2026}", "replace"),
+        item("Find next", "find_next"),
+        item("Find previous", "find_previous"),
+        item("Find in files\u{2026}", "find_in_files"),
         sep(),
-        item("&Go to Line\u{2026}", "goto_line"),
+        item("Go to line\u{2026}", "goto_line"),
     ];
     let document = vec![
-        item("&Language\u{2026}", "language"),
-        item("Reopen with &Encoding\u{2026}", "reopen_encoding"),
-        item("Save with E&ncoding\u{2026}", "save_encoding"),
-        item("&Indentation\u{2026}", "indentation"),
+        item("Language\u{2026}", "language"),
+        item("Reopen with encoding\u{2026}", "reopen_encoding"),
+        item("Save with encoding\u{2026}", "save_encoding"),
+        item("Indentation\u{2026}", "indentation"),
         sep(),
         MenuItem::new("LF (Unix)", format!("{EOL_PREFIX}lf")).radio(1, t.eol == Eol::Lf),
         MenuItem::new("CRLF (Windows)", format!("{EOL_PREFIX}crlf")).radio(1, t.eol == Eol::CrLf),
         MenuItem::new("CR (Classic Mac)", format!("{EOL_PREFIX}cr")).radio(1, t.eol == Eol::Cr),
         sep(),
-        MenuItem::new("&Read Only", "read_only").checkable(t.read_only),
+        MenuItem::new("Read only", "read_only").checkable(t.read_only),
     ];
     rot_ui::standard_menu_bar(MenuSpec {
+        close: Some("Close tab"),
         zoom: true,
         fullscreen: true,
         file,
         edit,
         view,
         menus: vec![
-            ("&Search".to_string(), search),
-            ("&Document".to_string(), document),
+            ("Search".to_string(), search),
+            ("Document".to_string(), document),
         ],
         ..MenuSpec::default()
     })

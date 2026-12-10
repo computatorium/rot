@@ -2,7 +2,7 @@ component = "reader"
 schema = 1
 title = "Reader"
 app = "rot-reader"
-include = ["standard"]
+include = ["standard", "platform"]
 
 [[group]]
 id = "view"
@@ -97,34 +97,6 @@ default = 256
 label = "Page cache"
 advanced = true
 help = "Memory used to keep rendered pages ready."
-
-[[command]]
-name = "open"
-chord = "Ctrl+O"
-scope = "global"
-label = "Open"
-menu = "File"
-
-[[command]]
-name = "save"
-chord = "Ctrl+S"
-scope = "global"
-label = "Save annotations"
-menu = "File"
-
-[[command]]
-name = "print"
-chord = "Ctrl+P"
-scope = "global"
-label = "Print"
-menu = "File"
-
-[[command]]
-name = "refresh"
-chord = "Ctrl+R"
-scope = "global"
-label = "Refresh"
-menu = "View"
 
 [[command]]
 name = "properties"
@@ -240,7 +212,7 @@ menu = "View"
 
 [[command]]
 name = "presentation"
-chord = "F5"
+chord = "Shift+F5"
 scope = "global"
 label = "Presentation"
 menu = "View"
@@ -273,16 +245,3 @@ scope = "global"
 label = "Add bookmark"
 menu = "Go"
 
-[[command]]
-name = "find_next"
-chord = "F3|Ctrl+G"
-scope = "global"
-label = "Find next"
-menu = "Edit"
-
-[[command]]
-name = "find_previous"
-chord = "Shift+F3|Ctrl+Shift+G"
-scope = "global"
-label = "Find previous"
-menu = "Edit"
