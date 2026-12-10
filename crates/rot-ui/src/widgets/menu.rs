@@ -1,4 +1,4 @@
-use crate::widget::{Constraint, MeasureCx, Measured};
+use crate::widget::{Avail, Constraint, MeasureCx, Measured};
 use std::time::{Duration, Instant};
 
 use rot_text::TextLayout;
@@ -830,10 +830,14 @@ pub struct MenuBar {
     open: Option<usize>,
     dismissed: Option<(usize, Instant)>,
     text: Vec<TextLayout>,
+    more: Option<TextLayout>,
     text_scale: f32,
 
     spans: Vec<(f32, f32)>,
+    shown: usize,
 }
+
+const MORE_TITLE: &str = "\u{bb}";
 
 impl MenuBar {
     pub fn new(menus: Vec<(String, Menu)>) -> MenuBar {
@@ -843,8 +847,10 @@ impl MenuBar {
             open: None,
             dismissed: None,
             text: Vec::new(),
+            more: None,
             text_scale: 0.0,
             spans: Vec::new(),
+            shown: 0,
         }
     }
 
@@ -881,7 +887,7 @@ impl MenuBar {
     }
 
     fn ensure_text(&mut self, ts: &mut rot_text::TextSystem, theme: &crate::Theme, scale: f32) {
-        if self.text_scale == scale && self.text.len() == self.menus.len() {
+        if self.text_scale == scale && self.text.len() == self.menus.len() && self.more.is_some() {
             return;
         }
         let st = theme.text_style(&theme.window);
@@ -890,7 +896,54 @@ impl MenuBar {
             .iter()
             .map(|(t, _)| ts.layout(&split_mnemonic(t).0, st, None, scale))
             .collect();
+        self.more = Some(ts.layout(MORE_TITLE, st, None, scale));
         self.text_scale = scale;
+    }
+
+    fn more_width(&self, pad: f32) -> f32 {
+        self.more.as_ref().map_or(0.0, |t| t.width().ceil()) + 2.0 * pad
+    }
+
+    fn natural_width(&self, pad: f32) -> f32 {
+        self.text.iter().map(|t| t.width().ceil() + 2.0 * pad).sum()
+    }
+
+    fn fit(&mut self, width: f32, pad: f32) {
+        self.spans.clear();
+        let more = self.more_width(pad);
+        let overflow = self.natural_width(pad) > width;
+        let limit = if overflow { width - more } else { width };
+        let mut x = 0.0;
+        self.shown = 0;
+        for t in &self.text {
+            let w = t.width().ceil() + 2.0 * pad;
+            if x + w > limit && overflow {
+                break;
+            }
+            self.spans.push((x, x + w));
+            x += w;
+            self.shown += 1;
+        }
+        if overflow {
+            self.spans.push((x, x + more));
+        }
+    }
+
+    fn overflowing(&self) -> bool {
+        self.shown < self.menus.len()
+    }
+
+    fn entry_menu(&self, i: usize) -> Option<Menu> {
+        if i < self.shown {
+            return self.menus.get(i).map(|m| m.1.clone());
+        }
+        let hidden = self.menus.get(self.shown..)?;
+        Some(Menu::new(
+            hidden
+                .iter()
+                .map(|(t, m)| MenuItem::submenu(t.clone(), m.clone()))
+                .collect(),
+        ))
     }
 
     fn title_at(&self, x: f32, bx0: f32) -> Option<usize> {
@@ -900,7 +953,7 @@ impl MenuBar {
     }
 
     fn open_menu_at(&mut self, cx: &mut Cx<'_>, i: usize, keyboard: bool) {
-        let Some((_, menu)) = self.menus.get(i) else {
+        let Some(menu) = self.entry_menu(i) else {
             return;
         };
         let Some((a, b)) = self.spans.get(i).copied() else {
@@ -922,27 +975,39 @@ impl MenuBar {
         cx.repaint();
     }
 
+    fn chosen(&mut self, open: usize, path: &[usize]) -> Option<String> {
+        if open < self.shown {
+            return self.menus.get_mut(open)?.1.activate(path);
+        }
+        let (first, rest) = path.split_first()?;
+        self.menus.get_mut(self.shown + *first)?.1.activate(rest)
+    }
+
     fn mnemonic_menu(&self, c: char) -> Option<usize> {
-        self.menus.iter().position(|(t, _)| {
-            split_mnemonic(t)
-                .1
-                .is_some_and(|(_, m)| lower(m) == lower(c))
-        })
+        self.menus
+            .iter()
+            .position(|(t, _)| {
+                split_mnemonic(t)
+                    .1
+                    .is_some_and(|(_, m)| lower(m) == lower(c))
+            })
+            .map(|i| i.min(self.shown))
+    }
+
+    fn entries(&self) -> usize {
+        self.shown + usize::from(self.overflowing())
     }
 }
 
 impl Widget for MenuBar {
-    fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
+    fn measure(&mut self, cx: &mut MeasureCx<'_>, c: Constraint) -> Measured {
         self.ensure_text(cx.text, cx.theme, cx.scale);
-        let pad = cx.theme.menu.pad_x;
-        let mut x = 0.0;
-        self.spans.clear();
-        for t in &self.text {
-            let w = t.width().ceil() + 2.0 * pad;
-            self.spans.push((x, x + w));
-            x += w;
-        }
-        Measured::from((x, cx.theme.metrics.control_h))
+        let pad = cx.look(&cx.theme.menu).pad_x;
+        let w = match c.width {
+            Avail::MinContent => self.more_width(pad),
+            _ => self.natural_width(pad),
+        };
+        Measured::from((w, cx.theme.metrics.control_h))
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {
@@ -950,13 +1015,23 @@ impl Widget for MenuBar {
         let menu = cx.look(&cx.theme.menu);
         let s = cx.scale;
         self.ensure_text(cx.text, cx.theme, s);
+        self.fit(cx.bounds.w(), menu.pad_x);
         if let Some(bg) = look.bg {
             cx.painter.fill(cx.px, bg);
         }
         let pad = px(menu.pad_x, s);
         let clip = cx.painter.clip();
-        for (i, ((title, _), t)) in self.menus.iter().zip(&self.text).enumerate() {
+        for i in 0..self.spans.len() {
             let Some((a, b)) = self.spans.get(i).copied() else {
+                break;
+            };
+            let title = self.menus.get(i).filter(|_| i < self.shown).map(|m| &m.0);
+            let Some(t) = self
+                .text
+                .get(i)
+                .filter(|_| title.is_some())
+                .or(self.more.as_ref())
+            else {
                 break;
             };
             let r = snap(
@@ -977,7 +1052,9 @@ impl Widget for MenuBar {
             let (tx, ty) = text_origin(within(r, s), r, pad, t, s);
             cx.painter.set_clip(clip.intersect(&r));
             cx.painter.text(cx.text, t, tx, ty, fg);
-            if let Some((idx, mc)) = split_mnemonic(title).1 {
+            if let Some(title) = title
+                && let Some((idx, mc)) = split_mnemonic(title).1
+            {
                 let ca = t.caret(idx);
                 let cb = t.caret(idx + mc.len_utf8());
                 let x0 = super::at_px(tx, ca.x, s);
@@ -991,6 +1068,9 @@ impl Widget for MenuBar {
     }
 
     fn input(&mut self, cx: &mut Cx<'_>, ev: &Input) -> bool {
+        let pad = cx.look(&cx.theme.menu).pad_x;
+        self.ensure_text(cx.text, cx.theme, cx.scale);
+        self.fit(cx.bounds.w(), pad);
         match ev {
             Input::PointerMove { x, .. } => {
                 let h = self.title_at(*x, cx.bounds.x0);
@@ -1039,12 +1119,12 @@ impl Widget for MenuBar {
                 cx.repaint();
                 match (r, open) {
                     (PopupResult::Chosen(path), Some(i)) => {
-                        if let Some(cmd) = self.menus.get_mut(i).and_then(|m| m.1.activate(path)) {
+                        if let Some(cmd) = self.chosen(i, path) {
                             cx.emit(Event::Command(cmd));
                         }
                     }
-                    (PopupResult::Navigate(d), Some(i)) if !self.menus.is_empty() => {
-                        let n = self.menus.len() as isize;
+                    (PopupResult::Navigate(d), Some(i)) if self.entries() > 0 => {
+                        let n = self.entries() as isize;
                         let j = (i as isize + isize::from(*d)).rem_euclid(n) as usize;
                         self.open_menu_at(cx, j, true);
                     }
@@ -1067,6 +1147,9 @@ impl Widget for MenuBar {
         if self.menus.is_empty() || k.mods.ctrl || k.mods.logo {
             return false;
         }
+        let pad = cx.look(&cx.theme.menu).pad_x;
+        self.ensure_text(cx.text, cx.theme, cx.scale);
+        self.fit(cx.bounds.w(), pad);
         let target = match k.key {
             Key::F(10) if !k.mods.alt && !k.mods.shift => Some(0),
             Key::Char(c) if k.mods.alt && !k.mods.shift => self.mnemonic_menu(c),
@@ -1083,6 +1166,7 @@ impl Widget for MenuBar {
 
     fn invalidate(&mut self) {
         self.text.clear();
+        self.more = None;
         self.text_scale = 0.0;
     }
 
