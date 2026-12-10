@@ -9,6 +9,7 @@ use taffy::{
 use super::tree::{Dirty, Node, Slot};
 use super::*;
 use crate::layout::{Direction, StyleCx, style_of};
+use crate::theme::WidthClass;
 use crate::widget::{Avail, Chrome, Constraint, MeasureCx};
 
 pub(super) struct LayoutTree<'a> {
@@ -17,6 +18,7 @@ pub(super) struct LayoutTree<'a> {
     text: &'a mut TextSystem,
     scale: f32,
     rtl: bool,
+    width: WidthClass,
 
     fallback: Style,
 }
@@ -81,6 +83,7 @@ impl<'a> LayoutTree<'a> {
         g: &'a mut Guards<'_>,
         scale: f32,
         rtl: bool,
+        width: WidthClass,
     ) -> LayoutTree<'a> {
         LayoutTree {
             slots,
@@ -88,6 +91,7 @@ impl<'a> LayoutTree<'a> {
             text: &mut g.text,
             scale,
             rtl,
+            width,
             fallback: Style::DEFAULT,
         }
     }
@@ -211,7 +215,7 @@ impl<'a> LayoutTree<'a> {
     }
 
     fn chrome_of(&mut self, id: usize) -> Chrome {
-        let (theme, scale, rtl) = (self.theme, self.scale, self.rtl);
+        let (theme, scale, rtl, width) = (self.theme, self.scale, self.rtl, self.width);
         let Some(n) = slot_node_mut(self.slots, id) else {
             return Chrome::default();
         };
@@ -220,6 +224,7 @@ impl<'a> LayoutTree<'a> {
             text: &mut *self.text,
             scale,
             rtl,
+            width,
             look: n.look.as_ref(),
         };
         n.widget.chrome(&mut cx)
@@ -298,7 +303,7 @@ impl<'a> LayoutTree<'a> {
     }
 
     fn measure_leaf(&mut self, id: NodeId, inputs: LayoutInput) -> LayoutOutput {
-        let (theme, scale, rtl) = (self.theme, self.scale, self.rtl);
+        let (theme, scale, rtl, width) = (self.theme, self.scale, self.rtl, self.width);
         let text = &mut *self.text;
         let Some(Node {
             widget,
@@ -315,6 +320,7 @@ impl<'a> LayoutTree<'a> {
             text,
             scale,
             rtl,
+            width,
             look: look.as_ref(),
         };
         let mut baseline = None;
@@ -529,7 +535,13 @@ impl Ui {
             return TSize::ZERO;
         };
         let (root, size) = (self.root, self.size);
-        let mut tree = LayoutTree::new(&mut self.slots, &mut g, self.scale, self.rtl);
+        let mut tree = LayoutTree::new(
+            &mut self.slots,
+            &mut g,
+            self.scale,
+            self.rtl,
+            self.width_class,
+        );
         tree.sync(root, size);
         tree.intrinsic(root, width)
     }
@@ -551,7 +563,13 @@ impl Ui {
         self.pending = false;
         let (root, size) = (self.root, self.size);
         {
-            let mut tree = LayoutTree::new(&mut self.slots, &mut g, self.scale, self.rtl);
+            let mut tree = LayoutTree::new(
+                &mut self.slots,
+                &mut g,
+                self.scale,
+                self.rtl,
+                self.width_class,
+            );
             tree.sync(root, size);
             if tree.stale(root) {
                 tree.layout_root(root, size);

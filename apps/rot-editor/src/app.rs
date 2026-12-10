@@ -5,9 +5,9 @@ use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
 
 use rot_ui::{
-    Align, App, Column, ColumnWidth, Container, DialogId, DialogResult, Direction, Event, Id,
-    JobFailed, Layout, List, MenuBar, Message, Separator, SplitPane, StatusBar, Table, Tabs,
-    TextArea, Tone, Toolbar, Tree, TreeData, Ui, Waker,
+    Align, App, Column, ColumnWidth, Container, DialogId, DialogResult, Event, Id, JobFailed,
+    Layout, List, MenuBar, Message, Separator, SplitPane, StatusBar, Table, Tabs, TextArea, Tone,
+    Toolbar, Tree, TreeData, Ui, Waker,
 };
 
 use crate::chrome::{self, Toggles};
@@ -171,10 +171,7 @@ impl Editor {
         let m = ui.theme().metrics;
         let side = ui.add(
             root,
-            SplitPane::new(Direction::Row)
-                .position(m.sidebar_w)
-                .min(m.sidebar_w / 2.0, m.dialog_narrow)
-                .collapsed(!view.side),
+            SplitPane::side(&m).collapsed(!view.side),
             Layout::default().grow(1.0),
         );
         let side_tabs = ui.add(side, Tabs::new(["Files", "Documents"]), Layout::default());

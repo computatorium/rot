@@ -126,13 +126,7 @@ impl Keyring {
             SearchField::new().placeholder("Search"),
             Layout::default().width(m.search_w),
         );
-        let outer = ui.add(
-            body,
-            SplitPane::new(Direction::Row)
-                .position(m.sidebar_w)
-                .min(m.sidebar_w * 0.5, m.dialog_normal),
-            Layout::default().grow(1.0),
-        );
+        let outer = ui.add(body, SplitPane::side(&m), Layout::default().grow(1.0));
         let rings = ui.add(
             outer,
             List::new(vec![ListRow::new("All items")]).visible_rows(6),
@@ -142,7 +136,7 @@ impl Keyring {
             outer,
             SplitPane::new(Direction::Row)
                 .position(m.dialog_normal)
-                .min(m.dialog_narrow, m.dialog_narrow),
+                .min(m.pane_min_w, m.pane_min_w),
             Layout::default(),
         );
         let menu = rot_ui::Menu::new(vec![

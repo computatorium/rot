@@ -12,8 +12,8 @@ use rot_desktop::Entry as AppEntry;
 use rot_ui::{
     Align, App, Breadcrumbs, Container, DialogId, DialogResult, DragAction, DragActions, Event, Id,
     Key, KeyPress, Layout, List, ListRow, MESSAGE_CONFIRM, Menu, MenuBar, MenuItem, MenuSpec,
-    Message, MessageDialog, ProgressState, SearchField, Separator, SortDir, Space, StatusBar, Tabs,
-    TextInput, ThumbReady, Thumbs, Tone, ToolItem, Toolbar, Ui, Waker,
+    Message, MessageDialog, ProgressState, SearchField, Separator, SortDir, Space, SplitPane,
+    StatusBar, Tabs, TextInput, ThumbReady, Thumbs, Tone, ToolItem, Toolbar, Ui, Waker,
 };
 
 use crate::actions::{self, Target as ActionTarget};
@@ -724,22 +724,9 @@ impl Explorer {
         );
         ui.add(root, Separator::horizontal(), Layout::default());
 
-        let body = ui.add(
-            root,
-            Container::new(),
-            Layout::row().align(Align::Stretch).grow(1.0),
-        );
         let m = ui.theme().metrics;
-        let side = ui.add(
-            body,
-            Container::new(),
-            Layout::column()
-                .align(Align::Stretch)
-                .pad(Space::Sm)
-                .width(m.sidebar_w),
-        );
-        let sidebar = ui.add(side, List::new(Vec::new()), Layout::default().grow(1.0));
-        ui.add(body, Separator::vertical(), Layout::default());
+        let body = ui.add(root, SplitPane::side(&m), Layout::default().grow(1.0));
+        let sidebar = ui.add(body, List::new(Vec::new()), Layout::default());
         let content = ui.add(
             body,
             Container::new(),

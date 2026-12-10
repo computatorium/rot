@@ -9,9 +9,9 @@ use rot_core::fmt;
 use rot_ui::standard::{Component, problem_line};
 use rot_ui::{
     Align, App, ButtonRole, Canvas, Cell, Change, ClipData, Column, ColumnWidth, ComboBox,
-    Container, DialogBody, DialogButton, DialogId, DialogResult, DialogSpec, Direction, Event,
-    FILE_OK, FileDialog, FindBar, Fit, IconGrid, Id, Image, ItemKind, JobFailed, KeyPress, Label,
-    Layout, List, ListRow, Menu, MenuBar, MenuItem, MenuSpec, Message, Separator, Space, SpinBox,
+    Container, DialogBody, DialogButton, DialogId, DialogResult, DialogSpec, Event, FILE_OK,
+    FileDialog, FindBar, Fit, IconGrid, Id, Image, ItemKind, JobFailed, KeyPress, Label, Layout,
+    List, ListRow, Menu, MenuBar, MenuItem, MenuSpec, Message, Separator, Space, SpinBox,
     SplitPane, StatusBar, Table, TableModel, Tabs, Tone, ToolItem, Toolbar, TreeCells, TreeData,
     TreeNode, Ui, Waker, WidgetId,
 };
@@ -494,10 +494,7 @@ impl Reader {
         let sep = ui.add(root, Separator::horizontal(), Layout::default());
         let side = ui.add(
             root,
-            SplitPane::new(Direction::Row)
-                .position(m.sidebar_w)
-                .min(m.sidebar_w / 2.0, m.dialog_narrow)
-                .collapsed(!cfg.reader.sidebar),
+            SplitPane::side(&m).collapsed(!cfg.reader.sidebar),
             Layout::default().grow(1.0),
         );
         let side_tabs = ui.add(

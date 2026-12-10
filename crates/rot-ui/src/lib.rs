@@ -63,7 +63,7 @@ pub use standard::{KeyMap, MenuSpec, standard_menu_bar};
 pub use surfaces::{OutputEvent, OutputId, OutputInfo, SurfaceId};
 pub use textarea::{Case, Highlighter, Mark, SortOpts, TextArea, TextAreaOptions};
 pub use theme::SynRole;
-pub use theme::{Edge, Look, LookOverride, Metrics, Theme, Tone};
+pub use theme::{Edge, Look, LookOverride, Metrics, Theme, Tone, WidthClass};
 pub use thumbs::{Ready as ThumbReady, Thumbs};
 pub use ui::{AccessDelta, AccessNode, DropTarget, FrameTime, TimerId, Ui};
 pub use video::{NativeSurface, VideoSurface};

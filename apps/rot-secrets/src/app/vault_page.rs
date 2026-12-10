@@ -18,7 +18,6 @@ use super::worker::{Listing, Msg, Note, Req, Worker};
 use super::{Page, Pending, Secrets};
 
 const BOLD: f32 = 700.0;
-const DETAIL_SHARE: f32 = 0.9;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
@@ -334,10 +333,7 @@ impl VaultPage {
         let task = Task::build(ui, root);
         let split = ui.add(
             root,
-            SplitPane::new(Direction::Row)
-                .position(m.sidebar_w)
-                .min(m.sidebar_w * 0.6, m.dialog_normal)
-                .collapsed(!sidebar),
+            SplitPane::side(&m).collapsed(!sidebar),
             Layout::default().grow(1.0),
         );
         let filters = ui.add(
@@ -350,7 +346,7 @@ impl VaultPage {
             SplitPane::new(Direction::Row)
                 .fixed(Pane::Second)
                 .position(m.dialog_normal)
-                .min(m.dialog_narrow, m.dialog_narrow * DETAIL_SHARE),
+                .min(m.pane_min_w, m.pane_min_w),
             Layout::default(),
         );
         let menu = Menu::new(vec![

@@ -7,7 +7,8 @@ use std::sync::{Arc, Mutex};
 use rot_ui::{
     Align, App, Column, Container, DialogId, Event, Icon, IconGrid, Id, Label, Layout, List,
     ListRow, Menu, MenuBar, MenuItem, Message, NativeSurface, SearchField, Separator, Slider,
-    SortDir, Space, StatusBar, Table, TextRole, Tone, Toolbar, Ui, VideoSurface, Waker, WidgetId,
+    SortDir, Space, SplitPane, StatusBar, Table, TextRole, Tone, Toolbar, Ui, VideoSurface, Waker,
+    WidgetId,
 };
 
 mod commands;
@@ -225,11 +226,7 @@ impl Media {
         let root = ui.root();
         ui.set_layout(root, Layout::column().align(Align::Stretch));
         let bar = ui.add(root, menus::bar(&recent), Layout::default());
-        let body = ui.add(
-            root,
-            Container::new(),
-            Layout::row().align(Align::Stretch).grow(1.0),
-        );
+        let body = ui.add(root, SplitPane::side(&m), Layout::default().grow(1.0));
         let rows = NAV
             .iter()
             .map(|(t, i, _)| ListRow::new(*t).icon(*i))
@@ -237,7 +234,7 @@ impl Media {
         let nav = ui.add(
             body,
             List::new(rows).activate_on_click(true),
-            Layout::default().width(m.sidebar_w),
+            Layout::default(),
         );
         let stage = ui.add(
             body,

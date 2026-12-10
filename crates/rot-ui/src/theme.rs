@@ -46,6 +46,14 @@ pub struct Metrics {
 
     pub sidebar_w: f32,
 
+    pub sidebar_min_w: f32,
+
+    pub pane_min_w: f32,
+
+    pub compact_w: f32,
+
+    pub narrow_w: f32,
+
     pub form_label_w: f32,
 
     pub form_control_w: f32,
@@ -65,6 +73,17 @@ pub struct Metrics {
     pub icon_md: f32,
     pub icon_lg: f32,
     pub icon_xl: f32,
+    pub icon_xl2: f32,
+    pub icon_xl3: f32,
+    pub icon_hero: f32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WidthClass {
+    Narrow,
+    Compact,
+    #[default]
+    Regular,
 }
 
 impl Metrics {
@@ -95,6 +114,10 @@ impl Metrics {
             header_h: f32::from(s.control_height.saturating_sub(s.sm)),
             toolbar_h: f32::from(s.control_height + 2 * s.xs),
             sidebar_w: 48.0 * u,
+            sidebar_min_w: 24.0 * u,
+            pane_min_w: 60.0 * u,
+            compact_w: 160.0 * u,
+            narrow_w: 100.0 * u,
             form_label_w: 50.0 * u,
             form_control_w: 75.0 * u,
             search_w: 50.0 * u,
@@ -109,6 +132,19 @@ impl Metrics {
             icon_md: 24.0,
             icon_lg: 48.0,
             icon_xl: 64.0,
+            icon_xl2: 128.0,
+            icon_xl3: 192.0,
+            icon_hero: 256.0,
+        }
+    }
+
+    pub fn width_class(&self, w: f32) -> WidthClass {
+        if w < self.narrow_w {
+            WidthClass::Narrow
+        } else if w < self.compact_w {
+            WidthClass::Compact
+        } else {
+            WidthClass::Regular
         }
     }
 
