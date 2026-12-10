@@ -18,7 +18,7 @@ fn anchored_mins(anchor: Pane, min: (f32, f32)) -> (f32, f32) {
     }
 }
 
-pub fn first_len(anchor: Pane, position: f32, total: f32, min: (f32, f32), grab: f32) -> f32 {
+fn first_len(anchor: Pane, position: f32, total: f32, min: (f32, f32), grab: f32) -> f32 {
     let size = clamp_position(position, total, anchored_mins(anchor, min), grab);
     match anchor {
         Pane::First => size,
@@ -26,52 +26,14 @@ pub fn first_len(anchor: Pane, position: f32, total: f32, min: (f32, f32), grab:
     }
 }
 
-pub fn position_for(anchor: Pane, first: f32, total: f32, grab: f32) -> f32 {
+fn position_for(anchor: Pane, first: f32, total: f32, grab: f32) -> f32 {
     match anchor {
         Pane::First => first.max(0.0),
         Pane::Second => (total - grab - first).max(0.0),
     }
 }
 
-pub fn split_rects(
-    b: Bounds,
-    dir: Direction,
-    anchor: Pane,
-    position: f32,
-    min: (f32, f32),
-    grab: f32,
-    collapsed: bool,
-    rtl: bool,
-) -> (Bounds, Bounds, Bounds) {
-    let empty = |x: f32, y: f32| Bounds::new(x, y, x, y);
-    if collapsed {
-        return (empty(b.x0, b.y0), empty(b.x0, b.y0), b);
-    }
-    let total = match dir {
-        Direction::Row => b.w(),
-        Direction::Column => b.h(),
-    };
-    let p = first_len(anchor, position, total, min, grab);
-    match dir {
-        Direction::Row if !rtl => (
-            Bounds::new(b.x0, b.y0, b.x0 + p, b.y1),
-            Bounds::new(b.x0 + p, b.y0, b.x0 + p + grab, b.y1),
-            Bounds::new(b.x0 + p + grab, b.y0, b.x1, b.y1),
-        ),
-        Direction::Row => (
-            Bounds::new(b.x1 - p, b.y0, b.x1, b.y1),
-            Bounds::new(b.x1 - p - grab, b.y0, b.x1 - p, b.y1),
-            Bounds::new(b.x0, b.y0, b.x1 - p - grab, b.y1),
-        ),
-        Direction::Column => (
-            Bounds::new(b.x0, b.y0, b.x1, b.y0 + p),
-            Bounds::new(b.x0, b.y0 + p, b.x1, b.y0 + p + grab),
-            Bounds::new(b.x0, b.y0 + p + grab, b.x1, b.y1),
-        ),
-    }
-}
-
-pub fn clamp_position(position: f32, total: f32, min: (f32, f32), grab: f32) -> f32 {
+fn clamp_position(position: f32, total: f32, min: (f32, f32), grab: f32) -> f32 {
     let p = if position.is_finite() { position } else { 0.0 };
     let hi = (total - grab - min.1).max(min.0);
     p.clamp(min.0, hi).max(0.0)
@@ -152,16 +114,29 @@ impl SplitPane {
     }
 
     fn rects(&self, b: Bounds, rtl: bool) -> (Bounds, Bounds, Bounds) {
-        split_rects(
-            b,
-            self.dir,
-            self.anchor,
-            self.position,
-            self.min,
-            self.grab,
-            self.collapsed,
-            rtl,
-        )
+        let empty = |x: f32, y: f32| Bounds::new(x, y, x, y);
+        if self.collapsed {
+            return (empty(b.x0, b.y0), empty(b.x0, b.y0), b);
+        }
+        let grab = self.grab;
+        let p = first_len(self.anchor, self.position, self.total(b), self.min, grab);
+        match self.dir {
+            Direction::Row if !rtl => (
+                Bounds::new(b.x0, b.y0, b.x0 + p, b.y1),
+                Bounds::new(b.x0 + p, b.y0, b.x0 + p + grab, b.y1),
+                Bounds::new(b.x0 + p + grab, b.y0, b.x1, b.y1),
+            ),
+            Direction::Row => (
+                Bounds::new(b.x1 - p, b.y0, b.x1, b.y1),
+                Bounds::new(b.x1 - p - grab, b.y0, b.x1 - p, b.y1),
+                Bounds::new(b.x0, b.y0, b.x1 - p - grab, b.y1),
+            ),
+            Direction::Column => (
+                Bounds::new(b.x0, b.y0, b.x1, b.y0 + p),
+                Bounds::new(b.x0, b.y0 + p, b.x1, b.y0 + p + grab),
+                Bounds::new(b.x0, b.y0 + p + grab, b.x1, b.y1),
+            ),
+        }
     }
 
     fn along(&self, b: Bounds, rtl: bool, x: f32, y: f32) -> f32 {

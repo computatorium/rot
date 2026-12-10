@@ -165,7 +165,7 @@ impl Widget for LevelMeter {
         if w > 0 {
             let col = match self.tone() {
                 _ if cx.disabled => look.muted,
-                Tone::Normal => look.selection,
+                Tone::Normal => cx.tone(&look, Tone::Accent),
                 t => cx.tone(&look, t),
             };
             cx.painter

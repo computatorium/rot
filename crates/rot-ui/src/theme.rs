@@ -372,7 +372,8 @@ impl Theme {
                 bg: Some(c.sunken),
                 bg_hover: Some(c.sunken),
                 bg_pressed: Some(c.sunken),
-                edge: Edge::Sunken,
+                edge: Edge::Border,
+                border: c.unfocused,
                 pad_x: m.sm,
                 ..base.clone()
             },
