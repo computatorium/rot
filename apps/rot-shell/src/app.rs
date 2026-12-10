@@ -20,6 +20,7 @@ use crate::modules::{clock_text, format_has_seconds, next_wake, scroll_target};
 use crate::notes::{self, Notes};
 use crate::notify::{Pushed, REASON_CLOSED, REASON_DISMISSED, REASON_EXPIRED};
 use crate::overlay::{self, HistoryIds, IconNames, MenuSpot, OsdIds};
+use crate::polkit_ui::{self, Dialogs};
 use crate::preview::Job;
 use crate::proto::{Protos, Tracker};
 use crate::shell::Model;
@@ -106,6 +107,7 @@ struct Shell {
     tick_gen: u64,
     autohide_gen: u64,
     socket: Option<std::path::PathBuf>,
+    polkit: Dialogs,
 }
 
 pub fn run(read: rot_ui::standard::Config<Config>) -> Result<()> {
@@ -164,6 +166,7 @@ pub fn run(read: rot_ui::standard::Config<Config>) -> Result<()> {
                 tick_gen: 0,
                 autohide_gen: 0,
                 socket: None,
+                polkit: Dialogs::default(),
             }
         },
     )
@@ -536,6 +539,7 @@ impl Shell {
             Msg::Tick(g) if g == self.tick_gen => self.tick_clock(),
             Msg::Tick(_) => {}
             Msg::Session(c) => self.dbus = c,
+            Msg::Polkit(ev) => self.polkit_event(host, *ev),
             Msg::TrayItem(i) => {
                 self.model.tray_upsert(*i);
                 self.bars_dirty = true;
@@ -547,6 +551,24 @@ impl Shell {
                 self.show_tray_menu(host, &id, menu);
             }
         }
+    }
+
+    fn polkit_event(&mut self, host: &mut Host<'_>, ev: crate::polkit::Event) {
+        let Some(w) = self.waker.clone() else { return };
+        let cx = polkit_ui::Context {
+            tokens: &self.tokens,
+            waker: &w,
+        };
+        self.polkit.on_event(host, &cx, ev);
+    }
+
+    fn polkit_ui_event(&mut self, host: &mut Host<'_>, e: &Event) {
+        let Some(w) = self.waker.clone() else { return };
+        let cx = polkit_ui::Context {
+            tokens: &self.tokens,
+            waker: &w,
+        };
+        self.polkit.ui_event(host, &cx, e);
     }
 
     fn tick_clock(&mut self) {
@@ -1242,6 +1264,10 @@ impl MultiApp for Shell {
     }
 
     fn event(&mut self, host: &mut Host<'_>, surface: SurfaceId, e: Event) {
+        if self.polkit.owns(surface) {
+            self.polkit_ui_event(host, &e);
+            return;
+        }
         match e {
             Event::Clicked(w) => self.clicked(host, surface, w),
             Event::Pointer(_, tag, ev) => self.pointer(host, surface, tag, ev),
@@ -1296,6 +1322,13 @@ impl MultiApp for Shell {
     }
 
     fn surface_closed(&mut self, host: &mut Host<'_>, surface: SurfaceId) {
+        if let Some(w) = self.waker.clone() {
+            let cx = polkit_ui::Context {
+                tokens: &self.tokens,
+                waker: &w,
+            };
+            self.polkit.closed(host, &cx, surface);
+        }
         self.bars.retain(|b| b.surface != surface);
         if self.menu.as_ref().is_some_and(|m| m.surface == surface) {
             self.menu = None;

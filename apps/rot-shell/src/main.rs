@@ -10,6 +10,8 @@ mod notes;
 mod notify;
 mod notifyd;
 mod overlay;
+mod polkit;
+mod polkit_ui;
 mod preview;
 mod proto;
 mod shell;
@@ -56,6 +58,8 @@ pub enum Msg {
     Brightness(Option<sys::Backlight>),
 
     Media(Option<sys::Track>),
+
+    Polkit(Box<polkit::Event>),
 
     OsdHide(u64),
 

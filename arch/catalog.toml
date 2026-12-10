@@ -89,7 +89,8 @@ name = "Device firmware"
 category = "system"
 description = "Firmware for Wi-Fi, Bluetooth, GPUs and other devices, whichever kernel is installed."
 platforms = ["pc", "arm64"]
-packages = ["linux-firmware"]
+packages = ["linux-firmware", "sof-firmware"]
+only = { sof-firmware = ["pc"] }
 
 [[group]]
 id = "kernel-lts"
@@ -278,8 +279,8 @@ packages = ["bluez", "bluez-utils"]
 id = "desktop-base"
 name = "Desktop services"
 category = "desktop"
-description = "Polkit, portals, XWayland, removable media, power management, the Rot login screen (tuigreet stays installed as its fallback) and the Rot default fonts."
-packages = ["polkit", "xdg-desktop-portal", "xdg-desktop-portal-gtk", "xdg-desktop-portal-wlr", "xdg-user-dirs", "xdg-utils", "xorg-xwayland", "udisks2", "upower", "power-profiles-daemon", "inter-font", "ttf-ibm-plex", "terminus-font", "noto-fonts", "noto-fonts-emoji", "wl-clipboard", "greetd", "greetd-tuigreet"]
+description = "Polkit, portals, the keyring, the screen locker, XWayland, removable media, power management, the Rot login screen (tuigreet stays installed as its fallback) and the Rot default fonts."
+packages = ["polkit", "xdg-desktop-portal", "xdg-desktop-portal-gtk", "xdg-desktop-portal-wlr", "gnome-keyring", "dconf", "swaylock", "xdg-user-dirs", "xdg-utils", "xorg-xwayland", "udisks2", "upower", "power-profiles-daemon", "inter-font", "ttf-ibm-plex", "terminus-font", "noto-fonts", "noto-fonts-emoji", "wl-clipboard", "greetd", "greetd-tuigreet"]
 rot = ["rot-greeter"]
 
 [[group]]
@@ -752,7 +753,7 @@ id = "gaming"
 name = "Gaming"
 description = "Standard plus Steam, Proton, Lutris and 32-bit graphics."
 desktop = "rot"
-groups = ["base", "kernel", "kernel-lts", "kernel-arm64", "firmware", "asahi", "rot-cli", "rot-installer", "network", "tuning", "services", "shell", "firewall", "mirrors", "microcode", "console-tools", "storage-tools", "snapshots", "zram", "audio", "bluetooth", "desktop-base", "toolkits", "graphics-mesa", "graphics-pc", "graphics-mesa-32", "foot", "firefox", "multimedia", "firmware-updates", "aur-helper", "gaming", "gaming-asahi", "game-controllers", "communication"]
+groups = ["base", "kernel", "kernel-lts", "kernel-arm64", "firmware", "asahi", "rot-cli", "rot-installer", "network", "tuning", "services", "shell", "firewall", "security", "mirrors", "microcode", "console-tools", "storage-tools", "snapshots", "zram", "audio", "bluetooth", "desktop-base", "toolkits", "rot-apps", "graphics-mesa", "graphics-pc", "foot", "firefox", "multimedia", "printing", "firmware-updates", "aur-helper", "fonts-international", "accessibility", "graphics-mesa-32", "gaming", "gaming-asahi", "game-controllers", "communication"]
 
 [[profile]]
 id = "custom"

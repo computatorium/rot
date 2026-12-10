@@ -11,7 +11,7 @@ use rot_ui::Waker;
 
 use crate::sys::{self, PROGRAM};
 use crate::tray::Tx;
-use crate::{Msg, notifyd, tray};
+use crate::{Msg, notifyd, polkit, tray};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Uses {
@@ -173,18 +173,22 @@ pub fn start(waker: Waker, uses: Uses) -> (Bus, Reader) {
 async fn system_bus(waker: &Waker, gates: &Gates) {
     let w = Tx::from(waker);
     let on = waker.clone();
+    let agent = waker.clone();
     supervise_bus(
         PROGRAM,
         "system bus",
         true,
-        Ok,
+        move |b| polkit::setup(b, agent.clone()),
         move |conn| on.send(Msg::System(conn.cloned())),
         |conn| {
             let (w, gates) = (w.clone(), gates.clone());
             async move {
                 future::try_zip(
-                    gates.battery.run(|()| sys::battery(&conn, &w)),
-                    gates.network.run(|()| sys::network(&conn, &w)),
+                    future::try_zip(
+                        gates.battery.run(|()| sys::battery(&conn, &w)),
+                        gates.network.run(|()| sys::network(&conn, &w)),
+                    ),
+                    polkit::serve(&conn),
                 )
                 .await
                 .map(|_| ())

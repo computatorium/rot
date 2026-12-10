@@ -8,6 +8,7 @@ nftables enable nftables.service
 bluez enable bluetooth.service
 apparmor enable apparmor.service
 cups enable cups.socket
+libvirt enable libvirtd.socket
 avahi enable avahi-daemon.socket
 snapper enable snapper-timeline.timer
 snapper enable snapper-cleanup.timer

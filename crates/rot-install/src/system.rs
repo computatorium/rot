@@ -610,7 +610,7 @@ impl<'a> Install<'a> {
         ));
 
         system_identity(&r, cfg, &self.packages, self.inputs.facts, &mut v);
-        accounts(&r, cfg, &mut v);
+        accounts(&r, cfg, &self.packages, &mut v);
 
         let cmdline = self.cmdline();
         v.push(r.note(
@@ -1200,11 +1200,19 @@ fn system_identity(
     }
 }
 
-fn accounts(r: &Root, cfg: &InstallConfig, v: &mut Vec<Step>) {
+fn accounts(r: &Root, cfg: &InstallConfig, packages: &BTreeSet<String>, v: &mut Vec<Step>) {
     let u = &cfg.user;
-    let mut args: Vec<&str> = vec!["-m"];
+    let mut groups: Vec<&str> = Vec::new();
     if u.admin {
-        args.extend(["-G", "wheel"]);
+        groups.push("wheel");
+    }
+    if packages.contains("libvirt") {
+        groups.push("libvirt");
+    }
+    let groups = groups.join(",");
+    let mut args: Vec<&str> = vec!["-m"];
+    if !groups.is_empty() {
+        args.extend(["-G", groups.as_str()]);
     }
     if !u.full_name.is_empty() {
         args.extend(["-c", u.full_name.as_str()]);
@@ -1306,7 +1314,7 @@ fn services(
             v.push(r.note(
                 r.write(
                     "/etc/greetd/config.toml",
-                    &files::greetd_config(&greeter),
+                    &files::greetd_config(&greeter, has("rot-greeter").then_some("rot-greeter")),
                     0o644,
                 ),
                 "the graphical login is not configured; log in on the console and start the session by hand",
@@ -1373,7 +1381,7 @@ pub fn firstboot_steps(inputs: &Inputs, tf: &TargetFiles) -> Vec<Step> {
         "the system is not updated and the selected packages are not installed; check the network (`nmtui`) and repeat",
     ));
     system_identity(&r, cfg, &packages, inputs.facts, &mut v);
-    accounts(&r, cfg, &mut v);
+    accounts(&r, cfg, &packages, &mut v);
     if packages.contains("zram-generator") {
         v.push(r.note(
             r.write(

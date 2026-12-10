@@ -31,6 +31,13 @@ pub async fn locked_hint(conn: &Connection) -> zbus::Result<bool> {
         .await
 }
 
+pub async fn id(conn: &Connection) -> zbus::Result<String> {
+    uncached(conn, LOGIND, SESSION_PATH, I_SESSION)
+        .await?
+        .get_property("Id")
+        .await
+}
+
 pub async fn set_locked_hint(conn: &Connection, locked: bool) -> zbus::Result<()> {
     uncached(conn, LOGIND, SESSION_PATH, I_SESSION)
         .await?
