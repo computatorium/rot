@@ -92,7 +92,7 @@ pub fn esp_path_ok(path: &str) -> bool {
     match parts.as_slice() {
         ["EFI", "rot", _, ..] => true,
         ["loader", "entries", name] => name.starts_with("rot"),
-        ["loader", "loader.conf"] => true,
+        ["loader", "loader.conf" | "random-seed"] => true,
         _ => false,
     }
 }

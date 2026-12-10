@@ -61,6 +61,8 @@ pub struct EspInfo {
 
     pub loader_conf: bool,
 
+    pub loader_dir: bool,
+
     pub rot: bool,
 
     pub arch: bool,
@@ -272,6 +274,7 @@ pub fn read_esp(root: &Path) -> Result<EspInfo> {
         windows: has(root, &["EFI", "Microsoft", "Boot", "bootmgfw.efi"]),
         systemd_boot: has(root, &["EFI", "systemd"]),
         loader_conf: has(root, &["loader", "loader.conf"]),
+        loader_dir: has(root, &["loader"]),
         rot: has(root, &["EFI", "rot"]) || entry_starts("rot"),
         arch: has(root, &["EFI", "arch"]) || entry_starts("arch"),
         loaders,

@@ -13,7 +13,7 @@ use crate::units::{GIB, MIB, align_down};
 use crate::verify::{CreatedCheck, DiskCheck, PartCheck};
 use rot_core::fmt;
 
-pub const PLAN_SCHEMA: u32 = 3;
+pub const PLAN_SCHEMA: u32 = 4;
 pub const ESP_SIZE: u64 = GIB;
 pub const MIN_ESP: u64 = 256 * MIB;
 pub const BIOS_BOOT_SIZE: u64 = MIB;
@@ -251,6 +251,7 @@ pub struct Plan {
     pub volumes: Vec<Volume>,
     pub boot: BootLocation,
     pub esp_loader_conf: bool,
+    pub esp_loader_dir: bool,
     pub luks: Option<LuksSpec>,
 
     pub root_device: String,
@@ -1629,15 +1630,19 @@ pub fn plan(req: &Request, snap: &Snapshot) -> Result<Plan, Refusal> {
 
     mounts.sort_by_key(|m| m.target.matches('/').count());
 
-    let esp_loader_conf = lay.boot != BootLocation::Esp
-        && lay
-            .volumes
-            .iter()
-            .find(|v| v.role == Role::Esp)
-            .is_some_and(|v| {
-                !v.created
-                    && matches!(snap.inspection.esps.get(&v.device), Some(Ok(i)) if !i.loader_conf)
-            });
+    let shared_esp = (lay.boot != BootLocation::Esp)
+        .then(|| {
+            lay.volumes
+                .iter()
+                .find(|v| v.role == Role::Esp && !v.created)
+        })
+        .flatten()
+        .and_then(|v| match snap.inspection.esps.get(&v.device) {
+            Some(Ok(i)) => Some(i),
+            _ => None,
+        });
+    let esp_loader_conf = shared_esp.is_some_and(|i| !i.loader_conf);
+    let esp_loader_dir = shared_esp.is_some_and(|i| !i.loader_dir);
 
     Ok(Plan {
         schema: PLAN_SCHEMA,
@@ -1651,6 +1656,7 @@ pub fn plan(req: &Request, snap: &Snapshot) -> Result<Plan, Refusal> {
         volumes: lay.volumes,
         boot: lay.boot,
         esp_loader_conf,
+        esp_loader_dir,
         luks,
         root_device,
         root_format,

@@ -666,8 +666,8 @@ impl<'a> Install<'a> {
                 "The shared EFI system partition keeps its own loader.conf (systemd-boot reads it only from there): the default entry, the menu timeout and the boot menu editor follow it, not Rot's choices. Rot's entries are on its boot partition.".into()
             });
         }
-        if self.shares_esp() {
-            v.push("systemd-boot itself writes loader/random-seed on the shared EFI system partition at every boot (no loader.conf option prevents it); the file is harmless to other systems and stays after Rot is removed.".into());
+        if self.shares_esp() && !self.plan.esp_loader_dir {
+            v.push("systemd-boot itself writes loader/random-seed on the shared EFI system partition at every boot (no loader.conf option prevents it); the file is harmless to other systems and stays after Rot is removed, because the loader directory was already there.".into());
         }
         v.extend(grub_luks_keymap_warning(self.plan, keymap));
         v
@@ -947,6 +947,9 @@ impl<'a> Install<'a> {
                 esp_paths.push(format!("EFI/rot/systemd-boot{}.efi", self.efi_arch()));
                 if self.plan.esp_loader_conf {
                     esp_paths.push("loader/loader.conf".into());
+                }
+                if self.plan.esp_loader_dir {
+                    esp_paths.push("loader/random-seed".into());
                 }
             }
             Bootloader::GrubEfi {
