@@ -328,13 +328,10 @@ impl Editor {
             "indent_to_tabs" => self.edit(ui, |t| t.convert_indent(false)),
             "complete" => self.complete(ui),
             "goto_line" => {
-                let cur = self
-                    .read_view(ui, self.active, |t| {
-                        let (l, c) = t.line_col();
-                        format!("{}:{}", l + 1, c + 1)
-                    })
-                    .unwrap_or_default();
-                self.dialog(ui, dialogs::goto(&cur), Pending::Goto);
+                let (line, lines) = self
+                    .read_view(ui, self.active, |t| (t.line_col().0 + 1, t.line_count()))
+                    .unwrap_or((1, 1));
+                self.dialog(ui, dialogs::goto(line, lines), Pending::Goto);
             }
             "find" => self.show_find(ui, false),
             "find_replace" => self.show_find(ui, true),
@@ -1212,11 +1209,10 @@ impl Editor {
             }
             Pending::Goto => {
                 if r.is(dialogs::OK) {
-                    let text = r.text("line").unwrap_or_default().to_string();
-                    let mut it = text.split([':', ',']).map(|s| s.trim().parse::<usize>());
-                    match (it.next(), it.next()) {
-                        (Some(Ok(l)), c) => {
-                            let col = c.and_then(Result::ok);
+                    let line = r.number("line").map(|n| n as usize);
+                    let col = r.number("column").map(|n| n as usize);
+                    match line {
+                        Some(l) => {
                             let i = self.active;
                             self.place(
                                 ui,
@@ -1230,7 +1226,7 @@ impl Editor {
                             );
                             self.caret_moved(ui, i);
                         }
-                        _ => self.problem(ui, "Enter a line number, or line:column."),
+                        None => self.problem(ui, "Choose a line number."),
                     }
                 }
             }

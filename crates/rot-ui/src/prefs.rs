@@ -215,6 +215,8 @@ enum Ctl {
         add: Id<Button>,
         edit: Id<Button>,
         remove: Id<Button>,
+        up: Id<Button>,
+        down: Id<Button>,
     },
     Literal(Id<TextInput>),
 }
@@ -349,11 +351,15 @@ fn make(
                 let add = ui.add(buttons, Button::new("Add"), Layout::default());
                 let edit = ui.add(buttons, Button::new("Edit"), Layout::default());
                 let remove = ui.add(buttons, Button::new("Remove"), Layout::default());
+                let up = ui.add(buttons, Button::new("Move up"), Layout::default());
+                let down = ui.add(buttons, Button::new("Move down"), Layout::default());
                 Ctl::Rows {
                     table,
                     add,
                     edit,
                     remove,
+                    up,
+                    down,
                 }
             }
             _ => {
@@ -478,8 +484,13 @@ impl PrefsLogic {
                 || match &e.ctl {
                     Ctl::Field(f) => f.owns(id),
                     Ctl::Rows {
-                        add, edit, remove, ..
-                    } => [add.id(), edit.id(), remove.id()].contains(&id),
+                        add,
+                        edit,
+                        remove,
+                        up,
+                        down,
+                        ..
+                    } => [add.id(), edit.id(), remove.id(), up.id(), down.id()].contains(&id),
                     _ => false,
                 }
         })
@@ -786,6 +797,32 @@ impl DialogLogic for PrefsLogic {
                                 w.refresh()
                             });
                             self.store(ui, i);
+                        }
+                    }
+                    Ctl::Rows {
+                        table, up, down, ..
+                    } if is(up) || is(down) => {
+                        let table = *table;
+                        let step: isize = if is(up) { -1 } else { 1 };
+                        if let Some(r) = self.selected_row(ui, i)
+                            && let Some(to) = r.checked_add_signed(step)
+                        {
+                            let mut moved = false;
+                            ui.update(table, |w| {
+                                w.update(|m| {
+                                    if to < m.rows.len() && r < m.rows.len() {
+                                        m.rows.swap(r, to);
+                                        moved = true;
+                                    }
+                                });
+                                w.refresh()
+                            });
+                            if moved {
+                                ui.update(table, |w| w.select_row(to));
+                            }
+                            if moved {
+                                self.store(ui, i);
+                            }
                         }
                     }
                     _ => {}

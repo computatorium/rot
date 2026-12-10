@@ -228,9 +228,9 @@ impl Rot {
             .raw
             .input
             .keyboard
-            .layout
-            .split(',')
-            .map(|s| s.trim().to_owned())
+            .layouts
+            .iter()
+            .map(|p| p.layout.trim().to_owned())
             .collect();
         kb.with_xkb_state(self, |ctx| {
             let Ok(x) = ctx.xkb().lock() else {

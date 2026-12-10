@@ -88,6 +88,7 @@ pub struct TextSystem {
     pub(crate) placed: Vec<(cache::GlyphKey, i32, i32)>,
 
     pub(crate) added: Vec<std::path::PathBuf>,
+    pub(crate) mono: Option<(u32, std::collections::BTreeSet<String>)>,
 }
 
 impl Default for TextSystem {
@@ -120,6 +121,7 @@ impl TextSystem {
             config: RenderConfig::default(),
             placed: Vec::new(),
             added: Vec::new(),
+            mono: None,
         }
     }
 

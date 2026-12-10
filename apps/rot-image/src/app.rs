@@ -31,6 +31,7 @@ use crate::folder::{Entry, Folder, Sort, Source, scan};
 use crate::load::{self, Loaded};
 use crate::strip::Strip;
 use rot_core::config::{LayerTexts, Loaded as ConfigLoaded};
+use rot_core::schema::Ty;
 use rot_ui::standard::{Component, problem_line};
 
 const MAX_INFLIGHT: usize = 3;
@@ -40,6 +41,10 @@ const DISCARD: u32 = 2;
 const NAME: &str = "name";
 const WIDTH: &str = "width";
 const HEIGHT: &str = "height";
+const UNIT: &str = "unit";
+const UNIT_PX: &str = "px";
+const UNIT_PERCENT: &str = "%";
+const MAX_SIDE: f64 = 100_000.0;
 const KEEP: &str = "keep";
 
 const RATIOS: [(&str, Option<(u32, u32)>); 8] = [
@@ -289,15 +294,14 @@ fn valid_name(name: &str) -> Result<(), &'static str> {
     }
 }
 
-fn parse_size(text: &str, of: u32) -> Option<u32> {
-    let t = text.trim();
-    match t.strip_suffix('%') {
-        Some(p) => {
-            let p: f64 = p.trim().parse().ok()?;
-            (p > 0.0).then(|| ((f64::from(of) * p / 100.0) as u32).max(1))
-        }
-        None => t.parse().ok().filter(|v| *v > 0),
-    }
+fn size_in(value: Option<f64>, percent: bool, of: u32) -> Option<u32> {
+    let v = value.filter(|v| *v >= 1.0)?;
+    let px = if percent {
+        f64::from(of) * v / 100.0
+    } else {
+        v
+    };
+    Some((rot_base::round_step(px, 1.0) as u32).max(1))
 }
 
 impl Viewer {
@@ -1490,12 +1494,21 @@ impl Viewer {
         let spec = DialogSpec::new(
             "Resize picture",
             DialogBody::Text(format!(
-                "Current size {}. Enter pixels or a percentage such as 50%.",
+                "Current size {}. Choose pixels or a percentage of the current size.",
                 dims(w, h)
             )),
         )
-        .text_field_selected(WIDTH, "Width", w.to_string(), 0..w.to_string().len())
-        .text_field(HEIGHT, "Height", h.to_string())
+        .number_field(WIDTH, "Width", 1.0..=MAX_SIDE, f64::from(w))
+        .number_field(HEIGHT, "Height", 1.0..=MAX_SIDE, f64::from(h))
+        .pick_field(
+            UNIT,
+            "Unit",
+            Ty::Choice(vec![
+                (UNIT_PX.into(), "Pixels".into()),
+                (UNIT_PERCENT.into(), "Percent".into()),
+            ]),
+            UNIT_PX,
+        )
         .check_field(KEEP, "Keep the aspect ratio", true)
         .button(DialogButton::new(CANCEL, "Cancel", ButtonRole::Cancel))
         .button(DialogButton::new(OK, "Resize", ButtonRole::Primary));
@@ -1511,14 +1524,13 @@ impl Viewer {
             },
             |s| (s.current.w, s.current.h),
         );
-        let wt = r.text(WIDTH).unwrap_or_default();
-        let ht = r.text(HEIGHT).unwrap_or_default();
+        let percent = r.text(UNIT) == Some(UNIT_PERCENT);
         let keep = r.bool(KEEP).unwrap_or(true);
-        let nw = parse_size(wt, cw);
-        let nh = parse_size(ht, ch);
+        let nw = size_in(r.number(WIDTH), percent, cw);
+        let nh = size_in(r.number(HEIGHT), percent, ch);
         let size = match (nw, nh) {
             (Some(w), Some(h)) if keep && cw > 0 && ch > 0 => {
-                if w != cw || wt.trim().ends_with('%') {
+                if w != cw || percent {
                     let h = (u64::from(w) * u64::from(ch) / u64::from(cw)).max(1) as u32;
                     Some((w, h))
                 } else {
@@ -1532,7 +1544,7 @@ impl Viewer {
         match size {
             Some((w, h)) if (w, h) != (cw, ch) => self.edit(ui, Step::Do(Op::Resize { w, h })),
             Some(_) => self.say(ui, "The size did not change."),
-            None => self.problem(ui, "Enter whole pixel sizes or percentages above zero."),
+            None => self.problem(ui, "Enter sizes above zero."),
         }
     }
 

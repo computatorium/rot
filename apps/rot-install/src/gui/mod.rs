@@ -695,7 +695,16 @@ impl Installer {
         self.form.fs = combo_index(ui, s.fs).unwrap_or(0);
         self.form.swap = combo_index(ui, s.swap).unwrap_or(0);
         self.form.encrypt = checked(ui, s.encrypt);
-        self.form.size = text_of(ui, s.size);
+        let auto = checked(ui, s.size_auto);
+        let size = s.size;
+        let gib = ui.get(size).map_or(1.0, |w| w.value());
+        self.form.size = if auto {
+            String::new()
+        } else {
+            format!("{gib:.0}")
+        };
+        ui.set_disabled(size, auto);
+        let s = &self.w.storage;
         let size_rows = s.size_rows.clone();
         let pass_rows = s.pass_rows.clone();
         let show_size = storage::takes_size(self.choice.as_ref());
@@ -1114,7 +1123,7 @@ impl Installer {
     }
 
     fn toggled(&mut self, ui: &mut Ui, w: rot_ui::WidgetId, on: bool) {
-        if w == self.w.storage.encrypt.id() {
+        if w == self.w.storage.encrypt.id() || w == self.w.storage.size_auto.id() {
             self.storage_changed(ui);
         } else if w == self.w.user.admin.id() {
             for id in self.w.user.root_rows.clone() {

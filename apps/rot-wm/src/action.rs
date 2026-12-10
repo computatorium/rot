@@ -198,7 +198,51 @@ pub enum Action {
     None,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ArgKind {
+    None,
+    Command,
+    Name,
+    WindowId,
+    Choice(&'static [&'static str]),
+    Output,
+    Tag,
+    Step,
+    Delta,
+    Pair,
+}
+
+const ON_OFF: &[&str] = &["on", "off", "toggle"];
+const DIRECTIONS: &[&str] = &["left", "right", "up", "down"];
+
 impl Action {
+    pub fn arg_kind(verb: &str) -> ArgKind {
+        match verb {
+            "spawn" => ArgKind::Command,
+            "scratchpad_toggle" | "scratchpad_move" | "mark" | "focus_mark" | "window" => {
+                ArgKind::Name
+            }
+            "focus_window" => ArgKind::WindowId,
+            "switcher" => ArgKind::Choice(&["next", "prev"]),
+            "grab" => ArgKind::Choice(&["move", "resize"]),
+            "pip" | "osk" | "dpms" => ArgKind::Choice(ON_OFF),
+            "keyboard_layout" => ArgKind::Choice(&["next", "prev"]),
+            "magnify" => ArgKind::Choice(&["in", "out", "reset"]),
+            "focus" => ArgKind::Choice(&["next", "prev", "left", "right", "up", "down"]),
+            "move" => ArgKind::Choice(DIRECTIONS),
+            "split" => ArgKind::Choice(&["h", "v"]),
+            "container" => ArgKind::Choice(&["split_h", "split_v", "tabbed", "stacked"]),
+            "layout" => ArgKind::Choice(LayoutName::NAMES),
+            "snap" => ArgKind::Choice(Snap::NAMES),
+            "view" | "toggle_view" | "move_to_tag" | "toggle_tag" => ArgKind::Tag,
+            "view_relative" | "inc_master" => ArgKind::Step,
+            "master_ratio" | "opacity" => ArgKind::Delta,
+            "move_by" | "resize_by" => ArgKind::Pair,
+            "move_workspace_to_output" | "focus_output" | "move_to_output" => ArgKind::Output,
+            _ => ArgKind::None,
+        }
+    }
+
     pub const VERBS: &'static [&'static str] = &[
         "spawn",
         "window",

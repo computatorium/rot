@@ -243,12 +243,14 @@ pub enum Field {
 }
 
 fn font_entries(ui: &Ui, mono: bool) -> Vec<(String, String)> {
-    ui.env()
-        .text
-        .borrow_mut()
-        .families()
+    let mut text = ui.env().text.borrow_mut();
+    let families = if mono {
+        text.monospace_families()
+    } else {
+        text.families()
+    };
+    families
         .into_iter()
-        .filter(|f| !mono || f.is_monospace())
         .map(|f| (f.name.clone(), f.name))
         .collect()
 }

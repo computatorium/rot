@@ -34,8 +34,7 @@ pub fn page() -> Page {
                 schemas::items(
                     wm,
                     &[
-                        "input.keyboard.layout",
-                        "input.keyboard.variant",
+                        "input.keyboard.layouts",
                         "input.keyboard.options",
                         "input.keyboard.model",
                         "input.keyboard.rules",

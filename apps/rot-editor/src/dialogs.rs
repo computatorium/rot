@@ -4,6 +4,8 @@ use rot_ui::{
     Label, Layout, SpinBox,
 };
 
+const MAX_COLUMN: f64 = 100_000.0;
+
 pub const CANCEL: u32 = 0;
 pub const OK: u32 = 1;
 pub const DISCARD: u32 = 2;
@@ -32,13 +34,14 @@ pub fn unsaved(names: Vec<String>) -> DialogSpec {
     .button(DialogButton::new(OK, "Save", ButtonRole::Primary))
 }
 
-pub fn goto(current: &str) -> DialogSpec {
+pub fn goto(line: usize, lines: usize) -> DialogSpec {
     DialogSpec::new(
         "Go to line",
-        DialogBody::Text("Enter a line number, or line:column.".into()),
+        DialogBody::Text("Choose a line and, optionally, a column.".into()),
     )
     .width(DialogWidth::Narrow)
-    .text_field_selected("line", "Line", current, 0..current.len())
+    .number_field("line", "Line", 1.0..=lines.max(1) as f64, line as f64)
+    .number_field("column", "Column", 1.0..=MAX_COLUMN, 1.0)
     .button(DialogButton::new(CANCEL, "Cancel", ButtonRole::Cancel))
     .button(DialogButton::new(OK, "Go", ButtonRole::Primary))
 }

@@ -12,7 +12,43 @@ use crate::action::{Action, KeyCombo, LayoutName};
 
 pub const SCHEMA: &str = include_str!("../data/wm.schema.toml");
 
-pub const MIGRATIONS: Migrations<'static> = &[|_| {}, migrate_dpms_timeout];
+pub const MIGRATIONS: Migrations<'static> = &[|_| {}, migrate_dpms_timeout, migrate_layouts];
+
+fn migrate_layouts(t: &mut toml::Table) {
+    use toml::Value;
+    let Some(Value::Table(input)) = t.get_mut("input") else {
+        return;
+    };
+    let Some(Value::Table(kb)) = input.get_mut("keyboard") else {
+        return;
+    };
+    let text = |v: Option<Value>| match v {
+        Some(Value::String(s)) => s,
+        _ => String::new(),
+    };
+    let layout = kb.remove("layout");
+    let variant = text(kb.remove("variant"));
+    let Some(Value::String(layout)) = layout else {
+        return;
+    };
+    if kb.contains_key("layouts") {
+        return;
+    }
+    let mut variants = variant.split(',');
+    let rows: Vec<Value> = layout
+        .split(',')
+        .map(|l| {
+            let mut row = toml::Table::new();
+            row.insert("layout".into(), Value::String(l.trim().to_string()));
+            row.insert(
+                "variant".into(),
+                Value::String(variants.next().unwrap_or_default().trim().to_string()),
+            );
+            Value::Table(row)
+        })
+        .collect();
+    kb.insert("layouts".into(), Value::Array(rows));
+}
 
 fn migrate_dpms_timeout(t: &mut toml::Table) {
     use toml::Value;
@@ -236,11 +272,39 @@ pub struct KeyboardDevice {
 pub struct Keyboard {
     pub rules: String,
     pub model: String,
-    pub layout: String,
-    pub variant: String,
+    pub layouts: Vec<LayoutPair>,
     pub options: String,
     pub repeat_rate: i32,
     pub repeat_delay: i32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LayoutPair {
+    pub layout: String,
+    #[serde(default)]
+    pub variant: String,
+}
+
+impl Keyboard {
+    pub fn layout(&self) -> String {
+        self.layouts
+            .iter()
+            .map(|p| p.layout.as_str())
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+
+    pub fn variant(&self) -> String {
+        if self.layouts.iter().all(|p| p.variant.is_empty()) {
+            return String::new();
+        }
+        self.layouts
+            .iter()
+            .map(|p| p.variant.as_str())
+            .collect::<Vec<_>>()
+            .join(",")
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -794,8 +858,16 @@ impl KeyboardDevice {
         Keyboard {
             rules: base.rules.clone(),
             model: self.model.clone(),
-            layout: self.layout.clone(),
-            variant: self.variant.clone(),
+            layouts: {
+                let mut variants = self.variant.split(',');
+                self.layout
+                    .split(',')
+                    .map(|l| LayoutPair {
+                        layout: l.trim().to_string(),
+                        variant: variants.next().unwrap_or_default().trim().to_string(),
+                    })
+                    .collect()
+            },
             options: self.options.clone(),
             ..base.clone()
         }
@@ -823,15 +895,17 @@ pub fn check_keymap(kb: &Keyboard) -> Result<(), Vec<String>> {
         &ctx,
         &kb.rules,
         &kb.model,
-        &kb.layout,
-        &kb.variant,
+        &kb.layout(),
+        &kb.variant(),
         opts,
         xkb::KEYMAP_COMPILE_NO_FLAGS,
     ) {
         Some(_) => Ok(()),
         None => Err(vec![format!(
             "input.keyboard: xkb could not compile layout {:?} variant {:?} options {:?}",
-            kb.layout, kb.variant, kb.options
+            kb.layout(),
+            kb.variant(),
+            kb.options
         )]),
     }
 }

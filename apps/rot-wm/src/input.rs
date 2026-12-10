@@ -217,7 +217,8 @@ impl Rot {
             return;
         }
         let kb = self.c.config.keymap_for(device);
-        let key = format!("{}|{}|{}|{}", kb.layout, kb.variant, kb.options, kb.model);
+        let (layout, variant) = (kb.layout(), kb.variant());
+        let key = format!("{layout}|{variant}|{}|{}", kb.options, kb.model);
         if self.c.kb_device.as_deref() == Some(key.as_str()) {
             return;
         }
@@ -227,8 +228,8 @@ impl Rot {
         let xkb = XkbConfig {
             rules: &kb.rules,
             model: &kb.model,
-            layout: &kb.layout,
-            variant: &kb.variant,
+            layout: &layout,
+            variant: &variant,
             options: (!kb.options.is_empty()).then(|| kb.options.clone()),
         };
         match k.set_xkb_config(self, xkb) {

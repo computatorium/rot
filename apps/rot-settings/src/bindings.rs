@@ -4,10 +4,10 @@ use rot_core::chord::Chord;
 use rot_ui::{
     Button, ButtonRole, Cell, Column, ColumnWidth, ComboBox, Container, DialogButton, DialogId,
     DialogLogic, DialogResult, DialogSpec, DialogWidth, Event, Finish, Id, KeyCapture, Label,
-    Layout, LogicOut, Message, Scope, SearchField, Shortcuts, Space, Table, TableModel, TextInput,
-    Tone, Track, Ui, Value, Waker, WidgetId,
+    Layout, LogicOut, Message, Scope, SearchField, Shortcuts, Space, SpinBox, Table, TableModel,
+    TextInput, Tone, Track, Ui, Value, Waker, WidgetId,
 };
-use rot_wm::action::{Action, KeyCombo};
+use rot_wm::action::{Action, ArgKind, KeyCombo, MAX_TAGS};
 use toml::Value as Toml;
 
 use crate::store::{self, Env, Layers, Saved, Target};
@@ -180,7 +180,7 @@ impl Bindings {
             row: row.clone(),
             chord: None,
             verb: None,
-            arg: None,
+            args: None,
             note: None,
         };
         let title = if row.is_some() {
@@ -359,8 +359,153 @@ struct EditLogic {
     taken: Shortcuts,
     chord: Option<Id<KeyCapture>>,
     verb: Option<Id<ComboBox>>,
-    arg: Option<Id<TextInput>>,
+    args: Option<Args>,
     note: Option<Id<Label>>,
+}
+
+const SPAN: f64 = 100_000.0;
+const STEP_LIMIT: f64 = 32.0;
+const DELTA_STEP: f64 = 0.05;
+
+struct Args {
+    label: Id<Label>,
+    text: Id<TextInput>,
+    choice: Id<ComboBox>,
+    ids: std::cell::RefCell<Vec<String>>,
+    tag: Id<SpinBox>,
+    step: Id<SpinBox>,
+    delta: Id<SpinBox>,
+    pair: Id<Container>,
+    x: Id<SpinBox>,
+    y: Id<SpinBox>,
+}
+
+impl Args {
+    fn add(ui: &mut Ui, grid: Id<Container>, now: &str) -> Args {
+        let grow = Layout::default().grow(1.0);
+        let label = ui.add(grid, Label::new("Argument"), Layout::default());
+        let cell = ui.add(
+            grid,
+            Container::new(),
+            Layout::column().gap(Space::Xs).grow(1.0),
+        );
+        let num: f64 = now.trim().parse().unwrap_or(0.0);
+        let text = ui.add(cell, TextInput::new().with_value(now.to_string()), grow);
+        let choice = ui.add(cell, ComboBox::new(Vec::<String>::new(), None), grow);
+        let tag = ui.add(
+            cell,
+            SpinBox::new(1.0, f64::from(MAX_TAGS), num.max(1.0))
+                .step(1.0)
+                .decimals(0),
+            grow,
+        );
+        let step = ui.add(
+            cell,
+            SpinBox::new(-STEP_LIMIT, STEP_LIMIT, num)
+                .step(1.0)
+                .decimals(0),
+            grow,
+        );
+        let delta = ui.add(
+            cell,
+            SpinBox::new(-1.0, 1.0, num).step(DELTA_STEP).decimals(2),
+            grow,
+        );
+        let pair = ui.add(cell, Container::new(), Layout::row().gap(Space::Sm));
+        let mut it = now
+            .split_whitespace()
+            .map(|w| w.parse::<f64>().unwrap_or(0.0));
+        let (px, py) = (it.next().unwrap_or(0.0), it.next().unwrap_or(0.0));
+        let x = ui.add(
+            pair,
+            SpinBox::new(-SPAN, SPAN, px).step(1.0).decimals(0),
+            grow,
+        );
+        let y = ui.add(
+            pair,
+            SpinBox::new(-SPAN, SPAN, py).step(1.0).decimals(0),
+            grow,
+        );
+        Args {
+            label,
+            text,
+            choice,
+            ids: std::cell::RefCell::new(Vec::new()),
+            tag,
+            step,
+            delta,
+            pair,
+            x,
+            y,
+        }
+    }
+
+    fn show(&self, ui: &mut Ui, verb: &str, now: &str) {
+        let kind = Action::arg_kind(verb);
+        let shows = |k: &[ArgKind]| {
+            k.iter()
+                .any(|x| std::mem::discriminant(x) == std::mem::discriminant(&kind))
+        };
+        ui.set_hidden(self.label, kind == ArgKind::None);
+        ui.set_hidden(
+            self.text,
+            !shows(&[ArgKind::Command, ArgKind::Name, ArgKind::WindowId]),
+        );
+        ui.set_hidden(
+            self.choice,
+            !shows(&[ArgKind::Choice(&[]), ArgKind::Output]),
+        );
+        ui.set_hidden(self.tag, kind != ArgKind::Tag);
+        ui.set_hidden(self.step, kind != ArgKind::Step);
+        ui.set_hidden(self.delta, kind != ArgKind::Delta);
+        ui.set_hidden(self.pair, kind != ArgKind::Pair);
+        let ids: Vec<String> = match kind {
+            ArgKind::Choice(c) => c.iter().map(|s| (*s).to_string()).collect(),
+            ArgKind::Output => ["next", "prev"]
+                .iter()
+                .map(|s| (*s).to_string())
+                .chain(
+                    rot_desktop::sources::options(rot_core::schema::Source::Output)
+                        .into_iter()
+                        .map(|(id, _)| id),
+                )
+                .collect(),
+            _ => Vec::new(),
+        };
+        let at = ids.iter().position(|i| i == now.trim());
+        ui.update(self.choice, |w| {
+            w.set_items(ids.clone());
+            w.set_value(at)
+        });
+        *self.ids.borrow_mut() = ids;
+    }
+
+    fn value(&self, ui: &Ui, verb: &str) -> String {
+        let num = |id: Id<SpinBox>| ui.get(id).map_or(0.0, SpinBox::value);
+        match Action::arg_kind(verb) {
+            ArgKind::None => String::new(),
+            ArgKind::Command | ArgKind::Name | ArgKind::WindowId => ui
+                .get(self.text)
+                .map(|t| t.value().trim().to_string())
+                .unwrap_or_default(),
+            ArgKind::Choice(_) | ArgKind::Output => ui
+                .get(self.choice)
+                .and_then(ComboBox::value)
+                .and_then(|i| self.ids.borrow().get(i).cloned())
+                .unwrap_or_default(),
+            ArgKind::Tag => format!("{:.0}", num(self.tag)),
+            ArgKind::Step => format!("{:+.0}", num(self.step)),
+            ArgKind::Delta => format!("{:+.2}", num(self.delta)),
+            ArgKind::Pair => format!("{:.0} {:.0}", num(self.x), num(self.y)),
+        }
+    }
+}
+
+fn verb_of(ui: &Ui, verb: Option<Id<ComboBox>>) -> Option<&'static str> {
+    verb.and_then(|v| ui.get(v))
+        .and_then(ComboBox::value)
+        .and_then(|i| Action::VERBS.get(i))
+        .copied()
 }
 
 impl EditLogic {
@@ -384,16 +529,11 @@ impl EditLogic {
             .ok()
             .and_then(|c| KeyCombo::from_chord(&c))
             .ok_or_else(|| format!("{ui_chord} cannot be used as a compositor shortcut."))?;
-        let verb = self
-            .verb
-            .and_then(|v| ui.get(v))
-            .and_then(ComboBox::value)
-            .and_then(|i| Action::VERBS.get(i))
-            .ok_or("Choose an action.")?;
+        let verb = verb_of(ui, self.verb).ok_or("Choose an action.")?;
         let arg = self
-            .arg
-            .and_then(|a| ui.get(a))
-            .map(|a| a.value().trim().to_string())
+            .args
+            .as_ref()
+            .map(|a| a.value(ui, verb))
             .unwrap_or_default();
         let action = if arg.is_empty() {
             (*verb).to_string()
@@ -437,8 +577,8 @@ impl DialogLogic for EditLogic {
             ComboBox::new(Action::VERBS.iter().map(|v| (*v).to_string()), at),
             grow,
         );
-        ui.add(grid, Label::new("Argument"), Layout::default());
-        let arg = ui.add(grid, TextInput::new().with_value(arg_now), grow);
+        let args = Args::add(ui, grid, &arg_now);
+        args.show(ui, &verb_now, &arg_now);
         let note = ui.add(
             body,
             Label::new("").wrap(true).tone(Tone::Warning),
@@ -447,12 +587,20 @@ impl DialogLogic for EditLogic {
         ui.set_hidden(note, true);
         self.chord = Some(chord);
         self.verb = Some(verb);
-        self.arg = Some(arg);
+        self.args = Some(args);
         self.note = Some(note);
         ui.set_focus(Some(chord.id()));
     }
 
     fn event(&mut self, ui: &mut Ui, e: &Event) -> LogicOut {
+        if let Event::SelectionChanged(id, _) = e
+            && Some(*id) == self.verb.map(|v| v.id())
+        {
+            if let (Some(args), Some(verb)) = (&self.args, verb_of(ui, self.verb)) {
+                args.show(ui, verb, "");
+            }
+            return LogicOut::Handled;
+        }
         if let Event::Changed(id) = e
             && Some(*id) == self.chord.map(|c| c.id())
         {

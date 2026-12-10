@@ -28,7 +28,7 @@ const MONO_PROBE_MAX_BYTES: u64 = 32 << 20;
 const MONO_PROBE_WEIGHT: u16 = 400;
 
 impl Family {
-    pub fn is_monospace(&self) -> bool {
+    fn probe_monospace(&self) -> bool {
         let Some(face) = self
             .faces
             .iter()
@@ -49,6 +49,25 @@ impl Family {
 }
 
 impl TextSystem {
+    pub fn monospace_families(&mut self) -> Vec<Family> {
+        let all = self.families();
+        let epoch = self.epoch;
+        let names = match self.mono.take() {
+            Some((e, names)) if e == epoch => names,
+            _ => all
+                .iter()
+                .filter(|f| f.probe_monospace())
+                .map(|f| f.name.clone())
+                .collect(),
+        };
+        let out = all
+            .into_iter()
+            .filter(|f| names.contains(&f.name))
+            .collect();
+        self.mono = Some((epoch, names));
+        out
+    }
+
     pub fn families(&mut self) -> Vec<Family> {
         let names: Vec<String> = self
             .fcx

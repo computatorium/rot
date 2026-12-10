@@ -1,7 +1,7 @@
 use rot_ui::{
     Align, Ansi, Button, ButtonStyle, Canvas, Card, CardContent, Checkbox, ComboBox, Container,
-    Edge, Id, Justify, Label, Layout, List, LookOverride, Progress, Space, TextInput, TextRole,
-    Tone, Track, Ui, Widget, WidgetId,
+    Edge, Id, Justify, Label, Layout, List, LookOverride, Progress, Space, SpinBox, TextInput,
+    TextRole, Tone, Track, Ui, Widget, WidgetId,
 };
 
 use crate::engine::Env;
@@ -44,13 +44,16 @@ pub struct Disk {
     pub plan: PlanView,
 }
 
+const MAX_SIZE_GIB: f64 = 1_048_576.0;
+
 pub struct Storage {
     pub fs: Id<ComboBox>,
     pub swap: Id<ComboBox>,
     pub encrypt: Id<Checkbox>,
     pub advanced: Id<Button>,
     pub advanced_box: Id<Container>,
-    pub size: Id<TextInput>,
+    pub size: Id<SpinBox>,
+    pub size_auto: Id<Checkbox>,
     pub pass: Id<TextInput>,
     pub pass2: Id<TextInput>,
     pub size_rows: Vec<WidgetId>,
@@ -445,13 +448,22 @@ pub fn build(
         TextInput::password(),
         m.form_control_w,
     );
-    let (size, size_rows) = field(
-        ui,
-        g,
-        "Space for Rot (GiB)",
-        TextInput::new().placeholder("Automatic"),
-        m.form_control_w,
+    let (size_box, size_rows) = field(ui, g, "Space for Rot", Container::new(), m.form_control_w);
+    ui.set_layout(size_box, Layout::row().gap(Space::Sm));
+    let size = ui.add(
+        size_box,
+        SpinBox::new(1.0, MAX_SIZE_GIB, 1.0)
+            .step(1.0)
+            .decimals(0)
+            .suffix(" GiB"),
+        Layout::default(),
     );
+    let size_auto = ui.add(
+        size_box,
+        Checkbox::new("Automatic", true),
+        Layout::default(),
+    );
+    ui.set_disabled(size, true);
     let advanced = ui.add(
         p,
         Button::new("Advanced").style(ButtonStyle::Compact),
@@ -485,6 +497,7 @@ pub fn build(
         advanced,
         advanced_box,
         size,
+        size_auto,
         pass,
         pass2,
         size_rows: size_rows.to_vec(),

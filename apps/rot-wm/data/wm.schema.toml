@@ -1,5 +1,5 @@
 component = "wm"
-schema = 2
+schema = 3
 title = "Window manager"
 
 [[group]]
@@ -248,23 +248,16 @@ label = "XKB model"
 help = "Leave empty for the system default."
 
 [[key]]
-path = "input.keyboard.layout"
+path = "input.keyboard.layouts"
 group = "keyboard"
-type = "pick"
-source = "xkb-layout"
-default = "us"
-label = "Layout"
-help = "XKB layout names, comma separated, for example us,de."
-
-[[key]]
-path = "input.keyboard.variant"
-group = "keyboard"
-type = "pick"
-source = "xkb-variant"
-named = ["", "None"]
-default = ""
-label = "Variant"
-help = "XKB variants, comma separated, matching the layouts."
+type = "records"
+default = [{ layout = "us", variant = "" }]
+label = "Layouts"
+help = "The keyboard layouts in switching order; the first one is active at start."
+fields = [
+  { path = "layout", type = "pick", source = "xkb-layout", label = "Layout" },
+  { path = "variant", type = "pick", source = "xkb-variant", named = ["", "None"], default = "", label = "Variant" },
+]
 
 [[key]]
 path = "input.keyboard.options"

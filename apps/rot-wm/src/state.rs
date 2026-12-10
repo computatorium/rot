@@ -694,11 +694,12 @@ impl Rot {
         let mut seat = seat_state.new_wl_seat(&dh, backend.seat_name());
         let pointer = seat.add_pointer();
         let kb = &config.raw.input.keyboard;
+        let (layout, variant) = (kb.layout(), kb.variant());
         let xkb = XkbConfig {
             rules: &kb.rules,
             model: &kb.model,
-            layout: &kb.layout,
-            variant: &kb.variant,
+            layout: &layout,
+            variant: &variant,
             options: (!kb.options.is_empty()).then(|| kb.options.clone()),
         };
         if let Err(e) = seat.add_keyboard(xkb, kb.repeat_delay, kb.repeat_rate) {
@@ -1487,11 +1488,12 @@ impl Rot {
     pub fn apply_input_config(&mut self) {
         let kb = self.c.config.raw.input.keyboard.clone();
         if let Some(k) = self.c.seat.get_keyboard() {
+            let (layout, variant) = (kb.layout(), kb.variant());
             let xkb = XkbConfig {
                 rules: &kb.rules,
                 model: &kb.model,
-                layout: &kb.layout,
-                variant: &kb.variant,
+                layout: &layout,
+                variant: &variant,
                 options: (!kb.options.is_empty()).then(|| kb.options.clone()),
             };
             if let Err(e) = k.set_xkb_config(self, xkb) {
