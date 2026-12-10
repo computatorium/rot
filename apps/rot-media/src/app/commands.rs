@@ -519,6 +519,16 @@ impl Media {
                 c,
             ) => {}
             "find" => ui.set_focus(Some(self.ids.search.id())),
+            "select_all" => self.select_all(ui),
+            "copy" => {
+                let paths = self.selection(ui);
+                if paths.is_empty() {
+                    self.say(ui, "Select something to copy its location.");
+                } else {
+                    ui.set_clipboard(rot_ui::ClipData::text(paths.join("\n")));
+                    self.say(ui, "Copied the location.");
+                }
+            }
             "play_pause" => {
                 if props.idle && !self.lists.playlist.is_empty() {
                     self.act(ui, |p| p.play_index(0));
