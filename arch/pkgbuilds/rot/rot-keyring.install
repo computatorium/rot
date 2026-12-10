@@ -7,3 +7,11 @@ post_install() {
 post_upgrade() {
   post_install
 }
+
+pre_remove() {
+  if usr/bin/pacman-key -l >/dev/null 2>&1; then
+    while IFS=: read -r fingerprint _; do
+      usr/bin/pacman-key --delete "$fingerprint"
+    done < usr/share/pacman/keyrings/rot-trusted
+  fi
+}

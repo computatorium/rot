@@ -51,8 +51,9 @@ _rot_ui_app() {
 
 package_rot-cli() {
   pkgdesc='Rot system management command'
-  depends=(gcc-libs glibc pacman pacman-contrib fakeroot sudo curl rot-data)
+  depends=(gcc-libs glibc pacman pacman-contrib fakeroot sudo curl systemd rot-data)
   optdepends=('polkit: rot-helper, the administrator actions of Rot Settings and Software (pkexec)'
+              'cups: printer verbs of rot-helper (lpadmin, lpinfo)'
               'paru: AUR packages in groups and profiles'
               'snapper: rot snapshot'
               'restic: rot backup'
@@ -108,7 +109,7 @@ package_rot-defaults() {
 }
 
 package_rot-services() {
-  pkgdesc='Rot service defaults: systemd presets and the hook that applies them'
+  pkgdesc='Rot service defaults: the hooks that enable the services of installed packages'
   arch=(any)
   depends=(systemd)
   cd "$pkgbase-$pkgver"
@@ -127,6 +128,7 @@ package_rot-network() {
   pkgdesc='Rot network defaults: NetworkManager with iwd and systemd-resolved'
   arch=(any)
   depends=(networkmanager iwd systemd)
+  install=rot-network.install
   cd "$pkgbase-$pkgver"
   cp -r --no-preserve=ownership arch/system/rot-network/. "$pkgdir/"
 }
@@ -153,6 +155,7 @@ package_rot-shell-defaults() {
   arch=(any)
   depends=(bash)
   conflicts=(grml-zsh-config)
+  backup=(etc/zsh/zshrc etc/profile.d/rot-shell.sh)
   cd "$pkgbase-$pkgver"
   cp -r --no-preserve=ownership arch/system/rot-shell-defaults/. "$pkgdir/"
 }
@@ -212,6 +215,7 @@ package_rot-settings() {
   depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data rot-cli inter-font dbus lcms2 libheif)
   optdepends=('polkit: update check timer, Login page configuration and printers (rot-helper via pkexec)'
               'accountsservice: Users page (add, remove, rename, administrator)'
+              'cups: Printers page (printer queues are managed through rot-helper)'
               'foot: Users page, change the password (passwd in a terminal)'
               'greetd: Login page (/etc/greetd/config.toml)'
               'greetd-tuigreet: Login page greeter options'
