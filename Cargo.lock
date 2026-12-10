@@ -4469,12 +4469,13 @@ dependencies = [
  "anyhow",
  "async-io",
  "futures-lite",
- "getrandom 0.3.4",
  "rot-core",
  "rot-desktop",
  "rot-sys",
  "rot-ui",
+ "rot-vault",
  "serde",
+ "toml 0.9.12+spec-1.1.0",
  "zeroize",
 ]
 
@@ -4605,6 +4606,21 @@ dependencies = [
  "tiny-skia",
  "toml 0.9.12+spec-1.1.0",
  "wayland-backend",
+]
+
+[[package]]
+name = "rot-vault"
+version = "0.1.0"
+dependencies = [
+ "data-encoding",
+ "getrandom 0.3.4",
+ "hmac",
+ "rot-sys",
+ "serde",
+ "sha1",
+ "sha2 0.11.3",
+ "toml 0.9.12+spec-1.1.0",
+ "zeroize",
 ]
 
 [[package]]
@@ -4805,6 +4821,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9c187e0a369471c550af028cba56d4f4fa2a489ad28151ae95a4d340a2a8b782"
 dependencies = [
  "serde_core",
+]
+
+[[package]]
+name = "sha1"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aacc4cc499359472b4abe1bf11d0b12e688af9a805fa5e3016f9a386dc2d0214"
+dependencies = [
+ "cfg-if",
+ "cpufeatures 0.3.1",
+ "digest 0.11.3",
 ]
 
 [[package]]
