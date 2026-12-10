@@ -238,6 +238,23 @@ pub fn local_to_unix(local: i64, tz: &TimeZone) -> Option<i64> {
     day.at_unix(part(s / 3600)?, part(s / 60 % 60)?, part(s % 60)?, tz)
 }
 
+pub fn unix_to_local(unix_secs: i64) -> (CivilDate, u8, u8, u8) {
+    let t = Zoned::new(
+        jiff::Timestamp::from_second(unix_secs).unwrap_or_default(),
+        system_zone(),
+    );
+    (
+        CivilDate::from(t.date()),
+        t.hour().unsigned_abs(),
+        t.minute().unsigned_abs(),
+        t.second().unsigned_abs(),
+    )
+}
+
+pub fn local_to_unix_at(date: CivilDate, h: u8, m: u8, s: u8) -> Option<i64> {
+    date.at_unix(h, m, s, &system_zone())
+}
+
 pub fn system_zone() -> TimeZone {
     TimeZone::system()
 }

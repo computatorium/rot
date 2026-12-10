@@ -42,6 +42,7 @@ pub struct TreeData<C: TreeCells> {
     roots: Vec<u64>,
     flat: Vec<(u64, usize)>,
     index: HashMap<u64, usize>,
+    touched: HashMap<u64, bool>,
 }
 
 pub type Tree<C> = Table<TreeData<C>>;
@@ -54,6 +55,7 @@ impl<C: TreeCells> TreeData<C> {
             roots: Vec::new(),
             flat: Vec::new(),
             index: HashMap::new(),
+            touched: HashMap::new(),
         }
     }
 
@@ -66,28 +68,43 @@ impl<C: TreeCells> TreeData<C> {
     }
 
     pub fn set_roots(&mut self, roots: &[TreeNode]) -> bool {
-        let same = self.nodes.len() == roots.len()
-            && self.roots.iter().eq(roots.iter().map(|n| &n.key))
+        if roots.is_empty() {
+            self.touched.clear();
+        }
+        let same = self.roots.iter().eq(roots.iter().map(|n| &n.key))
             && roots.iter().all(|n| {
-                self.nodes.get(&n.key).is_some_and(|x| {
-                    x.has_children == n.has_children && x.children.is_none() && !x.expanded
-                })
+                self.nodes
+                    .get(&n.key)
+                    .is_some_and(|x| x.has_children == n.has_children)
             });
         if same {
             return false;
         }
-        self.nodes.clear();
+        let mut old = std::mem::take(&mut self.nodes);
         self.roots = roots.iter().map(|n| n.key).collect();
         for n in roots {
-            self.nodes.insert(
-                n.key,
-                Node {
-                    parent: None,
-                    children: None,
-                    has_children: n.has_children,
-                    expanded: false,
-                },
-            );
+            let mut node = old.remove(&n.key).unwrap_or(Node {
+                parent: None,
+                children: None,
+                has_children: n.has_children,
+                expanded: self.touched.get(&n.key).copied().unwrap_or(false),
+            });
+            node.parent = None;
+            node.has_children = n.has_children;
+            if !n.has_children {
+                for k in node.children.take().unwrap_or_default() {
+                    Self::drop_subtree(&mut old, k);
+                }
+                node.expanded = false;
+            }
+            let mut stack: Vec<u64> = node.children.clone().unwrap_or_default();
+            self.nodes.insert(n.key, node);
+            while let Some(k) = stack.pop() {
+                if let Some(child) = old.remove(&k) {
+                    stack.extend(child.children.iter().flatten().copied());
+                    self.nodes.insert(k, child);
+                }
+            }
         }
         self.rebuild();
         true
@@ -136,7 +153,8 @@ impl<C: TreeCells> TreeData<C> {
                             parent: Some(parent),
                             children: None,
                             has_children: c.has_children,
-                            expanded: false,
+                            expanded: c.has_children
+                                && self.touched.get(&c.key).copied().unwrap_or(false),
                         },
                     );
                 }
@@ -153,13 +171,17 @@ impl<C: TreeCells> TreeData<C> {
         true
     }
 
-    fn forget(&mut self, key: u64) {
+    fn drop_subtree(nodes: &mut HashMap<u64, Node>, key: u64) {
         let mut stack = vec![key];
         while let Some(k) = stack.pop() {
-            if let Some(n) = self.nodes.remove(&k) {
+            if let Some(n) = nodes.remove(&k) {
                 stack.extend(n.children.unwrap_or_default());
             }
         }
+    }
+
+    fn forget(&mut self, key: u64) {
+        Self::drop_subtree(&mut self.nodes, key);
     }
 
     pub fn is_expanded(&self, key: u64) -> bool {
@@ -171,6 +193,13 @@ impl<C: TreeCells> TreeData<C> {
     }
 
     pub fn set_expanded_key(&mut self, key: u64, expanded: bool) -> Expand {
+        if self.touched.contains_key(&key) {
+            return Expand::Unchanged;
+        }
+        self.apply_expanded(key, expanded)
+    }
+
+    fn apply_expanded(&mut self, key: u64, expanded: bool) -> Expand {
         let Some(n) = self.nodes.get_mut(&key) else {
             return Expand::Unchanged;
         };
@@ -238,7 +267,10 @@ impl<C: TreeCells> TableModel for TreeData<C> {
         let Some(key) = self.flat.get(row).map(|f| f.0) else {
             return Expand::Unchanged;
         };
-        self.set_expanded_key(key, expanded)
+        if self.nodes.get(&key).is_some_and(|n| n.has_children) {
+            self.touched.insert(key, expanded);
+        }
+        self.apply_expanded(key, expanded)
     }
     fn parent_row(&self, row: usize) -> Option<usize> {
         let p = self.nodes.get(&self.flat.get(row)?.0)?.parent?;

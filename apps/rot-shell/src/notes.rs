@@ -1,12 +1,12 @@
 use std::rc::Rc;
 
 use rot_core::locale;
-use rot_text::{Elide, Span};
 use rot_theme::Roles;
 use rot_ui::{
     Button, Container, Edge, Id, Label, Layout, LookOverride, PointerArea, Space, TextRole, Tone,
     Ui, WidgetId,
 };
+use rot_ui::{Elide, Span};
 
 use crate::config;
 use crate::notify::{Notification, Queue, Urgency};

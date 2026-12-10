@@ -1,5 +1,5 @@
-use rot_text::Elide;
 use rot_theme::Roles;
+use rot_ui::Elide;
 use rot_ui::{
     Align, Button, ButtonStyle, Container, Icon, Id, Image, Justify, Label, Layout, LookOverride,
     Metrics, PointerArea, Rgba, Separator, Space, Tone, Track, Ui, WidgetId,

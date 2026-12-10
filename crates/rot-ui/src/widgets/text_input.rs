@@ -103,6 +103,10 @@ impl TextInput {
         self.masked
     }
 
+    pub fn shown(&self) -> bool {
+        self.shown
+    }
+
     pub fn set_shown(&mut self, shown: bool) -> bool {
         let changed = self.masked && self.shown != shown;
         if changed {
