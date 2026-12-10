@@ -4782,6 +4782,7 @@ dependencies = [
  "rot-kdbx",
  "rot-sys",
  "serde",
+ "serde_json",
  "sha1",
  "sha2 0.11.3",
  "thiserror 2.0.21",
