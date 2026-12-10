@@ -3,8 +3,8 @@ use std::path::PathBuf;
 
 use rot_ui::{
     Align, Button, ButtonStyle, Cell, Column, ColumnWidth, Container, Direction, Event, Id, Label,
-    Layout, LevelMeter, List, ListRow, Menu, MenuItem, MessageDialog, SearchField, SortDir, Space,
-    Span, SplitPane, Table, Tone, TreeCells, TreeData, TreeNode, Ui, Waker, WidgetId,
+    Layout, LevelMeter, List, ListRow, Menu, MenuItem, MessageDialog, Pane, SearchField, SortDir,
+    Space, Span, SplitPane, Table, Tone, TreeCells, TreeData, TreeNode, Ui, Waker, WidgetId,
 };
 use rot_vault::edit::Edit;
 use rot_vault::paths;
@@ -327,7 +327,8 @@ impl VaultPage {
         let inner = ui.add(
             split,
             SplitPane::new(Direction::Row)
-                .position(f32::MAX)
+                .fixed(Pane::Second)
+                .position(m.dialog_normal)
                 .min(m.dialog_narrow, m.dialog_narrow * DETAIL_SHARE),
             Layout::default(),
         );
