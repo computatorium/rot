@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value as Json};
 use zeroize::Zeroizing;
 
-use super::{Record, run, tool_error};
+use super::{ARCHIVE_OUTPUT, Record, run, tool_error};
 use crate::edit::EntryDraft;
 use crate::error::{Result, VaultError};
 
@@ -157,7 +157,9 @@ impl Archive<'_> {
             .ok()?
             .arg("-xOf")
             .arg(self.path)
-            .arg(stored);
+            .arg("--")
+            .arg(stored)
+            .max_output(ARCHIVE_OUTPUT);
         let data = run(&cmd, self.cancel, "bsdtar").ok()?;
         let name = if name.is_empty() {
             stored.rsplit('/').next().unwrap_or(stored).to_string()
@@ -254,7 +256,9 @@ pub(crate) fn import(path: &Path, cancel: &CancelToken) -> Result<(Vec<Record>, 
             .map_err(tool_error)?
             .arg("-xOf")
             .arg(path)
-            .arg(DATA),
+            .arg("--")
+            .arg(DATA)
+            .max_output(ARCHIVE_OUTPUT),
         cancel,
         "bsdtar",
     )?;
@@ -262,7 +266,8 @@ pub(crate) fn import(path: &Path, cancel: &CancelToken) -> Result<(Vec<Record>, 
         &Cmd::tool("bsdtar")
             .map_err(tool_error)?
             .arg("-tf")
-            .arg(path),
+            .arg(path)
+            .max_output(ARCHIVE_OUTPUT),
         cancel,
         "bsdtar",
     )?;

@@ -12,6 +12,7 @@ publish.workspace = true
 anyhow.workspace = true
 libc.workspace = true
 signal-hook = "0.3"
+zeroize = "1"
 
 [lints]
 workspace = true

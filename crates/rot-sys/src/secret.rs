@@ -3,12 +3,14 @@
 use std::fmt;
 use std::ops::Deref;
 
+use zeroize::{Zeroize, Zeroizing};
+
 #[derive(Clone, Default)]
-pub struct Secret(String);
+pub struct Secret(Zeroizing<String>);
 
 impl Secret {
     pub fn new(value: String) -> Self {
-        Secret(value)
+        Secret(Zeroizing::new(value))
     }
 
     pub fn expose(&self) -> &str {
@@ -17,10 +19,9 @@ impl Secret {
 
     pub fn from_utf8(bytes: Vec<u8>) -> Option<Self> {
         match String::from_utf8(bytes) {
-            Ok(s) => Some(Secret(s)),
+            Ok(s) => Some(Secret::new(s)),
             Err(e) => {
-                let mut b = e.into_bytes();
-                wipe_bytes(&mut b);
+                drop(Zeroizing::new(e.into_bytes()));
                 None
             }
         }
@@ -35,6 +36,11 @@ impl Secret {
     }
 
     pub fn push(&mut self, c: char) {
+        if self.0.capacity() - self.0.len() < c.len_utf8() {
+            let mut grown = Zeroizing::new(String::with_capacity(self.0.capacity().max(64) * 2));
+            grown.push_str(&self.0);
+            std::mem::swap(&mut self.0, &mut grown);
+        }
         self.0.push(c);
     }
 
@@ -43,7 +49,7 @@ impl Secret {
     }
 
     pub fn clear(&mut self) {
-        wipe(&mut self.0);
+        self.0.zeroize();
     }
 }
 
@@ -76,21 +82,8 @@ impl fmt::Display for Secret {
     }
 }
 
-impl Drop for Secret {
-    fn drop(&mut self) {
-        wipe(&mut self.0);
-    }
-}
-
 pub fn wipe_bytes(b: &mut [u8]) {
-    for x in b.iter_mut() {
-        unsafe { std::ptr::write_volatile(x, 0) };
-    }
-}
-
-fn wipe(s: &mut String) {
-    wipe_bytes(unsafe { s.as_bytes_mut() });
-    s.clear();
+    b.zeroize();
 }
 
 pub fn harden_process() {

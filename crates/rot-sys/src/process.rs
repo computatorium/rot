@@ -16,6 +16,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::cancel::CancelToken;
 use crate::secret::Secret;
@@ -37,8 +38,8 @@ pub enum Stream {
 #[derive(Debug)]
 pub struct Finished {
     pub status: ExitStatus,
-    pub stdout: Vec<u8>,
-    pub stderr: Vec<u8>,
+    pub stdout: Zeroizing<Vec<u8>>,
+    pub stderr: Zeroizing<Vec<u8>>,
     pub cancelled: bool,
     pub timed_out: Option<Duration>,
 }
@@ -95,6 +96,10 @@ pub fn describe_status(status: ExitStatus) -> String {
 
 pub const DEFAULT_CAPTURE_TIMEOUT: Duration = Duration::from_secs(60);
 
+pub const DEFAULT_MAX_OUTPUT: usize = 64 << 20;
+
+const READ_CHUNK: usize = 16 << 10;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Limit {
     Default,
@@ -109,7 +114,8 @@ pub struct Cmd {
     env: Vec<(OsString, OsString)>,
     cwd: Option<PathBuf>,
     stdin: Option<Secret>,
-    stdin_plain: Option<Vec<u8>>,
+    stdin_plain: Option<Zeroizing<Vec<u8>>>,
+    max_output: usize,
     elevation: Elevation,
     own_group: bool,
     inherit_stdio: bool,
@@ -129,6 +135,7 @@ impl Cmd {
             cwd: None,
             stdin: None,
             stdin_plain: None,
+            max_output: DEFAULT_MAX_OUTPUT,
             elevation: Elevation::None,
             own_group: false,
             inherit_stdio: false,
@@ -168,7 +175,12 @@ impl Cmd {
     }
 
     pub fn stdin_bytes(mut self, b: impl Into<Vec<u8>>) -> Self {
-        self.stdin_plain = Some(b.into());
+        self.stdin_plain = Some(Zeroizing::new(b.into()));
+        self
+    }
+
+    pub fn max_output(mut self, bytes: usize) -> Self {
+        self.max_output = bytes;
         self
     }
 
@@ -275,10 +287,13 @@ impl Cmd {
         let mut child = c
             .spawn()
             .with_context(|| format!("could not start {}", self.program.display()))?;
-        self.feed_stdin(&mut child)?;
         let pgid = self.own_group.then(|| child.id() as i32);
         if let Some(p) = pgid {
             cancel.register_group(p);
+        }
+        if let Err(e) = self.feed_stdin(&mut child) {
+            reap(&mut child, pgid, cancel);
+            return Err(e);
         }
         let status = child.wait();
         if let Some(p) = pgid {
@@ -357,9 +372,8 @@ impl Cmd {
         let watchdog = limit
             .zip(pgid)
             .map(|(limit, pgid)| Watchdog::start(limit, pgid));
-        self.feed_stdin(&mut child)?;
-
-        let (tx, rx) = mpsc::channel::<(Stream, Vec<u8>)>();
+        let (tx, rx) = mpsc::channel::<(Stream, Zeroizing<Vec<u8>>)>();
+        let cap = self.max_output as u64;
         let readers: Vec<_> = [
             (
                 Stream::Stdout,
@@ -381,17 +395,19 @@ impl Cmd {
         .map(|(kind, r)| {
             let tx = tx.clone();
             thread::spawn(move || {
-                let mut reader = BufReader::new(r);
-                let mut buf = Vec::new();
+                let mut reader = r.take(cap.saturating_add(1));
+                let mut chunk = Zeroizing::new(vec![0u8; READ_CHUNK]);
                 loop {
-                    buf.clear();
-                    match reader.read_until(b'\n', &mut buf) {
-                        Ok(0) | Err(_) => break,
-                        Ok(_) => {
-                            if tx.send((kind, buf.clone())).is_err() {
+                    match reader.read(&mut chunk) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            let got = Zeroizing::new(chunk.get(..n).unwrap_or_default().to_vec());
+                            if tx.send((kind, got)).is_err() {
                                 break;
                             }
                         }
+                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                        Err(_) => break,
                     }
                 }
             })
@@ -399,15 +415,41 @@ impl Cmd {
         .collect();
         drop(tx);
 
-        let mut stdout = Vec::new();
-        let mut stderr = Vec::new();
+        let fed = self.feed_stdin(&mut child);
+        if fed.is_err() {
+            kill_group(&mut child, pgid);
+        }
+
+        let mut stdout = Zeroizing::new(Vec::new());
+        let mut stderr = Zeroizing::new(Vec::new());
+        let mut line_out = Zeroizing::new(Vec::new());
+        let mut line_err = Zeroizing::new(Vec::new());
+        let mut exceeded = false;
 
         for (kind, chunk) in rx {
-            let line = String::from_utf8_lossy(&chunk);
-            on_line(kind, line.trim_end_matches(['\n', '\r']));
-            match kind {
-                Stream::Stdout => stdout.extend_from_slice(&chunk),
-                Stream::Stderr => stderr.extend_from_slice(&chunk),
+            let (all, line) = match kind {
+                Stream::Stdout => (&mut stdout, &mut line_out),
+                Stream::Stderr => (&mut stderr, &mut line_err),
+            };
+            if all.len() + chunk.len() > self.max_output {
+                exceeded = true;
+                kill_group(&mut child, pgid);
+                break;
+            }
+            all.extend_from_slice(&chunk);
+            for part in chunk.split_inclusive(|b| *b == b'\n') {
+                line.extend_from_slice(part);
+                if part.ends_with(b"\n") {
+                    emit(&mut on_line, kind, line);
+                }
+            }
+        }
+        for (kind, line) in [
+            (Stream::Stdout, &mut line_out),
+            (Stream::Stderr, &mut line_err),
+        ] {
+            if !exceeded && !line.is_empty() {
+                emit(&mut on_line, kind, line);
             }
         }
         for r in readers {
@@ -418,6 +460,14 @@ impl Cmd {
         if let Some(p) = pgid {
             cancel.unregister_group(p);
         }
+        if exceeded {
+            bail!(
+                "{} produced more than {} bytes of output and was stopped",
+                self.display(),
+                self.max_output
+            );
+        }
+        fed?;
         Ok(Finished {
             status,
             stdout,
@@ -466,6 +516,7 @@ impl Cmd {
             child: Some(child),
             cancel: cancel.clone(),
             pgid,
+            max_line: self.max_output as u64,
         };
         fed?;
         Ok(lines)
@@ -576,21 +627,42 @@ impl Cmd {
         anyhow::Error::new(error).context(format!("cannot start {}", self.program.display()))
     }
 
-    fn feed_stdin(&self, child: &mut std::process::Child) -> Result<()> {
-        let data: Option<Vec<u8>> = match (&self.stdin, &self.stdin_plain) {
-            (Some(s), _) => Some(s.expose().as_bytes().to_vec()),
-            (None, Some(b)) => Some(b.clone()),
+    fn feed_stdin(&self, child: &mut Child) -> Result<()> {
+        let data: Option<&[u8]> = match (&self.stdin, &self.stdin_plain) {
+            (Some(s), _) => Some(s.expose().as_bytes()),
+            (None, Some(b)) => Some(b),
             (None, None) => None,
         };
-        if let (Some(mut data), Some(mut stdin)) = (data, child.stdin.take()) {
-            let r = stdin.write_all(&data);
-            for b in data.iter_mut() {
-                unsafe { std::ptr::write_volatile(b, 0) };
-            }
-            r.context("writing to child stdin")?;
+        if let (Some(data), Some(mut stdin)) = (data, child.stdin.take()) {
+            stdin.write_all(data).context("writing to child stdin")?;
         }
         Ok(())
     }
+}
+
+fn kill_group(child: &mut Child, pgid: Option<i32>) {
+    match pgid {
+        Some(p) => unsafe {
+            libc::kill(-p, libc::SIGKILL);
+        },
+        None => {
+            let _ = child.kill();
+        }
+    }
+}
+
+fn reap(child: &mut Child, pgid: Option<i32>, cancel: &CancelToken) {
+    kill_group(child, pgid);
+    let _ = child.wait();
+    if let Some(p) = pgid {
+        cancel.unregister_group(p);
+    }
+}
+
+fn emit<F: FnMut(Stream, &str)>(on_line: &mut F, kind: Stream, line: &mut Zeroizing<Vec<u8>>) {
+    let text = Zeroizing::new(String::from_utf8_lossy(line).into_owned());
+    on_line(kind, text.trim_end_matches(['\n', '\r']));
+    line.zeroize();
 }
 
 struct Watchdog {
@@ -626,14 +698,18 @@ pub struct Lines {
     child: Option<Child>,
     cancel: CancelToken,
     pgid: i32,
+    max_line: u64,
 }
 
 const TERM_GRACE: Duration = Duration::from_secs(2);
 
 impl Lines {
     pub fn next_line(&mut self) -> Option<String> {
-        let mut buf = Vec::new();
-        match self.out.read_until(b'\n', &mut buf) {
+        let mut buf = Zeroizing::new(Vec::new());
+        match (&mut self.out)
+            .take(self.max_line)
+            .read_until(b'\n', &mut buf)
+        {
             Ok(0) | Err(_) => None,
             Ok(_) => Some(
                 String::from_utf8_lossy(&buf)

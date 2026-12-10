@@ -4719,6 +4719,7 @@ dependencies = [
  "anyhow",
  "libc",
  "signal-hook",
+ "zeroize",
 ]
 
 [[package]]

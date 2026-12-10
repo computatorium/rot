@@ -346,7 +346,7 @@ fn entry(e: &Entry, pool: &mut Pool, f: Fmt) -> Result<Node> {
         s.push(text("Key", k.as_str()));
         let mut value = Node::new("Value");
         match v {
-            Value::Plain(p) => value.kids.push(dom::Kid::Text(p.clone())),
+            Value::Plain(p) => value.kids.push(dom::Kid::Text(Zeroizing::new(p.clone()))),
             Value::Protected(p) => {
                 let attr = if f.plain {
                     "ProtectInMemory"
