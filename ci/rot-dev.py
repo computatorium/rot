@@ -86,6 +86,19 @@ def pkgbuild_var(pkgbuild: Path, name: str) -> str:
         die(f"{pkgbuild}: no {name}=")
     return m.group(1).strip().strip("'\"")
 
+def pkg_root(arch: str) -> Path:
+    return TARGET / ("pkg" if arch == "x86_64" else f"pkg-{arch}")
+
+def cross_package_env(arch: str) -> tuple[dict[str, str], list[str]]:
+    env = cross_env()
+    run(["cargo", "build", "--locked", "--release", "-p", "rot", "--bin", "rot"], cwd=ROOT)
+    run(["cargo", "build", "--locked", "--release", "--workspace", "--bins", "--target", CROSS_TRIPLE],
+        cwd=ROOT, env=env)
+    conf = TARGET / f"makepkg-{arch}.conf"
+    conf.write_text(f'source /etc/makepkg.conf\nCARCH="{arch}"\n')
+    prebuilt = {"ROT_PREBUILT_DIR": str(TARGET / CROSS_TRIPLE), "ROT_NATIVE_ROT": str(TARGET / "release" / "rot")}
+    return prebuilt, ["--config", str(conf), "--nodeps"]
+
 def cmd_packages(args: argparse.Namespace) -> None:
     require_unprivileged()
     with exclusive("packages"):
@@ -94,7 +107,9 @@ def cmd_packages(args: argparse.Namespace) -> None:
 def build_packages(args: argparse.Namespace) -> None:
     if run(["git", "-C", ROOT, "status", "--porcelain"], capture=True).strip() and not args.allow_dirty:
         warn("uncommitted changes are not included (packages build from HEAD)")
-    out_root = TARGET / "pkg"
+    arch = getattr(args, "arch", "x86_64")
+    out_root = pkg_root(arch)
+    env, conf = cross_package_env(arch) if arch == "aarch64" else ({}, [])
     for pkgdir in sorted((ROOT / "arch" / "pkgbuilds").iterdir()):
         pkgbuild = pkgdir / "PKGBUILD"
         if not pkgbuild.is_file():
@@ -112,11 +127,136 @@ def build_packages(args: argparse.Namespace) -> None:
         for extra in pkgdir.iterdir():
             if extra.is_file() and extra.name != "PKGBUILD":
                 shutil.copy2(extra, work / extra.name)
-        flags = ["--cleanbuild", "--force"] + (["--noconfirm"] if args.noconfirm else []) + \
+        flags = ["--cleanbuild", "--force", "--clean", *conf] + (["--noconfirm"] if args.noconfirm else []) + \
             (["--nocheck"] if getattr(args, "nocheck", False) else [])
-        run(["makepkg", *flags], cwd=work)
+        run(["makepkg", *flags], cwd=work, env=env)
         built = sorted(p.name for p in work.glob("*.pkg.tar.zst"))
         print(f"{pkgdir.name}: {' '.join(built)}")
+
+ARCHES = ("x86_64", "aarch64")
+ALARM_MIRROR = "http://mirror.archlinuxarm.org/aarch64"
+ALARM_REPOS = ("core", "extra", "alarm")
+CROSS_TRIPLE = "aarch64-unknown-linux-gnu"
+CROSS_TOOLS = {"cargo", "python", "librsvg", "clang", "pkgconf"}
+SYSROOT = TARGET / "sysroot-aarch64"
+SYSROOT_CACHE = TARGET / "sysroot-aarch64-cache"
+
+def fetch(url: str, dest: Path, sha256: str | None = None, md5: str | None = None) -> None:
+    if dest.is_file():
+        return
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    part = dest.with_suffix(dest.suffix + ".part")
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(url, timeout=120) as r, open(part, "wb") as f:
+                shutil.copyfileobj(r, f)
+            break
+        except OSError as e:
+            if attempt == 3:
+                die(f"could not download {url}: {e}")
+            time.sleep(2 * (attempt + 1))
+    if sha256 is not None:
+        h = hashlib.sha256(part.read_bytes()).hexdigest()
+        if h != sha256:
+            part.unlink()
+            die(f"checksum mismatch for {url}")
+    if md5 is not None and hashlib.md5(part.read_bytes()).hexdigest() != md5:
+        part.unlink()
+        die(f"checksum mismatch for {url}")
+    part.rename(dest)
+
+def read_db(path: Path, repo: str) -> dict[str, dict[str, list[str]]]:
+    entries: dict[str, dict[str, list[str]]] = {}
+    with tarfile.open(path) as t:
+        for m in t.getmembers():
+            directory, _, leaf = m.name.partition("/")
+            f = t.extractfile(m) if leaf in ("desc", "depends") else None
+            if f is None:
+                continue
+            fields = entries.setdefault(directory, {"REPO": [repo]})
+            key = ""
+            for line in f.read().decode().split("\n"):
+                if line.startswith("%") and line.endswith("%"):
+                    key = line.strip("%")
+                    fields[key] = []
+                elif line and key:
+                    fields[key].append(line)
+    return {fields["NAME"][0]: fields for fields in entries.values() if "NAME" in fields}
+
+def dep_name(spec: str) -> str:
+    return re.split(r"[<>=]", spec, maxsplit=1)[0]
+
+def native_roots() -> list[str]:
+    text = (ROOT / "arch" / "pkgbuilds" / "rot" / "PKGBUILD").read_text()
+    m = re.search(r"^makedepends=\((.*?)\)", text, re.M | re.S)
+    if m is None:
+        die("PKGBUILD: no makedepends=")
+    return sorted(set(m.group(1).split()) - CROSS_TOOLS | {"glibc", "gcc-libs"})
+
+def resolve_closure(roots: Sequence[str], db: dict[str, dict[str, list[str]]]) -> list[str]:
+    providers: dict[str, str] = {}
+    for name, fields in db.items():
+        providers.setdefault(name, name)
+        for prov in fields.get("PROVIDES", []):
+            providers.setdefault(dep_name(prov), name)
+    chosen: list[str] = []
+    seen: set[str] = set()
+    queue = list(roots)
+    while queue:
+        want = dep_name(queue.pop())
+        found = providers.get(want)
+        if found is None:
+            die(f"no Arch Linux ARM package provides {want}")
+        if found in seen:
+            continue
+        seen.add(found)
+        chosen.append(found)
+        queue += db[found].get("DEPENDS", [])
+    return sorted(chosen)
+
+def cmd_sysroot(args: argparse.Namespace) -> None:
+    require_unprivileged()
+    if args.arch != "aarch64":
+        die("sysroot is for aarch64 only")
+    with exclusive("sysroot"):
+        db: dict[str, dict[str, list[str]]] = {}
+        for repo in ALARM_REPOS:
+            dbfile = SYSROOT_CACHE / f"{repo}.db"
+            dbfile.unlink(missing_ok=True)
+            fetch(f"{ALARM_MIRROR}/{repo}/{repo}.db", dbfile)
+            for name, fields in read_db(dbfile, repo).items():
+                db.setdefault(name, fields)
+        names = resolve_closure(native_roots(), db)
+        remove_tree(SYSROOT)
+        SYSROOT.mkdir(parents=True)
+        for name in names:
+            fields = db[name]
+            filename = fields["FILENAME"][0]
+            archive = SYSROOT_CACHE / filename
+            fetch(f"{ALARM_MIRROR}/{fields['REPO'][0]}/{filename}", archive, fields["SHA256SUM"][0])
+            run(["bsdtar", "-xf", archive, "-C", SYSROOT, "--no-same-owner", "--exclude", ".[A-Z]*"])
+        for link in ("lib", "bin", "sbin"):
+            if not (SYSROOT / link).exists():
+                (SYSROOT / link).symlink_to(f"usr/{link}")
+        print(f"sysroot: {len(names)} packages in {SYSROOT}")
+
+def cross_env() -> dict[str, str]:
+    if not (SYSROOT / "usr" / "lib").is_dir():
+        die("no aarch64 sysroot: run `ci/rot-dev.py sysroot --arch aarch64` first")
+    sysroot = str(SYSROOT)
+    lib = f"{sysroot}/usr/lib"
+    triple = CROSS_TRIPLE.upper().replace("-", "_")
+    return {
+        "PKG_CONFIG_ALLOW_CROSS": "1",
+        "PKG_CONFIG_SYSROOT_DIR": sysroot,
+        "PKG_CONFIG_LIBDIR": f"{lib}/pkgconfig:{sysroot}/usr/share/pkgconfig",
+        f"CARGO_TARGET_{triple}_LINKER": "aarch64-linux-gnu-gcc",
+        f"CARGO_TARGET_{triple}_RUSTFLAGS": f"-C link-arg=--sysroot={sysroot} -C link-arg=-Wl,-rpath-link,{lib} -C link-arg=-Wl,--allow-shlib-undefined",
+        "LD": "aarch64-linux-gnu-ld",
+        f"CC_{CROSS_TRIPLE.replace('-', '_')}": "aarch64-linux-gnu-gcc",
+        f"CFLAGS_{CROSS_TRIPLE.replace('-', '_')}": f"--sysroot={sysroot}",
+        f"BINDGEN_EXTRA_CLANG_ARGS_{CROSS_TRIPLE.replace('-', '_')}": f"--sysroot={sysroot} --target=aarch64-linux-gnu",
+    }
 
 KEY_HOME = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "rot-dev" / "gnupg"
 KEYRING_DIR = ROOT / "arch" / "keyring"
@@ -326,6 +466,39 @@ VM_KEY = VM / "id"
 OVMF_CODE = Path("/usr/share/edk2/x64/OVMF_CODE.4m.fd")
 OVMF_VARS = Path("/usr/share/edk2/x64/OVMF_VARS.4m.fd")
 IMAGE = "https://geo.mirror.pkgbuild.com/images/latest/Arch-Linux-x86_64-cloudimg.qcow2"
+AARCH64_FIRMWARE = Path("/usr/share/edk2/aarch64/QEMU_EFI.fd")
+AARCH64_VARS = Path("/usr/share/edk2/aarch64/QEMU_VARS.fd")
+ALARM_TARBALL = "http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz"
+ARM_DISK_SIZE = "12G"
+ARM_PORT = 2230
+ARM_CMDLINE = "root=/dev/vda rw rootwait console=ttyAMA0,115200"
+ARM_IMAGE_SCRIPT = """set -eu
+tarball=$1 root=$2 image=$3 size=$4 pubkey=$5
+bsdtar -xpf "$tarball" -C "$root"
+chmod -R u+rwX "$root"
+echo rotvm > "$root/etc/hostname"
+echo 'arch:x:1001:1001::/home/arch:/bin/bash' >> "$root/etc/passwd"
+echo 'arch:*:19000:0:99999:7:::' >> "$root/etc/shadow"
+echo 'arch:x:1001:' >> "$root/etc/group"
+install -d -m 755 -o 1001 -g 1001 "$root/home/arch"
+install -d -m 700 -o 1001 -g 1001 "$root/home/arch/.ssh"
+install -m 600 -o 1001 -g 1001 /dev/null "$root/home/arch/.ssh/authorized_keys"
+printf '%s\n' "$pubkey" > "$root/home/arch/.ssh/authorized_keys"
+install -d -m 700 "$root/root/.ssh"
+printf '%s\n' "$pubkey" > "$root/root/.ssh/authorized_keys"
+chmod 600 "$root/root/.ssh/authorized_keys"
+mkdir -p "$root/etc/ssh/sshd_config.d"
+printf 'PermitRootLogin prohibit-password\n' > "$root/etc/ssh/sshd_config.d/10-rot-dev.conf"
+printf '[Match]\nName=en* eth*\n\n[Network]\nDHCP=yes\n' > "$root/etc/systemd/network/20-wired.network"
+wants="$root/etc/systemd/system/multi-user.target.wants"
+mkdir -p "$wants"
+ln -sf /usr/lib/systemd/system/systemd-networkd.service "$wants/systemd-networkd.service"
+ln -sf /usr/lib/systemd/system/sshd.service "$wants/sshd.service"
+rm -f "$root/etc/resolv.conf"
+echo 'nameserver 10.0.2.3' > "$root/etc/resolv.conf"
+truncate -s "$size" "$image"
+mke2fs -q -F -t ext4 -L rootfs -d "$root" "$image"
+"""
 
 SERIAL_CREDENTIALS = ["-smbios", "type=11,value=io.systemd.credential:getty.ttys.serial=ttyS0",
                       "-smbios", "type=11,value=io.systemd.boot.kernel-cmdline-extra=console=tty0 console=ttyS0,,115200"]
@@ -376,10 +549,11 @@ def sendkey_names(text: str) -> list[str]:
 
 class Vm:
 
-    def __init__(self, name: str, port: int, seed_port: int) -> None:
+    def __init__(self, name: str, port: int, seed_port: int, arch: str = "x86_64") -> None:
         if name and not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name):
             die(f"VM name {name!r}: use lower-case letters, digits and '-'")
         self.name = name
+        self.arch = arch
         self.dir = VM / name if name else VM
         self.port = port
         self.seed_port = seed_port
@@ -397,10 +571,10 @@ class Vm:
             return False
         return True
 
-    def ssh_base(self) -> list[str]:
+    def ssh_base(self, user: str = "arch") -> list[str]:
         return ["ssh", "-q", "-i", str(VM_KEY), "-o", "StrictHostKeyChecking=no",
                 "-o", "UserKnownHostsFile=/dev/null", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=15",
-                "-p", str(self.port), "arch@127.0.0.1"]
+                "-p", str(self.port), f"{user}@127.0.0.1"]
 
     def ssh(self, *cmd: str, capture: bool = False) -> str:
         return run([*self.ssh_base(), *cmd], capture=capture)
@@ -464,15 +638,23 @@ class Vm:
                 pass
             seed_pid.unlink()
 
+    def machine(self, memory: str) -> list[str]:
+        if self.arch == "aarch64":
+            return ["qemu-system-aarch64", "-M", "virt", "-cpu", "max", "-smp", "4", "-m", memory,
+                    "-device", "virtio-gpu-pci", "-device", "virtio-keyboard-pci",
+                    "-device", "virtio-mouse-pci", "-device", "virtio-rng-pci"]
+        return ["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-smp", "4", "-m", memory,
+                "-device", "virtio-vga"]
+
     def start(self, args: list[str], *, ssh: bool, memory: str = "4096") -> None:
         if self.running():
             die(f"the VM {self.name or 'test'} is already running (`vm down` first)")
         fwd = f",hostfwd=tcp:127.0.0.1:{self.port}-:22" if ssh else ""
         self.path("serial.log").unlink(missing_ok=True)
         try:
-            run(["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-smp", "4", "-m", memory, *args,
+            run([*self.machine(memory), *args,
                  "-nic", f"user,model=virtio-net-pci{fwd}",
-                 "-device", "virtio-vga", "-display", "none",
+                 "-display", "none",
                  "-monitor", f"unix:{self.path('monitor.sock')},server,nowait",
                  "-chardev", f"socket,id=ser0,path={self.path('serial.sock')},server=on,wait=off,logfile={self.path('serial.log')}",
                  "-serial", "chardev:ser0", "-daemonize", "-pidfile", self.path("qemu.pid")])
@@ -490,8 +672,79 @@ class Vm:
             time.sleep(3)
         die(f"the VM did not come up; see {self.path('serial.log')}")
 
+    def build_arm_image(self) -> None:
+        if not VM_KEY.is_file():
+            run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", VM_KEY])
+        cache = VM / "alarm"
+        tarball = cache / "ArchLinuxARM-aarch64-latest.tar.gz"
+        if not tarball.is_file():
+            note("downloading the Arch Linux ARM root filesystem (checksum-verified)…")
+            md5 = urllib.request.urlopen(ALARM_TARBALL + ".md5", timeout=60).read().decode().split()[0]
+            fetch(ALARM_TARBALL, tarball, md5=md5)
+        root = self.path("rootfs")
+        remove_tree(root)
+        root.mkdir(parents=True)
+        image = self.path("disk.img")
+        note("building the root filesystem image (bsdtar and mke2fs -d under fakeroot, no privileges)…")
+        run(["fakeroot", "--", "sh", "-c", ARM_IMAGE_SCRIPT, "sh", tarball, root, image, ARM_DISK_SIZE,
+             (VM / "id.pub").read_text().strip()])
+        boot = self.path("boot")
+        remove_tree(boot)
+        boot.mkdir()
+        for name in ("Image", "initramfs-linux.img"):
+            shutil.copy2(root / "boot" / name, boot / name)
+        remove_tree(root)
+
+    def arm_firmware(self) -> list[str]:
+        for f in (AARCH64_FIRMWARE, AARCH64_VARS):
+            if not f.is_file():
+                die(f"{f} missing: install edk2-aarch64")
+        vars_file = self.path("vars.fd")
+        if not vars_file.is_file():
+            shutil.copyfile(AARCH64_VARS, vars_file)
+        return ["-drive", f"if=pflash,format=raw,readonly=on,file={AARCH64_FIRMWARE}",
+                "-drive", f"if=pflash,format=raw,file={vars_file}"]
+
+    def up_arm(self) -> None:
+        self.dir.mkdir(parents=True, exist_ok=True)
+        if not self.path("disk.img").is_file():
+            self.build_arm_image()
+        if self.running():
+            note("VM already running")
+            self.init_keyring()
+            return
+        drives = ["-drive", f"file={self.path('disk.img')},if=none,id=sys,format=raw,cache=unsafe",
+                  "-device", "virtio-blk-pci,drive=sys", *self.disk_args(self.disks(), 1)]
+        self.start([*self.arm_firmware(), "-kernel", str(self.path("boot/Image")),
+                    "-initrd", str(self.path("boot/initramfs-linux.img")), "-append", ARM_CMDLINE, *drives],
+                   ssh=True)
+        self.wait_ssh(300)
+        self.init_keyring()
+
+    def root_sh(self, script: str, check: bool = True) -> int:
+        r = subprocess.run([*self.ssh_base("root"), "sh", "-c", shlex_quote(script)], check=False)
+        if check and r.returncode != 0:
+            die(f"in the VM: {script} failed with exit status {r.returncode}")
+        return r.returncode
+
+    def init_keyring(self) -> None:
+        self.root_sh("pacman-key --list-keys alarm >/dev/null 2>&1 || "
+                     "{ pacman-key --init && pacman-key --populate archlinuxarm; }")
+        if self.root_sh("command -v sudo >/dev/null", check=False) != 0:
+            self.root_sh("mkdir -p /etc/pacman.d/hooks; for h in $(grep -l daemon-reexec /usr/share/libalpm/hooks/*); do "
+                         "ln -sf /dev/null /etc/pacman.d/hooks/$(basename $h); done; "
+                         "pacman -Syu --noconfirm --ignore linux-aarch64 sudo")
+            self.root_sh("systemctl reboot", check=False)
+            time.sleep(30)
+            self.wait_ssh(300)
+        self.root_sh("mkdir -p /etc/sudoers.d; echo 'arch ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/arch; "
+                     "chmod 440 /etc/sudoers.d/arch")
+
     def up(self, bios: bool) -> None:
         require_unprivileged()
+        if self.arch == "aarch64":
+            self.up_arm()
+            return
         self.dir.mkdir(parents=True, exist_ok=True)
         if not BASE_IMAGE.is_file():
             note("downloading the Arch cloud image (checksum-verified)…")
@@ -531,12 +784,13 @@ class Vm:
 
     def down(self) -> None:
         if self.running():
-            if self.path("seed.pid").is_file():
-                subprocess.run([*self.ssh_base(), "sudo", "systemctl", "poweroff"], check=False,
+            if self.arch == "aarch64" or self.path("seed.pid").is_file():
+                subprocess.run([*self.ssh_base("root" if self.arch == "aarch64" else "arch"),
+                                *([] if self.arch == "aarch64" else ["sudo"]), "systemctl", "poweroff"], check=False,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
             else:
                 self.monitor("system_powerdown")
-            for _ in range(30):
+            for _ in range(120 if self.arch == "aarch64" else 30):
                 if not self.running():
                     break
                 time.sleep(1)
@@ -633,7 +887,7 @@ class Vm:
 def vm_trailing_options(args: argparse.Namespace) -> None:
     rest, i = [], 0
     flags = {"--bios"}
-    valued = {"--port", "--seed-port", "--name", "--user", "--timeout", "--disk"}
+    valued = {"--port", "--seed-port", "--name", "--user", "--timeout", "--disk", "--arch"}
     while i < len(args.rest):
         a = args.rest[i]
         if a == "--":
@@ -659,7 +913,8 @@ def vm_trailing_options(args: argparse.Namespace) -> None:
 
 def cmd_vm(args: argparse.Namespace) -> None:
     vm_trailing_options(args)
-    vm = Vm(args.name, args.port, args.seed_port)
+    arm = args.arch == "aarch64"
+    vm = Vm(args.name or ("arm" if arm else ""), args.port or (ARM_PORT if arm else 2222), args.seed_port, args.arch)
     match args.action:
         case "up":
             vm.up(args.bios)
@@ -674,10 +929,10 @@ def cmd_vm(args: argparse.Namespace) -> None:
                 die("vm fetch <remote path> <local path>")
             vm.copy_out(args.rest[0], Path(args.rest[1]))
         case "install":
-            cmd_packages(argparse.Namespace(allow_dirty=True, noconfirm=True, nocheck=True))
-            pkgs = sorted((TARGET / "pkg").glob("*/*.pkg.tar.zst"))
+            cmd_packages(argparse.Namespace(allow_dirty=True, noconfirm=True, nocheck=True, arch=args.arch))
+            pkgs = sorted(pkg_root(args.arch).glob("*/*.pkg.tar.zst"))
             vm.copy_in(pkgs)
-            vm.ssh("sudo", "pacman", "-Syu", "--noconfirm")
+            vm.ssh("sudo", "pacman", "-Syu", "--noconfirm", *(["--ignore", "linux-aarch64"] if arm else []))
             ssh_rule = vm.dir / "rot-dev-ssh.nft"
             ssh_rule.write_text("add rule inet rot input tcp dport 22 accept\n")
             vm.copy_in([ssh_rule])
@@ -947,7 +1202,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--noconfirm", action="store_true", help="pass --noconfirm to makepkg")
     p.add_argument("--allow-dirty", action="store_true", help="do not mention uncommitted changes")
     p.add_argument("--nocheck", action="store_true", help="skip the PKGBUILD's check() (tests)")
+    p.add_argument("--arch", choices=ARCHES, default="x86_64",
+                   help="target architecture; aarch64 packages the cross-built binaries (see sysroot)")
     p.set_defaults(fn=cmd_packages)
+    p = sub.add_parser("sysroot", help="fetch the Arch Linux ARM build dependencies into target/sysroot-<arch>")
+    p.add_argument("--arch", choices=["aarch64"], default="aarch64")
+    p.set_defaults(fn=cmd_sysroot)
     p = sub.add_parser("key", help="Rot signing key: init | export | show | extend")
     p.add_argument("action", choices=["init", "export", "show", "passwd", "extend"])
     p.set_defaults(fn=cmd_key)
@@ -973,7 +1233,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--disk", default="extra", help="boot-installed: the disk <name>.qcow2 to boot")
     p.add_argument("--user", default="root", help="console: account to log in as")
     p.add_argument("--timeout", type=int, default=300, help="console, wait-login: seconds")
-    p.add_argument("--port", type=int, default=int(os.environ.get("ROT_VM_PORT", "2222")))
+    p.add_argument("--arch", choices=ARCHES, default="x86_64",
+                   help="aarch64: an Arch Linux ARM VM under qemu-system-aarch64 (TCG), in target/vm/arm")
+    p.add_argument("--port", type=int, default=int(os.environ["ROT_VM_PORT"]) if "ROT_VM_PORT" in os.environ else None)
     p.add_argument("--seed-port", type=int, default=int(os.environ.get("ROT_VM_SEED_PORT", "8642")))
     p.set_defaults(fn=cmd_vm)
     p = sub.add_parser("check-catalog", help="verify catalog names against live repositories and the AUR")
