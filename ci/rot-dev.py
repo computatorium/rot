@@ -220,9 +220,15 @@ def cmd_publish(args: argparse.Namespace) -> None:
         print(f"published {tag}: {len(list(staging.iterdir()))} files")
     note("then set `published = true` for the rot repository in arch/catalog.toml")
 
+ISO_VM_MARKER = "ROT_ISO_BUILD_VM"
+ISO_DATED = ("iso_label", "iso_version")
+
+def dated(value: str) -> str:
+    return f"$(date --date=\"@${{SOURCE_DATE_EPOCH:-$(date +%s)}}\" +'{value}')"
+
 def cmd_iso(args: argparse.Namespace) -> None:
-    if os.geteuid() != 0:
-        die("mkarchiso needs root: run `sudo ci/rot-dev.py iso` (or build inside a VM)")
+    if os.environ.get(ISO_VM_MARKER) != "1" or os.geteuid() != 0:
+        die("the ISO is built only inside the build VM: run `ci/rot-dev.py iso-vm`")
     releng = Path("/usr/share/archiso/configs/releng")
     if not releng.is_dir():
         die("archiso is not installed")
@@ -249,10 +255,14 @@ def cmd_iso(args: argparse.Namespace) -> None:
     shutil.copytree(repo, profile / "airootfs" / "opt" / "rot" / "repo")
     profiledef = profile / "profiledef.sh"
     text = profiledef.read_text()
-    for key in ("iso_name", "iso_label", "iso_publisher", "iso_application"):
-        value = str(overlay[key]).replace('"', "")
-        text = re.sub(rf"^{key}=.*$", f'{key}="{value}"', text, flags=re.M)
+    for key in ("iso_name", "iso_label", "iso_version", "iso_publisher", "iso_application"):
+        value = str(overlay[key]).replace('"', "").replace("'", "")
+        line = f'{key}="{dated(value) if key in ISO_DATED else value}"'
+        text = re.sub(rf"^{key}=.*$", line.replace("\\", "\\\\"), text, flags=re.M)
     profiledef.write_text(text)
+    sshd = profile / "airootfs" / "etc" / "systemd" / "system" / "multi-user.target.wants" / "sshd.service"
+    sshd.unlink(missing_ok=True)
+    remove_tree(profile / "airootfs" / "etc" / "ssh")
     rot = TARGET / "release" / "rot"
     if not rot.is_file():
         die("target/release/rot is missing: run `cargo build --release -p rot` as your user first")
@@ -468,13 +478,12 @@ class Vm:
         if not iso.is_file():
             die(f"{iso} does not exist (build it with `ci/rot-dev.py iso-vm`)")
         self.dir.mkdir(parents=True, exist_ok=True)
-        if not VM_KEY.is_file():
-            run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", VM_KEY])
         cd = ["-drive", f"file={iso},media=cdrom,if=none,id=cd,readonly=on",
               "-device", "virtio-scsi-pci", "-device", "scsi-cd,drive=cd,bootindex=0"]
-        self.start([*self.firmware(bios, "vars.fd", True), *self.seed(), *cd, *self.disk_args(self.disks(), 1),
-                    *SERIAL_CREDENTIALS], ssh=True)
-        self.wait_ssh()
+        self.start([*self.firmware(bios, "vars.fd", True), *cd, *self.disk_args(self.disks(), 1),
+                    *SERIAL_CREDENTIALS], ssh=False)
+        note(f"booting {iso.name}; drive it with `vm console`, `vm serial`, `vm keys` and `vm shot` "
+             f"(serial log: {self.path('serial.log')})")
 
     def boot_disk(self, disk: Path, bios: bool) -> None:
         if not disk.is_file():
@@ -513,6 +522,18 @@ class Vm:
                 return s.recv(65536).decode(errors="replace")
             except TimeoutError:
                 return ""
+
+    def wait_login(self, timeout: int) -> None:
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            log = self.path("serial.log")
+            if log.is_file() and b"login: " in log.read_bytes():
+                note("login prompt on the serial console")
+                return
+            if not self.running():
+                die(f"the VM stopped; see {self.path('serial.log')}")
+            time.sleep(2)
+        die(f"no login prompt within {timeout} s; see {self.path('serial.log')}")
 
     def keys(self, text: str, delay: float) -> None:
         for k in sendkey_names(text):
@@ -659,17 +680,7 @@ def cmd_vm(args: argparse.Namespace) -> None:
                 die("vm console [--user NAME] -- <command>  (password in ROT_VM_PASSWORD)")
             sys.exit(vm.console(args.user, os.environ.get("ROT_VM_PASSWORD", ""), " ".join(args.rest), args.timeout))
         case "wait-login":
-
-            end = time.monotonic() + args.timeout
-            while time.monotonic() < end:
-                log = vm.path("serial.log")
-                if log.is_file() and b"login: " in log.read_bytes():
-                    note("login prompt on the serial console")
-                    return
-                if not vm.running():
-                    die(f"the VM stopped; see {vm.path('serial.log')}")
-                time.sleep(2)
-            die(f"no login prompt within {args.timeout} s; see {vm.path('serial.log')}")
+            vm.wait_login(args.timeout)
         case "down":
             vm.down()
         case "reset":
@@ -712,7 +723,7 @@ def cmd_iso_vm(args: argparse.Namespace) -> None:
                 "mkdir -p ~/rot/target/pkg/rot ~/rot/target/release",
                 "mv /tmp/*.pkg.tar.zst ~/rot/target/pkg/rot/",
                 "mv /tmp/rot ~/rot/target/release/rot",
-                "sudo python3 -I ~/rot/ci/rot-dev.py iso",
+                f"sudo env {ISO_VM_MARKER}=1 python3 -I ~/rot/ci/rot-dev.py iso",
                 "ls ~/rot/target/iso/out/",
             ])
             names = vm.ssh("bash", "-c", shlex_quote(script), capture=True).split()
