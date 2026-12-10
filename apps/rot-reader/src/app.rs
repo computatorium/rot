@@ -510,15 +510,12 @@ impl Reader {
             ),
             Layout::default().grow(1.0),
         );
-        let thumbs = Rc::new(RefCell::new(ThumbData::new(
-            m.icon_xl * 4.0,
-            cfg.cache_bytes(),
-        )));
+        let thumbs = Rc::new(RefCell::new(ThumbData::new(m.icon_hero, cfg.cache_bytes())));
         let grid = ui.add(
             side_tabs,
             IconGrid::new(ThumbModel(thumbs.clone()))
                 .multi(false)
-                .icon_size(m.icon_xl * 2.0),
+                .icon_size(m.icon_xl2),
             Layout::default().grow(1.0),
         );
         let marks = ui.add(

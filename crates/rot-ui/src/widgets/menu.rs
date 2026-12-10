@@ -650,7 +650,7 @@ impl Widget for MenuPanel {
             );
             match it.kind {
                 ItemKind::Check if it.checked => {
-                    let sw = (s * 1.6).max(1.5);
+                    let sw = super::tick_stroke(cx);
                     self.check
                         .draw(cx.painter, ibox, fg, Some(sw), super::check_mark);
                 }
@@ -1239,7 +1239,10 @@ impl Widget for ContextMenu {
                 let b = cx.bounds;
                 let (x, y) = match self.pointer {
                     Some((x, y)) if b.contains(x, y) => (x, y),
-                    _ => (b.x0 + 8.0, b.y0 + 8.0),
+                    _ => {
+                        let inset = cx.theme.metrics.sm;
+                        (b.x0 + inset, b.y0 + inset)
+                    }
                 };
                 self.open_at(cx, x, y, true);
                 true

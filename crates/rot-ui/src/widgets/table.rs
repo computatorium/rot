@@ -548,6 +548,8 @@ enum Grab {
     },
 }
 
+const INDENT_ROWS: f32 = 0.75;
+
 pub struct Table<M: TableModel> {
     model: M,
     columns: Vec<Column>,
@@ -1220,7 +1222,7 @@ impl<M: TableModel> Table<M> {
     }
 
     fn indent(&self) -> f32 {
-        self.row_h * 0.75
+        self.row_h * INDENT_ROWS
     }
 
     fn anchor_row(&self) -> usize {
@@ -1876,7 +1878,7 @@ impl<M: TableModel> Widget for Table<M> {
                     let thumb = self.model.thumbnail(i);
                     let name = self.model.icon(i);
                     if thumb.is_some() || name.is_some() {
-                        let sz = (self.row_h - 4.0).max(8.0).floor();
+                        let sz = cx.theme.metrics.row_icon();
                         let ix = cell_px.x0 + pad + px(indent, s);
                         let area = PxRect::new(ix, rp.y0, ix + px(sz, s), rp.y1);
                         super::paint_icon(cx, name.as_deref(), thumb.as_ref(), sz, area, None);

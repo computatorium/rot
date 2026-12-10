@@ -252,6 +252,12 @@ pub(crate) fn bar_with_text(
     cx.painter.set_clip(clip);
 }
 
+const TICK_WEIGHT: f32 = 1.6;
+
+pub(crate) fn tick_stroke(cx: &crate::PaintCx<'_, '_>) -> f32 {
+    cx.line(cx.theme.metrics.border) as f32 * TICK_WEIGHT
+}
+
 pub(crate) fn check_mark(w: f32, h: f32) -> Option<tiny_skia::Path> {
     let mut pb = tiny_skia::PathBuilder::new();
     pb.move_to(w * 0.2, h * 0.52);

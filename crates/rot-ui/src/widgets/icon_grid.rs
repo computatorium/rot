@@ -21,7 +21,7 @@ pub struct IconGrid<M: TableModel> {
     model: M,
     sel: Selection,
     multi: bool,
-    icon_size: f32,
+    icon_size: Option<f32>,
     offset: f32,
 
     cell: (f32, f32),
@@ -47,7 +47,7 @@ impl<M: TableModel> IconGrid<M> {
             model,
             sel: Selection::new(),
             multi: true,
-            icon_size: 48.0,
+            icon_size: None,
             offset: 0.0,
             cell: (0.0, 0.0),
             cols: 1,
@@ -91,8 +91,12 @@ impl<M: TableModel> IconGrid<M> {
         self
     }
 
+    fn side(&self, m: &crate::Metrics) -> f32 {
+        self.icon_size.unwrap_or(m.icon_lg)
+    }
+
     pub fn icon_size(mut self, s: f32) -> IconGrid<M> {
-        self.icon_size = s;
+        self.icon_size = Some(s);
         self
     }
 
@@ -329,8 +333,9 @@ impl<M: TableModel> IconGrid<M> {
 impl<M: TableModel> Widget for IconGrid<M> {
     fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
         let m = cx.theme.metrics;
-        let w = self.icon_size * 2.0 + m.md;
-        Measured::from((w, self.icon_size * 2.0 + m.control_h))
+        let side = self.side(&m);
+        let w = side * 2.0 + m.md;
+        Measured::from((w, side * 2.0 + m.control_h))
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {
@@ -346,6 +351,7 @@ impl<M: TableModel> Widget for IconGrid<M> {
             .sync(face, |b, _| b.clone().with_align(Align::Center));
         let label_face = self.label_face.get(face, 0);
         let line_h = m.line_h;
+        let side = self.side(&m);
         let pad = m.sm;
         let clip = cx.painter.clip();
         let view_px = snap(self.view, s).intersect(&clip);
@@ -356,10 +362,10 @@ impl<M: TableModel> Widget for IconGrid<M> {
             let b = self.item_bounds(i);
             let ip = snap(
                 Bounds::new(
-                    b.x0 + (b.w() - self.icon_size) / 2.0,
+                    b.x0 + (b.w() - side) / 2.0,
                     b.y0 + pad,
-                    b.x0 + (b.w() + self.icon_size) / 2.0,
-                    b.y0 + pad + self.icon_size,
+                    b.x0 + (b.w() + side) / 2.0,
+                    b.y0 + pad + side,
                 ),
                 s,
             );
@@ -373,19 +379,12 @@ impl<M: TableModel> Widget for IconGrid<M> {
             }
             let name = self.model.icon(i);
             let thumb = self.model.thumbnail(i);
-            paint_icon(
-                cx,
-                name.as_deref(),
-                thumb.as_ref(),
-                self.icon_size,
-                ip,
-                None,
-            );
+            paint_icon(cx, name.as_deref(), thumb.as_ref(), side, ip, None);
             let tw = b.w() - 2.0 * pad;
             let l = cx
                 .text
                 .layout_cached(&self.model.cell(i, 0).text, label_face, Some(tw), s);
-            let ty = b.y0 + 2.0 * pad + self.icon_size;
+            let ty = b.y0 + 2.0 * pad + side;
             let lb = Bounds::new(b.x0 + pad, ty, b.x1 - pad, (ty + 2.0 * line_h).min(b.y1));
             let lp = snap(lb, s);
             let tclip = lp.intersect(&view_px);
@@ -642,8 +641,9 @@ impl<M: TableModel> Widget for IconGrid<M> {
 impl<M: TableModel> IconGrid<M> {
     fn layout(&mut self, b: Bounds, bar: f32, pad: f32, theme: &crate::Theme) {
         let line_h = theme.metrics.line_h;
-        let cw = (self.icon_size * 2.0).max(self.icon_size + 4.0 * pad);
-        let ch = self.icon_size + 3.0 * pad + 2.0 * line_h;
+        let side = self.side(&theme.metrics);
+        let cw = (side * 2.0).max(side + 4.0 * pad);
+        let ch = side + 3.0 * pad + 2.0 * line_h;
         self.view = Bounds::new(b.x0, b.y0, (b.x1 - bar).max(b.x0), b.y1);
         self.cols = ((self.view.w() / cw).floor() as usize).max(1);
 

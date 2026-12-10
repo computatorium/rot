@@ -286,7 +286,7 @@ impl Widget for List {
                 .map(|d| cx.text.layout_cached(d, st_detail, None, s));
             let mut lead = pad;
             if let Some(name) = &row.icon {
-                let sz = (self.row_h - 4.0).max(8.0).floor();
+                let sz = cx.theme.metrics.row_icon();
                 let w = px(sz, s);
                 let area = PxRect::new(rp.x0 + pad, rp.y0, rp.x0 + pad + w, rp.y1);
                 cx.painter.set_clip(list_clip.intersect(&rp));

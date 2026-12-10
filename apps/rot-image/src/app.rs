@@ -397,7 +397,7 @@ impl Viewer {
                 thumbs: thumbs.clone(),
             })
             .multi(false)
-            .icon_size(m.icon_xl * 2.0),
+            .icon_size(m.icon_xl2),
             Layout::default().grow(1.0),
         );
         ui.update(grid, |g| {

@@ -214,6 +214,7 @@ struct ImageDelegate {
     crop: Option<Crop>,
     hover: Option<(f32, f32)>,
     empty: Option<Empty>,
+    grab: f32,
 }
 
 impl ImageDelegate {
@@ -406,6 +407,7 @@ impl CanvasDelegate for ImageDelegate {
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>, offset: (f32, f32)) {
         self.view = (cx.bounds.w(), cx.bounds.h());
+        self.grab = cx.theme.metrics.md;
         let Some(img) = self.image.clone() else {
             if let Some(e) = &self.empty {
                 let look = cx.look(&cx.theme.window);
@@ -572,7 +574,7 @@ impl CanvasDelegate for ImageDelegate {
         };
         match c
             .rect
-            .map(|r| crop_handle_at(r, p, 8.0 / self.zoom.level()))
+            .map(|r| crop_handle_at(r, p, self.grab / self.zoom.level()))
         {
             Some(h) if h.corner() => CursorShape::Default,
             Some(h) if h.left || h.right => CursorShape::ResizeCol,
@@ -777,6 +779,7 @@ impl ImageView {
                 crop: None,
                 hover: None,
                 empty: None,
+                grab: 0.0,
             })
             .focusable(true),
         }

@@ -265,7 +265,7 @@ impl Media {
         );
         let cover = ui.add(
             art,
-            Icon::named("audio-x-generic", m.icon_xl * 4.0),
+            Icon::named("audio-x-generic", m.icon_hero),
             Layout::default(),
         );
         let title = ui.add(art, Label::new("Nothing playing"), Layout::default());
@@ -302,7 +302,7 @@ impl Media {
                 albums: true,
                 ..GroupModel::default()
             })
-            .icon_size(m.icon_xl * 3.0),
+            .icon_size(m.icon_xl3),
             Layout::default().grow(1.0),
         );
         let artists_page = ui.add(area, Container::with_background(), column());
