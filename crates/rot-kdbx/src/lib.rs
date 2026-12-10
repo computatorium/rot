@@ -1,0 +1,161 @@
+mod blocks;
+mod cipher;
+mod crypto;
+mod cursor;
+mod error;
+pub mod file;
+mod header;
+mod inner;
+mod kdf;
+mod key;
+pub mod keyfile;
+pub mod merge;
+mod model;
+mod time;
+mod uuid;
+mod vdict;
+mod xml;
+
+use std::io::{Read, Write};
+
+use flate2::Compression;
+use flate2::read::GzDecoder;
+use flate2::write::GzEncoder;
+use zeroize::Zeroizing;
+
+pub use cipher::Cipher;
+pub use error::{Error, Result};
+pub use kdf::{Argon2Variant, Kdf};
+pub use key::{ChallengeResponse, CompositeKey};
+pub use model::{
+    Association, Attachment, AutoType, Binary, CustomData, CustomIcon, CustomItem, Database,
+    DeletedObject, Entry, Group, MemoryProtection, Meta, Settings, Times, Unknown, Value,
+};
+pub use uuid::Uuid;
+pub use vdict::{Variant, VariantDict};
+
+use crate::crypto::{ct_eq, sha256, sha256_secret};
+use crate::cursor::Cursor;
+use crate::error::{random, random_fill};
+use crate::header::Header;
+use crate::inner::{InnerHeader, InnerStream};
+
+const MAX_PAYLOAD: u64 = 512 << 20;
+
+fn cipher_key(
+    key: &CompositeKey,
+    master_seed: &[u8],
+    transformed: &[u8],
+) -> Result<Zeroizing<[u8; 32]>> {
+    Ok(match key.challenge_response(master_seed)? {
+        Some(c) => sha256_secret(&[master_seed, c.as_slice(), transformed]),
+        None => sha256_secret(&[master_seed, transformed]),
+    })
+}
+
+pub fn open(bytes: &[u8], key: &CompositeKey) -> Result<Database> {
+    let (header, end) = Header::parse(bytes)?;
+    let header_bytes = bytes.get(..end).ok_or(Error::Corrupt("truncated header"))?;
+    let mut c = Cursor::new(bytes.get(end..).ok_or(Error::Corrupt("truncated header"))?);
+    let digest: [u8; 32] = c.array()?;
+    let mac: [u8; 32] = c.array()?;
+    if !ct_eq(&digest, &sha256(&[header_bytes])) {
+        return Err(Error::Corrupt("header checksum mismatch"));
+    }
+    let transformed = key.transformed(&header.kdf)?;
+    let base = blocks::hmac_base(&header.master_seed, transformed.as_slice());
+    blocks::verify_header(&base, header_bytes, &mac)?;
+    let body_start = end + 64;
+    let body = bytes
+        .get(body_start..)
+        .ok_or(Error::Corrupt("truncated body"))?;
+    let ciphertext = blocks::read(body, &base)?;
+    let ckey = cipher_key(key, &header.master_seed, transformed.as_slice())?;
+    let plain = header
+        .cipher
+        .decrypt(ckey.as_slice(), &header.iv, &ciphertext)?;
+    let payload = if header.compression {
+        let mut out = Zeroizing::new(Vec::new());
+        GzDecoder::new(plain.as_slice())
+            .take(MAX_PAYLOAD + 1)
+            .read_to_end(&mut out)
+            .map_err(|_| Error::Corrupt("bad compressed payload"))?;
+        if out.len() as u64 > MAX_PAYLOAD {
+            return Err(Error::Corrupt("payload too large"));
+        }
+        out
+    } else {
+        plain
+    };
+    let mut pc = Cursor::new(&payload);
+    let inner = InnerHeader::parse(&mut pc)?;
+    let mut stream = InnerStream::new(&inner.key)?;
+    let xml_start = pc.position();
+    let xml = payload
+        .get(xml_start..)
+        .ok_or(Error::Corrupt("missing xml payload"))?;
+    let parsed = xml::read::read(xml, &mut stream, &inner.binaries)?;
+    Ok(Database {
+        meta: parsed.meta,
+        root: parsed.root,
+        deleted: parsed.deleted,
+        settings: Settings {
+            cipher: header.cipher,
+            kdf: header.kdf,
+            compression: header.compression,
+            public_custom_data: header.public_custom_data,
+        },
+        version: header.version,
+    })
+}
+
+pub fn write(db: &Database, key: &CompositeKey) -> Result<Zeroizing<Vec<u8>>> {
+    let version = if xml::write::needs_41(db) {
+        (4, 1)
+    } else {
+        (4, 0)
+    };
+    let mut iv = vec![0u8; db.settings.cipher.iv_len()];
+    random_fill(&mut iv)?;
+    let header = Header {
+        version,
+        cipher: db.settings.cipher,
+        compression: db.settings.compression,
+        master_seed: random::<32>()?,
+        iv,
+        kdf: db.settings.kdf.clone(),
+        public_custom_data: db.settings.public_custom_data.clone(),
+    };
+    let inner_key = Zeroizing::new(random::<64>()?.to_vec());
+    let mut stream = InnerStream::new(&inner_key)?;
+    let written = xml::write::write(db, version, &mut stream)?;
+    let inner = InnerHeader {
+        key: inner_key,
+        binaries: written.binaries,
+    };
+    let mut payload = Zeroizing::new(Vec::new());
+    inner.write(&mut payload)?;
+    payload.extend_from_slice(&written.xml);
+    let payload = if db.settings.compression {
+        let mut enc = GzEncoder::new(Vec::new(), Compression::default());
+        enc.write_all(&payload)?;
+        Zeroizing::new(enc.finish()?)
+    } else {
+        payload
+    };
+    let header_bytes = header.write()?;
+    let transformed = key.transformed(&header.kdf)?;
+    let base = blocks::hmac_base(&header.master_seed, transformed.as_slice());
+    let ckey = cipher_key(key, &header.master_seed, transformed.as_slice())?;
+    let ciphertext = header
+        .cipher
+        .encrypt(ckey.as_slice(), &header.iv, &payload)?;
+    let mut out = Zeroizing::new(Vec::with_capacity(
+        header_bytes.len() + ciphertext.len() + 128,
+    ));
+    out.extend_from_slice(&header_bytes);
+    out.extend_from_slice(&sha256(&[&header_bytes]));
+    out.extend_from_slice(&blocks::header_hmac(&base, &header_bytes)?);
+    out.extend_from_slice(&blocks::write(&ciphertext, &base)?);
+    Ok(out)
+}
