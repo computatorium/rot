@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use rot_core::config::Loaded;
+use rot_core::config::{LayerTexts, Loaded};
 use rot_install::config::{InstallConfig, StorageChoice, User};
 use rot_storage::{Ids, Snapshot};
 use rot_sys::cancel::CancelToken;
@@ -80,6 +80,7 @@ pub fn run(env: Env) -> Result<()> {
 }
 
 struct Installer {
+    component: Component,
     env: Arc<Env>,
     w: Widgets,
     cfg: InstallConfig,
@@ -159,12 +160,13 @@ impl Installer {
         env: Arc<Env>,
         ids: Ids,
         loaded: Loaded<Config>,
-        _component: Component,
+        component: Component,
     ) -> Installer {
         let problem = problem_line(&loaded.problems);
         let cfg = initial();
         let w = build::build(ui, &env, &cfg, loaded.value.install.animation);
         let mut app = Installer {
+            component,
             env,
             w,
             cfg,
@@ -1197,6 +1199,17 @@ impl Installer {
 }
 
 impl App for Installer {
+    fn config_changed(&mut self, ui: &mut Ui, texts: LayerTexts) {
+        if !self.component.owns(&texts) {
+            return;
+        }
+        let animate = self.component.reload::<Config>(&texts).value.install.animation;
+        ui.update(self.w.canvas, |c| {
+            c.update(|a| a.set_animate(animate));
+            true
+        });
+    }
+
     fn start(&mut self, _ui: &mut Ui, waker: Waker) {
         self.waker = Some(waker);
         self.start_probe();

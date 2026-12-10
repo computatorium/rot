@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use jiff::Zoned;
-use rot_core::config::Loaded;
+use rot_core::config::{LayerTexts, Loaded};
 use rot_core::greeter::{DEFAULT_SESSION, Session, read_sessions, session_dirs, split_words};
 use rot_core::locale::{self, CivilDate, DateStyle};
 use rot_sys::secret::Secret;
@@ -18,6 +18,7 @@ use crate::state::{self, Remembered};
 const PASSWORD: &str = "Password";
 
 struct Widgets {
+    canvas: Id<Canvas<Ansi>>,
     time: Id<Label>,
     date: Id<Label>,
     user: Id<TextInput>,
@@ -51,6 +52,7 @@ enum Msg {
 }
 
 pub struct Greeter {
+    component: Component,
     w: Widgets,
     sessions: Vec<Session>,
     client: Option<Client>,
@@ -115,7 +117,7 @@ impl Greeter {
     pub fn build(
         ui: &mut Ui,
         loaded: Loaded<Config>,
-        _component: Component,
+        component: Component,
         wanted: Option<String>,
     ) -> Greeter {
         let problem = problem_line(&loaded.problems);
@@ -135,6 +137,7 @@ impl Greeter {
         );
         ui.set_fullscreen(true);
         let mut app = Greeter {
+            component,
             w,
             sessions,
             client,
@@ -452,6 +455,7 @@ fn build(
     let sign_in = ui.add(foot, Button::new("Sign in"), Layout::default());
     role(ui, sign_in, TextRole::Strong);
     Widgets {
+        canvas,
         time,
         date,
         user,
@@ -466,6 +470,18 @@ fn build(
 }
 
 impl App for Greeter {
+    fn config_changed(&mut self, ui: &mut Ui, texts: LayerTexts) {
+        if !self.component.owns(&texts) {
+            return;
+        }
+        let loaded = self.component.reload::<Config>(&texts);
+        let animate = loaded.value.greeter.animation;
+        ui.update(self.w.canvas, |c| {
+            c.update(|a| a.set_animate(animate));
+            true
+        });
+    }
+
     fn start(&mut self, ui: &mut Ui, waker: Waker) {
         self.waker = Some(waker);
         self.tick(ui);

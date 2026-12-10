@@ -48,6 +48,10 @@ impl Ansi {
         }
     }
 
+    pub fn set_animate(&mut self, animate: bool) {
+        self.animate = animate;
+    }
+
     fn moves(&self, cx: &Cx<'_>) -> bool {
         self.animate && cx.theme.tokens.motion.animates()
     }
