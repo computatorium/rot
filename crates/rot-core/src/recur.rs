@@ -7,7 +7,10 @@ use jiff::{Span, Timestamp};
 
 use crate::ical;
 
-const MAX_PERIODS: i64 = 2_000_000;
+const MAX_PERIODS: i64 = 100_000;
+const MAX_WORK: usize = 20_000_000;
+const MAX_PER_PERIOD: usize = 10_000;
+const MAX_LIST: usize = 366;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Freq {
@@ -179,6 +182,9 @@ impl Rule {
 fn list(value: &str, lo: u8, hi: u8) -> Result<Vec<u8>> {
     let mut out = Vec::new();
     for v in value.split(',') {
+        if out.len() >= MAX_LIST {
+            bail!("too many values");
+        }
         let n: u8 = v.trim().parse()?;
         if n < lo || n > hi {
             bail!("{n} is outside {lo}..={hi}");
@@ -191,6 +197,9 @@ fn list(value: &str, lo: u8, hi: u8) -> Result<Vec<u8>> {
 fn signed_list<T: TryFrom<i32>>(value: &str, max: i32) -> Result<Vec<T>> {
     let mut out = Vec::new();
     for v in value.split(',') {
+        if out.len() >= MAX_LIST {
+            bail!("too many values");
+        }
         let n: i32 = v.trim().parse()?;
         if n == 0 || n.unsigned_abs() > max.unsigned_abs() {
             bail!("{n} is outside the allowed range");
@@ -499,6 +508,9 @@ fn day_times(rule: &Rule, start: DateTime) -> Vec<Time> {
     for h in pick(&rule.by_hour, start.hour()) {
         for m in pick(&rule.by_minute, start.minute()) {
             for s in pick(&rule.by_second, start.second()) {
+                if out.len() >= MAX_PER_PERIOD {
+                    return out;
+                }
                 if let Ok(t) = Time::new(h, m, s, 0) {
                     out.push(t);
                 }
@@ -508,7 +520,13 @@ fn day_times(rule: &Rule, start: DateTime) -> Vec<Time> {
     out
 }
 
-fn sub_daily(rule: &Rule, scope: Scope, start: DateTime, k: i64) -> Vec<DateTime> {
+fn sub_daily(
+    rule: &Rule,
+    scope: Scope,
+    start: DateTime,
+    k: i64,
+    work: &mut usize,
+) -> Vec<DateTime> {
     let Some(base) = period_start(rule, start, k) else {
         return Vec::new();
     };
@@ -529,9 +547,13 @@ fn sub_daily(rule: &Rule, scope: Scope, start: DateTime, k: i64) -> Vec<DateTime
     } else {
         pick(&rule.by_second, base.second())
     };
+    *work = work.saturating_add(minutes.len().saturating_mul(seconds.len()));
     let mut out = Vec::new();
     for &m in &minutes {
         for &s in &seconds {
+            if out.len() >= MAX_PER_PERIOD {
+                return out;
+            }
             let Ok(t) = Time::new(base.hour(), m, s, 0) else {
                 continue;
             };
@@ -619,7 +641,11 @@ fn instances(
     };
     let mut out = Vec::new();
     let mut seen: u32 = 0;
+    let mut work: usize = 0;
     for _ in 0..MAX_PERIODS {
+        if work > MAX_WORK {
+            break;
+        }
         let Some(ps) = period_start(&eff, start, k) else {
             break;
         };
@@ -634,15 +660,17 @@ fn instances(
             break;
         }
         let mut cands: Vec<DateTime> = if sub {
-            sub_daily(&eff, scope, start, k)
+            sub_daily(&eff, scope, start, k, &mut work)
         } else {
-            period_pool(&eff, start.date(), k)
-                .unwrap_or_default()
-                .into_iter()
+            let pool = period_pool(&eff, start.date(), k).unwrap_or_default();
+            work = work.saturating_add(pool.len());
+            pool.into_iter()
                 .filter(|d| date_matches(&eff, *d, scope))
                 .flat_map(|d| times.iter().map(move |t| d.to_datetime(*t)))
+                .take(MAX_PER_PERIOD)
                 .collect()
         };
+        work = work.saturating_add(cands.len() + 1);
         cands.sort_unstable();
         for c in set_pos(&eff, cands) {
             if c < start {
