@@ -302,14 +302,20 @@ pub(crate) struct StyleCx<'a> {
     pub parent: Option<Arrange>,
 
     pub fill: Option<(f32, f32)>,
+
+    pub leaf: bool,
 }
 
 fn dim(v: f32) -> Dimension {
     length(v)
 }
 
-fn limit(v: f32) -> LengthPercentageAuto {
-    length(v)
+fn limit(v: f32, content: bool) -> LengthPercentageAuto {
+    if content && v <= 0.0 {
+        auto()
+    } else {
+        length(v)
+    }
 }
 
 fn lp(v: f32) -> LengthPercentage {
@@ -400,8 +406,8 @@ pub(crate) fn style_of(l: &Layout, cx: &StyleCx<'_>) -> Style {
             },
         },
         min_size: TSize {
-            width: limit(l.min_w.max(cx.chrome.min.0 + 2.0 * px)),
-            height: limit(l.min_h.max(cx.chrome.min.1 + 2.0 * py)),
+            width: limit(l.min_w.max(cx.chrome.min.0 + 2.0 * px), cx.leaf),
+            height: limit(l.min_h.max(cx.chrome.min.1 + 2.0 * py), cx.leaf),
         },
         max_size: TSize {
             width: max_limit(l.max_w, cx.parent.is_some()),

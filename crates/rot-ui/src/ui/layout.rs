@@ -183,6 +183,7 @@ impl<'a> LayoutTree<'a> {
             return;
         };
         let none = n.hidden || hidden_by_parent;
+        let leaf = n.children.is_empty();
         let style = style_of(
             &layout,
             &StyleCx {
@@ -193,6 +194,7 @@ impl<'a> LayoutTree<'a> {
                 none,
                 parent: arrange,
                 fill,
+                leaf,
             },
         );
         n.pad_top = layout.pad_y.resolve(&metrics) + n.chrome.inset[1];
