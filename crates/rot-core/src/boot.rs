@@ -388,11 +388,27 @@ fn bootctl_list() -> Option<Vec<Entry>> {
     parse_bootctl_list(&f.stdout_str()).ok()
 }
 
+fn boot_volumes(mounts: &[Mount]) -> (Option<PathBuf>, Option<Space>, Option<Space>) {
+    let esp = esp_mount(mounts);
+    let boot_mounted = mounts.iter().any(|m| m.target == Path::new("/boot"));
+    let boot = if boot_mounted && esp.as_deref() != Some(Path::new("/boot")) {
+        space(Path::new("/boot"))
+    } else {
+        None
+    };
+    let esp_space = esp.as_deref().and_then(space);
+    (esp, esp_space, boot)
+}
+
+pub fn free_spaces() -> Vec<Space> {
+    let (_, esp, boot) = boot_volumes(&mounts_with_esp());
+    esp.into_iter().chain(boot).collect()
+}
+
 pub fn inspect() -> BootInfo {
     let uefi = Path::new("/sys/firmware/efi").is_dir();
     let mounts = mounts_with_esp();
-    let esp = esp_mount(&mounts);
-    let boot_mounted = mounts.iter().any(|m| m.target == Path::new("/boot"));
+    let (esp, esp_space, boot_space) = boot_volumes(&mounts);
     let mut notes = Vec::new();
     let loader_info = uefi.then(|| loader_var("LoaderInfo")).flatten();
     let grub_cfg = [
@@ -421,12 +437,8 @@ pub fn inspect() -> BootInfo {
         uefi,
         loader,
         loader_version: loader_info,
-        boot: if boot_mounted && esp.as_deref() != Some(Path::new("/boot")) {
-            space(Path::new("/boot"))
-        } else {
-            None
-        },
-        esp: esp.as_deref().and_then(space),
+        boot: boot_space,
+        esp: esp_space,
         entries: Vec::new(),
         entries_detailed: false,
         default: None,

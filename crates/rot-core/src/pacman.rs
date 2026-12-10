@@ -315,6 +315,8 @@ impl Drop for ScratchDb {
     }
 }
 
+const KEYRINGS: [&str; 2] = ["archlinux-keyring", "rot-keyring"];
+
 pub const PRINT_FORMAT: &str = "%n %v %r %s";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -394,6 +396,33 @@ impl Transaction {
         a
     }
 
+    pub fn commands(&self, no_confirm: bool, extra: &[&str]) -> Result<Vec<Vec<String>>> {
+        let mut all = Vec::new();
+        if matches!(self, Transaction::Upgrade { .. }) {
+            let have = installed()?;
+            let keyrings: Vec<&str> = KEYRINGS
+                .iter()
+                .copied()
+                .filter(|k| have.contains(*k))
+                .collect();
+            if !keyrings.is_empty() {
+                let mut a: Vec<String> = ["pacman", "-Sy", "--needed"]
+                    .into_iter()
+                    .map(String::from)
+                    .collect();
+                if no_confirm {
+                    a.push("--noconfirm".into());
+                }
+                a.extend(extra.iter().map(|e| e.to_string()));
+                a.push("--".into());
+                a.extend(keyrings.into_iter().map(String::from));
+                all.push(a);
+            }
+        }
+        all.push(self.argv_with(no_confirm, extra));
+        Ok(all)
+    }
+
     pub fn preview_argv(&self) -> Result<Vec<String>> {
         self.validate()?;
         let (opts, pkgs): (&[&str], &[String]) = match self {
@@ -449,23 +478,27 @@ impl Transaction {
 
     pub fn run(&self, no_confirm: bool) -> Result<()> {
         self.validate()?;
-        let argv = self.argv(no_confirm);
-        eprintln!(
-            "Running: {}",
-            crate::step::Step::new("", argv.clone())
-                .root()
-                .display(false)
-        );
-        let (program, args) = argv
-            .split_first()
-            .ok_or_else(|| anyhow::anyhow!("pacman: empty command"))?;
-        let status = Cmd::tool(program)?
-            .args(args)
-            .elevate(Elevation::Sudo { interactive: true })
-            .interactive()
-            .run_attached(&CancelToken::new())?;
-        if !status.success() {
-            bail!("{program} failed ({status})");
+        if matches!(self, Transaction::Upgrade { .. }) {
+            crate::preflight::check()?;
+        }
+        for argv in self.commands(no_confirm, &[])? {
+            eprintln!(
+                "Running: {}",
+                crate::step::Step::new("", argv.clone())
+                    .root()
+                    .display(false)
+            );
+            let (program, args) = argv
+                .split_first()
+                .ok_or_else(|| anyhow::anyhow!("pacman: empty command"))?;
+            let status = Cmd::tool(program)?
+                .args(args)
+                .elevate(Elevation::Sudo { interactive: true })
+                .interactive()
+                .run_attached(&CancelToken::new())?;
+            if !status.success() {
+                bail!("{program} failed ({status})");
+            }
         }
         Ok(())
     }

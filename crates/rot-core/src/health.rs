@@ -527,7 +527,7 @@ fn check_disk_space(_: &Facts) -> Finding {
         steps
     };
     let gib = 1u64 << 30;
-    if free < 2 * gib {
+    if free < crate::preflight::MIN_ROOT_FREE {
         bad(
             id,
             Severity::Error,
@@ -557,7 +557,7 @@ fn check_boot_space(f: &Facts) -> Finding {
         .esp
         .iter()
         .chain(&f.boot.boot)
-        .filter(|s| s.free < 32 << 20)
+        .filter(|s| s.free < crate::preflight::MIN_BOOT_FREE)
         .map(|s| {
             format!(
                 "{} has {} free",
@@ -584,8 +584,8 @@ fn check_boot_space(f: &Facts) -> Finding {
             Severity::Warning,
             low.join("; "),
             "the next kernel or initramfs may not fit, leaving an unbootable entry",
-            "remove kernels you do not use (`rot remove linux-zen`), or fallback images from \
-             /etc/mkinitcpio.d/*.preset (PRESETS=('default'))",
+            "remove kernels you do not use (`rot remove linux-zen`), or the fallback image of a \
+             kernel (remove 'fallback' from PRESETS in /etc/mkinitcpio.d/*.preset)",
         )
     }
 }
