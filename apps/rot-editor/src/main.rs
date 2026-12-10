@@ -105,7 +105,7 @@ fn main() {
 }
 
 fn run(targets: Vec<app::Target>, preferences: Option<Option<String>>) -> Result<()> {
-    let read = standard::Config::<config::Config>::start(config::SCHEMA, &[])?;
+    let read = standard::Config::<config::Config>::start(config::SCHEMA, config::MIGRATIONS)?;
     rot_ui::set_icon_resolver(|name, px| rot_desktop::icons::lookup(name, px, 1));
     rot_desktop::sources::provide_languages(|| {
         syntax::sets()

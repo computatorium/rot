@@ -1,5 +1,5 @@
 component = "editor"
-schema = 1
+schema = 2
 title = "Editor"
 app = "rot-editor"
 include = ["standard", "platform"]
