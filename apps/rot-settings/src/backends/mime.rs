@@ -188,7 +188,7 @@ pub fn act(op: &Op) -> Result<(), String> {
             TERMINAL_KEY,
             &toml::Value::from(id.as_str()),
         )
-        .map(|_| ());
+        .and_then(store::Saved::into_result);
     }
     mime::set_default(id, r.mimes).map_err(|e| format!("{e:#}"))
 }

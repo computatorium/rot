@@ -277,7 +277,7 @@ pub fn merge_outputs(existing: &[Value], cfgs: &[HeadCfg]) -> Vec<Value> {
     out
 }
 
-pub fn save(env: &Env, running: &[HeadCfg]) -> Result<bool, String> {
+pub fn save(env: &Env, running: &[HeadCfg]) -> Result<store::Saved, String> {
     let layers = Layers::load(env, Target::WM)?;
     let existing = match layers.effective("output") {
         Some(Value::Array(a)) => a,

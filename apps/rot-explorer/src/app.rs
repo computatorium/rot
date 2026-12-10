@@ -24,7 +24,7 @@ use crate::connect::{self, Target};
 use crate::dialogs;
 use crate::mime::MimeDb;
 use crate::model::{Group, Item, Rows, SortSpec, key_of, valid_name};
-use crate::ops::{Answer, Conflict, Engine, Outcome, Progress, Resolution, Restore, Totals};
+use crate::ops::{Answer, Conflict, Engine, Outcome, Progress, Resolution, Restore, Step, Totals};
 use crate::pane::{
     DirGrid, DirModel, DirTable, Pane, Shared, Spec, TableMode, full_order, new_table, sort_dir,
 };
@@ -224,6 +224,22 @@ enum Msg {
         path: PathBuf,
         kind: Kind,
     },
+
+    Completed {
+        asked: String,
+        done: crate::complete::Completion,
+    },
+
+    Mode {
+        paths: Vec<PathBuf>,
+        mode: u32,
+    },
+
+    Owner {
+        paths: Vec<PathBuf>,
+        owner: String,
+        group: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -265,7 +281,7 @@ enum Task {
         to: PathBuf,
     },
     Renames(Vec<(PathBuf, PathBuf)>),
-    Untrash(Vec<PathBuf>),
+    Revert(Vec<Step>),
     Mkdir(PathBuf),
     MakeFile(PathBuf),
     Link {
@@ -312,27 +328,26 @@ fn inverse(task: &Task, out: &Outcome) -> Option<Task> {
                 .map(|(a, b)| (b.clone(), a.clone()))
                 .collect(),
         )),
-        Task::Move { srcs, .. } if out.created.len() == srcs.len() => Some(Task::Renames(
-            srcs.iter()
-                .zip(&out.created)
-                .map(|(s, c)| (c.clone(), s.clone()))
-                .collect(),
-        )),
         Task::Copy { .. }
-        | Task::Mkdir(_)
+        | Task::Move { .. }
+        | Task::Trash(_)
+        | Task::Restore(_)
+        | Task::Revert(_)
+            if !out.irreversible && !out.journal.is_empty() =>
+        {
+            Some(Task::Revert(out.journal.iter().rev().cloned().collect()))
+        }
+        Task::Mkdir(_)
         | Task::MakeFile(_)
         | Task::Link { .. }
         | Task::Extract(_)
         | Task::Compress { .. }
             if !out.created.is_empty() =>
         {
-            Some(Task::Trash(out.created.clone()))
+            Some(Task::Revert(
+                out.created.iter().cloned().map(Step::Trash).collect(),
+            ))
         }
-        Task::Trash(p) => Some(Task::Untrash(p.clone())),
-        Task::Untrash(p) => Some(Task::Trash(p.clone())),
-        Task::Restore(items) => Some(Task::Trash(
-            items.iter().map(|r| r.original.clone()).collect(),
-        )),
         _ => None,
     }
 }
@@ -348,7 +363,7 @@ impl Task {
             Task::Delete(_) | Task::EmptyTrash => "Deleting",
             Task::Restore(_) => "Restoring",
             Task::Rename { .. } | Task::Renames(_) => "Renaming",
-            Task::Untrash(_) => "Restoring",
+            Task::Revert(_) => "Reverting",
             Task::Mkdir(_) => "Creating folder",
             Task::MakeFile(_) => "Creating file",
             Task::Link { .. } => "Linking",
@@ -515,7 +530,6 @@ impl Explorer {
         let problem = problem_line(&loaded.problems);
         let cfg = loaded.value;
         let cwd = std::env::current_dir().unwrap_or_else(|_| env.home.clone());
-        let mut select_after = Vec::new();
         let located = start.and_then(|s| match s.to_str() {
             Some(t) => parse_location(t, &cwd, &env.home),
 
@@ -523,13 +537,6 @@ impl Explorer {
         });
 
         let loc = match located {
-            Some(Loc::Dir(p)) if p.is_file() || (p.exists() && !p.is_dir()) => {
-                let parent = p
-                    .parent()
-                    .map_or_else(|| PathBuf::from("/"), Path::to_path_buf);
-                select_after.push(p);
-                Loc::Dir(parent)
-            }
             Some(l) => l,
             None => Loc::Dir(env.home.clone()),
         };
@@ -761,7 +768,6 @@ impl Explorer {
                 sort,
                 shown,
                 show_hidden,
-                select_after,
             },
         );
         ui.accept_drops(sidebar, &[crate::pane::URI_LIST]);
@@ -1393,11 +1399,15 @@ impl Explorer {
                     })
                 })
                 .ok();
+                let uid = self.env.uid;
                 self.spawn(ui, "list", move |w| {
                     let r =
                         crate::model::list_dir(&dir, &db, &|| stop.load(Ordering::Relaxed), |c| {
                             w.send(Msg::Chunk { rev, items: c });
                         });
+                    if r.is_ok() {
+                        crate::ops::sweep_stale(&dir, uid);
+                    }
                     Msg::Listed {
                         rev,
                         error: r.err().map(|e| (e.kind(), e.to_string())),
@@ -1574,6 +1584,14 @@ impl Explorer {
         self.try_select_after(ui);
         if let Some((kind, why)) = error {
             let dir = self.cur_dir().map(Path::to_path_buf).unwrap_or_default();
+            if kind == std::io::ErrorKind::NotADirectory
+                && let Some(parent) = dir.parent()
+            {
+                let parent = parent.to_path_buf();
+                self.go(ui, Loc::Dir(parent), true);
+                self.cur.select_after.push(dir);
+                return;
+            }
             if kind == std::io::ErrorKind::NotFound
                 && let Some(parent) = dir.parent()
             {
@@ -2598,13 +2616,13 @@ impl Explorer {
             self.say(ui, "Select the items to change.");
             return;
         };
-        let mode = std::fs::metadata(first)
-            .map(|m| std::os::unix::fs::PermissionsExt::mode(&m.permissions()) & 0o777)
-            .unwrap_or(0o644);
-        ui.open_dialog_tagged(
-            dialogs::permissions(&format!("{mode:03o}")),
-            Tag::Chmod { paths },
-        );
+        let first = first.clone();
+        self.probe(ui, "mode", move || {
+            let mode = std::fs::metadata(first)
+                .map(|m| std::os::unix::fs::PermissionsExt::mode(&m.permissions()) & 0o777)
+                .unwrap_or(0o644);
+            Msg::Mode { paths, mode }
+        });
     }
 
     fn permissions_set(&mut self, ui: &mut Ui, paths: Vec<PathBuf>, r: &DialogResult) {
@@ -2628,16 +2646,24 @@ impl Explorer {
     }
 
     fn ask_owner(&mut self, ui: &mut Ui, paths: Vec<PathBuf>) {
-        let Some(first) = paths.first() else { return };
-        let (owner, group) = std::fs::metadata(first)
-            .map(|m| {
-                (
-                    props::user_name(std::os::unix::fs::MetadataExt::uid(&m)),
-                    props::group_name(std::os::unix::fs::MetadataExt::gid(&m)),
-                )
-            })
-            .unwrap_or_default();
-        ui.open_dialog_tagged(dialogs::chown(&owner, &group), Tag::Chown { paths });
+        let Some(first) = paths.first().cloned() else {
+            return;
+        };
+        self.probe(ui, "owner", move || {
+            let (owner, group) = std::fs::metadata(first)
+                .map(|m| {
+                    (
+                        props::user_name(std::os::unix::fs::MetadataExt::uid(&m)),
+                        props::group_name(std::os::unix::fs::MetadataExt::gid(&m)),
+                    )
+                })
+                .unwrap_or_default();
+            Msg::Owner {
+                paths,
+                owner,
+                group,
+            }
+        });
     }
 
     fn owner_set(&mut self, ui: &mut Ui, paths: Vec<PathBuf>, r: &DialogResult) {
@@ -2961,25 +2987,7 @@ impl Explorer {
                 }
                 Task::Rename { from, to } => e.rename(&from, &to),
                 Task::Renames(p) => e.rename_many(&p),
-                Task::Untrash(paths) => {
-                    let mounts: Vec<PathBuf> = places::read_mounts(&hm)
-                        .into_iter()
-                        .map(|m| m.mountpoint)
-                        .collect();
-                    let dirs = trash::roots(&home, &mounts, uid);
-                    let mut entries = trash::entries(&dirs);
-                    entries.sort_by(|a, b| b.deleted.cmp(&a.deleted));
-                    let found: Vec<Restore> = paths
-                        .iter()
-                        .filter_map(|p| entries.iter().find(|t| t.original == *p))
-                        .map(|t| Restore {
-                            stored: t.file.clone(),
-                            info: t.info.clone(),
-                            original: t.original.clone(),
-                        })
-                        .collect();
-                    e.restore(&found)
-                }
+                Task::Revert(steps) => e.revert(&steps),
                 Task::Mkdir(p) => e.make_dir(&p),
                 Task::MakeFile(p) => e.make_file(&p),
                 Task::Link { targets, dir } => e.link(&targets, &dir),
@@ -3049,16 +3057,19 @@ impl Explorer {
         let Some(run) = self.running.take_if(|r| r.id == id) else {
             return;
         };
-        if let Some(inv) = inverse(&run.task, &out) {
-            let stack = match run.mode {
-                Mode::Fresh => {
-                    self.redo.clear();
-                    &mut self.undo
-                }
-                Mode::Undoing => &mut self.redo,
-                Mode::Redoing => &mut self.undo,
-            };
-            stack.push(inv);
+        let (stack, entry) = match (inverse(&run.task, &out), run.mode) {
+            (Some(inv), Mode::Fresh) => {
+                self.redo.clear();
+                (Some(&mut self.undo), Some(inv))
+            }
+            (Some(inv), Mode::Undoing) => (Some(&mut self.redo), Some(inv)),
+            (Some(inv), Mode::Redoing) => (Some(&mut self.undo), Some(inv)),
+            (None, Mode::Undoing) if out.done == 0 => (Some(&mut self.undo), Some(run.task)),
+            (None, Mode::Redoing) if out.done == 0 => (Some(&mut self.redo), Some(run.task)),
+            (None, _) => (None, None),
+        };
+        if let (Some(stack), Some(entry)) = (stack, entry) {
+            stack.push(entry);
             if stack.len() > UNDO_LIMIT {
                 stack.remove(0);
             }
@@ -3073,6 +3084,7 @@ impl Explorer {
             "Moving" => "Moved",
             "Moving to Trash" => "Moved to Trash:",
             "Restoring" => "Restored",
+            "Reverting" => "Reverted",
             "Renaming" => "Renamed",
             "Creating folder" | "Creating file" => "Created",
             "Linking" => "Linked",
@@ -3352,7 +3364,18 @@ impl Explorer {
             .base_dir()
             .map(Path::to_path_buf)
             .unwrap_or_else(|| self.env.home.clone());
-        let done = crate::complete::complete(&text, &cwd, &self.env.home);
+        let home = self.env.home.clone();
+        self.probe(ui, "complete", move || {
+            let done = crate::complete::complete(&text, &cwd, &home);
+            Msg::Completed { asked: text, done }
+        });
+    }
+
+    fn completed(&mut self, ui: &mut Ui, asked: &str, done: crate::complete::Completion) {
+        let current = ui.get(self.loc_edit).map(|t| t.value().to_string());
+        if current.as_deref() != Some(asked) {
+            return;
+        }
         let end = done.text.len();
         ui.update(self.loc_edit, |t| {
             t.set_value(done.text);
@@ -3559,6 +3582,20 @@ impl App for Explorer {
             Msg::FreeName { dir, name } => self.ask_folder_name(ui, dir, name),
             Msg::FreeFile { dir, name } => self.ask_file_name(ui, dir, name),
             Msg::Located { path, kind } => self.located(ui, path, kind),
+            Msg::Completed { asked, done } => self.completed(ui, &asked, done),
+            Msg::Mode { paths, mode } => {
+                ui.open_dialog_tagged(
+                    dialogs::permissions(&format!("{mode:03o}")),
+                    Tag::Chmod { paths },
+                );
+            }
+            Msg::Owner {
+                paths,
+                owner,
+                group,
+            } => {
+                ui.open_dialog_tagged(dialogs::chown(&owner, &group), Tag::Chown { paths });
+            }
             Msg::Opened(errors) => {
                 if !errors.is_empty() {
                     self.problem(ui, errors.join("; "));

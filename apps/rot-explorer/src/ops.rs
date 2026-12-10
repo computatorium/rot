@@ -60,9 +60,17 @@ pub struct Outcome {
     pub cancelled: bool,
 
     pub created: Vec<PathBuf>,
+
+    pub journal: Vec<Step>,
+    pub irreversible: bool,
 }
 
-impl Outcome {}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Step {
+    Trash(PathBuf),
+    Restore(Restore),
+    Move { from: PathBuf, to: PathBuf },
+}
 
 struct Stop;
 type Flow = Result<(), Stop>;
@@ -148,10 +156,34 @@ pub fn unique_sibling_named(p: &Path) -> PathBuf {
 }
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+const TEMP_PREFIX: &str = ".rot-part-";
 
 fn temp_sibling(p: &Path) -> PathBuf {
     let n = TEMP_SEQ.fetch_add(1, AtomicOrdering::Relaxed);
-    p.with_file_name(format!(".rot-part-{}-{n}", std::process::id()))
+    p.with_file_name(format!("{TEMP_PREFIX}{}-{n}", std::process::id()))
+}
+
+pub fn sweep_stale(dir: &Path, uid: u32) {
+    let Ok(rd) = fs::read_dir(dir) else { return };
+    let me = std::process::id();
+    for e in rd.flatten() {
+        let name = e.file_name();
+        let Some(pid) = name
+            .to_str()
+            .and_then(|n| n.strip_prefix(TEMP_PREFIX))
+            .and_then(|r| r.split('-').next())
+            .and_then(|p| p.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        if pid == me || Path::new(&format!("/proc/{pid}")).exists() {
+            continue;
+        }
+        let path = e.path();
+        if lstat(&path).is_some_and(|m| m.uid() == uid) {
+            discard(&path);
+        }
+    }
 }
 
 pub fn discard(p: &Path) {
@@ -392,6 +424,30 @@ impl<'a> Engine<'a> {
         Ok(())
     }
 
+    fn undisplace(&mut self, from: usize) {
+        let pending = self.out.journal.split_off(from);
+        for step in pending.into_iter().rev() {
+            if let Step::Restore(r) = step {
+                match rot_sys::fsutil::rename_noreplace(&r.stored, &r.original) {
+                    Ok(()) => {
+                        let _ = fs::remove_file(&r.info);
+                    }
+                    Err(e) => self.fail(
+                        &r.original,
+                        &format!("the original could not be put back and is in the Trash: {e}"),
+                    ),
+                }
+            }
+        }
+    }
+
+    fn landed(&mut self, dst: &Path, top: bool) {
+        if top {
+            self.out.created.push(dst.to_path_buf());
+        }
+        self.out.journal.push(Step::Trash(dst.to_path_buf()));
+    }
+
     fn replace_copy(&mut self, src: &Path, dst: &Path, top: bool) -> Flow {
         let stage = temp_sibling(dst);
         let (errs, skipped) = (self.out.errors.len(), self.out.skipped);
@@ -401,19 +457,18 @@ impl<'a> Engine<'a> {
             return r;
         }
         let before = self.out.errors.len();
+        let mark = self.out.journal.len();
         let r = self.displace(dst);
         if r.is_err() || self.out.errors.len() != before {
             discard(&stage);
+            self.undisplace(mark);
             return r;
         }
         match rot_sys::fsutil::rename_noreplace(&stage, dst) {
-            Ok(()) => {
-                if top {
-                    self.out.created.push(dst.to_path_buf());
-                }
-            }
+            Ok(()) => self.landed(dst, top),
             Err(e) => {
                 discard(&stage);
+                self.undisplace(mark);
                 self.fail(dst, &e);
             }
         }
@@ -422,30 +477,55 @@ impl<'a> Engine<'a> {
 
     fn replace_move(&mut self, src: &Path, dst: &Path, top: bool) -> Flow {
         let before = self.out.errors.len();
-        self.displace(dst)?;
-        if self.out.errors.len() != before {
-            return Ok(());
+        let mark = self.out.journal.len();
+        let r = self.displace(dst);
+        if r.is_err() || self.out.errors.len() != before {
+            self.undisplace(mark);
+            return r;
         }
-        match rot_sys::fsutil::rename_noreplace(src, dst) {
+        let after = self.out.journal.len();
+        let mut placed = false;
+        let r = match rot_sys::fsutil::rename_noreplace(src, dst) {
             Ok(()) => {
+                placed = true;
                 if top {
                     self.out.created.push(dst.to_path_buf());
                 }
+                self.out.journal.push(Step::Move {
+                    from: dst.to_path_buf(),
+                    to: src.to_path_buf(),
+                });
                 self.item_done(dst);
+                Ok(())
             }
             Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {
                 let (i, b) = scan(src, self.cancel);
                 self.p.total_items += i;
                 self.p.total_bytes += b;
                 let (errs, skipped) = (self.out.errors.len(), self.out.skipped);
-                self.replace_copy(src, dst, top)?;
-                if self.out.errors.len() == errs && self.out.skipped == skipped {
-                    self.remove_all(src, false)?;
+                let copied = self.replace_copy(src, dst, top);
+                placed =
+                    copied.is_ok() && self.out.errors.len() == errs && self.out.skipped == skipped;
+                if placed {
+                    self.out.journal.truncate(after);
+                    self.out.journal.push(Step::Move {
+                        from: dst.to_path_buf(),
+                        to: src.to_path_buf(),
+                    });
+                    self.remove_all(src, false)
+                } else {
+                    copied
                 }
             }
-            Err(e) => self.fail(src, &e),
+            Err(e) => {
+                self.fail(src, &e);
+                Ok(())
+            }
+        };
+        if !placed {
+            self.undisplace(mark);
         }
-        Ok(())
+        r
     }
 
     fn copy_entry(&mut self, src: &Path, dst: &Path, top: bool) -> Flow {
@@ -524,7 +604,7 @@ impl<'a> Engine<'a> {
             return Ok(());
         }
         if top && !merged {
-            self.out.created.push(dst.clone());
+            self.landed(&dst, true);
         }
         self.item_done(&dst);
         Ok(())
@@ -566,6 +646,7 @@ impl<'a> Engine<'a> {
                 return Ok(());
             }
             if m.is_dir() && dm.is_dir() {
+                self.out.irreversible = true;
                 match fs::read_dir(src) {
                     Ok(rd) => {
                         for e in rd.flatten() {
@@ -598,6 +679,10 @@ impl<'a> Engine<'a> {
                 if top {
                     self.out.created.push(dst.clone());
                 }
+                self.out.journal.push(Step::Move {
+                    from: dst.clone(),
+                    to: src.to_path_buf(),
+                });
                 self.item_done(&dst);
             }
             Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {
@@ -605,9 +690,15 @@ impl<'a> Engine<'a> {
                 self.p.total_items += i;
                 self.p.total_bytes += b;
                 let (errs, skipped) = (self.out.errors.len(), self.out.skipped);
+                let mark = self.out.journal.len();
                 self.copy_entry(src, &dst, top)?;
 
                 if self.out.errors.len() == errs && self.out.skipped == skipped {
+                    self.out.journal.truncate(mark);
+                    self.out.journal.push(Step::Move {
+                        from: dst.clone(),
+                        to: src.to_path_buf(),
+                    });
                     self.remove_all(src, false)?;
                 }
             }
@@ -787,6 +878,11 @@ impl<'a> Engine<'a> {
         if direct {
             match rot_sys::fsutil::rename_noreplace(&abs, &res.file) {
                 Ok(()) => {
+                    self.out.journal.push(Step::Restore(Restore {
+                        stored: res.file.clone(),
+                        info: res.info.clone(),
+                        original: abs.clone(),
+                    }));
                     if count {
                         self.item_done(p);
                     }
@@ -814,30 +910,76 @@ impl<'a> Engine<'a> {
             let r2 = self.remove_all(&abs, false);
             r2.is_ok() && self.out.errors.len() == before
         };
-        if !removed {
+        if removed {
+            self.out.journal.push(Step::Restore(Restore {
+                stored: res.file,
+                info: res.info,
+                original: abs,
+            }));
+        } else {
             discard(&res.file);
             let _ = fs::remove_file(&res.info);
         }
         r
     }
 
+    fn restore_item(&mut self, it: &Restore) -> Flow {
+        self.check()?;
+        if let Some(parent) = it.original.parent()
+            && let Err(e) = fs::create_dir_all(parent)
+        {
+            self.fail(&it.original, &e);
+            return Ok(());
+        }
+        let (errs, skipped, created) = (
+            self.out.errors.len(),
+            self.out.skipped,
+            self.out.created.len(),
+        );
+        let mark = self.out.journal.len();
+        self.move_entry(&it.stored, &it.original, true)?;
+        let tail = self.out.journal.split_off(mark);
+        self.out
+            .journal
+            .extend(tail.into_iter().filter(|s| matches!(s, Step::Restore(_))));
+        let clean = self.out.errors.len() == errs && self.out.skipped == skipped;
+        if clean && lstat(&it.stored).is_none() {
+            let _ = fs::remove_file(&it.info);
+            let at = if self.out.created.len() > created {
+                self.out.created.last().cloned()
+            } else {
+                None
+            };
+            self.out
+                .journal
+                .push(Step::Trash(at.unwrap_or_else(|| it.original.clone())));
+        }
+        Ok(())
+    }
+
     pub fn restore(mut self, items: &[Restore]) -> Outcome {
         let r = (|| {
             self.p.total_items = items.len() as u64;
             for it in items {
+                self.restore_item(it)?;
+            }
+            Ok(())
+        })();
+        self.finish(r)
+    }
+
+    pub fn revert(mut self, steps: &[Step]) -> Outcome {
+        let r = (|| {
+            self.p.total_items = steps.len() as u64;
+            for step in steps {
                 self.check()?;
-                if let Some(parent) = it.original.parent()
-                    && let Err(e) = fs::create_dir_all(parent)
-                {
-                    self.fail(&it.original, &e);
-                    continue;
-                }
-                let before = (self.out.errors.len(), self.out.skipped);
-                self.move_entry(&it.stored, &it.original, true)?;
-                if lstat(&it.stored).is_none()
-                    && before == (self.out.errors.len(), self.out.skipped)
-                {
-                    let _ = fs::remove_file(&it.info);
+                match step {
+                    Step::Trash(p) => {
+                        let home = self.home;
+                        self.trash_one(p, home, self.uid, true)?;
+                    }
+                    Step::Restore(it) => self.restore_item(it)?,
+                    Step::Move { from, to } => self.move_entry(from, to, true)?,
                 }
             }
             Ok(())

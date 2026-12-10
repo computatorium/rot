@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::{Context, Result, bail};
-use rot_core::ical;
+use rot_core::{ical, locale};
 use rot_desktop::secrets;
 use rot_sys::cancel::CancelToken;
 use rot_sys::fsutil;
@@ -224,13 +224,9 @@ impl Http {
                 "--max-time",
                 "60",
                 "--proto",
-                "=http,https",
+                scheme_of(url),
                 "--proto-redir",
-                if url.starts_with("https://") {
-                    "=https"
-                } else {
-                    "=http,https"
-                },
+                scheme_of(url),
                 "--max-filesize",
                 "64M",
                 "-A",
@@ -373,14 +369,25 @@ fn origin(url: &str) -> &str {
     }
 }
 
-fn resolve(base: &str, href: &str) -> String {
+fn scheme_of(url: &str) -> &'static str {
+    if url.starts_with("https://") {
+        "=https"
+    } else {
+        "=http"
+    }
+}
+
+fn resolve(base: &str, href: &str) -> Result<String> {
     if href.starts_with("http://") || href.starts_with("https://") {
-        href.to_owned()
+        if !origin(href).eq_ignore_ascii_case(origin(base)) {
+            bail!("the server pointed to another address ({href}), which is not followed");
+        }
+        Ok(href.to_owned())
     } else if href.starts_with('/') {
-        format!("{}{href}", origin(base))
+        Ok(format!("{}{href}", origin(base)))
     } else {
         let dir = base.rsplit_once('/').map_or(base, |(d, _)| d);
-        format!("{dir}/{href}")
+        Ok(format!("{dir}/{href}"))
     }
 }
 
@@ -400,7 +407,7 @@ fn same_path(a: &str, b: &str) -> bool {
     path_of(a).trim_end_matches('/') == path_of(b).trim_end_matches('/')
 }
 
-fn percent_decode(s: &str) -> String {
+fn percent_decode(s: &str) -> Vec<u8> {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
@@ -416,33 +423,33 @@ fn percent_decode(s: &str) -> String {
         out.push(c);
         i += 1;
     }
-    String::from_utf8_lossy(&out).into_owned()
+    out
 }
 
 fn file_name_of(href: &str) -> String {
-    let last = path_of(href)
-        .trim_end_matches('/')
-        .rsplit('/')
-        .next()
-        .map(percent_decode)
-        .unwrap_or_default();
-    let safe: String = last
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '@' | '.') {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    let safe = safe.trim_start_matches('.').to_owned();
-    let stem = safe.strip_suffix(".ics").unwrap_or(&safe);
-    if stem.is_empty() {
-        format!("{}.ics", crate::model::new_uid())
-    } else {
-        format!("{stem}.ics")
+    const NAME_CAP: usize = 200;
+    let path = path_of(href);
+    let last = path.trim_end_matches('/').rsplit('/').next().unwrap_or("");
+    let raw = percent_decode(last);
+    let raw = raw.strip_suffix(b".ics").unwrap_or(&raw);
+    if raw.is_empty() {
+        return format!("{}.ics", crate::model::new_uid());
     }
+    let mut stem = String::new();
+    for (i, &b) in raw.iter().enumerate() {
+        let plain =
+            b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'@') || (b == b'.' && i > 0);
+        if plain {
+            stem.push(char::from(b));
+        } else {
+            stem.push_str(&format!("%{b:02X}"));
+        }
+    }
+    if stem.len() > NAME_CAP {
+        let hash = digest(&path);
+        return format!("h-{}.ics", hash.get(..32).unwrap_or(&hash));
+    }
+    format!("{stem}.ics")
 }
 
 fn digest(text: &str) -> String {
@@ -483,18 +490,18 @@ fn discover(http: &Http, start: &str) -> Result<Vec<Remote>> {
         }]);
     }
     let home = match top.inner_href("calendar-home-set") {
-        Some(h) => resolve(start, &h),
+        Some(h) => resolve(start, &h)?,
         None => {
             let principal = top
                 .inner_href("current-user-principal")
                 .context("the server does not say where the calendars are")?;
-            let principal = resolve(start, &principal);
+            let principal = resolve(start, &principal)?;
             let p = http.propfind(&principal, "0", "<c:calendar-home-set/>")?;
             let h = p
                 .first()
                 .and_then(|f| f.inner_href("calendar-home-set"))
                 .context("the server has no calendar home for this user")?;
-            resolve(&principal, &h)
+            resolve(&principal, &h)?
         }
     };
     let listing = http.propfind(
@@ -509,7 +516,7 @@ fn discover(http: &Http, start: &str) -> Result<Vec<Remote>> {
             .is_some_and(|r| r.find("calendar").is_some());
         if is_calendar {
             out.push(Remote {
-                url: resolve(&home, &f.href),
+                url: resolve(&home, &f.href)?,
                 name: f.text("displayname").unwrap_or_default(),
                 color: f.text("calendar-color"),
             });
@@ -644,16 +651,20 @@ fn fetch(http: &Http, url: &str, hrefs: &[String]) -> Result<Vec<(String, String
     Ok(out)
 }
 
-fn stamp(text: &str) -> String {
-    ical::parse(text)
-        .ok()
-        .and_then(|cs| {
-            cs.iter()
-                .flat_map(|c| c.children.iter())
-                .filter_map(|c| c.text("LAST-MODIFIED").or_else(|| c.text("DTSTAMP")))
-                .max()
+fn stamp(text: &str) -> Option<i64> {
+    let calendars = ical::parse(text).ok()?;
+    let floating = locale::system_zone();
+    let floating = &floating;
+    calendars
+        .iter()
+        .flat_map(|cal| {
+            cal.children.iter().filter_map(move |c| {
+                let p = c.get("LAST-MODIFIED").or_else(|| c.get("DTSTAMP"))?;
+                let at = ical::When::parse(p)?.zoned(Some(cal), floating)?;
+                Some(at.timestamp().as_second())
+            })
         })
-        .unwrap_or_default()
+        .max()
 }
 
 fn local_files(dir: &Path) -> BTreeMap<String, (String, String)> {
@@ -726,12 +737,16 @@ fn sync_collection(http: &Http, dir: &Path, url: &str, state: &mut State) -> Res
             }
             (None, Some(e)) => {
                 if *e == t.etag {
-                    let r = http.request(
-                        "DELETE",
-                        &resolve(url, &t.href),
-                        &[("If-Match", &t.etag)],
-                        None,
-                    )?;
+                    let sent = resolve(url, &t.href).and_then(|target| {
+                        http.request("DELETE", &target, &[("If-Match", &t.etag)], None)
+                    });
+                    let r = match sent {
+                        Ok(r) => r,
+                        Err(e) => {
+                            report.problems.push(format!("{name}: {e:#}"));
+                            continue;
+                        }
+                    };
                     if ok_status(r.status) || r.status == 404 {
                         report.deleted += 1;
                         state.items.remove(&name);
@@ -778,6 +793,12 @@ fn sync_collection(http: &Http, dir: &Path, url: &str, state: &mut State) -> Res
             .find(|(_, t)| t.href == href)
             .map(|(n, _)| n.clone());
         let name = existing.unwrap_or_else(|| file_name_of(&href));
+        if state.items.get(&name).is_some_and(|t| t.href != href) {
+            report.problems.push(format!(
+                "{name}: two events on the server map to the same file, {href} was skipped"
+            ));
+            continue;
+        }
         let tracked_hash = state.items.get(&name).map(|t| t.hash.clone());
         let disk = fsutil::read_capped(&dir.join(&name), ITEM_CAP).ok();
         if let Some(mine) = disk {
@@ -805,7 +826,12 @@ fn sync_collection(http: &Http, dir: &Path, url: &str, state: &mut State) -> Res
                     continue;
                 };
                 let copy_name = file_name_of(&copy.0);
-                fsutil::atomic_write(&dir.join(&copy_name), copy.1.as_bytes(), 0o644)?;
+                if let Err(e) =
+                    fsutil::atomic_write(&dir.join(&copy_name), copy.1.as_bytes(), 0o644)
+                {
+                    report.problems.push(format!("{copy_name}: {e:#}"));
+                    continue;
+                }
                 let hash = digest(&copy.1);
                 local.insert(copy_name, (copy.1, hash));
             }
@@ -816,7 +842,10 @@ fn sync_collection(http: &Http, dir: &Path, url: &str, state: &mut State) -> Res
                 .push(format!("{name}: the server sent an unreadable event"));
             continue;
         }
-        fsutil::atomic_write(&dir.join(&name), text.as_bytes(), 0o644)?;
+        if let Err(e) = fsutil::atomic_write(&dir.join(&name), text.as_bytes(), 0o644) {
+            report.problems.push(format!("{name}: {e:#}"));
+            continue;
+        }
         state.items.insert(
             name.clone(),
             Tracked {
@@ -850,11 +879,13 @@ fn sync_collection(http: &Http, dir: &Path, url: &str, state: &mut State) -> Res
             continue;
         }
         let (target, href, guard) = match (&etag, state.items.get(&name)) {
-            (Some(e), Some(t)) => (
-                resolve(url, &t.href),
-                t.href.clone(),
-                ("If-Match", e.clone()),
-            ),
+            (Some(e), Some(t)) => match resolve(url, &t.href) {
+                Ok(target) => (target, t.href.clone(), ("If-Match", e.clone())),
+                Err(e) => {
+                    report.problems.push(format!("{name}: {e:#}"));
+                    continue;
+                }
+            },
             _ => {
                 let target = format!("{}/{name}", url.trim_end_matches('/'));
                 (
@@ -864,7 +895,13 @@ fn sync_collection(http: &Http, dir: &Path, url: &str, state: &mut State) -> Res
                 )
             }
         };
-        let r = upload(http, &target, &text, (guard.0, &guard.1))?;
+        let r = match upload(http, &target, &text, (guard.0, &guard.1)) {
+            Ok(r) => r,
+            Err(e) => {
+                report.problems.push(format!("{name}: {e:#}"));
+                continue;
+            }
+        };
         if ok_status(r.status) {
             if r.etag.is_none() {
                 unknown_etag = true;

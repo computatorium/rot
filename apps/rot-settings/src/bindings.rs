@@ -10,8 +10,7 @@ use rot_ui::{
 use rot_wm::action::{Action, KeyCombo};
 use toml::Value as Toml;
 
-use crate::store::{self, Env, Layers, Target};
-use crate::sys;
+use crate::store::{self, Env, Layers, Saved, Target};
 
 const CLOSE: u32 = 0;
 const SAVE: u32 = 1;
@@ -135,7 +134,7 @@ impl Bindings {
     }
 
     fn reload(&self) {
-        self.work(true, |_| Ok(()));
+        self.work(|_| Ok(Saved::unchanged()));
     }
 
     fn show(&mut self, ui: &mut Ui) {
@@ -196,20 +195,16 @@ impl Bindings {
         self.editing = Some((ui.open_dialog(spec), row));
     }
 
-    fn work(&self, quiet: bool, run: impl FnOnce(&Env) -> Result<(), String> + Send + 'static) {
+    fn work(&self, run: impl FnOnce(&Env) -> Result<Saved, String> + Send + 'static) {
         let Some(w) = &self.waker else { return };
         let env = self.env.clone();
         let spawned = w.spawn_job("shortcuts", move || {
-            let result = {
-                let _files = store::FILES.lock();
-                run(&env)
-            };
-            let note = match (&result, &env.wm_sock) {
-                (Ok(()), Some(sock)) if !quiet => sys::wm_reload(sock)
+            let note = match run(&env) {
+                Ok(saved) => saved
+                    .applied
                     .err()
                     .map(|e| format!("Saved, but the compositor did not reload: {e}")),
-                (Err(e), _) => Some(e.clone()),
-                _ => None,
+                Err(e) => Some(e),
             };
             Done {
                 note,
@@ -221,13 +216,13 @@ impl Bindings {
         }
     }
 
-    fn remove_row(env: &Env, row: &Row) -> Result<(), String> {
+    fn remove_row(env: &Env, row: &Row) -> Result<Saved, String> {
         let key = format!("{TABLE}.{}", row.chord);
         let layers = Layers::load(env, Target::WM)?;
         if layers.base(&key).is_some() {
-            store::write(env, Target::WM, &key, &Toml::String(NONE.into())).map(|_| ())
+            store::write(env, Target::WM, &key, &Toml::String(NONE.into()))
         } else {
-            store::reset(env, Target::WM, &key).map(|_| ())
+            store::reset(env, Target::WM, &key)
         }
     }
 
@@ -236,7 +231,7 @@ impl Bindings {
             return;
         };
         let (chord, action) = (chord.to_string(), action.to_string());
-        self.work(false, move |env| {
+        self.work(move |env| {
             if let Some(old) = &old
                 && old.chord != chord
             {
@@ -248,7 +243,6 @@ impl Bindings {
                 &format!("{TABLE}.{chord}"),
                 &Toml::String(action),
             )
-            .map(|_| ())
         });
     }
 }
@@ -319,12 +313,10 @@ impl DialogLogic for Bindings {
                     }
                 } else if id == b.remove.id() {
                     if let Some(r) = self.selected(ui) {
-                        self.work(false, move |env| Bindings::remove_row(env, &r));
+                        self.work(move |env| Bindings::remove_row(env, &r));
                     }
                 } else if id == b.restore.id() {
-                    self.work(false, |env| {
-                        store::reset(env, Target::WM, TABLE).map(|_| ())
-                    });
+                    self.work(|env| store::reset(env, Target::WM, TABLE));
                 } else {
                     return LogicOut::Pass;
                 }

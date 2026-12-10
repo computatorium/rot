@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+#[derive(Debug)]
 pub struct Completion {
     pub text: String,
     pub matches: Vec<String>,
