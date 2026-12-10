@@ -301,6 +301,7 @@ impl ScratchDb {
             .arg(&self.0)
             .args(["--logfile", "/dev/null"])
             .env("LC_ALL", "C")
+            .timeout(std::time::Duration::from_secs(600))
             .capture(&CancelToken::new())?;
         if !f.success() {
             bail!(f.describe_failure("pacman -Sy (scratch database)"));

@@ -17,6 +17,8 @@ pub struct Step {
     pub yes_flag: Option<&'static str>,
 }
 
+const LONG_STEP: std::time::Duration = std::time::Duration::from_secs(600);
+
 impl Step {
     pub fn new<S: Into<String>>(what: &str, argv: impl IntoIterator<Item = S>) -> Step {
         Step {
@@ -92,7 +94,10 @@ impl Step {
         let Some((prog, args)) = self.argv.split_first() else {
             bail!("empty command");
         };
-        let mut c = Cmd::tool(prog)?.args(args).env("LC_ALL", "C");
+        let mut c = Cmd::tool(prog)?
+            .args(args)
+            .env("LC_ALL", "C")
+            .timeout(LONG_STEP);
         if self.root {
             c = c.elevate(Elevation::Sudo { interactive: false });
         }
