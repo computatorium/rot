@@ -35,7 +35,7 @@ build() {
   for sh in bash zsh fish; do
     "$rot" completions "$sh" > "completions/rot.$sh"
   done
-  "$rot" manpage > rot.1
+  "$rot" manpage man
   ROT_DATA_DIR="$PWD" "$rot" theme render arch/plymouth --out plymouth
   rsvg-convert -w 256 -h 256 -o plymouth/mark.png plymouth/mark.svg
   for pixel in accent track; do
@@ -72,7 +72,7 @@ package_rot-cli() {
   install -Dm755 target/release/rot -t "$pkgdir/usr/bin"
   install -Dm755 target/release/rot-helper -t "$pkgdir/usr/lib/rot"
   install -Dm644 arch/polkit/org.rot.helper.policy -t "$pkgdir/usr/share/polkit-1/actions"
-  install -Dm644 rot.1 -t "$pkgdir/usr/share/man/man1"
+  install -Dm644 man/*.1 -t "$pkgdir/usr/share/man/man1"
   install -Dm644 completions/rot.bash "$pkgdir/usr/share/bash-completion/completions/rot"
   install -Dm644 completions/rot.zsh "$pkgdir/usr/share/zsh/site-functions/_rot"
   install -Dm644 completions/rot.fish "$pkgdir/usr/share/fish/vendor_completions.d/rot.fish"

@@ -42,7 +42,7 @@ pub fn check() -> anyhow::Result<()> {
     }
     if !low.is_empty() {
         crate::diagnosed!(
-            "not enough free space to upgrade safely: {}. Free space with `rot clean` or `rot orphans --remove`, \
+            "not enough free space to upgrade safely: {}. Free space with `rot clean` or `rot orphans remove`, \
              or remove kernels you do not use, and run the upgrade again.",
             low.join("; ")
         );

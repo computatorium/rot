@@ -1935,7 +1935,7 @@ impl Settings {
                 state: sys::time_state(),
             }),
             Toggle::Firewall => self.start(ui, Job::Firewall, move || Msg::Firewall {
-                set: sys::set_firewall(on),
+                set: rot_core::firewall::set_enabled(on),
                 state: sys::firewall_state(),
             }),
             Toggle::UpdateTimer => self.start(ui, Job::Timer, move || Msg::Timer {

@@ -25,6 +25,28 @@
     <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/rot/rot-helper</annotate>
     <annotate key="org.freedesktop.policykit.exec.argv1">update-timer</annotate>
   </action>
+  <action id="org.rot.helper.firewall-rules">
+    <description>Change the firewall rules</description>
+    <message>Authentication is required to change the firewall rules</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/rot/rot-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">firewall-rules</annotate>
+  </action>
+  <action id="org.rot.helper.firewall-switch">
+    <description>Turn the firewall on or off</description>
+    <message>Authentication is required to turn the firewall on or off</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/rot/rot-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">firewall-switch</annotate>
+  </action>
   <action id="org.rot.helper.pacman-upgrade">
     <description>Update the system with rot</description>
     <message>Authentication is required to update the system with Rot</message>

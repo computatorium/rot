@@ -1,7 +1,8 @@
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use clap::Subcommand;
+use rot_core::usage;
 use rot_theme::{Extra, Mode, Overrides, Palette, Schemes, Tokens, render};
 use serde::Serialize;
 
@@ -11,32 +12,59 @@ use rot_core::fmt;
 
 #[derive(Subcommand)]
 pub enum ThemeCmd {
+    #[command(
+        about = "List palettes",
+        long_about = "List the palettes Rot ships. With --all the imported editor and terminal colour schemes are listed too."
+    )]
     List {
-        #[arg(long)]
+        #[arg(long, help = "Include imported colour schemes")]
         all: bool,
     },
 
+    #[command(
+        about = "Show the colours in use",
+        long_about = "Show the palette and mode in use and every colour and size token derived from it."
+    )]
     Show,
 
+    #[command(
+        about = "Choose the palette",
+        long_about = "Choose the palette by id (see `rot theme list`), then apply it to the running desktop.",
+        after_help = "Example:
+  rot theme set nord"
+    )]
     Set {
+        #[arg(help = "Palette id")]
         palette: String,
     },
 
+    #[command(
+        about = "Regenerate the theme files",
+        long_about = "Render the theme templates for the chosen palette. Run this after editing the appearance section by hand. --system writes the machine-wide files for the greeter and needs root."
+    )]
     Apply {
-        #[arg(long)]
+        #[arg(
+            long,
+            help = "Write /etc/rot/theme for every user and the login screen (root)"
+        )]
         system: bool,
     },
 
+    #[command(
+        about = "Render a directory of theme templates",
+        long_about = "Render every NAME.in template in SOURCE with the tokens of a palette and write NAME to the output directory. Used by packaging and by anyone themeing other software."
+    )]
     Render {
+        #[arg(value_hint = clap::ValueHint::DirPath, help = "Directory holding NAME.in templates")]
         source: PathBuf,
 
-        #[arg(long)]
+        #[arg(long, value_hint = clap::ValueHint::DirPath, help = "Directory to write the rendered files to")]
         out: PathBuf,
 
-        #[arg(long, default_value = "rot")]
+        #[arg(long, default_value = "rot", help = "Palette id")]
         palette: String,
 
-        #[arg(long)]
+        #[arg(long, help = "Render the light variant instead of the dark one")]
         light: bool,
     },
 }
@@ -45,6 +73,18 @@ fn selected() -> Result<(Overrides, Palette)> {
     let o = appearance::overrides(&appearance::load_config()?)?;
     let p = appearance::find_palette(o.palette.as_deref().unwrap_or("rot"))?;
     Ok((o, p))
+}
+
+pub fn apply_user() -> Result<Vec<PathBuf>> {
+    let out = rot_sys::fsutil::xdg_state_home()?.join("rot/theme");
+    let (o, p) = selected()?;
+    let tokens = appearance::resolve(&p, &o)?;
+    let extra = Extra::default().with_both_modes(&p, &o)?;
+    let written = render_all(&themes_dir().join("templates"), &out, &tokens, &extra)?;
+    if let Err(e) = rot_desktop::appearance::apply(&tokens, &extra) {
+        eprintln!("rot: gsettings appearance not applied: {e:#}");
+    }
+    Ok(written)
 }
 
 pub fn render_dir(dir: &Path, out: &Path, tokens: &Tokens, extra: &Extra) -> Result<Vec<PathBuf>> {
@@ -179,7 +219,7 @@ pub fn run(json: bool, cmd: ThemeCmd) -> Result<()> {
             let templates = themes_dir().join("templates");
             let written = if system {
                 if !rot_sys::tools::is_root() {
-                    bail!("--system writes /etc/rot/theme and must run as root");
+                    usage!("--system writes /etc/rot/theme and must run as root; run it with sudo");
                 }
                 let (o, p) = selected()?;
                 let mut all = Vec::new();
@@ -197,15 +237,7 @@ pub fn run(json: bool, cmd: ThemeCmd) -> Result<()> {
                 }
                 all
             } else {
-                let out = rot_sys::fsutil::xdg_state_home()?.join("rot/theme");
-                let (o, p) = selected()?;
-                let tokens = appearance::resolve(&p, &o)?;
-                let extra = Extra::default().with_both_modes(&p, &o)?;
-                let written = render_all(&templates, &out, &tokens, &extra)?;
-                if let Err(e) = rot_desktop::appearance::apply(&tokens, &extra) {
-                    eprintln!("rot: gsettings appearance not applied: {e:#}");
-                }
-                written
+                apply_user()?
             };
             emit(json, &written, |w| {
                 eprintln!("Wrote {} theme files.", w.len())

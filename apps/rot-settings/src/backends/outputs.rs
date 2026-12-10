@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use rot_desktop::outputs::{HeadCfg, Mode, Transform};
 use rot_ui::{Waker, Wire, WlState};
 use sctk::dispatch2::Dispatch2;
 use sctk::reexports::client::protocol::wl_output::Transform as WlTransform;
@@ -16,97 +17,29 @@ use smithay_client_toolkit as sctk;
 
 use crate::live::Update;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Mode {
-    pub w: i32,
-    pub h: i32,
-    pub mhz: i32,
-    pub preferred: bool,
-}
-
-impl Mode {
-    pub fn label(&self) -> String {
-        let hz = f64::from(self.mhz) / 1000.0;
-        format!("{}x{} @ {:.2} Hz", self.w, self.h, hz)
-    }
-
-    pub fn config_string(&self) -> String {
-        let hz = format!("{:.3}", f64::from(self.mhz) / 1000.0);
-        let hz = hz.trim_end_matches('0').trim_end_matches('.');
-        format!("{}x{}@{hz}", self.w, self.h)
+fn transform_from_wl(t: WlTransform) -> Transform {
+    match t {
+        WlTransform::_90 => Transform::R90,
+        WlTransform::_180 => Transform::R180,
+        WlTransform::_270 => Transform::R270,
+        WlTransform::Flipped => Transform::Flipped,
+        WlTransform::Flipped90 => Transform::Flipped90,
+        WlTransform::Flipped180 => Transform::Flipped180,
+        WlTransform::Flipped270 => Transform::Flipped270,
+        _ => Transform::Normal,
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Transform {
-    Normal,
-    R90,
-    R180,
-    R270,
-    Flipped,
-    Flipped90,
-    Flipped180,
-    Flipped270,
-}
-
-impl Transform {
-    pub const ROTATIONS: [Transform; 4] = [
-        Transform::Normal,
-        Transform::R90,
-        Transform::R180,
-        Transform::R270,
-    ];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Transform::Normal => "normal",
-            Transform::R90 => "90",
-            Transform::R180 => "180",
-            Transform::R270 => "270",
-            Transform::Flipped => "flipped",
-            Transform::Flipped90 => "flipped-90",
-            Transform::Flipped180 => "flipped-180",
-            Transform::Flipped270 => "flipped-270",
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Transform::Normal => "Normal",
-            Transform::R90 => "90\u{b0}",
-            Transform::R180 => "180\u{b0}",
-            Transform::R270 => "270\u{b0}",
-            Transform::Flipped => "Flipped",
-            Transform::Flipped90 => "Flipped 90\u{b0}",
-            Transform::Flipped180 => "Flipped 180\u{b0}",
-            Transform::Flipped270 => "Flipped 270\u{b0}",
-        }
-    }
-
-    fn from_wl(t: WlTransform) -> Transform {
-        match t {
-            WlTransform::_90 => Transform::R90,
-            WlTransform::_180 => Transform::R180,
-            WlTransform::_270 => Transform::R270,
-            WlTransform::Flipped => Transform::Flipped,
-            WlTransform::Flipped90 => Transform::Flipped90,
-            WlTransform::Flipped180 => Transform::Flipped180,
-            WlTransform::Flipped270 => Transform::Flipped270,
-            _ => Transform::Normal,
-        }
-    }
-
-    fn to_wl(self) -> WlTransform {
-        match self {
-            Transform::Normal => WlTransform::Normal,
-            Transform::R90 => WlTransform::_90,
-            Transform::R180 => WlTransform::_180,
-            Transform::R270 => WlTransform::_270,
-            Transform::Flipped => WlTransform::Flipped,
-            Transform::Flipped90 => WlTransform::Flipped90,
-            Transform::Flipped180 => WlTransform::Flipped180,
-            Transform::Flipped270 => WlTransform::Flipped270,
-        }
+fn transform_to_wl(t: Transform) -> WlTransform {
+    match t {
+        Transform::Normal => WlTransform::Normal,
+        Transform::R90 => WlTransform::_90,
+        Transform::R180 => WlTransform::_180,
+        Transform::R270 => WlTransform::_270,
+        Transform::Flipped => WlTransform::Flipped,
+        Transform::Flipped90 => WlTransform::Flipped90,
+        Transform::Flipped180 => WlTransform::Flipped180,
+        Transform::Flipped270 => WlTransform::Flipped270,
     }
 }
 
@@ -126,28 +59,15 @@ pub struct Head {
     pub transform: Transform,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct HeadCfg {
-    pub name: String,
-    pub enabled: bool,
-    pub mode: Option<Mode>,
-    pub scale: f64,
-    pub x: i32,
-    pub y: i32,
-    pub transform: Transform,
-}
-
-impl HeadCfg {
-    pub fn of(h: &Head) -> HeadCfg {
-        HeadCfg {
-            name: h.name.clone(),
-            enabled: h.enabled,
-            mode: h.current.and_then(|i| h.modes.get(i)).copied(),
-            scale: h.scale,
-            x: h.x,
-            y: h.y,
-            transform: h.transform,
-        }
+pub fn cfg_of(h: &Head) -> HeadCfg {
+    HeadCfg {
+        name: h.name.clone(),
+        enabled: h.enabled,
+        mode: h.current.and_then(|i| h.modes.get(i)).copied(),
+        scale: h.scale,
+        x: h.x,
+        y: h.y,
+        transform: h.transform,
     }
 }
 
@@ -276,7 +196,7 @@ impl Inner {
         let c = mgr.create_configuration(self.serial, qh, ConfigUd { token, stage });
         for h in &self.heads {
             let Some(want) = cfg.iter().find(|w| w.name == h.head.name) else {
-                let now = HeadCfg::of(&h.view());
+                let now = cfg_of(&h.view());
                 Self::set_head(&c, h, &now, qh)?;
                 continue;
             };
@@ -307,7 +227,7 @@ impl Inner {
         }
         ch.set_scale(want.scale);
         ch.set_position(want.x, want.y);
-        ch.set_transform(want.transform.to_wl());
+        ch.set_transform(transform_to_wl(want.transform));
         Ok(())
     }
 
@@ -466,7 +386,7 @@ impl Dispatch2<ZwlrOutputHeadV1, WlState> for HeadUd {
             }
             head::Event::Transform {
                 transform: WEnum::Value(t),
-            } => d.head.transform = Transform::from_wl(t),
+            } => d.head.transform = transform_from_wl(t),
             head::Event::Scale { scale } => d.head.scale = scale,
             head::Event::Finished => {
                 if let Some(i) = st.heads.iter().position(|d| &d.handle == h) {
