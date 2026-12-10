@@ -8,6 +8,7 @@ use std::ops::Range;
 use rot_text::{Align, TextLayout, TextStyle};
 use rot_theme::Rgba;
 
+use super::Empty;
 use super::faces::Faces;
 use crate::edit::Step;
 use crate::geom::{Bounds, PxRect, px, snap};
@@ -587,6 +588,7 @@ pub struct Table<M: TableModel> {
     hbar: Option<(PxRect, Thumb)>,
     context: Option<Menu>,
     editing: Option<CellEdit>,
+    empty: Option<Empty>,
 }
 
 struct CellEdit {
@@ -638,7 +640,16 @@ impl<M: TableModel> Table<M> {
             hbar: None,
             context: None,
             editing: None,
+            empty: None,
         }
+    }
+
+    pub fn set_empty(&mut self, empty: Option<Empty>) -> bool {
+        if self.empty == empty {
+            return false;
+        }
+        self.empty = empty;
+        true
     }
 
     pub fn with_context_menu(mut self, menu: Menu) -> Table<M> {
@@ -1988,6 +1999,11 @@ impl<M: TableModel> Widget for Table<M> {
             );
         }
         cx.painter.set_clip(clip);
+        if self.model.len() == 0
+            && let Some(e) = &self.empty
+        {
+            e.paint(cx, &look, self.geo.body);
+        }
         self.paint_edit(cx);
 
         self.vbar = None;

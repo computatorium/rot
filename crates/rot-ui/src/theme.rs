@@ -10,6 +10,8 @@ pub const HOVER_MIX: f64 = 0.06;
 
 pub const PRESS_MIX: f64 = 0.12;
 
+const LABEL_LINE: f32 = 1.4;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Metrics {
     pub xs: f32,
@@ -43,6 +45,8 @@ pub struct Metrics {
     pub header_h: f32,
 
     pub toolbar_h: f32,
+
+    pub line_h: f32,
 
     pub sidebar_w: f32,
 
@@ -113,6 +117,7 @@ impl Metrics {
             swatch_w: whole(control_h * 1.5),
             header_h: f32::from(s.control_height.saturating_sub(s.sm)),
             toolbar_h: f32::from(s.control_height + 2 * s.xs),
+            line_h: whole(t.typography.ui_size_px * LABEL_LINE),
             sidebar_w: 48.0 * u,
             sidebar_min_w: 24.0 * u,
             pane_min_w: 60.0 * u,

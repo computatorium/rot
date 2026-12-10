@@ -156,7 +156,6 @@ pub struct Secrets {
     clip: Option<ClipData>,
     clip_token: u64,
     status_token: u64,
-    empty_hint: Option<u64>,
     pub(crate) tags: Vec<(DialogId, Pending)>,
     gen_fill: Option<Fill>,
     initial: Option<PathBuf>,
@@ -303,7 +302,6 @@ impl Secrets {
             clip: None,
             clip_token: 0,
             status_token: 0,
-            empty_hint: None,
             tags: Vec::new(),
             gen_fill: None,
             initial,
@@ -323,20 +321,6 @@ impl Secrets {
         let t = t.into().split_whitespace().collect::<Vec<_>>().join(" ");
         ui.update(self.status, |s| s.set_message(t, Tone::Normal));
         self.status_expires(STATUS_SECS);
-    }
-
-    pub(crate) fn empty_hint(&mut self, ui: &mut Ui, hint: Option<&str>) {
-        match hint {
-            Some(h) => {
-                self.say(ui, h);
-                self.empty_hint = Some(self.status_token);
-            }
-            None => {
-                if self.empty_hint.take() == Some(self.status_token) {
-                    self.status_clear(ui);
-                }
-            }
-        }
     }
 
     pub(crate) fn status_clear(&mut self, ui: &mut Ui) {

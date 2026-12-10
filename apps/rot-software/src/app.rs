@@ -6,9 +6,9 @@ use rot_core::news;
 use rot_core::pacman::{self, Package, Recorded, Transaction};
 use rot_sys::cancel::CancelToken;
 use rot_ui::{
-    Align, App, Button, Checkbox, Column, ColumnWidth, Container, Event, Id, JobFailed, Label,
-    Layout, MenuItem, MenuSpec, Message, Progress, SearchField, SidebarStack, Space, StatusBar,
-    Table, TableModel, Tone, Ui, Waker, WidgetId,
+    Align, App, Button, Checkbox, Column, ColumnWidth, Container, Empty, Event, Id, JobFailed,
+    Label, Layout, MenuItem, MenuSpec, Message, Progress, SearchField, SidebarStack, Space,
+    StatusBar, Table, TableModel, Tone, Ui, Waker, WidgetId,
 };
 
 use crate::config::Config;
@@ -104,6 +104,10 @@ fn details_table(ui: &mut Ui, parent: Id<Container>) -> Id<Tbl> {
         Table::new(cols, Rows::default()).visible_rows(7),
         Layout::default(),
     )
+}
+
+fn set_empty(ui: &mut Ui, id: Id<Tbl>, note: Empty) {
+    ui.update(id, |t| t.set_empty(Some(note)));
 }
 
 fn set_rows(ui: &mut Ui, id: Id<Tbl>, rows: Vec<Row>) {
@@ -469,6 +473,11 @@ impl Software {
                 ("Description", ColumnWidth::Fr(1.0)),
             ],
             true,
+        );
+        set_empty(
+            ui,
+            results,
+            Empty::new("Search the repositories.").hint("Enter a package name and press Search."),
         );
         let detail = details_table(ui, p);
         SearchPage {
@@ -865,6 +874,14 @@ impl Software {
     fn refresh_installed(&mut self, ui: &mut Ui) {
         let rows = self.installed_rows(ui);
         let n = rows.len();
+        let note = if self.installed_loaded(self.orphans).is_none() {
+            Empty::new("Reading installed packages.")
+        } else if self.orphans {
+            Empty::new("No orphaned packages.")
+        } else {
+            Empty::new("No explicitly installed packages.")
+        };
+        set_empty(ui, self.inst_page.list, note);
         set_rows(ui, self.inst_page.list, rows);
         ui.set_hidden(self.inst_page.remove_orphans, !self.orphans);
         if self.installed_loaded(self.orphans).is_some() && self.view == View::Installed {
@@ -944,6 +961,11 @@ impl Software {
                     .collect()
             })
             .unwrap_or_default();
+        let note = match &self.pending {
+            Some(_) => Empty::new("The system is up to date."),
+            None => Empty::new("No update check is recorded yet.").hint("Choose Check now."),
+        };
+        set_empty(ui, self.updates.list, note);
         set_rows(ui, self.updates.list, rows);
     }
 
@@ -1303,6 +1325,11 @@ impl Software {
                     Ok(v) => {
                         let n = v.len();
                         self.results = v;
+                        set_empty(
+                            ui,
+                            self.search.results,
+                            Empty::new(format!("No packages match \"{q}\".")),
+                        );
                         set_rows(ui, self.search.results, self.search_rows());
                         self.say(ui, format!("{n} package(s) match \"{q}\"."));
                     }

@@ -8,6 +8,7 @@ use crate::widget::{
     Widget,
 };
 
+use super::Empty;
 use super::faces::Faces;
 use super::paint_icon;
 use super::table::{Selection, TableModel};
@@ -37,6 +38,7 @@ pub struct IconGrid<M: TableModel> {
     drag_source: bool,
     press: Option<(usize, Point, u8, bool)>,
     drop_key: Option<u64>,
+    empty: Option<Empty>,
 }
 
 impl<M: TableModel> IconGrid<M> {
@@ -59,7 +61,16 @@ impl<M: TableModel> IconGrid<M> {
             drag_source: false,
             press: None,
             drop_key: None,
+            empty: None,
         }
+    }
+
+    pub fn set_empty(&mut self, empty: Option<Empty>) -> bool {
+        if self.empty == empty {
+            return false;
+        }
+        self.empty = empty;
+        true
     }
 
     pub fn drag_source(mut self, yes: bool) -> IconGrid<M> {
@@ -334,7 +345,7 @@ impl<M: TableModel> Widget for IconGrid<M> {
         self.label_face
             .sync(face, |b, _| b.clone().with_align(Align::Center));
         let label_face = self.label_face.get(face, 0);
-        let line_h = cx.theme.tokens.typography.ui_size_px * 1.4;
+        let line_h = m.line_h;
         let pad = m.sm;
         let clip = cx.painter.clip();
         let view_px = snap(self.view, s).intersect(&clip);
@@ -406,6 +417,13 @@ impl<M: TableModel> Widget for IconGrid<M> {
                 let fw = cx.line(m.border);
                 cx.painter.frame(snap(b, s), fw, look.focus);
             }
+        }
+
+        if self.model.len() == 0
+            && let Some(e) = &self.empty
+        {
+            cx.painter.set_clip(view_px);
+            e.paint(cx, &look, self.view);
         }
 
         if let Some(((x0, y0), (x1, y1), _)) = &self.band {
@@ -623,7 +641,7 @@ impl<M: TableModel> Widget for IconGrid<M> {
 
 impl<M: TableModel> IconGrid<M> {
     fn layout(&mut self, b: Bounds, bar: f32, pad: f32, theme: &crate::Theme) {
-        let line_h = theme.tokens.typography.ui_size_px * 1.4;
+        let line_h = theme.metrics.line_h;
         let cw = (self.icon_size * 2.0).max(self.icon_size + 4.0 * pad);
         let ch = self.icon_size + 3.0 * pad + 2.0 * line_h;
         self.view = Bounds::new(b.x0, b.y0, (b.x1 - bar).max(b.x0), b.y1);

@@ -18,10 +18,10 @@ use rot_desktop::trash;
 use rot_ui::{
     ACTIVATE_DOUBLE, ACTIVATE_NEXT, ACTIVATE_PREVIOUS, Align, App, Backdrop, Bounds, ButtonRole,
     Cell, Change, ClipData, Column, ColumnWidth, Container, DialogBody, DialogButton, DialogId,
-    DialogResult, DialogSpec, Event, FILE_OK, FileDialog, Fit, IconGrid, Id, Image, ImageView,
-    JobFailed, KeyPress, Label, Layout, MESSAGE_CONFIRM, Menu, MenuBar, MenuItem, MenuSpec,
-    Message, MessageDialog, Point, Separator, Space, StatusBar, Table, TableModel, ThumbReady,
-    Thumbs, Tone, ToolItem, Toolbar, Ui, Waker, WidgetId,
+    DialogResult, DialogSpec, Empty, Event, FILE_OK, FileDialog, Fit, IconGrid, Id, Image,
+    ImageView, JobFailed, KeyPress, Label, Layout, MESSAGE_CONFIRM, Menu, MenuBar, MenuItem,
+    MenuSpec, Message, MessageDialog, Point, Separator, Space, StatusBar, Table, TableModel,
+    ThumbReady, Thumbs, Tone, ToolItem, Toolbar, Ui, Waker, WidgetId,
 };
 
 use crate::Start;
@@ -360,6 +360,11 @@ impl Viewer {
             ImageView::new().backdrop(cfg.backdrop()),
             Layout::default(),
         );
+        ui.update(view, |v| {
+            v.set_empty(Some(
+                Empty::new("No image open.").hint("Open one with File, Open."),
+            ))
+        });
         let notice = ui.add(
             stage,
             Label::new("").tone(Tone::Muted).wrap(true),
@@ -395,6 +400,9 @@ impl Viewer {
             .icon_size(m.icon_xl * 2.0),
             Layout::default().grow(1.0),
         );
+        ui.update(grid, |g| {
+            g.set_empty(Some(Empty::new("This folder has no images.")))
+        });
         ui.set_hidden(grid, true);
         let info_sep = ui.add(body, Separator::vertical(), Layout::default());
         let info = ui.add(

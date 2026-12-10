@@ -2,9 +2,10 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use rot_ui::{
-    Align, Button, ButtonStyle, Cell, Column, ColumnWidth, Container, Direction, Event, Id, Label,
-    Layout, LevelMeter, List, ListRow, Menu, MenuItem, MessageDialog, Pane, SearchField, SortDir,
-    Space, Span, SplitPane, Table, Tone, TreeCells, TreeData, TreeNode, Ui, Waker, WidgetId,
+    Align, Button, ButtonStyle, Cell, Column, ColumnWidth, Container, Direction, Empty, Event, Id,
+    Label, Layout, LevelMeter, List, ListRow, Menu, MenuItem, MessageDialog, Pane, SearchField,
+    SortDir, Space, Span, SplitPane, Table, Tone, TreeCells, TreeData, TreeNode, Ui, Waker,
+    WidgetId,
 };
 use rot_vault::edit::Edit;
 use rot_vault::paths;
@@ -766,7 +767,6 @@ impl Secrets {
             .iter()
             .map(|id| entry_key(*id))
             .collect();
-        let empty = out.roots.is_empty();
         ui.update(self.vault.tree, |t| {
             t.update(|m| {
                 m.cells_mut().map = out.rows;
@@ -781,16 +781,14 @@ impl Secrets {
             t.select_keys(&keep);
             true
         });
-        let hint = (empty && !watch).then(|| {
-            if self.vault.searching() {
-                "Nothing matches that search."
-            } else if self.vault.filter == Filter::All {
-                "This vault is empty. Choose New to add your first item."
-            } else {
-                "Nothing here."
-            }
-        });
-        self.empty_hint(ui, hint);
+        let note = if self.vault.searching() {
+            Empty::new("Nothing matches that search.")
+        } else if self.vault.filter == Filter::All {
+            Empty::new("This vault is empty.").hint("Choose New to add your first item.")
+        } else {
+            Empty::new("Nothing here.")
+        };
+        ui.update(self.vault.tree, |t| t.set_empty(Some(note)));
     }
 
     pub(crate) fn vault_select(&mut self, ui: &mut Ui, id: Uuid) {

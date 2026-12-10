@@ -5,10 +5,10 @@ use rot_core::watch::{self, Guard};
 use rot_ui::standard::{Component, about_dialog, help_dialog, problem_line};
 use rot_ui::{
     Align, App, Button, Canvas, ClipData, Column, ColumnWidth, ComboBox, Container, DialogId,
-    DialogResult, Elide, Event, FILE_OK, FileDialog, Id, JobFailed, Label, Layout, LookOverride,
-    MESSAGE_CONFIRM, MenuBar, MenuItem, MenuSpec, Message, MessageDialog, Separator, Slider, Space,
-    SplitPane, StatusBar, TEXT_MIMES, Table, Tabs, TextInput, Tone, Ui, Waker, WidgetId,
-    detail_grid, detail_row, standard_menu_bar,
+    DialogResult, Elide, Empty, Event, FILE_OK, FileDialog, Id, JobFailed, Label, Layout,
+    LookOverride, MESSAGE_CONFIRM, MenuBar, MenuItem, MenuSpec, Message, MessageDialog, Separator,
+    Slider, Space, SplitPane, StatusBar, TEXT_MIMES, Table, Tabs, TextInput, Tone, Ui, Waker,
+    WidgetId, detail_grid, detail_row, standard_menu_bar,
 };
 use rot_ui::{Face, FacePin, Family, TextStyle};
 
@@ -695,7 +695,15 @@ impl Fonts {
             .collect();
         let shown = rows.len();
         let total = self.entries.len();
-        ui.update(self.table, |t| t.update(|m| m.set(rows)));
+        let note = if total == 0 {
+            Empty::new("No font families are installed.")
+        } else {
+            Empty::new("No families match.").hint("Clear the search or the filters.")
+        };
+        ui.update(self.table, |t| {
+            t.update(|m| m.set(rows));
+            t.set_empty(Some(note))
+        });
         ui.update(self.status, |s| {
             s.set_field("count", format!("{shown} of {total} families"))
         });

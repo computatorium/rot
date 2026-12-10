@@ -1,6 +1,7 @@
 use crate::widget::{Constraint, MeasureCx, Measured};
 use rot_text::Align;
 
+use super::Empty;
 use super::faces::Faces;
 use crate::geom::{Bounds, PxRect, px, snap};
 use crate::scrollbar::{self, Part, Thumb};
@@ -56,6 +57,7 @@ pub struct List {
     bar: Option<(PxRect, Thumb)>,
 
     bar_grab: Option<i32>,
+    empty: Option<Empty>,
 }
 
 const ROWS_PER_DETENT: f32 = 3.0;
@@ -77,7 +79,16 @@ impl List {
             detail_face: Faces::default(),
             bar: None,
             bar_grab: None,
+            empty: None,
         }
+    }
+
+    pub fn set_empty(&mut self, empty: Option<Empty>) -> bool {
+        if self.empty == empty {
+            return false;
+        }
+        self.empty = empty;
+        true
     }
 
     pub fn visible_rows(mut self, n: usize) -> List {
@@ -229,6 +240,9 @@ impl Widget for List {
         };
         self.bar = None;
         if self.rows.is_empty() || self.row_h <= 0.0 {
+            if let Some(e) = &self.empty {
+                e.paint(cx, &look, cx.bounds);
+            }
             return;
         }
         let first = (self.offset / self.row_h).floor() as usize;

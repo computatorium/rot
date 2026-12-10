@@ -7,9 +7,9 @@ use std::time::Duration;
 use rot_desktop::secrets::{CollectionInfo, ItemUpdate, SCHEMA_ATTRIBUTE, SecretsError};
 use rot_sys::secret::Secret;
 use rot_ui::{
-    Align, Button, Column, ColumnWidth, Container, DialogResult, Direction, Event, Id, Label,
-    Layout, List, ListRow, MESSAGE_CONFIRM, MenuItem, MessageDialog, SearchField, SortDir, Space,
-    SplitPane, Table, TextArea, TextInput, Tone, ToolItem, Toolbar, Ui, WidgetId,
+    Align, Button, Column, ColumnWidth, Container, DialogResult, Direction, Empty, Event, Id,
+    Label, Layout, List, ListRow, MESSAGE_CONFIRM, MenuItem, MessageDialog, SearchField, SortDir,
+    Space, SplitPane, Table, TextArea, TextInput, Tone, ToolItem, Toolbar, Ui, WidgetId,
 };
 use rot_vault::generate;
 
@@ -421,17 +421,16 @@ impl Secrets {
             t.set_column_visible(3, all);
             t.select_keys(&keep)
         });
-        let hint = match self.kr_ring_info() {
-            Some(c) if c.locked => "This keyring is locked. Press Enter on it to unlock.",
-            _ if self.kr.shown.is_empty() && self.kr.entries.is_empty() => {
-                "No items yet. Use File, New keyring item to add one."
+        let note = match self.kr_ring_info() {
+            Some(c) if c.locked => {
+                Empty::new("This keyring is locked.").hint("Press Enter on it to unlock.")
             }
-            _ => "",
+            _ if self.kr.entries.is_empty() => {
+                Empty::new("No items yet.").hint("Use File, New keyring item to add one.")
+            }
+            _ => Empty::new("Nothing matches."),
         };
-        let hint = hint.to_string();
-        if !hint.is_empty() {
-            self.say(ui, hint);
-        }
+        ui.update(self.kr.pw.items, |t| t.set_empty(Some(note)));
     }
 
     fn kr_reconcile_current(&mut self, ui: &mut Ui) {

@@ -1010,12 +1010,15 @@ impl Explorer {
     }
 
     fn sync_views(&self, ui: &mut Ui) {
+        let note = self.cur.empty_note();
         if let Some(t) = ui.get_mut(self.cur.table) {
             t.update(|_| ());
         }
         if let Some(g) = ui.get_mut(self.cur.grid) {
             g.update(|_| ());
         }
+        ui.update(self.cur.table, |t| t.set_empty(note.clone()));
+        ui.update(self.cur.grid, |g| g.set_empty(note));
     }
 
     fn rebuild_places(&mut self, ui: &mut Ui) {
@@ -1459,6 +1462,7 @@ impl Explorer {
         );
         self.cur.mode = mode;
         self.cur.show_view(ui);
+        self.sync_views(ui);
         if !self.foreign {
             ui.set_focus(Some(self.cur.view_id()));
         }
