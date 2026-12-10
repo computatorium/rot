@@ -32,7 +32,7 @@ pub const GPG_ALGORITHMS: [(&str, &str); 4] = [
     ("default", "GnuPG default"),
 ];
 
-fn grid(ui: &mut Ui, body: WidgetId) -> Id<Container> {
+pub fn grid(ui: &mut Ui, body: impl Into<WidgetId>) -> Id<Container> {
     ui.add(
         body,
         Container::new(),
@@ -40,7 +40,7 @@ fn grid(ui: &mut Ui, body: WidgetId) -> Id<Container> {
     )
 }
 
-fn caption(ui: &mut Ui, grid: Id<Container>, text: &str) {
+pub fn caption(ui: &mut Ui, grid: Id<Container>, text: &str) {
     let w = ui.theme().metrics.form_label_w;
     ui.add(grid, Label::new(text), Layout::default().width(w));
 }

@@ -1,20 +1,18 @@
-use std::fs::{self, File, OpenOptions};
+use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
 use rot_core::usage;
-use rot_sys::fsutil;
 use rot_sys::secret::Secret;
 use rot_sys::term::NoEcho;
+use rot_vault::unlock::{self, Credentials};
 use rot_vault::{Backup, CompositeKey, Session};
 use zeroize::Zeroizing;
 
 use super::Ctx;
 
 const MAX_SECRET: usize = 16 * 1024;
-const MAX_KEY_FILE: u64 = 1 << 20;
-const BACKUPS_KEPT: u32 = 10;
 
 pub fn read_line(reader: &mut impl Read) -> Result<Secret> {
     let mut buf: Zeroizing<Vec<u8>> = Zeroizing::new(Vec::with_capacity(MAX_SECRET));
@@ -88,24 +86,15 @@ pub fn ask_new(label: &str) -> Result<Secret> {
     }
 }
 
-fn key_file_bytes(path: &Path) -> Result<Zeroizing<Vec<u8>>> {
-    fsutil::read_bytes_capped(path, MAX_KEY_FILE)
-        .map(Zeroizing::new)
-        .with_context(|| format!("reading key file {}", path.display()))
-}
-
 pub fn compose(password: Option<&Secret>, key_file: Option<&Path>) -> Result<CompositeKey> {
-    let mut key = CompositeKey::new();
-    if let Some(p) = password {
-        key = key.with_password(p);
-    }
-    if let Some(f) = key_file {
-        key = key.with_key_file(&key_file_bytes(f)?)?;
-    }
-    if key.is_empty() {
+    if password.is_none() && key_file.is_none() {
         usage!("a vault needs a password or a key file");
     }
-    Ok(key)
+    Ok(unlock::key(&Credentials {
+        password: password.cloned(),
+        key_file: key_file.map(Path::to_path_buf),
+        yubikey: None,
+    })?)
 }
 
 impl Ctx {
@@ -128,21 +117,7 @@ impl Ctx {
     }
 
     pub fn backup(&self) -> Result<Backup> {
-        Ok(match self.config.vault.backup.as_str() {
-            "off" => Backup::Off,
-            "beside" => Backup::Beside,
-            _ => {
-                let dir = fsutil::xdg_state_home()?
-                    .join("rot")
-                    .join("secrets")
-                    .join("backups");
-                fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
-                Backup::Versions {
-                    dir,
-                    keep: BACKUPS_KEPT,
-                }
-            }
-        })
+        Ok(unlock::backup(&self.config.vault.backup)?)
     }
 
     pub fn current_password(&self) -> Result<Option<Secret>> {

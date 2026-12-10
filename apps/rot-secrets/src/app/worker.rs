@@ -1,29 +1,25 @@
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, mpsc};
+use std::sync::mpsc;
 use std::thread;
+use std::time::Duration;
 
-use rot_kdbx::yubikey::{Slot, YubiKey};
 use rot_sys::cancel::CancelToken;
 use rot_sys::fsutil;
 use rot_sys::secret::Secret;
 use rot_ui::Waker;
-use rot_vault::edit::{Applied, Edit, EntryDraft};
+use rot_vault::edit::{Applied, Edit, EntryDraft, VaultSettings};
 use rot_vault::health::HealthOptions;
 use rot_vault::interchange::{self, Format};
 use rot_vault::otp::TotpCode;
 use rot_vault::session::Synced;
+use rot_vault::unlock::{self, Credentials, Security};
 use rot_vault::view::{EntryDetail, EntrySummary, GroupSummary, VaultInfo};
-use rot_vault::{Backup, CompositeKey, NewVault, Session, Uuid, VaultError, conflicts};
+use rot_vault::{CompositeKey, NewVault, Session, Uuid, VaultError, conflicts};
 use zeroize::Zeroizing;
 
-const MAX_KEY_FILE: u64 = 1 << 20;
-const BACKUPS_KEPT: u32 = 10;
-
-pub struct Credentials {
-    pub password: Option<Secret>,
-    pub key_file: Option<PathBuf>,
-    pub yubikey: Option<Slot>,
-}
+const MAX_ATTACHMENT: u64 = 256 << 20;
+const OPENED_DIR: &str = "rot-secrets-attachments";
+const ATTACHMENT_NAME: &str = "attachment";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Then {
@@ -38,6 +34,41 @@ pub struct Listing {
     pub conflicts: Vec<PathBuf>,
 }
 
+pub struct NewKey {
+    pub credentials: Credentials,
+    pub generate_key_file: bool,
+}
+
+pub struct Tuning {
+    pub security: Security,
+    pub target: Duration,
+}
+
+pub struct Configure {
+    pub settings: VaultSettings,
+    pub tuning: Option<Tuning>,
+    pub key: Option<NewKey>,
+}
+
+pub struct SettingsView {
+    pub settings: VaultSettings,
+    pub security: Security,
+}
+
+pub struct Note {
+    pub text: String,
+    pub urgent: bool,
+}
+
+impl Note {
+    fn info(text: impl Into<String>) -> Option<Note> {
+        Some(Note {
+            text: text.into(),
+            urgent: false,
+        })
+    }
+}
+
 pub enum Req {
     Open {
         path: PathBuf,
@@ -47,8 +78,8 @@ pub enum Req {
     Create {
         path: PathBuf,
         name: String,
-        credentials: Credentials,
-        generate_key_file: bool,
+        key: NewKey,
+        tuning: Option<Tuning>,
         backup: String,
     },
     Lock,
@@ -59,6 +90,10 @@ pub enum Req {
     },
     Detail(Uuid),
     Draft(Uuid),
+    Revision {
+        id: Uuid,
+        index: usize,
+    },
     Reveal {
         id: Uuid,
         field: String,
@@ -68,7 +103,19 @@ pub enum Req {
     Apply {
         edits: Vec<Edit>,
         select: Option<Uuid>,
+        attach: Vec<PathBuf>,
     },
+    SaveAttachment {
+        id: Uuid,
+        name: String,
+        to: PathBuf,
+    },
+    OpenAttachment {
+        id: Uuid,
+        name: String,
+    },
+    Settings,
+    Configure(Box<Configure>),
     Health(HealthOptions),
     Import {
         path: PathBuf,
@@ -82,6 +129,16 @@ pub enum Req {
     MergeConflicts,
 }
 
+impl Req {
+    pub fn apply(edits: Vec<Edit>, select: Option<Uuid>) -> Req {
+        Req::Apply {
+            edits,
+            select,
+            attach: Vec::new(),
+        }
+    }
+}
+
 pub enum Msg {
     Opened {
         created: bool,
@@ -91,7 +148,7 @@ pub enum Msg {
     Listing {
         listing: Box<Listing>,
         select: Option<Uuid>,
-        note: Option<String>,
+        note: Option<Note>,
     },
     Locked,
     Searched {
@@ -100,6 +157,11 @@ pub enum Msg {
     },
     Detail(Option<Box<EntryDetail>>),
     Draft(Option<Box<EntryDraft>>),
+    Revision {
+        id: Uuid,
+        index: usize,
+        draft: Option<Box<EntryDraft>>,
+    },
     Revealed {
         id: Uuid,
         field: String,
@@ -107,9 +169,11 @@ pub enum Msg {
         secret: Option<Secret>,
     },
     Totp(Uuid, Option<TotpCode>),
+    Settings(Box<SettingsView>),
+    AttachmentReady(PathBuf),
     Failed(String),
     Unchanged,
-    Exported(String),
+    Note(String),
 }
 
 pub struct Worker {
@@ -131,14 +195,32 @@ impl Worker {
     }
 }
 
-fn run(rx: &mpsc::Receiver<Req>, waker: &Waker) {
-    let mut session: Option<Session> = None;
-    for req in rx {
-        let msg = handle(&mut session, req);
-        if !waker.send(msg) {
-            return;
+#[derive(Default)]
+struct State {
+    session: Option<Session>,
+    opened: Vec<PathBuf>,
+}
+
+impl State {
+    fn forget_opened(&mut self) {
+        for path in self.opened.drain(..) {
+            let _ = std::fs::remove_file(&path);
+            if let Some(dir) = path.parent() {
+                let _ = std::fs::remove_dir(dir);
+            }
         }
     }
+}
+
+fn run(rx: &mpsc::Receiver<Req>, waker: &Waker) {
+    let mut state = State::default();
+    for req in rx {
+        let msg = handle(&mut state, req);
+        if !waker.send(msg) {
+            break;
+        }
+    }
+    state.forget_opened();
 }
 
 pub fn explain(e: &VaultError) -> String {
@@ -156,51 +238,6 @@ pub fn explain(e: &VaultError) -> String {
     }
 }
 
-fn backup_of(kind: &str) -> Result<Backup, String> {
-    Ok(match kind {
-        "off" => Backup::Off,
-        "beside" => Backup::Beside,
-        _ => {
-            let dir = fsutil::xdg_state_home()
-                .map_err(|e| format!("{e:#}"))?
-                .join("rot")
-                .join("secrets")
-                .join("backups");
-            std::fs::create_dir_all(&dir)
-                .map_err(|e| format!("creating {}: {e}", dir.display()))?;
-            Backup::Versions {
-                dir,
-                keep: BACKUPS_KEPT,
-            }
-        }
-    })
-}
-
-fn composite(credentials: &Credentials, key_bytes: Option<&[u8]>) -> Result<CompositeKey, String> {
-    let mut key = CompositeKey::new();
-    if let Some(p) = &credentials.password {
-        key = key.with_password(p);
-    }
-    if let Some(bytes) = key_bytes {
-        key = key
-            .with_key_file(bytes)
-            .map_err(|e| format!("The key file cannot be used: {e}"))?;
-    }
-    if let Some(slot) = credentials.yubikey {
-        key = key.with_challenge(Arc::new(YubiKey::new(slot)));
-    }
-    if key.is_empty() {
-        return Err("Enter a password or choose a key file.".to_string());
-    }
-    Ok(key)
-}
-
-fn read_key_file(path: &Path) -> Result<Zeroizing<Vec<u8>>, String> {
-    fsutil::read_bytes_capped(path, MAX_KEY_FILE)
-        .map(Zeroizing::new)
-        .map_err(|e| format!("The key file {} cannot be read: {e}", path.display()))
-}
-
 fn listing(session: &Session) -> Box<Listing> {
     let (entries, groups) = session.summaries();
     Box::new(Listing {
@@ -212,37 +249,69 @@ fn listing(session: &Session) -> Box<Listing> {
 }
 
 fn open(path: &Path, credentials: &Credentials, backup: &str) -> Result<Session, String> {
-    let bytes = credentials
-        .key_file
-        .as_deref()
-        .map(read_key_file)
-        .transpose()?;
-    let key = composite(credentials, bytes.as_deref().map(Vec::as_slice))?;
-    Session::open(path, key, backup_of(backup)?).map_err(|e| explain(&e))
+    let key = unlock::key(credentials).map_err(|e| explain(&e))?;
+    let backup = unlock::backup(backup).map_err(|e| explain(&e))?;
+    Session::open(path, key, backup).map_err(|e| explain(&e))
 }
 
-fn create(
-    path: &Path,
-    name: String,
-    credentials: &Credentials,
-    generate: bool,
-    backup: &str,
-) -> Result<Session, String> {
-    let bytes = match (&credentials.key_file, generate) {
+fn new_key(new: &NewKey) -> Result<CompositeKey, String> {
+    let credentials = &new.credentials;
+    let bytes = match (&credentials.key_file, new.generate_key_file) {
         (Some(file), true) => {
             let fresh = rot_kdbx::keyfile::generate_v2().map_err(|e| e.to_string())?;
             fsutil::atomic_write(file, &fresh, 0o600)
                 .map_err(|e| format!("The key file cannot be written: {e:#}"))?;
             Some(fresh)
         }
-        (Some(file), false) => Some(read_key_file(file)?),
+        (Some(file), false) => Some(unlock::read_key_file(file).map_err(|e| explain(&e))?),
         (None, _) => None,
     };
-    let key = composite(credentials, bytes.as_deref().map(Vec::as_slice))?;
-    Session::create(path, key, NewVault { name }, backup_of(backup)?).map_err(|e| explain(&e))
+    unlock::compose(credentials, bytes.as_deref().map(Vec::as_slice)).map_err(|e| explain(&e))
 }
 
-fn saved(session: &mut Session, edits: Vec<Edit>, select: Option<Uuid>) -> Msg {
+fn create(
+    path: &Path,
+    name: String,
+    key: &NewKey,
+    tuning: Option<Tuning>,
+    backup: &str,
+) -> Result<Session, String> {
+    let composite = new_key(key)?;
+    let backup = unlock::backup(backup).map_err(|e| explain(&e))?;
+    let mut session =
+        Session::create(path, composite, NewVault { name }, backup).map_err(|e| explain(&e))?;
+    if let Some(t) = tuning {
+        session
+            .set_security(t.security, t.target)
+            .map_err(|e| explain(&e))?;
+        session.save().map_err(|e| explain(&e))?;
+    }
+    Ok(session)
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || ATTACHMENT_NAME.to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
+}
+
+fn read_attachment(path: &Path) -> Result<(String, Zeroizing<Vec<u8>>), String> {
+    fsutil::read_bytes_capped(path, MAX_ATTACHMENT)
+        .map(|data| (file_name(path), Zeroizing::new(data)))
+        .map_err(|e| format!("{} cannot be attached: {e}", path.display()))
+}
+
+fn save_failed(e: &VaultError) -> Msg {
+    Msg::Failed(format!("The vault could not be saved. {}", explain(e)))
+}
+
+fn saved(
+    session: &mut Session,
+    edits: Vec<Edit>,
+    select: Option<Uuid>,
+    attach: Vec<PathBuf>,
+) -> Msg {
     let mut chosen = select;
     let at = rot_core::fmt::now();
     for edit in edits {
@@ -252,17 +321,28 @@ fn saved(session: &mut Session, edits: Vec<Edit>, select: Option<Uuid>) -> Msg {
             Err(e) => return Msg::Failed(explain(&e)),
         }
     }
+    if let Some(id) = chosen {
+        for path in attach {
+            let (name, data) = match read_attachment(&path) {
+                Ok(f) => f,
+                Err(e) => return Msg::Failed(e),
+            };
+            if let Err(e) = session.apply(Edit::AddAttachment { id, name, data }, at) {
+                return Msg::Failed(explain(&e));
+            }
+        }
+    }
     match session.save() {
         Ok(_) => Msg::Listing {
             listing: listing(session),
             select: chosen,
-            note: Some("Saved.".to_string()),
+            note: Note::info("Saved."),
         },
-        Err(e) => Msg::Failed(format!("The vault could not be saved. {}", explain(&e))),
+        Err(e) => save_failed(&e),
     }
 }
 
-fn handle(session: &mut Option<Session>, req: Req) -> Msg {
+fn handle(state: &mut State, req: Req) -> Msg {
     match req {
         Req::Open {
             path,
@@ -271,7 +351,7 @@ fn handle(session: &mut Option<Session>, req: Req) -> Msg {
         } => match open(&path, &credentials, &backup) {
             Ok(s) => {
                 let l = listing(&s);
-                *session = Some(s);
+                state.session = Some(s);
                 Msg::Opened {
                     created: false,
                     listing: l,
@@ -282,13 +362,13 @@ fn handle(session: &mut Option<Session>, req: Req) -> Msg {
         Req::Create {
             path,
             name,
-            credentials,
-            generate_key_file,
+            key,
+            tuning,
             backup,
-        } => match create(&path, name, &credentials, generate_key_file, &backup) {
+        } => match create(&path, name, &key, tuning, &backup) {
             Ok(s) => {
                 let l = listing(&s);
-                *session = Some(s);
+                state.session = Some(s);
                 Msg::Opened {
                     created: true,
                     listing: l,
@@ -297,13 +377,68 @@ fn handle(session: &mut Option<Session>, req: Req) -> Msg {
             Err(e) => Msg::OpenFailed(e),
         },
         Req::Lock => {
-            *session = None;
+            state.session = None;
+            state.forget_opened();
             Msg::Locked
         }
-        other => match session.as_mut() {
+        Req::OpenAttachment { id, name } => match state.session.as_ref() {
+            Some(s) => match extract(s, id, &name) {
+                Ok(path) => {
+                    state.opened.push(path.clone());
+                    Msg::AttachmentReady(path)
+                }
+                Err(e) => Msg::Failed(e),
+            },
+            None => Msg::Failed("The vault is locked.".to_string()),
+        },
+        other => match state.session.as_mut() {
             Some(s) => unlocked(s, other),
             None => Msg::Failed("The vault is locked.".to_string()),
         },
+    }
+}
+
+fn extract(s: &Session, id: Uuid, name: &str) -> Result<PathBuf, String> {
+    let data = s
+        .attachment(id, name)
+        .ok_or_else(|| "That attachment no longer exists.".to_string())?;
+    let base = fsutil::xdg_runtime_dir()
+        .ok_or_else(|| "There is no private runtime folder to open the file from.".to_string())?;
+    let path = base
+        .join(OPENED_DIR)
+        .join(rot_vault::paths::id_hex(id))
+        .join(file_name(Path::new(name)));
+    fsutil::atomic_write(&path, &data, 0o600)
+        .map_err(|e| format!("The attachment cannot be opened: {e:#}"))?;
+    Ok(path)
+}
+
+fn configure(s: &mut Session, c: Configure) -> Msg {
+    let at = rot_core::fmt::now();
+    if let Err(e) = s.apply(Edit::Settings(c.settings), at) {
+        return Msg::Failed(explain(&e));
+    }
+    if let Some(t) = c.tuning
+        && let Err(e) = s.set_security(t.security, t.target)
+    {
+        return Msg::Failed(explain(&e));
+    }
+    if let Some(k) = c.key {
+        let key = match new_key(&k) {
+            Ok(key) => key,
+            Err(e) => return Msg::Failed(e),
+        };
+        if let Err(e) = s.change_key(key) {
+            return Msg::Failed(explain(&e));
+        }
+    }
+    match s.save() {
+        Ok(_) => Msg::Listing {
+            listing: listing(s),
+            select: None,
+            note: Note::info("Vault settings saved."),
+        },
+        Err(e) => save_failed(&e),
     }
 }
 
@@ -324,6 +459,11 @@ fn unlocked(s: &mut Session, req: Req) -> Msg {
         },
         Req::Detail(id) => Msg::Detail(s.detail(id).map(Box::new)),
         Req::Draft(id) => Msg::Draft(s.draft(id).map(Box::new)),
+        Req::Revision { id, index } => Msg::Revision {
+            id,
+            index,
+            draft: s.revision(id, index).map(Box::new),
+        },
         Req::Reveal { id, field, then } => {
             let secret = s.reveal(id, &field);
             Msg::Revealed {
@@ -334,7 +474,23 @@ fn unlocked(s: &mut Session, req: Req) -> Msg {
             }
         }
         Req::Totp(id) => Msg::Totp(id, s.totp(id, rot_core::fmt::now())),
-        Req::Apply { edits, select } => saved(s, edits, select),
+        Req::Apply {
+            edits,
+            select,
+            attach,
+        } => saved(s, edits, select, attach),
+        Req::SaveAttachment { id, name, to } => match s.attachment(id, &name) {
+            Some(data) => match fsutil::atomic_write(&to, &data, 0o600) {
+                Ok(()) => Msg::Note(format!("Saved {name} to {}.", to.display())),
+                Err(e) => Msg::Failed(format!("The attachment cannot be saved: {e:#}")),
+            },
+            None => Msg::Failed("That attachment no longer exists.".to_string()),
+        },
+        Req::Settings => Msg::Settings(Box::new(SettingsView {
+            settings: s.settings(),
+            security: s.security(),
+        })),
+        Req::Configure(c) => configure(s, *c),
         Req::Health(opts) => {
             s.health(&opts);
             Msg::Listing {
@@ -345,11 +501,13 @@ fn unlocked(s: &mut Session, req: Req) -> Msg {
         }
         Req::Import { path, format, into } => import(s, &path, format, into),
         Req::Export { path, format } => match interchange::export(s, &format, &path) {
-            Ok(()) => Msg::Exported(path.display().to_string()),
+            Ok(()) => Msg::Note(format!("Exported to {}.", path.display())),
             Err(e) => Msg::Failed(explain(&e)),
         },
         Req::MergeConflicts => merge(s),
-        Req::Open { .. } | Req::Create { .. } | Req::Lock => Msg::Unchanged,
+        Req::Open { .. } | Req::Create { .. } | Req::Lock | Req::OpenAttachment { .. } => {
+            Msg::Unchanged
+        }
     }
 }
 
@@ -363,7 +521,7 @@ fn import(s: &mut Session, path: &Path, format: Option<Format>, into: Vec<String
     };
     let report = interchange::apply(s, imported, into);
     if let Err(e) = s.save() {
-        return Msg::Failed(format!("The vault could not be saved. {}", explain(&e)));
+        return save_failed(&e);
     }
     let mut note = format!(
         "Imported {}",
@@ -379,7 +537,7 @@ fn import(s: &mut Session, path: &Path, format: Option<Format>, into: Vec<String
     Msg::Listing {
         listing: listing(s),
         select: None,
-        note: Some(note),
+        note: Note::info(note),
     }
 }
 
@@ -393,21 +551,47 @@ fn merge(s: &mut Session) -> Msg {
         }
     }
     if let Err(e) = s.save() {
-        return Msg::Failed(format!("The vault could not be saved. {}", explain(&e)));
+        return save_failed(&e);
     }
-    let home = fsutil::xdg_data_home().map(|d| rot_desktop::trash::home_trash(&d));
-    if let Ok(home) = home {
-        let at = rot_core::fmt::iso_local(rot_core::fmt::now());
-        for path in &found {
-            let _ = rot_desktop::trash::trash_path(path, &home, rot_sys::user::uid(), &at);
-        }
+    let unmoved = trash_copies(&found);
+    let mut text = format!(
+        "Merged {}.",
+        rot_core::fmt::count(merged, "conflict copy", "conflict copies")
+    );
+    if let Some((path, why)) = unmoved.first() {
+        text.push_str(&format!(
+            " {} could not be moved to the Trash, starting with {}: {why}",
+            rot_core::fmt::count(unmoved.len(), "copy", "copies"),
+            path.display()
+        ));
     }
     Msg::Listing {
         listing: listing(s),
         select: None,
-        note: Some(format!(
-            "Merged {}.",
-            rot_core::fmt::count(merged, "conflict copy", "conflict copies")
-        )),
+        note: Some(Note {
+            text,
+            urgent: !unmoved.is_empty(),
+        }),
     }
+}
+
+fn trash_copies(found: &[PathBuf]) -> Vec<(PathBuf, String)> {
+    let home = match fsutil::xdg_data_home() {
+        Ok(d) => rot_desktop::trash::home_trash(&d),
+        Err(e) => {
+            return found
+                .iter()
+                .map(|p| (p.clone(), format!("{e:#}")))
+                .collect();
+        }
+    };
+    let at = rot_core::fmt::iso_local(rot_core::fmt::now());
+    found
+        .iter()
+        .filter_map(|path| {
+            rot_desktop::trash::trash_path(path, &home, rot_sys::user::uid(), &at)
+                .err()
+                .map(|e| (path.clone(), e.to_string()))
+        })
+        .collect()
 }

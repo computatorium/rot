@@ -671,13 +671,7 @@ impl Secrets {
             return;
         };
         let (id, on) = (d.summary.id, !d.summary.favourite);
-        self.vault_send(
-            ui,
-            Req::Apply {
-                edits: vec![Edit::Favourite { id, on }],
-                select: Some(id),
-            },
-        );
+        self.vault_send(ui, Req::apply(vec![Edit::Favourite { id, on }], Some(id)));
     }
 
     fn detail_row_click(&mut self, ui: &mut Ui, w: WidgetId) -> bool {

@@ -82,7 +82,12 @@ pub struct AttachmentView {
 pub struct HistoryView {
     pub index: usize,
     pub modified: i64,
+    pub changed: Vec<String>,
 }
+
+pub const TAGS: &str = "Tags";
+pub const ATTACHMENTS: &str = "Attachments";
+pub const EXPIRY: &str = "Expiry";
 
 #[derive(Clone, Debug)]
 pub struct EntryDetail {
@@ -200,16 +205,7 @@ pub(crate) fn detail(summary: EntrySummary, entry: &Entry) -> EntryDetail {
             }
         })
         .collect();
-    let mut history: Vec<HistoryView> = entry
-        .history
-        .iter()
-        .enumerate()
-        .map(|(index, h)| HistoryView {
-            index,
-            modified: h.times.modified,
-        })
-        .collect();
-    history.sort_by_key(|h| std::cmp::Reverse(h.modified));
+    let history = history_views(entry);
     EntryDetail {
         url: text(entry, URL).to_string(),
         notes: text(entry, NOTES).to_string(),
@@ -227,6 +223,61 @@ pub(crate) fn detail(summary: EntrySummary, entry: &Entry) -> EntryDetail {
         history,
         summary,
     }
+}
+
+fn differences(old: Option<&Entry>, new: &Entry) -> Vec<String> {
+    let Some(old) = old else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = Vec::new();
+    for (name, value) in &new.fields {
+        if old.field(name) != Some(value) {
+            names.push(name.clone());
+        }
+    }
+    for (name, _) in &old.fields {
+        if new.field(name).is_none() && !names.contains(name) {
+            names.push(name.clone());
+        }
+    }
+    if old.tags != new.tags {
+        names.push(TAGS.to_string());
+    }
+    let files = |e: &Entry| -> Vec<(String, usize)> {
+        e.attachments
+            .iter()
+            .map(|a| (a.name.clone(), a.binary.data.len()))
+            .collect()
+    };
+    if files(old) != files(new) {
+        names.push(ATTACHMENTS.to_string());
+    }
+    if old.times.expires != new.times.expires
+        || (new.times.expires && old.times.expiry != new.times.expiry)
+    {
+        names.push(EXPIRY.to_string());
+    }
+    names
+}
+
+fn history_views(entry: &Entry) -> Vec<HistoryView> {
+    let mut order: Vec<usize> = (0..entry.history.len()).collect();
+    order.sort_by_key(|i| entry.history.get(*i).map_or(0, |h| h.times.modified));
+    let mut views: Vec<HistoryView> = Vec::new();
+    let mut previous: Option<&Entry> = None;
+    for index in order {
+        let Some(h) = entry.history.get(index) else {
+            continue;
+        };
+        views.push(HistoryView {
+            index,
+            modified: h.times.modified,
+            changed: differences(previous, h),
+        });
+        previous = Some(h);
+    }
+    views.reverse();
+    views
 }
 
 pub(crate) fn cipher_label(cipher: Cipher) -> &'static str {

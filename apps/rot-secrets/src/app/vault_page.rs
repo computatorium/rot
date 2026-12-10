@@ -798,13 +798,7 @@ impl Secrets {
         };
         self.vault.selected = None;
         self.detail_clear(ui);
-        self.vault_send(
-            ui,
-            Req::Apply {
-                edits: vec![edit],
-                select: None,
-            },
-        );
+        self.vault_send(ui, Req::apply(vec![edit], None));
     }
 
     pub(crate) fn vault_restore(&mut self, ui: &mut Ui) {
@@ -816,13 +810,7 @@ impl Secrets {
         self.vault.selected = None;
         self.detail_clear(ui);
         let edits = ids.into_iter().map(Edit::Restore).collect();
-        self.vault_send(
-            ui,
-            Req::Apply {
-                edits,
-                select: None,
-            },
-        );
+        self.vault_send(ui, Req::apply(edits, None));
     }
 
     pub(crate) fn vault_lock(&mut self, ui: &mut Ui, why: &str) {

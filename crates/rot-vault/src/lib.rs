@@ -9,6 +9,7 @@ pub mod pwned;
 pub mod search;
 pub mod session;
 pub mod strength;
+pub mod unlock;
 pub mod view;
 
 pub use error::{Result, VaultError};

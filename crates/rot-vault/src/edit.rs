@@ -57,6 +57,10 @@ pub enum Edit {
         id: Uuid,
         index: usize,
     },
+    DeleteHistory {
+        id: Uuid,
+        index: usize,
+    },
     Favourite {
         id: Uuid,
         on: bool,
@@ -403,6 +407,13 @@ pub(crate) fn apply(db: &mut Database, edit: Edit, now: i64) -> Result<Applied> 
             }
         }
         Edit::RestoreHistory { id, index } => restore_history(db, id, index, now)?,
+        Edit::DeleteHistory { id, index } => {
+            let history = &mut entry_mut(db, id)?.history;
+            if index >= history.len() {
+                return Err(VaultError::Invalid("no such history entry".into()));
+            }
+            history.remove(index);
+        }
         Edit::Favourite { id, on } => {
             let entry = entry_mut(db, id)?;
             entry

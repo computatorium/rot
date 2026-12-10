@@ -17,6 +17,7 @@ use crate::otp::{self, TotpCode};
 use crate::paths;
 use crate::pwned;
 use crate::search::{self, Index};
+use crate::unlock::{self, KdfKind, Security};
 use crate::view::{
     self, EntryDetail, EntrySummary, GroupSummary, HealthFlags, VaultInfo, trash_id,
 };
@@ -290,5 +291,25 @@ impl Session {
         self.key = key;
         self.dirty = true;
         Ok(())
+    }
+
+    pub fn security(&self) -> Security {
+        Security {
+            cipher: self.db.settings.cipher,
+            kdf: KdfKind::of(&self.db.settings.kdf),
+        }
+    }
+
+    pub fn set_security(&mut self, security: Security, target: Duration) -> Result<()> {
+        self.db.settings.kdf = unlock::calibrated(&self.db.settings.kdf, security.kdf, target)?;
+        self.db.settings.cipher = security.cipher;
+        self.db.meta.settings_changed = now();
+        self.dirty = true;
+        Ok(())
+    }
+
+    pub fn revision(&self, id: Uuid, index: usize) -> Option<EntryDraft> {
+        let (_, entry) = self.db.find_entry(id)?;
+        Some(edit::draft_of(entry.history.get(index)?))
     }
 }
