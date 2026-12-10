@@ -11,10 +11,10 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::mpsc::channel;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use clap::Parser;
 use rot_core::{cli, diagnosed, usage};
-use rot_install::config::InstallConfig;
+use rot_install::config::{InstallConfig, check_passphrase, check_password};
 use rot_install::system::{LOG_PATH, TargetFiles, firstboot_steps};
 use rot_sys::cancel::CancelToken;
 use rot_sys::secret::Secret;
@@ -169,19 +169,19 @@ fn print_steps(env: &Env, p: &Prepared) -> Result<()> {
     Ok(())
 }
 
+type Rule = fn(&Secret) -> Result<(), String>;
+
 fn secrets(p: &Prepared) -> Result<Secrets> {
-    let get = |var: &str, what: &str| -> Result<Secret> {
+    let get = |var: &str, what: &str, rule: Rule| -> Result<Secret> {
         if let Some(v) = rot_sys::secret::take_env(var) {
-            if v.is_empty() || v.expose().contains(['\n', '\r']) {
-                bail!("{var} is empty or contains a line break");
-            }
+            rule(&v).map_err(|m| anyhow!("{var}: {m}"))?;
             return Ok(v);
         }
         loop {
             let a = prompt_hidden(&format!("{what}: "))?;
             let b = prompt_hidden(&format!("{what} (again): "))?;
-            if a.is_empty() {
-                eprintln!("It must not be empty.");
+            if let Err(m) = rule(&a) {
+                eprintln!("{m}");
             } else if a != b {
                 eprintln!("The two entries differ; try again.");
             } else {
@@ -192,16 +192,22 @@ fn secrets(p: &Prepared) -> Result<Secrets> {
     let user = get(
         "ROT_INSTALL_PASSWORD",
         &format!("Password for {}", p.cfg.user.name),
+        check_password,
     )?;
     let root = if p.cfg.user.admin {
         None
     } else {
-        Some(get("ROT_INSTALL_ROOT_PASSWORD", "Password for root")?)
+        Some(get(
+            "ROT_INSTALL_ROOT_PASSWORD",
+            "Password for root",
+            check_password,
+        )?)
     };
     let luks = match &p.plan {
         Some(plan) if plan.luks.is_some() => Some(get(
             "ROT_INSTALL_LUKS_PASSPHRASE",
             "Disk encryption passphrase",
+            check_passphrase,
         )?),
         _ => None,
     };
