@@ -4810,6 +4810,7 @@ dependencies = [
  "futures-lite",
  "libc",
  "rot-base",
+ "rot-codec",
  "rot-core",
  "rot-desktop",
  "rot-layout",

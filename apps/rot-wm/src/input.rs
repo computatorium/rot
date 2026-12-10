@@ -895,23 +895,34 @@ impl Rot {
 
     fn on_axis<I: InputBackend>(&mut self, event: I::PointerAxisEvent) {
         let source = event.source();
+        let input = &self.c.config.raw.input;
+        let speed = match source {
+            AxisSource::Wheel | AxisSource::WheelTilt => input.mouse.scroll_speed,
+            _ => input.touchpad.scroll_speed,
+        };
         let amount = |axis| {
+            speed
+                * event
+                    .amount(axis)
+                    .unwrap_or_else(|| event.amount_v120(axis).unwrap_or(0.0) * 15.0 / 120.0)
+        };
+        let detents = |axis| {
             event
-                .amount(axis)
-                .unwrap_or_else(|| event.amount_v120(axis).unwrap_or(0.0) * 15.0 / 120.0)
+                .amount_v120(axis)
+                .map(|d| rot_base::round_step(d * speed, 1.0) as i32)
         };
         let (h, v) = (amount(Axis::Horizontal), amount(Axis::Vertical));
         let mut frame = AxisFrame::new(event.time()).source(source);
         if h != 0.0 {
             frame = frame.value(Axis::Horizontal, h);
-            if let Some(d) = event.amount_v120(Axis::Horizontal) {
-                frame = frame.v120(Axis::Horizontal, d as i32);
+            if let Some(d) = detents(Axis::Horizontal) {
+                frame = frame.v120(Axis::Horizontal, d);
             }
         }
         if v != 0.0 {
             frame = frame.value(Axis::Vertical, v);
-            if let Some(d) = event.amount_v120(Axis::Vertical) {
-                frame = frame.v120(Axis::Vertical, d as i32);
+            if let Some(d) = detents(Axis::Vertical) {
+                frame = frame.v120(Axis::Vertical, d);
             }
         }
         if source == AxisSource::Finger {

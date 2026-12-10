@@ -41,7 +41,7 @@ use smithay::wayland::presentation::Refresh;
 use tracing::{debug, error, info, warn};
 
 use super::{Backend, OffHead, SurfaceFeedback, finish_after, refresh_interval, take_feedback};
-use crate::config::{AccelProfile, ModeSpec, Pointer};
+use crate::config::{AccelProfile, ClickMethod, Input, ModeSpec, Mouse, Touchpad};
 use crate::outman::ModeInfo;
 use crate::render::{RotElement, RotRenderer};
 use crate::state::{Core, Rot};
@@ -143,9 +143,9 @@ impl UdevData {
         }
     }
 
-    pub fn configure_devices(&mut self, p: &Pointer) {
+    pub fn configure_devices(&mut self, input: &Input) {
         for d in &mut self.inputs {
-            configure_device(d, p);
+            configure_device(d, input);
         }
     }
 
@@ -164,24 +164,77 @@ impl UdevData {
     }
 }
 
-fn configure_device(d: &mut libinput::Device, p: &Pointer) {
-    if !d.has_capability(DeviceCapability::Pointer) {
-        return;
-    }
-    if d.config_tap_finger_count() > 0 {
-        let _ = d.config_tap_set_enabled(p.tap);
-    }
+struct Shared {
+    natural_scroll: bool,
+    accel_profile: AccelProfile,
+    accel_speed: f64,
+    middle_emulation: bool,
+    left_handed: bool,
+}
+
+fn configure_shared(d: &mut libinput::Device, c: &Shared) {
     if d.config_accel_is_available() {
-        let _ = d.config_accel_set_speed(p.accel_speed);
-        let _ = d.config_accel_set_profile(match p.accel_profile {
+        let _ = d.config_accel_set_speed(c.accel_speed);
+        let _ = d.config_accel_set_profile(match c.accel_profile {
             AccelProfile::Adaptive => libinput::AccelProfile::Adaptive,
             AccelProfile::Flat => libinput::AccelProfile::Flat,
         });
     }
     if d.config_scroll_has_natural_scroll() {
-        let _ = d.config_scroll_set_natural_scroll_enabled(p.natural_scroll);
+        let _ = d.config_scroll_set_natural_scroll_enabled(c.natural_scroll);
     }
-    let _ = d.config_left_handed_set(p.left_handed);
+    if d.config_middle_emulation_is_available() {
+        let _ = d.config_middle_emulation_set_enabled(c.middle_emulation);
+    }
+    let _ = d.config_left_handed_set(c.left_handed);
+}
+
+fn configure_mouse(d: &mut libinput::Device, m: &Mouse) {
+    configure_shared(
+        d,
+        &Shared {
+            natural_scroll: m.natural_scroll,
+            accel_profile: m.accel_profile,
+            accel_speed: m.accel_speed,
+            middle_emulation: m.middle_emulation,
+            left_handed: m.left_handed,
+        },
+    );
+}
+
+fn configure_touchpad(d: &mut libinput::Device, t: &Touchpad) {
+    configure_shared(
+        d,
+        &Shared {
+            natural_scroll: t.natural_scroll,
+            accel_profile: t.accel_profile,
+            accel_speed: t.accel_speed,
+            middle_emulation: t.middle_emulation,
+            left_handed: t.left_handed,
+        },
+    );
+    let _ = d.config_tap_set_enabled(t.tap);
+    let wanted = match t.click_method {
+        ClickMethod::Areas => libinput::ClickMethod::ButtonAreas,
+        ClickMethod::Clickfinger => libinput::ClickMethod::Clickfinger,
+    };
+    if d.config_click_methods().contains(&wanted) {
+        let _ = d.config_click_set_method(wanted);
+    }
+    if d.config_dwt_is_available() {
+        let _ = d.config_dwt_set_enabled(t.disable_while_typing);
+    }
+}
+
+fn configure_device(d: &mut libinput::Device, input: &Input) {
+    if !d.has_capability(DeviceCapability::Pointer) {
+        return;
+    }
+    if d.config_tap_finger_count() > 0 {
+        configure_touchpad(d, &input.touchpad);
+    } else {
+        configure_mouse(d, &input.mouse);
+    }
 }
 
 pub fn create() -> Result<(Backend, LibSeatSessionNotifier)> {
@@ -246,7 +299,7 @@ pub fn init(
             if let Backend::Udev(u) = &mut rot.backend {
                 match &mut event {
                     InputEvent::DeviceAdded { device } => {
-                        configure_device(device, &rot.c.config.raw.input.pointer);
+                        configure_device(device, &rot.c.config.raw.input);
                         u.inputs.push(device.clone());
                     }
                     InputEvent::DeviceRemoved { device } => u.inputs.retain(|d| d != device),

@@ -26,6 +26,7 @@ compositor = [
     "dep:clap",
     "dep:futures-lite",
     "dep:libc",
+    "dep:rot-codec",
     "dep:rot-desktop",
     "dep:rot-text",
     "dep:rot-theme",
@@ -45,6 +46,7 @@ futures-lite = { version = "2", optional = true }
 clap = { workspace = true, optional = true }
 libc = { workspace = true, optional = true }
 rot-base.workspace = true
+rot-codec = { workspace = true, optional = true }
 rot-core.workspace = true
 rot-desktop = { path = "../../crates/rot-desktop", optional = true }
 rot-layout = { workspace = true, features = ["serde"] }

@@ -289,6 +289,7 @@ pub struct Core {
     pub layer_focus: Option<WlSurface>,
     pub cursor_status: CursorImageStatus,
     pub cursors: Cursors,
+    pub wallpaper: crate::wallpaper::Wallpaper,
     pub dnd_icon: Option<WlSurface>,
 
     pub suppressed: Vec<u32>,
@@ -720,6 +721,8 @@ impl Rot {
         let mut wm = Wm::new(&config);
         wm.state.header_height = look.header_height;
         let cursors = Cursors::load(&config.raw.input.cursor.theme, config.raw.input.cursor.size);
+        let wallpaper =
+            crate::wallpaper::Wallpaper::new(&config.raw.background, look.colors.background);
         Rot {
             backend,
             c: Core {
@@ -801,6 +804,7 @@ impl Rot {
                 layer_focus: None,
                 cursor_status: CursorImageStatus::default_named(),
                 cursors,
+                wallpaper,
                 dnd_icon: None,
                 suppressed: Vec::new(),
                 access: crate::access::Access::default(),
@@ -875,6 +879,7 @@ impl Rot {
         self.c.lock.output_removed(output);
         self.c.capture.output_removed(output);
         self.c.gamma.output_removed(output);
+        self.c.wallpaper.forget(&output.name());
         self.c.space.unmap_output(output);
         self.c.wm.state.remove_output(e.id);
         info!(output = %output.name(), "output removed");
@@ -1434,6 +1439,9 @@ impl Rot {
             return;
         }
         self.c.colors = look.colors;
+        self.c
+            .wallpaper
+            .update(&self.c.config.raw.background, look.colors.background);
         self.c.theme_commit.increment();
         self.queue_redraw_all();
     }
@@ -1450,6 +1458,11 @@ impl Rot {
                     warn!("{note}");
                 }
                 self.c.config = cfg;
+                self.c
+                    .wallpaper
+                    .update(&self.c.config.raw.background, self.c.colors.background);
+                self.c.theme_commit.increment();
+                self.queue_redraw_all();
                 let cur = &self.c.config.raw.input.cursor;
                 if !self.c.cursors.is(&cur.theme, cur.size) {
                     self.c.cursors = Cursors::load(&cur.theme, cur.size);

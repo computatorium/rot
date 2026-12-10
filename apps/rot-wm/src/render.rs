@@ -524,13 +524,24 @@ pub fn output_elements<R: RotRenderer>(
     }
     layer_elements(renderer, out, output, Layer::Bottom, scale);
     layer_elements(renderer, out, output, Layer::Background, scale);
-    out.push(solid(
-        &ids.background,
-        full,
-        c.theme_commit,
-        c.colors.background,
-    ));
-    c.colors.background
+    if let Some(buf) = c
+        .wallpaper
+        .buffer(&output.name(), (full.size.w as u32, full.size.h as u32))
+        && let Ok(e) = MemoryRenderBufferRenderElement::from_buffer(
+            renderer,
+            (0.0, 0.0),
+            &buf,
+            None,
+            None,
+            Some(og.size),
+            Kind::Unspecified,
+        )
+    {
+        out.push(RotElement::Memory(e));
+    }
+    let ground = c.wallpaper.solid();
+    out.push(solid(&ids.background, full, c.theme_commit, ground));
+    ground
 }
 
 fn zoomed<R: RotRenderer>(
