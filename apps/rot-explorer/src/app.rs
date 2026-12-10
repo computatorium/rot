@@ -2626,14 +2626,7 @@ impl Explorer {
     }
 
     fn permissions_set(&mut self, ui: &mut Ui, paths: Vec<PathBuf>, r: &DialogResult) {
-        let text = r.text(dialogs::MODE).unwrap_or_default().trim().to_string();
-        let Some(mode) = u32::from_str_radix(&text, 8).ok().filter(|m| *m <= 0o777) else {
-            self.problem(
-                ui,
-                format!("\"{text}\" is not a mode. Use three octal digits such as 644 or 755."),
-            );
-            return;
-        };
+        let mode = dialogs::mode_of(r);
         self.enqueue(
             ui,
             Task::Chmod {
@@ -3584,10 +3577,7 @@ impl App for Explorer {
             Msg::Located { path, kind } => self.located(ui, path, kind),
             Msg::Completed { asked, done } => self.completed(ui, &asked, done),
             Msg::Mode { paths, mode } => {
-                ui.open_dialog_tagged(
-                    dialogs::permissions(&format!("{mode:03o}")),
-                    Tag::Chmod { paths },
-                );
+                ui.open_dialog_tagged(dialogs::permissions(mode), Tag::Chmod { paths });
             }
             Msg::Owner {
                 paths,

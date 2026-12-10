@@ -1,3 +1,4 @@
+use rot_core::schema::{PathKind, Ty};
 use rot_ui::{
     Align, ButtonRole, ComboBox, DialogBody, DialogButton, DialogSpec, DialogWidth, FindOpts,
     Label, Layout, SpinBox,
@@ -86,7 +87,16 @@ pub fn indentation(spaces: bool, width: u8) -> DialogSpec {
 pub fn find_in_files(query: &str, folder: &str, globs: &str, o: FindOpts) -> DialogSpec {
     DialogSpec::new("Find in files", DialogBody::Text(String::new()))
         .text_field_selected("query", "Find", query, 0..query.len())
-        .text_field("folder", "In folder", folder)
+        .pick_field(
+            "folder",
+            "In folder",
+            Ty::Path {
+                kind: PathKind::Dir,
+                extensions: Vec::new(),
+                unset: None,
+            },
+            folder,
+        )
         .text_field("globs", "File names (for example *.rs, *.toml)", globs)
         .check_field("case", "Match case", o.case)
         .check_field("word", "Whole words", o.word)

@@ -2,12 +2,13 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use rot_ui::{
-    Align, ButtonRole, DialogBody, DialogButton, DialogId, DialogSpec, DialogWidth, Id, Label,
-    Layout, Space, Tone, Ui,
+    Align, ButtonRole, DialogBody, DialogButton, DialogId, DialogResult, DialogSpec, DialogWidth,
+    Id, Label, Layout, Space, Tone, Ui,
 };
 
 use crate::ops::{Conflict, Resolution, Side};
 use rot_core::fmt;
+use rot_core::schema::{Source, Ty};
 
 pub const CANCEL: u32 = 0;
 pub const OK: u32 = 1;
@@ -112,7 +113,6 @@ pub const LOWER: &str = "lower";
 pub const UPPER: &str = "upper";
 pub const EXT: &str = "ext";
 pub const PATTERN: &str = "pattern";
-pub const MODE: &str = "mode";
 pub const RECURSIVE: &str = "recursive";
 pub const QUERY: &str = "query";
 pub const OWNER: &str = "owner";
@@ -153,24 +153,64 @@ pub fn pattern() -> DialogSpec {
     .button(DialogButton::new(OK, "Select", ButtonRole::Primary))
 }
 
-pub fn permissions(mode: &str) -> DialogSpec {
-    DialogSpec::new(
+const ACCESS: [(&str, &str, u32); 9] = [
+    ("owner_read", "Owner can read", 0o400),
+    ("owner_write", "Owner can write", 0o200),
+    ("owner_run", "Owner can run or open", 0o100),
+    ("group_read", "Group can read", 0o040),
+    ("group_write", "Group can write", 0o020),
+    ("group_run", "Group can run or open", 0o010),
+    ("other_read", "Everyone else can read", 0o004),
+    ("other_write", "Everyone else can write", 0o002),
+    ("other_run", "Everyone else can run or open", 0o001),
+];
+
+pub fn permissions(mode: u32) -> DialogSpec {
+    let mut spec = DialogSpec::new(
         "Permissions",
-        DialogBody::Text("Set the owner, group and other access as three octal digits, for example 644 for a file or 755 for a program or folder.".into()),
-    )
-    .text_field(MODE, "Mode", mode)
-    .check_field(RECURSIVE, "Apply to everything inside folders", false)
-    .button(DialogButton::new(CANCEL, "Cancel", ButtonRole::Cancel))
-    .button(DialogButton::new(OK, "Change", ButtonRole::Primary))
+        DialogBody::Text("Choose who may read, write and run the selection.".into()),
+    );
+    for (key, label, bit) in ACCESS {
+        spec = spec.check_field(key, label, mode & bit != 0);
+    }
+    spec.check_field(RECURSIVE, "Apply to everything inside folders", false)
+        .button(DialogButton::new(CANCEL, "Cancel", ButtonRole::Cancel))
+        .button(DialogButton::new(OK, "Change", ButtonRole::Primary))
+}
+
+pub fn mode_of(r: &DialogResult) -> u32 {
+    ACCESS
+        .iter()
+        .filter(|(key, _, _)| r.bool(key).unwrap_or(false))
+        .fold(0, |mode, (_, _, bit)| mode | bit)
 }
 
 pub fn chown(owner: &str, group: &str) -> DialogSpec {
     DialogSpec::new(
         "Change owner",
-        DialogBody::Text("Set the owner and group by name or number. Leave one empty to keep it. Changing the owner needs administrator rights, so you will be asked to authenticate.".into()),
+        DialogBody::Text(
+            "Changing the owner needs administrator rights, so you will be asked to authenticate."
+                .into(),
+        ),
     )
-    .text_field(OWNER, "Owner", owner)
-    .text_field(GROUP, "Group", group)
+    .pick_field(
+        OWNER,
+        "Owner",
+        Ty::Pick {
+            source: Source::User,
+            named: Some((String::new(), "Keep the owner".into())),
+        },
+        owner,
+    )
+    .pick_field(
+        GROUP,
+        "Group",
+        Ty::Pick {
+            source: Source::Group,
+            named: Some((String::new(), "Keep the group".into())),
+        },
+        group,
+    )
     .check_field(RECURSIVE, "Apply to everything inside folders", false)
     .button(DialogButton::new(CANCEL, "Cancel", ButtonRole::Cancel))
     .button(DialogButton::new(OK, "Change", ButtonRole::Primary))

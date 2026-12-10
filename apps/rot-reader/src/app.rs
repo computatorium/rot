@@ -36,6 +36,7 @@ const KEY_PASSWORD: &str = "password";
 const KEY_TEXT: &str = "text";
 const KEY_RANGE: &str = "range";
 const KEY_COPIES: &str = "copies";
+const MAX_COPIES: f64 = 999.0;
 const NOTE_MARGIN: f32 = 36.0;
 const EXTENSIONS: [&str; 17] = [
     "*.pdf", "*.epub", "*.mobi", "*.fb2", "*.xps", "*.oxps", "*.cbz", "*.svg", "*.html", "*.htm",
@@ -1498,10 +1499,9 @@ impl Reader {
         if n == 0 {
             return;
         }
-        let cur = (self.current(ui) + 1).to_string();
-        let len = cur.len();
+        let cur = (self.current(ui) + 1) as f64;
         let spec = DialogSpec::new("Go to page", DialogBody::Text(format!("Page 1 to {n}.")))
-            .text_field_selected(KEY_PAGE, "Page", cur, 0..len)
+            .number_field(KEY_PAGE, "Page", 1.0..=n as f64, cur)
             .button(DialogButton::new(CANCEL, "Cancel", ButtonRole::Cancel))
             .button(DialogButton::new(OK, "Go", ButtonRole::Primary));
         ui.open_dialog_tagged(spec, Tag::Goto);
@@ -1530,7 +1530,7 @@ impl Reader {
             DialogBody::Text("Leave the pages empty to print everything, or enter 1-3,5.".into()),
         )
         .text_field(KEY_RANGE, "Pages", "")
-        .text_field(KEY_COPIES, "Copies", "1")
+        .number_field(KEY_COPIES, "Copies", 1.0..=MAX_COPIES, 1.0)
         .button(DialogButton::new(CANCEL, "Cancel", ButtonRole::Cancel))
         .button(DialogButton::new(OK, "Print", ButtonRole::Primary));
         ui.open_dialog_tagged(spec, Tag::Print);
@@ -1750,21 +1750,18 @@ impl Reader {
             }
             Tag::Goto => {
                 if result.is(OK)
-                    && let Some(n) = result
-                        .text(KEY_PAGE)
-                        .and_then(|t| t.trim().parse::<usize>().ok())
+                    && let Some(n) = result.number(KEY_PAGE)
                 {
-                    let p = n.saturating_sub(1).min(self.pages().saturating_sub(1));
+                    let p = (n as usize)
+                        .saturating_sub(1)
+                        .min(self.pages().saturating_sub(1));
                     self.jump(ui, p);
                 }
             }
             Tag::Print => {
                 if result.is(OK) {
                     let range = result.text(KEY_RANGE).unwrap_or_default().to_string();
-                    let copies = result
-                        .text(KEY_COPIES)
-                        .and_then(|t| t.trim().parse().ok())
-                        .unwrap_or(1);
+                    let copies = result.number(KEY_COPIES).map_or(1, |n| n as u32);
                     if let Some(d) = &self.doc {
                         let path = d.path.clone();
                         self.say(ui, "Printing\u{2026}");
