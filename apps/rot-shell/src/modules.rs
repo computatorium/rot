@@ -36,7 +36,11 @@ pub fn tags(ws: &[Ws]) -> Vec<Tag> {
         .filter(|(_, w)| !w.hidden || w.active || w.urgent)
         .map(|(index, w)| Tag {
             index,
-            name: (index + 1).to_string(),
+            name: if w.name.is_empty() {
+                (index + 1).to_string()
+            } else {
+                w.name.clone()
+            },
             state: if w.active {
                 TagState::Active
             } else if w.urgent {
