@@ -71,7 +71,6 @@ pub fn menu_bar<'a>(recent: impl IntoIterator<Item = &'a str>, t: Toggles) -> Me
     ];
     let view = vec![
         MenuItem::new("Side panel", "side_panel").checkable(t.side_panel),
-        MenuItem::new("Toolbar", "toolbar").checkable(t.toolbar),
         sep(),
         MenuItem::new("Wrap lines", "wrap").checkable(t.wrap),
         MenuItem::new("Line numbers", "line_numbers").checkable(t.line_numbers),
@@ -106,6 +105,7 @@ pub fn menu_bar<'a>(recent: impl IntoIterator<Item = &'a str>, t: Toggles) -> Me
     ];
     rot_ui::standard_menu_bar(MenuSpec {
         close: Some("Close tab"),
+        toolbar: Some(t.toolbar),
         zoom: true,
         fullscreen: true,
         file,

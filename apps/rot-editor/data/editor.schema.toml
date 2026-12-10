@@ -69,14 +69,6 @@ keywords = ["ruler", "wrap", "column", "right margin"]
 help = "Draw a guide at this column. 0 turns it off."
 
 [[key]]
-path = "editor.toolbar"
-group = "display"
-type = "bool"
-default = true
-label = "Show the toolbar"
-help = "Show the toolbar under the menu."
-
-[[key]]
 path = "editor.side_panel"
 group = "display"
 type = "bool"
@@ -192,7 +184,7 @@ default = []
 label = "Language overrides"
 help = "Settings that apply to one language. Pick the language the settings apply to."
 fields = [
-  { path = "name", type = "choice", choices = [["ActionScript", "ActionScript"], ["AppleScript", "AppleScript"], ["ASP", "ASP"], ["Batch File", "Batch File"], ["BibTeX", "BibTeX"], ["Bourne Again Shell (bash)", "Bourne Again Shell (bash)"], ["C", "C"], ["C#", "C#"], ["C++", "C++"], ["Clojure", "Clojure"], ["CSS", "CSS"], ["D", "D"], ["Diff", "Diff"], ["Erlang", "Erlang"], ["Go", "Go"], ["Graphviz (DOT)", "Graphviz (DOT)"], ["Groovy", "Groovy"], ["Haskell", "Haskell"], ["HTML", "HTML"], ["HTML (Rails)", "HTML (Rails)"], ["Java", "Java"], ["JavaScript", "JavaScript"], ["JSON", "JSON"], ["LaTeX", "LaTeX"], ["Lisp", "Lisp"], ["Lua", "Lua"], ["Makefile", "Makefile"], ["Markdown", "Markdown"], ["MATLAB", "MATLAB"], ["Objective-C", "Objective-C"], ["OCaml", "OCaml"], ["Pascal", "Pascal"], ["Perl", "Perl"], ["PHP", "PHP"], ["Plain Text", "Plain Text"], ["Python", "Python"], ["R", "R"], ["Regular Expression", "Regular Expression"], ["Ruby", "Ruby"], ["Rust", "Rust"], ["Scala", "Scala"], ["Shell-Unix-Generic", "Shell-Unix-Generic"], ["SQL", "SQL"], ["Tcl", "Tcl"], ["TeX", "TeX"], ["Textile", "Textile"], ["TOML", "TOML"], ["XML", "XML"], ["YAML", "YAML"]], default = "Plain Text", label = "Language" },
+  { path = "name", type = "pick", source = "language", default = "Plain Text", label = "Language" },
   { path = "tab_width", type = "int", min = 0, max = 16, default = 0, label = "Tab width (0 uses the editor setting)" },
   { path = "insert_spaces", type = "choice", choices = [["inherit", "As the editor"], ["spaces", "Spaces"], ["tabs", "Tabs"]], default = "inherit", label = "Indent with" },
   { path = "wrap", type = "choice", choices = [["inherit", "As the editor"], ["on", "Wrap"], ["off", "Do not wrap"]], default = "inherit", label = "Wrap lines" },

@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use rot_ui::{
-    Case, ClipData, Event, FileDialog, FindBar, FindOpts, Mark, Matcher, ProgressState,
-    RecentChoice, SortOpts, TextArea, Ui, WidgetId,
+    Case, ClipData, Event, FileDialog, FindOpts, Mark, Matcher, ProgressState, RecentChoice,
+    SortOpts, TextArea, Ui, WidgetId,
 };
 
 use crate::app::{After, Editor, OpenReq, Pending, Target};
@@ -336,16 +336,8 @@ impl Editor {
             "find_next" => self.find_step(ui, true),
             "find_previous" => self.find_step(ui, false),
             "find_close" => self.close_find(ui),
-            "replace" => {
-                let open = self.page().is_some_and(|p| {
-                    p.find_shown && ui.get(p.find).is_some_and(FindBar::replace_shown)
-                });
-                if open {
-                    self.replace_one(ui);
-                } else {
-                    self.show_find(ui, true);
-                }
-            }
+            "replace" => self.show_find(ui, true),
+            "replace_one" => self.replace_one(ui),
             "replace_all" => self.replace_all(ui),
             "find_in_files" => self.find_in_files_dialog(ui),
             "zoom_in" => self.set_zoom(ui, self.zoom.saturating_add(1)),
@@ -358,9 +350,8 @@ impl Editor {
                 self.refresh_status(ui);
             }
             "toolbar" => {
-                self.view.toolbar = !self.view.toolbar;
-                ui.set_hidden(self.toolbar, !self.view.toolbar);
-                self.refresh_status(ui);
+                let (toolbar, menu) = (self.toolbar, self.menu);
+                self.tview.toggle(ui, toolbar, menu);
             }
             "wrap" => {
                 self.view.wrap = !self.view.wrap;

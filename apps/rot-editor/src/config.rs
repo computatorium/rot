@@ -27,7 +27,6 @@ pub struct Editor {
     pub final_newline: bool,
     pub use_editorconfig: bool,
     pub restore_session: bool,
-    pub toolbar: bool,
     pub side_panel: bool,
     pub max_file_mb: u32,
     pub highlight_max_kb: u32,
