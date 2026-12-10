@@ -1,5 +1,5 @@
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use rot_sys::cancel::CancelToken;
@@ -159,6 +159,10 @@ impl Store {
             self.shown.push_back(seq);
         }
         self.entries.push_back(e);
+        self.trim();
+    }
+
+    fn trim(&mut self) {
         while self.entries.len() > self.cap {
             self.entries.pop_front();
             self.base += 1;
@@ -166,6 +170,13 @@ impl Store {
         while self.shown.front().is_some_and(|s| *s < self.base) {
             self.shown.pop_front();
         }
+    }
+
+    pub fn set_cap(&mut self, cap: usize) {
+        self.cap = cap.max(1);
+        self.trim();
+        self.entries.shrink_to(self.cap);
+        self.shown.shrink_to(self.cap);
     }
 
     pub fn set_filter(&mut self, f: Filter) {
@@ -210,7 +221,7 @@ struct Shared {
     queue: Mutex<VecDeque<Entry>>,
 
     active: AtomicBool,
-    cap: usize,
+    cap: AtomicUsize,
 }
 
 pub struct Feed {
@@ -231,7 +242,7 @@ impl Feed {
         let shared = Arc::new(Shared {
             queue: Mutex::new(VecDeque::new()),
             active: AtomicBool::new(false),
-            cap,
+            cap: AtomicUsize::new(cap),
         });
         let s = shared.clone();
         let started = std::thread::Builder::new()
@@ -244,7 +255,7 @@ impl Feed {
                     {
                         let mut q = s.queue.lock().unwrap_or_else(|p| p.into_inner());
                         q.push_back(e);
-                        while q.len() > s.cap {
+                        while q.len() > s.cap.load(Ordering::Acquire) {
                             q.pop_front();
                         }
                     }
@@ -262,6 +273,15 @@ impl Feed {
             return Err(format!("cannot start the journal reader: {e}"));
         }
         Ok(Feed { shared, cancel })
+    }
+
+    pub fn set_cap(&self, cap: usize) {
+        self.shared.cap.store(cap, Ordering::Release);
+        let mut q = self.shared.queue.lock().unwrap_or_else(|p| p.into_inner());
+        while q.len() > cap {
+            q.pop_front();
+        }
+        q.shrink_to(cap);
     }
 
     pub fn set_active(&self, on: bool) {
