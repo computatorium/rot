@@ -4,7 +4,17 @@ use std::io;
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 
+#[derive(Clone, Copy, Debug)]
+pub struct Peer {
+    pub pid: u32,
+    pub uid: u32,
+}
+
 pub fn peer_uid(s: &UnixStream) -> io::Result<u32> {
+    peer(s).map(|p| p.uid)
+}
+
+pub fn peer(s: &UnixStream) -> io::Result<Peer> {
     let mut cred = libc::ucred {
         pid: 0,
         uid: 0,
@@ -24,5 +34,8 @@ pub fn peer_uid(s: &UnixStream) -> io::Result<u32> {
     if r != 0 {
         return Err(io::Error::last_os_error());
     }
-    Ok(cred.uid)
+    Ok(Peer {
+        pid: u32::try_from(cred.pid).unwrap_or(0),
+        uid: cred.uid,
+    })
 }

@@ -100,7 +100,7 @@ impl GlobalDispatch<ZwlrScreencopyManagerV1, ()> for Rot {
     }
 
     fn can_view(client: Client, _data: &()) -> bool {
-        crate::protocols::unrestricted(&client)
+        crate::protocols::trusted(&client)
     }
 }
 

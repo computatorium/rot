@@ -1,3 +1,5 @@
+use std::os::unix::net::UnixStream;
+use std::path::Path;
 use std::sync::Arc;
 
 use smithay::backend::input::InputEvent;
@@ -35,6 +37,20 @@ pub fn unrestricted(client: &Client) -> bool {
     client
         .get_data::<ClientState>()
         .is_none_or(|s| s.security_context.is_none())
+}
+
+pub fn trusted(client: &Client) -> bool {
+    client.get_data::<ClientState>().is_some_and(|s| s.trusted)
+}
+
+pub fn is_trusted_peer(stream: &UnixStream, allowed: &[String]) -> bool {
+    let Ok(peer) = rot_sys::ipc::peer(stream) else {
+        return false;
+    };
+    let Ok(exe) = std::fs::read_link(format!("/proc/{}/exe", peer.pid)) else {
+        return false;
+    };
+    allowed.iter().any(|a| exe == Path::new(a))
 }
 
 pub fn is_modal(t: &ToplevelSurface) -> bool {

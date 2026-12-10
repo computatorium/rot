@@ -77,7 +77,7 @@ struct Served(AtomicBool);
 
 impl Capture {
     pub fn new(dh: &DisplayHandle) -> Capture {
-        let f = crate::protocols::unrestricted;
+        let f = crate::protocols::trusted;
         Capture {
             pending: Vec::new(),
             sessions: Vec::new(),

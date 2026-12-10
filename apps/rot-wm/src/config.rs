@@ -204,6 +204,8 @@ pub struct Accessibility {
 #[serde(deny_unknown_fields)]
 pub struct Privacy {
     pub location: bool,
+
+    pub trusted_clients: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]

@@ -45,6 +45,8 @@ pub struct ClientState {
     pub compositor_state: CompositorClientState,
 
     pub security_context: Option<smithay::wayland::security_context::SecurityContext>,
+
+    pub trusted: bool,
 }
 
 impl ClientData for ClientState {
@@ -669,13 +671,13 @@ impl Rot {
             smithay::wayland::selection::wlr_data_control::DataControlState::new::<Rot, _>(
                 &dh,
                 Some(&primary_selection_state),
-                crate::protocols::unrestricted,
+                crate::protocols::trusted,
             );
         let ext_data_control =
             smithay::wayland::selection::ext_data_control::DataControlState::new::<Rot, _>(
                 &dh,
                 Some(&primary_selection_state),
-                crate::protocols::unrestricted,
+                crate::protocols::trusted,
             );
         let kb_inhibit_state =
             smithay::wayland::keyboard_shortcuts_inhibit::KeyboardShortcutsInhibitState::new::<Rot>(
