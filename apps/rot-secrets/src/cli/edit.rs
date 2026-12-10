@@ -1,15 +1,25 @@
-use anyhow::{Result, bail};
+use std::path::PathBuf;
+
+use anyhow::{Context, Result, bail};
 use clap::Args;
 use rot_core::cli::{confirm, declined, emit};
 use rot_core::fmt::now;
 use rot_core::usage;
 use rot_kdbx::Value;
+use rot_kdbx::keeagent;
+use rot_sys::fsutil;
 use rot_vault::edit::{Applied, Edit as Change, EntryDraft};
-use rot_vault::{Resolve, Session, paths};
+use rot_vault::kinds::{Control, Kind};
+use rot_vault::sshagent;
+use rot_vault::view::PASSWORD;
+use rot_vault::{Resolve, Session, Uuid, paths};
 use serde::Serialize;
+use zeroize::Zeroizing;
 
 use super::unlock::{ask_new, ask_once};
-use super::{Ctx, Target, entry_id, generate};
+use super::{Ctx, Target, entry_id, generate, kinds};
+
+const ATTACHMENT_CAP: u64 = 64 << 20;
 
 #[derive(Args)]
 struct Fields {
@@ -40,6 +50,10 @@ struct Source {
 #[derive(Args)]
 pub struct Add {
     path: String,
+    #[arg(long, value_name = "KIND")]
+    kind: Option<String>,
+    #[arg(long = "attach", value_name = "FILE")]
+    attach: Vec<PathBuf>,
     #[command(flatten)]
     fields: Fields,
     #[command(flatten)]
@@ -152,12 +166,31 @@ pub fn add(ctx: &Ctx, a: Add) -> Result<()> {
         title: title.clone(),
         ..EntryDraft::default()
     };
-    merge_fields(&mut draft, &a.fields)?;
-    draft.password = if a.source.generate {
-        generate::make(ctx, a.source.preset.as_deref())?.secret
-    } else {
-        ask_new("Entry password: ")?
+    let kind = match &a.kind {
+        Some(id) => kinds::parse(id)?,
+        None => Kind::default(),
     };
+    draft.kind = kind;
+    merge_fields(&mut draft, &a.fields)?;
+    if kind.has(PASSWORD) {
+        draft.password = if a.source.generate {
+            generate::make(ctx, a.source.preset.as_deref())?.secret
+        } else {
+            ask_new("Entry password: ")?
+        };
+    }
+    kind.protect(&mut draft);
+    for f in kind.fields() {
+        let missing = !draft.custom.iter().any(|(k, _)| k == f.name);
+        if f.protected && !f.is_standard() && f.is_stored_as_field() && missing {
+            let value = ask_once(&format!("{}: ", f.label))?;
+            if !value.is_empty() {
+                draft
+                    .custom
+                    .push((f.name.to_string(), f.value(value.expose().to_string())));
+            }
+        }
+    }
     let applied = session.apply(
         Change::Create {
             group: group.to_vec(),
@@ -169,11 +202,52 @@ pub fn add(ctx: &Ctx, a: Add) -> Result<()> {
     let Applied::Created(id) = applied else {
         bail!("the entry was not created");
     };
+    attach(&mut session, id, kind, &a.attach)?;
+    session.save()?;
     let out = Added {
         id: paths::id_hex(id),
         path: full,
     };
     emit(ctx.json(), &out, |a| eprintln!("Added {}", a.path))
+}
+
+fn attach(session: &mut Session, id: Uuid, kind: Kind, files: &[PathBuf]) -> Result<()> {
+    for (index, file) in files.iter().enumerate() {
+        let name = file
+            .file_name()
+            .and_then(|n| n.to_str())
+            .with_context(|| format!("{} has no usable file name", file.display()))?
+            .to_string();
+        let data = fsutil::read_bytes_capped(file, ATTACHMENT_CAP)
+            .with_context(|| format!("reading {}", file.display()))?;
+        session.apply(
+            Change::AddAttachment {
+                id,
+                name: name.clone(),
+                data: Zeroizing::new(data),
+            },
+            now(),
+        )?;
+        if kind == Kind::SshKey && index == 0 {
+            session.apply(
+                Change::AddAttachment {
+                    id,
+                    name: sshagent::SETTINGS_ATTACHMENT.to_string(),
+                    data: Zeroizing::new(keeagent::write(&sshagent::default_settings(&name))),
+                },
+                now(),
+            )?;
+        }
+    }
+    if files.is_empty()
+        && kind
+            .fields()
+            .iter()
+            .any(|f| f.control == Control::Attachment)
+    {
+        eprintln!("Attach the key with --attach FILE to use it with the SSH agent");
+    }
+    Ok(())
 }
 
 pub fn edit(ctx: &Ctx, a: Edit) -> Result<()> {

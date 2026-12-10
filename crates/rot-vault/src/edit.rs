@@ -5,6 +5,7 @@ use rot_sys::secret::Secret;
 use zeroize::Zeroizing;
 
 use crate::error::{Result, VaultError};
+use crate::kinds::Kind;
 use crate::otp;
 use crate::paths;
 use crate::view::{
@@ -13,6 +14,7 @@ use crate::view::{
 
 #[derive(Clone, Debug, Default)]
 pub struct EntryDraft {
+    pub kind: Kind,
     pub title: String,
     pub username: String,
     pub password: Secret,
@@ -89,6 +91,7 @@ pub enum Applied {
 pub fn draft_of(entry: &Entry) -> EntryDraft {
     let get = |name: &str| entry.field(name).map_or("", Value::as_str).to_string();
     EntryDraft {
+        kind: Kind::of(&entry.custom_data),
         title: get(TITLE),
         username: get(USERNAME),
         password: Secret::new(get(PASSWORD)),
@@ -332,6 +335,7 @@ pub(crate) fn apply(db: &mut Database, edit: Edit, now: i64) -> Result<Applied> 
             let mp = db.meta.memory_protection;
             let mut entry = Entry::new(now)?;
             let id = entry.uuid;
+            draft.kind.store(&mut entry.custom_data, now);
             fill(
                 &mut entry.fields,
                 &mut entry.tags,
@@ -348,6 +352,7 @@ pub(crate) fn apply(db: &mut Database, edit: Edit, now: i64) -> Result<Applied> 
         }
         Edit::Update { id, draft } => {
             let mp = db.meta.memory_protection;
+            let kind = draft.kind;
             let current = entry_mut(db, id)?;
             let mut fields = current.fields.clone();
             let mut tags = current.tags.clone();
@@ -355,6 +360,7 @@ pub(crate) fn apply(db: &mut Database, edit: Edit, now: i64) -> Result<Applied> 
             fill(&mut fields, &mut tags, &mut times, draft, mp)?;
             if fields == current.fields
                 && tags == current.tags
+                && kind == Kind::of(&current.custom_data)
                 && times.expires == current.times.expires
                 && (!times.expires || times.expiry == current.times.expiry)
             {
@@ -365,6 +371,7 @@ pub(crate) fn apply(db: &mut Database, edit: Edit, now: i64) -> Result<Applied> 
             entry.tags = tags;
             entry.times.expires = times.expires;
             entry.times.expiry = times.expiry;
+            kind.store(&mut entry.custom_data, now);
             entry.touch(now);
         }
         Edit::Recycle(ids) => {
