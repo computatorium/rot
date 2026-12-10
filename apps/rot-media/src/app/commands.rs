@@ -41,7 +41,7 @@ impl Media {
     }
 
     pub(super) fn shutdown(&mut self, ui: &mut Ui) {
-        self.video = None;
+        self.stop_video();
         ui.quit();
     }
 
@@ -296,7 +296,7 @@ impl Media {
         };
         let msg = match msg.downcast::<VideoFailed>() {
             Ok(e) => {
-                self.video = None;
+                self.stop_video();
                 return self.problem(ui, format!("Video output failed: {}", e.0));
             }
             Err(m) => m,
@@ -674,15 +674,15 @@ impl Media {
                 ui.set_fullscreen(!self.fullscreen);
             }
             Event::SurfaceReady(w, native) if w == self.ids.video => {
-                self.video = None;
+                self.stop_video();
                 self.native = Some(native);
-                self.try_video(ui);
+                self.sync_video(ui);
             }
             Event::SurfaceResized(w, size, _) if w == self.ids.video => {
                 self.size = Some(size);
                 match &self.video {
                     Some(v) => v.resize(size),
-                    None => self.try_video(ui),
+                    None => self.sync_video(ui),
                 }
             }
             Event::Dropped(_, data, _) => {

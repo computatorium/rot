@@ -53,8 +53,7 @@ fn clean(name: &str) -> String {
 
 pub fn destination(src: &Path) -> Result<PathBuf> {
     validate(src)?;
-    let data = meta::read_file(src).with_context(|| format!("cannot read {}", src.display()))?;
-    let family = meta::family_name(&data, 0)
+    let family = meta::family_name(src)
         .or_else(|| src.file_stem().and_then(|s| s.to_str()).map(str::to_owned))
         .unwrap_or_default();
     let name = src

@@ -750,16 +750,14 @@ impl Fonts {
     }
 
     fn load_face(&mut self, ui: &mut Ui) {
-        let data = self.face().and_then(|(_, f)| {
+        self.loaded = self.face().and_then(|(_, f)| {
             let bytes = meta::read_file(&f.path)?;
-            Some((bytes, f.index))
-        });
-        self.loaded = data.and_then(|(bytes, index)| {
             Some(Loaded {
-                info: meta::info(&bytes, index)?,
-                cps: meta::codepoints(&bytes, index),
+                info: meta::info(&bytes, f.index)?,
+                cps: meta::codepoints(&bytes, f.index),
             })
         });
+        rot_sys::mem::release_heap();
         self.owner = None;
         self.names = None;
         let path = self

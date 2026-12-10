@@ -5,6 +5,7 @@ pub mod inotify;
 pub mod ipc;
 pub mod locale;
 pub mod lock;
+pub mod mem;
 pub mod poll;
 pub mod process;
 pub mod secret;

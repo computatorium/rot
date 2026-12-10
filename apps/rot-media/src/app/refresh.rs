@@ -218,6 +218,7 @@ impl Media {
         }
         let video = self.lists.has_video();
         ui.set_hidden(self.ids.art, video);
+        self.sync_video(ui);
         self.refresh_menus(ui);
         self.refresh_marks(ui);
         self.refresh_now(ui);
@@ -397,7 +398,24 @@ impl Media {
         }
     }
 
-    pub(super) fn try_video(&mut self, ui: &mut Ui) {
+    pub(super) fn stop_video(&mut self) {
+        if let Some(v) = self.video.take() {
+            if let Some(p) = &self.player {
+                let _ = p.set_video(false);
+            }
+            drop(v);
+        }
+    }
+
+    pub(super) fn sync_video(&mut self, ui: &mut Ui) {
+        if self.lists.has_video() {
+            self.try_video(ui);
+        } else {
+            self.stop_video();
+        }
+    }
+
+    fn try_video(&mut self, ui: &mut Ui) {
         if self.video.is_some() {
             return;
         }
@@ -407,9 +425,11 @@ impl Media {
             return;
         };
         let w = waker.clone();
-        match Video::start(player.handle(), native, size, move |e| {
+        let started = Video::start(player.handle(), native, size, move |e| {
             w.send(VideoFailed(e));
-        }) {
+        })
+        .and_then(|v| player.set_video(true).map(|()| v));
+        match started {
             Ok(v) => self.video = Some(v),
             Err(e) => self.problem(ui, e),
         }

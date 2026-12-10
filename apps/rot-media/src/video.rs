@@ -31,18 +31,29 @@ impl Video {
     ) -> Result<Video, String> {
         let (tx, rx) = channel();
         let draw = tx.clone();
+        let (ready_tx, ready_rx) = channel();
         let thread = std::thread::Builder::new()
             .name("mpv-render".into())
             .spawn(move || {
-                if let Err(e) = render(&mpv, native, size, &rx, draw) {
-                    failed(e);
+                let mut ready = Some(ready_tx);
+                if let Err(e) = render(&mpv, native, size, &rx, draw, &mut ready) {
+                    match ready {
+                        Some(r) => {
+                            let _ = r.send(Err(e));
+                        }
+                        None => failed(e),
+                    }
                 }
             })
             .map_err(|e| format!("cannot start the render thread: {e}"))?;
-        Ok(Video {
+        let video = Video {
             tx,
             thread: Some(thread),
-        })
+        };
+        ready_rx
+            .recv()
+            .map_err(|_| "the render thread stopped".to_string())??;
+        Ok(video)
     }
 
     pub fn resize(&self, size: (u32, u32)) {
@@ -78,6 +89,7 @@ fn render(
     size: (u32, u32),
     rx: &Receiver<Cmd>,
     draw: Sender<Cmd>,
+    ready: &mut Option<Sender<Result<(), String>>>,
 ) -> Result<(), String> {
     let at = |call: &'static str| move |e: egl::Error| format!("{call}: {e}");
     let (mut w, mut h) = dims(size);
@@ -128,6 +140,9 @@ fn render(
         rc.set_update_callback(move || {
             let _ = draw.send(Cmd::Draw);
         });
+        if let Some(r) = ready.take() {
+            let _ = r.send(Ok(()));
+        }
         let mut result = Ok(());
         while let Ok(cmd) = rx.recv() {
             let mut cmd = cmd;

@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use rot_text::sfnt;
 use serde::{Deserialize, Serialize};
 use swash::text::Script;
 use swash::{FontRef, StringId};
@@ -82,8 +83,22 @@ fn family_class(font: &FontRef<'_>) -> u8 {
         .unwrap_or(0)
 }
 
-pub fn traits(data: &[u8], index: u32) -> Option<Traits> {
-    let font = FontRef::from_index(data, usize::try_from(index).ok()?)?;
+const TRAIT_TABLES: [(&[u8; 4], u32); 9] = [
+    (b"cmap", u32::MAX),
+    (b"GSUB", u32::MAX),
+    (b"GPOS", u32::MAX),
+    (b"OS/2", u32::MAX),
+    (b"head", u32::MAX),
+    (b"hhea", u32::MAX),
+    (b"maxp", u32::MAX),
+    (b"fvar", u32::MAX),
+    (b"post", POST_HEADER_BYTES),
+];
+const POST_HEADER_BYTES: u32 = 32;
+
+pub fn traits(path: &Path, index: u32) -> Option<Traits> {
+    let data = sfnt::subset(path, index, &TRAIT_TABLES)?;
+    let font = FontRef::from_index(&data, 0)?;
     Some(Traits {
         mono: font.metrics(&[]).is_monospace,
         variable: font.variations().count() > 0,
@@ -136,8 +151,9 @@ pub fn info(data: &[u8], index: u32) -> Option<Info> {
     })
 }
 
-pub fn family_name(data: &[u8], index: u32) -> Option<String> {
-    let font = FontRef::from_index(data, usize::try_from(index).ok()?)?;
+pub fn family_name(path: &Path) -> Option<String> {
+    let data = sfnt::subset(path, 0, &[(b"name", u32::MAX)])?;
+    let font = FontRef::from_index(&data, 0)?;
     let n = text(&font, StringId::Family);
     if n.is_empty() { None } else { Some(n) }
 }

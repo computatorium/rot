@@ -4,6 +4,7 @@ mod layout;
 mod paragraph;
 mod raster;
 mod segment;
+pub mod sfnt;
 mod shape;
 mod style;
 mod textcache;

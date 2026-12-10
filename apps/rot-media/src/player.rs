@@ -92,7 +92,7 @@ impl Lists {
     pub fn has_video(&self) -> bool {
         self.tracks
             .iter()
-            .any(|t| t.kind == TrackKind::Video && t.selected && !t.cover)
+            .any(|t| t.kind == TrackKind::Video && !t.cover)
     }
 
     pub fn tracks_of(&self, kind: TrackKind) -> impl Iterator<Item = &Track> {
@@ -132,6 +132,7 @@ pub struct Player {
     mpv: Arc<Mpv>,
     stop: Arc<AtomicBool>,
     events: Option<JoinHandle<()>>,
+    ytdl: AtomicBool,
 }
 
 type Done = Result<(), String>;
@@ -177,7 +178,7 @@ impl Player {
             init.set_option("gapless-audio", "weak".to_string())?;
             init.set_option("replaygain", "track".to_string())?;
             init.set_option("keep-open", "no".to_string())?;
-            init.set_option("ytdl", true)?;
+            init.set_option("vid", "no".to_string())?;
             init.set_option("sub-auto", "fuzzy".to_string())?;
             init.set_option("screenshot-format", "png".to_string())?;
             init.set_option("hwdec", p.hwdec.clone())?;
@@ -249,6 +250,7 @@ impl Player {
                 mpv: Arc::new(mpv),
                 stop,
                 events: Some(events),
+                ytdl: AtomicBool::new(false),
             },
             warnings,
         ))
@@ -266,11 +268,24 @@ impl Player {
         done(self.mpv.set_property(name, v))
     }
 
+    pub fn set_video(&self, on: bool) -> Done {
+        self.set("vid", if on { "auto" } else { "no" }.to_string())
+    }
+
+    fn enable_ytdl_for(&self, target: &str) {
+        let remote = target.contains("://") && !target.starts_with("file://");
+        if remote && !self.ytdl.swap(true, Ordering::Relaxed) {
+            let _ = self.set("ytdl", true);
+        }
+    }
+
     pub fn load(&self, target: &str, how: Add) -> Done {
+        self.enable_ytdl_for(target);
         self.cmd("loadfile", &[target, how.flag()])
     }
 
     pub fn load_playlist(&self, target: &str, how: Add) -> Done {
+        self.enable_ytdl_for(target);
         self.cmd("loadlist", &[target, how.flag()])
     }
 

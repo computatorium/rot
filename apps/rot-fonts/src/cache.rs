@@ -55,9 +55,7 @@ pub fn scan(work: Vec<(String, PathBuf, u32)>) -> Vec<(String, Traits)> {
         };
         let item = match store.faces.remove(&key) {
             Some(i) if i.mtime == mtime && i.len == len => Some(i),
-            _ => meta::read_file(&path)
-                .and_then(|data| meta::traits(&data, index))
-                .map(|traits| Item { mtime, len, traits }),
+            _ => meta::traits(&path, index).map(|traits| Item { mtime, len, traits }),
         };
         if let Some(i) = item {
             out.push((name, i.traits.clone()));
@@ -67,5 +65,6 @@ pub fn scan(work: Vec<(String, PathBuf, u32)>) -> Vec<(String, Traits)> {
     if let (Ok(f), Ok(bytes)) = (file(), serde_json::to_vec(&Store { faces: live })) {
         let _ = rot_sys::fsutil::atomic_write(&f, &bytes, 0o644);
     }
+    rot_sys::mem::release_heap();
     out
 }

@@ -1,11 +1,10 @@
-use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use parley::FontContext;
 use parley::fontique::{FontInfo, FontStyle, SourceKind};
 
-use crate::TextSystem;
+use crate::{TextSystem, sfnt};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Face {
@@ -25,52 +24,11 @@ pub struct Family {
     pub faces: Vec<Face>,
 }
 
-const TTC_TAG: &[u8; 4] = b"ttcf";
-const POST_TAG: &[u8; 4] = b"post";
-const SFNT_HEADER_LEN: usize = 12;
-const TABLE_RECORD_LEN: usize = 16;
-const MAX_TABLES: usize = 512;
 const POST_FIXED_PITCH_AT: u64 = 12;
 
-fn be32(b: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_be_bytes(b.get(at..at + 4)?.try_into().ok()?))
-}
-
-fn read_at(f: &mut std::fs::File, at: u64, len: usize) -> Option<Vec<u8>> {
-    f.seek(SeekFrom::Start(at)).ok()?;
-    let mut buf = vec![0u8; len];
-    f.read_exact(&mut buf).ok()?;
-    Some(buf)
-}
-
 fn fixed_pitch(path: &Path, index: u32) -> Option<bool> {
-    let mut f = std::fs::File::open(path).ok()?;
-    let head = read_at(&mut f, 0, SFNT_HEADER_LEN)?;
-    let base = if head.get(..4)? == TTC_TAG {
-        let offsets = read_at(
-            &mut f,
-            SFNT_HEADER_LEN as u64,
-            usize::try_from(index).ok()? * 4 + 4,
-        )?;
-        u64::from(be32(&offsets, usize::try_from(index).ok()? * 4)?)
-    } else {
-        0
-    };
-    let sfnt = read_at(&mut f, base, SFNT_HEADER_LEN)?;
-    let tables = usize::from(u16::from_be_bytes([*sfnt.get(4)?, *sfnt.get(5)?])).min(MAX_TABLES);
-    let dir = read_at(
-        &mut f,
-        base + SFNT_HEADER_LEN as u64,
-        tables * TABLE_RECORD_LEN,
-    )?;
-    let record = dir
-        .as_chunks::<TABLE_RECORD_LEN>()
-        .0
-        .iter()
-        .find(|r| r.get(..4) == Some(POST_TAG.as_slice()))?;
-    let offset = be32(record, 8)?;
-    let post = read_at(&mut f, u64::from(offset) + POST_FIXED_PITCH_AT, 4)?;
-    Some(be32(&post, 0)? != 0)
+    let b = sfnt::read_range(path, index, b"post", POST_FIXED_PITCH_AT, 4)?;
+    Some(u32::from_be_bytes(b.try_into().ok()?) != 0)
 }
 
 impl Family {
