@@ -2,10 +2,15 @@
 Description=Rot Calendar reminders
 PartOf=graphical-session.target
 After=graphical-session.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
 
 [Service]
 ExecStart=/usr/bin/rot-calendar --reminders
+Slice=app.slice
 Restart=on-failure
+RestartSec=5s
+MemoryMax=256M
 
 [Install]
 WantedBy=graphical-session.target
