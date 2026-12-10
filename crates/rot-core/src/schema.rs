@@ -69,12 +69,12 @@ impl Source {
 pub enum Ty {
     Bool,
     Int {
-        min: Option<i64>,
-        max: Option<i64>,
+        min: i64,
+        max: i64,
     },
     Float {
-        min: Option<f64>,
-        max: Option<f64>,
+        min: f64,
+        max: f64,
     },
     String,
     Choice(Vec<(String, String)>),
@@ -104,6 +104,16 @@ pub enum Ty {
         fields: Vec<Key>,
         columns: Vec<String>,
     },
+}
+
+impl Ty {
+    pub fn bounds(&self) -> Option<(f64, f64)> {
+        match self {
+            Ty::Int { min, max } => Some((*min as f64, *max as f64)),
+            Ty::Float { min, max } => Some((*min, *max)),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -291,25 +301,23 @@ fn build_ty(r: &RawKey) -> Result<Ty, String> {
         "bool" => Ty::Bool,
         "int" => {
             let bound = |v: &Option<Value>, what: &str| match v {
-                None => Ok(None),
-                Some(Value::Integer(n)) => Ok(Some(*n)),
+                None => Err(format!("a number needs `{what}`")),
+                Some(Value::Integer(n)) => Ok(*n),
                 Some(_) => Err(format!("`{what}` must be an integer")),
             };
             let (min, max) = (bound(&r.min, "min")?, bound(&r.max, "max")?);
-            if min.zip(max).is_some_and(|(a, b)| a > b) {
+            if min > max {
                 return Err("`min` is larger than `max`".into());
             }
             Ty::Int { min, max }
         }
         "float" => {
             let bound = |v: &Option<Value>, what: &str| match v {
-                None => Ok(None),
-                Some(v) => number(v)
-                    .ok_or(format!("`{what}` must be a number"))
-                    .map(Some),
+                None => Err(format!("a number needs `{what}`")),
+                Some(v) => number(v).ok_or(format!("`{what}` must be a number")),
             };
             let (min, max) = (bound(&r.min, "min")?, bound(&r.max, "max")?);
-            if min.zip(max).is_some_and(|(a, b)| a > b) {
+            if min > max {
                 return Err("`min` is larger than `max`".into());
             }
             Ty::Float { min, max }
@@ -470,8 +478,8 @@ fn validate(ty: &Ty, v: &Value) -> Result<Value, String> {
             let Value::Integer(n) = v else {
                 return Err(wrong("a whole number"));
             };
-            if min.is_some_and(|m| *n < m) || max.is_some_and(|m| *n > m) {
-                return Err(format!("{n} is outside {}", range_text(*min, *max)));
+            if *n < *min || *n > *max {
+                return Err(format!("{n} is outside {min}..={max}"));
             }
             v.clone()
         }
@@ -479,8 +487,8 @@ fn validate(ty: &Ty, v: &Value) -> Result<Value, String> {
             let f = number(v)
                 .filter(|f| f.is_finite())
                 .ok_or_else(|| wrong("a number"))?;
-            if min.is_some_and(|m| f < m) || max.is_some_and(|m| f > m) {
-                return Err(format!("{f} is outside {}", range_text(*min, *max)));
+            if f < *min || f > *max {
+                return Err(format!("{f} is outside {min}..={max}"));
             }
             Value::Float(f)
         }
@@ -618,15 +626,6 @@ fn validate_record(fields: &[Key], v: &Value) -> Result<Value, String> {
         }
     }
     Ok(Value::Table(out))
-}
-
-fn range_text<T: std::fmt::Display>(min: Option<T>, max: Option<T>) -> String {
-    match (min, max) {
-        (Some(a), Some(b)) => format!("{a}..={b}"),
-        (Some(a), None) => format!("at least {a}"),
-        (None, Some(b)) => format!("at most {b}"),
-        (None, None) => "the range".into(),
-    }
 }
 
 fn get_path<'a>(t: &'a Table, path: &str) -> Option<&'a Value> {

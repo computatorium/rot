@@ -198,6 +198,7 @@ path = "idle.lock_after"
 group = "idle"
 type = "int"
 min = 0
+max = 86400
 unit = "s"
 default = 600
 label = "Lock after"
@@ -208,6 +209,7 @@ path = "idle.dpms_after"
 group = "idle"
 type = "int"
 min = 0
+max = 86400
 unit = "s"
 default = 900
 label = "Turn the screen off after"
@@ -436,10 +438,10 @@ fields = [
   { path = "kind", type = "choice", choices = [["any", "Any"], ["normal", "Normal"], ["dialog", "Dialog"], ["utility", "Utility"], ["popup", "Popup"]], default = "any", label = "Window kind" },
   { path = "transient", type = "choice", choices = [["any", "Either"], ["yes", "Transient"], ["no", "Not transient"]], default = "any", label = "Transient" },
   { path = "floating", type = "choice", choices = [["inherit", "Unchanged"], ["yes", "Floating"], ["no", "Tiled"]], default = "inherit", label = "Floating" },
-  { path = "tags", type = "int", min = 0, default = 0, label = "Workspace bits (0 unchanged)" },
+  { path = "tags", type = "int", min = 0, max = 4294967295, default = 0, label = "Workspace bits (0 unchanged)" },
   { path = "output", type = "pick", source = "output", named = ["", "Any"], default = "", label = "Output" },
-  { path = "width", type = "float", min = 0.0, default = 0.0, label = "Width (0 unchanged)" },
-  { path = "height", type = "float", min = 0.0, default = 0.0, label = "Height (0 unchanged)" },
+  { path = "width", type = "float", min = 0.0, max = 16384.0, default = 0.0, label = "Width (0 unchanged)" },
+  { path = "height", type = "float", min = 0.0, max = 16384.0, default = 0.0, label = "Height (0 unchanged)" },
   { path = "position", type = "choice", choices = [["inherit", "Unchanged"], ["center", "Centre"], ["under_pointer", "Under the pointer"], ["cascade", "Cascade"], ["smart", "Smart"]], default = "inherit", label = "Placement" },
   { path = "fullscreen", type = "choice", choices = [["inherit", "Unchanged"], ["yes", "Fullscreen"], ["no", "Not fullscreen"]], default = "inherit", label = "Fullscreen" },
   { path = "no_focus", type = "choice", choices = [["inherit", "Unchanged"], ["yes", "Never focus"], ["no", "Focus"]], default = "inherit", label = "Focus on open" },

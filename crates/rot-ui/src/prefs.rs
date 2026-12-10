@@ -274,18 +274,6 @@ fn parse_literal(text: &str) -> Option<Toml> {
         .remove("v")
 }
 
-fn bounds_of(ty: &Ty) -> (f64, f64) {
-    let wide = f64::from(i32::MAX);
-    match ty {
-        Ty::Int { min, max } => (
-            min.map_or(-wide, |m| m as f64),
-            max.map_or(wide, |m| m as f64),
-        ),
-        Ty::Float { min, max } => (min.unwrap_or(-wide), max.unwrap_or(wide)),
-        _ => (-wide, wide),
-    }
-}
-
 fn number_of(v: Option<&Toml>) -> f64 {
     match v {
         Some(Toml::Integer(n)) => *n as f64,
@@ -319,7 +307,7 @@ fn make(
             Layout::default(),
         )),
         Ty::Int { .. } | Ty::Float { .. } => {
-            let (min, max) = bounds_of(&key.ty);
+            let (min, max) = key.ty.bounds().unwrap_or_default();
             let is_int = matches!(key.ty, Ty::Int { .. });
             let mut spin = SpinBox::new(min, max, number_of(value));
             if is_int {

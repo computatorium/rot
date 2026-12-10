@@ -37,18 +37,6 @@ pub fn find(component: &str) -> Option<&'static Schema> {
     all().iter().find(|s| s.component() == component)
 }
 
-fn bounds(ty: &Ty) -> (f64, f64) {
-    let wide = f64::from(i32::MAX);
-    match ty {
-        Ty::Int { min, max } => (
-            min.map_or(-wide, |m| m as f64),
-            max.map_or(wide, |m| m as f64),
-        ),
-        Ty::Float { min, max } => (min.unwrap_or(-wide), max.unwrap_or(wide)),
-        _ => (-wide, wide),
-    }
-}
-
 fn step_of(min: f64, max: f64) -> f64 {
     let span = max - min;
     if span <= FINE_SPAN {
@@ -69,7 +57,7 @@ pub fn control(key: &Key) -> Option<Control> {
     Some(match &key.ty {
         Ty::Bool => Control::Switch,
         Ty::Int { .. } => {
-            let (min, max) = bounds(&key.ty);
+            let (min, max) = key.ty.bounds().unwrap_or_default();
             Control::Number {
                 min,
                 max,
@@ -79,7 +67,7 @@ pub fn control(key: &Key) -> Option<Control> {
             }
         }
         Ty::Float { .. } => {
-            let (min, max) = bounds(&key.ty);
+            let (min, max) = key.ty.bounds().unwrap_or_default();
             Control::Number {
                 min,
                 max,
