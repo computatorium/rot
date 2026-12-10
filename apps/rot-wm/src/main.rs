@@ -205,6 +205,7 @@ fn run(nested: bool, paths: Paths) -> Result<()> {
     }
     rot.update_child_env();
 
+    rot_sys::process::adopt_orphans();
     use smithay::reexports::calloop::signals::{Signal, Signals};
     let signals = Signals::new(&[
         Signal::SIGCHLD,

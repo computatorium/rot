@@ -551,6 +551,12 @@ pub fn shell_quote(s: &str) -> String {
     }
 }
 
+pub fn adopt_orphans() {
+    unsafe {
+        libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0);
+    }
+}
+
 pub fn reap_exited() -> Vec<u32> {
     let mut out = Vec::new();
     loop {
