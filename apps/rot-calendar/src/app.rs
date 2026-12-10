@@ -2340,6 +2340,11 @@ impl App for Calendar {
         }
     }
 
+    fn theme_changed(&mut self, ui: &mut Ui, tokens: &rot_ui::Tokens) {
+        self.tokens = tokens.clone();
+        self.reload(ui);
+    }
+
     fn config_changed(&mut self, ui: &mut Ui, texts: LayerTexts) {
         if self.component.owns(&texts) {
             let loaded = self.component.reload::<Config>(&texts);

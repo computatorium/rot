@@ -83,6 +83,8 @@ pub struct AccessNode {
 const MULTI_CLICK_MS: u32 = 400;
 const MULTI_CLICK_PX: f32 = 4.0;
 
+type ThemedLook = Box<dyn Fn(&Theme) -> LookOverride>;
+
 pub struct Ui {
     slots: Vec<Slot>,
     free: Vec<u32>,
@@ -92,6 +94,8 @@ pub struct Ui {
     env: Rc<Env>,
 
     seen_epoch: u64,
+
+    themed_looks: Vec<(WidgetId, ThemedLook)>,
 
     seen_images: u64,
 
@@ -172,6 +176,7 @@ impl Ui {
             transparent: false,
             env,
             seen_epoch,
+            themed_looks: Vec::new(),
             seen_images,
             waiting: Vec::new(),
             scale: 1.0,
@@ -266,6 +271,28 @@ impl Ui {
         }
     }
 
+    pub fn set_themed_look(
+        &mut self,
+        id: impl Into<WidgetId>,
+        f: impl Fn(&Theme) -> LookOverride + 'static,
+    ) {
+        let id = id.into();
+        let look = f(&self.env.theme());
+        self.themed_looks.retain(|(w, _)| *w != id);
+        self.themed_looks.push((id, Box::new(f)));
+        self.set_look(id, look);
+    }
+
+    fn restyle_looks(&mut self) {
+        let mut looks = std::mem::take(&mut self.themed_looks);
+        looks.retain(|(id, _)| self.node(*id).is_some());
+        for (id, f) in &looks {
+            let look = f(&self.env.theme());
+            self.set_look(*id, look);
+        }
+        self.themed_looks = looks;
+    }
+
     pub fn refresh_env(&mut self) {
         self.sync_env();
     }
@@ -326,6 +353,7 @@ impl Ui {
         let epoch = self.env.epoch();
         if epoch != self.seen_epoch {
             self.seen_epoch = epoch;
+            self.restyle_looks();
             self.reclass();
             self.waiting.clear();
             self.invalidate_all();

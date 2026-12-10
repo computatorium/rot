@@ -384,7 +384,6 @@ fn build(
     animate: bool,
 ) -> Widgets {
     let m = ui.theme().metrics;
-    let colors = ui.theme().tokens.colors.clone();
     let root = ui.root();
     ui.set_layout(root, Layout::overlay());
     let canvas = ui.add(root, Canvas::new(Ansi::new(animate)), Layout::default());
@@ -409,15 +408,12 @@ fn build(
             .gap(Space::Lg)
             .width(m.dialog_normal + 2.0 * m.lg),
     );
-    ui.set_look(
-        panel,
-        LookOverride {
-            bg: Some(Some(colors.surface)),
-            edge: Some(Edge::Border),
-            border: Some(colors.separator),
-            ..LookOverride::default()
-        },
-    );
+    ui.set_themed_look(panel, |t| LookOverride {
+        bg: Some(Some(t.tokens.colors.surface)),
+        edge: Some(Edge::Border),
+        border: Some(t.tokens.colors.separator),
+        ..LookOverride::default()
+    });
     let (time, date) = clock(&Zoned::now());
     let head = ui.add(
         panel,

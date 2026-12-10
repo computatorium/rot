@@ -451,7 +451,6 @@ fn assemble(
     let dmenu = args.dmenu;
     let cfg = loaded.value;
     let rows = args.rows.unwrap_or(cfg.launcher.rows);
-    let tokens = ui.theme().tokens.clone();
     let problems = [
         standard::problem_line(&loaded.problems),
         standard::problem_line(&component.bind(ui, &cfg.keys)),
@@ -467,15 +466,11 @@ fn assemble(
             .gap(Space::Sm)
             .align(Align::Stretch),
     );
-    let accent = tokens.colors.focused;
-    ui.set_look(
-        root,
-        LookOverride {
-            edge: Some(Edge::Border),
-            border: Some(accent),
-            ..LookOverride::default()
-        },
-    );
+    ui.set_themed_look(root, |t| LookOverride {
+        edge: Some(Edge::Border),
+        border: Some(t.tokens.colors.focused),
+        ..LookOverride::default()
+    });
     let prompt = args.prompt.clone().unwrap_or_else(|| {
         if dmenu {
             String::new()
