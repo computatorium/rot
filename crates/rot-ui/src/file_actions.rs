@@ -64,8 +64,8 @@ impl OpenWith {
         self.apps.clear();
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.apps.is_empty()
+    pub fn entries(&self) -> &[AppEntry] {
+        &self.apps
     }
 
     pub fn menu(&self) -> Menu {

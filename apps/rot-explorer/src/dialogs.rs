@@ -6,6 +6,7 @@ use rot_ui::{
     Id, Label, Layout, Space, Tone, Ui,
 };
 
+use crate::connect::Scheme;
 use crate::ops::{Conflict, Resolution, Side};
 use rot_core::fmt;
 use rot_core::schema::{Source, Ty};
@@ -115,20 +116,31 @@ pub const OWNER: &str = "owner";
 pub const GROUP: &str = "group";
 pub const CHOWN: u32 = 21;
 pub const CONTENT: &str = "content";
-pub const ADDRESS: &str = "address";
+pub const SCHEME: &str = "scheme";
+pub const HOST: &str = "host";
+pub const PORT: &str = "port";
+pub const PATH: &str = "path";
 pub const USER: &str = "user";
 pub const PASSWORD: &str = "password";
 pub const REMEMBER: &str = "remember";
+const MAX_PORT: f64 = 65535.0;
 
-pub fn connect(url: &str) -> DialogSpec {
+pub fn connect() -> DialogSpec {
+    let schemes = Scheme::ALL
+        .iter()
+        .map(|s| (s.id().to_string(), s.title().to_string()))
+        .collect();
     DialogSpec::new(
         "Connect to server",
         DialogBody::Text(
-            "Enter an address such as sftp://host/folder, smb://host/share or webdav://host/path. Leave the password empty to use the saved one or a key.".into(),
+            "Leave the port at 0 for the usual one. For SMB the path starts with the share. Leave the password empty to use the saved one or a key.".into(),
         ),
     )
     .width(DialogWidth::Wide)
-    .text_field_selected(ADDRESS, "Address", url, url.len()..url.len())
+    .pick_field(SCHEME, "Type", Ty::Choice(schemes), Scheme::Sftp.id())
+    .text_field(HOST, "Server", "")
+    .number_field(PORT, "Port", 0.0..=MAX_PORT, 0.0)
+    .text_field(PATH, "Path", "")
     .text_field(USER, "User name", "")
     .password_field(PASSWORD, "Password")
     .check_field(REMEMBER, "Remember this server and password", true)
@@ -214,7 +226,7 @@ pub fn chown(owner: &str, group: &str) -> DialogSpec {
 
 pub fn search(root: &str) -> DialogSpec {
     DialogSpec::new(
-        "Search",
+        "Search subfolders",
         DialogBody::Text(format!("Search {root} and every folder inside it.")),
     )
     .text_field(QUERY, "Search for", "")
