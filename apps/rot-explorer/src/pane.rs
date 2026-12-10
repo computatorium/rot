@@ -6,8 +6,8 @@ use std::sync::atomic::AtomicBool;
 
 use rot_core::fmt;
 use rot_ui::{
-    Align, Cell, Column, ColumnWidth, Container, DragAction, DragActions, IconGrid, Id, Layout,
-    SortDir, Table, TableModel, Thumbs, Tone, Ui, WidgetId,
+    Align, Cell, Column, ColumnWidth, Container, DragAction, DragActions, Empty, IconGrid, Id,
+    Layout, SortDir, Table, TableModel, Thumbs, Tone, Ui, WidgetId,
 };
 
 use crate::app::Loc;
@@ -295,6 +295,19 @@ impl Pane {
         };
         pane.show_view(ui);
         pane
+    }
+
+    pub fn empty_note(&self) -> Option<Empty> {
+        if !self.loaded {
+            return None;
+        }
+        Some(if !self.rows.borrow().filter().is_empty() {
+            Empty::new("No files match the filter.")
+        } else if self.loc == Loc::Trash {
+            Empty::new("The trash is empty.")
+        } else {
+            Empty::new("This folder is empty.")
+        })
     }
 
     pub fn show_view(&self, ui: &mut Ui) {

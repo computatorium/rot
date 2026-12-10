@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use sctk::compositor::{CompositorHandler, FrameCallbackData};
+use sctk::compositor::{CompositorHandler, FrameCallbackData, Region};
 use sctk::reexports::client::protocol::{wl_output, wl_shm, wl_surface};
 use sctk::reexports::client::{Connection, QueueHandle};
 use sctk::reexports::protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::WpFractionalScaleV1;
@@ -25,7 +25,8 @@ use crate::ui::Ui;
 use super::State;
 use super::dialogs::DialogInfo;
 use super::popups::PopupInfo;
-use super::spec::WindowSpec;
+use super::spec::{WindowSpec, screen_cap};
+use super::surface::output_extent;
 
 pub(super) struct Buf {
     pub(super) buffer: Buffer,
@@ -35,6 +36,8 @@ pub(super) struct Buf {
 }
 
 pub(super) const MAX_BUFFERS: usize = 3;
+
+const LCD_MAX_SCALE: f32 = 1.75;
 
 const MIN_POOL: usize = 64 * 64 * 4 * 2;
 
@@ -53,7 +56,7 @@ pub(super) fn render_config(
     transform: wl_output::Transform,
     scale: f32,
 ) -> RenderConfig {
-    let upright = transform == wl_output::Transform::Normal && (scale - 1.0).abs() < 1e-3;
+    let upright = transform == wl_output::Transform::Normal && scale < LCD_MAX_SCALE;
     let antialias = match subpixel {
         wl_output::Subpixel::HorizontalRgb if upright => Antialias::SubpixelRgb,
         wl_output::Subpixel::HorizontalBgr if upright => Antialias::SubpixelBgr,
@@ -125,6 +128,8 @@ pub(super) struct Win {
 
     pub(super) pool: Option<SlotPool>,
     pub(super) opened: Option<Instant>,
+    pub(super) min: (u32, u32),
+    pub(super) opaque: Option<(u32, u32)>,
 }
 
 impl Win {
@@ -194,12 +199,41 @@ impl State {
             });
         let started = rot_base::stats::snapshot();
         win.ui.take_damage().take_into(&mut win.pending);
+        if win.ui.take_relaid()
+            && let (Kind::Surface(_), Surf::Window(window)) = (&win.kind, &win.surf)
+        {
+            let (sw, sh) = output_extent(&self.output_state, win.output.as_ref());
+            let (mw, mh) = win.ui.min_content_size();
+            let min = (
+                (mw.ceil().max(1.0) as u32).min(screen_cap(sw)),
+                (mh.ceil().max(1.0) as u32).min(screen_cap(sh)),
+            );
+            if min != win.min {
+                win.min = min;
+                window.set_min_size(Some(min));
+                window.commit();
+            }
+        }
         if win.pending.is_empty() {
             return;
         }
         let (w, h) = win.ui.buffer_size();
         if w == 0 || h == 0 {
             return;
+        }
+        let want = win.ui.opaque().then_some(win.logical);
+        if want != win.opaque {
+            win.opaque = want;
+            match want {
+                Some((lw, lh)) => match Region::new(&self.compositor) {
+                    Ok(region) => {
+                        region.add(0, 0, lw as i32, lh as i32);
+                        wl.set_opaque_region(Some(region.wl_region()));
+                    }
+                    Err(e) => eprintln!("rot-ui: opaque region: {e}"),
+                },
+                None => wl.set_opaque_region(None),
+            }
         }
         win.buffers.retain(|b| b.size == (w, h));
 

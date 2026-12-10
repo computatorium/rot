@@ -1,9 +1,9 @@
 use rot_core::config::{LayerTexts, Loaded as ConfigLoaded};
 use rot_ui::standard::{Component, about_dialog, help_dialog, problem_line};
 use rot_ui::{
-    Align, App, Button, ClipData, Container, Direction, Event, Id, JobFailed, Layout, List,
-    ListRow, MenuBar, MenuItem, MenuSpec, Message, Separator, Space, SplitPane, StatusBar,
-    TEXT_MIMES, TextArea, Tone, Track, Ui, Waker, WidgetId, standard_menu_bar,
+    Align, App, Button, ClipData, Container, Event, Id, JobFailed, Layout, List, ListRow, MenuBar,
+    MenuItem, MenuSpec, Message, Separator, Space, SplitPane, StatusBar, TEXT_MIMES, TextArea,
+    Tone, Track, Ui, Waker, WidgetId, standard_menu_bar,
 };
 
 use crate::highlight::Highlight;
@@ -166,10 +166,7 @@ impl Calculator {
         let m = ui.theme().metrics;
         let split = ui.add(
             root,
-            SplitPane::new(Direction::Row)
-                .position(m.sidebar_w)
-                .min(m.sidebar_w / 2.0, m.dialog_narrow)
-                .collapsed(!calc.history),
+            SplitPane::side(&m).collapsed(!calc.history),
             Layout::default().grow(1.0),
         );
         let history = ui.add(

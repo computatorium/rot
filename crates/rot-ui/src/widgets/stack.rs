@@ -1,10 +1,16 @@
 use crate::widget::{Chrome, MeasureCx};
 use rot_text::TextLayout;
 
-use crate::geom::{Bounds, PxRect, px, snap};
-use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Input, Key, KeyPress, PaintCx, Role, Widget};
+use crate::geom::{Bounds, PxRect, device_step, px, snap};
+use crate::theme::WidthClass;
+use crate::widget::{
+    Access, BUTTON_LEFT, Cx, Event, Input, Key, KeyPress, Mods, PaintCx, Role, Widget,
+};
 
+use super::split::{paint_toggle, toggle_width};
 use super::{text_origin, within};
+
+const FILL: f32 = f32::MAX / 4.0;
 
 pub(super) struct Entries {
     pub(super) titles: Vec<String>,
@@ -206,6 +212,10 @@ pub struct SidebarStack {
 
     fixed: bool,
     side_w: f32,
+    narrow: bool,
+    drawer: bool,
+    strip: f32,
+    strip_hover: bool,
 }
 
 impl SidebarStack {
@@ -214,6 +224,10 @@ impl SidebarStack {
             e: Entries::new(titles),
             fixed: false,
             side_w: 0.0,
+            narrow: false,
+            drawer: false,
+            strip: 0.0,
+            strip_hover: false,
         }
     }
 
@@ -241,13 +255,64 @@ impl SidebarStack {
     }
 }
 
+impl SidebarStack {
+    fn toggle_drawer(&mut self, cx: &mut Cx<'_>) {
+        self.drawer = !self.drawer;
+        cx.relayout();
+        cx.repaint();
+    }
+
+    fn strip_input(&mut self, cx: &mut Cx<'_>, ev: &Input) -> Option<bool> {
+        let b = cx.bounds;
+        let strip = Bounds::new(b.x0, b.y0, b.x0 + self.strip, b.y1);
+        match ev {
+            Input::PointerMove { x, y } => {
+                let on = strip.contains(*x, *y);
+                if on != self.strip_hover {
+                    self.strip_hover = on;
+                    cx.repaint();
+                }
+                None
+            }
+            Input::PointerLeave if self.strip_hover => {
+                self.strip_hover = false;
+                cx.repaint();
+                None
+            }
+            Input::Press {
+                button: BUTTON_LEFT,
+                x,
+                y,
+                ..
+            } if strip.contains(*x, *y) => {
+                self.toggle_drawer(cx);
+                Some(true)
+            }
+            Input::Key(k) if self.drawer && k.key == Key::Escape && k.mods == Mods::default() => {
+                self.toggle_drawer(cx);
+                Some(true)
+            }
+            _ => None,
+        }
+    }
+}
+
 impl Widget for SidebarStack {
     fn chrome(&mut self, cx: &mut MeasureCx<'_>) -> Chrome {
         self.e.ensure_text(cx.text, cx.theme, cx.scale);
         let look = cx.look(&cx.theme.list);
         let m = cx.theme.metrics;
+        let narrow = cx.width != WidthClass::Regular;
+        if narrow != self.narrow {
+            self.narrow = narrow;
+            self.drawer = false;
+            self.strip_hover = false;
+        }
+        self.strip = if narrow { toggle_width(&m) } else { 0.0 };
         let pad = look.pad_x.max(m.md);
-        let w = if self.fixed {
+        let w = if narrow {
+            FILL
+        } else if self.fixed {
             m.sidebar_w
         } else {
             self.e
@@ -257,23 +322,49 @@ impl Widget for SidebarStack {
                 .fold(0.0, f32::max)
                 + 2.0 * pad
         };
+        let row_h = device_step(m.control_h, cx.scale);
         let mut y = 0.0;
-        let shown: Vec<bool> = (0..self.e.titles.len()).map(|i| self.e.shown(i)).collect();
+        let listed = !self.narrow || self.drawer;
+        let shown: Vec<bool> = (0..self.e.titles.len())
+            .map(|i| listed && self.e.shown(i))
+            .collect();
         self.e.rects = shown
             .iter()
             .map(|on| {
                 on.then(|| {
-                    let r = Bounds::new(0.0, y, w, y + m.control_h);
-                    y += m.control_h;
+                    let r = Bounds::new(self.strip, y, w, y + row_h);
+                    y += row_h;
                     r
                 })
             })
             .collect();
         self.side_w = w;
+        if self.narrow {
+            return Chrome {
+                inset: [self.strip, 0.0, 0.0, 0.0],
+                min: (0.0, 0.0),
+            };
+        }
         Chrome {
             inset: [w + m.md, 0.0, 0.0, 0.0],
             min: (0.0, y),
         }
+    }
+
+    fn child_shown(&self, index: usize) -> bool {
+        !(self.narrow && self.drawer) && index == self.e.selected
+    }
+
+    fn wants_global_keys(&self) -> bool {
+        self.narrow
+    }
+
+    fn global_key(&mut self, cx: &mut Cx<'_>, k: &KeyPress) -> bool {
+        if !self.narrow || k.key != Key::F(9) || k.mods != Mods::default() {
+            return false;
+        }
+        self.toggle_drawer(cx);
+        true
     }
 
     fn stack_page(&self) -> Option<usize> {
@@ -285,7 +376,17 @@ impl Widget for SidebarStack {
         let s = cx.scale;
         self.e.ensure_text(cx.text, cx.theme, s);
         let b = cx.bounds;
-        let side = snap(Bounds::new(b.x0, b.y0, b.x0 + self.side_w, b.y1), s);
+        if self.narrow {
+            let strip = Bounds::new(b.x0, b.y0, b.x0 + self.strip, b.y1);
+            if !self.drawer {
+                paint_toggle(cx, strip, self.strip_hover, false);
+                return;
+            }
+        }
+        let side = snap(
+            Bounds::new(b.x0, b.y0, b.x0 + self.side_w.min(b.w()), b.y1),
+            s,
+        );
         if let Some(bg) = look.bg {
             cx.painter.fill(side, bg);
         }
@@ -303,13 +404,27 @@ impl Widget for SidebarStack {
             rp.x1 = rp.x1.min(side.x1 - lw);
             self.e.paint_entry(cx, &look, i, rp, pad);
         }
+        if self.narrow {
+            let strip = Bounds::new(b.x0, b.y0, b.x0 + self.strip, b.y1);
+            paint_toggle(cx, strip, self.strip_hover, true);
+        }
     }
 
     fn input(&mut self, cx: &mut Cx<'_>, ev: &Input) -> bool {
-        if let Input::Key(k) = ev {
-            return self.e.key(cx, k, Key::Up, Key::Down);
+        if self.narrow
+            && let Some(used) = self.strip_input(cx, ev)
+        {
+            return used;
         }
-        self.e.pointer(cx, ev).unwrap_or(false)
+        let before = self.e.selected;
+        let used = match ev {
+            Input::Key(k) => self.e.key(cx, k, Key::Up, Key::Down),
+            _ => self.e.pointer(cx, ev).unwrap_or(false),
+        };
+        if self.narrow && self.drawer && self.e.selected != before {
+            self.toggle_drawer(cx);
+        }
+        used
     }
 
     fn focusable(&self) -> bool {

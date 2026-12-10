@@ -15,7 +15,7 @@ use crate::ui::Ui;
 
 use super::State;
 use super::protocols::Proto;
-use super::spec::{Extent, LayerSpec, SurfaceKind, WindowSpec, apply_layer};
+use super::spec::{Extent, LayerSpec, SurfaceKind, WindowSpec, apply_layer, screen_cap};
 use super::win::{Kind, Surf, Win, WinId};
 
 impl State {
@@ -36,8 +36,8 @@ impl State {
                 let w = xdg.create_window(wl, WindowDecorations::RequestServer, &qh);
                 w.set_title(spec.title.clone());
                 w.set_app_id(spec.app_id.clone());
-                w.set_min_size(Some((160, 80)));
-                logical = (*width, *height);
+                let (ow, oh) = self.output_size(output.and_then(|o| self.wl_output(o)).as_ref());
+                logical = ((*width).min(screen_cap(ow)), (*height).min(screen_cap(oh)));
                 w.commit();
                 Surf::Window(w)
             }
@@ -76,6 +76,8 @@ impl State {
             pending: Damage::default(),
             pool: None,
             opened: Some(Instant::now()),
+            min: (0, 0),
+            opaque: None,
         });
         let sid = SurfaceId::new(id);
         self.reg.add_surface(sid, output);
@@ -185,15 +187,7 @@ impl State {
     }
 
     pub(super) fn output_size(&self, o: Option<&wl_output::WlOutput>) -> (i32, i32) {
-        let info = match o {
-            Some(o) => self.output_state.info(o),
-            None => self
-                .output_state
-                .outputs()
-                .next()
-                .and_then(|o| self.output_state.info(&o)),
-        };
-        info.and_then(|i| i.logical_size).unwrap_or((1280, 800))
+        output_extent(&self.output_state, o)
     }
 
     pub(super) fn place_layer(&mut self, i: usize, out: (i32, i32)) {
@@ -367,4 +361,12 @@ impl WindowHandler for State {
 
 pub(super) fn output_id(o: &wl_output::WlOutput) -> OutputId {
     OutputId::new(o.id().protocol_id())
+}
+
+pub(super) fn output_extent(state: &OutputState, o: Option<&wl_output::WlOutput>) -> (i32, i32) {
+    let info = match o {
+        Some(o) => state.info(o),
+        None => state.outputs().next().and_then(|o| state.info(&o)),
+    };
+    info.and_then(|i| i.logical_size).unwrap_or((1280, 800))
 }

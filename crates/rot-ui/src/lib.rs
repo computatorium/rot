@@ -63,7 +63,7 @@ pub use standard::{KeyMap, MenuSpec, standard_menu_bar};
 pub use surfaces::{OutputEvent, OutputId, OutputInfo, SurfaceId};
 pub use textarea::{Case, Highlighter, Mark, SortOpts, TextArea, TextAreaOptions};
 pub use theme::SynRole;
-pub use theme::{Edge, Look, LookOverride, Metrics, Theme, Tone};
+pub use theme::{Edge, Look, LookOverride, Metrics, Theme, Tone, WidthClass};
 pub use thumbs::{Ready as ThumbReady, Thumbs};
 pub use ui::{AccessDelta, AccessNode, DropTarget, FrameTime, TimerId, Ui};
 pub use video::{NativeSurface, VideoSurface};
@@ -80,14 +80,14 @@ pub use widget::{
 };
 pub use widgets::{
     Breadcrumbs, Button, ButtonStyle, Capture, Card, CardContent, Cell, Checkbox, Column,
-    ColumnWidth, ComboBox, ContextMenu, Expand, Icon, IconGrid, ItemKind, KeyCapture, Label,
+    ColumnWidth, ComboBox, ContextMenu, Empty, Expand, Icon, IconGrid, ItemKind, KeyCapture, Label,
     LevelMeter, LineChart, List, ListRow, Menu, MenuBar, MenuItem, MenuNav, MenuPanel, NavKey,
     NavOut, Pane, PointerArea, PointerEvent, Progress, ProgressState, RadioGroup, Ring,
     SEARCH_THRESHOLD, ScrollBar, SearchField, Selection, Separator, SidebarStack, Slider, SortDir,
     Sparkline, SpinBox, SpinModel, SplitPane, StatusBar, Switch, Table, TableModel, Tabs, TagInput,
-    TextInput, ToolItem, Toolbar, TooltipPanel, Tree, TreeCells, TreeData, TreeNode, fill_px,
-    filter_items, frac_at, max_row_offset, next_sort, offset_for_row, resize_width, snap_to_step,
-    split_mnemonic, thumb_pos, visible_rows,
+    TextInput, ToolItem, ToolStrip, Toolbar, TooltipPanel, Tree, TreeCells, TreeData, TreeNode,
+    fill_px, filter_items, frac_at, max_row_offset, next_sort, offset_for_row, resize_width,
+    snap_to_step, split_mnemonic, thumb_pos, visible_rows,
 };
 pub use zoom::{Fit, MAX_ZOOM, MIN_ZOOM, STEPS, WHEEL_STEP, Zoom};
 

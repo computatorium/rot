@@ -16,7 +16,7 @@ use crate::paint::Painter;
 use crate::popup::PopupResult;
 use crate::scrollbar::{self, Part, Thumb};
 use crate::shortcut::{Scope, ShortcutError, Shortcuts};
-use crate::theme::{Look, LookOverride, Metrics, Theme};
+use crate::theme::{Look, LookOverride, Metrics, Theme, WidthClass};
 use crate::video::VideoPlace;
 use crate::widget::{
     Access, BUTTON_LEFT, Change, Chrome, Container, CursorShape, Cx, Event, Id, ImeState, Input,
@@ -99,6 +99,7 @@ pub struct Ui {
     scale: f32,
     size: (f32, f32),
     rtl: bool,
+    width_class: WidthClass,
     focus: Option<WidgetId>,
     hover: Option<WidgetId>,
     capture: Option<(WidgetId, u32)>,
@@ -135,6 +136,7 @@ pub struct Ui {
 
     order: Vec<paint::PaintEntry>,
     order_stale: bool,
+    relaid: bool,
 
     scratch_rects: Vec<Bounds>,
     access: access::AccessQueue,
@@ -174,6 +176,7 @@ impl Ui {
             scale: 1.0,
             size: (0.0, 0.0),
             rtl: false,
+            width_class: WidthClass::Regular,
             focus: None,
             hover: None,
             capture: None,
@@ -201,6 +204,7 @@ impl Ui {
             quit: false,
             order: Vec::new(),
             order_stale: true,
+            relaid: false,
             scratch_rects: Vec::new(),
             access: access::AccessQueue::default(),
             timers: Timers::default(),
@@ -234,6 +238,12 @@ impl Ui {
         }
         self.damage_all();
         true
+    }
+
+    pub fn opaque(&self) -> bool {
+        !self.transparent
+            && self.native.is_empty()
+            && self.env.theme().window.bg.is_some_and(|c| c.a == u8::MAX)
     }
 
     pub fn env(&self) -> &Rc<Env> {
@@ -296,10 +306,21 @@ impl Ui {
         }
     }
 
+    fn reclass(&mut self) -> bool {
+        let class = self.metrics().width_class(self.size.0);
+        if class == self.width_class {
+            return false;
+        }
+        self.width_class = class;
+        self.events.push_back(Event::WidthClass(class));
+        true
+    }
+
     fn sync_epoch(&mut self) {
         let epoch = self.env.epoch();
         if epoch != self.seen_epoch {
             self.seen_epoch = epoch;
+            self.reclass();
             self.waiting.clear();
             self.invalidate_all();
             self.touch_all();
@@ -311,6 +332,10 @@ impl Ui {
             self.rtl = rtl;
             self.invalidate_all();
         }
+    }
+
+    pub fn width_class(&self) -> WidthClass {
+        self.width_class
     }
 
     pub fn scale(&self) -> f32 {
@@ -334,7 +359,7 @@ impl Ui {
         let rescaled = scale != self.scale;
         self.size = (w, h);
         self.scale = scale;
-        if rescaled {
+        if rescaled || self.reclass() {
             self.invalidate_all();
         } else {
             let root = self.root;
@@ -502,7 +527,26 @@ impl Ui {
     }
 
     pub fn next_event(&mut self) -> Option<Event> {
-        self.events.pop_front()
+        let e = self.events.pop_front()?;
+        if let Event::SelectionChanged(id, _)
+        | Event::Activated(id, _)
+        | Event::RowSelected(id, Some(_))
+        | Event::RowActivated(id, _) = e
+        {
+            self.notify_picked(id);
+        }
+        Some(e)
+    }
+
+    fn notify_picked(&mut self, id: WidgetId) {
+        let mut at = self.node(id).and_then(|n| n.parent);
+        while let Some(p) = at {
+            self.call(p, |w, cx| {
+                w.child_picked(cx);
+                false
+            });
+            at = self.node(p).and_then(|n| n.parent);
+        }
     }
 
     pub fn take_requests(&mut self) -> Vec<Request> {

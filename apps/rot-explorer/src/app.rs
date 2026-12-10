@@ -12,8 +12,8 @@ use rot_desktop::Entry as AppEntry;
 use rot_ui::{
     Align, App, Breadcrumbs, Container, DialogId, DialogResult, DragAction, DragActions, Event, Id,
     Key, KeyPress, Layout, List, ListRow, MESSAGE_CONFIRM, Menu, MenuBar, MenuItem, MenuSpec,
-    Message, MessageDialog, ProgressState, SearchField, Separator, SortDir, Space, StatusBar, Tabs,
-    TextInput, ThumbReady, Thumbs, Tone, ToolItem, Toolbar, Ui, Waker,
+    Message, MessageDialog, ProgressState, SearchField, Separator, SortDir, Space, SplitPane,
+    StatusBar, Tabs, TextInput, ThumbReady, Thumbs, Tone, ToolItem, Toolbar, Ui, Waker,
 };
 
 use crate::actions::{self, Target as ActionTarget};
@@ -724,22 +724,9 @@ impl Explorer {
         );
         ui.add(root, Separator::horizontal(), Layout::default());
 
-        let body = ui.add(
-            root,
-            Container::new(),
-            Layout::row().align(Align::Stretch).grow(1.0),
-        );
         let m = ui.theme().metrics;
-        let side = ui.add(
-            body,
-            Container::new(),
-            Layout::column()
-                .align(Align::Stretch)
-                .pad(Space::Sm)
-                .width(m.sidebar_w),
-        );
-        let sidebar = ui.add(side, List::new(Vec::new()), Layout::default().grow(1.0));
-        ui.add(body, Separator::vertical(), Layout::default());
+        let body = ui.add(root, SplitPane::side(&m), Layout::default().grow(1.0));
+        let sidebar = ui.add(body, List::new(Vec::new()), Layout::default());
         let content = ui.add(
             body,
             Container::new(),
@@ -1023,12 +1010,15 @@ impl Explorer {
     }
 
     fn sync_views(&self, ui: &mut Ui) {
+        let note = self.cur.empty_note();
         if let Some(t) = ui.get_mut(self.cur.table) {
             t.update(|_| ());
         }
         if let Some(g) = ui.get_mut(self.cur.grid) {
             g.update(|_| ());
         }
+        ui.update(self.cur.table, |t| t.set_empty(note.clone()));
+        ui.update(self.cur.grid, |g| g.set_empty(note));
     }
 
     fn rebuild_places(&mut self, ui: &mut Ui) {
@@ -1472,6 +1462,7 @@ impl Explorer {
         );
         self.cur.mode = mode;
         self.cur.show_view(ui);
+        self.sync_views(ui);
         if !self.foreign {
             ui.set_focus(Some(self.cur.view_id()));
         }

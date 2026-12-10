@@ -8,6 +8,7 @@ use crate::widget::{
 use crate::widget::{Constraint, MeasureCx, Measured};
 use crate::zoom::{Fit, Pair, WHEEL_STEP, Zoom};
 
+use super::Empty;
 use super::canvas::{Canvas, CanvasDelegate};
 
 pub fn mip_level(zoom: f32) -> usize {
@@ -212,6 +213,8 @@ struct ImageDelegate {
     pending: Option<(Point, Point)>,
     crop: Option<Crop>,
     hover: Option<(f32, f32)>,
+    empty: Option<Empty>,
+    grab: f32,
 }
 
 impl ImageDelegate {
@@ -404,7 +407,12 @@ impl CanvasDelegate for ImageDelegate {
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>, offset: (f32, f32)) {
         self.view = (cx.bounds.w(), cx.bounds.h());
+        self.grab = cx.theme.metrics.md;
         let Some(img) = self.image.clone() else {
+            if let Some(e) = &self.empty {
+                let look = cx.look(&cx.theme.window);
+                e.paint(cx, &look, cx.bounds);
+            }
             return;
         };
         let (s, z) = (cx.scale, self.zoom.level());
@@ -566,7 +574,7 @@ impl CanvasDelegate for ImageDelegate {
         };
         match c
             .rect
-            .map(|r| crop_handle_at(r, p, 8.0 / self.zoom.level()))
+            .map(|r| crop_handle_at(r, p, self.grab / self.zoom.level()))
         {
             Some(h) if h.corner() => CursorShape::Default,
             Some(h) if h.left || h.right => CursorShape::ResizeCol,
@@ -770,6 +778,8 @@ impl ImageView {
                 pending: None,
                 crop: None,
                 hover: None,
+                empty: None,
+                grab: 0.0,
             })
             .focusable(true),
         }
@@ -807,6 +817,14 @@ impl ImageView {
     pub fn with_image(mut self, img: Image) -> ImageView {
         self.set_image(Some(img));
         self
+    }
+
+    pub fn set_empty(&mut self, empty: Option<Empty>) -> bool {
+        if self.canvas.delegate().empty == empty {
+            return false;
+        }
+        self.canvas.update(|d| d.empty = empty);
+        true
     }
 
     pub fn set_image(&mut self, img: Option<Image>) -> bool {

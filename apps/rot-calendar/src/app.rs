@@ -12,10 +12,9 @@ use rot_ui::standard::{Component, problem_line};
 use rot_ui::{
     Align, App, ButtonRole, Canvas, Cell, Checkbox, ColorButton, Column, ComboBox, Container,
     DateEdit, DateGrid, DayItem, DialogBody, DialogButton, DialogId, DialogResult, DialogSpec,
-    Direction, Event, FILE_OK, FileDialog, Id, JobFailed, Label, Layout, MESSAGE_CONFIRM, MenuBar,
-    MenuItem, MenuSpec, Message, MessageDialog, Metrics, Rgba, SearchField, Separator, Space,
-    SplitPane, StatusBar, Table, TableModel, TextInput, Tone, ToolItem, Toolbar, Ui, Waker,
-    WidgetId,
+    Event, FILE_OK, FileDialog, Id, JobFailed, Label, Layout, MESSAGE_CONFIRM, MenuBar, MenuItem,
+    MenuSpec, Message, MessageDialog, Metrics, Rgba, SearchField, Separator, Space, SplitPane,
+    StatusBar, Table, TableModel, TextInput, Tone, ToolItem, Toolbar, Ui, Waker, WidgetId,
 };
 
 use crate::Start;
@@ -380,13 +379,7 @@ impl Calendar {
             Layout::default().width(m.search_w),
         );
         ui.add(root, Separator::horizontal(), Layout::default());
-        let split = ui.add(
-            root,
-            SplitPane::new(Direction::Row)
-                .position(m.sidebar_w)
-                .min(m.sidebar_w / 2.0, m.dialog_narrow),
-            Layout::default().grow(1.0),
-        );
+        let split = ui.add(root, SplitPane::side(&m), Layout::default().grow(1.0));
         let side = ui.add(
             split,
             Container::new(),

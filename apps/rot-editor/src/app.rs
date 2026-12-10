@@ -5,7 +5,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
 
 use rot_ui::{
-    Align, App, Column, ColumnWidth, Container, DialogId, DialogResult, Direction, Event, Id,
+    Align, App, Column, ColumnWidth, Container, DialogId, DialogResult, Empty, Event, Id,
     JobFailed, Layout, List, MenuBar, Message, Separator, SplitPane, StatusBar, Table, Tabs,
     TextArea, Tone, Toolbar, Tree, TreeData, Ui, Waker,
 };
@@ -171,10 +171,7 @@ impl Editor {
         let m = ui.theme().metrics;
         let side = ui.add(
             root,
-            SplitPane::new(Direction::Row)
-                .position(m.sidebar_w)
-                .min(m.sidebar_w / 2.0, m.dialog_narrow)
-                .collapsed(!view.side),
+            SplitPane::side(&m).collapsed(!view.side),
             Layout::default().grow(1.0),
         );
         let side_tabs = ui.add(side, Tabs::new(["Files", "Documents"]), Layout::default());
@@ -191,6 +188,12 @@ impl Editor {
             List::new(Vec::new()).activate_on_click(true),
             Layout::default().grow(1.0),
         );
+        ui.update(files, |t| {
+            t.set_empty(Some(Empty::new("No files in this folder.")))
+        });
+        ui.update(docs, |l| {
+            l.set_empty(Some(Empty::new("No documents are open.")))
+        });
         let main = ui.add(
             side,
             Container::new(),

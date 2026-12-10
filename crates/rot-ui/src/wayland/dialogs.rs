@@ -12,9 +12,8 @@ use crate::surfaces::SurfaceId;
 use crate::widget::Event;
 
 use super::State;
+use super::spec::screen_cap;
 use super::win::{Kind, Surf, Win, WinId};
-
-const MAX_SCREEN_FRACTION: f32 = 0.85;
 
 pub(super) struct DialogInfo {
     pub(super) id: DialogId,
@@ -75,15 +74,15 @@ impl State {
         let floor = spec.width_in(&ui.theme().metrics).ceil() as u32;
         let state = DialogState::build(spec, &mut ui);
 
-        let narrowest = ui.min_content_width().ceil().max(1.0) as u32;
+        let narrowest = ui.min_content_size().0.ceil().max(1.0) as u32;
         let (screen_w, screen_h) = self.output_size(from_win.output.as_ref());
-        let cap_w = ((screen_w.max(1) as f32 * MAX_SCREEN_FRACTION) as u32).max(1);
-        let cap_h = ((screen_h.max(1) as f32 * MAX_SCREEN_FRACTION) as u32).max(1);
+        let cap_w = screen_cap(screen_w);
+        let cap_h = screen_cap(screen_h);
         let preferred = ui.preferred_size(None).0.ceil().max(1.0) as u32;
         let w = floor.max(preferred).min(cap_w).max(narrowest);
         let natural = ui.preferred_size(Some(w as f32)).1.ceil().max(1.0) as u32;
         let h = natural.min(cap_h);
-        let min = (w, h);
+        let min = (narrowest.min(w), h);
         ui.resize(w as f32, h as f32, scale);
 
         let wl = self.compositor.create_surface(qh);
@@ -146,6 +145,8 @@ impl State {
             pending: Damage::default(),
             pool: None,
             opened: Some(Instant::now()),
+            min: (0, 0),
+            opaque: None,
         });
     }
 }

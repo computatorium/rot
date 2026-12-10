@@ -6,6 +6,7 @@ mod card;
 mod chart;
 mod checkbox;
 mod combo;
+mod empty;
 mod faces;
 mod find;
 mod icon;
@@ -49,6 +50,7 @@ pub use card::{Card, CardContent};
 pub use chart::{LineChart, Sparkline};
 pub use checkbox::Checkbox;
 pub use combo::{ComboBox, SEARCH_THRESHOLD, filter_items};
+pub use empty::Empty;
 pub use find::{FindBar, FindOpts, Matcher};
 pub use icon::Icon;
 pub(crate) use icon::paint_icon;
@@ -84,7 +86,7 @@ pub use table::{
 pub use tabs::Tabs;
 pub use tags::TagInput;
 pub use text_input::TextInput;
-pub use toolbar::{ToolItem, Toolbar};
+pub use toolbar::{ToolItem, ToolStrip, Toolbar};
 pub use tooltip::TooltipPanel;
 pub(crate) use tooltip::tooltip_popup;
 pub use tree::{Tree, TreeCells, TreeData, TreeNode};
@@ -248,6 +250,12 @@ pub(crate) fn bar_with_text(
         cx.painter.text(cx.text, l, x, y, on_fill);
     }
     cx.painter.set_clip(clip);
+}
+
+const TICK_WEIGHT: f32 = 1.6;
+
+pub(crate) fn tick_stroke(cx: &crate::PaintCx<'_, '_>) -> f32 {
+    cx.line(cx.theme.metrics.border) as f32 * TICK_WEIGHT
 }
 
 pub(crate) fn check_mark(w: f32, h: f32) -> Option<tiny_skia::Path> {

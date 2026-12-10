@@ -454,7 +454,7 @@ impl Widget for DateGrid {
                 if self.compact {
                     draw(cx, r, number, today, fg, 0);
                     if !items.is_empty() {
-                        let side = cx.line(m.xs * 0.75).max(2);
+                        let side = cx.line(m.xs).max(2);
                         let x = r.x0 + (r.w() - side) / 2;
                         let y = r.y1 - side - pad.max(lw);
                         cx.painter.fill(PxRect::new(x, y, x + side, y + side), fg);
@@ -475,7 +475,7 @@ impl Widget for DateGrid {
                     } else {
                         cx.tone(&look, it.tone)
                     };
-                    let bar = cx.line(m.xs * 0.75).max(2);
+                    let bar = cx.line(m.xs).max(2);
                     cx.painter.fill(
                         PxRect::new(cr.x0, cr.y0 + lw, cr.x0 + bar, cr.y1 - lw),
                         tone,

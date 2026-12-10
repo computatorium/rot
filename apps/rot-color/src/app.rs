@@ -4,8 +4,8 @@ use rot_core::config::{LayerTexts, Loaded as ConfigLoaded};
 use rot_ui::standard::{Component, about_dialog, help_dialog, problem_line};
 use rot_ui::{
     Align, App, Button, ButtonRole, ClipData, ColorButton, ColorPicker, Column, ColumnWidth,
-    Container, DialogBody, DialogButton, DialogId, DialogResult, DialogSpec, Direction, Event,
-    FILE_OK, FileDialog, IconGrid, Id, JobFailed, Label, Layout, List, ListRow, LookOverride,
+    Container, DialogBody, DialogButton, DialogId, DialogResult, DialogSpec, Event, FILE_OK,
+    FileDialog, IconGrid, Id, JobFailed, Label, Layout, List, ListRow, LookOverride,
     MESSAGE_CONFIRM, MenuBar, MenuItem, MenuSpec, Message, MessageDialog, Rgba, Separator, Space,
     SplitPane, StatusBar, TEXT_MIMES, Table, Tabs, Tone, Track, Ui, Waker, WidgetId,
     standard_menu_bar,
@@ -93,13 +93,7 @@ impl ColorApp {
         ui.set_layout(root, Layout::column().align(Align::Stretch));
         ui.add(root, menu_bar(), Layout::default());
         ui.add(root, Separator::horizontal(), Layout::default());
-        let split = ui.add(
-            root,
-            SplitPane::new(Direction::Row)
-                .position(m.sidebar_w)
-                .min(m.sidebar_w / 2.0, m.dialog_narrow),
-            Layout::default().grow(1.0),
-        );
+        let split = ui.add(root, SplitPane::side(&m), Layout::default().grow(1.0));
         let list = ui.add(
             split,
             List::new(Vec::new()).activate_on_click(true),

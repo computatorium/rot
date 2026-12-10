@@ -264,6 +264,8 @@ pub enum Event {
 
     WindowState { fullscreen: bool, maximized: bool },
 
+    WidthClass(crate::theme::WidthClass),
+
     Dropped(WidgetId, crate::ClipData, DropInfo),
 
     DragOver(WidgetId, Point, DragAction),
@@ -610,6 +612,7 @@ pub struct MeasureCx<'a> {
     pub scale: f32,
 
     pub rtl: bool,
+    pub width: crate::theme::WidthClass,
     pub(crate) look: Option<&'a LookOverride>,
 }
 
@@ -929,6 +932,8 @@ pub trait Widget: Any {
     fn global_key(&mut self, _cx: &mut Cx<'_>, _k: &KeyPress) -> bool {
         false
     }
+
+    fn child_picked(&mut self, _cx: &mut Cx<'_>) {}
 
     fn stack_page(&self) -> Option<usize> {
         None

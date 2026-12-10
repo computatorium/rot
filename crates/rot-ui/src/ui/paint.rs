@@ -74,6 +74,9 @@ impl Ui {
         }
         let order = std::mem::take(&mut self.order);
         for e in &order {
+            if !region.iter().any(|r| e.clip.intersects(r)) {
+                continue;
+            }
             match e.kind {
                 EntryKind::Node => self.paint_entry(painter, e, region, &env, &mut g),
                 EntryKind::ScrollBar => self.paint_bar(painter, e, region, &g),

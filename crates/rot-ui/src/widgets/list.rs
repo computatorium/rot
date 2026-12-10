@@ -1,8 +1,9 @@
 use crate::widget::{Constraint, MeasureCx, Measured};
 use rot_text::Align;
 
+use super::Empty;
 use super::faces::Faces;
-use crate::geom::{Bounds, PxRect, px, snap};
+use crate::geom::{Bounds, PxRect, device_step, px, snap};
 use crate::scrollbar::{self, Part, Thumb};
 use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Input, Key, PaintCx, Role, Widget};
 
@@ -56,6 +57,7 @@ pub struct List {
     bar: Option<(PxRect, Thumb)>,
 
     bar_grab: Option<i32>,
+    empty: Option<Empty>,
 }
 
 const ROWS_PER_DETENT: f32 = 3.0;
@@ -77,7 +79,16 @@ impl List {
             detail_face: Faces::default(),
             bar: None,
             bar_grab: None,
+            empty: None,
         }
+    }
+
+    pub fn set_empty(&mut self, empty: Option<Empty>) -> bool {
+        if self.empty == empty {
+            return false;
+        }
+        self.empty = empty;
+        true
     }
 
     pub fn visible_rows(mut self, n: usize) -> List {
@@ -202,7 +213,7 @@ impl List {
 
 impl Widget for List {
     fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
-        self.row_h = self.height(cx.theme.metrics.control_h);
+        self.row_h = device_step(self.height(cx.theme.metrics.control_h), cx.scale);
         Measured::from((
             cx.theme.metrics.control_h * 8.0,
             self.row_h * self.visible_rows as f32,
@@ -212,7 +223,7 @@ impl Widget for List {
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {
         let look = cx.look(&cx.theme.list);
         let s = cx.scale;
-        self.row_h = self.height(cx.theme.metrics.control_h);
+        self.row_h = device_step(self.height(cx.theme.metrics.control_h), cx.scale);
         self.view_h = cx.bounds.h();
         self.top = cx.bounds.y0;
         self.offset = self.offset.clamp(0.0, self.max_offset());
@@ -229,6 +240,9 @@ impl Widget for List {
         };
         self.bar = None;
         if self.rows.is_empty() || self.row_h <= 0.0 {
+            if let Some(e) = &self.empty {
+                e.paint(cx, &look, cx.bounds);
+            }
             return;
         }
         let first = (self.offset / self.row_h).floor() as usize;
@@ -272,7 +286,7 @@ impl Widget for List {
                 .map(|d| cx.text.layout_cached(d, st_detail, None, s));
             let mut lead = pad;
             if let Some(name) = &row.icon {
-                let sz = (self.row_h - 4.0).max(8.0).floor();
+                let sz = cx.theme.metrics.row_icon();
                 let w = px(sz, s);
                 let area = PxRect::new(rp.x0 + pad, rp.y0, rp.x0 + pad + w, rp.y1);
                 cx.painter.set_clip(list_clip.intersect(&rp));

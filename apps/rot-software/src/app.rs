@@ -6,9 +6,9 @@ use rot_core::news;
 use rot_core::pacman::{self, Package, Recorded, Transaction};
 use rot_sys::cancel::CancelToken;
 use rot_ui::{
-    Align, App, Button, Checkbox, Column, ColumnWidth, Container, Event, Id, JobFailed, Label,
-    Layout, MenuItem, MenuSpec, Message, Progress, SearchField, SidebarStack, Space, StatusBar,
-    Table, TableModel, Tone, Ui, Waker, WidgetId,
+    Align, App, Button, Checkbox, Column, ColumnWidth, Container, Empty, Event, Id, JobFailed,
+    Label, Layout, MenuItem, MenuSpec, Message, Progress, SearchField, SidebarStack, Space,
+    StatusBar, Table, TableModel, Tone, ToolStrip, Ui, Waker, WidgetId,
 };
 
 use crate::config::Config;
@@ -106,6 +106,10 @@ fn details_table(ui: &mut Ui, parent: Id<Container>) -> Id<Tbl> {
     )
 }
 
+fn set_empty(ui: &mut Ui, id: Id<Tbl>, note: Empty) {
+    ui.update(id, |t| t.set_empty(Some(note)));
+}
+
 fn set_rows(ui: &mut Ui, id: Id<Tbl>, rows: Vec<Row>) {
     if let Some(t) = ui.get_mut(id) {
         t.update(|m| m.0 = rows);
@@ -144,12 +148,8 @@ fn name_of(ui: &Ui, id: Id<Tbl>, key: u64) -> Option<String> {
         .map(|r| r.key.clone())
 }
 
-fn bar(ui: &mut Ui, parent: Id<Container>) -> Id<Container> {
-    ui.add(
-        parent,
-        Container::new(),
-        Layout::row().gap(Space::Sm).align(Align::Center),
-    )
+fn bar(ui: &mut Ui, parent: Id<Container>) -> ToolStrip {
+    ToolStrip::new(ui, parent)
 }
 
 fn page(ui: &mut Ui, stack: Id<SidebarStack>) -> Id<Container> {
@@ -450,11 +450,7 @@ impl Software {
     fn build_search(ui: &mut Ui, stack: Id<SidebarStack>) -> SearchPage {
         let p = page(ui, stack);
         let b = bar(ui, p);
-        let field = ui.add(
-            b,
-            SearchField::new().placeholder("Search the repositories (pacman -Ss)"),
-            Layout::default().grow(1.0),
-        );
+        let field = b.search(ui, "Search the repositories (pacman -Ss)");
         let go = ui.add(b, Button::new("Search"), Layout::default());
         let install = ui.add(b, Button::new("Install"), Layout::default());
         let remove = ui.add(b, Button::new("Remove"), Layout::default());
@@ -470,6 +466,11 @@ impl Software {
             ],
             true,
         );
+        set_empty(
+            ui,
+            results,
+            Empty::new("Search the repositories.").hint("Enter a package name and press Search."),
+        );
         let detail = details_table(ui, p);
         SearchPage {
             field,
@@ -484,11 +485,7 @@ impl Software {
     fn build_installed(ui: &mut Ui, stack: Id<SidebarStack>) -> InstalledPage {
         let p = page(ui, stack);
         let b = bar(ui, p);
-        let filter = ui.add(
-            b,
-            SearchField::new().placeholder("Filter explicitly installed packages"),
-            Layout::default().grow(1.0),
-        );
+        let filter = b.search(ui, "Filter explicitly installed packages");
         let orphans = ui.add(b, Checkbox::new("Orphans", false), Layout::default());
         let remove = ui.add(b, Button::new("Remove selected"), Layout::default());
         let remove_orphans = ui.add(b, Button::new("Remove orphans"), Layout::default());
@@ -865,6 +862,14 @@ impl Software {
     fn refresh_installed(&mut self, ui: &mut Ui) {
         let rows = self.installed_rows(ui);
         let n = rows.len();
+        let note = if self.installed_loaded(self.orphans).is_none() {
+            Empty::new("Reading installed packages.")
+        } else if self.orphans {
+            Empty::new("No orphaned packages.")
+        } else {
+            Empty::new("No explicitly installed packages.")
+        };
+        set_empty(ui, self.inst_page.list, note);
         set_rows(ui, self.inst_page.list, rows);
         ui.set_hidden(self.inst_page.remove_orphans, !self.orphans);
         if self.installed_loaded(self.orphans).is_some() && self.view == View::Installed {
@@ -944,6 +949,11 @@ impl Software {
                     .collect()
             })
             .unwrap_or_default();
+        let note = match &self.pending {
+            Some(_) => Empty::new("The system is up to date."),
+            None => Empty::new("No update check is recorded yet.").hint("Choose Check now."),
+        };
+        set_empty(ui, self.updates.list, note);
         set_rows(ui, self.updates.list, rows);
     }
 
@@ -1303,6 +1313,11 @@ impl Software {
                     Ok(v) => {
                         let n = v.len();
                         self.results = v;
+                        set_empty(
+                            ui,
+                            self.search.results,
+                            Empty::new(format!("No packages match \"{q}\".")),
+                        );
                         set_rows(ui, self.search.results, self.search_rows());
                         self.say(ui, format!("{n} package(s) match \"{q}\"."));
                     }

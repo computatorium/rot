@@ -69,7 +69,7 @@ impl Widget for Checkbox {
         }
         let inner = super::control_frame(cx, &look, bx, false);
         if self.checked {
-            let sw = (cx.scale * 1.6).max(1.5);
+            let sw = super::tick_stroke(cx);
             self.mark
                 .draw(cx.painter, inner, look.fg, Some(sw), super::check_mark);
         }

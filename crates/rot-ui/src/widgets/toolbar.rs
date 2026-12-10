@@ -3,7 +3,48 @@ use crate::popup::{PopupResult, PopupSpec, WidgetPopup};
 use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Input, PaintCx, Role, Widget};
 use crate::widget::{Constraint, MeasureCx, Measured};
 
-use super::{Menu, MenuItem, MenuPanel, text_origin, within};
+use super::{Menu, MenuItem, MenuPanel, SearchField, text_origin, within};
+use crate::layout::{Layout, Space};
+use crate::ui::Ui;
+use crate::widget::Container;
+use crate::widget::{Id, WidgetId};
+
+#[derive(Clone, Copy, Debug)]
+pub struct ToolStrip {
+    bar: Id<Container>,
+}
+
+impl ToolStrip {
+    pub fn new(ui: &mut Ui, parent: impl Into<WidgetId>) -> ToolStrip {
+        let bar = ui.add(
+            parent,
+            Container::new(),
+            Layout::row().wrap().gap(Space::Sm),
+        );
+        ToolStrip { bar }
+    }
+
+    pub fn id(&self) -> Id<Container> {
+        self.bar
+    }
+
+    pub fn search(&self, ui: &mut Ui, placeholder: &str) -> Id<SearchField> {
+        let min = ui.theme().metrics.search_w;
+        ui.add(
+            self.bar,
+            SearchField::new().placeholder(placeholder),
+            Layout::default().grow(1.0).min_w(min),
+        )
+    }
+
+    pub fn items(&self, ui: &mut Ui, items: Vec<ToolItem>) -> Id<Toolbar> {
+        ui.add(self.bar, Toolbar::new(items), Layout::default())
+    }
+
+    pub fn add<W: crate::widget::Widget>(&self, ui: &mut Ui, widget: W, layout: Layout) -> Id<W> {
+        ui.add(self.bar, widget, layout)
+    }
+}
 
 pub(crate) fn flat_button(
     cx: &mut PaintCx<'_, '_>,
@@ -484,5 +525,11 @@ impl Widget for Toolbar {
             items,
             ..Access::default()
         }
+    }
+}
+
+impl From<ToolStrip> for WidgetId {
+    fn from(s: ToolStrip) -> WidgetId {
+        s.bar.into()
     }
 }

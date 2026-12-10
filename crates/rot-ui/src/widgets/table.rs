@@ -8,9 +8,10 @@ use std::ops::Range;
 use rot_text::{Align, TextLayout, TextStyle};
 use rot_theme::Rgba;
 
+use super::Empty;
 use super::faces::Faces;
 use crate::edit::Step;
-use crate::geom::{Bounds, PxRect, px, snap};
+use crate::geom::{Bounds, PxRect, device_step, px, snap};
 use crate::popup::{PopupResult, PopupSpec, WidgetPopup};
 use crate::scrollbar::{self, Part, Thumb};
 use crate::theme::{Edge, LookOverride, Tone};
@@ -547,6 +548,8 @@ enum Grab {
     },
 }
 
+const INDENT_ROWS: f32 = 0.75;
+
 pub struct Table<M: TableModel> {
     model: M,
     columns: Vec<Column>,
@@ -587,6 +590,7 @@ pub struct Table<M: TableModel> {
     hbar: Option<(PxRect, Thumb)>,
     context: Option<Menu>,
     editing: Option<CellEdit>,
+    empty: Option<Empty>,
 }
 
 struct CellEdit {
@@ -638,7 +642,16 @@ impl<M: TableModel> Table<M> {
             hbar: None,
             context: None,
             editing: None,
+            empty: None,
         }
+    }
+
+    pub fn set_empty(&mut self, empty: Option<Empty>) -> bool {
+        if self.empty == empty {
+            return false;
+        }
+        self.empty = empty;
+        true
     }
 
     pub fn with_context_menu(mut self, menu: Menu) -> Table<M> {
@@ -1004,8 +1017,8 @@ impl<M: TableModel> Table<M> {
         (self.content_w() - self.geo.body.w()).max(0.0)
     }
 
-    fn sync(&mut self, bounds: Bounds, theme: &crate::Theme, overlay: bool) {
-        self.row_h = theme.metrics.control_h;
+    fn sync(&mut self, bounds: Bounds, theme: &crate::Theme, scale: f32, overlay: bool) {
+        self.row_h = device_step(theme.metrics.control_h, scale);
         let bar = theme.metrics.scrollbar;
         let probe = geometry(
             bounds,
@@ -1082,10 +1095,14 @@ impl<M: TableModel> Table<M> {
 
     fn auto_content(&self, cx: &mut MeasureCx<'_>, style: &TextStyle, col: usize, pad: f32) -> f32 {
         let title = self.columns.get(col).map_or("", |c| c.title.as_str());
-        let mut w = cx.text.layout(title, style, None, cx.scale).width();
+        let mut w = cx.text.layout_cached(title, style, None, cx.scale).width();
         for row in 0..self.model.len().min(AUTO_ROWS) {
             let cell = self.model.cell(row, col);
-            w = w.max(cx.text.layout(&cell.text, style, None, cx.scale).width());
+            w = w.max(
+                cx.text
+                    .layout_cached(&cell.text, style, None, cx.scale)
+                    .width(),
+            );
         }
         w + pad
     }
@@ -1209,7 +1226,7 @@ impl<M: TableModel> Table<M> {
     }
 
     fn indent(&self) -> f32 {
-        self.row_h * 0.75
+        self.row_h * INDENT_ROWS
     }
 
     fn anchor_row(&self) -> usize {
@@ -1752,7 +1769,7 @@ impl<M: TableModel> Table<M> {
 impl<M: TableModel> Widget for Table<M> {
     fn measure(&mut self, cx: &mut MeasureCx<'_>, c: Constraint) -> Measured {
         let m = cx.theme.metrics;
-        self.row_h = m.control_h;
+        self.row_h = device_step(m.control_h, cx.scale);
         let avail = c.width.limit().unwrap_or(m.table_w);
         let look = cx.look(&cx.theme.list);
         self.resolve_widths(cx, &look, avail);
@@ -1770,7 +1787,7 @@ impl<M: TableModel> Widget for Table<M> {
             o.apply(&mut hlook);
         }
         let s = cx.scale;
-        self.sync(cx.bounds, cx.theme, sb.overlay);
+        self.sync(cx.bounds, cx.theme, cx.scale, sb.overlay);
         if let Some(bg) = look.bg {
             cx.painter.fill(cx.px, bg);
         }
@@ -1865,7 +1882,7 @@ impl<M: TableModel> Widget for Table<M> {
                     let thumb = self.model.thumbnail(i);
                     let name = self.model.icon(i);
                     if thumb.is_some() || name.is_some() {
-                        let sz = (self.row_h - 4.0).max(8.0).floor();
+                        let sz = cx.theme.metrics.row_icon();
                         let ix = cell_px.x0 + pad + px(indent, s);
                         let area = PxRect::new(ix, rp.y0, ix + px(sz, s), rp.y1);
                         super::paint_icon(cx, name.as_deref(), thumb.as_ref(), sz, area, None);
@@ -1988,6 +2005,11 @@ impl<M: TableModel> Widget for Table<M> {
             );
         }
         cx.painter.set_clip(clip);
+        if self.model.len() == 0
+            && let Some(e) = &self.empty
+        {
+            e.paint(cx, &look, self.geo.body);
+        }
         self.paint_edit(cx);
 
         self.vbar = None;
@@ -2049,7 +2071,7 @@ impl<M: TableModel> Widget for Table<M> {
 
     fn input(&mut self, cx: &mut Cx<'_>, ev: &Input) -> bool {
         let overlay = cx.look(&cx.theme.scrollbar).overlay;
-        self.sync(cx.bounds, cx.theme, overlay);
+        self.sync(cx.bounds, cx.theme, cx.scale, overlay);
         if let Some(used) = self.edit_input(cx, ev) {
             return used;
         }
@@ -2130,7 +2152,7 @@ impl<M: TableModel> Widget for Table<M> {
                         if w != c.width {
                             c.width = w;
                             c.user_sized = true;
-                            self.sync(cx.bounds, cx.theme, overlay);
+                            self.sync(cx.bounds, cx.theme, cx.scale, overlay);
                             cx.repaint();
                         }
                         return true;

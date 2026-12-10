@@ -9,6 +9,7 @@ use taffy::{
 use super::tree::{Dirty, Node, Slot};
 use super::*;
 use crate::layout::{Direction, StyleCx, style_of};
+use crate::theme::WidthClass;
 use crate::widget::{Avail, Chrome, Constraint, MeasureCx};
 
 pub(super) struct LayoutTree<'a> {
@@ -17,6 +18,7 @@ pub(super) struct LayoutTree<'a> {
     text: &'a mut TextSystem,
     scale: f32,
     rtl: bool,
+    width: WidthClass,
 
     fallback: Style,
 }
@@ -81,6 +83,7 @@ impl<'a> LayoutTree<'a> {
         g: &'a mut Guards<'_>,
         scale: f32,
         rtl: bool,
+        width: WidthClass,
     ) -> LayoutTree<'a> {
         LayoutTree {
             slots,
@@ -88,6 +91,7 @@ impl<'a> LayoutTree<'a> {
             text: &mut g.text,
             scale,
             rtl,
+            width,
             fallback: Style::DEFAULT,
         }
     }
@@ -211,7 +215,7 @@ impl<'a> LayoutTree<'a> {
     }
 
     fn chrome_of(&mut self, id: usize) -> Chrome {
-        let (theme, scale, rtl) = (self.theme, self.scale, self.rtl);
+        let (theme, scale, rtl, width) = (self.theme, self.scale, self.rtl, self.width);
         let Some(n) = slot_node_mut(self.slots, id) else {
             return Chrome::default();
         };
@@ -220,6 +224,7 @@ impl<'a> LayoutTree<'a> {
             text: &mut *self.text,
             scale,
             rtl,
+            width,
             look: n.look.as_ref(),
         };
         n.widget.chrome(&mut cx)
@@ -273,7 +278,12 @@ impl<'a> LayoutTree<'a> {
         self.set_unrounded_layout(id, &layout);
     }
 
-    pub(super) fn intrinsic(&mut self, root: WidgetId, width: AvailableSpace) -> TSize<f32> {
+    pub(super) fn intrinsic(
+        &mut self,
+        root: WidgetId,
+        width: AvailableSpace,
+        height: AvailableSpace,
+    ) -> TSize<f32> {
         let id = NodeId::from(root.index as usize);
         let inputs = LayoutInput {
             known_dimensions: TSize::NONE,
@@ -283,12 +293,9 @@ impl<'a> LayoutTree<'a> {
             },
             parent_size: TSize {
                 width: width.into_option(),
-                height: None,
+                height: height.into_option(),
             },
-            available_space: TSize {
-                width,
-                height: AvailableSpace::MaxContent,
-            },
+            available_space: TSize { width, height },
             sizing_mode: SizingMode::ContentSize,
             axis: RequestedAxis::Both,
             run_mode: RunMode::ComputeSize,
@@ -298,7 +305,7 @@ impl<'a> LayoutTree<'a> {
     }
 
     fn measure_leaf(&mut self, id: NodeId, inputs: LayoutInput) -> LayoutOutput {
-        let (theme, scale, rtl) = (self.theme, self.scale, self.rtl);
+        let (theme, scale, rtl, width) = (self.theme, self.scale, self.rtl, self.width);
         let text = &mut *self.text;
         let Some(Node {
             widget,
@@ -315,6 +322,7 @@ impl<'a> LayoutTree<'a> {
             text,
             scale,
             rtl,
+            width,
             look: look.as_ref(),
         };
         let mut baseline = None;
@@ -514,24 +522,35 @@ impl Ui {
 
     pub fn preferred_size(&mut self, max_w: Option<f32>) -> (f32, f32) {
         let width = max_w.map_or(AvailableSpace::MaxContent, AvailableSpace::Definite);
-        let s = self.intrinsic(width);
+        let s = self.intrinsic(width, AvailableSpace::MaxContent);
         (s.width, s.height)
     }
 
-    pub fn min_content_width(&mut self) -> f32 {
-        self.intrinsic(AvailableSpace::MinContent).width
+    pub fn min_content_size(&mut self) -> (f32, f32) {
+        let s = self.intrinsic(AvailableSpace::MinContent, AvailableSpace::MinContent);
+        (s.width, s.height)
     }
 
-    fn intrinsic(&mut self, width: AvailableSpace) -> TSize<f32> {
+    fn intrinsic(&mut self, width: AvailableSpace, height: AvailableSpace) -> TSize<f32> {
         self.sync_env();
         let env = Rc::clone(&self.env);
         let Some(mut g) = Guards::take(&env) else {
             return TSize::ZERO;
         };
         let (root, size) = (self.root, self.size);
-        let mut tree = LayoutTree::new(&mut self.slots, &mut g, self.scale, self.rtl);
+        let mut tree = LayoutTree::new(
+            &mut self.slots,
+            &mut g,
+            self.scale,
+            self.rtl,
+            self.width_class,
+        );
         tree.sync(root, size);
-        tree.intrinsic(root, width)
+        tree.intrinsic(root, width, height)
+    }
+
+    pub fn take_relaid(&mut self) -> bool {
+        std::mem::take(&mut self.relaid)
     }
 
     pub fn layout(&mut self) {
@@ -551,7 +570,13 @@ impl Ui {
         self.pending = false;
         let (root, size) = (self.root, self.size);
         {
-            let mut tree = LayoutTree::new(&mut self.slots, &mut g, self.scale, self.rtl);
+            let mut tree = LayoutTree::new(
+                &mut self.slots,
+                &mut g,
+                self.scale,
+                self.rtl,
+                self.width_class,
+            );
             tree.sync(root, size);
             if tree.stale(root) {
                 tree.layout_root(root, size);
@@ -569,8 +594,10 @@ impl Ui {
         };
         self.place(root, top, &metrics);
         self.place_native_surfaces();
-        self.rebuild_order();
-        self.order_stale = false;
+        if std::mem::take(&mut self.order_stale) {
+            self.rebuild_order();
+        }
+        self.relaid = true;
         stats::add(Stat::LayoutUs, started.elapsed().as_micros() as u64);
     }
 
@@ -589,6 +616,8 @@ impl Ui {
         }
         let shown = n.shown && parent_shown;
         let old = n.px.intersect(&n.clip);
+        let listed = !n.px.is_empty();
+        let old_clip = n.clip;
         let bounds = if shown {
             let (x, y) = (n.local.location.x, n.local.location.y);
             Bounds::new(
@@ -612,8 +641,11 @@ impl Ui {
             PxRect::default()
         };
         n.clip = clip;
+        let relisted = listed != !n.px.is_empty() || old_clip != clip;
         let new = n.px.intersect(&clip);
         let mut damage = (old != new && !quiet).then_some((old, new));
+        self.order_stale |= relisted;
+        let Some(n) = self.node_mut(id) else { return };
         let mut child_origin = (bounds.x0, bounds.y0);
         let mut child_clip = clip;
         let mut scrolled = false;
