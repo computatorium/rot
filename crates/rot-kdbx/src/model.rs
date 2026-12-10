@@ -321,6 +321,29 @@ impl Group {
         chain.pop();
     }
 
+    pub(crate) fn take_group(&mut self, uuid: Uuid) -> Option<(Uuid, Group)> {
+        if let Some(at) = self.groups.iter().position(|g| g.uuid == uuid) {
+            return Some((self.uuid, self.groups.remove(at)));
+        }
+        self.groups.iter_mut().find_map(|g| g.take_group(uuid))
+    }
+
+    fn record_deleted(&self, out: &mut Vec<DeletedObject>, now: i64) {
+        for e in &self.entries {
+            out.push(DeletedObject {
+                uuid: e.uuid,
+                deleted: now,
+            });
+        }
+        for g in &self.groups {
+            g.record_deleted(out, now);
+        }
+        out.push(DeletedObject {
+            uuid: self.uuid,
+            deleted: now,
+        });
+    }
+
     pub fn contains_group(&self, uuid: Uuid) -> bool {
         self.find_group(uuid).is_some()
     }
@@ -512,6 +535,26 @@ impl Database {
         self.root.find_group(self.meta.recycle_bin?)
     }
 
+    fn ensure_bin(&mut self, now: i64) -> Result<Uuid> {
+        if let Some(g) = self.recycle_bin_group() {
+            return Ok(g.uuid);
+        }
+        let mut g = Group::new("Recycle Bin", now)?;
+        g.icon = 43;
+        g.enable_auto_type = Some(false);
+        g.enable_searching = Some(false);
+        let id = g.uuid;
+        self.root.groups.push(g);
+        self.meta.recycle_bin = Some(id);
+        self.meta.recycle_bin_changed = now;
+        Ok(id)
+    }
+
+    fn in_bin(&self, uuid: Uuid) -> bool {
+        self.recycle_bin_group()
+            .is_some_and(|bin| bin.uuid != uuid && bin.contains_group(uuid))
+    }
+
     pub fn recycle(&mut self, uuid: Uuid, now: i64) -> Result<bool> {
         let in_bin = self
             .recycle_bin_group()
@@ -522,28 +565,104 @@ impl Database {
         if self.find_entry(uuid).is_none() {
             return Ok(false);
         }
-        let bin = match self.recycle_bin_group().map(|g| g.uuid) {
-            Some(id) => id,
-            None => {
-                let mut g = Group::new("Recycle Bin", now)?;
-                g.icon = 43;
-                g.enable_auto_type = Some(false);
-                g.enable_searching = Some(false);
-                let id = g.uuid;
-                self.root.groups.push(g);
-                self.meta.recycle_bin = Some(id);
-                self.meta.recycle_bin_changed = now;
-                id
-            }
-        };
+        let bin = self.ensure_bin(now)?;
         Ok(self.move_entry(uuid, bin, now))
     }
 
-    fn delete_entry(&mut self, uuid: Uuid, now: i64) -> bool {
+    pub fn move_group(&mut self, uuid: Uuid, to_group: Uuid, now: i64) -> bool {
+        if uuid == self.root.uuid {
+            return false;
+        }
+        let into_self = self.group(uuid).is_none_or(|g| g.contains_group(to_group));
+        if into_self || !self.root.contains_group(to_group) {
+            return false;
+        }
+        let Some((from, mut group)) = self.root.take_group(uuid) else {
+            return false;
+        };
+        if from != to_group {
+            group.previous_parent = Some(from);
+            group.times.location_changed = now;
+        }
+        match self.root.find_group_mut(to_group) {
+            Some(g) => {
+                g.groups.push(group);
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn recycle_group(&mut self, uuid: Uuid, now: i64) -> Result<bool> {
+        let Some(group) = self.group(uuid) else {
+            return Ok(false);
+        };
+        if uuid == self.root.uuid
+            || self
+                .recycle_bin_group()
+                .is_some_and(|bin| group.contains_group(bin.uuid))
+        {
+            return Ok(false);
+        }
+        if !self.meta.recycle_bin_enabled || self.in_bin(uuid) {
+            return Ok(self.delete_group(uuid, now));
+        }
+        let bin = self.ensure_bin(now)?;
+        Ok(self.move_group(uuid, bin, now))
+    }
+
+    pub fn delete_entry(&mut self, uuid: Uuid, now: i64) -> bool {
         if self.root.take_entry(uuid).is_none() {
             return false;
         }
         self.deleted.push(DeletedObject { uuid, deleted: now });
         true
+    }
+
+    pub fn delete_group(&mut self, uuid: Uuid, now: i64) -> bool {
+        if uuid == self.root.uuid {
+            return false;
+        }
+        let Some((_, group)) = self.root.take_group(uuid) else {
+            return false;
+        };
+        group.record_deleted(&mut self.deleted, now);
+        if self
+            .meta
+            .recycle_bin
+            .is_some_and(|bin| group.contains_group(bin))
+        {
+            self.meta.recycle_bin = None;
+            self.meta.recycle_bin_changed = now;
+        }
+        true
+    }
+
+    pub fn restore(&mut self, uuid: Uuid, now: i64) -> bool {
+        let entry = self
+            .recycle_bin_group()
+            .and_then(|bin| bin.find_entry(uuid, &mut Vec::new()))
+            .map(|e| e.previous_parent);
+        let group = self
+            .in_bin(uuid)
+            .then(|| self.group(uuid).map(|g| g.previous_parent))
+            .flatten();
+        let (previous, is_group) = match (entry, group) {
+            (Some(p), _) => (p, false),
+            (None, Some(p)) => (p, true),
+            (None, None) => return false,
+        };
+        let target = previous
+            .filter(|p| {
+                !self.in_bin(*p)
+                    && self.recycle_bin_group().is_none_or(|b| b.uuid != *p)
+                    && self.root.contains_group(*p)
+            })
+            .unwrap_or(self.root.uuid);
+        if is_group {
+            self.move_group(uuid, target, now)
+        } else {
+            self.move_entry(uuid, target, now)
+        }
     }
 }

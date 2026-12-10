@@ -16,6 +16,7 @@ mod time;
 mod uuid;
 mod vdict;
 mod xml;
+pub mod yubikey;
 
 use std::io::{Read, Write};
 

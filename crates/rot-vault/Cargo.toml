@@ -16,6 +16,7 @@ rot-core.workspace = true
 rot-kdbx = { path = "../rot-kdbx" }
 rot-sys.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 sha1 = "0.11"
 sha2.workspace = true
 thiserror.workspace = true
