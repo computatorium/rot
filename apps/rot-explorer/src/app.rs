@@ -24,7 +24,7 @@ use crate::connect::{self, Target};
 use crate::dialogs;
 use crate::mime::MimeDb;
 use crate::model::{Group, Item, Rows, SortSpec, key_of, valid_name};
-use crate::ops::{Answer, Conflict, Engine, Outcome, Progress, Resolution, Restore, Totals};
+use crate::ops::{Answer, Conflict, Engine, Outcome, Progress, Resolution, Restore, Step, Totals};
 use crate::pane::{
     DirGrid, DirModel, DirTable, Pane, Shared, Spec, TableMode, full_order, new_table, sort_dir,
 };
@@ -265,7 +265,7 @@ enum Task {
         to: PathBuf,
     },
     Renames(Vec<(PathBuf, PathBuf)>),
-    Untrash(Vec<PathBuf>),
+    Revert(Vec<Step>),
     Mkdir(PathBuf),
     MakeFile(PathBuf),
     Link {
@@ -312,27 +312,26 @@ fn inverse(task: &Task, out: &Outcome) -> Option<Task> {
                 .map(|(a, b)| (b.clone(), a.clone()))
                 .collect(),
         )),
-        Task::Move { srcs, .. } if out.created.len() == srcs.len() => Some(Task::Renames(
-            srcs.iter()
-                .zip(&out.created)
-                .map(|(s, c)| (c.clone(), s.clone()))
-                .collect(),
-        )),
         Task::Copy { .. }
-        | Task::Mkdir(_)
+        | Task::Move { .. }
+        | Task::Trash(_)
+        | Task::Restore(_)
+        | Task::Revert(_)
+            if !out.irreversible && !out.journal.is_empty() =>
+        {
+            Some(Task::Revert(out.journal.iter().rev().cloned().collect()))
+        }
+        Task::Mkdir(_)
         | Task::MakeFile(_)
         | Task::Link { .. }
         | Task::Extract(_)
         | Task::Compress { .. }
             if !out.created.is_empty() =>
         {
-            Some(Task::Trash(out.created.clone()))
+            Some(Task::Revert(
+                out.created.iter().cloned().map(Step::Trash).collect(),
+            ))
         }
-        Task::Trash(p) => Some(Task::Untrash(p.clone())),
-        Task::Untrash(p) => Some(Task::Trash(p.clone())),
-        Task::Restore(items) => Some(Task::Trash(
-            items.iter().map(|r| r.original.clone()).collect(),
-        )),
         _ => None,
     }
 }
@@ -348,7 +347,7 @@ impl Task {
             Task::Delete(_) | Task::EmptyTrash => "Deleting",
             Task::Restore(_) => "Restoring",
             Task::Rename { .. } | Task::Renames(_) => "Renaming",
-            Task::Untrash(_) => "Restoring",
+            Task::Revert(_) => "Reverting",
             Task::Mkdir(_) => "Creating folder",
             Task::MakeFile(_) => "Creating file",
             Task::Link { .. } => "Linking",
@@ -2961,25 +2960,7 @@ impl Explorer {
                 }
                 Task::Rename { from, to } => e.rename(&from, &to),
                 Task::Renames(p) => e.rename_many(&p),
-                Task::Untrash(paths) => {
-                    let mounts: Vec<PathBuf> = places::read_mounts(&hm)
-                        .into_iter()
-                        .map(|m| m.mountpoint)
-                        .collect();
-                    let dirs = trash::roots(&home, &mounts, uid);
-                    let mut entries = trash::entries(&dirs);
-                    entries.sort_by(|a, b| b.deleted.cmp(&a.deleted));
-                    let found: Vec<Restore> = paths
-                        .iter()
-                        .filter_map(|p| entries.iter().find(|t| t.original == *p))
-                        .map(|t| Restore {
-                            stored: t.file.clone(),
-                            info: t.info.clone(),
-                            original: t.original.clone(),
-                        })
-                        .collect();
-                    e.restore(&found)
-                }
+                Task::Revert(steps) => e.revert(&steps),
                 Task::Mkdir(p) => e.make_dir(&p),
                 Task::MakeFile(p) => e.make_file(&p),
                 Task::Link { targets, dir } => e.link(&targets, &dir),
@@ -3049,16 +3030,19 @@ impl Explorer {
         let Some(run) = self.running.take_if(|r| r.id == id) else {
             return;
         };
-        if let Some(inv) = inverse(&run.task, &out) {
-            let stack = match run.mode {
-                Mode::Fresh => {
-                    self.redo.clear();
-                    &mut self.undo
-                }
-                Mode::Undoing => &mut self.redo,
-                Mode::Redoing => &mut self.undo,
-            };
-            stack.push(inv);
+        let (stack, entry) = match (inverse(&run.task, &out), run.mode) {
+            (Some(inv), Mode::Fresh) => {
+                self.redo.clear();
+                (Some(&mut self.undo), Some(inv))
+            }
+            (Some(inv), Mode::Undoing) => (Some(&mut self.redo), Some(inv)),
+            (Some(inv), Mode::Redoing) => (Some(&mut self.undo), Some(inv)),
+            (None, Mode::Undoing) if out.done == 0 => (Some(&mut self.undo), Some(run.task)),
+            (None, Mode::Redoing) if out.done == 0 => (Some(&mut self.redo), Some(run.task)),
+            (None, _) => (None, None),
+        };
+        if let (Some(stack), Some(entry)) = (stack, entry) {
+            stack.push(entry);
             if stack.len() > UNDO_LIMIT {
                 stack.remove(0);
             }
@@ -3073,6 +3057,7 @@ impl Explorer {
             "Moving" => "Moved",
             "Moving to Trash" => "Moved to Trash:",
             "Restoring" => "Restored",
+            "Reverting" => "Reverted",
             "Renaming" => "Renamed",
             "Creating folder" | "Creating file" => "Created",
             "Linking" => "Linked",
