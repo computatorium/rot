@@ -1072,9 +1072,9 @@ impl Explorer {
             {
                 "folder-remote"
             } else if m.removable {
-                "drive-removable-media"
+                "drive-removable-media-symbolic;drive-removable-media"
             } else {
-                "drive-harddisk"
+                "drive-harddisk-symbolic;drive-harddisk"
             };
             add(
                 m.label.clone(),
@@ -1112,7 +1112,7 @@ impl Explorer {
             add(
                 d.label.clone(),
                 Some(d.size.clone()),
-                "drive-removable-media",
+                "drive-removable-media-symbolic;drive-removable-media",
                 Goto::Device(d.path.clone()),
                 None,
             );

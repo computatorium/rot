@@ -1,4 +1,4 @@
-use crate::widget::{Constraint, MeasureCx, Measured};
+use crate::widget::{Avail, Constraint, MeasureCx, Measured};
 use std::time::{Duration, Instant};
 
 use crate::layout::Layout;
@@ -205,14 +205,17 @@ impl ComboBox {
 }
 
 impl Widget for ComboBox {
-    fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
+    fn measure(&mut self, cx: &mut MeasureCx<'_>, c: Constraint) -> Measured {
         let look = cx.look(&cx.theme.button);
         let st = cx.theme.text_style(&look);
-        let widest = self
-            .items
-            .iter()
-            .map(|i| cx.text.layout(i, st, None, cx.scale).width().ceil())
-            .fold(0.0, f32::max);
+        let widest = match c.width {
+            Avail::MinContent => 0.0,
+            _ => self
+                .items
+                .iter()
+                .map(|i| cx.text.layout(i, st, None, cx.scale).width().ceil())
+                .fold(0.0, f32::max),
+        };
         let h = cx.theme.metrics.control_h;
         let b = super::control_baseline(cx, &look, h);
         Measured::from(((widest + 2.0 * look.pad_x + h).max(h * 4.0), h)).with_baseline(b)

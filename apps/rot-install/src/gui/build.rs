@@ -157,7 +157,7 @@ pub fn grid(ui: &mut Ui, parent: impl Into<WidgetId>) -> Id<Container> {
         parent,
         Container::new(),
         Layout::grid_cols(&[Track::Auto, Track::Fr(1.0)])
-            .gap(Space::Sm)
+            .gap(Space::Lg)
             .shrink(0.0),
     )
 }
@@ -329,8 +329,7 @@ pub fn build(
             .align(Align::Center)
             .justify(Justify::Center)
             .gap(Space::Lg)
-            .pad(Space::Xxl)
-            .grow(1.0),
+            .pad_xy(Space::Md, Space::Lg),
     );
     let hello = ui.add(
         centre,

@@ -206,7 +206,7 @@ pub fn places(home: &Path, user_dirs: &[(String, PathBuf)], media: &[PathBuf]) -
     }
     v.push(Place {
         name: "File System".into(),
-        icon: "drive-harddisk",
+        icon: "drive-harddisk-symbolic;drive-harddisk",
         path: PathBuf::from("/"),
     });
     for m in media {
@@ -216,7 +216,7 @@ pub fn places(home: &Path, user_dirs: &[(String, PathBuf)], media: &[PathBuf]) -
         );
         v.push(Place {
             name,
-            icon: "drive-removable-media",
+            icon: "drive-removable-media-symbolic;drive-removable-media",
             path: m.clone(),
         });
     }
