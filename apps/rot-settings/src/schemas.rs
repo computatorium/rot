@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::sync::OnceLock;
 
-use rot_core::schema::{Key, Schema, Ty};
+use rot_core::schema::{Key, PathKind, Schema, Ty};
 use rot_ui::prefs::controls::NumberSpec;
 
 use crate::model::{Choice, Control, Group, Item, Kind, Link, Page, Setting};
@@ -61,6 +61,9 @@ pub fn control(key: &Key) -> Option<Control> {
         Ty::Chord => Control::Chord,
         Ty::Subset { from } => Control::Subset { from: from.clone() },
         Ty::List(item) if matches!(**item, Ty::String) => Control::List,
+        Ty::List(item) if matches!(&**item, Ty::Path { kind: PathKind::File, extensions, .. } if extensions.is_empty()) => {
+            Control::Programs
+        }
         Ty::List(_) | Ty::Map { .. } | Ty::Records { .. } => return None,
     })
 }

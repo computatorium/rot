@@ -333,6 +333,10 @@ pub enum Update {
 
     Accounts(bool),
     Login(Result<LoginState, String>),
+    Preview {
+        path: String,
+        image: Result<rot_ui::Image, String>,
+    },
 
     Region(Result<Region, String>),
     Printers(Result<Overview, String>),

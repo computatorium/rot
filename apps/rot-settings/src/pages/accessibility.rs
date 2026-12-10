@@ -27,18 +27,6 @@ pub fn page() -> Page {
             "on-screen keyboard",
         ],
         groups: vec![
-            Group::new(
-                "Seeing",
-                ["appearance.size", "appearance.density", "appearance.mode"]
-                    .map(|p| schemas::item_of("rot", p))
-                    .into(),
-            ),
-            Group::new(
-                "Motion",
-                ["appearance.motion", "appearance.motion_ms"]
-                    .map(|p| schemas::item_of("rot", p))
-                    .into(),
-            ),
             Group::new("Screen reader", wm(&["accessibility.screen_reader"])),
             Group::new(
                 "Magnifier",
@@ -47,7 +35,6 @@ pub fn page() -> Page {
                     "accessibility.magnifier_max",
                 ]),
             ),
-            Group::new("Pointer", wm(&["input.cursor.size", "input.cursor.theme"])),
             Group::new(
                 "Keyboard assistance",
                 wm(&[
@@ -56,10 +43,6 @@ pub fn page() -> Page {
                     "accessibility.bounce_keys_ms",
                     "accessibility.on_screen_keyboard",
                 ]),
-            ),
-            Group::new(
-                "Typing",
-                wm(&["input.keyboard.repeat_delay", "input.keyboard.repeat_rate"]),
             ),
         ],
     }

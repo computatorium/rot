@@ -6,7 +6,7 @@ use rot_sys::secret::Secret;
 use rot_ui::prefs::controls::{ListCtl, ListEdit, Mark, NumberCtl, SubsetCtl, applies_note};
 use rot_ui::{
     Align, App, Button, ButtonStyle, Checkbox, ComboBox, Container, DialogId, DialogResult, Event,
-    FormFill, Id, JobFailed, KeyCapture, Label, Layout, List, ListRow, LookOverride,
+    FormFill, Icon, Id, JobFailed, KeyCapture, Label, Layout, List, ListRow, LookOverride,
     MESSAGE_CONFIRM, MenuItem, MenuSpec, Message, MessageDialog, RadioGroup, SearchField,
     Separator, SidebarStack, Space, StatusBar, Switch, TextInput, Tone, Ui, Waker, WidgetId, Wire,
     detail_grid, detail_row, form_row,
@@ -26,11 +26,12 @@ use crate::pages::about::About;
 use crate::pages::displays::{self, Applied, DisplayState, KEEP_SECONDS, Reverter};
 use crate::pages::updates::NewsItem;
 use crate::pages::{
-    self, Data, about, bluetooth, datetime, defaults, login as login_page, network, notifications,
-    power as power_page, printers, region, sound, updates, users as users_page,
+    self, Data, about, bluetooth, datetime, defaults, network, notifications, power as power_page,
+    printers, privacy, region, sound, updates, users as users_page, wallpaper,
 };
+use crate::programs::{self, ProgramsCtl};
 use crate::store::{self, Env, Layers, Target};
-use crate::sys::{self, TimerState};
+use crate::sys::{self, UnitState};
 use rot_core::config::{LayerTexts, Loaded};
 use rot_core::pacman::Recorded;
 use rot_core::schema::{Applies, PathKind, Source, Ty};
@@ -42,6 +43,9 @@ const LIST_INLINE_MAX: usize = 8;
 const RESULTS_MAX: usize = 60;
 const RESET_LISTED: usize = 8;
 const CRUMB: &str = " \u{203a} ";
+type Notice = (&'static str, String, Option<String>);
+
+const PREVIEW_SCALE: f64 = 2.0;
 const OPEN_PAGE: &str = "Open this page to change it.";
 
 enum Ctl {
@@ -50,6 +54,7 @@ enum Ctl {
     Number(NumberCtl),
     Subset(SubsetCtl),
     List(ListCtl),
+    Programs(ProgramsCtl),
     Switch(Id<Switch>),
     Text(Id<TextInput>),
     Chord(Id<KeyCapture>),
@@ -75,6 +80,7 @@ impl Ctl {
             Ctl::Number(n) => n.owns(w),
             Ctl::Subset(c) => c.owns(w),
             Ctl::List(c) => c.owns(w),
+            Ctl::Programs(c) => c.owns(w),
             Ctl::Switch(i) => i.id() == w,
             Ctl::Text(i) => i.id() == w,
             Ctl::Chord(i) => i.id() == w,
@@ -93,6 +99,7 @@ impl Ctl {
             Ctl::Number(n) => n.focusable(),
             Ctl::Subset(c) => c.focusable(),
             Ctl::List(c) => c.focusable(),
+            Ctl::Programs(c) => c.focusable(),
             Ctl::Switch(i) => vec![i.id()],
             Ctl::Text(i) => vec![i.id()],
             Ctl::Chord(i) => vec![i.id()],
@@ -150,7 +157,15 @@ impl Shown {
 struct Header {
     reset: Id<Button>,
     advanced: Option<Id<Checkbox>>,
+    strip: Id<Container>,
     banner: Id<Label>,
+    restart: Id<Button>,
+}
+
+struct Banner {
+    page: &'static str,
+    text: String,
+    unit: Option<String>,
 }
 
 struct View {
@@ -270,6 +285,7 @@ enum Job {
     About,
     Timer,
     Time,
+    Firewall,
 }
 
 enum Msg {
@@ -282,7 +298,7 @@ enum Msg {
         label: String,
         result: Result<store::Saved, String>,
         layers: Option<store::Loaded>,
-        notice: Option<(&'static str, String)>,
+        notice: Option<Notice>,
 
         refresh_on_err: bool,
         refresh_on_same: bool,
@@ -291,19 +307,27 @@ enum Msg {
     },
     Updates {
         pending: Result<Recorded, String>,
-        timer: Result<TimerState, String>,
+        timer: Result<UnitState, String>,
     },
     News(Result<Vec<NewsItem>, String>),
     About(Result<About, String>),
     Timer {
         on: bool,
         set: Result<(), String>,
-        state: Result<TimerState, String>,
+        state: Result<UnitState, String>,
     },
     Time {
         what: &'static str,
         set: Result<(), String>,
         state: Result<sys::TimeState, String>,
+    },
+    Firewall {
+        set: Result<(), String>,
+        state: Result<UnitState, String>,
+    },
+    Restarted {
+        unit: String,
+        result: Result<(), String>,
     },
 
     Live(Update),
@@ -325,6 +349,7 @@ fn job_of(kind: &Kind) -> Option<Job> {
             Action::ShowNews => Some(Job::News),
             Action::CopyAbout => None,
             Action::SetTimezone => Some(Job::Time),
+            Action::OpenPage(_) => None,
         },
         Kind::Switch {
             toggle: Toggle::UpdateTimer,
@@ -334,6 +359,10 @@ fn job_of(kind: &Kind) -> Option<Job> {
             toggle: Toggle::Ntp,
             ..
         } => Some(Job::Time),
+        Kind::Switch {
+            toggle: Toggle::Firewall,
+            ..
+        } => Some(Job::Firewall),
         _ => None,
     }
 }
@@ -353,7 +382,8 @@ pub struct Settings {
     query: String,
     finder: Option<Finder>,
     advanced_on: Vec<bool>,
-    banners: Vec<(&'static str, String)>,
+    banners: Vec<Banner>,
+    preview_px: u32,
     flash: Option<(WidgetId, u64)>,
     flash_seq: u64,
 
@@ -435,14 +465,13 @@ impl Settings {
             SearchField::new().placeholder("Search settings (Ctrl+F)"),
             Layout::default().grow(1.0),
         );
-        let titles: Vec<&str> = pages
-            .iter()
-            .map(|p| p.title)
-            .chain(["Search results"])
-            .collect();
+        let side = pages::sidebar(&pages);
         let stack = ui.add(
             root,
-            SidebarStack::new(titles).fixed_width(),
+            SidebarStack::new(side.titles.iter().copied().chain(["Search results"]))
+                .fixed_width()
+                .sections(side.heads.iter().copied())
+                .icons(side.icons.iter().copied()),
             Layout::row().align(Align::Stretch).grow(1.0),
         );
         let pages_len = pages.len();
@@ -461,7 +490,10 @@ impl Settings {
                 header: None,
             })
             .collect();
-        ui.update(stack, |s| s.set_filter(Some((0..pages.len()).collect())));
+        ui.update(stack, |s| s.set_filter(Some(side.visible.clone())));
+        let preview_px =
+            rot_base::round_step(f64::from(ui.theme().metrics.icon_xl3) * PREVIEW_SCALE, 1.0)
+                as u32;
         let status = ui.add(root, StatusBar::new(), Layout::default());
 
         let mut s = Settings {
@@ -481,6 +513,7 @@ impl Settings {
             finder: None,
             advanced_on: vec![false; pages_len + 1],
             banners: Vec::new(),
+            preview_px,
             flash: None,
             flash_seq: 0,
             status_owner: None,
@@ -614,6 +647,8 @@ impl Settings {
             updates::ID if self.data.updates.is_none() => self.start_updates(ui),
             about::ID if self.data.about.is_none() => self.start_about(ui),
             datetime::ID if self.data.time.is_none() => self.start_time(ui),
+            privacy::ID if self.data.firewall.is_none() => self.start_firewall(ui),
+            wallpaper::ID => self.sync_preview(),
             id => self.start_backend(id),
         }
     }
@@ -633,10 +668,10 @@ impl Settings {
                     self.started.users = true;
                     self.reload_users();
                 }
-            }
-            login_page::ID if !self.started.login => {
-                self.started.login = true;
-                self.reload_login();
+                if !self.started.login {
+                    self.started.login = true;
+                    self.reload_login();
+                }
             }
             region::ID if !self.started.region => {
                 self.started.region = true;
@@ -749,6 +784,34 @@ impl Settings {
         });
     }
 
+    fn start_firewall(&mut self, ui: &mut Ui) {
+        self.start(ui, Job::Firewall, || Msg::Firewall {
+            set: Ok(()),
+            state: sys::firewall_state(),
+        });
+    }
+
+    fn sync_preview(&mut self) {
+        let path = self
+            .layers(Target::WM)
+            .effective(wallpaper::IMAGE_KEY)
+            .and_then(|v| v.as_str().map(str::to_string))
+            .unwrap_or_default();
+        if path == self.data.wallpaper.path {
+            return;
+        }
+        self.data.wallpaper = wallpaper::Preview {
+            path: path.clone(),
+            image: Feed::Loading,
+        };
+        let px = self.preview_px;
+        self.work("wallpaper-preview", move || Update::Preview {
+            image: rot_ui::Image::load(std::path::Path::new(&path), px)
+                .map_err(|e| format!("{e:#}")),
+            path,
+        });
+    }
+
     fn start_about(&mut self, ui: &mut Ui) {
         self.start(ui, Job::About, || Msg::About(about::load()));
     }
@@ -785,10 +848,13 @@ impl Settings {
                     }
                 }
                 Ok(saved) => {
-                    if let Some((page, text)) = notice
-                        && !self.banners.iter().any(|(p, t)| *p == page && *t == text)
+                    if let Some((page, text, unit)) = notice
+                        && !self
+                            .banners
+                            .iter()
+                            .any(|b| b.page == page && b.text == text)
                     {
-                        self.banners.push((page, text));
+                        self.banners.push(Banner { page, text, unit });
                     }
                     self.written(ui, target, &label, layers, saved.applied);
                     self.sync_banners(ui);
@@ -842,6 +908,23 @@ impl Settings {
                     Err(e) => self.say(ui, &e, true),
                 }
             }
+            Msg::Firewall { set, state } => {
+                self.jobs.retain(|j| *j != Job::Firewall);
+                self.data.firewall = Some(state);
+                self.rebuild(ui);
+                if let Err(e) = set {
+                    self.say(ui, &e, true);
+                }
+            }
+            Msg::Restarted { unit, result } => match result {
+                Ok(()) => {
+                    self.banners
+                        .retain(|b| b.unit.as_deref() != Some(unit.as_str()));
+                    self.sync_banners(ui);
+                    self.say(ui, &format!("{unit} restarted."), false);
+                }
+                Err(e) => self.say(ui, &e, true),
+            },
             Msg::Live(u) => self.live(ui, u),
             Msg::KeepTimeout { token } => self.revert_displays(ui, token),
             Msg::Unflash { token } => self.unflash(ui, token),
@@ -901,17 +984,26 @@ impl Settings {
         };
         self.banners
             .iter()
-            .filter(|(p, _)| *p == page.id)
-            .map(|(_, t)| t.as_str())
+            .filter(|b| b.page == page.id)
+            .map(|b| b.text.as_str())
             .collect::<Vec<_>>()
             .join(". ")
+    }
+
+    fn restart_unit(&self, v: usize) -> Option<String> {
+        let page = self.pages.get(v)?.id;
+        self.banners
+            .iter()
+            .filter(|b| b.page == page)
+            .find_map(|b| b.unit.clone())
     }
 
     fn sync_banners(&self, ui: &mut Ui) {
         for (v, view) in self.views.iter().enumerate() {
             let Some(h) = &view.header else { continue };
             let text = self.banner_text(v);
-            ui.set_hidden(h.banner, text.is_empty());
+            ui.set_hidden(h.strip, text.is_empty());
+            ui.set_hidden(h.restart, self.restart_unit(v).is_none());
             ui.update(h.banner, |l| l.set_text(text));
         }
     }
@@ -978,6 +1070,7 @@ impl Settings {
             Kind::Action { button, .. } => format!("action {button}"),
             Kind::Switch { .. } => "switch".into(),
             Kind::Value(_) => "value".into(),
+            Kind::Preview(img) => format!("preview {}", img.id()),
             Kind::Pick { options, radio, .. } => format!("pick {radio} {options:?}"),
             Kind::Level { spec, .. } => format!("level {spec:?}"),
             Kind::Flip { .. } => "flip".into(),
@@ -998,12 +1091,23 @@ impl Settings {
 
     fn add_header(&self, ui: &mut Ui, parent: WidgetId, v: usize) -> Header {
         let text = self.banner_text(v);
-        let banner = ui.add(
+        let strip = ui.add(
             parent,
+            Container::new(),
+            Layout::row().gap(Space::Md).align(Align::Center),
+        );
+        let banner = ui.add(
+            strip,
             Label::new(text.clone()).wrap(true).tone(Tone::Warning),
+            Layout::default().grow(1.0),
+        );
+        let restart = ui.add(
+            strip,
+            Button::new("Restart now").style(ButtonStyle::Compact),
             Layout::default(),
         );
-        ui.set_hidden(banner, text.is_empty());
+        ui.set_hidden(strip, text.is_empty());
+        ui.set_hidden(restart, self.restart_unit(v).is_none());
         let bar = ui.add(
             parent,
             Container::new(),
@@ -1025,7 +1129,9 @@ impl Settings {
         Header {
             reset,
             advanced,
+            strip,
             banner,
+            restart,
         }
     }
 
@@ -1116,7 +1222,7 @@ impl Settings {
             }
             let mut details = None;
             for (item, page, marks) in section.items {
-                let target = if matches!(item.kind, Kind::Value(_)) {
+                let target = if matches!(item.kind, Kind::Value(_) | Kind::Preview(_)) {
                     *details.get_or_insert_with(|| detail_grid(ui, grp))
                 } else {
                     details = None;
@@ -1212,6 +1318,21 @@ impl Settings {
             );
         }
 
+        if let Kind::Preview(img) = &item.kind {
+            let form = detail_row(ui, grp);
+            ui.add(
+                form.label,
+                Label::new(item.label.clone()),
+                Layout::default(),
+            );
+            let size = ui.theme().metrics.icon_xl3;
+            ui.add(
+                form.value,
+                Icon::image(img.clone(), size),
+                Layout::default(),
+            );
+            return Shown::plain(item, page, form.label.id(), Ctl::Static);
+        }
         if let Kind::Value(v) = &item.kind {
             let form = detail_row(ui, grp);
             ui.add(
@@ -1306,6 +1427,9 @@ impl Settings {
                     (Control::List, _) => {
                         Ctl::Button(ui.add(cell, Button::new("Edit\u{2026}"), grow))
                     }
+                    (Control::Programs, State::Strings(l)) => {
+                        Ctl::Programs(ProgramsCtl::add(ui, cell, &l))
+                    }
                     _ => Ctl::Static,
                 }
             }
@@ -1357,7 +1481,7 @@ impl Settings {
                 Ctl::Switch(sw)
             }
             Kind::Edit { .. } => Ctl::Button(ui.add(cell, Button::new("Edit\u{2026}"), grow)),
-            Kind::Value(_) | Kind::Rows { .. } => Ctl::Static,
+            Kind::Value(_) | Kind::Preview(_) | Kind::Rows { .. } => Ctl::Static,
         };
         let mark = mark.with_reset(ui, cell);
         let sh = Shown {
@@ -1475,6 +1599,7 @@ impl Settings {
                 (Ctl::Field(f), State::Text(t)) => f.set(ui, &t),
                 (Ctl::Subset(c), State::Strings(l)) => c.set(ui, &l),
                 (Ctl::List(c), State::Strings(l)) => c.set(ui, &l),
+                (Ctl::Programs(c), State::Strings(l)) => c.set(ui, &l),
                 _ => {}
             }
         }
@@ -1487,17 +1612,18 @@ impl Settings {
         }
     }
 
-    fn notice_for(&self, sh: &Shown, target: Target) -> Option<(&'static str, String)> {
+    fn notice_for(&self, sh: &Shown, target: Target) -> Option<Notice> {
         let page = self.pages.get(sh.page)?.id;
-        let text = match sh.item.applies {
+        let schema = crate::schemas::find(target.component())?;
+        let (text, unit) = match sh.item.applies {
             Applies::Live => return None,
-            Applies::Login => "Log out to apply".to_string(),
-            Applies::Restart => format!(
-                "Restart {} to apply",
-                crate::schemas::find(target.component())?.title()
+            Applies::Login => ("Log out to apply".to_string(), None),
+            Applies::Restart => (
+                format!("Restart {} to apply", schema.title()),
+                schema.app().and_then(sys::user_unit),
             ),
         };
-        Some((page, text))
+        Some((page, text, unit))
     }
 
     fn commit(&mut self, ui: &mut Ui, idx: usize, state: State, keep_input: bool) {
@@ -1591,7 +1717,7 @@ impl Settings {
         ui: &mut Ui,
         keys: Vec<(Target, String)>,
         label: String,
-        notice: Option<(&'static str, String)>,
+        notice: Option<Notice>,
     ) {
         let Some(first) = keys.first().map(|k| k.0) else {
             return;
@@ -1677,6 +1803,7 @@ impl Settings {
         result: Result<(), String>,
     ) {
         let problem = layers.and_then(|l| self.take_layers(l));
+        self.sync_preview();
         self.refresh_values(ui);
         match problem {
             Some(p) => self.say(ui, &p, true),
@@ -1702,6 +1829,11 @@ impl Settings {
 
     fn action(&mut self, ui: &mut Ui, a: Action) {
         match a {
+            Action::OpenPage(id) => {
+                if let Some(i) = self.pages.iter().position(|p| p.id == id) {
+                    self.open_page(ui, i);
+                }
+            }
             Action::EditBindings => {
                 ui.open_dialog(bindings::dialog(self.env.clone(), self.waker.clone()));
             }
@@ -1732,6 +1864,10 @@ impl Settings {
                 what: "Automatic time",
                 set: sys::set_ntp(on),
                 state: sys::time_state(),
+            }),
+            Toggle::Firewall => self.start(ui, Job::Firewall, move || Msg::Firewall {
+                set: sys::set_firewall(on),
+                state: sys::firewall_state(),
             }),
             Toggle::UpdateTimer => self.start(ui, Job::Timer, move || Msg::Timer {
                 on,
@@ -1777,7 +1913,14 @@ impl Settings {
             }
             Update::Login(r) => {
                 self.data.login = Feed::from_result(r);
-                login_page::ID
+                users_page::ID
+            }
+            Update::Preview { path, image } => {
+                if path != self.data.wallpaper.path {
+                    return;
+                }
+                self.data.wallpaper.image = Feed::from_result(image);
+                wallpaper::ID
             }
             Update::Region(r) => {
                 self.data.region = Feed::from_result(r);
@@ -2495,6 +2638,23 @@ impl Settings {
         true
     }
 
+    fn restart_clicked(&mut self, w: WidgetId) -> bool {
+        let Some(v) = self
+            .views
+            .iter()
+            .position(|v| v.header.as_ref().is_some_and(|h| h.restart.id() == w))
+        else {
+            return false;
+        };
+        if let Some(unit) = self.restart_unit(v) {
+            self.work("restart-unit", move || Msg::Restarted {
+                result: sys::restart_unit(&unit),
+                unit,
+            });
+        }
+        true
+    }
+
     fn reset_page_clicked(&mut self, ui: &mut Ui, w: WidgetId) -> bool {
         let Some(v) = self
             .views
@@ -2625,6 +2785,7 @@ impl Settings {
             Commit(State),
             Schedule(State),
             Number(f64),
+            Reject(String),
             Skip,
         }
         let mut hit: Option<(usize, Out)> = None;
@@ -2638,6 +2799,10 @@ impl Settings {
                 Ctl::Subset(c) => c
                     .handle(e)
                     .then(|| Out::Commit(State::Strings(c.value(ui)))),
+                Ctl::Programs(c) => c.handle(ui, e).map(|edit| match edit {
+                    programs::Edit::Changed => Out::Commit(State::Strings(c.value())),
+                    programs::Edit::Rejected(why) => Out::Reject(why),
+                }),
                 Ctl::List(c) => c.handle(ui, e).map(|edit| match edit {
                     ListEdit::Typed => Out::Schedule(State::Strings(c.value(ui))),
                     ListEdit::Removed => Out::Commit(State::Strings(c.value(ui))),
@@ -2656,6 +2821,7 @@ impl Settings {
         match out {
             Out::Commit(state) => self.commit(ui, idx, state, false),
             Out::Schedule(state) => self.schedule(idx, state),
+            Out::Reject(why) => self.say(ui, &why, true),
             Out::Number(v) => {
                 let draft = match self.shown_at(idx).map(|s| &s.item.kind) {
                     Some(Kind::Level { op, .. }) if op.is_draft_edit() => Some(op.with_level(v)),
@@ -2758,7 +2924,7 @@ impl Settings {
                 }
             }
             Event::Clicked(w) => {
-                if self.reset_page_clicked(ui, w) {
+                if self.reset_page_clicked(ui, w) || self.restart_clicked(w) {
                 } else if let Some(idx) = self.crumb_position(w) {
                     let hit = self.shown_at(idx).map(|s| (s.page, s.item.id.clone()));
                     if let Some((page, id)) = hit {

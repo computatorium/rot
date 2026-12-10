@@ -68,6 +68,14 @@ pub fn page(feed: &Feed<MimeState>) -> Page {
             "associations",
             "terminal",
         ],
-        groups: vec![Group::new("Open with", items)],
+        groups: vec![
+            Group::new("Open with", items),
+            Group::new(
+                "Desktop",
+                ["desktop.session", "desktop.terminal"]
+                    .map(|p| crate::schemas::item_of("rot", p))
+                    .into(),
+            ),
+        ],
     }
 }

@@ -35,27 +35,38 @@ pub fn page() -> Page {
             ),
             Group::new(
                 "Text",
-                [
-                    "appearance.font",
-                    "appearance.size",
-                    "appearance.mono_font",
-                    "appearance.document_font",
-                    "appearance.ligatures",
-                ]
-                .map(rot_item)
-                .into(),
+                vec![
+                    rot_item("appearance.font"),
+                    rot_item("appearance.size").keywords([
+                        "large text",
+                        "text size",
+                        "zoom",
+                        "accessibility",
+                    ]),
+                    rot_item("appearance.mono_font"),
+                    rot_item("appearance.document_font"),
+                    rot_item("appearance.ligatures"),
+                ],
             ),
             Group::new(
                 "Spacing and motion",
-                [
-                    "appearance.density",
-                    "appearance.motion",
-                    "appearance.motion_ms",
-                    "appearance.easing",
-                    "appearance.icon_theme",
-                ]
-                .map(rot_item)
-                .into(),
+                vec![
+                    rot_item("appearance.density").keywords([
+                        "compact",
+                        "spacious",
+                        "accessibility",
+                    ]),
+                    rot_item("appearance.motion").keywords([
+                        "reduce motion",
+                        "animations",
+                        "accessibility",
+                    ]),
+                    rot_item("appearance.motion_ms"),
+                    rot_item("appearance.easing"),
+                    rot_item("appearance.sweep_ms"),
+                    rot_item("appearance.spring_ms"),
+                    rot_item("appearance.icon_theme"),
+                ],
             ),
         ],
     }

@@ -34,32 +34,71 @@ pub fn theme_apply() -> Result<(), String> {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum TimerState {
+pub enum UnitState {
     Enabled,
     Disabled,
     NotInstalled,
     Other(String),
 }
 
-pub fn parse_timer_state(stdout: &str, stderr: &str) -> TimerState {
+pub fn parse_unit_state(stdout: &str, stderr: &str) -> UnitState {
     match stdout.trim() {
-        "enabled" | "enabled-runtime" => TimerState::Enabled,
-        "disabled" => TimerState::Disabled,
-        "" if !stderr.trim().is_empty() => TimerState::NotInstalled,
-        "not-found" => TimerState::NotInstalled,
-        "" => TimerState::Other("unknown".into()),
-        other => TimerState::Other(other.to_string()),
+        "enabled" | "enabled-runtime" => UnitState::Enabled,
+        "disabled" => UnitState::Disabled,
+        "" if !stderr.trim().is_empty() => UnitState::NotInstalled,
+        "not-found" => UnitState::NotInstalled,
+        "" => UnitState::Other("unknown".into()),
+        other => UnitState::Other(other.to_string()),
     }
 }
 
-pub fn timer_state() -> Result<TimerState, String> {
+pub const FIREWALL: &str = "nftables.service";
+
+fn unit_state(unit: &str) -> Result<UnitState, String> {
     let cmd = Cmd::tool("systemctl")
         .map_err(|e| format!("systemctl: {e:#}"))?
-        .args(["is-enabled", TIMER]);
+        .args(["is-enabled", unit]);
     let f = cmd
         .capture(&CancelToken::new())
         .map_err(|e| format!("systemctl is-enabled: {e:#}"))?;
-    Ok(parse_timer_state(&f.stdout_str(), &f.stderr_str()))
+    Ok(parse_unit_state(&f.stdout_str(), &f.stderr_str()))
+}
+
+pub fn timer_state() -> Result<UnitState, String> {
+    unit_state(TIMER)
+}
+
+pub fn firewall_state() -> Result<UnitState, String> {
+    unit_state(FIREWALL)
+}
+
+pub fn set_firewall(on: bool) -> Result<(), String> {
+    let verb = if on { "enable" } else { "disable" };
+    let cmd = Cmd::tool("systemctl")
+        .map_err(|e| format!("systemctl: {e:#}"))?
+        .args([verb, "--now", FIREWALL]);
+    let f = cmd
+        .capture(&CancelToken::new())
+        .map_err(|e| format!("systemctl {verb}: {e:#}"))?;
+    if f.success() {
+        Ok(())
+    } else {
+        Err(f.describe_failure("systemctl"))
+    }
+}
+
+pub fn restart_unit(unit: &str) -> Result<(), String> {
+    let cmd = Cmd::tool("systemctl")
+        .map_err(|e| format!("systemctl: {e:#}"))?
+        .args(["--user", "restart", unit]);
+    let f = cmd
+        .capture(&CancelToken::new())
+        .map_err(|e| format!("systemctl restart: {e:#}"))?;
+    if f.success() {
+        Ok(())
+    } else {
+        Err(f.describe_failure("systemctl"))
+    }
 }
 
 pub fn set_timer(enable: bool) -> Result<(), String> {
@@ -127,4 +166,14 @@ pub fn wm_reload(sock: &Path) -> Result<(), String> {
         Err(wm::Error::Refused(why)) => Err(format!("rot-wm kept its old configuration: {why}")),
         Err(e) => Err(e.to_string()),
     }
+}
+
+const USER_UNIT_DIRS: [&str; 2] = ["/etc/systemd/user", "/usr/lib/systemd/user"];
+
+pub fn user_unit(app: &str) -> Option<String> {
+    let unit = format!("{app}.service");
+    USER_UNIT_DIRS
+        .iter()
+        .any(|d| std::path::Path::new(d).join(&unit).is_file())
+        .then_some(unit)
 }

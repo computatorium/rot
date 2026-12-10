@@ -323,6 +323,13 @@ pub fn page(feed: &Feed<DisplayState>, busy: bool) -> Page {
         )],
         Feed::Up(st) => groups(st, busy),
     };
+    let mut groups = groups;
+    if let Some(wm) = crate::schemas::find("wm") {
+        groups.push(Group::new(
+            "Night light",
+            crate::schemas::group_items(wm, "night_light"),
+        ));
+    }
     Page {
         id: ID,
         title: "Displays",
@@ -333,6 +340,12 @@ pub fn page(feed: &Feed<DisplayState>, busy: bool) -> Page {
             "refresh",
             "scale",
             "hidpi",
+            "warm",
+            "blue light",
+            "colour temperature",
+            "sunset",
+            "eye strain",
+            "night light",
         ],
         groups,
     }

@@ -47,24 +47,14 @@ pub fn page(profiles: &Feed<Profiles>, battery: &Option<Battery>) -> Page {
     Page {
         id: ID,
         title: "Power",
-        keywords: &["battery", "profile", "sleep", "lock", "energy"],
+        keywords: &["battery", "profile", "sleep", "energy", "screen off"],
         groups: vec![
             Group::new("Profile", vec![profile_item]),
             Group::new("Battery", vec![battery_item]),
             Group::new(
                 "Screen",
                 crate::schemas::find("wm")
-                    .map(|wm| {
-                        crate::schemas::items(
-                            wm,
-                            &[
-                                "idle.lock_after",
-                                "idle.dpms_after",
-                                "idle.lock_before_sleep",
-                                "idle.lock_command",
-                            ],
-                        )
-                    })
+                    .map(|wm| crate::schemas::items(wm, &["idle.dpms_after"]))
                     .unwrap_or_default(),
             ),
         ],

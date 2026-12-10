@@ -4,7 +4,7 @@ use serde::Deserialize;
 
 use super::Data;
 use crate::model::{Action, Group, Item, Kind, Page, Toggle};
-use crate::sys::{TIMER, TimerState};
+use crate::sys::{TIMER, UnitState};
 
 pub const ID: &str = "updates";
 
@@ -106,12 +106,12 @@ pub fn page(data: &Data) -> Page {
     match &data.timer {
         None => timer.push(Item::new("updates.timer-state", "Timer", Kind::Value("Reading…".into()))),
         Some(Err(e)) => timer.push(Item::new("updates.timer-state", "Timer", Kind::Value(e.clone()))),
-        Some(Ok(TimerState::NotInstalled)) => timer.push(Item::new(
+        Some(Ok(UnitState::NotInstalled)) => timer.push(Item::new(
             "updates.timer-state",
             "Timer",
             Kind::Value(format!("{TIMER} is not installed (package rot-cli)")),
         )),
-        Some(Ok(TimerState::Other(s))) => timer.push(Item::new(
+        Some(Ok(UnitState::Other(s))) => timer.push(Item::new(
             "updates.timer-state",
             "Timer",
             Kind::Value(format!("{TIMER}: {s}")),
@@ -122,7 +122,7 @@ pub fn page(data: &Data) -> Page {
                 "Check for updates in the background",
                 Kind::Switch {
                     toggle: Toggle::UpdateTimer,
-                    on: *s == TimerState::Enabled,
+                    on: *s == UnitState::Enabled,
                 },
             )
             .describe(

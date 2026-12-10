@@ -1,3 +1,4 @@
+use crate::backends::login::LoginState;
 use crate::backends::users::{self, Account, UsersState};
 use crate::live::{Feed, Op};
 use crate::model::{Group, Item, Kind, Page};
@@ -122,7 +123,7 @@ fn account(a: &Account, current: bool, service: bool) -> Group {
     Group::new(title, items)
 }
 
-pub fn page(state: &Feed<UsersState>, service: Option<bool>) -> Page {
+pub fn page(state: &Feed<UsersState>, service: Option<bool>, login: &Feed<LoginState>) -> Page {
     let mut groups = Vec::new();
     match state {
         Feed::Loading => groups.push(Group::new(
@@ -192,10 +193,23 @@ pub fn page(state: &Feed<UsersState>, service: Option<bool>) -> Page {
             ));
         }
     }
+    groups.extend(super::login::groups(login));
     Page {
         id: ID,
         title: "Users",
-        keywords: &["account", "password", "administrator", "sudo", "login name"],
+        keywords: &[
+            "account",
+            "password",
+            "administrator",
+            "sudo",
+            "login name",
+            "login",
+            "greetd",
+            "tuigreet",
+            "session",
+            "greeter",
+            "display manager",
+        ],
         groups,
     }
 }

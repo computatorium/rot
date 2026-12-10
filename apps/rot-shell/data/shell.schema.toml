@@ -102,6 +102,7 @@ default = ["tags", "title"]
 label = "Left of the panel"
 keywords = ["widgets", "layout", "modules", "panel"]
 help = "The modules at the left edge, in order. A module can appear once in the whole panel."
+applies = "restart"
 
 [[key]]
 path = "bar.center"
@@ -112,6 +113,7 @@ default = ["clock"]
 label = "Middle of the panel"
 keywords = ["widgets", "layout", "modules", "panel"]
 help = "The modules in the middle, in order."
+applies = "restart"
 
 [[key]]
 path = "bar.right"
@@ -122,6 +124,7 @@ default = ["tray", "volume", "network", "battery", "notifications"]
 label = "Right of the panel"
 keywords = ["widgets", "layout", "modules", "panel", "tray"]
 help = "The modules at the right edge, in order."
+applies = "restart"
 
 [[key]]
 path = "clock.format"
@@ -400,3 +403,4 @@ default = true
 label = "Window previews"
 keywords = ["alt tab", "window switcher", "thumbnails"]
 help = "Show a live picture of each window in the Alt+Tab list. Needs ext-image-copy-capture in the compositor."
+applies = "restart"
