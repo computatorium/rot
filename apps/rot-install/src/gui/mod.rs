@@ -493,6 +493,9 @@ impl Installer {
                 ))
             })
             .collect();
+        for id in &self.w.network.wifi {
+            ui.set_hidden(*id, list.is_empty());
+        }
         self.wifi = list;
         ui.update(self.w.network.list, |l| l.set_rows(rows));
     }

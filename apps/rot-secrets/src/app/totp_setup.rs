@@ -138,13 +138,13 @@ impl DialogLogic for Setup {
         let algorithm = ui.add(
             control,
             ComboBox::new(Algorithm::ALL.iter().map(|a| a.name()), Some(0)),
-            Layout::default().align_self(rot_ui::Align::Start),
+            Layout::default(),
         );
         let control = form_field(ui, grid, "Digits");
         let digits = ui.add(
             control,
             SpinBox::new(DIGITS_MIN, DIGITS_MAX, DIGITS_DEFAULT).step(1.0),
-            Layout::default().align_self(rot_ui::Align::Start),
+            Layout::default(),
         );
         let control = form_field(ui, grid, "Period");
         let period = ui.add(
@@ -152,7 +152,7 @@ impl DialogLogic for Setup {
             SpinBox::new(PERIOD_MIN, PERIOD_MAX, PERIOD_DEFAULT)
                 .step(1.0)
                 .suffix(" s"),
-            Layout::default().align_self(rot_ui::Align::Start),
+            Layout::default(),
         );
         let steam = ui.add(
             col,

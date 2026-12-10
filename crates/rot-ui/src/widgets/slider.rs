@@ -211,7 +211,9 @@ impl Widget for Slider {
         } else {
             0.0
         };
+        let l = cx.text.layout_cached("Ag", st, None, cx.scale);
         Measured::from((m.control_h * 6.0 + extra, m.control_h))
+            .with_baseline(super::centred_baseline(m.control_h, &l))
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {

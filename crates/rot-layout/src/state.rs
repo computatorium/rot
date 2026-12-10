@@ -418,7 +418,11 @@ impl State {
     }
 
     fn layer_z(&self, w: &Window) -> u64 {
-        1 + w.stack_serial + if w.above { ABOVE_Z } else { 0 }
+        let own = 1 + w.stack_serial + if w.above { ABOVE_Z } else { 0 };
+        match w.parent.and_then(|p| self.window(p)) {
+            Some(p) => own.max(self.layer_z(p) + 1),
+            None => own,
+        }
     }
 
     fn tile(&self, o: &Output, out: &mut [Placement], index: &mut Option<Vec<(WindowId, usize)>>) {
