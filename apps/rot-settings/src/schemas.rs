@@ -100,7 +100,7 @@ pub fn control(key: &Key) -> Option<Control> {
             Control::Field(key.ty.clone())
         }
         Ty::Chord => Control::Chord,
-        Ty::List(_) | Ty::Map { .. } | Ty::Records(_) => return None,
+        Ty::List(_) | Ty::Map { .. } | Ty::Records { .. } => return None,
     })
 }
 

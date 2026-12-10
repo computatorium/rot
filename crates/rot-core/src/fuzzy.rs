@@ -18,7 +18,17 @@ fn tier_in(hay: &str, needle: &str) -> Option<Tier> {
         }
         best = Some(2);
     }
-    best
+    best.or_else(|| is_subsequence(hay, needle).then_some(SUBSEQUENCE))
+}
+
+const SUBSEQUENCE: Tier = 6;
+
+fn is_subsequence(hay: &str, needle: &str) -> bool {
+    if needle.chars().count() < 2 {
+        return false;
+    }
+    let mut chars = hay.chars();
+    needle.chars().all(|n| chars.any(|h| h == n))
 }
 
 fn word_tier(word: &str, name: &str, secondary: &[&str]) -> Option<Tier> {
@@ -53,6 +63,20 @@ pub fn score(query: &str, c: &Candidate) -> Option<Tier> {
     for w in query.split_whitespace() {
         let w = w.to_lowercase();
         worst = worst.max(word_tier(&w, &c.name, &sec)?);
+    }
+    Some(worst)
+}
+
+pub fn score_fields(query: &str, fields: &[(&str, u8)]) -> Option<Tier> {
+    let lowered: Vec<(String, u8)> = fields.iter().map(|(f, w)| (f.to_lowercase(), *w)).collect();
+    let mut worst = 0;
+    for w in query.split_whitespace() {
+        let w = w.to_lowercase();
+        let best = lowered
+            .iter()
+            .filter_map(|(f, penalty)| tier_in(f, &w).map(|t| t.saturating_add(*penalty)))
+            .min()?;
+        worst = worst.max(best);
     }
     Some(worst)
 }

@@ -81,6 +81,7 @@ impl Widget for Debounce {
 
 struct RowsModel {
     fields: Vec<Key>,
+    shown: Vec<usize>,
     rows: Vec<TomlTable>,
     kind: RowKind,
 }
@@ -117,7 +118,7 @@ fn row_shape(ty: &Ty) -> Option<(RowKind, Vec<Key>)> {
                 plain_key("value", "Value", (**value).clone()),
             ],
         )),
-        Ty::Records(fields) => Some((RowKind::Records, fields.clone())),
+        Ty::Records { fields, .. } => Some((RowKind::Records, fields.clone())),
         _ => None,
     }
 }
@@ -125,8 +126,16 @@ fn row_shape(ty: &Ty) -> Option<(RowKind, Vec<Key>)> {
 impl RowsModel {
     fn new(ty: &Ty, value: Option<&Toml>) -> Option<RowsModel> {
         let (kind, fields) = row_shape(ty)?;
+        let shown = match ty {
+            Ty::Records { columns, .. } if !columns.is_empty() => columns
+                .iter()
+                .filter_map(|c| fields.iter().position(|f| &f.path == c))
+                .collect(),
+            _ => (0..fields.len()).collect(),
+        };
         let mut m = RowsModel {
             fields,
+            shown,
             rows: Vec::new(),
             kind,
         };
@@ -195,8 +204,9 @@ impl TableModel for RowsModel {
 
     fn cell(&self, row: usize, column: usize) -> Cell<'_> {
         let text = self
-            .fields
+            .shown
             .get(column)
+            .and_then(|i| self.fields.get(*i))
             .and_then(|f| self.rows.get(row)?.get(&f.path))
             .map(show)
             .unwrap_or_default();
@@ -342,8 +352,9 @@ fn make(
         ty => match (nested, RowsModel::new(ty, value)) {
             (false, Some(model)) => {
                 let columns = model
-                    .fields
+                    .shown
                     .iter()
+                    .filter_map(|i| model.fields.get(*i))
                     .map(|f| Column::new(f.label.clone()).width(ColumnWidth::Fr(1.0)))
                     .collect();
                 let table = ui.add(line, Table::new(columns, model).visible_rows(5), grow);

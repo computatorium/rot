@@ -137,6 +137,15 @@ impl State {
         }
     }
 
+    pub(super) fn minimize(&mut self, id: WinId) {
+        let Some(i) = self.idx(id) else { return };
+        if let Some(win) = self.win(i)
+            && let (Kind::Surface(_), Surf::Window(w)) = (&win.kind, &win.surf)
+        {
+            w.set_minimized();
+        }
+    }
+
     pub(super) fn inhibit_idle(&mut self, id: WinId, on: bool) {
         let Some(i) = self.idx(id) else { return };
         let Some(win) = self.win(i) else { return };

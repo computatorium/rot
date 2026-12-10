@@ -260,6 +260,8 @@ pub enum Event {
 
     Visible(bool),
 
+    WindowActive(bool),
+
     WindowState { fullscreen: bool, maximized: bool },
 
     Dropped(WidgetId, crate::ClipData, DropInfo),
@@ -385,6 +387,8 @@ pub enum SurfaceRequest {
     SetTitle(String),
 
     SetFullscreen(bool),
+
+    Minimize,
 
     InhibitIdle(bool),
 

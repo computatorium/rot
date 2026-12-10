@@ -1,6 +1,5 @@
 mod config;
 mod extras;
-mod fuzzy;
 mod history;
 
 use std::cell::RefCell;
@@ -16,8 +15,8 @@ use rot_ui::{
 };
 
 use crate::extras::{Act, Extra, Extras, Mode};
-use crate::fuzzy::Candidate;
 use rot_core::config::Loaded;
+use rot_core::fuzzy::{self, Candidate};
 use rot_ui::standard::{self, Component};
 
 const USAGE: &str = "\

@@ -5,7 +5,7 @@ use rot_calculate::Evaluator;
 use rot_sys::cancel::CancelToken;
 use rot_sys::process::Cmd;
 
-use crate::fuzzy::{self, Candidate};
+use rot_core::fuzzy::{self, Candidate};
 
 const CALC_PREFIX: char = '=';
 const RUN_PREFIX: char = '>';

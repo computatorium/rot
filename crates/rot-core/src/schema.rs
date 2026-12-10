@@ -100,7 +100,10 @@ pub enum Ty {
         key: Box<Ty>,
         value: Box<Ty>,
     },
-    Records(Vec<Key>),
+    Records {
+        fields: Vec<Key>,
+        columns: Vec<String>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -204,6 +207,7 @@ struct RawKey {
     key_type: Option<String>,
     value: Option<Box<RawKey>>,
     fields: Option<Vec<RawKey>>,
+    columns: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -271,6 +275,11 @@ fn build_ty(r: &RawKey) -> Result<Ty, String> {
     only(
         r.fields.is_some() && !is("records"),
         "fields",
+        "type records",
+    )?;
+    only(
+        r.columns.is_some() && !is("records"),
+        "columns",
         "type records",
     )?;
     only(
@@ -393,7 +402,22 @@ fn build_ty(r: &RawKey) -> Result<Ty, String> {
                 }
                 out.push(build_key(f).map_err(|e| format!("field {}: {e}", f.path))?);
             }
-            Ty::Records(out)
+            let columns = r.columns.clone().unwrap_or_default();
+            if r.columns.as_ref().is_some_and(Vec::is_empty) {
+                return Err("`columns` lists at least one field".into());
+            }
+            for (i, c) in columns.iter().enumerate() {
+                if !out.iter().any(|o| &o.path == c) {
+                    return Err(format!("`columns` names {c:?}, which is not a field"));
+                }
+                if columns.iter().take(i).any(|d| d == c) {
+                    return Err(format!("`columns` lists {c:?} twice"));
+                }
+            }
+            Ty::Records {
+                fields: out,
+                columns,
+            }
         }
         "" => return Err("`type` is missing".into()),
         o => return Err(format!("unknown type {o:?}")),
@@ -548,7 +572,7 @@ fn validate(ty: &Ty, v: &Value) -> Result<Value, String> {
             }
             Value::Table(out)
         }
-        Ty::Records(fields) => {
+        Ty::Records { fields, .. } => {
             let Value::Array(a) = v else {
                 return Err(wrong("a list of tables"));
             };
@@ -955,7 +979,7 @@ impl Schema {
                 continue;
             };
             let valid = match &k.ty {
-                Ty::Records(fields) => self.check_records(k, fields, v, &mut diags),
+                Ty::Records { fields, .. } => self.check_records(k, fields, v, &mut diags),
                 ty => match validate(ty, v) {
                     Ok(v) => Some(v),
                     Err(e) => {

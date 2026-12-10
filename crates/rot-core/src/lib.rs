@@ -6,6 +6,7 @@ pub mod chord;
 pub mod cli;
 pub mod config;
 pub mod fmt;
+pub mod fuzzy;
 pub mod greeter;
 pub mod hardware;
 pub mod health;

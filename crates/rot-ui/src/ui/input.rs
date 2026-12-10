@@ -154,6 +154,7 @@ impl Ui {
     pub fn set_window_focused(&mut self, f: bool) {
         if self.window_focused != f {
             self.window_focused = f;
+            self.events.push_back(Event::WindowActive(f));
             if let Some(id) = self.focus {
                 self.damage_node(id);
             }

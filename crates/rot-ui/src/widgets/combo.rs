@@ -14,7 +14,7 @@ pub const SEARCH_THRESHOLD: usize = 8;
 
 const POPUP_ROWS: usize = 8;
 
-struct ComboList {
+pub(super) struct ComboList {
     items: Vec<String>,
     selected: Option<usize>,
     list: Option<Id<List>>,
@@ -34,6 +34,16 @@ pub fn filter_items(items: &[String], needle: &str) -> Vec<usize> {
 }
 
 impl ComboList {
+    pub(super) fn boxed(items: Vec<String>, selected: Option<usize>) -> Box<ComboList> {
+        Box::new(ComboList {
+            items,
+            selected,
+            list: None,
+            search: None,
+            shown: Vec::new(),
+        })
+    }
+
     fn rows(&self) -> Vec<ListRow> {
         self.shown
             .iter()
@@ -190,14 +200,8 @@ impl ComboBox {
             return;
         }
         self.open = true;
-        let content = ComboList {
-            items: self.items.clone(),
-            selected: self.selected,
-            list: None,
-            search: None,
-            shown: Vec::new(),
-        };
-        let mut spec = PopupSpec::below(cx.bounds, Box::new(content));
+        let content = ComboList::boxed(self.items.clone(), self.selected);
+        let mut spec = PopupSpec::below(cx.bounds, content);
         spec.min_width = cx.bounds.w();
         cx.open_popup(spec);
         cx.repaint();

@@ -26,6 +26,7 @@ pub struct TextInput {
     caret_rect: Rect,
 
     pub(crate) reserve_right: f32,
+    pub(crate) bare: bool,
 }
 
 impl TextInput {
@@ -43,6 +44,7 @@ impl TextInput {
             origin: (0.0, 0.0),
             caret_rect: Rect::default(),
             reserve_right: 0.0,
+            bare: false,
         }
     }
 
@@ -346,10 +348,14 @@ impl Widget for TextInput {
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {
         let look = cx.look(&cx.theme.input);
-        if let Some(bg) = look.bg {
-            cx.painter.fill(cx.px, bg);
-        }
-        let inner_px = super::control_frame(cx, &look, cx.px, false);
+        let inner_px = if self.bare {
+            cx.px
+        } else {
+            if let Some(bg) = look.bg {
+                cx.painter.fill(cx.px, bg);
+            }
+            super::control_frame(cx, &look, cx.px, false)
+        };
         self.ensure_layout(cx.text, cx.theme, &look, cx.scale);
         let s = cx.scale;
         let pad = look.pad_x;

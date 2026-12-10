@@ -551,6 +551,7 @@ impl State {
                     }
                     SurfaceRequest::SetTitle(t) => self.set_title(id, t),
                     SurfaceRequest::SetFullscreen(on) => self.set_fullscreen(id, on),
+                    SurfaceRequest::Minimize => self.minimize(id),
                     SurfaceRequest::InhibitIdle(on) => self.inhibit_idle(id, on),
                     SurfaceRequest::PlaceVideo { id: widget, place } => {
                         self.place_video(id, widget, place);

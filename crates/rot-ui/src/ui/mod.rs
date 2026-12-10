@@ -391,6 +391,10 @@ impl Ui {
         self.surfaces.push(SurfaceRequest::SetFullscreen(on));
     }
 
+    pub fn minimize(&mut self) {
+        self.surfaces.push(SurfaceRequest::Minimize);
+    }
+
     pub fn inhibit_idle(&mut self, on: bool) {
         self.surfaces.push(SurfaceRequest::InhibitIdle(on));
     }

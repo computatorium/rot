@@ -91,3 +91,14 @@ fn wipe(s: &mut String) {
     wipe_bytes(unsafe { s.as_bytes_mut() });
     s.clear();
 }
+
+pub fn harden_process() {
+    let none = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    unsafe {
+        libc::setrlimit(libc::RLIMIT_CORE, &none);
+        libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0);
+    }
+}
