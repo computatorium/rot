@@ -168,9 +168,34 @@ pub fn current_platform() -> Option<Platform> {
     platform(system_string().1, &machine_info())
 }
 
+fn arm_core_name(part: &str) -> Option<&'static str> {
+    Some(match part {
+        "0xd03" => "Arm Cortex-A53",
+        "0xd04" => "Arm Cortex-A35",
+        "0xd05" => "Arm Cortex-A55",
+        "0xd07" => "Arm Cortex-A57",
+        "0xd08" => "Arm Cortex-A72",
+        "0xd09" => "Arm Cortex-A73",
+        "0xd0a" => "Arm Cortex-A75",
+        "0xd0b" => "Arm Cortex-A76",
+        "0xd0c" => "Arm Neoverse N1",
+        "0xd0d" => "Arm Cortex-A77",
+        "0xd40" => "Arm Neoverse V1",
+        "0xd41" => "Arm Cortex-A78",
+        "0xd44" => "Arm Cortex-X1",
+        "0xd46" => "Arm Cortex-A510",
+        "0xd47" => "Arm Cortex-A710",
+        "0xd48" => "Arm Cortex-X2",
+        "0xd49" => "Arm Neoverse N2",
+        "0xd4f" => "Arm Neoverse V2",
+        _ => return None,
+    })
+}
+
 pub fn cpu_info(machine: &MachineInfo) -> CpuInfo {
     let text = crate::fsutil::read_capped(Path::new("/proc/cpuinfo"), 1 << 20).unwrap_or_default();
     let mut model = None;
+    let mut part = None;
     let mut threads = 0;
     let mut virt_flag = None;
     for line in text.lines() {
@@ -181,6 +206,7 @@ pub fn cpu_info(machine: &MachineInfo) -> CpuInfo {
         match k {
             "processor" => threads += 1,
             "model name" if model.is_none() => model = Some(v.to_string()),
+            "CPU part" if part.is_none() => part = Some(v.to_ascii_lowercase()),
             "flags" if virt_flag.is_none() => {
                 let flags: Vec<&str> = v.split_whitespace().collect();
                 if flags.contains(&"vmx") {
@@ -193,6 +219,7 @@ pub fn cpu_info(machine: &MachineInfo) -> CpuInfo {
         }
     }
     let model = model
+        .or_else(|| part.as_deref().and_then(arm_core_name).map(str::to_string))
         .or_else(|| machine.dt_model.clone())
         .unwrap_or_else(|| format!("{} processor", std::env::consts::ARCH));
     CpuInfo {
@@ -200,6 +227,13 @@ pub fn cpu_info(machine: &MachineInfo) -> CpuInfo {
         threads: threads.max(1),
         virt_flag,
     }
+}
+
+pub fn virtual_machine() -> Option<String> {
+    crate::process::run_tool("systemd-detect-virt", &["--vm"])
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty() && v != "none")
 }
 
 pub fn kvm_available() -> bool {

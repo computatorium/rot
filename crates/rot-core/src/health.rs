@@ -132,7 +132,6 @@ pub fn check_ids() -> impl Iterator<Item = &'static str> {
 }
 
 fn gather(cx: &Context) -> Facts<'_> {
-    let cpu = fsutil::read_capped(Path::new("/proc/cpuinfo"), 1 << 20).unwrap_or_default();
     Facts {
         cx,
         installed: pacman::installed().unwrap_or_default(),
@@ -140,11 +139,7 @@ fn gather(cx: &Context) -> Facts<'_> {
         rules: Rules::system().ok(),
         boot: boot::inspect(),
         platform: rot_sys::hw::system::current_platform().map_or("pc", |p| p.id()),
-        virtualized: cpu
-            .lines()
-            .any(|l| l.starts_with("flags") && l.split_whitespace().any(|f| f == "hypervisor"))
-            || fsutil::read_attr("/sys/class/dmi/id/sys_vendor")
-                .is_some_and(|v| v == "QEMU" || v.contains("VMware") || v == "innotek GmbH"),
+        virtualized: rot_sys::hw::system::virtual_machine().is_some(),
         multilib: pacman::multilib_enabled(),
     }
 }

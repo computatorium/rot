@@ -8,26 +8,35 @@ arch=(x86_64 aarch64)
 url='https://github.com/computatorium/rot'
 license=(GPL-3.0-or-later)
 makedepends=(cargo python librsvg libinput seatd mesa libxkbcommon systemd-libs libdrm fontconfig wayland libheif lcms2 clang pkgconf mpv libglvnd)
-options=(!lto !debug)
+options=(!lto !debug !strip)
 source=("$pkgbase-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('SKIP')
 
 prepare() {
   cd "$pkgbase-$pkgver"
   export RUSTUP_TOOLCHAIN=stable
-  cargo fetch --locked --target "$(rustc --print host-tuple)"
+  if [[ -z ${ROT_PREBUILT_DIR:-} ]]; then
+    cargo fetch --locked --target "$(rustc --print host-tuple)"
+  fi
 }
 
 build() {
   cd "$pkgbase-$pkgver"
   export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
-  cargo build --frozen --release --workspace --bins
+  local rot=target/release/rot
+  if [[ -n ${ROT_PREBUILT_DIR:-} ]]; then
+    mkdir -p target
+    ln -sfn "$ROT_PREBUILT_DIR/release" target/release
+    rot=$ROT_NATIVE_ROT
+  else
+    cargo build --frozen --release --workspace --bins
+  fi
   mkdir -p completions
   for sh in bash zsh fish; do
-    target/release/rot completions "$sh" > "completions/rot.$sh"
+    "$rot" completions "$sh" > "completions/rot.$sh"
   done
-  target/release/rot manpage > rot.1
-  ROT_DATA_DIR="$PWD" target/release/rot theme render arch/plymouth --out plymouth
+  "$rot" manpage > rot.1
+  ROT_DATA_DIR="$PWD" "$rot" theme render arch/plymouth --out plymouth
   rsvg-convert -w 256 -h 256 -o plymouth/mark.png plymouth/mark.svg
   for pixel in accent track; do
     rsvg-convert -w 1 -h 1 -o "plymouth/$pixel.png" "plymouth/$pixel.svg"
@@ -37,7 +46,7 @@ build() {
 check() {
   cd "$pkgbase-$pkgver"
   export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
-  ROT_DATA_DIR="$PWD/target/checkdata" target/release/rot catalog check arch/catalog.toml
+  ROT_DATA_DIR="$PWD/target/checkdata" "${ROT_NATIVE_ROT:-target/release/rot}" catalog check arch/catalog.toml
 }
 
 _rot_ui_app() {
