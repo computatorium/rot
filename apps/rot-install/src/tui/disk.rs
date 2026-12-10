@@ -36,11 +36,11 @@ pub fn draw(app: &App, f: &mut Frame, area: Rect) {
         .iter()
         .map(|o| {
             if o.heading {
-                Line::styled(o.label.clone(), bold())
+                Line::styled(o.label(), bold())
             } else if o.choice.is_some() {
-                Line::raw(format!("  {}", o.label))
+                Line::raw(format!("  {}", o.label()))
             } else {
-                Line::styled(format!("  {} — not possible", o.label), dim())
+                Line::styled(format!("  {}", o.label()), dim())
             }
         })
         .collect();
@@ -49,7 +49,7 @@ pub fn draw(app: &App, f: &mut Frame, area: Rect) {
         .disk
         .opts
         .get(app.disk.menu.cursor)
-        .map(|o| o.detail.iter().map(|l| Line::raw(l.clone())).collect())
+        .map(|o| o.lines().into_iter().map(Line::raw).collect())
         .unwrap_or_default();
     f.render_widget(block("What happens", false), detail);
     text(f, detail.inner(ratatui::layout::Margin::new(1, 1)), lines);

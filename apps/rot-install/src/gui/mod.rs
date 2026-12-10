@@ -14,7 +14,7 @@ use rot_ui::standard::{Component, problem_line};
 use rot_ui::{App, Event, Key, KeyPress, ListRow, Message, Tone, Ui, Waker, WindowSpec, standard};
 use serde::Deserialize;
 
-use self::build::Widgets;
+use self::build::{PlanView, Widgets};
 use crate::engine::{self, Env, Prepared, Progress, Secrets};
 use crate::flow::Screen;
 use crate::flow::disk::{self, Entry};
@@ -94,6 +94,7 @@ struct Installer {
     prepared: Option<Prepared>,
     steps: Steps,
     cancel: Option<CancelToken>,
+    details: bool,
 }
 
 fn initial() -> InstallConfig {
@@ -174,6 +175,7 @@ impl Installer {
             prepared: None,
             steps: Steps::default(),
             cancel: None,
+            details: false,
         };
         let canvas = app.w.canvas;
         ui.update(canvas, |c| {
@@ -231,20 +233,33 @@ impl Installer {
     fn probed(&mut self, ui: &mut Ui, p: Probe) {
         self.snap = p.snap;
         self.entries = p.entries;
-        let (note, busy) = (self.w.welcome.note, self.w.welcome.busy);
-        let text = match &p.error {
-            Some(e) => format!("The disks could not be read: {e}"),
-            None => format!(
-                "Platform: {}.  Log: {}",
-                if self.env.facts.platform.is_empty() {
-                    "unknown"
-                } else {
-                    &self.env.facts.platform
-                },
-                self.env.log_path.display()
-            ),
+        let (status, note, busy) = (
+            self.w.welcome.status,
+            self.w.welcome.note,
+            self.w.welcome.busy,
+        );
+        let platform = if self.env.facts.platform.is_empty() {
+            "unknown"
+        } else {
+            &self.env.facts.platform
         };
-        self.set_text(ui, note, text);
+        let footnote = format!(
+            "Platform {platform}  ·  Log {}",
+            self.env.log_path.display()
+        );
+        self.set_text(ui, note, footnote);
+        match &p.error {
+            Some(e) => {
+                ui.update(status, |l| {
+                    let a = l.set_text(format!("The disks could not be read: {e}"));
+                    let b = l.set_tone(Tone::Urgent);
+                    a | b
+                });
+            }
+            None => {
+                ui.set_hidden(status, true);
+            }
+        }
         ui.set_hidden(busy, true);
         self.fill_packages(ui, &p.model);
         self.model = Some(p.model);
@@ -297,23 +312,25 @@ impl Installer {
                     let Some(g) = env.catalog.group(&id) else {
                         continue;
                     };
-                    let mut label = format!(
-                        "{}  ·  {} packages  ·  {}",
-                        g.name,
-                        model.group_size(&env, g),
-                        g.description
-                    );
+                    let mut label =
+                        format!("{}  ·  {} packages", g.name, model.group_size(&env, g));
                     if model.recommended.contains(&id) {
                         label.push_str("  ·  recommended for this hardware");
                     }
                     if g.requires_multilib {
                         label.push_str("  ·  needs multilib");
                     }
-                    let c = ui.add(
+                    let row = ui.add(
                         container,
+                        rot_ui::Container::new(),
+                        rot_ui::Layout::column().gap(rot_ui::Space::Xs),
+                    );
+                    let c = ui.add(
+                        row,
                         rot_ui::Checkbox::new(label, model.is_on(g)),
                         rot_ui::Layout::default(),
                     );
+                    build::muted(ui, row, &g.description);
                     ui.set_disabled(c, g.required);
                     self.groups.push((id, c));
                 }
@@ -353,6 +370,7 @@ impl Installer {
 
     fn show(&mut self, ui: &mut Ui, screen: Screen) {
         self.screen = screen;
+        self.details = false;
         self.clear_error(ui);
         for (s, id) in self.w.pages.clone() {
             ui.set_hidden(id, s != screen);
@@ -372,6 +390,7 @@ impl Installer {
         let (t, s) = (self.w.title, self.w.step);
         self.set_text(ui, t, title);
         self.set_text(ui, s, step);
+        ui.set_hidden(self.w.head, screen == Screen::Welcome);
         let installing = screen == Screen::Progress && self.steps.done.is_none();
         ui.set_hidden(
             self.w.back,
@@ -493,20 +512,13 @@ impl Installer {
     }
 
     fn enter_disk(&mut self, ui: &mut Ui) {
-        let mut heading = String::new();
         let mut rows = Vec::new();
         self.rows.clear();
         for (i, e) in self.entries.iter().enumerate() {
             if e.heading {
-                heading = e.label.clone();
                 continue;
             }
-            let label = if e.choice.is_some() {
-                e.label.clone()
-            } else {
-                format!("{}  ·  not possible", e.label)
-            };
-            rows.push(ListRow::new(label).detail(heading.clone()));
+            rows.push(ListRow::new(e.title.clone()).caption(e.sub.clone()));
             self.rows.push(i);
         }
         let first = self
@@ -528,12 +540,54 @@ impl Installer {
     }
 
     fn disk_detail(&mut self, ui: &mut Ui) {
-        let text = self
-            .picked(ui)
-            .map(|e| e.detail.join("\n"))
-            .unwrap_or_default();
-        let id = self.w.disk.detail;
-        self.set_text(ui, id, text);
+        let (summary, warnings, detail) = match self.picked(ui) {
+            Some(e) => match &e.reason {
+                Some(r) => (r.clone(), String::new(), String::new()),
+                None => (
+                    e.summary.clone(),
+                    e.warnings.join("\n"),
+                    e.detail.join("\n"),
+                ),
+            },
+            None => Default::default(),
+        };
+        self.show_plan(ui, self.w.disk.plan, summary, warnings, detail);
+    }
+
+    fn show_plan(
+        &mut self,
+        ui: &mut Ui,
+        v: PlanView,
+        summary: String,
+        warnings: String,
+        detail: String,
+    ) {
+        self.set_text(ui, v.summary, summary);
+        ui.set_hidden(v.warning, warnings.is_empty());
+        self.set_text(ui, v.warning, warnings);
+        ui.set_hidden(v.toggle, detail.is_empty());
+        self.set_text(ui, v.detail, detail);
+        self.apply_details(ui, v);
+    }
+
+    fn apply_details(&mut self, ui: &mut Ui, v: PlanView) {
+        ui.set_hidden(v.scroll, !self.details);
+        let label = if self.details {
+            "Hide details"
+        } else {
+            "Details"
+        };
+        ui.update(v.toggle, |b| b.set_label(label));
+    }
+
+    fn toggle_details(&mut self, ui: &mut Ui) {
+        self.details = !self.details;
+        let v = if self.screen == Screen::Storage {
+            self.w.storage.plan
+        } else {
+            self.w.disk.plan
+        };
+        self.apply_details(ui, v);
     }
 
     fn enter_storage(&mut self, ui: &mut Ui) {
@@ -566,12 +620,11 @@ impl Installer {
             self.snap.as_deref(),
             &self.cfg.keymap,
         );
-        let text = match plan {
-            Ok(lines) => lines.join("\n"),
-            Err(e) => format!("Not possible: {e}"),
+        let (summary, warnings, detail) = match plan {
+            Ok(p) => (p.summary, p.warnings.join("\n"), p.detail.join("\n")),
+            Err(e) => (format!("Not possible: {e}"), String::new(), String::new()),
         };
-        let id = self.w.storage.plan;
-        self.set_text(ui, id, text);
+        self.show_plan(ui, self.w.storage.plan, summary, warnings, detail);
     }
 
     fn enter_review(&mut self, ui: &mut Ui) {
@@ -1004,6 +1057,9 @@ impl App for Installer {
                     self.quit(ui);
                 } else if w == self.w.network.connect.id() {
                     self.connect(ui);
+                } else if w == self.w.disk.plan.toggle.id() || w == self.w.storage.plan.toggle.id()
+                {
+                    self.toggle_details(ui);
                 } else if w == self.w.network.refresh.id() {
                     self.enter_network();
                 }

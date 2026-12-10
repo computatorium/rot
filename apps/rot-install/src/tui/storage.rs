@@ -25,7 +25,7 @@ pub struct State {
     size: Field,
     pub pass: SecretField,
     pass2: SecretField,
-    result: Result<Vec<String>, String>,
+    result: Result<storage::Preview, String>,
 }
 
 impl State {
@@ -36,7 +36,7 @@ impl State {
             size: Field::new("Size for Rot (GiB)", ""),
             pass: SecretField::new("Passphrase"),
             pass2: SecretField::new("Passphrase again"),
-            result: Ok(Vec::new()),
+            result: Err(String::new()),
         }
     }
 }
@@ -119,7 +119,7 @@ pub fn draw(app: &App, f: &mut Frame, area: Rect) {
     text(f, top.inner(Margin::new(1, 1)), lines);
     f.render_widget(block("Plan", false), bottom);
     let plan_lines = match &s.result {
-        Ok(v) => v.iter().map(|l| Line::raw(l.clone())).collect(),
+        Ok(v) => v.detail.iter().map(|l| Line::raw(l.clone())).collect(),
         Err(e) => vec![Line::styled(format!("Not possible: {e}"), bold())],
     };
     text(f, bottom.inner(Margin::new(1, 1)), plan_lines);

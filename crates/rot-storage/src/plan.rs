@@ -425,6 +425,66 @@ impl Plan {
         v
     }
 
+    pub fn summary(&self) -> String {
+        let disk_name = |path: &str| {
+            self.disks
+                .iter()
+                .find(|d| d.path == path)
+                .map(|d| {
+                    format!(
+                        "{} ({})",
+                        crate::lsblk::device_name(d.model.as_deref(), &d.path),
+                        fmt::bytes(d.size)
+                    )
+                })
+                .unwrap_or_else(|| path.to_string())
+        };
+        let mut out = Vec::new();
+        out.push(match (&self.table, &self.shrink) {
+            (Some(t), _) if t.new_label.is_some() => format!("Erases {}.", disk_name(&t.disk)),
+            (_, Some(s)) => format!(
+                "Shrinks {} to {} and installs Rot in the freed space.",
+                s.path,
+                fmt::bytes(s.new_bytes)
+            ),
+            (Some(t), _) => format!("Installs Rot in free space on {}.", disk_name(&t.disk)),
+            _ => format!("Installs Rot on {}.", self.root_device),
+        });
+        let (article, encrypted) = if self.luks.is_some() {
+            ("an", "encrypted ")
+        } else {
+            ("a", "")
+        };
+        let fs = if self.subvolumes.is_empty() {
+            self.root_format.fstype.clone()
+        } else {
+            format!("{} with snapshots", self.root_format.fstype)
+        };
+        let created: Vec<String> = self
+            .new_partitions
+            .iter()
+            .filter_map(|p| {
+                let size = fmt::bytes(p.sectors * self.log_sec(&p.disk));
+                match p.role {
+                    Role::Esp | Role::Boot => Some(format!("a {size} boot partition")),
+                    Role::Root => Some(format!("{article} {encrypted}{size} system ({fs})")),
+                    Role::BiosBoot => None,
+                }
+            })
+            .collect();
+        if created.is_empty() {
+            out.push(format!("Formats the system as {encrypted}{fs}.",));
+        } else {
+            out.push(format!("Creates {}.", created.join(" and ")));
+        }
+        out.push(match (&self.request.swap, &self.swapfile) {
+            (_, Some(f)) => format!("Swap: a {} swap file.", fmt::bytes(f.bytes)),
+            (Swap::Zram, _) => "Swap: compressed RAM.".into(),
+            _ => "Swap: none.".into(),
+        });
+        out.join(" ")
+    }
+
     fn log_sec(&self, disk: &str) -> u64 {
         self.disks
             .iter()

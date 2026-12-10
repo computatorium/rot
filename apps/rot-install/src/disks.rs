@@ -54,6 +54,7 @@ pub fn report(snap: &Snapshot) -> Report {
         .storage
         .disks
         .iter()
+        .filter(|d| d.installable())
         .map(|d| {
             let id = d.stable_id();
             let mut targets = vec![Target {

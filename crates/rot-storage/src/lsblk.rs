@@ -165,6 +165,15 @@ impl Disk {
         }
     }
 
+    pub fn installable(&self) -> bool {
+        let d = &self.dev;
+        !d.read_only && d.size >= crate::units::GIB && !d.path.starts_with("/dev/fd")
+    }
+
+    pub fn name(&self) -> String {
+        device_name(self.dev.model.as_deref(), &self.dev.path)
+    }
+
     pub fn identity_line(&self) -> String {
         let d = &self.dev;
         let mut s = format!(
@@ -196,6 +205,14 @@ impl Disk {
     pub fn ranges(&self) -> Option<Vec<(u64, u64)>> {
         let ls = self.log_sec();
         self.parts.iter().map(|p| p.sector_range(ls)).collect()
+    }
+}
+
+pub fn device_name(model: Option<&str>, path: &str) -> String {
+    match model {
+        Some(m) => m.to_string(),
+        None if path.starts_with("/dev/vd") => "Virtual disk".into(),
+        None => "Disk".into(),
     }
 }
 

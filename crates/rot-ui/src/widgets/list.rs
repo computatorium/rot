@@ -10,6 +10,7 @@ use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Input, Key, PaintCx, Role, W
 pub struct ListRow {
     pub text: String,
     pub detail: Option<String>,
+    pub sub: Option<String>,
 
     pub icon: Option<String>,
 }
@@ -19,8 +20,13 @@ impl ListRow {
         ListRow {
             text: text.into(),
             detail: None,
+            sub: None,
             icon: None,
         }
+    }
+    pub fn caption(mut self, s: impl Into<String>) -> ListRow {
+        self.sub = Some(s.into());
+        self
     }
     pub fn icon(mut self, name: impl Into<String>) -> ListRow {
         self.icon = Some(name.into());
@@ -139,6 +145,14 @@ impl List {
         self.set_value(Some(n));
     }
 
+    fn height(&self, control_h: f32) -> f32 {
+        if self.rows.iter().any(|r| r.sub.is_some()) {
+            (control_h * 1.5).ceil()
+        } else {
+            control_h
+        }
+    }
+
     fn page(&self) -> isize {
         if self.row_h > 0.0 {
             ((self.view_h / self.row_h).floor() as isize - 1).max(1)
@@ -188,7 +202,7 @@ impl List {
 
 impl Widget for List {
     fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
-        self.row_h = cx.theme.metrics.control_h;
+        self.row_h = self.height(cx.theme.metrics.control_h);
         Measured::from((
             cx.theme.metrics.control_h * 8.0,
             self.row_h * self.visible_rows as f32,
@@ -198,7 +212,7 @@ impl Widget for List {
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {
         let look = cx.look(&cx.theme.list);
         let s = cx.scale;
-        self.row_h = cx.theme.metrics.control_h;
+        self.row_h = self.height(cx.theme.metrics.control_h);
         self.view_h = cx.bounds.h();
         self.top = cx.bounds.y0;
         self.offset = self.offset.clamp(0.0, self.max_offset());
@@ -265,7 +279,19 @@ impl Widget for List {
                 super::paint_icon(cx, Some(name), None, sz, area, None);
                 lead += w + pad;
             }
-            let (tx, ty) = super::text_origin(super::within(rp, s), rp, lead, &title, s);
+            let sub = row
+                .sub
+                .as_deref()
+                .map(|d| cx.text.layout_cached(d, st_detail, None, s));
+            let whole = super::within(rp, s);
+            let half = whole.h() / 2.0;
+            let upper = Bounds::new(whole.x0, whole.y0, whole.x1, whole.y0 + half);
+            let lower = Bounds::new(whole.x0, whole.y0 + half, whole.x1, whole.y1);
+            let (tx, ty) = if sub.is_some() {
+                super::text_origin(upper, rp, lead, &title, s)
+            } else {
+                super::text_origin(whole, rp, lead, &title, s)
+            };
             let mut text_clip = list_clip.intersect(&rp);
             if let Some(d) = &detail {
                 let dw = (d.width() * s).ceil() as i32;
@@ -276,6 +302,10 @@ impl Widget for List {
             }
             cx.painter.set_clip(text_clip);
             cx.painter.text(cx.text, &title, tx, ty, fg);
+            if let Some(l) = &sub {
+                let (sx, sy) = super::text_origin(lower, rp, lead, l, s);
+                cx.painter.text(cx.text, l, sx, sy, muted);
+            }
         }
         cx.painter.set_clip(clip);
         if overflow {

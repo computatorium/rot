@@ -7,10 +7,10 @@ const TABLE: usize = 256;
 const MASK: i64 = TABLE as i64 - 1;
 const AMPLITUDE: f64 = 127.0;
 const TICK: Duration = Duration::from_millis(100);
-const RAMP: [&str; 4] = ["·", "░", "▒", "▓"];
-const INK_PERMILLE: [u32; 4] = [70, 90, 110, 130];
-const FLOOR: i32 = 170;
-const STEP: i32 = 50;
+const RAMP: [&str; 3] = ["·", "░", "▒"];
+const INK_PERMILLE: [u32; 3] = [140, 80, 60];
+const FLOOR: i32 = 0;
+const STEP: i32 = 90;
 
 struct Glyphs {
     key: (u64, u32),

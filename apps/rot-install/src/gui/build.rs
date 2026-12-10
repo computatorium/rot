@@ -1,6 +1,7 @@
 use rot_ui::{
-    Align, Ansi, Button, Canvas, Checkbox, ComboBox, Container, Edge, Id, Label, Layout, List,
-    LookOverride, Progress, Space, TextInput, TextRole, Tone, Track, Ui, Widget, WidgetId,
+    Align, Ansi, Button, ButtonStyle, Canvas, Checkbox, ComboBox, Container, Edge, Id, Justify,
+    Label, Layout, List, LookOverride, Progress, Space, TextInput, TextRole, Tone, Track, Ui,
+    Widget, WidgetId,
 };
 
 use crate::engine::Env;
@@ -20,9 +21,18 @@ pub struct Network {
     pub refresh: Id<Button>,
 }
 
+#[derive(Clone, Copy)]
+pub struct PlanView {
+    pub summary: Id<Label>,
+    pub warning: Id<Label>,
+    pub toggle: Id<Button>,
+    pub scroll: Id<Container>,
+    pub detail: Id<Label>,
+}
+
 pub struct Disk {
     pub list: Id<List>,
-    pub detail: Id<Label>,
+    pub plan: PlanView,
 }
 
 pub struct Storage {
@@ -34,7 +44,7 @@ pub struct Storage {
     pub pass2: Id<TextInput>,
     pub size_rows: Vec<WidgetId>,
     pub pass_rows: Vec<WidgetId>,
-    pub plan: Id<Label>,
+    pub plan: PlanView,
 }
 
 pub struct User {
@@ -73,12 +83,14 @@ pub struct Progression {
 }
 
 pub struct Welcome {
+    pub status: Id<Label>,
     pub note: Id<Label>,
     pub busy: Id<Progress>,
 }
 
 pub struct Widgets {
     pub canvas: Id<Canvas<Ansi>>,
+    pub head: Id<Container>,
     pub title: Id<Label>,
     pub step: Id<Label>,
     pub error: Id<Label>,
@@ -137,6 +149,36 @@ pub fn field<W: Widget>(
     let l = ui.add(grid, Label::new(label).tone(Tone::Muted), Layout::default());
     let c = ui.add(grid, w, Layout::default().grow(1.0).max_w(max));
     (c, [l.id(), c.id()])
+}
+
+pub fn plan_view(ui: &mut Ui, parent: Id<Container>) -> PlanView {
+    let m = ui.theme().metrics;
+    let summary = text(ui, parent, "");
+    let warning = ui.add(
+        parent,
+        Label::new("").wrap(true).tone(Tone::Warning),
+        Layout::default(),
+    );
+    let toggle = ui.add(
+        parent,
+        Button::new("Details").style(ButtonStyle::Compact),
+        Layout::default().align_self(Align::Start),
+    );
+    let scroll = ui.add(
+        parent,
+        Container::new(),
+        Layout::scroll().max_h(m.control_h * 6.0),
+    );
+    ui.set_hidden(scroll, true);
+    let detail = ui.add(scroll, Label::new("").wrap(true), Layout::default());
+    role(ui, detail, TextRole::Mono);
+    PlanView {
+        summary,
+        warning,
+        toggle,
+        scroll,
+        detail,
+    }
 }
 
 fn page(ui: &mut Ui, parent: Id<Container>, screen: Screen) -> (Id<Container>, (Screen, WidgetId)) {
@@ -221,20 +263,40 @@ pub fn build(
     };
 
     let p = add(ui, Screen::Welcome);
-    let hello = ui.add(p, Label::new("Rot"), Layout::default());
-    role(ui, hello, TextRole::Heading);
-    text(
-        ui,
+    let centre = ui.add(
         p,
-        if env.firstboot {
-            "This configures the system you just started: software, language, keyboard, time zone and your user. No disk is changed."
-        } else {
-            "This installs Rot: choose where, how the disk is set up, which software, your language and your user. Nothing is written before the review, where you confirm the exact plan."
-        },
+        Container::new(),
+        Layout::column()
+            .align(Align::Center)
+            .justify(Justify::Center)
+            .gap(Space::Lg)
+            .grow(1.0),
     );
-    let note = muted(ui, p, "Reading the hardware and the disks…");
-    let busy = ui.add(p, Progress::new().indeterminate(true), Layout::default());
-    let welcome = Welcome { note, busy };
+    let hello = ui.add(centre, Label::new("Rot"), Layout::default());
+    role(ui, hello, TextRole::Title);
+    ui.add(
+        centre,
+        Label::new(if env.firstboot {
+            "Set up this system: language, keyboard, time zone and your user."
+        } else {
+            "Install Rot on this computer. Nothing is written until you confirm the plan."
+        })
+        .wrap(true),
+        Layout::default().max_w(m.dialog_normal),
+    );
+    let status = ui.add(
+        centre,
+        Label::new("Reading the hardware and the disks…").tone(Tone::Muted),
+        Layout::default(),
+    );
+    let busy = ui.add(
+        centre,
+        Progress::new().indeterminate(true),
+        Layout::default().width(m.form_control_w),
+    );
+    let note = ui.add(p, Label::new("").tone(Tone::Muted), Layout::default());
+    role(ui, note, TextRole::Caption);
+    let welcome = Welcome { status, note, busy };
 
     let p = add(ui, Screen::Locale);
     let g = grid(ui, p);
@@ -298,13 +360,13 @@ pub fn build(
     };
 
     let p = add(ui, Screen::Disk);
-    let list = ui.add(p, List::new(Vec::new()), Layout::default().grow(1.0));
-    let detail = ui.add(
+    let list = ui.add(
         p,
-        Label::new("").wrap(true),
-        Layout::default().min_h(m.control_h * 5.0),
+        List::new(Vec::new()).visible_rows(4),
+        Layout::default().grow(1.0),
     );
-    let disk = Disk { list, detail };
+    let plan = plan_view(ui, p);
+    let disk = Disk { list, plan };
 
     let p = add(ui, Screen::Storage);
     let g = grid(ui, p);
@@ -348,7 +410,7 @@ pub fn build(
         TextInput::password(),
         m.form_control_w,
     );
-    let plan = text(ui, p, "");
+    let plan = plan_view(ui, p);
     let storage = Storage {
         fs,
         swap,
@@ -502,6 +564,7 @@ pub fn build(
 
     Widgets {
         canvas,
+        head,
         title,
         step,
         error,

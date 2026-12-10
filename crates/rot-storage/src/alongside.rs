@@ -55,6 +55,7 @@ pub struct Space {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unusable {
+    pub name: String,
     pub what: String,
     pub why: Refusal,
 }
@@ -436,7 +437,7 @@ pub fn space_for(
 
 pub fn spaces(snap: &Snapshot) -> Spaces {
     let mut out = Spaces::default();
-    for disk in &snap.storage.disks {
+    for disk in snap.storage.disks.iter().filter(|d| d.installable()) {
         let removable =
             disk.dev.removable || disk.dev.hotplug || disk.dev.tran.as_deref() == Some("usb");
         let esp = check_disk(snap, disk).and_then(|_| disk_esp(snap, disk, &EspChoice::Auto));
@@ -445,6 +446,7 @@ pub fn spaces(snap: &Snapshot) -> Spaces {
             Err(why) => {
                 if !removable {
                     out.unusable.push(Unusable {
+                        name: format!("{} ({})", disk.name(), fmt::bytes(disk.dev.size)),
                         what: disk.identity_line(),
                         why,
                     });
@@ -464,6 +466,7 @@ pub fn spaces(snap: &Snapshot) -> Spaces {
             match shrink_candidate(snap, disk, esp, p) {
                 Ok(s) => out.spaces.push(s),
                 Err(why) => out.unusable.push(Unusable {
+                    name: format!("{} ({})", p.display_label(), fmt::bytes(p.size)),
                     what: p.describe(),
                     why,
                 }),
