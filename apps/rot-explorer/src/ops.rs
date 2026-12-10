@@ -156,10 +156,34 @@ pub fn unique_sibling_named(p: &Path) -> PathBuf {
 }
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+const TEMP_PREFIX: &str = ".rot-part-";
 
 fn temp_sibling(p: &Path) -> PathBuf {
     let n = TEMP_SEQ.fetch_add(1, AtomicOrdering::Relaxed);
-    p.with_file_name(format!(".rot-part-{}-{n}", std::process::id()))
+    p.with_file_name(format!("{TEMP_PREFIX}{}-{n}", std::process::id()))
+}
+
+pub fn sweep_stale(dir: &Path, uid: u32) {
+    let Ok(rd) = fs::read_dir(dir) else { return };
+    let me = std::process::id();
+    for e in rd.flatten() {
+        let name = e.file_name();
+        let Some(pid) = name
+            .to_str()
+            .and_then(|n| n.strip_prefix(TEMP_PREFIX))
+            .and_then(|r| r.split('-').next())
+            .and_then(|p| p.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        if pid == me || Path::new(&format!("/proc/{pid}")).exists() {
+            continue;
+        }
+        let path = e.path();
+        if lstat(&path).is_some_and(|m| m.uid() == uid) {
+            discard(&path);
+        }
+    }
 }
 
 pub fn discard(p: &Path) {

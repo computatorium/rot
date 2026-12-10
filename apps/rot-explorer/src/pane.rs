@@ -236,7 +236,6 @@ pub struct Spec {
     pub sort: SortSpec,
     pub shown: Vec<u8>,
     pub show_hidden: bool,
-    pub select_after: Vec<PathBuf>,
 }
 
 impl Pane {
@@ -291,7 +290,7 @@ impl Pane {
             pending: Vec::new(),
             restore_keys: Vec::new(),
             restore_scroll: 0.0,
-            select_after: spec.select_after,
+            select_after: Vec::new(),
             space_text: String::new(),
         };
         pane.show_view(ui);

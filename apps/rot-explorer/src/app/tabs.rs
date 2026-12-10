@@ -151,7 +151,6 @@ impl Explorer {
             sort,
             shown: self.cfg.columns(),
             show_hidden: self.cur.show_hidden,
-            select_after: Vec::new(),
         };
         Pane::build(ui, parent, &self.cfg, &shared, spec)
     }
