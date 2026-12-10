@@ -113,9 +113,9 @@ struct View {
     shape: Vec<String>,
 }
 
-type Act = fn(&Op, Option<&Secret>) -> Result<(), String>;
+type Act = fn(&Op) -> Result<(), String>;
 
-fn act(op: &Op, secret: Option<&Secret>) -> Result<(), String> {
+fn act(op: &Op) -> Result<(), String> {
     match op {
         Op::AudioDefault { .. } | Op::AudioVolume { .. } | Op::AudioMute { .. } => audio::act(op),
         Op::MimeDefault { .. } => mime::act(op),
@@ -136,11 +136,43 @@ fn act(op: &Op, secret: Option<&Secret>) -> Result<(), String> {
             .map(|_| ())
             .map_err(|e| format!("{e:#}")),
         Op::NotifyDnd { on } => alerts::set_dnd(*on),
-
-        _ => {
-            let _ = secret;
-            Err("The D-Bus worker is not running.".into())
-        }
+        Op::Airplane { .. }
+        | Op::WifiScan
+        | Op::WifiConnect { .. }
+        | Op::WifiDisconnect { .. }
+        | Op::WifiForget { .. }
+        | Op::Profile(_)
+        | Op::BtPower { .. }
+        | Op::BtDiscoverable { .. }
+        | Op::BtScan { .. }
+        | Op::BtPair { .. }
+        | Op::BtConnect { .. }
+        | Op::BtDisconnect { .. }
+        | Op::BtTrust { .. }
+        | Op::BtRemove { .. }
+        | Op::AskFullName { .. }
+        | Op::AskAddUser
+        | Op::AskRemoveUser { .. }
+        | Op::UserFullName { .. }
+        | Op::UserAdd { .. }
+        | Op::UserRemove { .. }
+        | Op::UserAdmin { .. }
+        | Op::OutEnabled { .. }
+        | Op::OutMode { .. }
+        | Op::OutScalePreset { .. }
+        | Op::OutScale { .. }
+        | Op::OutX { .. }
+        | Op::OutY { .. }
+        | Op::OutTransform { .. }
+        | Op::OutApply
+        | Op::OutReset
+        | Op::OutSave
+        | Op::VpnConnect { .. }
+        | Op::VpnDisconnect { .. }
+        | Op::VpnRemove { .. }
+        | Op::AskVpnImport
+        | Op::PrinterScan
+        | Op::NotifyMute { .. } => Err("The D-Bus worker is not running.".into()),
     }
 }
 
@@ -1622,7 +1654,7 @@ impl Settings {
         }
         let act = self.act;
         self.spawn(ui, move || {
-            let result = act(&op, secret.as_ref());
+            let result = act(&op);
             Msg::Live(Update::Done { op, result })
         });
     }
