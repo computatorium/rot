@@ -359,23 +359,42 @@ fn read_back(
         .map_err(|e| format!("readback: {e:?}"))?;
     drop(fb);
     let pixels = r.map_texture(&mapping).map_err(|e| format!("map: {e:?}"))?;
-    let (w, h) = (t.region.size.w as usize, t.region.size.h as usize);
+    let w = usize::try_from(t.region.size.w).map_err(|_| "negative width".to_string())?;
+    let h = usize::try_from(t.region.size.h).map_err(|_| "negative height".to_string())?;
+    let row = w.checked_mul(4).ok_or("row overflow")?;
     with_buffer_contents_mut(buffer, |ptr, len, b| {
-        let stride = b.stride as usize;
-        for y in 0..h {
-            let dst = b.offset as usize + y * stride;
-            let src = y * w * 4;
-            if dst + w * 4 > len || src + w * 4 > pixels.len() {
-                break;
-            }
-
-            #[expect(unsafe_code, reason = "copy into the client's shm pool, a raw mapping")]
-            unsafe {
-                std::ptr::copy_nonoverlapping(pixels.as_ptr().add(src), ptr.add(dst), w * 4);
-            }
+        if !matches!(
+            b.format,
+            wl_shm::Format::Xrgb8888 | wl_shm::Format::Argb8888
+        ) {
+            return Err("unsupported buffer format".to_string());
         }
+        let stride = usize::try_from(b.stride).map_err(|_| "negative stride".to_string())?;
+        let offset = usize::try_from(b.offset).map_err(|_| "negative offset".to_string())?;
+        let width = usize::try_from(b.width).map_err(|_| "negative width".to_string())?;
+        let height = usize::try_from(b.height).map_err(|_| "negative height".to_string())?;
+        if width < w || height < h || stride < row {
+            return Err("buffer smaller than the capture".to_string());
+        }
+
+        #[expect(
+            unsafe_code,
+            reason = "the client's shm pool is a raw mapping of len bytes"
+        )]
+        let pool = unsafe { std::slice::from_raw_parts_mut(ptr, len) };
+        for (y, src) in pixels.chunks_exact(row).take(h).enumerate() {
+            let dst = y
+                .checked_mul(stride)
+                .and_then(|o| o.checked_add(offset))
+                .ok_or("offset overflow")?;
+            let end = dst.checked_add(row).ok_or("offset overflow")?;
+            pool.get_mut(dst..end)
+                .ok_or("buffer outside the pool")?
+                .copy_from_slice(src);
+        }
+        Ok(())
     })
-    .map_err(|e| format!("shm access: {e:?}"))
+    .map_err(|e| format!("shm access: {e:?}"))?
 }
 
 fn source_target(c: &Core, source: &ImageCaptureSource, cursor: bool) -> Option<Target> {
