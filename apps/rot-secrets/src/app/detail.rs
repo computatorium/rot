@@ -528,10 +528,7 @@ impl Secrets {
                 };
                 row.shown = true;
                 let value = row.value;
-                ui.update(value, |l| {
-                    l.set_text(secret.expose());
-                    l.set_spans(&spans)
-                });
+                ui.update(value, |l| l.set_text(secret.expose()) | l.set_spans(&spans));
                 self.detail.reveal_token += 1;
                 let secs = u64::from(self.config.secrets.reveal_seconds);
                 if secs > 0
@@ -559,10 +556,7 @@ impl Secrets {
             })
             .collect();
         for v in shown {
-            ui.update(v, |l| {
-                l.set_text(MASK);
-                l.set_spans(&spans)
-            });
+            ui.update(v, |l| l.set_text(MASK) | l.set_spans(&spans));
         }
     }
 
@@ -583,22 +577,19 @@ impl Secrets {
         let (value, ring) = (row.value, row.ring);
         let shown = group_code(&code.code);
         let spans = self.mono_spans(ui, &shown);
-        ui.update(value, |l| {
-            l.set_text(shown.clone());
-            l.set_spans(&spans)
-        });
+        ui.update(value, |l| l.set_text(shown.clone()) | l.set_spans(&spans));
         self.detail.code = code.code;
         let left = (code.valid_until - rot_core::fmt::now()).max(0);
         let remaining = Duration::from_secs(u64::try_from(left).unwrap_or(0));
         if let Some(ring) = ring {
             ui.update(ring, |r| {
-                r.set_period(Duration::from_secs(u64::from(code.period)));
-                r.set_deadline(Instant::now() + remaining);
-                r.set_tone(if left <= WARN_SECONDS {
-                    Tone::Warning
-                } else {
-                    Tone::Accent
-                })
+                r.set_period(Duration::from_secs(u64::from(code.period)))
+                    | r.set_deadline(Instant::now() + remaining)
+                    | r.set_tone(if left <= WARN_SECONDS {
+                        Tone::Warning
+                    } else {
+                        Tone::Accent
+                    })
             });
         }
         self.detail.totp_token += 1;

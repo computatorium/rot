@@ -278,9 +278,7 @@ impl Secrets {
     }
 
     pub(crate) fn health_finished(&mut self, ui: &mut Ui) {
-        let on = ui
-            .get(self.vault.health.breach)
-            .is_some_and(Switch::value);
+        let on = ui.get(self.vault.health.breach).is_some_and(Switch::value);
         ui.set_disabled(self.vault.health.check, !on);
     }
 

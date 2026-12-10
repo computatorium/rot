@@ -160,7 +160,11 @@ impl DialogLogic for Dialog {
     fn build(&mut self, ui: &mut Ui, body: WidgetId, _primary: Option<Id<Button>>) {
         let s = &self.view.settings;
         let col = column(ui, body);
-        ui.add(col, super::vault_page::heading("General"), Layout::default());
+        ui.add(
+            col,
+            super::vault_page::heading("General"),
+            Layout::default(),
+        );
         let grid = dialogs::grid(ui, col);
         let text = |ui: &mut Ui, grid: Id<Container>, label: &str, key: &str, value: &str| {
             dialogs::caption(ui, grid, label);
@@ -189,7 +193,11 @@ impl DialogLogic for Dialog {
             Layout::default(),
         );
         ui.set_name(compress, COMPRESS);
-        ui.add(col, super::vault_page::heading("History"), Layout::default());
+        ui.add(
+            col,
+            super::vault_page::heading("History"),
+            Layout::default(),
+        );
         let history = ui.add(
             col,
             Container::new(),
@@ -225,7 +233,11 @@ impl DialogLogic for Dialog {
             Layout::default(),
         );
         ui.set_name(size_all, SIZE_ALL);
-        ui.add(col, super::vault_page::heading("Security"), Layout::default());
+        ui.add(
+            col,
+            super::vault_page::heading("Security"),
+            Layout::default(),
+        );
         SecurityControls::add(ui, col, self.view.security);
         ui.add(
             col,

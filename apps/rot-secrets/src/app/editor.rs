@@ -5,8 +5,8 @@ use rot_kdbx::Value;
 use rot_sys::secret::Secret;
 use rot_ui::{
     Align, Button, ButtonStyle, Checkbox, ComboBox, Container, DateEdit, DialogResult, Event,
-    FILE_OK, FileDialog, Id, Label, Layout, LevelMeter, MessageDialog, Space, SpinBox, Switch, TagInput, TextArea,
-    TextInput, TimeEdit, Tone, Ui, WidgetId,
+    FILE_OK, FileDialog, Id, Label, Layout, LevelMeter, MessageDialog, Space, SpinBox, Switch,
+    TagInput, TextArea, TextInput, TimeEdit, Tone, Ui, WidgetId,
 };
 use rot_vault::Uuid;
 use rot_vault::edit::{Edit, EntryDraft};
@@ -776,8 +776,7 @@ impl Secrets {
         ui.update(self.editor.title, |t| t.set_value(d.title.clone()));
         ui.update(self.editor.username, |t| t.set_value(d.username.clone()));
         ui.update(self.editor.password, |t| {
-            t.set_value(d.password.expose());
-            t.set_shown(false)
+            t.set_value(d.password.expose()) | t.set_shown(false)
         });
         ui.update(self.editor.notes, |t| t.set_text(&d.notes));
         ui.update(self.editor.favourite, |c| c.set_value(d.favourite));
@@ -885,9 +884,7 @@ impl Secrets {
             text_of(ui, e.username),
             text_of(ui, e.password),
             ui.get(e.notes).map(TextArea::text).unwrap_or_default(),
-            ui.get(e.favourite)
-                .is_some_and(Checkbox::value)
-                .to_string(),
+            ui.get(e.favourite).is_some_and(Checkbox::value).to_string(),
             pick(e.folder).to_string(),
             ui.get(e.expires).is_some_and(Checkbox::value).to_string(),
             ui.get(e.date)
@@ -977,8 +974,7 @@ impl Secrets {
             return;
         }
         ui.update(self.editor.password, |t| {
-            t.set_value(text);
-            t.set_shown(true)
+            t.set_value(text) | t.set_shown(true)
         });
         if let Some(name) = preset.filter(|p| !p.is_empty()) {
             self.editor_set_preset(ui, Some(name.to_string()));

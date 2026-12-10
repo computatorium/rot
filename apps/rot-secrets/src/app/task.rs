@@ -47,10 +47,7 @@ impl Task {
     pub fn start(&mut self, ui: &mut Ui, text: &str, token: CancelToken) {
         self.token = Some(token);
         ui.update(self.label, |l| l.set_text(text));
-        ui.update(self.bar, |b| {
-            b.set_value(0.0);
-            b.set_indeterminate(true)
-        });
+        ui.update(self.bar, |b| b.set_value(0.0) | b.set_indeterminate(true));
         ui.set_disabled(self.cancel, false);
         ui.set_hidden(self.root, false);
     }

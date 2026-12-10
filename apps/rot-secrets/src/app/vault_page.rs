@@ -626,7 +626,10 @@ impl Secrets {
             t.dedup();
             t
         };
-        let (path, name) = (listing.info.path.display().to_string(), listing.info.name.clone());
+        let (path, name) = (
+            listing.info.path.display().to_string(),
+            listing.info.name.clone(),
+        );
         self.unlock_named(&path, &name);
         let conflicts = listing.conflicts.len();
         let summary = format!(
@@ -706,8 +709,7 @@ impl Secrets {
             .iter()
             .position(|f| *f == self.vault.filter);
         ui.update(self.vault.filters, |list| {
-            list.set_rows(rows);
-            list.set_value(at)
+            list.set_rows(rows) | list.set_value(at)
         });
     }
 
@@ -752,7 +754,8 @@ impl Secrets {
                     m.set_expanded_key(*key, true);
                 }
             });
-            t.select_keys(&keep)
+            t.select_keys(&keep);
+            true
         });
         if empty {
             let hint = if self.vault.searching() {

@@ -75,11 +75,7 @@ impl Unlock {
         let look = ui.theme().panel();
         ui.set_look(card, look);
         let title = ui.add(card, super::vault_page::heading(TITLE), Layout::default());
-        let subtitle = ui.add(
-            card,
-            Label::new("").wrap(true),
-            Layout::default(),
-        );
+        let subtitle = ui.add(card, Label::new("").wrap(true), Layout::default());
         let recent_row = ui.add(card, Container::new(), row());
         let recent = ui.add(
             recent_row,
@@ -118,7 +114,11 @@ impl Unlock {
             Container::new(),
             Layout::column().align(Align::Stretch).min_h(m.control_h),
         );
-        let progress = ui.add(status, Progress::new().indeterminate(true), Layout::default());
+        let progress = ui.add(
+            status,
+            Progress::new().indeterminate(true),
+            Layout::default(),
+        );
         ui.set_hidden(progress, true);
         let error = ui.add(
             status,
@@ -196,8 +196,7 @@ impl Secrets {
             .as_ref()
             .and_then(|c| paths.iter().position(|p| p == c));
         ui.update(self.unlock.recent, |c| {
-            c.set_items(labels);
-            c.set_value(at)
+            c.set_items(labels) | c.set_value(at)
         });
         self.unlock.paths = paths;
         ui.set_hidden(self.unlock.recent_row, self.unlock.paths.is_empty());
@@ -309,8 +308,7 @@ impl Secrets {
                 .map(|s| format!("YubiKey, slot {}", s.number())),
         );
         ui.update(self.unlock.hardware, |c| {
-            c.set_items(items);
-            c.set_value(Some(0))
+            c.set_items(items) | c.set_value(Some(0))
         });
         ui.set_hidden(self.unlock.hardware_row, false);
         self.unlock.slots = slots;
