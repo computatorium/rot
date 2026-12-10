@@ -11,6 +11,8 @@ pub enum ButtonStyle {
     Standard,
 
     Compact,
+
+    Primary,
 }
 
 pub struct Button {
@@ -34,10 +36,28 @@ impl Button {
 
     fn family<'a>(&self, theme: &'a crate::Theme) -> &'a crate::Look {
         match self.style {
-            ButtonStyle::Standard => &theme.button,
+            ButtonStyle::Standard | ButtonStyle::Primary => &theme.button,
             ButtonStyle::Compact => &theme.toolbar,
         }
     }
+
+    fn look(&self, cx: &crate::PaintCx<'_, '_>) -> crate::Look {
+        let mut look = cx.look(self.family(cx.theme));
+        if self.style == ButtonStyle::Primary && !cx.disabled {
+            let (on, accent) = (look.selection_text, look.selection);
+            look.bg = Some(accent);
+            look.bg_hover = Some(accent.mix(&on, crate::theme::HOVER_MIX));
+            look.bg_pressed = Some(accent.mix(&look.fg, crate::theme::HOVER_MIX));
+            look.fg = on;
+        }
+        look
+    }
+    pub fn set_style(&mut self, style: ButtonStyle) -> bool {
+        let changed = self.style != style;
+        self.style = style;
+        changed
+    }
+
     pub fn label(&self) -> &str {
         &self.label
     }
@@ -72,7 +92,7 @@ impl Widget for Button {
         let tw = self.cache.as_ref().map_or(0.0, |l| l.width().ceil());
         let h = cx.theme.metrics.control_h;
         let min = match self.style {
-            ButtonStyle::Standard => h * 2.0,
+            ButtonStyle::Standard | ButtonStyle::Primary => h * 2.0,
             ButtonStyle::Compact => 0.0,
         };
         let m = Measured::from(((tw + 2.0 * look.pad_x).max(min), h));
@@ -83,7 +103,7 @@ impl Widget for Button {
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {
-        let mut look = cx.look(self.family(cx.theme));
+        let mut look = self.look(cx);
         let pressed = cx.pressed && cx.hovered;
         if self.style == ButtonStyle::Compact && !pressed {
             look.edge = crate::theme::Edge::Flat;

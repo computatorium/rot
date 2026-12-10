@@ -73,14 +73,15 @@ pub use widget::{
     Point, Request, Role, RowAccess, SurfaceRequest, TableAccess, Widget, WidgetId,
 };
 pub use widgets::{
-    Breadcrumbs, Button, ButtonStyle, Capture, Cell, Checkbox, Column, ColumnWidth, ComboBox,
-    ContextMenu, Expand, Icon, IconGrid, ItemKind, KeyCapture, Label, LevelMeter, LineChart, List,
-    ListRow, Menu, MenuBar, MenuItem, MenuNav, MenuPanel, NavKey, NavOut, PointerArea,
-    PointerEvent, Progress, ProgressState, RadioGroup, SEARCH_THRESHOLD, ScrollBar, SearchField,
-    Selection, Separator, SidebarStack, Slider, SortDir, Sparkline, SpinBox, SpinModel, SplitPane,
-    StatusBar, Switch, Table, TableModel, Tabs, TextInput, ToolItem, Toolbar, TooltipPanel, Tree,
-    TreeCells, TreeData, TreeNode, fill_px, filter_items, frac_at, max_row_offset, next_sort,
-    offset_for_row, resize_width, snap_to_step, split_mnemonic, thumb_pos, visible_rows,
+    Breadcrumbs, Button, ButtonStyle, Capture, Card, CardContent, Cell, Checkbox, Column,
+    ColumnWidth, ComboBox, ContextMenu, Expand, Icon, IconGrid, ItemKind, KeyCapture, Label,
+    LevelMeter, LineChart, List, ListRow, Menu, MenuBar, MenuItem, MenuNav, MenuPanel, NavKey,
+    NavOut, PointerArea, PointerEvent, Progress, ProgressState, RadioGroup, SEARCH_THRESHOLD,
+    ScrollBar, SearchField, Selection, Separator, SidebarStack, Slider, SortDir, Sparkline,
+    SpinBox, SpinModel, SplitPane, StatusBar, Switch, Table, TableModel, Tabs, TextInput, ToolItem,
+    Toolbar, TooltipPanel, Tree, TreeCells, TreeData, TreeNode, fill_px, filter_items, frac_at,
+    max_row_offset, next_sort, offset_for_row, resize_width, snap_to_step, split_mnemonic,
+    thumb_pos, visible_rows,
 };
 pub use zoom::{Fit, MAX_ZOOM, MIN_ZOOM, STEPS, WHEEL_STEP, Zoom};
 
