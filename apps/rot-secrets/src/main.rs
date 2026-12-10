@@ -36,6 +36,7 @@ fn main() -> ExitCode {
     }
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     if cli::is_cli(args.first().map(std::ffi::OsString::as_os_str)) {
+        rot_sys::signal::default_sigpipe();
         return cli::run(args);
     }
     let argv = standard::argv(std::env::args_os().skip(1));
