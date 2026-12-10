@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -145,7 +145,6 @@ struct ProcPage {
     tree: Id<Checkbox>,
     sort: (usize, SortDir),
     tree_on: bool,
-    collapsed: HashSet<u64>,
     procs: Vec<Proc>,
     shape: Vec<(u32, u32)>,
 }
@@ -417,7 +416,6 @@ impl Monitor {
             tree,
             sort,
             tree_on: cfg.processes.tree,
-            collapsed: HashSet::new(),
             procs: Vec::new(),
             shape: Vec::new(),
         }
@@ -680,10 +678,8 @@ impl Monitor {
                 ui.damage_bounds(table, b);
             }
         } else {
-            let collapsed = &mut self.ps.collapsed;
             if let Some(t) = ui.get_mut(table) {
-                procview::learn_collapsed(t.model(), collapsed);
-                t.update(|td| procview::fill(td, &o, collapsed, map));
+                t.update(|td| procview::fill(td, &o, map));
             }
             self.ps.shape = shp;
         }
