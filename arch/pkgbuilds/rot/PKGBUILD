@@ -156,14 +156,13 @@ package_rot-shell-defaults() {
 
 package_rot-wm() {
   pkgdesc='Rot tiling Wayland compositor'
-  depends=(gcc-libs glibc libinput seatd mesa libxkbcommon systemd-libs libdrm wayland rot-data lcms2 libheif)
+  depends=(gcc-libs glibc libinput seatd mesa libxkbcommon systemd-libs libdrm wayland rot-data lcms2 libheif adwaita-cursors)
   optdepends=('foot: terminal of the default Super+Return binding'
               'rot-launch: launcher of the default Super+d binding'
               'rot-shell: bar and notifications of the Rot session (autostart)'
               'swaylock: screen locking (ext-session-lock-v1)'
               'xdg-desktop-portal-wlr: screenshots and screencasts for portal clients'
               'xorg-xwayland: X11 programs and games ([xwayland] enable)'
-              'adwaita-cursors: default cursor theme ([input.cursor] theme = "Adwaita")'
               'rot-cli: rot theme apply at session start'
               'grim: screenshots (wlr-screencopy)'
               'wvkbd: on-screen keyboard (accessibility.on_screen_keyboard, virtual-keyboard and input-method protocols)'

@@ -619,6 +619,7 @@ def cmd_vm(args: argparse.Namespace) -> None:
             cmd_packages(argparse.Namespace(allow_dirty=True, noconfirm=True, nocheck=True))
             pkgs = sorted((TARGET / "pkg").glob("*/*.pkg.tar.zst"))
             vm.copy_in(pkgs)
+            vm.ssh("sudo", "pacman", "-Syu", "--noconfirm")
             vm.ssh("sudo", "pacman", "-U", "--noconfirm", *[f"/tmp/{p.name}" for p in pkgs])
         case "disk":
 

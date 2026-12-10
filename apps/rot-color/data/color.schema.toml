@@ -84,7 +84,7 @@ menu = "Palette"
 
 [[command]]
 name = "rename_palette"
-chord = "F2"
+chord = "Shift+F2"
 scope = "global"
 label = "Rename palette"
 menu = "Palette"
