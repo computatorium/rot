@@ -930,7 +930,23 @@ impl Editor {
 
     pub fn reload_config(&mut self, ui: &mut Ui, texts: &rot_core::config::LayerTexts) {
         let loaded = self.component.reload::<crate::config::Config>(texts);
-        self.cfg = loaded.value;
+        let old = std::mem::replace(&mut self.cfg, loaded.value);
+        let (o, n) = (&old.editor, &self.cfg.editor);
+        if o.wrap != n.wrap {
+            self.view.wrap = n.wrap;
+            self.view.wrap_touched = true;
+        }
+        if o.line_numbers != n.line_numbers {
+            self.view.line_numbers = n.line_numbers;
+        }
+        if o.show_whitespace != n.show_whitespace {
+            self.view.whitespace = n.show_whitespace;
+        }
+        if o.side_panel != n.side_panel {
+            self.view.side = n.side_panel;
+            let collapsed = !self.view.side;
+            ui.update(self.side, |s| s.set_collapsed(collapsed));
+        }
         match rot_ui::standard::problem_line(&loaded.problems) {
             Some(p) => self.problem(ui, p),
             None => self.say(ui, "Preferences reloaded."),
