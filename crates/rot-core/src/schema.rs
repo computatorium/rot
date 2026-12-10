@@ -263,6 +263,11 @@ impl Key {
         if self.never == Some(v) {
             return "Never".to_string();
         }
+        match self.unit.as_str() {
+            "days" => return plural(v, "day", "days"),
+            "h" => return plural(v, "hour", "hours"),
+            _ => {}
+        }
         let seconds = match self.unit.as_str() {
             "s" => Some(v),
             "min" => Some(v * SECONDS_PER_MINUTE),

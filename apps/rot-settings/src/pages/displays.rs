@@ -387,6 +387,14 @@ fn groups(st: &DisplayState, busy: bool) -> Vec<Group> {
                 },
             )
             .describe("rot-wm keeps at least one display on and may refuse to turn one off.")
+            .fallback(
+                Op::OutEnabled {
+                    head: name.clone(),
+                    on: true,
+                },
+                "on",
+                !d.enabled,
+            )
             .keywords(kw),
             Item::new(
                 id(&name, "mode"),
