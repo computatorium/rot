@@ -4,7 +4,7 @@ use crate::lsblk::{self, BlockDev, Disk, FreeRegion, gpt};
 use crate::refusal::Refusal;
 use crate::request::{AlongsideTarget, EspChoice};
 use crate::safety;
-use crate::units::{GIB, MIB, align_down, align_up};
+use crate::units::{GIB, MIB, align_down, align_sectors, align_up};
 use rot_core::fmt;
 
 pub const MIN_ROOT: u64 = 16 * GIB;
@@ -79,7 +79,7 @@ pub fn keep_margin(fs_min: u64) -> u64 {
 
 impl Space {
     fn align(&self) -> u64 {
-        (MIB / self.log_sec).max(1)
+        align_sectors(self.log_sec)
     }
 
     pub fn shrinks(&self) -> bool {

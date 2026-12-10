@@ -2,12 +2,12 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow, bail};
 use rot_core::cli;
+
+use crate::engine::snapshot;
 use rot_install::layer;
 use rot_storage::remove::{self, EfiEntry, Removal};
 use rot_storage::textlog::TextLog;
-use rot_storage::{
-    DiscoverOptions, Executor, Receipt, Snapshot, Step, StepInput, SystemRunner, run_steps,
-};
+use rot_storage::{Executor, Receipt, Snapshot, Step, StepInput, SystemRunner, run_steps};
 use rot_sys::cancel::CancelToken;
 use rot_sys::process::Cmd;
 use rot_sys::secret::Secret;
@@ -99,16 +99,6 @@ pub fn remove_layer(o: &Opts) -> Result<()> {
         );
     }
     Ok(())
-}
-
-fn snapshot() -> Result<Snapshot> {
-    rot_storage::discover(
-        DiscoverOptions {
-            inspect: rot_sys::tools::is_root(),
-            ..DiscoverOptions::default()
-        },
-        &CancelToken::new(),
-    )
 }
 
 fn efi_entries(snap: &Snapshot) -> Result<Vec<EfiEntry>> {

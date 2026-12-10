@@ -222,7 +222,7 @@ impl Installer {
             let (snap, error) = if env.firstboot {
                 (None, None)
             } else {
-                match env.snapshot() {
+                match engine::snapshot() {
                     Ok(s) => (Some(Arc::new(s)), None),
                     Err(e) => (None, Some(format!("{e:#}"))),
                 }

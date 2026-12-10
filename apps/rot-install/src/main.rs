@@ -112,7 +112,7 @@ fn unattended(env: Env, path: &std::path::Path, yes: bool) -> Result<()> {
     let snap = if env.firstboot {
         None
     } else {
-        Some(env.snapshot()?)
+        Some(engine::snapshot()?)
     };
     let p = engine::prepare(&env, &cfg, snap.as_ref())?;
     for l in p.review(&env)? {
@@ -231,7 +231,7 @@ fn prompt_hidden(prompt: &str) -> Result<Secret> {
 }
 
 fn list_disks(env: &Env, json: bool) -> Result<()> {
-    let report = disks::report(&env.snapshot()?);
+    let report = disks::report(&engine::snapshot()?);
     cli::emit(json, &report.disks, |_| {
         disks::print(&report, env.is_root())
     })

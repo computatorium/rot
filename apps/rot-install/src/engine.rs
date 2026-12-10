@@ -81,17 +81,6 @@ impl Env {
         }
     }
 
-    pub fn discover_options(&self) -> DiscoverOptions {
-        DiscoverOptions {
-            inspect: self.is_root(),
-            ..DiscoverOptions::default()
-        }
-    }
-
-    pub fn snapshot(&self) -> Result<Snapshot> {
-        discover(self.discover_options(), &CancelToken::new())
-    }
-
     pub fn selection(&self, cfg: &InstallConfig) -> Result<Selection> {
         self.catalog.resolve(
             &cfg.groups(&self.catalog),
@@ -101,6 +90,17 @@ impl Env {
             cfg.multilib,
         )
     }
+}
+
+pub fn discover_options() -> DiscoverOptions {
+    DiscoverOptions {
+        inspect: rot_sys::tools::is_root(),
+        ..DiscoverOptions::default()
+    }
+}
+
+pub fn snapshot() -> Result<Snapshot> {
+    discover(discover_options(), &CancelToken::new())
 }
 
 pub fn plan_choice(choice: &StorageChoice, ids: &Ids, snap: &Snapshot) -> Result<Plan, String> {
@@ -381,7 +381,7 @@ fn run_inner(
         buf: Vec::new(),
     })));
     let mut ex_sink = sink.clone();
-    let opts = env.discover_options();
+    let opts = discover_options();
     let rediscover_cancel = cancel.clone();
     let rediscover = move || discover(opts, &rediscover_cancel);
     let mut ex = Executor::new(&SystemRunner, &mut ex_sink);
