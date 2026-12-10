@@ -17,7 +17,7 @@ use serde::Serialize;
 use zeroize::Zeroizing;
 
 use super::unlock::{ask_new, ask_once};
-use super::{Ctx, Target, entry_id, generate, kinds};
+use super::{Ctx, Target, entry_id, entry_id_any, generate, kinds};
 
 const ATTACHMENT_CAP: u64 = 64 << 20;
 
@@ -198,12 +198,12 @@ pub fn add(ctx: &Ctx, a: Add) -> Result<()> {
         },
         now(),
     )?;
-    session.save()?;
+    super::save(&mut session)?;
     let Applied::Created(id) = applied else {
         bail!("the entry was not created");
     };
     attach(&mut session, id, kind, &a.attach)?;
-    session.save()?;
+    super::save(&mut session)?;
     let out = Added {
         id: paths::id_hex(id),
         path: full,
@@ -274,7 +274,7 @@ pub fn edit(ctx: &Ctx, a: Edit) -> Result<()> {
         draft.password = ask_new("New entry password: ")?;
     }
     session.apply(Change::Update { id, draft }, now())?;
-    session.save()?;
+    super::save(&mut session)?;
     eprintln!("Saved");
     Ok(())
 }
@@ -284,7 +284,7 @@ pub fn rm(ctx: &Ctx, a: &Rm) -> Result<()> {
     let reference = a.target.reference();
     let names = paths::split(&reference);
     if !reference.starts_with("id:")
-        && session.resolve(&reference) == Resolve::Missing
+        && session.resolve(&reference, false) == Resolve::Missing
         && is_folder(&session, &names)
     {
         if a.permanent {
@@ -299,7 +299,11 @@ pub fn rm(ctx: &Ctx, a: &Rm) -> Result<()> {
         }
         session.apply(Change::DeleteGroup(names), now())?;
     } else {
-        let id = entry_id(&session, &reference)?;
+        let id = if a.permanent {
+            entry_id_any(&session, &reference)?
+        } else {
+            entry_id(&session, &reference)?
+        };
         if a.permanent {
             if !confirm(&format!("Delete {reference} permanently?"), a.yes)? {
                 declined();
@@ -310,7 +314,7 @@ pub fn rm(ctx: &Ctx, a: &Rm) -> Result<()> {
             session.apply(Change::Recycle(vec![id]), now())?;
         }
     }
-    session.save()?;
+    super::save(&mut session)?;
     eprintln!("Removed {reference}");
     Ok(())
 }
@@ -323,7 +327,7 @@ pub fn mv(ctx: &Ctx, a: &Mv) -> Result<()> {
     }
     let into = a.dest.ends_with('/') || is_folder(&session, &dest);
     let folder_source = !a.source.starts_with("id:")
-        && session.resolve(&a.source) == Resolve::Missing
+        && session.resolve(&a.source, false) == Resolve::Missing
         && is_folder(&session, &paths::split(&a.source));
     if folder_source {
         let from = paths::split(&a.source);
@@ -359,7 +363,7 @@ pub fn mv(ctx: &Ctx, a: &Mv) -> Result<()> {
             )?;
         }
     }
-    session.save()?;
+    super::save(&mut session)?;
     eprintln!("Moved {} to {}", a.source, a.dest);
     Ok(())
 }
@@ -371,7 +375,7 @@ pub fn mkdir(ctx: &Ctx, a: &Mkdir) -> Result<()> {
     }
     let mut session = ctx.session()?;
     session.apply(Change::CreateGroup(names), now())?;
-    session.save()?;
+    super::save(&mut session)?;
     eprintln!("Created {}", a.path);
     Ok(())
 }

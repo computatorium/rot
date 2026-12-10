@@ -6,7 +6,7 @@ use rot_vault::paths;
 use rot_vault::view::{EntryDetail, PASSWORD};
 use serde::Serialize;
 
-use super::{Ctx, Target, entry_id};
+use super::{Ctx, Target, entry_id_any};
 
 const MASK: &str = "********";
 
@@ -71,7 +71,7 @@ fn shown(d: &EntryDetail, password: Option<String>, fields: Vec<Field>) -> Shown
 
 pub fn run(ctx: &Ctx, a: &Show) -> Result<()> {
     let session = ctx.session()?;
-    let id = entry_id(&session, &a.target.reference())?;
+    let id = entry_id_any(&session, &a.target.reference())?;
     let Some(detail) = session.detail(id) else {
         anyhow::bail!("no such entry");
     };

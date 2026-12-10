@@ -23,7 +23,7 @@ pub fn run(ctx: &Ctx, a: &Passwd) -> Result<()> {
         a.new_key_file.clone().or_else(|| ctx.key_file())
     };
     session.change_key(compose(Some(&password), key_file.as_deref())?)?;
-    session.save()?;
+    super::save(&mut session)?;
     eprintln!("Vault password changed");
     Ok(())
 }

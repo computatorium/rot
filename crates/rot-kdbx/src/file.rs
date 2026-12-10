@@ -40,9 +40,34 @@ pub struct VaultFile {
 }
 
 #[derive(Clone, Debug)]
+pub struct Upgrade {
+    pub from: (u16, u16),
+    pub to: (u16, u16),
+    pub backup: PathBuf,
+}
+
+#[derive(Clone, Debug)]
 pub struct SaveReport {
     pub merged: Option<MergeReport>,
     pub backup: Option<PathBuf>,
+    pub upgrade: Option<Upgrade>,
+}
+
+fn format_of(bytes: &[u8]) -> Option<(u16, u16)> {
+    let minor = bytes.get(8..10)?;
+    let major = bytes.get(10..12)?;
+    Some((
+        u16::from_le_bytes([*major.first()?, *major.get(1)?]),
+        u16::from_le_bytes([*minor.first()?, *minor.get(1)?]),
+    ))
+}
+
+fn keep_original(path: &Path, previous: &[u8], from: (u16, u16)) -> Result<PathBuf> {
+    let target = path.with_file_name(format!("{}.kdbx{}-backup.kdbx", stem(path), from.0));
+    if fs::symlink_metadata(&target).is_err() {
+        write_atomic(&target, previous)?;
+    }
+    Ok(target)
 }
 
 fn stat(path: &Path) -> io::Result<(u64, i128, u64)> {
@@ -193,34 +218,43 @@ pub fn save(
     let exists = fs::metadata(&file.path).is_ok();
     let mut merged = None;
     let mut previous = None;
-    if exists && changed(file)? {
+    if exists {
         let disk = read_file(&file.path)?;
-        let other = match crate::open(&disk, key) {
-            Err(Error::WrongKey) => return Err(Error::KeyChangedOnDisk),
-            other => other?,
-        };
-        merged = Some(merge(db, &other, rot_core::fmt::now()));
+        if changed(file)? {
+            let other = match crate::open(&disk, key) {
+                Err(Error::WrongKey) => return Err(Error::KeyChangedOnDisk),
+                other => other?,
+            };
+            merged = Some(merge(db, &other, rot_core::fmt::now()));
+        }
         previous = Some(disk);
     }
     let bytes = crate::write(db, key)?;
-    let backed_up = if exists && *backup != Backup::Off {
-        let previous = match previous {
-            Some(p) => p,
-            None => read_file(&file.path)?,
-        };
-        back_up(&file.path, &previous, backup)?
-    } else {
-        None
-    };
-    write_atomic(&file.path, &bytes)?;
-    file.identity = identity_of(&file.path, &bytes)?;
-    db.version = if crate::xml::write::needs_41(db) {
+    let to = if crate::xml::write::needs_41(db) {
         (4, 1)
     } else {
         (4, 0)
     };
+    let mut backed_up = None;
+    let mut upgrade = None;
+    if let Some(previous) = &previous {
+        if let Some(from) = format_of(previous).filter(|v| v.0 < to.0) {
+            upgrade = Some(Upgrade {
+                from,
+                to,
+                backup: keep_original(&file.path, previous, from)?,
+            });
+        }
+        if *backup != Backup::Off {
+            backed_up = back_up(&file.path, previous, backup)?;
+        }
+    }
+    write_atomic(&file.path, &bytes)?;
+    file.identity = identity_of(&file.path, &bytes)?;
+    db.version = to;
     Ok(SaveReport {
         merged,
         backup: backed_up,
+        upgrade,
     })
 }

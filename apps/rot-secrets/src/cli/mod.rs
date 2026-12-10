@@ -1,9 +1,11 @@
+mod attachments;
 mod autotype;
 mod edit;
 mod export;
 mod generate;
 mod get;
 mod health;
+mod history;
 mod import;
 mod init;
 mod keyfile;
@@ -80,6 +82,10 @@ enum Command {
     Show(show::Show),
     /// Print or copy one field of an entry
     Get(get::Get),
+    /// List and export an entry's attachments
+    Attachments(attachments::Attachments),
+    /// List and show an entry's earlier versions
+    History(history::History),
     /// Type an entry into the focused window with auto-type
     Type(autotype::Type),
     /// Print or copy the current one-time password
@@ -182,6 +188,8 @@ fn dispatch(cli: Cli) -> Result<()> {
         Command::Find(a) => ls::find(&ctx, &a),
         Command::Show(a) => show::run(&ctx, &a),
         Command::Get(a) => get::run(&ctx, &a),
+        Command::Attachments(a) => attachments::run(&ctx, &a),
+        Command::History(a) => history::run(&ctx, &a),
         Command::Type(a) => autotype::run(&ctx, &a),
         Command::Totp(a) => totp::run(&ctx, &a),
         Command::Generate(a) => generate::run(&ctx, &a),
@@ -235,6 +243,14 @@ impl From<&EntrySummary> for Row {
 }
 
 fn entry_id(session: &Session, reference: &str) -> Result<Uuid> {
+    find_entry(session, reference, false)
+}
+
+fn entry_id_any(session: &Session, reference: &str) -> Result<Uuid> {
+    find_entry(session, reference, true)
+}
+
+fn find_entry(session: &Session, reference: &str, with_trash: bool) -> Result<Uuid> {
     if let Some(hex) = reference.strip_prefix("id:") {
         let Some(id) = paths::parse_id(hex) else {
             usage!("{hex:?} is not an entry id");
@@ -244,7 +260,7 @@ fn entry_id(session: &Session, reference: &str) -> Result<Uuid> {
         }
         return Ok(id);
     }
-    match session.resolve(reference) {
+    match session.resolve(reference, with_trash) {
         Resolve::Found(id) => Ok(id),
         Resolve::Missing => bail!("no entry named {reference}"),
         Resolve::Ambiguous(found) => {
@@ -267,5 +283,20 @@ fn copy_secret(text: &str) -> Result<()> {
         return Err(anyhow!(done.describe_failure("wl-copy")));
     }
     eprintln!("Copied to the clipboard; it can be pasted once.");
+    Ok(())
+}
+
+fn save(session: &mut Session) -> Result<()> {
+    let report = session.save()?;
+    if let Some(up) = report.upgrade {
+        eprintln!(
+            "Upgraded the vault from KDBX {}.{} to {}.{}; the original is kept as {}",
+            up.from.0,
+            up.from.1,
+            up.to.0,
+            up.to.1,
+            up.backup.display()
+        );
+    }
     Ok(())
 }

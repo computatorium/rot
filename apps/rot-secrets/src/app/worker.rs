@@ -360,6 +360,20 @@ fn save_failed(e: &VaultError) -> Msg {
     Msg::Failed(format!("The vault could not be saved. {}", explain(e)))
 }
 
+fn saved_text(base: &str, report: &rot_vault::SaveReport) -> String {
+    match &report.upgrade {
+        Some(up) => format!(
+            "{base} The vault was upgraded from KDBX {}.{} to {}.{}; the original is kept as {}.",
+            up.from.0,
+            up.from.1,
+            up.to.0,
+            up.to.1,
+            up.backup.display()
+        ),
+        None => base.to_string(),
+    }
+}
+
 fn saved(
     session: &mut Session,
     edits: Vec<Edit>,
@@ -387,10 +401,10 @@ fn saved(
         }
     }
     match session.save() {
-        Ok(_) => Msg::Listing {
+        Ok(report) => Msg::Listing {
             listing: listing(session),
             select: chosen,
-            note: Note::info("Saved."),
+            note: Note::info(saved_text("Saved.", &report)),
         },
         Err(e) => save_failed(&e),
     }
@@ -510,10 +524,10 @@ fn configure(s: &mut Session, c: Configure) -> Msg {
         }
     }
     match s.save() {
-        Ok(_) => Msg::Listing {
+        Ok(report) => Msg::Listing {
             listing: listing(s),
             select: None,
-            note: Note::info("Vault settings saved."),
+            note: Note::info(saved_text("Vault settings saved.", &report)),
         },
         Err(e) => save_failed(&e),
     }

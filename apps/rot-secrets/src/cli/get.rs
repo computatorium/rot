@@ -2,7 +2,7 @@ use anyhow::{Result, bail};
 use clap::Args;
 use rot_vault::view::{NOTES, OTP, PASSWORD, TITLE, URL, USERNAME};
 
-use super::{Ctx, Target, copy_secret, entry_id};
+use super::{Ctx, Target, copy_secret, entry_id_any};
 
 #[derive(Args)]
 pub struct Get {
@@ -35,7 +35,7 @@ fn canonical(name: &str) -> String {
 
 pub fn run(ctx: &Ctx, a: &Get) -> Result<()> {
     let session = ctx.session()?;
-    let id = entry_id(&session, &a.target.reference())?;
+    let id = entry_id_any(&session, &a.target.reference())?;
     let value = if a.totp {
         match session.totp(id, rot_core::fmt::now()) {
             Some(code) => code.code,

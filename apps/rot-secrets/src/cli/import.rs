@@ -85,7 +85,7 @@ pub fn run(ctx: &Ctx, a: &Import) -> Result<()> {
     let mut session = ctx.session()?;
     let report = interchange::apply(&mut session, imported, into);
     if report.added > 0 {
-        session.save()?;
+        super::save(&mut session)?;
     }
     let out = Done {
         format: fmt.name(),

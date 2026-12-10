@@ -188,21 +188,28 @@ impl Session {
         Some(otp::code(&view::otp_spec(entry)?, at))
     }
 
-    pub fn resolve(&self, path: &str) -> Resolve {
+    pub fn resolve(&self, path: &str, with_trash: bool) -> Resolve {
         let wanted = paths::path_of(&paths::split(path), "");
         let wanted = wanted.trim_end_matches('/').to_string();
         let (entries, _) = self.summaries();
-        let live: Vec<&EntrySummary> = entries.iter().filter(|e| !e.in_trash).collect();
-        let exact: Vec<&EntrySummary> = live.iter().copied().filter(|e| e.path == wanted).collect();
-        let found = if exact.is_empty() {
-            let tail = format!("/{wanted}");
-            live.iter()
-                .copied()
-                .filter(|e| e.path.ends_with(&tail))
-                .collect()
-        } else {
-            exact
+        let matched = |binned: bool| -> Vec<&EntrySummary> {
+            let pool: Vec<&EntrySummary> =
+                entries.iter().filter(|e| e.in_trash == binned).collect();
+            let exact: Vec<&EntrySummary> =
+                pool.iter().copied().filter(|e| e.path == wanted).collect();
+            if exact.is_empty() {
+                let tail = format!("/{wanted}");
+                pool.into_iter()
+                    .filter(|e| e.path.ends_with(&tail))
+                    .collect()
+            } else {
+                exact
+            }
         };
+        let mut found = matched(false);
+        if found.is_empty() && with_trash {
+            found = matched(true);
+        }
         match found.as_slice() {
             [] => Resolve::Missing,
             [one] => Resolve::Found(one.id),

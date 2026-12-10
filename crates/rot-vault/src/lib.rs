@@ -18,7 +18,7 @@ pub mod unlock;
 pub mod view;
 
 pub use error::{Result, VaultError};
-pub use rot_kdbx::file::Backup;
+pub use rot_kdbx::file::{Backup, SaveReport, Upgrade};
 pub use rot_kdbx::merge::MergeReport;
 pub use rot_kdbx::{CompositeKey, Uuid};
 pub use session::{NewVault, Resolve, Session, Synced, conflicts};

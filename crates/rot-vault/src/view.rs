@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use rot_kdbx::{Cipher, Database, Entry, Group, Kdf, Uuid};
+use rot_kdbx::{Cipher, Database, Entry, Group, Kdf, Uuid, Value};
 
 use crate::kinds::Kind;
 use crate::otp;
@@ -193,9 +193,8 @@ pub(crate) fn summary(
     }
 }
 
-pub(crate) fn detail(summary: EntrySummary, entry: &Entry) -> EntryDetail {
-    let fields = entry
-        .fields
+pub fn field_views(fields: &[(String, Value)]) -> Vec<FieldView> {
+    fields
         .iter()
         .filter(|(name, _)| !STANDARD_FIELDS.contains(&name.as_str()))
         .map(|(name, value)| {
@@ -206,7 +205,11 @@ pub(crate) fn detail(summary: EntrySummary, entry: &Entry) -> EntryDetail {
                 value: (!hidden).then(|| value.as_str().to_string()),
             }
         })
-        .collect();
+        .collect()
+}
+
+pub(crate) fn detail(summary: EntrySummary, entry: &Entry) -> EntryDetail {
+    let fields = field_views(&entry.fields);
     let history = history_views(entry);
     EntryDetail {
         kind: Kind::of(&entry.custom_data),

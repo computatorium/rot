@@ -5,7 +5,7 @@ use clap::Args;
 use rot_core::cli::emit;
 use serde::Serialize;
 
-use super::{Ctx, Target, copy_secret, entry_id};
+use super::{Ctx, Target, copy_secret, entry_id_any};
 
 #[derive(Args)]
 pub struct Totp {
@@ -24,7 +24,7 @@ struct Code {
 
 pub fn run(ctx: &Ctx, a: &Totp) -> Result<()> {
     let session = ctx.session()?;
-    let id = entry_id(&session, &a.target.reference())?;
+    let id = entry_id_any(&session, &a.target.reference())?;
     let now = rot_core::fmt::now();
     let Some(code) = session.totp(id, now) else {
         bail!("the entry has no one-time password");

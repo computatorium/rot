@@ -61,7 +61,7 @@ fn describe(c: &Counts) -> String {
 pub fn run(ctx: &Ctx, a: &Merge) -> Result<()> {
     let mut session = ctx.session()?;
     let report = session.merge_file(&a.other, None)?;
-    session.save()?;
+    super::save(&mut session)?;
     let out = Counts::of(&a.other, report);
     emit(ctx.json(), &out, |c| println!("{}", describe(c)))
 }
@@ -97,7 +97,7 @@ pub fn list(ctx: &Ctx, a: &Conflicts) -> Result<()> {
         let report = session.merge_file(path, None)?;
         merged.push(Counts::of(path, report));
     }
-    session.save()?;
+    super::save(&mut session)?;
     if !a.keep {
         for path in &found {
             discard(path)?;
