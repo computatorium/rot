@@ -115,8 +115,7 @@ pub fn summary(rows: &[Change]) -> String {
 pub fn privileged_argv(t: &Transaction) -> Result<Vec<String>> {
     t.validate()?;
     let args = t.helper_args();
-    let mut a = vec!["pacman"];
-    a.extend(args.iter().map(String::as_str));
+    let a: Vec<&str> = args.iter().map(String::as_str).collect();
     rot_core::helper::argv(&a).map_err(|e| anyhow::anyhow!(e))
 }
 

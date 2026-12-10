@@ -25,16 +25,49 @@
     <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/rot/rot-helper</annotate>
     <annotate key="org.freedesktop.policykit.exec.argv1">update-timer</annotate>
   </action>
-  <action id="org.rot.helper.pacman">
-    <description>Install, update or remove software with rot</description>
-    <message>Authentication is required to install, update or remove software with Rot</message>
+  <action id="org.rot.helper.pacman-upgrade">
+    <description>Update the system with rot</description>
+    <message>Authentication is required to update the system with Rot</message>
     <defaults>
       <allow_any>auth_admin</allow_any>
       <allow_inactive>auth_admin</allow_inactive>
       <allow_active>auth_admin_keep</allow_active>
     </defaults>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/rot/rot-helper</annotate>
-    <annotate key="org.freedesktop.policykit.exec.argv1">pacman</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">pacman-upgrade</annotate>
+  </action>
+  <action id="org.rot.helper.pacman-install">
+    <description>Install software with rot</description>
+    <message>Authentication is required to install software with Rot</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/rot/rot-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">pacman-install</annotate>
+  </action>
+  <action id="org.rot.helper.pacman-remove">
+    <description>Remove software with rot</description>
+    <message>Authentication is required to remove software with Rot</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/rot/rot-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">pacman-remove</annotate>
+  </action>
+  <action id="org.rot.helper.pacman-clean-cache">
+    <description>Clean the package cache with rot</description>
+    <message>Authentication is required to clean the package cache with Rot</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/rot/rot-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">pacman-clean-cache</annotate>
   </action>
   <action id="org.rot.helper.printer-discover">
     <description>Search the network for printers</description>

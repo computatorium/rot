@@ -349,37 +349,20 @@ impl Transaction {
         if matches!(self, Transaction::Remove(p) if p.is_empty()) {
             bail!("no packages given");
         }
+        if matches!(self, Transaction::CleanCache { keep: 0 }) {
+            bail!("keep at least one cached version of each package");
+        }
         Ok(())
     }
 
     pub fn helper_args(&self) -> Vec<String> {
         let (verb, rest): (&str, Vec<String>) = match self {
-            Transaction::Upgrade { install } => ("upgrade", install.clone()),
-            Transaction::Remove(p) => ("remove", p.clone()),
-            Transaction::CleanCache { keep } => ("clean-cache", vec![keep.to_string()]),
+            Transaction::Upgrade { install } if install.is_empty() => ("pacman-upgrade", vec![]),
+            Transaction::Upgrade { install } => ("pacman-install", install.clone()),
+            Transaction::Remove(p) => ("pacman-remove", p.clone()),
+            Transaction::CleanCache { keep } => ("pacman-clean-cache", vec![keep.to_string()]),
         };
         std::iter::once(verb.to_string()).chain(rest).collect()
-    }
-
-    pub fn from_helper_args(args: &[String]) -> Result<Transaction> {
-        let (verb, rest) = args
-            .split_first()
-            .ok_or_else(|| anyhow::anyhow!("no transaction given"))?;
-        let t = match verb.as_str() {
-            "upgrade" => Transaction::Upgrade {
-                install: rest.to_vec(),
-            },
-            "remove" => Transaction::Remove(rest.to_vec()),
-            "clean-cache" => match rest {
-                [keep] => Transaction::CleanCache {
-                    keep: keep.parse()?,
-                },
-                _ => bail!("clean-cache takes the number of versions to keep"),
-            },
-            other => bail!("unknown transaction {other:?}"),
-        };
-        t.validate()?;
-        Ok(t)
     }
 
     pub fn argv(&self, no_confirm: bool) -> Vec<String> {

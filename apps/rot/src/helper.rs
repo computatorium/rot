@@ -36,9 +36,17 @@ enum Action {
         #[arg(value_enum)]
         state: Switch,
     },
-    Pacman {
+    PacmanUpgrade,
+    PacmanInstall {
         #[arg(num_args = 1.., required = true)]
-        transaction: Vec<String>,
+        packages: Vec<String>,
+    },
+    PacmanRemove {
+        #[arg(num_args = 1.., required = true)]
+        packages: Vec<String>,
+    },
+    PacmanCleanCache {
+        keep: u32,
     },
     PrinterDiscover,
     PrinterAdd {
@@ -90,8 +98,8 @@ fn update_timer(state: Switch) -> Result<(), String> {
     }
 }
 
-fn pacman(args: &[String]) -> Result<ExitCode, String> {
-    let t = Transaction::from_helper_args(args).map_err(|e| format!("{e:#}"))?;
+fn pacman(t: &Transaction) -> Result<ExitCode, String> {
+    t.validate().map_err(|e| format!("{e:#}"))?;
     let argv = t.argv_with(true, &["--noprogressbar"]);
     let (program, rest) = argv.split_first().ok_or("empty command")?;
     let f = Cmd::tool(program)
@@ -118,7 +126,10 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
     match cli.cmd {
         Action::GreeterConfig => greeter_config()?,
         Action::UpdateTimer { state } => update_timer(state)?,
-        Action::Pacman { transaction } => return pacman(&transaction),
+        Action::PacmanUpgrade => return pacman(&Transaction::install(Vec::new())),
+        Action::PacmanInstall { packages } => return pacman(&Transaction::install(packages)),
+        Action::PacmanRemove { packages } => return pacman(&Transaction::Remove(packages)),
+        Action::PacmanCleanCache { keep } => return pacman(&Transaction::CleanCache { keep }),
         Action::PrinterDiscover => print!("{}", printers::scan()?),
         Action::PrinterAdd { name, uri } => printers::install_queue(&name, &uri)?,
         Action::PrinterRemove { name } => printers::drop_queue(&name)?,
