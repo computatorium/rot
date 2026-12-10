@@ -3,6 +3,7 @@ use std::path::PathBuf;
 
 use rot_kdbx::{Cipher, Database, Entry, Group, Kdf, Uuid};
 
+use crate::kinds::Kind;
 use crate::otp;
 use crate::paths;
 
@@ -92,6 +93,7 @@ pub const EXPIRY: &str = "Expiry";
 #[derive(Clone, Debug)]
 pub struct EntryDetail {
     pub summary: EntrySummary,
+    pub kind: Kind,
     pub url: String,
     pub notes: String,
     pub has_password: bool,
@@ -207,6 +209,7 @@ pub(crate) fn detail(summary: EntrySummary, entry: &Entry) -> EntryDetail {
         .collect();
     let history = history_views(entry);
     EntryDetail {
+        kind: Kind::of(&entry.custom_data),
         url: text(entry, URL).to_string(),
         notes: text(entry, NOTES).to_string(),
         has_password: !text(entry, PASSWORD).is_empty(),

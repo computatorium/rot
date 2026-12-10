@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::ops::Range;
 
 use crate::proc::{self, Forest, Proc, build_forest, matches_filter};
@@ -78,20 +78,7 @@ impl TreeCells for ProcCells {
 
 pub type Data = TreeData<ProcCells>;
 
-pub fn learn_collapsed(td: &Data, collapsed: &mut HashSet<u64>) {
-    for row in 0..td.len() {
-        if let Some(open) = td.expanded(row) {
-            let key = td.key(row);
-            if open {
-                collapsed.remove(&key);
-            } else {
-                collapsed.insert(key);
-            }
-        }
-    }
-}
-
-pub fn fill(td: &mut Data, o: &Order, collapsed: &HashSet<u64>, map: HashMap<u64, Proc>) {
+pub fn fill(td: &mut Data, o: &Order, map: HashMap<u64, Proc>) {
     td.cells_mut().map = map;
     match o {
         Order::Flat(v) => {
@@ -121,9 +108,7 @@ pub fn fill(td: &mut Data, o: &Order, collapsed: &HashSet<u64>, map: HashMap<u64
                 }
             }
             for b in branches {
-                if !collapsed.contains(&b) {
-                    td.set_expanded_key(b, true);
-                }
+                td.set_expanded_key(b, true);
             }
         }
     }

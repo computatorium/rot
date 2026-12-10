@@ -2,7 +2,6 @@ use std::path::PathBuf;
 
 use rot_core::config::{LayerTexts, Loaded as ConfigLoaded};
 use rot_core::watch::{self, Guard};
-use rot_text::{Face, Family, TextStyle};
 use rot_ui::standard::{Component, about_dialog, help_dialog, problem_line};
 use rot_ui::{
     Align, App, Button, Canvas, ClipData, Column, ColumnWidth, ComboBox, Container, DialogId,
@@ -11,6 +10,7 @@ use rot_ui::{
     Slider, Space, SplitPane, StatusBar, TEXT_MIMES, Table, Tabs, TextInput, Tone, Track, Ui,
     Waker, WidgetId, standard_menu_bar,
 };
+use rot_ui::{Face, Family, TextStyle};
 
 use crate::cache;
 use crate::config::{Config, Mode};

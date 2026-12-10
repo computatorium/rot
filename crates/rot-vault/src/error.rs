@@ -17,3 +17,7 @@ pub enum VaultError {
 }
 
 pub type Result<T> = std::result::Result<T, VaultError>;
+
+pub(crate) fn tool(name: &str) -> Result<rot_sys::process::Cmd> {
+    rot_sys::process::Cmd::tool(name).map_err(|e| VaultError::Invalid(format!("{e:#}")))
+}

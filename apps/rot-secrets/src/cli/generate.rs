@@ -9,10 +9,20 @@ use super::{Ctx, copy_secret};
 
 #[derive(Args)]
 pub struct Generate {
-    #[arg(long, value_name = "NAME")]
+    #[arg(long, value_name = "NAME", conflicts_with = "history")]
     preset: Option<String>,
-    #[arg(short = 'c', long)]
+    #[arg(short = 'c', long, conflicts_with = "history")]
     copy: bool,
+    #[arg(long)]
+    history: bool,
+}
+
+#[derive(Serialize)]
+struct Past {
+    password: String,
+    bits: f64,
+    preset: String,
+    at: i64,
 }
 
 #[derive(Serialize)]
@@ -41,7 +51,29 @@ pub fn make(ctx: &Ctx, name: Option<&str>) -> Result<Generated> {
     generate::generate(&recipe(ctx, name)?).map_err(|e| anyhow!(e))
 }
 
+fn history(ctx: &Ctx) -> Result<()> {
+    let session = ctx.session()?;
+    let past: Vec<Past> = session
+        .generator_history()
+        .into_iter()
+        .map(|i| Past {
+            password: i.secret.expose().to_string(),
+            bits: i.bits,
+            preset: i.preset,
+            at: i.at,
+        })
+        .collect();
+    emit(ctx.json(), &past, |past| {
+        for p in past {
+            println!("{}", p.password);
+        }
+    })
+}
+
 pub fn run(ctx: &Ctx, a: &Generate) -> Result<()> {
+    if a.history {
+        return history(ctx);
+    }
     let made = make(ctx, a.preset.as_deref())?;
     if a.copy {
         return copy_secret(made.secret.expose());

@@ -1,13 +1,18 @@
+pub mod autotype;
 pub mod edit;
 mod error;
 pub mod generate;
+pub mod genhistory;
 pub mod health;
 pub mod interchange;
+pub mod kinds;
 pub mod otp;
 pub mod paths;
 pub mod pwned;
+pub mod refs;
 pub mod search;
 pub mod session;
+pub mod sshagent;
 pub mod strength;
 pub mod unlock;
 pub mod view;

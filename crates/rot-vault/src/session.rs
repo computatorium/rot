@@ -10,13 +10,17 @@ use rot_sys::cancel::CancelToken;
 use rot_sys::secret::Secret;
 use zeroize::Zeroizing;
 
+use crate::autotype::{self, Step};
 use crate::edit::{self, Applied, Edit, EntryDraft, VaultSettings};
 use crate::error::{Result, VaultError};
+use crate::genhistory;
 use crate::health::{self, HealthOptions, HealthReport};
 use crate::otp::{self, TotpCode};
 use crate::paths;
 use crate::pwned;
+use crate::refs;
 use crate::search::{self, Index};
+use crate::sshagent::{self, Askpass, SshEntry};
 use crate::unlock::{self, KdfKind, Security};
 use crate::view::{
     self, EntryDetail, EntrySummary, GroupSummary, HealthFlags, VaultInfo, trash_id,
@@ -174,7 +178,9 @@ impl Session {
 
     pub fn reveal(&self, id: Uuid, field: &str) -> Option<Secret> {
         let (_, entry) = self.db.find_entry(id)?;
-        Some(Secret::new(entry.field(field)?.as_str().to_string()))
+        let raw = entry.field(field)?.as_str();
+        let mut expanded = refs::expand(&self.db, entry, raw, now());
+        Some(Secret::new(std::mem::take(&mut *expanded)))
     }
 
     pub fn totp(&self, id: Uuid, at: i64) -> Option<TotpCode> {
@@ -311,5 +317,105 @@ impl Session {
     pub fn revision(&self, id: Uuid, index: usize) -> Option<EntryDraft> {
         let (_, entry) = self.db.find_entry(id)?;
         Some(edit::draft_of(entry.history.get(index)?))
+    }
+
+    pub fn autotype(
+        &self,
+        id: Uuid,
+        window: Option<&str>,
+        sequence: Option<&str>,
+    ) -> Result<Vec<Step>> {
+        let (chain, entry) = self.db.find_entry(id).ok_or(VaultError::NoEntry)?;
+        if !autotype::enabled(&chain, entry) {
+            return Err(VaultError::Invalid(
+                "auto-type is switched off for this entry".into(),
+            ));
+        }
+        let chosen = match sequence {
+            Some(s) => s,
+            None => autotype::choose(&chain, entry, window).ok_or_else(|| {
+                VaultError::Invalid("no auto-type association matches that window".into())
+            })?,
+        };
+        Ok(autotype::compile(&self.db, entry, chosen, now()))
+    }
+
+    pub fn autotype_matches(&self, window: &str) -> Vec<Uuid> {
+        let trash = trash_id(&self.db);
+        let mut found = Vec::new();
+        self.db.walk_entries(&mut |chain, entry| {
+            let binned = trash.is_some_and(|t| chain.iter().any(|g| g.uuid == t));
+            if !binned && autotype::matches(chain, entry, window) {
+                found.push(entry.uuid);
+            }
+        });
+        found
+    }
+
+    pub fn ssh_entries(&self) -> Vec<SshEntry> {
+        let trash = trash_id(&self.db);
+        let mut found = Vec::new();
+        self.db.walk_entries(&mut |chain, entry| {
+            if trash.is_some_and(|t| chain.iter().any(|g| g.uuid == t)) {
+                return;
+            }
+            if let Some(settings) = sshagent::settings_of(entry) {
+                let names = paths::chain_names(chain);
+                let title = view::text(entry, view::TITLE);
+                let path = paths::path_of(&names, title);
+                found.push(sshagent::describe(entry.uuid, path, entry, settings));
+            }
+        });
+        found
+    }
+
+    pub fn ssh_add(&self, id: Uuid, askpass: &Askpass) -> Result<()> {
+        let (_, entry) = self.db.find_entry(id).ok_or(VaultError::NoEntry)?;
+        sshagent::add(entry, askpass)
+    }
+
+    pub fn ssh_remove(&self, id: Uuid) -> Result<()> {
+        let (_, entry) = self.db.find_entry(id).ok_or(VaultError::NoEntry)?;
+        sshagent::remove(entry)
+    }
+
+    pub fn ssh_load_at_open(&self, askpass: &Askpass) -> Vec<(Uuid, VaultError)> {
+        self.ssh_each(|s| s.add_at_open, |entry| sshagent::add(entry, askpass))
+    }
+
+    pub fn ssh_unload_at_close(&self) -> Vec<(Uuid, VaultError)> {
+        self.ssh_each(|s| s.remove_at_close, sshagent::remove)
+    }
+
+    fn ssh_each(
+        &self,
+        wanted: impl Fn(&rot_kdbx::keeagent::Settings) -> bool,
+        act: impl Fn(&rot_kdbx::Entry) -> Result<()>,
+    ) -> Vec<(Uuid, VaultError)> {
+        let mut failed = Vec::new();
+        self.db.walk_entries(&mut |_, entry| {
+            let selected = sshagent::settings_of(entry).is_some_and(|s| s.allow_use && wanted(&s));
+            if let Some(error) = selected.then(|| act(entry)).and_then(Result::err) {
+                failed.push((entry.uuid, error));
+            }
+        });
+        failed
+    }
+
+    pub fn generator_history(&self) -> Vec<genhistory::Item> {
+        genhistory::list(&self.db.meta.custom_data)
+    }
+
+    pub fn generator_push(&mut self, item: &genhistory::Item, cap: usize) {
+        let at = now();
+        genhistory::push(&mut self.db.meta.custom_data, item, cap, at);
+        self.db.meta.settings_changed = at;
+        self.dirty = true;
+    }
+
+    pub fn generator_clear(&mut self) {
+        genhistory::clear(&mut self.db.meta.custom_data);
+        self.db.meta.settings_changed = now();
+        self.dirty = true;
     }
 }

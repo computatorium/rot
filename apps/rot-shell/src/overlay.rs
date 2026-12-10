@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use rot_text::Elide;
+use rot_ui::Elide;
 use rot_ui::{
     Align, Anchor, Button, ButtonStyle, Container, Edge, Extent, Icon, Id, KeyboardMode, Label,
     Layer, LayerSpec, Layout, LookOverride, Metrics, Progress, Separator, Space, TextRole, Tone,
