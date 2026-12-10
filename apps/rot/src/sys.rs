@@ -410,7 +410,10 @@ pub enum ConfigCmd {
         #[arg(long)]
         system: bool,
     },
-    Check,
+    Check {
+        #[arg(long)]
+        schema: Vec<PathBuf>,
+    },
     Defaults {
         #[arg(long)]
         schema: Option<PathBuf>,
@@ -458,7 +461,36 @@ fn check_problems(problems: Vec<config::Diagnostic>) -> Result<()> {
     }
 }
 
-fn check(json: bool, component: Option<String>) -> Result<()> {
+fn check_files(files: &[PathBuf]) -> Vec<config::Diagnostic> {
+    let mut problems = Vec::new();
+    for f in files {
+        match schema::load_file(f) {
+            Ok(s) => problems.extend(
+                config::component_from_layers::<toml::Table>(&s, &[], &[])
+                    .problems
+                    .into_iter()
+                    .map(|mut d| {
+                        d.file = Some(f.clone());
+                        d
+                    }),
+            ),
+            Err(config::Invalid(ds)) => problems.extend(ds.into_iter().map(|mut d| {
+                d.file = Some(f.clone());
+                d
+            })),
+        }
+    }
+    problems
+}
+
+fn check(json: bool, component: Option<String>, files: &[PathBuf]) -> Result<()> {
+    if !files.is_empty() {
+        let problems = check_files(files);
+        if problems.is_empty() {
+            println!("{} schema(s) are valid.", files.len());
+        }
+        return check_problems(problems);
+    }
     let mut problems = Vec::new();
     let (all, broken) = schema::load_registry();
     problems.extend(broken);
@@ -579,14 +611,14 @@ fn with_schema(json: bool, s: &schema::Schema, cmd: ConfigCmd) -> Result<()> {
             }
             Ok(())
         }
-        ConfigCmd::Check | ConfigCmd::Defaults { .. } | ConfigCmd::List => Ok(()),
+        ConfigCmd::Check { .. } | ConfigCmd::Defaults { .. } | ConfigCmd::List => Ok(()),
     }
 }
 
 pub fn config(json: bool, component: Option<String>, cmd: ConfigCmd) -> Result<()> {
     match cmd {
         ConfigCmd::List => list(json),
-        ConfigCmd::Check => check(json, component),
+        ConfigCmd::Check { schema } => check(json, component, &schema),
         ConfigCmd::Defaults { schema } => defaults(component, schema),
         cmd => {
             let name = component.as_deref().unwrap_or(DEFAULT_COMPONENT);

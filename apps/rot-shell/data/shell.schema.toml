@@ -1,7 +1,6 @@
 component = "shell"
 schema = 2
 title = "Panel and notifications"
-include = ["standard"]
 
 [[group]]
 id = "bar"
@@ -111,7 +110,7 @@ path = "bar.right"
 group = "bar"
 type = "list"
 item = { type = "choice", choices = [["tags", "Workspaces"], ["title", "Window title"], ["clock", "Clock"], ["battery", "Battery"], ["volume", "Volume"], ["network", "Network"], ["tray", "Tray"], ["taskbar", "Window list"], ["launcher", "Launcher button"], ["power", "Power menu"], ["brightness", "Brightness"], ["media", "Media player"], ["keyboard", "Keyboard layout"], ["notifications", "Notification centre"]] }
-default = ["tray", "volume", "network", "battery"]
+default = ["tray", "volume", "network", "battery", "notifications"]
 label = "Right of the panel"
 help = "The modules at the right edge, in order."
 

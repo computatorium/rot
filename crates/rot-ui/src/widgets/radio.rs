@@ -1,10 +1,10 @@
-use crate::widget::{Constraint, MeasureCx, Measured};
+use crate::widget::{Avail, Constraint, MeasureCx, Measured};
 use rot_text::TextLayout;
 
 use crate::geom::{Bounds, PxRect, px, snap};
 use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Input, Key, PaintCx, Role, Widget};
 
-use super::{control_frame_ring, text_origin};
+use super::text_origin;
 
 pub struct RadioGroup {
     options: Vec<String>,
@@ -15,6 +15,13 @@ pub struct RadioGroup {
     text_scale: f32,
 
     rects: Vec<Bounds>,
+    disc: super::Glyph,
+    ring: super::Glyph,
+    dot: super::Glyph,
+}
+
+fn circle(w: f32, h: f32, inset: f32) -> Option<tiny_skia::Path> {
+    tiny_skia::PathBuilder::from_circle(w / 2.0, h / 2.0, (w.min(h) / 2.0 - inset).max(0.0))
 }
 
 impl RadioGroup {
@@ -29,6 +36,9 @@ impl RadioGroup {
             text: Vec::new(),
             text_scale: 0.0,
             rects: Vec::new(),
+            disc: super::Glyph::default(),
+            ring: super::Glyph::default(),
+            dot: super::Glyph::default(),
         }
     }
 
@@ -61,6 +71,33 @@ impl RadioGroup {
         self.text_scale = scale;
     }
 
+    fn arrange(&mut self, m: &crate::Metrics, pad_x: f32, limit: Option<f32>) -> (f32, f32) {
+        let widths: Vec<f32> = self
+            .text
+            .iter()
+            .map(|t| m.mark + pad_x + t.width().ceil())
+            .collect();
+        let row = widths.iter().sum::<f32>() + m.lg * widths.len().saturating_sub(1) as f32;
+        let across = self.horizontal && limit.is_none_or(|l| row <= l);
+        self.rects.clear();
+        let (mut x, mut y) = (0.0f32, 0.0f32);
+        let (mut w, mut h) = (0.0f32, 0.0f32);
+        for rw in widths {
+            if across {
+                self.rects.push(Bounds::new(x, 0.0, x + rw, m.control_h));
+                x += rw + m.lg;
+                w = x - m.lg;
+                h = m.control_h;
+            } else {
+                self.rects.push(Bounds::new(0.0, y, rw, y + m.control_h));
+                y += m.control_h;
+                w = w.max(rw);
+                h = y;
+            }
+        }
+        (w, h)
+    }
+
     fn at(&self, x: f32, y: f32, b: Bounds) -> Option<usize> {
         self.rects
             .iter()
@@ -77,28 +114,15 @@ impl RadioGroup {
 }
 
 impl Widget for RadioGroup {
-    fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
+    fn measure(&mut self, cx: &mut MeasureCx<'_>, c: Constraint) -> Measured {
         self.ensure_text(cx.text, cx.theme, cx.scale);
         let m = cx.theme.metrics;
         let look = cx.look(&cx.theme.checkbox);
-        let bs = m.mark;
-        self.rects.clear();
-        let (mut x, mut y) = (0.0f32, 0.0f32);
-        let (mut w, mut h) = (0.0f32, 0.0f32);
-        for t in &self.text {
-            let rw = bs + look.pad_x + t.width().ceil();
-            if self.horizontal {
-                self.rects.push(Bounds::new(x, 0.0, x + rw, m.control_h));
-                x += rw + m.lg;
-                w = x - m.lg;
-                h = m.control_h;
-            } else {
-                self.rects.push(Bounds::new(0.0, y, rw, y + m.control_h));
-                y += m.control_h;
-                w = w.max(rw);
-                h = y;
-            }
-        }
+        let limit = match c.width {
+            Avail::MinContent => Some(0.0),
+            other => other.limit(),
+        };
+        let (w, h) = self.arrange(&m, look.pad_x, limit);
         let m = Measured::from((w, h));
         match self.text.first() {
             Some(l) => m.with_baseline(super::centred_baseline(cx.theme.metrics.control_h, l)),
@@ -111,8 +135,9 @@ impl Widget for RadioGroup {
         let s = cx.scale;
         self.ensure_text(cx.text, cx.theme, s);
         let m = cx.theme.metrics;
+        self.arrange(&m, look.pad_x, Some(cx.bounds.w()));
         let bs = px(m.mark, s);
-        let bw = cx.line(m.bevel);
+        let bw = cx.line(m.border);
         let ring = cx.focused && cx.window_focused;
         for (i, (r, l)) in self.rects.iter().zip(&self.text).enumerate() {
             let rb = r.translate(cx.bounds.x0, cx.bounds.y0);
@@ -125,14 +150,21 @@ impl Widget for RadioGroup {
                 look.bg
             };
             if let Some(bg) = bg {
-                cx.painter.fill(bx, bg);
+                self.disc
+                    .draw(cx.painter, bx, bg, None, |w, h| circle(w, h, 0.0));
             }
             let chosen = i == self.selected;
-            control_frame_ring(cx, &look, bx, false, ring && chosen);
+            let edge = if ring && chosen { look.focus } else { look.fg };
+            let sw = (bw as f32).max(1.0);
+            self.ring.draw(cx.painter, bx, edge, Some(sw), |w, h| {
+                circle(w, h, sw / 2.0)
+            });
             if chosen {
-                let inner = bx.inset(bw);
-                let q = (inner.w() / 4).max(1);
-                cx.painter.fill(inner.inset(q), look.fg);
+                let q = (bs / 4).max(1);
+                self.dot
+                    .draw(cx.painter, bx.inset(q), look.fg, None, |w, h| {
+                        circle(w, h, 0.0)
+                    });
             }
             let (x, y) = text_origin(rb, rp, bs + px(look.pad_x, s), l, s);
             cx.painter.text(cx.text, l, x, y, look.fg);
@@ -199,6 +231,9 @@ impl Widget for RadioGroup {
     fn invalidate(&mut self) {
         self.text.clear();
         self.text_scale = 0.0;
+        self.disc.clear();
+        self.ring.clear();
+        self.dot.clear();
     }
 
     fn access(&self) -> Access {
