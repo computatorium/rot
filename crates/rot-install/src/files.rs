@@ -82,6 +82,10 @@ pub fn loader_conf(default_entry: &str) -> String {
     format!("default {default_entry}\ntimeout 3\nconsole-mode keep\neditor no\n")
 }
 
+pub fn shared_loader_conf(default_entry: &str) -> String {
+    format!("default {default_entry}\ntimeout 5\nconsole-mode keep\neditor no\n")
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Kernel {
     pub package: String,

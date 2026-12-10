@@ -230,6 +230,22 @@ impl Removal {
                 note.as_str(),
             ));
             v.push(Step::new(
+                "Delete the loader directory if it is empty",
+                "find",
+                [
+                    ESP_MOUNT,
+                    "-maxdepth",
+                    "1",
+                    "-type",
+                    "d",
+                    "-name",
+                    "loader",
+                    "-empty",
+                    "-delete",
+                ],
+                note.as_str(),
+            ));
+            v.push(Step::new(
                 "Unmount the EFI system partition",
                 "umount",
                 [ESP_MOUNT],

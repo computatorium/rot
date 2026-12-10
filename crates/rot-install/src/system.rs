@@ -600,7 +600,7 @@ impl<'a> Install<'a> {
                     "systemctl",
                     ["mask", "systemd-boot-random-seed.service"],
                 ),
-                "systemd may write loader/random-seed to the shared EFI system partition (harmless to other systems)",
+                "systemd may refresh loader/random-seed on the shared EFI system partition (harmless to other systems)",
             ));
         }
 
@@ -660,7 +660,14 @@ impl<'a> Install<'a> {
             v.push("Fallback boot entries are created only for kernels whose mkinitcpio preset builds a fallback image (stock Arch presets build only the default image); the list is final after the packages are installed.".into());
         }
         if self.boot == Bootloader::SystemdBootShared {
-            v.push("The shared EFI system partition keeps its own loader.conf (systemd-boot reads it only from there): the default entry and the boot menu editor follow it, not Rot's choices. Rot's entries are on its boot partition.".into());
+            v.push(if self.plan.esp_loader_conf {
+                "The shared EFI system partition had no loader.conf, so Rot created one (boot menu for 5 seconds, Rot's default entry); uninstalling Rot removes it. Rot's entries are on its boot partition.".into()
+            } else {
+                "The shared EFI system partition keeps its own loader.conf (systemd-boot reads it only from there): the default entry, the menu timeout and the boot menu editor follow it, not Rot's choices. Rot's entries are on its boot partition.".into()
+            });
+        }
+        if self.shares_esp() {
+            v.push("systemd-boot itself writes loader/random-seed on the shared EFI system partition at every boot (no loader.conf option prevents it); the file is harmless to other systems and stays after Rot is removed.".into());
         }
         v.extend(grub_luks_keymap_warning(self.plan, keymap));
         v
@@ -755,16 +762,21 @@ impl<'a> Install<'a> {
                         .check(DeviceCheck::Partition(esp)),
                         "the firmware has no boot entry for Rot yet (choose EFI/rot in the firmware's boot menu meanwhile)",
                     ));
-
-                    v.push(r.note(
-                        Step::new(
-                            "Show the systemd-boot menu for 5 seconds (EFI variable)",
-                            "bootctl",
-                            ["set-timeout", "5"],
-                            "",
-                        ),
-                        "the boot menu is hidden; hold Space while starting to show it",
-                    ));
+                    if self.plan.esp_loader_conf {
+                        let default = self
+                            .kernels
+                            .first()
+                            .context("no kernel is selected to boot")?
+                            .entry_name(false);
+                        v.push(r.note(
+                            r.write(
+                                "/efi/loader/loader.conf",
+                                &files::shared_loader_conf(&default),
+                                0o644,
+                            ),
+                            "the boot menu is hidden; hold Space while starting to show it",
+                        ));
+                    }
                 }
                 for (k, fallback) in self.boot_entries(tf) {
                     let mut w = r.write(
@@ -933,6 +945,9 @@ impl<'a> Install<'a> {
                     .collect();
                 rc.boot_entries.push("efi-boot-entry:Rot".into());
                 esp_paths.push(format!("EFI/rot/systemd-boot{}.efi", self.efi_arch()));
+                if self.plan.esp_loader_conf {
+                    esp_paths.push("loader/loader.conf".into());
+                }
             }
             Bootloader::GrubEfi {
                 removable: false, ..

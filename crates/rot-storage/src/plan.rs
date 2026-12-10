@@ -13,7 +13,7 @@ use crate::units::{GIB, MIB, align_down};
 use crate::verify::{CreatedCheck, DiskCheck, PartCheck};
 use rot_core::fmt;
 
-pub const PLAN_SCHEMA: u32 = 2;
+pub const PLAN_SCHEMA: u32 = 3;
 pub const ESP_SIZE: u64 = GIB;
 pub const MIN_ESP: u64 = 256 * MIB;
 pub const BIOS_BOOT_SIZE: u64 = MIB;
@@ -250,6 +250,7 @@ pub struct Plan {
     pub new_partitions: Vec<NewPartition>,
     pub volumes: Vec<Volume>,
     pub boot: BootLocation,
+    pub esp_loader_conf: bool,
     pub luks: Option<LuksSpec>,
 
     pub root_device: String,
@@ -1628,6 +1629,16 @@ pub fn plan(req: &Request, snap: &Snapshot) -> Result<Plan, Refusal> {
 
     mounts.sort_by_key(|m| m.target.matches('/').count());
 
+    let esp_loader_conf = lay.boot != BootLocation::Esp
+        && lay
+            .volumes
+            .iter()
+            .find(|v| v.role == Role::Esp)
+            .is_some_and(|v| {
+                !v.created
+                    && matches!(snap.inspection.esps.get(&v.device), Some(Ok(i)) if !i.loader_conf)
+            });
+
     Ok(Plan {
         schema: PLAN_SCHEMA,
         request: req.clone(),
@@ -1639,6 +1650,7 @@ pub fn plan(req: &Request, snap: &Snapshot) -> Result<Plan, Refusal> {
         new_partitions: lay.new_partitions,
         volumes: lay.volumes,
         boot: lay.boot,
+        esp_loader_conf,
         luks,
         root_device,
         root_format,

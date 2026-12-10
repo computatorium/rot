@@ -92,6 +92,7 @@ pub fn esp_path_ok(path: &str) -> bool {
     match parts.as_slice() {
         ["EFI", "rot", _, ..] => true,
         ["loader", "entries", name] => name.starts_with("rot"),
+        ["loader", "loader.conf"] => true,
         _ => false,
     }
 }
@@ -145,7 +146,7 @@ impl Receipt {
             && let Some(bad) = esp.paths_written.iter().find(|p| !esp_path_ok(p))
         {
             bail!(
-                "the receipt names {bad:?} as written on the EFI system partition; only relative paths under EFI/rot/ or loader/entries/rot* are accepted"
+                "the receipt names {bad:?} as written on the EFI system partition; only relative paths under EFI/rot/, loader/entries/rot* or loader/loader.conf are accepted"
             );
         }
         Ok(())
