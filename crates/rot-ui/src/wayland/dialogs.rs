@@ -12,6 +12,8 @@ use crate::widget::Event;
 use super::State;
 use super::win::{Kind, Surf, Win, WinId};
 
+const MAX_SCREEN_FRACTION: f32 = 0.85;
+
 pub(super) struct DialogInfo {
     pub(super) id: DialogId,
     pub(super) parent: WinId,
@@ -74,7 +76,9 @@ impl State {
         let narrowest = ui.min_content_width().ceil().max(1.0) as u32;
         let mut height = |w: u32| ui.preferred_size(Some(w as f32)).1.ceil().max(1.0) as u32;
         let w = (width.ceil() as u32).max(narrowest);
-        let h = height(w);
+        let (_, screen_h) = self.output_size(from_win.output.as_ref());
+        let cap = ((screen_h.max(1) as f32 * MAX_SCREEN_FRACTION) as u32).max(1);
+        let h = height(w).min(cap);
         let min = (min_fitting_width(narrowest, w, h, &mut height), h);
         ui.resize(w as f32, h as f32, scale);
 

@@ -361,6 +361,11 @@ impl Ui {
         }
     }
 
+    pub fn damage_region(&mut self, b: Bounds) {
+        let r = snap(b, self.scale).intersect(&self.full_px());
+        self.damage.add(r);
+    }
+
     fn damage_node(&mut self, id: WidgetId) {
         if let Some(n) = self.node(id) {
             let r = n.px.intersect(&n.clip);

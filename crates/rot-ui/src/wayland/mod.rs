@@ -651,6 +651,17 @@ impl State {
 
     fn remove_win(&mut self, i: usize) {
         let w = self.wins.remove(i);
+        if let Kind::Popup(p) = &w.kind
+            && let Some(r) = p.rect
+            && let Some(parent) = self.idx(p.parent).and_then(|pi| self.win_mut(pi))
+        {
+            parent.ui.damage_region(crate::geom::Bounds::new(
+                r.x as f32,
+                r.y as f32,
+                r.x1() as f32,
+                r.y1() as f32,
+            ));
+        }
         self.drop_videos_of(w.id);
         self.reg.remove_surface(SurfaceId::new(w.id));
         if self.kbd_focus == Some(w.id) {

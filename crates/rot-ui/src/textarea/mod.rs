@@ -52,6 +52,8 @@ pub struct TextAreaOptions {
 
     pub insert_spaces: bool,
 
+    pub tab_indents: bool,
+
     pub auto_indent: bool,
 
     pub auto_close: bool,
@@ -70,6 +72,7 @@ impl Default for TextAreaOptions {
             read_only: false,
             tab_width: 4,
             insert_spaces: true,
+            tab_indents: false,
             auto_indent: true,
             auto_close: false,
             show_whitespace: false,

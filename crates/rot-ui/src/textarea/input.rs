@@ -240,8 +240,11 @@ impl TextArea {
             Key::Enter if !m.ctrl && !m.alt => {
                 self.newline();
             }
-            Key::Tab if !m.ctrl && !m.alt => {
+            Key::Tab if self.opts.tab_indents && !m.ctrl && !m.alt => {
                 self.tab(m.shift);
+            }
+            Key::Tab if !self.opts.tab_indents && m.ctrl && !m.alt && !m.shift => {
+                self.type_text("\t");
             }
             _ => {
                 if m.ctrl || m.alt || m.logo {

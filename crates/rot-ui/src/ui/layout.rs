@@ -8,7 +8,7 @@ use taffy::{
 
 use super::tree::{Dirty, Node, Slot};
 use super::*;
-use crate::layout::{StyleCx, style_of};
+use crate::layout::{Direction, StyleCx, style_of};
 use crate::widget::{Avail, Chrome, Constraint, MeasureCx};
 
 pub(super) struct LayoutTree<'a> {
@@ -160,15 +160,18 @@ impl<'a> LayoutTree<'a> {
             Some(n) => n.layout,
             None => return,
         };
-        let (arrange, hidden_by_parent) = match parent {
+        let (arrange, vertical, hidden_by_parent) = match parent {
             Some((p, i)) => match slot_node(self.slots, p) {
                 Some(pn) => {
                     pn.widget.child_layout(i, &mut layout);
-                    (Some(pn.layout.arrange), !pn.widget.child_shown(i))
+                    let vertical = pn.layout.arrange == Arrange::Scroll
+                        || (pn.layout.arrange == Arrange::Flex
+                            && pn.layout.direction == Direction::Column);
+                    (Some(pn.layout.arrange), vertical, !pn.widget.child_shown(i))
                 }
-                None => (None, false),
+                None => (None, false, false),
             },
-            None => (None, false),
+            None => (None, false, false),
         };
         if let Some(n) = slot_node(self.slots, id) {
             n.widget.arrange(&mut layout);
@@ -193,6 +196,7 @@ impl<'a> LayoutTree<'a> {
                 chrome: n.chrome,
                 none,
                 parent: arrange,
+                parent_vertical: vertical,
                 fill,
                 leaf,
             },

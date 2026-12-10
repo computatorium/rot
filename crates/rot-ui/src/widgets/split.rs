@@ -4,44 +4,36 @@ use crate::widget::{
     Access, BUTTON_LEFT, Chrome, CursorShape, Cx, Event, Input, MeasureCx, PaintCx, Role, Widget,
 };
 
-pub fn split_rects(
-    b: Bounds,
-    dir: Direction,
-    position: f32,
-    min: (f32, f32),
-    grab: f32,
-    collapsed: bool,
-    rtl: bool,
-) -> (Bounds, Bounds, Bounds) {
-    let empty = |x: f32, y: f32| Bounds::new(x, y, x, y);
-    if collapsed {
-        return (empty(b.x0, b.y0), empty(b.x0, b.y0), b);
-    }
-    let total = match dir {
-        Direction::Row => b.w(),
-        Direction::Column => b.h(),
-    };
-    let p = clamp_position(position, total, min, grab);
-    match dir {
-        Direction::Row if !rtl => (
-            Bounds::new(b.x0, b.y0, b.x0 + p, b.y1),
-            Bounds::new(b.x0 + p, b.y0, b.x0 + p + grab, b.y1),
-            Bounds::new(b.x0 + p + grab, b.y0, b.x1, b.y1),
-        ),
-        Direction::Row => (
-            Bounds::new(b.x1 - p, b.y0, b.x1, b.y1),
-            Bounds::new(b.x1 - p - grab, b.y0, b.x1 - p, b.y1),
-            Bounds::new(b.x0, b.y0, b.x1 - p - grab, b.y1),
-        ),
-        Direction::Column => (
-            Bounds::new(b.x0, b.y0, b.x1, b.y0 + p),
-            Bounds::new(b.x0, b.y0 + p, b.x1, b.y0 + p + grab),
-            Bounds::new(b.x0, b.y0 + p + grab, b.x1, b.y1),
-        ),
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Pane {
+    #[default]
+    First,
+    Second,
+}
+
+fn anchored_mins(anchor: Pane, min: (f32, f32)) -> (f32, f32) {
+    match anchor {
+        Pane::First => min,
+        Pane::Second => (min.1, min.0),
     }
 }
 
-pub fn clamp_position(position: f32, total: f32, min: (f32, f32), grab: f32) -> f32 {
+fn first_len(anchor: Pane, position: f32, total: f32, min: (f32, f32), grab: f32) -> f32 {
+    let size = clamp_position(position, total, anchored_mins(anchor, min), grab);
+    match anchor {
+        Pane::First => size,
+        Pane::Second => (total - grab - size).max(0.0),
+    }
+}
+
+fn position_for(anchor: Pane, first: f32, total: f32, grab: f32) -> f32 {
+    match anchor {
+        Pane::First => first.max(0.0),
+        Pane::Second => (total - grab - first).max(0.0),
+    }
+}
+
+fn clamp_position(position: f32, total: f32, min: (f32, f32), grab: f32) -> f32 {
     let p = if position.is_finite() { position } else { 0.0 };
     let hi = (total - grab - min.1).max(min.0);
     p.clamp(min.0, hi).max(0.0)
@@ -49,6 +41,7 @@ pub fn clamp_position(position: f32, total: f32, min: (f32, f32), grab: f32) -> 
 
 pub struct SplitPane {
     dir: Direction,
+    anchor: Pane,
     position: f32,
     min: (f32, f32),
     collapsed: bool,
@@ -63,6 +56,7 @@ impl SplitPane {
     pub fn new(dir: Direction) -> SplitPane {
         SplitPane {
             dir,
+            anchor: Pane::First,
             position: 0.0,
             min: (0.0, 0.0),
             collapsed: false,
@@ -74,6 +68,11 @@ impl SplitPane {
 
     pub fn position(mut self, p: f32) -> SplitPane {
         self.position = p.max(0.0);
+        self
+    }
+
+    pub fn fixed(mut self, pane: Pane) -> SplitPane {
+        self.anchor = pane;
         self
     }
 
@@ -115,15 +114,29 @@ impl SplitPane {
     }
 
     fn rects(&self, b: Bounds, rtl: bool) -> (Bounds, Bounds, Bounds) {
-        split_rects(
-            b,
-            self.dir,
-            self.position,
-            self.min,
-            self.grab,
-            self.collapsed,
-            rtl,
-        )
+        let empty = |x: f32, y: f32| Bounds::new(x, y, x, y);
+        if self.collapsed {
+            return (empty(b.x0, b.y0), empty(b.x0, b.y0), b);
+        }
+        let grab = self.grab;
+        let p = first_len(self.anchor, self.position, self.total(b), self.min, grab);
+        match self.dir {
+            Direction::Row if !rtl => (
+                Bounds::new(b.x0, b.y0, b.x0 + p, b.y1),
+                Bounds::new(b.x0 + p, b.y0, b.x0 + p + grab, b.y1),
+                Bounds::new(b.x0 + p + grab, b.y0, b.x1, b.y1),
+            ),
+            Direction::Row => (
+                Bounds::new(b.x1 - p, b.y0, b.x1, b.y1),
+                Bounds::new(b.x1 - p - grab, b.y0, b.x1 - p, b.y1),
+                Bounds::new(b.x0, b.y0, b.x1 - p - grab, b.y1),
+            ),
+            Direction::Column => (
+                Bounds::new(b.x0, b.y0, b.x1, b.y0 + p),
+                Bounds::new(b.x0, b.y0 + p, b.x1, b.y0 + p + grab),
+                Bounds::new(b.x0, b.y0 + p + grab, b.x1, b.y1),
+            ),
+        }
     }
 
     fn along(&self, b: Bounds, rtl: bool, x: f32, y: f32) -> f32 {
@@ -168,12 +181,14 @@ impl Widget for SplitPane {
     }
 
     fn child_layout(&self, index: usize, child: &mut Layout) {
-        let (len, min) = match index {
-            0 => (Size::Px(self.position), self.min.0),
-            1 => (Size::Px(0.0), self.min.1),
+        let (pane, min) = match index {
+            0 => (Pane::First, self.min.0),
+            1 => (Pane::Second, self.min.1),
             _ => return,
         };
-        child.grow = if index == 0 { 0.0 } else { 1.0 };
+        let fixed = pane == self.anchor;
+        let len = Size::Px(if fixed { self.position } else { 0.0 });
+        child.grow = if fixed { 0.0 } else { 1.0 };
         child.shrink = 1.0;
         match self.dir {
             Direction::Row => {
@@ -232,10 +247,12 @@ impl Widget for SplitPane {
         match ev {
             Input::PointerMove { x, y } => {
                 if let Some(grab) = self.drag {
+                    let total = self.total(cx.bounds);
+                    let first = self.along(cx.bounds, rtl, *x, *y) - grab;
                     let p = clamp_position(
-                        self.along(cx.bounds, rtl, *x, *y) - grab,
-                        self.total(cx.bounds),
-                        self.min,
+                        position_for(self.anchor, first, total, self.grab),
+                        total,
+                        anchored_mins(self.anchor, self.min),
                         self.grab,
                     );
                     if p != self.position {
@@ -264,9 +281,10 @@ impl Widget for SplitPane {
                 y,
                 ..
             } if !self.collapsed && d.contains(*x, *y) => {
-                let p = clamp_position(self.position, self.total(cx.bounds), self.min, self.grab);
-                self.drag = Some(self.along(cx.bounds, rtl, *x, *y) - p);
-                self.position = p;
+                let total = self.total(cx.bounds);
+                let first = first_len(self.anchor, self.position, total, self.min, self.grab);
+                self.drag = Some(self.along(cx.bounds, rtl, *x, *y) - first);
+                self.position = position_for(self.anchor, first, total, self.grab);
                 cx.repaint();
                 true
             }

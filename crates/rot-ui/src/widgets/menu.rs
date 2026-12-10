@@ -1034,6 +1034,7 @@ impl Widget for MenuBar {
             }
             Input::Popup(r) => {
                 let open = self.open.take();
+                self.hover = None;
                 cx.repaint();
                 match (r, open) {
                     (PopupResult::Chosen(path), Some(i)) => {

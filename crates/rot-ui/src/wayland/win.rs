@@ -228,7 +228,12 @@ impl State {
                 win.buffers.len() - 1
             }
 
-            None => return,
+            None => {
+                wl.frame(qh, FrameCallbackData(wl.clone()));
+                win.frame_pending = true;
+                wl.commit();
+                return;
+            }
         };
         let mut frame = Damage::default();
         win.pending.take_into(&mut frame);
