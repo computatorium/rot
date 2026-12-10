@@ -1,7 +1,7 @@
 use crate::backends::login::LoginState;
 use crate::live::{Feed, Op};
 use crate::model::{Group, Item, Kind, Page};
-use rot_core::greeter::{CONFIG, Flag};
+use rot_core::greeter::{CONFIG, Flag, Kind as Greeters};
 
 pub const ID: &str = "login";
 
@@ -100,41 +100,63 @@ pub fn page(state: &Feed<LoginState>) -> Page {
                     .keywords(["autologin", "password"]),
                 );
             }
+            let which = Item::new(
+                "login.greeter",
+                "Login screen",
+                Kind::Pick {
+                    options: Greeters::ALL
+                        .iter()
+                        .map(|k| k.label().to_string())
+                        .collect(),
+                    selected: Greeters::ALL.iter().position(|k| *k == g.kind),
+                    radio: false,
+                    ops: Greeters::ALL
+                        .iter()
+                        .map(|kind| Op::LoginKind { kind: *kind })
+                        .collect(),
+                },
+            )
+            .describe(
+                "The Rot greeter is themed like the desktop. tuigreet is the plain text \
+                 fallback if the graphical one cannot start.",
+            )
+            .keywords(["greeter", "tuigreet", "graphical", "text"]);
+            let mut screen = vec![which];
+            if g.kind == Greeters::Tuigreet {
+                screen.extend([
+                    flip(
+                        "login.time",
+                        "Show the time",
+                        Flag::Time,
+                        g.time,
+                        "The date and time at the top of the login screen.",
+                    ),
+                    flip(
+                        "login.remember",
+                        "Remember the last user",
+                        Flag::Remember,
+                        g.remember,
+                        "Fills in the user name of the last login.",
+                    ),
+                    flip(
+                        "login.remember-session",
+                        "Remember each user's session",
+                        Flag::RememberSession,
+                        g.remember_session,
+                        "Starts the session a user chose last time.",
+                    ),
+                    flip(
+                        "login.asterisks",
+                        "Show asterisks while typing the password",
+                        Flag::Asterisks,
+                        g.asterisks,
+                        "Without them the field stays empty while typing.",
+                    ),
+                ]);
+            }
             vec![
                 Group::new("Session", login),
-                Group::new(
-                    "Login screen",
-                    vec![
-                        flip(
-                            "login.time",
-                            "Show the time",
-                            Flag::Time,
-                            g.time,
-                            "The date and time at the top of the login screen.",
-                        ),
-                        flip(
-                            "login.remember",
-                            "Remember the last user",
-                            Flag::Remember,
-                            g.remember,
-                            "Fills in the user name of the last login.",
-                        ),
-                        flip(
-                            "login.remember-session",
-                            "Remember each user's session",
-                            Flag::RememberSession,
-                            g.remember_session,
-                            "Starts the session a user chose last time.",
-                        ),
-                        flip(
-                            "login.asterisks",
-                            "Show asterisks while typing the password",
-                            Flag::Asterisks,
-                            g.asterisks,
-                            "Without them the field stays empty while typing.",
-                        ),
-                    ],
-                ),
+                Group::new("Login screen", screen),
                 Group::new(
                     "Saving",
                     vec![Item::new(

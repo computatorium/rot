@@ -133,7 +133,7 @@ fn act(op: &Op, secret: Option<&Secret>) -> Result<(), String> {
         Op::AudioDefault { .. } | Op::AudioVolume { .. } | Op::AudioMute { .. } => audio::act(op),
         Op::MimeDefault { .. } => mime::act(op),
         Op::UserPassword => users::change_password(),
-        Op::LoginSession { .. } | Op::LoginFlag { .. } => login::act(op),
+        Op::LoginSession { .. } | Op::LoginFlag { .. } | Op::LoginKind { .. } => login::act(op),
         Op::VpnImport { path } => rot_desktop::nm::vpn_import(path),
         Op::RegionLanguage { value } => rot_desktop::region::set_language(value),
         Op::RegionLayout { value } => rot_desktop::region::set_layout(value),
@@ -1650,7 +1650,7 @@ impl Settings {
                 ),
                 false,
             ),
-            (Ok(()), Op::LoginSession { .. } | Op::LoginFlag { .. }) => {
+            (Ok(()), Op::LoginSession { .. } | Op::LoginFlag { .. } | Op::LoginKind { .. }) => {
                 self.say(
                     ui,
                     "Saved. The change shows at the next login screen.",
@@ -1712,7 +1712,7 @@ impl Settings {
             Op::AskFullName { user } => self.ask(ui, FormKind::FullName { user }),
             Op::AskAddUser => self.ask(ui, FormKind::AddUser),
             Op::AskRemoveUser { user, uid } => self.ask(ui, FormKind::RemoveUser { user, uid }),
-            Op::LoginSession { .. } | Op::LoginFlag { .. } => {
+            Op::LoginSession { .. } | Op::LoginFlag { .. } | Op::LoginKind { .. } => {
                 if self.login_busy {
                     self.say(ui, "Waiting for the previous login change to finish.", true);
                     self.rebuild(ui);

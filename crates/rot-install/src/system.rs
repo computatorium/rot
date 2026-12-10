@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context, Result, bail};
 use rot_core::catalog::{Catalog, Repository, Selection, Source};
+use rot_core::greeter::{self, Greeter};
 use rot_storage::plan::{BootLocation, Plan, Role};
 use rot_storage::receipt::RECEIPT_PATH;
 use rot_storage::{DeviceCheck, Filesystem, Firmware, Receipt, Step, Swap, write_file_step};
@@ -1091,8 +1092,17 @@ fn services(
     if let Some(d) = desktop {
         if d.login == "greetd" && has("greetd") {
             let exec = tf.session_exec.clone().unwrap_or_else(|| d.session.clone());
+            let greeter = if has(greeter::GREETER) && has(greeter::COMPOSITOR) {
+                Greeter::rot(Some(&exec))
+            } else {
+                Greeter::tuigreet(Some(&exec))
+            };
             v.push(r.note(
-                r.write("/etc/greetd/config.toml", &files::greetd_config(&exec), 0o644),
+                r.write(
+                    "/etc/greetd/config.toml",
+                    &files::greetd_config(&greeter),
+                    0o644,
+                ),
                 "the graphical login is not configured; log in on the console and start the session by hand",
             ));
             units.push("greetd.service");

@@ -51,8 +51,16 @@ struct Cli {
     #[arg(long)]
     nested: bool,
 
-    #[arg(long, value_name = "FILE")]
+    #[arg(long, value_name = "FILE", conflicts_with = "greeter")]
     config: Option<PathBuf>,
+
+    #[arg(
+        long,
+        num_args = 1..,
+        allow_hyphen_values = true,
+        value_name = "COMMAND"
+    )]
+    greeter: Option<Vec<String>>,
     #[command(subcommand)]
     cmd: Option<Cmd>,
 }
@@ -91,7 +99,11 @@ fn main() -> std::process::ExitCode {
         Some(Cmd::PrintDefaults) => config::defaults_text().map(|t| print!("{t}")),
         None => {
             init_logging();
-            run(cli.nested, cli.config)
+            let paths = match cli.greeter {
+                Some(command) => Paths::greeter(command),
+                None => Paths::standard(cli.config),
+            };
+            run(cli.nested, paths)
         }
     };
     rot_core::cli::finish("rot-wm", result)
@@ -113,8 +125,7 @@ fn check_config(user: Option<PathBuf>) -> Result<()> {
     }
 }
 
-fn run(nested: bool, user_config: Option<PathBuf>) -> Result<()> {
-    let paths = Paths::standard(user_config);
+fn run(nested: bool, paths: Paths) -> Result<()> {
     let config = paths.load().unwrap_or_else(|errs| {
         for e in &errs {
             error!("config: {e}");

@@ -502,6 +502,18 @@ impl Validated {
         self.outputs.iter().find(|(o, _)| o.name == name)
     }
 
+    fn into_greeter(mut self, command: Vec<String>) -> Validated {
+        self.bindings.clear();
+        self.rules.clear();
+        self.autostart = vec![command];
+        self.raw.general.gaps_inner = 0.0;
+        self.raw.general.gaps_outer = 0.0;
+        self.raw.general.border_width = 0.0;
+        self.raw.xwayland.enable = false;
+        self.raw.idle.lock_after = 0;
+        self
+    }
+
     #[allow(clippy::panic)]
     pub fn defaults() -> Validated {
         from_layers(&[]).unwrap_or_else(|e| panic!("built-in wm.toml is invalid: {}", e.join("; ")))
@@ -716,6 +728,7 @@ pub fn from_layers(layers: &[(Option<&Path>, &str)]) -> Result<Validated, Vec<St
 pub struct Paths {
     pub machine: PathBuf,
     pub user: Option<PathBuf>,
+    pub greeter: Option<Vec<String>>,
 }
 
 impl Paths {
@@ -728,6 +741,15 @@ impl Paths {
         Paths {
             machine: PathBuf::from("/etc/rot/wm.toml"),
             user,
+            greeter: None,
+        }
+    }
+
+    pub fn greeter(command: Vec<String>) -> Paths {
+        Paths {
+            machine: PathBuf::from("/etc/rot/greeter-wm.toml"),
+            user: None,
+            greeter: Some(command),
         }
     }
 
@@ -746,7 +768,11 @@ impl Paths {
         if let Some(p) = &self.user {
             layers.push((Some(p), &user));
         }
-        validate_layers(&layers)
+        let v = validate_layers(&layers)?;
+        Ok(match &self.greeter {
+            Some(command) => v.into_greeter(command.clone()),
+            None => v,
+        })
     }
 }
 

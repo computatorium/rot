@@ -7,7 +7,7 @@ use crate::backends::nm::{NetState, Security};
 use crate::backends::outputs::Head;
 use crate::backends::power::{Battery, Profiles};
 use crate::backends::users::UsersState;
-use rot_core::greeter::Flag;
+use rot_core::greeter::{Flag, Kind};
 use rot_desktop::printers::{Found, Overview};
 use rot_desktop::region::Region;
 
@@ -111,6 +111,9 @@ pub enum Op {
     LoginFlag {
         flag: Flag,
         on: bool,
+    },
+    LoginKind {
+        kind: Kind,
     },
 
     OutEnabled {
@@ -272,7 +275,10 @@ impl Op {
     }
 
     pub fn is_login(&self) -> bool {
-        matches!(self, Op::LoginSession { .. } | Op::LoginFlag { .. })
+        matches!(
+            self,
+            Op::LoginSession { .. } | Op::LoginFlag { .. } | Op::LoginKind { .. }
+        )
     }
 
     pub fn is_bluetooth(&self) -> bool {

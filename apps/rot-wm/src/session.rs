@@ -22,6 +22,7 @@ pub struct Startup {
     theme_done: bool,
     xwayland_done: bool,
     autostarted: bool,
+    greeter_pid: Option<u32>,
 
     pub started: bool,
     idle: Idle,
@@ -146,7 +147,16 @@ impl Rot {
         }
     }
 
+    fn stop(&mut self) {
+        self.c.exiting = true;
+        self.c.signal.stop();
+    }
+
     pub fn child_exited(&mut self, pid: u32) {
+        if self.c.startup.greeter_pid == Some(pid) {
+            info!("greeter exited");
+            self.stop();
+        }
         for slot in [
             &mut self.c.startup.reader_pid,
             &mut self.c.startup.agent_pid,
@@ -178,7 +188,13 @@ impl Rot {
             info!(count = cmds.len(), "running autostart");
         }
         for argv in cmds {
-            spawn::spawn(&argv, &self.c.child_env);
+            let pid = spawn::spawn(&argv, &self.c.child_env);
+            if self.c.config_paths.greeter.is_some() {
+                self.c.startup.greeter_pid = pid;
+                if pid.is_none() {
+                    self.stop();
+                }
+            }
         }
     }
 

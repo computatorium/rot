@@ -3,6 +3,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use rot_core::catalog::{self, Catalog};
+use rot_core::greeter::{Greeter, TUIGREET, command_of, with_command};
 use rot_storage::{Step, write_file_step};
 use rot_sys::cancel::CancelToken;
 use rot_sys::process::Cmd;
@@ -22,50 +23,16 @@ pub struct Facts {
     pub pacman_conf: String,
     pub greetd_conf: Option<String>,
 
-    pub greetd_cmd_owner: Option<String>,
+    pub greetd_owners: BTreeSet<String>,
 
     pub enabled_units: Vec<String>,
 
     pub keys: Vec<String>,
 }
 
-pub fn greetd_cmd(conf: &str) -> Option<String> {
-    let v: toml::Value = toml::from_str(conf).ok()?;
-    let cmd = v.get("default_session")?.get("command")?.as_str()?;
-    let mut words = cmd.split_whitespace();
-    words.find(|w| *w == "--cmd")?;
-    words.next().map(str::to_string)
-}
-
-pub fn greetd_without_cmd(conf: &str) -> String {
-    let mut out = String::new();
-    let mut in_default = false;
-    for line in conf.lines() {
-        let t = line.trim();
-        if t.starts_with('[') {
-            in_default = t == "[default_session]";
-        }
-        if in_default && t.starts_with("command") && t.contains("--cmd") {
-            let (key, value) = line.split_once('=').unwrap_or((line, ""));
-            let value = value.trim().trim_matches('"');
-            let mut words: Vec<&str> = Vec::new();
-            let mut it = value.split_whitespace().peekable();
-            while let Some(w) = it.next() {
-                if w == "--cmd" {
-                    while it.peek().is_some_and(|n| !n.starts_with("--")) {
-                        it.next();
-                    }
-                    continue;
-                }
-                words.push(w);
-            }
-            out.push_str(&format!("{}= \"{}\"\n", key, words.join(" ")));
-            continue;
-        }
-        out.push_str(line);
-        out.push('\n');
-    }
-    out
+fn greeter_of(conf: &str) -> Option<Greeter> {
+    let table: toml::Table = toml::from_str(conf).ok()?;
+    Greeter::parse(command_of(&table)?).ok()
 }
 
 pub fn pacman_conf_without_rot(conf: &str) -> String {
@@ -115,19 +82,26 @@ impl Facts {
             .with_context(|| format!("reading {PACMAN_CONF}"))?;
         let greetd_conf =
             rot_sys::fsutil::read_capped(std::path::Path::new(GREETD_CONF), 1 << 20).ok();
-        let greetd_cmd_owner = greetd_conf.as_deref().and_then(greetd_cmd).and_then(|p| {
-            let path = if p.starts_with('/') {
-                p
-            } else {
-                rot_sys::tools::find(&p)?.to_string_lossy().into_owned()
-            };
-            let out = Cmd::tool("pacman")
-                .ok()?
-                .args(["-Qqo", "--", path.as_str()])
-                .capture(&cancel)
-                .ok()?;
-            out.success().then(|| out.stdout_str().trim().to_string())
-        });
+        let greetd_owners = greetd_conf
+            .as_deref()
+            .and_then(greeter_of)
+            .map(|g| g.programs())
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|p| {
+                let path = if p.starts_with('/') {
+                    p
+                } else {
+                    rot_sys::tools::find(&p)?.to_string_lossy().into_owned()
+                };
+                let out = Cmd::tool("pacman")
+                    .ok()?
+                    .args(["-Qqo", "--", path.as_str()])
+                    .capture(&cancel)
+                    .ok()?;
+                out.success().then(|| out.stdout_str().trim().to_string())
+            })
+            .collect();
         let enabled_units = ROT_UNITS
             .iter()
             .filter(|(u, wants)| Path::new(&format!("/etc/systemd/system/{wants}/{u}")).exists())
@@ -151,7 +125,7 @@ impl Facts {
             installed,
             pacman_conf,
             greetd_conf,
-            greetd_cmd_owner,
+            greetd_owners,
             enabled_units,
             keys,
         })
@@ -204,19 +178,18 @@ pub fn plan(f: &Facts, stamp: &str) -> Result<LayerPlan> {
         steps.push(backup(PACMAN_CONF, stamp));
         steps.push(write_file_step(PACMAN_CONF, &new_pacman, 0o644));
     }
-    if let (Some(conf), Some(owner)) = (&f.greetd_conf, &f.greetd_cmd_owner)
-        && packages.contains(owner)
+    if let Some(conf) = &f.greetd_conf
+        && let Some(owner) = f.greetd_owners.iter().find(|o| packages.contains(*o))
+        && let Some(current) = greeter_of(conf)
+        && let Ok(table) = with_command(conf, &Greeter::tuigreet(None))
+        && let Ok(fallback) = toml::to_string(&table)
     {
         lines.push(format!(
-            "The login screen starts {} from {owner}: tuigreet will offer the installed sessions instead (backup {GREETD_CONF}.rot-removed-{stamp}). Install another desktop first if you want a graphical session.",
-            greetd_cmd(conf).unwrap_or_default()
+            "The login screen starts {} from {owner}: {TUIGREET} will take its place and offer the installed sessions (backup {GREETD_CONF}.rot-removed-{stamp}). Install another desktop first if you want a graphical session.",
+            current.render()
         ));
         steps.push(backup(GREETD_CONF, stamp));
-        steps.push(write_file_step(
-            GREETD_CONF,
-            &greetd_without_cmd(conf),
-            0o644,
-        ));
+        steps.push(write_file_step(GREETD_CONF, &fallback, 0o644));
     }
     for u in &f.enabled_units {
         lines.push(format!("Disable {u}."));
