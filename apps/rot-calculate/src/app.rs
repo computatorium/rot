@@ -1,9 +1,9 @@
 use rot_core::config::{LayerTexts, Loaded as ConfigLoaded};
 use rot_ui::standard::{Component, problem_line};
 use rot_ui::{
-    Align, App, Button, ClipData, Container, Event, Id, JobFailed, Layout, List, ListRow, MenuBar,
-    MenuItem, MenuSpec, Message, Separator, Space, SplitPane, StatusBar, TEXT_MIMES, TextArea,
-    Tone, Track, Ui, Waker, WidgetId, standard_menu_bar,
+    Align, App, Button, ClipData, Container, Event, Id, JobFailed, Layout, List, ListRow, Menu,
+    MenuBar, MenuItem, MenuSpec, Message, Separator, Space, SplitPane, StatusBar, TEXT_MIMES,
+    TextArea, Tone, Track, Ui, Waker, WidgetId, standard_menu_bar,
 };
 
 use crate::highlight::Highlight;
@@ -122,11 +122,16 @@ fn menu_bar(calc: &Calc, mode: Mode) -> MenuBar {
             item("Select all", "select_all"),
             sep(),
             item("Copy result", "copy_result"),
-            item("Duplicate line", "duplicate_line"),
-            item("Delete line", "delete_line"),
-            item("Move line up", "move_line_up"),
-            item("Move line down", "move_line_down"),
-            item("Join lines", "join_lines"),
+            MenuItem::submenu(
+                "Lines",
+                Menu::new(vec![
+                    item("Duplicate line", "duplicate_line"),
+                    item("Delete line", "delete_line"),
+                    item("Move line up", "move_line_up"),
+                    item("Move line down", "move_line_down"),
+                    item("Join lines", "join_lines"),
+                ]),
+            ),
             sep(),
             item("Complete name", "complete"),
         ],
@@ -659,7 +664,7 @@ impl Calculator {
                     self.problem(ui, format!("{e:#}"));
                 }
             }
-            "units" => {
+            "units" | "find" => {
                 ui.open_dialog(crate::browser::units_dialog(self.engine.unit_rows()));
             }
             "update_rates" => self.update_rates(ui),
