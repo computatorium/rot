@@ -10,6 +10,7 @@ const RECENT_MAX: usize = 8;
 pub struct Recent {
     pub path: String,
     pub key_file: String,
+    pub name: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -43,13 +44,25 @@ impl State {
         self.recent.iter().find(|r| r.path == path)
     }
 
+    pub fn name(&mut self, path: &str, name: &str) -> bool {
+        match self.recent.iter_mut().find(|r| r.path == path) {
+            Some(r) if r.name != name => {
+                r.name = name.to_string();
+                true
+            }
+            _ => false,
+        }
+    }
+
     pub fn remember(&mut self, path: &str, key_file: &str) {
+        let name = self.find(path).map(|r| r.name.clone()).unwrap_or_default();
         self.recent.retain(|r| r.path != path);
         self.recent.insert(
             0,
             Recent {
                 path: path.to_string(),
                 key_file: key_file.to_string(),
+                name,
             },
         );
         self.recent.truncate(RECENT_MAX);

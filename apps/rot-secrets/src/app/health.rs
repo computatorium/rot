@@ -77,7 +77,7 @@ fn counts_of(report: &HealthReport) -> [usize; 6] {
 }
 
 impl HealthView {
-    pub fn build(ui: &mut Ui, parent: Id<Container>, breach: bool) -> HealthView {
+    pub fn build(ui: &mut Ui, parent: Id<Container>, breach_on: bool) -> HealthView {
         let root = ui.add(
             parent,
             Container::new(),
@@ -114,14 +114,15 @@ impl HealthView {
         );
         let breach = ui.add(
             controls,
-            Switch::new("Check for breached passwords", breach),
+            Switch::new("Check for breached passwords", breach_on),
             Layout::default().grow(1.0),
         );
         let check = ui.add(
             controls,
             Button::new("Check now").style(ButtonStyle::Primary),
-            Layout::default(),
+            Layout::default().shrink(0.0),
         );
+        ui.set_disabled(check, !breach_on);
         ui.add(
             root,
             Label::new(NOTE).tone(Tone::Muted).wrap(true),
@@ -267,18 +268,20 @@ impl Secrets {
         }
         let opts = self.health_options(ui);
         let cancel = CancelToken::new();
-        let text = if opts.pwned {
-            "Checking passwords against known breaches\u{2026}"
-        } else {
-            "Checking passwords\u{2026}"
-        };
-        self.vault.task.start(ui, text, cancel.clone());
+        self.vault.task.start(
+            ui,
+            "Checking passwords against known breaches\u{2026}",
+            cancel.clone(),
+        );
         ui.set_disabled(self.vault.health.check, true);
         self.vault_send(ui, Req::Health { opts, cancel });
     }
 
     pub(crate) fn health_finished(&mut self, ui: &mut Ui) {
-        ui.set_disabled(self.vault.health.check, false);
+        let on = ui
+            .get(self.vault.health.breach)
+            .is_some_and(Switch::value);
+        ui.set_disabled(self.vault.health.check, !on);
     }
 
     pub(crate) fn health_done(&mut self, ui: &mut Ui, report: &HealthReport) {
@@ -299,6 +302,7 @@ impl Secrets {
                 None
             }
             Event::Toggled(w, on) if w == self.vault.health.breach.id() => {
+                ui.set_disabled(self.vault.health.check, !on || self.vault.task.running());
                 if let Err(e) = self
                     .component
                     .set_value("health.pwned", toml::Value::Boolean(on))

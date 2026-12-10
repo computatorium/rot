@@ -160,6 +160,7 @@ impl DialogLogic for Dialog {
     fn build(&mut self, ui: &mut Ui, body: WidgetId, _primary: Option<Id<Button>>) {
         let s = &self.view.settings;
         let col = column(ui, body);
+        ui.add(col, super::vault_page::heading("General"), Layout::default());
         let grid = dialogs::grid(ui, col);
         let text = |ui: &mut Ui, grid: Id<Container>, label: &str, key: &str, value: &str| {
             dialogs::caption(ui, grid, label);
@@ -188,14 +189,15 @@ impl DialogLogic for Dialog {
             Layout::default(),
         );
         ui.set_name(compress, COMPRESS);
-        dialogs::caption(ui, grid, "Versions kept");
-        let line = ui.add(
-            grid,
+        ui.add(col, super::vault_page::heading("History"), Layout::default());
+        let history = ui.add(
+            col,
             Container::new(),
-            Layout::row().gap(Space::Sm).align(Align::Center),
+            Layout::grid(3).gap(Space::Sm).align(Align::Center),
         );
+        dialogs::caption(ui, history, "Versions kept");
         let items = ui.add(
-            line,
+            history,
             SpinBox::new(0.0, MAX_ITEMS, f64::from(s.history_max_items.max(0)))
                 .step(1.0)
                 .suffix(" per item"),
@@ -203,19 +205,14 @@ impl DialogLogic for Dialog {
         );
         ui.set_name(items, ITEMS);
         let items_all = ui.add(
-            line,
+            history,
             Checkbox::new("Keep all", s.history_max_items < 0),
             Layout::default(),
         );
         ui.set_name(items_all, ITEMS_ALL);
-        dialogs::caption(ui, grid, "History size");
-        let line = ui.add(
-            grid,
-            Container::new(),
-            Layout::row().gap(Space::Sm).align(Align::Center),
-        );
+        dialogs::caption(ui, history, "Size limit");
         let size = ui.add(
-            line,
+            history,
             SpinBox::new(0.0, MAX_MIB, to_mib(s.history_max_size))
                 .step(1.0)
                 .suffix(" MiB"),
@@ -223,16 +220,12 @@ impl DialogLogic for Dialog {
         );
         ui.set_name(size, SIZE);
         let size_all = ui.add(
-            line,
+            history,
             Checkbox::new("No limit", s.history_max_size < 0),
             Layout::default(),
         );
         ui.set_name(size_all, SIZE_ALL);
-        ui.add(
-            col,
-            Label::new("Encryption").tone(Tone::Muted),
-            Layout::default(),
-        );
+        ui.add(col, super::vault_page::heading("Security"), Layout::default());
         SecurityControls::add(ui, col, self.view.security);
         ui.add(
             col,

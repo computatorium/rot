@@ -626,6 +626,8 @@ impl Secrets {
             t.dedup();
             t
         };
+        let (path, name) = (listing.info.path.display().to_string(), listing.info.name.clone());
+        self.unlock_named(&path, &name);
         let conflicts = listing.conflicts.len();
         let summary = format!(
             "{} \u{b7} {}",

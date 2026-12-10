@@ -77,7 +77,7 @@ impl Unlock {
         let title = ui.add(card, super::vault_page::heading(TITLE), Layout::default());
         let subtitle = ui.add(
             card,
-            Label::new("").tone(Tone::Muted).wrap(true),
+            Label::new("").wrap(true),
             Layout::default(),
         );
         let recent_row = ui.add(card, Container::new(), row());
@@ -113,10 +113,15 @@ impl Unlock {
             Layout::default(),
         );
         ui.set_hidden(hardware_row, true);
-        let progress = ui.add(card, Progress::new().indeterminate(true), Layout::default());
+        let status = ui.add(
+            card,
+            Container::new(),
+            Layout::column().align(Align::Stretch).min_h(m.control_h),
+        );
+        let progress = ui.add(status, Progress::new().indeterminate(true), Layout::default());
         ui.set_hidden(progress, true);
         let error = ui.add(
-            card,
+            status,
             Label::new("").tone(Tone::Urgent).wrap(true),
             Layout::default(),
         );
@@ -186,7 +191,7 @@ impl Secrets {
             .map(|p| p.display().to_string())
             .or_else(|| paths.first().cloned());
         self.unlock.path = current.as_ref().map(PathBuf::from);
-        let labels: Vec<String> = paths.iter().map(|p| display_name(p)).collect();
+        let labels: Vec<String> = paths.iter().map(|p| self.unlock_label(p)).collect();
         let at = current
             .as_ref()
             .and_then(|c| paths.iter().position(|p| p == c));
@@ -208,7 +213,10 @@ impl Secrets {
 
     fn unlock_describe(&mut self, ui: &mut Ui) {
         let (title, text) = match &self.unlock.path {
-            Some(p) => (vault_title(p), p.display().to_string()),
+            Some(p) => (
+                self.vault_name(&p.display().to_string()),
+                p.display().to_string(),
+            ),
             None => (
                 TITLE.to_string(),
                 "Create a vault, or open one you already have.".to_string(),
@@ -399,6 +407,34 @@ impl Secrets {
         }
     }
 
+    pub(crate) fn vault_name(&self, path: &str) -> String {
+        self.state
+            .find(path)
+            .map(|r| r.name.clone())
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| stem(path))
+    }
+
+    fn unlock_label(&self, path: &str) -> String {
+        let name = self.vault_name(path);
+        match std::path::Path::new(path)
+            .parent()
+            .and_then(|d| d.file_name())
+            .and_then(|n| n.to_str())
+        {
+            Some(dir) => format!("{name}  ({dir})"),
+            None => name,
+        }
+    }
+
+    pub(crate) fn unlock_named(&mut self, path: &str, name: &str) {
+        if self.state.name(path, name)
+            && let Err(e) = self.state.save()
+        {
+            report_state_error(&e);
+        }
+    }
+
     pub(crate) fn unlock_remember(&mut self, path: &str, key_file: &str) {
         let keep = if self.config.vault.remember_key_file {
             key_file
@@ -416,25 +452,10 @@ fn report_state_error(e: &anyhow::Error) {
     eprintln!("rot-secrets: cannot remember the vault: {e:#}");
 }
 
-fn vault_title(path: &std::path::Path) -> String {
-    path.file_stem()
-        .and_then(|n| n.to_str())
-        .map_or_else(|| TITLE.to_string(), str::to_string)
-}
-
-fn display_name(path: &str) -> String {
-    let p = std::path::Path::new(path);
-    let name = p
+fn stem(path: &str) -> String {
+    std::path::Path::new(path)
         .file_stem()
         .and_then(|n| n.to_str())
         .unwrap_or(path)
-        .to_string();
-    match p
-        .parent()
-        .and_then(|d| d.file_name())
-        .and_then(|n| n.to_str())
-    {
-        Some(dir) => format!("{name}  ({dir})"),
-        None => name,
-    }
+        .to_string()
 }

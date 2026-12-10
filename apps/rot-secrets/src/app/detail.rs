@@ -102,6 +102,7 @@ pub struct Detail {
     meta: Id<Label>,
     badges: Id<Container>,
     rows: Id<Container>,
+    footer: Id<Container>,
     files: Vec<FileRow>,
     history: Option<Id<Button>>,
     current: Option<EntryDetail>,
@@ -118,9 +119,24 @@ impl Detail {
             Label::new("Select an item to see its details.").tone(Tone::Muted),
             Layout::default().grow(1.0).align_self(Align::Center),
         );
-        let root = ui.add(parent, Container::new(), Layout::scroll());
-        let body = ui.add(
+        let root = ui.add(
+            parent,
+            Container::new(),
+            Layout::column().align(Align::Stretch),
+        );
+        let scroll = ui.add(root, Container::new(), Layout::scroll());
+        let footer = ui.add(
             root,
+            Container::new(),
+            Layout::row()
+                .gap(Space::Sm)
+                .pad(Space::Md)
+                .align(Align::Center)
+                .shrink(0.0),
+        );
+        ui.set_hidden(footer, true);
+        let body = ui.add(
+            scroll,
             Container::new(),
             Layout::column()
                 .gap(Space::Md)
@@ -162,6 +178,7 @@ impl Detail {
             meta,
             badges,
             rows,
+            footer,
             files: Vec::new(),
             history: None,
             current: None,
@@ -222,7 +239,8 @@ impl Secrets {
         self.detail.files.clear();
         self.detail.history = None;
         self.detail.code.clear();
-        for parent in [self.detail.rows, self.detail.badges] {
+        ui.set_hidden(self.detail.footer, true);
+        for parent in [self.detail.rows, self.detail.badges, self.detail.footer] {
             for child in ui.children(parent).to_vec() {
                 ui.remove(child);
             }
@@ -401,11 +419,12 @@ impl Secrets {
         }
         let files = d.attachment_list.clone();
         self.attachments_show(ui, &files);
+        ui.set_hidden(self.detail.footer, d.history.is_empty());
         if !d.history.is_empty() {
             let b = ui.add(
-                self.detail.rows,
+                self.detail.footer,
                 Button::new(format!("History ({})", d.history.len())).style(ButtonStyle::Compact),
-                Layout::default().align_self(Align::Start),
+                Layout::default().shrink(0.0),
             );
             self.detail.history = Some(b);
         }

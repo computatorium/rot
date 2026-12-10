@@ -30,6 +30,8 @@ const PIN_MIN: u32 = 4;
 const PIN_MAX: u32 = 12;
 const PIN_FALLBACK: f64 = 6.0;
 const HISTORY_ROWS: usize = 4;
+const HISTORY_SHOW: &str = "History";
+const HISTORY_HIDE: &str = "Hide history";
 const MASK: &str = "\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}";
 const CLASSES: [&str; 4] = [
     "Lower case letters",
@@ -88,6 +90,8 @@ struct State {
 }
 
 struct HistoryUi {
+    toggle: Id<Button>,
+    section: Id<Container>,
     list: Id<List>,
     copy: Id<Button>,
     clear: Id<Button>,
@@ -95,6 +99,7 @@ struct HistoryUi {
 
 struct History {
     shown: bool,
+    open: bool,
     items: Vec<genhistory::Item>,
     ui: Option<HistoryUi>,
     pick: Option<usize>,
@@ -116,16 +121,17 @@ fn history_rows(items: &[genhistory::Item]) -> Vec<ListRow> {
 
 impl History {
     fn build(&mut self, ui: &mut Ui, body: WidgetId) {
+        let toggle = ui.add(
+            body,
+            Button::new(HISTORY_SHOW).style(ButtonStyle::Compact),
+            Layout::default().align_self(Align::Start),
+        );
         let col = ui.add(
             body,
             Container::new(),
             Layout::column().gap(Space::Sm).align(Align::Stretch),
         );
-        ui.add(
-            col,
-            Label::new("History").tone(Tone::Muted),
-            Layout::default(),
-        );
+        ui.set_hidden(col, true);
         let list = ui.add(
             col,
             List::new(history_rows(&self.items)).visible_rows(HISTORY_ROWS),
@@ -142,7 +148,13 @@ impl History {
             Button::new("Clear history").style(ButtonStyle::Compact),
             Layout::default(),
         );
-        self.ui = Some(HistoryUi { list, copy, clear });
+        self.ui = Some(HistoryUi {
+            toggle,
+            section: col,
+            list,
+            copy,
+            clear,
+        });
         self.sync(ui);
     }
 
@@ -158,6 +170,17 @@ impl History {
             return LogicOut::Pass;
         };
         match e {
+            Event::Clicked(w) if *w == h.toggle.id() => {
+                self.open = !self.open;
+                ui.set_hidden(h.section, !self.open);
+                let label = if self.open {
+                    HISTORY_HIDE
+                } else {
+                    HISTORY_SHOW
+                };
+                ui.update(h.toggle, |b| b.set_label(label));
+                LogicOut::Handled
+            }
             Event::Clicked(w) if *w == h.copy.id() => {
                 let at = ui.get(h.list).and_then(List::value).or(Some(0));
                 self.pick = at.filter(|i| *i < self.items.len());
@@ -260,7 +283,11 @@ fn combo<S: Into<String>>(
     parent: impl Into<WidgetId>,
     items: impl IntoIterator<Item = S>,
 ) -> Id<ComboBox> {
-    ui.add(parent, ComboBox::new(items, Some(0)), Layout::default())
+    ui.add(
+        parent,
+        ComboBox::new(items, Some(0)),
+        Layout::default().shrink(0.0),
+    )
 }
 
 fn number(ui: &Ui, id: Id<SpinBox>) -> u32 {
@@ -296,24 +323,27 @@ fn word_list_ty() -> Ty {
 impl Controls {
     fn build(ui: &mut Ui, body: WidgetId, presets: &[Preset]) -> Option<Controls> {
         let mut inputs: Vec<WidgetId> = Vec::new();
-        let top = grid(ui, body);
-        caption(ui, top, "Password");
-        let output = ui.add(top, TextInput::new(), Layout::default().grow(1.0));
+        let head = ui.add(
+            body,
+            Container::new(),
+            Layout::column().gap(Space::Sm).align(Align::Stretch),
+        );
+        let output = ui.add(head, TextInput::new().mono(), Layout::default());
         ui.set_name(output, PASSWORD);
-        caption(ui, top, "Strength");
         let meter = ui.add(
-            top,
+            head,
             LevelMeter::new("Strength")
                 .levels(2.0, 2.0)
                 .show_value(true),
-            Layout::default().grow(1.0),
+            Layout::default(),
         );
-        ui.add(top, Label::new(""), Layout::default());
         let note = ui.add(
-            top,
+            head,
             Label::new("").tone(Tone::Urgent).wrap(true),
-            Layout::default().grow(1.0),
+            Layout::default(),
         );
+        ui.set_hidden(note, true);
+        let top = grid(ui, body);
         caption(ui, top, "Preset");
         let prow = row(ui, top);
         let preset = ui.add(
@@ -654,6 +684,7 @@ impl State {
             let b = m.set_value_text(value_text);
             a || b
         });
+        ui.set_hidden(c.note, note.is_empty());
         ui.update(c.note, |l| l.set_text(note));
     }
 
@@ -682,6 +713,7 @@ impl State {
                 .map_err(|e| format!("{e:#}"))
         });
         if let Err(e) = stored {
+            ui.set_hidden(c.note, false);
             ui.update(c.note, |l| l.set_text(e));
         }
         self.layout(ui, c);
@@ -861,6 +893,7 @@ pub fn generator(
         controls: None,
         history: History {
             shown: history.is_some(),
+            open: false,
             items: history.unwrap_or_default(),
             ui: None,
             pick: None,

@@ -1,11 +1,11 @@
 use std::path::PathBuf;
 
-use rot_core::locale::{self, CivilDate};
+use rot_core::locale::{self, CivilDate, DateStyle};
 use rot_kdbx::Value;
 use rot_sys::secret::Secret;
 use rot_ui::{
     Align, Button, ButtonStyle, Checkbox, ComboBox, Container, DateEdit, DialogResult, Event,
-    FILE_OK, FileDialog, Id, Label, Layout, LevelMeter, Space, SpinBox, Switch, TagInput, TextArea,
+    FILE_OK, FileDialog, Id, Label, Layout, LevelMeter, MessageDialog, Space, SpinBox, Switch, TagInput, TextArea,
     TextInput, TimeEdit, Tone, Ui, WidgetId,
 };
 use rot_vault::Uuid;
@@ -125,6 +125,7 @@ pub struct Editor {
     tags: Id<TagInput>,
     expires: Id<Checkbox>,
     date: Id<DateEdit>,
+    date_note: Id<Label>,
     time: Id<TimeEdit>,
     error: Id<Label>,
     save: Id<Button>,
@@ -134,6 +135,8 @@ pub struct Editor {
     groups: Vec<Vec<String>>,
     origin: Vec<String>,
     saving: bool,
+    asking: bool,
+    snapshot: String,
     current: Kind,
     otp: Option<Secret>,
     url_rows: Vec<UrlRow>,
@@ -226,16 +229,21 @@ impl Editor {
             Container::new(),
             Layout::column().align(Align::Stretch).grow(1.0),
         );
-        let scroll = ui.add(root, Container::new(), Layout::scroll());
+        let header = ui.add(
+            root,
+            Container::new(),
+            Layout::column()
+                .pad(Space::Md)
+                .align(Align::Stretch)
+                .shrink(0.0),
+        );
+        let heading = ui.add(header, super::vault_page::heading(""), Layout::default());
+        let scroll = ui.add(root, Container::new(), Layout::scroll().pad(Space::Md));
         let body = ui.add(
             scroll,
             Container::new(),
-            Layout::column()
-                .gap(Space::Md)
-                .pad(Space::Md)
-                .align(Align::Stretch),
+            Layout::column().gap(Space::Md).align(Align::Stretch),
         );
-        let heading = ui.add(body, super::vault_page::heading(""), Layout::default());
         let (_, c) = section(ui, body, "Kind");
         let kind = ui.add(
             c,
@@ -258,12 +266,12 @@ impl Editor {
         let generate = ui.add(
             line,
             Button::new("Generate\u{2026}").style(ButtonStyle::Compact),
-            Layout::default(),
+            Layout::default().shrink(0.0),
         );
         let regenerate = ui.add(
             line,
             Button::new("Regenerate").style(ButtonStyle::Compact),
-            Layout::default(),
+            Layout::default().shrink(0.0),
         );
         ui.set_hidden(regenerate, true);
         let meter = ui.add(
@@ -347,13 +355,28 @@ impl Editor {
             Layout::default(),
         );
         let favourite = ui.add(body, Checkbox::new("Favourite", false), Layout::default());
-        let expiry = ui.add(body, Container::new(), row_layout());
-        let expires = ui.add(expiry, Checkbox::new("Expires", false), Layout::default());
+        let expiry = ui.add(
+            body,
+            Container::new(),
+            Layout::column().gap(Space::Xs).align(Align::Stretch),
+        );
+        let expiry_line = ui.add(expiry, Container::new(), row_layout());
+        let expires = ui.add(
+            expiry_line,
+            Checkbox::new("Expires", false),
+            Layout::default(),
+        );
         let today = CivilDate::today().add_days(EXPIRY_DAYS);
-        let date = ui.add(expiry, DateEdit::new(today), Layout::default());
-        let time = ui.add(expiry, TimeEdit::new(12, 0), Layout::default());
+        let date = ui.add(expiry_line, DateEdit::new(today), Layout::default());
+        let time = ui.add(expiry_line, TimeEdit::new(12, 0), Layout::default());
+        let date_note = ui.add(
+            expiry,
+            Label::new(locale::format_date(today, DateStyle::Long)).tone(Tone::Muted),
+            Layout::default(),
+        );
         ui.set_disabled(date, true);
         ui.set_disabled(time, true);
+        ui.set_hidden(date_note, true);
         let autotype = AutotypeForm::build(ui, body);
         let footer = ui.add(
             root,
@@ -411,6 +434,7 @@ impl Editor {
             tags,
             expires,
             date,
+            date_note,
             time,
             error,
             save,
@@ -420,6 +444,8 @@ impl Editor {
             groups: Vec::new(),
             origin: Vec::new(),
             saving: false,
+            asking: false,
+            snapshot: String::new(),
             current: Kind::Login,
             otp: None,
             url_rows: Vec::new(),
@@ -795,10 +821,14 @@ impl Secrets {
         ui.update(self.editor.time, |w| w.set_value(h, m, 0));
         ui.set_disabled(self.editor.date, d.expires.is_none());
         ui.set_disabled(self.editor.time, d.expires.is_none());
+        ui.set_hidden(self.editor.date_note, d.expires.is_none());
         ui.set_hidden(self.editor.error, true);
         ui.set_disabled(self.editor.save, false);
         self.editor.base = d;
         self.editor.saving = false;
+        self.editor.asking = false;
+        self.editor_date_note(ui);
+        self.editor.snapshot = self.editor_state(ui);
         self.editor_rate(ui);
         self.vault_set_enabled(ui, false);
         self.pane(ui, Pane::Editor);
@@ -845,7 +875,74 @@ impl Secrets {
         self.vault_set_enabled(ui, true);
     }
 
+    fn editor_state(&self, ui: &Ui) -> String {
+        let carry = self.editor_collect(ui, true);
+        let e = &self.editor;
+        let pick = |id: Id<ComboBox>| ui.get(id).and_then(ComboBox::value).unwrap_or_default();
+        let mut parts = vec![
+            e.current.label().to_string(),
+            text_of(ui, e.title),
+            text_of(ui, e.username),
+            text_of(ui, e.password),
+            ui.get(e.notes).map(TextArea::text).unwrap_or_default(),
+            ui.get(e.favourite)
+                .is_some_and(Checkbox::value)
+                .to_string(),
+            pick(e.folder).to_string(),
+            ui.get(e.expires).is_some_and(Checkbox::value).to_string(),
+            ui.get(e.date)
+                .map(|d| d.value().to_string())
+                .unwrap_or_default(),
+            format!("{:?}", ui.get(e.time).map(TimeEdit::value)),
+            e.otp
+                .as_ref()
+                .map(|s| s.expose().to_string())
+                .unwrap_or_default(),
+            e.preset.clone().unwrap_or_default(),
+            format!("{:?}", e.autotype.collect(ui)),
+            ui.get(e.tags)
+                .map(|t| format!("{:?}|{}", t.value(), t.pending()))
+                .unwrap_or_default(),
+            carry.urls.join("\u{1e}"),
+        ];
+        parts.extend(
+            carry
+                .custom
+                .iter()
+                .map(|(n, v)| format!("{n}={}", v.as_str())),
+        );
+        parts.extend(e.file_items.iter().map(|f| f.name.clone()));
+        parts.extend(e.removed.iter().cloned());
+        parts.join("\u{1f}")
+    }
+
     pub(crate) fn editor_cancel(&mut self, ui: &mut Ui) {
+        if !self.editor_active() || self.editor.asking {
+            return;
+        }
+        if self.editor_state(ui) == self.editor.snapshot {
+            self.editor_discard(ui);
+            return;
+        }
+        let spec = MessageDialog::confirm(
+            "Discard changes?",
+            "This item has changes that have not been saved.",
+            "Discard",
+        )
+        .cancel_label("Keep editing")
+        .spec();
+        self.editor.asking = true;
+        self.open(ui, spec, Pending::DiscardEditor);
+    }
+
+    pub(crate) fn editor_discard_answered(&mut self, ui: &mut Ui, discard: bool) {
+        self.editor.asking = false;
+        if discard {
+            self.editor_discard(ui);
+        }
+    }
+
+    fn editor_discard(&mut self, ui: &mut Ui) {
         if !self.editor_active() {
             return;
         }
@@ -907,6 +1004,14 @@ impl Secrets {
             Ok(g) => self.editor_fill_password(ui, g.secret.expose(), Some(&name)),
             Err(e) => self.problem(ui, e),
         }
+    }
+
+    fn editor_date_note(&mut self, ui: &mut Ui) {
+        let Some(date) = ui.get(self.editor.date).map(DateEdit::value) else {
+            return;
+        };
+        let text = locale::format_date(date, DateStyle::Long);
+        ui.update(self.editor.date_note, |l| l.set_text(text));
     }
 
     fn editor_rate(&mut self, ui: &mut Ui) {
@@ -1163,6 +1268,11 @@ impl Secrets {
             Event::Toggled(w, on) if w == self.editor.expires.id() => {
                 ui.set_disabled(self.editor.date, !on);
                 ui.set_disabled(self.editor.time, !on);
+                ui.set_hidden(self.editor.date_note, !on);
+                None
+            }
+            Event::Changed(w) if w == self.editor.date.id() => {
+                self.editor_date_note(ui);
                 None
             }
             Event::Toggled(w, on) => {

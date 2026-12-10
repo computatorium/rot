@@ -185,11 +185,13 @@ impl KeyForm {
             ),
             Layout::default(),
         ));
-        self.key_label = Some(ui.add(
+        let key_label = ui.add(
             col,
             Label::new("").tone(Tone::Muted).wrap(true),
             Layout::default(),
-        ));
+        );
+        ui.set_hidden(key_label, true);
+        self.key_label = Some(key_label);
         if !self.slots.is_empty() {
             caption(ui, col, "Hardware key");
             let items = std::iter::once(NO_HARDWARE.to_string()).chain(
@@ -217,6 +219,7 @@ impl KeyForm {
     fn show_key(&self, ui: &mut Ui) {
         if let Some(l) = self.key_label {
             let text = path_text(&self.key_file, "");
+            ui.set_hidden(l, text.is_empty());
             ui.update(l, |l| l.set_text(text));
         }
     }

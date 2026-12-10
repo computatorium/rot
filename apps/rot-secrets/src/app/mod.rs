@@ -46,6 +46,9 @@ use crate::clip;
 use crate::config::Config;
 use crate::gen_dialog;
 
+const STATUS_SECS: u64 = 6;
+const PROBLEM_SECS: u64 = 12;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     Vault,
@@ -98,6 +101,7 @@ pub enum Pending {
     },
     EditorFiles,
     TotpSetup,
+    DiscardEditor,
     Settings(Box<worker::SettingsView>),
     CurrentKey(Box<VaultSettings>),
     ChangeKey(Box<VaultSettings>),
@@ -126,6 +130,7 @@ pub enum Local {
     TotpWarn(u64),
     TotpDue(u64),
     Idle,
+    StatusExpired(u64),
     ForceQuit,
     Session(SessionEvent),
 }
@@ -150,6 +155,7 @@ pub struct Secrets {
     pub(crate) activity: Instant,
     clip: Option<ClipData>,
     clip_token: u64,
+    status_token: u64,
     pub(crate) tags: Vec<(DialogId, Pending)>,
     gen_fill: Option<Fill>,
     initial: Option<PathBuf>,
@@ -295,6 +301,7 @@ impl Secrets {
             activity: Instant::now(),
             clip: None,
             clip_token: 0,
+            status_token: 0,
             tags: Vec::new(),
             gen_fill: None,
             initial,
@@ -313,11 +320,23 @@ impl Secrets {
     pub(crate) fn say(&mut self, ui: &mut Ui, t: impl Into<String>) {
         let t = t.into().split_whitespace().collect::<Vec<_>>().join(" ");
         ui.update(self.status, |s| s.set_message(t, Tone::Normal));
+        self.status_expires(STATUS_SECS);
     }
 
     pub(crate) fn problem(&mut self, ui: &mut Ui, t: impl Into<String>) {
         let t = t.into();
         ui.update(self.status, |s| s.set_message(t, Tone::Urgent));
+        self.status_expires(PROBLEM_SECS);
+    }
+
+    fn status_expires(&mut self, secs: u64) {
+        self.status_token += 1;
+        if let Some(w) = &self.waker {
+            w.send_after(
+                std::time::Duration::from_secs(secs),
+                Local::StatusExpired(self.status_token),
+            );
+        }
     }
 
     fn bind_keys(&mut self, ui: &mut Ui) {
@@ -590,6 +609,7 @@ impl Secrets {
             Pending::AttachmentSave { id, name } => self.attachments_saved(ui, id, name, &r),
             Pending::EditorFiles => self.editor_files_picked(ui, &r),
             Pending::TotpSetup => self.totp_setup_done(ui, &mut r),
+            Pending::DiscardEditor => self.editor_discard_answered(ui, r.is(MESSAGE_CONFIRM)),
             Pending::Settings(view) => self.settings_done(ui, *view, &r),
             Pending::CurrentKey(settings) => self.current_key_done(ui, settings, &mut r),
             Pending::ChangeKey(settings) => self.change_key_done(ui, *settings, &mut r),
@@ -715,6 +735,10 @@ impl Secrets {
             Local::TotpWarn(t) => self.detail_totp_warn(ui, t),
             Local::TotpDue(t) => self.detail_totp_due(ui, t),
             Local::Idle => self.idle_check(ui),
+            Local::StatusExpired(t) if t == self.status_token => {
+                ui.update(self.status, |s| s.clear_message());
+            }
+            Local::StatusExpired(_) => {}
             Local::ForceQuit => ui.quit(),
             Local::Session(e) => self.session_event(ui, e),
             Local::ClearClip(_) => {}
