@@ -101,7 +101,7 @@ impl Image {
     }
 
     pub fn from_png(bytes: &[u8]) -> Result<Image> {
-        Image::from_decoded(rot_codec::decode(bytes, "png", u64::MAX)?)
+        Image::from_decoded(rot_codec::decode_still(bytes, "png", u64::MAX)?)
     }
 
     pub fn from_svg(bytes: &[u8], size: u32) -> Result<Image> {
@@ -120,7 +120,8 @@ impl Image {
         let r = if ext == "svg" {
             Image::from_svg(&bytes, size)
         } else {
-            rot_codec::decode(&bytes, &ext, u64::MAX).and_then(Image::from_decoded)
+            rot_codec::decode_still(&bytes, &ext, u64::from(size).pow(2))
+                .and_then(Image::from_decoded)
         };
         r.with_context(|| format!("loading {}", path.display()))
     }

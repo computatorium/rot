@@ -17,6 +17,33 @@ pub use svg::rasterize_svg;
 
 pub const SOURCE_MAX_PIXELS: u64 = 1 << 28;
 pub const FILE_MAX_BYTES: u64 = 1 << 30;
+const ANIMATION_MAX_BYTES: usize = 512 << 20;
+
+pub(crate) struct FrameBudget {
+    max_frames: usize,
+    bytes: usize,
+}
+
+impl FrameBudget {
+    pub(crate) fn new(max_frames: usize) -> FrameBudget {
+        FrameBudget {
+            max_frames,
+            bytes: 0,
+        }
+    }
+
+    pub(crate) fn admit(&mut self, taken: usize, frame_bytes: usize) -> bool {
+        if taken >= self.max_frames {
+            return false;
+        }
+        let total = self.bytes.saturating_add(frame_bytes);
+        if taken > 0 && total > ANIMATION_MAX_BYTES {
+            return false;
+        }
+        self.bytes = total;
+        true
+    }
+}
 
 const RAW_EXTENSIONS: &[&str] = &[
     "dng", "cr2", "cr3", "crw", "nef", "nrw", "arw", "srf", "sr2", "raf", "orf", "rw2", "pef",
@@ -208,21 +235,29 @@ fn decode_raw(bytes: &[u8]) -> Result<Decoded> {
     raw::decode(bytes)
 }
 
-fn decode_photo(bytes: &[u8]) -> Result<Decoded> {
+fn decode_photo(bytes: &[u8], max_frames: usize) -> Result<Decoded> {
     let fmt = photo::guess(bytes).context("unrecognised image format")?;
-    photo::decode(bytes, fmt)
+    photo::decode(bytes, fmt, max_frames)
 }
 
 pub fn decode(bytes: &[u8], ext: &str, max_pixels: u64) -> Result<Decoded> {
+    decode_frames(bytes, ext, max_pixels, usize::MAX)
+}
+
+pub fn decode_still(bytes: &[u8], ext: &str, max_pixels: u64) -> Result<Decoded> {
+    decode_frames(bytes, ext, max_pixels, 1)
+}
+
+fn decode_frames(bytes: &[u8], ext: &str, max_pixels: u64, max_frames: usize) -> Result<Decoded> {
     let kind = sniff(bytes, ext).context("unrecognised image")?;
     let mut d = match kind {
         Kind::Png => png_io::decode(bytes)?,
         Kind::Svg => decode_svg(bytes, max_pixels)?,
         Kind::Avif => heif::decode(bytes)?,
         Kind::Heif => heif::decode(bytes)?,
-        Kind::Jxl => jxl::decode(bytes)?,
+        Kind::Jxl => jxl::decode(bytes, max_frames)?,
         Kind::Raw => decode_raw(bytes)?,
-        Kind::Photo => decode_photo(bytes)?,
+        Kind::Photo => decode_photo(bytes, max_frames)?,
     };
     for f in &mut d.frames {
         fit_pixels(f, max_pixels);
@@ -231,10 +266,20 @@ pub fn decode(bytes: &[u8], ext: &str, max_pixels: u64) -> Result<Decoded> {
 }
 
 pub fn decode_path(path: &Path, max_pixels: u64) -> Result<Decoded> {
-    let bytes = rot_sys::fsutil::read_bytes_capped(path, FILE_MAX_BYTES)
-        .with_context(|| format!("reading {}", path.display()))?;
+    let bytes = read_source(path)?;
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
     decode(&bytes, ext, max_pixels).with_context(|| format!("decoding {}", path.display()))
+}
+
+pub fn decode_path_still(path: &Path, max_pixels: u64) -> Result<Decoded> {
+    let bytes = read_source(path)?;
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    decode_still(&bytes, ext, max_pixels).with_context(|| format!("decoding {}", path.display()))
+}
+
+fn read_source(path: &Path) -> Result<Vec<u8>> {
+    rot_sys::fsutil::read_bytes_capped(path, FILE_MAX_BYTES)
+        .with_context(|| format!("reading {}", path.display()))
 }
 
 pub fn thumbnail(path: &Path, size: u32) -> Result<Frame> {

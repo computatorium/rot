@@ -7,10 +7,9 @@ use image::codecs::png::PngDecoder;
 use image::codecs::webp::WebPDecoder;
 use image::{AnimationDecoder, DynamicImage, ImageDecoder, ImageFormat};
 
-use crate::{Decoded, EncodeOptions, Format, Frame, SOURCE_MAX_PIXELS};
+use crate::{Decoded, EncodeOptions, Format, Frame, FrameBudget, SOURCE_MAX_PIXELS};
 
 const ALLOC_MAX: u64 = 2 << 30;
-const ANIMATION_MAX_BYTES: usize = 512 << 20;
 
 fn limits() -> image::Limits {
     let mut l = image::Limits::default();
@@ -63,17 +62,16 @@ fn still(img: &DynamicImage) -> Result<Frame> {
     Frame::new(img.width(), img.height(), to_rgba8(img)).context("image pixel data")
 }
 
-fn animation(frames: image::Frames<'_>) -> Result<Vec<Frame>> {
+fn animation(frames: image::Frames<'_>, max_frames: usize) -> Result<Vec<Frame>> {
     let mut out = Vec::new();
-    let mut bytes = 0usize;
-    for f in frames {
+    let mut budget = FrameBudget::new(max_frames);
+    for f in frames.take(max_frames) {
         let f = f.context("decoding an animation frame")?;
         let (num, den) = f.delay().numer_denom_ms();
         let delay = Duration::from_millis(u64::from(num) / u64::from(den.max(1)));
         let buf = f.into_buffer();
         let (w, h) = buf.dimensions();
-        bytes += buf.as_raw().len();
-        if !out.is_empty() && bytes > ANIMATION_MAX_BYTES {
+        if !budget.admit(out.len(), buf.as_raw().len()) {
             break;
         }
         let mut fr = Frame::new(w, h, buf.into_raw()).context("animation frame")?;
@@ -86,7 +84,7 @@ fn animation(frames: image::Frames<'_>) -> Result<Vec<Frame>> {
     Ok(out)
 }
 
-pub(crate) fn decode(bytes: &[u8], fmt: ImageFormat) -> Result<Decoded> {
+pub(crate) fn decode(bytes: &[u8], fmt: ImageFormat, max_frames: usize) -> Result<Decoded> {
     let cur = Cursor::new(bytes);
     let orientation = exif_orientation(bytes);
     let (frames, icc) = match fmt {
@@ -94,7 +92,7 @@ pub(crate) fn decode(bytes: &[u8], fmt: ImageFormat) -> Result<Decoded> {
             let mut d = GifDecoder::new(cur).context("reading the GIF header")?;
             check_dims(d.dimensions())?;
             d.set_limits(limits())?;
-            (animation(d.into_frames())?, None)
+            (animation(d.into_frames(), max_frames)?, None)
         }
         ImageFormat::WebP => {
             let mut d = WebPDecoder::new(cur).context("reading the WebP header")?;
@@ -102,7 +100,7 @@ pub(crate) fn decode(bytes: &[u8], fmt: ImageFormat) -> Result<Decoded> {
             d.set_limits(limits())?;
             let icc = d.icc_profile()?;
             if d.has_animation() {
-                (animation(d.into_frames())?, icc)
+                (animation(d.into_frames(), max_frames)?, icc)
             } else {
                 (vec![still(&DynamicImage::from_decoder(d)?)?], icc)
             }
@@ -113,7 +111,7 @@ pub(crate) fn decode(bytes: &[u8], fmt: ImageFormat) -> Result<Decoded> {
             d.set_limits(limits())?;
             let icc = d.icc_profile()?;
             if d.is_apng()? {
-                (animation(d.apng()?.into_frames())?, icc)
+                (animation(d.apng()?.into_frames(), max_frames)?, icc)
             } else {
                 (vec![still(&DynamicImage::from_decoder(d)?)?], icc)
             }

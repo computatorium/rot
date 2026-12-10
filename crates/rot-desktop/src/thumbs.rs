@@ -92,7 +92,7 @@ pub fn fetch(path: &Path, size: Size) -> Option<rot_codec::Frame> {
         return None;
     }
     if let Some(cached) = lookup(path, size)
-        && let Ok(mut d) = rot_codec::decode_path(&cached, u64::MAX)
+        && let Ok(mut d) = rot_codec::decode_path_still(&cached, u64::from(size.px()).pow(2))
         && let Some(f) = d.frames.pop()
     {
         return Some(f);
