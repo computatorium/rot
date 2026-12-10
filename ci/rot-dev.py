@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import socket
 import subprocess
@@ -124,6 +125,21 @@ KEY_UID = "Rot Package Signing <packages@rot.invalid>"
 def gpg(*a: str | Path, capture: bool = True, input_text: str | None = None) -> str:
     return run(["gpg", "--homedir", KEY_HOME, "--batch", *a], capture=capture, input_text=input_text)
 
+def keyring_attrs(fpr: str) -> list[str]:
+    return ["service", "rot-dev", "purpose", "package-signing", "fingerprint", fpr]
+
+def signing_passphrase(fpr: str) -> str | None:
+    if shutil.which("secret-tool") is None:
+        return None
+    r = subprocess.run(["secret-tool", "lookup", *keyring_attrs(fpr)], check=False, text=True,
+                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    return r.stdout if r.returncode == 0 and r.stdout else None
+
+def sign(key: str, path: Path) -> None:
+    secret = signing_passphrase(key)
+    loopback = ["--pinentry-mode", "loopback", "--passphrase-fd", "0"] if secret else []
+    gpg(*loopback, "--yes", "--detach-sign", "-u", key, "-o", f"{path}.sig", path, input_text=secret)
+
 def managed_fingerprint() -> str:
     out = gpg("--list-secret-keys", "--with-colons", KEY_UID) if KEY_HOME.is_dir() else ""
     fprs = [l.split(":")[9] for l in out.splitlines() if l.startswith("fpr:")]
@@ -161,8 +177,19 @@ def cmd_key(args: argparse.Namespace) -> None:
         print(f"keyring: {KEY_HOME}\nrevocation certificate: {KEY_HOME / 'openpgp-revocs.d' / (fpr + '.rev')}")
     elif args.action == "passwd":
         fpr = managed_fingerprint()
-        gpg("--passwd", fpr, capture=False)
-        note(f"{fpr} passphrase changed")
+        if signing_passphrase(fpr) is not None:
+            die("the signing key already has a passphrase in the login keyring; "
+                f"change it with `gpg --homedir {KEY_HOME} --passwd {fpr}` and update the keyring entry")
+        secret = secrets.token_urlsafe(32)
+        run(["secret-tool", "store", "--label", f"Rot package signing key {fpr}", *keyring_attrs(fpr)],
+            input_text=secret)
+        if signing_passphrase(fpr) != secret:
+            die("the login keyring did not keep the passphrase; the signing key is unchanged")
+        gpg("--pinentry-mode", "loopback", "--passphrase-fd", "0", "--passwd", fpr, input_text=secret + "\n")
+        gpg("--pinentry-mode", "loopback", "--passphrase-fd", "0", "--clearsign", "-u", fpr, "-o", os.devnull,
+            "--yes", Path("/dev/null"), input_text=secret)
+        note(f"{fpr} is now protected by a random passphrase kept in the login keyring "
+             f"(secret-tool lookup {' '.join(keyring_attrs(fpr))})")
     elif args.action == "extend":
         fpr = managed_fingerprint()
         gpg("--quick-set-expire", fpr, "2y", capture=False)
@@ -189,9 +216,14 @@ def cmd_repo(args: argparse.Namespace) -> None:
             for p in by_arch.get(arch, []) + by_arch.get("any", []):
                 dst = out / p.name
                 shutil.copy2(p, dst)
-                gpg("--yes", "--detach-sign", "-u", key, "-o", f"{dst}.sig", dst)
-            run(["repo-add", "-q", "--sign", "--key", key, "--verify", out / "rot.db.tar.gz",
+                sign(key, dst)
+            run(["repo-add", "-q", "--verify", out / "rot.db.tar.gz",
                  *sorted(out.glob("*.pkg.tar.zst"))], env={"GNUPGHOME": str(KEY_HOME)})
+            for db in ("rot.db", "rot.files"):
+                sign(key, out / f"{db}.tar.gz")
+                link = out / f"{db}.sig"
+                link.unlink(missing_ok=True)
+                link.symlink_to(f"{db}.tar.gz.sig")
         pub = gpg("--armor", "--export", key)
         (repo_root / "rot.asc").write_text(pub)
         print(f"signed repository in {repo_root} for {', '.join(arches)}; public key {repo_root / 'rot.asc'}")
