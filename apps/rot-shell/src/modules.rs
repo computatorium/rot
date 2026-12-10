@@ -36,11 +36,7 @@ pub fn tags(ws: &[Ws]) -> Vec<Tag> {
         .filter(|(_, w)| !w.hidden || w.active || w.urgent)
         .map(|(index, w)| Tag {
             index,
-            name: if w.name.is_empty() {
-                (index + 1).to_string()
-            } else {
-                w.name.clone()
-            },
+            name: (index + 1).to_string(),
             state: if w.active {
                 TagState::Active
             } else if w.urgent {
@@ -83,6 +79,34 @@ pub fn battery_level(b: &Battery, cfg: &config::Battery) -> Level {
         Level::Warning
     } else {
         Level::Normal
+    }
+}
+
+pub fn battery_icon(b: &Battery) -> String {
+    let step = (u32::from(b.percent.min(100)) + 5) / 10 * 10;
+    match b.state {
+        BatteryState::Charging => format!("battery-level-{step}-charging-symbolic"),
+        BatteryState::Full => "battery-level-100-charged-symbolic".to_string(),
+        _ => format!("battery-level-{step}-symbolic"),
+    }
+}
+
+pub fn volume_icon(percent: u16, muted: bool) -> &'static str {
+    match (muted, percent) {
+        (true, _) | (_, 0) => "audio-volume-muted-symbolic",
+        (_, 1..=33) => "audio-volume-low-symbolic",
+        (_, 34..=66) => "audio-volume-medium-symbolic",
+        _ => "audio-volume-high-symbolic",
+    }
+}
+
+pub fn wifi_icon(signal: u8) -> &'static str {
+    match signal {
+        0..=19 => "network-wireless-signal-none-symbolic",
+        20..=39 => "network-wireless-signal-weak-symbolic",
+        40..=59 => "network-wireless-signal-ok-symbolic",
+        60..=79 => "network-wireless-signal-good-symbolic",
+        _ => "network-wireless-signal-excellent-symbolic",
     }
 }
 

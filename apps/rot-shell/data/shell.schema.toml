@@ -118,7 +118,7 @@ help = "The modules at the right edge, in order."
 path = "clock.format"
 group = "clock"
 type = "string"
-default = "%a %d %b  %H:%M"
+default = "%a %-d %b %H:%M"
 label = "Time format"
 help = "The strftime pattern of the panel clock, 1 to 128 characters."
 

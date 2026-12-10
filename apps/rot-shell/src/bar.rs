@@ -9,7 +9,7 @@ use crate::config::{self, Module};
 use crate::modules::{self, Level, TagState};
 use crate::proto::Protos;
 use crate::shell::Model;
-use crate::sys::{BatteryState, NetState, VpnState};
+use crate::sys::{NetState, VpnState};
 use crate::target::Target;
 use crate::tray::{self, Item, Status};
 
@@ -32,13 +32,39 @@ pub fn height(m: &Metrics) -> u32 {
     logical_u32((m.control_h + m.border).ceil())
 }
 
+pub(crate) struct Content {
+    icon: Option<String>,
+    word: String,
+    value: String,
+}
+
+impl Content {
+    pub(crate) fn text(value: impl Into<String>) -> Content {
+        Content {
+            icon: None,
+            word: String::new(),
+            value: value.into(),
+        }
+    }
+
+    pub(crate) fn icon(icon: &str, word: &str, value: impl Into<String>) -> Content {
+        Content {
+            icon: Some(icon.to_string()),
+            word: word.to_string(),
+            value: value.into(),
+        }
+    }
+}
+
 struct Text {
     outer: WidgetId,
     area: Option<Id<PointerArea>>,
     cell: Id<Container>,
+    icon: Id<Icon>,
     label: Id<Label>,
-
+    resolved: Option<(String, bool)>,
     fill: Option<(Rgba, Rgba)>,
+    ink: Option<Rgba>,
 }
 
 impl Text {
@@ -46,9 +72,17 @@ impl Text {
         let area = target.map(|t| ui.add(parent, PointerArea::new(t.tag()), stretched()));
         let layout = Layout::row()
             .pad_xy(Space::Sm, Space::None)
+            .gap(Space::Xs)
             .align(Align::Center)
             .shrink(if elastic { 1.0 } else { 0.0 });
         let cell = ui.add(area.map_or(parent, |a| a.id()), Container::new(), layout);
+        let size = ui.theme().metrics.icon_sm;
+        let icon = ui.add(
+            cell,
+            Icon::named("", size).tone(Some(Tone::Normal)),
+            Layout::default().shrink(0.0),
+        );
+        ui.set_hidden(icon, true);
         let mut label = Label::new("");
         if elastic {
             label = label.elide(Elide::End);
@@ -58,14 +92,54 @@ impl Text {
             outer: area.map_or(cell.id(), |a| a.id()),
             area,
             cell,
+            icon,
             label,
+            resolved: None,
             fill: None,
+            ink: None,
         }
     }
 
-    fn set(&mut self, ui: &mut Ui, colors: &Roles, text: Option<&str>, tone: Tone, level: Level) {
-        ui.set_hidden(self.outer, text.is_none());
-        let Some(text) = text else { return };
+    fn resolves(&mut self, ui: &Ui, name: &str) -> bool {
+        if let Some((n, ok)) = &self.resolved
+            && n == name
+        {
+            return *ok;
+        }
+        let px =
+            u32::try_from(rot_ui::geom::px(ui.theme().metrics.icon_sm, ui.scale())).unwrap_or(0);
+        let ok = rot_ui::icon(name, px.max(1)).is_some();
+        self.resolved = Some((name.to_string(), ok));
+        ok
+    }
+
+    fn set(
+        &mut self,
+        ui: &mut Ui,
+        colors: &Roles,
+        content: Option<Content>,
+        tone: Tone,
+        level: Level,
+    ) {
+        ui.set_hidden(self.outer, content.is_none());
+        let Some(content) = content else { return };
+        let icon = content
+            .icon
+            .as_deref()
+            .filter(|n| self.resolves(ui, n))
+            .map(str::to_string);
+        let text = if icon.is_some() {
+            content.value
+        } else if content.word.is_empty() || content.value.is_empty() {
+            format!("{}{}", content.word, content.value)
+        } else {
+            format!("{} {}", content.word, content.value)
+        };
+        ui.set_hidden(self.icon, icon.is_none());
+        if let Some(name) = &icon {
+            ui.update(self.icon, |i| i.set_name(name));
+        }
+        ui.set_hidden(self.label, text.is_empty());
         ui.update(self.label, |l| l.set_text(text));
         ui.update(self.label, |l| l.set_tone(tone));
         let fill = match level {
@@ -90,6 +164,21 @@ impl Text {
                 },
             );
             self.fill = fill;
+        }
+        let ink = match (fill, tone) {
+            (Some((_, fg)), _) => Some(fg),
+            (None, Tone::Muted) => Some(colors.muted),
+            (None, _) => None,
+        };
+        if ink != self.ink {
+            ui.set_look(
+                self.icon,
+                LookOverride {
+                    fg: ink,
+                    ..LookOverride::default()
+                },
+            );
+            self.ink = ink;
         }
     }
 }
@@ -135,7 +224,7 @@ impl Tags {
         for (b, t) in self.buttons.iter_mut().zip(tags) {
             let look = match t.state {
                 TagState::Normal => LookOverride::default(),
-                TagState::Active => fill(colors.selection, colors.selection_text),
+                TagState::Active => fill(colors.accent, colors.accent_text),
                 TagState::Urgent => fill(colors.urgent, colors.urgent_text),
             };
             if look != b.look {
@@ -400,7 +489,11 @@ impl Bar {
     fn add_module(&mut self, ui: &mut Ui, group: WidgetId, m: Module) {
         match m {
             Module::Tags => {
-                let area = ui.add(group, PointerArea::new(Target::Tags.tag()), stretched());
+                let area = ui.add(
+                    group,
+                    PointerArea::new(Target::Tags.tag()),
+                    stretched().gap(Space::Xs).pad_xy(Space::Sm, Space::None),
+                );
                 self.tags = Some(Tags {
                     area,
                     buttons: Vec::new(),
@@ -475,59 +568,102 @@ impl Bar {
                 .output
                 .and_then(|o| d.protos.title(o))
                 .filter(|t| !t.is_empty());
-            t.set(ui, &colors, title.as_deref(), Tone::Normal, Level::Normal);
+            t.set(
+                ui,
+                &colors,
+                title.map(Content::text),
+                Tone::Normal,
+                Level::Normal,
+            );
         }
         if let Some(t) = &mut self.clock {
             let text = Some(m.clock_text.as_str()).filter(|t| !t.is_empty());
-            t.set(ui, &colors, text, Tone::Normal, Level::Normal);
+            t.set(
+                ui,
+                &colors,
+                text.map(Content::text),
+                Tone::Normal,
+                Level::Normal,
+            );
         }
         if let Some(t) = &mut self.battery {
             let reading = m.battery.as_ref().map(|b| {
-                let plus = if b.state == BatteryState::Charging {
-                    "+"
-                } else {
-                    ""
-                };
                 (
-                    format!("bat {}%{plus}", b.percent),
+                    Content::icon(&modules::battery_icon(b), "bat", format!("{}%", b.percent)),
                     modules::battery_level(b, &m.cfg.battery),
                 )
             });
-            let (text, level) = match &reading {
-                Some((t, l)) => (Some(t.as_str()), *l),
+            let (content, level) = match reading {
+                Some((c, l)) => (Some(c), l),
                 None => (None, Level::Normal),
             };
-            t.set(ui, &colors, text, Tone::Normal, level);
+            t.set(ui, &colors, content, Tone::Normal, level);
         }
         if let Some(t) = &mut self.volume {
-            let (text, tone) = match &m.volume {
-                Some(v) if v.muted => (Some("vol mute".to_string()), Tone::Muted),
-                Some(v) => (Some(format!("vol {}%", v.percent)), Tone::Normal),
+            let (content, tone) = match &m.volume {
+                Some(v) if v.muted => (
+                    Some(Content::icon(modules::volume_icon(0, true), "vol", "mute")),
+                    Tone::Muted,
+                ),
+                Some(v) => (
+                    Some(Content::icon(
+                        modules::volume_icon(v.percent, false),
+                        "vol",
+                        format!("{}%", v.percent),
+                    )),
+                    Tone::Normal,
+                ),
                 None => (None, Tone::Normal),
             };
-            t.set(ui, &colors, text.as_deref(), tone, Level::Normal);
+            t.set(ui, &colors, content, tone, Level::Normal);
         }
         if let Some(t) = &mut self.network {
-            let (link, tone) = match &m.net.link {
+            let (content, tone) = match &m.net.link {
                 NetState::Unavailable => (None, Tone::Normal),
-                NetState::Offline => (Some("offline".to_string()), Tone::Muted),
-                NetState::Wired => (Some("wired".to_string()), Tone::Normal),
-                NetState::Wifi(s) => (Some(format!("wifi {s}%")), Tone::Normal),
-                NetState::Other(n) => (Some(n.clone()), Tone::Normal),
+                NetState::Offline => (
+                    Some(Content::icon("network-offline-symbolic", "offline", "")),
+                    Tone::Muted,
+                ),
+                NetState::Wired => (
+                    Some(Content::icon("network-wired-symbolic", "wired", "")),
+                    Tone::Normal,
+                ),
+                NetState::Wifi(s) => (
+                    Some(Content::icon(
+                        modules::wifi_icon(*s),
+                        "wifi",
+                        format!("{s}%"),
+                    )),
+                    Tone::Normal,
+                ),
+                NetState::Other(n) => (Some(Content::text(n.clone())), Tone::Normal),
             };
-            let text = link.map(|l| match m.net.vpn {
-                Some(VpnState::On) => format!("{l} vpn"),
-                Some(VpnState::Connecting) => format!("{l} vpn..."),
-                _ => l,
+            let content = content.map(|mut c| {
+                let vpn = match m.net.vpn {
+                    Some(VpnState::On) => "vpn",
+                    Some(VpnState::Connecting) => "vpn...",
+                    _ => "",
+                };
+                if !vpn.is_empty() {
+                    if c.value.is_empty() {
+                        c.value = vpn.to_string();
+                    } else {
+                        c.value = format!("{} {vpn}", c.value);
+                    }
+                }
+                c
             });
-            t.set(ui, &colors, text.as_deref(), tone, Level::Normal);
+            t.set(ui, &colors, content, tone, Level::Normal);
         }
         if let Some(t) = &mut self.brightness {
-            let text = m
-                .brightness
-                .as_ref()
-                .map(|b| format!("bright {}%", b.percent()));
-            t.set(ui, &colors, text.as_deref(), Tone::Normal, Level::Normal);
+            let content = m.brightness.as_ref().map(|b| {
+                Content::icon(
+                    "display-brightness-symbolic",
+                    "bright",
+                    format!("{}%", b.percent()),
+                )
+            });
+            t.set(ui, &colors, content, Tone::Normal, Level::Normal);
         }
         if let Some(t) = &mut self.media {
             let track = m.media.as_ref().map(|tr| {
@@ -539,40 +675,57 @@ impl Bar {
                     (true, false) => tr.title.clone(),
                     (false, false) => format!("{} - {}", tr.artist, tr.title),
                 };
-                let state = if tr.playing { "play" } else { "pause" };
-                (format!("{state} {what}"), tr.playing)
+                let (icon, word) = if tr.playing {
+                    ("media-playback-start-symbolic", "play")
+                } else {
+                    ("media-playback-pause-symbolic", "pause")
+                };
+                (Content::icon(icon, word, what), tr.playing)
             });
             let tone = if track.as_ref().is_some_and(|(_, playing)| *playing) {
                 Tone::Normal
             } else {
                 Tone::Muted
             };
-            t.set(
-                ui,
-                &colors,
-                track.as_ref().map(|(s, _)| s.as_str()),
-                tone,
-                Level::Normal,
-            );
+            t.set(ui, &colors, track.map(|(c, _)| c), tone, Level::Normal);
         }
         if let Some(t) = &mut self.keyboard {
             let code = m
                 .keyboard
                 .as_ref()
                 .and_then(|k| k.layouts.get(k.active))
-                .map(String::as_str);
-            t.set(ui, &colors, code, Tone::Normal, Level::Normal);
+                .cloned();
+            t.set(
+                ui,
+                &colors,
+                code.map(Content::text),
+                Tone::Normal,
+                Level::Normal,
+            );
         }
         if let Some(t) = &mut self.bell {
             let held = m.queue.history().len();
-            let (text, tone) = if m.queue.dnd() {
-                ("dnd".to_string(), Tone::Muted)
+            let (content, tone) = if m.queue.dnd() {
+                (
+                    Content::icon("notifications-disabled-symbolic", "dnd", ""),
+                    Tone::Muted,
+                )
             } else if held > 0 {
-                (format!("bell {held}"), Tone::Normal)
+                (
+                    Content::icon(
+                        "preferences-system-notifications-symbolic",
+                        "bell",
+                        held.to_string(),
+                    ),
+                    Tone::Normal,
+                )
             } else {
-                ("bell".to_string(), Tone::Muted)
+                (
+                    Content::icon("preferences-system-notifications-symbolic", "bell", ""),
+                    Tone::Muted,
+                )
             };
-            t.set(ui, &colors, Some(&text), tone, Level::Normal);
+            t.set(ui, &colors, Some(content), tone, Level::Normal);
         }
         if let Some(t) = &mut self.tray {
             t.sync(ui, &colors, &m.tray);

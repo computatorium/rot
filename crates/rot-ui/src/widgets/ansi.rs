@@ -8,9 +8,8 @@ const MASK: i64 = TABLE as i64 - 1;
 const AMPLITUDE: f64 = 127.0;
 const TICK: Duration = Duration::from_millis(100);
 const RAMP: [&str; 3] = ["·", "░", "▒"];
-const INK_PERMILLE: [u32; 3] = [140, 80, 60];
-const FLOOR: i32 = 0;
-const STEP: i32 = 90;
+const INK_PERMILLE: [u32; 3] = [110, 70, 50];
+const SPAN: i32 = 2 * 2 * AMPLITUDE as i32 + 1;
 
 struct Glyphs {
     key: (u64, u32),
@@ -64,9 +63,9 @@ impl Ansi {
     #[inline]
     fn level(&self, col: i64, row: i64) -> usize {
         let t = self.phase;
-        let sum =
-            self.wave(col * 4 + t) + self.wave(row * 6 - t) + self.wave((col + row) * 3 + t / 2);
-        ((sum - FLOOR) / STEP).clamp(0, RAMP.len() as i32) as usize
+        let sum = self.wave(col * 3 + row * 5 + t) + self.wave(col * 2 - row * 3 - t / 2);
+        let steps = RAMP.len() as i32 + 1;
+        ((sum + 2 * AMPLITUDE as i32) * steps / SPAN).clamp(0, steps - 1) as usize
     }
 
     fn refresh_glyphs(&mut self, cx: &mut PaintCx<'_, '_>) {
