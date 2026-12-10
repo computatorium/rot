@@ -10,7 +10,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -486,6 +486,20 @@ impl Cmd {
     }
 
     pub fn spawn_lines(&self, cancel: &CancelToken) -> Result<Lines> {
+        self.spawn_piped(cancel, false).map(|(lines, _)| lines)
+    }
+
+    pub fn spawn_conversation(&self, cancel: &CancelToken) -> Result<(Lines, Reply)> {
+        let (lines, stdin) = self.spawn_piped(cancel, true)?;
+        let stdin = stdin.context("the program has no input")?;
+        Ok((lines, Reply(stdin)))
+    }
+
+    fn spawn_piped(
+        &self,
+        cancel: &CancelToken,
+        keep_stdin: bool,
+    ) -> Result<(Lines, Option<ChildStdin>)> {
         if cancel.is_cancelled() {
             bail!("cancelled before starting {}", self.display());
         }
@@ -493,7 +507,7 @@ impl Cmd {
         c.process_group(0)
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        if self.stdin.is_some() || self.stdin_plain.is_some() {
+        if keep_stdin || self.stdin.is_some() || self.stdin_plain.is_some() {
             c.stdin(Stdio::piped());
         } else {
             c.stdin(Stdio::null());
@@ -503,7 +517,12 @@ impl Cmd {
             .with_context(|| format!("could not start {}", self.program.display()))?;
         let pgid = child.id() as i32;
         cancel.register_group(pgid);
-        let fed = self.feed_stdin(&mut child);
+        let fed = if keep_stdin {
+            Ok(())
+        } else {
+            self.feed_stdin(&mut child)
+        };
+        let input = child.stdin.take_if(|_| keep_stdin);
         let Some(out) = child.stdout.take() else {
             let _ = child.kill();
             let _ = child.wait();
@@ -519,7 +538,7 @@ impl Cmd {
             max_line: self.max_output as u64,
         };
         fed?;
-        Ok(lines)
+        Ok((lines, input))
     }
 
     pub fn detach(&self) -> Result<u32> {
@@ -690,6 +709,18 @@ impl Watchdog {
     fn finish(self) -> Option<()> {
         self.done.cancel();
         self.thread.join().ok().filter(|fired| *fired).map(|_| ())
+    }
+}
+
+pub struct Reply(ChildStdin);
+
+impl Reply {
+    pub fn send(&mut self, line: &Secret) -> Result<()> {
+        let mut buf = Zeroizing::new(Vec::with_capacity(line.expose().len() + 1));
+        buf.extend_from_slice(line.expose().as_bytes());
+        buf.push(b'\n');
+        self.0.write_all(&buf).context("writing to the program")?;
+        self.0.flush().context("writing to the program")
     }
 }
 

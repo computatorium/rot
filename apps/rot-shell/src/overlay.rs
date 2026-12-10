@@ -15,7 +15,7 @@ use crate::wmlink::{MenuOpen, Switch, WinInfo};
 
 pub const POPUP: &str = "rot-shell-popup";
 
-fn spec(
+pub(crate) fn spec(
     namespace: &str,
     layer: Layer,
     anchor: Anchor,
@@ -48,7 +48,7 @@ fn corner(top: bool, left: bool) -> Anchor {
     }
 }
 
-fn frame_root(ui: &mut Ui, layout: Layout) {
+pub(crate) fn frame_root(ui: &mut Ui, layout: Layout) {
     let colors = ui.theme().tokens.colors.clone();
     let root = ui.root();
     ui.set_layout(root, layout);
