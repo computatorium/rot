@@ -5,11 +5,11 @@ use rot_core::undo::Undo;
 use rot_ui::standard::{Component, problem_line};
 use rot_ui::{
     Align, App, Button, ButtonRole, ClipData, ColorButton, ColorPicker, Column, ColumnWidth,
-    Container, DialogBody, DialogButton, DialogId, DialogResult, DialogSpec, Event, FILE_OK,
-    FileDialog, IconGrid, Id, JobFailed, Label, Layout, List, ListRow, LookOverride,
-    MESSAGE_CONFIRM, MenuBar, MenuItem, MenuSpec, Message, MessageDialog, Rgba, Separator, Space,
-    SplitPane, StatusBar, TEXT_MIMES, Table, Tabs, Tone, Track, Ui, Waker, WidgetId,
-    standard_menu_bar,
+    ComboBox, Container, DialogBody, DialogButton, DialogId, DialogResult, DialogSpec, DragActions,
+    DragIcon, Event, FILE_OK, FileDialog, IconGrid, Id, JobFailed, Label, Layout, List, ListRow,
+    LookOverride, MESSAGE_CONFIRM, MenuBar, MenuItem, MenuSpec, Message, MessageDialog, Rgba,
+    Separator, Space, SplitPane, StatusBar, TEXT_MIMES, Table, Tabs, Tone, Track, Ui, Waker,
+    WidgetId, standard_menu_bar,
 };
 
 use crate::config::Config;
@@ -26,6 +26,7 @@ const OK: u32 = 1;
 const ABOUT: rot_ui::About = rot_ui::about!("Color", "color-select");
 const NAME: &str = "name";
 const THEME: &str = "Rot theme";
+const URI_LIST: &str = "text/uri-list";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Shown {
@@ -75,6 +76,7 @@ pub struct ColorApp {
     lines: Vec<Id<Label>>,
     sample: Id<Label>,
     status: Id<StatusBar>,
+    format_box: Id<ComboBox>,
     waker: Option<Waker>,
     picking: bool,
     file_dialog: Option<(DialogId, FileKind)>,
@@ -118,6 +120,17 @@ impl ColorApp {
                 .grow(1.0),
         );
         let picker = ui.add(main, ColorPicker::new(cur).alpha(true), Layout::default());
+        let format_row = ui.add(
+            main,
+            Container::new(),
+            Layout::row().gap(Space::Sm).align(Align::Center),
+        );
+        ui.add(format_row, Label::new("Copy as"), Layout::default());
+        let format_box = ui.add(
+            format_row,
+            ComboBox::new(Format::ALL.iter().map(|f| f.label()), None),
+            Layout::default(),
+        );
         let rows = ui.add(
             main,
             Container::new(),
@@ -222,6 +235,7 @@ impl ColorApp {
             lines,
             sample,
             status,
+            format_box,
             waker: None,
             picking: false,
             file_dialog: None,
@@ -236,6 +250,8 @@ impl ColorApp {
         } else if let Some(p) = problems.into_iter().next() {
             app.problem(ui, p);
         }
+        let accepted: Vec<&str> = TEXT_MIMES.into_iter().chain([URI_LIST]).collect();
+        ui.accept_drops(root, &accepted);
         ui.set_focus(Some(picker.id()));
         app
     }
@@ -291,6 +307,7 @@ impl ColorApp {
         for (id, t) in texts {
             ui.update(id, |l| l.set_text(t));
         }
+        self.sync_format(ui);
         let mut rows = derive::derived(self.cur);
         rows.insert(0, Swatch::new(self.cur));
         if let Some(first) = rows.first_mut() {
@@ -301,6 +318,67 @@ impl ColorApp {
             true
         });
         self.refresh_contrast(ui);
+    }
+
+    fn sync_format(&mut self, ui: &mut Ui) {
+        let f = Format::parse(&self.cfg.color.format);
+        let at = Format::ALL.iter().position(|x| *x == f);
+        ui.update(self.format_box, |c| c.set_value(at));
+        let text = format!(
+            "{}: {}",
+            f.label(),
+            formats::render(self.cur, f, self.style())
+        );
+        ui.update(self.status, |s| s.set_field("format", text));
+    }
+
+    fn format_chosen(&mut self, ui: &mut Ui, at: usize) {
+        let Some(f) = Format::ALL.get(at) else { return };
+        if let Err(e) = self
+            .component
+            .set_value("color.format", toml::Value::String(f.key().to_owned()))
+        {
+            self.problem(ui, format!("{e:#}"));
+        }
+        self.cfg.color.format = f.key().to_owned();
+        self.sync_format(ui);
+    }
+
+    fn drag_started(&mut self, ui: &mut Ui, w: WidgetId, key: u64) {
+        let color = if w == self.grid.id() {
+            ui.get(self.grid).and_then(|g| g.model().color(key))
+        } else if w == self.derived.id() {
+            ui.get(self.derived).and_then(|t| t.model().color(key))
+        } else if w == self.history_grid.id() {
+            ui.get(self.history_grid).and_then(|g| g.model().color(key))
+        } else {
+            None
+        };
+        let Some(c) = color else { return };
+        let f = Format::parse(&self.cfg.color.format);
+        let text = formats::render(c, f, self.style());
+        ui.start_drag(
+            w,
+            ClipData::text(text.clone()),
+            DragActions::COPY,
+            DragIcon {
+                label: text,
+                image: None,
+            },
+        );
+    }
+
+    fn dropped(&mut self, ui: &mut Ui, data: &ClipData) {
+        if let Some(bytes) = data.produce(URI_LIST) {
+            let paths = rot_ui::uri_list_paths(&bytes);
+            for path in paths.iter().filter(|p| p.is_file()) {
+                self.import(ui, path);
+            }
+            return;
+        }
+        if let Some(text) = data.read_text() {
+            self.pasted(ui, text.as_bytes());
+        }
     }
 
     fn refresh_contrast(&mut self, ui: &mut Ui) {
@@ -923,6 +1001,11 @@ impl App for ColorApp {
             Event::Activated(w, row) if w == self.list.id() => self.select_palette(ui, row),
             Event::RowSelected(w, Some(key)) => self.row_selected(ui, w, key),
             Event::Pasted(w, _, data) if w == self.picker.id() => self.pasted(ui, &data),
+            Event::SelectionChanged(w, at) if w == self.format_box.id() => {
+                self.format_chosen(ui, at)
+            }
+            Event::DragStarted(w, Some(key)) => self.drag_started(ui, w, key),
+            Event::Dropped(_, data, _) => self.dropped(ui, &data),
             Event::Clicked(w) => {
                 let hit = self
                     .values
