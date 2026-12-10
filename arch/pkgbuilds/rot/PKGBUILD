@@ -1,6 +1,6 @@
 
 pkgbase=rot
-pkgname=(rot-keyring rot-cli rot-data rot-branding rot-defaults rot-wm rot-install rot-launch rot-settings rot-monitor rot-software rot-explorer rot-clock rot-editor rot-image rot-shell rot-media rot-calculate rot-reader rot-calendar rot-fonts rot-color rot-secrets)
+pkgname=(rot-keyring rot-cli rot-data rot-branding rot-defaults rot-services rot-tuning rot-network rot-firewall rot-mirrors rot-shell-defaults rot-wm rot-install rot-launch rot-settings rot-monitor rot-software rot-explorer rot-clock rot-editor rot-image rot-shell rot-media rot-calculate rot-reader rot-calendar rot-fonts rot-color rot-secrets)
 pkgver=0.1.0
 pkgrel=1
 pkgdesc='Rot, an Arch Linux derivative'
@@ -89,13 +89,62 @@ package_rot-branding() {
 }
 
 package_rot-defaults() {
-  pkgdesc='Rot session defaults (mimeapps, foot)'
+  pkgdesc='Rot session defaults (mimeapps, foot, theme links for GTK, Qt, terminals and editors)'
   arch=(any)
   depends=(rot-cli)
   optdepends=('foot: default terminal' 'ttf-ibm-plex: default monospace font')
   cd "$pkgbase-$pkgver"
   install -d "$pkgdir/usr/share/rot/xdg"
   cp -r --no-preserve=ownership arch/defaults/xdg/. "$pkgdir/usr/share/rot/xdg/"
+  install -Dm644 arch/defaults/user-tmpfiles.d/rot-theme.conf -t "$pkgdir/usr/lib/user-tmpfiles.d"
+}
+
+package_rot-services() {
+  pkgdesc='Rot service defaults: systemd presets and the hook that applies them'
+  arch=(any)
+  depends=(systemd)
+  cd "$pkgbase-$pkgver"
+  cp -r --no-preserve=ownership arch/system/rot-services/. "$pkgdir/"
+}
+
+package_rot-tuning() {
+  pkgdesc='Rot system tuning: sysctl, IO scheduler, journald limits, oomd and boot timeouts'
+  arch=(any)
+  depends=(systemd udev)
+  cd "$pkgbase-$pkgver"
+  cp -r --no-preserve=ownership arch/system/rot-tuning/. "$pkgdir/"
+}
+
+package_rot-network() {
+  pkgdesc='Rot network defaults: NetworkManager with iwd and systemd-resolved'
+  arch=(any)
+  depends=(networkmanager iwd systemd)
+  cd "$pkgbase-$pkgver"
+  cp -r --no-preserve=ownership arch/system/rot-network/. "$pkgdir/"
+}
+
+package_rot-firewall() {
+  pkgdesc='Rot firewall: nftables ruleset that drops unsolicited inbound traffic'
+  arch=(any)
+  depends=(nftables)
+  cd "$pkgbase-$pkgver"
+  cp -r --no-preserve=ownership arch/system/rot-firewall/. "$pkgdir/"
+}
+
+package_rot-mirrors() {
+  pkgdesc='Rot mirror ranking: weekly reflector timer'
+  arch=(any)
+  depends=(reflector)
+  cd "$pkgbase-$pkgver"
+  cp -r --no-preserve=ownership arch/system/rot-mirrors/. "$pkgdir/"
+}
+
+package_rot-shell-defaults() {
+  pkgdesc='Rot shell defaults: minimal prompts and completions for bash, zsh and fish'
+  arch=(any)
+  depends=(bash)
+  cd "$pkgbase-$pkgver"
+  cp -r --no-preserve=ownership arch/system/rot-shell-defaults/. "$pkgdir/"
 }
 
 package_rot-wm() {

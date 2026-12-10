@@ -1,0 +1,32 @@
+"ui.background" = { bg = "@background@" }
+"ui.text" = "@text@"
+"ui.text.focus" = { fg = "@text@", bg = "@raised@" }
+"ui.cursor" = { fg = "@accentText@", bg = "@accent@" }
+"ui.cursor.primary" = { fg = "@accentText@", bg = "@accent@" }
+"ui.selection" = { bg = "@selection@", fg = "@selectionText@" }
+"ui.cursorline.primary" = { bg = "@surface@" }
+"ui.linenr" = "@unfocused@"
+"ui.linenr.selected" = "@text@"
+"ui.statusline" = { fg = "@text@", bg = "@surface@" }
+"ui.statusline.inactive" = { fg = "@muted@", bg = "@surface@" }
+"ui.popup" = { bg = "@raised@" }
+"ui.menu" = { fg = "@text@", bg = "@raised@" }
+"ui.menu.selected" = { fg = "@accentText@", bg = "@accent@" }
+"ui.window" = "@separator@"
+"ui.virtual.whitespace" = "@separator@"
+"ui.virtual.ruler" = { bg = "@surface@" }
+"comment" = { fg = "@unfocused@", modifiers = ["italic"] }
+"keyword" = "@ansi5@"
+"string" = "@ansi2@"
+"constant" = "@ansi3@"
+"function" = "@ansi4@"
+"type" = "@ansi6@"
+"variable" = "@text@"
+"operator" = "@muted@"
+"punctuation" = "@muted@"
+"diagnostic.error" = { underline = { color = "@urgent@", style = "curl" } }
+"diagnostic.warning" = { underline = { color = "@warning@", style = "curl" } }
+"error" = "@urgent@"
+"warning" = "@warning@"
+"info" = "@info@"
+"hint" = "@muted@"

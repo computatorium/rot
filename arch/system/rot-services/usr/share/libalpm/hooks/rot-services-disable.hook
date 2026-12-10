@@ -1,0 +1,9 @@
+[Trigger]
+Operation = Remove
+Type = Package
+Target = rot-services
+
+[Action]
+Description = Restoring Arch service defaults...
+When = PreTransaction
+Exec = /usr/lib/rot/services disable

@@ -1,0 +1,1 @@
+set -gx FZF_DEFAULT_OPTS "--color=bg:@background@,bg+:@raised@,fg:@text@,fg+:@text@,hl:@accent@,hl+:@accent@,info:@muted@,prompt:@accent@,pointer:@accent@,marker:@accent@,spinner:@muted@,header:@muted@,border:@separator@ --border=rounded"

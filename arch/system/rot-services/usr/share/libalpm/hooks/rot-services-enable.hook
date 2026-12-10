@@ -1,0 +1,18 @@
+[Trigger]
+Operation = Install
+Type = Package
+Target = rot-services
+Target = bluez
+Target = cups
+Target = avahi
+Target = fwupd
+Target = power-profiles-daemon
+Target = nftables
+Target = reflector
+Target = pacman-contrib
+Target = snapper
+
+[Action]
+Description = Enabling Rot service defaults...
+When = PostTransaction
+Exec = /usr/lib/rot/services enable

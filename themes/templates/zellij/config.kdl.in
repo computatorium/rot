@@ -1,0 +1,16 @@
+theme "rot"
+themes {
+    rot {
+        fg "@text@"
+        bg "@background@"
+        black "@ansi0@"
+        red "@ansi1@"
+        green "@ansi2@"
+        yellow "@ansi3@"
+        blue "@ansi4@"
+        magenta "@ansi5@"
+        cyan "@ansi6@"
+        white "@ansi7@"
+        orange "@warning@"
+    }
+}

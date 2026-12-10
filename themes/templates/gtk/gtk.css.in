@@ -1,0 +1,50 @@
+@define-color accent_color @accentFg@;
+@define-color accent_bg_color @accent@;
+@define-color accent_fg_color @accentText@;
+@define-color destructive_color @urgent@;
+@define-color destructive_bg_color @urgent@;
+@define-color destructive_fg_color @urgentText@;
+@define-color success_color @success@;
+@define-color success_bg_color @success@;
+@define-color success_fg_color @successText@;
+@define-color warning_color @warning@;
+@define-color warning_bg_color @warning@;
+@define-color warning_fg_color @warningText@;
+@define-color error_color @urgent@;
+@define-color error_bg_color @urgent@;
+@define-color error_fg_color @urgentText@;
+@define-color window_bg_color @background@;
+@define-color window_fg_color @text@;
+@define-color view_bg_color @surface@;
+@define-color view_fg_color @text@;
+@define-color headerbar_bg_color @surface@;
+@define-color headerbar_fg_color @text@;
+@define-color headerbar_border_color @separator@;
+@define-color headerbar_backdrop_color @background@;
+@define-color headerbar_shade_color @bevelDark@;
+@define-color card_bg_color @raised@;
+@define-color card_fg_color @text@;
+@define-color card_shade_color @bevelDark@;
+@define-color dialog_bg_color @surface@;
+@define-color dialog_fg_color @text@;
+@define-color popover_bg_color @raised@;
+@define-color popover_fg_color @text@;
+@define-color sidebar_bg_color @sunken@;
+@define-color sidebar_fg_color @text@;
+@define-color sidebar_backdrop_color @background@;
+@define-color sidebar_shade_color @bevelDark@;
+@define-color secondary_sidebar_bg_color @sunken@;
+@define-color secondary_sidebar_fg_color @text@;
+@define-color thumbnail_bg_color @raised@;
+@define-color thumbnail_fg_color @text@;
+@define-color shade_color @bevelDark@;
+@define-color scrollbar_outline_color @separator@;
+
+button,
+entry,
+.card,
+.osd,
+popover > contents,
+menu {
+  border-radius: @radius@px;
+}

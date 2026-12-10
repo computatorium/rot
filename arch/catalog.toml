@@ -136,15 +136,16 @@ rot = ["rot-install"]
 id = "network"
 name = "Networking"
 category = "system"
-description = "NetworkManager with Wi-Fi, mobile broadband and VPN support."
+description = "NetworkManager with the iwd Wi-Fi backend and systemd-resolved (DNS over TLS off). Remove rot-network to return to Arch's stock NetworkManager setup."
 packages = ["networkmanager", "wireless-regdb", "iwd", "openssh"]
+rot = ["rot-network"]
 
 [[group]]
 id = "console-tools"
 name = "Console tools"
 category = "system"
-description = "Editors, file and system utilities for a capable terminal."
-packages = ["neovim", "nano", "htop", "btop", "ripgrep", "fd", "fzf", "bat", "tree", "rsync", "unzip", "zip", "7zip", "wget", "curl", "git", "tmux", "lsof", "strace", "bash-completion"]
+description = "A capable terminal: neovim, ripgrep, fd, fzf, bat, delta, tmux, zellij and the usual system utilities. fzf, bat, delta, tmux and zellij follow the Rot palette."
+packages = ["neovim", "nano", "htop", "btop", "git-delta", "zellij", "ripgrep", "fd", "fzf", "bat", "tree", "rsync", "unzip", "zip", "7zip", "wget", "curl", "git", "tmux", "lsof", "strace", "bash-completion"]
 
 [[group]]
 id = "storage-tools"
@@ -157,22 +158,83 @@ packages = ["btrfs-progs", "e2fsprogs", "xfsprogs", "dosfstools", "ntfs-3g", "nt
 id = "snapshots"
 name = "Snapshots"
 category = "system"
-description = "Btrfs snapshots before upgrades with bootable recovery entries."
+description = "Btrfs snapshots before and after every pacman transaction (snap-pac), with timeline and cleanup timers. Removing the group stops new snapshots and keeps existing ones."
 packages = ["snapper", "snap-pac"]
 
 [[group]]
 id = "zram"
 name = "Compressed RAM swap"
 category = "system"
-description = "zram swap device sized to half of memory."
+description = "Compressed swap in RAM (zstd), sized to half of memory up to 8 GiB. Remove the group to fall back to disk swap only."
 packages = ["zram-generator"]
+
+[[group]]
+id = "services"
+name = "Service defaults"
+category = "system"
+description = "Enables the useful services of every installed group at boot: oomd, resolved, fstrim, paccache, reflector, fwupd refresh, power profiles, firewall, Bluetooth, printing discovery and snapper timers; disables the NetworkManager wait-online delay. Remove the group to restore Arch's stock service state."
+rot = ["rot-services"]
+
+[[group]]
+id = "tuning"
+name = "System tuning"
+category = "system"
+description = "Lean sysctl (cache pressure, dirty writeback, BBR with fq, inotify), per-device IO schedulers (none for NVMe, mq-deadline for SSD, bfq for disks), a 500 MB journal cap, systemd-oomd and 10 s stop timeouts. Remove the group to return to kernel and systemd defaults."
+packages = ["pacman-contrib", "util-linux"]
+rot = ["rot-tuning"]
+
+[[group]]
+id = "firewall"
+name = "Firewall"
+category = "system"
+description = "nftables with a quiet profile: inbound traffic is dropped except replies, ICMP, DHCPv6 and mDNS; outbound and forwarding are open. For your own rules, override nftables.service in /etc/systemd/system/nftables.service.d, or remove the group."
+packages = ["nftables"]
+rot = ["rot-firewall"]
+
+[[group]]
+id = "mirrors"
+name = "Mirror ranking"
+category = "system"
+description = "reflector ranks the 20 fastest HTTPS mirrors weekly. For x86-64 only. Remove the group to keep the current mirrorlist."
+platforms = ["pc"]
+packages = ["reflector"]
+rot = ["rot-mirrors"]
+
+[[group]]
+id = "shell"
+name = "Shell defaults"
+category = "system"
+description = "Completions for bash, zsh and fish, a quiet one-colour prompt without a prompt framework, and an ANSI theme for bat and delta so they follow the terminal palette. Remove the group to get the distribution prompts back."
+packages = ["bash-completion", "zsh", "zsh-completions", "fish"]
+rot = ["rot-shell-defaults"]
+
+[[group]]
+id = "power-tuned"
+name = "Advanced power tuning"
+category = "hardware"
+description = "TuneD with its power-profiles-daemon compatibility layer, for laptops and servers that want hardware-specific profiles. Replaces power-profiles-daemon; remove the group and reinstall it to switch back."
+packages = ["tuned", "tuned-ppd"]
+
+[[group]]
+id = "terminals"
+name = "Terminal emulators"
+category = "applications"
+description = "Alacritty, kitty, Ghostty and WezTerm, each wearing the Rot palette, font and cursor from the first start. Foot stays the default."
+packages = ["alacritty", "kitty", "ghostty", "wezterm"]
+
+[[group]]
+id = "toolkits"
+name = "Toolkit theming"
+category = "desktop"
+description = "Qt5 and Qt6 theming through qt6ct and qt5ct, plus the Adwaita GTK theme, icons and cursors, all following the Rot palette so GTK, libadwaita and Qt applications match."
+packages = ["qt5ct", "qt6ct", "gnome-themes-extra", "adwaita-icon-theme", "adwaita-cursors", "xdg-desktop-portal-gtk"]
 
 [[group]]
 id = "security"
 name = "Security"
 category = "system"
-description = "Firewall, AppArmor and auditing tools."
-packages = ["nftables", "ufw", "apparmor", "audit", "lynis"]
+description = "AppArmor, the audit daemon and the Lynis security scanner. The firewall is the separate firewall group."
+packages = ["apparmor", "audit", "lynis"]
 
 [[group]]
 id = "aur-helper"
@@ -200,14 +262,14 @@ packages = ["fuse2"]
 id = "audio"
 name = "Audio"
 category = "desktop"
-description = "PipeWire with WirePlumber, PulseAudio and JACK compatibility."
+description = "PipeWire with WirePlumber and PulseAudio, ALSA and JACK compatibility, started per user on demand."
 packages = ["pipewire", "wireplumber", "pipewire-pulse", "pipewire-alsa", "pipewire-jack", "alsa-utils"]
 
 [[group]]
 id = "bluetooth"
 name = "Bluetooth"
 category = "desktop"
-description = "BlueZ Bluetooth stack."
+description = "BlueZ Bluetooth stack, enabled at boot by the services group."
 packages = ["bluez", "bluez-utils"]
 
 [[group]]
@@ -447,14 +509,14 @@ packages = ["lib32-nvidia-utils"]
 id = "printing"
 name = "Printing and scanning"
 category = "hardware"
-description = "CUPS with common drivers, network printer discovery and SANE scanning."
-packages = ["cups", "cups-pdf", "gutenprint", "foomatic-db-engine", "foomatic-db", "system-config-printer", "avahi", "nss-mdns", "sane", "sane-airscan", "simple-scan"]
+description = "CUPS with driverless IPP printing over the network and USB, mDNS discovery and SANE scanning; Gutenprint covers older printers. The services group enables CUPS on demand (socket activation)."
+packages = ["cups", "cups-pdf", "ipp-usb", "gutenprint", "system-config-printer", "avahi", "nss-mdns", "sane", "sane-airscan", "simple-scan"]
 
 [[group]]
 id = "laptop"
 name = "Laptop power"
 category = "hardware"
-description = "Thermal management and battery tools."
+description = "Thermal management, battery and backlight tools for laptops. Power profiles come from power-profiles-daemon in desktop-base."
 packages = ["thermald", "acpi", "brightnessctl"]
 only = { thermald = ["pc"] }
 
@@ -469,7 +531,7 @@ packages = ["orca", "espeak-ng", "at-spi2-core"]
 id = "firmware-updates"
 name = "Firmware updates"
 category = "hardware"
-description = "fwupd for UEFI and device firmware updates from LVFS."
+description = "fwupd for UEFI and device firmware updates from LVFS, with a daily metadata refresh timer from the services group."
 packages = ["fwupd"]
 
 [[group]]
@@ -659,35 +721,35 @@ groups = ["base", "kernel", "kernel-arm64", "firmware", "asahi", "rot-cli", "net
 id = "console"
 name = "Console"
 description = "A capable console system without a graphical session."
-groups = ["base", "kernel", "kernel-arm64", "firmware", "asahi", "rot-cli", "network", "microcode", "console-tools", "storage-tools", "zram", "firmware-updates"]
+groups = ["base", "kernel", "kernel-arm64", "firmware", "asahi", "rot-cli", "network", "tuning", "services", "shell", "firewall", "mirrors", "microcode", "console-tools", "storage-tools", "zram", "firmware-updates"]
 
 [[profile]]
 id = "minimal"
 name = "Rot Minimal"
 description = "A lean graphical desktop with Foot and Firefox."
 desktop = "rot"
-groups = ["base", "kernel", "kernel-arm64", "firmware", "asahi", "rot-cli", "network", "microcode", "storage-tools", "zram", "audio", "bluetooth", "desktop-base", "graphics-mesa", "graphics-pc", "foot", "firefox"]
+groups = ["base", "kernel", "kernel-arm64", "firmware", "asahi", "rot-cli", "network", "tuning", "services", "shell", "firewall", "mirrors", "microcode", "storage-tools", "zram", "audio", "bluetooth", "desktop-base", "toolkits", "graphics-mesa", "graphics-pc", "foot", "firefox"]
 
 [[profile]]
 id = "standard"
 name = "Rot Standard"
 description = "The complete desktop: applications, media, printing and snapshots."
 desktop = "rot"
-groups = ["base", "kernel", "kernel-arm64", "firmware", "asahi", "rot-cli", "network", "microcode", "console-tools", "storage-tools", "snapshots", "zram", "audio", "bluetooth", "desktop-base", "rot-apps", "graphics-mesa", "graphics-pc", "foot", "firefox", "multimedia", "printing", "firmware-updates", "aur-helper", "fonts-international", "accessibility"]
+groups = ["base", "kernel", "kernel-arm64", "firmware", "asahi", "rot-cli", "network", "tuning", "services", "shell", "firewall", "mirrors", "microcode", "console-tools", "storage-tools", "snapshots", "zram", "audio", "bluetooth", "desktop-base", "toolkits", "rot-apps", "graphics-mesa", "graphics-pc", "foot", "firefox", "multimedia", "printing", "firmware-updates", "aur-helper", "fonts-international", "accessibility"]
 
 [[profile]]
 id = "workstation"
 name = "Workstation"
 description = "Standard plus development, containers, virtualization and office."
 desktop = "rot"
-groups = ["base", "kernel", "kernel-arm64", "firmware", "asahi", "rot-cli", "network", "microcode", "console-tools", "storage-tools", "snapshots", "zram", "audio", "bluetooth", "desktop-base", "rot-apps", "graphics-mesa", "graphics-pc", "foot", "firefox", "multimedia", "printing", "firmware-updates", "aur-helper", "fonts-international", "fonts-programming", "accessibility", "devel-base", "devel-rust", "devel-python", "containers", "virtualization", "office", "networking-tools"]
+groups = ["base", "kernel", "kernel-arm64", "firmware", "asahi", "rot-cli", "network", "tuning", "services", "shell", "firewall", "mirrors", "microcode", "console-tools", "storage-tools", "snapshots", "zram", "audio", "bluetooth", "desktop-base", "toolkits", "rot-apps", "graphics-mesa", "graphics-pc", "foot", "firefox", "multimedia", "printing", "firmware-updates", "aur-helper", "fonts-international", "fonts-programming", "accessibility", "devel-base", "devel-rust", "devel-python", "containers", "virtualization", "office", "networking-tools"]
 
 [[profile]]
 id = "gaming"
 name = "Gaming"
 description = "Standard plus Steam, Proton, Lutris and 32-bit graphics."
 desktop = "rot"
-groups = ["base", "kernel", "kernel-arm64", "firmware", "asahi", "rot-cli", "network", "microcode", "console-tools", "storage-tools", "snapshots", "zram", "audio", "bluetooth", "desktop-base", "graphics-mesa", "graphics-pc", "graphics-mesa-32", "foot", "firefox", "multimedia", "firmware-updates", "aur-helper", "gaming", "gaming-asahi", "game-controllers", "communication"]
+groups = ["base", "kernel", "kernel-arm64", "firmware", "asahi", "rot-cli", "network", "tuning", "services", "shell", "firewall", "mirrors", "microcode", "console-tools", "storage-tools", "snapshots", "zram", "audio", "bluetooth", "desktop-base", "toolkits", "graphics-mesa", "graphics-pc", "graphics-mesa-32", "foot", "firefox", "multimedia", "firmware-updates", "aur-helper", "gaming", "gaming-asahi", "game-controllers", "communication"]
 
 [[profile]]
 id = "custom"

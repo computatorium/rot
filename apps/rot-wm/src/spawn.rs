@@ -136,6 +136,7 @@ pub fn session_env(i: &EnvInputs<'_>) -> Vec<(String, String)> {
             "XDG_CONFIG_DIRS".into(),
             prepend_dir(i.xdg_config_dirs, ROT_XDG_DIR),
         ),
+        ("QT_QPA_PLATFORMTHEME".into(), "qt6ct".into()),
         ("XCURSOR_THEME".into(), i.cursor_theme.to_string()),
         ("XCURSOR_SIZE".into(), i.cursor_size.to_string()),
     ];
