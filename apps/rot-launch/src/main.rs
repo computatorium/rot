@@ -142,6 +142,7 @@ struct Launcher {
     items: Rc<Vec<Item>>,
     action_cands: Ranker,
     action_keys: Vec<(usize, usize)>,
+    action_marks: HashMap<(usize, usize), Vec<Range<usize>>>,
     leads: bool,
     expanded: Option<usize>,
     shown: Vec<Row>,
@@ -202,6 +203,7 @@ impl Launcher {
         let (extra_rows, apps) = self.modal(&q);
         self.extra_rows = extra_rows;
         self.marks.clear();
+        self.action_marks.clear();
         let entries: Vec<usize> = if !apps {
             Vec::new()
         } else if q.trim().is_empty() {
@@ -235,6 +237,7 @@ impl Launcher {
                 let row = Row::Action(*i, *a);
                 if !shown.contains(&row) {
                     shown.push(row);
+                    self.action_marks.insert((*i, *a), r.marks);
                 }
             }
         }
@@ -286,7 +289,7 @@ impl Launcher {
     fn list_row(&self, row: Row) -> Option<ListRow> {
         if let Row::Extra(i) = row {
             let x = self.extra_rows.get(i)?;
-            let mut r = ListRow::new(x.name.clone());
+            let mut r = ListRow::new(x.name.clone()).marks(x.marks.clone());
             if let Some(d) = &x.detail {
                 r = r.detail(d.clone());
             }
@@ -316,6 +319,9 @@ impl Launcher {
                 let e = entry?;
                 let act = e.actions.get(a)?;
                 let mut r = ListRow::new(act.name.clone()).detail(e.name.clone());
+                if let Some(m) = self.action_marks.get(&(row.item()?, a)) {
+                    r = r.marks(m.clone());
+                }
                 if let Some(icon) = act.icon.clone().or_else(|| e.icon.clone()) {
                     r = r.icon(icon);
                 }
@@ -532,6 +538,7 @@ fn assemble(
         items: Rc::clone(&items),
         action_cands,
         action_keys,
+        action_marks: HashMap::new(),
         expanded: None,
         shown: Vec::new(),
         extras: Extras::new(windows),

@@ -27,6 +27,7 @@ pub struct Extra {
     pub detail: Option<String>,
     pub icon: Option<String>,
     pub act: Act,
+    pub marks: Vec<std::ops::Range<usize>>,
 }
 
 #[derive(Clone, Debug)]
@@ -124,6 +125,7 @@ impl Extras {
                     detail: Some(format!("{expr} \u{2014} Enter copies the answer")),
                     icon: Some("accessories-calculator".into()),
                     act: Act::Copy(a),
+                    marks: Vec::new(),
                 }]
             })
             .unwrap_or_default()
@@ -162,6 +164,7 @@ impl Extras {
             }),
             icon: Some("utilities-terminal".into()),
             act: Act::Run(argv),
+            marks: Vec::new(),
         }]
     }
 
@@ -173,9 +176,10 @@ impl Extras {
         cands
             .rank(q, |_| 0)
             .into_iter()
-            .filter_map(|r| self.windows.get(r.item))
+            .filter_map(|r| self.windows.get(r.item).map(|w| (w, r.marks)))
             .take(limit)
-            .map(|w| Extra {
+            .map(|(w, marks)| Extra {
+                marks,
                 name: w.title.clone(),
                 detail: Some(format!("Switch to window \u{2014} {}", w.app_id)),
                 icon: (!w.app_id.is_empty()).then(|| w.app_id.clone()),
@@ -247,6 +251,7 @@ pub fn paths(q: &str) -> Vec<Extra> {
             detail: Some(path.display().to_string()),
             icon: Some(if is_dir { "folder" } else { "text-x-generic" }.into()),
             act: Act::Open(path),
+            marks: Vec::new(),
         })
         .collect()
 }
