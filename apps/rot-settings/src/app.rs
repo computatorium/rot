@@ -1019,9 +1019,12 @@ impl Settings {
         let row = ui.add(
             grp,
             Container::new(),
-            Layout::grid_cols(&[Track::Fr(1.0), Track::Px(m.form_control_w)])
-                .gap(Space::Md)
-                .align(Align::Baseline),
+            Layout::grid_cols(&[
+                Track::MinMax(m.form_label_w, 1.0),
+                Track::Px(m.form_control_w),
+            ])
+            .gap(Space::Md)
+            .align(Align::Baseline),
         );
         let left = ui.add(row, Container::new(), Layout::column().gap(Space::Xs));
         ui.add(left, Label::new(item.label.clone()), Layout::default());
