@@ -73,7 +73,7 @@ pub use search::SearchField;
 pub use separator::Separator;
 pub use slider::{Slider, frac_at, snap_to_step, thumb_pos};
 pub use spinbox::{SpinBox, SpinModel};
-pub use split::SplitPane;
+pub use split::{Pane, SplitPane};
 pub use stack::SidebarStack;
 pub use status::{ProgressState, StatusBar};
 pub use switch::Switch;

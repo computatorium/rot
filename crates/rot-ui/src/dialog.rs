@@ -429,11 +429,7 @@ impl DialogState {
                 .gap(Space::Lg)
                 .align(Align::Stretch),
         );
-        let body = ui.add(
-            root,
-            Container::new(),
-            Layout::column().gap(Space::Sm).grow(1.0),
-        );
+        let body = ui.add(root, Container::new(), Layout::scroll().gap(Space::Sm));
         let row = ui.add(root, Container::new(), Layout::row().gap(Space::Sm));
         let mut ordered: Vec<&DialogButton> = Vec::new();
         for role in [

@@ -301,6 +301,8 @@ pub(crate) struct StyleCx<'a> {
 
     pub parent: Option<Arrange>,
 
+    pub parent_vertical: bool,
+
     pub fill: Option<(f32, f32)>,
 
     pub leaf: bool,
@@ -382,6 +384,7 @@ pub(crate) fn style_of(l: &Layout, cx: &StyleCx<'_>) -> Style {
     let [il, it, ir, ib] = cx.chrome.inset;
     let (px, py) = (l.pad_x.resolve(m), l.pad_y.resolve(m));
     let in_scroll = cx.parent == Some(Arrange::Scroll);
+    let rigid = cx.parent_vertical && !cx.leaf && l.arrange != Arrange::Scroll && l.grow <= 0.0;
     let mut s = Style {
         display: if cx.none {
             Display::None
@@ -425,7 +428,7 @@ pub(crate) fn style_of(l: &Layout, cx: &StyleCx<'_>) -> Style {
             height: lp(l.gap.resolve(m)),
         },
         flex_grow: if in_scroll { 0.0 } else { l.grow },
-        flex_shrink: if in_scroll { 0.0 } else { l.shrink },
+        flex_shrink: if in_scroll || rigid { 0.0 } else { l.shrink },
         align_items: items(l.align),
         justify_content: content(l.justify),
         align_self: l.align_self.map(own),
