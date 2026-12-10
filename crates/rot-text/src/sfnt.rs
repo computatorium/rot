@@ -42,6 +42,9 @@ impl Directory {
         let len = file.metadata().ok()?.len();
         let head = read_at(&mut file, 0, HEADER_LEN)?;
         let base = if head.get(..4)? == TTC_TAG {
+            if index >= be32(&head, 8)?.min(MAX_FACES) {
+                return None;
+            }
             let slot = usize::try_from(index).ok()?.checked_mul(4)?;
             let offsets = read_at(&mut file, HEADER_LEN as u64, slot.checked_add(4)?)?;
             u64::from(be32(&offsets, slot)?)
@@ -66,12 +69,32 @@ impl Directory {
                 })
             })
             .collect();
-        Some(Directory {
+        let dir = Directory {
             file,
             len,
             version,
             records,
-        })
+        };
+        dir.valid().then_some(dir)
+    }
+
+    fn valid(&self) -> bool {
+        let mut spans: Vec<(u64, u64)> = Vec::new();
+        for (i, r) in self.records.iter().enumerate() {
+            let start = u64::from(r.offset);
+            let end = start + u64::from(r.length);
+            if end > self.len || self.records.iter().skip(i + 1).any(|o| o.tag == r.tag) {
+                return false;
+            }
+            if r.length > 0 {
+                spans.push((start, end));
+            }
+        }
+        spans.sort_unstable();
+        spans
+            .iter()
+            .zip(spans.iter().skip(1))
+            .all(|(a, b)| a.1 <= b.0)
     }
 
     fn find(&self, tag: &[u8; 4]) -> Option<Record> {
@@ -119,6 +142,7 @@ pub fn face(path: &Path, index: u32) -> Option<Vec<u8>> {
 fn assemble(path: &Path, index: u32, cap: impl Fn(&[u8; 4]) -> Option<u32>) -> Option<Vec<u8>> {
     let mut dir = Directory::open(path, index)?;
     let mut picked: Vec<(Record, Vec<u8>)> = Vec::new();
+    let mut total: u64 = 0;
     for record in dir.records.clone() {
         let Some(cap) = cap(&record.tag) else {
             continue;
@@ -130,6 +154,10 @@ fn assemble(path: &Path, index: u32, cap: impl Fn(&[u8; 4]) -> Option<u32>) -> O
         let Some(start) = dir.within(record, 0, u64::from(length)) else {
             continue;
         };
+        total += u64::from(length);
+        if total > dir.len {
+            return None;
+        }
         let data = read_at(&mut dir.file, start, usize::try_from(length).ok()?)?;
         picked.push((Record { length, ..record }, data));
     }
