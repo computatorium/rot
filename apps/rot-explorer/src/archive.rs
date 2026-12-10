@@ -1,3 +1,4 @@
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 use rot_sys::process::Cmd;
@@ -128,13 +129,23 @@ pub fn compress(srcs: &[PathBuf], archive: &Path, stop: &(dyn Fn() -> bool + Syn
     let Some(base) = tool(&mut out, "bsdtar") else {
         return out;
     };
-    let Some(dir) = archive.parent() else {
-        return out;
-    };
-    let mut cmd = base.arg("-a").arg("-cf").arg(archive).arg("-C").arg(dir);
+    let mut groups: Vec<(&Path, Vec<&OsStr>)> = Vec::new();
     for s in srcs {
-        if let Some(n) = s.file_name() {
-            cmd = cmd.arg(n);
+        let (Some(parent), Some(name)) = (s.parent(), s.file_name()) else {
+            continue;
+        };
+        match groups.iter_mut().find(|(p, _)| *p == parent) {
+            Some((_, names)) => names.push(name),
+            None => groups.push((parent, vec![name])),
+        }
+    }
+    let mut cmd = base.arg("-a").arg("-cf").arg(archive);
+    for (parent, names) in groups {
+        cmd = cmd.arg("-C").arg(parent);
+        for n in names {
+            let mut operand = OsString::from("./");
+            operand.push(n);
+            cmd = cmd.arg(operand);
         }
     }
     match cmd.capture_until(stop) {
