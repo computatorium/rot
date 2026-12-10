@@ -7,7 +7,7 @@ pkgdesc='Rot, an Arch Linux derivative'
 arch=(x86_64 aarch64)
 url='https://github.com/computatorium/rot'
 license=(GPL-3.0-or-later)
-makedepends=(cargo python libinput seatd mesa libxkbcommon systemd-libs libdrm fontconfig wayland libheif lcms2 clang pkgconf mpv libglvnd)
+makedepends=(cargo python librsvg libinput seatd mesa libxkbcommon systemd-libs libdrm fontconfig wayland libheif lcms2 clang pkgconf mpv libglvnd)
 options=(!lto !debug)
 source=("$pkgbase-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('SKIP')
@@ -27,6 +27,11 @@ build() {
     target/release/rot completions "$sh" > "completions/rot.$sh"
   done
   target/release/rot manpage > rot.1
+  ROT_DATA_DIR="$PWD" target/release/rot theme render arch/plymouth --out plymouth
+  rsvg-convert -w 256 -h 256 -o plymouth/mark.png plymouth/mark.svg
+  for pixel in accent track; do
+    rsvg-convert -w 1 -h 1 -o "plymouth/$pixel.png" "plymouth/$pixel.svg"
+  done
 }
 
 check() {
@@ -79,13 +84,15 @@ package_rot-data() {
 }
 
 package_rot-branding() {
-  pkgdesc='Rot logos and artwork'
+  pkgdesc='Rot logos, artwork and the Plymouth boot splash theme'
   arch=(any)
   license=(CC-BY-SA-4.0)
   cd "$pkgbase-$pkgver"
   install -Dm644 assets/branding/*.svg -t "$pkgdir/usr/share/rot/branding"
   install -Dm644 assets/branding/rot-mark.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/rot.svg"
   install -Dm644 assets/branding/LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 plymouth/rot.plymouth plymouth/rot.script plymouth/mark.png plymouth/accent.png \
+    plymouth/track.png -t "$pkgdir/usr/share/plymouth/themes/rot"
 }
 
 package_rot-defaults() {
@@ -168,11 +175,14 @@ package_rot-wm() {
 }
 
 package_rot-install() {
-  pkgdesc='Rot installer (terminal UI, unattended and first-boot modes)'
-  depends=(gcc-libs glibc arch-install-scripts rot-data rot-cli dosfstools e2fsprogs
+  pkgdesc='Rot installer (graphical, terminal UI, unattended and first-boot modes)'
+  depends=(gcc-libs glibc fontconfig wayland libxkbcommon inter-font lcms2 libheif
+           arch-install-scripts rot-data rot-cli dosfstools e2fsprogs
            btrfs-progs xfsprogs cryptsetup util-linux efibootmgr systemd ntfs-3g ntfsprogs)
+  optdepends=('networkmanager: Wi-Fi in the graphical installer (nmcli)'
+              'orca: screen reader (rot-install exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
-  install -Dm755 target/release/rot-install -t "$pkgdir/usr/bin"
+  _rot_ui_app rot-install Install
   install -Dm644 arch/install.example.toml -t "$pkgdir/usr/share/doc/rot-install"
 }
 

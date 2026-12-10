@@ -235,7 +235,10 @@ def cmd_iso(args: argparse.Namespace) -> None:
     for d in (profile, repo, work):
         remove_tree(d)
     shutil.copytree(releng, profile, symlinks=True)
-    shutil.copytree(ROOT / "arch" / "iso" / "airootfs", profile / "airootfs", dirs_exist_ok=True)
+    shutil.copytree(ROOT / "arch" / "iso" / "airootfs", profile / "airootfs", dirs_exist_ok=True, symlinks=True)
+    for boot in ("syslinux", "efiboot"):
+        shutil.copytree(ROOT / "arch" / "iso" / boot, profile / boot, dirs_exist_ok=True,
+                        ignore=shutil.ignore_patterns("*.in"))
     repo.mkdir(parents=True)
     for p in pkgs:
         shutil.copy2(p, repo)
@@ -253,6 +256,11 @@ def cmd_iso(args: argparse.Namespace) -> None:
     rot = TARGET / "release" / "rot"
     if not rot.is_file():
         die("target/release/rot is missing: run `cargo build --release -p rot` as your user first")
+    run([rot, "theme", "render", ROOT / "arch" / "iso" / "syslinux", "--out", profile / "syslinux"],
+        env={"ROT_DATA_DIR": str(ROOT)})
+    splash = profile / "syslinux" / "splash"
+    run(["rsvg-convert", "-o", profile / "syslinux" / "splash.png", splash.with_suffix(".svg")])
+    splash.with_suffix(".svg").unlink()
     with_args: list[str] = []
     for g in overlay.get("extra_groups", []):
         with_args += ["--with", str(g)]

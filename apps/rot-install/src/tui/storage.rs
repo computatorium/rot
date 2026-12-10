@@ -3,22 +3,11 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Constraint, Layout, Margin, Rect};
 use ratatui::text::Line;
 use rot_install::config::StorageChoice;
-use rot_install::system::grub_luks_keymap_warning;
-use rot_storage::units::{GIB, MIB};
-use rot_storage::{Filesystem, Mode, Swap};
+use rot_storage::Filesystem;
 
 use super::App;
 use super::widgets::{Field, SecretField, block, bold, checkbox, field_line, text};
-use crate::engine::plan_choice;
-
-const FS: [Filesystem; 3] = [Filesystem::Btrfs, Filesystem::Ext4, Filesystem::Xfs];
-const SWAP: [(&str, Swap); 5] = [
-    ("compressed RAM (zram)", Swap::Zram),
-    ("none", Swap::None),
-    ("4 GiB swap file", Swap::File { bytes: 4 * GIB }),
-    ("8 GiB swap file", Swap::File { bytes: 8 * GIB }),
-    ("16 GiB swap file", Swap::File { bytes: 16 * GIB }),
-];
+use crate::flow::storage::{self, FILESYSTEMS, Form, SWAPS};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Row {
@@ -32,9 +21,7 @@ enum Row {
 
 pub struct State {
     row: usize,
-    fs: usize,
-    encrypt: bool,
-    swap: usize,
+    form: Form,
     size: Field,
     pub pass: SecretField,
     pass2: SecretField,
@@ -45,9 +32,7 @@ impl State {
     pub fn new() -> State {
         State {
             row: 0,
-            fs: 0,
-            encrypt: false,
-            swap: 0,
+            form: Form::default(),
             size: Field::new("Size for Rot (GiB)", ""),
             pass: SecretField::new("Passphrase"),
             pass2: SecretField::new("Passphrase again"),
@@ -56,65 +41,30 @@ impl State {
     }
 }
 
-fn filesystem(s: &State) -> Filesystem {
-    FS.get(s.fs).copied().unwrap_or_default()
-}
-
-fn swap(s: &State) -> (&'static str, Swap) {
-    SWAP.get(s.swap).copied().unwrap_or(("none", Swap::None))
-}
-
 fn rows(app: &App) -> Vec<Row> {
     let mut v = vec![Row::Fs, Row::Encrypt, Row::Swap];
-    if matches!(
-        app.choice.as_ref().map(|c| &c.mode),
-        Some(Mode::Alongside { .. } | Mode::AppleFree { .. })
-    ) {
+    if storage::takes_size(app.choice.as_ref()) {
         v.push(Row::Size);
     }
-    if app.storage.encrypt {
+    if app.storage.form.encrypt {
         v.extend([Row::Pass, Row::Pass2]);
     }
     v
 }
 
-fn choice(app: &App) -> Result<StorageChoice, String> {
-    let s = &app.storage;
-    let mut c = app.choice.clone().ok_or("no place chosen")?;
-    c.filesystem = filesystem(s);
-    c.encrypt = s.encrypt;
-    c.swap = swap(s).1;
-    c.size = match s.size.value.trim() {
-        "" => None,
-        v => {
-            let g: f64 = v
-                .parse()
-                .map_err(|_| format!("{v:?} is not a size in GiB"))?;
-            if !g.is_finite() || g <= 0.0 {
-                return Err("the size must be positive".into());
-            }
-            Some(((g * GIB as f64) as u64) / MIB * MIB)
-        }
-    };
-    Ok(c)
+fn choice(app: &mut App) -> Result<StorageChoice, String> {
+    app.storage.form.size = app.storage.size.value.clone();
+    app.storage.form.choice(app.choice.as_ref())
 }
 
 fn recompute(app: &mut App) {
-    let r = match (choice(app), &app.snap) {
-        (Ok(c), Some(snap)) => plan_choice(&c, &app.ids, snap).map(|p| {
-            let mut lines = p.describe();
-            lines.extend(grub_luks_keymap_warning(&p, &app.cfg.keymap));
-            lines
-        }),
-        (Err(e), _) => Err(e),
-        (_, None) => Err("the disks could not be read".into()),
-    };
-    app.storage.result = r;
+    let c = choice(app);
+    app.storage.result = storage::preview(c, &app.ids, app.snap.as_ref(), &app.cfg.keymap);
 }
 
 pub fn enter(app: &mut App) {
     if let Some(c) = &app.choice {
-        app.storage.fs = FS.iter().position(|f| *f == c.filesystem).unwrap_or(0);
+        app.storage.form.adopt(c);
     }
     recompute(app);
 }
@@ -132,8 +82,8 @@ pub fn draw(app: &App, f: &mut Frame, area: Rect) {
                     "File system",
                     format!(
                         "‹ {} ›{}",
-                        filesystem(s).id(),
-                        if filesystem(s) == Filesystem::Btrfs {
+                        s.form.filesystem().id(),
+                        if s.form.filesystem() == Filesystem::Btrfs {
                             "  subvolumes, compression, snapshots"
                         } else {
                             ""
@@ -141,10 +91,12 @@ pub fn draw(app: &App, f: &mut Frame, area: Rect) {
                     ),
                     focus,
                 ),
-                Row::Encrypt => {
-                    field_line("Encrypt (LUKS2)", checkbox(s.encrypt).to_string(), focus)
-                }
-                Row::Swap => field_line("Swap", format!("‹ {} ›", swap(s).0), focus),
+                Row::Encrypt => field_line(
+                    "Encrypt (LUKS2)",
+                    checkbox(s.form.encrypt).to_string(),
+                    focus,
+                ),
+                Row::Swap => field_line("Swap", format!("‹ {} ›", s.form.swap().0), focus),
                 Row::Size => field_line(
                     s.size.label,
                     if s.size.value.is_empty() && !focus {
@@ -187,13 +139,13 @@ pub fn key(app: &mut App, k: KeyEvent) {
         (KeyCode::Up | KeyCode::BackTab, _) => s.row = s.row.saturating_sub(1),
         (KeyCode::Down | KeyCode::Tab, _) => s.row = (s.row + 1).min(rs.len() - 1),
         (KeyCode::Left | KeyCode::Right | KeyCode::Char(' '), Row::Fs) => {
-            cycle(&mut s.fs, FS.len(), k.code == KeyCode::Left)
+            cycle(&mut s.form.fs, FILESYSTEMS.len(), k.code == KeyCode::Left)
         }
         (KeyCode::Left | KeyCode::Right | KeyCode::Char(' '), Row::Encrypt) => {
-            s.encrypt = !s.encrypt
+            s.form.encrypt = !s.form.encrypt
         }
         (KeyCode::Left | KeyCode::Right | KeyCode::Char(' '), Row::Swap) => {
-            cycle(&mut s.swap, SWAP.len(), k.code == KeyCode::Left)
+            cycle(&mut s.form.swap, SWAPS.len(), k.code == KeyCode::Left)
         }
         (KeyCode::Enter, _) => {
             let c = match choice(app) {
@@ -203,14 +155,11 @@ pub fn key(app: &mut App, k: KeyEvent) {
             if let Err(e) = &app.storage.result {
                 return app.error = Some(format!("Not possible: {e}"));
             }
-            if c.encrypt {
-                let s = &app.storage;
-                if s.pass.value.len_chars() < 8 {
-                    return app.error = Some("Use a passphrase of at least 8 characters.".into());
-                }
-                if s.pass.value != s.pass2.value {
-                    return app.error = Some("The two passphrases differ.".into());
-                }
+            if c.encrypt
+                && let Err(e) =
+                    storage::check_passphrase(&app.storage.pass.value, &app.storage.pass2.value)
+            {
+                return app.error = Some(e);
             }
             app.choice = Some(c);
             return app.go(1);

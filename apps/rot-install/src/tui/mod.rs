@@ -21,36 +21,8 @@ use rot_install::config::{InstallConfig, StorageChoice, User};
 use rot_storage::{Ids, Snapshot};
 
 use crate::engine::Env;
+use crate::flow::Screen;
 use widgets::dim;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Screen {
-    Welcome,
-    Network,
-    Disk,
-    Storage,
-    Packages,
-    Locale,
-    User,
-    Review,
-    Progress,
-}
-
-impl Screen {
-    fn title(self) -> &'static str {
-        match self {
-            Screen::Welcome => "Welcome",
-            Screen::Network => "Network",
-            Screen::Disk => "Where to install",
-            Screen::Storage => "File system, encryption, swap",
-            Screen::Packages => "Profile, desktop and software",
-            Screen::Locale => "Language, keyboard, time zone",
-            Screen::User => "User and computer name",
-            Screen::Review => "Review",
-            Screen::Progress => "Installation",
-        }
-    }
-}
 
 pub struct App {
     pub env: Arc<Env>,
@@ -134,21 +106,8 @@ impl App {
         })
     }
 
-    fn order(&self) -> Vec<Screen> {
-        use Screen::*;
-        if self.env.firstboot {
-            vec![Welcome, Network, Packages, Locale, User, Review, Progress]
-        } else {
-            vec![
-                Welcome, Network, Disk, Storage, Packages, Locale, User, Review, Progress,
-            ]
-        }
-    }
-
     pub fn go(&mut self, delta: i32) {
-        let o = self.order();
-        let i = o.iter().position(|s| *s == self.screen).unwrap_or(0) as i32 + delta;
-        let Some(&next) = usize::try_from(i).ok().and_then(|i| o.get(i)) else {
+        let Some(next) = self.screen.step(self.env.firstboot, delta) else {
             return;
         };
         self.error = None;
@@ -169,7 +128,7 @@ impl App {
             Constraint::Length(2),
         ])
         .areas(f.area());
-        let o = self.order();
+        let o = Screen::order(self.env.firstboot);
         let n = o.iter().position(|s| *s == self.screen).unwrap_or(0) + 1;
         f.render_widget(
             Line::from(vec![

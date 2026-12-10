@@ -68,6 +68,11 @@ impl Tokens {
         let mut color = |name: &str, c: crate::color::Rgba| {
             v.insert(name.to_owned(), c.hex());
             v.insert(format!("hex{}", capitalize(name)), c.hex_bare());
+            let unit = |b: u8| format!("{:.3}", f64::from(b) / 255.0);
+            v.insert(
+                format!("unit{}", capitalize(name)),
+                format!("{}, {}, {}", unit(c.r), unit(c.g), unit(c.b)),
+            );
         };
         for (name, c) in self.colors.named() {
             color(name, c);

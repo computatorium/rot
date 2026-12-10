@@ -1,5 +1,7 @@
 mod disks;
 mod engine;
+mod flow;
+mod gui;
 mod maintain;
 mod tui;
 
@@ -30,6 +32,9 @@ struct Args {
 
     #[arg(long)]
     firstboot: bool,
+
+    #[arg(long, conflicts_with_all = ["config", "list_disks", "remove_layer", "uninstall"])]
+    tui: bool,
 
     #[arg(short = 'y', long)]
     yes: bool,
@@ -83,9 +88,18 @@ fn real_main(a: Args) -> Result<()> {
             if !env.dry_run && !env.is_root() {
                 usage!("run the installer as root (or try it with --dry-run)");
             }
-            tui::run(env)
+            if !a.tui && graphical() {
+                gui::run(env)
+            } else {
+                tui::run(env)
+            }
         }
     }
+}
+
+fn graphical() -> bool {
+    std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty())
+        && rot_ui::check_display().is_ok()
 }
 
 fn unattended(env: Env, path: &std::path::Path, yes: bool) -> Result<()> {

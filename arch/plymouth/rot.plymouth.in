@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=@paletteName@
+Description=Rot boot splash, generated from the @paletteName@ palette
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/rot
+ScriptFile=/usr/share/plymouth/themes/rot/rot.script

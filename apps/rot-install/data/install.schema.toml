@@ -1,0 +1,16 @@
+component = "install"
+schema = 1
+title = "Installer"
+app = "rot-install"
+
+[[group]]
+id = "look"
+title = "Look"
+
+[[key]]
+path = "install.animation"
+group = "look"
+type = "bool"
+default = true
+label = "Animated background"
+help = "Draw the animated background behind the welcome and installation pages. Turn off Motion in Appearance to freeze it."

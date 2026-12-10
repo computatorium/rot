@@ -304,6 +304,7 @@ impl<'a> Install<'a> {
         };
         let mut packages = inputs.sel.repo.clone();
         packages.insert("mkinitcpio".into());
+        packages.insert("plymouth".into());
         packages.insert(
             match plan.request.filesystem {
                 Filesystem::Btrfs => "btrfs-progs",
@@ -464,7 +465,7 @@ impl<'a> Install<'a> {
     }
 
     pub fn cmdline(&self) -> String {
-        files::kernel_cmdline(&self.root_spec(), &[])
+        files::kernel_cmdline(&self.root_spec(), &["quiet", "splash"])
     }
 
     fn nvidia(&self) -> bool {
@@ -498,6 +499,14 @@ impl<'a> Install<'a> {
         accounts(&r, cfg, &mut v);
 
         let cmdline = self.cmdline();
+        v.push(r.note(
+            r.write(
+                "/etc/plymouth/plymouthd.conf",
+                files::plymouthd_conf(),
+                0o644,
+            ),
+            "the boot splash falls back to Plymouth's default theme",
+        ));
         v.push(r.note(
             r.write(
                 "/etc/mkinitcpio.conf.d/rot.conf",

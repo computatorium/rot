@@ -1,0 +1,1 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480" viewBox="0 0 640 480"><rect width="640" height="480" fill="#@hexBackground@"/><g transform="translate(288 80) scale(4)"><path fill="#@hexMuted@" fill-rule="evenodd" d="M0 0H16V16H0Z M2 2V14H14V2Z M8 4L12 8L8 12L4 8Z"/></g></svg>

@@ -3,8 +3,9 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::Rect;
 use ratatui::text::Line;
 
+use super::App;
 use super::widgets::{bold, dim, text};
-use super::{App, Screen};
+use crate::flow::{self, Screen};
 
 pub fn draw_welcome(app: &App, f: &mut Frame, area: Rect) {
     let mut l = vec![
@@ -47,31 +48,8 @@ pub fn draw_welcome(app: &App, f: &mut Frame, area: Rect) {
     text(f, area, l);
 }
 
-fn network() -> (Vec<String>, bool) {
-    let mut up = Vec::new();
-    if let Ok(rd) = std::fs::read_dir("/sys/class/net") {
-        for e in rd.flatten() {
-            let name = e.file_name().to_string_lossy().to_string();
-            let state = rot_sys::fsutil::read_capped(&e.path().join("operstate"), 1 << 20)
-                .unwrap_or_default();
-            if name != "lo" && state.trim() == "up" {
-                up.push(name);
-            }
-        }
-    }
-    let route = rot_sys::fsutil::read_capped(std::path::Path::new("/proc/net/route"), 1 << 20)
-        .map(|t| {
-            t.lines()
-                .skip(1)
-                .any(|l| l.split_whitespace().nth(1) == Some("00000000"))
-        })
-        .unwrap_or(false);
-    up.sort();
-    (up, route)
-}
-
 pub fn draw_network(_app: &App, f: &mut Frame, area: Rect) {
-    let (up, route) = network();
+    let flow::network::Status { up, route } = flow::network::status();
     let mut l = vec![];
     if route {
         l.push(Line::styled(

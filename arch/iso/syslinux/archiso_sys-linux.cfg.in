@@ -1,0 +1,17 @@
+LABEL arch
+TEXT HELP
+Start the Rot live system and its graphical installer on BIOS.
+ENDTEXT
+MENU LABEL Rot live and installation medium (%ARCH%, BIOS)
+LINUX /%INSTALL_DIR%/boot/%ARCH%/vmlinuz-linux
+INITRD /%INSTALL_DIR%/boot/%ARCH%/initramfs-linux.img
+APPEND archisobasedir=%INSTALL_DIR% archisosearchuuid=%ARCHISO_UUID% quiet %KERNEL_PARAMS%
+
+LABEL archspeech
+TEXT HELP
+Start the Rot live system on BIOS with the speakup screen reader.
+ENDTEXT
+MENU LABEL Rot live and installation medium (%ARCH%, BIOS) with ^speech
+LINUX /%INSTALL_DIR%/boot/%ARCH%/vmlinuz-linux
+INITRD /%INSTALL_DIR%/boot/%ARCH%/initramfs-linux.img
+APPEND archisobasedir=%INSTALL_DIR% archisosearchuuid=%ARCHISO_UUID% accessibility=on %KERNEL_PARAMS%

@@ -26,12 +26,50 @@ pub enum ThemeCmd {
         #[arg(long)]
         system: bool,
     },
+
+    Render {
+        source: PathBuf,
+
+        #[arg(long)]
+        out: PathBuf,
+
+        #[arg(long, default_value = "rot")]
+        palette: String,
+
+        #[arg(long)]
+        light: bool,
+    },
 }
 
 fn selected() -> Result<(Overrides, Palette)> {
     let o = appearance::overrides(&appearance::load_config()?)?;
     let p = appearance::find_palette(o.palette.as_deref().unwrap_or("rot"))?;
     Ok((o, p))
+}
+
+pub fn render_dir(dir: &Path, out: &Path, tokens: &Tokens, extra: &Extra) -> Result<Vec<PathBuf>> {
+    let mut written = Vec::new();
+    for f in std::fs::read_dir(dir)
+        .with_context(|| format!("reading {}", dir.display()))?
+        .flatten()
+    {
+        let p = f.path();
+        let Some(name) = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.strip_suffix(".in"))
+        else {
+            continue;
+        };
+        let text = rot_sys::fsutil::read_capped(&p, 1 << 20)?;
+        let rendered =
+            render(&text, tokens, extra).with_context(|| format!("rendering {}", p.display()))?;
+        let dst = out.join(name);
+
+        rot_sys::fsutil::atomic_write(&dst, rendered.as_bytes(), 0o644)?;
+        written.push(dst);
+    }
+    Ok(written)
 }
 
 pub fn render_all(
@@ -48,23 +86,12 @@ pub fn render_all(
         .collect();
     apps.sort_by_key(|e| e.file_name());
     for app in apps {
-        for f in std::fs::read_dir(app.path())?.flatten() {
-            let p = f.path();
-            let Some(name) = p
-                .file_name()
-                .and_then(|n| n.to_str())
-                .and_then(|n| n.strip_suffix(".in"))
-            else {
-                continue;
-            };
-            let text = rot_sys::fsutil::read_capped(&p, 1 << 20)?;
-            let rendered = render(&text, tokens, extra)
-                .with_context(|| format!("rendering {}", p.display()))?;
-            let dst = out.join(app.file_name()).join(name);
-
-            rot_sys::fsutil::atomic_write(&dst, rendered.as_bytes(), 0o644)?;
-            written.push(dst);
-        }
+        written.extend(render_dir(
+            &app.path(),
+            &out.join(app.file_name()),
+            tokens,
+            extra,
+        )?);
     }
     Ok(written)
 }
@@ -133,6 +160,20 @@ pub fn run(json: bool, cmd: ThemeCmd) -> Result<()> {
                 &rot_core::config::rot_toml_validator(Some(&appearance::appearance_check)),
             )?;
             run(json, ThemeCmd::Apply { system: false })
+        }
+        ThemeCmd::Render {
+            source,
+            out,
+            palette,
+            light,
+        } => {
+            let p = appearance::find_palette(&palette)?;
+            let mode = if light { Mode::Light } else { Mode::Dark };
+            let tokens = Tokens::resolve(&p, mode, &Overrides::default())?;
+            let written = render_dir(&source, &out, &tokens, &Extra::default())?;
+            emit(json, &written, |w| {
+                eprintln!("Wrote {} files to {}.", w.len(), out.display())
+            })
         }
         ThemeCmd::Apply { system } => {
             let templates = themes_dir().join("templates");
