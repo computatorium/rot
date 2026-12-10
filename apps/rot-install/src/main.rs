@@ -66,6 +66,9 @@ fn main() -> ExitCode {
 }
 
 fn real_main(a: Args) -> Result<()> {
+    if a.list_disks || a.dry_run {
+        rot_sys::signal::default_sigpipe();
+    }
     if a.remove_layer || a.uninstall {
         let o = maintain::Opts {
             dry_run: a.dry_run,
