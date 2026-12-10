@@ -8,6 +8,30 @@ use crate::widget::{
 
 const SIDE_ICON: &str = "sidebar";
 
+pub(super) fn toggle_width(m: &Metrics) -> f32 {
+    m.icon_sm + 2.0 * m.xs
+}
+
+pub(super) fn paint_toggle(cx: &mut PaintCx<'_, '_>, area: Bounds, hover: bool, active: bool) {
+    let m = cx.theme.metrics;
+    let area = snap(area, cx.scale);
+    if area.is_empty() {
+        return;
+    }
+    let look = cx.look(&cx.theme.toolbar);
+    if hover && let Some(bg) = look.bg_hover {
+        cx.painter.fill(area, bg);
+    }
+    let side = px(m.icon_sm, cx.scale);
+    let inset = px(m.xs, cx.scale);
+    let x = area.x0 + (area.w() - side) / 2;
+    let dest = PxRect::new(x, area.y0 + inset, x + side, area.y0 + inset + side);
+    let fg = if active { look.fg } else { look.muted };
+    if let Some(img) = cx.icon(SIDE_ICON, side.max(1) as u32) {
+        cx.painter.image(&img, dest, Some(fg));
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Pane {
     #[default]
@@ -201,25 +225,8 @@ impl SplitPane {
 
 impl SplitPane {
     fn paint_strip(&mut self, cx: &mut PaintCx<'_, '_>) {
-        let m = cx.theme.metrics;
-        let area = snap(self.strip_rect(cx.bounds, cx.rtl), cx.scale);
-        if area.is_empty() {
-            return;
-        }
-        let look = cx.look(&cx.theme.toolbar);
-        if self.strip_hover
-            && let Some(bg) = look.bg_hover
-        {
-            cx.painter.fill(area, bg);
-        }
-        let side = px(m.icon_sm, cx.scale);
-        let inset = px(m.xs, cx.scale);
-        let x = area.x0 + (area.w() - side) / 2;
-        let dest = PxRect::new(x, area.y0 + inset, x + side, area.y0 + inset + side);
-        let fg = if self.drawer { look.fg } else { look.muted };
-        if let Some(img) = cx.icon(SIDE_ICON, side.max(1) as u32) {
-            cx.painter.image(&img, dest, Some(fg));
-        }
+        let area = self.strip_rect(cx.bounds, cx.rtl);
+        paint_toggle(cx, area, self.strip_hover, self.drawer);
     }
 
     fn handle_strip(&mut self, cx: &mut Cx<'_>, ev: &Input) -> bool {
@@ -276,7 +283,7 @@ impl Widget for SplitPane {
             self.hover = false;
             self.drag = None;
         }
-        self.strip = if narrow { m.icon_sm + 2.0 * m.xs } else { 0.0 };
+        self.strip = if narrow { toggle_width(&m) } else { 0.0 };
         let along = if self.collapsed || self.adaptive {
             self.min.1
         } else {
