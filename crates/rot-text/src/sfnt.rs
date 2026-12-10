@@ -107,13 +107,23 @@ pub fn read_range(path: &Path, index: u32, tag: &[u8; 4], at: u64, len: usize) -
 }
 
 pub fn subset(path: &Path, index: u32, wanted: &[(&[u8; 4], u32)]) -> Option<Vec<u8>> {
+    assemble(path, index, |tag| {
+        wanted.iter().find(|(t, _)| *t == tag).map(|(_, cap)| *cap)
+    })
+}
+
+pub fn face(path: &Path, index: u32) -> Option<Vec<u8>> {
+    assemble(path, index, |_| Some(u32::MAX))
+}
+
+fn assemble(path: &Path, index: u32, cap: impl Fn(&[u8; 4]) -> Option<u32>) -> Option<Vec<u8>> {
     let mut dir = Directory::open(path, index)?;
     let mut picked: Vec<(Record, Vec<u8>)> = Vec::new();
     for record in dir.records.clone() {
-        let Some((_, cap)) = wanted.iter().find(|(t, _)| **t == record.tag) else {
+        let Some(cap) = cap(&record.tag) else {
             continue;
         };
-        let length = record.length.min(*cap);
+        let length = record.length.min(cap);
         if u64::from(length) > MAX_TABLE_BYTES {
             continue;
         }

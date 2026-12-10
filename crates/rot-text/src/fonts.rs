@@ -6,7 +6,7 @@ use std::rc::Rc;
 use anyhow::{Context, Result, bail};
 use parley::FontContext;
 use parley::fontique::{
-    Blob, FamilyId, FontInfo, FontInfoOverride, FontStyle, FontWeight, FontWidth, SourceKind,
+    Blob, FamilyId, FontInfoOverride, FontStyle, FontWeight, FontWidth, SourceKind,
 };
 
 use swash::StringId;
@@ -32,7 +32,6 @@ pub struct Family {
 }
 
 const PIN_PREFIX: &str = "rot-face:";
-const MAX_FACE_BYTES: u64 = 128 << 20;
 
 type FaceAttr = (FontWidth, FontStyle, FontWeight);
 
@@ -244,8 +243,8 @@ impl TextSystem {
         index: u32,
         alias: &str,
     ) -> Result<(FamilyId, FaceAttr)> {
-        let bytes = rot_sys::fsutil::read_bytes_capped(path, MAX_FACE_BYTES)
-            .with_context(|| format!("cannot read {}", path.display()))?;
+        let bytes = crate::sfnt::face(path, index)
+            .with_context(|| format!("cannot read face {index} of {}", path.display()))?;
         let registered = self.fcx.collection.register_fonts(
             Blob::from(bytes),
             Some(FontInfoOverride {
@@ -253,17 +252,12 @@ impl TextSystem {
                 ..FontInfoOverride::default()
             }),
         );
-        let Some((family, infos)) = registered.into_iter().next() else {
-            bail!("{} is not a font file", path.display());
-        };
-        let attr_of = |f: &FontInfo| (f.width(), f.style(), f.weight());
-        let own = infos.iter().find(|f| f.index() == index).map(attr_of);
-        for attr in infos.iter().map(attr_of).filter(|a| Some(*a) != own) {
-            self.fcx
-                .collection
-                .unregister_font(family, attr.0, attr.1, attr.2);
-        }
-        let Some(own) = own else {
+        let Some((family, own)) = registered.into_iter().next().and_then(|(family, infos)| {
+            Some((
+                family,
+                infos.first().map(|f| (f.width(), f.style(), f.weight()))?,
+            ))
+        }) else {
             bail!("{} has no face {index}", path.display());
         };
         Ok((family, own))
