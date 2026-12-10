@@ -4,7 +4,7 @@ use rot_core::step::Step;
 use rot_core::usage;
 
 pub fn transact(t: &rot_core::pacman::Transaction, yes: bool) -> Result<()> {
-    transact_news(t, yes, true)
+    transact_news(t, yes, true).map(|_| ())
 }
 
 pub fn print_news(items: &[rot_core::news::Item]) {
@@ -33,14 +33,15 @@ fn news_accepted(yes: bool) -> Result<bool> {
     }
 }
 
-pub fn transact_news(t: &rot_core::pacman::Transaction, yes: bool, news: bool) -> Result<()> {
+pub fn transact_news(t: &rot_core::pacman::Transaction, yes: bool, news: bool) -> Result<bool> {
     if news && matches!(t, rot_core::pacman::Transaction::Upgrade { .. }) && !news_accepted(yes)? {
-        return Ok(());
+        return Ok(false);
     }
     if !yes && !terminal() {
         usage!("package changes need a terminal to confirm; pass --yes to proceed without one");
     }
-    t.run(yes)
+    t.run(yes)?;
+    Ok(true)
 }
 
 pub fn show_steps(steps: &[Step], yes: bool) {

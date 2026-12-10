@@ -59,9 +59,19 @@ pub fn info(package: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn update(json: bool, yes: bool, check: bool, record: bool, no_news: bool) -> Result<()> {
+pub fn update(
+    json: bool,
+    yes: bool,
+    check: bool,
+    record: bool,
+    no_news: bool,
+    extras: bool,
+) -> Result<()> {
     if check {
         if record {
+            if rot_core::care::metered() {
+                return Ok(());
+            }
             let dir = std::env::var_os("STATE_DIRECTORY")
                 .map(std::path::PathBuf::from)
                 .unwrap_or_else(|| std::path::PathBuf::from("/var/lib/rot"));
@@ -78,10 +88,18 @@ pub fn update(json: bool, yes: bool, check: bool, record: bool, no_news: bool) -
             }
         });
     }
-    crate::ui::transact_news(&Transaction::install(vec![]), yes, !no_news)?;
-    eprintln!(
-        "Upgrade complete. Run `rot doctor` to check for .pacnew files and a pending reboot."
-    );
+    if !extras {
+        if !crate::ui::transact_news(&Transaction::install(vec![]), yes, !no_news)? {
+            return Ok(());
+        }
+        eprintln!(
+            "Upgrade complete. Run `rot doctor` to check for .pacnew files and a pending reboot."
+        );
+    }
+    let steps = rot_core::extras::steps(&rot_core::appearance::load_config()?.updates);
+    if !steps.is_empty() {
+        crate::ui::run_steps("Update these as well?", &steps, yes, false)?;
+    }
     Ok(())
 }
 

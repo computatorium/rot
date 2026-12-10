@@ -1,5 +1,6 @@
 mod backup;
 mod boot;
+mod care;
 mod doctor;
 mod pkg;
 mod privacy;
@@ -68,6 +69,11 @@ enum Cmd {
     },
 
     Hardware,
+
+    Care {
+        #[command(subcommand)]
+        cmd: Option<care::CareCmd>,
+    },
 
     Logs {
         #[arg(short, long)]
@@ -144,6 +150,9 @@ enum Cmd {
 
         #[arg(long)]
         no_news: bool,
+
+        #[arg(long, conflicts_with_all = ["check", "no_news"])]
+        extras: bool,
     },
 
     News {
@@ -237,6 +246,7 @@ fn run(cli: Cli) -> Result<()> {
             offline,
         } => doctor::repair(json, yes, &checks, dry_run, offline),
         Cmd::Hardware => sys::hardware(json),
+        Cmd::Care { cmd } => care::run(cmd),
         Cmd::Logs {
             unit,
             priority,
@@ -272,7 +282,8 @@ fn run(cli: Cli) -> Result<()> {
             check,
             record,
             no_news,
-        } => pkg::update(json, yes, check, record, no_news),
+            extras,
+        } => pkg::update(json, yes, check, record, no_news, extras),
         Cmd::News { all } => pkg::news(json, all),
         Cmd::Clean { keep } => pkg::clean(keep, yes),
         Cmd::Orphans { remove } => pkg::orphans(json, yes, remove),

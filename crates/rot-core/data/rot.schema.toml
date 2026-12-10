@@ -310,3 +310,83 @@ keywords = ["temporary", "cache", "cleanup"]
 presets = [1, 7, 30, 90, 365]
 never = 0
 help = "Your files in /var/tmp that have not been used for this long are deleted. 0 keeps them."
+
+[[group]]
+id = "care"
+title = "System care"
+
+[[key]]
+path = "care.updates"
+group = "care"
+type = "bool"
+default = true
+label = "Tell me about updates"
+keywords = ["notify", "upgrade", "software update"]
+help = "Notify when package updates are waiting."
+
+[[key]]
+path = "care.reboot"
+group = "care"
+type = "bool"
+default = true
+label = "Tell me when to restart"
+keywords = ["notify", "kernel", "systemd", "reboot"]
+help = "Notify when a kernel or systemd update needs a restart."
+
+[[key]]
+path = "care.backup"
+group = "care"
+type = "bool"
+default = true
+label = "Tell me when a backup or snapshot fails"
+keywords = ["notify", "snapshot", "restic"]
+help = "Notify when the scheduled backup or the snapshot timers fail."
+
+[[key]]
+path = "care.health"
+group = "care"
+type = "bool"
+default = true
+label = "Tell me about disk health"
+keywords = ["notify", "smart", "btrfs", "scrub", "drive"]
+help = "Notify about SMART warnings and failed btrfs scrubs."
+
+[[key]]
+path = "care.space"
+group = "care"
+type = "bool"
+default = true
+label = "Tell me about low disk space"
+keywords = ["notify", "storage", "full"]
+help = "Notify when the system or home folder runs low on space."
+
+[[key]]
+path = "care.space_min_gib"
+group = "care"
+type = "int"
+min = 1
+max = 1024
+unit = "GiB"
+default = 5
+label = "Low space below"
+keywords = ["storage", "full"]
+presets = [2, 5, 10, 20, 50]
+help = "Free space under which the low space notification appears."
+
+[[key]]
+path = "updates.flatpak"
+group = "care"
+type = "bool"
+default = true
+label = "Update Flatpak applications with the system"
+keywords = ["flatpak", "upgrade", "apps"]
+help = "Updating the system also updates Flatpak applications when Flatpak is installed."
+
+[[key]]
+path = "updates.aur"
+group = "care"
+type = "bool"
+default = false
+label = "Update AUR packages with the system"
+keywords = ["aur", "paru", "yay", "upgrade"]
+help = "Updating the system also updates AUR packages when an AUR helper is installed. Each PKGBUILD is shown for review in a terminal."

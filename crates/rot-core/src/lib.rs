@@ -1,10 +1,12 @@
 pub mod appearance;
 pub mod backup;
 pub mod boot;
+pub mod care;
 pub mod catalog;
 pub mod chord;
 pub mod cli;
 pub mod config;
+pub mod extras;
 pub mod fmt;
 pub mod greeter;
 pub mod hardware;

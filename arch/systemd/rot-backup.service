@@ -1,6 +1,7 @@
 [Unit]
 Description=Back up your files (rot backup)
 Documentation=man:rot(1) man:restic(1)
+OnFailure=rot-care.service
 
 [Service]
 Type=oneshot
