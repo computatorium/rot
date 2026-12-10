@@ -1,0 +1,10 @@
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = systemd
+
+[Action]
+Description = Refreshing systemd-boot on the shared EFI system partition...
+When = PostTransaction
+Exec = /usr/lib/rot/boot-refresh shared-esp

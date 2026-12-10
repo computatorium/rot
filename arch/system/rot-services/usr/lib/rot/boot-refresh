@@ -1,0 +1,23 @@
+#!/bin/sh
+set -eu
+
+shared_esp() {
+    for src in /usr/lib/systemd/boot/efi/systemd-boot*.efi; do
+        [ -f "$src" ] || continue
+        dst=/efi/EFI/rot/${src##*/}
+        [ -f "$dst" ] || continue
+        install -m 0644 "$src" "$dst.new"
+        mv -f "$dst.new" "$dst"
+    done
+}
+
+grub_config() {
+    [ -f /boot/grub/grub.cfg ] || exit 0
+    exec grub-mkconfig -o /boot/grub/grub.cfg
+}
+
+case "${1:-}" in
+    shared-esp) shared_esp ;;
+    grub-config) grub_config ;;
+    *) echo "usage: boot-refresh shared-esp|grub-config" >&2; exit 2 ;;
+esac

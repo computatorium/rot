@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
@@ -116,8 +116,6 @@ pub struct TargetFiles {
 
     pub grub_default: Option<String>,
 
-    pub presets: BTreeMap<String, String>,
-
     pub passwd: Option<String>,
 
     pub installed: BTreeSet<String>,
@@ -148,14 +146,6 @@ impl TargetFiles {
             snapper_template: read("/usr/share/snapper/config-templates/default"),
             snapper_confd: read("/etc/conf.d/snapper"),
             grub_default: read("/etc/default/grub"),
-            presets: KERNELS
-                .iter()
-                .filter_map(|k| Kernel::for_package(k))
-                .filter_map(|k| {
-                    let name = k.preset().to_string();
-                    read(&format!("/etc/mkinitcpio.d/{name}.preset")).map(|t| (name, t))
-                })
-                .collect(),
             passwd: read("/etc/passwd"),
             installed: std::fs::read_dir(format!("{root}/var/lib/pacman/local"))
                 .map(|rd| {
@@ -587,6 +577,16 @@ impl<'a> Install<'a> {
             r.write("/etc/kernel/cmdline", &format!("{cmdline}\n"), 0o644),
             "the kernel command line file is missing",
         ));
+        for k in &self.kernels {
+            v.push(r.note(
+                r.write(
+                    &format!("/etc/mkinitcpio.d/{}.preset", k.preset()),
+                    &files::mkinitcpio_preset(k),
+                    0o644,
+                ),
+                "the fallback initramfs of this kernel is not built",
+            ));
+        }
         v.push(r.note(
             r.cmd("Build the initramfs images", "mkinitcpio", ["-P"]),
             "the system cannot boot until the initramfs images are built",
@@ -614,10 +614,18 @@ impl<'a> Install<'a> {
                 "compressed swap is not configured",
             ));
         }
-        services(&r, cfg, self.inputs.catalog, &self.packages, tf, &mut v);
+        services(
+            &r,
+            cfg,
+            self.inputs.catalog,
+            &self.packages,
+            tf,
+            Some(&self.boot),
+            &mut v,
+        );
         self.snapper(&r, tf, &mut v)?;
 
-        let receipt = self.receipt(tf)?;
+        let receipt = self.receipt()?;
         let mut rs = r.write(RECEIPT_PATH, &receipt.to_toml()?, 0o644);
         rs.label = format!("Write the installation receipt {RECEIPT_PATH}");
         v.push(r.note(
@@ -633,32 +641,15 @@ impl<'a> Install<'a> {
         Ok(v)
     }
 
-    fn builds(&self, tf: &TargetFiles, k: &Kernel, image: &str) -> bool {
-        if tf.preview {
-            return true;
-        }
-        match tf.presets.get(k.preset()) {
-            Some(t) => files::preset_names(t).iter().any(|n| n == image),
-            None => image == "default",
-        }
-    }
-
-    fn boot_entries(&self, tf: &TargetFiles) -> Vec<(&Kernel, bool)> {
+    fn boot_entries(&self) -> Vec<(&Kernel, bool)> {
         self.kernels
             .iter()
             .flat_map(|k| [(k, false), (k, true)])
-            .filter(|(k, fb)| self.builds(tf, k, if *fb { "fallback" } else { "default" }))
             .collect()
     }
 
     pub fn notes(&self, keymap: &str) -> Vec<String> {
         let mut v = Vec::new();
-        if matches!(
-            self.boot,
-            Bootloader::SystemdBoot | Bootloader::SystemdBootShared
-        ) {
-            v.push("Fallback boot entries are created only for kernels whose mkinitcpio preset builds a fallback image (stock Arch presets build only the default image); the list is final after the packages are installed.".into());
-        }
         if self.boot == Bootloader::SystemdBootShared {
             v.push(if self.plan.esp_loader_conf {
                 "The shared EFI system partition had no loader.conf, so Rot created one (boot menu for 5 seconds, Rot's default entry); uninstalling Rot removes it. Rot's entries are on its boot partition.".into()
@@ -778,18 +769,15 @@ impl<'a> Install<'a> {
                         ));
                     }
                 }
-                for (k, fallback) in self.boot_entries(tf) {
-                    let mut w = r.write(
-                        &format!("/boot/loader/entries/{}", k.entry_name(fallback)),
-                        &files::loader_entry(k, cmdline, fallback),
-                        0o644,
-                    );
-                    if fallback && tf.preview {
-                        w.label.push_str(
-                            " (only if the kernel's mkinitcpio preset builds a fallback image)",
-                        );
-                    }
-                    v.push(r.note(w, "the boot menu lacks this entry"));
+                for (k, fallback) in self.boot_entries() {
+                    v.push(r.note(
+                        r.write(
+                            &format!("/boot/loader/entries/{}", k.entry_name(fallback)),
+                            &files::loader_entry(k, cmdline, fallback),
+                            0o644,
+                        ),
+                        "the boot menu lacks this entry",
+                    ));
                 }
             }
             Bootloader::GrubEfi { .. } | Bootloader::GrubBios { .. } => {
@@ -921,11 +909,11 @@ impl<'a> Install<'a> {
         Ok(())
     }
 
-    pub fn receipt(&self, tf: &TargetFiles) -> Result<Receipt> {
+    pub fn receipt(&self) -> Result<Receipt> {
         let i = &self.inputs;
         let mut rc = Receipt::from_plan(self.plan, i.rot_version, i.created);
         let entries: Vec<String> = self
-            .boot_entries(tf)
+            .boot_entries()
             .into_iter()
             .map(|(k, fb)| k.entry_name(fb))
             .collect();
@@ -1159,10 +1147,14 @@ fn services(
     catalog: &Catalog,
     packages: &BTreeSet<String>,
     tf: &TargetFiles,
+    boot: Option<&Bootloader>,
     v: &mut Vec<Step>,
 ) {
     let has = |p: &str| packages.contains(p);
     let mut units: Vec<&str> = Vec::new();
+    if boot == Some(&Bootloader::SystemdBoot) {
+        units.push("systemd-boot-update.service");
+    }
     if has("networkmanager") {
         units.push("NetworkManager.service");
     }
@@ -1263,6 +1255,6 @@ pub fn firstboot_steps(inputs: &Inputs, tf: &TargetFiles) -> Vec<Step> {
             "compressed swap is not configured",
         ));
     }
-    services(&r, cfg, inputs.catalog, &packages, tf, &mut v);
+    services(&r, cfg, inputs.catalog, &packages, tf, None, &mut v);
     v
 }
