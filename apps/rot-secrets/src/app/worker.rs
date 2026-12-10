@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::thread;
@@ -7,15 +8,18 @@ use rot_sys::cancel::CancelToken;
 use rot_sys::fsutil;
 use rot_sys::secret::Secret;
 use rot_ui::Waker;
+
+use super::keys::backend::ASKPASS_ENV;
 use rot_vault::edit::{Applied, Edit, EntryDraft, VaultSettings};
 use rot_vault::genhistory;
-use rot_vault::health::HealthOptions;
-use rot_vault::interchange::{self, Format};
+use rot_vault::health::{HealthOptions, HealthReport};
+use rot_vault::interchange::{self, Format, ImportReport};
 use rot_vault::otp::TotpCode;
 use rot_vault::session::Synced;
+use rot_vault::sshagent::{self, Askpass, SshEntry};
 use rot_vault::unlock::{self, Credentials, Security};
 use rot_vault::view::{EntryDetail, EntrySummary, GroupSummary, VaultInfo};
-use rot_vault::{CompositeKey, NewVault, Session, Uuid, VaultError, conflicts};
+use rot_vault::{CompositeKey, NewVault, Session, Uuid, VaultError, autotype, conflicts};
 use zeroize::Zeroizing;
 
 const MAX_ATTACHMENT: u64 = 256 << 20;
@@ -56,6 +60,12 @@ pub struct SettingsView {
     pub security: Security,
 }
 
+pub struct SshView {
+    pub entries: Vec<SshEntry>,
+    pub loaded: HashSet<String>,
+    pub agent_error: Option<String>,
+}
+
 pub struct Note {
     pub text: String,
     pub urgent: bool,
@@ -75,6 +85,7 @@ pub enum Req {
         path: PathBuf,
         credentials: Credentials,
         backup: String,
+        agent: bool,
     },
     Create {
         path: PathBuf,
@@ -121,11 +132,25 @@ pub enum Req {
         item: genhistory::Item,
         cap: usize,
     },
-    Health(HealthOptions),
+    GeneratorHistory,
+    GeneratorClear,
+    Health {
+        opts: HealthOptions,
+        cancel: CancelToken,
+    },
     Import {
         path: PathBuf,
-        format: Option<Format>,
+        format: Format,
         into: Vec<String>,
+        cancel: CancelToken,
+    },
+    Verify(Credentials),
+    SshList,
+    SshAdd(Uuid),
+    SshRemove(Uuid),
+    AutoType {
+        id: Uuid,
+        delay: Duration,
     },
     Export {
         path: PathBuf,
@@ -148,6 +173,7 @@ pub enum Msg {
     Opened {
         created: bool,
         listing: Box<Listing>,
+        agent_failed: usize,
     },
     OpenFailed(String),
     Listing {
@@ -171,6 +197,23 @@ pub enum Msg {
     },
     Totp(Uuid, Option<TotpCode>),
     Settings(Box<SettingsView>),
+    GeneratorHistory(Vec<genhistory::Item>),
+    Health {
+        listing: Box<Listing>,
+        report: Box<HealthReport>,
+    },
+    Progress {
+        done: usize,
+        total: usize,
+    },
+    Imported {
+        listing: Box<Listing>,
+        report: Box<ImportReport>,
+    },
+    KeyVerified,
+    KeyRejected(String),
+    Ssh(Box<SshView>),
+    AutoTyping,
     AttachmentReady(PathBuf),
     Failed(String),
     Unchanged,
@@ -200,9 +243,18 @@ impl Worker {
 struct State {
     session: Option<Session>,
     opened: Vec<PathBuf>,
+    unload_at_close: bool,
 }
 
 impl State {
+    fn unload_agent(&mut self) {
+        if std::mem::take(&mut self.unload_at_close)
+            && let Some(s) = &self.session
+        {
+            let _ = s.ssh_unload_at_close();
+        }
+    }
+
     fn forget_opened(&mut self) {
         for path in self.opened.drain(..) {
             let _ = std::fs::remove_file(&path);
@@ -216,11 +268,12 @@ impl State {
 fn run(rx: &mpsc::Receiver<Req>, waker: &Waker) {
     let mut state = State::default();
     for req in rx {
-        let msg = handle(&mut state, req);
+        let msg = handle(&mut state, req, waker);
         if !waker.send(msg) {
             break;
         }
     }
+    state.unload_agent();
     state.forget_opened();
 }
 
@@ -343,19 +396,39 @@ fn saved(
     }
 }
 
-fn handle(state: &mut State, req: Req) -> Msg {
+fn askpass_program() -> Result<PathBuf, String> {
+    std::env::current_exe().map_err(|e| format!("cannot find rot-secrets: {e}"))
+}
+
+fn with_askpass<T>(act: impl FnOnce(&Askpass) -> T) -> Result<T, String> {
+    let program = askpass_program()?;
+    Ok(act(&Askpass {
+        program: &program,
+        marker: ASKPASS_ENV,
+    }))
+}
+
+fn handle(state: &mut State, req: Req, waker: &Waker) -> Msg {
     match req {
         Req::Open {
             path,
             credentials,
             backup,
+            agent,
         } => match open(&path, &credentials, &backup) {
             Ok(s) => {
+                let agent_failed = if agent {
+                    with_askpass(|a| s.ssh_load_at_open(a).len()).unwrap_or(0)
+                } else {
+                    0
+                };
                 let l = listing(&s);
                 state.session = Some(s);
+                state.unload_at_close = agent;
                 Msg::Opened {
                     created: false,
                     listing: l,
+                    agent_failed,
                 }
             }
             Err(e) => Msg::OpenFailed(e),
@@ -370,14 +443,17 @@ fn handle(state: &mut State, req: Req) -> Msg {
             Ok(s) => {
                 let l = listing(&s);
                 state.session = Some(s);
+                state.unload_at_close = false;
                 Msg::Opened {
                     created: true,
                     listing: l,
+                    agent_failed: 0,
                 }
             }
             Err(e) => Msg::OpenFailed(e),
         },
         Req::Lock => {
+            state.unload_agent();
             state.session = None;
             state.forget_opened();
             Msg::Locked
@@ -393,7 +469,7 @@ fn handle(state: &mut State, req: Req) -> Msg {
             None => Msg::Failed("The vault is locked.".to_string()),
         },
         other => match state.session.as_mut() {
-            Some(s) => unlocked(s, other),
+            Some(s) => unlocked(s, other, waker),
             None => Msg::Failed("The vault is locked.".to_string()),
         },
     }
@@ -443,7 +519,7 @@ fn configure(s: &mut Session, c: Configure) -> Msg {
     }
 }
 
-fn unlocked(s: &mut Session, req: Req) -> Msg {
+fn unlocked(s: &mut Session, req: Req, waker: &Waker) -> Msg {
     match req {
         Req::Sync => match s.sync() {
             Ok(Synced::Unchanged) => Msg::Unchanged,
@@ -495,15 +571,39 @@ fn unlocked(s: &mut Session, req: Req) -> Msg {
                 Err(e) => save_failed(&e),
             }
         }
-        Req::Health(opts) => {
-            s.health(&opts);
-            Msg::Listing {
-                listing: listing(s),
-                select: None,
-                note: None,
+        Req::GeneratorHistory => Msg::GeneratorHistory(s.generator_history()),
+        Req::GeneratorClear => {
+            s.generator_clear();
+            match s.save() {
+                Ok(_) => Msg::Note("Generator history cleared.".to_string()),
+                Err(e) => save_failed(&e),
             }
         }
-        Req::Import { path, format, into } => import(s, &path, format, into),
+        Req::Health { opts, cancel } => {
+            let report = s.health_cancellable(&opts, &cancel);
+            Msg::Health {
+                listing: listing(s),
+                report: Box::new(report),
+            }
+        }
+        Req::Import {
+            path,
+            format,
+            into,
+            cancel,
+        } => import(s, &path, &format, into, &cancel, waker),
+        Req::Verify(credentials) => verify(s, &credentials),
+        Req::SshList => ssh_view(s),
+        Req::SshAdd(id) => match with_askpass(|a| s.ssh_add(id, a)) {
+            Ok(Ok(())) => ssh_view(s),
+            Ok(Err(e)) => Msg::Failed(explain(&e)),
+            Err(e) => Msg::Failed(e),
+        },
+        Req::SshRemove(id) => match s.ssh_remove(id) {
+            Ok(()) => ssh_view(s),
+            Err(e) => Msg::Failed(explain(&e)),
+        },
+        Req::AutoType { id, delay } => autotype_run(s, id, delay, waker),
         Req::Export { path, format } => match interchange::export(s, &format, &path) {
             Ok(()) => Msg::Note(format!("Exported to {}.", path.display())),
             Err(e) => Msg::Failed(explain(&e)),
@@ -515,11 +615,18 @@ fn unlocked(s: &mut Session, req: Req) -> Msg {
     }
 }
 
-fn import(s: &mut Session, path: &Path, format: Option<Format>, into: Vec<String>) -> Msg {
-    let Some(format) = format.or_else(|| interchange::detect(path)) else {
-        return Msg::Failed("That file is not in a format Secrets can import.".to_string());
-    };
-    let imported = match interchange::import(&format, path, &CancelToken::new()) {
+fn import(
+    s: &mut Session,
+    path: &Path,
+    format: &Format,
+    into: Vec<String>,
+    cancel: &CancelToken,
+    waker: &Waker,
+) -> Msg {
+    let imported = interchange::import_with_progress(format, path, cancel, &mut |done, total| {
+        waker.send(Msg::Progress { done, total });
+    });
+    let imported = match imported {
         Ok(i) => i,
         Err(e) => return Msg::Failed(explain(&e)),
     };
@@ -527,21 +634,49 @@ fn import(s: &mut Session, path: &Path, format: Option<Format>, into: Vec<String
     if let Err(e) = s.save() {
         return save_failed(&e);
     }
-    let mut note = format!(
-        "Imported {}",
-        rot_core::fmt::count(report.added, "item", "items")
-    );
-    if report.duplicates > 0 {
-        note.push_str(&format!(", skipped {} already there", report.duplicates));
-    }
-    if !report.failed.is_empty() {
-        note.push_str(&format!(", {} could not be read", report.failed.len()));
-    }
-    note.push('.');
-    Msg::Listing {
+    Msg::Imported {
         listing: listing(s),
-        select: None,
-        note: Note::info(note),
+        report: Box::new(report),
+    }
+}
+
+fn verify(s: &Session, credentials: &Credentials) -> Msg {
+    let opened = unlock::key(credentials)
+        .and_then(|key| {
+            unlock::backup("off").and_then(|backup| Session::open(s.path(), key, backup))
+        })
+        .map(drop);
+    match opened {
+        Ok(()) => Msg::KeyVerified,
+        Err(e) => Msg::KeyRejected(explain(&e)),
+    }
+}
+
+fn ssh_view(s: &Session) -> Msg {
+    let (loaded, agent_error) = match sshagent::loaded() {
+        Ok(set) => (set, None),
+        Err(e) => (HashSet::new(), Some(explain(&e))),
+    };
+    Msg::Ssh(Box::new(SshView {
+        entries: s.ssh_entries(),
+        loaded,
+        agent_error,
+    }))
+}
+
+fn autotype_run(s: &Session, id: Uuid, delay: Duration, waker: &Waker) -> Msg {
+    if let Err(e) = s.autotype(id, None, None) {
+        return Msg::Failed(explain(&e));
+    }
+    waker.send(Msg::AutoTyping);
+    let cancel = CancelToken::new();
+    cancel.wait_timeout(delay);
+    match s
+        .autotype(id, None, None)
+        .and_then(|steps| autotype::run(&steps, &cancel))
+    {
+        Ok(()) => Msg::Note("Typed into the window.".to_string()),
+        Err(e) => Msg::Failed(explain(&e)),
     }
 }
 

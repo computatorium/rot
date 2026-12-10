@@ -269,6 +269,20 @@ pub fn detect(path: &Path) -> Option<Format> {
     }
 }
 
+pub fn preview(path: &Path, rows: usize) -> Result<Vec<Vec<String>>> {
+    let mut head = Vec::new();
+    File::open(path)?.take(SNIFF).read_to_end(&mut head)?;
+    let complete = head.len() < usize::try_from(SNIFF).unwrap_or(usize::MAX);
+    let text = Zeroizing::new(String::from_utf8_lossy(&head).into_owned());
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    let mut found = csv::records(text);
+    if !complete {
+        found.pop();
+    }
+    found.truncate(rows);
+    Ok(found)
+}
+
 pub fn import(fmt: &Format, path: &Path, cancel: &CancelToken) -> Result<Imported> {
     import_with_progress(fmt, path, cancel, &mut |_, _| {})
 }

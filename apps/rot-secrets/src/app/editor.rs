@@ -13,6 +13,7 @@ use rot_vault::edit::{Edit, EntryDraft};
 use rot_vault::kinds::{Control, Field, Kind};
 use rot_vault::view::{EXTRA_URL_PREFIX, NOTES, OTP, PASSWORD, STANDARD_FIELDS, URL, USERNAME};
 
+use super::autotype::AutotypeForm;
 use super::detail::Pane;
 use super::keyform::caption;
 use super::totp_setup;
@@ -102,6 +103,7 @@ pub struct Editor {
     password: Id<TextInput>,
     password_box: Section,
     generate: Id<Button>,
+    regenerate: Id<Button>,
     meter: Id<LevelMeter>,
     url_box: Section,
     urls: Id<Container>,
@@ -118,6 +120,8 @@ pub struct Editor {
     notes: Id<TextArea>,
     notes_box: Section,
     favourite: Id<Checkbox>,
+    autotype: AutotypeForm,
+    preset: Option<String>,
     tags: Id<TagInput>,
     expires: Id<Checkbox>,
     date: Id<DateEdit>,
@@ -251,6 +255,12 @@ impl Editor {
             Button::new("Generate\u{2026}").style(ButtonStyle::Compact),
             Layout::default(),
         );
+        let regenerate = ui.add(
+            line,
+            Button::new("Regenerate").style(ButtonStyle::Compact),
+            Layout::default(),
+        );
+        ui.set_hidden(regenerate, true);
         let meter = ui.add(
             c,
             LevelMeter::new("Password strength")
@@ -339,6 +349,7 @@ impl Editor {
         let time = ui.add(expiry, TimeEdit::new(12, 0), Layout::default());
         ui.set_disabled(date, true);
         ui.set_disabled(time, true);
+        let autotype = AutotypeForm::build(ui, body);
         let error = ui.add(
             body,
             Label::new("").tone(Tone::Urgent).wrap(true),
@@ -364,6 +375,7 @@ impl Editor {
             password,
             password_box,
             generate,
+            regenerate,
             meter,
             url_box,
             urls,
@@ -380,6 +392,8 @@ impl Editor {
             notes,
             notes_box,
             favourite,
+            autotype,
+            preset: None,
             tags,
             expires,
             date,
@@ -719,6 +733,8 @@ impl Secrets {
         });
         ui.update(self.editor.notes, |t| t.set_text(&d.notes));
         ui.update(self.editor.favourite, |c| c.set_value(d.favourite));
+        self.editor.autotype.fill(ui, &d.auto_type);
+        self.editor_set_preset(ui, d.preset.clone());
         ui.update(self.editor.tags, |t| t.set_value(d.tags.clone()));
         let mut urls: Vec<String> = Vec::new();
         if !d.url.is_empty() {
@@ -783,6 +799,8 @@ impl Secrets {
         self.editor.saving = false;
         self.editor.base = EntryDraft::default();
         self.editor.otp = None;
+        self.editor.autotype.clear(ui);
+        self.editor_set_preset(ui, None);
         self.editor.file_items.clear();
         self.editor.removed.clear();
         self.editor.kind_rows.clear();
@@ -835,7 +853,7 @@ impl Secrets {
         }
     }
 
-    pub(crate) fn editor_fill_password(&mut self, ui: &mut Ui, text: &str) {
+    pub(crate) fn editor_fill_password(&mut self, ui: &mut Ui, text: &str, preset: Option<&str>) {
         if !self.editor_active() {
             return;
         }
@@ -843,7 +861,30 @@ impl Secrets {
             t.set_value(text);
             t.set_shown(true)
         });
+        if let Some(name) = preset.filter(|p| !p.is_empty()) {
+            self.editor_set_preset(ui, Some(name.to_string()));
+        }
         self.editor_rate(ui);
+    }
+
+    fn editor_set_preset(&mut self, ui: &mut Ui, preset: Option<String>) {
+        ui.set_hidden(self.editor.regenerate, preset.is_none());
+        self.editor.preset = preset;
+    }
+
+    fn editor_regenerate(&mut self, ui: &mut Ui) {
+        let Some(name) = self.editor.preset.clone() else {
+            return;
+        };
+        let presets = rot_vault::generate::presets_from_config(&self.config.generator.presets);
+        let Some(preset) = presets.iter().find(|p| p.name == name) else {
+            self.say(ui, format!("The preset {name} no longer exists."));
+            return;
+        };
+        match rot_vault::generate::generate(&preset.recipe) {
+            Ok(g) => self.editor_fill_password(ui, g.secret.expose(), Some(&name)),
+            Err(e) => self.problem(ui, e),
+        }
     }
 
     fn editor_rate(&mut self, ui: &mut Ui) {
@@ -940,6 +981,8 @@ impl Secrets {
             .map(TextArea::text)
             .unwrap_or_default();
         draft.favourite = ui.get(self.editor.favourite).is_some_and(Checkbox::value);
+        draft.auto_type = self.editor.autotype.collect(ui);
+        draft.preset = self.editor.preset.clone();
         if let Some(t) = ui.get(self.editor.tags) {
             let mut tags = t.value().to_vec();
             let pending = t.pending().trim().to_string();
@@ -1025,6 +1068,9 @@ impl Secrets {
     }
 
     fn editor_click(&mut self, ui: &mut Ui, w: WidgetId) -> bool {
+        if self.editor.autotype.click(ui, w) {
+            return true;
+        }
         let e = &self.editor;
         if w == e.save.id() {
             self.editor_save(ui);
@@ -1032,6 +1078,8 @@ impl Secrets {
             self.editor_cancel(ui);
         } else if w == e.generate.id() {
             self.generator(ui, Fill::Editor);
+        } else if w == e.regenerate.id() {
+            self.editor_regenerate(ui);
         } else if w == e.add_url.id() {
             self.editor_url_row(ui, "");
         } else if w == e.add_field.id() {

@@ -7,6 +7,7 @@ use rot_ui::{
 };
 
 use super::backend::{self, GpgKey, GpgParams, SshKey, SshParams, SshState};
+use super::vault::VaultTab;
 use crate::app::keyring::Tbl;
 use crate::app::keyring::model::{TextRows, key_of, set_rows};
 use crate::app::{Page, Pending, Secrets};
@@ -33,6 +34,7 @@ pub struct KeysPage {
     gpg_box: Id<Container>,
     ssh: Id<Tbl>,
     gpg: Id<Tbl>,
+    pub(super) vault: VaultTab,
     info: Id<Label>,
     ssh_keys: Vec<SshKey>,
     gpg_keys: Vec<GpgKey>,
@@ -45,7 +47,12 @@ fn tool(command: &str, label: &str) -> ToolItem {
 }
 
 fn tab_tools(tab: usize) -> Vec<ToolItem> {
-    if tab == 0 {
+    if tab == 2 {
+        vec![
+            tool("key.agent", "Load into agent"),
+            tool("key.agent_remove", "Unload from agent"),
+        ]
+    } else if tab == 0 {
         vec![
             tool("key.generate", "Generate key"),
             tool("key.copy", "Copy public key"),
@@ -77,7 +84,7 @@ impl KeysPage {
         let toolbar = ui.add(page, Toolbar::new(tab_tools(0)), Layout::default());
         let tabs = ui.add(
             page,
-            Tabs::new(["SSH keys", "OpenPGP keys"]),
+            Tabs::new(["SSH keys", "OpenPGP keys", "Vault"]),
             Layout::default(),
         );
         let note = ui.add(
@@ -118,6 +125,7 @@ impl KeysPage {
                 Column::new("Private key").chars(12.0),
             ],
         );
+        let vault = VaultTab::build(ui, page);
         let info = ui.add(
             page,
             Label::new("").tone(Tone::Muted).wrap(true),
@@ -132,6 +140,7 @@ impl KeysPage {
             gpg_box,
             ssh,
             gpg,
+            vault,
             info,
             ssh_keys: Vec::new(),
             gpg_keys: Vec::new(),
@@ -182,14 +191,19 @@ impl Secrets {
         ui.update(self.keys.tabs, |t| t.set_value(tab));
         ui.set_hidden(self.keys.ssh_box, tab != 0);
         ui.set_hidden(self.keys.gpg_box, tab != 1);
+        ui.set_hidden(self.keys.vault.root(), tab != 2);
         ui.update(self.keys.toolbar, |t| t.set_items(tab_tools(tab)));
-        let table = if tab == 0 {
-            self.keys.ssh
-        } else {
-            self.keys.gpg
+        let table = match tab {
+            0 => self.keys.ssh,
+            1 => self.keys.gpg,
+            _ => self.keys.vault.table(),
         };
         ui.set_focus(Some(table.id()));
         self.key_info(ui);
+        if tab == 2 {
+            self.keys_vault_request(ui);
+            return;
+        }
         if self.waker.is_none() || self.keys.loaded.get(tab).copied().unwrap_or(true) {
             return;
         }
@@ -222,7 +236,9 @@ impl Secrets {
     }
 
     fn key_info(&mut self, ui: &mut Ui) {
-        let text = if self.keys.tab == 0 {
+        let text = if self.keys.tab == 2 {
+            self.keys_vault_info(ui)
+        } else if self.keys.tab == 0 {
             self.selected_ssh(ui).map_or_else(String::new, |k| {
                 format!("{}  {}", k.fingerprint, k.private.display())
             })
@@ -319,6 +335,14 @@ impl Secrets {
         }
         if self.page != Page::Keys {
             self.goto(ui, Page::Keys);
+        }
+        if self.keys.tab == 2 {
+            match c {
+                "key.agent" => self.keys_vault_load(ui),
+                "key.agent_remove" => self.keys_vault_unload(ui),
+                _ => self.say(ui, "That does not apply to the keys in the vault."),
+            }
+            return;
         }
         let ssh = self.keys.tab == 0;
         match c {
@@ -612,7 +636,11 @@ impl Secrets {
     pub(crate) fn keys_event(&mut self, ui: &mut Ui, e: Event) {
         match e {
             Event::SelectionChanged(w, i) if w == self.keys.tabs.id() => self.keys_tab(ui, i),
-            Event::RowSelected(w, _) if w == self.keys.ssh.id() || w == self.keys.gpg.id() => {
+            Event::RowSelected(w, _)
+                if w == self.keys.ssh.id()
+                    || w == self.keys.gpg.id()
+                    || w == self.keys.vault.table().id() =>
+            {
                 self.key_info(ui);
             }
             Event::RowActivated(w, _) if w == self.keys.ssh.id() || w == self.keys.gpg.id() => {

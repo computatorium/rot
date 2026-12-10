@@ -1144,7 +1144,7 @@ impl Secrets {
         let presets = generate::presets_from_config(&self.config.generator.presets);
         let selected = generate::default_index(&presets);
         let accept = if fill == Fill::Copy { "Copy" } else { "Use" };
-        let spec = gen_dialog::generator(self.component.clone(), presets, selected, accept);
+        let spec = gen_dialog::generator(self.component.clone(), presets, selected, accept, None);
         self.open(ui, spec, Pending::Generator(fill));
     }
 

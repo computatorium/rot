@@ -7,12 +7,13 @@ use rot_ui::{
     SplitPane, Table, Tone, TreeCells, TreeData, TreeNode, Ui, Waker, WidgetId,
 };
 use rot_vault::edit::Edit;
-use rot_vault::health::HealthOptions;
 use rot_vault::paths;
 use rot_vault::view::{EntrySummary, GroupSummary};
 use rot_vault::{Uuid, strength};
 
+use super::health::HealthView;
 use super::keyring::model::key_of;
+use super::task::Task;
 use super::worker::{Listing, Msg, Note, Req, Worker};
 use super::{Page, Pending, Secrets};
 
@@ -110,6 +111,10 @@ pub struct Rows {
 }
 
 impl Rows {
+    pub(super) fn set(&mut self, map: HashMap<u64, Row>) {
+        self.map = map;
+    }
+
     pub(super) fn row(&self, key: u64) -> Option<&Row> {
         self.map.get(&key)
     }
@@ -232,6 +237,8 @@ pub struct VaultPage {
     split: Id<SplitPane>,
     filters: Id<List>,
     tree: Id<VTree>,
+    pub(super) health: HealthView,
+    pub(super) task: Task,
     detail_parent: Id<Container>,
     worker: Option<Worker>,
     pub phase: Phase,
@@ -247,7 +254,7 @@ pub struct VaultPage {
 }
 
 impl VaultPage {
-    pub fn build(ui: &mut Ui, parent: Id<Container>, sidebar: bool) -> VaultPage {
+    pub fn build(ui: &mut Ui, parent: Id<Container>, sidebar: bool, breach: bool) -> VaultPage {
         let m = ui.theme().metrics;
         let root = ui.add(
             parent,
@@ -298,6 +305,7 @@ impl VaultPage {
         );
         let merge = ui.add(banner, Button::new("Merge"), Layout::default());
         ui.set_hidden(banner, true);
+        let task = Task::build(ui, root);
         let split = ui.add(
             root,
             SplitPane::new(Direction::Row)
@@ -335,8 +343,13 @@ impl VaultPage {
             MenuItem::new("&Restore from trash", "vault.restore"),
             MenuItem::new("&Delete", "delete"),
         ]);
-        let tree = ui.add(
+        let middle = ui.add(
             inner,
+            Container::new(),
+            Layout::column().align(Align::Stretch),
+        );
+        let tree = ui.add(
+            middle,
             Table::new(
                 vec![
                     Column::new("Name").width(ColumnWidth::Fr(1.0)),
@@ -351,6 +364,7 @@ impl VaultPage {
             .with_context_menu(menu),
             Layout::default().grow(1.0),
         );
+        let health = HealthView::build(ui, middle, breach);
         let detail_parent = ui.add(
             inner,
             Container::new(),
@@ -370,6 +384,8 @@ impl VaultPage {
             split,
             filters,
             tree,
+            health,
+            task,
             detail_parent,
             worker: None,
             phase: Phase::Locked,
@@ -464,19 +480,13 @@ impl Secrets {
         }
     }
 
-    fn health_options(&self) -> HealthOptions {
-        let h = &self.config.health;
-        HealthOptions {
-            old_days: h.max_age_days,
-            expiring_days: h.expiring_days,
-            weak_below: h.weak_below.parse().unwrap_or(3),
-            pwned: h.pwned,
-        }
-    }
-
     pub(crate) fn vault_message(&mut self, ui: &mut Ui, m: Msg) {
         match m {
-            Msg::Opened { created, listing } => self.vault_opened(ui, created, *listing),
+            Msg::Opened {
+                created,
+                listing,
+                agent_failed,
+            } => self.vault_opened(ui, created, *listing, agent_failed),
             Msg::OpenFailed(text) => {
                 self.vault.phase = Phase::Locked;
                 self.unlock_failed(ui, &text);
@@ -496,7 +506,24 @@ impl Secrets {
                     }
                 }
                 self.editor_saved(ui);
+                self.health_refresh(ui);
             }
+            Msg::Health { listing, report } => {
+                self.vault_apply(ui, *listing, None);
+                self.health_done(ui, &report);
+            }
+            Msg::Progress { done, total } => self.vault.task.progress(ui, done, total),
+            Msg::Imported { listing, report } => {
+                self.vault.task.finish(ui);
+                self.vault_apply(ui, *listing, None);
+                self.import_summary(ui, &report);
+                self.health_refresh(ui);
+            }
+            Msg::GeneratorHistory(items) => self.generator_with_history(ui, items),
+            Msg::KeyVerified => self.change_key_verified(ui),
+            Msg::KeyRejected(text) => self.change_key_rejected(ui, &text),
+            Msg::Ssh(view) => self.keys_vault_loaded(ui, *view),
+            Msg::AutoTyping => ui.minimize(),
             Msg::Searched { seq, ids } => {
                 if seq == self.vault.search_seq {
                     self.vault.found = Some(ids);
@@ -519,6 +546,8 @@ impl Secrets {
             } => self.detail_revealed(ui, id, &field, then, secret),
             Msg::Totp(id, code) => self.detail_totp(ui, id, code),
             Msg::Failed(text) => {
+                self.vault.task.finish(ui);
+                self.health_finished(ui);
                 self.editor_failed(ui);
                 if !text.is_empty() {
                     self.problem(ui, text);
@@ -535,7 +564,7 @@ impl Secrets {
         }
     }
 
-    fn vault_opened(&mut self, ui: &mut Ui, created: bool, listing: Listing) {
+    fn vault_opened(&mut self, ui: &mut Ui, created: bool, listing: Listing, agent_failed: usize) {
         self.vault.phase = Phase::Open;
         let path = listing.info.path.display().to_string();
         let key = self
@@ -562,8 +591,19 @@ impl Secrets {
                 format!("Unlocked {name}.")
             },
         );
-        let opts = self.health_options();
-        self.vault_send(ui, Req::Health(opts));
+        if agent_failed > 0 {
+            self.problem(
+                ui,
+                format!(
+                    "{} could not be loaded into the SSH agent.",
+                    rot_core::fmt::count(agent_failed, "key", "keys")
+                ),
+            );
+        }
+        self.health_refresh(ui);
+        if self.page == Page::Keys {
+            self.keys_vault_request(ui);
+        }
         if self.page == Page::Vault {
             ui.set_focus(Some(self.vault.search.id()));
         }
@@ -684,6 +724,9 @@ impl Secrets {
                 out.branches.reverse();
             }
         }
+        let watch = self.vault.filter == Filter::Watchtower && !self.vault.searching();
+        ui.set_hidden(self.vault.tree, watch);
+        self.vault.health.set_visible(ui, watch);
         let keep: Vec<u64> = self
             .vault
             .selected
@@ -880,6 +923,10 @@ impl Secrets {
         }
         self.vault.phase = Phase::Locked;
         self.vault_send(ui, Req::Lock);
+        self.vault.task.cancel(ui);
+        self.vault.task.finish(ui);
+        self.vault.health.reset(ui);
+        self.keys_vault_clear(ui);
         self.editor_hide(ui);
         self.detail_clear(ui);
         self.vault.selected = None;
@@ -961,7 +1008,12 @@ impl Secrets {
     }
 
     pub(crate) fn vault_event(&mut self, ui: &mut Ui, e: Event) -> Option<Event> {
+        let e = self.health_event(ui, e)?;
         match e {
+            Event::Clicked(w) if w == self.vault.task.cancel_id() => {
+                self.vault.task.cancel(ui);
+                None
+            }
             Event::Changed(w) if w == self.vault.search.id() => {
                 self.vault_search_changed(ui);
                 None

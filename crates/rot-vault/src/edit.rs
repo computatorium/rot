@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
-use rot_kdbx::{Attachment, Binary, Database, Entry, MemoryProtection, Times, Uuid, Value};
+use rot_kdbx::{
+    Attachment, AutoType, Binary, CustomItem, Database, Entry, MemoryProtection, Times, Uuid, Value,
+};
 use rot_sys::secret::Secret;
 use zeroize::Zeroizing;
 
@@ -11,6 +13,8 @@ use crate::paths;
 use crate::view::{
     FAVOURITE_TAG, NOTES, OTP, PASSWORD, STANDARD_FIELDS, TITLE, URL, USERNAME, trash_id,
 };
+
+pub const PRESET_KEY: &str = "rot.generator.preset";
 
 #[derive(Clone, Debug, Default)]
 pub struct EntryDraft {
@@ -25,6 +29,8 @@ pub struct EntryDraft {
     pub favourite: bool,
     pub expires: Option<i64>,
     pub custom: Vec<(String, Value)>,
+    pub auto_type: AutoType,
+    pub preset: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -121,7 +127,34 @@ pub fn draft_of(entry: &Entry) -> EntryDraft {
             .filter(|(k, _)| !STANDARD_FIELDS.contains(&k.as_str()))
             .cloned()
             .collect(),
+        auto_type: entry.auto_type.clone(),
+        preset: entry
+            .custom_data
+            .iter()
+            .find(|(k, _)| k == PRESET_KEY)
+            .map(|(_, item)| item.value.clone()),
     }
+}
+
+fn store_preset(entry: &mut Entry, preset: Option<String>, now: i64) {
+    entry.custom_data.retain(|(k, _)| k != PRESET_KEY);
+    if let Some(value) = preset.filter(|p| !p.is_empty()) {
+        entry.custom_data.push((
+            PRESET_KEY.to_string(),
+            CustomItem {
+                value,
+                modified: Some(now),
+            },
+        ));
+    }
+}
+
+fn preset_of(entry: &Entry) -> Option<&str> {
+    entry
+        .custom_data
+        .iter()
+        .find(|(k, _)| k == PRESET_KEY)
+        .map(|(_, item)| item.value.as_str())
 }
 
 fn stored(protect: bool, text: String) -> Value {
@@ -340,6 +373,8 @@ pub(crate) fn apply(db: &mut Database, edit: Edit, now: i64) -> Result<Applied> 
             let mut entry = Entry::new(now)?;
             let id = entry.uuid;
             draft.kind.store(&mut entry.custom_data, now);
+            entry.auto_type = draft.auto_type.clone();
+            store_preset(&mut entry, draft.preset.clone(), now);
             fill(
                 &mut entry.fields,
                 &mut entry.tags,
@@ -357,6 +392,8 @@ pub(crate) fn apply(db: &mut Database, edit: Edit, now: i64) -> Result<Applied> 
         Edit::Update { id, draft } => {
             let mp = db.meta.memory_protection;
             let kind = draft.kind;
+            let auto_type = draft.auto_type.clone();
+            let preset = draft.preset.clone().filter(|p| !p.is_empty());
             let current = entry_mut(db, id)?;
             let mut fields = current.fields.clone();
             let mut tags = current.tags.clone();
@@ -365,6 +402,8 @@ pub(crate) fn apply(db: &mut Database, edit: Edit, now: i64) -> Result<Applied> 
             if fields == current.fields
                 && tags == current.tags
                 && kind == Kind::of(&current.custom_data)
+                && auto_type == current.auto_type
+                && preset.as_deref() == preset_of(current)
                 && times.expires == current.times.expires
                 && (!times.expires || times.expiry == current.times.expiry)
             {
@@ -376,6 +415,8 @@ pub(crate) fn apply(db: &mut Database, edit: Edit, now: i64) -> Result<Applied> 
             entry.times.expires = times.expires;
             entry.times.expiry = times.expiry;
             kind.store(&mut entry.custom_data, now);
+            entry.auto_type = auto_type;
+            store_preset(entry, preset, now);
             entry.touch(now);
         }
         Edit::Recycle(ids) => {

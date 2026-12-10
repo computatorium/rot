@@ -1,11 +1,16 @@
+use rot_core::schema::{PathKind, Ty};
+use rot_kdbx::yubikey::Slot;
+use rot_ui::fields::Field;
 use rot_ui::{
-    Align, Button, ButtonRole, Checkbox, Container, DialogButton, DialogLogic, DialogResult,
-    DialogSpec, DialogWidth, Event, Finish, Id, Label, Layout, LogicOut, Space, SpinBox, Switch,
-    TextInput, Tone, Ui, WidgetId,
+    Align, Button, ButtonRole, Checkbox, ComboBox, Container, DialogButton, DialogLogic,
+    DialogResult, DialogSpec, DialogWidth, Event, Finish, Id, Label, Layout, LogicOut, Space,
+    SpinBox, Switch, TextInput, Tone, Ui, Value, WidgetId,
 };
 use rot_vault::edit::VaultSettings;
 
-use super::keyform::{KeyForm, SecurityControls, column, new_key};
+use super::keyform::{
+    HARDWARE, KEY_FILE, KeyForm, PASSWORD, SecurityControls, caption, column, new_key,
+};
 use super::worker::{Configure, Req, SettingsView};
 use super::{Pending, Secrets};
 use crate::dialogs;
@@ -32,6 +37,97 @@ pub enum Want {
 #[derive(Default)]
 pub struct SettingsState {
     want: Option<Want>,
+    verifying: Option<Box<VaultSettings>>,
+}
+
+const NO_KEY: &str = "No key file";
+const NO_HARDWARE: &str = "No hardware key";
+
+struct CurrentKey {
+    slots: Vec<Slot>,
+    problem: Option<String>,
+    password: Option<Id<TextInput>>,
+    key_file: Option<Field>,
+    hardware: Option<Id<ComboBox>>,
+}
+
+impl DialogLogic for CurrentKey {
+    fn build(&mut self, ui: &mut Ui, body: WidgetId, _primary: Option<Id<Button>>) {
+        let col = column(ui, body);
+        ui.add(
+            col,
+            Label::new(
+                "Enter the key that opens this vault now. It is checked before anything changes.",
+            )
+            .tone(Tone::Muted)
+            .wrap(true),
+            Layout::default(),
+        );
+        caption(ui, col, "Master password");
+        self.password = Some(ui.add(
+            col,
+            TextInput::password().placeholder("Master password"),
+            Layout::default(),
+        ));
+        caption(ui, col, "Key file");
+        self.key_file = Field::add(
+            ui,
+            col,
+            &Ty::Path {
+                kind: PathKind::File,
+                extensions: Vec::new(),
+                unset: Some(NO_KEY.to_string()),
+            },
+            "",
+        );
+        if !self.slots.is_empty() {
+            caption(ui, col, "Hardware key");
+            let items = std::iter::once(NO_HARDWARE.to_string()).chain(
+                self.slots
+                    .iter()
+                    .map(|s| format!("YubiKey, slot {}", s.number())),
+            );
+            self.hardware = Some(ui.add(col, ComboBox::new(items, Some(0)), Layout::default()));
+        }
+        if let Some(text) = self.problem.take() {
+            ui.add(
+                col,
+                Label::new(text).tone(Tone::Urgent).wrap(true),
+                Layout::default(),
+            );
+        }
+        ui.set_focus(self.password.map(|p| p.id()));
+    }
+
+    fn event(&mut self, ui: &mut Ui, e: &Event) -> LogicOut {
+        match &self.key_file {
+            Some(f) if f.handle(ui, e).is_some() => LogicOut::Handled,
+            _ => LogicOut::Pass,
+        }
+    }
+
+    fn finish(&mut self, ui: &mut Ui, _button: u32) -> Finish {
+        let password = self
+            .password
+            .and_then(|p| ui.get(p))
+            .map(|t| t.value().to_string())
+            .unwrap_or_default();
+        let key = self
+            .key_file
+            .as_ref()
+            .and_then(|f| f.value(ui))
+            .unwrap_or_default();
+        let hardware = self
+            .hardware
+            .and_then(|h| ui.get(h))
+            .and_then(ComboBox::value)
+            .filter(|i| *i > 0);
+        Finish::Close(vec![
+            (PASSWORD.to_string(), Value::Text(password)),
+            (KEY_FILE.to_string(), Value::Text(key)),
+            (HARDWARE.to_string(), Value::Index(hardware)),
+        ])
+    }
 }
 
 struct Dialog {
@@ -311,29 +407,83 @@ impl Secrets {
                 ));
                 self.open(ui, spec, Pending::Settings(Box::new(view)));
             }
-            Some(Want::Key) => {
-                let presets =
-                    rot_vault::generate::presets_from_config(&self.config.generator.presets);
-                let logic = KeyDialog {
-                    form: KeyForm::new(presets, self.unlock_slots().to_vec()),
-                    error: None,
-                };
-                let spec = DialogSpec::with_logic("Change the master key", Box::new(logic))
-                    .width(DialogWidth::Normal)
-                    .button(DialogButton::new(
-                        dialogs::CANCEL,
-                        "Cancel",
-                        ButtonRole::Cancel,
-                    ))
-                    .button(DialogButton::new(
-                        dialogs::OK,
-                        "Change key",
-                        ButtonRole::Primary,
-                    ));
-                self.open(ui, spec, Pending::ChangeKey(Box::new(view.settings)));
-            }
+            Some(Want::Key) => self.change_key_ask(ui, Box::new(view.settings), None),
             None => {}
         }
+    }
+
+    fn change_key_ask(
+        &mut self,
+        ui: &mut Ui,
+        settings: Box<VaultSettings>,
+        problem: Option<String>,
+    ) {
+        let logic = CurrentKey {
+            slots: self.unlock_slots().to_vec(),
+            problem,
+            password: None,
+            key_file: None,
+            hardware: None,
+        };
+        let spec = DialogSpec::with_logic("Confirm the current key", Box::new(logic))
+            .width(DialogWidth::Normal)
+            .button(DialogButton::new(
+                dialogs::CANCEL,
+                "Cancel",
+                ButtonRole::Cancel,
+            ))
+            .button(DialogButton::new(
+                dialogs::OK,
+                "Continue",
+                ButtonRole::Primary,
+            ));
+        self.open(ui, spec, Pending::CurrentKey(settings));
+    }
+
+    pub(crate) fn current_key_done(
+        &mut self,
+        ui: &mut Ui,
+        settings: Box<VaultSettings>,
+        r: &mut DialogResult,
+    ) {
+        if !r.is(dialogs::OK) {
+            return;
+        }
+        let slots = self.unlock_slots().to_vec();
+        let credentials = new_key(r, &slots).credentials;
+        self.settings.verifying = Some(settings);
+        self.say(ui, "Checking the current key\u{2026}");
+        self.vault_send(ui, Req::Verify(credentials));
+    }
+
+    pub(crate) fn change_key_rejected(&mut self, ui: &mut Ui, text: &str) {
+        if let Some(settings) = self.settings.verifying.take() {
+            self.change_key_ask(ui, settings, Some(text.to_string()));
+        }
+    }
+
+    pub(crate) fn change_key_verified(&mut self, ui: &mut Ui) {
+        let Some(settings) = self.settings.verifying.take() else {
+            return;
+        };
+        let presets = rot_vault::generate::presets_from_config(&self.config.generator.presets);
+        let logic = KeyDialog {
+            form: KeyForm::new(presets, self.unlock_slots().to_vec()),
+            error: None,
+        };
+        let spec = DialogSpec::with_logic("Change the master key", Box::new(logic))
+            .width(DialogWidth::Normal)
+            .button(DialogButton::new(
+                dialogs::CANCEL,
+                "Cancel",
+                ButtonRole::Cancel,
+            ))
+            .button(DialogButton::new(
+                dialogs::OK,
+                "Change key",
+                ButtonRole::Primary,
+            ));
+        self.open(ui, spec, Pending::ChangeKey(settings));
     }
 
     pub(crate) fn settings_done(&mut self, ui: &mut Ui, view: SettingsView, r: &DialogResult) {

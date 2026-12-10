@@ -1,16 +1,19 @@
 mod attachments;
+mod autotype;
 mod create;
 mod detail;
 mod editor;
 mod groups;
+mod health;
 mod history;
+mod import_export;
 mod keyform;
 pub mod keyring;
 pub mod keys;
 mod lock;
 mod state;
+mod task;
 mod totp_setup;
-mod transfer;
 mod unlock;
 mod vault_page;
 mod vault_settings;
@@ -96,9 +99,14 @@ pub enum Pending {
     EditorFiles,
     TotpSetup,
     Settings(Box<worker::SettingsView>),
+    CurrentKey(Box<VaultSettings>),
     ChangeKey(Box<VaultSettings>),
     ImportPick,
     ImportOptions(PathBuf),
+    ImportMapping {
+        path: PathBuf,
+        into: Vec<String>,
+    },
     ExportOptions,
     ExportPick(Format),
     SshImport,
@@ -143,6 +151,7 @@ pub struct Secrets {
     clip: Option<ClipData>,
     clip_token: u64,
     pub(crate) tags: Vec<(DialogId, Pending)>,
+    gen_fill: Option<Fill>,
     initial: Option<PathBuf>,
 }
 
@@ -194,6 +203,7 @@ fn menu_bar() -> rot_ui::MenuBar {
                 vec![
                     MenuItem::new("&Lock", "lock_all"),
                     MenuItem::new("Password &generator", "generate"),
+                    MenuItem::new("&Type into previous window", "vault.autotype"),
                     MenuItem::separator(),
                     MenuItem::new("Vault &settings\u{2026}", "vault.settings"),
                     MenuItem::new("Change &master key\u{2026}", "vault.change_key"),
@@ -260,7 +270,7 @@ impl Secrets {
         let config = loaded.value;
         let page = Page::from_name(&config.view.start_page);
         let unlock = Unlock::build(ui, vault_page);
-        let vault = VaultPage::build(ui, vault_page, config.view.sidebar);
+        let vault = VaultPage::build(ui, vault_page, config.view.sidebar, config.health.pwned);
         let detail = Detail::build(ui, vault.detail_parent());
         let editor = Editor::build(ui, vault.detail_parent());
         let kr = Keyring::build(ui, keyring_page);
@@ -286,6 +296,7 @@ impl Secrets {
             clip: None,
             clip_token: 0,
             tags: Vec::new(),
+            gen_fill: None,
             initial,
         };
         s.bind_keys(ui);
@@ -383,10 +394,35 @@ impl Secrets {
     }
 
     fn generator(&mut self, ui: &mut Ui, fill: Fill) {
+        if self.vault.phase == vault_page::Phase::Open && self.config.generator.history > 0 {
+            self.gen_fill = Some(fill);
+            self.vault_send(ui, worker::Req::GeneratorHistory);
+        } else {
+            self.generator_open(ui, fill, None);
+        }
+    }
+
+    pub(crate) fn generator_with_history(
+        &mut self,
+        ui: &mut Ui,
+        items: Vec<rot_vault::genhistory::Item>,
+    ) {
+        if let Some(fill) = self.gen_fill.take() {
+            self.generator_open(ui, fill, Some(items));
+        }
+    }
+
+    fn generator_open(
+        &mut self,
+        ui: &mut Ui,
+        fill: Fill,
+        history: Option<Vec<rot_vault::genhistory::Item>>,
+    ) {
         let presets = rot_vault::generate::presets_from_config(&self.config.generator.presets);
         let selected = rot_vault::generate::default_index(&presets);
         let accept = if fill == Fill::Copy { "Copy" } else { "Use" };
-        let spec = gen_dialog::generator(self.component.clone(), presets, selected, accept);
+        let spec =
+            gen_dialog::generator(self.component.clone(), presets, selected, accept, history);
         self.open(ui, spec, Pending::Generator(fill));
     }
 
@@ -470,6 +506,7 @@ impl Secrets {
             "vault.rename_group" => self.groups_rename(ui),
             "vault.move" => self.groups_move(ui),
             "vault.history" => self.history_open(ui),
+            "vault.autotype" => self.autotype_selected(ui),
             "vault.empty_trash" => self.groups_empty_trash(ui),
             "vault.settings" => self.settings_request(ui, Want::Settings),
             "vault.change_key" => self.settings_request(ui, Want::Key),
@@ -493,7 +530,13 @@ impl Secrets {
         let (_, p) = self.tags.swap_remove(i);
         match p {
             Pending::Generator(fill) => {
-                if let Some(text) = r.take_text(gen_dialog::PASSWORD)
+                if r.bool(gen_dialog::CLEARED) == Some(true) {
+                    self.vault_send(ui, worker::Req::GeneratorClear);
+                }
+                if let Some(old) = r.take_text(gen_dialog::HISTORY) {
+                    let old = zeroize::Zeroizing::new(old);
+                    self.copy_secret_text(ui, &old, "the password");
+                } else if let Some(text) = r.take_text(gen_dialog::PASSWORD)
                     && (r.is(crate::dialogs::OK) || r.is(gen_dialog::COPY))
                 {
                     let text = zeroize::Zeroizing::new(text);
@@ -501,7 +544,10 @@ impl Secrets {
                     if fill != Fill::Copy && r.is(crate::dialogs::OK) {
                         match fill {
                             Fill::Keyring => self.kr_fill_secret(ui, &text),
-                            _ => self.editor_fill_password(ui, &text),
+                            _ => {
+                                let preset = r.text(gen_dialog::PRESET).unwrap_or_default();
+                                self.editor_fill_password(ui, &text, Some(preset));
+                            }
                         }
                     } else {
                         self.copy_secret_text(ui, &text, "the password");
@@ -545,8 +591,10 @@ impl Secrets {
             Pending::EditorFiles => self.editor_files_picked(ui, &r),
             Pending::TotpSetup => self.totp_setup_done(ui, &mut r),
             Pending::Settings(view) => self.settings_done(ui, *view, &r),
+            Pending::CurrentKey(settings) => self.current_key_done(ui, settings, &mut r),
             Pending::ChangeKey(settings) => self.change_key_done(ui, *settings, &mut r),
             Pending::ImportPick => self.import_picked(ui, &r),
+            Pending::ImportMapping { path, into } => self.import_mapped(ui, path, into, &r),
             Pending::ImportOptions(path) => self.import_run(ui, path, &mut r),
             Pending::ExportOptions => self.export_picked(ui, &mut r),
             Pending::ExportPick(format) => self.export_run(ui, format, &r),

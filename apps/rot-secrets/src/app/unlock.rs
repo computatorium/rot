@@ -356,6 +356,7 @@ impl Secrets {
                     yubikey,
                 },
                 backup: self.config.vault.backup.clone(),
+                agent: self.config.ssh.agent_from_vault,
             },
         );
     }

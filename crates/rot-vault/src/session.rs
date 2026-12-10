@@ -267,7 +267,15 @@ impl Session {
     }
 
     pub fn health(&mut self, opts: &HealthOptions) -> HealthReport {
-        let report = health::analyse(&self.db, opts, now(), &mut self.pwned, &CancelToken::new());
+        self.health_cancellable(opts, &CancelToken::new())
+    }
+
+    pub fn health_cancellable(
+        &mut self,
+        opts: &HealthOptions,
+        cancel: &CancelToken,
+    ) -> HealthReport {
+        let report = health::analyse(&self.db, opts, now(), &mut self.pwned, cancel);
         self.flags = report.items.iter().map(|i| (i.id, i.flags)).collect();
         report
     }

@@ -3,13 +3,15 @@ use rot_ui::fields::Field;
 use rot_ui::standard::Component;
 use rot_ui::{
     Align, Button, ButtonRole, ButtonStyle, Checkbox, ComboBox, Container, DialogButton, DialogId,
-    DialogLogic, DialogSpec, DialogWidth, Event, Finish, Id, Label, Layout, LevelMeter, LogicOut,
-    RadioGroup, Slider, Space, SpinBox, TextInput, Tone, Ui, Value, WidgetId,
+    DialogLogic, DialogSpec, DialogWidth, Event, Finish, Id, Label, Layout, LevelMeter, List,
+    ListRow, LogicOut, MESSAGE_CONFIRM, MessageDialog, RadioGroup, Slider, Space, SpinBox,
+    TextInput, Tone, Ui, Value, WidgetId,
 };
 use rot_vault::generate::{
     self, Mode, Preset, Recipe, Repeats, Separator, SeparatorKind, SymbolSet, WordCase, WordList,
     presets_to_value, rating,
 };
+use rot_vault::genhistory;
 
 use crate::dialogs;
 
@@ -18,6 +20,8 @@ pub const COPY: u32 = 3;
 pub const PASSWORD: &str = "password";
 pub const PRESET: &str = "preset";
 pub const BITS: &str = "bits";
+pub const HISTORY: &str = "history";
+pub const CLEARED: &str = "cleared";
 
 const PRESETS_KEY: &str = "generator.presets";
 const BUILTIN_LABEL: &str = "Built-in list";
@@ -25,6 +29,8 @@ const SLIDER_MAX_LENGTH: f64 = 128.0;
 const PIN_MIN: u32 = 4;
 const PIN_MAX: u32 = 12;
 const PIN_FALLBACK: f64 = 6.0;
+const HISTORY_ROWS: usize = 4;
+const MASK: &str = "\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}";
 const CLASSES: [&str; 4] = [
     "Lower case letters",
     "Upper case letters",
@@ -81,9 +87,126 @@ struct State {
     bits: f64,
 }
 
+struct HistoryUi {
+    list: Id<List>,
+    copy: Id<Button>,
+    clear: Id<Button>,
+}
+
+struct History {
+    shown: bool,
+    items: Vec<genhistory::Item>,
+    ui: Option<HistoryUi>,
+    pick: Option<usize>,
+    clearing: Option<DialogId>,
+    cleared: bool,
+}
+
+fn history_rows(items: &[genhistory::Item]) -> Vec<ListRow> {
+    let now = rot_core::fmt::now();
+    items
+        .iter()
+        .map(|i| {
+            ListRow::new(MASK)
+                .caption(format!("{}, {:.0} bits", i.preset, i.bits))
+                .detail(rot_core::fmt::ago(i.at, now))
+        })
+        .collect()
+}
+
+impl History {
+    fn build(&mut self, ui: &mut Ui, body: WidgetId) {
+        let col = ui.add(
+            body,
+            Container::new(),
+            Layout::column().gap(Space::Sm).align(Align::Stretch),
+        );
+        ui.add(
+            col,
+            Label::new("History").tone(Tone::Muted),
+            Layout::default(),
+        );
+        let list = ui.add(
+            col,
+            List::new(history_rows(&self.items)).visible_rows(HISTORY_ROWS),
+            Layout::default(),
+        );
+        let actions = row(ui, col);
+        let copy = ui.add(
+            actions,
+            Button::new("Copy").style(ButtonStyle::Compact),
+            Layout::default(),
+        );
+        let clear = ui.add(
+            actions,
+            Button::new("Clear history").style(ButtonStyle::Compact),
+            Layout::default(),
+        );
+        self.ui = Some(HistoryUi { list, copy, clear });
+        self.sync(ui);
+    }
+
+    fn sync(&self, ui: &mut Ui) {
+        let Some(h) = &self.ui else { return };
+        let empty = self.items.is_empty();
+        ui.set_disabled(h.copy, empty);
+        ui.set_disabled(h.clear, empty);
+    }
+
+    fn event(&mut self, ui: &mut Ui, e: &Event) -> LogicOut {
+        let Some(h) = &self.ui else {
+            return LogicOut::Pass;
+        };
+        match e {
+            Event::Clicked(w) if *w == h.copy.id() => {
+                let at = ui.get(h.list).and_then(List::value).or(Some(0));
+                self.pick = at.filter(|i| *i < self.items.len());
+                if self.pick.is_some() {
+                    LogicOut::Accept
+                } else {
+                    LogicOut::Handled
+                }
+            }
+            Event::Clicked(w) if *w == h.clear.id() => {
+                let spec = MessageDialog::confirm(
+                    "Clear generator history",
+                    "Forget every password this vault remembers from the generator? This cannot be undone.",
+                    "Clear history",
+                )
+                .spec();
+                self.clearing = Some(ui.open_dialog(spec));
+                LogicOut::Handled
+            }
+            Event::DialogClosed(did, r) if self.clearing == Some(*did) => {
+                self.clearing = None;
+                if r.is(MESSAGE_CONFIRM) {
+                    self.items.clear();
+                    self.cleared = true;
+                    ui.update(h.list, |l| l.set_rows(Vec::new()));
+                    self.sync(ui);
+                }
+                LogicOut::Handled
+            }
+            _ => LogicOut::Pass,
+        }
+    }
+
+    fn values(&self) -> Vec<(String, Value)> {
+        let mut values = vec![(CLEARED.to_string(), Value::Bool(self.cleared))];
+        if let Some(item) = self.pick.and_then(|i| self.items.get(i)) {
+            values.push((
+                HISTORY.to_string(),
+                Value::Text(item.secret.expose().to_string()),
+            ));
+        }
+        values
+    }
+}
+
 struct Generator {
     state: State,
     controls: Option<Controls>,
+    history: History,
 }
 
 fn grid(ui: &mut Ui, parent: impl Into<WidgetId>) -> Id<Container> {
@@ -638,9 +761,16 @@ impl DialogLogic for Generator {
         self.state.show(ui, &c);
         self.state.regenerate(ui, &c);
         self.controls = Some(c);
+        if self.history.ui.is_none() && self.history.shown {
+            self.history.build(ui, body);
+        }
     }
 
     fn event(&mut self, ui: &mut Ui, e: &Event) -> LogicOut {
+        match self.history.event(ui, e) {
+            LogicOut::Pass => {}
+            other => return other,
+        }
         let (Some(c), s) = (self.controls.as_ref(), &mut self.state) else {
             return LogicOut::Pass;
         };
@@ -698,10 +828,12 @@ impl DialogLogic for Generator {
             .get(self.state.current)
             .map(|p| p.name.clone())
             .unwrap_or_default();
-        Finish::Close(vec![
+        let mut values = vec![
             (PRESET.to_string(), Value::Text(preset)),
             (BITS.to_string(), Value::Number(self.state.bits)),
-        ])
+        ];
+        values.extend(self.history.values());
+        Finish::Close(values)
     }
 }
 
@@ -710,6 +842,7 @@ pub fn generator(
     presets: Vec<Preset>,
     selected: usize,
     accept: &str,
+    history: Option<Vec<genhistory::Item>>,
 ) -> DialogSpec {
     let current = selected.min(presets.len().saturating_sub(1));
     let recipe = presets
@@ -726,6 +859,14 @@ pub fn generator(
             bits: 0.0,
         },
         controls: None,
+        history: History {
+            shown: history.is_some(),
+            items: history.unwrap_or_default(),
+            ui: None,
+            pick: None,
+            clearing: None,
+            cleared: false,
+        },
     };
     let mut spec = DialogSpec::with_logic("Password generator", Box::new(logic))
         .width(DialogWidth::Wide)

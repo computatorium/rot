@@ -109,6 +109,7 @@ pub struct Config {
     pub view: View,
     pub health: Health,
     pub generator: Generator,
+    pub autotype: Autotype,
     pub ssh: Ssh,
     pub gpg: Gpg,
     pub keys: KeyMap,
@@ -171,6 +172,13 @@ pub struct Ssh {
     pub rsa_bits: u32,
     pub agent_seconds: u32,
     pub agent_on_generate: bool,
+    pub agent_from_vault: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Autotype {
+    pub delay_ms: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
