@@ -284,17 +284,37 @@ pub fn sudoers_wheel() -> &'static str {
     "# Members of wheel may use sudo (Rot installer).\n%wheel ALL=(ALL:ALL) ALL\n"
 }
 
-pub fn pacman_conf(stock: &str, repos: &[&Repository], multilib: bool) -> String {
-    let render = |r: &Repository| format!("# {} (Rot)\n{}", r.name, r.pacman_conf());
+pub const LOCAL_SIG_LEVEL: &str = "Optional TrustAll";
+
+pub struct ConfRepo<'a> {
+    pub repo: &'a Repository,
+    pub sig_level: Option<&'static str>,
+}
+
+impl ConfRepo<'_> {
+    fn render(&self) -> String {
+        let mut out = format!("# {} (Rot)\n", self.repo.name);
+        for line in self.repo.pacman_conf().lines() {
+            out.push_str(line);
+            out.push('\n');
+            if let (true, Some(level)) = (line.starts_with('['), self.sig_level) {
+                out.push_str(&format!("SigLevel = {level}\n"));
+            }
+        }
+        out
+    }
+}
+
+pub fn pacman_conf(stock: &str, repos: &[ConfRepo], multilib: bool) -> String {
     let first: String = repos
         .iter()
-        .filter(|r| r.first)
-        .map(|r| render(r))
+        .filter(|r| r.repo.first)
+        .map(ConfRepo::render)
         .collect();
     let last: String = repos
         .iter()
-        .filter(|r| !r.first && r.replaces_arch.is_empty())
-        .map(|r| render(r))
+        .filter(|r| !r.repo.first && r.repo.replaces_arch.is_empty())
+        .map(ConfRepo::render)
         .collect();
     let mut out = String::new();
     let mut in_multilib = false;

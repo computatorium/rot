@@ -1,4 +1,4 @@
-use rot_install::config::{valid_hostname, valid_username};
+use rot_install::config::{check_password, check_username, valid_hostname};
 use rot_sys::secret::Secret;
 
 pub struct Account<'a> {
@@ -13,28 +13,19 @@ pub struct Account<'a> {
 }
 
 pub fn check(a: &Account) -> Result<(), String> {
-    if !valid_username(a.name) {
-        return Err(
-            "Choose a username that uses lowercase letters, digits, - or _, and starts with a letter."
-                .into(),
-        );
-    }
+    check_username(a.name)?;
     if !valid_hostname(a.host) {
         return Err("A computer name may use letters, digits and -.".into());
     }
     if a.full_name.contains(':') {
         return Err("The full name cannot contain a colon.".into());
     }
-    if a.pass.is_empty() {
-        return Err("Choose a password.".into());
-    }
+    check_password(a.pass)?;
     if a.pass != a.pass2 {
         return Err("The passwords do not match.".into());
     }
     if !a.admin {
-        if a.root.is_empty() {
-            return Err("Choose an administrator password.".into());
-        }
+        check_password(a.root)?;
         if a.root != a.root2 {
             return Err("The administrator passwords do not match.".into());
         }

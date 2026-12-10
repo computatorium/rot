@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rot_core::catalog::Catalog;
 use rot_storage::{EspChoice, Filesystem, Ids, Mode, Request, Swap};
+use rot_sys::secret::Secret;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -170,6 +171,42 @@ pub fn valid_username(n: &str) -> bool {
         && b.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_' || c == b'-')
 }
 
+pub const MIN_PASSPHRASE: usize = 8;
+
+pub fn check_username(n: &str) -> Result<(), String> {
+    if !valid_username(n) {
+        return Err(format!(
+            "{n:?}: use lowercase letters, digits, '_' or '-', starting with a letter"
+        ));
+    }
+    if RESERVED_USERS.contains(&n) {
+        return Err(format!("{n:?} is reserved for the system"));
+    }
+    Ok(())
+}
+
+pub fn check_password(p: &Secret) -> Result<(), String> {
+    if p.expose().trim().is_empty() {
+        return Err("A password cannot be blank.".into());
+    }
+    if p.expose().contains(['\n', '\r']) {
+        return Err("A password cannot contain a line break.".into());
+    }
+    Ok(())
+}
+
+pub fn check_passphrase(p: &Secret) -> Result<(), String> {
+    if p.len_chars() < MIN_PASSPHRASE {
+        return Err(format!(
+            "Use a passphrase of at least {MIN_PASSPHRASE} characters."
+        ));
+    }
+    if p.expose().contains(['\n', '\r']) {
+        return Err("A passphrase cannot contain a line break.".into());
+    }
+    Ok(())
+}
+
 pub fn valid_hostname(h: &str) -> bool {
     !h.is_empty()
         && h.len() <= 64
@@ -195,19 +232,8 @@ impl InstallConfig {
                 ),
             );
         }
-        if !valid_username(&self.user.name) {
-            bad(
-                "user.name",
-                format!(
-                    "{:?}: use lowercase letters, digits, '_' or '-', starting with a letter",
-                    self.user.name
-                ),
-            );
-        } else if RESERVED_USERS.contains(&self.user.name.as_str()) {
-            bad(
-                "user.name",
-                format!("{:?} is reserved for the system", self.user.name),
-            );
+        if let Err(m) = check_username(&self.user.name) {
+            bad("user.name", m);
         }
         if self.user.full_name.contains([':', '\n']) {
             bad(

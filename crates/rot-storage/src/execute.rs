@@ -306,6 +306,12 @@ pub fn run_steps(phase: &str, list: &[Step], ex: &Executor) -> Result<Report, Ex
 
     let mut cmds = Vec::with_capacity(list.len());
     for s in list {
+        if s.destructive && s.checks.is_empty() {
+            return Err(ExecError::Prepare(format!(
+                "{} would change a device that has no identity check",
+                s.label
+            )));
+        }
         let c = s
             .to_cmd(ex.resolve, &ex.secrets)
             .map_err(|e| ExecError::Prepare(format!("{e:#}")))?;
@@ -394,6 +400,42 @@ pub fn run_steps(phase: &str, list: &[Step], ex: &Executor) -> Result<Report, Ex
         steps: list.len(),
         dry_run: false,
     })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unwound {
+    pub label: String,
+    pub error: Option<String>,
+}
+
+pub fn unwind(list: &[Step], ex: &Executor) -> Vec<Unwound> {
+    let cancel = CancelToken::new();
+    let mut done = Vec::new();
+    for (i, s) in list.iter().enumerate() {
+        let result = s
+            .to_cmd(ex.resolve, &ex.secrets)
+            .and_then(|cmd| ex.runner.run(s, cmd, &cancel, &mut |_, _| {}))
+            .and_then(|o| {
+                if o.success {
+                    Ok(())
+                } else {
+                    Err(anyhow::anyhow!("{}", o.detail))
+                }
+            });
+        let error = result.err().map(|e| format!("{e:#}"));
+        let _ = ex.emit(json!({
+            "event": if error.is_some() { "unwind-failed" } else { "unwind-ok" },
+            "phase": "unwind",
+            "index": i,
+            "label": s.label,
+            "detail": error,
+        }));
+        done.push(Unwound {
+            label: s.label.clone(),
+            error,
+        });
+    }
+    done
 }
 
 fn argv(s: &Step) -> Vec<String> {

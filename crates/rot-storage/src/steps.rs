@@ -36,6 +36,9 @@ pub struct Step {
 
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checks: Vec<DeviceCheck>,
+
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub destructive: bool,
 }
 
 impl Step {
@@ -56,6 +59,7 @@ impl Step {
             input: StepInput::None,
             recovery: recovery.into(),
             checks: Vec::new(),
+            destructive: false,
         }
     }
 
@@ -74,6 +78,11 @@ impl Step {
 
     pub fn check(mut self, check: DeviceCheck) -> Step {
         self.checks.push(check);
+        self
+    }
+
+    pub fn destructive(mut self) -> Step {
+        self.destructive = true;
         self
     }
 
@@ -123,11 +132,21 @@ pub fn write_file_step(path: &str, contents: &str, mode: u32) -> Step {
     .text(contents)
 }
 
+fn device_check(plan: &Plan, device: &str) -> Option<DeviceCheck> {
+    plan.check_for_device(device)
+        .map(|c| DeviceCheck::Partition(c.clone()))
+        .or_else(|| plan.created_check(device).map(DeviceCheck::Created))
+}
+
 fn on_device(s: Step, plan: &Plan, device: &str) -> Step {
-    match plan.check_for_device(device) {
-        Some(c) => s.check(DeviceCheck::Partition(c.clone())),
+    match device_check(plan, device) {
+        Some(c) => s.check(c),
         None => s,
     }
+}
+
+fn on_partition(s: Step, plan: &Plan, device: &str) -> Step {
+    on_device(s.destructive(), plan, device)
 }
 
 fn sfdisk_line(p: &NewPartition) -> String {
@@ -310,7 +329,7 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
     for vol in &plan.volumes {
         let Some(f) = &vol.format else { continue };
         if !vol.created {
-            v.push(on_device(
+            v.push(on_partition(
                 Step::new(
                     format!("Erase old signatures on the {} partition", vol.role.id()),
                     "wipefs",
@@ -321,7 +340,7 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
                 &vol.device,
             ));
         }
-        v.push(on_device(
+        v.push(on_partition(
             mkfs(f, &vol.device, &after_table),
             plan,
             &vol.device,
@@ -336,7 +355,7 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
         .map(|r| r.device.clone())
         .unwrap_or_default();
     if !root_created {
-        v.push(on_device(
+        v.push(on_partition(
             Step::new(
                 "Erase old signatures on the root partition",
                 "wipefs",
@@ -354,7 +373,7 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
             args.extend(["--pbkdf", "pbkdf2"]);
         }
         args.extend(["--uuid", &l.uuid, "--key-file=-", &l.device]);
-        v.push(on_device(
+        v.push(on_partition(
             Step::new(
                 "Encrypt the root partition (LUKS2)",
                 "cryptsetup",
@@ -384,11 +403,11 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
             &l.device,
         ));
     }
-    v.push(on_device(
-        mkfs(&plan.root_format, &plan.root_device, &after_table),
-        plan,
-        &plan.root_device,
-    ));
+    let root_mkfs = mkfs(&plan.root_format, &plan.root_device, &after_table);
+    v.push(match plan.luks {
+        Some(_) => root_mkfs,
+        None => on_partition(root_mkfs, plan, &plan.root_device),
+    });
 
     v.push(Step::new(
         format!("Create the target directory {target}"),

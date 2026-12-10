@@ -11,12 +11,12 @@ use rot_core::catalog::{Catalog, Selection};
 use rot_core::hardware::{Detected, Rules};
 use rot_install::config::{Facts, InstallConfig, StorageChoice};
 use rot_install::system::{
-    Inputs, Install, LOG_PATH, ROOT_SECRET, TargetFiles, USER_SECRET, check_user_free,
-    firstboot_packages, firstboot_steps, missing_rot_repo,
+    Inputs, Install, LOG_PATH, PROVISIONAL_RECEIPT, ROOT_SECRET, TargetFiles, USER_SECRET,
+    check_user_free, firstboot_packages, firstboot_steps, missing_rot_repo,
 };
 use rot_storage::{
     DiscoverOptions, Executor, Ids, LUKS_SECRET, Plan, Snapshot, Step, StepInput, SystemRunner,
-    discover, execute, run_steps,
+    Unwound, discover, execute, run_steps, unwind,
 };
 use rot_sys::cancel::CancelToken;
 use rot_sys::secret::Secret;
@@ -81,17 +81,6 @@ impl Env {
         }
     }
 
-    pub fn discover_options(&self) -> DiscoverOptions {
-        DiscoverOptions {
-            inspect: self.is_root(),
-            ..DiscoverOptions::default()
-        }
-    }
-
-    pub fn snapshot(&self) -> Result<Snapshot> {
-        discover(self.discover_options(), &CancelToken::new())
-    }
-
     pub fn selection(&self, cfg: &InstallConfig) -> Result<Selection> {
         self.catalog.resolve(
             &cfg.groups(&self.catalog),
@@ -101,6 +90,17 @@ impl Env {
             cfg.multilib,
         )
     }
+}
+
+pub fn discover_options() -> DiscoverOptions {
+    DiscoverOptions {
+        inspect: rot_sys::tools::is_root(),
+        ..DiscoverOptions::default()
+    }
+}
+
+pub fn snapshot() -> Result<Snapshot> {
+    discover(discover_options(), &CancelToken::new())
 }
 
 pub fn plan_choice(choice: &StorageChoice, ids: &Ids, snap: &Snapshot) -> Result<Plan, String> {
@@ -381,7 +381,7 @@ fn run_inner(
         buf: Vec::new(),
     })));
     let mut ex_sink = sink.clone();
-    let opts = env.discover_options();
+    let opts = discover_options();
     let rediscover_cancel = cancel.clone();
     let rediscover = move || discover(opts, &rediscover_cancel);
     let mut ex = Executor::new(&SystemRunner, &mut ex_sink);
@@ -436,6 +436,7 @@ fn run_inner(
 
     let plan = p.plan.as_ref().ok_or_else(|| anyhow!("no storage plan"))?;
     let install = p.install(env)?.ok_or_else(|| anyhow!("no storage plan"))?;
+    let target = plan.request.target.clone();
 
     log_planned(&mut sink, "storage", &rot_storage::steps(plan))?;
     log_planned(&mut sink, "pacstrap", &install.pacstrap_steps())?;
@@ -444,40 +445,78 @@ fn run_inner(
         "system",
         &install.configure_steps(&TargetFiles::preview())?,
     )?;
-    execute(plan, confirmed, &ex)?;
-    run_steps("pacstrap", &install.pacstrap_steps(), &ex)?;
-    let target = plan.request.target.clone();
-    let steps = install.configure_steps(&read_target(&target))?;
-    log_planned(&mut sink, "system", &steps)?;
-    run_steps("system", &steps, &ex)?;
-    drop(ex);
-    if env.dry_run {
-        return Ok(rot_core::cli::DRY_RUN_DONE.into());
-    }
-    let dest = format!("{target}{LOG_PATH}");
-    sink.flush()?;
-    std::fs::copy(&env.log_path, &dest).with_context(|| format!("copying the log to {dest}"))?;
-    Ok(format!(
-        "Rot is installed. Receipt: {target}/var/lib/rot/receipt.toml. Log: {LOG_PATH} (also in the new system). Unmount with `umount -R {target}`{}, remove the installation medium and reboot.",
-        if plan.luks.is_some() {
-            " and `cryptsetup close cryptroot`"
-        } else {
-            ""
+    let mut phases = || -> Result<()> {
+        if !env.dry_run {
+            install
+                .provisional_receipt()?
+                .save(Path::new(PROVISIONAL_RECEIPT))?;
         }
-    ))
+        execute(plan, confirmed, &ex)?;
+        run_steps("pacstrap", &install.pacstrap_steps(), &ex)?;
+        let steps = install.configure_steps(&read_target(&target))?;
+        log_planned(&mut sink, "system", &steps)?;
+        run_steps("system", &steps, &ex)?;
+        if env.dry_run {
+            return Ok(());
+        }
+        let dest = format!("{target}{LOG_PATH}");
+        sink.flush()?;
+        std::fs::copy(&env.log_path, &dest)
+            .with_context(|| format!("copying the log to {dest}"))?;
+        Ok(())
+    };
+    let result = phases();
+    if env.dry_run {
+        return result.map(|()| rot_core::cli::DRY_RUN_DONE.into());
+    }
+    let undone = unwind(&install.unwind_steps(), &ex);
+    let report = unwound_text(&undone);
+    match result {
+        Ok(()) if undone.iter().all(|u| u.error.is_none()) => {
+            let _ = std::fs::remove_file(PROVISIONAL_RECEIPT);
+            Ok(format!(
+                "Rot is installed. Receipt: {target}/var/lib/rot/receipt.toml. Log: {LOG_PATH} (also in the new system). {report} Remove the installation medium and reboot."
+            ))
+        }
+        Ok(()) => Ok(format!(
+            "Rot is installed, but the installer could not finish cleaning up. {report} Fix that, remove the installation medium and reboot."
+        )),
+        Err(e) => {
+            let table = if plan.table.is_some() {
+                format!(
+                    " If Rot already created partitions, `rot-install --uninstall --receipt {PROVISIONAL_RECEIPT}` removes them."
+                )
+            } else {
+                String::new()
+            };
+            Err(anyhow!(
+                "{e:#}\n\nThe installation did not finish. {report}{table}"
+            ))
+        }
+    }
+}
+
+fn unwound_text(done: &[Unwound]) -> String {
+    let ok: Vec<&str> = done
+        .iter()
+        .filter(|u| u.error.is_none())
+        .map(|u| u.label.as_str())
+        .collect();
+    let bad: Vec<String> = done
+        .iter()
+        .filter_map(|u| u.error.as_ref().map(|e| format!("{}: {e}", u.label)))
+        .collect();
+    let mut s = match ok.is_empty() {
+        true => "Nothing needed to be unmounted or closed.".to_string(),
+        false => format!("Cleaned up automatically: {}.", ok.join("; ")),
+    };
+    if !bad.is_empty() {
+        s.push_str(&format!(" Could not clean up: {}.", bad.join("; ")));
+    }
+    s
 }
 
 pub fn now_utc() -> String {
-    let secs = rot_core::fmt::now();
-    let date = rot_core::locale::CivilDate::of_unix(secs, 0);
-    let rem = secs.rem_euclid(86_400);
-    format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
-        date.year(),
-        date.month(),
-        date.day(),
-        rem / 3600,
-        rem % 3600 / 60,
-        rem % 60
-    )
+    let at = jiff::Timestamp::now().to_zoned(rot_core::locale::fixed_zone(0));
+    rot_core::locale::strftime(&at, "%Y-%m-%dT%H:%M:%SZ")
 }

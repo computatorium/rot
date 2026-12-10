@@ -1,16 +1,30 @@
+use rot_storage::lsblk::device_name;
+
 use crate::engine::Prepared;
 use crate::flow::packages::packages;
 
-pub struct Where<'a> {
-    pub kind: &'a str,
-    pub disk: &'a str,
+pub fn confirmed(input: &str, p: &Prepared) -> bool {
+    input.trim() == p.confirm_word()
 }
 
-pub fn rows(p: &Prepared, at: Option<Where>) -> Vec<(&'static str, String)> {
+fn sentence(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().chain(c).collect(),
+        None => String::new(),
+    }
+}
+
+pub fn rows(p: &Prepared) -> Vec<(&'static str, String)> {
     let mut v = Vec::new();
-    if let Some(a) = at {
-        v.push(("Disk", a.disk.to_string()));
-        v.push(("Installation type", a.kind.to_string()));
+    if let Some(plan) = &p.plan {
+        let disks: Vec<String> = plan
+            .disks
+            .iter()
+            .map(|d| format!("{} ({})", device_name(d.model.as_deref(), &d.path), d.path))
+            .collect();
+        v.push(("Disk", disks.join(", ")));
+        v.push(("Installation type", sentence(plan.request.mode.name())));
     }
     if let Some(s) = &p.cfg.storage {
         v.push((

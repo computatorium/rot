@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::Rect;
@@ -34,8 +36,27 @@ pub fn draw_welcome(app: &App, f: &mut Frame, area: Rect) {
     text(f, area, l);
 }
 
-pub fn draw_network(_app: &App, f: &mut Frame, area: Rect) {
-    let flow::network::Status { route, .. } = flow::network::status();
+const NETWORK_REFRESH: Duration = Duration::from_secs(2);
+
+#[derive(Default)]
+pub struct State {
+    status: flow::network::Status,
+    read: Option<Instant>,
+}
+
+pub fn tick(app: &mut App) {
+    if app.screen != Screen::Network {
+        return;
+    }
+    let s = &mut app.intro;
+    if s.read.is_none_or(|t| t.elapsed() >= NETWORK_REFRESH) {
+        s.status = flow::network::status();
+        s.read = Some(Instant::now());
+    }
+}
+
+pub fn draw_network(app: &App, f: &mut Frame, area: Rect) {
+    let route = app.intro.status.route;
     let mut l = vec![];
     if route {
         l.push(Line::styled("Connected.", bold()));

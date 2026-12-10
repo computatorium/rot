@@ -210,8 +210,9 @@ pub fn ownership_check(receipt: &Receipt, snap: &Snapshot) -> Vec<OwnedResource>
             && ieq(disk.dev.ptuuid.as_deref(), rp.ptuuid.as_deref())
             && p.start512.and_then(|s| s.checked_mul(512)) == Some(rp.start)
             && p.size == rp.size
-            && p.fstype == rp.fstype
-            && ieq(p.uuid.as_deref(), rp.fs_id.as_deref());
+            && (p.fstype == rp.fstype || (rp.created_by_rot && p.fstype.is_none()))
+            && (ieq(p.uuid.as_deref(), rp.fs_id.as_deref())
+                || (rp.created_by_rot && p.uuid.is_none()));
         if !matches {
             continue;
         }

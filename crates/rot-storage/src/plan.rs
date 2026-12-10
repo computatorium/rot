@@ -10,7 +10,7 @@ use crate::refusal::Refusal;
 use crate::request::{AlongsideTarget, EspChoice, Filesystem, Ids, Mode, Request, Swap, fat_uuid};
 use crate::safety;
 use crate::units::{GIB, MIB, align_down};
-use crate::verify::{DiskCheck, PartCheck};
+use crate::verify::{CreatedCheck, DiskCheck, PartCheck};
 use rot_core::fmt;
 
 pub const PLAN_SCHEMA: u32 = 2;
@@ -293,6 +293,44 @@ impl Plan {
             .filter_map(|v| v.check.as_ref())
             .chain(self.shrink.iter().map(|s| &s.check))
             .find(|c| c.path == device)
+    }
+
+    pub fn created_check(&self, device: &str) -> Option<CreatedCheck> {
+        let t = self.table.as_ref()?;
+        let np = self
+            .new_partitions
+            .iter()
+            .find(|p| by_partuuid(&p.partuuid) == device)?;
+        let used: std::collections::BTreeSet<u32> = match &t.new_label {
+            Some(_) => std::collections::BTreeSet::new(),
+            None => self
+                .disks
+                .iter()
+                .filter(|d| d.path == t.disk)
+                .flat_map(|d| d.partitions.iter().filter_map(|p| p.partn))
+                .collect(),
+        };
+        let free = (1u32..).filter(|n| !used.contains(n));
+        let partn = self
+            .new_partitions
+            .iter()
+            .filter(|p| p.disk == t.disk)
+            .zip(free)
+            .find(|(p, _)| p.partuuid == np.partuuid)
+            .map(|(_, n)| n)?;
+        let ls = t.check.log_sec;
+        let mut disk = t.check.clone();
+        if let Some(guid) = &t.new_label {
+            disk.ptuuid = Some(guid.clone());
+        }
+        Some(CreatedCheck {
+            path: device.to_string(),
+            partn,
+            partuuid: np.partuuid.clone(),
+            start512: np.start.checked_mul(ls)? / 512,
+            size: np.sectors.checked_mul(ls)?,
+            disk,
+        })
     }
 
     pub fn describe(&self) -> Vec<String> {

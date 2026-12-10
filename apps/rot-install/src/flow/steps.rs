@@ -28,7 +28,8 @@ pub struct Steps {
     pub rows: Vec<Row>,
     pub planned: usize,
     pub output: VecDeque<String>,
-    pub failure: Option<String>,
+    pub rows_rev: u64,
+    pub output_rev: u64,
     pub done: Option<Result<String, String>>,
 }
 
@@ -65,29 +66,24 @@ impl Steps {
         let phase = st("phase");
         let index = v.get("index").and_then(|x| x.as_u64()).unwrap_or(0);
         match event {
-            Some("dry-run") | Some("step-start") => self.rows.push(Row {
-                phase,
-                index,
-                label: st("label"),
-                status: if event == Some("dry-run") {
-                    Status::Planned
-                } else {
-                    Status::Running
-                },
-            }),
+            Some("dry-run") | Some("step-start") => {
+                self.rows_rev += 1;
+                self.rows.push(Row {
+                    phase,
+                    index,
+                    label: st("label"),
+                    status: if event == Some("dry-run") {
+                        Status::Planned
+                    } else {
+                        Status::Running
+                    },
+                })
+            }
             Some("planned") => self.planned += 1,
             Some("step-ok") => self.mark(&phase, index, Status::Ok),
-            Some("step-failed") => {
-                self.mark(&phase, index, Status::Failed);
-                self.failure = Some(format!(
-                    "{} failed: {}\n\nRecovery: {}",
-                    st("label"),
-                    st("detail"),
-                    st("recovery")
-                ));
-            }
-            Some("refused") => self.failure = Some(st("reason")),
+            Some("step-failed") => self.mark(&phase, index, Status::Failed),
             Some("output") => {
+                self.output_rev += 1;
                 self.output.push_back(st("line"));
                 while self.output.len() > OUTPUT_LINES {
                     self.output.pop_front();
@@ -98,6 +94,7 @@ impl Steps {
     }
 
     fn mark(&mut self, phase: &str, index: u64, status: Status) {
+        self.rows_rev += 1;
         if let Some(r) = self
             .rows
             .iter_mut()

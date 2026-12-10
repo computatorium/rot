@@ -1,4 +1,4 @@
-use rot_install::config::StorageChoice;
+use rot_install::config::{StorageChoice, check_passphrase as check_passphrase_rule};
 use rot_install::system::grub_luks_keymap_warning;
 use rot_storage::units::{GIB, MIB};
 use rot_storage::{Filesystem, Ids, Mode, Snapshot, Swap};
@@ -14,8 +14,6 @@ pub const SWAPS: [(&str, Swap); 5] = [
     ("8 GiB file", Swap::File { bytes: 8 * GIB }),
     ("16 GiB file", Swap::File { bytes: 16 * GIB }),
 ];
-
-pub const MIN_PASSPHRASE: usize = 8;
 
 #[derive(Clone, Default)]
 pub struct Form {
@@ -93,11 +91,7 @@ pub fn preview(
 }
 
 pub fn check_passphrase(pass: &Secret, again: &Secret) -> Result<(), String> {
-    if pass.len_chars() < MIN_PASSPHRASE {
-        return Err(format!(
-            "Use a passphrase of at least {MIN_PASSPHRASE} characters."
-        ));
-    }
+    check_passphrase_rule(pass)?;
     if pass != again {
         return Err("The passphrases do not match.".into());
     }

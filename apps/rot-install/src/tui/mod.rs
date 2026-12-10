@@ -22,7 +22,7 @@ use rot_storage::{Ids, Snapshot};
 
 use crate::flow::disk::{self as plans, Choices};
 
-use crate::engine::Env;
+use crate::engine::{self, Env};
 use crate::flow::Screen;
 use widgets::dim;
 
@@ -43,6 +43,7 @@ pub struct App {
     packages: packages::State,
     locale: locale::State,
     user: user::State,
+    intro: intro::State,
     review: review::State,
     progress: progress::State,
 }
@@ -52,7 +53,7 @@ impl App {
         let (snap, snap_error) = if env.firstboot {
             (None, None)
         } else {
-            match env.snapshot() {
+            match engine::snapshot() {
                 Ok(s) => (Some(s), None),
                 Err(e) => (None, Some(format!("{e:#}"))),
             }
@@ -95,6 +96,7 @@ impl App {
             packages: packages::State::new(&env, &cfg, detected),
             locale: locale::State::new(&env, &cfg),
             user: user::State::new(&cfg),
+            intro: intro::State::default(),
             env,
             snap,
             snap_error,
@@ -219,6 +221,7 @@ pub fn run(env: Env) -> Result<()> {
             {
                 app.key(k);
             }
+            intro::tick(&mut app);
             progress::tick(&mut app);
         }
         Ok(())

@@ -145,7 +145,7 @@ impl Disk {
     }
 
     pub fn align(&self) -> u64 {
-        (crate::units::MIB / self.log_sec()).max(1)
+        crate::units::align_sectors(self.log_sec())
     }
 
     pub fn stable_id(&self) -> String {

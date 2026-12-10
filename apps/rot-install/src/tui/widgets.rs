@@ -6,14 +6,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, List, ListItem, ListState, Paragraph, Wrap};
 use rot_sys::secret::Secret;
 
-const ACCENT: Color = Color::Indexed(175);
-
 pub fn focus() -> Style {
-    if std::env::var("TERM").is_ok_and(|t| t == "linux") {
-        Style::new().add_modifier(Modifier::BOLD)
-    } else {
-        Style::new().fg(ACCENT)
-    }
+    Style::new().fg(Color::Magenta)
 }
 
 pub fn selected() -> Style {
