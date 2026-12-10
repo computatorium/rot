@@ -185,6 +185,15 @@ pub struct Config {
     pub accessibility: Accessibility,
     pub privacy: Privacy,
     pub background: Background,
+    pub screenshot: Screenshot,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Screenshot {
+    pub folder: String,
+
+    pub copy: bool,
 }
 
 pub fn parse_clock(text: &str) -> Option<u32> {

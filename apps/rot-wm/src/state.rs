@@ -1629,6 +1629,10 @@ impl Rot {
                 self.magnify(m);
                 return Ok(());
             }
+            Action::Screenshot(shot) => {
+                self.screenshot(shot, f);
+                return Ok(());
+            }
             Action::Dpms(on) => {
                 let on = on.unwrap_or(self.c.dpms_off);
                 self.set_dpms(on);
