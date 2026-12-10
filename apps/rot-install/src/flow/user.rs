@@ -41,3 +41,10 @@ pub fn check(a: &Account) -> Result<(), String> {
     }
     Ok(())
 }
+
+pub fn full_name(full: &str, name: &str) -> String {
+    match full.trim() {
+        "" => name.to_string(),
+        f => f.to_string(),
+    }
+}

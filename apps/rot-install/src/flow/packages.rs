@@ -6,6 +6,10 @@ use rot_install::config::{InstallConfig, NO_DESKTOP};
 
 use crate::engine::Env;
 
+pub fn packages(n: usize) -> String {
+    rot_core::fmt::count(n, "package", "packages")
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub enum Row {
     Profile,

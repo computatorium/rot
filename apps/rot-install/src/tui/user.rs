@@ -136,7 +136,7 @@ pub fn key(app: &mut App, k: KeyEvent) {
         (KeyCode::Char(' '), Row::Updates) => s.updates = !s.updates,
         (KeyCode::Enter, _) => match check(s) {
             Ok(()) => {
-                app.cfg.user.full_name = s.full.value.trim().to_string();
+                app.cfg.user.full_name = user::full_name(&s.full.value, &s.name.value);
                 app.cfg.user.name = s.name.value.clone();
                 app.cfg.user.admin = s.admin;
                 app.cfg.hostname = s.host.value.clone();

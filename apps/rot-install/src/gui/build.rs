@@ -22,12 +22,17 @@ pub struct Network {
 }
 
 #[derive(Clone, Copy)]
-pub struct PlanView {
-    pub summary: Id<Label>,
-    pub warning: Id<Label>,
+pub struct Disclosure {
     pub toggle: Id<Button>,
     pub scroll: Id<Container>,
     pub detail: Id<Label>,
+}
+
+#[derive(Clone, Copy)]
+pub struct PlanView {
+    pub summary: Id<Label>,
+    pub warning: Id<Label>,
+    pub more: Disclosure,
 }
 
 pub struct Kind {
@@ -43,12 +48,13 @@ pub struct Storage {
     pub fs: Id<ComboBox>,
     pub swap: Id<ComboBox>,
     pub encrypt: Id<Checkbox>,
+    pub advanced: Id<Button>,
+    pub advanced_box: Id<Container>,
     pub size: Id<TextInput>,
     pub pass: Id<TextInput>,
     pub pass2: Id<TextInput>,
     pub size_rows: Vec<WidgetId>,
     pub pass_rows: Vec<WidgetId>,
-    pub plan: PlanView,
 }
 
 pub struct User {
@@ -65,6 +71,7 @@ pub struct User {
 }
 
 pub struct Packages {
+    pub hardware: Id<Label>,
     pub groups: Id<Container>,
     pub profile: Id<ComboBox>,
     pub desktop: Id<ComboBox>,
@@ -73,10 +80,13 @@ pub struct Packages {
 }
 
 pub struct Review {
-    pub text: Id<Label>,
+    pub status: Id<Label>,
+    pub summary: Id<Container>,
+    pub warning: Id<Label>,
     pub digest: Id<Label>,
     pub prompt: Id<Label>,
     pub confirm: Id<TextInput>,
+    pub more: Disclosure,
 }
 
 pub struct Progression {
@@ -146,8 +156,14 @@ pub fn grid(ui: &mut Ui, parent: impl Into<WidgetId>) -> Id<Container> {
     ui.add(
         parent,
         Container::new(),
-        Layout::grid_cols(&[Track::Auto, Track::Fr(1.0)]).gap(Space::Sm),
+        Layout::grid_cols(&[Track::Auto, Track::Fr(1.0)])
+            .gap(Space::Sm)
+            .shrink(0.0),
     )
+}
+
+pub fn wide<W: Widget>(ui: &mut Ui, grid: Id<Container>, w: W) -> Id<W> {
+    ui.add(grid, w, Layout::default().span(2))
 }
 
 pub fn field<W: Widget>(
@@ -162,14 +178,8 @@ pub fn field<W: Widget>(
     (c, [l.id(), c.id()])
 }
 
-pub fn plan_view(ui: &mut Ui, parent: Id<Container>) -> PlanView {
+pub fn disclosure(ui: &mut Ui, parent: Id<Container>) -> Disclosure {
     let m = ui.theme().metrics;
-    let summary = text(ui, parent, "");
-    let warning = ui.add(
-        parent,
-        Label::new("").wrap(true).tone(Tone::Warning),
-        Layout::default(),
-    );
     let toggle = ui.add(
         parent,
         Button::new("Details").style(ButtonStyle::Compact),
@@ -183,12 +193,25 @@ pub fn plan_view(ui: &mut Ui, parent: Id<Container>) -> PlanView {
     ui.set_hidden(scroll, true);
     let detail = ui.add(scroll, Label::new("").wrap(true), Layout::default());
     role(ui, detail, TextRole::Mono);
-    PlanView {
-        summary,
-        warning,
+    Disclosure {
         toggle,
         scroll,
         detail,
+    }
+}
+
+pub fn plan_view(ui: &mut Ui, parent: Id<Container>) -> PlanView {
+    let summary = text(ui, parent, "");
+    let warning = ui.add(
+        parent,
+        Label::new("").wrap(true).tone(Tone::Warning),
+        Layout::default(),
+    );
+    let more = disclosure(ui, parent);
+    PlanView {
+        summary,
+        warning,
+        more,
     }
 }
 
@@ -250,7 +273,7 @@ pub fn build(
     let head = ui.add(
         panel,
         Container::new(),
-        Layout::row().align(Align::Start).gap(Space::Md),
+        Layout::row().align(Align::Start).gap(Space::Md).shrink(0.0),
     );
     let heading = ui.add(
         head,
@@ -276,7 +299,11 @@ pub fn build(
         Label::new("").wrap(true).tone(Tone::Urgent),
         Layout::default(),
     );
-    let foot = ui.add(panel, Container::new(), Layout::row().gap(Space::Md));
+    let foot = ui.add(
+        panel,
+        Container::new(),
+        Layout::row().gap(Space::Md).shrink(0.0),
+    );
     let quit = ui.add(foot, Button::new("Quit"), Layout::default());
     ui.add(foot, Container::new(), Layout::default().grow(1.0));
     let back = ui.add(foot, Button::new("Back"), Layout::default());
@@ -410,12 +437,7 @@ pub fn build(
 
     let p = add(ui, Screen::Storage);
     let g = grid(ui, p);
-    ui.add(g, Container::new(), Layout::default());
-    let encrypt = ui.add(
-        g,
-        Checkbox::new("Encrypt this disk", false),
-        Layout::default(),
-    );
+    let encrypt = wide(ui, g, Checkbox::new("Encrypt this disk", false));
     let (pass, pass_a) = field(ui, g, "Passphrase", TextInput::password(), m.form_control_w);
     let (pass2, pass_b) = field(
         ui,
@@ -431,9 +453,16 @@ pub fn build(
         TextInput::new().placeholder("Automatic"),
         m.form_control_w,
     );
+    let advanced = ui.add(
+        p,
+        Button::new("Advanced").style(ButtonStyle::Compact),
+        Layout::default().align_self(Align::Start),
+    );
+    let advanced_box = grid(ui, p);
+    ui.set_hidden(advanced_box, true);
     let fs = field(
         ui,
-        g,
+        advanced_box,
         "File system",
         ComboBox::new(
             crate::flow::storage::FILESYSTEMS.iter().map(|f| f.id()),
@@ -444,23 +473,23 @@ pub fn build(
     .0;
     let swap = field(
         ui,
-        g,
+        advanced_box,
         "Swap",
         ComboBox::new(crate::flow::storage::SWAPS.iter().map(|s| s.0), Some(0)),
         m.form_control_w,
     )
     .0;
-    let plan = plan_view(ui, p);
     let storage = Storage {
         fs,
         swap,
         encrypt,
+        advanced,
+        advanced_box,
         size,
         pass,
         pass2,
         size_rows: size_rows.to_vec(),
         pass_rows: pass_a.into_iter().chain(pass_b).collect(),
-        plan,
     };
 
     let p = add(ui, Screen::User);
@@ -470,7 +499,9 @@ pub fn build(
         ui,
         g,
         "Full name",
-        TextInput::new().with_value(&cfg.user.full_name),
+        TextInput::new()
+            .with_value(&cfg.user.full_name)
+            .placeholder("Same as the username"),
         f,
     )
     .0;
@@ -492,11 +523,10 @@ pub fn build(
     .0;
     let upass = field(ui, g, "Password", TextInput::password(), f).0;
     let upass2 = field(ui, g, "Repeat password", TextInput::password(), f).0;
-    ui.add(g, Container::new(), Layout::default());
-    let admin = ui.add(
+    let admin = wide(
+        ui,
         g,
         Checkbox::new("Make this account an administrator", cfg.user.admin),
-        Layout::default(),
     );
     let (root, ra) = field(ui, g, "Administrator password", TextInput::password(), f);
     let (root2, rb) = field(
@@ -506,11 +536,14 @@ pub fn build(
         TextInput::password(),
         f,
     );
-    ui.add(g, Container::new(), Layout::default());
-    let updates = ui.add(
+    let root_rows: Vec<WidgetId> = ra.into_iter().chain(rb).collect();
+    for id in &root_rows {
+        ui.set_hidden(*id, cfg.user.admin);
+    }
+    let updates = wide(
+        ui,
         g,
         Checkbox::new("Check for updates automatically", cfg.update_check),
-        Layout::default(),
     );
     muted(
         ui,
@@ -526,7 +559,7 @@ pub fn build(
         admin,
         root,
         root2,
-        root_rows: ra.into_iter().chain(rb).collect(),
+        root_rows,
         updates,
     };
 
@@ -548,21 +581,22 @@ pub fn build(
         f,
     )
     .0;
-    ui.add(g, Container::new(), Layout::default());
-    let multilib = ui.add(
+    let multilib = wide(
+        ui,
         g,
         Checkbox::new("Include 32-bit support, needed for Steam and Wine", false),
-        Layout::default(),
     );
     ui.set_hidden(multilib, env.facts.platform != "pc");
-    let summary = text(ui, pk, "");
+    let hardware = muted(ui, pk, "");
     let scroll = ui.add(pk, Container::new(), Layout::scroll().grow(1.0));
     let groups = ui.add(
         scroll,
         Container::new(),
-        Layout::column().align(Align::Stretch).gap(Space::Xs),
+        Layout::column().align(Align::Stretch).gap(Space::Lg),
     );
+    let summary = muted(ui, pk, "");
     let packages = Packages {
+        hardware,
         groups,
         profile,
         desktop,
@@ -571,21 +605,34 @@ pub fn build(
     };
 
     let p = add(ui, Screen::Review);
-    let scroll = ui.add(p, Container::new(), Layout::scroll().grow(1.0));
-    let rtext = ui.add(scroll, Label::new("").wrap(true), Layout::default());
-    let digest = ui.add(p, Label::new(""), Layout::default());
+    let status = text(ui, p, "");
+    let summary = grid(ui, p);
+    let warning = ui.add(
+        p,
+        Label::new("").wrap(true).tone(Tone::Warning),
+        Layout::default(),
+    );
+    let digest = ui.add(
+        p,
+        Label::new("").tone(Tone::Muted),
+        Layout::default().shrink(0.0),
+    );
     role(ui, digest, TextRole::Mono);
     let prompt = text(ui, p, "");
     let confirm = ui.add(
         p,
         TextInput::new(),
-        Layout::default().max_w(m.form_control_w),
+        Layout::default().max_w(m.form_control_w).shrink(0.0),
     );
+    let more = disclosure(ui, p);
     let review = Review {
-        text: rtext,
+        status,
+        summary,
+        warning,
         digest,
         prompt,
         confirm,
+        more,
     };
 
     let p = add(ui, Screen::Progress);
