@@ -32,7 +32,11 @@ impl ClipData {
         d
     }
 
-    pub fn with(mut self, mime: &str, f: impl Fn() -> Zeroizing<Vec<u8>> + Send + Sync + 'static) -> ClipData {
+    pub fn with(
+        mut self,
+        mime: &str,
+        f: impl Fn() -> Zeroizing<Vec<u8>> + Send + Sync + 'static,
+    ) -> ClipData {
         self.formats.push((mime.to_string(), Arc::new(f)));
         self
     }

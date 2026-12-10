@@ -1,10 +1,10 @@
 use rot_core::schema::Schema;
 
+use crate::TextRole;
 use crate::dialog::{ButtonRole, DialogBody, DialogButton, DialogSpec, DialogWidth};
 use crate::form::{detail_grid, detail_row};
 use crate::layout::Layout;
 use crate::shortcut::Shortcuts;
-use crate::TextRole;
 use crate::widgets::{Label, MenuBar};
 use crate::{Span, Tone};
 

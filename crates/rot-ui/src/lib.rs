@@ -35,7 +35,7 @@ mod widget;
 mod widgets;
 mod zoom;
 
-pub use about::About;
+pub use about::{About, about_dialog};
 pub use anim::Tween;
 pub use clipboard::{ClipData, TEXT_MIMES, pick_mime};
 pub use dialog::{
@@ -75,7 +75,6 @@ pub use theme::{Edge, Look, LookOverride, Metrics, Theme, Tone, WidthClass};
 pub use thumbs::{Ready as ThumbReady, Thumbs};
 pub use ui::{AccessDelta, AccessNode, DropTarget, FrameTime, TimerId, Ui};
 pub use video::{NativeSurface, VideoSurface};
-pub use zeroize::Zeroizing;
 pub use waker::{JobFailed, Message, Waker};
 pub use wayland::{
     Anchor, App, Extent, Host, KeyboardMode, LayerSpec, MultiApp, State as WlState, SurfaceKind,
@@ -98,6 +97,7 @@ pub use widgets::{
     fill_px, filter_items, frac_at, max_row_offset, next_sort, offset_for_row, resize_width,
     snap_to_step, split_mnemonic, thumb_pos, visible_rows,
 };
+pub use zeroize::Zeroizing;
 pub use zoom::{Fit, MAX_ZOOM, MIN_ZOOM, STEPS, WHEEL_STEP, Zoom};
 
 pub use widgets::{
