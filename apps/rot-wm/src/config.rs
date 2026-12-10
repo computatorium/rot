@@ -327,6 +327,10 @@ pub struct Idle {
 
     pub dpms_after: u32,
 
+    pub suspend_after_battery: u32,
+
+    pub suspend_after_ac: u32,
+
     pub lock_command: String,
 
     pub lock_before_sleep: bool,
@@ -809,7 +813,12 @@ impl Config {
             }
         }
         let i = &self.idle;
-        for (key, v) in [("lock_after", i.lock_after), ("dpms_after", i.dpms_after)] {
+        for (key, v) in [
+            ("lock_after", i.lock_after),
+            ("dpms_after", i.dpms_after),
+            ("suspend_after_battery", i.suspend_after_battery),
+            ("suspend_after_ac", i.suspend_after_ac),
+        ] {
             if v != 0 && v < 10 {
                 errs.push(format!(
                     "idle.{key}: must be 0 (never) or at least 10 s, got {v}"

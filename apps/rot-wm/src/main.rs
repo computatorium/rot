@@ -10,6 +10,7 @@ mod handlers;
 mod idle;
 mod input;
 mod ipc;
+mod lid;
 mod logind;
 mod nightlight;
 mod outman;

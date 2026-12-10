@@ -238,6 +238,7 @@ pub struct Core {
     pub border_ids: HashMap<WindowId, BorderIds>,
 
     pub output_runtime: HashMap<String, crate::backend::OutputSettings>,
+    pub lid: crate::lid::Lid,
     pub outman: crate::outman::OutputManagement,
 
     pub heads_off: Vec<crate::backend::OffHead>,
@@ -769,6 +770,7 @@ impl Rot {
                 outputs: Vec::new(),
                 border_ids: HashMap::new(),
                 output_runtime: HashMap::new(),
+                lid: crate::lid::Lid::default(),
                 outman,
                 heads_off: Vec::new(),
                 gamma,
@@ -856,6 +858,7 @@ impl Rot {
     }
 
     pub fn outputs_changed(&mut self) {
+        self.lid_sync();
         let v = self.c.outputs_json();
         self.c.broadcast(EventKind::Outputs, v);
         crate::outman::refresh(self);

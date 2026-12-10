@@ -263,6 +263,34 @@ never = 0
 help = "Seconds of inactivity before the display sleeps. 0 never; otherwise at least 10 and not below the lock time."
 
 [[key]]
+path = "idle.suspend_after_battery"
+group = "idle"
+type = "int"
+min = 0
+max = 86400
+unit = "s"
+default = 900
+label = "Suspend on battery after"
+keywords = ["sleep", "suspend", "battery", "idle", "timeout", "power saving", "hibernate"]
+presets = [300, 600, 900, 1800, 3600]
+never = 0
+help = "Seconds of inactivity on battery power before the computer suspends. 0 never suspends; otherwise at least 10."
+
+[[key]]
+path = "idle.suspend_after_ac"
+group = "idle"
+type = "int"
+min = 0
+max = 86400
+unit = "s"
+default = 0
+label = "Suspend on mains power after"
+keywords = ["sleep", "suspend", "plugged in", "ac", "idle", "timeout", "power saving"]
+presets = [900, 1800, 3600, 7200]
+never = 0
+help = "Seconds of inactivity on mains power before the computer suspends. 0 never suspends; otherwise at least 10."
+
+[[key]]
 path = "idle.lock_command"
 group = "idle"
 type = "string"
