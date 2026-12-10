@@ -140,6 +140,32 @@ impl Ui {
         }
     }
 
+    fn scroll_page(&mut self, forward: bool) -> bool {
+        let m = self.metrics();
+        let mut at = self.focus;
+        while let Some(id) = at {
+            let Some(n) = self.node(id) else { return false };
+            if n.layout.arrange == Arrange::Scroll {
+                let inner_h = n
+                    .bounds
+                    .inset(n.layout.pad_x.resolve(&m), n.layout.pad_y.resolve(&m))
+                    .h();
+                let page = (inner_h - m.control_h).max(m.control_h);
+                let to = (n.scroll + if forward { page } else { -page }).max(0.0);
+                let moved = to != n.scroll;
+                if let Some(n) = self.node_mut(id) {
+                    n.scroll = to;
+                }
+                if moved {
+                    self.mark(id, Dirty::PLACE);
+                }
+                return true;
+            }
+            at = n.parent;
+        }
+        false
+    }
+
     pub fn set_modifiers(&mut self, m: crate::widget::Mods) {
         self.mods = m;
     }
@@ -466,6 +492,9 @@ impl Ui {
         match k.key {
             Key::F(6) if !k.mods.ctrl && !k.mods.alt && self.cycle_panes(!k.mods.shift) => {}
             Key::Tab if !k.mods.ctrl && !k.mods.alt && self.focus_next(!k.mods.shift) => {}
+            Key::PageUp | Key::PageDown
+                if k.mods == crate::widget::Mods::default()
+                    && self.scroll_page(k.key == Key::PageDown) => {}
             Key::Escape if k.mods == crate::widget::Mods::default() => {
                 self.events.push_back(Event::Cancel)
             }
