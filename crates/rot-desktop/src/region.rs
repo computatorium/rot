@@ -20,25 +20,75 @@ pub struct Region {
     pub formats: Vec<(String, String)>,
 }
 
-pub fn parse_status(text: &str) -> (String, String, String) {
-    let mut language = String::new();
-    let mut keymap = String::new();
-    let mut layout = String::new();
+#[derive(Default)]
+struct Status {
+    system_locale: Vec<String>,
+    keymap: String,
+    layout: String,
+    model: String,
+    variant: String,
+    options: String,
+}
+
+impl Status {
+    fn language(&self) -> String {
+        self.system_locale
+            .iter()
+            .find_map(|a| a.strip_prefix("LANG="))
+            .unwrap_or_default()
+            .to_string()
+    }
+}
+
+fn is_assignment(text: &str) -> bool {
+    text.split_once('=').is_some_and(|(k, _)| {
+        !k.is_empty() && k.chars().all(|c| c.is_ascii_uppercase() || c == '_')
+    })
+}
+
+fn parse_status(text: &str) -> Status {
+    let mut st = Status::default();
+    let mut in_locale = false;
     for l in text.lines() {
         let l = l.trim();
         if let Some(v) = l.strip_prefix("System Locale:") {
-            if let Some(lang) = v.trim().strip_prefix("LANG=") {
-                language = lang.to_string();
+            in_locale = true;
+            let v = v.trim();
+            if is_assignment(v) {
+                st.system_locale.push(v.to_string());
             }
-        } else if let Some(v) = l.strip_prefix("LANG=") {
-            language = v.to_string();
-        } else if let Some(v) = l.strip_prefix("VC Keymap:") {
-            keymap = v.trim().to_string();
+            continue;
+        }
+        if in_locale && is_assignment(l) {
+            st.system_locale.push(l.to_string());
+            continue;
+        }
+        in_locale = false;
+        if let Some(v) = l.strip_prefix("VC Keymap:") {
+            st.keymap = v.trim().to_string();
         } else if let Some(v) = l.strip_prefix("X11 Layout:") {
-            layout = v.trim().to_string();
+            st.layout = v.trim().to_string();
+        } else if let Some(v) = l.strip_prefix("X11 Model:") {
+            st.model = v.trim().to_string();
+        } else if let Some(v) = l.strip_prefix("X11 Variant:") {
+            st.variant = v.trim().to_string();
+        } else if let Some(v) = l.strip_prefix("X11 Options:") {
+            st.options = v.trim().to_string();
         }
     }
-    (language, keymap, layout)
+    st
+}
+
+fn status() -> Result<Status, String> {
+    run_tool("localectl", &["status"]).map(|t| parse_status(&t))
+}
+
+fn unset(value: &str) -> &str {
+    if matches!(value, "n/a" | "(unset)") {
+        ""
+    } else {
+        value
+    }
 }
 
 fn lines(text: &str) -> Vec<String> {
@@ -69,12 +119,12 @@ fn read_conf() -> Result<Vec<(String, String)>, String> {
 }
 
 pub fn read() -> Result<Region, String> {
-    let (language, console_keymap, x11_layout) = parse_status(&run_tool("localectl", &["status"])?);
+    let st = status()?;
     let conf = read_conf()?;
     Ok(Region {
-        language,
-        console_keymap,
-        x11_layout,
+        language: st.language(),
+        console_keymap: unset(&st.keymap).to_string(),
+        x11_layout: unset(&st.layout).to_string(),
         locales: lines(&run_tool("localectl", &["list-locales"]).unwrap_or_default()),
         layouts: lines(&run_tool("localectl", &["list-x11-keymap-layouts"]).unwrap_or_default()),
         formats: FORMAT_KEYS
@@ -106,17 +156,36 @@ fn word(value: &str) -> Result<(), String> {
 
 pub fn set_language(locale: &str) -> Result<(), String> {
     word(locale)?;
-    run_tool("localectl", &["set-locale", &format!("LANG={locale}")]).map(|_| ())
+    let mut args = vec!["set-locale".to_string(), format!("LANG={locale}")];
+    args.extend(
+        status()?
+            .system_locale
+            .into_iter()
+            .filter(|a| !a.starts_with("LANG=")),
+    );
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    run_tool("localectl", &args).map(|_| ())
 }
 
 pub fn set_layout(layout: &str) -> Result<(), String> {
     word(layout)?;
-    run_tool("localectl", &["set-x11-keymap", layout]).map(|_| ())
-}
-
-pub fn set_console_keymap(keymap: &str) -> Result<(), String> {
-    word(keymap)?;
-    run_tool("localectl", &["set-keymap", keymap]).map(|_| ())
+    let st = status()?;
+    let variant = if st.layout == layout {
+        unset(&st.variant)
+    } else {
+        ""
+    };
+    run_tool(
+        "localectl",
+        &[
+            "set-x11-keymap",
+            layout,
+            unset(&st.model),
+            variant,
+            unset(&st.options),
+        ],
+    )
+    .map(|_| ())
 }
 
 pub fn set_format(key: &str, value: &str) -> Result<(), String> {
