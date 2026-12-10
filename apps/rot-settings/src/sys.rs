@@ -50,7 +50,7 @@ pub fn parse_unit_state(stdout: &str, stderr: &str) -> UnitState {
     }
 }
 
-pub const FIREWALL: &str = "nftables.service";
+pub const FIREWALL: &str = rot_core::firewall::UNIT;
 
 fn unit_state(unit: &str) -> Result<UnitState, String> {
     let cmd = Cmd::tool("systemctl")
@@ -68,21 +68,6 @@ pub fn timer_state() -> Result<UnitState, String> {
 
 pub fn firewall_state() -> Result<UnitState, String> {
     unit_state(FIREWALL)
-}
-
-pub fn set_firewall(on: bool) -> Result<(), String> {
-    let verb = if on { "enable" } else { "disable" };
-    let cmd = Cmd::tool("systemctl")
-        .map_err(|e| format!("systemctl: {e:#}"))?
-        .args([verb, "--now", FIREWALL]);
-    let f = cmd
-        .capture(&CancelToken::new())
-        .map_err(|e| format!("systemctl {verb}: {e:#}"))?;
-    if f.success() {
-        Ok(())
-    } else {
-        Err(f.describe_failure("systemctl"))
-    }
 }
 
 pub fn restart_unit(unit: &str) -> Result<(), String> {

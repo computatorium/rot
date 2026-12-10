@@ -36,6 +36,11 @@ enum Action {
         #[arg(value_enum)]
         state: Switch,
     },
+    FirewallRules,
+    FirewallSwitch {
+        #[arg(value_enum)]
+        state: Switch,
+    },
     PacmanUpgrade,
     PacmanInstall {
         #[arg(num_args = 1.., required = true)]
@@ -58,19 +63,21 @@ enum Action {
     },
 }
 
-fn greeter_config() -> Result<(), String> {
+fn read_stdin(what: &str) -> Result<String, String> {
     let mut buf = Vec::new();
     std::io::stdin()
         .lock()
         .take(MAX_INPUT + 1)
         .read_to_end(&mut buf)
-        .map_err(|e| format!("reading the configuration: {e}"))?;
+        .map_err(|e| format!("reading {what}: {e}"))?;
     if buf.len() as u64 > MAX_INPUT {
-        return Err(format!(
-            "the configuration is larger than {MAX_INPUT} bytes"
-        ));
+        return Err(format!("{what} is larger than {MAX_INPUT} bytes"));
     }
-    let text = String::from_utf8(buf).map_err(|_| "the configuration is not UTF-8".to_string())?;
+    String::from_utf8(buf).map_err(|_| format!("{what} is not UTF-8"))
+}
+
+fn greeter_config() -> Result<(), String> {
+    let text = read_stdin("the configuration")?;
     let dest = Path::new(greeter::CONFIG);
     let old = rot_sys::fsutil::read_opt(dest).map_err(|e| format!("{}: {e:#}", dest.display()))?;
     greeter::validate(&text, old.as_deref())?;
@@ -80,22 +87,27 @@ fn greeter_config() -> Result<(), String> {
         .map_err(|e| format!("{}: {e}", dest.display()))
 }
 
-fn update_timer(state: Switch) -> Result<(), String> {
+fn switch(unit: &str, state: Switch) -> Result<(), String> {
     let verb = match state {
         Switch::Enable => "enable",
         Switch::Disable => "disable",
     };
     let cmd = Cmd::tool("systemctl")
         .map_err(|e| format!("systemctl: {e:#}"))?
-        .args([verb, "--now", UPDATE_TIMER]);
+        .args([verb, "--now", unit]);
     let f = cmd
         .capture(&CancelToken::new())
         .map_err(|e| format!("systemctl: {e:#}"))?;
     if f.success() {
         Ok(())
     } else {
-        Err(f.describe_failure(&format!("systemctl {verb} {UPDATE_TIMER}")))
+        Err(f.describe_failure(&format!("systemctl {verb} {unit}")))
     }
+}
+
+fn firewall_rules() -> Result<(), String> {
+    let text = read_stdin("the rules")?;
+    rot_core::firewall::install(&text)
 }
 
 fn pacman(t: &Transaction) -> Result<ExitCode, String> {
@@ -133,7 +145,9 @@ fn pacman(t: &Transaction) -> Result<ExitCode, String> {
 fn run(cli: Cli) -> Result<ExitCode, String> {
     match cli.cmd {
         Action::GreeterConfig => greeter_config()?,
-        Action::UpdateTimer { state } => update_timer(state)?,
+        Action::UpdateTimer { state } => switch(UPDATE_TIMER, state)?,
+        Action::FirewallRules => firewall_rules()?,
+        Action::FirewallSwitch { state } => switch(rot_core::firewall::UNIT, state)?,
         Action::PacmanUpgrade => return pacman(&Transaction::install(Vec::new())),
         Action::PacmanInstall { packages } => return pacman(&Transaction::install(packages)),
         Action::PacmanRemove { packages } => return pacman(&Transaction::Remove(packages)),
