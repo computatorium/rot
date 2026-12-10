@@ -6,6 +6,7 @@ use rot_sys::hw::system;
 use rot_sys::process::Cmd;
 
 use crate::config::Facts;
+use crate::secure::Firmware;
 
 pub const SUPPORTED_LOCALES: &str = "/usr/share/i18n/SUPPORTED";
 pub const ZONEINFO: &str = "/usr/share/zoneinfo";
@@ -24,6 +25,7 @@ pub fn gather() -> Facts {
         charsets: parse_charsets(&supported),
         timezones: zones(Path::new(ZONEINFO)),
         keymaps: keymaps(),
+        firmware: Firmware::read(),
     }
 }
 

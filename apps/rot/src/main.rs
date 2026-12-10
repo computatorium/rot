@@ -4,6 +4,7 @@ mod doctor;
 mod pkg;
 mod privacy;
 mod profile;
+mod secureboot;
 mod snapshot;
 mod sys;
 mod theme;
@@ -202,6 +203,11 @@ enum Cmd {
         cmd: privacy::PrivacyCmd,
     },
 
+    Secureboot {
+        #[command(subcommand)]
+        cmd: secureboot::SecureBootCmd,
+    },
+
     Theme {
         #[command(subcommand)]
         cmd: theme::ThemeCmd,
@@ -278,6 +284,7 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Config { component, cmd } => sys::config(json, component, cmd),
         Cmd::Profile { cmd } => profile::run(json, yes, cmd),
         Cmd::Privacy { cmd } => privacy::run(json, cmd),
+        Cmd::Secureboot { cmd } => secureboot::run(json, yes, cmd),
         Cmd::Theme { cmd } => theme::run(json, cmd),
         Cmd::Uninstall { dry_run } => pkg::uninstall(yes, dry_run),
         Cmd::Manpage => {

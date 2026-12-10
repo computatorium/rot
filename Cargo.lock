@@ -4293,6 +4293,7 @@ dependencies = [
  "clap_mangen",
  "rot-core",
  "rot-desktop",
+ "rot-install",
  "rot-storage",
  "rot-sys",
  "rot-theme",
@@ -4728,6 +4729,7 @@ dependencies = [
  "anyhow",
  "libc",
  "signal-hook",
+ "zeroize",
 ]
 
 [[package]]

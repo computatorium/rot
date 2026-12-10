@@ -253,6 +253,9 @@ pub fn group(json: bool, yes: bool, cmd: GroupCmd) -> Result<()> {
             if g.required {
                 usage!("{id} is required by Rot and cannot be removed");
             }
+            if let Some(w) = &g.removal_warning {
+                eprintln!("Warning: {w}");
+            }
             let todo: Vec<String> = g
                 .all_packages()
                 .map(|(p, _)| p.to_string())

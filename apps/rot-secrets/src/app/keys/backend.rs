@@ -521,7 +521,7 @@ pub fn export_gpg(fingerprint: &str) -> Result<Vec<u8>, String> {
         &gpg()?.args(["--armor", "--export"]).arg(fingerprint),
         "gpg",
     )
-    .map(|f| f.stdout)
+    .map(|mut f| std::mem::take(&mut *f.stdout))
 }
 
 pub fn delete_gpg(key: &GpgKey) -> Result<(), String> {

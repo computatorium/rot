@@ -91,6 +91,9 @@ pub struct Group {
     pub required: bool,
 
     #[serde(default)]
+    pub removal_warning: Option<String>,
+
+    #[serde(default)]
     pub packages: Vec<String>,
 
     #[serde(default)]

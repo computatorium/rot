@@ -13,6 +13,8 @@ use crate::flow::storage::{self, FILESYSTEMS, Form, SWAPS};
 enum Row {
     Fs,
     Encrypt,
+    Tpm,
+    SecureBoot,
     Swap,
     Size,
     Pass,
@@ -42,7 +44,15 @@ impl State {
 }
 
 fn rows(app: &App) -> Vec<Row> {
-    let mut v = vec![Row::Fs, Row::Encrypt, Row::Swap];
+    let firmware = app.env.facts.firmware;
+    let mut v = vec![Row::Fs, Row::Encrypt];
+    if app.storage.form.encrypt && firmware.tpm2 {
+        v.push(Row::Tpm);
+    }
+    if firmware.setup_mode {
+        v.push(Row::SecureBoot);
+    }
+    v.push(Row::Swap);
     if storage::takes_size(app.choice.as_ref()) {
         v.push(Row::Size);
     }
@@ -94,6 +104,16 @@ pub fn draw(app: &App, f: &mut Frame, area: Rect) {
                 Row::Encrypt => field_line(
                     "Encrypt this disk",
                     checkbox(s.form.encrypt).to_string(),
+                    focus,
+                ),
+                Row::Tpm => field_line(
+                    "Unlock with this computer's TPM",
+                    checkbox(s.form.tpm2).to_string(),
+                    focus,
+                ),
+                Row::SecureBoot => field_line(
+                    "Set up Secure Boot",
+                    checkbox(s.form.secure_boot).to_string(),
                     focus,
                 ),
                 Row::Swap => field_line("Swap", format!("‹ {} ›", s.form.swap().0), focus),
@@ -151,6 +171,12 @@ pub fn key(app: &mut App, k: KeyEvent) {
         (KeyCode::Left | KeyCode::Right | KeyCode::Char(' '), Row::Encrypt) => {
             s.form.encrypt = !s.form.encrypt
         }
+        (KeyCode::Left | KeyCode::Right | KeyCode::Char(' '), Row::Tpm) => {
+            s.form.tpm2 = !s.form.tpm2
+        }
+        (KeyCode::Left | KeyCode::Right | KeyCode::Char(' '), Row::SecureBoot) => {
+            s.form.secure_boot = !s.form.secure_boot
+        }
         (KeyCode::Left | KeyCode::Right | KeyCode::Char(' '), Row::Swap) => {
             cycle(&mut s.form.swap, SWAPS.len(), k.code == KeyCode::Left)
         }
@@ -168,6 +194,7 @@ pub fn key(app: &mut App, k: KeyEvent) {
             {
                 return app.error = Some(e);
             }
+            app.cfg.security = app.storage.form.security(&app.env.facts.firmware);
             app.choice = Some(c);
             return app.go(1);
         }

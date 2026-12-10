@@ -1167,7 +1167,7 @@ fn rootfs_boot_warning(esp: &str, shared: bool, req: &Request) -> String {
     );
     if req.encrypt {
         s.push_str(
-            " inside the LUKS2 volume (GRUB can, with PBKDF2 key slots only; systemd-boot cannot)",
+            " inside the LUKS2 volume (GRUB can, but only with a PBKDF2 key slot, which is much weaker against brute force than Argon2id, so the passphrase must be long; systemd-boot cannot)",
         );
     } else {
         s.push_str(" (GRUB can; systemd-boot needs an EFI file-system driver for it)");

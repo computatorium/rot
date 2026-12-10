@@ -164,7 +164,7 @@ fn save_lossless(source: &Path, target: &Path, ops: &[Op]) -> Result<Vec<u8>> {
             Op::Orient(o) => rot_codec::compose_orient(t, *o),
             _ => t,
         });
-    let out = Cmd::tool("jpegtran")?
+    let mut out = Cmd::tool("jpegtran")?
         .args(["-copy", "all", "-trim"])
         .args(transform_args(total))
         .arg(source)
@@ -173,7 +173,7 @@ fn save_lossless(source: &Path, target: &Path, ops: &[Op]) -> Result<Vec<u8>> {
     if !out.success() {
         bail!("{}", out.describe_failure("jpegtran"));
     }
-    let mut bytes = out.stdout;
+    let mut bytes = std::mem::take(&mut *out.stdout);
     rot_codec::clear_exif_orientation(&mut bytes);
     Ok(bytes)
 }

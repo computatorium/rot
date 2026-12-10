@@ -26,6 +26,8 @@ use crate::view::{OTP, PASSWORD, STANDARD_FIELDS, trash_id};
 pub use csv::{Column, Mapping};
 
 const LIMIT: u64 = 256 << 20;
+pub(crate) const SECRET_OUTPUT: usize = 1 << 20;
+pub(crate) const ARCHIVE_OUTPUT: usize = LIMIT as usize;
 const SNIFF: u64 = 64 << 10;
 const EXPORT_MODE: u32 = 0o600;
 const ZIP_MAGIC: &[u8] = b"PK\x03\x04";
@@ -180,7 +182,7 @@ pub(crate) fn tool_error(e: impl std::fmt::Display) -> VaultError {
 
 pub(crate) fn run(cmd: &Cmd, cancel: &CancelToken, what: &str) -> Result<Zeroizing<Vec<u8>>> {
     cmd.run_checked(cancel, what)
-        .map(|done| Zeroizing::new(done.stdout))
+        .map(|done| done.stdout)
         .map_err(tool_error)
 }
 

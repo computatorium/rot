@@ -33,6 +33,11 @@ pub fn rows(p: &Prepared) -> Vec<(&'static str, String)> {
         ));
         v.push(("File system", s.filesystem.id().to_string()));
     }
+    let on_off = |b: bool| if b { "On" } else { "Off" }.to_string();
+    v.push(("Secure Boot setup", on_off(p.cfg.security.secure_boot)));
+    if p.cfg.storage.as_ref().is_some_and(|s| s.encrypt) {
+        v.push(("TPM unlock", on_off(p.cfg.security.tpm2_unlock)));
+    }
     let u = &p.cfg.user;
     v.push((
         "Account",

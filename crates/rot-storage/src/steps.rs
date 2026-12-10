@@ -370,7 +370,7 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
         let mut args = vec!["luksFormat", "--batch-mode", "--type", "luks2"];
 
         if plan.boot == crate::plan::BootLocation::RootFs {
-            args.extend(["--pbkdf", "pbkdf2"]);
+            args.extend(["--pbkdf", "pbkdf2", "--iter-time", "5000"]);
         }
         args.extend(["--uuid", &l.uuid, "--key-file=-", &l.device]);
         v.push(on_partition(

@@ -9,7 +9,7 @@ use crate::inner::InnerStream;
 const MAX_DEPTH: usize = 128;
 
 pub(crate) enum Kid {
-    Text(String),
+    Text(Zeroizing<String>),
     Node(Node),
 }
 
@@ -32,7 +32,7 @@ impl Node {
 
     pub(crate) fn with_text(name: &str, text: impl Into<String>) -> Node {
         let mut n = Node::new(name);
-        n.kids.push(Kid::Text(text.into()));
+        n.kids.push(Kid::Text(Zeroizing::new(text.into())));
         n
     }
 
@@ -125,9 +125,14 @@ fn start_node(e: &BytesStart<'_>) -> Result<Node> {
 
 fn append_text(node: &mut Node, text: &str) {
     if let Some(Kid::Text(t)) = node.kids.last_mut() {
+        if t.capacity() - t.len() < text.len() {
+            let mut grown = Zeroizing::new(String::with_capacity((t.len() + text.len()) * 2));
+            grown.push_str(t);
+            std::mem::swap(t, &mut grown);
+        }
         t.push_str(text);
     } else {
-        node.kids.push(Kid::Text(text.to_string()));
+        node.kids.push(Kid::Text(Zeroizing::new(text.to_string())));
     }
 }
 

@@ -6,8 +6,9 @@ fwupd enable fwupd-refresh.timer
 power-profiles-daemon enable power-profiles-daemon.service
 nftables enable nftables.service
 bluez enable bluetooth.service
+apparmor enable apparmor.service
 cups enable cups.socket
-avahi enable avahi-daemon.service
+avahi enable avahi-daemon.socket
 snapper enable snapper-timeline.timer
 snapper enable snapper-cleanup.timer
 networkmanager disable NetworkManager-wait-online.service
