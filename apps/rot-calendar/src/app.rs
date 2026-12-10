@@ -110,11 +110,20 @@ enum Pending {
     DeleteTask(usize, usize),
 }
 
+#[derive(Clone)]
+struct Change {
+    cal: usize,
+    before: Option<Item>,
+    after: Option<Item>,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FileKind {
     Import,
     Export,
 }
+
+type TitleMarks = (String, Vec<std::ops::Range<usize>>);
 
 struct AgendaRow {
     key: u64,
@@ -124,6 +133,7 @@ struct AgendaRow {
     calendar: String,
     place: String,
     tone: Tone,
+    marks: Vec<std::ops::Range<usize>>,
 }
 
 #[derive(Default)]
@@ -145,7 +155,7 @@ impl TableModel for AgendaModel {
         let c = match column {
             0 => Cell::text(&r.date),
             1 => Cell::text(&r.time),
-            2 => Cell::text(&r.title).bold(true),
+            2 => Cell::text(&r.title).bold(true).marks(r.marks.clone()),
             3 => Cell::text(&r.calendar),
             _ => Cell::text(&r.place),
         };
@@ -211,6 +221,10 @@ pub struct Calendar {
     file: Option<(DialogId, FileKind)>,
     start: Option<Start>,
     toolbar: Id<Toolbar>,
+    toolbar_view: rot_ui::ToolbarView,
+    history: rot_core::undo::Undo<Vec<Change>>,
+    pending: Vec<Change>,
+    marks: BTreeMap<(usize, usize), TitleMarks>,
     title: Id<Label>,
     search_field: Id<SearchField>,
     mini: Id<DateGrid>,
@@ -272,19 +286,31 @@ fn occ_time(o: &Occ) -> String {
 
 const ABOUT: rot_ui::About = rot_ui::about!("Calendar", "office-calendar");
 
-fn menu_bar() -> MenuBar {
+fn menu_bar(toolbar: bool) -> MenuBar {
     rot_ui::standard_menu_bar(MenuSpec {
         file: vec![
             MenuItem::new("New event\u{2026}", "new_event"),
             MenuItem::new("New task\u{2026}", "new_task"),
-            MenuItem::new("New calendar\u{2026}", "new_calendar"),
-            MenuItem::new("Edit calendar\u{2026}", "edit_calendar"),
-            MenuItem::new("Delete calendar\u{2026}", "delete_calendar"),
+            MenuItem::submenu(
+                "Calendars",
+                rot_ui::Menu::new(vec![
+                    MenuItem::new("New calendar\u{2026}", "new_calendar"),
+                    MenuItem::new("Edit calendar\u{2026}", "edit_calendar"),
+                    MenuItem::new("Delete calendar\u{2026}", "delete_calendar"),
+                ]),
+            ),
             MenuItem::separator(),
             MenuItem::new("Import\u{2026}", "import"),
             MenuItem::new("Export\u{2026}", "export"),
+            MenuItem::separator(),
+            MenuItem::new("Sync now", "sync"),
+            MenuItem::new("Add CalDAV account\u{2026}", "add_account"),
+            MenuItem::new("Remove CalDAV account\u{2026}", "remove_account"),
         ],
         edit: vec![
+            MenuItem::new("Undo", "undo"),
+            MenuItem::new("Redo", "redo"),
+            MenuItem::separator(),
             MenuItem::new("Edit event\u{2026}", "edit"),
             MenuItem::new("Delete event\u{2026}", "delete"),
             MenuItem::new("Complete or reopen task", "toggle_task"),
@@ -301,27 +327,17 @@ fn menu_bar() -> MenuBar {
             MenuItem::separator(),
             MenuItem::new("Refresh", "refresh"),
         ],
-        menus: vec![
-            (
-                "Go".to_owned(),
-                vec![
-                    MenuItem::new("Today", "today"),
-                    MenuItem::new("Go to date\u{2026}", "goto"),
-                    MenuItem::separator(),
-                    MenuItem::new("Next", "next"),
-                    MenuItem::new("Previous", "previous"),
-                ],
-            ),
-            (
-                "Sync".to_owned(),
-                vec![
-                    MenuItem::new("Sync now", "sync"),
-                    MenuItem::separator(),
-                    MenuItem::new("Add CalDAV account\u{2026}", "add_account"),
-                    MenuItem::new("Remove CalDAV account\u{2026}", "remove_account"),
-                ],
-            ),
-        ],
+        menus: vec![(
+            "Go".to_owned(),
+            vec![
+                MenuItem::new("Today", "today"),
+                MenuItem::new("Go to date\u{2026}", "goto"),
+                MenuItem::separator(),
+                MenuItem::new("Next", "next"),
+                MenuItem::new("Previous", "previous"),
+            ],
+        )],
+        toolbar: Some(toolbar),
         ..MenuSpec::default()
     })
 }
@@ -365,8 +381,10 @@ impl Calendar {
         let now = today();
         let root = ui.root();
         ui.set_layout(root, Layout::column().align(Align::Stretch));
-        let menu = ui.add(root, menu_bar(), Layout::default());
+        let toolbar_view = rot_ui::ToolbarView::load("calendar");
+        let menu = ui.add(root, menu_bar(toolbar_view.shown()), Layout::default());
         let toolbar = ui.add(root, Toolbar::new(toolbar_items(view)), Layout::default());
+        toolbar_view.apply(ui, toolbar);
         let bar = ui.add(
             root,
             Container::new(),
@@ -470,6 +488,7 @@ impl Calendar {
             Layout::default().grow(1.0),
         );
         let status = ui.add(root, StatusBar::new(), Layout::default());
+        ui.accept_drops(root, &["text/uri-list"]);
         let _ = year_scroll;
         let mut app = Calendar {
             cfg,
@@ -488,6 +507,10 @@ impl Calendar {
             file: None,
             start: Some(start),
             toolbar,
+            toolbar_view,
+            history: rot_core::undo::Undo::default(),
+            pending: Vec::new(),
+            marks: BTreeMap::new(),
             title,
             search_field,
             mini,
@@ -663,7 +686,7 @@ impl Calendar {
         v
     }
 
-    fn search_hits(&self) -> Vec<Occ> {
+    fn search_hits(&mut self) -> Vec<Occ> {
         let t = today();
         let from = plus_days(t, -366);
         let to = plus_days(t, 731);
@@ -680,22 +703,26 @@ impl Calendar {
                         .collect::<Vec<_>>()
                         .join("\n")
                 };
+                let title = field("SUMMARY");
                 finder.add([
-                    (Field::Title, field("SUMMARY").as_str()),
+                    (Field::Title, title.as_str()),
                     (Field::Keywords, field("LOCATION").as_str()),
                     (Field::Description, field("DESCRIPTION").as_str()),
                 ]);
-                keys.push((ci, ii));
+                keys.push((ci, ii, title));
             }
         }
         let mut v = Vec::new();
+        let mut marks = BTreeMap::new();
         for found in finder.run(&self.search) {
-            if let Some(&(ci, ii)) = keys.get(found.item)
-                && let Some(item) = self.cals.get(ci).and_then(|c| c.items.get(ii))
+            if let Some((ci, ii, title)) = keys.get(found.item)
+                && let Some(item) = self.cals.get(*ci).and_then(|c| c.items.get(*ii))
             {
-                item_occurrences(item, (ci, ii), from, to, &self.local, &mut v);
+                item_occurrences(item, (*ci, *ii), from, to, &self.local, &mut v);
+                marks.insert((*ci, *ii), (title.clone(), found.marks));
             }
         }
+        self.marks = marks;
         v.sort_by_key(|o| (o.start, o.end));
         v.truncate(500);
         v
@@ -748,6 +775,10 @@ impl Calendar {
         ui.update(self.title, |l| l.set_text(text));
         let items = toolbar_items(self.view);
         ui.update(self.toolbar, |t| t.set_items(items));
+        let (can_undo, can_redo) = (self.history.can_undo(), self.history.can_redo());
+        ui.update(self.menu, |m| {
+            m.set_enabled("undo", can_undo) | m.set_enabled("redo", can_redo)
+        });
         let n = if view == View::Tasks {
             rot_core::fmt::count(self.task_list.len(), "task", "tasks")
         } else {
@@ -896,7 +927,14 @@ impl Calendar {
                 day_text(day)
             };
             last = Some(day);
+            let marks = self
+                .marks
+                .get(&(o.cal, o.item))
+                .filter(|(title, _)| !self.search.is_empty() && *title == o.summary)
+                .map(|(_, m)| m.clone())
+                .unwrap_or_default();
             rows.push(AgendaRow {
+                marks,
                 key: i as u64,
                 date,
                 time: occ_time(o),
@@ -1467,10 +1505,16 @@ impl Calendar {
         let Some(cal) = self.cals.get(ci) else {
             return false;
         };
+        let before = slot.and_then(|i| cal.items.get(i)).cloned();
         if let Err(e) = store::write_item(cal, &mut item) {
             self.problem(ui, format!("Cannot save the event: {e:#}"));
             return false;
         }
+        self.pending.push(Change {
+            cal: ci,
+            before,
+            after: Some(item.clone()),
+        });
         if let Some(cal) = self.cals.get_mut(ci) {
             match slot.and_then(|i| cal.items.get_mut(i)) {
                 Some(s) => *s = item,
@@ -1478,6 +1522,85 @@ impl Calendar {
             }
         }
         true
+    }
+
+    fn seal(&mut self) {
+        if !self.pending.is_empty() {
+            self.history.record(std::mem::take(&mut self.pending));
+        }
+    }
+
+    fn set_state(&mut self, ui: &mut Ui, change: &Change, forward: bool) {
+        let (from, to) = if forward {
+            (&change.before, &change.after)
+        } else {
+            (&change.after, &change.before)
+        };
+        let Some(cal) = self.cals.get(change.cal) else {
+            return;
+        };
+        let result = match (from, to) {
+            (_, Some(t)) => {
+                let mut t = t.clone();
+                store::write_item(cal, &mut t).map(|()| Some(t))
+            }
+            (Some(f), None) => store::delete_item(f).map(|()| None),
+            (None, None) => Ok(None),
+        };
+        let written = match result {
+            Ok(w) => w,
+            Err(e) => {
+                self.problem(ui, format!("Cannot undo: {e:#}"));
+                return;
+            }
+        };
+        let path = from.as_ref().or(to.as_ref()).map(|i| i.path.clone());
+        if let Some(cal) = self.cals.get_mut(change.cal) {
+            let slot = path.and_then(|p| cal.items.iter().position(|i| i.path == p));
+            match (slot, written) {
+                (Some(i), Some(w)) => {
+                    if let Some(s) = cal.items.get_mut(i) {
+                        *s = w;
+                    }
+                }
+                (None, Some(w)) => cal.items.push(w),
+                (Some(i), None) => {
+                    cal.items.remove(i);
+                }
+                (None, None) => {}
+            }
+        }
+    }
+
+    fn step_history(&mut self, ui: &mut Ui, forward: bool) {
+        let entry = if forward {
+            self.history.redo()
+        } else {
+            self.history.undo()
+        };
+        let Some(changes) = entry.cloned() else {
+            self.say(ui, "There is nothing to undo or redo.");
+            return;
+        };
+        if forward {
+            for change in &changes {
+                self.set_state(ui, change, true);
+            }
+        } else {
+            for change in changes.iter().rev() {
+                self.set_state(ui, change, false);
+            }
+        }
+        self.say(
+            ui,
+            if forward {
+                "Redid the change."
+            } else {
+                "Undid the change."
+            },
+        );
+        self.build_sidebar(ui);
+        self.refresh(ui);
     }
 
     fn drop_item(&mut self, ui: &mut Ui, ci: usize, ii: usize) {
@@ -1491,6 +1614,11 @@ impl Calendar {
                 {
                     c.items.remove(ii);
                 }
+                self.pending.push(Change {
+                    cal: ci,
+                    before: Some(item),
+                    after: None,
+                });
             }
             Err(e) => self.problem(ui, format!("Cannot delete the event: {e:#}")),
         }
@@ -1554,6 +1682,7 @@ impl Calendar {
     }
 
     fn reload_after(&mut self, ui: &mut Ui) {
+        self.seal();
         self.build_sidebar(ui);
         self.refresh(ui);
     }
@@ -1864,6 +1993,9 @@ impl Calendar {
                 }
             }
             "refresh" => self.reload(ui),
+            "undo" => self.step_history(ui, false),
+            "redo" => self.step_history(ui, true),
+            "toolbar" => self.toolbar_view.toggle(ui, self.toolbar, self.menu),
             "find" => ui.set_focus(Some(self.search_field.id())),
             "new_event" => self.new_event(ui, None),
             "new_task" => self.task_dialog(ui, None),
@@ -2005,6 +2137,7 @@ impl Calendar {
                         self.problem(ui, format!("{e:#}"));
                     }
                     self.active = 0;
+                    self.history.clear();
                     self.reload(ui);
                 }
             }
@@ -2203,6 +2336,14 @@ impl App for Calendar {
         match e {
             Event::CloseRequested => ui.quit(),
             Event::Command(c) => self.command(ui, &c),
+            Event::Dropped(_, data, _) => {
+                let first = data
+                    .produce("text/uri-list")
+                    .and_then(|bytes| rot_ui::uri_list_paths(&bytes).into_iter().next());
+                if let Some(path) = first {
+                    self.import_path(ui, &path);
+                }
+            }
             Event::DialogClosed(id, r) => self.dialog_closed(ui, id, r),
             Event::Cancel if !self.search.is_empty() => {
                 self.clear_search(ui);

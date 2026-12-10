@@ -262,21 +262,21 @@ name = "sync"
 chord = "F9"
 scope = "global"
 label = "Sync CalDAV accounts"
-menu = "Sync"
+menu = "File"
 
 [[command]]
 name = "add_account"
 chord = ""
 scope = "global"
 label = "Add a CalDAV account"
-menu = "Sync"
+menu = "File"
 
 [[command]]
 name = "remove_account"
 chord = ""
 scope = "global"
 label = "Remove a CalDAV account"
-menu = "Sync"
+menu = "File"
 
 [[command]]
 name = "view.tasks"
