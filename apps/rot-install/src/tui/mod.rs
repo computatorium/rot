@@ -20,6 +20,8 @@ use ratatui::text::{Line, Span};
 use rot_install::config::{InstallConfig, StorageChoice, User};
 use rot_storage::{Ids, Snapshot};
 
+use crate::flow::disk::{self as plans, Choices};
+
 use crate::engine::Env;
 use crate::flow::Screen;
 use widgets::dim;
@@ -32,6 +34,7 @@ pub struct App {
     pub ids: Ids,
     pub cfg: InstallConfig,
     pub choice: Option<StorageChoice>,
+    pub picks: Choices,
     pub screen: Screen,
     pub error: Option<String>,
     pub quit: bool,
@@ -86,14 +89,16 @@ impl App {
             storage: None,
         };
         let env = Arc::new(env);
+        let ids = Ids::generate()?;
         Ok(App {
+            picks: Choices::new(plans::groups(snap.as_ref(), &ids)),
             packages: packages::State::new(&env, &cfg, detected),
             locale: locale::State::new(&env, &cfg),
             user: user::State::new(&cfg),
             env,
             snap,
             snap_error,
-            ids: Ids::generate()?,
+            ids,
             cfg,
             choice: None,
             screen: Screen::Welcome,
@@ -113,7 +118,7 @@ impl App {
         self.error = None;
         self.screen = next;
         match self.screen {
-            Screen::Disk => disk::enter(self),
+            Screen::Kind | Screen::Disk => disk::enter(self),
             Screen::Storage => storage::enter(self),
             Screen::Review => review::enter(self),
             Screen::Progress => progress::enter(self),
@@ -134,11 +139,11 @@ impl App {
             Line::from(vec![
                 Span::styled(" rot ", widgets::selected()),
                 Span::raw(format!(
-                    "  {}  ({n}/{}){}",
+                    "  {}  (step {n} of {}){}",
                     self.screen.title(),
                     o.len(),
                     if self.env.dry_run {
-                        "  — dry run"
+                        "  ·  dry run"
                     } else {
                         ""
                     }
@@ -149,7 +154,7 @@ impl App {
         match self.screen {
             Screen::Welcome => intro::draw_welcome(self, f, body),
             Screen::Network => intro::draw_network(self, f, body),
-            Screen::Disk => disk::draw(self, f, body),
+            Screen::Kind | Screen::Disk => disk::draw(self, f, body),
             Screen::Storage => storage::draw(self, f, body),
             Screen::Packages => packages::draw(self, f, body),
             Screen::Locale => locale::draw(self, f, body),
@@ -158,8 +163,9 @@ impl App {
             Screen::Progress => progress::draw(self, f, body),
         }
         let keys = match self.screen {
-            Screen::Welcome | Screen::Network => "Enter continue · F10 quit",
-            Screen::Disk => "↑↓ choose · Enter continue · Esc back · F10 quit",
+            Screen::Welcome => "Enter start · F10 quit",
+            Screen::Network => "Enter continue · F10 quit",
+            Screen::Kind | Screen::Disk => "↑↓ choose · Enter continue · Esc back · F10 quit",
             Screen::Storage => {
                 "↑↓ field · ←→/Space change · type in text fields · Enter continue · Esc back"
             }
@@ -173,7 +179,7 @@ impl App {
         };
         let mut lines = vec![Line::styled(format!(" {keys}"), dim())];
         if let Some(e) = &self.error {
-            lines.insert(0, Line::styled(format!(" error: {e}"), widgets::bold()));
+            lines.insert(0, Line::styled(format!(" {e}"), widgets::bold()));
         }
         f.render_widget(ratatui::widgets::Paragraph::new(lines), foot);
     }
@@ -190,7 +196,7 @@ impl App {
         }
         match self.screen {
             Screen::Welcome | Screen::Network => intro::key(self, k),
-            Screen::Disk => disk::key(self, k),
+            Screen::Kind | Screen::Disk => disk::key(self, k),
             Screen::Storage => storage::key(self, k),
             Screen::Packages => packages::key(self, k),
             Screen::Locale => locale::key(self, k),

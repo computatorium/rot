@@ -26,7 +26,7 @@ impl State {
     }
 }
 
-const TITLES: [&str; 3] = ["Language", "Console keyboard", "Time zone"];
+const TITLES: [&str; 3] = ["Language", "Keyboard", "Time zone"];
 
 pub fn draw(app: &App, f: &mut Frame, area: Rect) {
     let cols = Layout::horizontal([Constraint::Ratio(1, 3); 3]).split(area);
@@ -57,7 +57,7 @@ pub fn key(app: &mut App, k: KeyEvent) {
                     app.cfg.timezone = z;
                     app.go(1);
                 }
-                _ => app.error = Some("Choose a language, a keyboard and a time zone.".into()),
+                _ => app.error = Some("Choose a language, keyboard and time zone.".into()),
             }
         }
         _ => {

@@ -40,13 +40,13 @@ pub fn draw(app: &App, f: &mut Frame, area: Rect) {
     let env = &app.env;
     let count = m.count(env, &app.cfg);
     let mut head = vec![Line::raw(format!(
-        "{count} packages selected. Hardware: {}",
+        "{count} packages selected. Detected: {}",
         m.hardware()
     ))];
     if !m.recommended.is_empty() {
         head.push(Line::styled(
             format!(
-                "Recommended for this hardware (preselected): {}",
+                "Recommended for this computer (preselected): {}",
                 m.recommended.iter().cloned().collect::<Vec<_>>().join(", ")
             ),
             dim(),
@@ -75,7 +75,7 @@ pub fn draw(app: &App, f: &mut Frame, area: Rect) {
                     dim(),
                 ),
                 Kind::Unsupported => Line::styled(
-                    format!("    {}  (not built for this platform)", p.name),
+                    format!("    {}  (not available for this computer)", p.name),
                     dim(),
                 ),
                 Kind::Required => Line::styled(
@@ -119,7 +119,7 @@ pub fn draw(app: &App, f: &mut Frame, area: Rect) {
                     .map_or("none", |d| d.name.as_str())
             )),
             Row::Multilib => Line::raw(format!(
-                "{} 32-bit libraries (multilib; Steam, Wine)",
+                "{} 32-bit support, needed for Steam and Wine",
                 checkbox(m.multilib)
             )),
             Row::Category(n) => Line::styled(n.clone(), bold()),
@@ -132,10 +132,10 @@ pub fn draw(app: &App, f: &mut Frame, area: Rect) {
                     t.push_str(" (required)");
                 }
                 if m.recommended.contains(id) {
-                    t.push_str(" (recommended for this hardware)");
+                    t.push_str(" (recommended)");
                 }
                 if g.requires_multilib && !m.multilib {
-                    t.push_str(" (needs multilib)");
+                    t.push_str(" (needs 32-bit support)");
                 }
                 Line::raw(t)
             }

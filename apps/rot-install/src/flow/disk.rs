@@ -1,196 +1,282 @@
 use rot_core::fmt;
 use rot_install::config::StorageChoice;
 use rot_storage::inspect::system_partition;
+use rot_storage::lsblk::Disk;
 use rot_storage::{EspChoice, Ids, Mode, Snapshot, alongside};
 use rot_sys::hw::system::Platform;
 
 use crate::engine::plan_choice;
 
-const ERASE: &str = "Erase and install";
-const ALONGSIDE: &str = "Install alongside";
-const PREPARED: &str = "Use prepared partitions";
-const ASAHI: &str = "Use space prepared by the Asahi installer";
+const UNREADABLE: &str = "The disks could not be read.";
 
-pub struct Entry {
-    pub heading: bool,
+pub struct Target {
     pub title: String,
-    pub sub: String,
+    pub body: String,
+    pub path: String,
+    pub usage: Vec<(f32, f32)>,
     pub summary: String,
     pub warnings: Vec<String>,
     pub detail: Vec<String>,
-    pub reason: Option<String>,
-    pub choice: Option<StorageChoice>,
+    pub choice: StorageChoice,
 }
 
-fn brief(why: &str) -> String {
-    why.split(". ")
-        .next()
-        .unwrap_or(why)
-        .trim_end_matches('.')
-        .to_string()
+pub struct Group {
+    pub title: &'static str,
+    pub body: &'static str,
+    pub reason: &'static str,
+    pub quiet: bool,
+    pub targets: Vec<Target>,
 }
 
-impl Entry {
-    fn heading(t: &str) -> Entry {
-        Entry {
-            heading: true,
-            title: t.into(),
-            sub: String::new(),
-            summary: String::new(),
-            warnings: Vec::new(),
-            detail: Vec::new(),
-            reason: None,
-            choice: None,
-        }
+impl Group {
+    pub fn enabled(&self) -> bool {
+        !self.targets.is_empty()
     }
 
-    fn refused(title: String, action: &str, why: &str) -> Entry {
-        Entry {
-            heading: false,
-            sub: format!("{action}  ·  {}", brief(why)),
-            title,
-            summary: String::new(),
-            warnings: Vec::new(),
-            detail: Vec::new(),
-            reason: Some(why.to_string()),
-            choice: None,
-        }
-    }
-
-    pub fn label(&self) -> String {
-        if self.heading {
-            self.title.clone()
+    pub fn note(&self) -> &'static str {
+        if self.enabled() {
+            self.body
         } else {
-            format!("{}  ·  {}", self.title, self.sub)
+            self.reason
         }
     }
 
-    pub fn refusal(&self) -> String {
-        format!("Not possible: {}", self.reason.clone().unwrap_or_default())
+    pub fn row(&self) -> String {
+        format!("{}  ·  {}", self.title, self.note())
+    }
+}
+
+impl Target {
+    pub fn row(&self) -> String {
+        format!("{}  ·  {}", self.title, self.body)
     }
 
     pub fn lines(&self) -> Vec<String> {
-        if let Some(r) = &self.reason {
-            return vec![r.clone()];
-        }
         let mut v = vec![self.summary.clone()];
         v.extend(self.warnings.iter().map(|w| format!("Warning: {w}")));
         v
     }
 }
 
-pub fn entries(snap: Option<&Snapshot>, error: Option<&str>, ids: &Ids) -> Vec<Entry> {
-    let Some(snap) = snap else {
-        return vec![Entry::refused(
-            "The disks could not be read".into(),
-            "Check the log",
-            error.unwrap_or_default(),
-        )];
-    };
-    let planned =
-        |title: String, action: &str, place: String, choice: StorageChoice| match plan_choice(
-            &choice, ids, snap,
-        ) {
-            Ok(p) => Entry {
-                heading: false,
-                title,
-                sub: format!("{action}  ·  {place}"),
-                summary: p.summary(),
-                warnings: p.warnings.clone(),
-                detail: p.describe(),
-                reason: None,
-                choice: Some(choice),
-            },
-            Err(e) => Entry::refused(title, action, &e),
+#[derive(Default)]
+pub struct Choices {
+    pub groups: Vec<Group>,
+    pub kind: Option<usize>,
+    pub disk: Option<usize>,
+}
+
+impl Choices {
+    pub fn new(groups: Vec<Group>) -> Choices {
+        let mut c = Choices {
+            groups,
+            kind: None,
+            disk: None,
         };
-    let disks: Vec<_> = snap
+        c.pick_kind(c.groups.iter().position(Group::enabled));
+        c
+    }
+
+    pub fn pick_kind(&mut self, i: Option<usize>) {
+        self.kind = i.filter(|i| self.groups.get(*i).is_some_and(Group::enabled));
+        self.disk = self.group().filter(|g| g.targets.len() == 1).map(|_| 0);
+    }
+
+    pub fn pick_disk(&mut self, i: usize) {
+        if self.group().is_some_and(|g| i < g.targets.len()) {
+            self.disk = Some(i);
+        }
+    }
+
+    pub fn group(&self) -> Option<&Group> {
+        self.groups.get(self.kind?)
+    }
+
+    pub fn target(&self) -> Option<&Target> {
+        self.group()?.targets.get(self.disk?)
+    }
+}
+
+fn usage(d: &Disk) -> Vec<(f32, f32)> {
+    let ls = d.log_sec();
+    let total = (d.dev.size / ls).max(1) as f64;
+    d.parts
+        .iter()
+        .filter_map(|p| p.sector_range(ls))
+        .map(|(a, b)| {
+            (
+                (a as f64 / total) as f32,
+                ((b + 1).saturating_sub(a) as f64 / total) as f32,
+            )
+        })
+        .collect()
+}
+
+struct Site<'a> {
+    snap: &'a Snapshot,
+    ids: &'a Ids,
+}
+
+impl Site<'_> {
+    fn target(
+        &self,
+        disk: &Disk,
+        body: String,
+        path: String,
+        choice: StorageChoice,
+    ) -> Option<Target> {
+        let plan = plan_choice(&choice, self.ids, self.snap).ok()?;
+        Some(Target {
+            title: disk.name(),
+            body,
+            path,
+            usage: usage(disk),
+            summary: plan.summary(),
+            warnings: plan.warnings.clone(),
+            detail: plan.describe(),
+            choice,
+        })
+    }
+}
+
+fn group(
+    quiet: bool,
+    title: &'static str,
+    body: &'static str,
+    reason: &'static str,
+    targets: Vec<Target>,
+) -> Group {
+    Group {
+        title,
+        body,
+        reason,
+        quiet,
+        targets,
+    }
+}
+
+pub fn groups(snap: Option<&Snapshot>, ids: &Ids) -> Vec<Group> {
+    let Some(snap) = snap else {
+        let mut unreadable = layout(Vec::new(), Vec::new(), Vec::new());
+        for g in &mut unreadable {
+            g.reason = UNREADABLE;
+        }
+        return unreadable;
+    };
+    let site = Site { snap, ids };
+    let disks: Vec<&Disk> = snap
         .storage
         .disks
         .iter()
         .filter(|d| d.installable())
         .collect();
-    let mut out = Vec::new();
     if snap.platform == Platform::AppleSilicon {
-        out.push(Entry::heading(ASAHI));
+        let mut targets = Vec::new();
         for d in &disks {
-            match rot_storage::plan::apple_regions(d) {
-                Ok(rs) => {
-                    for r in rs {
-                        out.push(planned(
-                            format!("{} free", fmt::bytes(r.sectors() * d.log_sec())),
-                            ASAHI,
-                            d.dev.path.clone(),
-                            StorageChoice::new(Mode::AppleFree {
-                                region_start: Some(r.start),
-                            }),
-                        ));
-                    }
-                }
-                Err(e) => out.push(Entry::refused(
-                    format!("{} ({})", d.name(), fmt::bytes(d.dev.size)),
-                    ASAHI,
-                    &e.to_string(),
-                )),
+            let Ok(regions) = rot_storage::plan::apple_regions(d) else {
+                continue;
+            };
+            for r in regions {
+                let choice = StorageChoice::new(Mode::AppleFree {
+                    region_start: Some(r.start),
+                });
+                let body = format!("{} free", fmt::bytes(r.sectors() * d.log_sec()));
+                targets.extend(site.target(d, body, d.dev.path.clone(), choice));
             }
         }
-        return out;
+        return vec![group(
+            false,
+            "Use space prepared by the Asahi installer",
+            "Installs Rot in the free space you set aside earlier.",
+            "No space prepared by the Asahi installer was found.",
+            targets,
+        )];
     }
-    out.push(Entry::heading(ERASE));
-    for d in &disks {
-        out.push(planned(
-            format!("{} ({})", d.name(), fmt::bytes(d.dev.size)),
-            ERASE,
-            d.dev.path.clone(),
-            StorageChoice::new(Mode::Erase {
+    let erase = disks
+        .iter()
+        .filter_map(|d| {
+            let choice = StorageChoice::new(Mode::Erase {
                 disk: d.stable_id(),
-            }),
-        ));
-    }
+            });
+            site.target(d, fmt::bytes(d.dev.size), d.dev.path.clone(), choice)
+        })
+        .collect();
     let sp = alongside::spaces(snap);
-    out.push(Entry::heading(ALONGSIDE));
-    for s in &sp.spaces {
-        let name = snap
-            .storage
-            .disk(&s.disk)
-            .map_or_else(|| s.disk.clone(), |d| d.name());
-        out.push(planned(
-            format!("{name} ({} available)", fmt::bytes(s.max)),
-            ALONGSIDE,
-            format!("{}  ·  {}", s.disk, s.reason),
-            StorageChoice::new(Mode::Alongside {
+    let beside = sp
+        .spaces
+        .iter()
+        .filter_map(|s| {
+            let d = snap.storage.disk(&s.disk)?;
+            let how = match &s.shrink {
+                Some(k) if !k.label.is_empty() => format!(" by shrinking {}", k.label),
+                Some(_) => " by shrinking a partition".into(),
+                None => String::new(),
+            };
+            let body = format!(
+                "{}  ·  {} available{how}",
+                fmt::bytes(d.dev.size),
+                fmt::bytes(s.max)
+            );
+            let choice = StorageChoice::new(Mode::Alongside {
                 disk: s.disk_id.clone(),
                 target: s.target.clone(),
-            }),
-        ));
-    }
-    for u in &sp.unusable {
-        out.push(Entry::refused(
-            u.name.clone(),
-            ALONGSIDE,
-            &u.why.to_string(),
-        ));
-    }
-    out.push(Entry::heading(PREPARED));
-    let parts: Vec<_> = disks.iter().flat_map(|d| &d.parts).collect();
-    for esp in parts.iter().filter(|p| p.is_esp_type()) {
-        for root in parts
+            });
+            site.target(d, body, s.disk.clone(), choice)
+        })
+        .collect();
+    let parts: Vec<(&Disk, _)> = disks
+        .iter()
+        .flat_map(|d| d.parts.iter().map(move |p| (*d, p)))
+        .collect();
+    let mut prepared = Vec::new();
+    for (_, esp) in parts.iter().filter(|(_, p)| p.is_esp_type()) {
+        for (d, root) in parts
             .iter()
-            .filter(|p| !p.is_esp_type() && !system_partition(p))
+            .filter(|(_, p)| !p.is_esp_type() && !system_partition(p))
         {
             let (Some(ru), Some(eu)) = (&root.partuuid, &esp.partuuid) else {
                 continue;
             };
-            let mut c = StorageChoice::new(Mode::Manual { root: ru.clone() });
-            c.esp = EspChoice::Reuse {
+            let mut choice = StorageChoice::new(Mode::Manual { root: ru.clone() });
+            choice.esp = EspChoice::Reuse {
                 partuuid: eu.clone(),
             };
-            out.push(planned(
-                format!("{} ({})", root.display_label(), fmt::bytes(root.size)),
-                PREPARED,
+            let Some(mut t) = site.target(
+                d,
+                fmt::bytes(root.size),
                 format!("{} with {}", root.path, esp.path),
-                c,
-            ));
+                choice,
+            ) else {
+                continue;
+            };
+            t.title = root.display_label();
+            prepared.push(t);
         }
     }
-    out
+    layout(erase, beside, prepared)
+}
+
+fn layout(erase: Vec<Target>, beside: Vec<Target>, prepared: Vec<Target>) -> Vec<Group> {
+    vec![
+        group(
+            false,
+            "Erase disk and install Rot",
+            "Deletes everything on the chosen disk.",
+            "No disk is available for installation.",
+            erase,
+        ),
+        group(
+            false,
+            "Install alongside another system",
+            "Keeps your existing systems. Uses free space, or shrinks a Windows or Linux partition to make room.",
+            "There is no free space and no partition that can be shrunk.",
+            beside,
+        ),
+        group(
+            true,
+            "Use prepared partitions",
+            "For advanced users. Installs into a partition you created beforehand.",
+            "Needs a boot partition and a separate partition prepared in advance.",
+            prepared,
+        ),
+    ]
 }

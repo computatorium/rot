@@ -33,9 +33,9 @@ impl State {
         State {
             row: 0,
             form: Form::default(),
-            size: Field::new("Size for Rot (GiB)", ""),
+            size: Field::new("Space for Rot (GiB)", ""),
             pass: SecretField::new("Passphrase"),
-            pass2: SecretField::new("Passphrase again"),
+            pass2: SecretField::new("Repeat passphrase"),
             result: Err(String::new()),
         }
     }
@@ -84,7 +84,7 @@ pub fn draw(app: &App, f: &mut Frame, area: Rect) {
                         "‹ {} ›{}",
                         s.form.filesystem().id(),
                         if s.form.filesystem() == Filesystem::Btrfs {
-                            "  subvolumes, compression, snapshots"
+                            "  with snapshots"
                         } else {
                             ""
                         }
@@ -92,7 +92,7 @@ pub fn draw(app: &App, f: &mut Frame, area: Rect) {
                     focus,
                 ),
                 Row::Encrypt => field_line(
-                    "Encrypt (LUKS2)",
+                    "Encrypt this disk",
                     checkbox(s.form.encrypt).to_string(),
                     focus,
                 ),
@@ -100,7 +100,7 @@ pub fn draw(app: &App, f: &mut Frame, area: Rect) {
                 Row::Size => field_line(
                     s.size.label,
                     if s.size.value.is_empty() && !focus {
-                        "default".into()
+                        "automatic".into()
                     } else {
                         s.size.value.clone()
                     },
@@ -115,12 +115,15 @@ pub fn draw(app: &App, f: &mut Frame, area: Rect) {
         .collect();
     let [top, bottom] =
         Layout::vertical([Constraint::Length(rs.len() as u16 + 2), Constraint::Min(3)]).areas(area);
-    f.render_widget(block("Settings", true), top);
+    f.render_widget(block("Encryption", true), top);
     text(f, top.inner(Margin::new(1, 1)), lines);
-    f.render_widget(block("Plan", false), bottom);
+    f.render_widget(block("Summary", false), bottom);
     let plan_lines = match &s.result {
         Ok(v) => v.detail.iter().map(|l| Line::raw(l.clone())).collect(),
-        Err(e) => vec![Line::styled(format!("Not possible: {e}"), bold())],
+        Err(e) => vec![Line::styled(
+            format!("This choice cannot be used: {e}"),
+            bold(),
+        )],
     };
     text(f, bottom.inner(Margin::new(1, 1)), plan_lines);
 }
@@ -153,7 +156,7 @@ pub fn key(app: &mut App, k: KeyEvent) {
                 Err(e) => return app.error = Some(e),
             };
             if let Err(e) = &app.storage.result {
-                return app.error = Some(format!("Not possible: {e}"));
+                return app.error = Some(format!("This choice cannot be used: {e}"));
             }
             if c.encrypt
                 && let Err(e) =

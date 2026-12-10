@@ -39,13 +39,13 @@ impl State {
         State {
             row: 0,
             full: Field::new("Full name", &cfg.user.full_name),
-            name: Field::new("User name", &cfg.user.name),
+            name: Field::new("Username", &cfg.user.name),
             host: Field::new("Computer name", &cfg.hostname),
             pass: SecretField::new("Password"),
-            pass2: SecretField::new("Password again"),
+            pass2: SecretField::new("Repeat password"),
             admin: cfg.user.admin,
-            root: SecretField::new("Root password"),
-            root2: SecretField::new("Root password again"),
+            root: SecretField::new("Administrator password"),
+            root2: SecretField::new("Repeat administrator password"),
             updates: cfg.update_check,
         }
     }
@@ -83,16 +83,16 @@ pub fn draw(app: &App, f: &mut Frame, area: Rect) {
                 Row::Pass => field_line(s.pass.label, dots(&s.pass), focus),
                 Row::Pass2 => field_line(s.pass2.label, dots(&s.pass2), focus),
                 Row::Admin => field_line(
-                    "Administrator (sudo)",
-                    format!("{}  root is locked when checked", checkbox(s.admin)),
+                    "Administrator",
+                    format!("{}  make this account an administrator", checkbox(s.admin)),
                     focus,
                 ),
                 Row::Root => field_line(s.root.label, dots(&s.root), focus),
                 Row::Root2 => field_line(s.root2.label, dots(&s.root2), focus),
                 Row::Updates => field_line(
-                    "Check for updates",
+                    "Updates",
                     format!(
-                        "{}  daily, in the background; never installs",
+                        "{}  check automatically; never installs on its own",
                         checkbox(s.updates)
                     ),
                     focus,
@@ -102,10 +102,10 @@ pub fn draw(app: &App, f: &mut Frame, area: Rect) {
         .collect();
     lines.push(Line::raw(""));
     lines.push(Line::styled(
-        "User names: lowercase letters, digits, '-' and '_', starting with a letter.",
+        "A username uses lowercase letters, digits, - and _, and starts with a letter.",
         dim(),
     ));
-    f.render_widget(block("You and this computer", true), area);
+    f.render_widget(block("Your account", true), area);
     text(f, area.inner(Margin::new(1, 1)), lines);
 }
 

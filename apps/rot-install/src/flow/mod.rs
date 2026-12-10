@@ -10,6 +10,7 @@ pub enum Screen {
     Welcome,
     Locale,
     Network,
+    Kind,
     Disk,
     Storage,
     User,
@@ -18,10 +19,11 @@ pub enum Screen {
     Progress,
 }
 
-const FULL: [Screen; 9] = [
+const FULL: [Screen; 10] = [
     Screen::Welcome,
     Screen::Locale,
     Screen::Network,
+    Screen::Kind,
     Screen::Disk,
     Screen::Storage,
     Screen::User,
@@ -43,15 +45,39 @@ const FIRSTBOOT: [Screen; 7] = [
 impl Screen {
     pub fn title(self) -> &'static str {
         match self {
-            Screen::Welcome => "Welcome",
-            Screen::Locale => "Language, keyboard, time zone",
+            Screen::Welcome => "Welcome to Rot",
+            Screen::Locale => "Language and keyboard",
             Screen::Network => "Network",
-            Screen::Disk => "Where to install",
-            Screen::Storage => "File system, encryption, swap",
-            Screen::User => "User and computer name",
-            Screen::Packages => "Profile, desktop and software",
+            Screen::Kind => "Installation type",
+            Screen::Disk => "Disk",
+            Screen::Storage => "Encryption",
+            Screen::User => "Your account",
+            Screen::Packages => "Software",
             Screen::Review => "Review",
-            Screen::Progress => "Installation",
+            Screen::Progress => "Installing",
+        }
+    }
+
+    pub fn subtitle(self) -> &'static str {
+        match self {
+            Screen::Welcome => "Click Start to begin the installation.",
+            Screen::Locale => "Choose your language, keyboard and time zone.",
+            Screen::Network => "Rot downloads its software while it installs.",
+            Screen::Kind => "Choose how to install Rot.",
+            Screen::Disk => "Choose where to install Rot.",
+            Screen::Storage => "Protect your files if this computer is lost or stolen.",
+            Screen::User => "Create the account you will use to sign in.",
+            Screen::Packages => "Choose what to install with Rot.",
+            Screen::Review => "Check everything before the installation begins.",
+            Screen::Progress => "This takes a few minutes. Please keep the computer on.",
+        }
+    }
+
+    pub fn outcome(ok: bool, dry_run: bool) -> (&'static str, &'static str) {
+        match (ok, dry_run) {
+            (true, true) => ("Done", "Nothing was changed. This was a dry run."),
+            (true, false) => ("Done", "Rot is installed. Restart to start using it."),
+            (false, _) => ("Installation stopped", "Rot could not be installed."),
         }
     }
 

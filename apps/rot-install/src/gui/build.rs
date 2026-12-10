@@ -1,7 +1,7 @@
 use rot_ui::{
-    Align, Ansi, Button, ButtonStyle, Canvas, Checkbox, ComboBox, Container, Edge, Id, Justify,
-    Label, Layout, List, LookOverride, Progress, Space, TextInput, TextRole, Tone, Track, Ui,
-    Widget, WidgetId,
+    Align, Ansi, Button, ButtonStyle, Canvas, Card, CardContent, Checkbox, ComboBox, Container,
+    Edge, Id, Justify, Label, Layout, List, LookOverride, Progress, Space, TextInput, TextRole,
+    Tone, Track, Ui, Widget, WidgetId,
 };
 
 use crate::engine::Env;
@@ -30,8 +30,12 @@ pub struct PlanView {
     pub detail: Id<Label>,
 }
 
+pub struct Kind {
+    pub cards: Id<Container>,
+}
+
 pub struct Disk {
-    pub list: Id<List>,
+    pub cards: Id<Container>,
     pub plan: PlanView,
 }
 
@@ -78,13 +82,14 @@ pub struct Review {
 pub struct Progression {
     pub bar: Id<Progress>,
     pub current: Id<Label>,
+    pub log: Id<Label>,
+    pub toggle: Id<Button>,
+    pub more: Id<Container>,
     pub steps: Id<List>,
     pub output: Id<Label>,
 }
 
 pub struct Welcome {
-    pub status: Id<Label>,
-    pub note: Id<Label>,
     pub busy: Id<Progress>,
 }
 
@@ -92,6 +97,7 @@ pub struct Widgets {
     pub canvas: Id<Canvas<Ansi>>,
     pub head: Id<Container>,
     pub title: Id<Label>,
+    pub subtitle: Id<Label>,
     pub step: Id<Label>,
     pub error: Id<Label>,
     pub quit: Id<Button>,
@@ -101,6 +107,7 @@ pub struct Widgets {
     pub welcome: Welcome,
     pub locale: Locale,
     pub network: Network,
+    pub kind: Kind,
     pub disk: Disk,
     pub storage: Storage,
     pub user: User,
@@ -121,6 +128,10 @@ pub fn role(ui: &mut Ui, id: impl Into<WidgetId>, text: TextRole) {
 
 pub fn text(ui: &mut Ui, parent: impl Into<WidgetId>, s: &str) -> Id<Label> {
     ui.add(parent, Label::new(s).wrap(true), Layout::default())
+}
+
+pub fn card(ui: &mut Ui, parent: impl Into<WidgetId>, content: CardContent) -> Id<Card> {
+    ui.add(parent, Card::new(content), Layout::default())
 }
 
 pub fn muted(ui: &mut Ui, parent: impl Into<WidgetId>, s: &str) -> Id<Label> {
@@ -211,17 +222,19 @@ pub fn build(
     let shell = ui.add(
         root,
         Container::new(),
-        Layout::column().align(Align::Stretch).pad(Space::Xl),
+        Layout::column()
+            .align(Align::Stretch)
+            .justify(Justify::Center)
+            .pad(Space::Xl),
     );
     let panel = ui.add(
         shell,
         Container::new(),
         Layout::column()
             .align(Align::Stretch)
-            .pad(Space::Lg)
+            .pad(Space::Xl)
             .gap(Space::Lg)
-            .width(m.dialog_wide + 2.0 * m.lg)
-            .grow(1.0)
+            .max_w(m.dialog_wide + 2.0 * m.xl)
             .align_self(Align::Center),
     );
     let colors = ui.theme().tokens.colors.clone();
@@ -234,10 +247,25 @@ pub fn build(
             ..LookOverride::default()
         },
     );
-    let head = ui.add(panel, Container::new(), Layout::row().gap(Space::Md));
-    let title = ui.add(head, Label::new(""), Layout::default().grow(1.0));
+    let head = ui.add(
+        panel,
+        Container::new(),
+        Layout::row().align(Align::Start).gap(Space::Md),
+    );
+    let heading = ui.add(
+        head,
+        Container::new(),
+        Layout::column().gap(Space::Xs).grow(1.0),
+    );
+    let title = ui.add(heading, Label::new(""), Layout::default());
     role(ui, title, TextRole::Heading);
+    let subtitle = ui.add(
+        heading,
+        Label::new("").wrap(true).tone(Tone::Muted),
+        Layout::default(),
+    );
     let step = ui.add(head, Label::new("").tone(Tone::Muted), Layout::default());
+    role(ui, step, TextRole::Caption);
     let body = ui.add(
         panel,
         Container::new(),
@@ -248,11 +276,15 @@ pub fn build(
         Label::new("").wrap(true).tone(Tone::Urgent),
         Layout::default(),
     );
-    let foot = ui.add(panel, Container::new(), Layout::row().gap(Space::Sm));
+    let foot = ui.add(panel, Container::new(), Layout::row().gap(Space::Md));
     let quit = ui.add(foot, Button::new("Quit"), Layout::default());
     ui.add(foot, Container::new(), Layout::default().grow(1.0));
     let back = ui.add(foot, Button::new("Back"), Layout::default());
-    let next = ui.add(foot, Button::new("Continue"), Layout::default());
+    let next = ui.add(
+        foot,
+        Button::new("Continue").style(ButtonStyle::Primary),
+        Layout::default(),
+    );
     role(ui, next, TextRole::Strong);
 
     let mut pages = Vec::new();
@@ -270,33 +302,32 @@ pub fn build(
             .align(Align::Center)
             .justify(Justify::Center)
             .gap(Space::Lg)
+            .pad(Space::Xxl)
             .grow(1.0),
     );
-    let hello = ui.add(centre, Label::new("Rot"), Layout::default());
+    let hello = ui.add(
+        centre,
+        Label::new(Screen::Welcome.title()),
+        Layout::default(),
+    );
     role(ui, hello, TextRole::Title);
     ui.add(
         centre,
         Label::new(if env.firstboot {
-            "Set up this system: language, keyboard, time zone and your user."
+            "Click Start to set up this system."
         } else {
-            "Install Rot on this computer. Nothing is written until you confirm the plan."
+            Screen::Welcome.subtitle()
         })
-        .wrap(true),
+        .wrap(true)
+        .tone(Tone::Muted),
         Layout::default().max_w(m.dialog_normal),
-    );
-    let status = ui.add(
-        centre,
-        Label::new("Reading the hardware and the disks…").tone(Tone::Muted),
-        Layout::default(),
     );
     let busy = ui.add(
         centre,
         Progress::new().indeterminate(true),
         Layout::default().width(m.form_control_w),
     );
-    let note = ui.add(p, Label::new("").tone(Tone::Muted), Layout::default());
-    role(ui, note, TextRole::Caption);
-    let welcome = Welcome { status, note, busy };
+    let welcome = Welcome { busy };
 
     let p = add(ui, Screen::Locale);
     let g = grid(ui, p);
@@ -359,17 +390,47 @@ pub fn build(
         refresh,
     };
 
-    let p = add(ui, Screen::Disk);
-    let list = ui.add(
+    let p = add(ui, Screen::Kind);
+    let cards = ui.add(
         p,
-        List::new(Vec::new()).visible_rows(4),
-        Layout::default().grow(1.0),
+        Container::new(),
+        Layout::column().align(Align::Stretch).gap(Space::Md),
+    );
+    let kind = Kind { cards };
+
+    let p = add(ui, Screen::Disk);
+    let scroll = ui.add(p, Container::new(), Layout::scroll().grow(1.0));
+    let cards = ui.add(
+        scroll,
+        Container::new(),
+        Layout::column().align(Align::Stretch).gap(Space::Md),
     );
     let plan = plan_view(ui, p);
-    let disk = Disk { list, plan };
+    let disk = Disk { cards, plan };
 
     let p = add(ui, Screen::Storage);
     let g = grid(ui, p);
+    ui.add(g, Container::new(), Layout::default());
+    let encrypt = ui.add(
+        g,
+        Checkbox::new("Encrypt this disk", false),
+        Layout::default(),
+    );
+    let (pass, pass_a) = field(ui, g, "Passphrase", TextInput::password(), m.form_control_w);
+    let (pass2, pass_b) = field(
+        ui,
+        g,
+        "Repeat passphrase",
+        TextInput::password(),
+        m.form_control_w,
+    );
+    let (size, size_rows) = field(
+        ui,
+        g,
+        "Space for Rot (GiB)",
+        TextInput::new().placeholder("Automatic"),
+        m.form_control_w,
+    );
     let fs = field(
         ui,
         g,
@@ -389,27 +450,6 @@ pub fn build(
         m.form_control_w,
     )
     .0;
-    ui.add(g, Container::new(), Layout::default());
-    let encrypt = ui.add(
-        g,
-        Checkbox::new("Encrypt the disk (LUKS2)", false),
-        Layout::default(),
-    );
-    let (size, size_rows) = field(
-        ui,
-        g,
-        "Size for Rot (GiB)",
-        TextInput::new().placeholder("default"),
-        m.form_control_w,
-    );
-    let (pass, pass_a) = field(ui, g, "Passphrase", TextInput::password(), m.form_control_w);
-    let (pass2, pass_b) = field(
-        ui,
-        g,
-        "Passphrase again",
-        TextInput::password(),
-        m.form_control_w,
-    );
     let plan = plan_view(ui, p);
     let storage = Storage {
         fs,
@@ -437,7 +477,7 @@ pub fn build(
     let name = field(
         ui,
         g,
-        "User name",
+        "Username",
         TextInput::new().with_value(&cfg.user.name),
         f,
     )
@@ -451,28 +491,31 @@ pub fn build(
     )
     .0;
     let upass = field(ui, g, "Password", TextInput::password(), f).0;
-    let upass2 = field(ui, g, "Password again", TextInput::password(), f).0;
+    let upass2 = field(ui, g, "Repeat password", TextInput::password(), f).0;
     ui.add(g, Container::new(), Layout::default());
     let admin = ui.add(
         g,
-        Checkbox::new("Administrator (sudo); root is locked", cfg.user.admin),
+        Checkbox::new("Make this account an administrator", cfg.user.admin),
         Layout::default(),
     );
-    let (root, ra) = field(ui, g, "Root password", TextInput::password(), f);
-    let (root2, rb) = field(ui, g, "Root password again", TextInput::password(), f);
+    let (root, ra) = field(ui, g, "Administrator password", TextInput::password(), f);
+    let (root2, rb) = field(
+        ui,
+        g,
+        "Repeat administrator password",
+        TextInput::password(),
+        f,
+    );
     ui.add(g, Container::new(), Layout::default());
     let updates = ui.add(
         g,
-        Checkbox::new(
-            "Check for updates daily, in the background",
-            cfg.update_check,
-        ),
+        Checkbox::new("Check for updates automatically", cfg.update_check),
         Layout::default(),
     );
     muted(
         ui,
         p,
-        "User names: lowercase letters, digits, '-' and '_', starting with a letter.",
+        "A username uses lowercase letters, digits, - and _, and starts with a letter.",
     );
     let user = User {
         full,
@@ -508,7 +551,7 @@ pub fn build(
     ui.add(g, Container::new(), Layout::default());
     let multilib = ui.add(
         g,
-        Checkbox::new("32-bit libraries (multilib; Steam, Wine)", false),
+        Checkbox::new("Include 32-bit support, needed for Steam and Wine", false),
         Layout::default(),
     );
     ui.set_hidden(multilib, env.facts.platform != "pc");
@@ -548,9 +591,30 @@ pub fn build(
     let p = add(ui, Screen::Progress);
     let bar = ui.add(p, Progress::new(), Layout::default());
     let current = text(ui, p, "");
-    let steps = ui.add(p, List::new(Vec::new()), Layout::default().grow(1.0));
-    let output = ui.add(
+    let log = ui.add(
         p,
+        Label::new("").wrap(true).tone(Tone::Muted),
+        Layout::default(),
+    );
+    ui.set_hidden(log, true);
+    let toggle = ui.add(
+        p,
+        Button::new("Details").style(ButtonStyle::Compact),
+        Layout::default().align_self(Align::Start),
+    );
+    let more = ui.add(
+        p,
+        Container::new(),
+        Layout::column().align(Align::Stretch).gap(Space::Md),
+    );
+    ui.set_hidden(more, true);
+    let steps = ui.add(
+        more,
+        List::new(Vec::new()).visible_rows(6),
+        Layout::default(),
+    );
+    let output = ui.add(
+        more,
         Label::new("").wrap(true).max_lines(8),
         Layout::default().min_h(m.control_h * 4.0),
     );
@@ -558,6 +622,9 @@ pub fn build(
     let progress = Progression {
         bar,
         current,
+        log,
+        toggle,
+        more,
         steps,
         output,
     };
@@ -566,6 +633,7 @@ pub fn build(
         canvas,
         head,
         title,
+        subtitle,
         step,
         error,
         quit,
@@ -575,6 +643,7 @@ pub fn build(
         welcome,
         locale,
         network,
+        kind,
         disk,
         storage,
         user,

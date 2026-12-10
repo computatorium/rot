@@ -15,28 +15,28 @@ pub struct Account<'a> {
 pub fn check(a: &Account) -> Result<(), String> {
     if !valid_username(a.name) {
         return Err(
-            "Choose a user name: lowercase letters, digits, '-' or '_', starting with a letter."
+            "Choose a username that uses lowercase letters, digits, - or _, and starts with a letter."
                 .into(),
         );
     }
     if !valid_hostname(a.host) {
-        return Err("The computer name may use letters, digits and '-'.".into());
+        return Err("A computer name may use letters, digits and -.".into());
     }
     if a.full_name.contains(':') {
-        return Err("The full name must not contain ':'.".into());
+        return Err("The full name cannot contain a colon.".into());
     }
     if a.pass.is_empty() {
         return Err("Choose a password.".into());
     }
     if a.pass != a.pass2 {
-        return Err("The two passwords differ.".into());
+        return Err("The passwords do not match.".into());
     }
     if !a.admin {
         if a.root.is_empty() {
-            return Err("Choose a root password (the user is not an administrator).".into());
+            return Err("Choose an administrator password.".into());
         }
         if a.root != a.root2 {
-            return Err("The two root passwords differ.".into());
+            return Err("The administrator passwords do not match.".into());
         }
     }
     Ok(())

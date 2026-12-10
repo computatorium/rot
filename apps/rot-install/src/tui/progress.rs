@@ -8,6 +8,7 @@ use ratatui::text::Line;
 use super::App;
 use super::widgets::{Menu, block, bold, dim, text};
 use crate::engine::Secrets;
+use crate::flow::Screen;
 use crate::flow::steps::{self, Run, Status, Steps};
 
 #[derive(Default)]
@@ -18,7 +19,7 @@ pub struct State {
 
 pub fn enter(app: &mut App) {
     let Some(p) = app.review.prepared.clone() else {
-        app.progress.steps.done = Some(Err("nothing to install".into()));
+        app.progress.steps.done = Some(Err("There is nothing to install.".into()));
         return;
     };
     let secrets = Secrets {
@@ -59,7 +60,7 @@ pub fn keys(app: &App) -> &'static str {
     if app.progress.steps.done.is_some() {
         "Enter quit"
     } else {
-        "c cancel (stops the running command; the step's recovery note is shown)"
+        "c cancel · stops the current step"
     }
 }
 
@@ -93,16 +94,28 @@ pub fn draw(app: &App, f: &mut Frame, area: Rect) {
         .collect();
     let mut m = Menu::new();
     m.cursor = s.rows.len().saturating_sub(1);
-    m.render(f, list, "Steps", s.done.is_none(), rows);
+    m.render(f, list, "Progress", s.done.is_none(), rows);
 
     let mut lines: Vec<Line> = Vec::new();
     match &s.done {
-        Some(Ok(msg)) => lines.push(Line::styled(msg.clone(), bold())),
-        Some(Err(e)) => {
-            lines.push(Line::styled("The installation stopped.", bold()));
-            for l in s.failure.as_deref().unwrap_or(e).lines() {
-                lines.push(Line::raw(l.to_string()));
+        Some(done) => {
+            let (title, sub) = Screen::outcome(done.is_ok(), app.env.dry_run);
+            lines.push(Line::styled(title, bold()));
+            lines.push(Line::raw(sub));
+            if let Err(e) = done {
+                lines.push(Line::raw(""));
+                for l in s.failure.as_deref().unwrap_or(e).lines() {
+                    lines.push(Line::raw(l.to_string()));
+                }
             }
+            lines.push(Line::raw(""));
+            lines.push(Line::styled(
+                format!(
+                    "A log of this installation is saved in {}.",
+                    app.env.log_path.display()
+                ),
+                dim(),
+            ));
         }
         None => {
             let h = out.height.saturating_sub(2) as usize;
@@ -110,7 +123,7 @@ pub fn draw(app: &App, f: &mut Frame, area: Rect) {
             lines.extend(s.output.iter().skip(skip).map(|l| Line::raw(l.clone())));
         }
     }
-    f.render_widget(block("Output", false), out);
+    f.render_widget(block("Details", false), out);
     text(f, out.inner(Margin::new(1, 1)), lines);
 }
 
@@ -126,7 +139,7 @@ pub fn key(app: &mut App, k: KeyEvent, ctrl_c: bool) {
         if let Some(r) = &s.run {
             r.cancel.cancel();
         }
-        app.error = Some("Cancelling: the running command is being stopped…".into());
+        app.error = Some("Cancelling. The current step is being stopped…".into());
     }
 }
 
@@ -134,7 +147,7 @@ pub fn final_message(app: &App) -> Option<String> {
     match &app.progress.steps.done {
         Some(Ok(m)) => Some(m.clone()),
         Some(Err(e)) => Some(format!(
-            "rot-install stopped: {}",
+            "Installation stopped: {}",
             app.progress.steps.failure.as_deref().unwrap_or(e)
         )),
         None => None,

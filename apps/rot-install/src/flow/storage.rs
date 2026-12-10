@@ -8,11 +8,11 @@ use crate::engine::plan_choice;
 
 pub const FILESYSTEMS: [Filesystem; 3] = [Filesystem::Btrfs, Filesystem::Ext4, Filesystem::Xfs];
 pub const SWAPS: [(&str, Swap); 5] = [
-    ("compressed RAM (zram)", Swap::Zram),
-    ("none", Swap::None),
-    ("4 GiB swap file", Swap::File { bytes: 4 * GIB }),
-    ("8 GiB swap file", Swap::File { bytes: 8 * GIB }),
-    ("16 GiB swap file", Swap::File { bytes: 16 * GIB }),
+    ("Compressed memory", Swap::Zram),
+    ("None", Swap::None),
+    ("4 GiB file", Swap::File { bytes: 4 * GIB }),
+    ("8 GiB file", Swap::File { bytes: 8 * GIB }),
+    ("16 GiB file", Swap::File { bytes: 16 * GIB }),
 ];
 
 pub const MIN_PASSPHRASE: usize = 8;
@@ -34,7 +34,7 @@ impl Form {
         SWAPS
             .get(self.swap)
             .copied()
-            .unwrap_or(("none", Swap::None))
+            .unwrap_or(("None", Swap::None))
     }
 
     pub fn adopt(&mut self, c: &StorageChoice) {
@@ -45,7 +45,7 @@ impl Form {
     }
 
     pub fn choice(&self, base: Option<&StorageChoice>) -> Result<StorageChoice, String> {
-        let mut c = base.cloned().ok_or("no place chosen")?;
+        let mut c = base.cloned().ok_or("Choose a disk first.")?;
         c.filesystem = self.filesystem();
         c.encrypt = self.encrypt;
         c.swap = self.swap().1;
@@ -54,9 +54,9 @@ impl Form {
             v => {
                 let g: f64 = v
                     .parse()
-                    .map_err(|_| format!("{v:?} is not a size in GiB"))?;
+                    .map_err(|_| format!("{v:?} is not a size in GiB."))?;
                 if !g.is_finite() || g <= 0.0 {
-                    return Err("the size must be positive".into());
+                    return Err("The size must be positive.".into());
                 }
                 Some(((g * GIB as f64) as u64) / MIB * MIB)
             }
@@ -84,7 +84,7 @@ pub fn preview(
     snap: Option<&Snapshot>,
     keymap: &str,
 ) -> Result<Preview, String> {
-    let snap = snap.ok_or("the disks could not be read")?;
+    let snap = snap.ok_or("The disks could not be read.")?;
     let c = choice?;
     let plan = plan_choice(&c, ids, snap)?;
     let mut detail = plan.describe();
@@ -107,7 +107,7 @@ pub fn check_passphrase(pass: &Secret, again: &Secret) -> Result<(), String> {
         ));
     }
     if pass != again {
-        return Err("The two passphrases differ.".into());
+        return Err("The passphrases do not match.".into());
     }
     Ok(())
 }

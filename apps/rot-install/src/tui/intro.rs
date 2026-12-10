@@ -9,63 +9,50 @@ use crate::flow::{self, Screen};
 
 pub fn draw_welcome(app: &App, f: &mut Frame, area: Rect) {
     let mut l = vec![
-        Line::styled("Rot — an Arch Linux derivative", bold()),
+        Line::styled(Screen::Welcome.title(), bold()),
         Line::raw(""),
-    ];
-    if app.env.firstboot {
-        l.push(Line::raw(
-            "This configures the system you just started: software, language, keyboard, time zone and your user. No disk is changed.",
-        ));
-    } else {
-        l.push(Line::raw(
-            "This installs Rot: choose where, how the disk is set up, which software, your language and your user. Nothing is written before the review screen, where you confirm the exact plan.",
-        ));
-    }
-    l.push(Line::raw(""));
-    l.push(Line::raw(format!(
-        "Platform: {}.  Log: {}",
-        if app.env.facts.platform.is_empty() {
-            "unknown"
+        Line::raw(if app.env.firstboot {
+            "Press Enter to set up this system."
         } else {
-            &app.env.facts.platform
-        },
-        app.env.log_path.display()
-    )));
-    if let Some(e) = &app.snap_error {
+            "Press Enter to begin the installation."
+        }),
+    ];
+    if app.snap_error.is_some() {
         l.push(Line::raw(""));
         l.push(Line::styled(
-            format!("The disks could not be read: {e}"),
+            format!(
+                "The disks could not be read. Details are saved in {}.",
+                app.env.log_path.display()
+            ),
             bold(),
         ));
     }
     if app.env.dry_run {
         l.push(Line::raw(""));
-        l.push(Line::styled(
-            "Dry run: the installation screen lists every step without running anything.",
-            dim(),
-        ));
+        l.push(Line::styled("Dry run: nothing will be changed.", dim()));
     }
     text(f, area, l);
 }
 
 pub fn draw_network(_app: &App, f: &mut Frame, area: Rect) {
-    let flow::network::Status { up, route } = flow::network::status();
+    let flow::network::Status { route, .. } = flow::network::status();
     let mut l = vec![];
     if route {
-        l.push(Line::styled(
-            format!("Connected ({}).", up.join(", ")),
-            bold(),
-        ));
-        l.push(Line::raw(""));
-        l.push(Line::raw("Packages are downloaded from the Arch mirrors."));
-    } else {
-        l.push(Line::styled("No network connection.", bold()));
+        l.push(Line::styled("Connected.", bold()));
         l.push(Line::raw(""));
         l.push(Line::raw(
-            "The installer downloads packages. Wired networks connect by themselves. For Wi-Fi, quit (F10) and run `iwctl` (station wlan0 connect <name>) or `nmtui`, then start rot-install again; or switch to another console with Alt+F2.",
+            "Rot will download its software over this connection.",
+        ));
+    } else {
+        l.push(Line::styled("Not connected.", bold()));
+        l.push(Line::raw(""));
+        l.push(Line::raw(
+            "Rot downloads its software while it installs. Wired networks connect by themselves. For Wi-Fi, quit with F10, run nmtui to join a network, then start the installer again.",
         ));
         l.push(Line::raw(""));
-        l.push(Line::raw("Press r to check again."));
+        l.push(Line::raw(
+            "Press Enter to continue or restart the installer after connecting.",
+        ));
     }
     text(f, area, l);
 }

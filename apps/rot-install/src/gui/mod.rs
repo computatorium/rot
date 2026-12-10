@@ -11,13 +11,16 @@ use rot_sys::cancel::CancelToken;
 use rot_sys::process::Cmd;
 use rot_sys::secret::Secret;
 use rot_ui::standard::{Component, problem_line};
-use rot_ui::{App, Event, Key, KeyPress, ListRow, Message, Tone, Ui, Waker, WindowSpec, standard};
+use rot_ui::{
+    App, ButtonStyle, Card, CardContent, Event, Key, KeyPress, ListRow, Message, Tone, Ui, Waker,
+    WindowSpec, standard,
+};
 use serde::Deserialize;
 
 use self::build::{PlanView, Widgets};
 use crate::engine::{self, Env, Prepared, Progress, Secrets};
 use crate::flow::Screen;
-use crate::flow::disk::{self, Entry};
+use crate::flow::disk::{self, Choices, Group, Target};
 use crate::flow::network::{self, Wifi};
 use crate::flow::packages::{Model, Row};
 use crate::flow::steps::{self, Status, Steps};
@@ -42,7 +45,7 @@ struct Look {
 struct Probe {
     snap: Option<Arc<Snapshot>>,
     error: Option<String>,
-    entries: Vec<Entry>,
+    groups: Vec<Group>,
     model: Model,
 }
 
@@ -81,8 +84,9 @@ struct Installer {
     screen: Screen,
     ids: Ids,
     snap: Option<Arc<Snapshot>>,
-    entries: Vec<Entry>,
-    rows: Vec<usize>,
+    picks: Choices,
+    kind_cards: Vec<rot_ui::Id<Card>>,
+    disk_cards: Vec<rot_ui::Id<Card>>,
     model: Option<Model>,
     groups: Vec<(String, rot_ui::Id<rot_ui::Checkbox>)>,
     choice: Option<StorageChoice>,
@@ -162,8 +166,9 @@ impl Installer {
             screen: Screen::Welcome,
             ids,
             snap: None,
-            entries: Vec::new(),
-            rows: Vec::new(),
+            picks: Choices::default(),
+            kind_cards: Vec::new(),
+            disk_cards: Vec::new(),
             model: None,
             groups: Vec::new(),
             choice: None,
@@ -215,16 +220,16 @@ impl Installer {
                     Err(e) => (None, Some(format!("{e:#}"))),
                 }
             };
-            let entries = if env.firstboot {
+            let groups = if env.firstboot {
                 Vec::new()
             } else {
-                disk::entries(snap.as_deref(), error.as_deref(), &ids)
+                disk::groups(snap.as_deref(), &ids)
             };
             let model = Model::new(&env, &cfg, &env.detected());
             Msg::Probe(Box::new(Probe {
                 snap,
                 error,
-                entries,
+                groups,
                 model,
             }))
         });
@@ -232,35 +237,15 @@ impl Installer {
 
     fn probed(&mut self, ui: &mut Ui, p: Probe) {
         self.snap = p.snap;
-        self.entries = p.entries;
-        let (status, note, busy) = (
-            self.w.welcome.status,
-            self.w.welcome.note,
-            self.w.welcome.busy,
-        );
-        let platform = if self.env.facts.platform.is_empty() {
-            "unknown"
-        } else {
-            &self.env.facts.platform
-        };
-        let footnote = format!(
-            "Platform {platform}  ·  Log {}",
-            self.env.log_path.display()
-        );
-        self.set_text(ui, note, footnote);
-        match &p.error {
-            Some(e) => {
-                ui.update(status, |l| {
-                    let a = l.set_text(format!("The disks could not be read: {e}"));
-                    let b = l.set_tone(Tone::Urgent);
-                    a | b
-                });
-            }
-            None => {
-                ui.set_hidden(status, true);
-            }
+        self.picks = Choices::new(p.groups);
+        if p.error.is_some() {
+            let log = self.env.log_path.display();
+            self.fail(
+                ui,
+                format!("The disks could not be read. Details are saved in {log}."),
+            );
         }
-        ui.set_hidden(busy, true);
+        ui.set_hidden(self.w.welcome.busy, true);
         self.fill_packages(ui, &p.model);
         self.model = Some(p.model);
         self.refresh_packages(ui);
@@ -315,10 +300,10 @@ impl Installer {
                     let mut label =
                         format!("{}  ·  {} packages", g.name, model.group_size(&env, g));
                     if model.recommended.contains(&id) {
-                        label.push_str("  ·  recommended for this hardware");
+                        label.push_str("  ·  Recommended");
                     }
                     if g.requires_multilib {
-                        label.push_str("  ·  needs multilib");
+                        label.push_str("  ·  Needs 32-bit support");
                     }
                     let row = ui.add(
                         container,
@@ -343,7 +328,7 @@ impl Installer {
         let Some(m) = &self.model else { return };
         let env = self.env.clone();
         let summary = format!(
-            "{} packages selected. Hardware: {}.",
+            "{} packages selected. Detected: {}.",
             m.count(&env, &self.cfg),
             m.hardware()
         );
@@ -377,18 +362,18 @@ impl Installer {
         }
         let order = Screen::order(self.env.firstboot);
         let n = order.iter().position(|s| *s == screen).map_or(1, |i| i + 1);
-        let title = screen.title();
         let step = format!(
-            "{n} / {}{}",
+            "Step {n} of {}{}",
             order.len(),
             if self.env.dry_run {
-                "  ·  dry run"
+                "  ·  Dry run"
             } else {
                 ""
             }
         );
-        let (t, s) = (self.w.title, self.w.step);
-        self.set_text(ui, t, title);
+        let (t, sub, s) = (self.w.title, self.w.subtitle, self.w.step);
+        self.set_text(ui, t, screen.title());
+        self.set_text(ui, sub, screen.subtitle());
         self.set_text(ui, s, step);
         ui.set_hidden(self.w.head, screen == Screen::Welcome);
         let installing = screen == Screen::Progress && self.steps.done.is_none();
@@ -396,7 +381,7 @@ impl Installer {
             self.w.back,
             matches!(screen, Screen::Welcome | Screen::Progress),
         );
-        ui.set_hidden(self.w.quit, installing);
+        ui.set_hidden(self.w.quit, installing || screen == Screen::Welcome);
         ui.set_disabled(self.w.next, false);
         let label = match screen {
             Screen::Welcome => "Start",
@@ -405,7 +390,16 @@ impl Installer {
             _ => "Continue",
         };
         let next = self.w.next;
-        ui.update(next, |b| b.set_label(label));
+        let style = if screen == Screen::Progress {
+            ButtonStyle::Standard
+        } else {
+            ButtonStyle::Primary
+        };
+        ui.update(next, |b| {
+            let a = b.set_label(label);
+            let c = b.set_style(style);
+            a | c
+        });
         let focus = match screen {
             Screen::Welcome => {
                 ui.set_disabled(self.w.next, self.model.is_none());
@@ -416,10 +410,8 @@ impl Installer {
                 self.enter_network();
                 self.w.network.list.id()
             }
-            Screen::Disk => {
-                self.enter_disk(ui);
-                self.w.disk.list.id()
-            }
+            Screen::Kind => self.enter_kind(ui),
+            Screen::Disk => self.enter_disk(ui),
             Screen::Storage => {
                 self.enter_storage(ui);
                 self.w.storage.fs.id()
@@ -458,12 +450,10 @@ impl Installer {
 
     fn net_status(&mut self, ui: &mut Ui, s: network::Status) {
         let text = if s.route {
-            format!(
-                "Connected ({}). Packages are downloaded from the Arch mirrors.",
-                s.up.join(", ")
-            )
+            "Connected. Rot will download its software over this connection.".to_string()
         } else {
-            "No network connection. The installer downloads packages. Wired networks connect by themselves; choose a Wi-Fi network below.".to_string()
+            "Not connected. Wired networks connect by themselves. For Wi-Fi, choose a network below."
+                .to_string()
         };
         let id = self.w.network.status;
         self.set_text(ui, id, text);
@@ -475,10 +465,10 @@ impl Installer {
             .iter()
             .map(|n| {
                 ListRow::new(n.ssid.clone()).detail(format!(
-                    "{}%{}{}",
+                    "Signal {}%{}{}",
                     n.signal,
-                    if n.secured { "  ·  secured" } else { "" },
-                    if n.active { "  ·  connected" } else { "" }
+                    if n.secured { "  ·  Secured" } else { "" },
+                    if n.active { "  ·  Connected" } else { "" }
                 ))
             })
             .collect();
@@ -511,44 +501,100 @@ impl Installer {
         self.set_text(ui, id, "Connecting…");
     }
 
-    fn enter_disk(&mut self, ui: &mut Ui) {
-        let mut rows = Vec::new();
-        self.rows.clear();
-        for (i, e) in self.entries.iter().enumerate() {
-            if e.heading {
-                continue;
-            }
-            rows.push(ListRow::new(e.title.clone()).caption(e.sub.clone()));
-            self.rows.push(i);
+    fn rebuild(
+        &mut self,
+        ui: &mut Ui,
+        parent: rot_ui::Id<rot_ui::Container>,
+        cards: Vec<CardContent>,
+        selected: Option<usize>,
+        enabled: &[bool],
+    ) -> Vec<rot_ui::Id<Card>> {
+        for c in ui.children(parent).to_vec() {
+            ui.remove(c);
         }
-        let first = self
-            .rows
-            .iter()
-            .position(|i| self.entries.get(*i).is_some_and(|e| e.choice.is_some()))
-            .or((!rows.is_empty()).then_some(0));
-        ui.update(self.w.disk.list, |l| {
-            let a = l.set_rows(rows);
-            let b = l.set_value(first);
-            a | b
-        });
-        self.disk_detail(ui);
+        cards
+            .into_iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let id = build::card(ui, parent, c);
+                ui.update(id, |c| c.set_selected(selected == Some(i)));
+                ui.set_disabled(id, !enabled.get(i).copied().unwrap_or(true));
+                id
+            })
+            .collect()
     }
 
-    fn picked(&self, ui: &Ui) -> Option<&Entry> {
-        let i = ui.get(self.w.disk.list)?.value()?;
-        self.entries.get(*self.rows.get(i)?)
+    fn enter_kind(&mut self, ui: &mut Ui) -> rot_ui::WidgetId {
+        let cards: Vec<CardContent> = self
+            .picks
+            .groups
+            .iter()
+            .map(|g| CardContent {
+                title: g.title.into(),
+                body: g.note().into(),
+                quiet: g.quiet,
+                ..CardContent::default()
+            })
+            .collect();
+        let enabled: Vec<bool> = self.picks.groups.iter().map(Group::enabled).collect();
+        let parent = self.w.kind.cards;
+        self.kind_cards = self.rebuild(ui, parent, cards, self.picks.kind, &enabled);
+        self.kind_cards
+            .get(self.picks.kind.unwrap_or(0))
+            .map_or(self.w.next.id(), |c| c.id())
+    }
+
+    fn enter_disk(&mut self, ui: &mut Ui) -> rot_ui::WidgetId {
+        let cards: Vec<CardContent> = self
+            .picks
+            .group()
+            .map(|g| {
+                g.targets
+                    .iter()
+                    .map(|t| CardContent {
+                        title: t.title.clone(),
+                        body: t.body.clone(),
+                        meta: t.path.clone(),
+                        usage: Some(t.usage.clone()),
+                        quiet: false,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let parent = self.w.disk.cards;
+        self.disk_cards = self.rebuild(ui, parent, cards, self.picks.disk, &[]);
+        self.disk_detail(ui);
+        self.disk_cards
+            .get(self.picks.disk.unwrap_or(0))
+            .map_or(self.w.next.id(), |c| c.id())
+    }
+
+    fn select_card(&mut self, ui: &mut Ui, w: rot_ui::WidgetId) -> bool {
+        if let Some(i) = self.kind_cards.iter().position(|c| c.id() == w) {
+            self.picks.pick_kind(Some(i));
+            for (j, c) in self.kind_cards.iter().enumerate() {
+                ui.update(*c, |c| c.set_selected(self.picks.kind == Some(j)));
+            }
+            return true;
+        }
+        if let Some(i) = self.disk_cards.iter().position(|c| c.id() == w) {
+            self.picks.pick_disk(i);
+            for (j, c) in self.disk_cards.iter().enumerate() {
+                ui.update(*c, |c| c.set_selected(self.picks.disk == Some(j)));
+            }
+            self.disk_detail(ui);
+            return true;
+        }
+        false
     }
 
     fn disk_detail(&mut self, ui: &mut Ui) {
-        let (summary, warnings, detail) = match self.picked(ui) {
-            Some(e) => match &e.reason {
-                Some(r) => (r.clone(), String::new(), String::new()),
-                None => (
-                    e.summary.clone(),
-                    e.warnings.join("\n"),
-                    e.detail.join("\n"),
-                ),
-            },
+        let (summary, warnings, detail) = match self.picks.target() {
+            Some(t) => (
+                t.summary.clone(),
+                t.warnings.join("\n"),
+                t.detail.join("\n"),
+            ),
             None => Default::default(),
         };
         self.show_plan(ui, self.w.disk.plan, summary, warnings, detail);
@@ -582,12 +628,22 @@ impl Installer {
 
     fn toggle_details(&mut self, ui: &mut Ui) {
         self.details = !self.details;
-        let v = if self.screen == Screen::Storage {
-            self.w.storage.plan
+        match self.screen {
+            Screen::Storage => self.apply_details(ui, self.w.storage.plan),
+            Screen::Progress => self.apply_steps(ui),
+            _ => self.apply_details(ui, self.w.disk.plan),
+        }
+    }
+
+    fn apply_steps(&mut self, ui: &mut Ui) {
+        let w = &self.w.progress;
+        ui.set_hidden(w.more, !self.details);
+        let label = if self.details {
+            "Hide details"
         } else {
-            self.w.disk.plan
+            "Details"
         };
-        self.apply_details(ui, v);
+        ui.update(w.toggle, |b| b.set_label(label));
     }
 
     fn enter_storage(&mut self, ui: &mut Ui) {
@@ -631,7 +687,7 @@ impl Installer {
         self.prepared = None;
         let w = &self.w.review;
         let (text, digest, prompt, confirm) = (w.text, w.digest, w.prompt, w.confirm);
-        self.set_text(ui, text, "Preparing the plan…");
+        self.set_text(ui, text, "Preparing the summary…");
         self.set_text(ui, digest, "");
         self.set_text(ui, prompt, "");
         ui.update(confirm, |t| t.set_value(""));
@@ -669,17 +725,17 @@ impl Installer {
                 self.set_text(
                     ui,
                     prompt,
-                    format!("Type “{word}” to start. Nothing has been changed yet."),
+                    format!("To begin, type “{word}” below. Nothing has been changed yet."),
                 );
                 self.prepared = Some(p);
             }
             Err(e) => {
-                self.set_text(ui, text, format!("Cannot install: {e}"));
                 self.set_text(
                     ui,
-                    prompt,
-                    "Go back and change what the message above names.",
+                    text,
+                    format!("Rot cannot be installed with these choices: {e}"),
                 );
+                self.set_text(ui, prompt, "Go back and change the choice named above.");
             }
         }
     }
@@ -742,11 +798,11 @@ impl Installer {
             .rows
             .iter()
             .map(|r| {
-                ListRow::new(format!("{}  ·  {}", r.phase, r.label)).detail(match r.status {
-                    Status::Planned => "planned",
-                    Status::Running => "running",
-                    Status::Ok => "done",
-                    Status::Failed => "failed",
+                ListRow::new(r.label.clone()).detail(match r.status {
+                    Status::Planned => "Planned",
+                    Status::Running => "Running",
+                    Status::Ok => "Done",
+                    Status::Failed => "Failed",
                 })
             })
             .collect();
@@ -769,7 +825,7 @@ impl Installer {
             .collect();
         let output = output.join("\n");
         let w = &self.w.progress;
-        let (bar, current, list, out) = (w.bar, w.current, w.steps, w.output);
+        let (bar, current, list, out, log) = (w.bar, w.current, w.steps, w.output, w.log);
         ui.update(bar, |b| {
             let a = b.set_value(fraction);
             let c = b.set_label(label.clone());
@@ -783,8 +839,13 @@ impl Installer {
         self.set_text(ui, out, output);
         if let Some(done) = self.steps.done.clone() {
             self.cancel = None;
+            let ok = done.is_ok();
+            let (title, sub) = Screen::outcome(ok, self.env.dry_run);
+            let (t, st) = (self.w.title, self.w.subtitle);
+            self.set_text(ui, t, title);
+            self.set_text(ui, st, sub);
             let (text, tone) = match done {
-                Ok(m) => (m, Tone::Success),
+                Ok(_) => (String::new(), Tone::Normal),
                 Err(e) => (self.steps.failure.clone().unwrap_or(e), Tone::Urgent),
             };
             ui.update(current, |l| {
@@ -792,14 +853,27 @@ impl Installer {
                 let b = l.set_tone(tone);
                 a | b
             });
-            let ok = self.steps.done.as_ref().is_some_and(|d| d.is_ok());
+            let note = format!(
+                "A log of this installation is saved in {}.",
+                self.env.log_path.display()
+            );
+            self.set_text(ui, log, note);
+            ui.set_hidden(log, false);
+            if !ok {
+                self.details = true;
+                self.apply_steps(ui);
+            }
             let next = if ok && !self.env.dry_run {
-                "Reboot"
+                "Restart"
             } else {
                 "Close"
             };
             let nb = self.w.next;
-            ui.update(nb, |b| b.set_label(next));
+            ui.update(nb, |b| {
+                let a = b.set_label(next);
+                let c = b.set_style(ButtonStyle::Primary);
+                a | c
+            });
             ui.set_hidden(self.w.quit, true);
             ui.set_disabled(self.w.next, false);
             ui.set_focus(Some(nb.id()));
@@ -812,7 +886,7 @@ impl Installer {
         let started = Cmd::tool("systemctl").and_then(|c| c.arg("reboot").detach());
         match started {
             Ok(_) => ui.quit(),
-            Err(e) => self.fail(ui, format!("Cannot reboot: {e:#}")),
+            Err(e) => self.fail(ui, format!("Rot could not restart the computer: {e:#}")),
         }
     }
 
@@ -837,26 +911,24 @@ impl Installer {
                         self.cfg.timezone = c;
                         self.go(ui, 1);
                     }
-                    _ => self.fail(ui, "Choose a language, a keyboard and a time zone."),
+                    _ => self.fail(ui, "Choose a language, keyboard and time zone."),
                 }
             }
             Screen::Network => self.go(ui, 1),
-            Screen::Disk => {
-                let Some(e) = self.picked(ui) else {
-                    self.fail(ui, "Choose where to install.");
-                    return;
-                };
-                match e.choice.clone() {
-                    Some(c) => {
-                        self.choice = Some(c);
-                        self.go(ui, 1);
-                    }
-                    None => {
-                        let why = e.refusal();
-                        self.fail(ui, why);
-                    }
+            Screen::Kind => {
+                if self.picks.group().is_some() {
+                    self.go(ui, 1);
+                } else {
+                    self.fail(ui, "Choose how to install Rot.");
                 }
             }
+            Screen::Disk => match self.picks.target().map(|t: &Target| t.choice.clone()) {
+                Some(c) => {
+                    self.choice = Some(c);
+                    self.go(ui, 1);
+                }
+                None => self.fail(ui, "Choose a disk."),
+            },
             Screen::Storage => self.next_storage(ui),
             Screen::User => self.next_user(ui),
             Screen::Packages => {
@@ -879,7 +951,7 @@ impl Installer {
                     if let Some(c) = &self.cancel {
                         c.cancel();
                     }
-                    self.fail(ui, "Cancelling: the running command is being stopped…");
+                    self.fail(ui, "Cancelling. The current step is being stopped…");
                 } else if self.steps.done.as_ref().is_some_and(|d| d.is_ok()) && !self.env.dry_run {
                     self.reboot(ui);
                 } else {
@@ -902,7 +974,7 @@ impl Installer {
             &self.cfg.keymap,
         );
         if let Err(e) = planned {
-            return self.fail(ui, format!("Not possible: {e}"));
+            return self.fail(ui, format!("This choice cannot be used: {e}"));
         }
         if c.encrypt {
             let (a, b) = (
@@ -982,9 +1054,7 @@ impl Installer {
 
     fn selected(&mut self, ui: &mut Ui, w: rot_ui::WidgetId, i: usize) {
         let env = self.env.clone();
-        if w == self.w.disk.list.id() {
-            self.disk_detail(ui);
-        } else if w == self.w.storage.fs.id() || w == self.w.storage.swap.id() {
+        if w == self.w.storage.fs.id() || w == self.w.storage.swap.id() {
             self.storage_changed(ui);
         } else if w == self.w.packages.profile.id() {
             if let Some(m) = &mut self.model {
@@ -1057,11 +1127,15 @@ impl App for Installer {
                     self.quit(ui);
                 } else if w == self.w.network.connect.id() {
                     self.connect(ui);
-                } else if w == self.w.disk.plan.toggle.id() || w == self.w.storage.plan.toggle.id()
+                } else if w == self.w.disk.plan.toggle.id()
+                    || w == self.w.storage.plan.toggle.id()
+                    || w == self.w.progress.toggle.id()
                 {
                     self.toggle_details(ui);
                 } else if w == self.w.network.refresh.id() {
                     self.enter_network();
+                } else {
+                    self.select_card(ui, w);
                 }
             }
             Event::Toggled(w, on) => self.toggled(ui, w, on),
@@ -1080,7 +1154,6 @@ impl App for Installer {
                     ui.focus_next(true);
                 }
             }
-            Event::Activated(w, _) if w == self.w.disk.list.id() => self.next(ui),
             _ => {}
         }
     }

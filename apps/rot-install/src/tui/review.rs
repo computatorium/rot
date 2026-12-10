@@ -42,9 +42,12 @@ pub fn enter(app: &mut App) {
 pub fn draw(app: &App, f: &mut Frame, area: Rect) {
     let s = &app.review;
     let [main, confirm] = Layout::vertical([Constraint::Min(5), Constraint::Length(3)]).areas(area);
-    f.render_widget(block("What will happen", false), main);
+    f.render_widget(block("Review", false), main);
     let lines: Vec<Line> = match &s.problem {
-        Some(p) => vec![Line::styled(format!("Cannot install: {p}"), bold())],
+        Some(p) => vec![Line::styled(
+            format!("Rot cannot be installed with these choices: {p}"),
+            bold(),
+        )],
         None => s
             .lines
             .iter()
@@ -92,7 +95,7 @@ pub fn key(app: &mut App, k: KeyEvent) {
                     p.confirm_word()
                 ))
             }
-            None => app.error = Some("Go back and change what the message above names.".into()),
+            None => app.error = Some("Go back and change the choice named above.".into()),
         },
         _ => {
             let mut fld = Field::new("", &s.input);
