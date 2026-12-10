@@ -113,19 +113,6 @@ struct View {
     shape: Vec<String>,
 }
 
-type AfterWrite = fn(&Env, Target) -> Result<(), String>;
-
-fn after_write(env: &Env, target: Target) -> Result<(), String> {
-    match target {
-        Target::ROT => sys::theme_apply(),
-        Target::WM => match &env.wm_sock {
-            Some(s) => sys::wm_reload(s),
-            None => Ok(()),
-        },
-        _ => Ok(()),
-    }
-}
-
 type Act = fn(&Op, Option<&Secret>) -> Result<(), String>;
 
 fn act(op: &Op, secret: Option<&Secret>) -> Result<(), String> {
@@ -204,16 +191,10 @@ enum Msg {
         key: String,
         seq: u64,
     },
-    Applied {
-        target: Target,
-        label: String,
-        result: Result<(), String>,
-    },
-
     Written {
         target: Target,
         label: String,
-        result: Result<bool, String>,
+        result: Result<store::Saved, String>,
         layers: Option<store::Loaded>,
 
         refresh_on_err: bool,
@@ -281,14 +262,10 @@ pub struct Settings {
     query: String,
 
     status_owner: Option<&'static str>,
-    after_write: AfterWrite,
 
     waker: Option<Waker>,
     debounce: Debounce<State>,
     jobs: Vec<Job>,
-
-    applying: Vec<Target>,
-    reapply: Vec<Target>,
 
     quitting: bool,
     act: Act,
@@ -407,12 +384,9 @@ impl Settings {
             views,
             query: String::new(),
             status_owner: None,
-            after_write,
             waker: None,
             debounce: Debounce::default(),
             jobs: Vec::new(),
-            applying: Vec::new(),
-            reapply: Vec::new(),
             quitting: false,
             act,
             started: Started::default(),
@@ -646,7 +620,7 @@ impl Settings {
     }
 
     fn idle(&self) -> bool {
-        self.jobs.is_empty() && self.applying.is_empty() && !self.reverter.busy()
+        self.jobs.is_empty() && !self.reverter.busy()
     }
 
     fn spawn(&mut self, ui: &mut Ui, work: impl FnOnce() -> Msg + Send + 'static) {
@@ -685,41 +659,11 @@ impl Settings {
         self.start(ui, Job::About, || Msg::About(about::load()));
     }
 
-    fn start_apply(&mut self, ui: &mut Ui, target: Target, label: &str) {
-        if self.applying.contains(&target) {
-            if !self.reapply.contains(&target) {
-                self.reapply.push(target);
-            }
-            return;
-        }
-        self.applying.push(target);
-        self.say(ui, &format!("{label} saved. Applying\u{2026}"), false);
-        let (env, apply, label) = (self.env.clone(), self.after_write, label.to_string());
-        self.spawn(ui, move || Msg::Applied {
-            target,
-            result: apply(&env, target),
-            label,
-        });
-    }
-
     fn handle(&mut self, ui: &mut Ui, msg: Msg) {
         match msg {
             Msg::Debounce { key, seq } => {
                 if let Some(state) = self.debounce.due(&key, seq) {
                     self.commit_key(ui, &key, state, true);
-                }
-            }
-            Msg::Applied {
-                target,
-                label,
-                result,
-            } => {
-                self.applying.retain(|t| *t != target);
-                if let Some(i) = self.reapply.iter().position(|t| *t == target) {
-                    self.reapply.remove(i);
-                    self.start_apply(ui, target, &label);
-                } else {
-                    self.applied(ui, target, &label, result);
                 }
             }
             Msg::Written {
@@ -737,7 +681,7 @@ impl Settings {
                     }
                     self.say(ui, &format!("{label}: {e}"), true);
                 }
-                Ok(false) => {
+                Ok(saved) if !saved.changed => {
                     if refresh_on_same {
                         self.refresh_values(ui);
                     }
@@ -745,7 +689,7 @@ impl Settings {
                         self.say(ui, note, false);
                     }
                 }
-                Ok(true) => self.written(ui, target, &label, layers),
+                Ok(saved) => self.written(ui, target, &label, layers, saved.applied),
             },
             Msg::Updates { pending, timer } => {
                 self.jobs.retain(|j| *j != Job::Updates);
@@ -1329,12 +1273,11 @@ impl Settings {
         };
         let env = self.env.clone();
         self.spawn(ui, move || {
-            let _files = store::FILES.lock();
             let result = store::write(&env, s.target, &s.key, &value);
             Msg::Written {
                 target: s.target,
                 label,
-                layers: matches!(result, Ok(true)).then(|| store::load_all(&env)),
+                layers: matches!(&result, Ok(s) if s.changed).then(|| store::load_all(&env)),
                 result,
                 refresh_on_err: !keep_input || !text_ctl,
                 refresh_on_same: !keep_input,
@@ -1371,12 +1314,11 @@ impl Settings {
         self.debounce.cancel(&id);
         let env = self.env.clone();
         self.spawn(ui, move || {
-            let _files = store::FILES.lock();
             let result = store::reset(&env, s.target, &s.key);
             Msg::Written {
                 target: s.target,
                 label,
-                layers: matches!(result, Ok(true)).then(|| store::load_all(&env)),
+                layers: matches!(&result, Ok(s) if s.changed).then(|| store::load_all(&env)),
                 result,
                 refresh_on_err: false,
                 refresh_on_same: true,
@@ -1385,12 +1327,19 @@ impl Settings {
         });
     }
 
-    fn written(&mut self, ui: &mut Ui, target: Target, label: &str, layers: Option<store::Loaded>) {
+    fn written(
+        &mut self,
+        ui: &mut Ui,
+        target: Target,
+        label: &str,
+        layers: Option<store::Loaded>,
+        result: Result<(), String>,
+    ) {
         let problem = layers.and_then(|l| self.take_layers(l));
         self.refresh_values(ui);
         match problem {
             Some(p) => self.say(ui, &p, true),
-            None => self.start_apply(ui, target, label),
+            None => self.applied(ui, target, label, result),
         }
     }
 
@@ -1744,12 +1693,11 @@ impl Settings {
         let value = toml::Value::Array(muted.into_iter().map(toml::Value::String).collect());
         let env = self.env.clone();
         self.spawn(ui, move || {
-            let _files = store::FILES.lock();
             let result = store::write(&env, target, alerts::MUTED_KEY, &value);
             Msg::Written {
                 target,
                 label: "Muted applications".into(),
-                layers: matches!(result, Ok(true)).then(|| store::load_all(&env)),
+                layers: matches!(&result, Ok(s) if s.changed).then(|| store::load_all(&env)),
                 result,
                 refresh_on_err: true,
                 refresh_on_same: false,
@@ -2046,12 +1994,11 @@ impl Settings {
         }
         let (env, current) = (self.env.clone(), st.current());
         self.spawn(ui, move || {
-            let _files = store::FILES.lock();
             let result = displays::save(&env, &current);
             Msg::Written {
                 target: Target::WM,
                 label: "Display layout".into(),
-                layers: matches!(result, Ok(true)).then(|| store::load_all(&env)),
+                layers: matches!(&result, Ok(s) if s.changed).then(|| store::load_all(&env)),
                 result,
                 refresh_on_err: false,
                 refresh_on_same: false,
@@ -2365,7 +2312,6 @@ impl App for Settings {
         };
         if let Ok(f) = msg.downcast::<JobFailed>() {
             self.jobs.clear();
-            self.applying.clear();
             self.login_busy = false;
             self.rebuild(ui);
             self.say(ui, &f.to_string(), true);

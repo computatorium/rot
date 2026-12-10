@@ -4,6 +4,8 @@ use rot_core::config::{Diagnostic, Invalid};
 use rot_core::schema::Schema;
 use toml::{Table, Value};
 
+use crate::sys;
+
 #[derive(Clone, Debug)]
 pub struct Env {
     pub config_home: PathBuf,
@@ -184,7 +186,44 @@ fn invalid(message: String) -> Invalid {
     Invalid(vec![diagnostic(message)])
 }
 
-pub static FILES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static FILES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[derive(Debug)]
+pub struct Saved {
+    pub changed: bool,
+    pub applied: Result<(), String>,
+}
+
+impl Saved {
+    pub fn unchanged() -> Saved {
+        Saved {
+            changed: false,
+            applied: Ok(()),
+        }
+    }
+
+    pub fn into_result(self) -> Result<(), String> {
+        self.applied
+    }
+}
+
+fn apply(env: &Env, target: Target) -> Result<(), String> {
+    match target {
+        Target::ROT => sys::theme_apply(),
+        Target::WM => match &env.wm_sock {
+            Some(s) => sys::wm_reload(s),
+            None => Ok(()),
+        },
+        _ => Ok(()),
+    }
+}
+
+fn settle(env: &Env, target: Target, changed: bool) -> Saved {
+    Saved {
+        changed,
+        applied: if changed { apply(env, target) } else { Ok(()) },
+    }
+}
 
 pub type Loaded = Vec<(Target, Result<Layers, String>)>;
 
@@ -195,7 +234,13 @@ pub fn load_all(env: &Env) -> Loaded {
         .collect()
 }
 
-pub fn write(env: &Env, target: Target, key: &str, value: &Value) -> Result<bool, String> {
+pub fn write(env: &Env, target: Target, key: &str, value: &Value) -> Result<Saved, String> {
+    let _files = FILES.lock();
+    let changed = write_file(env, target, key, value)?;
+    Ok(settle(env, target, changed))
+}
+
+fn write_file(env: &Env, target: Target, key: &str, value: &Value) -> Result<bool, String> {
     let layers = Layers::load(env, target)?;
     if layers.effective(key).is_some_and(|c| same(&c, value)) {
         return Ok(false);
@@ -211,7 +256,9 @@ pub fn write(env: &Env, target: Target, key: &str, value: &Value) -> Result<bool
     Ok(true)
 }
 
-pub fn reset(env: &Env, target: Target, key: &str) -> Result<bool, String> {
-    rot_core::config::unset_key(&target.user_path(env), key, &validator(env, target))
-        .map_err(|e| format!("{e:#}"))
+pub fn reset(env: &Env, target: Target, key: &str) -> Result<Saved, String> {
+    let _files = FILES.lock();
+    let changed = rot_core::config::unset_key(&target.user_path(env), key, &validator(env, target))
+        .map_err(|e| format!("{e:#}"))?;
+    Ok(settle(env, target, changed))
 }
