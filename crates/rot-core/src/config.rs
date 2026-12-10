@@ -77,11 +77,11 @@ impl fmt::Display for Invalid {
 impl std::error::Error for Invalid {}
 
 type Migration = fn(&mut Table);
-const MIGRATIONS: &[Migration] = &[|_| {}];
+const MIGRATIONS: &[Migration] = &[];
 
 pub fn migrate(table: &mut Table) -> Result<(), Diagnostic> {
     let mut v = match table.get("schema") {
-        None => 0,
+        None => 1,
         Some(Value::Integer(n)) => *n,
         Some(_) => {
             return Err(Diagnostic {
@@ -101,11 +101,14 @@ pub fn migrate(table: &mut Table) -> Result<(), Diagnostic> {
         });
     }
     while v < SCHEMA {
-        let step = usize::try_from(v).map_err(|_| Diagnostic {
-            file: None,
-            key: "schema".into(),
-            message: "must not be negative".into(),
-        })?;
+        let step = usize::try_from(v)
+            .ok()
+            .and_then(|n| n.checked_sub(1))
+            .ok_or_else(|| Diagnostic {
+                file: None,
+                key: "schema".into(),
+                message: "must be at least 1".into(),
+            })?;
         let Some(migrate) = MIGRATIONS.get(step) else {
             return Err(Diagnostic {
                 file: None,

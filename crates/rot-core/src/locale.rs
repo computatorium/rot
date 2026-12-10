@@ -703,3 +703,10 @@ pub fn format_time(h: u8, m: u8, s: Option<u8>) -> String {
 pub fn strftime(at: &Zoned, pattern: &str) -> String {
     locale().strftime_zoned(pattern, at)
 }
+
+pub fn utc_stamp() -> String {
+    strftime(
+        &jiff::Timestamp::now().to_zoned(TimeZone::UTC),
+        "%Y%m%dT%H%M%S",
+    )
+}

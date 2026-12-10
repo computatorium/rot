@@ -151,9 +151,7 @@ pub fn add(label: &str, uri: &str) -> Result<(), String> {
 
 pub fn install_queue(name: &str, uri: &str) -> Result<(), String> {
     safe(name)?;
-    if queue_name(name) != name {
-        return Err(format!("{name:?} is not a queue name"));
-    }
+    queue_only(name)?;
     if !SCHEMES.iter().any(|s| uri.starts_with(s)) || uri.chars().any(char::is_control) {
         return Err(format!("{uri:?} is not a network printer address"));
     }
@@ -166,11 +164,13 @@ pub fn install_queue(name: &str, uri: &str) -> Result<(), String> {
 
 pub fn remove(name: &str) -> Result<(), String> {
     safe(name)?;
+    queue_only(name)?;
     helper::run(&["printer-remove", name], None).map(|_| ())
 }
 
 pub fn drop_queue(name: &str) -> Result<(), String> {
     safe(name)?;
+    queue_only(name)?;
     run_tool("lpadmin", &["-x", name]).map(|_| ())
 }
 
@@ -187,6 +187,14 @@ pub fn test_page(name: &str) -> Result<(), String> {
 pub fn cancel(job: &str) -> Result<(), String> {
     safe(job)?;
     run_tool("cancel", &[job]).map(|_| ())
+}
+
+fn queue_only(name: &str) -> Result<(), String> {
+    if queue_name(name) == name {
+        Ok(())
+    } else {
+        Err(format!("{name:?} is not a queue name"))
+    }
 }
 
 fn safe(name: &str) -> Result<(), String> {

@@ -67,13 +67,6 @@ fn facts(device: Option<&str>) -> Result<Facts> {
     }
 }
 
-fn stamp() -> Result<String> {
-    let out = rot_sys::process::Cmd::tool("date")?
-        .args(["-u", "+%Y%m%dT%H%M%S"])
-        .run_checked(&CancelToken::new(), "reading the clock")?;
-    Ok(out.stdout_str().trim().to_string())
-}
-
 pub fn run(json: bool, yes: bool, cmd: Option<SnapshotCmd>) -> Result<()> {
     match cmd.unwrap_or(SnapshotCmd::List { device: None }) {
         SnapshotCmd::List { device } => {
@@ -162,7 +155,7 @@ pub fn run(json: bool, yes: bool, cmd: Option<SnapshotCmd>) -> Result<()> {
 
 fn rollback(json: bool, yes: bool, number: u32, device: Option<&str>, dry_run: bool) -> Result<()> {
     let f = facts(device)?;
-    let r = snapshot::plan_rollback(&f, number, &stamp()?)
+    let r = snapshot::plan_rollback(&f, number, &rot_core::locale::utc_stamp())
         .map_err(|e| rot_core::cli::Usage(format!("{e:#}")))?;
     if json && dry_run {
         return emit(json, &r, |_| {});

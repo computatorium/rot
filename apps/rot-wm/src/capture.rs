@@ -14,8 +14,8 @@ use smithay::reexports::calloop::{Interest, Mode, PostAction};
 use smithay::reexports::wayland_protocols_wlr::screencopy::v1::server::zwlr_screencopy_frame_v1::{
     self, ZwlrScreencopyFrameV1,
 };
-use smithay::reexports::wayland_server::DisplayHandle;
 use smithay::reexports::wayland_server::protocol::{wl_buffer::WlBuffer, wl_shm};
+use smithay::reexports::wayland_server::{DisplayHandle, Resource};
 use smithay::utils::{Buffer as BufferCoord, Physical, Rectangle, Size, Transform};
 use smithay::wayland::foreign_toplevel_list::ForeignToplevelHandle;
 use smithay::wayland::image_capture_source::{
@@ -30,6 +30,8 @@ use smithay::wayland::shm::with_buffer_contents_mut;
 use tracing::debug;
 
 use crate::state::{Core, Rot};
+
+const PENDING_PER_CLIENT: usize = 16;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum What {
@@ -87,6 +89,16 @@ impl Capture {
     }
 
     pub fn push(&mut self, p: Pending) {
+        let owner = p.buffer.client().map(|c| c.id());
+        let held = self
+            .pending
+            .iter()
+            .filter(|q| q.buffer.client().map(|c| c.id()) == owner)
+            .count();
+        if held >= PENDING_PER_CLIENT {
+            fail(p.reply);
+            return;
+        }
         self.pending.push(p);
     }
 
