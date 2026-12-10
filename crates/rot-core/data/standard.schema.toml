@@ -25,9 +25,9 @@ menu = "Edit"
 
 [[command]]
 name = "help"
-chord = "F1"
+chord = "F1|Ctrl+?"
 scope = "global"
-label = "Help"
+label = "Keyboard shortcuts"
 menu = "Help"
 
 [[command]]
@@ -45,7 +45,7 @@ label = "Find"
 
 [[command]]
 name = "refresh"
-chord = "F5"
+chord = "F5|Ctrl+R"
 scope = "global"
 label = "Refresh"
 

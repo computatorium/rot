@@ -4555,6 +4555,7 @@ dependencies = [
  "rot-calculate",
  "rot-core",
  "rot-desktop",
+ "rot-search",
  "rot-sys",
  "rot-ui",
  "serde",
@@ -4767,6 +4768,7 @@ dependencies = [
  "rot-core",
  "rot-desktop",
  "rot-layout",
+ "rot-search",
  "rot-sys",
  "rot-text",
  "rot-theme",
@@ -4776,6 +4778,7 @@ dependencies = [
  "tiny-skia",
  "toml 0.9.12+spec-1.1.0",
  "wayland-backend",
+ "zeroize",
 ]
 
 [[package]]
@@ -4787,6 +4790,7 @@ dependencies = [
  "hmac",
  "rot-core",
  "rot-kdbx",
+ "rot-search",
  "rot-sys",
  "serde",
  "serde_json",

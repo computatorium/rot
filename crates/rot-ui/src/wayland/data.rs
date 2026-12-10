@@ -220,10 +220,10 @@ impl State {
         if let Some(own) = own {
             let offered: Vec<String> = own.mimes().map(str::to_string).collect();
             if let Some(m) = pick_mime(&wanted, &offered)
-                && let Some(data) = own.produce(m)
+                && let Some(mut data) = own.produce(m)
             {
                 let m = m.to_string();
-                self.pasted(id, target, m, data, as_text);
+                self.pasted(id, target, m, std::mem::take(&mut *data), as_text);
             }
             return;
         }

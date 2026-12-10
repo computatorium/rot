@@ -14,6 +14,8 @@ pub struct ListRow {
     pub sub: Option<String>,
 
     pub icon: Option<String>,
+
+    pub marks: Vec<std::ops::Range<usize>>,
 }
 
 impl ListRow {
@@ -23,7 +25,12 @@ impl ListRow {
             detail: None,
             sub: None,
             icon: None,
+            marks: Vec::new(),
         }
+    }
+    pub fn marks(mut self, marks: Vec<std::ops::Range<usize>>) -> ListRow {
+        self.marks = marks;
+        self
     }
     pub fn caption(mut self, s: impl Into<String>) -> ListRow {
         self.sub = Some(s.into());
@@ -316,6 +323,9 @@ impl Widget for List {
             }
             cx.painter.set_clip(text_clip);
             cx.painter.text(cx.text, &title, tx, ty, fg);
+            if !selected {
+                super::paint_marks(cx, &title, (tx, ty), &row.marks, &look);
+            }
             if let Some(l) = &sub {
                 let (sx, sy) = super::text_origin(lower, rp, lead, l, s);
                 cx.painter.text(cx.text, l, sx, sy, muted);

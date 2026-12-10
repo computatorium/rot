@@ -10,6 +10,7 @@ use crate::config::{Diagnostic, Invalid};
 
 const COMPILED: &[(&str, &str)] = &[
     ("standard", include_str!("../data/standard.schema.toml")),
+    ("platform", include_str!("../data/platform.schema.toml")),
     ("rot", include_str!("../data/rot.schema.toml")),
 ];
 

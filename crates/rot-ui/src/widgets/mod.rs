@@ -141,6 +141,32 @@ pub(crate) fn at_px(origin: f32, off: f32, scale: f32) -> i32 {
     crate::geom::px(f64::from(origin) + f64::from(off) * f64::from(scale), 1.0)
 }
 
+pub(crate) fn paint_marks(
+    cx: &mut crate::widget::PaintCx<'_, '_>,
+    layout: &TextLayout,
+    origin: (f32, f32),
+    marks: &[std::ops::Range<usize>],
+    look: &crate::theme::Look,
+) {
+    if marks.is_empty() {
+        return;
+    }
+    let clip = cx.painter.clip();
+    for m in marks {
+        for r in layout.selection_rects(m.clone()) {
+            let rp = rect_at(origin.0, origin.1, &r, cx.scale).intersect(&clip);
+            if rp.is_empty() {
+                continue;
+            }
+            cx.painter.set_clip(rp);
+            cx.painter.fill(rp, look.selection);
+            cx.painter
+                .text(cx.text, layout, origin.0, origin.1, look.selection_text);
+        }
+    }
+    cx.painter.set_clip(clip);
+}
+
 pub(crate) fn rect_at(tx: f32, ty: f32, r: &rot_text::Rect, scale: f32) -> PxRect {
     PxRect::new(
         at_px(tx, r.x, scale),

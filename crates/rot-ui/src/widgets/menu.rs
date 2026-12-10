@@ -58,6 +58,12 @@ impl MenuItem {
             ..MenuItem::new(label, "")
         }
     }
+    pub fn submenu_id(label: impl Into<String>, id: impl Into<String>, menu: Menu) -> MenuItem {
+        MenuItem {
+            kind: ItemKind::Submenu(menu),
+            ..MenuItem::new(label, id)
+        }
+    }
     pub fn accel(mut self, a: impl Into<String>) -> MenuItem {
         self.accel = Some(a.into());
         self
@@ -181,6 +187,49 @@ impl Menu {
         None
     }
 
+    pub fn set_submenu(&mut self, command: &str, menu: Menu) -> bool {
+        let mut changed = false;
+        self.each_mut(&mut |it| {
+            if it.command == command && matches!(it.kind, ItemKind::Submenu(_)) {
+                it.kind = ItemKind::Submenu(menu.clone());
+                changed = true;
+            }
+        });
+        changed
+    }
+
+    pub fn auto_mnemonics(&mut self) {
+        let mut labels: Vec<&mut String> = self
+            .items
+            .iter_mut()
+            .filter(|i| i.kind != ItemKind::Separator)
+            .map(|i| &mut i.label)
+            .collect();
+        assign_mnemonics(&mut labels);
+        for it in &mut self.items {
+            if let ItemKind::Submenu(m) = &mut it.kind
+                && it.command.is_empty()
+            {
+                m.auto_mnemonics();
+            }
+        }
+    }
+
+    pub fn sections(&self) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        for it in &self.items {
+            match &it.kind {
+                ItemKind::Separator => {}
+                ItemKind::Submenu(m) => out.extend(m.sections()),
+                _ if !it.command.is_empty() => {
+                    out.push((split_mnemonic(&it.label).0, it.command.clone()));
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
     pub fn with_accels(&self, s: &Shortcuts) -> Menu {
         let mut m = self.clone();
         m.each_mut(&mut |it| {
@@ -215,6 +264,54 @@ pub fn split_mnemonic(label: &str) -> (String, Option<(usize, char)>) {
         }
     }
     (out, mnemonic)
+}
+
+pub fn assign_mnemonics(labels: &mut [&mut String]) {
+    let mut used: Vec<char> = Vec::new();
+    let mut open: Vec<usize> = Vec::new();
+    for (n, label) in labels.iter_mut().enumerate() {
+        let (plain, mark) = split_mnemonic(label);
+        match mark.map(|(_, c)| lower(c)) {
+            Some(c) if !used.contains(&c) => used.push(c),
+            _ => {
+                **label = plain.replace('&', "&&");
+                open.push(n);
+            }
+        }
+    }
+    for n in open {
+        let Some(label) = labels.get_mut(n) else {
+            continue;
+        };
+        let plain = split_mnemonic(label).0;
+        let starts = plain
+            .char_indices()
+            .filter(|(i, c)| {
+                c.is_alphanumeric()
+                    && plain
+                        .get(..*i)
+                        .and_then(|h| h.chars().next_back())
+                        .is_none_or(|p| !p.is_alphanumeric())
+            })
+            .map(|(i, _)| i);
+        let any = plain
+            .char_indices()
+            .filter(|(_, c)| c.is_alphanumeric())
+            .map(|(i, _)| i);
+        let pick = starts.chain(any).find(|i| {
+            plain
+                .get(*i..)
+                .and_then(|t| t.chars().next())
+                .is_some_and(|c| !used.contains(&lower(c)))
+        });
+        let Some(at) = pick else { continue };
+        if let Some(c) = plain.get(at..).and_then(|t| t.chars().next()) {
+            used.push(lower(c));
+        }
+        let head = plain.get(..at).unwrap_or("").replace('&', "&&");
+        let tail = plain.get(at..).unwrap_or("").replace('&', "&&");
+        **label = format!("{head}&{tail}");
+    }
 }
 
 fn lower(c: char) -> char {
@@ -860,6 +957,30 @@ impl MenuBar {
 
     pub fn titles(&self) -> impl Iterator<Item = &str> {
         self.menus.iter().map(|(t, _)| t.as_str())
+    }
+
+    pub fn auto_mnemonics(&mut self) {
+        let mut titles: Vec<&mut String> = self.menus.iter_mut().map(|(t, _)| t).collect();
+        assign_mnemonics(&mut titles);
+        for (_, m) in &mut self.menus {
+            m.auto_mnemonics();
+        }
+    }
+
+    pub fn set_submenu(&mut self, command: &str, menu: &Menu) -> bool {
+        let mut changed = false;
+        for (_, m) in &mut self.menus {
+            changed |= m.set_submenu(command, menu.clone());
+        }
+        changed
+    }
+
+    pub fn sections(&self) -> Vec<(String, Vec<(String, String)>)> {
+        self.menus
+            .iter()
+            .map(|(t, m)| (split_mnemonic(t).0, m.sections()))
+            .filter(|(_, items)| !items.is_empty())
+            .collect()
     }
 
     pub fn set_checked(&mut self, command: &str, checked: bool) -> bool {

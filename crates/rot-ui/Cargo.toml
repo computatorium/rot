@@ -17,10 +17,12 @@ anyhow.workspace = true
 rot-base.workspace = true
 rot-core.workspace = true
 rot-desktop = { path = "../rot-desktop" }
+rot-search.workspace = true
 rot-sys.workspace = true
 rot-text = { path = "../rot-text" }
 rot-theme.workspace = true
 serde.workspace = true
+zeroize = "1"
 toml.workspace = true
 taffy.workspace = true
 ropey = { version = "1.6", default-features = false, features = ["cr_lines"] }
@@ -39,6 +41,7 @@ ignored = ["wayland-backend"]
 workspace = true
 
 [dev-dependencies]
+rot-search.workspace = true
 rot-sys.workspace = true
 rot-layout.workspace = true
 rot-base = { workspace = true, features = ["count-alloc"] }

@@ -1,29 +1,37 @@
 use std::cmp::Reverse;
 
-use rot_core::fuzzy;
 use rot_kdbx::Uuid;
+use rot_search::Field;
 
 use crate::paths;
 use crate::view::EntrySummary;
 
-const TITLE_PENALTY: u8 = 0;
-const PATH_PENALTY: u8 = 1;
-const USERNAME_PENALTY: u8 = 1;
-const URL_PENALTY: u8 = 1;
-const TAG_PENALTY: u8 = 2;
-const NOTES_PENALTY: u8 = 4;
-
 pub struct Index {
     rows: Vec<(EntrySummary, String)>,
+    finder: rot_search::Index,
 }
 
 impl Index {
     pub fn new(rows: Vec<(EntrySummary, String)>) -> Index {
-        Index { rows }
+        let mut finder = rot_search::Index::new();
+        for (i, (s, notes)) in rows.iter().enumerate() {
+            let keywords = std::iter::once(s.username.as_str())
+                .chain(s.tags.iter().map(String::as_str))
+                .chain(s.urls.iter().map(String::as_str))
+                .map(|k| (Field::Keywords, k));
+            let parts = std::iter::once((Field::Title, s.title.as_str()))
+                .chain(keywords)
+                .chain([
+                    (Field::Description, notes.as_str()),
+                    (Field::Crumb, s.path.as_str()),
+                ]);
+            finder.add(i as u32, parts);
+        }
+        Index { rows, finder }
     }
 }
 
-type Hit<'a> = (u8, Reverse<bool>, Reverse<u64>, &'a str, Uuid);
+type Hit<'a> = (Reverse<u32>, Reverse<bool>, Reverse<u64>, &'a str, Uuid);
 
 #[derive(Default)]
 struct Parsed {
@@ -100,24 +108,26 @@ pub fn query(index: &Index, text: &str) -> Vec<Uuid> {
     let p = parse(text);
     let want_trash = p.states.iter().any(|s| s == "trash");
     let free = p.text.join(" ");
+    let candidates: Vec<(u32, usize)> = if free.trim().is_empty() {
+        (0..index.rows.len()).map(|i| (0, i)).collect()
+    } else {
+        index
+            .finder
+            .search(&free)
+            .into_iter()
+            .map(|h| (h.score, h.id as usize))
+            .collect()
+    };
     let mut hits: Vec<Hit<'_>> = Vec::new();
-    for (s, notes) in &index.rows {
+    for (score, i) in candidates {
+        let Some((s, _)) = index.rows.get(i) else {
+            continue;
+        };
         if s.in_trash != want_trash || !filters_match(s, &p) {
             continue;
         }
-        let mut fields: Vec<(&str, u8)> = vec![
-            (s.title.as_str(), TITLE_PENALTY),
-            (s.path.as_str(), PATH_PENALTY),
-            (s.username.as_str(), USERNAME_PENALTY),
-            (notes.as_str(), NOTES_PENALTY),
-        ];
-        fields.extend(s.urls.iter().map(|u| (u.as_str(), URL_PENALTY)));
-        fields.extend(s.tags.iter().map(|t| (t.as_str(), TAG_PENALTY)));
-        let Some(tier) = fuzzy::score_fields(&free, &fields) else {
-            continue;
-        };
         hits.push((
-            tier,
+            Reverse(score),
             Reverse(s.favourite),
             Reverse(s.uses),
             s.title.as_str(),

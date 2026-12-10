@@ -1,18 +1,22 @@
 #[cfg(feature = "accessibility")]
 mod a11y;
+mod about;
 mod anim;
 mod clipboard;
 mod dialog;
 mod edit;
 pub mod env;
 pub mod fields;
+mod finder;
 mod form;
 pub mod geom;
 mod image;
+mod keys_window;
 pub mod layout;
 mod paint;
 mod popup;
 pub mod prefs;
+mod recent;
 
 mod report;
 mod scrollbar;
@@ -31,14 +35,17 @@ mod widget;
 mod widgets;
 mod zoom;
 
+pub use about::About;
 pub use anim::Tween;
 pub use clipboard::{ClipData, TEXT_MIMES, pick_mime};
 pub use dialog::{
-    BodyBuilder, ButtonRole, DialogBody, DialogButton, DialogId, DialogOut, DialogResult,
-    DialogSpec, DialogState, DialogWidth, MESSAGE_CANCEL, MESSAGE_CONFIRM, MessageDialog, Value,
+    BodyBuilder, ButtonRole, DISCARD_CANCEL, DISCARD_DISCARD, DISCARD_SAVE, DialogBody,
+    DialogButton, DialogId, DialogOut, DialogResult, DialogSpec, DialogState, DialogWidth,
+    MESSAGE_CANCEL, MESSAGE_CONFIRM, MessageDialog, Value, confirm_discard,
 };
 pub use edit::{EditKind, History, Step, TextEdit, wipe};
 pub use env::Env;
+pub use finder::{Field, Finder, Found};
 pub use form::{DetailRow, FormFill, FormRow, detail_grid, detail_row, form_field, form_row};
 pub use geom::{Bounds, PxRect};
 pub use image::{Image, ImageStore, icon, set_icon_resolver};
@@ -48,6 +55,7 @@ pub use popup::{
     Adjust, IRect, KeyAction, Placement, PopupContent, PopupResult, PopupSpec, Positioner, Side,
     WidgetPopup,
 };
+pub use recent::{RECENT, RecentChoice, recent_choice, recent_item, recent_menu, set_recent};
 pub use ropey;
 pub use rot_core::uri::uri_list_paths;
 pub use rot_text::{
@@ -67,6 +75,7 @@ pub use theme::{Edge, Look, LookOverride, Metrics, Theme, Tone, WidthClass};
 pub use thumbs::{Ready as ThumbReady, Thumbs};
 pub use ui::{AccessDelta, AccessNode, DropTarget, FrameTime, TimerId, Ui};
 pub use video::{NativeSurface, VideoSurface};
+pub use zeroize::Zeroizing;
 pub use waker::{JobFailed, Message, Waker};
 pub use wayland::{
     Anchor, App, Extent, Host, KeyboardMode, LayerSpec, MultiApp, State as WlState, SurfaceKind,

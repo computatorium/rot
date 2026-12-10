@@ -232,6 +232,7 @@ pub struct Cell<'a> {
 
     pub tone: Tone,
     pub bold: bool,
+    pub marks: Vec<std::ops::Range<usize>>,
 }
 
 impl<'a> Cell<'a> {
@@ -255,6 +256,10 @@ impl<'a> Cell<'a> {
     }
     pub fn bold(mut self, b: bool) -> Cell<'a> {
         self.bold = b;
+        self
+    }
+    pub fn marks(mut self, marks: Vec<std::ops::Range<usize>>) -> Cell<'a> {
+        self.marks = marks;
         self
     }
 }
@@ -1920,6 +1925,9 @@ impl<M: TableModel> Widget for Table<M> {
                     (false, t) => cx.theme.tone(&look, t),
                 };
                 cx.painter.text(cx.text, &layout, x as f32, y, c);
+                if !selected {
+                    super::paint_marks(cx, &layout, (x as f32, y), &cell.marks, &look);
+                }
             }
             cx.painter.set_clip(vis);
             if self.drop_key == Some(self.model.key(i)) {

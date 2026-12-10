@@ -419,6 +419,39 @@ impl MessageDialog {
     }
 }
 
+pub const DISCARD_CANCEL: u32 = 0;
+pub const DISCARD_SAVE: u32 = 1;
+pub const DISCARD_DISCARD: u32 = 2;
+
+pub fn confirm_discard(names: &[String]) -> DialogSpec {
+    let names = names.to_vec();
+    let summary = if names.len() == 1 {
+        "This document has changes that are not saved. If you do not save them, they will be lost."
+    } else {
+        "These documents have changes that are not saved. If you do not save them, they will be lost."
+    };
+    DialogSpec::new(
+        "Save changes?",
+        DialogBody::Custom(Box::new(move |ui, body| {
+            ui.add(body, Label::new(summary).wrap(true), Layout::default());
+            for n in names {
+                ui.add(
+                    body,
+                    Label::new(format!("\u{2022} {n}")).wrap(true),
+                    Layout::default(),
+                );
+            }
+        })),
+    )
+    .button(DialogButton::new(DISCARD_DISCARD, "Discard", ButtonRole::Secondary).destructive())
+    .button(DialogButton::new(
+        DISCARD_CANCEL,
+        "Cancel",
+        ButtonRole::Cancel,
+    ))
+    .button(DialogButton::new(DISCARD_SAVE, "Save", ButtonRole::Primary))
+}
+
 #[derive(Debug, PartialEq)]
 pub enum DialogOut {
     Close(DialogResult),

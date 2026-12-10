@@ -217,6 +217,14 @@ impl Shortcuts {
             .any(|b| b.command == command && b.chord.matches(k))
     }
 
+    pub fn chords_for(&self, command: &str) -> Vec<String> {
+        self.bindings
+            .iter()
+            .filter(|b| b.command == command)
+            .map(|b| b.chord.to_string())
+            .collect()
+    }
+
     pub fn chord_for(&self, command: &str) -> Option<String> {
         self.bindings
             .iter()

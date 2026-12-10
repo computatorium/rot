@@ -5,7 +5,6 @@ use rot_core::config::{self, Diagnostic, LayerTexts, Loaded, Migrations};
 use rot_core::schema::{self, Schema};
 use serde::Deserialize;
 
-use crate::dialog::{ButtonRole, DialogBody, DialogButton, DialogSpec};
 use crate::shortcut::Scope;
 use crate::ui::Ui;
 use crate::widgets::{Menu, MenuBar, MenuItem};
@@ -201,6 +200,36 @@ impl Component {
         )
     }
 
+    pub fn handle_help(
+        &self,
+        ui: &mut Ui,
+        bar: crate::widget::Id<MenuBar>,
+        about: &crate::About,
+        command: &str,
+    ) -> bool {
+        match command {
+            "help" => {
+                let spec = ui.get(bar).map(|b| {
+                    crate::keys_window::shortcuts_dialog(
+                        about.name,
+                        b,
+                        &self.schema,
+                        ui.shortcuts(),
+                    )
+                });
+                if let Some(spec) = spec {
+                    ui.open_dialog(spec);
+                }
+                true
+            }
+            "about" => {
+                ui.open_dialog(crate::about::about_dialog(about));
+                true
+            }
+            _ => false,
+        }
+    }
+
     pub fn open_preferences(&self, ui: &mut Ui, focus: Option<&str>) -> Option<String> {
         match config::user_file(self.schema.component()) {
             Ok(file) => {
@@ -230,22 +259,6 @@ pub fn problem_line(problems: &[Diagnostic]) -> Option<String> {
     )
 }
 
-pub fn help_dialog(app: &str, text: &str) -> DialogSpec {
-    DialogSpec::new(format!("{app} help"), DialogBody::Text(text.to_string()))
-        .modal(false)
-        .button(DialogButton::new(0, "Close", ButtonRole::Cancel))
-}
-
-pub fn about_dialog(name: &str, version: &str, what: &str) -> DialogSpec {
-    DialogSpec::new(
-        format!("About {name}"),
-        DialogBody::Text(format!(
-            "{name} {version}\n\n{what}\n\nPart of Rot. Configuration lives in ~/.config/rot/."
-        )),
-    )
-    .button(DialogButton::new(0, "Close", ButtonRole::Cancel))
-}
-
 #[derive(Default)]
 pub struct MenuSpec {
     pub file: Vec<MenuItem>,
@@ -261,6 +274,8 @@ pub struct MenuSpec {
     pub zoom: bool,
 
     pub fullscreen: bool,
+
+    pub close: Option<&'static str>,
 }
 
 pub fn standard_menu_bar(spec: MenuSpec) -> MenuBar {
@@ -271,44 +286,45 @@ pub fn standard_menu_bar(spec: MenuSpec) -> MenuBar {
         v.extend(tail);
         v
     };
-    let file = with_sep(
-        spec.file,
-        vec![
-            MenuItem::new("&Close", "close"),
-            MenuItem::new("&Quit", "quit"),
-        ],
-    );
-    let prefs = vec![MenuItem::new("&Preferences", "preferences")];
+    let mut ending = Vec::new();
+    if let Some(label) = spec.close {
+        ending.push(MenuItem::new(label, "close"));
+    }
+    ending.push(MenuItem::new("Quit", "quit"));
+    let file = with_sep(spec.file, ending);
+    let prefs = vec![MenuItem::new("Preferences", "preferences")];
     let edit = with_sep(spec.edit, prefs);
     let help = with_sep(
-        vec![MenuItem::new("&Help", "help")],
-        with_sep(spec.help, vec![MenuItem::new("&About", "about")]),
+        vec![MenuItem::new("Keyboard shortcuts", "help")],
+        with_sep(spec.help, vec![MenuItem::new("About", "about")]),
     );
     let mut view = spec.view;
     if spec.zoom {
         if !view.is_empty() {
             view.push(MenuItem::separator());
         }
-        view.push(MenuItem::new("Zoom &In", "zoom_in"));
-        view.push(MenuItem::new("Zoom &Out", "zoom_out"));
-        view.push(MenuItem::new("&Reset Zoom", "zoom_reset"));
+        view.push(MenuItem::new("Zoom in", "zoom_in"));
+        view.push(MenuItem::new("Zoom out", "zoom_out"));
+        view.push(MenuItem::new("Reset zoom", "zoom_reset"));
     }
     if spec.fullscreen {
         if !view.is_empty() {
             view.push(MenuItem::separator());
         }
-        view.push(MenuItem::new("F&ull Screen", "fullscreen").checkable(false));
+        view.push(MenuItem::new("Full screen", "fullscreen").checkable(false));
     }
-    let mut menus = vec![("&File".to_string(), Menu::new(file))];
+    let mut menus = vec![("File".to_string(), Menu::new(file))];
     if !edit.is_empty() {
-        menus.push(("&Edit".to_string(), Menu::new(edit)));
+        menus.push(("Edit".to_string(), Menu::new(edit)));
     }
     if !view.is_empty() {
-        menus.push(("&View".to_string(), Menu::new(view)));
+        menus.push(("View".to_string(), Menu::new(view)));
     }
     for (title, items) in spec.menus {
         menus.push((title, Menu::new(items)));
     }
-    menus.push(("&Help".to_string(), Menu::new(help)));
-    MenuBar::new(menus)
+    menus.push(("Help".to_string(), Menu::new(help)));
+    let mut bar = MenuBar::new(menus);
+    bar.auto_mnemonics();
+    bar
 }

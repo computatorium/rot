@@ -1,0 +1,59 @@
+component = "platform"
+schema = 1
+title = "Platform shortcuts"
+
+[[command]]
+name = "new"
+chord = "Ctrl+N"
+scope = "global"
+label = "New"
+menu = "File"
+
+[[command]]
+name = "open"
+chord = "Ctrl+O"
+scope = "global"
+label = "Open"
+menu = "File"
+
+[[command]]
+name = "save"
+chord = "Ctrl+S"
+scope = "global"
+label = "Save"
+menu = "File"
+
+[[command]]
+name = "save_as"
+chord = "Ctrl+Shift+S"
+scope = "global"
+label = "Save as"
+menu = "File"
+
+[[command]]
+name = "print"
+chord = "Ctrl+P"
+scope = "global"
+label = "Print"
+menu = "File"
+
+[[command]]
+name = "replace"
+chord = "Ctrl+H"
+scope = "global"
+label = "Replace"
+menu = "Edit"
+
+[[command]]
+name = "find_next"
+chord = "F3"
+scope = "global"
+label = "Find next"
+menu = "Edit"
+
+[[command]]
+name = "find_previous"
+chord = "Shift+F3"
+scope = "global"
+label = "Find previous"
+menu = "Edit"

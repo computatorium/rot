@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+use zeroize::Zeroizing;
+
 pub const TEXT_MIMES: [&str; 5] = [
     "text/plain;charset=utf-8",
     "UTF8_STRING",
@@ -8,7 +10,7 @@ pub const TEXT_MIMES: [&str; 5] = [
     "TEXT",
 ];
 
-pub(crate) type Producer = Arc<dyn Fn() -> Vec<u8> + Send + Sync>;
+pub(crate) type Producer = Arc<dyn Fn() -> Zeroizing<Vec<u8>> + Send + Sync>;
 
 #[derive(Clone, Default)]
 pub struct ClipData {
@@ -25,19 +27,19 @@ impl ClipData {
         let mut d = ClipData::new();
         for m in TEXT_MIMES {
             let t = text.clone();
-            d = d.with(m, move || t.as_bytes().to_vec());
+            d = d.with(m, move || Zeroizing::new(t.as_bytes().to_vec()));
         }
         d
     }
 
-    pub fn with(mut self, mime: &str, f: impl Fn() -> Vec<u8> + Send + Sync + 'static) -> ClipData {
+    pub fn with(mut self, mime: &str, f: impl Fn() -> Zeroizing<Vec<u8>> + Send + Sync + 'static) -> ClipData {
         self.formats.push((mime.to_string(), Arc::new(f)));
         self
     }
 
     pub fn with_bytes(self, mime: &str, bytes: impl Into<Arc<[u8]>>) -> ClipData {
         let b: Arc<[u8]> = bytes.into();
-        self.with(mime, move || b.to_vec())
+        self.with(mime, move || Zeroizing::new(b.to_vec()))
     }
 
     pub fn mimes(&self) -> impl Iterator<Item = &str> {
@@ -48,7 +50,7 @@ impl ClipData {
         self.formats.is_empty()
     }
 
-    pub fn produce(&self, mime: &str) -> Option<Vec<u8>> {
+    pub fn produce(&self, mime: &str) -> Option<Zeroizing<Vec<u8>>> {
         self.producer(mime).map(|f| f())
     }
 
