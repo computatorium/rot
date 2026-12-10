@@ -5,10 +5,10 @@ use rot_core::watch::{self, Guard};
 use rot_ui::standard::{Component, about_dialog, help_dialog, problem_line};
 use rot_ui::{
     Align, App, Button, Canvas, ClipData, Column, ColumnWidth, ComboBox, Container, DialogId,
-    DialogResult, Direction, Event, FILE_OK, FileDialog, FormFill, Id, JobFailed, Label, Layout,
-    LookOverride, MESSAGE_CONFIRM, MenuBar, MenuItem, MenuSpec, Message, MessageDialog, Separator,
-    Slider, Space, SplitPane, StatusBar, TEXT_MIMES, Table, Tabs, TextInput, Tone, Ui, Waker,
-    WidgetId, form_row, standard_menu_bar,
+    DialogResult, Direction, Elide, Event, FILE_OK, FileDialog, FormFill, Id, JobFailed, Label,
+    Layout, LookOverride, MESSAGE_CONFIRM, MenuBar, MenuItem, MenuSpec, Message, MessageDialog,
+    Separator, Slider, Space, SplitPane, StatusBar, TEXT_MIMES, Table, Tabs, TextInput, Tone, Ui,
+    Waker, WidgetId, form_row, standard_menu_bar,
 };
 use rot_ui::{Face, FacePin, Family, TextStyle};
 
@@ -19,6 +19,7 @@ use crate::install;
 use crate::meta::{self, Info, Traits};
 use crate::rows::{Row, Rows};
 
+const REGULAR_WEIGHT: u16 = 400;
 const SIZES: [f32; 9] = [8.0, 10.0, 12.0, 14.0, 18.0, 24.0, 36.0, 48.0, 72.0];
 const CATEGORIES: [&str; 9] = [
     "All families",
@@ -255,7 +256,11 @@ impl Fonts {
                 .pad(Space::Sm)
         };
         let preview_page = ui.add(tabs, Container::new(), page());
-        let controls = ui.add(preview_page, Container::new(), Layout::row().gap(Space::Sm));
+        let controls = ui.add(
+            preview_page,
+            Container::new(),
+            Layout::row().wrap().gap(Space::Sm),
+        );
         let language_tag = rot_core::locale::language_tag().unwrap_or_default();
         let initial = if cfg.fonts.sample.is_empty() {
             pangram(&language_tag).to_owned()
@@ -267,6 +272,7 @@ impl Fonts {
             TextInput::new().with_value(initial),
             Layout::default().grow(1.0),
         );
+        ui.update(sample, |t| t.select(0..0));
         let size = f64::from(cfg.fonts.size.clamp(8, 144));
         let slider = ui.add(
             controls,
@@ -290,7 +296,7 @@ impl Fonts {
         let preview = ui.add(
             preview_page,
             Container::new(),
-            Layout::scroll().gap(Space::Sm),
+            Layout::scroll().align(Align::Stretch).gap(Space::Sm),
         );
         let details_page = ui.add(tabs, Container::new(), page());
         let grid = ui.add(
@@ -300,7 +306,7 @@ impl Fonts {
         );
         let mut info = Vec::new();
         for key in INFO_KEYS {
-            let row = form_row(ui, grid, FormFill::Label);
+            let row = form_row(ui, grid, FormFill::Control);
             ui.add(
                 row.label,
                 Label::new(key).tone(Tone::Muted),
@@ -316,7 +322,7 @@ impl Fonts {
             details_page,
             Table::new(
                 vec![
-                    Column::new("Tag").chars(6.0),
+                    Column::new("Tag").width(ColumnWidth::Auto),
                     Column::new("OpenType feature").width(ColumnWidth::Fr(1.0)),
                     Column::new("Preview").chars(9.0),
                 ],
@@ -726,7 +732,9 @@ impl Fonts {
                 e.family
                     .faces
                     .iter()
-                    .position(|f| f.weight == 400 && !f.italic)
+                    .enumerate()
+                    .min_by_key(|(_, f)| (f.italic, f.weight.abs_diff(REGULAR_WEIGHT)))
+                    .map(|(i, _)| i)
             })
             .unwrap_or(0);
         self.overrides.clear();
@@ -1003,7 +1011,9 @@ impl Fonts {
             };
             let label = ui.add(
                 parent,
-                Label::new(t).wrap(mode != Mode::Waterfall),
+                Label::new(t)
+                    .wrap(mode != Mode::Waterfall)
+                    .elide(Elide::End),
                 Layout::default(),
             );
             ui.set_look(label.id(), LookOverride::font(style));

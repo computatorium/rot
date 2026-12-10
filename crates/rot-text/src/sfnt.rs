@@ -7,6 +7,7 @@ const HEADER_LEN: usize = 12;
 const RECORD_LEN: usize = 16;
 const MAX_TABLES: usize = 512;
 const MAX_TABLE_BYTES: u64 = 64 << 20;
+const MAX_FACES: u32 = 1024;
 const ALIGN: usize = 4;
 
 #[derive(Clone, Copy)]
@@ -81,6 +82,20 @@ impl Directory {
         let start = u64::from(r.offset).checked_add(at)?;
         let end = start.checked_add(len)?;
         (at.checked_add(len)? <= u64::from(r.length) && end <= self.len).then_some(start)
+    }
+}
+
+pub fn face_count(path: &Path) -> u32 {
+    let Ok(mut file) = File::open(path) else {
+        return 0;
+    };
+    let Some(head) = read_at(&mut file, 0, HEADER_LEN) else {
+        return 0;
+    };
+    if head.get(..4) == Some(TTC_TAG.as_slice()) {
+        be32(&head, 8).unwrap_or(0).min(MAX_FACES)
+    } else {
+        1
     }
 }
 

@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -7,6 +8,8 @@ use parley::FontContext;
 use parley::fontique::{
     Blob, FamilyId, FontInfo, FontInfoOverride, FontStyle, FontWeight, FontWidth, SourceKind,
 };
+
+use swash::StringId;
 
 use crate::{TextSystem, sfnt};
 
@@ -127,6 +130,34 @@ impl TextSystem {
 
     pub fn families(&mut self) -> Vec<Family> {
         self.sweep_pins();
+        let paths = self.font_paths();
+        let mut groups: BTreeMap<String, Vec<Face>> = BTreeMap::new();
+        for path in paths {
+            let scanned = self
+                .scanned
+                .entry(path.clone())
+                .or_insert_with(|| scan_file(&path));
+            for s in scanned.iter() {
+                groups
+                    .entry(s.family.clone())
+                    .or_default()
+                    .push(s.face.clone());
+            }
+        }
+        let mut out: Vec<Family> = groups
+            .into_iter()
+            .map(|(name, mut faces)| {
+                faces.sort_by(|a, b| {
+                    (a.italic, a.weight, &a.style).cmp(&(b.italic, b.weight, &b.style))
+                });
+                Family { name, faces }
+            })
+            .collect();
+        out.sort_by_cached_key(|f| f.name.to_lowercase());
+        out
+    }
+
+    fn font_paths(&mut self) -> BTreeSet<PathBuf> {
         let names: Vec<String> = self
             .fcx
             .collection
@@ -134,22 +165,18 @@ impl TextSystem {
             .filter(|n| !n.starts_with(PIN_PREFIX))
             .map(str::to_owned)
             .collect();
-        let mut out: Vec<Family> = names
-            .into_iter()
-            .filter_map(|name| {
-                let info = self.fcx.collection.family_by_name(&name)?;
-                let mut faces: Vec<Face> = info.fonts().iter().filter_map(face_of).collect();
-                if faces.is_empty() {
-                    return None;
+        let mut paths = BTreeSet::new();
+        for name in names {
+            let Some(info) = self.fcx.collection.family_by_name(&name) else {
+                continue;
+            };
+            for f in info.fonts() {
+                if let SourceKind::Path(p) = f.source().kind() {
+                    paths.insert(p.to_path_buf());
                 }
-                faces.sort_by(|a, b| {
-                    (a.italic, a.weight, &a.style).cmp(&(b.italic, b.weight, &b.style))
-                });
-                Some(Family { name, faces })
-            })
-            .collect();
-        out.sort_by_cached_key(|f| f.name.to_lowercase());
-        out
+            }
+        }
+        paths
     }
 
     pub fn add_font_file(&mut self, p: &Path) -> Result<Vec<String>> {
@@ -262,6 +289,7 @@ impl TextSystem {
             std::mem::take(&mut t.live)
         };
         self.added.retain(|p| p.is_file());
+        self.scanned.clear();
         self.fcx = FontContext::new();
         self.fcx.collection.load_fonts_from_paths(&self.added);
         for mut s in live {
@@ -275,18 +303,74 @@ impl TextSystem {
     }
 }
 
-fn face_of(f: &FontInfo) -> Option<Face> {
-    let SourceKind::Path(path) = f.source().kind() else {
-        return None;
+pub(crate) struct Scanned {
+    family: String,
+    face: Face,
+}
+
+const NAME_TABLE: &[u8; 4] = b"name";
+const OS2_TABLE: &[u8; 4] = b"OS/2";
+const OS2_BYTES: u32 = 64;
+const OS2_WEIGHT_AT: usize = 4;
+const OS2_WIDTH_AT: usize = 6;
+const OS2_SELECTION_AT: usize = 62;
+const SELECTION_ITALIC: u16 = 1;
+const SELECTION_OBLIQUE: u16 = 1 << 9;
+const DEFAULT_WEIGHT: u16 = 400;
+const WIDTH_RATIOS: [f32; 9] = [0.5, 0.625, 0.75, 0.875, 1.0, 1.125, 1.25, 1.5, 2.0];
+const SCAN_TABLES: [(&[u8; 4], u32); 2] = [(NAME_TABLE, u32::MAX), (OS2_TABLE, OS2_BYTES)];
+
+fn be16(b: &[u8], at: usize) -> Option<u16> {
+    Some(u16::from_be_bytes(b.get(at..at + 2)?.try_into().ok()?))
+}
+
+fn name_of(font: &swash::FontRef<'_>, preferred: StringId, fallback: StringId) -> Option<String> {
+    let read = |id: StringId| {
+        let strings = font.localized_strings();
+        let found = strings
+            .find_by_id(id, Some("en"))
+            .or_else(|| strings.find_by_id(id, None))?;
+        let text: String = found.chars().collect();
+        let text = text.trim().to_owned();
+        (!text.is_empty()).then_some(text)
     };
-    let weight = rot_base::px(f.weight().value(), 1.0).clamp(1, 1000) as u16;
-    let italic = !matches!(f.style(), FontStyle::Normal);
-    Some(Face {
-        style: style_name(weight, f.width().ratio(), italic),
-        weight,
-        italic,
-        path: path.to_path_buf(),
-        index: f.index(),
+    read(preferred).or_else(|| read(fallback))
+}
+
+fn scan_file(path: &Path) -> Vec<Scanned> {
+    (0..sfnt::face_count(path))
+        .filter_map(|index| scan_face(path, index))
+        .collect()
+}
+
+fn scan_face(path: &Path, index: u32) -> Option<Scanned> {
+    let data = sfnt::subset(path, index, &SCAN_TABLES)?;
+    let font = swash::FontRef::from_index(&data, 0)?;
+    let family = name_of(&font, StringId::TypographicFamily, StringId::Family)?;
+    let os2 = font.table(swash::tag_from_bytes(OS2_TABLE));
+    let field = |at: usize| os2.and_then(|t| be16(t, at));
+    let weight = field(OS2_WEIGHT_AT)
+        .filter(|w| *w > 0)
+        .unwrap_or(DEFAULT_WEIGHT)
+        .clamp(1, 1000);
+    let width = field(OS2_WIDTH_AT)
+        .and_then(|w| usize::from(w).checked_sub(1))
+        .and_then(|i| WIDTH_RATIOS.get(i))
+        .copied()
+        .unwrap_or(1.0);
+    let italic =
+        field(OS2_SELECTION_AT).is_some_and(|s| s & (SELECTION_ITALIC | SELECTION_OBLIQUE) != 0);
+    let style = name_of(&font, StringId::TypographicSubFamily, StringId::SubFamily)
+        .unwrap_or_else(|| style_name(weight, width, italic));
+    Some(Scanned {
+        family,
+        face: Face {
+            style,
+            weight,
+            italic,
+            path: path.to_path_buf(),
+            index,
+        },
     })
 }
 

@@ -91,6 +91,7 @@ pub struct TextSystem {
     pub(crate) added: Vec<std::path::PathBuf>,
     pub(crate) pins: std::rc::Rc<std::cell::RefCell<fonts::PinTable>>,
     pub(crate) mono: Option<(u32, std::collections::BTreeSet<String>)>,
+    pub(crate) scanned: std::collections::HashMap<std::path::PathBuf, Vec<fonts::Scanned>>,
 }
 
 impl Default for TextSystem {
@@ -125,6 +126,7 @@ impl TextSystem {
             added: Vec::new(),
             pins: Default::default(),
             mono: None,
+            scanned: std::collections::HashMap::new(),
         }
     }
 
