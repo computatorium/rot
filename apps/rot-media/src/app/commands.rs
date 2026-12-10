@@ -23,12 +23,20 @@ const VOLUME_STEP: f64 = 5.0;
 
 impl Media {
     fn act(&mut self, ui: &mut Ui, f: impl FnOnce(&Player) -> Result<(), String>) {
+        self.attempt(ui, f);
+    }
+
+    fn attempt(&mut self, ui: &mut Ui, f: impl FnOnce(&Player) -> Result<(), String>) -> bool {
         let r = match &self.player {
             Some(p) => f(p),
             None => Err("The player is not running.".to_string()),
         };
-        if let Err(e) = r {
-            self.problem(ui, e);
+        match r {
+            Ok(()) => true,
+            Err(e) => {
+                self.problem(ui, e);
+                false
+            }
         }
     }
 
@@ -415,8 +423,9 @@ impl Media {
         if let Err(e) = std::fs::create_dir_all(&dir) {
             return self.problem(ui, format!("Cannot create {}: {e}", dir.display()));
         }
-        self.act(ui, |p| p.screenshot(subs));
-        self.say(ui, format!("Screenshot saved to {}.", dir.display()));
+        if self.attempt(ui, |p| p.screenshot(subs)) {
+            self.say(ui, format!("Screenshot saved to {}.", dir.display()));
+        }
     }
 
     fn ab_loop(&mut self, ui: &mut Ui) {
