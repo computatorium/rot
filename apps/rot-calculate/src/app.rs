@@ -1,9 +1,10 @@
 use rot_core::config::{LayerTexts, Loaded as ConfigLoaded};
 use rot_ui::standard::{Component, problem_line};
 use rot_ui::{
-    Align, App, Button, ClipData, Container, Event, Id, JobFailed, Layout, List, ListRow, Menu,
-    MenuBar, MenuItem, MenuSpec, Message, Separator, Space, SplitPane, StatusBar, TEXT_MIMES,
-    TextArea, Tone, Track, Ui, Waker, WidgetId, standard_menu_bar,
+    Align, App, Button, ClipData, Container, DialogId, DialogResult, Event, FILE_OK, FileDialog,
+    Id, JobFailed, Layout, List, ListRow, Menu, MenuBar, MenuItem, MenuSpec, Message, Separator,
+    Space, SplitPane, StatusBar, TEXT_MIMES, TextArea, Tone, Track, Ui, Waker, WidgetId,
+    standard_menu_bar,
 };
 
 use crate::highlight::Highlight;
@@ -44,6 +45,7 @@ pub struct Calculator {
     waker: Option<Waker>,
     fetching: bool,
     preferences: Option<Option<String>>,
+    export_dialog: Option<DialogId>,
 }
 
 const ABOUT: rot_ui::About = rot_ui::about!("Calculate", "accessories-calculator");
@@ -111,7 +113,11 @@ fn menu_bar(calc: &Calc, mode: Mode) -> MenuBar {
     view.push(sep());
     view.push(item("Clear history", "clear_history"));
     standard_menu_bar(MenuSpec {
-        file: vec![item("New", "new")],
+        file: vec![
+            item("New", "new"),
+            sep(),
+            item("Export history\u{2026}", "export_history"),
+        ],
         edit: vec![
             item("Undo", "undo"),
             item("Redo", "redo"),
@@ -240,6 +246,7 @@ impl Calculator {
             waker: None,
             fetching: false,
             preferences,
+            export_dialog: None,
         };
         c.bind_keys(ui);
         c.fill_history(ui);
@@ -615,6 +622,31 @@ impl Calculator {
         true
     }
 
+    fn export_dialog(&mut self, ui: &mut Ui) {
+        if self.entries.is_empty() {
+            self.say(ui, "The history is empty.");
+            return;
+        }
+        let d = FileDialog::save("history.txt")
+            .title("Export history")
+            .filter("Text files", &["*.txt"])
+            .filter("All files", &["*"]);
+        self.export_dialog = Some(ui.open_file_dialog(d));
+    }
+
+    fn exported(&mut self, ui: &mut Ui, result: &DialogResult) {
+        if !result.is(FILE_OK) {
+            return;
+        }
+        let Some(path) = result.paths().into_iter().next() else {
+            return;
+        };
+        match store::export_history(&path, &self.entries) {
+            Ok(()) => self.say(ui, format!("Exported the history to {}.", path.display())),
+            Err(e) => self.problem(ui, format!("{e:#}")),
+        }
+    }
+
     fn command(&mut self, ui: &mut Ui, c: &str) {
         match c {
             "quit" | "close" => {
@@ -624,6 +656,7 @@ impl Calculator {
             c if self.component.handle_help(ui, self.menu, &ABOUT, c) => {}
             "preferences" => self.open_preferences(ui, None),
             "new" => self.clear(ui),
+            "export_history" => self.export_dialog(ui),
             "refresh" => self.evaluate(ui),
             "undo" => self.edit(ui, TextArea::undo),
             "redo" => self.edit(ui, TextArea::redo),
@@ -751,6 +784,10 @@ impl App for Calculator {
         match e {
             Event::CloseRequested => self.command(ui, "quit"),
             Event::Command(c) => self.command(ui, &c),
+            Event::DialogClosed(id, r) if self.export_dialog == Some(id) => {
+                self.export_dialog = None;
+                self.exported(ui, &r);
+            }
             Event::Changed(w) if w == self.editor => self.edited(ui),
             Event::SelectionChanged(w, _) if w == self.editor => self.refresh_status(ui),
             Event::Activated(w, row) if w == self.history => self.reuse(ui, row),

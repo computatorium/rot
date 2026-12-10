@@ -29,6 +29,17 @@ pub fn load_history() -> Vec<(String, String)> {
         .collect()
 }
 
+pub fn export_history(to: &std::path::Path, items: &[(String, String)]) -> Result<()> {
+    let mut text = String::new();
+    for (e, r) in items {
+        text.push_str(e);
+        text.push_str(" = ");
+        text.push_str(r);
+        text.push('\n');
+    }
+    atomic_write(to, text.as_bytes(), 0o644)
+}
+
 pub fn save_history(items: &[(String, String)]) -> Result<()> {
     let mut text = String::new();
     for (e, r) in items {
