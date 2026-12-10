@@ -7,7 +7,7 @@ use rot_ui::{
     Align, App, Button, ButtonStyle, ComboBox, Container, DialogId, DialogResult, Event, FormFill,
     Id, JobFailed, KeyCapture, Label, Layout, List, ListRow, LookOverride, MESSAGE_CONFIRM,
     MenuItem, MenuSpec, Message, MessageDialog, RadioGroup, SearchField, Separator, SidebarStack,
-    Space, SpinBox, StatusBar, Switch, TextInput, Tone, Track, Ui, Waker, WidgetId, Wire, form_row,
+    Space, SpinBox, StatusBar, Switch, TextInput, Tone, Ui, Waker, WidgetId, Wire, form_row,
 };
 
 use crate::backends::bluez::{AgentEvent, Answer, AskKind};
@@ -998,17 +998,18 @@ impl Settings {
             };
         }
 
-        let m = ui.theme().metrics;
         if let Kind::Value(v) = &item.kind {
-            let row = ui.add(
-                grp,
-                Container::new(),
-                Layout::grid_cols(&[Track::Px(m.form_label_w), Track::Fr(1.0)])
-                    .gap(Space::Md)
-                    .align(Align::Baseline),
+            let form = form_row(ui, grp, FormFill::Label);
+            ui.add(
+                form.label,
+                Label::new(item.label.clone()),
+                Layout::default(),
             );
-            ui.add(row, Label::new(item.label.clone()), Layout::default());
-            let value = ui.add(row, Label::new(v.clone()).wrap(true), Layout::default());
+            let value = ui.add(
+                form.control,
+                Label::new(v.clone()).wrap(true),
+                Layout::default(),
+            );
             return Shown {
                 item,
                 ctl: Ctl::Value(value),

@@ -7,8 +7,8 @@ use rot_core::locale::{self, CivilDate, DateStyle};
 use rot_sys::secret::Secret;
 use rot_ui::standard::{Component, problem_line};
 use rot_ui::{
-    Align, Ansi, App, Button, Canvas, ComboBox, Container, Edge, Event, Id, Justify, Label, Layout,
-    LookOverride, Message, Space, TextInput, TextRole, Tone, Track, Ui, Waker,
+    Align, Ansi, App, Button, Canvas, ComboBox, Container, Edge, Event, FormFill, Id, Justify,
+    Label, Layout, LookOverride, Message, Space, TextInput, TextRole, Tone, Ui, Waker, form_row,
 };
 
 use crate::Config;
@@ -71,8 +71,14 @@ fn role(ui: &mut Ui, id: impl Into<rot_ui::WidgetId>, text: TextRole) {
     );
 }
 
-fn field_label(ui: &mut Ui, grid: Id<Container>, text: &str) -> Id<Label> {
-    ui.add(grid, Label::new(text).tone(Tone::Muted), Layout::default())
+fn field_row(ui: &mut Ui, form: Id<Container>, text: &str) -> (Id<Label>, Id<Container>) {
+    let row = form_row(ui, form, FormFill::Control);
+    let label = ui.add(
+        row.label,
+        Label::new(text).tone(Tone::Muted),
+        Layout::default(),
+    );
+    (label, row.control)
 }
 
 fn text_of(ui: &Ui, id: Id<TextInput>) -> String {
@@ -418,22 +424,18 @@ fn build(
     let time = ui.add(head, Label::new(time), Layout::default());
     role(ui, time, TextRole::Title);
     let date = ui.add(head, Label::new(date).tone(Tone::Muted), Layout::default());
-    let grid = ui.add(
-        panel,
-        Container::new(),
-        Layout::grid_cols(&[Track::Auto, Track::Fr(1.0)]).gap(Space::Sm),
-    );
-    field_label(ui, grid, "User");
+    let grid = ui.add(panel, Container::new(), Layout::column().gap(Space::Sm));
+    let (_, control) = field_row(ui, grid, "User");
     let user = ui.add(
-        grid,
+        control,
         TextInput::new().with_value(user),
         Layout::default().grow(1.0),
     );
-    let prompt = field_label(ui, grid, PASSWORD);
-    let secret = ui.add(grid, TextInput::password(), Layout::default().grow(1.0));
-    field_label(ui, grid, "Session");
+    let (prompt, control) = field_row(ui, grid, PASSWORD);
+    let secret = ui.add(control, TextInput::password(), Layout::default().grow(1.0));
+    let (_, control) = field_row(ui, grid, "Session");
     let session = ui.add(
-        grid,
+        control,
         ComboBox::new(sessions.iter().map(|s| s.name.clone()), chosen),
         Layout::default().grow(1.0),
     );

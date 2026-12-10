@@ -4,7 +4,7 @@ use rot_sys::cancel::CancelToken;
 use rot_ui::{
     Align, Button, ButtonRole, Checkbox, Column, ComboBox, Container, DialogBody, DialogButton,
     DialogLogic, DialogResult, DialogSpec, DialogWidth, Event, FILE_OK, FileDialog, Finish, Id,
-    Label, Layout, LogicOut, Space, Table, Tone, Ui, Value, WidgetId,
+    Label, Layout, LogicOut, Space, Table, Tone, Ui, Value, WidgetId, form_field,
 };
 use rot_vault::interchange::{self, Column as Field, Format, ImportReport, Mapping};
 
@@ -177,12 +177,12 @@ impl DialogLogic for MappingDialog {
             Layout::default(),
         );
         ui.set_name(header, HEADER);
-        let grid = dialogs::grid(ui, col);
+        let grid = dialogs::form(ui, col);
         let mut roles = Vec::new();
         for i in 0..self.width {
-            dialogs::caption(ui, grid, &format!("Column {}", i + 1));
+            let control = form_field(ui, grid, &format!("Column {}", i + 1));
             let combo = ui.add(
-                grid,
+                control,
                 ComboBox::new(ROLES, guessed.get(i).copied().or(Some(0))),
                 Layout::default().grow(1.0),
             );

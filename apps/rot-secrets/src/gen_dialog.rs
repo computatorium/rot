@@ -5,7 +5,7 @@ use rot_ui::{
     Align, Button, ButtonRole, ButtonStyle, Checkbox, ComboBox, Container, DialogButton, DialogId,
     DialogLogic, DialogSpec, DialogWidth, Event, Finish, Id, Label, Layout, LevelMeter, List,
     ListRow, LogicOut, MESSAGE_CONFIRM, MessageDialog, RadioGroup, Slider, Space, SpinBox,
-    TextInput, Tone, Track, Ui, Value, WidgetId,
+    TextInput, Tone, Track, Ui, Value, WidgetId, form_field,
 };
 use rot_vault::generate::{
     self, Mode, Preset, Recipe, Repeats, Separator, SeparatorKind, SymbolSet, WordCase, WordList,
@@ -234,15 +234,8 @@ struct Generator {
     history: History,
 }
 
-fn grid(ui: &mut Ui, parent: impl Into<WidgetId>) -> Id<Container> {
-    let w = ui.theme().metrics.form_label_w;
-    ui.add(
-        parent,
-        Container::new(),
-        Layout::grid_cols(&[Track::Px(w), Track::Fr(1.0)])
-            .gap(Space::Sm)
-            .align(Align::Center),
-    )
+fn form(ui: &mut Ui, parent: impl Into<WidgetId>) -> Id<Container> {
+    ui.add(parent, Container::new(), Layout::column().gap(Space::Sm))
 }
 
 fn row(ui: &mut Ui, parent: impl Into<WidgetId>) -> Id<Container> {
@@ -253,10 +246,6 @@ fn row(ui: &mut Ui, parent: impl Into<WidgetId>) -> Id<Container> {
     )
 }
 
-fn caption(ui: &mut Ui, grid: Id<Container>, text: &str) {
-    ui.add(grid, Label::new(text), Layout::default());
-}
-
 fn spin(ui: &mut Ui, parent: Id<Container>, min: f64, max: f64) -> Id<SpinBox> {
     ui.add(
         parent,
@@ -265,9 +254,13 @@ fn spin(ui: &mut Ui, parent: Id<Container>, min: f64, max: f64) -> Id<SpinBox> {
     )
 }
 
-fn pair(ui: &mut Ui, grid: Id<Container>, text: &str, slider: (f64, f64), spin_max: f64) -> Pair {
-    caption(ui, grid, text);
-    let r = row(ui, grid);
+fn field_row(ui: &mut Ui, form: Id<Container>, text: &str) -> Id<Container> {
+    let control = form_field(ui, form, text);
+    row(ui, control)
+}
+
+fn pair(ui: &mut Ui, form: Id<Container>, text: &str, slider: (f64, f64), spin_max: f64) -> Pair {
+    let r = field_row(ui, form, text);
     let track = ui.add(
         r,
         Slider::new(slider.0, slider.1, slider.0)
@@ -354,9 +347,8 @@ impl Controls {
             Layout::default(),
         );
         ui.set_hidden(note, true);
-        let top = grid(ui, body);
-        caption(ui, top, "Preset");
-        let prow = row(ui, top);
+        let top = form(ui, body);
+        let prow = field_row(ui, top, "Preset");
         let preset = ui.add(
             prow,
             ComboBox::new(presets.iter().map(|p| p.name.clone()), Some(0)),
@@ -372,20 +364,20 @@ impl Controls {
             Button::new("Delete").style(ButtonStyle::Compact),
             Layout::default(),
         );
-        ui.add(top, Label::new(""), Layout::default());
+        let control = form_field(ui, top, "");
         let default = ui.add(
-            top,
+            control,
             Checkbox::new("Use for new items", false),
             Layout::default(),
         );
-        caption(ui, top, "Mode");
+        let control = form_field(ui, top, "Mode");
         let mode = ui.add(
-            top,
+            control,
             RadioGroup::new(labels(Mode::ALL, Mode::label), 0).horizontal(true),
             Layout::default(),
         );
 
-        let panels: Vec<Id<Container>> = Mode::ALL.iter().map(|_| grid(ui, body)).collect();
+        let panels: Vec<Id<Container>> = Mode::ALL.iter().map(|_| form(ui, body)).collect();
         let panel = |m: Mode| panels.get(m.index()).copied().unwrap_or(top);
 
         let g = panel(Mode::Characters);
@@ -394,8 +386,7 @@ impl Controls {
         let mut mins = Vec::new();
         let mut symbols_chars = None;
         for (i, name) in CLASSES.iter().enumerate() {
-            caption(ui, g, name);
-            let r = row(ui, g);
+            let r = field_row(ui, g, name);
             uses.push(ui.add(r, Checkbox::new("Use", true), Layout::default()));
             ui.add(
                 r,
@@ -408,8 +399,7 @@ impl Controls {
             }
         }
         let symbols_chars = symbols_chars?;
-        caption(ui, g, "Extra characters");
-        let r = row(ui, g);
+        let r = field_row(ui, g, "Extra characters");
         let custom = ui.add(r, TextInput::new(), Layout::default().grow(1.0));
         ui.add(
             r,
@@ -417,37 +407,33 @@ impl Controls {
             Layout::default(),
         );
         let custom_min = spin(ui, r, 0.0, 64.0);
-        caption(ui, g, "Leave out");
-        let r = row(ui, g);
+        let r = field_row(ui, g, "Leave out");
         let exclude = ui.add(r, TextInput::new(), Layout::default().grow(1.0));
         let lookalike = ui.add(r, Checkbox::new("Look-alikes", false), Layout::default());
-        caption(ui, g, "Repeats");
-        let repeats = combo(ui, g, labels(Repeats::ALL, Repeats::label));
+        let control = form_field(ui, g, "Repeats");
+        let repeats = combo(ui, control, labels(Repeats::ALL, Repeats::label));
 
         let g = panel(Mode::Passphrase);
         let words = pair(ui, g, "Words", (2.0, 32.0), 32.0);
-        caption(ui, g, "Separator");
-        let r = row(ui, g);
+        let r = field_row(ui, g, "Separator");
         let sep_kind = combo(ui, r, labels(SeparatorKind::ALL, SeparatorKind::label));
         let sep_text = ui.add(r, TextInput::new(), Layout::default().grow(1.0));
-        caption(ui, g, "Words are");
-        let case = combo(ui, g, labels(WordCase::ALL, WordCase::label));
-        caption(ui, g, "Add digits");
-        let add_digits = spin(ui, g, 0.0, 8.0);
-        caption(ui, g, "Add symbols");
-        let r = row(ui, g);
+        let control = form_field(ui, g, "Words are");
+        let case = combo(ui, control, labels(WordCase::ALL, WordCase::label));
+        let control = form_field(ui, g, "Add digits");
+        let add_digits = spin(ui, control, 0.0, 8.0);
+        let r = field_row(ui, g, "Add symbols");
         let add_symbols = spin(ui, r, 0.0, 8.0);
         let symbols_words = combo(ui, r, labels(SymbolSet::ALL, SymbolSet::label));
-        caption(ui, g, "Word list");
-        let r = row(ui, g);
+        let r = field_row(ui, g, "Word list");
         let list = Field::add(ui, r, &word_list_ty(), "")?;
 
         let g = panel(Mode::Pattern);
-        caption(ui, g, "Pattern");
-        let pattern = ui.add(g, TextInput::new(), Layout::default().grow(1.0));
-        ui.add(g, Label::new(""), Layout::default());
+        let control = form_field(ui, g, "Pattern");
+        let pattern = ui.add(control, TextInput::new(), Layout::default().grow(1.0));
+        let control = form_field(ui, g, "");
         let permute = ui.add(
-            g,
+            control,
             Checkbox::new("Shuffle the result", false),
             Layout::default(),
         );
@@ -460,16 +446,16 @@ impl Controls {
             (f64::from(PIN_MIN), f64::from(PIN_MAX)),
             f64::from(PIN_MAX),
         );
-        ui.add(g, Label::new(""), Layout::default());
+        let control = form_field(ui, g, "");
         let avoid = ui.add(
-            g,
+            control,
             Checkbox::new("Avoid obvious PINs", true),
             Layout::default(),
         );
 
         let g = panel(Mode::Pronounceable);
-        caption(ui, g, "Groups");
-        let groups = spin(ui, g, 1.0, 8.0);
+        let control = form_field(ui, g, "Groups");
+        let groups = spin(ui, control, 1.0, 8.0);
 
         inputs.extend([
             length.slider.id(),

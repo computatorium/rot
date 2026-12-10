@@ -1,7 +1,7 @@
 use rot_ui::{
-    Align, Ansi, Button, ButtonStyle, Canvas, Card, CardContent, Checkbox, ComboBox, Container, Id,
-    Justify, Label, Layout, List, LookOverride, Progress, Space, SpinBox, TextInput, TextRole,
-    Tone, Track, Ui, Widget, WidgetId,
+    Align, Ansi, Button, ButtonStyle, Canvas, Card, CardContent, Checkbox, ComboBox, Container,
+    FormFill, Id, Justify, Label, Layout, List, LookOverride, Progress, Space, SpinBox, TextInput,
+    TextRole, Tone, Ui, Widget, WidgetId, form_row,
 };
 
 use crate::engine::Env;
@@ -155,30 +155,23 @@ pub fn muted(ui: &mut Ui, parent: impl Into<WidgetId>, s: &str) -> Id<Label> {
     )
 }
 
-pub fn grid(ui: &mut Ui, parent: impl Into<WidgetId>) -> Id<Container> {
+pub fn form(ui: &mut Ui, parent: impl Into<WidgetId>) -> Id<Container> {
     ui.add(
         parent,
         Container::new(),
-        Layout::grid_cols(&[Track::Auto, Track::Fr(1.0)])
-            .gap(Space::Lg)
-            .shrink(0.0),
+        Layout::column().gap(Space::Lg).shrink(0.0),
     )
 }
 
-pub fn wide<W: Widget>(ui: &mut Ui, grid: Id<Container>, w: W) -> Id<W> {
-    ui.add(grid, w, Layout::default().span(2))
-}
-
-pub fn field<W: Widget>(
-    ui: &mut Ui,
-    grid: Id<Container>,
-    label: &str,
-    w: W,
-    max: f32,
-) -> (Id<W>, [WidgetId; 2]) {
-    let l = ui.add(grid, Label::new(label).tone(Tone::Muted), Layout::default());
-    let c = ui.add(grid, w, Layout::default().grow(1.0).max_w(max));
-    (c, [l.id(), c.id()])
+pub fn field<W: Widget>(ui: &mut Ui, form: Id<Container>, label: &str, w: W) -> (Id<W>, WidgetId) {
+    let row = form_row(ui, form, FormFill::Control);
+    ui.add(
+        row.label,
+        Label::new(label).tone(Tone::Muted),
+        Layout::default(),
+    );
+    let c = ui.add(row.control, w, Layout::default().grow(1.0));
+    (c, row.row.id())
 }
 
 pub fn disclosure(ui: &mut Ui, parent: Id<Container>) -> Disclosure {
@@ -351,7 +344,7 @@ pub fn build(
     let welcome = Welcome { busy };
 
     let p = add(ui, Screen::Locale);
-    let g = grid(ui, p);
+    let g = form(ui, p);
     let language = field(
         ui,
         g,
@@ -360,7 +353,6 @@ pub fn build(
             env.facts.locales.iter().cloned(),
             index_of(&env.facts.locales, &cfg.locale),
         ),
-        m.form_control_w,
     )
     .0;
     let keyboard = field(
@@ -371,7 +363,6 @@ pub fn build(
             env.facts.keymaps.iter().cloned(),
             index_of(&env.facts.keymaps, &cfg.keymap),
         ),
-        m.form_control_w,
     )
     .0;
     let zone = field(
@@ -382,7 +373,6 @@ pub fn build(
             env.facts.timezones.iter().cloned(),
             index_of(&env.facts.timezones, &cfg.timezone),
         ),
-        m.form_control_w,
     )
     .0;
     let locale = Locale {
@@ -398,8 +388,8 @@ pub fn build(
         List::new(Vec::new()).focusable(true),
         Layout::default().grow(1.0),
     );
-    let g = grid(ui, p);
-    let password = field(ui, g, "Password", TextInput::password(), m.form_control_w).0;
+    let g = form(ui, p);
+    let password = field(ui, g, "Password", TextInput::password()).0;
     let row = ui.add(p, Container::new(), Layout::row().gap(Space::Sm));
     let connect = ui.add(row, Button::new("Connect"), Layout::default());
     let refresh = ui.add(row, Button::new("Refresh"), Layout::default());
@@ -430,17 +420,15 @@ pub fn build(
     let disk = Disk { cards, plan };
 
     let p = add(ui, Screen::Storage);
-    let g = grid(ui, p);
-    let encrypt = wide(ui, g, Checkbox::new("Encrypt this disk", false));
-    let (pass, pass_a) = field(ui, g, "Passphrase", TextInput::password(), m.form_control_w);
-    let (pass2, pass_b) = field(
-        ui,
+    let g = form(ui, p);
+    let encrypt = ui.add(
         g,
-        "Repeat passphrase",
-        TextInput::password(),
-        m.form_control_w,
+        Checkbox::new("Encrypt this disk", false),
+        Layout::default(),
     );
-    let (size_box, size_rows) = field(ui, g, "Space for Rot", Container::new(), m.form_control_w);
+    let (pass, pass_a) = field(ui, g, "Passphrase", TextInput::password());
+    let (pass2, pass_b) = field(ui, g, "Repeat passphrase", TextInput::password());
+    let (size_box, size_rows) = field(ui, g, "Space for Rot", Container::new());
     ui.set_layout(size_box, Layout::row().gap(Space::Sm));
     let size = ui.add(
         size_box,
@@ -461,7 +449,7 @@ pub fn build(
         Button::new("Advanced").style(ButtonStyle::Compact),
         Layout::default().align_self(Align::Start),
     );
-    let advanced_box = grid(ui, p);
+    let advanced_box = form(ui, p);
     ui.set_hidden(advanced_box, true);
     let fs = field(
         ui,
@@ -471,7 +459,6 @@ pub fn build(
             crate::flow::storage::FILESYSTEMS.iter().map(|f| f.id()),
             Some(0),
         ),
-        m.form_control_w,
     )
     .0;
     let swap = field(
@@ -479,7 +466,6 @@ pub fn build(
         advanced_box,
         "Swap",
         ComboBox::new(crate::flow::storage::SWAPS.iter().map(|s| s.0), Some(0)),
-        m.form_control_w,
     )
     .0;
     let storage = Storage {
@@ -492,13 +478,12 @@ pub fn build(
         size_auto,
         pass,
         pass2,
-        size_rows: size_rows.to_vec(),
-        pass_rows: pass_a.into_iter().chain(pass_b).collect(),
+        size_rows: vec![size_rows],
+        pass_rows: vec![pass_a, pass_b],
     };
 
     let p = add(ui, Screen::User);
-    let g = grid(ui, p);
-    let f = m.form_control_w;
+    let g = form(ui, p);
     let full = field(
         ui,
         g,
@@ -506,7 +491,6 @@ pub fn build(
         TextInput::new()
             .with_value(&cfg.user.full_name)
             .placeholder("Same as the username"),
-        f,
     )
     .0;
     let name = field(
@@ -514,7 +498,6 @@ pub fn build(
         g,
         "Username",
         TextInput::new().with_value(&cfg.user.name),
-        f,
     )
     .0;
     let host = field(
@@ -522,32 +505,30 @@ pub fn build(
         g,
         "Computer name",
         TextInput::new().with_value(&cfg.hostname),
-        f,
     )
     .0;
-    let upass = field(ui, g, "Password", TextInput::password(), f).0;
-    let upass2 = field(ui, g, "Repeat password", TextInput::password(), f).0;
-    let admin = wide(
-        ui,
+    let upass = field(ui, g, "Password", TextInput::password()).0;
+    let upass2 = field(ui, g, "Repeat password", TextInput::password()).0;
+    let admin = ui.add(
         g,
         Checkbox::new("Make this account an administrator", cfg.user.admin),
+        Layout::default(),
     );
-    let (root, ra) = field(ui, g, "Administrator password", TextInput::password(), f);
+    let (root, ra) = field(ui, g, "Administrator password", TextInput::password());
     let (root2, rb) = field(
         ui,
         g,
         "Repeat administrator password",
         TextInput::password(),
-        f,
     );
-    let root_rows: Vec<WidgetId> = ra.into_iter().chain(rb).collect();
+    let root_rows: Vec<WidgetId> = vec![ra, rb];
     for id in &root_rows {
         ui.set_hidden(*id, cfg.user.admin);
     }
-    let updates = wide(
-        ui,
+    let updates = ui.add(
         g,
         Checkbox::new("Check for updates automatically", cfg.update_check),
+        Layout::default(),
     );
     muted(
         ui,
@@ -568,27 +549,13 @@ pub fn build(
     };
 
     let pk = add(ui, Screen::Packages);
-    let g = grid(ui, pk);
-    let profile = field(
-        ui,
-        g,
-        "Profile",
-        ComboBox::new(Vec::<String>::new(), None),
-        f,
-    )
-    .0;
-    let desktop = field(
-        ui,
-        g,
-        "Desktop",
-        ComboBox::new(Vec::<String>::new(), None),
-        f,
-    )
-    .0;
-    let multilib = wide(
-        ui,
+    let g = form(ui, pk);
+    let profile = field(ui, g, "Profile", ComboBox::new(Vec::<String>::new(), None)).0;
+    let desktop = field(ui, g, "Desktop", ComboBox::new(Vec::<String>::new(), None)).0;
+    let multilib = ui.add(
         g,
         Checkbox::new("Include 32-bit support, needed for Steam and Wine", false),
+        Layout::default(),
     );
     ui.set_hidden(multilib, env.facts.platform != "pc");
     let hardware = muted(ui, pk, "");
@@ -610,7 +577,7 @@ pub fn build(
 
     let p = add(ui, Screen::Review);
     let status = text(ui, p, "");
-    let summary = grid(ui, p);
+    let summary = form(ui, p);
     let warning = ui.add(
         p,
         Label::new("").wrap(true).tone(Tone::Warning),

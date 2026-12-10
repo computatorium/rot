@@ -6,7 +6,7 @@ use rot_kdbx::yubikey::Slot;
 use rot_sys::secret::Secret;
 use rot_ui::{
     Align, Button, ButtonStyle, ComboBox, Container, DialogId, DialogResult, Event, FileDialog, Id,
-    Label, Layout, RadioGroup, Slider, Space, TextInput, Tone, Ui, Value, WidgetId,
+    Label, Layout, RadioGroup, Slider, Space, TextInput, Tone, Ui, Value, WidgetId, form_field,
 };
 use rot_vault::generate::{self, Preset};
 use rot_vault::unlock::{Credentials, KdfKind, Security};
@@ -60,10 +60,10 @@ pub struct SecurityControls;
 
 impl SecurityControls {
     pub fn add(ui: &mut Ui, parent: Id<Container>, security: Security) {
-        let grid = dialogs::grid(ui, parent);
-        dialogs::caption(ui, grid, "Cipher");
+        let grid = dialogs::form(ui, parent);
+        let control = form_field(ui, grid, "Cipher");
         let cipher = ui.add(
-            grid,
+            control,
             ComboBox::new(
                 CIPHERS.iter().map(|(_, l)| *l),
                 CIPHERS.iter().position(|(c, _)| *c == security.cipher),
@@ -71,9 +71,9 @@ impl SecurityControls {
             Layout::default().align_self(Align::Start),
         );
         ui.set_name(cipher, CIPHER);
-        dialogs::caption(ui, grid, "Key derivation");
+        let control = form_field(ui, grid, "Key derivation");
         let kdf = ui.add(
-            grid,
+            control,
             ComboBox::new(
                 KdfKind::ALL.iter().map(|k| k.label()),
                 KdfKind::ALL.iter().position(|k| *k == security.kdf),
@@ -81,9 +81,9 @@ impl SecurityControls {
             Layout::default().align_self(Align::Start),
         );
         ui.set_name(kdf, KDF);
-        dialogs::caption(ui, grid, "Unlock time");
+        let control = form_field(ui, grid, "Unlock time");
         let seconds = ui.add(
-            grid,
+            control,
             Slider::new(SECONDS_MIN, SECONDS_MAX, SECONDS_DEFAULT)
                 .step(SECONDS_STEP)
                 .decimals(1)

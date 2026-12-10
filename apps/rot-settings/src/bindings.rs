@@ -3,9 +3,9 @@ use std::str::FromStr;
 use rot_core::chord::Chord;
 use rot_ui::{
     Button, ButtonRole, Cell, Column, ColumnWidth, ComboBox, Container, DialogButton, DialogId,
-    DialogLogic, DialogResult, DialogSpec, DialogWidth, Event, Finish, Id, KeyCapture, Label,
-    Layout, LogicOut, Message, Scope, SearchField, Shortcuts, Space, SpinBox, Table, TableModel,
-    TextInput, Tone, Track, Ui, Value, Waker, WidgetId,
+    DialogLogic, DialogResult, DialogSpec, DialogWidth, Event, Finish, FormFill, Id, KeyCapture,
+    Label, Layout, LogicOut, Message, Scope, SearchField, Shortcuts, Space, SpinBox, Table,
+    TableModel, TextInput, Tone, Ui, Value, Waker, WidgetId, form_row,
 };
 use rot_wm::action::{Action, ArgKind, KeyCombo, MAX_TAGS};
 use toml::Value as Toml;
@@ -365,7 +365,7 @@ const STEP_LIMIT: f64 = 32.0;
 const DELTA_STEP: f64 = 0.05;
 
 struct Args {
-    label: Id<Label>,
+    row: Id<Container>,
     text: Id<TextInput>,
     choice: Id<ComboBox>,
     ids: std::cell::RefCell<Vec<String>>,
@@ -378,14 +378,12 @@ struct Args {
 }
 
 impl Args {
-    fn add(ui: &mut Ui, grid: Id<Container>, now: &str) -> Args {
+    fn add(ui: &mut Ui, body: WidgetId, now: &str) -> Args {
         let grow = Layout::default().grow(1.0);
-        let label = ui.add(grid, Label::new("Argument"), Layout::default());
-        let cell = ui.add(
-            grid,
-            Container::new(),
-            Layout::column().gap(Space::Xs).grow(1.0),
-        );
+        let form = form_row(ui, body, FormFill::Control);
+        let label = form.row;
+        ui.add(form.label, Label::new("Argument"), Layout::default());
+        let cell = form.control;
         let num: f64 = now.trim().parse().unwrap_or(0.0);
         let text = ui.add(cell, TextInput::new().with_value(now.to_string()), grow);
         let choice = ui.add(cell, ComboBox::new(Vec::<String>::new(), None), grow);
@@ -424,7 +422,7 @@ impl Args {
             grow,
         );
         Args {
-            label,
+            row: label,
             text,
             choice,
             ids: std::cell::RefCell::new(Vec::new()),
@@ -443,7 +441,7 @@ impl Args {
             k.iter()
                 .any(|x| std::mem::discriminant(x) == std::mem::discriminant(&kind))
         };
-        ui.set_hidden(self.label, kind == ArgKind::None);
+        ui.set_hidden(self.row, kind == ArgKind::None);
         ui.set_hidden(
             self.text,
             !shows(&[ArgKind::Command, ArgKind::Name, ArgKind::WindowId]),
@@ -544,12 +542,6 @@ impl EditLogic {
 
 impl DialogLogic for EditLogic {
     fn build(&mut self, ui: &mut Ui, body: WidgetId, _primary: Option<Id<Button>>) {
-        let m = ui.theme().metrics;
-        let grid = ui.add(
-            body,
-            Container::new(),
-            Layout::grid_cols(&[Track::Px(m.form_label_w), Track::Fr(1.0)]).gap(Space::Sm),
-        );
         let (shortcut, action) = match &self.row {
             Some(r) => (shown_chord(&r.chord), r.action.clone()),
             None => (String::new(), String::new()),
@@ -559,22 +551,24 @@ impl DialogLogic for EditLogic {
             None => (action.clone(), String::new()),
         };
         let grow = Layout::default().grow(1.0);
-        ui.add(grid, Label::new("Shortcut"), Layout::default());
+        let form = form_row(ui, body, FormFill::Control);
+        ui.add(form.label, Label::new("Shortcut"), Layout::default());
         let chord = ui.add(
-            grid,
+            form.control,
             KeyCapture::new(shortcut)
                 .command(action.clone())
                 .registry(self.taken.clone()),
             grow,
         );
-        ui.add(grid, Label::new("Action"), Layout::default());
+        let form = form_row(ui, body, FormFill::Control);
+        ui.add(form.label, Label::new("Action"), Layout::default());
         let at = Action::VERBS.iter().position(|v| *v == verb_now);
         let verb = ui.add(
-            grid,
+            form.control,
             ComboBox::new(Action::VERBS.iter().map(|v| (*v).to_string()), at),
             grow,
         );
-        let args = Args::add(ui, grid, &arg_now);
+        let args = Args::add(ui, body, &arg_now);
         args.show(ui, &verb_now, &arg_now);
         let note = ui.add(
             body,

@@ -770,14 +770,15 @@ impl Installer {
                 let word = p.confirm_word();
                 ui.set_hidden(status, true);
                 for (label, value) in review::rows(&p) {
+                    let row = rot_ui::form_row(ui, summary, rot_ui::FormFill::Label);
                     ui.add(
-                        summary,
+                        row.label,
                         rot_ui::Label::new(label).tone(Tone::Muted),
                         rot_ui::Layout::default(),
                     );
                     ui.add(
-                        summary,
-                        rot_ui::Label::new(value),
+                        row.control,
+                        rot_ui::Label::new(value).wrap(true),
                         rot_ui::Layout::default(),
                     );
                 }

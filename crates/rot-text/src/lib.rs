@@ -89,6 +89,7 @@ pub struct TextSystem {
     pub(crate) placed: Vec<(cache::GlyphKey, i32, i32)>,
 
     pub(crate) added: Vec<std::path::PathBuf>,
+    pub(crate) pinned: Option<fonts::Pinned>,
     pub(crate) mono: Option<(u32, std::collections::BTreeSet<String>)>,
 }
 
@@ -122,6 +123,7 @@ impl TextSystem {
             config: RenderConfig::default(),
             placed: Vec::new(),
             added: Vec::new(),
+            pinned: None,
             mono: None,
         }
     }

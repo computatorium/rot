@@ -4,7 +4,7 @@ use rot_ui::fields::Field;
 use rot_ui::{
     Align, Button, ButtonRole, Checkbox, ComboBox, Container, DialogButton, DialogLogic,
     DialogResult, DialogSpec, DialogWidth, Event, Finish, Id, Label, Layout, LogicOut, Space,
-    SpinBox, Switch, TextInput, Tone, Ui, Value, WidgetId,
+    SpinBox, Switch, TextInput, Tone, Ui, Value, WidgetId, form_field,
 };
 use rot_vault::edit::VaultSettings;
 
@@ -165,11 +165,11 @@ impl DialogLogic for Dialog {
             super::vault_page::heading("General"),
             Layout::default(),
         );
-        let grid = dialogs::grid(ui, col);
+        let grid = dialogs::form(ui, col);
         let text = |ui: &mut Ui, grid: Id<Container>, label: &str, key: &str, value: &str| {
-            dialogs::caption(ui, grid, label);
+            let control = form_field(ui, grid, label);
             let id = ui.add(
-                grid,
+                control,
                 TextInput::new().with_value(value),
                 Layout::default().grow(1.0),
             );
@@ -179,16 +179,16 @@ impl DialogLogic for Dialog {
         self.name = Some(text(ui, grid, "Name", NAME, &s.name));
         text(ui, grid, "Description", DESCRIPTION, &s.description);
         text(ui, grid, "Default username", USERNAME, &s.default_username);
-        dialogs::caption(ui, grid, "Recycle bin");
+        let control = form_field(ui, grid, "Recycle bin");
         let recycle = ui.add(
-            grid,
+            control,
             Switch::new("Move deleted items to the Trash", s.recycle_bin_enabled),
             Layout::default(),
         );
         ui.set_name(recycle, RECYCLE);
-        dialogs::caption(ui, grid, "Compression");
+        let control = form_field(ui, grid, "Compression");
         let compress = ui.add(
-            grid,
+            control,
             Switch::new("Compress the vault file", s.compression),
             Layout::default(),
         );
@@ -198,14 +198,11 @@ impl DialogLogic for Dialog {
             super::vault_page::heading("History"),
             Layout::default(),
         );
-        let history = ui.add(
-            col,
-            Container::new(),
-            Layout::grid(3).gap(Space::Sm).align(Align::Center),
-        );
-        dialogs::caption(ui, history, "Versions kept");
+        let history = dialogs::form(ui, col);
+        let control = form_field(ui, history, "Versions kept");
+        let versions = inline(ui, control);
         let items = ui.add(
-            history,
+            versions,
             SpinBox::new(0.0, MAX_ITEMS, f64::from(s.history_max_items.max(0)))
                 .step(1.0)
                 .suffix(" per item"),
@@ -213,14 +210,15 @@ impl DialogLogic for Dialog {
         );
         ui.set_name(items, ITEMS);
         let items_all = ui.add(
-            history,
+            versions,
             Checkbox::new("Keep all", s.history_max_items < 0),
             Layout::default(),
         );
         ui.set_name(items_all, ITEMS_ALL);
-        dialogs::caption(ui, history, "Size limit");
+        let control = form_field(ui, history, "Size limit");
+        let limit = inline(ui, control);
         let size = ui.add(
-            history,
+            limit,
             SpinBox::new(0.0, MAX_MIB, to_mib(s.history_max_size))
                 .step(1.0)
                 .suffix(" MiB"),
@@ -228,7 +226,7 @@ impl DialogLogic for Dialog {
         );
         ui.set_name(size, SIZE);
         let size_all = ui.add(
-            history,
+            limit,
             Checkbox::new("No limit", s.history_max_size < 0),
             Layout::default(),
         );
@@ -529,4 +527,12 @@ impl Secrets {
             })),
         );
     }
+}
+
+fn inline(ui: &mut Ui, parent: Id<Container>) -> Id<Container> {
+    ui.add(
+        parent,
+        Container::new(),
+        Layout::row().gap(Space::Sm).align(Align::Center),
+    )
 }

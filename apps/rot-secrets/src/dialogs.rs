@@ -1,6 +1,6 @@
 use rot_ui::{
     Align, ButtonRole, Checkbox, ComboBox, Container, DialogBody, DialogButton, DialogSpec,
-    DialogWidth, Id, Label, Layout, Space, SpinBox, TextInput, Ui, WidgetId,
+    DialogWidth, Id, Layout, Space, SpinBox, TextInput, Ui, WidgetId, form_field,
 };
 
 use crate::config::Config;
@@ -32,28 +32,19 @@ pub const GPG_ALGORITHMS: [(&str, &str); 4] = [
     ("default", "GnuPG default"),
 ];
 
-pub fn grid(ui: &mut Ui, body: impl Into<WidgetId>) -> Id<Container> {
-    ui.add(
-        body,
-        Container::new(),
-        Layout::grid(2).gap(Space::Sm).align(Align::Center),
-    )
-}
-
-pub fn caption(ui: &mut Ui, grid: Id<Container>, text: &str) {
-    let w = ui.theme().metrics.form_label_w;
-    ui.add(grid, Label::new(text), Layout::default().width(w));
+pub fn form(ui: &mut Ui, body: impl Into<WidgetId>) -> Id<Container> {
+    ui.add(body, Container::new(), Layout::column().gap(Space::Sm))
 }
 
 fn text_row(
     ui: &mut Ui,
-    grid: Id<Container>,
+    form: Id<Container>,
     name: &str,
     text: &str,
     input: TextInput,
 ) -> WidgetId {
-    caption(ui, grid, text);
-    let id = ui.add(grid, input, Layout::default().grow(1.0));
+    let control = form_field(ui, form, text);
+    let id = ui.add(control, input, Layout::default().grow(1.0));
     ui.set_name(id, name);
     id.id()
 }
@@ -72,11 +63,11 @@ pub fn new_item(
     let spec = DialogSpec::new(
         "New item",
         DialogBody::Custom(Box::new(move |ui, body| {
-            let g = grid(ui, body);
+            let g = form(ui, body);
             if keyrings.len() > 1 {
-                caption(ui, g, "Keyring");
+                let control = form_field(ui, g, "Keyring");
                 let c = ui.add(
-                    g,
+                    control,
                     ComboBox::new(keyrings, Some(selected)),
                     Layout::default().grow(1.0),
                 );
@@ -88,9 +79,9 @@ pub fn new_item(
                 text_row(ui, g, URL, "Address", TextInput::new());
             }
             text_row(ui, g, SECRET, "Secret", TextInput::password());
-            ui.add(g, Label::new(""), Layout::default());
+            let control = form_field(ui, g, "");
             let c = ui.add(
-                g,
+                control,
                 Checkbox::new("Generate a password", generator),
                 Layout::default(),
             );
@@ -130,7 +121,7 @@ pub fn ssh_generate(cfg: &Config, comment: &str) -> DialogSpec {
     let spec = DialogSpec::new(
         "Generate an SSH key",
         DialogBody::Custom(Box::new(move |ui, body| {
-            let g = grid(ui, body);
+            let g = form(ui, body);
             let first = text_row(
                 ui,
                 g,
@@ -138,16 +129,16 @@ pub fn ssh_generate(cfg: &Config, comment: &str) -> DialogSpec {
                 "File name",
                 TextInput::new().with_value(default_name),
             );
-            caption(ui, g, "Type");
+            let control = form_field(ui, g, "Type");
             let k = ui.add(
-                g,
+                control,
                 ComboBox::new(["Ed25519", "RSA", "ECDSA"], Some(kind)),
                 Layout::default().align_self(Align::Start),
             );
             ui.set_name(k, KIND);
-            caption(ui, g, "Size (RSA, ECDSA)");
+            let control = form_field(ui, g, "Size (RSA, ECDSA)");
             let b = ui.add(
-                g,
+                control,
                 SpinBox::new(256.0, 16384.0, bits)
                     .step(256.0)
                     .suffix(" bits"),
@@ -169,9 +160,9 @@ pub fn ssh_generate(cfg: &Config, comment: &str) -> DialogSpec {
                 "Repeat the passphrase",
                 TextInput::password(),
             );
-            ui.add(g, Label::new(""), Layout::default());
+            let control = form_field(ui, g, "");
             let a = ui.add(
-                g,
+                control,
                 Checkbox::new("Add the key to the agent", agent),
                 Layout::default(),
             );
@@ -192,13 +183,13 @@ pub fn gpg_generate(cfg: &Config) -> DialogSpec {
     let spec = DialogSpec::new(
         "Generate an OpenPGP key",
         DialogBody::Custom(Box::new(move |ui, body| {
-            let g = grid(ui, body);
+            let g = form(ui, body);
             let first = text_row(ui, g, NAME, "Full name", TextInput::new());
             text_row(ui, g, EMAIL, "Email", TextInput::new());
             text_row(ui, g, COMMENT, "Comment", TextInput::new());
-            caption(ui, g, "Type");
+            let control = form_field(ui, g, "Type");
             let k = ui.add(
-                g,
+                control,
                 ComboBox::new(GPG_ALGORITHMS.iter().map(|(_, l)| *l), Some(algorithm)),
                 Layout::default().align_self(Align::Start),
             );

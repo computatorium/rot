@@ -2,7 +2,7 @@ use rot_sys::secret::Secret;
 use rot_ui::{
     Button, ButtonRole, Checkbox, ComboBox, DialogButton, DialogLogic, DialogResult, DialogSpec,
     DialogWidth, Event, Finish, Id, Label, Layout, LogicOut, SpinBox, TextInput, Tone, Ui, Value,
-    WidgetId,
+    WidgetId, form_field,
 };
 use rot_vault::otp::{self, Algorithm, Spec};
 use rot_vault::view::OTP;
@@ -133,22 +133,22 @@ impl DialogLogic for Setup {
                 .placeholder("otpauth://totp/\u{2026} or a base32 key"),
             Layout::default(),
         );
-        let grid = dialogs::grid(ui, col);
-        dialogs::caption(ui, grid, "Algorithm");
+        let grid = dialogs::form(ui, col);
+        let control = form_field(ui, grid, "Algorithm");
         let algorithm = ui.add(
-            grid,
+            control,
             ComboBox::new(Algorithm::ALL.iter().map(|a| a.name()), Some(0)),
             Layout::default().align_self(rot_ui::Align::Start),
         );
-        dialogs::caption(ui, grid, "Digits");
+        let control = form_field(ui, grid, "Digits");
         let digits = ui.add(
-            grid,
+            control,
             SpinBox::new(DIGITS_MIN, DIGITS_MAX, DIGITS_DEFAULT).step(1.0),
             Layout::default().align_self(rot_ui::Align::Start),
         );
-        dialogs::caption(ui, grid, "Period");
+        let control = form_field(ui, grid, "Period");
         let period = ui.add(
-            grid,
+            control,
             SpinBox::new(PERIOD_MIN, PERIOD_MAX, PERIOD_DEFAULT)
                 .step(1.0)
                 .suffix(" s"),

@@ -5,10 +5,10 @@ use rot_core::watch::{self, Guard};
 use rot_ui::standard::{Component, about_dialog, help_dialog, problem_line};
 use rot_ui::{
     Align, App, Button, Canvas, ClipData, Column, ColumnWidth, ComboBox, Container, DialogId,
-    DialogResult, Direction, Event, FILE_OK, FileDialog, Id, JobFailed, Label, Layout,
+    DialogResult, Direction, Event, FILE_OK, FileDialog, FormFill, Id, JobFailed, Label, Layout,
     LookOverride, MESSAGE_CONFIRM, MenuBar, MenuItem, MenuSpec, Message, MessageDialog, Separator,
-    Slider, Space, SplitPane, StatusBar, TEXT_MIMES, Table, Tabs, TextInput, Tone, Track, Ui,
-    Waker, WidgetId, standard_menu_bar,
+    Slider, Space, SplitPane, StatusBar, TEXT_MIMES, Table, Tabs, TextInput, Tone, Ui, Waker,
+    WidgetId, form_row, standard_menu_bar,
 };
 use rot_ui::{Face, Family, TextStyle};
 
@@ -98,6 +98,7 @@ pub struct Fonts {
     face: usize,
     loaded: Option<Loaded>,
     owner: Option<String>,
+    alias: Option<String>,
     names: Option<NameSearch>,
     overrides: Vec<([u8; 4], bool)>,
     pins: Vec<Pin>,
@@ -294,12 +295,21 @@ impl Fonts {
         let grid = ui.add(
             details_page,
             Container::new(),
-            Layout::grid_cols(&[Track::Auto, Track::Fr(1.0)]).gap(Space::Sm),
+            Layout::column().gap(Space::Sm),
         );
         let mut info = Vec::new();
         for key in INFO_KEYS {
-            ui.add(grid, Label::new(key).tone(Tone::Muted), Layout::default());
-            info.push(ui.add(grid, Label::new("").wrap(true), Layout::default().grow(1.0)));
+            let row = form_row(ui, grid, FormFill::Label);
+            ui.add(
+                row.label,
+                Label::new(key).tone(Tone::Muted),
+                Layout::default(),
+            );
+            info.push(ui.add(
+                row.control,
+                Label::new("").wrap(true),
+                Layout::default().grow(1.0),
+            ));
         }
         let features = ui.add(
             details_page,
@@ -362,6 +372,7 @@ impl Fonts {
             face: 0,
             loaded: None,
             owner: None,
+            alias: None,
             names: None,
             overrides: Vec::new(),
             pins: Vec::new(),
@@ -478,20 +489,10 @@ impl Fonts {
         self.entries = fams
             .into_iter()
             .map(|mut f| {
-                let mut seen: Vec<(u16, bool, String)> = Vec::new();
-                f.faces.sort_by_key(|x| !install::is_user(&x.path));
-                f.faces.retain(|x| {
-                    let key = (x.weight, x.italic, x.style.clone());
-                    if seen.contains(&key) {
-                        false
-                    } else {
-                        seen.push(key);
-                        true
-                    }
-                });
                 f.faces.sort_by(|a, b| {
                     (a.italic, a.weight, &a.style).cmp(&(b.italic, b.weight, &b.style))
                 });
+                disambiguate(&mut f.faces);
                 let user = f.faces.iter().any(|x| install::is_user(&x.path));
                 let preview = !user && f.faces.iter().any(|x| self.previews.contains(&x.path));
                 Entry {
@@ -754,6 +755,17 @@ impl Fonts {
                 cps: meta::codepoints(&bytes, f.index),
             })
         });
+        let face = self.face().map(|(_, f)| f.clone());
+        self.alias = {
+            let mut text = ui.env().text.borrow_mut();
+            match face {
+                Some(f) => text.pin_face(&f).ok(),
+                None => {
+                    text.unpin_face();
+                    None
+                }
+            }
+        };
         rot_sys::mem::release_heap();
         self.owner = None;
         self.names = None;
@@ -905,6 +917,7 @@ impl Fonts {
         let shown = self
             .face()
             .map(|(e, f)| (e.family.name.clone(), f.weight, f.italic));
+        let alias = self.alias.clone();
         let cps = self
             .loaded
             .as_ref()
@@ -914,7 +927,7 @@ impl Fonts {
             c.update(|g| {
                 g.set_cell(cell);
                 match shown {
-                    Some((name, w, i)) => g.show(&name, w, i, cps),
+                    Some((name, w, i)) => g.show(alias.as_deref().unwrap_or(&name), w, i, cps),
                     None => g.show("", 400, false, Vec::new()),
                 }
             });
@@ -952,7 +965,7 @@ impl Fonts {
         let ty = ui.theme().tokens.typography.clone();
         Some(
             TextStyle::ui(&ty)
-                .family(&e.family.name)
+                .family(self.alias.as_deref().unwrap_or(&e.family.name))
                 .weight(f.weight)
                 .italic(f.italic)
                 .with_size(size)
@@ -1546,6 +1559,17 @@ impl App for Fonts {
             }
             Event::DialogClosed(id, r) => self.dialog_closed(ui, id, r),
             _ => {}
+        }
+    }
+}
+
+fn disambiguate(faces: &mut [Face]) {
+    let styles: Vec<String> = faces.iter().map(|f| f.style.clone()).collect();
+    for f in faces.iter_mut() {
+        if styles.iter().filter(|s| **s == f.style).count() > 1
+            && let Some(name) = f.path.file_name().and_then(|n| n.to_str())
+        {
+            f.style = format!("{} ({name}#{})", f.style, f.index);
         }
     }
 }
