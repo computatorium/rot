@@ -15,7 +15,8 @@ fn rules(state: &AlertState) -> Vec<Group> {
                 op: Op::NotifyDnd { on },
             },
         )
-        .describe("Keep notifications out of the way. Critical ones still appear. Resets when the shell restarts."),
+        .describe("Keep notifications out of the way. Critical ones still appear. Resets when the shell restarts.")
+        .fallback(Op::NotifyDnd { on: false }, "off", on),
         None => Item::new(
             "notifications.dnd",
             "Do not disturb",

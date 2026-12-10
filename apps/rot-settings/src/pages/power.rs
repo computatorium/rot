@@ -4,6 +4,8 @@ use crate::model::{Group, Item, Kind, Page};
 
 pub const ID: &str = "power";
 
+const BALANCED: &str = "balanced";
+
 pub fn page(profiles: &Feed<Profiles>, battery: &Option<Battery>) -> Page {
     let profile_item = match profiles {
         Feed::Loading => Item::new(
@@ -26,7 +28,12 @@ pub fn page(profiles: &Feed<Profiles>, battery: &Option<Battery>) -> Page {
             Some(why) => format!("Performance is limited: {why}."),
             None => "Trade speed against battery life and heat.".to_string(),
         })
-        .keywords(["performance", "balanced", "saver", "battery"]),
+        .keywords(["performance", "balanced", "saver", "battery"])
+        .fallback(
+            Op::Profile(BALANCED.into()),
+            profile_label(BALANCED),
+            p.active != BALANCED,
+        ),
     };
     let battery_item = Item::new(
         "power.battery",

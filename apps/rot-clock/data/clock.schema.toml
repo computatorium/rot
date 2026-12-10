@@ -36,6 +36,7 @@ type = "choice"
 choices = [["locale", "As the language says"], ["24h", "24-hour"], ["12h", "12-hour"]]
 default = "locale"
 label = "Time format"
+keywords = ["date", "time", "24 hour", "12 hour", "am pm", "strftime"]
 help = "How times are written in every view."
 
 [[key]]
@@ -57,6 +58,7 @@ max = 60
 unit = "min"
 default = 5
 label = "Ring for"
+presets = [1, 2, 5, 10]
 help = "How long an alarm rings before it stops by itself."
 
 [[key]]
@@ -68,6 +70,7 @@ max = 60
 unit = "min"
 default = 10
 label = "Snooze for"
+presets = [5, 10, 15, 30]
 help = "How long a snoozed alarm waits before it rings again."
 
 [[key]]

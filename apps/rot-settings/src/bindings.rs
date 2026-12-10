@@ -219,7 +219,7 @@ impl Bindings {
         if layers.base(&key).is_some() {
             store::write(env, Target::WM, &key, &Toml::String(NONE.into()))
         } else {
-            store::reset(env, Target::WM, &key)
+            store::reset(env, &[(Target::WM, key.clone())])
         }
     }
 
@@ -313,7 +313,7 @@ impl DialogLogic for Bindings {
                         self.work(move |env| Bindings::remove_row(env, &r));
                     }
                 } else if id == b.restore.id() {
-                    self.work(|env| store::reset(env, Target::WM, TABLE));
+                    self.work(|env| store::reset(env, &[(Target::WM, TABLE.to_string())]));
                 } else {
                     return LogicOut::Pass;
                 }

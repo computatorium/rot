@@ -554,6 +554,14 @@ impl Ui {
     }
 
     pub fn layout(&mut self) {
+        self.layout_pass();
+        if let Some(id) = self.pending_reveal.take() {
+            self.reveal(id);
+            self.layout_pass();
+        }
+    }
+
+    fn layout_pass(&mut self) {
         self.flush_changed();
         self.sync_env();
         if !self.pending {

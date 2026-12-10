@@ -2,8 +2,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rot_core::config::{self, Migrations};
-use rot_core::schema::{Key, Schema, Ty};
+use rot_core::schema::{Applies, Key, Schema, Ty};
 use toml::{Table as TomlTable, Value as Toml};
+
+pub mod controls;
 
 use crate::DialogId;
 use crate::dialog::{
@@ -20,9 +22,10 @@ use crate::widget::{
     Change, Constraint, Container, Cx, Event, Id, MeasureCx, Measured, PaintCx, Widget, WidgetId,
 };
 use crate::widgets::{
-    Button, ButtonStyle, Cell, Checkbox, Column, ColumnWidth, KeyCapture, Label, SidebarStack,
-    SpinBox, Switch, Table, TableModel, TextInput,
+    Button, Cell, Checkbox, Column, ColumnWidth, KeyCapture, Label, SidebarStack, Switch, Table,
+    TableModel, TextInput,
 };
+use controls::{ListCtl, ListEdit, Mark, NumberCtl, NumberSpec, SubsetCtl, applies_note};
 
 const CLOSE: u32 = 0;
 const ROW_OK: u32 = 1;
@@ -47,6 +50,7 @@ pub fn preferences_dialog(
         status: None,
         debounce: None,
         dirty: Vec::new(),
+        advanced: Vec::new(),
         row_edit: None,
     };
     DialogSpec::with_logic(format!("{} preferences", schema.title()), Box::new(logic))
@@ -103,6 +107,13 @@ fn plain_key(path: &str, label: &str, ty: Ty) -> Key {
         label: label.to_string(),
         help: String::new(),
         unit: String::new(),
+        keywords: Vec::new(),
+        slider: false,
+        step: None,
+        presets: Vec::new(),
+        never: None,
+        applies: Applies::Live,
+        advanced: false,
     }
 }
 
@@ -217,14 +228,12 @@ impl TableModel for RowsModel {
 
 enum Ctl {
     Switch(Id<Switch>),
-    Spin(Id<SpinBox>),
+    Number(NumberCtl),
     Text(Id<TextInput>),
     Field(Field),
     Chord(Id<KeyCapture>),
-    Subset {
-        row: WidgetId,
-        boxes: Vec<(Id<Checkbox>, String)>,
-    },
+    Subset(SubsetCtl),
+    List(ListCtl),
     Rows {
         table: Id<Table<RowsModel>>,
         add: Id<Button>,
@@ -240,17 +249,18 @@ impl Ctl {
     fn main(&self) -> WidgetId {
         match self {
             Ctl::Switch(i) => i.id(),
-            Ctl::Spin(i) => i.id(),
+            Ctl::Number(n) => n.main(),
             Ctl::Text(i) | Ctl::Literal(i) => i.id(),
             Ctl::Field(f) => f.main(),
             Ctl::Chord(i) => i.id(),
-            Ctl::Subset { row, .. } => *row,
+            Ctl::Subset(s) => s.main(),
+            Ctl::List(l) => l.main(),
             Ctl::Rows { table, .. } => table.id(),
         }
     }
 
     fn typed(&self) -> bool {
-        matches!(self, Ctl::Spin(_) | Ctl::Text(_) | Ctl::Literal(_))
+        matches!(self, Ctl::Text(_) | Ctl::Literal(_))
     }
 }
 
@@ -258,10 +268,14 @@ struct Entry {
     path: String,
     ty: Ty,
     ctl: Ctl,
-    reset: Option<Id<Button>>,
+    mark: Option<Mark>,
+    row: WidgetId,
     help: Option<Id<Label>>,
     base_help: String,
     page: usize,
+    advanced: bool,
+    applies: Applies,
+    default: String,
 }
 
 struct Context<'a> {
@@ -271,8 +285,20 @@ struct Context<'a> {
 
 struct Made {
     ctl: Ctl,
-    reset: Option<Id<Button>>,
+    mark: Option<Mark>,
+    row: WidgetId,
     help: Id<Label>,
+}
+
+fn strings(v: Option<&Toml>) -> Vec<String> {
+    v.and_then(Toml::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Toml::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn parse_literal(text: &str) -> Option<Toml> {
@@ -299,7 +325,10 @@ fn make(
     nested: bool,
 ) -> Made {
     let form = form_row(ui, grid, FormFill::Control);
-    ui.add(form.label, Label::new(key.label.clone()), Layout::default());
+    let titled = with_reset.then(|| Mark::title(ui, form.label, &key.label, &[]));
+    if titled.is_none() {
+        ui.add(form.label, Label::new(key.label.clone()), Layout::default());
+    }
     let cell = form.control;
     let line = ui.add(cell, Container::new(), Layout::row().gap(Space::Sm));
     let grow = Layout::default().grow(1.0);
@@ -310,25 +339,10 @@ fn make(
             Switch::new("", value.and_then(Toml::as_bool).unwrap_or(false)),
             Layout::default(),
         )),
-        Ty::Int { .. } | Ty::Float { .. } => {
-            let (min, max) = key.ty.bounds().unwrap_or_default();
-            let is_int = matches!(key.ty, Ty::Int { .. });
-            let mut spin = SpinBox::new(min, max, number_of(value));
-            if is_int {
-                spin = spin.step(1.0).decimals(0);
-            } else {
-                let step = if max - min < f64::from(i32::MAX) {
-                    (max - min) / 100.0
-                } else {
-                    1.0
-                };
-                spin = spin.step(step).decimals(2);
-            }
-            if !key.unit.is_empty() {
-                spin = spin.suffix(format!(" {}", key.unit));
-            }
-            Ctl::Spin(ui.add(line, spin, Layout::default()))
-        }
+        Ty::Int { .. } | Ty::Float { .. } => match NumberSpec::of(key) {
+            Some(spec) => Ctl::Number(NumberCtl::add(ui, line, &spec, number_of(value))),
+            None => Ctl::Literal(ui.add(line, TextInput::new(), grow)),
+        },
         Ty::String => Ctl::Text(ui.add(line, TextInput::new().with_value(text_of(value)), grow)),
         Ty::Chord => {
             let command = key.path.strip_prefix(KEYS).unwrap_or(&key.path);
@@ -338,31 +352,11 @@ fn make(
             Ctl::Chord(ui.add(line, kc, grow))
         }
         Ty::Subset { from } => {
-            let row = ui.add(
-                line,
-                Container::new(),
-                Layout::row().gap(Space::Sm).wrap().grow(1.0),
-            );
-            let chosen: Vec<&str> = value
-                .and_then(Toml::as_array)
-                .map(|a| a.iter().filter_map(Toml::as_str).collect())
-                .unwrap_or_default();
-            let names: Vec<&str> = config::lookup(cx.effective, from)
-                .and_then(Toml::as_array)
-                .map(|a| a.iter().filter_map(Toml::as_str).collect())
-                .unwrap_or_default();
-            let boxes = names
-                .into_iter()
-                .map(|n| {
-                    let on = chosen.contains(&n);
-                    let id = ui.add(row, Checkbox::new(n, on), Layout::default());
-                    (id, n.to_string())
-                })
-                .collect();
-            Ctl::Subset {
-                row: row.id(),
-                boxes,
-            }
+            let names = strings(config::lookup(cx.effective, from));
+            Ctl::Subset(SubsetCtl::add(ui, line, &strings(value), &names))
+        }
+        Ty::List(item) if matches!(**item, Ty::String) => {
+            Ctl::List(ListCtl::add(ui, line, &strings(value)))
         }
         ty if Field::wants(ty) => match Field::add(ui, line, ty, &text_of(value)) {
             Some(f) => Ctl::Field(f),
@@ -398,29 +392,37 @@ fn make(
             }
         },
     };
-    let reset = with_reset.then(|| {
-        ui.add(
-            line,
-            Button::new("Reset").style(ButtonStyle::Compact),
-            Layout::default(),
-        )
-    });
+    let mark = titled.map(|m| m.with_reset(ui, line));
+    let help_line = help_text(key);
     let help = ui.add(
         cell,
-        Label::new(key.help.clone()).wrap(true).tone(Tone::Muted),
+        Label::new(help_line.clone()).wrap(true).tone(Tone::Muted),
         Layout::default(),
     );
-    if key.help.is_empty() {
+    if help_line.is_empty() {
         ui.set_hidden(help, true);
     }
-    Made { ctl, reset, help }
+    Made {
+        ctl,
+        mark,
+        row: form.row.id(),
+        help,
+    }
+}
+
+fn help_text(key: &Key) -> String {
+    match applies_note(key.applies) {
+        Some(note) if key.help.is_empty() => note.to_string(),
+        Some(note) => format!("{} {note}", key.help),
+        None => key.help.clone(),
+    }
 }
 
 fn read(ui: &Ui, ctl: &Ctl, ty: &Ty) -> Option<Toml> {
     Some(match ctl {
         Ctl::Switch(i) => Toml::Boolean(ui.get(*i)?.value()),
-        Ctl::Spin(i) => {
-            let v = ui.get(*i)?.value();
+        Ctl::Number(n) => {
+            let v = n.value(ui)?;
             match ty {
                 Ty::Int { .. } => Toml::Integer((v + 0.5).floor() as i64),
                 _ => Toml::Float(v),
@@ -429,13 +431,8 @@ fn read(ui: &Ui, ctl: &Ctl, ty: &Ty) -> Option<Toml> {
         Ctl::Text(i) => Toml::String(ui.get(*i)?.value().to_string()),
         Ctl::Field(f) => Toml::String(f.value(ui)?),
         Ctl::Chord(i) => Toml::String(ui.get(*i)?.value().to_string()),
-        Ctl::Subset { boxes, .. } => Toml::Array(
-            boxes
-                .iter()
-                .filter(|(b, _)| ui.get(*b).is_some_and(|b| b.value()))
-                .map(|(_, n)| Toml::String(n.clone()))
-                .collect(),
-        ),
+        Ctl::Subset(sub) => Toml::Array(sub.value(ui).into_iter().map(Toml::String).collect()),
+        Ctl::List(l) => Toml::Array(l.value(ui).into_iter().map(Toml::String).collect()),
         Ctl::Rows { table, .. } => ui.get(*table)?.model().value(),
         Ctl::Literal(i) => parse_literal(ui.get(*i)?.value())?,
     })
@@ -448,10 +445,7 @@ fn put(ui: &mut Ui, ctl: &Ctl, value: Option<&Toml>) {
             let on = value.and_then(Toml::as_bool).unwrap_or(false);
             ui.update(*i, |w| w.set_value(on));
         }
-        Ctl::Spin(i) => {
-            let n = number_of(value);
-            ui.update(*i, |w| w.set_value(n));
-        }
+        Ctl::Number(c) => c.set(ui, number_of(value)),
         Ctl::Text(i) => {
             ui.update(*i, |w| w.set_value(text));
         }
@@ -459,16 +453,8 @@ fn put(ui: &mut Ui, ctl: &Ctl, value: Option<&Toml>) {
         Ctl::Chord(i) => {
             ui.update(*i, |w| w.set_value(text));
         }
-        Ctl::Subset { boxes, .. } => {
-            let chosen: Vec<&str> = value
-                .and_then(Toml::as_array)
-                .map(|a| a.iter().filter_map(Toml::as_str).collect())
-                .unwrap_or_default();
-            for (b, n) in boxes {
-                let on = chosen.contains(&n.as_str());
-                ui.update(*b, |w| w.set_value(on));
-            }
-        }
+        Ctl::Subset(sub) => sub.set(ui, &strings(value)),
+        Ctl::List(l) => l.set(ui, &strings(value)),
         Ctl::Rows { table, .. } => {
             ui.update(*table, |t| t.update(|m| m.set(value)));
         }
@@ -506,6 +492,7 @@ struct PrefsLogic {
     status: Option<Id<Label>>,
     debounce: Option<Id<Debounce>>,
     dirty: Vec<usize>,
+    advanced: Vec<(Id<Checkbox>, usize)>,
     row_edit: Option<(DialogId, usize, Option<usize>)>,
 }
 
@@ -524,10 +511,12 @@ impl PrefsLogic {
     fn index_of(&self, id: WidgetId) -> Option<usize> {
         self.entries.iter().position(|e| {
             e.ctl.main() == id
-                || e.reset.is_some_and(|r| r.id() == id)
+                || e.mark.as_ref().and_then(Mark::reset_id) == Some(id)
                 || match &e.ctl {
                     Ctl::Field(f) => f.owns(id),
-                    Ctl::Subset { boxes, .. } => boxes.iter().any(|(b, _)| b.id() == id),
+                    Ctl::Number(n) => n.owns(id),
+                    Ctl::Subset(s) => s.owns(id),
+                    Ctl::List(l) => l.owns(id),
                     Ctl::Rows {
                         add,
                         edit,
@@ -557,7 +546,11 @@ impl PrefsLogic {
             config::set_key(&self.file, &path, value, self.schema.version(), &validate)
         };
         match result {
-            Ok(()) => self.say(ui, None),
+            Ok(()) => {
+                self.say(ui, None);
+                self.note_applies(ui, i);
+                self.sync_mark(ui, i);
+            }
             Err(err) => {
                 self.say(ui, Some(format!("{err:#}")));
                 if discrete {
@@ -567,10 +560,59 @@ impl PrefsLogic {
         }
     }
 
+    fn note_applies(&self, ui: &mut Ui, i: usize) {
+        let Some(e) = self.entries.get(i) else { return };
+        let message = match e.applies {
+            Applies::Live => return,
+            Applies::Restart => format!("Restart {} to apply.", self.schema.title()),
+            Applies::Login => "Log out to apply.".to_string(),
+        };
+        self.say(ui, Some(message));
+    }
+
+    fn sync_mark(&self, ui: &mut Ui, i: usize) {
+        let Some(e) = self.entries.get(i) else { return };
+        let Some(mark) = &e.mark else { return };
+        let eff = self.effective();
+        let modified = self
+            .schema
+            .key(&e.path)
+            .is_some_and(|k| k.differs(config::lookup(&eff, &e.path)));
+        mark.set(ui, modified, &e.default);
+    }
+
     fn refresh(&self, ui: &mut Ui, i: usize) {
         let Some(e) = self.entries.get(i) else { return };
         let eff = self.effective();
         put(ui, &e.ctl, config::lookup(&eff, &e.path));
+        self.sync_mark(ui, i);
+    }
+
+    fn control_event(&mut self, ui: &mut Ui, e: &Event) -> bool {
+        for i in 0..self.entries.len() {
+            let Some(ctl) = self.entries.get(i).map(|x| &x.ctl) else {
+                continue;
+            };
+            let outcome = match ctl {
+                Ctl::Number(n) => n.handle(ui, e).map(|v| v.map(|_| false)),
+                Ctl::Subset(s) => s.handle(e).then_some(Some(true)),
+                Ctl::List(l) => l.handle(ui, e).map(|edit| match edit {
+                    ListEdit::Typed => Some(false),
+                    ListEdit::Removed => Some(true),
+                    ListEdit::Added => None,
+                }),
+                _ => None,
+            };
+            if let Some(change) = outcome {
+                match change {
+                    Some(true) => self.store(ui, i),
+                    Some(false) => self.mark(ui, i),
+                    None => {}
+                }
+                return true;
+            }
+        }
+        false
     }
 
     fn field_event(&self, ui: &mut Ui, e: &Event) -> Option<(usize, bool)> {
@@ -700,14 +742,25 @@ impl PrefsLogic {
         cx: &Context<'_>,
     ) {
         let made = make(ui, grid, key, value, cx, true, false);
+        let default = key.default_text();
+        if let Some(mark) = &made.mark {
+            mark.set(ui, key.differs(value), &default);
+        }
+        if key.advanced {
+            ui.set_hidden(made.row, true);
+        }
         self.entries.push(Entry {
             path: key.path.clone(),
             ty: key.ty.clone(),
             ctl: made.ctl,
-            reset: made.reset,
+            mark: made.mark,
+            row: made.row,
             help: Some(made.help),
-            base_help: key.help.clone(),
+            base_help: help_text(key),
             page,
+            advanced: key.advanced,
+            applies: key.applies,
+            default,
         });
     }
 }
@@ -735,6 +788,14 @@ impl DialogLogic for PrefsLogic {
         self.stack = Some(stack);
         for g in &groups {
             let (grid, page) = self.add_page(ui, stack);
+            if schema.keys().iter().any(|k| k.group == g.id && k.advanced) {
+                let show = ui.add(
+                    grid,
+                    Checkbox::new("Show advanced settings", false),
+                    Layout::default(),
+                );
+                self.advanced.push((show, page));
+            }
             for k in schema.keys().iter().filter(|k| k.group == g.id) {
                 self.add_entry(ui, grid, page, k, config::lookup(&eff, &k.path), &cx);
             }
@@ -774,6 +835,18 @@ impl DialogLogic for PrefsLogic {
         if let Some((i, changed)) = self.field_event(ui, e) {
             if changed {
                 self.store(ui, i);
+            }
+            return LogicOut::Handled;
+        }
+        if self.control_event(ui, e) {
+            return LogicOut::Handled;
+        }
+        if let Event::Toggled(id, on) = e
+            && let Some((_, page)) = self.advanced.iter().find(|(b, _)| b.id() == *id)
+        {
+            let page = *page;
+            for entry in self.entries.iter().filter(|x| x.page == page && x.advanced) {
+                ui.set_hidden(entry.row, !*on);
             }
             return LogicOut::Handled;
         }
@@ -821,7 +894,9 @@ impl DialogLogic for PrefsLogic {
                 };
                 let is = |b: &Id<Button>| b.id() == *id;
                 match &entry.ctl {
-                    _ if entry.reset.as_ref().is_some_and(is) => self.reset(ui, i),
+                    _ if entry.mark.as_ref().and_then(Mark::reset_id) == Some(*id) => {
+                        self.reset(ui, i)
+                    }
                     Ctl::Rows { add, .. } if is(add) => self.open_row(ui, i, None),
                     Ctl::Rows { edit, .. } if is(edit) => {
                         if let Some(r) = self.selected_row(ui, i) {

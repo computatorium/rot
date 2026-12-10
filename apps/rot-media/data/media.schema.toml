@@ -29,6 +29,8 @@ max = 150
 unit = "%"
 default = 100
 label = "Start volume"
+keywords = ["loudness", "sound", "audio"]
+control = "slider"
 help = "The volume when Media starts."
 
 [[key]]
@@ -48,6 +50,7 @@ max = 3600
 unit = "s"
 default = 5
 label = "Small seek"
+keywords = ["skip", "jump", "forward"]
 help = "How far the Left and Right keys seek."
 
 [[key]]
@@ -59,6 +62,7 @@ max = 3600
 unit = "s"
 default = 60
 label = "Large seek"
+keywords = ["skip", "jump", "forward"]
 help = "How far the Up and Down keys seek."
 
 [[key]]
@@ -79,6 +83,8 @@ max = 60000
 unit = "ms"
 default = 2000
 label = "Hide the controls after"
+keywords = ["controls", "overlay"]
+presets = [1000, 2000, 3000, 5000]
 help = "How long the controls stay visible without mouse movement."
 
 [[key]]

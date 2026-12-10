@@ -37,7 +37,7 @@ impl Ui {
         if let Some(new) = id {
             self.deliver(new, &Input::FocusIn);
             self.damage_node(new);
-            self.scroll_into_view(new);
+            self.reveal(new);
         }
         self.access.focus = true;
     }
@@ -110,7 +110,12 @@ impl Ui {
         true
     }
 
-    pub(super) fn scroll_into_view(&mut self, id: WidgetId) {
+    pub fn scroll_into_view(&mut self, id: WidgetId) {
+        self.pending_reveal = Some(id);
+        self.mark(id, Dirty::PLACE);
+    }
+
+    pub(super) fn reveal(&mut self, id: WidgetId) {
         let Some(b) = self.node(id).map(|n| n.bounds) else {
             return;
         };

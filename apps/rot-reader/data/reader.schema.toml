@@ -75,6 +75,7 @@ max = 36.0
 unit = "pt"
 default = 11.0
 label = "Text size"
+step = 0.5
 help = "The font size of EPUB, FB2 and other reflowable books."
 
 [[key]]
@@ -94,6 +95,7 @@ max = 65536
 unit = "MB"
 default = 256
 label = "Page cache"
+advanced = true
 help = "Memory used to keep rendered pages ready."
 
 [[command]]

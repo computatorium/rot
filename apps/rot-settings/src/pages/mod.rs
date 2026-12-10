@@ -2,6 +2,7 @@ pub mod about;
 pub mod accessibility;
 pub mod appearance;
 pub mod bluetooth;
+pub mod catalog;
 pub mod datetime;
 pub mod defaults;
 pub mod displays;
@@ -56,6 +57,8 @@ pub struct Data {
     pub found: Vec<rot_desktop::printers::Found>,
     pub alerts: Feed<AlertState>,
 }
+
+pub use catalog::of as catalog;
 
 pub fn build_all(data: &Data) -> Vec<Page> {
     let mut pages = vec![

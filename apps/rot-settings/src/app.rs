@@ -3,12 +3,13 @@ use std::time::Duration;
 
 use anyhow::Result;
 use rot_sys::secret::Secret;
+use rot_ui::prefs::controls::{ListCtl, ListEdit, Mark, NumberCtl, SubsetCtl, applies_note};
 use rot_ui::{
-    Align, App, Button, ButtonStyle, ComboBox, Container, DialogId, DialogResult, Event, FormFill,
-    Id, JobFailed, KeyCapture, Label, Layout, List, ListRow, LookOverride, MESSAGE_CONFIRM,
-    MenuItem, MenuSpec, Message, MessageDialog, RadioGroup, SearchField, Separator, SidebarStack,
-    Space, SpinBox, StatusBar, Switch, TextInput, Tone, Ui, Waker, WidgetId, Wire, detail_grid,
-    detail_row, form_row,
+    Align, App, Button, ButtonStyle, Checkbox, ComboBox, Container, DialogId, DialogResult, Event,
+    FormFill, Id, JobFailed, KeyCapture, Label, Layout, List, ListRow, LookOverride,
+    MESSAGE_CONFIRM, MenuItem, MenuSpec, Message, MessageDialog, RadioGroup, SearchField,
+    Separator, SidebarStack, Space, StatusBar, Switch, TextInput, Tone, Ui, Waker, WidgetId, Wire,
+    detail_grid, detail_row, form_row,
 };
 
 use crate::backends::bluez::{AgentEvent, Answer, AskKind};
@@ -20,7 +21,7 @@ use crate::config::Config;
 use crate::debounce::{self, Debounce};
 use crate::dialogs;
 use crate::live::{Feed, Op, Update};
-use crate::model::{self, Action, Control, Item, Kind, Page, State, Toggle};
+use crate::model::{self, Action, Control, Finder, Found, Item, Kind, Page, State, Toggle};
 use crate::pages::about::About;
 use crate::pages::displays::{self, Applied, DisplayState, KEEP_SECONDS, Reverter};
 use crate::pages::updates::NewsItem;
@@ -32,14 +33,23 @@ use crate::store::{self, Env, Layers, Target};
 use crate::sys::{self, TimerState};
 use rot_core::config::{LayerTexts, Loaded};
 use rot_core::pacman::Recorded;
-use rot_core::schema::{PathKind, Source, Ty};
+use rot_core::schema::{Applies, PathKind, Source, Ty};
 use rot_ui::fields::Field;
 use rot_ui::standard::{Component, problem_line};
+
+const FLASH: Duration = Duration::from_millis(1600);
+const LIST_INLINE_MAX: usize = 8;
+const RESULTS_MAX: usize = 60;
+const RESET_LISTED: usize = 8;
+const CRUMB: &str = " \u{203a} ";
+const OPEN_PAGE: &str = "Open this page to change it.";
 
 enum Ctl {
     Combo(Id<ComboBox>),
     Radio(Id<RadioGroup>),
-    Spin(Id<SpinBox>),
+    Number(NumberCtl),
+    Subset(SubsetCtl),
+    List(ListCtl),
     Switch(Id<Switch>),
     Text(Id<TextInput>),
     Chord(Id<KeyCapture>),
@@ -62,7 +72,9 @@ impl Ctl {
         match self {
             Ctl::Combo(i) => i.id() == w,
             Ctl::Radio(i) => i.id() == w,
-            Ctl::Spin(i) => i.id() == w,
+            Ctl::Number(n) => n.owns(w),
+            Ctl::Subset(c) => c.owns(w),
+            Ctl::List(c) => c.owns(w),
             Ctl::Switch(i) => i.id() == w,
             Ctl::Text(i) => i.id() == w,
             Ctl::Chord(i) => i.id() == w,
@@ -78,7 +90,9 @@ impl Ctl {
         match self {
             Ctl::Combo(i) => vec![i.id()],
             Ctl::Radio(i) => vec![i.id()],
-            Ctl::Spin(i) => vec![i.id()],
+            Ctl::Number(n) => n.focusable(),
+            Ctl::Subset(c) => c.focusable(),
+            Ctl::List(c) => c.focusable(),
             Ctl::Switch(i) => vec![i.id()],
             Ctl::Text(i) => vec![i.id()],
             Ctl::Chord(i) => vec![i.id()],
@@ -99,24 +113,57 @@ impl Ctl {
 
 struct Shown {
     item: Item,
+    page: usize,
+    row: WidgetId,
     ctl: Ctl,
-    reset: Option<Id<Button>>,
+    mark: Option<Mark>,
     open: Option<Id<Button>>,
+    crumb: Option<Id<Button>>,
 }
 
 impl Shown {
+    fn plain(item: Item, page: usize, row: WidgetId, ctl: Ctl) -> Shown {
+        Shown {
+            item,
+            page,
+            row,
+            ctl,
+            mark: None,
+            open: None,
+            crumb: None,
+        }
+    }
+
+    fn reset_id(&self) -> Option<WidgetId> {
+        self.mark.as_ref().and_then(Mark::reset_id)
+    }
+
     fn focusable(&self) -> Vec<WidgetId> {
         let mut w = self.ctl.focusable();
-        w.extend(self.reset.map(|r| r.id()));
+        w.extend(self.reset_id());
         w.extend(self.open.map(|r| r.id()));
+        w.extend(self.crumb.map(|r| r.id()));
         w
     }
+}
+
+struct Header {
+    reset: Id<Button>,
+    advanced: Option<Id<Checkbox>>,
+    banner: Id<Label>,
 }
 
 struct View {
     content: Id<Container>,
     shown: Vec<Shown>,
     shape: Vec<String>,
+    header: Option<Header>,
+}
+
+struct Section {
+    title: Option<String>,
+    crumb: Option<(usize, String)>,
+    items: Vec<(Item, usize, Vec<std::ops::Range<usize>>)>,
 }
 
 type Act = fn(&Op) -> Result<(), String>;
@@ -193,6 +240,7 @@ enum FormKind {
 
 enum Ask {
     Wifi(Op),
+    ResetPage(Vec<(Target, String)>),
 
     Bluetooth { id: u64, kind: AskKind },
     Form(FormKind),
@@ -234,6 +282,7 @@ enum Msg {
         label: String,
         result: Result<store::Saved, String>,
         layers: Option<store::Loaded>,
+        notice: Option<(&'static str, String)>,
 
         refresh_on_err: bool,
         refresh_on_same: bool,
@@ -260,6 +309,10 @@ enum Msg {
     Live(Update),
 
     KeepTimeout {
+        token: u64,
+    },
+
+    Unflash {
         token: u64,
     },
 }
@@ -298,6 +351,11 @@ pub struct Settings {
 
     views: Vec<View>,
     query: String,
+    finder: Option<Finder>,
+    advanced_on: Vec<bool>,
+    banners: Vec<(&'static str, String)>,
+    flash: Option<(WidgetId, u64)>,
+    flash_seq: u64,
 
     status_owner: Option<&'static str>,
 
@@ -387,6 +445,7 @@ impl Settings {
             SidebarStack::new(titles).fixed_width(),
             Layout::row().align(Align::Stretch).grow(1.0),
         );
+        let pages_len = pages.len();
         let views = (0..=pages.len())
             .map(|_| View {
                 content: ui.add(
@@ -399,6 +458,7 @@ impl Settings {
                 ),
                 shown: Vec::new(),
                 shape: Vec::new(),
+                header: None,
             })
             .collect();
         ui.update(stack, |s| s.set_filter(Some((0..pages.len()).collect())));
@@ -418,6 +478,11 @@ impl Settings {
             status,
             views,
             query: String::new(),
+            finder: None,
+            advanced_on: vec![false; pages_len + 1],
+            banners: Vec::new(),
+            flash: None,
+            flash_seq: 0,
             status_owner: None,
             waker: None,
             debounce: Debounce::default(),
@@ -457,6 +522,7 @@ impl Settings {
 
     fn rebuild_pages(&mut self) {
         self.pages = pages::build_all(&self.data);
+        self.finder = None;
     }
 
     fn reload_layers(&mut self) -> Option<String> {
@@ -702,6 +768,7 @@ impl Settings {
                 refresh_on_err,
                 refresh_on_same,
                 same_note,
+                notice,
             } => match result {
                 Err(e) => {
                     if refresh_on_err {
@@ -717,7 +784,15 @@ impl Settings {
                         self.say(ui, note, false);
                     }
                 }
-                Ok(saved) => self.written(ui, target, &label, layers, saved.applied),
+                Ok(saved) => {
+                    if let Some((page, text)) = notice
+                        && !self.banners.iter().any(|(p, t)| *p == page && *t == text)
+                    {
+                        self.banners.push((page, text));
+                    }
+                    self.written(ui, target, &label, layers, saved.applied);
+                    self.sync_banners(ui);
+                }
             },
             Msg::Updates { pending, timer } => {
                 self.jobs.retain(|j| *j != Job::Updates);
@@ -769,6 +844,7 @@ impl Settings {
             }
             Msg::Live(u) => self.live(ui, u),
             Msg::KeepTimeout { token } => self.revert_displays(ui, token),
+            Msg::Unflash { token } => self.unflash(ui, token),
         }
         if self.quitting && self.idle() {
             ui.quit();
@@ -804,42 +880,98 @@ impl Settings {
         self.refresh_view(ui, v);
     }
 
-    fn sections(&self, v: usize) -> Vec<(String, Vec<Item>)> {
+    fn finder(&mut self) -> &Finder {
+        let pages = &self.pages;
+        self.finder
+            .get_or_insert_with(|| Finder::new(pages, pages::catalog))
+    }
+
+    fn has_advanced(&self, v: usize) -> bool {
+        self.pages.get(v).is_some_and(|p| {
+            p.groups
+                .iter()
+                .flat_map(|g| g.items.iter())
+                .any(|i| i.advanced)
+        })
+    }
+
+    fn banner_text(&self, v: usize) -> String {
+        let Some(page) = self.pages.get(v) else {
+            return String::new();
+        };
+        self.banners
+            .iter()
+            .filter(|(p, _)| *p == page.id)
+            .map(|(_, t)| t.as_str())
+            .collect::<Vec<_>>()
+            .join(". ")
+    }
+
+    fn sync_banners(&self, ui: &mut Ui) {
+        for (v, view) in self.views.iter().enumerate() {
+            let Some(h) = &view.header else { continue };
+            let text = self.banner_text(v);
+            ui.set_hidden(h.banner, text.is_empty());
+            ui.update(h.banner, |l| l.set_text(text));
+        }
+    }
+
+    fn sections(&mut self, v: usize) -> Vec<Section> {
         if let Some(page) = self.pages.get(v) {
+            let advanced = self.advanced_on.get(v).copied().unwrap_or(false);
             return page
                 .groups
                 .iter()
-                .map(|g| (g.title.clone(), g.items.clone()))
+                .map(|g| Section {
+                    title: Some(g.title.clone()),
+                    crumb: None,
+                    items: g
+                        .items
+                        .iter()
+                        .filter(|i| advanced || !i.advanced)
+                        .map(|i| (i.clone(), v, Vec::new()))
+                        .collect(),
+                })
+                .filter(|s| !s.items.is_empty())
                 .collect();
         }
-        let mut out: Vec<(usize, String, Vec<Item>)> = Vec::new();
-        for h in model::search(&self.pages, &self.query) {
-            let Some(page) = self.pages.get(h.page) else {
-                continue;
-            };
-            let Some(item) = page
-                .groups
-                .get(h.group)
-                .and_then(|g| g.items.get(h.item))
-                .cloned()
-            else {
-                continue;
-            };
-            if out
-                .iter()
-                .any(|(_, _, v)| v.iter().any(|i| i.id == item.id))
-            {
-                continue;
-            }
-            match out.iter_mut().find(|(p, _, _)| *p == h.page) {
-                Some((_, _, v)) => v.push(item),
-                None => out.push((h.page, page.title.to_string(), vec![item])),
-            }
-        }
-        out.into_iter().map(|(_, t, v)| (t, v)).collect()
+        let query = self.query.clone();
+        let found: Vec<Found> = self.finder().find(&query);
+        found
+            .into_iter()
+            .take(RESULTS_MAX)
+            .filter_map(|f| {
+                let page = self.pages.get(f.spot.page)?;
+                let (item, group) = match f.spot.item {
+                    Some(ii) => {
+                        let g = page.groups.get(f.spot.group)?;
+                        (g.items.get(ii)?.clone(), g.title.clone())
+                    }
+                    None => {
+                        let e = pages::catalog(page.id).get(f.spot.entry)?;
+                        let item = Item::new(
+                            format!("{}.catalog.{}", page.id, e.label),
+                            e.label,
+                            Kind::Value(OPEN_PAGE.into()),
+                        );
+                        (item, e.group.to_string())
+                    }
+                };
+                let crumb = if group == page.title {
+                    group
+                } else {
+                    format!("{}{CRUMB}{group}", page.title)
+                };
+                Some(Section {
+                    title: None,
+                    crumb: Some((f.spot.page, crumb)),
+                    items: vec![(item, f.spot.page, f.title)],
+                })
+            })
+            .collect()
     }
 
-    fn shape_of(item: &Item) -> String {
+    fn shape_of(item: &Item, page: usize, marks: &[std::ops::Range<usize>]) -> String {
         let kind = match &item.kind {
             Kind::Setting(s) => format!("setting {:?} {:?}", s.target, s.control),
             Kind::Edit { target, key } => format!("edit {target:?} {key}"),
@@ -847,14 +979,7 @@ impl Settings {
             Kind::Switch { .. } => "switch".into(),
             Kind::Value(_) => "value".into(),
             Kind::Pick { options, radio, .. } => format!("pick {radio} {options:?}"),
-            Kind::Level {
-                min,
-                max,
-                step,
-                decimals,
-                suffix,
-                ..
-            } => format!("level {min} {max} {step} {decimals} {suffix}"),
+            Kind::Level { spec, .. } => format!("level {spec:?}"),
             Kind::Flip { .. } => "flip".into(),
             Kind::Do { button, extra, .. } => {
                 format!("do {button} {:?}", extra.as_ref().map(|e| &e.0))
@@ -865,17 +990,65 @@ impl Settings {
                 empty,
             } => format!("rows {} {filter} {empty}", rows.is_empty()),
         };
-        format!("{}|{}|{}|{kind}", item.id, item.label, item.description)
+        format!(
+            "{}|{page}|{}|{}|{:?}|{marks:?}|{kind}",
+            item.id, item.label, item.description, item.applies
+        )
+    }
+
+    fn add_header(&self, ui: &mut Ui, parent: WidgetId, v: usize) -> Header {
+        let text = self.banner_text(v);
+        let banner = ui.add(
+            parent,
+            Label::new(text.clone()).wrap(true).tone(Tone::Warning),
+            Layout::default(),
+        );
+        ui.set_hidden(banner, text.is_empty());
+        let bar = ui.add(
+            parent,
+            Container::new(),
+            Layout::row().gap(Space::Md).align(Align::Center),
+        );
+        let reset = ui.add(
+            bar,
+            Button::new("Reset page\u{2026}").style(ButtonStyle::Compact),
+            Layout::default(),
+        );
+        let advanced = self.has_advanced(v).then(|| {
+            let on = self.advanced_on.get(v).copied().unwrap_or(false);
+            ui.add(
+                bar,
+                Checkbox::new("Show advanced settings", on),
+                Layout::default(),
+            )
+        });
+        Header {
+            reset,
+            advanced,
+            banner,
+        }
     }
 
     fn refresh_view(&mut self, ui: &mut Ui, v: usize) {
         let sections = self.sections(v);
+        let page_view = v < self.pages.len();
         let mut shape = Vec::new();
-        for (title, items) in &sections {
-            shape.push(format!("# {title}"));
-            shape.extend(items.iter().map(Self::shape_of));
+        if page_view {
+            shape.push(format!(
+                "header {} {}",
+                self.has_advanced(v),
+                self.advanced_on.get(v).copied().unwrap_or(false)
+            ));
         }
-        let searching = v == self.pages.len() && !self.query.trim().is_empty();
+        for s in &sections {
+            shape.push(format!(
+                "# {:?} {:?}",
+                s.title,
+                s.crumb.as_ref().map(|c| &c.1)
+            ));
+            shape.extend(s.items.iter().map(|(i, p, m)| Self::shape_of(i, *p, m)));
+        }
+        let searching = !page_view && !self.query.trim().is_empty();
         if sections.is_empty() && searching {
             shape.push(format!("none {}", self.query.trim()));
         }
@@ -884,13 +1057,17 @@ impl Settings {
         };
         if view.shape == shape {
             let mut shown = std::mem::take(&mut view.shown);
-            let items = sections.into_iter().flat_map(|(_, items)| items);
+            let items = sections
+                .into_iter()
+                .flat_map(|s| s.items)
+                .map(|(i, _, _)| i);
             for (sh, item) in shown.iter_mut().zip(items) {
                 self.update_item(ui, sh, item);
             }
             if let Some(view) = self.views.get_mut(v) {
                 view.shown = shown;
             }
+            self.sync_banners(ui);
             return;
         }
         let focused = ui.focused().and_then(|f| {
@@ -903,6 +1080,7 @@ impl Settings {
         for k in ui.children(parent).to_vec() {
             ui.remove(k);
         }
+        let header = page_view.then(|| self.add_header(ui, parent, v));
         let mut shown = Vec::new();
         if sections.is_empty() && searching {
             ui.add(
@@ -915,26 +1093,38 @@ impl Settings {
                 Layout::default(),
             );
         }
-        for (title, items) in sections {
+        for section in sections {
             let grp = ui.add(parent, Container::new(), Layout::column().gap(Space::Sm));
-            let h = ui.add(grp, Label::new(title), Layout::default());
-            ui.set_look(
-                h.id(),
-                LookOverride {
-                    text: Some(rot_ui::TextRole::Strong),
-                    ..LookOverride::default()
-                },
-            );
-            ui.add(grp, Separator::horizontal(), Layout::default());
+            let mut crumb = None;
+            if let Some((_, text)) = &section.crumb {
+                crumb = Some(ui.add(
+                    grp,
+                    Button::new(text.clone()).style(ButtonStyle::Compact),
+                    Layout::default().align_self(Align::Start),
+                ));
+            }
+            if let Some(title) = section.title {
+                let h = ui.add(grp, Label::new(title), Layout::default());
+                ui.set_look(
+                    h.id(),
+                    LookOverride {
+                        text: Some(rot_ui::TextRole::Strong),
+                        ..LookOverride::default()
+                    },
+                );
+                ui.add(grp, Separator::horizontal(), Layout::default());
+            }
             let mut details = None;
-            for item in items {
+            for (item, page, marks) in section.items {
                 let target = if matches!(item.kind, Kind::Value(_)) {
                     *details.get_or_insert_with(|| detail_grid(ui, grp))
                 } else {
                     details = None;
                     grp
                 };
-                shown.push(self.add_item(ui, target.id(), item));
+                let mut sh = self.add_item(ui, target.id(), item, page, &marks);
+                sh.crumb = crumb.take();
+                shown.push(sh);
             }
         }
         let target = focused.and_then(|(id, at)| {
@@ -946,13 +1136,34 @@ impl Settings {
         if let Some(view) = self.views.get_mut(v) {
             view.shown = shown;
             view.shape = shape;
+            view.header = header;
         }
         if let Some(w) = target {
             ui.set_focus(Some(w));
         }
     }
 
-    fn add_item(&self, ui: &mut Ui, grp: WidgetId, item: Item) -> Shown {
+    fn names_of(&self, target: Target, from: &str) -> Vec<String> {
+        let merged = self.layers(target).merged();
+        rot_core::config::lookup(&merged, from)
+            .and_then(toml::Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(toml::Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn add_item(
+        &self,
+        ui: &mut Ui,
+        grp: WidgetId,
+        item: Item,
+        page: usize,
+        marks: &[std::ops::Range<usize>],
+    ) -> Shown {
         if let Kind::Rows {
             rows,
             filter,
@@ -976,12 +1187,7 @@ impl Settings {
                     Label::new(empty.clone()).tone(Tone::Muted),
                     Layout::default(),
                 );
-                return Shown {
-                    item,
-                    ctl: Ctl::Static,
-                    reset: None,
-                    open: None,
-                };
+                return Shown::plain(item, page, col.id(), Ctl::Static);
             }
             let filter_id = filter.then(|| {
                 ui.add(
@@ -995,15 +1201,15 @@ impl Settings {
                 List::new(row_widgets(rows, None)).visible_rows(rows.len().clamp(1, 12)),
                 Layout::default(),
             );
-            return Shown {
+            return Shown::plain(
                 item,
-                ctl: Ctl::Rows {
+                page,
+                col.id(),
+                Ctl::Rows {
                     filter: filter_id,
                     list: Some(list),
                 },
-                reset: None,
-                open: None,
-            };
+            );
         }
 
         if let Kind::Value(v) = &item.kind {
@@ -1018,22 +1224,24 @@ impl Settings {
                 Label::new(v.clone()).wrap(true),
                 Layout::default(),
             );
-            return Shown {
-                item,
-                ctl: Ctl::Value(value),
-                reset: None,
-                open: None,
-            };
+            return Shown::plain(item, page, form.label.id(), Ctl::Value(value));
         }
         let form = form_row(ui, grp, FormFill::Label);
         let left = form.label;
-        ui.add(left, Label::new(item.label.clone()), Layout::default());
+        let mark = Mark::title(ui, left, &item.label, marks);
         if !item.description.is_empty() {
             ui.add(
                 left,
                 Label::new(item.description.clone())
                     .wrap(true)
                     .tone(Tone::Muted),
+                Layout::default(),
+            );
+        }
+        if let Some(note) = applies_note(item.applies) {
+            ui.add(
+                left,
+                Label::new(note).wrap(true).tone(Tone::Muted),
                 Layout::default(),
             );
         }
@@ -1047,12 +1255,11 @@ impl Settings {
         let cell = ui.add(form.control, Container::new(), Layout::row().gap(Space::Sm));
         let grow = Layout::default().grow(1.0);
         let busy = job_of(&item.kind).is_some_and(|j| self.busy(j));
-        let mut reset = None;
         let ctl = match &item.kind {
             Kind::Setting(s) => {
                 let layers = self.layers(s.target);
                 let st = s.control.state(layers.effective(&s.key).as_ref());
-                let ctl = match (&s.control, st) {
+                match (&s.control, st) {
                     (
                         Control::Choice {
                             options,
@@ -1075,25 +1282,9 @@ impl Settings {
                         ComboBox::new(options.iter().map(|o| o.label.clone()), i),
                         grow,
                     )),
-                    (
-                        Control::Number {
-                            min,
-                            max,
-                            step,
-                            integer,
-                            suffix,
-                        },
-                        State::Number(n),
-                    ) => Ctl::Spin(
-                        ui.add(
-                            cell,
-                            SpinBox::new(*min, *max, n)
-                                .step(*step)
-                                .decimals(if *integer { 0 } else { 2 })
-                                .suffix(suffix.clone()),
-                            grow,
-                        ),
-                    ),
+                    (Control::Number { spec, .. }, State::Number(n)) => {
+                        Ctl::Number(NumberCtl::add(ui, cell, spec, n))
+                    }
                     (Control::Switch, State::On(b)) => {
                         Ctl::Switch(ui.add(cell, Switch::new("", b), grow))
                     }
@@ -1106,12 +1297,17 @@ impl Settings {
                     (Control::Chord, State::Text(t)) => {
                         Ctl::Chord(ui.add(cell, KeyCapture::new(t), grow))
                     }
+                    (Control::Subset { from }, State::Strings(l)) => {
+                        Ctl::Subset(SubsetCtl::add(ui, cell, &l, &self.names_of(s.target, from)))
+                    }
+                    (Control::List, State::Strings(l)) if l.len() <= LIST_INLINE_MAX => {
+                        Ctl::List(ListCtl::add(ui, cell, &l))
+                    }
+                    (Control::List, _) => {
+                        Ctl::Button(ui.add(cell, Button::new("Edit\u{2026}"), grow))
+                    }
                     _ => Ctl::Static,
-                };
-                let b = ui.add(cell, Button::new("Reset"), Layout::default().shrink(0.0));
-                ui.set_disabled(b, !layers.differs(&s.key));
-                reset = Some(b);
-                ctl
+                }
             }
             Kind::Pick {
                 options,
@@ -1133,24 +1329,7 @@ impl Settings {
                     ))
                 }
             }
-            Kind::Level {
-                min,
-                max,
-                step,
-                decimals,
-                value,
-                suffix,
-                ..
-            } => Ctl::Spin(
-                ui.add(
-                    cell,
-                    SpinBox::new(*min, *max, *value)
-                        .step(*step)
-                        .decimals(*decimals)
-                        .suffix(*suffix),
-                    grow,
-                ),
-            ),
+            Kind::Level { spec, value, .. } => Ctl::Number(NumberCtl::add(ui, cell, spec, *value)),
             Kind::Flip { on, .. } => Ctl::Switch(ui.add(cell, Switch::new("", *on), grow)),
             Kind::Do {
                 button,
@@ -1180,12 +1359,18 @@ impl Settings {
             Kind::Edit { .. } => Ctl::Button(ui.add(cell, Button::new("Edit\u{2026}"), grow)),
             Kind::Value(_) | Kind::Rows { .. } => Ctl::Static,
         };
-        Shown {
+        let mark = mark.with_reset(ui, cell);
+        let sh = Shown {
             item,
+            page,
+            row: form.row.id(),
             ctl,
-            reset,
+            mark: Some(mark),
             open,
-        }
+            crumb: None,
+        };
+        self.sync_mark(ui, &sh);
+        sh
     }
 
     fn update_item(&self, ui: &mut Ui, sh: &mut Shown, item: Item) {
@@ -1200,9 +1385,8 @@ impl Settings {
             (Ctl::Radio(r), Kind::Pick { selected, .. }) => {
                 ui.update(*r, |w| w.set_value(selected.unwrap_or(0)));
             }
-
-            (Ctl::Spin(s), Kind::Level { value, .. }) if ui.focused() != Some(s.id()) => {
-                ui.update(*s, |w| w.set_value(*value));
+            (Ctl::Number(n), Kind::Level { value, .. }) if !n.is_focused(ui) => {
+                n.set(ui, *value);
             }
             (Ctl::Switch(s), Kind::Flip { on, .. }) => {
                 ui.update(*s, |w| w.set_value(*on));
@@ -1237,46 +1421,83 @@ impl Settings {
             _ => {}
         }
         sh.item = item;
-        self.sync_setting(ui, sh);
+        self.sync_item(ui, sh);
     }
 
-    fn sync_setting(&self, ui: &mut Ui, sh: &Shown) {
-        let Kind::Setting(s) = &sh.item.kind else {
-            return;
+    fn default_text(&self, target: Target, key: &str) -> String {
+        let base = self.layers(target).base(key);
+        match crate::schemas::find(target.component()).and_then(|s| s.key(key)) {
+            Some(k) => base.map_or_else(|| k.default_text(), |v| k.value_text(&v)),
+            None => base
+                .map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_string))
+                .unwrap_or_default(),
+        }
+    }
+
+    fn sync_mark(&self, ui: &mut Ui, sh: &Shown) {
+        let Some(mark) = &sh.mark else { return };
+        let (modified, default) = match &sh.item.kind {
+            Kind::Setting(crate::model::Setting { target, key, .. })
+            | Kind::Edit { target, key } => (
+                self.layers(*target).differs(key),
+                self.default_text(*target, key),
+            ),
+            _ => match &sh.item.fallback {
+                Some(f) => (f.modified, f.label.clone()),
+                None => (false, String::new()),
+            },
         };
-        let layers = self.layers(s.target);
-        let st = s.control.state(layers.effective(&s.key).as_ref());
-        match (&sh.ctl, st) {
-            (Ctl::Combo(id), State::Choice(i)) => {
-                ui.update(*id, |w| w.set_value(i));
+        mark.set(ui, modified, &default);
+    }
+
+    fn sync_item(&self, ui: &mut Ui, sh: &Shown) {
+        if let Kind::Setting(s) = &sh.item.kind {
+            let st = s
+                .control
+                .state(self.layers(s.target).effective(&s.key).as_ref());
+            match (&sh.ctl, st) {
+                (Ctl::Combo(id), State::Choice(i)) => {
+                    ui.update(*id, |w| w.set_value(i));
+                }
+                (Ctl::Radio(id), State::Choice(i)) => {
+                    ui.update(*id, |w| w.set_value(i.unwrap_or(0)));
+                }
+                (Ctl::Number(n), State::Number(v)) if !n.is_focused(ui) => n.set(ui, v),
+                (Ctl::Switch(id), State::On(b)) => {
+                    ui.update(*id, |w| w.set_value(b));
+                }
+                (Ctl::Text(id), State::Text(t)) => {
+                    ui.update(*id, |w| w.set_value(t));
+                }
+                (Ctl::Chord(id), State::Text(t)) => {
+                    ui.update(*id, |w| w.set_value(t));
+                }
+                (Ctl::Field(f), State::Text(t)) => f.set(ui, &t),
+                (Ctl::Subset(c), State::Strings(l)) => c.set(ui, &l),
+                (Ctl::List(c), State::Strings(l)) => c.set(ui, &l),
+                _ => {}
             }
-            (Ctl::Radio(id), State::Choice(i)) => {
-                ui.update(*id, |w| w.set_value(i.unwrap_or(0)));
-            }
-            (Ctl::Spin(id), State::Number(n)) => {
-                ui.update(*id, |w| w.set_value(n));
-            }
-            (Ctl::Switch(id), State::On(b)) => {
-                ui.update(*id, |w| w.set_value(b));
-            }
-            (Ctl::Text(id), State::Text(t)) => {
-                ui.update(*id, |w| w.set_value(t));
-            }
-            (Ctl::Chord(id), State::Text(t)) => {
-                ui.update(*id, |w| w.set_value(t));
-            }
-            (Ctl::Field(f), State::Text(t)) => f.set(ui, &t),
-            _ => {}
         }
-        if let Some(b) = sh.reset {
-            ui.set_disabled(b, !layers.differs(&s.key));
-        }
+        self.sync_mark(ui, sh);
     }
 
     fn refresh_values(&mut self, ui: &mut Ui) {
         for sh in self.shown() {
-            self.sync_setting(ui, sh);
+            self.sync_item(ui, sh);
         }
+    }
+
+    fn notice_for(&self, sh: &Shown, target: Target) -> Option<(&'static str, String)> {
+        let page = self.pages.get(sh.page)?.id;
+        let text = match sh.item.applies {
+            Applies::Live => return None,
+            Applies::Login => "Log out to apply".to_string(),
+            Applies::Restart => format!(
+                "Restart {} to apply",
+                crate::schemas::find(target.component())?.title()
+            ),
+        };
+        Some((page, text))
     }
 
     fn commit(&mut self, ui: &mut Ui, idx: usize, state: State, keep_input: bool) {
@@ -1294,6 +1515,7 @@ impl Settings {
             return;
         };
         let label = sh.item.label.clone();
+        let notice = self.notice_for(sh, s.target);
         let text_ctl = matches!(sh.ctl, Ctl::Text(_));
         let value = match s.control.to_value(&state) {
             Ok(v) => v,
@@ -1311,7 +1533,7 @@ impl Settings {
             .is_some_and(|k| k.clears(&value));
         self.spawn(ui, move || {
             let result = if clears {
-                store::reset(&env, s.target, &s.key)
+                store::reset(&env, &[(s.target, s.key.clone())])
             } else {
                 store::write(&env, s.target, &s.key, &value)
             };
@@ -1320,6 +1542,7 @@ impl Settings {
                 label,
                 layers: matches!(&result, Ok(s) if s.changed).then(|| store::load_all(&env)),
                 result,
+                notice,
                 refresh_on_err: !keep_input || !text_ctl,
                 refresh_on_same: !keep_input,
                 same_note: None,
@@ -1347,25 +1570,102 @@ impl Settings {
         let Some(sh) = self.shown_at(idx) else {
             return;
         };
-        let Kind::Setting(s) = sh.item.kind.clone() else {
-            return;
+        let (target, key) = match &sh.item.kind {
+            Kind::Setting(s) => (s.target, s.key.clone()),
+            Kind::Edit { target, key } => (*target, key.clone()),
+            _ => {
+                if let Some(f) = sh.item.fallback.clone() {
+                    self.run_op(ui, f.op);
+                }
+                return;
+            }
         };
         let label = sh.item.label.clone();
-        let id = sh.item.id.clone();
-        self.debounce.cancel(&id);
+        let notice = self.notice_for(sh, target);
+        self.debounce.cancel(&sh.item.id.clone());
+        self.reset_keys(ui, vec![(target, key)], label, notice);
+    }
+
+    fn reset_keys(
+        &mut self,
+        ui: &mut Ui,
+        keys: Vec<(Target, String)>,
+        label: String,
+        notice: Option<(&'static str, String)>,
+    ) {
+        let Some(first) = keys.first().map(|k| k.0) else {
+            return;
+        };
+        for (t, k) in &keys {
+            self.debounce.cancel(&format!("{}.{k}", t.component()));
+        }
         let env = self.env.clone();
         self.spawn(ui, move || {
-            let result = store::reset(&env, s.target, &s.key);
+            let result = store::reset(&env, &keys);
             Msg::Written {
-                target: s.target,
+                target: first,
                 label,
                 layers: matches!(&result, Ok(s) if s.changed).then(|| store::load_all(&env)),
                 result,
-                refresh_on_err: false,
+                notice,
+                refresh_on_err: true,
                 refresh_on_same: true,
                 same_note: None,
             }
         });
+    }
+
+    fn modified_on(&self, v: usize) -> Vec<(Target, String, String)> {
+        let Some(page) = self.pages.get(v) else {
+            return Vec::new();
+        };
+        page.groups
+            .iter()
+            .flat_map(|g| g.items.iter())
+            .filter_map(|i| match &i.kind {
+                Kind::Setting(crate::model::Setting { target, key, .. })
+                | Kind::Edit { target, key }
+                    if self.layers(*target).differs(key) =>
+                {
+                    Some((*target, key.clone(), i.label.clone()))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn ask_reset_page(&mut self, ui: &mut Ui, v: usize) {
+        let modified = self.modified_on(v);
+        let Some(page) = self.pages.get(v) else {
+            return;
+        };
+        if modified.is_empty() {
+            self.say(
+                ui,
+                &format!("Nothing on {} has been changed.", page.title),
+                false,
+            );
+            return;
+        }
+        let n = modified.len();
+        let mut dialog = MessageDialog::confirm(
+            format!("Reset {}?", page.title),
+            "Every changed setting on this page goes back to its default.",
+            "Reset page",
+        )
+        .destructive()
+        .change(format!(
+            "{n} {} will be reset",
+            if n == 1 { "setting" } else { "settings" }
+        ));
+        for (_, _, label) in modified.iter().take(RESET_LISTED) {
+            dialog = dialog.change(label.clone());
+        }
+        if n > RESET_LISTED {
+            dialog = dialog.change(format!("and {} more", n - RESET_LISTED));
+        }
+        let keys = modified.into_iter().map(|(t, k, _)| (t, k)).collect();
+        ui.open_dialog_tagged(dialog.spec(), Ask::ResetPage(keys));
     }
 
     fn written(
@@ -1740,6 +2040,7 @@ impl Settings {
                 label: "Muted applications".into(),
                 layers: matches!(&result, Ok(s) if s.changed).then(|| store::load_all(&env)),
                 result,
+                notice: None,
                 refresh_on_err: true,
                 refresh_on_same: false,
                 same_note: None,
@@ -1873,6 +2174,12 @@ impl Settings {
         match ask {
             Ask::Form(kind) => self.form_closed(ui, kind, &r),
             Ask::Bluetooth { id, kind } => self.bt_answered(ui, id, kind, r),
+            Ask::ResetPage(keys) => {
+                if r.is(MESSAGE_CONFIRM) {
+                    let label = format!("Defaults for {} settings", keys.len());
+                    self.reset_keys(ui, keys, label, None);
+                }
+            }
             Ask::Wifi(op) => {
                 if !r.is(dialogs::CONNECT) {
                     return;
@@ -2060,6 +2367,7 @@ impl Settings {
                 refresh_on_err: false,
                 refresh_on_same: false,
                 same_note: Some("The display layout is already saved."),
+                notice: None,
             }
         });
     }
@@ -2099,9 +2407,104 @@ impl Settings {
     }
 
     fn reset_position(&self, w: WidgetId) -> Option<usize> {
+        self.shown().iter().position(|s| s.reset_id() == Some(w))
+    }
+
+    fn crumb_position(&self, w: WidgetId) -> Option<usize> {
         self.shown()
             .iter()
-            .position(|s| s.reset.is_some_and(|b| b.id() == w))
+            .position(|s| s.crumb.is_some_and(|b| b.id() == w))
+    }
+
+    fn reveal(&mut self, ui: &mut Ui, page: usize, id: &str) {
+        let advanced = self.pages.get(page).is_some_and(|p| {
+            p.groups
+                .iter()
+                .flat_map(|g| g.items.iter())
+                .any(|i| i.id == id && i.advanced)
+        });
+        if advanced && let Some(on) = self.advanced_on.get_mut(page) {
+            *on = true;
+        }
+        self.open_page(ui, page);
+        let row = self
+            .views
+            .get(page)
+            .and_then(|v| v.shown.iter().find(|s| s.item.id == id))
+            .map(|s| s.row);
+        if let Some(row) = row {
+            ui.scroll_into_view(row);
+            self.flash_row(ui, row);
+        }
+    }
+
+    fn flash_row(&mut self, ui: &mut Ui, row: WidgetId) {
+        if let Some((old, _)) = self.flash.take() {
+            ui.set_look(old, LookOverride::default());
+        }
+        let bg = ui.theme().list.selection;
+        ui.set_look(
+            row,
+            LookOverride {
+                bg: Some(Some(bg)),
+                ..LookOverride::default()
+            },
+        );
+        self.flash_seq += 1;
+        let token = self.flash_seq;
+        self.flash = Some((row, token));
+        if let Some(w) = &self.waker {
+            w.send_after(FLASH, Msg::Unflash { token });
+        }
+    }
+
+    fn unflash(&mut self, ui: &mut Ui, token: u64) {
+        if let Some((row, t)) = self.flash
+            && t == token
+        {
+            ui.set_look(row, LookOverride::default());
+            self.flash = None;
+        }
+    }
+
+    fn open_first(&mut self, ui: &mut Ui) {
+        let v = self.pages.len();
+        let first = self.sections(v).into_iter().find_map(|s| {
+            let (page, _) = s.crumb?;
+            let (item, _, _) = s.items.into_iter().next()?;
+            Some((page, item.id))
+        });
+        if let Some((page, id)) = first {
+            self.reveal(ui, page, &id);
+        }
+    }
+
+    fn advanced_toggled(&mut self, ui: &mut Ui, w: WidgetId, on: bool) -> bool {
+        let Some(v) = self.views.iter().position(|v| {
+            v.header
+                .as_ref()
+                .and_then(|h| h.advanced)
+                .is_some_and(|a| a.id() == w)
+        }) else {
+            return false;
+        };
+        if let Some(flag) = self.advanced_on.get_mut(v) {
+            *flag = on;
+        }
+        self.refresh_view(ui, v);
+        true
+    }
+
+    fn reset_page_clicked(&mut self, ui: &mut Ui, w: WidgetId) -> bool {
+        let Some(v) = self
+            .views
+            .iter()
+            .position(|v| v.header.as_ref().is_some_and(|h| h.reset.id() == w))
+        else {
+            return false;
+        };
+        self.ask_reset_page(ui, v);
+        true
     }
 
     fn on_search(&mut self, ui: &mut Ui) {
@@ -2217,30 +2620,59 @@ impl Settings {
         }
     }
 
-    fn field_event(&mut self, ui: &mut Ui, e: &Event) -> bool {
-        let hit = self
-            .shown()
-            .iter()
-            .enumerate()
-            .find_map(|(i, s)| match &s.ctl {
-                Ctl::Field(f) => f.handle(ui, e).map(|changed| (i, changed)),
+    fn control_event(&mut self, ui: &mut Ui, e: &Event) -> bool {
+        enum Out {
+            Commit(State),
+            Schedule(State),
+            Number(f64),
+            Skip,
+        }
+        let mut hit: Option<(usize, Out)> = None;
+        for (idx, sh) in self.shown().iter().enumerate() {
+            let out = match &sh.ctl {
+                Ctl::Field(f) => f.handle(ui, e).map(|changed| match (changed, f.value(ui)) {
+                    (true, Some(v)) => Out::Commit(State::Text(v)),
+                    _ => Out::Skip,
+                }),
+                Ctl::Number(n) => n.handle(ui, e).map(|v| v.map_or(Out::Skip, Out::Number)),
+                Ctl::Subset(c) => c
+                    .handle(e)
+                    .then(|| Out::Commit(State::Strings(c.value(ui)))),
+                Ctl::List(c) => c.handle(ui, e).map(|edit| match edit {
+                    ListEdit::Typed => Out::Schedule(State::Strings(c.value(ui))),
+                    ListEdit::Removed => Out::Commit(State::Strings(c.value(ui))),
+                    ListEdit::Added => Out::Skip,
+                }),
                 _ => None,
-            });
-        let Some((idx, changed)) = hit else {
+            };
+            if let Some(o) = out {
+                hit = Some((idx, o));
+                break;
+            }
+        }
+        let Some((idx, out)) = hit else {
             return false;
         };
-        let value = match self.shown_at(idx).map(|s| &s.ctl) {
-            Some(Ctl::Field(f)) if changed => f.value(ui),
-            _ => None,
-        };
-        if let Some(v) = value {
-            self.commit(ui, idx, State::Text(v), false);
+        match out {
+            Out::Commit(state) => self.commit(ui, idx, state, false),
+            Out::Schedule(state) => self.schedule(idx, state),
+            Out::Number(v) => {
+                let draft = match self.shown_at(idx).map(|s| &s.item.kind) {
+                    Some(Kind::Level { op, .. }) if op.is_draft_edit() => Some(op.with_level(v)),
+                    _ => None,
+                };
+                match draft {
+                    Some(op) => self.run_op(ui, op),
+                    None => self.schedule(idx, State::Number(v)),
+                }
+            }
+            Out::Skip => {}
         }
         true
     }
 
     fn on_event(&mut self, ui: &mut Ui, e: Event) {
-        if self.field_event(ui, &e) {
+        if self.control_event(ui, &e) {
             return;
         }
         match e {
@@ -2277,20 +2709,6 @@ impl Settings {
                     && let Some(sh) = self.shown_at(idx)
                 {
                     match sh.ctl {
-                        Ctl::Spin(id) => {
-                            let v = ui.get(id).map_or(0.0, SpinBox::value);
-
-                            let draft = match &sh.item.kind {
-                                Kind::Level { op, .. } if op.is_draft_edit() => {
-                                    Some(op.with_level(v))
-                                }
-                                _ => None,
-                            };
-                            match draft {
-                                Some(op) => self.run_op(ui, op),
-                                None => self.schedule(idx, State::Number(v)),
-                            }
-                        }
                         Ctl::Text(id) => {
                             let t = ui
                                 .get(id)
@@ -2311,6 +2729,7 @@ impl Settings {
                     }
                 }
             }
+            Event::Submitted(w) if w == self.search.id() => self.open_first(ui),
             Event::Submitted(w) => {
                 if let Some(idx) = self.position(w)
                     && let Some(sh) = self.shown_at(idx)
@@ -2325,6 +2744,7 @@ impl Settings {
                     self.commit(ui, idx, State::Text(t), false);
                 }
             }
+            Event::Toggled(w, on) if self.advanced_toggled(ui, w, on) => {}
             Event::Toggled(w, on) => {
                 if let Some(idx) = self.position(w)
                     && let Some(sh) = self.shown_at(idx)
@@ -2338,7 +2758,13 @@ impl Settings {
                 }
             }
             Event::Clicked(w) => {
-                if let Some(idx) = self.reset_position(w) {
+                if self.reset_page_clicked(ui, w) {
+                } else if let Some(idx) = self.crumb_position(w) {
+                    let hit = self.shown_at(idx).map(|s| (s.page, s.item.id.clone()));
+                    if let Some((page, id)) = hit {
+                        self.reveal(ui, page, &id);
+                    }
+                } else if let Some(idx) = self.reset_position(w) {
                     self.reset(ui, idx);
                 } else if let Some(idx) = self.open_position(w) {
                     self.open_in_app(ui, idx);
@@ -2348,6 +2774,7 @@ impl Settings {
                     match (&sh.ctl, sh.item.kind.clone()) {
                         (_, Kind::Action { action, .. }) => self.action(ui, action),
                         (_, Kind::Edit { target, key }) => self.edit_key(ui, target, &key),
+                        (Ctl::Button(_), Kind::Setting(s)) => self.edit_key(ui, s.target, &s.key),
                         (Ctl::Do(a, _), Kind::Do { op, extra, .. }) => {
                             let op = if a.id() == w {
                                 Some(op)

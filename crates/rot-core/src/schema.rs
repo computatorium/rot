@@ -128,9 +128,170 @@ pub struct Key {
     pub label: String,
     pub help: String,
     pub unit: String,
+    pub keywords: Vec<String>,
+    pub slider: bool,
+    pub step: Option<f64>,
+    pub presets: Vec<f64>,
+    pub never: Option<f64>,
+    pub applies: Applies,
+    pub advanced: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Applies {
+    #[default]
+    Live,
+    Restart,
+    Login,
+}
+
+const DERIVED_STEPS: f64 = 100.0;
+const MAX_DECIMALS: usize = 6;
+const SECONDS_PER_MINUTE: f64 = 60.0;
+const SECONDS_PER_HOUR: f64 = 3600.0;
+
+fn plural(n: f64, one: &str, many: &str) -> String {
+    let whole = (n - n.floor()).abs() < 1e-9;
+    let text = if whole {
+        format!("{}", n as i64)
+    } else {
+        format!("{n}")
+    };
+    format!("{text} {}", if (n - 1.0).abs() < 1e-9 { one } else { many })
+}
+
+pub fn same(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Integer(x), Value::Float(y)) | (Value::Float(y), Value::Integer(x)) => {
+            (*x as f64 - y).abs() < 1e-9
+        }
+        (Value::Float(x), Value::Float(y)) => (x - y).abs() < 1e-9,
+        _ => a == b,
+    }
 }
 
 impl Key {
+    pub fn differs(&self, value: Option<&Value>) -> bool {
+        match (value, &self.default) {
+            (Some(v), Some(d)) => !same(v, d),
+            (Some(Value::String(s)), None) => !s.is_empty(),
+            (Some(Value::Array(a)), None) => !a.is_empty(),
+            (Some(_), None) => true,
+            (None, _) => false,
+        }
+    }
+
+    pub fn is_number(&self) -> bool {
+        matches!(self.ty, Ty::Int { .. } | Ty::Float { .. })
+    }
+
+    pub fn step_size(&self) -> f64 {
+        if let Some(s) = self.step {
+            return s;
+        }
+        let Some((min, max)) = self.ty.bounds() else {
+            return 1.0;
+        };
+        if matches!(self.ty, Ty::Int { .. }) {
+            return 1.0;
+        }
+        let want = (max - min) / DERIVED_STEPS;
+        if want <= 0.0 || !want.is_finite() {
+            return 1.0;
+        }
+        let mut step = 1.0;
+        while step > want && step > 1e-6 {
+            step /= 10.0;
+        }
+        while step * 10.0 <= want {
+            step *= 10.0;
+        }
+        step
+    }
+
+    pub fn decimals(&self) -> usize {
+        let mut scaled = self.step_size();
+        let mut d = 0;
+        while d < MAX_DECIMALS {
+            let frac = scaled - scaled.floor();
+            if frac < 1e-9 || 1.0 - frac < 1e-9 {
+                break;
+            }
+            scaled *= 10.0;
+            d += 1;
+        }
+        d
+    }
+
+    pub fn number_text(&self, v: f64) -> String {
+        if self.never == Some(v) || self.presets.contains(&v) {
+            return self.preset_label(v);
+        }
+        let text = format!("{v:.*}", self.decimals());
+        if self.unit.is_empty() {
+            text
+        } else {
+            format!("{text} {}", self.unit)
+        }
+    }
+
+    pub fn default_text(&self) -> String {
+        self.default
+            .as_ref()
+            .map_or_else(|| "not set".to_string(), |v| self.value_text(v))
+    }
+
+    pub fn value_text(&self, value: &Value) -> String {
+        match value {
+            Value::Boolean(b) => if *b { "on" } else { "off" }.to_string(),
+            Value::String(s) => match &self.ty {
+                Ty::Choice(c) => c
+                    .iter()
+                    .find(|(v, _)| v == s)
+                    .map_or_else(|| s.clone(), |(_, l)| l.clone()),
+                _ if s.is_empty() => "empty".to_string(),
+                _ => s.clone(),
+            },
+            v if self.is_number() => number(v).map_or_else(String::new, |n| self.number_text(n)),
+            Value::Array(a) => plural(a.len() as f64, "item", "items"),
+            Value::Table(t) => plural(t.len() as f64, "entry", "entries"),
+            v => v.to_string(),
+        }
+    }
+
+    pub fn preset_label(&self, v: f64) -> String {
+        if self.never == Some(v) {
+            return "Never".to_string();
+        }
+        match self.unit.as_str() {
+            "days" => return plural(v, "day", "days"),
+            "h" => return plural(v, "hour", "hours"),
+            _ => {}
+        }
+        let seconds = match self.unit.as_str() {
+            "s" => Some(v),
+            "min" => Some(v * SECONDS_PER_MINUTE),
+            "ms" => Some(v / 1000.0),
+            _ => None,
+        };
+        let Some(secs) = seconds else {
+            return if self.unit.is_empty() {
+                format!("{v}")
+            } else {
+                format!("{v} {}", self.unit)
+            };
+        };
+        if secs >= SECONDS_PER_HOUR && (secs % SECONDS_PER_HOUR).abs() < 1e-9 {
+            plural(secs / SECONDS_PER_HOUR, "hour", "hours")
+        } else if secs >= SECONDS_PER_MINUTE && (secs % SECONDS_PER_MINUTE).abs() < 1e-9 {
+            plural(secs / SECONDS_PER_MINUTE, "minute", "minutes")
+        } else if secs >= 1.0 {
+            plural(secs, "second", "seconds")
+        } else {
+            plural(secs * 1000.0, "millisecond", "milliseconds")
+        }
+    }
+
     pub fn clears(&self, v: &Value) -> bool {
         self.default.is_none()
             && matches!(self.ty, Ty::Pick { .. } | Ty::Path { .. })
@@ -208,6 +369,15 @@ struct RawKey {
     help: String,
     #[serde(default)]
     unit: String,
+    #[serde(default)]
+    keywords: Vec<String>,
+    control: Option<String>,
+    step: Option<Value>,
+    presets: Option<Vec<Value>>,
+    never: Option<Value>,
+    applies: Option<String>,
+    #[serde(default)]
+    advanced: bool,
     min: Option<Value>,
     max: Option<Value>,
     kind: Option<String>,
@@ -453,6 +623,96 @@ fn named_of(r: &RawKey) -> Result<Option<(String, String)>, String> {
     }
 }
 
+fn keywords_of(r: &RawKey) -> Result<Vec<String>, String> {
+    if r.keywords.iter().any(|k| k.trim().is_empty()) {
+        return Err("`keywords` must not hold an empty word".into());
+    }
+    Ok(r.keywords.iter().map(|k| k.trim().to_string()).collect())
+}
+
+fn numeric(r: &RawKey, field: &str) -> Result<(), String> {
+    if r.ty == "int" || r.ty == "float" {
+        Ok(())
+    } else {
+        Err(format!("`{field}` belongs to types int and float only"))
+    }
+}
+
+fn slider_of(r: &RawKey) -> Result<bool, String> {
+    match r.control.as_deref() {
+        None => Ok(false),
+        Some("slider") => numeric(r, "control").map(|()| true),
+        Some(o) => Err(format!("unknown control {o:?} (only \"slider\")")),
+    }
+}
+
+fn step_of(r: &RawKey) -> Result<Option<f64>, String> {
+    let Some(v) = &r.step else { return Ok(None) };
+    numeric(r, "step")?;
+    let s = number(v).ok_or("`step` must be a number")?;
+    if s <= 0.0 || !s.is_finite() {
+        return Err("`step` must be above zero".into());
+    }
+    if r.ty == "int" && (s - s.floor()).abs() > 1e-9 {
+        return Err("`step` of an int must be whole".into());
+    }
+    Ok(Some(s))
+}
+
+fn within(r: &RawKey, v: f64, what: &str) -> Result<f64, String> {
+    let (min, max) = (
+        r.min.as_ref().and_then(number).unwrap_or(f64::MIN),
+        r.max.as_ref().and_then(number).unwrap_or(f64::MAX),
+    );
+    if v < min || v > max {
+        return Err(format!("`{what}` {v} is outside min..max"));
+    }
+    Ok(v)
+}
+
+fn presets_of(r: &RawKey) -> Result<Vec<f64>, String> {
+    let Some(list) = &r.presets else {
+        return Ok(Vec::new());
+    };
+    numeric(r, "presets")?;
+    let mut out: Vec<f64> = Vec::new();
+    for v in list {
+        let n = number(v).ok_or("`presets` must be numbers")?;
+        let n = within(r, n, "presets")?;
+        if out.contains(&n) {
+            return Err(format!("`presets` lists {n} twice"));
+        }
+        out.push(n);
+    }
+    Ok(out)
+}
+
+fn never_of(r: &RawKey) -> Result<Option<f64>, String> {
+    let Some(v) = &r.never else { return Ok(None) };
+    if r.presets.is_none() {
+        return Err("`never` needs `presets`".into());
+    }
+    let n = number(v).ok_or("`never` must be a number")?;
+    let n = within(r, n, "never")?;
+    if r.presets
+        .iter()
+        .flatten()
+        .any(|p| number(p).is_some_and(|p| p == n))
+    {
+        return Err("`never` is also listed in `presets`".into());
+    }
+    Ok(Some(n))
+}
+
+fn applies_of(r: &RawKey) -> Result<Applies, String> {
+    match r.applies.as_deref() {
+        None | Some("live") => Ok(Applies::Live),
+        Some("restart") => Ok(Applies::Restart),
+        Some("login") => Ok(Applies::Login),
+        Some(o) => Err(format!("unknown `applies` {o:?} (live, restart or login)")),
+    }
+}
+
 fn build_key(r: &RawKey) -> Result<Key, String> {
     let ty = build_ty(r)?;
     let default = match &r.default {
@@ -470,6 +730,13 @@ fn build_key(r: &RawKey) -> Result<Key, String> {
         label: r.label.clone(),
         help: r.help.clone(),
         unit: r.unit.clone(),
+        keywords: keywords_of(r)?,
+        slider: slider_of(r)?,
+        step: step_of(r)?,
+        presets: presets_of(r)?,
+        never: never_of(r)?,
+        applies: applies_of(r)?,
+        advanced: r.advanced,
     })
 }
 

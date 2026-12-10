@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use rot_core::schema::{Key, Schema, Ty};
+use rot_ui::prefs::controls::NumberSpec;
 
 use crate::model::{Choice, Control, Group, Item, Kind, Link, Page, Setting};
 use crate::store::Target;
@@ -10,8 +11,6 @@ const OWN_APP: &str = "rot-settings";
 const SHORTCUTS: &str = "Shortcuts";
 const KEYS: &str = "keys.";
 const RADIO_MAX: usize = 3;
-const FINE_SPAN: f64 = 10.0;
-const COARSE_SPAN: f64 = 300.0;
 
 pub fn all() -> &'static [Schema] {
     static ALL: OnceLock<Vec<Schema>> = OnceLock::new();
@@ -37,45 +36,17 @@ pub fn find(component: &str) -> Option<&'static Schema> {
     all().iter().find(|s| s.component() == component)
 }
 
-fn step_of(min: f64, max: f64) -> f64 {
-    let span = max - min;
-    if span <= FINE_SPAN {
-        0.05
-    } else if span <= COARSE_SPAN {
-        0.5
-    } else {
-        1.0
-    }
-}
-
 pub fn control(key: &Key) -> Option<Control> {
-    let suffix = if key.unit.is_empty() {
-        String::new()
-    } else {
-        format!(" {}", key.unit)
-    };
     Some(match &key.ty {
         Ty::Bool => Control::Switch,
-        Ty::Int { .. } => {
-            let (min, max) = key.ty.bounds().unwrap_or_default();
-            Control::Number {
-                min,
-                max,
-                step: 1.0,
-                integer: true,
-                suffix,
-            }
-        }
-        Ty::Float { .. } => {
-            let (min, max) = key.ty.bounds().unwrap_or_default();
-            Control::Number {
-                min,
-                max,
-                step: step_of(min, max),
-                integer: false,
-                suffix,
-            }
-        }
+        Ty::Int { .. } => Control::Number {
+            spec: NumberSpec::of(key)?,
+            integer: true,
+        },
+        Ty::Float { .. } => Control::Number {
+            spec: NumberSpec::of(key)?,
+            integer: false,
+        },
         Ty::Choice(c) => Control::Choice {
             options: c
                 .iter()
@@ -88,7 +59,9 @@ pub fn control(key: &Key) -> Option<Control> {
             Control::Field(key.ty.clone())
         }
         Ty::Chord => Control::Chord,
-        Ty::Subset { .. } | Ty::List(_) | Ty::Map { .. } | Ty::Records { .. } => return None,
+        Ty::Subset { from } => Control::Subset { from: from.clone() },
+        Ty::List(item) if matches!(**item, Ty::String) => Control::List,
+        Ty::List(_) | Ty::Map { .. } | Ty::Records { .. } => return None,
     })
 }
 
@@ -137,6 +110,7 @@ pub fn item(schema: &'static Schema, path: &str) -> Option<Item> {
     let keywords: Vec<String> = words(&key.path)
         .chain(words(group))
         .chain(words(schema.title()))
+        .chain(key.keywords.iter().cloned())
         .collect();
     Some(
         Item::new(
@@ -146,6 +120,8 @@ pub fn item(schema: &'static Schema, path: &str) -> Option<Item> {
         )
         .describe(described(schema, &key.help))
         .keywords(keywords)
+        .advanced(key.advanced)
+        .applies(key.applies)
         .link(link_of(schema, &key.path)),
     )
 }

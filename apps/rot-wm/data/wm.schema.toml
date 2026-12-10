@@ -55,6 +55,9 @@ max = 256.0
 unit = "px"
 default = 4.0
 label = "Gap between windows"
+keywords = ["spacing", "margin", "padding", "gap"]
+control = "slider"
+step = 1
 help = "Space between tiled windows."
 
 [[key]]
@@ -66,6 +69,9 @@ max = 256.0
 unit = "px"
 default = 4.0
 label = "Gap at the screen edge"
+keywords = ["spacing", "margin", "padding", "gap"]
+control = "slider"
+step = 1
 help = "Space between tiled windows and the edge of the screen."
 
 [[key]]
@@ -74,6 +80,7 @@ group = "layout"
 type = "bool"
 default = true
 label = "Smart gaps"
+keywords = ["single window", "gap"]
 help = "Drop the gaps when only one window is tiled."
 
 [[key]]
@@ -85,6 +92,9 @@ max = 64.0
 unit = "px"
 default = 2.0
 label = "Border width"
+keywords = ["outline", "frame", "window border"]
+control = "slider"
+step = 1
 help = "Width of the window border."
 
 [[key]]
@@ -94,6 +104,7 @@ type = "list"
 item = { type = "string" }
 default = ["1", "2", "3", "4", "5", "6", "7", "8", "9"]
 label = "Workspace names"
+keywords = ["workspaces", "desktops", "virtual desktops"]
 help = "One entry per workspace, 1 to 32 of them."
 
 [[key]]
@@ -103,6 +114,7 @@ type = "choice"
 choices = [["tile", "Master left"], ["tile_right", "Master right"], ["tile_top", "Master top"], ["tile_bottom", "Master bottom"], ["centered_master", "Centered master"], ["grid", "Grid"], ["columns", "Columns"], ["rows", "Rows"], ["monocle", "Monocle"], ["dwindle", "Dwindle"], ["spiral", "Spiral"], ["deck", "Deck"], ["tree", "Tree"]]
 default = "tile"
 label = "Default layout"
+keywords = ["tiling", "tile", "arrangement"]
 help = "The arrangement new workspaces start with."
 
 [[key]]
@@ -113,6 +125,7 @@ key_type = "string"
 value = { type = "choice", choices = [["tile", "Master left"], ["tile_right", "Master right"], ["tile_top", "Master top"], ["tile_bottom", "Master bottom"], ["centered_master", "Centered master"], ["grid", "Grid"], ["columns", "Columns"], ["rows", "Rows"], ["monocle", "Monocle"], ["dwindle", "Dwindle"], ["spiral", "Spiral"], ["deck", "Deck"], ["tree", "Tree"]] }
 default = {}
 label = "Layout per workspace"
+keywords = ["workspaces", "tiling"]
 help = "Override the default layout for a workspace, by number."
 
 [[key]]
@@ -123,6 +136,9 @@ min = 0.05
 max = 0.95
 default = 0.55
 label = "Master area share"
+keywords = ["split", "tiling", "width", "column"]
+control = "slider"
+step = 0.01
 help = "The fraction of the screen the master area takes."
 
 [[key]]
@@ -133,6 +149,7 @@ min = 0
 max = 32
 default = 1
 label = "Windows in the master area"
+keywords = ["tiling", "stack"]
 help = "How many windows the master area holds."
 
 [[key]]
@@ -142,6 +159,7 @@ type = "list"
 item = { type = "choice", choices = [["tile", "Master left"], ["tile_right", "Master right"], ["tile_top", "Master top"], ["tile_bottom", "Master bottom"], ["centered_master", "Centered master"], ["grid", "Grid"], ["columns", "Columns"], ["rows", "Rows"], ["monocle", "Monocle"], ["dwindle", "Dwindle"], ["spiral", "Spiral"], ["deck", "Deck"], ["tree", "Tree"]] }
 default = ["tile", "monocle", "grid", "dwindle"]
 label = "Layouts to cycle through"
+keywords = ["tiling", "layouts"]
 help = "The layouts the cycle_layout binding steps through."
 
 [[key]]
@@ -150,6 +168,8 @@ group = "layout"
 type = "bool"
 default = false
 label = "Allow tearing"
+keywords = ["vsync", "gaming", "latency"]
+advanced = true
 help = "Let fullscreen games present without waiting for the display."
 
 [[key]]
@@ -161,6 +181,8 @@ max = 50
 unit = "ms"
 default = 0
 label = "Render delay"
+keywords = ["latency", "frame", "delay"]
+advanced = true
 help = "Delay drawing after each refresh to cut input lag."
 
 [[key]]
@@ -172,6 +194,9 @@ max = 512.0
 unit = "px"
 default = 48.0
 label = "Smallest window size"
+keywords = ["minimum", "resize"]
+step = 1
+advanced = true
 help = "The smallest width or height a floating window can be resized to."
 
 [[key]]
@@ -183,6 +208,8 @@ max = 128.0
 unit = "px"
 default = 12.0
 label = "Snap distance"
+keywords = ["edges", "magnet", "snapping"]
+step = 1
 help = "How close a moved floating window comes to a screen edge or another window before it snaps. 0 turns snapping off."
 
 [[key]]
@@ -191,6 +218,7 @@ group = "layout"
 type = "bool"
 default = true
 label = "Tile at screen edges"
+keywords = ["snap", "half screen", "maximise"]
 help = "Dropping a floating window at a screen edge fills a half or a quarter of the screen; the top edge maximizes it."
 
 [[key]]
@@ -202,6 +230,9 @@ max = 86400
 unit = "s"
 default = 600
 label = "Lock after"
+keywords = ["sleep", "screensaver", "lock screen", "inactive", "idle", "timeout", "password", "auto lock"]
+presets = [60, 120, 300, 600, 900, 1800, 3600]
+never = 0
 help = "Seconds of inactivity before the screen locks. 0 never locks; otherwise at least 10."
 
 [[key]]
@@ -213,6 +244,9 @@ max = 86400
 unit = "s"
 default = 900
 label = "Turn the screen off after"
+keywords = ["screen off", "sleep", "blank", "monitor off", "display off", "power saving", "timeout", "dpms"]
+presets = [60, 120, 300, 600, 900, 1800, 3600]
+never = 0
 help = "Seconds of inactivity before the display sleeps. 0 never; otherwise at least 10 and not below the lock time."
 
 [[key]]
@@ -221,6 +255,8 @@ group = "idle"
 type = "string"
 default = "swaylock -f -C ~/.local/state/rot/theme/swaylock/swaylock.conf"
 label = "Lock command"
+keywords = ["screensaver", "locker"]
+advanced = true
 help = "The command that locks the screen."
 
 [[key]]
@@ -229,6 +265,7 @@ group = "idle"
 type = "bool"
 default = true
 label = "Lock before sleep"
+keywords = ["suspend", "sleep", "lid"]
 help = "Lock the screen when the machine suspends."
 
 [[key]]
@@ -237,6 +274,8 @@ group = "keyboard"
 type = "string"
 default = ""
 label = "XKB rules"
+keywords = ["xkb", "layout"]
+advanced = true
 help = "Leave empty for the system default."
 
 [[key]]
@@ -247,6 +286,8 @@ source = "xkb-model"
 named = ["", "System default"]
 default = ""
 label = "XKB model"
+keywords = ["xkb", "keyboard type"]
+advanced = true
 help = "Leave empty for the system default."
 
 [[key]]
@@ -255,6 +296,7 @@ group = "keyboard"
 type = "records"
 default = [{ layout = "us", variant = "" }]
 label = "Layouts"
+keywords = ["language", "input source", "keyboard layout", "typing"]
 help = "The keyboard layouts in switching order; the first one is active at start."
 fields = [
   { path = "layout", type = "pick", source = "xkb-layout", label = "Layout" },
@@ -267,6 +309,8 @@ group = "keyboard"
 type = "string"
 default = ""
 label = "Options"
+keywords = ["xkb", "caps lock", "compose", "swap"]
+advanced = true
 help = "XKB options, comma separated, for example caps:escape."
 
 [[key]]
@@ -278,6 +322,7 @@ max = 1000
 unit = "per second"
 default = 25
 label = "Repeat rate"
+keywords = ["key repeat", "typing speed"]
 help = "Key repeats per second. 0 turns repeat off."
 
 [[key]]
@@ -289,6 +334,8 @@ max = 10000
 unit = "ms"
 default = 600
 label = "Repeat delay"
+keywords = ["key repeat", "typing"]
+presets = [200, 300, 400, 600, 800]
 help = "How long a key is held before it repeats."
 
 [[key]]
@@ -297,6 +344,7 @@ group = "keyboard"
 type = "records"
 default = []
 label = "Per-keyboard layouts"
+keywords = ["per device", "external keyboard"]
 help = "Give one keyboard its own layout. The name matches the device name; * matches anything."
 fields = [
   { path = "name", type = "string", label = "Device name" },
@@ -314,6 +362,9 @@ min = -1.0
 max = 1.0
 default = 0.0
 label = "Pointer speed"
+keywords = ["mouse speed", "sensitivity", "cursor speed", "touchpad speed", "tracking"]
+control = "slider"
+step = 0.05
 help = "From -1 (slowest) to 1 (fastest)."
 
 [[key]]
@@ -323,6 +374,7 @@ type = "choice"
 choices = [["adaptive", "Adaptive"], ["flat", "Flat"]]
 default = "adaptive"
 label = "Acceleration"
+keywords = ["mouse", "acceleration", "flat"]
 help = "Adaptive speeds up with movement; flat does not."
 
 [[key]]
@@ -331,6 +383,7 @@ group = "pointer"
 type = "bool"
 default = false
 label = "Natural scrolling"
+keywords = ["reverse scrolling", "scroll direction", "touchpad", "trackpad"]
 help = "Content follows the finger."
 
 [[key]]
@@ -339,6 +392,7 @@ group = "pointer"
 type = "bool"
 default = true
 label = "Tap to click"
+keywords = ["touchpad", "trackpad", "click"]
 help = "Tapping a touchpad clicks."
 
 [[key]]
@@ -347,6 +401,7 @@ group = "pointer"
 type = "bool"
 default = false
 label = "Left-handed"
+keywords = ["mouse buttons", "swap buttons"]
 help = "Swap the primary and secondary buttons."
 
 [[key]]
@@ -356,6 +411,7 @@ type = "pick"
 source = "cursor-theme"
 default = "Adwaita"
 label = "Cursor theme"
+keywords = ["pointer", "mouse cursor"]
 help = "The name of an installed cursor theme."
 
 [[key]]
@@ -367,6 +423,7 @@ max = 256
 unit = "px"
 default = 24
 label = "Cursor size"
+keywords = ["pointer size", "mouse", "big cursor"]
 help = "Cursor size in pixels."
 
 [[key]]
@@ -376,6 +433,7 @@ type = "choice"
 choices = [["click", "Click to focus"], ["floating", "Pointer focuses floating windows"], ["sloppy", "Focus follows the pointer"]]
 default = "floating"
 label = "Focus policy"
+keywords = ["follow mouse", "click to focus", "sloppy"]
 help = "How the pointer gives windows keyboard focus."
 
 [[key]]
@@ -385,6 +443,7 @@ type = "choice"
 choices = [["0", "Off"], ["3", "Three fingers"], ["4", "Four fingers"], ["5", "Five fingers"]]
 default = "3"
 label = "Workspace swipe"
+keywords = ["swipe", "touchpad", "trackpad", "workspace"]
 help = "Fingers for the touchpad swipe between workspaces."
 
 [[key]]
@@ -396,6 +455,8 @@ max = 1000.0
 unit = "px"
 default = 120.0
 label = "Workspace swipe distance"
+keywords = ["swipe", "touchpad", "trackpad", "workspace"]
+step = 10
 help = "How far the swipe must travel before it switches workspace."
 
 [[key]]
@@ -404,6 +465,7 @@ group = "pointer"
 type = "bool"
 default = true
 label = "Swipe needs Super"
+keywords = ["swipe", "touchpad", "workspace"]
 help = "Require Super to be held for the swipe."
 
 [[key]]
@@ -412,6 +474,7 @@ group = "outputs"
 type = "records"
 default = []
 label = "Outputs"
+keywords = ["display", "monitor", "resolution", "scaling", "refresh rate", "rotation", "arrangement"]
 help = "Settings for one display, by connector name such as DP-1."
 fields = [
   { path = "name", type = "pick", source = "output", label = "Connector" },
@@ -430,6 +493,7 @@ group = "rules"
 type = "records"
 default = []
 label = "Window rules"
+keywords = ["window", "float", "size", "app rules"]
 help = "Match windows and decide how they open. Later rules win."
 fields = [
   { path = "app_id", type = "string", default = "", label = "Application id (a*, *a or *a*)" },
@@ -459,6 +523,7 @@ type = "map"
 key_type = "string"
 value = { type = "string" }
 label = "Key bindings"
+keywords = ["shortcuts", "hotkeys", "keys", "keyboard"]
 help = "A key combination such as Super+Shift+q mapped to an action such as close. Use none to unbind a default."
 default = { "Super+Return" = "spawn foot", "Super+d" = "spawn rot-launch", "Super+Shift+q" = "close", "Super+j" = "focus next", "Super+k" = "focus prev", "Super+h" = "master_ratio -0.05", "Super+l" = "master_ratio +0.05", "Super+i" = "inc_master 1", "Super+o" = "inc_master -1", "Super+Shift+Return" = "swap_master", "Super+space" = "cycle_layout", "Super+Shift+space" = "toggle_floating", "Super+b" = "split h", "Super+v" = "split v", "Super+w" = "container tabbed", "Super+s" = "container stacked", "Super+e" = "container split_h", "Super+f" = "toggle_fullscreen", "Super+minus" = "scratchpad_toggle default", "Super+Shift+minus" = "scratchpad_move default", "Super+Tab" = "view_previous", "Super+comma" = "focus_output prev", "Super+period" = "focus_output next", "Super+Shift+comma" = "move_to_output prev", "Super+Shift+period" = "move_to_output next", "Super+Shift+c" = "reload", "Super+Shift+e" = "exit", "Super+1" = "view 1", "Super+2" = "view 2", "Super+3" = "view 3", "Super+4" = "view 4", "Super+5" = "view 5", "Super+6" = "view 6", "Super+7" = "view 7", "Super+8" = "view 8", "Super+9" = "view 9", "Super+Shift+1" = "move_to_tag 1", "Super+Shift+2" = "move_to_tag 2", "Super+Shift+3" = "move_to_tag 3", "Super+Shift+4" = "move_to_tag 4", "Super+Shift+5" = "move_to_tag 5", "Super+Shift+6" = "move_to_tag 6", "Super+Shift+7" = "move_to_tag 7", "Super+Shift+8" = "move_to_tag 8", "Super+Shift+9" = "move_to_tag 9", "Super+Ctrl+l" = "spawn swaylock -f -C ~/.local/state/rot/theme/swaylock/swaylock.conf", "Super+Ctrl+1" = "toggle_view 1", "Super+Ctrl+2" = "toggle_view 2", "Super+Ctrl+3" = "toggle_view 3", "Super+Ctrl+4" = "toggle_view 4", "Super+Ctrl+5" = "toggle_view 5", "Super+Ctrl+6" = "toggle_view 6", "Super+Ctrl+7" = "toggle_view 7", "Super+Ctrl+8" = "toggle_view 8", "Super+Ctrl+9" = "toggle_view 9", "Super+Up" = "maximize", "Super+Down" = "minimize", "Super+Left" = "snap left", "Super+Right" = "snap right", "Super+Shift+Left" = "snap top_left", "Super+Shift+Right" = "snap top_right", "Super+Alt+Left" = "snap bottom_left", "Super+Alt+Right" = "snap bottom_right", "Super+Alt+Up" = "snap center", "Super+Shift+Up" = "toggle_above", "Super+Shift+Down" = "restore", "Super+Shift+d" = "show_desktop", "Alt+Tab" = "switcher next", "Alt+Shift+Tab" = "switcher prev", "Alt+space" = "window_menu", "Super+Ctrl+space" = "keyboard_layout next", "Super+n" = "spawn rot-shell msg notifications toggle", "XF86AudioRaiseVolume" = "spawn rot-shell msg volume up", "XF86AudioLowerVolume" = "spawn rot-shell msg volume down", "XF86AudioMute" = "spawn rot-shell msg volume mute", "XF86MonBrightnessUp" = "spawn rot-shell msg brightness up", "XF86MonBrightnessDown" = "spawn rot-shell msg brightness down", "XF86AudioPlay" = "spawn rot-shell msg media play-pause", "XF86AudioNext" = "spawn rot-shell msg media next", "XF86AudioPrev" = "spawn rot-shell msg media previous", "Super+Shift+t" = "toggle_sticky", "Super+Shift+o" = "move_workspace_to_output next", "Super+Ctrl+Left" = "move_by -32 0", "Super+Ctrl+Right" = "move_by 32 0", "Super+Ctrl+Up" = "move_by 0 -32", "Super+Ctrl+Down" = "move_by 0 32", "Super+Ctrl+Shift+Left" = "resize_by -32 0", "Super+Ctrl+Shift+Right" = "resize_by 32 0", "Super+Ctrl+Shift+Up" = "resize_by 0 -32", "Super+Ctrl+Shift+Down" = "resize_by 0 32", "Super+bracketleft" = "opacity -0.1", "Super+bracketright" = "opacity +0.1", "Super+Alt+equal" = "magnify in", "Super+Alt+minus" = "magnify out", "Super+Alt+0" = "magnify reset" }
 
@@ -469,6 +534,8 @@ type = "list"
 item = { type = "string" }
 default = []
 label = "Startup commands"
+keywords = ["startup", "login", "apps", "launch at login"]
+applies = "login"
 help = "Programs started with the session, in addition to the Rot shell and the other user services of rot-session.target."
 
 [[key]]
@@ -477,6 +544,8 @@ group = "startup"
 type = "bool"
 default = true
 label = "X11 application support"
+keywords = ["x11", "legacy apps", "compatibility"]
+applies = "login"
 help = "Run XWayland so X11 programs work."
 
 [[key]]
@@ -487,6 +556,10 @@ min = 1.0
 max = 4.0
 default = 1.0
 label = "X11 application scale"
+keywords = ["x11", "blurry", "hidpi", "scaling"]
+control = "slider"
+step = 0.25
+applies = "login"
 help = "Integer scale for X11 programs."
 
 [[key]]
@@ -495,6 +568,7 @@ group = "night_light"
 type = "bool"
 default = false
 label = "Night light"
+keywords = ["night shift", "blue light", "warm", "eye strain"]
 help = "Warm the screen colours in the evening and at night."
 
 [[key]]
@@ -504,6 +578,7 @@ type = "choice"
 choices = [["sun", "Sunset to sunrise"], ["fixed", "Fixed hours"]]
 default = "sun"
 label = "Schedule"
+keywords = ["sunset", "sunrise", "automatic"]
 help = "Follow the sun at your location, or use the hours below."
 
 [[key]]
@@ -515,6 +590,8 @@ max = 90.0
 unit = "deg"
 default = 0.0
 label = "Latitude"
+keywords = ["location", "sunset"]
+step = 0.01
 help = "Degrees north of the equator. Used by the sunset to sunrise schedule."
 
 [[key]]
@@ -526,6 +603,8 @@ max = 180.0
 unit = "deg"
 default = 0.0
 label = "Longitude"
+keywords = ["location", "sunset"]
+step = 0.01
 help = "Degrees east of Greenwich. Used by the sunset to sunrise schedule."
 
 [[key]]
@@ -534,6 +613,7 @@ group = "night_light"
 type = "time"
 default = "20:00"
 label = "Start"
+keywords = ["evening", "schedule"]
 help = "When the screen starts to warm on the fixed schedule."
 
 [[key]]
@@ -542,6 +622,7 @@ group = "night_light"
 type = "time"
 default = "07:00"
 label = "End"
+keywords = ["morning", "schedule"]
 help = "When the screen is back to normal on the fixed schedule."
 
 [[key]]
@@ -553,6 +634,9 @@ max = 6500
 unit = "K"
 default = 3700
 label = "Night colour temperature"
+keywords = ["colour temperature", "warmth", "kelvin", "blue light"]
+control = "slider"
+step = 100
 help = "Lower is warmer. 6500 is no change."
 
 [[key]]
@@ -564,6 +648,8 @@ max = 180
 unit = "min"
 default = 30
 label = "Transition"
+keywords = ["fade", "gradual"]
+presets = [0, 15, 30, 60]
 help = "Minutes to fade between day and night colours."
 
 [[key]]
@@ -572,6 +658,7 @@ group = "accessibility"
 type = "bool"
 default = false
 label = "Screen reader"
+keywords = ["orca", "blind", "speech", "narrator"]
 help = "Start Orca with the session. Needs the orca package."
 
 [[key]]
@@ -580,6 +667,7 @@ group = "accessibility"
 type = "bool"
 default = false
 label = "Sticky keys"
+keywords = ["modifier", "shift", "one finger"]
 help = "Press Shift, Ctrl, Alt or Super one key at a time: tap a modifier to hold it for the next key, tap it twice to lock it, tap it again to release it."
 
 [[key]]
@@ -591,6 +679,7 @@ max = 2000
 unit = "ms"
 default = 0
 label = "Slow keys"
+keywords = ["keyboard", "delay", "tremor"]
 help = "Ignore keys that are not held for this long, which filters accidental presses. 0 turns it off."
 
 [[key]]
@@ -602,6 +691,7 @@ max = 2000
 unit = "ms"
 default = 0
 label = "Bounce keys"
+keywords = ["keyboard", "debounce", "tremor"]
 help = "Ignore a key pressed again within this long after it was released, which filters tremor and double presses. 0 turns it off."
 
 [[key]]
@@ -611,6 +701,7 @@ type = "choice"
 choices = [["off", "Off"], ["wvkbd", "wvkbd"], ["squeekboard", "Squeekboard"]]
 default = "off"
 label = "On-screen keyboard"
+keywords = ["virtual keyboard", "touch"]
 help = "Start an on-screen keyboard with the session. Needs the wvkbd or squeekboard package. The osk action shows or hides it from a key binding."
 
 [[key]]
@@ -621,6 +712,9 @@ min = 1.05
 max = 2.0
 default = 1.25
 label = "Magnifier step"
+keywords = ["zoom", "magnify", "low vision"]
+control = "slider"
+step = 0.05
 help = "How much each zoom in or out changes the magnification."
 
 [[key]]
@@ -631,6 +725,9 @@ min = 1.5
 max = 16.0
 default = 8.0
 label = "Magnifier limit"
+keywords = ["zoom", "magnify", "low vision"]
+control = "slider"
+step = 0.5
 help = "The largest magnification."
 
 [[key]]
@@ -639,6 +736,7 @@ group = "privacy"
 type = "bool"
 default = false
 label = "Location services"
+keywords = ["gps", "geolocation", "position"]
 help = "Start the location agent with the session so applications can ask where you are. Needs geoclue."
 
 [[key]]

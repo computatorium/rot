@@ -49,6 +49,7 @@ type = "choice"
 choices = [["top", "Top"], ["bottom", "Bottom"]]
 default = "top"
 label = "Panel edge"
+keywords = ["panel", "taskbar", "dock", "top", "bottom"]
 help = "The screen edge the panel sits on."
 
 [[key]]
@@ -57,6 +58,7 @@ group = "bar"
 type = "bool"
 default = false
 label = "Hide the panel"
+keywords = ["dock", "panel", "hide"]
 help = "Hide the panel until the pointer touches its screen edge."
 
 [[key]]
@@ -68,6 +70,8 @@ max = 10000
 unit = "ms"
 default = 600
 label = "Hide after"
+keywords = ["dock", "panel", "hide"]
+presets = [200, 600, 1000, 2000]
 help = "How long the pointer stays off the panel before it hides."
 
 [[key]]
@@ -76,6 +80,7 @@ group = "bar"
 type = "bool"
 default = false
 label = "Floating panel"
+keywords = ["dock", "panel"]
 help = "Leave a gap between the panel and the screen edges instead of attaching it to them."
 
 [[key]]
@@ -85,6 +90,7 @@ type = "list"
 item = { type = "pick", source = "output" }
 default = []
 label = "Panel on screens"
+keywords = ["monitors", "screens", "displays"]
 help = "The screens that get a panel. Leave empty for every screen."
 
 [[key]]
@@ -94,6 +100,7 @@ type = "list"
 item = { type = "choice", choices = [["tags", "Workspaces"], ["title", "Window title"], ["clock", "Clock"], ["battery", "Battery"], ["volume", "Volume"], ["network", "Network"], ["tray", "Tray"], ["taskbar", "Window list"], ["launcher", "Launcher button"], ["power", "Power menu"], ["brightness", "Brightness"], ["media", "Media player"], ["keyboard", "Keyboard layout"], ["notifications", "Notification centre"]] }
 default = ["tags", "title"]
 label = "Left of the panel"
+keywords = ["widgets", "layout", "modules", "panel"]
 help = "The modules at the left edge, in order. A module can appear once in the whole panel."
 
 [[key]]
@@ -103,6 +110,7 @@ type = "list"
 item = { type = "choice", choices = [["tags", "Workspaces"], ["title", "Window title"], ["clock", "Clock"], ["battery", "Battery"], ["volume", "Volume"], ["network", "Network"], ["tray", "Tray"], ["taskbar", "Window list"], ["launcher", "Launcher button"], ["power", "Power menu"], ["brightness", "Brightness"], ["media", "Media player"], ["keyboard", "Keyboard layout"], ["notifications", "Notification centre"]] }
 default = ["clock"]
 label = "Middle of the panel"
+keywords = ["widgets", "layout", "modules", "panel"]
 help = "The modules in the middle, in order."
 
 [[key]]
@@ -112,6 +120,7 @@ type = "list"
 item = { type = "choice", choices = [["tags", "Workspaces"], ["title", "Window title"], ["clock", "Clock"], ["battery", "Battery"], ["volume", "Volume"], ["network", "Network"], ["tray", "Tray"], ["taskbar", "Window list"], ["launcher", "Launcher button"], ["power", "Power menu"], ["brightness", "Brightness"], ["media", "Media player"], ["keyboard", "Keyboard layout"], ["notifications", "Notification centre"]] }
 default = ["tray", "volume", "network", "battery", "notifications"]
 label = "Right of the panel"
+keywords = ["widgets", "layout", "modules", "panel", "tray"]
 help = "The modules at the right edge, in order."
 
 [[key]]
@@ -120,6 +129,7 @@ group = "clock"
 type = "string"
 default = "%a %-d %b %H:%M"
 label = "Time format"
+keywords = ["date", "time", "24 hour", "12 hour", "am pm", "strftime"]
 help = "The strftime pattern of the panel clock, 1 to 128 characters."
 
 [[key]]
@@ -129,6 +139,7 @@ type = "choice"
 choices = [["monday", "Monday"], ["sunday", "Sunday"], ["saturday", "Saturday"]]
 default = "monday"
 label = "First day of the week"
+keywords = ["calendar", "monday", "sunday"]
 help = "The first column of the calendar."
 
 [[key]]
@@ -140,6 +151,8 @@ max = 100
 unit = "%"
 default = 20
 label = "Warn at"
+keywords = ["low battery", "power", "alert"]
+control = "slider"
 help = "The battery level that shows a warning. A critical level above it is lowered to it."
 
 [[key]]
@@ -151,6 +164,8 @@ max = 100
 unit = "%"
 default = 10
 label = "Critical at"
+keywords = ["low battery", "power", "alert"]
+control = "slider"
 help = "The battery level that shows a critical alert."
 
 [[key]]
@@ -162,6 +177,8 @@ max = 20
 unit = "%"
 default = 2
 label = "Scroll step"
+keywords = ["sound", "audio", "scroll", "loudness"]
+control = "slider"
 help = "How much one wheel notch over the volume changes it."
 
 [[key]]
@@ -173,6 +190,8 @@ max = 200
 unit = "%"
 default = 150
 label = "Maximum volume"
+keywords = ["sound", "audio", "loudness", "boost"]
+control = "slider"
 help = "The highest volume the panel sets."
 
 [[key]]
@@ -183,6 +202,7 @@ min = 1
 max = 10
 default = 4
 label = "Shown at once"
+keywords = ["popups", "alerts"]
 help = "How many notifications stack on screen."
 
 [[key]]
@@ -194,6 +214,9 @@ max = 800
 unit = "px"
 default = 360
 label = "Width"
+keywords = ["popups", "alerts"]
+control = "slider"
+step = 10
 help = "The width of a notification."
 
 [[key]]
@@ -204,6 +227,7 @@ source = "output"
 named = ["focused", "Focused screen"]
 default = "focused"
 label = "Screen"
+keywords = ["monitor", "screen", "popups"]
 help = "The screen notifications appear on."
 
 [[key]]
@@ -215,6 +239,8 @@ max = 600
 unit = "s"
 default = 5
 label = "Low urgency lasts"
+keywords = ["duration", "popup", "dismiss", "alerts"]
+presets = [3, 5, 8, 15, 30]
 help = "How long a low-urgency notification stays."
 
 [[key]]
@@ -226,6 +252,8 @@ max = 600
 unit = "s"
 default = 8
 label = "Normal urgency lasts"
+keywords = ["duration", "popup", "dismiss", "alerts"]
+presets = [5, 8, 15, 30, 60]
 help = "How long a normal notification stays."
 
 [[key]]
@@ -237,6 +265,7 @@ max = 20
 unit = "lines"
 default = 5
 label = "Body lines"
+keywords = ["popups", "alerts", "text"]
 help = "How many lines of a notification body show."
 
 [[key]]
@@ -248,6 +277,7 @@ max = 10000
 unit = "entries"
 default = 100
 label = "History kept"
+keywords = ["popups", "alerts", "centre"]
 help = "How many past notifications are remembered."
 
 [[key]]
@@ -256,6 +286,8 @@ group = "launcher"
 type = "string"
 default = "rot-launch"
 label = "Launcher command"
+keywords = ["app launcher", "run", "start menu"]
+advanced = true
 help = "The command the launcher button runs."
 
 [[key]]
@@ -264,6 +296,8 @@ group = "power"
 type = "string"
 default = "loginctl lock-session"
 label = "Lock command"
+keywords = ["shutdown", "session", "lock screen"]
+advanced = true
 help = "Run by the Lock entry of the power menu."
 
 [[key]]
@@ -272,6 +306,8 @@ group = "power"
 type = "string"
 default = "systemctl suspend"
 label = "Suspend command"
+keywords = ["shutdown", "sleep", "session"]
+advanced = true
 help = "Run by the Suspend entry of the power menu."
 
 [[key]]
@@ -280,6 +316,8 @@ group = "power"
 type = "string"
 default = "systemctl reboot"
 label = "Restart command"
+keywords = ["shutdown", "restart", "session"]
+advanced = true
 help = "Run by the Restart entry of the power menu."
 
 [[key]]
@@ -288,6 +326,8 @@ group = "power"
 type = "string"
 default = "systemctl poweroff"
 label = "Shut down command"
+keywords = ["shutdown", "power off", "session"]
+advanced = true
 help = "Run by the Shut down entry of the power menu."
 
 [[key]]
@@ -297,6 +337,7 @@ type = "list"
 item = { type = "string" }
 default = []
 label = "Muted apps"
+keywords = ["silence", "do not disturb", "dnd"]
 help = "Application names whose notifications go straight to the history without appearing. Critical ones still appear. Right-click a card in the notification centre to mute or unmute its app."
 
 [[key]]
@@ -308,6 +349,8 @@ max = 50
 unit = "%"
 default = 5
 label = "Step"
+keywords = ["backlight", "screen brightness", "display"]
+control = "slider"
 help = "How much one scroll notch or brightness key changes the screen brightness."
 
 [[key]]
@@ -319,6 +362,8 @@ max = 50
 unit = "%"
 default = 1
 label = "Lowest brightness"
+keywords = ["backlight", "screen brightness", "display", "minimum"]
+control = "slider"
 help = "The panel never dims the screen below this level, so it cannot go black."
 
 [[key]]
@@ -330,6 +375,8 @@ max = 10000
 unit = "ms"
 default = 1500
 label = "Shown for"
+keywords = ["on screen display", "overlay", "popup"]
+presets = [1000, 1500, 2500, 4000]
 help = "How long the volume and brightness display stays on screen."
 
 [[key]]
@@ -341,6 +388,8 @@ max = 100
 unit = "%"
 default = 60
 label = "Width"
+keywords = ["alt tab", "window switcher", "previews"]
+control = "slider"
 help = "The width of the Alt+Tab window list as a share of the screen."
 
 [[key]]
@@ -349,4 +398,5 @@ group = "switcher"
 type = "bool"
 default = true
 label = "Window previews"
+keywords = ["alt tab", "window switcher", "thumbnails"]
 help = "Show a live picture of each window in the Alt+Tab list. Needs ext-image-copy-capture in the compositor."

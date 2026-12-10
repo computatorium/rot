@@ -78,6 +78,7 @@ min = 15
 max = 1100
 default = 60
 label = "Working precision"
+advanced = true
 help = "How many significant digits calculations keep. Must be at least 4 more than the digits shown."
 
 [[key]]

@@ -106,6 +106,7 @@ pub struct Ui {
     pointer: Option<(f32, f32)>,
     last_click: Option<(WidgetId, u32, f32, f32, u8)>,
     last_click_time: Option<u32>,
+    pending_reveal: Option<WidgetId>,
     window_focused: bool,
     visible: bool,
 
@@ -183,6 +184,7 @@ impl Ui {
             pointer: None,
             last_click: None,
             last_click_time: None,
+            pending_reveal: None,
             window_focused: true,
             visible: true,
             window_state: (false, false),
