@@ -3,7 +3,7 @@ use rot_text::Align;
 
 use super::Empty;
 use super::faces::Faces;
-use crate::geom::{Bounds, PxRect, px, snap};
+use crate::geom::{Bounds, PxRect, device_step, px, snap};
 use crate::scrollbar::{self, Part, Thumb};
 use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Input, Key, PaintCx, Role, Widget};
 
@@ -213,7 +213,7 @@ impl List {
 
 impl Widget for List {
     fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
-        self.row_h = self.height(cx.theme.metrics.control_h);
+        self.row_h = device_step(self.height(cx.theme.metrics.control_h), cx.scale);
         Measured::from((
             cx.theme.metrics.control_h * 8.0,
             self.row_h * self.visible_rows as f32,
@@ -223,7 +223,7 @@ impl Widget for List {
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {
         let look = cx.look(&cx.theme.list);
         let s = cx.scale;
-        self.row_h = self.height(cx.theme.metrics.control_h);
+        self.row_h = device_step(self.height(cx.theme.metrics.control_h), cx.scale);
         self.view_h = cx.bounds.h();
         self.top = cx.bounds.y0;
         self.offset = self.offset.clamp(0.0, self.max_offset());

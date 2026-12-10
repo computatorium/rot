@@ -1,7 +1,7 @@
 use crate::widget::{Chrome, MeasureCx};
 use rot_text::TextLayout;
 
-use crate::geom::{Bounds, PxRect, px, snap};
+use crate::geom::{Bounds, PxRect, device_step, px, snap};
 use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Input, Key, KeyPress, PaintCx, Role, Widget};
 
 use super::{text_origin, within};
@@ -257,14 +257,15 @@ impl Widget for SidebarStack {
                 .fold(0.0, f32::max)
                 + 2.0 * pad
         };
+        let row_h = device_step(m.control_h, cx.scale);
         let mut y = 0.0;
         let shown: Vec<bool> = (0..self.e.titles.len()).map(|i| self.e.shown(i)).collect();
         self.e.rects = shown
             .iter()
             .map(|on| {
                 on.then(|| {
-                    let r = Bounds::new(0.0, y, w, y + m.control_h);
-                    y += m.control_h;
+                    let r = Bounds::new(0.0, y, w, y + row_h);
+                    y += row_h;
                     r
                 })
             })

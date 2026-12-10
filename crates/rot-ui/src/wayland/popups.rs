@@ -265,6 +265,7 @@ impl State {
             pool: None,
             opened: Some(Instant::now()),
             min: (0, 0),
+            opaque: None,
         });
     }
 

@@ -77,6 +77,7 @@ impl State {
             pool: None,
             opened: Some(Instant::now()),
             min: (0, 0),
+            opaque: None,
         });
         let sid = SurfaceId::new(id);
         self.reg.add_surface(sid, output);

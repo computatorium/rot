@@ -240,6 +240,12 @@ impl Ui {
         true
     }
 
+    pub fn opaque(&self) -> bool {
+        !self.transparent
+            && self.native.is_empty()
+            && self.env.theme().window.bg.is_some_and(|c| c.a == u8::MAX)
+    }
+
     pub fn env(&self) -> &Rc<Env> {
         &self.env
     }

@@ -11,7 +11,7 @@ use rot_theme::Rgba;
 use super::Empty;
 use super::faces::Faces;
 use crate::edit::Step;
-use crate::geom::{Bounds, PxRect, px, snap};
+use crate::geom::{Bounds, PxRect, device_step, px, snap};
 use crate::popup::{PopupResult, PopupSpec, WidgetPopup};
 use crate::scrollbar::{self, Part, Thumb};
 use crate::theme::{Edge, LookOverride, Tone};
@@ -1017,8 +1017,8 @@ impl<M: TableModel> Table<M> {
         (self.content_w() - self.geo.body.w()).max(0.0)
     }
 
-    fn sync(&mut self, bounds: Bounds, theme: &crate::Theme, overlay: bool) {
-        self.row_h = theme.metrics.control_h;
+    fn sync(&mut self, bounds: Bounds, theme: &crate::Theme, scale: f32, overlay: bool) {
+        self.row_h = device_step(theme.metrics.control_h, scale);
         let bar = theme.metrics.scrollbar;
         let probe = geometry(
             bounds,
@@ -1765,7 +1765,7 @@ impl<M: TableModel> Table<M> {
 impl<M: TableModel> Widget for Table<M> {
     fn measure(&mut self, cx: &mut MeasureCx<'_>, c: Constraint) -> Measured {
         let m = cx.theme.metrics;
-        self.row_h = m.control_h;
+        self.row_h = device_step(m.control_h, cx.scale);
         let avail = c.width.limit().unwrap_or(m.table_w);
         let look = cx.look(&cx.theme.list);
         self.resolve_widths(cx, &look, avail);
@@ -1783,7 +1783,7 @@ impl<M: TableModel> Widget for Table<M> {
             o.apply(&mut hlook);
         }
         let s = cx.scale;
-        self.sync(cx.bounds, cx.theme, sb.overlay);
+        self.sync(cx.bounds, cx.theme, cx.scale, sb.overlay);
         if let Some(bg) = look.bg {
             cx.painter.fill(cx.px, bg);
         }
@@ -2067,7 +2067,7 @@ impl<M: TableModel> Widget for Table<M> {
 
     fn input(&mut self, cx: &mut Cx<'_>, ev: &Input) -> bool {
         let overlay = cx.look(&cx.theme.scrollbar).overlay;
-        self.sync(cx.bounds, cx.theme, overlay);
+        self.sync(cx.bounds, cx.theme, cx.scale, overlay);
         if let Some(used) = self.edit_input(cx, ev) {
             return used;
         }
@@ -2148,7 +2148,7 @@ impl<M: TableModel> Widget for Table<M> {
                         if w != c.width {
                             c.width = w;
                             c.user_sized = true;
-                            self.sync(cx.bounds, cx.theme, overlay);
+                            self.sync(cx.bounds, cx.theme, cx.scale, overlay);
                             cx.repaint();
                         }
                         return true;
