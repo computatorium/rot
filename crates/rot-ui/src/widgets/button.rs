@@ -14,6 +14,8 @@ pub enum ButtonStyle {
     Compact,
 
     Primary,
+
+    Destructive,
 }
 
 pub struct Button {
@@ -72,7 +74,9 @@ impl Button {
 
     fn family<'a>(&self, theme: &'a crate::Theme) -> &'a crate::Look {
         match self.style {
-            ButtonStyle::Standard | ButtonStyle::Primary => &theme.button,
+            ButtonStyle::Standard | ButtonStyle::Primary | ButtonStyle::Destructive => {
+                &theme.button
+            }
             ButtonStyle::Compact => &theme.toolbar,
         }
     }
@@ -85,6 +89,13 @@ impl Button {
             look.bg_hover = Some(accent.mix(&on, crate::theme::HOVER_MIX));
             look.bg_pressed = Some(accent.mix(&look.fg, crate::theme::HOVER_MIX));
             look.fg = on;
+        }
+        if self.style == ButtonStyle::Destructive && !cx.disabled {
+            let c = &cx.theme.tokens.colors;
+            look.bg = Some(c.urgent);
+            look.bg_hover = Some(c.urgent.mix(&c.urgent_text, crate::theme::HOVER_MIX));
+            look.bg_pressed = Some(c.urgent.mix(&look.fg, crate::theme::HOVER_MIX));
+            look.fg = c.urgent_text;
         }
         look
     }
@@ -138,7 +149,9 @@ impl Widget for Button {
         let tw = tw + iw + if self.label.is_empty() { 0.0 } else { gap };
         let min = match (self.style, self.icon.is_some() && self.label.is_empty()) {
             (_, true) => h,
-            (ButtonStyle::Standard | ButtonStyle::Primary, false) => h * 2.0,
+            (ButtonStyle::Standard | ButtonStyle::Primary | ButtonStyle::Destructive, false) => {
+                h * 2.0
+            }
             (ButtonStyle::Compact, false) => 0.0,
         };
         let m = Measured::from(((tw + 2.0 * look.pad_x).max(min), h));

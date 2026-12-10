@@ -969,6 +969,7 @@ impl Widget for MenuBar {
                 s,
             );
             let lit = self.open == Some(i) || (self.hover == Some(i) && self.open.is_none());
+            cx.painter.set_clip(clip);
             if lit {
                 cx.painter.fill(r, menu.selection);
             }

@@ -13,6 +13,13 @@ use super::State;
 use super::win::{Kind, Surf, Win, WinId};
 
 const MAX_SCREEN_FRACTION: f32 = 0.85;
+const FLOW_WINDOW: std::time::Duration = std::time::Duration::from_secs(5);
+
+pub(super) struct Closed {
+    pub(super) root: WinId,
+    pub(super) size: (u32, u32),
+    pub(super) at: std::time::Instant,
+}
 
 pub(super) struct DialogInfo {
     pub(super) id: DialogId,
@@ -70,16 +77,24 @@ impl State {
         let scale = from_win.scale();
         let (int_scale, frac_scale) = (from_win.int_scale, from_win.frac_scale);
         let mut ui = from_win.ui.new_like();
-        let width = spec.width_in(&ui.theme().metrics);
+        let floor = spec.width_in(&ui.theme().metrics).ceil() as u32;
         let state = DialogState::build(spec, &mut ui);
 
         let narrowest = ui.min_content_width().ceil().max(1.0) as u32;
-        let mut height = |w: u32| ui.preferred_size(Some(w as f32)).1.ceil().max(1.0) as u32;
-        let w = (width.ceil() as u32).max(narrowest);
-        let (_, screen_h) = self.output_size(from_win.output.as_ref());
-        let cap = ((screen_h.max(1) as f32 * MAX_SCREEN_FRACTION) as u32).max(1);
-        let h = height(w).min(cap);
-        let min = (min_fitting_width(narrowest, w, h, &mut height), h);
+        let (screen_w, screen_h) = self.output_size(from_win.output.as_ref());
+        let cap_w = ((screen_w.max(1) as f32 * MAX_SCREEN_FRACTION) as u32).max(1);
+        let cap_h = ((screen_h.max(1) as f32 * MAX_SCREEN_FRACTION) as u32).max(1);
+        let preferred = ui.preferred_size(None).0.ceil().max(1.0) as u32;
+        let root = self.root_of(from);
+        let kept = self
+            .last_dialog
+            .as_ref()
+            .filter(|c| c.root == root && c.at.elapsed() < FLOW_WINDOW)
+            .map_or((0, 0), |c| c.size);
+        let w = floor.max(preferred).max(kept.0).min(cap_w).max(narrowest);
+        let natural = ui.preferred_size(Some(w as f32)).1.ceil().max(1.0) as u32;
+        let h = natural.max(kept.1).min(cap_h);
+        let min = (w, h);
         ui.resize(w as f32, h as f32, scale);
 
         let wl = self.compositor.create_surface(qh);
@@ -150,24 +165,6 @@ impl State {
             pool: None,
         });
     }
-}
-
-pub(super) fn min_fitting_width(
-    lo: u32,
-    hi: u32,
-    h: u32,
-    mut height: impl FnMut(u32) -> u32,
-) -> u32 {
-    let (mut lo, mut hi) = (lo.min(hi), hi);
-    while lo < hi {
-        let mid = lo + (hi - lo) / 2;
-        if height(mid) <= h {
-            hi = mid;
-        } else {
-            lo = mid + 1;
-        }
-    }
-    hi
 }
 
 impl DialogHandler for State {
