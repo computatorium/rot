@@ -16,6 +16,7 @@ choices = [["", "First page"], ["network", "Network"], ["bluetooth", "Bluetooth"
 default = ""
 label = "Start page"
 help = "The page Settings opens first."
+applies = "restart"
 
 [[command]]
 name = "prev-category"

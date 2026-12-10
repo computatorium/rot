@@ -715,7 +715,9 @@ fn applies_of(r: &RawKey) -> Result<Applies, String> {
         Some("restart") => Ok(Applies::Restart),
         Some("login") => Ok(Applies::Login),
         Some("boot") => Ok(Applies::Boot),
-        Some(o) => Err(format!("unknown `applies` {o:?} (live, restart, login or boot)")),
+        Some(o) => Err(format!(
+            "unknown `applies` {o:?} (live, restart, login or boot)"
+        )),
     }
 }
 

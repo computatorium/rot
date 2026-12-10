@@ -413,7 +413,7 @@ fn make(
 fn help_text(key: &Key) -> String {
     match applies_note(key.applies) {
         Some(note) if key.help.is_empty() => note.to_string(),
-        Some(note) => format!("{} {note}", key.help),
+        Some(note) => format!("{} {note}.", key.help),
         None => key.help.clone(),
     }
 }
@@ -566,6 +566,7 @@ impl PrefsLogic {
             Applies::Live => return,
             Applies::Restart => format!("Restart {} to apply.", self.schema.title()),
             Applies::Login => "Log out to apply.".to_string(),
+            Applies::Boot => "Restart the computer to apply.".to_string(),
         };
         self.say(ui, Some(message));
     }

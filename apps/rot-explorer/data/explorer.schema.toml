@@ -34,6 +34,7 @@ choices = [["list", "Details"], ["icons", "Icons"], ["compact", "Compact"]]
 default = "list"
 label = "Folder view"
 help = "How folders are shown when Explorer opens: a table with columns, large icons, or a single compact column."
+applies = "restart"
 
 [[key]]
 path = "explorer.columns"
@@ -43,6 +44,7 @@ item = { type = "choice", choices = [["name", "Name"], ["size", "Size"], ["modif
 default = ["name", "size", "modified", "type"]
 label = "Columns in the details view"
 help = "The columns shown, left to right. Drag a column header to reorder it and right-click a header to show or hide columns."
+applies = "restart"
 
 [[key]]
 path = "explorer.group"
@@ -52,6 +54,7 @@ choices = [["none", "No grouping"], ["type", "Type"], ["date", "Date modified"],
 default = "none"
 label = "Group by"
 help = "Sort files under a heading for each type, age or size band."
+applies = "restart"
 
 [[key]]
 path = "explorer.show_hidden"
@@ -60,6 +63,7 @@ type = "bool"
 default = false
 label = "Show hidden files"
 help = "Show files whose names start with a dot."
+applies = "restart"
 
 [[key]]
 path = "explorer.sort"
@@ -69,6 +73,7 @@ choices = [["name", "Name"], ["size", "Size"], ["modified", "Modified"], ["type"
 default = "name"
 label = "Sort by"
 help = "The column folders are sorted by."
+applies = "restart"
 
 [[key]]
 path = "explorer.sort_desc"
@@ -77,6 +82,7 @@ type = "bool"
 default = false
 label = "Sort descending"
 help = "Reverse the sort order."
+applies = "restart"
 
 [[key]]
 path = "explorer.folders_first"
@@ -85,6 +91,7 @@ type = "bool"
 default = true
 label = "Folders first"
 help = "List folders before files."
+applies = "restart"
 
 [[key]]
 path = "explorer.single_click"

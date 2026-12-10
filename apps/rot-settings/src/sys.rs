@@ -170,10 +170,19 @@ pub fn wm_reload(sock: &Path) -> Result<(), String> {
 
 const USER_UNIT_DIRS: [&str; 2] = ["/etc/systemd/user", "/usr/lib/systemd/user"];
 
-pub fn user_unit(app: &str) -> Option<String> {
-    let unit = format!("{app}.service");
+pub fn user_unit(schema: &rot_core::schema::Schema) -> Option<String> {
+    let unit = match schema.app() {
+        Some(app) => format!("{app}.service"),
+        None => format!("rot-{}.service", schema.component()),
+    };
     USER_UNIT_DIRS
         .iter()
         .any(|d| std::path::Path::new(d).join(&unit).is_file())
         .then_some(unit)
+}
+
+pub fn log_out() -> Result<(), String> {
+    rot_desktop::wm::action("exit")
+        .map(|_| ())
+        .map_err(|e| format!("log out: {e}"))
 }

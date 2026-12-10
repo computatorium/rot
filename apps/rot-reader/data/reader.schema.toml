@@ -33,6 +33,7 @@ choices = [["fit-width", "Fit the width"], ["fit-page", "Fit the page"], ["100",
 default = "fit-width"
 label = "Initial zoom"
 help = "How a document is scaled when it opens."
+applies = "restart"
 
 [[key]]
 path = "reader.dual"
@@ -77,6 +78,7 @@ default = 11.0
 label = "Text size"
 step = 0.5
 help = "The font size of EPUB, FB2 and other reflowable books."
+applies = "restart"
 
 [[key]]
 path = "reader.restore_position"

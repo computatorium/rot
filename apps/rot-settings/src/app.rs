@@ -44,7 +44,7 @@ const LIST_INLINE_MAX: usize = 8;
 const RESULTS_MAX: usize = 60;
 const RESET_LISTED: usize = 8;
 const CRUMB: &str = " \u{203a} ";
-type Notice = (&'static str, String, Option<String>);
+type Notice = (&'static str, String, Option<String>, Applies);
 
 const PREVIEW_SCALE: f64 = 2.0;
 const OPEN_PAGE: &str = "Open this page to change it.";
@@ -164,12 +164,14 @@ struct Header {
     strip: Id<Container>,
     banner: Id<Label>,
     restart: Id<Button>,
+    logout: Id<Button>,
 }
 
 struct Banner {
     page: &'static str,
     text: String,
     unit: Option<String>,
+    applies: Applies,
 }
 
 struct View {
@@ -334,6 +336,7 @@ enum Msg {
         unit: String,
         result: Result<(), String>,
     },
+    LoggedOut(Result<(), String>),
 
     Live(Update),
 
@@ -853,13 +856,18 @@ impl Settings {
                     }
                 }
                 Ok(saved) => {
-                    if let Some((page, text, unit)) = notice
+                    if let Some((page, text, unit, applies)) = notice
                         && !self
                             .banners
                             .iter()
                             .any(|b| b.page == page && b.text == text)
                     {
-                        self.banners.push(Banner { page, text, unit });
+                        self.banners.push(Banner {
+                            page,
+                            text,
+                            unit,
+                            applies,
+                        });
                     }
                     self.written(ui, target, &label, layers, saved.applied);
                     self.sync_banners(ui);
@@ -930,6 +938,11 @@ impl Settings {
                 }
                 Err(e) => self.say(ui, &e, true),
             },
+            Msg::LoggedOut(result) => {
+                if let Err(e) = result {
+                    self.say(ui, &e, true);
+                }
+            }
             Msg::Live(u) => self.live(ui, u),
             Msg::KeepTimeout { token } => self.revert_displays(ui, token),
             Msg::Unflash { token } => self.unflash(ui, token),
@@ -1003,12 +1016,22 @@ impl Settings {
             .find_map(|b| b.unit.clone())
     }
 
+    fn logout_wanted(&self, v: usize) -> bool {
+        let Some(page) = self.pages.get(v) else {
+            return false;
+        };
+        self.banners
+            .iter()
+            .any(|b| b.page == page.id && b.applies == Applies::Login)
+    }
+
     fn sync_banners(&self, ui: &mut Ui) {
         for (v, view) in self.views.iter().enumerate() {
             let Some(h) = &view.header else { continue };
             let text = self.banner_text(v);
             ui.set_hidden(h.strip, text.is_empty());
             ui.set_hidden(h.restart, self.restart_unit(v).is_none());
+            ui.set_hidden(h.logout, !self.logout_wanted(v));
             ui.update(h.banner, |l| l.set_text(text));
         }
     }
@@ -1112,8 +1135,14 @@ impl Settings {
             Button::new("Restart now").style(ButtonStyle::Compact),
             Layout::default(),
         );
+        let logout = ui.add(
+            strip,
+            Button::new("Log out").style(ButtonStyle::Compact),
+            Layout::default(),
+        );
         ui.set_hidden(strip, text.is_empty());
         ui.set_hidden(restart, self.restart_unit(v).is_none());
+        ui.set_hidden(logout, !self.logout_wanted(v));
         let bar = ui.add(
             parent,
             Container::new(),
@@ -1124,6 +1153,7 @@ impl Settings {
             Button::new("Reset page\u{2026}").style(ButtonStyle::Compact),
             Layout::default(),
         );
+        ui.set_hidden(reset, !self.stored_on(v));
         let advanced = self.has_advanced(v).then(|| {
             let on = self.advanced_on.get(v).copied().unwrap_or(false);
             ui.add(
@@ -1138,6 +1168,7 @@ impl Settings {
             strip,
             banner,
             restart,
+            logout,
         }
     }
 
@@ -1628,12 +1659,13 @@ impl Settings {
         let (text, unit) = match sh.item.applies {
             Applies::Live => return None,
             Applies::Login => ("Log out to apply".to_string(), None),
+            Applies::Boot => ("Restart the computer to apply".to_string(), None),
             Applies::Restart => (
                 format!("Restart {} to apply", schema.title()),
-                schema.app().and_then(sys::user_unit),
+                sys::user_unit(schema),
             ),
         };
-        Some((page, text, unit))
+        Some((page, text, unit, sh.item.applies))
     }
 
     fn commit(&mut self, ui: &mut Ui, idx: usize, state: State, keep_input: bool) {
@@ -1751,6 +1783,31 @@ impl Settings {
         });
     }
 
+    fn stored_on(&self, v: usize) -> bool {
+        self.pages.get(v).is_some_and(|p| {
+            p.groups
+                .iter()
+                .flat_map(|g| g.items.iter())
+                .any(|i| matches!(i.kind, Kind::Setting(_) | Kind::Edit { .. }))
+        })
+    }
+
+    fn device_state_on(&self, v: usize) -> bool {
+        self.pages.get(v).is_some_and(|p| {
+            p.groups.iter().flat_map(|g| g.items.iter()).any(|i| {
+                matches!(
+                    i.kind,
+                    Kind::Level { .. }
+                        | Kind::Flip { .. }
+                        | Kind::Switch { .. }
+                        | Kind::Pick { .. }
+                        | Kind::Arrange(_)
+                        | Kind::Do { .. }
+                )
+            })
+        })
+    }
+
     fn modified_on(&self, v: usize) -> Vec<(Target, String, String)> {
         let Some(page) = self.pages.get(v) else {
             return Vec::new();
@@ -1784,16 +1841,18 @@ impl Settings {
             return;
         }
         let n = modified.len();
-        let mut dialog = MessageDialog::confirm(
-            format!("Reset {}?", page.title),
-            "Every changed setting on this page goes back to its default.",
-            "Reset page",
-        )
-        .destructive()
-        .change(format!(
-            "{n} {} will be reset",
-            if n == 1 { "setting" } else { "settings" }
-        ));
+        let body = if self.device_state_on(v) {
+            "Every changed preference on this page goes back to its default. Device levels such as volume, and anything applied to hardware, are not changed."
+        } else {
+            "Every changed preference on this page goes back to its default."
+        };
+        let mut dialog =
+            MessageDialog::confirm(format!("Reset {}?", page.title), body, "Reset page")
+                .destructive()
+                .change(format!(
+                    "{n} {} will be reset",
+                    if n == 1 { "preference" } else { "preferences" }
+                ));
         for (_, _, label) in modified.iter().take(RESET_LISTED) {
             dialog = dialog.change(label.clone());
         }
@@ -2330,7 +2389,7 @@ impl Settings {
             Ask::Bluetooth { id, kind } => self.bt_answered(ui, id, kind, r),
             Ask::ResetPage(keys) => {
                 if r.is(MESSAGE_CONFIRM) {
-                    let label = format!("Defaults for {} settings", keys.len());
+                    let label = format!("Defaults for {} preferences", keys.len());
                     self.reset_keys(ui, keys, label, None);
                 }
             }
@@ -2666,6 +2725,18 @@ impl Settings {
         true
     }
 
+    fn logout_clicked(&mut self, w: WidgetId) -> bool {
+        if !self
+            .views
+            .iter()
+            .any(|v| v.header.as_ref().is_some_and(|h| h.logout.id() == w))
+        {
+            return false;
+        }
+        self.work("log-out", || Msg::LoggedOut(sys::log_out()));
+        true
+    }
+
     fn reset_page_clicked(&mut self, ui: &mut Ui, w: WidgetId) -> bool {
         let Some(v) = self
             .views
@@ -2935,7 +3006,10 @@ impl Settings {
                 }
             }
             Event::Clicked(w) => {
-                if self.reset_page_clicked(ui, w) || self.restart_clicked(w) {
+                if self.reset_page_clicked(ui, w)
+                    || self.restart_clicked(w)
+                    || self.logout_clicked(w)
+                {
                 } else if let Some(idx) = self.crumb_position(w) {
                     let hit = self.shown_at(idx).map(|s| (s.page, s.item.id.clone()));
                     if let Some((page, id)) = hit {

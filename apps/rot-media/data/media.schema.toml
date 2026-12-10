@@ -32,6 +32,7 @@ label = "Start volume"
 keywords = ["loudness", "sound", "audio"]
 control = "slider"
 help = "The volume when Media starts."
+applies = "restart"
 
 [[key]]
 path = "player.resume"
@@ -40,6 +41,7 @@ type = "bool"
 default = true
 label = "Resume where you left off"
 help = "Continue a file from the position it was stopped at."
+applies = "restart"
 
 [[key]]
 path = "player.seek_step"
@@ -73,6 +75,7 @@ choices = [["auto-safe", "Automatic, safe methods"], ["auto", "Automatic"], ["va
 default = "auto-safe"
 label = "Hardware decoding"
 help = "How video decoding uses the graphics hardware."
+applies = "restart"
 
 [[key]]
 path = "player.autohide_ms"
@@ -96,6 +99,7 @@ unset = "Pictures/Screenshots"
 default = ""
 label = "Screenshot folder"
 help = "Where screenshots are saved."
+applies = "restart"
 
 [[key]]
 path = "library.folders"
@@ -113,6 +117,7 @@ type = "bool"
 default = false
 label = "Read the mpv configuration"
 help = "Also read ~/.config/mpv. Options below still win."
+applies = "restart"
 
 [[key]]
 path = "player.mpv"
@@ -123,6 +128,7 @@ value = { type = "string" }
 default = {}
 label = "mpv options"
 help = "Extra mpv options, one name and value per row."
+applies = "restart"
 
 [[command]]
 name = "play_pause"

@@ -504,7 +504,8 @@ impl Mark {
 pub fn applies_note(applies: Applies) -> Option<&'static str> {
     match applies {
         Applies::Live => None,
-        Applies::Restart => Some("Applies after the application restarts."),
-        Applies::Login => Some("Applies at the next login."),
+        Applies::Restart => Some("Restart required"),
+        Applies::Login => Some("Next login"),
+        Applies::Boot => Some("Next boot"),
     }
 }

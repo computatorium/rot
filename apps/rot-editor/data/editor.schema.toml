@@ -31,6 +31,7 @@ type = "bool"
 default = false
 label = "Wrap long lines"
 help = "Wrap lines at the window edge."
+applies = "restart"
 
 [[key]]
 path = "editor.line_numbers"
@@ -39,6 +40,7 @@ type = "bool"
 default = true
 label = "Show line numbers"
 help = "Show a line number column."
+applies = "restart"
 
 [[key]]
 path = "editor.highlight_line"
@@ -55,6 +57,7 @@ type = "bool"
 default = false
 label = "Show whitespace"
 help = "Draw spaces and tabs."
+applies = "restart"
 
 [[key]]
 path = "editor.margin"
@@ -75,6 +78,7 @@ type = "bool"
 default = false
 label = "Show the side panel"
 help = "Show the folder panel when Editor starts."
+applies = "restart"
 
 [[key]]
 path = "editor.tab_width"
@@ -143,6 +147,7 @@ type = "bool"
 default = true
 label = "Reopen files at startup"
 help = "Open the files that were open when Editor last closed."
+applies = "restart"
 
 [[key]]
 path = "editor.reload_unmodified"

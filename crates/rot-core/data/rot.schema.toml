@@ -175,6 +175,7 @@ named = ["", "Default"]
 label = "Icon theme"
 keywords = ["icons"]
 help = "The icon theme every Rot application uses."
+applies = "restart"
 
 [[key]]
 path = "desktop.session"
@@ -185,6 +186,7 @@ named = ["", "Rot"]
 label = "Session"
 keywords = ["login", "desktop"]
 help = "The session started after sign-in when the greeter does not ask."
+applies = "login"
 
 [[key]]
 path = "desktop.terminal"

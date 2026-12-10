@@ -23,6 +23,7 @@ type = "string"
 default = ""
 label = "Sample text"
 help = "The text shown in previews. Empty uses a pangram for the language of your locale."
+applies = "restart"
 
 [[key]]
 path = "fonts.size"
@@ -34,6 +35,7 @@ unit = "px"
 default = 24
 label = "Preview size"
 help = "The size of the preview text."
+applies = "restart"
 
 [[key]]
 path = "fonts.mode"
@@ -43,6 +45,7 @@ choices = [["waterfall", "Waterfall"], ["paragraph", "Paragraph"], ["single", "S
 default = "waterfall"
 label = "Preview mode"
 help = "Whether the sample shows at many sizes, as a paragraph or as one line."
+applies = "restart"
 
 [[key]]
 path = "fonts.cell_px"

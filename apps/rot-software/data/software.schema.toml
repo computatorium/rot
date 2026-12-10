@@ -16,6 +16,7 @@ choices = [["groups", "Groups"], ["search", "Search"], ["installed", "Installed"
 default = "groups"
 label = "Start view"
 help = "The view that opens first."
+applies = "restart"
 
 [[key]]
 path = "software.cache_keep"
