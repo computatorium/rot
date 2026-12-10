@@ -20,6 +20,7 @@ rot-theme = { path = "crates/rot-theme" }
 rot-layout = { path = "crates/rot-layout" }
 rot-install = { path = "crates/rot-install" }
 rot-codec = { path = "crates/rot-codec" }
+rot-search = { path = "crates/rot-search" }
 anyhow = "1"
 thiserror = "2"
 clap = { version = "4", features = ["derive", "wrap_help"] }
