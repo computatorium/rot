@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use rot_kdbx::{Attachment, Binary, Database, Entry, Group, MemoryProtection, Times, Uuid, Value};
+use rot_kdbx::{Attachment, Binary, Database, Entry, MemoryProtection, Times, Uuid, Value};
 use rot_sys::secret::Secret;
 use zeroize::Zeroizing;
 
@@ -221,55 +221,10 @@ fn snapshot(db: &mut Database, id: Uuid) -> Result<&mut Entry> {
     Ok(entry)
 }
 
-fn in_trash(db: &Database, id: Uuid) -> bool {
-    let Some(bin) = db.recycle_bin_group() else {
-        return false;
-    };
-    let mut found = false;
-    collect_entries(bin, &mut |e| found |= e == id);
-    found
-}
-
-fn collect_entries(group: &Group, f: &mut impl FnMut(Uuid)) {
-    for e in &group.entries {
-        f(e.uuid);
-    }
-    for g in &group.groups {
-        collect_entries(g, f);
-    }
-}
-
-fn collect_groups(group: &Group, f: &mut impl FnMut(Uuid)) {
-    for g in &group.groups {
-        f(g.uuid);
-        collect_groups(g, f);
-    }
-}
-
-fn purge(db: &mut Database, id: Uuid, now: i64) -> Result<()> {
-    for _ in 0..2 {
-        if db.find_entry(id).is_none() {
-            return Ok(());
-        }
-        db.recycle(id, now)?;
-    }
-    if db.find_entry(id).is_some() {
-        return Err(VaultError::Invalid("the entry could not be deleted".into()));
-    }
-    Ok(())
-}
-
 fn group_id(db: &Database, names: &[String]) -> Result<Uuid> {
     paths::find_group(&db.root, names)
         .map(|g| g.uuid)
         .ok_or_else(|| VaultError::NoGroup(paths::group_path(names)))
-}
-
-fn forget_groups(db: &mut Database, ids: Vec<Uuid>, now: i64) {
-    for uuid in ids {
-        db.deleted
-            .push(rot_kdbx::DeletedObject { uuid, deleted: now });
-    }
 }
 
 fn delete_group(db: &mut Database, names: &[String], now: i64) -> Result<()> {
@@ -287,20 +242,11 @@ fn delete_group(db: &mut Database, names: &[String], now: i64) -> Result<()> {
             "the recycle bin cannot be deleted".into(),
         ));
     }
-    let mut entries = Vec::new();
-    let mut groups = vec![id];
-    if let Some(group) = db.group(id) {
-        collect_entries(group, &mut |e| entries.push(e));
-        collect_groups(group, &mut |g| groups.push(g));
+    if db.recycle_group(id, now)? {
+        Ok(())
+    } else {
+        Err(VaultError::NoGroup(paths::group_path(names)))
     }
-    for e in entries {
-        db.recycle(e, now)?;
-    }
-    for g in &groups {
-        paths::take_group(&mut db.root, *g);
-    }
-    forget_groups(db, groups, now);
-    Ok(())
 }
 
 fn rename_group(db: &mut Database, from: &[String], to: &[String], now: i64) -> Result<()> {
@@ -335,15 +281,11 @@ fn rename_group(db: &mut Database, from: &[String], to: &[String], now: i64) -> 
 }
 
 fn restore(db: &mut Database, id: Uuid, now: i64) -> Result<()> {
-    if !in_trash(db, id) {
-        return Err(VaultError::Invalid("the entry is not in the trash".into()));
+    if db.restore(id, now) {
+        Ok(())
+    } else {
+        Err(VaultError::Invalid("the item is not in the trash".into()))
     }
-    let previous = db.find_entry(id).and_then(|(_, e)| e.previous_parent);
-    let target = previous
-        .filter(|p| db.group(*p).is_some())
-        .unwrap_or(db.root.uuid);
-    db.move_entry(id, target, now);
-    Ok(())
 }
 
 fn restore_history(db: &mut Database, id: Uuid, index: usize, now: i64) -> Result<()> {
@@ -435,23 +377,22 @@ pub(crate) fn apply(db: &mut Database, edit: Edit, now: i64) -> Result<Applied> 
         Edit::Restore(id) => restore(db, id, now)?,
         Edit::Purge(ids) => {
             for id in ids {
-                purge(db, id, now)?;
+                db.delete_entry(id, now);
             }
         }
         Edit::EmptyTrash => {
-            let mut ids = Vec::new();
-            let mut groups = Vec::new();
-            if let Some(bin) = db.recycle_bin_group() {
-                collect_entries(bin, &mut |e| ids.push(e));
-                collect_groups(bin, &mut |g| groups.push(g));
+            let (entries, groups) = db.recycle_bin_group().map_or_else(Default::default, |bin| {
+                (
+                    bin.entries.iter().map(|e| e.uuid).collect::<Vec<_>>(),
+                    bin.groups.iter().map(|g| g.uuid).collect::<Vec<_>>(),
+                )
+            });
+            for id in entries {
+                db.delete_entry(id, now);
             }
-            for id in ids {
-                purge(db, id, now)?;
+            for id in groups {
+                db.delete_group(id, now);
             }
-            for g in &groups {
-                paths::take_group(&mut db.root, *g);
-            }
-            forget_groups(db, groups, now);
         }
         Edit::Move { ids, to } => {
             let target = paths::ensure_group(&mut db.root, &to, now)?;
