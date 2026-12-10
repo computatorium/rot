@@ -157,21 +157,23 @@ fn entry(c: &HeadCfg) -> Table {
     t
 }
 
-pub fn merge(existing: &[Value], cfgs: &[HeadCfg]) -> Vec<Value> {
+pub fn upsert(existing: &[Value], fresh: Table) -> Vec<Value> {
     let mut out: Vec<Value> = existing.to_vec();
-    for c in cfgs {
-        let fresh = entry(c);
-        let slot = out
-            .iter_mut()
-            .find(|v| v.get("name").and_then(Value::as_str) == Some(c.name.as_str()));
-        match slot {
-            Some(Value::Table(t)) => {
-                for (k, v) in fresh {
-                    t.insert(k, v);
-                }
-            }
-            _ => out.push(Value::Table(fresh)),
-        }
+    let name = fresh
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let slot = out
+        .iter_mut()
+        .find(|v| v.get("name").and_then(Value::as_str) == name.as_deref());
+    match slot {
+        Some(Value::Table(t)) => t.extend(fresh),
+        _ => out.push(Value::Table(fresh)),
     }
     out
+}
+
+pub fn merge(existing: &[Value], cfgs: &[HeadCfg]) -> Vec<Value> {
+    cfgs.iter()
+        .fold(existing.to_vec(), |all, c| upsert(&all, entry(c)))
 }

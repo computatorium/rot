@@ -15,18 +15,30 @@ const PRESETS: &str = "/etc/mkinitcpio.d";
 
 #[derive(Subcommand)]
 pub enum SecureBootCmd {
+    #[command(
+        about = "Show the Secure Boot state",
+        long_about = "Show whether the computer started in UEFI mode, whether Secure Boot is active, whether the firmware is in setup mode and whether there is a TPM 2.0."
+    )]
     Status,
 
+    #[command(
+        about = "Set up Secure Boot with Rot's own keys",
+        long_about = "Create Rot's Secure Boot keys, enroll them together with Microsoft's, build signed unified kernel images and install a signed systemd-boot. Needs root, systemd-boot with the EFI partition at /boot, and a firmware in setup mode (clear the Secure Boot keys in the firmware settings first). Restart afterwards and make sure Secure Boot is on.",
+        after_help = "Example:\n  sudo rot secureboot enable"
+    )]
     Enable,
+}
 
-    Tpm,
+impl SecureBootCmd {
+    pub fn reports(&self) -> bool {
+        matches!(self, SecureBootCmd::Status)
+    }
 }
 
 pub fn run(json: bool, yes: bool, cmd: SecureBootCmd) -> Result<()> {
     match cmd {
         SecureBootCmd::Status => emit(json, &Firmware::read(), print),
         SecureBootCmd::Enable => enable(yes),
-        SecureBootCmd::Tpm => tpm(yes),
     }
 }
 
@@ -46,7 +58,7 @@ fn print(f: &Firmware) {
     );
 }
 
-fn need_root(what: &str) -> Result<()> {
+pub fn need_root(what: &str) -> Result<()> {
     if !rot_sys::tools::is_root() {
         usage!("{what} needs root; run it with sudo");
     }
@@ -94,7 +106,7 @@ fn efi_arch() -> Result<&'static str> {
     }
 }
 
-fn execute(question: &str, ops: &[Op], yes: bool) -> Result<()> {
+pub fn execute(question: &str, ops: &[Op], yes: bool) -> Result<()> {
     for op in ops {
         match op {
             Op::Write { path, .. } => eprintln!("Write {path}"),
@@ -135,7 +147,7 @@ fn execute(question: &str, ops: &[Op], yes: bool) -> Result<()> {
     Ok(())
 }
 
-fn pacman(packages: &[&str]) -> Op {
+pub fn pacman(packages: &[&str]) -> Op {
     let mut argv: Vec<String> = ["pacman", "-S", "--needed", "--noconfirm"]
         .iter()
         .map(|a| a.to_string())
@@ -207,30 +219,7 @@ fn enable(yes: bool) -> Result<()> {
         yes,
     )?;
     eprintln!(
-        "Done. Restart and make sure Secure Boot is enabled in the firmware settings. If the disk is encrypted, `sudo rot secureboot tpm` then binds it to the TPM."
+        "Done. Restart and make sure Secure Boot is enabled in the firmware settings. If the disk is encrypted, `sudo rot encryption tpm` then binds it to the TPM."
     );
     Ok(())
-}
-
-fn tpm(yes: bool) -> Result<()> {
-    need_root("binding the disk to the TPM")?;
-    let fw = Firmware::read();
-    if !fw.tpm2 {
-        usage!("this computer has no TPM 2.0 device");
-    }
-    let cmdline = fsutil::read_capped(Path::new(secure::KERNEL_CMDLINE), 64 << 10)
-        .with_context(|| format!("reading {}", secure::KERNEL_CMDLINE))?;
-    let Some(device) = secure::luks_device(&cmdline) else {
-        usage!("the root file system is not on an encrypted volume that Rot set up");
-    };
-    let unified = Path::new(secure::PCR_PUBLIC_KEY).exists();
-    let ops = [
-        pacman(&secure::TPM_PACKAGES),
-        secure::tpm_op(&device, unified, false),
-    ];
-    execute(
-        "Unlock the disk automatically with the TPM? The command asks for the disk passphrase once.",
-        &ops,
-        yes,
-    )
 }

@@ -12,23 +12,50 @@ use crate::ui::transact;
 
 #[derive(Subcommand)]
 pub enum ProfileCmd {
+    #[command(
+        about = "Save this system as a profile",
+        long_about = "Write the groups, extra packages, desktop and chosen configuration files of this system to a directory. Files that look like secrets and symbolic links are skipped. Copy the directory to another computer and use `rot profile apply`.",
+        after_help = "Example:\n  rot profile export ~/my-rot --name laptop --include rot/wm.toml"
+    )]
     Export {
+        #[arg(value_hint = clap::ValueHint::DirPath, help = "Directory to write the profile to")]
         dir: PathBuf,
 
-        #[arg(long, default_value = "my-rot")]
+        #[arg(long, default_value = "my-rot", help = "Name of the profile")]
         name: String,
 
-        #[arg(long = "include", value_name = "DIR")]
+        #[arg(
+            long = "include",
+            value_name = "DIR",
+            help = "Also save this path below ~/.config; may be repeated"
+        )]
         include: Vec<String>,
     },
 
+    #[command(
+        about = "Show what applying a profile would change",
+        long_about = "Compare a profile with this system and list the packages it would install, what is installed here and not in the profile, and the desktop change. Changes nothing."
+    )]
     Diff {
+        #[arg(value_hint = clap::ValueHint::DirPath, help = "Profile directory")]
         dir: PathBuf,
     },
 
+    #[command(
+        about = "Make this system match a profile",
+        long_about = "Install the profile's packages and write its configuration files. Existing files are kept as *.rot-bak. Packages not in the profile are never removed. AUR packages are listed for you to review.",
+        after_help = "Example:\n  rot profile diff ~/my-rot\n  rot profile apply ~/my-rot"
+    )]
     Apply {
+        #[arg(value_hint = clap::ValueHint::DirPath, help = "Profile directory")]
         dir: PathBuf,
     },
+}
+
+impl ProfileCmd {
+    pub fn reports(&self) -> bool {
+        matches!(self, ProfileCmd::Diff { .. })
+    }
 }
 
 fn current_desktop() -> Option<String> {

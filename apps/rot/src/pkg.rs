@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use anyhow::Result;
 use clap::Subcommand;
-use rot_core::catalog::{Catalog, Source};
+use rot_core::catalog::{Catalog, Desktop, Source};
 use rot_core::pacman::{self, Transaction};
 use serde::Serialize;
 
@@ -105,9 +105,27 @@ pub fn clean(keep: u32, yes: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn orphans(json: bool, yes: bool, remove: bool) -> Result<()> {
+#[derive(Subcommand)]
+pub enum OrphansCmd {
+    #[command(about = "List orphaned packages")]
+    List,
+
+    #[command(
+        about = "Remove orphaned packages",
+        long_about = "Remove every orphaned package. Shows the list and asks first."
+    )]
+    Remove,
+}
+
+impl OrphansCmd {
+    pub fn reports(&self) -> bool {
+        matches!(self, OrphansCmd::List)
+    }
+}
+
+pub fn orphans(json: bool, yes: bool, cmd: Option<OrphansCmd>) -> Result<()> {
     let o = pacman::orphans()?;
-    if !remove || o.is_empty() {
+    if !matches!(cmd, Some(OrphansCmd::Remove)) || o.is_empty() {
         return emit(json, &o, |o| {
             if o.is_empty() {
                 println!("No orphaned packages.");
@@ -120,22 +138,52 @@ pub fn orphans(json: bool, yes: bool, remove: bool) -> Result<()> {
 
 #[derive(Subcommand)]
 pub enum GroupCmd {
+    #[command(
+        about = "List groups",
+        long_about = "List the groups available on this platform, marking those installed (*) or partly installed (~)."
+    )]
     List,
 
+    #[command(
+        about = "Show the packages of a group",
+        long_about = "Show what a group is and its packages, with where each comes from and whether it is installed."
+    )]
     Show {
+        #[arg(help = "Group id from `rot group list`")]
         id: String,
     },
 
+    #[command(
+        about = "Install a group",
+        long_about = "Install the packages of a group that are missing. Packages from the AUR are listed for you to review and are never installed automatically.",
+        after_help = "Examples:\n  rot group add printing\n  rot group add firewall --without nftables"
+    )]
     Add {
+        #[arg(help = "Group id from `rot group list`")]
         id: String,
 
-        #[arg(long = "without", value_name = "PACKAGE")]
+        #[arg(
+            long = "without",
+            value_name = "PACKAGE",
+            help = "Leave this package out; may be repeated"
+        )]
         without: Vec<String>,
     },
 
+    #[command(
+        about = "Remove a group",
+        long_about = "Remove the installed packages of a group. A warning is shown when removal has consequences, and groups Rot depends on are refused."
+    )]
     Remove {
+        #[arg(help = "Group id from `rot group list`")]
         id: String,
     },
+}
+
+impl GroupCmd {
+    pub fn reports(&self) -> bool {
+        matches!(self, GroupCmd::List | GroupCmd::Show { .. })
+    }
 }
 
 #[derive(Serialize)]
@@ -272,9 +320,59 @@ pub fn group(json: bool, yes: bool, cmd: GroupCmd) -> Result<()> {
 
 #[derive(Subcommand)]
 pub enum DesktopCmd {
+    #[command(
+        about = "List desktop environments",
+        long_about = "List the desktop environments in the catalog, marking those installed."
+    )]
     List,
 
-    Add { id: String },
+    #[command(
+        about = "Install a desktop environment",
+        long_about = "Install a desktop environment next to Rot's. Choose it at the login screen.",
+        after_help = "Example:\n  rot desktop add gnome"
+    )]
+    Add {
+        #[arg(help = "Desktop id from `rot desktop list`")]
+        id: String,
+    },
+
+    #[command(
+        about = "Remove a desktop environment",
+        long_about = "Remove the packages of a desktop environment. Rot's own desktop cannot be removed."
+    )]
+    Remove {
+        #[arg(help = "Desktop id from `rot desktop list`")]
+        id: String,
+    },
+}
+
+impl DesktopCmd {
+    pub fn reports(&self) -> bool {
+        matches!(self, DesktopCmd::List)
+    }
+}
+
+fn removable(c: &Catalog, d: &Desktop, installed: &BTreeSet<String>) -> Vec<String> {
+    let shared: BTreeSet<&str> = c
+        .desktops
+        .iter()
+        .filter(|o| o.id != d.id)
+        .flat_map(|o| o.packages.iter().map(String::as_str))
+        .collect();
+    d.packages
+        .iter()
+        .filter(|p| !shared.contains(p.as_str()))
+        .flat_map(|p| {
+            if installed.contains(p) {
+                vec![p.clone()]
+            } else {
+                pacman::group_members(p)
+                    .map(|m| m.into_iter().collect())
+                    .unwrap_or_default()
+            }
+        })
+        .filter(|p| installed.contains(p))
+        .collect()
 }
 
 pub fn desktop(json: bool, yes: bool, cmd: DesktopCmd) -> Result<()> {
@@ -322,38 +420,84 @@ pub fn desktop(json: bool, yes: bool, cmd: DesktopCmd) -> Result<()> {
             }
             transact(&Transaction::install(d.packages.clone()), yes)
         }
+        DesktopCmd::Remove { id } => {
+            let d = c.desktop(&id).ok_or_else(|| {
+                rot_core::cli::Usage(format!("no desktop {id:?} (see `rot desktop list`)"))
+            })?;
+            if !d.rot.is_empty() {
+                usage!("{} is Rot's own desktop and cannot be removed", d.name);
+            }
+            let todo = removable(&c, d, &pacman::installed()?);
+            if todo.is_empty() {
+                println!("Nothing from {} is installed.", d.name);
+                return Ok(());
+            }
+            transact(&Transaction::Remove(todo), yes)
+        }
     }
 }
 
 #[derive(Subcommand)]
 pub enum CatalogCmd {
+    #[command(
+        about = "Validate a catalog",
+        long_about = "Check the installed catalog, or the given file, for mistakes and print how many groups, desktops and profiles it has. Exits with status 2 if it is invalid."
+    )]
     Check {
+        #[arg(value_hint = clap::ValueHint::FilePath, help = "Catalog file; default is the installed catalog")]
         file: Option<std::path::PathBuf>,
     },
 
+    #[command(
+        about = "List install profiles",
+        long_about = "List the profiles of the catalog: ready-made selections of groups for a new system."
+    )]
     Profiles,
 
+    #[command(
+        about = "List the packages a profile installs",
+        long_about = "Work out the repository packages a profile selects for a platform, after adding and removing groups and packages, and print them one per line.",
+        after_help = "Example:\n  rot catalog resolve desktop --with gaming --without firefox"
+    )]
     Resolve {
+        #[arg(help = "Profile id from `rot catalog profiles`")]
         profile: String,
 
-        #[arg(long)]
+        #[arg(
+            long,
+            help = "Platform to resolve for (pc, asahi); default is this machine"
+        )]
         platform: Option<String>,
 
-        #[arg(long)]
+        #[arg(long, help = "Include the packages that need the multilib repository")]
         multilib: bool,
 
-        #[arg(long)]
+        #[arg(long, help = "Desktop id to use instead of the profile's")]
         desktop: Option<String>,
 
-        #[arg(long = "with", value_name = "GROUP")]
+        #[arg(
+            long = "with",
+            value_name = "GROUP",
+            help = "Add this group; may be repeated"
+        )]
         with: Vec<String>,
 
-        #[arg(long = "without", value_name = "PACKAGE")]
+        #[arg(
+            long = "without",
+            value_name = "PACKAGE",
+            help = "Leave this package out; may be repeated"
+        )]
         without: Vec<String>,
 
-        #[arg(long)]
+        #[arg(long, value_hint = clap::ValueHint::FilePath, help = "Catalog file; default is the installed catalog")]
         catalog: Option<std::path::PathBuf>,
     },
+}
+
+impl CatalogCmd {
+    pub fn reports(&self) -> bool {
+        !matches!(self, CatalogCmd::Check { .. })
+    }
 }
 
 pub fn catalog(json: bool, cmd: CatalogCmd) -> Result<()> {

@@ -236,7 +236,7 @@ fn check_orphans(_: &Facts) -> Finding {
             Severity::Notice,
             format!("{} orphaned package(s)", o.len()),
             "they use disk space and receive updates nothing needs",
-            "review with `rot orphans`, remove with `rot orphans --remove`",
+            "review with `rot orphans`, remove with `rot orphans remove`",
         ),
         Err(e) => ok(id, format!("could not list orphans ({e})")),
     }
@@ -528,7 +528,7 @@ fn check_disk_space(_: &Facts) -> Finding {
             Severity::Error,
             format!("only {} free on /", crate::fmt::bytes(free)),
             "upgrades can fail half-way and leave the system unbootable",
-            "free space: `rot clean`, `rot orphans --remove`, `journalctl --vacuum-size=200M`",
+            "free space: `rot clean`, `rot orphans remove`, `journalctl --vacuum-size=200M`",
         )
         .with_fix("Clean the package cache and the journal", fix())
     } else if free < 8 * gib {

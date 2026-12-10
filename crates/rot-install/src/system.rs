@@ -780,9 +780,9 @@ impl<'a> Install<'a> {
         }
         if security.tpm2_unlock {
             v.push(if security.secure_boot {
-                "TPM unlock: it is bound to the Secure Boot state, which only exists after the first boot. After the first boot run `sudo rot secureboot tpm` and enter the disk passphrase once; until then the passphrase is asked at every boot. The passphrase always keeps working.".to_string()
+                "TPM unlock: it is bound to the Secure Boot state, which only exists after the first boot. After the first boot run `sudo rot encryption tpm` and enter the disk passphrase once; until then the passphrase is asked at every boot. The passphrase always keeps working.".to_string()
             } else {
-                "TPM unlock: the disk unlocks automatically while the firmware, its Secure Boot keys and settings stay unchanged (TPM PCR 7); after such a change the passphrase is asked, and `sudo rot secureboot tpm` binds the TPM again.".to_string()
+                "TPM unlock: the disk unlocks automatically while the firmware, its Secure Boot keys and settings stay unchanged (TPM PCR 7); after such a change the passphrase is asked, and `sudo rot encryption tpm` binds the TPM again.".to_string()
             });
         }
         v

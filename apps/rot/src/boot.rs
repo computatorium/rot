@@ -10,11 +10,49 @@ use crate::ui;
 
 #[derive(Subcommand)]
 pub enum BootCmd {
+    #[command(
+        about = "Show the boot loader, entries and kernels",
+        long_about = "Show the firmware type, the boot loader, free space on the boot partitions, the default entry and menu timeout, every boot entry and the installed kernels with the state of their boot images."
+    )]
     Show,
 
-    SetDefault { entry: String },
+    #[command(
+        about = "Change a boot loader setting",
+        long_about = "Change the default boot entry or the menu timeout. Runs with root through sudo, shows the command and asks first."
+    )]
+    Set {
+        #[command(subcommand)]
+        what: BootSet,
+    },
+}
 
-    SetTimeout { seconds: String },
+#[derive(Subcommand)]
+pub enum BootSet {
+    #[command(
+        about = "Choose the entry that boots by default",
+        long_about = "Choose the entry that boots by default. Use an entry id as printed by `rot boot show`.",
+        after_help = "Example:\n  rot boot set default arch-linux-lts.conf"
+    )]
+    Default {
+        #[arg(help = "Entry id from `rot boot show`")]
+        entry: String,
+    },
+
+    #[command(
+        about = "Set how long the menu waits",
+        long_about = "Set how many seconds the boot menu waits before booting the default entry; 0 boots at once and hides the menu.",
+        after_help = "Example:\n  rot boot set timeout 3"
+    )]
+    Timeout {
+        #[arg(value_name = "SECONDS", help = "Seconds to wait")]
+        seconds: String,
+    },
+}
+
+impl BootCmd {
+    pub fn reports(&self) -> bool {
+        matches!(self, BootCmd::Show)
+    }
 }
 
 fn print(b: &BootInfo) {
@@ -109,8 +147,12 @@ pub fn run(json: bool, yes: bool, cmd: Option<BootCmd>) -> Result<()> {
     let info = boot::inspect();
     let step = match cmd.unwrap_or(BootCmd::Show) {
         BootCmd::Show => return emit(json, &info, print),
-        BootCmd::SetDefault { entry } => boot::set_default(&info, &entry),
-        BootCmd::SetTimeout { seconds } => boot::set_timeout(&info, &seconds),
+        BootCmd::Set {
+            what: BootSet::Default { entry },
+        } => boot::set_default(&info, &entry),
+        BootCmd::Set {
+            what: BootSet::Timeout { seconds },
+        } => boot::set_timeout(&info, &seconds),
     };
     let step = match step {
         Ok(s) => s,

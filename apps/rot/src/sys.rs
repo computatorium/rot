@@ -395,30 +395,80 @@ pub fn logs(q: &LogQuery) -> Result<()> {
 
 #[derive(Subcommand)]
 pub enum ConfigCmd {
+    #[command(
+        about = "Print the files a component is read from",
+        long_about = "Print the user file and the machine file of the component, in that order of priority. The files need not exist."
+    )]
     Path,
+
+    #[command(
+        about = "Print one setting or all of them",
+        long_about = "Print the effective value of a setting after layering the defaults, the machine file and your file. Without KEY the whole configuration is printed.",
+        after_help = "Examples:\n  rot config get appearance.palette\n  rot config --component wm get general.gaps_inner\n  rot config get --json"
+    )]
     Get {
+        #[arg(help = "Dotted setting name, e.g. appearance.palette; omit for everything")]
         key: Option<String>,
     },
+
+    #[command(
+        about = "Change a setting in your file",
+        long_about = "Write a setting to your file (or the machine file with --system), after checking it against the schema. The change is applied at once: window manager settings reload the running rot-wm, appearance settings regenerate the theme.",
+        after_help = "Examples:\n  rot config set appearance.palette nord\n  rot config --component wm set general.gaps_inner 8\n  sudo rot config set --system privacy.clear_trash true"
+    )]
     Set {
+        #[arg(help = "Dotted setting name; `rot config defaults` lists them")]
         key: String,
+        #[arg(help = "New value; text, number, true/false or a TOML list as the setting requires")]
         value: String,
-        #[arg(long)]
+        #[arg(long, help = "Write /etc/rot instead of your own file (root)")]
         system: bool,
     },
+
+    #[command(
+        about = "Go back to the default for a setting",
+        long_about = "Remove a setting from your file (or the machine file with --system) so the default or the machine value applies again."
+    )]
     Reset {
+        #[arg(help = "Dotted setting name")]
         key: String,
-        #[arg(long)]
+        #[arg(long, help = "Edit /etc/rot instead of your own file (root)")]
         system: bool,
     },
+
+    #[command(
+        about = "Validate the configuration files",
+        long_about = "Check the layered configuration of every component, or of one with --component, against its schema, and report every problem with its file and key. Exits with status 2 if anything is wrong. With --schema the given schema files are checked instead.",
+        after_help = "Examples:\n  rot config check\n  rot config --component wm check --json"
+    )]
     Check {
-        #[arg(long)]
+        #[arg(long, value_hint = clap::ValueHint::FilePath, help = "Check this schema file instead; may be repeated")]
         schema: Vec<PathBuf>,
     },
+
+    #[command(
+        about = "Print a component's defaults",
+        long_about = "Print every setting of the component with its default value and description, in the form of a commented configuration file."
+    )]
     Defaults {
-        #[arg(long)]
+        #[arg(long, value_hint = clap::ValueHint::FilePath, help = "Render this schema file instead of an installed component")]
         schema: Option<PathBuf>,
     },
+
+    #[command(
+        about = "List the components",
+        long_about = "List the components that have a schema, with their number of settings and commands."
+    )]
     List,
+}
+
+impl ConfigCmd {
+    pub fn reports(&self) -> bool {
+        !matches!(
+            self,
+            ConfigCmd::Set { .. } | ConfigCmd::Reset { .. } | ConfigCmd::Defaults { .. }
+        )
+    }
 }
 
 const DEFAULT_COMPONENT: &str = "rot";
@@ -429,6 +479,13 @@ fn target(component: &str, system: bool) -> Result<PathBuf> {
     } else {
         config::user_file(component)
     }
+}
+
+fn applied(system: bool, component: &str, key: &str) -> Result<()> {
+    if system {
+        return Ok(());
+    }
+    crate::live::apply(component, key)
 }
 
 fn print_value(json: bool, v: &toml::Value) -> Result<()> {
@@ -600,16 +657,17 @@ fn with_schema(json: bool, s: &schema::Schema, cmd: ConfigCmd) -> Result<()> {
             let v = s.value_from_text(&key, &value);
             config::set_key(&f, &key, v, s.version(), &config::schema_validator(s, &[]))?;
             eprintln!("{key} set in {}", f.display());
-            Ok(())
+            applied(system, name, &key)
         }
         ConfigCmd::Reset { key, system } => {
             let f = target(name, system)?;
             if config::unset_key(&f, &key, &config::parses_as_toml)? {
                 eprintln!("{key} reset in {}", f.display());
+                applied(system, name, &key)
             } else {
                 eprintln!("{key} was not set in {}", f.display());
+                Ok(())
             }
-            Ok(())
         }
         ConfigCmd::Check { .. } | ConfigCmd::Defaults { .. } | ConfigCmd::List => Ok(()),
     }

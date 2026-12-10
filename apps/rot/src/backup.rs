@@ -15,32 +15,76 @@ use crate::ui;
 
 #[derive(Subcommand)]
 pub enum BackupCmd {
+    #[command(
+        about = "Show the backup setup and the last backup",
+        long_about = "Show the repository, the folders backed up, the password file, whether the daily schedule is on and the latest backup."
+    )]
     Status,
 
+    #[command(
+        about = "Create the repository",
+        long_about = "Create the restic repository set in `backup.repository`, and a random password file if there is none. Keep a copy of the password elsewhere: without it the backups cannot be read."
+    )]
     Init,
 
+    #[command(
+        about = "Back up now",
+        long_about = "Back up the configured folders now, then remove old backups according to the retention settings."
+    )]
     Now {
         #[arg(long, hide = true)]
         scheduled: bool,
     },
 
+    #[command(
+        about = "List backups",
+        long_about = "List the backups in the repository, oldest first, with their date and size."
+    )]
     List,
 
+    #[command(
+        about = "Restore files from a backup",
+        long_about = "Restore a backup, or only some of its paths, into a directory. The default target is ~/rot-restore-ID.",
+        after_help = "Examples:\n  rot backup restore latest --target ~/restored\n  rot backup restore 1a2b3c4d --target ~/restored --include Documents"
+    )]
     Restore {
+        #[arg(help = "Backup id from `rot backup list`, or `latest`")]
         snapshot: String,
 
-        #[arg(long, value_hint = clap::ValueHint::DirPath)]
+        #[arg(long, value_hint = clap::ValueHint::DirPath, help = "Directory to restore into")]
         target: Option<PathBuf>,
 
-        #[arg(long = "include", value_name = "PATH")]
+        #[arg(
+            long = "include",
+            value_name = "PATH",
+            help = "Restore only this path; may be repeated"
+        )]
         include: Vec<String>,
     },
 
+    #[command(
+        about = "Verify the repository",
+        long_about = "Check the repository for damage. This reads the repository metadata and can take a while."
+    )]
     Check,
 
+    #[command(
+        about = "Turn the daily schedule on",
+        long_about = "Turn on the daily backup (a systemd user timer)."
+    )]
     Enable,
 
+    #[command(
+        about = "Turn the daily schedule off",
+        long_about = "Turn off the daily backup; backups can still be made with `rot backup now`."
+    )]
     Disable,
+}
+
+impl BackupCmd {
+    pub fn reports(&self) -> bool {
+        matches!(self, BackupCmd::Status | BackupCmd::List)
+    }
 }
 
 fn need_restic() -> Result<()> {

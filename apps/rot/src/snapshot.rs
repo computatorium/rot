@@ -16,38 +16,92 @@ pub const LOG: &str = "/var/log/rot-rollback.log";
 
 #[derive(Subcommand)]
 pub enum SnapshotCmd {
+    #[command(
+        about = "List snapshots",
+        long_about = "List the snapshots of the root file system with their number, type, date and description. Needs root."
+    )]
     List {
-        #[arg(long)]
+        #[arg(
+            long,
+            help = "Read the snapshots of this unmounted btrfs device instead of the running system"
+        )]
         device: Option<String>,
     },
 
-    Create {
-        #[arg(short, long, default_value = "manual snapshot (rot)")]
+    #[command(
+        about = "Take a snapshot now",
+        long_about = "Take a snapshot of the root file system now. Snapshots are also taken automatically around package changes.",
+        after_help = "Example:\n  sudo rot snapshot add -d 'before changing the kernel'"
+    )]
+    Add {
+        #[arg(
+            short,
+            long,
+            default_value = "manual snapshot (rot)",
+            help = "Description to store with the snapshot"
+        )]
         description: String,
     },
 
-    Delete {
-        #[arg(required = true)]
+    #[command(
+        about = "Delete snapshots",
+        long_about = "Delete snapshots by number. This cannot be undone; the snapshots are listed first and you are asked to confirm."
+    )]
+    Remove {
+        #[arg(
+            required = true,
+            value_name = "NUMBER",
+            help = "Snapshot numbers from `rot snapshot list`"
+        )]
         numbers: Vec<u32>,
     },
 
+    #[command(
+        about = "Show what changed between two snapshots",
+        long_about = "List the files that differ between two snapshots; 0 is the running system. With --path show the line-by-line difference of one file.",
+        after_help = "Examples:\n  sudo rot snapshot diff 12\n  sudo rot snapshot diff 12 15 --path /etc/fstab"
+    )]
     Diff {
+        #[arg(help = "Older snapshot number")]
         from: u32,
-        #[arg(default_value_t = 0)]
+        #[arg(
+            default_value_t = 0,
+            help = "Newer snapshot number, 0 for the running system"
+        )]
         to: u32,
 
-        #[arg(long)]
+        #[arg(long, help = "Show the difference of this one file")]
         path: Option<String>,
     },
 
+    #[command(
+        about = "Return the system to a snapshot",
+        long_about = "Make a snapshot the new root file system. The current root is kept beside it under a new name, so a rollback can itself be undone. Reboot afterwards. Review the plan first with --dry-run.",
+        after_help = "Examples:\n  sudo rot snapshot rollback 12 --dry-run\n  sudo rot snapshot rollback 12"
+    )]
     Rollback {
+        #[arg(help = "Snapshot number to return to")]
         number: u32,
-        #[arg(long)]
+        #[arg(
+            long,
+            help = "Operate on this unmounted btrfs device, for example from a rescue system"
+        )]
         device: Option<String>,
 
-        #[arg(long)]
+        #[arg(long, help = "Print the plan and change nothing")]
         dry_run: bool,
     },
+}
+
+impl SnapshotCmd {
+    pub fn reports(&self) -> bool {
+        match self {
+            SnapshotCmd::List { .. } => true,
+            SnapshotCmd::Diff { path, .. } => path.is_none(),
+            SnapshotCmd::Rollback { dry_run, .. } => *dry_run,
+            SnapshotCmd::Add { .. } | SnapshotCmd::Remove { .. } => false,
+        }
+    }
 }
 
 fn need_snapper() -> Result<()> {
@@ -94,14 +148,14 @@ pub fn run(json: bool, yes: bool, cmd: Option<SnapshotCmd>) -> Result<()> {
                 ui::print_table(&t);
             })
         }
-        SnapshotCmd::Create { description } => {
+        SnapshotCmd::Add { description } => {
             need_snapper()?;
             let step = snapper::create_step(DEFAULT_CONFIG, &description)
                 .map_err(|e| rot_core::cli::Usage(format!("{e:#}")))?;
             ui::run_steps("Create the snapshot?", &[step], yes, false)?;
             Ok(())
         }
-        SnapshotCmd::Delete { numbers } => {
+        SnapshotCmd::Remove { numbers } => {
             need_snapper()?;
             let existing = facts(None)?.snapshots;
             let step = snapper::delete_step(
