@@ -130,6 +130,7 @@ impl Explorer {
         let filter = self.cur.rows.borrow().filter().to_string();
         ui.update(self.search, |s| s.set_value(filter));
         self.update_status(ui);
+        self.sync_views(ui);
         ui.set_focus(Some(self.cur.view_id()));
     }
 

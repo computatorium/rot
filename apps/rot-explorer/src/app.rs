@@ -451,6 +451,8 @@ fn space_of(dir: &Path) -> Option<(u64, u64)> {
 }
 
 const SHORT_LIST: usize = 8;
+const ZOOM_LEVELS: u8 = 4;
+const ZOOM_DEFAULT: u8 = 1;
 const COMPLETIONS: usize = 16;
 
 pub struct Explorer {
@@ -483,6 +485,8 @@ pub struct Explorer {
     tab: usize,
     closed: Vec<Vec<Loc>>,
     foreign: bool,
+    zoom: u8,
+    toolbar_view: rot_ui::ToolbarView,
     next_rev: u64,
     drop_ask: Option<(Vec<PathBuf>, PathBuf)>,
     spring: Option<Spring>,
@@ -584,10 +588,13 @@ impl Explorer {
                     .checkable(u8::try_from(i).is_ok_and(|i| shown.contains(&i)))
             })
             .collect();
+        let toolbar_view = rot_ui::ToolbarView::load("explorer");
         let menu = ui.add(
             root,
             rot_ui::standard_menu_bar(MenuSpec {
                 close: Some("Close tab"),
+                zoom: true,
+                toolbar: Some(toolbar_view.shown()),
                 file: vec![
                     MenuItem::new("New folder", "new_folder"),
                     MenuItem::new("New file", "new_file"),
@@ -712,6 +719,7 @@ impl Explorer {
             ]),
             Layout::default(),
         );
+        toolbar_view.apply(ui, tools);
         let crumbs_w = ui.add(
             bar,
             Breadcrumbs::new(Vec::new()),
@@ -795,6 +803,8 @@ impl Explorer {
             tab: 0,
             closed: Vec::new(),
             foreign: false,
+            zoom: ZOOM_DEFAULT,
+            toolbar_view,
             next_rev: 0,
             drop_ask: None,
             spring: None,
@@ -1012,7 +1022,23 @@ impl Explorer {
         self.sync_views(ui);
     }
 
+    fn set_zoom(&mut self, ui: &mut Ui, level: u8) {
+        let level = level.min(ZOOM_LEVELS - 1);
+        if level == self.zoom {
+            return;
+        }
+        self.zoom = level;
+        self.sync_views(ui);
+    }
+
     fn sync_views(&self, ui: &mut Ui) {
+        let m = ui.theme().metrics;
+        let icon = [m.icon_md, m.icon_lg, m.icon_xl, m.icon_xl2]
+            .get(usize::from(self.zoom))
+            .copied();
+        let row = (m.control_h + (f32::from(self.zoom) - f32::from(ZOOM_DEFAULT)) * m.sm).max(m.sm);
+        ui.update(self.cur.table, |t| t.set_row_height(Some(row)));
+        ui.update(self.cur.grid, |g| g.set_icon_size(icon));
         let note = self.cur.empty_note();
         if let Some(t) = ui.get_mut(self.cur.table) {
             t.update(|_| ());
@@ -1692,6 +1718,10 @@ impl Explorer {
             "home" => self.go(ui, Loc::Dir(self.env.home.clone()), true),
             "go.trash" => self.go(ui, Loc::Trash, true),
             "location" => self.edit_location(ui),
+            "zoom_in" => self.set_zoom(ui, self.zoom.saturating_add(1)),
+            "zoom_out" => self.set_zoom(ui, self.zoom.saturating_sub(1)),
+            "zoom_reset" => self.set_zoom(ui, ZOOM_DEFAULT),
+            "toolbar" => self.toolbar_view.toggle(ui, self.tools, self.menu),
             "find" => ui.set_focus(Some(self.search.id())),
             "hidden" => self.set_hidden(ui, !self.cur.show_hidden),
             "folders_first" => {
