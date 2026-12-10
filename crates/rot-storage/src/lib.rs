@@ -20,7 +20,7 @@ pub use execute::{
     ExecError, Executor, Outcome, Report, Runner, SystemRunner, Unwound, execute, revalidate,
     run_steps, unwind,
 };
-pub use plan::{BootLocation, Plan, Role, plan};
+pub use plan::{BootLocation, Plan, Role, alongside_bounds, plan};
 pub use receipt::{OwnedResource, Receipt, ownership_check};
 pub use refusal::Refusal;
 pub use request::{AlongsideTarget, EspChoice, Filesystem, Ids, Mode, Request, Swap};

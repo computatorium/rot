@@ -138,6 +138,18 @@ impl SpinBox {
         }
         changed
     }
+    pub fn set_range(&mut self, min: f64, max: f64) -> bool {
+        let (min, max) = if min <= max { (min, max) } else { (max, min) };
+        let before = self.model.clone();
+        self.model.min = min;
+        self.model.max = max;
+        self.model.value = self.model.fit(self.model.value);
+        let changed = self.model != before;
+        if changed && !self.editing {
+            self.sync_text();
+        }
+        changed
+    }
     pub fn model(&self) -> &SpinModel {
         &self.model
     }

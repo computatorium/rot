@@ -82,6 +82,10 @@ impl Space {
         align_sectors(self.log_sec)
     }
 
+    pub fn bounds(&self) -> (u64, u64, u64) {
+        (MIN_TOTAL, self.default, self.max)
+    }
+
     pub fn shrinks(&self) -> bool {
         self.shrink.is_some()
     }

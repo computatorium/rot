@@ -97,15 +97,19 @@ pub fn draw(app: &App, f: &mut Frame, area: Rect) {
                     focus,
                 ),
                 Row::Swap => field_line("Swap", format!("‹ {} ›", s.form.swap().0), focus),
-                Row::Size => field_line(
-                    s.size.label,
-                    if s.size.value.is_empty() && !focus {
-                        "automatic".into()
+                Row::Size => {
+                    let b = storage::bounds(app.choice.as_ref(), app.snap.as_ref());
+                    let auto = b.map_or(String::new(), |b| format!(", {:.1}", b.auto));
+                    let range = b.map_or(String::new(), |b| {
+                        format!("  ({:.1} to {:.1} GiB)", b.min, b.max)
+                    });
+                    let shown = if s.size.value.is_empty() {
+                        format!("automatic{auto}")
                     } else {
-                        s.size.value.clone()
-                    },
-                    focus,
-                ),
+                        s.size.value.to_string()
+                    };
+                    field_line(s.size.label, format!("{shown}{range}"), focus)
+                }
                 Row::Pass => field_line(s.pass.label, "•".repeat(s.pass.value.len_chars()), focus),
                 Row::Pass2 => {
                     field_line(s.pass2.label, "•".repeat(s.pass2.value.len_chars()), focus)

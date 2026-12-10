@@ -1,7 +1,7 @@
 use rot_install::config::{StorageChoice, check_passphrase as check_passphrase_rule};
 use rot_install::system::grub_luks_keymap_warning;
 use rot_storage::units::{GIB, MIB};
-use rot_storage::{Filesystem, Ids, Mode, Snapshot, Swap};
+use rot_storage::{Filesystem, Ids, Mode, Snapshot, Swap, alongside_bounds};
 use rot_sys::secret::Secret;
 
 use crate::engine::plan_choice;
@@ -96,4 +96,25 @@ pub fn check_passphrase(pass: &Secret, again: &Secret) -> Result<(), String> {
         return Err("The passphrases do not match.".into());
     }
     Ok(())
+}
+
+#[derive(Clone, Copy)]
+pub struct Bounds {
+    pub min: f64,
+    pub auto: f64,
+    pub max: f64,
+}
+
+pub fn gib(bytes: u64) -> f64 {
+    (bytes as f64 / GIB as f64 * 10.0).floor() / 10.0
+}
+
+pub fn bounds(base: Option<&StorageChoice>, snap: Option<&Snapshot>) -> Option<Bounds> {
+    let (c, snap) = base.zip(snap)?;
+    let (min, auto, max) = alongside_bounds(snap, &c.esp, &c.mode).ok()?;
+    Some(Bounds {
+        min: gib(min),
+        auto: gib(auto),
+        max: gib(max),
+    })
 }

@@ -898,25 +898,36 @@ fn plan_erase(req: &Request, snap: &Snapshot, disk_id: &str) -> Result<Layout, R
     })
 }
 
-fn plan_alongside(
-    req: &Request,
-    snap: &Snapshot,
+fn alongside_space<'a>(
+    snap: &'a Snapshot,
+    esp: &EspChoice,
     disk_id: &str,
-    target: &crate::request::AlongsideTarget,
-) -> Result<Layout, Refusal> {
+    target: &AlongsideTarget,
+) -> Result<(&'a Disk, alongside::Space), Refusal> {
     if snap.platform == Platform::AppleSilicon {
         return Err(Refusal::Platform(
             "On Apple Silicon, install into the space prepared by the Asahi installer.".into(),
         ));
     }
     let disk = find_disk(snap, disk_id)?;
-    let sp = alongside::space_for(snap, disk, &req.esp, target)?;
-    let size = req.size.unwrap_or(sp.default);
+    let sp = alongside::space_for(snap, disk, esp, target)?;
+    Ok((disk, sp))
+}
+
+fn plan_alongside(
+    req: &Request,
+    snap: &Snapshot,
+    disk_id: &str,
+    target: &AlongsideTarget,
+) -> Result<Layout, Refusal> {
+    let (disk, sp) = alongside_space(snap, &req.esp, disk_id, target)?;
+    let (min, auto, max) = sp.bounds();
+    let size = req.size.unwrap_or(auto);
     let lay = sp.layout(size).ok_or_else(|| {
         Refusal::InvalidRequest(format!(
             "Rot's size must be a multiple of 1 MiB between {} and {} here.",
-            fmt::bytes(alongside::MIN_TOTAL),
-            fmt::bytes(sp.max)
+            fmt::bytes(min),
+            fmt::bytes(max)
         ))
     })?;
     let ids = &req.ids;
@@ -1217,11 +1228,19 @@ pub fn apple_regions(disk: &Disk) -> Result<Vec<FreeRegion>, Refusal> {
         .collect())
 }
 
-fn plan_apple(
-    req: &Request,
-    snap: &Snapshot,
+struct AppleSpace<'a> {
+    disk: &'a Disk,
+    esp: &'a BlockDev,
+    asahi: &'a str,
+    region: FreeRegion,
+    avail: u64,
+}
+
+fn apple_space<'a>(
+    snap: &'a Snapshot,
+    esp_choice: &EspChoice,
     region_start: Option<u64>,
-) -> Result<Layout, Refusal> {
+) -> Result<AppleSpace<'a>, Refusal> {
     if snap.platform != Platform::AppleSilicon {
         return Err(Refusal::Platform(
             "Installing into Asahi-prepared space is only for Apple Silicon Macs.".into(),
@@ -1232,7 +1251,7 @@ fn plan_apple(
             "The Asahi boot chain did not report an EFI system partition. Run the Asahi Linux installer from macOS and choose the UEFI environment only option, then boot this installer through it.".into(),
         )
     })?;
-    match &req.esp {
+    match esp_choice {
         EspChoice::Auto => {}
         EspChoice::Reuse { partuuid } if partuuid.eq_ignore_ascii_case(asahi) => {}
         EspChoice::Reuse { .. } => {
@@ -1271,8 +1290,48 @@ fn plan_apple(
             ))
         })?,
     };
+    let avail = align_down(region.sectors() * disk.log_sec(), MIB);
+    Ok(AppleSpace {
+        disk,
+        esp,
+        asahi,
+        region,
+        avail,
+    })
+}
+
+pub fn alongside_bounds(
+    snap: &Snapshot,
+    esp: &EspChoice,
+    mode: &Mode,
+) -> Result<(u64, u64, u64), Refusal> {
+    match mode {
+        Mode::Alongside { disk, target } => {
+            Ok(alongside_space(snap, esp, disk, target)?.1.bounds())
+        }
+        Mode::AppleFree { region_start } => {
+            let sp = apple_space(snap, esp, *region_start)?;
+            Ok((MIN_ROOT, sp.avail, sp.avail))
+        }
+        _ => Err(Refusal::InvalidRequest(
+            "This way of installing has no size to choose.".into(),
+        )),
+    }
+}
+
+fn plan_apple(
+    req: &Request,
+    snap: &Snapshot,
+    region_start: Option<u64>,
+) -> Result<Layout, Refusal> {
+    let AppleSpace {
+        disk,
+        esp,
+        asahi,
+        region,
+        avail,
+    } = apple_space(snap, &req.esp, region_start)?;
     let ls = disk.log_sec();
-    let avail = align_down(region.sectors() * ls, MIB);
     let size = req.size.unwrap_or(avail);
     if !size.is_multiple_of(MIB) || size > avail {
         return Err(Refusal::InvalidRequest(format!(

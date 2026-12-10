@@ -45,8 +45,6 @@ pub struct Disk {
     pub plan: PlanView,
 }
 
-const MAX_SIZE_GIB: f64 = 1_048_576.0;
-
 pub struct Storage {
     pub fs: Id<ComboBox>,
     pub swap: Id<ComboBox>,
@@ -438,9 +436,9 @@ pub fn build(
     ui.set_layout(size_box, Layout::row().gap(Space::Sm));
     let size = ui.add(
         size_box,
-        SpinBox::new(1.0, MAX_SIZE_GIB, 1.0)
+        SpinBox::new(0.0, 0.0, 0.0)
             .step(1.0)
-            .decimals(0)
+            .decimals(1)
             .suffix(" GiB"),
         Layout::default(),
     );

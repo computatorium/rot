@@ -690,7 +690,20 @@ impl Installer {
         let (fs, i) = (self.w.storage.fs, self.form.fs);
         ui.update(fs, |c| c.set_value(Some(i)));
         self.apply_advanced(ui);
+        self.fit_size(ui, true);
         self.storage_changed(ui);
+    }
+
+    fn fit_size(&mut self, ui: &mut Ui, reset: bool) {
+        let Some(b) = storage::bounds(self.choice.as_ref(), self.snap.as_deref()) else {
+            return;
+        };
+        let auto = checked(ui, self.w.storage.size_auto);
+        ui.update(self.w.storage.size, |s| {
+            let ranged = s.set_range(b.min, b.max);
+            let valued = (auto || reset) && s.set_value(b.auto);
+            ranged || valued
+        });
     }
 
     fn storage_changed(&mut self, ui: &mut Ui) {
@@ -698,13 +711,14 @@ impl Installer {
         self.form.fs = combo_index(ui, s.fs).unwrap_or(0);
         self.form.swap = combo_index(ui, s.swap).unwrap_or(0);
         self.form.encrypt = checked(ui, s.encrypt);
-        let auto = checked(ui, s.size_auto);
         let size = s.size;
+        self.fit_size(ui, false);
+        let auto = checked(ui, self.w.storage.size_auto);
         let gib = ui.get(size).map_or(1.0, |w| w.value());
         self.form.size = if auto {
             String::new()
         } else {
-            format!("{gib:.0}")
+            format!("{gib:.1}")
         };
         ui.set_disabled(size, auto);
         let s = &self.w.storage;
