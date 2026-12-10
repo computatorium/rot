@@ -413,7 +413,7 @@ pub enum ConfigCmd {
 
     #[command(
         about = "Change a setting in your file",
-        long_about = "Write a setting to your file (or the machine file with --system), after checking it against the schema. The change is applied at once: window manager settings reload the running rot-wm, appearance settings regenerate the theme.",
+        long_about = "Write a setting to your file (or the machine file with --system), after checking it against the schema. The change is applied at once: window manager settings are picked up by the running rot-wm, appearance settings regenerate the theme.",
         after_help = "Examples:\n  rot config set appearance.palette nord\n  rot config --component wm set general.gaps_inner 8\n  sudo rot config set --system privacy.clear_trash true"
     )]
     Set {

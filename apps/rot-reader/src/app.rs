@@ -1706,13 +1706,26 @@ impl Reader {
             self.say(ui, "Text size applies to reflowable documents.");
             return;
         }
-        self.em = (self.em + dir * config::EM_STEP).clamp(config::EM_MIN, config::EM_MAX);
+        let em = (self.em + dir * config::EM_STEP).clamp(config::EM_MIN, config::EM_MAX);
+        self.set_em(ui, em);
+        self.say(ui, format!("Text size {} pt.", self.em));
+    }
+
+    fn set_em(&mut self, ui: &mut Ui, em: f32) {
+        self.em = em.clamp(config::EM_MIN, config::EM_MAX);
+        let reflow = self
+            .doc
+            .as_ref()
+            .and_then(|d| d.info.as_ref())
+            .is_some_and(|i| i.reflowable);
+        if !reflow {
+            return;
+        }
         let n = self.pages().max(1);
         self.resume = Some(self.current(ui) as f32 / n as f32);
         if let Some(d) = &self.doc {
             d.handle.send(Request::Reflow { em: self.em });
         }
-        self.say(ui, format!("Text size {} pt.", self.em));
     }
 
     fn context_menu(&mut self, ui: &mut Ui) -> Menu {
@@ -2052,6 +2065,10 @@ impl Reader {
                 };
                 let (dual, first) = (self.cfg.reader.dual, self.cfg.reader.dual_first_single);
                 self.with_view(ui, |v| v.configure(mode, dual, first));
+            }
+            if old.reader.reflow_em != self.cfg.reader.reflow_em {
+                let em = self.cfg.reader.reflow_em;
+                self.set_em(ui, em);
             }
             if old.reader.night != self.cfg.reader.night {
                 let n = self.cfg.reader.night;

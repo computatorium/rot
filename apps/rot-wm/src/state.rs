@@ -252,6 +252,7 @@ pub struct Core {
     pub xwm: Option<smithay::xwayland::X11Wm>,
     pub x_display: Option<u32>,
     pub xwayland_running: bool,
+    pub x_client: Option<smithay::reexports::wayland_server::Client>,
     pub xwm_retired: Vec<smithay::xwayland::X11Wm>,
 
     pub x_source: Option<smithay::reexports::calloop::RegistrationToken>,
@@ -779,6 +780,7 @@ impl Rot {
                 xwm: None,
                 x_display: None,
                 xwayland_running: false,
+                x_client: None,
                 xwm_retired: Vec::new(),
                 x_source: None,
                 xwayland_failed: 0,
@@ -1026,6 +1028,9 @@ impl Rot {
             EventKind::Window,
             json!({"change": "close", "window": json}),
         );
+        if w.is_x11() {
+            crate::xwayland::settle_disabled(self);
+        }
         Some(w)
     }
 
@@ -1453,10 +1458,10 @@ impl Rot {
             Err(e) => errs.push(format!("appearance (kept previous colours): {e:#}")),
         }
         match self.c.config_paths.load() {
+            Ok(cfg) if cfg == self.c.config => {}
             Ok(cfg) => {
-                if let Some(note) = self.c.wm.set_config(&cfg, false) {
-                    warn!("{note}");
-                }
+                let old_autostart = self.c.config.autostart.clone();
+                self.c.wm.set_config(&cfg, false);
                 self.c.config = cfg;
                 self.c
                     .wallpaper
@@ -1467,6 +1472,12 @@ impl Rot {
                 if !self.c.cursors.is(&cur.theme, cur.size) {
                     self.c.cursors = Cursors::load(&cur.theme, cur.size);
                     self.update_child_env();
+                    if let Some((px, size, hot)) = self.c.cursors.default_image()
+                        && let Some(wm) = self.c.xwm.as_mut()
+                        && let Err(e) = wm.set_cursor(&px, size.into(), hot.into())
+                    {
+                        warn!(error = %e, "XWayland root cursor");
+                    }
                 }
                 self.c.kb_device = None;
                 self.c.output_runtime.clear();
@@ -1476,7 +1487,10 @@ impl Rot {
                 self.reset_night_light();
                 self.reset_session_helpers();
                 self.access_reload();
-                crate::xwayland::reconfigure(self);
+                self.start_added_autostart(&old_autostart);
+                if let Err(why) = crate::xwayland::reconfigure(self) {
+                    errs.push(why);
+                }
                 let outs: Vec<Output> = self.c.outputs.iter().map(|e| e.output.clone()).collect();
                 for o in outs {
                     crate::backend::apply_output_config(self, &o);

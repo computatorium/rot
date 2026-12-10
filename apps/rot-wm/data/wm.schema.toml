@@ -118,7 +118,6 @@ default = ["1", "2", "3", "4", "5", "6", "7", "8", "9"]
 label = "Workspace names"
 keywords = ["workspaces", "desktops", "virtual desktops"]
 help = "One entry per workspace, 1 to 32 of them."
-applies = "login"
 
 [[key]]
 path = "general.layout"
@@ -654,7 +653,6 @@ item = { type = "string" }
 default = []
 label = "Startup commands"
 keywords = ["startup", "login", "apps", "launch at login"]
-applies = "login"
 help = "Programs started with the session, in addition to the Rot shell and the other user services of rot-session.target."
 
 [[key]]
@@ -664,7 +662,6 @@ type = "bool"
 default = true
 label = "X11 application support"
 keywords = ["x11", "legacy apps", "compatibility"]
-applies = "login"
 help = "Run XWayland so X11 programs work."
 
 [[key]]
@@ -678,7 +675,6 @@ label = "X11 application scale"
 keywords = ["x11", "blurry", "hidpi", "scaling"]
 control = "slider"
 step = 0.25
-applies = "login"
 help = "Integer scale for X11 programs."
 
 [[key]]

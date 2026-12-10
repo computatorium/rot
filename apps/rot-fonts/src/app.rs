@@ -610,6 +610,18 @@ impl Fonts {
         self.cfg.fonts.disabled.iter().any(|d| d == family)
     }
 
+    fn reject_paths(&self, disabled: &[String]) -> Vec<PathBuf> {
+        let mut paths: Vec<PathBuf> = self
+            .entries
+            .iter()
+            .filter(|e| disabled.contains(&e.family.name))
+            .flat_map(|e| e.family.faces.iter().map(|f| f.path.clone()))
+            .collect();
+        paths.sort();
+        paths.dedup();
+        paths
+    }
+
     fn toggle_enabled(&mut self, ui: &mut Ui) {
         let Some((e, _)) = self.face() else {
             self.problem(ui, "Choose a font family first.");
@@ -631,14 +643,7 @@ impl Fonts {
                 true
             }
         };
-        let mut paths: Vec<PathBuf> = self
-            .entries
-            .iter()
-            .filter(|e| disabled.contains(&e.family.name))
-            .flat_map(|e| e.family.faces.iter().map(|f| f.path.clone()))
-            .collect();
-        paths.sort();
-        paths.dedup();
+        let paths = self.reject_paths(&disabled);
         let list = toml::Value::Array(
             disabled
                 .iter()
@@ -1432,8 +1437,15 @@ impl Fonts {
     fn config_reloaded(&mut self, ui: &mut Ui, texts: &LayerTexts) {
         let loaded = self.component.reload::<Config>(texts);
         let problem = problem_line(&loaded.problems);
-        self.cfg = loaded.value;
+        let old = std::mem::replace(&mut self.cfg, loaded.value);
         self.bind_keys(ui);
+        if old.fonts.disabled != self.cfg.fonts.disabled && !self.entries.is_empty() {
+            let paths = self.reject_paths(&self.cfg.fonts.disabled);
+            match install::write_rejects(&paths) {
+                Ok(()) => self.cache(ui),
+                Err(e) => self.problem(ui, format!("{e:#}")),
+            }
+        }
         self.fill_table(ui);
         self.refresh_grid(ui);
         if let Some(p) = problem {

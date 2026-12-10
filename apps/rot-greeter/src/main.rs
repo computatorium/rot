@@ -14,7 +14,8 @@ Usage: rot-greeter [--session COMMAND]
 The graphical login screen. greetd starts it inside rot-wm --greeter and it
 talks to greetd over $GREETD_SOCK.
 
-  --session COMMAND  The session offered first when the last one is unknown.
+  --session COMMAND  The session offered first when the last one is unknown
+                     (default: desktop.session in rot.toml).
   --version          Show the version.
   -h, --help         Show this help.
 
@@ -64,7 +65,15 @@ fn main() {
     }
 }
 
+fn configured_session() -> Option<String> {
+    rot_core::config::load(None)
+        .ok()
+        .and_then(|c| c.desktop.session)
+        .filter(|s| !s.is_empty())
+}
+
 fn run(session: Option<String>) -> Result<()> {
+    let session = session.or_else(configured_session);
     let read = standard::Config::<Config>::start(SCHEMA, &[])?;
     rot_ui::check_display()?;
     rot_ui::run(read, move |ui, loaded, component| {

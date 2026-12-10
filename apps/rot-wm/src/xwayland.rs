@@ -272,7 +272,8 @@ fn spawn(rot: &mut Rot) {
                 display_number: _,
             } => {
                 let scale = rot.c.config.raw.xwayland.scale;
-                rot.client_compositor_state(&client).set_client_scale(scale);
+                rot.c.x_client = Some(client.clone());
+                apply_scale(rot);
                 let dh = rot.c.dh.clone();
                 match X11Wm::start_wm(rot.c.handle.clone(), &dh, x11_socket, client.clone()) {
                     Ok(mut wm) => {
@@ -323,13 +324,52 @@ fn start_failed(rot: &mut Rot) {
     listen_for_clients(rot);
 }
 
-pub fn reconfigure(rot: &mut Rot) {
+pub fn reconfigure(rot: &mut Rot) -> Result<(), String> {
     if rot.c.config.raw.xwayland.enable {
         rot.c.xwayland_failed = 0;
         if rot.c.xsockets.is_none() {
             start(rot);
         }
+        apply_scale(rot);
+        return Ok(());
     }
+    if rot.c.xsockets.is_none() {
+        return Ok(());
+    }
+    if rot.c.windows.values().any(|w| w.is_x11()) {
+        return Err(
+            "xwayland.enable is off but X11 programs are still open; X11 support stops when the last one closes"
+                .to_string(),
+        );
+    }
+    stop(rot);
+    Ok(())
+}
+
+fn apply_scale(rot: &mut Rot) {
+    let scale = rot.c.config.raw.xwayland.scale;
+    if let Some(client) = rot.c.x_client.clone() {
+        rot.client_compositor_state(&client).set_client_scale(scale);
+    }
+}
+
+pub fn settle_disabled(rot: &mut Rot) {
+    if !rot.c.config.raw.xwayland.enable
+        && rot.c.xwm.is_some()
+        && !rot.c.windows.values().any(|w| w.is_x11())
+    {
+        stop(rot);
+    }
+}
+
+fn stop(rot: &mut Rot) {
+    stop_listening(rot);
+    rot.teardown_x11();
+    rot.c.xsockets = None;
+    rot.c.x_display = None;
+    rot.c.xwayland_failed = 0;
+    rot.update_child_env();
+    info!("X11 support stopped");
 }
 
 impl Rot {
@@ -394,7 +434,7 @@ impl Rot {
             .is_some_and(|f| matches!(f, KbTarget::X11(x, _) if x.xwm_id() == Some(xwm)))
     }
 
-    fn xwayland_lost(&mut self) {
+    fn teardown_x11(&mut self) {
         if let Some(old) = self.c.xwm.take() {
             if self.c.xwm_retired.len() == RETIRED_WMS {
                 self.c.xwm_retired.remove(0);
@@ -403,6 +443,7 @@ impl Rot {
         }
 
         forget_server(self);
+        self.c.x_client = None;
         self.c.xwayland_running = false;
         self.c.x11_or.clear();
         let ids: Vec<WindowId> = self
@@ -415,7 +456,10 @@ impl Rot {
         for id in ids {
             self.unmanage(id);
         }
+    }
 
+    fn xwayland_lost(&mut self) {
+        self.teardown_x11();
         if self
             .c
             .xwayland_started

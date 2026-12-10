@@ -1462,14 +1462,39 @@ impl Monitor {
 
     fn reload_config(&mut self, ui: &mut Ui, texts: &LayerTexts) {
         let loaded = self.component.reload::<Config>(texts);
-        let interval = loaded.value.monitor.refresh_secs;
-        self.cfg = loaded.value;
+        let old = std::mem::replace(&mut self.cfg, loaded.value);
         match problem_line(&loaded.problems) {
             Some(p) => self.problem(ui, p),
             None => self.say(ui, "Preferences reloaded."),
         }
         self.bind_keys(ui);
-        self.set_interval(ui, interval);
+        let new = self.cfg.clone();
+        if new.monitor.refresh_secs != old.monitor.refresh_secs {
+            self.set_interval(ui, new.monitor.refresh_secs);
+        }
+        if new.processes.tree != old.processes.tree {
+            self.set_tree(ui, new.processes.tree);
+        }
+        if new.processes.pss != old.processes.pss
+            && let Some(t) = &mut self.telemetry
+        {
+            t.set_pss(new.processes.pss);
+            t.now();
+        }
+        if new.logs.buffer != old.logs.buffer {
+            self.resize_logs(ui, new.logs.buffer);
+        }
+    }
+
+    fn resize_logs(&mut self, ui: &mut Ui, cap: usize) {
+        self.ls.store.borrow_mut().set_cap(cap);
+        if let Some(f) = &self.ls.feed {
+            f.set_cap(cap);
+        }
+        let over = self.ls.held.len().saturating_sub(cap);
+        self.ls.held.drain(..over);
+        self.ls.held.shrink_to(cap);
+        ui.update(self.ls.table, |t| t.refresh());
     }
 }
 

@@ -244,6 +244,11 @@ impl HealthView {
 }
 
 impl Secrets {
+    pub(crate) fn health_set_breach(&mut self, ui: &mut Ui, on: bool) {
+        ui.update(self.vault.health.breach, |s| s.set_value(on));
+        ui.set_disabled(self.vault.health.check, !on || self.vault.task.running());
+    }
+
     pub(crate) fn health_options(&self, ui: &Ui) -> HealthOptions {
         let h = &self.config.health;
         let pwned = ui

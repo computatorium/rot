@@ -1,4 +1,5 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ffi::OsStr;
 use std::ffi::OsString;
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
@@ -315,4 +316,85 @@ pub fn watch_batched(
             }
         })?;
     Ok(guard)
+}
+
+pub fn relevant_name(name: &OsStr) -> bool {
+    let n = name.to_string_lossy();
+    n.ends_with(".toml") || n == "schemes.json"
+}
+
+pub fn config_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Ok(user) = crate::config::user_path()
+        && let Some(d) = user.parent()
+    {
+        dirs.push(d.to_path_buf());
+    }
+    if let Some(d) = Path::new(crate::config::MACHINE_PATH).parent() {
+        dirs.push(d.to_path_buf());
+    }
+    let themes = crate::appearance::themes_dir();
+    dirs.push(themes.join("palettes"));
+    dirs.push(themes);
+    dirs
+}
+
+pub struct ConfigWatcher {
+    inner: Watcher,
+    wanted: Vec<PathBuf>,
+    armed: HashSet<PathBuf>,
+}
+
+impl ConfigWatcher {
+    pub fn new(dirs: Vec<PathBuf>) -> io::Result<ConfigWatcher> {
+        let mut w = ConfigWatcher {
+            inner: Watcher::new()?,
+            wanted: dirs,
+            armed: HashSet::new(),
+        };
+        w.arm();
+        Ok(w)
+    }
+
+    pub fn fd(&self) -> BorrowedFd<'_> {
+        self.inner.fd()
+    }
+
+    fn arm(&mut self) -> bool {
+        let mut new = false;
+        for d in self.wanted.clone() {
+            if self.armed.contains(&d) {
+                continue;
+            }
+            if d.is_dir() {
+                if self.inner.add(&d, CONFIG).is_ok() {
+                    self.armed.insert(d);
+                    new = true;
+                }
+            } else if let Some(a) = d.ancestors().skip(1).find(|a| a.is_dir()) {
+                let _ = self.inner.add(a, CONFIG);
+            }
+        }
+        new
+    }
+
+    pub fn drain(&mut self) -> Vec<String> {
+        let Drained { events, overflow } = self.inner.drain();
+        let mut changed: Vec<String> = Vec::new();
+        let mut note = |n: String| {
+            if !changed.contains(&n) {
+                changed.push(n);
+            }
+        };
+        for name in events.iter().filter_map(|e| e.name.as_deref()) {
+            if relevant_name(name) {
+                note(name.to_string_lossy().into_owned());
+            }
+        }
+
+        if self.arm() || overflow {
+            note("rot.toml".into());
+        }
+        changed
+    }
 }

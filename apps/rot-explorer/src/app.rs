@@ -3466,11 +3466,41 @@ impl Explorer {
         }
     }
 
+    fn apply_view_defaults(&mut self, ui: &mut Ui, old: &Config) {
+        let (o, n) = (&old.explorer, &self.cfg.explorer);
+        let hidden = (o.show_hidden != n.show_hidden).then_some(n.show_hidden);
+        let view = (o.view != n.view).then(|| self.cfg.view());
+        let columns = (o.columns != n.columns).then(|| self.cfg.columns());
+        let column = (o.sort != n.sort).then(|| self.cfg.sort_column());
+        let desc = (o.sort_desc != n.sort_desc).then_some(n.sort_desc);
+        let first = (o.folders_first != n.folders_first).then_some(n.folders_first);
+        let group = (o.group != n.group).then(|| self.cfg.group());
+        if let Some(on) = hidden {
+            self.set_hidden(ui, on);
+        }
+        if let Some(v) = view {
+            self.set_view(ui, v);
+        }
+        if let Some(c) = columns {
+            self.cur.shown = c;
+            self.apply_columns(ui);
+        }
+        if column.is_some() || desc.is_some() || first.is_some() || group.is_some() {
+            let sort = &mut self.cur.sort;
+            sort.column = column.unwrap_or(sort.column);
+            sort.desc = desc.unwrap_or(sort.desc);
+            sort.folders_first = first.unwrap_or(sort.folders_first);
+            sort.group = group.unwrap_or(sort.group);
+            self.resort(ui);
+        }
+    }
+
     fn config_reloaded(&mut self, ui: &mut Ui, texts: &LayerTexts) {
         let loaded = self.component.reload::<Config>(texts);
         let problem = problem_line(&loaded.problems);
         let single_click = loaded.value.explorer.single_click != self.cfg.explorer.single_click;
-        self.cfg = loaded.value;
+        let old = std::mem::replace(&mut self.cfg, loaded.value);
+        self.apply_view_defaults(ui, &old);
         self.rebuild_places(ui);
         self.thumbs_on.set(self.cfg.explorer.thumbnails);
         self.sync_views(ui);

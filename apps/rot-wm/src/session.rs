@@ -222,6 +222,24 @@ impl Rot {
         }
     }
 
+    pub fn start_added_autostart(&mut self, old: &[Vec<String>]) {
+        let s = &self.c.startup;
+        if !s.autostarted || self.c.config_paths.greeter.is_some() {
+            return;
+        }
+        let added: Vec<Vec<String>> = self
+            .c
+            .config
+            .autostart
+            .iter()
+            .filter(|argv| !old.contains(argv))
+            .cloned()
+            .collect();
+        for argv in added {
+            spawn::spawn(&argv, &self.c.child_env);
+        }
+    }
+
     pub fn activity(&mut self) {
         self.c.startup.idle.activity(Instant::now());
         if self.c.dpms_off {

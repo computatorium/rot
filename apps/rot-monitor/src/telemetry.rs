@@ -109,6 +109,10 @@ impl Telemetry {
         }
     }
 
+    pub fn set_pss(&mut self, pss: bool) {
+        self.pss = pss;
+    }
+
     pub fn set_interval(&mut self, d: Duration) {
         self.interval = d;
         if self.mode != Mode::Off && !self.in_flight {

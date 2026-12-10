@@ -71,17 +71,6 @@ pub fn parse_reply(line: &str) -> Result<Value, Error> {
     Err(Error::Refused(why.to_string()))
 }
 
-pub fn reload_at(sock: &Path) -> Result<(), String> {
-    match request_at(
-        sock,
-        serde_json::json!({"request": "action", "action": "reload"}),
-    ) {
-        Ok(_) => Ok(()),
-        Err(Error::Refused(why)) => Err(format!("rot-wm kept its old configuration: {why}")),
-        Err(e) => Err(e.to_string()),
-    }
-}
-
 pub fn action(action: &str) -> Result<Value, Error> {
     request(serde_json::json!({"request": "action", "action": action}))
 }

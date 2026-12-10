@@ -149,6 +149,10 @@ pub fn set_icon_resolver(f: impl Fn(&str, u32) -> Option<PathBuf> + Send + Sync 
     RESOLVER_GEN.fetch_add(1, Ordering::Release);
 }
 
+pub fn icons_changed() {
+    RESOLVER_GEN.fetch_add(1, Ordering::Release);
+}
+
 fn global_resolver() -> Option<Arc<IconResolver>> {
     RESOLVER.read().ok()?.clone()
 }

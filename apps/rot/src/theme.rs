@@ -39,8 +39,8 @@ pub enum ThemeCmd {
     },
 
     #[command(
-        about = "Regenerate theme files and reload the desktop",
-        long_about = "Render the theme templates for the chosen palette and tell the running window manager to reload. Run this after editing the appearance section by hand. --system writes the machine-wide files for the greeter and needs root."
+        about = "Regenerate the theme files",
+        long_about = "Render the theme templates for the chosen palette. Run this after editing the appearance section by hand. --system writes the machine-wide files for the greeter and needs root."
     )]
     Apply {
         #[arg(
@@ -236,9 +236,7 @@ pub fn run(json: bool, cmd: ThemeCmd) -> Result<()> {
                 }
                 all
             } else {
-                let written = apply_user()?;
-                crate::live::reload_wm()?;
-                written
+                apply_user()?
             };
             emit(json, &written, |w| {
                 eprintln!("Wrote {} theme files.", w.len())

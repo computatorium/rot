@@ -151,32 +151,26 @@ impl Tracker {
     pub fn bind(
         wire: &mut Wire<'_>,
         waker: Waker,
-        want_tags: bool,
-        want_title: bool,
-        want_previews: bool,
+        warn_tags: bool,
+        warn_title: bool,
     ) -> Option<Rc<Tracker>> {
         let qh = wire.queue();
         let live = Live {
-            ws_mgr: want_tags
-                .then(|| wire.globals().bind(&qh, 1..=1, WsMgrData).ok())
-                .flatten(),
-            top_mgr: want_title
-                .then(|| wire.globals().bind(&qh, 1..=3, TopMgrData).ok())
-                .flatten(),
+            ws_mgr: wire.globals().bind(&qh, 1..=1, WsMgrData).ok(),
+            top_mgr: wire.globals().bind(&qh, 1..=3, TopMgrData).ok(),
             tx: Some(waker.clone()),
             ..Live::default()
         };
-        if want_tags && live.ws_mgr.is_none() {
+        if warn_tags && live.ws_mgr.is_none() {
             eprintln!("rot-shell: tags module hidden: the compositor has no ext-workspace-v1");
         }
-        if want_title && live.top_mgr.is_none() {
+        if warn_title && live.top_mgr.is_none() {
             eprintln!(
                 "rot-shell: title module hidden: the compositor has no wlr-foreign-toplevel-management"
             );
         }
         let previews = Previews::bind(wire, waker.clone());
-        if live.ws_mgr.is_none() && live.top_mgr.is_none() && !(want_previews && previews.enabled())
-        {
+        if live.ws_mgr.is_none() && live.top_mgr.is_none() && !previews.enabled() {
             return None;
         }
         let me = Rc::new(Tracker {

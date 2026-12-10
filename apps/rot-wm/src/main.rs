@@ -244,6 +244,27 @@ fn run(nested: bool, paths: Paths) -> Result<()> {
         })
         .map_err(|e| anyhow!("{e}"))?;
 
+    match rot_core::watch::ConfigWatcher::new(rot_core::watch::config_dirs()) {
+        Ok(mut watcher) => match watcher.fd().try_clone_to_owned() {
+            Ok(fd) => {
+                let source = Generic::new(fd, Interest::READ, Mode::Level);
+                event_loop
+                    .handle()
+                    .insert_source(source, move |_, _, rot| {
+                        if !watcher.drain().is_empty()
+                            && let Err(e) = rot.reload()
+                        {
+                            warn!("{e}");
+                        }
+                        Ok(PostAction::Continue)
+                    })
+                    .map_err(|e| anyhow!("{e}"))?;
+            }
+            Err(e) => warn!(error = %e, "configuration changes are not watched"),
+        },
+        Err(e) => warn!(error = %e, "configuration changes are not watched"),
+    }
+
     match init {
         Init::Udev(n) => backend::udev::init(&mut rot, &event_loop, n)?,
         Init::Winit(ev) => backend::winit::init(&mut rot, &event_loop, *ev)?,

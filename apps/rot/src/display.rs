@@ -73,7 +73,7 @@ pub enum DisplayCmd {
 
     #[command(
         about = "Change one display",
-        long_about = "Change the mode, scale, position, rotation or variable refresh rate of one display, or switch it on or off. The change is written to ~/.config/rot/wm.toml, so it is kept for next time, and rot-wm applies it at once. Only the options you give are changed. Use `rot display list` for the names.",
+        long_about = "Change the mode, scale, position, rotation or variable refresh rate of one display, or switch it on or off. The change is written to ~/.config/rot/wm.toml, so it is kept for next time, and rot-wm picks it up at once. Only the options you give are changed. Use `rot display list` for the names.",
         after_help = "Examples:\n  rot display set DP-1 --mode 2560x1440@144\n  rot display set eDP-1 --scale 1.5\n  rot display set HDMI-A-1 --position 2560,0 --transform 90\n  rot display set HDMI-A-1 --off"
     )]
     Set {
@@ -226,6 +226,5 @@ fn set(name: &str, args: Edit) -> Result<()> {
         usage!("no display {name:?}; connected: {}", names.join(", "));
     }
     let schema = wm_schema()?;
-    write(&schema, outputs::upsert(&existing(&schema), edit))?;
-    crate::live::reload_wm()
+    write(&schema, outputs::upsert(&existing(&schema), edit))
 }

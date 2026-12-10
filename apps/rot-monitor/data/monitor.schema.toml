@@ -23,8 +23,7 @@ type = "choice"
 choices = [["processes", "Processes"], ["resources", "Resources"], ["services", "Services"], ["logs", "Logs"]]
 default = "processes"
 label = "Start tab"
-help = "The tab that opens first."
-applies = "restart"
+help = "The tab shown at launch. Changing it does not move the open window."
 
 [[key]]
 path = "monitor.refresh_secs"
@@ -46,7 +45,6 @@ type = "bool"
 default = false
 label = "Tree view"
 help = "Show processes under the process that started them."
-applies = "restart"
 
 [[key]]
 path = "processes.pss"
@@ -55,7 +53,6 @@ type = "bool"
 default = true
 label = "Proportional memory"
 help = "Count shared memory by share (PSS) instead of the whole resident size. Reading it takes longer."
-applies = "restart"
 
 [[key]]
 path = "logs.buffer"
@@ -68,7 +65,6 @@ default = 20000
 label = "Lines kept"
 advanced = true
 help = "How many journal lines the Logs tab keeps before it drops the oldest."
-applies = "restart"
 
 [[key]]
 path = "logs.initial_lines"
@@ -81,7 +77,6 @@ default = 500
 label = "Lines loaded at start"
 advanced = true
 help = "How many past journal lines load when the Logs tab opens. More than the lines kept is cut to that."
-applies = "restart"
 
 [[command]]
 name = "tab.processes"

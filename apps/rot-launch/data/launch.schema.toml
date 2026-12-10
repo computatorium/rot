@@ -22,7 +22,6 @@ default = 8
 label = "Rows shown"
 keywords = ["results", "list"]
 help = "How many results show at once."
-applies = "restart"
 
 [[key]]
 path = "launcher.history_size"
@@ -34,7 +33,6 @@ unit = "entries"
 default = 200
 label = "History size"
 help = "How many started applications are remembered to rank results. 0 forgets them all."
-applies = "restart"
 
 [[key]]
 path = "launcher.width_fraction"
@@ -48,7 +46,6 @@ keywords = ["size", "window"]
 control = "slider"
 step = 0.05
 help = "The window width as a fraction of the screen width."
-applies = "restart"
 
 [[key]]
 path = "launcher.min_width"
@@ -60,7 +57,6 @@ unit = "px"
 default = 360
 label = "Narrowest"
 help = "The window is never narrower than this."
-applies = "restart"
 
 [[key]]
 path = "launcher.max_width"
@@ -72,7 +68,6 @@ unit = "px"
 default = 760
 label = "Widest"
 help = "The window is never wider than this. A value below the narrowest width is raised to it."
-applies = "restart"
 
 [[command]]
 name = "select_prev"

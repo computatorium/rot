@@ -22,8 +22,7 @@ group = "preview"
 type = "string"
 default = ""
 label = "Sample text"
-help = "The text shown in previews. Empty uses a pangram for the language of your locale."
-applies = "restart"
+help = "The text shown in previews at launch. Empty uses a pangram for the language of your locale."
 
 [[key]]
 path = "fonts.size"
@@ -34,8 +33,7 @@ max = 144
 unit = "px"
 default = 24
 label = "Preview size"
-help = "The size of the preview text."
-applies = "restart"
+help = "The size of the preview text at launch."
 
 [[key]]
 path = "fonts.mode"
@@ -44,8 +42,7 @@ type = "choice"
 choices = [["waterfall", "Waterfall"], ["paragraph", "Paragraph"], ["single", "Single line"]]
 default = "waterfall"
 label = "Preview mode"
-help = "Whether the sample shows at many sizes, as a paragraph or as one line."
-applies = "restart"
+help = "Whether the sample shows at many sizes, as a paragraph or as one line, at launch."
 
 [[key]]
 path = "fonts.cell_px"

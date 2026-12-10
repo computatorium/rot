@@ -39,14 +39,12 @@ impl Media {
 
     pub(super) fn reload_config(&mut self, ui: &mut Ui, texts: &LayerTexts) {
         let loaded = self.component.reload::<Config>(texts);
-        let player_changed = loaded.value.player != self.cfg.player;
         let problem = problem_line(&loaded.problems);
-        self.cfg = loaded.value;
+        let old = std::mem::replace(&mut self.cfg, loaded.value);
         self.bind_keys(ui);
+        self.apply_player_config(ui, &old);
         if let Some(p) = problem {
             self.problem(ui, p);
-        } else if player_changed {
-            self.say(ui, "Player settings apply the next time Media starts.");
         }
     }
 
