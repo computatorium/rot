@@ -54,8 +54,4 @@ impl State {
         );
         self.recent.truncate(RECENT_MAX);
     }
-
-    pub fn forget(&mut self, path: &str) {
-        self.recent.retain(|r| r.path != path);
-    }
 }

@@ -6,7 +6,7 @@ use rot_ui::{
     Layout, MESSAGE_CONFIRM, MessageDialog, Space, Table, Tabs, Tone, ToolItem, Toolbar, Ui,
 };
 
-use super::keys::{self, GpgKey, GpgParams, SshKey, SshParams, SshState};
+use super::backend::{self, GpgKey, GpgParams, SshKey, SshParams, SshState};
 use crate::app::keyring::Tbl;
 use crate::app::keyring::model::{TextRows, key_of, set_rows};
 use crate::app::{Page, Pending, Secrets};
@@ -197,9 +197,9 @@ impl Secrets {
             *l = true;
         }
         if tab == 0 {
-            self.job(ui, || Work::Ssh(keys::list_ssh()));
+            self.job(ui, || Work::Ssh(backend::list_ssh()));
         } else {
-            self.job(ui, || Work::Gpg(keys::list_gpg()));
+            self.job(ui, || Work::Gpg(backend::list_gpg()));
         }
     }
 
@@ -370,7 +370,7 @@ impl Secrets {
             "key.agent" => self.agent_add(ui),
             "key.agent_remove" => match self.selected_ssh(ui) {
                 Some(k) if k.has_private => {
-                    self.job(ui, move || match keys::agent_remove(&k.private) {
+                    self.job(ui, move || match backend::agent_remove(&k.private) {
                         Ok(()) => {
                             Work::Done(format!("Removed {} from the agent.", k.name), Reload::Ssh)
                         }
@@ -388,13 +388,15 @@ impl Secrets {
         if self.keys.tab == 0 {
             match self.selected_ssh(ui) {
                 Some(k) => self.job(ui, move || {
-                    Work::Public(keys::read_public(&k).map(String::into_bytes))
+                    Work::Public(backend::read_public(&k).map(String::into_bytes))
                 }),
                 None => self.say(ui, "Select a key first."),
             }
         } else {
             match self.selected_gpg(ui) {
-                Some(k) => self.job(ui, move || Work::Public(keys::export_gpg(&k.fingerprint))),
+                Some(k) => self.job(ui, move || {
+                    Work::Public(backend::export_gpg(&k.fingerprint))
+                }),
                 None => self.say(ui, "Select a key first."),
             }
         }
@@ -423,7 +425,7 @@ impl Secrets {
     fn add_to_agent(&mut self, ui: &mut Ui, private: PathBuf, passphrase: Secret) {
         let seconds = self.config.ssh.agent_seconds;
         self.job(ui, move || {
-            match keys::agent_add(&private, &passphrase, seconds) {
+            match backend::agent_add(&private, &passphrase, seconds) {
                 Ok(()) => Work::Done("Added the key to the agent.".into(), Reload::Ssh),
                 Err(e) => Work::Failed(e),
             }
@@ -478,7 +480,7 @@ impl Secrets {
             }
             Pending::SshImport if r.is(FILE_OK) => {
                 if let Some(file) = r.paths().into_iter().next() {
-                    self.job(ui, move || match keys::import_ssh(&file) {
+                    self.job(ui, move || match backend::import_ssh(&file) {
                         Ok(name) => {
                             Work::Done(format!("Imported {name} into ~/.ssh."), Reload::Ssh)
                         }
@@ -488,7 +490,7 @@ impl Secrets {
             }
             Pending::GpgImport if r.is(FILE_OK) => {
                 if let Some(file) = r.paths().into_iter().next() {
-                    self.job(ui, move || match keys::import_gpg(&file) {
+                    self.job(ui, move || match backend::import_gpg(&file) {
                         Ok(s) => Work::Done(format!("Imported: {s}"), Reload::Gpg),
                         Err(e) => Work::Failed(e),
                     });
@@ -497,7 +499,7 @@ impl Secrets {
             Pending::GpgExport(fingerprint) if r.is(FILE_OK) => {
                 if let Some(file) = r.paths().into_iter().next() {
                     self.job(ui, move || {
-                        let saved = keys::export_gpg(&fingerprint).and_then(|b| {
+                        let saved = backend::export_gpg(&fingerprint).and_then(|b| {
                             rot_sys::fsutil::atomic_write(&file, &b, 0o644)
                                 .map_err(|e| format!("{e:#}"))
                         });
@@ -518,7 +520,7 @@ impl Secrets {
                     .find(|k| k.private == private)
                     .cloned()
                 {
-                    self.job(ui, move || match keys::delete_ssh(&k) {
+                    self.job(ui, move || match backend::delete_ssh(&k) {
                         Ok(()) => Work::Done(format!("Deleted {}.", k.name), Reload::Ssh),
                         Err(e) => Work::Failed(e),
                     });
@@ -532,7 +534,7 @@ impl Secrets {
                     .find(|k| k.fingerprint == fingerprint)
                     .cloned()
                 {
-                    self.job(ui, move || match keys::delete_gpg(&k) {
+                    self.job(ui, move || match backend::delete_gpg(&k) {
                         Ok(()) => Work::Done("Deleted the key.".into(), Reload::Gpg),
                         Err(e) => Work::Failed(e),
                     });
@@ -577,7 +579,7 @@ impl Secrets {
             agent_seconds: agent.then_some(self.config.ssh.agent_seconds),
         };
         self.say(ui, "Generating the key.");
-        self.job(ui, move || match keys::generate_ssh(params) {
+        self.job(ui, move || match backend::generate_ssh(params) {
             Ok(p) => Work::Done(format!("Generated {}.", p.display()), Reload::Ssh),
             Err(e) => Work::Failed(e),
         });
@@ -601,7 +603,7 @@ impl Secrets {
             passphrase,
         };
         self.say(ui, "Generating the key. This can take a moment.");
-        self.job(ui, move || match keys::generate_gpg(params) {
+        self.job(ui, move || match backend::generate_gpg(params) {
             Ok(_) => Work::Done("Generated the key.".into(), Reload::Gpg),
             Err(e) => Work::Failed(e),
         });

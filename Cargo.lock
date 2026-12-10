@@ -4635,6 +4635,7 @@ dependencies = [
  "rot-desktop",
  "rot-kdbx",
  "rot-sys",
+ "rot-text",
  "rot-ui",
  "rot-vault",
  "serde",

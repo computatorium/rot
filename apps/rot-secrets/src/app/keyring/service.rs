@@ -161,11 +161,7 @@ async fn snapshot(c: &Client) -> Result<Snapshot, SecretsError> {
 
 async fn run(c: &Client, req: &Req) -> Msg {
     let done = |op, r: Result<Done, SecretsError>| Msg::Done(op, r);
-    let nothing = |r: Result<(), SecretsError>| {
-        r.map(|()| Done {
-            created: None,
-        })
-    };
+    let nothing = |r: Result<(), SecretsError>| r.map(|()| Done { created: None });
     match req {
         Req::Refresh => Msg::Snapshot(snapshot(c).await),
         Req::Secret(p) => Msg::Secret(p.clone(), c.item_secret(p).await),
@@ -173,9 +169,9 @@ async fn run(c: &Client, req: &Req) -> Msg {
         Req::Lock(p) => done(Op::Lock, nothing(c.lock(&borrowed(p)).await)),
         Req::CreateCollection(label) => done(
             Op::CreateKeyring,
-            c.create_collection(label).await.map(|p| Done {
-                created: Some(p),
-            }),
+            c.create_collection(label)
+                .await
+                .map(|p| Done { created: Some(p) }),
         ),
         Req::DeleteCollection(p) => done(Op::DeleteKeyring, nothing(c.delete_collection(p).await)),
         Req::Rename(p, label) => done(Op::Rename, nothing(c.rename_collection(p, label).await)),
@@ -190,9 +186,7 @@ async fn run(c: &Client, req: &Req) -> Msg {
                 false,
             )
             .await
-            .map(|p| Done {
-                created: Some(p),
-            }),
+            .map(|p| Done { created: Some(p) }),
         ),
         Req::Update(p, u) => done(Op::Save, nothing(c.update_item(p, u).await)),
         Req::Delete(paths) => {

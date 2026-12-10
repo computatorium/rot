@@ -280,10 +280,6 @@ impl Keyring {
         ]
         .contains(&w)
     }
-
-    pub fn unlocked_count(&self) -> usize {
-        self.collections.iter().filter(|c| !c.locked).count()
-    }
 }
 
 impl Secrets {
@@ -728,12 +724,8 @@ impl Secrets {
     pub(crate) fn kr_rename(&mut self, ui: &mut Ui) {
         match self.kr_ring_info().cloned() {
             Some(c) => {
-                let spec = dialogs::prompt(
-                    "Rename keyring",
-                    "Enter the new name.",
-                    &c.label,
-                    "Rename",
-                );
+                let spec =
+                    dialogs::prompt("Rename keyring", "Enter the new name.", &c.label, "Rename");
                 self.open(ui, spec, Pending::Rename(c.path));
             }
             None => self.say(ui, "Select a keyring first."),
@@ -990,11 +982,9 @@ impl Secrets {
                     self.kr_send(ui, Req::Delete(paths));
                 }
             }
-            Pending::DeleteKeyring(path) => {
-                if r.is(MESSAGE_CONFIRM) {
-                    self.kr_forget(ui);
-                    self.kr_send(ui, Req::DeleteCollection(path));
-                }
+            Pending::DeleteKeyring(path) if r.is(MESSAGE_CONFIRM) => {
+                self.kr_forget(ui);
+                self.kr_send(ui, Req::DeleteCollection(path));
             }
             _ => {}
         }
@@ -1082,13 +1072,7 @@ impl Secrets {
     }
 
     fn kr_item_selected(&mut self, ui: &mut Ui, key: Option<u64>) {
-        let entry = key.and_then(|k| {
-            self.kr
-                .shown
-                .iter()
-                .find(|e| key_of(&e.path) == k)
-                .cloned()
-        });
+        let entry = key.and_then(|k| self.kr.shown.iter().find(|e| key_of(&e.path) == k).cloned());
         match entry {
             Some(e) => {
                 if self.kr.current.as_ref().is_none_or(|c| c.path != e.path) {
@@ -1109,7 +1093,9 @@ impl Secrets {
     }
 
     fn kr_attr_edited(&mut self, ui: &mut Ui, key: u64, column: usize, text: String) {
-        let Some(c) = &mut self.kr.current else { return };
+        let Some(c) = &mut self.kr.current else {
+            return;
+        };
         let Some(i) = (0..c.rows.len()).find(|i| key_of(&i.to_string()) == key) else {
             return;
         };
@@ -1126,7 +1112,9 @@ impl Secrets {
     }
 
     fn kr_add_attribute(&mut self, ui: &mut Ui) {
-        let Some(c) = &mut self.kr.current else { return };
+        let Some(c) = &mut self.kr.current else {
+            return;
+        };
         c.rows.push((String::new(), String::new()));
         let n = c.rows.len().saturating_sub(1);
         let rows = attr_rows(&c.rows);
@@ -1139,7 +1127,9 @@ impl Secrets {
 
     fn kr_remove_attribute(&mut self, ui: &mut Ui) {
         let key = ui.get(self.kr.pw.detail.attrs).and_then(Tbl::cursor_key);
-        let Some(c) = &mut self.kr.current else { return };
+        let Some(c) = &mut self.kr.current else {
+            return;
+        };
         let Some(i) = key.and_then(|k| (0..c.rows.len()).find(|i| key_of(&i.to_string()) == k))
         else {
             return;

@@ -1,0 +1,967 @@
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use rot_text::Span;
+use rot_ui::{
+    Align, Button, ButtonStyle, Cell, Column, ColumnWidth, Container, Direction, Event, Id, Label,
+    Layout, List, ListRow, Menu, MenuItem, MessageDialog, SearchField, SortDir, Space, SplitPane,
+    Table, Tone, TreeCells, TreeData, TreeNode, Ui, Waker, WidgetId,
+};
+use rot_vault::edit::Edit;
+use rot_vault::health::HealthOptions;
+use rot_vault::paths;
+use rot_vault::view::{EntrySummary, GroupSummary};
+use rot_vault::{Uuid, strength};
+
+use super::keyring::model::key_of;
+use super::worker::{Listing, Msg, Req, Worker};
+use super::{Page, Pending, Secrets};
+
+const BOLD: f32 = 700.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    Locked,
+    Opening,
+    Open,
+}
+
+pub fn heading(text: &str) -> Label {
+    Label::new(text).spans(vec![Span {
+        weight: Some(BOLD),
+        ..Span::new(0..text.len())
+    }])
+}
+
+pub fn set_heading(label: &mut Label, text: &str) -> bool {
+    let changed = label.set_text(text);
+    label.set_spans(&[Span {
+        weight: Some(BOLD),
+        ..Span::new(0..text.len())
+    }]) | changed
+}
+
+pub fn strength_view(password: &str, inputs: &[&str]) -> (f32, String) {
+    if password.is_empty() {
+        return (0.0, String::new());
+    }
+    let (score, _) = strength::score(password, inputs);
+    (
+        (f32::from(score) + 1.0) / 5.0,
+        strength::label(score).to_string(),
+    )
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Filter {
+    All,
+    Favourites,
+    Watchtower,
+    Expiring,
+    Trash,
+    Tag(String),
+}
+
+impl Filter {
+    fn accepts(&self, e: &EntrySummary) -> bool {
+        let live = !e.in_trash;
+        match self {
+            Filter::All => live,
+            Filter::Favourites => live && e.favourite,
+            Filter::Watchtower => {
+                let f = &e.flags;
+                live && (f.weak || f.reused || f.old || f.pwned || f.expired)
+            }
+            Filter::Expiring => live && (e.flags.expiring || e.flags.expired),
+            Filter::Trash => e.in_trash,
+            Filter::Tag(t) => live && e.tags.contains(t),
+        }
+    }
+
+    fn label(&self) -> String {
+        match self {
+            Filter::All => "All items".to_string(),
+            Filter::Favourites => "Favourites".to_string(),
+            Filter::Watchtower => "Watchtower".to_string(),
+            Filter::Expiring => "Expiring".to_string(),
+            Filter::Trash => "Trash".to_string(),
+            Filter::Tag(t) => t.clone(),
+        }
+    }
+}
+
+enum Row {
+    Group {
+        path: Vec<String>,
+        name: String,
+        count: usize,
+    },
+    Entry {
+        id: Uuid,
+        name: String,
+        username: String,
+        status: &'static str,
+        tone: Tone,
+    },
+}
+
+#[derive(Default)]
+pub struct Rows {
+    map: HashMap<u64, Row>,
+}
+
+impl TreeCells for Rows {
+    fn cell(&self, key: u64, column: usize) -> Cell<'_> {
+        match (self.map.get(&key), column) {
+            (Some(Row::Group { name, .. }), 0) => Cell::text(name.as_str()).bold(true),
+            (Some(Row::Group { count, .. }), 1) => {
+                Cell::text(rot_core::fmt::count(*count, "item", "items")).muted()
+            }
+            (Some(Row::Entry { name, .. }), 0) => Cell::text(name.as_str()),
+            (Some(Row::Entry { username, .. }), 1) => Cell::text(username.as_str()).muted(),
+            (
+                Some(Row::Entry {
+                    status: s, tone: t, ..
+                }),
+                2,
+            ) => Cell::text(*s).tone(*t),
+            _ => Cell::default(),
+        }
+    }
+}
+
+pub type VTree = Table<TreeData<Rows>>;
+
+struct Build {
+    rows: HashMap<u64, Row>,
+    roots: Vec<TreeNode>,
+    branches: Vec<(u64, Vec<TreeNode>)>,
+}
+
+fn group_key(path: &[String]) -> u64 {
+    key_of(&format!("g:{}", paths::group_path(path)))
+}
+
+pub fn entry_key(id: Uuid) -> u64 {
+    key_of(&paths::id_hex(id))
+}
+
+fn status_of(e: &EntrySummary) -> (&'static str, Tone) {
+    let f = &e.flags;
+    if f.pwned {
+        ("Breached", Tone::Urgent)
+    } else if f.expired {
+        ("Expired", Tone::Urgent)
+    } else if f.reused {
+        ("Reused", Tone::Warning)
+    } else if f.weak {
+        ("Weak", Tone::Warning)
+    } else if f.old {
+        ("Old", Tone::Warning)
+    } else if f.expiring {
+        ("Expiring", Tone::Warning)
+    } else {
+        ("", Tone::Normal)
+    }
+}
+
+fn entry_row(e: &EntrySummary, name: String) -> Row {
+    let (status, tone) = status_of(e);
+    Row::Entry {
+        id: e.id,
+        name,
+        username: e.username.clone(),
+        status,
+        tone,
+    }
+}
+
+fn level(
+    prefix: &[String],
+    groups: &[GroupSummary],
+    entries: &[&EntrySummary],
+    out: &mut Build,
+) -> Vec<TreeNode> {
+    let mut nodes = Vec::new();
+    let mut subs: Vec<&GroupSummary> = groups
+        .iter()
+        .filter(|g| !g.is_trash && g.path.len() == prefix.len() + 1 && g.path.starts_with(prefix))
+        .collect();
+    subs.sort_by_key(|g| g.name.to_lowercase());
+    for g in subs {
+        let key = group_key(&g.path);
+        let below = level(&g.path, groups, entries, out);
+        out.rows.insert(
+            key,
+            Row::Group {
+                path: g.path.clone(),
+                name: g.name.clone(),
+                count: g.total,
+            },
+        );
+        if below.is_empty() {
+            nodes.push(TreeNode::leaf(key));
+        } else {
+            nodes.push(TreeNode::branch(key));
+            out.branches.push((key, below));
+        }
+    }
+    let mut here: Vec<&&EntrySummary> = entries.iter().filter(|e| e.group == prefix).collect();
+    here.sort_by_key(|e| e.title.to_lowercase());
+    for e in here {
+        let key = entry_key(e.id);
+        out.rows.insert(key, entry_row(e, e.title.clone()));
+        nodes.push(TreeNode::leaf(key));
+    }
+    nodes
+}
+
+pub struct VaultPage {
+    root: Id<Container>,
+    banner: Id<Container>,
+    banner_text: Id<Label>,
+    merge: Id<Button>,
+    search: Id<SearchField>,
+    new: Id<Button>,
+    lock: Id<Button>,
+    split: Id<SplitPane>,
+    filters: Id<List>,
+    tree: Id<VTree>,
+    detail_parent: Id<Container>,
+    worker: Option<Worker>,
+    pub phase: Phase,
+    pub opening_key_file: Option<PathBuf>,
+    listing: Option<Listing>,
+    filter_list: Vec<Filter>,
+    filter: Filter,
+    search_seq: u64,
+    found: Option<Vec<Uuid>>,
+    pub selected: Option<Uuid>,
+    target_group: Vec<String>,
+    sidebar: bool,
+}
+
+impl VaultPage {
+    pub fn build(ui: &mut Ui, parent: Id<Container>, sidebar: bool) -> VaultPage {
+        let m = ui.theme().metrics;
+        let root = ui.add(
+            parent,
+            Container::new(),
+            Layout::column()
+                .gap(Space::Sm)
+                .pad(Space::Sm)
+                .align(Align::Stretch)
+                .grow(1.0),
+        );
+        let bar = ui.add(
+            root,
+            Container::new(),
+            Layout::row().gap(Space::Sm).align(Align::Center),
+        );
+        let search = ui.add(
+            bar,
+            SearchField::new().placeholder("Search your vault"),
+            Layout::default().grow(1.0),
+        );
+        let new = ui.add(
+            bar,
+            Button::icon("list-add-symbolic;list-add")
+                .caption("New")
+                .style(ButtonStyle::Primary)
+                .tooltip("New item"),
+            Layout::default(),
+        );
+        let lock = ui.add(
+            bar,
+            Button::icon("system-lock-screen-symbolic;changes-prevent-symbolic")
+                .caption("Lock")
+                .tooltip("Lock the vault"),
+            Layout::default(),
+        );
+        let banner = ui.add(
+            root,
+            Container::with_background(),
+            Layout::row()
+                .gap(Space::Sm)
+                .pad(Space::Sm)
+                .align(Align::Center),
+        );
+        let banner_text = ui.add(
+            banner,
+            Label::new("").wrap(true),
+            Layout::default().grow(1.0),
+        );
+        let merge = ui.add(banner, Button::new("Merge"), Layout::default());
+        ui.set_hidden(banner, true);
+        let split = ui.add(
+            root,
+            SplitPane::new(Direction::Row)
+                .position(m.sidebar_w)
+                .min(m.sidebar_w * 0.6, m.dialog_normal)
+                .collapsed(!sidebar),
+            Layout::default().grow(1.0),
+        );
+        let filters = ui.add(
+            split,
+            List::new(vec![ListRow::new("All items")]),
+            Layout::default(),
+        );
+        let inner = ui.add(
+            split,
+            SplitPane::new(Direction::Row)
+                .position(m.dialog_wide)
+                .min(m.dialog_narrow, m.dialog_narrow),
+            Layout::default(),
+        );
+        let menu = Menu::new(vec![
+            MenuItem::new("Copy &password", "copy_secret"),
+            MenuItem::new("Copy &username", "copy_username"),
+            MenuItem::new("Copy one-&time code", "vault.copy_totp"),
+            MenuItem::new("Open &website", "vault.open_url"),
+            MenuItem::separator(),
+            MenuItem::new("&Edit", "vault.edit"),
+            MenuItem::new("&Favourite", "vault.favourite"),
+            MenuItem::new("&Restore from trash", "vault.restore"),
+            MenuItem::new("&Delete", "delete"),
+        ]);
+        let tree = ui.add(
+            inner,
+            Table::new(
+                vec![
+                    Column::new("Name").width(ColumnWidth::Fr(1.0)),
+                    Column::new("Username").chars(18.0),
+                    Column::new("Status").chars(11.0),
+                ],
+                TreeData::new(Rows::default()),
+            )
+            .multi(true)
+            .with_sort(0, SortDir::Asc)
+            .with_context_menu(menu),
+            Layout::default().grow(1.0),
+        );
+        let detail_parent = ui.add(
+            inner,
+            Container::new(),
+            Layout::column().align(Align::Stretch),
+        );
+        ui.set_hidden(root, true);
+        VaultPage {
+            root,
+            banner,
+            banner_text,
+            merge,
+            search,
+            new,
+            lock,
+            split,
+            filters,
+            tree,
+            detail_parent,
+            worker: None,
+            phase: Phase::Locked,
+            opening_key_file: None,
+            listing: None,
+            filter_list: vec![Filter::All],
+            filter: Filter::All,
+            search_seq: 0,
+            found: None,
+            selected: None,
+            target_group: Vec::new(),
+            sidebar,
+        }
+    }
+
+    pub fn detail_parent(&self) -> Id<Container> {
+        self.detail_parent
+    }
+
+    pub fn listing(&self) -> Option<&Listing> {
+        self.listing.as_ref()
+    }
+
+    fn searching(&self) -> bool {
+        self.found.is_some()
+    }
+
+    fn visible(&self) -> Vec<&EntrySummary> {
+        let Some(l) = &self.listing else {
+            return Vec::new();
+        };
+        let accepted = |e: &&EntrySummary| self.filter.accepts(e);
+        match &self.found {
+            Some(ids) => ids
+                .iter()
+                .filter_map(|id| l.entries.iter().find(|e| e.id == *id))
+                .filter(accepted)
+                .collect(),
+            None => {
+                let mut v: Vec<&EntrySummary> = l.entries.iter().filter(accepted).collect();
+                v.sort_by_key(|e| e.path.to_lowercase());
+                v
+            }
+        }
+    }
+
+    pub fn summary_of(&self, id: Uuid) -> Option<&EntrySummary> {
+        self.listing()?.entries.iter().find(|e| e.id == id)
+    }
+
+    pub fn in_trash(&self) -> bool {
+        self.filter == Filter::Trash
+    }
+}
+
+impl Secrets {
+    pub(crate) fn vault_start(&mut self, ui: &mut Ui, waker: &Waker) {
+        match Worker::start(waker.clone()) {
+            Ok(w) => self.vault.worker = Some(w),
+            Err(e) => self.problem(ui, e),
+        }
+    }
+
+    pub(crate) fn vault_send(&mut self, ui: &mut Ui, req: Req) {
+        let ok = self.vault.worker.as_ref().is_some_and(|w| w.send(req));
+        if !ok {
+            self.problem(ui, "The vault worker is not running.");
+        }
+    }
+
+    pub(crate) fn vault_focus(&mut self, ui: &mut Ui) {
+        if self.vault.phase == Phase::Open {
+            ui.set_focus(Some(self.vault.tree.id()));
+        } else {
+            self.unlock_focus(ui);
+        }
+    }
+
+    pub(crate) fn vault_focus_search(&mut self, ui: &mut Ui) {
+        if self.vault.phase == Phase::Open {
+            ui.set_focus(Some(self.vault.search.id()));
+        }
+    }
+
+    pub(crate) fn vault_sync(&mut self, ui: &mut Ui) {
+        if self.vault.phase == Phase::Open && !self.editor_active() {
+            self.vault_send(ui, Req::Sync);
+        }
+    }
+
+    fn health_options(&self) -> HealthOptions {
+        let h = &self.config.health;
+        HealthOptions {
+            old_days: h.max_age_days,
+            expiring_days: h.expiring_days,
+            weak_below: h.weak_below.parse().unwrap_or(3),
+            pwned: h.pwned,
+        }
+    }
+
+    pub(crate) fn vault_message(&mut self, ui: &mut Ui, m: Msg) {
+        match m {
+            Msg::Opened { created, listing } => self.vault_opened(ui, created, *listing),
+            Msg::OpenFailed(text) => {
+                self.vault.phase = Phase::Locked;
+                self.unlock_failed(ui, &text);
+            }
+            _ if self.vault.phase != Phase::Open => {}
+            Msg::Listing {
+                listing,
+                select,
+                note,
+            } => {
+                self.vault_apply(ui, *listing, select);
+                if let Some(n) = note {
+                    self.say(ui, n);
+                }
+                self.editor_saved(ui);
+            }
+            Msg::Searched { seq, ids } => {
+                if seq == self.vault.search_seq {
+                    self.vault.found = Some(ids);
+                    self.vault_rebuild(ui);
+                }
+            }
+            Msg::Detail(Some(d)) => {
+                if self.vault.selected == Some(d.summary.id) {
+                    self.detail_show(ui, *d);
+                }
+            }
+            Msg::Detail(None) => self.detail_clear(ui),
+            Msg::Draft(Some(d)) => self.editor_fill(ui, *d),
+            Msg::Draft(None) => self.problem(ui, "That item no longer exists."),
+            Msg::Revealed {
+                id,
+                field,
+                then,
+                secret,
+            } => self.detail_revealed(ui, id, &field, then, secret),
+            Msg::Totp(id, code) => self.detail_totp(ui, id, code),
+            Msg::Failed(text) => {
+                self.editor_failed(ui);
+                if !text.is_empty() {
+                    self.problem(ui, text);
+                }
+            }
+            Msg::Exported(path) => self.say(ui, format!("Exported to {path}.")),
+            Msg::Unchanged | Msg::Locked => {}
+        }
+    }
+
+    fn vault_opened(&mut self, ui: &mut Ui, created: bool, listing: Listing) {
+        self.vault.phase = Phase::Open;
+        let path = listing.info.path.display().to_string();
+        let key = self
+            .vault
+            .opening_key_file
+            .take()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default();
+        self.unlock_remember(&path, &key);
+        self.unlock_hide(ui);
+        ui.set_hidden(self.vault.root, false);
+        self.vault_apply(ui, listing, None);
+        let name = self
+            .vault
+            .listing
+            .as_ref()
+            .map(|l| l.info.name.clone())
+            .unwrap_or_default();
+        self.say(
+            ui,
+            if created {
+                format!("Created {name}.")
+            } else {
+                format!("Unlocked {name}.")
+            },
+        );
+        let opts = self.health_options();
+        self.vault_send(ui, Req::Health(opts));
+        if self.page == Page::Vault {
+            ui.set_focus(Some(self.vault.search.id()));
+        }
+    }
+
+    fn vault_apply(&mut self, ui: &mut Ui, listing: Listing, select: Option<Uuid>) {
+        let tags: Vec<String> = {
+            let mut t: Vec<String> = listing
+                .entries
+                .iter()
+                .filter(|e| !e.in_trash)
+                .flat_map(|e| e.tags.iter().cloned())
+                .collect();
+            t.sort_by_key(|s| s.to_lowercase());
+            t.dedup();
+            t
+        };
+        let conflicts = listing.conflicts.len();
+        let summary = format!(
+            "{} \u{b7} {}",
+            listing.info.name,
+            rot_core::fmt::count(listing.info.entries, "item", "items")
+        );
+        self.vault.listing = Some(listing);
+        let mut filters = vec![
+            Filter::All,
+            Filter::Favourites,
+            Filter::Watchtower,
+            Filter::Expiring,
+            Filter::Trash,
+        ];
+        filters.extend(tags.iter().cloned().map(Filter::Tag));
+        if !filters.contains(&self.vault.filter) {
+            self.vault.filter = Filter::All;
+        }
+        self.vault.filter_list = filters;
+        self.vault_rows(ui);
+        self.editor_suggest(ui, tags);
+        ui.update(self.vault.banner_text, |l| {
+            l.set_text(format!(
+                "{} of this vault from another device. Merge {} to keep every change.",
+                rot_core::fmt::count(conflicts, "conflicting copy", "conflicting copies"),
+                if conflicts == 1 { "it" } else { "them" }
+            ))
+        });
+        ui.set_hidden(self.vault.banner, conflicts == 0);
+        ui.update(self.status, |s| s.set_field("vault", summary));
+        match select {
+            Some(id) => {
+                self.vault.filter = Filter::All;
+                self.vault.found = None;
+                ui.update(self.vault.search, |s| s.set_value(""));
+                self.vault_rows(ui);
+                self.vault_rebuild(ui);
+                self.vault.selected = None;
+                self.vault_select(ui, id);
+            }
+            None => {
+                self.vault_rebuild(ui);
+                if let Some(id) = self.vault.selected {
+                    if self.vault.summary_of(id).is_some() {
+                        self.vault_send(ui, Req::Detail(id));
+                    } else {
+                        self.vault.selected = None;
+                        self.detail_clear(ui);
+                    }
+                }
+            }
+        }
+    }
+
+    fn vault_rows(&mut self, ui: &mut Ui) {
+        let Some(l) = &self.vault.listing else {
+            return;
+        };
+        let rows: Vec<ListRow> = self
+            .vault
+            .filter_list
+            .iter()
+            .map(|f| {
+                let n = l.entries.iter().filter(|e| f.accepts(e)).count();
+                let row = ListRow::new(f.label());
+                if n > 0 || matches!(f, Filter::All) {
+                    row.detail(n.to_string())
+                } else {
+                    row
+                }
+            })
+            .collect();
+        let at = self
+            .vault
+            .filter_list
+            .iter()
+            .position(|f| *f == self.vault.filter);
+        ui.update(self.vault.filters, |list| {
+            list.set_rows(rows);
+            list.set_value(at)
+        });
+    }
+
+    fn vault_rebuild(&mut self, ui: &mut Ui) {
+        let flat = self.vault.searching() || self.vault.filter != Filter::All;
+        let mut out = Build {
+            rows: HashMap::new(),
+            roots: Vec::new(),
+            branches: Vec::new(),
+        };
+        {
+            let visible = self.vault.visible();
+            if flat {
+                for e in &visible {
+                    let key = entry_key(e.id);
+                    out.rows.insert(key, entry_row(e, e.path.clone()));
+                    out.roots.push(TreeNode::leaf(key));
+                }
+            } else if let Some(l) = &self.vault.listing {
+                out.roots = level(&[], &l.groups, &visible, &mut out);
+                out.branches.reverse();
+            }
+        }
+        let keep: Vec<u64> = self
+            .vault
+            .selected
+            .iter()
+            .map(|id| entry_key(*id))
+            .collect();
+        let empty = out.roots.is_empty();
+        ui.update(self.vault.tree, |t| {
+            t.update(|m| {
+                m.cells_mut().map = out.rows;
+                m.set_roots(&out.roots);
+                for (key, children) in &out.branches {
+                    m.set_children(*key, children);
+                }
+                for (key, _) in &out.branches {
+                    m.set_expanded_key(*key, true);
+                }
+            });
+            t.select_keys(&keep)
+        });
+        if empty {
+            let hint = if self.vault.searching() {
+                "Nothing matches that search."
+            } else if self.vault.filter == Filter::All {
+                "This vault is empty. Choose New to add your first item."
+            } else {
+                "Nothing here."
+            };
+            self.say(ui, hint);
+        }
+    }
+
+    pub(crate) fn vault_select(&mut self, ui: &mut Ui, id: Uuid) {
+        let key = entry_key(id);
+        ui.update(self.vault.tree, |t| t.select_keys(&[key]));
+        self.vault_selected(ui, Some(id));
+    }
+
+    fn vault_selected(&mut self, ui: &mut Ui, id: Option<Uuid>) {
+        if self.vault.selected == id {
+            return;
+        }
+        self.vault.selected = id;
+        match id {
+            Some(id) => {
+                self.detail_loading(ui);
+                self.vault_send(ui, Req::Detail(id));
+            }
+            None => self.detail_clear(ui),
+        }
+    }
+
+    fn vault_row_selected(&mut self, ui: &mut Ui, key: Option<u64>) {
+        let found = key.and_then(|k| {
+            ui.get(self.vault.tree).and_then(|t| {
+                t.model().cells().map.get(&k).map(|r| match r {
+                    Row::Entry { id, .. } => (Some(*id), Vec::new()),
+                    Row::Group { path, .. } => (None, path.clone()),
+                })
+            })
+        });
+        match found {
+            Some((Some(id), _)) => self.vault_selected(ui, Some(id)),
+            Some((None, path)) => {
+                self.vault.target_group = path;
+                self.vault_selected(ui, None);
+            }
+            None => {
+                let multiple = ui
+                    .get(self.vault.tree)
+                    .is_some_and(|t| t.selected_keys().len() > 1);
+                if !multiple {
+                    self.vault_selected(ui, None);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn vault_selection(&self, ui: &Ui) -> Vec<Uuid> {
+        let Some(t) = ui.get(self.vault.tree) else {
+            return Vec::new();
+        };
+        t.selected_keys()
+            .iter()
+            .filter_map(|k| match t.model().cells().map.get(k) {
+                Some(Row::Entry { id, .. }) => Some(*id),
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub(crate) fn vault_new(&mut self, ui: &mut Ui) {
+        if self.vault.phase != Phase::Open {
+            self.say(ui, "Unlock a vault first.");
+            return;
+        }
+        let group = self.vault.target_group.clone();
+        self.editor_new(ui, group);
+    }
+
+    pub(crate) fn vault_delete(&mut self, ui: &mut Ui) {
+        let ids = self.vault_selection(ui);
+        if ids.is_empty() {
+            self.say(ui, "Select the items to delete.");
+            return;
+        }
+        let permanent = self.vault.in_trash();
+        if !permanent && !self.config.secrets.confirm_delete {
+            self.vault_recycle(ui, ids);
+            return;
+        }
+        let count = rot_core::fmt::count(ids.len(), "item", "items");
+        let (title, text, ok) = if permanent {
+            (
+                "Delete permanently",
+                format!("Delete {count} for good? This cannot be undone."),
+                "Delete",
+            )
+        } else {
+            (
+                "Move to Trash",
+                format!("Move {count} to the Trash? You can restore them later."),
+                "Move to Trash",
+            )
+        };
+        let mut m = MessageDialog::confirm(title, text, ok);
+        for id in ids.iter().take(8) {
+            if let Some(e) = self.vault.summary_of(*id) {
+                m = m.change(e.path.clone());
+            }
+        }
+        self.open(ui, m.spec(), Pending::DeleteEntries(ids));
+    }
+
+    pub(crate) fn vault_recycle(&mut self, ui: &mut Ui, ids: Vec<Uuid>) {
+        let edit = if self.vault.in_trash() {
+            Edit::Purge(ids)
+        } else {
+            Edit::Recycle(ids)
+        };
+        self.vault.selected = None;
+        self.detail_clear(ui);
+        self.vault_send(
+            ui,
+            Req::Apply {
+                edits: vec![edit],
+                select: None,
+            },
+        );
+    }
+
+    pub(crate) fn vault_restore(&mut self, ui: &mut Ui) {
+        let ids = self.vault_selection(ui);
+        if ids.is_empty() || !self.vault.in_trash() {
+            self.say(ui, "Select items in the Trash to restore them.");
+            return;
+        }
+        self.vault.selected = None;
+        self.detail_clear(ui);
+        let edits = ids.into_iter().map(Edit::Restore).collect();
+        self.vault_send(
+            ui,
+            Req::Apply {
+                edits,
+                select: None,
+            },
+        );
+    }
+
+    pub(crate) fn vault_lock(&mut self, ui: &mut Ui, why: &str) {
+        if self.vault.phase == Phase::Locked {
+            return;
+        }
+        self.vault.phase = Phase::Locked;
+        self.vault_send(ui, Req::Lock);
+        self.editor_hide(ui);
+        self.detail_clear(ui);
+        self.vault.selected = None;
+        self.vault.found = None;
+        self.vault.listing = None;
+        self.vault.filter = Filter::All;
+        self.vault.target_group.clear();
+        ui.update(self.vault.search, |s| s.set_value(""));
+        ui.update(self.vault.tree, |t| {
+            t.update(|m| {
+                m.cells_mut().map.clear();
+                m.set_roots(&[])
+            })
+        });
+        ui.update(self.status, |s| s.set_field("vault", ""));
+        ui.set_hidden(self.vault.root, true);
+        if self.config.lock.clear_clipboard {
+            self.clear_clip(ui);
+        }
+        self.unlock_show(ui);
+        if self.page == Page::Vault {
+            self.unlock_focus(ui);
+        }
+        if !why.is_empty() {
+            self.say(ui, why);
+        }
+    }
+
+    pub(crate) fn vault_toggle_sidebar(&mut self, ui: &mut Ui) {
+        self.vault.sidebar = !self.vault.sidebar;
+        let collapsed = !self.vault.sidebar;
+        ui.update(self.vault.split, |s| s.set_collapsed(collapsed));
+        if let Err(e) = self
+            .component
+            .set_value("view.sidebar", toml::Value::Boolean(self.vault.sidebar))
+        {
+            self.problem(ui, format!("{e:#}"));
+        }
+    }
+
+    pub(crate) fn vault_merge(&mut self, ui: &mut Ui) {
+        self.say(ui, "Merging\u{2026}");
+        self.vault_send(ui, Req::MergeConflicts);
+    }
+
+    pub(crate) fn vault_folders(&self) -> Vec<Vec<String>> {
+        let Some(l) = self.vault.listing() else {
+            return Vec::new();
+        };
+        let trash: Vec<&Vec<String>> = l
+            .groups
+            .iter()
+            .filter(|g| g.is_trash)
+            .map(|g| &g.path)
+            .collect();
+        let mut found: Vec<Vec<String>> = l
+            .groups
+            .iter()
+            .filter(|g| !trash.iter().any(|t| g.path.starts_with(t.as_slice())))
+            .map(|g| g.path.clone())
+            .collect();
+        found.sort_by_key(|p| p.join("/").to_lowercase());
+        found
+    }
+
+    pub(crate) fn vault_search_changed(&mut self, ui: &mut Ui) {
+        let query = ui
+            .get(self.vault.search)
+            .map(|s| s.value().trim().to_string())
+            .unwrap_or_default();
+        self.vault.search_seq += 1;
+        if query.is_empty() {
+            self.vault.found = None;
+            self.vault_rebuild(ui);
+        } else {
+            let seq = self.vault.search_seq;
+            self.vault_send(ui, Req::Search { seq, query });
+        }
+    }
+
+    pub(crate) fn vault_event(&mut self, ui: &mut Ui, e: Event) -> Option<Event> {
+        match e {
+            Event::Changed(w) if w == self.vault.search.id() => {
+                self.vault_search_changed(ui);
+                None
+            }
+            Event::SelectionChanged(w, i) if w == self.vault.filters.id() => {
+                if let Some(f) = self.vault.filter_list.get(i).cloned() {
+                    self.vault.filter = f;
+                    self.vault_rebuild(ui);
+                }
+                None
+            }
+            Event::RowSelected(w, key) if w == self.vault.tree.id() => {
+                self.vault_row_selected(ui, key);
+                None
+            }
+            Event::RowActivated(w, key) if w == self.vault.tree.id() => {
+                let is_entry = ui.get(self.vault.tree).is_some_and(|t| {
+                    matches!(t.model().cells().map.get(&key), Some(Row::Entry { .. }))
+                });
+                if is_entry {
+                    self.detail_copy_password(ui);
+                }
+                None
+            }
+            Event::Clicked(w) if w == self.vault.new.id() => {
+                self.vault_new(ui);
+                None
+            }
+            Event::Clicked(w) if w == self.vault.lock.id() => {
+                self.vault_lock(ui, "Locked.");
+                None
+            }
+            Event::Clicked(w) if w == self.vault.merge.id() => {
+                self.vault_merge(ui);
+                None
+            }
+            other => Some(other),
+        }
+    }
+
+    pub(crate) fn vault_set_enabled(&mut self, ui: &mut Ui, enabled: bool) {
+        let ids: [WidgetId; 4] = [
+            self.vault.search.id(),
+            self.vault.filters.id(),
+            self.vault.tree.id(),
+            self.vault.new.id(),
+        ];
+        for id in ids {
+            ui.set_disabled(id, !enabled);
+        }
+    }
+}

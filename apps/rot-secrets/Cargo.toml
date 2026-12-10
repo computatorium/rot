@@ -25,6 +25,7 @@ rot-core.workspace = true
 rot-desktop = { path = "../../crates/rot-desktop" }
 rot-kdbx = { path = "../../crates/rot-kdbx" }
 rot-sys.workspace = true
+rot-text = { path = "../../crates/rot-text" }
 rot-ui = { path = "../../crates/rot-ui", default-features = false }
 rot-vault = { path = "../../crates/rot-vault" }
 serde.workspace = true

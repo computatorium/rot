@@ -94,10 +94,7 @@ fn migrate_vault_layout(t: &mut Table) {
         }
     }
     for (group, key, value) in moved {
-        if let Value::Table(g) = t
-            .entry(group)
-            .or_insert_with(|| Value::Table(Table::new()))
-        {
+        if let Value::Table(g) = t.entry(group).or_insert_with(|| Value::Table(Table::new())) {
             g.insert(key.into(), value);
         }
     }

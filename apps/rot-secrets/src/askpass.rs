@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use zeroize::Zeroizing;
 
 pub fn requested() -> bool {
-    std::env::var_os(crate::app::keys::keys::ASKPASS_ENV).is_some()
+    std::env::var_os(crate::app::keys::backend::ASKPASS_ENV).is_some()
 }
 
 pub fn run() -> ExitCode {
