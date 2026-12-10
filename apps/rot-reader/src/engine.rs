@@ -175,6 +175,7 @@ pub enum Request {
         value: String,
     },
     Save,
+    SaveAs(PathBuf),
 }
 
 pub struct Reply {
@@ -597,6 +598,10 @@ impl Engine {
                 let r = self.save();
                 self.send(Body::Saved(r))
             }
+            Request::SaveAs(target) => {
+                let r = self.save_as(&target);
+                self.send(Body::Saved(r))
+            }
         }
     }
 
@@ -833,6 +838,17 @@ impl Engine {
         w.set_value(pdf, value, false).map_err(err)?;
         let _ = w.update();
         Ok(())
+    }
+
+    fn save_as(&mut self, target: &Path) -> Result<(), String> {
+        if target == self.path {
+            return Err("Choose a different file name to keep the original unchanged.".into());
+        }
+        let pdf = self.pdf()?;
+        let text = target
+            .to_str()
+            .ok_or_else(|| "The file name is not valid text.".to_string())?;
+        pdf.save(text).map_err(|e| e.to_string())
     }
 
     fn save(&mut self) -> Result<(), String> {
