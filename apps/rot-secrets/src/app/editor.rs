@@ -1023,10 +1023,16 @@ impl Secrets {
     }
 
     pub(crate) fn editor_files_picked(&mut self, ui: &mut Ui, r: &DialogResult) {
-        if !self.editor_active() || !r.is(FILE_OK) {
+        if r.is(FILE_OK) {
+            self.editor_add_files(ui, r.paths());
+        }
+    }
+
+    pub(crate) fn editor_add_files(&mut self, ui: &mut Ui, paths: Vec<PathBuf>) {
+        if !self.editor_active() {
             return;
         }
-        for path in r.paths() {
+        for path in paths {
             let name = path.file_name().map_or_else(
                 || path.display().to_string(),
                 |n| n.to_string_lossy().into_owned(),

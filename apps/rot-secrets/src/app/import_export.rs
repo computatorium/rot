@@ -333,9 +333,12 @@ impl Secrets {
         if !r.is(FILE_OK) {
             return;
         }
-        let Some(path) = r.paths().into_iter().next() else {
-            return;
-        };
+        if let Some(path) = r.paths().into_iter().next() {
+            self.import_path(ui, path);
+        }
+    }
+
+    pub(crate) fn import_path(&mut self, ui: &mut Ui, path: PathBuf) {
         let preset = if path.is_dir() {
             IMPORT_LABELS
                 .iter()
