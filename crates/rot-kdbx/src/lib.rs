@@ -23,6 +23,7 @@ use std::io::{Read, Write};
 use flate2::Compression;
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
+use rot_sys::secret::Pinned;
 use zeroize::Zeroizing;
 
 pub use cipher::Cipher;
@@ -111,7 +112,7 @@ fn open_current(
     let plain = header
         .cipher
         .decrypt(ckey.as_slice(), &header.iv, &ciphertext)?;
-    let payload = inflate(plain, header.compression)?;
+    let payload = Pinned::new(inflate(plain, header.compression)?);
     let mut pc = Cursor::new(&payload);
     let inner = InnerHeader::parse(&mut pc)?;
     let mut stream = InnerStream::chacha(&inner.key)?;

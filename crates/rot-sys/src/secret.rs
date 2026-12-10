@@ -1,6 +1,7 @@
 #![allow(unsafe_code, reason = "libc calls behind this module's safe API")]
 
 use std::fmt;
+use std::ops::Deref;
 
 #[derive(Clone, Default)]
 pub struct Secret(String);
@@ -100,5 +101,34 @@ pub fn harden_process() {
     unsafe {
         libc::setrlimit(libc::RLIMIT_CORE, &none);
         libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0);
+    }
+}
+
+pub struct Pinned<T: AsRef<[u8]>>(T);
+
+impl<T: AsRef<[u8]>> Pinned<T> {
+    pub fn new(inner: T) -> Self {
+        let bytes = inner.as_ref();
+        if !bytes.is_empty() {
+            unsafe { libc::mlock(bytes.as_ptr().cast(), bytes.len()) };
+        }
+        Pinned(inner)
+    }
+}
+
+impl<T: AsRef<[u8]>> Deref for Pinned<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+
+impl<T: AsRef<[u8]>> Drop for Pinned<T> {
+    fn drop(&mut self) {
+        let bytes = self.0.as_ref();
+        if !bytes.is_empty() {
+            unsafe { libc::munlock(bytes.as_ptr().cast(), bytes.len()) };
+        }
     }
 }

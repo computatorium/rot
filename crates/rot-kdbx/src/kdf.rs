@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 use aes::Aes256;
 use aes::cipher::{Array, BlockCipherEncrypt, KeyInit};
 use argon2::{Algorithm, Argon2, AssociatedData, ParamsBuilder, Version};
+use rot_sys::sysconf::physical_memory;
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::crypto::{sha256, sha256_secret};
@@ -22,6 +23,10 @@ const UUID_ARGON2ID: [u8; 16] = [
 
 const DEFAULT_MEMORY: u64 = 64 << 20;
 const MAX_PARALLELISM: usize = 4;
+const LIMIT_MEMORY: u64 = 4 << 30;
+const LIMIT_PARALLELISM: u32 = 256;
+const LIMIT_ITERATIONS: u64 = 1000;
+const LIMIT_AES_ROUNDS: u64 = 1 << 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Argon2Variant {
@@ -102,8 +107,8 @@ impl Kdf {
         }
         let wanted = ((target.as_secs_f64() / per_unit) as u64).max(1);
         match self {
-            Kdf::Aes { rounds, .. } => *rounds = wanted.max(10_000),
-            Kdf::Argon2 { iterations, .. } => *iterations = wanted.max(2),
+            Kdf::Aes { rounds, .. } => *rounds = wanted.clamp(10_000, LIMIT_AES_ROUNDS),
+            Kdf::Argon2 { iterations, .. } => *iterations = wanted.clamp(2, LIMIT_ITERATIONS),
         }
     }
 
@@ -127,7 +132,7 @@ impl Kdf {
                 .and_then(|s| s.try_into().ok())
                 .ok_or(Error::Corrupt("aes-kdf seed"))?;
             let rounds = dict.u64("R").ok_or(Error::Corrupt("aes-kdf rounds"))?;
-            return Ok(Kdf::Aes { seed, rounds });
+            return Kdf::Aes { seed, rounds }.checked();
         }
         let variant = if uuid == UUID_ARGON2D {
             Argon2Variant::D
@@ -140,7 +145,7 @@ impl Kdf {
             .bytes("S")
             .ok_or(Error::Corrupt("argon2 salt"))?
             .to_vec();
-        Ok(Kdf::Argon2 {
+        Kdf::Argon2 {
             variant,
             salt,
             parallelism: dict.u32("P").ok_or(Error::Corrupt("argon2 parallelism"))?,
@@ -149,7 +154,46 @@ impl Kdf {
             version: dict.u32("V").unwrap_or(0x13),
             secret: dict.bytes("K").map(<[u8]>::to_vec),
             assoc: dict.bytes("A").map(<[u8]>::to_vec),
-        })
+        }
+        .checked()
+    }
+
+    pub(crate) fn checked(self) -> Result<Kdf> {
+        match &self {
+            Kdf::Aes { rounds, .. } => {
+                if *rounds > LIMIT_AES_ROUNDS {
+                    return Err(Error::Unsupported(format!(
+                        "the key derivation needs {rounds} AES rounds, more than the limit of {LIMIT_AES_ROUNDS}"
+                    )));
+                }
+            }
+            Kdf::Argon2 {
+                parallelism,
+                memory,
+                iterations,
+                ..
+            } => {
+                let limit = LIMIT_MEMORY.min(physical_memory() / 2);
+                if *memory > limit {
+                    return Err(Error::Unsupported(format!(
+                        "the key derivation needs {} MiB of memory, more than the limit of {} MiB on this computer",
+                        memory >> 20,
+                        limit >> 20
+                    )));
+                }
+                if *parallelism > LIMIT_PARALLELISM {
+                    return Err(Error::Unsupported(format!(
+                        "the key derivation needs {parallelism} threads, more than the limit of {LIMIT_PARALLELISM}"
+                    )));
+                }
+                if *iterations > LIMIT_ITERATIONS {
+                    return Err(Error::Unsupported(format!(
+                        "the key derivation needs {iterations} iterations, more than the limit of {LIMIT_ITERATIONS}"
+                    )));
+                }
+            }
+        }
+        Ok(self)
     }
 
     pub(crate) fn to_dict(&self) -> VariantDict {

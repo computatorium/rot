@@ -119,7 +119,8 @@ impl Header {
             let kdf = Kdf::Aes {
                 seed: transform_seed.ok_or(Error::Corrupt("missing transform seed"))?,
                 rounds: rounds.ok_or(Error::Corrupt("missing transform rounds"))?,
-            };
+            }
+            .checked()?;
             let legacy = Legacy {
                 stream_start: stream_start.ok_or(Error::Corrupt("missing stream start bytes"))?,
                 stream_key: stream_key.ok_or(Error::Corrupt("missing inner stream key"))?,
