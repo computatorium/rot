@@ -169,6 +169,7 @@ impl Entries {
         i: usize,
         rp: PxRect,
         pad: i32,
+        icon: Option<&str>,
     ) {
         let selected = i == self.selected;
         let (bg, fg) = if selected {
@@ -185,8 +186,16 @@ impl Entries {
             let fw = cx.line(cx.theme.metrics.border);
             cx.painter.frame(rp, fw, look.focus);
         }
+        let mut lead = pad;
+        if let Some(name) = icon {
+            let size = cx.theme.metrics.row_icon();
+            let w = px(size, cx.scale);
+            let area = PxRect::new(rp.x0 + pad, rp.y0, rp.x0 + pad + w, rp.y1);
+            super::paint_icon(cx, Some(name), None, size, area, Some(fg));
+            lead += w + pad;
+        }
         if let Some(l) = self.text.get(i) {
-            let (x, y) = text_origin(within(rp, cx.scale), rp, pad, l, cx.scale);
+            let (x, y) = text_origin(within(rp, cx.scale), rp, lead, l, cx.scale);
             cx.painter.text(cx.text, l, x, y, fg);
         }
     }
@@ -207,6 +216,8 @@ impl Entries {
     }
 }
 
+const WHEEL_ROWS: f32 = 3.0;
+
 pub struct SidebarStack {
     e: Entries,
 
@@ -216,6 +227,17 @@ pub struct SidebarStack {
     drawer: bool,
     strip: f32,
     strip_hover: bool,
+
+    heads: Vec<(usize, String)>,
+    head_text: Vec<TextLayout>,
+    head_scale: f32,
+    icons: Vec<String>,
+    base: Vec<Option<Bounds>>,
+    head_base: Vec<Bounds>,
+    head_rects: Vec<Bounds>,
+    content_h: f32,
+    offset: f32,
+    reveal: bool,
 }
 
 impl SidebarStack {
@@ -228,6 +250,16 @@ impl SidebarStack {
             drawer: false,
             strip: 0.0,
             strip_hover: false,
+            heads: Vec::new(),
+            head_text: Vec::new(),
+            head_scale: 0.0,
+            icons: Vec::new(),
+            base: Vec::new(),
+            head_base: Vec::new(),
+            head_rects: Vec::new(),
+            content_h: 0.0,
+            offset: 0.0,
+            reveal: true,
         }
     }
 
@@ -235,11 +267,26 @@ impl SidebarStack {
         self.fixed = true;
         self
     }
+
+    pub fn sections<S: Into<String>>(
+        mut self,
+        heads: impl IntoIterator<Item = (usize, S)>,
+    ) -> SidebarStack {
+        self.heads = heads.into_iter().map(|(i, t)| (i, t.into())).collect();
+        self
+    }
+
+    pub fn icons<S: Into<String>>(mut self, names: impl IntoIterator<Item = S>) -> SidebarStack {
+        self.icons = names.into_iter().map(Into::into).collect();
+        self
+    }
+
     pub fn value(&self) -> usize {
         self.e.selected
     }
 
     pub fn set_value(&mut self, i: usize) -> bool {
+        self.reveal = true;
         self.e.set(i)
     }
     pub fn titles(&self) -> &[String] {
@@ -260,6 +307,78 @@ impl SidebarStack {
         self.drawer = !self.drawer;
         cx.relayout();
         cx.repaint();
+    }
+
+    fn icon_of(&self, i: usize) -> Option<&str> {
+        self.icons
+            .get(i)
+            .map(String::as_str)
+            .filter(|n| !n.is_empty())
+    }
+
+    fn ensure_heads(&mut self, cx_text: &mut rot_text::TextSystem, theme: &crate::Theme, s: f32) {
+        if self.head_text.len() == self.heads.len() && self.head_scale == s {
+            return;
+        }
+        self.head_scale = s;
+        let st = theme.text_style(&theme.label);
+        self.head_text = self
+            .heads
+            .iter()
+            .map(|(_, t)| cx_text.layout(t, st, None, s))
+            .collect();
+    }
+
+    fn place(&mut self, view_h: f32) {
+        let max = (self.content_h - view_h).max(0.0);
+        if self.reveal {
+            if let Some(Some(r)) = self.base.get(self.e.selected) {
+                if r.y0 < self.offset {
+                    self.offset = r.y0;
+                } else if r.y1 > self.offset + view_h {
+                    self.offset = r.y1 - view_h;
+                }
+            }
+            if view_h > 0.0 {
+                self.reveal = false;
+            }
+        }
+        self.offset = self.offset.clamp(0.0, max);
+        let dy = self.offset;
+        self.e.rects = self
+            .base
+            .iter()
+            .map(|r| r.map(|r| r.translate(0.0, -dy)))
+            .collect();
+        self.head_rects = self
+            .head_base
+            .iter()
+            .map(|r| r.translate(0.0, -dy))
+            .collect();
+    }
+
+    fn jump_section(&mut self, cx: &mut Cx<'_>, forward: bool) {
+        let at = self.e.selected;
+        let starts: Vec<usize> = self
+            .heads
+            .iter()
+            .map(|(i, _)| *i)
+            .filter(|i| self.e.shown(*i))
+            .collect();
+        let here = starts.iter().rposition(|s| *s <= at);
+        let to = if forward {
+            here.map_or(starts.first(), |h| starts.get(h + 1))
+        } else {
+            match here {
+                Some(h) if starts.get(h).is_some_and(|s| *s < at) => starts.get(h),
+                Some(h) => h.checked_sub(1).and_then(|p| starts.get(p)),
+                None => None,
+            }
+        };
+        if let Some(t) = to.copied() {
+            self.reveal = true;
+            self.e.choose(cx, t);
+        }
     }
 
     fn strip_input(&mut self, cx: &mut Cx<'_>, ev: &Input) -> Option<bool> {
@@ -300,6 +419,7 @@ impl SidebarStack {
 impl Widget for SidebarStack {
     fn chrome(&mut self, cx: &mut MeasureCx<'_>) -> Chrome {
         self.e.ensure_text(cx.text, cx.theme, cx.scale);
+        self.ensure_heads(cx.text, cx.theme, cx.scale);
         let look = cx.look(&cx.theme.list);
         let m = cx.theme.metrics;
         let narrow = cx.width != WidthClass::Regular;
@@ -310,34 +430,51 @@ impl Widget for SidebarStack {
         }
         self.strip = if narrow { toggle_width(&m) } else { 0.0 };
         let pad = look.pad_x.max(m.md);
+        let lead = if self.icons.is_empty() {
+            0.0
+        } else {
+            m.row_icon() + pad
+        };
         let w = if narrow {
             FILL
         } else if self.fixed {
             m.sidebar_w
         } else {
-            self.e
+            let titles = self
+                .e
                 .text
                 .iter()
+                .map(|t| t.width().ceil() + lead)
+                .fold(0.0, f32::max);
+            let heads = self
+                .head_text
+                .iter()
                 .map(|t| t.width().ceil())
-                .fold(0.0, f32::max)
-                + 2.0 * pad
+                .fold(0.0, f32::max);
+            titles.max(heads) + 2.0 * pad
         };
         let row_h = device_step(m.control_h, cx.scale);
         let mut y = 0.0;
         let listed = !self.narrow || self.drawer;
-        let shown: Vec<bool> = (0..self.e.titles.len())
-            .map(|i| listed && self.e.shown(i))
-            .collect();
-        self.e.rects = shown
-            .iter()
-            .map(|on| {
-                on.then(|| {
-                    let r = Bounds::new(self.strip, y, w, y + row_h);
+        self.head_base.clear();
+        let mut base = Vec::with_capacity(self.e.titles.len());
+        for i in 0..self.e.titles.len() {
+            let on = listed && self.e.shown(i);
+            if on {
+                for _ in self.heads.iter().filter(|(h, _)| *h == i) {
+                    self.head_base
+                        .push(Bounds::new(self.strip, y, w, y + row_h));
                     y += row_h;
-                    r
-                })
-            })
-            .collect();
+                }
+            }
+            base.push(on.then(|| {
+                let r = Bounds::new(self.strip, y, w, y + row_h);
+                y += row_h;
+                r
+            }));
+        }
+        self.base = base;
+        self.content_h = y;
         self.side_w = w;
         if self.narrow {
             return Chrome {
@@ -347,7 +484,7 @@ impl Widget for SidebarStack {
         }
         Chrome {
             inset: [w + m.md, 0.0, 0.0, 0.0],
-            min: (0.0, y),
+            min: (0.0, row_h),
         }
     }
 
@@ -375,6 +512,7 @@ impl Widget for SidebarStack {
         let look = cx.look(&cx.theme.list);
         let s = cx.scale;
         self.e.ensure_text(cx.text, cx.theme, s);
+        self.ensure_heads(cx.text, cx.theme, s);
         let b = cx.bounds;
         if self.narrow {
             let strip = Bounds::new(b.x0, b.y0, b.x0 + self.strip, b.y1);
@@ -383,6 +521,7 @@ impl Widget for SidebarStack {
                 return;
             }
         }
+        self.place(b.h());
         let side = snap(
             Bounds::new(b.x0, b.y0, b.x0 + self.side_w.min(b.w()), b.y1),
             s,
@@ -396,14 +535,28 @@ impl Widget for SidebarStack {
             look.border,
         );
         let pad = px(look.pad_x.max(cx.theme.metrics.md), s);
+        let clip = cx.painter.clip();
+        cx.painter.set_clip(clip.intersect(&side));
+        for (r, l) in self.head_rects.iter().zip(&self.head_text) {
+            let rp = snap(r.translate(b.x0, b.y0), s);
+            if !rp.intersects(&side) {
+                continue;
+            }
+            let (x, y) = text_origin(within(rp, s), rp, pad, l, s);
+            cx.painter.text(cx.text, l, x, y, look.muted);
+        }
         for i in 0..self.e.titles.len() {
             let Some(Some(r)) = self.e.rects.get(i) else {
                 continue;
             };
             let mut rp = snap(r.translate(b.x0, b.y0), s);
+            if !rp.intersects(&side) {
+                continue;
+            }
             rp.x1 = rp.x1.min(side.x1 - lw);
-            self.e.paint_entry(cx, &look, i, rp, pad);
+            self.e.paint_entry(cx, &look, i, rp, pad, self.icon_of(i));
         }
+        cx.painter.set_clip(clip);
         if self.narrow {
             let strip = Bounds::new(b.x0, b.y0, b.x0 + self.strip, b.y1);
             paint_toggle(cx, strip, self.strip_hover, true);
@@ -416,9 +569,39 @@ impl Widget for SidebarStack {
         {
             return used;
         }
+        self.place(cx.bounds.h());
         let before = self.e.selected;
         let used = match ev {
-            Input::Key(k) => self.e.key(cx, k, Key::Up, Key::Down),
+            Input::Key(k)
+                if cx.focused
+                    && k.mods == Mods::default()
+                    && matches!(k.key, Key::PageUp | Key::PageDown) =>
+            {
+                self.jump_section(cx, k.key == Key::PageDown);
+                true
+            }
+            Input::Key(k) => {
+                let used = self.e.key(cx, k, Key::Up, Key::Down);
+                if used {
+                    self.reveal = true;
+                }
+                used
+            }
+            Input::Scroll { dy, steps120_y, .. } => {
+                let row = self.e.rects.iter().flatten().next().map_or(0.0, |r| r.h());
+                let delta = if *steps120_y != 0 {
+                    *steps120_y as f32 / 120.0 * WHEEL_ROWS * row
+                } else {
+                    *dy
+                };
+                let max = (self.content_h - cx.bounds.h()).max(0.0);
+                let o = (self.offset + delta).clamp(0.0, max);
+                if o != self.offset {
+                    self.offset = o;
+                    cx.repaint();
+                }
+                max > 0.0
+            }
             _ => self.e.pointer(cx, ev).unwrap_or(false),
         };
         if self.narrow && self.drawer && self.e.selected != before {
@@ -434,6 +617,7 @@ impl Widget for SidebarStack {
     fn invalidate(&mut self) {
         self.e.text.clear();
         self.e.text_scale = 0.0;
+        self.head_text.clear();
     }
 
     fn access(&self) -> Access {

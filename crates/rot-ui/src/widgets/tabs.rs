@@ -429,7 +429,8 @@ impl Widget for Tabs {
             let rp = snap(full, s);
             cx.painter
                 .bevel(rp, bw, true, look.bevel_light, look.bevel_dark);
-            self.e.paint_entry(cx, &look, i, rp.inset(bw), pad - bw);
+            self.e
+                .paint_entry(cx, &look, i, rp.inset(bw), pad - bw, None);
             if self.closable
                 && let Some(cb) = self.part_bounds(Part::Close(i), b, h, xs)
             {
