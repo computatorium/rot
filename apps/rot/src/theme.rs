@@ -199,12 +199,13 @@ pub fn run(json: bool, cmd: ThemeCmd) -> Result<()> {
             } else {
                 let out = rot_sys::fsutil::xdg_state_home()?.join("rot/theme");
                 let (o, p) = selected()?;
-                render_all(
-                    &templates,
-                    &out,
-                    &appearance::resolve(&p, &o)?,
-                    &Extra::default().with_both_modes(&p, &o)?,
-                )?
+                let tokens = appearance::resolve(&p, &o)?;
+                let extra = Extra::default().with_both_modes(&p, &o)?;
+                let written = render_all(&templates, &out, &tokens, &extra)?;
+                if let Err(e) = rot_desktop::appearance::apply(&tokens, &extra) {
+                    eprintln!("rot: gsettings appearance not applied: {e:#}");
+                }
+                written
             };
             emit(json, &written, |w| {
                 eprintln!("Wrote {} theme files.", w.len())

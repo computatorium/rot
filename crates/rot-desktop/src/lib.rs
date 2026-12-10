@@ -1,4 +1,5 @@
 pub mod abus;
+pub mod appearance;
 pub mod audio;
 pub mod backend;
 pub mod brightness;
