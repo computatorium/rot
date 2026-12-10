@@ -278,7 +278,12 @@ impl<'a> LayoutTree<'a> {
         self.set_unrounded_layout(id, &layout);
     }
 
-    pub(super) fn intrinsic(&mut self, root: WidgetId, width: AvailableSpace) -> TSize<f32> {
+    pub(super) fn intrinsic(
+        &mut self,
+        root: WidgetId,
+        width: AvailableSpace,
+        height: AvailableSpace,
+    ) -> TSize<f32> {
         let id = NodeId::from(root.index as usize);
         let inputs = LayoutInput {
             known_dimensions: TSize::NONE,
@@ -288,12 +293,9 @@ impl<'a> LayoutTree<'a> {
             },
             parent_size: TSize {
                 width: width.into_option(),
-                height: None,
+                height: height.into_option(),
             },
-            available_space: TSize {
-                width,
-                height: AvailableSpace::MaxContent,
-            },
+            available_space: TSize { width, height },
             sizing_mode: SizingMode::ContentSize,
             axis: RequestedAxis::Both,
             run_mode: RunMode::ComputeSize,
@@ -520,15 +522,16 @@ impl Ui {
 
     pub fn preferred_size(&mut self, max_w: Option<f32>) -> (f32, f32) {
         let width = max_w.map_or(AvailableSpace::MaxContent, AvailableSpace::Definite);
-        let s = self.intrinsic(width);
+        let s = self.intrinsic(width, AvailableSpace::MaxContent);
         (s.width, s.height)
     }
 
-    pub fn min_content_width(&mut self) -> f32 {
-        self.intrinsic(AvailableSpace::MinContent).width
+    pub fn min_content_size(&mut self) -> (f32, f32) {
+        let s = self.intrinsic(AvailableSpace::MinContent, AvailableSpace::MinContent);
+        (s.width, s.height)
     }
 
-    fn intrinsic(&mut self, width: AvailableSpace) -> TSize<f32> {
+    fn intrinsic(&mut self, width: AvailableSpace, height: AvailableSpace) -> TSize<f32> {
         self.sync_env();
         let env = Rc::clone(&self.env);
         let Some(mut g) = Guards::take(&env) else {
@@ -543,7 +546,11 @@ impl Ui {
             self.width_class,
         );
         tree.sync(root, size);
-        tree.intrinsic(root, width)
+        tree.intrinsic(root, width, height)
+    }
+
+    pub fn take_relaid(&mut self) -> bool {
+        std::mem::take(&mut self.relaid)
     }
 
     pub fn layout(&mut self) {
@@ -589,6 +596,7 @@ impl Ui {
         self.place_native_surfaces();
         self.rebuild_order();
         self.order_stale = false;
+        self.relaid = true;
         stats::add(Stat::LayoutUs, started.elapsed().as_micros() as u64);
     }
 

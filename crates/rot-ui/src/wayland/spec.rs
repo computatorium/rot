@@ -1,6 +1,12 @@
 use sctk::shell::wlr_layer::{self, KeyboardInteractivity, LayerSurface};
 use smithay_client_toolkit as sctk;
 
+pub(super) const MAX_SCREEN_FRACTION: f32 = 0.85;
+
+pub(super) fn screen_cap(extent: i32) -> u32 {
+    ((extent.max(1) as f32 * MAX_SCREEN_FRACTION) as u32).max(1)
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Anchor {
     pub top: bool,

@@ -264,6 +264,7 @@ impl State {
             pending: Damage::default(),
             pool: None,
             opened: Some(Instant::now()),
+            min: (0, 0),
         });
     }
 

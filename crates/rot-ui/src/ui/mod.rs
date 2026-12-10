@@ -136,6 +136,7 @@ pub struct Ui {
 
     order: Vec<paint::PaintEntry>,
     order_stale: bool,
+    relaid: bool,
 
     scratch_rects: Vec<Bounds>,
     access: access::AccessQueue,
@@ -203,6 +204,7 @@ impl Ui {
             quit: false,
             order: Vec::new(),
             order_stale: true,
+            relaid: false,
             scratch_rects: Vec::new(),
             access: access::AccessQueue::default(),
             timers: Timers::default(),
