@@ -1,10 +1,10 @@
 
   rot — live medium
 
-  Install:       rot-install           (unattended: rot-install --config install.toml;
-                                         example in /usr/share/doc/rot-install)
+  Install:       the graphical installer starts by itself; rot-install --tui
+                 for the terminal one (unattended: rot-install --config install.toml;
+                 example in /usr/share/doc/rot-install)
   Disks:         rot-install --list-disks
   Inspect:       rot hardware · rot doctor
-  Wi-Fi:         iwctl
+  Wi-Fi:         nmcli device wifi connect NAME --ask
   Arch Wiki:     https://wiki.archlinux.org/title/Installation_guide
-

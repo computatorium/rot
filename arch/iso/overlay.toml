@@ -6,4 +6,4 @@ iso_application = "Rot live and installation medium"
 
 profile = "console"
 extra_groups = ["storage-tools", "rot-cli"]
-extra_packages = ["rot-install"]
+extra_packages = ["rot-install", "rot-wm", "rot-data", "rot-branding", "networkmanager", "wpa_supplicant", "mesa", "inter-font", "ttf-ibm-plex", "foot"]

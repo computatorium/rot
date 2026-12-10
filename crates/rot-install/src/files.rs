@@ -51,7 +51,14 @@ pub fn kernel_cmdline(root: &RootSpec, extra: &[&str]) -> String {
 }
 
 pub fn mkinitcpio_dropin(encrypted: bool, nvidia: bool) -> String {
-    let mut hooks = vec!["base", "systemd", "autodetect", "microcode", "modconf"];
+    let mut hooks = vec![
+        "base",
+        "systemd",
+        "plymouth",
+        "autodetect",
+        "microcode",
+        "modconf",
+    ];
     if !nvidia {
         hooks.push("kms");
     }
@@ -64,6 +71,10 @@ pub fn mkinitcpio_dropin(encrypted: bool, nvidia: bool) -> String {
         "# Rot installer: systemd-based initramfs. Edit or remove this drop-in;\n# mkinitcpio.conf itself is untouched.\nHOOKS=({})\n",
         hooks.join(" ")
     )
+}
+
+pub fn plymouthd_conf() -> &'static str {
+    "# Rot installer: boot splash theme (generated from the Rot palette).\n[Daemon]\nTheme=rot\nShowDelay=0\n"
 }
 
 pub fn loader_conf(default_entry: &str) -> String {
