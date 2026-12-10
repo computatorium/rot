@@ -139,7 +139,7 @@ def cmd_key(args: argparse.Namespace) -> None:
         KEY_HOME.mkdir(parents=True, exist_ok=True)
         KEY_HOME.chmod(0o700)
 
-        gpg("--passphrase", "", "--quick-generate-key", KEY_UID, "ed25519", "sign", "2y")
+        gpg("--quick-generate-key", KEY_UID, "ed25519", "sign", "2y", capture=False)
         fpr = managed_fingerprint()
 
         rev = KEY_HOME / "openpgp-revocs.d" / f"{fpr}.rev"
@@ -159,9 +159,13 @@ def cmd_key(args: argparse.Namespace) -> None:
         fpr = managed_fingerprint()
         print(gpg("--list-keys", fpr).strip())
         print(f"keyring: {KEY_HOME}\nrevocation certificate: {KEY_HOME / 'openpgp-revocs.d' / (fpr + '.rev')}")
+    elif args.action == "passwd":
+        fpr = managed_fingerprint()
+        gpg("--passwd", fpr, capture=False)
+        note(f"{fpr} passphrase changed")
     elif args.action == "extend":
         fpr = managed_fingerprint()
-        gpg("--passphrase", "", "--quick-set-expire", fpr, "2y")
+        gpg("--quick-set-expire", fpr, "2y", capture=False)
         note(f"{fpr} now expires in 2 years; run `key export` and rebuild rot-keyring")
 
 def cmd_repo(args: argparse.Namespace) -> None:
@@ -909,7 +913,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--nocheck", action="store_true", help="skip the PKGBUILD's check() (tests)")
     p.set_defaults(fn=cmd_packages)
     p = sub.add_parser("key", help="Rot signing key: init | export | show | extend")
-    p.add_argument("action", choices=["init", "export", "show", "extend"])
+    p.add_argument("action", choices=["init", "export", "show", "passwd", "extend"])
     p.set_defaults(fn=cmd_key)
     p = sub.add_parser("repo", help="sign built packages into target/repo with the managed key")
     p.set_defaults(fn=cmd_repo)
