@@ -75,6 +75,7 @@ package_rot-data() {
   pkgdesc='Rot package catalog, hardware rules, palettes and theme templates'
   arch=(any)
   license=(GPL-3.0-or-later MIT)
+  depends=(adwaita-icon-theme)
   cd "$pkgbase-$pkgver"
   install -Dm644 arch/catalog.toml arch/hardware.toml -t "$pkgdir/usr/share/rot"
   install -d "$pkgdir/usr/share/rot/themes"

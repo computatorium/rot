@@ -32,6 +32,8 @@ pub struct Metrics {
 
     pub mark: f32,
 
+    pub switch_h: f32,
+
     pub names_h: f32,
     pub number_h: f32,
     pub chip_h: f32,
@@ -84,6 +86,7 @@ impl Metrics {
             scrollbar: f32::from(s.sm),
             bar_h: whole(control_h * 0.6),
             mark: whole(control_h * 0.55),
+            switch_h: whole(control_h * 0.75),
             names_h: whole(control_h * 0.8),
             number_h: whole(control_h * 0.9),
             chip_h: whole(control_h * 0.7),

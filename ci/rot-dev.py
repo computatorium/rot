@@ -869,7 +869,16 @@ def codec_link_problems(pkgbuild: str) -> list[str]:
         problems += [f"package_{pkg}() depends on {lib} but its binary does not link it" for lib in sorted(CODEC_LIBS & have - wanted)]
     return problems
 
+def schema_files() -> list[Path]:
+    return sorted([*ROOT.glob("apps/*/data/*.schema.toml"), *ROOT.glob("crates/*/data/*.schema.toml")])
+
+def check_schemas() -> None:
+    files = schema_files()
+    run(["cargo", "run", "--quiet", "--locked", "-p", "rot", "--bin", "rot", "--", "config", "check",
+         *[arg for f in files for arg in ("--schema", str(f))]], cwd=ROOT)
+
 def cmd_check_packaging(_: argparse.Namespace) -> None:
+    check_schemas()
     pkgbuild = (ROOT / "arch" / "pkgbuilds" / "rot" / "PKGBUILD").read_text()
     catalog = tomllib.loads((ROOT / "arch" / "catalog.toml").read_text())
     ui_apps = {d.parent.name for d in (ROOT / "apps").glob("*/Cargo.toml")
