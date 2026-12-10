@@ -8,6 +8,7 @@ Target = avahi
 Target = fwupd
 Target = power-profiles-daemon
 Target = nftables
+Target = networkmanager
 Target = reflector
 Target = pacman-contrib
 Target = snapper
@@ -15,4 +16,5 @@ Target = snapper
 [Action]
 Description = Enabling Rot service defaults...
 When = PostTransaction
+NeedsTargets
 Exec = /usr/lib/rot/services enable

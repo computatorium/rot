@@ -1,0 +1,13 @@
+rot-services enable systemd-oomd.service
+rot-services enable fstrim.timer
+pacman-contrib enable paccache.timer
+reflector enable reflector.timer
+fwupd enable fwupd-refresh.timer
+power-profiles-daemon enable power-profiles-daemon.service
+nftables enable nftables.service
+bluez enable bluetooth.service
+cups enable cups.socket
+avahi enable avahi-daemon.service
+snapper enable snapper-timeline.timer
+snapper enable snapper-cleanup.timer
+networkmanager disable NetworkManager-wait-online.service

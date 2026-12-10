@@ -137,7 +137,7 @@ rot = ["rot-install"]
 id = "network"
 name = "Networking"
 category = "system"
-description = "NetworkManager with the iwd Wi-Fi backend and systemd-resolved (DNS over TLS off). Remove rot-network to return to Arch's stock NetworkManager setup."
+description = "NetworkManager with the iwd Wi-Fi backend and systemd-resolved, which rot-network enables itself (DNS over TLS off). Remove rot-network to return to Arch's stock NetworkManager setup."
 packages = ["networkmanager", "wireless-regdb", "iwd", "openssh"]
 rot = ["rot-network"]
 
@@ -173,7 +173,7 @@ packages = ["zram-generator"]
 id = "services"
 name = "Service defaults"
 category = "system"
-description = "Enables the useful services of every installed group at boot: oomd, resolved, fstrim, paccache, reflector, fwupd refresh, power profiles, firewall, Bluetooth, printing discovery and snapper timers; disables the NetworkManager wait-online delay. Remove the group to restore Arch's stock service state."
+description = "Enables the useful services of every installed group at boot: oomd, fstrim, paccache, reflector, fwupd refresh, power profiles, firewall, Bluetooth, printing discovery and snapper timers; disables the NetworkManager wait-online delay. Only services Rot enabled itself are reverted when the group is removed; services you enabled or disabled yourself are left alone."
 rot = ["rot-services"]
 
 [[group]]

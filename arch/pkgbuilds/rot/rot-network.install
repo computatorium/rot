@@ -1,0 +1,14 @@
+post_install() {
+  usr/bin/systemctl enable systemd-resolved.service
+  usr/bin/systemd-tmpfiles --create rot-resolved.conf
+}
+
+pre_remove() {
+  usr/bin/systemctl disable systemd-resolved.service
+  if [ "$(usr/bin/readlink etc/resolv.conf)" = ../run/systemd/resolve/stub-resolv.conf ]; then
+    usr/bin/rm -f etc/resolv.conf
+    if [ -f run/systemd/resolve/resolv.conf ]; then
+      usr/bin/cp run/systemd/resolve/resolv.conf etc/resolv.conf
+    fi
+  fi
+}
