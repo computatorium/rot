@@ -19,9 +19,11 @@ accessibility = ["rot-ui/accessibility"]
 [dependencies]
 anyhow.workspace = true
 async-io = "2"
+clap.workspace = true
 futures-lite = "2"
 rot-core.workspace = true
 rot-desktop = { path = "../../crates/rot-desktop" }
+rot-kdbx = { path = "../../crates/rot-kdbx" }
 rot-sys.workspace = true
 rot-ui = { path = "../../crates/rot-ui", default-features = false }
 rot-vault = { path = "../../crates/rot-vault" }

@@ -1,5 +1,6 @@
 mod app;
 mod askpass;
+mod cli;
 mod clip;
 mod config;
 mod dialogs;
@@ -32,8 +33,13 @@ Ctrl+2 pages, Ctrl+Q quit.
 Configuration: ~/.config/rot/secrets.toml (see rot-secrets --preferences).";
 
 fn main() -> ExitCode {
+    rot_sys::secret::harden_process();
     if askpass::requested() {
         return askpass::run();
+    }
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    if cli::is_cli(args.first().map(std::ffi::OsString::as_os_str)) {
+        return cli::run(args);
     }
     let argv = standard::argv(std::env::args_os().skip(1));
     let mut page: Option<String> = None;

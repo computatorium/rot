@@ -81,6 +81,7 @@ fn migrate_generator(t: &mut Table) {
 #[serde(deny_unknown_fields, default)]
 pub struct Config {
     pub secrets: Secrets,
+    pub vault: Vault,
     pub generator: Generator,
     pub ssh: Ssh,
     pub gpg: Gpg,
@@ -96,6 +97,14 @@ pub struct Secrets {
     pub reveal_seconds: u32,
     pub lock_on_quit: bool,
     pub auto_lock_minutes: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Vault {
+    pub path: String,
+    pub key_file: String,
+    pub backup: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]

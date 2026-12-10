@@ -1,0 +1,266 @@
+use std::collections::HashMap;
+use std::fs;
+use std::path::Path;
+use std::time::Duration;
+
+use rot_kdbx::file::{self, Backup, Identity, SaveReport, VaultFile};
+use rot_kdbx::{CompositeKey, Database, Uuid};
+use rot_sys::cancel::CancelToken;
+use rot_sys::secret::Secret;
+use zeroize::Zeroizing;
+
+use crate::edit::{self, Applied, Edit, EntryDraft, VaultSettings};
+use crate::error::{Result, VaultError};
+use crate::health::{self, HealthOptions, HealthReport};
+use crate::otp::{self, TotpCode};
+use crate::paths;
+use crate::pwned;
+use crate::search::{self, Index};
+use crate::view::{
+    self, EntryDetail, EntrySummary, GroupSummary, HealthFlags, VaultInfo, trash_id,
+};
+
+const KDF_TARGET: Duration = Duration::from_secs(1);
+
+pub struct NewVault {
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Resolve {
+    Found(Uuid),
+    Ambiguous(Vec<(Uuid, String)>),
+    Missing,
+}
+
+pub struct Session {
+    db: Database,
+    key: CompositeKey,
+    file: VaultFile,
+    backup: Backup,
+    dirty: bool,
+    flags: HashMap<Uuid, HealthFlags>,
+    pwned: pwned::Cache,
+}
+
+fn now() -> i64 {
+    rot_core::fmt::now()
+}
+
+impl Session {
+    pub fn open(path: &Path, key: CompositeKey, backup: Backup) -> Result<Session> {
+        let (db, file) = file::load(path, &key)?;
+        Ok(Session::assemble(db, key, file, backup))
+    }
+
+    pub fn create(
+        path: &Path,
+        key: CompositeKey,
+        new: NewVault,
+        backup: Backup,
+    ) -> Result<Session> {
+        if fs::metadata(path).is_ok() {
+            return Err(VaultError::Exists(path.display().to_string()));
+        }
+        if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+            fs::create_dir_all(dir).map_err(rot_kdbx::Error::from)?;
+        }
+        let mut db = Database::new(&new.name, now())?;
+        db.settings.kdf.calibrate(KDF_TARGET);
+        let mut file = VaultFile {
+            path: path.to_path_buf(),
+            identity: Identity {
+                len: 0,
+                mtime_ns: 0,
+                ino: 0,
+                digest: [0; 32],
+            },
+        };
+        file::save(&mut db, &key, &mut file, &backup)?;
+        Ok(Session::assemble(db, key, file, backup))
+    }
+
+    fn assemble(db: Database, key: CompositeKey, file: VaultFile, backup: Backup) -> Session {
+        Session {
+            db,
+            key,
+            file,
+            backup,
+            dirty: false,
+            flags: HashMap::new(),
+            pwned: pwned::Cache::new(),
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.file.path
+    }
+
+    pub fn dirty(&self) -> bool {
+        self.dirty
+    }
+
+    pub fn info(&self) -> VaultInfo {
+        let trash = trash_id(&self.db);
+        let (mut entries, mut in_trash) = (0, 0);
+        self.db.walk_entries(&mut |chain, _| {
+            if trash.is_some_and(|t| chain.iter().any(|g| g.uuid == t)) {
+                in_trash += 1;
+            } else {
+                entries += 1;
+            }
+        });
+        VaultInfo {
+            name: self.db.meta.name.clone(),
+            path: self.file.path.clone(),
+            entries,
+            groups: view::group_summaries(&self.db).len(),
+            trash: in_trash,
+            version: self.db.version,
+            cipher: view::cipher_label(self.db.settings.cipher).to_string(),
+            kdf: view::kdf_label(&self.db.settings.kdf),
+        }
+    }
+
+    pub fn summaries(&self) -> (Vec<EntrySummary>, Vec<GroupSummary>) {
+        let at = now();
+        let mut entries = Vec::new();
+        self.db.walk_entries(&mut |chain, entry| {
+            entries.push(view::summary(&self.db, chain, entry, &self.flags, at));
+        });
+        (entries, view::group_summaries(&self.db))
+    }
+
+    pub fn index(&self) -> Index {
+        let at = now();
+        let mut rows = Vec::new();
+        self.db.walk_entries(&mut |chain, entry| {
+            let notes = view::text(entry, view::NOTES).to_string();
+            rows.push((
+                view::summary(&self.db, chain, entry, &self.flags, at),
+                notes,
+            ));
+        });
+        Index::new(rows)
+    }
+
+    pub fn search(&self, query: &str) -> Vec<Uuid> {
+        search::query(&self.index(), query)
+    }
+
+    pub fn detail(&self, id: Uuid) -> Option<EntryDetail> {
+        let (chain, entry) = self.db.find_entry(id)?;
+        let summary = view::summary(&self.db, &chain, entry, &self.flags, now());
+        Some(view::detail(summary, entry))
+    }
+
+    pub fn draft(&self, id: Uuid) -> Option<EntryDraft> {
+        let (_, entry) = self.db.find_entry(id)?;
+        Some(edit::draft_of(entry))
+    }
+
+    pub fn reveal(&self, id: Uuid, field: &str) -> Option<Secret> {
+        let (_, entry) = self.db.find_entry(id)?;
+        Some(Secret::new(entry.field(field)?.as_str().to_string()))
+    }
+
+    pub fn totp(&self, id: Uuid, at: i64) -> Option<TotpCode> {
+        let (_, entry) = self.db.find_entry(id)?;
+        Some(otp::code(&view::otp_spec(entry)?, at))
+    }
+
+    pub fn resolve(&self, path: &str) -> Resolve {
+        let wanted = paths::path_of(&paths::split(path), "");
+        let wanted = wanted.trim_end_matches('/').to_string();
+        let (entries, _) = self.summaries();
+        let live: Vec<&EntrySummary> = entries.iter().filter(|e| !e.in_trash).collect();
+        let exact: Vec<&EntrySummary> = live.iter().copied().filter(|e| e.path == wanted).collect();
+        let found = if exact.is_empty() {
+            let tail = format!("/{wanted}");
+            live.iter()
+                .copied()
+                .filter(|e| e.path.ends_with(&tail))
+                .collect()
+        } else {
+            exact
+        };
+        match found.as_slice() {
+            [] => Resolve::Missing,
+            [one] => Resolve::Found(one.id),
+            many => Resolve::Ambiguous(
+                many.iter()
+                    .map(|e| (e.id, format!("{} ({})", e.path, e.username)))
+                    .collect(),
+            ),
+        }
+    }
+
+    pub fn apply(&mut self, edit: Edit, at: i64) -> Result<Applied> {
+        let touched = match &edit {
+            Edit::Update { id, .. } | Edit::RestoreHistory { id, .. } => Some(*id),
+            _ => None,
+        };
+        let applied = edit::apply(&mut self.db, edit, at)?;
+        if let Some(id) = touched {
+            self.flags.remove(&id);
+        }
+        self.dirty = true;
+        Ok(applied)
+    }
+
+    pub fn save(&mut self) -> Result<SaveReport> {
+        let report = file::save(&mut self.db, &self.key, &mut self.file, &self.backup)?;
+        self.dirty = false;
+        Ok(report)
+    }
+
+    pub fn sync(&mut self) -> Result<bool> {
+        if !file::changed(&self.file)? {
+            return Ok(false);
+        }
+        if self.dirty {
+            return Err(rot_kdbx::Error::ChangedOnDisk.into());
+        }
+        let (db, file) = file::load(&self.file.path, &self.key).map_err(|e| match e {
+            rot_kdbx::Error::WrongKey => rot_kdbx::Error::KeyChangedOnDisk,
+            other => other,
+        })?;
+        self.db = db;
+        self.file = file;
+        self.flags.clear();
+        Ok(true)
+    }
+
+    pub fn health(&mut self, opts: &HealthOptions) -> HealthReport {
+        let report = health::analyse(&self.db, opts, now(), &mut self.pwned, &CancelToken::new());
+        self.flags = report.items.iter().map(|i| (i.id, i.flags)).collect();
+        report
+    }
+
+    pub fn attachment(&self, id: Uuid, name: &str) -> Option<Zeroizing<Vec<u8>>> {
+        let (_, entry) = self.db.find_entry(id)?;
+        let found = entry.attachments.iter().find(|a| a.name == name)?;
+        Some(Zeroizing::new(found.binary.data.to_vec()))
+    }
+
+    pub fn settings(&self) -> VaultSettings {
+        let m = &self.db.meta;
+        VaultSettings {
+            name: m.name.clone(),
+            description: m.description.clone(),
+            default_username: m.default_username.clone(),
+            history_max_items: m.history_max_items,
+            history_max_size: m.history_max_size,
+            recycle_bin_enabled: m.recycle_bin_enabled,
+            compression: self.db.settings.compression,
+        }
+    }
+
+    pub fn change_key(&mut self, key: CompositeKey) -> Result<()> {
+        self.db.settings.kdf.reseed()?;
+        self.db.meta.master_key_changed = now();
+        self.key = key;
+        self.dirty = true;
+        Ok(())
+    }
+}
