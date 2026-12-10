@@ -1350,6 +1350,7 @@ impl Rot {
             return;
         }
         self.c.lock.lock_obj = Some(locker.ext_session_lock().clone());
+        self.sync_lock_hint();
         if matches!(self.c.lock.phase, LockPhase::Locked) {
             locker.lock();
             info!("new locker took over the session lock");
@@ -1394,6 +1395,7 @@ impl Rot {
                 return;
             }
             rot.c.lock.reset();
+            rot.sync_lock_hint();
             rot.sync_suspended();
             info!("session unlocked");
             rot.update_focus();

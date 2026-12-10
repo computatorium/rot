@@ -2,11 +2,9 @@ use rot_sys::fsutil::read_attr;
 use zbus::Connection;
 
 use crate::abus::{detach, uncached};
+use crate::session::{I_SESSION, LOGIND, SESSION_PATH};
 
 const ROOT: &str = "/sys/class/backlight";
-const LOGIND: &str = "org.freedesktop.login1";
-const SESSION_PATH: &str = "/org/freedesktop/login1/session/auto";
-const I_SESSION: &str = "org.freedesktop.login1.Session";
 const SUBSYSTEM: &str = "backlight";
 
 #[derive(Clone, Debug, PartialEq, Eq)]

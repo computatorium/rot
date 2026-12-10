@@ -3,14 +3,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use futures_lite::{StreamExt, future};
 use rot_desktop::abus;
+use rot_desktop::session::{self, SessionEvent};
 use smithay::reexports::calloop::channel::Sender;
 use tracing::{debug, warn};
 use zbus::zvariant::OwnedFd;
-
-const DEST: &str = "org.freedesktop.login1";
-const MANAGER_PATH: &str = "/org/freedesktop/login1";
-const MANAGER: &str = "org.freedesktop.login1.Manager";
-const SESSION: &str = "org.freedesktop.login1.Session";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Msg {
@@ -24,11 +20,14 @@ pub enum Cmd {
     Release,
 
     Reconfigure,
+
+    LockedHint,
 }
 
 pub struct Logind {
     tx: async_channel::Sender<Cmd>,
     hold: Arc<AtomicBool>,
+    locked: Arc<AtomicBool>,
 }
 
 impl Logind {
@@ -36,6 +35,8 @@ impl Logind {
         let (tx, rx) = async_channel::bounded(8);
         let hold = Arc::new(AtomicBool::new(hold));
         let flag = hold.clone();
+        let locked = Arc::new(AtomicBool::new(false));
+        let hint = locked.clone();
         std::thread::Builder::new()
             .name("rot-logind".into())
             .spawn(move || {
@@ -45,12 +46,12 @@ impl Logind {
                     true,
                     Ok,
                     |_| true,
-                    |conn| run(conn, rx.clone(), out.clone(), flag.clone()),
+                    |conn| run(conn, rx.clone(), out.clone(), flag.clone(), hint.clone()),
                 ));
             })
             .map_err(|e| warn!(error = %e, "logind worker"))
             .ok()?;
-        Some(Logind { tx, hold })
+        Some(Logind { tx, hold, locked })
     }
 
     pub fn release(&self) {
@@ -62,11 +63,16 @@ impl Logind {
             let _ = self.tx.try_send(Cmd::Reconfigure);
         }
     }
+
+    pub fn set_locked(&self, locked: bool) {
+        if self.locked.swap(locked, Ordering::Relaxed) != locked {
+            let _ = self.tx.try_send(Cmd::LockedHint);
+        }
+    }
 }
 
 enum Ev {
-    Sleep(bool),
-    Lock,
+    Session(SessionEvent),
     Cmd(Cmd),
     Gone,
     Stop,
@@ -93,21 +99,21 @@ async fn run(
     rx: async_channel::Receiver<Cmd>,
     out: Sender<Msg>,
     hold: Arc<AtomicBool>,
+    locked: Arc<AtomicBool>,
 ) -> Result<(), String> {
     let e = |e: zbus::Error| format!("logind: {e}");
-    let mgr = abus::uncached(&conn, DEST, MANAGER_PATH, MANAGER)
+    let mgr = abus::uncached(
+        &conn,
+        session::LOGIND,
+        session::MANAGER_PATH,
+        session::I_MANAGER,
+    )
+    .await
+    .map_err(e)?;
+    let mut events = session::events(&conn).await.map_err(e)?;
+    session::set_locked_hint(&conn, locked.load(Ordering::Relaxed))
         .await
         .map_err(e)?;
-    let mut sleep = mgr.receive_signal("PrepareForSleep").await.map_err(e)?;
-
-    let path: zbus::zvariant::OwnedObjectPath = mgr
-        .call("GetSessionByPID", &(std::process::id(),))
-        .await
-        .map_err(e)?;
-    let session = abus::uncached(&conn, DEST, path.as_str(), SESSION)
-        .await
-        .map_err(e)?;
-    let mut lock = session.receive_signal("Lock").await.map_err(e)?;
 
     let mut fd: Option<OwnedFd> = None;
     let mut sleeping = false;
@@ -119,39 +125,37 @@ async fn run(
         }
         let ev = future::or(
             async {
-                match sleep.next().await {
-                    Some(m) => Ev::Sleep(m.body().deserialize::<bool>().unwrap_or(false)),
+                match events.next().await {
+                    Some(m) => Ev::Session(m),
                     None => Ev::Gone,
                 }
             },
-            future::or(
-                async {
-                    match lock.next().await {
-                        Some(_) => Ev::Lock,
-                        None => Ev::Gone,
-                    }
-                },
-                async {
-                    match rx.recv().await {
-                        Ok(c) => Ev::Cmd(c),
-                        Err(_) => Ev::Stop,
-                    }
-                },
-            ),
+            async {
+                match rx.recv().await {
+                    Ok(c) => Ev::Cmd(c),
+                    Err(_) => Ev::Stop,
+                }
+            },
         )
         .await;
         match ev {
-            Ev::Sleep(start) => {
+            Ev::Session(SessionEvent::Sleep(start)) => {
                 sleeping = start;
                 debug!(start, "logind: PrepareForSleep");
                 if out.send(Msg::Sleep(start)).is_err() {
                     return Ok(());
                 }
             }
-            Ev::Lock => {
+            Ev::Session(SessionEvent::Lock) => {
                 if out.send(Msg::Lock).is_err() {
                     return Ok(());
                 }
+            }
+            Ev::Session(SessionEvent::Unlock | SessionEvent::LockedHint(_)) => {}
+            Ev::Cmd(Cmd::LockedHint) => {
+                session::set_locked_hint(&conn, locked.load(Ordering::Relaxed))
+                    .await
+                    .map_err(e)?;
             }
             Ev::Cmd(Cmd::Release) => fd = None,
             Ev::Cmd(Cmd::Reconfigure) => {}

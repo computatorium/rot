@@ -13,6 +13,7 @@ pub mod printers;
 pub mod privacy;
 pub mod region;
 pub mod secrets;
+pub mod session;
 pub mod sources;
 pub mod thumbnailer;
 pub mod thumbs;

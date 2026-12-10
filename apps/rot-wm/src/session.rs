@@ -252,6 +252,12 @@ impl Rot {
         spawn::spawn(&self.c.config.lock_command, &self.c.child_env);
     }
 
+    pub fn sync_lock_hint(&self) {
+        if let Some(l) = &self.c.startup.logind {
+            l.set_locked(self.c.lock.is_locked());
+        }
+    }
+
     fn start_logind(&mut self) {
         if self.c.nested {
             return;

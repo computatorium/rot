@@ -1,6 +1,7 @@
 use crate::widget::{Constraint, MeasureCx, Measured};
 use rot_text::{Motion, Rect, TextLayout, next_grapheme};
 
+use super::{Button, ButtonStyle};
 use crate::edit::{Step, TextEdit};
 use crate::geom::{PxRect, px, snap};
 use crate::widget::{
@@ -9,11 +10,40 @@ use crate::widget::{
 };
 
 const MASK: char = '\u{2022}';
+const ICON_SHOW: &str = "view-reveal-symbolic;password-show-on;view-reveal";
+const ICON_HIDE: &str = "view-conceal-symbolic;password-show-off;view-conceal";
+
+struct Reveal {
+    button: Button,
+    over: bool,
+    pressed: bool,
+}
+
+impl Reveal {
+    fn new() -> Reveal {
+        Reveal {
+            button: Button::icon(ICON_SHOW)
+                .style(ButtonStyle::Compact)
+                .tooltip("Show"),
+            over: false,
+            pressed: false,
+        }
+    }
+
+    fn sync(&mut self, shown: bool) {
+        self.button
+            .set_icon(if shown { ICON_HIDE } else { ICON_SHOW });
+        self.button
+            .set_tooltip(Some(if shown { "Hide" } else { "Show" }.into()));
+    }
+}
 
 pub struct TextInput {
     edit: TextEdit,
     masked: bool,
     shown: bool,
+    mono: bool,
+    reveal: Option<Reveal>,
     placeholder: String,
     preedit: Option<(String, Option<(usize, usize)>)>,
 
@@ -35,6 +65,8 @@ impl TextInput {
             edit: TextEdit::default(),
             masked: false,
             shown: false,
+            mono: false,
+            reveal: None,
             placeholder: String::new(),
             preedit: None,
             scroll_x: 0.0,
@@ -51,9 +83,20 @@ impl TextInput {
     pub fn password() -> TextInput {
         TextInput {
             masked: true,
+            reveal: Some(Reveal::new()),
             edit: TextEdit::default().secret(),
             ..TextInput::new()
         }
+    }
+
+    pub fn without_reveal(mut self) -> TextInput {
+        self.reveal = None;
+        self
+    }
+
+    pub fn mono(mut self) -> TextInput {
+        self.mono = true;
+        self
     }
 
     pub fn is_masked(&self) -> bool {
@@ -65,8 +108,32 @@ impl TextInput {
         if changed {
             self.shown = shown;
             self.layout = None;
+            if let Some(r) = &mut self.reveal {
+                r.sync(shown);
+            }
         }
         changed
+    }
+
+    fn look(&self, base: crate::Look) -> crate::Look {
+        let mut look = base;
+        if self.mono {
+            look.face = None;
+            look.text = rot_theme::TextRole::Mono;
+        }
+        look
+    }
+
+    fn reveal_box(&self, b: crate::Bounds) -> Option<crate::Bounds> {
+        self.reveal.as_ref()?;
+        let x1 = b.x1 - self.reserve_right;
+        Some(crate::Bounds::new((x1 - b.h()).max(b.x0), b.y0, x1, b.y1))
+    }
+
+    fn toggle(&mut self, cx: &mut Cx<'_>) {
+        let shown = !self.shown;
+        self.set_shown(shown);
+        cx.repaint();
     }
 
     fn hides(&self) -> bool {
@@ -342,12 +409,13 @@ impl Default for TextInput {
 impl Widget for TextInput {
     fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
         let h = cx.theme.metrics.control_h;
-        let look = cx.look(&cx.theme.input);
+        let look = self.look(cx.look(&cx.theme.input));
         Measured::from((h * 6.0, h)).with_baseline(super::control_baseline(cx, &look, h))
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {
-        let look = cx.look(&cx.theme.input);
+        let look = self.look(cx.look(&cx.theme.input));
+        let reserve = self.reserve_right + self.reveal.as_ref().map_or(0.0, |_| cx.bounds.h());
         let inner_px = if self.bare {
             cx.px
         } else {
@@ -359,7 +427,7 @@ impl Widget for TextInput {
         self.ensure_layout(cx.text, cx.theme, &look, cx.scale);
         let s = cx.scale;
         let pad = look.pad_x;
-        let inner_w = (cx.bounds.w() - 2.0 * pad - self.reserve_right).max(0.0);
+        let inner_w = (cx.bounds.w() - 2.0 * pad - reserve).max(0.0);
         let Some(l) = self.layout.as_ref() else {
             return;
         };
@@ -387,7 +455,7 @@ impl Widget for TextInput {
         let pxo = crate::geom::px(ox * s, 1.0) as f32;
         let clip = cx.painter.clip();
         let mut text_px = inner_px;
-        text_px.x1 -= crate::geom::px(self.reserve_right, s);
+        text_px.x1 -= crate::geom::px(reserve, s);
         let text_clip = clip.intersect(&text_px);
         cx.painter.set_clip(text_clip);
         if self.edit.text().is_empty() && self.preedit.is_none() {
@@ -444,11 +512,72 @@ impl Widget for TextInput {
             cx.painter.fill(r, look.fg);
         }
         cx.painter.set_clip(clip);
+        if let Some(b) = self.reveal_box(cx.bounds) {
+            let bv = cx.theme.metrics.bevel;
+            let b = b.inset(bv, bv);
+            if let Some(r) = &mut self.reveal {
+                let (over, pressed) = (r.over && !cx.disabled, r.pressed);
+                cx.part(b, false, over, |p| {
+                    p.pressed = pressed;
+                    r.button.paint(p);
+                });
+            }
+        }
     }
 
     fn input(&mut self, cx: &mut Cx<'_>, ev: &Input) -> bool {
+        let rb = self.reveal_box(cx.bounds);
+        let on_reveal = |x: f32, y: f32| rb.is_some_and(|b| b.contains(x, y));
         match ev {
             Input::Key(k) => self.key(cx, k),
+            Input::PointerMove { x, y } if self.reveal.is_some() && !self.dragging => {
+                let over = on_reveal(*x, *y);
+                if let Some(r) = &mut self.reveal
+                    && r.over != over
+                {
+                    r.over = over;
+                    cx.repaint();
+                }
+                false
+            }
+            Input::PointerLeave => {
+                if let Some(r) = &mut self.reveal
+                    && (r.over || r.pressed)
+                {
+                    r.over = false;
+                    r.pressed = false;
+                    cx.repaint();
+                }
+                false
+            }
+            Input::Press {
+                button: BUTTON_LEFT,
+                x,
+                y,
+                ..
+            } if on_reveal(*x, *y) => {
+                if let Some(r) = &mut self.reveal {
+                    r.pressed = true;
+                }
+                cx.request_focus();
+                cx.repaint();
+                true
+            }
+            Input::Release {
+                button: BUTTON_LEFT,
+                x,
+                y,
+                ..
+            } if self.reveal.as_ref().is_some_and(|r| r.pressed) => {
+                if let Some(r) = &mut self.reveal {
+                    r.pressed = false;
+                }
+                if on_reveal(*x, *y) {
+                    self.toggle(cx);
+                }
+                cx.repaint();
+                true
+            }
             Input::Press {
                 button: BUTTON_LEFT,
                 x,
@@ -551,10 +680,22 @@ impl Widget for TextInput {
     }
 
     fn cursor(&self) -> CursorShape {
-        CursorShape::Text
+        if self.reveal.as_ref().is_some_and(|r| r.over) {
+            CursorShape::Pointer
+        } else {
+            CursorShape::Text
+        }
+    }
+
+    fn tooltip(&self) -> Option<(String, crate::Bounds)> {
+        let r = self.reveal.as_ref().filter(|r| r.over)?;
+        Widget::tooltip(&r.button)
     }
 
     fn invalidate(&mut self) {
+        if let Some(r) = &mut self.reveal {
+            r.button.invalidate();
+        }
         self.layout = None;
         self.ph_layout = None;
     }
