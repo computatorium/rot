@@ -646,8 +646,10 @@ def cmd_vm(args: argparse.Namespace) -> None:
             pkgs = sorted((TARGET / "pkg").glob("*/*.pkg.tar.zst"))
             vm.copy_in(pkgs)
             vm.ssh("sudo", "pacman", "-Syu", "--noconfirm")
-            vm.ssh("sudo", "install", "-Dm644", "/dev/stdin", "/etc/rot/firewall.d/rot-dev-ssh.nft",
-                   "<<<", "'table inet rot { chain input { tcp dport 22 accept; } }'")
+            ssh_rule = vm.dir / "rot-dev-ssh.nft"
+            ssh_rule.write_text("add rule inet rot input tcp dport 22 accept\n")
+            vm.copy_in([ssh_rule])
+            vm.ssh("sudo", "install", "-Dm644", "/tmp/rot-dev-ssh.nft", "/etc/rot/firewall.d/rot-dev-ssh.nft")
             vm.ssh("sudo", "pacman", "-U", "--noconfirm", *[f"/tmp/{p.name}" for p in pkgs])
         case "disk":
 
