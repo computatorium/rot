@@ -44,6 +44,7 @@ pub enum Source {
     Output,
     User,
     Group,
+    Language,
 }
 
 impl Source {
@@ -61,6 +62,7 @@ impl Source {
             "output" => Source::Output,
             "user" => Source::User,
             "group" => Source::Group,
+            "language" => Source::Language,
             _ => return None,
         })
     }

@@ -276,6 +276,8 @@ pub struct MenuSpec {
     pub fullscreen: bool,
 
     pub close: Option<&'static str>,
+
+    pub toolbar: Option<bool>,
 }
 
 pub fn standard_menu_bar(spec: MenuSpec) -> MenuBar {
@@ -299,6 +301,9 @@ pub fn standard_menu_bar(spec: MenuSpec) -> MenuBar {
         with_sep(spec.help, vec![MenuItem::new("About", "about")]),
     );
     let mut view = spec.view;
+    if let Some(shown) = spec.toolbar {
+        view.push(MenuItem::new("Show toolbar", "toolbar").checkable(shown));
+    }
     if spec.zoom {
         if !view.is_empty() {
             view.push(MenuItem::separator());
@@ -327,4 +332,39 @@ pub fn standard_menu_bar(spec: MenuSpec) -> MenuBar {
     let mut bar = MenuBar::new(menus);
     bar.auto_mnemonics();
     bar
+}
+
+pub struct ToolbarView {
+    app: &'static str,
+    state: rot_core::viewstate::ViewState,
+}
+
+impl ToolbarView {
+    pub fn load(app: &'static str) -> ToolbarView {
+        ToolbarView {
+            app,
+            state: rot_core::viewstate::ViewState::load(app),
+        }
+    }
+
+    pub fn shown(&self) -> bool {
+        self.state.toolbar
+    }
+
+    pub fn apply(&self, ui: &mut Ui, toolbar: impl Into<crate::WidgetId>) {
+        ui.set_hidden(toolbar, !self.state.toolbar);
+    }
+
+    pub fn toggle(
+        &mut self,
+        ui: &mut Ui,
+        toolbar: impl Into<crate::WidgetId>,
+        bar: crate::widget::Id<MenuBar>,
+    ) {
+        self.state.toolbar = !self.state.toolbar;
+        self.state.save(self.app);
+        self.apply(ui, toolbar);
+        let shown = self.state.toolbar;
+        ui.update(bar, |b| b.set_checked("toolbar", shown));
+    }
 }
