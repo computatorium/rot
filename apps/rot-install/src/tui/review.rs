@@ -7,6 +7,7 @@ use ratatui::widgets::{Paragraph, Wrap};
 use super::App;
 use super::widgets::{Field, block, bold, field_line};
 use crate::engine::{Prepared, prepare};
+use crate::flow::review::confirmed;
 
 #[derive(Default)]
 pub struct State {
@@ -88,7 +89,7 @@ pub fn key(app: &mut App, k: KeyEvent) {
         KeyCode::PageUp => s.scroll = s.scroll.saturating_sub(10),
         KeyCode::PageDown => s.scroll = s.scroll.saturating_add(10),
         KeyCode::Enter => match &s.prepared {
-            Some(p) if s.input.trim() == p.confirm_word() => app.go(1),
+            Some(p) if confirmed(&s.input, p) => app.go(1),
             Some(p) => {
                 app.error = Some(format!(
                     "Type “{}” exactly to start; nothing has been changed.",

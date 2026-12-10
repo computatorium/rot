@@ -2,6 +2,7 @@ mod build;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use rot_core::config::Loaded;
@@ -23,13 +24,14 @@ use crate::flow::Screen;
 use crate::flow::disk::{self, Choices, Group, Target};
 use crate::flow::network::{self, Wifi};
 use crate::flow::packages::{Model, Row, packages};
-use crate::flow::review::{self, Where};
+use crate::flow::review;
 use crate::flow::steps::{self, Status, Steps};
 use crate::flow::storage::{self, Form};
 use crate::flow::user::{self, Account};
 
 const SCHEMA: &str = include_str!("../../data/install.schema.toml");
 const OUTPUT_LINES: usize = 8;
+const PROGRESS_FRAME: Duration = Duration::from_millis(50);
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -55,8 +57,8 @@ enum Msg {
     Net(network::Status),
     Wifi(Result<Vec<Wifi>, String>),
     Joined(Result<(), String>),
-    Prepared(Result<Box<(Prepared, Vec<String>)>, String>),
-    Progress(Progress),
+    Prepared(u64, Result<Box<(Prepared, Vec<String>)>, String>),
+    Progress(Vec<Progress>),
 }
 
 pub fn run(env: Env) -> Result<()> {
@@ -97,6 +99,8 @@ struct Installer {
     root: Secret,
     luks: Secret,
     prepared: Option<Prepared>,
+    generation: u64,
+    seen: (u64, u64),
     steps: Steps,
     cancel: Option<CancelToken>,
     details: bool,
@@ -179,6 +183,8 @@ impl Installer {
             root: Secret::default(),
             luks: Secret::default(),
             prepared: None,
+            generation: 0,
+            seen: (0, 0),
             steps: Steps::default(),
             cancel: None,
             details: false,
@@ -703,6 +709,8 @@ impl Installer {
 
     fn enter_review(&mut self, ui: &mut Ui) {
         self.prepared = None;
+        self.generation += 1;
+        let generation = self.generation;
         let w = &self.w.review;
         let (status, digest, prompt, confirm, summary) =
             (w.status, w.digest, w.prompt, w.confirm, w.summary);
@@ -727,6 +735,7 @@ impl Installer {
         let Some(w) = &self.waker else { return };
         let _ = w.spawn_job("prepare", move || {
             Msg::Prepared(
+                generation,
                 engine::prepare(&env, &cfg, snap.as_deref())
                     .and_then(|p| p.review(&env).map(|l| Box::new((p, l))))
                     .map_err(|e| format!("{e:#}")),
@@ -734,8 +743,13 @@ impl Installer {
         });
     }
 
-    fn prepared(&mut self, ui: &mut Ui, r: Result<Box<(Prepared, Vec<String>)>, String>) {
-        if self.screen != Screen::Review {
+    fn prepared(
+        &mut self,
+        ui: &mut Ui,
+        generation: u64,
+        r: Result<Box<(Prepared, Vec<String>)>, String>,
+    ) {
+        if self.screen != Screen::Review || generation != self.generation {
             return;
         }
         let w = &self.w.review;
@@ -746,13 +760,7 @@ impl Installer {
                 let (p, lines) = *b;
                 let word = p.confirm_word();
                 ui.set_hidden(status, true);
-                let kind = self.picks.group().map(|g| g.title);
-                let disk = self.picks.target().map(|t| t.title.as_str());
-                let at = match (kind, disk) {
-                    (Some(kind), Some(disk)) if p.plan.is_some() => Some(Where { kind, disk }),
-                    _ => None,
-                };
-                for (label, value) in review::rows(&p, at) {
+                for (label, value) in review::rows(&p) {
                     ui.add(
                         summary,
                         rot_ui::Label::new(label).tone(Tone::Muted),
@@ -802,12 +810,17 @@ impl Installer {
         let ok = self
             .prepared
             .as_ref()
-            .is_some_and(|p| text_of(ui, self.w.review.confirm).trim() == p.confirm_word());
+            .is_some_and(|p| review::confirmed(&text_of(ui, self.w.review.confirm), p));
         ui.set_disabled(self.w.next, !ok);
     }
 
     fn start_install(&mut self, ui: &mut Ui) {
-        let Some(p) = self.prepared.clone() else {
+        let typed = text_of(ui, self.w.review.confirm);
+        let Some(p) = self
+            .prepared
+            .clone()
+            .filter(|p| review::confirmed(&typed, p))
+        else {
             return;
         };
         let secrets = Secrets {
@@ -837,33 +850,49 @@ impl Installer {
             let _ = std::thread::Builder::new()
                 .name("install-progress".into())
                 .spawn(move || {
-                    while let Ok(p) = rx.recv() {
-                        let end = matches!(p, Progress::Finished(_));
-                        w.send(Msg::Progress(p));
-                        if end {
-                            break;
+                    let mut end = false;
+                    while !end {
+                        let Ok(first) = rx.recv() else { break };
+                        let mut batch = vec![first];
+                        let deadline = Instant::now() + PROGRESS_FRAME;
+                        while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+                            match rx.recv_timeout(left) {
+                                Ok(p) => batch.push(p),
+                                Err(_) => break,
+                            }
                         }
+                        end = batch.iter().any(|p| matches!(p, Progress::Finished(_)));
+                        w.send(Msg::Progress(batch));
                     }
                 });
         }
         self.show(ui, Screen::Progress);
     }
 
-    fn progress(&mut self, ui: &mut Ui, p: Progress) {
-        self.steps.ingest(p);
+    fn progress(&mut self, ui: &mut Ui, batch: Vec<Progress>) {
+        for p in batch {
+            self.steps.ingest(p);
+        }
         let s = &self.steps;
-        let rows: Vec<ListRow> = s
-            .rows
-            .iter()
-            .map(|r| {
-                ListRow::new(r.label.clone()).detail(match r.status {
-                    Status::Planned => "Planned",
-                    Status::Running => "Running",
-                    Status::Ok => "Done",
-                    Status::Failed => "Failed",
+        let (rows_rev, output_rev) = (s.rows_rev, s.output_rev);
+        let rows_changed = rows_rev != self.seen.0;
+        let output_changed = output_rev != self.seen.1;
+        self.seen = (rows_rev, output_rev);
+        let rows: Vec<ListRow> = if rows_changed {
+            s.rows
+                .iter()
+                .map(|r| {
+                    ListRow::new(r.label.clone()).detail(match r.status {
+                        Status::Planned => "Planned",
+                        Status::Running => "Running",
+                        Status::Ok => "Done",
+                        Status::Failed => "Failed",
+                    })
                 })
-            })
-            .collect();
+                .collect()
+        } else {
+            Vec::new()
+        };
         let last = rows.len().checked_sub(1);
         let fraction = if s.done.as_ref().is_some_and(|d| d.is_ok()) {
             1.0
@@ -871,17 +900,19 @@ impl Installer {
             s.fraction()
         };
         let label = s.current().map(|r| r.label.clone()).unwrap_or_default();
-        let output: Vec<&str> = s
-            .output
-            .iter()
-            .rev()
-            .take(OUTPUT_LINES)
-            .map(String::as_str)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect();
-        let output = output.join("\n");
+        let output = if output_changed {
+            let skip = s.output.len().saturating_sub(OUTPUT_LINES);
+            Some(
+                s.output
+                    .iter()
+                    .skip(skip)
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            )
+        } else {
+            None
+        };
         let w = &self.w.progress;
         let (bar, current, list, out, log) = (w.bar, w.current, w.steps, w.output, w.log);
         ui.update(bar, |b| {
@@ -889,12 +920,16 @@ impl Installer {
             let c = b.set_label(label.clone());
             a | c
         });
-        ui.update(list, |l| {
-            let a = l.set_rows(rows);
-            let b = l.set_value(last);
-            a | b
-        });
-        self.set_text(ui, out, output);
+        if rows_changed {
+            ui.update(list, |l| {
+                let a = l.set_rows(rows);
+                let b = l.set_value(last);
+                a | b
+            });
+        }
+        if let Some(output) = output {
+            self.set_text(ui, out, output);
+        }
         if let Some(done) = self.steps.done.clone() {
             self.cancel = None;
             let ok = done.is_ok();
@@ -1000,9 +1035,7 @@ impl Installer {
                 }
             }
             Screen::Review => {
-                if self.prepared.is_some() {
-                    self.start_install(ui);
-                }
+                self.start_install(ui);
             }
             Screen::Progress => {
                 if self.steps.done.is_none() {
@@ -1163,8 +1196,8 @@ impl App for Installer {
                 }
                 self.enter_network();
             }
-            Msg::Prepared(r) => self.prepared(ui, r),
-            Msg::Progress(p) => self.progress(ui, p),
+            Msg::Prepared(g, r) => self.prepared(ui, g, r),
+            Msg::Progress(batch) => self.progress(ui, batch),
         }
     }
 
