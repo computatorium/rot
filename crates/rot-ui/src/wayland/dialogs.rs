@@ -89,17 +89,10 @@ impl State {
         let wl = self.compositor.create_surface(qh);
         let (fractional, viewport) = self.scale_objects(&wl, id, qh);
         let Some(xdg) = self.xdg.as_ref() else { return };
-        let parent = match self.win(fi).map(|w| &w.surf) {
-            Some(Surf::Window(p)) => Some(p.clone()),
-            _ => None,
-        };
+        let parent = self.win(fi).and_then(|w| w.surf.toplevel()).cloned();
         let surf = match &parent {
-            Some(p) => match xdg.create_dialog(
-                wl.clone(),
-                WindowDecorations::RequestServer,
-                qh,
-                p.xdg_toplevel(),
-            ) {
+            Some(p) => match xdg.create_dialog(wl.clone(), WindowDecorations::RequestServer, qh, p)
+            {
                 Ok(d) => {
                     d.xdg_toplevel().set_title(title);
                     d.xdg_toplevel().set_app_id(self.app_id.clone());
@@ -113,7 +106,7 @@ impl State {
                     let win = xdg.create_window(wl.clone(), WindowDecorations::RequestServer, qh);
                     win.set_title(title);
                     win.set_app_id(self.app_id.clone());
-                    win.set_parent(Some(p));
+                    win.xdg_toplevel().set_parent(Some(p));
                     win.set_min_size(Some(min));
                     win.commit();
                     Surf::Window(win)

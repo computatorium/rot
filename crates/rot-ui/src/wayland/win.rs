@@ -5,7 +5,7 @@ use sctk::reexports::client::protocol::{wl_output, wl_shm, wl_surface};
 use sctk::reexports::client::{Connection, QueueHandle};
 use sctk::reexports::protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::WpFractionalScaleV1;
 use sctk::reexports::protocols::wp::viewporter::client::wp_viewport::WpViewport;
-use sctk::reexports::protocols::xdg::shell::client::xdg_surface;
+use sctk::reexports::protocols::xdg::shell::client::{xdg_surface, xdg_toplevel};
 use sctk::shell::WaylandSurface;
 use sctk::shell::wlr_layer::LayerSurface;
 use sctk::shell::xdg::XdgSurface as XdgSurfaceExt;
@@ -79,6 +79,14 @@ impl Surf {
             Surf::Layer(l) => l.wl_surface(),
             Surf::Popup(p) => p.wl_surface(),
             Surf::Dialog(d) => d.wl_surface(),
+        }
+    }
+
+    pub(super) fn toplevel(&self) -> Option<&xdg_toplevel::XdgToplevel> {
+        match self {
+            Surf::Window(w) => Some(w.xdg_toplevel()),
+            Surf::Dialog(d) => Some(d.xdg_toplevel()),
+            Surf::Layer(_) | Surf::Popup(_) => None,
         }
     }
 

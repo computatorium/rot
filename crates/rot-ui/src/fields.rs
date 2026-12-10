@@ -157,7 +157,7 @@ impl ColorField {
         named: Option<&(String, String)>,
         value: &str,
     ) -> ColorField {
-        let colour = Rgba::parse(value).unwrap_or(Rgba::BLACK);
+        let colour = Rgba::parse(value).unwrap_or(ui.theme().tokens.colors.accent);
         let button = ui.add(
             parent,
             ColorButton::new(colour).alpha(true),
@@ -187,9 +187,9 @@ impl ColorField {
             ui.update(*check, |w| w.set_value(on));
         }
         ui.set_disabled(self.button, on);
-        if let Some(c) = Rgba::parse(value).ok().filter(|_| !on) {
-            ui.update(self.button, |w| w.set_value(c));
-        }
+        let palette = ui.theme().tokens.colors.accent;
+        let shown = Rgba::parse(value).unwrap_or(palette);
+        ui.update(self.button, |w| w.set_value(shown));
     }
 }
 

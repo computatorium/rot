@@ -17,6 +17,7 @@ pub struct Network {
     pub status: Id<Label>,
     pub list: Id<List>,
     pub password: Id<TextInput>,
+    pub wifi: Vec<WidgetId>,
     pub connect: Id<Button>,
     pub refresh: Id<Button>,
 }
@@ -167,7 +168,7 @@ pub fn field<W: Widget>(ui: &mut Ui, form: Id<Container>, label: &str, w: W) -> 
     let row = form_row(ui, form, FormFill::Control);
     ui.add(
         row.label,
-        Label::new(label).tone(Tone::Muted),
+        Label::new(label).tone(Tone::Muted).wrap(true),
         Layout::default(),
     );
     let c = ui.add(row.control, w, Layout::default().grow(1.0));
@@ -393,10 +394,15 @@ pub fn build(
     let row = ui.add(p, Container::new(), Layout::row().gap(Space::Sm));
     let connect = ui.add(row, Button::new("Connect"), Layout::default());
     let refresh = ui.add(row, Button::new("Refresh"), Layout::default());
+    let wifi: Vec<WidgetId> = vec![list.id(), g.id(), connect.id()];
+    for id in &wifi {
+        ui.set_hidden(*id, true);
+    }
     let network = Network {
         status,
         list,
         password,
+        wifi,
         connect,
         refresh,
     };

@@ -72,7 +72,7 @@ fn role(ui: &mut Ui, id: impl Into<rot_ui::WidgetId>, text: TextRole) {
 }
 
 fn field_row(ui: &mut Ui, form: Id<Container>, text: &str) -> (Id<Label>, Id<Container>) {
-    let row = form_row(ui, form, FormFill::Control);
+    let row = form_row(ui, form, FormFill::Stacked);
     let label = ui.add(
         row.label,
         Label::new(text).tone(Tone::Muted),

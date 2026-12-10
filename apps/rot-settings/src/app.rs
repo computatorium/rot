@@ -1033,7 +1033,7 @@ impl Settings {
             ui.add(
                 left,
                 Button::new(format!("Open in {}", l.title)).style(ButtonStyle::Compact),
-                Layout::default(),
+                Layout::default().align_self(Align::Start),
             )
         });
         let cell = ui.add(form.control, Container::new(), Layout::row().gap(Space::Sm));
