@@ -470,6 +470,7 @@ impl Secrets {
                 ),
                 "Delete key",
             )
+            .destructive()
             .change(k.private.display().to_string());
             self.open(ui, m.spec(), Pending::DeleteSsh(k.private));
         } else {
@@ -486,6 +487,7 @@ impl Secrets {
                 ),
                 "Delete key",
             )
+            .destructive()
             .change(k.fingerprint.clone());
             if k.secret {
                 m = m.change("The private key cannot be recovered without a backup.");

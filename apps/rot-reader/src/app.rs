@@ -1684,7 +1684,7 @@ impl Reader {
             Action::Mark { page, index, text } => {
                 let spec = DialogSpec::new("Note", DialogBody::Text(text))
                     .button(DialogButton::new(CANCEL, "Close", ButtonRole::Cancel))
-                    .button(DialogButton::new(OK, "Delete", ButtonRole::Secondary));
+                    .button(DialogButton::new(OK, "Delete", ButtonRole::Secondary).destructive());
                 ui.open_dialog_tagged(spec, Tag::Mark { page, index });
             }
         }

@@ -741,7 +741,8 @@ impl Monitor {
                 } else {
                     "Kill processes"
                 },
-            );
+            )
+            .destructive();
             for (pid, _, name, _) in sel.iter().filter(|(p, ..)| plan.send.contains(p)).take(8) {
                 spec = spec.change(format!("Kill {name} (pid {pid})"));
             }

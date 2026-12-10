@@ -924,6 +924,9 @@ impl Secrets {
             )
         };
         let mut m = MessageDialog::confirm(title, text, ok);
+        if permanent {
+            m = m.destructive();
+        }
         for id in ids.iter().take(8) {
             if let Some(e) = self.vault.summary_of(*id) {
                 m = m.change(e.path.clone());

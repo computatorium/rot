@@ -641,6 +641,7 @@ impl Editor {
                 ),
                 "Overwrite",
             )
+            .destructive()
             .spec();
             self.dialog(ui, spec, Pending::Overwrite(id));
             return Flow::Waiting;

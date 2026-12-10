@@ -13,13 +13,6 @@ use super::State;
 use super::win::{Kind, Surf, Win, WinId};
 
 const MAX_SCREEN_FRACTION: f32 = 0.85;
-const FLOW_WINDOW: std::time::Duration = std::time::Duration::from_secs(5);
-
-pub(super) struct Closed {
-    pub(super) root: WinId,
-    pub(super) size: (u32, u32),
-    pub(super) at: std::time::Instant,
-}
 
 pub(super) struct DialogInfo {
     pub(super) id: DialogId,
@@ -85,15 +78,9 @@ impl State {
         let cap_w = ((screen_w.max(1) as f32 * MAX_SCREEN_FRACTION) as u32).max(1);
         let cap_h = ((screen_h.max(1) as f32 * MAX_SCREEN_FRACTION) as u32).max(1);
         let preferred = ui.preferred_size(None).0.ceil().max(1.0) as u32;
-        let root = self.root_of(from);
-        let kept = self
-            .last_dialog
-            .as_ref()
-            .filter(|c| c.root == root && c.at.elapsed() < FLOW_WINDOW)
-            .map_or((0, 0), |c| c.size);
-        let w = floor.max(preferred).max(kept.0).min(cap_w).max(narrowest);
+        let w = floor.max(preferred).min(cap_w).max(narrowest);
         let natural = ui.preferred_size(Some(w as f32)).1.ceil().max(1.0) as u32;
-        let h = natural.max(kept.1).min(cap_h);
+        let h = natural.min(cap_h);
         let min = (w, h);
         ui.resize(w as f32, h as f32, scale);
 

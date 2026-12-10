@@ -1117,6 +1117,7 @@ impl Calendar {
             "It cannot be brought back.",
             "Delete task",
         )
+        .destructive()
         .change(t.summary);
         ui.open_dialog_tagged(spec.spec(), Pending::DeleteTask(ci, ii));
     }
@@ -1226,7 +1227,7 @@ impl Calendar {
         });
         let spec = DialogSpec::new("Remove a CalDAV account", DialogBody::Custom(body))
             .button(DialogButton::new(0, "Cancel", ButtonRole::Cancel))
-            .button(DialogButton::new(CAL_SAVE, "Remove", ButtonRole::Primary));
+            .button(DialogButton::new(CAL_SAVE, "Remove", ButtonRole::Primary).destructive());
         ui.open_dialog_tagged(spec, Pending::RemoveAccount);
     }
 
@@ -1593,6 +1594,7 @@ impl Calendar {
                 "It cannot be brought back.",
                 "Delete event",
             )
+            .destructive()
             .change(format!("{} ({})", o.summary, day_text(o.first_day())));
             ui.open_dialog_tagged(spec.spec(), Pending::Confirm(target));
         }
@@ -1935,6 +1937,7 @@ impl Calendar {
             "Its events are deleted with it and cannot be brought back.",
             "Delete calendar",
         )
+        .destructive()
         .change(format!(
             "{} ({})",
             c.name,

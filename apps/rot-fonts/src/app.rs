@@ -1108,7 +1108,8 @@ impl Fonts {
                 "Replace fonts",
                 "These fonts are already installed.",
                 "Replace",
-            );
+            )
+            .destructive();
             for (_, d) in &existing {
                 m = m.change(d.display().to_string());
             }

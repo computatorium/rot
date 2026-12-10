@@ -646,7 +646,9 @@ impl Clock {
             }
             Page::Stopwatch => return,
         };
-        let spec = MessageDialog::confirm(title, body, button).change(line);
+        let spec = MessageDialog::confirm(title, body, button)
+            .destructive()
+            .change(line);
         ui.open_dialog_tagged(spec.spec(), Pending::Delete(target));
     }
 

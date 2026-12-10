@@ -2070,29 +2070,25 @@ impl Explorer {
             }
         }
         let n = sel.len();
-        self.confirm(
-            ui,
+        let d = MessageDialog::confirm(
             "Delete permanently",
             format!(
                 "Permanently delete {}? This cannot be undone.",
                 fmt::count(n, "item", "items")
             ),
             format!("Delete {}", fmt::count(n, "item", "items")),
-            lines,
-            Tag::Delete(paths),
-        );
+        )
+        .destructive();
+        self.confirm(ui, d, lines, Tag::Delete(paths));
     }
 
     fn confirm(
         &mut self,
         ui: &mut Ui,
-        title: &str,
-        summary: String,
-        action: String,
+        mut d: MessageDialog,
         lines: Vec<String>,
         tag: Tag,
     ) -> DialogId {
-        let mut d = MessageDialog::confirm(title, summary, action);
         let more = lines.len().saturating_sub(SHORT_LIST);
         for l in lines.into_iter().take(SHORT_LIST) {
             d = d.change(l);
@@ -2113,14 +2109,18 @@ impl Explorer {
             self.say(ui, "The Trash is already empty.");
             return;
         }
-        self.confirm(
-            ui,
+        let d = MessageDialog::confirm(
             "Empty Trash",
             format!(
                 "Permanently delete all {} in the Trash? This cannot be undone.",
                 fmt::count(n, "item", "items")
             ),
-            "Empty Trash".into(),
+            "Empty Trash",
+        )
+        .destructive();
+        self.confirm(
+            ui,
+            d,
             vec![format!(
                 "Delete {} and their records",
                 fmt::count(n, "trashed item", "trashed items")
@@ -3158,14 +3158,17 @@ impl Explorer {
         if self.quit_dialog.is_some() {
             return;
         }
-        let d = self.confirm(
-            ui,
+        let d = MessageDialog::confirm(
             "Quit",
             format!(
                 "{} running. Quit anyway?",
                 fmt::count(n, "operation is", "operations are")
             ),
-            "Quit".into(),
+            "Quit",
+        );
+        let d = self.confirm(
+            ui,
+            d,
             vec!["Cancel the running operations and remove their unfinished files".into()],
             Tag::Quit,
         );

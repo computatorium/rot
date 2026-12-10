@@ -496,7 +496,8 @@ impl ColorApp {
             "Delete palette",
             format!("Delete the palette {name}?"),
             "Delete",
-        );
+        )
+        .destructive();
         ui.open_dialog_tagged(m.spec(), Tag::Delete(i));
     }
 
@@ -643,7 +644,8 @@ impl ColorApp {
                         "Replace file",
                         format!("Replace {name}?"),
                         "Replace",
-                    );
+                    )
+                    .destructive();
                     ui.open_dialog_tagged(m.spec(), Tag::ReplaceFile(path, k));
                 } else {
                     self.export(ui, &path, k);

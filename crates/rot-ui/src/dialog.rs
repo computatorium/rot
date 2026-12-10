@@ -184,30 +184,6 @@ impl DialogButton {
     }
 }
 
-const DESTRUCTIVE_VERBS: [&str; 10] = [
-    "delete",
-    "discard",
-    "remove",
-    "erase",
-    "overwrite",
-    "empty",
-    "revert",
-    "forget",
-    "wipe",
-    "clear",
-];
-
-fn is_destructive(label: &str) -> bool {
-    label
-        .split_whitespace()
-        .next()
-        .map(|w| {
-            w.trim_matches(|c: char| !c.is_alphanumeric())
-                .to_lowercase()
-        })
-        .is_some_and(|w| DESTRUCTIVE_VERBS.contains(&w.as_str()))
-}
-
 pub type BodyBuilder = Box<dyn FnOnce(&mut Ui, WidgetId)>;
 
 pub enum DialogBody {
@@ -385,6 +361,7 @@ pub struct MessageDialog {
     changes: Vec<String>,
     confirm: String,
     cancel: String,
+    destructive: bool,
 }
 
 impl MessageDialog {
@@ -399,7 +376,13 @@ impl MessageDialog {
             changes: Vec::new(),
             confirm: action.into(),
             cancel: "Cancel".into(),
+            destructive: false,
         }
+    }
+
+    pub fn destructive(mut self) -> MessageDialog {
+        self.destructive = true;
+        self
     }
 
     pub fn change(mut self, line: impl Into<String>) -> MessageDialog {
@@ -430,9 +413,8 @@ impl MessageDialog {
                 ButtonRole::Cancel,
             ))
             .button({
-                let destructive = is_destructive(&self.confirm);
                 let b = DialogButton::new(MESSAGE_CONFIRM, self.confirm, ButtonRole::Primary);
-                if destructive { b.destructive() } else { b }
+                if self.destructive { b.destructive() } else { b }
             })
     }
 }

@@ -175,6 +175,7 @@ impl Secrets {
                 "Delete this earlier version for good? This cannot be undone.",
                 "Delete",
             )
+            .destructive()
             .spec();
             self.open(ui, spec, Pending::DeleteVersion(id, index));
         }

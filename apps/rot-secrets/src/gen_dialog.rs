@@ -197,6 +197,7 @@ impl History {
                     "Forget every password this vault remembers from the generator? This cannot be undone.",
                     "Clear history",
                 )
+.destructive()
                 .spec();
                 self.clearing = Some(ui.open_dialog(spec));
                 LogicOut::Handled

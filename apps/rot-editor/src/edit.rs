@@ -597,6 +597,7 @@ impl Editor {
                 "Reloading replaces the text with the file on disk.",
                 "Reload",
             )
+            .destructive()
             .spec();
             self.dialog(ui, spec, Pending::DiscardReload { id, forced });
         } else {

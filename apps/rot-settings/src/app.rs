@@ -1806,6 +1806,7 @@ impl Settings {
                 "The account can no longer log in.",
                 "Remove user",
             )
+            .destructive()
             .change("The home directory and its files are kept.")
             .spec(),
         };

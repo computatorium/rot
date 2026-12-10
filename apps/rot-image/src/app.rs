@@ -1570,6 +1570,7 @@ impl Viewer {
         let lossless = edit::lossless(&path, &path, &s.ops);
         let mut m =
             MessageDialog::confirm("Save changes", format!("Overwrite {name}?"), "Overwrite")
+                .destructive()
                 .change(format!("Edits: {summary}"));
         m = if lossless {
             m.change(
@@ -1869,6 +1870,7 @@ impl Viewer {
             format!("Delete {} permanently?", e.name),
             "Delete",
         )
+        .destructive()
         .change("This cannot be undone.");
         ui.open_dialog_tagged(m.spec(), Tag::Delete(e.path));
     }

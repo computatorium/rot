@@ -153,6 +153,7 @@ impl Secrets {
             "Delete everything in the Trash for good? This cannot be undone.",
             "Empty Trash",
         )
+        .destructive()
         .spec();
         self.open(ui, spec, Pending::EmptyTrash);
     }

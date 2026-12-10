@@ -928,6 +928,7 @@ impl Secrets {
             "This item has changes that have not been saved.",
             "Discard",
         )
+        .destructive()
         .cancel_label("Keep editing")
         .spec();
         self.editor.asking = true;

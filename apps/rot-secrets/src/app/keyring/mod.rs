@@ -774,7 +774,8 @@ impl Secrets {
                 rot_core::fmt::count(picked.len(), "item", "items")
             ),
             "Delete",
-        );
+        )
+        .destructive();
         for e in picked.iter().take(8) {
             m = m.change(e.label.clone());
         }
@@ -794,7 +795,8 @@ impl Secrets {
                 rot_core::fmt::count(c.items, "item", "items")
             ),
             "Delete keyring",
-        );
+        )
+        .destructive();
         self.open(ui, m.spec(), Pending::DeleteKeyring(c.path));
     }
 

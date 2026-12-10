@@ -93,7 +93,6 @@ pub struct State {
 
     videos: Vec<video::VideoSub>,
     app_id: String,
-    last_dialog: Option<dialogs::Closed>,
     layer_shell: Option<LayerShell>,
     reg: Registry,
     qh: QueueHandle<State>,
@@ -235,7 +234,6 @@ where
         subcompositor,
         videos: Vec::new(),
         app_id: String::new(),
-        last_dialog: None,
         layer_shell: LayerShell::bind(&globals, &qh).ok(),
         reg: Registry::default(),
         qh: qh.clone(),
@@ -653,13 +651,6 @@ impl State {
 
     fn remove_win(&mut self, i: usize) {
         let w = self.wins.remove(i);
-        if let Kind::Dialog(d) = &w.kind {
-            self.last_dialog = Some(dialogs::Closed {
-                root: self.root_of(d.parent),
-                size: w.logical,
-                at: std::time::Instant::now(),
-            });
-        }
         if let Kind::Popup(p) = &w.kind
             && let Some(r) = p.rect
             && let Some(parent) = self.idx(p.parent).and_then(|pi| self.win_mut(pi))
