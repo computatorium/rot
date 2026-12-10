@@ -246,7 +246,8 @@ pub fn plan(f: &Facts, stamp: &str) -> Result<LayerPlan> {
         args,
         "pacman changes nothing when a transaction fails: Rot's packages are still installed. Fix the reported problem (another package may depend on a Rot package) and retry; restore the backed-up files to undo the configuration changes.",
     ));
-    for k in &f.keys {
+    let keyring_removed = packages.iter().any(|p| p == "rot-keyring");
+    for k in f.keys.iter().filter(|_| !keyring_removed) {
         lines.push(format!(
             "Remove Rot's signing key {k} from pacman's keyring."
         ));

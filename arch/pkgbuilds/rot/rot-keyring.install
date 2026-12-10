@@ -11,7 +11,9 @@ post_upgrade() {
 pre_remove() {
   if usr/bin/pacman-key -l >/dev/null 2>&1; then
     while IFS=: read -r fingerprint _; do
-      usr/bin/pacman-key --delete "$fingerprint"
+      if usr/bin/pacman-key --list-keys "$fingerprint" >/dev/null 2>&1; then
+        usr/bin/pacman-key --delete "$fingerprint"
+      fi
     done < usr/share/pacman/keyrings/rot-trusted
   fi
 }
