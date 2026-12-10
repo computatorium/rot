@@ -375,6 +375,7 @@ package_rot-secrets() {
               'orca: screen reader (rot-secrets exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
   _rot_ui_app rot-secrets Secrets
+  install -Dm644 crates/rot-vault/data/EFF-wordlist "$pkgdir/usr/share/licenses/rot-secrets/EFF-wordlist"
 }
 
 package_rot-keyring() {

@@ -13,10 +13,11 @@ use rot_ui::{
     SplitPane, StatusBar, Switch, Table, TextArea, TextInput, Tone, ToolItem, Toolbar, Ui, Waker,
     WidgetId,
 };
+use rot_vault::generate;
 
 use crate::config::Config;
 use crate::dialogs;
-use crate::generate::{self, Spec};
+use crate::gen_dialog;
 use crate::keypage::{KeysPage, Work};
 use crate::model::{
     Entry, GENERIC_SCHEMA, NOTES, TextRows, URL, USERNAME, key_of, set_rows, sort_entries,
@@ -888,7 +889,14 @@ impl Secrets {
     }
 
     fn generator(&mut self, ui: &mut Ui, fill: bool) {
-        let spec = dialogs::generator(&self.config.generator, if fill { "Use" } else { "Copy" });
+        let presets = generate::presets_from_config(&self.config.generator.presets);
+        let selected = generate::default_index(&presets);
+        let spec = gen_dialog::generator(
+            self.component.clone(),
+            presets,
+            selected,
+            if fill { "Use" } else { "Copy" },
+        );
         self.open(ui, spec, Pending::Generator(fill));
     }
 
@@ -1180,8 +1188,8 @@ impl Secrets {
                 }
             }
             Pending::Generator(fill) => {
-                if let Some(text) = r.take_text(dialogs::PASSWORD)
-                    && (r.is(dialogs::OK) || r.is(dialogs::COPY))
+                if let Some(text) = r.take_text(gen_dialog::PASSWORD)
+                    && (r.is(dialogs::OK) || r.is(gen_dialog::COPY))
                 {
                     let text = zeroize::Zeroizing::new(text);
                     if fill && r.is(dialogs::OK) {
@@ -1249,8 +1257,13 @@ impl Secrets {
             .cloned();
         let Some(collection) = collection else { return };
         let secret = if r.bool(dialogs::GENERATE) == Some(true) {
-            match generate::generate(&Spec::from_config(&self.config.generator)) {
-                Ok(s) => s,
+            let presets = generate::presets_from_config(&self.config.generator.presets);
+            let recipe = presets
+                .get(generate::default_index(&presets))
+                .map(|p| p.recipe.clone())
+                .unwrap_or_default();
+            match generate::generate(&recipe) {
+                Ok(g) => g.secret,
                 Err(e) => {
                     self.problem(ui, e);
                     return;

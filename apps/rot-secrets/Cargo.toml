@@ -20,12 +20,13 @@ accessibility = ["rot-ui/accessibility"]
 anyhow.workspace = true
 async-io = "2"
 futures-lite = "2"
-getrandom = "0.3"
 rot-core.workspace = true
 rot-desktop = { path = "../../crates/rot-desktop" }
 rot-sys.workspace = true
 rot-ui = { path = "../../crates/rot-ui", default-features = false }
+rot-vault = { path = "../../crates/rot-vault" }
 serde.workspace = true
+toml.workspace = true
 zeroize = "1"
 
 [lints]

@@ -3,7 +3,7 @@ mod askpass;
 mod clip;
 mod config;
 mod dialogs;
-mod generate;
+mod gen_dialog;
 mod import;
 mod kdbx;
 mod keypage;
@@ -67,7 +67,7 @@ fn main() -> ExitCode {
 }
 
 fn run(page: Option<String>, preferences: Option<Option<String>>) -> Result<()> {
-    let read = standard::Config::<config::Config>::start(config::SCHEMA, &[])?;
+    let read = standard::Config::<config::Config>::start(config::SCHEMA, config::MIGRATIONS)?;
     rot_ui::set_icon_resolver(|name, px| rot_desktop::icons::lookup(name, px, 1));
     rot_ui::check_display()?;
     rot_ui::run(read, |ui, mut loaded, component| {
