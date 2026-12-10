@@ -116,11 +116,14 @@ package_rot-wm() {
 }
 
 package_rot-install() {
-  pkgdesc='Rot installer (terminal UI, unattended and first-boot modes)'
-  depends=(gcc-libs glibc arch-install-scripts rot-data rot-cli dosfstools e2fsprogs
+  pkgdesc='Rot installer (graphical, terminal UI, unattended and first-boot modes)'
+  depends=(gcc-libs glibc fontconfig wayland libxkbcommon inter-font lcms2 libheif
+           arch-install-scripts rot-data rot-cli dosfstools e2fsprogs
            btrfs-progs xfsprogs cryptsetup util-linux efibootmgr systemd ntfs-3g ntfsprogs)
+  optdepends=('networkmanager: Wi-Fi in the graphical installer (nmcli)'
+              'orca: screen reader (rot-install exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
-  install -Dm755 target/release/rot-install -t "$pkgdir/usr/bin"
+  _rot_ui_app rot-install Install
   install -Dm644 arch/install.example.toml -t "$pkgdir/usr/share/doc/rot-install"
 }
 

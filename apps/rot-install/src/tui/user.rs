@@ -2,10 +2,11 @@ use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Margin, Rect};
 use ratatui::text::Line;
-use rot_install::config::{InstallConfig, valid_hostname, valid_username};
+use rot_install::config::InstallConfig;
 
 use super::App;
 use super::widgets::{Field, SecretField, block, checkbox, dim, field_line, text};
+use crate::flow::user;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Row {
@@ -109,33 +110,16 @@ pub fn draw(app: &App, f: &mut Frame, area: Rect) {
 }
 
 fn check(s: &State) -> Result<(), String> {
-    if !valid_username(&s.name.value) {
-        return Err(
-            "Choose a user name: lowercase letters, digits, '-' or '_', starting with a letter."
-                .into(),
-        );
-    }
-    if !valid_hostname(&s.host.value) {
-        return Err("The computer name may use letters, digits and '-'.".into());
-    }
-    if s.full.value.contains(':') {
-        return Err("The full name must not contain ':'.".into());
-    }
-    if s.pass.value.is_empty() {
-        return Err("Choose a password.".into());
-    }
-    if s.pass.value != s.pass2.value {
-        return Err("The two passwords differ.".into());
-    }
-    if !s.admin {
-        if s.root.value.is_empty() {
-            return Err("Choose a root password (the user is not an administrator).".into());
-        }
-        if s.root.value != s.root2.value {
-            return Err("The two root passwords differ.".into());
-        }
-    }
-    Ok(())
+    user::check(&user::Account {
+        full_name: &s.full.value,
+        name: &s.name.value,
+        host: &s.host.value,
+        pass: &s.pass.value,
+        pass2: &s.pass2.value,
+        admin: s.admin,
+        root: &s.root.value,
+        root2: &s.root2.value,
+    })
 }
 
 pub fn key(app: &mut App, k: KeyEvent) {

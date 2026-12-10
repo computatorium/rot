@@ -1,44 +1,24 @@
-use std::collections::VecDeque;
-use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::mpsc::TryRecvError;
 
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Constraint, Layout, Margin, Rect};
 use ratatui::text::Line;
-use rot_sys::cancel::CancelToken;
 
 use super::App;
 use super::widgets::{Menu, block, bold, dim, text};
-use crate::engine::{self, Progress, Secrets};
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Status {
-    Planned,
-    Running,
-    Ok,
-    Failed,
-}
-
-struct Row {
-    phase: String,
-    index: u64,
-    label: String,
-    status: Status,
-}
+use crate::engine::Secrets;
+use crate::flow::steps::{self, Run, Status, Steps};
 
 #[derive(Default)]
 pub struct State {
-    rx: Option<Receiver<Progress>>,
-    cancel: CancelToken,
-    rows: Vec<Row>,
-    output: VecDeque<String>,
-    failure: Option<String>,
-    done: Option<Result<String, String>>,
+    run: Option<Run>,
+    steps: Steps,
 }
 
 pub fn enter(app: &mut App) {
     let Some(p) = app.review.prepared.clone() else {
-        app.progress.done = Some(Err("nothing to install".into()));
+        app.progress.steps.done = Some(Err("nothing to install".into()));
         return;
     };
     let secrets = Secrets {
@@ -50,91 +30,33 @@ pub fn enter(app: &mut App) {
             .is_some_and(|pl| pl.luks.is_some())
             .then(|| app.storage.pass.value.clone()),
     };
-    let (tx, rx) = channel();
-    let cancel = CancelToken::new();
     app.progress = State {
-        rx: Some(rx),
-        cancel: cancel.clone(),
-        ..State::default()
+        run: Some(steps::launch(app.env.clone(), p, secrets)),
+        steps: Steps::default(),
     };
-    let env = app.env.clone();
-    let digest = p.digest.clone();
-    std::thread::spawn(move || engine::run(&env, &p, &digest, secrets, cancel, tx));
 }
 
 pub fn tick(app: &mut App) {
     let s = &mut app.progress;
-    let Some(rx) = &s.rx else { return };
+    let Some(run) = &s.run else { return };
     loop {
-        match rx.try_recv() {
-            Ok(Progress::Event(v)) => {
-                let st = |k: &str| {
-                    v.get(k)
-                        .and_then(|x| x.as_str())
-                        .unwrap_or_default()
-                        .to_string()
-                };
-                let event = v.get("event").and_then(|x| x.as_str());
-                let (phase, index) = (
-                    st("phase"),
-                    v.get("index").and_then(|x| x.as_u64()).unwrap_or(0),
-                );
-                let set = |rows: &mut Vec<Row>, status| {
-                    if let Some(r) = rows
-                        .iter_mut()
-                        .rev()
-                        .find(|r| r.phase == phase && r.index == index)
-                    {
-                        r.status = status;
-                    }
-                };
-                match event {
-                    Some("dry-run") | Some("step-start") => s.rows.push(Row {
-                        phase: phase.clone(),
-                        index,
-                        label: st("label"),
-                        status: if event == Some("dry-run") {
-                            Status::Planned
-                        } else {
-                            Status::Running
-                        },
-                    }),
-                    Some("step-ok") => set(&mut s.rows, Status::Ok),
-                    Some("step-failed") => {
-                        set(&mut s.rows, Status::Failed);
-                        s.failure = Some(format!(
-                            "{} failed: {}\n\nRecovery: {}",
-                            st("label"),
-                            st("detail"),
-                            st("recovery")
-                        ));
-                    }
-                    Some("refused") => s.failure = Some(st("reason")),
-                    Some("output") => {
-                        s.output.push_back(st("line"));
-                        while s.output.len() > 200 {
-                            s.output.pop_front();
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            Ok(Progress::Finished(r)) => {
-                s.done = Some(r);
-                s.rx = None;
-                return;
-            }
+        match run.rx.try_recv() {
+            Ok(p) => s.steps.ingest(p),
             Err(TryRecvError::Empty) => return,
             Err(TryRecvError::Disconnected) => {
-                s.rx = None;
+                s.run = None;
                 return;
             }
+        }
+        if s.steps.done.is_some() {
+            s.run = None;
+            return;
         }
     }
 }
 
 pub fn keys(app: &App) -> &'static str {
-    if app.progress.done.is_some() {
+    if app.progress.steps.done.is_some() {
         "Enter quit"
     } else {
         "c cancel (stops the running command; the step's recovery note is shown)"
@@ -142,7 +64,7 @@ pub fn keys(app: &App) -> &'static str {
 }
 
 pub fn draw(app: &App, f: &mut Frame, area: Rect) {
-    let s = &app.progress;
+    let s = &app.progress.steps;
     let [list, out] =
         Layout::vertical([Constraint::Percentage(60), Constraint::Percentage(40)]).areas(area);
     let phase_w = s
@@ -194,24 +116,26 @@ pub fn draw(app: &App, f: &mut Frame, area: Rect) {
 
 pub fn key(app: &mut App, k: KeyEvent, ctrl_c: bool) {
     let s = &mut app.progress;
-    if s.done.is_some() {
+    if s.steps.done.is_some() {
         if matches!(k.code, KeyCode::Enter | KeyCode::F(10) | KeyCode::Char('q')) || ctrl_c {
             app.quit = true;
         }
         return;
     }
     if k.code == KeyCode::Char('c') || ctrl_c {
-        s.cancel.cancel();
+        if let Some(r) = &s.run {
+            r.cancel.cancel();
+        }
         app.error = Some("Cancelling: the running command is being stopped…".into());
     }
 }
 
 pub fn final_message(app: &App) -> Option<String> {
-    match &app.progress.done {
+    match &app.progress.steps.done {
         Some(Ok(m)) => Some(m.clone()),
         Some(Err(e)) => Some(format!(
             "rot-install stopped: {}",
-            app.progress.failure.as_deref().unwrap_or(e)
+            app.progress.steps.failure.as_deref().unwrap_or(e)
         )),
         None => None,
     }
