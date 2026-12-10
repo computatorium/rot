@@ -1,4 +1,4 @@
-use crate::widget::{Constraint, MeasureCx, Measured};
+use crate::widget::{Change, Constraint, MeasureCx, Measured};
 use rot_text::Align;
 
 use crate::geom::{Bounds, PxRect, px, snap};
@@ -89,8 +89,8 @@ impl<M: TableModel> IconGrid<M> {
         &self.model
     }
 
-    pub fn update<R>(&mut self, f: impl FnOnce(&mut M) -> R) -> R {
-        let r = f(&mut self.model);
+    pub fn update(&mut self, f: impl FnOnce(&mut M)) -> Change {
+        f(&mut self.model);
         let model = &self.model;
         self.sel.retain(|k| model.row_of_key(k).is_some());
         if self
@@ -102,7 +102,7 @@ impl<M: TableModel> IconGrid<M> {
         }
         self.hover = None;
         self.offset = self.offset.clamp(0.0, self.max_offset());
-        r
+        Change::Layout
     }
 
     pub fn selection(&self) -> &Selection {

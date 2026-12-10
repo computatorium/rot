@@ -151,10 +151,7 @@ impl Bindings {
             .cloned()
             .collect();
         if let Some(t) = self.table {
-            ui.update(t, |w| {
-                w.update(|m| m.rows = rows);
-                w.refresh()
-            });
+            ui.update(t, |w| w.update(|m| m.rows = rows));
         }
     }
 

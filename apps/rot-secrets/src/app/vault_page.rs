@@ -979,7 +979,7 @@ impl Secrets {
         ui.update(self.vault.tree, |t| {
             t.update(|m| {
                 m.cells_mut().map.clear();
-                m.set_roots(&[])
+                m.set_roots(&[]);
             })
         });
         ui.update(self.status, |s| s.set_field("vault", ""));

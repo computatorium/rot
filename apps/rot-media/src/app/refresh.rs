@@ -404,6 +404,7 @@ impl Media {
                 let _ = p.set_video(false);
             }
             drop(v);
+            rot_sys::mem::release_heap();
         }
     }
 

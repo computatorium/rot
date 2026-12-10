@@ -701,10 +701,7 @@ impl Fonts {
             .collect();
         let shown = rows.len();
         let total = self.entries.len();
-        ui.update(self.table, |t| {
-            t.update(|m| m.set(rows));
-            t.refresh()
-        });
+        ui.update(self.table, |t| t.update(|m| m.set(rows)));
         ui.update(self.status, |s| {
             s.set_field("count", format!("{shown} of {total} families"))
         });
@@ -772,6 +769,7 @@ impl Fonts {
         }
         self.refresh_details(ui);
         self.refresh_grid(ui);
+        ui.scroll_to_top(self.preview.id());
         self.refresh_preview(ui);
     }
 
@@ -847,10 +845,7 @@ impl Fonts {
                     .collect()
             })
             .unwrap_or_default();
-        ui.update(self.features, |t| {
-            t.update(|m| m.set(feature_rows));
-            t.refresh()
-        });
+        ui.update(self.features, |t| t.update(|m| m.set(feature_rows)));
         self.rebuild_axes(ui);
     }
 

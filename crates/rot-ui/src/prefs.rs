@@ -11,7 +11,8 @@ use crate::dialog::{
     Value,
 };
 use crate::fields::Field;
-use crate::layout::{Layout, Space, Track};
+use crate::form::{FormFill, form_row};
+use crate::layout::{Layout, Space};
 use crate::shortcut::Shortcuts;
 use crate::theme::Tone;
 use crate::ui::Ui;
@@ -297,12 +298,9 @@ fn make(
     with_reset: bool,
     nested: bool,
 ) -> Made {
-    ui.add(grid, Label::new(key.label.clone()), Layout::default());
-    let cell = ui.add(
-        grid,
-        Container::new(),
-        Layout::column().gap(Space::Xs).grow(1.0),
-    );
+    let form = form_row(ui, grid, FormFill::Control);
+    ui.add(form.label, Label::new(key.label.clone()), Layout::default());
+    let cell = form.control;
     let line = ui.add(cell, Container::new(), Layout::row().gap(Space::Sm));
     let grow = Layout::default().grow(1.0);
     let text_of = |v: Option<&Toml>| v.and_then(Toml::as_str).unwrap_or_default().to_string();
@@ -472,10 +470,7 @@ fn put(ui: &mut Ui, ctl: &Ctl, value: Option<&Toml>) {
             }
         }
         Ctl::Rows { table, .. } => {
-            ui.update(*table, |t| {
-                t.update(|m| m.set(value));
-                t.refresh()
-            });
+            ui.update(*table, |t| t.update(|m| m.set(value)));
         }
         Ctl::Literal(i) => {
             let t = value.map(ToString::to_string).unwrap_or_default();
@@ -683,20 +678,14 @@ impl PrefsLogic {
                     }
                 }
                 None => m.rows.push(t),
-            });
-            w.refresh()
+            })
         });
         self.store(ui, i);
     }
 
     fn add_page(&mut self, ui: &mut Ui, stack: Id<SidebarStack>) -> (WidgetId, usize) {
-        let m = ui.theme().metrics;
         let page = ui.add(stack, Container::new(), Layout::column().gap(Space::Md));
-        let grid = ui.add(
-            page,
-            Container::new(),
-            Layout::grid_cols(&[Track::Px(m.form_label_w), Track::Fr(1.0)]).gap(Space::Sm),
-        );
+        let grid = ui.add(page, Container::new(), Layout::column().gap(Space::Md));
         self.pages.push(page.id());
         (grid.id(), self.pages.len() - 1)
     }
@@ -847,8 +836,7 @@ impl DialogLogic for PrefsLogic {
                                     if r < m.rows.len() {
                                         m.rows.remove(r);
                                     }
-                                });
-                                w.refresh()
+                                })
                             });
                             self.store(ui, i);
                         }
@@ -868,8 +856,7 @@ impl DialogLogic for PrefsLogic {
                                         m.rows.swap(r, to);
                                         moved = true;
                                     }
-                                });
-                                w.refresh()
+                                })
                             });
                             if moved {
                                 ui.update(table, |w| w.select_row(to));
@@ -911,12 +898,7 @@ struct RowLogic {
 
 impl DialogLogic for RowLogic {
     fn build(&mut self, ui: &mut Ui, body: WidgetId, _primary: Option<Id<Button>>) {
-        let m = ui.theme().metrics;
-        let grid = ui.add(
-            body,
-            Container::new(),
-            Layout::grid_cols(&[Track::Px(m.form_label_w), Track::Fr(1.0)]).gap(Space::Sm),
-        );
+        let grid = ui.add(body, Container::new(), Layout::column().gap(Space::Md));
         let registry = Shortcuts::default();
         let cx = Context {
             registry: &registry,

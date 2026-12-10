@@ -821,7 +821,11 @@ impl Reader {
             t.asked.borrow_mut().clear();
             t.engine = None;
         }
-        ui.update(self.tree, |t| t.update(|m| m.set_roots(&[])));
+        ui.update(self.tree, |t| {
+            t.update(|m| {
+                m.set_roots(&[]);
+            })
+        });
         ui.update(self.marks, |l| l.set_rows(Vec::new()));
         ui.set_hidden(self.notice, false);
         ui.update(self.notice, |l| {
@@ -940,7 +944,7 @@ impl Reader {
         ui.update(self.tree, |t| {
             t.update(|m| {
                 *m.cells_mut() = cells;
-                m.set_roots(&roots)
+                m.set_roots(&roots);
             })
         });
         {
@@ -2022,7 +2026,7 @@ impl Reader {
         ui.update(self.tree, |t| {
             t.update(|m| {
                 let kids = m.cells().children(key);
-                m.set_children(key, &kids)
+                m.set_children(key, &kids);
             })
         });
     }

@@ -1,5 +1,5 @@
 use super::{text_origin, within};
-use crate::widget::{Constraint, MeasureCx, Measured};
+use crate::widget::{Change, Constraint, MeasureCx, Measured};
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt::Display;
@@ -806,10 +806,10 @@ impl<M: TableModel> Table<M> {
         &mut self.model
     }
 
-    pub fn update<R>(&mut self, f: impl FnOnce(&mut M) -> R) -> R {
-        let r = f(&mut self.model);
+    pub fn update(&mut self, f: impl FnOnce(&mut M)) -> Change {
+        f(&mut self.model);
         self.refresh();
-        r
+        Change::Layout
     }
 
     pub fn refresh(&mut self) -> bool {

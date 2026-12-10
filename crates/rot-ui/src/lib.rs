@@ -6,6 +6,7 @@ mod dialog;
 mod edit;
 pub mod env;
 pub mod fields;
+mod form;
 pub mod geom;
 mod image;
 pub mod layout;
@@ -38,6 +39,7 @@ pub use dialog::{
 };
 pub use edit::{EditKind, History, Step, TextEdit, wipe};
 pub use env::Env;
+pub use form::{FormFill, FormRow, form_row};
 pub use geom::{Bounds, PxRect};
 pub use image::{Image, ImageStore, icon, set_icon_resolver};
 pub use layout::{Align, Arrange, Direction, Justify, Layout, MAX_TRACKS, Size, Space, Track};

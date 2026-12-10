@@ -4,10 +4,10 @@ use std::time::Duration;
 use anyhow::Result;
 use rot_sys::secret::Secret;
 use rot_ui::{
-    Align, App, Button, ButtonStyle, ComboBox, Container, DialogId, DialogResult, Event, Id,
-    JobFailed, KeyCapture, Label, Layout, List, ListRow, LookOverride, MESSAGE_CONFIRM, MenuItem,
-    MenuSpec, Message, MessageDialog, RadioGroup, SearchField, Separator, SidebarStack, Space,
-    SpinBox, StatusBar, Switch, TextInput, Tone, Track, Ui, Waker, WidgetId, Wire,
+    Align, App, Button, ButtonStyle, ComboBox, Container, DialogId, DialogResult, Event, FormFill,
+    Id, JobFailed, KeyCapture, Label, Layout, List, ListRow, LookOverride, MESSAGE_CONFIRM,
+    MenuItem, MenuSpec, Message, MessageDialog, RadioGroup, SearchField, Separator, SidebarStack,
+    Space, SpinBox, StatusBar, Switch, TextInput, Tone, Track, Ui, Waker, WidgetId, Wire, form_row,
 };
 
 use crate::backends::bluez::{AgentEvent, Answer, AskKind};
@@ -1016,17 +1016,8 @@ impl Settings {
                 open: None,
             };
         }
-        let row = ui.add(
-            grp,
-            Container::new(),
-            Layout::grid_cols(&[
-                Track::MinMax(m.form_label_w, 1.0),
-                Track::Px(m.form_control_w),
-            ])
-            .gap(Space::Md)
-            .align(Align::Baseline),
-        );
-        let left = ui.add(row, Container::new(), Layout::column().gap(Space::Xs));
+        let form = form_row(ui, grp, FormFill::Label);
+        let left = form.label;
         ui.add(left, Label::new(item.label.clone()), Layout::default());
         if !item.description.is_empty() {
             ui.add(
@@ -1044,7 +1035,7 @@ impl Settings {
                 Layout::default(),
             )
         });
-        let cell = ui.add(row, Container::new(), Layout::row().gap(Space::Sm));
+        let cell = ui.add(form.control, Container::new(), Layout::row().gap(Space::Sm));
         let grow = Layout::default().grow(1.0);
         let busy = job_of(&item.kind).is_some_and(|j| self.busy(j));
         let mut reset = None;

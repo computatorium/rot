@@ -910,7 +910,7 @@ impl Editor {
         ui.update(self.files, |t| {
             t.update(|m| {
                 let nodes = files::list(&dir, m.cells_mut());
-                m.set_roots(&nodes)
+                m.set_roots(&nodes);
             })
         });
     }
@@ -919,10 +919,10 @@ impl Editor {
         ui.update(self.files, |t| {
             t.update(|m| {
                 let Some(dir) = m.cells().path(key).map(Path::to_path_buf) else {
-                    return false;
+                    return;
                 };
                 let nodes = files::list(&dir, m.cells_mut());
-                m.set_children(key, &nodes)
+                m.set_children(key, &nodes);
             })
         });
     }
