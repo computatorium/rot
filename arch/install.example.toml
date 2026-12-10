@@ -20,3 +20,7 @@ mode = { kind = "erase", disk = "serial:rotdisk" }
 filesystem = "btrfs"
 encrypt = false
 swap = { kind = "zram" }
+
+[security]
+secure_boot = false
+tpm2_unlock = false

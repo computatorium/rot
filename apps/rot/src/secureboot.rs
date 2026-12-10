@@ -1,0 +1,236 @@
+use std::path::Path;
+
+use anyhow::{Context, Result, bail};
+use clap::Subcommand;
+use rot_core::boot::{self, Loader};
+use rot_core::cli::{confirm, declined, emit};
+use rot_core::fmt;
+use rot_core::usage;
+use rot_install::files::Kernel;
+use rot_install::secure::{self, Firmware, Op};
+use rot_sys::fsutil;
+use rot_sys::process::Cmd;
+
+const PRESETS: &str = "/etc/mkinitcpio.d";
+
+#[derive(Subcommand)]
+pub enum SecureBootCmd {
+    Status,
+
+    Enable,
+
+    Tpm,
+}
+
+pub fn run(json: bool, yes: bool, cmd: SecureBootCmd) -> Result<()> {
+    match cmd {
+        SecureBootCmd::Status => emit(json, &Firmware::read(), print),
+        SecureBootCmd::Enable => enable(yes),
+        SecureBootCmd::Tpm => tpm(yes),
+    }
+}
+
+fn yes_no(v: bool) -> String {
+    if v { "yes" } else { "no" }.into()
+}
+
+fn print(f: &Firmware) {
+    print!(
+        "{}",
+        fmt::kv(&[
+            ("UEFI firmware", yes_no(f.uefi)),
+            ("Secure Boot active", yes_no(f.enabled)),
+            ("Firmware in setup mode", yes_no(f.setup_mode)),
+            ("TPM 2.0", yes_no(f.tpm2)),
+        ])
+    );
+}
+
+fn need_root(what: &str) -> Result<()> {
+    if !rot_sys::tools::is_root() {
+        usage!("{what} needs root; run it with sudo");
+    }
+    Ok(())
+}
+
+fn kernels() -> Result<Vec<Kernel>> {
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(PRESETS).with_context(|| format!("reading {PRESETS}"))? {
+        let path = entry?.path();
+        let Some(name) = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.strip_suffix(".preset"))
+        else {
+            continue;
+        };
+        let text = fsutil::read_capped(&path, 64 << 10)?;
+        let image = text
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("ALL_kver="))
+            .map(|v| v.trim_matches(['\'', '"']))
+            .and_then(|v| v.rsplit('/').next())
+            .filter(|v| !v.is_empty());
+        if let Some(image) = image {
+            out.push(Kernel {
+                package: name.into(),
+                image: image.into(),
+                initramfs: format!("initramfs-{name}"),
+            });
+        }
+    }
+    out.sort_by(|a, b| a.package.cmp(&b.package));
+    if out.is_empty() {
+        bail!("no kernel preset was found in {PRESETS}");
+    }
+    Ok(out)
+}
+
+fn efi_arch() -> Result<&'static str> {
+    match std::env::consts::ARCH {
+        "x86_64" => Ok("x64"),
+        "aarch64" => Ok("aa64"),
+        other => bail!("Secure Boot setup is not available on {other}"),
+    }
+}
+
+fn execute(question: &str, ops: &[Op], yes: bool) -> Result<()> {
+    for op in ops {
+        match op {
+            Op::Write { path, .. } => eprintln!("Write {path}"),
+            Op::Run { what, .. } => eprintln!("{what}"),
+        }
+    }
+    if !confirm(question, yes)? {
+        declined();
+        return Ok(());
+    }
+    for op in ops {
+        match op {
+            Op::Write {
+                path,
+                contents,
+                mode,
+            } => fsutil::atomic_write(Path::new(path), contents.as_bytes(), *mode)
+                .with_context(|| format!("writing {path}"))?,
+            Op::Run { what, argv, .. } => {
+                eprintln!("Running: {what}");
+                let Some((program, args)) = argv.split_first() else {
+                    continue;
+                };
+                let status = Cmd::tool(program)?
+                    .args(args)
+                    .interactive()
+                    .unbounded()
+                    .run_attached(&rot_sys::cancel::CancelToken::new())?;
+                if !status.success() {
+                    bail!(
+                        "{what} failed ({}); the steps before it were applied, run the command again after fixing the cause",
+                        rot_sys::process::describe_status(status)
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn pacman(packages: &[&str]) -> Op {
+    let mut argv: Vec<String> = ["pacman", "-S", "--needed", "--noconfirm"]
+        .iter()
+        .map(|a| a.to_string())
+        .collect();
+    argv.extend(packages.iter().map(|p| p.to_string()));
+    Op::Run {
+        what: format!("Install {}", packages.join(" ")),
+        argv,
+        secret: false,
+    }
+}
+
+fn enable(yes: bool) -> Result<()> {
+    need_root("setting up Secure Boot")?;
+    let fw = Firmware::read();
+    if !fw.uefi {
+        usage!("this computer did not start in UEFI mode, so Secure Boot is not available");
+    }
+    if !fw.setup_mode {
+        usage!(
+            "the firmware is not in setup mode. Open the firmware settings, clear or delete the Secure Boot keys (\"Reset to setup mode\"), start Rot again and repeat this command"
+        );
+    }
+    let info = boot::inspect();
+    let own_esp = info
+        .esp
+        .as_ref()
+        .is_some_and(|s| s.mount == Path::new("/boot"));
+    if info.loader != Loader::SystemdBoot || !own_esp {
+        usage!(
+            "Secure Boot setup needs systemd-boot with the EFI system partition mounted at /boot"
+        );
+    }
+    let kernels = kernels()?;
+    let arch = efi_arch()?;
+    let mut ops = vec![pacman(&secure::SECURE_BOOT_PACKAGES)];
+    ops.extend(secure::key_ops(arch));
+    ops.extend(secure::uki_ops(&kernels));
+    ops.push(secure::retire_entries(&kernels));
+    ops.push(Op::Run {
+        what: "Build the signed unified kernel images".into(),
+        argv: vec!["mkinitcpio".into(), "-P".into()],
+        secret: false,
+    });
+    ops.extend(secure::sign_ops(&kernels));
+    ops.push(Op::Run {
+        what: "Install the signed systemd-boot".into(),
+        argv: vec![
+            "bootctl".into(),
+            "install".into(),
+            "--esp-path=/boot".into(),
+        ],
+        secret: false,
+    });
+    if let Some(first) = kernels.first() {
+        ops.push(Op::Run {
+            what: "Boot the signed image by default".into(),
+            argv: vec![
+                "bootctl".into(),
+                "set-default".into(),
+                first.uki_name(false),
+            ],
+            secret: false,
+        });
+    }
+    execute(
+        "Create Rot's Secure Boot keys, enroll them with Microsoft's, and switch to signed unified kernel images?",
+        &ops,
+        yes,
+    )?;
+    eprintln!(
+        "Done. Restart and make sure Secure Boot is enabled in the firmware settings. If the disk is encrypted, `sudo rot secureboot tpm` then binds it to the TPM."
+    );
+    Ok(())
+}
+
+fn tpm(yes: bool) -> Result<()> {
+    need_root("binding the disk to the TPM")?;
+    let fw = Firmware::read();
+    if !fw.tpm2 {
+        usage!("this computer has no TPM 2.0 device");
+    }
+    let cmdline = fsutil::read_capped(Path::new(secure::KERNEL_CMDLINE), 64 << 10)
+        .with_context(|| format!("reading {}", secure::KERNEL_CMDLINE))?;
+    let Some(device) = secure::luks_device(&cmdline) else {
+        usage!("the root file system is not on an encrypted volume that Rot set up");
+    };
+    let unified = Path::new(secure::PCR_PUBLIC_KEY).exists();
+    let ops = [
+        pacman(&secure::TPM_PACKAGES),
+        secure::tpm_op(&device, unified, false),
+    ];
+    execute(
+        "Unlock the disk automatically with the TPM? The command asks for the disk passphrase once.",
+        &ops,
+        yes,
+    )
+}

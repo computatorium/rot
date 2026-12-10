@@ -173,14 +173,14 @@ packages = ["zram-generator"]
 id = "services"
 name = "Service defaults"
 category = "system"
-description = "Enables the useful services of every installed group at boot: oomd, fstrim, paccache, reflector, fwupd refresh, power profiles, firewall, Bluetooth, printing discovery and snapper timers; disables the NetworkManager wait-online delay. Only services Rot enabled itself are reverted when the group is removed; services you enabled or disabled yourself are left alone."
+description = "Enables the useful services of every installed group: oomd, fstrim, paccache, reflector, fwupd refresh, power profiles, firewall, AppArmor and snapper timers, and on demand Bluetooth (when an adapter appears), printing (cups socket) and Avahi discovery (avahi socket); disables the NetworkManager wait-online delay. Only services Rot enabled itself are reverted when the group is removed; services you enabled or disabled yourself are left alone."
 rot = ["rot-services"]
 
 [[group]]
 id = "tuning"
 name = "System tuning"
 category = "system"
-description = "Lean sysctl (cache pressure, dirty writeback, BBR with fq, inotify), per-device IO schedulers (none for NVMe, mq-deadline for SSD, bfq for disks), a 500 MB journal cap, systemd-oomd and 10 s stop timeouts. Remove the group to return to kernel and systemd defaults."
+description = "Lean sysctl (cache pressure, dirty writeback, BBR with fq, inotify), kernel and network hardening that keeps debuggers working (restricted kernel pointers and dmesg, ptrace scope 1, no unprivileged BPF, protected links, no setuid core dumps, no ICMP redirects), per-device IO schedulers (none for NVMe, mq-deadline for SSD, bfq for disks), a 500 MB journal cap, systemd-oomd and 10 s stop timeouts. Remove the group to return to kernel and systemd defaults."
 packages = ["pacman-contrib", "util-linux"]
 rot = ["rot-tuning"]
 
@@ -188,7 +188,8 @@ rot = ["rot-tuning"]
 id = "firewall"
 name = "Firewall"
 category = "system"
-description = "nftables with a quiet profile: inbound traffic is dropped except replies, ICMP, DHCPv6 and mDNS; outbound and forwarding are open. Open ports with nft files in /etc/rot/firewall.d (for example `add rule inet rot input tcp dport 22 accept`), or remove the group."
+description = "nftables with a quiet profile: inbound traffic is dropped except replies, rate-limited ICMP, DHCPv6 and mDNS from the local network; outbound is open and forwarding is dropped. Open ports with nft files in /etc/rot/firewall.d (for example `add rule inet rot input tcp dport 22 accept`)."
+removal_warning = "Without the firewall every service listening on this computer is reachable from the network it is connected to."
 packages = ["nftables"]
 rot = ["rot-firewall"]
 
@@ -234,7 +235,7 @@ packages = ["qt5ct", "qt6ct", "gnome-themes-extra", "adwaita-icon-theme", "adwai
 id = "security"
 name = "Security"
 category = "system"
-description = "AppArmor, the audit daemon and the Lynis security scanner. The firewall is the separate firewall group."
+description = "AppArmor (enabled in the kernel and at boot with its stock profiles), the audit daemon and the Lynis security scanner. The firewall is the separate firewall group."
 packages = ["apparmor", "audit", "lynis"]
 
 [[group]]
@@ -723,28 +724,28 @@ groups = ["base", "kernel", "kernel-arm64", "firmware", "asahi", "rot-cli", "rot
 id = "console"
 name = "Console"
 description = "A capable console system without a graphical session."
-groups = ["base", "kernel", "kernel-arm64", "firmware", "asahi", "rot-cli", "rot-installer", "network", "tuning", "services", "shell", "firewall", "mirrors", "microcode", "console-tools", "storage-tools", "zram", "firmware-updates"]
+groups = ["base", "kernel", "kernel-arm64", "firmware", "asahi", "rot-cli", "rot-installer", "network", "tuning", "services", "shell", "firewall", "security", "security", "mirrors", "microcode", "console-tools", "storage-tools", "zram", "firmware-updates"]
 
 [[profile]]
 id = "minimal"
 name = "Rot Minimal"
 description = "A lean graphical desktop with Foot and Firefox."
 desktop = "rot"
-groups = ["base", "kernel", "kernel-arm64", "firmware", "asahi", "rot-cli", "rot-installer", "network", "tuning", "services", "shell", "firewall", "mirrors", "microcode", "storage-tools", "zram", "audio", "bluetooth", "desktop-base", "toolkits", "graphics-mesa", "graphics-pc", "foot", "firefox"]
+groups = ["base", "kernel", "kernel-arm64", "firmware", "asahi", "rot-cli", "rot-installer", "network", "tuning", "services", "shell", "firewall", "security", "mirrors", "microcode", "storage-tools", "zram", "audio", "bluetooth", "desktop-base", "toolkits", "graphics-mesa", "graphics-pc", "foot", "firefox"]
 
 [[profile]]
 id = "standard"
 name = "Rot Standard"
 description = "The complete desktop: applications, media, printing and snapshots."
 desktop = "rot"
-groups = ["base", "kernel", "kernel-lts", "kernel-arm64", "firmware", "asahi", "rot-cli", "rot-installer", "network", "tuning", "services", "shell", "firewall", "mirrors", "microcode", "console-tools", "storage-tools", "snapshots", "zram", "audio", "bluetooth", "desktop-base", "toolkits", "rot-apps", "graphics-mesa", "graphics-pc", "foot", "firefox", "multimedia", "printing", "firmware-updates", "aur-helper", "fonts-international", "accessibility"]
+groups = ["base", "kernel", "kernel-lts", "kernel-arm64", "firmware", "asahi", "rot-cli", "rot-installer", "network", "tuning", "services", "shell", "firewall", "security", "mirrors", "microcode", "console-tools", "storage-tools", "snapshots", "zram", "audio", "bluetooth", "desktop-base", "toolkits", "rot-apps", "graphics-mesa", "graphics-pc", "foot", "firefox", "multimedia", "printing", "firmware-updates", "aur-helper", "fonts-international", "accessibility"]
 
 [[profile]]
 id = "workstation"
 name = "Workstation"
 description = "Standard plus development, containers, virtualization and office."
 desktop = "rot"
-groups = ["base", "kernel", "kernel-lts", "kernel-arm64", "firmware", "asahi", "rot-cli", "rot-installer", "network", "tuning", "services", "shell", "firewall", "mirrors", "microcode", "console-tools", "storage-tools", "snapshots", "zram", "audio", "bluetooth", "desktop-base", "toolkits", "rot-apps", "graphics-mesa", "graphics-pc", "foot", "firefox", "multimedia", "printing", "firmware-updates", "aur-helper", "fonts-international", "fonts-programming", "accessibility", "devel-base", "devel-rust", "devel-python", "containers", "virtualization", "office", "networking-tools"]
+groups = ["base", "kernel", "kernel-lts", "kernel-arm64", "firmware", "asahi", "rot-cli", "rot-installer", "network", "tuning", "services", "shell", "firewall", "security", "mirrors", "microcode", "console-tools", "storage-tools", "snapshots", "zram", "audio", "bluetooth", "desktop-base", "toolkits", "rot-apps", "graphics-mesa", "graphics-pc", "foot", "firefox", "multimedia", "printing", "firmware-updates", "aur-helper", "fonts-international", "fonts-programming", "accessibility", "devel-base", "devel-rust", "devel-python", "containers", "virtualization", "office", "networking-tools"]
 
 [[profile]]
 id = "gaming"

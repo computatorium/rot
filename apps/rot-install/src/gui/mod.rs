@@ -117,6 +117,7 @@ fn initial() -> InstallConfig {
         locale: "en_US.UTF-8".into(),
         extra_locales: Vec::new(),
         keymap: "us".into(),
+        security: Default::default(),
         timezone: "UTC".into(),
         profile: "standard".into(),
         add_groups: BTreeSet::new(),
@@ -711,6 +712,12 @@ impl Installer {
         self.form.fs = combo_index(ui, s.fs).unwrap_or(0);
         self.form.swap = combo_index(ui, s.swap).unwrap_or(0);
         self.form.encrypt = checked(ui, s.encrypt);
+        self.form.tpm2 = checked(ui, s.tpm);
+        self.form.secure_boot = checked(ui, s.secure_boot);
+        let firmware = self.env.facts.firmware;
+        let (tpm, secure_boot) = (s.tpm, s.secure_boot);
+        ui.set_hidden(tpm, !(self.form.encrypt && firmware.tpm2));
+        ui.set_hidden(secure_boot, !firmware.setup_mode);
         let size = s.size;
         self.fit_size(ui);
         let auto = checked(ui, self.w.storage.size_auto);
@@ -1104,6 +1111,7 @@ impl Installer {
             }
             self.luks = a;
         }
+        self.cfg.security = self.form.security(&self.env.facts.firmware);
         self.choice = Some(c);
         self.go(ui, 1);
     }

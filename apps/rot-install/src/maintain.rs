@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow, bail};
@@ -16,6 +17,7 @@ pub struct Opts {
     pub dry_run: bool,
     pub yes: bool,
     pub log: PathBuf,
+    pub luks: Cell<Option<Secret>>,
 }
 
 pub fn stamp() -> String {
@@ -110,14 +112,18 @@ fn efi_entries(snap: &Snapshot) -> Result<Vec<EfiEntry>> {
     Ok(remove::parse_efibootmgr(&out.stdout_str()))
 }
 
-fn passphrase(device: &str) -> Result<Secret> {
-    if let Some(v) = rot_sys::secret::take_env("ROT_INSTALL_LUKS_PASSPHRASE") {
+fn passphrase(device: &str, given: &Cell<Option<Secret>>) -> Result<Secret> {
+    if let Some(v) = given.take() {
         return Ok(v);
     }
     crate::prompt_hidden(&format!("Passphrase of {device}: "))
 }
 
-fn find_receipt(snap: &Snapshot, given: Option<&Path>) -> Result<Receipt> {
+fn find_receipt(
+    snap: &Snapshot,
+    given: Option<&Path>,
+    luks: &Cell<Option<Secret>>,
+) -> Result<Receipt> {
     if let Some(p) = given {
         return Receipt::load(p);
     }
@@ -133,7 +139,7 @@ fn find_receipt(snap: &Snapshot, given: Option<&Path>) -> Result<Receipt> {
     let mut found = Vec::new();
     for p in candidates {
         let pass = if p.fstype.as_deref() == Some("crypto_LUKS") {
-            Some(passphrase(&p.path)?)
+            Some(passphrase(&p.path, luks)?)
         } else {
             None
         };
@@ -165,7 +171,7 @@ pub fn uninstall(o: &Opts, receipt: Option<&Path>) -> Result<()> {
         rot_core::usage!("removing an installation needs root; nothing was changed");
     }
     let snap = snapshot()?;
-    let receipt = find_receipt(&snap, receipt)?;
+    let receipt = find_receipt(&snap, receipt, &o.luks)?;
     let removal: Removal =
         remove::plan_removal(&receipt, &snap, &efi_entries(&snap)?).map_err(|r| anyhow!("{r}"))?;
     for l in removal.describe() {

@@ -1,5 +1,8 @@
-use rot_install::config::{StorageChoice, check_passphrase as check_passphrase_rule};
-use rot_install::system::grub_luks_keymap_warning;
+use rot_install::config::{
+    SecurityChoice, StorageChoice, check_passphrase as check_passphrase_rule,
+};
+use rot_install::secure::Firmware;
+use rot_install::system::{grub_luks_keymap_warning, grub_pbkdf2_warning};
 use rot_storage::units::{GIB, MIB};
 use rot_storage::{Filesystem, Ids, Mode, Snapshot, Swap, alongside_bounds};
 use rot_sys::secret::Secret;
@@ -19,6 +22,8 @@ pub const SWAPS: [(&str, Swap); 5] = [
 pub struct Form {
     pub fs: usize,
     pub encrypt: bool,
+    pub secure_boot: bool,
+    pub tpm2: bool,
     pub swap: usize,
     pub size: String,
 }
@@ -33,6 +38,13 @@ impl Form {
             .get(self.swap)
             .copied()
             .unwrap_or(("None", Swap::None))
+    }
+
+    pub fn security(&self, firmware: &Firmware) -> SecurityChoice {
+        SecurityChoice {
+            secure_boot: self.secure_boot && firmware.setup_mode,
+            tpm2_unlock: self.encrypt && self.tpm2 && firmware.tpm2,
+        }
     }
 
     pub fn adopt(&mut self, c: &StorageChoice) {
@@ -86,6 +98,9 @@ pub fn preview(
     let mut detail = plan.describe();
     if let Some(w) = grub_luks_keymap_warning(&plan, keymap) {
         detail.push(format!("Warning: {w}"));
+    }
+    if let Some(w) = grub_pbkdf2_warning(&plan) {
+        detail.push(w);
     }
     Ok(Preview { detail })
 }

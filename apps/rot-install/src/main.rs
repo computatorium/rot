@@ -5,6 +5,7 @@ mod gui;
 mod maintain;
 mod tui;
 
+use std::cell::Cell;
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -61,12 +62,29 @@ struct Args {
     log: PathBuf,
 }
 
-fn main() -> ExitCode {
-    rot_sys::secret::harden_process();
-    cli::finish("rot-install", real_main(Args::parse()))
+struct Given {
+    user: Option<Secret>,
+    root: Option<Secret>,
+    luks: Option<Secret>,
 }
 
-fn real_main(a: Args) -> Result<()> {
+impl Given {
+    fn take() -> Given {
+        Given {
+            user: rot_sys::secret::take_env("ROT_INSTALL_PASSWORD"),
+            root: rot_sys::secret::take_env("ROT_INSTALL_ROOT_PASSWORD"),
+            luks: rot_sys::secret::take_env("ROT_INSTALL_LUKS_PASSPHRASE"),
+        }
+    }
+}
+
+fn main() -> ExitCode {
+    let given = Given::take();
+    rot_sys::secret::harden_process();
+    cli::finish("rot-install", real_main(Args::parse(), given))
+}
+
+fn real_main(a: Args, given: Given) -> Result<()> {
     if a.list_disks || a.dry_run {
         rot_sys::signal::default_sigpipe();
     }
@@ -75,6 +93,7 @@ fn real_main(a: Args) -> Result<()> {
             dry_run: a.dry_run,
             yes: a.yes,
             log: a.log,
+            luks: Cell::new(given.luks),
         };
         return if a.remove_layer {
             maintain::remove_layer(&o)
@@ -87,7 +106,7 @@ fn real_main(a: Args) -> Result<()> {
         return list_disks(&env, a.json);
     }
     match a.config {
-        Some(path) => unattended(env, &path, a.yes),
+        Some(path) => unattended(env, &path, a.yes, given),
         None => {
             if !env.dry_run && !env.is_root() {
                 usage!("run the installer as root (or try it with --dry-run)");
@@ -106,7 +125,7 @@ fn graphical() -> bool {
         && rot_ui::check_display().is_ok()
 }
 
-fn unattended(env: Env, path: &std::path::Path, yes: bool) -> Result<()> {
+fn unattended(env: Env, path: &std::path::Path, yes: bool, given: Given) -> Result<()> {
     let text = rot_sys::fsutil::read_capped(path, 1 << 20)
         .with_context(|| format!("cannot read {}", path.display()))?;
     let cfg: InstallConfig = match toml::from_str(&text) {
@@ -128,7 +147,7 @@ fn unattended(env: Env, path: &std::path::Path, yes: bool) -> Result<()> {
     if !env.is_root() {
         usage!("installing needs root; nothing was changed");
     }
-    let secrets = secrets(&p)?;
+    let secrets = secrets(&p, given)?;
     if !maintain::confirm(p.confirm_word(), yes)? {
         return Ok(());
     }
@@ -175,9 +194,9 @@ fn print_steps(env: &Env, p: &Prepared) -> Result<()> {
 
 type Rule = fn(&Secret) -> Result<(), String>;
 
-fn secrets(p: &Prepared) -> Result<Secrets> {
-    let get = |var: &str, what: &str, rule: Rule| -> Result<Secret> {
-        if let Some(v) = rot_sys::secret::take_env(var) {
+fn secrets(p: &Prepared, given: Given) -> Result<Secrets> {
+    let get = |var: &str, given: Option<Secret>, what: &str, rule: Rule| -> Result<Secret> {
+        if let Some(v) = given {
             rule(&v).map_err(|m| anyhow!("{var}: {m}"))?;
             return Ok(v);
         }
@@ -195,6 +214,7 @@ fn secrets(p: &Prepared) -> Result<Secrets> {
     };
     let user = get(
         "ROT_INSTALL_PASSWORD",
+        given.user,
         &format!("Password for {}", p.cfg.user.name),
         check_password,
     )?;
@@ -203,6 +223,7 @@ fn secrets(p: &Prepared) -> Result<Secrets> {
     } else {
         Some(get(
             "ROT_INSTALL_ROOT_PASSWORD",
+            given.root,
             "Password for root",
             check_password,
         )?)
@@ -210,6 +231,7 @@ fn secrets(p: &Prepared) -> Result<Secrets> {
     let luks = match &p.plan {
         Some(plan) if plan.luks.is_some() => Some(get(
             "ROT_INSTALL_LUKS_PASSPHRASE",
+            given.luks,
             "Disk encryption passphrase",
             check_passphrase,
         )?),

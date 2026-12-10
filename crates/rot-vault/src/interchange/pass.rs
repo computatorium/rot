@@ -6,7 +6,7 @@ use rot_sys::cancel::CancelToken;
 use rot_sys::process::Cmd;
 use rot_sys::secret::Secret;
 
-use super::{Record, run, tool_error};
+use super::{Record, SECRET_OUTPUT, run, tool_error};
 use crate::edit::EntryDraft;
 use crate::error::{Result, VaultError};
 
@@ -107,8 +107,9 @@ pub(crate) fn import(
             .collect();
         let cmd = Cmd::tool("gpg")
             .map_err(tool_error)?
-            .args(["--decrypt", "--batch", "--quiet"])
-            .arg(&file);
+            .args(["--decrypt", "--batch", "--quiet", "--"])
+            .arg(&file)
+            .max_output(SECRET_OUTPUT);
         match run(&cmd, cancel, "gpg") {
             Ok(plain) => out.push(parse(&title, folder, &String::from_utf8_lossy(&plain))),
             Err(_) if cancel.is_cancelled() => {

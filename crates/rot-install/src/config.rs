@@ -3,6 +3,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use rot_core::catalog::Catalog;
 use rot_storage::{EspChoice, Filesystem, Ids, Mode, Request, Swap};
 use rot_sys::secret::Secret;
+
+use crate::secure::Firmware;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -44,6 +46,24 @@ pub struct InstallConfig {
 
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub storage: Option<StorageChoice>,
+
+    #[serde(default, skip_serializing_if = "SecurityChoice::is_default")]
+    pub security: SecurityChoice,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SecurityChoice {
+    #[serde(default)]
+    pub secure_boot: bool,
+    #[serde(default)]
+    pub tpm2_unlock: bool,
+}
+
+impl SecurityChoice {
+    pub fn is_default(&self) -> bool {
+        *self == SecurityChoice::default()
+    }
 }
 
 fn yes() -> bool {
@@ -109,6 +129,7 @@ pub struct Facts {
     pub charsets: BTreeMap<String, String>,
     pub timezones: BTreeSet<String>,
     pub keymaps: BTreeSet<String>,
+    pub firmware: Firmware,
 }
 
 const RESERVED_USERS: &[&str] = &[
@@ -317,6 +338,25 @@ impl InstallConfig {
         }
         if self.multilib && facts.platform != "pc" {
             bad("multilib", "multilib exists only on x86_64".into());
+        }
+        let encrypted = self.storage.as_ref().is_some_and(|s| s.encrypt);
+        if self.security.secure_boot && !facts.firmware.setup_mode {
+            bad(
+                "security.secure_boot",
+                "Secure Boot can be set up only while the firmware is in setup mode (clear its Secure Boot keys in the firmware settings); after installing, `sudo rot secureboot enable` does the same".into(),
+            );
+        }
+        if self.security.tpm2_unlock && !encrypted {
+            bad(
+                "security.tpm2_unlock",
+                "TPM unlock needs disk encryption (storage.encrypt)".into(),
+            );
+        }
+        if self.security.tpm2_unlock && !facts.firmware.tpm2 {
+            bad(
+                "security.tpm2_unlock",
+                "this computer has no TPM 2.0 device".into(),
+            );
         }
         out
     }
