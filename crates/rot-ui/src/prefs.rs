@@ -325,7 +325,7 @@ fn make(
     nested: bool,
 ) -> Made {
     let form = form_row(ui, grid, FormFill::Control);
-    let titled = with_reset.then(|| Mark::title(ui, form.label, &key.label));
+    let titled = with_reset.then(|| Mark::title(ui, form.label, &key.label, &[]));
     if titled.is_none() {
         ui.add(form.label, Label::new(key.label.clone()), Layout::default());
     }

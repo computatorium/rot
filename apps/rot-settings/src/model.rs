@@ -1,4 +1,6 @@
-use rot_core::schema::Ty;
+use rot_core::schema::{Applies, Ty};
+use rot_search::{Field, Index};
+use rot_ui::prefs::controls::NumberSpec;
 use toml::Value;
 
 use crate::live::Op;
@@ -21,17 +23,8 @@ impl Choice {
 
 #[derive(Clone, Debug)]
 pub enum Control {
-    Choice {
-        options: Vec<Choice>,
-        radio: bool,
-    },
-    Number {
-        min: f64,
-        max: f64,
-        step: f64,
-        integer: bool,
-        suffix: String,
-    },
+    Choice { options: Vec<Choice>, radio: bool },
+    Number { spec: NumberSpec, integer: bool },
     Switch,
 
     Text,
@@ -39,6 +32,10 @@ pub enum Control {
     Field(Ty),
 
     Chord,
+
+    Subset { from: String },
+
+    List,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -47,6 +44,18 @@ pub enum State {
     Number(f64),
     On(bool),
     Text(String),
+    Strings(Vec<String>),
+}
+
+fn strings(v: Option<&Value>) -> Vec<String> {
+    v.and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 impl Control {
@@ -56,11 +65,12 @@ impl Control {
                 v.and_then(Value::as_str)
                     .and_then(|s| options.iter().position(|o| o.value == s)),
             ),
-            Control::Number { min, .. } => State::Number(match v {
+            Control::Number { spec, .. } => State::Number(match v {
                 Some(Value::Integer(i)) => *i as f64,
                 Some(Value::Float(f)) => *f,
-                _ => *min,
+                _ => spec.min,
             }),
+            Control::Subset { .. } | Control::List => State::Strings(strings(v)),
             Control::Switch => State::On(v.and_then(Value::as_bool).unwrap_or(false)),
             Control::Text | Control::Field(_) | Control::Chord => {
                 State::Text(v.and_then(Value::as_str).unwrap_or("").to_string())
@@ -75,13 +85,9 @@ impl Control {
                 .map(|o| Value::String(o.value.clone()))
                 .ok_or_else(|| "no such choice".to_string()),
             (Control::Choice { .. }, State::Choice(None)) => Err("nothing selected".into()),
-            (
-                Control::Number {
-                    min, max, integer, ..
-                },
-                State::Number(n),
-            ) => {
-                if !n.is_finite() || n < min || n > max {
+            (Control::Number { spec, integer }, State::Number(n)) => {
+                let (min, max) = (spec.min, spec.max);
+                if !n.is_finite() || *n < min || *n > max {
                     return Err(format!("{n} is outside {min}..{max}"));
                 }
                 Ok(if *integer {
@@ -94,6 +100,9 @@ impl Control {
             (Control::Text, State::Text(t)) if t.contains('\0') => Err("must be text".into()),
             (Control::Text | Control::Field(_), State::Text(t)) => Ok(Value::String(t.clone())),
             (Control::Chord, State::Text(t)) => Ok(Value::String(t.clone())),
+            (Control::Subset { .. } | Control::List, State::Strings(l)) => {
+                Ok(Value::Array(l.iter().cloned().map(Value::String).collect()))
+            }
             _ => Err("the control does not match the setting".into()),
         }
     }
@@ -156,12 +165,8 @@ pub enum Kind {
     },
 
     Level {
-        min: f64,
-        max: f64,
-        step: f64,
-        decimals: usize,
+        spec: NumberSpec,
         value: f64,
-        suffix: &'static str,
         op: Op,
     },
 
@@ -185,6 +190,13 @@ pub enum Kind {
 }
 
 #[derive(Clone, Debug)]
+pub struct Fallback {
+    pub op: Op,
+    pub label: String,
+    pub modified: bool,
+}
+
+#[derive(Clone, Debug)]
 pub struct Item {
     pub id: String,
     pub label: String,
@@ -192,6 +204,9 @@ pub struct Item {
     pub keywords: Vec<String>,
     pub link: Option<Link>,
     pub kind: Kind,
+    pub advanced: bool,
+    pub applies: Applies,
+    pub fallback: Option<Fallback>,
 }
 
 impl Item {
@@ -203,7 +218,26 @@ impl Item {
             keywords: Vec::new(),
             link: None,
             kind,
+            advanced: false,
+            applies: Applies::Live,
+            fallback: None,
         }
+    }
+    pub fn advanced(mut self, on: bool) -> Item {
+        self.advanced = on;
+        self
+    }
+    pub fn applies(mut self, a: Applies) -> Item {
+        self.applies = a;
+        self
+    }
+    pub fn fallback(mut self, op: Op, label: impl Into<String>, modified: bool) -> Item {
+        self.fallback = Some(Fallback {
+            op,
+            label: label.into(),
+            modified,
+        });
+        self
     }
     pub fn describe(mut self, d: impl Into<String>) -> Item {
         self.description = d.into();
@@ -243,67 +277,124 @@ pub struct Page {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Hit {
+pub struct Spot {
     pub page: usize,
     pub group: usize,
-    pub item: usize,
+    pub item: Option<usize>,
+    pub entry: usize,
 }
 
-pub fn search(pages: &[Page], query: &str) -> Vec<Hit> {
-    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
-    if words.is_empty() {
-        return Vec::new();
-    }
-    let mut hits: Vec<(u32, Hit)> = Vec::new();
-    for (pi, p) in pages.iter().enumerate() {
-        let page_text = format!("{} {}", p.title, p.keywords.join(" ")).to_lowercase();
-        for (gi, g) in p.groups.iter().enumerate() {
-            let group_text = g.title.to_lowercase();
-            for (ii, it) in g.items.iter().enumerate() {
-                let label = it.label.to_lowercase();
-                let keys = it.keywords.join(" ").to_lowercase();
-                let desc = it.description.to_lowercase();
-                let mut score = 0;
-                let all = words.iter().all(|w| {
-                    let s = if label.contains(w.as_str()) {
-                        0
-                    } else if keys.contains(w.as_str()) {
-                        1
-                    } else if desc.contains(w.as_str()) {
-                        2
-                    } else if group_text.contains(w.as_str()) || page_text.contains(w.as_str()) {
-                        3
-                    } else {
-                        return false;
+pub struct Entry {
+    pub group: &'static str,
+    pub label: &'static str,
+    pub keywords: &'static [&'static str],
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Found {
+    pub spot: Spot,
+    pub title: Vec<std::ops::Range<usize>>,
+}
+
+pub struct Finder {
+    index: Index,
+    spots: Vec<Spot>,
+}
+
+impl Finder {
+    pub fn new(pages: &[Page], catalog: impl Fn(&str) -> &'static [Entry]) -> Finder {
+        let mut index = Index::new();
+        let mut spots: Vec<Spot> = Vec::new();
+        let mut add = |index: &mut Index,
+                       spot: Spot,
+                       title: &str,
+                       keywords: &str,
+                       description: &str,
+                       crumb: &str| {
+            index.add(
+                spots.len() as u32,
+                [
+                    (Field::Title, title),
+                    (Field::Keywords, keywords),
+                    (Field::Description, description),
+                    (Field::Crumb, crumb),
+                ],
+            );
+            spots.push(spot);
+        };
+        for (pi, p) in pages.iter().enumerate() {
+            let page_keywords = p.keywords.join(" ");
+            for (gi, g) in p.groups.iter().enumerate() {
+                let crumb = format!("{} {} {}", p.title, g.title, page_keywords);
+                for (ii, it) in g.items.iter().enumerate() {
+                    let spot = Spot {
+                        page: pi,
+                        group: gi,
+                        item: Some(ii),
+                        entry: 0,
                     };
-                    score += s;
-                    true
-                });
-                if all {
-                    hits.push((
-                        score,
-                        Hit {
-                            page: pi,
-                            group: gi,
-                            item: ii,
-                        },
-                    ));
+                    add(
+                        &mut index,
+                        spot,
+                        &it.label,
+                        &it.keywords.join(" "),
+                        &it.description,
+                        &crumb,
+                    );
                 }
             }
+            for (ei, e) in catalog(p.id).iter().enumerate() {
+                let known = p
+                    .groups
+                    .iter()
+                    .flat_map(|g| g.items.iter())
+                    .any(|i| i.label.eq_ignore_ascii_case(e.label));
+                if known {
+                    continue;
+                }
+                let spot = Spot {
+                    page: pi,
+                    group: 0,
+                    item: None,
+                    entry: ei,
+                };
+                let crumb = format!("{} {} {}", p.title, e.group, page_keywords);
+                add(&mut index, spot, e.label, &e.keywords.join(" "), "", &crumb);
+            }
         }
+        Finder { index, spots }
     }
-    hits.sort_by_key(|(s, h)| (*s, h.page, h.group, h.item));
-    hits.into_iter().map(|(_, h)| h).collect()
+
+    pub fn find(&self, query: &str) -> Vec<Found> {
+        self.index
+            .search(query)
+            .into_iter()
+            .filter_map(|h| {
+                Some(Found {
+                    spot: *self.spots.get(h.id as usize)?,
+                    title: h.title,
+                })
+            })
+            .collect()
+    }
 }
 
 pub fn filter_rows(rows: &[(String, String)], query: &str) -> Vec<usize> {
-    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
-    rows.iter()
-        .enumerate()
-        .filter(|(_, (a, b))| {
-            let t = format!("{a} {b}").to_lowercase();
-            words.iter().all(|w| t.contains(w.as_str()))
-        })
-        .map(|(i, _)| i)
-        .collect()
+    if query.trim().is_empty() {
+        return (0..rows.len()).collect();
+    }
+    let mut index = Index::new();
+    for (i, (a, b)) in rows.iter().enumerate() {
+        index.add(
+            i as u32,
+            [(Field::Title, a.as_str()), (Field::Description, b.as_str())],
+        );
+    }
+    let mut keep: Vec<usize> = index
+        .search(query)
+        .into_iter()
+        .map(|h| h.id as usize)
+        .collect();
+    keep.sort_unstable();
+    keep
 }

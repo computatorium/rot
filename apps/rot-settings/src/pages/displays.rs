@@ -4,6 +4,7 @@ use crate::backends::outputs::{Head, HeadCfg, Mode, Transform};
 use crate::live::{Feed, Op};
 use crate::model::{Group, Item, Kind, Page};
 use crate::store::{self, Env, Layers, Target};
+use rot_ui::prefs::controls::NumberSpec;
 
 pub const ID: &str = "displays";
 
@@ -12,6 +13,8 @@ pub const KEEP_SECONDS: u64 = 15;
 pub const SCALE_PRESETS: [f64; 5] = [1.0, 1.25, 1.5, 1.75, 2.0];
 pub const SCALE_MIN: f64 = 0.25;
 pub const SCALE_MAX: f64 = 8.0;
+const SCALE_STEP: f64 = 0.05;
+const DEFAULT_SCALE: f64 = 1.0;
 const POS_LIMIT: f64 = 32_768.0;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -422,28 +425,29 @@ fn groups(st: &DisplayState, busy: bool) -> Vec<Group> {
                 id(&name, "scale-custom"),
                 "Custom scale",
                 Kind::Level {
-                    min: SCALE_MIN,
-                    max: SCALE_MAX,
-                    step: 0.05,
-                    decimals: 2,
+                    spec: NumberSpec::level(SCALE_MIN, SCALE_MAX, SCALE_STEP, 2, "\u{d7}", true),
                     value: d.scale,
-                    suffix: "\u{d7}",
                     op: Op::OutScale {
                         head: name.clone(),
                         value: d.scale,
                     },
                 },
+            )
+            .keywords(["resolution", "scaling", "zoom", "hidpi"])
+            .fallback(
+                Op::OutScale {
+                    head: name.clone(),
+                    value: DEFAULT_SCALE,
+                },
+                "1.00\u{d7}",
+                (d.scale - DEFAULT_SCALE).abs() > f64::EPSILON,
             ),
             Item::new(
                 id(&name, "x"),
                 "Position X",
                 Kind::Level {
-                    min: -POS_LIMIT,
-                    max: POS_LIMIT,
-                    step: 1.0,
-                    decimals: 0,
+                    spec: NumberSpec::level(-POS_LIMIT, POS_LIMIT, 1.0, 0, " px", false),
                     value: f64::from(d.x),
-                    suffix: " px",
                     op: Op::OutX {
                         head: name.clone(),
                         value: f64::from(d.x),
@@ -456,12 +460,8 @@ fn groups(st: &DisplayState, busy: bool) -> Vec<Group> {
                 id(&name, "y"),
                 "Position Y",
                 Kind::Level {
-                    min: -POS_LIMIT,
-                    max: POS_LIMIT,
-                    step: 1.0,
-                    decimals: 0,
+                    spec: NumberSpec::level(-POS_LIMIT, POS_LIMIT, 1.0, 0, " px", false),
                     value: f64::from(d.y),
-                    suffix: " px",
                     op: Op::OutY {
                         head: name.clone(),
                         value: f64::from(d.y),

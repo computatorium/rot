@@ -236,21 +236,26 @@ impl Key {
     }
 
     pub fn default_text(&self) -> String {
-        match (&self.default, &self.ty) {
-            (None, _) => "not set".to_string(),
-            (Some(Value::Boolean(b)), _) => if *b { "on" } else { "off" }.to_string(),
-            (Some(Value::String(s)), Ty::Choice(c)) => c
-                .iter()
-                .find(|(v, _)| v == s)
-                .map_or_else(|| s.clone(), |(_, l)| l.clone()),
-            (Some(Value::String(s)), _) if s.is_empty() => "empty".to_string(),
-            (Some(Value::String(s)), _) => s.clone(),
-            (Some(v), _) if self.is_number() => {
-                number(v).map_or_else(String::new, |n| self.number_text(n))
-            }
-            (Some(Value::Array(a)), _) => plural(a.len() as f64, "item", "items"),
-            (Some(Value::Table(t)), _) => plural(t.len() as f64, "entry", "entries"),
-            (Some(v), _) => v.to_string(),
+        self.default
+            .as_ref()
+            .map_or_else(|| "not set".to_string(), |v| self.value_text(v))
+    }
+
+    pub fn value_text(&self, value: &Value) -> String {
+        match value {
+            Value::Boolean(b) => if *b { "on" } else { "off" }.to_string(),
+            Value::String(s) => match &self.ty {
+                Ty::Choice(c) => c
+                    .iter()
+                    .find(|(v, _)| v == s)
+                    .map_or_else(|| s.clone(), |(_, l)| l.clone()),
+                _ if s.is_empty() => "empty".to_string(),
+                _ => s.clone(),
+            },
+            v if self.is_number() => number(v).map_or_else(String::new, |n| self.number_text(n)),
+            Value::Array(a) => plural(a.len() as f64, "item", "items"),
+            Value::Table(t) => plural(t.len() as f64, "entry", "entries"),
+            v => v.to_string(),
         }
     }
 

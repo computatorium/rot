@@ -1,29 +1,63 @@
 use crate::backends::audio::{AudioState, Device};
 use crate::live::{Feed, Op};
 use crate::model::{Group, Item, Kind, Page};
+use rot_ui::prefs::controls::NumberSpec;
 
 pub const ID: &str = "sound";
 
 pub const MAX_PERCENT: f64 = 150.0;
+const DEFAULT_PERCENT: u16 = 100;
+const LEVEL_STEP: f64 = 5.0;
 
 fn level(id: String, label: &str, percent: u16, op: Op) -> Item {
     Item::new(
         id,
         label,
         Kind::Level {
-            min: 0.0,
-            max: MAX_PERCENT,
-            step: 5.0,
-            decimals: 0,
+            spec: NumberSpec::level(0.0, MAX_PERCENT, LEVEL_STEP, 0, " %", true),
             value: f64::from(percent),
-            suffix: " %",
             op,
         },
     )
 }
 
-fn mute(id: String, on: bool, op: Op) -> Item {
-    Item::new(id, "Mute", Kind::Flip { on, op })
+fn volume(id: String, label: &str, device: u32, percent: u16) -> Item {
+    level(
+        id,
+        label,
+        percent,
+        Op::AudioVolume {
+            id: device,
+            percent: f64::from(percent),
+        },
+    )
+    .fallback(
+        Op::AudioVolume {
+            id: device,
+            percent: f64::from(DEFAULT_PERCENT),
+        },
+        format!("{DEFAULT_PERCENT} %"),
+        percent != DEFAULT_PERCENT,
+    )
+}
+
+fn mute(id: String, device: u32, on: bool) -> Item {
+    Item::new(
+        id,
+        "Mute",
+        Kind::Flip {
+            on,
+            op: Op::AudioMute { id: device, on },
+        },
+    )
+    .fallback(
+        Op::AudioMute {
+            id: device,
+            on: false,
+        },
+        "off",
+        on,
+    )
 }
 
 fn device_group(
@@ -62,25 +96,10 @@ fn device_group(
     ];
     if let Some(d) = devices.iter().find(|d| Some(d.id) == default) {
         items.push(
-            level(
-                format!("sound.{prefix}.volume"),
-                "Volume",
-                d.percent,
-                Op::AudioVolume {
-                    id: d.id,
-                    percent: f64::from(d.percent),
-                },
-            )
-            .keywords(["loudness", "level"]),
+            volume(format!("sound.{prefix}.volume"), "Volume", d.id, d.percent)
+                .keywords(["loudness", "level"]),
         );
-        items.push(mute(
-            format!("sound.{prefix}.mute"),
-            d.muted,
-            Op::AudioMute {
-                id: d.id,
-                on: d.muted,
-            },
-        ));
+        items.push(mute(format!("sound.{prefix}.mute"), d.id, d.muted));
     }
     Group::new(title, items)
 }
@@ -127,25 +146,15 @@ pub fn page(feed: &Feed<AudioState>) -> Page {
                     (false, false) => s.title.clone(),
                 };
                 apps.push(
-                    level(
+                    volume(
                         format!("sound.stream.{}.volume", s.id),
                         &s.app,
+                        s.id,
                         s.percent,
-                        Op::AudioVolume {
-                            id: s.id,
-                            percent: f64::from(s.percent),
-                        },
                     )
                     .describe(what),
                 );
-                apps.push(mute(
-                    format!("sound.stream.{}.mute", s.id),
-                    s.muted,
-                    Op::AudioMute {
-                        id: s.id,
-                        on: s.muted,
-                    },
-                ));
+                apps.push(mute(format!("sound.stream.{}.mute", s.id), s.id, s.muted));
             }
             if apps.is_empty() {
                 apps.push(Item::new(

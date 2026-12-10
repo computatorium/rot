@@ -245,9 +245,24 @@ fn write_file(env: &Env, target: Target, key: &str, value: &Value) -> Result<boo
     Ok(true)
 }
 
-pub fn reset(env: &Env, target: Target, key: &str) -> Result<Saved, String> {
+pub fn reset(env: &Env, keys: &[(Target, String)]) -> Result<Saved, String> {
     let _files = FILES.lock();
-    let changed = rot_core::config::unset_key(&target.user_path(env), key, &validator(env, target))
-        .map_err(|e| format!("{e:#}"))?;
-    Ok(settle(env, target, changed))
+    let mut changed: Vec<Target> = Vec::new();
+    for (target, key) in keys {
+        let removed =
+            rot_core::config::unset_key(&target.user_path(env), key, &validator(env, *target))
+                .map_err(|e| format!("{e:#}"))?;
+        if removed && !changed.contains(target) {
+            changed.push(*target);
+        }
+    }
+    let applied = changed
+        .iter()
+        .map(|t| apply(env, *t))
+        .find(Result::is_err)
+        .unwrap_or(Ok(()));
+    Ok(Saved {
+        changed: !changed.is_empty(),
+        applied,
+    })
 }

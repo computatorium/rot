@@ -1,7 +1,9 @@
 use std::cell::RefCell;
+use std::ops::Range;
 
 use rot_core::schema::{Applies, Key};
 
+use crate::Span;
 use crate::layout::{Align, Layout, Space};
 use crate::theme::Tone;
 use crate::ui::Ui;
@@ -438,7 +440,12 @@ pub struct Mark {
 }
 
 impl Mark {
-    pub fn title(ui: &mut Ui, label_cell: impl Into<WidgetId>, text: &str) -> Mark {
+    pub fn title(
+        ui: &mut Ui,
+        label_cell: impl Into<WidgetId>,
+        text: &str,
+        marks: &[Range<usize>],
+    ) -> Mark {
         let m = ui.theme().metrics;
         let row = ui.add(
             label_cell,
@@ -452,7 +459,15 @@ impl Mark {
         );
         let dot = ui.add(slot, Label::new(DOT).tone(Tone::Accent), Layout::default());
         ui.set_hidden(dot, true);
-        ui.add(row, Label::new(text), Layout::default());
+        let (bg, fg) = {
+            let list = &ui.theme().list;
+            (list.selection, list.selection_text)
+        };
+        let spans = marks
+            .iter()
+            .map(|r| Span::new(r.clone()).background(bg).color(fg))
+            .collect();
+        ui.add(row, Label::new(text).spans(spans), Layout::default());
         Mark { dot, reset: None }
     }
 
