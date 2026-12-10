@@ -49,6 +49,8 @@ pub struct Storage {
     pub fs: Id<ComboBox>,
     pub swap: Id<ComboBox>,
     pub encrypt: Id<Checkbox>,
+    pub tpm: Id<Checkbox>,
+    pub secure_boot: Id<Checkbox>,
     pub advanced: Id<Button>,
     pub advanced_box: Id<Container>,
     pub size: Id<SpinBox>,
@@ -430,6 +432,16 @@ pub fn build(
         Checkbox::new("Encrypt this disk", false),
         Layout::default(),
     );
+    let tpm = ui.add(
+        g,
+        Checkbox::new("Unlock automatically with this computer's TPM", false),
+        Layout::default(),
+    );
+    let secure_boot = ui.add(
+        g,
+        Checkbox::new("Set up Secure Boot with Rot's own keys", false),
+        Layout::default(),
+    );
     let (pass, pass_a) = field(ui, g, "Passphrase", TextInput::password());
     let (pass2, pass_b) = field(ui, g, "Repeat passphrase", TextInput::password());
     let (size_box, size_rows) = field(ui, g, "Space for Rot", Container::new());
@@ -476,6 +488,8 @@ pub fn build(
         fs,
         swap,
         encrypt,
+        tpm,
+        secure_boot,
         advanced,
         advanced_box,
         size,
