@@ -2,6 +2,8 @@
 pub enum VaultError {
     #[error(transparent)]
     Kdbx(#[from] rot_kdbx::Error),
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
     #[error("no such entry")]
     NoEntry,
     #[error("no such folder: {0}")]

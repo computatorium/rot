@@ -1,10 +1,13 @@
 mod edit;
+mod export;
 mod generate;
 mod get;
 mod health;
+mod import;
 mod init;
 mod keyfile;
 mod ls;
+mod merge;
 mod passwd;
 mod show;
 mod totp;
@@ -96,6 +99,14 @@ enum Command {
     Passwd(passwd::Passwd),
     /// Create a key file
     KeyFile(keyfile::KeyFile),
+    /// Import entries from another password manager or browser
+    Import(import::Import),
+    /// Write the vault unencrypted as KeePass XML, CSV or Bitwarden JSON
+    Export(export::Export),
+    /// Merge another KeePass vault file into this one
+    Merge(merge::Merge),
+    /// List or merge sync conflict copies of the vault
+    Conflicts(merge::Conflicts),
 }
 
 #[derive(Args, Clone)]
@@ -173,6 +184,10 @@ fn dispatch(cli: Cli) -> Result<()> {
         Command::Init(a) => init::run(&ctx, &a),
         Command::Passwd(a) => passwd::run(&ctx, &a),
         Command::KeyFile(a) => keyfile::run(&a),
+        Command::Import(a) => import::run(&ctx, &a),
+        Command::Export(a) => export::run(&ctx, &a),
+        Command::Merge(a) => merge::run(&ctx, &a),
+        Command::Conflicts(a) => merge::list(&ctx, &a),
     }
 }
 

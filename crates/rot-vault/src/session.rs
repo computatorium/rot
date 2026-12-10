@@ -1,9 +1,10 @@
 use std::collections::HashMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rot_kdbx::file::{self, Backup, Identity, SaveReport, VaultFile};
+use rot_kdbx::merge::{self, MergeReport};
 use rot_kdbx::{CompositeKey, Database, Uuid};
 use rot_sys::cancel::CancelToken;
 use rot_sys::secret::Secret;
@@ -21,6 +22,13 @@ use crate::view::{
 };
 
 const KDF_TARGET: Duration = Duration::from_secs(1);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Synced {
+    Unchanged,
+    Reloaded,
+    Merged(MergeReport),
+}
 
 pub struct NewVault {
     pub name: String,
@@ -41,6 +49,10 @@ pub struct Session {
     dirty: bool,
     flags: HashMap<Uuid, HealthFlags>,
     pwned: pwned::Cache,
+}
+
+pub fn conflicts(vault: &Path) -> Vec<PathBuf> {
+    file::conflict_copies(vault)
 }
 
 fn now() -> i64 {
@@ -214,21 +226,37 @@ impl Session {
         Ok(report)
     }
 
-    pub fn sync(&mut self) -> Result<bool> {
+    pub fn sync(&mut self) -> Result<Synced> {
         if !file::changed(&self.file)? {
-            return Ok(false);
+            return Ok(Synced::Unchanged);
         }
-        if self.dirty {
-            return Err(rot_kdbx::Error::ChangedOnDisk.into());
-        }
-        let (db, file) = file::load(&self.file.path, &self.key).map_err(|e| match e {
+        let (disk, file) = file::load(&self.file.path, &self.key).map_err(|e| match e {
             rot_kdbx::Error::WrongKey => rot_kdbx::Error::KeyChangedOnDisk,
             other => other,
         })?;
-        self.db = db;
-        self.file = file;
         self.flags.clear();
-        Ok(true)
+        if self.dirty {
+            let report = merge::merge(&mut self.db, &disk, now());
+            self.file = file;
+            return Ok(Synced::Merged(report));
+        }
+        self.db = disk;
+        self.file = file;
+        Ok(Synced::Reloaded)
+    }
+
+    pub fn merge_file(&mut self, other: &Path, key: Option<&CompositeKey>) -> Result<MergeReport> {
+        let (theirs, _) = file::load(other, key.unwrap_or(&self.key))?;
+        let report = merge::merge(&mut self.db, &theirs, now());
+        if report != MergeReport::default() {
+            self.dirty = true;
+            self.flags.clear();
+        }
+        Ok(report)
+    }
+
+    pub(crate) fn database(&self) -> &Database {
+        &self.db
     }
 
     pub fn health(&mut self, opts: &HealthOptions) -> HealthReport {
