@@ -12,8 +12,8 @@ use rot_ui::{
     Container, DialogBody, DialogButton, DialogId, DialogResult, DialogSpec, Event, FILE_OK,
     FileDialog, FindBar, Fit, IconGrid, Id, Image, JobFailed, KeyPress, Label, Layout, List,
     ListRow, Menu, MenuBar, MenuItem, MenuSpec, Message, Separator, Space, SpinBox, SplitPane,
-    StatusBar, Table, TableModel, Tabs, Tone, ToolItem, Toolbar, TreeCells, TreeData, TreeNode, Ui,
-    Waker, WidgetId,
+    StatusBar, Table, TableModel, Tabs, Tone, ToolItem, Toolbar, ToolbarView, TreeCells, TreeData,
+    TreeNode, Ui, Waker, WidgetId,
 };
 
 use crate::Start;
@@ -308,6 +308,8 @@ pub struct Reader {
     last_level: f32,
     last_link: Option<Target>,
     file_dialog: Option<DialogId>,
+    save_dialog: Option<DialogId>,
+    toolbar_view: ToolbarView,
     after_save: Option<Then>,
     ctx: Option<Context>,
     bookmarks: Vec<usize>,
@@ -340,9 +342,10 @@ fn file_name(path: &Path) -> String {
     )
 }
 
-fn menu_bar(state: &State) -> MenuBar {
+fn menu_bar(state: &State, toolbar: bool) -> MenuBar {
     rot_ui::standard_menu_bar(MenuSpec {
         close: Some("Close document"),
+        toolbar: Some(toolbar),
         zoom: true,
         fullscreen: true,
         file: vec![
@@ -350,6 +353,7 @@ fn menu_bar(state: &State) -> MenuBar {
             rot_ui::recent_item(state.docs.iter().map(|e| e.path.as_str())),
             MenuItem::separator(),
             MenuItem::new("Save annotations", "save"),
+            MenuItem::new("Save as\u{2026}", "save_as"),
             MenuItem::new("Refresh", "refresh"),
             MenuItem::new("Print\u{2026}", "print"),
             MenuItem::new("Properties", "properties"),
@@ -464,7 +468,12 @@ impl Reader {
         let m = ui.theme().metrics;
         let root = ui.root();
         ui.set_layout(root, Layout::column().align(Align::Stretch));
-        let menu = ui.add(root, menu_bar(&state), Layout::default());
+        let toolbar_view = ToolbarView::load("reader");
+        let menu = ui.add(
+            root,
+            menu_bar(&state, toolbar_view.shown()),
+            Layout::default(),
+        );
         let bar = ui.add(
             root,
             Container::new(),
@@ -474,6 +483,7 @@ impl Reader {
                 .align(Align::Center),
         );
         let tools = ui.add(bar, toolbar(), Layout::default());
+        toolbar_view.apply(ui, tools);
         let spin = ui.add(bar, SpinBox::new(1.0, MAX_PAGES, 1.0), Layout::default());
         let total = ui.add(bar, Label::new("").tone(Tone::Muted), Layout::default());
         let zoom_box = ui.add(
@@ -583,6 +593,8 @@ impl Reader {
             last_level: 0.0,
             last_link: None,
             file_dialog: None,
+            save_dialog: None,
+            toolbar_view,
             after_save: None,
             ctx: None,
             bookmarks: Vec::new(),
@@ -1244,6 +1256,7 @@ impl Reader {
         let dirty = self.doc.as_ref().is_some_and(|d| d.dirty);
         let pdf = has && self.is_pdf();
         self.enable(ui, "save", dirty);
+        self.enable(ui, "save_as", pdf);
         self.enable(ui, "print", has && pdf && self.can_print);
         self.enable(ui, "highlight", pdf);
         self.enable(ui, "add_note", pdf);
@@ -1459,6 +1472,15 @@ impl Reader {
         }
     }
 
+    fn save_as_dialog(&mut self, ui: &mut Ui) {
+        let Some(d) = &self.doc else { return };
+        let mut dlg = FileDialog::save(file_name(&d.path)).filter("PDF documents", &["*.pdf"]);
+        if let Some(dir) = d.path.parent() {
+            dlg = dlg.start(dir.to_path_buf());
+        }
+        self.save_dialog = Some(ui.open_file_dialog(dlg));
+    }
+
     fn open_dialog(&mut self, ui: &mut Ui) {
         let mut dlg = FileDialog::open().multiple(false);
         if let Some(d) = self.doc.as_ref().and_then(|d| d.path.parent()) {
@@ -1642,7 +1664,9 @@ impl Reader {
         for (item, on) in items.iter_mut().zip(enabled) {
             item.enabled = on;
         }
-        Menu::new(items)
+        let mut menu = Menu::new(items);
+        menu.auto_mnemonics();
+        menu
     }
 
     fn action(&mut self, ui: &mut Ui) {
@@ -1707,6 +1731,18 @@ impl Reader {
                 && self.guard(ui, Then::Open(p.clone()))
             {
                 self.open_path(ui, p, None);
+            }
+            return;
+        }
+        if self.save_dialog == Some(id) {
+            self.save_dialog = None;
+            if result.is(FILE_OK)
+                && let Some(p) = result.paths().into_iter().next()
+                && let Some(d) = &self.doc
+            {
+                d.handle.send(Request::SaveAs(p.clone()));
+                self.after_save = Some(Then::Open(p));
+                self.say(ui, "Saving\u{2026}");
             }
             return;
         }
@@ -1837,6 +1873,8 @@ impl Reader {
             }
             "open" => self.open_dialog(ui),
             "save" => self.save(ui, Then::Nothing),
+            "save_as" => self.save_as_dialog(ui),
+            "toolbar" => self.toolbar_view.toggle(ui, self.tools, self.menu),
             "refresh" => {
                 if self.guard(ui, Then::Reload) {
                     self.run_then(ui, Then::Reload);

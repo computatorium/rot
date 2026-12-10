@@ -199,6 +199,8 @@ pub struct Viewer {
     apps: Option<Arc<Vec<AppEntry>>>,
 
     menu: Id<MenuBar>,
+    tools_row: Id<Container>,
+    toolbar_view: rot_ui::ToolbarView,
     tools: Id<Toolbar>,
     chrome: Vec<WidgetId>,
     main: Id<Container>,
@@ -335,7 +337,12 @@ impl Viewer {
         let info_rows = Rc::new(RefCell::new(Vec::new()));
         let root = ui.root();
         ui.set_layout(root, Layout::column().align(Align::Stretch));
-        let menu = ui.add(root, menu_bar(&cfg, &recent), Layout::default());
+        let toolbar_view = rot_ui::ToolbarView::load("image");
+        let menu = ui.add(
+            root,
+            menu_bar(&cfg, &recent, toolbar_view.shown()),
+            Layout::default(),
+        );
         let bar = ui.add(
             root,
             Container::new(),
@@ -432,6 +439,8 @@ impl Viewer {
             thumbs,
             apps: None,
             menu,
+            tools_row: bar,
+            toolbar_view,
             tools,
             chrome: vec![menu.id(), bar.id(), sep.id(), status.id()],
             main,
@@ -1022,6 +1031,9 @@ impl Viewer {
         for id in &self.chrome {
             ui.set_hidden(*id, fs);
         }
+        if !fs {
+            self.toolbar_view.apply(ui, self.tools_row);
+        }
         ui.set_hidden(self.main, br);
         ui.set_hidden(self.grid, !br);
         let many = self.folder.borrow().len() > 1;
@@ -1096,12 +1108,12 @@ impl Viewer {
         self.enable(
             ui,
             "undo",
-            self.session.as_ref().is_some_and(|s| !s.ops.is_empty()),
+            self.session.as_ref().is_some_and(|s| s.history.can_undo()),
         );
         self.enable(
             ui,
             "redo",
-            self.session.as_ref().is_some_and(|s| !s.redo.is_empty()),
+            self.session.as_ref().is_some_and(|s| s.history.can_redo()),
         );
         self.enable(ui, "save", self.dirty());
         self.enable(ui, "save_as", editable);
@@ -1398,8 +1410,8 @@ impl Viewer {
             return;
         };
         let (cur, orig) = (session.current.clone(), session.original.clone());
-        let ops = session.ops.clone();
-        let redo = session.redo.last().copied();
+        let ops = session.history.done().to_vec();
+        let redo = session.history.next_redo().copied();
         if matches!(step, Step::Undo) && ops.is_empty()
             || matches!(step, Step::Redo) && redo.is_none()
         {
@@ -1455,20 +1467,15 @@ impl Viewer {
         let Some(s) = &mut self.session else { return };
         let label = match step {
             Step::Do(op) => {
-                s.ops.push(op);
-                s.redo.clear();
+                s.history.record(op);
                 op.label().to_string()
             }
             Step::Undo => {
-                if let Some(op) = s.ops.pop() {
-                    s.redo.push(op);
-                }
+                s.history.undo();
                 "Undid the last edit".to_string()
             }
             Step::Redo => {
-                if let Some(op) = s.redo.pop() {
-                    s.ops.push(op);
-                }
+                s.history.redo();
                 "Redid the edit".to_string()
             }
         };
@@ -1574,7 +1581,7 @@ impl Viewer {
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         let summary = s.summary();
         let path = s.path.clone();
-        let lossless = edit::lossless(&path, &path, &s.ops);
+        let lossless = edit::lossless(&path, &path, s.history.done());
         let mut m =
             MessageDialog::confirm("Save changes", format!("Overwrite {name}?"), "Overwrite")
                 .destructive()
@@ -1596,7 +1603,7 @@ impl Viewer {
         let Some(s) = &self.session else { return };
         let frame = s.current.clone();
         let source = s.path.clone();
-        let ops = s.ops.clone();
+        let ops = s.history.done().to_vec();
         let quality = self.cfg.image.jpeg_quality;
         let target = path.clone();
         self.say(ui, format!("Saving {}\u{2026}", path.display()));
@@ -2091,6 +2098,7 @@ impl Viewer {
                     self.goto(ui, i);
                 }
             }
+            "toolbar" => self.toolbar_view.toggle(ui, self.tools_row, self.menu),
             "zoom_in" => self.zoom_step(ui, 1),
             "zoom_out" => self.zoom_step(ui, -1),
             "zoom_fit" | "zoom_reset" => self.set_fit(ui, Fit::Window),
@@ -2336,7 +2344,7 @@ impl Viewer {
     }
 }
 
-fn menu_bar(cfg: &Config, recent: &Recent) -> MenuBar {
+fn menu_bar(cfg: &Config, recent: &Recent, toolbar: bool) -> MenuBar {
     let ratios: Vec<MenuItem> = RATIOS
         .iter()
         .enumerate()
@@ -2353,14 +2361,19 @@ fn menu_bar(cfg: &Config, recent: &Recent) -> MenuBar {
             MenuItem::new("Save", "save"),
             MenuItem::new("Save as\u{2026}", "save_as"),
             MenuItem::separator(),
-            MenuItem::new("Open with\u{2026}", "open_with"),
-            MenuItem::new("Show in Explorer", "reveal"),
-            MenuItem::new("Show on map", "open_map"),
-            MenuItem::new("Copy path", "copy_path"),
-            MenuItem::separator(),
-            MenuItem::new("Rename\u{2026}", "rename"),
-            MenuItem::new("Move to trash", "trash"),
-            MenuItem::new("Delete permanently\u{2026}", "delete"),
+            MenuItem::submenu(
+                "File actions",
+                Menu::new(vec![
+                    MenuItem::new("Open with\u{2026}", "open_with"),
+                    MenuItem::new("Show in Explorer", "reveal"),
+                    MenuItem::new("Show on map", "open_map"),
+                    MenuItem::new("Copy path", "copy_path"),
+                    MenuItem::separator(),
+                    MenuItem::new("Rename\u{2026}", "rename"),
+                    MenuItem::new("Move to trash", "trash"),
+                    MenuItem::new("Delete permanently\u{2026}", "delete"),
+                ]),
+            ),
         ],
         edit: vec![
             MenuItem::new("Undo", "undo"),
@@ -2425,6 +2438,7 @@ fn menu_bar(cfg: &Config, recent: &Recent) -> MenuBar {
                 MenuItem::new("Random", "random"),
             ],
         )],
+        toolbar: Some(toolbar),
         ..MenuSpec::default()
     })
 }

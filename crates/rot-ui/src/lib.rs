@@ -67,7 +67,7 @@ pub use scrollbar::{Part as ScrollPart, Thumb as ScrollThumb};
 pub use shortcut::{Chord, Scope, ShortcutError, Shortcuts};
 
 pub use smithay_client_toolkit::shell::wlr_layer::Layer;
-pub use standard::{KeyMap, MenuSpec, standard_menu_bar};
+pub use standard::{KeyMap, MenuSpec, ToolbarView, standard_menu_bar};
 pub use surfaces::{OutputEvent, OutputId, OutputInfo, SurfaceId};
 pub use textarea::{Case, Highlighter, Mark, SortOpts, TextArea, TextAreaOptions};
 pub use theme::SynRole;

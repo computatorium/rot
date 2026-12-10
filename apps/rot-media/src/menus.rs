@@ -33,6 +33,10 @@ pub fn bar(recent: &Recent) -> MenuBar {
             MenuItem::separator(),
             MenuItem::new("Save queue as…", "save_queue"),
         ],
+        edit: vec![
+            MenuItem::new("Copy location", "copy"),
+            MenuItem::new("Select all", "select_all"),
+        ],
         view: vec![
             MenuItem::new("Now playing", "page.now"),
             MenuItem::new("Queue", "page.queue"),

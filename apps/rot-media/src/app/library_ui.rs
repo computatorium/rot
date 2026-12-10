@@ -193,6 +193,39 @@ impl Media {
         }
     }
 
+    pub(super) fn select_all(&self, ui: &mut Ui) {
+        let keys = |n: usize| (0..n as u64).collect::<Vec<u64>>();
+        match self.page {
+            Page::Now => {}
+            Page::Queue => {
+                let all = ui
+                    .get(self.ids.queue)
+                    .map(|t| keys(t.model().entries.len()));
+                if let Some(all) = all {
+                    ui.update(self.ids.queue, |t| t.select_keys(&all));
+                }
+            }
+            Page::Tracks => {
+                let all = ui.get(self.ids.tracks).map(|t| keys(t.model().songs.len()));
+                if let Some(all) = all {
+                    ui.update(self.ids.tracks, |t| t.select_keys(&all));
+                }
+            }
+            Page::Albums => {
+                let all = keys(self.members.first().map_or(0, Vec::len));
+                ui.update(self.ids.albums, |g| g.select_keys(&all));
+            }
+            Page::Artists => {
+                let all = keys(self.members.get(1).map_or(0, Vec::len));
+                ui.update(self.ids.artists, |t| t.select_keys(&all));
+            }
+            Page::Genres => {
+                let all = keys(self.members.get(2).map_or(0, Vec::len));
+                ui.update(self.ids.genres, |t| t.select_keys(&all));
+            }
+        }
+    }
+
     pub(super) fn row_paths(&self, ui: &Ui, page: Page, key: u64) -> Vec<String> {
         let Ok(k) = usize::try_from(key) else {
             return Vec::new();

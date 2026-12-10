@@ -107,6 +107,13 @@ fn main() {
 fn run(targets: Vec<app::Target>, preferences: Option<Option<String>>) -> Result<()> {
     let read = standard::Config::<config::Config>::start(config::SCHEMA, &[])?;
     rot_ui::set_icon_resolver(|name, px| rot_desktop::icons::lookup(name, px, 1));
+    rot_desktop::sources::provide_languages(|| {
+        syntax::sets()
+            .names()
+            .into_iter()
+            .map(|n| (n.clone(), n))
+            .collect()
+    });
     rot_ui::check_display()?;
     rot_ui::run(read, |ui, loaded, component| {
         (

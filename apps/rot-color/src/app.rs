@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use rot_core::config::{LayerTexts, Loaded as ConfigLoaded};
+use rot_core::undo::Undo;
 use rot_ui::standard::{Component, problem_line};
 use rot_ui::{
     Align, App, Button, ButtonRole, ClipData, ColorButton, ColorPicker, Column, ColumnWidth,
@@ -46,6 +47,11 @@ enum FileKind {
     Export,
 }
 
+struct Edit {
+    before: Vec<Palette>,
+    after: Vec<Palette>,
+}
+
 struct Picked(Result<Option<Rgba>, String>);
 
 pub struct ColorApp {
@@ -59,6 +65,7 @@ pub struct ColorApp {
     list: Id<List>,
     selected: usize,
     user: Vec<Palette>,
+    undo: Undo<Edit>,
     theme: Palette,
     grid: Id<IconGrid<Swatches>>,
     derived: Id<Table<Swatches>>,
@@ -194,6 +201,7 @@ impl ColorApp {
             list,
             selected: 0,
             user,
+            undo: Undo::default(),
             theme: Palette {
                 name: THEME.into(),
                 swatches: tokens_colors
@@ -381,6 +389,60 @@ impl ColorApp {
         {
             self.problem(ui, format!("{e:#}"));
         }
+    }
+
+    fn tracked(&mut self, ui: &mut Ui, f: impl FnOnce(&mut Self, &mut Ui)) {
+        let before = self.user.clone();
+        f(self, ui);
+        if self.user != before {
+            self.undo.record(Edit {
+                before,
+                after: self.user.clone(),
+            });
+        }
+        self.sync_undo(ui);
+    }
+
+    fn sync_undo(&mut self, ui: &mut Ui) {
+        let (u, r) = (self.undo.can_undo(), self.undo.can_redo());
+        ui.update(self.menu, |m| {
+            let a = m.set_enabled("undo", u);
+            let b = m.set_enabled("redo", r);
+            a | b
+        });
+    }
+
+    fn step(&mut self, ui: &mut Ui, redo: bool) {
+        let next = if redo {
+            self.undo.redo().map(|e| e.after.clone())
+        } else {
+            self.undo.undo().map(|e| e.before.clone())
+        };
+        match next {
+            Some(state) => self.restore(ui, state),
+            None => self.say(ui, "There is nothing to undo or redo."),
+        }
+    }
+
+    fn restore(&mut self, ui: &mut Ui, state: Vec<Palette>) {
+        let previous = std::mem::take(&mut self.user);
+        for old in &previous {
+            if !state
+                .iter()
+                .any(|p| store::stem(&p.name) == store::stem(&old.name))
+                && let Err(e) = store::delete(&old.name)
+            {
+                self.problem(ui, format!("{e:#}"));
+            }
+        }
+        for p in &state {
+            if let Err(e) = store::save(p) {
+                self.problem(ui, format!("{e:#}"));
+            }
+        }
+        self.user = state;
+        self.selected = self.selected.min(self.user.len());
+        self.fill_list(ui);
     }
 
     fn after_edit(&mut self, ui: &mut Ui, index: usize) {
@@ -728,6 +790,8 @@ impl ColorApp {
             c if self.component.handle_help(ui, self.menu, &ABOUT, c) => {}
             "preferences" => self.open_preferences(ui, None),
             "pick" => self.start_pick(ui),
+            "undo" => self.step(ui, false),
+            "redo" => self.step(ui, true),
             "copy_color" | "copy" => self.copy_preferred(ui),
             "paste_color" | "paste" => ui.paste_as(self.picker.id(), &TEXT_MIMES),
             "add_to_palette" => self.add_to_palette(ui),
@@ -788,6 +852,9 @@ fn menu_bar() -> MenuBar {
             item("Export palette\u{2026}", "export"),
         ],
         edit: vec![
+            item("Undo", "undo"),
+            item("Redo", "redo"),
+            MenuItem::separator(),
             item("Copy color", "copy_color"),
             item("Paste color", "paste_color"),
         ],
@@ -811,6 +878,7 @@ fn menu_bar() -> MenuBar {
 impl App for ColorApp {
     fn start(&mut self, ui: &mut Ui, waker: Waker) {
         self.waker = Some(waker);
+        self.sync_undo(ui);
         if let Some(focus) = self.preferences.take() {
             self.open_preferences(ui, focus.as_deref());
         }
@@ -836,7 +904,7 @@ impl App for ColorApp {
     fn event(&mut self, ui: &mut Ui, e: Event) {
         match e {
             Event::CloseRequested => self.command(ui, "quit"),
-            Event::Command(c) => self.command(ui, &c),
+            Event::Command(c) => self.tracked(ui, |s, ui| s.command(ui, &c)),
             Event::Changed(w) if w == self.picker.id() => {
                 if let Some(c) = ui.get(self.picker).map(ColorPicker::value) {
                     self.set_color(ui, c, false, false);
@@ -866,7 +934,7 @@ impl App for ColorApp {
                     self.copy_text(ui, t);
                 }
             }
-            Event::DialogClosed(id, r) => self.dialog_closed(ui, id, r),
+            Event::DialogClosed(id, r) => self.tracked(ui, |s, ui| s.dialog_closed(ui, id, r)),
             _ => {}
         }
     }

@@ -247,6 +247,7 @@ fn menu_bar(sidebar: bool) -> rot_ui::MenuBar {
         ],
         help: Vec::new(),
         close: None,
+        toolbar: None,
     })
 }
 

@@ -936,7 +936,6 @@ impl Editor {
             None => self.say(ui, "Preferences reloaded."),
         }
         self.bind_keys(ui);
-        ui.set_hidden(self.toolbar, !self.view.toolbar);
         for i in 0..self.pages.len() {
             self.apply_options(ui, i);
             self.apply_highlighter(ui, i);

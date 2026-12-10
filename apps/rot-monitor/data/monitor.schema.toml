@@ -107,6 +107,13 @@ label = "Logs"
 menu = "View"
 
 [[command]]
+name = "proc.details"
+chord = "Alt+Return"
+scope = "focused"
+label = "Process details"
+menu = "Process"
+
+[[command]]
 name = "proc.term"
 chord = "Delete"
 scope = "focused"

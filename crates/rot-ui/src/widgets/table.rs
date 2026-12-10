@@ -583,6 +583,7 @@ pub struct Table<M: TableModel> {
     typed: String,
     cursor_hint: usize,
     row_h: f32,
+    row_height: Option<f32>,
     geo: Geo,
 
     advance: Option<(u64, f32)>,
@@ -638,6 +639,7 @@ impl<M: TableModel> Table<M> {
             typed: String::new(),
             cursor_hint: 0,
             row_h: 0.0,
+            row_height: None,
             geo: Geo::default(),
             advance: None,
             auto_key: None,
@@ -649,6 +651,14 @@ impl<M: TableModel> Table<M> {
             editing: None,
             empty: None,
         }
+    }
+
+    pub fn set_row_height(&mut self, height: Option<f32>) -> bool {
+        if self.row_height == height {
+            return false;
+        }
+        self.row_height = height;
+        true
     }
 
     pub fn set_empty(&mut self, empty: Option<Empty>) -> bool {
@@ -1023,7 +1033,7 @@ impl<M: TableModel> Table<M> {
     }
 
     fn sync(&mut self, bounds: Bounds, theme: &crate::Theme, scale: f32, overlay: bool) {
-        self.row_h = device_step(theme.metrics.control_h, scale);
+        self.row_h = device_step(self.row_height.unwrap_or(theme.metrics.control_h), scale);
         let bar = theme.metrics.scrollbar;
         let probe = geometry(
             bounds,
@@ -1774,13 +1784,13 @@ impl<M: TableModel> Table<M> {
 impl<M: TableModel> Widget for Table<M> {
     fn measure(&mut self, cx: &mut MeasureCx<'_>, c: Constraint) -> Measured {
         let m = cx.theme.metrics;
-        self.row_h = device_step(m.control_h, cx.scale);
+        self.row_h = device_step(self.row_height.unwrap_or(m.control_h), cx.scale);
         let avail = c.width.limit().unwrap_or(m.table_w);
         let look = cx.look(&cx.theme.list);
         self.resolve_widths(cx, &look, avail);
         Measured::from((
             self.content_w().min(m.table_w),
-            m.control_h * (self.visible_rows as f32 + 1.0),
+            self.row_height.unwrap_or(m.control_h) * (self.visible_rows as f32 + 1.0),
         ))
     }
 

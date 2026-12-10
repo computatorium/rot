@@ -99,6 +99,7 @@ pub struct Clock {
     generation: u64,
     stopwatch: Stopwatch,
     toolbar: rot_ui::Id<Toolbar>,
+    toolbar_view: rot_ui::ToolbarView,
     stack: rot_ui::Id<SidebarStack>,
     status: rot_ui::Id<StatusBar>,
     world: WorldPage,
@@ -126,8 +127,10 @@ impl Clock {
         }
         let root = ui.root();
         ui.set_layout(root, Layout::column().align(rot_ui::Align::Stretch));
-        let menu = ui.add(root, menu_bar(), Layout::default());
+        let toolbar_view = rot_ui::ToolbarView::load("clock");
+        let menu = ui.add(root, menu_bar(toolbar_view.shown()), Layout::default());
         let toolbar = ui.add(root, Toolbar::new(Vec::new()), Layout::default());
+        toolbar_view.apply(ui, toolbar);
         ui.add(root, Separator::horizontal(), Layout::default());
         let stack = ui.add(
             root,
@@ -164,6 +167,7 @@ impl Clock {
             generation: 0,
             stopwatch: Stopwatch::default(),
             toolbar,
+            toolbar_view,
             stack,
             status,
             world,
@@ -243,6 +247,25 @@ impl Clock {
             ],
         };
         ui.update(self.toolbar, |t| t.set_items(items));
+        let page = self.page;
+        let (running, laps) = (sw.running(), sw.lap_count() > 0);
+        let timing = matches!(page, Page::Timers | Page::Stopwatch);
+        ui.update(self.menu, |m| {
+            let rules = [
+                ("start_stop", timing),
+                ("reset", timing),
+                ("lap", page == Page::Stopwatch && running),
+                ("copy_laps", page == Page::Stopwatch && laps),
+                ("edit", page == Page::Alarms),
+                ("toggle", page == Page::Alarms),
+                ("move_up", page == Page::World),
+                ("move_down", page == Page::World),
+                ("delete", page != Page::Stopwatch),
+            ];
+            rules
+                .into_iter()
+                .fold(false, |c, (cmd, on)| m.set_enabled(cmd, on) | c)
+        });
         let now = self.now();
         let summary = match self.page {
             Page::World => rot_core::fmt::count(self.state.places.len(), "place", "places"),
@@ -494,6 +517,7 @@ impl Clock {
                 self.refresh_page(ui);
                 self.update_chrome(ui);
             }
+            "toolbar" => self.toolbar_view.toggle(ui, self.toolbar, self.menu),
             "new" => self.new_item(ui),
             "edit" => self.edit_alarm(ui),
             "delete" => self.delete(ui),
@@ -995,7 +1019,7 @@ fn report_dialog(lines: &[String]) -> DialogSpec {
     ))
 }
 
-fn menu_bar() -> MenuBar {
+fn menu_bar(toolbar: bool) -> MenuBar {
     rot_ui::standard_menu_bar(MenuSpec {
         file: vec![MenuItem::new("New…", "new")],
         edit: vec![
@@ -1024,6 +1048,7 @@ fn menu_bar() -> MenuBar {
                 MenuItem::new("Move place down", "move_down"),
             ],
         )],
+        toolbar: Some(toolbar),
         ..MenuSpec::default()
     })
 }

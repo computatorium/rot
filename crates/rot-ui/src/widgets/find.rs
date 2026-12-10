@@ -419,7 +419,7 @@ impl FindBar {
             Part::Prev => "find_previous",
             Part::Next => "find_next",
             Part::Close => "find_close",
-            Part::Replace => "replace",
+            Part::Replace => "replace_one",
             Part::ReplaceAll => "replace_all",
             _ => return,
         };
@@ -480,7 +480,7 @@ impl FindBar {
                 let cmd = if m.ctrl {
                     "replace_all"
                 } else if self.active == Field::Replacement {
-                    "replace"
+                    "replace_one"
                 } else if m.shift {
                     "find_previous"
                 } else {

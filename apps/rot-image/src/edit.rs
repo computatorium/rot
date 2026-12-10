@@ -77,8 +77,7 @@ pub struct Session {
     pub path: PathBuf,
     pub original: Arc<Frame>,
     pub current: Arc<Frame>,
-    pub ops: Vec<Op>,
-    pub redo: Vec<Op>,
+    pub history: rot_core::undo::Undo<Op>,
 }
 
 impl Session {
@@ -88,18 +87,17 @@ impl Session {
             path,
             original: frame.clone(),
             current: frame,
-            ops: Vec::new(),
-            redo: Vec::new(),
+            history: rot_core::undo::Undo::default(),
         }
     }
 
     pub fn dirty(&self) -> bool {
-        !self.ops.is_empty()
+        self.history.can_undo()
     }
 
     pub fn summary(&self) -> String {
         let mut names: Vec<&str> = Vec::new();
-        for op in &self.ops {
+        for op in self.history.done() {
             let l = op.label();
             if !names.contains(&l) {
                 names.push(l);

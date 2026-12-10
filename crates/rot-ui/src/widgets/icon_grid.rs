@@ -95,6 +95,14 @@ impl<M: TableModel> IconGrid<M> {
         self.icon_size.unwrap_or(m.icon_lg)
     }
 
+    pub fn set_icon_size(&mut self, size: Option<f32>) -> bool {
+        if self.icon_size == size {
+            return false;
+        }
+        self.icon_size = size;
+        true
+    }
+
     pub fn icon_size(mut self, s: f32) -> IconGrid<M> {
         self.icon_size = Some(s);
         self

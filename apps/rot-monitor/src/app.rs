@@ -4,10 +4,11 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use rot_ui::{
-    Align, App, Button, Checkbox, Column, ColumnWidth, ComboBox, Container, DialogId, DialogResult,
-    Event, Field, Finder, Id, JobFailed, Label, Layout, LevelMeter, MESSAGE_CONFIRM, Menu, MenuBar,
-    MenuItem, MenuSpec, Message, MessageDialog, SearchField, Separator, SidebarStack, SortDir,
-    Space, Sparkline, StatusBar, Table, TableModel, Tone, ToolStrip, Tree, Ui, Waker, WidgetId,
+    Align, App, Button, ButtonRole, Checkbox, Column, ColumnWidth, ComboBox, Container, DialogBody,
+    DialogButton, DialogId, DialogResult, DialogSpec, Event, Field, Finder, Id, JobFailed, Label,
+    Layout, LevelMeter, MESSAGE_CANCEL, MESSAGE_CONFIRM, Menu, MenuBar, MenuItem, MenuSpec,
+    Message, MessageDialog, SearchField, Separator, SidebarStack, SortDir, Space, Sparkline,
+    StatusBar, Table, TableModel, Tone, ToolStrip, Tree, Ui, Waker, WidgetId,
 };
 
 use crate::config::{Config, TABS};
@@ -64,6 +65,8 @@ fn key_of(name: &str) -> u64 {
 
 fn process_menu() -> Vec<MenuItem> {
     vec![
+        MenuItem::new("Details", "proc.details"),
+        MenuItem::separator(),
         MenuItem::new("Stop (SIGTERM)", "proc.term"),
         MenuItem::new("Kill (SIGKILL)…", "proc.kill"),
         MenuItem::separator(),
@@ -766,6 +769,44 @@ impl Monitor {
         }
     }
 
+    fn details(&mut self, ui: &mut Ui) {
+        let Some(p) = self.selected_proc(ui) else {
+            self.say(ui, "Select a process first.");
+            return;
+        };
+        let rows = vec![
+            ("Name", p.name.to_string()),
+            ("Process ID", p.pid.to_string()),
+            ("Parent ID", p.ppid.to_string()),
+            ("User", format!("{} ({})", p.user, p.uid)),
+            ("State", p.state.to_string()),
+            ("CPU", format!("{:.1}%", p.cpu)),
+            ("Memory", rot_core::fmt::kib(p.mem_kb)),
+            ("Threads", p.threads.to_string()),
+            ("Command", p.cmdline.to_string()),
+        ];
+        let body: rot_ui::BodyBuilder = Box::new(move |ui, body| {
+            for (k, v) in rows {
+                ui.add(
+                    body,
+                    Label::new(format!("{k}: {v}")).wrap(true),
+                    Layout::default(),
+                );
+            }
+        });
+        ui.open_dialog(
+            DialogSpec::new(format!("{} details", p.name), DialogBody::Custom(body)).button(
+                DialogButton::new(MESSAGE_CANCEL, "Close", ButtonRole::Primary),
+            ),
+        );
+    }
+
+    fn selected_proc(&self, ui: &Ui) -> Option<Proc> {
+        let t = ui.get(self.ps.table)?;
+        let key = *t.selected_keys().first()?;
+        t.model().cells().map.get(&key).cloned()
+    }
+
     fn renice(&mut self, ui: &mut Ui, nice: i32) {
         let sel = self.selected_procs(ui);
         if sel.is_empty() {
@@ -1347,6 +1388,7 @@ impl Monitor {
                     .unwrap_or(false);
                 self.set_tree(ui, on);
             }
+            "proc.details" => self.details(ui),
             "proc.term" => self.signal(ui, Sig::Term),
             "proc.kill" => self.signal(ui, Sig::Kill),
             "proc.stop" => self.signal(ui, Sig::Stop),

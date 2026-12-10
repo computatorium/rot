@@ -87,7 +87,6 @@ pub struct View {
     pub wrap_touched: bool,
     pub line_numbers: bool,
     pub whitespace: bool,
-    pub toolbar: bool,
     pub side: bool,
     pub fullscreen: bool,
 }
@@ -104,6 +103,7 @@ pub struct Editor {
     pub tabs: Id<Tabs>,
     pub menu: Id<MenuBar>,
     pub toolbar: Id<Toolbar>,
+    pub tview: rot_ui::ToolbarView,
     pub status: Id<StatusBar>,
     pub side: Id<SplitPane>,
     pub files: Id<FileTree>,
@@ -137,12 +137,13 @@ impl Editor {
         let problem = problem_line(&loaded.problems);
         let cfg = loaded.value;
         let state = session::load();
+        let tview = rot_ui::ToolbarView::load("editor");
         let view = View {
             wrap: cfg.editor.wrap,
             wrap_touched: false,
             line_numbers: cfg.editor.line_numbers,
             whitespace: cfg.editor.show_whitespace,
-            toolbar: cfg.editor.toolbar,
+
             side: cfg.editor.side_panel,
             fullscreen: false,
         };
@@ -153,7 +154,7 @@ impl Editor {
             wrap: view.wrap,
             line_numbers: view.line_numbers,
             whitespace: view.whitespace,
-            toolbar: view.toolbar,
+            toolbar: tview.shown(),
             ..Toggles::default()
         };
         let menu = ui.add(
@@ -166,7 +167,7 @@ impl Editor {
             Toolbar::new(chrome::toolbar_items(false, false, false)),
             Layout::default(),
         );
-        ui.set_hidden(toolbar, !view.toolbar);
+        tview.apply(ui, toolbar);
         ui.add(root, Separator::horizontal(), Layout::default());
         let m = ui.theme().metrics;
         let side = ui.add(
@@ -241,6 +242,7 @@ impl Editor {
             tabs,
             menu,
             toolbar,
+            tview,
             status,
             side,
             files,
@@ -319,7 +321,7 @@ impl Editor {
             wrap: self.view.wrap,
             line_numbers: self.view.line_numbers,
             whitespace: self.view.whitespace,
-            toolbar: self.view.toolbar,
+            toolbar: self.tview.shown(),
             read_only: self.page().is_some_and(|p| p.read_only),
             eol: self.page().map(|p| p.eol).unwrap_or_default(),
         }

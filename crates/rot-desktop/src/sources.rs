@@ -10,6 +10,12 @@ const TERMINAL_CATEGORY: &str = "TerminalEmulator";
 
 pub type Options = Vec<(String, String)>;
 
+static LANGUAGES: std::sync::OnceLock<fn() -> Options> = std::sync::OnceLock::new();
+
+pub fn provide_languages(list: fn() -> Options) {
+    let _ = LANGUAGES.set(list);
+}
+
 pub fn options(source: Source) -> Options {
     let mut out = match source {
         Source::Terminal => terminals(),
@@ -27,6 +33,7 @@ pub fn options(source: Source) -> Options {
         Source::Output => outputs(),
         Source::User => accounts("/etc/passwd", true),
         Source::Group => accounts("/etc/group", false),
+        Source::Language => LANGUAGES.get().map(|f| f()).unwrap_or_default(),
     };
     let mut seen = std::collections::BTreeSet::new();
     out.retain(|(id, _)| seen.insert(id.clone()));
