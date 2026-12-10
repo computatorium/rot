@@ -101,7 +101,7 @@ impl Target {
         Ok(Target {
             scheme,
             user: user.to_string(),
-            host: host.to_string(),
+            host: host.trim_matches(['[', ']']).to_string(),
             port,
             path: path.trim_matches('/').to_string(),
         })
@@ -117,14 +117,22 @@ impl Target {
         format!(
             "{}://{user}{}{port}/{}",
             self.scheme.id(),
-            self.host,
+            self.host_text(),
             self.path
         )
     }
 
+    pub fn host_text(&self) -> String {
+        if self.host.contains(':') {
+            format!("[{}]", self.host)
+        } else {
+            self.host.clone()
+        }
+    }
+
     pub fn label(&self) -> String {
         match self.scheme {
-            Scheme::Smb => format!("{} on {}", self.share(), self.host),
+            Scheme::Smb => format!("{} on {}", self.share(), self.host_text()),
             _ => self.host.clone(),
         }
     }
@@ -282,11 +290,7 @@ fn sshfs(t: &Target, root: &Path, password: Option<&Secret>) -> Result<(), Strin
     } else {
         format!("{}@", t.user)
     };
-    let host = if t.host.contains(':') {
-        format!("[{}]", t.host)
-    } else {
-        t.host.clone()
-    };
+    let host = t.host_text();
     let mut opts = String::from(
         "reconnect,ServerAliveInterval=15,ConnectTimeout=15,StrictHostKeyChecking=accept-new",
     );
@@ -325,7 +329,7 @@ fn cifs(t: &Target, root: &Path, password: Option<&Secret>) -> Result<(), String
         .arg("env")
         .arg("LC_ALL=C")
         .arg(program.program())
-        .arg(format!("//{}/{}", t.host, t.share()))
+        .arg(format!("//{}/{}", t.host_text(), t.share()))
         .arg(root)
         .arg("-o")
         .arg(opts);
@@ -348,7 +352,7 @@ fn gio_mount(t: &Target, password: Option<&Secret>) -> Result<(), String> {
     answers.push('\n');
     let cmd = tool("gio", "gvfs")?
         .arg("mount")
-        .arg(format!("smb://{}@{}/{}", t.user, t.host, t.share()))
+        .arg(format!("smb://{}@{}/{}", t.user, t.host_text(), t.share()))
         .stdin_secret(answers);
     run(&cmd, "gio mount").map(drop)
 }
@@ -365,7 +369,7 @@ fn rclone(t: &Target, root: &Path, password: Option<&Secret>) -> Result<(), Stri
         .arg(":webdav:")
         .arg(root)
         .arg("--webdav-url")
-        .arg(format!("{scheme}://{}{port}/{}", t.host, t.path))
+        .arg(format!("{scheme}://{}{port}/{}", t.host_text(), t.path))
         .arg("--vfs-cache-mode")
         .arg("writes")
         .arg("--daemon");
