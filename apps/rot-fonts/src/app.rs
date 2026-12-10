@@ -5,10 +5,10 @@ use rot_core::watch::{self, Guard};
 use rot_ui::standard::{Component, about_dialog, help_dialog, problem_line};
 use rot_ui::{
     Align, App, Button, Canvas, ClipData, Column, ColumnWidth, ComboBox, Container, DialogId,
-    DialogResult, Direction, Elide, Event, FILE_OK, FileDialog, FormFill, Id, JobFailed, Label,
-    Layout, LookOverride, MESSAGE_CONFIRM, MenuBar, MenuItem, MenuSpec, Message, MessageDialog,
-    Separator, Slider, Space, SplitPane, StatusBar, TEXT_MIMES, Table, Tabs, TextInput, Tone, Ui,
-    Waker, WidgetId, form_row, standard_menu_bar,
+    DialogResult, Direction, Elide, Event, FILE_OK, FileDialog, Id, JobFailed, Label, Layout,
+    LookOverride, MESSAGE_CONFIRM, MenuBar, MenuItem, MenuSpec, Message, MessageDialog, Separator,
+    Slider, Space, SplitPane, StatusBar, TEXT_MIMES, Table, Tabs, TextInput, Tone, Ui, Waker,
+    WidgetId, detail_grid, detail_row, standard_menu_bar,
 };
 use rot_ui::{Face, FacePin, Family, TextStyle};
 
@@ -299,24 +299,16 @@ impl Fonts {
             Layout::scroll().align(Align::Stretch).gap(Space::Sm),
         );
         let details_page = ui.add(tabs, Container::new(), page());
-        let grid = ui.add(
-            details_page,
-            Container::new(),
-            Layout::column().gap(Space::Sm),
-        );
+        let grid = detail_grid(ui, details_page);
         let mut info = Vec::new();
         for key in INFO_KEYS {
-            let row = form_row(ui, grid, FormFill::Control);
+            let row = detail_row(ui, grid);
             ui.add(
                 row.label,
                 Label::new(key).tone(Tone::Muted),
                 Layout::default(),
             );
-            info.push(ui.add(
-                row.control,
-                Label::new("").wrap(true),
-                Layout::default().grow(1.0),
-            ));
+            info.push(ui.add(row.value, Label::new("").wrap(true), Layout::default()));
         }
         let features = ui.add(
             details_page,

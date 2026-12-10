@@ -7,7 +7,8 @@ use rot_ui::{
     Align, App, Button, ButtonStyle, ComboBox, Container, DialogId, DialogResult, Event, FormFill,
     Id, JobFailed, KeyCapture, Label, Layout, List, ListRow, LookOverride, MESSAGE_CONFIRM,
     MenuItem, MenuSpec, Message, MessageDialog, RadioGroup, SearchField, Separator, SidebarStack,
-    Space, SpinBox, StatusBar, Switch, TextInput, Tone, Ui, Waker, WidgetId, Wire, form_row,
+    Space, SpinBox, StatusBar, Switch, TextInput, Tone, Ui, Waker, WidgetId, Wire, detail_grid,
+    detail_row, form_row,
 };
 
 use crate::backends::bluez::{AgentEvent, Answer, AskKind};
@@ -925,8 +926,15 @@ impl Settings {
                 },
             );
             ui.add(grp, Separator::horizontal(), Layout::default());
+            let mut details = None;
             for item in items {
-                shown.push(self.add_item(ui, grp.id(), item));
+                let target = if matches!(item.kind, Kind::Value(_)) {
+                    *details.get_or_insert_with(|| detail_grid(ui, grp))
+                } else {
+                    details = None;
+                    grp
+                };
+                shown.push(self.add_item(ui, target.id(), item));
             }
         }
         let target = focused.and_then(|(id, at)| {
@@ -999,14 +1007,14 @@ impl Settings {
         }
 
         if let Kind::Value(v) = &item.kind {
-            let form = form_row(ui, grp, FormFill::Label);
+            let form = detail_row(ui, grp);
             ui.add(
                 form.label,
                 Label::new(item.label.clone()),
                 Layout::default(),
             );
             let value = ui.add(
-                form.control,
+                form.value,
                 Label::new(v.clone()).wrap(true),
                 Layout::default(),
             );
