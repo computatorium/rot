@@ -230,10 +230,16 @@ pub fn vconsole(keymap: &str, terminus: bool) -> String {
     s
 }
 
-pub fn greetd_config(greeter: &Greeter) -> String {
+pub fn greetd_config(greeter: &Greeter, pam_service: Option<&str>) -> String {
+    let general = pam_service.map_or_else(String::new, |service| {
+        format!(
+            "[general]\nservice = {}\n\n",
+            toml::Value::String(service.into())
+        )
+    });
     format!(
         "# greetd (Rot installer). The greeter runs as the unprivileged `greeter` user.\n\
-         [terminal]\nvt = 1\n\n[default_session]\n\
+         {general}[terminal]\nvt = 1\n\n[default_session]\n\
          command = {}\n\
          user = \"greeter\"\n",
         toml::Value::String(greeter.render())
