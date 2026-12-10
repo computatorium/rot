@@ -146,6 +146,7 @@ pub enum Applies {
     Live,
     Restart,
     Login,
+    Boot,
 }
 
 const DERIVED_STEPS: f64 = 100.0;
@@ -713,7 +714,8 @@ fn applies_of(r: &RawKey) -> Result<Applies, String> {
         None | Some("live") => Ok(Applies::Live),
         Some("restart") => Ok(Applies::Restart),
         Some("login") => Ok(Applies::Login),
-        Some(o) => Err(format!("unknown `applies` {o:?} (live, restart or login)")),
+        Some("boot") => Ok(Applies::Boot),
+        Some(o) => Err(format!("unknown `applies` {o:?} (live, restart, login or boot)")),
     }
 }
 
