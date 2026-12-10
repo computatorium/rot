@@ -1,0 +1,11 @@
+[Unit]
+Description=Check when updates, disks or the kernel change
+PartOf=rot-session.target
+
+[Path]
+PathChanged=/var/lib/rot/updates.json
+PathChanged=/var/lib/rot/smart.json
+PathChanged=/usr/lib/modules
+
+[Install]
+WantedBy=rot-session.target

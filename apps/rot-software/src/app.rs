@@ -1151,6 +1151,7 @@ impl Software {
             }
         }
         x.stage = Stage::Done(ok);
+        let extras = ok && matches!(x.t, Transaction::Upgrade { .. });
         let aur = if ok {
             std::mem::take(&mut x.after_aur)
         } else {
@@ -1165,6 +1166,22 @@ impl Software {
         if !aur.is_empty() {
             self.run_paru(ui, aur);
         }
+        if extras {
+            self.run_extras(ui);
+        }
+    }
+
+    fn run_extras(&mut self, ui: &mut Ui) {
+        let cfg = rot_core::appearance::load_config().map(|c| c.updates);
+        if cfg.is_ok_and(|c| rot_core::extras::steps(&c).is_empty()) {
+            return;
+        }
+        let argv = ["rot", "update", "--extras"].map(String::from).to_vec();
+        let argv = rot_desktop::launch::in_terminal(&rot_desktop::launch::terminal(), &argv);
+        if let Some(w) = &self.waker {
+            work::terminal(w, "extra updates".into(), argv);
+        }
+        self.say(ui, "Flatpak and AUR updates opened in a terminal.");
     }
 
     fn log_line(&mut self, ui: &mut Ui, l: String) {

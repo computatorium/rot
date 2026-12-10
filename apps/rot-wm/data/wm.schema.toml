@@ -55,6 +55,10 @@ id = "accessibility"
 title = "Accessibility"
 
 [[group]]
+id = "screenshot"
+title = "Screenshots"
+
+[[group]]
 id = "privacy"
 title = "Privacy"
 
@@ -260,6 +264,34 @@ keywords = ["screen off", "sleep", "blank", "monitor off", "display off", "power
 presets = [60, 120, 300, 600, 900, 1800, 3600]
 never = 0
 help = "Seconds of inactivity before the display sleeps. 0 never; otherwise at least 10 and not below the lock time."
+
+[[key]]
+path = "idle.suspend_after_battery"
+group = "idle"
+type = "int"
+min = 0
+max = 86400
+unit = "s"
+default = 900
+label = "Suspend on battery after"
+keywords = ["sleep", "suspend", "battery", "idle", "timeout", "power saving", "hibernate"]
+presets = [300, 600, 900, 1800, 3600]
+never = 0
+help = "Seconds of inactivity on battery power before the computer suspends. 0 never suspends; otherwise at least 10."
+
+[[key]]
+path = "idle.suspend_after_ac"
+group = "idle"
+type = "int"
+min = 0
+max = 86400
+unit = "s"
+default = 0
+label = "Suspend on mains power after"
+keywords = ["sleep", "suspend", "plugged in", "ac", "idle", "timeout", "power saving"]
+presets = [900, 1800, 3600, 7200]
+never = 0
+help = "Seconds of inactivity on mains power before the computer suspends. 0 never suspends; otherwise at least 10."
 
 [[key]]
 path = "idle.lock_command"
@@ -643,7 +675,7 @@ value = { type = "string" }
 label = "Key bindings"
 keywords = ["shortcuts", "hotkeys", "keys", "keyboard"]
 help = "A key combination such as Super+Shift+q mapped to an action such as close. Use none to unbind a default."
-default = { "Super+Return" = "spawn foot", "Super+d" = "spawn rot-launch", "Super+Shift+q" = "close", "Super+j" = "focus next", "Super+k" = "focus prev", "Super+h" = "master_ratio -0.05", "Super+l" = "master_ratio +0.05", "Super+i" = "inc_master 1", "Super+o" = "inc_master -1", "Super+Shift+Return" = "swap_master", "Super+space" = "cycle_layout", "Super+Shift+space" = "toggle_floating", "Super+b" = "split h", "Super+v" = "split v", "Super+w" = "container tabbed", "Super+s" = "container stacked", "Super+e" = "container split_h", "Super+f" = "toggle_fullscreen", "Super+minus" = "scratchpad_toggle default", "Super+Shift+minus" = "scratchpad_move default", "Super+Tab" = "view_previous", "Super+comma" = "focus_output prev", "Super+period" = "focus_output next", "Super+Shift+comma" = "move_to_output prev", "Super+Shift+period" = "move_to_output next", "Super+Shift+c" = "reload", "Super+Shift+e" = "exit", "Super+1" = "view 1", "Super+2" = "view 2", "Super+3" = "view 3", "Super+4" = "view 4", "Super+5" = "view 5", "Super+6" = "view 6", "Super+7" = "view 7", "Super+8" = "view 8", "Super+9" = "view 9", "Super+Shift+1" = "move_to_tag 1", "Super+Shift+2" = "move_to_tag 2", "Super+Shift+3" = "move_to_tag 3", "Super+Shift+4" = "move_to_tag 4", "Super+Shift+5" = "move_to_tag 5", "Super+Shift+6" = "move_to_tag 6", "Super+Shift+7" = "move_to_tag 7", "Super+Shift+8" = "move_to_tag 8", "Super+Shift+9" = "move_to_tag 9", "Super+Ctrl+l" = "spawn swaylock -f -C ~/.local/state/rot/theme/swaylock/swaylock.conf", "Super+Ctrl+1" = "toggle_view 1", "Super+Ctrl+2" = "toggle_view 2", "Super+Ctrl+3" = "toggle_view 3", "Super+Ctrl+4" = "toggle_view 4", "Super+Ctrl+5" = "toggle_view 5", "Super+Ctrl+6" = "toggle_view 6", "Super+Ctrl+7" = "toggle_view 7", "Super+Ctrl+8" = "toggle_view 8", "Super+Ctrl+9" = "toggle_view 9", "Super+Up" = "maximize", "Super+Down" = "minimize", "Super+Left" = "snap left", "Super+Right" = "snap right", "Super+Shift+Left" = "snap top_left", "Super+Shift+Right" = "snap top_right", "Super+Alt+Left" = "snap bottom_left", "Super+Alt+Right" = "snap bottom_right", "Super+Alt+Up" = "snap center", "Super+Shift+Up" = "toggle_above", "Super+Shift+Down" = "restore", "Super+Shift+d" = "show_desktop", "Alt+Tab" = "switcher next", "Alt+Shift+Tab" = "switcher prev", "Alt+space" = "window_menu", "Super+Ctrl+space" = "keyboard_layout next", "Super+n" = "spawn rot-shell msg notifications toggle", "XF86AudioRaiseVolume" = "spawn rot-shell msg volume up", "XF86AudioLowerVolume" = "spawn rot-shell msg volume down", "XF86AudioMute" = "spawn rot-shell msg volume mute", "XF86MonBrightnessUp" = "spawn rot-shell msg brightness up", "XF86MonBrightnessDown" = "spawn rot-shell msg brightness down", "XF86AudioPlay" = "spawn rot-shell msg media play-pause", "XF86AudioNext" = "spawn rot-shell msg media next", "XF86AudioPrev" = "spawn rot-shell msg media previous", "Super+Shift+t" = "toggle_sticky", "Super+Shift+o" = "move_workspace_to_output next", "Super+Ctrl+Left" = "move_by -32 0", "Super+Ctrl+Right" = "move_by 32 0", "Super+Ctrl+Up" = "move_by 0 -32", "Super+Ctrl+Down" = "move_by 0 32", "Super+Ctrl+Shift+Left" = "resize_by -32 0", "Super+Ctrl+Shift+Right" = "resize_by 32 0", "Super+Ctrl+Shift+Up" = "resize_by 0 -32", "Super+Ctrl+Shift+Down" = "resize_by 0 32", "Super+bracketleft" = "opacity -0.1", "Super+bracketright" = "opacity +0.1", "Super+Alt+equal" = "magnify in", "Super+Alt+minus" = "magnify out", "Super+Alt+0" = "magnify reset" }
+default = { "Super+Return" = "spawn foot", "Super+d" = "spawn rot-launch", "Super+Shift+q" = "close", "Super+j" = "focus next", "Super+k" = "focus prev", "Super+h" = "master_ratio -0.05", "Super+l" = "master_ratio +0.05", "Super+i" = "inc_master 1", "Super+o" = "inc_master -1", "Super+Shift+Return" = "swap_master", "Super+space" = "cycle_layout", "Super+Shift+space" = "toggle_floating", "Super+b" = "split h", "Super+v" = "split v", "Super+w" = "container tabbed", "Super+s" = "container stacked", "Super+e" = "container split_h", "Super+f" = "toggle_fullscreen", "Super+minus" = "scratchpad_toggle default", "Super+Shift+minus" = "scratchpad_move default", "Super+Tab" = "view_previous", "Super+comma" = "focus_output prev", "Super+period" = "focus_output next", "Super+Shift+comma" = "move_to_output prev", "Super+Shift+period" = "move_to_output next", "Super+Shift+c" = "reload", "Super+Shift+e" = "exit", "Super+1" = "view 1", "Super+2" = "view 2", "Super+3" = "view 3", "Super+4" = "view 4", "Super+5" = "view 5", "Super+6" = "view 6", "Super+7" = "view 7", "Super+8" = "view 8", "Super+9" = "view 9", "Super+Shift+1" = "move_to_tag 1", "Super+Shift+2" = "move_to_tag 2", "Super+Shift+3" = "move_to_tag 3", "Super+Shift+4" = "move_to_tag 4", "Super+Shift+5" = "move_to_tag 5", "Super+Shift+6" = "move_to_tag 6", "Super+Shift+7" = "move_to_tag 7", "Super+Shift+8" = "move_to_tag 8", "Super+Shift+9" = "move_to_tag 9", "Super+Ctrl+l" = "spawn swaylock -f -C ~/.local/state/rot/theme/swaylock/swaylock.conf", "Super+Ctrl+1" = "toggle_view 1", "Super+Ctrl+2" = "toggle_view 2", "Super+Ctrl+3" = "toggle_view 3", "Super+Ctrl+4" = "toggle_view 4", "Super+Ctrl+5" = "toggle_view 5", "Super+Ctrl+6" = "toggle_view 6", "Super+Ctrl+7" = "toggle_view 7", "Super+Ctrl+8" = "toggle_view 8", "Super+Ctrl+9" = "toggle_view 9", "Super+Up" = "maximize", "Super+Down" = "minimize", "Super+Left" = "snap left", "Super+Right" = "snap right", "Super+Shift+Left" = "snap top_left", "Super+Shift+Right" = "snap top_right", "Super+Alt+Left" = "snap bottom_left", "Super+Alt+Right" = "snap bottom_right", "Super+Alt+Up" = "snap center", "Super+Shift+Up" = "toggle_above", "Super+Shift+Down" = "restore", "Super+Shift+d" = "show_desktop", "Alt+Tab" = "switcher next", "Alt+Shift+Tab" = "switcher prev", "Alt+space" = "window_menu", "Super+Ctrl+space" = "keyboard_layout next", "Super+n" = "spawn rot-shell msg notifications toggle", "XF86AudioRaiseVolume" = "spawn rot-shell msg volume up", "XF86AudioLowerVolume" = "spawn rot-shell msg volume down", "XF86AudioMute" = "spawn rot-shell msg volume mute", "XF86MonBrightnessUp" = "spawn rot-shell msg brightness up", "XF86MonBrightnessDown" = "spawn rot-shell msg brightness down", "XF86AudioPlay" = "spawn rot-shell msg media play-pause", "XF86AudioNext" = "spawn rot-shell msg media next", "XF86AudioPrev" = "spawn rot-shell msg media previous", "Super+Shift+t" = "toggle_sticky", "Super+Shift+o" = "move_workspace_to_output next", "Super+Ctrl+Left" = "move_by -32 0", "Super+Ctrl+Right" = "move_by 32 0", "Super+Ctrl+Up" = "move_by 0 -32", "Super+Ctrl+Down" = "move_by 0 32", "Super+Ctrl+Shift+Left" = "resize_by -32 0", "Super+Ctrl+Shift+Right" = "resize_by 32 0", "Super+Ctrl+Shift+Up" = "resize_by 0 -32", "Super+Ctrl+Shift+Down" = "resize_by 0 32", "Super+bracketleft" = "opacity -0.1", "Super+bracketright" = "opacity +0.1", "Super+Alt+equal" = "magnify in", "Super+Alt+minus" = "magnify out", "Super+Alt+0" = "magnify reset", "Print" = "screenshot output", "Shift+Print" = "screenshot area", "Alt+Print" = "screenshot window" }
 
 [[key]]
 path = "autostart.commands"
@@ -894,3 +926,23 @@ default = "theme"
 label = "Background colour"
 keywords = ["wallpaper", "solid colour", "solid color", "desktop colour"]
 help = "The colour behind the windows and around a picture that does not fill the screen."
+
+[[key]]
+path = "screenshot.folder"
+group = "screenshot"
+type = "path"
+kind = "dir"
+unset = "Pictures/Screenshots"
+default = ""
+label = "Save screenshots in"
+keywords = ["screen capture", "print screen", "pictures"]
+help = "The folder for screenshots. Empty uses Screenshots inside your Pictures folder."
+
+[[key]]
+path = "screenshot.copy"
+group = "screenshot"
+type = "bool"
+default = true
+label = "Copy screenshots to the clipboard"
+keywords = ["screen capture", "print screen", "clipboard"]
+help = "Also put each screenshot on the clipboard so it can be pasted."

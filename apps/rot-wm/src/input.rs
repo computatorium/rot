@@ -63,6 +63,7 @@ impl Rot {
         }
         match event {
             InputEvent::Keyboard { event } => self.on_key::<I>(event),
+            InputEvent::SwitchToggle { event } => self.on_lid::<I>(event),
             InputEvent::PointerMotion { event } => self.on_motion::<I>(event),
             InputEvent::PointerMotionAbsolute { event } => self.on_motion_absolute::<I>(event),
             InputEvent::PointerButton { event } => self.on_button::<I>(event),

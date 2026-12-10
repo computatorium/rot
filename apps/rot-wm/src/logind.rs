@@ -4,8 +4,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use futures_lite::{StreamExt, future};
 use rot_desktop::abus;
 use rot_desktop::session::{self, SessionEvent};
+use rot_desktop::upower;
 use smithay::reexports::calloop::channel::Sender;
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 use zbus::zvariant::OwnedFd;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,6 +23,8 @@ pub enum Cmd {
     Reconfigure,
 
     LockedHint,
+
+    Suspend { idle: u64, battery: u32, ac: u32 },
 }
 
 pub struct Logind {
@@ -56,6 +59,10 @@ impl Logind {
 
     pub fn release(&self) {
         let _ = self.tx.try_send(Cmd::Release);
+    }
+
+    pub fn suspend_if_due(&self, idle: u64, battery: u32, ac: u32) {
+        let _ = self.tx.try_send(Cmd::Suspend { idle, battery, ac });
     }
 
     pub fn set_hold(&self, hold: bool) {
@@ -156,6 +163,20 @@ async fn run(
                 session::set_locked_hint(&conn, locked.load(Ordering::Relaxed))
                     .await
                     .map_err(e)?;
+            }
+            Ev::Cmd(Cmd::Suspend { idle, battery, ac }) => {
+                let on_battery = upower::read(&conn)
+                    .await
+                    .ok()
+                    .flatten()
+                    .is_some_and(|b| b.state.on_battery());
+                let limit = if on_battery { battery } else { ac };
+                if limit != 0 && idle >= u64::from(limit) {
+                    info!(idle, on_battery, "logind: suspending an idle machine");
+                    if let Err(err) = mgr.call_method("Suspend", &(false,)).await {
+                        warn!(error = %err, "logind: Suspend refused");
+                    }
+                }
             }
             Ev::Cmd(Cmd::Release) => fd = None,
             Ev::Cmd(Cmd::Reconfigure) => {}

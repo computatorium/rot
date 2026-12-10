@@ -1,0 +1,15 @@
+[Unit]
+Description=Tell you about updates, restarts, backups and disk problems
+Documentation=man:rot(1)
+After=rot-session.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/rot care
+Slice=app.slice
+Nice=19
+IOSchedulingClass=idle
+MemoryMax=128M
+CPUWeight=10
+IOWeight=10
+RuntimeMaxSec=15min

@@ -13,3 +13,5 @@ avahi enable avahi-daemon.socket
 snapper enable snapper-timeline.timer
 snapper enable snapper-cleanup.timer
 networkmanager disable NetworkManager-wait-online.service
+smartmontools enable smartd.service
+btrfs-progs enable btrfs-scrub@-.timer btrfs

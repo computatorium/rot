@@ -54,7 +54,16 @@ pub fn page(profiles: &Feed<Profiles>, battery: &Option<Battery>) -> Page {
             Group::new(
                 "Screen",
                 crate::schemas::find("wm")
-                    .map(|wm| crate::schemas::items(wm, &["idle.dpms_after"]))
+                    .map(|wm| {
+                        crate::schemas::items(
+                            wm,
+                            &[
+                                "idle.dpms_after",
+                                "idle.suspend_after_battery",
+                                "idle.suspend_after_ac",
+                            ],
+                        )
+                    })
                     .unwrap_or_default(),
             ),
         ],

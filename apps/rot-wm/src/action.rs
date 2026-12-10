@@ -7,6 +7,13 @@ use xkbcommon::xkb::{self, Keysym};
 
 pub const MAX_TAGS: u8 = 32;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shot {
+    Output,
+    Area,
+    Window,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LayoutName(pub LayoutMode);
 
@@ -139,6 +146,8 @@ pub enum Action {
 
     Dpms(Option<bool>),
 
+    Screenshot(Shot),
+
     Magnify(Magnify),
 
     MoveToTag(u8),
@@ -226,6 +235,7 @@ impl Action {
             "switcher" => ArgKind::Choice(&["next", "prev"]),
             "grab" => ArgKind::Choice(&["move", "resize"]),
             "pip" | "osk" | "dpms" => ArgKind::Choice(ON_OFF),
+            "screenshot" => ArgKind::Choice(&["output", "area", "window"]),
             "keyboard_layout" => ArgKind::Choice(&["next", "prev"]),
             "magnify" => ArgKind::Choice(&["in", "out", "reset"]),
             "focus" => ArgKind::Choice(&["next", "prev", "left", "right", "up", "down"]),
@@ -258,6 +268,7 @@ impl Action {
         "view_previous",
         "view_relative",
         "dpms",
+        "screenshot",
         "magnify",
         "move_to_tag",
         "toggle_tag",
@@ -499,6 +510,12 @@ impl FromStr for Action {
                 Some("off") => Ok(Action::Dpms(Some(false))),
                 Some("toggle") => Ok(Action::Dpms(None)),
                 _ => Err(format!("{verb}: expected on, off or toggle")),
+            }),
+            "screenshot" => one_arg(match arg {
+                Some("output") => Ok(Action::Screenshot(Shot::Output)),
+                Some("area") => Ok(Action::Screenshot(Shot::Area)),
+                Some("window") => Ok(Action::Screenshot(Shot::Window)),
+                _ => Err(format!("{verb}: expected output, area or window")),
             }),
             "magnify" => one_arg(match arg {
                 Some("in") => Ok(Action::Magnify(Magnify::In)),

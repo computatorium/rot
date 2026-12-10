@@ -79,6 +79,10 @@ package_rot-cli() {
   install -Dm644 arch/systemd/rot-update-check.{service,timer} -t "$pkgdir/usr/lib/systemd/system"
   install -Dm644 arch/systemd/rot.sysusers "$pkgdir/usr/lib/sysusers.d/rot.conf"
   install -Dm644 arch/systemd/rot-backup.{service,timer} -t "$pkgdir/usr/lib/systemd/user"
+  install -Dm644 arch/systemd/rot-care.{service,timer,path} -t "$pkgdir/usr/lib/systemd/user"
+  install -d "$pkgdir/usr/lib/systemd/user/rot-session.target.wants"
+  ln -s ../rot-care.timer "$pkgdir/usr/lib/systemd/user/rot-session.target.wants/rot-care.timer"
+  ln -s ../rot-care.path "$pkgdir/usr/lib/systemd/user/rot-session.target.wants/rot-care.path"
 }
 
 package_rot-data() {

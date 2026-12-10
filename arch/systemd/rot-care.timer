@@ -1,0 +1,12 @@
+[Unit]
+Description=Check for things that need your attention daily
+PartOf=rot-session.target
+
+[Timer]
+OnStartupSec=10min
+OnCalendar=daily
+Persistent=true
+RandomizedDelaySec=30min
+
+[Install]
+WantedBy=rot-session.target

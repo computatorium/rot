@@ -21,6 +21,8 @@ pub struct Config {
 
     pub backup: crate::backup::BackupConfig,
     pub privacy: PrivacyConfig,
+    pub care: crate::care::CareConfig,
+    pub updates: crate::extras::UpdatesConfig,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]

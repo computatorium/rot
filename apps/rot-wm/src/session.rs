@@ -252,7 +252,11 @@ impl Rot {
             self.c.handle.remove(t);
         }
         let i = &self.c.config.raw.idle;
-        self.c.startup.idle.configure(i.lock_after, i.dpms_after);
+        self.c.startup.idle.configure(
+            i.lock_after,
+            i.dpms_after,
+            [i.suspend_after_battery, i.suspend_after_ac],
+        );
         if let Some(l) = &self.c.startup.logind {
             l.set_hold(i.lock_before_sleep);
         }
@@ -276,6 +280,10 @@ impl Rot {
                 }
                 if v.dpms_off {
                     rot.set_dpms(false);
+                }
+                if let (Some(idle), Some(l)) = (v.suspend, &rot.c.startup.logind) {
+                    let i = &rot.c.config.raw.idle;
+                    l.suspend_if_due(idle.as_secs(), i.suspend_after_battery, i.suspend_after_ac);
                 }
                 TimeoutAction::ToDuration(v.next)
             });

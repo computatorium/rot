@@ -135,6 +135,12 @@ pub struct OutputSettings {
 
 impl Core {
     pub fn output_settings(&self, name: &str) -> OutputSettings {
+        let mut s = self.configured_settings(name);
+        s.enabled &= !self.lid.hides(name);
+        s
+    }
+
+    fn configured_settings(&self, name: &str) -> OutputSettings {
         if let Some(s) = self.output_runtime.get(name) {
             return *s;
         }

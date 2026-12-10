@@ -10,6 +10,8 @@ pub struct Verdict {
 
     pub dpms_off: bool,
 
+    pub suspend: Option<Duration>,
+
     pub next: Duration,
 }
 
@@ -17,9 +19,11 @@ pub struct Verdict {
 pub struct Idle {
     lock_after: Option<Duration>,
     dpms_after: Option<Duration>,
+    suspend_after: Vec<Duration>,
     last: Instant,
 
     lock_done: bool,
+    suspend_asked: usize,
 }
 
 fn secs(s: u32) -> Option<Duration> {
@@ -28,32 +32,41 @@ fn secs(s: u32) -> Option<Duration> {
 
 impl Default for Idle {
     fn default() -> Idle {
-        Idle::new(0, 0, Instant::now())
+        Idle::new(0, 0, [0, 0], Instant::now())
     }
 }
 
 impl Idle {
-    pub fn new(lock_after: u32, dpms_after: u32, now: Instant) -> Idle {
-        Idle {
-            lock_after: secs(lock_after),
-            dpms_after: secs(dpms_after),
+    pub fn new(lock_after: u32, dpms_after: u32, suspend_after: [u32; 2], now: Instant) -> Idle {
+        let mut i = Idle {
+            lock_after: None,
+            dpms_after: None,
+            suspend_after: Vec::new(),
             last: now,
             lock_done: false,
-        }
+            suspend_asked: 0,
+        };
+        i.configure(lock_after, dpms_after, suspend_after);
+        i
     }
 
-    pub fn configure(&mut self, lock_after: u32, dpms_after: u32) {
+    pub fn configure(&mut self, lock_after: u32, dpms_after: u32, suspend_after: [u32; 2]) {
         self.lock_after = secs(lock_after);
         self.dpms_after = secs(dpms_after);
+        self.suspend_after = suspend_after.into_iter().filter_map(secs).collect();
+        self.suspend_after.sort();
+        self.suspend_after.dedup();
+        self.suspend_asked = 0;
     }
 
     pub fn enabled(&self) -> bool {
-        self.lock_after.is_some() || self.dpms_after.is_some()
+        self.lock_after.is_some() || self.dpms_after.is_some() || !self.suspend_after.is_empty()
     }
 
     pub fn activity(&mut self, now: Instant) {
         self.last = now;
         self.lock_done = false;
+        self.suspend_asked = 0;
     }
 
     pub fn tick(&mut self, now: Instant, inhibited: bool, locked: bool, dpms_off: bool) -> Verdict {
@@ -64,6 +77,7 @@ impl Idle {
         let mut v = Verdict {
             lock: false,
             dpms_off: false,
+            suspend: None,
             next: Duration::MAX,
         };
         let mut soonest = Duration::MAX;
@@ -84,6 +98,15 @@ impl Idle {
                 v.dpms_off = !dpms_off;
             } else {
                 v.next = v.next.min(d - idle);
+            }
+        }
+        if let Some(&s) = self.suspend_after.get(self.suspend_asked) {
+            soonest = soonest.min(s);
+            if idle >= s {
+                self.suspend_asked += 1;
+                v.suspend = Some(idle);
+            } else {
+                v.next = v.next.min(s - idle);
             }
         }
 

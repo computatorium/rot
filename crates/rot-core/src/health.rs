@@ -585,19 +585,23 @@ fn check_boot_space(f: &Facts) -> Finding {
     }
 }
 
+pub fn kernel_replaced() -> Option<String> {
+    let running = fsutil::read_attr("/proc/sys/kernel/osrelease").unwrap_or_default();
+    (!running.is_empty() && !Path::new("/usr/lib/modules").join(&running).is_dir())
+        .then_some(running)
+}
+
 fn check_kernel_modules(_: &Facts) -> Finding {
     let id = "kernel";
-    let running = fsutil::read_attr("/proc/sys/kernel/osrelease").unwrap_or_default();
-    if running.is_empty() || Path::new("/usr/lib/modules").join(&running).is_dir() {
-        ok(id, "running kernel's modules are present")
-    } else {
-        bad(
+    match kernel_replaced() {
+        None => ok(id, "running kernel's modules are present"),
+        Some(running) => bad(
             id,
             Severity::Warning,
             format!("modules for the running kernel {running} are gone (kernel upgraded)"),
             "new hardware, filesystems and USB devices may fail until reboot",
             "reboot into the upgraded kernel",
-        )
+        ),
     }
 }
 
