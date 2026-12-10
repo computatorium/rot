@@ -2134,7 +2134,13 @@ impl App for Calendar {
         if let Ok(root) = store::root() {
             let _ = std::fs::create_dir_all(&root);
         }
+        let warming = waker.spawn_job("timezones", || {
+            locale::timezones();
+        });
         self.waker = Some(waker);
+        if let Err(e) = warming {
+            self.problem(ui, format!("Cannot start a worker thread: {e}"));
+        }
         self.schedule();
         ui.set_focus(Some(self.month.id()));
         self.reload(ui);

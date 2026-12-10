@@ -18,8 +18,8 @@ pub fn options(source: Source) -> Options {
         Source::CursorTheme => themes(true),
         Source::Session => sessions(),
         Source::Timezone => rot_core::locale::timezones()
-            .into_iter()
-            .map(|n| (n.clone(), n))
+            .iter()
+            .map(|n| (n.clone(), n.clone()))
             .collect(),
         Source::XkbModel => xkb("model"),
         Source::XkbLayout => xkb("layout"),

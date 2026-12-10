@@ -431,10 +431,7 @@ impl Settings {
             config,
         };
         let layers_problem = s.reload_layers();
-        s.rebuild_pages();
-        for v in 0..s.views.len() {
-            s.refresh_view(ui, v);
-        }
+        s.refresh_view(ui, current);
         ui.update(stack, |w| w.set_value(current));
         s.bind_keys(ui);
 

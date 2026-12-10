@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use sctk::compositor::{CompositorHandler, FrameCallbackData};
 use sctk::reexports::client::protocol::{wl_output, wl_shm, wl_surface};
 use sctk::reexports::client::{Connection, QueueHandle};
@@ -114,9 +116,19 @@ pub(super) struct Win {
     pub(super) pending: Damage,
 
     pub(super) pool: Option<SlotPool>,
+    pub(super) opened: Option<Instant>,
 }
 
 impl Win {
+    fn label(&self) -> &'static str {
+        match (&self.kind, &self.surf) {
+            (Kind::Popup(_), _) => "popup",
+            (Kind::Dialog(_), _) => "dialog",
+            (Kind::Surface(_), Surf::Layer(_)) => "layer",
+            (Kind::Surface(_), _) => "window",
+        }
+    }
+
     pub(super) fn scale(&self) -> f32 {
         self.frac_scale.unwrap_or(self.int_scale as f32)
     }
@@ -261,6 +273,9 @@ impl State {
         }
         win.frame_pending = true;
         wl.commit();
+        if let Some(opened) = win.opened.take() {
+            crate::report::first_commit(&self.app_id, win.label(), opened);
+        }
         let full = frame
             .rects()
             .iter()

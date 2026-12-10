@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use anyhow::{Context, Result};
 use sctk::output::{OutputHandler, OutputState};
 use sctk::reexports::client::protocol::{wl_output, wl_surface};
@@ -73,6 +75,7 @@ impl State {
             buffers: Vec::new(),
             pending: Damage::default(),
             pool: None,
+            opened: Some(Instant::now()),
         });
         let sid = SurfaceId::new(id);
         self.reg.add_surface(sid, output);

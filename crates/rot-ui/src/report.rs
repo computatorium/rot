@@ -1,9 +1,12 @@
 use std::sync::OnceLock;
-use std::time::Instant;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use rot_base::stats::{self, Snapshot, Stat};
 
 use crate::env::Env;
+
+const PROC_START_FIELD: usize = 19;
 
 const FULL_FRAME_US: u64 = 8_000;
 
@@ -41,6 +44,39 @@ pub(crate) fn input_to_commit(arrived: Instant) {
     if enabled() && us > INPUT_TO_COMMIT_US {
         eprintln!("rot-ui: input to commit {us} us > {INPUT_TO_COMMIT_US} us");
     }
+}
+
+fn since_process_start() -> Option<Duration> {
+    let stat =
+        rot_sys::fsutil::read_capped(std::path::Path::new("/proc/self/stat"), 1 << 16).ok()?;
+    let fields = stat.rsplit_once(')')?.1;
+    let started: f64 = fields
+        .split_whitespace()
+        .nth(PROC_START_FIELD)?
+        .parse()
+        .ok()?;
+    let uptime =
+        rot_sys::fsutil::read_capped(std::path::Path::new("/proc/uptime"), 1 << 10).ok()?;
+    let up: f64 = uptime.split_whitespace().next()?.parse().ok()?;
+    let ticks = rot_sys::sysconf::clock_ticks() as f64;
+    Duration::try_from_secs_f64(up - started / ticks).ok()
+}
+
+pub(crate) fn first_commit(app_id: &str, surface: &str, opened: Instant) {
+    if !enabled() {
+        return;
+    }
+    static FIRST: AtomicBool = AtomicBool::new(true);
+    let open_ms = opened.elapsed().as_millis();
+    let process_ms = FIRST
+        .swap(false, Ordering::Relaxed)
+        .then(since_process_start)
+        .flatten()
+        .map(|d| format!(" first_commit_ms={}", d.as_millis()))
+        .unwrap_or_default();
+    eprintln!(
+        "rot-ui: startup app={app_id} surface={surface}{process_ms} open_to_commit_ms={open_ms}"
+    );
 }
 
 fn memory() -> String {

@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use sctk::reexports::client::{Connection, Proxy, QueueHandle};
 use sctk::reexports::protocols::xdg::shell::client::xdg_positioner;
 use sctk::shell::xdg::XdgPositioner;
@@ -261,6 +263,7 @@ impl State {
             buffers: Vec::new(),
             pending: Damage::default(),
             pool: None,
+            opened: Some(Instant::now()),
         });
     }
 

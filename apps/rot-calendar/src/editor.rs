@@ -65,11 +65,7 @@ fn time_of(h: u8, m: u8) -> Time {
 }
 
 pub fn zone_names(current: &str) -> Vec<String> {
-    let mut names: Vec<String> = jiff::tz::db()
-        .available()
-        .map(|n| n.as_str().to_owned())
-        .collect();
-    names.sort();
+    let mut names = locale::timezones().to_vec();
     if !current.is_empty() && !names.iter().any(|n| n == current) {
         names.insert(0, current.to_owned());
     }

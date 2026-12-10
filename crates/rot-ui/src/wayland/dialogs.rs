@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use sctk::reexports::client::{Connection, QueueHandle};
 use sctk::shell::WaylandSurface;
 use sctk::shell::xdg::dialog::{Dialog, DialogHandler};
@@ -150,6 +152,7 @@ impl State {
             buffers: Vec::new(),
             pending: Damage::default(),
             pool: None,
+            opened: Some(Instant::now()),
         });
     }
 }

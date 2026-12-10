@@ -217,17 +217,27 @@ impl ComboBox {
     }
 }
 
+const MEASURED_ITEMS: usize = 12;
+
 impl Widget for ComboBox {
     fn measure(&mut self, cx: &mut MeasureCx<'_>, c: Constraint) -> Measured {
         let look = cx.look(&cx.theme.button);
         let st = cx.theme.text_style(&look);
         let widest = match c.width {
             Avail::MinContent => 0.0,
-            _ => self
-                .items
-                .iter()
-                .map(|i| cx.text.layout(i, st, None, cx.scale).width().ceil())
-                .fold(0.0, f32::max),
+            _ => {
+                let mut longest: Vec<&String> = self.items.iter().collect();
+                if longest.len() > MEASURED_ITEMS {
+                    longest.select_nth_unstable_by_key(MEASURED_ITEMS, |i| {
+                        std::cmp::Reverse(i.chars().count())
+                    });
+                    longest.truncate(MEASURED_ITEMS);
+                }
+                longest
+                    .into_iter()
+                    .map(|i| cx.text.layout(i, st, None, cx.scale).width().ceil())
+                    .fold(0.0, f32::max)
+            }
         };
         let h = cx.theme.metrics.control_h;
         let b = super::control_baseline(cx, &look, h);
