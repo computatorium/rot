@@ -28,6 +28,32 @@ impl Media {
         self.attempt(ui, f);
     }
 
+    pub(super) fn apply_player_config(&mut self, ui: &mut Ui, old: &crate::config::Config) {
+        let (o, n) = (&old.player, self.cfg.player.clone());
+        if n.hwdec != o.hwdec {
+            self.hwdec = n.hwdec != "no";
+            let value = n.hwdec.clone();
+            self.act(ui, |p| p.set_option_text("hwdec", &value));
+            self.refresh_menus(ui);
+        }
+        if n.resume != o.resume {
+            let value = if n.resume { "yes" } else { "no" };
+            self.act(ui, |p| {
+                p.set_option_text("save-position-on-quit", value)?;
+                p.set_option_text("resume-playback", value)
+            });
+        }
+        if n.screenshot_dir != o.screenshot_dir {
+            let dir = self.cfg.screenshot_dir().to_string_lossy().into_owned();
+            self.act(ui, |p| p.set_option_text("screenshot-directory", &dir));
+        }
+        for (name, value) in &n.mpv {
+            if o.mpv.get(name) != Some(value) {
+                self.act(ui, |p| p.set_option_text(name, value));
+            }
+        }
+    }
+
     fn attempt(&mut self, ui: &mut Ui, f: impl FnOnce(&Player) -> Result<(), String>) -> bool {
         let r = match &self.player {
             Some(p) => f(p),
