@@ -371,6 +371,7 @@ package_rot-secrets() {
               'keepassxc: alternative Secret Service provider'
               'wl-clipboard: copy from the rot-secrets command line'
               'wtype: auto-type into other windows'
+              'yubikey-personalization: YubiKey challenge-response unlock'
               'openssh: SSH keys and agent'
               'gnupg: OpenPGP keys'
               'orca: screen reader (rot-secrets exports AT-SPI via AccessKit)')
