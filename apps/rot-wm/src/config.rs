@@ -12,7 +12,60 @@ use crate::action::{Action, KeyCombo, LayoutName};
 
 pub const SCHEMA: &str = include_str!("../data/wm.schema.toml");
 
-pub const MIGRATIONS: Migrations<'static> = &[migrate_dpms_timeout, migrate_layouts];
+pub const MIGRATIONS: Migrations<'static> = &[
+    migrate_dpms_timeout,
+    migrate_layouts,
+    migrate_rule_tags,
+    migrate_swipe_fingers,
+];
+
+const DEFAULT_TAGS: usize = 9;
+
+fn migrate_swipe_fingers(t: &mut toml::Table) {
+    use toml::Value;
+    let fingers = t
+        .get_mut("input")
+        .and_then(|i| i.get_mut("gestures"))
+        .and_then(Value::as_table_mut)
+        .and_then(|g| g.get_mut("tag_swipe_fingers"));
+    if let Some(v) = fingers
+        && let Value::Integer(n) = *v
+    {
+        *v = Value::String(n.to_string());
+    }
+}
+
+fn migrate_rule_tags(t: &mut toml::Table) {
+    use toml::Value;
+    let names: Vec<String> = match t
+        .get("general")
+        .and_then(|g| g.get("tags"))
+        .and_then(Value::as_array)
+    {
+        Some(a) => a
+            .iter()
+            .filter_map(Value::as_str)
+            .map(String::from)
+            .collect(),
+        None => (1..=DEFAULT_TAGS).map(|n| n.to_string()).collect(),
+    };
+    let Some(Value::Array(rules)) = t.get_mut("rule") else {
+        return;
+    };
+    for rule in rules.iter_mut().filter_map(Value::as_table_mut) {
+        let Some(Value::Integer(bits)) = rule.get("tags") else {
+            continue;
+        };
+        let bits = *bits;
+        let picked = names
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i < 32 && (bits >> i) & 1 == 1)
+            .map(|(_, n)| Value::String(n.clone()))
+            .collect();
+        rule.insert("tags".into(), Value::Array(picked));
+    }
+}
 
 fn migrate_layouts(t: &mut toml::Table) {
     use toml::Value;
@@ -244,10 +297,34 @@ pub struct Cursor {
     pub size: u32,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+pub enum SwipeFingers {
+    #[serde(rename = "0")]
+    Off,
+    #[default]
+    #[serde(rename = "3")]
+    Three,
+    #[serde(rename = "4")]
+    Four,
+    #[serde(rename = "5")]
+    Five,
+}
+
+impl SwipeFingers {
+    pub fn count(self) -> Option<u32> {
+        match self {
+            SwipeFingers::Off => None,
+            SwipeFingers::Three => Some(3),
+            SwipeFingers::Four => Some(4),
+            SwipeFingers::Five => Some(5),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Gestures {
-    pub tag_swipe_fingers: u32,
+    pub tag_swipe_fingers: SwipeFingers,
 
     pub tag_swipe_super: bool,
 
@@ -423,7 +500,7 @@ pub struct RawRule {
     pub kind: String,
     pub transient: String,
     pub floating: String,
-    pub tags: u32,
+    pub tags: Vec<String>,
     pub output: String,
     pub width: f64,
     pub height: f64,
@@ -439,7 +516,7 @@ pub struct RawRule {
 }
 
 impl RawRule {
-    fn typed(&self) -> Result<Rule, String> {
+    fn typed(&self, workspaces: &[String]) -> Result<Rule, String> {
         let kind = match self.kind.as_str() {
             "normal" => Some(WindowKind::Normal),
             "dialog" => Some(WindowKind::Dialog),
@@ -462,6 +539,18 @@ impl RawRule {
             (false, false) => None,
             _ => return Err("width and height go together".into()),
         };
+        let mut bits = 0u32;
+        for name in &self.tags {
+            match workspaces.iter().position(|w| w == name) {
+                Some(i) => {
+                    bits |= u32::try_from(i)
+                        .ok()
+                        .and_then(|i| 1u32.checked_shl(i))
+                        .unwrap_or(0)
+                }
+                None => return Err(format!("tags: no workspace named {name:?}")),
+            }
+        }
         Ok(Rule {
             matches: RuleMatch {
                 app_id: text(&self.app_id).map(|s| Pattern::parse(&s)),
@@ -471,7 +560,7 @@ impl RawRule {
             },
             actions: RuleActions {
                 floating: tri(&self.floating),
-                tags: Some(self.tags).filter(|t| *t != 0).map(Tags),
+                tags: Some(bits).filter(|t| *t != 0).map(Tags),
                 output: text(&self.output),
                 size,
                 position,
@@ -622,12 +711,6 @@ impl Config {
                 cur.theme
             ));
         }
-        let gf = self.input.gestures.tag_swipe_fingers;
-        if gf != 0 && !(3..=5).contains(&gf) {
-            errs.push(format!(
-                "input.gestures.tag_swipe_fingers: must be 0 (off) or 3..=5, got {gf}"
-            ));
-        }
         for (i, d) in self.input.keyboard_device.iter().enumerate() {
             if d.name.is_empty() {
                 errs.push(format!("input.keyboard_device[{i}].name: empty"));
@@ -703,7 +786,7 @@ impl Config {
 
         let mut rules = Vec::new();
         for (i, r) in self.rule.iter().enumerate() {
-            match r.typed() {
+            match r.typed(&g.tags) {
                 Ok(r) => rules.push(r),
                 Err(e) => errs.push(format!("rule[{i}]: {e}")),
             }

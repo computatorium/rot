@@ -1,5 +1,5 @@
 component = "wm"
-schema = 3
+schema = 5
 title = "Window manager"
 
 [[group]]
@@ -381,12 +381,11 @@ help = "How the pointer gives windows keyboard focus."
 [[key]]
 path = "input.gestures.tag_swipe_fingers"
 group = "pointer"
-type = "int"
-min = 0
-max = 5
-default = 3
-label = "Workspace swipe fingers"
-help = "Fingers for the touchpad swipe between workspaces: 3 to 5, or 0 for off."
+type = "choice"
+choices = [["0", "Off"], ["3", "Three fingers"], ["4", "Four fingers"], ["5", "Five fingers"]]
+default = "3"
+label = "Workspace swipe"
+help = "Fingers for the touchpad swipe between workspaces."
 
 [[key]]
 path = "input.gestures.tag_swipe_distance"
@@ -438,7 +437,7 @@ fields = [
   { path = "kind", type = "choice", choices = [["any", "Any"], ["normal", "Normal"], ["dialog", "Dialog"], ["utility", "Utility"], ["popup", "Popup"]], default = "any", label = "Window kind" },
   { path = "transient", type = "choice", choices = [["any", "Either"], ["yes", "Transient"], ["no", "Not transient"]], default = "any", label = "Transient" },
   { path = "floating", type = "choice", choices = [["inherit", "Unchanged"], ["yes", "Floating"], ["no", "Tiled"]], default = "inherit", label = "Floating" },
-  { path = "tags", type = "int", min = 0, max = 4294967295, default = 0, label = "Workspace bits (0 unchanged)" },
+  { path = "tags", type = "subset", from = "general.tags", default = [], label = "Workspaces (none unchanged)" },
   { path = "output", type = "pick", source = "output", named = ["", "Any"], default = "", label = "Output" },
   { path = "width", type = "float", min = 0.0, max = 16384.0, default = 0.0, label = "Width (0 unchanged)" },
   { path = "height", type = "float", min = 0.0, max = 16384.0, default = 0.0, label = "Height (0 unchanged)" },

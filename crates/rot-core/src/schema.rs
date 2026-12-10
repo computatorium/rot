@@ -95,6 +95,9 @@ pub enum Ty {
     },
     Time,
     Chord,
+    Subset {
+        from: String,
+    },
     List(Box<Ty>),
     Map {
         key: Box<Ty>,
@@ -213,6 +216,7 @@ struct RawKey {
     named: Option<(String, String)>,
     mono: Option<bool>,
     source: Option<String>,
+    from: Option<String>,
     item: Option<Box<RawKey>>,
     key_type: Option<String>,
     value: Option<Box<RawKey>>,
@@ -276,6 +280,7 @@ fn build_ty(r: &RawKey) -> Result<Ty, String> {
     )?;
     only(r.mono.is_some() && !is("font"), "mono", "type font")?;
     only(r.source.is_some() && !is("pick"), "source", "type pick")?;
+    only(r.from.is_some() && !is("subset"), "from", "type subset")?;
     only(r.item.is_some() && !is("list"), "item", "type list")?;
     only(
         (r.key_type.is_some() || r.value.is_some()) && !is("map"),
@@ -373,6 +378,13 @@ fn build_ty(r: &RawKey) -> Result<Ty, String> {
         }
         "time" => Ty::Time,
         "chord" => Ty::Chord,
+        "subset" => Ty::Subset {
+            from: r
+                .from
+                .clone()
+                .filter(|f| !f.is_empty())
+                .ok_or("a subset needs `from = \"path.of.a.list\"`")?,
+        },
         "list" => Ty::List(Box::new(build_ty(
             r.item
                 .as_deref()
@@ -552,6 +564,21 @@ fn validate(ty: &Ty, v: &Value) -> Result<Value, String> {
                     .to_string(),
             )
         }
+        Ty::Subset { .. } => {
+            let Value::Array(a) = v else {
+                return Err(wrong("a list of names"));
+            };
+            let mut seen = BTreeSet::new();
+            let mut out = Vec::with_capacity(a.len());
+            for x in a {
+                let name = text(x)?;
+                if name.trim().is_empty() || !seen.insert(name.clone()) {
+                    return Err(wrong("a list of distinct names"));
+                }
+                out.push(Value::String(name));
+            }
+            Value::Array(out)
+        }
         Ty::List(item) => {
             let Value::Array(a) = v else {
                 return Err(wrong("a list"));
@@ -601,6 +628,40 @@ pub fn parse_time(s: &str) -> Option<(u8, u8)> {
     }
     let (h, m) = (h.parse::<u8>().ok()?, m.parse::<u8>().ok()?);
     (h < 24 && m < 60).then_some((h, m))
+}
+
+fn subset_sources(ty: &Ty) -> Vec<&str> {
+    match ty {
+        Ty::Subset { from } => vec![from.as_str()],
+        Ty::Records { fields, .. } => fields.iter().flat_map(|f| subset_sources(&f.ty)).collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn unknown_members(ty: &Ty, v: &Value, merged: &Table, path: &str, out: &mut Vec<Diagnostic>) {
+    match (ty, v) {
+        (Ty::Subset { from }, Value::Array(a)) => {
+            let known: Vec<&str> = get_path(merged, from)
+                .and_then(Value::as_array)
+                .map(|n| n.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
+            for name in a.iter().filter_map(Value::as_str) {
+                if !known.contains(&name) {
+                    out.push(diag(path, format!("{name:?} is not listed in {from}")));
+                }
+            }
+        }
+        (Ty::Records { fields, .. }, Value::Array(rows)) => {
+            for (i, row) in rows.iter().enumerate() {
+                for f in fields {
+                    if let Some(x) = row.get(&f.path) {
+                        unknown_members(&f.ty, x, merged, &format!("{path}[{i}].{}", f.path), out);
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 fn validate_record(fields: &[Key], v: &Value) -> Result<Value, String> {
@@ -844,6 +905,19 @@ impl Schema {
                 );
             }
         }
+        for k in &s.keys {
+            for f in subset_sources(&k.ty) {
+                let names = s
+                    .key(f)
+                    .filter(|n| matches!(&n.ty, Ty::List(i) if **i == Ty::String));
+                if names.is_none() {
+                    at(
+                        format!("path = \"{}\"", k.path),
+                        format!("{}: subset source {f:?} is not a list of text", k.path),
+                    );
+                }
+            }
+        }
         let mut seen = BTreeSet::new();
         for c in &raw.command {
             let needle = format!("name = \"{}\"", c.name);
@@ -1073,6 +1147,12 @@ impl Schema {
                 insert_path(&mut merged, &k.path, d.clone());
             }
         }
+        let mut diags = Vec::new();
+        for k in &self.keys {
+            if let Some(v) = get_path(&merged, &k.path) {
+                unknown_members(&k.ty, v, &merged, &k.path, &mut diags);
+            }
+        }
         let user: BTreeMap<String, Vec<Chord>> = merged
             .get("keys")
             .and_then(Value::as_table)
@@ -1082,7 +1162,8 @@ impl Schema {
                     .collect()
             })
             .unwrap_or_default();
-        let (eff, diags) = resolve_chords(&self.commands, &user);
+        let (eff, clashes) = resolve_chords(&self.commands, &user);
+        diags.extend(clashes);
         merged.remove("keys");
         if !eff.is_empty() {
             let keys: Table = eff

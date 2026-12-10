@@ -259,8 +259,7 @@ impl Rot {
             .seat
             .get_keyboard()
             .is_some_and(|k| k.modifier_state().logo);
-        if g.tag_swipe_fingers != 0
-            && fingers == g.tag_swipe_fingers
+        if g.tag_swipe_fingers.count() == Some(fingers)
             && (logo || !g.tag_swipe_super)
             && !self.c.lock.is_locked()
         {

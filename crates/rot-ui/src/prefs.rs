@@ -19,8 +19,8 @@ use crate::widget::{
     Change, Constraint, Container, Cx, Event, Id, MeasureCx, Measured, PaintCx, Widget, WidgetId,
 };
 use crate::widgets::{
-    Button, ButtonStyle, Cell, Column, ColumnWidth, KeyCapture, Label, SidebarStack, SpinBox,
-    Switch, Table, TableModel, TextInput,
+    Button, ButtonStyle, Cell, Checkbox, Column, ColumnWidth, KeyCapture, Label, SidebarStack,
+    SpinBox, Switch, Table, TableModel, TextInput,
 };
 
 const CLOSE: u32 = 0;
@@ -220,6 +220,10 @@ enum Ctl {
     Text(Id<TextInput>),
     Field(Field),
     Chord(Id<KeyCapture>),
+    Subset {
+        row: WidgetId,
+        boxes: Vec<(Id<Checkbox>, String)>,
+    },
     Rows {
         table: Id<Table<RowsModel>>,
         add: Id<Button>,
@@ -239,6 +243,7 @@ impl Ctl {
             Ctl::Text(i) | Ctl::Literal(i) => i.id(),
             Ctl::Field(f) => f.main(),
             Ctl::Chord(i) => i.id(),
+            Ctl::Subset { row, .. } => *row,
             Ctl::Rows { table, .. } => table.id(),
         }
     }
@@ -260,6 +265,7 @@ struct Entry {
 
 struct Context<'a> {
     registry: &'a Shortcuts,
+    effective: &'a TomlTable,
 }
 
 struct Made {
@@ -333,6 +339,33 @@ fn make(
                 .registry(cx.registry.clone());
             Ctl::Chord(ui.add(line, kc, grow))
         }
+        Ty::Subset { from } => {
+            let row = ui.add(
+                line,
+                Container::new(),
+                Layout::row().gap(Space::Sm).wrap().grow(1.0),
+            );
+            let chosen: Vec<&str> = value
+                .and_then(Toml::as_array)
+                .map(|a| a.iter().filter_map(Toml::as_str).collect())
+                .unwrap_or_default();
+            let names: Vec<&str> = config::lookup(cx.effective, from)
+                .and_then(Toml::as_array)
+                .map(|a| a.iter().filter_map(Toml::as_str).collect())
+                .unwrap_or_default();
+            let boxes = names
+                .into_iter()
+                .map(|n| {
+                    let on = chosen.contains(&n);
+                    let id = ui.add(row, Checkbox::new(n, on), Layout::default());
+                    (id, n.to_string())
+                })
+                .collect();
+            Ctl::Subset {
+                row: row.id(),
+                boxes,
+            }
+        }
         ty if Field::wants(ty) => match Field::add(ui, line, ty, &text_of(value)) {
             Some(f) => Ctl::Field(f),
             None => Ctl::Literal(ui.add(line, TextInput::new(), grow)),
@@ -398,6 +431,13 @@ fn read(ui: &Ui, ctl: &Ctl, ty: &Ty) -> Option<Toml> {
         Ctl::Text(i) => Toml::String(ui.get(*i)?.value().to_string()),
         Ctl::Field(f) => Toml::String(f.value(ui)?),
         Ctl::Chord(i) => Toml::String(ui.get(*i)?.value().to_string()),
+        Ctl::Subset { boxes, .. } => Toml::Array(
+            boxes
+                .iter()
+                .filter(|(b, _)| ui.get(*b).is_some_and(|b| b.value()))
+                .map(|(_, n)| Toml::String(n.clone()))
+                .collect(),
+        ),
         Ctl::Rows { table, .. } => ui.get(*table)?.model().value(),
         Ctl::Literal(i) => parse_literal(ui.get(*i)?.value())?,
     })
@@ -420,6 +460,16 @@ fn put(ui: &mut Ui, ctl: &Ctl, value: Option<&Toml>) {
         Ctl::Field(f) => f.set(ui, &text),
         Ctl::Chord(i) => {
             ui.update(*i, |w| w.set_value(text));
+        }
+        Ctl::Subset { boxes, .. } => {
+            let chosen: Vec<&str> = value
+                .and_then(Toml::as_array)
+                .map(|a| a.iter().filter_map(Toml::as_str).collect())
+                .unwrap_or_default();
+            for (b, n) in boxes {
+                let on = chosen.contains(&n.as_str());
+                ui.update(*b, |w| w.set_value(on));
+            }
         }
         Ctl::Rows { table, .. } => {
             ui.update(*table, |t| {
@@ -482,6 +532,7 @@ impl PrefsLogic {
                 || e.reset.is_some_and(|r| r.id() == id)
                 || match &e.ctl {
                     Ctl::Field(f) => f.owns(id),
+                    Ctl::Subset { boxes, .. } => boxes.iter().any(|(b, _)| b.id() == id),
                     Ctl::Rows {
                         add,
                         edit,
@@ -592,6 +643,7 @@ impl PrefsLogic {
         let logic = RowLogic {
             fields,
             initial,
+            effective: self.effective(),
             controls: Vec::new(),
         };
         let spec = DialogSpec::with_logic(title, Box::new(logic))
@@ -656,10 +708,9 @@ impl PrefsLogic {
         page: usize,
         key: &Key,
         value: Option<&Toml>,
-        registry: &Shortcuts,
+        cx: &Context<'_>,
     ) {
-        let cx = Context { registry };
-        let made = make(ui, grid, key, value, &cx, true, false);
+        let made = make(ui, grid, key, value, cx, true, false);
         self.entries.push(Entry {
             path: key.path.clone(),
             ty: key.ty.clone(),
@@ -676,6 +727,10 @@ impl DialogLogic for PrefsLogic {
     fn build(&mut self, ui: &mut Ui, body: WidgetId, _primary: Option<Id<Button>>) {
         let eff = self.effective();
         let registry = registry_of(&self.schema, &eff);
+        let cx = Context {
+            registry: &registry,
+            effective: &eff,
+        };
         let schema = self.schema.clone();
         let groups: Vec<_> = schema
             .groups()
@@ -692,7 +747,7 @@ impl DialogLogic for PrefsLogic {
         for g in &groups {
             let (grid, page) = self.add_page(ui, stack);
             for k in schema.keys().iter().filter(|k| k.group == g.id) {
-                self.add_entry(ui, grid, page, k, config::lookup(&eff, &k.path), &registry);
+                self.add_entry(ui, grid, page, k, config::lookup(&eff, &k.path), &cx);
             }
         }
         if shortcuts {
@@ -705,7 +760,7 @@ impl DialogLogic for PrefsLogic {
                     .map(|m| format!("Shown in the {m} menu"))
                     .unwrap_or_default();
                 let value = eff.get("keys").and_then(|k| k.get(&c.name));
-                self.add_entry(ui, grid, page, &key, value, &registry);
+                self.add_entry(ui, grid, page, &key, value, &cx);
             }
         }
         self.status = Some(ui.add(
@@ -850,6 +905,7 @@ impl DialogLogic for PrefsLogic {
 struct RowLogic {
     fields: Vec<Key>,
     initial: TomlTable,
+    effective: TomlTable,
     controls: Vec<(Key, Ctl)>,
 }
 
@@ -864,6 +920,7 @@ impl DialogLogic for RowLogic {
         let registry = Shortcuts::default();
         let cx = Context {
             registry: &registry,
+            effective: &self.effective,
         };
         for f in &self.fields {
             let value = self.initial.get(&f.path).or(f.default.as_ref());
