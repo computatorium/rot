@@ -62,6 +62,7 @@ struct Args {
 }
 
 fn main() -> ExitCode {
+    rot_sys::secret::harden_process();
     cli::finish("rot-install", real_main(Args::parse()))
 }
 

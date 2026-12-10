@@ -44,6 +44,7 @@ fn parse(args: &[String]) -> Result<Option<String>, String> {
 }
 
 fn main() {
+    rot_sys::secret::harden_process();
     let argv = standard::argv(std::env::args_os().skip(1));
     let words = argv.text();
     if words.iter().any(|a| a == "-h" || a == "--help") {
