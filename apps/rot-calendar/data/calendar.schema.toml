@@ -23,8 +23,7 @@ type = "choice"
 choices = [["day", "Day"], ["week", "Week"], ["month", "Month"], ["year", "Year"], ["agenda", "Agenda"], ["tasks", "Tasks"]]
 default = "month"
 label = "Start view"
-help = "The view that opens first."
-applies = "restart"
+help = "The view shown at launch. Changing it does not move the open window."
 
 [[key]]
 path = "calendar.week_numbers"
@@ -33,7 +32,6 @@ type = "bool"
 default = false
 label = "Show week numbers"
 help = "Show ISO week numbers in the month view and the mini calendar."
-applies = "restart"
 
 [[key]]
 path = "calendar.first_weekday"
@@ -43,7 +41,6 @@ choices = [["locale", "As the language says"], ["monday", "Monday"], ["sunday", 
 default = "locale"
 label = "First day of the week"
 help = "The weekday that starts a week."
-applies = "restart"
 
 [[key]]
 path = "calendar.day_start"

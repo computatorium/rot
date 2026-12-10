@@ -225,6 +225,19 @@ impl DateGrid {
         self
     }
 
+    pub fn set_week_numbers(&mut self, on: bool) -> bool {
+        let changed = self.week_numbers != on;
+        self.week_numbers = on;
+        changed
+    }
+
+    pub fn set_first_weekday(&mut self, w: Weekday) -> bool {
+        let changed = self.first_weekday != w;
+        self.first_weekday = w;
+        self.view = MonthView::new(self.view.year, self.view.month, w);
+        changed
+    }
+
     pub fn header(mut self, on: bool) -> DateGrid {
         self.header = on;
         self

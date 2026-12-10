@@ -64,3 +64,12 @@ pub fn is_enabled(m: Manager, unit: &str) -> bool {
 pub fn is_active(m: Manager, unit: &str) -> bool {
     active_state(m, unit).is_some_and(|s| s == "active")
 }
+
+pub fn set_enabled(m: Manager, unit: &str, on: bool) -> Result<(), String> {
+    let verb = if on { "enable" } else { "disable" };
+    match systemctl(m, &[verb, "--now", "--", unit]) {
+        Some((true, _)) => Ok(()),
+        Some((false, _)) => Err(format!("systemctl {verb} {unit} failed")),
+        None => Err("systemctl is not available".to_string()),
+    }
+}

@@ -19,8 +19,7 @@ type = "choice"
 choices = [["world", "World"], ["alarms", "Alarms"], ["timers", "Timers"], ["stopwatch", "Stopwatch"]]
 default = "world"
 label = "Start page"
-help = "The page that opens first."
-applies = "restart"
+help = "The page shown at launch. Changing it does not move the open window."
 
 [[key]]
 path = "clock.seconds"

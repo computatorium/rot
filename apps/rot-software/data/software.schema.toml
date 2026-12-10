@@ -15,8 +15,7 @@ type = "choice"
 choices = [["groups", "Groups"], ["search", "Search"], ["installed", "Installed"], ["updates", "Updates"]]
 default = "groups"
 label = "Start view"
-help = "The view that opens first."
-applies = "restart"
+help = "The view shown at launch. Changing it does not move the open window."
 
 [[key]]
 path = "software.cache_keep"

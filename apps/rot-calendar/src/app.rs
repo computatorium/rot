@@ -8,6 +8,7 @@ use jiff::{SignedDuration, Timestamp};
 use rot_core::config::{LayerTexts, Loaded as ConfigLoaded};
 use rot_core::locale::{self, CivilDate, DateStyle, Weekday};
 use rot_core::watch;
+use rot_core::service;
 use rot_ui::standard::{Component, problem_line};
 use rot_ui::{
     Align, App, ButtonRole, Canvas, Cell, Checkbox, ColorButton, Column, ComboBox, Container,
@@ -61,6 +62,7 @@ struct Tick;
 struct StoreChanged;
 struct SyncTick;
 struct SyncDone(Result<Report, String>);
+struct RemindersUnit(Result<(), String>);
 
 struct StoreLoaded {
     generation: u64,
@@ -560,6 +562,21 @@ impl Calendar {
         self.cfg.first_weekday()
     }
 
+    fn apply_reminders(&mut self, ui: &mut Ui) {
+        let Some(w) = &self.waker else { return };
+        let on = self.cfg.calendar.reminders;
+        let started = w.spawn_job("calendar-reminders", move || {
+            RemindersUnit(service::set_enabled(
+                service::Manager::User,
+                "rot-calendar-reminders.service",
+                on,
+            ))
+        });
+        if let Err(e) = started {
+            self.problem(ui, format!("Cannot start a worker thread: {e}"));
+        }
+    }
+
     fn reload(&mut self, ui: &mut Ui) {
         let Some(w) = &self.waker else { return };
         self.load_gen += 1;
@@ -765,7 +782,7 @@ impl Calendar {
             a | b
         });
         match view {
-            View::Month => self.fill_month(ui, first),
+            View::Month => self.fill_month(ui),
             View::Day | View::Week => self.fill_grid(ui),
             View::Year => self.fill_year(ui, first),
             View::Agenda => self.fill_agenda(ui),
@@ -815,7 +832,7 @@ impl Calendar {
         }
     }
 
-    fn fill_month(&mut self, ui: &mut Ui, first: Weekday) {
+    fn fill_month(&mut self, ui: &mut Ui) {
         let mut items: BTreeMap<CivilDate, Vec<DayItem>> = BTreeMap::new();
         for (i, o) in self.occs.iter().enumerate() {
             let mut d = o.first_day();
@@ -835,8 +852,6 @@ impl Calendar {
             }
         }
         let sel = self.selected;
-        let fw = self.cfg.calendar.week_numbers;
-        let _ = (first, fw);
         let now_t = today();
         ui.update(self.month, |g| {
             let a = g.select(cd(sel));
@@ -2296,6 +2311,15 @@ impl App for Calendar {
             Ok(d) => return self.synced(ui, *d),
             Err(m) => m,
         };
+        let msg = match msg.downcast::<RemindersUnit>() {
+            Ok(r) => {
+                if let Err(e) = r.0 {
+                    self.problem(ui, format!("Reminders service: {e}"));
+                }
+                return;
+            }
+            Err(m) => m,
+        };
         let msg = match msg.downcast::<SyncTick>() {
             Ok(_) => {
                 self.sync(ui);
@@ -2320,8 +2344,19 @@ impl App for Calendar {
         if self.component.owns(&texts) {
             let loaded = self.component.reload::<Config>(&texts);
             let problem = problem_line(&loaded.problems);
+            let reminders = loaded.value.calendar.reminders != self.cfg.calendar.reminders;
             self.cfg = loaded.value;
+            if reminders {
+                self.apply_reminders(ui);
+            }
             self.bind_keys(ui);
+            let (first, numbers) = (self.cfg.first_weekday(), self.cfg.calendar.week_numbers);
+            for grid in [self.mini, self.month] {
+                ui.update(grid, |g| g.set_week_numbers(numbers) | g.set_first_weekday(first));
+            }
+            for grid in self.years.clone() {
+                ui.update(grid, |g| g.set_first_weekday(first));
+            }
             if let Some(p) = problem {
                 self.problem(ui, p);
             }

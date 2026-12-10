@@ -146,8 +146,7 @@ group = "files"
 type = "bool"
 default = true
 label = "Reopen files at startup"
-help = "Open the files that were open when Editor last closed."
-applies = "restart"
+help = "At launch, open the files that were open when Editor last closed."
 
 [[key]]
 path = "editor.reload_unmodified"

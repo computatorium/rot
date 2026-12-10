@@ -15,8 +15,7 @@ type = "choice"
 choices = [["", "First page"], ["network", "Network"], ["bluetooth", "Bluetooth"], ["displays", "Displays"], ["sound", "Sound"], ["power", "Power"], ["keyboard", "Keyboard & shortcuts"], ["mouse", "Mouse & touchpad"], ["printers", "Printers"], ["appearance", "Appearance"], ["desktop", "Desktop & panel"], ["notifications", "Notifications"], ["wallpaper", "Wallpaper"], ["accessibility", "Accessibility"], ["users", "Users"], ["privacy", "Privacy & security"], ["datetime", "Date & time"], ["region", "Region & language"], ["updates", "Updates"], ["backup", "Backup"], ["default-applications", "Default applications"], ["about", "About"], ["applications", "Applications"]]
 default = ""
 label = "Start page"
-help = "The page Settings opens first."
-applies = "restart"
+help = "The page shown at launch. Changing it does not move the open window."
 
 [[command]]
 name = "prev-category"

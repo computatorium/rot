@@ -23,8 +23,7 @@ type = "choice"
 choices = [["processes", "Processes"], ["resources", "Resources"], ["services", "Services"], ["logs", "Logs"]]
 default = "processes"
 label = "Start tab"
-help = "The tab that opens first."
-applies = "restart"
+help = "The tab shown at launch. Changing it does not move the open window."
 
 [[key]]
 path = "monitor.refresh_secs"
