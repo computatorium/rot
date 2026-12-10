@@ -6,7 +6,7 @@ use toml::{Table, Value};
 
 pub const SCHEMA: &str = include_str!("../data/secrets.schema.toml");
 
-pub const MIGRATIONS: Migrations<'static> = &[migrate_generator];
+pub const MIGRATIONS: Migrations<'static> = &[migrate_generator, migrate_vault_layout];
 
 const OLD_GENERATOR_KEYS: [&str; 10] = [
     "length",
@@ -77,11 +77,40 @@ fn migrate_generator(t: &mut Table) {
     g.insert("presets".into(), Value::Array(presets));
 }
 
+fn migrate_vault_layout(t: &mut Table) {
+    let mut moved: Vec<(&str, &str, Value)> = Vec::new();
+    if let Some(Value::Table(s)) = t.get_mut("secrets") {
+        for (from, group, to) in [
+            ("auto_lock_minutes", "lock", "idle_minutes"),
+            ("lock_on_quit", "lock", "on_quit"),
+        ] {
+            if let Some(v) = s.remove(from) {
+                moved.push((group, to, v));
+            }
+        }
+        if let Some(Value::String(page)) = s.remove("page") {
+            let page = if page == "passwords" { "vault" } else { "keys" };
+            moved.push(("view", "start_page", Value::String(page.into())));
+        }
+    }
+    for (group, key, value) in moved {
+        if let Value::Table(g) = t
+            .entry(group)
+            .or_insert_with(|| Value::Table(Table::new()))
+        {
+            g.insert(key.into(), value);
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Config {
     pub secrets: Secrets,
     pub vault: Vault,
+    pub lock: Lock,
+    pub view: View,
+    pub health: Health,
     pub generator: Generator,
     pub ssh: Ssh,
     pub gpg: Gpg,
@@ -91,12 +120,35 @@ pub struct Config {
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Secrets {
-    pub page: String,
     pub confirm_delete: bool,
     pub clear_seconds: u32,
     pub reveal_seconds: u32,
-    pub lock_on_quit: bool,
-    pub auto_lock_minutes: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Lock {
+    pub idle_minutes: u32,
+    pub on_screen_lock: bool,
+    pub on_suspend: bool,
+    pub on_quit: bool,
+    pub clear_clipboard: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct View {
+    pub start_page: String,
+    pub sidebar: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Health {
+    pub weak_below: String,
+    pub max_age_days: u32,
+    pub expiring_days: u32,
+    pub pwned: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -105,6 +157,7 @@ pub struct Vault {
     pub path: String,
     pub key_file: String,
     pub backup: String,
+    pub remember_key_file: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]

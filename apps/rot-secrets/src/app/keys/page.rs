@@ -3,15 +3,14 @@ use std::path::PathBuf;
 use rot_sys::secret::Secret;
 use rot_ui::{
     Align, Column, ColumnWidth, Container, DialogResult, Event, FILE_OK, FileDialog, Id, Label,
-    Layout, MESSAGE_CONFIRM, MessageDialog, SidebarStack, Space, Table, Tabs, Tone, ToolItem,
-    Toolbar, Ui,
+    Layout, MESSAGE_CONFIRM, MessageDialog, Space, Table, Tabs, Tone, ToolItem, Toolbar, Ui,
 };
 
-use crate::app::{Pending, Secrets, Tbl};
+use super::keys::{self, GpgKey, GpgParams, SshKey, SshParams, SshState};
+use crate::app::keyring::Tbl;
+use crate::app::keyring::model::{TextRows, key_of, set_rows};
+use crate::app::{Page, Pending, Secrets};
 use crate::dialogs;
-use crate::keys::{self, GpgKey, GpgParams, SshKey, SshParams, SshState};
-use crate::model::{TextRows, key_of, set_rows};
-use crate::service::{NewItem, Req};
 
 pub enum Reload {
     Ssh,
@@ -24,7 +23,6 @@ pub enum Work {
     Done(String, Reload),
     Failed(String),
     Public(Result<Vec<u8>, String>),
-    Import(Result<Vec<NewItem>, String>),
 }
 
 pub struct KeysPage {
@@ -75,16 +73,7 @@ fn table(ui: &mut Ui, parent: Id<Container>, columns: Vec<Column>) -> Id<Tbl> {
 }
 
 impl KeysPage {
-    pub fn build(ui: &mut Ui, stack: Id<SidebarStack>) -> KeysPage {
-        let page = ui.add(
-            stack,
-            Container::new(),
-            Layout::column()
-                .gap(Space::Sm)
-                .pad(Space::Sm)
-                .align(Align::Stretch)
-                .grow(1.0),
-        );
+    pub fn build(ui: &mut Ui, page: Id<Container>) -> KeysPage {
         let toolbar = ui.add(page, Toolbar::new(tab_tools(0)), Layout::default());
         let tabs = ui.add(
             page,
@@ -183,7 +172,7 @@ impl Secrets {
 
     pub(crate) fn keys_reload(&mut self, ui: &mut Ui) {
         self.keys.loaded = [false; 2];
-        if self.page == 1 {
+        if self.page == Page::Keys {
             self.keys_shown(ui);
         }
     }
@@ -321,8 +310,6 @@ impl Secrets {
                 self.copy_plain(ui, text, "the public key");
             }
             Work::Public(Err(e)) => self.problem(ui, e),
-            Work::Import(Ok(items)) => self.send(ui, Req::Import(items)),
-            Work::Import(Err(e)) => self.problem(ui, format!("Importing failed: {e}")),
         }
     }
 
@@ -330,8 +317,8 @@ impl Secrets {
         if !c.starts_with("key.") {
             return;
         }
-        if self.page != 1 {
-            self.goto(ui, 1);
+        if self.page != Page::Keys {
+            self.goto(ui, Page::Keys);
         }
         let ssh = self.keys.tab == 0;
         match c {

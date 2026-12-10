@@ -32,7 +32,6 @@ pub enum Req {
     Create(NewItem),
     Update(String, ItemUpdate),
     Delete(Vec<String>),
-    Import(Vec<NewItem>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,12 +45,10 @@ pub enum Op {
     CreateItem,
     Save,
     Delete,
-    Import,
 }
 
 pub struct Done {
     pub created: Option<String>,
-    pub count: usize,
 }
 
 pub enum Msg {
@@ -130,7 +127,6 @@ fn op_of(req: &Req) -> Option<Op> {
         Req::Create(_) => Op::CreateItem,
         Req::Update(..) => Op::Save,
         Req::Delete(_) => Op::Delete,
-        Req::Import(_) => Op::Import,
         Req::Refresh | Req::Secret(_) => return None,
     })
 }
@@ -168,7 +164,6 @@ async fn run(c: &Client, req: &Req) -> Msg {
     let nothing = |r: Result<(), SecretsError>| {
         r.map(|()| Done {
             created: None,
-            count: 0,
         })
     };
     match req {
@@ -180,7 +175,6 @@ async fn run(c: &Client, req: &Req) -> Msg {
             Op::CreateKeyring,
             c.create_collection(label).await.map(|p| Done {
                 created: Some(p),
-                count: 1,
             }),
         ),
         Req::DeleteCollection(p) => done(Op::DeleteKeyring, nothing(c.delete_collection(p).await)),
@@ -198,7 +192,6 @@ async fn run(c: &Client, req: &Req) -> Msg {
             .await
             .map(|p| Done {
                 created: Some(p),
-                count: 1,
             }),
         ),
         Req::Update(p, u) => done(Op::Save, nothing(c.update_item(p, u).await)),
@@ -211,33 +204,6 @@ async fn run(c: &Client, req: &Req) -> Msg {
                 }
             }
             done(Op::Delete, nothing(result))
-        }
-        Req::Import(items) => {
-            let mut count = 0;
-            let mut result = Ok(());
-            for n in items {
-                result = c
-                    .create_item(
-                        &n.collection,
-                        &n.label,
-                        &pairs(&n.attributes),
-                        &n.secret,
-                        false,
-                    )
-                    .await
-                    .map(|_| ());
-                if result.is_err() {
-                    break;
-                }
-                count += 1;
-            }
-            done(
-                Op::Import,
-                result.map(|()| Done {
-                    created: None,
-                    count,
-                }),
-            )
         }
     }
 }

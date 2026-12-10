@@ -368,7 +368,9 @@ package_rot-secrets() {
   pkgdesc='Rot Secrets: passwords, keyrings, SSH keys and OpenPGP keys'
   depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data inter-font dbus lcms2 libheif)
   optdepends=('gnome-keyring: default Secret Service provider'
-              'keepassxc: alternative Secret Service provider, KeePass import (keepassxc-cli)'
+              'keepassxc: alternative Secret Service provider'
+              'wl-clipboard: copy from the rot-secrets command line'
+              'wtype: auto-type into other windows'
               'openssh: SSH keys and agent'
               'gnupg: OpenPGP keys'
               'orca: screen reader (rot-secrets exports AT-SPI via AccessKit)')
