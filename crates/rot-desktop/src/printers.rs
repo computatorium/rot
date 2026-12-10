@@ -190,7 +190,13 @@ pub fn cancel(job: &str) -> Result<(), String> {
 }
 
 fn queue_only(name: &str) -> Result<(), String> {
-    if queue_name(name) == name {
+    let valid = !name.is_empty()
+        && name.len() <= 127
+        && !name.starts_with('-')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_graphic() && !matches!(c, '/' | '#' | '\\' | '\'' | '"'));
+    if valid {
         Ok(())
     } else {
         Err(format!("{name:?} is not a queue name"))
