@@ -17,7 +17,8 @@ pub mod verify;
 
 pub use discover::{DiscoverOptions, Firmware, Snapshot, discover};
 pub use execute::{
-    ExecError, Executor, Outcome, Report, Runner, SystemRunner, execute, revalidate, run_steps,
+    ExecError, Executor, Outcome, Report, Runner, SystemRunner, Unwound, execute, revalidate,
+    run_steps, unwind,
 };
 pub use plan::{BootLocation, Plan, Role, plan};
 pub use receipt::{OwnedResource, Receipt, ownership_check};

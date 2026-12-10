@@ -104,7 +104,7 @@ pub fn draw(app: &App, f: &mut Frame, area: Rect) {
             lines.push(Line::raw(sub));
             if let Err(e) = done {
                 lines.push(Line::raw(""));
-                for l in s.failure.as_deref().unwrap_or(e).lines() {
+                for l in e.lines() {
                     lines.push(Line::raw(l.to_string()));
                 }
             }
@@ -146,10 +146,7 @@ pub fn key(app: &mut App, k: KeyEvent, ctrl_c: bool) {
 pub fn final_message(app: &App) -> Option<String> {
     match &app.progress.steps.done {
         Some(Ok(m)) => Some(m.clone()),
-        Some(Err(e)) => Some(format!(
-            "Installation stopped: {}",
-            app.progress.steps.failure.as_deref().unwrap_or(e)
-        )),
+        Some(Err(e)) => Some(format!("Installation stopped: {e}")),
         None => None,
     }
 }

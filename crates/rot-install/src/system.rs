@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use rot_core::catalog::{Catalog, Repository, Selection, Source};
@@ -8,13 +9,15 @@ use rot_storage::receipt::RECEIPT_PATH;
 use rot_storage::{DeviceCheck, Filesystem, Firmware, Receipt, Step, Swap, write_file_step};
 
 use crate::config::{Facts, InstallConfig};
-use crate::files::{self, FsEntry, Kernel, RootSpec};
+use crate::files::{self, ConfRepo, FsEntry, Kernel, RootSpec};
 
 pub const USER_SECRET: &str = "user";
 
 pub const ROOT_SECRET: &str = "root";
 
 pub const PACSTRAP_CONF: &str = "/run/rot-install/pacman.conf";
+
+pub const PROVISIONAL_RECEIPT: &str = "/run/rot-install/receipt.toml";
 
 pub const LOG_PATH: &str = "/var/log/rot-install.log";
 
@@ -272,9 +275,19 @@ impl Root<'_> {
                 self.dir
             )
         };
+        let advice = if self.dir.is_empty() {
+            format!(
+                "Fix the cause shown above, then repeat this step as root (`{}`) and the steps after it. Every step can be repeated safely.",
+                s.display()
+            )
+        } else {
+            format!(
+                "The installer unmounts {} when it stops. Fix the cause shown above and run the installer again; partitions Rot created are reused or removed by it.",
+                self.dir
+            )
+        };
         s.recovery = format!(
-            "{state}: {consequence}. Fix the cause shown above, then repeat this step as root (`{}`) and the steps after it. Every step of every phase, with file contents, is logged before the phase runs (`planned` lines in {LOG_PATH}); `rot-install --dry-run --config <file>` prints them too. Every step can be repeated safely.",
-            s.display()
+            "{state}: {consequence}. {advice} Every step of every phase, with file contents, is logged before the phase runs (`planned` lines in {LOG_PATH}); `rot-install --dry-run --config <file>` prints them too."
         );
         s
     }
@@ -287,6 +300,29 @@ pub struct Install<'a> {
 
     pub packages: BTreeSet<String>,
     pub kernels: Vec<Kernel>,
+}
+
+fn read_proc(path: &str) -> String {
+    rot_sys::fsutil::read_capped(Path::new(path), 1 << 20).unwrap_or_default()
+}
+
+fn stop_gpg_agents(t: &str) -> Vec<Step> {
+    [
+        format!("{t}/etc/pacman.d/gnupg"),
+        format!("{t}//etc/pacman.d/gnupg/"),
+    ]
+    .into_iter()
+    .map(|gnupg| {
+        Step::new(
+            format!("Stop the key-management agent of {gnupg}"),
+            "gpgconf",
+            ["--homedir", gnupg.as_str(), "--kill", "all"],
+            format!(
+                "Harmless if it fails: the agent only keeps {t} busy; `gpgconf --homedir {gnupg} --kill all` stops it."
+            ),
+        )
+    })
+    .collect()
 }
 
 fn kernels(packages: &BTreeSet<String>) -> Vec<Kernel> {
@@ -387,15 +423,15 @@ impl<'a> Install<'a> {
                 repos.push(rot);
             }
         }
-        let refs: Vec<&Repository> = repos.iter().collect();
-        let mut conf = files::pacman_conf(i.live_pacman_conf, &refs, i.cfg.multilib);
-        if let Some(s) = rot_server.filter(|s| s.starts_with("file://")) {
-            conf = conf.replace(
-                &format!("[rot]\nServer = {s}"),
-                &format!("[rot]\nSigLevel = Optional TrustAll\nServer = {s}"),
-            );
-        }
-        conf
+        let local = rot_server.is_some_and(|s| s.starts_with("file://"));
+        let refs: Vec<ConfRepo> = repos
+            .iter()
+            .map(|repo| ConfRepo {
+                repo,
+                sig_level: (local && repo.id == "rot").then_some(files::LOCAL_SIG_LEVEL),
+            })
+            .collect();
+        files::pacman_conf(i.live_pacman_conf, &refs, i.cfg.multilib)
     }
 
     pub fn target_pacman_conf(&self) -> String {
@@ -424,31 +460,62 @@ impl<'a> Install<'a> {
             "",
         );
         pacstrap.recovery = format!(
-            "The new file systems are mounted at {t}, but the system is incomplete. Check the network (`ping archlinux.org`; Wi-Fi with `iwctl` or `nmtui`) and the mirrors in /etc/pacman.d/mirrorlist, then repeat the command (pacstrap skips what is already installed): `{}`. Then continue with the remaining steps, which are logged as `planned` lines in {LOG_PATH} (`rot-install --dry-run --config <file>` prints them too). To give up instead: `gpgconf --homedir {t}/etc/pacman.d/gnupg --kill all; gpgconf --homedir {t}//etc/pacman.d/gnupg/ --kill all` (a gpg-agent left by pacstrap keeps {t} busy), then umount -R {t}{}.",
-            pacstrap.display(),
-            if self.plan.luks.is_some() {
-                "; cryptsetup close cryptroot"
-            } else {
-                ""
-            }
+            "The system at {t} is incomplete and the installer unmounts it when it stops. Check the network (`ping archlinux.org`; Wi-Fi with `iwctl` or `nmtui`) and the mirrors in /etc/pacman.d/mirrorlist, then run the installer again. Every step is logged as a `planned` line in {LOG_PATH} (`rot-install --dry-run --config <file>` prints them too)."
         );
 
-        let spellings = [
-            format!("{t}/etc/pacman.d/gnupg"),
-            format!("{t}//etc/pacman.d/gnupg/"),
-        ];
         let mut out = vec![write, pacstrap];
-        for gnupg in spellings {
-            out.push(Step::new(
-                format!("Stop the key-management agent of {gnupg}"),
-                "gpgconf",
-                ["--homedir", gnupg.as_str(), "--kill", "all"],
-                format!(
-                    "Harmless if it fails: the agent only keeps {t} busy; `gpgconf --homedir {gnupg} --kill all` stops it."
-                ),
+        out.extend(stop_gpg_agents(t));
+        out
+    }
+
+    pub fn unwind_steps(&self) -> Vec<Step> {
+        let t = self.plan.request.target.as_str();
+        let mounts = read_proc("/proc/mounts");
+        let mounted = mounts.lines().any(|l| {
+            l.split_whitespace()
+                .nth(1)
+                .is_some_and(|m| m == t || m.strip_prefix(t).is_some_and(|r| r.starts_with('/')))
+        });
+        let mut v = Vec::new();
+        if mounted {
+            if let Some(sf) = &self.plan.swapfile {
+                let path = format!("{t}{}", sf.path);
+                if read_proc("/proc/swaps")
+                    .lines()
+                    .any(|l| l.split_whitespace().next() == Some(path.as_str()))
+                {
+                    v.push(Step::new(
+                        format!("Turn off the swap file {path}"),
+                        "swapoff",
+                        [path.as_str()],
+                        "",
+                    ));
+                }
+            }
+            v.extend(stop_gpg_agents(t));
+            v.push(Step::new(
+                format!("Unmount {t}"),
+                "umount",
+                ["-R", t],
+                format!("Something under {t} is still in use; close it and run `umount -R {t}`."),
             ));
         }
-        out
+        if let Some(l) = &self.plan.luks
+            && Path::new("/dev/mapper").join(&l.mapper).exists()
+        {
+            v.push(Step::new(
+                format!("Close the encrypted volume {}", l.mapper),
+                "cryptsetup",
+                ["close", l.mapper.as_str()],
+                format!("Run `cryptsetup close {}` once nothing uses it.", l.mapper),
+            ));
+        }
+        v
+    }
+
+    pub fn provisional_receipt(&self) -> Result<Receipt> {
+        let i = &self.inputs;
+        Ok(Receipt::from_plan(self.plan, i.rot_version, i.created))
     }
 
     pub fn root_spec(&self) -> RootSpec {

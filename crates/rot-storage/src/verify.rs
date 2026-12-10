@@ -71,10 +71,35 @@ impl PartCheck {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreatedCheck {
+    pub path: String,
+    pub partn: u32,
+    pub partuuid: String,
+    pub start512: u64,
+    pub size: u64,
+    pub disk: DiskCheck,
+}
+
+impl CreatedCheck {
+    pub fn resolved(&self, kname: String) -> PartCheck {
+        PartCheck {
+            path: self.path.clone(),
+            kname,
+            partn: self.partn,
+            partuuid: self.partuuid.clone(),
+            start512: self.start512,
+            size: self.size,
+            disk: self.disk.clone(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum DeviceCheck {
     Disk(DiskCheck),
     Partition(PartCheck),
+    Created(CreatedCheck),
 }
 
 impl DeviceCheck {
@@ -82,6 +107,7 @@ impl DeviceCheck {
         match self {
             DeviceCheck::Disk(d) => &d.path,
             DeviceCheck::Partition(p) => &p.path,
+            DeviceCheck::Created(c) => &c.path,
         }
     }
 
@@ -99,6 +125,10 @@ impl DeviceCheck {
             DeviceCheck::Partition(p) => format!(
                 "{} is partition {} (PARTUUID {}) of {}",
                 p.path, p.partn, p.partuuid, p.disk.path
+            ),
+            DeviceCheck::Created(c) => format!(
+                "{} is the new partition {} (PARTUUID {}) of {}",
+                c.path, c.partn, c.partuuid, c.disk.path
             ),
         }
     }
@@ -187,62 +217,8 @@ pub fn verify_device(check: &DeviceCheck, probe: &DeviceProbe) -> Result<(), Ref
             }
             disk_diffs(want, probe, &mut d);
         }
-        DeviceCheck::Partition(want) => {
-            let b = |k: &str| probe.blkid.get(k).map(String::as_str);
-            if probe.partition != Some(want.partn) {
-                d.push(format!(
-                    "partition number {} -> {}",
-                    want.partn,
-                    show(probe.partition.map(|n| n.to_string()).as_deref())
-                ));
-            }
-            if probe.parent_kname.as_deref() != Some(want.disk.kname.as_str()) {
-                d.push(format!(
-                    "it belongs to {}, not {}",
-                    show(probe.parent_kname.as_deref()),
-                    want.disk.kname
-                ));
-            }
-            if !ieq(b("PART_ENTRY_UUID"), Some(&want.partuuid)) {
-                d.push(format!(
-                    "PARTUUID {} -> {}",
-                    want.partuuid,
-                    show(b("PART_ENTRY_UUID"))
-                ));
-            }
-            if b("PART_ENTRY_DISK").is_none()
-                || b("PART_ENTRY_DISK") != probe.parent_devno.as_deref()
-            {
-                d.push(format!(
-                    "its partition entry is on disk {}, its parent is {}",
-                    show(b("PART_ENTRY_DISK")),
-                    show(probe.parent_devno.as_deref())
-                ));
-            }
-            let num = |k: &str| b(k).and_then(|v| v.parse::<u64>().ok());
-            if num("PART_ENTRY_NUMBER") != Some(u64::from(want.partn)) {
-                d.push(format!(
-                    "partition entry number {} -> {}",
-                    want.partn,
-                    show(b("PART_ENTRY_NUMBER"))
-                ));
-            }
-            if num("PART_ENTRY_OFFSET") != Some(want.start512) {
-                d.push(format!(
-                    "start {} -> {} (512-byte sectors)",
-                    want.start512,
-                    show(b("PART_ENTRY_OFFSET"))
-                ));
-            }
-            if num("PART_ENTRY_SIZE").and_then(|s| s.checked_mul(512)) != Some(want.size) {
-                d.push(format!(
-                    "size {} bytes -> {} 512-byte sectors",
-                    want.size,
-                    show(b("PART_ENTRY_SIZE"))
-                ));
-            }
-            disk_diffs(&want.disk, probe, &mut d);
-        }
+        DeviceCheck::Partition(want) => partition_diffs(want, probe, &mut d),
+        DeviceCheck::Created(c) => partition_diffs(&c.resolved(String::new()), probe, &mut d),
     }
     if d.is_empty() {
         Ok(())
@@ -252,6 +228,61 @@ pub fn verify_device(check: &DeviceCheck, probe: &DeviceProbe) -> Result<(), Ref
             detail: d.join("; "),
         })
     }
+}
+
+fn partition_diffs(want: &PartCheck, probe: &DeviceProbe, d: &mut Vec<String>) {
+    let b = |k: &str| probe.blkid.get(k).map(String::as_str);
+    if probe.partition != Some(want.partn) {
+        d.push(format!(
+            "partition number {} -> {}",
+            want.partn,
+            show(probe.partition.map(|n| n.to_string()).as_deref())
+        ));
+    }
+    if probe.parent_kname.as_deref() != Some(want.disk.kname.as_str()) {
+        d.push(format!(
+            "it belongs to {}, not {}",
+            show(probe.parent_kname.as_deref()),
+            want.disk.kname
+        ));
+    }
+    if !ieq(b("PART_ENTRY_UUID"), Some(&want.partuuid)) {
+        d.push(format!(
+            "PARTUUID {} -> {}",
+            want.partuuid,
+            show(b("PART_ENTRY_UUID"))
+        ));
+    }
+    if b("PART_ENTRY_DISK").is_none() || b("PART_ENTRY_DISK") != probe.parent_devno.as_deref() {
+        d.push(format!(
+            "its partition entry is on disk {}, its parent is {}",
+            show(b("PART_ENTRY_DISK")),
+            show(probe.parent_devno.as_deref())
+        ));
+    }
+    let num = |k: &str| b(k).and_then(|v| v.parse::<u64>().ok());
+    if num("PART_ENTRY_NUMBER") != Some(u64::from(want.partn)) {
+        d.push(format!(
+            "partition entry number {} -> {}",
+            want.partn,
+            show(b("PART_ENTRY_NUMBER"))
+        ));
+    }
+    if num("PART_ENTRY_OFFSET") != Some(want.start512) {
+        d.push(format!(
+            "start {} -> {} (512-byte sectors)",
+            want.start512,
+            show(b("PART_ENTRY_OFFSET"))
+        ));
+    }
+    if num("PART_ENTRY_SIZE").and_then(|s| s.checked_mul(512)) != Some(want.size) {
+        d.push(format!(
+            "size {} bytes -> {} 512-byte sectors",
+            want.size,
+            show(b("PART_ENTRY_SIZE"))
+        ));
+    }
+    disk_diffs(&want.disk, probe, d);
 }
 
 pub fn parse_blkid_export(text: &str) -> BTreeMap<String, String> {
@@ -295,12 +326,21 @@ fn lsblk_one(path: &str, cancel: &CancelToken) -> Result<Option<BlockDev>> {
 
 pub fn probe_device(check: &DeviceCheck, cancel: &CancelToken) -> Result<DeviceProbe> {
     let (path, kname, disk_path) = match check {
-        DeviceCheck::Disk(d) => (&d.path, &d.kname, &d.path),
-        DeviceCheck::Partition(p) => (&p.path, &p.kname, &p.disk.path),
+        DeviceCheck::Disk(d) => (d.path.clone(), d.kname.clone(), &d.path),
+        DeviceCheck::Partition(p) => (p.path.clone(), p.kname.clone(), &p.disk.path),
+        DeviceCheck::Created(c) => {
+            let real = std::fs::canonicalize(&c.path)
+                .with_context(|| format!("{} does not exist", c.path))?;
+            let kname = real
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .with_context(|| format!("{} names no device", c.path))?;
+            (c.path.clone(), kname, &c.disk.path)
+        }
     };
-    let sys = Path::new("/sys/class/block").join(kname);
+    let sys = Path::new("/sys/class/block").join(&kname);
     let mut probe = DeviceProbe {
-        path_devno: devno_of_path(path),
+        path_devno: devno_of_path(&path),
         sysfs_devno: read_attr(sys.join("dev")),
         partition: read_attr(sys.join("partition")).and_then(|v| v.parse().ok()),
         ..Default::default()
@@ -311,7 +351,7 @@ pub fn probe_device(check: &DeviceCheck, cancel: &CancelToken) -> Result<DeviceP
             .and_then(|p| p.parent().map(Path::to_path_buf))
             .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
         probe.parent_devno = read_attr(sys.join("..").join("dev"));
-        probe.blkid = blkid(path, cancel).context("reading the partition entry")?;
+        probe.blkid = blkid(&path, cancel).context("reading the partition entry")?;
     }
     probe.disk = lsblk_one(disk_path, cancel)?;
     probe.disk_blkid = blkid(disk_path, cancel).context("reading the partition table")?;

@@ -19,6 +19,7 @@ accessibility = ["rot-ui/accessibility"]
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
+jiff.workspace = true
 ratatui = "0.30"
 rot-core.workspace = true
 rot-install.workspace = true

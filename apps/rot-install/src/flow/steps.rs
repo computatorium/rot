@@ -30,7 +30,6 @@ pub struct Steps {
     pub output: VecDeque<String>,
     pub rows_rev: u64,
     pub output_rev: u64,
-    pub failure: Option<String>,
     pub done: Option<Result<String, String>>,
 }
 
@@ -82,16 +81,7 @@ impl Steps {
             }
             Some("planned") => self.planned += 1,
             Some("step-ok") => self.mark(&phase, index, Status::Ok),
-            Some("step-failed") => {
-                self.mark(&phase, index, Status::Failed);
-                self.failure = Some(format!(
-                    "{} failed: {}\n\nRecovery: {}",
-                    st("label"),
-                    st("detail"),
-                    st("recovery")
-                ));
-            }
-            Some("refused") => self.failure = Some(st("reason")),
+            Some("step-failed") => self.mark(&phase, index, Status::Failed),
             Some("output") => {
                 self.output_rev += 1;
                 self.output.push_back(st("line"));

@@ -939,7 +939,7 @@ impl Installer {
             self.set_text(ui, st, sub);
             let (text, tone) = match done {
                 Ok(_) => (String::new(), Tone::Normal),
-                Err(e) => (self.steps.failure.clone().unwrap_or(e), Tone::Urgent),
+                Err(e) => (e, Tone::Urgent),
             };
             ui.update(current, |l| {
                 let a = l.set_text(text);
