@@ -3,7 +3,7 @@ use crate::widget::{Constraint, MeasureCx, Measured};
 use crate::geom::{PxRect, px, round_step, snap};
 use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Input, Key, PaintCx, Role, Widget};
 
-use super::{text_origin, within};
+use super::text_origin;
 
 pub fn snap_to_step(v: f64, min: f64, max: f64, step: f64) -> f64 {
     let v = v.clamp(min, max);
@@ -281,7 +281,7 @@ impl Widget for Slider {
                 .layout_cached(self.shown(), cx.theme.text_style(&look), None, s);
             let full = snap(cx.bounds, s);
             let w = crate::geom::px(l.width(), s);
-            let (_, y) = text_origin(within(full, s), full, 0, &l, s);
+            let (_, y) = text_origin(full, 0, &l, s);
             cx.painter
                 .text(cx.text, &l, (full.x1 - w) as f32, y, look.fg);
         }

@@ -14,38 +14,60 @@ pub(super) struct PaintEntry {
 
     clip: PxRect,
 
+    reach: PxRect,
+
+    end: u32,
+
     disabled: bool,
 }
 
-fn collect(slots: &[Slot], id: WidgetId, parent_disabled: bool, out: &mut Vec<PaintEntry>) {
+fn collect(
+    slots: &[Slot],
+    id: WidgetId,
+    parent_disabled: bool,
+    out: &mut Vec<PaintEntry>,
+) -> PxRect {
     let Some(n) = slots
         .get(id.index as usize)
         .filter(|s| s.generation == id.generation)
         .and_then(|s| s.node.as_ref())
     else {
-        return;
+        return PxRect::default();
     };
     if n.px.is_empty() {
-        return;
+        return PxRect::default();
     }
     let disabled = parent_disabled || n.disabled;
+    let at = out.len();
+    let own = n.px.intersect(&n.clip);
     out.push(PaintEntry {
         id,
         kind: EntryKind::Node,
         clip: n.clip,
+        reach: own,
+        end: 0,
         disabled,
     });
+    let mut reach = own;
     for c in &n.children {
-        collect(slots, *c, disabled, out);
+        reach = reach.union(&collect(slots, *c, disabled, out));
     }
     if n.layout.arrange == Arrange::Scroll {
         out.push(PaintEntry {
             id,
             kind: EntryKind::ScrollBar,
             clip: n.clip,
+            reach: own,
+            end: (out.len() + 1) as u32,
             disabled,
         });
     }
+    let end = out.len() as u32;
+    if let Some(e) = out.get_mut(at) {
+        e.reach = reach;
+        e.end = end;
+    }
+    reach
 }
 
 impl Ui {
@@ -73,14 +95,17 @@ impl Ui {
             }
         }
         let order = std::mem::take(&mut self.order);
-        for e in &order {
-            if !region.iter().any(|r| e.clip.intersects(r)) {
+        let mut i = 0;
+        while let Some(e) = order.get(i) {
+            if !region.iter().any(|r| e.reach.intersects(r)) {
+                i = (e.end as usize).max(i + 1);
                 continue;
             }
             match e.kind {
                 EntryKind::Node => self.paint_entry(painter, e, region, &env, &mut g),
                 EntryKind::ScrollBar => self.paint_bar(painter, e, region, &g),
             }
+            i += 1;
         }
         self.order = order;
         if let Some(n) = self.drop_hover.and_then(|id| self.node(id)) {

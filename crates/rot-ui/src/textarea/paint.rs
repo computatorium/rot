@@ -40,12 +40,14 @@ impl TextArea {
 
         let caret_line = self.line_col().0;
         let n = self.line_count();
+        let (shown_y0, shown_y1) = (vt.max(clip0.y0), vb.min(clip0.y1));
         let mut y = vt - g.px(self.top_sub);
         let mut line = self.top;
         while y < vb && line < n {
             self.ensure(cx.text, line);
             let rows = self.cache.get(&line).map_or(1, |e| e.rows) as i32;
-            if y + rows * lh_px > vt {
+            let bottom = y + rows * lh_px;
+            if bottom > vt && ((bottom > shown_y0 && y < shown_y1) || line == caret_line) {
                 if g.gutter > 0.0 {
                     self.ensure_number(cx.text, line);
                     cx.painter.set_clip(gutter_px);
@@ -225,16 +227,16 @@ impl TextArea {
                 continue;
             }
             let col = self.mark_color(cx, look, bg, *kind);
-            for rc in e.layout.selection_rects(disp(a)..disp(b)) {
+            let h = cx.line(1.0);
+            e.layout.selection_rects_with(disp(a)..disp(b), |rc| {
                 let rp = rect_px(&rc);
                 if *kind == Mark::Error {
-                    let h = cx.line(1.0);
                     cx.painter
                         .fill(PxRect::new(rp.x0, rp.y1 - h, rp.x1, rp.y1), col);
                 } else {
                     cx.painter.fill(rp, col);
                 }
-            }
+            });
         }
 
         let (oxp, oyp) = (crate::geom::px(ox * s, 1.0) as f32, y as f32);

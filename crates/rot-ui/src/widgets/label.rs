@@ -178,13 +178,13 @@ impl Widget for Label {
             let l = cx
                 .text
                 .layout_elided(&self.text, style, cx.bounds.w(), scale, how);
-            let (x, y) = super::text_origin(cx.bounds, cx.px, 0, &l, scale);
+            let (x, y) = super::text_origin(cx.px, 0, &l, scale);
             cx.painter.text(cx.text, &l, x, y, c);
             return;
         }
         let at = self.wraps_at(Some(cx.bounds.w()));
         let l = self.paragraph(cx.theme, &look).layout(cx.text, at, scale);
-        let (x, y) = super::text_origin(cx.bounds, cx.px, 0, l, scale);
+        let (x, y) = super::text_origin(cx.px, 0, l, scale);
         cx.painter.text(cx.text, l, x, y, c);
     }
 

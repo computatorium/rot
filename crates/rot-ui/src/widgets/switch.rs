@@ -126,7 +126,7 @@ impl Widget for Switch {
         let Some(l) = self.cache.as_ref() else {
             return;
         };
-        let (x, y) = super::text_origin(cx.bounds, cx.px, tw + px(look.pad_x, s), l, s);
+        let (x, y) = super::text_origin(cx.px, tw + px(look.pad_x, s), l, s);
         cx.painter.text(cx.text, l, x, y, look.fg);
     }
 

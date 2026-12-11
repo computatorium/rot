@@ -14,28 +14,28 @@ impl Damage {
             return;
         }
         let mut r = r;
-
-        let mut i = 0;
-        while i < self.len {
-            match self.rects.get(i) {
-                Some(o) if o.intersects(&r) => {
-                    r = r.union(o);
-                    self.remove(i);
-                    i = 0;
-                }
-                _ => i += 1,
-            }
+        while let Some((i, o)) = self
+            .iter()
+            .copied()
+            .enumerate()
+            .find(|(_, o)| o.intersects(&r))
+        {
+            r = r.union(&o);
+            self.remove(i);
         }
         if let Some(slot) = self.rects.get_mut(self.len) {
             *slot = r;
             self.len += 1;
-        } else {
-            let all = self.iter().fold(r, |a, b| a.union(b));
-            self.clear();
-            if let Some(slot) = self.rects.first_mut() {
-                *slot = all;
-                self.len = 1;
-            }
+            return;
+        }
+        let cheapest = self
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, o)| o.union(&r).area() - o.area())
+            .map(|(i, o)| (i, o.union(&r)));
+        if let Some((i, merged)) = cheapest {
+            self.remove(i);
+            self.add(merged);
         }
     }
 

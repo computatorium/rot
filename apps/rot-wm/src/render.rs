@@ -578,6 +578,8 @@ pub fn magnify<R: RotRenderer>(c: &Core, output: &Output, out: &mut Vec<RotEleme
         Point::from((f64::from(og.size.w) / 2.0, f64::from(og.size.h) / 2.0))
     };
     let origin: Point<i32, Physical> = rel.to_physical(scale).to_i32_round();
-    let items = std::mem::take(out);
-    out.extend(items.into_iter().map(|e| zoomed(e, origin, c.zoom)));
+    *out = std::mem::take(out)
+        .into_iter()
+        .map(|e| zoomed(e, origin, c.zoom))
+        .collect();
 }

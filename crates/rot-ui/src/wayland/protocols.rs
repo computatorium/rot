@@ -53,6 +53,7 @@ impl Dispatch2<WpFractionalScaleV1, State> for ScaleData {
             }
             w.frac_scale = Some(s);
             w.apply_size();
+            st.sync_render_config(i);
             st.draw_win(i, qh);
             st.scale_notify(i);
         }

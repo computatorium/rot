@@ -147,6 +147,7 @@ impl State {
             opened: Some(Instant::now()),
             min: (0, 0),
             opaque: None,
+            render: rot_text::RenderConfig::default(),
         });
     }
 }

@@ -293,7 +293,7 @@ impl Widget for MenuBar {
                 cx.painter.fill(r, menu.selection);
             }
             let fg = if lit { menu.selection_text } else { look.fg };
-            let (tx, ty) = text_origin(within(r, s), r, pad, t, s);
+            let (tx, ty) = text_origin(r, pad, t, s);
             cx.painter.set_clip(clip.intersect(&r));
             cx.painter.text(cx.text, t, tx, ty, fg);
             if let Some(title) = title

@@ -78,6 +78,7 @@ impl State {
             opened: Some(Instant::now()),
             min: (0, 0),
             opaque: None,
+            render: rot_text::RenderConfig::default(),
         });
         let sid = SurfaceId::new(id);
         self.reg.add_surface(sid, output);
@@ -249,6 +250,15 @@ impl OutputHandler for State {
 
 impl State {
     pub(super) fn output_changed(&mut self, o: &wl_output::WlOutput) {
+        for i in 0..self.wins.len() {
+            if self
+                .wins
+                .get(i)
+                .is_some_and(|w| w.output.as_ref() == Some(o))
+            {
+                self.sync_render_config(i);
+            }
+        }
         let Some(info) = self.output_info(o) else {
             return;
         };

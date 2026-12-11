@@ -599,7 +599,7 @@ impl Widget for TimeEdit {
         let inner = control_frame(cx, &look, cx.px, false);
         let shown = self.ensure_layout(cx.text, cx.theme, &look, s);
         let (l, segs) = (&*shown.layout, &shown.segs);
-        let (tx, ty) = text_origin(cx.bounds, inner, px(look.pad_x, s), l, s);
+        let (tx, ty) = text_origin(inner, px(look.pad_x, s), l, s);
         self.origin = tx / s;
         let clip = cx.painter.clip();
         cx.painter.set_clip(clip.intersect(&inner));

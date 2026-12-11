@@ -179,7 +179,7 @@ impl Widget for StatusBar {
                 .text
                 .layout_cached(text, cx.theme.text_style(&look), None, s);
             let w = crate::geom::px(l.width(), s);
-            let (_, y) = text_origin(within(row, s), row, 0, &l, s);
+            let (_, y) = text_origin(row, 0, &l, s);
             cx.painter.text(cx.text, &l, (x - w) as f32, y, look.fg);
             x -= w + sm;
             cx.painter.fill(
@@ -211,7 +211,7 @@ impl Widget for StatusBar {
                 }
                 control_frame_ring(cx, &blook, r, down, false);
                 let tw = crate::geom::px(l.width(), s);
-                let (tx, ty) = text_origin(within(r, s), r, (r.w() - tw) / 2, &l, s);
+                let (tx, ty) = text_origin(r, (r.w() - tw) / 2, &l, s);
                 cx.painter.text(cx.text, &l, tx, ty, blook.fg);
                 self.cancel = Some(r);
                 self.cancel_b = Some(within(r, s));
@@ -228,7 +228,7 @@ impl Widget for StatusBar {
                     .text
                     .layout_cached(&pr.label, cx.theme.text_style(&look), None, s);
                 let w = crate::geom::px(l.width(), s);
-                let (_, y) = text_origin(within(row, s), row, 0, &l, s);
+                let (_, y) = text_origin(row, 0, &l, s);
                 cx.painter.text(cx.text, &l, (x - w) as f32, y, look.fg);
                 x -= w + sm;
             }
@@ -241,7 +241,7 @@ impl Widget for StatusBar {
             let l = cx
                 .text
                 .layout_cached(text, cx.theme.text_style(&look), None, s);
-            let (tx, ty) = text_origin(within(row, s), row, pad, &l, s);
+            let (tx, ty) = text_origin(row, pad, &l, s);
             cx.painter.text(cx.text, &l, tx, ty, c);
             cx.painter.set_clip(clip);
         }

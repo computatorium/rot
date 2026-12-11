@@ -215,7 +215,7 @@ impl CompositorHandler for Rot {
                 .is_some()
                 .then(|| e.output.clone())
         });
-        if let Some(o) = layer_output {
+        if let Some(o) = layer_output.clone() {
             let initial_sent = with_states(surface, |st| {
                 st.data_map
                     .get::<LayerSurfaceData>()
@@ -254,7 +254,10 @@ impl CompositorHandler for Rot {
             });
         }
 
-        self.queue_redraw_all();
+        match layer_output {
+            Some(o) => self.queue_redraw(&o),
+            None => self.queue_redraw_showing(&root_of(surface)),
+        }
     }
 }
 

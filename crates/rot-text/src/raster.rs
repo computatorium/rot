@@ -69,9 +69,17 @@ impl TextSystem {
         if cx0 >= cx1 || cy0 >= cy1 {
             return;
         }
-
+        let shown = |m: &parley::LineMetrics| {
+            let reach = m.block_max_coord - m.block_min_coord;
+            let top = rot_base::px(origin.1 + m.block_min_coord - reach, 1.0);
+            let bottom = rot_base::px(origin.1 + m.block_max_coord + reach, 1.0);
+            bottom > cy0 && top < cy1
+        };
         for line in layout.inner.lines() {
             let m = line.metrics();
+            if !shown(m) {
+                continue;
+            }
             let (top, bottom) = (origin.1 + m.block_min_coord, origin.1 + m.block_max_coord);
             for item in line.items() {
                 let PositionedLayoutItem::GlyphRun(run) = item else {
@@ -91,6 +99,9 @@ impl TextSystem {
         let mode = self.config.antialias;
         let hint_max = self.config.hint_max_px;
         for line in layout.inner.lines() {
+            if !shown(line.metrics()) {
+                continue;
+            }
             for item in line.items() {
                 let PositionedLayoutItem::GlyphRun(run) = item else {
                     continue;
@@ -103,24 +114,21 @@ impl TextSystem {
                 let coords = r.normalized_coords();
                 let synth = r.synthesis();
                 let hinted = size <= hint_max;
-                let mut h = std::collections::hash_map::DefaultHasher::new();
-                for c in coords {
-                    c.to_bits().hash(&mut h);
-                }
-                synth.embolden().hash(&mut h);
-                synth.skew().map(f32::to_bits).hash(&mut h);
                 let variant = if coords.is_empty() && !synth.any() {
                     0
                 } else {
+                    let mut h = rot_base::FastHasher::default();
+                    for c in coords {
+                        c.to_bits().hash(&mut h);
+                    }
+                    synth.embolden().hash(&mut h);
+                    synth.skew().map(f32::to_bits).hash(&mut h);
                     h.finish()
                 };
-                let Some(fref) = FontRef::from_index(font.data.data(), font.index as usize) else {
-                    continue;
-                };
                 let baseline_y = rot_base::px(origin.1 + run.baseline(), 1.0);
+                let size_64 = rot_base::px(size * 64.0, 1.0) as u32;
 
                 self.placed.clear();
-                let mut misses = 0;
                 for g in run.positioned_glyphs() {
                     let gx = origin.0 + g.x;
                     let mut px = gx.floor();
@@ -135,19 +143,21 @@ impl TextSystem {
                         font: font.data.id(),
                         font_index: font.index,
                         glyph: g.id,
-                        size_64: rot_base::px(size * 64.0, 1.0) as u32,
+                        size_64,
                         x_bucket: bucket,
                         mode: mode as u8,
                         hinted,
                         variant,
                     };
-                    if self.cache.get(&key).is_none() {
-                        misses += 1;
+                    match self.cache.get(&key) {
+                        Some(m) => blit(canvas, m, px as i32, gy, col),
+                        None => self.placed.push((key, px as i32, gy)),
                     }
-                    self.placed.push((key, px as i32, gy));
                 }
 
-                if misses > 0 {
+                if !self.placed.is_empty()
+                    && let Some(fref) = FontRef::from_index(font.data.data(), font.index as usize)
+                {
                     let mut scaler = self
                         .scx
                         .builder(fref)
@@ -155,24 +165,21 @@ impl TextSystem {
                         .hint(hinted)
                         .normalized_coords(coords.iter().map(|c| c.to_bits()))
                         .build();
-                    for (key, _, _) in &self.placed {
-                        if self.cache.peek(key).is_none() {
-                            let m = rasterize(
-                                &mut scaler,
-                                key.glyph,
-                                key.x_bucket,
-                                mode,
-                                synth.embolden(),
-                                synth.skew(),
-                            );
-                            self.cache.insert(*key, m);
+                    for &(key, x, y) in &self.placed {
+                        if let Some(m) = self.cache.peek(&key) {
+                            blit(canvas, m, x, y, col);
+                            continue;
                         }
-                    }
-                }
-
-                for (key, x, y) in &self.placed {
-                    if let Some(m) = self.cache.peek(key) {
-                        blit(canvas, m, *x, *y, col);
+                        let m = rasterize(
+                            &mut scaler,
+                            key.glyph,
+                            key.x_bucket,
+                            mode,
+                            synth.embolden(),
+                            synth.skew(),
+                        );
+                        blit(canvas, &m, x, y, col);
+                        self.cache.insert(key, m);
                     }
                 }
 

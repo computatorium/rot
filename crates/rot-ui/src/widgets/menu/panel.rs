@@ -263,7 +263,7 @@ impl Widget for MenuPanel {
 
             let (lt, at) = text;
             let lx = rp.x0 + pad + ind + gap;
-            let (tx, ty) = text_origin(within(rp, s), rp, lx - rp.x0, lt, s);
+            let (tx, ty) = text_origin(rp, lx - rp.x0, lt, s);
             cx.painter.text(cx.text, lt, tx, ty, fg);
             if let Some((idx, mc)) = *mnemonic {
                 let a = lt.caret(idx);
@@ -285,7 +285,7 @@ impl Widget for MenuPanel {
             };
             if let Some(at) = at {
                 let aw = crate::geom::px(at.width(), s);
-                let (_, ay) = text_origin(within(rp, s), rp, 0, at, s);
+                let (_, ay) = text_origin(rp, 0, at, s);
                 let c = if it.enabled { muted } else { look.muted };
                 cx.painter.text(cx.text, at, (right - aw) as f32, ay, c);
             }

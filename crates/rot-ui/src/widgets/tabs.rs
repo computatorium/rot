@@ -9,7 +9,7 @@ use crate::widget::{
 
 use super::stack::Entries;
 use super::toolbar::menu_label;
-use super::{Menu, MenuItem, MenuPanel, text_origin, within};
+use super::{Menu, MenuItem, MenuPanel, text_origin};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct StripLayout {
@@ -659,12 +659,6 @@ fn paint_mark(
         cx.painter.frame(r, bw, fg);
     }
     let tw = crate::geom::px(l.width(), cx.scale);
-    let (x, y) = text_origin(
-        within(r, cx.scale),
-        r,
-        ((r.w() - tw) / 2).max(0),
-        l,
-        cx.scale,
-    );
+    let (x, y) = text_origin(r, ((r.w() - tw) / 2).max(0), l, cx.scale);
     cx.painter.text(cx.text, l, x, y, fg);
 }

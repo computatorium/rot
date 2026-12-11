@@ -279,7 +279,7 @@ impl Widget for TagInput {
             let l = cx
                 .text
                 .layout_cached(tag, cx.theme.text_style(&look), None, cx.scale);
-            let (x, y) = super::text_origin(chip, r, px(m.sm, cx.scale), &l, cx.scale);
+            let (x, y) = super::text_origin(r, px(m.sm, cx.scale), &l, cx.scale);
             cx.painter.text(cx.text, &l, x, y, look.fg);
             let cb = snap(Self::close_box(chip), cx.scale);
             let side = px(cb.h() as f32 * 0.35, 1.0).max(3);

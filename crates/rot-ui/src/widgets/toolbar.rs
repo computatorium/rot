@@ -3,7 +3,7 @@ use crate::popup::{PopupResult, PopupSpec, WidgetPopup};
 use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Input, PaintCx, Role, Widget};
 use crate::widget::{Constraint, MeasureCx, Measured};
 
-use super::{Menu, MenuItem, MenuPanel, SearchField, text_origin, within};
+use super::{Menu, MenuItem, MenuPanel, SearchField, text_origin};
 use crate::layout::{Layout, Space};
 use crate::ui::Ui;
 use crate::widget::Container;
@@ -428,7 +428,7 @@ impl Widget for Toolbar {
                 .text
                 .layout_cached(text, cx.theme.text_style(&look), None, s);
             let tw = crate::geom::px(l.width(), s);
-            let (x, mut y) = text_origin(within(r, s), r, ((r.w() - tw) / 2).max(0), &l, s);
+            let (x, mut y) = text_origin(r, ((r.w() - tw) / 2).max(0), &l, s);
             if down {
                 y += lw as f32;
             }
