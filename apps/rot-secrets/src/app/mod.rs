@@ -322,7 +322,9 @@ impl Secrets {
     }
 
     fn bind_keys(&mut self, ui: &mut Ui) {
-        let mut problems = self.component.unhandled::<Command>();
+        let mut problems = self
+            .component
+            .unhandled(&rot_ui::standard::Commands::of::<Command>());
         problems.extend(self.component.bind(ui, &self.config.keys));
         if let Some(msg) = problem_line(&problems) {
             self.problem(ui, msg);

@@ -44,15 +44,30 @@ pub(crate) fn scope_of(s: schema::Scope) -> Scope {
     }
 }
 
-fn unhandled<C: Named>(schema: &Schema) -> Vec<Diagnostic> {
+pub struct Commands(Vec<&'static str>);
+
+impl Commands {
+    pub fn of<C: Named>() -> Commands {
+        Commands(Vec::new()).and::<C>()
+    }
+
+    pub fn and<C: Named>(mut self) -> Commands {
+        self.0.extend(C::ALL.iter().map(|c| c.name()));
+        self
+    }
+
+    fn has(&self, name: &str) -> bool {
+        self.0.contains(&name)
+    }
+}
+
+fn unhandled(schema: &Schema, handled: &Commands) -> Vec<Diagnostic> {
     let standard = schema::builtin("standard");
     schema
         .commands()
         .iter()
         .filter(|c| {
-            C::parse(&c.name).is_none()
-                && crate::FileAction::parse(&c.name).is_none()
-                && crate::FormatCommand::parse(&c.name).is_none()
+            !handled.has(&c.name)
                 && !standard
                     .as_ref()
                     .is_some_and(|s| s.command(&c.name).is_some())
@@ -207,8 +222,8 @@ impl Component {
         bind_commands(ui, &self.schema, keys)
     }
 
-    pub fn unhandled<C: Named>(&self) -> Vec<Diagnostic> {
-        unhandled::<C>(&self.schema)
+    pub fn unhandled(&self, handled: &Commands) -> Vec<Diagnostic> {
+        unhandled(&self.schema, handled)
     }
 
     pub fn set(&self, path: &str, text: &str) -> anyhow::Result<()> {
@@ -280,15 +295,20 @@ pub struct Standard<'a> {
 }
 
 pub trait Configured: crate::StatusReport {
-    type Command: Named;
-
     fn standard(&self) -> Standard<'_>;
+
+    fn commands(&self) -> Option<Commands> {
+        None
+    }
 
     fn apply_config(&mut self, ui: &mut Ui, texts: &LayerTexts);
 
     fn bind_keys(&mut self, ui: &mut Ui) {
         let std = self.standard();
-        let mut problems = std.component.unhandled::<Self::Command>();
+        let mut problems = self
+            .commands()
+            .map(|c| std.component.unhandled(&c))
+            .unwrap_or_default();
         problems.extend(std.component.bind(ui, std.keys));
         if let Some(msg) = problem_line(&problems) {
             self.problem(ui, msg);

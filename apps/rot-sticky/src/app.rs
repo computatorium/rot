@@ -188,7 +188,9 @@ impl Sticky {
 
     fn bind(&self, host: &mut Host<'_>, surface: SurfaceId) {
         let Some(ui) = host.ui(surface) else { return };
-        let mut problems = self.component.unhandled::<Command>();
+        let mut problems = self
+            .component
+            .unhandled(&rot_ui::standard::Commands::of::<Command>().and::<rot_ui::FormatCommand>());
         problems.extend(self.component.bind(ui, &self.cfg.keys));
         if let Some(p) = problem_line(&problems) {
             self.report(host, p);

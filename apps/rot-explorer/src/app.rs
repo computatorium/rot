@@ -3765,7 +3765,9 @@ impl StatusReport for Explorer {
 }
 
 impl rot_ui::standard::Configured for Explorer {
-    type Command = Command;
+    fn commands(&self) -> Option<rot_ui::standard::Commands> {
+        Some(rot_ui::standard::Commands::of::<Command>())
+    }
 
     fn standard(&self) -> rot_ui::standard::Standard<'_> {
         rot_ui::standard::Standard {

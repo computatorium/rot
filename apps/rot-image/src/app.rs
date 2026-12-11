@@ -2903,7 +2903,9 @@ impl StatusReport for Viewer {
 }
 
 impl rot_ui::standard::Configured for Viewer {
-    type Command = Command;
+    fn commands(&self) -> Option<rot_ui::standard::Commands> {
+        Some(rot_ui::standard::Commands::of::<Command>().and::<rot_ui::FileAction>())
+    }
 
     fn standard(&self) -> rot_ui::standard::Standard<'_> {
         rot_ui::standard::Standard {

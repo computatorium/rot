@@ -454,7 +454,7 @@ fn assemble(
     let rows = args.rows.unwrap_or(cfg.launcher.rows);
     let problems = [
         standard::problem_line(&loaded.problems),
-        standard::problem_line(&component.unhandled::<Command>()),
+        standard::problem_line(&component.unhandled(&rot_ui::standard::Commands::of::<Command>())),
         standard::problem_line(&component.bind(ui, &cfg.keys)),
     ];
     for p in problems.iter().flatten() {
