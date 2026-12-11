@@ -17,6 +17,7 @@ use crate::playlist::{self, ListEntry, Smart};
 
 const CANCEL: u32 = 0;
 const OK: u32 = 1;
+const NUMBER_KEY: &str = "number";
 const RENAME_PREVIEW_LINES: usize = 12;
 
 fn button(id: u32, label: &str, role: ButtonRole) -> DialogButton {
@@ -211,10 +212,12 @@ impl Music {
     }
 
     fn edit_tags(&mut self, ui: &mut Ui) {
-        let (corpus, ids) = self.selected_ids_local(ui);
+        let (corpus, mut ids) = self.selected_ids_local(ui);
         if ids.is_empty() {
             return self.say(ui, "Select the local tracks to edit first.");
         }
+        let shown = self.visible_ids(ui);
+        ids.sort_by_key(|i| shown.iter().position(|s| s == i).unwrap_or(usize::MAX));
         let Some(c) = self.corpora.get(corpus) else {
             return;
         };
@@ -239,6 +242,11 @@ impl Music {
             spec = spec.text_field(f.info().key, f.info().title, v.clone());
         }
         let spec = spec
+            .check_field(
+                NUMBER_KEY,
+                "Number the tracks 1, 2, 3 in the order shown",
+                false,
+            )
             .button(button(CANCEL, "Cancel", ButtonRole::Cancel))
             .button(button(OK, "Write tags", ButtonRole::Primary));
         self.pending(
@@ -498,11 +506,7 @@ impl Music {
             } => self.apply_tags(ui, ids, corpus, initial, &r),
             Pending::RenameForm { ids, corpus } => self.preview_rename(ui, ids, corpus, &r),
             Pending::RenamePlan(plan) => self.run_rename(ui, plan),
-            Pending::TagPlan {
-                ids,
-                corpus,
-                changes,
-            } => self.run_tags(ui, ids, corpus, changes),
+            Pending::TagPlan { corpus, plan } => self.run_tags(ui, corpus, plan),
             Pending::PlexSignIn | Pending::Palette(_) | Pending::Jump(_) | Pending::Device(_) => {}
         }
     }
@@ -535,9 +539,28 @@ impl Music {
             ));
             changes.push((*f, stored));
         }
-        if changes.is_empty() {
+        let numbered = r.bool(NUMBER_KEY).unwrap_or(false);
+        if numbered {
+            lines.push(format!(
+                "Track numbers: 1 to {} in the order shown",
+                ids.len()
+            ));
+        }
+        if changes.is_empty() && !numbered {
             return;
         }
+        let plan: Vec<(u32, Vec<(Field, String)>)> = ids
+            .iter()
+            .enumerate()
+            .map(|(n, id)| {
+                let mut own = changes.clone();
+                if numbered {
+                    own.retain(|(f, _)| *f != Field::Track);
+                    own.push((Field::Track, (n + 1).to_string()));
+                }
+                (*id, own)
+            })
+            .collect();
         let mut d = MessageDialog::confirm(
             "Write tags",
             format!(
@@ -549,24 +572,10 @@ impl Music {
         for l in lines {
             d = d.change(l);
         }
-        self.pending(
-            ui,
-            d.spec(),
-            Pending::TagPlan {
-                ids,
-                corpus,
-                changes,
-            },
-        );
+        self.pending(ui, d.spec(), Pending::TagPlan { corpus, plan });
     }
 
-    fn run_tags(
-        &mut self,
-        ui: &mut Ui,
-        ids: Vec<u32>,
-        corpus: usize,
-        changes: Vec<(Field, String)>,
-    ) {
+    fn run_tags(&mut self, ui: &mut Ui, corpus: usize, plan: Vec<(u32, Vec<(Field, String)>)>) {
         let Some(lib) = self.corpora.get(corpus).map(|c| c.lib.clone()) else {
             return;
         };
@@ -585,7 +594,7 @@ impl Music {
                     };
                 }
             };
-            for id in &ids {
+            for (id, changes) in &plan {
                 let Some(t) = lib.track(TrackId(*id)) else {
                     continue;
                 };
@@ -593,7 +602,7 @@ impl Music {
                 let result = journal
                     .backup(path)
                     .map_err(|e| e.to_string())
-                    .and_then(|()| tags::write(path, &changes, None).map_err(|e| e.to_string()));
+                    .and_then(|()| tags::write(path, changes, None).map_err(|e| e.to_string()));
                 match result {
                     Ok(()) => done += 1,
                     Err(e) => failed.push(format!("{}: {e}", t.location())),

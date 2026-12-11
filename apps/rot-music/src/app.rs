@@ -158,9 +158,8 @@ pub enum Pending {
     ExportCsv,
     ExportJson,
     TagPlan {
-        ids: Vec<u32>,
         corpus: usize,
-        changes: Vec<(Field, String)>,
+        plan: Vec<(u32, Vec<(Field, String)>)>,
     },
     EditTags {
         ids: Vec<u32>,
