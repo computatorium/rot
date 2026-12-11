@@ -17,6 +17,89 @@ pub enum Op {
     Orient(u8),
     Crop { x: u32, y: u32, w: u32, h: u32 },
     Resize { w: u32, h: u32 },
+    Adjust(Adjust),
+    Effect(Effect),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Adjust {
+    pub brightness: i8,
+    pub contrast: i8,
+    pub saturation: i8,
+}
+
+impl Adjust {
+    pub fn is_neutral(self) -> bool {
+        self == Adjust::default()
+    }
+
+    fn curve(self) -> [u8; 256] {
+        let gain = 1.0 + f32::from(self.contrast) / 100.0;
+        let shift = f32::from(self.brightness) * 2.55;
+        let mut table = [0u8; 256];
+        for (i, slot) in table.iter_mut().enumerate() {
+            let v = (i as f32 - 127.5) * gain + 127.5 + shift;
+            *slot = (v + 0.5).clamp(0.0, 255.0) as u8;
+        }
+        table
+    }
+
+    fn apply(self, rgba: &mut [u8]) {
+        let curve = self.curve();
+        let sat = 1.0 + f32::from(self.saturation) / 100.0;
+        for [r, g, b, _] in rgba.as_chunks_mut::<4>().0 {
+            let (fr, fg, fb) = (f32::from(*r), f32::from(*g), f32::from(*b));
+            let luma = 0.2126 * fr + 0.7152 * fg + 0.0722 * fb;
+            let mix = |c: f32| (luma + (c - luma) * sat + 0.5).clamp(0.0, 255.0) as u8;
+            let lookup = |c: u8| curve.get(usize::from(c)).copied().unwrap_or(c);
+            *r = lookup(mix(fr));
+            *g = lookup(mix(fg));
+            *b = lookup(mix(fb));
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Effect {
+    Grayscale,
+    Sepia,
+    Invert,
+}
+
+impl Effect {
+    fn apply(self, rgba: &mut [u8]) {
+        for [r, g, b, _] in rgba.as_chunks_mut::<4>().0 {
+            let (fr, fg, fb) = (f32::from(*r), f32::from(*g), f32::from(*b));
+            match self {
+                Effect::Invert => {
+                    *r = 255 - *r;
+                    *g = 255 - *g;
+                    *b = 255 - *b;
+                }
+                Effect::Grayscale => {
+                    let y = (0.2126 * fr + 0.7152 * fg + 0.0722 * fb + 0.5) as u8;
+                    (*r, *g, *b) = (y, y, y);
+                }
+                Effect::Sepia => {
+                    let mix =
+                        |a: f32, b: f32, c: f32| (a * fr + b * fg + c * fb + 0.5).min(255.0) as u8;
+                    (*r, *g, *b) = (
+                        mix(0.393, 0.769, 0.189),
+                        mix(0.349, 0.686, 0.168),
+                        mix(0.272, 0.534, 0.131),
+                    );
+                }
+            }
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Effect::Grayscale => "Grayscale",
+            Effect::Sepia => "Sepia",
+            Effect::Invert => "Invert colours",
+        }
+    }
 }
 
 impl Op {
@@ -29,6 +112,8 @@ impl Op {
             Op::Orient(_) => "Flip vertically",
             Op::Crop { .. } => "Crop",
             Op::Resize { .. } => "Resize",
+            Op::Adjust(_) => "Adjust colours",
+            Op::Effect(t) => t.label(),
         }
     }
 }
@@ -45,6 +130,16 @@ pub fn apply(f: &Frame, op: Op) -> Result<Frame> {
                 bail!("{w}\u{d7}{h} is not a size Image can produce");
             }
             Ok(rot_codec::scale(f, w, h))
+        }
+        Op::Adjust(a) => {
+            let mut out = f.clone();
+            a.apply(&mut out.rgba);
+            Ok(out)
+        }
+        Op::Effect(t) => {
+            let mut out = f.clone();
+            t.apply(&mut out.rgba);
+            Ok(out)
         }
         Op::Crop { x, y, w, h } => {
             if w == 0 || h == 0 || x.saturating_add(w) > f.w || y.saturating_add(h) > f.h {

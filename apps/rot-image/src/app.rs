@@ -25,7 +25,7 @@ use rot_ui::{
 
 use crate::Start;
 use crate::config::Config;
-use crate::edit::{self, Op, Session};
+use crate::edit::{self, Adjust, Effect, Op, Session};
 use crate::folder::{Entry, Folder, Sort, Source, scan};
 use crate::load::{self, Loaded};
 use crate::strip::Strip;
@@ -38,6 +38,9 @@ const MAX_INFLIGHT: usize = 3;
 const SELF_IDS: &[&str] = &["org.rot.Image.desktop", "org.rot.Image"];
 const CANCEL: u32 = 0;
 const OK: u32 = 1;
+const BRIGHTNESS: &str = "brightness";
+const CONTRAST: &str = "contrast";
+const SATURATION: &str = "saturation";
 const WIDTH: &str = "width";
 const HEIGHT: &str = "height";
 const UNIT: &str = "unit";
@@ -107,6 +110,7 @@ enum Tag {
     Unsaved(Then),
     Delete(PathBuf),
     Resize,
+    Adjust,
     Save(PathBuf),
 }
 
@@ -1074,6 +1078,10 @@ impl Viewer {
             "flip_v",
             "crop",
             "resize",
+            "adjust",
+            "grayscale",
+            "sepia",
+            "invert",
         ] {
             self.enable(ui, cmd, editable);
         }
@@ -1500,6 +1508,38 @@ impl Viewer {
         .button(DialogButton::new(CANCEL, "Cancel", ButtonRole::Cancel))
         .button(DialogButton::new(OK, "Resize", ButtonRole::Primary));
         ui.open_dialog_tagged(spec, Tag::Resize);
+    }
+
+    fn adjust_dialog(&mut self, ui: &mut Ui) {
+        if !self.can_edit(ui) {
+            return;
+        }
+        let spec = DialogSpec::new(
+            "Adjust colours",
+            DialogBody::Text(
+                "Each value runs from -100 to 100; zero leaves the picture as it is.".into(),
+            ),
+        )
+        .number_field(BRIGHTNESS, "Brightness", -100.0..=100.0, 0.0)
+        .number_field(CONTRAST, "Contrast", -100.0..=100.0, 0.0)
+        .number_field(SATURATION, "Saturation", -100.0..=100.0, 0.0)
+        .button(DialogButton::new(CANCEL, "Cancel", ButtonRole::Cancel))
+        .button(DialogButton::new(OK, "Apply", ButtonRole::Primary));
+        ui.open_dialog_tagged(spec, Tag::Adjust);
+    }
+
+    fn adjusted(&mut self, ui: &mut Ui, r: &DialogResult) {
+        let level = |key: &str| r.number(key).map_or(0, |v| v.clamp(-100.0, 100.0) as i8);
+        let adjust = Adjust {
+            brightness: level(BRIGHTNESS),
+            contrast: level(CONTRAST),
+            saturation: level(SATURATION),
+        };
+        if adjust.is_neutral() {
+            self.say(ui, "The colours did not change.");
+        } else {
+            self.edit(ui, Step::Do(Op::Adjust(adjust)));
+        }
     }
 
     fn resized(&mut self, ui: &mut Ui, r: &DialogResult) {
@@ -2038,6 +2078,10 @@ impl Viewer {
                 }
             }
             "resize" => self.resize_dialog(ui),
+            "adjust" => self.adjust_dialog(ui),
+            "grayscale" => self.edit(ui, Step::Do(Op::Effect(Effect::Grayscale))),
+            "sepia" => self.edit(ui, Step::Do(Op::Effect(Effect::Sepia))),
+            "invert" => self.edit(ui, Step::Do(Op::Effect(Effect::Invert))),
             "undo" => self.edit(ui, Step::Undo),
             "redo" => self.edit(ui, Step::Redo),
             "save" => self.save(ui),
@@ -2132,6 +2176,11 @@ impl Viewer {
             Tag::Resize => {
                 if result.is(OK) {
                     self.resized(ui, &result);
+                }
+            }
+            Tag::Adjust => {
+                if result.is(OK) {
+                    self.adjusted(ui, &result);
                 }
             }
             Tag::Save(path) => {
@@ -2246,6 +2295,16 @@ fn menu_bar(cfg: &Config, recent: &Recent, toolbar: bool) -> MenuBar {
             MenuItem::new("Crop", "crop").checkable(false),
             MenuItem::submenu("Crop ratio", Menu::new(ratios)),
             MenuItem::new("Resize\u{2026}", "resize"),
+            MenuItem::separator(),
+            MenuItem::new("Adjust colours\u{2026}", "adjust"),
+            MenuItem::submenu(
+                "Colour effect",
+                Menu::new(vec![
+                    MenuItem::new("Grayscale", "grayscale"),
+                    MenuItem::new("Sepia", "sepia"),
+                    MenuItem::new("Invert colours", "invert"),
+                ]),
+            ),
         ],
         view: vec![
             MenuItem::new("Fit to window", "zoom_fit").radio(1, cfg.fit() == Fit::Window),
