@@ -430,7 +430,7 @@ pub struct Settings {
     flash: Option<(WidgetId, u64)>,
     flash_seq: u64,
 
-    status_owner: Option<&'static str>,
+    status_owner: Option<(&'static str, String)>,
 
     waker: Option<Waker>,
     debounce: Debounce<State>,
@@ -645,14 +645,13 @@ impl Settings {
     }
 
     fn problem_as(&mut self, ui: &mut Ui, owner: &'static str, msg: &str) {
-        self.status_owner = Some(owner);
+        self.status_owner = Some((owner, msg.to_string()));
         self.problem(ui, msg);
     }
 
     fn clear_as(&mut self, ui: &mut Ui, owner: &'static str) {
-        if self.status_owner == Some(owner) {
-            self.status_owner = None;
-            self.clear_status(ui);
+        if let Some((_, msg)) = self.status_owner.take_if(|(o, _)| *o == owner) {
+            self.withdraw(ui, &msg);
         }
     }
 
@@ -2158,7 +2157,7 @@ impl Settings {
         }
         match (result, op) {
             (Err(e), _) => self.problem_as(ui, "op", &e),
-            (Ok(()), Op::UserAdd { user, .. }) => self.say(
+            (Ok(()), Op::UserAdd { user, .. }) => self.instruct(
                 ui,
                 format!(
                     "User {user} added without a password. An administrator sets one with: \
