@@ -38,18 +38,25 @@ def note(msg: str) -> None:
 def warn(msg: str) -> None:
     print(f"rot-dev: warning: {msg}", file=sys.stderr)
 
-def run(argv: Sequence[str | Path], *, cwd: Path | None = None, capture: bool = False,
-        input_text: str | None = None, env: dict[str, str] | None = None) -> str:
+def attempt(argv: Sequence[str | Path], *, cwd: Path | None = None, capture: bool = False,
+            quiet: bool = False, input_text: str | None = None, env: dict[str, str] | None = None,
+            timeout: float | None = None) -> subprocess.CompletedProcess[str]:
     args = [str(a) for a in argv]
     if shutil.which(args[0]) is None and not Path(args[0]).is_file():
         die(f"required program not found: {args[0]}")
+    hidden = subprocess.DEVNULL if quiet else None
     try:
-        r = subprocess.run(args, cwd=cwd, check=False, text=True, input=input_text,
-                           stdout=subprocess.PIPE if capture else None,
-                           stderr=subprocess.PIPE if capture else None,
-                           env={**os.environ, **env} if env else None)
+        return subprocess.run(args, cwd=cwd, check=False, text=True, input=input_text, timeout=timeout,
+                              stdout=subprocess.PIPE if capture else hidden,
+                              stderr=subprocess.PIPE if capture else hidden,
+                              env={**os.environ, **env} if env else None)
     except OSError as e:
         die(f"could not start {args[0]}: {e}")
+
+def run(argv: Sequence[str | Path], *, cwd: Path | None = None, capture: bool = False,
+        input_text: str | None = None, env: dict[str, str] | None = None) -> str:
+    args = [str(a) for a in argv]
+    r = attempt(args, cwd=cwd, capture=capture, input_text=input_text, env=env)
     if r.returncode != 0:
         detail = (r.stderr or "").strip().splitlines()[-12:] if capture else []
         die(f"`{' '.join(args)}` failed with exit status {r.returncode}" +
@@ -130,7 +137,7 @@ def release_signer() -> str:
 
 def verify_release_tag(tag: str) -> None:
     signer = release_signer()
-    r = subprocess.run(["git", "-C", ROOT, "verify-tag", "--raw", tag], capture_output=True, text=True)
+    r = attempt(["git", "-C", ROOT, "verify-tag", "--raw", tag], capture=True)
     signers: set[str] = set()
     for line in r.stderr.splitlines():
         fields = line.split()
@@ -332,8 +339,7 @@ def keyring_attrs(fpr: str) -> list[str]:
 def signing_passphrase(fpr: str) -> str | None:
     if shutil.which("secret-tool") is None:
         return None
-    r = subprocess.run(["secret-tool", "lookup", *keyring_attrs(fpr)], check=False, text=True,
-                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    r = attempt(["secret-tool", "lookup", *keyring_attrs(fpr)], capture=True)
     return r.stdout if r.returncode == 0 and r.stdout else None
 
 def sign(key: str, path: Path) -> None:
@@ -456,7 +462,7 @@ def cmd_publish(args: argparse.Namespace) -> None:
                 die(f"{f.name}: GitHub release assets cannot contain ':' (package epoch)")
             if f.name != BUILD_INFO:
                 shutil.copyfile(f.resolve(), staging / f.name)
-        exists = subprocess.run(["gh", "release", "view", tag], cwd=ROOT, capture_output=True).returncode == 0
+        exists = attempt(["gh", "release", "view", tag], cwd=ROOT, capture=True).returncode == 0
         if not exists:
             run(["gh", "release", "create", tag, "--title", f"Rot repository ({arch})",
                  "--notes", "pacman repository; see docs. Assets are replaced on every publish.",
@@ -740,7 +746,7 @@ class Vm:
 
     def wait_ssh(self, tries: int = 100) -> None:
         for _ in range(tries):
-            if subprocess.run([*self.ssh_base(), "true"], check=False).returncode == 0:
+            if attempt([*self.ssh_base(), "true"]).returncode == 0:
                 note(f"VM {self.name or 'test'} up (ssh port {self.port})")
                 return
             if not self.running():
@@ -799,7 +805,7 @@ class Vm:
         self.init_keyring()
 
     def root_sh(self, script: str, check: bool = True) -> int:
-        r = subprocess.run([*self.ssh_base("root"), "sh", "-c", shlex_quote(script)], check=False)
+        r = attempt([*self.ssh_base("root"), "sh", "-c", shlex_quote(script)])
         if check and r.returncode != 0:
             die(f"in the VM: {script} failed with exit status {r.returncode}")
         return r.returncode
@@ -861,9 +867,9 @@ class Vm:
     def down(self) -> None:
         if self.running():
             if self.arch == "aarch64" or self.path("seed.pid").is_file():
-                subprocess.run([*self.ssh_base("root" if self.arch == "aarch64" else "arch"),
-                                *([] if self.arch == "aarch64" else ["sudo"]), "systemctl", "poweroff"], check=False,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+                attempt([*self.ssh_base("root" if self.arch == "aarch64" else "arch"),
+                         *([] if self.arch == "aarch64" else ["sudo"]), "systemctl", "poweroff"],
+                        quiet=True, timeout=30)
             else:
                 self.monitor("system_powerdown")
             for _ in range(120 if self.arch == "aarch64" else 30):
@@ -995,7 +1001,7 @@ def cmd_vm(args: argparse.Namespace) -> None:
         case "up":
             vm.up(args.bios)
         case "ssh":
-            sys.exit(subprocess.run([*vm.ssh_base(), *args.rest], check=False).returncode)
+            sys.exit(attempt([*vm.ssh_base(), *args.rest]).returncode)
         case "copy":
             if not args.rest:
                 die("vm copy <file>… (copied to /tmp/ in the VM)")
@@ -1227,8 +1233,7 @@ def packaging_problems(pkgbuild: str, catalog: dict[str, Any], ui_apps: set[str]
 CODEC_LIBS = {"libheif.so", "liblcms2.so"}
 
 def codec_users() -> set[str]:
-    meta = json.loads(subprocess.run(["cargo", "metadata", "--format-version", "1", "--locked"],
-                                     cwd=ROOT, check=True, capture_output=True, text=True).stdout)
+    meta = json.loads(run(["cargo", "metadata", "--format-version", "1", "--locked"], cwd=ROOT, capture=True))
     names = {p["id"]: p["name"] for p in meta["packages"]}
     deps = {n["id"]: [d["pkg"] for d in n["deps"]] for n in meta["resolve"]["nodes"]}
     memo: dict[str, bool] = {}
@@ -1242,6 +1247,8 @@ def codec_users() -> set[str]:
 def codec_link_problems(pkgbuild: str) -> list[str]:
     problems: list[str] = []
     users = codec_users()
+    shared = re.search(r"^_ui_depends=\((.*?)\)", pkgbuild, re.M | re.S)
+    ui_depends = shared.group(1).split() if shared else []
     for manifest in sorted((ROOT / "apps").glob("*/Cargo.toml")):
         name = re.search(r'^name = "([^"]+)"', manifest.read_text(), re.M)
         pkg = manifest.parent.name
@@ -1249,7 +1256,8 @@ def codec_link_problems(pkgbuild: str) -> list[str]:
         if name is None or body is None:
             continue
         deps = re.search(r"^\s*depends=\((.*?)\)", body.group(1), re.M | re.S)
-        have = set(deps.group(1).split()) if deps else set()
+        have = {d for word in (deps.group(1).split() if deps else [])
+                for d in (ui_depends if word == '"${_ui_depends[@]}"' else [word])}
         wanted = CODEC_LIBS if name.group(1) in users else set()
         problems += [f"package_{pkg}() links {lib} through rot-codec but does not depend on it" for lib in sorted(wanted - have)]
         problems += [f"package_{pkg}() depends on {lib} but its binary does not link it" for lib in sorted(CODEC_LIBS & have - wanted)]
