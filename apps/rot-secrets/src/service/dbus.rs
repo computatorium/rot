@@ -31,7 +31,8 @@ const ATTRIBUTES_PROPERTY: &str = "org.freedesktop.Secret.Item.Attributes";
 const COLLECTION_LABEL_PROPERTY: &str = "org.freedesktop.Secret.Collection.Label";
 const MAX_SESSIONS: usize = 512;
 const MAX_SESSIONS_PER_PEER: usize = 32;
-const MAX_PROMPTS: usize = 64;
+const MAX_PROMPTS: usize = 256;
+const MAX_PROMPTS_PER_PEER: usize = 8;
 const MAX_KEY_BYTES: usize = 512;
 const MAX_OBJECTS: usize = 4096;
 const SEARCH_WAIT: Duration = Duration::from_secs(20);
@@ -71,6 +72,7 @@ struct Session {
 }
 
 struct Prompt {
+    owner: String,
     objects: Vec<OwnedObjectPath>,
     waiting: bool,
 }
@@ -408,21 +410,25 @@ impl ServiceIface {
     async fn unlock(
         &self,
         objects: Vec<OwnedObjectPath>,
+        #[zbus(header)] hdr: Header<'_>,
         #[zbus(object_server)] server: &ObjectServer,
     ) -> Result<(Vec<OwnedObjectPath>, OwnedObjectPath)> {
         limited(&objects)?;
+        let owner = sender_of(&hdr);
         let at = {
             let mut st = self.shared.state();
             if st.open {
                 return Ok((objects, nothing()));
             }
-            if st.prompts.len() >= MAX_PROMPTS {
+            let mine = st.prompts.values().filter(|p| p.owner == owner).count();
+            if st.prompts.len() >= MAX_PROMPTS || mine >= MAX_PROMPTS_PER_PEER {
                 return Err(SecretError::NotSupported("too many open prompts".into()));
             }
             let at = st.next(PROMPTS);
             st.prompts.insert(
                 at.clone(),
                 Prompt {
+                    owner,
                     objects,
                     waiting: false,
                 },
@@ -787,11 +793,21 @@ struct PromptIface {
 
 #[interface(name = "org.freedesktop.Secret.Prompt")]
 impl PromptIface {
-    async fn prompt(&self, _window_id: &str, #[zbus(connection)] conn: &Connection) -> Result<()> {
+    async fn prompt(
+        &self,
+        _window_id: &str,
+        #[zbus(header)] hdr: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> Result<()> {
+        let sender = sender_of(&hdr);
         let open = {
             let mut st = self.shared.state();
             let open = st.open;
-            let prompt = st.prompts.get_mut(&self.at).ok_or_else(not_found)?;
+            let prompt = st
+                .prompts
+                .get_mut(&self.at)
+                .filter(|p| p.owner == sender)
+                .ok_or_else(not_found)?;
             prompt.waiting = true;
             open
         };
@@ -801,7 +817,7 @@ impl PromptIface {
                 .spawn(
                     async move {
                         async_io::Timer::after(Duration::from_millis(20)).await;
-                        complete(&owned, &shared, false).await;
+                        complete(&owned, &shared, Completion::Unlocked).await;
                     },
                     "secret-prompt",
                 )
@@ -812,8 +828,19 @@ impl PromptIface {
         Ok(())
     }
 
-    async fn dismiss(&self, #[zbus(connection)] conn: &Connection) -> Result<()> {
-        let prompt = self.shared.state().prompts.remove(&self.at);
+    async fn dismiss(
+        &self,
+        #[zbus(header)] hdr: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> Result<()> {
+        let sender = sender_of(&hdr);
+        let prompt = {
+            let mut st = self.shared.state();
+            if st.prompts.get(&self.at).is_none_or(|p| p.owner != sender) {
+                return Err(not_found());
+            }
+            st.prompts.remove(&self.at)
+        };
         if let Some(p) = prompt {
             finish(conn, &self.at, true, p.objects).await;
         }
@@ -840,13 +867,19 @@ async fn finish(conn: &Connection, at: &str, dismissed: bool, objects: Vec<Owned
     let _ = conn.object_server().remove::<PromptIface, _>(at).await;
 }
 
-async fn complete(conn: &Connection, shared: &Shared, dismissed: bool) {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Completion {
+    Unlocked,
+    Dismissed,
+}
+
+async fn complete(conn: &Connection, shared: &Shared, how: Completion) {
     let done: Vec<(String, Prompt)> = {
         let mut st = shared.state();
         let ready: Vec<String> = st
             .prompts
             .iter()
-            .filter(|(_, p)| p.waiting)
+            .filter(|(_, p)| how == Completion::Unlocked || p.waiting)
             .map(|(k, _)| k.clone())
             .collect();
         ready
@@ -855,7 +888,7 @@ async fn complete(conn: &Connection, shared: &Shared, dismissed: bool) {
             .collect()
     };
     for (at, prompt) in done {
-        finish(conn, &at, dismissed, prompt.objects).await;
+        finish(conn, &at, how == Completion::Dismissed, prompt.objects).await;
     }
 }
 
@@ -1039,23 +1072,36 @@ async fn refresh(conn: &Connection, shared: &Arc<Shared>) {
 }
 
 async fn forget_peer(conn: &Connection, shared: &Shared, name: &str) {
-    let gone: Vec<String> = {
+    let (sessions, prompts) = {
         let mut st = shared.state();
-        let keys: Vec<String> = st
-            .sessions
-            .iter()
-            .filter(|(_, s)| s.owner == name)
-            .map(|(k, _)| k.clone())
-            .collect();
-        for k in &keys {
-            st.sessions.remove(k);
-        }
-        keys
+        let mut sessions = Vec::new();
+        st.sessions.retain(|k, s| {
+            let keep = s.owner != name;
+            if !keep {
+                sessions.push(k.clone());
+            }
+            keep
+        });
+        let mut prompts = Vec::new();
+        st.prompts.retain(|k, p| {
+            let keep = p.owner != name;
+            if !keep {
+                prompts.push(k.clone());
+            }
+            keep
+        });
+        (sessions, prompts)
     };
-    for at in gone {
+    for at in sessions {
         let _ = conn
             .object_server()
             .remove::<SessionIface, _>(at.as_str())
+            .await;
+    }
+    for at in prompts {
+        let _ = conn
+            .object_server()
+            .remove::<PromptIface, _>(at.as_str())
             .await;
     }
 }
@@ -1088,14 +1134,14 @@ async fn follow(
             Event::Unlocked => {
                 shared.state().open = true;
                 refresh(&conn, &shared).await;
-                complete(&conn, &shared, false).await;
+                complete(&conn, &shared, Completion::Unlocked).await;
             }
             Event::Locked => {
                 shared.state().open = false;
                 refresh(&conn, &shared).await;
             }
             Event::Changed => refresh(&conn, &shared).await,
-            Event::Dismissed => complete(&conn, &shared, true).await,
+            Event::Dismissed => complete(&conn, &shared, Completion::Dismissed).await,
             Event::Root(root) => {
                 if let Ok(mut r) = shared.root.lock() {
                     *r = root;
