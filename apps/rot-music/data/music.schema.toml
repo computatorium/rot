@@ -159,7 +159,7 @@ group = "playback"
 type = "string"
 default = ""
 label = "Audio device"
-help = "An mpv audio device name such as pipewire or alsa/hw:0,0. Empty uses the system default. mpv --audio-device=help lists them."
+help = "The output device by its mpv name, empty for the system default. Choose it from the list under Playback, Output device."
 applies = "restart"
 
 [[key]]
@@ -530,6 +530,13 @@ chord = "Ctrl+G"
 scope = "global"
 label = "Jump to artist or album"
 menu = "View"
+
+[[command]]
+name = "output_device"
+chord = ""
+scope = "global"
+label = "Output device"
+menu = "Playback"
 
 [[command]]
 name = "statistics"

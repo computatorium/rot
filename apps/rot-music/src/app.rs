@@ -175,6 +175,7 @@ pub enum Pending {
     PlexSignIn,
     Palette(Vec<crate::cmd::Command>),
     Jump(Vec<String>),
+    Device(Vec<rot_playback::player::AudioDevice>),
 }
 
 pub struct Music {

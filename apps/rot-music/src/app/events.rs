@@ -296,6 +296,7 @@ impl Music {
             Command::Find => ui.set_focus(Some(self.ids.search.id())),
             Command::Palette => self.open_palette(ui),
             Command::JumpTo => self.open_jump(ui),
+            Command::OutputDevice => self.open_devices(ui),
             Command::Refresh => self.rescan(ui),
             Command::SelectAll => self.select_all(ui),
             Command::Copy => self.copy_locations(ui),

@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use rot_ui::StatusReport as _;
 use rot_ui::{QUICK_KEY, QuickItem, QuickPick, Ui};
 
 use super::{Music, Pending};
@@ -28,6 +29,27 @@ impl Music {
             .action("Run")
             .spec();
         self.pending(ui, spec, Pending::Palette(commands));
+    }
+
+    pub(super) fn open_devices(&mut self, ui: &mut Ui) {
+        let Some(player) = &self.player else {
+            return self.problem(ui, "The audio engine is not running.");
+        };
+        let devices = player.audio_devices();
+        let items = devices
+            .iter()
+            .map(|d| QuickItem::new(d.description.as_str()).detail(d.name.as_str()))
+            .collect();
+        let current = self.cfg.playback.device.as_str();
+        let at = devices
+            .iter()
+            .position(|d| d.name == current)
+            .or_else(|| devices.iter().position(|d| d.name == "auto"));
+        let spec = QuickPick::new("Output device", items)
+            .selected(at)
+            .action("Use")
+            .spec();
+        self.pending(ui, spec, Pending::Device(devices));
     }
 
     pub(super) fn open_jump(&mut self, ui: &mut Ui) {
@@ -68,6 +90,22 @@ impl Music {
             Pending::Palette(commands) => {
                 if let Some(c) = commands.get(at).copied() {
                     self.command(ui, c);
+                }
+            }
+            Pending::Device(devices) => {
+                let Some(d) = devices.get(at) else { return };
+                let name = if d.name == "auto" {
+                    ""
+                } else {
+                    d.name.as_str()
+                };
+                if let Err(e) = self.component.set("playback.device", name) {
+                    return self.problem(ui, format!("Cannot save the setting: {e:#}"));
+                }
+                if let Some(p) = &self.player
+                    && let Err(e) = p.set_option_text("audio-device", &d.name)
+                {
+                    self.problem(ui, e);
                 }
             }
             Pending::Jump(queries) => {

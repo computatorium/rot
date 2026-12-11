@@ -181,6 +181,13 @@ impl Add {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize)]
+#[serde(default)]
+pub struct AudioDevice {
+    pub name: String,
+    pub description: String,
+}
+
 pub struct Player {
     mpv: Arc<Mpv>,
     stop: Arc<AtomicBool>,
@@ -511,6 +518,14 @@ impl Player {
             "screenshot",
             &[if with_subs { "subtitles" } else { "video" }],
         )
+    }
+
+    pub fn audio_devices(&self) -> Vec<AudioDevice> {
+        self.mpv
+            .get_property::<String>("audio-device-list")
+            .ok()
+            .and_then(|json| serde_json::from_str(&json).ok())
+            .unwrap_or_default()
     }
 
     pub fn property_f64(&self, name: &str) -> Option<f64> {

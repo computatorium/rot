@@ -62,6 +62,7 @@ pub fn playback(repeat: bool, shuffle: bool) -> Vec<MenuItem> {
         item("Volume up", Command::VolumeUp),
         item("Volume down", Command::VolumeDown),
         item("Mute", Command::Mute),
+        item("Output device…", Command::OutputDevice),
         MenuItem::separator(),
         item("Shuffle", Command::Shuffle).checkable(shuffle),
         item("Repeat", Command::Repeat).checkable(repeat),

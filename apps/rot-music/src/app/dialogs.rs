@@ -411,7 +411,10 @@ impl Music {
         if self.plex_dialog(&tag) {
             return;
         }
-        if matches!(tag, Pending::Palette(_) | Pending::Jump(_)) {
+        if matches!(
+            tag,
+            Pending::Palette(_) | Pending::Jump(_) | Pending::Device(_)
+        ) {
             return self.palette_done(ui, &tag, &r);
         }
         let ok = r.is(OK) || r.is(rot_ui::FILE_OK);
@@ -500,7 +503,7 @@ impl Music {
                 corpus,
                 changes,
             } => self.run_tags(ui, ids, corpus, changes),
-            Pending::PlexSignIn | Pending::Palette(_) | Pending::Jump(_) => {}
+            Pending::PlexSignIn | Pending::Palette(_) | Pending::Jump(_) | Pending::Device(_) => {}
         }
     }
 
