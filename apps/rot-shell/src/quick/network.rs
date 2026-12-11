@@ -9,17 +9,20 @@ const MAX_NETWORKS: usize = 12;
 #[derive(Default)]
 pub struct View {
     joining: Option<String>,
+    frozen: Vec<Row>,
 }
 
 fn ap_detail(a: &Ap) -> String {
-    let mut parts = vec![a.security.label().to_string(), format!("{}%", a.strength)];
+    let mut parts = vec![a.security.label().to_string()];
     if a.active {
         parts.push("connected".into());
     } else if a.known {
         parts.push("saved".into());
     }
     if !a.security.supported() {
-        parts.push("join from Network settings".into());
+        parts.push("not supported".into());
+    } else if a.security.needs_eap() && !a.known {
+        parts.push("joins in Settings".into());
     }
     parts.join(" \u{b7} ")
 }
@@ -72,20 +75,10 @@ impl View {
         }
         if wifi && n.wifi_enabled {
             rows.push(Row::Section("Wi-Fi networks".into()));
-            let aps = shown(n);
-            if aps.is_empty() {
-                rows.push(Row::Note("No networks found.".into(), Tone::Muted));
-            }
-            for a in aps {
-                rows.push(Row::Item {
-                    key: a.security.supported().then(|| Key::Ap(a.path.clone())),
-                    label: a.ssid.clone(),
-                    detail: ap_detail(a),
-                    action: if a.active { "Disconnect" } else { "Connect" }.into(),
-                });
-                if self.joining.as_deref() == Some(a.path.as_str()) {
-                    rows.push(Row::Password);
-                }
+            if self.joining.is_some() {
+                rows.extend(self.frozen.iter().cloned());
+            } else {
+                rows.extend(networks(n, None));
             }
         }
         if !n.vpns.is_empty() {
@@ -126,11 +119,15 @@ impl View {
                 let a = ap(&path)?;
                 if a.active {
                     Some(Act::WifiDisconnect { device: a.device })
+                } else if a.security.needs_eap() && !a.known {
+                    Some(Act::JoinInSettings(a.ssid))
                 } else if a.security.needs_password() && !a.known {
+                    self.frozen = n.map(|n| networks(n, Some(&path))).unwrap_or_default();
                     self.joining = Some(path);
                     None
                 } else {
                     self.joining = None;
+                    self.frozen.clear();
                     Some(Act::WifiConnect {
                         ap: a,
                         secret: None,
@@ -138,6 +135,7 @@ impl View {
                 }
             }
             (Key::Join, Input::Click) => {
+                self.frozen.clear();
                 let a = ap(self.joining.take()?.as_str())?;
                 Some(Act::WifiConnect {
                     ap: a,
@@ -148,6 +146,26 @@ impl View {
             _ => None,
         }
     }
+}
+
+fn networks(n: &NetState, joining: Option<&str>) -> Vec<Row> {
+    let aps = shown(n);
+    if aps.is_empty() {
+        return vec![Row::Note("No networks found.".into(), Tone::Muted)];
+    }
+    let mut rows = Vec::new();
+    for a in aps {
+        rows.push(Row::Item {
+            key: a.security.supported().then(|| Key::Ap(a.path.clone())),
+            label: a.ssid.clone(),
+            detail: ap_detail(a),
+            action: if a.active { "Disconnect" } else { "Connect" }.into(),
+        });
+        if joining == Some(a.path.as_str()) {
+            rows.push(Row::Password);
+        }
+    }
+    rows
 }
 
 fn settings() -> Row {

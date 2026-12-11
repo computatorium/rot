@@ -9,13 +9,13 @@ use rot_desktop::defaults::MimeState;
 use rot_desktop::nm::{NetState, Security};
 use rot_desktop::nm_conn::Props;
 use rot_desktop::nm_eap::Eap;
-use rot_sys::secret::Secret;
 use rot_desktop::nm_vpn::Spec;
 use rot_desktop::power::Profiles;
 use rot_desktop::printers::{Found, Overview};
 use rot_desktop::region::Region;
 use rot_desktop::upower::Battery;
 use rot_desktop::users::UsersState;
+use rot_sys::secret::Secret;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {

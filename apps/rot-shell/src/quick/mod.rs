@@ -65,6 +65,7 @@ pub struct Cx<'a> {
 pub enum Act {
     Leave(Leave),
     Settings(&'static str),
+    JoinInSettings(String),
     Airplane(bool),
     Wifi(bool),
     WifiConnect { ap: Ap, secret: Option<Secret> },

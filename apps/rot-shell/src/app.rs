@@ -1288,15 +1288,31 @@ impl Shell {
                     move |c| async move { nm::set_wifi(&c, on).await },
                 );
             }
+            Act::JoinInSettings(ssid) => {
+                self.close_popups(host);
+                crate::wmlink::background("settings", move || {
+                    rot_desktop::launch::launch(
+                        &["rot-settings".to_string(), "--join".to_string(), ssid],
+                        None,
+                    )
+                });
+            }
             Act::WifiConnect { ap, secret } => {
                 self.bus_act(true, "Wi-Fi", move |c| async move {
-                    nm::wifi_connect(
+                    let credential = secret
+                        .as_ref()
+                        .map_or(nm::Credential::None, nm::Credential::Password);
+                    nm::wifi_join(
                         &c,
-                        &ap.device,
-                        &ap.path,
-                        &ap.ssid,
-                        ap.security,
-                        secret.as_ref(),
+                        &nm::Join {
+                            device: &ap.device,
+                            ap: Some(&ap.path),
+                            ssid: &ap.ssid,
+                            security: ap.security,
+                            hidden: false,
+                            all_users: false,
+                            credential,
+                        },
                     )
                     .await
                 });
