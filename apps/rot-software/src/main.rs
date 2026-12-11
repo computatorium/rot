@@ -6,8 +6,8 @@ mod model;
 mod work;
 
 use anyhow::Result;
-use rot_ui::WindowSpec;
 use rot_ui::standard;
+use rot_ui::{WindowSize, WindowSpec};
 
 pub const USAGE: &str = "\
 Usage: rot-software [VIEW] [--search TERM] [--preferences [KEY]]
@@ -65,7 +65,7 @@ fn run(
     rot_ui::check_display()?;
     rot_ui::run(read, |ui, loaded, component| {
         (
-            WindowSpec::toplevel("Software", "org.rot.Software", 1000, 680),
+            WindowSpec::sized(ui, "Software", "org.rot.Software", WindowSize::Standard),
             app::Software::build(ui, loaded, component, view, query, preferences),
         )
     })?;

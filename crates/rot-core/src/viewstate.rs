@@ -9,6 +9,7 @@ const READ_CAP: u64 = 1 << 16;
 pub struct ViewState {
     pub toolbar: bool,
     pub zoom: Option<u8>,
+    pub window: Option<(u32, u32)>,
 }
 
 impl Default for ViewState {
@@ -16,6 +17,7 @@ impl Default for ViewState {
         ViewState {
             toolbar: true,
             zoom: None,
+            window: None,
         }
     }
 }

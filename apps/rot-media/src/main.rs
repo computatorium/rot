@@ -14,8 +14,8 @@ mod properties;
 mod video;
 
 use anyhow::Result;
-use rot_ui::WindowSpec;
 use rot_ui::standard;
+use rot_ui::{WindowSize, WindowSpec};
 
 pub const USAGE: &str = "\
 Usage: rot-media [--preferences [KEY]] [FILE|URL|FOLDER]...
@@ -46,11 +46,10 @@ fn main() {
 
 fn run(startup: Vec<String>, preferences: Option<Option<String>>) -> Result<()> {
     let read = standard::Config::<config::Config>::start(config::SCHEMA, &[])?;
-    rot_ui::set_icon_resolver(|name, px| rot_desktop::icons::lookup(name, px, 1));
     rot_ui::check_display()?;
     rot_ui::run(read, |ui, loaded, component| {
         (
-            WindowSpec::toplevel("Media", "org.rot.Media", 1000, 640),
+            WindowSpec::sized(ui, "Media", "org.rot.Media", WindowSize::Standard),
             app::Media::build(ui, loaded, component, startup, preferences),
         )
     })?;

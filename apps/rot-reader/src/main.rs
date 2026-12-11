@@ -9,8 +9,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::Result;
-use rot_ui::WindowSpec;
 use rot_ui::standard;
+use rot_ui::{WindowSize, WindowSpec};
 
 pub const USAGE: &str = "Usage: rot-reader [FILE] [--page N] [--preferences [KEY]]\n\n\
 Reads PDF, EPUB, XPS, FB2, CBZ and other documents.\n\n\
@@ -70,11 +70,10 @@ fn main() -> ExitCode {
 
 fn run(start: Start) -> Result<()> {
     let read = standard::Config::<config::Config>::start(config::SCHEMA, &[])?;
-    rot_ui::set_icon_resolver(|name, px| rot_desktop::icons::lookup(name, px, 1));
     rot_ui::check_display()?;
     rot_ui::run(read, |ui, loaded, component| {
         (
-            WindowSpec::toplevel("Reader", "org.rot.Reader", 1100, 800),
+            WindowSpec::sized(ui, "Reader", "org.rot.Reader", WindowSize::Wide),
             app::Reader::build(ui, loaded, component, start),
         )
     })?;

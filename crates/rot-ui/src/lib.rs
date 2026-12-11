@@ -89,7 +89,7 @@ pub use video::{NativeSurface, VideoSurface};
 pub use waker::{JobFailed, Message, Waker};
 pub use wayland::{
     Anchor, App, Extent, Host, KeyboardMode, LayerSpec, MultiApp, State as WlState, SurfaceKind,
-    WindowSpec, Wire, check_display, run, run_multi,
+    WindowSize, WindowSpec, Wire, check_display, run, run_multi,
 };
 pub use widget::{
     Access, Avail, BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT, CellAccess, Change, Chrome,

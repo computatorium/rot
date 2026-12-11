@@ -69,6 +69,8 @@ pub struct Metrics {
     pub dialog_normal: f32,
     pub dialog_wide: f32,
 
+    pub windows: [(f32, f32); 4],
+
     pub column_w: f32,
     pub column_min_w: f32,
     pub table_w: f32,
@@ -130,6 +132,12 @@ impl Metrics {
             dialog_narrow: 100.0 * u,
             dialog_normal: 140.0 * u,
             dialog_wide: 195.0 * u,
+            windows: [
+                (190.0 * u, 160.0 * u),
+                (250.0 * u, 165.0 * u),
+                (275.0 * u, 190.0 * u),
+                (295.0 * u, 195.0 * u),
+            ],
             column_w: 40.0 * u,
             column_min_w: control_h * 1.5,
             table_w: 210.0 * u,

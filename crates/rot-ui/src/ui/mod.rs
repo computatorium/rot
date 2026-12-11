@@ -463,6 +463,10 @@ impl Ui {
         self.surfaces.push(SurfaceRequest::InhibitIdle(on));
     }
 
+    pub fn window_state(&self) -> (bool, bool) {
+        self.window_state
+    }
+
     pub fn set_window_state(&mut self, fullscreen: bool, maximized: bool) {
         if self.window_state != (fullscreen, maximized) {
             self.window_state = (fullscreen, maximized);

@@ -10,8 +10,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::Result;
-use rot_ui::WindowSpec;
 use rot_ui::standard;
+use rot_ui::{WindowSize, WindowSpec};
 
 pub const USAGE: &str = "\
 Usage: rot-fonts [FONT_FILE...] [--preferences [KEY]]
@@ -52,11 +52,10 @@ fn main() -> ExitCode {
 
 fn run(files: Vec<PathBuf>, preferences: Option<Option<String>>) -> Result<()> {
     let read = standard::Config::<config::Config>::start(config::SCHEMA, &[])?;
-    rot_ui::set_icon_resolver(|name, px| rot_desktop::icons::lookup(name, px, 1));
     rot_ui::check_display()?;
     rot_ui::run(read, |ui, loaded, component| {
         (
-            WindowSpec::toplevel("Fonts", "org.rot.Fonts", 1100, 720),
+            WindowSpec::sized(ui, "Fonts", "org.rot.Fonts", WindowSize::Wide),
             app::Fonts::build(ui, loaded, component, files, preferences),
         )
     })?;
