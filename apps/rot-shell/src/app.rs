@@ -525,6 +525,15 @@ impl Shell {
             Msg::QuickProblem(e) => self.quick_problem = Some(e),
             Msg::Bindings(Ok(list)) => self.open_sheet(host, list),
             Msg::Bindings(Err(e)) => eprintln!("rot-shell: key bindings: {e}"),
+            Msg::Mic(Ok(v)) => {
+                let text = if v.muted {
+                    "Microphone muted"
+                } else {
+                    "Microphone on"
+                };
+                self.show_osd(host, text, f32::from(v.percent.min(100)) / 100.0, v.muted);
+            }
+            Msg::Mic(Err(e)) => eprintln!("rot-shell: microphone: {e}"),
             Msg::Volume(v) => {
                 let changed = match (&self.model.volume, &v) {
                     (Some(old), Some(new)) if old != new => Some(new.clone()),
@@ -918,6 +927,15 @@ impl Shell {
             Command::History(History::Clear) => self.clear_history(),
             Command::Session => self.toggle_pane(host, None, Pane::Session),
             Command::Bindings => self.toggle_sheet(host),
+            Command::MicMute => {
+                let Some(w) = self.waker.clone() else { return };
+                crate::wmlink::background("microphone", move || {
+                    w.send(Msg::Mic(rot_desktop::audio::toggle_mute(
+                        rot_desktop::audio::DEFAULT_SOURCE,
+                    )));
+                    Ok::<(), String>(())
+                });
+            }
         }
     }
 

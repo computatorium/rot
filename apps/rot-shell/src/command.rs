@@ -22,4 +22,5 @@ pub enum Command {
     History(History),
     Session,
     Bindings,
+    MicMute,
 }

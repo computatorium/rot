@@ -77,6 +77,10 @@ pub fn handle(line: &str, dnd: &AtomicBool) -> (Value, Option<Command>) {
         },
         Some("session") => ok(Command::Session),
         Some("bindings") => ok(Command::Bindings),
+        Some("mic") => match word("action") {
+            Some("mute") => ok(Command::MicMute),
+            _ => err("mic: action must be \"mute\""),
+        },
         Some(other) => err(&format!("unknown request {other:?}")),
         None => err("missing \"request\""),
     }

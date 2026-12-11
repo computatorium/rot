@@ -11,6 +11,7 @@ use serde_json::Value;
 use crate::backend::{Backoff, Reporter};
 
 pub const DEFAULT_SINK: &str = "@DEFAULT_AUDIO_SINK@";
+pub const DEFAULT_SOURCE: &str = "@DEFAULT_AUDIO_SOURCE@";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Vol {
@@ -234,6 +235,11 @@ pub fn set_volume(id: u32, percent: f64) -> Result<(), String> {
         ],
     )
     .map(|_| ())
+}
+
+pub fn toggle_mute(target: &str) -> Result<Vol, String> {
+    run_tool("wpctl", &["set-mute", target, "toggle"])?;
+    get_volume(target).ok_or_else(|| format!("wpctl cannot read {target}"))
 }
 
 pub fn set_mute(id: u32, on: bool) -> Result<(), String> {

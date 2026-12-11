@@ -37,6 +37,7 @@ pub enum Msg {
     Audio(Result<rot_desktop::audio::AudioState, String>),
     QuickProblem(String),
     Bindings(Result<Vec<cheatsheet::Shortcut>, String>),
+    Mic(Result<rot_desktop::audio::Vol, String>),
     Volume(Option<sys::Vol>),
     Notify(Box<notify::Incoming>),
     CloseNotification(u32),
@@ -84,6 +85,7 @@ The Rot bar, notifications, tray and on-screen displays.
 
   msg dnd on|off|toggle|status
   msg volume up|down|mute
+  msg mic mute    Mute or unmute the microphone.
   msg brightness up|down|set PERCENT
   msg media play-pause|next|previous
   msg notifications toggle|clear
@@ -134,6 +136,7 @@ fn main() -> ExitCode {
         }
         ["msg", "session"] => send(json!({"v":1,"request":"session"})),
         ["msg", "bindings"] => send(json!({"v":1,"request":"bindings"})),
+        ["msg", "mic", "mute"] => send(json!({"v":1,"request":"mic","action":"mute"})),
         ["msg", "osk", mode @ ("on" | "off" | "toggle")] => {
             match rot_desktop::wm::action(&format!("osk {mode}")) {
                 Ok(_) => ExitCode::SUCCESS,
