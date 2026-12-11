@@ -1,4 +1,7 @@
+use std::sync::{Arc, OnceLock};
+
 use anyhow::{Context, Result};
+use resvg::usvg::fontdb;
 
 use crate::{Frame, SOURCE_MAX_PIXELS};
 
@@ -6,9 +9,27 @@ pub fn rasterize_svg(bytes: &[u8], size: u32) -> Result<Frame> {
     render(bytes, Some(size.clamp(1, 16384)), SOURCE_MAX_PIXELS)
 }
 
+fn system_fonts() -> Arc<fontdb::Database> {
+    static FONTS: OnceLock<Arc<fontdb::Database>> = OnceLock::new();
+    FONTS
+        .get_or_init(|| {
+            let mut db = fontdb::Database::new();
+            db.load_system_fonts();
+            Arc::new(db)
+        })
+        .clone()
+}
+
+fn has_text(bytes: &[u8]) -> bool {
+    bytes.windows(5).any(|w| w == b"<text")
+}
+
 pub(crate) fn render(bytes: &[u8], size: Option<u32>, max_pixels: u64) -> Result<Frame> {
-    let tree = resvg::usvg::Tree::from_data(bytes, &resvg::usvg::Options::default())
-        .context("parsing the SVG")?;
+    let mut options = resvg::usvg::Options::default();
+    if has_text(bytes) {
+        options.fontdb = system_fonts();
+    }
+    let tree = resvg::usvg::Tree::from_data(bytes, &options).context("parsing the SVG")?;
     let ts = tree.size();
     let (tw, th) = (ts.width().max(1e-3), ts.height().max(1e-3));
     let mut k = match size {
