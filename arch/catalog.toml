@@ -542,7 +542,7 @@ id = "printing"
 name = "Printing and scanning"
 category = "hardware"
 description = "CUPS with driverless IPP printing over the network and USB, mDNS discovery and SANE scanning; Gutenprint covers older printers. The services group enables CUPS on demand (socket activation)."
-packages = ["cups", "cups-pdf", "ipp-usb", "gutenprint", "system-config-printer", "avahi", "nss-mdns", "sane", "sane-airscan", "simple-scan"]
+packages = ["cups", "cups-pdf", "ipp-usb", "gutenprint", "avahi", "nss-mdns", "sane", "sane-airscan", "simple-scan"]
 
 [[group]]
 id = "laptop"
